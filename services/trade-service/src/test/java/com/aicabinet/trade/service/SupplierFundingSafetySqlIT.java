@@ -173,7 +173,7 @@ class SupplierFundingSafetySqlIT {
                 + "VALUES (?, ?, 10000, 9801, '已付 IT', 'PAY-IT-PAID')", SUPPLIER, payableId);
         CreatePurchaseReturnRequest request = new CreatePurchaseReturnRequest(
                 orderId, "已付后退货必须拒绝", "QUALITY", "SUPPLIER", true,
-                List.of(new CreatePurchaseReturnRequest.PurchaseReturnLineRequest(lineId, 2)));
+                List.of(new CreatePurchaseReturnRequest.PurchaseReturnLineRequest(lineId, null, null, 2)));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> new TransactionTemplate(transactionManager).executeWithoutResult(status ->

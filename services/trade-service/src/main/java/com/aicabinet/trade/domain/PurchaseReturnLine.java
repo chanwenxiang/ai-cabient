@@ -17,5 +17,7 @@ public class PurchaseReturnLine {
     private String skuId;
     private String batchNo;
     private int quantity;
+    private Long sourceAllocationId;
+    private Long sourceBinId;
 
 }

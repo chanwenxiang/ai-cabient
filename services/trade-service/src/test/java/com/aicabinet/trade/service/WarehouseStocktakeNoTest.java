@@ -59,7 +59,9 @@ class WarehouseStocktakeNoTest {
     @BeforeEach
     void setUp() {
         service = new WarehouseStocktakeService(permissionService, stocktakeRepository,
-                lineRepository, warehouseRepository, inventoryRepository, skuCatalogRepository,
+                lineRepository, warehouseRepository, inventoryRepository,
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinMapper.class),
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinStockMapper.class), skuCatalogRepository,
                 warehouseService, distributedLockService, null);
         ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);

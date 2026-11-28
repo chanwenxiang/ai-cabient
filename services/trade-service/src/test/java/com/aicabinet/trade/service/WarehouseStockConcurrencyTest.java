@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.Warehouse;
+import com.aicabinet.trade.domain.WarehouseBin;
 import com.aicabinet.trade.domain.WarehouseMovement;
 import com.aicabinet.trade.mapper.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +41,8 @@ class WarehouseStockConcurrencyTest {
     @Mock private DistributedLockService distributedLockService;
     @Mock private DisplaySnapshotHelper displaySnapshotHelper;
     @Mock private WarehouseManagerMapper warehouseManagerRepository;
+    @Mock private WarehouseBinMapper binRepository;
+    @Mock private WarehouseBinStockMapper binStockRepository;
 
     private WarehouseService service;
 
@@ -51,8 +54,8 @@ class WarehouseStockConcurrencyTest {
                 deviceSlotService, salesVelocityService, inTransitService, inventoryLotService, distributedLockService,
                 displaySnapshotHelper,
                 null /*deviceInfo*/, null /*supplierId*/, null /*userInfo*/, null /*permission*/,
-                null /*scope*/, null /*audit*/, warehouseManagerRepository,
-                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinStockMapper.class), null /*self*/);
+                null /*scope*/, null /*audit*/, warehouseManagerRepository, binRepository,
+                binStockRepository, null /*self*/);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 
@@ -61,6 +64,7 @@ class WarehouseStockConcurrencyTest {
         Warehouse wh = new Warehouse();
         wh.setWarehouseId("WH-1");
         when(warehouseRepository.findById("WH-1")).thenReturn(Optional.of(wh));
+        when(binRepository.findById(1L)).thenReturn(Optional.of(bin("WH-1")));
         when(distributedLockService.tryLock(
                 WarehouseService.stockLockKey("WH-1", "SKU-1", "B-1"), 60L, 5L))
                 .thenReturn(false);
@@ -69,9 +73,17 @@ class WarehouseStockConcurrencyTest {
                 () -> service.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                         "WH-1", new WarehouseService.LotSpec("SKU-1", "B-1",
                                 LocalDate.now(), LocalDate.now().plusDays(30)),
-                        8, 1L, 99L, null)));
+                        8, 1L, 1L, 99L, null)));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    private WarehouseBin bin(String warehouseId) {
+        WarehouseBin bin = new WarehouseBin();
+        bin.setBinId(warehouseId.endsWith("1") ? 1L : 2L);
+        bin.setWarehouseId(warehouseId);
+        bin.setStatus("ACTIVE");
+        return bin;
     }
 
     @Test
@@ -79,6 +91,7 @@ class WarehouseStockConcurrencyTest {
         Warehouse wh = new Warehouse();
         wh.setWarehouseId("WH-2");
         when(warehouseRepository.findById("WH-2")).thenReturn(Optional.of(wh));
+        when(binRepository.findById(2L)).thenReturn(Optional.of(bin("WH-2")));
         when(distributedLockService.tryLock(
                 WarehouseService.stockLockKey("WH-2", "SKU-2", "B-2"), 60L, 5L))
                 .thenReturn(true);
@@ -93,7 +106,7 @@ class WarehouseStockConcurrencyTest {
                 () -> service.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                         "WH-2", new WarehouseService.LotSpec("SKU-2", "B-2",
                                 LocalDate.now(), LocalDate.now().plusDays(30)),
-                        5, 1L, 99L, null)));
+                        5, 2L, 1L, 99L, null)));
 
         verify(distributedLockService).unlock(WarehouseService.stockLockKey("WH-2", "SKU-2", "B-2"));
     }

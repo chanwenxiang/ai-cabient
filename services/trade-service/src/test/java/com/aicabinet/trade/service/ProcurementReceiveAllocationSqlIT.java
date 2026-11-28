@@ -118,7 +118,7 @@ class ProcurementReceiveAllocationSqlIT {
                     invocation.getArgument(1, String.class), invocation.getArgument(2, String.class));
             return null;
         }).when(warehouseService).returnPurchaseStock(
-                anyString(), anyString(), anyString(), anyInt(), anyLong(), anyString(), anyString());
+                anyString(), anyString(), anyString(), anyInt(), anyLong(), anyLong(), anyString(), anyString());
         service = new ProcurementService(null, null, null, null, null, null, null, null,
                 warehouseService, allocationMapper, null, null, null, null, null, null);
     }
@@ -134,9 +134,17 @@ class ProcurementReceiveAllocationSqlIT {
         line.setReturnedQty(0);
         line.setPackQty(1);
 
-        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
-                ReflectionTestUtils.invokeMethod(service, "returnPurchaseStockByAllocation",
-                        order, line, 10, 1L, "RET-IT-PROC-ALLOC"));
+        Long firstAllocationId = jdbc.queryForObject("SELECT allocation_id FROM purchase_receive_allocation "
+                + "WHERE purchase_line_id = ? AND warehouse_id = ?", Long.class, lineId, WH_A);
+        Long secondAllocationId = jdbc.queryForObject("SELECT allocation_id FROM purchase_receive_allocation "
+                + "WHERE purchase_line_id = ? AND warehouse_id = ?", Long.class, lineId, WH_B);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            ReflectionTestUtils.invokeMethod(service, "returnPurchaseStockByAllocation",
+                    order, line, 4, firstAllocationId, 11L, 1L, "RET-IT-PROC-ALLOC");
+            line.setReturnedQty(4);
+            ReflectionTestUtils.invokeMethod(service, "returnPurchaseStockByAllocation",
+                    order, line, 6, secondAllocationId, 22L, 1L, "RET-IT-PROC-ALLOC");
+        });
 
         assertEquals(0, jdbc.queryForObject("SELECT quantity FROM warehouse_inventory "
                 + "WHERE warehouse_id = ? AND sku_id = ? AND batch_no = 'B1'", Integer.class, WH_A, SKU));
@@ -145,7 +153,7 @@ class ProcurementReceiveAllocationSqlIT {
         assertEquals(List.of(4, 6), jdbc.queryForList("SELECT returned_qty FROM purchase_receive_allocation "
                 + "WHERE purchase_line_id = ? ORDER BY allocation_id", Integer.class, lineId));
         verify(warehouseService, times(2)).returnPurchaseStock(
-                anyString(), anyString(), anyString(), anyInt(), anyLong(), anyString(), anyString());
+                anyString(), anyString(), anyString(), anyInt(), anyLong(), anyLong(), anyString(), anyString());
     }
 
     @Test

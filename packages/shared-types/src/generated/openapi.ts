@@ -7944,6 +7944,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/purchase-orders/{purchaseOrderId}/return-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["purchaseReturnSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/procurement/suggestions": {
         parameters: {
             query?: never;
@@ -11742,6 +11758,9 @@ export interface components {
             lineId?: number;
             /** Format: int64 */
             stocktakeId?: number;
+            /** Format: int64 */
+            binId?: number;
+            binCode?: string;
             skuId?: string;
             skuName?: string;
             batchNo?: string;
@@ -13738,6 +13757,8 @@ export interface components {
             batchNo?: string;
             /** Format: date */
             expiryDate?: string;
+            /** Format: int64 */
+            fromBinId: number;
             /** Format: int32 */
             quantity?: number;
         };
@@ -13774,6 +13795,10 @@ export interface components {
             expiryDate?: string;
             /** Format: int32 */
             quantity?: number;
+            /** Format: int64 */
+            fromBinId?: number;
+            /** Format: int64 */
+            toBinId?: number;
             /** Format: int32 */
             receivedQty?: number;
             /** Format: int32 */
@@ -13793,6 +13818,8 @@ export interface components {
             lossQty?: number;
             lossReason?: string;
             lossNote?: string;
+            /** Format: int64 */
+            toBinId?: number;
         };
         CreateStocktakeRequest: {
             warehouseId: string;
@@ -14457,6 +14484,10 @@ export interface components {
         PurchaseReturnLineRequest: {
             /** Format: int64 */
             purchaseLineId: number;
+            /** Format: int64 */
+            sourceAllocationId: number;
+            /** Format: int64 */
+            sourceBinId: number;
             /** Format: int32 */
             quantity?: number;
         };
@@ -14493,6 +14524,10 @@ export interface components {
             batchNo?: string;
             /** Format: int32 */
             quantity?: number;
+            /** Format: int64 */
+            sourceAllocationId?: number;
+            /** Format: int64 */
+            sourceBinId?: number;
         };
         CreatePurchaseOrderRequest: {
             supplierId: string;
@@ -14983,6 +15018,8 @@ export interface components {
         WriteOffRequest: {
             deviceId?: string;
             warehouseId?: string;
+            /** Format: int64 */
+            binId?: number;
             skuId: string;
             batchNo?: string;
             /** Format: int32 */
@@ -15005,6 +15042,8 @@ export interface components {
             writeOffId?: number;
             deviceId?: string;
             warehouseId?: string;
+            /** Format: int64 */
+            binId?: number;
             skuId?: string;
             batchNo?: string;
             /** Format: int32 */
@@ -16673,6 +16712,8 @@ export interface components {
             warehouseId?: string;
             skuId?: string;
             batchNo?: string;
+            /** Format: int64 */
+            binId?: number;
             movementType?: string;
             /** Format: int32 */
             deltaQty?: number;
@@ -17785,6 +17826,37 @@ export interface components {
             size?: number;
             /** Format: int64 */
             total?: number;
+        };
+        ApiResponseListPurchaseReturnSourceDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PurchaseReturnSourceDto"][];
+        };
+        BinOption: {
+            /** Format: int64 */
+            binId?: number;
+            binCode?: string;
+            /** Format: int32 */
+            availableQty?: number;
+        };
+        PurchaseReturnSourceDto: {
+            /** Format: int64 */
+            allocationId?: number;
+            /** Format: int64 */
+            purchaseLineId?: number;
+            /** Format: int64 */
+            purchaseOrderId?: number;
+            warehouseId?: string;
+            skuId?: string;
+            batchNo?: string;
+            /** Format: int32 */
+            receivedQty?: number;
+            /** Format: int32 */
+            returnedQty?: number;
+            /** Format: int32 */
+            availableQty?: number;
+            bins?: components["schemas"]["BinOption"][];
         };
         ApiResponsePageResultPurchaseSuggestionDto: {
             /** Format: int32 */
@@ -34807,6 +34879,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
+                };
+            };
+        };
+    };
+    purchaseReturnSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purchaseOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListPurchaseReturnSourceDto"];
                 };
             };
         };

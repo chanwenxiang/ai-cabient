@@ -128,10 +128,8 @@ class WarehouseBinServiceTest {
         verify(warehouseService).binStockChange(new WarehouseService.BinStockChangeCommand(
                 "WH-001", new WarehouseService.LotSpec("SKU-A", "B1",
                         LocalDate.now().minusDays(2), LocalDate.now().plusDays(60)),
-                6, 1L, "BIN_INBOUND", "1"));
-        assertEquals(1, saved.size());
-        assertEquals(6, saved.get(0).getQuantity());
-        assertEquals(1L, saved.get(0).getBinId());
+                6, 1L, 1L, "BIN_INBOUND", "1"));
+        assertTrue(saved.isEmpty(), "货位库存改由 WarehouseService 同事务维护，不能再重复加分");
     }
 
     @Test

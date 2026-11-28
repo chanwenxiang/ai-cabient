@@ -111,6 +111,7 @@ public class WarehouseTransferService {
                         "调拨行必须填写有效期（收货入库要求 expiry_date 非空）：sku=" + line.skuId()
                                 + " 批次=" + line.batchNo().trim());
             }
+            warehouseService.requireBin(from, line.fromBinId());
         }
         for (CreateWarehouseTransferRequest.Line line : req.lines()) {
             WarehouseTransferLine row = new WarehouseTransferLine();
@@ -119,6 +120,7 @@ public class WarehouseTransferService {
             row.setBatchNo(line.batchNo() == null ? "" : line.batchNo().trim());
             row.setExpiryDate(line.expiryDate());
             row.setQuantity(line.quantity());
+            row.setFromBinId(line.fromBinId());
             lineMapper.insert(row);
         }
         auditService.appendLog(operatorId, "WH_TRANSFER_CREATE", TRANSFER, order.getTransferNo(), from + "->" + to);
@@ -144,7 +146,7 @@ public class WarehouseTransferService {
             warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
                     order.getFromWarehouseId(),
                     new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(), null, line.getExpiryDate()),
-                    -line.getQuantity(), operatorId, "TRANSFER_OUT", String.valueOf(transferId)));
+                    -line.getQuantity(), line.getFromBinId(), operatorId, "TRANSFER_OUT", String.valueOf(transferId)));
         }
         order.setStatus("SHIPPED");
         order.setShippedAt(Instant.now());
@@ -204,10 +206,13 @@ public class WarehouseTransferService {
             int received = res.received();
 
             if (received > 0) {
+                Long toBinId = r == null ? null : r.toBinId();
+                warehouseService.requireBin(order.getToWarehouseId(), toBinId);
                 warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
                         order.getToWarehouseId(),
                         new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(), null, line.getExpiryDate()),
-                        received, operatorId, "TRANSFER_IN", String.valueOf(transferId)));
+                        received, toBinId, operatorId, "TRANSFER_IN", String.valueOf(transferId)));
+                line.setToBinId(toBinId);
             }
             line.setReceivedQty(received);
             line.setLossQty(res.loss());
@@ -228,7 +233,7 @@ public class WarehouseTransferService {
 
     /** V314 单行收货登记。 */
     public record ReceiveLine(Long lineId, Integer receivedQty, Integer lossQty,
-                              String lossReason, String lossNote) {}
+                              String lossReason, String lossNote, Long toBinId) {}
 
     @Transactional
     public WarehouseTransferDto cancel(Long operatorId, Long transferId) {
@@ -286,6 +291,7 @@ public class WarehouseTransferService {
                 .stream()
                 .map(l -> new WarehouseTransferDto.WarehouseTransferLineDto(
                         l.getLineId(), l.getSkuId(), l.getBatchNo(), l.getExpiryDate(), l.getQuantity(),
+                        l.getFromBinId(), l.getToBinId(),
                         l.getReceivedQty(), l.getLossQty(), l.getLossReason(), l.getLossNote()))
                 .toList();
         return new WarehouseTransferDto(

@@ -149,12 +149,15 @@ class ProcurementReceiveWarehouseTest {
                 .thenReturn(List.of(first, second));
 
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                service, "returnPurchaseStockByAllocation", order, line, 10, 1L, "RET-1");
+                service, "returnPurchaseStockByAllocation", order, line, 4, 1L, 11L, 1L, "RET-1");
+        line.setReturnedQty(4);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                service, "returnPurchaseStockByAllocation", order, line, 6, 2L, 22L, 1L, "RET-1");
 
         verify(warehouseService).returnPurchaseStock(
-                "WH-A", "SKU-1", "B1", 4, 1L, "PURCHASE_RETURN", "RET-1");
+                "WH-A", "SKU-1", "B1", 4, 11L, 1L, "PURCHASE_RETURN", "RET-1");
         verify(warehouseService).returnPurchaseStock(
-                "WH-B", "SKU-1", "B2", 6, 1L, "PURCHASE_RETURN", "RET-1");
+                "WH-B", "SKU-1", "B2", 6, 22L, 1L, "PURCHASE_RETURN", "RET-1");
         assertEquals(4, first.getReturnedQty());
         assertEquals(6, second.getReturnedQty());
     }
@@ -169,11 +172,11 @@ class ProcurementReceiveWarehouseTest {
         org.springframework.web.server.ResponseStatusException error = assertThrows(
                 org.springframework.web.server.ResponseStatusException.class,
                 () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                        service, "returnPurchaseStockByAllocation", order, line, 1, 1L, "RET-1"));
+                        service, "returnPurchaseStockByAllocation", order, line, 1, 1L, 11L, 1L, "RET-1"));
 
         assertEquals(409, error.getStatusCode().value());
         verify(warehouseService, org.mockito.Mockito.never()).returnPurchaseStock(
-                any(), any(), any(), anyInt(), anyLong(), any(), any());
+                any(), any(), any(), anyInt(), any(), anyLong(), any(), any());
     }
 
     @Test

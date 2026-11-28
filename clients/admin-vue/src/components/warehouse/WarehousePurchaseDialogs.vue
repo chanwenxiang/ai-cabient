@@ -373,14 +373,35 @@
             class-name="col-status"
             label-class-name="col-status"
           />
+          <el-table-column label="仓库" min-width="140" class-name="col-text">
+            <template #default="{ row }">{{ warehouseName(String(row.warehouseId || '')) }}</template>
+          </el-table-column>
           <el-table-column
+            prop="availableQty"
             label="可退"
             width="72"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
-          >
-            <template #default="{ row }">{{ row.maxQty ?? '暂无' }}</template>
+          />
+          <el-table-column label="来源货位" min-width="150" class-name="col-text">
+            <template #default="{ row }">
+              <el-select
+                v-model="row.sourceBinId"
+                filterable
+                clearable
+                placeholder="必须选择"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="bin in row.bins || []"
+                  :key="bin.binId"
+                  :label="`${bin.binCode}（可用 ${bin.availableQty}）`"
+                  :value="bin.binId"
+                  :disabled="bin.availableQty < row.quantity"
+                />
+              </el-select>
+            </template>
           </el-table-column>
           <el-table-column
             label="本次退货"
@@ -393,7 +414,7 @@
               <el-input-number
                 v-model="row.quantity"
                 :min="0"
-                :max="row.maxQty"
+                :max="row.availableQty"
                 controls-position="right"
               />
             </template>

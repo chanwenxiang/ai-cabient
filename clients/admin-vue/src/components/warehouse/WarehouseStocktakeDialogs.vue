@@ -64,6 +64,9 @@
       <el-table-column label="商品" min-width="170">
         <template #default="{ row }">{{ row.skuName }}</template>
       </el-table-column>
+      <el-table-column prop="binCode" label="货位" min-width="100">
+        <template #default="{ row }">{{ row.binCode || '无货位历史库存' }}</template>
+      </el-table-column>
       <el-table-column prop="batchNo" label="批次" min-width="130" />
       <el-table-column prop="productionDate" label="生产日期" min-width="110" />
       <el-table-column prop="expiryDate" label="到期日" min-width="110" />

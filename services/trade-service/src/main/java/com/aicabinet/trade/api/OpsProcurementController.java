@@ -5,6 +5,7 @@ import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.ProcurementService;
+import com.aicabinet.trade.service.PurchaseReturnSourceService;
 import com.aicabinet.trade.service.PurchaseSuggestionService;
 import com.aicabinet.trade.service.SupplierPayableService;
 import com.aicabinet.trade.service.SupplierReconciliationService;
@@ -22,17 +23,20 @@ import java.util.List;
 public class OpsProcurementController {
 
     private final ProcurementService procurementService;
+    private final PurchaseReturnSourceService purchaseReturnSourceService;
     private final PurchaseSuggestionService purchaseSuggestionService;
     private final SupplierPayableService supplierPayableService;
     private final SupplierReconciliationService supplierReconciliationService;
     private final AdminAuditService auditService;
 
     public OpsProcurementController(ProcurementService procurementService,
+                                    PurchaseReturnSourceService purchaseReturnSourceService,
                                     PurchaseSuggestionService purchaseSuggestionService,
                                     SupplierPayableService supplierPayableService,
                                     SupplierReconciliationService supplierReconciliationService,
                                     AdminAuditService auditService) {
         this.procurementService = procurementService;
+        this.purchaseReturnSourceService = purchaseReturnSourceService;
         this.purchaseSuggestionService = purchaseSuggestionService;
         this.supplierPayableService = supplierPayableService;
         this.supplierReconciliationService = supplierReconciliationService;
@@ -84,6 +88,15 @@ public class OpsProcurementController {
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(procurementService.listPurchaseOrdersPage(
                 operatorId(request), q, warehouseId, returnableOnly, excludeTestRef, page, size));
+    }
+
+    @RequiresPermissions("ops:procurement:list")
+    @GetMapping("/purchase-orders/{purchaseOrderId}/return-sources")
+    public ApiResponse<List<PurchaseReturnSourceDto>> purchaseReturnSources(
+            HttpServletRequest request,
+            @PathVariable Long purchaseOrderId) {
+        return ApiResponse.ok(purchaseReturnSourceService.listSources(
+                operatorId(request), purchaseOrderId));
     }
 
     @RequiresPermissions("ops:procurement:list")

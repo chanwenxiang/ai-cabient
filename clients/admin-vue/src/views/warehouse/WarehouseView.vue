@@ -715,6 +715,8 @@
         :saving="saving"
         v-model:transfer-form="transferForm"
         :warehouses="warehouses"
+        :from-bin-options="fromBinOptions"
+        @load-from-bins="loadFromBins"
         @save-transfer="saveTransfer"
       />
 
@@ -982,7 +984,8 @@ function openTransferReceive(row: Row) {
       skuId: l.skuId,
       batchNo: l.batchNo,
       quantity: Number(l.quantity) || 0
-    }))
+    })),
+    String(row.toWarehouseId || '')
   );
 }
 
@@ -1634,6 +1637,7 @@ const {
   purchaseFieldErrors,
   receiveForm,
   returnForm,
+  returnSources,
   managedPurchaseWarehouses,
   clearPurchaseLineError,
   patchPurchaseOrderRow,
@@ -1746,7 +1750,9 @@ const {
 const {
   transferDialog,
   transferForm,
+  fromBinOptions,
   openTransferCreate,
+  loadFromBins,
   saveTransfer,
   shipTransfer,
   receiveTransfer,

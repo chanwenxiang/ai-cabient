@@ -71,7 +71,7 @@ class WarehouseOutboundCancelledGuardTest {
                 deviceSlotService, salesVelocityService, inTransitService, inventoryLotService,
                 distributedLockService, displaySnapshotHelper,
                 null /*deviceInfo*/, null /*supplierId*/, null /*userInfo*/, null /*permission*/,
-                null /*scope*/, null /*audit*/, warehouseManagerRepository,
+                null /*scope*/, null /*audit*/, warehouseManagerRepository, null /*bin*/,
                 org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinStockMapper.class), null /*self*/);
         lenient().when(distributedLockService.tryLock(any(), anyLong(), anyLong())).thenReturn(true);
     }

@@ -58,7 +58,7 @@ class InventoryOpsConcurrencyTest {
                 .thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.writeOff(1L, new WriteOffRequest("CAB-INV", null, "SKU1", null, 1, "EXPIRED", null, null, null, null)));
+                () -> service.writeOff(1L, new WriteOffRequest("CAB-INV", null, null, "SKU1", null, 1, "EXPIRED", null, null, null, null)));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
@@ -75,7 +75,7 @@ class InventoryOpsConcurrencyTest {
                 .when(merchantScopeService).requireDeviceAccess(1L, "CAB-OUT");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.writeOff(1L, new WriteOffRequest("CAB-OUT", null, "SKU1", null, 1, "EXPIRED", null, null, null, null)));
+                () -> service.writeOff(1L, new WriteOffRequest("CAB-OUT", null, null, "SKU1", null, 1, "EXPIRED", null, null, null, null)));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         org.mockito.Mockito.verifyNoInteractions(distributedLockService);

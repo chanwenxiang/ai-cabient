@@ -6,6 +6,8 @@ import java.time.LocalDate;
 public record StocktakeLineDto(
         Long lineId,
         Long stocktakeId,
+        Long binId,
+        String binCode,
         String skuId,
         String skuName,
         String batchNo,

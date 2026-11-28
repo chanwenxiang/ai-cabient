@@ -16,6 +16,7 @@ export interface ReceiveLineInput {
   lossQty: number;
   lossReason?: string;
   lossNote?: string;
+  toBinId?: string | number | null;
 }
 
 export type UseWarehouseTransfersDeps = {
@@ -32,9 +33,11 @@ export type UseWarehouseTransfersDeps = {
  */
 export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   const transferDialog = ref(false);
+  const fromBinOptions = ref<WarehouseTransferRow[]>([]);
   const transferForm = reactive({
     fromWarehouseId: '',
     toWarehouseId: '',
+    fromBinId: null as string | number | null,
     notes: '',
     skuId: '',
     batchNo: '',
@@ -46,6 +49,7 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
     Object.assign(transferForm, {
       fromWarehouseId: deps.warehouses.value[0]?.warehouseId || '',
       toWarehouseId: deps.warehouses.value[1]?.warehouseId || '',
+      fromBinId: null,
       notes: '',
       skuId: '',
       batchNo: '',
@@ -54,6 +58,30 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
     });
     await deps.loadWarehousesSoft();
     transferDialog.value = true;
+    await loadFromBins();
+  }
+
+  async function loadFromBins() {
+    fromBinOptions.value = [];
+    transferForm.fromBinId = null;
+    if (!transferForm.fromWarehouseId || !transferForm.skuId.trim() || !transferForm.batchNo.trim()) {
+      return;
+    }
+    const query = new URLSearchParams({
+      warehouseId: transferForm.fromWarehouseId,
+      page: '0',
+      size: '100'
+    });
+    const response = await api.request(AdminEndpoints.warehouseBinsStock(query), 'GET');
+    const rows = Array.isArray(response)
+      ? response
+      : (response as { items?: WarehouseTransferRow[] }).items || [];
+    fromBinOptions.value = rows.filter(
+      (row: WarehouseTransferRow) =>
+        String(row.skuId) === transferForm.skuId.trim() &&
+        String(row.batchNo) === transferForm.batchNo.trim() &&
+        Number(row.quantity) > 0
+    );
   }
 
   async function saveTransfer() {
@@ -69,6 +97,10 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
     // ⇒ 创建期就要求批次/有效期，避免「创建成功、收货 400/500」。
     if (!transferForm.batchNo.trim()) {
       ElMessage.warning('请填写批次号');
+      return;
+    }
+    if (!transferForm.fromBinId) {
+      ElMessage.warning('请选择来源货位');
       return;
     }
     if (!transferForm.expiryDate) {
@@ -95,6 +127,7 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
             skuId: transferForm.skuId.trim(),
             batchNo: transferForm.batchNo.trim(),
             expiryDate: transferForm.expiryDate,
+            fromBinId: transferForm.fromBinId,
             quantity: transferForm.quantity
           }
         ]
@@ -200,7 +233,9 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   return {
     transferDialog,
     transferForm,
+    fromBinOptions,
     openTransferCreate,
+    loadFromBins,
     saveTransfer,
     shipTransfer,
     receiveTransfer,

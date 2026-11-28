@@ -23,6 +23,8 @@ public record WarehouseTransferDto(
             String batchNo,
             LocalDate expiryDate,
             int quantity,
+            Long fromBinId,
+            Long toBinId,
             /** V314：实收数量。 */
             int receivedQty,
             /** V314：在途损耗数量（发运 − 实收）。 */

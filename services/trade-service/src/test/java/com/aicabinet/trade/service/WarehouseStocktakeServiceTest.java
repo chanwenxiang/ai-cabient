@@ -44,6 +44,8 @@ class WarehouseStocktakeServiceTest {
     @Mock private WarehouseStocktakeLineMapper lineRepository;
     @Mock private WarehouseMapper warehouseRepository;
     @Mock private WarehouseInventoryMapper inventoryRepository;
+    @Mock private com.aicabinet.trade.mapper.WarehouseBinMapper binRepository;
+    @Mock private com.aicabinet.trade.mapper.WarehouseBinStockMapper binStockRepository;
     @Mock private SkuCatalogMapper skuCatalogRepository;
     @Mock private WarehouseService warehouseService;
     @Mock private DistributedLockService distributedLockService;
@@ -53,10 +55,44 @@ class WarehouseStocktakeServiceTest {
     @BeforeEach
     void setUp() {
         service = new WarehouseStocktakeService(permissionService, stocktakeRepository,
-                lineRepository, warehouseRepository, inventoryRepository, skuCatalogRepository,
+                lineRepository, warehouseRepository, inventoryRepository,
+                binRepository, binStockRepository, skuCatalogRepository,
                 warehouseService, distributedLockService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(any(), eq(60L), eq(5L))).thenReturn(true);
+    }
+
+    @Test
+    void create_shouldSplitStocktakeLinesByBinAndKeepUnallocatedReadOnly() {
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(warehouse()));
+        when(inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc("WH-001"))
+                .thenReturn(List.of(inventory("SKU-A", "B1", 10)));
+        com.aicabinet.trade.domain.WarehouseBinStock binA = binStock(1L, 4);
+        com.aicabinet.trade.domain.WarehouseBinStock binB = binStock(2L, 2);
+        when(binStockRepository.findByWarehouseIdAndSkuIdAndBatchNo("WH-001", "SKU-A", "B1"))
+                .thenReturn(List.of(binA, binB));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+        stubInMemoryLines();
+
+        var dto = service.create(1L, new CreateStocktakeRequest("WH-001", "OPEN", null));
+
+        assertEquals(10, dto.bookQty());
+        assertEquals(3, dto.lines().size());
+        assertEquals(1L, dto.lines().get(0).binId());
+        assertEquals(2L, dto.lines().get(1).binId());
+        assertNull(dto.lines().get(2).binId());
+        assertEquals(4, dto.lines().get(0).bookQty());
+        assertEquals(2, dto.lines().get(1).bookQty());
+        assertEquals(4, dto.lines().get(2).bookQty());
+    }
+
+    private static com.aicabinet.trade.domain.WarehouseBinStock binStock(long binId, int qty) {
+        com.aicabinet.trade.domain.WarehouseBinStock row = new com.aicabinet.trade.domain.WarehouseBinStock();
+        row.setBinId(binId);
+        row.setSkuId("SKU-A");
+        row.setBatchNo("B1");
+        row.setQuantity(qty);
+        return row;
     }
 
     @Test
@@ -145,6 +181,7 @@ class WarehouseStocktakeServiceTest {
     void adjust_shouldApplyWarehouseAdjustment() {
         WarehouseStocktake st = stocktake("COMPLETED");
         WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setBinId(5L);
         when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
         when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
         when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
@@ -153,7 +190,7 @@ class WarehouseStocktakeServiceTest {
 
         verify(warehouseService).adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                 "WH-001", new WarehouseService.LotSpec("SKU-A", "B1", null, null),
-                7, 1L, 1L, line.getDiffReason()));
+                7, 5L, 1L, 1L, line.getDiffReason()));
         assertEquals("ADJUSTED", line.getStatus());
         assertEquals("ADJUSTED", st.getStatus());
         assertEquals(0, dto.diffLineCount());
@@ -269,6 +306,7 @@ class WarehouseStocktakeServiceTest {
         WarehouseStocktakeLine l = new WarehouseStocktakeLine();
         l.setLineId(1L);
         l.setStocktakeId(st.getStocktakeId());
+        l.setBinId(5L);
         l.setSkuId(skuId);
         l.setBatchNo(batchNo);
         l.setBookQty(book);

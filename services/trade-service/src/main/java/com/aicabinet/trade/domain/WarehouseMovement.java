@@ -17,6 +17,7 @@ public class WarehouseMovement {
     private String warehouseId;
     private String skuId;
     private String batchNo;
+    private Long binId;
     private String movementType;
     private int deltaQty;
     private String refType;

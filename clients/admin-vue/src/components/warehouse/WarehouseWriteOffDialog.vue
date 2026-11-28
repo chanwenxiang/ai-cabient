@@ -30,8 +30,10 @@ export interface WriteOffTarget {
 const visible = ref(false);
 const saving = ref(false);
 const target = ref<WriteOffTarget | null>(null);
+const binOptions = ref<Array<{ binId: string | number; binCode?: string; quantity: number }>>([]);
 
 const form = reactive({
+  binId: null as string | number | null,
   quantity: 1,
   /** 复用后端白名单（InventoryOpsService.WRITE_OFF_REASONS） */
   reason: 'DAMAGED',
@@ -76,9 +78,11 @@ const PARTIES = [
 
 const maxQty = computed(() => target.value?.quantity ?? null);
 
-function open(t: WriteOffTarget) {
+async function open(t: WriteOffTarget) {
   target.value = t;
+  binOptions.value = [];
   Object.assign(form, {
+    binId: null,
     quantity: 1,
     reason: 'DAMAGED',
     reasonCategory: '',
@@ -87,12 +91,34 @@ function open(t: WriteOffTarget) {
     claimAmountYuan: ''
   });
   visible.value = true;
+  try {
+    const query = new URLSearchParams({ warehouseId: t.warehouseId, page: '0', size: '100' });
+    const response = await api.request(AdminEndpoints.warehouseBinsStock(query), 'GET');
+    const rows = Array.isArray(response)
+      ? response
+      : (response as { items?: Array<Record<string, unknown>> }).items || [];
+    binOptions.value = rows.filter(
+      (row: Record<string, unknown>) =>
+        String(row.skuId) === t.skuId &&
+        String(row.batchNo) === String(t.batchNo || '') &&
+        Number(row.quantity) > 0
+    );
+    if (!binOptions.value.length) {
+      ElMessage.warning('该批次暂无货位库存，请先入库到货位后再报损');
+    }
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '读取货位库存失败'));
+  }
 }
 
 async function save() {
   const t = target.value;
   if (!t) return;
   const qty = Number(form.quantity);
+  if (!form.binId) {
+    ElMessage.warning('请选择报损来源货位');
+    return;
+  }
   if (!Number.isFinite(qty) || qty <= 0) {
     ElMessage.warning('报损数量须大于 0');
     return;
@@ -118,6 +144,7 @@ async function save() {
       // 后端有 CHECK「deviceId 与 warehouseId 恰好填一个」兜底。
       deviceId: null,
       warehouseId: t.warehouseId,
+      binId: form.binId,
       skuId: t.skuId,
       batchNo: t.batchNo || undefined,
       quantity: qty,
@@ -168,6 +195,16 @@ defineExpose({ open });
             现存 {{ maxQty }}
           </span>
         </div>
+      </el-form-item>
+      <el-form-item label="来源货位" required>
+        <el-select v-model="form.binId" filterable style="width: 100%" placeholder="选择货位">
+          <el-option
+            v-for="bin in binOptions"
+            :key="bin.binId"
+            :label="`${bin.binCode || bin.binId}（现存 ${bin.quantity}）`"
+            :value="bin.binId"
+          />
+        </el-select>
       </el-form-item>
       <el-form-item label="报损数量">
         <el-input-number v-model="form.quantity" :min="1" :max="maxQty ?? 99999" />

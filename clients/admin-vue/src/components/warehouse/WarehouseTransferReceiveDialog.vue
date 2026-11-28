@@ -26,7 +26,12 @@ const visible = ref(false);
 const saving = ref(false);
 const transferId = ref<string | number | null>(null);
 const transferNo = ref('');
-type ReceiveRow = TransferLine & { receivedQty: number; lossReason?: string };
+type ReceiveRow = TransferLine & {
+  receivedQty: number;
+  lossReason?: string;
+  toBinId?: string | number | null;
+  bins?: Array<{ binId: string | number; binCode?: string; quantity: number }>;
+};
 const lines = ref<ReceiveRow[]>([]);
 
 const LOSS_REASONS = [
@@ -52,13 +57,29 @@ function lossOf(l: ReceiveRow): number {
 const totalLoss = computed(() => lines.value.reduce((s, l) => s + lossOf(l), 0));
 const hasLoss = computed(() => totalLoss.value > 0);
 
-function open(id: string | number, no: string, rawLines: TransferLine[]) {
+async function open(
+  id: string | number,
+  no: string,
+  rawLines: TransferLine[],
+  toWarehouseId: string
+) {
   transferId.value = id;
   transferNo.value = no;
+  const query = new URLSearchParams({ warehouseId: toWarehouseId, page: '0', size: '100' });
+  const response = await api.request(AdminEndpoints.warehouseBinsStock(query), 'GET');
+  const rows = Array.isArray(response)
+    ? response
+    : (response as { items?: Array<Record<string, unknown>> }).items || [];
   lines.value = (rawLines || []).map((l) => ({
     ...l,
-    // 默认实收 = 发运（全到），运营只需在有损耗的行改数字
-    receivedQty: Number(l.quantity) || 0
+    receivedQty: Number(l.quantity) || 0,
+    toBinId: null,
+    bins: rows.filter(
+      (bin: Record<string, unknown>) =>
+        String(bin.skuId) === String(l.skuId) &&
+        String(bin.batchNo) === String(l.batchNo) &&
+        Number(bin.quantity) > 0
+    )
   }));
   visible.value = true;
 }
@@ -73,6 +94,10 @@ async function save() {
     }
     if (l.receivedQty > Number(l.quantity)) {
       ElMessage.warning(`实收不能大于发运数量（${l.quantity}）`);
+      return;
+    }
+    if (l.receivedQty > 0 && !l.toBinId) {
+      ElMessage.warning(`${l.skuId || '有行'} 请选择入库货位`);
       return;
     }
     // 占位符写着「必填」就别偷偷替人填 OTHER：宁可当场拦下（后端也要求有损必有因）
@@ -92,7 +117,8 @@ async function save() {
           // 损耗仍显式传（与服务端算出的 derived 保持一致），
           // 服务端会比对：手填的 loss 与「发运−实收」不符会 400
           lossQty: loss,
-          lossReason: loss > 0 ? l.lossReason : undefined
+          lossReason: loss > 0 ? l.lossReason : undefined,
+          toBinId: l.receivedQty > 0 ? l.toBinId : undefined
         };
       })
     });
@@ -140,6 +166,25 @@ defineExpose({ open });
           <span :style="lossOf(row) > 0 ? 'color: var(--el-color-danger); font-weight: 600' : ''">
             {{ lossOf(row) }}
           </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="入库货位" min-width="150">
+        <template #default="{ row }">
+          <el-select
+            v-if="row.receivedQty > 0"
+            v-model="row.toBinId"
+            size="small"
+            placeholder="必须选择"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="bin in row.bins || []"
+              :key="bin.binId"
+              :label="`${bin.binCode || bin.binId}（现存 ${bin.quantity}）`"
+              :value="bin.binId"
+            />
+          </el-select>
+          <span v-else style="color: var(--el-text-color-placeholder)">—</span>
         </template>
       </el-table-column>
       <el-table-column label="损耗原因" min-width="150">

@@ -76,6 +76,7 @@ public class WarehouseService {
     private final MerchantScopeService merchantScopeService;
     private final AdminAuditService auditService;
     private final WarehouseManagerMapper warehouseManagerRepository;
+    private final WarehouseBinMapper binRepository;
     private final WarehouseBinStockMapper binStockRepository;
     private final WarehouseService self;
 
@@ -103,6 +104,7 @@ public class WarehouseService {
                             MerchantScopeService merchantScopeService,
                             AdminAuditService auditService,
                             WarehouseManagerMapper warehouseManagerRepository,
+                            WarehouseBinMapper binRepository,
                             WarehouseBinStockMapper binStockRepository,
                             @Lazy WarehouseService self) {
         this.warehouseRepository = warehouseRepository;
@@ -129,6 +131,7 @@ public class WarehouseService {
         this.merchantScopeService = merchantScopeService;
         this.auditService = auditService;
         this.warehouseManagerRepository = warehouseManagerRepository;
+        this.binRepository = binRepository;
         this.binStockRepository = binStockRepository;
         this.self = self;
     }
@@ -310,17 +313,18 @@ public class WarehouseService {
 
     @Transactional
     public void returnPurchaseStock(String warehouseId, String skuId, String batchNo, int qty,
-                                    Long operatorId, String refType, String refId) {
+                                    Long binId, Long operatorId, String refType, String refId) {
         if (qty <= 0) {
             throw badRequest(QUANTITY_MUST_BE_POSITIVE);
         }
         String wh = resolveWarehouseId(warehouseId);
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
-        // 审计批次4：采购退货扣仓同受管仓校验（与 receivePurchaseStock 对称）。
         requireManagedOutboundWarehouse(wh);
+        requireBin(wh, binId);
         deductWarehouseStock(wh, skuId, batchNo, qty);
+        deductBinStock(binId, skuId, batchNo, qty);
         recordWarehouseMovement(wh, skuId, batchNo,
-                new MovementSpec("PURCHASE_RETURN", -qty, refType, refId, operatorId));
+                new MovementSpec("PURCHASE_RETURN", -qty, refType, refId, operatorId, binId));
     }
 
     /**
@@ -335,6 +339,7 @@ public class WarehouseService {
         String wh = resolveWarehouseId(command.warehouseId());
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         LotSpec lot = command.lot();
+        requireBin(wh, command.binId());
         runWithStockLock(wh, lot.skuId(), lot.batchNo(), () -> {
             WarehouseInventory inv = inventoryRepository
                     .findByWarehouseIdAndSkuIdAndBatchNoForUpdate(wh, lot.skuId(), lot.batchNo())
@@ -366,8 +371,15 @@ public class WarehouseService {
             if (inv.getProductionDate() == null) inv.setProductionDate(lot.productionDate());
             if (inv.getExpiryDate() == null) inv.setExpiryDate(lot.expiryDate());
             inventoryRepository.save(inv);
+            if (delta > 0) {
+                addBinStock(command.binId(), lot.skuId(), lot.batchNo(),
+                        lot.productionDate(), lot.expiryDate(), delta);
+            } else {
+                deductBinStock(command.binId(), lot.skuId(), lot.batchNo(), -delta);
+            }
             recordWarehouseMovement(wh, lot.skuId(), lot.batchNo(),
-                    new MovementSpec("STOCKTAKE", delta, "STOCKTAKE", String.valueOf(command.stocktakeId()), command.operatorId()));
+                    new MovementSpec("STOCKTAKE", delta, "STOCKTAKE", String.valueOf(command.stocktakeId()),
+                            command.operatorId(), command.binId()));
             return null;
         });
     }
@@ -375,7 +387,7 @@ public class WarehouseService {
     public record LotSpec(String skuId, String batchNo, LocalDate productionDate, LocalDate expiryDate) {}
 
     public record StocktakeAdjustCommand(String warehouseId, LotSpec lot, int countedQty,
-                                         Long operatorId, Long stocktakeId,
+                                         Long binId, Long operatorId, Long stocktakeId,
                                          /** V312盘点差异原因分类；null = 未分类（不强制填）。 */
                                          String diffReason) {}
 
@@ -388,20 +400,25 @@ public class WarehouseService {
         String wh = resolveWarehouseId(command.warehouseId());
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         LotSpec lot = command.lot();
+        requireBin(wh, command.binId());
         if (command.deltaQty() > 0) {
             // MA-109：入库方向与 inbound 三处同闸——P2-8 治理原只罩三个入口，
             // 货位入库/调拨收货复用本原语时显式传无主仓照样进（库存搁浅）
             requireManagedOutboundWarehouse(wh);
             addWarehouseStock(wh, lot.skuId(), lot.batchNo(), lot.productionDate(), lot.expiryDate(), command.deltaQty());
+            addBinStock(command.binId(), lot.skuId(), lot.batchNo(),
+                    lot.productionDate(), lot.expiryDate(), command.deltaQty());
         } else {
             deductWarehouseStock(wh, lot.skuId(), lot.batchNo(), -command.deltaQty());
+            deductBinStock(command.binId(), lot.skuId(), lot.batchNo(), -command.deltaQty());
         }
         recordWarehouseMovement(wh, lot.skuId(), lot.batchNo(),
-                new MovementSpec("BIN_STOCK", command.deltaQty(), command.refType(), command.refId(), command.operatorId()));
+                new MovementSpec("BIN_STOCK", command.deltaQty(), command.refType(), command.refId(),
+                        command.operatorId(), command.binId()));
     }
 
     public record BinStockChangeCommand(String warehouseId, LotSpec lot, int deltaQty,
-                                        Long operatorId, String refType, String refId) {}
+                                        Long binId, Long operatorId, String refType, String refId) {}
 
     @Transactional(readOnly = true)
     public List<ReplenishmentSuggestDto> suggestForDevice(String deviceId) {
@@ -980,10 +997,16 @@ public class WarehouseService {
                                 java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
                 .toList();
         for (WarehouseOutboundLine line : lines) {
+            if (line.getBinId() == null && !binStockRepository
+                    .findByWarehouseIdAndSkuIdAndBatchNo(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo())
+                    .isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该批次已有货位库存，出库前必须分配货位");
+            }
             deductWarehouseStock(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(), line.getQuantity());
             recordWarehouseMovement(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(),
                     new MovementSpec("OUTBOUND_SHIP", -line.getQuantity(), "WAREHOUSE_OUTBOUND",
-                            String.valueOf(outboundId), operatorId));
+                            String.valueOf(outboundId), operatorId, line.getBinId()));
             deductBinStock(line);
             line.setHandoverStatus(IN_TRANSIT);
             outboundLineRepository.save(line);
@@ -999,21 +1022,55 @@ public class WarehouseService {
     }
 
     private void deductBinStock(WarehouseOutboundLine line) {
-        if (line.getBinId() == null) {
-            return;
+        if (line.getBinId() != null) {
+            deductBinStock(line.getBinId(), line.getSkuId(), line.getBatchNo(), line.getQuantity());
         }
+    }
+
+    private void deductBinStock(Long binId, String skuId, String batchNo, int qty) {
         WarehouseBinStock row = binStockRepository
-                .findByBinIdAndSkuIdAndBatchNoForUpdate(
-                        line.getBinId(), line.getSkuId(), line.getBatchNo())
+                .findByBinIdAndSkuIdAndBatchNoForUpdate(binId, skuId, batchNo)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
-                        "货位库存已变化，请刷新后重新领货出库"));
-        if (row.getQuantity() < line.getQuantity()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "货位库存不足，请刷新后重新领货出库");
+                        "货位库存已变化，请刷新后重试"));
+        if (row.getQuantity() < qty) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "货位库存不足，请刷新后重试");
         }
-        row.setQuantity(row.getQuantity() - line.getQuantity());
+        row.setQuantity(row.getQuantity() - qty);
         row.setUpdatedAt(Instant.now());
         binStockRepository.save(row);
+    }
+
+    private void addBinStock(Long binId, String skuId, String batchNo,
+                             LocalDate productionDate, LocalDate expiryDate, int qty) {
+        WarehouseBinStock row = binStockRepository
+                .findByBinIdAndSkuIdAndBatchNoForUpdate(binId, skuId, batchNo)
+                .orElseGet(() -> {
+                    WarehouseBinStock created = new WarehouseBinStock();
+                    created.setBinId(binId);
+                    created.setSkuId(skuId);
+                    created.setBatchNo(batchNo);
+                    created.setProductionDate(productionDate);
+                    created.setExpiryDate(expiryDate);
+                    created.setQuantity(0);
+                    return created;
+                });
+        row.setQuantity(row.getQuantity() + qty);
+        if (productionDate != null) row.setProductionDate(productionDate);
+        if (expiryDate != null) row.setExpiryDate(expiryDate);
+        row.setUpdatedAt(Instant.now());
+        binStockRepository.save(row);
+    }
+
+    WarehouseBin requireBin(String warehouseId, Long binId) {
+        if (binId == null) {
+            throw badRequest("必须选择货位");
+        }
+        WarehouseBin bin = binRepository.findById(binId)
+                .orElseThrow(() -> badRequest("货位不存在"));
+        if (!warehouseId.equals(bin.getWarehouseId()) || !"ACTIVE".equalsIgnoreCase(bin.getStatus())) {
+            throw badRequest("货位不属于当前仓库或已停用");
+        }
+        return bin;
     }
 
     private void restoreBinStock(WarehouseOutboundLine line) {
@@ -1630,6 +1687,7 @@ public class WarehouseService {
         entity.setWarehouseId(warehouseId);
         entity.setSkuId(skuId);
         entity.setBatchNo(batchNo);
+        entity.setBinId(movement.binId());
         entity.setMovementType(movement.movementType());
         entity.setDeltaQty(movement.deltaQty());
         entity.setRefType(movement.refType());
@@ -1638,7 +1696,12 @@ public class WarehouseService {
         movementRepository.save(entity);
     }
 
-    private record MovementSpec(String movementType, int deltaQty, String refType, String refId, Long operatorId) {}
+    private record MovementSpec(String movementType, int deltaQty, String refType, String refId,
+                                Long operatorId, Long binId) {
+        private MovementSpec(String movementType, int deltaQty, String refType, String refId, Long operatorId) {
+            this(movementType, deltaQty, refType, refId, operatorId, null);
+        }
+    }
 
     private void validateInboundLine(WarehouseInboundLineDto dto) {
         if (dto.skuId() == null || dto.skuId().isBlank()) throw badRequest("skuId required");
@@ -2086,6 +2149,7 @@ public class WarehouseService {
                 movement.getWarehouseId(),
                 movement.getSkuId(),
                 movement.getBatchNo(),
+                movement.getBinId(),
                 movement.getMovementType(),
                 movement.getDeltaQty(),
                 movement.getRefType(),

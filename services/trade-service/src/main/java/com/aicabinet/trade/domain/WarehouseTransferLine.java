@@ -19,6 +19,8 @@ public class WarehouseTransferLine {
     private String batchNo = "";
     private LocalDate expiryDate;
     private int quantity;
+    private Long fromBinId;
+    private Long toBinId;
 
     /**
      * V314：实收数量。DB CHECK 保证 {@code receivedQty + lossQty == quantity}。

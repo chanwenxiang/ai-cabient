@@ -40,6 +40,8 @@ public record CreatePurchaseReturnRequest(
 ) {
     public record PurchaseReturnLineRequest(
             @NotNull Long purchaseLineId,
+            @NotNull Long sourceAllocationId,
+            @NotNull Long sourceBinId,
             int quantity
     ) {}
 }

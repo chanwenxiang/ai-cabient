@@ -34,6 +34,7 @@ import static org.mockito.Mockito.when;
 class OpsProcurementControllerTest {
 
     @Mock ProcurementService procurementService;
+    @Mock com.aicabinet.trade.service.PurchaseReturnSourceService purchaseReturnSourceService;
     @Mock PurchaseSuggestionService purchaseSuggestionService;
     @Mock SupplierPayableService supplierPayableService;
     @Mock SupplierReconciliationService supplierReconciliationService;
@@ -45,7 +46,7 @@ class OpsProcurementControllerTest {
     @BeforeEach
     void setUp() {
         controller = new OpsProcurementController(
-                procurementService, purchaseSuggestionService, supplierPayableService,
+                procurementService, purchaseReturnSourceService, purchaseSuggestionService, supplierPayableService,
                 supplierReconciliationService, auditService);
     }
 

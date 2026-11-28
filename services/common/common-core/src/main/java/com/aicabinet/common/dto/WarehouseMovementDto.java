@@ -7,6 +7,7 @@ public record WarehouseMovementDto(
         String warehouseId,
         String skuId,
         String batchNo,
+        Long binId,
         String movementType,
         int deltaQty,
         String refType,

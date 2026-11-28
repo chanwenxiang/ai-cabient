@@ -236,6 +236,16 @@ public class SupplierPayableService {
                 "收货累加应付");
     }
 
+    @Transactional
+    public void assertPurchaseOrderNotPaid(Long purchaseOrderId) {
+        SupplierPayable payable = payableRepository.findByPurchaseOrderIdForUpdate(purchaseOrderId)
+                .orElse(null);
+        if (payable != null && payable.getPaidAmountCents() > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该采购单已有付款，不能直接退货；请先走供应商退款或人工资金处理");
+        }
+    }
+
     /** 采购退货冲减应付金额；金额归零后关闭应付单。 */
     @Transactional
     public void recordReturn(Long operatorId, PurchaseOrder order, long returnedValueCents) {

@@ -121,6 +121,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     defective: null,
     lines: []
   });
+  const returnSources = ref<WarehousePurchaseRow[]>([]);
 
   function newLine() {
     return {
@@ -423,28 +424,31 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       returnForm.reasonCategory = null;
       returnForm.responsibleParty = null;
       returnForm.defective = null;
-      if (first) onReturnPoChange(first.purchaseOrderId);
+      if (first) await onReturnPoChange(first.purchaseOrderId);
     } finally {
       deps.dialogBootLoading.value = false;
     }
   }
 
-  function onReturnPoChange(purchaseOrderId: number | string | null) {
-    const po = deps.purchaseOrders.value.find((p) => p.purchaseOrderId === purchaseOrderId);
-    returnForm.lines = (po?.lines || [])
-      .map((line: WarehousePurchaseRow) => {
-        const maxQty = Math.max(0, (line.receivedQty || 0) - (line.returnedQty || 0));
-        return {
-          purchaseLineId: line.lineId,
-          skuId: line.skuId,
-          batchNo: line.batchNo,
-          receivedQty: line.receivedQty || 0,
-          returnedQty: line.returnedQty || 0,
-          maxQty,
-          quantity: maxQty > 0 ? 1 : 0
-        };
-      })
-      .filter((l: WarehousePurchaseRow) => l.maxQty > 0);
+  async function onReturnPoChange(purchaseOrderId: number | string | null) {
+    returnSources.value = [];
+    returnForm.lines = [];
+    if (!purchaseOrderId) return;
+    const rows = await api.request(AdminEndpoints.purchaseReturnSources(purchaseOrderId), 'GET');
+    returnSources.value = Array.isArray(rows)
+      ? rows
+      : (rows as { items?: WarehousePurchaseRow[] }).items || [];
+    returnForm.lines = returnSources.value.map((source: WarehousePurchaseRow) => ({
+      purchaseLineId: source.purchaseLineId,
+      sourceAllocationId: source.allocationId,
+      sourceBinId: null,
+      skuId: source.skuId,
+      batchNo: source.batchNo,
+      warehouseId: source.warehouseId,
+      availableQty: source.availableQty,
+      bins: source.bins || [],
+      quantity: source.availableQty > 0 ? 1 : 0
+    }));
   }
 
   /** 采购退货确认（原 saveReturn） */
@@ -457,6 +461,9 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     );
     if (!lines.length) {
       return ElMessage.warning('请填写退货数量');
+    }
+    if (lines.some((l: WarehousePurchaseRow) => !l.sourceBinId)) {
+      return ElMessage.warning('请为每条退货明细选择来源货位');
     }
     deps.saving.value = true;
     try {
@@ -474,6 +481,8 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         defective: returnForm.defective ?? undefined,
         lines: lines.map((l: WarehousePurchaseRow) => ({
           purchaseLineId: l.purchaseLineId,
+          sourceAllocationId: l.sourceAllocationId,
+          sourceBinId: l.sourceBinId,
           quantity: l.quantity
         }))
       });
@@ -504,6 +513,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     purchaseFieldErrors,
     receiveForm,
     returnForm,
+    returnSources,
     managedPurchaseWarehouses,
     clearPurchaseLineError,
     patchPurchaseOrderRow,

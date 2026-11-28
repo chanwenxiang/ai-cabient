@@ -121,6 +121,15 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseBinFullChainSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        'MA-467 真 PG 实证退货/盘点同事务扣总仓与货位、流水保留 bin_id，错仓货位拒绝且两账不变'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/ScheduledTaskLeaseRenewalIT.java',
     {
       job: 'integration',

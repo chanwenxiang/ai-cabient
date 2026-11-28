@@ -7,6 +7,7 @@ public record WriteOffDto(
         String deviceId,
         /** V313：仓库侧报损时为仓库 ID，设备侧为 null（恰好一边非空）。 */
         String warehouseId,
+        Long binId,
         String skuId,
         String batchNo,
         int quantity,

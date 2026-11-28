@@ -156,4 +156,18 @@ assert(
   'SupplierFundingSafetySqlIT 的 why 必须点名付款只入账一次与退货整事务回滚两条真库判据'
 );
 
+const binFullChain = entries.find(([, rel]) => rel.endsWith('WarehouseBinFullChainSqlIT.java'));
+assert(
+  !!binFullChain,
+  'WarehouseBinFullChainSqlIT 必须在 GUARDED 里登记（货位全链路真库证据）'
+);
+assert(
+  /job:\s*'integration'/.test(binFullChain[2]),
+  'WarehouseBinFullChainSqlIT 是 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /bin_id/.test(binFullChain[2]) && /错仓/.test(binFullChain[2]),
+  'WarehouseBinFullChainSqlIT 的 why 必须点名流水 bin_id 与错仓货位拒绝判据'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

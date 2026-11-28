@@ -5,5 +5,7 @@ public record PurchaseReturnLineDto(
         Long purchaseLineId,
         String skuId,
         String batchNo,
-        int quantity
+        int quantity,
+        Long sourceAllocationId,
+        Long sourceBinId
 ) {}

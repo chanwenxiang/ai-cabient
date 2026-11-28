@@ -94,6 +94,7 @@ public class WriteOffClaimLedgerService {
                 e.getWriteOffId(),
                 e.getDeviceId(),
                 e.getWarehouseId(),
+                e.getBinId(),
                 e.getSkuId(),
                 e.getBatchNo(),
                 e.getQuantity(),

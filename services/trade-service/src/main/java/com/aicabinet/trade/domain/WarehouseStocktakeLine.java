@@ -20,6 +20,7 @@ public class WarehouseStocktakeLine {
     @TableId(type = IdType.AUTO)
     private Long lineId;
     private Long stocktakeId;
+    private Long binId;
     private String skuId;
     private String batchNo;
     private LocalDate productionDate;

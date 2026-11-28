@@ -2,9 +2,11 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.ReplenishmentSuggestDto;
 import com.aicabinet.trade.domain.Warehouse;
+import com.aicabinet.trade.domain.WarehouseBin;
 import com.aicabinet.trade.domain.WarehouseBinStock;
 import com.aicabinet.trade.domain.WarehouseInventory;
 import com.aicabinet.trade.domain.WarehouseManager;
+import com.aicabinet.trade.domain.WarehouseMovement;
 import com.aicabinet.trade.domain.WarehouseOutbound;
 import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.domain.DeviceInfo;
@@ -80,6 +82,7 @@ class WarehouseServiceTest {
     @Mock private MerchantScopeService merchantScopeService;
     @Mock private AdminAuditService auditService;
     @Mock private WarehouseManagerMapper warehouseManagerRepository;
+    @Mock private WarehouseBinMapper binRepository;
     @Mock private WarehouseBinStockMapper binStockRepository;
 
     private WarehouseService warehouseService;
@@ -97,7 +100,7 @@ class WarehouseServiceTest {
                 deviceSlotService, salesVelocityService, inTransitService, inventoryLotService, distributedLockService,
                 displaySnapshotHelper, deviceInfoRepository, null,
                 userInfoRepository, permissionService, merchantScopeService, auditService, warehouseManagerRepository,
-                binStockRepository, null);
+                binRepository, binStockRepository, null);
         org.springframework.test.util.ReflectionTestUtils.setField(warehouseService, "self", warehouseService);
         Warehouse defaultWh = new Warehouse();
         defaultWh.setWarehouseId(TEST_WAREHOUSE_ID);
@@ -111,6 +114,64 @@ class WarehouseServiceTest {
                 .thenReturn(List.of(managerRow(TEST_WAREHOUSE_ID, 9L)));
         when(warehouseManagerRepository.listByWarehouseId("WH-SAT"))
                 .thenReturn(List.of(managerRow("WH-SAT", 40L)));
+    }
+
+    @Test
+    void binStockChange_deductsTotalAndBinTogether() {
+        Warehouse wh = new Warehouse();
+        wh.setWarehouseId(TEST_WAREHOUSE_ID);
+        when(warehouseRepository.findById(TEST_WAREHOUSE_ID)).thenReturn(Optional.of(wh));
+        when(binRepository.findById(1L)).thenReturn(Optional.of(bin(TEST_WAREHOUSE_ID)));
+        WarehouseInventory inv = inventoryLot("SKU-1", "B1", 10, LocalDate.now().plusDays(30));
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(TEST_WAREHOUSE_ID, "SKU-1", "B1"))
+                .thenReturn(Optional.of(inv));
+        WarehouseBinStock binStock = binStock(10);
+        when(binStockRepository.findByBinIdAndSkuIdAndBatchNoForUpdate(1L, "SKU-1", "B1"))
+                .thenReturn(Optional.of(binStock));
+
+        warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
+                TEST_WAREHOUSE_ID, new WarehouseService.LotSpec("SKU-1", "B1", null, inv.getExpiryDate()),
+                -3, 1L, 1L, "TRANSFER_OUT", "9"));
+
+        assertEquals(7, inv.getQuantity());
+        assertEquals(7, binStock.getQuantity());
+        ArgumentCaptor<WarehouseMovement> movement = ArgumentCaptor.forClass(WarehouseMovement.class);
+        verify(movementRepository).save(movement.capture());
+        assertEquals(1L, movement.getValue().getBinId());
+    }
+
+    @Test
+    void binStockChange_rejectsBinFromAnotherWarehouse() {
+        Warehouse wh = new Warehouse();
+        wh.setWarehouseId(TEST_WAREHOUSE_ID);
+        when(warehouseRepository.findById(TEST_WAREHOUSE_ID)).thenReturn(Optional.of(wh));
+        WarehouseBin other = bin("OTHER");
+        other.setBinId(2L);
+        when(binRepository.findById(2L)).thenReturn(Optional.of(other));
+
+        assertThrows(ResponseStatusException.class, () -> warehouseService.binStockChange(
+                new WarehouseService.BinStockChangeCommand(
+                        TEST_WAREHOUSE_ID, new WarehouseService.LotSpec("SKU-1", "B1", null, null),
+                        -1, 2L, 1L, "TRANSFER_OUT", "9")));
+
+        verifyNoInteractions(inventoryRepository, binStockRepository, movementRepository);
+    }
+
+    private static WarehouseBin bin(String warehouseId) {
+        WarehouseBin bin = new WarehouseBin();
+        bin.setBinId(1L);
+        bin.setWarehouseId(warehouseId);
+        bin.setStatus("ACTIVE");
+        return bin;
+    }
+
+    private static WarehouseBinStock binStock(int qty) {
+        WarehouseBinStock row = new WarehouseBinStock();
+        row.setBinId(1L);
+        row.setSkuId("SKU-1");
+        row.setBatchNo("B1");
+        row.setQuantity(qty);
+        return row;
     }
 
     @Test

@@ -9,6 +9,12 @@ import java.util.List;
 
 @Mapper
 public interface PurchaseReceiveAllocationMapper extends BaseTradeMapper<PurchaseReceiveAllocation> {
+    default List<PurchaseReceiveAllocation> findByPurchaseOrderIdOrderByAllocationIdAsc(Long purchaseOrderId) {
+        return selectList(Wrappers.<PurchaseReceiveAllocation>lambdaQuery()
+                .eq(PurchaseReceiveAllocation::getPurchaseOrderId, purchaseOrderId)
+                .orderByAsc(PurchaseReceiveAllocation::getAllocationId));
+    }
+
     default List<PurchaseReceiveAllocation> findByPurchaseLineIdForUpdate(Long purchaseLineId) {
         return selectList(Wrappers.<PurchaseReceiveAllocation>lambdaQuery()
                 .eq(PurchaseReceiveAllocation::getPurchaseLineId, purchaseLineId)

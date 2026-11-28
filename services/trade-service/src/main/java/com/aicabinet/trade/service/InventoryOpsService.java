@@ -121,6 +121,7 @@ public class InventoryOpsService {
                 warehouseId,
                 new WarehouseService.LotSpec(skuId, request.batchNo(), null, null),
                 -Math.abs(request.quantity()),
+                request.binId(),
                 operatorId,
                 "WRITE_OFF", refId));
 
@@ -130,6 +131,7 @@ public class InventoryOpsService {
         //   check:mybatis-null-clear（set(null)+save 是「清列误用」的典型形态）。
         //   DB 侧由 ck_write_off_location 保证「恰好一边非空」。
         entry.setWarehouseId(warehouseId);
+        entry.setBinId(request.binId());
         entry.setSkuId(skuId);
         entry.setBatchNo(request.batchNo());
         entry.setQuantity(request.quantity());
@@ -209,6 +211,7 @@ public class InventoryOpsService {
                 entry.getWriteOffId(),
                 entry.getDeviceId(),
                 entry.getWarehouseId(),
+                entry.getBinId(),
                 entry.getSkuId(),
                 entry.getBatchNo(),
                 entry.getQuantity(),

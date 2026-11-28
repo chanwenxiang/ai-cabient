@@ -9,9 +9,13 @@ import com.aicabinet.common.dto.StocktakeDto;
 import com.aicabinet.common.dto.StocktakeLineDto;
 import com.aicabinet.common.dto.UpdateStocktakeLineRequest;
 import com.aicabinet.trade.domain.WarehouseInventory;
+import com.aicabinet.trade.domain.WarehouseBin;
+import com.aicabinet.trade.domain.WarehouseBinStock;
 import com.aicabinet.trade.domain.WarehouseStocktake;
 import com.aicabinet.trade.domain.WarehouseStocktakeLine;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
+import com.aicabinet.trade.mapper.WarehouseBinMapper;
+import com.aicabinet.trade.mapper.WarehouseBinStockMapper;
 import com.aicabinet.trade.mapper.WarehouseInventoryMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
 import com.aicabinet.trade.mapper.WarehouseStocktakeLineMapper;
@@ -51,6 +55,8 @@ public class WarehouseStocktakeService {
     private final WarehouseStocktakeLineMapper lineRepository;
     private final WarehouseMapper warehouseRepository;
     private final WarehouseInventoryMapper inventoryRepository;
+    private final WarehouseBinMapper binRepository;
+    private final WarehouseBinStockMapper binStockRepository;
     private final SkuCatalogMapper skuCatalogRepository;
     private final WarehouseService warehouseService;
     private final DistributedLockService distributedLockService;
@@ -61,6 +67,8 @@ public class WarehouseStocktakeService {
                                      WarehouseStocktakeLineMapper lineRepository,
                                      WarehouseMapper warehouseRepository,
                                      WarehouseInventoryMapper inventoryRepository,
+                                     WarehouseBinMapper binRepository,
+                                     WarehouseBinStockMapper binStockRepository,
                                      SkuCatalogMapper skuCatalogRepository,
                                      WarehouseService warehouseService,
                                      DistributedLockService distributedLockService,
@@ -70,6 +78,8 @@ public class WarehouseStocktakeService {
         this.lineRepository = lineRepository;
         this.warehouseRepository = warehouseRepository;
         this.inventoryRepository = inventoryRepository;
+        this.binRepository = binRepository;
+        this.binStockRepository = binStockRepository;
         this.skuCatalogRepository = skuCatalogRepository;
         this.warehouseService = warehouseService;
         this.distributedLockService = distributedLockService;
@@ -121,26 +131,47 @@ public class WarehouseStocktakeService {
             if (inv.getQuantity() <= 0) {
                 continue;
             }
-            WarehouseStocktakeLine line = new WarehouseStocktakeLine();
-            line.setStocktakeId(st.getStocktakeId());
-            line.setSkuId(inv.getSkuId());
-            line.setBatchNo(inv.getBatchNo());
-            line.setProductionDate(inv.getProductionDate());
-            line.setExpiryDate(inv.getExpiryDate());
-            line.setBookQty(inv.getQuantity());
-            line.setCountedQty(blind ? null : inv.getQuantity());
-            line.setDiffQty(0);
-            line.setStatus("PENDING");
-            lineRepository.save(line);
-            bookTotal += inv.getQuantity();
-            if (line.getCountedQty() != null) {
-                countedTotal += line.getCountedQty();
+            List<WarehouseBinStock> binRows = binStockRepository
+                    .findByWarehouseIdAndSkuIdAndBatchNo(wh, inv.getSkuId(), inv.getBatchNo());
+            int binTotal = 0;
+            for (WarehouseBinStock binRow : binRows) {
+                WarehouseStocktakeLine line = newStocktakeLine(st, inv, binRow.getBinId(), binRow.getQuantity());
+                lineRepository.save(line);
+                bookTotal += line.getBookQty();
+                if (line.getCountedQty() != null) countedTotal += line.getCountedQty();
+                binTotal += binRow.getQuantity();
+            }
+            int unallocated = inv.getQuantity() - binTotal;
+            if (unallocated < 0) {
+                throw conflict("货位库存合计超过总仓库存，请先核对货位账");
+            }
+            if (unallocated > 0 || binRows.isEmpty()) {
+                WarehouseStocktakeLine line = newStocktakeLine(st, inv, null, unallocated);
+                lineRepository.save(line);
+                bookTotal += line.getBookQty();
+                if (line.getCountedQty() != null) countedTotal += line.getCountedQty();
             }
         }
         st.setBookQty(bookTotal);
         st.setCountedQty(countedTotal);
         stocktakeRepository.save(st);
         return toDto(st);
+    }
+
+    private WarehouseStocktakeLine newStocktakeLine(WarehouseStocktake st, WarehouseInventory inv,
+                                                    Long binId, int qty) {
+        WarehouseStocktakeLine line = new WarehouseStocktakeLine();
+        line.setStocktakeId(st.getStocktakeId());
+        line.setBinId(binId);
+        line.setSkuId(inv.getSkuId());
+        line.setBatchNo(inv.getBatchNo());
+        line.setProductionDate(inv.getProductionDate());
+        line.setExpiryDate(inv.getExpiryDate());
+        line.setBookQty(qty);
+        line.setCountedQty("BLIND".equals(st.getMode()) ? null : qty);
+        line.setDiffQty(0);
+        line.setStatus("PENDING");
+        return line;
     }
 
     @Transactional(readOnly = true)
@@ -296,11 +327,14 @@ public class WarehouseStocktakeService {
                                     + " 表示" + (line.getDiffQty() < 0 ? "盘亏" : "盘盈")
                                     + "，但分类是 " + line.getDiffReason() + "）");
                 }
+                if (line.getBinId() == null) {
+                    throw badRequest("无货位历史库存不能直接过账，请先入库到货位后重新盘点");
+                }
                 warehouseService.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                         st.getWarehouseId(),
                         new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(),
                                 line.getProductionDate(), line.getExpiryDate()),
-                        line.getCountedQty(), operatorId, st.getStocktakeId(),
+                        line.getCountedQty(), line.getBinId(), operatorId, st.getStocktakeId(),
                         line.getDiffReason()));
                 line.setStatus(ADJUSTED);
                 line.setAdjustedAt(Instant.now());
@@ -444,9 +478,13 @@ public class WarehouseStocktakeService {
         String skuName = skuCatalogRepository.findById(line.getSkuId())
                 .map(s -> s.getSkuName())
                 .orElse(line.getSkuId());
+        String binCode = line.getBinId() == null ? null : binRepository.findById(line.getBinId())
+                .map(WarehouseBin::getBinCode).orElse(null);
         return new StocktakeLineDto(
                 line.getLineId(),
                 line.getStocktakeId(),
+                line.getBinId(),
+                binCode,
                 line.getSkuId(),
                 skuName,
                 line.getBatchNo(),

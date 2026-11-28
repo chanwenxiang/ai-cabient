@@ -9,6 +9,7 @@ public record WriteOffRequest(
         String deviceId,
         /** V313：仓库侧报损时填。仓库里的破损/过期/丢失此前无核销入口。 */
         String warehouseId,
+        Long binId,
         @NotBlank String skuId,
         String batchNo,
         @NotNull @Min(1) Integer quantity,

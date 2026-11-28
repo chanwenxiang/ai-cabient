@@ -161,9 +161,7 @@ public class WarehouseBinService {
         runWithBinStockLock(bin.getBinId(), skuId, batchNo, () -> {
             warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
                     wh, new WarehouseService.LotSpec(skuId, batchNo, request.productionDate(), request.expiryDate()),
-                    qty, operatorId, "BIN_INBOUND", String.valueOf(bin.getBinId())));
-            doAddBinStock(bin.getBinId(), skuId, batchNo,
-                    request.productionDate(), request.expiryDate(), qty);
+                    qty, bin.getBinId(), operatorId, "BIN_INBOUND", String.valueOf(bin.getBinId())));
             return null;
         });
     }

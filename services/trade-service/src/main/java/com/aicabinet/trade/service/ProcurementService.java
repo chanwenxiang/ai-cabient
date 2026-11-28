@@ -393,6 +393,7 @@ public class ProcurementService {
         if (!"RECEIVED".equals(order.getStatus()) && !PARTIAL_RECEIVED.equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "purchase order has no receivable stock to return");
         }
+        supplierPayableService.assertPurchaseOrderNotPaid(order.getPurchaseOrderId());
         List<PurchaseOrderLine> existing = purchaseOrderLineRepository
                 .findByPurchaseOrderIdOrderByLineIdAsc(order.getPurchaseOrderId());
 
@@ -433,8 +434,8 @@ public class ProcurementService {
                         "return qty exceeds returnable for sku=" + poLine.getSkuId()
                                 + " returnable=" + returnable);
             }
-            returnPurchaseStockByAllocation(order, poLine, returnPieces, operatorId,
-                    String.valueOf(ret.getReturnId()));
+            returnPurchaseStockByAllocation(order, poLine, returnPieces, lineReq.sourceAllocationId(),
+                    lineReq.sourceBinId(), operatorId, String.valueOf(ret.getReturnId()));
             returnedValueCents += (long) returnCases * poLine.getUnitCostCents();
             poLine.setReturnedQty(poLine.getReturnedQty() + returnCases);
             purchaseOrderLineRepository.save(poLine);
@@ -445,6 +446,8 @@ public class ProcurementService {
             retLine.setSkuId(poLine.getSkuId());
             retLine.setBatchNo(poLine.getBatchNo());
             retLine.setQuantity(lineReq.quantity());
+            retLine.setSourceAllocationId(lineReq.sourceAllocationId());
+            retLine.setSourceBinId(lineReq.sourceBinId());
             purchaseReturnLineRepository.save(retLine);
         }
         supplierPayableService.recordReturn(operatorId, order, returnedValueCents);
@@ -456,33 +459,33 @@ public class ProcurementService {
     }
 
     private void returnPurchaseStockByAllocation(PurchaseOrder order, PurchaseOrderLine poLine,
-                                                 int returnPieces, Long operatorId, String returnId) {
+                                                 int returnPieces, Long sourceAllocationId, Long sourceBinId,
+                                                 Long operatorId, String returnId) {
         List<PurchaseReceiveAllocation> allocations =
                 purchaseReceiveAllocationMapper.findByPurchaseLineIdForUpdate(poLine.getLineId());
         if (allocations.isEmpty()) {
-            // 历史流水歧义/迁移未覆盖时禁止猜最后仓批；见 V510。
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "采购收货分配缺失或存在歧义，禁止按最后仓/批退货，请先核对历史收货流水");
         }
-        int packQty = poLine.getPackQty() > 0 ? poLine.getPackQty() : 1;
         validateAllocationTotals(poLine, allocations, true);
-        long available = allocations.stream()
-                .mapToLong(a -> Math.max(0L, (long) a.getReceivedQty() - a.getReturnedQty())).sum();
+        PurchaseReceiveAllocation allocation = allocations.stream()
+                .filter(a -> a.getAllocationId().equals(sourceAllocationId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "退货来源分配不属于该采购行"));
+        if (!allocation.getPurchaseOrderId().equals(order.getPurchaseOrderId())
+                || !allocation.getSkuId().equals(poLine.getSkuId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "退货来源分配与采购行不一致");
+        }
+        int available = allocation.getReceivedQty() - allocation.getReturnedQty();
         if (available < returnPieces) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "return qty exceeds unreturned received stock for sku=" + poLine.getSkuId());
         }
-        int remaining = returnPieces;
-        for (PurchaseReceiveAllocation allocation : allocations) {
-            int take = Math.min(remaining, allocation.getReceivedQty() - allocation.getReturnedQty());
-            if (take <= 0) continue;
-            warehouseService.returnPurchaseStock(allocation.getWarehouseId(), allocation.getSkuId(),
-                    allocation.getBatchNo(), take, operatorId, "PURCHASE_RETURN", returnId);
-            allocation.setReturnedQty(allocation.getReturnedQty() + take);
-            purchaseReceiveAllocationMapper.save(allocation);
-            remaining -= take;
-            if (remaining == 0) break;
-        }
+        warehouseService.returnPurchaseStock(allocation.getWarehouseId(), allocation.getSkuId(),
+                allocation.getBatchNo(), returnPieces, sourceBinId, operatorId, "PURCHASE_RETURN", returnId);
+        allocation.setReturnedQty(allocation.getReturnedQty() + returnPieces);
+        purchaseReceiveAllocationMapper.save(allocation);
     }
 
     /** 收货/退货共用：分配台账必须与订单行件→支总量及已退总量精确一致。 */
@@ -808,7 +811,8 @@ public class ProcurementService {
                 ret.getCreatedAt(),
                 purchaseReturnLineRepository.findByReturnIdOrderByLineIdAsc(ret.getReturnId()).stream()
                         .map(l -> new PurchaseReturnLineDto(
-                                l.getLineId(), l.getPurchaseLineId(), l.getSkuId(), l.getBatchNo(), l.getQuantity()))
+                                l.getLineId(), l.getPurchaseLineId(), l.getSkuId(), l.getBatchNo(), l.getQuantity(),
+                                l.getSourceAllocationId(), l.getSourceBinId()))
                         .toList()
         );
     }

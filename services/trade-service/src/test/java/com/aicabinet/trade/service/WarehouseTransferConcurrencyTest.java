@@ -3,6 +3,9 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.mapper.WarehouseMapper;
 import com.aicabinet.trade.mapper.WarehouseTransferLineMapper;
 import com.aicabinet.trade.mapper.WarehouseTransferOrderMapper;
+import com.aicabinet.common.dto.CreateWarehouseTransferRequest;
+import com.aicabinet.trade.domain.WarehouseTransferLine;
+import com.aicabinet.trade.domain.WarehouseTransferOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -58,6 +61,51 @@ class WarehouseTransferConcurrencyTest {
         assertThrows(ResponseStatusException.class, () -> service.ship(1L, 7L));
 
         verify(distributedLockService).unlock(WarehouseTransferService.transferLockKey(7L));
+    }
+
+    @Test
+    void create_shouldRequireAndPersistSourceBin() {
+        when(warehouseMapper.findById("WH-A")).thenReturn(java.util.Optional.of(
+                new com.aicabinet.trade.domain.Warehouse()));
+        when(warehouseMapper.findById("WH-B")).thenReturn(java.util.Optional.of(
+                new com.aicabinet.trade.domain.Warehouse()));
+        CreateWarehouseTransferRequest request = new CreateWarehouseTransferRequest(
+                "WH-A", "WH-B", null,
+                java.util.List.of(new CreateWarehouseTransferRequest.Line(
+                        "SKU-1", "B1", java.time.LocalDate.now().plusDays(30), 5L, 2)));
+
+        service.create(1L, request);
+
+        verify(warehouseService).requireBin("WH-A", 5L);
+        org.mockito.ArgumentCaptor<WarehouseTransferLine> captor =
+                org.mockito.ArgumentCaptor.forClass(WarehouseTransferLine.class);
+        verify(lineMapper).insert(captor.capture());
+        assertEquals(5L, captor.getValue().getFromBinId());
+    }
+
+    @Test
+    void ship_shouldDeductTheExplicitSourceBin() {
+        when(distributedLockService.tryLock(
+                WarehouseTransferService.transferLockKey(7L), 60L, 5L)).thenReturn(true);
+        WarehouseTransferOrder order = new WarehouseTransferOrder();
+        order.setTransferId(7L);
+        order.setFromWarehouseId("WH-A");
+        order.setStatus("DRAFT");
+        when(orderMapper.findByIdForUpdate(7L)).thenReturn(java.util.Optional.of(order));
+        WarehouseTransferLine line = new WarehouseTransferLine();
+        line.setSkuId("SKU-1");
+        line.setBatchNo("B1");
+        line.setQuantity(2);
+        line.setFromBinId(5L);
+        when(lineMapper.findByTransferId(7L)).thenReturn(java.util.List.of(line));
+
+        service.ship(1L, 7L);
+
+        org.mockito.ArgumentCaptor<WarehouseService.BinStockChangeCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(WarehouseService.BinStockChangeCommand.class);
+        verify(warehouseService).binStockChange(captor.capture());
+        assertEquals(5L, captor.getValue().binId());
+        assertEquals(-2, captor.getValue().deltaQty());
     }
 
     @Test

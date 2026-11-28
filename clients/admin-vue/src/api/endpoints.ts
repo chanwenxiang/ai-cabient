@@ -525,6 +525,8 @@ export const AdminEndpoints = {
   purchaseOrderReceive: (purchaseOrderId: string | number) =>
     `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/receive`,
   purchaseReturns: `${ops}/purchase-returns`,
+  purchaseReturnSources: (purchaseOrderId: string | number) =>
+    `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/return-sources`,
   purchaseReturnsList: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/purchase-returns?${query}`
