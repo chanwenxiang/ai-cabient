@@ -53,6 +53,7 @@ public class MerchantFinanceService {
     private final JiangyiOrderVideoService jiangyiOrderVideoService;
     private final OrderViewAssembler orderViewAssembler;
     private final MerchantSettlementBillMapper settlementBillRepository;
+    private final MerchantSettlementBillAdjustmentMapper settlementBillAdjustmentRepository;
     private final DeviceDataFeeBillMapper dataFeeBillRepository;
     /** MA-272：月账单「流量费」读真扣台账（merchant_fee_ledger）而不是月度出账表。 */
     private final MerchantFeeLedgerMapper feeLedgerRepository;
@@ -74,6 +75,7 @@ public class MerchantFinanceService {
                                   JiangyiOrderVideoService jiangyiOrderVideoService,
                                   OrderViewAssembler orderViewAssembler,
                                   MerchantSettlementBillMapper settlementBillRepository,
+                                  MerchantSettlementBillAdjustmentMapper settlementBillAdjustmentRepository,
                                   DeviceDataFeeBillMapper dataFeeBillRepository,
                                   MerchantFeeLedgerMapper feeLedgerRepository,
                                   @Lazy MerchantFinanceService self) {
@@ -92,6 +94,7 @@ public class MerchantFinanceService {
         this.jiangyiOrderVideoService = jiangyiOrderVideoService;
         this.orderViewAssembler = orderViewAssembler;
         this.settlementBillRepository = settlementBillRepository;
+        this.settlementBillAdjustmentRepository = settlementBillAdjustmentRepository;
         this.dataFeeBillRepository = dataFeeBillRepository;
         this.feeLedgerRepository = feeLedgerRepository;
         this.self = self;
@@ -462,12 +465,24 @@ public class MerchantFinanceService {
     }
 
     private MerchantSettlementBillDto toMonthlyBill(MerchantSettlementBill b, Map<String, String> merchantNames) {
+        long grossDelta = 0;
+        long platformDelta = 0;
+        long merchantDelta = 0;
+        if ("CONFIRMED".equalsIgnoreCase(b.getStatus())) {
+            for (var adjustment : settlementBillAdjustmentRepository.listApproved(b.getMerchantId(), b.getPeriodMonth())) {
+                grossDelta = Math.addExact(grossDelta, adjustment.getGrossDeltaCents());
+                platformDelta = Math.addExact(platformDelta, adjustment.getPlatformDeltaCents());
+                merchantDelta = Math.addExact(merchantDelta, adjustment.getMerchantDeltaCents());
+            }
+        }
         return new MerchantSettlementBillDto(
                 b.getBillNo(), b.getMerchantId(), merchantNames.get(b.getMerchantId()),
                 b.getPeriodMonth(), b.getStatus(), b.getOrderCount(),
                 b.getGrossCents(), b.getPlatformCents(), b.getMerchantCents(),
                 b.getSettledCents(), b.getPendingCents(), b.getFailedCount(),
-                b.getComputedAt(), b.getConfirmedAt());
+                b.getComputedAt(), b.getConfirmedAt(), grossDelta, platformDelta, merchantDelta,
+                Math.addExact(b.getGrossCents(), grossDelta), Math.addExact(b.getPlatformCents(), platformDelta),
+                Math.addExact(b.getMerchantCents(), merchantDelta));
     }
 
     @Transactional(readOnly = true)

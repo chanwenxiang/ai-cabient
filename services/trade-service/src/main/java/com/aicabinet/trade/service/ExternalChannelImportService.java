@@ -151,10 +151,7 @@ public class ExternalChannelImportService {
         batch.setUploadedAt(Instant.now());
 
         if (stocktakePass) {
-            batch.setRowsMapped(parsed.rows().size());
-            batch.setRowsUnmapped(0);
-            batch.setUnmappedProducts(toJson(List.of()));
-            batch.setUnresolvedPersons(toJson(unresolvedPersons(parsed.rows())));
+            resolveMappingState(batch, template, parsed.rows(), Map.of(), Map.of());
         } else {
             Map<String, ExternalUnmappedProductDto> unmapped = refreshExternalProducts(template, parsed.rows());
             resolveMappingState(batch, template, parsed.rows(), unmapped, Map.of());
@@ -162,18 +159,6 @@ public class ExternalChannelImportService {
 
         batchMapper.insert(batch);
         return toBatchDto(batch, template);
-    }
-
-    /** 盘点直通：仅收集无法归仓的人员名单（映射恒全通过）。 */
-    private List<String> unresolvedPersons(List<ExternalChannelFileParser.ParsedRow> rows) {
-        List<String> unresolved = new ArrayList<>();
-        for (var row : rows) {
-            if (row.person() != null && resolveWarehouse(row.person(), Map.of()).isEmpty()
-                    && !unresolved.contains(row.person())) {
-                unresolved.add(row.person());
-            }
-        }
-        return unresolved;
     }
 
     /** 外部商品首见建档 / 再见累计；返回本次出现的外部商品键 → 未映射概要（已映射的键不出现）。 */
@@ -255,9 +240,10 @@ public class ExternalChannelImportService {
         for (var row : rows) {
             boolean productOk = !unmapped.containsKey(row.extKey());
             String person = row.person();
-            boolean personOk = resolveWarehouse(person, personOverrides).isPresent();
-            if (person != null && !personOk && !unresolvedPersons.contains(person)) {
-                unresolvedPersons.add(person);
+            String issue = warehouseResolutionIssue(person, personOverrides);
+            boolean personOk = issue == null;
+            if (person != null && !personOk && !unresolvedPersons.contains(issue)) {
+                unresolvedPersons.add(issue);
             }
             if (productOk && personOk) {
                 mapped++;
@@ -277,31 +263,53 @@ public class ExternalChannelImportService {
         return product != null && findMapping(product.getExternalProductId()).isPresent();
     }
 
-    /** 人员→仓：精确姓名 → user_info → manager_user_id 仓；覆盖表优先。 */
+    /** 人员→仓：精确姓名 → user_info → 负责人仓；显式覆盖优先，任何歧义均不放行。 */
     private Optional<String> resolveWarehouse(String person, Map<String, String> overrides) {
+        return warehouseResolutionIssue(person, overrides) == null
+                ? Optional.of(resolveWarehouseId(person, overrides)) : Optional.empty();
+    }
+
+    private String resolveWarehouseId(String person, Map<String, String> overrides) {
+        String override = overrides.get(person);
+        if (override != null && !override.isBlank()) {
+            return override.trim();
+        }
+        List<UserInfo> users = userInfoMapper.selectList(Wrappers.<UserInfo>lambdaQuery()
+                .eq(UserInfo::getName, person).last("LIMIT 2"));
+        return warehouseMapper.findActiveByManagerUserId(users.get(0).getUserId()).get(0).getWarehouseId();
+    }
+
+    private String warehouseResolutionIssue(String person, Map<String, String> overrides) {
         if (person == null || person.isBlank()) {
-            return Optional.empty();
+            return "人员为空，无法归仓";
         }
         String override = overrides.get(person);
         if (override != null && !override.isBlank()) {
             return warehouseMapper.findById(override.trim()).isPresent()
-                    ? Optional.of(override.trim()) : Optional.empty();
+                    ? null : "人员「" + person + "」指定仓库不存在";
         }
-        Optional<UserInfo> user = userInfoMapper.selectList(Wrappers.<UserInfo>lambdaQuery()
-                        .eq(UserInfo::getName, person).last("LIMIT 2"))
-                .stream().findFirst();
-        if (user.isEmpty()) {
-            return Optional.empty();
+        List<UserInfo> users = userInfoMapper.selectList(Wrappers.<UserInfo>lambdaQuery()
+                .eq(UserInfo::getName, person).last("LIMIT 2"));
+        if (users.isEmpty()) {
+            return "人员「" + person + "」未找到";
         }
-        return warehouseMapper.findFirstActiveByManagerUserId(user.get().getUserId())
-                .map(Warehouse::getWarehouseId);
+        if (users.size() > 1) {
+            return "人员「" + person + "」存在同名用户，请显式指定仓库";
+        }
+        List<Warehouse> warehouses = warehouseMapper.findActiveByManagerUserId(users.get(0).getUserId());
+        if (warehouses.isEmpty()) {
+            return "人员「" + person + "」未找到启用仓库";
+        }
+        return warehouses.size() == 1 ? null
+                : "人员「" + person + "」负责多个启用仓库，请显式指定仓库";
     }
 
     // ── ② 确认提交（聚合入流水）──────────────────────────────────────────────────────────────
 
     @Transactional
     public ExternalImportBatchDto commit(Long operatorId, Long batchId, ExternalImportCommitRequest request) {
-        ExternalImportBatch batch = requireBatch(batchId);
+        ExternalImportBatch batch = batchMapper.findByIdForUpdate(batchId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "导入批次不存在"));
         if (!ExternalImportBatch.STATUS_PARSED.equals(batch.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该批次已提交，不可重复提交");
         }
@@ -345,8 +353,9 @@ public class ExternalChannelImportService {
                     continue;
                 }
                 skuIdByExtKey.put(row.extKey(), skuId);
-                if (resolveWarehouse(row.person(), overrides).isEmpty()) {
-                    blockers.add("人员「" + row.person() + "」无法归仓");
+                String issue = warehouseResolutionIssue(row.person(), overrides);
+                if (issue != null) {
+                    blockers.add(issue);
                 }
             }
         } else {
@@ -361,8 +370,9 @@ public class ExternalChannelImportService {
                     continue;
                 }
                 skuIdByExtKey.put(row.extKey(), mapping.get().getSkuId());
-                if (resolveWarehouse(row.person(), overrides).isEmpty()) {
-                    blockers.add("人员「" + row.person() + "」无法归仓");
+                String issue = warehouseResolutionIssue(row.person(), overrides);
+                if (issue != null) {
+                    blockers.add(issue);
                 }
             }
         }

@@ -123,8 +123,8 @@ class ExternalChannelImportServiceTest {
         when(templateMapper.selectOne(any())).thenReturn(template());
         when(productMapper.selectOne(any())).thenReturn(null); // 全部首见
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findFirstActiveByManagerUserId(9L))
-                .thenReturn(Optional.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.findActiveByManagerUserId(9L))
+                .thenReturn(List.of(warehouse("WH-1", 9L)));
 
         ExternalImportBatchDto dto = service.preview(1L, "test", "202609", "李进学", "x.csv", csv());
 
@@ -158,7 +158,7 @@ class ExternalChannelImportServiceTest {
     void commitBlockedWhenProductUnmapped() {
         when(templateMapper.selectOne(any())).thenReturn(template());
         ExternalImportBatch batch = parsedBatch();
-        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
         when(productMapper.selectOne(any())).thenReturn(null); // 未建档未映射
 
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
@@ -171,7 +171,7 @@ class ExternalChannelImportServiceTest {
     void commitBlockedWhenPersonUnresolvable() {
         when(templateMapper.selectOne(any())).thenReturn(template());
         ExternalImportBatch batch = parsedBatch();
-        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
         when(productMapper.selectOne(any())).thenReturn(existingProduct(11L, "P100"), existingProduct(12L, "P200"));
         when(mappingMapper.selectOne(any())).thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"));
         when(userInfoMapper.selectList(any())).thenReturn(List.of()); // 人找不到
@@ -185,20 +185,21 @@ class ExternalChannelImportServiceTest {
     void commitAggregatesByWarehouseAndSku() {
         when(templateMapper.selectOne(any())).thenReturn(template());
         ExternalImportBatch batch = parsedBatch();
-        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
         when(productMapper.selectOne(any()))
                 .thenReturn(existingProduct(11L, "P100"), existingProduct(12L, "P200"),
                         existingProduct(11L, "P100"));
         when(mappingMapper.selectOne(any()))
                 .thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"), mapping(11L, "SKU-A"));
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findFirstActiveByManagerUserId(9L))
-                .thenReturn(Optional.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.findActiveByManagerUserId(9L))
+                .thenReturn(List.of(warehouse("WH-1", 9L)));
         when(skuCatalogMapper.findById(anyString())).thenReturn(Optional.empty());
 
         ExternalImportBatchDto dto = service.commit(1L, 77L, new ExternalImportCommitRequest(Map.of()));
 
         assertEquals("COMMITTED", dto.status());
+        verify(batchMapper).findByIdForUpdate(77L);
         assertEquals(2, dto.commitSummary().get("flows")); // P100×2 行聚合成 1 条
         assertEquals(15, dto.commitSummary().get("qtyTotal")); // 8+2+5
         ArgumentCaptor<ExternalChannelFlow> flows = ArgumentCaptor.forClass(ExternalChannelFlow.class);
@@ -219,7 +220,7 @@ class ExternalChannelImportServiceTest {
         when(templateMapper.selectOne(any())).thenReturn(template());
         ExternalImportBatch batch = parsedBatch();
         batch.setStatus(ExternalImportBatch.STATUS_COMMITTED);
-        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.commit(1L, 77L, new ExternalImportCommitRequest(Map.of())));
         assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
@@ -229,7 +230,7 @@ class ExternalChannelImportServiceTest {
     void commitPersonOverrideResolvesWarehouse() {
         when(templateMapper.selectOne(any())).thenReturn(template());
         ExternalImportBatch batch = parsedBatch();
-        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
         when(productMapper.selectOne(any()))
                 .thenReturn(existingProduct(11L, "P100"), existingProduct(12L, "P200"),
                         existingProduct(11L, "P100"));
@@ -242,6 +243,44 @@ class ExternalChannelImportServiceTest {
                 new ExternalImportCommitRequest(Map.of("李进学", "WH-9")));
         assertEquals("COMMITTED", dto.status());
         verify(flowMapper, Mockito.times(2)).insert(any(ExternalChannelFlow.class));
+    }
+
+    @Test
+    void previewReportsDuplicatePersonsAndManagersOfMultipleWarehouses() {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        when(productMapper.selectOne(any())).thenReturn(null);
+        when(userInfoMapper.selectList(any()))
+                .thenReturn(List.of(user(9L, "李进学"), user(10L, "李进学")),
+                        List.of(user(11L, "王五")), List.of(user(11L, "王五")));
+        when(warehouseMapper.findActiveByManagerUserId(11L))
+                .thenReturn(List.of(warehouse("WH-1", 11L), warehouse("WH-2", 11L)));
+
+        byte[] oneRow = "商品ID,商品名称,补货数量,补货时间\nP100,冰红茶,8,2026/9/2\n"
+                .getBytes(Charset.forName("GB18030"));
+        ExternalImportBatchDto duplicates = service.preview(1L, "test", "202609", "李进学", "x.csv", oneRow);
+        assertEquals(List.of("人员「李进学」存在同名用户，请显式指定仓库"), duplicates.unresolvedPersons());
+        assertEquals(0, duplicates.rowsMapped());
+
+        ExternalImportBatchDto multiWarehouse = service.preview(1L, "test", "202609", "王五", "x.csv", oneRow);
+        assertEquals(List.of("人员「王五」负责多个启用仓库，请显式指定仓库"), multiWarehouse.unresolvedPersons());
+        assertEquals(0, multiWarehouse.rowsMapped());
+    }
+
+    @Test
+    void commitRejectsAmbiguousPersonWithoutOverride() {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        ExternalImportBatch batch = parsedBatch();
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
+        when(productMapper.selectOne(any())).thenReturn(existingProduct(11L, "P100"), existingProduct(12L, "P200"));
+        when(mappingMapper.selectOne(any())).thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"));
+        when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
+        when(warehouseMapper.findActiveByManagerUserId(9L))
+                .thenReturn(List.of(warehouse("WH-1", 9L), warehouse("WH-2", 9L)));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.commit(1L, 77L, new ExternalImportCommitRequest(Map.of())));
+        assertTrue(error.getReason().contains("负责多个启用仓库"));
+        verify(flowMapper, never()).insert(any(ExternalChannelFlow.class));
     }
 
     // ── 映射治理 ────────────────────────────────────────────────────────────────────────────

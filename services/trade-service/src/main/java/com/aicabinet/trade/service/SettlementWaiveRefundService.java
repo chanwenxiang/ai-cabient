@@ -118,10 +118,9 @@ public class SettlementWaiveRefundService {
             return null;
         }
         int amount = Math.max(0, orderPaymentService.netCompletedCents(order.getOrderId()));
-        boolean didRestore = applyWaiveInventoryPolicy(order, restoreInventory);
         String reason = restoreInventory ? "争议免单退款(回库)" : "争议免单退款(不回库)";
-        log.info("waive prepare session={} order={} refund={} restoreInventory={} didRestore={}",
-                session.getSessionId(), order.getOrderId(), amount, restoreInventory, didRestore);
+        log.info("waive prepare session={} order={} refund={} restoreInventory={}",
+                session.getSessionId(), order.getOrderId(), amount, restoreInventory);
         return new WaiveRefundPrep(order, amount, reason, restoreInventory);
     }
 
@@ -150,6 +149,9 @@ public class SettlementWaiveRefundService {
         if (prep.restoreInventory() && order.isInventoryDeducted()) {
             hydrateOrderLines(order);
             performWaiveRestore(order);
+        } else if (!prep.restoreInventory()) {
+            hydrateOrderLines(order);
+            applyWaiveInventoryPolicy(order, false);
         }
         order.setStatus(CabinetConstants.ORDER_STATUS_REFUNDED);
         // MA-147：全额退（争议免单/运营全额退款）此前全文零券处理——已核销券不返还、

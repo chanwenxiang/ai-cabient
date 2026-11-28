@@ -567,6 +567,10 @@ export const AdminEndpoints = {
     `${ops}/platform-fund/accounts/${encodeURIComponent(String(accountId))}/sweep`,
   platformFundAdjust: (accountId: string | number) =>
     `${ops}/platform-fund/accounts/${encodeURIComponent(String(accountId))}/adjust`,
+  settlementBillAdjustments: (billNo: string) =>
+    `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments`,
+  settlementBillAdjustmentReview: (billNo: string, adjustmentId: string | number) =>
+    `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments/${encodeURIComponent(String(adjustmentId))}/review`,
   /** 设备租赁闭环（CB-034）：押金收据化 + 月租应收账单（ops:fund:list / ops:rental:manage） */
   rentalDeposits: `${ops}/device-rental/deposits`,
   rentalDepositEvents: (depositId: string | number) =>

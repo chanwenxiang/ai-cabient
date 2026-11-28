@@ -67,6 +67,16 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '资金账单', group: '财务商户' }
   },
   {
+    path: 'settlement-bill-adjustments',
+    name: 'settlement-bill-adjustments',
+    component: () => import('@/views/finance/SettlementBillAdjustmentsView.vue'),
+    meta: {
+      title: '月结调整单',
+      group: '财务商户',
+      perm: 'ops:merchant-withdraw:review'
+    }
+  },
+  {
     path: 'platform-fund',
     name: 'platform-fund',
     component: () => import('@/views/finance/PlatformFundView.vue'),

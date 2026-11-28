@@ -2447,6 +2447,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/settlement-bills/{billNo}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["summary"];
+        put?: never;
+        post: operations["create_5"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/settlement-bills/{billNo}/adjustments/{adjustmentId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/sessions/{sessionId}/cancel": {
         parameters: {
             query?: never;
@@ -2472,7 +2504,7 @@ export interface paths {
         };
         get: operations["list_5"];
         put?: never;
-        post: operations["create_5"];
+        post: operations["create_6"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2584,7 +2616,7 @@ export interface paths {
         };
         get: operations["list_6"];
         put?: never;
-        post: operations["create_6"];
+        post: operations["create_7"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2856,7 +2888,7 @@ export interface paths {
         };
         get: operations["accounts"];
         put?: never;
-        post: operations["create_7"];
+        post: operations["create_8"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2936,7 +2968,7 @@ export interface paths {
         };
         get: operations["list_7"];
         put?: never;
-        post: operations["create_8"];
+        post: operations["create_9"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3176,7 +3208,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["review"];
+        post: operations["review_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3288,7 +3320,7 @@ export interface paths {
         };
         get: operations["list_9"];
         put?: never;
-        post: operations["create_9"];
+        post: operations["create_10"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3304,7 +3336,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["review_1"];
+        post: operations["review_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3388,7 +3420,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["review_2"];
+        post: operations["review_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3438,7 +3470,7 @@ export interface paths {
         get: operations["list_10"];
         put?: never;
         /** 新建线路 */
-        post: operations["create_10"];
+        post: operations["create_11"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3471,7 +3503,7 @@ export interface paths {
         };
         get: operations["list_11"];
         put?: never;
-        post: operations["create_11"];
+        post: operations["create_12"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3487,7 +3519,7 @@ export interface paths {
         };
         get: operations["list_12"];
         put?: never;
-        post: operations["create_12"];
+        post: operations["create_13"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4783,7 +4815,7 @@ export interface paths {
         };
         get: operations["list_13"];
         put?: never;
-        post: operations["create_13"];
+        post: operations["create_14"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4863,7 +4895,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["review_3"];
+        post: operations["review_4"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5007,7 +5039,7 @@ export interface paths {
         };
         get: operations["list_14"];
         put?: never;
-        post: operations["create_14"];
+        post: operations["create_15"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13935,6 +13967,9 @@ export interface components {
             refNo?: string;
             notes?: string;
             lines?: components["schemas"]["WarehouseInboundLineDto"][];
+            requestId: string;
+            /** Format: int64 */
+            inboundId?: number;
         };
         ApiResponseWarehouseInboundRequest: {
             /** Format: int32 */
@@ -14223,6 +14258,16 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["SiteRentBillDto"][];
+        };
+        ApiResponseItem: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Item"];
+        };
+        ReviewRequest: {
+            approve: boolean;
+            remark?: string;
         };
         AdminSessionDto: {
             sessionId?: string;
@@ -17274,6 +17319,40 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
+        ApiResponseSummary: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Summary"];
+        };
+        Summary: {
+            billNo?: string;
+            merchantId?: string;
+            /** Format: date */
+            periodMonth?: string;
+            billStatus?: string;
+            /** Format: int64 */
+            originalGrossCents?: number;
+            /** Format: int64 */
+            originalPlatformCents?: number;
+            /** Format: int64 */
+            originalMerchantCents?: number;
+            /** Format: int64 */
+            approvedGrossDeltaCents?: number;
+            /** Format: int64 */
+            approvedPlatformDeltaCents?: number;
+            /** Format: int64 */
+            approvedMerchantDeltaCents?: number;
+            /** Format: int64 */
+            netGrossCents?: number;
+            /** Format: int64 */
+            netPlatformCents?: number;
+            /** Format: int64 */
+            netMerchantCents?: number;
+            /** Format: int64 */
+            pendingCount?: number;
+            adjustments?: components["schemas"]["Item"][];
+        };
         ApiResponsePageResultAdminSessionDto: {
             /** Format: int32 */
             code?: number;
@@ -19870,6 +19949,18 @@ export interface components {
             computedAt?: string;
             /** Format: date-time */
             confirmedAt?: string;
+            /** Format: int64 */
+            approvedGrossDeltaCents?: number;
+            /** Format: int64 */
+            approvedPlatformDeltaCents?: number;
+            /** Format: int64 */
+            approvedMerchantDeltaCents?: number;
+            /** Format: int64 */
+            netGrossCents?: number;
+            /** Format: int64 */
+            netPlatformCents?: number;
+            /** Format: int64 */
+            netMerchantCents?: number;
         };
         ApiResponseMerchantMonthlyBillDto: {
             /** Format: int32 */
@@ -25673,6 +25764,81 @@ export interface operations {
             };
         };
     };
+    summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                billNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSummary"];
+                };
+            };
+        };
+    };
+    create_5: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                billNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseItem"];
+                };
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                billNo: string;
+                adjustmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseItem"];
+                };
+            };
+        };
+    };
     cancelSession: {
         parameters: {
             query?: never;
@@ -25715,7 +25881,7 @@ export interface operations {
             };
         };
     };
-    create_5: {
+    create_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -25924,7 +26090,7 @@ export interface operations {
             };
         };
     };
-    create_6: {
+    create_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -26488,7 +26654,7 @@ export interface operations {
             };
         };
     };
-    create_7: {
+    create_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -26670,7 +26836,7 @@ export interface operations {
             };
         };
     };
-    create_8: {
+    create_9: {
         parameters: {
             query?: never;
             header?: never;
@@ -27081,7 +27247,7 @@ export interface operations {
             };
         };
     };
-    review: {
+    review_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -27283,7 +27449,7 @@ export interface operations {
             };
         };
     };
-    create_9: {
+    create_10: {
         parameters: {
             query?: never;
             header?: never;
@@ -27307,7 +27473,7 @@ export interface operations {
             };
         };
     };
-    review_1: {
+    review_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -27425,7 +27591,7 @@ export interface operations {
             };
         };
     };
-    review_2: {
+    review_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -27519,7 +27685,7 @@ export interface operations {
             };
         };
     };
-    create_10: {
+    create_11: {
         parameters: {
             query?: never;
             header?: never;
@@ -27590,7 +27756,7 @@ export interface operations {
             };
         };
     };
-    create_11: {
+    create_12: {
         parameters: {
             query?: never;
             header?: never;
@@ -27639,7 +27805,7 @@ export interface operations {
             };
         };
     };
-    create_12: {
+    create_13: {
         parameters: {
             query?: never;
             header?: never;
@@ -29919,7 +30085,7 @@ export interface operations {
             };
         };
     };
-    create_13: {
+    create_14: {
         parameters: {
             query?: never;
             header?: never;
@@ -30037,7 +30203,7 @@ export interface operations {
             };
         };
     };
-    review_3: {
+    review_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -30348,7 +30514,7 @@ export interface operations {
             };
         };
     };
-    create_14: {
+    create_15: {
         parameters: {
             query?: never;
             header?: never;

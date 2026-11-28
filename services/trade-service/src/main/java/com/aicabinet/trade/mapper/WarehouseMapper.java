@@ -7,8 +7,16 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 @Mapper
 public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
+
+    default java.util.Optional<Warehouse> findByIdForUpdate(String warehouseId) {
+        return java.util.Optional.ofNullable(selectOne(Wrappers.<Warehouse>lambdaQuery()
+                .eq(Warehouse::getWarehouseId, warehouseId)
+                .last("FOR UPDATE")));
+    }
 
     /** page 为 0-based。 */
     default Page<Warehouse> searchPage(String keyword, int page, int size) {
@@ -34,6 +42,21 @@ public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
             return java.util.Optional.empty();
         }
         return java.util.Optional.ofNullable(selectFirstActiveByManagerUserId(managerUserId));
+    }
+
+    @Select("""
+            SELECT w.warehouse_id, w.warehouse_name, w.address, w.status, w.created_at, w.manager_user_id
+            FROM warehouse w
+            JOIN warehouse_manager m ON m.warehouse_id = w.warehouse_id
+            WHERE m.user_id = #{userId}
+              AND w.status = 'ACTIVE'
+              AND COALESCE(w.is_deleted, FALSE) = FALSE
+            ORDER BY w.warehouse_id
+            """)
+    List<Warehouse> selectActiveByManagerUserId(@Param("userId") Long userId);
+
+    default List<Warehouse> findActiveByManagerUserId(Long userId) {
+        return userId == null ? List.of() : selectActiveByManagerUserId(userId);
     }
 
     @Select("""

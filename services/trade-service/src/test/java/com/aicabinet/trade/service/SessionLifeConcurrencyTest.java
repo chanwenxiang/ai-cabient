@@ -16,6 +16,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -80,6 +82,44 @@ class SessionLifeConcurrencyTest {
         service.settleAfterClose("S-LOCK-3");
 
         verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-LOCK-3"));
+    }
+
+    @Test
+    void lifeLock_startsAndStopsHeartbeatAroundAction() {
+        LockHeartbeat heartbeat = org.mockito.Mockito.mock(LockHeartbeat.class);
+        java.util.concurrent.ScheduledFuture<?> future = org.mockito.Mockito.mock(java.util.concurrent.ScheduledFuture.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "lifeLockHeartbeat", heartbeat);
+        when(distributedLockService.tryLock(SessionService.sessionLifeLockKey("S-HEARTBEAT"), 60L, 5L))
+                .thenReturn(true);
+        org.mockito.Mockito.doReturn(future).when(heartbeat)
+                .start(eq(SessionService.sessionLifeLockKey("S-HEARTBEAT")), anyLong());
+
+        assertEquals("ok", service.runWithSessionLifeLock("S-HEARTBEAT", () -> "ok"));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(heartbeat, distributedLockService);
+        order.verify(heartbeat).start(eq(SessionService.sessionLifeLockKey("S-HEARTBEAT")), anyLong());
+        order.verify(heartbeat).stop(future);
+        order.verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-HEARTBEAT"));
+    }
+
+    @Test
+    void forceCancel_whenOrderExistsOnlyBySession_rejectsWithoutCancelling() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-LINKED");
+        session.setState(SessionState.SETTLING);
+        com.aicabinet.trade.domain.CabinetOrder order = new com.aicabinet.trade.domain.CabinetOrder();
+        order.setOrderId("O-LINKED");
+        order.setStatus("PAID");
+        when(distributedLockService.tryLock(SessionService.sessionLifeLockKey("S-LINKED"), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate("S-LINKED")).thenReturn(Optional.of(session));
+        when(orderRepository.findBySessionId("S-LINKED")).thenReturn(Optional.of(order));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.forceCancelForOperations("S-LINKED", "test"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        assertEquals(SessionState.SETTLING, session.getState());
+        verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-LINKED"));
     }
 
     @Test

@@ -11,6 +11,7 @@ import com.aicabinet.trade.service.ProfitSharingReturnCompensationService;
 import com.aicabinet.trade.service.ProfitSharingReturnLegService;
 import com.aicabinet.trade.service.RevenueSplitService;
 import com.aicabinet.trade.service.MerchantWalletService;
+import com.aicabinet.trade.service.MerchantSettlementBillAdjustmentService;
 import com.aicabinet.trade.payment.WeChatProfitSharingService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -111,6 +112,7 @@ class NestedSavepointBehaviorTest {
                     Mockito.mock(DistributedLockService.class),
                     Mockito.mock(ProfitSharingReturnLegService.class),
                     Mockito.mock(CabinetOrderMapper.class),
+                    Mockito.mock(MerchantSettlementBillAdjustmentService.class),
                     Mockito.mock(RevenueSplitService.class));
         }
     }

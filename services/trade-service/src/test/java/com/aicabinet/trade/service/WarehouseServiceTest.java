@@ -5,6 +5,7 @@ import com.aicabinet.trade.domain.Warehouse;
 import com.aicabinet.trade.domain.WarehouseBin;
 import com.aicabinet.trade.domain.WarehouseBinStock;
 import com.aicabinet.trade.domain.WarehouseInventory;
+import com.aicabinet.trade.domain.WarehouseInbound;
 import com.aicabinet.trade.domain.WarehouseManager;
 import com.aicabinet.trade.domain.WarehouseMovement;
 import com.aicabinet.trade.domain.WarehouseOutbound;
@@ -108,6 +109,8 @@ class WarehouseServiceTest {
         defaultWh.setManagerUserId(9L);
         when(warehouseRepository.findAll()).thenReturn(List.of(defaultWh));
         when(warehouseRepository.findById(TEST_WAREHOUSE_ID)).thenReturn(Optional.of(defaultWh));
+        when(warehouseRepository.findByIdForUpdate(anyString()))
+                .thenAnswer(inv -> warehouseRepository.findById(inv.getArgument(0)));
         // V412：resolveOutboundWarehouseId 的「有没有负责人」改读 warehouse_manager 集合，
         // 不再看 warehouse.manager_user_id 派名列 ⇒ 出库路径用例必须显式挂人才能过闸门。
         when(warehouseManagerRepository.listByWarehouseId(TEST_WAREHOUSE_ID))
@@ -172,6 +175,104 @@ class WarehouseServiceTest {
         row.setBatchNo("B1");
         row.setQuantity(qty);
         return row;
+    }
+
+    @Test
+    void returnPurchaseStock_respectsOutboundReservations() {
+        WarehouseInventory inv = inventoryLot("SKU-1", "B1", 10, LocalDate.now().plusDays(30));
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(TEST_WAREHOUSE_ID, "SKU-1", "B1"))
+                .thenReturn(Optional.of(inv));
+        when(binRepository.findById(1L)).thenReturn(Optional.of(bin(TEST_WAREHOUSE_ID)));
+        when(binStockRepository.findByBinIdAndSkuIdAndBatchNoForUpdate(1L, "SKU-1", "B1"))
+                .thenReturn(Optional.of(binStock(10)));
+        when(outboundLineRepository.sumAllocatedQty(TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(8);
+
+        assertThrows(ResponseStatusException.class, () -> warehouseService.returnPurchaseStock(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1", 5, 1L, 1L, "PURCHASE_RETURN", "R1"));
+        assertEquals(10, inv.getQuantity());
+
+        warehouseService.returnPurchaseStock(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1", 2, 1L, 1L, "PURCHASE_RETURN", "R2");
+        assertEquals(8, inv.getQuantity());
+    }
+
+    @Test
+    void partialReceivedOutbound_isNotCancelledWhenAnotherDeviceIsCancelled() {
+        WarehouseOutbound outbound = outbound(9L, "SHIPPED");
+        outbound.setHandoverStatus("IN_TRANSIT");
+        WarehouseOutboundLine received = outboundLine(9L, 1, 1L, "RECEIVED");
+        received.setDeviceId("DEV-A");
+        WarehouseOutboundLine cancelled = outboundLine(9L, 1, 1L, "CANCELLED");
+        cancelled.setDeviceId("DEV-B");
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(9L))
+                .thenReturn(List.of(received, cancelled));
+
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(warehouseService,
+                "maybeFinalizeOutboundCancellation", outbound, 9L, List.of(cancelled));
+
+        assertEquals("SHIPPED", outbound.getStatus());
+        assertEquals("RECEIVED", outbound.getHandoverStatus());
+    }
+
+    @Test
+    void upsertWarehouse_locksRowBeforeReadingManagers() {
+        Warehouse existing = new Warehouse();
+        existing.setWarehouseId("WH-LOCK");
+        existing.setWarehouseName("旧名称");
+        when(warehouseRepository.findById("WH-LOCK")).thenReturn(Optional.of(existing));
+        when(warehouseRepository.findByIdForUpdate("WH-LOCK")).thenReturn(Optional.of(existing));
+        when(warehouseManagerRepository.listByWarehouseId("WH-LOCK")).thenReturn(List.of());
+
+        warehouseService.upsertWarehouse(1L, "WH-LOCK", "新名称", null, "ACTIVE", null);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(warehouseRepository, warehouseManagerRepository);
+        order.verify(warehouseRepository).findByIdForUpdate("WH-LOCK");
+        order.verify(warehouseManagerRepository).listByWarehouseId("WH-LOCK");
+    }
+
+    @Test
+    void inbound_replaysSameRequestWithoutAddingStockTwice() {
+        when(skuCatalogRepository.existsById("SKU-1")).thenReturn(true);
+        WarehouseInventory inventory = inventoryLot("SKU-1", "B1", 0, LocalDate.now().plusDays(30));
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(TEST_WAREHOUSE_ID, "SKU-1", "B1"))
+                .thenReturn(Optional.of(inventory));
+        java.util.concurrent.atomic.AtomicReference<WarehouseInbound> saved =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(inboundRepository.save(any(WarehouseInbound.class))).thenAnswer(inv -> {
+            WarehouseInbound row = inv.getArgument(0);
+            row.setInboundId(99L);
+            saved.set(row);
+            return row;
+        });
+        when(inboundRepository.findByWarehouseIdAndRequestId(eq(TEST_WAREHOUSE_ID), eq(1L), anyString()))
+                .thenAnswer(inv -> Optional.ofNullable(saved.get()));
+        var request = new com.aicabinet.common.dto.WarehouseInboundRequest(TEST_WAREHOUSE_ID, "R1", "test",
+                List.of(new com.aicabinet.common.dto.WarehouseInboundLineDto("SKU-1", "B1", null,
+                        LocalDate.now().plusDays(30), 2)), "REQ-1", null);
+
+        assertEquals(99L, warehouseService.inbound(1L, request).inboundId());
+        assertEquals(99L, warehouseService.inbound(1L, request).inboundId());
+        assertEquals(2, inventory.getQuantity());
+        verify(inboundRepository).save(any(WarehouseInbound.class));
+        verify(movementRepository).save(any(WarehouseMovement.class));
+    }
+
+    @Test
+    void inbound_rejectsRequestIdReuseWithDifferentContent() {
+        WarehouseInbound original = new WarehouseInbound();
+        original.setInboundId(99L);
+        original.setWarehouseId(TEST_WAREHOUSE_ID);
+        original.setRequestId("REQ-1");
+        original.setRequestPayload("different");
+        when(inboundRepository.findByWarehouseIdAndRequestId(TEST_WAREHOUSE_ID, 1L, "REQ-1"))
+                .thenReturn(Optional.of(original));
+        var request = new com.aicabinet.common.dto.WarehouseInboundRequest(TEST_WAREHOUSE_ID, null, null,
+                List.of(), "REQ-1", null);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> warehouseService.inbound(1L, request));
+        assertEquals(409, error.getStatusCode().value());
+        verify(inboundRepository, never()).save(any(WarehouseInbound.class));
     }
 
     @Test

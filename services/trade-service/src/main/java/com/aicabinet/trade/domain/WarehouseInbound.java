@@ -29,4 +29,8 @@ public class WarehouseInbound {
 
     private Instant createdAt;
 
+    private String requestId;
+
+    private String requestPayload;
+
 }

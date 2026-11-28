@@ -66,6 +66,8 @@ class SupplierFundingSafetySqlIT {
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private SupplierPayableService payableService;
     @Autowired private ProcurementService procurementService;
+    @Autowired private WarehouseService warehouseService;
+    @Autowired private com.aicabinet.trade.mapper.PullOffTaskMapper pullOffTaskMapper;
 
     private long orderId;
     private long lineId;
@@ -73,6 +75,10 @@ class SupplierFundingSafetySqlIT {
 
     @BeforeEach
     void seed() {
+        jdbc.update("DELETE FROM warehouse_inbound_line WHERE inbound_id IN "
+                + "(SELECT inbound_id FROM warehouse_inbound WHERE warehouse_id = ?)", WAREHOUSE);
+        jdbc.update("DELETE FROM warehouse_inbound WHERE warehouse_id = ?", WAREHOUSE);
+        jdbc.update("DELETE FROM pull_off_task WHERE lot_id = 'LOT-IT-RACE'");
         jdbc.update("DELETE FROM supplier_payment WHERE supplier_id = ?", SUPPLIER);
         jdbc.update("DELETE FROM supplier_payable_entry WHERE supplier_id = ?", SUPPLIER);
         jdbc.update("DELETE FROM supplier_payable WHERE supplier_id = ?", SUPPLIER);
@@ -162,6 +168,87 @@ class SupplierFundingSafetySqlIT {
                 "SELECT COUNT(*) FROM supplier_payment WHERE payable_id = ?", Integer.class, payableId));
         assertEquals(4000L, jdbc.queryForObject(
                 "SELECT paid_amount_cents FROM supplier_payable WHERE payable_id = ?", Long.class, payableId));
+    }
+
+    @Test
+    void inbound_concurrentSameRequestAddsStockOnlyOnce() throws Exception {
+        jdbc.update("DELETE FROM warehouse_inbound_line WHERE inbound_id IN "
+                + "(SELECT inbound_id FROM warehouse_inbound WHERE warehouse_id = ?)", WAREHOUSE);
+        jdbc.update("DELETE FROM warehouse_inbound WHERE warehouse_id = ?", WAREHOUSE);
+        jdbc.update("DELETE FROM warehouse_movement WHERE warehouse_id = ?", WAREHOUSE);
+        var request = new com.aicabinet.common.dto.WarehouseInboundRequest(WAREHOUSE, "IT-INBOUND", "并发入库",
+                List.of(new com.aicabinet.common.dto.WarehouseInboundLineDto(SKU, "B1", null,
+                        LocalDate.now().plusDays(30), 2)), "INBOUND-IT-RACE", null);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<Long>> futures = List.of(
+                    pool.submit(() -> { ready.countDown(); go.await(10, TimeUnit.SECONDS);
+                        return warehouseService.inbound(9801L, request).inboundId(); }),
+                    pool.submit(() -> { ready.countDown(); go.await(10, TimeUnit.SECONDS);
+                        return warehouseService.inbound(9801L, request).inboundId(); }));
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            go.countDown();
+            assertEquals(futures.get(0).get(30, TimeUnit.SECONDS), futures.get(1).get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(12, jdbc.queryForObject("SELECT quantity FROM warehouse_inventory WHERE warehouse_id = ? AND sku_id = ? AND batch_no = 'B1'",
+                Integer.class, WAREHOUSE, SKU));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM warehouse_inbound WHERE warehouse_id = ? AND operator_id = 9801 AND request_id = 'INBOUND-IT-RACE'",
+                Integer.class, WAREHOUSE));
+    }
+
+    @Test
+    void pullOffOpenTask_concurrentSavesKeepSingleRow() throws Exception {
+        jdbc.update("DELETE FROM pull_off_task WHERE lot_id = 'LOT-IT-RACE'");
+        jdbc.update("INSERT INTO device_info (device_id, device_name) VALUES ('CAB-IT', '并发 IT 柜') ON CONFLICT (device_id) DO NOTHING");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<?>> futures = List.of(
+                    pool.submit(() -> { ready.countDown(); go.await(10, TimeUnit.SECONDS);
+                        return new TransactionTemplate(transactionManager).execute(status -> {
+                            com.aicabinet.trade.domain.PullOffTask task = new com.aicabinet.trade.domain.PullOffTask();
+                            task.setLotId("LOT-IT-RACE"); task.setDeviceId("CAB-IT"); task.setSkuId(SKU);
+                            task.setQuantity(1); task.setReason("EXPIRED");
+                            return pullOffTaskMapper.saveOpenIfAbsent(task);
+                        }); }),
+                    pool.submit(() -> { ready.countDown(); go.await(10, TimeUnit.SECONDS);
+                        return new TransactionTemplate(transactionManager).execute(status -> {
+                            com.aicabinet.trade.domain.PullOffTask task = new com.aicabinet.trade.domain.PullOffTask();
+                            task.setLotId("LOT-IT-RACE"); task.setDeviceId("CAB-IT"); task.setSkuId(SKU);
+                            task.setQuantity(1); task.setReason("EXPIRED");
+                            return pullOffTaskMapper.saveOpenIfAbsent(task);
+                        }); }));
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            go.countDown();
+            for (Future<?> future : futures) future.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM pull_off_task WHERE lot_id = 'LOT-IT-RACE' AND status = 'OPEN'",
+                Integer.class));
+    }
+
+    @Test
+    void externalImportFlow_uniqueAggregateRejectsDuplicateBatchRow() {
+        Long batchId = jdbc.queryForObject("INSERT INTO external_import_batch "
+                + "(channel_code, period_label, file_name, status) VALUES ('IT-CHANNEL', '202611', 'it.csv', 'COMMITTED') "
+                + "RETURNING batch_id", Long.class);
+        String insert = "INSERT INTO external_channel_flow "
+                + "(batch_id, channel_code, period_label, warehouse_id, sku_id, op_type, qty) "
+                + "VALUES (?, 'IT-CHANNEL', '202611', ?, ?, 'WAREHOUSE_OUT', 1)";
+        try {
+            jdbc.update(insert, batchId, WAREHOUSE, SKU);
+            assertThrows(org.springframework.dao.DuplicateKeyException.class,
+                    () -> jdbc.update(insert, batchId, WAREHOUSE, SKU));
+        } finally {
+            jdbc.update("DELETE FROM external_channel_flow WHERE batch_id = ?", batchId);
+            jdbc.update("DELETE FROM external_import_batch WHERE batch_id = ?", batchId);
+        }
     }
 
     @Test

@@ -245,6 +245,9 @@ public class WarehouseStocktakeService {
         }
         line.setDiffReason(diffReason);
         lineRepository.save(line);
+        if (diffReason == null) {
+            lineRepository.clearDiffReason(line.getLineId());
+        }
 
         if (CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())) {
             st.setStatus(STATUS_IN_PROGRESS);

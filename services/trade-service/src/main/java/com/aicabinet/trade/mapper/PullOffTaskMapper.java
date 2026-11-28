@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 
 @Mapper
 public interface PullOffTaskMapper extends BaseTradeMapper<PullOffTask> {
@@ -67,8 +69,32 @@ public interface PullOffTaskMapper extends BaseTradeMapper<PullOffTask> {
                 .last("LIMIT " + lim));
     }
 
+    default List<PullOffTask> findAllByLotIdAndStatus(String lotId, String status) {
+        return selectList(Wrappers.<PullOffTask>lambdaQuery()
+                .eq(PullOffTask::getLotId, lotId).eq(PullOffTask::getStatus, status)
+                .orderByAsc(PullOffTask::getTaskId));
+    }
+
     default Optional<PullOffTask> findByLotIdAndStatus(String lotId, String status) {
-    return Optional.ofNullable(selectOne(Wrappers.<PullOffTask>lambdaQuery().eq(PullOffTask::getLotId, lotId).eq(PullOffTask::getStatus, status)));
+        return findAllByLotIdAndStatus(lotId, status).stream().findFirst();
+    }
+
+    @Insert("INSERT INTO pull_off_task (device_id, sku_id, lot_id, batch_no, quantity, reason, status, created_at) "
+            + "VALUES (#{deviceId}, #{skuId}, #{lotId}, #{batchNo}, #{quantity}, #{reason}, 'OPEN', #{createdAt}) "
+            + "ON CONFLICT (lot_id) WHERE status = 'OPEN' AND lot_id IS NOT NULL DO NOTHING")
+    @Options(useGeneratedKeys = true, keyProperty = "taskId")
+    int insertOpenRowIfAbsent(PullOffTask task);
+
+    default int saveOpenIfAbsent(PullOffTask task) {
+        if (task.getCreatedAt() == null) {
+            task.setCreatedAt(java.time.Instant.now());
+        }
+        int inserted = insertOpenRowIfAbsent(task);
+        if (inserted == 0) {
+            findByLotIdAndStatus(task.getLotId(), "OPEN")
+                    .ifPresent(existing -> task.setTaskId(existing.getTaskId()));
+        }
+        return inserted;
     }
 
     /**

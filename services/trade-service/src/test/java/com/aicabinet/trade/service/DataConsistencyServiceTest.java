@@ -1024,6 +1024,37 @@ class DataConsistencyServiceTest {
     }
 
     @Test
+    void checkWarehouseReservationConsistency_recordsOversubscribedBatch() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(Map.of(
+                "warehouse_id", "WH-1", "sku_id", "SKU-1", "batch_no", "B1", "actual", 5, "expected", 8)));
+        when(consistencyRepository.findByCheckTypeAndCheckKeyAndStatus(anyString(), anyString(), anyString()))
+                .thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString())).thenReturn(List.of());
+
+        service.checkWarehouseReservationConsistency();
+
+        ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
+        verify(consistencyRepository).save(captor.capture());
+        assertEquals("WAREHOUSE_RESERVED", captor.getValue().getCheckType());
+        assertTrue(captor.getValue().getErrorMessage().contains("出库预留 8 超过仓存 5"));
+    }
+
+    @Test
+    void checkOutboundHandoverConsistency_flagsCancelledHeaderWithReceivedLine() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(Map.of(
+                "kind", "CANCELLED_HAS_RECEIVED", "outbound_id", 9L, "device_id", "CAB-A")));
+        when(consistencyRepository.findByCheckTypeAndCheckKeyAndStatus(anyString(), anyString(), anyString()))
+                .thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString())).thenReturn(List.of());
+
+        service.checkOutboundHandoverConsistency();
+
+        ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
+        verify(consistencyRepository).save(captor.capture());
+        assertTrue(captor.getValue().getErrorMessage().contains("整单取消状态错误"));
+    }
+
+    @Test
     void checkWalletLedgerSumConsistency_recordsBothWalletsMismatch() {
         // V388 后三域共用 wallet_account/ledger，按 WHERE domain='X' 关键字分开打桩
         when(jdbcTemplate.queryForList(org.mockito.ArgumentMatchers.contains("'MERCHANT'")))

@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
+import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ class SettlementWaiveCouponReturnTest {
 
     @Mock private ShoppingSessionMapper sessionRepository;
     @Mock private CabinetOrderMapper orderRepository;
+    @Mock private CabinetOrderLineMapper orderLineRepository;
     @Mock private OrderPaymentService orderPaymentService;
     @Mock private InventoryService inventoryService;
     @Mock private RevenueSplitService revenueSplitService;
@@ -42,7 +44,7 @@ class SettlementWaiveCouponReturnTest {
 
     @BeforeEach
     void setUp() {
-        service = new SettlementWaiveRefundService(sessionRepository, orderRepository, null,
+        service = new SettlementWaiveRefundService(sessionRepository, orderRepository, orderLineRepository,
                 orderPaymentService, inventoryService, revenueSplitService,
                 distributedLockService, couponService, null);
     }

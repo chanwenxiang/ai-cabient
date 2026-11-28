@@ -21,5 +21,11 @@ public record MerchantSettlementBillDto(
         long pendingCents,
         int failedCount,
         Instant computedAt,
-        Instant confirmedAt
+        Instant confirmedAt,
+        long approvedGrossDeltaCents,
+        long approvedPlatformDeltaCents,
+        long approvedMerchantDeltaCents,
+        long netGrossCents,
+        long netPlatformCents,
+        long netMerchantCents
 ) {}

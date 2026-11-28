@@ -152,6 +152,22 @@ class WarehouseStocktakeServiceTest {
     }
 
     @Test
+    void updateLine_shouldExplicitlyClearStaleDiffReason() {
+        WarehouseStocktake st = stocktake("IN_PROGRESS");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setDiffReason("DAMAGED");
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findById(1L)).thenReturn(Optional.of(line));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.updateLine(1L, 1L, 1L, new UpdateStocktakeLineRequest(10, null, null));
+
+        assertNull(line.getDiffReason());
+        verify(lineRepository).clearDiffReason(1L);
+    }
+
+    @Test
     void complete_shouldRejectWhenLineNotCounted() {
         WarehouseStocktake st = stocktake("IN_PROGRESS");
         WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, null, "PENDING");

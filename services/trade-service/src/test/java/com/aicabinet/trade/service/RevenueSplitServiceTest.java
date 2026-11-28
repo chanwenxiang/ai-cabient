@@ -49,6 +49,7 @@ class RevenueSplitServiceTest {
     @Mock private DistributedLockService distributedLockService;
     @Mock private ProfitSharingReturnLegService returnLegService;
     @Mock private CabinetOrderMapper orderRepository;
+    @Mock private MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
 
     private RevenueSplitService service;
 
@@ -58,7 +59,7 @@ class RevenueSplitServiceTest {
         service = new RevenueSplitService(splitRepository, deviceRepository, merchantRepository,
                 profitSharingService, merchantWalletService, returnCompensationService,
                 profitSharingAlertService, distributedLockService, returnLegService, orderRepository,
-                selfProxy);
+                settlementBillAdjustmentService, selfProxy);
         // MA-276：recordSplit 经 self 代理进 REQUIRES_NEW 内层；纯单测里没有 Spring 代理，
         // 用 mock self 把 doRecordSplitInTx / findSplitAfterRace 委托回同包的真实方法，
         // 保证锁内路径与生产共用同一份业务逻辑。
@@ -747,6 +748,9 @@ class RevenueSplitServiceTest {
         service.voidSplitOnFullRefund("O-W2");
         verify(merchantWalletService, times(1)).reverseCreditAllowNegativeIfPresent(anyString(), anyLong(), anyString(), any());
         verify(splitRepository, times(1)).save(any());
+        // MA-487：全额退只生成一次调整；重放因 split 已 VOIDED 不再生成。
+        verify(settlementBillAdjustmentService, times(1)).recordOrderChange(
+                eq("O-W2"), any(), eq(0L), eq(0L), eq(0L), eq(true));
     }
 
     /**

@@ -57,6 +57,7 @@ class MerchantFinanceServiceTest {
     @Mock ShoppingSessionMapper sessionRepository;
     @Mock JiangyiOrderVideoService jiangyiOrderVideoService;
     @Mock MerchantSettlementBillMapper settlementBillRepository;
+    @Mock com.aicabinet.trade.mapper.MerchantSettlementBillAdjustmentMapper settlementBillAdjustmentRepository;
     @Mock com.aicabinet.trade.mapper.DeviceDataFeeBillMapper dataFeeBillRepository;
     @Mock com.aicabinet.trade.mapper.MerchantFeeLedgerMapper feeLedgerRepository;
 
@@ -70,7 +71,7 @@ class MerchantFinanceServiceTest {
                 settlementService, profitSharingService, profitSharingProperties, weChatPayProperties,
                 sessionRepository, jiangyiOrderVideoService,
                 new com.aicabinet.trade.service.view.OrderViewAssembler(), settlementBillRepository,
-                dataFeeBillRepository, feeLedgerRepository, null);
+                settlementBillAdjustmentRepository, dataFeeBillRepository, feeLedgerRepository, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 

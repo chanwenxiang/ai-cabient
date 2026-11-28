@@ -1,0 +1,302 @@
+package com.aicabinet.trade.service;
+
+import com.aicabinet.trade.domain.CabinetOrder;
+import com.aicabinet.trade.domain.MerchantSettlementBill;
+import com.aicabinet.trade.domain.MerchantSettlementBillAdjustment;
+import com.aicabinet.trade.domain.MerchantSettlementBillAdjustmentAudit;
+import com.aicabinet.trade.domain.OrderRevenueSplit;
+import com.aicabinet.trade.dto.SettlementBillAdjustmentDtos;
+import com.aicabinet.trade.dto.SettlementBillAdjustmentDtos.CreateRequest;
+import com.aicabinet.trade.mapper.CabinetOrderMapper;
+import com.aicabinet.trade.mapper.MerchantSettlementBillAdjustmentAuditMapper;
+import com.aicabinet.trade.mapper.MerchantSettlementBillAdjustmentMapper;
+import com.aicabinet.trade.mapper.MerchantSettlementBillMapper;
+import com.aicabinet.trade.support.ScheduleZones;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * MA-487：CONFIRMED 月结的独立调整单。原账单永不回写，调整业务字段不可变；
+ * 复用审批工作流，只有实例 APPROVED 才把金额带入汇总。
+ */
+@Service
+public class MerchantSettlementBillAdjustmentService {
+    public static final String APPROVAL_BIZ_TYPE = "SETTLEMENT_BILL_ADJUSTMENT";
+    private static final Logger log = LoggerFactory.getLogger(MerchantSettlementBillAdjustmentService.class);
+
+    private final MerchantSettlementBillMapper billRepository;
+    private final MerchantSettlementBillAdjustmentMapper adjustmentRepository;
+    private final MerchantSettlementBillAdjustmentAuditMapper auditRepository;
+    private final CabinetOrderMapper orderRepository;
+    private final PermissionService permissionService;
+    private final MerchantScopeService merchantScopeService;
+    private final ApprovalWorkflowService approvalWorkflowService;
+    private final AdminAuditService adminAuditService;
+    private final DistributedLockService distributedLockService;
+
+    public MerchantSettlementBillAdjustmentService(MerchantSettlementBillMapper billRepository,
+            MerchantSettlementBillAdjustmentMapper adjustmentRepository,
+            MerchantSettlementBillAdjustmentAuditMapper auditRepository,
+            CabinetOrderMapper orderRepository, PermissionService permissionService,
+            MerchantScopeService merchantScopeService, ApprovalWorkflowService approvalWorkflowService,
+            AdminAuditService adminAuditService, DistributedLockService distributedLockService) {
+        this.billRepository = billRepository;
+        this.adjustmentRepository = adjustmentRepository;
+        this.auditRepository = auditRepository;
+        this.orderRepository = orderRepository;
+        this.permissionService = permissionService;
+        this.merchantScopeService = merchantScopeService;
+        this.approvalWorkflowService = approvalWorkflowService;
+        this.adminAuditService = adminAuditService;
+        this.distributedLockService = distributedLockService;
+    }
+
+    @Transactional
+    public SettlementBillAdjustmentDtos.Item create(Long operatorId, CreateRequest request) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        return createInternal(operatorId, request);
+    }
+
+    /** 退款/补差链调用：无登录人，记系统操作；调用方事务与本调整单同生共死。 */
+    @Transactional
+    public SettlementBillAdjustmentDtos.Item recordOrderChange(String orderId, OrderRevenueSplit before,
+                                                               long newGrossCents, long newPlatformCents,
+                                                               long newMerchantCents, boolean fullRefund) {
+        CabinetOrder order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "订单不存在"));
+        if (order.getCreatedAt() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "订单缺少创建时间，无法归属月结账期");
+        }
+        YearMonth period = YearMonth.from(order.getCreatedAt().atZone(ScheduleZones.ZONE));
+        String billNo = MerchantSettlementBillService.buildBillNo(period, before.getMerchantId());
+        // 未确认/未出账月份仍由重建刷新，不生成调整，更不能阻断正常退款。
+        List<MerchantSettlementBill> bills = billRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<MerchantSettlementBill>lambdaQuery().eq(MerchantSettlementBill::getBillNo, billNo));
+        if (bills.isEmpty() || !"CONFIRMED".equalsIgnoreCase(bills.get(0).getStatus())) {
+            return null;
+        }
+        boolean full = fullRefund || newGrossCents == 0;
+        String key = before.getSplitId() + (full ? ":full" : ":g" + newGrossCents);
+        return createInternal(null, new CreateRequest(
+                billNo, key,
+                full ? "REFUND" : (newGrossCents < before.getGrossCents() ? "REFUND" : "SUPPLEMENT"), orderId,
+                newGrossCents - before.getGrossCents(), newPlatformCents - before.getPlatformCents(),
+                newMerchantCents - before.getMerchantCents(),
+                full ? "订单全额退款，冲正已确认月结" : "订单退款/补差，调整已确认月结",
+                "orderId=" + orderId + ";splitId=" + before.getSplitId()));
+    }
+
+    private SettlementBillAdjustmentDtos.Item createInternal(Long operatorId, CreateRequest request) {
+        if (request == null || request.billNo() == null || request.billNo().isBlank()
+                || request.idempotencyKey() == null || request.idempotencyKey().isBlank()
+                || request.sourceType() == null || request.sourceType().isBlank()
+                || request.sourceId() == null || request.sourceId().isBlank()
+                || request.reason() == null || request.reason().isBlank()
+                || request.grossDeltaCents() == null || request.platformDeltaCents() == null
+                || request.merchantDeltaCents() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单必填字段不能为空");
+        }
+        String key = request.idempotencyKey().trim();
+        if (key.length() > 160) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "幂等键过长");
+        }
+        // 锁覆盖到提交后，避免两个同键请求都读到空集；数据库唯一键是最终兜底。
+        return withBillLock(request.billNo().trim(), () -> doCreate(operatorId, request, key));
+    }
+
+    private SettlementBillAdjustmentDtos.Item doCreate(Long operatorId, CreateRequest request, String key) {
+        MerchantSettlementBill bill = requireConfirmedBill(request.billNo().trim());
+        if (operatorId != null) {
+            merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
+        }
+        var replay = adjustmentRepository.findByMerchantAndKey(bill.getMerchantId(), key);
+        if (replay.isPresent()) {
+            MerchantSettlementBillAdjustment existing = replay.get();
+            assertSameRequest(existing, request);
+            return toItem(existing);
+        }
+        long gross = request.grossDeltaCents();
+        long platform = request.platformDeltaCents();
+        long merchant = request.merchantDeltaCents();
+        if ((gross == 0 && platform == 0 && merchant == 0)
+                || Math.addExact(platform, merchant) != gross) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "调整金额必须非零，且毛额调整=平台调整+商户调整（分）");
+        }
+        String sourceType = request.sourceType().trim().toUpperCase();
+        if (!List.of("MANUAL", "REFUND", "SUPPLEMENT").contains(sourceType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sourceType 仅支持 MANUAL/REFUND/SUPPLEMENT");
+        }
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setBillNo(bill.getBillNo());
+        row.setMerchantId(bill.getMerchantId());
+        row.setPeriodMonth(bill.getPeriodMonth());
+        row.setAdjustmentNo("SBA-" + UUID.randomUUID().toString().replace("-", ""));
+        row.setIdempotencyKey(key);
+        row.setSourceType(sourceType);
+        row.setSourceId(request.sourceId().trim());
+        row.setGrossDeltaCents(gross);
+        row.setPlatformDeltaCents(platform);
+        row.setMerchantDeltaCents(merchant);
+        row.setReason(request.reason().trim());
+        row.setRequestedBy(operatorId);
+        row.setRequestRemark(trim(request.remark()));
+        row.setStatus("PENDING");
+        row.setCreatedAt(Instant.now());
+        adjustmentRepository.insert(row);
+        appendAudit(row, "CREATE", operatorId, "创建调整单，待审批");
+        // 定义缺失/停用/无处理人必须显式失败，不能留下永无审批入口的假待办。
+        approvalWorkflowService.startManual(operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
+                APPROVAL_BIZ_TYPE, String.valueOf(row.getAdjustmentId()),
+                "月结调整 " + row.getAdjustmentNo() + " 商户=" + row.getMerchantId()
+                        + " 调整=" + BigDecimal.valueOf(merchant, 2).toPlainString() + "元");
+        adminAuditService.appendLog(operatorId, "SETTLEMENT_BILL_ADJUSTMENT_CREATE",
+                "MERCHANT_SETTLEMENT_BILL", bill.getBillNo(),
+                "adjustmentId=" + row.getAdjustmentId() + ";merchantDeltaCents=" + merchant
+                        + ";source=" + sourceType + ":" + row.getSourceId());
+        log.info("settlement bill adjustment created bill={} adjustmentId={} merchantDeltaCents={}",
+                bill.getBillNo(), row.getAdjustmentId(), merchant);
+        return toItem(row);
+    }
+
+    @Transactional
+    public SettlementBillAdjustmentDtos.Item review(Long operatorId, Long adjustmentId, boolean approve, String remark) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        MerchantSettlementBillAdjustment row = adjustmentRepository.findByIdForUpdate(adjustmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "调整单不存在"));
+        merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
+        if (!"PENDING".equals(row.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "调整单已终结，不能重复审批");
+        }
+        if (Objects.equals(row.getRequestedBy(), operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "申请人不能审批自己的调整单");
+        }
+        String bizId = String.valueOf(row.getAdjustmentId());
+        String before = approvalWorkflowService.instanceStatus(APPROVAL_BIZ_TYPE, bizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "审批流未发起"));
+        if (!"PENDING".equals(before)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "审批流已终结");
+        }
+        if (approve) {
+            approvalWorkflowService.completeApproved(operatorId, APPROVAL_BIZ_TYPE, bizId, trim(remark));
+        } else {
+            approvalWorkflowService.completeRejected(operatorId, APPROVAL_BIZ_TYPE, bizId, trim(remark));
+        }
+        // 多节点流程中本节点通过不代表终审通过；只有实例终态才影响汇总。
+        String after = approvalWorkflowService.instanceStatus(APPROVAL_BIZ_TYPE, bizId).orElseThrow();
+        if ("APPROVED".equals(after) || "REJECTED".equals(after)) {
+            row.setStatus(after);
+            row.setReviewedBy(operatorId);
+            row.setReviewRemark(trim(remark));
+            row.setReviewedAt(Instant.now());
+            adjustmentRepository.updateById(row);
+        }
+        appendAudit(row, approve ? "APPROVE_NODE" : "REJECT", operatorId,
+                "审批结果=" + after + "；备注=" + trim(remark));
+        adminAuditService.appendLog(operatorId, "SETTLEMENT_BILL_ADJUSTMENT_REVIEW",
+                "MERCHANT_SETTLEMENT_BILL", row.getBillNo(), "adjustmentId=" + row.getAdjustmentId()
+                        + ";result=" + after + ";remark=" + trim(remark));
+        return toItem(adjustmentRepository.selectById(adjustmentId));
+    }
+
+    @Transactional(readOnly = true)
+    public SettlementBillAdjustmentDtos.Summary summary(Long operatorId, String billNo) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        MerchantSettlementBill bill = requireConfirmedBill(billNo);
+        merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
+        List<SettlementBillAdjustmentDtos.Item> items = adjustmentRepository.listByBill(bill.getBillNo())
+                .stream().map(this::toItem).toList();
+        long gross = 0;
+        long platform = 0;
+        long merchant = 0;
+        long pending = 0;
+        for (var item : items) {
+            if ("APPROVED".equals(item.status())) {
+                gross = Math.addExact(gross, item.grossDeltaCents());
+                platform = Math.addExact(platform, item.platformDeltaCents());
+                merchant = Math.addExact(merchant, item.merchantDeltaCents());
+            } else if ("PENDING".equals(item.status())) {
+                pending++;
+            }
+        }
+        return new SettlementBillAdjustmentDtos.Summary(bill.getBillNo(), bill.getMerchantId(),
+                bill.getPeriodMonth(), bill.getStatus(), bill.getGrossCents(), bill.getPlatformCents(),
+                bill.getMerchantCents(), gross, platform, merchant,
+                Math.addExact(bill.getGrossCents(), gross), Math.addExact(bill.getPlatformCents(), platform),
+                Math.addExact(bill.getMerchantCents(), merchant), pending, items);
+    }
+
+    private MerchantSettlementBill requireConfirmedBill(String billNo) {
+        MerchantSettlementBill bill = billRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<MerchantSettlementBill>lambdaQuery().eq(MerchantSettlementBill::getBillNo, billNo))
+                .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "月结单不存在"));
+        if (!"CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅 CONFIRMED 月结单可创建调整");
+        }
+        return bill;
+    }
+
+    private void assertSameRequest(MerchantSettlementBillAdjustment row, CreateRequest request) {
+        if (!Objects.equals(row.getSourceId(), request.sourceId().trim())
+                || !Objects.equals(row.getGrossDeltaCents(), request.grossDeltaCents())
+                || !Objects.equals(row.getPlatformDeltaCents(), request.platformDeltaCents())
+                || !Objects.equals(row.getMerchantDeltaCents(), request.merchantDeltaCents())
+                || !Objects.equals(row.getReason(), request.reason().trim())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "同一幂等键的调整内容不一致");
+        }
+    }
+
+    private SettlementBillAdjustmentDtos.Item toItem(MerchantSettlementBillAdjustment row) {
+        return SettlementBillAdjustmentDtos.toItem(row, auditRepository.listByAdjustment(row.getAdjustmentId())
+                .stream().map(SettlementBillAdjustmentDtos::toAudit).toList());
+    }
+
+    private void appendAudit(MerchantSettlementBillAdjustment row, String action, Long operatorId, String detail) {
+        MerchantSettlementBillAdjustmentAudit audit = new MerchantSettlementBillAdjustmentAudit();
+        audit.setAdjustmentId(row.getAdjustmentId());
+        audit.setAction(action);
+        audit.setOperatorId(operatorId);
+        audit.setDetail(detail);
+        audit.setCreatedAt(Instant.now());
+        auditRepository.insert(audit);
+    }
+
+    private <T> T withBillLock(String billNo, java.util.function.Supplier<T> action) {
+        String lockKey = "settlement-bill-adjustment:" + billNo;
+        if (!distributedLockService.tryLock(lockKey, 30, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "月结调整处理中，请稍后重试");
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCompletion(int status) { distributedLockService.unlock(lockKey); }
+            });
+            return action.get();
+        }
+        try {
+            return action.get();
+        } finally {
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    private static String trim(String value) {
+        if (value == null || value.isBlank()) return null;
+        String trimmed = value.trim();
+        if (trimmed.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "备注不能超过 500 字");
+        }
+        return trimmed;
+    }
+}

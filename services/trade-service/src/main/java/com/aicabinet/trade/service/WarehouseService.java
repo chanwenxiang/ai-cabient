@@ -236,8 +236,23 @@ public class WarehouseService {
 
     @Transactional
     public WarehouseInboundRequest inbound(Long operatorId, WarehouseInboundRequest request) {
+        if (request.requestId() == null || request.requestId().isBlank() || request.requestId().length() > 128) {
+            throw badRequest("requestId required and must be at most 128 characters");
+        }
         String wh = resolveWarehouseId(request.warehouseId());
-        warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
+        warehouseRepository.findByIdForUpdate(wh).orElseThrow(() -> notFound(WAREHOUSE));
+        WarehouseInboundRequest canonical = new WarehouseInboundRequest(wh, request.refNo(), request.notes(),
+                request.lines(), request.requestId(), null);
+        Optional<WarehouseInbound> replay = inboundRepository.findByWarehouseIdAndRequestId(
+                wh, operatorId, request.requestId());
+        if (replay.isPresent()) {
+            WarehouseInbound existing = replay.get();
+            if (!canonical.toString().equals(existing.getRequestPayload())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "requestId 已用于其它入库内容");
+            }
+            return new WarehouseInboundRequest(wh, request.refNo(), request.notes(), request.lines(),
+                    request.requestId(), existing.getInboundId());
+        }
         // 审计 P2-8（复核修正）：与出库侧/P2-5 同宽严——无论显式指定还是默认兜底，
         // 手工入库一律禁止落无主仓（货进无主仓后 resolveOutboundWarehouseId 拒绝出库，
         // 库存搁浅）。首版只拦「空白兜底」，显式传无主仓仍可入库。
@@ -250,6 +265,8 @@ public class WarehouseService {
         inbound.setRefNo(request.refNo());
         inbound.setNotes(request.notes());
         inbound.setOperatorId(operatorId);
+        inbound.setRequestId(request.requestId());
+        inbound.setRequestPayload(canonical.toString());
         inbound = inboundRepository.save(inbound);
 
         for (WarehouseInboundLineDto dto : request.lines()) {
@@ -267,7 +284,8 @@ public class WarehouseService {
                     new MovementSpec("MANUAL_INBOUND", dto.quantity(), "WAREHOUSE_INBOUND",
                             String.valueOf(inbound.getInboundId()), operatorId));
         }
-        return request;
+        return new WarehouseInboundRequest(wh, request.refNo(), request.notes(), request.lines(),
+                request.requestId(), inbound.getInboundId());
     }
 
     @Transactional
@@ -321,7 +339,7 @@ public class WarehouseService {
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         requireManagedOutboundWarehouse(wh);
         requireBin(wh, binId);
-        deductWarehouseStock(wh, skuId, batchNo, qty);
+        deductAvailableWarehouseStock(wh, skuId, batchNo, qty);
         deductBinStock(binId, skuId, batchNo, qty);
         recordWarehouseMovement(wh, skuId, batchNo,
                 new MovementSpec("PURCHASE_RETURN", -qty, refType, refId, operatorId, binId));
@@ -409,7 +427,7 @@ public class WarehouseService {
             addBinStock(command.binId(), lot.skuId(), lot.batchNo(),
                     lot.productionDate(), lot.expiryDate(), command.deltaQty());
         } else {
-            deductWarehouseStock(wh, lot.skuId(), lot.batchNo(), -command.deltaQty());
+            deductAvailableWarehouseStock(wh, lot.skuId(), lot.batchNo(), -command.deltaQty());
             deductBinStock(command.binId(), lot.skuId(), lot.batchNo(), -command.deltaQty());
         }
         recordWarehouseMovement(wh, lot.skuId(), lot.batchNo(),
@@ -1208,15 +1226,29 @@ public class WarehouseService {
     private void maybeFinalizeOutboundCancellation(WarehouseOutbound outbound, Long outboundId,
                                                    List<WarehouseOutboundLine> deviceLines) {
         List<WarehouseOutboundLine> allLines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);
-        boolean allDeviceCancelled = allLines.stream().allMatch(line ->
-                STATUS_CANCELLED.equals(line.getHandoverStatus())
-                        || line.getDeviceId() == null
-                        || line.getDeviceId().isBlank());
-        boolean noOpenHandover = allLines.stream().noneMatch(line -> {
-            String hs = line.getHandoverStatus();
-            return hs == null || READY.equals(hs) || IN_TRANSIT.equals(hs);
-        });
-        if (allDeviceCancelled || noOpenHandover || deviceLines.size() == allLines.size()) {
+        List<WarehouseOutboundLine> deviceLinesAll = allLines.stream()
+                .filter(line -> line.getDeviceId() != null && !line.getDeviceId().isBlank())
+                .toList();
+        boolean allDeviceCancelled = !deviceLinesAll.isEmpty() && deviceLinesAll.stream()
+                .allMatch(line -> STATUS_CANCELLED.equals(line.getHandoverStatus()));
+        boolean anyReceived = deviceLinesAll.stream().anyMatch(line ->
+                RECEIVED.equals(line.getHandoverStatus()) || PARTIAL.equals(line.getHandoverStatus()));
+        if (allDeviceCancelled) {
+            outbound.setStatus(STATUS_CANCELLED);
+            outbound.setHandoverStatus(STATUS_CANCELLED);
+            outboundRepository.save(outbound);
+            return;
+        }
+        if (anyReceived) {
+            boolean allReceived = deviceLinesAll.stream().allMatch(line ->
+                    RECEIVED.equals(line.getHandoverStatus())
+                            || STATUS_CANCELLED.equals(line.getHandoverStatus()));
+            outbound.setStatus(SHIPPED);
+            outbound.setHandoverStatus(allReceived ? RECEIVED : PARTIAL);
+            outboundRepository.save(outbound);
+            return;
+        }
+        if (allLines.isEmpty()) {
             outbound.setStatus(STATUS_CANCELLED);
             outbound.setHandoverStatus(STATUS_CANCELLED);
             outboundRepository.save(outbound);
@@ -1669,6 +1701,24 @@ public class WarehouseService {
         });
     }
 
+    private void deductAvailableWarehouseStock(String warehouseId, String skuId, String batchNo, int qty) {
+        runWithStockLock(warehouseId, skuId, batchNo, () -> {
+            WarehouseInventory inv = inventoryRepository
+                    .findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, batchNo)
+                    .orElseThrow(() -> badRequest("warehouse stock insufficient: " + skuId + "/" + batchNo));
+            int allocated = outboundLineRepository.sumAllocatedQty(warehouseId, skuId, batchNo);
+            int available = inv.getQuantity() - allocated;
+            if (available < qty) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仓库可用库存不足（含出库预留）：" + skuId + "/" + batchNo
+                                + " 现存=" + inv.getQuantity() + " 预留=" + allocated + " 本次扣减=" + qty);
+            }
+            inv.setQuantity(inv.getQuantity() - qty);
+            inventoryRepository.save(inv);
+            return null;
+        });
+    }
+
     private void deductWarehouseStock(String warehouseId, String skuId, String batchNo, int qty) {
         runWithStockLock(warehouseId, skuId, batchNo, () -> {
             WarehouseInventory inv = inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, batchNo)
@@ -2049,7 +2099,9 @@ public class WarehouseService {
         } else {
             id = warehouseSupplierIdService.resolveWarehouseIdForCreate(createToken ? null : raw);
         }
-        Warehouse warehouse = warehouseRepository.findById(id).orElseGet(Warehouse::new);
+        Warehouse warehouse = exists
+                ? warehouseRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(WAREHOUSE))
+                : new Warehouse();
         boolean creating = warehouse.getWarehouseId() == null || warehouse.getWarehouseId().isBlank();
         List<Long> previousManagers = warehouseManagerRepository.listByWarehouseId(id).stream()
                 .map(WarehouseManager::getUserId)

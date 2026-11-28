@@ -306,6 +306,13 @@ const BASE_NAV: NavItem[] = [
     keywords: ['资金', '账单', '账务', 'ledger']
   },
   {
+    path: '/settlement-bill-adjustments',
+    title: '月结调整单',
+    group: '财务商户',
+    perm: 'ops:merchant-withdraw:review',
+    keywords: ['月结', '调整', '冲正', '退款', 'settlement']
+  },
+  {
     path: '/platform-fund',
     title: '平台资金池',
     group: '财务商户',

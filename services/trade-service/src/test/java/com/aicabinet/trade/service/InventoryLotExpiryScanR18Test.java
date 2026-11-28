@@ -101,7 +101,6 @@ class InventoryLotExpiryScanR18Test {
         when(skuCatalogRepository.findById(anyString())).thenReturn(java.util.Optional.empty());
         when(pullOffTaskRepository.findByLotIdAndStatus(eq("L-EXP"), eq("OPEN")))
                 .thenReturn(java.util.Optional.empty());
-        when(pullOffTaskRepository.save(any())).thenReturn(null);
 
         service.scanExpiryAlerts();
 
@@ -118,7 +117,6 @@ class InventoryLotExpiryScanR18Test {
         when(skuCatalogRepository.findById(anyString())).thenReturn(java.util.Optional.empty());
         when(pullOffTaskRepository.findByLotIdAndStatus(eq("L-NEAR"), eq("OPEN")))
                 .thenReturn(java.util.Optional.empty());
-        when(pullOffTaskRepository.save(any())).thenReturn(null);
 
         service.scanExpiryAlerts();
 

@@ -66,6 +66,7 @@ public class SessionService {
     private final CabinetOrderMapper orderRepository;
     private final ConsumerPreauthService consumerPreauthService;
     private final DistributedLockService distributedLockService;
+    private final LockHeartbeat lifeLockHeartbeat;
     private final DisplaySnapshotHelper displaySnapshotHelper;
     private final ApiRateLimitService apiRateLimitService;
     private final PayScoreOrderMapper payScoreOrderMapper;
@@ -109,6 +110,8 @@ public class SessionService {
         this.orderRepository = orderRepository;
         this.consumerPreauthService = consumerPreauthService;
         this.distributedLockService = distributedLockService;
+        this.lifeLockHeartbeat = new LockHeartbeat(distributedLockService, 60, 20,
+                "session-life-lock-heartbeat");
         this.displaySnapshotHelper = displaySnapshotHelper;
         this.apiRateLimitService = apiRateLimitService;
         this.payScoreOrderMapper = payScoreOrderMapper;
@@ -440,6 +443,17 @@ public class SessionService {
         if (!ACTIVE_STATES.contains(session.getState())) return toDto(session);
         // B1-B：订单渠道扣款结果未收口时禁止强杀会话——取消后再扣/再退款会制造无主资金。
         // 陈旧痕迹交 ChargePendingReconciler 收敛，运营不得绕过。
+        CabinetOrder linkedOrder = orderRepository.findBySessionId(sessionId).orElse(null);
+        if (linkedOrder != null) {
+            if (orderRepository.existsChargePending(
+                    OrderPaymentService.chargePendingIdempotencyKey(linkedOrder.getOrderId()))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "支付处理中，请等渠道结果后再终止会话");
+            }
+            if (java.util.Set.of("PAID", "PENDING", "DISPUTED").contains(linkedOrder.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "会话已产生订单（" + linkedOrder.getStatus() + "），请先在订单页退款/关单后再终止会话");
+            }
+        }
         String pendingOrderId = session.getOrderId();
         if (pendingOrderId != null && !pendingOrderId.isBlank()
                 && orderRepository.existsChargePending(
@@ -631,9 +645,12 @@ public class SessionService {
     }
 
     <T> T runWithSessionLifeLock(String sessionId, java.util.function.Supplier<T> action) {
-        if (!distributedLockService.tryLock(sessionLifeLockKey(sessionId), 60, 5)) {
+        String lockKey = sessionLifeLockKey(sessionId);
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "会话处理中，请稍后重试");
         }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                lifeLockHeartbeat.start(lockKey, Thread.currentThread().getId());
         try {
             return action.get();
         } catch (ResponseStatusException | DisputeRequiredException | BalanceInsufficientException e) {
@@ -641,7 +658,8 @@ public class SessionService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            distributedLockService.unlock(sessionLifeLockKey(sessionId));
+            lifeLockHeartbeat.stop(heartbeat);
+            distributedLockService.unlock(lockKey);
         }
     }
 }

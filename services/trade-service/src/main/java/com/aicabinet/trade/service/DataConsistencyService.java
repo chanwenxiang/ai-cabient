@@ -65,6 +65,7 @@ public class DataConsistencyService {
     static final String REFUND_FLOW_VS_ORDER_MISMATCH = "REFUND_FLOW_VS_ORDER_MISMATCH";
     private static final String WAREHOUSE_NEGATIVE = "WAREHOUSE_NEGATIVE";
     private static final String WAREHOUSE_LEDGER = "WAREHOUSE_LEDGER";
+    private static final String WAREHOUSE_RESERVED = "WAREHOUSE_RESERVED";
     private static final String OUTBOUND_HANDOVER = "OUTBOUND_HANDOVER";
     /**
      * 三域钱包判据的类型后缀：判据按 {@code domain + 后缀} 拼出（见 {@link #WALLET_DOMAINS}），
@@ -256,6 +257,7 @@ public class DataConsistencyService {
             checkRefundFlowVsOrderConsistency();
             checkWarehouseNegativeConsistency();
             checkWarehouseLedgerConsistency();
+            checkWarehouseReservationConsistency();
             checkDeviceLedgerConsistency();
             checkOutboundHandoverConsistency();
             checkCrossLinkConsistency();
@@ -1137,6 +1139,27 @@ public class DataConsistencyService {
         resolveStaleFailuresIfComplete(WAREHOUSE_LEDGER, failing, rows.size());
     }
 
+    void checkWarehouseReservationConsistency() {
+        String sql = "SELECT i.warehouse_id, i.sku_id, COALESCE(i.batch_no, '') AS batch_no, "
+                + "i.quantity AS actual, COALESCE(SUM(l.quantity), 0) AS expected FROM warehouse_inventory i "
+                + "LEFT JOIN warehouse_outbound o ON o.warehouse_id = i.warehouse_id "
+                + "AND o.status IN ('DRAFT', 'PICKED') "
+                + "LEFT JOIN warehouse_outbound_line l ON l.outbound_id = o.outbound_id "
+                + "AND l.sku_id = i.sku_id AND l.batch_no = i.batch_no AND l.handover_status <> 'CANCELLED' "
+                + "GROUP BY i.warehouse_id, i.sku_id, i.batch_no, i.quantity "
+                + "HAVING COALESCE(SUM(l.quantity), 0) > i.quantity LIMIT " + CHECK_BATCH;
+        Set<String> failing = new HashSet<>();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
+        for (Map<String, Object> row : rows) {
+            String key = row.get("warehouse_id") + "|" + row.get("sku_id") + "|" + row.get("batch_no");
+            failing.add(key);
+            recordInconsistency(WAREHOUSE_RESERVED, "warehouse_inventory", key,
+                    String.valueOf(row.get("actual")), String.valueOf(row.get(EXPECTED)),
+                    "出库预留 " + row.get(EXPECTED) + " 超过仓存 " + row.get(ACTUAL));
+        }
+        resolveStaleFailuresIfComplete(WAREHOUSE_RESERVED, failing, rows.size());
+    }
+
     /**
      * P1-3：仓配交接两账一致性——warehouse_in_transit（在途层）与
      * warehouse_outbound_line.handover_status（交接层）必须同向：
@@ -1162,6 +1185,10 @@ public class DataConsistencyService {
                 + "AND NOT EXISTS (SELECT 1 FROM warehouse_in_transit t "
                 + "  WHERE t.outbound_id = l.outbound_id AND t.device_id = l.device_id "
                 + "  AND t.status = 'IN_TRANSIT') "
+                + "UNION ALL "
+                + "SELECT 'CANCELLED_HAS_RECEIVED' AS kind, o.outbound_id, l.device_id "
+                + "FROM warehouse_outbound o JOIN warehouse_outbound_line l ON l.outbound_id = o.outbound_id "
+                + "WHERE o.status = 'CANCELLED' AND l.handover_status IN ('RECEIVED', 'PARTIAL') "
                 + "LIMIT " + CHECK_BATCH;
 
         Set<String> failing = new HashSet<>();
@@ -1174,7 +1201,9 @@ public class DataConsistencyService {
                     key, kind, "MISMATCH",
                     "ORPHAN_TRANSIT".equals(kind)
                             ? "领货未结层仍有未结行，但出库行已全部上柜结清（漏结 in_transit 或重复收口）"
-                            : "出库行仍是「已领未上柜」，但领货未结层已无未结行（漏调 markDeviceHandoverReceived）");
+                            : "CANCELLED_HAS_RECEIVED".equals(kind)
+                                    ? "出库单头已作废，但仍含已签收/部分签收行（整单取消状态错误）"
+                                    : "出库行仍是「已领未上柜」，但领货未结层已无未结行（漏调 markDeviceHandoverReceived）");
         }
         resolveStaleFailuresIfComplete(OUTBOUND_HANDOVER, failing, rows.size());
     }

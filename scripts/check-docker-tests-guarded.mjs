@@ -130,6 +130,15 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/SettlementBillAdjustmentSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        'MA-487 真 PG 实证月结调整业务字段/删除不可变、审批终态只能写一次、同商户幂等键唯一与仅 APPROVED 计入净额'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/ScheduledTaskLeaseRenewalIT.java',
     {
       job: 'integration',

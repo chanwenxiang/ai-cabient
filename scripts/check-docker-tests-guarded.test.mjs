@@ -170,4 +170,20 @@ assert(
   'WarehouseBinFullChainSqlIT 的 why 必须点名流水 bin_id 与错仓货位拒绝判据'
 );
 
+const settlementAdjustment = entries.find(([, rel]) =>
+  rel.endsWith('SettlementBillAdjustmentSqlIT.java')
+);
+assert(
+  !!settlementAdjustment,
+  'SettlementBillAdjustmentSqlIT 必须在 GUARDED 里登记（月结调整不可变真库证据）'
+);
+assert(
+  /job:\s*'integration'/.test(settlementAdjustment[2]),
+  'SettlementBillAdjustmentSqlIT 是 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /不可变/.test(settlementAdjustment[2]) && /APPROVED/.test(settlementAdjustment[2]),
+  'SettlementBillAdjustmentSqlIT 的 why 必须点名不可变触发器与仅 APPROVED 计入净额'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

@@ -1,0 +1,306 @@
+package com.aicabinet.trade.service;
+
+import com.aicabinet.trade.domain.CabinetOrder;
+import com.aicabinet.trade.domain.MerchantSettlementBill;
+import com.aicabinet.trade.domain.MerchantSettlementBillAdjustment;
+import com.aicabinet.trade.domain.OrderRevenueSplit;
+import com.aicabinet.trade.dto.SettlementBillAdjustmentDtos.CreateRequest;
+import com.aicabinet.trade.mapper.CabinetOrderMapper;
+import com.aicabinet.trade.mapper.MerchantSettlementBillAdjustmentAuditMapper;
+import com.aicabinet.trade.mapper.MerchantSettlementBillAdjustmentMapper;
+import com.aicabinet.trade.mapper.MerchantSettlementBillMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/** MA-487：跨月退款、幂等、审批门禁、租户归属与汇总口径。 */
+@ExtendWith(MockitoExtension.class)
+class MerchantSettlementBillAdjustmentServiceTest {
+    static {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                MerchantSettlementBillAdjustment.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                MerchantSettlementBill.class);
+    }
+
+    @Mock MerchantSettlementBillMapper billRepository;
+    @Mock MerchantSettlementBillAdjustmentMapper adjustmentRepository;
+    @Mock MerchantSettlementBillAdjustmentAuditMapper auditRepository;
+    @Mock CabinetOrderMapper orderRepository;
+    @Mock PermissionService permissionService;
+    @Mock MerchantScopeService merchantScopeService;
+    @Mock ApprovalWorkflowService approvalWorkflowService;
+    @Mock AdminAuditService adminAuditService;
+    @Mock DistributedLockService distributedLockService;
+    private MerchantSettlementBillAdjustmentService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new MerchantSettlementBillAdjustmentService(billRepository, adjustmentRepository,
+                auditRepository, orderRepository, permissionService, merchantScopeService,
+                approvalWorkflowService, adminAuditService, distributedLockService);
+        lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+    }
+
+    private MerchantSettlementBill confirmedBill() {
+        MerchantSettlementBill bill = new MerchantSettlementBill();
+        bill.setBillNo("SB202609-M1");
+        bill.setMerchantId("M1");
+        bill.setPeriodMonth(LocalDate.of(2026, 9, 1));
+        bill.setStatus("CONFIRMED");
+        bill.setGrossCents(1000);
+        bill.setPlatformCents(100);
+        bill.setMerchantCents(900);
+        return bill;
+    }
+
+    private CreateRequest request(String key) {
+        return new CreateRequest("SB202609-M1", key, "MANUAL", "ticket-1",
+                -1000L, -100L, -900L, "跨月退款冲正", null);
+    }
+
+    private void givenConfirmedBill() {
+        when(billRepository.selectList(any())).thenReturn(List.of(confirmedBill()));
+    }
+
+    private void captureInsert() {
+        when(adjustmentRepository.insert(any())).thenAnswer(inv -> {
+            inv.getArgument(0, MerchantSettlementBillAdjustment.class).setAdjustmentId(1L);
+            return 1;
+        });
+    }
+
+    @Test
+    void recordOrderChange_confirmedSeptemberBill_octoberRefundCreatesTraceableAdjustment() {
+        givenConfirmedBill();
+        captureInsert();
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-1");
+        order.setCreatedAt(Instant.parse("2026-09-15T00:00:00Z"));
+        when(orderRepository.findById("O-1")).thenReturn(Optional.of(order));
+        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:full")).thenReturn(Optional.empty());
+        OrderRevenueSplit before = new OrderRevenueSplit();
+        before.setSplitId("S1");
+        before.setMerchantId("M1");
+        before.setGrossCents(1000);
+        before.setPlatformCents(100);
+        before.setMerchantCents(900);
+
+        // 退款发生在 10 月，但账期必须仍归属订单创建月 9 月。
+        var item = service.recordOrderChange("O-1", before, 0, 0, 0, true);
+
+        assertEquals("SB202609-M1", item.billNo());
+        assertEquals(LocalDate.of(2026, 9, 1), item.periodMonth());
+        assertEquals(-900, item.merchantDeltaCents());
+        assertEquals("REFUND", item.sourceType());
+        assertEquals("PENDING", item.status());
+        verify(approvalWorkflowService).startManual(eq(0L), eq("SETTLEMENT_BILL_ADJUSTMENT"),
+                eq("1"), anyString());
+        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+    }
+
+    @Test
+    void recordOrderChange_unconfirmedBill_doesNotBlockRefundOrCreateAdjustment() {
+        MerchantSettlementBill bill = confirmedBill();
+        bill.setStatus("PENDING");
+        when(billRepository.selectList(any())).thenReturn(List.of(bill));
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-1");
+        order.setCreatedAt(Instant.parse("2026-09-15T00:00:00Z"));
+        when(orderRepository.findById("O-1")).thenReturn(Optional.of(order));
+        OrderRevenueSplit before = new OrderRevenueSplit();
+        before.setSplitId("S1");
+        before.setMerchantId("M1");
+        before.setGrossCents(1000);
+        before.setPlatformCents(100);
+        before.setMerchantCents(900);
+
+        assertNull(service.recordOrderChange("O-1", before, 0, 0, 0, true));
+
+        verifyNoInteractions(adjustmentRepository, approvalWorkflowService);
+    }
+
+    @Test
+    void recordOrderChange_sameRefundReplay_doesNotCreateSecondAdjustment() {
+        givenConfirmedBill();
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-1");
+        order.setCreatedAt(Instant.parse("2026-09-15T00:00:00Z"));
+        when(orderRepository.findById("O-1")).thenReturn(Optional.of(order));
+        OrderRevenueSplit before = new OrderRevenueSplit();
+        before.setSplitId("S1");
+        before.setMerchantId("M1");
+        before.setGrossCents(1000);
+        before.setPlatformCents(100);
+        before.setMerchantCents(900);
+        MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();
+        existing.setAdjustmentId(7L);
+        existing.setSourceId("O-1");
+        existing.setGrossDeltaCents(-1000);
+        existing.setPlatformDeltaCents(-100);
+        existing.setMerchantDeltaCents(-900);
+        existing.setReason("订单全额退款，冲正已确认月结");
+        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:full"))
+                .thenReturn(Optional.of(existing));
+
+        assertEquals(7L, service.recordOrderChange("O-1", before, 0, 0, 0, true).adjustmentId());
+
+        verify(adjustmentRepository, never()).insert(any());
+        verifyNoInteractions(approvalWorkflowService);
+    }
+
+    @Test
+    void create_reusedKeyWithDifferentAmount_isRejected() {
+        givenConfirmedBill();
+        MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();
+        existing.setSourceId("ticket-1");
+        existing.setGrossDeltaCents(-1);
+        existing.setPlatformDeltaCents(0);
+        existing.setMerchantDeltaCents(-1);
+        existing.setReason("跨月退款冲正");
+        when(adjustmentRepository.findByMerchantAndKey("M1", "key-1")).thenReturn(Optional.of(existing));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(10L, request("key-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(adjustmentRepository, never()).insert(any());
+    }
+
+    @Test
+    void create_unconfirmedBill_isRejected() {
+        MerchantSettlementBill bill = confirmedBill();
+        bill.setStatus("PENDING");
+        when(billRepository.selectList(any())).thenReturn(List.of(bill));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(10L, request("key-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verifyNoInteractions(adjustmentRepository, approvalWorkflowService);
+    }
+
+    @Test
+    void create_crossTenant_isRejected() {
+        givenConfirmedBill();
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "越权"))
+                .when(merchantScopeService).requireMerchantAccess(10L, "M1");
+
+        assertThrows(ResponseStatusException.class, () -> service.create(10L, request("key-1")));
+
+        verify(adjustmentRepository, never()).insert(any());
+    }
+
+    @Test
+    void summary_pendingDoesNotAffectNet_approvedDoes() {
+        givenConfirmedBill();
+        MerchantSettlementBillAdjustment pending = new MerchantSettlementBillAdjustment();
+        pending.setAdjustmentId(1L);
+        pending.setStatus("PENDING");
+        pending.setGrossDeltaCents(-1000);
+        pending.setPlatformDeltaCents(-100);
+        pending.setMerchantDeltaCents(-900);
+        MerchantSettlementBillAdjustment approved = new MerchantSettlementBillAdjustment();
+        approved.setAdjustmentId(2L);
+        approved.setStatus("APPROVED");
+        approved.setGrossDeltaCents(200);
+        approved.setPlatformDeltaCents(20);
+        approved.setMerchantDeltaCents(180);
+        when(adjustmentRepository.listByBill("SB202609-M1")).thenReturn(List.of(pending, approved));
+        when(auditRepository.listByAdjustment(anyLong())).thenReturn(List.of());
+
+        var pendingSummary = service.summary(10L, "SB202609-M1");
+        assertEquals(1080, pendingSummary.netMerchantCents());
+        assertEquals(1, pendingSummary.pendingCount());
+
+        pending.setStatus("APPROVED");
+        var approvedSummary = service.summary(10L, "SB202609-M1");
+        assertEquals(180, approvedSummary.netMerchantCents());
+        assertEquals(-720, approvedSummary.approvedMerchantDeltaCents());
+    }
+
+    @Test
+    void review_notApprovedByWorkflow_doesNotAffectSummary() {
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setAdjustmentId(1L);
+        row.setMerchantId("M1");
+        row.setStatus("PENDING");
+        row.setRequestedBy(11L);
+        when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
+        when(adjustmentRepository.selectById(1L)).thenReturn(row);
+        when(approvalWorkflowService.instanceStatus("SETTLEMENT_BILL_ADJUSTMENT", "1"))
+                .thenReturn(Optional.of("PENDING"), Optional.of("PENDING"));
+
+        service.review(12L, 1L, true, "本节点通过，等待财务终审");
+
+        assertEquals("PENDING", row.getStatus());
+        verify(adjustmentRepository, never()).updateById(any());
+    }
+
+    @Test
+    void review_finalApproval_marksApprovedAndAppendsAudit() {
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setAdjustmentId(1L);
+        row.setMerchantId("M1");
+        row.setStatus("PENDING");
+        row.setRequestedBy(11L);
+        when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
+        when(approvalWorkflowService.instanceStatus("SETTLEMENT_BILL_ADJUSTMENT", "1"))
+                .thenReturn(Optional.of("PENDING"), Optional.of("APPROVED"));
+        when(adjustmentRepository.selectById(1L)).thenReturn(row);
+
+        service.review(12L, 1L, true, "财务复核通过");
+
+        assertEquals("APPROVED", row.getStatus());
+        assertEquals(12L, row.getReviewedBy());
+        assertNotNull(row.getReviewedAt());
+        verify(adjustmentRepository).updateById(row);
+        verify(auditRepository).insert(any());
+    }
+
+    @Test
+    void review_selfApproval_isRejected() {
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setAdjustmentId(1L);
+        row.setMerchantId("M1");
+        row.setStatus("PENDING");
+        row.setRequestedBy(10L);
+        when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.review(10L, 1L, true, null));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(approvalWorkflowService);
+    }
+
+    @Test
+    void review_crossTenant_isRejected() {
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setAdjustmentId(1L);
+        row.setMerchantId("M1");
+        row.setStatus("PENDING");
+        when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "越权"))
+                .when(merchantScopeService).requireMerchantAccess(10L, "M1");
+
+        assertThrows(ResponseStatusException.class, () -> service.review(10L, 1L, true, null));
+
+        verifyNoInteractions(approvalWorkflowService);
+    }
+}

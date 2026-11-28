@@ -54,6 +54,8 @@ public class RevenueSplitService {
      * 明天再多一个入口就会绕过；放在这里任何调用者都得过同一道实收判据。
      */
     private final CabinetOrderMapper orderRepository;
+    /** MA-487：已确认月结不随退款回写，生成独立待审批调整单。 */
+    private final MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
 
     /**
      * MA-276：事务边界必须整体落在锁内 ⇒ recordSplit（无注解，持锁）经 self 代理调
@@ -71,6 +73,7 @@ public class RevenueSplitService {
                                DistributedLockService distributedLockService,
                                ProfitSharingReturnLegService returnLegService,
                                CabinetOrderMapper orderRepository,
+                               MerchantSettlementBillAdjustmentService settlementBillAdjustmentService,
                                @org.springframework.context.annotation.Lazy RevenueSplitService self) {
         this.splitRepository = splitRepository;
         this.deviceRepository = deviceRepository;
@@ -82,6 +85,7 @@ public class RevenueSplitService {
         this.distributedLockService = distributedLockService;
         this.returnLegService = returnLegService;
         this.orderRepository = orderRepository;
+        this.settlementBillAdjustmentService = settlementBillAdjustmentService;
         this.self = self;
     }
 
@@ -251,6 +255,8 @@ public class RevenueSplitService {
             }
             attemptWeChatReturnOnVoid(split);
             reverseWalletCredit(split);
+            // MA-487：必须在改 split 前捕获原金额；原 CONFIRMED 账单不动，只追加调整单。
+            settlementBillAdjustmentService.recordOrderChange(orderId, split, 0, 0, 0, true);
             split.setStatus(VOIDED);
             split.setFailureReason(null);
             splitRepository.save(split);
@@ -375,6 +381,7 @@ public class RevenueSplitService {
             returnCompensationService.scheduleReturnRetry(
                     split, returnLegService.openLegs(split.getSplitId()), 30);
         }
+        settlementBillAdjustmentService.recordOrderChange(order.getOrderId(), split, gross, platform, merchantShare, false);
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
@@ -418,6 +425,7 @@ public class RevenueSplitService {
                     order.getOrderId(), oldMerchantCents, merchantShare);
             return;
         }
+        settlementBillAdjustmentService.recordOrderChange(order.getOrderId(), split, gross, platform, merchantShare, false);
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
@@ -641,6 +649,10 @@ public class RevenueSplitService {
         if (!convertedToLedgerOnly) {
             clawbackWalletDelta(split, oldMerchantCents, merchantShare);
             creditWalletDelta(split, oldMerchantCents, merchantShare);
+        }
+        if (gross != split.getGrossCents() || platform != split.getPlatformCents()
+                || merchantShare != split.getMerchantCents()) {
+            settlementBillAdjustmentService.recordOrderChange(order.getOrderId(), split, gross, platform, merchantShare, false);
         }
         split.setGrossCents(gross);
         split.setPlatformCents(platform);

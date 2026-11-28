@@ -728,8 +728,7 @@ public class InventoryLotService {
         task.setBatchNo(lot.getBatchNo());
         task.setQuantity(lot.getQuantity());
         task.setReason(reason);
-        pullOffTaskRepository.save(task);
-        return true;
+        return pullOffTaskRepository.saveOpenIfAbsent(task) == 1;
     }
 
     /**
@@ -762,7 +761,7 @@ public class InventoryLotService {
                     task.setBatchNo(lot.getBatchNo());
                     task.setQuantity(lot.getQuantity());
                     task.setReason(reason);
-                    pullOffTaskRepository.save(task);
+                    pullOffTaskRepository.saveOpenIfAbsent(task);
                     log.info("ensure pull-off task lot={} reason={} qty={}", lot.getLotId(), reason, lot.getQuantity());
                     return task;
                 });

@@ -276,6 +276,7 @@ class ProcurementServiceTest {
         com.aicabinet.trade.domain.PurchaseOrderLine existingLine = new com.aicabinet.trade.domain.PurchaseOrderLine();
         existingLine.setSkuId("SKU-A");
         existingLine.setOrderedQty(8);
+        existingLine.setUnitCostCents(120);
         when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(777L))
                 .thenReturn(List.of(existingLine));
         when(purchaseOrderRepository.findLatestByWarehouseIdAndRefNo("WH-MINE", "MP-1731234567890-ABC123"))
@@ -292,6 +293,48 @@ class ProcurementServiceTest {
         org.mockito.Mockito.verify(approvalWorkflowService, org.mockito.Mockito.never())
                 .start(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void createSatellitePurchaseOrder_replayRejectsPackBatchAndExpiryChanges() {
+        com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
+        mine.setWarehouseId("WH-MINE");
+        when(warehouseRepository.findFirstActiveByManagerUserId(40L)).thenReturn(java.util.Optional.of(mine));
+        PurchaseOrder original = new PurchaseOrder();
+        original.setPurchaseOrderId(777L);
+        original.setSupplierId("SUP-1");
+        original.setWarehouseId("WH-MINE");
+        original.setRefNo("MP-REPLAY");
+        original.setStatus("CREATED");
+        com.aicabinet.trade.domain.PurchaseOrderLine stored = new com.aicabinet.trade.domain.PurchaseOrderLine();
+        stored.setSkuId("SKU-A");
+        stored.setOrderedQty(8);
+        stored.setPackQty(1);
+        stored.setBatchNo("B1");
+        stored.setExpiryDate(java.time.LocalDate.of(2027, 1, 1));
+        stored.setUnitCostCents(120);
+        when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(777L)).thenReturn(List.of(stored));
+        when(purchaseOrderRepository.findLatestByWarehouseIdAndRefNo("WH-MINE", "MP-REPLAY"))
+                .thenReturn(java.util.Optional.of(original));
+        var base = new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
+                List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
+                        java.time.LocalDate.of(2027, 1, 1), 8, 0, 120, 0, 1)));
+        var mutations = List.of(
+                new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
+                        List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
+                                java.time.LocalDate.of(2027, 1, 1), 8, 0, 120, 0, 24))),
+                new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
+                        List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B2", null,
+                                java.time.LocalDate.of(2027, 1, 1), 8, 0, 120, 0, 1))),
+                new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
+                        List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
+                                java.time.LocalDate.of(2027, 2, 1), 8, 0, 120, 0, 1))));
+        assertEquals(777L, service.createSatellitePurchaseOrder(40L, base).purchaseOrderId());
+        for (var mutation : mutations) {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                    () -> service.createSatellitePurchaseOrder(40L, mutation));
+            assertTrue(error.getReason().contains("内容与首次提交不一致"));
+        }
     }
 
     @Test

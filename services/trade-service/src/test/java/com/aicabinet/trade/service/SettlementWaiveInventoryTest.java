@@ -17,6 +17,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -120,6 +121,26 @@ class SettlementWaiveInventoryTest {
                 argThat(batches -> "BATCH-A".equals(batches.get("SKU-A"))),
                 eq("O-I4"));
         verify(inventoryService, never()).restoreForOrder(anyString(), anyList(), anyMap(), anyString());
+    }
+
+    @Test
+    void waiveAndRefund_retryAfterRefundFailure_recordsKeptGoodsOnlyOnce() {
+        ShoppingSession session = session("S-KEPT-RETRY");
+        CabinetOrder order = deductedOrder("O-KEPT-RETRY", "S-KEPT-RETRY");
+        when(orderRepository.findBySessionId("S-KEPT-RETRY")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-KEPT-RETRY")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-KEPT-RETRY")).thenReturn(700);
+        when(orderPaymentService.refundOrder(any(), eq(700), anyString(), any(), any()))
+                .thenReturn(false, true);
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settlementService.waiveAndRefund(session, false));
+        verify(inventoryService, never()).recordRefundKeptGoods(anyString(), anyList(), anyMap(), anyString());
+
+        settlementService.waiveAndRefund(session, false);
+        verify(inventoryService).recordRefundKeptGoods(anyString(), anyList(), anyMap(), eq("O-KEPT-RETRY"));
+        assertEquals("REFUNDED", order.getStatus());
     }
 
     private static ShoppingSession session(String id) {

@@ -62,6 +62,7 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
   const supplierDialog = ref(false);
   const paymentDialog = ref(false);
   const inboundDialog = ref(false);
+  let inboundRequestId = '';
 
   const warehouseForm = reactive({
     editing: false,
@@ -312,6 +313,11 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
   }
 
   async function openInbound() {
+    const uuid =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    inboundRequestId = `warehouse-inbound-${uuid}`;
     Object.assign(inboundForm, {
       warehouseId: deps.filterWarehouseId.value || '',
       refNo: '',
@@ -345,7 +351,8 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
         warehouseId: inboundForm.warehouseId,
         refNo: inboundForm.refNo,
         notes: inboundForm.notes,
-        lines: inboundForm.lines
+        lines: inboundForm.lines,
+        requestId: inboundRequestId
       });
       inboundDialog.value = false;
       ElMessage.success('入库完成');

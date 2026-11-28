@@ -203,14 +203,19 @@ public class ProcurementService {
                             "该 refNo 对应的采购单已被驳回（单 " + original.getPurchaseOrderId()
                                     + "），请更换 refNo 重新提交");
                 }
-                java.util.Map<String, Integer> requestedLines = new java.util.LinkedHashMap<>();
-                request.lines().stream()
-                        .sorted(java.util.Comparator.comparing(l -> l.skuId().trim()))
-                        .forEach(l -> requestedLines.merge(l.skuId().trim(), l.orderedQty(), Integer::sum)); // R5-D-新2：对齐落库侧 trim
-                java.util.Map<String, Integer> existingLines = new java.util.LinkedHashMap<>();
-                purchaseOrderLineRepository
-                        .findByPurchaseOrderIdOrderByLineIdAsc(original.getPurchaseOrderId())
-                        .forEach(l -> existingLines.merge(l.getSkuId(), l.getOrderedQty(), Integer::sum));
+                List<String> requestedLines = request.lines().stream()
+                        .map(l -> java.util.stream.Stream.of(l.skuId().trim(), String.valueOf(l.orderedQty()),
+                                        String.valueOf(l.packQty() > 0 ? l.packQty() : 1), trimToNull(l.batchNo()),
+                                        l.productionDate(), l.expiryDate(), String.valueOf(l.unitCostCents()))
+                                .map(String::valueOf).collect(java.util.stream.Collectors.joining("\u0001")))
+                        .sorted().toList();
+                List<String> existingLines = purchaseOrderLineRepository
+                        .findByPurchaseOrderIdOrderByLineIdAsc(original.getPurchaseOrderId()).stream()
+                        .map(l -> java.util.stream.Stream.of(l.getSkuId(), String.valueOf(l.getOrderedQty()),
+                                        String.valueOf(l.getPackQty()), l.getBatchNo(), l.getProductionDate(),
+                                        l.getExpiryDate(), String.valueOf(l.getUnitCostCents()))
+                                .map(String::valueOf).collect(java.util.stream.Collectors.joining("\u0001")))
+                        .sorted().toList();
                 if (!java.util.Objects.equals(
                                 request.supplierId() == null ? null : request.supplierId().trim(),
                                 original.getSupplierId())
