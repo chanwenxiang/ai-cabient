@@ -337,6 +337,11 @@ function canNavigateItem(item: { actionPath?: string; bizType?: string; bizId?: 
   return canAccessPath(navPathOf(item));
 }
 
+function navigateFromInbox(path: string) {
+  popoverVisible.value = false;
+  router.push(path);
+}
+
 function purchaseConfirmSubject(task: ApprovalTask): string {
   const title = String(task.title || '').trim();
   if (title) {
@@ -407,7 +412,7 @@ async function openTask(task: ApprovalTask) {
     );
     return;
   }
-  router.push(resolvePath(task));
+  navigateFromInbox(resolvePath(task));
 }
 
 async function openMessage(msg: InboxMessage) {
@@ -422,7 +427,7 @@ async function openMessage(msg: InboxMessage) {
     ElMessage.info('当前账号无该业务页权限');
     return;
   }
-  router.push(resolvePath(msg));
+  navigateFromInbox(resolvePath(msg));
 }
 
 /**
@@ -433,7 +438,7 @@ function openHistory(item: ApprovalHistoryItem) {
     ElMessage.info('当前账号无该业务页权限');
     return;
   }
-  router.push(resolvePath(item));
+  navigateFromInbox(resolvePath(item));
 }
 
 function onWindowFocus() {
