@@ -22,6 +22,7 @@ import java.util.Set;
 public class OpsRiskAdminService {
 
     private static final String PERM_OPS_RISK_BLACKLIST = "ops:risk:blacklist";
+    private static final String PERM_OPS_RISK_DISPOSE = "ops:risk:dispose";
     private static final Set<String> MANUAL_DISPOSITION_SEVERITIES = Set.of("INFO", "WARN", "BLOCK");
 
     private final PermissionService permissionService;
@@ -85,7 +86,7 @@ public class OpsRiskAdminService {
      */
     @Transactional
     public RiskEventDto disposeRiskEvent(Long operatorId, Long eventId, String note) {
-        permissionService.requirePermission(operatorId, PERM_OPS_RISK_BLACKLIST);
+        permissionService.requirePermission(operatorId, PERM_OPS_RISK_DISPOSE);
         if (eventId == null || eventId <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "事件 ID 非法");
         }

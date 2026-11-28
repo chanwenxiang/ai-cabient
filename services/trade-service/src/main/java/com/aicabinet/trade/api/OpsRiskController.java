@@ -45,7 +45,7 @@ public class OpsRiskController {
         return ApiResponse.ok(riskAdminService.listRiskEvents(operatorId(request), page, size));
     }
 
-    @RequiresPermissions("ops:risk:blacklist")
+    @RequiresPermissions("ops:risk:dispose")
     @PostMapping("/risk/events/{eventId}/dispose")
     public ApiResponse<RiskEventDto> disposeRiskEvent(
             HttpServletRequest request,

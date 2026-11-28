@@ -63,7 +63,7 @@ class OpsRiskAdminServiceTest {
         assertEquals("已复核，人工确认", event.getDispositionNote());
         assertEquals(9L, event.getDispositionOperatorId());
         assertEquals(9L, dto.dispositionOperatorId());
-        verify(permissionService).requirePermission(9L, "ops:risk:blacklist");
+        verify(permissionService).requirePermission(9L, "ops:risk:dispose");
         verify(riskEventRepository).updateById(event);
         verify(auditService).appendLog(9L, "RISK_EVENT_DISPOSE", "RISK_EVENT", "47",
                 "级别=" + severity + " 备注=已复核，人工确认");

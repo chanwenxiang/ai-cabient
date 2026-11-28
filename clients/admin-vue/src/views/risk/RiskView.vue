@@ -29,7 +29,7 @@
               row-key="eventId"
               selectable
               empty-text="暂无风险事件"
-              :actions="canBlacklist ? eventActions : undefined"
+              :actions="canDispose ? eventActions : undefined"
               :action-width="100"
               actions-testid="risk-events"
               @action="onEventAction"
@@ -312,6 +312,7 @@ const route = useRoute();
 const { router, goPath } = useNavAccess();
 const auth = useAuthStore();
 const canBlacklist = computed(() => auth.hasPerm('ops:risk:blacklist'));
+const canDispose = computed(() => auth.hasPerm('ops:risk:dispose'));
 
 const saving = ref(false);
 const tab = ref('events');

@@ -63,7 +63,7 @@ class OpsRiskControllerTest {
     }
 
     @Test
-    void disposeRiskEvent_keepsBlacklistPermissionAndDelegates() throws Exception {
+    void disposeRiskEvent_usesDedicatedDisposePermissionAndDelegates() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(5L);
         when(riskAdminService.disposeRiskEvent(5L, 47L, "已复核"))
                 .thenReturn(new com.aicabinet.common.dto.RiskEventDto(
@@ -71,7 +71,7 @@ class OpsRiskControllerTest {
                         java.time.Instant.now(), "ACKED", java.time.Instant.now(), "已复核", 5L));
         Method method = OpsRiskController.class.getMethod("disposeRiskEvent",
                 HttpServletRequest.class, Long.class, com.aicabinet.common.dto.DisposeRiskEventRequest.class);
-        assertEquals("ops:risk:blacklist", method.getAnnotation(RequiresPermissions.class).value()[0]);
+        assertEquals("ops:risk:dispose", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/risk/events/{eventId}/dispose",
                 method.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class).value()[0]);
         ApiResponse<?> response = controller.disposeRiskEvent(request, 47L,
