@@ -309,7 +309,7 @@ const BASE_NAV: NavItem[] = [
     path: '/settlement-bill-adjustments',
     title: '月结调整单',
     group: '财务商户',
-    perm: 'ops:merchant-withdraw:review',
+    perm: 'ops:merchant-withdraw:list',
     keywords: ['月结', '调整', '冲正', '退款', 'settlement']
   },
   {

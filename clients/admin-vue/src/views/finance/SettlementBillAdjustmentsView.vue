@@ -5,6 +5,8 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { centsToYuanDigits, yuanToCents } from '@/utils/display';
+import CrudTable from '@/components/CrudTable.vue';
+import { useCrudTable } from '@/composables/useCrudTable';
 
 type Adjustment = {
   adjustmentId: number;
@@ -61,6 +63,12 @@ const statusText: Record<string, string> = {
   REJECTED: '已驳回'
 };
 
+const crud = useCrudTable<Adjustment>({
+  rowKey: (row) => row.adjustmentId,
+  fetchPage: async () => summary.value?.adjustments ?? [],
+  autoLoad: false
+});
+
 async function load() {
   if (!billNo.value.trim()) return ElMessage.warning('请输入月结单号');
   loading.value = true;
@@ -69,6 +77,7 @@ async function load() {
       AdminEndpoints.settlementBillAdjustments(billNo.value.trim()),
       'GET'
     );
+    await crud.load({ silent: true });
   } catch (error) {
     ElMessage.error(errorMessage(error, '月结调整单加载失败'));
   } finally {
@@ -178,56 +187,47 @@ onMounted(load);
         商户 {{ summary.merchantId }} · 账单状态 {{ summary.billStatus }} · 待审批
         {{ summary.pendingCount }} 笔
       </p>
-      <el-table
-        :data="[
-          {
-            label: '毛额',
-            original: summary.originalGrossCents,
-            delta: summary.approvedGrossDeltaCents,
-            net: summary.netGrossCents
-          },
-          {
-            label: '平台',
-            original: summary.originalPlatformCents,
-            delta: summary.approvedPlatformDeltaCents,
-            net: summary.netPlatformCents
-          },
-          {
-            label: '商户',
-            original: summary.originalMerchantCents,
-            delta: summary.approvedMerchantDeltaCents,
-            net: summary.netMerchantCents
-          }
-        ]"
-        row-key="label"
-        style="max-width: 760px; margin-bottom: 16px"
-      >
-        <el-table-column prop="label" label="口径" width="100" />
-        <el-table-column label="原账单（元）"
-          ><template #default="{ row }">{{
-            centsToYuanDigits(row.original)
-          }}</template></el-table-column
-        >
-        <el-table-column label="已审批调整（元）"
-          ><template #default="{ row }">{{
-            centsToYuanDigits(row.delta)
-          }}</template></el-table-column
-        >
-        <el-table-column label="净额（元）"
-          ><template #default="{ row }">{{ centsToYuanDigits(row.net) }}</template></el-table-column
-        >
-      </el-table>
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>口径</th>
+            <th>原账单（元）</th>
+            <th>已审批调整（元）</th>
+            <th>净额（元）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>毛额</td>
+            <td>{{ centsToYuanDigits(summary.originalGrossCents) }}</td>
+            <td>{{ centsToYuanDigits(summary.approvedGrossDeltaCents) }}</td>
+            <td>{{ centsToYuanDigits(summary.netGrossCents) }}</td>
+          </tr>
+          <tr>
+            <td>平台</td>
+            <td>{{ centsToYuanDigits(summary.originalPlatformCents) }}</td>
+            <td>{{ centsToYuanDigits(summary.approvedPlatformDeltaCents) }}</td>
+            <td>{{ centsToYuanDigits(summary.netPlatformCents) }}</td>
+          </tr>
+          <tr>
+            <td>商户</td>
+            <td>{{ centsToYuanDigits(summary.originalMerchantCents) }}</td>
+            <td>{{ centsToYuanDigits(summary.approvedMerchantDeltaCents) }}</td>
+            <td>{{ centsToYuanDigits(summary.netMerchantCents) }}</td>
+          </tr>
+        </tbody>
+      </table>
 
-      <el-table :data="summary.adjustments" v-loading="loading" row-key="adjustmentId">
+      <CrudTable :table="crud" row-key="adjustmentId" :show-refresh="false" empty-text="暂无调整单">
         <el-table-column prop="adjustmentNo" label="调整单号" min-width="210" />
         <el-table-column prop="sourceType" label="来源" width="110" />
-        <el-table-column prop="sourceId" label="来源单号" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="sourceId" label="来源单号" min-width="150" />
         <el-table-column label="商户调整（元）" width="140"
           ><template #default="{ row }">{{
             centsToYuanDigits(row.merchantDeltaCents)
           }}</template></el-table-column
         >
-        <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="reason" label="原因" min-width="180" />
         <el-table-column label="状态" width="90"
           ><template #default="{ row }">{{
             statusText[row.status] || row.status
@@ -255,7 +255,7 @@ onMounted(load);
             </p>
           </template>
         </el-table-column>
-      </el-table>
+      </CrudTable>
     </template>
     <el-empty v-else description="输入已确认月结单号后查询调整单" />
 
@@ -306,5 +306,17 @@ onMounted(load);
 }
 .meta {
   color: var(--el-text-color-secondary);
+}
+.summary-table {
+  width: 100%;
+  max-width: 760px;
+  margin-bottom: 16px;
+  border-collapse: collapse;
+}
+.summary-table th,
+.summary-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  text-align: left;
 }
 </style>

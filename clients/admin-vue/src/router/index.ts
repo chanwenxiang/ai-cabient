@@ -73,7 +73,7 @@ const bizChildren: RouteRecordRaw[] = [
     meta: {
       title: '月结调整单',
       group: '财务商户',
-      perm: 'ops:merchant-withdraw:review'
+      perm: 'ops:merchant-withdraw:list'
     }
   },
   {

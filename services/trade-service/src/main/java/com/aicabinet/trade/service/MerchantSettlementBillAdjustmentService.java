@@ -213,7 +213,7 @@ public class MerchantSettlementBillAdjustmentService {
 
     @Transactional(readOnly = true)
     public SettlementBillAdjustmentDtos.Summary summary(Long operatorId, String billNo) {
-        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:list");
         MerchantSettlementBill bill = requireConfirmedBill(billNo);
         merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
         List<SettlementBillAdjustmentDtos.Item> items = adjustmentRepository.listByBill(bill.getBillNo())

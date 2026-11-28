@@ -142,9 +142,9 @@ const INJECTS = [
   {
     name: '构造方法少一个实参（签名变了抽取器要喊）',
     file: F.binService,
-    from: 'qty, operatorId, "BIN_INBOUND", String.valueOf(bin.getBinId())));',
-    to: 'qty, String.valueOf(bin.getBinId())));',
-    expect: '取不到第 5 个'
+    from: 'qty, bin.getBinId(), operatorId, "BIN_INBOUND", String.valueOf(bin.getBinId())));',
+    to: 'qty, bin.getBinId())));',
+    expect: '取不到第 6 个'
   }
 ];
 
