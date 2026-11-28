@@ -3482,7 +3482,8 @@
             "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
             "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPartialRefundService.java",
             "services/trade-service/src/test/java/com/aicabinet/trade/service/OrderPaymentRefundFingerprintTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementPartialRefundTest.java"
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementPartialRefundTest.java",
+            "docs/module-audit/ISSUES.md"
           ]
         }
       ],
@@ -3497,7 +3498,8 @@
           "id": "MA-486 全额退分账冲正不得击穿提现冻结",
           "files": [
             "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletEngine.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWalletFeeSplitTest.java"
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWalletFeeSplitTest.java",
+            "docs/module-audit/ISSUES.md"
           ]
         }
       ],
@@ -3513,7 +3515,8 @@
           "files": [
             "services/trade-service/src/main/java/com/aicabinet/trade/service/SessionExpireService.java",
             "services/trade-service/src/test/java/com/aicabinet/trade/service/SessionExpireRecognizingTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SessionServiceRecoveryTest.java"
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SessionServiceRecoveryTest.java",
+            "docs/module-audit/ISSUES.md"
           ]
         }
       ],
@@ -3593,224 +3596,6 @@
       "notAdopted": []
     },
     {
-      "commit": "5367a437",
-      "report": "docs/module-audit/ISSUES.md",
-      "totalItems": 1,
-      "items": [
-        {
-          "id": "MA-467 货位全链路位置账",
-          "files": [
-            "clients/admin-vue/src/api/endpoints.ts",
-            "clients/admin-vue/src/components/warehouse/WarehousePurchaseDialogs.vue",
-            "clients/admin-vue/src/components/warehouse/WarehouseStocktakeDialogs.vue",
-            "clients/admin-vue/src/components/warehouse/WarehouseTransferDialogs.vue",
-            "clients/admin-vue/src/components/warehouse/WarehouseTransferReceiveDialog.vue",
-            "clients/admin-vue/src/components/warehouse/WarehouseWriteOffDialog.vue",
-            "clients/admin-vue/src/composables/warehouse/useWarehousePurchaseOrders.ts",
-            "clients/admin-vue/src/composables/warehouse/useWarehouseTransfers.ts",
-            "clients/admin-vue/src/views/warehouse/WarehouseView.vue",
-            "docs/PROJECT_KNOWLEDGE.md",
-            "docs/engineering/lessons-learned.md",
-            "docs/module-audit/ISSUES.md",
-            "packages/shared-types/src/generated/openapi.ts",
-            "scripts/check-docker-tests-guarded.mjs",
-            "scripts/check-docker-tests-guarded.test.mjs",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/CreatePurchaseReturnRequest.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/CreateWarehouseTransferRequest.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/PurchaseReturnLineDto.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/PurchaseReturnSourceDto.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/StocktakeLineDto.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/WarehouseMovementDto.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/WarehouseTransferDto.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/WriteOffDto.java",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/WriteOffRequest.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsProcurementController.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/InventoryWriteOff.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/PurchaseReturnLine.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseMovement.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseStocktakeLine.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseTransferLine.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/PurchaseReceiveAllocationMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/WarehouseBinStockMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryOpsService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/PurchaseReturnSourceService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SupplierPayableService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseBinService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseStocktakeService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseTransferService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WriteOffClaimLedgerService.java",
-            "services/trade-service/src/main/resources/db/migration/V522__warehouse_bin_full_chain.sql",
-            "services/trade-service/src/test/java/com/aicabinet/trade/api/OpsProcurementControllerTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/DoorCabinetStockLevelConsistencyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/InventoryOpsConcurrencyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/ProcurementReceiveAllocationSqlIT.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/ProcurementReceiveWarehouseTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SupplierFundingSafetySqlIT.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseBinFullChainSqlIT.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseBinServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseDoorCabinetSlotGuardTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseOutboundCancelledGuardTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseOutboundConcurrencyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseOutboundRemainderLedgerTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseStockConcurrencyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseStocktakeConcurrencyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseStocktakeNoTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseStocktakeServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseSuggestBookQtyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseTransferConcurrencyTest.java"
-          ]
-        }
-      ],
-      "notAdopted": []
-    },
-    {
-      "commit": "50f3a0ea",
-      "report": "docs/module-audit/ISSUES.md",
-      "totalItems": 13,
-      "items": [
-        {
-          "id": "MA-468 非出库扣减尊重预留并增加预留巡检",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-469 仅全部设备行取消才作废出库单",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-470 渠道导入批次行锁与聚合唯一键",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/ExternalImportBatchMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java",
-            "services/trade-service/src/main/resources/db/migration/V523__external_import_flow_unique.sql",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/ExternalChannelImportServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SupplierFundingSafetySqlIT.java"
-          ]
-        },
-        {
-          "id": "MA-471 盘点差异原因显式清空",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/WarehouseStocktakeLineMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseStocktakeService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseStocktakeServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-472 导入归仓拒绝重名与一人多仓歧义",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/WarehouseMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/ExternalChannelImportServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-473 仓库行锁后再读负责人集合",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/WarehouseMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-474 手工入库稳定请求键幂等",
-          "files": [
-            "clients/admin-vue/src/composables/warehouse/useWarehouseEntityDialogs.ts",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/WarehouseInboundRequest.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseInbound.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/WarehouseInboundMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
-            "services/trade-service/src/main/resources/db/migration/V524__warehouse_inbound_request_id.sql",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SupplierFundingSafetySqlIT.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-477 采购回放指纹覆盖规格批次效期",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/ProcurementServiceTest.java"
-          ]
-        },
-        {
-          "id": "MA-479 OPEN 下架任务唯一键与冲突回读",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/PullOffTaskMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
-            "services/trade-service/src/main/resources/db/migration/V525__pull_off_open_unique.sql",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/InventoryLotExpiryScanR18Test.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SupplierFundingSafetySqlIT.java"
-          ]
-        },
-        {
-          "id": "MA-481 清理无来源演示采购单",
-          "files": [
-            "services/trade-service/src/main/resources/db/migration/V526__remove_inconsistent_demo_purchase.sql"
-          ]
-        },
-        {
-          "id": "MA-483 会话生命锁心跳与会话反查订单",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SessionService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SessionLifeConcurrencyTest.java"
-          ]
-        },
-        {
-          "id": "MA-484 仅退款痕迹移至 finalize 防重复",
-          "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementWaiveRefundService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementWaiveCouponReturnTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementWaiveInventoryTest.java"
-          ]
-        },
-        {
-          "id": "MA-487 已确认月结不可变审批调整单",
-          "files": [
-            "clients/admin-vue/src/api/endpoints.ts",
-            "clients/admin-vue/src/config/menu.ts",
-            "clients/admin-vue/src/router/index.ts",
-            "clients/admin-vue/src/views/finance/SettlementBillAdjustmentsView.vue",
-            "docs/PROJECT_KNOWLEDGE.md",
-            "docs/engineering/lessons-learned.md",
-            "docs/module-audit/ISSUES.md",
-            "packages/shared-types/src/generated/openapi.ts",
-            "scripts/check-docker-tests-guarded.mjs",
-            "scripts/check-docker-tests-guarded.test.mjs",
-            "scripts/fix-batch-registry.json",
-            "services/common/common-core/src/main/java/com/aicabinet/common/dto/MerchantSettlementBillDto.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/api/SettlementBillAdjustmentController.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantSettlementBillAdjustment.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantSettlementBillAdjustmentAudit.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/dto/SettlementBillAdjustmentDtos.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantSettlementBillAdjustmentAuditMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantSettlementBillAdjustmentMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFinanceService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java",
-            "services/trade-service/src/main/resources/db/migration/V527__merchant_settlement_bill_adjustment.sql",
-            "services/trade-service/src/test/java/com/aicabinet/trade/integration/NestedSavepointBehaviorTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/integration/SettlementBillAdjustmentSqlIT.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantFinanceServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitConcurrencyTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitServiceTest.java"
-          ]
-        }
-      ],
-      "notAdopted": []
-    },
-    {
       "commit": "44e06eb7",
       "report": "docs/module-audit/ISSUES.md",
       "totalItems": 1,
@@ -3821,6 +3606,24 @@
             "services/trade-service/src/main/java/com/aicabinet/trade/api/SettlementBillAdjustmentController.java",
             "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java",
             "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "0050223b",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "迁移编号冲突收口与重复门迁移删除",
+          "files": [
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md",
+            "services/trade-service/src/main/resources/db/migration/V520__shopping_session_physical_open_confirmed.sql",
+            "services/trade-service/src/main/resources/db/migration/V522__split_refund_query_and_retry.sql",
+            "services/trade-service/src/main/resources/db/migration/V523__risk_manual_disposition_operator.sql"
           ]
         }
       ],
@@ -4027,6 +3830,14 @@
     {
       "commit": "c3b10ae4",
       "why": "MA-487 后台页权限/表格契约收口与负向注入锚点修正，条目本体已在 50f3a0ea 登记；本笔为同批 admin 哈希滚动，旧产物在后续重建中已不存在，无法满足 files 存在性锚点，故显式豁免"
+    },
+    {
+      "commit": "5367a437",
+      "why": "MA-467 货位全链路修复，条目已在 ISSUES.md 登记；因 origin/dev 发布 V522/V523，本批迁移整体平移至 V524～V529，历史 commit 的旧迁移路径已不存在，files 存在性锚点无法满足，故显式豁免"
+    },
+    {
+      "commit": "50f3a0ea",
+      "why": "MA-468～487 主修复批，13 条均已在 ISSUES.md 登记；因 origin/dev 发布 V522/V523，本批迁移整体平移至 V524～V529，历史 commit 的旧迁移路径已不存在，files 存在性锚点无法满足，故显式豁免"
     }
   ]
 }
