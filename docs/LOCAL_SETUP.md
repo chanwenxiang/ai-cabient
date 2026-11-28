@@ -589,11 +589,17 @@ Gateway 转发到 `host.docker.internal:8080`，需宿主机上 trade-service �
 
 | 键 | 平台类型 | 用途 | 填错的后果 |
 |---|---|---|---|
-| `AMAP_WEB_KEY` | **Web服务** | 服务端地理编码（`AmapGeocodeService`） | 大屏 JS 地图加载不了 |
+| `AMAP_WEB_KEY` | **Web服务** | 服务端地理编码（`AmapGeocodeService`） | 后台地址解析/行政区划不可用；设备和仓库仍可手填地址与坐标保存，不影响大屏 |
 | `AMAP_JS_KEY` | **Web端(JS API)** | 浏览器加载暗色底图 | 大屏降级 Leaflet |
 
 🔴 **不可互相顶替**：拿 JS key 调 Web 服务接口会返回 `USERKEY_PLAT_NOMATCH`(10009)，
 这**不代表 key 失效**，只说明类型不匹配。
+
+`AMAP_WEB_KEY` 留空时，`GET /api/v2/ops/admin/geo/status` 返回 `configured=false`；后台隐藏
+“解析坐标”，行政区划组件退回手动填写地址。直接调用地理编码或行政区划接口会返回 HTTP 409
+和中文业务错误（`地址解析服务未启用，请手动填写地址和坐标` / `行政区划服务未启用，请手动填写详细地址`），
+不会返回 500/503，也不会伪造坐标或改写已有地址。该配置只从服务端环境变量读取；修改
+`infra/.env` 后需重建/重启 trade-service 容器，刷新后台页面不会使后端生效。
 
 ### 配置步骤
 
