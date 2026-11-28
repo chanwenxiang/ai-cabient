@@ -1,4 +1,4 @@
--- MIGRATION_KIND: data
+-- MIGRATION_KIND: backfill
 -- COMPETITOR_REF: CB-009
 -- MIGRATION_REVIEWED: yes（仅删除无收货分配/流水的 PO-DEMO-001 演示采购单，避免伪造收货来源）
 -- LOCK_RISK: low（只命中固定演示 refNo，且必须无分配台账和收货流水）

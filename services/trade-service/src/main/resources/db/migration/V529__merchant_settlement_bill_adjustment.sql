@@ -2,8 +2,8 @@
 -- COMPETITOR_REF: CB-020
 -- MIGRATION_REVIEWED: yes（不可变调整单引用原 CONFIRMED 月结；审批前不计入汇总）
 -- LOCK_RISK: low（新建表/索引/触发器与审批种子，不修改历史月结行）
--- TABLES: merchant_settlement_bill_adjustment, merchant_settlement_bill_adjustment_audit, approval_definition, approval_node
--- NOTES: 正负金额均以分为单位；业务字段与删除由数据库触发器禁止，审批仅允许 PENDING 到终态。
+-- TABLES: merchant_settlement_bill_adjustment, merchant_settlement_bill_adjustment_audit
+-- NOTES: 正负金额均以分为单位；业务字段与删除由数据库触发器禁止，审批仅允许 PENDING 到终态；审批定义/节点由 R__ 种子维护。
 
 CREATE TABLE merchant_settlement_bill_adjustment (
     adjustment_id BIGSERIAL PRIMARY KEY,
@@ -88,17 +88,6 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_settlement_bill_adjustment_audit_append_only
 BEFORE UPDATE OR DELETE ON merchant_settlement_bill_adjustment_audit
 FOR EACH ROW EXECUTE FUNCTION forbid_mutating_settlement_bill_adjustment_audit();
-
-INSERT INTO approval_definition (biz_type, def_name, enabled, remark)
-VALUES ('SETTLEMENT_BILL_ADJUSTMENT', '月结调整单审批', TRUE,
-        '财务审核后纳入原 CONFIRMED 月结汇总，原账单与调整业务字段不可变')
-ON CONFLICT (biz_type) DO UPDATE SET enabled = TRUE;
-
-INSERT INTO approval_node (def_id, seq, node_name, assignee_type, assignee_value, pass_rule)
-SELECT d.def_id, 1, '财务复核', 'PERM', 'ops:merchant-withdraw:review', 'ANY'
-FROM approval_definition d
-WHERE d.biz_type = 'SETTLEMENT_BILL_ADJUSTMENT'
-  AND NOT EXISTS (SELECT 1 FROM approval_node n WHERE n.def_id = d.def_id AND n.seq = 1);
 
 COMMENT ON TABLE merchant_settlement_bill_adjustment IS 'MA-487：已确认商户月结的不可变调整/冲正单，审批通过才计入汇总';
 COMMENT ON TABLE merchant_settlement_bill_adjustment_audit IS 'MA-487：调整单追加式审计，不允许更新或删除';
