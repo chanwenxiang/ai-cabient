@@ -239,6 +239,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
         MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
         row.setAdjustmentId(1L);
         row.setMerchantId("M1");
+        row.setBillNo("SB202609-M1");
         row.setStatus("PENDING");
         row.setRequestedBy(11L);
         when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
@@ -246,7 +247,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
         when(approvalWorkflowService.instanceStatus("SETTLEMENT_BILL_ADJUSTMENT", "1"))
                 .thenReturn(Optional.of("PENDING"), Optional.of("PENDING"));
 
-        service.review(12L, 1L, true, "本节点通过，等待财务终审");
+        service.review(12L, 1L, "SB202609-M1", true, "本节点通过，等待财务终审");
 
         assertEquals("PENDING", row.getStatus());
         verify(adjustmentRepository, never()).updateById(any());
@@ -257,6 +258,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
         MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
         row.setAdjustmentId(1L);
         row.setMerchantId("M1");
+        row.setBillNo("SB202609-M1");
         row.setStatus("PENDING");
         row.setRequestedBy(11L);
         when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
@@ -264,7 +266,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
                 .thenReturn(Optional.of("PENDING"), Optional.of("APPROVED"));
         when(adjustmentRepository.selectById(1L)).thenReturn(row);
 
-        service.review(12L, 1L, true, "财务复核通过");
+        service.review(12L, 1L, "SB202609-M1", true, "财务复核通过");
 
         assertEquals("APPROVED", row.getStatus());
         assertEquals(12L, row.getReviewedBy());
@@ -278,12 +280,13 @@ class MerchantSettlementBillAdjustmentServiceTest {
         MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
         row.setAdjustmentId(1L);
         row.setMerchantId("M1");
+        row.setBillNo("SB202609-M1");
         row.setStatus("PENDING");
         row.setRequestedBy(10L);
         when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.review(10L, 1L, true, null));
+                () -> service.review(10L, 1L, "SB202609-M1", true, null));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verifyNoInteractions(approvalWorkflowService);
@@ -294,12 +297,13 @@ class MerchantSettlementBillAdjustmentServiceTest {
         MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
         row.setAdjustmentId(1L);
         row.setMerchantId("M1");
+        row.setBillNo("SB202609-M1");
         row.setStatus("PENDING");
         when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
         doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "越权"))
                 .when(merchantScopeService).requireMerchantAccess(10L, "M1");
 
-        assertThrows(ResponseStatusException.class, () -> service.review(10L, 1L, true, null));
+        assertThrows(ResponseStatusException.class, () -> service.review(10L, 1L, "SB202609-M1", true, null));
 
         verifyNoInteractions(approvalWorkflowService);
     }

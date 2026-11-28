@@ -172,10 +172,14 @@ public class MerchantSettlementBillAdjustmentService {
     }
 
     @Transactional
-    public SettlementBillAdjustmentDtos.Item review(Long operatorId, Long adjustmentId, boolean approve, String remark) {
+    public SettlementBillAdjustmentDtos.Item review(Long operatorId, Long adjustmentId, String billNo,
+                                                     boolean approve, String remark) {
         permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
         MerchantSettlementBillAdjustment row = adjustmentRepository.findByIdForUpdate(adjustmentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "调整单不存在"));
+        if (!Objects.equals(row.getBillNo(), billNo)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "调整单不属于该月结单");
+        }
         merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
         if (!"PENDING".equals(row.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "调整单已终结，不能重复审批");

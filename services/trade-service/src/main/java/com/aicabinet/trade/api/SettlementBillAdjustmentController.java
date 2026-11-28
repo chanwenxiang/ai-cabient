@@ -50,13 +50,7 @@ public class SettlementBillAdjustmentController {
     public ApiResponse<SettlementBillAdjustmentDtos.Item> review(HttpServletRequest request,
             @PathVariable String billNo, @PathVariable Long adjustmentId,
             @Valid @RequestBody SettlementBillAdjustmentDtos.ReviewRequest body) {
-        boolean belongs = service.summary(operator(request), billNo).adjustments().stream()
-                .anyMatch(item -> item.adjustmentId().equals(adjustmentId));
-        if (!belongs) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.NOT_FOUND, "调整单不属于该月结单");
-        }
-        return ApiResponse.ok(service.review(operator(request), adjustmentId,
+        return ApiResponse.ok(service.review(operator(request), adjustmentId, billNo,
                 Boolean.TRUE.equals(body.approve()), body.remark()));
     }
 
