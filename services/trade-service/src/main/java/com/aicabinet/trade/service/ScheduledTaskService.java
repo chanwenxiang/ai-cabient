@@ -48,6 +48,7 @@ public class ScheduledTaskService {
 
 
     private static final ThreadLocal<Boolean> ALLOW_BUILTIN = new ThreadLocal<>();
+    private static final ThreadLocal<String> CURRENT_TASK_KEY = new ThreadLocal<>();
 
     /**
      * M19：本次 {@link #tryBegin} 返回 false 的原因（线程内）。
@@ -260,6 +261,7 @@ public class ScheduledTaskService {
         // R18-6 配套：登记「执行中」标志（finish finally 移除），心跳续租前校验——
         // 防止 finish 已收尾而心跳句柄晚到/漏 cancel 时把锁继续钉在续租上限。
         leaseHolders.put(taskKey, Thread.currentThread());
+        CURRENT_TASK_KEY.set(taskKey);
         startLeaseHeartbeat(taskKey, leaseSeconds, Thread.currentThread().getId());
         LAST_SKIP_REASON.remove();
         return true;
@@ -274,6 +276,31 @@ public class ScheduledTaskService {
         String reason = LAST_SKIP_REASON.get();
         LAST_SKIP_REASON.remove();
         return reason;
+    }
+
+    /** 长任务每批副作用前调用：锁已丢失或被中断时立即停止，避免继续写入。 */
+    public void ensureLeaseHeld() {
+        String taskKey = CURRENT_TASK_KEY.get();
+        if (taskKey != null) {
+            ensureLeaseHeld(taskKey);
+        }
+    }
+
+    public void ensureLeaseHeld(String taskKey) {
+        Thread current = Thread.currentThread();
+        if (current.isInterrupted() || leaseHolders.get(taskKey) != current) {
+            throw new IllegalStateException("scheduled task lease lost: " + taskKey);
+        }
+    }
+
+    void stopLeaseAndInterrupt(String taskKey, long holderThreadId, String reason) {
+        Thread holder = leaseHolders.get(taskKey);
+        if (holder != null && holder.getId() == holderThreadId) {
+            holder.interrupt();
+            leaseHolders.remove(taskKey, holder);
+        }
+        cancelLeaseHeartbeat(taskKey);
+        log.error("任务锁已终止 task={} reason={} —— 已中断持锁线程，防止继续产生副作用", taskKey, reason);
     }
 
     /**
@@ -330,6 +357,7 @@ public class ScheduledTaskService {
         } finally {
             // 先停心跳再解锁：解锁后 hash 已删、在途续租的 owner 校验必失败，此序无竞态窗口。
             leaseHolders.remove(taskKey);
+            CURRENT_TASK_KEY.remove();
             cancelLeaseHeartbeat(taskKey);
             lockService.unlock("job:" + taskKey);
         }
@@ -424,11 +452,7 @@ public class ScheduledTaskService {
                 DistributedLockService.RenewOutcome outcome =
                         lockService.renew(lockKey, leaseSeconds, holderThreadId);
                 if (outcome == DistributedLockService.RenewOutcome.LOST) {
-                    log.error("任务锁已丢失（过期或易主）task={} —— 本次执行存在双跑风险，请检查任务体耗时", taskKey);
-                    ScheduledFuture<?> self = selfRef.get();
-                    if (self != null) {
-                        cancelLeaseHeartbeat(taskKey, self);
-                    }
+                    stopLeaseAndInterrupt(taskKey, holderThreadId, "LOST");
                     return;
                 }
                 // TRANSIENT：锁状态未知（Redis 瞬断）——保留心跳，下一周期再试
@@ -436,11 +460,7 @@ public class ScheduledTaskService {
                 log.warn("任务锁续租异常 task={}: {}", taskKey, t.toString());
             }
             if (renewals.incrementAndGet() >= MAX_HEARTBEAT_RENEWALS) {
-                log.error("任务锁心跳达到续租上限 task={} renewals={} —— 停止续租，锁将按租约自然过期；超长任务应自行分段", taskKey, MAX_HEARTBEAT_RENEWALS);
-                ScheduledFuture<?> self = selfRef.get();
-                if (self != null) {
-                    cancelLeaseHeartbeat(taskKey, self);
-                }
+                stopLeaseAndInterrupt(taskKey, holderThreadId, "MAX_RENEWALS");
             }
         }, period, period, TimeUnit.SECONDS);
         selfRef.set(future);

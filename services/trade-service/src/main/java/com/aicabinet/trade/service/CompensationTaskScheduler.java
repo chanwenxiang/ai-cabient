@@ -74,6 +74,7 @@ public class CompensationTaskScheduler {
             log.info("Found {} compensation tasks to process", tasks.size());
 
             for (CompensationTask task : tasks) {
+                taskService.ensureLeaseHeld();
                 processTaskSafely(task);
             }
             String summary = tasks.isEmpty()

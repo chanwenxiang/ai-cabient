@@ -329,6 +329,7 @@ public class PlatformFundService {
                     "尚未登记任何平台资金账户，备付校验与日检未生效。请登记微信运营账户等台账", java.util.Map.of());
         }
         for (PlatformFundAccount account : accounts) {
+            taskService.ensureLeaseHeld();
             if (!"ACTIVE".equals(account.getStatus())) {
                 continue;
             }

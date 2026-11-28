@@ -7,6 +7,7 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -57,6 +58,7 @@ public class DeviceCommandTracker {
     private final DeviceMqttMetrics metrics;
     private final StringRedisTemplate redis;
     private final TradeServiceClient tradeServiceClient;
+    private final boolean localFallbackAllowed;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "device-command-timeout");
         t.setDaemon(true);
@@ -95,25 +97,51 @@ public class DeviceCommandTracker {
         this(metrics, redis, null);
     }
 
-    /** Redis 模式：命令状态跨实例共享，Redis 不可用时回退本地。 */
+    DeviceCommandTracker(DeviceMqttMetrics metrics, StringRedisTemplate redis,
+                         TradeServiceClient tradeServiceClient) {
+        this(metrics, redis, tradeServiceClient, true);
+    }
+
+    /** Redis 模式：命令状态跨实例共享；生产/预发禁止本地回退。 */
     @Autowired
     public DeviceCommandTracker(DeviceMqttMetrics metrics, StringRedisTemplate redis,
-                                TradeServiceClient tradeServiceClient) {
+                                TradeServiceClient tradeServiceClient, Environment environment) {
+        this(metrics, redis, tradeServiceClient, !isStrictProfile(environment));
+    }
+
+    DeviceCommandTracker(DeviceMqttMetrics metrics, StringRedisTemplate redis,
+                         TradeServiceClient tradeServiceClient, boolean localFallbackAllowed) {
         this.metrics = metrics;
         this.redis = redis;
         this.tradeServiceClient = tradeServiceClient;
+        this.localFallbackAllowed = localFallbackAllowed;
         executor.scheduleWithFixedDelay(this::expireCommands, 5, 5, TimeUnit.SECONDS);
+    }
+
+    private static boolean isStrictProfile(Environment environment) {
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(profile) || "staging".equalsIgnoreCase(profile)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void recordPublished(String commandId, String deviceId, String sessionId) {
         long now = Instant.now().toEpochMilli();
         CommandStatus status = new CommandStatus(commandId, deviceId, sessionId, STATUS_PENDING, null, now, null);
+        if (redis == null && !localFallbackAllowed) {
+            throw new IllegalStateException("redis command store not configured");
+        }
         if (redis != null) {
             try {
                 writeStatus(status);
                 metrics.recordCommandPublished();
                 return;
             } catch (Exception e) {
+                if (!localFallbackAllowed) {
+                    throw new IllegalStateException("redis command publish unavailable", e);
+                }
                 log.warn("redis command publish failed, fallback local: {}", e.toString());
             }
         }
@@ -132,10 +160,16 @@ public class DeviceCommandTracker {
      * 与命令登记的 deviceId 不一致时 warn + 忽略（返回 false），命令保持 PENDING。
      */
     public boolean recordAck(String commandId, boolean success, String expectedDeviceId) {
+        if (redis == null && !localFallbackAllowed) {
+            throw new IllegalStateException("redis command store not configured");
+        }
         if (redis != null) {
             try {
                 return recordAckRedis(commandId, success, expectedDeviceId);
             } catch (Exception e) {
+                if (!localFallbackAllowed) {
+                    throw new IllegalStateException("redis command ack unavailable", e);
+                }
                 log.warn("redis command ack failed, fallback local: {}", e.toString());
             }
         }
@@ -217,11 +251,17 @@ public class DeviceCommandTracker {
     }
 
     private void expireCommands() {
+        if (redis == null && !localFallbackAllowed) {
+            throw new IllegalStateException("redis command store not configured");
+        }
         if (redis != null) {
             try {
                 expireCommandsRedis();
                 return;
             } catch (Exception e) {
+                if (!localFallbackAllowed) {
+                    throw new IllegalStateException("redis command expiry unavailable", e);
+                }
                 log.warn("redis command expiry failed, fallback local: {}", e.toString());
             }
         }
@@ -278,6 +318,9 @@ public class DeviceCommandTracker {
     }
 
     public CommandStatus getStatus(String commandId) {
+        if (redis == null && !localFallbackAllowed) {
+            throw new IllegalStateException("redis command store not configured");
+        }
         if (redis != null) {
             try {
                 CommandStatus status = readStatus(commandId);

@@ -4,10 +4,12 @@ import com.aicabinet.device.client.TradeServiceClient;
 import com.aicabinet.device.metrics.DeviceMqttMetrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -16,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class DeviceCommandTrackerTest {
 
@@ -114,6 +117,22 @@ class DeviceCommandTrackerTest {
         assertEquals("TIMEOUT", tracker.getStatus("cmd-57").status());
 
         tracker.stop();
+    }
+
+    @Test
+    void productionRedisFailure_doesNotFallbackLocally() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForZSet()).thenThrow(new IllegalStateException("redis down"));
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), redis, null, false);
+        try {
+            assertThrows(IllegalStateException.class,
+                    () -> tracker.recordPublished("cmd-prod", "CAB-001", "sess-1"));
+            assertThrows(IllegalStateException.class,
+                    () -> tracker.recordAck("cmd-prod", true, "CAB-001"));
+        } finally {
+            tracker.stop();
+        }
     }
 
     /** H54：无 sessionId 的命令（SET_TARGET_TEMP 等）超时不回调 trade。 */

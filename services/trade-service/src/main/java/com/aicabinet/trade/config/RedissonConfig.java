@@ -18,12 +18,15 @@ public class RedissonConfig {
     
     @Value("${spring.data.redis.password:}")
     private String password;
+
+    @Value("${spring.data.redis.ssl.enabled:false}")
+    private boolean sslEnabled;
     
     @Bean(destroyMethod = "shutdown")
     public RedissonClient redissonClient() {
         Config config = new Config();
         
-        String address = "redis://" + host + ":" + port;
+        String address = redisAddress(host, port, sslEnabled);
         
         config.useSingleServer()
             .setAddress(address)
@@ -40,5 +43,9 @@ public class RedissonConfig {
         }
         
         return Redisson.create(config);
+    }
+
+    static String redisAddress(String host, String port, boolean sslEnabled) {
+        return (sslEnabled ? "rediss://" : "redis://") + host + ":" + port;
     }
 }

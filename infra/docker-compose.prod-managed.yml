@@ -50,6 +50,7 @@ services:
       SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
+      SPRING_DATA_REDIS_SSL_ENABLED: ${REDIS_SSL:-false}
       # Redis 走 TLS 时由托管端点提供；本层不猜，缺省 false 并在部署清单里核对
       REDIS_SSL: ${REDIS_SSL:-false}
       # 多副本务必由调度中心统一触发（apps.yml 已默认 true，这里再钉一次并留可关位）
@@ -63,8 +64,23 @@ services:
       REDIS_HOST: ${REDIS_HOST:?set REDIS_HOST in .env.production}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST:?set REDIS_HOST in .env.production}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
+      SPRING_DATA_REDIS_SSL_ENABLED: ${REDIS_SSL:-false}
     # MQTT clientId 后缀取主机名（MqttEventListener:75-78）⇒ 同机多副本要确认 hostname 不同
     hostname: device-${DEVICE_INSTANCE:-a}
+
+  jiangyi-gateway:
+    stop_grace_period: 30s
+    environment:
+      REDIS_HOST: ${REDIS_HOST:?set REDIS_HOST in .env.production}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST:?set REDIS_HOST in .env.production}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
+      SPRING_DATA_REDIS_SSL_ENABLED: ${REDIS_SSL:-false}
 
   # ── 本机有状态件移出默认启动集（不删定义，去掉本层即可回退自托管）────────
   # 门禁按"每个文件的每个 service 块"检查，移出启动集也要自带宽限

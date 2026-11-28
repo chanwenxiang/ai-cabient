@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -101,6 +102,25 @@ class ScheduledTaskServiceTest {
         when(locks.tryLock("job:" + key, 600, 0)).thenReturn(true);
 
         assertTrue(service(true).tryBegin(key, 600));
+    }
+
+    @Test
+    void leaseLoss_interruptsHolderAndMakesGuardFail() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("x");
+        row.setEnabled(true);
+        when(mapper.selectById("x")).thenReturn(row);
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+        ScheduledTaskService svc = service(false);
+        assertTrue(svc.tryBegin("x", 600));
+        try {
+            svc.stopLeaseAndInterrupt("x", Thread.currentThread().getId(), "TEST_LOST");
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertThrows(IllegalStateException.class, () -> svc.ensureLeaseHeld("x"));
+        } finally {
+            Thread.interrupted();
+            svc.finish("x", "FAILED", "lease lost", System.nanoTime());
+        }
     }
 
     @Test

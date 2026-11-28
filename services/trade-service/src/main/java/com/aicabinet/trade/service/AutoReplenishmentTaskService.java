@@ -67,6 +67,7 @@ public class AutoReplenishmentTaskService {
             // @TableLogic 自动过滤已删除，无需显式 is_deleted 条件
             for (DeviceInfo device : deviceRepository.selectList(
                     com.baomidou.mybatisplus.core.toolkit.Wrappers.<DeviceInfo>lambdaQuery())) {
+                taskService.ensureLeaseHeld();
                 try {
                     if (createForDevice(device.getDeviceId())) {
                         created++;

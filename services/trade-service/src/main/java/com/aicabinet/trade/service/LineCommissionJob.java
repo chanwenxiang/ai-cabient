@@ -96,6 +96,7 @@ public class LineCommissionJob {
             List<LineDevice> bindings = deviceMapper.findByStatus(LineManagerService.STATUS_ACTIVE);
             int posted = 0;
             for (LineDevice binding : bindings) {
+                taskService.ensureLeaseHeld();
                 LineManager manager = managerMapper.findById(binding.getManagerId()).orElse(null);
                 if (manager == null || !LineManagerService.STATUS_ACTIVE.equalsIgnoreCase(manager.getStatus())) {
                     continue;
@@ -221,6 +222,7 @@ public class LineCommissionJob {
                         .eq(com.aicabinet.trade.domain.LineRouteMember::getStatus, "ACTIVE"));
         int posted = 0;
         for (com.aicabinet.trade.domain.LineRouteMember staff : staffs) {
+            taskService.ensureLeaseHeld();
             for (LocalDate bizDate : bizDates) {
                 List<com.aicabinet.trade.domain.ReplenishmentTask> tasks = replenishmentTaskMapper.selectList(
                         com.baomidou.mybatisplus.core.toolkit.Wrappers

@@ -70,6 +70,7 @@ public class WarehouseMonthlyCloseJob {
             int failedCount = 0;
             StringBuilder failedWarehouses = new StringBuilder();
             for (WarehouseDto warehouse : warehouses) {
+                taskService.ensureLeaseHeld();
                 try {
                     if (sheetService.ensureDraft(SYSTEM_OPERATOR_ID, warehouse.warehouseId(), month)) {
                         generated++;

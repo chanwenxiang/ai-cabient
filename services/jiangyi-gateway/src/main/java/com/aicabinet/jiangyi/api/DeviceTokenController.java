@@ -6,6 +6,9 @@ import com.aicabinet.jiangyi.client.TradeInternalClient.JiangyiDeviceView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -13,8 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -36,22 +38,28 @@ public class DeviceTokenController {
 
     /** 同 SN 签发突发判定窗口与阈值：token exp 7 天，正常重领极少（重启/吊销后 1 次）。 */
     private static final int BURST_WINDOW_MINUTES = 10;
-    private static final int BURST_THRESHOLD = 3;
+    private static final int BURST_THRESHOLD = 2;
+    private static final RedisScript<Long> ISSUE_WINDOW = new DefaultRedisScript<>(
+            "local n = redis.call('incr', KEYS[1]); "
+                    + "if n == 1 then redis.call('expire', KEYS[1], ARGV[1]) end; return n",
+            Long.class);
     /** 未激活请求/突发告警的同 SN 限频（防刷屏；内存态，重启清零可接受——告警是概率防御）。 */
     private static final long ALERT_SUPPRESS_MS = 10 * 60 * 1000L;
 
     private final DeviceTokenService deviceTokenService;
     private final TradeInternalClient tradeInternalClient;
+    private final StringRedisTemplate redis;
     private final boolean keyConfiguredMarker;
-    /** 同 SN 最近签发时间窗（并发场景下近似即可，不追求精确）。 */
-    private final Map<String, Deque<Instant>> issueWindowBySn = new ConcurrentHashMap<>();
+    /** 同 SN 告警抑制窗（概率防御，重启清零可接受）。 */
     private final Map<String, Instant> alertSuppressedUntil = new ConcurrentHashMap<>();
 
     public DeviceTokenController(DeviceTokenService deviceTokenService,
                                  TradeInternalClient tradeInternalClient,
+                                 StringRedisTemplate redis,
                                  @Value("${aicabinet.jiangyi.jwt-secret:}") String jwtSecret) {
         this.deviceTokenService = deviceTokenService;
         this.tradeInternalClient = tradeInternalClient;
+        this.redis = redis;
         this.keyConfiguredMarker = jwtSecret != null && !jwtSecret.isBlank();
     }
 
@@ -88,11 +96,19 @@ public class DeviceTokenController {
                     "未激活将邑设备请求 token（SN 可能为仿冒探测）");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "设备未激活，请联系运营");
         }
-        if (isIssueBurst(deviceSn)) {
-            // 正常设备 exp 7 天 + 重启才重领；窗口内连续多签=SN 疑似泄露/被仿冒，HIGH 告警
-            //（不拒发：也可能真是设备反复重启，宁可告警人工判断，不误伤营业）
+        long issuedInWindow;
+        try {
+            issuedInWindow = redis.execute(ISSUE_WINDOW,
+                    List.of("jiangyi:token:issue:" + deviceSn),
+                    String.valueOf(BURST_WINDOW_MINUTES * 60L));
+        } catch (Exception e) {
+            log.warn("jiangyi token issue rate limit unavailable deviceSn={}: {}", deviceSn, e.toString());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "token 服务暂不可用");
+        }
+        if (issuedInWindow > BURST_THRESHOLD) {
             alertSuppressed("JIANGYI_TOKEN_ISSUE_BURST", device.deviceId(), deviceSn,
                     "同一设备短时间连续领取 token，SN 可能泄露");
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "token 领取过于频繁，请稍后重试");
         }
         String token;
         try {
@@ -117,20 +133,6 @@ public class DeviceTokenController {
                 "token", token,
                 "identifier", device.identifier(),
                 "activeStatus", "设备激活成功"));
-    }
-
-    /** 滑窗突发判定：窗口内第 threshold 次起返回 true（记录含本次）。 */
-    private boolean isIssueBurst(String deviceSn) {
-        Instant now = Instant.now();
-        Instant windowStart = now.minusSeconds(BURST_WINDOW_MINUTES * 60L);
-        Deque<Instant> window = issueWindowBySn.computeIfAbsent(deviceSn, k -> new ArrayDeque<>());
-        synchronized (window) {
-            window.addLast(now);
-            while (!window.isEmpty() && window.peekFirst().isBefore(windowStart)) {
-                window.removeFirst();
-            }
-            return window.size() >= BURST_THRESHOLD;
-        }
     }
 
     /** 同 SN 告警限频：抑制窗内不重发（防刷屏）。 */

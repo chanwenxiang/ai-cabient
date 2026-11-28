@@ -201,6 +201,7 @@ public class MerchantDailyIncomeNotifyScheduler {
         String period = yesterday.format(PERIOD_FMT);
         MerchantDailyReportNotifier.DeliveryResult result = MerchantDailyReportNotifier.DeliveryResult.EMPTY;
         for (Map.Entry<String, DailySales> e : salesByMerchant.entrySet()) {
+            taskService.ensureLeaseHeld();
             result = result.plus(dailyReportNotifier.send(
                     new MerchantDailyReportNotifier.MerchantDailyReport(
                             e.getKey(), bizId, period, e.getValue().salesCents(), e.getValue().orderCount())));
@@ -242,6 +243,7 @@ public class MerchantDailyIncomeNotifyScheduler {
         int sent = 0;
         int feeChargeFailed = 0;
         for (MerchantDailyReportNotifier.MerchantDailyReport report : reports) {
+            taskService.ensureLeaseHeld();
             String merchantId = report.merchantId();
             if (alreadySentInApp(merchantId, bizId)) {
                 // 站内信已发：不再扣费（扣费幂等靠这条判断，重复扣费比重复通知严重得多）、
