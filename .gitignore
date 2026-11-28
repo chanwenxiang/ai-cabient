@@ -42,6 +42,9 @@ node_modules/
 !**/.env.*.example
 infra/.env
 
+# 支付宝提现证书（应用私钥证书 / 支付宝公钥证书 / 根证书），永不入库
+infra/certs/
+
 # Local Cursor MCP config (may contain DB URLs / keys); keep shared rules tracked
 .cursor/mcp.json
 

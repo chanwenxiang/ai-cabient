@@ -58,7 +58,7 @@ class PlatformBillProviderContractTest {
     @DisplayName("契约① ALIPAY：未配置 ⇒ IllegalStateException，绝不静默返回空")
     void alipayNotConfigured_throws() {
         AlipayProperties unconfigured =
-                new AlipayProperties(false, null, null, null, null, null, null, null, null, null, null);
+                new AlipayProperties(false, null, null, null, null, null, null, null, null, null, null, null, null);
         AlipayPlatformBillProvider provider =
                 new AlipayPlatformBillProvider(unconfigured, mock(AlipayOpenApiClient.class));
         assertThrows(IllegalStateException.class, () -> provider.fetchDailyBill(DAY));
@@ -148,7 +148,8 @@ class PlatformBillProviderContractTest {
 
     private static AlipayProperties configuredAlipay() {
         return new AlipayProperties(
-                true, "APP", "PID", "KEY", "PUBKEY", "https://gateway.example",
-                "https://notify.example", "https://return.example", "", "", "");
+                true, "APP", "PID", "KEY", "https://gateway.example",
+                "https://notify.example", "https://return.example", "", "", "",
+                "app.crt", "alipay.crt", "root.crt");
     }
 }

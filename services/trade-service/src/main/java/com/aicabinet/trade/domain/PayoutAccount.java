@@ -38,7 +38,7 @@ public class PayoutAccount {
     /** PAYEE_TYPE_COMPANY（对公）/ PAYEE_TYPE_PERSONAL（对私） */
     private String accountType;
 
-    /** WECHAT / ALIPAY / BANK */
+    /** 活跃通道 WECHAT / ALIPAY；BANK 仅历史数据保留 */
     private String channel;
 
     /** 户名（对公=公司全称，对私=实名） */

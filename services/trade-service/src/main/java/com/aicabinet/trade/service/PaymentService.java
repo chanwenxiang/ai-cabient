@@ -321,12 +321,14 @@ public class PaymentService {
 
     private RechargePrepayResponse createAlipayPrepay(RechargeOrder order, String payScene) {
         boolean mini = isMiniAppPayScene(payScene);
-        if (mini && alipayPayClient.isMiniConfigured()) {
+        if (!mini) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "支付宝网页充值已下线，请在支付宝小程序内充值");
+        }
+        if (alipayPayClient.isMiniConfigured()) {
             UserInfo user = userInfoRepository.findById(order.getUserId()).orElse(null);
             String buyerId = user == null ? null : user.getAlipayUserId();
             if (buyerId == null || buyerId.isBlank()) {
-                // 小程序支付必须带 buyer_id，只有走过支付宝授权登录的用户才有。
-                // 明确让用户去授权，而不是抛网关错误串（40004 用户看不懂）。
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         ApiMessages.ALIPAY_BUYER_NOT_BOUND);
             }
@@ -343,30 +345,9 @@ public class PaymentService {
                     alipayPay,
                     Map.of(ORDERID, order.getOrderId(), "mode", "live", "payScene", PAY_SCENE_MINI_APP));
         }
-        // 小程序场景但没配小程序应用：非 mock 必须 fail-closed。**不能**退回 wap——
-        // 小程序里提交 HTML 表单会被支付宝客户端拦掉，用户只看到白屏。
-        if (mini && !securityProperties.mockEnabled()) {
+        if (!securityProperties.mockEnabled()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     ApiMessages.ALIPAY_MINI_NOT_CONFIGURED);
-        }
-        if (alipayPayClient.isConfigured()) {
-            AlipayPayClient.AlipayPrepayResult prepay = alipayPayClient.createWapPay(
-                    order.getOrderId(), order.getAmountCents(), "AI Cabinet Recharge");
-            if (prepay.tradeNo() != null && !prepay.tradeNo().isBlank()) {
-                self.persistAlipayTradeNoForPending(order.getOrderId(), prepay.tradeNo());
-                order.setAlipayTradeNo(prepay.tradeNo());
-            }
-            AlipayPayParams alipayPay = new AlipayPayParams(order.getOrderId(), prepay.tradeNo(), prepay.payUrl(), prepay.payFormHtml());
-            return new RechargePrepayResponse(
-                    PayChannels.ALIPAY,
-                    order.getOrderId(),
-                    null,
-                    alipayPay,
-                    Map.of(ORDERID, order.getOrderId(), "mode", "live"));
-        }
-
-        if (!securityProperties.mockEnabled()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ApiMessages.ALIPAY_PAY_NOT_CONFIGURED);
         }
         order.setAlipayTradeNo("mock_alipay_" + order.getOrderId());
         self.persistAlipayTradeNoForPending(order.getOrderId(), order.getAlipayTradeNo());

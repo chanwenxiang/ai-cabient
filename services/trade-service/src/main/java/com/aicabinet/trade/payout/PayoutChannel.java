@@ -5,16 +5,14 @@ import com.aicabinet.common.constants.CabinetConstants;
 import java.util.Optional;
 
 /**
- * 提现打款通道抽象：WECHAT / ALIPAY / BANK 三通道统一出口。
+ * 提现打款通道抽象：当前活跃通道为 WECHAT / ALIPAY；BANK 仅保留历史数据展示。
  *
- * <p><b>为什么抽这层</b>：真实出款时三类通道的参数、校验、签名、回执形态完全不同
- * （微信=openid+商户转账、支付宝=userId/支付宝账号、银行=卡号+开户行+税号）。
- * 不抽接口就得在 {@code *WithdrawPayoutService} 里堆 if-else，加第 4 个通道要改主干。
+ * <p><b>为什么抽这层</b>：真实出款时两类通道的参数、校验、签名、回执形态完全不同
+ * （微信=openid+商户转账、支付宝=userId/支付宝账号）。不抽接口就得在
+ * {@code *WithdrawPayoutService} 里堆 if-else，加第 3 个通道要改主干。
  *
- * <p><b>本期的实现状态</b>：三个 {@code *Channel} 实现都是<b>骨架</b>——
- * {@link #isReady()} 恒 false、{@link #transfer} 恒返回失败并说明未接入。
- * <b>拿到支付认证后只需实现各通道的 HTTP 调用 + 把 isReady 改为真实探测</b>，
- * 上层编排（冻结/审核/幂等/终态）零改动。
+ * <p><b>当前实现状态</b>：微信与支付宝均已接真实通道；是否可用由各自 {@link #isReady()}
+ * 按凭据与业务开关判定。银行代付不再注册活跃通道。
  *
  * <p>🔴 <b>接入契约（实现方必须遵守）</b>：
  * <ol>
@@ -68,8 +66,8 @@ public interface PayoutChannel {
     /**
      * 按商户单号查渠道单据状态（MA-407 查询收口）。
      *
-     * <p>默认返回 {@link Optional#empty()}：银行/支付宝通道尚无查单实现，上层按「查不到」处理
-     * （保持现状转人工），<b>不得</b>当成「确定失败」。
+     * <p>默认返回 {@link Optional#empty()}：通道尚不支持查单时，上层按「查不到」处理
+     * （保持现状转人工），<b>不得</b>当成「确定失败」。微信与支付宝均已实现查单。
      */
     default Optional<BillState> queryBill(String idemKey) {
         return Optional.empty();

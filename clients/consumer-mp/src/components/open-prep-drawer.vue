@@ -96,13 +96,8 @@
               @click="onMockRecharge"
             />
           </view>
-          <!--
-            🔴 2026-10-23 生产门禁修复：原 `devTools && alipayRechargeEnabled` 在生产构建恒 false
-            ⇒ 快捷充值抽屉的支付宝入口永不渲染（与充值页同型问题，对齐微信 live 判据）。
-            🔴 平台边界（成因）：支付宝 live 收银台仅 H5 可开（recharge.ts 非 H5 直接抛错），
-            用 #ifdef H5 编译期排除，mp 端不渲染（与充值页同口径）。
-          -->
-          <!-- #ifdef H5 -->
+          <!-- 支付宝充值仅保留在支付宝小程序。 -->
+          <!-- #ifdef MP-ALIPAY -->
           <view v-if="alipayPayLive || (devTools && alipayRechargeEnabled)" class="btn-slot">
             <app-button
               variant="alipay"

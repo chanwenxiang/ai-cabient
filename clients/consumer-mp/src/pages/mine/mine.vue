@@ -252,6 +252,7 @@
           </view>
           <text class="menu-badge">{{ rechargeLoading ? '处理中…' : '充 ¥20' }}</text>
         </view>
+        <!-- #ifdef MP-ALIPAY -->
         <view
           v-if="alipayRechargeEnabled"
           role="button"
@@ -263,11 +264,12 @@
           <view class="menu-text">
             <text class="menu-title">支付宝充值</text>
             <text class="menu-desc">{{
-              mockRechargeEnabled ? '体验到账 ¥20' : '跳转收银台充 ¥20'
+              mockRechargeEnabled ? '体验到账 ¥20' : '小程序支付充 ¥20'
             }}</text>
           </view>
           <text class="menu-badge">{{ rechargeLoading ? '处理中…' : '充 ¥20' }}</text>
         </view>
+        <!-- #endif -->
         <view
           v-if="mockRechargeEnabled"
           role="button"

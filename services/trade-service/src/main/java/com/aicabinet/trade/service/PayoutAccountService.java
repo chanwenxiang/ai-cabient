@@ -180,7 +180,7 @@ public class PayoutAccountService {
         if (PayoutConstants.isCompany(account.getAccountType())
                 && !PayoutConstants.isCompany(channel.supportedAccountType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    account.getChannel() + " 通道不支持对公收款（对公需走银行代付），请改用银行账户");
+                    account.getChannel() + " 通道不支持对公收款，请改用个人收款账户");
         }
         return account;
     }

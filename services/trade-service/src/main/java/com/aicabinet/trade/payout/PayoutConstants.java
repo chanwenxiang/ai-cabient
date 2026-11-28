@@ -33,7 +33,7 @@ public final class PayoutConstants {
     public static final String PAYEE_STATUS_ACTIVE = "ACTIVE";
     public static final String PAYEE_STATUS_DISABLED = "DISABLED";
 
-    // ============ 银行通道（不需要第三方认证，但需银行侧资料）============
+    // ============ 历史银行通道（仅用于旧数据展示/对账，不再注册活跃打款通道）============
 
     public static final String PAY_CHANNEL_BANK = "BANK";
 

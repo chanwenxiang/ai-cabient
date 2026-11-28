@@ -244,7 +244,7 @@ const cfg = computed(() =>
         emptyTitle: '暂无商户钱包',
         emptyHint: '当前账号未绑定开通经营工具的商户，无法查看可提现余额',
         roleTag: '商户 · 可自主提现',
-        tip: '分账入账后可提现；大额需运营审核，到账以银行/微信回执为准。发起提现前需完成实名认证（未实名可在本页或「我的 → 实名认证」完成）。',
+        tip: '分账入账后可提现；大额需运营审核，到账以微信/支付宝回执为准。发起提现前需完成实名认证（未实名可在本页或「我的 → 实名认证」完成）。',
         withdrawStatusDict: 'merchant_withdraw_status',
         ledgerEmptyHint: '分账入账与提现变动会显示在这里',
         showLedgerTime: true,
@@ -256,7 +256,7 @@ const cfg = computed(() =>
         emptyTitle: '未绑定线长身份',
         emptyHint: '线长钱包仅对已绑定的线长成员开放。商户主体提现请使用「商户钱包」',
         roleTag: '线长 · 可自主提现',
-        tip: '提交后由运营审核；到账以银行/微信回执为准。发起提现前需完成实名认证（未实名可在本页或「我的 → 实名认证」完成）。',
+        tip: '提交后由运营审核；到账以微信/支付宝回执为准。发起提现前需完成实名认证（未实名可在本页或「我的 → 实名认证」完成）。',
         withdrawStatusDict: 'line_withdraw_status',
         ledgerEmptyHint: '佣金入账与提现变动会显示在这里',
         showLedgerTime: true,
@@ -370,7 +370,7 @@ interface WxMerchantTransferApi {
 /**
  * 哪些提现单有「去确认收款」入口：商户 + 微信通道 + PAYING 三者同时成立。
  *
- * <p>线长提现走银行通道、且线长端没有确认入口（后端也直接判失败并说清原因），
+ * <p>线长提现也可能走支付宝，且线长端没有微信确认入口（后端对微信确认模式直接判失败），
  * 所以这里必须按角色 + 通道裁剪——否则按钮点了只会报错。
  */
 function canConfirmPayout(w: { status?: string; payChannel?: string }) {

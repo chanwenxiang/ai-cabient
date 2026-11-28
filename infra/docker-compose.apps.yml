@@ -213,9 +213,18 @@ services:
       ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
       ALIPAY_SELLER_ID: ${ALIPAY_SELLER_ID:-}
       ALIPAY_PRIVATE_KEY: ${ALIPAY_PRIVATE_KEY:-}
-      ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+      ALIPAY_CERT_PATH: ${ALIPAY_CERT_PATH:-}
+      ALIPAY_ALIPAY_PUBLIC_CERT_PATH: ${ALIPAY_ALIPAY_PUBLIC_CERT_PATH:-}
+      ALIPAY_ROOT_CERT_PATH: ${ALIPAY_ROOT_CERT_PATH:-}
       ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL:-}
       ALIPAY_RETURN_URL: ${ALIPAY_RETURN_URL:-}
+      ALIPAY_PAYOUT_ENABLED: ${ALIPAY_PAYOUT_ENABLED:-false}
+      ALIPAY_PAYOUT_APP_ID: ${ALIPAY_PAYOUT_APP_ID:-}
+      ALIPAY_PAYOUT_PRIVATE_KEY: ${ALIPAY_PAYOUT_PRIVATE_KEY:-}
+      ALIPAY_PAYOUT_CERT_PATH: ${ALIPAY_PAYOUT_CERT_PATH:-/etc/aicabinet/alipay/app.crt}
+      ALIPAY_PAYOUT_ALIPAY_PUBLIC_CERT_PATH: ${ALIPAY_PAYOUT_ALIPAY_PUBLIC_CERT_PATH:-/etc/aicabinet/alipay/alipay.crt}
+      ALIPAY_PAYOUT_ROOT_CERT_PATH: ${ALIPAY_PAYOUT_ROOT_CERT_PATH:-/etc/aicabinet/alipay/root.crt}
+      ALIPAY_PAYOUT_NOTIFY_URL: ${ALIPAY_PAYOUT_NOTIFY_URL:-}
       # 支付宝**小程序**应用（2026-11-19 支付宝端补齐）：小程序内支付只能用它。
       # 与上面的 ALIPAY_APP_ID（网页应用，wap.pay）不是同一个应用，密钥可共用同一套。
       ALIPAY_MP_ENABLED: ${ALIPAY_MP_ENABLED:-false}
@@ -256,6 +265,8 @@ services:
       XXL_JOB_ADMIN_ADDRESSES: ${XXL_JOB_ADMIN_ADDRESSES:-http://xxl-job-admin:8080}
       XXL_JOB_ACCESS_TOKEN: ${XXL_JOB_ACCESS_TOKEN:-dev-xxl-token}  # H48: 开发默认非空，与 full.yml/执行器一致
       XXL_JOB_EXECUTOR_PORT: ${XXL_JOB_EXECUTOR_PORT:-9999}
+    volumes:
+      - ./certs/alipay:/etc/aicabinet/alipay:ro
     depends_on:
       postgres:
         condition: service_healthy

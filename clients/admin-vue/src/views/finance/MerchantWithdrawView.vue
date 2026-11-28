@@ -758,16 +758,15 @@ type PayoutMode = {
 };
 const PAYOUT_CHANNEL_LABELS: Record<string, string> = {
   WECHAT: '微信零钱',
-  ALIPAY: '支付宝',
-  BANK: '银行代付'
+  ALIPAY: '支付宝'
 };
-const PAYOUT_CHANNEL_ORDER = ['WECHAT', 'ALIPAY', 'BANK'];
+const PAYOUT_CHANNEL_ORDER = ['WECHAT', 'ALIPAY'];
 const payoutMode = ref<PayoutMode | null>(null);
 const payoutModeLabel = computed(() => (payoutMode.value?.mockEnabled ? '记账打款' : '真实出款'));
 const payoutModeHelp = computed(() => {
   const note = payoutMode.value?.note?.trim();
   const rule =
-    '记账打款=审核通过仅标记成功、不向渠道真实转账；真实出款需所选通道（微信零钱/支付宝/银行代付）就绪。手续费按系统参数「全局档」计，单个商户可在「提现费率」页覆盖；已成立的提现单按申请时费率快照计，调价不追溯。销售款结算 T+1，次日出账时间起可申请提现；审核通过后由所选通道随即发起，本系统逐单审核打款、无批量出款截单时点。';
+    '记账打款=审核通过仅标记成功、不向渠道真实转账；真实出款需所选通道（微信零钱/支付宝）就绪。手续费按系统参数「全局档」计，单个商户可在「提现费率」页覆盖；已成立的提现单按申请时费率快照计，调价不追溯。销售款结算 T+1，次日出账时间起可申请提现；审核通过后由所选通道随即发起，本系统逐单审核打款、无批量出款截单时点。';
   return note ? `${note}\n${rule}` : rule;
 });
 const readinessItems = computed(() =>

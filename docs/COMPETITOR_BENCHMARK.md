@@ -3176,3 +3176,20 @@
   - <https://learn.microsoft.com/en-us/dynamics365/finance/localizations/russia/rus-inventory-adjustment-wizard> （⭕ Microsoft：库存调整向导）
 - **取证日期**：2026-11-28
 - **我们的结论**：**采纳**「效期扫描用 `(expiry_date, lot_id)` keyset 游标连续追平，不用 OFFSET；库存修复复用 `inv:<deviceId>` 锁，锁内重算在架批次合计，与巡检快照不一致就拒绝并要求重新巡检」。锁释放挂到事务 `afterCompletion`，保证锁覆盖到提交；两条修复都保留原 SQL 写侧语义，不借修复偷偷物料化裸库存。
+
+### CB-092 【新】支付宝账户提现：复用单笔转账证书模式，终态与查单分开，银行演示接口不移植
+
+> 触发：2026-11-28 用户要求「把老代码支付宝提现移植到新系统，银行的不做」。先列主体：支付宝（开放平台官方）｜旧系统 ego-automat（既有实现）。开门柜同行未公开提现到个人支付宝账户的接口实现，不编造。
+
+- **竞品做法 / 官方口径**：
+  - **友宝 UBOX**、**丰e足食**（开门柜同行）：未公开提现到个人支付宝账户的接口实现，不编造；只借下方支付宝官方契约与旧系统实现。
+  - **支付宝**（⭕ 官方）：`alipay.fund.trans.uni.transfer` 用于企业自身支付宝账户向收款方支付宝账户转账，必须使用公钥证书方式加签；商户订单号 `out_biz_no` 是业务幂等标识。同步响应只表示接口调用结果，转账终态以 `status` 为准；`SUCCESS` 才是成功，`FAIL` 是失败，`DEALING` 仍处理中。官方另提供 `alipay.fund.trans.common.query` 按商户订单号查单，并明确系统异常或未明确错误码应保持原始请求重试。
+  - **旧系统 ego-automat**：已使用同一单笔转账接口与 `DIRECT_TRANSFER` / `TRANS_ACCOUNT_NO_PWD` / `ALIPAY_LOGON_ID` 契约，但把同步 `SUCCESS` 直接当最终成功，`SYSTEM_ERROR` 留人工处理；新实现保留其渠道契约，不保留这条资金语义。
+  - **旧系统银行接口**：收款卡号、姓名与金额均为硬编码演示值，且账务更新被注释，不能作为生产银行代付能力移植。
+- **对照主体**：友宝 UBOX｜丰e足食｜支付宝｜旧系统 ego-automat
+- **证据**：
+  - <https://opendocs.alipay.com/open-v3/26a22ad7_alipay.fund.trans.uni.transfer> （⭕ 支付宝：单笔转账、`out_biz_no`、`SUCCESS/FAIL/DEALING/REFUND`）
+  - <https://opendocs.alipay.com/apis/api_28/alipay.fund.trans.common.query> （⭕ 支付宝：按商户单号查询转账终态）
+  - <https://opendocs.alipay.com/open/020oir> （⭕ 支付宝：证书模式、原始请求重试、异步通知与查单）
+- **取证日期**：2026-11-28
+- **我们的结论**：**采纳**「证书模式单笔转账 + 本地统一通道 + 原样幂等键 + 查单收口」；**有意不同**于旧系统的「同步成功即到账」——`DEALING`、`SYSTEM_ERROR`、网络异常与未知错误一律保持 `PAYING`，绝不释放冻结；只有渠道明确 `FAIL/REFUND` 或明确业务拒绝才失败解冻。银行不注册活跃通道，历史 `BANK` 常量与数据只保留展示兼容。
