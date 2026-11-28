@@ -104,11 +104,7 @@ async function save() {
   const grossDeltaCents = yuanToCents(form.gross);
   const platformDeltaCents = yuanToCents(form.platform);
   const merchantDeltaCents = yuanToCents(form.merchant);
-  if (
-    grossDeltaCents === null ||
-    platformDeltaCents === null ||
-    merchantDeltaCents === null
-  ) {
+  if (grossDeltaCents === null || platformDeltaCents === null || merchantDeltaCents === null) {
     return ElMessage.warning('金额格式不正确');
   }
   if (platformDeltaCents + merchantDeltaCents !== grossDeltaCents) {

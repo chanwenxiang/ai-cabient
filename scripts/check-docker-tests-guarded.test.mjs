@@ -157,10 +157,7 @@ assert(
 );
 
 const binFullChain = entries.find(([, rel]) => rel.endsWith('WarehouseBinFullChainSqlIT.java'));
-assert(
-  !!binFullChain,
-  'WarehouseBinFullChainSqlIT 必须在 GUARDED 里登记（货位全链路真库证据）'
-);
+assert(!!binFullChain, 'WarehouseBinFullChainSqlIT 必须在 GUARDED 里登记（货位全链路真库证据）');
 assert(
   /job:\s*'integration'/.test(binFullChain[2]),
   'WarehouseBinFullChainSqlIT 是 *IT.java ⇒ job 必须是 integration（failsafe）'

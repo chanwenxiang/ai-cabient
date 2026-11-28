@@ -64,7 +64,11 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   async function loadFromBins() {
     fromBinOptions.value = [];
     transferForm.fromBinId = null;
-    if (!transferForm.fromWarehouseId || !transferForm.skuId.trim() || !transferForm.batchNo.trim()) {
+    if (
+      !transferForm.fromWarehouseId ||
+      !transferForm.skuId.trim() ||
+      !transferForm.batchNo.trim()
+    ) {
       return;
     }
     const query = new URLSearchParams({

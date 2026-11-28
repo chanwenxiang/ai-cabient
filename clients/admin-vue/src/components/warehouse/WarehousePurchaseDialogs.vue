@@ -374,7 +374,9 @@
             label-class-name="col-status"
           />
           <el-table-column label="仓库" min-width="140" class-name="col-text">
-            <template #default="{ row }">{{ warehouseName(String(row.warehouseId || '')) }}</template>
+            <template #default="{ row }">{{
+              warehouseName(String(row.warehouseId || ''))
+            }}</template>
           </el-table-column>
           <el-table-column
             prop="availableQty"

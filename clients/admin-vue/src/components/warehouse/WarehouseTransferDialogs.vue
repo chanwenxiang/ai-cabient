@@ -9,7 +9,12 @@
     <el-form label-width="auto">
       <div class="form-grid">
         <el-form-item label="调出仓" required>
-          <el-select v-model="transferForm.fromWarehouseId" filterable style="width: 100%" @change="emit('loadFromBins')">
+          <el-select
+            v-model="transferForm.fromWarehouseId"
+            filterable
+            style="width: 100%"
+            @change="emit('loadFromBins')"
+          >
             <el-option
               v-for="w in warehouses"
               :key="w.warehouseId"
@@ -29,10 +34,18 @@
           </el-select>
         </el-form-item>
         <el-form-item label="SKU" required>
-          <el-input v-model="transferForm.skuId" placeholder="商品 SKU" @change="emit('loadFromBins')" />
+          <el-input
+            v-model="transferForm.skuId"
+            placeholder="商品 SKU"
+            @change="emit('loadFromBins')"
+          />
         </el-form-item>
         <el-form-item label="批次" required>
-          <el-input v-model="transferForm.batchNo" placeholder="收货按 SKU+批次入库" @change="emit('loadFromBins')" />
+          <el-input
+            v-model="transferForm.batchNo"
+            placeholder="收货按 SKU+批次入库"
+            @change="emit('loadFromBins')"
+          />
         </el-form-item>
         <el-form-item label="有效期" required>
           <el-date-picker
@@ -44,7 +57,12 @@
           />
         </el-form-item>
         <el-form-item label="来源货位" required>
-          <el-select v-model="transferForm.fromBinId" filterable style="width: 100%" placeholder="选择调出货位">
+          <el-select
+            v-model="transferForm.fromBinId"
+            filterable
+            style="width: 100%"
+            placeholder="选择调出货位"
+          >
             <el-option
               v-for="bin in fromBinOptions"
               :key="bin.binId"
