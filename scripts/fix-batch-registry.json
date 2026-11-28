@@ -3809,6 +3809,22 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "44e06eb7",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-487 审核权限与列表权限解耦",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/SettlementBillAdjustmentController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
