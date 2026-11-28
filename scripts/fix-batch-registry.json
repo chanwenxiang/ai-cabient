@@ -3657,6 +3657,25 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "aeba6634",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "风控事件确认处置拆为 ops:risk:dispose，V530 继承原角色授权",
+          "files": [
+            "clients/admin-vue/src/views/risk/RiskView.vue",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRiskAdminService.java",
+            "services/trade-service/src/main/resources/db/migration/V530__risk_event_dispose_permission.sql",
+            "services/trade-service/src/test/java/com/aicabinet/trade/api/OpsRiskControllerTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsRiskAdminServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
