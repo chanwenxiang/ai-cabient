@@ -236,79 +236,83 @@ class ExternalNotificationDispatcherTest {
     }
 
     @Test
-    void dispatch_withdrawFailed_omitsUnusableConst4Field() {
+    void dispatch_withdrawFailed_mapsFundingShortageToOtherReason() {
+        assertWithdrawFailureEnum("备付金不足", "其他原因", "withdraw-failed-1");
+    }
+
+    @Test
+    void dispatch_withdrawFailed_mapsBankRejectToAccountError() {
+        assertWithdrawFailureEnum("银行卡拒收", "账户信息有误", "withdraw-failed-2");
+    }
+
+    @Test
+    void dispatch_withdrawFailed_mapsCountLimitToApprovedEnum() {
+        assertWithdrawFailureEnum("SENDNUM_LIMIT", "提现次数超限", "withdraw-failed-3");
+    }
+
+    private void assertWithdrawFailureEnum(String reason, String expected, String clientMsgId) {
         ExternalNotificationDispatcher dispatcher = dispatcher(true, false);
         when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
         when(weChatOfficialAccountClient.sendTemplateMessage(anyString(), eq("official-withdraw-failed-tpl"), anyMap(),
-                eq("withdraw-failed-1"), eq(MiniAppTarget.MERCHANT), eq("pages/wallet/wallet"), eq(true)))
+                eq(clientMsgId), eq(MiniAppTarget.MERCHANT), eq("pages/wallet/wallet"), eq(true)))
                 .thenReturn(true);
         NotificationDispatchMessage msg = new NotificationDispatchMessage("merchant_withdraw_failed", 100L,
                 "提现失败提醒", "提现 1.00 元失败", "WITHDRAW_FAILED", "W1",
                 Map.of("amount", "1.00", "account", "M1", "requestTime", "2026年11月26日 10:00",
-                        "failureReason", "备付金不足"), "withdraw-failed-1", "MERCHANT", "M1");
+                        "failureReason", reason), clientMsgId, "MERCHANT", "M1");
 
         dispatcher.dispatch(msg);
 
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(weChatOfficialAccountClient).sendTemplateMessage(eq("official-openid"),
-                eq("official-withdraw-failed-tpl"), data.capture(), eq("withdraw-failed-1"),
+                eq("official-withdraw-failed-tpl"), data.capture(), eq(clientMsgId),
                 eq(MiniAppTarget.MERCHANT), eq("pages/wallet/wallet"), eq(true));
         assertEquals("M1", data.getValue().get("character_string5"));
         assertEquals("1.00", data.getValue().get("amount2"));
-        assertFalse(data.getValue().containsKey("const4"), "微信 const4 当前不可用，必须省略以避免 47003");
+        assertEquals(expected, data.getValue().get("const4"));
     }
 
     @Test
-    void dispatch_dispute_omitsUnusableConst7Field() {
-        ExternalNotificationDispatcher dispatcher = dispatcher(true, false);
-        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
-        when(weChatOfficialAccountClient.sendTemplateMessage(anyString(), eq("official-dispute-tpl"), anyMap(),
-                eq("dispute-1"), eq(MiniAppTarget.CONSUMER),
-                eq("pages/dispute/detail?ticketId=T1"), eq(true))).thenReturn(true);
-        NotificationDispatchMessage msg = new NotificationDispatchMessage("dispute_resolved", 100L,
-                "售后处理完成", "订单 O1 已退款", "DISPUTE", "T1",
-                Map.of("orderId", "O1", "productName", "雪碧", "orderAmount", "5.00",
-                        "resolutionType", "REFUND"), "dispute-1");
-
-        dispatcher.dispatch(msg);
-
-        ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
-        verify(weChatOfficialAccountClient).sendTemplateMessage(eq("official-openid"), eq("official-dispute-tpl"),
-                data.capture(), eq("dispute-1"), eq(MiniAppTarget.CONSUMER),
-                eq("pages/dispute/detail?ticketId=T1"), eq(true));
-        assertEquals("O1", data.getValue().get("character_string1"));
-        assertEquals("雪碧", data.getValue().get("thing5"));
-        assertEquals("5.00", data.getValue().get("amount2"));
-        assertFalse(data.getValue().containsKey("const7"), "微信 const7 当前不可用，必须省略以避免 47003");
+    void dispatch_disputeCreated_mapsToProcessingEnum() {
+        assertDisputeConst7("", "处理中");
     }
 
     @Test
-    void dispatch_disputeKeep_omitsUnusableConst7Field() {
-        assertDisputeOmitsConst7("KEEP");
+    void dispatch_disputeWaive_mapsToRefundEnum() {
+        assertDisputeConst7("WAIVE", "已退款");
     }
 
     @Test
-    void dispatch_disputeAdjust_omitsUnusableConst7Field() {
-        assertDisputeOmitsConst7("ADJUST");
+    void dispatch_disputeKeep_mapsToClosedEnum() {
+        assertDisputeConst7("KEEP", "已关闭");
     }
 
-    private void assertDisputeOmitsConst7(String resolutionType) {
+    @Test
+    void dispatch_disputeAdjust_mapsToClosedEnum() {
+        assertDisputeConst7("ADJUST", "已关闭");
+    }
+
+    private void assertDisputeConst7(String resolutionType, String expected) {
         ExternalNotificationDispatcher dispatcher = dispatcher(true, false);
         when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
         when(weChatOfficialAccountClient.sendTemplateMessage(anyString(), eq("official-dispute-tpl"), anyMap(),
                 anyString(), eq(MiniAppTarget.CONSUMER), anyString(), eq(true))).thenReturn(true);
+        String clientMsgId = "dispute-" + (resolutionType == null || resolutionType.isBlank() ? "created" : resolutionType);
         NotificationDispatchMessage msg = new NotificationDispatchMessage("dispute_resolved", 100L,
                 "售后处理完成", "订单 O1 已处理", "DISPUTE", "T1",
                 Map.of("orderId", "O1", "productName", "雪碧", "orderAmount", "5.00",
-                        "resolutionType", resolutionType), "dispute-" + resolutionType);
+                        "resolutionType", resolutionType), clientMsgId);
 
         dispatcher.dispatch(msg);
 
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(weChatOfficialAccountClient).sendTemplateMessage(eq("official-openid"), eq("official-dispute-tpl"),
-                data.capture(), eq("dispute-" + resolutionType), eq(MiniAppTarget.CONSUMER),
+                data.capture(), eq(clientMsgId), eq(MiniAppTarget.CONSUMER),
                 eq("pages/dispute/detail?ticketId=T1"), eq(true));
-        assertFalse(data.getValue().containsKey("const7"), "微信 const7 当前不可用，必须省略以避免 47003");
+        assertEquals("O1", data.getValue().get("character_string1"));
+        assertEquals("雪碧", data.getValue().get("thing5"));
+        assertEquals("5.00", data.getValue().get("amount2"));
+        assertEquals(expected, data.getValue().get("const7"));
     }
 
     @Test

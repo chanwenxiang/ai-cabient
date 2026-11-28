@@ -148,6 +148,16 @@ class MerchantWithdrawFundingRetryTest {
     }
 
     @Test
+    void normalizeWithdrawFailureReason_mapsChannelErrorsToApprovedEnums() {
+        assertEquals("提现次数超限", ReflectionTestUtils.invokeMethod(service,
+                "normalizeWithdrawFailureReason", "微信转账失败 code=SENDNUM_LIMIT"));
+        assertEquals("账户信息有误", ReflectionTestUtils.invokeMethod(service,
+                "normalizeWithdrawFailureReason", "银行卡拒收"));
+        assertEquals("其他原因", ReflectionTestUtils.invokeMethod(service,
+                "normalizeWithdrawFailureReason", "NOT_ENOUGH 备付金不足"));
+    }
+
+    @Test
     void fundingRetry_notEnoughAfterFirstAttemptDoesNotNotifyAgain() {
         MerchantWithdrawRequest request = candidate("FAILED");
         request.setPayoutRetryCount(1);
