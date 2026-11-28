@@ -3628,6 +3628,35 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "24bf86b6",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "peer 清理：Redis TLS、命令状态禁回退、SN 原子限频与任务 fencing",
+          "files": [
+            "infra/docker-compose.prod-managed.yml",
+            "infra/docker-compose.production.yml",
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerTest.java",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/DeviceTokenController.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/api/DeviceTokenControllerTest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/config/RedissonConfig.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AutoReplenishmentTaskService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CompensationTaskScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseMonthlyCloseJob.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/config/RedissonConfigTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ScheduledTaskServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
