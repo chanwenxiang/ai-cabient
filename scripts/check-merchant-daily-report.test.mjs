@@ -17,14 +17,19 @@ function assert(cond, message) {
   if (!cond) throw new Error(`${TAG} 断言失败：${message}`);
 }
 
+const copy = settlementCopyPlaceholders();
 const real = {
   notifier: readFileSync(NOTIFIER_FILE, 'utf8').replace(/\r\n/g, '\n'),
   scheduler: readFileSync(SCHEDULER_FILE, 'utf8').replace(/\r\n/g, '\n'),
-  placeholders: settlementCopyPlaceholders().placeholders
+  placeholders: copy.placeholders
 };
 
 assert(real.notifier.length > 2000, '真实 MerchantDailyReportNotifier.java 读取失败');
 assert(real.scheduler.length > 5000, '真实 MerchantDailyIncomeNotifyScheduler.java 读取失败');
+assert(
+  copy.file.endsWith('V499__merchant_settlement_daily_report_copy.sql'),
+  '日报文案必须选中 V499，不能被 V529 月结调整迁移的文件名误命中'
+);
 assert(real.placeholders.includes('orders'), 'V499 文案占位符解析失败（应含 {orders}）');
 assert(merchantDailyReportProblems(real).length === 0, '真实仓面必须绿');
 const crlf = {
