@@ -15813,6 +15813,8 @@ export interface components {
             updatedAt?: string;
             /** Format: date-time */
             refundedAt?: string;
+            userName?: string;
+            reviewerName?: string;
         };
         CreateApprovalDefinitionRequest: {
             bizType: string;

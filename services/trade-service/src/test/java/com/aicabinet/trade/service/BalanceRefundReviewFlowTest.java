@@ -7,10 +7,14 @@ import com.aicabinet.trade.domain.BalanceRefundAllocation;
 import com.aicabinet.trade.domain.BalanceRefundRequest;
 import com.aicabinet.trade.domain.RechargeOrder;
 import com.aicabinet.trade.domain.UserAccount;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.BalanceRefundAllocationMapper;
 import com.aicabinet.trade.mapper.BalanceRefundRequestMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
 import com.aicabinet.trade.mapper.UserAccountMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.aicabinet.common.dto.PageResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -67,6 +72,7 @@ class BalanceRefundReviewFlowTest {
     @Mock private ApprovalWorkflowService approvalWorkflowService;
     @Mock private SystemConfigService systemConfigService;
     @Mock private NotificationService notificationService;
+    @Mock private UserInfoMapper userInfoMapper;
 
     private BalanceRefundService service;
 
@@ -78,6 +84,7 @@ class BalanceRefundReviewFlowTest {
                 distributedLockService, approvalWorkflowService, systemConfigService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "notificationService", notificationService);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "userInfoMapper", userInfoMapper);
         doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
         // 审批实例默认存在（G9-4 §7-B：无实例时应 409，由缺实例专项用例覆盖）
@@ -115,6 +122,31 @@ class BalanceRefundReviewFlowTest {
         second.setRefundedCents(0);
         second.setChannel("WECHAT");
         return List.of(first, second);
+    }
+
+    @Test
+    void listAdmin_resolvesConsumerNicknameAndReviewerName() {
+        BalanceRefundRequest req = pendingRequest();
+        req.setReviewerId(10002L);
+        Page<BalanceRefundRequest> page = new Page<>(1, 20);
+        page.setRecords(List.of(req));
+        page.setTotal(1);
+        when(requestMapper.selectPage(any(), any())).thenReturn(page);
+
+        UserInfo consumer = new UserInfo();
+        consumer.setUserId(10001L);
+        consumer.setName("微信用户");
+        consumer.setNickname("产文祥");
+        UserInfo reviewer = new UserInfo();
+        reviewer.setUserId(10002L);
+        reviewer.setName("cwx");
+        when(userInfoMapper.selectBatchIds(anyCollection())).thenReturn(List.of(consumer, reviewer));
+
+        PageResult<com.aicabinet.common.dto.BalanceRefundRequestDto> result =
+                service.listAdmin(1L, null, null, 0, 20);
+
+        assertEquals("产文祥", result.items().get(0).userName());
+        assertEquals("cwx", result.items().get(0).reviewerName());
     }
 
     /** C05(a)：outRefundNo 稳定按切片序号（BR{id}-S{n}），重试不换号。 */

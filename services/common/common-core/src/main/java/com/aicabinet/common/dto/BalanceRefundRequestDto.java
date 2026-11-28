@@ -15,5 +15,7 @@ public record BalanceRefundRequestDto(
         String failReason,
         Instant createdAt,
         Instant updatedAt,
-        Instant refundedAt
+        Instant refundedAt,
+        String userName,
+        String reviewerName
 ) {}
