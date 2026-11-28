@@ -308,7 +308,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ---
 
-| 2026-11-28 | **MA-468～484 仓储/会话 P2/P3 收口**：非出库扣减尊重出库预留，取消出库仅全行取消才作废；渠道导入批次行锁+聚合唯一键并拒绝重名/多仓归仓歧义；手工入库增加稳定请求键；采购回放校验件装/批次/效期；OPEN 下架任务唯一化；清理无来源演示采购单；会话生命锁增加心跳，仅退款痕迹移到 finalize。V523～V526，定向单测与真库并发 IT 通过。 | `WarehouseService`、`ExternalChannelImportService`、`ProcurementService`、`InventoryLotService`、`SessionService`、`SettlementWaiveRefundService` |
+| 2026-11-28 | **MA-468～484 仓储/会话 P2/P3 收口**：非出库扣减尊重出库预留，取消出库仅全行取消才作废；渠道导入批次行锁+聚合唯一键并拒绝重名/多仓归仓歧义；手工入库增加稳定请求键；采购回放校验件装/批次/效期；OPEN 下架任务唯一化；清理无来源演示采购单；会话生命锁增加心跳，仅退款痕迹移到 finalize。V523～V526，定向单测与真库并发 IT 通过；源码提交 `50f3a0ea`。 | `WarehouseService`、`ExternalChannelImportService`、`ProcurementService`、`InventoryLotService`、`SessionService`、`SettlementWaiveRefundService` |
 | 2026-11-28 | **货位全链路位置账（MA-467）**：用户拍板做全链路位置账。V522 为退货、调拨、盘点、报损和库存流水增加货位来源/目标字段；退货显式 sourceAllocationId+sourceBinId，调拨显式源/目标货位，盘点按货位拆行并保留无货位历史只读行，报损显式货位。总仓与货位同事务同减同增，错仓货位拒绝；真库 IT 3/3、admin 155/155、类型检查通过。尚未部署。 | `WarehouseService`、`WarehouseTransferService`、`WarehouseStocktakeService`、`PurchaseReturnSourceService`、V522、`WarehouseBinFullChainSqlIT` |
 | 2026-11-28 | **第二批资金/库存 P1 修复（MA-475/476/478/480）**：供应商付款前后端稳定幂等键 + 行锁内回放 + `ON CONFLICT DO NOTHING`；已付款采购退货按用户拍板直接 409 并整事务回滚；临期扫描改 `(expiry_date, lot_id)` keyset 游标连续追平；库存一致性修复持设备锁并重读批次合计，旧快照变化即拒绝。真库验证付款顺序/并发重试只入账一次、已付退货库存/分配/单据/应付流水全回滚、501 条扫描不饥饿、巡检后销售再修旧记录保持新库存；trade 全量单测 3579/3579、定向真库 IT 9/9、admin 155/155，Playwright 真浏览器验证重试复用同一付款幂等键。源码 `f6e41263`，竞品 CB-089～091，门禁 `check-operational-p0-p1-contracts` 扩 4 条契约与负向夹具。 | `SupplierPayableService`、`SupplierPaymentMapper`、`InventoryLotService`、`DataConsistencyService`、`SupplierFundingSafetySqlIT`、`InventoryConsistencyR18IT`、`docs/module-audit/ISSUES.md` |
 | 2026-11-27 | **通知可靠性 P1/P2 收口（MA-489–494）**：首批 P1/P2（MA-489–492）已提交 `45971670`，Kafka 两条 P1 已提交 `f224a72c`：运营告警提交后外呼、站内信 128 位语义键与 V521 partial unique、outbox 锁内重读、按 channel 防重复发送、阿里云模糊失败不换通道、日报开关与失败可见性；Kafka 生产端等待 Broker ACK（默认 5s），消费端改 owner + PROCESSING/DONE + TTL Lua 状态机。因服务器已应用另一会话 V516，本批尚未应用迁移顺延为 V519–V521，并原样补回服务器 V516；可靠性门禁扩到 22 项断言。后端全量通过；冲突修复提交后待 CI/部署。 | `OpsAlertDispatcher`、`NotificationService`、`NotificationDispatchOutboxService`、`ExternalNotificationDispatcher`、`AliyunSmsSender`、`MerchantDailyReportNotifier`、`NotificationDispatchProducer`、`NotificationDispatchListener`、V519–V521、`docs/module-audit/ISSUES.md` MA-489–494 |
@@ -698,7 +698,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 ### 2026-11-28（MA-487 不可变月结调整单）
 
 - 已 CONFIRMED 商户月结保持原快照不回写；退款/补差生成引用原 bill 的独立正负调整单，复用财务审批链，仅终审通过计入月结净额。V527 同时建追加审计表与数据库不可变触发器；同键重放幂等、冲突拒绝，申请/审批校验租户范围且禁止自审。
-- 新增 ops 调整单查询/申请/审批 API 与 admin「月结调整单」页面，商户月结响应增加已审批调整与净额字段；单测/真库 IT 已写，OpenAPI 待统一 regen，尚未部署。
+- 新增 ops 调整单查询/申请/审批 API 与 admin「月结调整单」页面，商户月结响应增加已审批调整与净额字段；单测/真库 IT 与 OpenAPI regen 已完成，源码提交 `50f3a0ea`，尚未部署。
 
 ### 2026-11-27（消费者退款范围选择优化）
 
