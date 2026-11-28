@@ -60,6 +60,9 @@ export function settlementCopyPlaceholders() {
   const files = readdirSync(MIGRATION_DIR)
     .filter((f) => /^V\d+__.*\.sql$/.test(f))
     .filter((f) => /merchant_settlement/.test(f))
+    .filter((f) =>
+      /UPDATE\s+notification_template/i.test(readFileSync(join(MIGRATION_DIR, f), 'utf8'))
+    )
     .sort((a, b) => Number(a.slice(1).split('__')[0]) - Number(b.slice(1).split('__')[0]));
   if (!files.length) return { file: '', placeholders: [] };
   const file = files[files.length - 1];

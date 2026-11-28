@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
-import { yuanToCents } from '@/utils/display';
+import { centsToYuanDigits, yuanToCents } from '@/utils/display';
 
 type Adjustment = {
   adjustmentId: number;
@@ -55,7 +55,6 @@ const form = reactive({
 });
 let requestKey = '';
 
-const yuan = (cents: number) => (cents / 100).toFixed(2);
 const statusText: Record<string, string> = {
   PENDING: '待审批',
   APPROVED: '已通过',
@@ -205,13 +204,17 @@ onMounted(load);
       >
         <el-table-column prop="label" label="口径" width="100" />
         <el-table-column label="原账单（元）"
-          ><template #default="{ row }">{{ yuan(row.original) }}</template></el-table-column
+          ><template #default="{ row }">{{
+            centsToYuanDigits(row.original)
+          }}</template></el-table-column
         >
         <el-table-column label="已审批调整（元）"
-          ><template #default="{ row }">{{ yuan(row.delta) }}</template></el-table-column
+          ><template #default="{ row }">{{
+            centsToYuanDigits(row.delta)
+          }}</template></el-table-column
         >
         <el-table-column label="净额（元）"
-          ><template #default="{ row }">{{ yuan(row.net) }}</template></el-table-column
+          ><template #default="{ row }">{{ centsToYuanDigits(row.net) }}</template></el-table-column
         >
       </el-table>
 
@@ -221,7 +224,7 @@ onMounted(load);
         <el-table-column prop="sourceId" label="来源单号" min-width="150" show-overflow-tooltip />
         <el-table-column label="商户调整（元）" width="140"
           ><template #default="{ row }">{{
-            yuan(row.merchantDeltaCents)
+            centsToYuanDigits(row.merchantDeltaCents)
           }}</template></el-table-column
         >
         <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip />
@@ -242,8 +245,8 @@ onMounted(load);
         <el-table-column type="expand">
           <template #default="{ row }">
             <p>
-              毛额调整：{{ yuan(row.grossDeltaCents) }} 元；平台调整：{{
-                yuan(row.platformDeltaCents)
+              毛额调整：{{ centsToYuanDigits(row.grossDeltaCents) }} 元；平台调整：{{
+                centsToYuanDigits(row.platformDeltaCents)
               }}
               元
             </p>

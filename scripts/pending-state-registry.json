@@ -907,6 +907,28 @@
       ]
     },
     {
+      "entity": "MerchantSettlementBillAdjustment",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantSettlementBillAdjustment.java",
+      "terminal": ["APPROVED", "REJECTED"],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java",
+          "anchor": "review",
+          "from": ["PENDING"],
+          "to": "APPROVED",
+          "alert": ""
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java",
+          "anchor": "review",
+          "from": ["PENDING"],
+          "to": "REJECTED",
+          "alert": ""
+        }
+      ],
+      "gaps": []
+    },
+    {
       "entity": "OtaRelease",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/OtaRelease.java",
       "terminal": ["UNPUBLISHED"],

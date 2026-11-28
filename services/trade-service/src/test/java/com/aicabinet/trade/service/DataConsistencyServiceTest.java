@@ -1024,6 +1024,16 @@ class DataConsistencyServiceTest {
     }
 
     @Test
+    void checkWarehouseReservationConsistency_consistentRowsProduceNoViolation() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString())).thenReturn(List.of());
+
+        service.checkWarehouseReservationConsistency();
+
+        verify(consistencyRepository, never()).save(any());
+    }
+
+    @Test
     void checkWarehouseReservationConsistency_recordsOversubscribedBatch() {
         when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(Map.of(
                 "warehouse_id", "WH-1", "sku_id", "SKU-1", "batch_no", "B1", "actual", 5, "expected", 8)));

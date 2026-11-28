@@ -145,6 +145,13 @@
       "why": "正负双夹具在册（合法空态不报红 + 真异常报红），夹具批 2026-11-13 销账"
     },
     {
+      "rule": "checkWarehouseReservationConsistency",
+      "fixtureClass": "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+      "fixtureRefs": 2,
+      "fixtureOk": true,
+      "why": "正负双夹具在册（合法空态不报红 + 预留超仓存报红），MA-468 巡检批次登记"
+    },
+    {
       "rule": "checkWarehouseLedgerConsistency",
       "fixtureClass": "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
       "fixtureRefs": 3,

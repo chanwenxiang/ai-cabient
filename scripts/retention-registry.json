@@ -407,6 +407,16 @@
       "why": "资金/账本语义表（S5 保护集合同族）——凭证不可清理"
     },
     {
+      "table": "merchant_settlement_bill_adjustment",
+      "policy": "RETAIN",
+      "why": "已确认月结的不可变调整凭证，必须长期保留"
+    },
+    {
+      "table": "merchant_settlement_bill_adjustment_audit",
+      "policy": "RETAIN",
+      "why": "月结调整追加式审计凭证，必须长期保留"
+    },
+    {
       "table": "merchant_subscribe_pref",
       "policy": "RETAIN",
       "why": "业务/配置实体"

@@ -77,7 +77,7 @@ const CALL_ARGS = [
   {
     // movement_type 恒为 BIN_STOCK（由上一条 MovementSpec 收到），这里只收 ref_type。
     marker: 'new WarehouseService.BinStockChangeCommand(',
-    argIndex: 4,
+    argIndex: 5,
     dict: REF_TYPE,
     why: 'warehouse_movement.ref_type：货位增减/报损/调拨进出共用 BIN_STOCK，只看 ref_type 分得清'
   },
@@ -89,7 +89,7 @@ const CALL_ARGS = [
   },
   {
     marker: '.returnPurchaseStock(',
-    argIndex: 5,
+    argIndex: 6,
     dict: REF_TYPE,
     why: 'warehouse_movement.ref_type：采购退货落哪个业务单'
   }

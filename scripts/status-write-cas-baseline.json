@@ -66,6 +66,9 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java#commit": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java#review": {
+      "why": "findByIdForUpdate 行锁内校验 PENDING 后改写，数据库触发器只允许 PENDING→APPROVED/REJECTED 一次"
+    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/InvoiceService.java#issue": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
