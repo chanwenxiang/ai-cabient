@@ -58,7 +58,8 @@ public class RecognitionResultWriter {
     static final String FUSION_MODE_VISION = "VISION";
     /** {@code recognition_result.task_id} 列宽。 */
     static final int TASK_ID_MAX_LENGTH = 64;
-    private static final String EMPTY_ITEMS_JSON = "[]";
+    /** 空明细落库文本（JSONB 归一化后即 {@code "[]"}）。包内可见：WA-005 二次上报判读复用同一字面。 */
+    static final String EMPTY_ITEMS_JSON = "[]";
 
     private final RecognitionResultMapper mapper;
     private final ObjectMapper objectMapper;
@@ -69,6 +70,30 @@ public class RecognitionResultWriter {
         this.mapper = mapper;
         this.objectMapper = objectMapper;
         this.metrics = metrics;
+    }
+
+    /**
+     * WA-005：该会话已落库的识别结果是否为空明细（items={@code "[]"}）。
+     *
+     * <p>读而不写，供「零结后带货二次上报」判读复用：本会话首报空识别（零结或转争议前）会先经
+     * {@link #persist} 落一条 items 为 {@code "[]"} 的记录（会话维度唯一），此后订单存在 + 记录
+     * 为空 + 新上报有货 ⇒ 端侧首报漏识别，不得静默忽略。无落库记录返回 false（历史单据无痕迹，
+     * 保守维持现状）。查询失败按 false 处理——本判定是「从少收转人工」的增益路径，
+     * 不允许它把正常二次上报打挂。</p>
+     */
+    public boolean recordedItemsEmpty(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        try {
+            return mapper.findBySessionId(sessionId)
+                    .map(row -> row.getItems() != null
+                            && EMPTY_ITEMS_JSON.equals(row.getItems().trim()))
+                    .orElse(false);
+        } catch (Exception e) {
+            log.warn("recognition result read failed, treat as non-empty sessionId={}", sessionId, e);
+            return false;
+        }
     }
 
     /** 落库结论。{@link #INVALID} 由调用方记日志——不做静默。 */

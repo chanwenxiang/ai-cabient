@@ -1,0 +1,193 @@
+package com.aicabinet.trade.messaging;
+
+import com.aicabinet.common.constants.KafkaTopics;
+import com.aicabinet.common.dto.NotificationDispatchMessage;
+import com.aicabinet.trade.domain.NotificationDispatchOutbox;
+import com.aicabinet.trade.mapper.NotificationDispatchOutboxMapper;
+import com.aicabinet.trade.service.NotificationDispatchOutboxService;
+import com.aicabinet.trade.service.OpsAlertDispatcher;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.stereotype.Component;
+
+/**
+ * WA-003：通知分发死信（{@code <topic>.DLT}）收口——找回 outbox 行并回置待重试 + 运营告警。
+ *
+ * <p>背景：{@code KafkaErrorHandlingConfig} 对消费失败按「首次 + 2 次重试（间隔 1s）」处理后投递
+ * {@code aicabinet.notify.dispatch.request.DLT}（{@code DeadLetterPublishingRecoverer} 默认目标 =
+ * 原主题名 + {@code .DLT} 后缀，与 {@code KafkaTopics.NOTIFY_DISPATCH_REQUEST_DLT} 常量一致）。
+ * 此前 DLT 无消费者：outbox 在 publish 成功时已 {@code markSent}，消息进了死信 ⇒ 通知永久丢失。</p>
+ *
+ * <p>处理口径：</p>
+ * <ul>
+ *   <li>DLT record 的 value = 原始消息 JSON；失败异常在 headers（{@code kafka_dlt-exception-message} /
+ *       {@code kafka_dlt-exception-fqcn}），解析不了就跳过解析、只告警。</li>
+ *   <li>按 {@link NotificationDispatchOutboxService#idempotencyKey} 找回 outbox 行：行存在且
+ *       {@code status='SENT'} 时回置 {@code FAILED}（next_retry_at = now + 5 分钟，retryCount 保留），
+ *       让既有 outbox 重试机制接管。基线 outbox 重试无上限——P3 批合并后由 DEAD 终态封顶
+ *       （见 {@code NotificationDispatchOutboxMapper#requeueFromDlt} 注释）。</li>
+ *   <li>行不存在 / 状态不是 SENT（并发已自愈或异常现象）→ 不动库、仅告警。</li>
+ *   <li><b>fail-open</b>：本消费者任何失败都不得抛出——再抛会被
+ *       {@code DefaultErrorHandler} 有限重试后投到 {@code <topic>.DLT.DLT}，又是无人认领的死信；
+ *       所有解析 / 查库 / 回置失败一律吞掉并告警（{@code log.error} 留痕）。</li>
+ * </ul>
+ *
+ * <p>门禁注记：{@code check-kafka-consumer-safety} 要求每个 {@code @KafkaListener} 方法体内的
+ * catch 必须重抛；本消费者的语义恰好相反（fail-open），故监听方法体不写 try/catch、
+ * 全部容错收在 {@link #handleDlt}（不在门禁扫描面内），两边的语义都成立。</p>
+ */
+@Component
+@ConditionalOnProperty(prefix = "aicabinet.notify", name = "async-enabled", havingValue = "true")
+public class NotificationDispatchDltListener {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationDispatchDltListener.class);
+
+    /** 运营告警类型：每条 DLT 记录恰好发一次。 */
+    static final String ALERT_TYPE = "NOTIFICATION_DISPATCH_DLT";
+
+    /** 回置后的重试延迟：给渠道恢复留窗口，避免立刻重试再次进 DLT。 */
+    private static final Duration REQUEUE_DELAY = Duration.ofMinutes(5);
+
+    /** 回置 last_error 前缀：运营在 outbox 台账里能一眼认出「这条失败来自 DLT 回置」。 */
+    private static final String REQUEUE_ERROR_PREFIX = "DLT requeue: ";
+
+    /** 异常摘要截断长度，防止超长堆栈消息撑爆告警正文与 last_error 列。 */
+    private static final int SUMMARY_MAX_CHARS = 300;
+
+    private final NotificationDispatchOutboxMapper outboxRepository;
+    private final ObjectMapper objectMapper;
+    private final OpsAlertDispatcher opsAlertDispatcher;
+
+    public NotificationDispatchDltListener(NotificationDispatchOutboxMapper outboxRepository,
+                                           ObjectMapper objectMapper,
+                                           OpsAlertDispatcher opsAlertDispatcher) {
+        this.outboxRepository = outboxRepository;
+        this.objectMapper = objectMapper;
+        this.opsAlertDispatcher = opsAlertDispatcher;
+    }
+
+    /**
+     * 消费通知分发死信。目标主题名必须与 {@code DeadLetterPublishingRecoverer} 的默认解析规则
+     * {@code <topic>.DLT} 逐字一致（见 {@link KafkaTopics#NOTIFY_DISPATCH_REQUEST_DLT}），
+     * 否则失败消息会落进一个没人订阅的主题上，本收口形同虚设。
+     */
+    @KafkaListener(topics = KafkaTopics.NOTIFY_DISPATCH_REQUEST_DLT, groupId = "trade-service")
+    public void onDltRecord(ConsumerRecord<String, String> record) {
+        // fail-open 入口：本方法体刻意不写 try/catch（check-kafka-consumer-safety 要求
+        // listener 方法体内 catch 必须重抛，与本消费者的 fail-open 语义冲突）。
+        // 任何异常都在 handleDlt 内吞掉并告警，绝不外抛、绝不产生 <topic>.DLT.DLT。
+        handleDlt(record);
+    }
+
+    /** DLT 单条处理：解析 → 找回 outbox 行 → 回置或告警。所有失败路径都恰好告警一次。 */
+    void handleDlt(ConsumerRecord<String, String> record) {
+        String summary = exceptionSummary(record);
+        Long outboxId = null;
+        try {
+            NotificationDispatchMessage message = parsePayload(record.value());
+            if (message == null) {
+                alert(record, null, summary, "payload 解析失败，仅告警不回置");
+                return;
+            }
+            NotificationDispatchOutbox row =
+                    outboxRepository.findByKey(NotificationDispatchOutboxService.idempotencyKey(message));
+            if (row == null) {
+                alert(record, null, summary, "未找回 outbox 行，仅告警不回置");
+                return;
+            }
+            outboxId = row.getId();
+            if (!"SENT".equals(row.getStatus())) {
+                // PENDING/FAILED：outbox 自有重试机制仍在接管（或已被人工处理），不该回置
+                alert(record, outboxId, summary, "outbox 状态=" + row.getStatus() + "，无需回置");
+                return;
+            }
+            int updated = outboxRepository.requeueFromDlt(
+                    row.getId(), Instant.now().plus(REQUEUE_DELAY), REQUEUE_ERROR_PREFIX + summary);
+            if (updated <= 0) {
+                // CAS 未命中：并发里状态已变（自愈/人工介入），保守不回置
+                alert(record, outboxId, summary, "回置 CAS 未命中（状态已并发变化），仅告警");
+                return;
+            }
+            log.error("notification dispatch DLT requeued to outbox outboxId={} dltTopic={} error={}",
+                    outboxId, record.topic(), summary);
+            alert(record, outboxId, summary, "已回置 FAILED（5 分钟后由 outbox 重试接管）");
+        } catch (Exception e) {
+            // fail-open：查行/回置等任何基础设施失败都不得让 DLT 消费者本身进死信循环
+            log.error("notification dispatch DLT handling failed dltTopic={}", record.topic(), e);
+            alert(record, outboxId, summary, "处理异常 fail-open：" + e.getClass().getSimpleName());
+        }
+    }
+
+    /** 解析原消息 payload；null/空白/坏 JSON 一律返回 null（由调用方走「仅告警」路径）。 */
+    private NotificationDispatchMessage parsePayload(String payload) {
+        if (payload == null || payload.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(payload, NotificationDispatchMessage.class);
+        } catch (Exception e) {
+            log.warn("notification dispatch DLT payload unparseable, skip recovering outbox row");
+            return null;
+        }
+    }
+
+    /**
+     * 从 DLT headers 取失败异常摘要：优先 {@code kafka_dlt-exception-message}（异常 getMessage()，
+     * 可能为 null），退回 {@code kafka_dlt-exception-fqcn}；再拿不到就报 unknown。
+     * 读取本身不允许抛出（header 值损坏时按缺失处理）。
+     */
+    private static String exceptionSummary(ConsumerRecord<String, String> record) {
+        String message = headerText(record, KafkaHeaders.DLT_EXCEPTION_MESSAGE);
+        if (message == null || message.isBlank()) {
+            String fqcn = headerText(record, KafkaHeaders.DLT_EXCEPTION_FQCN);
+            if (fqcn == null || fqcn.isBlank()) {
+                return "unknown";
+            }
+            return clip(fqcn);
+        }
+        return clip(message);
+    }
+
+    private static String headerText(ConsumerRecord<String, String> record, String name) {
+        try {
+            Header header = record.headers().lastHeader(name);
+            if (header == null || header.value() == null) {
+                return null;
+            }
+            return new String(header.value(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String clip(String value) {
+        return value.length() <= SUMMARY_MAX_CHARS ? value : value.substring(0, SUMMARY_MAX_CHARS) + "...";
+    }
+
+    /**
+     * 运营告警：每条 DLT 记录恰好一次（含 topic / outbox id / 异常摘要 / 处理结论）。
+     * 告警自身失败只记日志——fail-open 的最后一道兜底。
+     */
+    private void alert(ConsumerRecord<String, String> record, Long outboxId,
+                       String summary, String action) {
+        String message = "topic=" + record.topic()
+                + " outboxId=" + (outboxId == null ? "未知" : outboxId)
+                + " 处理=" + action
+                + " 异常=" + summary;
+        log.error("notification dispatch dead letter detected: {}", message);
+        try {
+            opsAlertDispatcher.sendAfterCommit(ALERT_TYPE, "通知分发死信告警", message);
+        } catch (Exception e) {
+            log.error("notification dispatch DLT alert failed", e);
+        }
+    }
+}

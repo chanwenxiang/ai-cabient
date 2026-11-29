@@ -88,12 +88,7 @@ public class WeChatOfficialAccountClient {
             if (clientMsgId != null && !clientMsgId.isBlank()) {
                 body.put("client_msg_id", clientMsgId.trim());
             }
-            String response = restClient.post()
-                    .uri(TEMPLATE_SEND_URL, accessToken())
-                    .body(body)
-                    .retrieve()
-                    .body(String.class);
-            JsonNode node = objectMapper.readTree(response);
+            JsonNode node = postTemplateWithCredentialRetry(body);
             if (!node.has("errcode") || node.path("errcode").asInt(-1) != 0) {
                 String requestId = node.path("request_id").asText(null);
                 if (requestId == null || requestId.isBlank()) {
@@ -109,6 +104,46 @@ public class WeChatOfficialAccountClient {
                     maskOpenId(openId), e.getClass().getSimpleName());
             return false;
         }
+    }
+
+    /**
+     * WA-004：发送 + 凭证失效自愈。errcode∈{40001,40014,42001}（invalid credential / invalid
+     * access_token / access_token expired）说明缓存的 token 已被微信判死——若不逐出，
+     * token 最长要过期约 2h（expires_in=7200）才自然刷新，期间**所有**服务号发送全灭。
+     * 因此：命中即逐出缓存并**重试一次**（只一次，防 token 供应商持续 40001 时循环刷 token
+     * 触发微信 API 频控）；重试仍失败按原语义返回失败。其它 errcode（如 43004 未订阅、47003
+     * 参数错误）与 token 无关，不逐出、不重试。
+     */
+    private JsonNode postTemplateWithCredentialRetry(Map<String, Object> body) throws Exception {
+        JsonNode node = postTemplate(body);
+        if (!isCredentialFailure(node)) {
+            return node;
+        }
+        log.warn("official account token rejected by send (errcode={}), evict cache and retry once",
+                node.path("errcode").asInt(-1));
+        evictToken();
+        return postTemplate(body);
+    }
+
+    /** 单次模板发送（token 由 {@link #accessToken()} 取缓存或刷新）。 */
+    private JsonNode postTemplate(Map<String, Object> body) throws Exception {
+        String response = restClient.post()
+                .uri(TEMPLATE_SEND_URL, accessToken())
+                .body(body)
+                .retrieve()
+                .body(String.class);
+        return objectMapper.readTree(response);
+    }
+
+    /** 凭证失效三码：40001 invalid credential / 40014 invalid access_token / 42001 access_token expired。 */
+    private static boolean isCredentialFailure(JsonNode node) {
+        int errcode = node.path("errcode").asInt(-1);
+        return errcode == 40001 || errcode == 40014 || errcode == 42001;
+    }
+
+    /** 逐出缓存 token：下一次 {@link #accessToken()} 必然重新拉取新 token（自身还在同步锁内防并发双刷）。 */
+    private void evictToken() {
+        cachedToken.set(null);
     }
 
     private static String maskOpenId(String openId) {

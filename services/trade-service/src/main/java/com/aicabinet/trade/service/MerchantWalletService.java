@@ -81,6 +81,11 @@ public class MerchantWalletService {
     /**
      * AU-181：允许扣成负数的幂等冲正（原 ref 存在才冲、冲正 ref 已记不冲）——
      * 全额退款 void 链分账冲正专用：余额提空/为负商户的退款 finalize 不得被余额闸卡死。
+     *
+     * <p>WA-061：保留冻结闸（冲正扣回不得击穿提现冻结）——撞冻结抛
+     * {@link com.aicabinet.trade.service.wallet.WalletFrozenGuardException}（非通用 412），
+     * 调用方 {@code RevenueSplitService.reverseWalletCredit} 捕获后转人工跟进 + 告警，
+     * 退款 finalize 不回滚。</p>
      */
     public boolean reverseCreditAllowNegativeIfPresent(String merchantId, long amountCents, String entryType,
                                                        ReverseCreditCommand command) {

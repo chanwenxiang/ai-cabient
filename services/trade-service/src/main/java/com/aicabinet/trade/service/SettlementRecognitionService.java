@@ -5,6 +5,7 @@ import com.aicabinet.trade.recognition.RecognitionOutcome;
 import com.aicabinet.trade.recognition.RecognizedItem;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.config.StagingProperties;
+import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
@@ -38,6 +39,7 @@ public class SettlementRecognitionService {
     private final SettlementService settlement;
     private final SettlementOrderSupport orderSupport;
     private final RecognitionResultWriter recognitionResultWriter;
+    private final OpsAlertDispatcher opsAlertDispatcher;
 
     public SettlementRecognitionService(ShoppingSessionMapper sessionRepository,
                                         CabinetOrderMapper orderRepository,
@@ -49,7 +51,8 @@ public class SettlementRecognitionService {
                                         ConsumerPreauthService consumerPreauthService,
                                         @Lazy SettlementService settlement,
                                         SettlementOrderSupport orderSupport,
-                                        RecognitionResultWriter recognitionResultWriter) {
+                                        RecognitionResultWriter recognitionResultWriter,
+                                        OpsAlertDispatcher opsAlertDispatcher) {
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
         this.confidenceService = confidenceService;
@@ -61,6 +64,7 @@ public class SettlementRecognitionService {
         this.settlement = settlement;
         this.orderSupport = orderSupport;
         this.recognitionResultWriter = recognitionResultWriter;
+        this.opsAlertDispatcher = opsAlertDispatcher;
     }
 
     /**
@@ -103,6 +107,19 @@ public class SettlementRecognitionService {
                                                     boolean allowDevFallback) {
         var existingOrder = orderRepository.findBySessionId(session.getSessionId());
         if (existingOrder.isPresent()) {
+            // WA-005：空识别自动零结后又收到带商品的上报——静默早退会造成少收且无人察觉，
+            // 保守收口 = 转人工（不自动补结算挪钱，矛盾顶给人）。非零结单据维持现状。
+            if (isZeroSettleContradictedByItems(session, recognition, existingOrder.get())) {
+                log.warn("zero-settled session contradicted by later recognition session={} orderId={} items={}",
+                        session.getSessionId(), existingOrder.get().getOrderId(), recognition.items().size());
+                opsAlertDispatcher.sendAfterCommit("SETTLEMENT_ZERO_SETTLE_CONTRADICTION",
+                        "零结会话收到带货二次上报",
+                        "sessionId=" + session.getSessionId()
+                                + " orderId=" + existingOrder.get().getOrderId()
+                                + " 二次上报商品数=" + recognition.items().size()
+                                + " 已自动建争议单（不自动补结算），请人工复核补结算");
+                escalateToDispute(session, recognition, "空识别自动零结后又上报商品，需人工复核补结算");
+            }
             return new RecognitionPlan(orderSupport.toDto(existingOrder.get()), List.of());
         }
 
@@ -224,5 +241,34 @@ public class SettlementRecognitionService {
         consumerPreauthService.releaseIfFrozen(session);
         disputeService.createTicket(session, recognition, reason);
         throw new DisputeRequiredException(reason);
+    }
+
+    /**
+     * WA-005：是否「空识别自动零结」后被带商品的上报打脸的矛盾单。
+     *
+     * <p>判据全部复用既有落库痕迹，零迁移：</p>
+     * <ol>
+     *   <li>本次上报 items 非空（空上报重投是幂等重放，不算矛盾）；</li>
+     *   <li>订单金额为 0——{@code buildOrder} 只在 items 为空时才会落 0 元单
+     *       （行金额合计=total），带货单金额必然 &gt; 0，退款走 refundedCents 独立列不改 total；</li>
+     *   <li>{@code recognition_result} 里该会话的识别结果为空明细（{@code "[]"}）——
+     *       首报必先落库再进零结判定，这条痕迹把「首报空识别」从历史脏数据里筛出来。</li>
+     * </ol>
+     *
+     * <p>三条同时成立 ⇒ 该单只可能是 explicitEmpty 直通（绕过空车政策）或
+     * {@code settlement.empty_auto_complete} 政策零结的产物；两类都属于「自动零结」，
+     * 带货二次上报即端侧首报漏识别，统一转人工。静默场景不升级：普通已完成单
+     * （首报有货、金额 &gt; 0 或落库明细非空）与空上报重投都保持既有早退行为。</p>
+     */
+    private boolean isZeroSettleContradictedByItems(ShoppingSession session,
+                                                    RecognitionOutcome recognition,
+                                                    CabinetOrder existingOrder) {
+        if (recognition.items().isEmpty()) {
+            return false;
+        }
+        if (existingOrder.getTotalAmountCents() != 0) {
+            return false;
+        }
+        return recognitionResultWriter.recordedItemsEmpty(session.getSessionId());
     }
 }

@@ -250,22 +250,40 @@ public class DeviceCommandTracker {
                 commandId, command.deviceId(), command.sessionId(), success);
     }
 
-    private void expireCommands() {
-        if (redis == null && !localFallbackAllowed) {
-            throw new IllegalStateException("redis command store not configured");
-        }
-        if (redis != null) {
-            try {
-                expireCommandsRedis();
-                return;
-            } catch (Exception e) {
-                if (!localFallbackAllowed) {
-                    throw new IllegalStateException("redis command expiry unavailable", e);
-                }
-                log.warn("redis command expiry failed, fallback local: {}", e.toString());
+    /**
+     * WA-062：过期扫描任务体的<b>顶层兜底</b>。JDK {@code scheduleWithFixedDelay} 契约是
+     * 任务抛出异常后周期执行被<b>永久取消</b>——此前 prod/staging（严格模式）Redis 瞬断时
+     * 本方法抛 {@code IllegalStateException}，一次抖动后命令永不过期、超时不回调 trade，
+     * 且无任何恢复路径。现在任何一轮失败只记 error 日志（带根因），本轮放弃、下一轮照常；
+     * 「未配置 Redis」这类配置错误同样只刷日志，不再让调度线程自杀。
+     *
+     * <p>包级可见与 {@link #expireCommandsRedis} 同理：供单测直接驱动一轮扫描，钉住
+     * 「任务体不得向外抛」这一 JDK 契约判据。</p>
+     */
+    void expireCommands() {
+        try {
+            if (redis == null && !localFallbackAllowed) {
+                throw new IllegalStateException("redis command store not configured");
             }
+            if (redis != null) {
+                try {
+                    expireCommandsRedis();
+                    return;
+                } catch (Exception e) {
+                    if (!localFallbackAllowed) {
+                        throw new IllegalStateException("redis command expiry unavailable", e);
+                    }
+                    log.warn("redis command expiry failed, fallback local: {}", e.toString());
+                }
+            }
+            expireCommandsLocal();
+        } catch (RuntimeException e) {
+            // 顶层兜底（WA-062）：只记日志不打断调度；下一轮自动重试。刷 error 而非 warn，
+            // 严格模式下 Redis 持续不可用（命令超时不再回调 trade）必须有人看见。
+            Throwable cause = e.getCause();
+            log.error("device command expiry sweep failed this round, next round continues: {}{}",
+                    e, cause == null ? "" : " / root cause: " + cause);
         }
-        expireCommandsLocal();
     }
 
     private void expireCommandsLocal() {

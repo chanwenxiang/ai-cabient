@@ -175,6 +175,69 @@ class WeChatOfficialAccountClientTest {
         server.verify();
     }
 
+    /**
+     * WA-004：首次发送 40001（invalid credential）→ 逐出缓存 token 并重试一次 → 第二次成功。
+     * 四段有序期望即断言「token 获取调用两次、发送调用两次」——少一次则 server.verify() 红。
+     */
+    @Test
+    void credentialFailure40001_evictsTokenRetriesOnceAndSucceeds() {
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-1\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-1")))
+                .andRespond(withSuccess("{\"errcode\":40001,\"errmsg\":\"invalid credential\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-2\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-2")))
+                .andRespond(withSuccess("{\"errcode\":0,\"errmsg\":\"ok\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.sendTemplateMessage("openid-1", Map.of("amount1", "12.50"))).isTrue();
+        server.verify();
+    }
+
+    /** WA-004：42001（token expired）同样触发逐出重试，且重试用的是新 token。 */
+    @Test
+    void credentialFailure42001_retriesWithFreshToken() {
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-1\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-1")))
+                .andRespond(withSuccess("{\"errcode\":42001,\"errmsg\":\"access_token expired\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-2\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-2")))
+                .andRespond(withSuccess("{\"errcode\":0}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.sendTemplateMessage("openid-1", Map.of("amount1", "12.50"))).isTrue();
+        server.verify();
+    }
+
+    /** WA-004：重试仍 40001 → 返回 false，且不再第三次重试（多一次请求会让 Mock 抛「无更多期望」）。 */
+    @Test
+    void credentialFailureAfterRetry_returnsFalseAndStops() {
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-1\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-1")))
+                .andRespond(withSuccess("{\"errcode\":40001,\"errmsg\":\"invalid credential\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-2\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-2")))
+                .andRespond(withSuccess("{\"errcode\":40001,\"errmsg\":\"invalid credential\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.sendTemplateMessage("openid-1", Map.of("amount1", "12.50"))).isFalse();
+        server.verify();
+    }
+
+    /** WA-004：非凭证类 errcode（43004 未订阅）不逐出、不重试——token 只取一次。 */
+    @Test
+    void nonCredentialError_doesNotEvictOrRetry() {
+        server.expect(requestTo(containsString("/cgi-bin/token")))
+                .andRespond(withSuccess("{\"access_token\":\"token-1\",\"expires_in\":7200}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(containsString("/cgi-bin/message/template/send?access_token=token-1")))
+                .andRespond(withSuccess("{\"errcode\":43004,\"errmsg\":\"require subscribe\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.sendTemplateMessage("openid-1", Map.of("amount1", "12.50"))).isFalse();
+        server.verify();
+    }
+
     @Test
     void failureLogMasksOpenIdAndUpstreamBody(CapturedOutput output) {
         server.expect(requestTo(containsString("/cgi-bin/token")))

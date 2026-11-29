@@ -200,7 +200,9 @@ public class DeviceRentalService {
         deposit.setContractYears(contractYears == null ? DEFAULT_CONTRACT_YEARS : contractYears);
         deposit.setRemark(trim(remark));
         depositMapper.insert(deposit);
-        // 线上收取：从商户余额真扣（幂等 refType+refId；可负=欠款挂余额，老系统同款）
+        // 线上收取：从商户余额真扣（幂等 refType+refId；可负=欠款挂余额，老系统同款）。
+        // WA-060（2026-11-29）：冻结闸已从 debitIfAbsentAllowNegative 挪出——商户有在途提现
+        // 冻结时押金收取不再被 412 挡死，恢复「可负=欠款挂余额」原语义。
         merchantWalletService.debitIfAbsentAllowNegative(deposit.getMerchantId(), amountCents,
                 "DEPOSIT_CHARGE", "RENTAL_DEPOSIT", String.valueOf(deposit.getDepositId()),
                 "押金收取（柜机 " + deviceId + "）");
@@ -308,7 +310,8 @@ public class DeviceRentalService {
                 }
             }
         } else if (clawback && installFee > 0 && "ONLINE".equals(deposit.getChargeMode())) {
-            // 押金已退完但未满年数：向商户余额倒扣安装费（可挂负，对齐老系统追回；refId 幂等）
+            // 押金已退完但未满年数：向商户余额倒扣安装费（可挂负，对齐老系统追回；refId 幂等）。
+            // WA-060：共享原语冻结闸已挪出——安装费追回在提现冻结窗口内同样可挂负生效。
             boolean deducted = merchantWalletService.debitIfAbsentAllowNegative(deposit.getMerchantId(),
                     installFee, "DEPOSIT_INSTALL_FEE_CLAWBACK", "RENTAL_DEPOSIT_SETTLE",
                     depositId + "|CLAWBACK",

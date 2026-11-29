@@ -182,4 +182,30 @@ class MerchantWithdrawNotifyStateTest {
         verify(merchantWalletService, never()).releaseFrozen(anyString(), anyLong(),
                 anyString(), anyString(), anyString());
     }
+
+    /**
+     * WA-001 回归钉：回调收口必须<b>经由 self 字段</b>（生产里是 Spring 代理）调用
+     * {@code finalizeFromChannel}。裸自调用会绕过代理令 {@code @Transactional} 失效——
+     * 终态 UPDATE 独立先提交、钱包步失败即冻结悬挂（FAILED 分支还会二次冻结）。
+     * 测法：把 self 指向本服务的 Mockito spy（代理替身），回调后断言 finalize 调用
+     * 确实打在 spy（代理位）上——若有人改回裸调用，spy 收不到即红。
+     */
+    @Test
+    @DisplayName("WA-001 回归：回调路径的 finalizeFromChannel 必须经 self（代理位）触发")
+    void callbackFinalizeMustRouteThroughSelfProxy() {
+        MerchantWithdrawService selfSpy = org.mockito.Mockito.spy(service);
+        ReflectionTestUtils.setField(service, "self", selfSpy);
+
+        // 成功回调：终态推进打在代理位上，且事务体内动作（条件 UPDATE→消费冻结）顺序不变
+        assertTrue(service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-SELF1").isPresent());
+        verify(selfSpy).finalizeFromChannel(eq(REQUEST_ID), eq(true), eq("BILL-SELF1"), anyString());
+        assertFinalized(true);
+
+        clearInvocations(withdrawMapper, merchantWalletService);
+
+        // 终态失败回调：同样必须走代理位（此前裸调即 WA-001 的冻结悬挂/二次冻结来源）
+        assertTrue(service.handleTransferNotify(IDEM_KEY, "FAIL", "BILL-SELF2").isPresent());
+        verify(selfSpy).finalizeFromChannel(eq(REQUEST_ID), eq(false), eq("BILL-SELF2"), anyString());
+        assertFinalized(false);
+    }
 }

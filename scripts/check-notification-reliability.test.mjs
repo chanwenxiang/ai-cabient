@@ -91,6 +91,30 @@ inject(
   'Kafka 去重槽退回单态键',
   'PROCESSING/DONE 状态机'
 );
+// WA-003：DLT 收口三判据的负向对照
+inject(
+  {
+    dltListener: real.dltListener
+      .replace('@KafkaListener(topics = KafkaTopics.NOTIFY_DISPATCH_REQUEST_DLT',
+               '@KafkaListener(topics = KafkaTopics.NOTIFY_DISPATCH_REQUEST')
+  },
+  'DLT 消费者从死信主题上消失',
+  '死信无消费者'
+);
+inject(
+  {
+    dltListener: real.dltListener.replace('outboxRepository.requeueFromDlt(', 'outboxRepository.markSent(')
+  },
+  'DLT 收口退回只告警不回置',
+  '未回置 outbox 行'
+);
+inject(
+  {
+    dltListener: real.dltListener.replace('opsAlertDispatcher.sendAfterCommit(', 'opsAlertDispatcher.send(')
+  },
+  'DLT 收口丢运营告警',
+  '缺运营告警'
+);
 
 for (const [key, before] of Object.entries(real)) {
   assert(md5(readFileSync(FILES[key], 'utf8')) === md5(before), `${FILES[key]} 真树字节被污染`);

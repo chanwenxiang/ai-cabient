@@ -153,6 +153,8 @@ public class CommissionClawbackService {
         final long ownerId = row.getManagerId();
         final String deviceId = row.getDeviceId();
         final LocalDate bizDate = row.getBizDate();
+        // WA-060（2026-11-29）：冻结闸已从 debitIfAbsentAllowNegative 挪出——佣金冲回恢复
+        // 「允许扣成负数挂账」原语义（线长有在途提现冻结时不再被 412 静默挡死、次日重算少冲）。
         // 🔴 事务化：累计冲回行递增与钱包负扣同事务（半状态会让「已冲回额」虚增而钱没扣）
         Boolean ok = transactionTemplate.execute(tx -> {
             long after = upsertClawback(CommissionClawback.OWNER_MANAGER, ownerId, deviceId, bizDate,
@@ -220,6 +222,7 @@ public class CommissionClawbackService {
         final long ownerId = row.getStaffUserId();
         final String deviceId = row.getDeviceId();
         final LocalDate bizDate = row.getBizDate();
+        // WA-060：同 reverseManagerRow——冲回负扣恢复「允许欠费挂账」原语义（共享原语冻结闸已挪出）
         Boolean ok = transactionTemplate.execute(tx -> {
             long after = upsertClawback(CommissionClawback.OWNER_STAFF, ownerId, deviceId, bizDate,
                     net, gmvDelta, 0);

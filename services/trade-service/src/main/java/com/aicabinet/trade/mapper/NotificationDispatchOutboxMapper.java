@@ -50,4 +50,24 @@ public interface NotificationDispatchOutboxMapper {
             """)
     int markFailed(@Param("id") Long id, @Param("nextRetryAt") Instant nextRetryAt,
                    @Param("error") String error);
+
+    /**
+     * WA-003：把已被 markSent 的 outbox 行「un-SENT」回置为 FAILED，交由既有 outbox 重试机制接管。
+     *
+     * <p>触发场景：消息已投递 Kafka 并 markSent，但消费者渠道级失败 3 次后进 DLT——
+     * 此时若不回置，通知永久丢失。本方法刻意<b>不递增</b> {@code retry_count}（与
+     * {@link #markFailed} 的差异）：DLT 回置是一次「投递通道故障」而非「渠道发送失败」，
+     * 退避时长由调用方固定为 5 分钟。基线 outbox 重试无上限（FAILED 行会被无限重试）；
+     * P3 批合并后由 DEAD 终态封顶，此处注释先行钉住语义。</p>
+     *
+     * <p>CAS 守卫 {@code status = 'SENT'}：仅当行仍处于 SENT 时才回置——若并发里 outbox
+     * 已自行重发或状态被改，返回 0，调用方按「不该回置」仅告警。</p>
+     */
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'FAILED', next_retry_at = #{nextRetryAt}, last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id} AND status = 'SENT'
+            """)
+    int requeueFromDlt(@Param("id") Long id, @Param("nextRetryAt") Instant nextRetryAt,
+                       @Param("error") String error);
 }

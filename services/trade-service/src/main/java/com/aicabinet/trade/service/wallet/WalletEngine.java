@@ -181,8 +181,15 @@ public class WalletEngine {
     }
 
     /**
-     * 幂等扣款且<b>允许扣成负数</b>（CB-040 佣金随退款冲正、押金收取负债挂负）：无余额校验，
-     * refType+refId 查重防重复扣。@return true=本次新扣款。
+     * 幂等扣款且<b>允许扣成负数挂账</b>（2026-10-14 拍板口径：日扣费/佣金冲正/租赁计费/
+     * 押金负扣允许欠费挂账）：无余额校验、无冻结闸，refType+refId 查重防重复扣。
+     *
+     * <p>WA-060（2026-11-29 审计）：冻结闸 {@code requireBalanceNotBelowFrozen} 曾被加进本
+     * <b>共享负向挂账原语</b>，令提现冻结窗口内商户日费漏收且当日不补（DAILY_FEE catch 后不补扣）、
+     * 佣金冲正/租赁计费被静默挡死——共享原语改动必须全调用方披露，冻结保护收敛到冲正专用
+     * {@link #reverseCreditAllowNegativeIfPresent}（冲正扣回不得击穿提现冻结，撞冻结抛
+     * {@link WalletFrozenGuardException} 由调用方转人工）。
+     * @return true=本次新扣款。
      */
     @Transactional
     public boolean debitIfAbsentAllowNegative(WalletDomain domain, String ownerId, long amountCents,
@@ -196,7 +203,6 @@ public class WalletEngine {
             WalletAccount account = reload(domain, ownerId);
             long frozen = value(account.getFrozenCents());
             long balance = value(account.getBalanceCents()) - amountCents;
-            requireBalanceNotBelowFrozen(account, amountCents);
             persistBalances(domain, ownerId, balance, frozen);
             appendLedger(domain, ownerId, entryType, -amountCents,
                     new BalanceSnapshot(balance, frozen), refType, refId, remark);
@@ -265,11 +271,34 @@ public class WalletEngine {
     }
 
     /**
+     * WA-061：冲正扣回不得击穿提现冻结（资金安全闸，唯一调用方是紧随其后的
+     * {@code reverseCreditAllowNegativeIfPresent}——共享负向挂账原语
+     * {@code debitIfAbsentAllowNegative} 已按 WA-060 挪出此闸）。
+     * 撞冻结抛专用 {@link WalletFrozenGuardException}（带 account/needed/frozen 摘要），
+     * 调用方据此转人工跟进，而不是被通用 412 拖进退款 finalize 的重试死循环。
+     * 位置刻意在唯一调用方之前：全文件首个出现处即声明本体，静态契约门禁
+     * （check-p2-audit-contracts）按「方法名(」首个出现处提取方法体验签。
+     */
+    private static void requireBalanceNotBelowFrozen(WalletDomain domain, String ownerId,
+                                                     WalletAccount account, long amountCents) {
+        long balance = value(account.getBalanceCents()) - amountCents;
+        long frozen = value(account.getFrozenCents());
+        if (balance < frozen) {
+            throw new WalletFrozenGuardException(domain.column() + "/" + ownerId, balance, frozen);
+        }
+    }
+
+    /**
      * AU-181（2026-10-18 批次 5）：与 {@link #reverseCreditIfPresent} 同构的「允许扣成负数」冲正——
      * 全额退款 void 链的分账冲正（doVoidSplitOnFullRefund → reverseWalletCredit）此前走
      * {@code doDebit} 的 412 余额闸 ⇒ 余额已提空/为负的商户退款 finalize 永久回滚、split 永不
      * VOIDED（T4 当年只给了 clawbackWalletDelta 旁路，本条是被漏改的同族路径）。
      * 冲正语义保留：原 ref 流水不存在不冲、冲正 ref 已记不冲（幂等不变）。
+     *
+     * <p>🔴 冻结闸保留（WA-060 后本方法是冻结闸的唯一挂点）：冲正扣回<b>不得击穿提现冻结</b>。
+     * WA-061：撞冻结不再抛通用 412（调用方不区分 ⇒ 退款 finalize 整体回滚、无限重试），
+     * 改抛专用 {@link WalletFrozenGuardException}（带 account/needed/frozen 摘要），
+     * 由 {@code RevenueSplitService.reverseWalletCredit} 捕获后落人工跟进 + 告警，退款 finalize 继续。
      */
     @Transactional
     public boolean reverseCreditAllowNegativeIfPresent(WalletDomain domain, String ownerId, long amountCents,
@@ -289,7 +318,7 @@ public class WalletEngine {
             WalletAccount account = reload(domain, ownerId);
             long frozen = value(account.getFrozenCents());
             long balance = value(account.getBalanceCents()) - amountCents;
-            requireBalanceNotBelowFrozen(account, amountCents);
+            requireBalanceNotBelowFrozen(domain, ownerId, account, amountCents);
             persistBalances(domain, ownerId, balance, frozen);
             appendLedger(domain, ownerId, entryType, -amountCents,
                     new BalanceSnapshot(balance, frozen), reverseRefType, reverseRefId, remark);
@@ -517,6 +546,10 @@ public class WalletEngine {
             return action.get();
         } catch (ResponseStatusException e) {
             throw e;
+        } catch (WalletFrozenGuardException e) {
+            // WA-061：可预期业务冲突按原样透传——包成 500 会抹掉 account/needed/frozen 摘要，
+            // 上层（RevenueSplitService）靠类型捕获转人工。
+            throw e;
         } catch (Exception e) {
             // 资金路径的原始异常报文（MyBatis 会把 mapper 名/SQL/SQLSTATE 写进 message）不得当客户端可见 reason，
             // 详情只进日志；状态码仍是 500，话术由 GlobalExceptionHandler 统一给追踪号。
@@ -537,14 +570,6 @@ public class WalletEngine {
 
     private static long value(Long v) {
         return v == null ? 0L : v;
-    }
-
-    private static void requireBalanceNotBelowFrozen(WalletAccount account, long amountCents) {
-        long balance = value(account.getBalanceCents()) - amountCents;
-        if (balance < value(account.getFrozenCents())) {
-            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
-                    "退款冲正后可用余额不足，请先处理提现冻结");
-        }
     }
 
     private static String trim(String v, int maxLen) {

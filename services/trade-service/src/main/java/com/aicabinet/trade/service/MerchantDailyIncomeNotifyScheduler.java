@@ -643,6 +643,8 @@ public class MerchantDailyIncomeNotifyScheduler {
         // 但余额肯定是减掉费用后的」，否则商户每天提现提走的是没扣费用的钱。余额可负=欠费。
         // 幂等扣款（refId=昨日日期，任务重跑不重扣；余额不足直减为负=欠费挂账）。
         // 扣款异常会直接抛出：调用方捕获后**不留行**（老系统 L5），当日漏扣不自动补，见 rerunDailyFees。
+        // WA-060（2026-11-29）：冻结闸已从 debitIfAbsentAllowNegative 挪出——本「可负=欠费挂账」
+        // 口径在提现冻结窗口内重新成立（此前冻结期日费被 412 挡死且当日不补，属回归）。
         boolean debited = walletService.debitIfAbsentAllowNegative(merchantId, dailyFee, "DAILY_FEE",
                 FEE_REF_TYPE, yesterday.format(ISO_FMT),
                 "周期费用日扣(租金月额/" + daysInMonth + "天 + 流量费分/天)");

@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+/**
+ * `check-p2-audit-contracts.mjs` 的负向用例（S8④ 自证）。
+ *
+ *   node scripts/check-p2-audit-contracts.test.mjs
+ */
+import { spawnSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  checkWithdrawProxyCalls,
+  checkWalletFreezeContract,
+  checkTrackerSelfGuard,
+  checkTokenEviction,
+  checkLateUploadEscalation
+} from './check-p2-audit-contracts.mjs';
+
+const TAG = '[check-p2-audit-contracts.test]';
+let checks = 0;
+function assert(cond, message) {
+  checks++;
+  if (!cond) throw new Error(`${TAG} 断言失败：${message}`);
+}
+
+// ── A 代理判据：裸调用抓出、self. 放行、定义行豁免 ──
+assert(checkWithdrawProxyCalls('self.finalizeFromChannel(a, b);').length === 0, 'self. 调用不得报');
+assert(checkWithdrawProxyCalls('finalizeFromChannel(a, b);').length === 1, '裸调用必须报');
+assert(
+  checkWithdrawProxyCalls('public boolean finalizeFromChannel(long a, boolean b) {').length === 0,
+  '定义行豁免'
+);
+assert(
+  checkWithdrawProxyCalls(' * 走的是同一套终态语义（{@link #finalizeFromChannel}）。').length === 0,
+  'javadoc 豁免'
+);
+
+// ── B 冻结契约：三负例各一条 ──
+const engineBad = `
+  public void debitIfAbsentAllowNegative() { requireBalanceNotBelowFrozen(a, b); }
+  public void reverseCreditAllowNegativeIfPresent() { }
+  private void requireBalanceNotBelowFrozen(WalletAccount a, long c) { throw new RuntimeException("412"); }
+`;
+const b = checkWalletFreezeContract(engineBad, 'nothing', false);
+assert(
+  b.length === 5,
+  `冻结契约负例应 4 条（debit 闸/reverse 缺闸/guard 非专用异常/RevenueSplit 未捕获），实际 ${b.length}`
+);
+const engineGood = `
+  public void debitIfAbsentAllowNegative() { adjust(); }
+  public void reverseCreditAllowNegativeIfPresent() { requireBalanceNotBelowFrozen(a, b); }
+  private void requireBalanceNotBelowFrozen(WalletAccount a, long c) { throw new WalletFrozenGuardException("x"); }
+`;
+assert(
+  checkWalletFreezeContract(engineGood, 'catch (WalletFrozenGuardException e)', true).length === 0,
+  '冻结契约正例不得报'
+);
+
+// ── C 巡检 ──
+assert(
+  checkTrackerSelfGuard('void expireCommands() { try { run(); } catch (Exception e) {} }')
+    .length === 0,
+  'try/catch 放行'
+);
+assert(
+  checkTrackerSelfGuard('void expireCommands() { run(); }').length === 1,
+  '无 try/catch 必须报'
+);
+
+// ── E token ──
+assert(checkTokenEviction('handle(40001); handle(42001);').length === 0, '40001/42001 放行');
+assert(checkTokenEviction('handle(40004);').length === 1, '无逐出必须报');
+
+// ── F 二次上报 ──
+assert(
+  checkLateUploadEscalation('void processRecognitionResultUnlocked() { escalateToDispute(s); }')
+    .length === 0,
+  '升级放行'
+);
+assert(
+  checkLateUploadEscalation('void processRecognitionResultUnlocked() { return; }').length === 1,
+  '静默忽略必须报'
+);
+
+// ── 门禁本体可执行且 self-test 过 ──
+const selfTest = spawnSync(
+  process.execPath,
+  [resolve(dirname(fileURLToPath(import.meta.url)), 'check-p2-audit-contracts.mjs'), '--self-test'],
+  { encoding: 'utf8' }
+);
+assert(selfTest.status === 0, `门禁 --self-test 须绿：${selfTest.stderr}`);
+
+console.log(`${TAG} OK：${checks} 条断言全过`);

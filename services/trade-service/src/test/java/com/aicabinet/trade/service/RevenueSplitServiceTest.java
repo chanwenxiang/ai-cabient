@@ -13,6 +13,7 @@ import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.payment.WeChatProfitSharingService;
 import com.aicabinet.trade.payment.WeChatProfitSharingService.ReturnSubmitOutcome;
+import com.aicabinet.trade.service.wallet.WalletFrozenGuardException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -23,6 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -50,6 +52,7 @@ class RevenueSplitServiceTest {
     @Mock private ProfitSharingReturnLegService returnLegService;
     @Mock private CabinetOrderMapper orderRepository;
     @Mock private MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
+    @Mock private OpsAlertDispatcher opsAlertDispatcher;
 
     private RevenueSplitService service;
 
@@ -59,7 +62,7 @@ class RevenueSplitServiceTest {
         service = new RevenueSplitService(splitRepository, deviceRepository, merchantRepository,
                 profitSharingService, merchantWalletService, returnCompensationService,
                 profitSharingAlertService, distributedLockService, returnLegService, orderRepository,
-                settlementBillAdjustmentService, selfProxy);
+                settlementBillAdjustmentService, opsAlertDispatcher, selfProxy);
         // MA-276：recordSplit 经 self 代理进 REQUIRES_NEW 内层；纯单测里没有 Spring 代理，
         // 用 mock self 把 doRecordSplitInTx / findSplitAfterRace 委托回同包的真实方法，
         // 保证锁内路径与生产共用同一份业务逻辑。
@@ -751,6 +754,73 @@ class RevenueSplitServiceTest {
         // MA-487：全额退只生成一次调整；重放因 split 已 VOIDED 不再生成。
         verify(settlementBillAdjustmentService, times(1)).recordOrderChange(
                 eq("O-W2"), any(), eq(0L), eq(0L), eq(0L), eq(true));
+    }
+
+    /**
+     * WA-061：冲正撞提现冻结（{@link WalletFrozenGuardException}）不得再拖垮退款 finalize——
+     * 旧形态是通用 412 整体回滚 → 反复重试死循环。新形态：钱包一字不动（欠账事实由
+     * failureReason + 告警承载，不发明新账本形态），split 落 VOIDED 终态 + 持久人工跟进标记
+     * （不清列），告警每笔一次（重试靠 VOIDED 幂等早退静默），幂等键不变可人工重放。
+     */
+    @Test
+    void voidSplitOnFullRefund_frozenGuard_defersReversalToManual_withoutBreakingRefund() {
+        OrderRevenueSplit split = new OrderRevenueSplit();
+        split.setSplitId("SPLIT-FZ");
+        split.setOrderId("O-FZ");
+        split.setMerchantId("M-1");
+        split.setStatus("LEDGER_ONLY");
+        split.setMerchantCents(900L);
+
+        when(splitRepository.findByOrderIdForUpdate("O-FZ")).thenReturn(Optional.of(split));
+        when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(merchantWalletService.reverseCreditAllowNegativeIfPresent(eq("M-1"), eq(900L), anyString(), any()))
+                .thenThrow(new WalletFrozenGuardException("MERCHANT/M-1", -900L, 300L));
+
+        // 退款 finalize 照常完成：异常在 reverseWalletCredit 内被消化，不向外冒
+        assertDoesNotThrow(() -> service.voidSplitOnFullRefund("O-FZ"));
+
+        // split 落 VOIDED 终态 + 持久人工跟进标记（含告警类型与待冲回金额）
+        verify(splitRepository).save(argThat(s -> "VOIDED".equals(s.getStatus())
+                && s.getFailureReason() != null
+                && s.getFailureReason().contains("待人工")
+                && s.getFailureReason().contains("WALLET_FROZEN_REVERSAL_DEFERRED")
+                && s.getFailureReason().contains("900")));
+        // MA-487 调整单照常生成（退款本身不受冲正转人工影响）
+        verify(settlementBillAdjustmentService).recordOrderChange(
+                eq("O-FZ"), any(), eq(0L), eq(0L), eq(0L), eq(true));
+        // 转人工分支不得清列（M01 显式清列必须被跳过，否则标记随提交被抹掉）
+        verify(splitRepository, never()).update(isNull(), any());
+        // 告警恰好一次
+        verify(opsAlertDispatcher, times(1)).sendAfterCommit(
+                eq("WALLET_FROZEN_REVERSAL_DEFERRED"), anyString(), anyString());
+        // 钱包欠账保持原状：只尝试冲正一次，不走任何硬扣旁路
+        verify(merchantWalletService, times(1)).reverseCreditAllowNegativeIfPresent(
+                anyString(), anyLong(), anyString(), any());
+        verify(merchantWalletService, never()).debitIfAbsentAllowNegative(
+                anyString(), anyLong(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    /** WA-061 对照：未撞冻结走原路径——冲正照常入账、failure_reason 显式清列、零告警。 */
+    @Test
+    void voidSplitOnFullRefund_notFrozen_keepsOriginalPathAndNoAlert() {
+        OrderRevenueSplit split = new OrderRevenueSplit();
+        split.setSplitId("SPLIT-OK");
+        split.setOrderId("O-OK");
+        split.setMerchantId("M-1");
+        split.setStatus("LEDGER_ONLY");
+        split.setMerchantCents(900L);
+
+        when(splitRepository.findByOrderIdForUpdate("O-OK")).thenReturn(Optional.of(split));
+        when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(merchantWalletService.reverseCreditAllowNegativeIfPresent(eq("M-1"), eq(900L), anyString(), any()))
+                .thenReturn(true);
+
+        service.voidSplitOnFullRefund("O-OK");
+
+        verify(splitRepository).save(argThat(s -> "VOIDED".equals(s.getStatus())));
+        // 原路径保留 M01 显式清列（updateById 忽略 null）
+        verify(splitRepository).update(isNull(), any());
+        verify(opsAlertDispatcher, never()).sendAfterCommit(anyString(), anyString(), anyString());
     }
 
     /**

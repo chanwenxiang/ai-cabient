@@ -46,6 +46,7 @@ class RevenueSplitConcurrencyTest {
     @Mock private ProfitSharingReturnLegService returnLegService;
     @Mock private com.aicabinet.trade.mapper.CabinetOrderMapper orderRepository;
     @Mock private MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
+    @Mock private OpsAlertDispatcher opsAlertDispatcher;
 
     private RevenueSplitService service;
 
@@ -55,7 +56,7 @@ class RevenueSplitConcurrencyTest {
         service = new RevenueSplitService(splitRepository, deviceRepository, merchantRepository,
                 profitSharingService, merchantWalletService, returnCompensationService,
                 profitSharingAlertService, distributedLockService, returnLegService, orderRepository,
-                settlementBillAdjustmentService, selfProxy);
+                settlementBillAdjustmentService, opsAlertDispatcher, selfProxy);
         // MA-276：recordSplit 经 self 代理进 REQUIRES_NEW 内层；纯单测里没有 Spring 代理，
         // 用 mock self 把 doRecordSplitInTx / findSplitAfterRace 委托回同包的真实方法，
         // 保证锁内路径与生产共用同一份业务逻辑。

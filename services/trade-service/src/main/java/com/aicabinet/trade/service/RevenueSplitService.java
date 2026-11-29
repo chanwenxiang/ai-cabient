@@ -11,6 +11,7 @@ import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
+import com.aicabinet.trade.service.wallet.WalletFrozenGuardException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -31,6 +32,9 @@ public class RevenueSplitService {
     private static final String SETTLED = "SETTLED";
     private static final String ACCRUED = "ACCRUED";
     private static final String VOIDED = "VOIDED";
+
+    /** WA-061：冲正撞提现冻结转人工跟进的告警类型（每笔一次，靠 VOIDED 终态幂等早退保证重试静默）。 */
+    static final String ALERT_WALLET_FROZEN_REVERSAL_DEFERRED = "WALLET_FROZEN_REVERSAL_DEFERRED";
 
     // R20-2：入账时点判据单源在 OrderCollectionGate（与 SettlementOrderFinalizeService 共用，
     // 防「分账挪到实收、积分还留在结算」这种半修状态）。
@@ -56,6 +60,8 @@ public class RevenueSplitService {
     private final CabinetOrderMapper orderRepository;
     /** MA-487：已确认月结不随退款回写，生成独立待审批调整单。 */
     private final MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
+    /** WA-061：冲正撞冻结转人工时的运营告警通道；null 容忍（既有单测不关心告警）。 */
+    private final OpsAlertDispatcher opsAlertDispatcher;
 
     /**
      * MA-276：事务边界必须整体落在锁内 ⇒ recordSplit（无注解，持锁）经 self 代理调
@@ -74,6 +80,7 @@ public class RevenueSplitService {
                                ProfitSharingReturnLegService returnLegService,
                                CabinetOrderMapper orderRepository,
                                MerchantSettlementBillAdjustmentService settlementBillAdjustmentService,
+                               OpsAlertDispatcher opsAlertDispatcher,
                                @org.springframework.context.annotation.Lazy RevenueSplitService self) {
         this.splitRepository = splitRepository;
         this.deviceRepository = deviceRepository;
@@ -86,6 +93,7 @@ public class RevenueSplitService {
         this.returnLegService = returnLegService;
         this.orderRepository = orderRepository;
         this.settlementBillAdjustmentService = settlementBillAdjustmentService;
+        this.opsAlertDispatcher = opsAlertDispatcher;
         this.self = self;
     }
 
@@ -254,18 +262,38 @@ public class RevenueSplitService {
                 return;
             }
             attemptWeChatReturnOnVoid(split);
-            reverseWalletCredit(split);
+            // WA-061：冲正撞提现冻结时返回 true——split 已带人工跟进 failureReason，下方不得清列
+            boolean reversalDeferred = reverseWalletCredit(split);
             // MA-487：必须在改 split 前捕获原金额；原 CONFIRMED 账单不动，只追加调整单。
             settlementBillAdjustmentService.recordOrderChange(orderId, split, 0, 0, 0, true);
             split.setStatus(VOIDED);
-            split.setFailureReason(null);
+            if (reversalDeferred) {
+                // WA-061：冲正欠账待人工——failureReason 在 reverseWalletCredit 的 catch 里已落，
+                // 这里绝不能走清列分支，否则人工跟进标记随事务提交被抹掉。
+                split.setFailureReason(frozenReversalDeferredReason(split));
+            } else {
+                split.setFailureReason(null);
+            }
             splitRepository.save(split);
-            // M01：updateById 忽略 null 列，清列须 wrapper 显式 set(null)
-            splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<OrderRevenueSplit>lambdaUpdate()
-                    .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
-                    .set(OrderRevenueSplit::getFailureReason, null));
-            log.info("分账已冲正（全额退款） order={} splitId={}", orderId, split.getSplitId());
+            // M01：updateById 忽略 null 列，清列须 wrapper 显式 set(null)；转人工分支保留标记不清列
+            if (!reversalDeferred) {
+                splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<OrderRevenueSplit>lambdaUpdate()
+                        .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
+                        .set(OrderRevenueSplit::getFailureReason, null));
+            }
+            log.info("分账已冲正（全额退款） order={} splitId={} reversalDeferred={}",
+                    orderId, split.getSplitId(), reversalDeferred);
         });
+    }
+
+    /**
+     * WA-061：转人工分支的持久跟进标记。status 仍落 VOIDED 终态（防退款重试反复重入、
+     * 告警每笔只响一次），钱包欠账事实由本标记 + 告警承载；幂等键（SPLIT_REV/splitId）
+     * 不变，冻结释放后可按同键人工重放冲正。
+     */
+    private static String frozenReversalDeferredReason(OrderRevenueSplit split) {
+        return "钱包冲正待人工：冲回将击穿提现冻结（" + ALERT_WALLET_FROZEN_REVERSAL_DEFERRED
+                + "），待冲回=" + Math.max(0, split.getMerchantCents()) + "分，处理提现冻结后按幂等键重放";
     }
 
     /**
@@ -311,6 +339,10 @@ public class RevenueSplitService {
         // 审计 T4（2026-10-15）：退款冲正是对账动作而非消费扣款——费用日摊允许余额为负，
         // 旧 debitIfAbsent 的余额闸（412）会让负余额商户的退款冲正永远失败（钱多留、上游事务中断）。
         // 改 AllowNegative：冲正可把余额扣成负（挂账），与费用欠缴同口径；幂等键不变。
+        // WA-060（2026-11-29）：冻结闸已从共享原语 debitIfAbsentAllowNegative 挪出——本路径
+        // （部分退差额冲正）恢复「允许欠费挂账」原语义，提现冻结窗口不再 412；
+        // 全额退冲正（reverseWalletCredit）走另一原语保留冻结闸，撞冻结转人工（WA-061），
+        // 与本注释「不得被余额闸卡死」口径自此不再矛盾。
         boolean debited = merchantWalletService.debitIfAbsentAllowNegative(
                 split.getMerchantId(),
                 delta,
@@ -573,26 +605,51 @@ public class RevenueSplitService {
         }
     }
 
-    private void reverseWalletCredit(OrderRevenueSplit split) {
+    /**
+     * 全额退款的钱包冲正。@return true=冲正撞提现冻结已转人工（split 已落跟进标记并已告警），
+     * 调用方据此跳过 failureReason 清列。
+     */
+    private boolean reverseWalletCredit(OrderRevenueSplit split) {
         if (split == null || split.getMerchantId() == null || split.getSplitId() == null) {
-            return;
+            return false;
         }
         long amount = Math.max(0, split.getMerchantCents());
         if (amount <= 0) {
-            return;
+            return false;
         }
         // AU-181：改 AllowNegative 旁路（与 T4 的 clawbackWalletDelta 同构）——
-        // 余额提空/为负商户的退款 finalize 不得被余额闸卡死；refId 不变保幂等
-        boolean reversed = merchantWalletService.reverseCreditAllowNegativeIfPresent(
-                split.getMerchantId(),
-                amount,
-                "SPLIT_REVERSE",
-                new MerchantWalletService.ReverseCreditCommand(
-                        "SPLIT_REV", split.getSplitId(), "SPLIT", split.getSplitId(),
-                        "分账冲正 " + split.getOrderId()));
-        if (reversed) {
-            log.info("商户钱包冲正 merchant={} amount={} splitId={}",
-                    split.getMerchantId(), amount, split.getSplitId());
+        // 余额提空/为负商户的退款 finalize 不得被余额闸卡死；refId 不变保幂等。
+        // WA-061：冻结闸保留在本原语（扣回不得击穿提现冻结），撞冻结抛 WalletFrozenGuardException
+        // ⇒ 不再拖垮退款 finalize：把该笔冲正落成持久人工跟进 + 告警，退款继续。
+        // 告警每笔一次的依据：转人工后 split 即 VOIDED 终态，重入在本方法上游被幂等早退拦下。
+        try {
+            boolean reversed = merchantWalletService.reverseCreditAllowNegativeIfPresent(
+                    split.getMerchantId(),
+                    amount,
+                    "SPLIT_REVERSE",
+                    new MerchantWalletService.ReverseCreditCommand(
+                            "SPLIT_REV", split.getSplitId(), "SPLIT", split.getSplitId(),
+                            "分账冲正 " + split.getOrderId()));
+            if (reversed) {
+                log.info("商户钱包冲正 merchant={} amount={} splitId={}",
+                        split.getMerchantId(), amount, split.getSplitId());
+            }
+            return false;
+        } catch (WalletFrozenGuardException e) {
+            // 账务口径（保守形态）：钱包一字不动（商户钱包仍持有该笔分成，欠账事实由 failureReason
+            // + 告警承载），不发明「负冻结」之类的新账本形态；冻结释放后可按原幂等键人工重放。
+            split.setFailureReason(frozenReversalDeferredReason(split));
+            log.warn("退款冲正撞提现冻结，转人工跟进 splitId={} order={} merchant={} amount={} account={} needed={} frozen={}",
+                    split.getSplitId(), split.getOrderId(), split.getMerchantId(), amount,
+                    e.getAccount(), e.getNeeded(), e.getFrozen());
+            if (opsAlertDispatcher != null) {
+                opsAlertDispatcher.sendAfterCommit(ALERT_WALLET_FROZEN_REVERSAL_DEFERRED,
+                        "钱包冲正撞提现冻结，转人工跟进",
+                        "order=" + split.getOrderId() + " splitId=" + split.getSplitId()
+                                + " merchant=" + split.getMerchantId() + " 待冲回=" + amount + "分；"
+                                + e.getMessage());
+            }
+            return true;
         }
     }
 

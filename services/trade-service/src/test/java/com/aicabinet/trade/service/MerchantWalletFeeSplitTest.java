@@ -7,6 +7,7 @@ import com.aicabinet.trade.mapper.WalletAccountMapper;
 import com.aicabinet.trade.mapper.WalletLedgerMapper;
 import com.aicabinet.trade.service.wallet.WalletDomain;
 import com.aicabinet.trade.service.wallet.WalletEngine;
+import com.aicabinet.trade.service.wallet.WalletFrozenGuardException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -160,37 +162,43 @@ class MerchantWalletFeeSplitTest {
     }
 
     @Test
-    @DisplayName("分账冲正不得把余额压到冻结额以下")
-    void reverseCredit_rejectsWhenBalanceWouldFallBelowFrozen() {
+    @DisplayName("WA-061：分账冲正撞提现冻结抛专用异常（带 account/needed/frozen 摘要），不落任何账")
+    void reverseCredit_frozenGuard_throwsSpecializedException() {
         when(accountMapper.findByOwnerForUpdate("MERCHANT", "M-1"))
                 .thenReturn(Optional.of(account(100L, 100L)));
         when(ledgerMapper.findByRef("MERCHANT", "M-1", "SPLIT", "S-1"))
                 .thenReturn(Optional.of(new WalletLedger()));
 
-        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+        WalletFrozenGuardException e = assertThrows(WalletFrozenGuardException.class,
                 () -> engine.reverseCreditAllowNegativeIfPresent(
                         WalletDomain.MERCHANT, "M-1", 100L, "SPLIT_REVERSE",
                         "SPLIT_REV", "S-1", "SPLIT", "S-1", "退款冲正"));
 
-        assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
+        // 摘要字段供上层写人工跟进标记与告警正文（不再是不可判读的通用 412）
+        assertEquals("MERCHANT/M-1", e.getAccount());
+        assertEquals(0L, e.getNeeded(), "冲正后余额=100-100=0");
+        assertEquals(100L, e.getFrozen());
         verify(accountMapper, never()).updateBalances(anyString(), anyString(), anyLong(), anyLong(), any());
         verify(ledgerMapper, never()).insert(any(WalletLedger.class));
     }
 
     @Test
-    @DisplayName("负向冲正旁路也不得把余额压到冻结额以下")
-    void debitAllowNegative_rejectsWhenBalanceWouldFallBelowFrozen() {
+    @DisplayName("WA-060 回归：负向扣款允许把余额扣到冻结额以下（欠费挂账），照常记流水")
+    void debitAllowNegative_mayFallBelowFrozen_postsLedger() {
         when(accountMapper.findByOwnerForUpdate("MERCHANT", "M-1"))
                 .thenReturn(Optional.of(account(100L, 100L)));
 
-        ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> engine.debitIfAbsentAllowNegative(
-                        WalletDomain.MERCHANT, "M-1", 100L, "SPLIT_PARTIAL_REVERSE",
-                        "SPLIT_PARTIAL_REV", "S-1:g0", "部分退冲正"));
+        // 2026-10-14 拍板口径：日扣费/佣金冲正/租赁计费允许欠费挂账——提现冻结窗口不再 412
+        assertTrue(engine.debitIfAbsentAllowNegative(
+                WalletDomain.MERCHANT, "M-1", 100L, "DAILY_FEE",
+                "FEE", "2026-11-28", "周期费用日扣"));
 
-        assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
-        verify(accountMapper, never()).updateBalances(anyString(), anyString(), anyLong(), anyLong(), any());
-        verify(ledgerMapper, never()).insert(any(WalletLedger.class));
+        verify(accountMapper).updateBalances(eq("MERCHANT"), eq("M-1"), eq(0L), eq(100L), any(Instant.class));
+        ArgumentCaptor<WalletLedger> captor = ArgumentCaptor.forClass(WalletLedger.class);
+        verify(ledgerMapper).insert(captor.capture());
+        assertEquals(-100L, captor.getValue().getAmountCents());
+        assertEquals(0L, captor.getValue().getBalanceAfter());
+        assertEquals(100L, captor.getValue().getFrozenAfter(), "冻结分文不动（挂账只动余额）");
     }
 
     private static WalletLedger find(List<WalletLedger> lines, String entryType) {

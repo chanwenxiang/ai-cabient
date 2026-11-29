@@ -377,9 +377,12 @@ for (const l of listeners) {
     );
   }
   for (const ref of refs) {
-    if (!baseTopics.includes(ref)) {
-      problems.push(`${rel}:${line} 监听的主题 KafkaTopics.${ref} 不是业务主题常量（或不存在）`);
-    }
+    if (baseTopics.includes(ref)) continue;
+    // WA-003 DLT 收口：监听 <BASE>_DLT 是合法例外——其业务主题、`<BASE>_DLT` 常量取值与
+    // 两个 NewTopic 声明已由规则 3 三向校验兜住；未登记（业务主题不存在 / 二次 DLT）仍判红。
+    const baseOfDlt = ref.replace(/_DLT$/, '');
+    if (ref.endsWith('_DLT') && baseTopics.includes(baseOfDlt)) continue;
+    problems.push(`${rel}:${line} 监听的主题 KafkaTopics.${ref} 不是业务主题常量（或不存在）`);
   }
 }
 

@@ -14,6 +14,7 @@ export const FILES = {
   outbox: join(JAVA, 'service/NotificationDispatchOutboxService.java'),
   producer: join(JAVA, 'messaging/NotificationDispatchProducer.java'),
   listener: join(JAVA, 'messaging/NotificationDispatchListener.java'),
+  dltListener: join(JAVA, 'messaging/NotificationDispatchDltListener.java'),
   migration: join(
     ROOT,
     'services/trade-service/src/main/resources/db/migration/V521__notification_inapp_semantic_idempotency.sql'
@@ -41,6 +42,7 @@ export function notificationReliabilityProblems(src) {
   const outbox = maskComments(src.outbox.replace(/\r\n/g, '\n'));
   const producer = maskComments(src.producer.replace(/\r\n/g, '\n'));
   const listener = maskComments(src.listener.replace(/\r\n/g, '\n'));
+  const dltListener = maskComments(src.dltListener.replace(/\r\n/g, '\n'));
   const migration = maskComments(src.migration.replace(/\r\n/g, '\n'));
   const problems = [];
 
@@ -102,6 +104,20 @@ export function notificationReliabilityProblems(src) {
     !listener.includes('return 2')
   ) {
     problems.push('Kafka 去重槽缺 owner PROCESSING/DONE 状态机：崩溃或释放失败会永久抑制重投');
+  }
+  // WA-003：DLT 必须有消费者收口（此前死信无人订阅 ⇒ markSent 后渠道级失败通知永久丢失）。
+  // 判据钉三件事：@KafkaListener 挂在 DLT 主题、失败行回置 outbox、每条死信发运营告警。
+  if (
+    !dltListener.includes('@KafkaListener') ||
+    !dltListener.includes('KafkaTopics.NOTIFY_DISPATCH_REQUEST_DLT')
+  ) {
+    problems.push('通知分发死信无消费者（WA-003 回退）：DLT 主题没有任何 @KafkaListener 收口');
+  }
+  if (!dltListener.includes('requeueFromDlt(')) {
+    problems.push('DLT 收口未回置 outbox 行：markSent 后渠道级失败的通知依然永久丢失');
+  }
+  if (!dltListener.includes('sendAfterCommit(')) {
+    problems.push('DLT 收口缺运营告警：死信只能靠翻日志发现');
   }
   return problems;
 }

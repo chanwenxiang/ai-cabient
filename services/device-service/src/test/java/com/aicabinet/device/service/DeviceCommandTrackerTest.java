@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -132,6 +133,35 @@ class DeviceCommandTrackerTest {
                     () -> tracker.recordAck("cmd-prod", true, "CAB-001"));
         } finally {
             tracker.stop();
+        }
+    }
+
+    /**
+     * WA-062 回归钉：JDK {@code scheduleWithFixedDelay} 契约是「任务体抛异常 ⇒ 周期执行被
+     * 永久取消」。严格模式（prod/staging）Redis 瞬断时旧实现在扫描任务体里抛
+     * {@code IllegalStateException} ⇒ 一次抖动后命令永不过期、超时不回调 trade，无恢复路径。
+     * 现在任务体顶层兜底吞掉失败只记 error——任务体不向外抛，调度就永远不会被取消。
+     */
+    @Test
+    void expireCommands_strictModeRedisFailure_taskBodyMustNotThrow() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForZSet()).thenThrow(new IllegalStateException("redis down"));
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), redis, null, false);
+        try {
+            // Redis 异常一轮失败：吞掉不抛（抛出去 = 调度线程自杀 = WA-062 复发）
+            assertDoesNotThrow(() -> tracker.expireCommands());
+        } finally {
+            tracker.stop();
+        }
+
+        // 「未配置 Redis」的严格模式同样不得抛（旧形态同样会杀死调度线程）
+        DeviceCommandTracker unconfigured = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, null, false);
+        try {
+            assertDoesNotThrow(() -> unconfigured.expireCommands());
+        } finally {
+            unconfigured.stop();
         }
     }
 

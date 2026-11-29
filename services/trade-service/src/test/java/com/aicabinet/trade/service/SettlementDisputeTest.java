@@ -66,6 +66,7 @@ class SettlementDisputeTest {
     @Mock RecognitionResultWriter recognitionResultWriter;
     @Mock DistributedLockService distributedLockService;
     @Mock DisplaySnapshotHelper displaySnapshotHelper;
+    @Mock OpsAlertDispatcher opsAlertDispatcher;
 
     SettlementService settlementService;
 
@@ -90,7 +91,8 @@ class SettlementDisputeTest {
         SettlementRecognitionService recognitionSvc = new SettlementRecognitionService(
                 sessionRepository, orderRepository, confidenceService,
                 securityProperties, stagingProperties, systemConfigService,
-                disputeService, consumerPreauthService, settlementService, orderSupport, recognitionResultWriter);
+                disputeService, consumerPreauthService, settlementService, orderSupport, recognitionResultWriter,
+                opsAlertDispatcher);
         SettlementSettleOrchestrator settleOrchestrator = new SettlementSettleOrchestrator(
                 sessionRepository, orderRepository, deviceValidationService,
                 recognitionSvc, settlementService, orderSupport, null);
@@ -212,6 +214,84 @@ class SettlementDisputeTest {
         assertNotNull(order);
         assertEquals(0, order.totalAmountCents());
         verifyNoInteractions(disputeService);
+    }
+
+    /**
+     * WA-005：空识别自动零结后收到**带商品**的二次上报——不得静默早退（少收且无人察觉），
+     * 必须转人工建争议单 + 运营告警。零结算痕迹（0 元单 + recognition_result 空明细）在位。
+     */
+    @Test
+    void zeroSettle_thenItemsReport_escalatesToDispute() {
+        ShoppingSession session = session("S-ZERO-CONTRA");
+        com.aicabinet.trade.domain.CabinetOrder zeroOrder = new com.aicabinet.trade.domain.CabinetOrder();
+        zeroOrder.setOrderId("O-ZERO");
+        zeroOrder.setSessionId("S-ZERO-CONTRA");
+        zeroOrder.setTotalAmountCents(0);
+
+        when(orderRepository.findBySessionId("S-ZERO-CONTRA"))
+                .thenReturn(java.util.Optional.of(zeroOrder));
+        when(recognitionResultWriter.recordedItemsEmpty("S-ZERO-CONTRA")).thenReturn(true);
+
+        var recognition = new RecognitionOutcome(
+                "T-second-report", twoColas(), 0.95f, false, "jiangyi:verified", List.of());
+
+        assertThrows(DisputeRequiredException.class,
+                () -> settlementService.processRecognitionResult(session, recognition, true));
+
+        verify(disputeService).createTicket(eq(session), eq(recognition),
+                eq("空识别自动零结后又上报商品，需人工复核补结算"));
+        // 预授权释放 + 告警都属转人工路径的既定副作用
+        verify(consumerPreauthService).releaseIfFrozen(session);
+        verify(opsAlertDispatcher).sendAfterCommit(eq("SETTLEMENT_ZERO_SETTLE_CONTRADICTION"),
+                anyString(), anyString());
+        // 落单/扣库存不得发生：保守选项不自动补结算挪钱
+        verifyNoInteractions(inventoryService, orderPaymentService, revenueSplitService);
+    }
+
+    /** WA-005：普通已完成单（有金额）二次上报维持既有早退行为——不建争议、不告警。 */
+    @Test
+    void normalCompletedOrder_itemsReport_keepsCurrentBehavior() {
+        ShoppingSession session = session("S-NORM-REPLAY");
+        com.aicabinet.trade.domain.CabinetOrder paidOrder = new com.aicabinet.trade.domain.CabinetOrder();
+        paidOrder.setOrderId("O-NORM");
+        paidOrder.setSessionId("S-NORM-REPLAY");
+        paidOrder.setTotalAmountCents(700);
+
+        when(orderRepository.findBySessionId("S-NORM-REPLAY"))
+                .thenReturn(java.util.Optional.of(paidOrder));
+
+        var recognition = new RecognitionOutcome(
+                "T-norm-replay", twoColas(), 0.95f, false, "jiangyi:verified", List.of());
+
+        var order = settlementService.processRecognitionResult(session, recognition, true);
+
+        assertNotNull(order);
+        assertEquals("O-NORM", order.orderId());
+        verifyNoInteractions(disputeService, opsAlertDispatcher, consumerPreauthService);
+    }
+
+    /** WA-005：零结会话的**空上报重投**是幂等重放，不算矛盾——维持早退，不建争议。 */
+    @Test
+    void zeroSettle_emptyReplay_keepsCurrentBehavior() {
+        ShoppingSession session = session("S-ZERO-REPLAY");
+        com.aicabinet.trade.domain.CabinetOrder zeroOrder = new com.aicabinet.trade.domain.CabinetOrder();
+        zeroOrder.setOrderId("O-ZERO-R");
+        zeroOrder.setSessionId("S-ZERO-REPLAY");
+        zeroOrder.setTotalAmountCents(0);
+
+        when(orderRepository.findBySessionId("S-ZERO-REPLAY"))
+                .thenReturn(java.util.Optional.of(zeroOrder));
+
+        var recognition = new RecognitionOutcome(
+                "T-empty-replay", List.of(), 0f, false, "jiangyi:verified", List.of(), true);
+
+        var order = settlementService.processRecognitionResult(session, recognition, true);
+
+        assertNotNull(order);
+        assertEquals("O-ZERO-R", order.orderId());
+        // 空上报在矛盾判定的第一道短路就返回，连识别痕迹都不必查
+        verify(recognitionResultWriter, never()).recordedItemsEmpty(anyString());
+        verifyNoInteractions(disputeService, opsAlertDispatcher);
     }
 
     /** 会话上残留的重力字段不再参与判定：空明细 + 政策关闭 → 依旧进争议。 */
