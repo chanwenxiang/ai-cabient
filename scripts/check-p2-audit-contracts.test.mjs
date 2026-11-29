@@ -53,7 +53,8 @@ const engineGood = `
   public WalletMutationOutcome debitIfAbsentGuarded() { return WalletMutationOutcome.FROZEN_DEFERRED; }
 `;
 assert(
-  checkWalletFreezeContract(engineGood, 'WalletMutationOutcome.FROZEN_DEFERRED', false).length === 0,
+  checkWalletFreezeContract(engineGood, 'WalletMutationOutcome.FROZEN_DEFERRED', false).length ===
+    0,
   '冻结契约正例不得报'
 );
 assert(
