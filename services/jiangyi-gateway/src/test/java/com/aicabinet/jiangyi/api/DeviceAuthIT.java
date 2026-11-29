@@ -12,6 +12,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -19,9 +21,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -63,9 +67,13 @@ class DeviceAuthIT {
     @MockBean
     private com.aicabinet.jiangyi.tracker.CommandTracker commandTracker;
 
+    @MockBean
+    private StringRedisTemplate redis;
+
     @BeforeEach
     void resetMocks() {
-        Mockito.reset(tradeInternalClient);
+        Mockito.reset(tradeInternalClient, redis);
+        when(redis.execute(any(RedisScript.class), any(), any())).thenReturn(1L);
     }
 
     private static JiangyiDeviceView boundDevice() {
@@ -129,17 +137,22 @@ class DeviceAuthIT {
     }
 
     @Test
-    void tokenIssueBurstTriggersAlertButStillIssues() throws Exception {
-        // 审计 A1/P0-3 突发检测：同 SN 10 分钟窗口 ≥3 次签发 → 告警（不拒发，防误伤营业）
+    void tokenIssueBurstTriggersAlertAndRejectsThirdIssue() throws Exception {
+        // 令牌限频：10 分钟窗口第 3 次签发告警并 429，前两次正常发放。
         when(tradeInternalClient.deviceBySn("sn-burst")).thenReturn(Optional.of(boundDevice()));
+        when(redis.execute(any(RedisScript.class), any(), any())).thenReturn(1L, 2L, 3L);
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             mockMvc.perform(post("/jiangyi/api/token/openDoorDeviceStatus")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"deviceSn\":\"sn-burst\"}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value(200));
         }
+        mockMvc.perform(post("/jiangyi/api/token/openDoorDeviceStatus")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deviceSn\":\"sn-burst\"}"))
+                .andExpect(status().isTooManyRequests());
         verify(tradeInternalClient).postOpsAlert(
                 org.mockito.ArgumentMatchers.eq("JIANGYI_TOKEN_ISSUE_BURST"),
                 org.mockito.ArgumentMatchers.eq("D1"), anyString());
