@@ -223,11 +223,15 @@ class AlipayTransferClientTest {
         client.transfer(command());
         client.queryBill("MW0000000042");
 
-        Mockito.verify(client, Mockito.times(1)).newClient();
+        // 合并后语义（dev 证书校验 × WA-065 缓存共存）：isReady 校验自建 1 个一次性 client +
+        // 业务路径缓存 1 个（transfer+queryBill 共用）⇒ 共 2 次构建；关键断言是业务路径只建一次。
+        Mockito.verify(client, Mockito.times(2)).newClient();
         Mockito.verify(alipayClient, Mockito.times(1))
                 .certificateExecute(any(AlipayFundTransUniTransferRequest.class));
         Mockito.verify(alipayClient, Mockito.times(1))
                 .certificateExecute(any(com.alipay.api.request.AlipayFundTransCommonQueryRequest.class));
+    }
+
     private AlipayTransferClient readyClient(AlipayProperties properties,
                                               AlipayPayoutProperties payoutProperties) throws Exception {
         AlipayTransferClient transferClient = spy(new AlipayTransferClient(properties, payoutProperties));
