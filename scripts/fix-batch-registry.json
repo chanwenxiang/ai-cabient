@@ -3676,6 +3676,90 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "82355ee6",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-497 售后与提现失败通知按微信过审枚举映射",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalNotificationDispatcher.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ExternalNotificationDispatcherTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawFundingRetryTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "6b828dc7",
+      "report": "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "余额退款列表展示用户姓名与审批人姓名",
+          "files": [
+            "clients/admin-vue/src/views/finance/BalanceRefundView.vue",
+            "clients/admin-vue/src/views/users/UserListView.vue",
+            "packages/shared-types/src/generated/openapi.ts",
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/BalanceRefundRequestDto.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/BalanceRefundService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/BalanceRefundReviewFlowTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "2c686943",
+      "report": "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "审批消息跳转前关闭待办面板",
+          "files": [
+            "clients/admin-vue/src/components/OpsApprovalInbox.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "0a1a8bb8",
+      "report": "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "微信退款查单 404 未受理闭环与余额切片单次冲回",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payment/WeChatPayV3Client.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatRefundReconciler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/WeChatPayV3ClientRefundQueryTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PaymentServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WeChatRefundReconcilerTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "beb9357a",
+      "report": "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "历史退款 NOT_FOUND 标记移出扫描集避免重复告警",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatRefundReconciler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WeChatRefundReconcilerTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
