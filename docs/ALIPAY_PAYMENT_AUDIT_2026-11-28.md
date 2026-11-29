@@ -101,6 +101,8 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 
 ### P2：提现就绪判断只检查配置字符串，不检查证书文件
 
+**状态：已修复（2026-11-29）。** `AlipayTransferClient.isReady()` 现在要求三份证书均为可读普通文件，并实际初始化一次证书模式客户端；缺文件、路径指向目录、无读取权限或初始化失败都会返回未就绪，不再向运营台展示“可用”。
+
 **证据**
 
 - `AlipayTransferClient.isReady()` 只判断 AppID、私钥、网关和三份证书路径非空：`services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java:46-50`
@@ -115,6 +117,8 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 在 `isReady()` 中检查三份证书文件存在且可读；初始化失败要给出明确配置错误，不能显示可用。
 
 ### P2：线长支付宝提现的 PAYING 单据没有自动查单收口
+
+**状态：已修复（2026-11-29）。** 线长 PAYING 超时扫描已改为事务外先查渠道单，命中 `SUCCESS/FAIL/REFUND` 后与立即打款共用 `finalizeFromChannel` 的条件 UPDATE 汇聚点；查不到、`DEALING` 或查单异常保持 PAYING，不释放冻结。CAS 抢败时整条放弃钱包动作。
 
 **证据**
 
@@ -184,12 +188,20 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 - 新增 `AlipayOpenApiClientTest`，钉死调用 `certificateExecute` 且业务模型按 snake_case 映射。
 - `payout_account` 活跃代码移除银行参数、对公校验、提现快照银行字段与线长表单银行字段；数据库银行列、实体历史映射和 `BANK` 常量保留。第三方公司/私人银行卡付款不套用提现模型，后续如需应独立建设点位/供应商收款方与结算付款模块。
 
+## 2.2 2026-11-29 P2 修复验证
+
+- `AlipayTransferClientTest` 12/12：覆盖正常就绪、主应用证书回退、缺文件、路径指向目录、客户端初始化失败，以及转账/查单既有状态映射。
+- `LineWithdrawTimeoutSweepTest` 8/8 + `LineWithdrawConcurrencyTest` 9/9：覆盖支付宝查单成功/失败/处理中/异常、CAS 抢败不碰钱包、立即打款与扫描并发只落一次终态。
+- trade-service `clean test` 全量 3736/3736，0 failure / 0 error；最终树增量全量复跑同为 3736/3736。
+- 聚合审计门禁 190/190；相关单项门禁通过：`check:tx-boundary-channel-call`、`check:status-write-cas`（摘除两条已修复旧豁免）、`check:concurrency-declaration`、`check:channel-id-stability`、`check:competitor-benchmark`。
+- 真实 ¥1 提现仍未验收；本批只证明代码与自动化资金语义，不证明支付宝商家转账产品已开通。
+
 ## 3. 当前建议
 
 1. **代码已统一证书模式，可以复用芝麻免密小程序应用**；`ALIPAY_APP_ID` 填写小程序 AppID `2021007118617439`，并配置匹配的私钥与三份证书。
 2. 按顺序验收：证书初始化 → OAuth 登录 → 免密签约 → 免密扣款/回调 → ¥1 提现/查单 → 小程序余额充值。
 3. 支付宝小程序余额充值保留但默认关闭，等核心链路全部通过后再开启。
-4. 提现上线前补证书文件可读性检查、线长查单收口和真实 ¥1 验收。
+4. 提现上线前仍须完成真实 ¥1 验收；证书可读性检查与线长查单收口已于 2026-11-29 修复。
 5. 后续若再引入第二个独立支付宝应用，必须为 OAuth、小程序支付、回调和提现分别配置 AppID/私钥/证书，不能继续共用一套密钥。
 
 ## 4. 官方依据

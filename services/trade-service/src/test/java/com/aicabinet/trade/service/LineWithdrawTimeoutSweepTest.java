@@ -9,6 +9,7 @@ import com.aicabinet.trade.mapper.LineManagerMapper;
 import com.aicabinet.trade.mapper.LineWithdrawRequestMapper;
 import com.aicabinet.trade.domain.PayoutAccount;
 import com.aicabinet.trade.mapper.PayoutAccountMapper;
+import com.aicabinet.trade.payout.PayoutChannel;
 import com.aicabinet.trade.payout.PayoutConstants;
 import com.aicabinet.trade.payout.PayoutChannelRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,11 +29,12 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** H38/H26：线长提现 PAYING 超时兜底置 FAILED 并解冻；打款失败同样释放冻结。 */
+/** H38/H26：线长 PAYING 超时先查单；MOCK 才失败解冻，真实渠道非终态保持 PAYING。 */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class LineWithdrawTimeoutSweepTest {
@@ -74,6 +76,19 @@ class LineWithdrawTimeoutSweepTest {
         lenient().when(payoutAccountMapper.findByAccountId(anyLong())).thenReturn(java.util.Optional.empty());
         lenient().when(withdrawMapper.sumAmountByChannelSince(any(), any())).thenReturn(0L);
         lenient().when(withdrawMapper.sumAmountByPayeeSince(any(), any())).thenReturn(0L);
+        lenient().when(withdrawMapper.finalizeIfPaying(anyLong(), anyString(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    LineWithdrawRequest row = withdrawMapper.findById(inv.getArgument(0)).orElseThrow();
+                    row.setStatus(inv.getArgument(1));
+                    row.setPayChannel(inv.getArgument(3));
+                    row.setPayoutRef(inv.getArgument(4));
+                    row.setPayoutMessage(inv.getArgument(5));
+                    row.setUpdatedAt(inv.getArgument(2));
+                    if ("PAID".equals(row.getStatus())) {
+                        row.setPaidAt(inv.getArgument(2));
+                    }
+                    return 1;
+                });
 
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
@@ -114,6 +129,104 @@ class LineWithdrawTimeoutSweepTest {
         verify(lineWalletService, never()).releaseFrozen(anyLong(), anyLong(), anyString(), anyString(), anyString());
         verify(auditService).appendLog(eq(0L), eq("LINE_WITHDRAW_PAYOUT_STALE_MANUAL"),
                 eq("LINE_WITHDRAW"), eq("57"), anyString());
+    }
+
+    @Test
+    void failStalePayingWithdraws_alipayQuerySuccess_finalizesPaidWithoutRelease() {
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenReturn(Optional.of(
+                new PayoutChannel.BillState("SUCCESS", true, false, "ALIPAY-ORDER-57", "到账")));
+
+        assertEquals(1, service.failStalePayingWithdraws());
+
+        assertEquals("PAID", stale.getStatus());
+        assertEquals("ALIPAY-ORDER-57", stale.getPayoutRef());
+        verify(lineWalletService).consumeFrozenSplit(eq(8L), eq(10_000L), eq(0L), eq("WITHDRAW"), eq("57"), anyString());
+        verify(lineWalletService, never()).releaseFrozen(anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void failStalePayingWithdraws_alipayQueryFailed_releasesOnce() {
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenReturn(Optional.of(
+                new PayoutChannel.BillState("FAIL", false, true, "ALIPAY-ORDER-57", "FAIL")));
+
+        assertEquals(1, service.failStalePayingWithdraws());
+
+        assertEquals("FAILED", stale.getStatus());
+        verify(lineWalletService).releaseFrozen(eq(8L), eq(10_000L), eq("WITHDRAW"), eq("57"), anyString());
+        verify(lineWalletService, never()).consumeFrozenSplit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void failStalePayingWithdraws_alipayStillDealing_keepsPayingAndFrozen() {
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenReturn(Optional.of(
+                new PayoutChannel.BillState("DEALING", false, false, "ALIPAY-ORDER-57", "处理中")));
+
+        assertEquals(0, service.failStalePayingWithdraws());
+
+        assertEquals("PAYING", stale.getStatus());
+        verify(lineWalletService, never()).releaseFrozen(anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(lineWalletService, never()).consumeFrozenSplit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void failStalePayingWithdraws_alipayQueryError_keepsPayingAndFrozen() {
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenThrow(new IllegalStateException("timeout"));
+
+        assertEquals(0, service.failStalePayingWithdraws());
+
+        assertEquals("PAYING", stale.getStatus());
+        verify(lineWalletService, never()).releaseFrozen(anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(lineWalletService, never()).consumeFrozenSplit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void failStalePayingWithdraws_terminalQueryLosesCasRace_doesNotTouchWallet() {
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenReturn(Optional.of(
+                new PayoutChannel.BillState("SUCCESS", true, false, "ALIPAY-ORDER-57", "到账")));
+        when(withdrawMapper.finalizeIfPaying(eq(57L), eq("PAID"), any(), eq("ALIPAY"),
+                eq("ALIPAY-ORDER-57"), anyString())).thenReturn(0);
+
+        assertEquals(0, service.failStalePayingWithdraws());
+
+        verify(lineWalletService, never()).releaseFrozen(anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(lineWalletService, never()).consumeFrozenSplit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    private static LineWithdrawRequest alipayPaying() {
+        LineWithdrawRequest stale = new LineWithdrawRequest();
+        stale.setRequestId(57L);
+        stale.setManagerId(8L);
+        stale.setAmountCents(10_000L);
+        stale.setFeeCents(0L);
+        stale.setStatus("PAYING");
+        stale.setPayChannel("ALIPAY");
+        stale.setIdemKey("LW:57");
+        return stale;
     }
 
     @Test

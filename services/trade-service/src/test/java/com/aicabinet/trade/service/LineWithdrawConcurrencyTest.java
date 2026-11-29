@@ -145,6 +145,16 @@ class LineWithdrawConcurrencyTest {
             row.setStatus("PAYING");
             return 1;
         });
+        when(withdrawMapper.finalizeIfPaying(eq(99L), eq("PAID"), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    LineWithdrawRequest row = stored.get();
+                    row.setStatus("PAID");
+                    row.setPayChannel(inv.getArgument(3));
+                    row.setPayoutRef(inv.getArgument(4));
+                    row.setPayoutMessage(inv.getArgument(5));
+                    row.setPaidAt(inv.getArgument(2));
+                    return 1;
+                });
         when(payoutService.payout(any(), eq(manager), any())).thenReturn(
                 new LineWithdrawPayoutService.PayoutResult(true, "MOCK", "PAY-1", "ok"));
 
@@ -256,6 +266,9 @@ class LineWithdrawConcurrencyTest {
         });
         lenient().when(withdrawMapper.claimForPayout(anyLong(), anyString(), any()))
                 .thenAnswer(inv -> claimRow(inv.getArgument(0), inv.getArgument(1)));
+        lenient().when(withdrawMapper.finalizeIfPaying(anyLong(), anyString(), any(), any(), any(), any()))
+                .thenAnswer(inv -> finalizeRow(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                        inv.getArgument(3), inv.getArgument(4), inv.getArgument(5)));
     }
 
     /** 模拟 {@code UPDATE … SET status='PAYING' WHERE request_id=? AND status=?} 的返回行数。 */
@@ -267,6 +280,26 @@ class LineWithdrawConcurrencyTest {
             }
             row.setStatus("PAYING");
             row.setUpdatedAt(Instant.now());
+            return 1;
+        }
+    }
+
+    private int finalizeRow(Long requestId, String toStatus, Instant now, String payChannel,
+                            String payoutRef, String payoutMessage) {
+        synchronized (table) {
+            LineWithdrawRequest row = table.get(requestId);
+            if (row == null || !"PAYING".equals(row.getStatus())) {
+                return 0;
+            }
+            row.setStatus(toStatus);
+            row.setUpdatedAt(now);
+            row.setPayChannel(payChannel);
+            row.setPayoutRef(payoutRef);
+            row.setPayoutMessage(payoutMessage);
+            if ("PAID".equals(toStatus)) {
+                row.setPaidAt(now);
+            }
+            table.put(requestId, copyRow(row));
             return 1;
         }
     }
@@ -415,6 +448,23 @@ class LineWithdrawConcurrencyTest {
         verify(payoutService, never()).payout(any(), any(), any());
         verify(lineWalletService, never()).consumeFrozenSplit(
                 anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void executePayout_terminalFinalizeLosesCasRace_doesNotConsumeOrRelease() {
+        wireStatefulTable();
+        given(lineRequest("APPROVED"));
+        when(lineManagerService.requireManager(8L)).thenReturn(stubLineManager());
+        when(payoutService.payout(any(), any(), any())).thenReturn(linePaid());
+        when(withdrawMapper.finalizeIfPaying(eq(91L), eq("PAID"), any(), any(), any(), any())).thenReturn(0);
+
+        LineWithdrawRequestDto dto = service.executePayout(91L);
+
+        assertEquals("PAYING", dto.status());
+        verify(lineWalletService, never()).consumeFrozenSplit(
+                anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verify(lineWalletService, never()).releaseFrozen(
+                anyLong(), anyLong(), anyString(), anyString(), anyString());
     }
 
     /**
