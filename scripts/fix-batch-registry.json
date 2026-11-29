@@ -3814,6 +3814,25 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "9f9ab987",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "对齐商户设备异常订阅模板真实字段",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantNotifyService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantNotifyServicePayloadTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyServiceTest.java",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
