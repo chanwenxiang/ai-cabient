@@ -77,6 +77,29 @@ const emit = defineEmits<{
                 >
                   <template #default="scope">{{ yuanText(scope.row.amountCents) }}</template>
                 </el-table-column>
+                <el-table-column label="收款方" min-width="140" class-name="col-text">
+                  <template #default="scope">{{ scope.row.payeeNameSnapshot || '—' }}</template>
+                </el-table-column>
+                <el-table-column label="收款账户" min-width="170" class-name="col-text">
+                  <template #default="scope">
+                    {{
+                      scope.row.channelSnapshot === 'ALIPAY'
+                        ? '支付宝'
+                        : scope.row.channelSnapshot === 'BANK'
+                          ? '银行卡'
+                          : '—'
+                    }}
+                    · {{ scope.row.accountNoMaskSnapshot || '—' }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="凭证号" min-width="140" class-name="col-text">
+                  <template #default="scope">{{ scope.row.voucherNo || '—' }}</template>
+                </el-table-column>
+                <el-table-column label="实际付款时间" min-width="170" class-name="col-status">
+                  <template #default="scope">{{
+                    scope.row.paidAt ? formatDateTime(scope.row.paidAt) : '—'
+                  }}</template>
+                </el-table-column>
                 <el-table-column
                   prop="notes"
                   label="备注"

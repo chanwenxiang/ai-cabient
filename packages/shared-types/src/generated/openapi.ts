@@ -217,6 +217,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/settlement-payees/{payeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 修改收款方 */
+        put: operations["update_2"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/scheduled-tasks/{taskKey}": {
         parameters: {
             query?: never;
@@ -497,7 +514,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["update_2"];
+        put: operations["update_3"];
         post?: never;
         delete?: never;
         options?: never;
@@ -532,7 +549,7 @@ export interface paths {
         };
         get?: never;
         /** 修改线路（名称/线长/备注） */
-        put: operations["update_3"];
+        put: operations["update_4"];
         post?: never;
         delete?: never;
         options?: never;
@@ -566,7 +583,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["update_4"];
+        put: operations["update_5"];
         post?: never;
         delete?: never;
         options?: never;
@@ -774,7 +791,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["update_5"];
+        put: operations["update_6"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2463,6 +2480,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/settlement-payees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 收款方列表（含掩码账户） */
+        get: operations["list_5"];
+        put?: never;
+        /** 新增收款方 */
+        post: operations["create_5"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/settlement-payees/{payeeId}/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 新增收款账户（账号加密存储） */
+        post: operations["createAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/settlement-payees/{payeeId}/accounts/{accountId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用收款账户 */
+        post: operations["disableAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/settlement-payees/{payeeId}/accounts/{accountId}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设默认收款账户 */
+        post: operations["setDefault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/settlement-bills/{billNo}/adjustments": {
         parameters: {
             query?: never;
@@ -2472,7 +2558,7 @@ export interface paths {
         };
         get: operations["summary"];
         put?: never;
-        post: operations["create_5"];
+        post: operations["create_6"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2518,9 +2604,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_5"];
+        get: operations["list_6"];
         put?: never;
-        post: operations["create_6"];
+        post: operations["create_7"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2646,9 +2732,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_6"];
+        get: operations["list_7"];
         put?: never;
-        post: operations["create_7"];
+        post: operations["create_8"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2920,7 +3006,7 @@ export interface paths {
         };
         get: operations["accounts"];
         put?: never;
-        post: operations["create_8"];
+        post: operations["create_9"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2998,9 +3084,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_7"];
+        get: operations["list_8"];
         put?: never;
-        post: operations["create_9"];
+        post: operations["create_10"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3032,7 +3118,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["setDefault"];
+        post: operations["setDefault_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3158,7 +3244,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_8"];
+        get: operations["list_9"];
         put?: never;
         post: operations["upsert_1"];
         delete?: never;
@@ -3350,9 +3436,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_9"];
+        get: operations["list_10"];
         put?: never;
-        post: operations["create_10"];
+        post: operations["create_11"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3418,7 +3504,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 标记结清（线下收款后） */
+        /** 登记线下付款并结清 */
         post: operations["settle_1"];
         delete?: never;
         options?: never;
@@ -3499,10 +3585,10 @@ export interface paths {
             cookie?: never;
         };
         /** 线路列表（含归档） */
-        get: operations["list_10"];
+        get: operations["list_11"];
         put?: never;
         /** 新建线路 */
-        post: operations["create_11"];
+        post: operations["create_12"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3533,9 +3619,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_11"];
+        get: operations["list_12"];
         put?: never;
-        post: operations["create_12"];
+        post: operations["create_13"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3549,9 +3635,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_12"];
+        get: operations["list_13"];
         put?: never;
-        post: operations["create_13"];
+        post: operations["create_14"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4845,9 +4931,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_13"];
+        get: operations["list_14"];
         put?: never;
-        post: operations["create_14"];
+        post: operations["create_15"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5069,9 +5155,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_14"];
+        get: operations["list_15"];
         put?: never;
-        post: operations["create_15"];
+        post: operations["create_16"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6307,7 +6393,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch: operations["update_6"];
+        patch: operations["update_7"];
         trace?: never;
     };
     "/api/v2/ops/admin/line-managers/{managerId}": {
@@ -6323,7 +6409,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch: operations["update_7"];
+        patch: operations["update_8"];
         trace?: never;
     };
     "/api/v2/ops/admin/devices/{deviceId}": {
@@ -6845,7 +6931,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_15"];
+        get: operations["list_16"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6941,7 +7027,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_16"];
+        get: operations["list_17"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6957,7 +7043,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_17"];
+        get: operations["list_18"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7454,7 +7540,7 @@ export interface paths {
             cookie?: never;
         };
         /** 补货员钱包余额列表 */
-        get: operations["list_18"];
+        get: operations["list_19"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7519,7 +7605,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_19"];
+        get: operations["list_20"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8207,7 +8293,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_20"];
+        get: operations["list_21"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8255,7 +8341,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_21"];
+        get: operations["list_22"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8336,7 +8422,7 @@ export interface paths {
             cookie?: never;
         };
         /** 台账列表（按商户/状态/费用类型过滤） */
-        get: operations["list_22"];
+        get: operations["list_23"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8353,7 +8439,7 @@ export interface paths {
             cookie?: never;
         };
         /** 账单列表（按账期/状态） */
-        get: operations["list_23"];
+        get: operations["list_24"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8369,7 +8455,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_24"];
+        get: operations["list_25"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8659,7 +8745,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_25"];
+        get: operations["list_26"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9043,7 +9129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_26"];
+        get: operations["list_27"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9491,7 +9577,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_27"];
+        get: operations["list_28"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9619,7 +9705,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_28"];
+        get: operations["list_29"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10419,7 +10505,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_29"];
+        get: operations["list_30"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10515,7 +10601,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_30"];
+        get: operations["list_31"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10739,7 +10825,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_31"];
+        get: operations["list_32"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10947,7 +11033,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_32"];
+        get: operations["list_33"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11347,7 +11433,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_33"];
+        get: operations["list_34"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12144,6 +12230,66 @@ export interface components {
             effectiveTo?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        SettlementPayeeUpsertRequest: {
+            payeeType: string;
+            category: string;
+            payeeName: string;
+            supplierId?: string;
+            /** Format: int64 */
+            siteContractId?: number;
+            deviceId?: string;
+            contactName?: string;
+            contactPhone?: string;
+            status?: string;
+            remark?: string;
+        };
+        ApiResponseSettlementPayeeDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SettlementPayeeDto"];
+        };
+        SettlementPayeeAccountDto: {
+            /** Format: int64 */
+            accountId?: number;
+            /** Format: int64 */
+            payeeId?: number;
+            channel?: string;
+            accountType?: string;
+            accountName?: string;
+            accountNoMask?: string;
+            bankName?: string;
+            bankProvince?: string;
+            bankCity?: string;
+            bankBranch?: string;
+            bankCode?: string;
+            isDefault?: boolean;
+            status?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        SettlementPayeeDto: {
+            /** Format: int64 */
+            payeeId?: number;
+            payeeType?: string;
+            category?: string;
+            payeeName?: string;
+            supplierId?: string;
+            /** Format: int64 */
+            siteContractId?: number;
+            deviceId?: string;
+            contactName?: string;
+            contactPhone?: string;
+            status?: string;
+            remark?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            accounts?: components["schemas"]["SettlementPayeeAccountDto"][];
         };
         UpdateScheduledTaskMetaRequest: {
             taskName: string;
@@ -14196,6 +14342,13 @@ export interface components {
             amountCents: number;
             notes?: string;
             idempotencyKey: string;
+            /** Format: int64 */
+            payeeId: number;
+            /** Format: int64 */
+            payeeAccountId: number;
+            voucherNo: string;
+            /** Format: date-time */
+            paidAt: string;
         };
         ApiResponseSupplierPayableDto: {
             /** Format: int32 */
@@ -14240,6 +14393,17 @@ export interface components {
             /** Format: int64 */
             operatorId?: number;
             notes?: string;
+            /** Format: int64 */
+            payeeId?: number;
+            /** Format: int64 */
+            payeeAccountId?: number;
+            payeeNameSnapshot?: string;
+            accountNameSnapshot?: string;
+            accountNoMaskSnapshot?: string;
+            channelSnapshot?: string;
+            voucherNo?: string;
+            /** Format: date-time */
+            paidAt?: string;
             /** Format: date-time */
             createdAt?: string;
         };
@@ -14294,6 +14458,14 @@ export interface components {
             paidBy?: number;
             paidVoucherNo?: string;
             paidRemark?: string;
+            /** Format: int64 */
+            payeeId?: number;
+            /** Format: int64 */
+            payeeAccountId?: number;
+            payeeNameSnapshot?: string;
+            accountNameSnapshot?: string;
+            accountNoMaskSnapshot?: string;
+            channelSnapshot?: string;
             remark?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -14301,7 +14473,13 @@ export interface components {
             updatedAt?: string;
         };
         MarkSiteRentBillPaidRequest: {
-            voucherNo?: string;
+            /** Format: int64 */
+            payeeId: number;
+            /** Format: int64 */
+            payeeAccountId: number;
+            voucherNo: string;
+            /** Format: date-time */
+            paidAt: string;
             remark?: string;
         };
         GenerateMonthlyFeeBillsRequest: {
@@ -14312,6 +14490,26 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["SiteRentBillDto"][];
+        };
+        SettlementPayeeAccountUpsertRequest: {
+            /** Format: int64 */
+            payeeId: number;
+            channel: string;
+            accountType: string;
+            accountName: string;
+            accountNo: string;
+            bankName?: string;
+            bankProvince?: string;
+            bankCity?: string;
+            bankBranch?: string;
+            bankCode?: string;
+            asDefault?: boolean;
+        };
+        ApiResponseSettlementPayeeAccountDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SettlementPayeeAccountDto"];
         };
         ApiResponseItem: {
             /** Format: int32 */
@@ -15022,6 +15220,16 @@ export interface components {
             status?: string;
             /** Format: date-time */
             settledAt?: string;
+            remark?: string;
+        };
+        OfflineSettlementRequest: {
+            /** Format: int64 */
+            payeeId: number;
+            /** Format: int64 */
+            payeeAccountId: number;
+            voucherNo: string;
+            /** Format: date-time */
+            paidAt: string;
             remark?: string;
         };
         ApiResponseLineWithdrawRequestDto: {
@@ -17400,6 +17608,12 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
+        ApiResponseListSettlementPayeeDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SettlementPayeeDto"][];
+        };
         ApiResponseSummary: {
             /** Format: int32 */
             code?: number;
@@ -18289,6 +18503,20 @@ export interface components {
             status?: string;
             /** Format: date-time */
             settledAt?: string;
+            /** Format: int64 */
+            payeeId?: number;
+            /** Format: int64 */
+            payeeAccountId?: number;
+            payeeNameSnapshot?: string;
+            accountNameSnapshot?: string;
+            accountNoMaskSnapshot?: string;
+            channelSnapshot?: string;
+            /** Format: int64 */
+            settledBy?: number;
+            voucherNo?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            paymentRemark?: string;
             remark?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -21617,6 +21845,32 @@ export interface operations {
             };
         };
     };
+    update_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payeeId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettlementPayeeUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSettlementPayeeDto"];
+                };
+            };
+        };
+    };
     updateMeta: {
         parameters: {
             query?: never;
@@ -22289,7 +22543,7 @@ export interface operations {
             };
         };
     };
-    update_2: {
+    update_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -22363,7 +22617,7 @@ export interface operations {
             };
         };
     };
-    update_3: {
+    update_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -22437,7 +22691,7 @@ export interface operations {
             };
         };
     };
-    update_4: {
+    update_5: {
         parameters: {
             query?: never;
             header?: never;
@@ -22925,7 +23179,7 @@ export interface operations {
             };
         };
     };
-    update_5: {
+    update_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -25806,7 +26060,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["MarkSiteRentBillPaidRequest"];
             };
@@ -25873,6 +26127,129 @@ export interface operations {
             };
         };
     };
+    list_5: {
+        parameters: {
+            query?: {
+                category?: string;
+                status?: string;
+                keyword?: string;
+                supplierId?: string;
+                siteContractId?: number;
+                deviceId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListSettlementPayeeDto"];
+                };
+            };
+        };
+    };
+    create_5: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettlementPayeeUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSettlementPayeeDto"];
+                };
+            };
+        };
+    };
+    createAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payeeId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettlementPayeeAccountUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSettlementPayeeAccountDto"];
+                };
+            };
+        };
+    };
+    disableAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payeeId: number;
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
+    setDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payeeId: number;
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSettlementPayeeAccountDto"];
+                };
+            };
+        };
+    };
     summary: {
         parameters: {
             query?: never;
@@ -25895,7 +26272,7 @@ export interface operations {
             };
         };
     };
-    create_5: {
+    create_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -25970,7 +26347,7 @@ export interface operations {
             };
         };
     };
-    list_5: {
+    list_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -25990,7 +26367,7 @@ export interface operations {
             };
         };
     };
-    create_6: {
+    create_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -26198,7 +26575,7 @@ export interface operations {
             };
         };
     };
-    list_6: {
+    list_7: {
         parameters: {
             query?: {
                 status?: string;
@@ -26225,7 +26602,7 @@ export interface operations {
             };
         };
     };
-    create_7: {
+    create_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -26789,7 +27166,7 @@ export interface operations {
             };
         };
     };
-    create_8: {
+    create_9: {
         parameters: {
             query?: never;
             header?: never;
@@ -26948,7 +27325,7 @@ export interface operations {
             };
         };
     };
-    list_7: {
+    list_8: {
         parameters: {
             query: {
                 ownerType: string;
@@ -26971,7 +27348,7 @@ export interface operations {
             };
         };
     };
-    create_9: {
+    create_10: {
         parameters: {
             query?: never;
             header?: never;
@@ -27021,7 +27398,7 @@ export interface operations {
             };
         };
     };
-    setDefault: {
+    setDefault_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -27233,7 +27610,7 @@ export interface operations {
             };
         };
     };
-    list_8: {
+    list_9: {
         parameters: {
             query?: {
                 q?: string;
@@ -27560,7 +27937,7 @@ export interface operations {
             };
         };
     };
-    list_9: {
+    list_10: {
         parameters: {
             query?: {
                 merchantId?: string;
@@ -27584,7 +27961,7 @@ export interface operations {
             };
         };
     };
-    create_10: {
+    create_11: {
         parameters: {
             query?: never;
             header?: never;
@@ -27691,7 +28068,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfflineSettlementRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -27800,7 +28181,7 @@ export interface operations {
             };
         };
     };
-    list_10: {
+    list_11: {
         parameters: {
             query?: never;
             header?: never;
@@ -27820,7 +28201,7 @@ export interface operations {
             };
         };
     };
-    create_11: {
+    create_12: {
         parameters: {
             query?: never;
             header?: never;
@@ -27866,7 +28247,7 @@ export interface operations {
             };
         };
     };
-    list_11: {
+    list_12: {
         parameters: {
             query?: {
                 managerId?: number;
@@ -27891,7 +28272,7 @@ export interface operations {
             };
         };
     };
-    create_12: {
+    create_13: {
         parameters: {
             query?: never;
             header?: never;
@@ -27915,7 +28296,7 @@ export interface operations {
             };
         };
     };
-    list_12: {
+    list_13: {
         parameters: {
             query?: {
                 status?: string;
@@ -27940,7 +28321,7 @@ export interface operations {
             };
         };
     };
-    create_13: {
+    create_14: {
         parameters: {
             query?: never;
             header?: never;
@@ -30200,7 +30581,7 @@ export interface operations {
             };
         };
     };
-    list_13: {
+    list_14: {
         parameters: {
             query?: never;
             header?: never;
@@ -30220,7 +30601,7 @@ export interface operations {
             };
         };
     };
-    create_14: {
+    create_15: {
         parameters: {
             query?: never;
             header?: never;
@@ -30625,7 +31006,7 @@ export interface operations {
             };
         };
     };
-    list_14: {
+    list_15: {
         parameters: {
             query?: {
                 status?: string;
@@ -30649,7 +31030,7 @@ export interface operations {
             };
         };
     };
-    create_15: {
+    create_16: {
         parameters: {
             query?: never;
             header?: never;
@@ -32662,7 +33043,7 @@ export interface operations {
             };
         };
     };
-    update_6: {
+    update_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -32712,7 +33093,7 @@ export interface operations {
             };
         };
     };
-    update_7: {
+    update_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -33499,7 +33880,7 @@ export interface operations {
             };
         };
     };
-    list_15: {
+    list_16: {
         parameters: {
             query?: {
                 page?: number;
@@ -33624,7 +34005,7 @@ export interface operations {
             };
         };
     };
-    list_16: {
+    list_17: {
         parameters: {
             query?: {
                 status?: string;
@@ -33648,7 +34029,7 @@ export interface operations {
             };
         };
     };
-    list_17: {
+    list_18: {
         parameters: {
             query?: {
                 page?: number;
@@ -34368,7 +34749,7 @@ export interface operations {
             };
         };
     };
-    list_18: {
+    list_19: {
         parameters: {
             query?: never;
             header?: never;
@@ -34452,7 +34833,7 @@ export interface operations {
             };
         };
     };
-    list_19: {
+    list_20: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -35479,7 +35860,7 @@ export interface operations {
             };
         };
     };
-    list_20: {
+    list_21: {
         parameters: {
             query?: {
                 status?: string;
@@ -35546,7 +35927,7 @@ export interface operations {
             };
         };
     };
-    list_21: {
+    list_22: {
         parameters: {
             query?: {
                 keyword?: string;
@@ -35655,7 +36036,7 @@ export interface operations {
             };
         };
     };
-    list_22: {
+    list_23: {
         parameters: {
             query?: {
                 merchantId?: string;
@@ -35679,7 +36060,7 @@ export interface operations {
             };
         };
     };
-    list_23: {
+    list_24: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -35702,7 +36083,7 @@ export interface operations {
             };
         };
     };
-    list_24: {
+    list_25: {
         parameters: {
             query?: {
                 status?: string;
@@ -36098,7 +36479,7 @@ export interface operations {
             };
         };
     };
-    list_25: {
+    list_26: {
         parameters: {
             query?: {
                 status?: string;
@@ -36676,7 +37057,7 @@ export interface operations {
             };
         };
     };
-    list_26: {
+    list_27: {
         parameters: {
             query?: {
                 status?: string;
@@ -37317,7 +37698,7 @@ export interface operations {
             };
         };
     };
-    list_27: {
+    list_28: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -37490,7 +37871,7 @@ export interface operations {
             };
         };
     };
-    list_28: {
+    list_29: {
         parameters: {
             query?: {
                 status?: string;
@@ -38590,7 +38971,7 @@ export interface operations {
             };
         };
     };
-    list_29: {
+    list_30: {
         parameters: {
             query?: {
                 limit?: number;
@@ -38715,7 +39096,7 @@ export interface operations {
             };
         };
     };
-    list_30: {
+    list_31: {
         parameters: {
             query?: {
                 status?: string;
@@ -39032,7 +39413,7 @@ export interface operations {
             };
         };
     };
-    list_31: {
+    list_32: {
         parameters: {
             query?: never;
             header?: never;
@@ -39316,7 +39697,7 @@ export interface operations {
             };
         };
     };
-    list_32: {
+    list_33: {
         parameters: {
             query?: {
                 limit?: number;
@@ -39839,7 +40220,7 @@ export interface operations {
             };
         };
     };
-    list_33: {
+    list_34: {
         parameters: {
             query?: never;
             header?: never;

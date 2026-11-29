@@ -22,6 +22,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -41,6 +42,9 @@ import static org.mockito.Mockito.when;
 class SupplierPayableServiceTest {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private static final Instant PAID_AT = Instant.parse("2026-11-28T02:00:00Z");
+    private static final SettlementPayeeService.OfflinePayeeSnapshot PAYEE =
+            new SettlementPayeeService.OfflinePayeeSnapshot(41L, 42L, "测试供应商", "测试供应商", "****1234", "BANK");
 
     @Mock private PermissionService permissionService;
     @Mock private SupplierPayableMapper payableRepository;
@@ -49,6 +53,7 @@ class SupplierPayableServiceTest {
     @Mock private SupplierMapper supplierRepository;
     @Mock private WarehouseMapper warehouseRepository;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private SettlementPayeeService settlementPayeeService;
 
     private SupplierPayableService service;
 
@@ -56,10 +61,12 @@ class SupplierPayableServiceTest {
     void setUp() {
         service = new SupplierPayableService(permissionService, payableRepository,
                 paymentRepository, entryRepository, supplierRepository, warehouseRepository,
-                distributedLockService, null);
+                distributedLockService, settlementPayeeService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
         when(paymentRepository.insertIfAbsent(any())).thenReturn(1);
+        when(settlementPayeeService.resolveForOffline(41L, 42L, "SUP-001", null, null))
+                .thenReturn(PAYEE);
     }
 
     @Test
@@ -122,7 +129,7 @@ class SupplierPayableServiceTest {
         SupplierPayable existing = payable(10000L, 0L, "UNPAID");
         when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
 
-        service.pay(1L, 1L, new PaySupplierRequest(10000L, "对公转账", "PAY-FULL"));
+        service.pay(1L, 1L, payRequest(10000L, "对公转账", "PAY-FULL"));
 
         assertEquals(10000L, existing.getPaidAmountCents());
         assertEquals("PAID", existing.getStatus());
@@ -130,6 +137,11 @@ class SupplierPayableServiceTest {
         verify(paymentRepository).insertIfAbsent(captor.capture());
         assertEquals(10000L, captor.getValue().getAmountCents());
         assertEquals(1L, captor.getValue().getPayableId());
+        assertEquals(41L, captor.getValue().getPayeeId());
+        assertEquals(42L, captor.getValue().getPayeeAccountId());
+        assertEquals("****1234", captor.getValue().getAccountNoMaskSnapshot());
+        assertEquals("VOUCHER-1", captor.getValue().getVoucherNo());
+        assertEquals(PAID_AT, captor.getValue().getPaidAt());
     }
 
     @Test
@@ -137,7 +149,7 @@ class SupplierPayableServiceTest {
         SupplierPayable existing = payable(10000L, 0L, "UNPAID");
         when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
 
-        service.pay(1L, 1L, new PaySupplierRequest(4000L, null, "PAY-PARTIAL"));
+        service.pay(1L, 1L, payRequest(4000L, null, "PAY-PARTIAL"));
 
         assertEquals("PARTIAL", existing.getStatus());
         assertEquals(4000L, existing.getPaidAmountCents());
@@ -149,21 +161,18 @@ class SupplierPayableServiceTest {
         when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
 
         assertThrows(ResponseStatusException.class,
-                () -> service.pay(1L, 1L, new PaySupplierRequest(6000L, null, "PAY-OVER")));
+                () -> service.pay(1L, 1L, payRequest(6000L, null, "PAY-OVER")));
     }
 
     @Test
     void pay_shouldReturnExistingWhenIdempotencyKeyRepeats() {
         SupplierPayable existing = payable(10000L, 5000L, "PARTIAL");
-        SupplierPayment prior = new SupplierPayment();
-        prior.setPaymentId(9L);
-        prior.setPayableId(1L);
-        prior.setAmountCents(5000L);
+        SupplierPayment prior = priorPayment(1L, 5000L);
         when(paymentRepository.findByIdempotencyKey("PAY-1")).thenReturn(Optional.of(prior));
         when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
         when(payableRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-        var dto = service.pay(1L, 1L, new PaySupplierRequest(5000L, "retry", "PAY-1"));
+        var dto = service.pay(1L, 1L, payRequest(5000L, "retry", "PAY-1"));
 
         assertEquals(5000L, dto.balanceCents());
         verify(paymentRepository, org.mockito.Mockito.never()).insertIfAbsent(any());
@@ -172,7 +181,7 @@ class SupplierPayableServiceTest {
     @Test
     void pay_shouldRejectBlankIdempotencyKey() {
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service.pay(1L, 1L, new PaySupplierRequest(1000L, null, "  ")));
+                () -> service.pay(1L, 1L, payRequest(1000L, null, "  ")));
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
     }
@@ -180,7 +189,7 @@ class SupplierPayableServiceTest {
     @Test
     void pay_shouldRejectOverlongIdempotencyKeyWithoutTruncation() {
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service.pay(1L, 1L, new PaySupplierRequest(1000L, null, "K".repeat(65))));
+                () -> service.pay(1L, 1L, payRequest(1000L, null, "K".repeat(65))));
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
     }
@@ -194,7 +203,7 @@ class SupplierPayableServiceTest {
         when(payableRepository.findById(1L)).thenReturn(Optional.of(existing));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service.pay(1L, 1L, new PaySupplierRequest(4000L, null, "PAY-1")));
+                () -> service.pay(1L, 1L, payRequest(4000L, null, "PAY-1")));
 
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
     }
@@ -207,7 +216,46 @@ class SupplierPayableServiceTest {
         when(payableRepository.findById(2L)).thenReturn(Optional.of(payable(10000L, 5000L, "PARTIAL")));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service.pay(1L, 1L, new PaySupplierRequest(5000L, null, "PAY-1")));
+                () -> service.pay(1L, 1L, payRequest(5000L, null, "PAY-1")));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+    }
+
+    @Test
+    void pay_shouldRejectSameKeyWithDifferentPayee() {
+        SupplierPayable existing = payable(10000L, 5000L, "PARTIAL");
+        when(paymentRepository.findByIdempotencyKey("PAY-1")).thenReturn(Optional.of(priorPayment(1L, 5000L)));
+        when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.pay(1L, 1L, new PaySupplierRequest(5000L, null, "PAY-1",
+                        43L, 42L, "VOUCHER-1", PAID_AT)));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+    }
+
+    @Test
+    void pay_shouldRejectSameKeyWithDifferentVoucher() {
+        SupplierPayable existing = payable(10000L, 5000L, "PARTIAL");
+        when(paymentRepository.findByIdempotencyKey("PAY-1")).thenReturn(Optional.of(priorPayment(1L, 5000L)));
+        when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.pay(1L, 1L, new PaySupplierRequest(5000L, null, "PAY-1",
+                        41L, 42L, "VOUCHER-2", PAID_AT)));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+    }
+
+    @Test
+    void pay_shouldRejectSameKeyWithDifferentPaidAt() {
+        SupplierPayable existing = payable(10000L, 5000L, "PARTIAL");
+        when(paymentRepository.findByIdempotencyKey("PAY-1")).thenReturn(Optional.of(priorPayment(1L, 5000L)));
+        when(payableRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.pay(1L, 1L, new PaySupplierRequest(5000L, null, "PAY-1",
+                        41L, 42L, "VOUCHER-1", PAID_AT.plusSeconds(60))));
 
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
     }
@@ -222,7 +270,7 @@ class SupplierPayableServiceTest {
         when(paymentRepository.insertIfAbsent(any())).thenReturn(0);
         when(payableRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-        service.pay(1L, 1L, new PaySupplierRequest(4000L, null, "PAY-RACE"));
+        service.pay(1L, 1L, payRequest(4000L, null, "PAY-RACE"));
 
         assertEquals(0L, existing.getPaidAmountCents());
         verify(payableRepository, org.mockito.Mockito.never()).save(any());
@@ -270,7 +318,16 @@ class SupplierPayableServiceTest {
         prior.setPaymentId(9L);
         prior.setPayableId(payableId);
         prior.setAmountCents(amountCents);
+        prior.setPayeeId(41L);
+        prior.setPayeeAccountId(42L);
+        prior.setVoucherNo("VOUCHER-1");
+        prior.setPaidAt(PAID_AT);
         return prior;
+    }
+
+    private static PaySupplierRequest payRequest(long amountCents, String notes, String idempotencyKey) {
+        return new PaySupplierRequest(amountCents, notes, idempotencyKey,
+                41L, 42L, "VOUCHER-1", PAID_AT);
     }
 
     private static PurchaseOrder order() {

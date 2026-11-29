@@ -35,6 +35,7 @@ class MachinePayeeBillConfigGuardTest {
     @Mock private MachinePositionConfigMapper configMapper;
     @Mock private MachinePayeeBillMapper billMapper;
     @Mock private MerchantScopeService merchantScopeService;
+    @Mock private SettlementPayeeService settlementPayeeService;
 
     private MachinePayeeBillService service;
 
@@ -43,8 +44,18 @@ class MachinePayeeBillConfigGuardTest {
     @BeforeEach
     void setUp() {
         service = new MachinePayeeBillService(configMapper, billMapper, null, adminAuditService,
-                merchantScopeService);
+                merchantScopeService, settlementPayeeService);
+        when(settlementPayeeService.resolveForOffline(41L, 42L, null, null, "DEV-1"))
+                .thenReturn(new SettlementPayeeService.OfflinePayeeSnapshot(
+                        41L, 42L, "场地方", "场地方", "****5678", "BANK"));
         when(configMapper.selectById("DEV-1")).thenReturn(null);
+    }
+
+    private static final java.time.Instant PAID_AT = java.time.Instant.parse("2026-10-31T02:00:00Z");
+
+    private static com.aicabinet.common.dto.OfflineSettlementRequest offlineRequest() {
+        return new com.aicabinet.common.dto.OfflineSettlementRequest(
+                41L, 42L, "V1", PAID_AT, "线下转账");
     }
 
     private MachinePositionConfig cfg(int shareBps, String type, long electric, int enabled, String payee) {
@@ -122,12 +133,35 @@ class MachinePayeeBillConfigGuardTest {
     void settle_idempotentOnAlreadySettled_noDuplicateAudit() {
         MachinePayeeBill settled = new MachinePayeeBill();
         settled.setBillId(7L);
+        settled.setDeviceId("DEV-1");
         settled.setBillMonth("2026-10");
         settled.setStatus("SETTLED");
         when(billMapper.findByIdForUpdateRaw(7L)).thenReturn(settled);
 
-        service.settle(9L, 7L);
+        service.settle(9L, 7L, offlineRequest());
 
+        verify(billMapper, never()).updateById(any());
+        verify(adminAuditService, never()).appendLog(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void settle_alreadySettledWithDifferentVoucher_rejected() {
+        MachinePayeeBill settled = new MachinePayeeBill();
+        settled.setBillId(7L);
+        settled.setDeviceId("DEV-1");
+        settled.setBillMonth("2026-10");
+        settled.setStatus("SETTLED");
+        settled.setPayeeId(41L);
+        settled.setPayeeAccountId(42L);
+        settled.setVoucherNo("V1");
+        settled.setPaidAt(PAID_AT);
+        when(billMapper.findByIdForUpdateRaw(7L)).thenReturn(settled);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.settle(9L, 7L, new com.aicabinet.common.dto.OfflineSettlementRequest(
+                        41L, 42L, "V2", PAID_AT, null)));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
         verify(billMapper, never()).updateById(any());
         verify(adminAuditService, never()).appendLog(any(), any(), any(), any(), any());
     }
@@ -136,17 +170,22 @@ class MachinePayeeBillConfigGuardTest {
     void settle_usesRowLockRead_notPlainSelectById() {
         MachinePayeeBill bill = new MachinePayeeBill();
         bill.setBillId(8L);
+        bill.setDeviceId("DEV-1");
         bill.setBillMonth("2026-10");
         bill.setStatus("PENDING");
         when(billMapper.findByIdForUpdateRaw(8L)).thenReturn(bill);
 
-        service.settle(9L, 8L);
+        service.settle(9L, 8L, offlineRequest());
 
         // R16-MA-175：读必须走 FOR UPDATE 行锁（并发双击结清的竞态收口）
         verify(billMapper).findByIdForUpdateRaw(8L);
         verify(billMapper, never()).selectById(8L);
         verify(billMapper).updateById(bill);
         assertEquals("SETTLED", bill.getStatus());
+        assertEquals(41L, bill.getPayeeId());
+        assertEquals("****5678", bill.getAccountNoMaskSnapshot());
+        assertEquals("V1", bill.getVoucherNo());
+        assertEquals(PAID_AT, bill.getPaidAt());
     }
 
     @Test

@@ -26,6 +26,12 @@ public record SiteRentBillDto(
         String paidVoucherNo,
         /** 付款备注（V309 新增；历史账单为 null） */
         String paidRemark,
+        Long payeeId,
+        Long payeeAccountId,
+        String payeeNameSnapshot,
+        String accountNameSnapshot,
+        String accountNoMaskSnapshot,
+        String channelSnapshot,
         String remark,
         Instant createdAt,
         Instant updatedAt

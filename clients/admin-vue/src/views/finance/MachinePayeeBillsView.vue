@@ -62,6 +62,14 @@
             </el-table-column>
             <el-table-column prop="payeeName" label="收款人（场地方）" width="130" />
             <el-table-column prop="payeePhone" label="电话" width="130" />
+            <el-table-column label="付款凭证" min-width="140">
+              <template #default="{ row }">{{ row.voucherNo || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="实际付款时间" min-width="170">
+              <template #default="{ row }">{{
+                row.paidAt ? formatDateTime(row.paidAt) : '—'
+              }}</template>
+            </el-table-column>
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'SETTLED' ? 'success' : 'warning'" size="small">
@@ -139,6 +147,47 @@
       </el-tabs>
     </el-card>
 
+    <!-- 线下付款登记 -->
+    <el-dialog v-model="settleDialogVisible" title="登记线下付款并结清" width="620px">
+      <el-form label-width="110px">
+        <el-form-item label="账单"
+          >{{ settleTarget?.billMonth }} ·
+          {{ feeTypeText(settleTarget?.feeType || '') }}</el-form-item
+        >
+        <el-form-item label="应付金额">{{ yuan(settleTarget?.amountCents || 0) }}</el-form-item>
+        <SettlementPayeePicker
+          :model-value="settleSelection"
+          :categories="['SITE', 'OPERATOR']"
+          :device-id="settleTarget?.deviceId"
+          @update:model-value="settleSelection = $event"
+        />
+        <el-form-item label="付款凭证号" required>
+          <el-input
+            v-model="settleForm.voucherNo"
+            maxlength="128"
+            placeholder="银行流水号/转账凭证号"
+          />
+        </el-form-item>
+        <el-form-item label="实际付款时间" required>
+          <el-date-picker
+            v-model="settleForm.paidAt"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="备注"
+          ><el-input v-model="settleForm.remark" type="textarea" :rows="2" maxlength="500"
+        /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="settleDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="settleSaving" @click="submitSettle"
+          >确认登记并结清</el-button
+        >
+      </template>
+    </el-dialog>
+
     <!-- 手动出账 -->
     <el-dialog v-model="generateDialogVisible" title="手动出账" width="420px">
       <el-form label-width="120px">
@@ -162,7 +211,7 @@
 <script setup lang="ts">
 import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
 import { computed, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { Check } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
 import { errorMessage } from '@/utils/error-message';
@@ -170,6 +219,8 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import SettlementPayeePicker from '@/components/SettlementPayeePicker.vue';
+import { formatDateTime } from '@aicabinet/shared-uni/format';
 
 interface MachinePayeeBill {
   billId: number;
@@ -181,6 +232,10 @@ interface MachinePayeeBill {
   payeeName: string;
   payeePhone: string | null;
   status: string;
+  voucherNo?: string | null;
+  paidAt?: string | null;
+  settledBy?: number | null;
+  paymentRemark?: string | null;
   remark: string | null;
 }
 interface MachinePositionConfig {
@@ -231,23 +286,56 @@ function rowActions(row: MachinePayeeBill): CrudRowAction[] {
 
 async function onRowAction(payload: { key: string; row: MachinePayeeBill }): Promise<void> {
   if (payload.key !== 'settle') return;
-  // R2-A3：结清=线下已收款的确认动作，误点会把账单置为不可再收，必须二次确认；
-  // 且 MessageBox 的 reject('cancel') 不能裸冒泡（会被 PageErrorBoundary 当页面异常）。
-  const ok = await ElMessageBox.confirm(
-    `确认把账单 ${payload.row.billId}（${payload.row.billMonth ?? ''}）标记为已结清？` +
-      '系统不校验线下是否真收到款，标记后不可撤回。',
-    '确认结清',
-    { type: 'warning', confirmButtonText: '确认结清', cancelButtonText: '取消' }
-  )
-    .then(() => true)
-    .catch(() => false);
-  if (!ok) return;
+  settleTarget.value = payload.row;
+  settleSelection.value = { payeeId: null, payeeAccountId: null };
+  const now = new Date();
+  settleForm.value = {
+    voucherNo: '',
+    paidAt: new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16),
+    remark: ''
+  };
+  settleDialogVisible.value = true;
+}
+
+const settleDialogVisible = ref(false);
+const settleSaving = ref(false);
+const settleTarget = ref<MachinePayeeBill | null>(null);
+const settleSelection = ref<{ payeeId: number | null; payeeAccountId: number | null }>({
+  payeeId: null,
+  payeeAccountId: null
+});
+const settleForm = ref({ voucherNo: '', paidAt: '', remark: '' });
+
+async function submitSettle(): Promise<void> {
+  if (!settleTarget.value) return;
+  if (!settleSelection.value.payeeId || !settleSelection.value.payeeAccountId) {
+    ElMessage.warning('请选择收款方与收款账户');
+    return;
+  }
+  if (!settleForm.value.voucherNo.trim()) {
+    ElMessage.warning('请填写付款凭证号');
+    return;
+  }
+  if (!settleForm.value.paidAt) {
+    ElMessage.warning('请选择实际付款时间');
+    return;
+  }
+  settleSaving.value = true;
   try {
-    await api.request(AdminEndpoints.machinePayeeBillSettle(payload.row.billId), 'POST');
-    ElMessage.success('已标记结清（线下收款后）');
+    await api.request(AdminEndpoints.machinePayeeBillSettle(settleTarget.value.billId), 'POST', {
+      payeeId: settleSelection.value.payeeId,
+      payeeAccountId: settleSelection.value.payeeAccountId,
+      voucherNo: settleForm.value.voucherNo.trim(),
+      paidAt: new Date(settleForm.value.paidAt).toISOString(),
+      remark: settleForm.value.remark.trim() || null
+    });
+    ElMessage.success('线下付款已登记并结清');
+    settleDialogVisible.value = false;
     await crud.load();
   } catch (e) {
-    ElMessage.error(errorMessage(e, '标记结清失败'));
+    ElMessage.error(errorMessage(e, '登记并结清失败'));
+  } finally {
+    settleSaving.value = false;
   }
 }
 

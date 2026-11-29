@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -33,13 +34,18 @@ class SiteRentBillRowLockTest {
     @Mock private AdminAuditService auditService;
     @Mock private DistributedLockService distributedLockService;
     @Mock private FeeBillMonthResolver monthResolver;
+    @Mock private SettlementPayeeService settlementPayeeService;
 
     private SiteRentBillService service;
 
     @BeforeEach
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
-                permissionService, auditService, distributedLockService, monthResolver);
+                permissionService, auditService, distributedLockService, monthResolver,
+                settlementPayeeService);
+        lenient().when(settlementPayeeService.resolveForOffline(41L, 42L, null, 3L, null))
+                .thenReturn(new SettlementPayeeService.OfflinePayeeSnapshot(
+                        41L, 42L, "收款方", "收款方", "****1234", "BANK"));
         doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         doNothing().when(auditService).appendLog(anyLong(), anyString(), anyString(), anyString(), anyString());
     }
@@ -47,6 +53,7 @@ class SiteRentBillRowLockTest {
     private SiteRentBill bill(String status) {
         SiteRentBill b = new SiteRentBill();
         b.setBillId(9L);
+        b.setContractId(3L);
         b.setBillMonth("2026-08");
         b.setAmountCents(500000);
         b.setStatus(status);
@@ -58,7 +65,7 @@ class SiteRentBillRowLockTest {
         when(billMapper.selectByIdForUpdate(9L)).thenReturn(Optional.of(bill("UNPAID")));
         when(billMapper.updateById(any())).thenReturn(1);
 
-        service.markPaid(1L, 9L);
+        service.markPaid(1L, 9L, 41L, 42L, "V1", java.time.Instant.now().minusSeconds(60), null);
 
         verify(billMapper).selectByIdForUpdate(9L);
         verify(billMapper).updateById(any(SiteRentBill.class));

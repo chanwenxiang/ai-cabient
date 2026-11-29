@@ -125,6 +125,35 @@
           style="width: 100%"
         />
       </el-form-item>
+      <SettlementPayeePicker
+        :model-value="{
+          payeeId: paymentForm.payeeId,
+          payeeAccountId: paymentForm.payeeAccountId
+        }"
+        :categories="['SUPPLIER']"
+        :supplier-id="String(payTarget.supplierId || '')"
+        @update:model-value="
+          (value) => {
+            paymentForm.payeeId = value.payeeId;
+            paymentForm.payeeAccountId = value.payeeAccountId;
+          }
+        "
+      />
+      <el-form-item label="付款凭证号" required>
+        <el-input
+          v-model="paymentForm.voucherNo"
+          maxlength="128"
+          placeholder="银行流水号/转账凭证号"
+        />
+      </el-form-item>
+      <el-form-item label="实际付款时间" required>
+        <el-date-picker
+          v-model="paymentForm.paidAt"
+          type="datetime"
+          value-format="YYYY-MM-DDTHH:mm"
+          style="width: 100%"
+        />
+      </el-form-item>
       <el-form-item label="备注"
         ><el-input v-model="paymentForm.notes" maxlength="200"
       /></el-form-item>
@@ -213,6 +242,7 @@
 <script setup lang="ts">
 import { dictOptions } from '@aicabinet/shared-dict';
 import AddressPicker from '@/components/AddressPicker.vue';
+import SettlementPayeePicker from '@/components/SettlementPayeePicker.vue';
 import type { WarehouseEntityRow } from '@/composables/warehouse/useWarehouseEntityDialogs';
 import { yuanText } from '@/utils/display';
 

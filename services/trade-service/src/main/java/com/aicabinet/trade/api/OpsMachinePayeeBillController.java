@@ -1,11 +1,13 @@
 package com.aicabinet.trade.api;
 
 import com.aicabinet.common.dto.ApiResponse;
+import com.aicabinet.common.dto.OfflineSettlementRequest;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.domain.MachinePayeeBill;
 import com.aicabinet.trade.domain.MachinePositionConfig;
 import com.aicabinet.trade.service.MachinePayeeBillService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
@@ -65,11 +67,12 @@ public class OpsMachinePayeeBillController {
         return ApiResponse.ok(billService.generateMonthly(operatorId, month));
     }
 
-    @Operation(summary = "标记结清（线下收款后）")
+    @Operation(summary = "登记线下付款并结清")
     @PostMapping("/{billId}/settle")
     @RequiresPermissions("ops:device:edit")
-    public ApiResponse<Void> settle(HttpServletRequest request, @PathVariable Long billId) {
-        billService.settle(operatorId(request), billId);
+    public ApiResponse<Void> settle(HttpServletRequest request, @PathVariable Long billId,
+                                    @Valid @RequestBody OfflineSettlementRequest body) {
+        billService.settle(operatorId(request), billId, body);
         return ApiResponse.ok(null);
     }
 

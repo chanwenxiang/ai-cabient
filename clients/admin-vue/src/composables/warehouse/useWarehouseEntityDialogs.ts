@@ -53,6 +53,11 @@ function localDate() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+function localDateTime() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 /**
  * 主数据与杂项写路径：仓库 / 供应商 CRUD、应付付款、其他入库。
  * 列表加载与筛选项仍留在 WarehouseView。
@@ -90,6 +95,10 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
   const paymentForm = reactive<WarehouseEntityRow>({
     payableId: null,
     amountYuan: 0,
+    payeeId: null,
+    payeeAccountId: null,
+    voucherNo: '',
+    paidAt: '',
     notes: ''
   });
   const payTarget = ref<WarehouseEntityRow>({});
@@ -266,6 +275,10 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     payTarget.value = { ...row };
     paymentForm.payableId = row.payableId;
     paymentForm.amountYuan = centsToYuanNumber(row.balanceCents || 0);
+    paymentForm.payeeId = null;
+    paymentForm.payeeAccountId = null;
+    paymentForm.voucherNo = '';
+    paymentForm.paidAt = localDateTime();
     paymentForm.notes = '';
     const uuid =
       typeof crypto !== 'undefined' && crypto.randomUUID
@@ -279,12 +292,21 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     if (!paymentForm.payableId) return;
     const amountCents = yuanToCents(paymentForm.amountYuan);
     if (amountCents == null || amountCents <= 0) return ElMessage.warning('请输入付款金额');
+    if (!paymentForm.payeeId || !paymentForm.payeeAccountId) {
+      return ElMessage.warning('请选择收款方与收款账户');
+    }
+    if (!paymentForm.voucherNo?.trim()) return ElMessage.warning('请填写付款凭证号');
+    if (!paymentForm.paidAt) return ElMessage.warning('请选择实际付款时间');
     deps.saving.value = true;
     try {
       await api.request(AdminEndpoints.suppliersPayablePay(paymentForm.payableId), 'POST', {
         amountCents,
         notes: paymentForm.notes,
-        idempotencyKey: paymentIdempotencyKey.value
+        idempotencyKey: paymentIdempotencyKey.value,
+        payeeId: Number(paymentForm.payeeId),
+        payeeAccountId: Number(paymentForm.payeeAccountId),
+        voucherNo: paymentForm.voucherNo.trim(),
+        paidAt: new Date(paymentForm.paidAt).toISOString()
       });
       paymentDialog.value = false;
       ElMessage.success('付款登记成功');

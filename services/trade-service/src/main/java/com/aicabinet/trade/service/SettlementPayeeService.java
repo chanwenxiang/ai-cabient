@@ -1,0 +1,393 @@
+package com.aicabinet.trade.service;
+
+import com.aicabinet.common.dto.SettlementPayeeAccountDto;
+import com.aicabinet.common.dto.SettlementPayeeAccountUpsertRequest;
+import com.aicabinet.common.dto.SettlementPayeeDto;
+import com.aicabinet.common.dto.SettlementPayeeUpsertRequest;
+import com.aicabinet.trade.domain.SettlementPayee;
+import com.aicabinet.trade.domain.SettlementPayeeAccount;
+import com.aicabinet.trade.mapper.SettlementPayeeAccountMapper;
+import com.aicabinet.trade.mapper.SettlementPayeeMapper;
+import com.aicabinet.trade.mapper.SiteContractMapper;
+import com.aicabinet.trade.mapper.SupplierMapper;
+import com.aicabinet.trade.mapper.DeviceInfoMapper;
+import com.aicabinet.trade.payout.PayoutFieldCipher;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+@Service
+public class SettlementPayeeService {
+    private static final Set<String> PAYEE_TYPES = Set.of("COMPANY", "PERSONAL");
+    private static final Set<String> CATEGORIES = Set.of("SUPPLIER", "SITE", "OPERATOR", "OTHER");
+    private static final Set<String> CHANNELS = Set.of("ALIPAY", "BANK");
+    private static final Set<String> STATUSES = Set.of("ACTIVE", "DISABLED");
+
+    private final SettlementPayeeMapper payeeMapper;
+    private final SettlementPayeeAccountMapper accountMapper;
+    private final SupplierMapper supplierMapper;
+    private final SiteContractMapper siteContractMapper;
+    private final DeviceInfoMapper deviceInfoMapper;
+    private final MerchantScopeService merchantScopeService;
+    private final PayoutFieldCipher cipher;
+    private final PermissionService permissionService;
+    private final AdminAuditService auditService;
+
+    public SettlementPayeeService(SettlementPayeeMapper payeeMapper,
+                                  SettlementPayeeAccountMapper accountMapper,
+                                  SupplierMapper supplierMapper,
+                                  SiteContractMapper siteContractMapper,
+                                  DeviceInfoMapper deviceInfoMapper,
+                                  MerchantScopeService merchantScopeService,
+                                  PayoutFieldCipher cipher,
+                                  PermissionService permissionService,
+                                  AdminAuditService auditService) {
+        this.payeeMapper = payeeMapper;
+        this.accountMapper = accountMapper;
+        this.supplierMapper = supplierMapper;
+        this.siteContractMapper = siteContractMapper;
+        this.deviceInfoMapper = deviceInfoMapper;
+        this.merchantScopeService = merchantScopeService;
+        this.cipher = cipher;
+        this.permissionService = permissionService;
+        this.auditService = auditService;
+    }
+
+    @Transactional(readOnly = true)
+    public List<SettlementPayeeDto> list(Long operatorId, String category, String status, String keyword,
+                                         String supplierId, Long siteContractId, String deviceId) {
+        permissionService.requirePermission(operatorId, "ops:settlement:view");
+        merchantScopeService.requireDeviceFilter(operatorId, deviceId);
+        return payeeMapper.search(normalize(category), normalize(status), keyword).stream()
+                .filter(p -> supplierId == null || supplierId.equals(p.getSupplierId()))
+                .filter(p -> siteContractId == null || siteContractId.equals(p.getSiteContractId()))
+                .filter(p -> deviceId == null || deviceId.equals(p.getDeviceId())
+                        || ("SITE".equals(p.getCategory()) && siteContractMapper.findById(p.getSiteContractId())
+                                .map(c -> deviceId.equals(c.getDeviceId())).orElse(false)))
+                .map(this::toDto)
+                .toList();
+    }
+
+    @Transactional
+    public SettlementPayeeDto create(Long operatorId, SettlementPayeeUpsertRequest request) {
+        permissionService.requirePermission(operatorId, "ops:settlement:edit");
+        SettlementPayee payee = new SettlementPayee();
+        apply(payee, request, operatorId);
+        payee.setCreatedBy(operatorId);
+        payee.setCreatedAt(Instant.now());
+        payeeMapper.insert(payee);
+        auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_CREATE", "SETTLEMENT_PAYEE",
+                String.valueOf(payee.getPayeeId()), "category=" + payee.getCategory());
+        return toDto(payee);
+    }
+
+    @Transactional
+    public SettlementPayeeDto update(Long operatorId, Long payeeId, SettlementPayeeUpsertRequest request) {
+        permissionService.requirePermission(operatorId, "ops:settlement:edit");
+        SettlementPayee payee = payeeMapper.findByIdForUpdate(payeeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        String previousStatus = payee.getStatus();
+        String previousType = payee.getPayeeType();
+        String previousCategory = payee.getCategory();
+        String previousSupplierId = payee.getSupplierId();
+        Long previousSiteContractId = payee.getSiteContractId();
+        String previousDeviceId = payee.getDeviceId();
+        apply(payee, request, operatorId);
+        if (request.status() == null || request.status().isBlank()) {
+            payee.setStatus(previousStatus);
+        }
+        boolean bindingChanged = !previousType.equals(payee.getPayeeType())
+                || !previousCategory.equals(payee.getCategory())
+                || !java.util.Objects.equals(previousSupplierId, payee.getSupplierId())
+                || !java.util.Objects.equals(previousSiteContractId, payee.getSiteContractId())
+                || !java.util.Objects.equals(previousDeviceId, payee.getDeviceId());
+        if (bindingChanged && !accountMapper.findByPayeeId(payeeId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已有收款账户时不能修改收款方类型或绑定主体");
+        }
+        payee.setUpdatedBy(operatorId);
+        payee.setUpdatedAt(Instant.now());
+        payeeMapper.updateById(payee);
+        if ("DISABLED".equals(payee.getStatus()) && !"DISABLED".equals(previousStatus)) {
+            accountMapper.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<SettlementPayeeAccount>lambdaQuery()
+                    .eq(SettlementPayeeAccount::getPayeeId, payeeId)
+                    .eq(SettlementPayeeAccount::getStatus, "ACTIVE"))
+                    .forEach(account -> {
+                        account.setStatus("DISABLED");
+                        account.setIsDefault(false);
+                        account.setUpdatedBy(operatorId);
+                        account.setUpdatedAt(Instant.now());
+                        accountMapper.updateById(account);
+                    });
+        }
+        auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_UPDATE", "SETTLEMENT_PAYEE",
+                String.valueOf(payeeId), "status=" + payee.getStatus());
+        return toDto(payee);
+    }
+
+    @Transactional
+    public SettlementPayeeAccountDto createAccount(Long operatorId,
+                                                   SettlementPayeeAccountUpsertRequest request) {
+        permissionService.requirePermission(operatorId, "ops:settlement:edit");
+        SettlementPayee payee = payeeMapper.findByIdForUpdate(request.payeeId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        if (!"ACTIVE".equals(payee.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方已停用，不能新增账户");
+        }
+        validateAccount(request, payee.getPayeeType());
+        SettlementPayeeAccount account = new SettlementPayeeAccount();
+        account.setPayeeId(payee.getPayeeId());
+        account.setChannel(request.channel());
+        account.setAccountType(request.accountType());
+        account.setAccountName(request.accountName().trim());
+        account.setAccountNoCipher(cipher.encrypt(request.accountNo().trim()));
+        account.setAccountNoMask(cipher.mask(request.accountNo().trim()));
+        account.setBankName(trimToNull(request.bankName()));
+        account.setBankProvince(trimToNull(request.bankProvince()));
+        account.setBankCity(trimToNull(request.bankCity()));
+        account.setBankBranch(trimToNull(request.bankBranch()));
+        account.setBankCode(trimToNull(request.bankCode()));
+        account.setStatus("ACTIVE");
+        account.setIsDefault(false);
+        account.setCreatedBy(operatorId);
+        account.setCreatedAt(Instant.now());
+        account.setUpdatedAt(Instant.now());
+        boolean first = accountMapper.selectCount(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<SettlementPayeeAccount>lambdaQuery()
+                .eq(SettlementPayeeAccount::getPayeeId, payee.getPayeeId())
+                .eq(SettlementPayeeAccount::getStatus, "ACTIVE")) == 0;
+        boolean makeDefault = Boolean.TRUE.equals(request.asDefault()) || first;
+        accountMapper.insert(account);
+        if (makeDefault) {
+            accountMapper.clearDefault(payee.getPayeeId());
+            account.setIsDefault(true);
+            accountMapper.updateById(account);
+        }
+        auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_ACCOUNT_CREATE", "SETTLEMENT_PAYEE_ACCOUNT",
+                String.valueOf(account.getAccountId()), "payeeId=" + payee.getPayeeId()
+                        + ",channel=" + account.getChannel() + ",mask=" + account.getAccountNoMask());
+        return toAccountDto(account);
+    }
+
+    @Transactional
+    public SettlementPayeeAccountDto setDefault(Long operatorId, Long payeeId, Long accountId) {
+        permissionService.requirePermission(operatorId, "ops:settlement:edit");
+        SettlementPayee payee = payeeMapper.findByIdForUpdate(payeeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        SettlementPayeeAccount account = accountMapper.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
+        if (!payee.getPayeeId().equals(account.getPayeeId()) || !"ACTIVE".equals(account.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账户不属于该收款方或已停用");
+        }
+        accountMapper.clearDefault(payeeId);
+        account.setIsDefault(true);
+        account.setUpdatedBy(operatorId);
+        account.setUpdatedAt(Instant.now());
+        accountMapper.updateById(account);
+        auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_ACCOUNT_DEFAULT", "SETTLEMENT_PAYEE_ACCOUNT",
+                String.valueOf(accountId), "payeeId=" + payeeId);
+        return toAccountDto(account);
+    }
+
+    @Transactional
+    public void disableAccount(Long operatorId, Long payeeId, Long accountId) {
+        permissionService.requirePermission(operatorId, "ops:settlement:edit");
+        SettlementPayeeAccount account = accountMapper.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
+        if (!payeeId.equals(account.getPayeeId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账户不属于该收款方");
+        }
+        if ("DISABLED".equals(account.getStatus())) {
+            return;
+        }
+        account.setStatus("DISABLED");
+        account.setIsDefault(false);
+        account.setUpdatedBy(operatorId);
+        account.setUpdatedAt(Instant.now());
+        accountMapper.updateById(account);
+        auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_ACCOUNT_DISABLE", "SETTLEMENT_PAYEE_ACCOUNT",
+                String.valueOf(accountId), "payeeId=" + payeeId);
+    }
+
+    @Transactional(readOnly = true)
+    public OfflinePayeeSnapshot resolveForOffline(Long payeeId, Long accountId,
+                                                   String supplierId, Long siteContractId, String deviceId) {
+        SettlementPayee payee = payeeMapper.findById(payeeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        SettlementPayeeAccount account = accountMapper.findById(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
+        if (!"ACTIVE".equals(payee.getStatus()) || !"ACTIVE".equals(account.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方或账户已停用");
+        }
+        if (!payee.getPayeeId().equals(account.getPayeeId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款账户不属于所选收款方");
+        }
+        if (!payee.getPayeeType().equals(account.getAccountType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方类型与账户类型不一致");
+        }
+        int subjects = (supplierId != null ? 1 : 0) + (siteContractId != null ? 1 : 0)
+                + (deviceId != null ? 1 : 0);
+        if (subjects != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "付款必须指定且只能指定一个账单主体");
+        }
+        if (supplierId != null) {
+            if (!"SUPPLIER".equals(payee.getCategory()) || !supplierId.equals(payee.getSupplierId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方未绑定当前供应商");
+            }
+        } else if (siteContractId != null) {
+            if (!"SITE".equals(payee.getCategory()) || !siteContractId.equals(payee.getSiteContractId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方未绑定当前场地合同");
+            }
+        } else if ("OPERATOR".equals(payee.getCategory())) {
+            if (!deviceId.equals(payee.getDeviceId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方未绑定当前柜机");
+            }
+        } else if ("SITE".equals(payee.getCategory())) {
+            com.aicabinet.trade.domain.SiteContract contract = siteContractMapper.findById(payee.getSiteContractId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "收款方绑定的场地合同不存在"));
+            if (!deviceId.equals(contract.getDeviceId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方未绑定当前柜机");
+            }
+        } else {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方类别不适用于当前账单");
+        }
+        return new OfflinePayeeSnapshot(payee.getPayeeId(), account.getAccountId(), payee.getPayeeName(),
+                account.getAccountName(), account.getAccountNoMask(), account.getChannel());
+    }
+
+    private void apply(SettlementPayee payee, SettlementPayeeUpsertRequest request, Long operatorId) {
+        payee.setPayeeType(requireOne(request.payeeType(), PAYEE_TYPES, "payeeType"));
+        payee.setCategory(requireOne(request.category(), CATEGORIES, "category"));
+        payee.setPayeeName(required(request.payeeName(), "payeeName", 128));
+        payee.setSupplierId(trimToNull(request.supplierId()));
+        payee.setSiteContractId(request.siteContractId());
+        payee.setDeviceId(trimToNull(request.deviceId()));
+        validateBinding(payee);
+        if ("OPERATOR".equals(payee.getCategory())) {
+            merchantScopeService.requireDeviceAccess(operatorId, payee.getDeviceId());
+        }
+        payee.setContactName(optional(request.contactName(), "contactName", 64));
+        payee.setContactPhone(optional(request.contactPhone(), "contactPhone", 32));
+        payee.setStatus(request.status() == null || request.status().isBlank()
+                ? "ACTIVE" : requireOne(request.status(), STATUSES, "status"));
+        payee.setRemark(optional(request.remark(), "remark", 500));
+        payee.setUpdatedBy(operatorId);
+        payee.setUpdatedAt(Instant.now());
+    }
+
+    private void validateBinding(SettlementPayee payee) {
+        String category = payee.getCategory();
+        if ("SUPPLIER".equals(category)) {
+            if (payee.getSupplierId() == null || payee.getSiteContractId() != null || payee.getDeviceId() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "供应商收款方必须且只能绑定供应商");
+            }
+            if (supplierMapper.findById(payee.getSupplierId()).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定的供应商不存在");
+            }
+            return;
+        }
+        if ("SITE".equals(category)) {
+            if (payee.getSiteContractId() == null || payee.getSupplierId() != null || payee.getDeviceId() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "点位收款方必须且只能绑定场地合同");
+            }
+            if (siteContractMapper.findById(payee.getSiteContractId()).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定的场地合同不存在");
+            }
+            return;
+        }
+        if ("OPERATOR".equals(category)) {
+            if (payee.getDeviceId() == null || payee.getSupplierId() != null || payee.getSiteContractId() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "运营商收款方必须且只能绑定柜机");
+            }
+            if (deviceInfoMapper.findById(payee.getDeviceId()).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定的柜机不存在");
+            }
+            return;
+        }
+        if (payee.getSupplierId() != null || payee.getSiteContractId() != null || payee.getDeviceId() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "其他收款方不能绑定供应商、合同或柜机");
+        }
+    }
+
+    private static void validateAccount(SettlementPayeeAccountUpsertRequest request, String payeeType) {
+        String channel = requireOne(request.channel(), CHANNELS, "channel");
+        String accountType = requireOne(request.accountType(), PAYEE_TYPES, "accountType");
+        if (!payeeType.equals(accountType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账户类型必须与收款方类型一致");
+        }
+        required(request.accountName(), "accountName", 128);
+        String accountNo = required(request.accountNo(), "accountNo", 128);
+        if (accountNo.startsWith("DEMO-ENCRYPTED-PLACEHOLDER")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "演示占位账号不能用于真实收款方档案");
+        }
+        if ("BANK".equals(channel)) {
+            if (!accountNo.matches("\\d{8,32}")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "银行卡号须为 8–32 位数字");
+            }
+            required(request.bankName(), "bankName", 128);
+        }
+        String bankCode = trimToNull(request.bankCode());
+        if (bankCode != null && !bankCode.matches("\\d{12}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "联行号须为 12 位数字");
+        }
+    }
+
+    private SettlementPayeeDto toDto(SettlementPayee payee) {
+        return new SettlementPayeeDto(payee.getPayeeId(), payee.getPayeeType(), payee.getCategory(),
+                payee.getPayeeName(), payee.getSupplierId(), payee.getSiteContractId(), payee.getDeviceId(),
+                payee.getContactName(), payee.getContactPhone(), payee.getStatus(),
+                payee.getRemark(), payee.getCreatedAt(), payee.getUpdatedAt(),
+                accountMapper.findByPayeeId(payee.getPayeeId()).stream().map(SettlementPayeeService::toAccountDto).toList());
+    }
+
+    private static SettlementPayeeAccountDto toAccountDto(SettlementPayeeAccount account) {
+        return new SettlementPayeeAccountDto(account.getAccountId(), account.getPayeeId(), account.getChannel(),
+                account.getAccountType(), account.getAccountName(), account.getAccountNoMask(),
+                account.getBankName(), account.getBankProvince(), account.getBankCity(), account.getBankBranch(),
+                account.getBankCode(), account.getIsDefault(), account.getStatus(),
+                account.getCreatedAt(), account.getUpdatedAt());
+    }
+
+    private static String normalize(String value) {
+        return value == null || value.isBlank() ? null : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String requireOne(String raw, Set<String> allowed, String field) {
+        String value = normalize(raw);
+        if (value == null || !allowed.contains(value)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " 取值非法");
+        }
+        return value;
+    }
+
+    private static String required(String raw, String field, int max) {
+        String value = optional(raw, field, max);
+        if (value == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " 不能为空");
+        }
+        return value;
+    }
+
+    private static String optional(String raw, String field, int max) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.isEmpty()) return null;
+        if (value.length() > max) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " 长度不能超过 " + max);
+        }
+        return value;
+    }
+
+    private static String trimToNull(String raw) {
+        return raw == null || raw.isBlank() ? null : raw.trim();
+    }
+
+    public record OfflinePayeeSnapshot(Long payeeId, Long payeeAccountId, String payeeName,
+                                       String accountName, String accountNoMask, String channel) {}
+}

@@ -22,6 +22,14 @@ public class SupplierPayment {
     private Long operatorId;
     private String notes;
     private String idempotencyKey;
+    private Long payeeId;
+    private Long payeeAccountId;
+    private String payeeNameSnapshot;
+    private String accountNameSnapshot;
+    private String accountNoMaskSnapshot;
+    private String channelSnapshot;
+    private String voucherNo;
+    private Instant paidAt;
     private Instant createdAt;
 
 }

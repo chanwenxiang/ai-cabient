@@ -20,9 +20,13 @@ public interface SupplierPaymentMapper extends BaseTradeMapper<SupplierPayment> 
     }
 
     @Insert("INSERT INTO supplier_payment "
-            + "(supplier_id, payable_id, amount_cents, operator_id, notes, idempotency_key, created_at) "
+            + "(supplier_id, payable_id, amount_cents, operator_id, notes, idempotency_key, "
+            + "payee_id, payee_account_id, payee_name_snapshot, account_name_snapshot, "
+            + "account_no_mask_snapshot, channel_snapshot, voucher_no, paid_at, created_at) "
             + "VALUES (#{p.supplierId}, #{p.payableId}, #{p.amountCents}, #{p.operatorId}, #{p.notes}, "
-            + "#{p.idempotencyKey}, #{p.createdAt}) "
+            + "#{p.idempotencyKey}, #{p.payeeId}, #{p.payeeAccountId}, #{p.payeeNameSnapshot}, "
+            + "#{p.accountNameSnapshot}, #{p.accountNoMaskSnapshot}, #{p.channelSnapshot}, "
+            + "#{p.voucherNo}, #{p.paidAt}, #{p.createdAt}) "
             + "ON CONFLICT (idempotency_key) "
             + "WHERE idempotency_key IS NOT NULL AND idempotency_key <> '' DO NOTHING")
     int insertIfAbsent(@Param("p") SupplierPayment payment);

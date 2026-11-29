@@ -56,7 +56,7 @@ class SiteRentBillContractTermTest {
     @BeforeEach
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
-                permissionService, auditService, distributedLockService, monthResolver);
+                permissionService, auditService, distributedLockService, monthResolver, null);
         // 不给 requirePermission 打桩：mock 的 void 方法本就什么都不做，
         // 而批量入口（operatorId=null）根本不调它 —— 打桩会触发 strict-stubs 的「未使用」报错。
     }
