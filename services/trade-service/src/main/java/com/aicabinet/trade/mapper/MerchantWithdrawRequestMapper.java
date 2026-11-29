@@ -215,15 +215,27 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
         return selectList(q.orderByAsc(MerchantWithdrawRequest::getPaidAt));
     }
 
-    /** 到期且明确因备付不足失败的微信提现单；每轮最多 100 单，避免长任务。 */
-    default List<MerchantWithdrawRequest> findFundingRetryCandidates(Instant now) {
+    /** 到期且明确因备付不足失败的微信提现单（重试次数未达上限）；每轮最多 100 单，避免长任务。 */
+    default List<MerchantWithdrawRequest> findFundingRetryCandidates(Instant now, int maxRetries) {
         return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
                 .eq(MerchantWithdrawRequest::getPayChannel, "WECHAT")
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
                 .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
+                .lt(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)
                 .le(MerchantWithdrawRequest::getNextPayoutRetryAt, now)
                 .orderByAsc(MerchantWithdrawRequest::getNextPayoutRetryAt)
                 .last("LIMIT 100"));
+    }
+
+    /** 备付重试已达上限的单（转人工收尾用，WA-034）；每轮最多 50 单。 */
+    default List<MerchantWithdrawRequest> findFundingRetryExhausted(int maxRetries) {
+        return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
+                .eq(MerchantWithdrawRequest::getPayChannel, "WECHAT")
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
+                .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
+                .ge(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)
+                .orderByAsc(MerchantWithdrawRequest::getRequestId)
+                .last("LIMIT 50"));
     }
 
     /** 备付不足跳过打款：保留原状态与冻结，只登记下一小时自动重试。 */

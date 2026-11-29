@@ -240,6 +240,13 @@ public class WeChatTransferClient {
      * 未配时记 WARN 而不是静默：这是可观测性红线，不是可选项。
      */
     public ConfirmBillResponse createConfirmBill(String outBillNo, String openid, long netCents, String remark) {
+        // 🔴 与 transfer() 同一条 fail-closed 闸：金额 >= ¥2000 微信要求加密收款人姓名，
+        //    本实现不传姓名字段 ⇒ 一旦渠道单笔限额上调，确认收款通道同样会被微信 PARAM_ERROR 拒。
+        //    与类头 javadoc「金额 ≥2000 且姓名缺失直接拒绝」的承诺对齐，别让文档说一套代码做一套。
+        if (netCents >= 200_000L) {
+            throw new PayoutChannel.PayeeIncompatibleException(
+                    "微信转账单笔 ≥ ¥2000 需传加密收款人姓名（本通道尚未接入敏感字段加密），拒绝出款");
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("appid", payProperties.appId());
         body.put("out_bill_no", outBillNo);

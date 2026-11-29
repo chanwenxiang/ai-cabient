@@ -1322,10 +1322,17 @@ public class PaymentService {
      */
     static String rechargeRefundReasonWithOrderId(String base, String orderId, int maxCodeUnits) {
         String safeBase = base == null ? "" : base;
-        if (orderId == null || orderId.isBlank() || safeBase.contains(orderId)) {
+        if (orderId == null || orderId.isBlank()) {
             return TextTruncate.safeTruncate(safeBase, maxCodeUnits);
         }
         String suffix = " #" + orderId;
+        // 契约是「截断结果必须能让 WeChatRefundReconciler 反解出单号」。用户 reason 恰含完整单号时，
+        // 旧实现直接返回截断结果——若单号落在截断窗口尾部被截掉，反解得 null ⇒ 该 PROCESSING 行
+        // 查单静默跳过需人工。改为：截断结果里单号完整保留才算数，否则兜底补尾缀（先给尾缀留位）。
+        String truncated = TextTruncate.safeTruncate(safeBase, maxCodeUnits);
+        if (truncated.contains(orderId)) {
+            return truncated;
+        }
         int room = Math.max(1, maxCodeUnits - suffix.length());
         return TextTruncate.safeTruncate(
                 TextTruncate.safeTruncate(safeBase, room) + suffix, maxCodeUnits);

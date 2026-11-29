@@ -6,6 +6,7 @@ import com.aicabinet.trade.domain.Merchant;
 import com.aicabinet.trade.domain.OrderRevenueSplit;
 import com.aicabinet.trade.domain.OrderSplitReturnLeg;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
+import com.aicabinet.trade.service.OpsAlertDispatcher;
 import com.aicabinet.trade.service.ProfitSharingReturnLegService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
@@ -46,6 +47,7 @@ public class WeChatProfitSharingService {
     private final ProfitSharingReturnLegService returnLegService;
     private final ProfitSharingCapPolicy capPolicy;
     private final WeChatProfitSharingService self;
+    private final OpsAlertDispatcher opsAlertDispatcher;
 
     public WeChatProfitSharingService(ProfitSharingProperties profitSharingProperties,
                                       WeChatPayProperties weChatPayProperties,
@@ -53,7 +55,8 @@ public class WeChatProfitSharingService {
                                       OrderRevenueSplitMapper splitRepository,
                                       ProfitSharingReturnLegService returnLegService,
                                       ProfitSharingCapPolicy capPolicy,
-                                      @Lazy WeChatProfitSharingService self) {
+                                      @Lazy WeChatProfitSharingService self,
+                                      OpsAlertDispatcher opsAlertDispatcher) {
         this.profitSharingProperties = profitSharingProperties;
         this.weChatPayProperties = weChatPayProperties;
         this.weChatPayV3Client = weChatPayV3Client;
@@ -61,6 +64,7 @@ public class WeChatProfitSharingService {
         this.returnLegService = returnLegService;
         this.capPolicy = capPolicy;
         this.self = self;
+        this.opsAlertDispatcher = opsAlertDispatcher;
     }
 
     public boolean isApiReady() {
@@ -146,11 +150,22 @@ public class WeChatProfitSharingService {
         // 而是把该商户 platform_rate_bps 配到 ≥7000（接收方 ≤30%），或临时调高本上限。
         if (capPolicy.exceedsCap(split.getMerchantCents(), split.getGrossCents())) {
             String reason = capPolicy.refusalReason(split.getMerchantCents(), split.getGrossCents());
+            boolean firstCapBlock = split.getFailureReason() == null || split.getFailureReason().isBlank();
             split.setFailureReason(reason);
             log.warn("profit sharing refused (receiver cap) splitId={} orderId={} gross={} merchant={} cap={}%",
                     split.getSplitId(), split.getOrderId(), split.getGrossCents(),
                     split.getMerchantCents(), capPolicy.maxPercent());
             splitRepository.save(split);
+            // WA-013：默认上限 30% vs 现实接收方占比（1−抽成）几乎必然超限 ⇒ 分账会一直停在 ACCRUED。
+            // 只在首次被闸时发一次运营告警（重试静默，避免每笔重试都告警刷屏），把「需改配置」顶到运营面前。
+            if (firstCapBlock && opsAlertDispatcher != null) {
+                opsAlertDispatcher.sendAfterCommit("PROFIT_SHARING_CAP_BLOCKED", "分账接收方占比超上限被拒",
+                        "splitId=" + split.getSplitId() + " orderId=" + split.getOrderId()
+                                + " 商户分得(分)=" + split.getMerchantCents()
+                                + " 订单总额(分)=" + split.getGrossCents()
+                                + " 接收方上限=" + capPolicy.maxPercent() + "%；原因=" + reason
+                                + "；处置：把该商户 platform_rate_bps 调到 ≥7000，或调高接收方上限后重新提交");
+            }
             return PreparedSubmission.terminal(split);
         }
 

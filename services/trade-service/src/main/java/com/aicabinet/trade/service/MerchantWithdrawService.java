@@ -59,6 +59,8 @@ public class MerchantWithdrawService {
     private static final String STATUS_APPROVED = "APPROVED";
     private static final String WITHDRAW = "WITHDRAW";
     private static final Duration FUNDING_RETRY_DELAY = Duration.ofHours(1);
+    /** 备付不足自动重试上限：每小时一次，48 次≈两天；超限转终态 FAILED 走标准失败收尾（防无限循环，WA-034）。 */
+    private static final int FUNDING_RETRY_MAX = 48;
 
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -599,8 +601,9 @@ public class MerchantWithdrawService {
     /**
      * 写打款幂等键。<b>必须在 insert 之后</b> —— 键里含 requestId（自增主键）。
      *
-     * <p>形态：{@code MW:<requestId>}。只由不变业务要素构成，同一单据的不同重试
-     * 保持同一个键（重试不换键 ⇒ 渠道侧幂等），而不同单据天然不同。
+     * <p>形态：{@code MW} + {@code %010d(requestId)}（如 {@code MW0000000001}，12 位纯字母数字，
+     * 不含冒号等渠道拒绝的特殊字符，{@code isChannelSafeBillNo} 断言把关）。
+     * 只由不变业务要素构成，同一单据的不同重试保持同一个键（重试不换键 ⇒ 渠道侧幂等），而不同单据天然不同。
      */
     private void applyIdemKey(MerchantWithdrawRequest request) {
         request.setIdemKey(PayoutAccountService.newIdemKey(
@@ -681,7 +684,11 @@ public class MerchantWithdrawService {
     /** 每小时扫描备付失败单并自动重试；渠道结果作为权威，本地台账不拦自动重试。 */
     public int retryFundingBlockedWithdraws() {
         Instant now = Instant.now();
-        List<MerchantWithdrawRequest> candidates = withdrawMapper.findFundingRetryCandidates(now);
+        // WA-034：先收尾「重试已达上限」的单——不能让备付长期不足的单每小时无限循环
+        // （freeze→打款→fail→release 直至人工取消）。走标准失败收尾：释放冻结 + 商户失败通知。
+        finalizeFundingRetryExhausted();
+        List<MerchantWithdrawRequest> candidates =
+                withdrawMapper.findFundingRetryCandidates(now, FUNDING_RETRY_MAX);
         int attempted = 0;
         for (MerchantWithdrawRequest candidate : candidates) {
             try {
@@ -709,6 +716,44 @@ public class MerchantWithdrawService {
             }
         }
         return attempted;
+    }
+
+    /**
+     * WA-034：备付不足自动重试达到 {@link #FUNDING_RETRY_MAX} 的单，停止无限循环并走标准失败收尾
+     * （释放冻结 + 商户失败通知 + 留痕），由人工决定取消或充值后重提。
+     *
+     * <p>🔴 收尾消息<b>不得</b>携带 {@code NOT_ENOUGH}/{@code 备付金不足} 关键词：
+     * {@link #isFundingFailure} 命中会再排下一次重试（retry_count 继续 +1），收尾就永远收不住。
+     */
+    private void finalizeFundingRetryExhausted() {
+        for (MerchantWithdrawRequest stale : withdrawMapper.findFundingRetryExhausted(FUNDING_RETRY_MAX)) {
+            try {
+                runWithMerchantWalletLock(stale.getMerchantId(), () -> {
+                    MerchantWithdrawRequest current = requireRequest(stale.getRequestId());
+                    if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())
+                            || current.getPayoutRetryCount() == null
+                            || current.getPayoutRetryCount() < FUNDING_RETRY_MAX
+                            || current.getLastPayoutBlockReason() == null
+                            || current.getLastPayoutBlockReason().isBlank()) {
+                        return 0;
+                    }
+                    log.warn("funding retry exhausted, finalize FAILED requestId={} retryCount={} lastReason={}",
+                            current.getRequestId(), current.getPayoutRetryCount(), current.getLastPayoutBlockReason());
+                    auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED",
+                            BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
+                            "备付不足自动重试超限（" + current.getPayoutRetryCount()
+                                    + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
+                    self.finalizePayout(current.getRequestId(),
+                            MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
+                                    "备付恢复自动重试已达上限，停止自动重试转人工处理（最后原因="
+                                            + current.getLastPayoutBlockReason() + "）"));
+                    return 1;
+                });
+            } catch (Exception e) {
+                log.warn("funding retry exhausted finalize failed requestId={} err={}",
+                        stale.getRequestId(), e.toString());
+            }
+        }
     }
 
     private static boolean isFundingFailure(MerchantWithdrawPayoutService.PayoutResult result) {
