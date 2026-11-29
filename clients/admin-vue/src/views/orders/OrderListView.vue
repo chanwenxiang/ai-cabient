@@ -1293,6 +1293,25 @@ async function refundOrder(row: { orderId: string; status?: string }) {
 const partialOpen = ref(false);
 const partialReason = ref('');
 const partialOrderId = ref('');
+const partialClientRefundId = ref('');
+let partialRefundSequence = 0;
+
+function partialRefundStorageKey(orderId: string) {
+  return `partial_refund_request:${orderId}`;
+}
+
+function ensurePartialRefundId(orderId: string) {
+  const key = partialRefundStorageKey(orderId);
+  const saved = sessionStorage.getItem(key);
+  if (saved) return saved;
+  const created = `${orderId}-${Date.now()}-${++partialRefundSequence}`;
+  sessionStorage.setItem(key, created);
+  return created;
+}
+
+function clearPartialRefundId(orderId: string) {
+  sessionStorage.removeItem(partialRefundStorageKey(orderId));
+}
 type PartialRow = {
   skuId: string;
   skuName: string;
@@ -1317,6 +1336,7 @@ function openPartialRefund(row: OrderSummary) {
     return;
   }
   partialOrderId.value = row.orderId;
+  partialClientRefundId.value = ensurePartialRefundId(row.orderId);
   partialReason.value = '按行部分退款';
   partialRows.value = lines
     .filter((l) => l && (l.skuId || l.sku_id) && Number(l.quantity || l.qty || 0) > 0)
@@ -1366,10 +1386,12 @@ async function submitPartialRefund() {
     const result = await api.request<{ message?: string }>(
       AdminEndpoints.orderRefund(partialOrderId.value),
       'POST',
-      { reason, lines }
+      { reason, lines, clientRefundId: partialClientRefundId.value }
     );
     ElMessage.success(result.message || '按行退款成功');
     partialOpen.value = false;
+    clearPartialRefundId(partialOrderId.value);
+    partialClientRefundId.value = '';
     if (detailOpen.value && detail.value?.orderId === partialOrderId.value) {
       await openDetail({ orderId: partialOrderId.value } as OrderSummary);
     }

@@ -11,6 +11,8 @@
  *   R2  `scripts/…` `docs/…` `.cursor/…`（反引号内含 `/` 的仓库路径）→ 文件必须存在；
  *   R3  `V123__xxx.sql` / `R__xxx.sql`（Flyway 迁移与种子文件名）→ 必须存在于 services 下
  *       任意层级的 db/migration 或 db/seed 目录（R__ 种子按 seed 口径一并收录）。
+ *   明确否定引用（如“HEAD 无 `V507__xxx.sql`”“`scripts/x.mjs` 不存在”）是历史事实说明，
+ *   不构成“该锚点应存在”的主张，R2/R3 跳过；普通正向缺失引用仍判红。
  *
  * 范围：docs 下全部 .md（含子目录），排除归档/历史现场目录（archive、uat-screenshots、evidence、
  * pass-notes、figures）——归档件是历史快照，里面的旧锚点不随现实演进，不在判定范围。
@@ -83,6 +85,17 @@ const PATH_LIKE = /^(scripts|docs|\.cursor)\/[A-Za-z0-9][A-Za-z0-9_./-]*[A-Za-z0
 const MIGRATION_LIKE = /^(V\d+__|R__)[A-Za-z0-9_]+\.sql$/;
 const CHECK_LIKE = /^check:[a-z0-9][a-z0-9-]*$/;
 
+export function isNegatedAnchor(line, token) {
+  const at = line.indexOf(token);
+  if (at < 0) return false;
+  const before = line.slice(Math.max(0, at - 48), at).replace(/`+$/, '');
+  const after = line.slice(at + token.length, at + token.length + 24).replace(/^`+/, '');
+  return (
+    /(?:无|没有|不存在|未找到|已删除|已移除|缺失)\s*$/.test(before) ||
+    /^\s*(?:不存在|未找到|已删除|已移除|缺失|未落盘)/.test(after)
+  );
+}
+
 export function checkProject(root) {
   const docsDir = join(root, 'docs');
   const findings = [];
@@ -109,13 +122,13 @@ export function checkProject(root) {
             findings.push(`${TAG} ${rel}:${i + 1} R1 锚点脚本不存在: \`${token}\``);
           }
         } else if (MIGRATION_LIKE.test(token)) {
-          // R2: Flyway 迁移文件必须存在
-          if (!migrationNames.has(token)) {
+          // R2: Flyway 迁移文件必须存在；明确否定引用是历史事实说明，不当作存在主张。
+          if (!migrationNames.has(token) && !isNegatedAnchor(lines[i], token)) {
             findings.push(`${TAG} ${rel}:${i + 1} R2 迁移文件不存在: \`${token}\``);
           }
         } else if (PATH_LIKE.test(token)) {
           // R3: 仓库路径必须存在（排除目录前缀式引用，见铁律 86）
-          if (!existsSync(join(root, token))) {
+          if (!existsSync(join(root, token)) && !isNegatedAnchor(lines[i], token)) {
             findings.push(`${TAG} ${rel}:${i + 1} R3 引用路径不存在: \`${token}\``);
           }
         }

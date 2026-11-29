@@ -161,6 +161,43 @@ class SettlementPartialRefundTest {
     }
 
     @Test
+    void partialRefund_sameLinesDifferentClientIds_areDistinctOperations() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-REPEAT");
+        order.setSessionId("S-REPEAT");
+        order.setDeviceId("CAB-001");
+        order.setUserId(10001L);
+        order.setTotalAmountCents(800);
+        order.setStatus("PAID");
+        order.setInventoryDeducted(true);
+        order.setLines(new ArrayList<>(List.of(line("SKU-A", "A", 2, 400, "B1"))));
+
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.findById("O-REPEAT")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-REPEAT")).thenReturn(Optional.of(order));
+        doNothing().when(orderLineRepository).deleteByOrderId(anyString());
+        when(orderLineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), anyBoolean());
+        doNothing().when(inventoryService).recordRefundKeptGoods(anyString(), anyList(), anyMap(), anyString());
+
+        var lines = List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false));
+        settlementService.partialRefund(order, lines, false, "first refund", "refund-request-A");
+        settlementService.partialRefund(order, lines, false, "second refund", "refund-request-B");
+
+        verify(orderPaymentService).refundOrder(eq(order), eq(400), eq("first refund"),
+                argThat(key -> key.contains(":C:refund-request-A")), any());
+        verify(orderPaymentService).refundOrder(eq(order), eq(400), eq("second refund"),
+                argThat(key -> key.contains(":C:refund-request-B")), any());
+        verify(orderPaymentService).findCompletedRefundCentsByOperation(eq("O-REPEAT"), anyString(),
+                eq("refund-request-A"));
+        verify(orderPaymentService).findCompletedRefundCentsByOperation(eq("O-REPEAT"), anyString(),
+                eq("refund-request-B"));
+        assertEquals(800, order.getRefundedCents());
+        assertEquals("REFUNDED", order.getStatus());
+    }
+
+    @Test
     void estimatePartialRefund_withCoupon_proratesByRatio_matchingWriteSide() {
         CabinetOrder order = new CabinetOrder();
         order.setOrderId("O-E");
@@ -424,7 +461,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
         doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), anyBoolean());
-        when(orderPaymentService.findCompletedRefundCentsByFingerprint(eq("O-R"), anyString()))
+        when(orderPaymentService.findCompletedRefundCentsByOperation(eq("O-R"), anyString(), any()))
                 .thenReturn(400);
 
         var result = settlementService.partialRefund(

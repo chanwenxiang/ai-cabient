@@ -75,7 +75,8 @@ class RefundResumeServiceTest {
 
         assertTrue(service.resumeOrderRefund(operation));
 
-        verify(partialRefundService).resumeLocalPartialRefund("O-2", lines, true, 300);
+        verify(partialRefundService).resumeLocalPartialRefund("O-2", lines, true, 300,
+                context.resumeToken());
         verify(waiveRefundService, never()).finalizeWaiveRefund(any());
     }
 

@@ -165,13 +165,8 @@ public class SettlementRecognitionService {
         if (!recognition.items().isEmpty()) {
             return false;
         }
-        // 端侧明确完成识别且回传 0 件，与缺报/超时/静默失败的空结果不是同一件事。
-        if (recognition.explicitEmpty()) {
-            log.info("explicit empty recognition auto-complete session={} device={}",
-                    session.getSessionId(), session.getDeviceId());
-            return true;
-        }
-        // 其它空结果仍受策略控制：政策关闭时生产进争议，防摄像头静默失败。
+        // explicitEmpty 仅保留识别留痕，不构成资金放行依据；所有空结果统一受策略控制。
+        // 政策关闭时生产进争议，防摄像头静默失败。
         if (shouldAutoCompleteEmptyCart()) {
             log.info("empty cart auto-complete session={} device={}",
                     session.getSessionId(), session.getDeviceId());

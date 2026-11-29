@@ -22,14 +22,20 @@ public record OrderRefundRequest(
         @NotBlank @Size(max = 256) String reason,
         List<Long> evidenceFileIds,
         Boolean restoreInventory,
-        @Valid List<PartialRefundLine> lines
+        @Valid List<PartialRefundLine> lines,
+        @Size(max = 128) String clientRefundId
 ) {
     public OrderRefundRequest(String reason, List<Long> evidenceFileIds) {
-        this(reason, evidenceFileIds, null, null);
+        this(reason, evidenceFileIds, null, null, null);
     }
 
     public OrderRefundRequest(String reason, List<Long> evidenceFileIds, Boolean restoreInventory) {
-        this(reason, evidenceFileIds, restoreInventory, null);
+        this(reason, evidenceFileIds, restoreInventory, null, null);
+    }
+
+    public OrderRefundRequest(String reason, List<Long> evidenceFileIds, Boolean restoreInventory,
+                              List<PartialRefundLine> lines) {
+        this(reason, evidenceFileIds, restoreInventory, lines, null);
     }
 
     public record PartialRefundLine(

@@ -102,12 +102,14 @@ describe('money-ui-contracts · 退款请求体', () => {
       buildOrderRefundBody({
         reason: '部分',
         evidenceFileIds: [],
-        lines
+        lines,
+        clientRefundId: 'refund-request-1'
       })
     ).toEqual({
       reason: '部分',
       evidenceFileIds: [],
-      lines
+      lines,
+      clientRefundId: 'refund-request-1'
     });
   });
 

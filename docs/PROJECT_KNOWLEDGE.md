@@ -699,6 +699,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-11-29（WA-001～005 / MA-487～488 复核修复）
+
+- 提现回调改走 `self.finalizeFromChannel`，回调与查单共用同一事务代理；按行退款新增稳定 `clientRefundId`，admin/consumer 在本地持久化待请求号，成功才清除，支付查询、幂等键、prepare 标记与续跑上下文均按操作号隔离，同 SKU 同数量合法第二次退款不再被第一次吞掉。
+- 新增 `NotificationDispatchDltListener`：死信记录脱敏诊断并发送 `NOTIFICATION_DLT` 运营告警，不自动重放；Kafka 安全门禁新增 DLT 终态监听判据与正反自检，业务主题仍必须重抛。
+- 将邑 WS 在每条上行和每个下行前复核 JWT 过期、设备绑定与 tokenVersion，失效或鉴权依赖异常立即摘除在线登记、报离线并关闭连接；新连接顶替与旧连接关闭语义保留。
+- 设备 `forms=[]` 不再直接零结，所有空识别统一受 `settlement.empty_auto_complete` 控制，生产默认进争议；MA-488 补在途/失败兄弟片状态收敛，MA-487 调整单生成与月结重建共用账期锁并持锁到事务提交。
+- 验证：trade 全量单测 3735/3735、jiangyi-gateway 全量单测 186/186、shared-types build、admin/consumer type-check、退款契约 12/12 与 admin 金额契约 15/15、Kafka 门禁自检与实仓扫描、admin Linux 干净快照生产构建、consumer mp-weixin dev/release 构建通过；admin 产物已按 Linux 快照回传，包预算通过。完整 `check:audit-gates` 190 个聚合引用全部通过；期间修正台账证据门禁对“HEAD 无某迁移”否定引用的误报，并补正反探针与并发脏文件保护；尚未部署。
+
 ### 2026-11-29（小程序订阅模板字段修复 #87）
 
 - 微信商户模板「设备异常通知」实际字段为 `thing2=异常描述`、`thing11=温馨提示`、`time5=时间`；`MerchantNotifyService` 与 `MerchantDeviceIncidentNotifyService` 仍按旧模板发 `thing1/thing2/time3`，每 15 分钟稳定返回 `47003 data.thing11.value is empty`。

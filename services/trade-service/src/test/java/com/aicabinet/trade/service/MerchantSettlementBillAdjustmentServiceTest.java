@@ -111,6 +111,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
         assertEquals("PENDING", item.status());
         verify(approvalWorkflowService).startManual(eq(0L), eq("SETTLEMENT_BILL_ADJUSTMENT"),
                 eq("1"), anyString());
+        verify(distributedLockService).tryLock("settlement-bill:rebuild:2026-09", 120L, 5L);
         verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
     }
 

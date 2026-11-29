@@ -4,7 +4,9 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.aicabinet.jiangyi.auth.DeviceTokenService;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
+import com.aicabinet.jiangyi.client.TradeInternalClient.JiangyiDeviceView;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,8 +19,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -42,26 +46,43 @@ class DeviceWebSocketHandlerTest {
 
     private static final String IDENTIFIER = "CQYB11253";
     private static final String DEVICE_ID = "100000000001";
+    private static final String SECRET_32 = "jiangyi-test-secret-0123456789abcdef!";
 
     @Mock private TradeInternalClient tradeInternalClient;
     @Mock private com.aicabinet.jiangyi.tracker.CommandTracker commandTracker;
 
+    private DeviceTokenService tokenService;
     private DeviceWebSocketHandler handler;
+    private String validToken;
 
     @BeforeEach
     void setUp() {
-        handler = new DeviceWebSocketHandler(tradeInternalClient, commandTracker);
+        tokenService = new DeviceTokenService(SECRET_32, 3600);
+        validToken = tokenService.issue(device(0L));
+        handler = new DeviceWebSocketHandler(tradeInternalClient, tokenService, commandTracker);
+        org.mockito.Mockito.lenient().when(tradeInternalClient.device(DEVICE_ID))
+                .thenReturn(Optional.of(device(0L)));
     }
 
-    /** 最小可用 WS 会话 mock：attributes 带 identifier/deviceId，isOpen=true。 */
+    private JiangyiDeviceView device(long tokenVersion) {
+        return new JiangyiDeviceView(DEVICE_ID, "SN-1", IDENTIFIER, "model76", null,
+                "BOUND", tokenVersion, Instant.now(), null, true);
+    }
+
+    /** 最小可用 WS 会话 mock：attributes 带 identifier/deviceId/token，isOpen=true。 */
     private WebSocketSession onlineSession() {
+        return onlineSession(validToken, "s1");
+    }
+
+    private WebSocketSession onlineSession(String token, String sessionId) {
         WebSocketSession session = mock(WebSocketSession.class);
         Map<String, Object> attrs = new HashMap<>();
         attrs.put(DeviceHandshakeInterceptor.ATTR_IDENTIFIER, IDENTIFIER);
         attrs.put(DeviceHandshakeInterceptor.ATTR_DEVICE_ID, DEVICE_ID);
+        attrs.put(DeviceHandshakeInterceptor.ATTR_TOKEN, token);
         when(session.getAttributes()).thenReturn(attrs);
         org.mockito.Mockito.lenient().when(session.isOpen()).thenReturn(true);
-        org.mockito.Mockito.lenient().when(session.getId()).thenReturn("s1");
+        org.mockito.Mockito.lenient().when(session.getId()).thenReturn(sessionId);
         return session;
     }
 
@@ -360,5 +381,143 @@ class DeviceWebSocketHandlerTest {
         handler.afterConnectionEstablished(session);
         handler.afterConnectionClosed(session, org.springframework.web.socket.CloseStatus.NORMAL);
         verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
+    }
+
+    @Test
+    void wa004_expiredTokenOnHeartbeatClosesAndReportsOfflineWithoutPong() throws Exception {
+        WebSocketSession session = onlineSession();
+        handler.afterConnectionEstablished(session);
+        String expired = new DeviceTokenService(SECRET_32, -1).issue(device(0L));
+        session.getAttributes().put(DeviceHandshakeInterceptor.ATTR_TOKEN, expired);
+
+        handler.handleTextMessage(session, new TextMessage(
+                "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
+
+        verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
+        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(tradeInternalClient, org.mockito.Mockito.times(1)).wsOnline(DEVICE_ID);
+        verify(session, never()).sendMessage(any());
+        assertFalse(handler.isOnline(IDENTIFIER));
+    }
+
+    @Test
+    void wa004_revokedTokenCannotSendOpenDoor() throws Exception {
+        WebSocketSession session = onlineSession();
+        handler.afterConnectionEstablished(session);
+        when(tradeInternalClient.device(DEVICE_ID)).thenReturn(Optional.of(device(1L)));
+
+        assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-REVOKED"));
+
+        verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
+        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(session, never()).sendMessage(any());
+        assertFalse(handler.isOnline(IDENTIFIER));
+    }
+
+    @Test
+    void wa004_unboundDeviceCannotSendOpenDoor() throws Exception {
+        WebSocketSession session = onlineSession();
+        handler.afterConnectionEstablished(session);
+        JiangyiDeviceView unbound = new JiangyiDeviceView(DEVICE_ID, "SN-1", IDENTIFIER,
+                "model76", null, "UNBOUND", 0L, Instant.now(), null, true);
+        when(tradeInternalClient.device(DEVICE_ID)).thenReturn(Optional.of(unbound));
+
+        assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-UNBOUND"));
+
+        verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
+        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(session, never()).sendMessage(any());
+    }
+
+    @Test
+    void wa004_tradeDependencyFailureClosesBeforeDownstream() throws Exception {
+        WebSocketSession session = onlineSession();
+        handler.afterConnectionEstablished(session);
+        when(tradeInternalClient.device(DEVICE_ID)).thenThrow(new IllegalStateException("trade down"));
+
+        assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-DOWN"));
+
+        verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
+        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(session, never()).sendMessage(any());
+        assertFalse(handler.isOnline(IDENTIFIER));
+    }
+
+    @Test
+    void wa004_tradeDependencyFailureOnHeartbeatClosesWithoutPong() throws Exception {
+        WebSocketSession session = onlineSession();
+        handler.afterConnectionEstablished(session);
+        when(tradeInternalClient.device(DEVICE_ID)).thenThrow(new IllegalStateException("trade down"));
+
+        handler.handleTextMessage(session, new TextMessage(
+                "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
+
+        verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
+        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(session, never()).sendMessage(any());
+        assertFalse(handler.isOnline(IDENTIFIER));
+    }
+
+    @Test
+    void wa004_validTokenAllowsHeartbeatAndOpenDoor() throws Exception {
+        WebSocketSession session = onlineSession();
+        handler.afterConnectionEstablished(session);
+
+        handler.handleTextMessage(session, new TextMessage(
+                "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
+        assertTrue(handler.sendOpenDoor(IDENTIFIER, "SESS-VALID"));
+
+        verify(session, org.mockito.Mockito.times(2)).sendMessage(any());
+        verify(session, never()).close(any());
+        verify(tradeInternalClient, never()).wsOffline(DEVICE_ID);
+    }
+
+    @Test
+    void wa004_handshakeToConnectExpiryDoesNotReplaceExistingSession() throws Exception {
+        WebSocketSession current = onlineSession(validToken, "current");
+        handler.afterConnectionEstablished(current);
+        String expired = new DeviceTokenService(SECRET_32, -1).issue(device(0L));
+        WebSocketSession stale = onlineSession(expired, "stale");
+
+        handler.afterConnectionEstablished(stale);
+
+        verify(stale).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
+        verify(current, never()).close(any());
+        verify(tradeInternalClient, never()).wsOffline(DEVICE_ID);
+        assertTrue(handler.isOnline(IDENTIFIER));
+    }
+
+    @Test
+    void wa004_replacedSessionFailureCannotOfflineOrRemoveNewSession() throws Exception {
+        WebSocketSession oldSession = onlineSession(validToken, "old");
+        WebSocketSession newSession = onlineSession(validToken, "new");
+        handler.afterConnectionEstablished(oldSession);
+        handler.afterConnectionEstablished(newSession);
+
+        handler.handleTextMessage(oldSession, new TextMessage(
+                "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
+        handler.afterConnectionClosed(oldSession, org.springframework.web.socket.CloseStatus.NORMAL);
+
+        assertTrue(handler.isOnline(IDENTIFIER));
+        verify(tradeInternalClient, never()).wsOffline(DEVICE_ID);
+        verify(newSession, never()).close(any());
+    }
+
+    @Test
+    void wa004_tokenIsNeverWrittenToOfflineReportOrLogs() {
+        ListAppender<ILoggingEvent> appender = attachAppender();
+        try {
+            WebSocketSession session = onlineSession();
+            handler.afterConnectionEstablished(session);
+            handler.handleTextMessage(session, new TextMessage(
+                    "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
+            handler.afterConnectionClosed(session, org.springframework.web.socket.CloseStatus.NORMAL);
+
+            verify(tradeInternalClient).wsOffline(DEVICE_ID);
+            verify(tradeInternalClient, never()).wsOffline(validToken);
+            assertTrue(appender.list.stream().noneMatch(e -> e.getFormattedMessage().contains(validToken)));
+        } finally {
+            detachAppender(appender);
+        }
     }
 }

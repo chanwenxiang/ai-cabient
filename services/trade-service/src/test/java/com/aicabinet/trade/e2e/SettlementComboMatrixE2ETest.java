@@ -212,6 +212,7 @@ class SettlementComboMatrixE2ETest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "reason", "R17矩阵部分退一件",
+                                "clientRefundId", "r17-partial-refund-1",
                                 "lines", List.of(Map.of("skuId", skuId, "quantity", 1)))))
                 ).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0));
         OrderRow after = readOrderRow(partialOrder);

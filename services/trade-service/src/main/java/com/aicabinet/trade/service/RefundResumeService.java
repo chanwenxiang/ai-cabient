@@ -95,11 +95,20 @@ public class RefundResumeService {
                                                      boolean defaultRestore,
                                                      int totalCents,
                                                      String reason) {
+        return partialContext(orderId, lines, defaultRestore, totalCents, reason, null);
+    }
+
+    public static OrderRefundContext partialContext(String orderId,
+                                                     List<OrderRefundRequest.PartialRefundLine> lines,
+                                                     boolean defaultRestore,
+                                                     int totalCents,
+                                                     String reason,
+                                                     String clientRefundId) {
         List<ContextLine> contextLines = lines.stream()
                 .map(line -> new ContextLine(line.skuId(), line.quantity(), line.restoreInventory()))
                 .toList();
         return new OrderRefundContext(CONTEXT_VERSION, "PARTIAL",
-                partialToken(orderId, lines), orderId, defaultRestore, contextLines,
+                partialToken(orderId, lines, clientRefundId), orderId, defaultRestore, contextLines,
                 Math.max(0, totalCents), reason, "PENDING");
     }
 
@@ -116,7 +125,15 @@ public class RefundResumeService {
     }
 
     public static String partialToken(String orderId, List<OrderRefundRequest.PartialRefundLine> lines) {
-        return "PARTIAL:" + orderId + ":" + SettlementPartialRefundService.refundLinesFingerprint(lines);
+        return partialToken(orderId, lines, null);
+    }
+
+    public static String partialToken(String orderId, List<OrderRefundRequest.PartialRefundLine> lines,
+                                      String clientRefundId) {
+        if (clientRefundId == null || clientRefundId.isBlank()) {
+            return "PARTIAL:" + orderId + ":" + SettlementPartialRefundService.refundLinesFingerprint(lines);
+        }
+        return "PARTIAL:" + orderId + ":C:" + clientRefundId.trim();
     }
 
     public static String orderContextJson(OrderRefundContext context) {
@@ -195,7 +212,8 @@ public class RefundResumeService {
                     .map(ContextLine::toRequestLine)
                     .toList();
             partialRefundService.resumeLocalPartialRefund(
-                    context.orderId(), lines, context.restoreInventory(), context.totalCents());
+                    context.orderId(), lines, context.restoreInventory(), context.totalCents(),
+                    context.resumeToken());
         } else {
             throw new IllegalStateException("未知退款续跑类型=" + context.kind());
         }

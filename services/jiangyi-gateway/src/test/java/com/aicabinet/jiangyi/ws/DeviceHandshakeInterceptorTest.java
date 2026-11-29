@@ -31,13 +31,14 @@ class DeviceHandshakeInterceptorTest {
 
     private DeviceTokenService tokenService;
     private DeviceHandshakeInterceptor interceptor;
+    private TradeInternalClient tradeClient;
     private MockHttpServletRequest servletRequest;
     private MockHttpServletResponse response;
 
     @BeforeEach
     void setUp() {
         tokenService = new DeviceTokenService(SECRET_32, 3600);
-        TradeInternalClient tradeClient = org.mockito.Mockito.mock(TradeInternalClient.class);
+        tradeClient = org.mockito.Mockito.mock(TradeInternalClient.class);
         org.mockito.Mockito.when(tradeClient.device(DEVICE_ID))
                 .thenReturn(Optional.of(device()));
         interceptor = new DeviceHandshakeInterceptor(tokenService, tradeClient);
@@ -73,9 +74,11 @@ class DeviceHandshakeInterceptorTest {
 
     @Test
     void acceptsIdentifierFormAndCanonicalizes() {
-        Map<String, Object> attrs = handshake("/websocket/device/" + IDENTIFIER + "?token=" + token());
+        String token = token();
+        Map<String, Object> attrs = handshake("/websocket/device/" + IDENTIFIER + "?token=" + token);
         assertEquals(IDENTIFIER, attrs.get(DeviceHandshakeInterceptor.ATTR_IDENTIFIER));
         assertEquals(DEVICE_ID, attrs.get(DeviceHandshakeInterceptor.ATTR_DEVICE_ID));
+        assertEquals(token, attrs.get(DeviceHandshakeInterceptor.ATTR_TOKEN));
     }
 
     @Test
@@ -97,6 +100,32 @@ class DeviceHandshakeInterceptorTest {
     @Test
     void rejectsMissingToken() {
         Map<String, Object> attrs = handshake("/websocket/device/" + IDENTIFIER);
+        assertTrue(attrs.isEmpty());
+        assertEquals(401, response.getStatus());
+    }
+
+    @Test
+    void wa004_rejectedHandshakeNeverStoresToken() {
+        Map<String, Object> attrs = handshake("/websocket/device/CQYB99999?token=" + token());
+        assertTrue(attrs.isEmpty());
+        org.junit.jupiter.api.Assertions.assertFalse(
+                attrs.containsKey(DeviceHandshakeInterceptor.ATTR_TOKEN));
+    }
+
+    @Test
+    void wa004_expiredHandshakeNeverStoresToken() {
+        String expired = new DeviceTokenService(SECRET_32, -1).issue(device());
+        Map<String, Object> attrs = handshake("/websocket/device/" + IDENTIFIER + "?token=" + expired);
+        assertTrue(attrs.isEmpty());
+        assertEquals(401, response.getStatus());
+    }
+
+    @Test
+    void wa004_revokedHandshakeNeverStoresToken() {
+        org.mockito.Mockito.when(tradeClient.device(DEVICE_ID))
+                .thenReturn(Optional.of(new JiangyiDeviceView(DEVICE_ID, SN, IDENTIFIER,
+                        "model76", null, "BOUND", 1L, Instant.now(), null, true)));
+        Map<String, Object> attrs = handshake("/websocket/device/" + IDENTIFIER + "?token=" + token());
         assertTrue(attrs.isEmpty());
         assertEquals(401, response.getStatus());
     }

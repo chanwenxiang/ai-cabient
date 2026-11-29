@@ -214,6 +214,47 @@ class BalanceRefundSliceProbeTest {
         assertEquals("PROCESSING", r.getStatus(), "仍有渠道在途切片时申请不得落 FAILED");
     }
 
+    @Test
+    void inFlightSuccess_withFailedSibling_becomesPartialAndCanResume() {
+        BalanceRefundRequest r = req();
+        BalanceRefundAllocation inFlight = alloc(1L, "RC-1", 200, "BR901-S1");
+        BalanceRefundAllocation failed = alloc(2L, "RC-2", 200, "BR901-S2");
+        failed.setStatus("FAILED");
+        when(allocationMapper.findByOutRefundNoForUpdate("BR901-S1")).thenReturn(Optional.of(inFlight));
+        when(requestMapper.selectByIdForUpdate(901L)).thenReturn(Optional.of(r));
+        when(allocationMapper.updateStatusIfCurrent(1L, "PROCESSING", "SUCCEEDED"))
+                .thenAnswer(inv -> {
+                    inFlight.setStatus("SUCCEEDED");
+                    return 1;
+                });
+        when(allocationMapper.findByRequestId(901L)).thenReturn(List.of(inFlight, failed));
+
+        service.confirmChannelSliceSuccess("BR901-S1");
+
+        assertEquals("PARTIAL", r.getStatus(), "失败兄弟片必须保留续退入口，不能卡 PROCESSING");
+    }
+
+    @Test
+    void oneSliceFails_whileAnotherInFlight_keepsRequestProcessing() {
+        BalanceRefundRequest r = req();
+        BalanceRefundAllocation failed = alloc(1L, "RC-1", 200, "BR901-S1");
+        BalanceRefundAllocation inFlight = alloc(2L, "RC-2", 200, "BR901-S2");
+        when(allocationMapper.findByOutRefundNoForUpdate("BR901-S1")).thenReturn(Optional.of(failed));
+        when(requestMapper.selectByIdForUpdate(901L)).thenReturn(Optional.of(r));
+        when(allocationMapper.updateStatusIfCurrent(1L, "PROCESSING", "FAILED"))
+                .thenAnswer(inv -> {
+                    failed.setStatus("FAILED");
+                    return 1;
+                });
+        when(allocationMapper.findByRequestId(901L)).thenReturn(List.of(failed, inFlight));
+        when(requestMapper.failIfProcessing(eq(901L), eq("PROCESSING"), anyString(), any()))
+                .thenReturn(1);
+
+        service.failChannelSlice("BR901-S1", "ABNORMAL");
+
+        assertEquals("PROCESSING", r.getStatus(), "仍有在途片时不得提前转 PARTIAL 重划切片");
+    }
+
     private BalanceRefundAllocation alloc(long id, String rechargeOrderId, int cents, String outRefundNo) {
         BalanceRefundAllocation a = new BalanceRefundAllocation();
         a.setAllocationId(id);

@@ -508,12 +508,20 @@ public class BalanceRefundService {
     @Transactional
     public BalanceRefundRequest markChannelSliceProgress(long requestId,
                                                         List<BalanceRefundAllocation> succeeded) {
+        // CONCURRENCY: 退款申请行 FOR UPDATE 串行化回调/查单，切片状态用 updateStatusIfCurrent 条件更新。
         BalanceRefundRequest req = requestMapper.selectByIdForUpdate(requestId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "退款申请不存在"));
         for (BalanceRefundAllocation slice : succeeded) {
             allocationMapper.updateStatusIfCurrent(slice.getAllocationId(), SLICE_PROCESSING, SLICE_SUCCEEDED);
         }
-        req.setStatus(STATUS_PROCESSING);
+        List<BalanceRefundAllocation> current = allocationMapper.findByRequestId(requestId);
+        boolean allSucceeded = !current.isEmpty()
+                && current.stream().allMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
+        boolean anyProcessing = current.stream().anyMatch(a -> SLICE_PROCESSING.equals(a.getStatus()));
+        if (allSucceeded) {
+            return self.markRefundSuccess(requestId);
+        }
+        req.setStatus(anyProcessing ? STATUS_PROCESSING : STATUS_PARTIAL);
         req.setUpdatedAt(Instant.now());
         requestMapper.updateById(req);
         return req;
@@ -536,10 +544,7 @@ public class BalanceRefundService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "退款切片当前状态不可确认成功");
         }
         allocationMapper.updateStatusIfCurrent(slice.getAllocationId(), SLICE_PROCESSING, SLICE_SUCCEEDED);
-        boolean allSucceeded = allocationMapper.findByRequestId(slice.getRequestId()).stream()
-                .allMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
-        return allSucceeded ? self.markRefundSuccess(slice.getRequestId())
-                : markChannelSliceProgress(slice.getRequestId(), List.of());
+        return markChannelSliceProgress(slice.getRequestId(), List.of());
     }
 
     /** 充值退款查单 ABNORMAL 后只冲回这一片在途扣减，不影响其它处理中/成功切片。 */
@@ -558,9 +563,10 @@ public class BalanceRefundService {
                 "BALANCE_REFUND_REVERSAL:" + req.getRequestNo() + ":" + outRefundNo,
                 "余额退款渠道异常冲回 " + req.getRequestNo());
         allocationMapper.updateStatusIfCurrent(slice.getAllocationId(), SLICE_PROCESSING, SLICE_FAILED);
-        boolean anySucceeded = allocationMapper.findByRequestId(req.getRequestId()).stream()
-                .anyMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
-        String nextStatus = anySucceeded ? STATUS_PARTIAL : STATUS_FAILED;
+        List<BalanceRefundAllocation> current = allocationMapper.findByRequestId(req.getRequestId());
+        boolean anyProcessing = current.stream().anyMatch(a -> SLICE_PROCESSING.equals(a.getStatus()));
+        boolean anySucceeded = current.stream().anyMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
+        String nextStatus = anyProcessing ? STATUS_PROCESSING : (anySucceeded ? STATUS_PARTIAL : STATUS_FAILED);
         String failReason = cause == null || cause.isBlank() ? "渠道退款异常" : cause;
         Instant updatedAt = Instant.now();
         if (requestMapper.failIfProcessing(req.getRequestId(), nextStatus, failReason, updatedAt) == 0) {

@@ -1,9 +1,11 @@
 package com.aicabinet.jiangyi.ws;
 
+import com.aicabinet.jiangyi.auth.DeviceTokenService;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
 import com.aicabinet.jiangyi.tracker.CommandTracker;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jsonwebtoken.Claims;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -50,6 +52,8 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
 
     private final TradeInternalClient tradeInternalClient;
 
+    private final DeviceTokenService deviceTokenService;
+
     private final CommandTracker commandTracker;
 
     /** identifier → 在线 WS 会话（单设备单连接；新连接顶替旧连接）。 */
@@ -62,8 +66,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
      *  60s 上报一次留足冗余；将邑真机心跳周期见 V16 §4.3.1。 */
     private static final long ONLINE_REPORT_INTERVAL_MS = 60_000L;
 
-    public DeviceWebSocketHandler(TradeInternalClient tradeInternalClient, CommandTracker commandTracker) {
+    public DeviceWebSocketHandler(TradeInternalClient tradeInternalClient,
+                                  DeviceTokenService deviceTokenService,
+                                  CommandTracker commandTracker) {
         this.tradeInternalClient = tradeInternalClient;
+        this.deviceTokenService = deviceTokenService;
         this.commandTracker = commandTracker;
     }
 
@@ -73,14 +80,20 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         if (identifier == null) {
             return;
         }
-        WebSocketSession prev = sessions.put(identifier, session);
-        if (prev != null && prev.isOpen() && !prev.getId().equals(session.getId())) {
-            log.info("jiangyi ws replacing stale session identifier={} prevSession={}",
-                    identifier, prev.getId());
-            try {
-                prev.close(CloseStatus.POLICY_VIOLATION);
-            } catch (IOException e) {
-                log.debug("jiangyi ws stale session close failed identifier={}", identifier, e);
+        // WA-004：握手与建连之间 token 可能过期/吊销；先复核再顶替旧连接，失败不触碰旧登记。
+        synchronized (session) {
+            if (!authorize(session, identifier, true)) {
+                return;
+            }
+            WebSocketSession prev = sessions.put(identifier, session);
+            if (prev != null && prev.isOpen() && !prev.getId().equals(session.getId())) {
+                log.info("jiangyi ws replacing stale session identifier={} prevSession={}",
+                        identifier, prev.getId());
+                try {
+                    prev.close(CloseStatus.POLICY_VIOLATION);
+                } catch (IOException e) {
+                    log.debug("jiangyi ws stale session close failed identifier={}", identifier, e);
+                }
             }
         }
         log.info("jiangyi ws connected identifier={} session={} onlineDevices={}",
@@ -100,7 +113,9 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         // AU-190（2026-10-18 批次 5）：remove 双参判定成功 = 本连接仍是当前登记会话才报离线；
         // 旧实现无条件 reportOffline ⇒ 新连接顶替后旧连接关闭把仍在线的设备误报离线。
         boolean wasCurrent = sessions.remove(identifier, session);
-        lastOnlineReportAt.remove(identifier);
+        if (wasCurrent) {
+            lastOnlineReportAt.remove(identifier);
+        }
         log.info("jiangyi ws disconnected identifier={} session={} status={} wasCurrent={} onlineDevices={}",
                 identifier, session.getId(), status, wasCurrent, sessions.size());
         if (wasCurrent) {
@@ -113,6 +128,20 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         String identifier = attrIdentifier(session);
+        if (identifier == null) {
+            return;
+        }
+        // WA-004：每条上行先复核；与下行共用 session 锁，避免撤销后仍处理回执/心跳。
+        synchronized (session) {
+            if (!authorize(session, identifier, false)) {
+                return;
+            }
+            handleAuthorizedTextMessage(session, message, identifier);
+        }
+    }
+
+    private void handleAuthorizedTextMessage(WebSocketSession session, TextMessage message,
+                                             String identifier) {
         try {
             JsonNode node = objectMapper.readTree(message.getPayload());
             // 心跳契约（2026-10-19 log3 修订）：真机发 {msgType:"heartBeat",msgContent:"PING"}，
@@ -289,16 +318,74 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
     }
 
     private boolean send(WebSocketSession session, String identifier, Map<String, Object> payload) {
-        try {
-            String json = objectMapper.writeValueAsString(payload);
-            synchronized (session) {
-                session.sendMessage(new TextMessage(json));
+        synchronized (session) {
+            // WA-004：开门、模型、心跳 PONG 等所有下行均在发送前重新验签/exp/吊销。
+            if (!authorize(session, identifier, false)) {
+                return false;
             }
-            log.info("jiangyi ws downstream identifier={} payload={}", identifier, json);
+            try {
+                String json = objectMapper.writeValueAsString(payload);
+                session.sendMessage(new TextMessage(json));
+                log.info("jiangyi ws downstream identifier={} payload={}", identifier, json);
+                return true;
+            } catch (IOException e) {
+                log.error("jiangyi ws send failed identifier={}", identifier, e);
+                failClosed(session, identifier, "send-failed");
+                return false;
+            }
+        }
+    }
+
+    /**
+     * WA-004：连接级授权复核。token 只从 session attributes 读取，异常/缺失/失配一律拒绝。
+     * tokenVersion 沿用握手语义：claims.ver &lt; DB ver 表示已吊销。
+     */
+    private boolean authorize(WebSocketSession session, String identifier, boolean allowReplace) {
+        try {
+            Object token = session.getAttributes().get(DeviceHandshakeInterceptor.ATTR_TOKEN);
+            String deviceId = attrDeviceId(session);
+            WebSocketSession current = sessions.get(identifier);
+            if (!(token instanceof String value) || value.isBlank() || deviceId == null
+                    || (!allowReplace && current != null && !session.equals(current))) {
+                throw new IllegalStateException("missing token or stale session");
+            }
+            Claims claims = deviceTokenService.verify(value);
+            if (!deviceId.equals(claims.getSubject())
+                    || !identifier.equals(claims.get(DeviceTokenService.CLAIM_IDENTIFIER, String.class))) {
+                throw new IllegalStateException("token identity mismatch");
+            }
+            Long verClaim = claims.get(DeviceTokenService.CLAIM_VER, Long.class);
+            long tokenVer = verClaim == null ? 0L : verClaim;
+            TradeInternalClient.JiangyiDeviceView device = tradeInternalClient.device(deviceId)
+                    .orElseThrow(() -> new IllegalStateException("device missing"));
+            if (!"BOUND".equals(device.status())) {
+                throw new IllegalStateException("device not bound");
+            }
+            long dbVer = device.tokenVersion() == null ? 0L : device.tokenVersion();
+            if (tokenVer < dbVer) {
+                throw new IllegalStateException("token revoked");
+            }
             return true;
-        } catch (IOException e) {
-            log.error("jiangyi ws send failed identifier={}", identifier, e);
+        } catch (Exception e) {
+            // 不记录异常消息/堆栈，避免第三方异常或未来日志改动夹带 token 本体。
+            failClosed(session, identifier, e.getClass().getSimpleName());
             return false;
+        }
+    }
+
+    /** 撤销/依赖异常时立即摘除本连接登记并报离线；旧连接关闭不能误伤顶替它的新连接。 */
+    private void failClosed(WebSocketSession session, String identifier, String reason) {
+        boolean wasCurrent = sessions.remove(identifier, session);
+        if (wasCurrent) {
+            lastOnlineReportAt.remove(identifier);
+            reportOffline(identifier, attrDeviceId(session));
+        }
+        log.warn("jiangyi ws authorization/send rejected identifier={} session={} reason={} wasCurrent={}",
+                identifier, session.getId(), reason, wasCurrent);
+        try {
+            session.close(CloseStatus.POLICY_VIOLATION);
+        } catch (IOException e) {
+            log.debug("jiangyi ws fail-closed close failed identifier={}", identifier, e);
         }
     }
 

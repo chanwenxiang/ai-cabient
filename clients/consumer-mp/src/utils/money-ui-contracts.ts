@@ -76,17 +76,20 @@ export function buildOrderRefundBody(input: {
   evidenceFileIds: number[];
   restoreInventory?: boolean;
   lines?: OrderRefundLine[];
+  clientRefundId?: string;
 }): {
   reason: string;
   evidenceFileIds: number[];
   restoreInventory?: boolean;
   lines?: OrderRefundLine[];
+  clientRefundId?: string;
 } {
   const body: {
     reason: string;
     evidenceFileIds: number[];
     restoreInventory?: boolean;
     lines?: OrderRefundLine[];
+    clientRefundId?: string;
   } = {
     reason: input.reason,
     evidenceFileIds: input.evidenceFileIds
@@ -96,6 +99,9 @@ export function buildOrderRefundBody(input: {
   }
   if (input.lines && input.lines.length > 0) {
     body.lines = input.lines;
+  }
+  if (input.clientRefundId) {
+    body.clientRefundId = input.clientRefundId;
   }
   return body;
 }

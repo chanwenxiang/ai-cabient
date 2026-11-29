@@ -404,9 +404,14 @@ public class DisputeService {
         if (request.lines() == null || request.lines().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请指定退款明细行");
         }
+        String clientRefundId = request.clientRefundId();
+        if (clientRefundId == null || !clientRefundId.matches("[A-Za-z0-9_-]{8,128}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "按行退款缺少有效请求标识，请刷新后重试");
+        }
         boolean defaultRestore = RefundInventoryPolicy.resolve(
                 request.restoreInventory(), reason, !operator);
-        var outcome = settlementService.partialRefund(order, request.lines(), defaultRestore, reason);
+        var outcome = settlementService.partialRefund(order, request.lines(), defaultRestore, reason,
+                clientRefundId);
         ShoppingSession session = sessionRepository.findById(order.getSessionId()).orElse(null);
         if (session != null && CabinetConstants.ORDER_STATUS_REFUNDED.equals(outcome.status())) {
             sessionService.transition(session, SessionState.COMPLETED);
@@ -417,7 +422,7 @@ public class DisputeService {
                 "refund=" + outcome.refundedCents() + "; status=" + outcome.status()
                         + "; restore=" + outcome.anyInventoryRestored() + "; reason=" + reason);
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), outcome.refundedCents(),
-                RefundResumeService.partialToken(order.getOrderId(), request.lines()));
+                RefundResumeService.partialToken(order.getOrderId(), request.lines(), clientRefundId));
         String hint = outcome.anyInventoryRestored() ? "（含回库行）" : "（未回库/仅退款）";
         String message = (outcome.status().equals(CabinetConstants.ORDER_STATUS_REFUNDED) ? "退款成功" : "部分退款成功")
                 + "，已退回 ¥" + String.format("%.2f", outcome.refundedCents() / 100.0)

@@ -23,7 +23,7 @@ import {
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runAsync } from '../lib/async-spawn.mjs';
+import { gitAsync, runAsync } from '../lib/async-spawn.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE_REL = 'scripts/check-ledger-evidence.mjs';
@@ -171,6 +171,17 @@ async function main() {
 async function runChecks() {
   await setupSandbox();
 
+  // 并行会话可能在本验证运行期间继续修改已有脏文件；这些文件的变化不能误判成门禁写入。
+  const dirtyResult = await gitAsync(['status', '--porcelain'], { cwd: ROOT });
+  const initiallyDirty = new Set(
+    dirtyResult.ok
+      ? dirtyResult.out
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => line.slice(3).replaceAll('\\', '/'))
+      : []
+  );
+
   // 快照真实树目标面（零污染断言用）
   const before = new Map();
   for (const top of ['package.json', 'scripts', '.cursor', 'docs']) {
@@ -195,6 +206,22 @@ async function runChecks() {
     return;
   }
   console.log('[verify-ledger-evidence] ⓪ 基线绿');
+
+  await setupSandbox();
+  writeFileSync(
+    join(sb('docs'), 'PROBE_LEDGER_NEGATED.md'),
+    '# 否定引用探针\n\n' +
+      '- HEAD 无 `V99999__removed_migration.sql`，内容已由新迁移重落。\n' +
+      '- `scripts/removed-anchor.mjs` 不存在，属于历史清理说明。\n'
+  );
+  const negated = await runGate(SANDBOX);
+  if (negated.code !== 0) {
+    console.error('[verify-ledger-evidence] ⓪ 明确否定引用被误判为假账：');
+    console.error(negated.out);
+    process.exitCode = 1;
+    return;
+  }
+  console.log('[verify-ledger-evidence] ⓪ 明确否定引用放行 ✓');
 
   const probes = [
     {
@@ -258,18 +285,26 @@ async function runChecks() {
     return;
   }
 
-  // ② 零污染
+  // ② 零污染：干净文件被改判红；验证开始时已存在的 peer 脏文件只记录并发变化。
   let polluted = 0;
+  let concurrentDirtyChanges = 0;
   for (const [rel, h] of before) {
     const p = join(ROOT, rel);
     if (!existsSync(p) || hashFile(p) !== h) {
-      console.error(`[verify-ledger-evidence] ② 真实树被污染: ${rel}`);
-      polluted++;
+      if (initiallyDirty.has(rel)) {
+        concurrentDirtyChanges++;
+        console.log(`[verify-ledger-evidence] ② 并行脏文件并发变化，跳过误报: ${rel}`);
+      } else {
+        console.error(`[verify-ledger-evidence] ② 真实树被污染: ${rel}`);
+        polluted++;
+      }
     }
   }
   if (polluted) process.exitCode = 1;
-  console.log('[verify-ledger-evidence] ② 真实树 md5 零污染，沙箱已删除');
-  console.log('[verify-ledger-evidence] PASS：四条判据逐条挣红 + 零污染');
+  console.log(
+    `[verify-ledger-evidence] ② 干净文件 md5 零污染，沙箱已删除（并行脏文件变化 ${concurrentDirtyChanges} 个）`
+  );
+  console.log('[verify-ledger-evidence] PASS：四条判据逐条挣红 + 否定引用放行 + 干净文件零污染');
 }
 
 main().catch((e) => {

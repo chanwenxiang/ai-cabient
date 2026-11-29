@@ -152,7 +152,7 @@
     "check:frontend-perm-codes": "node scripts/check-frontend-perm-codes.test.mjs && node scripts/check-frontend-perm-codes.mjs",
     "check:mp-defect-classes": "node scripts/check-mp-defect-classes.mjs",
     "check:mp-gate-negative": "node scripts/devops/verify-mp-defect-class-gate.mjs",
-    "check:kafka-consumer-safety": "node scripts/check-kafka-consumer-safety.mjs",
+    "check:kafka-consumer-safety": "node scripts/check-kafka-consumer-safety.test.mjs && node scripts/check-kafka-consumer-safety.mjs --selftest && node scripts/check-kafka-consumer-safety.mjs",
     "check:channel-id-stability": "node scripts/check-channel-id-stability.mjs",
     "check:mp-css-token-fallback": "node scripts/check-mp-css-token-fallback.mjs",
     "check:mp-pull-refresh": "node scripts/check-mp-pull-refresh.mjs",
