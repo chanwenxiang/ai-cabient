@@ -3785,6 +3785,20 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "7527d156",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "退款查询渠道参数显式 TEXT 转换",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/PaymentOperationMapper.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
