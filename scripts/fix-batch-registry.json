@@ -3799,6 +3799,21 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "e3ca0f5a",
+      "report": "docs/engineering/lessons-learned.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "排除支付宝 SDK 旧 dom4j 传递依赖",
+          "files": [
+            "services/trade-service/pom.xml",
+            "docs/engineering/lessons-learned.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
