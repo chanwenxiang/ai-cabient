@@ -4083,6 +4083,57 @@
           "why": "当前收款账户渠道被 PayoutChannelRegistry 常量约束实际不可达；改软放行反而拆掉渠道防扩散闸"
         }
       ]
+    },
+    {
+      "commit": "9025f84b",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 5,
+      "items": [
+        {
+          "id": "WA-034 纠错：超限收尾专用 CAS 真终态化",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantWithdrawRequestMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawFundingRetryTest.java"
+          ]
+        },
+        {
+          "id": "WA-063 纠错：支付层通知键与终结器同源",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OrderPaymentRefundFingerprintTest.java"
+          ]
+        },
+        {
+          "id": "WA-024 纠错：声明忙不吞终态",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotifyClaimBusyException.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotificationDispatchListener.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalNotificationDispatcher.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/messaging/NotificationDispatchListenerIdempotencyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ExternalNotificationDispatcherTest.java"
+          ]
+        },
+        {
+          "id": "WA-027 纠错：阈值登记+操作员粒度",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/support/ScheduleZones.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyReportNotifier.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDailyReportNotifierTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifySchedulerTest.java"
+          ]
+        },
+        {
+          "id": "收尾 check-p3-audit-contracts 门禁",
+          "files": [
+            "scripts/check-p3-audit-contracts.mjs",
+            "scripts/check-p3-audit-contracts.test.mjs",
+            "package.json"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
