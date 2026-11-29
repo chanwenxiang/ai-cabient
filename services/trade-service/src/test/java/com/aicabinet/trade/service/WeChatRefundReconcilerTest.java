@@ -189,6 +189,24 @@ class WeChatRefundReconcilerTest {
     }
 
     @Test
+    void legacyCompletedThenNotFound_marksReasonToLeaveScanSet() {
+        PaymentOperation op = pending("COMPLETED");
+        op.setOrderId(null);
+        op.setOperationType("RECHARGE_REFUND");
+        op.setReason("充值退款 [refund:PROCESSING] #RC-1");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("RC-1", op.getGatewayTradeNo()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+
+        assertEquals(1, reconciler.advanceProcessingRefunds());
+
+        verify(paymentOperationMapper).updateById(op);
+        assertEquals("充值退款 [refund:NOT_FOUND] #RC-1", op.getReason());
+        verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW"), anyString(),
+                eq("opId=OP-1 outRefundNo=12345678901234567890 须人工核对本地退款冲正"));
+    }
+
+    @Test
     void legacyCompletedThenAbnormal_requiresManualDownstreamReview() {
         PaymentOperation op = pending("COMPLETED");
         when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));

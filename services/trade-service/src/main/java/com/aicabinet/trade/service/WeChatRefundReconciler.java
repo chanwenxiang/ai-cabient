@@ -181,6 +181,8 @@ public class WeChatRefundReconciler {
                 return 1;
             }
             if ("COMPLETED".equals(op.getStatus())) {
+                op.setReason(nextReason);
+                paymentOperationMapper.updateById(op);
                 opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW",
                         "微信退款渠道未受理但本地已记完成",
                         "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()
@@ -194,6 +196,8 @@ public class WeChatRefundReconciler {
             return advanceRechargeRefund(op, "NOT_FOUND", nextReason) ? 1 : 0;
         }
         if ("COMPLETED".equals(op.getStatus())) {
+            op.setReason(nextReason);
+            paymentOperationMapper.updateById(op);
             opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW",
                     "微信退款渠道未受理但本地已记完成",
                     "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()
