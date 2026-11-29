@@ -308,6 +308,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ---
 
+| 2026-11-29 | **支付宝提现两项 P2 收口**：`isReady()` 从“配置路径非空”升级为三份证书可读 + 证书模式客户端实际初始化，缺文件/目录/无权限/初始化失败均显示未就绪；线长真实渠道 PAYING 超时扫描改为事务外先查单，`SUCCESS/FAIL/REFUND` 与立即打款共用 `finalizeFromChannel` 的条件 UPDATE，查不到/处理中/异常保持 PAYING，CAS 抢败不碰钱包。同步修正调度器“auto-failed”文案为“推进到终态”。定向 29/29、trade clean 全量 3736/3736、聚合门禁 190/190、事务边界/CAS/并发声明/渠道幂等/竞品台账门禁通过；真实 ¥1 提现仍未验收。 | `AlipayTransferClient`、`LineWithdrawService`、`LineWithdrawRequestMapper`、`ReconciliationScheduler`、CB-033、lessons #491–492 |
 | 2026-11-29 | **第三方收款方档案 + 线下付款留痕**：按用户拍板“打款不做，一般线下财务转账”，新增独立 `settlement_payee` / `settlement_payee_account`，不复用提现账户或商户入驻。收款方按类别强制绑定供应商、场地合同或柜机，付款服务端再次核对主体，避免错收款方；账号 AES-GCM 加密、列表仅掩码，拒绝演示占位前缀。供应商应付、场地租金、机器电费/分成在原有行锁与幂等核销链上增加收款方快照、凭证号、实际操作人和实际付款时间；不接任何自动打款、查单或回调。V531–V532 从空库迁移通过，trade 全量 3713/3713、收款方定向 9/9、供应商真库 IT 6/6、admin 全量 161/161，Playwright 有头 Chrome 完成“两类收款方建档→加账户→供应商/机器/租金登记”全流程，API 无明文账号；最终 admin 产物已重建，本地 preflight 190/190 门禁通过。维护权限仅管理员，采购/点位/设备编辑角色获得选择与付款所需查看权。 | `SettlementPayeeService`、`OpsSettlementPayeeController`、`SupplierPayableService`、`SiteRentBillService`、`MachinePayeeBillService`、V531–V532、CB-093 |
 | 2026-11-29 | **提现银行死代码清理**：按用户拍板仅清理活跃代码，保留数据库银行列与 `BANK` 历史兼容。`payout_account` 新建仅允许个人微信/支付宝账户，移除对公开户行/税号校验、`PayoutCommand` 银行参数、提现快照银行字段与线长表单银行字段；历史银行列仍保留实体映射和旧记录展示。第三方公司/私人银行卡付款不属于提现，当前不实现，后续如需应新建点位/供应商收款方与结算付款模型。 | `PayoutAccountService`、`PayoutChannel`、`LineManagerView`、`PayoutAccount` |
 | 2026-11-29 | **支付范围拍板与证书模式统一**：主能力保留 5 种——微信免密、支付宝免密、微信提现、支付宝提现、微信余额充值；银行代付不再做。支付宝小程序余额充值保留但默认关闭；支付宝网页应用与 H5 网页充值退役。支付宝 OpenAPI、OAuth、支付、账单、回调验签统一迁到证书模式，移除 `ALIPAY_PUBLIC_KEY` 与手工 RSA2 客户端；提现使用独立 `ALIPAY_PAYOUT_*` 配置。真实链路按 OAuth → 免密签约 → 免密扣款 → ¥1 提现 → 小程序充值顺序验收。详见 `docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md`。 | 本次支付范围讨论、`AlipayTransferClient`、`AlipayOpenApiClient` |
@@ -708,10 +709,11 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ### 2026-11-29（合并 dev 与测试服部署收口）
 
-- 本地 dev 合并 `feat/alipay-payout`、退款/通知热修与对账修复；部署提交 `56cad3d6` 后，又推送并部署依赖审计修复 `4787ca8a`，CI run `46243480451` 5/5 全绿，当前测试服运行 `4787ca8a`。
-- 部署前新鲜备份 `/data/backups/aicabinet-20261129-151259.dump`（1297 KB，同机 MinIO 副本已验）；测试服 `.env.production` 缺 `REDIS_HOST` 导致 Compose 拦截，已备份原文件并补 `REDIS_HOST=redis`，业务容器未在失败轮次重建。
-- 最终部署 trade 2/2、device 1/1、jiangyi-gateway 1/1、trade-lb 1/1 均 healthy，镜像 tag 均为 `4787ca8a8c12b110d9e2c375a9652dff279a7162`；Flyway V532、失败迁移 0，`settlement_payee` / `settlement_payee_account` 与两条权限已落库。
-- admin 新 `SettlementPayeesView` 资产 200，公网 health/admin 200；近期 trade 无启动/迁移错误，唯一 ERROR 为既有争议 SLA 超时告警。
+- 本地 dev 合并 `feat/alipay-payout`、退款/通知热修与对账修复；部署提交 `56cad3d6` 后，依次推送并部署依赖审计修复 `4787ca8a`、通知与对账台账 `1c0acda5`。CI run `46250760493` 5/5 全绿，当前测试服运行 `1c0acda5`。
+- 部署前新鲜备份 `/data/backups/aicabinet-20261129-184410.dump`（1331 KB，同机 MinIO 副本已验）；测试服 `.env.production` 缺 `REDIS_HOST` 导致 Compose 拦截，已备份原文件并补 `REDIS_HOST=redis`，业务容器未在失败轮次重建。
+- 最终部署 trade 2/2、device 1/1、jiangyi-gateway 1/1、trade-lb 1/1 均 healthy，镜像 tag 均为 `1c0acda5ca08946bea8fd63f4a9416ba2bfdff1e`；Flyway V532、失败迁移 0，`settlement_payee` / `settlement_payee_account` 与两条权限已落库。
+- `1c0acda5` 源码包改用 16MB 分块上传，17 个分块逐块 SHA-256 与整包 SHA-256 `150e73384740d4619b11bab665f371b8761e47e87b40e083e9e62623dd6284c8` 均校验一致后续跑部署。
+- admin 新 `SettlementPayeesView` 资产 200，公网 health/admin 200；trade 双副本、device、jiangyi 近 10 分钟错误日志均为 0。
 - `dom4j:1.6.1` 随支付宝 SDK 进入运行时依赖并触发 CI OSV 门禁，已在 `e3ca0f5a` 排除；支付宝 23 项测试、依赖树与完整 OSV 审计通过，运行镜像已确认不含旧 dom4j。
 - 2026-11-27 对账补跑：`reconId=8` 从 `MISMATCH 100/0` 变为 `MATCHED`，platform/ledger/diff 均 0，matched 2/unmatched 0、明细 2 条，审计 `RECON_RUN_MANUAL` 已落库。
 - 回归：preflight 190/190、trade 全量 3725/3725、收款方定向 9/9、供应商真库 IT 6/6、ReconciliationIntegrationTest 1/1、CI 5/5。

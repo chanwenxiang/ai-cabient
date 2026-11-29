@@ -14,6 +14,9 @@ import com.alipay.api.request.AlipayFundTransUniTransferRequest;
 import com.alipay.api.response.AlipayFundTransCommonQueryResponse;
 import com.alipay.api.response.AlipayFundTransUniTransferResponse;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -53,13 +56,35 @@ public class AlipayTransferClient {
     }
 
     public boolean isReady() {
-        return payoutProperties.enabled()
-                && resolvedAppId() != null && !resolvedAppId().isBlank()
-                && resolvedPrivateKey() != null && !resolvedPrivateKey().isBlank()
-                && resolvedCertPath() != null && !resolvedCertPath().isBlank()
-                && resolvedAlipayPublicCertPath() != null && !resolvedAlipayPublicCertPath().isBlank()
-                && resolvedRootCertPath() != null && !resolvedRootCertPath().isBlank()
-                && alipayProperties.gatewayUrl() != null && !alipayProperties.gatewayUrl().isBlank();
+        if (!payoutProperties.enabled()
+                || resolvedAppId() == null || resolvedAppId().isBlank()
+                || resolvedPrivateKey() == null || resolvedPrivateKey().isBlank()
+                || alipayProperties.gatewayUrl() == null || alipayProperties.gatewayUrl().isBlank()
+                || !isReadableCertificate(resolvedCertPath())
+                || !isReadableCertificate(resolvedAlipayPublicCertPath())
+                || !isReadableCertificate(resolvedRootCertPath())) {
+            return false;
+        }
+        // 路径非空不代表证书已挂载或内容可初始化；后台“就绪”必须以真实客户端初始化成功为准。
+        try {
+            newClient();
+            return true;
+        } catch (AlipayApiException | RuntimeException e) {
+            log.warn("alipay payout client initialization failed: {}", e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private boolean isReadableCertificate(String path) {
+        if (path == null || path.isBlank()) {
+            return false;
+        }
+        try {
+            Path certificate = Path.of(path);
+            return Files.isRegularFile(certificate) && Files.isReadable(certificate);
+        } catch (InvalidPathException | SecurityException e) {
+            return false;
+        }
     }
 
     String resolvedAppId() {

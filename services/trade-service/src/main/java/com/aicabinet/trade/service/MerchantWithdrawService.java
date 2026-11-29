@@ -730,15 +730,38 @@ public class MerchantWithdrawService {
      * 这里用专用 CAS {@link com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper#markFundingRetryExhausted}
      * （WHERE status IN (APPROVED,FAILED)）抢收尾权：1 行=本次收尾，0 行=并发方已收尾跳过。
      *
-     * <p>🔴 收尾消息<b>不得</b>携带 {@code NOT_ENOUGH}/{@code 备付金不足} 关键词：
-     * {@link #isFundingFailure} 命中会再排下一次重试（retry_count 继续 +1），收尾就永远收不住。
-     * 原始 blockReason 只进审计留痕，不进消息。
+     * <p>🔴 收尾消息<b>不得</b>携带 {@code NOT_ENOUGH}/{@code 备付金不足} 关键词（详见
+     * {@link #finalizeFundingRetryExhaustedOne}）；逐单收尾经 {@code self} 代理进事务。
      */
     private void finalizeFundingRetryExhausted() {
         Instant now = Instant.now();
         for (MerchantWithdrawRequest stale : withdrawMapper.findFundingRetryExhausted(FUNDING_RETRY_MAX)) {
             try {
-                runWithMerchantWalletLock(stale.getMerchantId(), () -> {
+                // 🔴 逐单经 self 代理进事务：CAS 终态 + 释放冻结 + 通知同一事务，中途失败
+                //    整体回滚——绝不留「FAILED 但冻结未释 / 通知丢失」的半收尾态（复核 2026-11-29）。
+                self.finalizeFundingRetryExhaustedOne(stale, now);
+            } catch (Exception e) {
+                log.warn("funding retry exhausted finalize failed requestId={} err={}",
+                        stale.getRequestId(), e.toString());
+            }
+        }
+    }
+
+    /**
+     * 单笔备付重试超限收尾（必须在事务内经 {@code self} 代理调用）：
+     * 条件更新（CAS）抢收尾权 ⇒ 审计 ⇒ 释放冻结 ⇒ 通知，四步同事务原子生效；
+     * 钱包锁在事务内获取，与 {@code runWithMerchantWalletLock} 的锁语义一致。
+     *
+     * <p>🔴 收尾消息<b>不得</b>携带 {@code NOT_ENOUGH}/{@code 备付金不足} 关键词：
+     * {@link #isFundingFailure} 命中会再排下一次重试，收尾就永远收不住。
+     * 原始 blockReason 只进审计留痕，不进消息。
+     *
+     * @return 1=本笔完成收尾；0=条件不满足或并发方已收尾。
+     */
+    @Transactional
+    public int finalizeFundingRetryExhaustedOne(MerchantWithdrawRequest stale, Instant now) {
+        {
+            return runWithMerchantWalletLock(stale.getMerchantId(), () -> {
                     MerchantWithdrawRequest current = requireRequest(stale.getRequestId());
                     if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())
                             || current.getPayoutRetryCount() == null
@@ -773,10 +796,6 @@ public class MerchantWithdrawService {
                     notifyWithdrawAfterCommit(current, false, closingMessage);
                     return 1;
                 });
-            } catch (Exception e) {
-                log.warn("funding retry exhausted finalize failed requestId={} err={}",
-                        stale.getRequestId(), e.toString());
-            }
         }
     }
 
