@@ -3720,9 +3720,7 @@
       "items": [
         {
           "id": "审批消息跳转前关闭待办面板",
-          "files": [
-            "clients/admin-vue/src/components/OpsApprovalInbox.vue"
-          ]
+          "files": ["clients/admin-vue/src/components/OpsApprovalInbox.vue"]
         }
       ],
       "notAdopted": []
@@ -3807,10 +3805,7 @@
       "items": [
         {
           "id": "排除支付宝 SDK 旧 dom4j 传递依赖",
-          "files": [
-            "services/trade-service/pom.xml",
-            "docs/engineering/lessons-learned.md"
-          ]
+          "files": ["services/trade-service/pom.xml", "docs/engineering/lessons-learned.md"]
         }
       ],
       "notAdopted": []
@@ -3852,6 +3847,242 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "4623e24e",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 7,
+      "items": [
+        {
+          "id": "WA-010 授权通知 openid 出审计日志",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/WechatPayoutNotifyController.java"
+          ]
+        },
+        {
+          "id": "WA-011 createConfirmBill ≥¥2000 fail-closed 闸",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/WeChatTransferClient.java"
+          ]
+        },
+        {
+          "id": "WA-012 applyIdemKey javadoc 对齐真实键形态",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java"
+          ]
+        },
+        {
+          "id": "WA-013 分账超上限首次被闸发运营告警",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payment/WeChatProfitSharingService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/WeChatProfitSharingServiceReceiverCapTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/WeChatProfitSharingPersistClearReasonTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/WeChatProfitSharingServiceZeroRateTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/WeChatProfitSharingReturnRetryQueryFirstTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/WeChatProfitSharingRetryIsolationTest.java"
+          ]
+        },
+        {
+          "id": "WA-031 充值退款 reason 单号被截断兜底补尾缀",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PaymentServiceReasonSuffixTest.java"
+          ]
+        },
+        {
+          "id": "WA-034 备付重试 48 次封顶转标准失败收尾",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantWithdrawRequestMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawFundingRetryTest.java"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "WA-013 上限闸默认值调整（30%→更高）",
+          "why": "属 107ac5a1 已拍板产品决策（fail-closed 30 上限+配置化）；本批只补 ACCRUED 告警可见性，闸值不动"
+        }
+      ]
+    },
+    {
+      "commit": "f3d4208e",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 22,
+      "items": [
+        {
+          "id": "WA-020 死唯一索引与死代码清理",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatOfficialAccountBindingService.java",
+            "services/trade-service/src/main/resources/db/migration/V533__drop_dead_official_binding_index.sql",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WeChatOfficialAccountBindingServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-021 Kafka BUSY 有界等待重查",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotificationDispatchListener.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/messaging/NotificationDispatchListenerIdempotencyTest.java"
+          ]
+        },
+        {
+          "id": "WA-022 outbox 重试封顶转 DEAD 终态",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationDispatchOutboxService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/NotificationDispatchOutboxMapper.java",
+            "services/trade-service/src/main/resources/db/migration/V534__notification_outbox_dead_status.sql",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/NotificationDispatchOutboxServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-023 种子 DO UPDATE 排除 status",
+          "files": [
+            "services/trade-service/src/main/resources/db/seed/R__seed_service_account_notification_templates.sql"
+          ]
+        },
+        {
+          "id": "WA-024 外部渠道 Redis 声明锁",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalNotificationDispatcher.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ExternalNotificationDispatcherTest.java"
+          ]
+        },
+        {
+          "id": "WA-025 提现失败通知传真实原因",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawFundingRetryTest.java"
+          ]
+        },
+        {
+          "id": "WA-027 日报失败当日错峰补跑",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyReportNotifier.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifySchedulerTest.java",
+            "services/trade-service/src/main/resources/db/migration/V536__scheduled_task_merchant_daily_report_retry.sql",
+            "scripts/check-merchant-daily-report.mjs",
+            "scripts/check-merchant-daily-report.test.mjs"
+          ]
+        },
+        {
+          "id": "WA-028 释放失败日志去二次哈希",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotificationDispatchListener.java"
+          ]
+        },
+        {
+          "id": "WA-063 退款通知键补金额维度",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RefundResumeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPartialRefundService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DisputeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RefundResumeServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementPartialRefundTest.java"
+          ]
+        },
+        {
+          "id": "WA-064 充值退款 404 移出扫描集",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatRefundReconciler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WeChatRefundReconcilerTest.java"
+          ]
+        },
+        {
+          "id": "WA-026 分转元 BigDecimal 单源",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PayScoreOrderNotifyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawChannelLimitTest.java"
+          ]
+        },
+        {
+          "id": "WA-032 月结调度注释对齐真实时点",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillScheduler.java"
+          ]
+        },
+        {
+          "id": "WA-035 账单原文读侧 unwrap+运营台列",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/PlatformBillLine.java",
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/PaymentPlatformBillLineDto.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReconciliationService.java",
+            "clients/admin-vue/src/views/reconciliation/ReconciliationView.vue",
+            "packages/shared-types/src/generated/openapi.ts",
+            "services/trade-service/src/test/java/com/aicabinet/trade/reconciliation/PlatformBillLineRawDetailTest.java"
+          ]
+        },
+        {
+          "id": "WA-051 新人券补发路径挂总开关",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MemberInviteService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MemberInviteServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-052 邀请人奖励券幂等去重",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MemberInviteService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/InviteCouponIssuer.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/UserCoupon.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/UserCouponMapper.java",
+            "services/trade-service/src/main/resources/db/migration/V535__invite_reward_dedupe.sql",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/CouponServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MemberInviteServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-065 支付宝客户端按配置缓存",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payment/AlipayOpenApiClient.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payment/AlipayOpenApiClientTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java"
+          ]
+        },
+        {
+          "id": "WA-050 商户设温透出真实拒绝原因",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDevicePortalServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-054 部署跳过上传前 sha256 内容比对",
+          "files": ["scripts/deploy-prod.sh"]
+        },
+        {
+          "id": "WA-055 营业执照解码失败严格拒收",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/util/ImageMetadataStripper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FileAttachmentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/util/ImageMetadataStripperTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FileAttachmentOperatorReadTest.java"
+          ]
+        },
+        {
+          "id": "收尾 merchant-daily-report-retry 进看护名单+窗口截断点登记",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java",
+            "scripts/window-limit-registry.json"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "WA-053 漂移检测同柜去重改跨副本",
+          "why": "行为安全（正确性由条件撤戳保证），仅 OSS 负载翻倍；引入 Redis 去重复杂度大于收益，维持 JVM 内去重"
+        },
+        {
+          "id": "WA-056 gatePayout 未知渠道 400 硬拒改软放行",
+          "why": "当前收款账户渠道被 PayoutChannelRegistry 常量约束实际不可达；改软放行反而拆掉渠道防扩散闸"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [
