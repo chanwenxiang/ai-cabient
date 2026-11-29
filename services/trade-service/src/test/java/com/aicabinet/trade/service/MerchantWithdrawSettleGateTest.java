@@ -83,8 +83,8 @@ class MerchantWithdrawSettleGateTest {
         PayoutAccount account = new PayoutAccount();
         account.setAccountId(9L);
         account.setOwnerType(PayoutConstants.PAYEE_OWNER_MERCHANT);
-        account.setAccountType(PayoutConstants.PAYEE_TYPE_COMPANY);
-        account.setChannel(PayoutConstants.PAY_CHANNEL_BANK);
+        account.setAccountType(PayoutConstants.PAYEE_TYPE_PERSONAL);
+        account.setChannel(com.aicabinet.common.constants.CabinetConstants.PAY_CHANNEL_ALIPAY);
         account.setStatus("ACTIVE");
         account.setIsDefault(true);
         lenient().when(payoutAccountService.resolveForApply(any(), any(), any())).thenReturn(account);

@@ -994,9 +994,6 @@ interface PayoutAccountRow {
   channel: string;
   accountName: string;
   accountNoMask: string;
-  bankName?: string;
-  bankBranch?: string;
-  taxNo?: string;
   isDefault?: boolean;
   status: string;
   createdAt?: string;
@@ -1370,9 +1367,6 @@ const payoutForm = ref({
   channel: 'ALIPAY',
   accountName: '',
   accountNo: '',
-  bankName: '',
-  bankBranch: '',
-  taxNo: '',
   asDefault: true
 });
 
@@ -1442,9 +1436,6 @@ function openAccounts(row: Manager) {
     channel: 'ALIPAY',
     accountName: '',
     accountNo: '',
-    bankName: '',
-    bankBranch: '',
-    taxNo: '',
     asDefault: true
   };
   accountsDlgVisible.value = true;
@@ -1488,9 +1479,6 @@ async function submitPayoutCreate() {
       channel: payoutForm.value.channel,
       accountName: payoutForm.value.accountName.trim(),
       accountNo: payoutForm.value.accountNo.trim(),
-      bankName: payoutForm.value.bankName || null,
-      bankBranch: payoutForm.value.bankBranch || null,
-      taxNo: payoutForm.value.taxNo || null,
       asDefault: payoutForm.value.asDefault
     });
     ElMessage.success('收款账户已新增');

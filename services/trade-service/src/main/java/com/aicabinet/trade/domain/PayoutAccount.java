@@ -9,9 +9,9 @@ import lombok.Setter;
 import java.time.Instant;
 
 /**
- * 提现收款账户（对公/对私）。
+ * 提现收款账户（当前仅个人微信/支付宝；对公与 BANK 为历史数据）。
  *
- * <p><b>模型要点</b>：一个主体（商户/线长/平台）可挂多个收款账户，对公与对私并存，
+ * <p><b>模型要点</b>：一个主体（商户/线长/平台）可挂多个收款账户，
  * 各类型至多一个默认账户（DB 部分唯一索引 {@code uk_payout_account_default} 保证）。
  *
  * <p>🔴 <b>敏感字段纪律</b>：
@@ -50,20 +50,14 @@ public class PayoutAccount {
     /** 账号掩码（明文派生，不可逆） */
     private String accountNoMask;
 
+    /** 历史银行字段：仅保留数据库映射与旧记录展示，不参与新账户写入和出款。 */
     private String bankName;
     private String bankBranch;
-    /**
-     * 联行号（CNAPS，通常 12 位数字）—— V309 新增。
-     * <p>银行代付只有「户名 + 账号 + 开户行」三要素时，部分银行<b>无法自动路由</b>，
-     * 打款被退回且失败原因常只写「收款行不匹配」—— 补这个字段是为了让出款能一次成功。
-     */
+    /** 历史联行号字段，仅保留映射。 */
     private String bankCode;
-    /**
-     * 开户行省市（如「广东省深圳市」）—— V309 新增。
-     * <p>部分渠道大额代付要求用它匹配清算网点。
-     */
+    /** 历史开户行省市字段，仅保留映射。 */
     private String bankProvinceCity;
-    /** 纳税人识别号（对公代付必填） */
+    /** 历史税号字段，仅保留映射。 */
     private String taxNo;
 
     private Boolean isDefault;

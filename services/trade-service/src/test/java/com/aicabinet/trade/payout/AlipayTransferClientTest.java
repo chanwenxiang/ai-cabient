@@ -167,6 +167,6 @@ class AlipayTransferClientTest {
 
     private static PayoutChannel.PayoutCommand command() {
         return new PayoutChannel.PayoutCommand(42L, "MW0000000042", "PAYEE_TYPE_PERSONAL", "张三",
-                "2088000000000001", null, null, null, null, null, 123L, "提现 MW42");
+                "2088000000000001", 123L, "提现 MW42");
     }
 }

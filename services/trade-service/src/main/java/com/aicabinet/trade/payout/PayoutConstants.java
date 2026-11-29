@@ -17,7 +17,7 @@ public final class PayoutConstants {
 
     // ============ 收款账户类型（对公/对私）============
 
-    /** 对公（企业）收款：需公司名 + 开户行 + 税号，代付通常需验章/合同。 */
+    /** 历史对公账户类型，仅用于旧数据识别；新建账户已禁用。 */
     public static final String PAYEE_TYPE_COMPANY = "PAYEE_TYPE_COMPANY";
     /** 对私（个人）收款：需实名，通常个人卡/零钱。 */
     public static final String PAYEE_TYPE_PERSONAL = "PAYEE_TYPE_PERSONAL";
@@ -47,10 +47,6 @@ public final class PayoutConstants {
 
     public static boolean isPersonal(String payeeType) {
         return PAYEE_TYPE_PERSONAL.equals(payeeType);
-    }
-
-    public static boolean isValidPayeeType(String payeeType) {
-        return isCompany(payeeType) || isPersonal(payeeType);
     }
 
     // ============ 渠道单号形态 ============

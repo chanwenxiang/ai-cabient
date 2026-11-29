@@ -182,6 +182,7 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 - `AlipaySignUtil` 删除；`ALIPAY_PUBLIC_KEY` 配置退役，改为 `ALIPAY_CERT_PATH` / `ALIPAY_ALIPAY_PUBLIC_CERT_PATH` / `ALIPAY_ROOT_CERT_PATH`。
 - 支付宝小程序充值保留，H5/微信端入口移除，仅 `MP-ALIPAY` 编译可见。
 - 新增 `AlipayOpenApiClientTest`，钉死调用 `certificateExecute` 且业务模型按 snake_case 映射。
+- `payout_account` 活跃代码移除银行参数、对公校验、提现快照银行字段与线长表单银行字段；数据库银行列、实体历史映射和 `BANK` 常量保留。第三方公司/私人银行卡付款不套用提现模型，后续如需应独立建设点位/供应商收款方与结算付款模块。
 
 ## 3. 当前建议
 

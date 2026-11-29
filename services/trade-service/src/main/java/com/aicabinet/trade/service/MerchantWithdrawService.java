@@ -630,8 +630,6 @@ public class MerchantWithdrawService {
         request.setPayeeAccountType(account.getAccountType());
         request.setPayeeAccountName(account.getAccountName());
         request.setPayeeAccountNoMask(account.getAccountNoMask());
-        request.setPayeeBankName(account.getBankName());
-        request.setPayeeTaxNo(account.getTaxNo());
     }
 
     /**

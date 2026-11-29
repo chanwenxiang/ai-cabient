@@ -62,7 +62,7 @@ class OpsPayoutAccountScopeTest {
         request = new MockHttpServletRequest();
         request.setAttribute(AuthInterceptor.ATTR_USER_ID, OPERATOR);
         when(payoutAccountService.create(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), anyBoolean(), any())).thenReturn(new PayoutAccount());
+                anyBoolean(), any())).thenReturn(new PayoutAccount());
     }
 
     private static PayoutAccountCreateRequest body(String ownerType, String ownerId) {
@@ -81,7 +81,7 @@ class OpsPayoutAccountScopeTest {
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verify(payoutAccountService, never()).create(any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), anyBoolean(), any());
+                anyBoolean(), any());
         verify(auditService, never()).appendLog(any(), anyString(), anyString(), anyString(), anyString());
     }
 
@@ -91,7 +91,7 @@ class OpsPayoutAccountScopeTest {
 
         verify(merchantScopeService).requireMerchantAccess(OPERATOR, "MCH-A");
         verify(payoutAccountService).create(eq("MERCHANT"), eq("MCH-A"), any(), any(), any(),
-                any(), any(), any(), any(), eq(true), eq(OPERATOR));
+                any(), eq(true), eq(OPERATOR));
     }
 
     @Test

@@ -40,11 +40,7 @@ public class PayoutAccountService {
 
     private static final Logger log = LoggerFactory.getLogger(PayoutAccountService.class);
 
-    /** 对公开户行：中文/英文/空格/括号，长度 2-128（2026-10-25 修：原四重转义使中文户名恒 400——对公 create 路径此前从未被走到，G2-13 收款账户测试首踩） */
-    private static final Pattern BANK_NAME_RE = Pattern.compile("^[\\u4e00-\\u9fa5A-Za-z0-9 ()（）\\-]{2,128}$");
-    /** 纳税人识别号：15/18/20 位字母数字 */
-    private static final Pattern TAX_NO_RE = Pattern.compile("^[A-Za-z0-9]{15,20}$");
-    /** 银行账号：6-32 位数字（对公可能带 * 掩码标记，但我们只存真号） */
+    /** 微信/支付宝个人收款账号：6-32 位数字。 */
     private static final Pattern ACCOUNT_NO_RE = Pattern.compile("^[0-9]{6,32}$");
 
     private final PayoutAccountMapper accountMapper;
@@ -80,13 +76,12 @@ public class PayoutAccountService {
      */
     public PayoutAccount create(String ownerType, String ownerId,
                                 String accountType, String channel, String accountName,
-                                String accountNo, String bankName, String bankBranch, String taxNo,
-                                boolean asDefault, Long operatorId) {
+                                String accountNo, boolean asDefault, Long operatorId) {
         validateOwner(ownerType, ownerId);
-        requireValidPayeeType(accountType);
+        requirePersonalAccount(accountType);
         requireRegisteredChannel(channel);
-        validateFields(accountType, accountName, accountNo, bankName, taxNo);
-        requireHolderMatchesRealName(ownerType, ownerId, accountType, accountName);
+        validateFields(accountName, accountNo);
+        requireHolderMatchesRealName(ownerType, ownerId, accountName);
 
         PayoutAccount account = new PayoutAccount();
         account.setOwnerType(ownerType);
@@ -96,9 +91,6 @@ public class PayoutAccountService {
         account.setAccountName(accountName.trim());
         account.setAccountNo(cipher.encrypt(accountNo.trim()));
         account.setAccountNoMask(cipher.mask(accountNo.trim()));
-        account.setBankName(trimOrNull(bankName));
-        account.setBankBranch(trimOrNull(bankBranch));
-        account.setTaxNo(trimOrNull(taxNo));
         account.setStatus(PayoutAccountStatus.ACTIVE);
         account.setVersion(0);
         account.setCreatedBy(operatorId);
@@ -165,7 +157,7 @@ public class PayoutAccountService {
         PayoutAccount account = accountId == null
                 ? accountMapper.findDefault(ownerType, ownerId)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
-                                "未配置收款账户，请先在「收款账户」中配置对公/对私账户后再提现"))
+                                "未配置收款账户，请先在「收款账户」中配置微信/支付宝个人账户后再提现"))
                 : requireOwned(ownerType, ownerId, accountId);
 
         if (!account.isActive()) {
@@ -177,10 +169,9 @@ public class PayoutAccountService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "收款账户的打款通道未注册：" + account.getChannel());
         }
-        if (PayoutConstants.isCompany(account.getAccountType())
-                && !PayoutConstants.isCompany(channel.supportedAccountType())) {
+        if (PayoutConstants.isCompany(account.getAccountType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    account.getChannel() + " 通道不支持对公收款，请改用个人收款账户");
+                    "对公收款账户已停用，请改用个人微信/支付宝账户");
         }
         return account;
     }
@@ -197,11 +188,6 @@ public class PayoutAccountService {
         payee.accountType = account.getAccountType();
         payee.accountName = account.getAccountName();
         payee.channel = account.getChannel();
-        payee.bankName = account.getBankName();
-        payee.bankBranch = account.getBankBranch();
-        payee.bankCode = account.getBankCode();
-        payee.bankProvinceCity = account.getBankProvinceCity();
-        payee.taxNo = account.getTaxNo();
         payee.accountNoMask = account.getAccountNoMask();
         payee.accountNoPlain = cipher.decrypt(account.getAccountNo());
         return payee;
@@ -267,8 +253,7 @@ public class PayoutAccountService {
 
     // ============ 校验 ============
 
-    private void validateFields(String accountType, String accountName, String accountNo,
-                                String bankName, String taxNo) {
+    private void validateFields(String accountName, String accountNo) {
         if (isBlank(accountName) || accountName.trim().length() > 128) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "户名必填且不超过 128 字");
         }
@@ -279,19 +264,6 @@ public class PayoutAccountService {
         if (!ACCOUNT_NO_RE.matcher(no).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "收款账号格式不正确（应为 6-32 位数字，不含空格与连字符）");
-        }
-        if (!PayoutConstants.isCompany(accountType)) {
-            // 对私：银行信息可空（微信/支付宝零钱不需要）
-            return;
-        }
-        // 对公：开户行 + 税号硬性要求（缺了到渠道才被拒，届时钱已冻结、状态已 PAYING）
-        if (isBlank(bankName) || !BANK_NAME_RE.matcher(bankName.trim()).matches()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "对公收款必须填开户银行全称（如「中国工商银行杭州西湖支行」）");
-        }
-        if (isBlank(taxNo) || !TAX_NO_RE.matcher(taxNo.trim()).matches()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "对公收款必须填纳税人识别号（15-20 位字母数字）");
         }
     }
 
@@ -312,7 +284,7 @@ public class PayoutAccountService {
      * ⚠️ 证件号不入库（V321 隐私拍板）：一致性只比对姓名；MERCHANT 主体的法人一致性待拍板后另接。
      */
     private void requireHolderMatchesRealName(String ownerType, String ownerId,
-                                               String accountType, String accountName) {
+                                               String accountName) {
         if (!PayoutConstants.PAYEE_OWNER_LINE_MANAGER.equals(ownerType)) {
             return;
         }
@@ -333,19 +305,17 @@ public class PayoutAccountService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "线长绑定的用户尚未完成实名，无法配置收款账户");
         }
-        if (PayoutConstants.PAYEE_TYPE_PERSONAL.equals(accountType)
-                && accountName != null
+        if (accountName != null
                 && !accountName.trim().equals(user.getName() == null ? "" : user.getName().trim())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "收款账户户名须与实名姓名一致（实名姓名：" + user.getName().trim() + "）");
         }
     }
 
-    private void requireValidPayeeType(String accountType) {
-        if (!PayoutConstants.isValidPayeeType(accountType)) {
+    private void requirePersonalAccount(String accountType) {
+        if (!PayoutConstants.PAYEE_TYPE_PERSONAL.equals(accountType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "收款账户类型只能是 " + PayoutConstants.PAYEE_TYPE_COMPANY
-                            + "（对公）或 " + PayoutConstants.PAYEE_TYPE_PERSONAL + "（对私）");
+                    "当前仅支持个人微信/支付宝收款账户");
         }
     }
 
@@ -370,10 +340,6 @@ public class PayoutAccountService {
         return v == null || v.isBlank();
     }
 
-    private static String trimOrNull(String v) {
-        return v == null || v.isBlank() ? null : v.trim();
-    }
-
     /**
      * 打款用收款方（含明文账号）。
      *
@@ -384,20 +350,13 @@ public class PayoutAccountService {
         public String accountType;
         public String accountName;
         public String channel;
-        public String bankName;
-        public String bankBranch;
-        /** V309：联行号（可选）—— 银行代付路由用，见 {@link PayoutAccount#getBankCode()} */
-        public String bankCode;
-        /** V309：开户行省市（可选） */
-        public String bankProvinceCity;
-        public String taxNo;
         public String accountNoMask;
         /** 明文账号 —— 仅传递给 {@link PayoutChannel} */
         public String accountNoPlain;
 
         @Override
         public String toString() {
-            // 刻意不输出 accountNoPlain / taxNo
+            // 刻意不输出 accountNoPlain
             return "ResolvedPayee{accountId=" + accountId + ", channel=" + channel
                     + ", type=" + accountType + ", mask=" + accountNoMask + "}";
         }
