@@ -35,6 +35,20 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
                 .eq(LineWithdrawRequest::getStatus, fromStatus));
     }
 
+    /** 渠道终态与立即打款结果共用的条件 UPDATE；0 行表示已有并发方落终态。 */
+    default int finalizeIfPaying(long requestId, String toStatus, Instant now, String payChannel,
+                                 String payoutRef, String payoutMessage) {
+        return update(null, Wrappers.<LineWithdrawRequest>lambdaUpdate()
+                .set(LineWithdrawRequest::getStatus, toStatus)
+                .set(LineWithdrawRequest::getUpdatedAt, now)
+                .set(LineWithdrawRequest::getPayChannel, payChannel)
+                .set(LineWithdrawRequest::getPayoutRef, payoutRef)
+                .set(LineWithdrawRequest::getPayoutMessage, payoutMessage)
+                .set("PAID".equals(toStatus), LineWithdrawRequest::getPaidAt, now)
+                .eq(LineWithdrawRequest::getRequestId, requestId)
+                .eq(LineWithdrawRequest::getStatus, "PAYING"));
+    }
+
     default List<LineWithdrawRequest> findByManagerIdOrderByCreatedAtDesc(Long managerId, int limit) {
         int lim = Math.min(Math.max(limit, 1), 50);
         return selectList(Wrappers.<LineWithdrawRequest>lambdaQuery()

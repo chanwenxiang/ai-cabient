@@ -441,8 +441,8 @@ public class LineWithdrawService {
         //    第二个请求能拿到锁并重入这里。
         //    陈旧 PAYING 没有合法调用方（三个 executePayout 入口进来的状态只可能是
         //    APPROVED 或 FAILED：审核 :202 / 自动通过 :340 写 APPROVED，payout 门是 APPROVED/FAILED），
-        //    它的正确处置是 failStalePayingWithdraws：MOCK 置 FAILED 后走 payout 重试（会重新冻结），
-        //    真实渠道转人工核对。
+        //    它的正确处置是 failStalePayingWithdraws：先查渠道终态，MOCK 才置 FAILED 后走 payout 重试，
+        //    真实渠道查不到终态则保持 PAYING 转人工核对。
         if (!Set.of(STATUS_APPROVED, "FAILED").contains(previousStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
         }
@@ -465,31 +465,70 @@ public class LineWithdrawService {
 
     @Transactional
     public LineWithdrawRequestDto finalizePayout(long requestId, LineWithdrawPayoutService.PayoutResult result) {
+        self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
+                result.payoutRef(), result.message());
+        return toDto(requireRequest(requestId));
+    }
+
+    /** 立即打款与超时查单共用的终态汇聚点。 */
+    @Transactional
+    public boolean finalizeFromChannel(long requestId, boolean success, String payChannel,
+                                       String channelOrderNo, String message) {
         LineWithdrawRequest request = requireRequest(requestId);
+        if (!"PAYING".equals(request.getStatus())) {
+            return false;
+        }
         Instant now = Instant.now();
-        request.setPayChannel(result.payChannel());
-        request.setPayoutRef(result.payoutRef());
-        request.setPayoutMessage(trim(result.message()));
-        request.setUpdatedAt(now);
-        if (result.success()) {
-            request.setStatus("PAID");
-            request.setPaidAt(now);
-            withdrawMapper.updateById(request);
-            // V308：拆分记账 —— 渠道实发净额，手续费单列一行（合计仍等于毛额）
-            long feeCents = request.getFeeCents() == null ? 0L : request.getFeeCents();
+        String status = success ? "PAID" : "FAILED";
+        String ref = channelOrderNo != null && !channelOrderNo.isBlank()
+                ? channelOrderNo : request.getPayoutRef();
+        String note = trim(message);
+        // CONCURRENCY: 条件 UPDATE 是回调/查单/立即打款并发时唯一终态闸，0 行即放弃资金动作。
+        if (withdrawMapper.finalizeIfPaying(requestId, status, now, payChannel, ref, note) == 0) {
+            return false;
+        }
+        long feeCents = request.getFeeCents() == null ? 0L : request.getFeeCents();
+        if (success) {
             lineWalletService.consumeFrozenSplit(
                     request.getManagerId(),
                     WithdrawFeeCalculator.netPayoutCents(request.getAmountCents(), feeCents),
                     feeCents,
                     WITHDRAW, String.valueOf(request.getRequestId()), "提现打款成功");
-            return toDto(request);
+        } else {
+            lineWalletService.releaseFrozen(request.getManagerId(), request.getAmountCents(),
+                    WITHDRAW, String.valueOf(request.getRequestId()), "提现打款失败释放");
         }
-        request.setStatus("FAILED");
-        withdrawMapper.updateById(request);
-        // 打款失败即释放冻结，避免冻结悬挂（与人工 cancelFailed 解冻口径一致）
-        lineWalletService.releaseFrozen(request.getManagerId(), request.getAmountCents(),
-                WITHDRAW, String.valueOf(request.getRequestId()), "提现打款失败释放");
-        return toDto(request);
+        auditService.appendLog(0L,
+                success ? "LINE_WITHDRAW_PAYOUT_CONFIRMED" : "LINE_WITHDRAW_PAYOUT_CHANNEL_FAILED",
+                BIZ_LINE_WITHDRAW, String.valueOf(requestId),
+                "渠道终态=" + status + "；渠道单号=" + ref + "；" + note);
+        return true;
+    }
+
+    /** 渠道查单只裁决终态；查不到、处理中或异常都保持 PAYING。 */
+    private boolean payoutQueryClosure(LineWithdrawRequest request, String idemKey) {
+        if (idemKey == null || idemKey.isBlank()) {
+            return false;
+        }
+        try {
+            Optional<PayoutChannel.BillState> state = payoutChannelRegistry.find(request.getPayChannel())
+                    .flatMap(channel -> channel.queryBill(idemKey));
+            if (state.isEmpty()) {
+                return false;
+            }
+            PayoutChannel.BillState bill = state.get();
+            if (bill.success()) {
+                return self.finalizeFromChannel(request.getRequestId(), true, request.getPayChannel(),
+                        bill.channelOrderNo(), "查单确认已到账");
+            }
+            if (bill.failed()) {
+                return self.finalizeFromChannel(request.getRequestId(), false, request.getPayChannel(),
+                        bill.channelOrderNo(), "查单确认渠道终态=" + bill.rawState() + "（" + bill.detail() + "）");
+            }
+        } catch (RuntimeException e) {
+            log.warn("payout query closure failed requestId={} err={}", request.getRequestId(), e.toString());
+        }
+        return false;
     }
 
     public record PayoutGate(LineWithdrawRequestDto dto, boolean shouldPayout, long requestId) {
@@ -507,31 +546,36 @@ public class LineWithdrawService {
 
     /**
      * PAYING 超过 {@link #PAYING_TIMEOUT_MINUTES} 分钟的提现单兜底处置：
-     * MOCK 渠道置 FAILED 并按 cancelFailed 同口径解冻（之后可走 payout() 重试，重试会重新冻结）；
-     * 真实渠道不自动置失败（F3：回执丢失时自动失败会造成「已出款+已解冻」双重支出），转人工核对渠道单。
+     * 先在事务外向渠道查单，命中终态立即收口；查不到时 MOCK 置 FAILED 并解冻，
+     * 真实渠道保持 PAYING 转人工，禁止把结果不确定当成失败。
      *
-     * @return 本次处理单数
+     * @return 本次推进到终态的单数
      */
-    @Transactional
     public int failStalePayingWithdraws() {
         Instant cutoff = Instant.now().minus(PAYING_TIMEOUT_MINUTES, java.time.temporal.ChronoUnit.MINUTES);
         List<LineWithdrawRequest> stale =
                 withdrawMapper.findByStatusAndUpdatedAtBefore("PAYING", cutoff);
-        int failed = 0;
+        int progressed = 0;
         for (LineWithdrawRequest staleRequest : stale) {
             try {
-                if (failSingleStalePaying(staleRequest.getRequestId())) {
-                    failed++;
+                if ("PAYING".equals(staleRequest.getStatus())
+                        && payoutQueryClosure(staleRequest, staleRequest.getIdemKey())) {
+                    progressed++;
+                    continue;
+                }
+                if (self.failSingleStalePaying(staleRequest.getRequestId())) {
+                    progressed++;
                 }
             } catch (Exception e) {
                 log.warn("stale PAYING line withdraw sweep failed requestId={} err={}",
                         staleRequest.getRequestId(), e.toString());
             }
         }
-        return failed;
+        return progressed;
     }
 
-    private boolean failSingleStalePaying(long requestId) {
+    @Transactional
+    public boolean failSingleStalePaying(long requestId) {
         return runWithLineWalletLock(requireRequest(requestId).getManagerId(), () -> {
             LineWithdrawRequest request = requireRequest(requestId);
             if (!"PAYING".equals(request.getStatus())) {
@@ -546,10 +590,14 @@ public class LineWithdrawService {
                         WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
                 return false;
             }
+            String message = WithdrawPayoutPolicy.payingTimeoutFailMessage(PAYING_TIMEOUT_MINUTES);
+            if (withdrawMapper.finalizeIfPaying(requestId, "FAILED", Instant.now(), request.getPayChannel(),
+                    request.getPayoutRef(), message) == 0) {
+                return false;
+            }
             request.setStatus("FAILED");
-            request.setPayoutMessage(WithdrawPayoutPolicy.payingTimeoutFailMessage(PAYING_TIMEOUT_MINUTES));
+            request.setPayoutMessage(message);
             request.setUpdatedAt(Instant.now());
-            withdrawMapper.updateById(request);
             lineWalletService.releaseFrozen(request.getManagerId(), request.getAmountCents(),
                     WITHDRAW, String.valueOf(request.getRequestId()), "提现打款超时释放");
             auditService.appendLog(0L, "LINE_WITHDRAW_PAYOUT_TIMEOUT", BIZ_LINE_WITHDRAW,

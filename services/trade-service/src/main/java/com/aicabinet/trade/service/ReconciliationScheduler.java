@@ -112,7 +112,7 @@ public class ReconciliationScheduler {
 
     /**
      * 提现打款卡 PAYING 兜底（H38）：PAYING 且 updatedAt 超过 1 小时的提现单
-     * 置 FAILED 并解冻（商户/线长两类），之后可人工重试打款。
+     * 先查渠道终态；查不到时仅 MOCK 置 FAILED 并解冻，真实渠道保持 PAYING。
      */
     @Scheduled(fixedDelay = 600_000, zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
     public void failStalePayingWithdraws() {
@@ -131,7 +131,7 @@ public class ReconciliationScheduler {
             return;
         }
         if (merchant > 0 || line > 0) {
-            log.info("stale PAYING withdraws auto-failed: merchant={} line={}", merchant, line);
+            log.info("stale PAYING withdraws advanced: merchant={} line={}", merchant, line);
         }
         taskService.finish(WITHDRAW_PAYING_TIMEOUT, "SUCCESS",
                 "商户 " + merchant + " 单，线长 " + line + " 单", start);
