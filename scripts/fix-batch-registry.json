@@ -3720,9 +3720,7 @@
       "items": [
         {
           "id": "审批消息跳转前关闭待办面板",
-          "files": [
-            "clients/admin-vue/src/components/OpsApprovalInbox.vue"
-          ]
+          "files": ["clients/admin-vue/src/components/OpsApprovalInbox.vue"]
         }
       ],
       "notAdopted": []
@@ -3807,10 +3805,7 @@
       "items": [
         {
           "id": "排除支付宝 SDK 旧 dom4j 传递依赖",
-          "files": [
-            "services/trade-service/pom.xml",
-            "docs/engineering/lessons-learned.md"
-          ]
+          "files": ["services/trade-service/pom.xml", "docs/engineering/lessons-learned.md"]
         }
       ],
       "notAdopted": []
@@ -3848,6 +3843,86 @@
             "services/trade-service/src/test/java/com/aicabinet/trade/service/UnpaidOrderConcurrencyTest.java",
             "docs/PROJECT_KNOWLEDGE.md",
             "docs/engineering/lessons-learned.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "6820e8d2",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 8,
+      "items": [
+        {
+          "id": "WA-001 提现回调收口经 self. 代理",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawNotifyStateTest.java"
+          ]
+        },
+        {
+          "id": "WA-060 冻结闸挪出共享挂账原语",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletEngine.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CommissionClawbackService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWalletFeeSplitTest.java"
+          ]
+        },
+        {
+          "id": "WA-061 冲正撞冻结转人工收尾",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletEngine.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletFrozenGuardException.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWalletService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitConcurrencyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/integration/NestedSavepointBehaviorTest.java"
+          ]
+        },
+        {
+          "id": "WA-062 巡检任务体顶层 try/catch",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerTest.java"
+          ]
+        },
+        {
+          "id": "WA-003 DLT 消费者+回置 outbox",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotificationDispatchDltListener.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/NotificationDispatchOutboxMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/messaging/NotificationDispatchDltListenerTest.java",
+            "scripts/check-notification-reliability.mjs",
+            "scripts/check-notification-reliability.test.mjs",
+            "scripts/check-kafka-consumer-safety.mjs"
+          ]
+        },
+        {
+          "id": "WA-004 token 失效逐出+单次重试",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/wechat/WeChatOfficialAccountClient.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/wechat/WeChatOfficialAccountClientTest.java"
+          ]
+        },
+        {
+          "id": "WA-005 零结后二次上报转人工",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementRecognitionService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RecognitionResultWriter.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementDisputeTest.java"
+          ]
+        },
+        {
+          "id": "收尾 check-p2/p3-audit-contracts 回归契约门禁+接线",
+          "files": [
+            "scripts/check-p2-audit-contracts.mjs",
+            "scripts/check-p2-audit-contracts.test.mjs",
+            "scripts/check-p3-audit-contracts.mjs",
+            "scripts/check-p3-audit-contracts.test.mjs",
+            "package.json"
           ]
         }
       ],

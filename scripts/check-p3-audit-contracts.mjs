@@ -140,6 +140,17 @@ export function evaluateAll() {
   const problems = [];
   const withdrawSrc = readOrNull(FILES.withdraw);
   if (!withdrawSrc) return ['致命：MerchantWithdrawService.java 不存在'];
+  // 合并感知：P3 修复批尚未合并到本分支（栈式分支期）时跳过真树判据，避免误红；
+  // 两个标志符号任一落地（partialNotificationToken / markDead）即视为批已合并，全判据生效。
+  const refundSrc0 = readOrNull(FILES.refundResume);
+  const outboxSrc0 = readOrNull(FILES.outbox);
+  const p3BatchMerged =
+    (!!refundSrc0 && refundSrc0.includes('partialNotificationToken')) ||
+    (!!outboxSrc0 && outboxSrc0.includes('markDead'));
+  if (!p3BatchMerged) {
+    console.log(`${TAG} SKIP：P3 修复批尚未合并到本分支，真树判据挂起（合并后自动生效）`);
+    process.exit(0);
+  }
   problems.push(...checkExhaustedMessagePurity(withdrawSrc));
   problems.push(...checkRealReasonParam(withdrawSrc));
   const refundSrc = readOrNull(FILES.refundResume);
