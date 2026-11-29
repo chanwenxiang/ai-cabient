@@ -699,6 +699,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-11-29（合并 dev 与测试服部署收口）
+
+- 本地 dev 合并 `feat/alipay-payout`、退款/通知热修与对账修复，部署提交 `56cad3d6`；未推送远端 dev。
+- 部署前新鲜备份 `/data/backups/aicabinet-20261129-151259.dump`（1297 KB，同机 MinIO 副本已验）；测试服 `.env.production` 缺 `REDIS_HOST` 导致 Compose 拦截，已备份原文件并补 `REDIS_HOST=redis`，业务容器未在失败轮次重建。
+- 最终部署 trade 2/2、device 1/1、jiangyi-gateway 1/1、trade-lb 1/1 均 healthy，镜像 tag 均为 `56cad3d618e5f2f51b4107b959f5819a9b74afa9`；Flyway V532、失败迁移 0，`settlement_payee` / `settlement_payee_account` 与两条权限已落库。
+- admin 新 `SettlementPayeesView` 资产 200，公网 health/admin 200；近期 trade 无启动/迁移错误，唯一 ERROR 为既有争议 SLA 超时告警。
+- 回归：preflight 190/190、trade 全量 3725/3725、收款方定向 9/9、供应商真库 IT 6/6、ReconciliationIntegrationTest 1/1。
+
 ### 2026-11-29（退款 404 热修部署收口）
 
 - 隔离热修 `0a1a8bb8`（404 状态透传、余额切片单次冲回）+ `beb9357a`（历史 NOT_FOUND 标记去重）已部署，只重建 trade 双副本；回归 78/78。requestId=5 自动 FAILED，余额 2200→2300/冻结 0， reversal 仅 1 条 +100 分；历史成功退款资金未动，扫描候选 0。运行镜像 `beb9357a`，Flyway V523/失败 0，公网 health/admin 200；未推送远端。
