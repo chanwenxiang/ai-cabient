@@ -61,6 +61,7 @@ class WeChatBillCsvParserTest {
         List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
 
         assertEquals(1, lines.size());
+        assertEquals(-200L, lines.get(0).amountCents());
         assertEquals(0L, lines.get(0).feeCents());
     }
 

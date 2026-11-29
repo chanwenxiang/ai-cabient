@@ -235,7 +235,7 @@ public class ReconciliationService {
         recon.setUnmatchedCount(unmatched);
         // R22 §8.4（2026-11-16 按推荐修）：两侧都无数据不再冒充 MATCHED（核对过且相等），
         // 单独记 EMPTY；资金判定不变，只让运营台能区分「无交易」与「已平账」。
-        boolean empty = platformTotal == 0 && ledgerTotal == 0;
+        boolean empty = platformLines.isEmpty() && ledgerOrderIds.isEmpty();
         recon.setStatus(empty ? "EMPTY"
                 : (recon.getDiffCents() == 0 && unmatched == 0 && ledgerOnlyOrderIds.isEmpty()
                 ? "MATCHED" : "MISMATCH"));
@@ -394,6 +394,8 @@ public class ReconciliationService {
         if (isGatewayReconChannel(channel)) {
             // R20-P2-7：与 sumLedger 同 scope——单渠道只收本渠道充值单，否则别家充值单会全被判 LEDGER_ONLY
             ids.addAll(support.rechargeRepository().findPaidOrderIdsBetween(
+                    start, end, isAggregateBillChannel(channel) ? null : channel));
+            ids.addAll(support.paymentOperationRepository().findRechargeRefundOrderIdsBetween(
                     start, end, isAggregateBillChannel(channel) ? null : channel));
         }
         return ids;

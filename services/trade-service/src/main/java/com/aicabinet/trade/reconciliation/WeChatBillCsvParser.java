@@ -33,16 +33,24 @@ public final class WeChatBillCsvParser {
             if (cols.length >= 13) {
                 Instant tradeTime = billDate.atStartOfDay(ZONE).toInstant();
                 long amountCents;
+                boolean refund = "REFUND".equalsIgnoreCase(cols[9].trim());
+                int amountColumn = refund ? 16 : 12;
                 try {
-                    // 金额列是主对账依据：YuanFen 拒 scale>2，解析失败不得降级金额（会静默错账）。
-                    amountCents = YuanFen.toCents(new BigDecimal(cols[12].trim()));
+                    // 成功行读「应结订单金额」；退款行读「退款金额」并记负向现金流出。
+                    if (cols.length <= amountColumn) {
+                        throw new IllegalArgumentException("missing amount column " + amountColumn);
+                    }
+                    amountCents = YuanFen.toCents(new BigDecimal(cols[amountColumn].trim()));
+                    if (refund) {
+                        amountCents = -Math.abs(amountCents);
+                    }
                 } catch (RuntimeException e) {
                     // 🔴 不得静默丢行：该单会变成 PLATFORM_ONLY 假差异，与 parseFeeCents
                     //    「费用列异常只置 null 不丢行」是同一原则。保留跳过语义，但必须 WARN + 计数可见。
                     skipped++;
                     log.warn(
                             "skip wechat bill line (amount parse failed): billDate={}, lineNo={}, amountCol={}, reason={}, line={}",
-                            billDate, i + 1, cols[12], e.toString(), line);
+                            billDate, i + 1, cols[amountColumn], e.toString(), line);
                     continue;
                 }
                 try {

@@ -325,6 +325,23 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
                                     @Param("end") java.time.Instant end,
                                     @Param("channel") String channel);
 
+    /** 对账匹配：窗口内已完成充值退款对应的原充值单号（支持跨期退款）。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT DISTINCT COALESCE(
+                NULLIF(refund_context_json ->> 'rechargeOrderId', ''),
+                substring(reason from '#([^#]+)$')
+            )
+            FROM payment_operation
+            WHERE status = 'COMPLETED'
+              AND operation_type = 'RECHARGE_REFUND'
+              AND created_at >= #{start} AND created_at < #{end}
+              AND (#{channel} IS NULL OR UPPER(channel) = UPPER(#{channel}))
+            """)
+    java.util.List<String> findRechargeRefundOrderIdsBetween(
+            @Param("start") java.time.Instant start,
+            @Param("end") java.time.Instant end,
+            @Param("channel") String channel);
+
     /** 对账匹配：窗口内有购物入账流水的订单号（不含充值）。 */
     @Select("""
             SELECT DISTINCT order_id FROM payment_operation

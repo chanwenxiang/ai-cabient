@@ -59,6 +59,8 @@ class ReconciliationServiceTest {
                 .thenReturn(0L);
         org.mockito.Mockito.lenient().when(paymentOperationRepository.sumRechargeRefundByChannel(any(), any(), anyString()))
                 .thenReturn(0L);
+        org.mockito.Mockito.lenient().when(paymentOperationRepository.findRechargeRefundOrderIdsBetween(any(), any(), any()))
+                .thenReturn(List.of());
     }
 
     @Test
@@ -308,6 +310,38 @@ class ReconciliationServiceTest {
         assertEquals("MATCHED", result.status());
         assertEquals(2250, result.ledgerTotal());
         assertEquals(0, result.diffCents());
+    }
+
+    @Test
+    void runDaily_wechatMatchesCrossPeriodRechargeRefundByOriginalOrder() {
+        LocalDate date = LocalDate.of(2026, 11, 27);
+        when(reconRepository.findByReconDateAndChannel(date, "WECHAT")).thenReturn(Optional.empty());
+        when(paymentOperationRepository.sumNetCashflowBetween(any(), any(), eq("WECHAT"))).thenReturn(-100L);
+        when(rechargeRepository.sumPaidAmountBetween(any(), any(), eq("WECHAT"))).thenReturn(100L);
+        when(paymentOperationRepository.sumRechargeRefundByChannel(any(), any(), eq("WECHAT"))).thenReturn(100L);
+        when(paymentOperationRepository.findDistinctCabinetOrderIdsBetween(any(), any(), eq("WECHAT")))
+                .thenReturn(List.of());
+        when(rechargeRepository.findPaidOrderIdsBetween(any(), any(), eq("WECHAT")))
+                .thenReturn(List.of("RCH-NEW"));
+        when(paymentOperationRepository.findRechargeRefundOrderIdsBetween(any(), any(), eq("WECHAT")))
+                .thenReturn(List.of("RCH-OLD"));
+        when(billProviderRegistry.fetchBill("WECHAT", date)).thenReturn(List.of(
+                new PlatformBillLine("P-R1", "RCH-NEW", 100, Instant.now(), "WECHAT", null, "{}"),
+                new PlatformBillLine("P-RF1", "RCH-OLD", -100, Instant.now(), "WECHAT", null, "{}")
+        ));
+        when(reconRepository.save(any())).thenAnswer(inv -> {
+            var r = inv.getArgument(0, com.aicabinet.trade.domain.PaymentReconciliation.class);
+            if (r.getReconId() == null) r.setReconId(16L);
+            return r;
+        });
+
+        var result = service.runDaily(100000001L, date, "WECHAT");
+
+        assertEquals("MATCHED", result.status());
+        assertEquals(0, result.platformTotal());
+        assertEquals(0, result.ledgerTotal());
+        assertEquals(2, result.matchedCount());
+        assertEquals(0, result.unmatchedCount());
     }
 
     /**
