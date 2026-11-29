@@ -70,4 +70,10 @@ public interface NotificationDispatchOutboxMapper {
             """)
     int requeueFromDlt(@Param("id") Long id, @Param("nextRetryAt") Instant nextRetryAt,
                        @Param("error") String error);
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'DEAD', next_retry_at = NULL, last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id}
+            """)
+    int markDead(@Param("id") Long id, @Param("error") String error);
 }

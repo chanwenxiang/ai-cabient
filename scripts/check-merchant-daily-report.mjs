@@ -24,6 +24,8 @@
  *   I 零销售日也要发：两个任务的商户集合都必须过 mergeDeviceMerchants（有柜机但昨日零成交
  *     补一条 0 元），且该集合只能来自设备表枚举——「有成交才发」等于商户没成交的日子
  *     什么都收不到，分不清「没生意」和「通知坏了」（2026-11-20 改判）
+ *   J 当日补跑（WA-027）：日报直连渠道不走 outbox，主跑失败必须当日还有一轮有界补发；
+ *     补跑目标=存在 FAILED 且商户级无 SENT（不能全量重扫），且必须走 dailyReportNotifier.send
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -166,19 +168,23 @@ export function merchantDailyReportProblems({ notifier, scheduler, placeholders 
     }
   }
 
+  // WA-027b：send 的开关判断留在 send/sendToOperator 各自入口（都过 enabled 判定），
+  // 渠道选择与 FAILED 日志/结果构造收口在私有 deliver——判据对两个方法体合并检查。
   const sendBody = methodBody(n, 'public DeliveryResult send(');
-  if (sendBody === null) {
-    problems.push('日报发出端找不到 send 方法（开关/失败可见性判据锚点失效）');
+  const deliverBody = methodBody(n, 'private DeliveryResult deliver(');
+  if (sendBody === null || deliverBody === null) {
+    problems.push('日报发出端找不到 send/deliver 方法（开关/失败可见性判据锚点失效）');
   } else {
     if (
       !/reportProperties\.enabled\s*\(\s*\)[\s\S]*isMerchantDailyReportConfigured/.test(sendBody)
     ) {
       problems.push('服务号日报绕过业务开关：MERCHANT_DAILY_REPORT_ENABLED=false 时仍会发送');
     }
-    if (!/saveLog\([^;]*"FAILED"\)/.test(sendBody)) {
+    const channelBody = sendBody + '\n' + deliverBody;
+    if (!/saveLog\([^;]*"FAILED"\)/.test(channelBody)) {
       problems.push('微信日报发送失败没有落 FAILED 日志，运营无法区分未发与失败');
     }
-    if (!/new\s+DeliveryResult\s*\(/.test(sendBody)) {
+    if (!/new\s+DeliveryResult\s*\(/.test(channelBody)) {
       problems.push('日报发送结果没有返回失败人数，调度无法识别部分失败');
     }
   }
@@ -265,6 +271,30 @@ export function merchantDailyReportProblems({ notifier, scheduler, placeholders 
         `${label}的商户集合没过 mergeDeviceMerchants：昨日零成交的有柜商户收不到日报（只发有成交的）`
       );
     }
+  }
+
+  // J 当日补跑（WA-027，WA-027b 改操作员粒度）：日报直连渠道不走 outbox，主跑失败必须当日
+  //   还有一轮有界补发。补跑必须按「(商户,操作员) 对存在 FAILED 且该对无 SENT」筛选目标
+  //   （不能全量重扫/重发；商户级判据会让 A 已收到的商户把 B 的失败永久吞掉），且必须走
+  //   dailyReportNotifier.sendToOperator（幂等/失败可见性/开关语义收口在一处，另起炉灶必失控）。
+  if (!/operatorsWithFailedReports\s*\(/.test(n)) {
+    problems.push(
+      '日报发出端没有 operatorsWithFailedReports：当日补跑无法筛选「FAILED 且无 SENT」的 (商户,操作员) 对'
+    );
+  }
+  const retryBody = methodBody(s, 'DeliveryResult retryFailedWechatReports');
+  if (retryBody === null) {
+    problems.push('调度器没有当日补跑主体 retryFailedWechatReports（主跑失败当日无人补发）');
+  } else {
+    if (!/operatorsWithFailedReports\s*\(/.test(retryBody)) {
+      problems.push('当日补跑没有按 operatorsWithFailedReports 筛选目标：会全量重扫/重发');
+    }
+    if (!/dailyReportNotifier\s*\.\s*sendToOperator\s*\(/.test(retryBody)) {
+      problems.push('当日补跑绕过了 dailyReportNotifier.sendToOperator：幂等与失败可见性语义失控');
+    }
+  }
+  if (!/retryYesterdayReport\s*\(/.test(s)) {
+    problems.push('调度器没有当日补跑调度入口 retryYesterdayReport');
   }
 
   return problems;

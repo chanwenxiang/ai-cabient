@@ -361,6 +361,12 @@ public class MerchantDevicePortalService {
                 deviceServiceClient.requestSetTargetTemp(device.getDeviceId(), targetTempC);
                 return new TempCommandResult(true, "已向柜机下发目标温度 " + targetTempC + "°C");
             } catch (Exception ex) {
+                // WA-050：DeviceServiceClient 对将邑柜抛的 501 +「该柜型不支持…」是准确的路由级
+                // 拒绝（MA-403 同款），原样上抛，不能套「device-service 在线」笼统文案——
+                // 那会把「通道不对」误报成「服务挂了」，把商户/运维的排查引向错误方向。
+                if (ex instanceof ResponseStatusException rse) {
+                    throw rse;
+                }
                 return new TempCommandResult(false, "设置已保存，柜机指令下发失败（请确认 device-service 在线）");
             }
         }

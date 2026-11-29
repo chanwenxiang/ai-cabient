@@ -56,7 +56,7 @@ class WeChatProfitSharingServiceZeroRateTest {
                 true, "wx-appid", "1900000109", "https://example.test/notify",
                 "0123456789abcdef0123456789abcdef", "SERIAL-1", "PRIVATE-PEM", null, false);
         service = new WeChatProfitSharingService(sharing, pay, client, splitRepository, null,
-                new ProfitSharingCapPolicy(systemConfig), null);
+                new ProfitSharingCapPolicy(systemConfig), null, null);
     }
 
     private static Merchant merchant() {

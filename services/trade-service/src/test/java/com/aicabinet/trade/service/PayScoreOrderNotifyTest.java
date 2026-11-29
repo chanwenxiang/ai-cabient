@@ -119,6 +119,31 @@ class PayScoreOrderNotifyTest {
     }
 
     @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void doneEvent_amountKeepsTwoDecimals() {
+        // WA-026：用户可见金额统一保两位小数（350 分 → "3.50"），不能被
+        // stripTrailingZeros 缩成 "3.5"，与仓内其它分转元路径口径一致。
+        PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
+        CabinetOrder o = order("PENDING");
+        when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(cabinetOrderMapper.updateById(o)).thenReturn(1);
+        when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+
+        var event = new ObjectMapper().createObjectNode()
+                .put("out_order_no", "1792659000000000000001")
+                .put("state", "DONE")
+                .put("transaction_id", "WX-TF-1");
+        service.handleOrderNotify(event);
+
+        ArgumentCaptor<java.util.Map<String, String>> mapCap =
+                ArgumentCaptor.forClass((Class) java.util.Map.class);
+        verify(notificationService).notifyConsumer(
+                eq(10002L), eq("order_paid"), mapCap.capture(), eq("ORDER"), eq(o.getOrderId()));
+        assertEquals("3.50", mapCap.getValue().get("amount"));
+    }
+
+    @Test
     void userPayingEvent_keepsPendingAndReminds() {
         PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
         CabinetOrder o = order("PENDING");

@@ -176,6 +176,32 @@ class MerchantWithdrawChannelLimitTest {
         assertTrue(e.getMessage().contains("单笔"), "文案应说明是单笔限额: " + e.getMessage());
     }
 
+    // ==================== WA-026 金额转元单源 ====================
+
+    @Test
+    @DisplayName("WA-026：低于运营下限的拒绝文案用 BigDecimal 保两位小数（100 分 → 1.00 元，非 1.0）")
+    void minAmountMessage_usesTwoDecimals() {
+        // setUp 里运营 minAmountCents=100（¥1.00）；申请 50 分应被拒，且文案走
+        // BigDecimal.valueOf(cents, 2).toPlainString() 口径而非 double 除法的「1.0」。
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.persistWithdrawApplication(merchant(), 50L, "R-WA026", null));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertTrue(e.getMessage().contains("最低提现 1.00 元"),
+                "文案应保两位小数: " + e.getMessage());
+    }
+
+    @Test
+    @DisplayName("WA-026：单笔超运营上限的文案同样保两位小数")
+    void maxAmountMessage_usesTwoDecimals() {
+        // 运营 maxAmountCents=1000000（¥10000.00）；申请 1000001 分在 min 之后、
+        // 渠道校验之前即被运营上限拦住，文案应为两位小数。
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.persistWithdrawApplication(merchant(), 1_000_001L, "R-WA026B", null));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertTrue(e.getMessage().contains("单笔提现上限 10000.00 元"),
+                "文案应保两位小数: " + e.getMessage());
+    }
+
     // ==================== 单收款人单日 ====================
 
     @Test

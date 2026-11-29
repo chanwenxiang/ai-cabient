@@ -198,6 +198,15 @@ public class WeChatRefundReconciler {
         if ("COMPLETED".equals(op.getStatus())) {
             op.setReason(nextReason);
             paymentOperationMapper.updateById(op);
+            // WA-064：beb9357a 只把 reason marker 换成 [refund:NOT_FOUND]，能移出
+            // 「reason LIKE %[refund:PROCESSING]%」扫描臂；但 refund_context.localStatus=
+            // CHANNEL_FINALIZED 的行走的是「localStatus IN ('PENDING','CHANNEL_FINALIZED')」扫描臂，
+            // 只改 reason 照样每轮重命中、重复告警。复用既有收尾机制（与 advanceRechargeRefund 成功路径
+            // 同一把）把 localStatus CAS 成 DONE 移出扫描集；渠道 404 = 渠道查无此退款单，继续查单无意义。
+            // 上下文缺失 / localStatus=PENDING / CAS 失败时保持旧行为（下轮再扫，宁重复告警不丢痕迹）。
+            if (paymentService != null) {
+                paymentService.markRechargeRefundContextDone(op);
+            }
             opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW",
                     "微信退款渠道未受理但本地已记完成",
                     "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()

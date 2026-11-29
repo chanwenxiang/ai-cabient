@@ -46,7 +46,7 @@ class WeChatProfitSharingReturnRetryQueryFirstTest {
         WeChatPayProperties pay = new WeChatPayProperties(
                 true, "wx-appid", "1900000109", "https://example.test/notify",
                 "0123456789abcdef0123456789abcdef", "SERIAL-1", "PRIVATE-PEM", null, false);
-        return new WeChatProfitSharingService(sharing, pay, client, splitRepository, null, new ProfitSharingCapPolicy(systemConfig), self);
+        return new WeChatProfitSharingService(sharing, pay, client, splitRepository, null, new ProfitSharingCapPolicy(systemConfig), self, null);
     }
 
     private OrderSplitReturnLeg failedLeg() {

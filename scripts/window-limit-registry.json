@@ -39,6 +39,13 @@
       "why": "进件批量查询，仅 MerchantOnboardingService 内部消费（控制器仅 PUT/POST 复核，无列表端点）"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantWithdrawRequestMapper.java",
+      "limit": "50",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "WA-034 备付重试超限收尾扫描（findFundingRetryExhausted），内部批消费每轮 50 单，非用户列表"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/OrderRevenueSplitMapper.java",
       "limit": "20",
       "count": 1,

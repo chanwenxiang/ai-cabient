@@ -215,15 +215,27 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
         return selectList(q.orderByAsc(MerchantWithdrawRequest::getPaidAt));
     }
 
-    /** 到期且明确因备付不足失败的微信提现单；每轮最多 100 单，避免长任务。 */
-    default List<MerchantWithdrawRequest> findFundingRetryCandidates(Instant now) {
+    /** 到期且明确因备付不足失败的微信提现单（重试次数未达上限）；每轮最多 100 单，避免长任务。 */
+    default List<MerchantWithdrawRequest> findFundingRetryCandidates(Instant now, int maxRetries) {
         return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
                 .eq(MerchantWithdrawRequest::getPayChannel, "WECHAT")
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
                 .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
+                .lt(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)
                 .le(MerchantWithdrawRequest::getNextPayoutRetryAt, now)
                 .orderByAsc(MerchantWithdrawRequest::getNextPayoutRetryAt)
                 .last("LIMIT 100"));
+    }
+
+    /** 备付重试已达上限的单（转人工收尾用，WA-034）；每轮最多 50 单。 */
+    default List<MerchantWithdrawRequest> findFundingRetryExhausted(int maxRetries) {
+        return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
+                .eq(MerchantWithdrawRequest::getPayChannel, "WECHAT")
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
+                .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
+                .ge(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)
+                .orderByAsc(MerchantWithdrawRequest::getRequestId)
+                .last("LIMIT 50"));
     }
 
     /** 备付不足跳过打款：保留原状态与冻结，只登记下一小时自动重试。 */
@@ -232,6 +244,28 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .set(MerchantWithdrawRequest::getLastPayoutBlockReason, reason)
                 .set(MerchantWithdrawRequest::getNextPayoutRetryAt, nextRetryAt)
                 .setSql("payout_retry_count = payout_retry_count + 1")
+                .set(MerchantWithdrawRequest::getUpdatedAt, now)
+                .eq(MerchantWithdrawRequest::getRequestId, requestId)
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));
+    }
+
+    /**
+     * WA-034：备付自动重试超限的单走标准失败收尾——终态化并清空重试登记。
+     *
+     * <p>🔴 绝不能复用 {@link #markPayoutFailed} 做这件事：它的 WHERE 限 {@code status='PAYING'}，
+     * 而超限单状态是 APPROVED/FAILED ⇒ 永远 0 行 ⇒ 释放冻结/商户通知全被吞掉（WA-034 假修复）。
+     * 本方法条件 UPDATE（WHERE status IN ('APPROVED','FAILED')）由数据库行锁保证原子，
+     * 返回 1 = 拿到收尾权（可安全释放冻结 + 发通知）；返回 0 = 并发方已收尾，整条跳过。
+     *
+     * <p>🔴 绝不动 {@code WHERE status='PAYING'} 语义——{@code finalizePayout} 的
+     * 「PAYING 才能落终态」双释放防护依赖它，两个 CAS 的状态集合必须互斥。
+     */
+    default int markFundingRetryExhausted(long requestId, Instant now, String payoutMessage) {
+        return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
+                .set(MerchantWithdrawRequest::getStatus, "FAILED")
+                .set(MerchantWithdrawRequest::getPayoutMessage, payoutMessage)
+                .set(MerchantWithdrawRequest::getLastPayoutBlockReason, null)
+                .set(MerchantWithdrawRequest::getNextPayoutRetryAt, null)
                 .set(MerchantWithdrawRequest::getUpdatedAt, now)
                 .eq(MerchantWithdrawRequest::getRequestId, requestId)
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));

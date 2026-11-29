@@ -208,6 +208,30 @@ class AlipayTransferClientTest {
         assertFalse(pending.orElseThrow().failed());
     }
 
+    /** WA-065：同配置指纹下打款+查单复用同一 client（newClient 只构建一次）。 */
+    @Test
+    void cachedClient_reusesInstanceAcrossCalls() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(true, "SUCCESS", "ORDER-1", null));
+        AlipayFundTransCommonQueryResponse query = new AlipayFundTransCommonQueryResponse();
+        query.setCode("10000");
+        query.setStatus("SUCCESS");
+        query.setOrderId("ORDER-1");
+        when(alipayClient.certificateExecute(any(com.alipay.api.request.AlipayFundTransCommonQueryRequest.class)))
+                .thenReturn(query);
+
+        client.transfer(command());
+        client.queryBill("MW0000000042");
+
+        // 合并后语义（dev 证书校验 × WA-065 缓存共存）：isReady 校验自建 1 个一次性 client +
+        // 业务路径缓存 1 个（transfer+queryBill 共用）⇒ 共 2 次构建；关键断言是业务路径只建一次。
+        Mockito.verify(client, Mockito.times(2)).newClient();
+        Mockito.verify(alipayClient, Mockito.times(1))
+                .certificateExecute(any(AlipayFundTransUniTransferRequest.class));
+        Mockito.verify(alipayClient, Mockito.times(1))
+                .certificateExecute(any(com.alipay.api.request.AlipayFundTransCommonQueryRequest.class));
+    }
+
     private AlipayTransferClient readyClient(AlipayProperties properties,
                                               AlipayPayoutProperties payoutProperties) throws Exception {
         AlipayTransferClient transferClient = spy(new AlipayTransferClient(properties, payoutProperties));

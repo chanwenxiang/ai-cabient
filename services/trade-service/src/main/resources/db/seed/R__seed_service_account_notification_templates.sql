@@ -10,14 +10,14 @@ VALUES
      '提现成功通知', '提现 {amount} 元已到账，实际到账 {receivedAmount} 元，手续费 {fee} 元。', 'MERCHANT', 'ACTIVE'),
     ('merchant_withdraw_failed', '提现失败提醒', 'IN_APP', 'IN_APP,WECHAT_SUBSCRIBE', 'MERCHANT',
      '提现失败提醒', '提现 {amount} 元失败：{failureReason}。', 'MERCHANT', 'ACTIVE')
+-- WA-023：DO UPDATE 不覆盖 status——运营在 DB 里停用/启用模板不被部署种子还原；文案/渠道仍随代码更新。
 ON CONFLICT (template_code) DO UPDATE
 SET category = EXCLUDED.category,
     template_name = EXCLUDED.template_name,
     channels = EXCLUDED.channels,
     title_template = EXCLUDED.title_template,
     body_template = EXCLUDED.body_template,
-    audience = EXCLUDED.audience,
-    status = EXCLUDED.status;
+    audience = EXCLUDED.audience;
 
 INSERT INTO sys_dict_data (dict_type, dict_value, dict_label, sort_order, status, remark)
 SELECT v.dict_type, v.dict_value, v.dict_label, v.sort_order, 'ACTIVE', v.remark

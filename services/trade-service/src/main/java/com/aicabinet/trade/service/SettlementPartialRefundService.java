@@ -166,7 +166,7 @@ public class SettlementPartialRefundService {
                 && fresh.getRefundedCents() >= priorRefunded + refundCents) {
             log.info("partial refund retry already finalized order={} refundCents={} status={}",
                     orderId, refundCents, fresh.getStatus());
-            notifyRefundFinalized(fresh, refundCents, partialNotificationKey(orderId, refundLines));
+            notifyRefundFinalized(fresh, refundCents, partialNotificationKey(orderId, refundLines, refundCents));
             return new PartialRefundResult(refundCents, fresh.getStatus(), false);
         }
         // prepare 与「本地已扣行」标记同事务提交；有标记就只补 finalize，绝不重复扣行
@@ -196,7 +196,7 @@ public class SettlementPartialRefundService {
                 fresh.getOrderId(), refundCents, remainingEmpty);
         return self.finalizePartialRefund(new PartialRefundPrep(
                 fresh, refundCents, priorRefunded, remainingEmpty, false,
-                partialNotificationKey(fresh.getOrderId(), refundLines)));
+                partialNotificationKey(fresh.getOrderId(), refundLines, refundCents)));
     }
 
     /** 请求的每一行都已扣到不足 ⇒ prepare 已提交过；只要有一行还够，就不能判定为重试。 */
@@ -281,7 +281,7 @@ public class SettlementPartialRefundService {
         orderPaymentService.markPartialRefundPrepared(
                 order.getOrderId(), refundLinesFingerprint(refundLines));
         return new PartialRefundPrep(order, refundCents, priorRefunded, remaining.isEmpty(), partition.anyRestored(),
-                partialNotificationKey(order.getOrderId(), refundLines));
+                partialNotificationKey(order.getOrderId(), refundLines, refundCents));
     }
 
     @Transactional
@@ -326,9 +326,14 @@ public class SettlementPartialRefundService {
         return new PartialRefundResult(refundCents, order.getStatus(), prep.anyRestored());
     }
 
+    /**
+     * WA-063：通知键带本次退款金额（行集指纹 + 金额）——同单同指纹的多轮部分退款互不吞通知。
+     * 续跑 resumeToken（{@link RefundResumeService#partialToken}）不在此列，保持原样。
+     */
     private static String partialNotificationKey(String orderId,
-                                                  List<OrderRefundRequest.PartialRefundLine> refundLines) {
-        return RefundResumeService.partialToken(orderId, refundLines);
+                                                  List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                                  int refundCents) {
+        return RefundResumeService.partialNotificationToken(orderId, refundLines, refundCents);
     }
 
     private void notifyRefundFinalized(CabinetOrder order, int refundCents, String notificationKey) {

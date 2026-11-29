@@ -107,9 +107,10 @@ class SettlementPartialRefundTest {
         assertEquals(120, order.getCouponDiscountCents());
         verify(couponService).settleAfterPartialRefund(order, 1000, 600);
         verify(orderPaymentService).refundOrder(eq(order), eq(320), eq("coupon partial"), any(), any());
+        // WA-063：部分退款通知键带本次退款金额（行集指纹 + 金额），多轮同指纹退款互不吞通知。
         verify(notificationService).notifyRefundAfterCommit(10001L, "O-C", 320, true,
-                RefundResumeService.partialToken("O-C",
-                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false))));
+                RefundResumeService.partialNotificationToken("O-C",
+                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)), 320));
     }
 
     @Test
@@ -439,7 +440,7 @@ class SettlementPartialRefundTest {
         assertEquals(600, order.getTotalAmountCents());
         assertEquals(400, order.getRefundedCents());
         verify(notificationService).notifyRefundAfterCommit(10001L, "O-R", 400, true,
-                RefundResumeService.partialToken("O-R",
-                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false))));
+                RefundResumeService.partialNotificationToken("O-R",
+                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)), 400));
     }
 }

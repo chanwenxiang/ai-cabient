@@ -29,6 +29,9 @@ public class InviteCouponIssuer {
     /** 邀请人奖励券（被邀请人首单支付后发）。 */
     public static final String CODE_INVITER = "INVITE_INVITER";
 
+    /** WA-052：邀请人奖励券的 source_ref 前缀，整串为 {@code INVITE_INVITER:<inviteeUserId>}。 */
+    public static final String SOURCE_REF_INVITER_PREFIX = "INVITE_INVITER:";
+
     private final CouponDefinitionMapper definitionRepository;
     private final CouponService couponService;
 
@@ -48,5 +51,27 @@ public class InviteCouponIssuer {
         Long couponId = couponService.issueToUser(userId, defId).couponId();
         log.info("invite coupon issued code={} userId={} couponId={}", systemCode, userId, couponId);
         return couponId;
+    }
+
+    /**
+     * WA-052：发邀请人奖励券，按「邀请人-被邀请人」对幂等。
+     *
+     * <p>结构问题（WA-052）：本方法独立事务先提交、外层 {@code member.invite_settled_at}
+     * 随外层回滚丢失 ⇒ 同一被邀请人的下一单会再结算一次 = 重复发券。V535 给
+     * {@code user_coupon.source_ref} 建局部唯一索引后，同一（邀请人，被邀请人）对只发一张：
+     * 命中查重/唯一索引时 {@link CouponService#issueToUser} 返回已有券 id，外层拿它补写
+     * {@code invite_settled_at}，终态收敛。</p>
+     *
+     * @return 券 id（新发或已有）；无在架券模板时返回 {@code null}
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Long issueInviterReward(Long inviterUserId, Long inviteeUserId) {
+        Long defId = definitionRepository.findActiveIdBySystemCode(CODE_INVITER);
+        if (defId == null) {
+            log.info("invite coupon template missing/inactive code={} inviter={}", CODE_INVITER, inviterUserId);
+            return null;
+        }
+        return couponService.issueToUser(null, inviterUserId, defId,
+                SOURCE_REF_INVITER_PREFIX + inviteeUserId).couponId();
     }
 }

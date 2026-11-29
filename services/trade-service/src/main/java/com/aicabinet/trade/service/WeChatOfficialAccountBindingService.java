@@ -6,7 +6,6 @@ import com.aicabinet.trade.config.WeChatOfficialAccountProperties;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.wechat.WeChatOfficialAccountClient;
 import com.aicabinet.trade.wechat.MiniAppTarget;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -82,11 +81,8 @@ public class WeChatOfficialAccountBindingService {
         if (openId == null || openId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "微信授权失败，请重试");
         }
-        try {
-            accountService.bindWxOfficialOpenId(issued.userId(), issued.appId(), openId);
-        } catch (DuplicateKeyException e) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "该账号已绑定服务号，请刷新后重试");
-        }
+        // user_id 是 user_info 主键，绑定即 UPDATE 覆盖、天然幂等，不存在唯一键冲突分支（V533 已清理死索引）。
+        accountService.bindWxOfficialOpenId(issued.userId(), issued.appId(), openId);
     }
 
     private static void requireAccount(Long userId) {

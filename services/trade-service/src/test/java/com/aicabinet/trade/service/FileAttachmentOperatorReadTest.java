@@ -87,6 +87,20 @@ class FileAttachmentOperatorReadTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
     }
 
+    /** WA-055：声明 image/jpeg 的纯文本字节（伪造图片）fail-closed 拒收 400，不再宽容入库。 */
+    @Test
+    void uploadBusinessLicense_rejectsFakeImageBytes() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.uploadBusinessLicense(OPERATOR_ID,
+                        new org.springframework.mock.web.MockMultipartFile(
+                                "file", "license.jpg", "image/jpeg",
+                                "definitely not a real jpeg payload".getBytes())));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("图片内容解码失败，请上传真实图片文件", ex.getReason());
+        org.mockito.Mockito.verifyNoInteractions(fileAttachmentMapper);
+    }
+
     @Test
     void uploadBusinessLicense_rejectsOversize() {
         byte[] big = new byte[(int) (5 * 1024 * 1024L + 1)];

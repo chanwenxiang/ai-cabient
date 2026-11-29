@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -188,18 +189,38 @@ class MemberInviteServiceTest {
     @Test
     void settle_issuesInviterCoupon() {
         when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
-        when(couponIssuer.issue(20002L, InviteCouponIssuer.CODE_INVITER)).thenReturn(777L);
+        // WA-052：奖励券走 issueInviterReward（按「邀请人-被邀请人」对幂等），不再走普通 issue
+        when(couponIssuer.issueInviterReward(20002L, 10001L)).thenReturn(777L);
 
         assertEquals(777L, service.settleInviterReward(10001L, 20002L, "O-1"));
+        verify(couponIssuer).issueInviterReward(20002L, 10001L);
+        verify(couponIssuer, never()).issue(anyLong(), any());
     }
 
-    /** 券模板下架时 issue 返回 null ⇒ 结算返回 null（调用方保持「未结算」，等下次重试）。 */
+    /** 券模板下架时 issueInviterReward 返回 null ⇒ 结算返回 null（调用方保持「未结算」，等下次重试）。 */
     @Test
     void settle_whenCouponTemplateInactive_returnsNull() {
         when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
-        when(couponIssuer.issue(20002L, InviteCouponIssuer.CODE_INVITER)).thenReturn(null);
+        when(couponIssuer.issueInviterReward(20002L, 10001L)).thenReturn(null);
 
         assertNull(service.settleInviterReward(10001L, 20002L, "O-1"));
+    }
+
+    /**
+     * WA-052：外层回滚丢掉 invite_settled_at 后同一（邀请人，被邀请人）对再次结算，
+     * 幂等层返回同一张已有券的 id —— 结算终态收敛，不会重复发券。
+     */
+    @Test
+    void settle_samePairReplay_returnsExistingCouponId() {
+        when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
+        // 第一次结算发券 777；第二单重放时幂等层查重返回同一张券
+        when(couponIssuer.issueInviterReward(20002L, 10001L))
+                .thenReturn(777L, 777L);
+
+        assertEquals(777L, service.settleInviterReward(10001L, 20002L, "O-1"));
+        assertEquals(777L, service.settleInviterReward(10001L, 20002L, "O-2"));
+        // 幂等语义在 CouponService/唯一索引层钉（见 CouponServiceTest WA-052 用例），这里只钉
+        // 「两次都走 issueInviterReward 且拿到同一券 id」，上层 setInviteSettledAt 因此收敛。
     }
 
     // ── 我的邀请码 ────────────────────────────────────────────────────────────
@@ -235,6 +256,44 @@ class MemberInviteServiceTest {
 
         assertEquals("EXIST234", service.summary(10001L).inviteCode());
         verify(memberRepository, never()).writeInviteCodeIfAbsent(anyLong(), any());
+    }
+
+    // ── WA-051：补发路径挂总开关 ─────────────────────────────────────────────
+
+    /** 开关关闭时打开邀请页（summary）绝不能触发补发：V502 模板 INACTIVE 只是第二道闸。 */
+    @Test
+    void summary_whenDisabled_doesNotRepairInviteeCoupon() {
+        Member me = member(42L, 0);
+        me.setInviteCode("EXIST234");
+        me.setInviteeCouponId(null); // 绑了邀请人、券没发成 ⇒ 正是补发路径的命中条件
+        when(memberRepository.findByUserId(10001L)).thenReturn(Optional.of(me));
+        when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(false);
+        when(memberRepository.countByInvitedBy(anyLong())).thenReturn(0L);
+        when(memberRepository.countSettledByInvitedBy(anyLong())).thenReturn(0L);
+
+        MemberInviteSummaryDto dto = service.summary(10001L);
+
+        assertFalse(dto.enabled());
+        verify(couponIssuer, never()).issue(anyLong(), any());
+        verify(memberRepository, never()).writeInviteeCouponId(anyLong(), anyLong());
+    }
+
+    /** 开关开启时补发路径照常工作（修复不改变启用态语义）。 */
+    @Test
+    void summary_whenEnabled_repairsMissingInviteeCoupon() {
+        Member me = member(42L, 0);
+        me.setInviteCode("EXIST234");
+        me.setInviteeCouponId(null);
+        when(memberRepository.findByUserId(10001L)).thenReturn(Optional.of(me));
+        when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
+        when(couponIssuer.issue(10001L, InviteCouponIssuer.CODE_NEWCOMER)).thenReturn(555L);
+        when(memberRepository.countByInvitedBy(anyLong())).thenReturn(0L);
+        when(memberRepository.countSettledByInvitedBy(anyLong())).thenReturn(0L);
+
+        service.summary(10001L);
+
+        verify(couponIssuer).issue(10001L, InviteCouponIssuer.CODE_NEWCOMER);
+        verify(memberRepository).writeInviteeCouponId(10001L, 555L);
     }
 
     private static Member member(Long invitedBy, int orderCount) {

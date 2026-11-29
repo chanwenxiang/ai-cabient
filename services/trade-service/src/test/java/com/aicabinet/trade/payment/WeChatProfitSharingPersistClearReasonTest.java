@@ -53,7 +53,7 @@ class WeChatProfitSharingPersistClearReasonTest {
                 true, "wx-appid", "1900000109", "https://example.test/notify",
                 "0123456789abcdef0123456789abcdef", "SERIAL-1", "PRIVATE-PEM", null, false);
         service = new WeChatProfitSharingService(sharing, pay, client, splitRepository, null,
-                new ProfitSharingCapPolicy(systemConfig), null);
+                new ProfitSharingCapPolicy(systemConfig), null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 
@@ -134,7 +134,7 @@ class WeChatProfitSharingPersistClearReasonTest {
                 true, "wx-appid", "1900000109", "https://example.test/notify",
                 "0123456789abcdef0123456789abcdef", "SERIAL-1", "PRIVATE-PEM", null, false);
         WeChatProfitSharingService mockService = new WeChatProfitSharingService(
-                mockSharing, pay, client, splitRepository, null, new ProfitSharingCapPolicy(systemConfig), null);
+                mockSharing, pay, client, splitRepository, null, new ProfitSharingCapPolicy(systemConfig), null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(mockService, "self", mockService);
         OrderRevenueSplit stale = new OrderRevenueSplit();
         stale.setSplitId("S-MOCK");

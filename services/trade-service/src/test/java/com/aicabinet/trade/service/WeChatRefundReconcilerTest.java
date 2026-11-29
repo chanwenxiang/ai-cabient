@@ -189,7 +189,7 @@ class WeChatRefundReconcilerTest {
     }
 
     @Test
-    void legacyCompletedThenNotFound_marksReasonToLeaveScanSet() {
+    void legacyCompletedThenNotFound_marksReasonAndContextDoneToLeaveScanSet() {
         PaymentOperation op = pending("COMPLETED");
         op.setOrderId(null);
         op.setOperationType("RECHARGE_REFUND");
@@ -197,10 +197,18 @@ class WeChatRefundReconcilerTest {
         when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
         when(weChatPayV3Client.queryRefund("RC-1", op.getGatewayTradeNo()))
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+        // WA-064 分支有 paymentService != null 守卫：默认 setUp 用 4 参旧构造（paymentService=null），
+        // 本用例须用带 paymentService 的构造才能命中收尾路径。
+        WeChatRefundReconciler service = new WeChatRefundReconciler(
+                paymentOperationMapper, weChatPayClient, opsAlertDispatcher, orderPaymentService,
+                paymentService, balanceRefundService, refundResumeService);
 
-        assertEquals(1, reconciler.advanceProcessingRefunds());
+        assertEquals(1, service.advanceProcessingRefunds());
 
         verify(paymentOperationMapper).updateById(op);
+        // WA-064：localStatus=CHANNEL_FINALIZED 的行不在 reason 扫描臂上，必须再走既有收尾
+        // 把 refund_context.localStatus CAS 成 DONE 移出扫描集，否则每轮重命中重复告警。
+        verify(paymentService).markRechargeRefundContextDone(op);
         assertEquals("充值退款 [refund:NOT_FOUND] #RC-1", op.getReason());
         verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW"), anyString(),
                 eq("opId=OP-1 outRefundNo=12345678901234567890 须人工核对本地退款冲正"));

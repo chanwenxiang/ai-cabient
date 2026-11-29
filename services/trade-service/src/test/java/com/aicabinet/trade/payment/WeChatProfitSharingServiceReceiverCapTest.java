@@ -65,7 +65,7 @@ class WeChatProfitSharingServiceReceiverCapTest {
                 true, "wx-appid", "1900000109", "https://example.test/notify",
                 "0123456789abcdef0123456789abcdef", "SERIAL-1", "PRIVATE-PEM", null, false);
         service = new WeChatProfitSharingService(sharing, pay, client, splitRepository, null,
-                new ProfitSharingCapPolicy(systemConfig), null);
+                new ProfitSharingCapPolicy(systemConfig), null, null);
     }
 
     private static Merchant merchant() {
@@ -158,5 +158,29 @@ class WeChatProfitSharingServiceReceiverCapTest {
 
         assertTrue(service.prepareSubmit(s, merchant(), "WX-TXN-C5").terminal());
         assertTrue(s.getFailureReason().contains("上限 30%"));
+    }
+
+    /** ⑥ WA-013：首次被闸发一次运营告警；同一单重试（failure_reason 已在）不再重复发。 */
+    @Test
+    void prepareSubmit_capBlocked_alertsOncePerSplit() {
+        com.aicabinet.trade.service.OpsAlertDispatcher dispatcher =
+                org.mockito.Mockito.mock(com.aicabinet.trade.service.OpsAlertDispatcher.class);
+        ProfitSharingProperties sharing = new ProfitSharingProperties(true, false, true, 20);
+        WeChatPayProperties pay = new WeChatPayProperties(
+                true, "wx-appid", "1900000109", "https://example.test/notify",
+                "0123456789abcdef0123456789abcdef", "SERIAL-1", "PRIVATE-PEM", null, false);
+        WeChatProfitSharingService withAlert = new WeChatProfitSharingService(sharing, pay, client,
+                splitRepository, null, new ProfitSharingCapPolicy(systemConfig), null, dispatcher);
+        when(systemConfig.getInt(anyString(), anyInt())).thenReturn(30);
+        OrderRevenueSplit s = split(50, 950);
+
+        assertTrue(withAlert.prepareSubmit(s, merchant(), "WX-TXN-C6").terminal());
+        org.mockito.Mockito.verify(dispatcher).sendAfterCommit(
+                eq("PROFIT_SHARING_CAP_BLOCKED"), anyString(), anyString());
+
+        // 第二次尝试（failure_reason 已在）：状态仍 ACCRUED，告警不重发
+        assertTrue(withAlert.prepareSubmit(s, merchant(), "WX-TXN-C6").terminal());
+        org.mockito.Mockito.verify(dispatcher,
+                org.mockito.Mockito.times(1)).sendAfterCommit(anyString(), anyString(), anyString());
     }
 }

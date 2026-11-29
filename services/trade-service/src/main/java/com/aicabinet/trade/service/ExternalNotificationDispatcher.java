@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.NotificationDispatchMessage;
+import com.aicabinet.trade.messaging.NotifyClaimBusyException;
 import com.aicabinet.trade.config.WeChatMiniAppProperties;
 import com.aicabinet.trade.config.WeChatOfficialAccountProperties;
 import com.aicabinet.trade.domain.NotificationLog;
@@ -15,6 +16,8 @@ import com.aicabinet.trade.wechat.WeChatMiniAppClient;
 import com.aicabinet.trade.wechat.WeChatOfficialAccountClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.net.URLEncoder;
@@ -34,6 +37,10 @@ public class ExternalNotificationDispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(ExternalNotificationDispatcher.class);
 
+    /** WA-024：外部渠道发送前 SETNX 声明锁前缀与 TTL（补 alreadySent 查后发竞态窗口）。 */
+    static final String EXT_CLAIM_KEY_PREFIX = "aicabinet:notify:ext-claim:";
+    static final java.time.Duration EXT_CLAIM_TTL = java.time.Duration.ofSeconds(600);
+
     private final NotificationLogMapper logRepository;
     private final UserInfoMapper userInfoRepository;
     private final NotificationTemplateMapper templateRepository;
@@ -44,6 +51,8 @@ public class ExternalNotificationDispatcher {
     private final WebhookSmsSender smsSender;
     private final NotifyChannelSwitchService channelSwitch;
     private final AliyunSmsSender aliyunSmsSender;
+    /** Redis 可选（trade-service 非强依赖）：null 时跳过声明锁，防重退回 alreadySent 查库层。 */
+    private final StringRedisTemplate extClaimRedis;
 
     public ExternalNotificationDispatcher(NotificationLogMapper logRepository,
                                           UserInfoMapper userInfoRepository,
@@ -54,7 +63,8 @@ public class ExternalNotificationDispatcher {
                                           WeChatOfficialAccountProperties weChatOfficialAccountProperties,
                                           WebhookSmsSender smsSender,
                                           NotifyChannelSwitchService channelSwitch,
-                                          AliyunSmsSender aliyunSmsSender) {
+                                          AliyunSmsSender aliyunSmsSender,
+                                          ObjectProvider<StringRedisTemplate> extClaimRedisProvider) {
         this.logRepository = logRepository;
         this.userInfoRepository = userInfoRepository;
         this.templateRepository = templateRepository;
@@ -65,6 +75,7 @@ public class ExternalNotificationDispatcher {
         this.smsSender = smsSender;
         this.channelSwitch = channelSwitch;
         this.aliyunSmsSender = aliyunSmsSender;
+        this.extClaimRedis = extClaimRedisProvider == null ? null : extClaimRedisProvider.getIfAvailable();
     }
 
     /** 按消息渠道配置分发微信订阅消息与短信；异步消费时渠道失败必须重抛以触发 Kafka 重试。 */
@@ -72,7 +83,13 @@ public class ExternalNotificationDispatcher {
         dispatchSuccessful(msg);
     }
 
-    /** @return 所有已启用渠道均成功或无需发送时为 true；任一实际渠道失败为 false。 */
+    /**
+     * @return 所有已启用渠道均成功或无需发送时为 true；任一实际渠道失败为 false。
+     * @throws NotifyClaimBusyException 声明锁被并发发送方持有（WA-024）：<b>原样上抛</b>——
+     *         不包 IllegalStateException、不落 FAILED 日志（不是渠道失败）。异步链路由
+     *         {@code NotificationDispatchListener} release 去重槽后交给 Kafka 重投补发；
+     *         同步模式（afterCommit 直调）由调用方既有「回调异常隔离」吞掉，与旧静默跳过等价不退化。
+     */
     public boolean dispatchSuccessful(NotificationDispatchMessage msg) {
         if (msg.userId() == null) {
             return true;
@@ -82,6 +99,12 @@ public class ExternalNotificationDispatcher {
         if (channelSwitch.wechatEnabled()) {
             try {
                 failed |= wechatSendFailed(msg);
+            } catch (NotifyClaimBusyException e) {
+                // WA-024：声明锁忙不是渠道失败——不 saveFailedLog、不计 failed，直接原样上抛
+                // 让 listener 走「release 去重槽 + Kafka 重投」补发链路（见方法 Javadoc）。
+                log.info("wechat notify claim busy userId={} template={}: {}",
+                        msg.userId(), msg.templateCode(), e.toString());
+                throw e;
             } catch (Exception e) {
                 log.warn("wechat notify failed userId={} template={}: {}",
                         msg.userId(), msg.templateCode(), e.toString());
@@ -93,6 +116,11 @@ public class ExternalNotificationDispatcher {
         if (channelSwitch.smsEnabled()) {
             try {
                 sendSms(msg);
+            } catch (NotifyClaimBusyException e) {
+                // WA-024：同上——原样上抛，让异步链路重投补发。
+                log.info("sms notify claim busy userId={} template={}: {}",
+                        msg.userId(), msg.templateCode(), e.toString());
+                throw e;
             } catch (Exception e) {
                 log.warn("sms notify failed userId={} template={}: {}",
                         msg.userId(), msg.templateCode(), e.toString());
@@ -119,13 +147,28 @@ public class ExternalNotificationDispatcher {
                 if (alreadySent(msg, "WECHAT_OFFICIAL")) {
                     return false;
                 }
-                boolean ok = weChatOfficialAccountClient.sendTemplateMessage(
-                        user.getWxOfficialOpenId(), spec.templateId(), spec.data(),
-                        clientMsgId, spec.target(), spec.pagePath(), true);
+                // WA-024：发送前 SETNX 声明锁；拿不到锁说明并发发送方仍持锁——此刻静默跳过会被
+                // 上游当「成功」终态化，持锁方随后发送失败 ⇒ 通知被吞。抛专用异常走重投补发链路。
+                if (!tryClaimExternalSend(msg, "WECHAT_OFFICIAL")) {
+                    throw new NotifyClaimBusyException(
+                            "external notification claim busy channel=WECHAT_OFFICIAL clientMsgId="
+                                    + resolveClientMsgId(msg));
+                }
+                boolean ok;
+                try {
+                    ok = weChatOfficialAccountClient.sendTemplateMessage(
+                            user.getWxOfficialOpenId(), spec.templateId(), spec.data(),
+                            clientMsgId, spec.target(), spec.pagePath(), true);
+                } catch (Exception e) {
+                    releaseExternalSendClaim(msg, "WECHAT_OFFICIAL");
+                    throw e;
+                }
                 if (ok) {
                     saveLog(msg, "WECHAT_OFFICIAL");
                     return false;
                 }
+                // 发送未成功：释放声明锁允许重试。
+                releaseExternalSendClaim(msg, "WECHAT_OFFICIAL");
                 saveFailedLog(msg, "WECHAT_OFFICIAL", "服务号模板消息发送失败");
                 return true;
             }
@@ -159,16 +202,31 @@ public class ExternalNotificationDispatcher {
         if (alreadySent(msg, "WECHAT_SUBSCRIBE")) {
             return false;
         }
-        boolean ok = weChatMiniAppClient.sendSubscribeMessage(
-                user.getWxOpenId(),
-                templateId,
-                weChatMiniAppProperties.resolveConsumerNotifyPage(),
-                Map.of("thing8", clipToThingLimit(msg.title()), "thing2", clipToThingLimit(msg.body())),
-                MiniAppTarget.CONSUMER);
+        // WA-024：发送前 SETNX 声明锁；拿不到锁说明并发发送方仍持锁——此刻静默跳过会被
+        // 上游当「成功」终态化，持锁方随后发送失败 ⇒ 通知被吞。抛专用异常走重投补发链路。
+        if (!tryClaimExternalSend(msg, "WECHAT_SUBSCRIBE")) {
+            throw new NotifyClaimBusyException(
+                    "external notification claim busy channel=WECHAT_SUBSCRIBE clientMsgId="
+                            + resolveClientMsgId(msg));
+        }
+        boolean ok;
+        try {
+            ok = weChatMiniAppClient.sendSubscribeMessage(
+                    user.getWxOpenId(),
+                    templateId,
+                    weChatMiniAppProperties.resolveConsumerNotifyPage(),
+                    Map.of("thing8", clipToThingLimit(msg.title()), "thing2", clipToThingLimit(msg.body())),
+                    MiniAppTarget.CONSUMER);
+        } catch (Exception e) {
+            releaseExternalSendClaim(msg, "WECHAT_SUBSCRIBE");
+            throw e;
+        }
         if (ok) {
             saveLog(msg, "WECHAT_SUBSCRIBE");
             return false;
         }
+        // 发送未成功：释放声明锁允许重试。
+        releaseExternalSendClaim(msg, "WECHAT_SUBSCRIBE");
         saveFailedLog(msg, "WECHAT_SUBSCRIBE", "微信订阅消息发送失败");
         return true;
     }
@@ -375,12 +433,25 @@ public class ExternalNotificationDispatcher {
         if (alreadySent(msg, "SMS")) {
             return;
         }
-        if (sendViaAliyunTemplate(msg, template, user.getPhoneNumber())) {
-            saveLog(msg, "SMS");
-            return;
+        // WA-024：发送前 SETNX 声明锁（阿里云模板与 webhook 回退共用同一声明）；拿不到锁说明并发
+        // 发送方仍持锁——静默 return 会被上游当「成功」终态化 ⇒ 通知被吞。抛专用异常走重投补发链路。
+        if (!tryClaimExternalSend(msg, "SMS")) {
+            throw new NotifyClaimBusyException(
+                    "external notification claim busy channel=SMS clientMsgId="
+                            + resolveClientMsgId(msg));
         }
-        smsSender.sendMessage(user.getPhoneNumber(), msg.title() + "：" + msg.body());
-        saveLog(msg, "SMS");
+        try {
+            if (sendViaAliyunTemplate(msg, template, user.getPhoneNumber())) {
+                saveLog(msg, "SMS");
+                return;
+            }
+            smsSender.sendMessage(user.getPhoneNumber(), msg.title() + "：" + msg.body());
+            saveLog(msg, "SMS");
+        } catch (Exception e) {
+            // 发送未成功（结果未知）：释放声明锁允许重试。
+            releaseExternalSendClaim(msg, "SMS");
+            throw e;
+        }
     }
 
     /**
@@ -431,6 +502,53 @@ public class ExternalNotificationDispatcher {
                 .eq(NotificationLog::getChannel, channel)
                 .eq(NotificationLog::getStatus, "SENT"));
         return count != null && count > 0;
+    }
+
+    /**
+     * WA-024：外部渠道实际发送前用 Redis SETNX 声明锁原子防重，补 alreadySent「查后发」竞态窗口。
+     * @return true=拿到锁可发送；false=并发同键发送方已持锁——调用方必须抛
+     *         {@link NotifyClaimBusyException} 走重投补发（绝不能静默当「成功」终态化）。
+     *         Redis 不可用 fail-open 直接放行（保持既有可用性，防重退回 alreadySent 查库层）。
+     */
+    private boolean tryClaimExternalSend(NotificationDispatchMessage msg, String channel) {
+        if (extClaimRedis == null) {
+            return true;
+        }
+        try {
+            Boolean acquired = extClaimRedis.opsForValue()
+                    .setIfAbsent(externalClaimKey(msg, channel), "SENDING", EXT_CLAIM_TTL);
+            if (Boolean.TRUE.equals(acquired)) {
+                return true;
+            }
+            log.info("external notification claim held by concurrent sender, skip channel={} clientMsgId={}",
+                    channel, resolveClientMsgId(msg));
+            return false;
+        } catch (Exception e) {
+            log.warn("external notification claim unavailable, fail-open channel={}: {}", channel, e.toString());
+            return true;
+        }
+    }
+
+    /** 发送未成功（抛异常或渠道拒绝）时释放声明锁，允许后续重试；释放失败只留 TTL 兜底。 */
+    private void releaseExternalSendClaim(NotificationDispatchMessage msg, String channel) {
+        if (extClaimRedis == null) {
+            return;
+        }
+        try {
+            extClaimRedis.delete(externalClaimKey(msg, channel));
+        } catch (Exception e) {
+            log.warn("external notification claim release failed channel={}: {}", channel, e.toString());
+        }
+    }
+
+    private static String externalClaimKey(NotificationDispatchMessage msg, String channel) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((resolveClientMsgId(msg) + "|" + channel).getBytes(StandardCharsets.UTF_8));
+            return EXT_CLAIM_KEY_PREFIX + HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     private static String blankToNull(String raw) {

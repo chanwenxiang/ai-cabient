@@ -1,82 +1,202 @@
 #!/usr/bin/env node
 /**
- * `check-p3-audit-contracts.mjs` 的负向用例（S8④ 自证）。
+ * check-p3-audit-contracts 的负向夹具：真树必须绿；每个判据至少一条破坏性注入必须红。
  *
  *   node scripts/check-p3-audit-contracts.test.mjs
  */
-import { runAsync } from './lib/async-spawn.mjs';
-import { dirname, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  checkExhaustedMessagePurity,
-  checkRefundNotificationKeyDimension,
-  checkSeedStatusExclusion,
-  checkOutboxDeadCap,
-  checkWatchlist,
-  checkRealReasonParam
-} from './check-p3-audit-contracts.mjs';
+import { FILES, findP3AuditViolations } from './check-p3-audit-contracts.mjs';
 
 const TAG = '[check-p3-audit-contracts.test]';
-let checks = 0;
-function assert(cond, message) {
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// 行尾归一化到 LF：负向注入的锚点按 LF 书写；仓面 CRLF 由 check:line-endings 单独把守。
+const real = Object.fromEntries(
+  Object.entries(FILES).map(([key, rel]) => [
+    key,
+    fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n')
+  ])
+);
+
+// 真树必须绿
+assert.deepEqual(findP3AuditViolations(real), [], '真实源码必须满足全部 P3 审计契约');
+
+let checks = 1; // 真树绿算第一项
+
+/** 注入一个破坏并断言判据 tag 变红。 */
+function inject(tag, key, mutate, label) {
+  const mutated = { ...real, [key]: mutate(real[key]) };
+  assert.notStrictEqual(mutated[key], real[key], `注入锚点找不到：${label}`);
+  const problems = findP3AuditViolations(mutated);
+  assert.ok(
+    problems.some((p) => p.includes(tag)),
+    `注入「${label}」后必须判红（tag=${tag}），实际：${JSON.stringify(problems)}`
+  );
   checks++;
-  if (!cond) throw new Error(`${TAG} 断言失败：${message}`);
 }
 
-const withdrawOk = `
-  private void finalizeFundingRetryExhausted() { self.finalizePayout(1, PayoutResult.failure("W", null, "已达上限")); }
-  private void notifyWithdrawOperators(Object r, boolean ok, String reason) { params.put("failureReason", trim(reason)); }
-`;
-assert(checkExhaustedMessagePurity(withdrawOk).length === 0, 'A 正例放行');
-assert(
-  checkExhaustedMessagePurity(withdrawOk.replace('"已达上限"', '"NOT_ENOUGH 已达上限"')).length ===
-    1,
-  'A 禁词必报'
+// ── 判据 A（WA-034） ────────────────────────────────────────────────────
+inject(
+  'WA-034',
+  'withdrawService',
+  (s) =>
+    s.replace(
+      'withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0',
+      'withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 1'
+    ),
+  '收尾 CAS 丢失竞态分支被反转'
 );
-assert(checkRealReasonParam(withdrawOk).length === 0, 'F 正例放行');
-assert(
-  checkRealReasonParam(withdrawOk.replace('trim(reason)', 'normalizeWithdrawFailureReason(reason)'))
-    .length === 1,
-  'F 归一化必报'
+inject(
+  'WA-034',
+  'withdrawService',
+  (s) =>
+    s.replace(
+      'notifyWithdrawAfterCommit(current, false, closingMessage);',
+      'merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(), WITHDRAW, "0", "重复释放");'
+    ),
+  '收尾成功后重复释放冻结不发通知'
+);
+inject(
+  'WA-034',
+  'withdrawService',
+  (s) =>
+    s.replace(
+      'String closingMessage = "备付恢复自动重试已达上限，停止自动重试转人工处理";',
+      'String closingMessage = "备付金不足（NOT_ENOUGH）重试超限";'
+    ),
+  '收尾消息带 isFundingFailure 禁词'
+);
+inject(
+  'WA-034',
+  'withdrawMapper',
+  (s) =>
+    s.replace(
+      '.in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));\n    }\n\n    /** 指定状态且 updatedAt 早于 cutoff',
+      '.in(MerchantWithdrawRequest::getStatus, "PAYING"));\n    }\n\n    /** 指定状态且 updatedAt 早于 cutoff'
+    ),
+  '专用 CAS 状态集合被改成 PAYING（与 markPayoutFailed 相交）'
+);
+inject(
+  'WA-034',
+  'withdrawMapper',
+  (s) =>
+    s.replace(
+      '.eq(MerchantWithdrawRequest::getRequestId, requestId)\n                .eq(MerchantWithdrawRequest::getStatus, "PAYING"));\n    }\n\n    default List<MerchantWithdrawRequest> findByMerchantIdOrderByCreatedAtDesc',
+      '.eq(MerchantWithdrawRequest::getRequestId, requestId));\n    }\n\n    default List<MerchantWithdrawRequest> findByMerchantIdOrderByCreatedAtDesc'
+    ),
+  'markPayoutFailed 的 WHERE PAYING 被拆掉（双释放防护失效）'
 );
 
-assert(
-  checkRefundNotificationKeyDimension(
-    'public static String partialNotificationToken(String id, List<L> l, int refundCents) {'
-  ).length === 0,
-  'B 正例放行'
+// ── 判据 B（WA-063） ────────────────────────────────────────────────────
+inject(
+  'WA-063',
+  'orderPayment',
+  (s) =>
+    s.replace(
+      'static String refundNotificationKey(OrderRefundPrep prep) {',
+      'static String refundNotificationKeyUnused(OrderRefundPrep prep) {'
+    ),
+  '同源键 helper 被改名弃用'
 );
-assert(
-  checkRefundNotificationKeyDimension(
-    'public static String partialNotificationToken(String id, List<L> l) {'
-  ).length === 1,
-  'B 缺金额必报'
+inject(
+  'WA-063',
+  'orderPayment',
+  (s) =>
+    s.replace(
+      'return RefundResumeService.partialNotificationToken(prep.orderId(),',
+      'return RefundResumeService.partialToken(prep.orderId(),'
+    ),
+  'PARTIAL 分支退回不带金额的 resumeToken 键'
+);
+inject(
+  'WA-063',
+  'orderPayment',
+  (s) =>
+    s.replace(
+      'refundNotificationKey(prep));',
+      'prep.refundContext() != null\n                        ? prep.refundContext().resumeToken() : prep.idemKey());'
+    ),
+  '同步 refundOrder 路径退回旧双键写法'
+);
+inject('WA-063', 'orderPayment', (s) => s.replace('⚠️ 残留声明：', '残留：'), '同额残留声明被删');
+inject(
+  'WA-063',
+  'settlementPartial',
+  (s) =>
+    s.replace(
+      'return RefundResumeService.partialNotificationToken(orderId, refundLines, refundCents);',
+      'return RefundResumeService.partialToken(orderId, refundLines);'
+    ),
+  '终结器退回不带金额键（两侧不同源）'
 );
 
-assert(
-  checkSeedStatusExclusion('ON CONFLICT (k) DO UPDATE SET title = EXCLUDED.title;').length === 0,
-  'C 正例放行'
+// ── 判据 C（WA-024） ────────────────────────────────────────────────────
+inject(
+  'WA-024',
+  'dispatcher',
+  (s) => s.replace('throw new NotifyClaimBusyException(', 'throw new IllegalStateException('),
+  '声明锁忙退回通用异常（listener 无法识别）'
 );
-assert(
-  checkSeedStatusExclusion('ON CONFLICT (k) DO UPDATE SET status = EXCLUDED.status;').length === 1,
-  'C status 覆盖必报'
+inject(
+  'WA-024',
+  'dispatcher',
+  (s) => s.replace('throw new NotifyClaimBusyException(', 'return false; // 跳过', 1),
+  'WECHAT_OFFICIAL 声明锁忙静默跳过'
+);
+inject(
+  'WA-024',
+  'listener',
+  (s) => s.replace('} catch (NotifyClaimBusyException e) {', '} catch (Exception e) {'),
+  'listener 特殊处理被摘掉'
+);
+inject(
+  'WA-024',
+  'listener',
+  (s) => {
+    const start = s.indexOf('catch (NotifyClaimBusyException e) {');
+    assert.ok(start !== -1, '注入锚点 listener catch 块找不到');
+    const end = s.indexOf('} catch (Exception e) {', start);
+    assert.ok(end !== -1, '注入锚点 catch 块结束找不到');
+    return (
+      s.slice(0, start) +
+      'catch (NotifyClaimBusyException e) {\n            markDone(key, owner);\n            return;\n        ' +
+      s.slice(end)
+    );
+  },
+  'claim busy 分支被改成 markDone 终态化'
+);
+inject('WA-024', 'claimException', () => '', '专用异常文件被清空');
+
+// ── 判据 D（WA-027a） ───────────────────────────────────────────────────
+inject(
+  'WA-027a',
+  'scheduleZones',
+  (s) =>
+    s.replace(
+      'Map.entry("merchant-daily-report-retry", Duration.ofHours(26)),',
+      'Map.entry("merchant-daily-report-retry2", Duration.ofHours(26)),'
+    ),
+  '补跑任务阈值条目被改名（登记失效）'
 );
 
-assert(
-  checkOutboxDeadCap('void markDead() {} static final int MAX_RETRY = 10;').length === 0,
-  'D 正例放行'
+// ── 判据 E（WA-027b） ───────────────────────────────────────────────────
+inject(
+  'WA-027b',
+  'dailyReportNotifier',
+  (s) =>
+    s.replace(
+      'public List<OperatorReportTarget> operatorsWithFailedReports(String bizId)',
+      'public List<String> merchantsWithFailedReports(String bizId)'
+    ),
+  '补发目标退回商户级判据'
 );
-assert(checkOutboxDeadCap('void markFailed() {}').length === 2, 'D 双负例必报');
-
-assert(checkWatchlist('"merchant-daily-report-retry",').length === 0, 'E 正例放行');
-assert(checkWatchlist('"charge-pending-reconcile"').length === 1, 'E 缺项必报');
-
-// 🔴 必须异步 execFile：WorkBuddy 环境下 spawnSync 一律 EBUSY（铁律 43），改用 lib/async-spawn
-const selfTest = await runAsync(
-  process.execPath,
-  [resolve(dirname(fileURLToPath(import.meta.url)), 'check-p3-audit-contracts.mjs'), '--self-test'],
-  { cwd: resolve(dirname(fileURLToPath(import.meta.url)), '..') }
+inject(
+  'WA-027b',
+  'dailyReportScheduler',
+  (s) => s.replace('dailyReportNotifier.sendToOperator(', 'dailyReportNotifier.send('),
+  '补跑退回整户重发'
 );
-assert(selfTest.status === 0, `门禁 --self-test 须绿：${selfTest.stderr || selfTest.stdout}`);
 
-console.log(`${TAG} OK：${checks} 条断言全过`);
+console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / 判据 A–E 破坏性注入全部判红）`);

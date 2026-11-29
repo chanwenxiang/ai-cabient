@@ -129,8 +129,17 @@ public class MemberInviteService implements FirstOrderInviteSettler {
         return summary(userId);
     }
 
-    /** 绑了但券没发成（券发完 / 模板下架后又上架）时，打开邀请页补一次。 */
+    /**
+     * 绑了但券没发成（券发完 / 模板下架后又上架）时，打开邀请页补一次。
+     *
+     * <p>WA-051：补发路径同样必须挂邀请总开关。邀请活动已整体下线（V502 把券模板置
+     * INACTIVE 只是第二道闸——运营误把模板改回 ACTIVE 时不能漏发）；summary 只是
+     * 用户打开邀请页的只读入口，开关关闭时绝不触发 {@code couponIssuer.issue}。</p>
+     */
     private void repairInviteeCouponIfMissing(Member me) {
+        if (!enabled()) {
+            return; // 邀请下线后补发路径也被总开关拦住，不能绕过
+        }
         if (me.getInvitedBy() == null || me.getInviteeCouponId() != null) {
             return;
         }
@@ -153,14 +162,18 @@ public class MemberInviteService implements FirstOrderInviteSettler {
      * {@inheritDoc}
      *
      * <p>调用方是 {@code MemberService.onOrderPaid}，此刻外层事务**正持有 member 行锁**；
-     * 所以这里只调 {@link InviteCouponIssuer}（独立事务、只写券相关表），绝不碰 member 行。
+     * 所以这里只调 {@link InviteCouponIssuer}（独立事务、只写券相关表），绝不碰 member 行。</p>
+     *
+     * <p>WA-052：发券走 {@link InviteCouponIssuer#issueInviterReward}，按
+     * 「邀请人-被邀请人」对幂等（user_coupon.source_ref 查重 + 局部唯一索引兜底）——
+     * 外层回滚丢掉 invite_settled_at 后的重放只会拿回已有券 id，不再重复发券。</p>
      */
     @Override
     public Long settleInviterReward(Long inviteeUserId, Long inviterUserId, String orderId) {
         if (!enabled() || inviterUserId == null || inviterUserId.equals(inviteeUserId)) {
             return null;
         }
-        Long couponId = couponIssuer.issue(inviterUserId, InviteCouponIssuer.CODE_INVITER);
+        Long couponId = couponIssuer.issueInviterReward(inviterUserId, inviteeUserId);
         if (couponId == null) {
             return null;
         }

@@ -114,6 +114,33 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
                 .eq(UserCoupon::getStatus, status));
     }
 
+    /** WA-052：按「用户 + 来源幂等引用」查已发券（source_ref 非空路径专用）。 */
+    default Optional<UserCoupon> findByUserIdAndSourceRef(Long userId, String sourceRef) {
+        return Optional.ofNullable(selectOne(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .eq(UserCoupon::getSourceRef, sourceRef)));
+    }
+
+    /**
+     * WA-052：带 {@code source_ref} 的幂等 INSERT，命中局部唯一索引
+     * {@code uk_user_coupon_user_source_ref} 时静默跳过（DO NOTHING）。
+     *
+     * <p>{@code useGeneratedKeys} 让新插入行回填自增 coupon_id（审计/toDto 需要）；
+     * DO NOTHING（rows=0）时无键回填，调用方按返回值 0 回查已有券。</p>
+     *
+     * @return 1 = 新插入；0 = 已存在同 (user_id, source_ref) 券，调用方回查即可
+     */
+    @org.apache.ibatis.annotations.Insert("""
+            INSERT INTO user_coupon
+                (user_id, coupon_def_id, coupon_code, status, received_at, expire_at, source_ref, created_at)
+            VALUES
+                (#{userId}, #{couponDefId}, #{couponCode}, #{status}, NOW(), #{expireAt}, #{sourceRef}, NOW())
+            ON CONFLICT (user_id, source_ref) WHERE source_ref IS NOT NULL
+            DO NOTHING
+            """)
+    @org.apache.ibatis.annotations.Options(useGeneratedKeys = true, keyProperty = "couponId", keyColumn = "coupon_id")
+    int insertWithSourceRefIgnoreConflict(UserCoupon coupon);
+
     /**
      * 将 USED 券原子恢复为 UNUSED（仅当当前仍为 USED 时生效），防并发/重复部分退重复退券。
      *

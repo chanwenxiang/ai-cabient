@@ -38,8 +38,17 @@ public class AlipayTransferClient {
             "PARAM_ERROR",
             "INVALID_PARAMETER");
 
+    /**
+     * WA-065：配置指纹——resolved 五件套 + 网关全部参与构键，任一 env 变化
+     * （进程重启才会发生）都会得到新键，缓存无需失效逻辑。
+     */
+    private record ClientFingerprint(String appId, String privateKey, String certPath,
+                                     String alipayPublicCertPath, String rootCertPath, String gatewayUrl) {}
+
     private final AlipayProperties alipayProperties;
     private final AlipayPayoutProperties payoutProperties;
+    private final java.util.concurrent.ConcurrentHashMap<ClientFingerprint, AlipayClient> clientCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public AlipayTransferClient(AlipayProperties alipayProperties, AlipayPayoutProperties payoutProperties) {
         this.alipayProperties = alipayProperties;
@@ -129,7 +138,7 @@ public class AlipayTransferClient {
             if (payoutProperties.notifyUrl() != null && !payoutProperties.notifyUrl().isBlank()) {
                 request.setNotifyUrl(payoutProperties.notifyUrl());
             }
-            AlipayFundTransUniTransferResponse response = newClient().certificateExecute(request);
+            AlipayFundTransUniTransferResponse response = cachedClient().certificateExecute(request);
             return adjudicate(command, response);
         } catch (AlipayApiException e) {
             throw pending(command, "支付宝转账请求结果不确定");
@@ -145,7 +154,7 @@ public class AlipayTransferClient {
             model.setOutBizNo(idemKey);
             AlipayFundTransCommonQueryRequest request = new AlipayFundTransCommonQueryRequest();
             request.setBizModel(model);
-            AlipayFundTransCommonQueryResponse response = newClient().certificateExecute(request);
+            AlipayFundTransCommonQueryResponse response = cachedClient().certificateExecute(request);
             if (!response.isSuccess()) {
                 log.warn("alipay transfer query rejected idemKey={} subCode={}", idemKey, response.getSubCode());
                 return Optional.empty();
@@ -178,6 +187,26 @@ public class AlipayTransferClient {
         request.setAlipayPublicCertPath(resolvedAlipayPublicCertPath());
         request.setRootCertPath(resolvedRootCertPath());
         return new DefaultAlipayClient(request);
+    }
+
+    /**
+     * WA-065：按配置指纹取缓存 client；未命中才构建（构建重读三份证书文件，
+     * 每请求一次的代价在打款/查单同步链路上不可接受）。get + putIfAbsent 而非
+     * computeIfAbsent：构建抛受检 {@link AlipayApiException}，须保持 transfer()
+     * 现有的「构链失败 = pending」语义；极端并发下多建一个瞬时实例被丢弃，无害。
+     * 证书轮换 = 改 env + 重启进程（env 驱动），进程内指纹不变即无失效问题。
+     */
+    AlipayClient cachedClient() throws AlipayApiException {
+        ClientFingerprint key = new ClientFingerprint(resolvedAppId(), resolvedPrivateKey(),
+                resolvedCertPath(), resolvedAlipayPublicCertPath(), resolvedRootCertPath(),
+                alipayProperties.gatewayUrl());
+        AlipayClient cached = clientCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        AlipayClient built = newClient();
+        AlipayClient winner = clientCache.putIfAbsent(key, built);
+        return winner != null ? winner : built;
     }
 
     private PayoutChannel.PayoutResult adjudicate(PayoutChannel.PayoutCommand command,

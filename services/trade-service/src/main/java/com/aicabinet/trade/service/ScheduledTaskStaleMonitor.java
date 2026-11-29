@@ -63,6 +63,8 @@ public class ScheduledTaskStaleMonitor {
                     "refund-query",
                     "refund-retry",
                     "notification-outbox-retry",
+                    // WA-027：日报失败当日补跑（09:40 错峰），与主跑 merchant-daily-report 同等需要看护
+                    "merchant-daily-report-retry",
                     "settlement-bill",
                     // R5-E2：config 开关在任务体内，tryBegin/finish 照走（留痕刷新），收编安全
                     "auto-replenish-task",

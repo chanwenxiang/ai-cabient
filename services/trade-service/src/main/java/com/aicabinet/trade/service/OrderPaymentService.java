@@ -1162,8 +1162,11 @@ public class OrderPaymentService {
             refreshCallerOrder(order);
             clawbackPointsQuietly(prep.userId(), prep.refundCents(), prep.orderId(), prep.idemKey());
             if (notificationService != null) {
+                // WA-063：通知键必须与终结器 SettlementPartialRefundService 完全同源（refundNotificationKey）——
+                // 旧实现 PARTIAL 也用 resumeToken（不带金额），终结器用 partialNotificationToken（行集指纹+金额），
+                // 同一笔退款两把持久化幂等键并存 ⇒ 站内信 insertIgnore 不收敛，可能双发。
                 notificationService.notifyRefundAfterCommit(prep.userId(), prep.orderId(),
-                        prep.refundCents(), true);
+                        prep.refundCents(), true, refundNotificationKey(prep));
             }
             return true;
         } catch (ResponseStatusException e) {
@@ -1377,8 +1380,8 @@ public class OrderPaymentService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
         var existing = paymentOperationRepository.findByIdempotencyKey(prep.idemKey());
         if (existing.isPresent() && STATUS_COMPLETED.equals(existing.get().getStatus())) {
-            notifyOrderRefundFinalized(locked, prep.refundCents(),
-                    prep.refundContext() != null ? prep.refundContext().resumeToken() : prep.idemKey());
+            // WA-063：与终结器同源键（refundNotificationKey），见 refundOrder 同步路径注释
+            notifyOrderRefundFinalized(locked, prep.refundCents(), refundNotificationKey(prep));
             return true;
         }
         if (existing.isPresent() && "REFUND_PROCESSING".equals(existing.get().getStatus())) {
@@ -1428,9 +1431,42 @@ public class OrderPaymentService {
         alertIfInvoicedOnFullRefund(locked, prep.refundCents());
         log.info("live channel order refund finalized order={} channel={} amount={} total={} refundStatus={}",
                 prep.orderId(), prep.channel(), prep.channelRefundCents(), prep.refundCents(), channelRefundStatus);
-        notifyOrderRefundFinalized(locked, prep.refundCents(),
-                prep.refundContext() != null ? prep.refundContext().resumeToken() : prep.idemKey());
+        // WA-063：与终结器同源键（refundNotificationKey），见 refundOrder 同步路径注释
+        notifyOrderRefundFinalized(locked, prep.refundCents(), refundNotificationKey(prep));
         return true;
+    }
+
+    /**
+     * WA-063：退款<b>通知</b>幂等键——必须与终结器 {@code SettlementPartialRefundService}
+     * 完全同源，全支付层（同步 refundOrder / finalizeLiveOrderRefund 幂等重放 / finalize 成功三处）共用：
+     * <ul>
+     *   <li>PARTIAL：{@link RefundResumeService#partialNotificationToken}（行集指纹+本次退款金额）——
+     *       终结器 {@code partialNotificationKey} 就是它的直传包装；ContextLine 与 PartialRefundLine
+     *       都有 skuId/quantity，经 {@link RefundResumeService.ContextLine#toRequestLine()} 映射后指纹一致
+     *       （与续跑 {@code resumeOrderRefund} 的映射完全相同，续跑命中同键）。</li>
+     *   <li>FULL：保持 {@code resumeToken}（FULL:orderId）。</li>
+     *   <li>无上下文（历史/纯余额路径）：保持 {@code idemKey}，幂等键形状一字不改。</li>
+     * </ul>
+     * 旧实现 PARTIAL 也用 resumeToken（不带金额）——与终结器两把键并存，同一笔退款
+     * 站内信 insertIgnore 不收敛，可能双发。
+     *
+     * <p>⚠️ 残留声明：同订单、同行集指纹、<b>同金额</b>的第二轮部分退款（如行未退满时按剩余
+     * 行再退一次恰好同额）仍会命中同一通知键被吞——彻底区分需 per-op 键（按退款操作实体生成），
+     * 随退款操作实体后续改造，本批不扩模型。</p>
+     */
+    static String refundNotificationKey(OrderRefundPrep prep) {
+        RefundResumeService.OrderRefundContext context = prep.refundContext();
+        if (context == null) {
+            return prep.idemKey();
+        }
+        if ("PARTIAL".equals(context.kind())) {
+            return RefundResumeService.partialNotificationToken(prep.orderId(),
+                    context.refundLines().stream()
+                            .map(RefundResumeService.ContextLine::toRequestLine)
+                            .toList(),
+                    context.totalCents());
+        }
+        return context.resumeToken();
     }
 
     private void notifyOrderRefundFinalized(CabinetOrder order, int refundCents, String notificationKey) {

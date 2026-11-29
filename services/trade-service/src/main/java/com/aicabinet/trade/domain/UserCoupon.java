@@ -39,4 +39,11 @@ public class UserCoupon {
 
     private Instant createdAt;
 
+    /**
+     * WA-052：发券来源幂等引用（V535）。非 null 时 (user_id, source_ref) 局部唯一，
+     * 当前唯一取值 {@code INVITE_INVITER:<inviteeUserId>}——同一邀请人因同一被邀请人
+     * 至多一张邀请奖励券；NULL = 非幂等发券路径，语义不变。
+     */
+    private String sourceRef;
+
 }

@@ -18075,6 +18075,7 @@ export interface components {
             tradeTime?: string;
             tradeType?: string;
             matched?: boolean;
+            rawDetail?: string;
         };
         PaymentReconciliationDetailDto: {
             summary?: components["schemas"]["PaymentReconciliationDto"];

@@ -39,7 +39,8 @@ class NotificationDispatchListenerIdempotencyTest {
 
     @BeforeEach
     void setUp() {
-        listener = new NotificationDispatchListener(dispatcher, new ObjectMapper(), redisson);
+        // WA-021：注入 no-op 睡眠，BUSY 有界等待在单测中不真实 sleep。
+        listener = new NotificationDispatchListener(dispatcher, new ObjectMapper(), redisson, millis -> { });
         when(redisson.getScript(StringCodec.INSTANCE)).thenReturn(script);
     }
 
@@ -72,8 +73,51 @@ class NotificationDispatchListenerIdempotencyTest {
     }
 
     @Test
-    void onMessage_processingPayload_retriesInsteadOfAck() {
+    void onMessage_processingPayload_boundedWaitThenThrows() {
+        // WA-021：首次 BUSY 后有界等待重查 30 次（每次新 owner），仍 BUSY 才抛错（1 次首 claim + 30 次重 claim）。
         scriptReturns(2L);
+
+        assertThatThrownBy(() -> listener.onMessage(PAYLOAD))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("still processing");
+
+        verify(script, times(1 + NotificationDispatchListener.BUSY_MAX_WAIT_ATTEMPTS)).eval(
+                eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER),
+                anyList(), any(Object[].class));
+        verify(dispatcher, never()).dispatch(any());
+    }
+
+    @Test
+    void onMessage_busyThenDone_skipsDispatch() {
+        // WA-021：等待期间槽位变 DONE → 按重复消息跳过。
+        scriptReturns(2L, 0L);
+
+        listener.onMessage(PAYLOAD);
+
+        verify(dispatcher, never()).dispatch(any());
+    }
+
+    @Test
+    void onMessage_busyThenAcquired_dispatchesWithNewOwnerAndMarksDone() {
+        // WA-021：等待期间接管成功 → 用新 owner 继续正常处理并 markDone。
+        scriptReturns(2L, 1L, 1L);
+
+        listener.onMessage(PAYLOAD);
+
+        verify(dispatcher).dispatch(any(NotificationDispatchMessage.class));
+        ArgumentCaptor<String> lua = ArgumentCaptor.forClass(String.class);
+        verify(script, times(3)).eval(eq(RScript.Mode.READ_WRITE), lua.capture(),
+                eq(RScript.ReturnType.INTEGER), anyList(), any(Object[].class));
+        assertTrue(lua.getAllValues().get(1).contains("|PROCESSING"));
+        assertTrue(lua.getAllValues().get(2).contains("|DONE"));
+    }
+
+    @Test
+    void onMessage_busyWaitReclaimError_keepsWaitingUntilTimeout() {
+        // WA-021：首次 claim 命中 BUSY（2）后，等待期间 Redis 抖动按仍 BUSY 继续等，超时后保持原抛错语义。
+        when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER),
+                anyList(), any(Object[].class))).thenReturn(2L)
+                .thenThrow(new RuntimeException("redis flaky"));
 
         assertThatThrownBy(() -> listener.onMessage(PAYLOAD))
                 .isInstanceOf(IllegalStateException.class)
@@ -147,5 +191,47 @@ class NotificationDispatchListenerIdempotencyTest {
                 .hasMessageContaining("claim failed");
 
         verify(dispatcher, never()).dispatch(any());
+    }
+
+    @Test
+    void onMessage_externalClaimBusy_releasesSlotRethrowsWithoutMarkDone() {
+        // WA-024：声明锁被并发发送方持有（dispatch 抛 NotifyClaimBusyException）⇒
+        // 不 markDone（不会有 |DONE 槽），release 本实例去重槽后原样上抛让 Kafka 重投。
+        scriptReturns(1L, 0L);
+        org.mockito.Mockito.doThrow(new NotifyClaimBusyException(
+                "external notification claim busy channel=SMS clientMsgId=CM-1"))
+                .when(dispatcher).dispatch(any(NotificationDispatchMessage.class));
+
+        assertThatThrownBy(() -> listener.onMessage(PAYLOAD))
+                .isInstanceOf(NotifyClaimBusyException.class)
+                .hasMessageContaining("claim busy");
+
+        ArgumentCaptor<String> lua = ArgumentCaptor.forClass(String.class);
+        verify(script, times(2)).eval(eq(RScript.Mode.READ_WRITE), lua.capture(),
+                eq(RScript.ReturnType.INTEGER), anyList(), any(Object[].class));
+        assertTrue(lua.getAllValues().get(0).contains("|PROCESSING"));
+        assertTrue(lua.getAllValues().get(1).contains("DEL"));
+        // markDone 的 LUA 特征是「SET ... '|DONE', 'PX'」；只有 claim（ACQUIRED）+ release（DEL）两次
+        // eval ⇒ markDone 未调用（claim lua 里的 '|DONE' 是比较字面量，不算命中）。
+        for (String evaluated : lua.getAllValues()) {
+            assertTrue(!evaluated.contains("|DONE', 'PX'"), "claim busy 绝不 markDone");
+        }
+        verify(dispatcher).dispatch(any(NotificationDispatchMessage.class));
+    }
+
+    @Test
+    void onMessage_externalClaimBusy_afterHolderDone_redeliverySkipsAsDuplicate() {
+        // WA-024：持锁方随后发送成功（槽位 |DONE）→ Kafka 重投的下一条消息 claim=DONE 按重复跳过，
+        // 不再 dispatch（防重发）；若持锁方发送失败释放了槽位，重投会 claim=ACQUIRED 正常补发——
+        // 两条路径由同一 claim 语义收敛，这里钉死 DONE 分支。
+        scriptReturns(0L);
+
+        listener.onMessage(PAYLOAD);
+
+        verify(dispatcher, never()).dispatch(any());
+        ArgumentCaptor<String> lua = ArgumentCaptor.forClass(String.class);
+        verify(script, times(1)).eval(eq(RScript.Mode.READ_WRITE), lua.capture(),
+                eq(RScript.ReturnType.INTEGER), anyList(), any(Object[].class));
+        assertTrue(lua.getAllValues().get(0).contains("|PROCESSING"));
     }
 }

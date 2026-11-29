@@ -64,8 +64,9 @@ public class WechatPayoutNotifyController {
         String authorizationId = data.path("authorization_id").asText(null);
         log.info("wechat payout authorization notify: outAuthorizationNo={}, state={}, authorizationId={}",
                 outAuthorizationNo, state, authorizationId);
-        String detail = ("授权结果通知 state=" + state + " authorizationId=" + authorizationId
-                + " openid=" + data.path("openid").asText(""));
+        // openid 属个人敏感标识（同仓 WeChatPayoutChannel 明文纪律），不入长留痕审计表；
+        // 授权追踪用 out_authorization_no / authorization_id 足够。
+        String detail = ("授权结果通知 state=" + state + " authorizationId=" + authorizationId);
         try {
             auditService.appendLog(null, "WECHAT_PAYOUT_AUTH_NOTIFY", "PAYOUT_AUTHORIZATION",
                     outAuthorizationNo, truncate(detail));

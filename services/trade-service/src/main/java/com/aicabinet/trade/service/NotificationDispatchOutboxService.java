@@ -23,6 +23,8 @@ public class NotificationDispatchOutboxService {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatchOutboxService.class);
     private static final int BATCH_SIZE = 100;
+    /** WA-022：重试上限，达到后行转 DEAD 终态（不再无限退避重试，需人工排查后重放）。 */
+    private static final int MAX_RETRY = 10;
 
     private final NotificationDispatchOutboxMapper outboxRepository;
     private final ObjectMapper objectMapper;
@@ -149,6 +151,13 @@ public class NotificationDispatchOutboxService {
     }
 
     private void markFailed(NotificationDispatchOutbox row, String error) {
+        // WA-022：达到重试上限转 DEAD 终态，不再安排下次重试；error 留档便于人工排查。
+        if (row.getRetryCount() + 1 >= MAX_RETRY) {
+            outboxRepository.markDead(row.getId(), truncate(error));
+            log.error("notification outbox reached max retry, marked DEAD id={} retryCount={} error={}",
+                    row.getId(), row.getRetryCount(), error);
+            return;
+        }
         long delayMinutes = Math.min(1L << Math.min(row.getRetryCount(), 6), 360);
         Instant nextRetryAt = Instant.now().plus(Duration.ofMinutes(delayMinutes));
         outboxRepository.markFailed(row.getId(), nextRetryAt, truncate(error));

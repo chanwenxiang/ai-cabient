@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -98,7 +99,7 @@ class MerchantWithdrawFundingRetryTest {
     @Test
     void fundingRetry_usesChannelAuthorityAndSkipsLocalFundGate() {
         MerchantWithdrawRequest request = candidate("APPROVED");
-        when(withdrawMapper.findFundingRetryCandidates(any())).thenReturn(List.of(request));
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
         when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
         when(payoutService.payout(any(), any(), any())).thenReturn(
                 MerchantWithdrawPayoutService.PayoutResult.success("WECHAT", "TX-1", "成功"));
@@ -117,7 +118,7 @@ class MerchantWithdrawFundingRetryTest {
     @Test
     void fundingRetry_notEnoughReschedulesOneHourAndRefreezesFailedOrder() {
         MerchantWithdrawRequest request = candidate("FAILED");
-        when(withdrawMapper.findFundingRetryCandidates(any())).thenReturn(List.of(request));
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
         when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
         when(payoutService.payout(any(), any(), any())).thenReturn(
                 MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
@@ -158,10 +159,33 @@ class MerchantWithdrawFundingRetryTest {
     }
 
     @Test
+    void withdrawFailedNotificationCarriesRealFailureReason() {
+        // WA-025：站内信 body / 运营台应看到真实失败原因，不再归一化成「其他原因」；
+        // 微信卡片侧枚举由 ExternalNotificationDispatcher.withdrawFailureEnum 映射。
+        MerchantWithdrawRequest request = candidate("FAILED");
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
+        when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
+        when(userMerchantRepository.findActiveByMerchantId("M-1"))
+                .thenReturn(List.of(new OpsUserMerchant(101L, "M-1")));
+        when(payoutService.payout(any(), any(), any())).thenReturn(
+                MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
+                        "微信转账失败 code=SENDNUM_LIMIT 提现次数超限"));
+
+        service.retryFundingBlockedWithdraws();
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> params =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(notificationService).send(eq("MERCHANT"), eq(101L), eq("M-1"),
+                eq("merchant_withdraw_failed"), params.capture(), eq("WITHDRAW_FAILED"), eq("1"));
+        assertEquals("微信转账失败 code=SENDNUM_LIMIT 提现次数超限", params.getValue().get("failureReason"));
+    }
+
+    @Test
     void fundingRetry_notEnoughAfterFirstAttemptDoesNotNotifyAgain() {
         MerchantWithdrawRequest request = candidate("FAILED");
         request.setPayoutRetryCount(1);
-        when(withdrawMapper.findFundingRetryCandidates(any())).thenReturn(List.of(request));
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
         when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
         when(payoutService.payout(any(), any(), any())).thenReturn(
                 MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
@@ -177,7 +201,7 @@ class MerchantWithdrawFundingRetryTest {
     @Test
     void fundingRetry_nonFundingFailureStopsAutomaticRetry() {
         MerchantWithdrawRequest request = candidate("APPROVED");
-        when(withdrawMapper.findFundingRetryCandidates(any())).thenReturn(List.of(request));
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
         when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
         when(payoutService.payout(any(), any(), any())).thenReturn(
                 MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
@@ -254,6 +278,90 @@ class MerchantWithdrawFundingRetryTest {
         assertEquals("APPROVED", dto.status());
         verify(withdrawMapper).markFundingBlocked(eq(1L), eq("平台备付金不足"), any(), any());
         verify(payoutService, never()).payout(any(), any(), any());
+    }
+
+    @Test
+    void fundingRetryExhausted_finalizesFailedAndReleasesFrozen_noFurtherReschedule() {
+        // WA-034：重试达上限的单不再无限循环——走标准失败收尾（专用 CAS markFundingRetryExhausted
+        // 终态化 + releaseFrozen + 商户通知），且收尾消息不含 NOT_ENOUGH/备付金不足 关键词
+        // ⇒ isFundingFailure=false ⇒ 不再排下一次重试。
+        // 🔴 不再断言 markPayoutFailed 被调用：它的 WHERE 限 status='PAYING'，超限单是
+        //    APPROVED/FAILED ⇒ 0 行 ⇒ 旧测试把假修复钉成了「绿」。收尾必须走专用 CAS。
+        MerchantWithdrawRequest exhausted = candidate("APPROVED");
+        exhausted.setPayoutRetryCount(48);
+        when(withdrawMapper.findFundingRetryExhausted(48)).thenReturn(List.of(exhausted));
+        when(withdrawMapper.findById(1L)).thenReturn(Optional.of(exhausted));
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of());
+        when(withdrawMapper.markFundingRetryExhausted(eq(1L), any(), anyString())).thenReturn(1);
+        when(userMerchantRepository.findActiveByMerchantId("M-1"))
+                .thenReturn(List.of(new OpsUserMerchant(101L, "M-1")));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.retryFundingBlockedWithdraws();
+        } finally {
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(s -> s.afterCommit());
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        assertEquals("FAILED", exhausted.getStatus());
+        // 资金闸收尾不是资金失败：不再登记 nextPayoutRetryAt / blockReason
+        verify(withdrawMapper).markFundingRetryExhausted(eq(1L), any(),
+                eq("备付恢复自动重试已达上限，停止自动重试转人工处理"));
+        verify(merchantWalletService).releaseFrozen(eq("M-1"), eq(1_000L),
+                eq("WITHDRAW"), eq("1"), anyString());
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> params =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(notificationService).send(eq("MERCHANT"), eq(101L), eq("M-1"),
+                eq("merchant_withdraw_failed"), params.capture(), eq("WITHDRAW_FAILED"), eq("1"));
+        String closingReason = params.getValue().get("failureReason");
+        assertTrue(!closingReason.contains("NOT_ENOUGH") && !closingReason.contains("备付金不足"),
+                "收尾消息不得命中 isFundingFailure 禁词，否则又排下一次重试、收尾收不住");
+        verify(auditService).appendLog(isNull(), eq("MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED"),
+                eq("MERCHANT_WITHDRAW"), eq("1"), anyString());
+        verify(payoutService, never()).payout(any(), any(), any());
+        verify(withdrawMapper, never()).markPayoutFailed(anyLong(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void fundingRetryExhausted_casZero_skipsReleaseAndNotify() {
+        // WA-034 双分支之二：CAS=0（并发方已收尾）⇒ 绝不重复解冻/重复通知/重复留审计。
+        MerchantWithdrawRequest exhausted = candidate("APPROVED");
+        exhausted.setPayoutRetryCount(48);
+        when(withdrawMapper.findFundingRetryExhausted(48)).thenReturn(List.of(exhausted));
+        when(withdrawMapper.findById(1L)).thenReturn(Optional.of(exhausted));
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of());
+        when(withdrawMapper.markFundingRetryExhausted(eq(1L), any(), anyString())).thenReturn(0);
+        when(userMerchantRepository.findActiveByMerchantId("M-1"))
+                .thenReturn(List.of(new OpsUserMerchant(101L, "M-1")));
+
+        service.retryFundingBlockedWithdraws();
+
+        assertEquals("APPROVED", exhausted.getStatus());
+        verify(merchantWalletService, never()).releaseFrozen(anyString(), anyLong(),
+                anyString(), anyString(), anyString());
+        verify(notificationService, never()).send(anyString(), anyLong(), anyString(), anyString(),
+                anyMap(), anyString(), anyString());
+        verify(auditService, never()).appendLog(isNull(), eq("MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED"),
+                anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void fundingRetryExhausted_underCap_stillRetriedNormally() {
+        MerchantWithdrawRequest request = candidate("APPROVED");
+        request.setPayoutRetryCount(47);
+        when(withdrawMapper.findFundingRetryExhausted(48)).thenReturn(List.of());
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
+        when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
+        when(payoutService.payout(any(), any(), any())).thenReturn(
+                MerchantWithdrawPayoutService.PayoutResult.success("WECHAT", "TX-CAP", "成功"));
+
+        int attempted = service.retryFundingBlockedWithdraws();
+
+        assertEquals(1, attempted);
+        verify(payoutService).payout(any(), any(), any());
     }
 
     @Test

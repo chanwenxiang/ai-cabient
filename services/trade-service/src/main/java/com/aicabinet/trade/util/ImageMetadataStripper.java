@@ -19,7 +19,9 @@ import java.util.Locale;
 
 /**
  * 上传图片时剥离 EXIF/GPS 等元数据，避免补货员位置等信息泄露。
- * 通过无元数据重编码实现；无法解码时原样返回。
+ * 通过无元数据重编码实现。WA-055（2026-11-29）fail-closed：可解码类型解不出图像
+ * （伪造/损坏内容）一律抛 {@link IllegalArgumentException} 由调用方转 400，
+ * 不再「原样保留」宽容放行；仅 webp 等无 reader/writer 类型按拍板保留透传。
  */
 public final class ImageMetadataStripper {
     private static final Logger log = LoggerFactory.getLogger(ImageMetadataStripper.class);
@@ -38,22 +40,30 @@ public final class ImageMetadataStripper {
     /**
      * @param bytes       原始图片字节
      * @param contentType MIME，如 image/jpeg
-     * @return 去元数据后的字节；失败则返回原 bytes
-     * @throws OversizedImageException 图片声明尺寸超上限（调用方应转 400，不得静默放行）
+     * @return 去元数据后的字节
+     * @throws OversizedImageException  图片声明尺寸超上限（调用方应转 400，不得静默放行）
+     * @throws IllegalArgumentException 字节为空，或声明的是可解码图片类型却解不出图像
+     *                                  （伪造/损坏内容，WA-055 fail-closed：调用方应转 400 拒收，
+     *                                  不得「原样保留」进台账）
      */
     public static byte[] strip(byte[] bytes, String contentType) {
         if (bytes == null || bytes.length == 0) {
-            return bytes;
+            // 空字节没有任何真实图片可言，按伪造拒收（WA-055）
+            throw new IllegalArgumentException("图片内容解码失败，请上传真实图片文件");
         }
         String format = formatName(contentType);
         if (format == null) {
+            // WA-055 拍板（2026-11-29）：webp 等 JDK 无 reader/writer 的类型保留透传——
+            // 真实 webp 是真图片，拒收会误伤（报「请上传真实图片」语义不成立）。
+            // 该路径残留「声明 webp 的非图片字节」进台账的风险，由运营侧人工核对兜底。
             return bytes;
         }
         try {
             assertDecodableSize(bytes, format);
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
             if (image == null) {
-                return bytes;
+                // 声明 image/jpeg 却解不出图（典型：纯文本/HTML 伪装）——fail-closed 拒收（WA-055）
+                throw new IllegalArgumentException("图片内容解码失败，请上传真实图片文件");
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream(bytes.length);
             if ("jpg".equals(format) || "jpeg".equals(format)) {
@@ -68,9 +78,12 @@ public final class ImageMetadataStripper {
         } catch (OversizedImageException e) {
             // 超限必须上抛：吞掉就走「原样返回」= 炸弹照收（R15-L2）
             throw e;
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
-            log.warn("strip image metadata failed, keep original: {}", e.toString());
-            return bytes;
+            // 解码/重编码过程异常同样 fail-closed（WA-055）：宁可 400 重传，不收脏文件
+            log.warn("strip image metadata failed, reject upload: {}", e.toString());
+            throw new IllegalArgumentException("图片内容解码失败，请上传真实图片文件");
         }
     }
 
