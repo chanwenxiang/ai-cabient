@@ -248,7 +248,7 @@ class ProcurementReceiveAllocationSqlIT {
                 org.springframework.web.server.ResponseStatusException.class,
                 () -> new TransactionTemplate(transactionManager).executeWithoutResult(status ->
                         ReflectionTestUtils.invokeMethod(service, "returnPurchaseStockByAllocation",
-                                order, line, 1, 1L, "RET-IT-PROC-ALLOC")));
+                                order, line, 1, 1L, 11L, 1L, "RET-IT-PROC-ALLOC")));
 
         assertEquals(409, error.getStatusCode().value());
         assertEquals(4, jdbc.queryForObject("SELECT quantity FROM warehouse_inventory "
