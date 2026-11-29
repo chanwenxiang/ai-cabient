@@ -36,6 +36,12 @@ public class SiteRentBill {
     private String paidVoucherNo;
     /** V309：付款备注（如「XX银行 2026-09 月租」）。 */
     private String paidRemark;
+    private Long payeeId;
+    private Long payeeAccountId;
+    private String payeeNameSnapshot;
+    private String accountNameSnapshot;
+    private String accountNoMaskSnapshot;
+    private String channelSnapshot;
     private String remark;
     private Instant createdAt = Instant.now();
     private Instant updatedAt = Instant.now();

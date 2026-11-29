@@ -159,10 +159,13 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/RiskAutoDispositionService.java#tryAutoAckWarn": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
-    "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteContractService.java#doUpsert": {
-      "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPayeeService.java#update": {
+      "why": "2026-11-29 新增：@Transactional 内 findByIdForUpdate 锁内重写档案状态，账户启停随同事务提交"
     },
-    "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java#markPaid": {
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPayeeService.java#disableAccount": {
+      "why": "2026-11-29 新增：@Transactional 内 findByIdForUpdate 锁内判 ACTIVE 后停用，重复停用直接返回"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteContractService.java#doUpsert": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java#voidBill": {

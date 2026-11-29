@@ -20,6 +20,16 @@ public class MachinePayeeBill {
     private String payeePhone;
     private String status;
     private Instant settledAt;
+    private Long payeeId;
+    private Long payeeAccountId;
+    private String payeeNameSnapshot;
+    private String accountNameSnapshot;
+    private String accountNoMaskSnapshot;
+    private String channelSnapshot;
+    private Long settledBy;
+    private String voucherNo;
+    private Instant paidAt;
+    private String paymentRemark;
     private String remark;
     private Instant createdAt;
 
@@ -43,6 +53,26 @@ public class MachinePayeeBill {
     public void setStatus(String v) { this.status = v; }
     public Instant getSettledAt() { return settledAt; }
     public void setSettledAt(Instant v) { this.settledAt = v; }
+    public Long getPayeeId() { return payeeId; }
+    public void setPayeeId(Long v) { this.payeeId = v; }
+    public Long getPayeeAccountId() { return payeeAccountId; }
+    public void setPayeeAccountId(Long v) { this.payeeAccountId = v; }
+    public String getPayeeNameSnapshot() { return payeeNameSnapshot; }
+    public void setPayeeNameSnapshot(String v) { this.payeeNameSnapshot = v; }
+    public String getAccountNameSnapshot() { return accountNameSnapshot; }
+    public void setAccountNameSnapshot(String v) { this.accountNameSnapshot = v; }
+    public String getAccountNoMaskSnapshot() { return accountNoMaskSnapshot; }
+    public void setAccountNoMaskSnapshot(String v) { this.accountNoMaskSnapshot = v; }
+    public String getChannelSnapshot() { return channelSnapshot; }
+    public void setChannelSnapshot(String v) { this.channelSnapshot = v; }
+    public Long getSettledBy() { return settledBy; }
+    public void setSettledBy(Long v) { this.settledBy = v; }
+    public String getVoucherNo() { return voucherNo; }
+    public void setVoucherNo(String v) { this.voucherNo = v; }
+    public Instant getPaidAt() { return paidAt; }
+    public void setPaidAt(Instant v) { this.paidAt = v; }
+    public String getPaymentRemark() { return paymentRemark; }
+    public void setPaymentRemark(String v) { this.paymentRemark = v; }
     public String getRemark() { return remark; }
     public void setRemark(String v) { this.remark = v; }
     public Instant getCreatedAt() { return createdAt; }

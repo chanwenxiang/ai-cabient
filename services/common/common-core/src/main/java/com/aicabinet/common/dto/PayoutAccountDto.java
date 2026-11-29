@@ -9,6 +9,7 @@ public record PayoutAccountDto(
         String channel,
         String accountName,
         String accountNoMask,
+        /** 历史银行字段，仅用于旧记录展示；新账户不再写入。 */
         String bankName,
         String bankBranch,
         String taxNo,

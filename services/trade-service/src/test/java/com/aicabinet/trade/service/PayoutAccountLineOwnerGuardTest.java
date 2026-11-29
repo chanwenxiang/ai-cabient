@@ -89,8 +89,8 @@ class PayoutAccountLineOwnerGuardTest {
     private ResponseStatusException createPersonal(String accountName) {
         return assertThrows(ResponseStatusException.class, () -> service.create(
                 "LINE_MANAGER", String.valueOf(MANAGER_ID),
-                "PAYEE_TYPE_PERSONAL", "BANK", accountName, "6222021234567890",
-                null, null, null, true, 1L));
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", accountName, "2088000000000001",
+                true, 1L));
     }
 
     @Test
@@ -136,38 +136,34 @@ class PayoutAccountLineOwnerGuardTest {
 
         PayoutAccount account = service.create(
                 "LINE_MANAGER", String.valueOf(MANAGER_ID),
-                "PAYEE_TYPE_PERSONAL", "BANK", "张三", "6222021234567890",
-                null, null, null, true, 1L);
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", "张三", "2088000000000001",
+                true, 1L);
 
         assertEquals("6222****0000", account.getAccountNoMask());
         verify(accountMapper).insert(any(PayoutAccount.class));
     }
 
     @Test
-    void companyAccountOnLineManager_notNameChecked() {
-        stubManager(USER_ID, true);
-        stubUser("张三", true);
-
-        PayoutAccount account = service.create(
+    void companyAccount_rejected() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.create(
                 "LINE_MANAGER", String.valueOf(MANAGER_ID),
                 "PAYEE_TYPE_COMPANY", "BANK", "某某服务商有限公司", "6222021234567890",
-                "招商银行深圳分行", "深圳分行", "91440300MA5DA0000X", true, 1L);
+                true, 1L));
 
-        verify(accountMapper).insert(any(PayoutAccount.class));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("仅支持个人"));
+        verify(accountMapper, never()).insert(any(PayoutAccount.class));
     }
 
     @Test
-    void chineseBankName_accepted_afterRegexFix() {
-        // 2026-10-25 修 BANK_NAME_RE 四重转义（中文开户行恒 400——对公 create 路径首踩）
-        stubManager(USER_ID, true);
-        stubUser("张三", true);
+    void invalidAccountNumber_rejected() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.create(
+                "MERCHANT", "MCH-DEFAULT",
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", "张三", "not-a-number",
+                true, 1L));
 
-        PayoutAccount account = service.create(
-                "LINE_MANAGER", String.valueOf(MANAGER_ID),
-                "PAYEE_TYPE_COMPANY", "BANK", "某某服务商有限公司", "6222021234567890",
-                "中国工商银行杭州西湖支行", "杭州", "91440300MA5DA0000X", true, 1L);
-
-        assertEquals("中国工商银行杭州西湖支行", account.getBankName());
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(accountMapper, never()).insert(any(PayoutAccount.class));
     }
 
     @Test
@@ -177,8 +173,8 @@ class PayoutAccountLineOwnerGuardTest {
 
         PayoutAccount account = service.create(
                 "MERCHANT", "MCH-DEFAULT",
-                "PAYEE_TYPE_COMPANY", "BANK", "任意名称", "6222021234567890",
-                "招商银行深圳分行", "深圳分行", "91440300MA5DA0000X", true, 1L);
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", "任意名称", "2088000000000001",
+                true, 1L);
 
         verify(lineManagerMapper, never()).selectById(any());
         verify(accountMapper).insert(any(PayoutAccount.class));

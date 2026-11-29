@@ -58,6 +58,15 @@ const cases = [
     'warehouseDialogs',
     (s) => s.replace('idempotencyKey: paymentIdempotencyKey.value', "idempotencyKey: ''")
   ],
+  [
+    'MA-475',
+    'supplierPayable',
+    (s) =>
+      s.replace(
+        'return replayPayment(raced, payableId, request)',
+        'return replayPayment(raced, payableId, request.amountCents())'
+      )
+  ],
   ['MA-476', 'supplierPayable', (s) => s.replaceAll('payable.getPaidAmountCents() > 0', 'false')],
   [
     'MA-478',

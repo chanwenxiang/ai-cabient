@@ -258,7 +258,7 @@ class MerchantWithdrawChannelLimitTest {
     }
 
     @Test
-    @DisplayName("渠道不限时（支付宝/银行）运营限额仍生效")
+    @DisplayName("渠道不限时运营限额仍生效")
     void channelUnlimited_fallsBackToOps() {
         PayoutChannelLimits effective = PayoutChannelLimits.UNLIMITED.effective(
                 new PayoutChannelLimits(1_000_000L, 0L, 4_000_000L));
@@ -293,12 +293,13 @@ class MerchantWithdrawChannelLimitTest {
     }
 
     @Test
-    @DisplayName("银行通道未签协议时日限额为 0（不限）")
-    void bankLimitsWithoutAgreement_unlimited() {
-        var channel = new com.aicabinet.trade.payout.BankPayoutChannel();
-        PayoutChannelLimits limits = channel.channelLimits();
-        assertEquals(0L, limits.dailyTotalCents());
-        assertEquals(0L, limits.singleCents());
+    @DisplayName("银行不再注册为活跃打款通道")
+    void bankChannelIsNotRegistered() {
+        var registry = new PayoutChannelRegistry(java.util.List.of(
+                new com.aicabinet.trade.payout.WeChatPayoutChannel(null, null, null),
+                new com.aicabinet.trade.payout.AlipayPayoutChannel(null)));
+        assertEquals(java.util.List.of("WECHAT", "ALIPAY"), registry.registeredChannels());
+        assertTrue(registry.find("BANK").isEmpty());
     }
 
     private Merchant merchant() {

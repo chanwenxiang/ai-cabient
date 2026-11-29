@@ -9,7 +9,6 @@ public record AlipayProperties(
         /** 支付宝 PID（seller_id）；配置后回调须匹配 */
         String sellerId,
         String privateKey,
-        String alipayPublicKey,
         String gatewayUrl,
         String notifyUrl,
         String returnUrl,
@@ -18,12 +17,18 @@ public record AlipayProperties(
         /** 协议签约异步通知；空则回落 notifyUrl */
         String agreementNotifyUrl,
         /** 签约场景码，空则 DEFAULT */
-        String agreementSignScene
+        String agreementSignScene,
+        String certPath,
+        String alipayPublicCertPath,
+        String rootCertPath
 ) {
     public boolean isConfigured() {
         return enabled && appId != null && !appId.isBlank()
                 && privateKey != null && !privateKey.isBlank()
-                && alipayPublicKey != null && !alipayPublicKey.isBlank();
+                && gatewayUrl != null && !gatewayUrl.isBlank()
+                && certPath != null && !certPath.isBlank()
+                && alipayPublicCertPath != null && !alipayPublicCertPath.isBlank()
+                && rootCertPath != null && !rootCertPath.isBlank();
     }
 
     public String resolvedAgreementNotifyUrl() {

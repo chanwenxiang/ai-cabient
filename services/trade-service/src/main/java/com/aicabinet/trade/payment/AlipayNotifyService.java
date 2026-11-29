@@ -1,7 +1,10 @@
 package com.aicabinet.trade.payment;
 
+import com.aicabinet.trade.config.AlipayMiniProperties;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.aicabinet.trade.support.ApiMessages;
+import com.alipay.api.AlipayApiException;
+import com.alipay.api.internal.util.AlipaySignature;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -21,14 +24,14 @@ public class AlipayNotifyService {
     private static final String NOTIFY_ID_KEY_PREFIX = "aicabinet:alipay:notify:id:";
 
     private final AlipayProperties properties;
-    private final AlipaySignUtil signUtil;
+    private final AlipayMiniProperties miniProperties;
     private final RedissonClient redisson;
 
     public AlipayNotifyService(AlipayProperties properties,
-                               AlipaySignUtil signUtil,
+                               AlipayMiniProperties miniProperties,
                                RedissonClient redisson) {
         this.properties = properties;
-        this.signUtil = signUtil;
+        this.miniProperties = miniProperties;
         this.redisson = redisson;
     }
 
@@ -37,7 +40,15 @@ public class AlipayNotifyService {
             throw new IllegalStateException(ApiMessages.ALIPAY_PAY_NOT_CONFIGURED);
         }
         String sign = params.get("sign");
-        if (!signUtil.verifyRsa2(params, sign, properties.alipayPublicKey())) {
+        boolean verified;
+        try {
+            verified = AlipaySignature.certVerifyV1(params, sign, properties.alipayPublicCertPath(),
+                    "UTF-8");
+        } catch (AlipayApiException e) {
+            log.error("支付宝证书验签异常（按失败处理）", e);
+            verified = false;
+        }
+        if (!verified) {
             throw new IllegalArgumentException(ApiMessages.INVALID_ALIPAY_NOTIFY);
         }
         assertAppIdMatches(params);
@@ -89,9 +100,11 @@ public class AlipayNotifyService {
         if (appId == null || appId.isBlank()) {
             return;
         }
-        String expected = properties.appId();
-        if (expected != null && !expected.isBlank() && !expected.equals(appId.trim())) {
-            log.warn("alipay notify app_id mismatch expected={} actual={}", expected, appId);
+        boolean matched = properties.appId() != null && properties.appId().equals(appId.trim());
+        matched = matched || (miniProperties.appId() != null && miniProperties.appId().equals(appId.trim()));
+        if (!matched) {
+            log.warn("alipay notify app_id mismatch expected={}/{}, actual={}",
+                    properties.appId(), miniProperties.appId(), appId);
             throw new IllegalArgumentException(ApiMessages.INVALID_ALIPAY_NOTIFY);
         }
     }

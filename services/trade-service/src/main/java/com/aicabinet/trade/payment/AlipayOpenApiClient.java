@@ -2,147 +2,128 @@ package com.aicabinet.trade.payment;
 
 import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.trade.config.AlipayProperties;
+import com.alipay.api.AlipayApiException;
+import com.alipay.api.AlipayClient;
+import com.alipay.api.AlipayRequest;
+import com.alipay.api.AlipayResponse;
+import com.alipay.api.CertAlipayRequest;
+import com.alipay.api.DefaultAlipayClient;
+import com.alipay.api.domain.AlipayDataDataserviceBillDownloadurlQueryModel;
+import com.alipay.api.domain.AlipayTradeCloseModel;
+import com.alipay.api.domain.AlipayTradeCreateModel;
+import com.alipay.api.domain.AlipayTradePayModel;
+import com.alipay.api.domain.AlipayTradeQueryModel;
+import com.alipay.api.domain.AlipayTradeRefundModel;
+import com.alipay.api.domain.AlipayUserAgreementPageSignModel;
+import com.alipay.api.request.AlipayDataDataserviceBillDownloadurlQueryRequest;
+import com.alipay.api.request.AlipaySystemOauthTokenRequest;
+import com.alipay.api.request.AlipayTradeCloseRequest;
+import com.alipay.api.request.AlipayTradeCreateRequest;
+import com.alipay.api.request.AlipayTradePayRequest;
+import com.alipay.api.request.AlipayTradeQueryRequest;
+import com.alipay.api.request.AlipayTradeRefundRequest;
+import com.alipay.api.request.AlipayUserAgreementPageSignRequest;
+import com.alipay.api.response.AlipaySystemOauthTokenResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.http.MediaType;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import org.springframework.stereotype.Component;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Map;
-import java.util.TreeMap;
 
 @Component
 public class AlipayOpenApiClient {
 
-    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
     private final AlipayProperties properties;
-    private final AlipaySignUtil signUtil;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper alipayMapper = new ObjectMapper()
+            .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
     private final RestClient restClient;
 
-    public AlipayOpenApiClient(AlipayProperties properties,
-                               AlipaySignUtil signUtil,
-                               ObjectMapper objectMapper) {
+    public AlipayOpenApiClient(AlipayProperties properties) {
         this.properties = properties;
-        this.signUtil = signUtil;
-        this.objectMapper = objectMapper;
-        // R20-4（2026-11-12）：原先 RestClient.create() 完全无超时——调用方
-        // OrderPaymentService.chargeOrder 在事务 + Redis 锁 + 行锁内同步调本类，
-        // 支付宝网关一卡就同时占住「行锁 + 1 个 Hikari 连接」直到底层 TCP 超时（默认无上限）。
-        // S1（2026-11-12）：构造与超时档位收进 OutboundHttp。
         this.restClient = OutboundHttp.publicApi().build();
     }
 
+    public boolean isConfigured() {
+        return properties.isConfigured();
+    }
+
     public JsonNode execute(String method, Map<String, Object> bizContent) {
-        return executeAs(properties.appId(), method, bizContent, properties.returnUrl());
+        return executeAs(properties.appId(), properties.privateKey(), method, bizContent, properties.returnUrl());
     }
 
-    /** 不带 return_url 的指定 app_id 调用（小程序 JSAPI 支付：无回跳页）。 */
     public JsonNode executeAs(String appId, String method, Map<String, Object> bizContent) {
-        return executeAs(appId, method, bizContent, "");
+        return executeAs(appId, properties.privateKey(), method, bizContent, "");
     }
 
-    /**
-     * 用指定 app_id 执行（小程序支付走**小程序应用**的 app_id，密钥与网页应用共用）。
-     *
-     * <p>签名必须覆盖 app_id，所以 app_id 必须在 {@link AlipaySignUtil#signRsa2} 之前写进参数——
-     * 先按网页应用签好再替换 app_id 会得到「验签失败」，且错误码（40002）与密钥错配完全一样，
-     * 排查时极易误判成密钥问题。
-     */
+    public JsonNode executeAs(String appId, String privateKey, String method, Map<String, Object> bizContent) {
+        return executeAs(appId, privateKey, method, bizContent, "");
+    }
+
     public JsonNode executeAs(String appId, String method, Map<String, Object> bizContent, String returnUrl) {
-        if (!properties.isConfigured()) {
-            throw new IllegalStateException("alipay not configured");
-        }
-        if (appId == null || appId.isBlank()) {
-            throw new IllegalStateException("alipay app_id missing for method " + method);
-        }
-        Map<String, String> params = buildCommonParams(appId, method, bizContent, returnUrl, null);
-        params.put("sign", signUtil.signRsa2(params, properties.privateKey()));
-
-        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        params.forEach(form::add);
-
-        String body = restClient.post()
-                .uri(properties.gatewayUrl())
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .retrieve()
-                .body(String.class);
-
-        return parseResponse(method, body);
+        return executeAs(appId, properties.privateKey(), method, bizContent, returnUrl);
     }
 
-    /**
-     * 网页授权换 token：grant_type / code 为顶层参数（非 biz_content）。
-     */
+    private JsonNode executeAs(String appId, String privateKey, String method,
+                               Map<String, Object> bizContent, String returnUrl) {
+        requireConfigured(appId, privateKey);
+        AlipayClient client = newClient(appId, privateKey);
+        return switch (method) {
+            case "alipay.trade.create" -> {
+                AlipayTradeCreateRequest request = new AlipayTradeCreateRequest();
+                request.setBizModel(convert(bizContent, AlipayTradeCreateModel.class));
+                request.setNotifyUrl(properties.notifyUrl());
+                request.setReturnUrl(returnUrl);
+                yield toJson(execute(client, request));
+            }
+            case "alipay.trade.pay" -> {
+                AlipayTradePayRequest request = new AlipayTradePayRequest();
+                request.setBizModel(convert(bizContent, AlipayTradePayModel.class));
+                request.setNotifyUrl(properties.notifyUrl());
+                yield toJson(execute(client, request));
+            }
+            case "alipay.trade.query" -> {
+                AlipayTradeQueryRequest request = new AlipayTradeQueryRequest();
+                request.setBizModel(convert(bizContent, AlipayTradeQueryModel.class));
+                yield toJson(execute(client, request));
+            }
+            case "alipay.trade.close" -> {
+                AlipayTradeCloseRequest request = new AlipayTradeCloseRequest();
+                request.setBizModel(convert(bizContent, AlipayTradeCloseModel.class));
+                yield toJson(execute(client, request));
+            }
+            case "alipay.trade.refund" -> {
+                AlipayTradeRefundRequest request = new AlipayTradeRefundRequest();
+                request.setBizModel(convert(bizContent, AlipayTradeRefundModel.class));
+                request.setNotifyUrl(properties.notifyUrl());
+                yield toJson(execute(client, request));
+            }
+            case "alipay.data.dataservice.bill.downloadurl.query" -> {
+                AlipayDataDataserviceBillDownloadurlQueryRequest request =
+                        new AlipayDataDataserviceBillDownloadurlQueryRequest();
+                request.setBizModel(convert(bizContent, AlipayDataDataserviceBillDownloadurlQueryModel.class));
+                yield toJson(execute(client, request));
+            }
+            default -> throw new IllegalArgumentException("unsupported alipay method: " + method);
+        };
+    }
+
     public JsonNode executeOauthToken(String authCode) {
-        if (!properties.isConfigured()) {
-            throw new IllegalStateException("alipay not configured");
-        }
-        Map<String, String> params = new TreeMap<>();
-        params.put("app_id", properties.appId());
-        params.put("method", "alipay.system.oauth.token");
-        params.put("format", "json");
-        params.put("charset", "utf-8");
-        params.put("sign_type", "RSA2");
-        params.put("timestamp", LocalDateTime.now().format(TIMESTAMP));
-        params.put("version", "1.0");
-        params.put("grant_type", "authorization_code");
-        params.put("code", authCode);
-        params.put("sign", signUtil.signRsa2(params, properties.privateKey()));
-
-        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        params.forEach(form::add);
-
-        String body = restClient.post()
-                .uri(properties.gatewayUrl())
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .retrieve()
-                .body(String.class);
-
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            if (root.has("error_response")) {
-                throw new IllegalStateException("alipay oauth error: " + root.path("error_response"));
-            }
-            JsonNode response = root.path("alipay_system_oauth_token_response");
-            if (response.isMissingNode() || response.isNull()) {
-                throw new IllegalStateException("alipay oauth response missing: " + body);
-            }
-            // 成功体通常无 code=10000；有 access_token / user_id 即视为成功
-            if (response.path("access_token").asText("").isBlank()
-                    && response.path("user_id").asText("").isBlank()
-                    && response.path("open_id").asText("").isBlank()) {
-                throw new IllegalStateException("alipay oauth empty token: " + response);
-            }
-            return response;
-        } catch (IllegalStateException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalStateException("alipay oauth parse failed: " + body, e);
-        }
+        return executeOauthToken(properties.appId(), properties.privateKey(), authCode);
     }
 
-    private JsonNode parseResponse(String method, String body) {
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            String responseKey = method.replace('.', '_') + "_response";
-            JsonNode response = root.path(responseKey);
-            if (!"10000".equals(response.path("code").asText())) {
-                throw new IllegalStateException("alipay api error: " + response);
-            }
-            return response;
-        } catch (IllegalStateException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalStateException("alipay response parse failed: " + body, e);
+    public JsonNode executeOauthToken(String appId, String privateKey, String authCode) {
+        requireConfigured(appId, privateKey);
+        AlipaySystemOauthTokenRequest request = new AlipaySystemOauthTokenRequest();
+        request.setGrantType("authorization_code");
+        request.setCode(authCode);
+        AlipaySystemOauthTokenResponse response = execute(newClient(appId, privateKey), request);
+        if ((response.getAccessToken() == null || response.getAccessToken().isBlank())
+                && (response.getUserId() == null || response.getUserId().isBlank())) {
+            throw new IllegalStateException("alipay oauth empty token");
         }
+        return alipayMapper.valueToTree(response);
     }
 
     public byte[] download(String url) {
@@ -153,73 +134,82 @@ public class AlipayOpenApiClient {
         return data != null ? data : new byte[0];
     }
 
-    /** 构建 WAP/页面支付 POST 表单（支付宝推荐方式） */
     public String buildPagePayFormHtml(String method, Map<String, Object> bizContent, String returnUrl) {
         return buildPagePayFormHtml(method, bizContent, returnUrl, null);
     }
 
-    /** @param notifyUrlOverride 非空时覆盖默认 notify_url（协议签约用） */
     public String buildPagePayFormHtml(String method, Map<String, Object> bizContent,
                                        String returnUrl, String notifyUrlOverride) {
-        if (!properties.isConfigured()) {
-            throw new IllegalStateException("alipay not configured");
-        }
-        Map<String, String> params = buildCommonParams(method, bizContent, returnUrl, notifyUrlOverride);
-        params.put("sign", signUtil.signRsa2(params, properties.privateKey()));
-        StringBuilder inputs = new StringBuilder();
-        for (Map.Entry<String, String> entry : params.entrySet()) {
-            inputs.append("<input type=\"hidden\" name=\"")
-                    .append(escapeHtml(entry.getKey()))
-                    .append("\" value=\"")
-                    .append(escapeHtml(entry.getValue()))
-                    .append("\"/>");
-        }
-        return "<form id=\"alipay-submit\" name=\"alipay-submit\" action=\""
-                + escapeHtml(properties.gatewayUrl())
-                + "\" method=\"POST\" accept-charset=\"utf-8\">"
-                + inputs
-                + "<input type=\"submit\" value=\"ok\" style=\"display:none;\"/></form>"
-                + "<script>document.forms['alipay-submit'].submit();</script>";
-    }
-
-    private Map<String, String> buildCommonParams(String method, Map<String, Object> bizContent,
-                                                  String returnUrl, String notifyUrlOverride) {
-        return buildCommonParams(properties.appId(), method, bizContent, returnUrl, notifyUrlOverride);
-    }
-
-    private Map<String, String> buildCommonParams(String appId, String method, Map<String, Object> bizContent,
-                                                  String returnUrl, String notifyUrlOverride) {
-        Map<String, String> params = new TreeMap<>();
-        params.put("app_id", appId);
-        params.put("method", method);
-        params.put("format", "json");
-        params.put("charset", "utf-8");
-        params.put("sign_type", "RSA2");
-        params.put("timestamp", LocalDateTime.now().format(TIMESTAMP));
-        params.put("version", "1.0");
-        try {
-            params.put("biz_content", objectMapper.writeValueAsString(bizContent));
-        } catch (Exception e) {
-            throw new IllegalStateException("alipay biz_content serialize failed", e);
-        }
-        String notify = notifyUrlOverride != null && !notifyUrlOverride.isBlank()
+        requireConfigured(properties.appId(), properties.privateKey());
+        AlipayClient client = newClient(properties.appId(), properties.privateKey());
+        String notifyUrl = notifyUrlOverride != null && !notifyUrlOverride.isBlank()
                 ? notifyUrlOverride.trim()
                 : properties.notifyUrl();
-        if (notify != null && !notify.isBlank()) {
-            params.put("notify_url", notify);
-        }
-        String resolvedReturnUrl = returnUrl == null ? properties.returnUrl() : returnUrl;
-        if (resolvedReturnUrl != null && !resolvedReturnUrl.isBlank()) {
-            params.put("return_url", resolvedReturnUrl);
-        }
-        return params;
+        AlipayResponse response = switch (method) {
+            case "alipay.user.agreement.page.sign" -> {
+                AlipayUserAgreementPageSignRequest request = new AlipayUserAgreementPageSignRequest();
+                request.setBizModel(convert(bizContent, AlipayUserAgreementPageSignModel.class));
+                request.setReturnUrl(returnUrl);
+                request.setNotifyUrl(notifyUrl);
+                yield pageExecute(client, request);
+            }
+            default -> throw new IllegalArgumentException("unsupported alipay page method: " + method);
+        };
+        return response.getBody();
     }
 
-    private static String escapeHtml(String value) {
-        return value
-                .replace("&", "&amp;")
-                .replace("\"", "&quot;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;");
+    AlipayClient newClient(String appId, String privateKey) {
+        try {
+            CertAlipayRequest request = new CertAlipayRequest();
+            request.setAppId(appId);
+            request.setPrivateKey(privateKey);
+            request.setServerUrl(properties.gatewayUrl());
+            request.setFormat("json");
+            request.setCharset("UTF-8");
+            request.setSignType("RSA2");
+            request.setCertPath(properties.certPath());
+            request.setAlipayPublicCertPath(properties.alipayPublicCertPath());
+            request.setRootCertPath(properties.rootCertPath());
+            return new DefaultAlipayClient(request);
+        } catch (AlipayApiException e) {
+            throw new IllegalStateException("alipay certificate client init failed", e);
+        }
+    }
+
+    private static <T extends AlipayResponse> T execute(AlipayClient client, AlipayRequest<T> request) {
+        try {
+            return client.certificateExecute(request);
+        } catch (AlipayApiException e) {
+            throw new IllegalStateException("alipay api execute failed: " + request.getClass().getSimpleName(), e);
+        }
+    }
+
+    private static <T extends AlipayResponse> T pageExecute(AlipayClient client, AlipayRequest<T> request) {
+        try {
+            return client.pageExecute(request);
+        } catch (AlipayApiException e) {
+            throw new IllegalStateException("alipay page execute failed: " + request.getClass().getSimpleName(), e);
+        }
+    }
+
+    private JsonNode toJson(AlipayResponse response) {
+        if (!response.isSuccess()) {
+            throw new IllegalStateException("alipay api error: code=" + response.getCode()
+                    + ", subCode=" + response.getSubCode() + ", msg=" + response.getSubMsg());
+        }
+        return alipayMapper.valueToTree(response);
+    }
+
+    private <T> T convert(Map<String, Object> values, Class<T> type) {
+        return alipayMapper.convertValue(values, type);
+    }
+
+    private void requireConfigured(String appId, String privateKey) {
+        if (!properties.isConfigured()) {
+            throw new IllegalStateException("alipay certificate config incomplete");
+        }
+        if (appId == null || appId.isBlank() || privateKey == null || privateKey.isBlank()) {
+            throw new IllegalStateException("alipay app_id/private_key missing");
+        }
     }
 }

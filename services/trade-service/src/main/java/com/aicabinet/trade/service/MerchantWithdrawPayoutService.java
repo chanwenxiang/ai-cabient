@@ -9,7 +9,6 @@ import com.aicabinet.trade.service.wallet.WalletDomain;
 import com.aicabinet.trade.service.wallet.WalletEngine;
 import com.aicabinet.trade.payout.PayoutChannel;
 import com.aicabinet.trade.payout.PayoutChannelRegistry;
-import com.aicabinet.trade.payout.PayoutConstants;
 import com.aicabinet.trade.payout.PayoutFieldCipher;
 import com.aicabinet.trade.util.BizIds;
 import org.slf4j.Logger;
@@ -27,7 +26,7 @@ import java.time.temporal.ChronoUnit;
  * <p><b>V307 改造要点</b>：
  * <ul>
  *   <li>渠道从「mock 开关 → MOCK/WECHAT 字面量」改为<b>按收款账户的 channel 字段分派</b>
- *       —— 一个商户可同时配微信/支付宝/银行账户，提现时用哪个由账户决定，不再全局一刀切。</li>
+ *       —— 一个商户可同时配微信/支付宝账户，提现时用哪个由账户决定，不再全局一刀切。</li>
  *   <li>真实出款时<b>解密账号</b>并按 {@link PayoutChannel.PayoutCommand} 传给通道；
  *       mock 模式<b>不解密</b>（避免无谓的密钥依赖，也让 mock 在未配密钥时也能跑）。</li>
  * </ul>
@@ -137,7 +136,6 @@ public class MerchantWithdrawPayoutService {
         PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
                 request.getRequestId(), idemKey,
                 payee.accountType, payee.accountName, payee.accountNoPlain,
-                payee.bankName, payee.bankBranch, payee.bankCode, payee.bankProvinceCity, payee.taxNo,
                 netCents, "提现 " + request.getRequestNo());
 
         try {
@@ -232,8 +230,6 @@ public class MerchantWithdrawPayoutService {
                     "需开通商家转账产品 + 配置收款用户 + 收款方须为已绑 openid";
             case CabinetConstants.PAY_CHANNEL_ALIPAY ->
                     "需开通商家转账产品 + 绑定收款支付宝用户";
-            case PayoutConstants.PAY_CHANNEL_BANK ->
-                    "需签订银行代付协议 + 开通对公代付接口";
             default ->
                     "通道 " + channel.channel() + " 未接入（账户类型=" + account.getAccountType() + "）";
         };

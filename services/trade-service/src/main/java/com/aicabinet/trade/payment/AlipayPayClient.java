@@ -40,13 +40,10 @@ public class AlipayPayClient {
      * 支付宝小程序支付：{@code alipay.trade.create}（JSAPI）→ trade_no，客户端用
      * {@code my.tradePay({tradeNO})} 拉起收银台。
      *
-     * <p>🔴 两条与 {@link #createWapPay} 不可互换的硬约束：
-     * <ol>
-     *   <li>小程序里**不能**提交 HTML 表单（支付宝客户端会拦截），只能拿 trade_no 由客户端调起；</li>
-     *   <li>{@code trade.create} **必须带 buyer_id**（= 支付宝 user_id，登录时由
-     *       {@code alipay.system.oauth.token} 取得）。因此只有「已在支付宝内授权登录」的
-     *       用户能走这条 —— 拿不到 buyerId 时必须 fail-closed，而不是退回 wap。</li>
-     * </ol>
+     * <p>🔴 小程序里**不能**提交 HTML 表单（支付宝客户端会拦截），只能拿 trade_no 由客户端调起；
+     * {@code trade.create} **必须带 buyer_id**（= 支付宝 user_id，登录时由
+     * {@code alipay.system.oauth.token} 取得）。因此只有「已在支付宝内授权登录」的
+     * 用户能走这条 —— 拿不到 buyerId 时必须 fail-closed。
      *
      * @param buyerId 支付宝 user_id（user_info.alipay_user_id）
      */
@@ -70,21 +67,6 @@ public class AlipayPayClient {
             throw new IllegalStateException("alipay trade.create missing trade_no: " + resp);
         }
         return new AlipayPrepayResult(tradeNo, null, null);
-    }
-
-    public AlipayPrepayResult createWapPay(String outTradeNo, int amountCents, String subject) {
-        Map<String, Object> biz = new LinkedHashMap<>();
-        biz.put(OUT_TRADE_NO, outTradeNo);
-        biz.put("total_amount", formatAmount(amountCents));
-        biz.put("subject", subject);
-        biz.put("product_code", "QUICK_WAP_WAY");
-        String quitUrl = properties.returnUrl();
-        if (quitUrl != null && !quitUrl.isBlank()) {
-            biz.put("quit_url", quitUrl);
-        }
-
-        String payFormHtml = openApiClient.buildPagePayFormHtml("alipay.trade.wap.pay", biz, quitUrl);
-        return new AlipayPrepayResult(null, null, payFormHtml);
     }
 
     /**

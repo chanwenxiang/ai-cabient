@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.dto.MerchantWithdrawRequestDto;
 import com.aicabinet.trade.config.MerchantWithdrawProperties;
 import com.aicabinet.trade.domain.Merchant;
@@ -65,7 +66,7 @@ class MerchantWithdrawConcurrencyTest {
     /**
      * V308：渠道硬限额校验（单笔 / 单收款人单日 / 单通道当日总额）。
      *
-     * <p>本组的收款账户走 {@link PayoutConstants#PAY_CHANNEL_BANK}（对公代付），
+     * <p>本组的收款账户走 {@link com.aicabinet.common.constants.CabinetConstants#PAY_CHANNEL_ALIPAY}（对私），
      * 其 {@code channelDailyLimitCents()} 恒0 ⇒ 银行三维度全不限，
      * 因此这里给一个<b>空注册表</b>（find 返空 ⇒ 跳过渠道限额）即可，
      * 限额行为由 {@code MerchantWithdrawChannelLimitTest} 单独覆盖。</p>
@@ -94,7 +95,7 @@ class MerchantWithdrawConcurrencyTest {
                 payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService, null, null, org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutConfirmTicketStore.class), null, null, null);
         ReflectionTestUtils.setField(service, "self", service);
 
-        // V307：所有用例共用一个可用的收款账户（默认对公 + BANK 通道）。
+        // V307：所有用例共用一个可用的收款账户（默认对私 + ALIPAY 通道）。
         // 放在 setUp 而非各用例里：这几个用例测的是「并发/锁/冻结」语义，
         // 收款方只是前置条件，逐用例重复 stub 只会淹没真正的断言。
         //
@@ -114,7 +115,7 @@ class MerchantWithdrawConcurrencyTest {
     }
 
     /**
-     * 造一个可用的收款账户（BANK 对公），让「申请时锁定收款方」路径能走通。
+     * 造一个可用的收款账户（支付宝对私），让「申请时锁定收款方」路径能走通。
      *
      * <p>只填与快照/打款相关的字段：{@code accountId}（快照回填）、{@code channel}（决定打款通道）、
      * {@code accountNoMask}（快照列，测试断言只看这个掩码）。
@@ -123,10 +124,10 @@ class MerchantWithdrawConcurrencyTest {
         PayoutAccount account = new PayoutAccount();
         account.setAccountId(1L);
         account.setOwnerType(PayoutConstants.PAYEE_OWNER_MERCHANT);
-        account.setAccountType(PayoutConstants.PAYEE_TYPE_COMPANY);
-        account.setChannel(PayoutConstants.PAY_CHANNEL_BANK);
-        account.setAccountName("测试商户有限公司");
-        account.setAccountNo("6222021234567890123");
+        account.setAccountType(PayoutConstants.PAYEE_TYPE_PERSONAL);
+        account.setChannel(CabinetConstants.PAY_CHANNEL_ALIPAY);
+        account.setAccountName("测试商户");
+        account.setAccountNo("2088000000000001");
         account.setAccountNoMask("****0123");
         account.setStatus("ACTIVE");
         account.setIsDefault(true);

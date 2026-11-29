@@ -5,16 +5,14 @@ import com.aicabinet.common.constants.CabinetConstants;
 import java.util.Optional;
 
 /**
- * 提现打款通道抽象：WECHAT / ALIPAY / BANK 三通道统一出口。
+ * 提现打款通道抽象：当前活跃通道为 WECHAT / ALIPAY；BANK 仅保留历史数据展示。
  *
- * <p><b>为什么抽这层</b>：真实出款时三类通道的参数、校验、签名、回执形态完全不同
- * （微信=openid+商户转账、支付宝=userId/支付宝账号、银行=卡号+开户行+税号）。
- * 不抽接口就得在 {@code *WithdrawPayoutService} 里堆 if-else，加第 4 个通道要改主干。
+ * <p><b>为什么抽这层</b>：真实出款时两类通道的参数、校验、签名、回执形态完全不同
+ * （微信=openid+商户转账、支付宝=userId/支付宝账号）。不抽接口就得在
+ * {@code *WithdrawPayoutService} 里堆 if-else，加第 3 个通道要改主干。
  *
- * <p><b>本期的实现状态</b>：三个 {@code *Channel} 实现都是<b>骨架</b>——
- * {@link #isReady()} 恒 false、{@link #transfer} 恒返回失败并说明未接入。
- * <b>拿到支付认证后只需实现各通道的 HTTP 调用 + 把 isReady 改为真实探测</b>，
- * 上层编排（冻结/审核/幂等/终态）零改动。
+ * <p><b>当前实现状态</b>：微信与支付宝均已接真实通道；是否可用由各自 {@link #isReady()}
+ * 按凭据与业务开关判定。银行代付不再注册活跃通道。
  *
  * <p>🔴 <b>接入契约（实现方必须遵守）</b>：
  * <ol>
@@ -68,8 +66,8 @@ public interface PayoutChannel {
     /**
      * 按商户单号查渠道单据状态（MA-407 查询收口）。
      *
-     * <p>默认返回 {@link Optional#empty()}：银行/支付宝通道尚无查单实现，上层按「查不到」处理
-     * （保持现状转人工），<b>不得</b>当成「确定失败」。
+     * <p>默认返回 {@link Optional#empty()}：通道尚不支持查单时，上层按「查不到」处理
+     * （保持现状转人工），<b>不得</b>当成「确定失败」。微信与支付宝均已实现查单。
      */
     default Optional<BillState> queryBill(String idemKey) {
         return Optional.empty();
@@ -103,19 +101,9 @@ public interface PayoutChannel {
      *
      * @param requestId    本地提现单 ID（仅日志用，不可作渠道幂等号）
      * @param idemKey      <b>幂等键，必须原样传给渠道</b>
-     * @param accountType  ACCOUNT_TYPE_COMPANY / ACCOUNT_TYPE_PERSONAL
-     * @param accountName  户名（对公=公司名）
+     * @param accountType  PAYEE_TYPE_PERSONAL
+     * @param accountName  户名（个人实名姓名）
      * @param accountNo    <b>明文账号</b>（由上层解密后传入；实现方不得落日志）
-     * @param bankName     开户行（BANK 通道必填）
-     * @param bankBranch   支行（可选）
-     * @param bankCode     <b>联行号</b>（CNAPS 12 位，可选）—— V309 新增。
-     *                     银行代付只有「户名+账号+开户行」三要素时，部分银行<b>无法自动路由</b>，
-     *                     打款会被退回且失败原因常只写「收款行不匹配」，排查成本高。
-     *                     大额/跨行代付基本必填。<b>不强制</b>：强制会在未签约阶段把所有
-     *                     对公打款拦掉，而那时我们还不知道对方到底要哪几要素。
-     * @param bankProvinceCity 开户行省市（如「广东省深圳市」，可选）——
-     *                     部分渠道大额代付要求用于匹配清算网点。
-     * @param taxNo        纳税人识别号（对公代付必填）
      * @param netCents     实际出款金额（分）= 提现额 − 手续费，已由上游算好
      * @param remark       打款附言（展示给收款方）
      */
@@ -125,11 +113,6 @@ public interface PayoutChannel {
             String accountType,
             String accountName,
             String accountNo,
-            String bankName,
-            String bankBranch,
-            String bankCode,
-            String bankProvinceCity,
-            String taxNo,
             long netCents,
             String remark
     ) {

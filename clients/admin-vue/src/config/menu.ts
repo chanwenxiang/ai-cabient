@@ -364,6 +364,12 @@ const BASE_NAV: NavItem[] = [
     keywords: ['机器账单', '场地', '电费', '返点', '收款人']
   },
   {
+    path: '/settlement-payees',
+    title: '第三方收款方',
+    group: '财务商户',
+    perm: 'ops:settlement:view'
+  },
+  {
     path: '/merchant-fee-ledgers',
     title: '商户费用台账',
     group: '财务商户',

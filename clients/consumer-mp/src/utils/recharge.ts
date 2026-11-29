@@ -2,10 +2,6 @@ import { consumerApi } from '@/utils/consumer-api';
 import { showError, showSuccess } from '@/utils/notify';
 
 const PENDING_RECHARGE_KEY = 'pending_recharge_order_id';
-const ALIPAY_RETURN_PAGE_KEY = 'alipay_return_page';
-
-/** 支付宝同步回跳后应打开的页面（H5） */
-export const ALIPAY_RETURN_PAGE = '/pages/recharge/recharge';
 
 export function savePendingRechargeOrder(orderId: string) {
   uni.setStorageSync(PENDING_RECHARGE_KEY, orderId);
@@ -40,143 +36,6 @@ function forgetPendingRecharge(orderId: string): void {
   if (!pending || pending === orderId) clearPendingRechargeOrder();
   const softKey = `recharge_resume_soft_${orderId}`;
   if (uni.getStorageSync(softKey)) uni.removeStorageSync(softKey);
-}
-
-export function rememberAlipayReturnPage(page = ALIPAY_RETURN_PAGE) {
-  uni.setStorageSync(ALIPAY_RETURN_PAGE_KEY, page);
-}
-
-export function takeAlipayReturnPage(): string {
-  const page = String(uni.getStorageSync(ALIPAY_RETURN_PAGE_KEY) || '');
-  if (page) uni.removeStorageSync(ALIPAY_RETURN_PAGE_KEY);
-  return page || ALIPAY_RETURN_PAGE;
-}
-
-/** 仅允许跳转到支付宝网关（正式 / 沙箱）。 */
-function isAllowedAlipayAction(action: string): boolean {
-  try {
-    const url = new URL(
-      action,
-      typeof globalThis === 'undefined' ? 'https://local.invalid' : globalThis.location.origin
-    );
-    if (url.protocol !== 'https:') return false;
-    const host = url.hostname.toLowerCase();
-    // 精确域名，禁止任意 *.alipay.com 子域
-    return (
-      host === 'openapi.alipay.com' ||
-      host === 'openapi.alipaydev.com' ||
-      host === 'mapi.alipay.com' ||
-      host === 'mapi.alipaydev.com' ||
-      host === 'mobilecodec.alipay.com' ||
-      host === 'excashier.alipay.com'
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function openAlipayPayUrl(payUrl: string) {
-  if (!payUrl) {
-    throw new Error('支付宝支付链接为空');
-  }
-  if (!isAllowedAlipayAction(payUrl)) {
-    throw new Error('支付宝支付地址无效');
-  }
-  rememberAlipayReturnPage();
-  // #ifdef H5
-  globalThis.location.href = payUrl;
-  // #endif
-  // #ifndef H5
-  throw new Error('支付宝沙箱充值请在 H5 浏览器中打开');
-  // #endif
-}
-
-/**
- * 提交支付宝 pagePay 表单。
- * 禁止 document.write：会毁掉当前 SPA；禁止把后端 HTML（含 script）直接 innerHTML。
- * 只解析 form/action/hidden inputs，用 createElement 重建后再 submit。
- */
-export function openAlipayPayForm(payFormHtml: string) {
-  if (!payFormHtml) {
-    throw new Error('支付宝支付表单为空');
-  }
-  rememberAlipayReturnPage();
-  // #ifdef H5
-  const doc = new DOMParser().parseFromString(payFormHtml.trim(), 'text/html');
-  const src = doc.querySelector('form');
-  if (!src) {
-    throw new Error('支付宝支付表单无效');
-  }
-  const action = (src.getAttribute('action') || '').trim();
-  if (!isAllowedAlipayAction(action)) {
-    throw new Error('支付宝支付地址无效');
-  }
-  const form = document.createElement('form');
-  form.method = 'POST';
-  form.action = action;
-  form.acceptCharset = 'utf-8';
-  form.style.display = 'none';
-  const nodes = Array.from(src.querySelectorAll('input')).slice(0, 64);
-  for (const node of nodes) {
-    const name = (node.getAttribute('name') || '').trim();
-    if (!name || name.length > 128 || !/^[A-Za-z0-9_.\-[\]]+$/.test(name)) continue;
-    const rawVal = String(node.value || node.getAttribute('value') || '');
-    if (rawVal.length > 8192) continue;
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = name;
-    input.value = rawVal;
-    form.appendChild(input);
-  }
-  if (!form.querySelector('input')) {
-    throw new Error('支付宝支付表单无效');
-  }
-  document.body.appendChild(form);
-  form.submit();
-  // #endif
-  // #ifndef H5
-  throw new Error('支付宝沙箱充值请在 H5 浏览器中打开');
-  // #endif
-}
-
-export function openAlipayPrepay(alipayPay?: { payUrl?: string; payFormHtml?: string }) {
-  if (alipayPay?.payFormHtml) {
-    openAlipayPayForm(alipayPay.payFormHtml);
-    return;
-  }
-  if (alipayPay?.payUrl) {
-    openAlipayPayUrl(alipayPay.payUrl);
-    return;
-  }
-  throw new Error('未获取到支付宝支付参数');
-}
-
-/** H5：识别支付宝同步回跳，并导航到充值页（避免停在首页且无返回） */
-export function redirectIfAlipayReturn(): boolean {
-  // #ifdef H5
-  try {
-    const search = globalThis.location.search || '';
-    const hash = globalThis.location.hash || '';
-    const combined = `${search}\n${hash}`;
-    const fromAlipay =
-      /[?&]out_trade_no=/.test(combined) ||
-      /[?&]trade_no=/.test(combined) ||
-      /[?&]trade_status=/.test(combined) ||
-      /[?&]alipay_return=1/.test(combined) ||
-      /method=alipay\.trade/i.test(combined);
-    if (!fromAlipay) return false;
-    if (hash.includes('/pages/recharge/recharge')) return false;
-    const page = takeAlipayReturnPage();
-    const url = page.startsWith('/') ? page : `/${page}`;
-    uni.reLaunch({ url });
-    return true;
-  } catch {
-    return false;
-  }
-  // #endif
-  // #ifndef H5
-  return false;
-  // #endif
 }
 
 export async function pollRechargePaid(orderId: string, attempts = 30, intervalMs = 2000) {
@@ -432,28 +291,6 @@ export async function runAlipayRecharge(
   return runAlipayMiniRecharge(amountCents, idempotencyKey);
   // #endif
   // #ifndef MP-ALIPAY
-  const prepay = await consumerApi.createRechargePrepay('ALIPAY', amountCents, idempotencyKey);
-  // 审计 P2-17：与微信侧同口径——mock 必须显式声明，缺失即 fail-closed（不再「非 live 即 mock」）
-  const rawMode = String(prepay.debugInfo?.mode || '').toLowerCase();
-  if (rawMode !== 'live' && rawMode !== 'mock') {
-    throw new Error('支付参数缺失：预下单未声明支付模式，请稍后重试');
-  }
-  if (rawMode === 'mock') {
-    await consumerApi.confirmMockRecharge(prepay.orderId);
-    return { orderId: prepay.orderId, mode: 'mock' };
-  }
-  if (!prepay.alipayPay?.payFormHtml && !prepay.alipayPay?.payUrl) {
-    throw new Error('未获取到支付宝支付链接，请检查沙箱配置');
-  }
-  savePendingRechargeOrder(prepay.orderId);
-  try {
-    openAlipayPrepay(prepay.alipayPay);
-  } catch (e) {
-    // R2-C3：与微信分支 P1-7 同构 ——「收银台没打开」（支付地址非法/非 H5 环境）这一笔不会到账，
-    // 原先 pending 已经写进 storage 就再没人清，之后每次进首页都要白等一轮到账轮询。
-    forgetPendingRecharge(prepay.orderId);
-    throw e;
-  }
-  return { orderId: prepay.orderId, mode: 'live' };
+  throw new Error('支付宝充值仅支持支付宝小程序');
   // #endif
 }

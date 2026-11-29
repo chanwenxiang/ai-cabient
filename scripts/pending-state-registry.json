@@ -1242,6 +1242,14 @@
       "why": "配置态：收款账户配置态（ACTIVE/DISABLED）"
     },
     {
+      "entity": "SettlementPayee",
+      "why": "配置态：第三方收款方档案启停（ACTIVE/DISABLED），非单据生命周期"
+    },
+    {
+      "entity": "SettlementPayeeAccount",
+      "why": "配置态：第三方收款账户启停（ACTIVE/DISABLED），非单据生命周期"
+    },
+    {
       "entity": "PlatformFundAccount",
       "why": "配置态：平台资金账户配置"
     },

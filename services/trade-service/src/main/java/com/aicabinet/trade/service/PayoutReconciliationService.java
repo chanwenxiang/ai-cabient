@@ -26,9 +26,8 @@ import java.util.TreeMap;
  * V308：<b>出款侧</b>对账（提现打款）。
  *
  * <p>🔴 <b>先说清边界，别把它当渠道对账用</b>：{@link ReconciliationService} 做的是
- * <b>收入侧</b>（收钱）且需要拉取<b>渠道账单</b>逐笔匹配。出款侧目前<b>没有渠道账单可拉</b>——
- * 微信/支付宝/银行三通道的 {@code isReady()} 恒false（未开通产品/未签协议），
- * 拿不到对方流水。因此本服务做的是<b>本地三方自洽核对</b>：
+ * <b>收入侧</b>（收钱）且需要拉取<b>渠道账单</b>逐笔匹配。出款侧目前<b>没有拉取渠道账单</b>，
+ * 因此本服务做的是<b>本地三方自洽核对</b>：
  * <pre>
  *   提现单（PAID）  ⇄  钱包流水（WITHDRAW_PAID）  ⇄  手续费流水（WITHDRAW_FEE）
  * </pre>
@@ -142,8 +141,8 @@ public class PayoutReconciliationService {
         // 🔴 诚实标注：本地自洽 ≠ 与渠道对平
         info.put("scope", "LOCAL_SELF_CONSISTENT_ONLY");
         info.put("scopeNote", "本报告只核对本地三方（提现单 / 钱包流水 / 手续费流水）是否自洽；"
-                + "**未与渠道账单比对**——三通道 isReady 恒 false，渠道流水拉不到。"
-                + "「渠道实际出了多少钱」需等通道接通后补账单对账。");
+                + "**未与渠道账单比对**——当前未实现出款渠道账单拉取。"
+                + "「渠道实际出了多少钱」需补渠道账单对账。");
         info.put("channelReadiness", channelRegistry.readiness());
 
         if (!issues.isEmpty()) {

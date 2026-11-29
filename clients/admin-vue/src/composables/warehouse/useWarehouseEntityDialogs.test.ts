@@ -38,15 +38,32 @@ describe('供应商付款幂等键', () => {
       .mockResolvedValueOnce({});
     const dialogs = makeDialogs();
     dialogs.openPay({ payableId: 7, balanceCents: 10000 });
+    Object.assign(dialogs.paymentForm, {
+      payeeId: 41,
+      payeeAccountId: 42,
+      voucherNo: 'VOUCHER-1',
+      paidAt: '2026-11-28T10:00'
+    });
 
     await dialogs.savePayment();
     await dialogs.savePayment();
 
     const calls = vi.mocked(api.request).mock.calls;
     expect(calls).toHaveLength(2);
-    const first = calls[0]?.[2] as { idempotencyKey: string };
-    const second = calls[1]?.[2] as { idempotencyKey: string };
+    const first = calls[0]?.[2] as {
+      idempotencyKey: string;
+      payeeId: number;
+      payeeAccountId: number;
+      voucherNo: string;
+      paidAt: string;
+    };
+    const second = calls[1]?.[2] as typeof first;
     expect(first.idempotencyKey).toMatch(/^supplier-pay-/);
+    expect(first.payeeId).toBe(41);
+    expect(first.payeeAccountId).toBe(42);
+    expect(first.voucherNo).toBe('VOUCHER-1');
+    expect(first.paidAt).toMatch(/Z$/);
     expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(second.paidAt).toBe(first.paidAt);
   });
 });

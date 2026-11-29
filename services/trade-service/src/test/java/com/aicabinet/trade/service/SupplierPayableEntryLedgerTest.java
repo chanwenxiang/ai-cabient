@@ -49,7 +49,7 @@ class SupplierPayableEntryLedgerTest {
     @BeforeEach
     void setUp() {
         service = new SupplierPayableService(permissionService, payableRepository, paymentRepository,
-                entryRepository, supplierRepository, warehouseRepository, distributedLockService, null);
+                entryRepository, supplierRepository, warehouseRepository, distributedLockService, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
     }

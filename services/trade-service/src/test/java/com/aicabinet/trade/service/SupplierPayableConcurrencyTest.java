@@ -27,13 +27,15 @@ class SupplierPayableConcurrencyTest {
     @Mock private SupplierMapper supplierRepository;
     @Mock private WarehouseMapper warehouseRepository;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private SettlementPayeeService settlementPayeeService;
 
     private SupplierPayableService service;
 
     @BeforeEach
     void setUp() {
         service = new SupplierPayableService(permissionService, payableRepository, paymentRepository,
-                entryRepository, supplierRepository, warehouseRepository, distributedLockService, null);
+                entryRepository, supplierRepository, warehouseRepository, distributedLockService,
+                settlementPayeeService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 
@@ -44,7 +46,8 @@ class SupplierPayableConcurrencyTest {
                 .thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.pay(1L, 88L, new com.aicabinet.common.dto.PaySupplierRequest(1000L, null, "PAY-BUSY")));
+                () -> service.pay(1L, 88L, new com.aicabinet.common.dto.PaySupplierRequest(
+                        1000L, null, "PAY-BUSY", 41L, 42L, "V1", java.time.Instant.now().minusSeconds(60))));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }

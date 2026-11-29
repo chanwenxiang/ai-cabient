@@ -72,6 +72,8 @@ class SupplierFundingSafetySqlIT {
     private long orderId;
     private long lineId;
     private long payableId;
+    private long payeeId;
+    private long payeeAccountId;
 
     @BeforeEach
     void seed() {
@@ -93,9 +95,20 @@ class SupplierFundingSafetySqlIT {
         jdbc.update("DELETE FROM warehouse_manager WHERE warehouse_id = ?", WAREHOUSE);
         jdbc.update("DELETE FROM sku_catalog WHERE sku_id = ?", SKU);
         jdbc.update("DELETE FROM warehouse WHERE warehouse_id = ?", WAREHOUSE);
+        jdbc.update("DELETE FROM settlement_payee_account WHERE payee_id IN "
+                + "(SELECT payee_id FROM settlement_payee WHERE payee_name = 'IT 线下收款方')");
+        jdbc.update("DELETE FROM settlement_payee WHERE payee_name = 'IT 线下收款方'");
         jdbc.update("DELETE FROM supplier WHERE supplier_id = ?", SUPPLIER);
 
         jdbc.update("INSERT INTO supplier (supplier_id, supplier_name) VALUES (?, ?)", SUPPLIER, "资金安全 IT 供应商");
+        payeeId = jdbc.queryForObject("INSERT INTO settlement_payee "
+                + "(payee_type, category, payee_name, supplier_id, status) "
+                + "VALUES ('COMPANY', 'SUPPLIER', 'IT 线下收款方', ?, 'ACTIVE') "
+                + "RETURNING payee_id", Long.class, SUPPLIER);
+        payeeAccountId = jdbc.queryForObject("INSERT INTO settlement_payee_account "
+                + "(payee_id, channel, account_type, account_name, account_no_cipher, account_no_mask, bank_name, is_default, status) "
+                + "VALUES (?, 'BANK', 'COMPANY', 'IT 线下收款方', 'DEMO-ENCRYPTED-PLACEHOLDER', '****1234', '招商银行', true, 'ACTIVE') "
+                + "RETURNING account_id", Long.class, payeeId);
         jdbc.update("INSERT INTO user_info (user_id, phone_number) VALUES (9801, '13900009801') "
                 + "ON CONFLICT (user_id) DO NOTHING");
         jdbc.update("INSERT INTO warehouse (warehouse_id, warehouse_name, manager_user_id) VALUES (?, ?, 9801)",
@@ -124,7 +137,8 @@ class SupplierFundingSafetySqlIT {
 
     @Test
     void sameIdempotencyKey_retryAddsPaymentAndPaidAmountOnlyOnce() {
-        PaySupplierRequest request = new PaySupplierRequest(4000L, "第一次响应丢失", "PAY-IT-RETRY");
+        PaySupplierRequest request = new PaySupplierRequest(4000L, "第一次响应丢失", "PAY-IT-RETRY",
+                payeeId, payeeAccountId, "IT-VOUCHER-RETRY", java.time.Instant.now().minusSeconds(120));
 
         payInTx(request);
         payInTx(request);
@@ -137,7 +151,8 @@ class SupplierFundingSafetySqlIT {
 
     @Test
     void sameIdempotencyKey_concurrentRequestsStillAccrueOnce() throws Exception {
-        PaySupplierRequest request = new PaySupplierRequest(4000L, "并发重试", "PAY-IT-RACE");
+        PaySupplierRequest request = new PaySupplierRequest(4000L, "并发重试", "PAY-IT-RACE",
+                payeeId, payeeAccountId, "IT-VOUCHER-RACE", java.time.Instant.now().minusSeconds(120));
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch go = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);

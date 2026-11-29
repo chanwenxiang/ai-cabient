@@ -220,9 +220,9 @@ class MerchantWithdrawDoubleReviewTest {
         PayoutAccount account = new PayoutAccount();
         account.setAccountId(1L);
         account.setOwnerType(PayoutConstants.PAYEE_OWNER_MERCHANT);
-        account.setAccountType(PayoutConstants.PAYEE_TYPE_COMPANY);
-        account.setChannel(PayoutConstants.PAY_CHANNEL_BANK);
-        account.setAccountName("测试商户有限公司");
+        account.setAccountType(PayoutConstants.PAYEE_TYPE_PERSONAL);
+        account.setChannel(com.aicabinet.common.constants.CabinetConstants.PAY_CHANNEL_ALIPAY);
+        account.setAccountName("测试商户");
         account.setAccountNoMask("****0123");
         account.setStatus("ACTIVE");
         account.setIsDefault(true);

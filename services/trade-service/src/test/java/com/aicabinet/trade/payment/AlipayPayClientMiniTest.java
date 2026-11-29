@@ -33,8 +33,9 @@ class AlipayPayClientMiniTest {
 
     private AlipayProperties alipayProperties() {
         return new AlipayProperties(
-                true, "2021007112617393", "", "app-private-key", "alipay-public-key",
-                "https://openapi.alipay.com/gateway.do", "", "", "", "", "");
+                true, "2021007112617393", "", "app-private-key",
+                "https://openapi.alipay.com/gateway.do", "", "", "", "", "",
+                "app.crt", "alipay.crt", "root.crt");
     }
 
     private AlipayPayClient client(AlipayMiniProperties mini, AlipayOpenApiClient openApi) {

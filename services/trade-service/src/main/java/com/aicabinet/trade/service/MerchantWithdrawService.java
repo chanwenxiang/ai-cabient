@@ -630,8 +630,6 @@ public class MerchantWithdrawService {
         request.setPayeeAccountType(account.getAccountType());
         request.setPayeeAccountName(account.getAccountName());
         request.setPayeeAccountNoMask(account.getAccountNoMask());
-        request.setPayeeBankName(account.getBankName());
-        request.setPayeeTaxNo(account.getTaxNo());
     }
 
     /**
@@ -1218,7 +1216,7 @@ public class MerchantWithdrawService {
         if (limits.hasSingleLimit() && amountCents > limits.singleCents()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     channel.channel() + " 单笔提现上限 " + yuan(limits.singleCents())
-                            + " 元（渠道额度限制，超出请分次提现或改用银行通道）");
+                            + " 元（渠道额度限制，超出请分次提现或改用其它通道）");
         }
         if (limits.hasPerPayeeDailyLimit() && payeeAccount.getAccountId() != null) {
             long payeeUsed = withdrawMapper.sumAmountByPayeeSince(payeeAccount.getAccountId(), dayStart);
@@ -1226,7 +1224,7 @@ public class MerchantWithdrawService {
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         "该收款账户今日已提现 " + yuan(payeeUsed) + " 元，"
                                 + channel.channel() + " 单收款人单日上限 " + yuan(limits.perPayeeDailyCents())
-                                + " 元（超出请明日再试或改用银行通道）");
+                                + " 元（超出请明日再试或改用其它通道）");
             }
         }
         if (limits.hasDailyTotalLimit()) {
@@ -1234,7 +1232,7 @@ public class MerchantWithdrawService {
             if (channelUsed + amountCents > limits.dailyTotalCents()) {
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         channel.channel() + " 今日额度已用尽（已用 " + yuan(channelUsed) + " 元 / 上限 "
-                                + yuan(limits.dailyTotalCents()) + " 元），请明日再试或改用银行通道");
+                                + yuan(limits.dailyTotalCents()) + " 元），请明日再试或改用其它通道");
             }
         }
     }

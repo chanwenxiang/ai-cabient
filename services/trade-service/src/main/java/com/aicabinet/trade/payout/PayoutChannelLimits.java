@@ -34,7 +34,7 @@ public record PayoutChannelLimits(
         long dailyTotalCents
 ) {
 
-    /** 无任何渠道限额（银行代付 / 未接渠道的默认形态）。 */
+    /** 无任何渠道限额（未接渠道的默认形态）。 */
     public static final PayoutChannelLimits UNLIMITED = new PayoutChannelLimits(0L, 0L, 0L);
 
     public PayoutChannelLimits {

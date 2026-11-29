@@ -203,6 +203,11 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '机器账单（场地方）', group: '财务商户', perm: 'ops:device:list' }
   },
   {
+    path: 'settlement-payees',
+    component: () => import('@/views/finance/SettlementPayeesView.vue'),
+    meta: { title: '第三方收款方' }
+  },
+  {
     path: 'merchant-fee-ledgers',
     name: 'merchant-fee-ledgers',
     component: () => import('@/views/finance/MerchantFeeLedgerView.vue'),

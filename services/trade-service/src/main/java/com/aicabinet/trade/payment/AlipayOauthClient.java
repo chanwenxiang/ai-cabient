@@ -1,6 +1,5 @@
 package com.aicabinet.trade.payment;
 
-import com.aicabinet.trade.config.AlipayProperties;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
@@ -11,14 +10,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class AlipayOauthClient {
 
-    private final AlipayProperties properties;
     private final SecurityProperties securityProperties;
     private final AlipayOpenApiClient openApiClient;
 
-    public AlipayOauthClient(AlipayProperties properties,
-                             SecurityProperties securityProperties,
+    public AlipayOauthClient(SecurityProperties securityProperties,
                              AlipayOpenApiClient openApiClient) {
-        this.properties = properties;
         this.securityProperties = securityProperties;
         this.openApiClient = openApiClient;
     }
@@ -28,11 +24,11 @@ public class AlipayOauthClient {
         if (code.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "authCode 不能为空");
         }
-        if (securityProperties.mockEnabled() && !properties.isConfigured()) {
+        if (securityProperties.mockEnabled() && !openApiClient.isConfigured()) {
             // mock：直接把 code 当作支付宝 user_id（便于无沙箱联调）
             return code.startsWith("mock_") ? code : "mock_alipay_" + code;
         }
-        if (!properties.isConfigured()) {
+        if (!openApiClient.isConfigured()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "支付宝未配置");
         }
         try {

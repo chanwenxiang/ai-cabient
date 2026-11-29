@@ -150,8 +150,8 @@ export function findOperationalContractViolations(input) {
   requireAll(problems, 'MA-475/服务端幂等', sources.supplierPayable || '', [
     'requireIdempotencyKey(request.idempotencyKey())',
     'paymentRepository.insertIfAbsent(payment)',
-    'return replayPayment(raced, payableId, request.amountCents())',
-    '付款幂等键已用于不同应付单或金额'
+    'return replayPayment(raced, payableId, request)',
+    '付款幂等键已用于不同应付单、金额或付款资料'
   ]);
   requireAll(problems, 'MA-475/并发冲突不抛异常', sources.supplierPaymentMapper || '', [
     'ON CONFLICT (idempotency_key)',

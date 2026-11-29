@@ -744,38 +744,21 @@
       </el-table>
       <el-divider />
       <el-form label-width="auto" inline>
-        <el-form-item label="类型">
-          <el-radio-group v-model="payoutForm.accountType">
-            <el-radio value="PAYEE_TYPE_PERSONAL">对私</el-radio>
-            <el-radio value="PAYEE_TYPE_COMPANY">对公</el-radio>
-          </el-radio-group>
-        </el-form-item>
         <el-form-item label="通道">
           <el-select v-model="payoutForm.channel" style="width: 120px">
-            <el-option label="银行卡" value="BANK" />
+            <el-option label="支付宝" value="ALIPAY" />
           </el-select>
         </el-form-item>
         <el-form-item label="户名">
           <el-input v-model="payoutForm.accountName" style="width: 200px" />
         </el-form-item>
-        <el-form-item label="账号">
-          <el-input v-model="payoutForm.accountNo" style="width: 220px" placeholder="6-32 位数字" />
+        <el-form-item label="支付宝账号">
+          <el-input
+            v-model="payoutForm.accountNo"
+            style="width: 220px"
+            placeholder="16 位支付宝用户 ID（UID）"
+          />
         </el-form-item>
-        <template v-if="payoutForm.accountType === 'PAYEE_TYPE_COMPANY'">
-          <el-form-item label="开户行">
-            <el-input
-              v-model="payoutForm.bankName"
-              style="width: 240px"
-              placeholder="全称，如 中国工商银行杭州西湖支行"
-            />
-          </el-form-item>
-          <el-form-item label="支行">
-            <el-input v-model="payoutForm.bankBranch" style="width: 160px" />
-          </el-form-item>
-          <el-form-item label="税号">
-            <el-input v-model="payoutForm.taxNo" style="width: 200px" />
-          </el-form-item>
-        </template>
         <el-form-item>
           <el-checkbox v-model="payoutForm.asDefault">设为默认</el-checkbox>
         </el-form-item>
@@ -1011,9 +994,6 @@ interface PayoutAccountRow {
   channel: string;
   accountName: string;
   accountNoMask: string;
-  bankName?: string;
-  bankBranch?: string;
-  taxNo?: string;
   isDefault?: boolean;
   status: string;
   createdAt?: string;
@@ -1080,16 +1060,15 @@ type PayoutMode = {
 };
 const PAYOUT_CHANNEL_LABELS: Record<string, string> = {
   WECHAT: '微信零钱',
-  ALIPAY: '支付宝',
-  BANK: '银行代付'
+  ALIPAY: '支付宝'
 };
-const PAYOUT_CHANNEL_ORDER = ['WECHAT', 'ALIPAY', 'BANK'];
+const PAYOUT_CHANNEL_ORDER = ['WECHAT', 'ALIPAY'];
 const payoutMode = ref<PayoutMode | null>(null);
 const payoutModeLabel = computed(() => (payoutMode.value?.mockEnabled ? '记账打款' : '真实出款'));
 const payoutModeHelp = computed(() => {
   const note = payoutMode.value?.note?.trim();
   const rule =
-    '记账打款=审核通过仅标记成功、不向渠道真实转账；真实出款需所选通道（微信零钱/支付宝/银行代付）就绪。手续费按系统参数计，已成立的提现单按申请时费率快照计，调价不追溯。审核通过后由所选通道随即发起，本系统逐单审核打款、无批量出款截单时点；赏金入线长钱包幂等，不重复发放。';
+    '记账打款=审核通过仅标记成功、不向渠道真实转账；真实出款需所选通道（微信零钱/支付宝）就绪。手续费按系统参数计，已成立的提现单按申请时费率快照计，调价不追溯。审核通过后由所选通道随即发起，本系统逐单审核打款、无批量出款截单时点；赏金入线长钱包幂等，不重复发放。';
   return note ? `${note}\n${rule}` : rule;
 });
 const readinessItems = computed(() =>
@@ -1385,12 +1364,9 @@ const payoutAccounts = ref<PayoutAccountRow[]>([]);
 const accountsLoading = ref(false);
 const payoutForm = ref({
   accountType: 'PAYEE_TYPE_PERSONAL',
-  channel: 'BANK',
+  channel: 'ALIPAY',
   accountName: '',
   accountNo: '',
-  bankName: '',
-  bankBranch: '',
-  taxNo: '',
   asDefault: true
 });
 
@@ -1457,12 +1433,9 @@ function openAccounts(row: Manager) {
   accountsTarget.value = row;
   payoutForm.value = {
     accountType: 'PAYEE_TYPE_PERSONAL',
-    channel: 'BANK',
+    channel: 'ALIPAY',
     accountName: '',
     accountNo: '',
-    bankName: '',
-    bankBranch: '',
-    taxNo: '',
     asDefault: true
   };
   accountsDlgVisible.value = true;
@@ -1506,9 +1479,6 @@ async function submitPayoutCreate() {
       channel: payoutForm.value.channel,
       accountName: payoutForm.value.accountName.trim(),
       accountNo: payoutForm.value.accountNo.trim(),
-      bankName: payoutForm.value.bankName || null,
-      bankBranch: payoutForm.value.bankBranch || null,
-      taxNo: payoutForm.value.taxNo || null,
       asDefault: payoutForm.value.asDefault
     });
     ElMessage.success('收款账户已新增');

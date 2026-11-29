@@ -62,7 +62,6 @@ public class OpsPayoutAccountController {
         requireOwnerPermission(operator, body.ownerType(), body.ownerId(), true);
         PayoutAccount account = payoutAccountService.create(body.ownerType(), body.ownerId(),
                 body.accountType(), body.channel(), body.accountName(), body.accountNo(),
-                body.bankName(), body.bankBranch(), body.taxNo(),
                 Boolean.TRUE.equals(body.asDefault()), operator);
         auditService.appendLog(operator, "PAYOUT_ACCOUNT_CREATE", "PAYOUT_ACCOUNT",
                 String.valueOf(account.getAccountId()),

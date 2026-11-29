@@ -22,7 +22,7 @@ import java.util.LinkedHashMap;
  * <p><b>V308 改造要点</b>（修的是「线长侧与商户侧两套打款逻辑」这个结构性问题）：
  * <ul>
  *   <li>渠道从「{@code WithdrawPayoutPolicy.channelFor(mock)}」的硬编码
- *       改为<b>按收款账户的 channel 字段分派</b> —— 线长可按账户走 WECHAT / ALIPAY / BANK；</li>
+ *       改为<b>按收款账户的 channel 字段分派</b> —— 线长可按账户走 WECHAT / ALIPAY；</li>
  *   <li>真实出款时<b>解密账号</b>后传给通道（快照里只有掩码，<b>不能</b>拿掩码去出款）；</li>
  *   <li>幂等键用 {@link PayoutAccountService#newIdemKey} 生成并原样传渠道。</li>
  * </ul>
@@ -117,7 +117,7 @@ public class LineWithdrawPayoutService {
                     + " requestId={}, channel={}", request.getRequestId(), channel.channel());
             return PayoutResult.failure(channel.channel(), null,
                     "微信通道当前为「用户确认收款」模式，线长端尚未接入确认入口；"
-                            + "请改用银行通道，或等免确认授权模式开通后再提现（未发起任何渠道请求）");
+                            + "请改用微信零钱或支付宝账户（未发起任何渠道请求）");
         }
 
         PayoutAccountService.ResolvedPayee payee = payoutAccountService.resolveForPayout(account);
@@ -128,7 +128,6 @@ public class LineWithdrawPayoutService {
         PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
                 request.getRequestId(), idemKey,
                 payee.accountType, payee.accountName, payee.accountNoPlain,
-                payee.bankName, payee.bankBranch, payee.bankCode, payee.bankProvinceCity, payee.taxNo,
                 netCents, "线长提现 " + request.getRequestNo());
 
         try {
@@ -204,8 +203,6 @@ public class LineWithdrawPayoutService {
                     "需开通商家转账产品 + 配置收款用户 + 收款方须为已绑 openid";
             case CabinetConstants.PAY_CHANNEL_ALIPAY ->
                     "需开通商家转账产品 + 绑定收款支付宝用户";
-            case PayoutConstants.PAY_CHANNEL_BANK ->
-                    "需签订银行代付协议 + 开通对公代付接口";
             default ->
                     "通道 " + channel.channel() + " 未接入";
         };

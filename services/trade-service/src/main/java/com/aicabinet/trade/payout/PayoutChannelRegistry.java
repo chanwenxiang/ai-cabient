@@ -67,14 +67,13 @@ public class PayoutChannelRegistry {
             info.put("limits", channel.channelLimits().describe());
             result.put(name, info);
         });
-        // 不用 Map.copyOf：拒绝 null 值，且会丢顺序（前端要按 WECHAT/ALIPAY/BANK 固定顺序展示）
+        // 不用 Map.copyOf：拒绝 null 值，且会丢顺序（前端按 WECHAT/ALIPAY 固定顺序展示）
         return result;
     }
 
     /** 全部已注册通道名（顺序稳定，供前端下拉与文档）。 */
     public List<String> registeredChannels() {
         return List.of(CabinetConstants.PAY_CHANNEL_WECHAT,
-                CabinetConstants.PAY_CHANNEL_ALIPAY,
-                PayoutConstants.PAY_CHANNEL_BANK);
+                CabinetConstants.PAY_CHANNEL_ALIPAY);
     }
 }

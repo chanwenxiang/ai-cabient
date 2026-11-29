@@ -48,6 +48,7 @@ public class SupplierPayableService {
     private final SupplierMapper supplierRepository;
     private final WarehouseMapper warehouseRepository;
     private final DistributedLockService distributedLockService;
+    private final SettlementPayeeService settlementPayeeService;
     private final SupplierPayableService self;
 
     public SupplierPayableService(PermissionService permissionService,
@@ -57,6 +58,7 @@ public class SupplierPayableService {
                                   SupplierMapper supplierRepository,
                                   WarehouseMapper warehouseRepository,
                                   DistributedLockService distributedLockService,
+                                  SettlementPayeeService settlementPayeeService,
                                   @Lazy SupplierPayableService self) {
         this.permissionService = permissionService;
         this.payableRepository = payableRepository;
@@ -65,6 +67,7 @@ public class SupplierPayableService {
         this.supplierRepository = supplierRepository;
         this.warehouseRepository = warehouseRepository;
         this.distributedLockService = distributedLockService;
+        this.settlementPayeeService = settlementPayeeService;
         this.self = self;
     }
 
@@ -146,16 +149,24 @@ public class SupplierPayableService {
         if (request.amountCents() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents must be positive");
         }
+        if (request.paidAt() == null || request.paidAt().isAfter(Instant.now().plusSeconds(300))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "paidAt 不能为空且不能晚于当前时间");
+        }
+        if (request.payeeId() == null || request.payeeAccountId() == null
+                || request.voucherNo() == null || request.voucherNo().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "收款方、收款账户与付款凭证号不能为空");
+        }
         String idemKey = requireIdempotencyKey(request.idempotencyKey());
         return runWithPayableLock(payableId, () -> doPay(operatorId, payableId, request, idemKey));
     }
 
     private SupplierPayableDto doPay(Long operatorId, Long payableId, PaySupplierRequest request, String idemKey) {
+        // CONCURRENCY: 调用方持应付单分布式锁，方法内再 FOR UPDATE 应付单；幂等键唯一约束兜住并发重放。
         SupplierPayable payable = payableRepository.findByIdForUpdate(payableId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "payable not found"));
         SupplierPayment existingPayment = paymentRepository.findByIdempotencyKey(idemKey).orElse(null);
         if (existingPayment != null) {
-            return replayPayment(existingPayment, payableId, request.amountCents());
+            return replayPayment(existingPayment, payableId, request);
         }
         long balance = balance(payable);
         if (balance <= 0) {
@@ -165,6 +176,9 @@ public class SupplierPayableService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amount exceeds payable balance");
         }
 
+        SettlementPayeeService.OfflinePayeeSnapshot payee = settlementPayeeService.resolveForOffline(
+                request.payeeId(), request.payeeAccountId(), payable.getSupplierId(), null, null);
+        Instant paidAt = request.paidAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         SupplierPayment payment = new SupplierPayment();
         payment.setSupplierId(payable.getSupplierId());
         payment.setPayableId(payableId);
@@ -172,11 +186,19 @@ public class SupplierPayableService {
         payment.setOperatorId(operatorId);
         payment.setNotes(trimToNull(request.notes()));
         payment.setIdempotencyKey(idemKey);
+        payment.setPayeeId(payee.payeeId());
+        payment.setPayeeAccountId(payee.payeeAccountId());
+        payment.setPayeeNameSnapshot(payee.payeeName());
+        payment.setAccountNameSnapshot(payee.accountName());
+        payment.setAccountNoMaskSnapshot(payee.accountNoMask());
+        payment.setChannelSnapshot(payee.channel());
+        payment.setVoucherNo(request.voucherNo().trim());
+        payment.setPaidAt(paidAt);
         payment.setCreatedAt(Instant.now());
         if (paymentRepository.insertIfAbsent(payment) == 0) {
             SupplierPayment raced = paymentRepository.findByIdempotencyKey(idemKey)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "付款幂等冲突"));
-            return replayPayment(raced, payableId, request.amountCents());
+            return replayPayment(raced, payableId, request);
         }
 
         payable.setPaidAmountCents(payable.getPaidAmountCents() + request.amountCents());
@@ -192,9 +214,14 @@ public class SupplierPayableService {
         return toDto(payable);
     }
 
-    private SupplierPayableDto replayPayment(SupplierPayment payment, Long payableId, long amountCents) {
-        if (!payment.getPayableId().equals(payableId) || payment.getAmountCents() != amountCents) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "付款幂等键已用于不同应付单或金额");
+    private SupplierPayableDto replayPayment(SupplierPayment payment, Long payableId, PaySupplierRequest request) {
+        if (!payment.getPayableId().equals(payableId) || payment.getAmountCents() != request.amountCents()
+                || !java.util.Objects.equals(payment.getPayeeId(), request.payeeId())
+                || !java.util.Objects.equals(payment.getPayeeAccountId(), request.payeeAccountId())
+                || !java.util.Objects.equals(payment.getVoucherNo(), request.voucherNo().trim())
+                || !java.util.Objects.equals(payment.getPaidAt(),
+                        request.paidAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "付款幂等键已用于不同应付单、金额或付款资料");
         }
         SupplierPayable payable = payableRepository.findById(payment.getPayableId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "payable not found"));
@@ -398,6 +425,14 @@ public class SupplierPayableService {
                         pm.getAmountCents(),
                         pm.getOperatorId(),
                         pm.getNotes(),
+                        pm.getPayeeId(),
+                        pm.getPayeeAccountId(),
+                        pm.getPayeeNameSnapshot(),
+                        pm.getAccountNameSnapshot(),
+                        pm.getAccountNoMaskSnapshot(),
+                        pm.getChannelSnapshot(),
+                        pm.getVoucherNo(),
+                        pm.getPaidAt(),
                         pm.getCreatedAt()))
                 .toList();
         return new SupplierPayableDto(

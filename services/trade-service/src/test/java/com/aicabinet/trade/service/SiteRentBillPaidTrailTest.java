@@ -14,7 +14,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -48,13 +50,21 @@ class SiteRentBillPaidTrailTest {
     @Mock private AdminAuditService auditService;
     @Mock private DistributedLockService distributedLockService;
     @Mock private FeeBillMonthResolver monthResolver;
+    @Mock private SettlementPayeeService settlementPayeeService;
+
+    private static final Instant PAID_AT = Instant.parse("2026-08-31T02:00:00Z");
+    private static final SettlementPayeeService.OfflinePayeeSnapshot PAYEE =
+            new SettlementPayeeService.OfflinePayeeSnapshot(41L, 42L, "场地收款方", "场地收款方", "****5678", "BANK");
 
     private SiteRentBillService service;
 
     @BeforeEach
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
-                permissionService, auditService, distributedLockService, monthResolver);
+                permissionService, auditService, distributedLockService, monthResolver,
+                settlementPayeeService);
+        lenient().when(settlementPayeeService.resolveForOffline(41L, 42L, null, 3L, null))
+                .thenReturn(PAYEE);
         // lenient：部分负向用例（已作废/已付幂等）在状态检查阶段就返回，不会走到这些调用
         lenient().doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         lenient().doNothing().when(auditService).appendLog(anyLong(), anyString(), anyString(), anyString(), anyString());
@@ -80,12 +90,16 @@ class SiteRentBillPaidTrailTest {
         SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_UNPAID);
         stubBill(b);
 
-        service.markPaid(7L, 9L, "流水号ABC123", "2026-08 月租，招商银行");
+        service.markPaid(7L, 9L, 41L, 42L, "流水号ABC123", PAID_AT, "2026-08 月租，招商银行");
 
         assertEquals(CabinetConstants.FEE_BILL_STATUS_PAID, b.getStatus());
         assertEquals(7L, b.getPaidBy());
         assertEquals("流水号ABC123", b.getPaidVoucherNo());
         assertEquals("2026-08 月租，招商银行", b.getPaidRemark());
+        assertEquals(PAID_AT, b.getPaidAt());
+        assertEquals(41L, b.getPayeeId());
+        assertEquals(42L, b.getPayeeAccountId());
+        assertEquals("****5678", b.getAccountNoMaskSnapshot());
         verify(billMapper).updateById(b);
     }
 
@@ -95,7 +109,7 @@ class SiteRentBillPaidTrailTest {
         SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_UNPAID);
         stubBill(b);
 
-        service.markPaid(7L, 9L, "流水号XYZ789", null);
+        service.markPaid(7L, 9L, 41L, 42L, "流水号XYZ789", PAID_AT, null);
 
         ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
         verify(auditService).appendLog(anyLong(), anyString(), anyString(), anyString(), detail.capture());
@@ -106,30 +120,28 @@ class SiteRentBillPaidTrailTest {
     }
 
     @Test
-    @DisplayName("空白凭证号落为 null（不留空串噪声）")
-    void markPaid_blankVoucherBecomesNull() {
+    @DisplayName("空白凭证号拒绝登记，不留空串噪声")
+    void markPaid_blankVoucherRejected() {
         SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_UNPAID);
         stubBill(b);
 
-        service.markPaid(7L, 9L, "   ", "  ");
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.markPaid(7L, 9L, 41L, 42L, "   ", PAID_AT, "  "));
 
+        assertEquals(400, error.getStatusCode().value());
         assertNull(b.getPaidVoucherNo());
-        assertNull(b.getPaidRemark());
-        // 操作人仍要写 —— 不管有没有凭证号，「谁付的」是必答题
-        assertEquals(7L, b.getPaidBy());
+        assertNull(b.getPaidBy());
     }
 
     @Test
-    @DisplayName("旧签名（无请求体）仍可标记已付，且写操作人")
-    void markPaid_legacyOverloadStillRecordsOperator() {
+    @DisplayName("实际付款时间写入 paidAt，而不是登记时间")
+    void markPaid_recordsActualPaidAt() {
         SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_UNPAID);
         stubBill(b);
 
-        service.markPaid(7L, 9L);
+        service.markPaid(7L, 9L, 41L, 42L, "V1", PAID_AT, null);
 
-        assertEquals(CabinetConstants.FEE_BILL_STATUS_PAID, b.getStatus());
-        assertEquals(7L, b.getPaidBy());
-        assertNull(b.getPaidVoucherNo());
+        assertEquals(PAID_AT, b.getPaidAt());
     }
 
     @Test
@@ -143,11 +155,28 @@ class SiteRentBillPaidTrailTest {
         b.setPaidRemark("原始备注");
         stubBill(b);
 
-        service.markPaid(99L, 9L, null, null);
+        service.markPaid(99L, 9L, 41L, 42L, null, PAID_AT, null);
 
         assertEquals("原始凭证V1", b.getPaidVoucherNo());
         assertEquals("原始备注", b.getPaidRemark());
         assertEquals(7L, b.getPaidBy());
+        verify(billMapper, never()).updateById(any(SiteRentBill.class));
+    }
+
+    @Test
+    @DisplayName("已付账单用不同收款方重放必须冲突，不能静默覆盖")
+    void markPaid_alreadyPaidWithDifferentPayee_rejected() {
+        SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_PAID);
+        b.setPayeeId(41L);
+        b.setPayeeAccountId(42L);
+        b.setPaidVoucherNo("V1");
+        b.setPaidAt(PAID_AT);
+        stubBill(b);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.markPaid(99L, 9L, 43L, 42L, "V1", PAID_AT, null));
+
+        assertEquals(409, error.getStatusCode().value());
         verify(billMapper, never()).updateById(any(SiteRentBill.class));
     }
 
@@ -157,7 +186,7 @@ class SiteRentBillPaidTrailTest {
         stubBill(bill(CabinetConstants.FEE_BILL_STATUS_VOID));
 
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> service.markPaid(7L, 9L, "V1", "备注"));
+                () -> service.markPaid(7L, 9L, 41L, 42L, "V1", PAID_AT, "备注"));
         assertEquals(400, e.getStatusCode().value());
         verify(billMapper, never()).updateById(any(SiteRentBill.class));
     }
@@ -165,17 +194,18 @@ class SiteRentBillPaidTrailTest {
     @Test
     @DisplayName("DTO 出参带出留痕三字段（否则前端拿不到，字段等于白存）")
     void toDto_exposesTrailFields() {
-        SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_PAID);
-        b.setPaidAt(java.time.Instant.parse("2026-08-31T10:00:00Z"));
-        b.setPaidBy(7L);
-        b.setPaidVoucherNo("V1");
-        b.setPaidRemark("备注X");
+        SiteRentBill b = bill(CabinetConstants.FEE_BILL_STATUS_UNPAID);
+        b.setPayeeId(41L);
+        b.setPayeeAccountId(42L);
+        b.setAccountNoMaskSnapshot("****5678");
         stubBill(b);
 
-        var dto = service.markPaid(7L, 9L);
+        var dto = service.markPaid(7L, 9L, 41L, 42L, "V1", PAID_AT, "备注X");
 
         assertEquals(7L, dto.paidBy());
         assertEquals("V1", dto.paidVoucherNo());
         assertEquals("备注X", dto.paidRemark());
+        assertEquals(41L, dto.payeeId());
+        assertEquals("****5678", dto.accountNoMaskSnapshot());
     }
 }

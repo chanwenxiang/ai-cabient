@@ -39,7 +39,7 @@ class SystemConfigConcurrencyTest {
                 historyRepository,
                 auditService,
                 new SecurityProperties(false),
-                new AlipayProperties(false, "", "", "", "", "", "", "", "", "", ""),
+                new AlipayProperties(false, "", "", "", "", "", "", "", "", "", "", "", ""),
                 new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
                 new PayScoreProperties(false, false, 550, false, "", "", "", ""),
                 new WeChatWebProperties(false, "", ""),

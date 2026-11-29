@@ -293,10 +293,19 @@ services:
       ALIPAY_ENABLED: ${ALIPAY_ENABLED:-false}
       ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
       ALIPAY_PRIVATE_KEY: ${ALIPAY_PRIVATE_KEY:-}
-      ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+      ALIPAY_CERT_PATH: ${ALIPAY_CERT_PATH:-}
+      ALIPAY_ALIPAY_PUBLIC_CERT_PATH: ${ALIPAY_ALIPAY_PUBLIC_CERT_PATH:-}
+      ALIPAY_ROOT_CERT_PATH: ${ALIPAY_ROOT_CERT_PATH:-}
       ALIPAY_GATEWAY: ${ALIPAY_GATEWAY:-https://openapi.alipay.com/gateway.do}
       ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL:-}
       ALIPAY_RETURN_URL: ${ALIPAY_RETURN_URL:-}
+      ALIPAY_PAYOUT_ENABLED: ${ALIPAY_PAYOUT_ENABLED:-false}
+      ALIPAY_PAYOUT_APP_ID: ${ALIPAY_PAYOUT_APP_ID:-}
+      ALIPAY_PAYOUT_PRIVATE_KEY: ${ALIPAY_PAYOUT_PRIVATE_KEY:-}
+      ALIPAY_PAYOUT_CERT_PATH: ${ALIPAY_PAYOUT_CERT_PATH:-/etc/aicabinet/alipay/app.crt}
+      ALIPAY_PAYOUT_ALIPAY_PUBLIC_CERT_PATH: ${ALIPAY_PAYOUT_ALIPAY_PUBLIC_CERT_PATH:-/etc/aicabinet/alipay/alipay.crt}
+      ALIPAY_PAYOUT_ROOT_CERT_PATH: ${ALIPAY_PAYOUT_ROOT_CERT_PATH:-/etc/aicabinet/alipay/root.crt}
+      ALIPAY_PAYOUT_NOTIFY_URL: ${ALIPAY_PAYOUT_NOTIFY_URL:-}
       # 支付宝小程序应用（小程序内支付 alipay.trade.create 专用 app_id）
       ALIPAY_MP_ENABLED: ${ALIPAY_MP_ENABLED:-false}
       ALIPAY_MP_APP_ID: ${ALIPAY_MP_APP_ID:-}
@@ -382,6 +391,8 @@ services:
       XXL_JOB_EXECUTOR_PORT: ${XXL_JOB_EXECUTOR_PORT:-9999}
       # 容器内 app 用户对 /app 无写权限，日志落到 /tmp
       XXL_JOB_EXECUTOR_LOG_PATH: ${XXL_JOB_EXECUTOR_LOG_PATH:-/tmp/xxl-job/jobhandler}
+    volumes:
+      - ./certs/alipay:/etc/aicabinet/alipay:ro
     ports: ["127.0.0.1:18080:8080", "127.0.0.1:${XXL_JOB_EXECUTOR_PORT:-9999}:9999"]
     depends_on:
       postgres: { condition: service_healthy }

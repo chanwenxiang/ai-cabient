@@ -674,6 +674,16 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "settlement_payee",
+      "policy": "RETAIN",
+      "why": "第三方收款方主数据与付款凭证引用主体，永不清理"
+    },
+    {
+      "table": "settlement_payee_account",
+      "policy": "RETAIN",
+      "why": "收款账户密文与付款凭证引用账户，永不清理"
+    },
+    {
       "table": "shopping_session",
       "policy": "RETAIN",
       "why": "业务/配置实体"

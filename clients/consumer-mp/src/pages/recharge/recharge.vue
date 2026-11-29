@@ -139,16 +139,8 @@
           @click="onRecharge"
         />
       </view>
-      <!--
-        🔴 2026-10-23：生产门禁修复。原判据 `devTools && alipayRechargeEnabled` 在生产构建恒 false
-        （runtime-flags isDevBuild=false ⇒ devTools=false），支付宝通道上线后充值入口永远不渲染——
-        与微信按钮（上方 `wechatPayLive || wechatRechargeEnabled`）口径漂移。
-        现对齐：live（后端 isConfigured 下发 alipayPayLive=true）生产可见；沙箱路径（devTools）保留。
-        🔴 平台边界（成因）：支付宝 live 收银台只能由 H5 打开（recharge.ts openAlipayPayForm
-        非 H5 直接抛「请在 H5 浏览器中打开」——微信小程序无法跳转支付宝，平台封锁，非缺陷）。
-        故整块用 #ifdef H5 编译期排除，mp 端不渲染（避免出现点了必报错的死按钮）。
-      -->
-      <!-- #ifdef H5 -->
+      <!-- 支付宝充值仅保留在支付宝小程序；网页应用与 H5 充值已退役。 -->
+      <!-- #ifdef MP-ALIPAY -->
       <view v-if="alipayPayLive || (devTools && alipayRechargeEnabled)" class="btn-slot">
         <app-button
           variant="alipay"
@@ -181,7 +173,6 @@
         <text v-else-if="wechatPayLive">已配置微信支付商户。</text>
         <text v-else-if="wechatRechargeEnabled">微信通道为体验到账。</text>
         <text v-if="mockEnabled"> 体验充值仅用于联调验证。</text>
-        <text v-if="alipayRechargeEnabled"> 支付宝可跳转收银台或体验到账。</text>
       </view>
       <view v-else class="channel-hint">
         <text>余额可用于未开通免密时的开门兜底；推荐优先开通微信支付分。</text>
@@ -500,6 +491,10 @@ async function loadConfig() {
     alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
     wechatPayLive.value = cfg?.wechatPayLive === 'true';
     alipayPayLive.value = cfg?.alipayPayLive === 'true';
+    // #ifndef MP-ALIPAY
+    alipayRechargeEnabled.value = false;
+    alipayPayLive.value = false;
+    // #endif
     paymentModeHint.value = cfg?.paymentModeHint || '';
     subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
     wechatRechargeEnabled.value = resolveWechatRechargeVisible({

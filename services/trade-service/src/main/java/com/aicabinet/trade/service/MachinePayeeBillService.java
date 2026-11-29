@@ -50,17 +50,20 @@ public class MachinePayeeBillService {
     private final CabinetOrderMapper orderMapper;
     private final AdminAuditService auditService;
     private final MerchantScopeService merchantScopeService;
+    private final SettlementPayeeService settlementPayeeService;
 
     public MachinePayeeBillService(MachinePositionConfigMapper configMapper,
                                    MachinePayeeBillMapper billMapper,
                                    CabinetOrderMapper orderMapper,
                                    AdminAuditService auditService,
-                                   MerchantScopeService merchantScopeService) {
+                                   MerchantScopeService merchantScopeService,
+                                   SettlementPayeeService settlementPayeeService) {
         this.configMapper = configMapper;
         this.billMapper = billMapper;
         this.orderMapper = orderMapper;
         this.auditService = auditService;
         this.merchantScopeService = merchantScopeService;
+        this.settlementPayeeService = settlementPayeeService;
     }
 
     /** 出某账期（上月）机器账单，返回生成笔数。唯一键幂等，重复执行只补缺失项。 */
@@ -176,7 +179,8 @@ public class MachinePayeeBillService {
      * 有审计未结清」的不一致。</p>
      */
     @Transactional
-    public void settle(Long operatorId, Long billId) {
+    public void settle(Long operatorId, Long billId, com.aicabinet.common.dto.OfflineSettlementRequest request) {
+        // CONCURRENCY: 账单行 FOR UPDATE 串行化状态、收款方快照与凭证登记，重放只读不重复写审计。
         MachinePayeeBill bill = billMapper.findByIdForUpdateRaw(billId);
         if (bill == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "账单不存在");
@@ -184,13 +188,43 @@ public class MachinePayeeBillService {
         // R19-3：结清是资金处置动作，必须限定在操作者设备范围内
         merchantScopeService.requireDeviceAccess(operatorId, bill.getDeviceId());
         if ("SETTLED".equals(bill.getStatus())) {
+            if (bill.getPayeeId() != null && (!java.util.Objects.equals(bill.getPayeeId(), request.payeeId())
+                    || !java.util.Objects.equals(bill.getPayeeAccountId(), request.payeeAccountId())
+                    || !java.util.Objects.equals(bill.getVoucherNo(),
+                            request.voucherNo() == null ? null : request.voucherNo().trim())
+                    || !java.util.Objects.equals(bill.getPaidAt(), request.paidAt() == null ? null
+                            : request.paidAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS)))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "账单已按其他收款方或凭证登记付款");
+            }
             return; // 幂等：已结清不重复落审计（R16-MA-175）
         }
+        if (request.paidAt() == null || request.paidAt().isAfter(Instant.now().plusSeconds(300))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "paidAt 不能为空且不能晚于当前时间");
+        }
+        if (request.payeeId() == null || request.payeeAccountId() == null
+                || request.voucherNo() == null || request.voucherNo().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "收款方、收款账户与付款凭证号不能为空");
+        }
+        SettlementPayeeService.OfflinePayeeSnapshot payee = settlementPayeeService.resolveForOffline(
+                request.payeeId(), request.payeeAccountId(), null, null, bill.getDeviceId());
         bill.setStatus("SETTLED");
         bill.setSettledAt(Instant.now());
+        bill.setPayeeId(payee.payeeId());
+        bill.setPayeeAccountId(payee.payeeAccountId());
+        bill.setPayeeNameSnapshot(payee.payeeName());
+        bill.setAccountNameSnapshot(payee.accountName());
+        bill.setAccountNoMaskSnapshot(payee.accountNoMask());
+        bill.setChannelSnapshot(payee.channel());
+        bill.setSettledBy(operatorId);
+        bill.setVoucherNo(request.voucherNo().trim());
+        bill.setPaidAt(request.paidAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+        bill.setPaymentRemark(request.remark() == null || request.remark().isBlank()
+                ? null : request.remark().trim());
         billMapper.updateById(bill);
         auditService.appendLog(operatorId, "MACHINE_PAYEE_BILL_SETTLE", "MACHINE_PAYEE_BILL",
-                String.valueOf(billId), "billMonth=" + bill.getBillMonth());
+                String.valueOf(billId), "billMonth=" + bill.getBillMonth()
+                        + " voucherNo=" + bill.getVoucherNo()
+                        + " payeeId=" + payee.payeeId() + " mask=" + payee.accountNoMask());
     }
 
     /** 点位费用配置（按柜）。R19-3：读配置同样按设备范围鉴权（含收款人姓名/电话）。 */

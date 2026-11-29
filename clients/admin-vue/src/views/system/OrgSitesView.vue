@@ -333,6 +333,14 @@
                   </el-tag>
                 </template>
               </el-table-column>
+              <el-table-column label="付款凭证" min-width="140" class-name="col-text">
+                <template #default="{ row }">{{ row.paidVoucherNo || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="实际付款时间" min-width="170" class-name="col-status">
+                <template #default="{ row }">{{
+                  row.paidAt ? formatDateTime(row.paidAt) : '—'
+                }}</template>
+              </el-table-column>
               <el-table-column
                 v-if="showRentBillActionColumn"
                 label="操作"
@@ -673,6 +681,45 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="rentPayVisible" title="登记线下付款" width="620px">
+      <el-form label-width="110px">
+        <el-form-item label="场地"
+          >{{ rentPayTarget?.siteName }} · {{ rentPayTarget?.billMonth }}</el-form-item
+        >
+        <el-form-item label="应付金额">{{
+          yuanTextZero(rentPayTarget?.amountCents || 0)
+        }}</el-form-item>
+        <SettlementPayeePicker
+          :model-value="rentPaySelection"
+          :categories="['SITE']"
+          :site-contract-id="rentPayTarget?.contractId"
+          @update:model-value="rentPaySelection = $event"
+        />
+        <el-form-item label="付款凭证号" required>
+          <el-input
+            v-model="rentPayForm.voucherNo"
+            maxlength="128"
+            placeholder="银行流水号/转账凭证号"
+          />
+        </el-form-item>
+        <el-form-item label="实际付款时间" required>
+          <el-date-picker
+            v-model="rentPayForm.paidAt"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="备注"
+          ><el-input v-model="rentPayForm.remark" type="textarea" :rows="2" maxlength="500"
+        /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rentPayVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitRentPay">确认登记</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="generateVisible" :title="generateDialogTitle">
       <el-alert
         type="warning"
@@ -719,6 +766,7 @@ import {
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import AddressPicker from '@/components/AddressPicker.vue';
+import SettlementPayeePicker from '@/components/SettlementPayeePicker.vue';
 import PagePager from '@/components/PagePager.vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useCrudTable } from '@/composables/useCrudTable';
@@ -730,6 +778,7 @@ import type {
   SiteRentBillDto
 } from '@aicabinet/shared-types';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { useDictOptions } from '@/composables/useDictOptions';
 
 const FEE_KIND_RENT = 'SITE_RENT';
@@ -862,6 +911,13 @@ const rentSplitVisible = ref(false);
 const rentSplitContractId = ref<number | null>(null);
 const rentSplitSiteName = ref('');
 const generateVisible = ref(false);
+const rentPayVisible = ref(false);
+const rentPayTarget = ref<SiteRentBillDto | null>(null);
+const rentPaySelection = ref<{ payeeId: number | null; payeeAccountId: number | null }>({
+  payeeId: null,
+  payeeAccountId: null
+});
+const rentPayForm = ref({ voucherNo: '', paidAt: '', remark: '' });
 const generateContractId = ref<number | null>(null);
 const generateSiteName = ref('');
 const generateMonth = ref('');
@@ -1382,21 +1438,40 @@ async function submitGenerateBills() {
 }
 
 async function markBillPaid(row: SiteRentBillDto) {
-  try {
-    await ElMessageBox.confirm(
-      `确认将「${row.siteName} · ${row.billMonth}」标记为已付？仅改台账状态，不会打款。`,
-      '标记已付',
-      { type: 'warning' }
-    );
-  } catch {
-    return;
+  rentPayTarget.value = row;
+  rentPaySelection.value = { payeeId: null, payeeAccountId: null };
+  const now = new Date();
+  rentPayForm.value = {
+    voucherNo: '',
+    paidAt: new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16),
+    remark: ''
+  };
+  rentPayVisible.value = true;
+}
+
+async function submitRentPay() {
+  if (!rentPayTarget.value) return;
+  if (!rentPaySelection.value.payeeId || !rentPaySelection.value.payeeAccountId) {
+    return ElMessage.warning('请选择收款方与收款账户');
   }
+  if (!rentPayForm.value.voucherNo.trim()) return ElMessage.warning('请填写付款凭证号');
+  if (!rentPayForm.value.paidAt) return ElMessage.warning('请选择实际付款时间');
+  saving.value = true;
   try {
-    await api.request(AdminEndpoints.siteRentBillPay(row.billId), 'POST');
-    ElMessage.success('已标记已付');
+    await api.request(AdminEndpoints.siteRentBillPay(rentPayTarget.value.billId), 'POST', {
+      payeeId: rentPaySelection.value.payeeId,
+      payeeAccountId: rentPaySelection.value.payeeAccountId,
+      voucherNo: rentPayForm.value.voucherNo.trim(),
+      paidAt: new Date(rentPayForm.value.paidAt).toISOString(),
+      remark: rentPayForm.value.remark.trim() || null
+    });
+    ElMessage.success('线下付款已登记');
+    rentPayVisible.value = false;
     await loadBills();
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败');
+    ElMessage.error(e instanceof Error ? e.message : '登记失败');
+  } finally {
+    saving.value = false;
   }
 }
 
