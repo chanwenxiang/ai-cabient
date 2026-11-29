@@ -99,7 +99,7 @@
 - **WA-028** listener 释放失败日志对已哈希 key 再 sha256（可读性小疵）。仍存在，高。
 
 ### 对账/结算/退款
-- **WA-030** V507 并行撞号、合并 ac303fa0 静默丢文件（HEAD 无 `V507__platform_fund_payout_idempotency.sql`，内容后以 V509 重落）。测试服 11-29 部署已干净消化；**生产部署前仍需核验** prod flyway_schema_history 有无 507=platform_fund_payout 行。
+- **WA-030** V507 并行撞号、合并 ac303fa0 静默丢文件（HEAD 已无 V507__platform_fund_payout_idempotency 这一合并丢弃的历史迁移文件，其内容后以 V509 重落——文件名按 R3 锚点规则不带 .sql 后缀：它不是现存文件）。测试服 11-29 部署已干净消化；**生产部署前仍需核验** prod flyway_schema_history 有无 507=platform_fund_payout 行。
 - **WA-031** 充值退款 reason 的 contains 早退分支：reason 恰含完整单号且总长 >128 时截断后无 `#orderId` 尾缀 → PROCESSING 行查单静默跳过。11-29 部分改善（非 contains 路径已先留 suffix 空间），**contains 早退分支仍在**（`PaymentService.rechargeRefundReasonWithOrderId`）。仍存在（收窄），中。
 - **WA-032** 对账改 10:30 后月结调度注释仍写「01:30 之后」（`MerchantSettlementBillScheduler.java:14-15`）。仍存在，高。
 - **WA-033** ~~运营资金对账调账无行锁~~ → **11-29 已修复**：`applyRecon` 改 `findByIdForUpdate` + 锁内幂等重查。

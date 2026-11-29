@@ -4,7 +4,7 @@
  *
  *   node scripts/check-p2-audit-contracts.test.mjs
  */
-import { spawnSync } from 'node:child_process';
+import { runAsync } from './lib/async-spawn.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -82,11 +82,12 @@ assert(
 );
 
 // ── 门禁本体可执行且 self-test 过 ──
-const selfTest = spawnSync(
+// 🔴 必须异步 execFile：WorkBuddy 环境下 spawnSync 一律 EBUSY（铁律 43），改用 lib/async-spawn
+const selfTest = await runAsync(
   process.execPath,
   [resolve(dirname(fileURLToPath(import.meta.url)), 'check-p2-audit-contracts.mjs'), '--self-test'],
-  { encoding: 'utf8' }
+  { cwd: resolve(dirname(fileURLToPath(import.meta.url)), '..') }
 );
-assert(selfTest.status === 0, `门禁 --self-test 须绿：${selfTest.stderr}`);
+assert(selfTest.status === 0, `门禁 --self-test 须绿：${selfTest.stderr || selfTest.stdout}`);
 
 console.log(`${TAG} OK：${checks} 条断言全过`);
