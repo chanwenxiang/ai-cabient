@@ -460,6 +460,80 @@ class CouponServiceTest {
         verify(promotionService).reserveBudgetOnClaim(99L, 300);
     }
 
+    // ==================== WA-052：source_ref 幂等发券 ====================
+
+    private CouponDefinition activeDefForSourceRefTest() {
+        CouponDefinition def = new CouponDefinition();
+        def.setCouponDefId(20L);
+        def.setCouponName("邀请人奖励券");
+        def.setCouponType("AMOUNT_OFF");
+        def.setDenominationCents(500);
+        def.setValidityDays(30);
+        def.setStatus("ACTIVE");
+        def.setMaxIssueCount(0);
+        return def;
+    }
+
+    /** 第二次结算同 (userId, sourceRef)：直接返回已有券，不新增券行、不再更新计数。 */
+    @Test
+    void issueToUser_withSourceRef_secondCallReturnsSameCouponWithoutNewRow() {
+        CouponDefinition def = activeDefForSourceRefTest();
+        when(definitionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(def));
+        when(userInfoRepository.findById(10001L))
+                .thenReturn(Optional.of(new com.aicabinet.trade.domain.UserInfo()));
+        when(userCouponRepository.findByUserIdAndSourceRef(10001L, "INVITE_INVITER:20002"))
+                .thenReturn(Optional.empty(), Optional.of(existingInviterCoupon(55L)));
+        // useGeneratedKeys 在真库回填自增 id；单测里用 stub 模拟回填
+        when(userCouponRepository.insertWithSourceRefIgnoreConflict(any())).thenAnswer(i -> {
+            UserCoupon uc = i.getArgument(0);
+            uc.setCouponId(1L);
+            return 1;
+        });
+        when(userCouponRepository.countByCouponDefId(20L)).thenReturn(1L);
+        when(definitionRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        var first = couponService.issueToUser(null, 10001L, 20L, "INVITE_INVITER:20002");
+        var second = couponService.issueToUser(null, 10001L, 20L, "INVITE_INVITER:20002");
+
+        assertEquals(1L, first.couponId());
+        assertEquals(55L, second.couponId(), "重放必须拿回已有券 id（WA-052）");
+        verify(userCouponRepository, times(1)).insertWithSourceRefIgnoreConflict(any());
+        verify(userCouponRepository, never()).save(any());
+        // 查重命中不应再更新 issued_count（只在真正发券的那次 save 一次）
+        verify(definitionRepository, times(1)).save(any());
+    }
+
+    /** 预查与插入之间并发撞唯一索引：回查已有券原样返回，并释放本次已预留的活动预算。 */
+    @Test
+    void issueToUser_withSourceRef_onConflictReturnsExistingAndReleasesBudget() {
+        CouponDefinition def = activeDefForSourceRefTest();
+        def.setActivityId(99L);
+        def.setDenominationCents(300);
+        when(definitionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(def));
+        when(userInfoRepository.findById(10001L))
+                .thenReturn(Optional.of(new com.aicabinet.trade.domain.UserInfo()));
+        when(userCouponRepository.findByUserIdAndSourceRef(10001L, "INVITE_INVITER:20002"))
+                .thenReturn(Optional.empty(), Optional.of(existingInviterCoupon(66L)));
+        when(userCouponRepository.insertWithSourceRefIgnoreConflict(any())).thenReturn(0);
+
+        var result = couponService.issueToUser(null, 10001L, 20L, "INVITE_INVITER:20002");
+
+        assertEquals(66L, result.couponId());
+        verify(promotionService).reserveBudgetOnClaim(99L, 300);
+        verify(promotionService).releaseBudget(99L, 300);
+        verify(definitionRepository, never()).save(any());
+    }
+
+    private static UserCoupon existingInviterCoupon(long couponId) {
+        UserCoupon uc = new UserCoupon();
+        uc.setCouponId(couponId);
+        uc.setUserId(10001L);
+        uc.setCouponDefId(20L);
+        uc.setStatus("UNUSED");
+        uc.setSourceRef("INVITE_INVITER:20002");
+        return uc;
+    }
+
     @Test
     void markUsed_shouldReleaseUnusedPromotionBudget() {
         var uc = new UserCoupon();

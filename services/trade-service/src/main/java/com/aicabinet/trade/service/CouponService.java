@@ -197,6 +197,24 @@ public class CouponService {
 
     @Transactional
     public CouponDto issueToUser(Long operatorId, Long userId, Long couponDefId) {
+        return issueToUser(operatorId, userId, couponDefId, null);
+    }
+
+    /**
+     * WA-052：带 {@code sourceRef}（发券来源幂等引用，V535）的系统发券。
+     *
+     * <p>{@code sourceRef} 非空时走幂等口径：</p>
+     * <ol>
+     *   <li>发券前按 (userId, sourceRef) 查重（锁内、预算预留之前）——命中直接返回已有券，
+     *       不再新增（外部回滚丢失标记后的重放走这条）；</li>
+     *   <li>INSERT 用 {@code ON CONFLICT DO NOTHING}（局部唯一索引
+     *       {@code uk_user_coupon_user_source_ref}）兜底并发竞态——撞索引时回查已有券返回，
+     *       并释放本次已预留的活动预算，不报错不重复占用。</li>
+     * </ol>
+     * {@code sourceRef} 为 null 时与原三参版本行为完全一致。
+     */
+    @Transactional
+    public CouponDto issueToUser(Long operatorId, Long userId, Long couponDefId, String sourceRef) {
         String lockKey = "coupon:issue:" + couponDefId;
         if (!distributedLockService.tryLock(lockKey, 30, 3)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "发券繁忙，请稍后重试");
@@ -206,6 +224,15 @@ public class CouponService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
             if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(def.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券已停用");
+            }
+            // WA-052：幂等查重必须在预算/计数动作之前——已拿过券就不该再占用任何资源
+            if (sourceRef != null) {
+                var existing = userCouponRepository.findByUserIdAndSourceRef(userId, sourceRef);
+                if (existing.isPresent()) {
+                    log.info("coupon dedupe hit userId={} sourceRef={} couponId={}",
+                            userId, sourceRef, existing.get().getCouponId());
+                    return toDto(existing.get(), def);
+                }
             }
             if (def.getMaxIssueCount() > 0 && userCouponRepository.countByCouponDefId(couponDefId) >= def.getMaxIssueCount()) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "优惠券已发完");
@@ -226,7 +253,22 @@ public class CouponService {
             // 上午还能用、下午突然用不了（P3-6 报的「到期当天少用近一天」）。
             uc.setExpireAt(expireAtEndOfDay(def.getValidityDays()));
             uc.setStatus(CabinetConstants.COUPON_STATUS_UNUSED);
-            userCouponRepository.save(uc);
+            uc.setSourceRef(sourceRef);
+            if (sourceRef != null) {
+                int rows = userCouponRepository.insertWithSourceRefIgnoreConflict(uc);
+                if (rows == 0) {
+                    // WA-052：并发兜底——预查与插入之间别人已插入同 (user_id, sourceRef)。
+                    // 本次预算预留落空要释放；回查已有券原样返回，不报错。
+                    releasePromotionBudgetIfAny(def, PromotionService.budgetReserveCents(def));
+                    UserCoupon winner = userCouponRepository.findByUserIdAndSourceRef(userId, sourceRef)
+                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "发券繁忙，请稍后重试"));
+                    log.info("coupon insert conflict resolved userId={} sourceRef={} couponId={}",
+                            userId, sourceRef, winner.getCouponId());
+                    return toDto(winner, def);
+                }
+            } else {
+                userCouponRepository.save(uc);
+            }
 
             long issued = userCouponRepository.countByCouponDefId(couponDefId);
             def.setIssuedCount((int) issued);

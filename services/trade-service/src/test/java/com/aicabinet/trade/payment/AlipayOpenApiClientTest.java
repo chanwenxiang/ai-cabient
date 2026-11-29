@@ -18,6 +18,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,5 +67,33 @@ class AlipayOpenApiClientTest {
         assertEquals("1.23", model.getTotalAmount());
         assertEquals("2088000000000001", model.getBuyerId());
         assertEquals("JSAPI_PAY", model.getProductCode());
+    }
+
+    /** WA-065：同 (appId, privateKey) 两次 executeAs 复用同一 client，构建只发生一次。 */
+    @Test
+    void cachedClient_reusesSameInstanceAcrossExecuteAs() throws Exception {
+        AlipayProperties properties = new AlipayProperties(true, "app-id", "seller", "private-key",
+                "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
+                "/certs/app.crt", "/certs/alipay.crt", "/certs/root.crt");
+        AlipayClient alipayClient = mock(AlipayClient.class);
+        AlipayOpenApiClient client = spy(new AlipayOpenApiClient(properties));
+        doReturn(alipayClient).when(client).newClient(anyString(), anyString());
+        AlipayTradeCreateResponse response = new AlipayTradeCreateResponse();
+        response.setCode("10000");
+        when(alipayClient.certificateExecute(any(AlipayTradeCreateRequest.class))).thenReturn(response);
+
+        client.executeAs("app-id", "private-key", "alipay.trade.create", Map.of(
+                "out_trade_no", "R-1",
+                "total_amount", "1.23",
+                "buyer_id", "2088000000000001",
+                "product_code", "JSAPI_PAY"));
+        client.executeAs("app-id", "private-key", "alipay.trade.create", Map.of(
+                "out_trade_no", "R-2",
+                "total_amount", "2.34",
+                "buyer_id", "2088000000000001",
+                "product_code", "JSAPI_PAY"));
+
+        verify(client, times(1)).newClient(anyString(), anyString());
+        verify(alipayClient, times(2)).certificateExecute(any(AlipayTradeCreateRequest.class));
     }
 }

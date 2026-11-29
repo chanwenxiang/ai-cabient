@@ -18,6 +18,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 import java.util.Locale;
 import java.util.Map;
@@ -51,6 +54,8 @@ class ExternalNotificationDispatcherTest {
     @Mock private WeChatOfficialAccountClient weChatOfficialAccountClient;
     @Mock private WebhookSmsSender smsSender;
     @Mock private AliyunSmsSender aliyunSmsSender;
+    @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> claimOps;
 
     private static final WeChatMiniAppProperties WECHAT_PROPS =
             new WeChatMiniAppProperties(false, null, null, "merchant-tpl", "pages/alerts/alerts",
@@ -74,7 +79,19 @@ class ExternalNotificationDispatcherTest {
         return new ExternalNotificationDispatcher(logRepository, userInfoRepository, templateRepository,
                 weChatMiniAppClient, WECHAT_PROPS, weChatOfficialAccountClient, officialProps, smsSender,
                 new NotifyChannelSwitchService(org.mockito.Mockito.mock(SystemConfigService.class), new NotificationProperties(wechat, sms, async)),
-                aliyunSmsSender);
+                aliyunSmsSender, extClaimProvider());
+    }
+
+    /** 默认无 Redis（fail-open）：外部防重只依赖 alreadySent 查库层（WA-024 声明锁缺省跳过）。 */
+    private ObjectProvider<StringRedisTemplate> extClaimProvider() {
+        return extClaimProviderWith(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ObjectProvider<StringRedisTemplate> extClaimProviderWith(StringRedisTemplate template) {
+        ObjectProvider<StringRedisTemplate> provider = org.mockito.Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(template);
+        return provider;
     }
 
     private static NotificationDispatchMessage message() {
@@ -708,5 +725,73 @@ class ExternalNotificationDispatcherTest {
             assertTrue(!n.contains("deliver") && !n.contains("receipt") && !n.contains("arrive"),
                     () -> "notification_log 出现了投递/回执列：" + f.getName() + " ⇒ SENT 的语义必须重新定义");
         }
+    }
+
+    @Test
+    void dispatch_wechatOfficial_sendSkippedWhenExtClaimHeldByConcurrentSender() {
+        // WA-024：SETNX 声明锁被并发发送方持有 → 视为并发重复，跳过发送（双层防重第二层生效）。
+        ExternalNotificationDispatcher dispatcher = new ExternalNotificationDispatcher(
+                logRepository, userInfoRepository, templateRepository,
+                weChatMiniAppClient, WECHAT_PROPS, weChatOfficialAccountClient, OFFICIAL_PROPS, smsSender,
+                new NotifyChannelSwitchService(org.mockito.Mockito.mock(SystemConfigService.class),
+                        new NotificationProperties(true, false, false)),
+                aliyunSmsSender, extClaimProviderWith(redisTemplate));
+        when(redisTemplate.opsForValue()).thenReturn(claimOps);
+        when(claimOps.setIfAbsent(org.mockito.ArgumentMatchers.startsWith("aicabinet:notify:ext-claim:"),
+                eq("SENDING"), any())).thenReturn(false);
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
+
+        dispatcher.dispatch(message());
+
+        verify(weChatOfficialAccountClient, never()).sendTemplateMessage(anyString(), anyString(), anyMap(),
+                anyString(), any(), anyString(), anyBoolean());
+        verify(logRepository, never()).save(any());
+    }
+
+    @Test
+    void dispatch_wechatOfficial_claimAcquiredThenSendFailure_releasesClaimForRetry() {
+        // WA-024：拿到声明锁但发送未成功 → 删除声明 key 允许后续重试。
+        ExternalNotificationDispatcher dispatcher = new ExternalNotificationDispatcher(
+                logRepository, userInfoRepository, templateRepository,
+                weChatMiniAppClient, WECHAT_PROPS, weChatOfficialAccountClient, OFFICIAL_PROPS, smsSender,
+                new NotifyChannelSwitchService(org.mockito.Mockito.mock(SystemConfigService.class),
+                        new NotificationProperties(true, false, false)),
+                aliyunSmsSender, extClaimProviderWith(redisTemplate));
+        when(redisTemplate.opsForValue()).thenReturn(claimOps);
+        when(claimOps.setIfAbsent(org.mockito.ArgumentMatchers.startsWith("aicabinet:notify:ext-claim:"),
+                eq("SENDING"), any())).thenReturn(true);
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
+        when(weChatOfficialAccountClient.sendTemplateMessage(anyString(), anyString(), anyMap(),
+                anyString(), any(), anyString(), anyBoolean())).thenReturn(false);
+
+        dispatcher.dispatch(message());
+
+        verify(redisTemplate).delete(org.mockito.ArgumentMatchers.startsWith("aicabinet:notify:ext-claim:"));
+        ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository).save(captor.capture());
+        assertEquals("FAILED", captor.getValue().getStatus());
+    }
+
+    @Test
+    void dispatch_wechatOfficial_redisUnavailable_failOpenAndSend() {
+        // WA-024：Redis 不可用 fail-open——声明锁跳过，直接发送（保持既有可用性）。
+        ExternalNotificationDispatcher dispatcher = new ExternalNotificationDispatcher(
+                logRepository, userInfoRepository, templateRepository,
+                weChatMiniAppClient, WECHAT_PROPS, weChatOfficialAccountClient, OFFICIAL_PROPS, smsSender,
+                new NotifyChannelSwitchService(org.mockito.Mockito.mock(SystemConfigService.class),
+                        new NotificationProperties(true, false, false)),
+                aliyunSmsSender, extClaimProviderWith(redisTemplate));
+        when(redisTemplate.opsForValue()).thenReturn(claimOps);
+        when(claimOps.setIfAbsent(anyString(), eq("SENDING"), any()))
+                .thenThrow(new IllegalStateException("redis down"));
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
+        when(weChatOfficialAccountClient.sendTemplateMessage(anyString(), anyString(), anyMap(),
+                anyString(), any(), anyString(), anyBoolean())).thenReturn(true);
+
+        dispatcher.dispatch(message());
+
+        verify(weChatOfficialAccountClient).sendTemplateMessage(anyString(), anyString(), anyMap(),
+                anyString(), any(), anyString(), anyBoolean());
+        verify(logRepository).save(any());
     }
 }

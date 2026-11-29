@@ -159,6 +159,29 @@ class MerchantWithdrawFundingRetryTest {
     }
 
     @Test
+    void withdrawFailedNotificationCarriesRealFailureReason() {
+        // WA-025：站内信 body / 运营台应看到真实失败原因，不再归一化成「其他原因」；
+        // 微信卡片侧枚举由 ExternalNotificationDispatcher.withdrawFailureEnum 映射。
+        MerchantWithdrawRequest request = candidate("FAILED");
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
+        when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
+        when(userMerchantRepository.findActiveByMerchantId("M-1"))
+                .thenReturn(List.of(new OpsUserMerchant(101L, "M-1")));
+        when(payoutService.payout(any(), any(), any())).thenReturn(
+                MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
+                        "微信转账失败 code=SENDNUM_LIMIT 提现次数超限"));
+
+        service.retryFundingBlockedWithdraws();
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> params =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(notificationService).send(eq("MERCHANT"), eq(101L), eq("M-1"),
+                eq("merchant_withdraw_failed"), params.capture(), eq("WITHDRAW_FAILED"), eq("1"));
+        assertEquals("微信转账失败 code=SENDNUM_LIMIT 提现次数超限", params.getValue().get("failureReason"));
+    }
+
+    @Test
     void fundingRetry_notEnoughAfterFirstAttemptDoesNotNotifyAgain() {
         MerchantWithdrawRequest request = candidate("FAILED");
         request.setPayoutRetryCount(1);

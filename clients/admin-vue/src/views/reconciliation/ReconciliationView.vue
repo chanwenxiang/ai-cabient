@@ -311,6 +311,14 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <!-- WA-035：账单 CSV 原文（服务端已反解 JSONB 字符串字面量），供肉眼比对；
+                 截断提示走全局原生 title（table-cell-native-title），不用 EP 浮层 tooltip -->
+            <el-table-column
+              prop="rawDetail"
+              label="账单原文"
+              min-width="220"
+              class-name="col-text"
+            />
             <template #empty>
               <el-empty v-if="detailHydrated" description="无明细行" :image-size="48" />
             </template>

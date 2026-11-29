@@ -1162,8 +1162,14 @@ public class OrderPaymentService {
             refreshCallerOrder(order);
             clawbackPointsQuietly(prep.userId(), prep.refundCents(), prep.orderId(), prep.idemKey());
             if (notificationService != null) {
+                // WA-063：通知键必须与 finalize/续跑路径同一把（prep.refundContext().resumeToken()，
+                // 无上下文时用 idemKey）——本方法也承载按行部分退款（SettlementPartialRefundService 传入
+                // PARTIAL context），旧默认 FULL:orderId 会让同单第二笔部分退款的通知被语义幂等吞掉；
+                // 渠道路径 finalizeLiveOrderRefund 已用该键发过，同键重放由站内信 insertIgnore 收敛，不会双发。
                 notificationService.notifyRefundAfterCommit(prep.userId(), prep.orderId(),
-                        prep.refundCents(), true);
+                        prep.refundCents(), true,
+                        prep.refundContext() != null
+                                ? prep.refundContext().resumeToken() : prep.idemKey());
             }
             return true;
         } catch (ResponseStatusException e) {

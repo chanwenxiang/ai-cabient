@@ -11,9 +11,16 @@ import java.time.YearMonth;
 /**
  * 商户月度结算单重建调度（CB-020 ②）。
  *
- * <p>每日 02:40（对账 01:30 之后）重建「上月 + 本月」两张账期：上月为关账终值，
- * 本月为滚动快照。错峰在 reconciliation（01:30）之后，避免与资金域任务抢连接池
+ * <p>每日 02:40 重建「上月 + 本月」两张账期：上月为关账终值，
+ * 本月为滚动快照。错峰在资金域任务之后，避免与资金域任务抢连接池
  * （铁律：@Scheduled 并发数 ≤ Hikari 池上限）。</p>
+ *
+ * <p>WA-032：对账（ReconciliationScheduler）已从 01:30 改为 <b>10:30 主跑 + 14:30 重试</b>
+ * （MA-406，微信 tradebill 次日 9 点后才生成，01:30 拉昨日账单必 500）。本任务 02:40
+ * 与对账不再有「先对账后建单」的时序关系，但<b>无数据依赖</b>：结算单重建读的是
+ * 订单/分账（order_revenue_split 按订单 created_at 聚合），不读 payment_reconciliation 表。
+ * 唯一影响是<b>月末差异感知滞后一天</b>：月末最后一天 10:30 对账发现的差异，要到
+ * 次日 02:40 的重建才会进上月关账终值 —— 运营核对上月账单时注意此窗口。</p>
  */
 @Component
 public class MerchantSettlementBillScheduler {

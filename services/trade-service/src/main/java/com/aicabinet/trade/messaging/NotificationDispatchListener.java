@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.LongConsumer;
 import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -30,6 +31,10 @@ public class NotificationDispatchListener {
     private static final String DEDUPE_KEY_PREFIX = "aicabinet:notify:dispatch:";
     private static final Duration PROCESSING_TTL = Duration.ofMinutes(5);
     private static final Duration DONE_TTL = Duration.ofHours(24);
+
+    /** WA-021：BUSY 时另一实例仍在处理同一消息，改为有界等待重查（每 2s 一次，最多 30 次 ≈ 60s）再放弃。 */
+    static final Duration BUSY_WAIT_INTERVAL = Duration.ofSeconds(2);
+    static final int BUSY_MAX_WAIT_ATTEMPTS = 30;
 
     /** 仅 DONE 视为重复；PROCESSING 未过期返回 2 让 Kafka 重试，崩溃后 TTL 到期可重新抢占。旧版字面 1 允许重抢，由渠道 SENT 日志兜底防双发。 */
     private static final String CLAIM_LUA =
@@ -56,13 +61,23 @@ public class NotificationDispatchListener {
     private final ExternalNotificationDispatcher dispatcher;
     private final ObjectMapper objectMapper;
     private final RedissonClient redisson;
+    /** 等待间隔睡眠（毫秒）；仅单测注入 no-op 实现，生产走 Thread.sleep。 */
+    private final LongConsumer sleeper;
 
     public NotificationDispatchListener(ExternalNotificationDispatcher dispatcher,
                                         ObjectMapper objectMapper,
                                         RedissonClient redisson) {
+        this(dispatcher, objectMapper, redisson, NotificationDispatchListener::sleepMillis);
+    }
+
+    NotificationDispatchListener(ExternalNotificationDispatcher dispatcher,
+                                 ObjectMapper objectMapper,
+                                 RedissonClient redisson,
+                                 LongConsumer sleeper) {
         this.dispatcher = dispatcher;
         this.objectMapper = objectMapper;
         this.redisson = redisson;
+        this.sleeper = sleeper;
     }
 
     @KafkaListener(topics = KafkaTopics.NOTIFY_DISPATCH_REQUEST, groupId = "trade-service")
@@ -80,7 +95,21 @@ public class NotificationDispatchListener {
             return;
         }
         if (claim == Claim.BUSY) {
-            throw new IllegalStateException("notification dispatch still processing sha256=" + sha256Hex(payload));
+            // WA-021：BUSY 说明另一实例仍在处理同一条消息（PROCESSING 槽 5min TTL 未过期）。
+            // 旧逻辑直接抛错，Kafka 约 2 秒内的重投会继续撞 PROCESSING，3 次后进 DLT 造成通知丢失。
+            // 改为有界等待重查：每 2 秒重新 claim 一次，最多 30 次（约 60 秒）；
+            // 期间槽位变 DONE 则按重复消息跳过；变 ACQUIRED 则用新 owner 接管继续处理；
+            // 超过 60 秒仍 BUSY 才保持原抛错语义（交给 Kafka 后续重试 / DLT）。
+            BusyWaitResult waited = waitBusyClaim(key);
+            claim = waited.claim();
+            if (claim == Claim.DONE) {
+                log.info("notification dispatch duplicated after busy wait, skip sha256={}", sha256Hex(payload));
+                return;
+            }
+            if (claim == Claim.BUSY) {
+                throw new IllegalStateException("notification dispatch still processing sha256=" + sha256Hex(payload));
+            }
+            owner = waited.owner();
         }
         try {
             NotificationDispatchMessage msg = objectMapper.readValue(payload, NotificationDispatchMessage.class);
@@ -107,6 +136,40 @@ public class NotificationDispatchListener {
         return Claim.BUSY;
     }
 
+    /**
+     * WA-021 有界等待：对 BUSY 槽位每 {@link #BUSY_WAIT_INTERVAL} 重新 claim 一次，最多 {@link #BUSY_MAX_WAIT_ATTEMPTS} 次。
+     * 每次重 claim 使用新的 owner UUID；等待期间变 DONE 返回 {@code claim=DONE}（调用方按重复消息跳过），
+     * 变 ACQUIRED 返回 {@code claim=ACQUIRED} 及新 owner；Redis 访问失败按仍 BUSY 继续等待，最终超时返回 {@code claim=BUSY}。
+     */
+    private BusyWaitResult waitBusyClaim(String key) {
+        for (int attempt = 1; attempt <= BUSY_MAX_WAIT_ATTEMPTS; attempt++) {
+            sleeper.accept(BUSY_WAIT_INTERVAL.toMillis());
+            String owner = UUID.randomUUID().toString();
+            try {
+                Claim claim = claim(key, owner);
+                if (claim != Claim.BUSY) {
+                    return new BusyWaitResult(claim, owner);
+                }
+            } catch (Exception e) {
+                log.warn("notification dispatch busy wait re-claim failed, attempt={}/{}", attempt, BUSY_MAX_WAIT_ATTEMPTS, e);
+            }
+        }
+        return new BusyWaitResult(Claim.BUSY, null);
+    }
+
+    private static void sleepMillis(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("notification dispatch busy wait interrupted", e);
+        }
+    }
+
+    /** BUSY 等待结果：{@code claim=ACQUIRED} 时 {@code owner} 为本次接管的新 owner，其余情况为 null。 */
+    private record BusyWaitResult(Claim claim, String owner) {
+    }
+
     private void markDone(String key, String owner) {
         Long result = eval(MARK_DONE_LUA, key, owner, String.valueOf(DONE_TTL.toMillis()));
         if (result == null || result != 1) {
@@ -118,7 +181,8 @@ public class NotificationDispatchListener {
         try {
             eval(RELEASE_LUA, key, owner);
         } catch (Exception releaseError) {
-            log.error("failed to release dispatch dedupe key sha256={}", sha256Hex(key), releaseError);
+            // key 本身已是 sha256Hex(payload) 的结果，直接打 key 便于用日志反查 Redis 里的去重槽（WA-028）。
+            log.error("failed to release dispatch dedupe key sha256={}", key, releaseError);
         }
     }
 

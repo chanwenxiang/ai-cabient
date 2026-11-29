@@ -22,6 +22,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
@@ -124,6 +125,56 @@ class MerchantDevicePortalServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertTrue(ex.getReason().contains("-30"));
+    }
+
+    // ── WA-050：设温对将邑 501 明确拒绝原样透传，其余异常保持友好文案 ───────────
+
+    @Test
+    void updateDeviceSettings_jiangyi501Refusal_rethrownAsIs() {
+        when(distributedLockService.tryLock(
+                DeviceAssetService.deviceAssetLockKey("CAB-MP"), 60L, 5L))
+                .thenReturn(true);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-MP");
+        device.setDeviceName("柜机");
+        device.setOnlineStatus("ONLINE");
+        when(deviceRepository.findByIdForUpdate("CAB-MP")).thenReturn(java.util.Optional.of(device));
+        ResponseStatusException refusal = new ResponseStatusException(
+                HttpStatus.NOT_IMPLEMENTED, "将邑柜不支持远程调温");
+        org.mockito.Mockito.doThrow(refusal).when(deviceServiceClient).requestSetTargetTemp(
+                org.mockito.ArgumentMatchers.eq("CAB-MP"), org.mockito.ArgumentMatchers.eq(5));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateDeviceSettings(1L, "CAB-MP",
+                        new UpdateMerchantDeviceSettingsRequest(null, null, null, 5, null)));
+
+        // WA-050：准确状态 +「该柜型不支持…」原因原样上抛，不能被吞成笼统文案
+        assertSame(refusal, ex);
+        assertEquals(HttpStatus.NOT_IMPLEMENTED, ex.getStatusCode());
+        assertEquals("将邑柜不支持远程调温", ex.getReason());
+    }
+
+    @Test
+    void updateDeviceSettings_genericDispatchFailure_keepsFriendlyMessage() {
+        when(distributedLockService.tryLock(
+                DeviceAssetService.deviceAssetLockKey("CAB-MP"), 60L, 5L))
+                .thenReturn(true);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-MP");
+        device.setDeviceName("柜机");
+        device.setOnlineStatus("ONLINE");
+        when(deviceRepository.findByIdForUpdate("CAB-MP")).thenReturn(java.util.Optional.of(device));
+        org.mockito.Mockito.doThrow(new RuntimeException("connection reset"))
+                .when(deviceServiceClient).requestSetTargetTemp(
+                        org.mockito.ArgumentMatchers.eq("CAB-MP"),
+                        org.mockito.ArgumentMatchers.eq(5));
+
+        var dto = service.updateDeviceSettings(1L, "CAB-MP",
+                new UpdateMerchantDeviceSettingsRequest(null, null, null, 5, null));
+
+        // 非 RSE 的普通异常走既有友好文案分支（不把底层堆栈裸给商户）
+        assertFalse(dto.tempCommandSent());
+        assertEquals("设置已保存，柜机指令下发失败（请确认 device-service 在线）", dto.tempCommandMessage());
     }
 
     // ---------- 盘点开门 / 开门柜盘点（2026-10-28） ----------

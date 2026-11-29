@@ -725,6 +725,10 @@ public class FileAttachmentService {
         } catch (ImageMetadataStripper.OversizedImageException e) {
             // R15-L2：解压炸弹（小文件声明超大像素）在解码前拒收，避免单请求打爆堆
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            // WA-055：伪造/损坏图片（声明 image/* 却解不出图）fail-closed 拒收为 400，
+            // 与本文件其它校验失败（类型白名单/尺寸上限）同一口径，不再宽容入库
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
     }
 

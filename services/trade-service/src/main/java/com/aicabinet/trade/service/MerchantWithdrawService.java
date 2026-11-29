@@ -226,7 +226,7 @@ public class MerchantWithdrawService {
                         refId,
                         operatorId,
                         "商户调账 " + merchant.getMerchantName() + " ¥"
-                                + String.format(Locale.ROOT, "%.2f", amountCents / 100.0));
+                                + yuan(amountCents));
             }
             return toAccountDto(requireMerchant(merchantId));
         });
@@ -517,6 +517,8 @@ public class MerchantWithdrawService {
     @Transactional
     public PayoutGate persistWithdrawApplication(Merchant merchant, long amountCents, String requestNo,
                                                  Long submitterUserId) {
+        // CONCURRENCY: requestNo 唯一索引（uk_merchant_withdraw_request_no，V139）兜底并发重放——
+        // 并发双击同号时后到者 insert 撞唯一约束回滚；余额冻结走 WalletEngine 钱包行级条件扣减。
         // R2-B2：幂等回放查询必须在 validateAmount **之前**。
         // 首笔已冻结入库、客户端 20s 超时按设计保留 requestNo 重试 —— 此时余额已被自己冻结，
         // validateAmount 必然报「可用余额不足/超限额」，前端当业务失败清键，等于幂等契约在最常见
@@ -580,7 +582,7 @@ public class MerchantWithdrawService {
                     String.valueOf(request.getRequestId()),
                     submitterUserId,
                     "商户提现 " + request.getRequestNo() + " ¥"
-                            + String.format(Locale.ROOT, "%.2f", amountCents / 100.0));
+                            + yuan(amountCents));
             return PayoutGate.done(toDto(request));
         }
         request.setStatus(STATUS_APPROVED);
@@ -743,10 +745,11 @@ public class MerchantWithdrawService {
                             BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
                             "备付不足自动重试超限（" + current.getPayoutRetryCount()
                                     + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
+                    // 🔴 收尾消息不得携带原始 blockReason（含 NOT_ENOUGH/备付金不足 关键词会命中
+                    //    isFundingFailure ⇒ 又排下一次重试，收尾永远收不住）；原因只进审计留痕。
                     self.finalizePayout(current.getRequestId(),
                             MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
-                                    "备付恢复自动重试已达上限，停止自动重试转人工处理（最后原因="
-                                            + current.getLastPayoutBlockReason() + "）"));
+                                    "备付恢复自动重试已达上限，停止自动重试转人工处理"));
                     return 1;
                 });
             } catch (Exception e) {
@@ -984,7 +987,9 @@ public class MerchantWithdrawService {
             params.put("receivedAmount", yuan(Math.max(0L, amount - fee)));
             params.put("account", account);
             params.put("requestTime", requestTime);
-            params.put("failureReason", success ? "" : normalizeWithdrawFailureReason(failureMessage));
+            // WA-025：站内信 body 与运营台都该看到真实失败原因（trim，null→""），不再归一化成「其他原因」；
+            // 微信卡片侧由 ExternalNotificationDispatcher.withdrawFailureEnum 映射成已过审枚举，不会把长中文塞进卡片。
+            params.put("failureReason", success ? "" : realWithdrawFailureReason(failureMessage));
             for (OpsUserMerchant bind : binds) {
                 if (bind.getUserId() == null) {
                     continue;
@@ -1007,6 +1012,15 @@ public class MerchantWithdrawService {
         } catch (Exception e) {
             log.warn("withdraw notification dispatch failed requestId={}", request.getRequestId(), e);
         }
+    }
+
+    /**
+     * WA-025：通知参数传真实失败原因（trim，null→""）——47003 省略字段恢复后站内信/运营台能看到原始原因。
+     * 历史上的 normalizeWithdrawFailureReason 只服务微信卡片枚举映射，卡片侧映射现在收口在
+     * ExternalNotificationDispatcher.withdrawFailureEnum；本方法保留供其它调用方继续使用。
+     */
+    private static String realWithdrawFailureReason(String message) {
+        return message == null ? "" : message.trim();
     }
 
     /** 与「提现失败提醒」模板审核通过的枚举逐字对齐；未过审原因归入可用大类。 */
@@ -1201,11 +1215,11 @@ public class MerchantWithdrawService {
     private void validateAmount(String merchantId, long amountCents, PayoutAccount payeeAccount) {
         if (amountCents < policy.merchantMinAmountCents()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "最低提现 " + (policy.merchantMinAmountCents() / 100.0) + " 元");
+                    "最低提现 " + yuan(policy.merchantMinAmountCents()) + " 元");
         }        // V307 补单笔上限：原先只控下限与单日，运营手工输入大额无代码层拦截
         if (policy.merchantMaxAmountCents() > 0 && amountCents > policy.merchantMaxAmountCents()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "单笔提现上限 " + (policy.merchantMaxAmountCents() / 100.0) + " 元");
+                    "单笔提现上限 " + yuan(policy.merchantMaxAmountCents()) + " 元");
         }
         MerchantWalletAccount account = merchantWalletService.ensureAccount(merchantId);
         long available = value(account.getBalanceCents()) - value(account.getFrozenCents());
@@ -1282,8 +1296,14 @@ public class MerchantWithdrawService {
         }
     }
 
+    /**
+     * WA-026：分→元的仓内标准单源实现。此前这里是 double 除法（cents / 100.0 再
+     * String.format），与仓内其它路径（BigDecimal.valueOf(cents, 2).toPlainString()）
+     * 两套并存；统一收敛到 BigDecimal 保两位小数、无浮点误差，且 500 分输出 "5.00"
+     * 而非 double 的 "5.0"。
+     */
     private static String yuan(long cents) {
-        return String.format(Locale.ROOT, "%.2f", cents / 100.0);
+        return BigDecimal.valueOf(cents, 2).toPlainString();
     }
 
     /**

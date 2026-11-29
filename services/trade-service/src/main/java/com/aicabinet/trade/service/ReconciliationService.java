@@ -404,7 +404,9 @@ public class ReconciliationService {
     private PaymentPlatformBillLineDto toLineDto(PaymentPlatformBillLine line) {
         return new PaymentPlatformBillLineDto(
                 line.getLineId(), line.getPlatformTradeNo(), line.getMerchantOrderNo(),
-                line.getAmountCents(), line.getTradeTime(), line.getTradeType(), line.isMatched()
+                line.getAmountCents(), line.getTradeTime(), line.getTradeType(), line.isMatched(),
+                // WA-035：读侧把 JSONB 字符串字面量反解回 CSV 原文，运营肉眼比对不再见引号转义
+                PlatformBillLine.unwrapRawDetail(line.getRawDetail())
         );
     }
 

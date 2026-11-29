@@ -416,8 +416,10 @@ public class DisputeService {
                 "ORDER", order.getOrderId(),
                 "refund=" + outcome.refundedCents() + "; status=" + outcome.status()
                         + "; restore=" + outcome.anyInventoryRestored() + "; reason=" + reason);
+        // WA-063：通知键带本次退款金额——同单同行集指纹的多轮部分退款互不吞通知（续跑 resumeToken 不受影响）。
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), outcome.refundedCents(),
-                RefundResumeService.partialToken(order.getOrderId(), request.lines()));
+                RefundResumeService.partialNotificationToken(order.getOrderId(), request.lines(),
+                        outcome.refundedCents()));
         String hint = outcome.anyInventoryRestored() ? "（含回库行）" : "（未回库/仅退款）";
         String message = (outcome.status().equals(CabinetConstants.ORDER_STATUS_REFUNDED) ? "退款成功" : "部分退款成功")
                 + "，已退回 ¥" + String.format("%.2f", outcome.refundedCents() / 100.0)

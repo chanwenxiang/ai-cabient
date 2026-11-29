@@ -92,6 +92,38 @@ class NotificationDispatchOutboxServiceTest {
     }
 
     @Test
+    void dispatchDue_retryBelowMax_stillBacksOff() throws Exception {
+        // WA-022：第 9 次失败（retryCount=8，+1=9 < 10）仍走退避重试，不进 DEAD。
+        NotificationDispatchOutbox row = row();
+        row.setRetryCount(8);
+        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.findById(row.getId())).thenReturn(row);
+        when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
+        when(externalDispatcher.dispatchSuccessful(any())).thenReturn(false);
+
+        service.dispatchDue();
+
+        verify(outboxRepository).markFailed(eq(row.getId()), any(Instant.class), eq("外部渠道发送失败"));
+        verify(outboxRepository, never()).markDead(anyLong(), anyString());
+    }
+
+    @Test
+    void dispatchDue_retryAtMax_marksDeadTerminalState() throws Exception {
+        // WA-022：第 10 次失败（retryCount=9，+1=10 >= MAX_RETRY）转 DEAD 终态，不再安排重试。
+        NotificationDispatchOutbox row = row();
+        row.setRetryCount(9);
+        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.findById(row.getId())).thenReturn(row);
+        when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
+        when(externalDispatcher.dispatchSuccessful(any())).thenReturn(false);
+
+        service.dispatchDue();
+
+        verify(outboxRepository).markDead(eq(row.getId()), eq("外部渠道发送失败"));
+        verify(outboxRepository, never()).markFailed(anyLong(), any(), anyString());
+    }
+
+    @Test
     void dispatchDue_lockBusy_skipsWithoutSending() throws Exception {
         NotificationDispatchOutbox row = row();
         when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));

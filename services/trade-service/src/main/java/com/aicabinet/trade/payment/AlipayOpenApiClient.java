@@ -31,14 +31,28 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * 支付宝开放平台客户端（证书模式，CB-064）。
+ *
+ * <p>WA-065：{@link AlipayClient} 按（appId, privateKey）配置指纹缓存复用。此前每次
+ * {@code executeAs} 都 {@code new DefaultAlipayClient(new CertAlipayRequest(...))}，
+ * 每个请求重读三份证书文件，chargeOrder 事务内同步链路被无谓拉长。证书路径/私钥全部
+ * 来自 env/properties，进程生命周期内不变——证书轮换走「改 env + 重启进程」语义，
+ * 缓存按进程内配置指纹隔离，无需失效逻辑。</p>
+ */
 @Component
 public class AlipayOpenApiClient {
+
+    /** 配置指纹：同指纹复用同一 client 实例。 */
+    private record ClientFingerprint(String appId, String privateKey) {}
 
     private final AlipayProperties properties;
     private final ObjectMapper alipayMapper = new ObjectMapper()
             .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
     private final RestClient restClient;
+    private final ConcurrentHashMap<ClientFingerprint, AlipayClient> clientCache = new ConcurrentHashMap<>();
 
     public AlipayOpenApiClient(AlipayProperties properties) {
         this.properties = properties;
@@ -68,7 +82,7 @@ public class AlipayOpenApiClient {
     private JsonNode executeAs(String appId, String privateKey, String method,
                                Map<String, Object> bizContent, String returnUrl) {
         requireConfigured(appId, privateKey);
-        AlipayClient client = newClient(appId, privateKey);
+        AlipayClient client = cachedClient(appId, privateKey);
         return switch (method) {
             case "alipay.trade.create" -> {
                 AlipayTradeCreateRequest request = new AlipayTradeCreateRequest();
@@ -118,7 +132,7 @@ public class AlipayOpenApiClient {
         AlipaySystemOauthTokenRequest request = new AlipaySystemOauthTokenRequest();
         request.setGrantType("authorization_code");
         request.setCode(authCode);
-        AlipaySystemOauthTokenResponse response = execute(newClient(appId, privateKey), request);
+        AlipaySystemOauthTokenResponse response = execute(cachedClient(appId, privateKey), request);
         if ((response.getAccessToken() == null || response.getAccessToken().isBlank())
                 && (response.getUserId() == null || response.getUserId().isBlank())) {
             throw new IllegalStateException("alipay oauth empty token");
@@ -141,7 +155,7 @@ public class AlipayOpenApiClient {
     public String buildPagePayFormHtml(String method, Map<String, Object> bizContent,
                                        String returnUrl, String notifyUrlOverride) {
         requireConfigured(properties.appId(), properties.privateKey());
-        AlipayClient client = newClient(properties.appId(), properties.privateKey());
+        AlipayClient client = cachedClient(properties.appId(), properties.privateKey());
         String notifyUrl = notifyUrlOverride != null && !notifyUrlOverride.isBlank()
                 ? notifyUrlOverride.trim()
                 : properties.notifyUrl();
@@ -158,6 +172,17 @@ public class AlipayOpenApiClient {
         return response.getBody();
     }
 
+    /**
+     * WA-065：按配置指纹取缓存 client；未命中时才走 {@link #newClient} 构建
+     * （构建读取三份证书文件，代价高，进程内只做一次）。构建失败不落缓存，
+     * 下次调用会重试。
+     */
+    AlipayClient cachedClient(String appId, String privateKey) {
+        return clientCache.computeIfAbsent(new ClientFingerprint(appId, privateKey),
+                k -> newClient(k.appId(), k.privateKey()));
+    }
+
+    /** 包级可见构建点：仅供单测 stub/断言，业务路径一律走 {@link #cachedClient}。 */
     AlipayClient newClient(String appId, String privateKey) {
         try {
             CertAlipayRequest request = new CertAlipayRequest();

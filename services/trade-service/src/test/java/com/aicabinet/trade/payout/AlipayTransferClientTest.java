@@ -155,6 +155,28 @@ class AlipayTransferClientTest {
         assertFalse(pending.orElseThrow().failed());
     }
 
+    /** WA-065：同配置指纹下打款+查单复用同一 client（newClient 只构建一次）。 */
+    @Test
+    void cachedClient_reusesInstanceAcrossCalls() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(true, "SUCCESS", "ORDER-1", null));
+        AlipayFundTransCommonQueryResponse query = new AlipayFundTransCommonQueryResponse();
+        query.setCode("10000");
+        query.setStatus("SUCCESS");
+        query.setOrderId("ORDER-1");
+        when(alipayClient.certificateExecute(any(com.alipay.api.request.AlipayFundTransCommonQueryRequest.class)))
+                .thenReturn(query);
+
+        client.transfer(command());
+        client.queryBill("MW0000000042");
+
+        Mockito.verify(client, Mockito.times(1)).newClient();
+        Mockito.verify(alipayClient, Mockito.times(1))
+                .certificateExecute(any(AlipayFundTransUniTransferRequest.class));
+        Mockito.verify(alipayClient, Mockito.times(1))
+                .certificateExecute(any(com.alipay.api.request.AlipayFundTransCommonQueryRequest.class));
+    }
+
     private static AlipayFundTransUniTransferResponse response(boolean success, String status,
                                                                 String orderId, String subCode) {
         AlipayFundTransUniTransferResponse response = new AlipayFundTransUniTransferResponse();

@@ -433,6 +433,41 @@ class MerchantDailyIncomeNotifySchedulerTest {
     }
 
     @Test
+    void dailyReportRetryOnlyResendsFailedMerchantsWithoutSent() {
+        // WA-027 当日补跑：只推「FAILED 且商户级无 SENT」的商户（merchantsWithFailedReports 反查）；
+        // 数据与主跑同源（aggregateSales），补跑集合里昨日零成交的商户按 0 元补报，结果交回 notifier 落 FAILED/SENT。
+        var splitRepo = mock(com.aicabinet.trade.mapper.OrderRevenueSplitMapper.class);
+        when(splitRepo.selectList(any())).thenReturn(List.of(split("M1", "ACCRUED", 10_000L)));
+        var notifier = mock(com.aicabinet.trade.service.MerchantDailyReportNotifier.class);
+        when(notifier.merchantsWithFailedReports("2026-10-15")).thenReturn(List.of("M1", "M-NO-SALES"));
+        when(notifier.send(any(com.aicabinet.trade.service.MerchantDailyReportNotifier.MerchantDailyReport.class)))
+                .thenReturn(new MerchantDailyReportNotifier.DeliveryResult(1, 0, 0),
+                        new MerchantDailyReportNotifier.DeliveryResult(0, 1, 0));
+        var svc = new MerchantDailyIncomeNotifyScheduler(
+                mock(com.aicabinet.trade.mapper.MerchantMapper.class), splitRepo,
+                mock(com.aicabinet.trade.service.NotificationService.class),
+                mock(com.aicabinet.trade.mapper.NotificationLogMapper.class),
+                mock(com.aicabinet.trade.service.ScheduledTaskService.class),
+                mock(com.aicabinet.trade.mapper.DeviceInfoMapper.class),
+                mock(com.aicabinet.trade.mapper.MerchantFeeLedgerMapper.class),
+                mock(com.aicabinet.trade.service.MerchantWalletService.class),
+                configWithLockDays("7"),
+                mock(com.aicabinet.trade.service.DeviceSalesLockService.class),
+                walletArrearsService(), notifier);
+
+        var outcome = svc.retryFailedWechatReports(java.time.LocalDate.of(2026, 10, 15));
+
+        assertEquals(1, outcome.sent());
+        assertEquals(1, outcome.failed());
+        var report = org.mockito.ArgumentCaptor.forClass(
+                com.aicabinet.trade.service.MerchantDailyReportNotifier.MerchantDailyReport.class);
+        verify(notifier, times(2)).send(report.capture());
+        assertEquals("2026-10-15", report.getAllValues().get(0).bizId());
+        assertEquals(10_000L, report.getAllValues().get(0).salesCents());
+        assertEquals(0L, report.getAllValues().get(1).salesCents(), "零成交商户按 0 元补报（与主跑同口径）");
+    }
+
+    @Test
     void feeChargeFailureIsCountedAndFeeShowsActualZero() {
         // 扣款抛异常（钱没扣、行没写）：通知仍照发，但 fee 取流水=0，且失败数冒泡给运营台执行记录——
         // 不许再出现「商户看到 0.00 费用、没人知道那是漏扣」的静默态。

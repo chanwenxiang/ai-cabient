@@ -24,6 +24,8 @@
  *   I 零销售日也要发：两个任务的商户集合都必须过 mergeDeviceMerchants（有柜机但昨日零成交
  *     补一条 0 元），且该集合只能来自设备表枚举——「有成交才发」等于商户没成交的日子
  *     什么都收不到，分不清「没生意」和「通知坏了」（2026-11-20 改判）
+ *   J 当日补跑（WA-027）：日报直连渠道不走 outbox，主跑失败必须当日还有一轮有界补发；
+ *     补跑目标=存在 FAILED 且商户级无 SENT（不能全量重扫），且必须走 dailyReportNotifier.send
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -265,6 +267,29 @@ export function merchantDailyReportProblems({ notifier, scheduler, placeholders 
         `${label}的商户集合没过 mergeDeviceMerchants：昨日零成交的有柜商户收不到日报（只发有成交的）`
       );
     }
+  }
+
+  // J 当日补跑（WA-027）：日报直连渠道不走 outbox，主跑失败必须当日还有一轮有界补发。
+  //   补跑必须按「存在 FAILED 且商户级无 SENT」筛选目标（不能全量重扫/重发），且必须
+  //   走 dailyReportNotifier.send（幂等/失败可见性/开关语义收口在一处，另起炉灶必失控）。
+  if (!/merchantsWithFailedReports\s*\(/.test(n)) {
+    problems.push(
+      '日报发出端没有 merchantsWithFailedReports：当日补跑无法筛选「FAILED 且无 SENT」的商户'
+    );
+  }
+  const retryBody = methodBody(s, 'DeliveryResult retryFailedWechatReports');
+  if (retryBody === null) {
+    problems.push('调度器没有当日补跑主体 retryFailedWechatReports（主跑失败当日无人补发）');
+  } else {
+    if (!/merchantsWithFailedReports\s*\(/.test(retryBody)) {
+      problems.push('当日补跑没有按 merchantsWithFailedReports 筛选目标：会全量重扫/重发');
+    }
+    if (!/dailyReportNotifier\s*\.\s*send\s*\(/.test(retryBody)) {
+      problems.push('当日补跑绕过了 dailyReportNotifier.send：幂等与失败可见性语义失控');
+    }
+  }
+  if (!/retryYesterdayReport\s*\(/.test(s)) {
+    problems.push('调度器没有当日补跑调度入口 retryYesterdayReport');
   }
 
   return problems;

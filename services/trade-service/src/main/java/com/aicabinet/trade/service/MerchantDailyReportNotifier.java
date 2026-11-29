@@ -276,6 +276,48 @@ public class MerchantDailyReportNotifier {
         return c != null && c > 0;
     }
 
+    /**
+     * WA-027 当日补跑：找出当日主跑留下 FAILED 且没有任何 SENT 的商户（补跑目标集合）。
+     * 「不存在 SENT」按商户整体判断——该商户任一操作员已成功收到就不再整轮重发；
+     * 具体操作员级幂等仍由 {@link #send} 的 sentToday（只认 SENT）保证，失败日志不会挡重试。
+     */
+    public List<String> merchantsWithFailedReports(String bizId) {
+        List<NotificationLog> failedRows = notificationLogRepository.selectList(
+                Wrappers.<NotificationLog>lambdaQuery()
+                        .eq(NotificationLog::getTemplateCode, TEMPLATE_CODE)
+                        .in(NotificationLog::getChannel, List.of(CHANNEL, OFFICIAL_CHANNEL))
+                        .eq(NotificationLog::getAudience, AUDIENCE)
+                        .eq(NotificationLog::getBizType, BIZ_TYPE)
+                        .eq(NotificationLog::getBizId, bizId)
+                        .eq(NotificationLog::getStatus, "FAILED"));
+        java.util.Set<String> failedMerchantIds = new java.util.LinkedHashSet<>();
+        for (NotificationLog row : failedRows) {
+            if (row.getMerchantId() != null && !row.getMerchantId().isBlank()) {
+                failedMerchantIds.add(row.getMerchantId());
+            }
+        }
+        List<String> retryTargets = new java.util.ArrayList<>();
+        for (String merchantId : failedMerchantIds) {
+            if (!hasSentReport(merchantId, bizId)) {
+                retryTargets.add(merchantId);
+            }
+        }
+        return retryTargets;
+    }
+
+    /** 该商户当日是否已有任一外部渠道 SENT 行（商户级补跑完成判据）。 */
+    private boolean hasSentReport(String merchantId, String bizId) {
+        Long c = notificationLogRepository.selectCount(Wrappers.<NotificationLog>lambdaQuery()
+                .eq(NotificationLog::getTemplateCode, TEMPLATE_CODE)
+                .in(NotificationLog::getChannel, List.of(CHANNEL, OFFICIAL_CHANNEL))
+                .eq(NotificationLog::getAudience, AUDIENCE)
+                .eq(NotificationLog::getMerchantId, merchantId)
+                .eq(NotificationLog::getBizType, BIZ_TYPE)
+                .eq(NotificationLog::getBizId, bizId)
+                .eq(NotificationLog::getStatus, "SENT"));
+        return c != null && c > 0;
+    }
+
     private void saveLog(Long userId, MerchantDailyReport report, String channel, String clientMsgId,
                          String status) {
         // CONCURRENCY: append-only 通知日志；调用方受日报任务锁与 user×date 查重保护。

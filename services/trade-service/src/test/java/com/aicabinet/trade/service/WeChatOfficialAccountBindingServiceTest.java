@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -150,17 +150,16 @@ class WeChatOfficialAccountBindingServiceTest {
     }
 
     @Test
-    void completeMapsUniqueConflict() {
+    void completeBindsOfficialOpenIdIdempotently() {
         when(ticketStore.consume("state")).thenReturn(Optional.of(
                 new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_test", Instant.now().plusSeconds(300))));
         when(client.exchangeCodeForOpenId("code")).thenReturn("official-openid");
-        doThrow(new DuplicateKeyException("duplicate")).when(accountService)
-                .bindWxOfficialOpenId(100L, "gh_test", "official-openid");
 
-        ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service().complete("code", "state"));
+        // 同账号重复绑定走 UPDATE 覆盖、天然幂等（WA-020 清理死唯一约束后无冲突分支）。
+        service().complete("code", "state");
+        service().complete("code", "state");
 
-        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        verify(accountService, times(2)).bindWxOfficialOpenId(100L, "gh_test", "official-openid");
     }
 
     @Test

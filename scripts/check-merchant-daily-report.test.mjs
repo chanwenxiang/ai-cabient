@@ -178,4 +178,20 @@ const failedBlocksRetry = real.notifier.replace('.eq(NotificationLog::getStatus,
 assert(failedBlocksRetry !== real.notifier, '注入⑮锚点 SENT 状态过滤找不到');
 inject({ notifier: failedBlocksRetry }, '注入⑮失败挡重试', 'SENT');
 
+// ⑯ 当日补跑入口被摘掉（WA-027 回退）—— 主跑失败当日无人补发
+const noRetry = real.scheduler.replace(
+  'MerchantDailyReportNotifier.DeliveryResult retryFailedWechatReports(LocalDate yesterday)',
+  'void retryFailedWechatReportsRemoved(LocalDate yesterday)'
+);
+assert(noRetry !== real.scheduler, '注入⑯锚点 retryFailedWechatReports 找不到');
+inject({ scheduler: noRetry }, '注入⑯删补跑入口', '补跑');
+
+// ⑰ 当日补跑绕过 merchantsWithFailedReports 筛选 —— 全量重扫/重发
+const retryNoFilter = real.scheduler.replace(
+  'List<String> retryTargets = dailyReportNotifier.merchantsWithFailedReports(bizId);',
+  'List<String> retryTargets = java.util.List.of("M-1");'
+);
+assert(retryNoFilter !== real.scheduler, '注入⑰锚点 merchantsWithFailedReports 找不到');
+inject({ scheduler: retryNoFilter }, '注入⑰补跑无筛选', '筛选');
+
 console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / CRLF 绿 / 双渠道注入红 / 注释不误判）`);

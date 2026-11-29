@@ -43,6 +43,18 @@ fi
 SSH_OPTS=(-i "$PROD_SSH_KEY" -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o BatchMode=yes)
 SSH_CMD=("$PROD_USER@$PROD_HOST")
 
+# WA-054：本地内容哈希。GNU coreutils 优先（Linux/Actions runner），macOS 回退 shasum。
+# 两个都没有时输出空（调用方据此回退重新上传，fail-safe）。
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    return 1
+  fi
+}
+
 echo "── [0/7] 前置检查 ──"
 [ -f "$PROD_SSH_KEY" ] || { echo "❌ SSH 私钥不存在: $PROD_SSH_KEY"; exit 1; }
 # AU-185：compose 链引用的每个 -f 文件必须已入库（2026-10-13 部署时 prod-server.yml
@@ -72,12 +84,34 @@ echo "── [2/7] 上传 ${PROD_HOST} ──"
 # deploy job 撞 50min 超时被取消，孤儿 scp 残留）。加「同 SHA 同大小⇒跳过上传」：
 # 服务器已有完整同尺寸包（如人工从本机预传/上次部署残留完整包）时直接复用；
 # 尺寸不符（半截包）则覆盖重传，fail-closed 不认残包。
+# WA-054（2026-11-29）：同字节数 ≠ 同内容——人工预传极端场景可能同尺寸但内容损坏/被换。
+# 「同 SHA 同大小」仍是跳过上传的前置；满足前置后**追加内容校验**：本地/远端各算 sha256，
+# 一致才跳过；不一致或任一侧算不了哈希 ⇒ 回退重新上传覆盖（不 fail 整个部署——本地包由
+# git archive 现打、重传总能得到真包，fail-safe 而非 fail-closed）。
+LOCAL_SHA="$(sha256_of "$TARBALL" 2>/dev/null || true)"
 REMOTE_SIZE=$(ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" "stat -c %s /data/apps/prod-src-${SHA}.tar.gz 2>/dev/null || echo 0")
 LOCAL_SIZE=$(stat -c %s "$TARBALL")
+SKIP_UPLOAD=0
 if [ "$REMOTE_SIZE" = "$LOCAL_SIZE" ] && [ "$LOCAL_SIZE" != "0" ]; then
-  echo "✅ 服务器已有同 SHA 同大小（${LOCAL_SIZE} 字节）的源码包，跳过上传"
+  if [ -z "$LOCAL_SHA" ]; then
+    echo "⚠️ 本地无 sha256 工具（sha256sum/shasum），无法内容校验，回退重新上传"
+  else
+    REMOTE_SHA=$(ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" \
+      "sha256sum /data/apps/prod-src-${SHA}.tar.gz 2>/dev/null | cut -d' ' -f1 || true")
+    if [ -z "$REMOTE_SHA" ]; then
+      echo "⚠️ 服务器无法计算内容哈希（无 sha256sum 或文件不可读），回退重新上传"
+    elif [ "$REMOTE_SHA" = "$LOCAL_SHA" ]; then
+      echo "✅ 服务器已有同 SHA 同大小同内容（sha256=${LOCAL_SHA:0:12}…，${LOCAL_SIZE} 字节）的源码包，跳过上传"
+      SKIP_UPLOAD=1
+    else
+      echo "⚠️ 服务器同尺寸包内容不符（本地 ${LOCAL_SHA:0:12}… / 远端 ${REMOTE_SHA:0:12}…），重新上传覆盖"
+    fi
+  fi
 else
-  echo "上传 ${LOCAL_SIZE} 字节（服务器现有 ${REMOTE_SIZE}）…"
+  echo "（尺寸不符：本地 ${LOCAL_SIZE} / 服务器 ${REMOTE_SIZE}）"
+fi
+if [ "$SKIP_UPLOAD" != "1" ]; then
+  echo "上传 ${LOCAL_SIZE} 字节…"
   scp "${SSH_OPTS[@]}" -P "$PROD_PORT" "$TARBALL" "${SSH_CMD[0]}:/data/apps/prod-src-${SHA}.tar.gz"
   echo "✅ 上传完成"
 fi

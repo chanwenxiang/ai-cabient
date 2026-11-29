@@ -249,8 +249,11 @@ public class PayScoreOrderNotifyService {
                     order.getUserId(),
                     "order_paid",
                     java.util.Map.of("orderId", order.getOrderId(), "amount",
+                            // WA-026：stripTrailingZeros 会把 20.00 发成 "20"，与其它路径
+                            // （BigDecimal.valueOf(cents, 2).toPlainString() 保两位小数）不一致；
+                            // 用户可见金额统一保两位小数。
                             java.math.BigDecimal.valueOf(order.getTotalAmountCents(), 2)
-                                    .stripTrailingZeros().toPlainString()),
+                                    .toPlainString()),
                     "ORDER",
                     order.getOrderId());
         } catch (Exception e) {
