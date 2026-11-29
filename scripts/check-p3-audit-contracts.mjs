@@ -77,7 +77,10 @@ export function findP3AuditViolations(input) {
   }
 
   // ── 判据 A（WA-034）：备付重试超限收尾 ──────────────────────────────────
-  const finalizeBody = methodBody(masked.withdrawService, 'private void finalizeFundingRetryExhausted()');
+  const finalizeBody = methodBody(
+    masked.withdrawService,
+    'private void finalizeFundingRetryExhausted()'
+  );
   if (finalizeBody === null) {
     problems.push('WA-034: finalizeFundingRetryExhausted 方法体缺失（判据锚点失效）');
   } else {
@@ -87,23 +90,34 @@ export function findP3AuditViolations(input) {
       'notifyWithdrawAfterCommit(current, false, closingMessage);'
     ]);
     if (finalizeBody.includes('self.finalizePayout')) {
-      problems.push('WA-034: finalizeFundingRetryExhausted 仍走 self.finalizePayout——markPayoutFailed 的 WHERE 限 PAYING，超限单 0 行 ⇒ 释放/通知被吞（假修复）');
+      problems.push(
+        'WA-034: finalizeFundingRetryExhausted 仍走 self.finalizePayout——markPayoutFailed 的 WHERE 限 PAYING，超限单 0 行 ⇒ 释放/通知被吞（假修复）'
+      );
     }
     if (finalizeBody.includes('markPayoutFailed')) {
-      problems.push('WA-034: finalizeFundingRetryExhausted 不得触达 markPayoutFailed（其 CAS 集合是 PAYING，与超限单 APPROVED/FAILED 不相交）');
+      problems.push(
+        'WA-034: finalizeFundingRetryExhausted 不得触达 markPayoutFailed（其 CAS 集合是 PAYING，与超限单 APPROVED/FAILED 不相交）'
+      );
     }
     requireAll(problems, 'WA-034', masked.withdrawService, [
       '"备付恢复自动重试已达上限，停止自动重试转人工处理"'
     ]);
     for (const banned of ['NOT_ENOUGH', '备付金不足']) {
       if (masked.withdrawService.includes(`closingMessage = "${banned}`)) {
-        problems.push(`WA-034: 收尾消息命中 isFundingFailure 禁词 ${banned}——会再排下一次重试，收尾永远收不住`);
+        problems.push(
+          `WA-034: 收尾消息命中 isFundingFailure 禁词 ${banned}——会再排下一次重试，收尾永远收不住`
+        );
       }
     }
   }
-  const exhaustedCasBody = methodBody(masked.withdrawMapper, 'default int markFundingRetryExhausted(long requestId, Instant now, String payoutMessage)');
+  const exhaustedCasBody = methodBody(
+    masked.withdrawMapper,
+    'default int markFundingRetryExhausted(long requestId, Instant now, String payoutMessage)'
+  );
   if (exhaustedCasBody === null) {
-    problems.push('WA-034: mapper 缺少专用 CAS markFundingRetryExhausted(requestId, now, payoutMessage)');
+    problems.push(
+      'WA-034: mapper 缺少专用 CAS markFundingRetryExhausted(requestId, now, payoutMessage)'
+    );
   } else {
     requireAll(problems, 'WA-034', exhaustedCasBody, [
       '.set(MerchantWithdrawRequest::getStatus, "FAILED")',
@@ -112,17 +126,27 @@ export function findP3AuditViolations(input) {
       'MerchantWithdrawRequest::getNextPayoutRetryAt, null'
     ]);
   }
-  const payoutFailedBody = methodBody(masked.withdrawMapper, 'default int markPayoutFailed(long requestId, Instant now, String payoutRef,');
+  const payoutFailedBody = methodBody(
+    masked.withdrawMapper,
+    'default int markPayoutFailed(long requestId, Instant now, String payoutRef,'
+  );
   if (payoutFailedBody === null) {
     problems.push('WA-034: markPayoutFailed 方法体缺失（PAYING 语义判据锚点失效）');
   } else if (!payoutFailedBody.includes('.eq(MerchantWithdrawRequest::getStatus, "PAYING")')) {
-    problems.push('WA-034: markPayoutFailed 的 WHERE status=PAYING 语义被改动——finalizePayout 双释放防护依赖它，两个 CAS 状态集合必须互斥');
+    problems.push(
+      'WA-034: markPayoutFailed 的 WHERE status=PAYING 语义被改动——finalizePayout 双释放防护依赖它，两个 CAS 状态集合必须互斥'
+    );
   }
 
   // ── 判据 B（WA-063）：支付层退款通知键与终结器同源 ──────────────────────
-  const keyBody = methodBody(masked.orderPayment, 'static String refundNotificationKey(OrderRefundPrep prep)');
+  const keyBody = methodBody(
+    masked.orderPayment,
+    'static String refundNotificationKey(OrderRefundPrep prep)'
+  );
   if (keyBody === null) {
-    problems.push('WA-063: OrderPaymentService 缺少同源键 helper refundNotificationKey(OrderRefundPrep)');
+    problems.push(
+      'WA-063: OrderPaymentService 缺少同源键 helper refundNotificationKey(OrderRefundPrep)'
+    );
   } else {
     requireAll(problems, 'WA-063', keyBody, [
       '"PARTIAL".equals(context.kind())',
@@ -134,10 +158,14 @@ export function findP3AuditViolations(input) {
   }
   const keyCallCount = (masked.orderPayment.match(/refundNotificationKey\(prep\)/g) || []).length;
   if (keyCallCount < 3) {
-    problems.push(`WA-063: 支付层通知键必须三处（同步 refundOrder / finalize 幂等重放 / finalize 成功）共用 refundNotificationKey(prep)，实际 ${keyCallCount} 处`);
+    problems.push(
+      `WA-063: 支付层通知键必须三处（同步 refundOrder / finalize 幂等重放 / finalize 成功）共用 refundNotificationKey(prep)，实际 ${keyCallCount} 处`
+    );
   }
   if (masked.orderPayment.includes('prep.refundContext().resumeToken() : prep.idemKey()')) {
-    problems.push('WA-063: 仍存在 PARTIAL 用 resumeToken 的旧键（两把持久化幂等键并存 ⇒ 站内信可能双发）');
+    problems.push(
+      'WA-063: 仍存在 PARTIAL 用 resumeToken 的旧键（两把持久化幂等键并存 ⇒ 站内信可能双发）'
+    );
   }
   requireAll(problems, 'WA-063', masked.settlementPartial, [
     'RefundResumeService.partialNotificationToken(orderId, refundLines, refundCents);'
@@ -149,33 +177,51 @@ export function findP3AuditViolations(input) {
   // ── 判据 C（WA-024）：声明锁忙不终态吞掉 ────────────────────────────────
   if (!input.claimException || input.claimException.trim().length === 0) {
     problems.push('WA-024: 缺少专用异常 NotifyClaimBusyException');
-  } else if (!masked.claimException.includes('public class NotifyClaimBusyException extends IllegalStateException')) {
+  } else if (
+    !masked.claimException.includes(
+      'public class NotifyClaimBusyException extends IllegalStateException'
+    )
+  ) {
     problems.push('WA-024: NotifyClaimBusyException 类声明缺失（判据锚点失效）');
   }
   const busyThrowCount = (masked.dispatcher.match(/new NotifyClaimBusyException\(/g) || []).length;
   if (busyThrowCount < 3) {
-    problems.push(`WA-024: 三个渠道发送点（WECHAT_OFFICIAL/WECHAT_SUBSCRIBE/SMS）声明锁拿不到都必须抛 NotifyClaimBusyException，实际 ${busyThrowCount} 处`);
+    problems.push(
+      `WA-024: 三个渠道发送点（WECHAT_OFFICIAL/WECHAT_SUBSCRIBE/SMS）声明锁拿不到都必须抛 NotifyClaimBusyException，实际 ${busyThrowCount} 处`
+    );
   }
-  const dispatchBody = methodBody(masked.dispatcher, 'public boolean dispatchSuccessful(NotificationDispatchMessage msg)');
+  const dispatchBody = methodBody(
+    masked.dispatcher,
+    'public boolean dispatchSuccessful(NotificationDispatchMessage msg)'
+  );
   if (dispatchBody === null) {
     problems.push('WA-024: dispatchSuccessful 方法体缺失（判据锚点失效）');
   } else {
     const catchCount = (dispatchBody.match(/catch \(NotifyClaimBusyException e\)/g) || []).length;
     if (catchCount < 2) {
-      problems.push('WA-024: dispatchSuccessful 必须 special-case NotifyClaimBusyException（wechat/sms 两个渠道 catch）并原样上抛');
+      problems.push(
+        'WA-024: dispatchSuccessful 必须 special-case NotifyClaimBusyException（wechat/sms 两个渠道 catch）并原样上抛'
+      );
     } else {
       const catchBodies = dispatchBody.split('catch (NotifyClaimBusyException e)').slice(1);
       for (const [i, fragment] of catchBodies.entries()) {
-        const body = fragment.slice(0, fragment.indexOf('} catch') === -1 ? fragment.length : fragment.indexOf('} catch'));
+        const body = fragment.slice(
+          0,
+          fragment.indexOf('} catch') === -1 ? fragment.length : fragment.indexOf('} catch')
+        );
         if (!body.includes('throw e;')) {
-          problems.push(`WA-024: dispatchSuccessful 第 ${i + 1} 个 NotifyClaimBusyException catch 未原样上抛（throw e;）——被包装后 listener 无法识别`);
+          problems.push(
+            `WA-024: dispatchSuccessful 第 ${i + 1} 个 NotifyClaimBusyException catch 未原样上抛（throw e;）——被包装后 listener 无法识别`
+          );
         }
       }
     }
   }
   const listenerCatchBody = methodBody(masked.listener, 'catch (NotifyClaimBusyException e)');
   if (listenerCatchBody === null) {
-    problems.push('WA-024: listener 缺少 NotifyClaimBusyException 特殊处理（release 去重槽 + 原样上抛）');
+    problems.push(
+      'WA-024: listener 缺少 NotifyClaimBusyException 特殊处理（release 去重槽 + 原样上抛）'
+    );
   } else {
     requireAll(problems, 'WA-024', listenerCatchBody, ['release(key, owner)', 'throw e;']);
     if (listenerCatchBody.includes('markDone(')) {
@@ -188,7 +234,9 @@ export function findP3AuditViolations(input) {
     'Map.entry("merchant-daily-report-retry", Duration.ofHours(26))'
   ]);
   if (!masked.staleMonitor.includes('"merchant-daily-report-retry"')) {
-    problems.push('WA-027a: SPRING_RESIDENT_TASK_KEYS 中的 merchant-daily-report-retry 消失（判据锚点失效）');
+    problems.push(
+      'WA-027a: SPRING_RESIDENT_TASK_KEYS 中的 merchant-daily-report-retry 消失（判据锚点失效）'
+    );
   }
 
   // ── 判据 E（WA-027b）：日报补发操作员粒度 ───────────────────────────────
@@ -197,11 +245,18 @@ export function findP3AuditViolations(input) {
     'public record OperatorReportTarget(String merchantId, Long userId)',
     'public DeliveryResult sendToOperator(MerchantDailyReport report, Long userId)'
   ]);
-  if (masked.dailyReportNotifier.includes('merchantsWithFailedReports')
-      || masked.dailyReportNotifier.includes('hasSentReport(String merchantId')) {
-    problems.push('WA-027b: 仍存在商户级补发判据（任一操作员 SENT 就排除整户，其他操作员永不补发）');
+  if (
+    masked.dailyReportNotifier.includes('merchantsWithFailedReports') ||
+    masked.dailyReportNotifier.includes('hasSentReport(String merchantId')
+  ) {
+    problems.push(
+      'WA-027b: 仍存在商户级补发判据（任一操作员 SENT 就排除整户，其他操作员永不补发）'
+    );
   }
-  const retryBody = methodBody(masked.dailyReportScheduler, 'DeliveryResult retryFailedWechatReports');
+  const retryBody = methodBody(
+    masked.dailyReportScheduler,
+    'DeliveryResult retryFailedWechatReports'
+  );
   if (retryBody === null) {
     problems.push('WA-027b: 调度器补跑主体 retryFailedWechatReports 缺失');
   } else {
