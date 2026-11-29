@@ -339,7 +339,7 @@ async function batchReviewAll(approve: boolean) {
                 class="link-cell"
                 @click="goPath('/users', { keyword: String(row.userId) })"
               >
-                {{ row.userId }}
+                {{ row.userName || `用户${row.userId}` }}
               </button>
               <span v-else class="muted">无</span>
             </template>
@@ -365,6 +365,18 @@ async function batchReviewAll(approve: boolean) {
           </el-table-column>
           <el-table-column label="审核备注" min-width="120" class-name="col-text">
             <template #default="{ row }">{{ row.reviewRemark || '暂无' }}</template>
+          </el-table-column>
+          <el-table-column
+            align="center"
+            label="操作人"
+            width="120"
+            class-name="col-status"
+            label-class-name="col-status"
+          >
+            <template #default="{ row }">
+              <span v-if="row.reviewerName">{{ row.reviewerName }}</span>
+              <span v-else class="muted">—</span>
+            </template>
           </el-table-column>
           <el-table-column label="失败原因" min-width="140" class-name="col-text">
             <template #default="{ row }">{{ row.failReason || '暂无' }}</template>

@@ -966,20 +966,15 @@ public class MerchantWithdrawService {
         }
     }
 
-    /** 与「提现失败提醒」模板审核通过的枚举逐字对齐；未知渠道错误统一落「其他原因」。 */
+    /** 与「提现失败提醒」模板审核通过的枚举逐字对齐；未过审原因归入可用大类。 */
     private static String normalizeWithdrawFailureReason(String message) {
         String raw = message == null ? "" : message.toUpperCase(Locale.ROOT);
-        if (raw.contains("NOT_ENOUGH") || raw.contains("备付金不足")) {
-            return "备付金不足";
+        if (raw.contains("SENDNUM_LIMIT") || raw.contains("次数") || raw.contains("COUNT_LIMIT")) {
+            return "提现次数超限";
         }
-        if (raw.contains("账户") || raw.contains("银行卡") || raw.contains("ACCOUNT") || raw.contains("BANK")) {
+        if (raw.contains("账户") || raw.contains("银行卡") || raw.contains("ACCOUNT")
+                || raw.contains("BANK") || raw.contains("拒收") || raw.contains("REJECT")) {
             return "账户信息有误";
-        }
-        if (raw.contains("拒收") || raw.contains("REJECT")) {
-            return "银行卡拒收";
-        }
-        if (raw.contains("渠道") || raw.contains("SYSTEM") || raw.contains("FAIL")) {
-            return "其他原因";
         }
         return "其他原因";
     }

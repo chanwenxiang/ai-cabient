@@ -1016,6 +1016,19 @@ public class PaymentService {
     @Transactional
     public boolean confirmRechargeChannelRefund(String orderId, PaymentOperation operation,
                                                 String channelStatus, String nextReason) {
+        return confirmRechargeChannelRefund(orderId, operation, channelStatus, nextReason, true);
+    }
+
+    /** 余额切片由 BalanceRefundService 冲回，禁用整单回补，避免同一笔退款重复加余额。 */
+    @Transactional
+    public boolean confirmRechargeChannelRefundWithoutLocalCompensation(String orderId, PaymentOperation operation,
+                                                                         String channelStatus, String nextReason) {
+        return confirmRechargeChannelRefund(orderId, operation, channelStatus, nextReason, false);
+    }
+
+    private boolean confirmRechargeChannelRefund(String orderId, PaymentOperation operation,
+                                                 String channelStatus, String nextReason,
+                                                 boolean compensateLocalDebit) {
         if (operation == null || operation.getOrderId() != null) {
             return false;
         }
@@ -1041,7 +1054,7 @@ public class PaymentService {
         if (parsed.isEmpty()) {
             if (success) {
                 finalizeChannelPartialRefund(order.getOrderId(), current.getAmountCents());
-            } else {
+            } else if (compensateLocalDebit) {
                 compensateRechargeRefundDebit(order.getOrderId(), current.getAmountCents(), 0, nextReason);
             }
             return true;
@@ -1057,7 +1070,7 @@ public class PaymentService {
             if (context.closeAfterSuccess()) {
                 markRechargeRefundClosed(order.getOrderId());
             }
-        } else {
+        } else if (compensateLocalDebit) {
             applyRechargeRefundCompensation(order, context);
         }
         RefundResumeService.RechargeRefundContext updated = RefundResumeService.withRechargeLocalStatus(

@@ -7,10 +7,12 @@ import com.aicabinet.trade.domain.BalanceRefundAllocation;
 import com.aicabinet.trade.domain.BalanceRefundRequest;
 import com.aicabinet.trade.domain.RechargeOrder;
 import com.aicabinet.trade.domain.UserAccount;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.BalanceRefundAllocationMapper;
 import com.aicabinet.trade.mapper.BalanceRefundRequestMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
 import com.aicabinet.trade.mapper.UserAccountMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.support.ApiMessages;
 import com.aicabinet.trade.util.BizIds;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -28,6 +30,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -72,6 +75,9 @@ public class BalanceRefundService {
     /** 退款成功服务号通知；字段注入避免既有大量构造夹具同步改动。 */
     @Autowired
     private NotificationService notificationService;
+    /** 后台列表展示用户/审批人姓名；字段注入避免既有大量构造夹具同步改动。 */
+    @Autowired
+    private UserInfoMapper userInfoMapper;
 
     private static final String BIZ_BALANCE_REFUND = "BALANCE_REFUND";
 
@@ -296,7 +302,8 @@ public class BalanceRefundService {
         }
         q.orderByDesc(BalanceRefundRequest::getCreatedAt);
         Page<BalanceRefundRequest> result = requestMapper.selectPage(new Page<>(p + 1L, s), q);
-        return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(),
+        Map<Long, UserInfo> users = loadUsers(result.getRecords());
+        return new PageResult<>(result.getRecords().stream().map(req -> toDto(req, users)).toList(),
                 p, s, result.getTotal());
     }
 
@@ -847,6 +854,12 @@ public class BalanceRefundService {
     }
 
     private BalanceRefundRequestDto toDto(BalanceRefundRequest req) {
+        return toDto(req, Map.of());
+    }
+
+    private BalanceRefundRequestDto toDto(BalanceRefundRequest req, Map<Long, UserInfo> users) {
+        UserInfo user = users.get(req.getUserId());
+        UserInfo reviewer = req.getReviewerId() == null ? null : users.get(req.getReviewerId());
         return new BalanceRefundRequestDto(
                 req.getRequestId() == null ? 0L : req.getRequestId(),
                 req.getRequestNo(),
@@ -860,8 +873,56 @@ public class BalanceRefundService {
                 req.getFailReason(),
                 req.getCreatedAt(),
                 req.getUpdatedAt(),
-                req.getRefundedAt()
+                req.getRefundedAt(),
+                userDisplayName(user, req.getUserId()),
+                reviewerDisplayName(reviewer, req.getReviewerId())
         );
+    }
+
+    private Map<Long, UserInfo> loadUsers(List<BalanceRefundRequest> requests) {
+        if (userInfoMapper == null || requests == null || requests.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> ids = requests.stream()
+                .flatMap(req -> java.util.stream.Stream.of(req.getUserId(), req.getReviewerId()))
+                .filter(id -> id != null && id > 0)
+                .collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return userInfoMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(UserInfo::getUserId, user -> user));
+    }
+
+    private static String userDisplayName(UserInfo user, Long userId) {
+        if (user != null) {
+            if (user.getName() != null && !user.getName().isBlank()
+                    && !"微信用户".equals(user.getName().trim()) && !"支付宝用户".equals(user.getName().trim())) {
+                return user.getName().trim();
+            }
+            if (user.getNickname() != null && !user.getNickname().isBlank()) {
+                return user.getNickname().trim();
+            }
+            if (user.getName() != null && !user.getName().isBlank()) {
+                return user.getName().trim();
+            }
+        }
+        return userId == null ? "未知用户" : "用户" + userId;
+    }
+
+    private static String reviewerDisplayName(UserInfo reviewer, Long reviewerId) {
+        if (reviewerId != null && reviewerId == 0L) {
+            return "系统自动";
+        }
+        if (reviewer != null) {
+            if (reviewer.getName() != null && !reviewer.getName().isBlank()) {
+                return reviewer.getName().trim();
+            }
+            if (reviewer.getNickname() != null && !reviewer.getNickname().isBlank()) {
+                return reviewer.getNickname().trim();
+            }
+        }
+        return reviewerId == null ? null : "操作人" + reviewerId;
     }
 
     private static String trim(String value) {

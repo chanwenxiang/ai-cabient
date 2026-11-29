@@ -243,8 +243,9 @@ function phoneText(row: UserRow) {
 
 function userNameText(row: UserRow) {
   const name = row.name == null ? '' : String(row.name).trim();
-  if (name) return name;
-  return '暂无';
+  if (name && name !== '微信用户' && name !== '支付宝用户') return name;
+  const nickname = row.nickname == null ? '' : String(row.nickname).trim();
+  return nickname || name || '暂无';
 }
 
 function roleLabel(role?: string) {

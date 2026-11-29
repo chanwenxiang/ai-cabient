@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -105,13 +107,13 @@ class WeChatRefundReconcilerTest {
         when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
         when(weChatPayV3Client.queryRefund("RC-1", op.getGatewayTradeNo()))
                 .thenReturn(new ObjectMapper().valueToTree(Map.of("status", "SUCCESS")));
-        when(paymentService.confirmRechargeChannelRefund(
+        when(paymentService.confirmRechargeChannelRefundWithoutLocalCompensation(
                 "RC-1", op, "SUCCESS", "充值退款 [refund:SUCCESS] #RC-1")).thenReturn(true);
         when(balanceRefundService.hasChannelSlice(op.getGatewayTradeNo())).thenReturn(true);
 
         assertEquals(1, service.advanceProcessingRefunds());
 
-        verify(paymentService).confirmRechargeChannelRefund(
+        verify(paymentService).confirmRechargeChannelRefundWithoutLocalCompensation(
                 "RC-1", op, "SUCCESS", "充值退款 [refund:SUCCESS] #RC-1");
         verify(balanceRefundService).confirmChannelSliceSuccess(op.getGatewayTradeNo());
         verify(paymentService).markRechargeRefundContextDone(op);
@@ -129,17 +131,79 @@ class WeChatRefundReconcilerTest {
         when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
         when(weChatPayV3Client.queryRefund("RC-1", op.getGatewayTradeNo()))
                 .thenReturn(new ObjectMapper().valueToTree(Map.of("status", "ABNORMAL")));
-        when(paymentService.confirmRechargeChannelRefund(
+        when(paymentService.confirmRechargeChannelRefundWithoutLocalCompensation(
                 "RC-1", op, "ABNORMAL", "充值退款 [refund:ABNORMAL] #RC-1")).thenReturn(true);
         when(balanceRefundService.hasChannelSlice(op.getGatewayTradeNo())).thenReturn(true);
 
         assertEquals(1, service.advanceProcessingRefunds());
 
-        verify(paymentService).confirmRechargeChannelRefund(
+        verify(paymentService).confirmRechargeChannelRefundWithoutLocalCompensation(
                 "RC-1", op, "ABNORMAL", "充值退款 [refund:ABNORMAL] #RC-1");
         verify(balanceRefundService).failChannelSlice(op.getGatewayTradeNo(), "充值退款 [refund:ABNORMAL] #RC-1");
         verify(paymentService).markRechargeRefundContextDone(op);
         verify(paymentService, never()).finalizeChannelPartialRefund(anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    void rechargeProcessingThenNotFound_marksSliceFailedAndCompensates() {
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        op.setOrderId(null);
+        op.setOperationType("RECHARGE_REFUND");
+        op.setReason("充值退款 [refund:PENDING] #RC-1");
+        WeChatRefundReconciler service = new WeChatRefundReconciler(
+                paymentOperationMapper, weChatPayClient, opsAlertDispatcher, orderPaymentService,
+                paymentService, balanceRefundService, refundResumeService);
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("RC-1", op.getGatewayTradeNo()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+        when(paymentService.confirmRechargeChannelRefundWithoutLocalCompensation(
+                "RC-1", op, "NOT_FOUND", "充值退款 [refund:NOT_FOUND] #RC-1")).thenReturn(true);
+        when(balanceRefundService.hasChannelSlice(op.getGatewayTradeNo())).thenReturn(true);
+
+        assertEquals(1, service.advanceProcessingRefunds());
+
+        verify(paymentService).confirmRechargeChannelRefundWithoutLocalCompensation(
+                "RC-1", op, "NOT_FOUND", "充值退款 [refund:NOT_FOUND] #RC-1");
+        verify(balanceRefundService).failChannelSlice(
+                op.getGatewayTradeNo(), "充值退款 [refund:NOT_FOUND] #RC-1");
+        verify(paymentService).markRechargeRefundContextDone(op);
+    }
+
+    @Test
+    void orderProcessingThenNotFound_marksFailedWithoutLocalRefund() {
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("ORDER-1", op.getGatewayTradeNo()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+        when(paymentOperationMapper.finishProcessingRefund(
+                op.getOperationId(), op.getReason(), "退款 [refund:NOT_FOUND]", "REFUND_FAILED"))
+                .thenReturn(1);
+
+        assertEquals(1, reconciler.advanceProcessingRefunds());
+
+        verify(paymentOperationMapper).finishProcessingRefund(
+                op.getOperationId(), op.getReason(), "退款 [refund:NOT_FOUND]", "REFUND_FAILED");
+        verify(orderPaymentService, never()).confirmProcessingOrderRefund(any());
+        verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_NOT_FOUND"), anyString(),
+                eq("opId=OP-1 outRefundNo=12345678901234567890 渠道未受理，本地未记已退"));
+    }
+
+    @Test
+    void legacyCompletedThenNotFound_marksReasonToLeaveScanSet() {
+        PaymentOperation op = pending("COMPLETED");
+        op.setOrderId(null);
+        op.setOperationType("RECHARGE_REFUND");
+        op.setReason("充值退款 [refund:PROCESSING] #RC-1");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("RC-1", op.getGatewayTradeNo()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+
+        assertEquals(1, reconciler.advanceProcessingRefunds());
+
+        verify(paymentOperationMapper).updateById(op);
+        assertEquals("充值退款 [refund:NOT_FOUND] #RC-1", op.getReason());
+        verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW"), anyString(),
+                eq("opId=OP-1 outRefundNo=12345678901234567890 须人工核对本地退款冲正"));
     }
 
     @Test

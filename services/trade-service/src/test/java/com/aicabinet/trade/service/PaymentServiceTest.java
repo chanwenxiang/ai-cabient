@@ -518,6 +518,59 @@ class PaymentServiceTest {
     }
 
     @Test
+    void probeChannelRefundAccepted_whenWeChatRefundNotFound_returnsNotFound() {
+        useConfiguredWeChatPay();
+        RechargeOrder order = paidOrder("R-WX-PROBE-404", 10001L, 500);
+        order.setChannel("WECHAT");
+        when(rechargeOrderRepository.findById("R-WX-PROBE-404")).thenReturn(Optional.of(order));
+        com.aicabinet.trade.payment.WeChatPayV3Client v3 = mock(com.aicabinet.trade.payment.WeChatPayV3Client.class);
+        when(weChatPayClient.v3()).thenReturn(v3);
+        when(v3.queryRefund("R-WX-PROBE-404", "BR-PROBE-404"))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+
+        assertEquals(PaymentService.SliceRefundProbe.NOT_FOUND,
+                paymentService.probeChannelRefundAccepted("R-WX-PROBE-404", "BR-PROBE-404"));
+    }
+
+    @Test
+    void confirmRechargeChannelRefundWithoutLocalCompensation_marksFailedWithoutBalanceCredit() {
+        useConfiguredWeChatPay();
+        RechargeOrder order = paidOrder("R-WX-NOT-FOUND", 10001L, 500);
+        order.setChannel("WECHAT");
+        RefundResumeService.RechargeRefundContext context = RefundResumeService.rechargeContext(
+                "R-WX-NOT-FOUND", "BR-NOT-FOUND", 100, 0, false, "refund");
+        PaymentOperation pending = new PaymentOperation();
+        pending.setOperationId("OP-NOT-FOUND");
+        pending.setOrderId(null);
+        pending.setOperationType("RECHARGE_REFUND");
+        pending.setAmountCents(100);
+        pending.setChannel("WECHAT");
+        pending.setStatus("REFUND_PROCESSING");
+        pending.setIdempotencyKey("RECHARGE-REFUND:R-WX-NOT-FOUND:100:BR-NOT-FOUND");
+        pending.setGatewayTradeNo("BR-NOT-FOUND");
+        pending.setReason("refund [refund:PROCESSING]");
+        pending.setRefundContextJson(RefundResumeService.rechargeContextJson(context));
+        when(rechargeOrderRepository.findByIdForUpdate("R-WX-NOT-FOUND")).thenReturn(Optional.of(order));
+        when(paymentOperationRepository.findByIdempotencyKeyForUpdate(pending.getIdempotencyKey()))
+                .thenReturn(Optional.of(pending));
+        when(paymentOperationRepository.finishProcessingRefund(
+                pending.getOperationId(), pending.getReason(), "refund [refund:NOT_FOUND]", "REFUND_FAILED"))
+                .thenReturn(1);
+        when(paymentOperationRepository.updateRefundContextJson(
+                eq(pending.getOperationId()), eq("REFUND_FAILED"), eq(pending.getRefundContextJson()), anyString()))
+                .thenReturn(1);
+
+        boolean confirmed = paymentService.confirmRechargeChannelRefundWithoutLocalCompensation(
+                "R-WX-NOT-FOUND", pending, "NOT_FOUND", "refund [refund:NOT_FOUND]");
+
+        assertTrue(confirmed);
+        verify(balanceLedgerService, never()).change(anyLong(), anyInt(), anyString(), anyString(),
+                anyString(), anyString());
+        verify(paymentOperationRepository).updateRefundContextJson(
+                eq(pending.getOperationId()), eq("REFUND_FAILED"), eq(pending.getRefundContextJson()), anyString());
+    }
+
+    @Test
     void confirmRechargeChannelRefund_repeatedSuccess_finalizesAmountOnlyOnce() {
         RechargeOrder order = paidOrder("R-WX-IDEMPOTENT", 10001L, 500);
         order.setChannel("WECHAT");

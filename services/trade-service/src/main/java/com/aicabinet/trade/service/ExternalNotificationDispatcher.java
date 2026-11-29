@@ -186,10 +186,9 @@ public class ExternalNotificationDispatcher {
      *   WITHDRAW_SUCCESS   → 「提现成功通知」：amount2=提现金额、amount4=手续费、
      *                        amount5=到账金额、time3=提现时间、time9=到账时间
      *   WITHDRAW_FAILED    → 「提现失败提醒」：character_string5=用户账号、amount2=提现金额、
-     *                        time3=提现时间、const4=失败原因（枚举：备付金不足/账户信息有误/
-     *                        银行卡拒收/其他原因）
+     *                        time3=提现时间、const4=失败原因（微信已过审枚举：账户信息有误/其他原因/提现次数超限）
      *   DISPUTE            → 「售后订单处理通知」：character_string1=订单编号、thing5=商品名称、
-     *                        amount2=订单金额、const7=处理结果（处理中/已退款/免单/已驳回/已关闭）
+     *                        amount2=订单金额、const7=处理结果（微信已过审枚举：处理中/已退款/已关闭）
      * 金额取业务方渲染参数里的 {@code amount}；失败原因取 {@code failureReason}。
      */
     private OfficialSendSpec resolveOfficialSpec(NotificationDispatchMessage msg) {
@@ -244,7 +243,7 @@ public class ExternalNotificationDispatcher {
                 data.put("amount2", amount);
             }
             data.put("time3", firstNonBlank(params.get("requestTime"), now));
-            // 微信模板 const4 当前对任何值都返回 47003；省略后可正常发送，避免失败通知整体发不出。
+            data.put("const4", withdrawFailureEnum(params.get("failureReason")));
             return new OfficialSendSpec(weChatOfficialAccountProperties.resolveWithdrawFailedTemplateId(), data,
                     weChatOfficialAccountProperties.isWithdrawFailedConfigured(), MiniAppTarget.MERCHANT,
                     "pages/wallet/wallet");
@@ -264,12 +263,34 @@ public class ExternalNotificationDispatcher {
                 orderAmount = amount;
             }
             data.put("amount2", firstNonBlank(orderAmount, "0.00"));
-            // 微信模板 const7 当前对任何值都返回 47003；省略后可正常发送，避免售后通知整体发不出。
+            data.put("const7", disputeResultEnum(params.get("resolutionType")));
             return new OfficialSendSpec(weChatOfficialAccountProperties.resolveDisputeTemplateId(), data,
                     weChatOfficialAccountProperties.isDisputeConfigured(), MiniAppTarget.CONSUMER,
                     resolveConsumerPage(msg));
         }
         return null;
+    }
+
+    private static String withdrawFailureEnum(String reason) {
+        String value = reason == null ? "" : reason.trim();
+        String upper = value.toUpperCase(Locale.ROOT);
+        if (upper.contains("SENDNUM_LIMIT") || value.contains("次数")) {
+            return "提现次数超限";
+        }
+        if (value.contains("账户") || value.contains("银行卡") || upper.contains("ACCOUNT")
+                || upper.contains("BANK") || value.contains("拒收") || upper.contains("REJECT")) {
+            return "账户信息有误";
+        }
+        return "其他原因";
+    }
+
+    private static String disputeResultEnum(String resolutionType) {
+        String value = resolutionType == null ? "" : resolutionType.trim().toUpperCase(Locale.ROOT);
+        return switch (value) {
+            case "WAIVE", "REFUND" -> "已退款";
+            case "KEEP", "ADJUST", "CONFIRM" -> "已关闭";
+            default -> "处理中";
+        };
     }
 
     private void putBrand(Map<String, String> data, String key) {
