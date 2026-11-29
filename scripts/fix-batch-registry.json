@@ -3849,6 +3849,7 @@
       "notAdopted": []
     },
     {
+<<<<<<< HEAD
       "commit": "6820e8d2",
       "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
       "totalItems": 8,
@@ -3923,6 +3924,36 @@
             "scripts/check-p3-audit-contracts.mjs",
             "scripts/check-p3-audit-contracts.test.mjs",
             "package.json"
+=======
+      "commit": "b56a78ee",
+      "report": "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "支付宝提现就绪校验三份证书可读并实际初始化客户端",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java",
+            "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
+            "docs/COMPETITOR_BENCHMARK.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md"
+          ]
+        },
+        {
+          "id": "线长 PAYING 事务外查单并与立即打款共用 CAS 终态汇聚点",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/LineWithdrawService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/LineWithdrawRequestMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReconciliationScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/LineWithdrawConcurrencyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/LineWithdrawTimeoutSweepTest.java",
+            "scripts/status-write-cas-baseline.json",
+            "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
+            "docs/COMPETITOR_BENCHMARK.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md"
+>>>>>>> origin/dev
           ]
         }
       ],

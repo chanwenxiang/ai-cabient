@@ -2,14 +2,18 @@ package com.aicabinet.trade.payout;
 
 import com.aicabinet.trade.config.AlipayPayoutProperties;
 import com.aicabinet.trade.config.AlipayProperties;
+import com.alipay.api.AlipayApiException;
 import com.alipay.api.AlipayClient;
 import com.alipay.api.domain.AlipayFundTransUniTransferModel;
 import com.alipay.api.request.AlipayFundTransUniTransferRequest;
 import com.alipay.api.response.AlipayFundTransCommonQueryResponse;
 import com.alipay.api.response.AlipayFundTransUniTransferResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -19,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -27,29 +32,36 @@ class AlipayTransferClientTest {
 
     private AlipayClient alipayClient;
     private AlipayTransferClient client;
+    @TempDir Path tempDir;
 
     @BeforeEach
     void setUp() throws Exception {
         alipayClient = mock(AlipayClient.class);
+        Path appCert = writeCertificate("app.crt");
+        Path alipayCert = writeCertificate("alipay.crt");
+        Path rootCert = writeCertificate("root.crt");
         AlipayProperties properties = new AlipayProperties(true, "app-id", "seller", "private-key",
                 "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
-                "app.crt", "alipay.crt", "root.crt");
+                appCert.toString(), alipayCert.toString(), rootCert.toString());
         AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
-                "/certs/app.crt", "/certs/alipay.crt", "/certs/root.crt", null, null, null);
+                appCert.toString(), alipayCert.toString(), rootCert.toString(), null, null, null);
         client = spy(new AlipayTransferClient(properties, payoutProperties));
         doReturn(alipayClient).when(client).newClient();
     }
 
     @Test
-    void payoutReadiness_usesMiniProgramAppIdWithoutRechargePublicKey() {
+    void payoutReadiness_usesMiniProgramAppIdWithoutRechargePublicKey() throws Exception {
+        Path appCert = writeCertificate("mini-app.crt");
+        Path alipayCert = writeCertificate("mini-alipay.crt");
+        Path rootCert = writeCertificate("mini-root.crt");
         AlipayProperties properties = new AlipayProperties(false, null, null, null,
                 "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
                 null, null, null);
         AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
-                "/certs/app.crt", "/certs/alipay.crt", "/certs/root.crt", null,
+                appCert.toString(), alipayCert.toString(), rootCert.toString(), null,
                 "mini-app-id", "payout-private-key");
 
-        AlipayTransferClient transferClient = new AlipayTransferClient(properties, payoutProperties);
+        AlipayTransferClient transferClient = readyClient(properties, payoutProperties);
 
         assertTrue(transferClient.isReady());
         assertEquals("mini-app-id", transferClient.resolvedAppId());
@@ -57,19 +69,60 @@ class AlipayTransferClientTest {
     }
 
     @Test
-    void payoutReadiness_fallsBackToMainAppCertificateConfig() {
+    void payoutReadiness_fallsBackToMainAppCertificateConfig() throws Exception {
+        Path appCert = writeCertificate("fallback-app.crt");
+        Path alipayCert = writeCertificate("fallback-alipay.crt");
+        Path rootCert = writeCertificate("fallback-root.crt");
         AlipayProperties properties = new AlipayProperties(false, "app-id", null, "private-key",
                 "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
-                "/certs/app.crt", "/certs/alipay.crt", "/certs/root.crt");
+                appCert.toString(), alipayCert.toString(), rootCert.toString());
         AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
                 null, null, null, null, null, null);
 
-        AlipayTransferClient transferClient = new AlipayTransferClient(properties, payoutProperties);
+        AlipayTransferClient transferClient = readyClient(properties, payoutProperties);
 
         assertTrue(transferClient.isReady());
-        assertEquals("/certs/app.crt", transferClient.resolvedCertPath());
-        assertEquals("/certs/alipay.crt", transferClient.resolvedAlipayPublicCertPath());
-        assertEquals("/certs/root.crt", transferClient.resolvedRootCertPath());
+        assertEquals(appCert.toString(), transferClient.resolvedCertPath());
+        assertEquals(alipayCert.toString(), transferClient.resolvedAlipayPublicCertPath());
+        assertEquals(rootCert.toString(), transferClient.resolvedRootCertPath());
+    }
+
+    @Test
+    void payoutReadiness_missingCertificateIsNotReady() throws Exception {
+        Path alipayCert = writeCertificate("missing-alipay.crt");
+        Path rootCert = writeCertificate("missing-root.crt");
+        AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
+                tempDir.resolve("not-mounted.crt").toString(), alipayCert.toString(), rootCert.toString(),
+                null, "app-id", "private-key");
+        AlipayTransferClient transferClient = readyClient(mainProperties(), payoutProperties);
+
+        assertFalse(transferClient.isReady());
+        Mockito.verify(transferClient, Mockito.never()).newClient();
+    }
+
+    @Test
+    void payoutReadiness_certificatePathPointingToDirectoryIsNotReady() throws Exception {
+        Path alipayCert = writeCertificate("directory-alipay.crt");
+        Path rootCert = writeCertificate("directory-root.crt");
+        AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
+                tempDir.toString(), alipayCert.toString(), rootCert.toString(), null, "app-id", "private-key");
+        AlipayTransferClient transferClient = readyClient(mainProperties(), payoutProperties);
+
+        assertFalse(transferClient.isReady());
+        Mockito.verify(transferClient, Mockito.never()).newClient();
+    }
+
+    @Test
+    void payoutReadiness_clientInitializationFailureIsNotReady() throws Exception {
+        Path appCert = writeCertificate("init-app.crt");
+        Path alipayCert = writeCertificate("init-alipay.crt");
+        Path rootCert = writeCertificate("init-root.crt");
+        AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
+                appCert.toString(), alipayCert.toString(), rootCert.toString(), null, "app-id", "private-key");
+        AlipayTransferClient transferClient = spy(new AlipayTransferClient(mainProperties(), payoutProperties));
+        doThrow(new AlipayApiException("invalid certificate")).when(transferClient).newClient();
+
+        assertFalse(transferClient.isReady());
     }
 
     @Test
@@ -153,6 +206,25 @@ class AlipayTransferClientTest {
         assertTrue(paid.orElseThrow().success());
         assertFalse(pending.orElseThrow().success());
         assertFalse(pending.orElseThrow().failed());
+    }
+
+    private AlipayTransferClient readyClient(AlipayProperties properties,
+                                              AlipayPayoutProperties payoutProperties) throws Exception {
+        AlipayTransferClient transferClient = spy(new AlipayTransferClient(properties, payoutProperties));
+        doReturn(alipayClient).when(transferClient).newClient();
+        return transferClient;
+    }
+
+    private AlipayProperties mainProperties() {
+        return new AlipayProperties(true, "app-id", "seller", "private-key",
+                "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
+                null, null, null);
+    }
+
+    private Path writeCertificate(String name) throws Exception {
+        Path path = tempDir.resolve(name);
+        Files.writeString(path, "test-certificate");
+        return path;
     }
 
     private static AlipayFundTransUniTransferResponse response(boolean success, String status,
