@@ -3961,6 +3961,65 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "fad1f0d5",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 6,
+      "items": [
+        {
+          "id": "WA-061 纠错：冲正冻结保护三态返回值（异常穿事务已废）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletEngine.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletMutationOutcome.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWalletService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWalletFeeSplitTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-060 纠错：部分退冲正改 debitIfAbsentGuarded",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletEngine.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWalletFeeSplitTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-062 纠错：巡检抢占失败回补 zset",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java"
+          ]
+        },
+        {
+          "id": "WA-003 纠错：DLT 回置有界重试+CRITICAL 告警",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotificationDispatchDltListener.java"
+          ]
+        },
+        {
+          "id": "门禁 B 组判据重写编码新契约",
+          "files": [
+            "scripts/check-p2-audit-contracts.mjs",
+            "scripts/check-p2-audit-contracts.test.mjs"
+          ]
+        },
+        {
+          "id": "kafka-consumer-safety 首条负向夹具补齐",
+          "files": [
+            "scripts/check-kafka-consumer-safety.mjs",
+            "scripts/check-kafka-consumer-safety.test.mjs"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "WA-005 explicitEmpty 改受 shouldAutoCompleteEmptyCart 门控",
+          "why": "MA-417 已拍板「端侧明确回传 0 件=零结」；二道防线（矛盾二次上报转人工+告警）已落地；再收窄属产品口径反转，须用户明示拍板"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [
