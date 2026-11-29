@@ -335,7 +335,7 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
             WHERE status = 'COMPLETED'
               AND operation_type = 'RECHARGE_REFUND'
               AND created_at >= #{start} AND created_at < #{end}
-              AND (#{channel} IS NULL OR UPPER(channel) = UPPER(#{channel}))
+              AND (CAST(#{channel} AS TEXT) IS NULL OR UPPER(channel) = UPPER(CAST(#{channel} AS TEXT)))
             """)
     java.util.List<String> findRechargeRefundOrderIdsBetween(
             @Param("start") java.time.Instant start,
