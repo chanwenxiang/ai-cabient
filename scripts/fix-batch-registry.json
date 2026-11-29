@@ -3849,7 +3849,7 @@
       "notAdopted": []
     },
     {
-      "commit": "662fcec2",
+      "commit": "6820e8d2",
       "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
       "totalItems": 8,
       "items": [
@@ -4304,6 +4304,18 @@
             "scripts/check-p3-audit-contracts.test.mjs",
             "package.json"
           ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "662fcec2",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "p3 契约门禁判据 A 升级事务原子版锚点（scan 代理+One 三锚，重构后旧锚失配假绿）",
+          "files": ["scripts/check-p3-audit-contracts.mjs"]
         }
       ],
       "notAdopted": []
