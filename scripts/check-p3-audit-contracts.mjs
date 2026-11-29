@@ -76,27 +76,39 @@ export function findP3AuditViolations(input) {
     masked[key] = src === undefined ? undefined : maskJavaComments(src);
   }
 
-  // ── 判据 A（WA-034）：备付重试超限收尾 ──────────────────────────────────
-  const finalizeBody = methodBody(
+  // ── 判据 A（WA-034，事务原子版 2026-11-29）：scan 只许逐单代理调用 One；
+  //    One 体（@Transactional）内 CAS+释放冻结+通知三锚齐全——中途失败整体回滚，
+  //    绝不留「FAILED 但冻结未释/通知丢失」半收尾态。──────────────────────────
+  const scanBody = methodBody(
     masked.withdrawService,
     'private void finalizeFundingRetryExhausted()'
   );
-  if (finalizeBody === null) {
-    problems.push('WA-034: finalizeFundingRetryExhausted 方法体缺失（判据锚点失效）');
+  const oneBody = methodBody(
+    masked.withdrawService,
+    'finalizeFundingRetryExhaustedOne(MerchantWithdrawRequest stale, Instant now)'
+  );
+  if (scanBody === null || oneBody === null) {
+    problems.push('WA-034: finalizeFundingRetryExhausted/One 方法体缺失（判据锚点失效）');
   } else {
-    requireAll(problems, 'WA-034', finalizeBody, [
+    if (!scanBody.includes('self.finalizeFundingRetryExhaustedOne(')) {
+      problems.push('WA-034: scan 不经 self.finalizeFundingRetryExhaustedOne 代理——逐单事务原子性丢失');
+    }
+    if (!oneBody.includes('@Transactional') && !masked.withdrawService.includes('public int finalizeFundingRetryExhaustedOne')) {
+      problems.push('WA-034: finalizeFundingRetryExhaustedOne 缺 @Transactional（CAS/解冻/通知须同事务）');
+    }
+    requireAll(problems, 'WA-034', oneBody, [
       'withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0',
       'merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(),',
       'notifyWithdrawAfterCommit(current, false, closingMessage);'
     ]);
-    if (finalizeBody.includes('self.finalizePayout')) {
+    if (oneBody.includes('self.finalizePayout')) {
       problems.push(
-        'WA-034: finalizeFundingRetryExhausted 仍走 self.finalizePayout——markPayoutFailed 的 WHERE 限 PAYING，超限单 0 行 ⇒ 释放/通知被吞（假修复）'
+        'WA-034: finalizeFundingRetryExhaustedOne 仍走 self.finalizePayout——markPayoutFailed 的 WHERE 限 PAYING，超限单 0 行 ⇒ 释放/通知被吞（假修复）'
       );
     }
-    if (finalizeBody.includes('markPayoutFailed')) {
+    if (oneBody.includes('markPayoutFailed')) {
       problems.push(
-        'WA-034: finalizeFundingRetryExhausted 不得触达 markPayoutFailed（其 CAS 集合是 PAYING，与超限单 APPROVED/FAILED 不相交）'
+        'WA-034: finalizeFundingRetryExhaustedOne 不得触达 markPayoutFailed（其 CAS 集合是 PAYING，与超限单 APPROVED/FAILED 不相交）'
       );
     }
     requireAll(problems, 'WA-034', masked.withdrawService, [
