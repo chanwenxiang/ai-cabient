@@ -91,10 +91,17 @@ export function findP3AuditViolations(input) {
     problems.push('WA-034: finalizeFundingRetryExhausted/One 方法体缺失（判据锚点失效）');
   } else {
     if (!scanBody.includes('self.finalizeFundingRetryExhaustedOne(')) {
-      problems.push('WA-034: scan 不经 self.finalizeFundingRetryExhaustedOne 代理——逐单事务原子性丢失');
+      problems.push(
+        'WA-034: scan 不经 self.finalizeFundingRetryExhaustedOne 代理——逐单事务原子性丢失'
+      );
     }
-    if (!oneBody.includes('@Transactional') && !masked.withdrawService.includes('public int finalizeFundingRetryExhaustedOne')) {
-      problems.push('WA-034: finalizeFundingRetryExhaustedOne 缺 @Transactional（CAS/解冻/通知须同事务）');
+    if (
+      !oneBody.includes('@Transactional') &&
+      !masked.withdrawService.includes('public int finalizeFundingRetryExhaustedOne')
+    ) {
+      problems.push(
+        'WA-034: finalizeFundingRetryExhaustedOne 缺 @Transactional（CAS/解冻/通知须同事务）'
+      );
     }
     requireAll(problems, 'WA-034', oneBody, [
       'withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0',
