@@ -6,7 +6,9 @@ import com.aicabinet.trade.payment.WeChatPayClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -25,6 +27,7 @@ import java.util.List;
 public class WeChatRefundReconciler {
 
     private static final Logger log = LoggerFactory.getLogger(WeChatRefundReconciler.class);
+    private static final String PENDING_MARKER = "[refund:PENDING]";
     private static final String PROCESSING_MARKER = "[refund:PROCESSING]";
 
     private final PaymentOperationMapper paymentOperationMapper;
@@ -80,7 +83,17 @@ public class WeChatRefundReconciler {
                 continue;
             }
             try {
-                JsonNode resp = weChatPayClient.v3().queryRefund(outTradeNo, op.getGatewayTradeNo());
+                JsonNode resp;
+                try {
+                    resp = weChatPayClient.v3().queryRefund(outTradeNo, op.getGatewayTradeNo());
+                } catch (ResponseStatusException e) {
+                    if (e.getStatusCode() == HttpStatus.NOT_FOUND) {
+                        advanced += handleRefundNotFound(op, outTradeNo);
+                    } else {
+                        log.warn("wechat refund query failed opId={}: {}", op.getOperationId(), e.getMessage());
+                    }
+                    continue;
+                }
                 String status = resp.path("status").asText("");
                 if (status.isBlank() || "PROCESSING".equalsIgnoreCase(status)) {
                     continue;
@@ -152,13 +165,60 @@ public class WeChatRefundReconciler {
         return advanced;
     }
 
+    private int handleRefundNotFound(PaymentOperation op, String outTradeNo) {
+        String nextReason = op.getReason()
+                .replace(PENDING_MARKER, "[refund:NOT_FOUND]")
+                .replace(PROCESSING_MARKER, "[refund:NOT_FOUND]");
+        if (op.getOrderId() != null) {
+            if ("REFUND_PROCESSING".equals(op.getStatus())) {
+                if (paymentOperationMapper.finishProcessingRefund(
+                        op.getOperationId(), op.getReason(), nextReason, "REFUND_FAILED") == 0) {
+                    return 0;
+                }
+                opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND", "微信退款渠道未受理",
+                        "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()
+                                + " 渠道未受理，本地未记已退");
+                return 1;
+            }
+            if ("COMPLETED".equals(op.getStatus())) {
+                opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW",
+                        "微信退款渠道未受理但本地已记完成",
+                        "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()
+                                + " 须人工核对本地退款冲正");
+                return 1;
+            }
+            return 0;
+        }
+        if (paymentService != null
+                && ("REFUND_PROCESSING".equals(op.getStatus()) || "REFUND_FAILED".equals(op.getStatus()))) {
+            return advanceRechargeRefund(op, "NOT_FOUND", nextReason) ? 1 : 0;
+        }
+        if ("COMPLETED".equals(op.getStatus())) {
+            opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND_LEGACY_LOCAL_REVIEW",
+                    "微信退款渠道未受理但本地已记完成",
+                    "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()
+                            + " 须人工核对本地退款冲正");
+            return 1;
+        }
+        return 0;
+    }
+
     private boolean advanceRechargeRefund(PaymentOperation op, String status, String nextReason) {
-        if (paymentService == null || !paymentService.confirmRechargeChannelRefund(
-                resolveOutTradeNo(op), op, status, nextReason)) {
+        if (paymentService == null) {
+            return false;
+        }
+        boolean hasBalanceSlice = balanceRefundService != null
+                && balanceRefundService.hasChannelSlice(op.getGatewayTradeNo());
+        boolean confirmed = hasBalanceSlice
+                ? paymentService.confirmRechargeChannelRefundWithoutLocalCompensation(
+                        resolveOutTradeNo(op), op, status, nextReason)
+                : paymentService.confirmRechargeChannelRefund(
+                        resolveOutTradeNo(op), op, status, nextReason);
+        if (!confirmed) {
             return false;
         }
         boolean success = "SUCCESS".equalsIgnoreCase(status);
-        if (balanceRefundService != null && balanceRefundService.hasChannelSlice(op.getGatewayTradeNo())) {
+        if (hasBalanceSlice) {
             if (success) {
                 balanceRefundService.confirmChannelSliceSuccess(op.getGatewayTradeNo());
             } else {

@@ -7,9 +7,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
 import java.time.Instant;
@@ -249,7 +251,12 @@ public class WeChatPayV3Client {
     public JsonNode queryRefund(String outTradeNo, String outRefundNo) {
         String path = "/v3/refund/domestic/refunds/" + outRefundNo;
         log.debug("wechat v3 query refund outTradeNo={} outRefundNo={}", outTradeNo, outRefundNo);
-        return get(path);
+        HttpResult result = getWithStatus(path);
+        if (!result.is2xx()) {
+            throw new ResponseStatusException(HttpStatus.valueOf(result.status()),
+                    "wechat refund query failed: " + result.code());
+        }
+        return result.body();
     }
 
     public boolean verifyNotifySignature(String timestamp, String nonce, String body,
