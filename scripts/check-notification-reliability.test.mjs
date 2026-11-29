@@ -114,7 +114,7 @@ inject(
 );
 inject(
   {
-    dltListener: real.dltListener.replace(
+    dltListener: real.dltListener.replaceAll(
       'opsAlertDispatcher.sendAfterCommit(',
       'opsAlertDispatcher.send('
     )
