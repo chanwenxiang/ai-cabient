@@ -5,7 +5,28 @@
 > 全部 PASS = 可宣布「微信端 + 余额模式正式运营」；支付分/支付宝上线另列（外部资质）。
 > 验收时请逐行填 PASS/FAIL + 证据（截图/单号/时间点）。
 
-## 2026-11-28 支付宝当前状态
+## 2026-11-29 当前验收状态（最新）
+
+| 项目 | 状态 | 证据 / 剩余动作 |
+|---|---|---|
+| 最新 dev 部署 | PASS | `194bcfbf`，CI 5/5；trade 2/2、device、jiangyi、HAProxy 均 healthy；Flyway V532/失败 0；公网 admin/验证码/校验文件 200 |
+| #87 小程序订阅字段 | PASS | 商户模板 `thing2/thing11/time5`、消费者模板 `thing8/thing2`；消费者真实发送 `errcode=0`，商户通知日志有“离线1”成功记录；无 `40001/47003` |
+| 开门预授权 ¥20 | PASS | `checkout.preauth_cents=2000`；`system_config_history` 与 `CONFIG_UPSERT` 审计各 1 条；trade 双副本与公网 `consumer-config` 均返回 2000 |
+| 2026-11-27 对账 | PASS | `reconId=8` 重跑后 `MATCHED`，platform/ledger/diff 均 0，matched 2/unmatched 0，明细 2 条，审计已落库 |
+| 最新备份恢复 | PASS | `/var/backups/aicabinet/20261129-210550/aicabinet.dump` 已同步 OSS；临时库恢复核验 187 表、Flyway V532、preauth=2000、users=22、orders=3、wallet_ledger=25，临时库已删除 |
+| 当前镜像漏洞扫描 | PASS（已知风险接受） | Trivy 0.67.2：trade/device 各 2 Critical（CVE-2026-47884、CVE-2026-47890），jiangyi 另有 1 High（ini4j CVE-2022-41404）。两个 Spring 公告已在 `audit-backend-deps.mjs` 按纯 REST、无 XSLT/SSE 结构性不可达接受；ini4j 仅被阿里云 SDK 的 `ProfileCredentialsProvider` 引用，当前代码使用 `DefaultProfile/DefaultAcsClient`，无可达调用点 |
+| 支付宝真实链路 | BLOCKED | 缺 `appCertPublicKey_2021007118617439.crt`、`alipayCertPublicKey_RSA2.crt`、`alipayRootCert.crt`；需切换证书模式、上传 `证书20261128223628/CSR文件.csr`、下载三证书并加 IP 白名单 `120.25.246.179` |
+| 真机残留 | PENDING | 消费者偏好写入/ #55 未拉门、商户定价/补货/盘点现场写、设备离线/故障/关门回执/异常工单需柜机现场 |
+| 目标 8C16G soak | PENDING | 当前测试服为 4C15G；尚未完成目标规格 24h soak 与故障切换 |
+| 微信提现次数超限枚举 | PENDING | 枚举已添加，但微信审核通过证据未取得；通过前不得直接下发 |
+
+### 支付宝阻塞明细
+
+- 新 CSR 与同目录私钥已校验匹配，目标小程序 AppID `2021007118617439`、PID `2088021457101373`、商家转账产品已开通。
+- 服务器仍指向旧网页应用 `2021007112617393`，`ALIPAY_CERT_PATH` / `ALIPAY_ALIPAY_PUBLIC_CERT_PATH` / `ALIPAY_ROOT_CERT_PATH` 为空，`ALIPAY_MP_ENABLED=false`、`ALIPAY_PAYOUT_ENABLED=false`。
+- 必须先在支付宝后台切换证书模式并上传 CSR，下载同 AppID 三份证书、配置服务器 IP 白名单；不得复用老系统私钥或普通公钥模式。
+
+## 2026-11-28 支付宝历史状态
 
 - **网页充值**：运行配置 `ALIPAY_ENABLED=true`，但当前正式测试环境尚未完成真实充值、回调、退款验收；历史仅有沙箱 WAP 充值通过记录，不能替代正式链路验收。
 - **支付宝小程序支付**：`ALIPAY_MP_ENABLED=false`，当前未开放，不能进行小程序真实支付验收。
@@ -77,7 +98,7 @@
 | B3 | admin 查分账 | `order_revenue_split` 落 LEDGER_ONLY（无 receiver_id 时）或 WECHAT 链；商户钱包入账=份额 | 分账 `1795491370754990989151` LEDGER_ONLY，商户 250 分入钱包 | PASS |
 | B4 | 商户实名认证（CB-066 持有人=实名守卫） | 商户端提交实名 → 通过 | 2026-11-24 运行库 user 100000007 `verified=true`，商户端显示「已实名·可发起提现」 | PASS |
 | B5 | 商户提现 1 笔（¥0.5~1） | 五道闸走通：申请→审批→PAYING→打款成功→冻结解挂；线长侧不串账 | 2026-11-24 提现单 2 ¥1.00：自动审核→PAYING→用户确认→PAID；钱包 500→400、冻结 100→0，`WITHDRAW_FREEZE/PAID` 流水成对；微信转账单 `1330001150526362611240029441669581` | PASS |
-| B6 | 日终对账 | 当日 reconciliation 无 MISMATCH；`DataConsistencyService` 巡检（订单四列/钱包 Σ流水/库存三层）全绿 | | |
+| B6 | 日终对账 | 当日 reconciliation 无 MISMATCH；`DataConsistencyService` 巡检（订单四列/钱包 Σ流水/库存三层）全绿 | 2026-11-27 `reconId=8` 重跑 `MATCHED`，platform/ledger/diff=0、matched 2/unmatched 0、明细 2 条；2026-11-28 为零交易日 `EMPTY` |
 | B7 | （支付分开通后补验） | signWeChatPayScore 真实签约→免密扣款→完结结算全链 | 外部资质后置 | |
 
 **红线**：B1 若出现重复入账/漏入账立即停表取证（-payment_operation 全行+notify 日志），这是 P0 级信号。
@@ -86,8 +107,8 @@
 
 | # | 事项 | 说明 |
 |---|------|------|
-| C1 | 商户日报模板 | 生产未配 `WECHAT_MERCHANT_DAILY_REPORT_TEMPLATE`（日报从未发出）；申请模板后配 env 并 recreate trade；**先确认订阅类型**（一次性订阅会 43101 拒发，11-22 前置检查在案） | 2026-11-24 服务号 `gh_e5fa4bcc46c7` 未认证；发送底座已就位（默认关闭、8/8 单测、配置/透传/出站门禁通过）。认证后填 AppSecret/模板 ID，再接服务号 openid 绑定与日报调度 |
-| C2 | 催付模板类型确认 | 消费者模板已配；确认长期订阅/授权链路，避免线上静默不达 | 2026-11-24 实见订单状态模板为一次性订阅；只能按次授权使用，不能承担每日日报 |
+| C1 | 商户日报模板 | 服务号「账单结算成功通知」已配置并有真实 `WECHAT_OFFICIAL/SENT`；商户小程序日报模板 `WECHAT_MERCHANT_DAILY_REPORT_TEMPLATE` 仍为空，未发小程序订阅日报 | 服务号日报已闭环；小程序模板后续按需申请，申请后配 env 并 recreate trade |
+| C2 | 催付模板类型确认 | 消费者模板为一次性订阅；#87 已按真实模板字段 `thing8/thing2` 修复，2026-11-29 真实发送 `errcode=0` | 已确认模板类型并完成字段修复；仍须按用户授权次数发送，不能承担每日日报 |
 | C3 | 客服真机验证 | 微信客服后台已配好；真机发一条消息确认可达 | 2026-11-24 用户真机发「你好」，客服会话与客服小助手通知均可见 | PASS |
 | C4 | **生产口径定案（PENDING ⑲）** | 拍板「本机=生产」留痕到 `docs/PENDING_DECISIONS_R23_2026-11-14.md` ⑲，并收掉 `deploy-prod.sh` 内置默认 root@IP（改为无默认 fail-loud） |
 | C5 | §7 gate 勾选 | `DEPLOYMENT_CHECKLIST.md` §7 逐项勾选/留痕（含 refund-retry / deposit-monthly-refund 开关拍板、R19-2「无赠送活动/余额」运营确认） |
