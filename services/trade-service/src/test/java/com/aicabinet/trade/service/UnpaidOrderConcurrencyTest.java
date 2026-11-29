@@ -7,17 +7,22 @@ import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.config.WeChatMiniAppProperties;
+import com.aicabinet.trade.domain.UserInfo;
+import com.aicabinet.trade.wechat.MiniAppTarget;
 import com.aicabinet.trade.wechat.WeChatMiniAppClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -114,6 +120,39 @@ class UnpaidOrderConcurrencyTest {
                 () -> service.collectByUser(10001L, "O-PEND", null));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void remind_usesConsumerOrderStatusTemplateKeys() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-REMIND");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("PENDING");
+        order.setTotalAmountCents(1200);
+        when(orderRepository.findByIdForUpdate("O-REMIND")).thenReturn(Optional.of(order));
+        when(auditLogRepository.findByTargetTypeAndTargetIdOrderByCreatedAtAsc("ORDER", "O-REMIND"))
+                .thenReturn(List.of());
+        UserInfo user = new UserInfo();
+        user.setUserId(10001L);
+        user.setWxOpenId("openid-1");
+        when(userInfoRepository.findById(10001L)).thenReturn(Optional.of(user));
+        when(weChatMiniAppProperties.resolveConsumerTemplateId()).thenReturn("consumer-tpl");
+        when(weChatMiniAppClient.sendSubscribeMessage(eq("openid-1"), eq("consumer-tpl"),
+                eq("pages/orders/orders"), anyMap(), eq(MiniAppTarget.CONSUMER))).thenReturn(true);
+        when(unpaidDunningService.remindBySms(eq(order), eq(true)))
+                .thenReturn(new UnpaidDunningService.DunningResult(false, "NONE", "skip"));
+
+        service.remind(100L, "O-REMIND");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
+        verify(weChatMiniAppClient).sendSubscribeMessage(eq("openid-1"), eq("consumer-tpl"),
+                eq("pages/orders/orders"), data.capture(), eq(MiniAppTarget.CONSUMER));
+        assertEquals(Set.of("thing8", "thing2"), data.getValue().keySet());
+        assertEquals("待支付订单提醒", data.getValue().get("thing8"));
+        assertTrue(data.getValue().get("thing2").startsWith("¥12.00 "));
+        assertTrue(data.getValue().get("thing2").matches("¥12\\.00 \\d{2}-\\d{2} \\d{2}:\\d{2}"));
     }
 
     // ── MA-154：支付入口的归属闸（钱会动的那条；此前只钉过「锁忙」与本人正向）──────

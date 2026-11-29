@@ -163,7 +163,7 @@ public class ExternalNotificationDispatcher {
                 user.getWxOpenId(),
                 templateId,
                 weChatMiniAppProperties.resolveConsumerNotifyPage(),
-                Map.of("thing1", clipToThingLimit(msg.title()), "thing2", clipToThingLimit(msg.body())),
+                Map.of("thing8", clipToThingLimit(msg.title()), "thing2", clipToThingLimit(msg.body())),
                 MiniAppTarget.CONSUMER);
         if (ok) {
             saveLog(msg, "WECHAT_SUBSCRIBE");

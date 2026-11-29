@@ -166,9 +166,8 @@ public class UnpaidOrderService {
                         templateId,
                         "pages/orders/orders",
                         Map.of(
-                                "thing1", "待支付订单提醒",
-                                "amount2", amount,
-                                "time3", TIME_FMT.format(Instant.now())
+                                "thing8", "待支付订单提醒",
+                                "thing2", amount + " " + TIME_FMT.format(Instant.now())
                         ),
                         MiniAppTarget.CONSUMER);
                 message = sent ? "催付订阅消息已发送" : "催付发送失败（请检查小程序订阅配置），已记审计";

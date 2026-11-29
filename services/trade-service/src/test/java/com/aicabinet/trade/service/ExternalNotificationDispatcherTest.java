@@ -22,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -151,8 +152,13 @@ class ExternalNotificationDispatcherTest {
 
         dispatcher.dispatch(message());
 
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(weChatMiniAppClient).sendSubscribeMessage(
-                eq("openid-1"), eq("consumer-tpl"), eq("pages/messages/messages"), anyMap(), eq(MiniAppTarget.CONSUMER));
+                eq("openid-1"), eq("consumer-tpl"), eq("pages/messages/messages"), data.capture(), eq(MiniAppTarget.CONSUMER));
+        assertEquals(Set.of("thing8", "thing2"), data.getValue().keySet());
+        assertEquals("订单支付成功", data.getValue().get("thing8"));
+        assertEquals("您的订单 O1 已支付 12 元", data.getValue().get("thing2"));
         ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
         verify(logRepository).save(captor.capture());
         assertEquals("WECHAT_SUBSCRIBE", captor.getValue().getChannel());
@@ -510,7 +516,8 @@ class ExternalNotificationDispatcherTest {
                 ArgumentCaptor.forClass((Class<Map<String, String>>) (Class<?>) Map.class);
         verify(weChatMiniAppClient).sendSubscribeMessage(
                 anyString(), anyString(), anyString(), payloadCaptor.capture(), eq(MiniAppTarget.CONSUMER));
-        assertEquals(20, payloadCaptor.getValue().get("thing1").length());
+        assertEquals(Set.of("thing8", "thing2"), payloadCaptor.getValue().keySet());
+        assertEquals(20, payloadCaptor.getValue().get("thing8").length());
         assertEquals(20, payloadCaptor.getValue().get("thing2").length());
     }
 
