@@ -229,6 +229,52 @@ class MerchantDailyReportNotifierTest {
     }
 
     @Test
+    void operatorsWithFailedReports_areOperatorLevelAndExcludePairsWithSent() {
+        // WA-027b：同商户 A(101) SENT、B(102) FAILED —— 旧商户级判据「任一操作员 SENT 就排除
+        // 整户」会把 B 的失败日报永远吞掉；改操作员级后补跑目标只含 B。
+        Fixture f = fixture(configured(), true, 0L);
+        when(f.logRepo().selectList(any()))
+                .thenReturn(List.of(failedRow(101L), failedRow(102L)));
+        when(f.logRepo().selectCount(any())).thenReturn(1L, 0L); // 101 已 SENT → 排除；102 无 SENT → 补发
+
+        var targets = f.notifier().operatorsWithFailedReports(BIZ_ID);
+
+        assertEquals(1, targets.size());
+        assertEquals(MERCHANT_ID, targets.get(0).merchantId());
+        assertEquals(102L, targets.get(0).userId());
+    }
+
+    @Test
+    void sendToOperator_deliversOnlyToTheGivenOperator() {
+        // WA-027b：补跑只发指定操作员——A(101) 已收到不得被重发，B(102) 失败单独补。
+        Fixture f = fixture(configured(), true, 0L);
+        when(f.userRepo().findById(102L)).thenReturn(Optional.of(operator(102L, "openid-102")));
+
+        MerchantDailyReportNotifier.DeliveryResult result = f.notifier().sendToOperator(report(), 102L);
+
+        assertEquals(1, result.sent());
+        verify(f.client()).sendSubscribeMessage(eq("openid-102"), anyString(), anyString(), any(), any());
+        verify(f.client(), never()).sendSubscribeMessage(eq("openid-101"), anyString(), anyString(), any(), any());
+        ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(f.logRepo()).insert(captor.capture());
+        assertEquals("SENT", captor.getValue().getStatus());
+    }
+
+    /** 主跑留下的失败日志行（与 saveLog 落库形状一致，channel/bizType/bizId 供反查命中）。 */
+    private NotificationLog failedRow(long userId) {
+        NotificationLog row = new NotificationLog();
+        row.setTemplateCode("merchant_settlement");
+        row.setChannel("WECHAT_SUBSCRIBE");
+        row.setAudience("MERCHANT");
+        row.setUserId(userId);
+        row.setMerchantId(MERCHANT_ID);
+        row.setBizType("DAILY_INCOME");
+        row.setBizId(BIZ_ID);
+        row.setStatus("FAILED");
+        return row;
+    }
+
+    @Test
     void businessSwitchDisabled_blocksOfficialChannelToo() {
         Fixture f = fixture(MerchantDailyReportProperties.disabled(), true, 0L, officialReady());
 

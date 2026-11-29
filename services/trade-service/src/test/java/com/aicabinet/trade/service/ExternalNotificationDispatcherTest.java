@@ -728,8 +728,10 @@ class ExternalNotificationDispatcherTest {
     }
 
     @Test
-    void dispatch_wechatOfficial_sendSkippedWhenExtClaimHeldByConcurrentSender() {
-        // WA-024：SETNX 声明锁被并发发送方持有 → 视为并发重复，跳过发送（双层防重第二层生效）。
+    void dispatch_wechatOfficial_extClaimHeldByConcurrentSender_throwsNotifyClaimBusy() {
+        // WA-024：SETNX 声明锁被并发发送方持有 → 抛 NotifyClaimBusyException（异步链路据此 release
+        // 去重槽交 Kafka 重投补发）。旧实现静默跳过会被上游当「成功」终态化，持锁方随后发送失败
+        // ⇒ 通知被吞不重试；故此处必须抛，绝不静默 return。
         ExternalNotificationDispatcher dispatcher = new ExternalNotificationDispatcher(
                 logRepository, userInfoRepository, templateRepository,
                 weChatMiniAppClient, WECHAT_PROPS, weChatOfficialAccountClient, OFFICIAL_PROPS, smsSender,
@@ -741,8 +743,12 @@ class ExternalNotificationDispatcherTest {
                 eq("SENDING"), any())).thenReturn(false);
         when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
 
-        dispatcher.dispatch(message());
+        com.aicabinet.trade.messaging.NotifyClaimBusyException error = assertThrows(
+                com.aicabinet.trade.messaging.NotifyClaimBusyException.class,
+                () -> dispatcher.dispatch(message()));
 
+        assertTrue(error.getMessage().contains("claim busy"));
+        assertTrue(error.getMessage().contains("WECHAT_OFFICIAL"));
         verify(weChatOfficialAccountClient, never()).sendTemplateMessage(anyString(), anyString(), anyMap(),
                 anyString(), any(), anyString(), anyBoolean());
         verify(logRepository, never()).save(any());

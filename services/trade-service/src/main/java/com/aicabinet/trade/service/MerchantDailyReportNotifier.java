@@ -147,6 +147,48 @@ public class MerchantDailyReportNotifier {
             log.info("merchant daily report skipped: no bound operator merchant={}", report.merchantId());
             return DeliveryResult.EMPTY;
         }
+        List<Long> userIds = binds.stream()
+                .map(OpsUserMerchant::getUserId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        return deliver(report, userIds, officialReady, miniReady);
+    }
+
+    /**
+     * WA-027b：补跑只发<b>指定操作员</b>一人的日报（其余操作员不受影响）。
+     *
+     * <p>与 {@link #send} 同一套开关/模板/幂等/失败可见性语义（共用 {@link #deliver}，
+     * 不另起炉灶）；差别只在操作员集合收窄到一个人——补跑目标来自
+     * {@link #operatorsWithFailedReports} 的 (商户,操作员) 对，商户级整轮重发会让
+     * 「A 已收到」的商户把 B 的失败补发机会连带吞掉。</p>
+     *
+     * @return 成功、失败与跳过人数（本轮只有这一个操作员）
+     */
+    public DeliveryResult sendToOperator(MerchantDailyReport report, Long userId) {
+        if (report == null || report.merchantId() == null || report.merchantId().isBlank()
+                || userId == null) {
+            return DeliveryResult.EMPTY;
+        }
+        if (!channelSwitch.wechatEnabled()) {
+            log.debug("merchant daily report retry skipped: notify.wechat.enabled=false merchant={}",
+                    report.merchantId());
+            return DeliveryResult.EMPTY;
+        }
+        boolean officialReady = reportProperties.enabled()
+                && officialAccountProperties.isMerchantDailyReportConfigured();
+        boolean miniReady = reportProperties.configured()
+                && weChatMiniAppProperties.isConfigured(MiniAppTarget.MERCHANT);
+        if (!officialReady && !miniReady) {
+            log.debug("merchant daily report retry skipped: no usable template merchant={}",
+                    report.merchantId());
+            return DeliveryResult.EMPTY;
+        }
+        return deliver(report, List.of(userId), officialReady, miniReady);
+    }
+
+    /** 渠道选择与幂等判定收口在这一个私有方法（send / sendToOperator 共用）。 */
+    private DeliveryResult deliver(MerchantDailyReport report, List<Long> userIds,
+                                   boolean officialReady, boolean miniReady) {
         Map<String, String> fields = buildFields(report);
         Map<String, String> officialFields = buildOfficialFields(report,
                 resolveMerchantName(report.merchantId()));
@@ -157,8 +199,7 @@ public class MerchantDailyReportNotifier {
         int skipped = 0;
         int noOpenId = 0;
         int alreadySent = 0;
-        for (OpsUserMerchant bind : binds) {
-            Long userId = bind.getUserId();
+        for (Long userId : userIds) {
             if (userId == null) {
                 continue;
             }
@@ -277,11 +318,14 @@ public class MerchantDailyReportNotifier {
     }
 
     /**
-     * WA-027 当日补跑：找出当日主跑留下 FAILED 且没有任何 SENT 的商户（补跑目标集合）。
-     * 「不存在 SENT」按商户整体判断——该商户任一操作员已成功收到就不再整轮重发；
-     * 具体操作员级幂等仍由 {@link #send} 的 sentToday（只认 SENT）保证，失败日志不会挡重试。
+     * WA-027b 当日补跑目标：找出当日主跑留下 FAILED 且该 (商户,操作员) 对无 SENT 行的配对。
+     *
+     * <p>操作员级粒度——旧商户级判据（该商户<b>任一</b>操作员已 SENT 就排除整个商户）的后果：
+     * 同商户 A 操作员主跑已收到、B 操作员失败 ⇒ 商户被整体跳过，B 的失败日报永不补发。
+     * 「无 SENT」判据按对复用 {@link #sentToday}（只认外部渠道 SENT 行，失败日志不挡重试）；
+     * 同一对多行 FAILED 只出一个目标（去重）。</p>
      */
-    public List<String> merchantsWithFailedReports(String bizId) {
+    public List<OperatorReportTarget> operatorsWithFailedReports(String bizId) {
         List<NotificationLog> failedRows = notificationLogRepository.selectList(
                 Wrappers.<NotificationLog>lambdaQuery()
                         .eq(NotificationLog::getTemplateCode, TEMPLATE_CODE)
@@ -290,32 +334,25 @@ public class MerchantDailyReportNotifier {
                         .eq(NotificationLog::getBizType, BIZ_TYPE)
                         .eq(NotificationLog::getBizId, bizId)
                         .eq(NotificationLog::getStatus, "FAILED"));
-        java.util.Set<String> failedMerchantIds = new java.util.LinkedHashSet<>();
+        java.util.Set<String> seenPairs = new java.util.LinkedHashSet<>();
+        List<OperatorReportTarget> retryTargets = new java.util.ArrayList<>();
         for (NotificationLog row : failedRows) {
-            if (row.getMerchantId() != null && !row.getMerchantId().isBlank()) {
-                failedMerchantIds.add(row.getMerchantId());
+            if (row.getMerchantId() == null || row.getMerchantId().isBlank() || row.getUserId() == null) {
+                continue;
             }
-        }
-        List<String> retryTargets = new java.util.ArrayList<>();
-        for (String merchantId : failedMerchantIds) {
-            if (!hasSentReport(merchantId, bizId)) {
-                retryTargets.add(merchantId);
+            if (!seenPairs.add(row.getMerchantId() + "#" + row.getUserId())) {
+                continue;
+            }
+            OperatorReportTarget target = new OperatorReportTarget(row.getMerchantId(), row.getUserId());
+            if (!sentToday(target.userId(), target.merchantId(), bizId)) {
+                retryTargets.add(target);
             }
         }
         return retryTargets;
     }
 
-    /** 该商户当日是否已有任一外部渠道 SENT 行（商户级补跑完成判据）。 */
-    private boolean hasSentReport(String merchantId, String bizId) {
-        Long c = notificationLogRepository.selectCount(Wrappers.<NotificationLog>lambdaQuery()
-                .eq(NotificationLog::getTemplateCode, TEMPLATE_CODE)
-                .in(NotificationLog::getChannel, List.of(CHANNEL, OFFICIAL_CHANNEL))
-                .eq(NotificationLog::getAudience, AUDIENCE)
-                .eq(NotificationLog::getMerchantId, merchantId)
-                .eq(NotificationLog::getBizType, BIZ_TYPE)
-                .eq(NotificationLog::getBizId, bizId)
-                .eq(NotificationLog::getStatus, "SENT"));
-        return c != null && c > 0;
+    /** WA-027b：补跑目标=当日该 (商户,操作员) 对的日报 FAILED 且该对无 SENT 行。 */
+    public record OperatorReportTarget(String merchantId, Long userId) {
     }
 
     private void saveLog(Long userId, MerchantDailyReport report, String channel, String clientMsgId,

@@ -433,14 +433,19 @@ class MerchantDailyIncomeNotifySchedulerTest {
     }
 
     @Test
-    void dailyReportRetryOnlyResendsFailedMerchantsWithoutSent() {
-        // WA-027 当日补跑：只推「FAILED 且商户级无 SENT」的商户（merchantsWithFailedReports 反查）；
-        // 数据与主跑同源（aggregateSales），补跑集合里昨日零成交的商户按 0 元补报，结果交回 notifier 落 FAILED/SENT。
+    void dailyReportRetryOnlyResendsFailedOperatorsWithoutSent() {
+        // WA-027 当日补跑（WA-027b 改操作员粒度）：只推「FAILED 且该 (商户,操作员) 对无 SENT」的配对
+        // （operatorsWithFailedReports 反查）；数据与主跑同源（aggregateSales），补跑集合里昨日
+        // 零成交的商户按 0 元补报，结果交回 notifier 落 FAILED/SENT。
         var splitRepo = mock(com.aicabinet.trade.mapper.OrderRevenueSplitMapper.class);
         when(splitRepo.selectList(any())).thenReturn(List.of(split("M1", "ACCRUED", 10_000L)));
         var notifier = mock(com.aicabinet.trade.service.MerchantDailyReportNotifier.class);
-        when(notifier.merchantsWithFailedReports("2026-10-15")).thenReturn(List.of("M1", "M-NO-SALES"));
-        when(notifier.send(any(com.aicabinet.trade.service.MerchantDailyReportNotifier.MerchantDailyReport.class)))
+        when(notifier.operatorsWithFailedReports("2026-10-15")).thenReturn(List.of(
+                new MerchantDailyReportNotifier.OperatorReportTarget("M1", 101L),
+                new MerchantDailyReportNotifier.OperatorReportTarget("M-NO-SALES", 202L)));
+        when(notifier.sendToOperator(
+                any(com.aicabinet.trade.service.MerchantDailyReportNotifier.MerchantDailyReport.class),
+                org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(new MerchantDailyReportNotifier.DeliveryResult(1, 0, 0),
                         new MerchantDailyReportNotifier.DeliveryResult(0, 1, 0));
         var svc = new MerchantDailyIncomeNotifyScheduler(
@@ -461,7 +466,7 @@ class MerchantDailyIncomeNotifySchedulerTest {
         assertEquals(1, outcome.failed());
         var report = org.mockito.ArgumentCaptor.forClass(
                 com.aicabinet.trade.service.MerchantDailyReportNotifier.MerchantDailyReport.class);
-        verify(notifier, times(2)).send(report.capture());
+        verify(notifier, times(2)).sendToOperator(report.capture(), org.mockito.ArgumentMatchers.anyLong());
         assertEquals("2026-10-15", report.getAllValues().get(0).bizId());
         assertEquals(10_000L, report.getAllValues().get(0).salesCents());
         assertEquals(0L, report.getAllValues().get(1).salesCents(), "零成交商户按 0 元补报（与主跑同口径）");

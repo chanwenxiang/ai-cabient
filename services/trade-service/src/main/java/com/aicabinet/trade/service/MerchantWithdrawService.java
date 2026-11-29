@@ -724,10 +724,18 @@ public class MerchantWithdrawService {
      * WA-034：备付不足自动重试达到 {@link #FUNDING_RETRY_MAX} 的单，停止无限循环并走标准失败收尾
      * （释放冻结 + 商户失败通知 + 留痕），由人工决定取消或充值后重提。
      *
+     * <p>🔴 收尾<b>不能</b>走 {@code self.finalizePayout(...)}：其落库闸门 {@code markPayoutFailed}
+     * 的 WHERE 限 {@code status='PAYING'}，而超限单状态是 APPROVED/FAILED ⇒ 永远 0 行 ⇒
+     * 走 lost-race 分支静默 return——冻结不释放、通知不发、状态不终态化（假修复，资金悬挂）。
+     * 这里用专用 CAS {@link com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper#markFundingRetryExhausted}
+     * （WHERE status IN (APPROVED,FAILED)）抢收尾权：1 行=本次收尾，0 行=并发方已收尾跳过。
+     *
      * <p>🔴 收尾消息<b>不得</b>携带 {@code NOT_ENOUGH}/{@code 备付金不足} 关键词：
      * {@link #isFundingFailure} 命中会再排下一次重试（retry_count 继续 +1），收尾就永远收不住。
+     * 原始 blockReason 只进审计留痕，不进消息。
      */
     private void finalizeFundingRetryExhausted() {
+        Instant now = Instant.now();
         for (MerchantWithdrawRequest stale : withdrawMapper.findFundingRetryExhausted(FUNDING_RETRY_MAX)) {
             try {
                 runWithMerchantWalletLock(stale.getMerchantId(), () -> {
@@ -741,15 +749,28 @@ public class MerchantWithdrawService {
                     }
                     log.warn("funding retry exhausted, finalize FAILED requestId={} retryCount={} lastReason={}",
                             current.getRequestId(), current.getPayoutRetryCount(), current.getLastPayoutBlockReason());
+                    // 🔴 CAS 先行：只有真的拿到收尾权才留审计/释放冻结/发通知；
+                    //    0 行=并发方（另一实例/线程）已收尾，跳过，绝不重复解冻。
+                    String closingMessage = "备付恢复自动重试已达上限，停止自动重试转人工处理";
+                    if (withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0) {
+                        log.info("funding retry exhausted lost race (already finalized): requestId={}",
+                                current.getRequestId());
+                        return 0;
+                    }
                     auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED",
                             BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
                             "备付不足自动重试超限（" + current.getPayoutRetryCount()
                                     + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
-                    // 🔴 收尾消息不得携带原始 blockReason（含 NOT_ENOUGH/备付金不足 关键词会命中
-                    //    isFundingFailure ⇒ 又排下一次重试，收尾永远收不住）；原因只进审计留痕。
-                    self.finalizePayout(current.getRequestId(),
-                            MerchantWithdrawPayoutService.PayoutResult.failure("WECHAT", null,
-                                    "备付恢复自动重试已达上限，停止自动重试转人工处理"));
+                    // 内存快照与 DB 对齐（通知参数与后续日志读取一致）
+                    current.setStatus("FAILED");
+                    current.setPayoutMessage(closingMessage);
+                    current.setLastPayoutBlockReason(null);
+                    current.setNextPayoutRetryAt(null);
+                    current.setUpdatedAt(now);
+                    merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(),
+                            WITHDRAW, String.valueOf(current.getRequestId()),
+                            "提现打款失败释放（备付重试超限收尾）");
+                    notifyWithdrawAfterCommit(current, false, closingMessage);
                     return 1;
                 });
             } catch (Exception e) {

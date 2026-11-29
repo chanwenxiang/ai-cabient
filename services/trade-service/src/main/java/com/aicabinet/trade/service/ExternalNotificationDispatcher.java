@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.NotificationDispatchMessage;
+import com.aicabinet.trade.messaging.NotifyClaimBusyException;
 import com.aicabinet.trade.config.WeChatMiniAppProperties;
 import com.aicabinet.trade.config.WeChatOfficialAccountProperties;
 import com.aicabinet.trade.domain.NotificationLog;
@@ -82,7 +83,13 @@ public class ExternalNotificationDispatcher {
         dispatchSuccessful(msg);
     }
 
-    /** @return 所有已启用渠道均成功或无需发送时为 true；任一实际渠道失败为 false。 */
+    /**
+     * @return 所有已启用渠道均成功或无需发送时为 true；任一实际渠道失败为 false。
+     * @throws NotifyClaimBusyException 声明锁被并发发送方持有（WA-024）：<b>原样上抛</b>——
+     *         不包 IllegalStateException、不落 FAILED 日志（不是渠道失败）。异步链路由
+     *         {@code NotificationDispatchListener} release 去重槽后交给 Kafka 重投补发；
+     *         同步模式（afterCommit 直调）由调用方既有「回调异常隔离」吞掉，与旧静默跳过等价不退化。
+     */
     public boolean dispatchSuccessful(NotificationDispatchMessage msg) {
         if (msg.userId() == null) {
             return true;
@@ -92,6 +99,12 @@ public class ExternalNotificationDispatcher {
         if (channelSwitch.wechatEnabled()) {
             try {
                 failed |= wechatSendFailed(msg);
+            } catch (NotifyClaimBusyException e) {
+                // WA-024：声明锁忙不是渠道失败——不 saveFailedLog、不计 failed，直接原样上抛
+                // 让 listener 走「release 去重槽 + Kafka 重投」补发链路（见方法 Javadoc）。
+                log.info("wechat notify claim busy userId={} template={}: {}",
+                        msg.userId(), msg.templateCode(), e.toString());
+                throw e;
             } catch (Exception e) {
                 log.warn("wechat notify failed userId={} template={}: {}",
                         msg.userId(), msg.templateCode(), e.toString());
@@ -103,6 +116,11 @@ public class ExternalNotificationDispatcher {
         if (channelSwitch.smsEnabled()) {
             try {
                 sendSms(msg);
+            } catch (NotifyClaimBusyException e) {
+                // WA-024：同上——原样上抛，让异步链路重投补发。
+                log.info("sms notify claim busy userId={} template={}: {}",
+                        msg.userId(), msg.templateCode(), e.toString());
+                throw e;
             } catch (Exception e) {
                 log.warn("sms notify failed userId={} template={}: {}",
                         msg.userId(), msg.templateCode(), e.toString());
@@ -129,9 +147,12 @@ public class ExternalNotificationDispatcher {
                 if (alreadySent(msg, "WECHAT_OFFICIAL")) {
                     return false;
                 }
-                // WA-024：发送前 SETNX 声明锁；拿不到锁视为并发重复，跳过发送。
+                // WA-024：发送前 SETNX 声明锁；拿不到锁说明并发发送方仍持锁——此刻静默跳过会被
+                // 上游当「成功」终态化，持锁方随后发送失败 ⇒ 通知被吞。抛专用异常走重投补发链路。
                 if (!tryClaimExternalSend(msg, "WECHAT_OFFICIAL")) {
-                    return false;
+                    throw new NotifyClaimBusyException(
+                            "external notification claim busy channel=WECHAT_OFFICIAL clientMsgId="
+                                    + resolveClientMsgId(msg));
                 }
                 boolean ok;
                 try {
@@ -181,9 +202,12 @@ public class ExternalNotificationDispatcher {
         if (alreadySent(msg, "WECHAT_SUBSCRIBE")) {
             return false;
         }
-        // WA-024：发送前 SETNX 声明锁；拿不到锁视为并发重复，跳过发送。
+        // WA-024：发送前 SETNX 声明锁；拿不到锁说明并发发送方仍持锁——此刻静默跳过会被
+        // 上游当「成功」终态化，持锁方随后发送失败 ⇒ 通知被吞。抛专用异常走重投补发链路。
         if (!tryClaimExternalSend(msg, "WECHAT_SUBSCRIBE")) {
-            return false;
+            throw new NotifyClaimBusyException(
+                    "external notification claim busy channel=WECHAT_SUBSCRIBE clientMsgId="
+                            + resolveClientMsgId(msg));
         }
         boolean ok;
         try {
@@ -409,9 +433,12 @@ public class ExternalNotificationDispatcher {
         if (alreadySent(msg, "SMS")) {
             return;
         }
-        // WA-024：发送前 SETNX 声明锁（阿里云模板与 webhook 回退共用同一声明）；拿不到锁视为并发重复跳过。
+        // WA-024：发送前 SETNX 声明锁（阿里云模板与 webhook 回退共用同一声明）；拿不到锁说明并发
+        // 发送方仍持锁——静默 return 会被上游当「成功」终态化 ⇒ 通知被吞。抛专用异常走重投补发链路。
         if (!tryClaimExternalSend(msg, "SMS")) {
-            return;
+            throw new NotifyClaimBusyException(
+                    "external notification claim busy channel=SMS clientMsgId="
+                            + resolveClientMsgId(msg));
         }
         try {
             if (sendViaAliyunTemplate(msg, template, user.getPhoneNumber())) {
@@ -479,7 +506,8 @@ public class ExternalNotificationDispatcher {
 
     /**
      * WA-024：外部渠道实际发送前用 Redis SETNX 声明锁原子防重，补 alreadySent「查后发」竞态窗口。
-     * @return true=拿到锁可发送；false=并发同键发送方已持锁，视为重复跳过。
+     * @return true=拿到锁可发送；false=并发同键发送方已持锁——调用方必须抛
+     *         {@link NotifyClaimBusyException} 走重投补发（绝不能静默当「成功」终态化）。
      *         Redis 不可用 fail-open 直接放行（保持既有可用性，防重退回 alreadySent 查库层）。
      */
     private boolean tryClaimExternalSend(NotificationDispatchMessage msg, String channel) {

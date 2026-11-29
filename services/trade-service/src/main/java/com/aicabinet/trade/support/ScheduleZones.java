@@ -123,6 +123,9 @@ public final class ScheduleZones {
             // 2026-10-14 日结/月度三任务（V352/V356/V360）
             Map.entry("merchant-daily-income-notify", Duration.ofHours(26)),   // 日 00:20 + 2h
             Map.entry("merchant-daily-report", Duration.ofHours(26)),          // 日 07:30 + 2h
+            // WA-027：日报失败当日补跑（日 09:40 错峰）——已进 SPRING_RESIDENT_TASK_KEYS 却漏了
+            // 阈值条目，超期看护对它静默跳过；与主跑同级取日任务标准 26h。
+            Map.entry("merchant-daily-report-retry", Duration.ofHours(26)),    // 日 09:40 + 2h
             Map.entry("machine-payee-bill", Duration.ofDays(32)),              // 月 1 日 01:10 + 1 天
             Map.entry("deposit-monthly-refund", Duration.ofDays(32)),          // 月 1 日 01:30 + 1 天
             // 营销

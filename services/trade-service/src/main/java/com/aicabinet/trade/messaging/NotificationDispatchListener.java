@@ -115,6 +115,15 @@ public class NotificationDispatchListener {
             NotificationDispatchMessage msg = objectMapper.readValue(payload, NotificationDispatchMessage.class);
             dispatcher.dispatch(msg);
             markDone(key, owner);
+        } catch (NotifyClaimBusyException e) {
+            // WA-024：声明锁被并发发送方持有 ⇒ dispatch 未实际发送即抛。绝不 markDone——
+            // release 本实例的 Kafka 去重槽后原样上抛，交给 Kafka 按既有重试语义重投：
+            // 下轮要么持锁方已 DONE（claim=DONE 跳过）要么槽位已释放（补发）；
+            // 若持锁方仍持锁则再次走到这里继续重投，直至既有重试/DLT 语义兜底。
+            release(key, owner);
+            log.warn("notification dispatch claim busy (concurrent sender holds lock), requeue sha256={}",
+                    sha256Hex(payload));
+            throw e;
         } catch (Exception e) {
             release(key, owner);
             log.error("failed to process notification dispatch sha256={}", sha256Hex(payload), e);

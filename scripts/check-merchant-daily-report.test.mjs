@@ -186,12 +186,12 @@ const noRetry = real.scheduler.replace(
 assert(noRetry !== real.scheduler, '注入⑯锚点 retryFailedWechatReports 找不到');
 inject({ scheduler: noRetry }, '注入⑯删补跑入口', '补跑');
 
-// ⑰ 当日补跑绕过 merchantsWithFailedReports 筛选 —— 全量重扫/重发
+// ⑰ 当日补跑绕过 operatorsWithFailedReports 筛选 —— 全量重扫/重发
 const retryNoFilter = real.scheduler.replace(
-  'List<String> retryTargets = dailyReportNotifier.merchantsWithFailedReports(bizId);',
-  'List<String> retryTargets = java.util.List.of("M-1");'
+  'List<MerchantDailyReportNotifier.OperatorReportTarget> retryTargets = dailyReportNotifier.operatorsWithFailedReports(bizId);',
+  'List<MerchantDailyReportNotifier.OperatorReportTarget> retryTargets = java.util.List.of(new MerchantDailyReportNotifier.OperatorReportTarget("M-1", 101L));'
 );
-assert(retryNoFilter !== real.scheduler, '注入⑰锚点 merchantsWithFailedReports 找不到');
+assert(retryNoFilter !== real.scheduler, '注入⑰锚点 operatorsWithFailedReports 找不到');
 inject({ scheduler: retryNoFilter }, '注入⑰补跑无筛选', '筛选');
 
 console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / CRLF 绿 / 双渠道注入红 / 注释不误判）`);

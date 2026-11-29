@@ -232,7 +232,7 @@ public class MerchantDailyIncomeNotifyScheduler {
             MerchantDailyReportNotifier.DeliveryResult outcome = retryFailedWechatReports(yesterday);
             summary = "昨日(" + yesterday + ")经营日报补跑微信送达 " + outcome.sent() + " 人"
                     + "，失败 " + outcome.failed() + " 人，跳过 " + outcome.skipped() + " 人"
-                    + "（仅重推当日主跑留下失败且无人收到的商户）";
+                    + "（仅重推当日主跑失败的操作员，(商户,操作员) 对级去重）";
             failed = outcome.failed() > 0;
             log.info("scheduled merchant daily report retry completed: {}", summary);
         } catch (Exception e) {
@@ -245,15 +245,17 @@ public class MerchantDailyIncomeNotifyScheduler {
     }
 
     /**
-     * WA-027 补跑主体：只对「昨日日报存在 FAILED 且不存在 SENT」的商户按同一口径重发一轮。
+     * WA-027 补跑主体（WA-027b 改操作员粒度）：只对「昨日日报该 (商户,操作员) 对存在 FAILED
+     * 且该对无 SENT」的配对按同一口径重发一轮，且只发该操作员一人——旧商户级判据
+     * （任一操作员 SENT 就排除整户）会让「A 已收到、B 失败」的商户整轮跳过，B 永不补发。
      * 数据取数与 {@link #sendWechatReportsOnly} 同源（{@link #aggregateSales}；零成交按 0 补），
-     * 商户集合来自通知日志反查（只扫失败者，不做全量重扫），结果由 notifier 落 FAILED/SENT。
+     * 配对集合来自通知日志反查（只扫失败者，不做全量重扫），结果由 notifier 落 FAILED/SENT。
      *
-     * @return 补跑商户的投递人数汇总
+     * @return 补跑配对的投递人数汇总
      */
     MerchantDailyReportNotifier.DeliveryResult retryFailedWechatReports(LocalDate yesterday) {
         String bizId = yesterday.format(ISO_FMT);
-        List<String> retryTargets = dailyReportNotifier.merchantsWithFailedReports(bizId);
+        List<MerchantDailyReportNotifier.OperatorReportTarget> retryTargets = dailyReportNotifier.operatorsWithFailedReports(bizId);
         if (retryTargets.isEmpty()) {
             return MerchantDailyReportNotifier.DeliveryResult.EMPTY;
         }
@@ -265,12 +267,13 @@ public class MerchantDailyIncomeNotifyScheduler {
         Map<String, DailySales> salesByMerchant = aggregateSales(splits);
         String period = yesterday.format(PERIOD_FMT);
         MerchantDailyReportNotifier.DeliveryResult result = MerchantDailyReportNotifier.DeliveryResult.EMPTY;
-        for (String merchantId : retryTargets) {
+        for (MerchantDailyReportNotifier.OperatorReportTarget target : retryTargets) {
             taskService.ensureLeaseHeld();
-            DailySales sales = salesByMerchant.getOrDefault(merchantId, new DailySales(0L, 0));
-            result = result.plus(dailyReportNotifier.send(
+            DailySales sales = salesByMerchant.getOrDefault(target.merchantId(), new DailySales(0L, 0));
+            result = result.plus(dailyReportNotifier.sendToOperator(
                     new MerchantDailyReportNotifier.MerchantDailyReport(
-                            merchantId, bizId, period, sales.salesCents(), sales.orderCount())));
+                            target.merchantId(), bizId, period, sales.salesCents(), sales.orderCount()),
+                    target.userId()));
         }
         return result;
     }

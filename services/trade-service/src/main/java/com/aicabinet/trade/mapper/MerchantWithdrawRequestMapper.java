@@ -249,6 +249,28 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));
     }
 
+    /**
+     * WA-034：备付自动重试超限的单走标准失败收尾——终态化并清空重试登记。
+     *
+     * <p>🔴 绝不能复用 {@link #markPayoutFailed} 做这件事：它的 WHERE 限 {@code status='PAYING'}，
+     * 而超限单状态是 APPROVED/FAILED ⇒ 永远 0 行 ⇒ 释放冻结/商户通知全被吞掉（WA-034 假修复）。
+     * 本方法条件 UPDATE（WHERE status IN ('APPROVED','FAILED')）由数据库行锁保证原子，
+     * 返回 1 = 拿到收尾权（可安全释放冻结 + 发通知）；返回 0 = 并发方已收尾，整条跳过。
+     *
+     * <p>🔴 绝不动 {@code WHERE status='PAYING'} 语义——{@code finalizePayout} 的
+     * 「PAYING 才能落终态」双释放防护依赖它，两个 CAS 的状态集合必须互斥。
+     */
+    default int markFundingRetryExhausted(long requestId, Instant now, String payoutMessage) {
+        return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
+                .set(MerchantWithdrawRequest::getStatus, "FAILED")
+                .set(MerchantWithdrawRequest::getPayoutMessage, payoutMessage)
+                .set(MerchantWithdrawRequest::getLastPayoutBlockReason, null)
+                .set(MerchantWithdrawRequest::getNextPayoutRetryAt, null)
+                .set(MerchantWithdrawRequest::getUpdatedAt, now)
+                .eq(MerchantWithdrawRequest::getRequestId, requestId)
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));
+    }
+
     /** 指定状态且 updatedAt 早于 cutoff 的提现单（打款超时扫描用，H38）。 */    default List<MerchantWithdrawRequest> findByStatusAndUpdatedAtBefore(String status, Instant cutoff) {
         return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
                 .eq(MerchantWithdrawRequest::getStatus, status)

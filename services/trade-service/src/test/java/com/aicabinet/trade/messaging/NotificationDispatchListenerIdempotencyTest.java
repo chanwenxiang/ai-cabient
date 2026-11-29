@@ -192,4 +192,46 @@ class NotificationDispatchListenerIdempotencyTest {
 
         verify(dispatcher, never()).dispatch(any());
     }
+
+    @Test
+    void onMessage_externalClaimBusy_releasesSlotRethrowsWithoutMarkDone() {
+        // WA-024：声明锁被并发发送方持有（dispatch 抛 NotifyClaimBusyException）⇒
+        // 不 markDone（不会有 |DONE 槽），release 本实例去重槽后原样上抛让 Kafka 重投。
+        scriptReturns(1L, 0L);
+        org.mockito.Mockito.doThrow(new NotifyClaimBusyException(
+                "external notification claim busy channel=SMS clientMsgId=CM-1"))
+                .when(dispatcher).dispatch(any(NotificationDispatchMessage.class));
+
+        assertThatThrownBy(() -> listener.onMessage(PAYLOAD))
+                .isInstanceOf(NotifyClaimBusyException.class)
+                .hasMessageContaining("claim busy");
+
+        ArgumentCaptor<String> lua = ArgumentCaptor.forClass(String.class);
+        verify(script, times(2)).eval(eq(RScript.Mode.READ_WRITE), lua.capture(),
+                eq(RScript.ReturnType.INTEGER), anyList(), any(Object[].class));
+        assertTrue(lua.getAllValues().get(0).contains("|PROCESSING"));
+        assertTrue(lua.getAllValues().get(1).contains("DEL"));
+        // markDone 的 LUA 特征是「SET ... '|DONE', 'PX'」；只有 claim（ACQUIRED）+ release（DEL）两次
+        // eval ⇒ markDone 未调用（claim lua 里的 '|DONE' 是比较字面量，不算命中）。
+        for (String evaluated : lua.getAllValues()) {
+            assertTrue(!evaluated.contains("|DONE', 'PX'"), "claim busy 绝不 markDone");
+        }
+        verify(dispatcher).dispatch(any(NotificationDispatchMessage.class));
+    }
+
+    @Test
+    void onMessage_externalClaimBusy_afterHolderDone_redeliverySkipsAsDuplicate() {
+        // WA-024：持锁方随后发送成功（槽位 |DONE）→ Kafka 重投的下一条消息 claim=DONE 按重复跳过，
+        // 不再 dispatch（防重发）；若持锁方发送失败释放了槽位，重投会 claim=ACQUIRED 正常补发——
+        // 两条路径由同一 claim 语义收敛，这里钉死 DONE 分支。
+        scriptReturns(0L);
+
+        listener.onMessage(PAYLOAD);
+
+        verify(dispatcher, never()).dispatch(any());
+        ArgumentCaptor<String> lua = ArgumentCaptor.forClass(String.class);
+        verify(script, times(1)).eval(eq(RScript.Mode.READ_WRITE), lua.capture(),
+                eq(RScript.ReturnType.INTEGER), anyList(), any(Object[].class));
+        assertTrue(lua.getAllValues().get(0).contains("|PROCESSING"));
+    }
 }
