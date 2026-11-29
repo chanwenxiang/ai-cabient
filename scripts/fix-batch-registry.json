@@ -3760,6 +3760,31 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "6d9da547",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "微信退款跨期匹配原充值单",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/PaymentOperationMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReconciliationService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ReconciliationServiceTest.java"
+          ]
+        },
+        {
+          "id": "微信退款金额列与空账单判定",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/WeChatBillCsvParser.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReconciliationService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/reconciliation/WeChatBillCsvParserTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ReconciliationServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
