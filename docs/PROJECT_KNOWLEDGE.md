@@ -699,6 +699,11 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-11-29（商户订阅模板字段修复 #87）
+
+- 微信商户模板「设备异常通知」实际字段为 `thing2=异常描述`、`thing11=温馨提示`、`time5=时间`；`MerchantNotifyService` 与 `MerchantDeviceIncidentNotifyService` 仍按旧模板发 `thing1/thing2/time3`，每 15 分钟稳定返回 `47003 data.thing11.value is empty`。
+- 两个发送点统一改为真实字段：待办摘要/异常描述进 `thing2`，原标题进 `thing11`，时间进 `time5`；触发条件、频率、权限和业务文案不变。新增键集合回归，相关 14 项测试通过；lessons #489 记录 `priTmplId` 与字段核实配方。
+
 ### 2026-11-29（合并 dev 与测试服部署收口）
 
 - 本地 dev 合并 `feat/alipay-payout`、退款/通知热修与对账修复；部署提交 `56cad3d6` 后，又推送并部署依赖审计修复 `4787ca8a`，CI run `46243480451` 5/5 全绿，当前测试服运行 `4787ca8a`。

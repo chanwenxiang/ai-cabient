@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -100,7 +101,10 @@ class MerchantDeviceIncidentNotifyServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(weChatMiniAppClient).sendSubscribeMessage(eq("ox-demo"), eq("tpl-1"), anyString(), data.capture(), eq(MiniAppTarget.MERCHANT));
-        assertEquals("柜机离线", data.getValue().get("thing1"));
+        assertEquals(Set.of("thing2", "thing11", "time5"), data.getValue().keySet());
+        assertEquals("柜机离线 CAB-001 连续 2 分钟未收到心跳", data.getValue().get("thing2"));
+        assertEquals("柜机离线", data.getValue().get("thing11"));
+        assertTrue(data.getValue().get("time5") != null && !data.getValue().get("time5").isBlank());
     }
 
     @Test

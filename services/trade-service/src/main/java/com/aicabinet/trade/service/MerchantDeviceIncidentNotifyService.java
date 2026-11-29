@@ -168,9 +168,9 @@ public class MerchantDeviceIncidentNotifyService {
                         templateId != null ? templateId : "mock-template",
                         weChatMiniAppProperties.resolveNotifyPage(),
                         Map.of(
-                                "thing1", title,
                                 "thing2", summary,
-                                "time3", TIME_FMT.format(Instant.now())
+                                "thing11", title,
+                                "time5", TIME_FMT.format(Instant.now())
                         ),
                         MiniAppTarget.MERCHANT);
                 if (ok) {

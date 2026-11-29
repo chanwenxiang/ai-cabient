@@ -227,9 +227,9 @@ public class MerchantNotifyService {
                 templateId != null ? templateId : "mock-template",
                 weChatMiniAppProperties.resolveNotifyPage(),
                 Map.of(
-                        "thing1", "商户运营待办",
                         "thing2", summary,
-                        "time3", TIME_FMT.format(Instant.now())
+                        "thing11", "商户运营待办",
+                        "time5", TIME_FMT.format(Instant.now())
                 ),
                 MiniAppTarget.MERCHANT);
         if (sent) {
