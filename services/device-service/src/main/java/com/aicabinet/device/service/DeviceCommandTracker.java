@@ -446,17 +446,31 @@ public class DeviceCommandTracker {
                 // openDoorFailed。trade 侧 CAS 能挡住重复入账，但重复 HTTP + 重复告警都是噪音。
                 // 这里用 ZREM 的返回值当**抢占令牌**：只有真正把成员从 zset 删掉的那个实例（返回 1）
                 // 才处置；其余实例返回 0，直接跳过。处置后 writeStatus 仍会 remove，等价幂等。
+                // WA-062 复核版（2026-11-29）：抢占后处理若因 Redis 瞬断失败（readStatus/writeStatus
+                // 抛异常），成员必须 ZADD 回补（按原 publishedAt 评分保持到期态）——否则命令已不在
+                // zset、状态仍 PENDING ⇒ 永不超时、trade 永不收到回调，瞬断窗口内静默丢命令。
                 Long claimed = redis.opsForZSet().remove(PENDING_ZSET, commandId);
                 if (claimed == null || claimed == 0L) {
                     continue;
                 }
-                CommandStatus status = readStatus(commandId);
+                CommandStatus status = null;
+                try {
+                    status = readStatus(commandId);
+                } catch (Exception e) {
+                    restoreExpiryClaim(commandId, cutoff);
+                    continue;
+                }
                 if (status == null || !STATUS_PENDING.equals(status.status())) {
                     // 已被 ACK / 已被别的实例处置过：zset 成员已摘除，无需再做任何事。
                     continue;
                 }
-                writeStatus(new CommandStatus(status.commandId(), status.deviceId(), status.sessionId(),
-                        TIMEOUT, false, status.publishedAtMs(), now));
+                try {
+                    writeStatus(new CommandStatus(status.commandId(), status.deviceId(), status.sessionId(),
+                            TIMEOUT, false, status.publishedAtMs(), now));
+                } catch (Exception e) {
+                    restoreExpiryClaim(commandId, status.publishedAtMs());
+                    continue;
+                }
                 metrics.recordCommandAckTimeout();
                 log.warn("device command ACK timeout commandId={} device={} session={}",
                         status.commandId(), status.deviceId(), status.sessionId());
@@ -468,6 +482,21 @@ public class DeviceCommandTracker {
         }
         log.info("device command expiry scan hit per-round cap({}x{}), remaining due items deferred to next round",
                 EXPIRE_SCAN_MAX_BATCHES, EXPIRE_SCAN_BATCH);
+    }
+
+    /**
+     * WA-062 复核版：抢占（ZREM）成功但后续处理失败时，把成员按原到期评分回补进 zset，
+     * 下一轮扫描重新处置。回补失败只 warn（Redis 已在瞬断，下一轮 rangeByScore 会再次看见——
+     * 此时该成员根本没被删掉，无损）。
+     */
+    private void restoreExpiryClaim(String commandId, long publishedAtMs) {
+        try {
+            redis.opsForZSet().add(PENDING_ZSET, commandId, publishedAtMs);
+            log.warn("device command expiry claim restored for retry commandId={}", commandId);
+        } catch (Exception e) {
+            log.warn("device command expiry claim restore failed (next round re-scans) commandId={}: {}",
+                    commandId, e.toString());
+        }
     }
 
     private void writeStatus(CommandStatus status) {

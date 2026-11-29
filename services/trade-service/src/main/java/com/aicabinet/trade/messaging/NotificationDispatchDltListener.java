@@ -53,6 +53,9 @@ public class NotificationDispatchDltListener {
 
     /** 运营告警类型：每条 DLT 记录恰好发一次。 */
     static final String ALERT_TYPE = "NOTIFICATION_DISPATCH_DLT";
+    /** WA-003 复核版：回置 DB 失败的内联重试上限与退避（3 次×2s；仍失败 CRITICAL 告警转人工）。 */
+    static final int REQUEUE_MAX_ATTEMPTS = 3;
+    static final java.time.Duration REQUEUE_RETRY_BACKOFF = java.time.Duration.ofSeconds(2);
 
     /** 回置后的重试延迟：给渠道恢复留窗口，避免立刻重试再次进 DLT。 */
     private static final Duration REQUEUE_DELAY = Duration.ofMinutes(5);
@@ -110,9 +113,14 @@ public class NotificationDispatchDltListener {
                 alert(record, outboxId, summary, "outbox 状态=" + row.getStatus() + "，无需回置");
                 return;
             }
-            int updated = outboxRepository.requeueFromDlt(
-                    row.getId(), Instant.now().plus(REQUEUE_DELAY), REQUEUE_ERROR_PREFIX + summary);
-            if (updated <= 0) {
+            int updated = requeueWithBoundedRetry(record, row, summary);
+            if (updated < 0) {
+                // 有界重试仍失败（DB/基础设施持续不可用）：CRITICAL 告警后放弃本轮（消息已 ACK，
+                // 但失败已顶到运营面前——静默丢失与告警可见之间选择后者，避免 DLT 自旋死信）。
+                alert(record, row.getId(), summary, "回置连续失败（DB 不可用？），已 CRITICAL 告警转人工");
+                return;
+            }
+            if (updated == 0) {
                 // CAS 未命中：并发里状态已变（自愈/人工介入），保守不回置
                 alert(record, outboxId, summary, "回置 CAS 未命中（状态已并发变化），仅告警");
                 return;
@@ -125,6 +133,39 @@ public class NotificationDispatchDltListener {
             log.error("notification dispatch DLT handling failed dltTopic={}", record.topic(), e);
             alert(record, outboxId, summary, "处理异常 fail-open：" + e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 回置outbox带<b>有界内联重试</b>（WA-003 复核 2026-11-29）：解析失败=毒消息重试无意义（ACK+告警），
+     * 但 <b>DB/基础设施失败</b> 与之不同——不重试等于放弃重放。这里 3 次×2s 内联重试（间隔 sleep
+     * 在 Kafka 消费线程可接受，DLT 是异常路径流量极低）；仍失败返回 -1 交调用方 CRITICAL 告警。
+     * 不抛异常：抛出去会被 DefaultErrorHandler 投到 {@code <topic>.DLT.DLT}，又是无人认领的死信。
+     *
+     * @return >=0 为 requeueFromDlt 的 CAS 结果；-1=重试耗尽。
+     */
+    private int requeueWithBoundedRetry(ConsumerRecord<String, String> record,
+                                        NotificationDispatchOutbox row, String summary) {
+        for (int attempt = 1; attempt <= REQUEUE_MAX_ATTEMPTS; attempt++) {
+            try {
+                return outboxRepository.requeueFromDlt(
+                        row.getId(), Instant.now().plus(REQUEUE_DELAY), REQUEUE_ERROR_PREFIX + summary);
+            } catch (Exception e) {
+                log.error("notification dispatch DLT requeue attempt {}/{} failed outboxId={}",
+                        attempt, REQUEUE_MAX_ATTEMPTS, row.getId(), e);
+                if (attempt < REQUEUE_MAX_ATTEMPTS) {
+                    try {
+                        Thread.sleep(REQUEUE_RETRY_BACKOFF.toMillis());
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return -1;
+                    }
+                }
+            }
+        }
+        opsAlertDispatcher.sendAfterCommit("NOTIFICATION_DISPATCH_DLT_REQUEUE_FAIL",
+                "DLT 回置 outbox 连续失败，须人工回置",
+                "outboxId=" + row.getId() + " dltTopic=" + record.topic() + " error=" + summary);
+        return -1;
     }
 
     /** 解析原消息 payload；null/空白/坏 JSON 一律返回 null（由调用方走「仅告警」路径）。 */

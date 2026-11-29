@@ -184,11 +184,11 @@ public class WalletEngine {
      * 幂等扣款且<b>允许扣成负数挂账</b>（2026-10-14 拍板口径：日扣费/佣金冲正/租赁计费/
      * 押金负扣允许欠费挂账）：无余额校验、无冻结闸，refType+refId 查重防重复扣。
      *
-     * <p>WA-060（2026-11-29 审计）：冻结闸 {@code requireBalanceNotBelowFrozen} 曾被加进本
-     * <b>共享负向挂账原语</b>，令提现冻结窗口内商户日费漏收且当日不补（DAILY_FEE catch 后不补扣）、
-     * 佣金冲正/租赁计费被静默挡死——共享原语改动必须全调用方披露，冻结保护收敛到冲正专用
-     * {@link #reverseCreditAllowNegativeIfPresent}（冲正扣回不得击穿提现冻结，撞冻结抛
-     * {@link WalletFrozenGuardException} 由调用方转人工）。
+     * <p>WA-060（2026-11-29 审计）：冻结闸曾被加进本<b>共享负向挂账原语</b>，令提现冻结窗口内
+     * 商户日费漏收且当日不补（DAILY_FEE catch 后不补扣）、佣金冲正/租赁计费被静默挡死——共享原语
+     * 改动必须全调用方披露。冻结保护收敛到：冲正专用 {@link #reverseCreditAllowNegativeIfPresent}
+     * 与扣回专用 {@link #debitIfAbsentGuarded}（均以 {@link WalletMutationOutcome#FROZEN_DEFERRED}
+     * 表达撞冻结，不动账不抛异常——异常穿事务代理即 rollback-only，复核 2026-11-29）。
      * @return true=本次新扣款。
      */
     @Transactional
@@ -271,37 +271,18 @@ public class WalletEngine {
     }
 
     /**
-     * WA-061：冲正扣回不得击穿提现冻结（资金安全闸，唯一调用方是紧随其后的
-     * {@code reverseCreditAllowNegativeIfPresent}——共享负向挂账原语
-     * {@code debitIfAbsentAllowNegative} 已按 WA-060 挪出此闸）。
-     * 撞冻结抛专用 {@link WalletFrozenGuardException}（带 account/needed/frozen 摘要），
-     * 调用方据此转人工跟进，而不是被通用 412 拖进退款 finalize 的重试死循环。
-     * 位置刻意在唯一调用方之前：全文件首个出现处即声明本体，静态契约门禁
-     * （check-p2-audit-contracts）按「方法名(」首个出现处提取方法体验签。
-     */
-    private static void requireBalanceNotBelowFrozen(WalletDomain domain, String ownerId,
-                                                     WalletAccount account, long amountCents) {
-        long balance = value(account.getBalanceCents()) - amountCents;
-        long frozen = value(account.getFrozenCents());
-        if (balance < frozen) {
-            throw new WalletFrozenGuardException(domain.column() + "/" + ownerId, balance, frozen);
-        }
-    }
-
-    /**
      * AU-181（2026-10-18 批次 5）：与 {@link #reverseCreditIfPresent} 同构的「允许扣成负数」冲正——
      * 全额退款 void 链的分账冲正（doVoidSplitOnFullRefund → reverseWalletCredit）此前走
      * {@code doDebit} 的 412 余额闸 ⇒ 余额已提空/为负的商户退款 finalize 永久回滚、split 永不
      * VOIDED（T4 当年只给了 clawbackWalletDelta 旁路，本条是被漏改的同族路径）。
      * 冲正语义保留：原 ref 流水不存在不冲、冲正 ref 已记不冲（幂等不变）。
      *
-     * <p>🔴 冻结闸保留（WA-060 后本方法是冻结闸的唯一挂点）：冲正扣回<b>不得击穿提现冻结</b>。
-     * WA-061：撞冻结不再抛通用 412（调用方不区分 ⇒ 退款 finalize 整体回滚、无限重试），
-     * 改抛专用 {@link WalletFrozenGuardException}（带 account/needed/frozen 摘要），
+     * <p>🔴 冻结闸保留（扣回类不得击穿提现冻结）。WA-061 复核版（2026-11-29）：撞冻结
+     * <b>不再抛任何异常</b>（抛了就穿事务代理边界 ⇒ rollback-only ⇒ 外层 catch 照样回滚），
      * 由 {@code RevenueSplitService.reverseWalletCredit} 捕获后落人工跟进 + 告警，退款 finalize 继续。
      */
     @Transactional
-    public boolean reverseCreditAllowNegativeIfPresent(WalletDomain domain, String ownerId, long amountCents,
+    public WalletMutationOutcome reverseCreditAllowNegativeIfPresent(WalletDomain domain, String ownerId, long amountCents,
                                                        String entryType, String reverseRefType,
                                                        String reverseRefId, String originalRefType,
                                                        String originalRefId, String remark) {
@@ -309,20 +290,53 @@ public class WalletEngine {
             requirePositive(amountCents);
             if (originalRefType == null || originalRefId == null
                     || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
-                return false;
+                return WalletMutationOutcome.IDEMPOTENT_SKIP;
             }
             if (reverseRefType != null && reverseRefId != null
                     && ledgerMapper.findByRef(domain.column(), ownerId, reverseRefType, reverseRefId).isPresent()) {
-                return false;
+                return WalletMutationOutcome.IDEMPOTENT_SKIP;
             }
             WalletAccount account = reload(domain, ownerId);
             long frozen = value(account.getFrozenCents());
+            // 🔴 WA-061 复核版（2026-11-29）：冻结预检<b>内联在锁内</b>、以返回值表达分歧——
+            //    绝不在 @Transactional 方法内抛异常（穿代理边界即 rollback-only，外层 catch 救不回）。
+            //    撞冻结 = 未动账 + FROZEN_DEFERRED，调用方转人工（failureReason + 告警）。
+            if (value(account.getBalanceCents()) - amountCents < frozen) {
+                return WalletMutationOutcome.FROZEN_DEFERRED;
+            }
             long balance = value(account.getBalanceCents()) - amountCents;
-            requireBalanceNotBelowFrozen(domain, ownerId, account, amountCents);
             persistBalances(domain, ownerId, balance, frozen);
             appendLedger(domain, ownerId, entryType, -amountCents,
                     new BalanceSnapshot(balance, frozen), reverseRefType, reverseRefId, remark);
-            return true;
+            return WalletMutationOutcome.APPLIED;
+        });
+    }
+
+    /**
+     * 幂等扣减且<b>带冻结预检</b>（WA-060 复核版）：部分退差额冲正等「扣回类」动作专用——
+     * 与 {@link #debitIfAbsentAllowNegative} 同构，但扣后余额将击穿提现冻结时<b>不动账</b>，
+     * 返回 {@link WalletMutationOutcome#FROZEN_DEFERRED} 交调用方转人工。
+     * 日扣费/佣金/租赁等挂账原语继续用 {@code debitIfAbsentAllowNegative}（无闸，2026-10-14 拍板）。
+     */
+    @Transactional
+    public WalletMutationOutcome debitIfAbsentGuarded(WalletDomain domain, String ownerId, long amountCents,
+                                                      String entryType, String refType, String refId, String remark) {
+        return runWithWalletLock(domain, ownerId, () -> {
+            requirePositive(amountCents);
+            if (refType != null && refId != null
+                    && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+                return WalletMutationOutcome.IDEMPOTENT_SKIP;
+            }
+            WalletAccount account = reload(domain, ownerId);
+            long frozen = value(account.getFrozenCents());
+            if (value(account.getBalanceCents()) - amountCents < frozen) {
+                return WalletMutationOutcome.FROZEN_DEFERRED;
+            }
+            long balance = value(account.getBalanceCents()) - amountCents;
+            persistBalances(domain, ownerId, balance, frozen);
+            appendLedger(domain, ownerId, entryType, -amountCents,
+                    new BalanceSnapshot(balance, frozen), refType, refId, remark);
+            return WalletMutationOutcome.APPLIED;
         });
     }
 
@@ -545,10 +559,6 @@ public class WalletEngine {
         try {
             return action.get();
         } catch (ResponseStatusException e) {
-            throw e;
-        } catch (WalletFrozenGuardException e) {
-            // WA-061：可预期业务冲突按原样透传——包成 500 会抹掉 account/needed/frozen 摘要，
-            // 上层（RevenueSplitService）靠类型捕获转人工。
             throw e;
         } catch (Exception e) {
             // 资金路径的原始异常报文（MyBatis 会把 mapper 名/SQL/SQLSTATE 写进 message）不得当客户端可见 reason，

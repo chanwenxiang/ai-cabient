@@ -92,39 +92,36 @@ export function checkWithdrawProxyCalls(src) {
   return problems;
 }
 
-/** B：冻结闸归属契约。 */
+/** B：冻结闸归属契约（WA-060/061 复核版：预检+三态返回值，无异常穿事务）。 */
 export function checkWalletFreezeContract(engineSrc, revenueSrc, hasGuardClass) {
   const problems = [];
   const debit = extractMethodBody(engineSrc, 'debitIfAbsentAllowNegative');
   const reverse = extractMethodBody(engineSrc, 'reverseCreditAllowNegativeIfPresent');
-  const guard = extractMethodBody(engineSrc, 'requireBalanceNotBelowFrozen');
-  if (!debit || !reverse || !guard) {
+  const guarded = extractMethodBody(engineSrc, 'debitIfAbsentGuarded');
+  if (!debit || !reverse || !guarded) {
     problems.push(
-      'B: WalletEngine 三个关键方法（debitIfAbsentAllowNegative/reverseCreditAllowNegativeIfPresent/requireBalanceNotBelowFrozen）未全部找到'
+      'B: WalletEngine 三个关键方法（debitIfAbsentAllowNegative/reverseCreditAllowNegativeIfPresent/debitIfAbsentGuarded）未全部找到'
     );
     return problems;
   }
-  if (debit.includes('requireBalanceNotBelowFrozen')) {
+  if (debit.includes('FROZEN_DEFERRED') || debit.includes('requireBalanceNotBelowFrozen')) {
     problems.push(
-      'B: debitIfAbsentAllowNegative 含冻结闸——挂账原语（日扣费/佣金冲正/租赁）必须允许扣成负数（WA-060）'
+      'B: debitIfAbsentAllowNegative 含冻结逻辑——挂账原语（日扣费/佣金冲正/租赁）必须无闸（WA-060）'
     );
   }
-  if (!reverse.includes('requireBalanceNotBelowFrozen')) {
+  if (!reverse.includes('FROZEN_DEFERRED')) {
     problems.push(
-      'B: reverseCreditAllowNegativeIfPresent 缺冻结闸——冲正扣回不得击穿提现冻结（WA-060）'
+      'B: reverseCreditAllowNegativeIfPresent 缺 FROZEN_DEFERRED 预检——冲正扣回不得击穿提现冻结（WA-061）'
     );
   }
-  if (!guard.includes('WalletFrozenGuardException')) {
+  if (hasGuardClass) {
     problems.push(
-      'B: requireBalanceNotBelowFrozen 未抛专用 WalletFrozenGuardException（WA-061 liveness 前提）'
+      'B: WalletFrozenGuardException.java 仍存在——异常穿事务代理即 rollback-only，本设计已废（WA-061 复核）'
     );
   }
-  if (!hasGuardClass) {
-    problems.push('B: WalletFrozenGuardException.java 不存在');
-  }
-  if (!revenueSrc.includes('WalletFrozenGuardException')) {
+  if (!revenueSrc.includes('FROZEN_DEFERRED')) {
     problems.push(
-      'B: RevenueSplitService 未捕获 WalletFrozenGuardException——冲正撞冻结会拖垮退款 finalize（WA-061）'
+      'B: RevenueSplitService 未处理 FROZEN_DEFERRED——撞冻结不转人工会拖垮退款 finalize（WA-061）'
     );
   }
   return problems;
@@ -300,20 +297,22 @@ if (process.argv.includes('--self-test')) {
   }
   const engineOk = `
     public void debitIfAbsentAllowNegative() { adjust(); }
-    public void reverseCreditAllowNegativeIfPresent() { requireBalanceNotBelowFrozen(a, b); }
-    private void requireBalanceNotBelowFrozen(WalletAccount a, long c) { throw new WalletFrozenGuardException("x"); }
+    public WalletMutationOutcome reverseCreditAllowNegativeIfPresent() {
+      return WalletMutationOutcome.FROZEN_DEFERRED;
+    }
+    public WalletMutationOutcome debitIfAbsentGuarded() { return WalletMutationOutcome.FROZEN_DEFERRED; }
   `;
   if (
-    checkWalletFreezeContract(engineOk, 'catch (WalletFrozenGuardException e)', true).length !== 0
+    checkWalletFreezeContract(engineOk, 'WalletMutationOutcome.FROZEN_DEFERRED', false).length !== 0
   ) {
     fail('selfTest: 冻结契约正例误报');
   }
   const engineBad = engineOk.replace(
     'public void debitIfAbsentAllowNegative() { adjust(); }',
-    'public void debitIfAbsentAllowNegative() { requireBalanceNotBelowFrozen(a, b); }'
+    'public void debitIfAbsentAllowNegative() { return WalletMutationOutcome.FROZEN_DEFERRED; }'
   );
-  if (checkWalletFreezeContract(engineBad, 'no guard', true).length !== 3) {
-    fail('selfTest: 冻结契约负例漏抓（期望 debit 闸/revenue 未捕获/guard 缺失各一条）');
+  if (checkWalletFreezeContract(engineBad, 'no outcome', false).length !== 2) {
+    fail('selfTest: 冻结契约负例漏抓（期望 debit 闸 + revenue 未处理各一条）');
   }
   if (
     checkTrackerSelfGuard(

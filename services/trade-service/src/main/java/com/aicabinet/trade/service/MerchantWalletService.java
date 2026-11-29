@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.service.wallet.WalletMutationOutcome;
 import com.aicabinet.trade.domain.MerchantWalletAccount;
 import com.aicabinet.trade.domain.MerchantWalletLedger;
 import com.aicabinet.trade.domain.WalletAccount;
@@ -82,17 +83,28 @@ public class MerchantWalletService {
      * AU-181：允许扣成负数的幂等冲正（原 ref 存在才冲、冲正 ref 已记不冲）——
      * 全额退款 void 链分账冲正专用：余额提空/为负商户的退款 finalize 不得被余额闸卡死。
      *
-     * <p>WA-061：保留冻结闸（冲正扣回不得击穿提现冻结）——撞冻结抛
-     * {@link com.aicabinet.trade.service.wallet.WalletFrozenGuardException}（非通用 412），
-     * 调用方 {@code RevenueSplitService.reverseWalletCredit} 捕获后转人工跟进 + 告警，
-     * 退款 finalize 不回滚。</p>
+     * <p>WA-061 复核版（2026-11-29）：冻结闸保留（冲正扣回不得击穿提现冻结），但
+     * <b>不再抛异常</b>——异常穿事务代理边界即 rollback-only，外层 catch 救不回。
+     * 撞冻结返回 {@link WalletMutationOutcome#FROZEN_DEFERRED}（未动账），
+     * 调用方 {@code RevenueSplitService.reverseWalletCredit} 据此转人工跟进 + 告警。</p>
      */
-    public boolean reverseCreditAllowNegativeIfPresent(String merchantId, long amountCents, String entryType,
+    public WalletMutationOutcome reverseCreditAllowNegativeIfPresent(String merchantId, long amountCents, String entryType,
                                                        ReverseCreditCommand command) {
         requireMerchantId(merchantId);
         return engine.reverseCreditAllowNegativeIfPresent(DOMAIN, merchantId, amountCents, entryType,
                 command.reverseRefType(), command.reverseRefId(),
                 command.originalRefType(), command.originalRefId(), command.remark());
+    }
+
+    /**
+     * 幂等扣减且带冻结预检（WA-060 复核版）：部分退差额冲正等「扣回类」动作专用。
+     * 撞冻结返回 {@link WalletMutationOutcome#FROZEN_DEFERRED}（未动账）交调用方转人工；
+     * 日扣费/佣金/租赁等挂账原语继续走 {@link #debitIfAbsentAllowNegative}（无闸，2026-10-14 拍板）。
+     */
+    public WalletMutationOutcome debitIfAbsentGuarded(String merchantId, long amountCents, String entryType,
+                                                      String refType, String refId, String remark) {
+        requireMerchantId(merchantId);
+        return engine.debitIfAbsentGuarded(DOMAIN, merchantId, amountCents, entryType, refType, refId, remark);
     }
 
     /**

@@ -13,7 +13,7 @@ import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.payment.WeChatProfitSharingService;
 import com.aicabinet.trade.payment.WeChatProfitSharingService.ReturnSubmitOutcome;
-import com.aicabinet.trade.service.wallet.WalletFrozenGuardException;
+import com.aicabinet.trade.service.wallet.WalletMutationOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -108,13 +108,13 @@ class RevenueSplitServiceTest {
         when(splitRepository.findByOrderIdForUpdate("O-1")).thenReturn(Optional.of(split));
         when(merchantRepository.findById("M-1")).thenReturn(Optional.of(merchant));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        // 审计 T4（2026-10-15）：冲正改 AllowNegative（对账动作可挂负，不受余额闸 412 拦截）
-        when(merchantWalletService.debitIfAbsentAllowNegative(eq("M-1"), eq(540L), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(true);
+        // WA-060 复核版（2026-11-29）：部分退冲正走受保护扣减 debitIfAbsentGuarded（撞冻结 FROZEN_DEFERRED 转人工）
+        when(merchantWalletService.debitIfAbsentGuarded(eq("M-1"), eq(540L), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(WalletMutationOutcome.APPLIED);
 
         service.resyncSplitForOrder(order);
 
-        verify(merchantWalletService).debitIfAbsentAllowNegative(
+        verify(merchantWalletService).debitIfAbsentGuarded(
                 eq("M-1"), eq(540L), eq("SPLIT_PARTIAL_REVERSE"),
                 eq("SPLIT_PARTIAL_REV"), eq("SPLIT-1:g360"), contains("O-1"));
         verify(splitRepository).save(argThat(s -> s.getMerchantCents() == 360L && s.getGrossCents() == 400L));
@@ -735,7 +735,7 @@ class RevenueSplitServiceTest {
         when(splitRepository.findByOrderIdForUpdate("O-W2")).thenReturn(Optional.of(split));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(merchantWalletService.reverseCreditAllowNegativeIfPresent(eq("M-1"), eq(900L), anyString(), any()))
-                .thenReturn(true);
+                .thenReturn(WalletMutationOutcome.APPLIED);
 
         service.voidSplitOnFullRefund("O-W2");
 
@@ -757,7 +757,7 @@ class RevenueSplitServiceTest {
     }
 
     /**
-     * WA-061：冲正撞提现冻结（{@link WalletFrozenGuardException}）不得再拖垮退款 finalize——
+     * WA-061：冲正撞提现冻结（{@link WalletMutationOutcome#FROZEN_DEFERRED}）不得再拖垮退款 finalize——
      * 旧形态是通用 412 整体回滚 → 反复重试死循环。新形态：钱包一字不动（欠账事实由
      * failureReason + 告警承载，不发明新账本形态），split 落 VOIDED 终态 + 持久人工跟进标记
      * （不清列），告警每笔一次（重试靠 VOIDED 幂等早退静默），幂等键不变可人工重放。
@@ -774,7 +774,7 @@ class RevenueSplitServiceTest {
         when(splitRepository.findByOrderIdForUpdate("O-FZ")).thenReturn(Optional.of(split));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(merchantWalletService.reverseCreditAllowNegativeIfPresent(eq("M-1"), eq(900L), anyString(), any()))
-                .thenThrow(new WalletFrozenGuardException("MERCHANT/M-1", -900L, 300L));
+                .thenReturn(WalletMutationOutcome.FROZEN_DEFERRED);
 
         // 退款 finalize 照常完成：异常在 reverseWalletCredit 内被消化，不向外冒
         assertDoesNotThrow(() -> service.voidSplitOnFullRefund("O-FZ"));
@@ -798,6 +798,8 @@ class RevenueSplitServiceTest {
                 anyString(), anyLong(), anyString(), any());
         verify(merchantWalletService, never()).debitIfAbsentAllowNegative(
                 anyString(), anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(merchantWalletService, never()).debitIfAbsentGuarded(
+                anyString(), anyLong(), anyString(), anyString(), anyString(), anyString());
     }
 
     /** WA-061 对照：未撞冻结走原路径——冲正照常入账、failure_reason 显式清列、零告警。 */
@@ -813,7 +815,7 @@ class RevenueSplitServiceTest {
         when(splitRepository.findByOrderIdForUpdate("O-OK")).thenReturn(Optional.of(split));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(merchantWalletService.reverseCreditAllowNegativeIfPresent(eq("M-1"), eq(900L), anyString(), any()))
-                .thenReturn(true);
+                .thenReturn(WalletMutationOutcome.APPLIED);
 
         service.voidSplitOnFullRefund("O-OK");
 
@@ -933,12 +935,12 @@ class RevenueSplitServiceTest {
         when(splitRepository.findByOrderIdForUpdate("O-AU182A")).thenReturn(Optional.of(split));
         when(merchantRepository.findById("M-1")).thenReturn(Optional.of(merchant));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(merchantWalletService.debitIfAbsentAllowNegative(eq("M-1"), eq(630L), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(true);
+        when(merchantWalletService.debitIfAbsentGuarded(eq("M-1"), eq(630L), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(WalletMutationOutcome.APPLIED);
 
         service.adjustSplitAfterPartialRefund(order, false);
 
-        verify(merchantWalletService).debitIfAbsentAllowNegative(
+        verify(merchantWalletService).debitIfAbsentGuarded(
                 eq("M-1"), eq(630L), eq("SPLIT_PARTIAL_REVERSE"),
                 eq("SPLIT_PARTIAL_REV"), eq("SPLIT-AU182A:g270"), contains("O-AU182A"));
         verify(splitRepository).save(argThat(s ->
@@ -973,8 +975,8 @@ class RevenueSplitServiceTest {
         when(splitRepository.findByOrderIdForUpdate("O-AU182B")).thenReturn(Optional.of(split));
         when(merchantRepository.findById("M-1")).thenReturn(Optional.of(merchant));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(merchantWalletService.debitIfAbsentAllowNegative(eq("M-1"), eq(630L), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(true);
+        when(merchantWalletService.debitIfAbsentGuarded(eq("M-1"), eq(630L), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(WalletMutationOutcome.APPLIED);
 
         service.resyncSplitForOrder(order);
 

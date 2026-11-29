@@ -3849,7 +3849,6 @@
       "notAdopted": []
     },
     {
-<<<<<<< HEAD
       "commit": "6820e8d2",
       "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
       "totalItems": 8,
@@ -3924,7 +3923,12 @@
             "scripts/check-p3-audit-contracts.mjs",
             "scripts/check-p3-audit-contracts.test.mjs",
             "package.json"
-=======
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "b56a78ee",
       "report": "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
       "totalItems": 2,
@@ -3953,7 +3957,6 @@
             "docs/COMPETITOR_BENCHMARK.md",
             "docs/PROJECT_KNOWLEDGE.md",
             "docs/engineering/lessons-learned.md"
->>>>>>> origin/dev
           ]
         }
       ],

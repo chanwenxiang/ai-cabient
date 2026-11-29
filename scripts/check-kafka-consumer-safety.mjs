@@ -145,7 +145,7 @@ function maskNonCode(src) {
   return out.join('');
 }
 
-function matchPair(s, open) {
+export function matchPair(s, open) {
   const openCh = s[open];
   const closeCh = openCh === '{' ? '}' : ')';
   let depth = 0;
@@ -173,7 +173,7 @@ function walk(dir, out = []) {
 }
 
 /** 从 `@KafkaListener` 注解位置解析出 (注解原文, 方法体原文)。 */
-function extractListener(sanitized, raw, at) {
+export function extractListener(sanitized, raw, at) {
   const parenOpen = sanitized.indexOf('(', at);
   if (parenOpen < 0) return null;
   const parenClose = matchPair(sanitized, parenOpen);
@@ -190,7 +190,7 @@ function extractListener(sanitized, raw, at) {
 }
 
 /** 方法体内所有 catch 块；返回每个 catch 体是否含 throw。 */
-function inspectCatches(body) {
+export function inspectCatches(body) {
   const results = [];
   const re = /catch\s*\(([^)]*)\)\s*\{/g;
   let m;

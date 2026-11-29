@@ -34,25 +34,31 @@ assert(
   'javadoc 豁免'
 );
 
-// ── B 冻结契约：三负例各一条 ──
+// ── B 冻结契约（复核版：预检+三态返回值，无异常穿事务）──
 const engineBad = `
   public void debitIfAbsentAllowNegative() { requireBalanceNotBelowFrozen(a, b); }
-  public void reverseCreditAllowNegativeIfPresent() { }
-  private void requireBalanceNotBelowFrozen(WalletAccount a, long c) { throw new RuntimeException("412"); }
+  public WalletMutationOutcome reverseCreditAllowNegativeIfPresent() { return WalletMutationOutcome.APPLIED; }
+  public WalletMutationOutcome debitIfAbsentGuarded() { return WalletMutationOutcome.APPLIED; }
 `;
 const b = checkWalletFreezeContract(engineBad, 'nothing', false);
 assert(
-  b.length === 5,
-  `冻结契约负例应 4 条（debit 闸/reverse 缺闸/guard 非专用异常/RevenueSplit 未捕获），实际 ${b.length}`
+  b.length === 3,
+  `冻结契约负例应 3 条（debit 闸/reverse 缺预检/revenue 未处理），实际 ${b.length}`
 );
 const engineGood = `
   public void debitIfAbsentAllowNegative() { adjust(); }
-  public void reverseCreditAllowNegativeIfPresent() { requireBalanceNotBelowFrozen(a, b); }
-  private void requireBalanceNotBelowFrozen(WalletAccount a, long c) { throw new WalletFrozenGuardException("x"); }
+  public WalletMutationOutcome reverseCreditAllowNegativeIfPresent() {
+    return WalletMutationOutcome.FROZEN_DEFERRED;
+  }
+  public WalletMutationOutcome debitIfAbsentGuarded() { return WalletMutationOutcome.FROZEN_DEFERRED; }
 `;
 assert(
-  checkWalletFreezeContract(engineGood, 'catch (WalletFrozenGuardException e)', true).length === 0,
+  checkWalletFreezeContract(engineGood, 'WalletMutationOutcome.FROZEN_DEFERRED', false).length === 0,
   '冻结契约正例不得报'
+);
+assert(
+  checkWalletFreezeContract(engineGood, 'WalletMutationOutcome.FROZEN_DEFERRED', true).length === 1,
+  '异常类残留必须报'
 );
 
 // ── C 巡检 ──

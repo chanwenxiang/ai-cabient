@@ -7,7 +7,7 @@ import com.aicabinet.trade.mapper.WalletAccountMapper;
 import com.aicabinet.trade.mapper.WalletLedgerMapper;
 import com.aicabinet.trade.service.wallet.WalletDomain;
 import com.aicabinet.trade.service.wallet.WalletEngine;
-import com.aicabinet.trade.service.wallet.WalletFrozenGuardException;
+import com.aicabinet.trade.service.wallet.WalletMutationOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -162,22 +162,20 @@ class MerchantWalletFeeSplitTest {
     }
 
     @Test
-    @DisplayName("WA-061：分账冲正撞提现冻结抛专用异常（带 account/needed/frozen 摘要），不落任何账")
+    @DisplayName("WA-061 复核版：分账冲正撞提现冻结返回 FROZEN_DEFERRED（未动账），不落任何账")
     void reverseCredit_frozenGuard_throwsSpecializedException() {
         when(accountMapper.findByOwnerForUpdate("MERCHANT", "M-1"))
                 .thenReturn(Optional.of(account(100L, 100L)));
         when(ledgerMapper.findByRef("MERCHANT", "M-1", "SPLIT", "S-1"))
                 .thenReturn(Optional.of(new WalletLedger()));
 
-        WalletFrozenGuardException e = assertThrows(WalletFrozenGuardException.class,
-                () -> engine.reverseCreditAllowNegativeIfPresent(
-                        WalletDomain.MERCHANT, "M-1", 100L, "SPLIT_REVERSE",
-                        "SPLIT_REV", "S-1", "SPLIT", "S-1", "退款冲正"));
+        // WA-061 复核版：撞冻结以返回值表达（FROZEN_DEFERRED，未动账），不再抛异常
+        WalletMutationOutcome outcome = engine.reverseCreditAllowNegativeIfPresent(
+                WalletDomain.MERCHANT, "M-1", 100L, "SPLIT_REVERSE",
+                "SPLIT_REV", "S-1", "SPLIT", "S-1", "退款冲正");
 
-        // 摘要字段供上层写人工跟进标记与告警正文（不再是不可判读的通用 412）
-        assertEquals("MERCHANT/M-1", e.getAccount());
-        assertEquals(0L, e.getNeeded(), "冲正后余额=100-100=0");
-        assertEquals(100L, e.getFrozen());
+        assertEquals(WalletMutationOutcome.FROZEN_DEFERRED, outcome,
+                "冲正后余额=100-100=0 < 冻结 100 ⇒ 未动账转人工");
         verify(accountMapper, never()).updateBalances(anyString(), anyString(), anyLong(), anyLong(), any());
         verify(ledgerMapper, never()).insert(any(WalletLedger.class));
     }
@@ -203,5 +201,43 @@ class MerchantWalletFeeSplitTest {
 
     private static WalletLedger find(List<WalletLedger> lines, String entryType) {
         return lines.stream().filter(l -> entryType.equals(l.getEntryType())).findFirst().orElseThrow();
+    }
+
+    /** WA-060 复核版：部分退差额冲正走受保护扣减——撞冻结未动账返回 FROZEN_DEFERRED。 */
+    @Test
+    @DisplayName("WA-060 复核版：debitIfAbsentGuarded 余额将穿冻结 ⇒ FROZEN_DEFERRED 且零副作用")
+    void debitGuarded_frozenWouldBreak_defersWithoutMutation() {
+        when(accountMapper.findByOwnerForUpdate("MERCHANT", "M-1"))
+                .thenReturn(Optional.of(account(100L, 100L)));
+        when(ledgerMapper.findByRef("MERCHANT", "M-1", "SPLIT_PARTIAL_REV", "S-1:g50"))
+                .thenReturn(Optional.empty());
+
+        WalletMutationOutcome outcome = engine.debitIfAbsentGuarded(
+                WalletDomain.MERCHANT, "M-1", 50L, "SPLIT_PARTIAL_REVERSE",
+                "SPLIT_PARTIAL_REV", "S-1:g50", "分账部分冲正");
+
+        assertEquals(WalletMutationOutcome.FROZEN_DEFERRED, outcome,
+                "100-50=50 < 冻结 100 ⇒ 未动账转人工");
+        verify(accountMapper, never()).updateBalances(anyString(), anyString(), anyLong(), anyLong(), any());
+        verify(ledgerMapper, never()).insert(any(WalletLedger.class));
+    }
+
+    /** WA-060 复核版：扣后余额不穿冻结（=冻结线）⇒ APPLIED 正常落账。 */
+    @Test
+    @DisplayName("WA-060 复核版：debitIfAbsentGuarded 余额不穿冻结 ⇒ APPLIED 正常落账")
+    void debitGuarded_frozenNotBroken_applies() {
+        when(accountMapper.findByOwnerForUpdate("MERCHANT", "M-1"))
+                .thenReturn(Optional.of(account(600L, 100L)));
+        when(ledgerMapper.findByRef("MERCHANT", "M-1", "SPLIT_PARTIAL_REV", "S-1:g0"))
+                .thenReturn(Optional.empty());
+        when(accountMapper.updateBalances(anyString(), anyString(), anyLong(), anyLong(), any()))
+                .thenReturn(1);
+
+        WalletMutationOutcome outcome = engine.debitIfAbsentGuarded(
+                WalletDomain.MERCHANT, "M-1", 500L, "SPLIT_PARTIAL_REVERSE",
+                "SPLIT_PARTIAL_REV", "S-1:g0", "分账部分冲正");
+
+        assertEquals(WalletMutationOutcome.APPLIED, outcome,
+                "600-500=100 ≥ 冻结 100 ⇒ 正常扣减（可扣到冻结线，不穿）");
     }
 }
