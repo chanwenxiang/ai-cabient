@@ -215,4 +215,37 @@ class NotificationDispatchOutboxServiceTest {
                 "订单 " + orderId + " 已支付", "ORDER", orderId,
                 Map.of("orderId", orderId, "amount", "12.00"), "client-1", "CONSUMER", null);
     }
+
+    /** WA-024 残留收口：dispatchDirect 场景 enqueue 已失败无行可重试——busy 等 2s 重试一次。 */
+    @Test
+    void dispatchDirect_claimBusy_waitsOnceThenSucceeds() {
+        org.mockito.Mockito.when(channelSwitch.asyncEnabled()).thenReturn(false);
+        com.aicabinet.common.dto.NotificationDispatchMessage msg = new com.aicabinet.common.dto.NotificationDispatchMessage(
+                "tpl", 7L, "t", "b", "BIZ", "biz-1", java.util.Map.of(), "cmid-1", "CONSUMER", null);
+        org.mockito.Mockito.when(externalDispatcher.dispatchSuccessful(org.mockito.Mockito.eq(msg)))
+                .thenThrow(new com.aicabinet.trade.messaging.NotifyClaimBusyException("notify:ext-claim:x"))
+                .thenReturn(true);
+
+        boolean sent = service.dispatchDirect(msg);
+
+        org.junit.jupiter.api.Assertions.assertTrue(sent, "holder 完成后重试应成功");
+        org.mockito.Mockito.verify(externalDispatcher, org.mockito.Mockito.times(2))
+                .dispatchSuccessful(msg);
+    }
+
+    /** WA-024 残留收口：两次 busy ⇒ 显式丢弃（无行可重试），返回 false 不再无限等。 */
+    @Test
+    void dispatchDirect_claimBusyTwice_dropsWithFalse() {
+        org.mockito.Mockito.when(channelSwitch.asyncEnabled()).thenReturn(false);
+        com.aicabinet.common.dto.NotificationDispatchMessage msg = new com.aicabinet.common.dto.NotificationDispatchMessage(
+                "tpl", 7L, "t", "b", "BIZ", "biz-2", java.util.Map.of(), "cmid-2", "CONSUMER", null);
+        org.mockito.Mockito.when(externalDispatcher.dispatchSuccessful(org.mockito.Mockito.eq(msg)))
+                .thenThrow(new com.aicabinet.trade.messaging.NotifyClaimBusyException("notify:ext-claim:y"));
+
+        boolean sent = service.dispatchDirect(msg);
+
+        org.junit.jupiter.api.Assertions.assertFalse(sent, "两次 busy ⇒ 丢弃（error 留痕）");
+        org.mockito.Mockito.verify(externalDispatcher, org.mockito.Mockito.times(2))
+                .dispatchSuccessful(msg);
+    }
 }

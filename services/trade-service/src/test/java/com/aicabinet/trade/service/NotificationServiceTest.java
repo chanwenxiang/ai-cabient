@@ -360,4 +360,26 @@ class NotificationServiceTest {
         assertNotNull(mine.getReadAt());
         verify(logRepository).save(mine);
     }
+
+    /** WA-024 终局收口：dispatchDirect false ⇒ 二次 enqueue 补救 + dispatchByKey 按（新/旧）行收口。 */
+    @Test
+    void syncDispatchDirectFallback_reenqueuesAndDispatchesByKey(@org.mockito.Mock org.springframework.transaction.support.TransactionSynchronizationManager ignored) {
+        NotificationService svc = service();
+        // 偏好放行（未打桩 isEnabled 返回 false 会在 external 前提前 return）
+        org.mockito.Mockito.when(notifyPrefService.isEnabled(org.mockito.Mockito.eq(9L), org.mockito.Mockito.any()))
+                .thenReturn(true);
+        // 模板含外部渠道（IN_APP,WECHAT_SUBSCRIBE）⇒ hasExternal ⇒ 走 external runnable
+        NotificationTemplate t = template("IN_APP,WECHAT_SUBSCRIBE", "ORDER");
+        when(templateRepository.findByCode("order_paid")).thenReturn(java.util.Optional.of(t));
+        // 首次 enqueue 失败（DB 抖动）⇒ dispatchDirect 路径；补救 enqueue 成功（DB 恢复）
+        org.mockito.Mockito.when(outboxService.enqueue(org.mockito.Mockito.any()))
+                .thenThrow(new IllegalStateException("db down"))
+                .thenReturn("cmid-fallback");
+        org.mockito.Mockito.when(outboxService.dispatchDirect(org.mockito.Mockito.any())).thenReturn(false);
+
+        svc.send("CONSUMER", 9L, null, "order_paid", java.util.Map.of("orderId", "O-X"), "BIZ", "biz-x");
+
+        org.mockito.Mockito.verify(outboxService, org.mockito.Mockito.times(2)).enqueue(org.mockito.Mockito.any());
+        org.mockito.Mockito.verify(outboxService).dispatchByKey(org.mockito.Mockito.anyString());
+    }
 }
