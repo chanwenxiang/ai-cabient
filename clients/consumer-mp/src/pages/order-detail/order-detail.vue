@@ -465,6 +465,26 @@ const refundMode = ref(false);
 const disputeReason = ref('');
 const disputeLoading = ref(false);
 const refundLoading = ref(false);
+const partialClientRefundId = ref('');
+let partialRefundSequence = 0;
+
+function partialRefundStorageKey(orderId: string) {
+  return `partial_refund_request:${orderId}`;
+}
+
+function ensurePartialRefundId(orderId: string) {
+  const key = partialRefundStorageKey(orderId);
+  const saved = uni.getStorageSync(key);
+  if (typeof saved === 'string' && saved) return saved;
+  const created = `${orderId}-${Date.now()}-${++partialRefundSequence}`;
+  uni.setStorageSync(key, created);
+  return created;
+}
+
+function clearPartialRefundId(orderId: string) {
+  uni.removeStorageSync(partialRefundStorageKey(orderId));
+}
+
 const paying = ref(false);
 /** F6：结算页渠道选择弹层可见性 */
 const showPayChannel = ref(false);
@@ -757,12 +777,17 @@ const partialRefundEnabled = ref(false);
 
 function syncRefundLines() {
   partialRefundEnabled.value = false;
+  partialClientRefundId.value = '';
   refundLineRows.value = buildOrderRefundRows(order.value?.lines || [], false);
 }
 
 function setRefundScope(partial: boolean) {
   partialRefundEnabled.value = partial;
-  if (!partial) return;
+  if (!partial) {
+    partialClientRefundId.value = '';
+    return;
+  }
+  partialClientRefundId.value = ensurePartialRefundId(order.value?.orderId || 'order');
   for (const row of refundLineRows.value) {
     if (row.qty <= 0) row.qty = row.maxQty;
   }
@@ -1024,9 +1049,12 @@ async function submitRefund() {
         reason,
         evidenceFileIds: evidenceFileIds(evidence.value),
         restoreInventory,
-        lines: isPartial ? lines : undefined
+        lines: isPartial ? lines : undefined,
+        clientRefundId: isPartial ? partialClientRefundId.value : undefined
       })
     );
+    if (isPartial) clearPartialRefundId(oid);
+    partialClientRefundId.value = '';
     refundDone.value = true;
     disputeFiled.value = true;
     showDispute.value = false;

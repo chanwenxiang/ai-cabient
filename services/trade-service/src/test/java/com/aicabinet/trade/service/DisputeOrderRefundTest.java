@@ -221,7 +221,8 @@ class DisputeOrderRefundTest {
 
         when(orderRepository.findByIdForUpdate("O-PART-1")).thenReturn(Optional.of(order));
         when(sessionRepository.findById("S-PART-1")).thenReturn(Optional.of(session));
-        when(settlementService.partialRefund(eq(order), anyList(), eq(false), eq("剩余行全退")))
+        when(settlementService.partialRefund(eq(order), anyList(), eq(false), eq("剩余行全退"),
+                eq("refund-request-1")))
                 .thenReturn(new SettlementService.PartialRefundResult(200, "REFUNDED", true));
 
         var result = service.refundByOperator(10001L, "O-PART-1",
@@ -229,7 +230,8 @@ class DisputeOrderRefundTest {
                         "剩余行全退",
                         null,
                         null,
-                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, true))));
+                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, true)),
+                        "refund-request-1"));
 
         assertEquals("REFUNDED", result.status());
         assertEquals(200, result.refundedCents());

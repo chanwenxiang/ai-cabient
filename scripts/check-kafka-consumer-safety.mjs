@@ -202,10 +202,19 @@ export function inspectCatches(body) {
       continue;
     }
     const inner = body.slice(open + 1, close);
-    results.push({ ok: /\bthrow\b/.test(inner), param: m[1].trim(), at: open });
+    results.push({ ok: /\bthrow\b/.test(inner), inner, param: m[1].trim(), at: open });
     re.lastIndex = close + 1;
   }
   return results;
+}
+
+function isTerminalDltListener(refs, body) {
+  return (
+    refs.length > 0 &&
+    refs.every((ref) => ref.endsWith('_DLT')) &&
+    /\.\s*sendAfterCommit\s*\(/.test(body) &&
+    /log\s*\.\s*error\s*\(/.test(body)
+  );
 }
 
 /* ------------------------------------------------------------------ *
@@ -241,8 +250,46 @@ function selfCheck() {
   if (inspectCatches(noise).length !== 0) {
     fail('自检失败：字符串/注释里的 catch 被当成真实 catch');
   }
+
+  const dltSwallow = maskNonCode(
+    '@KafkaListener(topics = KafkaTopics.NOTIFY_DISPATCH_REQUEST_DLT)\npublic void onDlt(String p) {\n' +
+      '  try { alert.sendAfterCommit("x", "x", "x"); } catch (Exception e) { log.error("x", e); }\n}\n'
+  );
+  const dltBody = extractListener(
+    dltSwallow,
+    dltSwallow,
+    dltSwallow.indexOf('@KafkaListener')
+  ).body;
+  if (!isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST_DLT'], dltBody)) {
+    fail('自检失败：带告警的 DLT 终态监听被误判');
+  }
+  if (
+    isTerminalDltListener(
+      ['NOTIFY_DISPATCH_REQUEST_DLT'],
+      maskNonCode(
+        'void onDlt(String p) { try { a(); } catch (Exception e) { log.error("x", e); } }'
+      )
+    )
+  ) {
+    fail('自检失败：无告警的 DLT 终态监听被放行');
+  }
+  if (
+    isTerminalDltListener(
+      ['NOTIFY_DISPATCH_REQUEST'],
+      maskNonCode(
+        'void on(String p) { try { alert.sendAfterCommit("x", "x", "x"); } ' +
+          'catch (Exception e) { log.error("x", e); } }'
+      )
+    )
+  ) {
+    fail('自检失败：业务主题监听被当成 DLT 终态监听');
+  }
 }
 selfCheck();
+if (process.argv.includes('--selftest')) {
+  console.log(`${TAG} selftest OK`);
+  process.exit(0);
+}
 
 /* ------------------------------------------------------------------ *
  * 扫描
@@ -277,8 +324,10 @@ const problems = [];
 // ── 规则 1：catch 必须重抛 ────────────────────────────────────────────────
 for (const l of listeners) {
   const rel = relative(root, l.file).replace(/\\/g, '/');
+  const refs = [...l.annotation.matchAll(/KafkaTopics\.([A-Z0-9_]+)/g)].map((m) => m[1]);
+  const terminalDlt = isTerminalDltListener(refs, l.body);
   for (const c of inspectCatches(l.body)) {
-    if (!c.ok) {
+    if (!c.ok && !(terminalDlt && /log\s*\.\s*error\s*\(/.test(c.inner))) {
       const line = lineOf(maskNonCode(readFileSync(l.file, 'utf8')), l.bodyStart + c.at);
       problems.push(
         `${rel}:${line} catch (${c.param}) 内没有 throw —— 正常返回会提交偏移，消息静默丢失` +
@@ -412,7 +461,7 @@ if (problems.length) {
 }
 
 console.log(
-  `${TAG} OK：${listeners.length} 个 @KafkaListener 的 catch 全部重抛；` +
+  `${TAG} OK：${listeners.length} 个 @KafkaListener 的业务 catch 均重抛，DLT 终态监听均告警后 ACK；` +
     `错误处理器为有限重试 + 同步 DLT；${baseTopics.length} 个主题均有 DLT 常量与 NewTopic；` +
     `模块 (${[...modules].join(', ')}) 均有 poll 上限`
 );

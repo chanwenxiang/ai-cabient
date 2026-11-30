@@ -404,9 +404,14 @@ public class DisputeService {
         if (request.lines() == null || request.lines().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请指定退款明细行");
         }
+        String clientRefundId = request.clientRefundId();
+        if (clientRefundId == null || !clientRefundId.matches("[A-Za-z0-9_-]{8,128}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "按行退款缺少有效请求标识，请刷新后重试");
+        }
         boolean defaultRestore = RefundInventoryPolicy.resolve(
                 request.restoreInventory(), reason, !operator);
-        var outcome = settlementService.partialRefund(order, request.lines(), defaultRestore, reason);
+        var outcome = settlementService.partialRefund(order, request.lines(), defaultRestore, reason,
+                clientRefundId);
         ShoppingSession session = sessionRepository.findById(order.getSessionId()).orElse(null);
         if (session != null && CabinetConstants.ORDER_STATUS_REFUNDED.equals(outcome.status())) {
             sessionService.transition(session, SessionState.COMPLETED);
@@ -416,10 +421,8 @@ public class DisputeService {
                 "ORDER", order.getOrderId(),
                 "refund=" + outcome.refundedCents() + "; status=" + outcome.status()
                         + "; restore=" + outcome.anyInventoryRestored() + "; reason=" + reason);
-        // WA-063：通知键带本次退款金额——同单同行集指纹的多轮部分退款互不吞通知（续跑 resumeToken 不受影响）。
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), outcome.refundedCents(),
-                RefundResumeService.partialNotificationToken(order.getOrderId(), request.lines(),
-                        outcome.refundedCents()));
+                RefundResumeService.partialToken(order.getOrderId(), request.lines(), clientRefundId));
         String hint = outcome.anyInventoryRestored() ? "（含回库行）" : "（未回库/仅退款）";
         String message = (outcome.status().equals(CabinetConstants.ORDER_STATUS_REFUNDED) ? "退款成功" : "部分退款成功")
                 + "，已退回 ¥" + String.format("%.2f", outcome.refundedCents() / 100.0)

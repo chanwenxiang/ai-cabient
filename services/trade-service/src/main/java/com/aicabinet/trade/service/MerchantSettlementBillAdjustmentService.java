@@ -81,21 +81,23 @@ public class MerchantSettlementBillAdjustmentService {
         }
         YearMonth period = YearMonth.from(order.getCreatedAt().atZone(ScheduleZones.ZONE));
         String billNo = MerchantSettlementBillService.buildBillNo(period, before.getMerchantId());
-        // 未确认/未出账月份仍由重建刷新，不生成调整，更不能阻断正常退款。
-        List<MerchantSettlementBill> bills = billRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
-                .<MerchantSettlementBill>lambdaQuery().eq(MerchantSettlementBill::getBillNo, billNo));
-        if (bills.isEmpty() || !"CONFIRMED".equalsIgnoreCase(bills.get(0).getStatus())) {
-            return null;
-        }
-        boolean full = fullRefund || newGrossCents == 0;
-        String key = before.getSplitId() + (full ? ":full" : ":g" + newGrossCents);
-        return createInternal(null, new CreateRequest(
-                billNo, key,
-                full ? "REFUND" : (newGrossCents < before.getGrossCents() ? "REFUND" : "SUPPLEMENT"), orderId,
-                newGrossCents - before.getGrossCents(), newPlatformCents - before.getPlatformCents(),
-                newMerchantCents - before.getMerchantCents(),
-                full ? "订单全额退款，冲正已确认月结" : "订单退款/补差，调整已确认月结",
-                "orderId=" + orderId + ";splitId=" + before.getSplitId()));
+        // 与月结重建/确认共用账期锁，避免“读到未确认→并发确认→漏调整”。
+        return withLock(MerchantSettlementBillService.settlementBillLockKey(period), 120, () -> {
+            List<MerchantSettlementBill> bills = billRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<MerchantSettlementBill>lambdaQuery().eq(MerchantSettlementBill::getBillNo, billNo));
+            if (bills.isEmpty() || !"CONFIRMED".equalsIgnoreCase(bills.get(0).getStatus())) {
+                return null;
+            }
+            boolean full = fullRefund || newGrossCents == 0;
+            String key = before.getSplitId() + (full ? ":full" : ":g" + newGrossCents);
+            return createInternal(null, new CreateRequest(
+                    billNo, key,
+                    full ? "REFUND" : (newGrossCents < before.getGrossCents() ? "REFUND" : "SUPPLEMENT"), orderId,
+                    newGrossCents - before.getGrossCents(), newPlatformCents - before.getPlatformCents(),
+                    newMerchantCents - before.getMerchantCents(),
+                    full ? "订单全额退款，冲正已确认月结" : "订单退款/补差，调整已确认月结",
+                    "orderId=" + orderId + ";splitId=" + before.getSplitId()));
+        });
     }
 
     private SettlementBillAdjustmentDtos.Item createInternal(Long operatorId, CreateRequest request) {
@@ -268,6 +270,7 @@ public class MerchantSettlementBillAdjustmentService {
     }
 
     private void appendAudit(MerchantSettlementBillAdjustment row, String action, Long operatorId, String detail) {
+        // CONCURRENCY: 调用方持调整单/账期锁；审计为 append-only，重复审批由调整单行锁与状态校验拦截。
         MerchantSettlementBillAdjustmentAudit audit = new MerchantSettlementBillAdjustmentAudit();
         audit.setAdjustmentId(row.getAdjustmentId());
         audit.setAction(action);
@@ -278,8 +281,11 @@ public class MerchantSettlementBillAdjustmentService {
     }
 
     private <T> T withBillLock(String billNo, java.util.function.Supplier<T> action) {
-        String lockKey = "settlement-bill-adjustment:" + billNo;
-        if (!distributedLockService.tryLock(lockKey, 30, 5)) {
+        return withLock("settlement-bill-adjustment:" + billNo, 30, action);
+    }
+
+    private <T> T withLock(String lockKey, long leaseSeconds, java.util.function.Supplier<T> action) {
+        if (!distributedLockService.tryLock(lockKey, leaseSeconds, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "月结调整处理中，请稍后重试");
         }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {

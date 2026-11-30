@@ -9,6 +9,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.time.YearMonth;
@@ -85,10 +87,20 @@ public class MerchantSettlementBillService {
             log.warn("settlement bill rebuild lock busy month={}", month);
             return 0;
         }
+        String lockKey = settlementBillLockKey(month);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    distributedLockService.unlock(lockKey);
+                }
+            });
+            return doRebuildMonth(month);
+        }
         try {
             return doRebuildMonth(month);
         } finally {
-            distributedLockService.unlock(settlementBillLockKey(month));
+            distributedLockService.unlock(lockKey);
         }
     }
 

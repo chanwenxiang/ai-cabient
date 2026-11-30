@@ -30,6 +30,8 @@ public class DeviceHandshakeInterceptor implements HandshakeInterceptor {
 
     public static final String ATTR_DEVICE_ID = "jiangyi.deviceId";
     public static final String ATTR_IDENTIFIER = "jiangyi.identifier";
+    /** 仅存于 WS session attributes，供连接期间逐帧复核；禁止日志或持久化。 */
+    public static final String ATTR_TOKEN = "jiangyi.token";
 
     private final DeviceTokenService deviceTokenService;
     private final TradeInternalClient tradeInternalClient;
@@ -98,6 +100,7 @@ public class DeviceHandshakeInterceptor implements HandshakeInterceptor {
         // 归一化：无论 path 段是 identifier 还是 SN 形态，下游 handler（DeviceWebSocketHandler
         // 按 ATTR_IDENTIFIER 路由/回查）一律拿 canonical identifier。
         attributes.put(ATTR_IDENTIFIER, claimedIdentifier);
+        attributes.put(ATTR_TOKEN, token);
         log.info("jiangyi ws handshake accepted deviceId={} identifier={}", deviceId, identifier);
         return true;
     }

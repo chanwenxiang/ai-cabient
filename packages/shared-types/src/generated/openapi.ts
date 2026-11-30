@@ -13658,6 +13658,7 @@ export interface components {
             evidenceFileIds?: number[];
             restoreInventory?: boolean;
             lines?: components["schemas"]["PartialRefundLine"][];
+            clientRefundId?: string;
         };
         PartialRefundLine: {
             skuId: string;

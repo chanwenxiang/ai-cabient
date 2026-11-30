@@ -970,7 +970,12 @@ public class OrderPaymentService {
      * 重试时当前行集可能已被本地 prepare 扣减，无法先算出 amount，故用指纹前缀反查。</p>
      */
     public Optional<PaymentOperation> findCompletedRefundByFingerprint(String orderId, String fingerprint) {
-        return findCompletedRefundsByFingerprint(orderId, fingerprint).stream().findFirst();
+        return findCompletedRefunds(orderId, fingerprint, null).stream().findFirst();
+    }
+
+    public Optional<PaymentOperation> findCompletedRefundByOperation(String orderId, String fingerprint,
+                                                                     String clientRefundId) {
+        return findCompletedRefunds(orderId, fingerprint, clientRefundId).stream().findFirst();
     }
 
     /**
@@ -978,7 +983,11 @@ public class OrderPaymentService {
      * 重试判据必须汇总各腿，不能把最新一条渠道腿金额当成请求总额。
      */
     public int findCompletedRefundCentsByFingerprint(String orderId, String fingerprint) {
-        List<PaymentOperation> operations = findCompletedRefundsByFingerprint(orderId, fingerprint).stream()
+        return findCompletedRefundCentsByOperation(orderId, fingerprint, null);
+    }
+
+    public int findCompletedRefundCentsByOperation(String orderId, String fingerprint, String clientRefundId) {
+        List<PaymentOperation> operations = findCompletedRefunds(orderId, fingerprint, clientRefundId).stream()
                 .sorted(java.util.Comparator.comparing(
                         PaymentOperation::getCreatedAt,
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
@@ -993,17 +1002,27 @@ public class OrderPaymentService {
                 .sum();
     }
 
-    private List<PaymentOperation> findCompletedRefundsByFingerprint(String orderId, String fingerprint) {
-        if (orderId == null || orderId.isBlank() || fingerprint == null || fingerprint.isBlank()) {
+    private List<PaymentOperation> findCompletedRefunds(String orderId, String fingerprint,
+                                                         String clientRefundId) {
+        if (orderId == null || orderId.isBlank()
+                || (fingerprint == null || fingerprint.isBlank())
+                && (clientRefundId == null || clientRefundId.isBlank())) {
             return List.of();
         }
-        return paymentOperationRepository.selectList(Wrappers.<PaymentOperation>lambdaQuery()
+        var query = Wrappers.<PaymentOperation>lambdaQuery()
                 .eq(PaymentOperation::getOrderId, orderId)
                 .eq(PaymentOperation::getOperationType, REFUND)
                 .eq(PaymentOperation::getStatus, STATUS_COMPLETED)
                 .likeRight(PaymentOperation::getIdempotencyKey, "REFUND:" + orderId + ":")
-                .like(PaymentOperation::getIdempotencyKey, ":L:" + fingerprint)
-                .orderByDesc(PaymentOperation::getCreatedAt));
+                .orderByDesc(PaymentOperation::getCreatedAt);
+        if (clientRefundId == null || clientRefundId.isBlank()) {
+            query.like(PaymentOperation::getIdempotencyKey, ":L:" + fingerprint);
+        } else {
+            String operationMarker = ":C:" + clientRefundId.trim();
+            query.and(w -> w.like(PaymentOperation::getIdempotencyKey, "%" + operationMarker)
+                    .or().like(PaymentOperation::getIdempotencyKey, "%" + operationMarker + ":%"));
+        }
+        return paymentOperationRepository.selectList(query);
     }
 
     private static String baseRefundIdempotencyKey(String idempotencyKey) {
@@ -1016,7 +1035,13 @@ public class OrderPaymentService {
 
     @Transactional
     public void markPartialRefundPrepared(String orderId, String fingerprint) {
-        findCompletedRefundByFingerprint(orderId, fingerprint).ifPresent(op -> {
+        markPartialRefundPrepared(orderId, fingerprint, null);
+    }
+
+    @Transactional
+    public void markPartialRefundPrepared(String orderId, String fingerprint, String clientRefundId) {
+        // CONCURRENCY: 调用方在 prepare 事务持订单 FOR UPDATE；按稳定操作号定位唯一完成流水，重复标记幂等。
+        findCompletedRefundByOperation(orderId, fingerprint, clientRefundId).ifPresent(op -> {
             String reason = op.getReason() == null ? "" : op.getReason();
             if (!reason.contains(PARTIAL_REFUND_PREPARED_MARKER)) {
                 op.setReason(reason + " " + PARTIAL_REFUND_PREPARED_MARKER);
@@ -1026,7 +1051,11 @@ public class OrderPaymentService {
     }
 
     public boolean isPartialRefundPrepared(String orderId, String fingerprint) {
-        return findCompletedRefundByFingerprint(orderId, fingerprint)
+        return isPartialRefundPrepared(orderId, fingerprint, null);
+    }
+
+    public boolean isPartialRefundPrepared(String orderId, String fingerprint, String clientRefundId) {
+        return findCompletedRefundByOperation(orderId, fingerprint, clientRefundId)
                 .map(op -> op.getReason() != null
                         && op.getReason().contains(PARTIAL_REFUND_PREPARED_MARKER))
                 .orElse(false);

@@ -157,8 +157,16 @@ public class SettlementService {
                                              List<OrderRefundRequest.PartialRefundLine> refundLines,
                                              boolean defaultRestore,
                                              String reason) {
+        return partialRefund(order, refundLines, defaultRestore, reason, null);
+    }
+
+    public PartialRefundResult partialRefund(CabinetOrder order,
+                                             List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                             boolean defaultRestore,
+                                             String reason,
+                                             String clientRefundId) {
         return PartialRefundResult.from(
-                settlementPartialRefundService.partialRefund(order, refundLines, defaultRestore, reason));
+                settlementPartialRefundService.partialRefund(order, refundLines, defaultRestore, reason, clientRefundId));
     }
 
     /** @see SettlementPartialRefundService.PartialRefundPrep */

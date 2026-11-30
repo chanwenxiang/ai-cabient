@@ -77,53 +77,65 @@ public class SettlementPartialRefundService {
                                              List<OrderRefundRequest.PartialRefundLine> refundLines,
                                              boolean defaultRestore,
                                              String reason) {
+        return partialRefund(order, refundLines, defaultRestore, reason, null);
+    }
+
+    public PartialRefundResult partialRefund(CabinetOrder order,
+                                             List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                             boolean defaultRestore,
+                                             String reason,
+                                             String clientRefundId) {
         if (order == null || refundLines == null || refundLines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请指定要退款的商品行");
         }
         String fingerprint = refundLinesFingerprint(refundLines);
+        String notificationKey = partialNotificationKey(order.getOrderId(), refundLines, clientRefundId);
         int refundCents;
         try {
             refundCents = self.planPartialRefundCents(order.getOrderId(), refundLines);
         } catch (ResponseStatusException e) {
             // prepare 已把行扣减掉时，重试规划会 400/409；若渠道退款已完成，走本地恢复路径
-            int completedCents = orderPaymentService.findCompletedRefundCentsByFingerprint(
-                    order.getOrderId(), fingerprint);
+            int completedCents = orderPaymentService.findCompletedRefundCentsByOperation(
+                    order.getOrderId(), fingerprint, clientRefundId);
             if (completedCents > 0) {
                 return resumeLocalPartialRefund(order.getOrderId(), refundLines, defaultRestore,
-                        completedCents);
+                        completedCents, notificationKey);
             }
             throw e;
         }
         // 渠道已退的同参重试：先恢复本地收尾，不再调用渠道、也不 409
-        int completedBeforeChannel = orderPaymentService.findCompletedRefundCentsByFingerprint(
-                order.getOrderId(), fingerprint);
+        int completedBeforeChannel = orderPaymentService.findCompletedRefundCentsByOperation(
+                order.getOrderId(), fingerprint, clientRefundId);
         if (completedBeforeChannel == refundCents) {
-            return resumeLocalPartialRefund(order.getOrderId(), refundLines, defaultRestore, refundCents);
+            return resumeLocalPartialRefund(order.getOrderId(), refundLines, defaultRestore, refundCents,
+                    notificationKey);
         }
         // AU-174：支付层动账前捕获真实「已退累计」，杜绝 finalize 二次累加
         int priorRefundedBeforeChannel = Math.max(0, order.getRefundedCents());
         // AU-175：幂等键带行集指纹——同单同额、不同商品行的两笔退款是合法业务，
         // 不得被 M02 的「订单+金额」键误判为重放而静默跳过渠道退款
         String idemKeyOverride = "REFUND:" + order.getOrderId() + ":" + refundCents
-                + ":L:" + fingerprint;
+                + ":L:" + fingerprint
+                + (clientRefundId == null || clientRefundId.isBlank() ? "" : ":C:" + clientRefundId.trim());
         String refundReason = reason == null ? "按行部分退款" : reason;
         RefundResumeService.OrderRefundContext context = RefundResumeService.partialContext(
-                order.getOrderId(), refundLines, defaultRestore, refundCents, refundReason);
+                order.getOrderId(), refundLines, defaultRestore, refundCents, refundReason, clientRefundId);
         boolean channelExecuted = orderPaymentService.refundOrder(order, refundCents,
                 refundReason, idemKeyOverride, context);
         if (!channelExecuted) {
             // 渠道退款已完成（幂等命中）不能直接 409：第一次可能只完成了渠道/支付流水，
             // 本地行、应付、状态还没收尾。这里按同一指纹恢复本地 prepare/finalize。
-            int completedCents = orderPaymentService.findCompletedRefundCentsByFingerprint(
-                    order.getOrderId(), fingerprint);
+            int completedCents = orderPaymentService.findCompletedRefundCentsByOperation(
+                    order.getOrderId(), fingerprint, clientRefundId);
             if (completedCents == refundCents) {
-                return resumeLocalPartialRefund(order.getOrderId(), refundLines, defaultRestore, refundCents);
+                return resumeLocalPartialRefund(order.getOrderId(), refundLines, defaultRestore, refundCents,
+                        notificationKey);
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该订单已存在相同金额与商品行的退款记录，请勿重复提交；如需继续请调整退款行或金额");
         }
         PartialRefundPrep prep = self.preparePartialRefund(order.getOrderId(), refundLines,
-                defaultRestore, priorRefundedBeforeChannel);
+                defaultRestore, priorRefundedBeforeChannel, notificationKey);
         PartialRefundResult result = self.finalizePartialRefund(prep);
         orderPaymentService.markRefundContextDone(order.getOrderId(), context.resumeToken());
         return result;
@@ -159,44 +171,54 @@ public class SettlementPartialRefundService {
                                                          List<OrderRefundRequest.PartialRefundLine> refundLines,
                                                          boolean defaultRestore,
                                                          int refundCents) {
+        return resumeLocalPartialRefund(orderId, refundLines, defaultRestore, refundCents,
+                partialNotificationKey(orderId, refundLines, null));
+    }
+
+    public PartialRefundResult resumeLocalPartialRefund(String orderId,
+                                                         List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                                         boolean defaultRestore,
+                                                         int refundCents,
+                                                         String notificationKey) {
         CabinetOrder fresh = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
+        String clientRefundId = clientRefundIdFromNotificationKey(orderId, notificationKey);
         int priorRefunded = Math.max(0, fresh.getRefundedCents() - refundCents);
         if (("REFUNDED".equals(fresh.getStatus()) || "PARTIAL_REFUNDED".equals(fresh.getStatus()))
                 && fresh.getRefundedCents() >= priorRefunded + refundCents) {
             log.info("partial refund retry already finalized order={} refundCents={} status={}",
                     orderId, refundCents, fresh.getStatus());
-            notifyRefundFinalized(fresh, refundCents, partialNotificationKey(orderId, refundLines, refundCents));
+            notifyRefundFinalized(fresh, refundCents, notificationKey);
             return new PartialRefundResult(refundCents, fresh.getStatus(), false);
         }
         // prepare 与「本地已扣行」标记同事务提交；有标记就只补 finalize，绝不重复扣行
         if (orderPaymentService.isPartialRefundPrepared(
-                orderId, refundLinesFingerprint(refundLines))) {
-            return finalizeOnly(fresh, refundLines, refundCents, priorRefunded);
+                orderId, refundLinesFingerprint(refundLines), clientRefundId)) {
+            return finalizeOnly(fresh, refundLines, refundCents, priorRefunded, notificationKey);
         }
         try {
             PartialRefundPrep prep = self.preparePartialRefund(
-                    orderId, refundLines, defaultRestore, priorRefunded);
+                    orderId, refundLines, defaultRestore, priorRefunded, notificationKey);
             return self.finalizePartialRefund(prep);
         } catch (ResponseStatusException e) {
             orderSupport.hydrateOrderLines(fresh);
             if (!refundLinesAlreadyRemoved(fresh, refundLines)) {
                 throw e;
             }
-            return finalizeOnly(fresh, refundLines, refundCents, priorRefunded);
+            return finalizeOnly(fresh, refundLines, refundCents, priorRefunded, notificationKey);
         }
     }
 
     private PartialRefundResult finalizeOnly(CabinetOrder fresh,
                                               List<OrderRefundRequest.PartialRefundLine> refundLines,
-                                              int refundCents, int priorRefunded) {
+                                              int refundCents, int priorRefunded,
+                                              String notificationKey) {
         orderSupport.hydrateOrderLines(fresh);
         boolean remainingEmpty = fresh.getLines() == null || fresh.getLines().isEmpty();
         log.info("partial refund retry resumes at finalize order={} refundCents={} remainingEmpty={}",
                 fresh.getOrderId(), refundCents, remainingEmpty);
         return self.finalizePartialRefund(new PartialRefundPrep(
-                fresh, refundCents, priorRefunded, remainingEmpty, false,
-                partialNotificationKey(fresh.getOrderId(), refundLines, refundCents)));
+                fresh, refundCents, priorRefunded, remainingEmpty, false, notificationKey));
     }
 
     /** 请求的每一行都已扣到不足 ⇒ prepare 已提交过；只要有一行还够，就不能判定为重试。 */
@@ -247,7 +269,8 @@ public class SettlementPartialRefundService {
     public PartialRefundPrep preparePartialRefund(String orderId,
                                                   List<OrderRefundRequest.PartialRefundLine> refundLines,
                                                   boolean defaultRestore,
-                                                  int priorRefundedBeforeChannel) {
+                                                  int priorRefundedBeforeChannel,
+                                                  String notificationKey) {
         // CONCURRENCY: 订单 FOR UPDATE 覆盖行集校验、扣行与 prepare 标记，重放不能并发重复扣行。
         CabinetOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
@@ -279,9 +302,10 @@ public class SettlementPartialRefundService {
         orderSupport.replaceOrderLines(order);
         // 与 prepare 同事务打标：重试时据此判定「行已扣过」，避免同参数重复退款
         orderPaymentService.markPartialRefundPrepared(
-                order.getOrderId(), refundLinesFingerprint(refundLines));
+                order.getOrderId(), refundLinesFingerprint(refundLines),
+                clientRefundIdFromNotificationKey(orderId, notificationKey));
         return new PartialRefundPrep(order, refundCents, priorRefunded, remaining.isEmpty(), partition.anyRestored(),
-                partialNotificationKey(order.getOrderId(), refundLines, refundCents));
+                notificationKey);
     }
 
     @Transactional
@@ -326,14 +350,22 @@ public class SettlementPartialRefundService {
         return new PartialRefundResult(refundCents, order.getStatus(), prep.anyRestored());
     }
 
-    /**
-     * WA-063：通知键带本次退款金额（行集指纹 + 金额）——同单同指纹的多轮部分退款互不吞通知。
-     * 续跑 resumeToken（{@link RefundResumeService#partialToken}）不在此列，保持原样。
-     */
+    private static String partialNotificationKey(String orderId,
+                                                  List<OrderRefundRequest.PartialRefundLine> refundLines) {
+        return partialNotificationKey(orderId, refundLines, null);
+    }
+
     private static String partialNotificationKey(String orderId,
                                                   List<OrderRefundRequest.PartialRefundLine> refundLines,
-                                                  int refundCents) {
-        return RefundResumeService.partialNotificationToken(orderId, refundLines, refundCents);
+                                                  String clientRefundId) {
+        return RefundResumeService.partialToken(orderId, refundLines, clientRefundId);
+    }
+
+    private static String clientRefundIdFromNotificationKey(String orderId, String notificationKey) {
+        String prefix = "PARTIAL:" + orderId + ":C:";
+        return notificationKey != null && notificationKey.startsWith(prefix)
+                ? notificationKey.substring(prefix.length())
+                : null;
     }
 
     private void notifyRefundFinalized(CabinetOrder order, int refundCents, String notificationKey) {

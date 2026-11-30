@@ -198,21 +198,45 @@ class SettlementDisputeTest {
         verifyNoInteractions(disputeService);
     }
 
+    /** 生产默认关闭空购零结：设备明确回传空车也不能绕过策略，须留痕并进争议。 */
     @Test
-    void explicitEmptyRecognition_zeroSettlesEvenWhenPolicyDisabled() {
+    void explicitEmptyRecognition_withProductionDefault_escalatesToDispute() {
         ShoppingSession session = session("S-EXPLICIT-EMPTY");
 
         when(orderRepository.findBySessionId("S-EXPLICIT-EMPTY")).thenReturn(java.util.Optional.empty());
+        when(securityProperties.mockEnabled()).thenReturn(false);
+        when(stagingProperties.stagingMode()).thenReturn(false);
+
+        var recognition = new RecognitionOutcome(
+                "T-explicit-empty", List.of(), 0f, false, "jiangyi:verified", List.of(), true);
+
+        assertThrows(DisputeRequiredException.class,
+                () -> settlementService.processRecognitionResult(session, recognition, true));
+
+        verify(recognitionResultWriter).persist("S-EXPLICIT-EMPTY", recognition);
+        verify(disputeService).createTicket(session, recognition, "未识别到商品，需人工审核");
+        verifyNoInteractions(orderPaymentService, inventoryService, revenueSplitService);
+    }
+
+    /** 显式开启空购零结后，设备明确空车与普通空识别一样可零结。 */
+    @Test
+    void explicitEmptyRecognition_withAutoCompleteConfig_zeroSettles() {
+        ShoppingSession session = session("S-EXPLICIT-EMPTY-AUTO");
+
+        when(orderRepository.findBySessionId("S-EXPLICIT-EMPTY-AUTO")).thenReturn(java.util.Optional.empty());
+        when(systemConfigService.getBoolean(
+                SystemConfigService.SETTLEMENT_EMPTY_AUTO_COMPLETE, false)).thenReturn(true);
         when(userValidationService.canChargeViaPasswordFree(any(), any())).thenReturn(true);
         stubSettleCollaborators();
 
         var recognition = new RecognitionOutcome(
-                "T-explicit-empty", List.of(), 0f, false, "jiangyi:verified", List.of(), true);
+                "T-explicit-empty-auto", List.of(), 0f, false, "jiangyi:verified", List.of(), true);
 
         var order = settlementService.processRecognitionResult(session, recognition, true);
 
         assertNotNull(order);
         assertEquals(0, order.totalAmountCents());
+        verify(recognitionResultWriter).persist("S-EXPLICIT-EMPTY-AUTO", recognition);
         verifyNoInteractions(disputeService);
     }
 

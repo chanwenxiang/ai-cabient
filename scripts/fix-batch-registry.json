@@ -4529,6 +4529,77 @@
     {
       "commit": "50f3a0ea",
       "why": "MA-468～487 主修复批，13 条均已在 ISSUES.md 登记；因 origin/dev 发布 V522/V523，本批迁移整体平移至 V524～V529，历史 commit 的旧迁移路径已不存在，files 存在性锚点无法满足，故显式豁免"
+    },
+    {
+      "commit": "617751d0",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 7,
+      "items": [
+        {
+          "id": "WA-001 提现回调恢复事务代理",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java"
+          ]
+        },
+        {
+          "id": "WA-002 按行退款稳定请求号与操作级幂等",
+          "files": [
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/OrderRefundRequest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DisputeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RefundResumeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPartialRefundService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementService.java",
+            "clients/admin-vue/src/views/orders/OrderListView.vue",
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/utils/money-ui-contracts.ts",
+            "packages/shared-types/src/generated/openapi.ts"
+          ]
+        },
+        {
+          "id": "WA-003 DLT 终态消费与告警",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/messaging/NotificationDispatchDltListener.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/messaging/NotificationDispatchDltListenerTest.java",
+            "scripts/check-kafka-consumer-safety.mjs",
+            "scripts/check-kafka-consumer-safety.test.mjs",
+            "scripts/gate-fixture-registry.json",
+            "package.json"
+          ]
+        },
+        {
+          "id": "WA-004 WS token 失效逐出",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/ws/DeviceHandshakeInterceptor.java",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/ws/DeviceWebSocketHandler.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/ws/DeviceHandshakeInterceptorTest.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/ws/DeviceWebSocketHandlerTest.java"
+          ]
+        },
+        {
+          "id": "WA-005 空识别统一受空车策略控制",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementRecognitionService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementDisputeTest.java"
+          ]
+        },
+        {
+          "id": "MA-487 月结调整与确认共用账期锁",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantSettlementBillAdjustmentServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-488 余额退款兄弟片状态收敛",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/BalanceRefundService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/BalanceRefundSliceProbeTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ]
 }
