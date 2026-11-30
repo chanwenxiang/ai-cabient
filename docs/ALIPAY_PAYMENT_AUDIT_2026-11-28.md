@@ -203,15 +203,21 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 - **查单必填参数缺失**：原实现只传 `out_biz_no`，实测返回 `INVALID_PARAMETER / product_code:不能为空`；补齐 `product_code=TRANS_ACCOUNT_NO_PWD` 与 `biz_scene=DIRECT_TRANSFER` 后返回 `ORDER_NOT_EXIST`，证明 IP 白名单与查询契约生效。
 - **收款身份类型与后台口径不一致**：后台要求填写 16 位支付宝 UID，代码却固定发送 `ALIPAY_LOGON_ID`；已改为 `ALIPAY_USER_ID`，与官方推荐及页面输入一致。新增/通道出口双重校验 `2088` 开头 16 位 UID，手机号、邮箱及历史非 UID 账户会在发起渠道前明确失败。
 - **新商户转账场景必填**：按用户确认口径，商户提现传 `transfer_scene_name=业务结算` + `结算款项名称/商户货款结算`，线长提现传 `佣金报酬` + `佣金报酬说明/线长佣金分成`。
-- **负向真接口验证**：使用无效 UID 调用 `alipay.fund.trans.uni.transfer`，返回 `PAYEE_NOT_EXIST`，说明产品权限、证书、SDK、IP 白名单、场景与报备参数均已通过；未发生资金划转。
+- **负向真接口验证**：使用无效 UID 调用 `alipay.fund.trans.uni.transfer`，返回 `PAYEE_NOT_EXIST`，证明产品权限、证书、SDK 与 IP 白名单通过；该请求在收款方校验阶段即被拒，**不能证明转账场景已申报**。未发生资金划转。
 - 测试服公网出口 IP `120.25.246.179` 已加入该应用的部分接口白名单，仅勾选 `alipay.fund.trans.uni.transfer`。
+
+## 2.4 2026-11-30 OpenID 真实 ¥1 与场景阻塞
+
+- OAuth 拿到的是 `ALIPAY_OPEN_ID`，不是 `2088` UID；收款账户与转账出口已兼容 OpenID，且 OpenID 转账不发送未确认姓名。
+- 真实 ¥1 请求返回 `TRANSFER_SCENE_NAME_ILLEGAL`；官方查单返回 `ORDER_NOT_EXIST`，证明支付宝未受理、未出款。测试单已审计取消解冻，临时下限、备款与默认账户均已还原。
+- `alipay.fund.trans.scene.query`（`product_code=MERCHANT_TRANSFER`、`biz_scene=SCENE_MANAGE`）返回成功但场景列表为空；需在商家平台申报并生效「业务结算」。代码侧将 `TRANSFER_SCENE_NAME_BLANK/ILLEGAL` 归为明确拒绝，避免无谓卡 `PAYING`；trade 全量 3812/3812 通过。
 
 ## 3. 当前建议
 
 1. **代码已统一证书模式，可以复用芝麻免密小程序应用**；`ALIPAY_APP_ID` 填写小程序 AppID `2021007118617439`，并配置匹配的私钥与三份证书。
 2. 按顺序验收：证书初始化 → OAuth 登录 → 免密签约 → 免密扣款/回调 → ¥1 提现/查单 → 小程序余额充值。
 3. 支付宝小程序余额充值保留但默认关闭，等核心链路全部通过后再开启。
-4. 提现上线前仍须部署本轮 SDK/查单/身份类型/场景修复并完成真实 ¥1 验收；2026-11-30 已完成 OAuth、查单与无效 UID 转账的负向真接口验证。
+4. 提现上线前仍须在支付宝商家平台申报并生效「业务结算」场景，再完成真实 ¥1 验收；2026-11-30 已完成 OAuth、查单与无效 UID 转账的负向真接口验证，但真实出款被场景未申报阻塞。
 5. 后续若再引入第二个独立支付宝应用，必须为 OAuth、小程序支付、回调和提现分别配置 AppID/私钥/证书，不能继续共用一套密钥。
 
 ## 4. 官方依据

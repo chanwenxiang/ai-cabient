@@ -191,6 +191,17 @@ class PayoutAccountLineOwnerGuardTest {
     }
 
     @Test
+    void merchantOwner_alipayOpenIdAccepted() {
+        PayoutAccount account = service.create(
+                "MERCHANT", "MCH-DEFAULT",
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", "任意名称",
+                "079gh_5Lno40pr1ZgI5oynXHf5bO6eQqrojeVWzK_dUw-s0", true, 1L);
+
+        assertEquals(99L, account.getAccountId());
+        verify(accountMapper).insert(any(PayoutAccount.class));
+    }
+
+    @Test
     void merchantOwner_notGuarded() {
         // MERCHANT 主体的法人一致性待拍板另接——本守卫不拦（保持既有行为）
         lenient().when(accountMapper.findActiveByOwner(eq("MERCHANT"), eq("MCH-DEFAULT"))).thenReturn(List.of());

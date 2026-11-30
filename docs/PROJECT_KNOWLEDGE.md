@@ -712,6 +712,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - 真机离线测试发现：`EG858564255060` 于 18:09:46 OFFLINE，至 20:24 已超过 2 小时；`device-presence` 每分钟 SUCCESS 但摘要恒为“标记离线 0 台”，当天异常记录 0、未决 `DEVICE_OFFLINE` 0。根因是 WS 断开只置状态，巡检只扫描 ONLINE→OFFLINE，不补报已离线柜。
 - 新增 `findOfflineUpdatedBefore`，设备在线巡检对持续离线超过阈值的 WS 柜补报异常并走现有通知冷却；瞬时断网仍不立即告警，恢复上线仍自动结案。
 - 验证：`DevicePresenceServiceTest` 15/15、`DevicePresenceConcurrencyTest` 1/1、trade 全量单测 3814/3814。尚未部署；部署后需验证存量离线柜补报、明天开机自动结案与异常工单链。
+
 ### 2026-11-30（代码复查修复批：迁移/作废/竞态/凭证/键长/分摊/鉴权）
 
 - 资金/仓储：V537 历史延迟冲正改按 wallet_ledger 重建，不再解析旧文案；按设备作废跳过已 CANCELLED 行，重复/整单作废不二次回仓；月结混合行身份按剩余容量分摊并 fail-closed；长 clientRefundId 使用 124-bit 哈希后缀，短 CID 保持历史键形。
@@ -732,6 +733,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - WA-024：同步直发失败后的二次 enqueue 以 `hasOutbox` 为最终持久化判据；撞唯一键但行已存在仍走 outbox，两次 enqueue 均失败且查无行时明确 error，不再把 `dispatchByKey=false` 当成已送达。
 - WA-062：`lostClaims` 改为只回补 Redis zset，不在本地表直接处置；超时处理始终由 `ZREM` 抢占链唯一授权。`ZADD=false` 视为成员已存在，null/异常才保留本地条目；扫描链对 hash 丢失的已抢占命令保守写 TIMEOUT 并留痕。
 - 验证：NotificationService/outbox/DeviceCommandTracker 定向 46/46、trade 全量 3806/3806、device 全量 67/67；P2/P3/operational/concurrency 门禁通过。尚未部署。
+### 2026-11-30（支付宝体验版修复、OpenID 提现实测与场景阻塞）
+
+- 消费者小程序修复支付宝运行时无 `globalThis`、mp-alipay 语法目标、落地页/登录页半屏、原生标题栏、Alipay UA 被误判为 H5、App 与页面并发 OAuth 等问题；微信支付分/授权/充值文案与协议内容按 `MP-ALIPAY` 编译期隔离。支付宝开发者工具模拟器确认完整首页与「扫码开门 · 关门自动结算」，21:12 体验版上传成功（源码包 510.87 KB）。
+- 验证：consumer 227/227、merchant 288/288、trade 3811/3811，三端类型检查、mp-alipay 构建及 `check:alipay-mp-wiring`、`check:mp-payscore-copywriting`、`check:shared-component-sync`、`check:line-endings`、`check:consumer-endpoints` 通过。
+- 提现兼容 `ALIPAY_OPEN_ID`；OpenID 转账不发送未确认姓名。测试服 trade 双副本运行 `50b340d8` 且 healthy。历史收款账户 `account_id=2` 的 `PERSONAL` 类型在备份后归一为 `PAYEE_TYPE_PERSONAL`，否则旧/新枚举会同时命中默认账户唯一索引，申请可能误走微信。
+- 真实 ¥1 请求 `request_id=7` 已到支付宝渠道，返回 `TRANSFER_SCENE_NAME_ILLEGAL`；`alipay.fund.trans.common.query` 返回 `ORDER_NOT_EXIST`，证明未受理、未出款。已按渠道证据置 FAILED 并走取消接口审计解冻，临时下限、+100 分备款与默认微信账户均还原（余额 350、冻结 0、下限 1000）。
+- 场景查询 `alipay.fund.trans.scene.query`（`product_code=MERCHANT_TRANSFER`、`biz_scene=SCENE_MANAGE`）成功但已生效场景为空；需在支付宝商家平台申报并生效「业务结算」后才能重试。代码侧补 `TRANSFER_SCENE_NAME_BLANK/ILLEGAL` 为明确拒绝，避免场景未申报时无谓卡 `PAYING`；trade 全量 3812/3812 通过。
 
 ### 2026-11-30（将邑维护态拒开误会话 MA-498）
 

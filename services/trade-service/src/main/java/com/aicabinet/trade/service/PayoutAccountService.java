@@ -41,9 +41,10 @@ public class PayoutAccountService {
 
     private static final Logger log = LoggerFactory.getLogger(PayoutAccountService.class);
 
-    /** 微信/支付宝个人收款账号：默认 6-32 位数字；支付宝另强制 2088 开头 16 位 UID。 */
+    /** 微信/支付宝个人收款账号：微信为数字；支付宝支持 2088 UID 或 OpenID。 */
     private static final Pattern ACCOUNT_NO_RE = Pattern.compile("^[0-9]{6,32}$");
     private static final Pattern ALIPAY_USER_ID_RE = Pattern.compile("^2088[0-9]{12}$");
+    private static final Pattern ALIPAY_OPEN_ID_RE = Pattern.compile("^(?=.*[A-Za-z_-])[A-Za-z0-9_-]{16,128}$");
 
     private final PayoutAccountMapper accountMapper;
     private final PayoutFieldCipher cipher;
@@ -264,9 +265,9 @@ public class PayoutAccountService {
         }
         String no = accountNo.trim();
         if (CabinetConstants.PAY_CHANNEL_ALIPAY.equals(channel)) {
-            if (!ALIPAY_USER_ID_RE.matcher(no).matches()) {
+            if (!ALIPAY_USER_ID_RE.matcher(no).matches() && !ALIPAY_OPEN_ID_RE.matcher(no).matches()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "支付宝收款账号须为 2088 开头的 16 位用户 ID（UID），不能填手机号或邮箱");
+                        "支付宝收款账号须为 2088 开头的 16 位用户 ID（UID）或支付宝 OpenID，不能填手机号或邮箱");
             }
             return;
         }

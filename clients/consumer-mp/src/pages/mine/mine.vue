@@ -14,7 +14,7 @@
       <view class="profile-mid">
         <text class="hello">{{ authed ? displayName : '未登录' }}</text>
         <text class="hello-sub">{{ profileSub }}</text>
-        <view v-if="authed" class="tags">
+        <view v-if="authed && !accountLoading && account" class="tags">
           <!-- 2026-11-20：实名采集已归位商户端；消费者购物无需实名，「待实名」标签一并撤除。 -->
           <text class="tag" :class="payReady ? 'ok' : 'warn'">{{
             payReady ? '可开门' : '待开通支付'
@@ -42,7 +42,12 @@
 
     <view v-if="!authed" role="button" class="setup-banner" @click="goLogin">
       <view class="setup-text">
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="setup-title">支付宝授权登录</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="setup-title">微信授权登录</text>
+        <!-- #endif -->
         <text class="setup-desc">扫码开门前需完成授权</text>
       </view>
       <view class="setup-arrow">
@@ -335,6 +340,7 @@ import {
   logoutConsumerSession
 } from '@/utils/consumer-api';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { menuIcon } from '@/utils/menu-icon';
 import {
   availableCents,
@@ -371,8 +377,8 @@ const devTools = showDevTools();
  */
 const appVersionText = (() => {
   try {
-    const g = globalThis as Record<string, unknown>;
-    const getAccountInfoSync = g.uni as { getAccountInfoSync?: () => unknown } | undefined;
+    const getAccountInfoSync = getRuntimeApi('uni') as
+      { getAccountInfoSync?: () => unknown } | undefined;
     if (typeof getAccountInfoSync?.getAccountInfoSync !== 'function') {
       return '新版本将在启动时自动提示更新';
     }
@@ -391,6 +397,7 @@ const appVersionText = (() => {
 const balanceYuan = ref('--');
 const authed = ref(false);
 const account = ref<AccountDto | null>(null);
+const accountLoading = ref(false);
 const rechargeLoading = ref(false);
 const payBusy = ref(false);
 const mockRechargeEnabled = ref(false);
@@ -409,7 +416,9 @@ const payReady = computed(() => isPayReady(account.value, null, preauthCents.val
  * 2026-10-20 已去掉 !verified 条件；这次连标签也删掉——普通顾客不该看到「待实名」，
  * 开门只看免密/余额（V326/CB-014），没有任何消费者侧步骤依赖 user.verified。
  */
-const needsSetup = computed(() => !payReady.value);
+const needsSetup = computed(
+  () => !accountLoading.value && account.value !== null && !payReady.value
+);
 const displayName = computed(
   () => account.value?.nickname || account.value?.name || maskedPhone.value || '我的账户'
 );
@@ -422,8 +431,10 @@ const maskedPhone = computed(() => {
 });
 const profileSub = computed(() => {
   if (!authed.value) return '登录后可查看订单与余额';
+  if (accountLoading.value) return '登录确认中…';
+  if (!account.value) return '账户暂不可用';
   if (maskedPhone.value) return maskedPhone.value;
-  if (account.value?.wechatUser) return '微信登录 · 可扫码开门';
+  if (account.value.wechatUser) return '微信登录 · 可扫码开门';
   return '已登录';
 });
 const nicknameBusy = ref(false);
@@ -507,52 +518,57 @@ onShow(async () => {
   uni.showTabBar({ animation: false });
   // tabBar 皮肤是持久设置（首页落地页会换成深绿），切到本页必须显式套回浅色
   applyTabBarSkin(false);
-  await ensureConsumerAuth();
-  authed.value = isConsumerLoggedIn();
-  // tabBar「我的」未读角标：登录态下同步消息未读数（0/未登录清除）
-  void refreshMineTabBadge();
+  accountLoading.value = true;
   try {
-    const cfg = await consumerApi.consumerPublicConfig();
-    mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
-    alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
-    wechatPayLive.value = cfg?.wechatPayLive === 'true';
-    wechatRechargeEnabled.value = resolveWechatRechargeVisible({
-      wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
-      wechatPayLive: cfg?.wechatPayLive
-    });
-    configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
-  } catch {
-    mockRechargeEnabled.value = false;
-    alipayRechargeEnabled.value = false;
-    wechatRechargeEnabled.value = false;
-    wechatPayLive.value = false;
-  }
-  if (!authed.value) {
-    syncBalanceDisplay(null);
-    account.value = null;
-    return;
-  }
-  try {
-    account.value = await consumerApi.account();
-    syncBalanceDisplay(account.value);
-  } catch (e) {
-    syncBalanceDisplay(null);
-    account.value = null;
+    await ensureConsumerAuth();
     authed.value = isConsumerLoggedIn();
+    // tabBar「我的」未读角标：登录态下同步消息未读数（0/未登录清除）
+    void refreshMineTabBadge();
+    try {
+      const cfg = await consumerApi.consumerPublicConfig();
+      mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
+      alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
+      wechatPayLive.value = cfg?.wechatPayLive === 'true';
+      wechatRechargeEnabled.value = resolveWechatRechargeVisible({
+        wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
+        wechatPayLive: cfg?.wechatPayLive
+      });
+      configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
+    } catch {
+      mockRechargeEnabled.value = false;
+      alipayRechargeEnabled.value = false;
+      wechatRechargeEnabled.value = false;
+      wechatPayLive.value = false;
+    }
     if (!authed.value) {
-      showError('登录已失效，请重新登录');
+      syncBalanceDisplay(null);
+      account.value = null;
       return;
     }
-    showError(e instanceof Error ? e.message : '账户加载失败');
-  }
-  const resumed = await resumePendingRechargeIfAny();
-  if (resumed) {
     try {
       account.value = await consumerApi.account();
       syncBalanceDisplay(account.value);
-    } catch {
-      /* keep previous snapshot */
+    } catch (e) {
+      syncBalanceDisplay(null);
+      account.value = null;
+      authed.value = isConsumerLoggedIn();
+      if (!authed.value) {
+        showError('登录已失效，请重新登录');
+        return;
+      }
+      showError(e instanceof Error ? e.message : '账户加载失败');
     }
+    const resumed = await resumePendingRechargeIfAny();
+    if (resumed) {
+      try {
+        account.value = await consumerApi.account();
+        syncBalanceDisplay(account.value);
+      } catch {
+        /* keep previous snapshot */
+      }
+    }
+  } finally {
+    accountLoading.value = false;
   }
 });
 

@@ -166,6 +166,13 @@
   min-height: 100vh;
 }
 /* #endif */
+/* #ifdef MP-ALIPAY */
+.login-wrap,
+.login-content {
+  height: 100vh;
+  min-height: 100vh;
+}
+/* #endif */
 .hero {
   flex-shrink: 0;
   padding-top: 0;

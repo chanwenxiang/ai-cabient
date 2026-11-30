@@ -1,3 +1,5 @@
+import { getRuntimeApi } from './runtime-api';
+
 /**
  * 小程序全局兜底（consumer-mp / merchant-mp 共用）：
  * 1. onError / onUnhandledRejection：JS 异常不再无声消失——至少落 console，
@@ -20,7 +22,7 @@ export interface AppGuardHooks {
 }
 
 function reLaunchHome(homePath: string): void {
-  const u = (globalThis as Record<string, unknown>).uni as {
+  const u = getRuntimeApi('uni') as {
     reLaunch?: (opts: { url: string }) => void;
   } | null;
   if (u && typeof u.reLaunch === 'function') {

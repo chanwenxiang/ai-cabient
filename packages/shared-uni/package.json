@@ -12,6 +12,7 @@
     "./order-refund-policy": "./src/order-refund-policy.ts",
     "./menu-icon": "./src/menu-icon.ts",
     "./runtime-flags": "./src/runtime-flags.ts",
+    "./runtime-api": "./src/runtime-api.ts",
     "./notify": "./src/notify.ts",
     "./api-base": "./src/api-base.ts",
     "./query": "./src/query.ts",

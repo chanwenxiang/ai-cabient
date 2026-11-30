@@ -21,6 +21,7 @@ import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -152,6 +153,26 @@ class AlipayTransferClientTest {
     }
 
     @Test
+    void transfer_alipayOpenIdUsesOpenIdIdentityType() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(true, "SUCCESS", "ORDER-OPENID", null));
+        PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
+                42L, "MW0000000043", "PAYEE_TYPE_PERSONAL", "张三",
+                "079gh_5Lno40pr1ZgI5oynXHf5bO6eQqrojeVWzK_dUw-s0", 123L, "提现 MW43", "业务结算");
+
+        client.transfer(command);
+
+        ArgumentCaptor<AlipayFundTransUniTransferRequest> captor =
+                ArgumentCaptor.forClass(AlipayFundTransUniTransferRequest.class);
+        org.mockito.Mockito.verify(alipayClient).certificateExecute(captor.capture());
+        AlipayFundTransUniTransferModel model = (AlipayFundTransUniTransferModel) captor.getValue().getBizModel();
+        assertEquals("ALIPAY_OPEN_ID", model.getPayeeInfo().getIdentityType());
+        assertEquals("079gh_5Lno40pr1ZgI5oynXHf5bO6eQqrojeVWzK_dUw-s0",
+                model.getPayeeInfo().getIdentity());
+        assertNull(model.getPayeeInfo().getName());
+    }
+
+    @Test
     void transfer_commissionSceneUsesRequiredReportInfo() throws Exception {
         when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
                 .thenReturn(response(true, "SUCCESS", "ORDER-1", null));
@@ -195,6 +216,17 @@ class AlipayTransferClientTest {
 
         assertFalse(result.success());
         assertTrue(result.message().contains("PAYEE_NOT_EXIST"));
+    }
+
+    @Test
+    void transfer_sceneRejectionIsSafeFailure() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(false, null, null, "TRANSFER_SCENE_NAME_ILLEGAL"));
+
+        PayoutChannel.PayoutResult result = client.transfer(command());
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("TRANSFER_SCENE_NAME_ILLEGAL"));
     }
 
     @Test

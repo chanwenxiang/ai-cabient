@@ -3,8 +3,11 @@
     {
       "path": "pages/index/index",
       "style": {
-        "navigationBarTitleText": "开门购物",
+        "navigationBarTitleText": "",
         "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES",
+        "titleBarColor": "#0d9488",
         "backgroundColor": "#0d9488",
         "backgroundColorBottom": "#115e59",
         "backgroundTextStyle": "light",
@@ -14,8 +17,11 @@
     {
       "path": "pages/orders/orders",
       "style": {
-        "navigationBarTitleText": "我的订单",
+        "navigationBarTitleText": "",
         "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES",
+        "titleBarColor": "#ffffff",
         "enablePullDownRefresh": true,
         "backgroundColor": "#ffffff",
         "backgroundColorTop": "#ffffff"
@@ -24,8 +30,11 @@
     {
       "path": "pages/mine/mine",
       "style": {
-        "navigationBarTitleText": "我的",
+        "navigationBarTitleText": "",
         "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES",
+        "titleBarColor": "#0d9488",
         "backgroundColor": "#ededed",
         "backgroundColorTop": "#ededed"
       }
@@ -33,23 +42,30 @@
     {
       "path": "pages/login/login",
       "style": {
-        "navigationBarTitleText": "登录",
-        "navigationStyle": "custom"
+        "navigationBarTitleText": "",
+        "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES",
+        "titleBarColor": "#0b1220"
       }
     },
     {
       "path": "pages/verify/verify",
       "style": {
-        "navigationBarTitleText": "开通支付",
-        "navigationStyle": "custom"
+        "navigationBarTitleText": "",
+        "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES"
       }
     },
     {
       "path": "pages/result/result",
       "style": {
-        "navigationBarTitleText": "账单结果",
+        "navigationBarTitleText": "",
         "enablePullDownRefresh": true,
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES"
       }
     }
   ],
@@ -60,9 +76,11 @@
         {
           "path": "order-detail",
           "style": {
-            "navigationBarTitleText": "订单详情",
+            "navigationBarTitleText": "",
             "enablePullDownRefresh": true,
-            "navigationStyle": "custom"
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -73,9 +91,11 @@
         {
           "path": "detail",
           "style": {
-            "navigationBarTitleText": "账单审核",
+            "navigationBarTitleText": "",
             "enablePullDownRefresh": true,
-            "navigationStyle": "custom"
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -86,8 +106,10 @@
         {
           "path": "recharge",
           "style": {
-            "navigationBarTitleText": "账户充值",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -98,9 +120,11 @@
         {
           "path": "balance",
           "style": {
-            "navigationBarTitleText": "余额明细",
+            "navigationBarTitleText": "",
             "enablePullDownRefresh": true,
-            "navigationStyle": "custom"
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -111,8 +135,10 @@
         {
           "path": "authorization",
           "style": {
-            "navigationBarTitleText": "开通免密收款",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -123,8 +149,10 @@
         {
           "path": "index",
           "style": {
-            "navigationBarTitleText": "热门活动",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -135,8 +163,10 @@
         {
           "path": "index",
           "style": {
-            "navigationBarTitleText": "会员中心",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -147,15 +177,19 @@
         {
           "path": "points",
           "style": {
-            "navigationBarTitleText": "积分明细",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         },
         {
           "path": "redeem",
           "style": {
-            "navigationBarTitleText": "积分兑换",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -166,8 +200,10 @@
         {
           "path": "coupons",
           "style": {
-            "navigationBarTitleText": "我的优惠券",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -178,9 +214,11 @@
         {
           "path": "messages",
           "style": {
-            "navigationBarTitleText": "消息中心",
+            "navigationBarTitleText": "",
             "enablePullDownRefresh": true,
-            "navigationStyle": "custom"
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         },
         {
@@ -198,15 +236,19 @@
         {
           "path": "announcements",
           "style": {
-            "navigationBarTitleText": "通知公告",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         },
         {
           "path": "detail",
           "style": {
-            "navigationBarTitleText": "公告详情",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -217,8 +259,10 @@
         {
           "path": "help",
           "style": {
-            "navigationBarTitleText": "帮助中心",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -229,8 +273,10 @@
         {
           "path": "detail",
           "style": {
-            "navigationBarTitleText": "条款说明",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -241,8 +287,10 @@
         {
           "path": "report",
           "style": {
-            "navigationBarTitleText": "故障报修",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]
@@ -253,8 +301,10 @@
         {
           "path": "feedback",
           "style": {
-            "navigationBarTitleText": "意见反馈",
-            "navigationStyle": "custom"
+            "navigationBarTitleText": "",
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
           }
         }
       ]

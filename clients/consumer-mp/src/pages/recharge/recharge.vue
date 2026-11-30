@@ -99,6 +99,7 @@
         （真机实测 top/bottom 相接）。间距不能靠组件自身 margin —— 组件的内部节点
         选不中，兄弟选择器也跨不过组件边界。
       -->
+      <!-- #ifndef MP-ALIPAY -->
       <view v-if="wechatPayLive || wechatRechargeEnabled" class="btn-slot">
         <app-button
           variant="wechat"
@@ -114,6 +115,7 @@
           @click="onWeChatRecharge"
         />
       </view>
+      <!-- #endif -->
       <!--
         🔴 「体验充值」按钮的文案必须与「微信支付」明确区分（2026-10-08 用户反馈两个按钮看不明白）。
         成因：本按钮仅 `devTools && mockEnabled`（开发构建 + 后端 mock）才渲染，
@@ -166,16 +168,31 @@
         "
         class="channel-hint"
       >
+        <!-- #ifdef MP-ALIPAY -->
+        <text>暂未开通在线充值，请联系现场运营或开通支付宝免密后免密开门。</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text>暂未开通在线充值，请联系现场运营或开通微信支付分后免密开门。</text>
+        <!-- #endif -->
       </view>
       <view v-else-if="devTools" class="channel-hint">
         <text v-if="paymentModeHint">{{ paymentModeHint }}</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text v-else-if="alipayPayLive">已配置支付宝支付商户。</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text v-else-if="wechatPayLive">已配置微信支付商户。</text>
         <text v-else-if="wechatRechargeEnabled">微信通道为体验到账。</text>
+        <!-- #endif -->
         <text v-if="mockEnabled"> 体验充值仅用于联调验证。</text>
       </view>
       <view v-else class="channel-hint">
+        <!-- #ifdef MP-ALIPAY -->
+        <text>余额可用于未开通免密时的开门兜底；推荐优先开通支付宝免密。</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text>余额可用于未开通免密时的开门兜底；推荐优先开通微信支付分。</text>
+        <!-- #endif -->
       </view>
 
       <view class="recharge-list">

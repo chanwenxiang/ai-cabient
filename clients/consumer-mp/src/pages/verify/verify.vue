@@ -25,10 +25,18 @@
 
       <view v-if="!payReady" class="card">
         <text class="card-title">开通免密支付</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="card-desc"
+          >开通后扫码即开门，关门后自动按实际取货金额扣款。支付宝先享后付需芝麻信用分达标；可用余额
+          ≥ ¥{{ needYuan }} 也可临时开门。</text
+        >
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="card-desc"
           >开通后扫码即开门，关门后自动按实际取货金额扣款。微信支付分需通过微信侧评估后方可使用；
           支付宝先享后付需芝麻信用分达标；可用余额 ≥ ¥{{ needYuan }} 也可临时开门。</text
         >
+        <!-- #endif -->
         <view class="status-row">
           <text class="status-label">登录手机号</text>
           <text class="status-val">{{ displayPhone(account?.phoneNumber) }}</text>
@@ -45,10 +53,12 @@
           <text class="status-label">开门预授权</text>
           <text class="status-val">约 ¥{{ needYuan }}</text>
         </view>
+        <!-- #ifndef MP-ALIPAY -->
         <view class="status-row">
           <text class="status-label">微信支付分</text>
           <text class="status-val">{{ wechatReady ? '已开通' : '未开通' }}</text>
         </view>
+        <!-- #endif -->
         <view class="status-row">
           <text class="status-label">支付宝免密</text>
           <text class="status-val">{{ alipayReady ? '已开通' : '未开通' }}</text>
@@ -60,6 +70,7 @@
           提示把「下一步按哪个」指出来。⚠️ 脉冲加在**包裹层**上：app-button 是自定义
           组件，mp 端样式隔离导致页面选择器选不中它内部（lessons #288）。
         -->
+        <!-- #ifndef MP-ALIPAY -->
         <view class="btn-slot" :class="{ 'sign-pulse': pendingChannel === 'WECHAT' }">
           <app-button
             :loading="signing"
@@ -70,6 +81,7 @@
             >↑ 点这里开通微信支付分</text
           >
         </view>
+        <!-- #endif -->
         <view class="btn-slot" :class="{ 'sign-pulse': pendingChannel === 'ALIPAY' }">
           <app-button
             variant="alipay"
@@ -131,6 +143,10 @@ import {
 import { showDevTools } from '@/utils/runtime-flags';
 
 const devTools = showDevTools();
+const isMpAlipay = ref(false);
+// #ifdef MP-ALIPAY
+isMpAlipay.value = true;
+// #endif
 const account = ref<AccountDto | null>(null);
 const signing = ref(false);
 const signingAlipay = ref(false);
@@ -157,7 +173,7 @@ const alipayReady = computed(() => !!account.value?.alipayAgreementEnabled);
  * 是否展示微信支付分品牌标语（CB-067 规范 P11「支付分开通成功=弹窗」）。
  * 🔴 仅微信支付分已开通时展示——支付宝侧品牌体系不同（芝麻先享/信用代扣），不得混用。
  */
-const showPayScoreSlogan = computed(() => wechatReady.value);
+const showPayScoreSlogan = computed(() => !isMpAlipay.value && wechatReady.value);
 
 function maskPhone(phone?: string | number) {
   const p = String(phone || '').replaceAll(/\D/g, '');

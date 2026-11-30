@@ -1,3 +1,5 @@
+import { getRuntimeApi } from './runtime-api';
+
 /**
  * 小程序版本更新提示（consumer-mp / merchant-mp 共用）。
  *
@@ -16,7 +18,7 @@ interface MpUpdateManager {
 }
 
 function getUpdateManager(): MpUpdateManager | null {
-  const u = (globalThis as Record<string, unknown>).uni as {
+  const u = getRuntimeApi('uni') as {
     getUpdateManager?: () => MpUpdateManager;
   } | null;
   if (u && typeof u.getUpdateManager === 'function') {

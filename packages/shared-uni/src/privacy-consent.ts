@@ -1,12 +1,14 @@
 /** H5 首屏隐私同意：两端共用存储键与判定（运行时探测，不依赖条件编译）。 */
 
+import { getRuntimeApi } from './runtime-api';
+
 export const PRIVACY_CONSENT_KEY = 'aicabinet_privacy_consent_v1';
 
 export function isH5PrivacyRuntime(): boolean {
   return (
     typeof window !== 'undefined' &&
     typeof navigator !== 'undefined' &&
-    !/miniProgram|miniprogram/i.test(navigator.userAgent)
+    !/miniProgram|miniprogram|AlipayClient|AlipayIDE|AliApp/i.test(navigator.userAgent)
   );
 }
 
@@ -44,7 +46,7 @@ type WxPrivacyApi = {
 };
 
 function wxPrivacyApi(): WxPrivacyApi | undefined {
-  const w = (globalThis as Record<string, unknown>).wx;
+  const w = getRuntimeApi('wx');
   return w && typeof w === 'object' ? (w as WxPrivacyApi) : undefined;
 }
 
