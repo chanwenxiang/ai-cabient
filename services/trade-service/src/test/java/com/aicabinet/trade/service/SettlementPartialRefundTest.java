@@ -107,10 +107,11 @@ class SettlementPartialRefundTest {
         assertEquals(120, order.getCouponDiscountCents());
         verify(couponService).settleAfterPartialRefund(order, 1000, 600);
         verify(orderPaymentService).refundOrder(eq(order), eq(320), eq("coupon partial"), any(), any());
-        // WA-063：部分退款通知键带本次退款金额（行集指纹 + 金额），多轮同指纹退款互不吞通知。
+        // WA-063（clientRefundId 版）：通知键与终结器同源——无 cid 的历史调用方=行集指纹形态
+        // （per-op 身份由带 cid 的调用方以 :C: 键承载，同额同行集二轮退不再互吞）。
         verify(notificationService).notifyRefundAfterCommit(10001L, "O-C", 320, true,
-                RefundResumeService.partialNotificationToken("O-C",
-                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)), 320));
+                RefundResumeService.partialToken("O-C",
+                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false))));
     }
 
     @Test
@@ -477,7 +478,7 @@ class SettlementPartialRefundTest {
         assertEquals(600, order.getTotalAmountCents());
         assertEquals(400, order.getRefundedCents());
         verify(notificationService).notifyRefundAfterCommit(10001L, "O-R", 400, true,
-                RefundResumeService.partialNotificationToken("O-R",
-                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)), 400));
+                RefundResumeService.partialToken("O-R",
+                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false))));
     }
 }

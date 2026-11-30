@@ -47,17 +47,24 @@ class OrderPaymentRefundFingerprintTest {
 
     @Test
     void refundNotificationKey_partialContextMatchesTerminatorSameSourceKey() {
-        // WA-063：支付层 PARTIAL 通知键必须与终结器 SettlementPartialRefundService 完全同源
-        // （RefundResumeService.partialNotificationToken：行集指纹+金额），
-        // 旧实现用 resumeToken（不带金额）两把键并存 ⇒ 同笔退款站内信可能双发。
+        // WA-063（clientRefundId 版）：支付层 PARTIAL 通知键必须与终结器同源——
+        // partialContext 已把 clientRefundId 版 partialToken 存进 resumeToken，
+        // refundNotificationKey 复用它即为同源；无 cid 历史路径两侧同为指纹形态。
+        var lines = List.of(new com.aicabinet.common.dto.OrderRefundRequest.PartialRefundLine("SKU-A", 1, false));
         var context = RefundResumeService.partialContext("O-P",
-                List.of(new com.aicabinet.common.dto.OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)),
-                false, 320, "按行退款");
+                lines, false, 320, "按行退款");
         var prep = prep("O-P", 320, "idem-p", context);
 
-        assertEquals(RefundResumeService.partialNotificationToken("O-P",
-                List.of(new com.aicabinet.common.dto.OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)),
-                320), OrderPaymentService.refundNotificationKey(prep));
+        String payLayerKey = OrderPaymentService.refundNotificationKey(prep);
+        // 与终结器 SettlementPartialRefundService.partialNotificationKey(同参) 逐字一致（无 cid=指纹形态）
+        assertEquals(RefundResumeService.partialToken("O-P", lines),
+                payLayerKey, "历史无 cid 路径：两侧同为指纹形态");
+        // 带 cid 路径：per-op 键（:C: 形态）两侧同源——同额同行集二轮退不再互吞
+        var contextCid = RefundResumeService.partialContext("O-P",
+                lines, false, 320, "按行退款", "CR-1");
+        var prepCid = prep("O-P", 320, "idem-p2", contextCid);
+        assertEquals("PARTIAL:O-P:C:CR-1", OrderPaymentService.refundNotificationKey(prepCid),
+                "带 cid ⇒ per-op 键");
     }
 
     @Test
