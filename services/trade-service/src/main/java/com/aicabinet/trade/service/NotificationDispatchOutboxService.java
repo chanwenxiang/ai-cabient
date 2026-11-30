@@ -92,6 +92,10 @@ public class NotificationDispatchOutboxService {
         return dispatchRow(row);
     }
 
+    public boolean hasOutbox(String key) {
+        return outboxRepository.findByKey(key) != null;
+    }
+
     public boolean dispatchDirect(NotificationDispatchMessage message) {
         try {
             if (channelSwitch.asyncEnabled()) {

@@ -382,4 +382,45 @@ class NotificationServiceTest {
         org.mockito.Mockito.verify(outboxService, org.mockito.Mockito.times(2)).enqueue(org.mockito.Mockito.any());
         org.mockito.Mockito.verify(outboxService).dispatchByKey(org.mockito.Mockito.anyString());
     }
+
+    /** WA-024：二次 enqueue 撞唯一键但行已存在时，仍按持久化行收口。 */
+    @Test
+    void syncDispatchDirectFallback_existingOutboxRow_isDispatched() {
+        NotificationService svc = service();
+        org.mockito.Mockito.when(notifyPrefService.isEnabled(org.mockito.Mockito.eq(9L), org.mockito.Mockito.any()))
+                .thenReturn(true);
+        when(templateRepository.findByCode("order_paid"))
+                .thenReturn(java.util.Optional.of(template("IN_APP,WECHAT_SUBSCRIBE", "ORDER")));
+        org.mockito.Mockito.when(outboxService.enqueue(org.mockito.Mockito.any()))
+                .thenThrow(new IllegalStateException("db down"))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("row exists"));
+        org.mockito.Mockito.when(outboxService.dispatchDirect(org.mockito.Mockito.any())).thenReturn(false);
+        org.mockito.Mockito.when(outboxService.hasOutbox(org.mockito.Mockito.anyString())).thenReturn(true);
+
+        svc.send("CONSUMER", 9L, null, "order_paid", java.util.Map.of("orderId", "O-X"), "BIZ", "biz-x");
+
+        org.mockito.Mockito.verify(outboxService).hasOutbox(org.mockito.Mockito.anyString());
+        org.mockito.Mockito.verify(outboxService).dispatchByKey(org.mockito.Mockito.anyString());
+    }
+
+    /** WA-024：两次 enqueue 均失败且查无持久化行时，不得假装已派发。 */
+    @Test
+    void syncDispatchDirectFallback_noDurableCarrier_doesNotDispatchPhantomRow() {
+        NotificationService svc = service();
+        org.mockito.Mockito.when(notifyPrefService.isEnabled(org.mockito.Mockito.eq(9L), org.mockito.Mockito.any()))
+                .thenReturn(true);
+        when(templateRepository.findByCode("order_paid"))
+                .thenReturn(java.util.Optional.of(template("IN_APP,WECHAT_SUBSCRIBE", "ORDER")));
+        org.mockito.Mockito.when(outboxService.enqueue(org.mockito.Mockito.any()))
+                .thenThrow(new IllegalStateException("db down"));
+        org.mockito.Mockito.when(outboxService.dispatchDirect(org.mockito.Mockito.any())).thenReturn(false);
+        org.mockito.Mockito.when(outboxService.hasOutbox(org.mockito.Mockito.anyString())).thenReturn(false);
+
+        svc.send("CONSUMER", 9L, null, "order_paid", java.util.Map.of("orderId", "O-X"), "BIZ", "biz-x");
+
+        org.mockito.Mockito.verify(outboxService, org.mockito.Mockito.times(2)).enqueue(org.mockito.Mockito.any());
+        org.mockito.Mockito.verify(outboxService).hasOutbox(org.mockito.Mockito.anyString());
+        org.mockito.Mockito.verify(outboxService, org.mockito.Mockito.never())
+                .dispatchByKey(org.mockito.Mockito.anyString());
+    }
 }

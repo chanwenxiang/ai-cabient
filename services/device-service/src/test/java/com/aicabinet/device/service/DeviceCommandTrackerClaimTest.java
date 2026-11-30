@@ -137,21 +137,21 @@ class DeviceCommandTrackerClaimTest {
         HashOperations<String, Object, Object> hash = mock(HashOperations.class);
         when(redis.opsForZSet()).thenReturn(zset);
         when(redis.opsForHash()).thenReturn(hash);
-        // 第 1 轮：扫到 CMD，ZREM 抢占成功，hash 读失败（Redis 抖动 1）；
-        // 第 2 轮起 zset 已空（ZREM 已删）——只剩 lostClaims 一条处置路径，恰好断言不重复回调。
+        // 第 1 轮：扫到 CMD，ZREM 抢占成功，hash 读失败且回补失败 ⇒ 入 lostClaims。
+        // 第 2 轮：drain 把命令回补到 zset，随后仍由 ZREM 抢占链统一处置。
         when(zset.rangeByScore(eq(PENDING_ZSET), anyDouble(), anyDouble(), anyLong(), anyLong()))
-                .thenReturn(Set.of(CMD), java.util.Collections.emptySet());
+                .thenReturn(Set.of(CMD), Set.of(CMD));
         when(zset.remove(PENDING_ZSET, CMD)).thenReturn(1L);
         when(hash.entries(HASH_KEY)).thenThrow(new IllegalStateException("redis blip"))
-                // 第 2 轮：lostClaims drain 重读成功，仍 PENDING
                 .thenReturn(Map.of(
                         "commandId", CMD,
                         "deviceId", "CAB-001",
                         "sessionId", "sess-claim",
                         "status", "PENDING",
                         "publishedAtMs", "1000"));
-        // 回补也失败（Redis 抖动 2）
-        when(zset.add(eq(PENDING_ZSET), eq(CMD), anyDouble())).thenThrow(new IllegalStateException("redis blip"));
+        when(zset.add(eq(PENDING_ZSET), eq(CMD), anyDouble()))
+                .thenThrow(new IllegalStateException("redis blip"))
+                .thenReturn(true);
 
         DeviceMqttMetrics metrics = new DeviceMqttMetrics(new SimpleMeterRegistry());
         TradeServiceClient tradeClient = mock(TradeServiceClient.class);
@@ -181,12 +181,13 @@ class DeviceCommandTrackerClaimTest {
         when(redis.opsForZSet()).thenReturn(zset);
         when(redis.opsForHash()).thenReturn(hash);
         when(zset.rangeByScore(eq(PENDING_ZSET), anyDouble(), anyDouble(), anyLong(), anyLong()))
-                .thenReturn(Set.of(CMD), java.util.Collections.emptySet());
+                .thenReturn(Set.of(CMD), Set.of(CMD));
         when(zset.remove(eq(PENDING_ZSET), anyString())).thenReturn(1L);
-        // 回补必须显式失败：add 未打桩返回 null ⇒ restore 误判成功（2026-11-30 复核补丁）
+        // 第 1 轮回补失败 ⇒ lostClaims；第 2 轮回补成功并由扫描链抢占。
         when(zset.add(eq(PENDING_ZSET), eq(CMD), org.mockito.ArgumentMatchers.anyDouble()))
-                .thenThrow(new IllegalStateException("redis blip"));
-        // 第 1 轮读失败（抖动 1）→ lostClaims；第 2 轮 drain 重读：hash 空（条目丢失）
+                .thenThrow(new IllegalStateException("redis blip"))
+                .thenReturn(true);
+        // 第 2 轮 hash 已丢失 ⇒ 扫描链保守写 TIMEOUT，但 sessionId 未知，不回调。
         when(hash.entries(HASH_KEY)).thenThrow(new IllegalStateException("blip"))
                 .thenReturn(java.util.Collections.emptyMap());
 
@@ -201,20 +202,19 @@ class DeviceCommandTrackerClaimTest {
                 .openDoorFailed(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
     }
 
-    /** WA-062 复核版：drain 处理前尽力 ZREM 抢占——ZADD 幻觉成功（回补实际已入 zset）被本实例收回。 */
+    /** WA-062：ZADD 返回 false 表示成员已存在，不能误建本地 claim；下一轮由扫描链处理。 */
     @Test
     @SuppressWarnings("unchecked")
-    void lostClaim_drainReclaimsPhantomZadd_beforeProcessing() {
+    void restoreFalse_alreadyPresent_nextRoundProcessesOnce() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ZSetOperations<String, String> zset = mock(ZSetOperations.class);
         HashOperations<String, Object, Object> hash = mock(HashOperations.class);
         when(redis.opsForZSet()).thenReturn(zset);
         when(redis.opsForHash()).thenReturn(hash);
         when(zset.rangeByScore(eq(PENDING_ZSET), anyDouble(), anyDouble(), anyLong(), anyLong()))
-                .thenReturn(Set.of(CMD), java.util.Collections.emptySet());
+                .thenReturn(Set.of(CMD), Set.of(CMD));
         when(zset.remove(PENDING_ZSET, CMD)).thenReturn(1L);
-        // drain 尽力抢占：remove 返回 1 = ZADD 幻觉成功被收回（单实例拥有权确认）
-        when(zset.remove(eq(PENDING_ZSET), anyString())).thenReturn(1L);
+        when(zset.add(eq(PENDING_ZSET), eq(CMD), anyDouble())).thenReturn(false);
         when(hash.entries(HASH_KEY)).thenThrow(new IllegalStateException("blip"))
                 .thenReturn(Map.of(
                         "commandId", CMD,
@@ -231,6 +231,7 @@ class DeviceCommandTrackerClaimTest {
 
         org.mockito.Mockito.verify(tradeClient, org.mockito.Mockito.timeout(2000))
                 .openDoorFailed(eq("sess-claim"), anyString());
-        org.mockito.Mockito.verify(zset, org.mockito.Mockito.atLeast(2)).remove(eq(PENDING_ZSET), anyString());
+        org.mockito.Mockito.verify(tradeClient, org.mockito.Mockito.times(1))
+                .openDoorFailed(eq("sess-claim"), anyString());
     }
 }

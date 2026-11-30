@@ -186,16 +186,28 @@ public class NotificationService {
                 // 补救=再试一次 enqueue（DB 可能已恢复）→ 行落库后交给 outbox 重试调度接管；
                 // 若 enqueue 撞唯一键（首次写入实际成功、响应丢失）⇒ dispatchByKey 按
                 // 已有行收口；仍失败 ⇒ error 显式留痕（最终送达以 DB 可用为前提）。
+                boolean durable = false;
                 try {
                     outboxService.enqueue(message);
+                    durable = true;
                 } catch (Exception e) {
-                    log.debug("notification fallback enqueue conflict/failed — row may already exist key={}", clientMsgId);
+                    log.error("notification fallback enqueue failed key={}", clientMsgId, e);
+                    try {
+                        durable = outboxService.hasOutbox(clientMsgId);
+                    } catch (Exception lookupFailure) {
+                        log.error("notification fallback carrier lookup failed key={}", clientMsgId, lookupFailure);
+                    }
+                }
+                if (!durable) {
+                    log.error("notification fallback has no durable carrier — dropped key={} template={} userId={}",
+                            clientMsgId, message.templateCode(), message.userId());
+                    return;
                 }
                 try {
                     outboxService.dispatchByKey(clientMsgId);
                 } catch (Exception e) {
-                    log.error("notification fallback dispatch failed — dropped (no durable carrier) key={} template={} userId={}",
-                            clientMsgId, message.templateCode(), message.userId(), e);
+                    log.error("notification fallback dispatch failed — durable outbox row retained for retry "
+                            + "key={} template={} userId={}", clientMsgId, message.templateCode(), message.userId(), e);
                 }
             }
         };

@@ -701,6 +701,12 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-11-30（WA-024/062 边界终局收口）
+
+- WA-024：同步直发失败后的二次 enqueue 以 `hasOutbox` 为最终持久化判据；撞唯一键但行已存在仍走 outbox，两次 enqueue 均失败且查无行时明确 error，不再把 `dispatchByKey=false` 当成已送达。
+- WA-062：`lostClaims` 改为只回补 Redis zset，不在本地表直接处置；超时处理始终由 `ZREM` 抢占链唯一授权。`ZADD=false` 视为成员已存在，null/异常才保留本地条目；扫描链对 hash 丢失的已抢占命令保守写 TIMEOUT 并留痕。
+- 验证：NotificationService/outbox/DeviceCommandTracker 定向 46/46、trade 全量 3806/3806、device 全量 67/67；P2/P3/operational/concurrency 门禁通过。尚未部署。
+
 ### 2026-11-30（将邑维护态拒开误会话 MA-498）
 
 - 真机复现：`EG858564255060` 开机后首次消费开门收到 `openDoubleDoorError {orderNo:null,doorPosition=D}`，柜机语音「设备维护中」，门实际未开；解锁 ACK 已把会话推进到 SHOPPING，页面误显「门已开」，并冻结 ¥20。

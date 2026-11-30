@@ -468,7 +468,16 @@ public class DeviceCommandTracker {
                     retainLostClaim(commandId, cutoff);
                     continue;
                 }
-                if (status == null || !STATUS_PENDING.equals(status.status())) {
+                if (status == null) {
+                    log.error("claimed command hash lost, conservative timeout without callback commandId={}", commandId);
+                    try {
+                        processExpiry(new CommandStatus(commandId, "", "", STATUS_PENDING, null, now, now), now);
+                    } catch (Exception e) {
+                        retainLostClaim(commandId, cutoff);
+                    }
+                    continue;
+                }
+                if (!STATUS_PENDING.equals(status.status())) {
                     // 已被 ACK / 已被别的实例处置过：zset 成员已摘除，无需再做任何事。
                     continue;
                 }
@@ -497,15 +506,14 @@ public class DeviceCommandTracker {
      */
     private boolean restoreExpiryClaim(String commandId, long publishedAtMs) {
         try {
-            // 🔴 WA-062 复核补丁：ZADD 返回值必须判空/判假——Mockito 未打桩返回 null、
-            //    Redis 集群态可能返回 false（成员已在/只写内存未持久化），一律按回补失败处理，
-            //    否则 retainLostClaim 永不落表 = 残留丢失窗口原样保留。
+            // Redis ZADD 返回 false 表示成员原本已存在、评分被更新，不是回补失败；
+            // 只有 null/异常才无法确认成员已回到扫描面。
             Boolean added = redis.opsForZSet().add(PENDING_ZSET, commandId, publishedAtMs);
-            if (added == null || !added) {
-                log.warn("device command expiry claim restore rejected commandId={} added={}", commandId, added);
+            if (added == null) {
+                log.warn("device command expiry claim restore unconfirmed commandId={}", commandId);
                 return false;
             }
-            log.warn("device command expiry claim restored for retry commandId={}", commandId);
+            log.warn("device command expiry claim restored for retry commandId={} added={}", commandId, added);
             return true;
         } catch (Exception e) {
             log.warn("device command expiry claim restore failed commandId={}: {}",
@@ -531,22 +539,13 @@ public class DeviceCommandTracker {
     }
 
     /**
-     * WA-062 残留收口（2026-11-30 复核版）：每轮扫描开头重试 lostClaims。
+     * WA-062：本地 lostClaims 只负责把命令送回 Redis 扫描面，不直接处置。
      *
-     * <p>处置语义为 <b>at-least-once</b>：重复超时回调由 trade 侧 CAS 挡住重复入账（R19-18），
-     * 代价是重复 HTTP+告警噪音。处理前尽力 ZREM 抢占一次——收敛「ZADD 响应丢失型故障」
-     * （Redis 实际回补成功但客户端未收到 ⇒ 命令同时存在于其它实例扫描面与本表）的跨实例重复：
-     * remove=1 ⇒ 本实例重新拥有；remove=0 ⇒ 不在 zset ⇒ 本表单拥有；异常 ⇒ Redis 仍抖动，
-     * 继续处理（本表拥有权不受影响）。
+     * 超时处理始终由 zset 的 ZREM 抢占链唯一授权，避免本地表与其它实例同时回调。
+     * Redis 持续不可达时保留本地条目；恢复后回补成功即删除本地条目，随后本轮扫描统一处理。
      *
-     * <p>读状态成功但 hash 缺失（status=null）⇒ <b>保守按超时处置</b>：本表拥有 claim
-     * （zset 成员已删、其它实例不可见），hash 丢失时「漏报超时」（用户卡门无响应）比
-     * 「误报超时」（多余一次回调）更不可接受。ACK 正常路径的 hash 带 status=ACK 仍走
-     * 非 PENDING 分支正常跳过。
      *
-     * <p>架构性残余（不修码，如实声明）：JVM 崩溃时 lostClaims 随进程丢失；表满（500）
-     * 丢弃最旧。device-service 无业务库，Redis 是唯一存储——根除需 Redis 持久化可靠性，
-     * 超出本批范围。两者均有 error 级留痕。
+     * <p>架构性残余：JVM 崩溃会丢失本地表，表满（500）丢弃最旧；两者均有 error 留痕。
      */
     private void drainLostClaims(long cutoff, long now) {
         if (lostClaims.isEmpty()) {
@@ -554,36 +553,8 @@ public class DeviceCommandTracker {
         }
         for (var it = lostClaims.entrySet().iterator(); it.hasNext(); ) {
             var entry = it.next();
-            try {
-                redis.opsForZSet().remove(PENDING_ZSET, entry.getKey());
-            } catch (Exception e) {
-                // 尽力抢占：失败不阻塞处置（本表拥有权语义不受影响）
-            }
-            CommandStatus status;
-            try {
-                status = readStatus(entry.getKey());
-            } catch (Exception e) {
-                continue; // Redis 仍在抖动：保留，下轮再试
-            }
-            if (status == null) {
-                // hash 缺失但本表拥有 claim：状态丢失，保守按超时处置重建 TIMEOUT 状态留痕。
-                // 🔴 sessionId 已不可知 ⇒ openDoorFailed 无法回调（notify 空会话守卫跳过）——
-                //    本分支价值=状态留痕 + error 显式可见；回调恢复需 Redis 持久化，超本批范围。
-                status = new CommandStatus(entry.getKey(), "", "", STATUS_PENDING, null, entry.getValue(), null);
-                log.error("claimed command hash lost, conservative timeout without callback (session unknown) commandId={}",
-                        entry.getKey());
-            }
-            if (!STATUS_PENDING.equals(status.status())) {
+            if (restoreExpiryClaim(entry.getKey(), Math.min(entry.getValue(), cutoff))) {
                 it.remove();
-                continue;
-            }
-            try {
-                processExpiry(status, now);
-                it.remove();
-            } catch (Exception e) {
-                retainLostClaim(entry.getKey(), Math.min(entry.getValue(), cutoff));
-                it.remove();
-                continue;
             }
         }
     }
