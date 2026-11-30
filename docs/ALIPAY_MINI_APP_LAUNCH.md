@@ -16,6 +16,13 @@
 > （`POST /api/v2/ops/admin/users/{userId}/balance`，body `{deltaCents, reason, idempotencyKey}`，
 > 记 `ADMIN_ADJUST` 台账）⇒ 除「充值」外全链路可验。结论：支付产品开通前只做白名单内部试用，不对外放量。
 
+## 2026-11-30 体验版修复与提现前置
+
+- 体验版已修复启动时报 `globalThis is not defined`、首页/登录页半屏、原生标题栏、Alipay UA 被误判为 H5 导致 OAuth 会话反复失效等问题；支付宝端已移除微信支付分/授权/充值文案，协议与隐私内容按支付宝口径分开。
+- 支付宝开发者工具编译通过，模拟器显示完整首页；2026-11-30 21:12 上传体验版成功（源码包 510.87 KB）。
+- 提现账户支持 `ALIPAY_OPEN_ID`。真实 ¥1 已请求到支付宝，但商户尚无已生效转账场景，返回 `TRANSFER_SCENE_NAME_ILLEGAL`；官方查单 `ORDER_NOT_EXIST` 证明未受理、未出款，测试单已取消解冻并还原环境。
+- 继续真实出款前，需登录支付宝商家平台，在「转账场景」申报并生效 **业务结算**（场景信息类型固定为 `结算款项名称`）。场景查询 API 当前返回空列表；入口：`https://b.alipay.com/page/bizfund/transferScene/list`。
+
 ## 一、代码侧已完成（可复核）
 
 | 环节 | 实现 | 复核方式 |

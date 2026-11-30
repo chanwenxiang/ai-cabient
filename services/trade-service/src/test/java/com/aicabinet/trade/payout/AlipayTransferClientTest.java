@@ -219,6 +219,17 @@ class AlipayTransferClientTest {
     }
 
     @Test
+    void transfer_sceneRejectionIsSafeFailure() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(false, null, null, "TRANSFER_SCENE_NAME_ILLEGAL"));
+
+        PayoutChannel.PayoutResult result = client.transfer(command());
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("TRANSFER_SCENE_NAME_ILLEGAL"));
+    }
+
+    @Test
     void transfer_terminalFailIsSafeFailure() throws Exception {
         when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
                 .thenReturn(response(true, "FAIL", "ORDER-3", null));

@@ -701,6 +701,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-11-30（支付宝体验版修复、OpenID 提现实测与场景阻塞）
+
+- 消费者小程序修复支付宝运行时无 `globalThis`、mp-alipay 语法目标、落地页/登录页半屏、原生标题栏、Alipay UA 被误判为 H5、App 与页面并发 OAuth 等问题；微信支付分/授权/充值文案与协议内容按 `MP-ALIPAY` 编译期隔离。支付宝开发者工具模拟器确认完整首页与「扫码开门 · 关门自动结算」，21:12 体验版上传成功（源码包 510.87 KB）。
+- 验证：consumer 227/227、merchant 288/288、trade 3811/3811，三端类型检查、mp-alipay 构建及 `check:alipay-mp-wiring`、`check:mp-payscore-copywriting`、`check:shared-component-sync`、`check:line-endings`、`check:consumer-endpoints` 通过。
+- 提现兼容 `ALIPAY_OPEN_ID`；OpenID 转账不发送未确认姓名。测试服 trade 双副本运行 `50b340d8` 且 healthy。历史收款账户 `account_id=2` 的 `PERSONAL` 类型在备份后归一为 `PAYEE_TYPE_PERSONAL`，否则旧/新枚举会同时命中默认账户唯一索引，申请可能误走微信。
+- 真实 ¥1 请求 `request_id=7` 已到支付宝渠道，返回 `TRANSFER_SCENE_NAME_ILLEGAL`；`alipay.fund.trans.common.query` 返回 `ORDER_NOT_EXIST`，证明未受理、未出款。已按渠道证据置 FAILED 并走取消接口审计解冻，临时下限、+100 分备款与默认微信账户均还原（余额 350、冻结 0、下限 1000）。
+- 场景查询 `alipay.fund.trans.scene.query`（`product_code=MERCHANT_TRANSFER`、`biz_scene=SCENE_MANAGE`）成功但已生效场景为空；需在支付宝商家平台申报并生效「业务结算」后才能重试。代码侧补 `TRANSFER_SCENE_NAME_BLANK/ILLEGAL` 为明确拒绝，避免场景未申报时无谓卡 `PAYING`；trade 全量 3812/3812 通过。
+
 ### 2026-11-30（将邑维护态拒开误会话 MA-498）
 
 - 真机复现：`EG858564255060` 开机后首次消费开门收到 `openDoubleDoorError {orderNo:null,doorPosition=D}`，柜机语音「设备维护中」，门实际未开；解锁 ACK 已把会话推进到 SHOPPING，页面误显「门已开」，并冻结 ¥20。

@@ -41,7 +41,9 @@ public class AlipayTransferClient {
             "EXCEED_LIMIT_PERSONAL_SM_AMOUNT",
             "EXCEED_LIMIT_DM_MAX_AMOUNT",
             "PARAM_ERROR",
-            "INVALID_PARAMETER");
+            "INVALID_PARAMETER",
+            "TRANSFER_SCENE_NAME_BLANK",
+            "TRANSFER_SCENE_NAME_ILLEGAL");
 
     /**
      * WA-065：配置指纹——resolved 五件套 + 网关全部参与构键，任一 env 变化
