@@ -1489,11 +1489,11 @@ public class OrderPaymentService {
             return prep.idemKey();
         }
         if ("PARTIAL".equals(context.kind())) {
-            return RefundResumeService.partialNotificationToken(prep.orderId(),
-                    context.refundLines().stream()
-                            .map(RefundResumeService.ContextLine::toRequestLine)
-                            .toList(),
-                    context.totalCents());
+            // WA-063（clientRefundId 版，2026-11-30）：partialContext 已把含 :C: 的 per-op 键
+            // 存进 resumeToken（RefundResumeService.partialContext → partialToken(id, lines, cid)），
+            // 与终结器 SettlementPartialRefundService.partialNotificationKey 同一表达式 ⇒
+            // 直接复用即为同源；旧「指纹+金额」形态仅作无 clientRefundId 历史数据的回退。
+            return context.resumeToken();
         }
         return context.resumeToken();
     }

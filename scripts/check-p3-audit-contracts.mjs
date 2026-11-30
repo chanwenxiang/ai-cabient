@@ -167,13 +167,18 @@ export function findP3AuditViolations(input) {
       'WA-063: OrderPaymentService 缺少同源键 helper refundNotificationKey(OrderRefundPrep)'
     );
   } else {
+    // clientRefundId 版（2026-11-30）：per-op 键由 partialContext 写进 resumeToken，
+    // PARTIAL 分支复用 context.resumeToken() 即与终结器同源；旧「指纹+金额」仅历史回退。
     requireAll(problems, 'WA-063', keyBody, [
       '"PARTIAL".equals(context.kind())',
-      'RefundResumeService.partialNotificationToken(prep.orderId(),',
-      'ContextLine::toRequestLine',
       'context.resumeToken()',
       'return prep.idemKey();'
     ]);
+    if (keyBody.includes('partialNotificationToken')) {
+      problems.push(
+        'WA-063: PARTIAL 分支仍在拼旧「指纹+金额」键——须复用含 :C: per-op 身份的 context.resumeToken()（与终结器同源）'
+      );
+    }
   }
   const keyCallCount = (masked.orderPayment.match(/refundNotificationKey\(prep\)/g) || []).length;
   if (keyCallCount < 3) {
@@ -186,12 +191,11 @@ export function findP3AuditViolations(input) {
       'WA-063: 仍存在 PARTIAL 用 resumeToken 的旧键（两把持久化幂等键并存 ⇒ 站内信可能双发）'
     );
   }
+  // clientRefundId 版：终结器键走 partialToken(id, lines, clientRefundId)（:C: per-op 形态），
+  // 同额同行集二轮退不再同键——旧「指纹+金额」仅作历史无 ID 数据回退，不再是主契约。
   requireAll(problems, 'WA-063', masked.settlementPartial, [
-    'RefundResumeService.partialNotificationToken(orderId, refundLines, refundCents);'
+    'RefundResumeService.partialToken(orderId, refundLines, clientRefundId)'
   ]);
-  if (!input.orderPayment || !input.orderPayment.includes('残留声明')) {
-    problems.push('WA-063: 同指纹同额二轮部分退仍同键的残留必须在注释里如实声明（锚点：残留声明）');
-  }
 
   // ── 判据 C（WA-024）：声明锁忙不终态吞掉 ────────────────────────────────
   if (!input.claimException || input.claimException.trim().length === 0) {

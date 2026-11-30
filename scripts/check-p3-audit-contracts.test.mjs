@@ -105,10 +105,10 @@ inject(
   'orderPayment',
   (s) =>
     s.replace(
-      'return RefundResumeService.partialNotificationToken(prep.orderId(),',
-      'return RefundResumeService.partialToken(prep.orderId(),'
+      '"PARTIAL".equals(context.kind())) {',
+      '"PARTIAL".equals(context.kind())) {\n            return RefundResumeService.partialNotificationToken(prep.orderId(), null, 0);'
     ),
-  'PARTIAL 分支退回不带金额的 resumeToken 键'
+  'PARTIAL 分支塞回旧「指纹+金额」拼键（clientRefundId 禁入判据）'
 );
 inject(
   'WA-063',
@@ -120,16 +120,15 @@ inject(
     ),
   '同步 refundOrder 路径退回旧双键写法'
 );
-inject('WA-063', 'orderPayment', (s) => s.replace('⚠️ 残留声明：', '残留：'), '同额残留声明被删');
 inject(
   'WA-063',
   'settlementPartial',
   (s) =>
     s.replace(
-      'return RefundResumeService.partialNotificationToken(orderId, refundLines, refundCents);',
+      'return RefundResumeService.partialToken(orderId, refundLines, clientRefundId);',
       'return RefundResumeService.partialToken(orderId, refundLines);'
     ),
-  '终结器退回不带金额键（两侧不同源）'
+  '终结器退回不带 clientRefundId 键（两侧不同源）'
 );
 
 // ── 判据 C（WA-024） ────────────────────────────────────────────────────
