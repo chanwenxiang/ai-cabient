@@ -45,6 +45,7 @@ public class DeviceReportController {
     private static final String OUTCOME_EMPTY_FORMS = "EMPTY_FORMS";
     private static final String OUTCOME_BLANK_ORDERNO = "BLANK_ORDERNO";
     private static final String OUTCOME_FORWARD_FAILED = "FORWARD_FAILED";
+    private static final long OPEN_REJECT_LOOKBACK_MS = 15_000L;
 
     private final TradeInternalClient tradeInternalClient;
     private final RecognitionNormalizer recognitionNormalizer;
@@ -191,15 +192,17 @@ public class DeviceReportController {
     }
 
     /** open-failed 统一出口：orderNo 空守卫（真机实发 ""——拼 URL 会产出 /sessions//open-failed）。 */
-    private void notifyOpenFailed(String orderNo, String deviceId, String reason, boolean pullFailed) {
+    private boolean notifyOpenFailed(String orderNo, String deviceId, String reason, boolean pullFailed) {
         if (isBlank(orderNo)) {
             log.warn("jiangyi open-failed skipped (blank orderNo) deviceId={} reason={}", deviceId, reason);
-            return;
+            return false;
         }
         try {
             tradeInternalClient.postOpenFailed(orderNo, reason, deviceId, pullFailed);
+            return true;
         } catch (Exception e) {
             log.error("jiangyi open-failed notify failed orderNo={}", orderNo, e);
+            return false;
         }
     }
 
@@ -473,8 +476,20 @@ public class DeviceReportController {
     @PostMapping("/jiangyi/api/order/openDoubleDoorError")
     public Map<String, Object> openDoubleDoorError(HttpServletRequest request,
                                                    @RequestBody DoubleDoorRequest body) {
-        log.warn("jiangyi double-door busy deviceId={} orderNo={} doorPosition={}",
-                device(request), body.orderNo(), body.doorPosition());
+        String deviceId = device(request);
+        String sessionId = body.orderNo();
+        if (isBlank(sessionId)) {
+            sessionId = commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS)
+                    .map(CommandTracker.RecentOpen::sessionId)
+                    .orElse(null);
+        }
+        log.warn("jiangyi double-door busy deviceId={} orderNo={} sessionId={} doorPosition={}",
+                deviceId, body.orderNo(), sessionId, body.doorPosition());
+        if (!isBlank(sessionId)
+                && notifyOpenFailed(sessionId, deviceId,
+                "将邑设备上报正在使用中/维护态，拒绝开门", true)) {
+            commandTracker.evict(CommandTracker.Kind.OPEN, sessionId);
+        }
         return ok();
     }
 

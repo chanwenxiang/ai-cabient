@@ -125,7 +125,7 @@
 | §4.2.6 | `aliYunOss/getTempUploadToken` | v16:813 | `AliyunOssController.java:40` | ✅ STS 直传我方 OSS；🔁 另接固件实测变体 `getTempToken`（`:47`） |
 | §4.2.7 | `device/uploadLockState` | v16:929 | `DeviceReportController.java:69` | ✅ fail→trade open-failed |
 | §4.2.8 | `device/uploadDoorState` | v16:997 | `DeviceReportController.java:122` | ✅ success→door-event OPEN |
-| §4.2.9 | `order/openDoubleDoorError` | v16:1070 | `DeviceReportController.java:418` | ✅ 仅审计（单门柜不会触发）。🔁 真机「正在使用中」实际走 `deviceInfo/uploadDeviceOpenStatus`（`:133`） |
+| §4.2.9 | `order/openDoubleDoorError` | v16:1070 | `DeviceReportController.java:473` | ✅ 2026-11-30 MA-498：单门柜也会回 `doorPosition=D/orderNo=null`；网关按 15 秒最近 OPEN 会话反查并以 `pullFailed=true` 回收仅解锁会话，不再只审计。🔁 真机「正在使用中」另有 `deviceInfo/uploadDeviceOpenStatus`（`:136`） |
 | §4.2.10 | `orderProduct/addRecognitionGoodsToOrder` | v16:1128 | `DeviceReportController.java:230` | ✅ 先合成 CLOSED→归一化（thirdPid 优先）→edge-results；金额**不采信设备**，映射未命中 fail-closed 转 DISPUTED。🔴 10-22 起裸/`/device` 两种拼写都注册，理由见 H-18（识别上报的「将邑腿」`uploadBuyGoodsInfo2JYServer` 用 `COMMON_URL`、「其他腿」`…2OtherServer` 用 `URL`，同一字面两个 base）|
 | §4.2.11 | `device/pokerOrder/uploadOrderError`（`bigModel:"doing"`） | v16:1216 | `DeviceReportController.java:353` | ✅ 与 §4.2.12 **同一路径、靠字段分流**（doing→挂起 10min 兜底；否则→DISPUTED）。🔴 10-22 起该 handler 收**四种**拼写（`pokerOrder|order` × 裸/`/device`）：尾串随对接版本换（`NORMAL`→`/order/uploadErrorOrder`，其余→`/pokerOrder/uploadOrderError`，`UploadInfo2Server.smali:1197-1214`，body 同为 `ErrorOrderEntity`），前缀随 base 字段换，见 H-18|
 | §4.2.12 | `device/pokerOrder/uploadOrderError` | v16:1301 | 同上 `:348` | ✅ 同一个 handler |
@@ -1009,6 +1009,8 @@ stockConfirmationRequired, legacySharedInventory, oppositeSide, oppositeSidePric
    §4.2.9 `openDoubleDoorError doorPosition=D orderNo=null`（「正在使用中」）⇒ 锁不动；09:45:34 WS 1006 断、
    09:46:01 设备自重新初始化（重发 token+getDetail）后**第二次下发即成功**。单门柜回 `doorPosition=D` 本身也值得问厂商。
    处置口径：遇到「ack 成功但无 lock OK + openDoubleDoorError」先等设备自重启一轮再重试，不要连发。
+   **2026-11-30 MA-498 收口**：网关现按设备最近 15 秒 OPEN 会话反查空 orderNo，并通知 trade `pullFailed=true`；
+   trade 只回收 `physical_open_confirmed=false` 的消费者会话，已物理开门/补货/盘点会话不受影响。
 
 **观察未定性**：`user_account.updated_at` 停在 11-03 而余额已是今天的 after 值 ⇒ 扣款 UPDATE 似乎不跳 `updated_at`；
 未读代码确认是否刻意，先记观察不当缺陷报。
@@ -1039,6 +1041,8 @@ stockConfirmationRequired, legacySharedInventory, oppositeSide, oppositeSidePric
    doorPosition=D`），柜机侧提示「设备维护中」（我方全仓代码与 563 固件均无此文案 ⇒ 860 固件本机态）；
    门磁自报 `doorState=close lockState=close`，排除门未关。**约 2 分钟后同一请求成功**（10:07:39 门开）。
    ⇒ 补货同步后要留冷却窗口再让消费者开门；期间运营界面最好能提示「参数应用中」。
+   **2026-11-30 再次实证并修复（MA-498）**：09:24 开机后首次开门同样收到该报文；由于 `orderNo=null`，
+   旧实现只记日志，导致仅解锁 ACK 的会话卡在 SHOPPING 并冻结 ¥20。现网关会关联最近 OPEN 会话并立即按拉门失败回收。
 
 **§7.14–7.18 真机首跑（2026-11-10，冰红茶 41175/6921294307016）**：7.14 清单 `onShelf=true`、7.15 开始成功（`sessionId=8443`，phase=PREPARING）；**7.16 进度 / 7.17 结束 / 7.18 取消三接口全部返回厂商 555**，msg `java.lang.String cannot be cast to java.lang.Number`（我方请求字段与文档 §7.16/§7.17 一致：`deviceIdentifier` String + `sessionId` Integer ⇒ 判定厂商服务端解析缺陷；10 种请求形态变体含「只传 sessionId」全部同错，坐实与请求无关）。设备侧等到超时（现场提示「采集超时」），柜内图未上传；柜门随后自动上锁，会话约 15 分钟自释放。
 **厂商修复后复跑（同日）**：修复判据＝同接口 555 → **503「采集会话不存在或已过期」**（Java 异常消失、回业务文案）。第二次 `sessionId=8468`：phase 全走通（UNLOCKING→CAMERA_PREPARING→CAPTURING）、7.17→UPLOADING→**FAILED「采集未开始，请重新采集」**——现场节奏超过设备约 2 分钟窗口（等运营确认提示、门在会话中不上锁均为预期）。第三次 `sessionId=8469`：**7.15 后立即开门展示、关门即调 7.17 → UPLOADING（约 8 分钟）→ DONE**，7.14 清单清空、商品状态 **CABINET_REVIEWING**（`nextAction=WAIT_CABINET_REVIEW`）。**操作口径：开始后 2 分钟内完成拿放/关门/7.17；会话期间门只合不锁、结束自动锁。**

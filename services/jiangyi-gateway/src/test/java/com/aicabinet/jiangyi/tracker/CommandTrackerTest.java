@@ -7,12 +7,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,6 +101,50 @@ class CommandTrackerTest {
 
         verify(zSet).add(eq("jiangyi:cmd:close:pending"), eq("1728000000000123456789"), anyDouble());
         verify(hash).putAll(eq("jiangyi:cmd:close:1728000000000123456789"), any(Map.class));
+    }
+
+    @Test
+    void register_openAlsoWritesRecentLookupIndex() {
+        tracker.register(CommandTracker.Kind.OPEN, "1728000000000123456789", "D-1", "id-1");
+
+        verify(zSet).add(eq(CommandTracker.openRecentKey("D-1")), eq("1728000000000123456789"), anyDouble());
+    }
+
+    @Test
+    void recentOpen_returnsLatestMatchingDeviceWithinWindow() {
+        String sessionId = "1728000000000123456789";
+        double issuedAt = (double) System.currentTimeMillis();
+        when(zSet.reverseRangeByScoreWithScores(
+                eq(CommandTracker.openRecentKey("D-1")), anyDouble(), anyDouble(), eq(0L), eq(1L)))
+                .thenReturn(Set.of(new DefaultTypedTuple<>(sessionId, issuedAt)));
+        when(hash.entries("jiangyi:cmd:open:" + sessionId))
+                .thenReturn(Map.of("deviceId", "D-1"));
+
+        Optional<CommandTracker.RecentOpen> result = tracker.recentOpen("D-1", 30_000L);
+
+        assertTrue(result.isPresent());
+        assertEquals(sessionId, result.orElseThrow().sessionId());
+    }
+
+    @Test
+    void recentOpen_rejectsSessionOwnedByAnotherDevice() {
+        String sessionId = "1728000000000123456789";
+        when(zSet.reverseRangeByScoreWithScores(
+                eq(CommandTracker.openRecentKey("D-1")), anyDouble(), anyDouble(), eq(0L), eq(1L)))
+                .thenReturn(Set.of(new DefaultTypedTuple<>(sessionId, (double) System.currentTimeMillis())));
+        when(hash.entries("jiangyi:cmd:open:" + sessionId))
+                .thenReturn(Map.of("deviceId", "D-OTHER"));
+
+        assertTrue(tracker.recentOpen("D-1", 30_000L).isEmpty());
+    }
+
+    @Test
+    void evict_openAlsoRemovesRecentLookupIndex() {
+        when(hash.get("jiangyi:cmd:open:1728000000000123456789", "deviceId")).thenReturn("D-1");
+
+        tracker.evict(CommandTracker.Kind.OPEN, "1728000000000123456789");
+
+        verify(zSet).remove(CommandTracker.openRecentKey("D-1"), "1728000000000123456789");
     }
 
     @Test

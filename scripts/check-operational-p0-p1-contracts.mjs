@@ -35,7 +35,13 @@ export const FILES = {
   lotMapper:
     'services/trade-service/src/main/java/com/aicabinet/trade/mapper/DeviceSkuLotMapper.java',
   dataConsistency:
-    'services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java'
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java',
+  deviceReport:
+    'services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/DeviceReportController.java',
+  commandTracker:
+    'services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/tracker/CommandTracker.java',
+  sessionOpen:
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/SessionOpenService.java'
 };
 
 function requireAll(problems, id, source, literals) {
@@ -54,6 +60,9 @@ export function findOperationalContractViolations(input) {
   sources.inventoryLot = maskJavaComments(sources.inventoryLot || '');
   sources.lotMapper = maskJavaComments(sources.lotMapper || '');
   sources.dataConsistency = maskJavaComments(sources.dataConsistency || '');
+  sources.deviceReport = maskJavaComments(sources.deviceReport || '');
+  sources.commandTracker = maskJavaComments(sources.commandTracker || '');
+  sources.sessionOpen = maskJavaComments(sources.sessionOpen || '');
   const problems = [];
   for (const [key, rel] of Object.entries(FILES)) {
     if (!(key in sources)) problems.push(`${rel}: 未读取`);
@@ -185,6 +194,34 @@ export function findOperationalContractViolations(input) {
     'lotQty != parseRecordCents(consistencyRecord.getActualValue())',
     '巡检后在架批次合计已变化，请重新巡检后再修复'
   ]);
+
+  const rejectMethod =
+    (sources.deviceReport || '')
+      .split('public Map<String, Object> openDoubleDoorError')[1]
+      ?.split('@PostMapping')[0] || '';
+  const recentOpenAt = rejectMethod.indexOf(
+    'commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS)'
+  );
+  const notifyOpenFailedAt = rejectMethod.indexOf('notifyOpenFailed(sessionId, deviceId,');
+  if (recentOpenAt < 0 || notifyOpenFailedAt < 0 || recentOpenAt >= notifyOpenFailedAt) {
+    problems.push('MA-498/维护态关联: 必须先按设备反查最近 OPEN 会话，再通知拉门失败');
+  }
+  requireAll(problems, 'MA-498/短时关联窗口', sources.deviceReport || '', [
+    'OPEN_REJECT_LOOKBACK_MS = 15_000L'
+  ]);
+  requireAll(problems, 'MA-498/显式拉门失败', rejectMethod, [
+    '"将邑设备上报正在使用中/维护态，拒绝开门", true'
+  ]);
+  requireAll(problems, 'MA-498/最近会话索引', sources.commandTracker || '', [
+    'KEY_OPEN_RECENT_PREFIX',
+    'reverseRangeByScoreWithScores(',
+    'public record RecentOpen('
+  ]);
+  requireAll(problems, 'MA-498/trade 物理开门守卫', sources.sessionOpen || '', [
+    'pullFailedAfterUnlockOnly',
+    '!session.isPhysicalOpenConfirmed()',
+    '!DeviceValidationService.isNonConsumerSession(session)'
+  ]);
   return problems;
 }
 
@@ -206,7 +243,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    '[check-operational-p0-p1-contracts] OK: MA-422/429/430/431/434/460/464/465/475/476/478/480 契约在位'
+    '[check-operational-p0-p1-contracts] OK: MA-422/429/430/431/434/460/464/465/475/476/478/480/498 契约在位'
   );
 }
 
