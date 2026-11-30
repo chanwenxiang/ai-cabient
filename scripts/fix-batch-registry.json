@@ -4319,6 +4319,54 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "b0faa83c",
+      "report": "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
+      "totalItems": 4,
+      "items": [
+        {
+          "id": "支付宝 SDK 升级支持 openid 并排除旧 HTTP 传递依赖",
+          "files": [
+            "services/trade-service/pom.xml",
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java",
+            "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
+            "docs/COMPETITOR_BENCHMARK.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md"
+          ]
+        },
+        {
+          "id": "支付宝转账查单补 product_code 与 biz_scene 必填参数",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java"
+          ]
+        },
+        {
+          "id": "支付宝收款身份改 ALIPAY_USER_ID 并双重校验 16 位 UID",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PayoutAccountService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PayoutAccountLineOwnerGuardTest.java"
+          ]
+        },
+        {
+          "id": "新商户转账场景名称与报备信息按商户/线长口径映射",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/PayoutChannel.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/LineWithdrawPayoutService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawPayoutService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayPayoutChannelTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/WeChatPayoutChannelTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
