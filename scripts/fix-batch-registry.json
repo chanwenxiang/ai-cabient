@@ -4600,6 +4600,33 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "26843b6a",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-498 将邑维护态拒开回收仅解锁会话",
+          "files": [
+            ".cursor/skills/solved-problems-playbook/SKILL.md",
+            "docs/COMPETITOR_BENCHMARK.md",
+            "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+            "docs/JIANGYI_INTERFACE_CHECKLIST.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md",
+            "docs/module-audit/ISSUES.md",
+            "docs/production-launch-checklist.md",
+            "scripts/check-operational-p0-p1-contracts.mjs",
+            "scripts/check-operational-p0-p1-contracts.test.mjs",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/DeviceReportController.java",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/tracker/CommandTracker.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/api/DeviceAuthIT.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/tracker/CommandTrackerTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ]
 }
