@@ -9,14 +9,14 @@
 
 | 项目 | 状态 | 证据 / 剩余动作 |
 |---|---|---|
-| 最新 dev 部署 | PASS | `194bcfbf`，CI 5/5；trade 2/2、device、jiangyi、HAProxy 均 healthy；Flyway V532/失败 0；公网 admin/验证码/校验文件 200 |
+| 最新 dev 部署 | PASS | `7f999465`，CI 5/5；trade 2/2、device、jiangyi、HAProxy 均 healthy；Flyway V536/失败 0；公网 admin/验证码/校验文件 200 |
 | #87 小程序订阅字段 | PASS | 商户模板 `thing2/thing11/time5`、消费者模板 `thing8/thing2`；消费者真实发送 `errcode=0`，商户通知日志有“离线1”成功记录；无 `40001/47003` |
 | 开门预授权 ¥20 | PASS | `checkout.preauth_cents=2000`；`system_config_history` 与 `CONFIG_UPSERT` 审计各 1 条；trade 双副本与公网 `consumer-config` 均返回 2000 |
 | 2026-11-27 对账 | PASS | `reconId=8` 重跑后 `MATCHED`，platform/ledger/diff 均 0，matched 2/unmatched 0，明细 2 条，审计已落库 |
 | 最新备份恢复 | PASS | `/var/backups/aicabinet/20261129-210550/aicabinet.dump` 已同步 OSS；临时库恢复核验 187 表、Flyway V532、preauth=2000、users=22、orders=3、wallet_ledger=25，临时库已删除 |
 | 当前镜像漏洞扫描 | PASS（已知风险接受） | Trivy 0.67.2：trade/device 各 2 Critical（CVE-2026-47884、CVE-2026-47890），jiangyi 另有 1 High（ini4j CVE-2022-41404）。两个 Spring 公告已在 `audit-backend-deps.mjs` 按纯 REST、无 XSLT/SSE 结构性不可达接受；ini4j 仅被阿里云 SDK 的 `ProfileCredentialsProvider` 引用，当前代码使用 `DefaultProfile/DefaultAcsClient`，无可达调用点 |
 | 支付宝真实链路 | BLOCKED | 缺 `appCertPublicKey_2021007118617439.crt`、`alipayCertPublicKey_RSA2.crt`、`alipayRootCert.crt`；需切换证书模式、上传 `证书20261128223628/CSR文件.csr`、下载三证书并加 IP 白名单 `120.25.246.179` |
-| 真机残留 | PENDING | 消费者偏好写入/ #55 未拉门、商户定价/补货/盘点现场写、设备离线/故障/关门回执/异常工单需柜机现场 |
+| 真机残留 | PENDING | #55 开门不拉门已通过（MA-498）；剩余消费者偏好写入、商户定价/补货/盘点现场写、设备离线/故障/关门回执/异常工单需柜机现场 |
 | 目标 8C16G soak | PENDING | 当前测试服为 4C15G；尚未完成目标规格 24h soak 与故障切换 |
 | 微信提现次数超限枚举 | PENDING | 枚举已添加，但微信审核通过证据未取得；通过前不得直接下发 |
 
@@ -25,7 +25,8 @@
 - 柜机开机后首次消费开门，设备回 `openDoubleDoorError {orderNo=null,doorPosition=D}` 并语音「设备维护中」；现场确认门未开。
 - 旧链路仅记录审计日志，解锁 ACK 已把会话推进到 SHOPPING，页面误显「门已开」，消费者账户冻结 ¥20；无订单、扣款或库存变化。
 - 现场按 `pullFailed=true` 回收会话 `1796001854335575988211`，状态 FAILED，冻结 2000→0，`PREAUTH_RELEASE` 成功。
-- 代码已按设备 15 秒最近 OPEN 会话反查空 orderNo，并复用 trade 既有物理开门守卫；网关 `verify` 178 单测 + 26 IT 全绿，trade 守卫 21/21，静态契约门禁 1 正向 + 23 负向通过。**尚未部署，修复后真机复测仍待完成。**
+- 代码已按设备 15 秒最近 OPEN 会话反查空 orderNo，并复用 trade 既有物理开门守卫；网关 `verify` 178 单测 + 26 IT 全绿，trade 守卫 21/21，静态契约门禁 1 正向 + 23 负向通过。
+- **已部署 `7f999465` 并真机通过**：2026-11-30 16:37 会话 `1796027834970587844644` 开门不拉门，设备回 `doorStatus=fail`，会话自动 `FAILED`、`physical_open_confirmed=false`、预授权 `RELEASED`，冻结 2000→0；无订单、无扣款、库存仍 3 件。维护态空 `orderNo` 路径由 `DeviceAuthIT` 覆盖。
 
 ### 支付宝阻塞明细
 

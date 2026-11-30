@@ -712,7 +712,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - 真机复现：`EG858564255060` 开机后首次消费开门收到 `openDoubleDoorError {orderNo:null,doorPosition=D}`，柜机语音「设备维护中」，门实际未开；解锁 ACK 已把会话推进到 SHOPPING，页面误显「门已开」，并冻结 ¥20。
 - 根因：网关该端点只记审计日志，未把设备拒绝转成 `pullFailed=true`；trade 已有「仅回收未物理开门消费者会话」守卫，但网关没有触发。
 - 修复：`CommandTracker` 增加按设备 15 秒最近 OPEN 会话索引；`openDoubleDoorError` 空 orderNo 时反查并通知 trade，成功处置后出队。已物理开门、补货、盘点会话由 trade 既有守卫保护。
-- 验证：网关 `verify` 178 单测 + 26 IT 全绿，trade 物理开门/补货守卫 21/21；`check-operational-p0-p1-contracts` 扩 MA-498 并通过 1 正向 + 23 负向。真机现场回收会话 `1796001854335575988211` 后冻结 2000→0，无订单、扣款或库存变化；修复后真机复测待部署后完成。
+- 验证：网关 `verify` 178 单测 + 26 IT 全绿，trade 物理开门/补货守卫 21/21；`check-operational-p0-p1-contracts` 扩 MA-498 并通过 1 正向 + 23 负向。`7f999465` 已部署测试服（Flyway V536/失败 0，trade 2/2 healthy）；2026-11-30 16:37 真机开门不拉门，会话 `1796027834970587844644` 自动 FAILED、physical_open_confirmed=false、PREAUTH_RELEASE 2000，冻结归 0，无订单/扣款/库存变化。
 
 ### 2026-11-29（WA-001～005 / MA-487～488 复核修复）
 
