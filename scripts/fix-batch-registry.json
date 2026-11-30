@@ -4750,6 +4750,29 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "cfde8189",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "WA-024 同步通知兜底核验持久化载体",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationDispatchOutboxService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/NotificationServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-062 本地兜底只回补 zset 统一抢占",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerClaimTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ]
 }
