@@ -77,6 +77,15 @@ public class CommandTracker {
                     + "redis.call('del', KEYS[3]) end; "
                     + "redis.call('zrem', KEYS[2], ARGV[1]); redis.call('del', KEYS[1]); return 1",
             Long.class);
+    private static final RedisScript<Long> EVICT_OPEN_IF_PULL_FAILED_UNCHANGED = new DefaultRedisScript<>(
+            "if redis.call('exists', KEYS[1]) == 0 then "
+                    + "redis.call('zrem', KEYS[2], ARGV[1]); return 1 end; "
+                    + "local current = redis.call('hget', KEYS[1], 'pullFailed') or 'false'; "
+                    + "if current ~= ARGV[2] then return 0 end; "
+                    + "redis.call('zrem', KEYS[2], ARGV[1]); "
+                    + "if KEYS[3] ~= '' then redis.call('zrem', KEYS[3], ARGV[1]) end; "
+                    + "redis.call('del', KEYS[1]); return 1",
+            Long.class);
     private static final String HASH_FMT = "jiangyi:cmd:%s:%s";
     private static final java.util.regex.Pattern SAFE_SESSION_KEY =
             java.util.regex.Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
@@ -133,7 +142,8 @@ public class CommandTracker {
                 "deviceId", deviceId,
                 "identifier", identifier,
                 "issuedAt", String.valueOf(now),
-                "status", "PENDING"));
+                "status", "PENDING",
+                "pullFailed", "false"));
         redis.expire(hkey, Duration.ofHours(2));
         log.info("jiangyi tracker registered kind={} sessionId={} deviceId={}",
                 kind, sessionId, deviceId);
@@ -233,6 +243,17 @@ public class CommandTracker {
         return Optional.empty();
     }
 
+    public void markPullFailed(Kind kind, String sessionId) {
+        if (kind != Kind.OPEN || !isSafeSessionKey(sessionId)) {
+            return;
+        }
+        String hkey = hashKey(kind, sessionId);
+        if (redis.opsForHash().get(hkey, "deviceId") == null) {
+            return;
+        }
+        redis.opsForHash().put(hkey, "pullFailed", "true");
+    }
+
     /** 取登记早于 cutoff 的超时会话（watchdog 扫描用）。 */
     public List<Pending> due(Kind kind, long cutoffEpochMs) {
         Set<ZSetOperations.TypedTuple<String>> hits =
@@ -247,9 +268,24 @@ public class CommandTracker {
                     return new Pending(sessionId,
                             meta.get("deviceId") == null ? null : meta.get("deviceId").toString(),
                             meta.get("identifier") == null ? null : meta.get("identifier").toString(),
-                            t.getScore() == null ? 0L : t.getScore().longValue());
+                            t.getScore() == null ? 0L : t.getScore().longValue(),
+                            "true".equals(String.valueOf(meta.get("pullFailed"))));
                 })
                 .toList();
+    }
+
+    /** OPEN 出队前确认本次 watchdog 使用的 pullFailed 未被设备上报改写；变化则保留待下轮重试。 */
+    public boolean evictOpenIfPullFailedUnchanged(String sessionId, boolean expectedPullFailed) {
+        if (!isSafeSessionKey(sessionId)) {
+            return false;
+        }
+        String hkey = hashKey(Kind.OPEN, sessionId);
+        Object owner = redis.opsForHash().get(hkey, "deviceId");
+        String recentKey = owner == null || owner.toString().isBlank()
+                ? "" : openRecentKey(owner.toString());
+        Long evicted = redis.execute(EVICT_OPEN_IF_PULL_FAILED_UNCHANGED,
+                List.of(hkey, KEY_OPEN, recentKey), sessionId, Boolean.toString(expectedPullFailed));
+        return evicted != null && evicted == 1L;
     }
 
     /** 出队并清理（处置完成后调用，防重复处置）。 */
@@ -312,7 +348,8 @@ public class CommandTracker {
     }
 
     /** 超时会话条目。 */
-    public record Pending(String sessionId, String deviceId, String identifier, long issuedAtMs) {}
+    public record Pending(String sessionId, String deviceId, String identifier, long issuedAtMs,
+                          boolean pullFailed) {}
 
     /** 最近开门条目：供无 orderNo 的维护态拒绝报文反查会话。 */
     public record RecentOpen(String sessionId, long issuedAtMs) {}

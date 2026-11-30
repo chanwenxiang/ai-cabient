@@ -1,6 +1,6 @@
 package com.aicabinet.trade.service;
 
-import org.redisson.api.RBucket;
+import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
 import org.springframework.stereotype.Component;
@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 
 @Component
@@ -19,6 +20,14 @@ public class WeChatOfficialBindingTicketStore {
 
     static final Duration TTL = Duration.ofMinutes(5);
     private static final String KEY_PREFIX = "aicabinet:wechat-official:bind:v1:";
+    private static final String CONSUME_LUA = """
+            local raw = redis.call('get', KEYS[1])
+            if not raw then return nil end
+            local nonceHash = string.match(raw, '|([^|]+)$')
+            if nonceHash ~= ARGV[1] then return nil end
+            redis.call('del', KEYS[1])
+            return raw
+            """;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final RedissonClient redisson;
@@ -27,29 +36,35 @@ public class WeChatOfficialBindingTicketStore {
         this.redisson = redisson;
     }
 
-    public record Issued(String ticket, long userId, String appId, Instant expireAt) {}
+    public record Issued(String ticket, long userId, String appId, Instant expireAt,
+                         String browserNonceHash) {}
 
-    public Issued issue(long userId, String appId) {
+    public Issued issue(long userId, String appId, String browserNonce) {
+        if (browserNonce == null || browserNonce.isBlank()) {
+            throw new IllegalArgumentException("browser nonce required");
+        }
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         Instant expireAt = Instant.now().plus(TTL);
-        String raw = userId + "|" + appId + "|" + expireAt.toEpochMilli();
+        String nonceHash = hash(browserNonce);
+        String raw = userId + "|" + appId + "|" + expireAt.toEpochMilli() + "|" + nonceHash;
         redisson.getBucket(KEY_PREFIX + hash(ticket), StringCodec.INSTANCE).set(raw, TTL);
-        return new Issued(ticket, userId, appId, expireAt);
+        return new Issued(ticket, userId, appId, expireAt, nonceHash);
     }
 
-    public Optional<Issued> consume(String ticket) {
-        if (ticket == null || ticket.isBlank()) {
+    public Optional<Issued> consume(String ticket, String browserNonce) {
+        if (ticket == null || ticket.isBlank() || browserNonce == null || browserNonce.isBlank()) {
             return Optional.empty();
         }
-        RBucket<String> bucket = redisson.getBucket(KEY_PREFIX + hash(ticket.trim()), StringCodec.INSTANCE);
-        String raw = bucket.getAndDelete();
+        String raw = redisson.getScript(StringCodec.INSTANCE).eval(
+                RScript.Mode.READ_WRITE, CONSUME_LUA, RScript.ReturnType.VALUE,
+                List.of(KEY_PREFIX + hash(ticket.trim())), hash(browserNonce));
         if (raw == null || raw.isBlank()) {
             return Optional.empty();
         }
-        String[] parts = raw.split("\\|", 3);
-        if (parts.length != 3) {
+        String[] parts = raw.split("\\|", 4);
+        if (parts.length != 4) {
             return Optional.empty();
         }
         try {
@@ -58,7 +73,7 @@ public class WeChatOfficialBindingTicketStore {
             if (!expireAt.isAfter(Instant.now())) {
                 return Optional.empty();
             }
-            return Optional.of(new Issued(ticket.trim(), userId, parts[1], expireAt));
+            return Optional.of(new Issued(ticket.trim(), userId, parts[1], expireAt, parts[3]));
         } catch (NumberFormatException e) {
             return Optional.empty();
         }

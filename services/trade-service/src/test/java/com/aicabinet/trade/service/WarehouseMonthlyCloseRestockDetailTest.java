@@ -216,11 +216,11 @@ class WarehouseMonthlyCloseRestockDetailTest {
         stubDetailMovements(all);
         WarehouseOutboundLine first = line(52L, "SKU-A", "B-1", "DEV-1");
         first.setLineId(1L);
-        first.setQuantity(2);
+        first.setQuantity(3);
         first.setRemainderQty(1);
         WarehouseOutboundLine second = line(52L, "SKU-A", "B-1", "DEV-2");
         second.setLineId(2L);
-        second.setQuantity(2);
+        second.setQuantity(3);
         second.setRemainderQty(1);
         when(outboundLineMapper.selectList(any())).thenReturn(List.of(second, first));
         when(deviceMapper.selectBatchIds(any())).thenReturn(List.of(
@@ -233,6 +233,99 @@ class WarehouseMonthlyCloseRestockDetailTest {
         assertEquals("DEV-2", detail.get(1).deviceId());
         assertEquals(2, detail.get(1).qty());
         assertEquals(5, detail.stream().mapToInt(WarehouseMonthlyCloseRestockLineDto::qty).sum());
+    }
+
+    @Test
+    void legacyShipWithoutLineIdentity_usesOriginalLinesEvenWhenLaterCancelled() {
+        List<WarehouseMovement> all = List.of(ship("SKU-A", "B-1", -5, "61", START.plusSeconds(100)));
+        stubDetailMovements(all);
+        WarehouseOutboundLine active = line(61L, "SKU-A", "B-1", "DEV-1");
+        active.setLineId(1L);
+        active.setQuantity(5);
+        active.setRemainderQty(2);
+        WarehouseOutboundLine cancelled = line(61L, "SKU-A", "B-1", "DEV-2");
+        cancelled.setLineId(2L);
+        cancelled.setQuantity(5);
+        cancelled.setRemainderQty(3);
+        cancelled.setHandoverStatus("CANCELLED");
+        when(outboundLineMapper.selectList(any())).thenReturn(List.of(active, cancelled));
+        when(deviceMapper.selectBatchIds(any())).thenReturn(List.of(
+                device("DEV-1", "一号柜"), device("DEV-2", "二号柜")));
+
+        List<WarehouseMonthlyCloseRestockLineDto> detail = service.restockDetail("WH-1", YEAR_MONTH);
+
+        assertEquals(2, detail.size());
+        assertEquals(5, detail.stream().mapToInt(WarehouseMonthlyCloseRestockLineDto::qty).sum());
+        assertEquals(0, detail.stream().filter(r -> "DEV-2".equals(r.deviceId()))
+                .findFirst().orElseThrow().remainderQty());
+    }
+
+    @Test
+    void legacyShipWithoutLineIdentity_allLinesCancelled_stillTiesToRestockColumn() {
+        List<WarehouseMovement> all = List.of(ship("SKU-A", "B-1", -5, "63", START.plusSeconds(100)));
+        stubDetailMovements(all);
+        WarehouseOutboundLine cancelled = line(63L, "SKU-A", "B-1", "DEV-1");
+        cancelled.setLineId(1L);
+        cancelled.setQuantity(5);
+        cancelled.setRemainderQty(2);
+        cancelled.setHandoverStatus("CANCELLED");
+        when(outboundLineMapper.selectList(any())).thenReturn(List.of(cancelled));
+        when(deviceMapper.selectBatchIds(any())).thenReturn(List.of(device("DEV-1", "一号柜")));
+
+        List<WarehouseMonthlyCloseRestockLineDto> detail = service.restockDetail("WH-1", YEAR_MONTH);
+
+        assertEquals(5, detail.get(0).qty());
+        assertEquals(0, detail.get(0).remainderQty());
+        assertEquals(WarehouseMonthlyCloseMath.aggregate(all, START, END).get("SKU-A").restockQty,
+                sumOf(detail, "SKU-A"));
+    }
+
+    @Test
+    void mixedLegacyAndExactCancel_doesNotAllocateBeyondRemainingLineQuantity() {
+        WarehouseMovement legacy = cancel("SKU-A", "B-1", 5, "64", START.plusSeconds(100));
+        WarehouseMovement exact = cancel("SKU-A", "B-1", 5, "64", START.plusSeconds(110));
+        exact.setOutboundLineId(2L);
+        stubDetailMovements(List.of(legacy, exact));
+        WarehouseOutboundLine first = line(64L, "SKU-A", "B-1", "DEV-1");
+        first.setLineId(1L);
+        first.setQuantity(5);
+        first.setHandoverStatus("CANCELLED");
+        WarehouseOutboundLine second = line(64L, "SKU-A", "B-1", "DEV-2");
+        second.setLineId(2L);
+        second.setQuantity(5);
+        second.setHandoverStatus("CANCELLED");
+        when(outboundLineMapper.selectList(any())).thenReturn(List.of(first, second));
+        when(deviceMapper.selectBatchIds(any())).thenReturn(List.of(
+                device("DEV-1", "一号柜"), device("DEV-2", "二号柜")));
+
+        List<WarehouseMonthlyCloseRestockLineDto> detail = service.restockDetail("WH-1", YEAR_MONTH);
+
+        assertEquals(2, detail.size());
+        assertEquals(-5, detail.get(0).qty());
+        assertEquals(-5, detail.get(1).qty());
+    }
+
+    @Test
+    void crossPeriodCancel_usesOutboundLineIdentityNotOtherDevice() {
+        WarehouseMovement cancellation = cancel("SKU-A", "B-1", 5, "62", START.plusSeconds(100));
+        cancellation.setOutboundLineId(2L);
+        stubDetailMovements(List.of(cancellation));
+        WarehouseOutboundLine active = line(62L, "SKU-A", "B-1", "DEV-1");
+        active.setLineId(1L);
+        active.setQuantity(5);
+        WarehouseOutboundLine cancelled = line(62L, "SKU-A", "B-1", "DEV-2");
+        cancelled.setLineId(2L);
+        cancelled.setQuantity(5);
+        cancelled.setHandoverStatus("CANCELLED");
+        when(outboundLineMapper.selectList(any())).thenReturn(List.of(active, cancelled));
+        when(deviceMapper.selectBatchIds(any())).thenReturn(List.of(
+                device("DEV-1", "一号柜"), device("DEV-2", "二号柜")));
+
+        List<WarehouseMonthlyCloseRestockLineDto> detail = service.restockDetail("WH-1", YEAR_MONTH);
+
+        assertEquals(1, detail.size());
+        assertEquals("DEV-2", detail.get(0).deviceId());
+        assertEquals(-5, detail.get(0).qty());
     }
 
     /** 下钻的 SQL 只捞本账期 OUTBOUND_SHIP / OUTBOUND_CANCEL ⇒ 桩按同一条件返回，避免测试替实现作弊。 */

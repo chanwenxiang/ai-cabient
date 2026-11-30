@@ -130,6 +130,33 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/NotificationDispatchOutboxMapperSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        '真 PG 实证 FAILED 行重发期间 DLT 回置并递增 retry_count 后，晚到 markSent 双 CAS 返回 0，不能把失败覆盖成 SENT'
+    }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/RevenueSplitPendingReversalMigrationSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        '真 PG 实证 V537 按 wallet_ledger 重建部分退/全退延迟冲正，不把旧文案 merchant_cents 当 pending'
+    }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/WeChatOfficialBindingTicketStoreRedisIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        '真 Redis 实证错误 nonce 不消费 OAuth ticket，正确 nonce 仍可一次性消费'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/SettlementBillAdjustmentSqlIT.java',
     {
       job: 'integration',
@@ -157,6 +184,24 @@ const GUARDED = new Map([
     {
       job: 'integration',
       why: 'failsafe 跑（*IT.java）；批次 T 的聚合 SQL 与 ad_play_event 三个新列的 MP 生成语句在单测里跑不到'
+    }
+  ],
+  [
+    'services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerRedisIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        '真 Redis 实证 ACK 已终态时超时脚本不覆盖 TIMEOUT/不回调，PENDING 命令正常超时且只回调一次'
+    }
+  ],
+  [
+    'services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/tracker/CommandTrackerRedisIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        '真 Redis 实证 OPEN 出队前 pullFailed 未变化才删除，变化时保留 pending 供下一轮重试'
     }
   ],
   [

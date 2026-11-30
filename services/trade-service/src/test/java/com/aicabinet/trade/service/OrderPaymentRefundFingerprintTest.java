@@ -10,12 +10,20 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class OrderPaymentRefundFingerprintTest {
+
+    static {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                PaymentOperation.class);
+    }
 
     private PaymentOperationMapper paymentOperationMapper;
     private OrderPaymentService service;
@@ -43,6 +51,50 @@ class OrderPaymentRefundFingerprintTest {
         when(paymentOperationMapper.selectList(any())).thenReturn(List.of());
 
         assertEquals(0, service.findCompletedRefundCentsByFingerprint("O-1", "missing"));
+    }
+
+    @Test
+    void completedRefundCents_withClientId_matchesExactIdAndRejectsWildcard() {
+        Instant now = Instant.now();
+        PaymentOperation channel = op("REFUND:O-1:500:L:fp-B:C:same-client-id:WECHAT", 400, now);
+        PaymentOperation balance = op("REFUND:O-1:500:L:fp-B:C:same-client-id:BALANCE", 100, now.plusSeconds(1));
+        PaymentOperation other = op("REFUND:O-1:500:L:fp-B:C:other-client-id", 500, now.minusSeconds(10));
+        when(paymentOperationMapper.selectList(any())).thenReturn(List.of(other, channel, balance));
+
+        assertEquals(500, service.findCompletedRefundCentsByOperation("O-1", "fp-B", "same-client-id"));
+        assertEquals(0, service.findCompletedRefundCentsByOperation("O-1", "fp-B", "%"));
+    }
+
+    @Test
+    void completedRefundCents_withClientId_rejectsColonPrefixCollision() {
+        Instant now = Instant.now();
+        PaymentOperation channel = op("REFUND:O-1:500:L:fp-C:C:req:1:WECHAT", 400, now);
+        PaymentOperation balance = op("REFUND:O-1:500:L:fp-C:C:req:1:BALANCE", 100, now.plusSeconds(1));
+        when(paymentOperationMapper.selectList(any())).thenReturn(List.of(channel, balance));
+
+        assertEquals(0, service.findCompletedRefundCentsByOperation("O-1", "fp-C", "req"));
+        assertEquals(500, service.findCompletedRefundCentsByOperation("O-1", "fp-C", "req:1"));
+    }
+
+    @Test
+    void longClientRefundId_hashesSuffixToFitPaymentOperationColumn() {
+        String clientRefundId = "a".repeat(128);
+        String suffix = RefundIdempotencyKeys.clientSuffix(clientRefundId);
+        String baseKey = "REFUND:" + "O".repeat(32) + ":2147483647:L:" + "f".repeat(16) + suffix;
+
+        assertTrue(suffix.startsWith(":C:~"));
+        assertTrue(("REFUND:INIT:" + baseKey + ":BALANCE").length() <= 128);
+    }
+
+    @Test
+    void completedRefundCents_withLongClientId_matchesHashedSuffix() {
+        Instant now = Instant.now();
+        String clientRefundId = "b".repeat(128);
+        String key = "REFUND:O-1:500:L:fp-D" + RefundIdempotencyKeys.clientSuffix(clientRefundId)
+                + ":WECHAT";
+        when(paymentOperationMapper.selectList(any())).thenReturn(List.of(op(key, 500, now)));
+
+        assertEquals(500, service.findCompletedRefundCentsByOperation("O-1", "fp-D", clientRefundId));
     }
 
     @Test

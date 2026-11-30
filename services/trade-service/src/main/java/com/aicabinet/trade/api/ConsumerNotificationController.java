@@ -6,11 +6,13 @@ import com.aicabinet.common.dto.NotifyPrefDto;
 import com.aicabinet.common.dto.WeChatOfficialBindTicketDto;
 import com.aicabinet.common.dto.WeChatOfficialBindingStatusDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.config.AuthProperties;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.ConsumerNotifyPrefService;
 import com.aicabinet.trade.service.NotificationService;
 import com.aicabinet.trade.service.WeChatOfficialAccountBindingService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,15 +32,18 @@ public class ConsumerNotificationController {
     private final ConsumerNotifyPrefService notifyPrefService;
     private final WeChatOfficialAccountBindingService officialAccountBindingService;
     private final AdminAuditService auditService;
+    private final AuthProperties authProperties;
 
     public ConsumerNotificationController(NotificationService notificationService,
                                           ConsumerNotifyPrefService notifyPrefService,
                                           WeChatOfficialAccountBindingService officialAccountBindingService,
-                                          AdminAuditService auditService) {
+                                          AdminAuditService auditService,
+                                          AuthProperties authProperties) {
         this.notificationService = notificationService;
         this.notifyPrefService = notifyPrefService;
         this.officialAccountBindingService = officialAccountBindingService;
         this.auditService = auditService;
+        this.authProperties = authProperties;
     }
 
     @GetMapping
@@ -79,11 +84,14 @@ public class ConsumerNotificationController {
         return ApiResponse.ok(notifyPrefService.update(userId(request), category, enabled));
     }
 
-    // authz: self-service —— 票据只绑定登录态 userId，5 分钟一次性消费，不写业务数据。
+    // authz: self-service —— 票据同时绑定登录态 userId 与浏览器 nonce Cookie，5 分钟一次性消费。
     @PostMapping("/official-account/bind-ticket")
-    public ApiResponse<WeChatOfficialBindTicketDto> officialAccountBindTicket(HttpServletRequest request) {
+    public ApiResponse<WeChatOfficialBindTicketDto> officialAccountBindTicket(HttpServletRequest request,
+                                                                               HttpServletResponse response) {
         Long userId = userId(request);
-        WeChatOfficialBindTicketDto ticket = officialAccountBindingService.createTicket(userId);
+        String browserNonce = WeChatOfficialBindingCookie.issue();
+        WeChatOfficialBindTicketDto ticket = officialAccountBindingService.createTicket(userId, browserNonce);
+        WeChatOfficialBindingCookie.add(response, browserNonce, authProperties.cookieSecure());
         auditService.appendLog(userId, "WECHAT_OFFICIAL_BIND_TICKET", "USER", String.valueOf(userId),
                 "申请服务号通知授权票据");
         return ApiResponse.ok(ticket);

@@ -135,6 +135,24 @@ class WarehouseOutboundCancelledGuardTest {
     }
 
     @Test
+    void cancelShippedDeviceLines_alreadyCancelled_doesNotRestoreStockAgain() {
+        WarehouseOutbound shipped = outbound("SHIPPED");
+        WarehouseOutboundLine cancelled = pickedLine(1L);
+        cancelled.setHandoverStatus("CANCELLED");
+        cancelled.setBinId(null);
+        when(outboundRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(shipped));
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(9L, "CAB-1"))
+                .thenReturn(List.of(cancelled));
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(9L)).thenReturn(List.of(cancelled));
+
+        service.cancelUnreceivedOutboundForDevice(9L, "CAB-1", 1L);
+
+        verify(inventoryRepository, never()).save(any());
+        verify(movementRepository, never()).save(any());
+        verify(outboundLineRepository, never()).save(any());
+    }
+
+    @Test
     void cancelDeviceLines_clearsPickedFlag() {
         WarehouseOutbound draft = outbound("DRAFT");
         when(outboundRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(draft));

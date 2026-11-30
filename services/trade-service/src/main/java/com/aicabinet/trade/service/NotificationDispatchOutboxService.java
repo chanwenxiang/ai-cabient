@@ -24,7 +24,7 @@ public class NotificationDispatchOutboxService {
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatchOutboxService.class);
     private static final int BATCH_SIZE = 100;
     /** WA-022：重试上限，达到后行转 DEAD 终态（不再无限退避重试，需人工排查后重放）。 */
-    private static final int MAX_RETRY = 10;
+    public static final int MAX_RETRY = 10;
 
     private final NotificationDispatchOutboxMapper outboxRepository;
     private final ObjectMapper objectMapper;
@@ -98,13 +98,6 @@ public class NotificationDispatchOutboxService {
 
     public boolean dispatchDirect(NotificationDispatchMessage message) {
         try {
-            if (channelSwitch.asyncEnabled()) {
-                NotificationDispatchProducer producer = producerProvider.getIfAvailable();
-                if (producer != null) {
-                    producer.publish(message);
-                    return true;
-                }
-            }
             return externalDispatcher.dispatchSuccessful(message);
         } catch (com.aicabinet.trade.messaging.NotifyClaimBusyException busy) {
             // WA-024 残留收口（2026-11-30）：dispatchDirect 只在 enqueue 失败时走——没有
@@ -142,6 +135,8 @@ public class NotificationDispatchOutboxService {
                 return false;
             }
             row = current;
+            String expectedStatus = row.getStatus();
+            int expectedRetryCount = row.getRetryCount();
             NotificationDispatchMessage message = objectMapper.readValue(row.getPayloadJson(),
                     NotificationDispatchMessage.class);
             boolean success;
@@ -157,8 +152,7 @@ public class NotificationDispatchOutboxService {
                 success = externalDispatcher.dispatchSuccessful(message);
             }
             if (success) {
-                outboxRepository.markSent(id);
-                return true;
+                return outboxRepository.markSent(id, expectedStatus, expectedRetryCount) > 0;
             }
             markFailed(row, "外部渠道发送失败");
             return false;

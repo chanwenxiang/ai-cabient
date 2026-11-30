@@ -12326,7 +12326,7 @@ export interface components {
         };
         RiskRuntimeConfigRequest: {
             /** Format: int32 */
-            maxDisputesPer7Days?: number;
+            maxDisputesPer7Days: number;
         };
         ApiResponseRiskRuntimeConfigDto: {
             /** Format: int32 */
@@ -14512,13 +14512,68 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SettlementPayeeAccountDto"];
         };
-        ApiResponseItem: {
+        SettlementBillAdjustmentCreateRequest: {
+            billNo: string;
+            idempotencyKey: string;
+            sourceType: string;
+            sourceId: string;
+            /** Format: int64 */
+            grossDeltaCents: number;
+            /** Format: int64 */
+            platformDeltaCents: number;
+            /** Format: int64 */
+            merchantDeltaCents: number;
+            reason: string;
+            remark?: string;
+        };
+        ApiResponseSettlementBillAdjustmentItem: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["Item"];
+            data?: components["schemas"]["SettlementBillAdjustmentItem"];
         };
-        ReviewRequest: {
+        SettlementBillAdjustmentAuditItem: {
+            /** Format: int64 */
+            auditId?: number;
+            action?: string;
+            /** Format: int64 */
+            operatorId?: number;
+            detail?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        SettlementBillAdjustmentItem: {
+            /** Format: int64 */
+            adjustmentId?: number;
+            adjustmentNo?: string;
+            billNo?: string;
+            merchantId?: string;
+            /** Format: date */
+            periodMonth?: string;
+            idempotencyKey?: string;
+            sourceType?: string;
+            sourceId?: string;
+            /** Format: int64 */
+            grossDeltaCents?: number;
+            /** Format: int64 */
+            platformDeltaCents?: number;
+            /** Format: int64 */
+            merchantDeltaCents?: number;
+            reason?: string;
+            status?: string;
+            /** Format: int64 */
+            requestedBy?: number;
+            requestRemark?: string;
+            /** Format: int64 */
+            reviewedBy?: number;
+            reviewRemark?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            audits?: components["schemas"]["SettlementBillAdjustmentAuditItem"][];
+        };
+        SettlementBillAdjustmentReviewRequest: {
             approve: boolean;
             remark?: string;
         };
@@ -17617,13 +17672,13 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SettlementPayeeDto"][];
         };
-        ApiResponseSummary: {
+        ApiResponseSettlementBillAdjustmentSummary: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["Summary"];
+            data?: components["schemas"]["SettlementBillAdjustmentSummary"];
         };
-        Summary: {
+        SettlementBillAdjustmentSummary: {
             billNo?: string;
             merchantId?: string;
             /** Format: date */
@@ -17649,7 +17704,7 @@ export interface components {
             netMerchantCents?: number;
             /** Format: int64 */
             pendingCount?: number;
-            adjustments?: components["schemas"]["Item"][];
+            adjustments?: components["schemas"]["SettlementBillAdjustmentItem"][];
         };
         ApiResponsePageResultAdminSessionDto: {
             /** Format: int32 */
@@ -26271,7 +26326,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseSummary"];
+                    "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentSummary"];
                 };
             };
         };
@@ -26287,7 +26342,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateRequest"];
+                "application/json": components["schemas"]["SettlementBillAdjustmentCreateRequest"];
             };
         };
         responses: {
@@ -26297,7 +26352,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseItem"];
+                    "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentItem"];
                 };
             };
         };
@@ -26314,7 +26369,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReviewRequest"];
+                "application/json": components["schemas"]["SettlementBillAdjustmentReviewRequest"];
             };
         };
         responses: {
@@ -26324,7 +26379,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseItem"];
+                    "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentItem"];
                 };
             };
         };

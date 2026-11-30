@@ -166,7 +166,11 @@ public class DeviceReportController {
             }
             // V16 §4.2.8「如果开门失败，不会上报订单结果」——明确失败才立即 open-failed（幂等）
             log.warn("jiangyi door FAIL deviceId={} orderNo={} — notify open-failed", deviceId, orderNo);
-            notifyOpenFailed(orderNo, deviceId, "将邑设备上报拉门失败", true);
+            if (notifyOpenFailed(orderNo, deviceId, "将邑设备上报拉门失败", true)) {
+                commandTracker.evict(CommandTracker.Kind.OPEN, orderNo);
+            } else {
+                commandTracker.markPullFailed(CommandTracker.Kind.OPEN, orderNo);
+            }
             return ok();
         }
         if (isBlank(orderNo)) {
@@ -489,6 +493,8 @@ public class DeviceReportController {
                 && notifyOpenFailed(sessionId, deviceId,
                 "将邑设备上报正在使用中/维护态，拒绝开门", true)) {
             commandTracker.evict(CommandTracker.Kind.OPEN, sessionId);
+        } else if (!isBlank(sessionId)) {
+            commandTracker.markPullFailed(CommandTracker.Kind.OPEN, sessionId);
         }
         return ok();
     }

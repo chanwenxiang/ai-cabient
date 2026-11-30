@@ -64,15 +64,17 @@ class NotificationDispatchOutboxServiceTest {
     @Test
     void dispatchDue_success_marksSent() throws Exception {
         NotificationDispatchOutbox row = row();
+        row.setRetryCount(3);
         when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
         when(externalDispatcher.dispatchSuccessful(any())).thenReturn(true);
+        when(outboxRepository.markSent(row.getId(), "PENDING", 3)).thenReturn(1);
 
         int sent = service.dispatchDue();
 
         assertEquals(1, sent);
-        verify(outboxRepository).markSent(row.getId());
+        verify(outboxRepository).markSent(row.getId(), "PENDING", 3);
         verify(outboxRepository, never()).markFailed(anyLong(), any(), anyString());
     }
 
@@ -88,7 +90,7 @@ class NotificationDispatchOutboxServiceTest {
 
         assertEquals(0, sent);
         verify(outboxRepository).markFailed(eq(row.getId()), any(Instant.class), eq("外部渠道发送失败"));
-        verify(outboxRepository, never()).markSent(anyLong());
+        verify(outboxRepository, never()).markSent(anyLong(), anyString(), anyInt());
     }
 
     @Test
@@ -134,7 +136,37 @@ class NotificationDispatchOutboxServiceTest {
 
         assertEquals(0, sent);
         verify(externalDispatcher, never()).dispatchSuccessful(any());
-        verify(outboxRepository, never()).markSent(anyLong());
+        verify(outboxRepository, never()).markSent(anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void dispatchDue_dltRequeueBeforeMarkSent_doesNotOverwriteFailure() throws Exception {
+        NotificationDispatchOutbox row = row();
+        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.findById(row.getId())).thenReturn(row);
+        when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
+        when(externalDispatcher.dispatchSuccessful(any())).thenReturn(true);
+        when(outboxRepository.markSent(row.getId(), "PENDING", 0)).thenReturn(0);
+
+        int sent = service.dispatchDue();
+
+        assertEquals(0, sent);
+        verify(outboxRepository, never()).markFailed(anyLong(), any(), anyString());
+    }
+
+    @Test
+    void dispatchDirect_withoutOutbox_neverUsesKafkaAsDurableCarrier() {
+        org.mockito.Mockito.lenient().when(channelSwitch.asyncEnabled()).thenReturn(true);
+        NotificationDispatchProducer producer = org.mockito.Mockito.mock(NotificationDispatchProducer.class);
+        org.mockito.Mockito.lenient().when(producerProvider.getIfAvailable()).thenReturn(producer);
+        com.aicabinet.common.dto.NotificationDispatchMessage msg = new com.aicabinet.common.dto.NotificationDispatchMessage(
+                "tpl", 7L, "t", "b", "BIZ", "biz-no-outbox", java.util.Map.of(), "cmid-no-outbox", "CONSUMER", null);
+        when(externalDispatcher.dispatchSuccessful(msg)).thenReturn(true);
+
+        assertTrue(service.dispatchDirect(msg));
+
+        verify(externalDispatcher).dispatchSuccessful(msg);
+        org.mockito.Mockito.verifyNoInteractions(producer);
     }
 
     @Test
@@ -160,7 +192,7 @@ class NotificationDispatchOutboxServiceTest {
         assertFalse(service.dispatchByKey(row.getIdempotencyKey()));
 
         verify(externalDispatcher, never()).dispatchSuccessful(any());
-        verify(outboxRepository, never()).markSent(anyLong());
+        verify(outboxRepository, never()).markSent(anyLong(), anyString(), anyInt());
     }
 
     @Test
@@ -219,7 +251,6 @@ class NotificationDispatchOutboxServiceTest {
     /** WA-024 残留收口：dispatchDirect 场景 enqueue 已失败无行可重试——busy 等 2s 重试一次。 */
     @Test
     void dispatchDirect_claimBusy_waitsOnceThenSucceeds() {
-        org.mockito.Mockito.when(channelSwitch.asyncEnabled()).thenReturn(false);
         com.aicabinet.common.dto.NotificationDispatchMessage msg = new com.aicabinet.common.dto.NotificationDispatchMessage(
                 "tpl", 7L, "t", "b", "BIZ", "biz-1", java.util.Map.of(), "cmid-1", "CONSUMER", null);
         org.mockito.Mockito.when(externalDispatcher.dispatchSuccessful(org.mockito.Mockito.eq(msg)))
@@ -236,7 +267,6 @@ class NotificationDispatchOutboxServiceTest {
     /** WA-024 残留收口：两次 busy ⇒ 显式丢弃（无行可重试），返回 false 不再无限等。 */
     @Test
     void dispatchDirect_claimBusyTwice_dropsWithFalse() {
-        org.mockito.Mockito.when(channelSwitch.asyncEnabled()).thenReturn(false);
         com.aicabinet.common.dto.NotificationDispatchMessage msg = new com.aicabinet.common.dto.NotificationDispatchMessage(
                 "tpl", 7L, "t", "b", "BIZ", "biz-2", java.util.Map.of(), "cmid-2", "CONSUMER", null);
         org.mockito.Mockito.when(externalDispatcher.dispatchSuccessful(org.mockito.Mockito.eq(msg)))

@@ -293,6 +293,28 @@ class DeviceAuthIT {
     }
 
     @Test
+    void doubleDoorErrorCallbackFailure_marksExplicitPullFailureForWatchdog() throws Exception {
+        String token = deviceTokenService.issue(boundDevice());
+        when(tradeInternalClient.device("D1")).thenReturn(Optional.of(boundDevice()));
+        when(commandTracker.recentOpen("D1", 15_000L))
+                .thenReturn(Optional.of(new CommandTracker.RecentOpen("S1", Instant.now().toEpochMilli())));
+        org.mockito.Mockito.doThrow(new IllegalStateException("trade down"))
+                .when(tradeInternalClient).postOpenFailed(
+                        org.mockito.ArgumentMatchers.eq("S1"), anyString(),
+                        org.mockito.ArgumentMatchers.eq("D1"),
+                        org.mockito.ArgumentMatchers.eq(true));
+
+        mockMvc.perform(post("/jiangyi/api/order/openDoubleDoorError")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderNo\":null,\"doorPosition\":\"D\"}"))
+                .andExpect(status().isOk());
+
+        verify(commandTracker).markPullFailed(CommandTracker.Kind.OPEN, "S1");
+        verify(commandTracker, org.mockito.Mockito.never()).evict(CommandTracker.Kind.OPEN, "S1");
+    }
+
+    @Test
     void doubleDoorErrorWithoutRecentOpenIsAuditOnly() throws Exception {
         String token = deviceTokenService.issue(boundDevice());
         when(tradeInternalClient.device("D1")).thenReturn(Optional.of(boundDevice()));

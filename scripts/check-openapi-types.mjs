@@ -45,6 +45,23 @@ const openapiSrc = readFileSync(openapiTs, 'utf8');
 if (!openapiSrc.includes('OrderReadModel')) {
   fail('openapi.ts missing OrderReadModel schema');
 }
+if (!openapiSrc.includes('SettlementBillAdjustmentCreateRequest')) {
+  fail('openapi.ts missing unique SettlementBillAdjustmentCreateRequest schema');
+}
+if (!openapiSrc.includes('SettlementBillAdjustmentItem')) {
+  fail('openapi.ts missing unique SettlementBillAdjustmentItem schema');
+}
+if (
+  !openapiSrc.includes(
+    '"application/json": components["schemas"]["SettlementBillAdjustmentCreateRequest"]'
+  )
+) {
+  fail('settlement bill adjustment create request is not bound to its unique schema');
+}
+const riskRuntimeConfig = openapiSrc.match(/RiskRuntimeConfigRequest: \{([\s\S]*?)\n        \};/);
+if (!riskRuntimeConfig || /maxDisputesPer7Days\?:/.test(riskRuntimeConfig[1])) {
+  fail('RiskRuntimeConfigRequest.maxDisputesPer7Days must be required');
+}
 
 /**
  * 🔴 双重编码哨兵（2026-11-04 批次 S 实测自伤）：那次 regen 把 openapi.ts 里 460 个中文

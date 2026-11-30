@@ -1,5 +1,6 @@
 package com.aicabinet.trade.api;
 
+import com.aicabinet.trade.config.AuthProperties;
 import com.aicabinet.trade.service.WeChatOfficialAccountBindingService;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -7,6 +8,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.HtmlUtils;
@@ -20,16 +23,21 @@ public class WeChatOfficialAccountOAuthController {
     private static final MediaType HTML = new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8);
 
     private final WeChatOfficialAccountBindingService bindingService;
+    private final AuthProperties authProperties;
 
-    public WeChatOfficialAccountOAuthController(WeChatOfficialAccountBindingService bindingService) {
+    public WeChatOfficialAccountOAuthController(WeChatOfficialAccountBindingService bindingService,
+                                                AuthProperties authProperties) {
         this.bindingService = bindingService;
+        this.authProperties = authProperties;
     }
 
     @GetMapping("/callback")
     public ResponseEntity<String> callback(@RequestParam(required = false) String code,
-                                           @RequestParam(required = false) String state) {
+                                           @RequestParam(required = false) String state,
+                                           HttpServletRequest request,
+                                           HttpServletResponse response) {
         try {
-            bindingService.complete(code, state);
+            bindingService.complete(code, state, WeChatOfficialBindingCookie.read(request));
             return html(true, "服务号通知已绑定，请返回小程序查看。");
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
@@ -43,6 +51,8 @@ public class WeChatOfficialAccountOAuthController {
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
                     .body(page(false, "绑定失败，请稍后重试。"));
+        } finally {
+            WeChatOfficialBindingCookie.clear(response, authProperties.cookieSecure());
         }
     }
 

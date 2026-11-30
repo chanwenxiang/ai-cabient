@@ -32,10 +32,9 @@ import org.springframework.stereotype.Component;
  *   <li>DLT record 的 value = 原始消息 JSON；失败异常在 headers（{@code kafka_dlt-exception-message} /
  *       {@code kafka_dlt-exception-fqcn}），解析不了就跳过解析、只告警。</li>
  *   <li>按 {@link NotificationDispatchOutboxService#idempotencyKey} 找回 outbox 行：行存在且
- *       {@code status='SENT'} 时回置 {@code FAILED}（next_retry_at = now + 5 分钟，retryCount 保留），
- *       让既有 outbox 重试机制接管。基线 outbox 重试无上限——P3 批合并后由 DEAD 终态封顶
- *       （见 {@code NotificationDispatchOutboxMapper#requeueFromDlt} 注释）。</li>
- *   <li>行不存在 / 状态不是 SENT（并发已自愈或异常现象）→ 不动库、仅告警。</li>
+ *       status ∈ SENT/PENDING/FAILED 时回置 {@code FAILED}（next_retry_at = now + 5 分钟，
+ *       retryCount +1）；达到上限转 {@code DEAD}。PENDING 也回置以覆盖 DLT 早于 markSent 的竞态。</li>
+ *   <li>行不存在 / DEAD 等终态 → 不动库、仅告警。</li>
  *   <li><b>fail-open</b>：本消费者任何失败都不得抛出——再抛会被
  *       {@code DefaultErrorHandler} 有限重试后投到 {@code <topic>.DLT.DLT}，又是无人认领的死信；
  *       所有解析 / 查库 / 回置失败一律吞掉并告警（{@code log.error} 留痕）。</li>
@@ -53,7 +52,8 @@ public class NotificationDispatchDltListener {
 
     /** 运营告警类型：每条 DLT 记录恰好发一次。 */
     static final String ALERT_TYPE = "NOTIFICATION_DISPATCH_DLT";
-    /** WA-003 复核版：回置 DB 失败的内联重试上限与退避（3 次×2s；仍失败 CRITICAL 告警转人工）。 */
+    static final String LOOKUP_FAIL_ALERT_TYPE = "NOTIFICATION_DISPATCH_DLT_LOOKUP_FAIL";
+    /** WA-003 复核版：查行/回置 DB 失败的内联重试上限与退避（3 次×2s；仍失败 CRITICAL 告警转人工）。 */
     static final int REQUEUE_MAX_ATTEMPTS = 3;
     static final java.time.Duration REQUEUE_RETRY_BACKOFF = java.time.Duration.ofSeconds(2);
 
@@ -101,16 +101,43 @@ public class NotificationDispatchDltListener {
                 alert(record, null, summary, "payload 解析失败，仅告警不回置");
                 return;
             }
-            NotificationDispatchOutbox row =
-                    outboxRepository.findByKey(NotificationDispatchOutboxService.idempotencyKey(message));
+            NotificationDispatchOutbox row;
+            try {
+                row = findByKeyWithBoundedRetry(
+                        NotificationDispatchOutboxService.idempotencyKey(message));
+            } catch (OutboxLookupException e) {
+                try {
+                    opsAlertDispatcher.sendAfterCommit(LOOKUP_FAIL_ALERT_TYPE,
+                            "通知 DLT 查行连续失败，须人工回置",
+                            "topic=" + record.topic() + " key="
+                                    + NotificationDispatchOutboxService.idempotencyKey(message)
+                                    + " error=" + summary);
+                } catch (Exception alertError) {
+                    log.error("notification dispatch DLT lookup alert failed", alertError);
+                }
+                return;
+            }
             if (row == null) {
                 alert(record, null, summary, "未找回 outbox 行，仅告警不回置");
                 return;
             }
             outboxId = row.getId();
-            if (!"SENT".equals(row.getStatus())) {
-                // PENDING/FAILED：outbox 自有重试机制仍在接管（或已被人工处理），不该回置
-                alert(record, outboxId, summary, "outbox 状态=" + row.getStatus() + "，无需回置");
+            String status = row.getStatus();
+            if (!"SENT".equals(status) && !"PENDING".equals(status) && !"FAILED".equals(status)) {
+                alert(record, outboxId, summary, "outbox 状态=" + status + "，无需回置");
+                return;
+            }
+            String requeueError = REQUEUE_ERROR_PREFIX + summary;
+            if (row.getRetryCount() + 1 >= NotificationDispatchOutboxService.MAX_RETRY) {
+                if ("SENT".equals(status)) {
+                    alert(record, outboxId, summary, "通知已成功，旧 DLT 不改变终态");
+                } else {
+                    int dead = outboxRepository.markDeadIfRetryExhausted(outboxId, requeueError,
+                            NotificationDispatchOutboxService.MAX_RETRY);
+                    alert(record, outboxId, summary, dead > 0
+                            ? "已达到重试上限，转 DEAD 终态"
+                            : "重试已上限但状态已并发变化，保留现状并告警");
+                }
                 return;
             }
             int updated = requeueWithBoundedRetry(record, row, summary);
@@ -121,8 +148,17 @@ public class NotificationDispatchDltListener {
                 return;
             }
             if (updated == 0) {
-                // CAS 未命中：并发里状态已变（自愈/人工介入），保守不回置
-                alert(record, outboxId, summary, "回置 CAS 未命中（状态已并发变化），仅告警");
+                NotificationDispatchOutbox current = outboxRepository.findById(outboxId);
+                if (current != null && current.getRetryCount() + 1 >= NotificationDispatchOutboxService.MAX_RETRY
+                        && !"SENT".equals(current.getStatus())) {
+                    int dead = outboxRepository.markDeadIfRetryExhausted(outboxId, requeueError,
+                            NotificationDispatchOutboxService.MAX_RETRY);
+                    alert(record, outboxId, summary, dead > 0
+                            ? "并发回置已达重试上限，转 DEAD 终态"
+                            : "回置 CAS 未命中且状态已变化，保留现状并告警");
+                } else {
+                    alert(record, outboxId, summary, "回置 CAS 未命中（状态已并发变化），仅告警");
+                }
                 return;
             }
             log.error("notification dispatch DLT requeued to outbox outboxId={} dltTopic={} error={}",
@@ -133,6 +169,26 @@ public class NotificationDispatchDltListener {
             log.error("notification dispatch DLT handling failed dltTopic={}", record.topic(), e);
             alert(record, outboxId, summary, "处理异常 fail-open：" + e.getClass().getSimpleName());
         }
+    }
+
+    private NotificationDispatchOutbox findByKeyWithBoundedRetry(String key) {
+        for (int attempt = 1; attempt <= REQUEUE_MAX_ATTEMPTS; attempt++) {
+            try {
+                return outboxRepository.findByKey(key);
+            } catch (Exception e) {
+                log.error("notification dispatch DLT lookup attempt {}/{} failed key={}",
+                        attempt, REQUEUE_MAX_ATTEMPTS, key, e);
+                if (attempt < REQUEUE_MAX_ATTEMPTS) {
+                    try {
+                        Thread.sleep(REQUEUE_RETRY_BACKOFF.toMillis());
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+        throw new OutboxLookupException();
     }
 
     /**
@@ -148,7 +204,8 @@ public class NotificationDispatchDltListener {
         for (int attempt = 1; attempt <= REQUEUE_MAX_ATTEMPTS; attempt++) {
             try {
                 return outboxRepository.requeueFromDlt(
-                        row.getId(), Instant.now().plus(REQUEUE_DELAY), REQUEUE_ERROR_PREFIX + summary);
+                        row.getId(), Instant.now().plus(REQUEUE_DELAY), REQUEUE_ERROR_PREFIX + summary,
+                        NotificationDispatchOutboxService.MAX_RETRY);
             } catch (Exception e) {
                 log.error("notification dispatch DLT requeue attempt {}/{} failed outboxId={}",
                         attempt, REQUEUE_MAX_ATTEMPTS, row.getId(), e);
@@ -167,6 +224,8 @@ public class NotificationDispatchDltListener {
                 "outboxId=" + row.getId() + " dltTopic=" + record.topic() + " error=" + summary);
         return -1;
     }
+
+    private static final class OutboxLookupException extends RuntimeException {}
 
     /** 解析原消息 payload；null/空白/坏 JSON 一律返回 null（由调用方走「仅告警」路径）。 */
     private NotificationDispatchMessage parsePayload(String payload) {

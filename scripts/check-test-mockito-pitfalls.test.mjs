@@ -43,6 +43,9 @@ public class FooService {
     public void fire(String reason) {
     }
 
+    public void add(String key, String value, boolean flag) {
+    }
+
     public int take(List<Foo> items, Object extra) {
         return 0;
     }
@@ -91,6 +94,7 @@ function testSource(body) {
   return `package demo;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.ZSetOperations;
 
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
@@ -100,6 +104,7 @@ class FooServiceTest {
     private FooService service;
     private FooMapper fooMapper;
     private Ambiguous ambiguous;
+    private ZSetOperations<String, String> zset;
 
     @Test
     void probe() {
@@ -217,7 +222,16 @@ function main() {
       `签名不唯一时应跳过，实际 ${JSON.stringify(ambiguous.findings)}`
     );
 
-    // 8) 锚点
+    // 8) 外部依赖接收者不套项目同名签名：ZSetOperations.add(K,V,double) 返回 Boolean
+    writeFixture(
+      fixture,
+      `when(service.compute(anyLong())).thenReturn(1L);
+        when(zset.add(anyString(), anyString(), anyDouble())).thenReturn(true);
+        verify(zset, never()).add(anyString(), anyString(), anyDouble());`
+    );
+    expectOk(fixture, '外部 Redis 接口不被项目同名 add 签名误报');
+
+    // 9) 锚点
     writeFixture(fixture, `when(service.compute(anyLong())).thenReturn(1L);`);
     const anchorTestFiles = checkProject(fixture, { ...MIN, minTestFiles: 99 });
     assert(
@@ -235,7 +249,7 @@ function main() {
       `签名解析锚点应红，实际 ${JSON.stringify(anchorResolved.findings)}`
     );
 
-    // 9) 真仓：零命中且解析量在锚点之上
+    // 10) 真仓：零命中且解析量在锚点之上
     const live = checkProject(ROOT);
     assert(live.ok, `真仓应绿，实际 ${JSON.stringify(live.findings)}`);
     assert(live.testFiles >= 350, `真仓测试源文件数 ${live.testFiles} 低于锚点`);

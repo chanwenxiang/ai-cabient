@@ -756,6 +756,46 @@ class RevenueSplitServiceTest {
                 eq("O-W2"), any(), eq(0L), eq(0L), eq(0L), eq(true));
     }
 
+    @Test
+    void fullRefund_afterDeferredPartialReversal_reversesOriginalMerchantShare() {
+        OrderRevenueSplit split = new OrderRevenueSplit();
+        split.setSplitId("SPLIT-DEFERRED-THEN-FULL");
+        split.setOrderId("O-DEFERRED-THEN-FULL");
+        split.setMerchantId("M-1");
+        split.setStatus("LEDGER_ONLY");
+        split.setGrossCents(1000);
+        split.setMerchantCents(1000);
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-DEFERRED-THEN-FULL");
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(500);
+        order.setStatus("PARTIAL_REFUNDED");
+
+        Merchant merchant = new Merchant();
+        merchant.setMerchantId("M-1");
+        merchant.setPlatformRateBps(0);
+
+        when(splitRepository.findByOrderIdForUpdate("O-DEFERRED-THEN-FULL")).thenReturn(Optional.of(split));
+        when(merchantRepository.findById("M-1")).thenReturn(Optional.of(merchant));
+        when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(merchantWalletService.debitIfAbsentGuarded(eq("M-1"), eq(500L), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(WalletMutationOutcome.FROZEN_DEFERRED);
+
+        service.resyncSplitForOrder(order);
+        assertEquals(500L, split.getMerchantCents());
+
+        order.setRefundedCents(1000);
+        lenient().when(merchantWalletService.reverseCreditAllowNegativeIfPresent(eq("M-1"), eq(1000L), anyString(), any()))
+                .thenReturn(WalletMutationOutcome.APPLIED);
+
+        service.voidSplitOnFullRefund("O-DEFERRED-THEN-FULL");
+
+        verify(merchantWalletService).reverseCreditAllowNegativeIfPresent(
+                eq("M-1"), eq(1000L), eq("SPLIT_REVERSE"), any());
+        assertEquals("VOIDED", split.getStatus());
+    }
+
     /**
      * WA-061：冲正撞提现冻结（{@link WalletMutationOutcome#FROZEN_DEFERRED}）不得再拖垮退款 finalize——
      * 旧形态是通用 412 整体回滚 → 反复重试死循环。新形态：钱包一字不动（欠账事实由

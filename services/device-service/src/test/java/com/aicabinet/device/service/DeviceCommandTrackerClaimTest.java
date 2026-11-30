@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.core.ZSetOperations;
 
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -37,6 +39,12 @@ class DeviceCommandTrackerClaimTest {
     private static final String HASH_KEY = "aicabinet:device-cmd:" + CMD;
 
     @SuppressWarnings("unchecked")
+    private static void stubTimeoutCas(StringRedisTemplate redis, String sessionId) {
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any()))
+                .thenReturn("1|" + sessionId);
+    }
+
+    @SuppressWarnings("unchecked")
     private static StringRedisTemplate redisReturning(Long zremResult) {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ZSetOperations<String, String> zset = mock(ZSetOperations.class);
@@ -54,6 +62,7 @@ class DeviceCommandTrackerClaimTest {
                 "sessionId", "sess-claim",
                 "status", "PENDING",
                 "publishedAtMs", "1000"));
+        stubTimeoutCas(redis, "sess-claim");
         return redis;
     }
 
@@ -82,8 +91,7 @@ class DeviceCommandTrackerClaimTest {
 
         tracker.expireCommandsRedis();
 
-        HashOperations<String, Object, Object> hash = redis.opsForHash();
-        verify(hash, times(1)).putAll(eq(HASH_KEY), any(Map.class));
+        verify(redis).execute(any(RedisScript.class), anyList(), eq(CMD), anyString(), anyString());
         verify(tradeClient, org.mockito.Mockito.timeout(2000))
                 .openDoorFailed(eq("sess-claim"), anyString());
         tracker.stop();
@@ -152,6 +160,7 @@ class DeviceCommandTrackerClaimTest {
         when(zset.add(eq(PENDING_ZSET), eq(CMD), anyDouble()))
                 .thenThrow(new IllegalStateException("redis blip"))
                 .thenReturn(true);
+        stubTimeoutCas(redis, "sess-claim");
 
         DeviceMqttMetrics metrics = new DeviceMqttMetrics(new SimpleMeterRegistry());
         TradeServiceClient tradeClient = mock(TradeServiceClient.class);
@@ -160,13 +169,7 @@ class DeviceCommandTrackerClaimTest {
         tracker.expireCommands(); // 第 1 轮：claim+回补双失败 ⇒ 入 lostClaims
         tracker.expireCommands(); // 第 2 轮：drain 重试 ⇒ 超时处置（zset 已无成员，纯走 lostClaims）
 
-        @SuppressWarnings("unchecked")
-        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> cap =
-                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
-        org.mockito.Mockito.verify(hash, org.mockito.Mockito.atLeastOnce())
-                .putAll(eq(HASH_KEY), cap.capture());
-        org.junit.jupiter.api.Assertions.assertTrue(
-                cap.getValue().containsValue("TIMEOUT"), "第 2 轮必须把命令标 TIMEOUT");
+        verify(redis).execute(any(RedisScript.class), anyList(), eq(CMD), anyString(), anyString());
         org.mockito.Mockito.verify(tradeClient, org.mockito.Mockito.timeout(2000))
                 .openDoorFailed(eq("sess-claim"), org.mockito.ArgumentMatchers.anyString());
     }
@@ -190,6 +193,7 @@ class DeviceCommandTrackerClaimTest {
         // 第 2 轮 hash 已丢失 ⇒ 扫描链保守写 TIMEOUT，但 sessionId 未知，不回调。
         when(hash.entries(HASH_KEY)).thenThrow(new IllegalStateException("blip"))
                 .thenReturn(java.util.Collections.emptyMap());
+        stubTimeoutCas(redis, "");
 
         DeviceMqttMetrics metrics = new DeviceMqttMetrics(new SimpleMeterRegistry());
         TradeServiceClient tradeClient = mock(TradeServiceClient.class);
@@ -222,6 +226,7 @@ class DeviceCommandTrackerClaimTest {
                         "sessionId", "sess-claim",
                         "status", "PENDING",
                         "publishedAtMs", "1000"));
+        stubTimeoutCas(redis, "sess-claim");
 
         DeviceMqttMetrics metrics = new DeviceMqttMetrics(new SimpleMeterRegistry());
         TradeServiceClient tradeClient = mock(TradeServiceClient.class);

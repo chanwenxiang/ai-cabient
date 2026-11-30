@@ -29,6 +29,7 @@ public class InviteCouponIssuer {
     /** 邀请人奖励券（被邀请人首单支付后发）。 */
     public static final String CODE_INVITER = "INVITE_INVITER";
 
+    public static final String SOURCE_REF_NEWCOMER_PREFIX = "INVITE_NEWCOMER:";
     /** WA-052：邀请人奖励券的 source_ref 前缀，整串为 {@code INVITE_INVITER:<inviteeUserId>}。 */
     public static final String SOURCE_REF_INVITER_PREFIX = "INVITE_INVITER:";
 
@@ -48,7 +49,8 @@ public class InviteCouponIssuer {
             log.info("invite coupon template missing/inactive code={} userId={}", systemCode, userId);
             return null;
         }
-        Long couponId = couponService.issueToUser(userId, defId).couponId();
+        Long couponId = couponService.issueToUser(null, userId, defId,
+                SOURCE_REF_NEWCOMER_PREFIX + userId).couponId();
         log.info("invite coupon issued code={} userId={} couponId={}", systemCode, userId, couponId);
         return couponId;
     }

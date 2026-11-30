@@ -28,6 +28,9 @@ public class OrderRevenueSplit {
 
     private long merchantCents;
 
+    /** 已因提现冻结延迟、尚未从商户钱包冲回的分账金额（分）。 */
+    private long walletReversalPendingCents;
+
     private String status = "ACCRUED";
 
     private String wechatOutOrderNo;

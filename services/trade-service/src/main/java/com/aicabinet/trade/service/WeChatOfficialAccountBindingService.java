@@ -31,16 +31,16 @@ public class WeChatOfficialAccountBindingService {
         this.channelSwitch = channelSwitch;
     }
 
-    public WeChatOfficialBindTicketDto createTicket(Long userId) {
-        return createTicket(userId, MiniAppTarget.CONSUMER);
+    public WeChatOfficialBindTicketDto createTicket(Long userId, String browserNonce) {
+        return createTicket(userId, MiniAppTarget.CONSUMER, browserNonce);
     }
 
-    public WeChatOfficialBindTicketDto createTicket(Long userId, MiniAppTarget target) {
+    public WeChatOfficialBindTicketDto createTicket(Long userId, MiniAppTarget target, String browserNonce) {
         requireAccount(userId);
         if (!isConfigured(target)) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "服务号通知尚未配置");
         }
-        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.issue(userId, properties.appId());
+        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.issue(userId, properties.appId(), browserNonce);
         String authorizeUrl = client.authorizeUrl(issued.ticket(), properties.resolveRedirectUri());
         return new WeChatOfficialBindTicketDto(authorizeUrl, (int) WeChatOfficialBindingTicketStore.TTL.toSeconds());
     }
@@ -71,8 +71,8 @@ public class WeChatOfficialAccountBindingService {
                         && properties.isDisputeConfigured();
     }
 
-    public void complete(String code, String state) {
-        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.consume(state)
+    public void complete(String code, String state, String browserNonce) {
+        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.consume(state, browserNonce)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));
         if (!properties.appId().equals(issued.appId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "服务号配置已变更，请重新绑定");
