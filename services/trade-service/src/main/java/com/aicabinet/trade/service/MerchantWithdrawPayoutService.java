@@ -136,7 +136,7 @@ public class MerchantWithdrawPayoutService {
         PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
                 request.getRequestId(), idemKey,
                 payee.accountType, payee.accountName, payee.accountNoPlain,
-                netCents, "提现 " + request.getRequestNo());
+                netCents, "提现 " + request.getRequestNo(), "业务结算");
 
         try {
             PayoutChannel.PayoutResult result = channel.transfer(command);

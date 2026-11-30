@@ -128,7 +128,7 @@ public class LineWithdrawPayoutService {
         PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
                 request.getRequestId(), idemKey,
                 payee.accountType, payee.accountName, payee.accountNoPlain,
-                netCents, "线长提现 " + request.getRequestNo());
+                netCents, "线长提现 " + request.getRequestNo(), "佣金报酬");
 
         try {
             PayoutChannel.PayoutResult result = channel.transfer(command);

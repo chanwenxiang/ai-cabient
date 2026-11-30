@@ -9,6 +9,7 @@ import com.alipay.api.DefaultAlipayClient;
 import com.alipay.api.domain.AlipayFundTransCommonQueryModel;
 import com.alipay.api.domain.AlipayFundTransUniTransferModel;
 import com.alipay.api.domain.Participant;
+import com.alipay.api.domain.TransferSceneReportInfo;
 import com.alipay.api.request.AlipayFundTransCommonQueryRequest;
 import com.alipay.api.request.AlipayFundTransUniTransferRequest;
 import com.alipay.api.response.AlipayFundTransCommonQueryResponse;
@@ -17,8 +18,10 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -27,6 +30,7 @@ import org.springframework.stereotype.Component;
 public class AlipayTransferClient {
 
     private static final Logger log = LoggerFactory.getLogger(AlipayTransferClient.class);
+    private static final Pattern ALIPAY_USER_ID_RE = Pattern.compile("^2088[0-9]{12}$");
     private static final Set<String> DEFINITE_REJECTIONS = Set.of(
             "PAYEE_NOT_EXIST",
             "PAYEE_ACCOUNT_STATUS_ERROR",
@@ -118,6 +122,9 @@ public class AlipayTransferClient {
     }
 
     public PayoutChannel.PayoutResult transfer(PayoutChannel.PayoutCommand command) {
+        if (command.accountNo() == null || !ALIPAY_USER_ID_RE.matcher(command.accountNo()).matches()) {
+            return PayoutChannel.PayoutResult.rejected("支付宝收款账号须为 2088 开头的 16 位用户 ID（UID）");
+        }
         try {
             AlipayFundTransUniTransferModel model = new AlipayFundTransUniTransferModel();
             model.setOutBizNo(command.idemKey());
@@ -125,11 +132,13 @@ public class AlipayTransferClient {
             model.setRemark(command.remark());
             model.setBizScene("DIRECT_TRANSFER");
             model.setProductCode("TRANS_ACCOUNT_NO_PWD");
+            model.setTransferSceneName(command.transferSceneName());
+            model.setTransferSceneReportInfos(transferSceneReportInfos(command.transferSceneName()));
             model.setBusinessParams("{\"payer_show_name_use_alias\":\"true\"}");
             model.setTransAmount(BigDecimal.valueOf(command.netCents(), 2).toPlainString());
             Participant payee = new Participant();
             payee.setIdentity(command.accountNo());
-            payee.setIdentityType("ALIPAY_LOGON_ID");
+            payee.setIdentityType("ALIPAY_USER_ID");
             payee.setName(command.accountName());
             model.setPayeeInfo(payee);
 
@@ -152,6 +161,8 @@ public class AlipayTransferClient {
         try {
             AlipayFundTransCommonQueryModel model = new AlipayFundTransCommonQueryModel();
             model.setOutBizNo(idemKey);
+            model.setProductCode("TRANS_ACCOUNT_NO_PWD");
+            model.setBizScene("DIRECT_TRANSFER");
             AlipayFundTransCommonQueryRequest request = new AlipayFundTransCommonQueryRequest();
             request.setBizModel(model);
             AlipayFundTransCommonQueryResponse response = cachedClient().certificateExecute(request);
@@ -207,6 +218,23 @@ public class AlipayTransferClient {
         AlipayClient built = newClient();
         AlipayClient winner = clientCache.putIfAbsent(key, built);
         return winner != null ? winner : built;
+    }
+
+    private List<TransferSceneReportInfo> transferSceneReportInfos(String sceneName) {
+        if ("业务结算".equals(sceneName)) {
+            return List.of(sceneReportInfo("结算款项名称", "商户货款结算"));
+        }
+        if ("佣金报酬".equals(sceneName)) {
+            return List.of(sceneReportInfo("佣金报酬说明", "线长佣金分成"));
+        }
+        return List.of();
+    }
+
+    private TransferSceneReportInfo sceneReportInfo(String infoType, String infoContent) {
+        TransferSceneReportInfo info = new TransferSceneReportInfo();
+        info.setInfoType(infoType);
+        info.setInfoContent(infoContent);
+        return info;
     }
 
     private PayoutChannel.PayoutResult adjudicate(PayoutChannel.PayoutCommand command,

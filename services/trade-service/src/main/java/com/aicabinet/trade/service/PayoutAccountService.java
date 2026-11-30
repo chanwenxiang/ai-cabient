@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.trade.domain.LineManager;
 import com.aicabinet.trade.domain.PayoutAccount;
 import com.aicabinet.trade.domain.PayoutAccountStatus;
@@ -40,8 +41,9 @@ public class PayoutAccountService {
 
     private static final Logger log = LoggerFactory.getLogger(PayoutAccountService.class);
 
-    /** 微信/支付宝个人收款账号：6-32 位数字。 */
+    /** 微信/支付宝个人收款账号：默认 6-32 位数字；支付宝另强制 2088 开头 16 位 UID。 */
     private static final Pattern ACCOUNT_NO_RE = Pattern.compile("^[0-9]{6,32}$");
+    private static final Pattern ALIPAY_USER_ID_RE = Pattern.compile("^2088[0-9]{12}$");
 
     private final PayoutAccountMapper accountMapper;
     private final PayoutFieldCipher cipher;
@@ -80,7 +82,7 @@ public class PayoutAccountService {
         validateOwner(ownerType, ownerId);
         requirePersonalAccount(accountType);
         requireRegisteredChannel(channel);
-        validateFields(accountName, accountNo);
+        validateFields(channel, accountName, accountNo);
         requireHolderMatchesRealName(ownerType, ownerId, accountName);
 
         PayoutAccount account = new PayoutAccount();
@@ -253,7 +255,7 @@ public class PayoutAccountService {
 
     // ============ 校验 ============
 
-    private void validateFields(String accountName, String accountNo) {
+    private void validateFields(String channel, String accountName, String accountNo) {
         if (isBlank(accountName) || accountName.trim().length() > 128) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "户名必填且不超过 128 字");
         }
@@ -261,6 +263,13 @@ public class PayoutAccountService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "收款账号必填");
         }
         String no = accountNo.trim();
+        if (CabinetConstants.PAY_CHANNEL_ALIPAY.equals(channel)) {
+            if (!ALIPAY_USER_ID_RE.matcher(no).matches()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "支付宝收款账号须为 2088 开头的 16 位用户 ID（UID），不能填手机号或邮箱");
+            }
+            return;
+        }
         if (!ACCOUNT_NO_RE.matcher(no).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "收款账号格式不正确（应为 6-32 位数字，不含空格与连字符）");

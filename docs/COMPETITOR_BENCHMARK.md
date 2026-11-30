@@ -1242,6 +1242,8 @@
   - <https://pay.weixin.qq.com/doc/v3/merchant/4012711988> （⭕ 微信官方 · 新版商家转账：2025-01-15 上线、场景报备、≥2000 元强制实名、验密/免密额度，2026-08 更新）
   - <https://pay.weixin.qq.com/doc/v3/merchant/4012716434> （⭕ 微信官方 · 发起转账（确认模式）：state 全集逐字——终态=SUCCESS/FAIL/CANCELLED；**CANCELING=撤销中（非终态）需查单确认**；ALREADY_EXISTS=「请通过查单接口确认转账结果」，2026-11-24 取证）
   - <https://opendocs.alipay.com/apis/api_28/alipay.fund.trans.common.query> （⭕ 支付宝官方 · 转账单据查询：按 out_biz_no 查询渠道终态，2026-11-29 复核）
+  - <https://opendocs.alipay.com/open-v3/08e7ef12_alipay.fund.trans.uni.transfer> （⭕ 支付宝官方 · 单笔转账：identity_type、新商户场景名称与报备字段，2026-11-30 复核）
+  - <https://opendocs.alipay.com/open/0iaxid> （⭕ 支付宝官方 · 转账场景信息字段说明，2026-11-30 复核）
   - <https://finance.ce.cn/stock/gsgdbd/202207/11/t20220711_37855700.shtml> （🟡 复用 CB-007：友宝合伙人月结分成模式）
   - 旧系统 `WithdrawalController.java`（L157/342/494/819 四渠道）+ `WithdrawalAutoRetryTask.java` L47 + `ConstantUtils.DEDUCTION_PER_MILLAGE_RATE=6`（⭕ 源码）
   - 新系统 `MerchantWithdrawService.java` V307/V308 限额族 + `WithdrawFeeCalculator.java` + `WeChatPayoutChannel.java`（⭕ 源码）
@@ -1255,6 +1257,7 @@
   6. **不采纳**「像旧系统那样先扣款后打款+短信财务」模式——保留新系统「冻结→打款→consumeFrozen」+ F3 超时策略（防双重支出已在案）。
   7. **2026-11-25 补强提现台账幂等**：复用 CB-033 的微信「同号重试返回同一转账单」与 CB-053 的微信/易宝/支付宝「重试不得更换业务请求号」官方口径，`PAYOUT + MERCHANT_WITHDRAW + ref_id` 建数据库唯一索引；余额调整与流水插入同事务，重复回调不重复扣台账余额。人工充值/归集/调整无业务引用，明确不受该唯一约束限制。对照证据沿用本条与 CB-053 已取证的官方文档，无新增外部决策。
   8. **2026-11-29 线长真实渠道查单收口**：沿用微信「非终态/结果不明先查单、不换单号」与支付宝「按 out_biz_no 查询转账终态」的官方语义；线长 PAYING 超时先在事务外查单，终态才走条件 UPDATE 的统一 finalize，查不到或异常保持 PAYING。支付宝提现就绪另加三份证书可读与客户端初始化校验。属于可靠性修复，无新增业务口径。
+  9. **2026-11-30 新小程序转账契约对齐**：按支付宝官方单笔转账文档升级 Java SDK 到 `4.40.1097.ALL` 以支持 openid；收款身份改用官方推荐的 `ALIPAY_USER_ID`，新增与通道出口双重校验 `2088` 开头 16 位 UID；查单补 `product_code`/`biz_scene`；新商户必填的 `transfer_scene_name` 与 `transfer_scene_report_infos` 按用户确认口径映射为「业务结算/结算款项名称」与「佣金报酬/佣金报酬说明」。负向真接口已返回 `PAYEE_NOT_EXIST`，未发生资金划转。
 
 ---
 

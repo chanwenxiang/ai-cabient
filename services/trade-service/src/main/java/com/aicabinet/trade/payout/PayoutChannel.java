@@ -106,6 +106,7 @@ public interface PayoutChannel {
      * @param accountNo    <b>明文账号</b>（由上层解密后传入；实现方不得落日志）
      * @param netCents     实际出款金额（分）= 提现额 − 手续费，已由上游算好
      * @param remark       打款附言（展示给收款方）
+     * @param transferSceneName 支付宝转账场景名称（新商户必填）
      */
     record PayoutCommand(
             long requestId,
@@ -114,7 +115,8 @@ public interface PayoutChannel {
             String accountName,
             String accountNo,
             long netCents,
-            String remark
+            String remark,
+            String transferSceneName
     ) {
     }
 
