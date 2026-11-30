@@ -16,7 +16,7 @@
 | 最新备份恢复 | PASS | `/var/backups/aicabinet/20261129-210550/aicabinet.dump` 已同步 OSS；临时库恢复核验 187 表、Flyway V532、preauth=2000、users=22、orders=3、wallet_ledger=25，临时库已删除 |
 | 当前镜像漏洞扫描 | PASS（已知风险接受） | Trivy 0.67.2：trade/device 各 2 Critical（CVE-2026-47884、CVE-2026-47890），jiangyi 另有 1 High（ini4j CVE-2022-41404）。两个 Spring 公告已在 `audit-backend-deps.mjs` 按纯 REST、无 XSLT/SSE 结构性不可达接受；ini4j 仅被阿里云 SDK 的 `ProfileCredentialsProvider` 引用，当前代码使用 `DefaultProfile/DefaultAcsClient`，无可达调用点 |
 | 支付宝真实链路 | BLOCKED | 缺 `appCertPublicKey_2021007118617439.crt`、`alipayCertPublicKey_RSA2.crt`、`alipayRootCert.crt`；需切换证书模式、上传 `证书20261128223628/CSR文件.csr`、下载三证书并加 IP 白名单 `120.25.246.179` |
-| 真机残留 | PENDING | #55 开门不拉门已通过（MA-498）；剩余消费者偏好写入、商户定价/补货/盘点现场写、设备离线/故障/关门回执/异常工单需柜机现场 |
+| 真机残留 | PENDING | #55、消费者偏好写入/还原、商户定价真实购买、盘点 +/- 均已通过；剩余设备离线/故障/恢复与异常工单链，用户安排 2026-11-30 晚上现场测试 |
 | 目标 8C16G soak | PENDING | 当前测试服为 4C15G；尚未完成目标规格 24h soak 与故障切换 |
 | 微信提现次数超限枚举 | PENDING | 枚举已添加，但微信审核通过证据未取得；通过前不得直接下发 |
 
@@ -27,6 +27,13 @@
 - 现场按 `pullFailed=true` 回收会话 `1796001854335575988211`，状态 FAILED，冻结 2000→0，`PREAUTH_RELEASE` 成功。
 - 代码已按设备 15 秒最近 OPEN 会话反查空 orderNo，并复用 trade 既有物理开门守卫；网关 `verify` 178 单测 + 26 IT 全绿，trade 守卫 21/21，静态契约门禁 1 正向 + 23 负向通过。
 - **已部署 `7f999465` 并真机通过**：2026-11-30 16:37 会话 `1796027834970587844644` 开门不拉门，设备回 `doorStatus=fail`，会话自动 `FAILED`、`physical_open_confirmed=false`、预授权 `RELEASED`，冻结 2000→0；无订单、无扣款、库存仍 3 件。维护态空 `orderNo` 路径由 `DeviceAuthIT` 覆盖。
+
+### 2026-11-30 真机续测：定价、盘点、消费者偏好
+
+- **定价真实购买**：雪碧覆盖价 300 分启用后，订单 `1796031889709758861775` PAID 300，商品行单价 300、PREAUTH_CAPTURE 300、商户分账 300；消费者余额 2300→2000、冻结 0，库存 3→2。用户决定保留 ¥3.00。
+- **盘点全链**：先实盘 3（2→3）再实盘 2（3→2）；两次均落批次、inventory_movement 与 `MERCHANT_DEVICE_STOCKTAKE` 审计，AISLE_AUDIT 事件正确；首次凭证上传成功。商户未配置强制盘点拍照，恢复单无凭证符合配置。
+- **消费者偏好**：消息中心「订单通知」关闭后 `user_notify_pref ORDER=false`，重新开启后 `ORDER=true`，写入/还原通过。
+- **剩余**：设备离线/故障/恢复与异常工单链，用户安排晚上现场测试。
 
 ### 支付宝阻塞明细
 

@@ -471,17 +471,23 @@
                     <template v-if="pricingRowFor(card.skuId)">
                       <template v-if="canEditPricing">
                         <el-input-number
-                          :model-value="pricingRowFor(card.skuId)?.overridePriceCents ?? undefined"
-                          :min="pricingRowFor(card.skuId)?.minPriceCents"
-                          :max="pricingRowFor(card.skuId)?.maxPriceCents"
-                          :precision="0"
+                          :model-value="
+                            pricingRowFor(card.skuId)?.overridePriceCents == null
+                              ? undefined
+                              : centsToYuanNumber(pricingRowFor(card.skuId)?.overridePriceCents)
+                          "
+                          :min="centsToYuanNumber(pricingRowFor(card.skuId)?.minPriceCents)"
+                          :max="centsToYuanNumber(pricingRowFor(card.skuId)?.maxPriceCents)"
+                          :precision="2"
+                          :step="0.5"
                           :controls="false"
                           size="small"
                           class="sku-price-input"
-                          placeholder="跟随基准"
+                          placeholder="覆盖价（元）"
                           :disabled="pricingSaving[card.skuId] === 'price'"
                           @change="(v: number | undefined) => onCardPriceChange(card.skuId, v)"
                         />
+                        <span class="sku-price-unit">元</span>
                         <span class="sku-price-base">
                           基准 {{ yuan(pricingRowFor(card.skuId)?.basePriceCents ?? 0) }}
                         </span>
@@ -766,7 +772,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan } from '@/utils/display';
+import { yuanTextZero as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useRoute } from 'vue-router';
@@ -1093,7 +1099,9 @@ async function onCardPriceChange(skuId: string, v: number | undefined) {
   const row = pricingRowFor(skuId);
   // 清空输入不等于恢复基准——恢复走显式「恢复基准」按钮（语义见 CB-037）
   if (!row || v == null) return;
-  await savePricingRow(row, v);
+  const cents = yuanToCents(v);
+  if (cents == null) return;
+  await savePricingRow(row, cents);
 }
 
 async function onCardPriceReset(skuId: string) {
@@ -2011,6 +2019,9 @@ onActivated(() => {
 }
 .sku-price-input {
   width: 96px;
+}
+.sku-price-unit {
+  color: var(--el-text-color-secondary);
 }
 .sku-price-base {
   color: var(--el-text-color-secondary);

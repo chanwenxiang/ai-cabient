@@ -1,10 +1,10 @@
 # AI 开门柜正式上线准备清单
 
-## 2026-11-29 当前验收结论
+## 2026-11-30 当前验收结论
 
-- **已完成**：最新 dev `7f999465` 部署测试服，CI 5/5；trade 2/2、device、jiangyi、HAProxy 均 healthy，Flyway V536/失败 0；MA-498 开门不拉门真机通过，会话自动失败并解冻、无扣款/库存变化；#87 商户/消费者订阅模板字段已修复并真发（消费者 `errcode=0`，商户通知日志成功）；开门预授权已从临时 0 恢复为 `2000` 分（¥20），DB、双审计、双副本运行态一致；2026-11-27 对账 `reconId=8` 已 `MATCHED`（diff 0）；最新备份已恢复到独立临时库验证通过；Trivy 扫描完成，2 个 Spring Critical 为既有结构性不可达风险接受，ini4j High 仅存在于未使用的 `ProfileCredentialsProvider` 路径。
+- **已完成**：最新 dev `7f999465` 部署测试服，CI 5/5；trade 2/2、device、jiangyi、HAProxy 均 healthy，Flyway V536/失败 0；MA-498 开门不拉门、¥3.00 定价真实购买、盘点 +/-、消费者通知偏好写入/还原均真机通过；#87 商户/消费者订阅模板字段已修复并真发（消费者 `errcode=0`，商户通知日志成功）；开门预授权已从临时 0 恢复为 `2000` 分（¥20），DB、双审计、双副本运行态一致；2026-11-27 对账 `reconId=8` 已 `MATCHED`（diff 0）；最新备份已恢复到独立临时库验证通过；Trivy 扫描完成，2 个 Spring Critical 为既有结构性不可达风险接受，ini4j High 仅存在于未使用的 `ProfileCredentialsProvider` 路径。
 - **磁盘治理**：containerd root_dir 已从 `/var/lib/containerd` 迁移到 `/data/containerd`，旧目录已在全量健康验证后删除；根盘从 86% 降至 18%，Docker 构建缓存清零，部署包保留最近 3 份；`scripts/docker-cleanup.sh` 已部署到 `/usr/local/sbin/aicabinet-docker-cleanup`，每周日 03:30 自动清理未使用镜像/构建缓存与旧部署包，保护当前运行镜像和 `rollback-before-35b97476-current`。
-- **未完成**：支付宝证书模式三份证书与 IP 白名单（真实 OAuth/免密/扣款/退款/¥1 提现/小程序充值未验）；消费者/商户/设备异常链真机残留；目标 8C16G 长时 soak 与故障演练；微信「提现次数超限」枚举审核。
+- **未完成**：支付宝证书模式三份证书与 IP 白名单（真实 OAuth/免密/扣款/退款/¥1 提现/小程序充值未验）；设备离线/故障/恢复与异常工单链（用户安排 2026-11-30 晚上现场测试）；目标 8C16G 长时 soak 与故障演练；微信「提现次数超限」枚举审核。
 - **文档口径**：本节为当前结论；下方历史条目保留发现时证据，状态以本节与 `GO_LIVE_ACCEPTANCE_2026-11-22.md` 最新状态为准。
 
 ## P0：未完成不得真实收费上线
