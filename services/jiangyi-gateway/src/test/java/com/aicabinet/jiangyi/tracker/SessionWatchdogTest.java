@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -30,6 +31,7 @@ class SessionWatchdogTest {
     private static CommandTracker mockTrackerReturning(List<CommandTracker.Pending> pendings) {
         CommandTracker tracker = mock(CommandTracker.class);
         when(tracker.due(eq(CommandTracker.Kind.OPEN), anyLong())).thenReturn(pendings);
+        when(tracker.evictOpenIfPullFailedUnchanged(anyString(), anyBoolean())).thenReturn(true);
         when(tracker.due(eq(CommandTracker.Kind.CLOSE), anyLong())).thenReturn(List.of());
         when(tracker.due(eq(CommandTracker.Kind.DOING), anyLong())).thenReturn(List.of());
         when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong())).thenReturn(List.of());
@@ -65,15 +67,16 @@ class SessionWatchdogTest {
     @Test
     void thresholdComesFromConfig_olderThanTimeoutIsReported() {
         CommandTracker.Pending pending = new CommandTracker.Pending(
-                "s-1", "dev-1", "id-1", System.currentTimeMillis() - 80_000L);
+                "s-1", "dev-1", "id-1", System.currentTimeMillis() - 80_000L, false);
         CommandTracker tracker = mockTrackerReturning(List.of(pending));
         TradeInternalClient client = mock(TradeInternalClient.class);
         SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
 
         watchdog.sweep();
 
-        verify(client).postOpenFailed(eq("s-1"), anyString(), eq("dev-1"));
-        verify(tracker).evict(CommandTracker.Kind.OPEN, "s-1");
+        verify(client).postOpenFailed(eq("s-1"), anyString(), eq("dev-1"), eq(false));
+        verify(tracker).evictOpenIfPullFailedUnchanged("s-1", false);
+        verify(tracker, org.mockito.Mockito.never()).evict(CommandTracker.Kind.OPEN, "s-1");
     }
 
     /**
@@ -105,7 +108,7 @@ class SessionWatchdogTest {
     @Test
     void modelTimeoutEvictsPendingSoNextDeploymentCanRegister() {
         CommandTracker.Pending pending = new CommandTracker.Pending(
-                "9", "dev-model", "id-model", System.currentTimeMillis() - 700_000L);
+                "9", "dev-model", "id-model", System.currentTimeMillis() - 700_000L, false);
         CommandTracker tracker = mockTrackerReturning(List.of());
         when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong())).thenReturn(List.of(pending));
         TradeInternalClient client = mock(TradeInternalClient.class);
@@ -118,13 +121,52 @@ class SessionWatchdogTest {
     }
 
     @Test
+    void explicitPullFailure_isPreservedWhenWatchdogRetries() {
+        CommandTracker.Pending pending = new CommandTracker.Pending(
+                "s-pull", "dev-pull", "id-pull", System.currentTimeMillis() - 80_000L, true);
+        CommandTracker tracker = mockTrackerReturning(List.of(pending));
+        TradeInternalClient client = mock(TradeInternalClient.class);
+        SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
+
+        watchdog.sweep();
+
+        verify(client).postOpenFailed(eq("s-pull"), anyString(), eq("dev-pull"), eq(true));
+        verify(tracker).evictOpenIfPullFailedUnchanged("s-pull", true);
+        verify(tracker, org.mockito.Mockito.never()).evict(CommandTracker.Kind.OPEN, "s-pull");
+    }
+
+    @Test
+    void pullFailedChangedDuringNotify_keepsPendingAndRetriesWithNewValue() {
+        CommandTracker.Pending stale = new CommandTracker.Pending(
+                "s-race", "dev-race", "id-race", System.currentTimeMillis() - 80_000L, false);
+        CommandTracker.Pending updated = new CommandTracker.Pending(
+                "s-race", "dev-race", "id-race", System.currentTimeMillis() - 80_000L, true);
+        CommandTracker tracker = mockTrackerReturning(List.of(stale));
+        when(tracker.due(eq(CommandTracker.Kind.OPEN), anyLong()))
+                .thenReturn(List.of(stale), List.of(updated));
+        when(tracker.evictOpenIfPullFailedUnchanged("s-race", false)).thenReturn(false);
+        when(tracker.evictOpenIfPullFailedUnchanged("s-race", true)).thenReturn(true);
+        TradeInternalClient client = mock(TradeInternalClient.class);
+        SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
+
+        watchdog.sweep();
+        watchdog.sweep();
+
+        verify(client).postOpenFailed(eq("s-race"), anyString(), eq("dev-race"), eq(false));
+        verify(client).postOpenFailed(eq("s-race"), anyString(), eq("dev-race"), eq(true));
+        verify(tracker).evictOpenIfPullFailedUnchanged("s-race", false);
+        verify(tracker).evictOpenIfPullFailedUnchanged("s-race", true);
+        verify(tracker, org.mockito.Mockito.never()).evict(CommandTracker.Kind.OPEN, "s-race");
+    }
+
+    @Test
     void notifyFailureKeepsPendingForNextSweep() {
         CommandTracker.Pending pending = new CommandTracker.Pending(
-                "s-2", "dev-2", "id-2", System.currentTimeMillis() - 80_000L);
+                "s-2", "dev-2", "id-2", System.currentTimeMillis() - 80_000L, false);
         CommandTracker tracker = mockTrackerReturning(List.of(pending));
         TradeInternalClient client = mock(TradeInternalClient.class);
         org.mockito.Mockito.doThrow(new RuntimeException("trade down"))
-                .when(client).postOpenFailed(anyString(), anyString(), anyString());
+                .when(client).postOpenFailed(anyString(), anyString(), anyString(), anyBoolean());
         SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
 
         watchdog.sweep();

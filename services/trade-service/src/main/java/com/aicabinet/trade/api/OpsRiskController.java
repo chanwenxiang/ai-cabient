@@ -73,8 +73,9 @@ public class OpsRiskController {
 
     /** 运行阈值只接受正整数；默认值仍由启动配置决定。 */
     public record RiskRuntimeConfigRequest(
+            @jakarta.validation.constraints.NotNull
             @jakarta.validation.constraints.Min(value = 1, message = "纠纷阈值必须大于 0")
-            int maxDisputesPer7Days
+            Integer maxDisputesPer7Days
     ) {}
 
     @RequiresPermissions("ops:risk:export")

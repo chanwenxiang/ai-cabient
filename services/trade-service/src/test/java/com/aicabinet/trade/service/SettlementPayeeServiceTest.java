@@ -61,6 +61,78 @@ class SettlementPayeeServiceTest {
     }
 
     @Test
+    void list_withoutDeviceFilter_excludesOutOfScopeBoundPayees() {
+        SettlementPayee operatorIn = payee(1L, "COMPANY", "OPERATOR", "ACTIVE");
+        operatorIn.setDeviceId("CAB-IN");
+        SettlementPayee operatorOut = payee(2L, "COMPANY", "OPERATOR", "ACTIVE");
+        operatorOut.setDeviceId("CAB-OUT");
+        SettlementPayee siteIn = payee(3L, "COMPANY", "SITE", "ACTIVE");
+        siteIn.setSiteContractId(10L);
+        SettlementPayee siteOut = payee(4L, "COMPANY", "SITE", "ACTIVE");
+        siteOut.setSiteContractId(20L);
+        SettlementPayee supplier = payee(5L, "COMPANY", "SUPPLIER", "ACTIVE");
+        supplier.setSupplierId("SUP-A");
+        when(payeeMapper.search(any(), any(), any())).thenReturn(List.of(operatorIn, operatorOut, siteIn, siteOut, supplier));
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(java.util.Set.of("CAB-IN"));
+        com.aicabinet.trade.domain.SiteContract inContract = new com.aicabinet.trade.domain.SiteContract();
+        inContract.setContractId(10L);
+        inContract.setDeviceId("CAB-IN");
+        com.aicabinet.trade.domain.SiteContract outContract = new com.aicabinet.trade.domain.SiteContract();
+        outContract.setContractId(20L);
+        outContract.setDeviceId("CAB-OUT");
+        when(siteContractMapper.selectBatchIds(any())).thenReturn(List.of(inContract, outContract));
+
+        List<SettlementPayeeDto> result = service.list(1L, null, null, null, null, null, null);
+
+        assertEquals(List.of(1L, 3L, 5L), result.stream().map(SettlementPayeeDto::payeeId).toList());
+    }
+
+    @Test
+    void createAccount_forOutOfScopeOperatorPayee_isRejectedBeforeInsert() {
+        SettlementPayee payee = payee(1L, "COMPANY", "OPERATOR", "ACTIVE");
+        payee.setDeviceId("CAB-OUT");
+        when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+                .when(merchantScopeService).requireDeviceAccess(1L, "CAB-OUT");
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.createAccount(1L, accountRequest("6222020202020202020")));
+
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
+        verify(accountMapper, never()).insert(any());
+    }
+
+    @Test
+    void createAccount_forOutOfScopeDisabledPayee_returnsForbiddenBeforeStatus() {
+        SettlementPayee payee = payee(1L, "COMPANY", "OPERATOR", "DISABLED");
+        payee.setDeviceId("CAB-OUT");
+        when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+                .when(merchantScopeService).requireDeviceAccess(1L, "CAB-OUT");
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.createAccount(1L, accountRequest("6222020202020202020")));
+
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
+        verify(accountMapper, never()).insert(any());
+    }
+
+    @Test
+    void createAccount_forOutOfScopeTypeMismatch_returnsForbiddenBeforeValidation() {
+        SettlementPayee payee = payee(1L, "PERSONAL", "OPERATOR", "ACTIVE");
+        payee.setDeviceId("CAB-OUT");
+        when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+                .when(merchantScopeService).requireDeviceAccess(1L, "CAB-OUT");
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.createAccount(1L, accountRequest("6222020202020202020")));
+
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
+        verify(accountMapper, never()).insert(any());
+    }
+
+    @Test
     void createAccount_encryptsPlaintextAndReturnsMaskOnly() {
         SettlementPayee payee = payee(1L, "COMPANY", "SUPPLIER", "ACTIVE");
         when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
@@ -85,7 +157,7 @@ class SettlementPayeeServiceTest {
 
     @Test
     void createAccount_rejectsTypeMismatchBeforeEncryptionOrInsert() {
-        SettlementPayee payee = payee(1L, "PERSONAL", "SITE", "ACTIVE");
+        SettlementPayee payee = payee(1L, "PERSONAL", "SUPPLIER", "ACTIVE");
         when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,

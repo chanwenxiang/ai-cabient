@@ -22,6 +22,7 @@ public class WarehouseMovement {
     private int deltaQty;
     private String refType;
     private String refId;
+    private Long outboundLineId;
     private Long operatorId;
     private Instant createdAt;
 

@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -64,12 +65,24 @@ public class SettlementPayeeService {
                                          String supplierId, Long siteContractId, String deviceId) {
         permissionService.requirePermission(operatorId, "ops:settlement:view");
         merchantScopeService.requireDeviceFilter(operatorId, deviceId);
-        return payeeMapper.search(normalize(category), normalize(status), keyword).stream()
+        Set<String> allowedDeviceIds = merchantScopeService.allowedDeviceIds(operatorId);
+        List<SettlementPayee> payees = payeeMapper.search(normalize(category), normalize(status), keyword);
+        Set<Long> contractIds = payees.stream()
+                .filter(p -> "SITE".equals(p.getCategory()))
+                .map(SettlementPayee::getSiteContractId)
+                .filter(id -> id != null)
+                .collect(java.util.stream.Collectors.toSet());
+        Map<Long, String> contractDevices = contractIds.isEmpty() ? Map.of()
+                : siteContractMapper.selectBatchIds(contractIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.aicabinet.trade.domain.SiteContract::getContractId,
+                                com.aicabinet.trade.domain.SiteContract::getDeviceId));
+        return payees.stream()
                 .filter(p -> supplierId == null || supplierId.equals(p.getSupplierId()))
                 .filter(p -> siteContractId == null || siteContractId.equals(p.getSiteContractId()))
-                .filter(p -> deviceId == null || deviceId.equals(p.getDeviceId())
-                        || ("SITE".equals(p.getCategory()) && siteContractMapper.findById(p.getSiteContractId())
-                                .map(c -> deviceId.equals(c.getDeviceId())).orElse(false)))
+                .filter(p -> deviceId == null || deviceId.isBlank()
+                        || deviceId.equals(boundDeviceId(p, contractDevices)))
+                .filter(p -> withinDeviceScope(p, allowedDeviceIds, contractDevices))
                 .map(this::toDto)
                 .toList();
     }
@@ -89,9 +102,11 @@ public class SettlementPayeeService {
 
     @Transactional
     public SettlementPayeeDto update(Long operatorId, Long payeeId, SettlementPayeeUpsertRequest request) {
+        // CONCURRENCY: 收款方行 FOR UPDATE 串行化绑定/状态变更，账户存在性检查与更新同事务。
         permissionService.requirePermission(operatorId, "ops:settlement:edit");
         SettlementPayee payee = payeeMapper.findByIdForUpdate(payeeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        requirePayeeAccess(operatorId, payee);
         String previousStatus = payee.getStatus();
         String previousType = payee.getPayeeType();
         String previousCategory = payee.getCategory();
@@ -134,9 +149,11 @@ public class SettlementPayeeService {
     @Transactional
     public SettlementPayeeAccountDto createAccount(Long operatorId,
                                                    SettlementPayeeAccountUpsertRequest request) {
+        // CONCURRENCY: 收款方行 FOR UPDATE 串行化同收款方的新增账户与默认账户切换。
         permissionService.requirePermission(operatorId, "ops:settlement:edit");
         SettlementPayee payee = payeeMapper.findByIdForUpdate(request.payeeId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        requirePayeeAccess(operatorId, payee);
         if (!"ACTIVE".equals(payee.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方已停用，不能新增账户");
         }
@@ -177,9 +194,11 @@ public class SettlementPayeeService {
 
     @Transactional
     public SettlementPayeeAccountDto setDefault(Long operatorId, Long payeeId, Long accountId) {
+        // CONCURRENCY: 收款方与账户行均 FOR UPDATE，清默认/设默认与停用操作串行。
         permissionService.requirePermission(operatorId, "ops:settlement:edit");
         SettlementPayee payee = payeeMapper.findByIdForUpdate(payeeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        requirePayeeAccess(operatorId, payee);
         SettlementPayeeAccount account = accountMapper.findByIdForUpdate(accountId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
         if (!payee.getPayeeId().equals(account.getPayeeId()) || !"ACTIVE".equals(account.getStatus())) {
@@ -197,7 +216,11 @@ public class SettlementPayeeService {
 
     @Transactional
     public void disableAccount(Long operatorId, Long payeeId, Long accountId) {
+        // CONCURRENCY: 收款方与账户行 FOR UPDATE，停用与设默认/新增不能交错。
         permissionService.requirePermission(operatorId, "ops:settlement:edit");
+        SettlementPayee payee = payeeMapper.findByIdForUpdate(payeeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
+        requirePayeeAccess(operatorId, payee);
         SettlementPayeeAccount account = accountMapper.findByIdForUpdate(accountId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
         if (!payeeId.equals(account.getPayeeId())) {
@@ -269,9 +292,7 @@ public class SettlementPayeeService {
         payee.setSiteContractId(request.siteContractId());
         payee.setDeviceId(trimToNull(request.deviceId()));
         validateBinding(payee);
-        if ("OPERATOR".equals(payee.getCategory())) {
-            merchantScopeService.requireDeviceAccess(operatorId, payee.getDeviceId());
-        }
+        requirePayeeAccess(operatorId, payee);
         payee.setContactName(optional(request.contactName(), "contactName", 64));
         payee.setContactPhone(optional(request.contactPhone(), "contactPhone", 32));
         payee.setStatus(request.status() == null || request.status().isBlank()
@@ -279,6 +300,38 @@ public class SettlementPayeeService {
         payee.setRemark(optional(request.remark(), "remark", 500));
         payee.setUpdatedBy(operatorId);
         payee.setUpdatedAt(Instant.now());
+    }
+
+    private void requirePayeeAccess(Long operatorId, SettlementPayee payee) {
+        if ("OPERATOR".equals(payee.getCategory())) {
+            merchantScopeService.requireDeviceAccess(operatorId, payee.getDeviceId());
+            return;
+        }
+        if ("SITE".equals(payee.getCategory())) {
+            com.aicabinet.trade.domain.SiteContract contract = siteContractMapper.findById(payee.getSiteContractId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "收款方绑定的场地合同不存在"));
+            merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
+        }
+    }
+
+    private static String boundDeviceId(SettlementPayee payee, Map<Long, String> contractDevices) {
+        if ("OPERATOR".equals(payee.getCategory())) {
+            return payee.getDeviceId();
+        }
+        if ("SITE".equals(payee.getCategory())) {
+            return contractDevices.get(payee.getSiteContractId());
+        }
+        return null;
+    }
+
+    private static boolean withinDeviceScope(SettlementPayee payee, Set<String> allowedDeviceIds,
+                                              Map<Long, String> contractDevices) {
+        if (allowedDeviceIds == null || (!"OPERATOR".equals(payee.getCategory())
+                && !"SITE".equals(payee.getCategory()))) {
+            return true;
+        }
+        String deviceId = boundDeviceId(payee, contractDevices);
+        return deviceId != null && allowedDeviceIds.contains(deviceId);
     }
 
     private void validateBinding(SettlementPayee payee) {

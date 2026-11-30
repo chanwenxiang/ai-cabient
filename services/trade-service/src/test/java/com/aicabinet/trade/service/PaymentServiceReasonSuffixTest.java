@@ -39,6 +39,16 @@ class PaymentServiceReasonSuffixTest {
     }
 
     @Test
+    void reasonContainingOrderIdOnlyAtFront_stillGetsParseableSuffix() {
+        String base = "R20260101001 " + "x".repeat(200);
+
+        String out = PaymentService.rechargeRefundReasonWithOrderId(base, "R20260101001", 128);
+
+        assertTrue(out.length() <= 128);
+        assertTrue(out.endsWith(" #R20260101001"), "单号只在句首时对账器无法从尾部反解：" + out);
+    }
+
+    @Test
     void emojiBoundary_notSplit() {
         String base = "🍎".repeat(100);
 

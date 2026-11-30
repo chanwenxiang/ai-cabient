@@ -1330,12 +1330,31 @@ public class PaymentService {
         // 旧实现直接返回截断结果——若单号落在截断窗口尾部被截掉，反解得 null ⇒ 该 PROCESSING 行
         // 查单静默跳过需人工。改为：截断结果里单号完整保留才算数，否则兜底补尾缀（先给尾缀留位）。
         String truncated = TextTruncate.safeTruncate(safeBase, maxCodeUnits);
-        if (truncated.contains(orderId)) {
+        if (isRechargeRefundOrderIdParseable(truncated, orderId)) {
             return truncated;
         }
         int room = Math.max(1, maxCodeUnits - suffix.length());
         return TextTruncate.safeTruncate(
                 TextTruncate.safeTruncate(safeBase, room) + suffix, maxCodeUnits);
+    }
+
+    private static boolean isRechargeRefundOrderIdParseable(String reason, String orderId) {
+        String trimmed = reason.trim();
+        int hash = trimmed.lastIndexOf('#');
+        if (hash >= 0 && hash + 1 < trimmed.length()) {
+            String candidate = trimmed.substring(hash + 1).trim();
+            int space = candidate.indexOf(' ');
+            String id = space > 0 ? candidate.substring(0, space) : candidate;
+            if (orderId.equals(id)) {
+                return true;
+            }
+        }
+        int space = trimmed.lastIndexOf(' ');
+        if (space >= 0 && space + 1 < trimmed.length()) {
+            String tail = trimmed.substring(space + 1).trim();
+            return orderId.equals(tail) && tail.chars().allMatch(Character::isDigit);
+        }
+        return false;
     }
 
     @Transactional(readOnly = true)

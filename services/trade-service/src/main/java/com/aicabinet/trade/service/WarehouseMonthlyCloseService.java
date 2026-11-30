@@ -329,12 +329,57 @@ public class WarehouseMonthlyCloseService {
             }
             lines.sort(java.util.Comparator.comparing(WarehouseOutboundLine::getLineId,
                     java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
-            int[] shipShares = apportionByLineQuantity(totalShip, lines);
-            int[] cancelShares = apportionByLineQuantity(totalCancel, lines);
+            Map<Long, Integer> lineIndexes = new HashMap<>();
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).getLineId() != null) {
+                    lineIndexes.put(lines.get(i).getLineId(), i);
+                }
+            }
+            int[] shipQtyByLine = new int[lines.size()];
+            int[] cancelQtyByLine = new int[lines.size()];
+            int matchedShip = 0;
+            int matchedCancel = 0;
+            for (WarehouseMovement movement : keyMovements) {
+                Integer index = movement.getOutboundLineId() == null
+                        ? null : lineIndexes.get(movement.getOutboundLineId());
+                if (index == null) {
+                    continue;
+                }
+                if (MOVEMENT_OUTBOUND_SHIP.equals(movement.getMovementType())) {
+                    int qty = Math.max(-movement.getDeltaQty(), 0);
+                    shipQtyByLine[index] += qty;
+                    matchedShip += qty;
+                } else if (MOVEMENT_OUTBOUND_CANCEL.equals(movement.getMovementType())) {
+                    int qty = Math.max(movement.getDeltaQty(), 0);
+                    cancelQtyByLine[index] += qty;
+                    matchedCancel += qty;
+                }
+            }
+            // 无行身份的流水只能按原行集兜底；当前行可能已在后续账期作废，不能据此抹掉历史发运。
+            int[] shipFallback = apportionByRemainingCapacity(
+                    totalShip - matchedShip, lines, shipQtyByLine);
+            for (int i = 0; i < shipFallback.length; i++) {
+                shipQtyByLine[i] += shipFallback[i];
+            }
+            List<WarehouseOutboundLine> cancelLines = lines.stream()
+                    .filter(line -> "CANCELLED".equals(line.getHandoverStatus()))
+                    .toList();
+            if (cancelLines.isEmpty()) {
+                cancelLines = lines;
+            }
+            int[] matchedCancelByTarget = cancelLines.stream()
+                    .mapToInt(line -> cancelQtyByLine[lines.indexOf(line)])
+                    .toArray();
+            int[] cancelFallback = apportionByRemainingCapacity(
+                    totalCancel - matchedCancel, cancelLines, matchedCancelByTarget);
+            for (int i = 0; i < cancelFallback.length; i++) {
+                cancelQtyByLine[lines.indexOf(cancelLines.get(i))] += cancelFallback[i];
+            }
             for (int i = 0; i < lines.size(); i++) {
                 WarehouseOutboundLine line = lines.get(i);
-                int shipQty = shipShares[i];
-                int cancelQty = cancelShares[i];
+                boolean cancelled = "CANCELLED".equals(line.getHandoverStatus());
+                int shipQty = shipQtyByLine[i];
+                int cancelQty = cancelQtyByLine[i];
                 if (shipQty == 0 && cancelQty == 0) {
                     continue;
                 }
@@ -342,7 +387,7 @@ public class WarehouseMonthlyCloseService {
                 int lineRemainder = Math.min(Math.max(0, line.getRemainderQty()),
                         Math.max(0, line.getQuantity()));
                 // 作废反向冲销同一行的领而未上；全量作废时 remainder 归 0。
-                int remainder = netQty == 0 ? 0
+                int remainder = cancelled || netQty == 0 ? 0
                         : (int) Math.signum(netQty) * Math.min(lineRemainder, Math.abs(netQty));
                 String deviceId = blankToNull(line.getDeviceId());
                 RestockAcc acc = grouped.computeIfAbsent(
@@ -408,8 +453,9 @@ public class WarehouseMonthlyCloseService {
         return byLine;
     }
 
-    /** 最大余数法按出库行数量分摊；同余数按 lineId 顺序，历史零数量行退化为等权，绝不归未知设备。 */
-    private static int[] apportionByLineQuantity(int total, List<WarehouseOutboundLine> lines) {
+    /** 最大余数法按出库行剩余容量分摊；同余数按行顺序，超过剩余容量时 fail-closed。 */
+    private static int[] apportionByRemainingCapacity(int total, List<WarehouseOutboundLine> lines,
+                                                       int[] matchedQtyByLine) {
         int[] result = new int[lines.size()];
         if (total <= 0 || lines.isEmpty()) {
             return result;
@@ -417,13 +463,16 @@ public class WarehouseMonthlyCloseService {
         long[] weights = new long[lines.size()];
         long weightSum = 0;
         for (int i = 0; i < lines.size(); i++) {
-            weights[i] = Math.max(0, lines.get(i).getQuantity());
+            weights[i] = Math.max(0, lines.get(i).getQuantity() - matchedQtyByLine[i]);
             weightSum += weights[i];
         }
-        boolean equalWeight = weightSum == 0;
-        if (equalWeight) {
+        boolean allOriginalQuantitiesZero = lines.stream()
+                .allMatch(line -> line.getQuantity() <= 0);
+        if (weightSum == 0 && allOriginalQuantitiesZero) {
             java.util.Arrays.fill(weights, 1L);
             weightSum = lines.size();
+        } else if (total > weightSum) {
+            throw new IllegalStateException("月结上柜明细分摊超过出库行剩余数量");
         }
         long allocated = 0;
         long[] remainders = new long[lines.size()];

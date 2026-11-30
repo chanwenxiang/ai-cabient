@@ -55,12 +55,12 @@ class WeChatOfficialAccountBindingServiceTest {
     @Test
     void createTicketReturnsAuthorizeUrlWithoutExposingOpenId() {
         WeChatOfficialBindingTicketStore.Issued issued =
-                new WeChatOfficialBindingTicketStore.Issued("raw-ticket", 100L, "gh_test", Instant.now().plusSeconds(300));
-        when(ticketStore.issue(100L, "gh_test")).thenReturn(issued);
+                new WeChatOfficialBindingTicketStore.Issued("raw-ticket", 100L, "gh_test", Instant.now().plusSeconds(300), "nonce-hash");
+        when(ticketStore.issue(100L, "gh_test", "browser-nonce")).thenReturn(issued);
         when(client.authorizeUrl("raw-ticket", "https://example.test/callback"))
                 .thenReturn("https://open.weixin.qq.com/authorize");
 
-        WeChatOfficialBindTicketDto dto = service().createTicket(100L);
+        WeChatOfficialBindTicketDto dto = service().createTicket(100L, "browser-nonce");
 
         assertEquals("https://open.weixin.qq.com/authorize", dto.authorizeUrl());
         assertEquals(300, dto.expiresInSeconds());
@@ -117,10 +117,10 @@ class WeChatOfficialAccountBindingServiceTest {
 
     @Test
     void completeRejectsReplayedTicketBeforeCallingWechat() {
-        when(ticketStore.consume("state")).thenReturn(Optional.empty());
+        when(ticketStore.consume("state", "browser-nonce")).thenReturn(Optional.empty());
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service().complete("code", "state"));
+                () -> service().complete("code", "state", "browser-nonce"));
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
         verify(client, never()).exchangeCodeForOpenId(any());
@@ -128,11 +128,11 @@ class WeChatOfficialAccountBindingServiceTest {
 
     @Test
     void completeRejectsAppIdChange() {
-        when(ticketStore.consume("state")).thenReturn(Optional.of(
-                new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_old", Instant.now().plusSeconds(300))));
+        when(ticketStore.consume("state", "browser-nonce")).thenReturn(Optional.of(
+                new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_old", Instant.now().plusSeconds(300), "nonce-hash")));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service().complete("code", "state"));
+                () -> service().complete("code", "state", "browser-nonce"));
 
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
         verify(client, never()).exchangeCodeForOpenId(any());
@@ -140,24 +140,24 @@ class WeChatOfficialAccountBindingServiceTest {
 
     @Test
     void completeBindsOfficialOpenId() {
-        when(ticketStore.consume("state")).thenReturn(Optional.of(
-                new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_test", Instant.now().plusSeconds(300))));
+        when(ticketStore.consume("state", "browser-nonce")).thenReturn(Optional.of(
+                new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_test", Instant.now().plusSeconds(300), "nonce-hash")));
         when(client.exchangeCodeForOpenId("code")).thenReturn("official-openid");
 
-        service().complete("code", "state");
+        service().complete("code", "state", "browser-nonce");
 
         verify(accountService).bindWxOfficialOpenId(100L, "gh_test", "official-openid");
     }
 
     @Test
     void completeBindsOfficialOpenIdIdempotently() {
-        when(ticketStore.consume("state")).thenReturn(Optional.of(
-                new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_test", Instant.now().plusSeconds(300))));
+        when(ticketStore.consume("state", "browser-nonce")).thenReturn(Optional.of(
+                new WeChatOfficialBindingTicketStore.Issued("state", 100L, "gh_test", Instant.now().plusSeconds(300), "nonce-hash")));
         when(client.exchangeCodeForOpenId("code")).thenReturn("official-openid");
 
         // 同账号重复绑定走 UPDATE 覆盖、天然幂等（WA-020 清理死唯一约束后无冲突分支）。
-        service().complete("code", "state");
-        service().complete("code", "state");
+        service().complete("code", "state", "browser-nonce");
+        service().complete("code", "state", "browser-nonce");
 
         verify(accountService, times(2)).bindWxOfficialOpenId(100L, "gh_test", "official-openid");
     }
@@ -172,23 +172,23 @@ class WeChatOfficialAccountBindingServiceTest {
                 new WeChatOfficialAccountBindingService(noRedirect, client, ticketStore, accountService, channelSwitch);
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> service.createTicket(100L, MiniAppTarget.MERCHANT));
+                () -> service.createTicket(100L, MiniAppTarget.MERCHANT, "browser-nonce"));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
-        verify(ticketStore, never()).issue(anyLong(), any());
+        verify(ticketStore, never()).issue(anyLong(), any(), any());
     }
 
     @Test
     void operatorCanCreateTicketForMerchantReport() {
         WeChatOfficialBindingTicketStore.Issued issued = new WeChatOfficialBindingTicketStore.Issued(
-                "raw-ticket", 100000006L, "gh_test", Instant.now().plusSeconds(300));
-        when(ticketStore.issue(100000006L, "gh_test")).thenReturn(issued);
+                "raw-ticket", 100000006L, "gh_test", Instant.now().plusSeconds(300), "nonce-hash");
+        when(ticketStore.issue(100000006L, "gh_test", "browser-nonce")).thenReturn(issued);
         when(client.authorizeUrl("raw-ticket", "https://example.test/callback"))
                 .thenReturn("https://open.weixin.qq.com/authorize");
 
-        WeChatOfficialBindTicketDto dto = service().createTicket(100000006L);
+        WeChatOfficialBindTicketDto dto = service().createTicket(100000006L, "browser-nonce");
 
         assertEquals("https://open.weixin.qq.com/authorize", dto.authorizeUrl());
-        verify(ticketStore).issue(100000006L, "gh_test");
+        verify(ticketStore).issue(100000006L, "gh_test", "browser-nonce");
     }
 }

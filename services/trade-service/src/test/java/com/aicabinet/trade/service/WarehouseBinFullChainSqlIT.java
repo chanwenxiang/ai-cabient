@@ -113,6 +113,39 @@ class WarehouseBinFullChainSqlIT {
     }
 
     @Test
+    void adjustStocktake_multiBin_usesCountedBinAsBaseline() {
+        long secondBin = jdbc.queryForObject("INSERT INTO warehouse_bin (warehouse_id, bin_code, bin_name, status) "
+                + "VALUES (?, 'A-02', 'A2', 'ACTIVE') RETURNING bin_id", Long.class, WH_A);
+        jdbc.update("UPDATE warehouse_bin_stock SET quantity = 5 WHERE bin_id = ?", binA);
+        jdbc.update("INSERT INTO warehouse_bin_stock (bin_id, sku_id, batch_no, expiry_date, quantity) "
+                + "VALUES (?, ?, 'B1', ?, 5)", secondBin, SKU, LocalDate.now().plusDays(30));
+
+        warehouseService.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
+                WH_A, new WarehouseService.LotSpec(SKU, "B1", null, LocalDate.now().plusDays(30)),
+                7, binA, 9901L, 2L, null));
+
+        assertEquals(12, totalQty());
+        assertEquals(7, binQty(binA));
+        assertEquals(5, binQty(secondBin));
+    }
+
+    @Test
+    void binInbound_quantityOverflow_isRejectedWithoutChangingEitherLedger() {
+        jdbc.update("UPDATE warehouse_inventory SET quantity = 1 WHERE warehouse_id = ? AND sku_id = ? AND batch_no = 'B1'",
+                WH_A, SKU);
+        jdbc.update("UPDATE warehouse_bin_stock SET quantity = 1 WHERE bin_id = ?", binA);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
+                        WH_A, new WarehouseService.LotSpec(SKU, "B1", null, null),
+                        Integer.MAX_VALUE, binA, 9901L, "BIN_INBOUND", "overflow")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        assertEquals(1, totalQty());
+        assertEquals(1, binQty(binA));
+    }
+
+    @Test
     void binFromAnotherWarehouse_isRejectedWithoutChangingEitherLedger() {
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(

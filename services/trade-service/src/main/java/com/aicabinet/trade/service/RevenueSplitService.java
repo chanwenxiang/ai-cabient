@@ -292,8 +292,10 @@ public class RevenueSplitService {
      * 不变，冻结释放后可按同键人工重放冲正。
      */
     private static String frozenReversalDeferredReason(OrderRevenueSplit split) {
+        long pending = Math.max(0, split.getWalletReversalPendingCents());
+        long amount = pending > 0 ? pending : Math.max(0, split.getMerchantCents());
         return "钱包冲正待人工：冲回将击穿提现冻结（" + ALERT_WALLET_FROZEN_REVERSAL_DEFERRED
-                + "），待冲回=" + Math.max(0, split.getMerchantCents()) + "分，处理提现冻结后按幂等键重放";
+                + "），待冲回=" + amount + "分，处理提现冻结后按幂等键重放";
     }
 
     /**
@@ -350,20 +352,25 @@ public class RevenueSplitService {
                 refId,
                 "分账部分冲正 " + split.getOrderId());
         if (outcome == WalletMutationOutcome.FROZEN_DEFERRED) {
+            split.setWalletReversalPendingCents(
+                    Math.max(0, split.getWalletReversalPendingCents()) + delta);
             split.setFailureReason(frozenReversalDeferredReason(split));
-            log.warn("部分退冲正撞提现冻结，转人工跟进 splitId={} order={} merchant={} delta={}",
-                    split.getSplitId(), split.getOrderId(), split.getMerchantId(), delta);
+            log.warn("部分退冲正撞提现冻结，转人工跟进 splitId={} order={} merchant={} delta={} pending={}",
+                    split.getSplitId(), split.getOrderId(), split.getMerchantId(), delta,
+                    split.getWalletReversalPendingCents());
             if (opsAlertDispatcher != null) {
                 opsAlertDispatcher.sendAfterCommit(ALERT_WALLET_FROZEN_REVERSAL_DEFERRED,
                         "钱包部分退冲正撞提现冻结，转人工跟进",
                         "order=" + split.getOrderId() + " splitId=" + split.getSplitId()
-                                + " merchant=" + split.getMerchantId() + " 待冲回=" + delta + "分");
+                                + " merchant=" + split.getMerchantId() + " 本次待冲回=" + delta
+                                + "分，累计待冲回=" + split.getWalletReversalPendingCents() + "分");
             }
             return;
         }
         if (outcome == WalletMutationOutcome.APPLIED) {
-            log.info("商户钱包部分冲正 merchant={} amount={} splitId={} newMerchant={}",
-                    split.getMerchantId(), delta, split.getSplitId(), newMerchantCents);
+            log.info("商户钱包部分冲正 merchant={} amount={} splitId={} newMerchant={} pending={}",
+                    split.getMerchantId(), delta, split.getSplitId(), newMerchantCents,
+                    split.getWalletReversalPendingCents());
         }
     }
 
@@ -624,7 +631,8 @@ public class RevenueSplitService {
         if (split == null || split.getMerchantId() == null || split.getSplitId() == null) {
             return false;
         }
-        long amount = Math.max(0, split.getMerchantCents());
+        long amount = Math.max(0, split.getMerchantCents())
+                + Math.max(0, split.getWalletReversalPendingCents());
         if (amount <= 0) {
             return false;
         }
@@ -642,6 +650,7 @@ public class RevenueSplitService {
                         "SPLIT_REV", split.getSplitId(), "SPLIT", split.getSplitId(),
                         "分账冲正 " + split.getOrderId()));
         if (outcome == WalletMutationOutcome.FROZEN_DEFERRED) {
+            split.setWalletReversalPendingCents(amount);
             // 账务口径（保守形态）：钱包一字不动（商户钱包仍持有该笔分成，欠账事实由 failureReason
             // + 告警承载），不发明「负冻结」之类的新账本形态；冻结释放后可按原幂等键人工重放。
             split.setFailureReason(frozenReversalDeferredReason(split));
@@ -656,6 +665,7 @@ public class RevenueSplitService {
             return true;
         }
         if (outcome == WalletMutationOutcome.APPLIED) {
+            split.setWalletReversalPendingCents(0);
             log.info("商户钱包冲正 merchant={} amount={} splitId={}",
                     split.getMerchantId(), amount, split.getSplitId());
         }

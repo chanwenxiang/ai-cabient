@@ -356,9 +356,11 @@ export function collectCalls(masked, receivers) {
   return calls.sort((a, b) => a.index - b.index);
 }
 
-export function analyzeTestSource(masked, index, rel) {
+export function analyzeTestSource(masked, index, rel, sourceTypes = null) {
   const findings = [];
   const receivers = receiverTypes(masked);
+  const isExternalReceiver = (type) =>
+    type != null && sourceTypes != null && !sourceTypes.has(type);
   let stubSites = 0;
   let resolvedCalls = 0;
 
@@ -374,7 +376,9 @@ export function analyzeTestSource(masked, index, rel) {
     if (!hasMatcher) continue;
     stubSites++;
 
-    const sig = uniqueSignature(index, method, args.length);
+    const sig = isExternalReceiver(receiverType)
+      ? null
+      : uniqueSignature(index, method, args.length);
     if (sig) resolvedCalls++;
 
     const line = lineOf(masked, open);
@@ -427,6 +431,7 @@ export function analyzeTestSource(masked, index, rel) {
     const innerClose = findMatching(masked, innerOpen);
     if (innerClose < 0) continue;
     const innerArgs = splitTopLevel(masked.slice(innerOpen + 1, innerClose));
+    if (isExternalReceiver(receivers.get(innerCall[1]))) continue;
     const sig = uniqueSignature(index, innerCall[2], innerArgs.length);
     if (!sig || !sig.returnsVoid) continue;
     findings.push(
@@ -464,13 +469,21 @@ export function checkProject(root, options = {}) {
     return { file: f, masked };
   });
   const index = buildMethodIndex([...mainMasked, ...testMasked.map((t) => t.masked)]);
+  const sourceTypes = new Set();
+  for (const masked of [...mainMasked, ...testMasked.map((t) => t.masked)]) {
+    for (const match of masked.matchAll(
+      /\b(?:class|interface|enum|record)\s+([A-Za-z_$][\w$]*)/g
+    )) {
+      sourceTypes.add(match[1]);
+    }
+  }
 
   const findings = [];
   let stubSites = 0;
   let resolvedCalls = 0;
   for (const { file, masked } of testMasked) {
     const rel = relative(root, file).split('\\').join('/');
-    const r = analyzeTestSource(masked, index, rel);
+    const r = analyzeTestSource(masked, index, rel, sourceTypes);
     findings.push(...r.findings);
     stubSites += r.stubSites;
     resolvedCalls += r.resolvedCalls;

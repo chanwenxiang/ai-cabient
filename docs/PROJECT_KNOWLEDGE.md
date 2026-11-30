@@ -712,6 +712,20 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - 真机离线测试发现：`EG858564255060` 于 18:09:46 OFFLINE，至 20:24 已超过 2 小时；`device-presence` 每分钟 SUCCESS 但摘要恒为“标记离线 0 台”，当天异常记录 0、未决 `DEVICE_OFFLINE` 0。根因是 WS 断开只置状态，巡检只扫描 ONLINE→OFFLINE，不补报已离线柜。
 - 新增 `findOfflineUpdatedBefore`，设备在线巡检对持续离线超过阈值的 WS 柜补报异常并走现有通知冷却；瞬时断网仍不立即告警，恢复上线仍自动结案。
 - 验证：`DevicePresenceServiceTest` 15/15、`DevicePresenceConcurrencyTest` 1/1、trade 全量单测 3814/3814。尚未部署；部署后需验证存量离线柜补报、明天开机自动结案与异常工单链。
+### 2026-11-30（代码复查修复批：迁移/作废/竞态/凭证/键长/分摊/鉴权）
+
+- 资金/仓储：V537 历史延迟冲正改按 wallet_ledger 重建，不再解析旧文案；按设备作废跳过已 CANCELLED 行，重复/整单作废不二次回仓；月结混合行身份按剩余容量分摊并 fail-closed；长 clientRefundId 使用 124-bit 哈希后缀，短 CID 保持历史键形。
+- 通知/设备：DLT 首次查行加入 3×2s 有界重试与独立 CRITICAL 告警；OPEN watchdog 出队前用 Lua 复核 pullFailed 未变化；OAuth nonce 匹配成功才原子删除 ticket。
+- 安全：nonce Cookie 的 Secure 复用 AuthProperties；收款方对象范围校验移到状态与账户参数校验之前。
+- 验证：三服务 `clean verify` 通过，单测按 `<testcase>` 实计 4093（trade 3834 / device 67 / jiangyi 192），关键真库/Redis IT 30（trade 10 / device 2 / jiangyi 18）；Docker 测试守卫、MA-459 月结契约、通知可靠性门禁同步扩面；`pnpm check:audit-gates` 192 个聚合引用全部通过。尚未部署。
+
+### 2026-11-30（代码审查修复批：资金/通知/设备/仓储）
+
+- 资金：按行退款完成记录同时匹配订单、行集指纹与完整 `clientRefundId` 边界，禁止 CID 通配符/冒号前缀串单，并在退款入口拒绝分隔字符；部分退撞提现冻结的延迟冲正额新增 `order_revenue_split.wallet_reversal_pending_cents` 持久列，全退按“剩余份额+延迟额”冲销；充值退款 reason 只有可被对账器解析时才提前返回，否则强制保留 `#orderId` 尾缀。
+- 通知：DLT 回置递增重试次数并允许 PENDING/FAILED/SENT，`markSent` 按发送前状态与 retry_count 双 CAS；重复旧 DLT 不得把已成功 SENT 行改 DEAD；无 outbox 的 fallback 不再用 Kafka 冒充持久载体，改为同步渠道发送。
+- 设备/安全：MQTT ACK 与超时改 Lua 原子状态机；MA-498 首次回调失败保留 `pullFailed=true` 给 watchdog；服务号绑定 state 增加 HttpOnly/SameSite=Lax 浏览器 nonce Cookie；第三方收款方列表与账户写操作补对象级设备/合同范围。
+- 仓储/契约：货位盘点按货位现存重算差量，库存累加 `Math.addExact` 并加非负 CHECK；出库流水新增 `outbound_line_id`，跨期作废精确归属原柜机，历史无行身份发运按原行集兜底而不看当前作废状态；新人券复用 `source_ref` 幂等；月结调整 DTO 使用唯一 OpenAPI Schema，风控阈值改必填 Integer。
+- 迁移：V537 延迟冲正金额、V538 库存非负约束、V539 出库流水行身份。验证：三服务 `clean verify` 通过，单测按 `<testcase>` 实计 4085（trade 3827 / device 67 / jiangyi 191），关键真库/Redis IT 27（trade 8 / device 2 / jiangyi 17）；admin 25 文件/161 测试及 consumer、merchant 类型检查与 Vitest 通过；`pnpm check:audit-gates` 192 个聚合引用全部通过。同步修复 Docker 测试守卫漏登记、Mockito 门禁外部接口同名误报、MA-459 旧均分锚点。尚未部署。
 
 ### 2026-11-30（WA-024/062 边界终局收口）
 

@@ -88,6 +88,10 @@ public class SettlementPartialRefundService {
         if (order == null || refundLines == null || refundLines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请指定要退款的商品行");
         }
+        if (clientRefundId != null && !clientRefundId.isBlank()
+                && !clientRefundId.trim().matches("[A-Za-z0-9_-]+")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "退款请求号只能包含字母、数字、下划线和连字符");
+        }
         String fingerprint = refundLinesFingerprint(refundLines);
         String notificationKey = partialNotificationKey(order.getOrderId(), refundLines, clientRefundId);
         int refundCents;
@@ -116,7 +120,8 @@ public class SettlementPartialRefundService {
         // 不得被 M02 的「订单+金额」键误判为重放而静默跳过渠道退款
         String idemKeyOverride = "REFUND:" + order.getOrderId() + ":" + refundCents
                 + ":L:" + fingerprint
-                + (clientRefundId == null || clientRefundId.isBlank() ? "" : ":C:" + clientRefundId.trim());
+                + (clientRefundId == null || clientRefundId.isBlank()
+                        ? "" : RefundIdempotencyKeys.clientSuffix(clientRefundId));
         String refundReason = reason == null ? "按行部分退款" : reason;
         RefundResumeService.OrderRefundContext context = RefundResumeService.partialContext(
                 order.getOrderId(), refundLines, defaultRestore, refundCents, refundReason, clientRefundId);

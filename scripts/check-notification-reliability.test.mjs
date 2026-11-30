@@ -114,6 +114,16 @@ inject(
 );
 inject(
   {
+    dltListener: real.dltListener.replace(
+      'row = findByKeyWithBoundedRetry(',
+      'row = outboxRepository.findByKey('
+    )
+  },
+  'DLT 查行退回一次直读',
+  '查行未做有界重试'
+);
+inject(
+  {
     dltListener: real.dltListener.replaceAll(
       'opsAlertDispatcher.sendAfterCommit(',
       'opsAlertDispatcher.send('

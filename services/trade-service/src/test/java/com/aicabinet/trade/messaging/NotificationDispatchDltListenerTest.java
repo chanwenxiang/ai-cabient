@@ -3,6 +3,7 @@ package com.aicabinet.trade.messaging;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -48,26 +49,26 @@ class NotificationDispatchDltListenerTest {
         listener = new NotificationDispatchDltListener(outboxRepository, objectMapper, opsAlertDispatcher);
     }
 
-    /** DLT 消息 → 找回 SENT 行 → 回置 FAILED（retryCount 保留、错误前缀可辨）+ 恰好一次告警。 */
+    /** DLT 消息 → 找回 SENT 行 → 回置 FAILED 并递增重试次数 + 恰好一次告警。 */
     @Test
     void sentRow_requeuedToFailedWithDelayAndAlert() throws Exception {
         NotificationDispatchMessage message = message();
         NotificationDispatchOutbox row = row("SENT");
         row.setId(42L);
         when(outboxRepository.findByKey(anyString())).thenReturn(row);
-        when(outboxRepository.requeueFromDlt(eq(42L), any(Instant.class), anyString())).thenReturn(1);
+        when(outboxRepository.requeueFromDlt(eq(42L), any(Instant.class), anyString(), eq(10))).thenReturn(1);
 
         listener.handleDlt(record(objectMapper.writeValueAsString(message)));
 
         ArgumentCaptor<Instant> nextRetryAt = ArgumentCaptor.forClass(Instant.class);
         ArgumentCaptor<String> error = ArgumentCaptor.forClass(String.class);
-        verify(outboxRepository).requeueFromDlt(eq(42L), nextRetryAt.capture(), error.capture());
+        verify(outboxRepository).requeueFromDlt(eq(42L), nextRetryAt.capture(), error.capture(), eq(10));
         // 回置为 5 分钟后重试，错误带 DLT requeue 前缀 + 异常摘要
         assertThat(nextRetryAt.getValue()).isAfter(Instant.now().plusSeconds(240));
         assertThat(error.getValue()).startsWith("DLT requeue: ").contains("wechat api timed out");
-        // retryCount 不递增：markFailed 才是递增路径，本收口不走它
+        // DLT 回置也计入重试次数，由 SQL 同次递增，避免无限回置。
         verify(outboxRepository, never()).markFailed(any(), any(Instant.class), anyString());
-        verify(outboxRepository, never()).markSent(any());
+        verify(outboxRepository, never()).markSent(any(), any(), anyInt());
         verify(opsAlertDispatcher, times(1)).sendAfterCommit(
                 eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
     }
@@ -79,19 +80,64 @@ class NotificationDispatchDltListenerTest {
 
         listener.handleDlt(record(objectMapper.writeValueAsString(message())));
 
-        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString());
+        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString(), eq(10));
         verify(opsAlertDispatcher, times(1)).sendAfterCommit(
                 eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
     }
 
-    /** 行状态非 SENT（PENDING/FAILED 由 outbox 自有重试接管）→ 不回置、仅告警。 */
+    /** PENDING 行也可能收到 DLT（markSent 尚未提交）→ 必须回置，不能只告警。 */
     @Test
-    void nonSentRow_notRequeuedAlertsOnly() throws Exception {
-        when(outboxRepository.findByKey(anyString())).thenReturn(row("FAILED"));
+    void pendingRow_isRequeuedSoLateMarkSentCannotLoseFailure() throws Exception {
+        NotificationDispatchOutbox row = row("PENDING");
+        row.setId(43L);
+        when(outboxRepository.findByKey(anyString())).thenReturn(row);
+        when(outboxRepository.requeueFromDlt(eq(43L), any(Instant.class), anyString(), eq(10))).thenReturn(1);
 
         listener.handleDlt(record(objectMapper.writeValueAsString(message())));
 
-        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString());
+        verify(outboxRepository).requeueFromDlt(eq(43L), any(Instant.class), anyString(), eq(10));
+        verify(opsAlertDispatcher, times(1)).sendAfterCommit(
+                eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
+    }
+
+    /** DEAD 终态行不再回置，仅告警。 */
+    @Test
+    void deadRow_notRequeuedAlertsOnly() throws Exception {
+        when(outboxRepository.findByKey(anyString())).thenReturn(row("DEAD"));
+
+        listener.handleDlt(record(objectMapper.writeValueAsString(message())));
+
+        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString(), eq(10));
+        verify(opsAlertDispatcher, times(1)).sendAfterCommit(
+                eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
+    }
+
+    @Test
+    void retryAtMax_marksDeadInsteadOfRequeueing() throws Exception {
+        NotificationDispatchOutbox row = row("FAILED");
+        row.setId(44L);
+        row.setRetryCount(9);
+        when(outboxRepository.findByKey(anyString())).thenReturn(row);
+        when(outboxRepository.markDeadIfRetryExhausted(eq(44L), anyString(), eq(10))).thenReturn(1);
+
+        listener.handleDlt(record(objectMapper.writeValueAsString(message())));
+
+        verify(outboxRepository).markDeadIfRetryExhausted(eq(44L),
+                org.mockito.ArgumentMatchers.contains("DLT requeue"), eq(10));
+        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString(), eq(10));
+    }
+
+    @Test
+    void staleDlt_doesNotMarkSuccessfulSentRowDead() throws Exception {
+        NotificationDispatchOutbox row = row("SENT");
+        row.setId(45L);
+        row.setRetryCount(9);
+        when(outboxRepository.findByKey(anyString())).thenReturn(row);
+
+        listener.handleDlt(record(objectMapper.writeValueAsString(message())));
+
+        verify(outboxRepository, never()).markDeadIfRetryExhausted(any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString(), eq(10));
         verify(opsAlertDispatcher, times(1)).sendAfterCommit(
                 eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
     }
@@ -107,15 +153,38 @@ class NotificationDispatchDltListenerTest {
                 eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
     }
 
-    /** 查行抛异常（基础设施故障）→ fail-open：吞掉异常、告警一次，绝不外抛进死信循环。 */
+    /** 查行瞬断 → 有界重试后继续回置，不能一次 DB 抖动就丢掉 DLT。 */
     @Test
-    void repositoryFailure_failOpen() throws Exception {
+    void repositoryFailureOnce_retriesLookupAndRequeues() throws Exception {
+        NotificationDispatchOutbox row = row("SENT");
+        row.setId(46L);
+        when(outboxRepository.findByKey(anyString()))
+                .thenThrow(new IllegalStateException("db blip"))
+                .thenReturn(row);
+        when(outboxRepository.requeueFromDlt(eq(46L), any(Instant.class), anyString(), eq(10)))
+                .thenReturn(1);
+
+        listener.handleDlt(record(objectMapper.writeValueAsString(message())));
+
+        verify(outboxRepository, times(2)).findByKey(anyString());
+        verify(outboxRepository).requeueFromDlt(eq(46L), any(Instant.class), anyString(), eq(10));
+        verify(opsAlertDispatcher, times(1)).sendAfterCommit(
+                eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
+    }
+
+    /** 查行持续失败 → 仍不外抛进 DLT.DLT，但发独立 CRITICAL 告警转人工。 */
+    @Test
+    void repositoryFailurePersistent_alertsWithoutRequeue() throws Exception {
         when(outboxRepository.findByKey(anyString())).thenThrow(new IllegalStateException("db down"));
 
         assertThatCode(() -> listener.handleDlt(record(objectMapper.writeValueAsString(message()))))
                 .doesNotThrowAnyException();
 
+        verify(outboxRepository, times(3)).findByKey(anyString());
+        verify(outboxRepository, never()).requeueFromDlt(any(), any(Instant.class), anyString(), eq(10));
         verify(opsAlertDispatcher, times(1)).sendAfterCommit(
+                eq("NOTIFICATION_DISPATCH_DLT_LOOKUP_FAIL"), anyString(), anyString());
+        verify(opsAlertDispatcher, never()).sendAfterCommit(
                 eq("NOTIFICATION_DISPATCH_DLT"), anyString(), anyString());
     }
 
@@ -125,7 +194,7 @@ class NotificationDispatchDltListenerTest {
         NotificationDispatchOutbox row = row("SENT");
         row.setId(7L);
         when(outboxRepository.findByKey(anyString())).thenReturn(row);
-        when(outboxRepository.requeueFromDlt(eq(7L), any(Instant.class), anyString())).thenReturn(1);
+        when(outboxRepository.requeueFromDlt(eq(7L), any(Instant.class), anyString(), eq(10))).thenReturn(1);
 
         ConsumerRecord<String, String> record = record(objectMapper.writeValueAsString(message()));
         record.headers().remove(KafkaHeaders.DLT_EXCEPTION_MESSAGE);
@@ -133,7 +202,7 @@ class NotificationDispatchDltListenerTest {
         listener.handleDlt(record);
 
         ArgumentCaptor<String> error = ArgumentCaptor.forClass(String.class);
-        verify(outboxRepository).requeueFromDlt(eq(7L), any(Instant.class), error.capture());
+        verify(outboxRepository).requeueFromDlt(eq(7L), any(Instant.class), error.capture(), eq(10));
         // message header 缺失时摘要退回异常 fqcn（仍可辨认），不阻塞回置
         assertThat(error.getValue()).startsWith("DLT requeue: ").contains("SocketTimeoutException");
     }

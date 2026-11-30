@@ -17,6 +17,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -66,6 +68,20 @@ class SettlementPartialRefundTest {
         org.springframework.test.util.ReflectionTestUtils.setField(
                 settlementService, "settlementPartialRefundService", partialRefundService);
         lenient().when(couponService.settleAfterPartialRefund(any(), anyInt(), anyInt())).thenReturn(0);
+    }
+
+    @Test
+    void partialRefund_rejectsClientRefundIdContainingDelimiter() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-CID");
+
+        var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settlementService.partialRefund(order,
+                        List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)),
+                        false, "invalid client id", "req:1"));
+
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(orderPaymentService, inventoryService, revenueSplitService);
     }
 
     @Test
@@ -441,15 +457,18 @@ class SettlementPartialRefundTest {
         doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
 
+        String clientRefundId = "a".repeat(128);
         settlementService.partialRefund(
                 order,
                 List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false)),
                 false,
-                "fingerprint key");
+                "fingerprint key",
+                clientRefundId);
 
         verify(orderPaymentService).refundOrder(
                 eq(order), eq(400), anyString(),
-                argThat(key -> key != null && key.contains(":L:")), any());
+                argThat(key -> key != null && key.contains(":L:") && key.contains(":C:~")
+                        && key.length() <= 128), any());
     }
 
     /** P2-6：渠道已退、本地 finalize 未跑 ⇒ 同参重试补本地收尾，不再 409/不再调渠道。 */

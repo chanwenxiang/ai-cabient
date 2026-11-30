@@ -1004,9 +1004,7 @@ public class OrderPaymentService {
 
     private List<PaymentOperation> findCompletedRefunds(String orderId, String fingerprint,
                                                          String clientRefundId) {
-        if (orderId == null || orderId.isBlank()
-                || (fingerprint == null || fingerprint.isBlank())
-                && (clientRefundId == null || clientRefundId.isBlank())) {
+        if (orderId == null || orderId.isBlank() || fingerprint == null || fingerprint.isBlank()) {
             return List.of();
         }
         var query = Wrappers.<PaymentOperation>lambdaQuery()
@@ -1014,15 +1012,19 @@ public class OrderPaymentService {
                 .eq(PaymentOperation::getOperationType, REFUND)
                 .eq(PaymentOperation::getStatus, STATUS_COMPLETED)
                 .likeRight(PaymentOperation::getIdempotencyKey, "REFUND:" + orderId + ":")
+                .like(PaymentOperation::getIdempotencyKey, ":L:" + fingerprint)
                 .orderByDesc(PaymentOperation::getCreatedAt);
+        List<PaymentOperation> operations = paymentOperationRepository.selectList(query);
         if (clientRefundId == null || clientRefundId.isBlank()) {
-            query.like(PaymentOperation::getIdempotencyKey, ":L:" + fingerprint);
-        } else {
-            String operationMarker = ":C:" + clientRefundId.trim();
-            query.and(w -> w.like(PaymentOperation::getIdempotencyKey, "%" + operationMarker)
-                    .or().like(PaymentOperation::getIdempotencyKey, "%" + operationMarker + ":%"));
+            return operations;
         }
-        return paymentOperationRepository.selectList(query);
+        List<String> exactSuffixes = RefundIdempotencyKeys.candidateClientSuffixes(clientRefundId);
+        return operations.stream()
+                .filter(op -> {
+                    String baseKey = baseRefundIdempotencyKey(op.getIdempotencyKey());
+                    return baseKey != null && exactSuffixes.stream().anyMatch(baseKey::endsWith);
+                })
+                .toList();
     }
 
     private static String baseRefundIdempotencyKey(String idempotencyKey) {

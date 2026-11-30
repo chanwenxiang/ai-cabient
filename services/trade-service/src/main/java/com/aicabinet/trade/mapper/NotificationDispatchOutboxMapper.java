@@ -38,41 +38,51 @@ public interface NotificationDispatchOutboxMapper {
     @Update("""
             UPDATE notification_dispatch_outbox
             SET status = 'SENT', sent_at = NOW(), updated_at = NOW(), last_error = NULL
-            WHERE id = #{id}
+            WHERE id = #{id} AND status = #{expectedStatus}
+              AND retry_count = #{expectedRetryCount}
             """)
-    int markSent(@Param("id") Long id);
+    int markSent(@Param("id") Long id, @Param("expectedStatus") String expectedStatus,
+                 @Param("expectedRetryCount") int expectedRetryCount);
 
     @Update("""
             UPDATE notification_dispatch_outbox
             SET status = 'FAILED', retry_count = retry_count + 1,
                 next_retry_at = #{nextRetryAt}, last_error = #{error}, updated_at = NOW()
-            WHERE id = #{id}
+            WHERE id = #{id} AND status IN ('PENDING', 'FAILED')
             """)
     int markFailed(@Param("id") Long id, @Param("nextRetryAt") Instant nextRetryAt,
                    @Param("error") String error);
 
     /**
-     * WA-003：把已被 markSent 的 outbox 行「un-SENT」回置为 FAILED，交由既有 outbox 重试机制接管。
+     * WA-003：把已投递或投递中的 outbox 行回置为 FAILED，交由既有 outbox 重试机制接管。
      *
-     * <p>触发场景：消息已投递 Kafka 并 markSent，但消费者渠道级失败 3 次后进 DLT——
-     * 此时若不回置，通知永久丢失。本方法刻意<b>不递增</b> {@code retry_count}（与
-     * {@link #markFailed} 的差异）：DLT 回置是一次「投递通道故障」而非「渠道发送失败」，
-     * 退避时长由调用方固定为 5 分钟。基线 outbox 重试无上限（FAILED 行会被无限重试）；
-     * P3 批合并后由 DEAD 终态封顶，此处注释先行钉住语义。</p>
-     *
-     * <p>CAS 守卫 {@code status = 'SENT'}：仅当行仍处于 SENT 时才回置——若并发里 outbox
-     * 已自行重发或状态被改，返回 0，调用方按「不该回置」仅告警。</p>
+     * <p>DLT 可能早于 markSent 提交到达，因此 CAS 允许 SENT/PENDING/FAILED；每次回置都递增
+     * retry_count，达到上限由调用方转 DEAD。markSent 必须同时按发送前状态与 retry_count 做 CAS，
+     * 才能避免晚到的成功提交覆盖本次 DLT 回置。</p>
      */
     @Update("""
             UPDATE notification_dispatch_outbox
-            SET status = 'FAILED', next_retry_at = #{nextRetryAt}, last_error = #{error}, updated_at = NOW()
-            WHERE id = #{id} AND status = 'SENT'
+            SET status = 'FAILED', retry_count = retry_count + 1, sent_at = NULL,
+                next_retry_at = #{nextRetryAt}, last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id} AND status IN ('SENT', 'PENDING', 'FAILED')
+              AND retry_count + 1 < #{maxRetry}
             """)
     int requeueFromDlt(@Param("id") Long id, @Param("nextRetryAt") Instant nextRetryAt,
-                       @Param("error") String error);
+                       @Param("error") String error, @Param("maxRetry") int maxRetry);
     @Update("""
             UPDATE notification_dispatch_outbox
-            SET status = 'DEAD', next_retry_at = NULL, last_error = #{error}, updated_at = NOW()
+            SET status = 'DEAD', next_retry_at = NULL, sent_at = NULL,
+                last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id} AND status IN ('PENDING', 'FAILED')
+              AND retry_count + 1 >= #{maxRetry}
+            """)
+    int markDeadIfRetryExhausted(@Param("id") Long id, @Param("error") String error,
+                                 @Param("maxRetry") int maxRetry);
+
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'DEAD', next_retry_at = NULL, sent_at = NULL,
+                last_error = #{error}, updated_at = NOW()
             WHERE id = #{id}
             """)
     int markDead(@Param("id") Long id, @Param("error") String error);

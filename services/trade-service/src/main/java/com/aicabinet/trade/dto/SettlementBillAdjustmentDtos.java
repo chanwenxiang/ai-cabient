@@ -1,6 +1,7 @@
 package com.aicabinet.trade.dto;
 
 import com.aicabinet.trade.domain.MerchantSettlementBillAdjustmentAudit;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -12,6 +13,7 @@ import java.util.List;
 public final class SettlementBillAdjustmentDtos {
     private SettlementBillAdjustmentDtos() {}
 
+    @Schema(name = "SettlementBillAdjustmentCreateRequest")
     public record CreateRequest(
             @NotBlank @Size(max = 64) String billNo,
             @NotBlank @Size(max = 160) String idempotencyKey,
@@ -23,9 +25,11 @@ public final class SettlementBillAdjustmentDtos {
             @NotBlank @Size(max = 500) String reason,
             @Size(max = 500) String remark) {}
 
+    @Schema(name = "SettlementBillAdjustmentReviewRequest")
     public record ReviewRequest(@NotNull Boolean approve,
                                 @Size(max = 500) String remark) {}
 
+    @Schema(name = "SettlementBillAdjustmentItem")
     public record Item(
             Long adjustmentId, String adjustmentNo, String billNo, String merchantId,
             LocalDate periodMonth, String idempotencyKey, String sourceType, String sourceId,
@@ -34,8 +38,10 @@ public final class SettlementBillAdjustmentDtos {
             Long reviewedBy, String reviewRemark, Instant reviewedAt, Instant createdAt,
             List<AuditItem> audits) {}
 
+    @Schema(name = "SettlementBillAdjustmentAuditItem")
     public record AuditItem(Long auditId, String action, Long operatorId, String detail, Instant createdAt) {}
 
+    @Schema(name = "SettlementBillAdjustmentSummary")
     public record Summary(
             String billNo, String merchantId, LocalDate periodMonth, String billStatus,
             long originalGrossCents, long originalPlatformCents, long originalMerchantCents,

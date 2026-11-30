@@ -112,12 +112,17 @@ public class SessionWatchdog {
             log.warn("jiangyi watchdog OPEN timeout sessionId={} deviceId={} — open-failed",
                     p.sessionId(), p.deviceId());
             try {
-                tradeInternalClient.postOpenFailed(p.sessionId(), "将邑柜开门指令无设备回执（网关超时）", p.deviceId());
+                tradeInternalClient.postOpenFailed(p.sessionId(),
+                        "将邑柜开门指令无设备回执（网关超时）", p.deviceId(), p.pullFailed());
             } catch (Exception e) {
                 log.error("jiangyi watchdog open-failed notify failed sessionId={}", p.sessionId(), e);
                 continue; // 下一趟再试（不出队）
             }
-            commandTracker.evict(CommandTracker.Kind.OPEN, p.sessionId());
+            if (!commandTracker.evictOpenIfPullFailedUnchanged(p.sessionId(), p.pullFailed())) {
+                log.warn("jiangyi watchdog OPEN pullFailed changed during notify sessionId={}; retry next sweep",
+                        p.sessionId());
+                continue;
+            }
         }
     }
 

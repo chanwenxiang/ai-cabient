@@ -354,6 +354,7 @@ public class WarehouseService {
      */
     @Transactional
     public void adjustStocktake(StocktakeAdjustCommand command) {
+        // CONCURRENCY: 批次 Redis 锁 + 总仓/货位行 FOR UPDATE，盘点差量与两账更新同临界区。
         String wh = resolveWarehouseId(command.warehouseId());
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         LotSpec lot = command.lot();
@@ -371,7 +372,11 @@ public class WarehouseService {
                         return n;
                     });
             int current = Math.max(0, inv.getQuantity());
-            int delta = command.countedQty() - current;
+            int binCurrent = binStockRepository
+                    .findByBinIdAndSkuIdAndBatchNoForUpdate(command.binId(), lot.skuId(), lot.batchNo())
+                    .map(row -> Math.max(0, row.getQuantity()))
+                    .orElse(0);
+            int delta = command.countedQty() - binCurrent;
             if (delta == 0) {
                 return null;
             }
@@ -385,7 +390,11 @@ public class WarehouseService {
                                 + " 表示" + (delta < 0 ? "盘亏" : "盘盈")
                                 + "，但分类是 " + command.diffReason() + "）");
             }
-            inv.setQuantity(current + delta);
+            int newTotal = addExactQuantity(current, delta);
+            if (newTotal < 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "盘点后总仓库存超出有效范围");
+            }
+            inv.setQuantity(newTotal);
             if (inv.getProductionDate() == null) inv.setProductionDate(lot.productionDate());
             if (inv.getExpiryDate() == null) inv.setExpiryDate(lot.expiryDate());
             inventoryRepository.save(inv);
@@ -1024,7 +1033,7 @@ public class WarehouseService {
             deductWarehouseStock(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(), line.getQuantity());
             recordWarehouseMovement(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(),
                     new MovementSpec("OUTBOUND_SHIP", -line.getQuantity(), "WAREHOUSE_OUTBOUND",
-                            String.valueOf(outboundId), operatorId, line.getBinId()));
+                            String.valueOf(outboundId), operatorId, line.getBinId(), line.getLineId()));
             deductBinStock(line);
             line.setHandoverStatus(IN_TRANSIT);
             outboundLineRepository.save(line);
@@ -1060,6 +1069,7 @@ public class WarehouseService {
 
     private void addBinStock(Long binId, String skuId, String batchNo,
                              LocalDate productionDate, LocalDate expiryDate, int qty) {
+        // CONCURRENCY: 调用方持批次/货位锁，本行 FOR UPDATE 后累加，Math.addExact 防溢出。
         WarehouseBinStock row = binStockRepository
                 .findByBinIdAndSkuIdAndBatchNoForUpdate(binId, skuId, batchNo)
                 .orElseGet(() -> {
@@ -1072,7 +1082,7 @@ public class WarehouseService {
                     created.setQuantity(0);
                     return created;
                 });
-        row.setQuantity(row.getQuantity() + qty);
+        row.setQuantity(addExactQuantity(row.getQuantity(), qty));
         if (productionDate != null) row.setProductionDate(productionDate);
         if (expiryDate != null) row.setExpiryDate(expiryDate);
         row.setUpdatedAt(Instant.now());
@@ -1092,6 +1102,7 @@ public class WarehouseService {
     }
 
     private void restoreBinStock(WarehouseOutboundLine line) {
+        // CONCURRENCY: 调用方持出库单锁，货位库存行 FOR UPDATE 后恢复，Math.addExact 防溢出。
         if (line.getBinId() == null) {
             return;
         }
@@ -1100,7 +1111,7 @@ public class WarehouseService {
                         line.getBinId(), line.getSkuId(), line.getBatchNo())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                         "货位库存行缺失，无法回仓恢复"));
-        row.setQuantity(row.getQuantity() + line.getQuantity());
+        row.setQuantity(addExactQuantity(row.getQuantity(), line.getQuantity()));
         row.setUpdatedAt(Instant.now());
         binStockRepository.save(row);
     }
@@ -1170,11 +1181,18 @@ public class WarehouseService {
         String device = deviceId.trim();
         List<WarehouseOutboundLine> deviceLines =
                 outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(outboundId, device);
-        assertDeviceLinesNotHandedOver(deviceLines);
+        List<WarehouseOutboundLine> activeDeviceLines = deviceLines.stream()
+                .filter(line -> !STATUS_CANCELLED.equals(line.getHandoverStatus()))
+                .toList();
+        assertDeviceLinesNotHandedOver(activeDeviceLines);
+        if (activeDeviceLines.isEmpty()) {
+            maybeFinalizeOutboundCancellation(outbound, outboundId, deviceLines);
+            return;
+        }
         if (SHIPPED.equals(outbound.getStatus())) {
-            cancelShippedDeviceLines(outbound, deviceLines, device, outboundId, operatorId);
+            cancelShippedDeviceLines(outbound, activeDeviceLines, device, outboundId, operatorId);
         } else {
-            markDeviceLinesCancelled(deviceLines);
+            markDeviceLinesCancelled(activeDeviceLines);
         }
         maybeFinalizeOutboundCancellation(outbound, outboundId, deviceLines);
     }
@@ -1205,7 +1223,7 @@ public class WarehouseService {
                         null, line.getExpiryDate(), line.getQuantity());
                 recordWarehouseMovement(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(),
                         new MovementSpec("OUTBOUND_CANCEL", line.getQuantity(), "WAREHOUSE_OUTBOUND",
-                                String.valueOf(outboundId), operatorId));
+                                String.valueOf(outboundId), operatorId, line.getBinId(), line.getLineId()));
                 restoreBinStock(line);
             }
             line.setHandoverStatus(STATUS_CANCELLED);
@@ -1682,6 +1700,7 @@ public class WarehouseService {
 
     private void addWarehouseStock(String warehouseId, String skuId, String batchNo,
                                    LocalDate productionDate, LocalDate expiryDate, int qty) {
+        // CONCURRENCY: 批次 Redis 锁 + 总仓行 FOR UPDATE，累加与流水同事务，Math.addExact 防溢出。
         runWithStockLock(warehouseId, skuId, batchNo, () -> {
             WarehouseInventory inv = inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, batchNo)
                     .orElseGet(() -> {
@@ -1693,7 +1712,7 @@ public class WarehouseService {
                         n.setExpiryDate(expiryDate);
                         return n;
                     });
-            inv.setQuantity(inv.getQuantity() + qty);
+            inv.setQuantity(addExactQuantity(inv.getQuantity(), qty));
             if (productionDate != null) inv.setProductionDate(productionDate);
             if (expiryDate != null) inv.setExpiryDate(expiryDate);
             inventoryRepository.save(inv);
@@ -1742,14 +1761,20 @@ public class WarehouseService {
         entity.setDeltaQty(movement.deltaQty());
         entity.setRefType(movement.refType());
         entity.setRefId(movement.refId());
+        entity.setOutboundLineId(movement.outboundLineId());
         entity.setOperatorId(movement.operatorId());
         movementRepository.save(entity);
     }
 
     private record MovementSpec(String movementType, int deltaQty, String refType, String refId,
-                                Long operatorId, Long binId) {
+                                Long operatorId, Long binId, Long outboundLineId) {
+        private MovementSpec(String movementType, int deltaQty, String refType, String refId,
+                             Long operatorId, Long binId) {
+            this(movementType, deltaQty, refType, refId, operatorId, binId, null);
+        }
+
         private MovementSpec(String movementType, int deltaQty, String refType, String refId, Long operatorId) {
-            this(movementType, deltaQty, refType, refId, operatorId, null);
+            this(movementType, deltaQty, refType, refId, operatorId, null, null);
         }
     }
 
@@ -2213,6 +2238,14 @@ public class WarehouseService {
 
     private static ResponseStatusException notFound(String what) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, what + " not found");
+    }
+
+    private static int addExactQuantity(int current, int delta) {
+        try {
+            return Math.addExact(current, delta);
+        } catch (ArithmeticException e) {
+            throw badRequest("库存数量超出有效范围");
+        }
     }
 
     private static ResponseStatusException badRequest(String msg) {

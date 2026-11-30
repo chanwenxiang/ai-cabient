@@ -9,11 +9,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.Duration;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -52,6 +55,52 @@ public class DeviceCommandTracker {
     /** 待 ACK 命令索引：score = publishedAtMs，超时用 ZRANGEBYSCORE（B-20，避免全量 SCAN） */
     private static final String PENDING_ZSET = KEY_PREFIX + "pending-z";
     private static final long KEY_TTL_SECONDS = 3600L;
+
+    private static final RedisScript<String> ACK_STATE_SCRIPT = new DefaultRedisScript<>("""
+            local status = redis.call('HGET', KEYS[1], 'status')
+            local registeredDevice = redis.call('HGET', KEYS[1], 'deviceId')
+            local expectedDevice = ARGV[1]
+            if expectedDevice ~= '' and registeredDevice ~= '' and registeredDevice ~= expectedDevice then
+              return 'MISMATCH'
+            end
+            local success = ARGV[2]
+            local now = ARGV[3]
+            local commandId = ARGV[4]
+            local ttl = ARGV[5]
+            if not status then
+              local unknownStatus = success == '1' and 'ACKED_UNKNOWN' or 'FAILED_UNKNOWN'
+              redis.call('HSET', KEYS[1], 'commandId', commandId, 'deviceId', '', 'sessionId', '',
+                         'status', unknownStatus, 'success', success, 'publishedAtMs', '', 'updatedAtMs', now)
+              redis.call('EXPIRE', KEYS[1], ttl)
+              redis.call('ZREM', KEYS[2], commandId)
+              return unknownStatus
+            end
+            if status == 'PENDING' then
+              local nextStatus = success == '1' and 'ACKED' or 'FAILED'
+              redis.call('HSET', KEYS[1], 'status', nextStatus, 'success', success, 'updatedAtMs', now)
+              redis.call('ZREM', KEYS[2], commandId)
+              return nextStatus
+            end
+            local nextStatus = 'DUPLICATE_ACK'
+            if status == 'TIMEOUT' then
+              nextStatus = success == '1' and 'LATE_ACK' or 'LATE_FAILED_ACK'
+            end
+            redis.call('HSET', KEYS[1], 'status', nextStatus, 'success', success, 'updatedAtMs', now)
+            redis.call('ZREM', KEYS[2], commandId)
+            return nextStatus
+            """, String.class);
+
+    private static final RedisScript<String> TIMEOUT_STATE_SCRIPT = new DefaultRedisScript<>("""
+            local status = redis.call('HGET', KEYS[1], 'status')
+            if status ~= 'PENDING' then
+              return '0'
+            end
+            redis.call('HSET', KEYS[1], 'status', 'TIMEOUT', 'success', '0', 'updatedAtMs', ARGV[2])
+            redis.call('EXPIRE', KEYS[1], ARGV[3])
+            redis.call('ZREM', KEYS[2], ARGV[1])
+            local sessionId = redis.call('HGET', KEYS[1], 'sessionId')
+            return '1|' .. (sessionId or '')
+            """, String.class);
 
     private final Map<String, PendingCommand> pending = new ConcurrentHashMap<>();
     private final Map<String, CommandStatus> recent = new ConcurrentHashMap<>();
@@ -395,37 +444,38 @@ public class DeviceCommandTracker {
     }
 
     private boolean recordAckRedis(String commandId, boolean success, String expectedDeviceId) {
-        CommandStatus existing = readStatus(commandId);
-        if (existing != null && deviceMismatch(existing.deviceId(), expectedDeviceId)) {
-            log.warn("ACK deviceId mismatch, ignored commandId={} registered={} from={}",
-                    commandId, existing.deviceId(), expectedDeviceId);
+        long now = Instant.now().toEpochMilli();
+        String nextStatus = redis.execute(ACK_STATE_SCRIPT,
+                List.of(KEY_PREFIX + commandId, PENDING_ZSET),
+                nz(expectedDeviceId), success ? "1" : "0", String.valueOf(now), commandId,
+                String.valueOf(KEY_TTL_SECONDS));
+        if (nextStatus == null) {
+            throw new IllegalStateException("redis command ack state unconfirmed");
+        }
+        if ("MISMATCH".equals(nextStatus)) {
+            log.warn("ACK deviceId mismatch, ignored commandId={} from={}", commandId, expectedDeviceId);
             return false;
         }
-        long now = Instant.now().toEpochMilli();
-        CommandStatus next;
-        if (existing == null) {
+        if (ACKED.equals(nextStatus)) {
+            metrics.recordCommandAckSuccess();
+        } else if (CabinetConstants.ORDER_STATUS_FAILED.equals(nextStatus)) {
+            metrics.recordCommandAckFailure();
+        } else if ("ACKED_UNKNOWN".equals(nextStatus) || "FAILED_UNKNOWN".equals(nextStatus)) {
             metrics.recordCommandAckUnknown();
-            log.warn("received ACK for unknown commandId={} success={}", commandId, success);
-            next = new CommandStatus(commandId, null, null,
-                    success ? "ACKED_UNKNOWN" : "FAILED_UNKNOWN", success, null, now);
-        } else if (isTerminal(existing.status())) {
-            String status = resolveRepeatedAckStatus(existing.status(), success);
-            log.info("received repeated ACK commandId={} previousStatus={} success={}",
-                    commandId, existing.status(), success);
-            next = new CommandStatus(commandId, existing.deviceId(), existing.sessionId(),
-                    status, success, existing.publishedAtMs(), now);
-        } else {
-            next = new CommandStatus(commandId, existing.deviceId(), existing.sessionId(),
-                    success ? ACKED : CabinetConstants.ORDER_STATUS_FAILED, success, existing.publishedAtMs(), now);
-            if (success) {
-                metrics.recordCommandAckSuccess();
-            } else {
-                metrics.recordCommandAckFailure();
-            }
-            log.info("device command ACK commandId={} device={} session={} success={}",
-                    commandId, existing.deviceId(), existing.sessionId(), success);
         }
-        writeStatus(next);
+        CommandStatus current = readStatus(commandId);
+        if (current == null) {
+            log.warn("received ACK commandId={} success={} status={}", commandId, success, nextStatus);
+            return true;
+        }
+        if (isTerminal(nextStatus) && !ACKED.equals(nextStatus)
+                && !CabinetConstants.ORDER_STATUS_FAILED.equals(nextStatus)) {
+            log.info("received repeated ACK commandId={} success={} status={}",
+                    commandId, success, nextStatus);
+        } else {
+            log.info("device command ACK commandId={} device={} session={} success={} status={}",
+                    commandId, current.deviceId(), current.sessionId(), success, nextStatus);
+        }
         return true;
     }
 
@@ -561,12 +611,16 @@ public class DeviceCommandTracker {
 
     /** 超时处置公共尾：写 TIMEOUT 状态 + 计数 + 告警日志 + 异步回调 trade。 */
     private void processExpiry(CommandStatus status, long now) {
-        writeStatus(new CommandStatus(status.commandId(), status.deviceId(), status.sessionId(),
-                TIMEOUT, false, status.publishedAtMs(), now));
+        String result = redis.execute(TIMEOUT_STATE_SCRIPT,
+                List.of(KEY_PREFIX + status.commandId(), PENDING_ZSET),
+                status.commandId(), String.valueOf(now), String.valueOf(KEY_TTL_SECONDS));
+        if (result == null || !result.startsWith("1|")) {
+            return;
+        }
         metrics.recordCommandAckTimeout();
         log.warn("device command ACK timeout commandId={} device={} session={}",
                 status.commandId(), status.deviceId(), status.sessionId());
-        notifyOpenDoorTimeoutAsync(status.sessionId());
+        notifyOpenDoorTimeoutAsync(result.substring(2));
     }
 
     private void writeStatus(CommandStatus status) {

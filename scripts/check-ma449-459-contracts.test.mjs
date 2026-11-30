@@ -74,9 +74,20 @@ const negativeCases = [
     'closeDetail',
     (s) =>
       s.replace(
-        'int[] shipShares = apportionByLineQuantity(totalShip, lines);',
-        'int[] shipShares = new int[lines.size()];'
+        'totalShip - matchedShip, lines, shipQtyByLine',
+        'totalShip - matchedShip, shipLines, shipQtyByLine'
       )
+  ],
+  [
+    'MA-459',
+    'closeDetail',
+    (s) => s.replace('lineIndexes.get(movement.getOutboundLineId())', 'lineIndexes.get(0L)')
+  ],
+  [
+    'MA-459',
+    'closeDetail',
+    (s) =>
+      s.replace('lines.get(i).getQuantity() - matchedQtyByLine[i]', 'lines.get(i).getQuantity()')
   ],
   ['MA-460', 'payoutNotify', (s) => s.replace('notifyService.parseAndVerify(', 'verifyOrRelease(')],
   [
@@ -129,4 +140,6 @@ const commentDecoy = {
   modelPush: sources.modelPush.replace('commandTracker.register(', '// commandTracker.register(')
 };
 assert.ok(findMa449459Violations(commentDecoy).length > 0, '注释不能冒充真实登记');
-console.log('check-ma449-459-contracts.test: 1 正向 + 18 负向 + 1 注释反例通过');
+console.log(
+  `check-ma449-459-contracts.test: 1 正向 + ${negativeCases.length} 负向 + 1 注释反例通过`
+);

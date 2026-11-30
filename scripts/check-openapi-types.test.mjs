@@ -91,7 +91,39 @@ rmSync(openapiPath);
 r = await runGate();
 check('openapi.ts 缺失 → exit 1', r.code === 1 && r.out.includes('missing'), `exit=${r.code}`);
 
-// 5) 沙箱清理 + 真实树未被改动（门禁脚本与生成物逐字节相等）
+// 5) 月结调整 Schema 名碰撞必须红：唯一名被改回通用 CreateRequest 即契约失效
+sandboxCopy();
+writeFileSync(
+  openapiPath,
+  readFileSync(openapiPath, 'utf8').replaceAll(
+    'SettlementBillAdjustmentCreateRequest',
+    'CreateRequest'
+  )
+);
+r = await runGate();
+check(
+  '月结调整唯一 Schema 被碰撞 → exit 1',
+  r.code === 1 && r.out.includes('SettlementBillAdjustmentCreateRequest'),
+  `exit=${r.code} ${r.out.slice(-300)}`
+);
+
+// 6) 风控运行阈值必须为 required：primitive int 的 @Min 不会让 springdoc 标必填
+sandboxCopy();
+writeFileSync(
+  openapiPath,
+  readFileSync(openapiPath, 'utf8').replace(
+    'maxDisputesPer7Days: number;',
+    'maxDisputesPer7Days?: number;'
+  )
+);
+r = await runGate();
+check(
+  '风控阈值 required 被降为 optional → exit 1',
+  r.code === 1 && r.out.includes('maxDisputesPer7Days must be required'),
+  `exit=${r.code} ${r.out.slice(-300)}`
+);
+
+// 7) 沙箱清理 + 真实树未被改动（门禁脚本与生成物逐字节相等）
 rmSync(SANDBOX, { recursive: true, force: true });
 check('沙箱已删除', !existsSync(SANDBOX));
 check(

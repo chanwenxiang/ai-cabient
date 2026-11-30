@@ -6,6 +6,7 @@ import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.api.support.MerchantPortalControllerSupport;
 import com.aicabinet.trade.api.dto.SatelliteSkuOptionDto;
+import com.aicabinet.trade.config.AuthProperties;
 import com.aicabinet.trade.config.WeChatPayProperties;
 import com.aicabinet.trade.domain.JiangyiSkuJiangyiLink;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.PhoneCapturePolicy;
@@ -66,6 +67,7 @@ public class MerchantPortalController {
     /** MA-407 确认收款：下发 mchId/appId 供小程序拉起微信确认页（必须是建单时那一对）。 */
     private final WeChatPayProperties wxPayProperties;
     private final WeChatOfficialAccountBindingService officialAccountBindingService;
+    private final AuthProperties authProperties;
 
     public MerchantPortalController(MerchantPortalService merchantPortalService,
                                     MerchantPortalControllerSupport support,
@@ -78,7 +80,8 @@ public class MerchantPortalController {
                                     JiangyiPhoneCaptureService jiangyiPhoneCaptureService,
                                     AdminAuditService auditService,
                                     WeChatPayProperties wxPayProperties,
-                                    WeChatOfficialAccountBindingService officialAccountBindingService) {
+                                    WeChatOfficialAccountBindingService officialAccountBindingService,
+                                    AuthProperties authProperties) {
         this.merchantPortalService = merchantPortalService;
         this.support = support;
         this.procurementService = procurementService;
@@ -91,6 +94,7 @@ public class MerchantPortalController {
         this.auditService = auditService;
         this.wxPayProperties = wxPayProperties;
         this.officialAccountBindingService = officialAccountBindingService;
+        this.authProperties = authProperties;
     }
 
     @GetMapping("/me")
@@ -930,10 +934,13 @@ public class MerchantPortalController {
 
     @RequiresPermissions("merchant:portal:access")
     @PostMapping("/notify/official-account/bind-ticket")
-    public ApiResponse<WeChatOfficialBindTicketDto> officialAccountBindTicket(HttpServletRequest request) {
+    public ApiResponse<WeChatOfficialBindTicketDto> officialAccountBindTicket(HttpServletRequest request,
+                                                                               HttpServletResponse response) {
         Long userId = userId(request);
+        String browserNonce = WeChatOfficialBindingCookie.issue();
         WeChatOfficialBindTicketDto ticket = officialAccountBindingService.createTicket(userId,
-                com.aicabinet.trade.wechat.MiniAppTarget.MERCHANT);
+                com.aicabinet.trade.wechat.MiniAppTarget.MERCHANT, browserNonce);
+        WeChatOfficialBindingCookie.add(response, browserNonce, authProperties.cookieSecure());
         auditService.appendLog(userId, "MERCHANT_NOTIFY_OFFICIAL_BIND_TICKET", "MERCHANT_NOTIFY",
                 String.valueOf(userId), "申请服务号通知授权票据");
         return ApiResponse.ok(ticket);

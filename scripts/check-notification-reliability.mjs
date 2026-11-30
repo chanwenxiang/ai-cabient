@@ -116,6 +116,12 @@ export function notificationReliabilityProblems(src) {
   if (!dltListener.includes('requeueFromDlt(')) {
     problems.push('DLT 收口未回置 outbox 行：markSent 后渠道级失败的通知依然永久丢失');
   }
+  if (
+    !dltListener.includes('row = findByKeyWithBoundedRetry(') ||
+    !dltListener.includes('NOTIFICATION_DISPATCH_DLT_LOOKUP_FAIL')
+  ) {
+    problems.push('DLT 查行未做有界重试与独立告警：一次 DB 抖动就会丢掉回置机会');
+  }
   if (!dltListener.includes('sendAfterCommit(')) {
     problems.push('DLT 收口缺运营告警：死信只能靠翻日志发现');
   }

@@ -196,8 +196,16 @@ export function findMa449459Violations(input) {
 
   requireAll(problems, 'MA-459', sources.closeDetail || '', [
     'Map<String, List<WarehouseOutboundLine>> lineByKey',
-    'int[] shipShares = apportionByLineQuantity(totalShip, lines);',
-    'int[] cancelShares = apportionByLineQuantity(totalCancel, lines);',
+    'Map<Long, Integer> lineIndexes = new HashMap<>();',
+    'Integer index = movement.getOutboundLineId() == null',
+    'lineIndexes.get(movement.getOutboundLineId())',
+    'int[] shipQtyByLine = new int[lines.size()];',
+    'int[] cancelQtyByLine = new int[lines.size()];',
+    'int[] shipFallback = apportionByRemainingCapacity(',
+    'totalShip - matchedShip, lines, shipQtyByLine',
+    'int[] cancelFallback = apportionByRemainingCapacity(',
+    'totalCancel - matchedCancel, cancelLines, matchedCancelByTarget',
+    'lines.get(i).getQuantity() - matchedQtyByLine[i]',
     'String deviceId = blankToNull(line.getDeviceId());'
   ]);
   requireAll(problems, 'MA-460/nonce解析', sources.payNotify || '', [
