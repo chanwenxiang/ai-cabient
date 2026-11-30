@@ -167,6 +167,30 @@ class PayoutAccountLineOwnerGuardTest {
     }
 
     @Test
+    void alipayPhoneNumber_rejected() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.create(
+                "MERCHANT", "MCH-DEFAULT",
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", "张三", "13800138000",
+                true, 1L));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("16 位用户 ID"));
+        verify(accountMapper, never()).insert(any(PayoutAccount.class));
+    }
+
+    @Test
+    void alipayUidWithout2088Prefix_rejected() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.create(
+                "MERCHANT", "MCH-DEFAULT",
+                "PAYEE_TYPE_PERSONAL", "ALIPAY", "张三", "1234567890123456",
+                true, 1L));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("2088"));
+        verify(accountMapper, never()).insert(any(PayoutAccount.class));
+    }
+
+    @Test
     void merchantOwner_notGuarded() {
         // MERCHANT 主体的法人一致性待拍板另接——本守卫不拦（保持既有行为）
         lenient().when(accountMapper.findActiveByOwner(eq("MERCHANT"), eq("MCH-DEFAULT"))).thenReturn(List.of());

@@ -4,7 +4,9 @@ import com.aicabinet.trade.config.AlipayPayoutProperties;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.alipay.api.AlipayApiException;
 import com.alipay.api.AlipayClient;
+import com.alipay.api.domain.AlipayFundTransCommonQueryModel;
 import com.alipay.api.domain.AlipayFundTransUniTransferModel;
+import com.alipay.api.request.AlipayFundTransCommonQueryRequest;
 import com.alipay.api.request.AlipayFundTransUniTransferRequest;
 import com.alipay.api.response.AlipayFundTransCommonQueryResponse;
 import com.alipay.api.response.AlipayFundTransUniTransferResponse;
@@ -141,8 +143,31 @@ class AlipayTransferClientTest {
         assertEquals("MW0000000042", model.getOutBizNo());
         assertEquals("1.23", model.getTransAmount());
         assertEquals("TRANS_ACCOUNT_NO_PWD", model.getProductCode());
-        assertEquals("ALIPAY_LOGON_ID", model.getPayeeInfo().getIdentityType());
+        assertEquals("业务结算", model.getTransferSceneName());
+        assertEquals(1, model.getTransferSceneReportInfos().size());
+        assertEquals("结算款项名称", model.getTransferSceneReportInfos().get(0).getInfoType());
+        assertEquals("商户货款结算", model.getTransferSceneReportInfos().get(0).getInfoContent());
+        assertEquals("ALIPAY_USER_ID", model.getPayeeInfo().getIdentityType());
         assertEquals("2088000000000001", model.getPayeeInfo().getIdentity());
+    }
+
+    @Test
+    void transfer_commissionSceneUsesRequiredReportInfo() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(true, "SUCCESS", "ORDER-1", null));
+        PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
+                42L, "MW0000000042", "PAYEE_TYPE_PERSONAL", "张三",
+                "2088000000000001", 123L, "线长提现", "佣金报酬");
+
+        client.transfer(command);
+
+        ArgumentCaptor<AlipayFundTransUniTransferRequest> captor =
+                ArgumentCaptor.forClass(AlipayFundTransUniTransferRequest.class);
+        org.mockito.Mockito.verify(alipayClient).certificateExecute(captor.capture());
+        AlipayFundTransUniTransferModel model = (AlipayFundTransUniTransferModel) captor.getValue().getBizModel();
+        assertEquals("佣金报酬", model.getTransferSceneName());
+        assertEquals("佣金报酬说明", model.getTransferSceneReportInfos().get(0).getInfoType());
+        assertEquals("线长佣金分成", model.getTransferSceneReportInfos().get(0).getInfoContent());
     }
 
     @Test
@@ -189,6 +214,19 @@ class AlipayTransferClientTest {
     }
 
     @Test
+    void transfer_invalidAlipayUidRejectedBeforeChannelCall() {
+        PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
+                42L, "MW0000000042", "PAYEE_TYPE_PERSONAL", "张三",
+                "13800138000", 123L, "提现 MW42", "业务结算");
+
+        PayoutChannel.PayoutResult result = client.transfer(command);
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("16 位用户 ID"));
+        Mockito.verifyNoInteractions(alipayClient);
+    }
+
+    @Test
     void query_mapsTerminalAndDealingStates() throws Exception {
         AlipayFundTransCommonQueryResponse success = new AlipayFundTransCommonQueryResponse();
         success.setCode("10000");
@@ -206,6 +244,27 @@ class AlipayTransferClientTest {
         assertTrue(paid.orElseThrow().success());
         assertFalse(pending.orElseThrow().success());
         assertFalse(pending.orElseThrow().failed());
+    }
+
+    @Test
+    void query_sendsRequiredProductAndScene() throws Exception {
+        AlipayFundTransCommonQueryResponse response = new AlipayFundTransCommonQueryResponse();
+        response.setCode("10000");
+        response.setStatus("SUCCESS");
+        response.setOrderId("ORDER-1");
+        when(alipayClient.certificateExecute(any(AlipayFundTransCommonQueryRequest.class)))
+                .thenReturn(response);
+
+        client.queryBill("MW0000000042");
+
+        ArgumentCaptor<AlipayFundTransCommonQueryRequest> captor =
+                ArgumentCaptor.forClass(AlipayFundTransCommonQueryRequest.class);
+        Mockito.verify(alipayClient).certificateExecute(captor.capture());
+        AlipayFundTransCommonQueryModel model =
+                (AlipayFundTransCommonQueryModel) captor.getValue().getBizModel();
+        assertEquals("MW0000000042", model.getOutBizNo());
+        assertEquals("TRANS_ACCOUNT_NO_PWD", model.getProductCode());
+        assertEquals("DIRECT_TRANSFER", model.getBizScene());
     }
 
     /** WA-065：同配置指纹下打款+查单复用同一 client（newClient 只构建一次）。 */
@@ -263,6 +322,6 @@ class AlipayTransferClientTest {
 
     private static PayoutChannel.PayoutCommand command() {
         return new PayoutChannel.PayoutCommand(42L, "MW0000000042", "PAYEE_TYPE_PERSONAL", "张三",
-                "2088000000000001", 123L, "提现 MW42");
+                "2088000000000001", 123L, "提现 MW42", "业务结算");
     }
 }

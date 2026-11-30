@@ -56,7 +56,7 @@ class WeChatPayoutChannelTest {
 
     private PayoutChannel.PayoutCommand command(long cents, String openid, String idemKey) {
         return new PayoutChannel.PayoutCommand(1L, idemKey, PayoutConstants.PAYEE_TYPE_PERSONAL,
-                "产文祥", openid, cents, "提现 X");
+                "产文祥", openid, cents, "提现 X", null);
     }
 
     // ============ 免确认模式（AUTHORIZED）============
