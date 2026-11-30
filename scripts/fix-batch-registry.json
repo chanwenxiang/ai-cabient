@@ -4773,6 +4773,46 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "549b0f31",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-499 设备详情改价按元输入",
+          "files": [
+            "clients/admin-vue/src/views/devices/DeviceDetailView.vue",
+            "clients/admin-vue/src/views/devices/DeviceDetailView.price-unit.test.ts",
+            "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md",
+            "docs/module-audit/ISSUES.md",
+            "docs/production-launch-checklist.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "04339634",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-500 WS 持续离线异常补报",
+          "files": [
+            "docs/GO_LIVE_ACCEPTANCE_2026-11-22.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md",
+            "docs/module-audit/ISSUES.md",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DeviceInfoMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DevicePresenceService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/DevicePresenceServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ]
 }
