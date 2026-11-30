@@ -3420,4 +3420,10 @@ page {
   display: flex;
   flex-direction: column;
 }
+/* #ifdef MP-ALIPAY */
+/* 支付宝端 page 高度不参与百分比链，落地页须显式撑满视口。 */
+.page-root.is-landing {
+  height: 100vh;
+}
+/* #endif */
 </style>

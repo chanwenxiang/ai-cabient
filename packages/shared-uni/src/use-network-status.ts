@@ -1,4 +1,5 @@
 import { readonly, ref } from 'vue';
+import { getRuntimeApi } from './runtime-api';
 
 /**
  * 三端统一断网状态（consumer-mp / merchant-mp / admin-vue 共用）。
@@ -32,7 +33,7 @@ let winOnline: (() => void) | null = null;
 let winOffline: (() => void) | null = null;
 
 function getUniNetApi(): UniNetApi | null {
-  const u = (globalThis as Record<string, unknown>).uni as UniNetApi | undefined;
+  const u = getRuntimeApi('uni') as UniNetApi | undefined;
   if (
     u &&
     typeof u.getNetworkType === 'function' &&

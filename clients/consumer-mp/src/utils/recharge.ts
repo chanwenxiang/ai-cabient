@@ -1,4 +1,5 @@
 import { consumerApi } from '@/utils/consumer-api';
+import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { showError, showSuccess } from '@/utils/notify';
 
 const PENDING_RECHARGE_KEY = 'pending_recharge_order_id';
@@ -204,16 +205,16 @@ export async function runWeChatRecharge(
  */
 export function invokeAlipayTradePay(tradeNo: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const myApi = globalThis as unknown as {
-      my?: {
-        tradePay?: (options: {
-          tradeNO?: string;
-          success?: (res: { resultCode?: string; memo?: string }) => void;
-          fail?: () => void;
-        }) => void;
-      };
-    };
-    const tradePay = myApi.my?.tradePay;
+    const myApi = getRuntimeApi('my') as
+      | {
+          tradePay?: (options: {
+            tradeNO?: string;
+            success?: (res: { resultCode?: string; memo?: string }) => void;
+            fail?: () => void;
+          }) => void;
+        }
+      | undefined;
+    const tradePay = myApi?.tradePay;
     if (typeof tradePay !== 'function') {
       reject(new Error('当前环境不支持支付宝支付'));
       return;

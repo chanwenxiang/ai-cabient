@@ -363,6 +363,7 @@ import {
   fmtMoney
 } from '@aicabinet/shared-uni/format';
 import { queryGet } from '@aicabinet/shared-uni/query';
+import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
 import type { AccountDto, OrderDetailDto } from '@aicabinet/shared-types';
 import { payChannelSelectEnabled, seedConsumerFlags } from '@/utils/feature-flags';
@@ -521,11 +522,12 @@ function resolveOrderId(opt?: Record<string, string | undefined>): string {
   const merged = { ...currentPageOptions(), ...opt };
   const fromOpt = String(merged.orderId || merged.id || '').trim();
   if (fromOpt) return fromOpt;
-  if (globalThis.location != null) {
+  const location = getRuntimeApi('location') as { hash?: string; search?: string } | undefined;
+  if (location != null) {
     try {
-      const hash = String(globalThis.location.hash || '');
+      const hash = String(location.hash || '');
       const hashQuery = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '';
-      const search = String(globalThis.location.search || '').replace(/^\?/, '');
+      const search = String(location.search || '').replace(/^\?/, '');
       const fromUrl =
         queryGet(hashQuery || search, 'orderId') || queryGet(hashQuery || search, 'id');
       if (fromUrl.trim()) return fromUrl.trim();

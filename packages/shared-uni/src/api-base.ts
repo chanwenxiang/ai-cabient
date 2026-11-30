@@ -9,7 +9,7 @@ const isH5DevBrowser =
   import.meta.env.DEV &&
   typeof window !== 'undefined' &&
   typeof navigator !== 'undefined' &&
-  !/miniProgram|miniprogram/i.test(navigator.userAgent);
+  !/miniProgram|miniprogram|AlipayClient|AlipayIDE|AliApp/i.test(navigator.userAgent);
 
 /** 开发缺省基址；勿把字面量写进生产包（微信「敏感信息」扫描） */
 const devFallback = import.meta.env.DEV ? 'http://127.0.0.1:8080' : '';

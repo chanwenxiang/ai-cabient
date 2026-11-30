@@ -152,6 +152,25 @@ class AlipayTransferClientTest {
     }
 
     @Test
+    void transfer_alipayOpenIdUsesOpenIdIdentityType() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(true, "SUCCESS", "ORDER-OPENID", null));
+        PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
+                42L, "MW0000000043", "PAYEE_TYPE_PERSONAL", "张三",
+                "079gh_5Lno40pr1ZgI5oynXHf5bO6eQqrojeVWzK_dUw-s0", 123L, "提现 MW43", "业务结算");
+
+        client.transfer(command);
+
+        ArgumentCaptor<AlipayFundTransUniTransferRequest> captor =
+                ArgumentCaptor.forClass(AlipayFundTransUniTransferRequest.class);
+        org.mockito.Mockito.verify(alipayClient).certificateExecute(captor.capture());
+        AlipayFundTransUniTransferModel model = (AlipayFundTransUniTransferModel) captor.getValue().getBizModel();
+        assertEquals("ALIPAY_OPEN_ID", model.getPayeeInfo().getIdentityType());
+        assertEquals("079gh_5Lno40pr1ZgI5oynXHf5bO6eQqrojeVWzK_dUw-s0",
+                model.getPayeeInfo().getIdentity());
+    }
+
+    @Test
     void transfer_commissionSceneUsesRequiredReportInfo() throws Exception {
         when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
                 .thenReturn(response(true, "SUCCESS", "ORDER-1", null));

@@ -2,6 +2,7 @@ import type { LoginResponse } from '@aicabinet/shared-types';
 import { clearDictOverrides } from '@aicabinet/shared-dict';
 import { localizeApiMessage } from '@aicabinet/shared-uni/format';
 import { parseQuery, queryGet, toQuery } from '@aicabinet/shared-uni/query';
+import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { loadRuntimeDict as sharedLoadRuntimeDict } from '@aicabinet/shared-uni/dict-runtime';
 import {
   createMpApiError,
@@ -56,7 +57,7 @@ function isConsumerH5Runtime() {
   return (
     typeof window !== 'undefined' &&
     typeof navigator !== 'undefined' &&
-    !/miniProgram|miniprogram/i.test(navigator.userAgent)
+    !/miniProgram|miniprogram|AlipayClient|AlipayIDE|AliApp/i.test(navigator.userAgent)
   );
 }
 
@@ -571,16 +572,16 @@ function wxLoginCode(): Promise<string> {
  */
 function alipayAuthCode(): Promise<string> {
   return new Promise((resolve, reject) => {
-    const myApi = globalThis as unknown as {
-      my?: {
-        getAuthCode?: (options: {
-          scopes?: string;
-          success?: (res: { authCode?: string }) => void;
-          fail?: () => void;
-        }) => void;
-      };
-    };
-    const getAuthCode = myApi.my?.getAuthCode;
+    const myApi = getRuntimeApi('my') as
+      | {
+          getAuthCode?: (options: {
+            scopes?: string;
+            success?: (res: { authCode?: string }) => void;
+            fail?: () => void;
+          }) => void;
+        }
+      | undefined;
+    const getAuthCode = myApi?.getAuthCode;
     if (typeof getAuthCode !== 'function') {
       reject(new Error('支付宝授权不可用'));
       return;
@@ -608,8 +609,19 @@ function shouldSkipSilentAuth() {
   return uni.getStorageSync(SKIP_SILENT_AUTH_KEY) === '1';
 }
 
-/** 竞品式静默登录：扫码进小程序即完成微信建档，无需先填手机号。主动退出后不再静默重建。 */
-export async function ensureConsumerAuth(opts?: { force?: boolean }): Promise<boolean> {
+let ensureAuthInFlight: Promise<boolean> | null = null;
+
+/** 竞品式静默登录：扫码进小程序即完成建档，无需先填手机号。主动退出后不再静默重建。 */
+export function ensureConsumerAuth(opts?: { force?: boolean }): Promise<boolean> {
+  if (ensureAuthInFlight) return ensureAuthInFlight;
+  const pending = ensureConsumerAuthOnce(opts).finally(() => {
+    ensureAuthInFlight = null;
+  });
+  ensureAuthInFlight = pending;
+  return pending;
+}
+
+async function ensureConsumerAuthOnce(opts?: { force?: boolean }): Promise<boolean> {
   if (isConsumerLoggedIn()) {
     const ok = await bootstrapConsumerSession();
     if (ok) return true;
@@ -698,10 +710,7 @@ function currentPagePath(): string {
   }
 }
 
-export function requireConsumerAuth(
-  message = '请先完成微信授权',
-  redirect?: string
-): Promise<boolean> {
+export function requireConsumerAuth(message = '请先完成授权', redirect?: string): Promise<boolean> {
   return ensureConsumerAuth().then(async (ok) => {
     if (!ok) {
       const target = redirect || currentPagePath();

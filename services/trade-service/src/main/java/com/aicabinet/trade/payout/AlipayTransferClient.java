@@ -31,6 +31,7 @@ public class AlipayTransferClient {
 
     private static final Logger log = LoggerFactory.getLogger(AlipayTransferClient.class);
     private static final Pattern ALIPAY_USER_ID_RE = Pattern.compile("^2088[0-9]{12}$");
+    private static final Pattern ALIPAY_OPEN_ID_RE = Pattern.compile("^(?=.*[A-Za-z_-])[A-Za-z0-9_-]{16,128}$");
     private static final Set<String> DEFINITE_REJECTIONS = Set.of(
             "PAYEE_NOT_EXIST",
             "PAYEE_ACCOUNT_STATUS_ERROR",
@@ -122,8 +123,15 @@ public class AlipayTransferClient {
     }
 
     public PayoutChannel.PayoutResult transfer(PayoutChannel.PayoutCommand command) {
-        if (command.accountNo() == null || !ALIPAY_USER_ID_RE.matcher(command.accountNo()).matches()) {
-            return PayoutChannel.PayoutResult.rejected("支付宝收款账号须为 2088 开头的 16 位用户 ID（UID）");
+        String accountNo = command.accountNo() == null ? "" : command.accountNo().trim();
+        String identityType;
+        if (ALIPAY_USER_ID_RE.matcher(accountNo).matches()) {
+            identityType = "ALIPAY_USER_ID";
+        } else if (ALIPAY_OPEN_ID_RE.matcher(accountNo).matches()) {
+            identityType = "ALIPAY_OPEN_ID";
+        } else {
+            return PayoutChannel.PayoutResult.rejected(
+                    "支付宝收款账号须为 2088 开头的 16 位用户 ID（UID）或支付宝 OpenID");
         }
         try {
             AlipayFundTransUniTransferModel model = new AlipayFundTransUniTransferModel();
@@ -137,8 +145,8 @@ public class AlipayTransferClient {
             model.setBusinessParams("{\"payer_show_name_use_alias\":\"true\"}");
             model.setTransAmount(BigDecimal.valueOf(command.netCents(), 2).toPlainString());
             Participant payee = new Participant();
-            payee.setIdentity(command.accountNo());
-            payee.setIdentityType("ALIPAY_USER_ID");
+            payee.setIdentity(accountNo);
+            payee.setIdentityType(identityType);
             payee.setName(command.accountName());
             model.setPayeeInfo(payee);
 

@@ -26,6 +26,7 @@
         <view v-if="!entryChannel" class="channel-pick">
           <text class="field-label">本次扫码渠道</text>
           <view class="channel-chips">
+            <!-- #ifndef MP-ALIPAY -->
             <text
               role="button"
               class="channel-chip"
@@ -33,6 +34,7 @@
               @click="pickedChannel = 'WECHAT'"
               >微信</text
             >
+            <!-- #endif -->
             <text
               role="button"
               class="channel-chip"
@@ -42,6 +44,7 @@
             >
           </view>
         </view>
+        <!-- #ifndef MP-ALIPAY -->
         <view v-if="showWechatSign" class="btn-slot">
           <app-button
             :loading="busy"
@@ -50,6 +53,7 @@
             @click="onSignPayScore"
           />
         </view>
+        <!-- #endif -->
         <view v-if="showAlipaySign" class="btn-slot">
           <app-button
             variant="alipay"
@@ -72,6 +76,7 @@
           <text v-if="balanceInsufficient" class="balance-warning">
             可用余额不足预授权 ¥{{ needYuan }}，请先充值或开通免密后再开门
           </text>
+          <!-- #ifndef MP-ALIPAY -->
           <view v-if="wechatPayLive || (devTools && wechatRechargeEnabled)" class="btn-slot">
             <app-button
               variant="wechat"
@@ -87,6 +92,7 @@
               @click="onWeChatRecharge"
             />
           </view>
+          <!-- #endif -->
           <view v-if="devTools && mockRechargeEnabled" class="btn-slot">
             <app-button
               variant="soft"
@@ -174,6 +180,9 @@ const wechatPayLive = ref(false);
 const payScoreSignEnabled = ref(false);
 const configPreauthCents = ref<number | null>(null);
 const pickedChannel = ref<EntryChannel | null>(normalizeEntryChannel(props.entryChannel));
+// #ifdef MP-ALIPAY
+pickedChannel.value = 'ALIPAY';
+// #endif
 
 watch(
   () => props.account,
@@ -185,6 +194,10 @@ watch(
 watch(
   () => props.entryChannel,
   (v) => {
+    // #ifdef MP-ALIPAY
+    pickedChannel.value = 'ALIPAY';
+    return;
+    // #endif
     const n = normalizeEntryChannel(v);
     if (n) pickedChannel.value = n;
   }

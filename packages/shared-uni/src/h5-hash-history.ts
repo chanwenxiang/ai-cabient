@@ -19,8 +19,8 @@ export function extractHistoryPathFromHash(hash: string): string | null {
  * 须在 uni-app 路由初始化前调用；index.html 内联脚本 + main.ts 双保险。
  */
 export function normalizeH5HashToHistory(): boolean {
-  if (typeof globalThis.location === 'undefined' || typeof history === 'undefined') return false;
-  const target = extractHistoryPathFromHash(globalThis.location.hash);
+  if (typeof location === 'undefined' || typeof history === 'undefined') return false;
+  const target = extractHistoryPathFromHash(location.hash);
   if (!target) return false;
   history.replaceState(history.state, '', target);
   return true;

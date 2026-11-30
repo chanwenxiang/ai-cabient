@@ -118,6 +118,9 @@
           </view>
           <text class="scan-cta-title">{{ opening ? '正在开门…' : '扫码开门' }}</text>
         </button>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="alipay-scan-hint">扫码开门 · 关门自动结算</text>
+        <!-- #endif -->
         <!-- 扩展功能 consumer.coupon_entry.enabled：券包入口前置到首页；默认关闭 ⇒ 不渲染 -->
         <view
           v-if="couponEntryVisible"
@@ -146,9 +149,11 @@
         单行「微信支付分 | 550分及以上优享」，不加底板、与首页同底色；
         深色照片上用 light 白字（官方 logo 保留原色）。
       -->
+      <!-- #ifndef MP-ALIPAY -->
       <view class="landing-score">
         <pay-score-tag variant="slogan" show-score tone="light" />
       </view>
+      <!-- #endif -->
     </view>
 
     <view
@@ -160,7 +165,12 @@
     >
       <view role="button" class="landing-sheet" @click.stop="noop">
         <text class="landing-sheet-title">需要授权</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="landing-sheet-body">扫码开门需先完成支付宝授权</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="landing-sheet-body">扫码开门需先完成微信授权</text>
+        <!-- #endif -->
         <view class="landing-sheet-actions">
           <text role="button" class="landing-sheet-btn" @click="$emit('dismissAuthPrompt')"
             >取消</text
@@ -381,6 +391,13 @@ export default {
   margin-top: 10rpx;
   padding: 0;
   background: transparent;
+}
+.alipay-scan-hint {
+  margin-top: 22rpx;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 24rpx;
+  line-height: 34rpx;
+  text-align: center;
 }
 
 .landing-action {

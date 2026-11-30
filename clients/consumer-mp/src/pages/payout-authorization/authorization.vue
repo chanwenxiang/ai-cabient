@@ -75,6 +75,13 @@ async function onAuthorize() {
   <view class="page-root">
     <app-nav-bar title="开通免密收款" />
     <view class="page-body">
+      <!-- #ifdef MP-ALIPAY -->
+      <view class="intro-card">
+        <text class="intro-title">支付宝端无需额外授权</text>
+        <text class="intro-desc">提现时会使用已绑定的支付宝账户，无需再开通免密收款。</text>
+      </view>
+      <!-- #endif -->
+      <!-- #ifndef MP-ALIPAY -->
       <view class="intro-card">
         <text class="intro-title">开通后，提现到账更快</text>
         <text class="intro-desc"
@@ -98,6 +105,7 @@ async function onAuthorize() {
       />
 
       <text v-if="message" class="hint" :class="{ ok: success }">{{ message }}</text>
+      <!-- #endif -->
     </view>
   </view>
 </template>

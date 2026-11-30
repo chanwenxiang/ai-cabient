@@ -5,6 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 import uni from '@dcloudio/vite-plugin-uni';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const alipayBuild = process.argv.includes('mp-alipay');
 
 /** uni `dev` sometimes omits manifest lazyCodeLoading — patch app.json after emit. */
 function ensureLazyCodeLoading(): Plugin {
@@ -34,6 +35,9 @@ function ensureLazyCodeLoading(): Plugin {
 export default defineConfig({
   base: process.env.UNI_H5_BASE || '/',
   plugins: [uni(), ensureLazyCodeLoading()],
+  build: {
+    target: alipayBuild ? 'es2015' : 'esnext'
+  },
   server: {
     host: '127.0.0.1',
     port: 3002,

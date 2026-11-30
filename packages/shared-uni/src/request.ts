@@ -139,7 +139,7 @@ function isH5Runtime() {
   return (
     typeof window !== 'undefined' &&
     typeof navigator !== 'undefined' &&
-    !/miniProgram|miniprogram/i.test(navigator.userAgent)
+    !/miniProgram|miniprogram|AlipayClient|AlipayIDE|AliApp/i.test(navigator.userAgent)
   );
 }
 
