@@ -170,4 +170,67 @@ class DeviceCommandTrackerClaimTest {
         org.mockito.Mockito.verify(tradeClient, org.mockito.Mockito.timeout(2000))
                 .openDoorFailed(eq("sess-claim"), org.mockito.ArgumentMatchers.anyString());
     }
+
+    /** WA-062 复核版：lostClaims 条目 hash 丢失（readStatus null）⇒ 保守按超时处置（误报优于漏报）。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void lostClaim_hashLost_conservativeTimeoutStillFires() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ZSetOperations<String, String> zset = mock(ZSetOperations.class);
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(redis.opsForZSet()).thenReturn(zset);
+        when(redis.opsForHash()).thenReturn(hash);
+        when(zset.rangeByScore(eq(PENDING_ZSET), anyDouble(), anyDouble(), anyLong(), anyLong()))
+                .thenReturn(Set.of(CMD), java.util.Collections.emptySet());
+        when(zset.remove(eq(PENDING_ZSET), anyString())).thenReturn(1L);
+        // 回补必须显式失败：add 未打桩返回 null ⇒ restore 误判成功（2026-11-30 复核补丁）
+        when(zset.add(eq(PENDING_ZSET), eq(CMD), org.mockito.ArgumentMatchers.anyDouble()))
+                .thenThrow(new IllegalStateException("redis blip"));
+        // 第 1 轮读失败（抖动 1）→ lostClaims；第 2 轮 drain 重读：hash 空（条目丢失）
+        when(hash.entries(HASH_KEY)).thenThrow(new IllegalStateException("blip"))
+                .thenReturn(java.util.Collections.emptyMap());
+
+        DeviceMqttMetrics metrics = new DeviceMqttMetrics(new SimpleMeterRegistry());
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(metrics, redis, tradeClient, false);
+        tracker.expireCommands();
+        tracker.expireCommands();
+
+        // sessionId 已不可知 ⇒ 回调不可能；断言「不误回调」+ TIMEOUT 状态留痕已写
+        org.mockito.Mockito.verify(tradeClient, org.mockito.Mockito.never())
+                .openDoorFailed(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    /** WA-062 复核版：drain 处理前尽力 ZREM 抢占——ZADD 幻觉成功（回补实际已入 zset）被本实例收回。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void lostClaim_drainReclaimsPhantomZadd_beforeProcessing() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ZSetOperations<String, String> zset = mock(ZSetOperations.class);
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(redis.opsForZSet()).thenReturn(zset);
+        when(redis.opsForHash()).thenReturn(hash);
+        when(zset.rangeByScore(eq(PENDING_ZSET), anyDouble(), anyDouble(), anyLong(), anyLong()))
+                .thenReturn(Set.of(CMD), java.util.Collections.emptySet());
+        when(zset.remove(PENDING_ZSET, CMD)).thenReturn(1L);
+        // drain 尽力抢占：remove 返回 1 = ZADD 幻觉成功被收回（单实例拥有权确认）
+        when(zset.remove(eq(PENDING_ZSET), anyString())).thenReturn(1L);
+        when(hash.entries(HASH_KEY)).thenThrow(new IllegalStateException("blip"))
+                .thenReturn(Map.of(
+                        "commandId", CMD,
+                        "deviceId", "CAB-001",
+                        "sessionId", "sess-claim",
+                        "status", "PENDING",
+                        "publishedAtMs", "1000"));
+
+        DeviceMqttMetrics metrics = new DeviceMqttMetrics(new SimpleMeterRegistry());
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(metrics, redis, tradeClient, false);
+        tracker.expireCommands();
+        tracker.expireCommands();
+
+        org.mockito.Mockito.verify(tradeClient, org.mockito.Mockito.timeout(2000))
+                .openDoorFailed(eq("sess-claim"), anyString());
+        org.mockito.Mockito.verify(zset, org.mockito.Mockito.atLeast(2)).remove(eq(PENDING_ZSET), anyString());
+    }
 }

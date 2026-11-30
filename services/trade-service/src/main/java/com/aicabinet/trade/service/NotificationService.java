@@ -180,8 +180,23 @@ public class NotificationService {
         Runnable external = () -> {
             if (useOutbox) {
                 outboxService.dispatchByKey(clientMsgId);
-            } else {
-                outboxService.dispatchDirect(message);
+            } else if (!outboxService.dispatchDirect(message)) {
+                // WA-024 终局收口（2026-11-30）：dispatchDirect 内部已含忙锁等待重试；
+                // 走到 false = 渠道持续失败/持续忙且当初 enqueue 失败（无持久化载体）。
+                // 补救=再试一次 enqueue（DB 可能已恢复）→ 行落库后交给 outbox 重试调度接管；
+                // 若 enqueue 撞唯一键（首次写入实际成功、响应丢失）⇒ dispatchByKey 按
+                // 已有行收口；仍失败 ⇒ error 显式留痕（最终送达以 DB 可用为前提）。
+                try {
+                    outboxService.enqueue(message);
+                } catch (Exception e) {
+                    log.debug("notification fallback enqueue conflict/failed — row may already exist key={}", clientMsgId);
+                }
+                try {
+                    outboxService.dispatchByKey(clientMsgId);
+                } catch (Exception e) {
+                    log.error("notification fallback dispatch failed — dropped (no durable carrier) key={} template={} userId={}",
+                            clientMsgId, message.templateCode(), message.userId(), e);
+                }
             }
         };
         if (deferExternal) {

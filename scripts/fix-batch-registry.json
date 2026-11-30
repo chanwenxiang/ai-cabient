@@ -4357,6 +4357,43 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "8f0dbea0",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 5,
+      "items": [
+        {
+          "id": "WA-024 终局收口：dispatchDirect false ⇒ 二次 enqueue 补救（DB 恢复则持久化载体恢复）+ dispatchByKey 收口 + error 留痕",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/NotificationServiceTest.java"
+          ]
+        },
+        {
+          "id": "WA-062 复核补丁：restoreExpiryClaim 判 ZADD 返回值（null/false=回补失败，不再误判成功）",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java"
+          ]
+        },
+        {
+          "id": "WA-062 复核版：drain 尽力 ZREM 抢占（收敛 ZADD 幻觉成功跨实例重复）+ hash 丢失保守 TIMEOUT 留痕（回调不可能=sessionId 不可知，error 留痕）+ at-least-once/trade CAS 语义注释",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerClaimTest.java"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "JVM 崩溃/表满的命令丢失根除",
+          "why": "device-service 无业务库，Redis 是唯一存储——根除需 Redis 持久化可靠性，架构级超出本批；有界表+error 留痕已为最优可达"
+        },
+        {
+          "id": "hash 丢失时回调恢复",
+          "why": "sessionId 随 hash 丢失不可知，openDoorFailed 无法路由——保守 TIMEOUT 状态留痕+error 已为可达上限"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [
