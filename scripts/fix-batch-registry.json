@@ -4321,7 +4321,7 @@
       "notAdopted": []
     },
     {
-      "commit": "0bba58a3",
+      "commit": "aa98f0e7",
       "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
       "totalItems": 2,
       "items": [
@@ -4339,6 +4339,25 @@
             "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java",
             "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerClaimTest.java"
           ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "0bba58a3",
+      "report": "docs/module-audit/COMMIT_AUDIT_2026-11-28.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "WA-063 收尾：修正三处残留旧金额形态断言（617751d0 改签名漏更新）",
+          "files": [
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OrderPaymentRefundFingerprintTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementPartialRefundTest.java"
+          ]
+        },
+        {
+          "id": "合并杂项：干净重建 admin 产物消除双 WarehouseView 块",
+          "files": ["services/trade-service/src/main/resources/static/admin/index.html"]
         }
       ],
       "notAdopted": []
