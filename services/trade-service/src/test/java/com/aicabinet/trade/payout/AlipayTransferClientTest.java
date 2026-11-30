@@ -21,6 +21,7 @@ import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -168,6 +169,7 @@ class AlipayTransferClientTest {
         assertEquals("ALIPAY_OPEN_ID", model.getPayeeInfo().getIdentityType());
         assertEquals("079gh_5Lno40pr1ZgI5oynXHf5bO6eQqrojeVWzK_dUw-s0",
                 model.getPayeeInfo().getIdentity());
+        assertNull(model.getPayeeInfo().getName());
     }
 
     @Test

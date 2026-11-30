@@ -147,7 +147,9 @@ public class AlipayTransferClient {
             Participant payee = new Participant();
             payee.setIdentity(accountNo);
             payee.setIdentityType(identityType);
-            payee.setName(command.accountName());
+            if ("ALIPAY_USER_ID".equals(identityType)) {
+                payee.setName(command.accountName());
+            }
             model.setPayeeInfo(payee);
 
             AlipayFundTransUniTransferRequest request = new AlipayFundTransUniTransferRequest();
