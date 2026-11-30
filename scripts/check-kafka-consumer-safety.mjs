@@ -208,7 +208,7 @@ export function inspectCatches(body) {
   return results;
 }
 
-function isTerminalDltListener(refs, body) {
+export function isTerminalDltListener(refs, body) {
   return (
     refs.length > 0 &&
     refs.every((ref) => ref.endsWith('_DLT')) &&
