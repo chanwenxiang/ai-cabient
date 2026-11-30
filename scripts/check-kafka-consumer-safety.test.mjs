@@ -7,7 +7,11 @@
 import { runAsync } from './lib/async-spawn.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectCatches, matchPair, isTerminalDltListener } from './check-kafka-consumer-safety.mjs';
+import {
+  inspectCatches,
+  matchPair,
+  isTerminalDltListener
+} from './check-kafka-consumer-safety.mjs';
 
 const TAG = '[check-kafka-consumer-safety.test]';
 let checks = 0;
@@ -71,8 +75,18 @@ const full = await runAsync(
 assert(full.status === 0, `门禁主路径须绿：${full.stderr || full.stdout}`);
 
 // ── isTerminalDltListener（dev 侧新增判据）：DLT 终态监听=仅 _DLT 主题+告警+error 留痕 ──
-const terminalBody = 'opsAlertDispatcher.sendAfterCommit("T", "t", "d"); log.error("dead letter {}", e);';
-assert(isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST_DLT'], terminalBody) === true, '合法 DLT 终态监听放行');
-assert(isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST'], terminalBody) === false, '非 DLT 主题必须判否');
-assert(isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST_DLT'], 'log.info("no alert")') === false, '缺告警必须判否');
+const terminalBody =
+  'opsAlertDispatcher.sendAfterCommit("T", "t", "d"); log.error("dead letter {}", e);';
+assert(
+  isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST_DLT'], terminalBody) === true,
+  '合法 DLT 终态监听放行'
+);
+assert(
+  isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST'], terminalBody) === false,
+  '非 DLT 主题必须判否'
+);
+assert(
+  isTerminalDltListener(['NOTIFY_DISPATCH_REQUEST_DLT'], 'log.info("no alert")') === false,
+  '缺告警必须判否'
+);
 console.log(`${TAG} OK：${checks} 条断言全过`);
