@@ -86,9 +86,12 @@ public class ExternalNotificationDispatcher {
     /**
      * @return 所有已启用渠道均成功或无需发送时为 true；任一实际渠道失败为 false。
      * @throws NotifyClaimBusyException 声明锁被并发发送方持有（WA-024）：<b>原样上抛</b>——
-     *         不包 IllegalStateException、不落 FAILED 日志（不是渠道失败）。异步链路由
-     *         {@code NotificationDispatchListener} release 去重槽后交给 Kafka 重投补发；
-     *         同步模式（afterCommit 直调）由调用方既有「回调异常隔离」吞掉，与旧静默跳过等价不退化。
+     *         不包 IllegalStateException、不落 FAILED 日志（不是渠道失败）。两条上抛路径均有兜底：
+     *         异步链路由 {@code NotificationDispatchListener} release 去重槽后交给 Kafka 重投补发；
+     *         同步链路 outbox 行已在 enqueue 落库 ⇒ {@code dispatchRow} 记 FAILED 由 outbox
+     *         重试接管（busy+holder 失败不丢）；唯一无兜底的是 {@code dispatchDirect}
+     *         （enqueue 失败兜底，无行）——由 {@code NotificationDispatchOutboxService}
+     *         对本异常特判等待重试（2026-11-30 残留收口）。
      */
     public boolean dispatchSuccessful(NotificationDispatchMessage msg) {
         if (msg.userId() == null) {

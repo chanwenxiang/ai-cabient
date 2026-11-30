@@ -102,6 +102,23 @@ public class NotificationDispatchOutboxService {
                 }
             }
             return externalDispatcher.dispatchSuccessful(message);
+        } catch (com.aicabinet.trade.messaging.NotifyClaimBusyException busy) {
+            // WA-024 残留收口（2026-11-30）：dispatchDirect 只在 enqueue 失败时走——没有
+            // outbox 行可重试，吞掉 busy 就是永久丢失。等 2s 重试一次（holder 此间要么
+            // 成功删键/alreadySent 收敛，要么失败释放键）；仍 busy ⇒ error 显式留痕丢弃。
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            try {
+                return externalDispatcher.dispatchSuccessful(message);
+            } catch (com.aicabinet.trade.messaging.NotifyClaimBusyException busyAgain) {
+                log.error("notification direct dispatch dropped: claim busy twice and no outbox row "
+                        + "to retry userId={} template={}", message.userId(), message.templateCode());
+                return false;
+            }
         } catch (Exception e) {
             log.warn("direct notification dispatch failed userId={} template={}",
                     message.userId(), message.templateCode(), e);
