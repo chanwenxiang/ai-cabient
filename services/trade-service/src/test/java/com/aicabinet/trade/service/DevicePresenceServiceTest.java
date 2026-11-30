@@ -218,6 +218,90 @@ class DevicePresenceServiceTest {
     }
 
     @Test
+    void markStaleReportsPersistentWsOfflineDeviceAfterThreshold() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        when(tasks.tryBegin(eq("device-presence"), eq(600L))).thenReturn(true);
+        when(devices.findByOnlineStatusAndUpdatedAtBefore(eq("ONLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of());
+
+        DeviceInfo offline = new DeviceInfo();
+        offline.setDeviceId("CAB-WS-OFFLINE");
+        offline.setOnlineStatus("OFFLINE");
+        offline.setUpdatedAt(Instant.now().minusSeconds(300));
+        when(devices.findOfflineUpdatedBefore(any(Instant.class))).thenReturn(java.util.List.of(offline));
+        when(devices.findByIdForUpdate("CAB-WS-OFFLINE")).thenReturn(Optional.of(offline));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, tasks, incident);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.markStaleDevicesOffline();
+
+        verify(exceptions).report(eq("DEVICE_OFFLINE"), eq("CRITICAL"), any(), eq("设备离线"),
+                org.mockito.ArgumentMatchers.contains("2 分钟"));
+        verify(incident).notifyDeviceOffline(eq("CAB-WS-OFFLINE"),
+                org.mockito.ArgumentMatchers.contains("2 分钟"));
+    }
+
+    @Test
+    void markStaleDoesNotReportRecentWsOfflineDevice() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        when(tasks.tryBegin(eq("device-presence"), eq(600L))).thenReturn(true);
+        when(devices.findByOnlineStatusAndUpdatedAtBefore(eq("ONLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of());
+
+        DeviceInfo recent = new DeviceInfo();
+        recent.setDeviceId("CAB-WS-RECENT");
+        recent.setOnlineStatus("OFFLINE");
+        recent.setUpdatedAt(Instant.now());
+        when(devices.findOfflineUpdatedBefore(any(Instant.class))).thenReturn(java.util.List.of(recent));
+        when(devices.findByIdForUpdate("CAB-WS-RECENT")).thenReturn(Optional.of(recent));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, tasks, incident);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.markStaleDevicesOffline();
+
+        verify(exceptions, never()).report(eq("DEVICE_OFFLINE"), anyString(), any(), anyString(), anyString());
+        verify(incident, never()).notifyDeviceOffline(anyString(), anyString());
+    }
+
+    @Test
+    void wsDisconnectDoesNotReportBeforeThresholdScan() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-WS-DISCONNECT");
+        device.setOnlineStatus("ONLINE");
+        when(devices.findByIdForUpdate("CAB-WS-DISCONNECT")).thenReturn(Optional.of(device));
+        when(devices.save(any(DeviceInfo.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, null, null);
+        service.setWsPresence("CAB-WS-DISCONNECT", false);
+
+        assertEquals("OFFLINE", device.getOnlineStatus());
+        verify(exceptions, never()).report(eq("DEVICE_OFFLINE"), anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
     void markStaleDoesNotAutoLockNeverHeartbeatedDevice() {
         DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
         DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);

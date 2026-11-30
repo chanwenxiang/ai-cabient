@@ -705,7 +705,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 - 真机续测通过：MA-498 开门不拉门自动失败并解冻；雪碧覆盖价 ¥3.00 真实购买订单 `1796031889709758861775` PAID 300、PREAUTH_CAPTURE 300、商户分账 300、库存 3→2；盘点 +1/-1 两次调账、批次、流水、审计齐全，库存恢复 2；消费者订单通知偏好 `ORDER` false→true 写入/还原通过。
 - 用户决定保留 ¥3.00 覆盖价；设备离线/故障/恢复与异常工单链改到 2026-11-30 晚上现场测试。
-- MA-499：设备详情商品卡片覆盖价输入原直接绑定分值且 `precision=0`，输入 300 会保存为 300 分。现对齐专门定价卡：`centsToYuanNumber` 回显、`yuanToCents` 写回、`precision=2`、标注“覆盖价（元）”；新增 3 条回归，admin type-check 通过，尚未部署。
+- MA-499：设备详情商品卡片覆盖价输入原直接绑定分值且 `precision=0`，输入 300 会保存为 300 分。现对齐专门定价卡：`centsToYuanNumber` 回显、`yuanToCents` 写回、`precision=2`、标注“覆盖价（元）”；新增 3 条回归，admin 全量 164/164 与生产构建通过，尚未部署。
+
+### 2026-11-30（WS 离线异常漏报 MA-500）
+
+- 真机离线测试发现：`EG858564255060` 于 18:09:46 OFFLINE，至 20:24 已超过 2 小时；`device-presence` 每分钟 SUCCESS 但摘要恒为“标记离线 0 台”，当天异常记录 0、未决 `DEVICE_OFFLINE` 0。根因是 WS 断开只置状态，巡检只扫描 ONLINE→OFFLINE，不补报已离线柜。
+- 新增 `findOfflineUpdatedBefore`，设备在线巡检对持续离线超过阈值的 WS 柜补报异常并走现有通知冷却；瞬时断网仍不立即告警，恢复上线仍自动结案。
+- 验证：`DevicePresenceServiceTest` 15/15、`DevicePresenceConcurrencyTest` 1/1、trade 全量单测 3814/3814。尚未部署；部署后需验证存量离线柜补报、明天开机自动结案与异常工单链。
 
 ### 2026-11-30（WA-024/062 边界终局收口）
 

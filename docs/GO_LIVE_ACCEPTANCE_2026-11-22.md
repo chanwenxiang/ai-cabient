@@ -16,7 +16,7 @@
 | 最新备份恢复 | PASS | `/var/backups/aicabinet/20261129-210550/aicabinet.dump` 已同步 OSS；临时库恢复核验 187 表、Flyway V532、preauth=2000、users=22、orders=3、wallet_ledger=25，临时库已删除 |
 | 当前镜像漏洞扫描 | PASS（已知风险接受） | Trivy 0.67.2：trade/device 各 2 Critical（CVE-2026-47884、CVE-2026-47890），jiangyi 另有 1 High（ini4j CVE-2022-41404）。两个 Spring 公告已在 `audit-backend-deps.mjs` 按纯 REST、无 XSLT/SSE 结构性不可达接受；ini4j 仅被阿里云 SDK 的 `ProfileCredentialsProvider` 引用，当前代码使用 `DefaultProfile/DefaultAcsClient`，无可达调用点 |
 | 支付宝真实链路 | BLOCKED | 缺 `appCertPublicKey_2021007118617439.crt`、`alipayCertPublicKey_RSA2.crt`、`alipayRootCert.crt`；需切换证书模式、上传 `证书20261128223628/CSR文件.csr`、下载三证书并加 IP 白名单 `120.25.246.179` |
-| 真机残留 | PENDING | #55、消费者偏好写入/还原、商户定价真实购买、盘点 +/- 均已通过；剩余设备离线/故障/恢复与异常工单链，用户安排 2026-11-30 晚上现场测试 |
+| 真机残留 | PENDING | #55、消费者偏好写入/还原、商户定价真实购买、盘点 +/- 均已通过；设备离线测试发现 WS 离线异常漏报（MA-500，代码已修待部署），剩余恢复上线与异常工单链待 2026-11-30 晚上/次日柜机开机后验证 |
 | 目标 8C16G soak | PENDING | 当前测试服为 4C15G；尚未完成目标规格 24h soak 与故障切换 |
 | 微信提现次数超限枚举 | PENDING | 枚举已添加，但微信审核通过证据未取得；通过前不得直接下发 |
 

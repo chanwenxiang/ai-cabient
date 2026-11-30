@@ -149,9 +149,10 @@ public class DevicePresenceService {
             markDeviceOffline(d.getDeviceId(), offlineAfterMinutes);
             return null;
         }));
+        int reported = reportPersistentOfflineDevices(offlineAfterMinutes);
         int locked = autoLockLongOfflineDevices();
         cabinetMetrics.refreshDeviceGauges(deviceRepository);
-        summary = "标记离线 " + stale.size() + " 台，自动锁机 " + locked + " 台";
+        summary = "标记离线 " + stale.size() + " 台，补报离线 " + reported + " 台，自动锁机 " + locked + " 台";
         } catch (Exception e) {
             failed = true;
             taskService.finish(DEVICE_PRESENCE, "FAILED", e.getMessage(), start);
@@ -165,9 +166,9 @@ public class DevicePresenceService {
 
     /**
      * 将邑开门柜 WS 在线态（CB-022，2026-10-09 联调缺陷⑥）：与 MQTT 心跳相互独立的
-     * 存活通道，只动 online_status/online_since/updated_at——不打 last_heartbeat_at、
-     * 不触发离线告警/恢复待办（两条链路语义不同）。开门校验 ensureDeviceOnline 查的是
-     * device_info.online_status，离线巡检按 updated_at 判活，故断开时必须即时刷 updated_at。
+     * 存活通道，只动 online_status/online_since/updated_at——不打 last_heartbeat_at。
+     * 断开时立即置离线，异常/通知由巡检在超过阈值后补报，避免瞬时断网刷告警。
+     * 开门校验 ensureDeviceOnline 查的是 device_info.online_status，离线巡检按 updated_at 判活。
      */
     public void setWsPresence(String deviceId, boolean online) {
         deviceRepository.findByIdForUpdate(deviceId).ifPresent(d -> {
@@ -250,6 +251,32 @@ public class DevicePresenceService {
         log.info("device marked offline device={} thresholdMinutes={}", deviceId, offlineAfterMinutes);
         safeIncidentNotify(() -> incidentNotifyService.notifyDeviceOffline(deviceId,
                 "连续 " + offlineAfterMinutes + " 分钟未收到心跳"));
+    }
+
+    /** WS 断开只改状态，超过阈值后由巡检补报离线异常与通知。 */
+    private int reportPersistentOfflineDevices(long offlineAfterMinutes) {
+        Instant cutoff = Instant.now().minus(offlineAfterMinutes, ChronoUnit.MINUTES);
+        var offline = deviceRepository.findOfflineUpdatedBefore(cutoff);
+        int reported = 0;
+        for (DeviceInfo candidate : offline) {
+            Boolean applied = runWithPresenceLock(candidate.getDeviceId(), () -> {
+                DeviceInfo device = deviceRepository.findByIdForUpdate(candidate.getDeviceId()).orElse(null);
+                if (device == null || !"OFFLINE".equalsIgnoreCase(device.getOnlineStatus())
+                        || device.getUpdatedAt() == null || !device.getUpdatedAt().isBefore(cutoff)) {
+                    return false;
+                }
+                String detail = "连续 " + offlineAfterMinutes + " 分钟未收到 WS 心跳";
+                opsExceptionService.report("DEVICE_OFFLINE", "CRITICAL",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(device.getDeviceId(), null, null, null),
+                        "设备离线", detail);
+                safeIncidentNotify(() -> incidentNotifyService.notifyDeviceOffline(device.getDeviceId(), detail));
+                return true;
+            });
+            if (Boolean.TRUE.equals(applied)) {
+                reported++;
+            }
+        }
+        return reported;
     }
 
     /** 离线超过配置分钟数后自动锁机停售（需运营手动解锁）。返回本次锁机台数。 */

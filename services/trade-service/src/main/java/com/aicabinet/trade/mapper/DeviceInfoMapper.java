@@ -58,6 +58,13 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
                 .last("LIMIT " + lim));
     }
 
+    default List<DeviceInfo> findOfflineUpdatedBefore(java.time.Instant cutoff) {
+        return selectList(Wrappers.<DeviceInfo>lambdaQuery()
+                .eq(DeviceInfo::getOnlineStatus, "OFFLINE")
+                .lt(DeviceInfo::getUpdatedAt, cutoff)
+                .orderByAsc(DeviceInfo::getUpdatedAt));
+    }
+
     default List<DeviceInfo> findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(
             String onlineStatus, java.time.Instant cutoff) {
         return findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(onlineStatus, cutoff, 500);
