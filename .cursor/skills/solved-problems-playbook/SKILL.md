@@ -80,8 +80,10 @@ description: >-
 | Kafka 无限重试 | 入 DLT 后 ack；topic Bean 必须注册 |
 | 识别挂起无结果 | HTTP+Kafka wall-clock 超时 → `need_review` 仍发 result |
 | 高峰 rebalance | `max-poll-records` 显式限制 |
+| 解锁 ACK 后页面显示门已开，实际没拉门 | ACK 只能救援 OPENING→SHOPPING，`physical_open_confirmed` 必须保持 false；页面状态不等于物理门磁（#499） |
+| 设备回维护态/正在使用中但 orderNo=null | 保留短时最近 OPEN 会话索引，按 deviceId 反查并 `pullFailed=true`；由 trade 只回收未物理开门的消费者会话，禁只记日志（#499） |
 
-总册 #19,22,45,75,95。
+总册 #19,22,45,75,95,499。
 
 ### D. 资金 / 幂等
 

@@ -15,6 +15,7 @@ import java.util.HexFormat;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -28,6 +29,9 @@ import java.util.Set;
  *   <li>{@code model}：模型部署已下发——10min 无回执 → push-failed；同设备 NX 标记最多一条。</li>
  * </ul>
  *
+ * <p>OPEN 另按设备维护 1 分钟 TTL 的最近会话 ZSET，供空 orderNo 的维护态拒绝报文反查；
+ * 不影响 ACK 出队与 watchdog 语义。</p>
+ *
  * <p>hash 只存非敏感元数据（deviceId/identifier/issuedAt/status），不落会话金额。
  * 单 gateway 实例下 ZSET 扫描量极小；多实例由 watchdog 侧 Redis 锁互斥。</p>
  */
@@ -37,6 +41,7 @@ public class CommandTracker {
     private static final Logger log = LoggerFactory.getLogger(CommandTracker.class);
 
     private static final String KEY_OPEN = "jiangyi:cmd:open:pending";
+    private static final String KEY_OPEN_RECENT_PREFIX = "jiangyi:cmd:open:recent:";
     private static final String KEY_CLOSE = "jiangyi:cmd:close:pending";
     private static final String KEY_DOING = "jiangyi:cmd:doing:pending";
     private static final String KEY_MODEL = "jiangyi:cmd:model:pending";
@@ -119,6 +124,11 @@ public class CommandTracker {
         String hkey = hashKey(kind, sessionId);
         long now = System.currentTimeMillis();
         redis.opsForZSet().add(zkey, sessionId, now);
+        if (kind == Kind.OPEN && deviceId != null && !deviceId.isBlank()) {
+            String recentKey = openRecentKey(deviceId);
+            redis.opsForZSet().add(recentKey, sessionId, now);
+            redis.expire(recentKey, Duration.ofMinutes(1));
+        }
         redis.opsForHash().putAll(hkey, Map.of(
                 "deviceId", deviceId,
                 "identifier", identifier,
@@ -190,6 +200,39 @@ public class CommandTracker {
         return done;
     }
 
+    /**
+     * 取设备最近一次开门会话，用于 orderNo 为空的「正在使用中/维护态」报文关联。
+     * 只认 lookback 内的登记，避免迟到报文误杀后来新开的会话。
+     */
+    public Optional<RecentOpen> recentOpen(String deviceId, long lookbackMs) {
+        if (deviceId == null || deviceId.isBlank() || lookbackMs <= 0) {
+            return Optional.empty();
+        }
+        long now = System.currentTimeMillis();
+        long cutoff = now - lookbackMs;
+        Set<ZSetOperations.TypedTuple<String>> hits =
+                redis.opsForZSet().reverseRangeByScoreWithScores(
+                        openRecentKey(deviceId), (double) cutoff, (double) now, 0L, 1L);
+        if (hits == null || hits.isEmpty()) {
+            return Optional.empty();
+        }
+        ZSetOperations.TypedTuple<String> hit = hits.iterator().next();
+        String sessionId = hit.getValue();
+        if (sessionId == null || !isSafeSessionKey(sessionId)) {
+            return Optional.empty();
+        }
+        Map<Object, Object> meta = redis.opsForHash().entries(hashKey(Kind.OPEN, sessionId));
+        if (meta == null) {
+            return Optional.empty();
+        }
+        Object owner = meta.get("deviceId");
+        if (owner != null && deviceId.equals(owner.toString())) {
+            return Optional.of(new RecentOpen(sessionId,
+                    hit.getScore() == null ? 0L : hit.getScore().longValue()));
+        }
+        return Optional.empty();
+    }
+
     /** 取登记早于 cutoff 的超时会话（watchdog 扫描用）。 */
     public List<Pending> due(Kind kind, long cutoffEpochMs) {
         Set<ZSetOperations.TypedTuple<String>> hits =
@@ -221,6 +264,12 @@ public class CommandTracker {
             }
         }
         redis.opsForZSet().remove(zsetKey(kind), sessionId);
+        if (kind == Kind.OPEN) {
+            Object owner = redis.opsForHash().get(hashKey(kind, sessionId), "deviceId");
+            if (owner != null && !owner.toString().isBlank()) {
+                redis.opsForZSet().remove(openRecentKey(owner.toString()), sessionId);
+            }
+        }
         redis.delete(hashKey(kind, sessionId));
     }
 
@@ -229,6 +278,16 @@ public class CommandTracker {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(deviceId.trim().getBytes(StandardCharsets.UTF_8));
             return KEY_MODEL_DEVICE_PREFIX + HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    static String openRecentKey(String deviceId) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(deviceId.trim().getBytes(StandardCharsets.UTF_8));
+            return KEY_OPEN_RECENT_PREFIX + HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
@@ -254,4 +313,7 @@ public class CommandTracker {
 
     /** 超时会话条目。 */
     public record Pending(String sessionId, String deviceId, String identifier, long issuedAtMs) {}
+
+    /** 最近开门条目：供无 orderNo 的维护态拒绝报文反查会话。 */
+    public record RecentOpen(String sessionId, long issuedAtMs) {}
 }

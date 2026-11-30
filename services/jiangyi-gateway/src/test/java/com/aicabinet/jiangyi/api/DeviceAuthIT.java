@@ -3,6 +3,7 @@ package com.aicabinet.jiangyi.api;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
 import com.aicabinet.jiangyi.client.TradeInternalClient.JiangyiDeviceView;
 import com.aicabinet.jiangyi.auth.DeviceTokenService;
+import com.aicabinet.jiangyi.tracker.CommandTracker;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,7 +73,7 @@ class DeviceAuthIT {
 
     @BeforeEach
     void resetMocks() {
-        Mockito.reset(tradeInternalClient, redis);
+        Mockito.reset(tradeInternalClient, redis, commandTracker);
         when(redis.execute(any(RedisScript.class), any(), any())).thenReturn(1L);
     }
 
@@ -268,6 +269,44 @@ class DeviceAuthIT {
                 org.mockito.ArgumentMatchers.eq("S1"), anyString(),
                 org.mockito.ArgumentMatchers.eq("D1"),
                 org.mockito.ArgumentMatchers.eq(true));
+    }
+
+    @Test
+    void doubleDoorErrorWithoutOrderNoFailsRecentUnlockOnlySession() throws Exception {
+        String token = deviceTokenService.issue(boundDevice());
+        when(tradeInternalClient.device("D1")).thenReturn(Optional.of(boundDevice()));
+        when(commandTracker.recentOpen("D1", 15_000L))
+                .thenReturn(Optional.of(new CommandTracker.RecentOpen("S1", Instant.now().toEpochMilli())));
+
+        mockMvc.perform(post("/jiangyi/api/order/openDoubleDoorError")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderNo\":null,\"doorPosition\":\"D\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200));
+
+        verify(tradeInternalClient).postOpenFailed(
+                org.mockito.ArgumentMatchers.eq("S1"), anyString(),
+                org.mockito.ArgumentMatchers.eq("D1"),
+                org.mockito.ArgumentMatchers.eq(true));
+        verify(commandTracker).evict(CommandTracker.Kind.OPEN, "S1");
+    }
+
+    @Test
+    void doubleDoorErrorWithoutRecentOpenIsAuditOnly() throws Exception {
+        String token = deviceTokenService.issue(boundDevice());
+        when(tradeInternalClient.device("D1")).thenReturn(Optional.of(boundDevice()));
+        when(commandTracker.recentOpen("D1", 15_000L)).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/jiangyi/api/order/openDoubleDoorError")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderNo\":null,\"doorPosition\":\"D\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200));
+
+        verify(tradeInternalClient, org.mockito.Mockito.never()).postOpenFailed(
+                anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test

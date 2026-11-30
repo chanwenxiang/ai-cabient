@@ -82,7 +82,24 @@ const cases = [
     'dataConsistency',
     (s) =>
       s.replace('currentLotQty != parseRecordCents(consistencyRecord.getActualValue())', 'false')
-  ]
+  ],
+  [
+    'MA-498',
+    'deviceReport',
+    (s) =>
+      s.replace('commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS)', 'Optional.empty()')
+  ],
+  [
+    'MA-498',
+    'deviceReport',
+    (s) => s.replace('"将邑设备上报正在使用中/维护态，拒绝开门", true', '"设备拒绝开门", false')
+  ],
+  [
+    'MA-498',
+    'commandTracker',
+    (s) => s.replace('reverseRangeByScoreWithScores(', 'noRecentLookup(')
+  ],
+  ['MA-498', 'sessionOpen', (s) => s.replace('!session.isPhysicalOpenConfirmed()', 'true')]
 ];
 for (const [id, key, mutate] of cases) {
   const changed = { ...sources, [key]: mutate(sources[key]) };
