@@ -122,6 +122,14 @@ function onFlagChange(key: 'photoReplenish' | 'photoStocktake' | 'useStockingLis
   cfg.value = { ...cfg.value, [key]: on };
 }
 
+function onReplenishInputTypeChange(e: unknown) {
+  if (!cfg.value) return;
+  // 🔴 不能写在模板内联箭头函数里：模板表达式不支持 TS `as` 断言（vue-tsc 报
+  // TS1109 Expression expected），断言必须放 script（同 onFlagChange 的写法）。
+  const val = !!(e as { detail?: { value?: boolean } }).detail?.value;
+  cfg.value = { ...cfg.value, replenishInputType: val ? 'AFTER_QTY' : 'ADD_QTY' };
+}
+
 async function save() {
   if (!cfg.value) return;
   saving.value = true;
@@ -214,13 +222,7 @@ async function save() {
           <switch
             :checked="cfg.replenishInputType === 'AFTER_QTY'"
             color="var(--brand)"
-            @change="
-              (e) => {
-                if (!cfg) return;
-                const val = Boolean((e as { detail?: { value?: boolean } })?.detail?.value);
-                cfg.replenishInputType = val ? 'AFTER_QTY' : 'ADD_QTY';
-              }
-            "
+            @change="onReplenishInputTypeChange"
           />
         </view>
         <view class="actions">
