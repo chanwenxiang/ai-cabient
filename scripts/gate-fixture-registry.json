@@ -137,7 +137,6 @@
     "check-shared-dist-fresh.mjs",
     "check-shared-uni-asset-consistency.mjs",
     "check-uat-consumers.mjs",
-    "check-uat-selectors.mjs",
     "check-vue-style-src-inline.mjs",
     "check-wxss-no-color-mix.mjs"
   ],

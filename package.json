@@ -117,7 +117,7 @@
     "check:money-yuan-prefix": "node scripts/check-money-yuan-prefix.mjs",
     "check:payment-net-types-single-source": "node scripts/check-payment-net-types-single-source.mjs",
     "check:uat-consumers": "node scripts/check-uat-consumers.mjs",
-    "check:uat-selectors": "node scripts/check-uat-selectors.mjs",
+    "check:uat-selectors": "node scripts/check-uat-selectors.test.mjs && node scripts/check-uat-selectors.mjs",
     "check:device-code-input": "node scripts/check-device-code-input.mjs",
     "migrate:hex-tokens": "node scripts/migrate-hex-tokens.mjs",
     "check:openapi-types": "node scripts/check-openapi-types.mjs",
