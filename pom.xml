@@ -55,6 +55,9 @@
         <opentelemetry.version>1.67.0</opentelemetry.version>
         <bouncycastle.version>1.85</bouncycastle.version>
         <lz4-java.version>1.11.4</lz4-java.version>
+        <!-- GHSA-crf3-v9rr-v7hj / CVE-2026-16723：fastjson 1.2.68~1.2.83 默认配置 RCE（CRITICAL），
+             修复版 1.2.84；alipay-sdk-java 传递依赖 1.2.83_noneautotype，DM 统一抬到修复版 -->
+        <fastjson.version>1.2.84</fastjson.version>
     </properties>
 
     <dependencyManagement>
@@ -185,6 +188,14 @@
                 <groupId>org.xerial.snappy</groupId>
                 <artifactId>snappy-java</artifactId>
                 <version>1.1.10.9</version>
+            </dependency>
+            <!-- GHSA-crf3-v9rr-v7hj / CVE-2026-16723（CRITICAL RCE，默认配置可利用、无需 AutoType）：
+                 alipay-sdk-java 传递依赖 fastjson 1.2.83_noneautotype；全仓零 com.alibaba.fastjson import，
+                 DM 抬到官方修复版 1.2.84（1.2.84_noneautotype 不存在，1.2.84 主线已含修复） -->
+            <dependency>
+                <groupId>com.alibaba</groupId>
+                <artifactId>fastjson</artifactId>
+                <version>${fastjson.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
