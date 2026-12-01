@@ -133,8 +133,14 @@ const REAL_TRACKED = new Set([
     .replace(/^.*up -d --no-deps xxl-job-admin[^\n]*$/m, '');
   assert(noUp !== real, '夹具前提：真实脚本应含两条 xxl-job up');
   const p2 = evaluate(noUp, REAL_TRACKED, existsAll, xxljobYaml);
-  assert(p2.some((x) => x.includes('"xxl-job-mysql"')), `缺 mysql up 必须红：${p2.join(' | ')}`);
-  assert(p2.some((x) => x.includes('"xxl-job-admin"')), `缺 admin up 必须红：${p2.join(' | ')}`);
+  assert(
+    p2.some((x) => x.includes('"xxl-job-mysql"')),
+    `缺 mysql up 必须红：${p2.join(' | ')}`
+  );
+  assert(
+    p2.some((x) => x.includes('"xxl-job-admin"')),
+    `缺 admin up 必须红：${p2.join(' | ')}`
+  );
 
   // 9b) 只 up admin 且带 --no-deps ⇒ mysql 仍红（--no-deps 不启动依赖）
   const onlyAdminNoDeps = [

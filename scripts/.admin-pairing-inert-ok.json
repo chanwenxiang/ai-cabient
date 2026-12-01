@@ -1,9 +1,10 @@
 {
-  "verifiedAt": "2026-11-26T12:34:20.502Z",
+  "verifiedAt": "2026-12-01T04:51:15.655Z",
   "inputs": {
-    "packages/shared-types/src/generated/notify-marketing-models.ts": "51394b5b3a442cf5a9f347f62dd5b4668f51e3ea",
-    "packages/shared-types/src/generated/openapi.ts": "8112df9bf0edcf7e2f4f3da6a2d8e077844de0f0",
-    "packages/shared-types/src/index.ts": "db7e15add16810eea3a38a2242438a19a775798f"
+    "packages/shared-uni/src/components/privacy-consent-modal.vue": "4a6a72a7d1f922bcea511bb90250814879c78c2a",
+    "packages/shared-uni/src/polyfills.ts": "cd3867d241e79d075f5aa41c9e330166d5aa81fa",
+    "packages/shared-uni/src/privacy-consent.ts": "fc1ff1e341e5b4ddb4437988a5014c6f16bb6ca3",
+    "packages/shared-uni/src/use-privacy-consent.ts": "5a5b77d24ed27c1deb8b3aa1edad31896fb89c8d"
   },
   "note": "PROVE_INERT rebuild verified byte-identical"
 }

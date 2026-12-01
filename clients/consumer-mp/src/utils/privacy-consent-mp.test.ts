@@ -114,7 +114,9 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
   });
 
   it('支付宝同意会调用 requirePrivacyAuthorize 并落本地标记', async () => {
-    let listener: ((event: { resolve: (value: { event: string; buttonId: string }) => void }) => void) | undefined;
+    let listener:
+      | ((event: { resolve: (value: { event: string; buttonId: string }) => void }) => void)
+      | undefined;
     const setStorageSync = vi.fn();
     g.uni = { setStorageSync };
     g.my = {

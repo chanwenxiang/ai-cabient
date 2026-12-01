@@ -4844,7 +4844,9 @@
     },
     {
       "commit": "2643830a",
-      "why": "部署链缺环（运维验证发现，非审计批次）：deploy-prod.sh 的 up 语句只列 prometheus/alertmanager/trade/device/jiangyi/lb，xxl-job-mysql 与 xxl-job-admin 虽在 -f compose 链里却从未被启动，2026-12-01 预发环境 docker ps -a 实测两容器从未创建。修复含 3 文件：deploy-prod.sh 补两行 up 与 admin 就绪探针、check-deploy-compose-chain 补 C 项判据、夹具 8 条断言。条目本体散落在部署链而非任何审计报告的「条目→文件」清单中，无法按 totalItems 逐条点数；与 969894db（多缺陷合并修复）同型，故入白名单带理由",
+      "why": "部署链缺环（运维验证发现，非审计批次）：deploy-prod.sh 的 up 语句只列 prometheus/alertmanager/trade/device/jiangyi/lb，xxl-job-mysql 与 xxl-job-admin 虽在 -f compose 链里却从未被启动，2026-12-01 预发环境 docker ps -a 实测两容器从未创建。修复含 3 文件：deploy-prod.sh 补两行 up 与 admin 就绪探针、check-deploy-compose-chain 补 C 项判据、夹具 8 条断言。条目本体散落在部署链而非任何审计报告的「条目→文件」清单中，无法按 totalItems 逐条点数；与 969894db（多缺陷合并修复）同型，故入白名单带理由"
+    },
+    {
       "commit": "e2a795ac",
       "why": "支付宝隐私授权与运行时兼容收口：从 fix/alipay-openid-onboarding worktree 的 21 个未提交改动、基于最新 origin/dev（含 fastjson 修复）3way 重放，跨 consumer-mp/shared-uni/trade 三端（隐私组件接支付宝 my.getPrivacySetting 系列、Promise.finally 等 polyfill、SystemConfig 扩展 flag 测试）。缺陷本体在 docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md 与 ALIPAY_MINI_APP_LAUNCH.md 按主题描述，未按本表「条目→应改文件 + totalItems」逐条点数；与 969894db（多缺陷合并修复）同型，故入白名单带理由"
     }

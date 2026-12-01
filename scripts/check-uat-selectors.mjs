@@ -327,7 +327,17 @@ function extractSelectorGroups(text) {
 // 所以 placeholder 字面量和 CSS 类一样，必须能在被驱动的源码里找到。
 // ---------------------------------------------------------------------------
 
-/** 收集源码里声明的 placeholder 字面量（含 :placeholder 三元表达式内的字符串）。 */
+/**
+ * 收集源码里声明的 placeholder 字面量。
+ *
+ * 三种真实形态：
+ *   1. 静态属性 `placeholder="字面量"`；
+ *   2. 模板内联表达式 `:placeholder="cond ? 'A' : 'B'"`（真值就是括号里的字符串）；
+ *   3. 绑定到脚本常量 `:placeholder="contactPlaceholder"` ⇒ 字面量在同文件的
+ *      `const contactPlaceholder = cond ? 'A' : 'B'` 里（报修页联系方式按端区分
+ *      微信/支付宝即属此类）。只认「同文件同名声明的右值」，不做全文件字符串兜底，
+ *      否则任何文案都能冒充 placeholder，判据等于失效。
+ */
 function collectPlaceholderTokens(text) {
   const out = new Set();
   for (const m of text.matchAll(/(?<!:)placeholder\s*=\s*(["'])([\s\S]*?)\1/g)) {
@@ -338,6 +348,18 @@ function collectPlaceholderTokens(text) {
   }
   // 部分组件库用对象/配置声明 placeholder: '...'
   for (const m of text.matchAll(/(?<![\w:$])placeholder\s*:\s*(['"])([^'"]*)\1/g)) out.add(m[2]);
+  for (const m of text.matchAll(/:placeholder\s*=\s*(["'])([\s\S]*?)\1/g)) {
+    const expr = m[2];
+    // 形态 2：表达式内的字符串字面量
+    const literal = [...expr.matchAll(/['"]([^'"]*)['"]/g)].map((x) => x[1]).filter(Boolean);
+    if (literal.length) for (const s of literal) out.add(s);
+    // 形态 3：裸标识符 → 找同文件的声明右值
+    const ident = expr.trim();
+    if (!/^[A-Za-z_$][\w$]*$/.test(ident)) continue;
+    const decl = new RegExp(`(?:const|let|var)\\s+${ident}\\s*=\\s*([\\s\\S]{0,400}?);`).exec(text);
+    if (!decl) continue;
+    for (const s of decl[1].matchAll(/['"]([^'"]*)['"]/g)) if (s[1]) out.add(s[1]);
+  }
   return out;
 }
 

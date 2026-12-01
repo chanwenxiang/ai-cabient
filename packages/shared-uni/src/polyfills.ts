@@ -39,7 +39,7 @@ if (typeof Object !== 'undefined' && typeof Object.entries !== 'function') {
 }
 
 if (typeof String !== 'undefined' && String.prototype) {
-  const stringPrototype = String.prototype as String & {
+  const stringPrototype = String.prototype as string & {
     replaceAll?: (search: string | RegExp, replacement: string) => string;
   };
   if (typeof stringPrototype.replaceAll !== 'function') {
