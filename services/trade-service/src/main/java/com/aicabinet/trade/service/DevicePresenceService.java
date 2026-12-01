@@ -262,10 +262,13 @@ public class DevicePresenceService {
             Boolean applied = runWithPresenceLock(candidate.getDeviceId(), () -> {
                 DeviceInfo device = deviceRepository.findByIdForUpdate(candidate.getDeviceId()).orElse(null);
                 if (device == null || !"OFFLINE".equalsIgnoreCase(device.getOnlineStatus())
-                        || device.getUpdatedAt() == null || !device.getUpdatedAt().isBefore(cutoff)) {
+                        || device.getUpdatedAt() == null || !device.getUpdatedAt().isBefore(cutoff)
+                        || (device.getOnlineSince() == null && device.getLastHeartbeatAt() == null)) {
                     return false;
                 }
-                String detail = "连续 " + offlineAfterMinutes + " 分钟未收到 WS 心跳";
+                String detail = device.getLastHeartbeatAt() == null
+                        ? "连续 " + offlineAfterMinutes + " 分钟未收到 WS 心跳"
+                        : "连续 " + offlineAfterMinutes + " 分钟未收到心跳";
                 opsExceptionService.report("DEVICE_OFFLINE", "CRITICAL",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(device.getDeviceId(), null, null, null),
                         "设备离线", detail);

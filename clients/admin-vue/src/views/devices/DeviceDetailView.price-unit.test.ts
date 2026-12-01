@@ -14,6 +14,11 @@ describe('DeviceDetailView price input unit contract', () => {
     expect(source).toContain('await savePricingRow(row, cents);');
   });
 
+  it('does not coerce null min/max price bounds to 0 yuan', () => {
+    expect(source).toContain('pricingRowFor(card.skuId)?.minPriceCents == null');
+    expect(source).toContain('pricingRowFor(card.skuId)?.maxPriceCents == null');
+  });
+
   it('does not bind the editable field directly to stored cents', () => {
     expect(source).not.toContain(
       ':model-value="pricingRowFor(card.skuId)?.overridePriceCents ?? undefined"'

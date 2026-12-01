@@ -189,6 +189,30 @@ public class OpsGapFeaturesController {
         return ApiResponse.ok(gapService.listRoleTemplates(operatorId(request)));
     }
 
+    @RequiresPermissions("ops:merchant:update")
+    @PostMapping("/merchant-role-templates")
+    public ApiResponse<MerchantRoleTemplateDto> createRoleTemplate(
+            HttpServletRequest request, @RequestBody MerchantRoleTemplateDto body) {
+        return ApiResponse.ok(gapService.createRoleTemplate(operatorId(request), body));
+    }
+
+    @RequiresPermissions("ops:merchant:update")
+    @PutMapping("/merchant-role-templates/{templateKey}")
+    public ApiResponse<MerchantRoleTemplateDto> updateRoleTemplate(
+            HttpServletRequest request,
+            @PathVariable String templateKey,
+            @RequestBody MerchantRoleTemplateDto body) {
+        return ApiResponse.ok(gapService.updateRoleTemplate(operatorId(request), templateKey, body));
+    }
+
+    @RequiresPermissions("ops:merchant:update")
+    @DeleteMapping("/merchant-role-templates/{templateKey}")
+    public ApiResponse<Void> deleteRoleTemplate(
+            HttpServletRequest request, @PathVariable String templateKey) {
+        gapService.deleteRoleTemplate(operatorId(request), templateKey);
+        return ApiResponse.ok(null);
+    }
+
     // ---- M3 ----
 
     @RequiresPermissions("ops:device-ops:list")

@@ -302,24 +302,12 @@
         </el-form>
         <div v-loading="opsConfigLoading" style="min-height: 120px">
           <el-form v-if="opsConfig" label-width="auto" style="max-width: 640px">
-            <el-form-item label="备货类型">
-              <el-radio-group v-model="opsConfig.stockingType">
-                <el-radio value="CAPACITY">容量</el-radio>
-                <el-radio value="SALES">销量</el-radio>
-              </el-radio-group>
-            </el-form-item>
             <el-form-item label="缺货阈值%">
               <el-input-number v-model="opsConfig.stockoutThresholdPct" :min="1" :max="100" />
               <HelpTip
                 content="仅对有货道柜生效（按货道货量占容量的比例判缺货）；开门柜按每个商品的「低库存阈值」判缺货/低库存，不受此项影响。"
                 aria-label="缺货阈值说明"
               />
-            </el-form-item>
-            <el-form-item label="理货模式">
-              <el-radio-group v-model="opsConfig.tallyMode">
-                <el-radio value="INDEPENDENT">盘点补货独立</el-radio>
-                <el-radio value="ONCE">一次性盘点补货</el-radio>
-              </el-radio-group>
             </el-form-item>
             <el-form-item label="使用备货单">
               <el-switch v-model="opsConfig.useStockingList" />
@@ -360,6 +348,9 @@
           />
         </div>
         <el-divider content-position="left">商户侧推荐岗位</el-divider>
+        <div v-if="hasPerm('ops:merchant:update')" class="org-toolbar">
+          <el-button type="primary" size="small" @click="openRoleTplCreate">新增推荐岗位</el-button>
+        </div>
         <el-table :data="roleTemplates" stripe border>
           <el-table-column
             prop="templateName"
@@ -370,13 +361,15 @@
             label-class-name="col-status"
           />
           <el-table-column
-            prop="templateCode"
+            prop="templateKey"
             label="编码"
-            width="120"
+            width="160"
             class-name="col-text"
             label-class-name="col-text"
           >
-            <template #default="{ row }">{{ row.templateCode || row.code || '暂无' }}</template>
+            <template #default="{ row }">{{
+              row.templateKey || row.templateCode || row.code || '暂无'
+            }}</template>
           </el-table-column>
           <el-table-column
             prop="description"
@@ -401,14 +394,90 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              {{
-                Array.isArray(row.permissions)
-                  ? row.permissions.length
-                  : (row.permissionCount ?? '暂无')
-              }}
+              {{ countPermissionHints(row) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="hasPerm('ops:merchant:update')"
+            label="操作"
+            width="140"
+            align="center"
+            class-name="col-actions"
+            label-class-name="col-actions"
+          >
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openRoleTplEdit(row)"
+                >编辑</el-button
+              >
+              <el-button link type="danger" size="small" @click="deleteRoleTpl(row)"
+                >删除</el-button
+              >
             </template>
           </el-table-column>
         </el-table>
+        <el-dialog
+          v-model="roleTplDialog"
+          :title="roleTplForm.editing ? '编辑推荐岗位' : '新增推荐岗位'"
+          width="560px"
+          destroy-on-close
+        >
+          <el-form label-width="88px">
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="岗位编码" required>
+                  <el-input
+                    v-model="roleTplForm.templateKey"
+                    :disabled="roleTplForm.editing"
+                    placeholder="如 store_manager"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="岗位名称" required>
+                  <el-input v-model="roleTplForm.templateName" placeholder="如 店长" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-row :gutter="12">
+              <el-col :span="16">
+                <el-form-item label="说明">
+                  <el-input v-model="roleTplForm.description" placeholder="岗位职责说明" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="排序">
+                  <el-input-number
+                    v-model="roleTplForm.sortOrder"
+                    :min="0"
+                    :max="9999"
+                    :controls="false"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="关联角色">
+              <el-select
+                v-model="roleTplForm.permissionHint"
+                filterable
+                allow-create
+                default-first-option
+                placeholder="选择关联的商户 RBAC 角色（将同步到商户小程序团队管理）"
+                style="width: 100%"
+              >
+                <el-option label="商户管理员（merchant）" value="merchant" />
+                <el-option label="店长（merchant_store_manager）" value="merchant_store_manager" />
+                <el-option label="财务（merchant_finance）" value="merchant_finance" />
+                <el-option label="补货员（merchant_replenisher）" value="merchant_replenisher" />
+                <el-option label="店员（merchant_staff）" value="merchant_staff" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="roleTplDialog = false">取消</el-button>
+            <el-button type="primary" :loading="roleTplSaving" @click="saveRoleTpl">保存</el-button>
+          </template>
+        </el-dialog>
       </el-tab-pane>
 
       <el-tab-pane label="分账明细" name="splits">
@@ -1031,6 +1100,100 @@ const opsConfigLoadedMerchantId = ref<string | null>(null);
 const opsConfigLoading = ref(false);
 const savingOpsConfig = ref(false);
 const roleTemplates = ref<MerchantRoleTemplate[]>([]);
+const roleTplDialog = ref(false);
+const roleTplSaving = ref(false);
+const roleTplForm = ref({
+  editing: false,
+  templateKey: '',
+  templateName: '',
+  description: '',
+  permissionHint: '',
+  sortOrder: 0
+});
+
+function countPermissionHints(row: MerchantRoleTemplate): number | string {
+  const raw = String(row.permissionHint || '').trim();
+  if (!raw) return 0;
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean).length;
+}
+
+function openRoleTplCreate() {
+  roleTplForm.value = {
+    editing: false,
+    templateKey: '',
+    templateName: '',
+    description: '',
+    permissionHint: '',
+    sortOrder: roleTemplates.value.length * 10
+  };
+  roleTplDialog.value = true;
+}
+
+function openRoleTplEdit(row: MerchantRoleTemplate) {
+  roleTplForm.value = {
+    editing: true,
+    templateKey: row.templateKey || '',
+    templateName: row.templateName || '',
+    description: row.description || '',
+    permissionHint: row.permissionHint || '',
+    sortOrder: Number(row.sortOrder ?? 0)
+  };
+  roleTplDialog.value = true;
+}
+
+async function saveRoleTpl() {
+  const key = roleTplForm.value.templateKey.trim();
+  const name = roleTplForm.value.templateName.trim();
+  if (!key || !name) {
+    ElMessage.warning('请填写岗位编码和岗位名称');
+    return;
+  }
+  roleTplSaving.value = true;
+  try {
+    const payload = {
+      templateKey: key,
+      templateName: name,
+      description: roleTplForm.value.description.trim(),
+      permissionHint: roleTplForm.value.permissionHint.trim(),
+      sortOrder: Number(roleTplForm.value.sortOrder ?? 0)
+    };
+    if (roleTplForm.value.editing) {
+      await api.request(AdminEndpoints.merchantRoleTemplate(key), 'PUT', payload);
+      ElMessage.success('推荐岗位已更新');
+    } else {
+      await api.request(AdminEndpoints.merchantRoleTemplates, 'POST', payload);
+      ElMessage.success('推荐岗位已新增');
+    }
+    roleTplDialog.value = false;
+    await loadRoleTemplates();
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof Error ? e.message : '保存失败');
+  } finally {
+    roleTplSaving.value = false;
+  }
+}
+
+async function deleteRoleTpl(row: MerchantRoleTemplate) {
+  const key = row.templateKey;
+  if (!key) return;
+  try {
+    await ElMessageBox.confirm(`确认删除推荐岗位「${row.templateName || key}」？`, '删除确认', {
+      type: 'warning'
+    });
+  } catch {
+    return;
+  }
+  try {
+    await api.request(AdminEndpoints.merchantRoleTemplate(key), 'DELETE');
+    ElMessage.success('已删除');
+    await loadRoleTemplates();
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof Error ? e.message : '删除失败');
+  }
+}
 
 const submitDialog = ref(false);
 const wxTransactionId = ref('');

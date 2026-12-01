@@ -283,17 +283,22 @@ public class MerchantWithdrawService {
         return merchantApply(userId, amountCents, requestNo, null);
     }
 
-    /**
-     * 商户自主提现：多商户绑定时必须显式指定 merchantId（避免取字典序第一个）。
-     */
     public MerchantWithdrawRequestDto merchantApply(Long userId, long amountCents, String requestNo, String merchantId) {
+        return merchantApply(userId, amountCents, requestNo, merchantId, null);
+    }
+
+    /**
+     * 商户自主提现：多商户绑定时必须显式指定 merchantId；payoutAccountId 可选（空则走默认账户）。
+     */
+    public MerchantWithdrawRequestDto merchantApply(Long userId, long amountCents, String requestNo,
+                                                    String merchantId, Long payoutAccountId) {
         String resolvedMerchantId = resolveMerchantId(userId, merchantId);
         Merchant merchant = requireMerchant(resolvedMerchantId);
         // 🔴 V321 资质门禁：必须在 createWithdraw **之前** ——
         //    createWithdraw 会开钱包锁、可能直接执行打款（gate.shouldPayout）。
         //    资质不合格却先打款再报错，钱已经出去了。
         withdrawEligibilityService.requireMerchantWithdrawEligible(resolvedMerchantId, userId);
-        return createWithdraw(merchant, amountCents, requestNo, userId);
+        return createWithdraw(merchant, amountCents, requestNo, userId, payoutAccountId);
     }
 
     @Transactional(readOnly = true)
@@ -332,6 +337,14 @@ public class MerchantWithdrawService {
         long frozen = value(account == null ? null : account.getFrozenCents());
         // CB-035：展示口径与 V308 提现闸门同口径——可提 = 余额 − 冻结 − 待结算（T+1 未到期）
         long pendingSettle = pendingSettleAmount(merchantId);
+        List<com.aicabinet.common.dto.PayoutAccountOptionDto> payoutAccounts =
+                payoutAccountService == null ? List.of()
+                        : payoutAccountService.listByOwner(PayoutConstants.PAYEE_OWNER_MERCHANT, merchantId).stream()
+                                .filter(a -> "ACTIVE".equalsIgnoreCase(a.getStatus()))
+                                .map(a -> new com.aicabinet.common.dto.PayoutAccountOptionDto(
+                                        a.getAccountId(), a.getChannel(), a.getAccountNoMask(),
+                                        Boolean.TRUE.equals(a.getIsDefault())))
+                                .toList();
         return new MerchantWalletOverviewDto(
                 true,
                 merchant.getMerchantId(),
@@ -345,7 +358,8 @@ public class MerchantWithdrawService {
                         .toList(),
                 withdrawMapper.findByMerchantIdOrderByCreatedAtDesc(merchantId, 10).stream()
                         .map(this::toDto)
-                        .toList()
+                        .toList(),
+                payoutAccounts
         );
     }
 
@@ -505,8 +519,14 @@ public class MerchantWithdrawService {
 
     private MerchantWithdrawRequestDto createWithdraw(Merchant merchant, long amountCents, String requestNo,
                                                       Long submitterUserId) {
+        return createWithdraw(merchant, amountCents, requestNo, submitterUserId, null);
+    }
+
+    private MerchantWithdrawRequestDto createWithdraw(Merchant merchant, long amountCents, String requestNo,
+                                                      Long submitterUserId, Long payoutAccountId) {
         return runWithMerchantWalletLock(merchant.getMerchantId(), () -> {
-            PayoutGate gate = self.persistWithdrawApplication(merchant, amountCents, requestNo, submitterUserId);
+            PayoutGate gate = self.persistWithdrawApplication(
+                    merchant, amountCents, requestNo, submitterUserId, payoutAccountId);
             if (gate.shouldPayout()) {
                 return self.executePayout(gate.requestId());
             }
@@ -517,6 +537,12 @@ public class MerchantWithdrawService {
     @Transactional
     public PayoutGate persistWithdrawApplication(Merchant merchant, long amountCents, String requestNo,
                                                  Long submitterUserId) {
+        return persistWithdrawApplication(merchant, amountCents, requestNo, submitterUserId, null);
+    }
+
+    @Transactional
+    public PayoutGate persistWithdrawApplication(Merchant merchant, long amountCents, String requestNo,
+                                                 Long submitterUserId, Long payoutAccountId) {
         // CONCURRENCY: requestNo 唯一索引（uk_merchant_withdraw_request_no，V139）兜底并发重放——
         // 并发双击同号时后到者 insert 撞唯一约束回滚；余额冻结走 WalletEngine 钱包行级条件扣减。
         // R2-B2：幂等回放查询必须在 validateAmount **之前**。
@@ -550,7 +576,7 @@ public class MerchantWithdrawService {
         // V307：申请时锁定收款账户（不指定则用默认）—— 快照后历史不可变。
         // 🔴 必须在 validateAmount 之前：限额校验依赖账户的 channel 与 accountId
         //    （单收款人单日 / 单通道当日总额两个维度都要用到）。
-        PayoutAccount payeeAccount = resolvePayeeForApply(merchant.getMerchantId());
+        PayoutAccount payeeAccount = resolvePayeeForApply(merchant.getMerchantId(), payoutAccountId);
         validateAmount(merchant.getMerchantId(), amountCents, payeeAccount);
         Instant now = Instant.now();
         MerchantWithdrawRequest request = new MerchantWithdrawRequest();
@@ -620,9 +646,9 @@ public class MerchantWithdrawService {
      * 结果把并发测试的 4 个用例全拦成 500 —— 测的是「兜底生效」而非「提现流程正确」，
      * 反而掩盖了真实问题。现在依赖由 Spring 保证装配，测试则显式注入 mock。
      */
-    private PayoutAccount resolvePayeeForApply(String merchantId) {
+    private PayoutAccount resolvePayeeForApply(String merchantId, Long payoutAccountId) {
         return payoutAccountService.resolveForApply(
-                PayoutConstants.PAYEE_OWNER_MERCHANT, merchantId, null);
+                PayoutConstants.PAYEE_OWNER_MERCHANT, merchantId, payoutAccountId);
     }
 
     /**

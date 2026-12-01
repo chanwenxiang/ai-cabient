@@ -64,12 +64,19 @@ export function buildWalletWithdrawBody(input: {
   requestNo: string;
   merchantId?: string;
   boundMerchantCount: number;
+  payoutAccountId?: number;
 }): {
   amountCents: number;
   requestNo: string;
   merchantId?: string;
+  payoutAccountId?: number;
 } {
-  const body: { amountCents: number; requestNo: string; merchantId?: string } = {
+  const body: {
+    amountCents: number;
+    requestNo: string;
+    merchantId?: string;
+    payoutAccountId?: number;
+  } = {
     amountCents: input.amountCents,
     requestNo: input.requestNo
   };
@@ -81,6 +88,9 @@ export function buildWalletWithdrawBody(input: {
     input.merchantId
   ) {
     body.merchantId = input.merchantId;
+  }
+  if (typeof input.payoutAccountId === 'number' && input.payoutAccountId > 0) {
+    body.payoutAccountId = input.payoutAccountId;
   }
   return body;
 }

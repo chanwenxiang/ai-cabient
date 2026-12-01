@@ -234,6 +234,7 @@ class DevicePresenceServiceTest {
         DeviceInfo offline = new DeviceInfo();
         offline.setDeviceId("CAB-WS-OFFLINE");
         offline.setOnlineStatus("OFFLINE");
+        offline.setOnlineSince(Instant.now().minusSeconds(600));
         offline.setUpdatedAt(Instant.now().minusSeconds(300));
         when(devices.findOfflineUpdatedBefore(any(Instant.class))).thenReturn(java.util.List.of(offline));
         when(devices.findByIdForUpdate("CAB-WS-OFFLINE")).thenReturn(Optional.of(offline));
@@ -247,6 +248,36 @@ class DevicePresenceServiceTest {
                 org.mockito.ArgumentMatchers.contains("2 分钟"));
         verify(incident).notifyDeviceOffline(eq("CAB-WS-OFFLINE"),
                 org.mockito.ArgumentMatchers.contains("2 分钟"));
+    }
+
+    @Test
+    void markStaleSkipsNeverConnectedOfflineDevice() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        when(tasks.tryBegin(eq("device-presence"), eq(600L))).thenReturn(true);
+        when(devices.findByOnlineStatusAndUpdatedAtBefore(eq("ONLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of());
+
+        DeviceInfo neverConnected = new DeviceInfo();
+        neverConnected.setDeviceId("CAB-NEVER-CONNECTED");
+        neverConnected.setOnlineStatus("OFFLINE");
+        neverConnected.setUpdatedAt(Instant.now().minusSeconds(300));
+        when(devices.findOfflineUpdatedBefore(any(Instant.class))).thenReturn(java.util.List.of(neverConnected));
+        when(devices.findByIdForUpdate("CAB-NEVER-CONNECTED")).thenReturn(Optional.of(neverConnected));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, tasks, incident);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.markStaleDevicesOffline();
+
+        verify(exceptions, never()).report(eq("DEVICE_OFFLINE"), anyString(), any(), anyString(), anyString());
+        verify(incident, never()).notifyDeviceOffline(anyString(), anyString());
     }
 
     @Test

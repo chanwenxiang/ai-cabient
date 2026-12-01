@@ -317,6 +317,8 @@ export const AdminEndpoints = {
   merchantRevenueSplitWechatRefresh: (splitId: string) =>
     `${ops}/merchants/revenue-splits/${encodeURIComponent(splitId)}/wechat-refresh`,
   merchantRoleTemplates: `${ops}/merchant-role-templates`,
+  merchantRoleTemplate: (templateKey: string) =>
+    `${ops}/merchant-role-templates/${encodeURIComponent(templateKey)}`,
 
   /** 商户入驻 */
   merchantOnboarding: `${ops}/merchant-onboarding`,
