@@ -1,42 +1,131 @@
-# 生产手动部署（CD 半自动档）：两种触发——
-#   1. push deploy-* 标签：git tag deploy-<短SHA> && git push origin deploy-<短SHA>
-#      （主触发。GitHub 只注册默认分支 main 上的 workflow，本文件在 dev 上
-#       workflow_dispatch 不可用；tag 触发不依赖默认分支，且部署目标精确到 SHA）
-#   2. workflow_dispatch（Run workflow 按钮）：待本文件合入 main 后自动生效
+# 生产部署（自动排队 + 人工批准）：
 #
-# 为什么不是 push 自动部署：
+#   1. workflow_run（主链路）：dev 上的 CI 全绿后自动进队列。
+#      gate job 先判断「这次改动是否触及部署面」，命中才让 deploy job 进入
+#      production 环境的待批准状态；人工点 Approve 才真正执行。
+#      为什么不在 job 里过滤：environment 的审批发生在 job 启动之前，
+#      带 environment 的 job 一触发就要人批，滤不掉。所以拆 gate / deploy 两个 job。
+#   2. push deploy-* 标签：git tag deploy-<短SHA> && git push origin deploy-<短SHA>
+#      （手动直达，不经 gate，仍需 production 环境批准）
+#   3. workflow_dispatch（Run workflow 按钮，需本文件在默认分支 main 上）
+#
+# 为什么不是「push 即上线」（三档设计，本文件是中间那档）：
 #   - trade 启动时 Flyway 自动跑迁移，push 即部署 = 未审迁移直达生产库
-#   - dev 分支日常开发不应直连生产；部署必须是显式动作
+#   - dev 分支日常开发不应直连生产；部署必须有一次显式的人工确认
+#   - 只改文档/注释的提交不该占用审批队列（gate 负责滤掉）
 name: deploy-prod
 
 on:
   workflow_dispatch:
   push:
     tags: ['deploy-*']
+  workflow_run:
+    # 监听 CI，仅 dev 分支；这是「合并到 dev 就自动排队」的入口。
+    # 注意：workflow_run 只读取默认分支（main）上的本文件定义，改完必须同步到 main。
+    workflows: ['CI']
+    types: [completed]
+    branches: [dev]
 
 # R15-H3：GITHUB_TOKEN 最小化——本 workflow 只 checkout 与 SSH 部署，只需读代码。
-# （ci.yml/sonar.yml 已收敛，唯本文件此前缺顶层 permissions。）
 permissions:
   contents: read
 
 concurrency:
+  # 部署串行且不可中断：批准后正在跑的部署必须跑完，后来的排队等它。
   group: deploy-prod
   cancel-in-progress: false
 
 jobs:
+  gate:
+    # 只有 CI 失败时才整个跳过；其余情况进 gate 判断。
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_deploy: ${{ steps.detect.outputs.should_deploy }}
+      reason: ${{ steps.detect.outputs.reason }}
+      target_sha: ${{ steps.detect.outputs.target_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # workflow_run 的 GITHUB_SHA 是默认分支最新提交，不是被部署的那个提交，必须显式指定。
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          # 需要 HEAD^ 做 diff，2 层够用（多提交批量推送时只覆盖最后一个提交 ⇒ 只会漏判，
+          # 退化成「手动打标签」，不会误部署）。
+          fetch-depth: 2
+
+      - name: Detect deploy-relevant changes
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+          # 标签/手动触发：显式动作，恒部署
+          if [ "$EVENT" != "workflow_run" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            echo "reason=显式触发（$EVENT）" >> "$GITHUB_OUTPUT"
+            echo "✅ 显式触发，进入待批准队列"
+            exit 0
+          fi
+
+          MSG="$(git log -1 --format=%B "$HEAD_SHA")"
+          if printf '%s' "$MSG" | grep -qF '[skip-deploy]'; then
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "reason=提交信息含 [skip-deploy]" >> "$GITHUB_OUTPUT"
+            echo "⏭️ 提交信息含 [skip-deploy]，不排队"
+            exit 0
+          fi
+
+          PREV="$(git rev-parse "$HEAD_SHA^" 2>/dev/null || true)"
+          if [ -z "$PREV" ]; then
+            # 首次提交无从 diff，保守放行给人判断
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            echo "reason=无父提交，保守排队" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "$PREV" "$HEAD_SHA" || true)"
+          echo "本次改动文件数：$(printf '%s\n' "$CHANGED" | grep -c . || true)"
+          printf '%s\n' "$CHANGED" | head -30
+
+          # 部署面：后端/网关、基础设施与镜像、三端前端、共享包、迁移脚本、依赖锁
+          if printf '%s\n' "$CHANGED" | grep -qE '^(services/|infra/|clients/|packages/|db/|scripts/deploy-prod\.sh$|pom\.xml$|package\.json$|pnpm-lock\.yaml$)'; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            echo "reason=触及部署面" >> "$GITHUB_OUTPUT"
+            echo "✅ 触及部署面，进入待批准队列"
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "reason=仅文档/脚本/门禁变更" >> "$GITHUB_OUTPUT"
+            echo "⏭️ 仅文档/脚本变更，不排队（要强上请手动推 deploy-* 标签）"
+          fi
+
   deploy:
+    needs: gate
+    if: needs.gate.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
     # 2026-11-21：20 分钟实测两次被打爆——缓存冷重建（apk 层失效）时镜像构建 19 分钟+；
     # apk 源已钉国内镜像根治，超时留余量防 Maven 冷下载等长尾。
     # 2026-11-22：部署链加 jiangyi-gateway 镜像构建（同 Dockerfile.java-service、独立模块），
     # 与 trade build 同串行跑，余量再放宽 10 分钟。
     timeout-minutes: 50
+    # 审批门：production 环境配了 required reviewers ⇒ 本 job 启动前停在 Waiting for approval。
     environment: production
     env:
       TRADE_REPLICAS: 2
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.target_sha }}
+
+      - name: Announce
+        run: |
+          echo "🚀 部署 ${{ needs.gate.outputs.target_sha }}"
+          echo "排队原因：${{ needs.gate.outputs.reason }}"
 
       - name: Setup SSH key
         env:
