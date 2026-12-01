@@ -79,7 +79,11 @@ const BUDGET = {
   //   ② 无「误引入整包」：133 个 chunk 里 `REPLENISHMENT_TASK`/endpoints 路径串各只命中 index 一处
   //      （无跨 chunk 重复内联），且 src/plugins/element-plus.ts 只注册 v-loading 指令、模板组件
   //      走 unplugin-vue-components + ElementPlusResolver 按需引入（未退回整包 import）。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3500)
+  // 2026-12-01 实测 3501.5KB，只越界 1.5KB（0.04%）——3500 从 10-28 起余量已趋零（3497.6 就撞过线）。
+  // 增量归因：853f6610 推送批（提现可选渠道/推荐岗位/运营配置接真 + tabs 480px 布局收口 21 页）
+  // 的页面与共享 chunk 增长，逐 chunk 无单页暴涨、无整包误引入 ⇒ 抬到 3520（≈0.5% 余量）。
+  // 同样的债：总额度也应随 shared-dict 拆 chunk 一起重新校准。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3520)
 };
 
 function kb(bytes) {
