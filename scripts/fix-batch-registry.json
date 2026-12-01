@@ -4813,6 +4813,26 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "f76dcb8a",
+      "why": "支付宝小程序运行时兼容 + OpenID 提现首笔（来自 fix/alipay-openid-onboarding 分支，合并入 dev 的批次）：29 文件跨 consumer-mp/shared-uni/shared-types/trade/domain，缺陷本体在 docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md 按审计主题描述而非按「条目→应改文件」逐条点数，无法与 batches 的 items+totalItems 对账；与 969894db（真机验收多缺陷合并修复）同型，故入白名单带理由"
+    },
+    {
+      "commit": "50b340d8",
+      "why": "OpenID 转账不发送未确认姓名（同 fix/alipay-openid-onboarding 批次的后续笔）：2 文件（AlipayTransferClient + 单测），是 f76dcb8a 同批缺陷的收口修正，条目本体未单独编号、无法按条目→文件对账；与 969894db 同型，故入白名单带理由"
+    },
+    {
+      "commit": "2c5cca1c",
+      "why": "支付宝场景拒绝按明确失败处理（同 fix/alipay-openid-onboarding 批次的场景边界收口）：5 文件（PayoutAccountService + 测试等），条目本体属上述支付宝审计主题、未单独编号，无法按条目→文件对账；故入白名单带理由"
+    },
+    {
+      "commit": "c3c6d75f",
+      "why": "复查发现的资金/仓储/通知缺陷合并修复批（merge/dev-20261201 的跨模块复查批）：66 文件覆盖资金分账/仓储出入库/通知投递/将邑指令跟踪，各缺陷分散在既有审计文档的主题描述中、未按本登记表的「条目→应改文件 + totalItems」逐条点数，强行对账会漏项；与 969894db（多缺陷合并修复）同型，故入白名单带理由"
+    },
+    {
+      "commit": "0fcd834c",
+      "why": "ui-barehex 棘轮 +1 漂移收口（本轮合并门禁修尾）：1 文件，把新增 .alipay-scan-hint 的裸 rgba(255,255,255,.86) 改回同文件既有的 var(--white,#ffffff)，零业务代码、零新审计条目，与 3229e914/4736edee（门禁收尾补丁）同型，无法按条目→文件对账，故入白名单带理由"
     }
   ]
 }
