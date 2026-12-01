@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.OpsBrandDto;
 import com.aicabinet.common.dto.SystemConfigDto;
 import com.aicabinet.common.dto.UpsertSystemConfigRequest;
+import com.aicabinet.trade.config.AlipayMiniProperties;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.aicabinet.trade.config.MerchantDailyReportProperties;
 import com.aicabinet.trade.config.PayScoreProperties;
@@ -633,6 +634,7 @@ public class SystemConfigService {
     private final AdminAuditService auditService;
     private final SecurityProperties securityProperties;
     private final AlipayProperties alipayProperties;
+    private final AlipayMiniProperties alipayMiniProperties;
     private final WeChatPayProperties weChatPayProperties;
     private final PayScoreProperties payScoreProperties;
     private final WeChatWebProperties weChatWebProperties;
@@ -667,6 +669,7 @@ public class SystemConfigService {
                                AdminAuditService auditService,
                                SecurityProperties securityProperties,
                                AlipayProperties alipayProperties,
+                               AlipayMiniProperties alipayMiniProperties,
                                WeChatPayProperties weChatPayProperties,
                                PayScoreProperties payScoreProperties,
                                WeChatWebProperties weChatWebProperties,
@@ -681,6 +684,7 @@ public class SystemConfigService {
         this.auditService = auditService;
         this.securityProperties = securityProperties;
         this.alipayProperties = alipayProperties;
+        this.alipayMiniProperties = alipayMiniProperties;
         this.weChatPayProperties = weChatPayProperties;
         this.payScoreProperties = payScoreProperties;
         this.weChatWebProperties = weChatWebProperties;
@@ -814,15 +818,17 @@ public class SystemConfigService {
         map.put("balanceRefundMaxCents",
                 String.valueOf(self.getPositiveLimit(BALANCE_REFUND_MAX_CENTS, 500_000)));
         map.put("balanceRefundMinCents", String.valueOf(self.getBalanceRefundMinCents()));
-        // 沙箱: 已配置支付宝密钥, 或 mock 模式下允许走 mock 支付宝预下单
-        boolean alipayOk = alipayProperties.isConfigured()
+        // 小程序支付必须同时满足主应用证书配置与小程序应用开关；主应用配置只代表 OAuth/提现可用，
+        // 不能据此向用户展示小程序充值入口。
+        boolean alipayMiniLive = alipayProperties.isConfigured() && alipayMiniProperties.isConfigured();
+        boolean alipayOk = alipayMiniLive
                 || (securityProperties.mockEnabled() && alipayProperties.enabled());
         map.put("alipayRechargeEnabled", String.valueOf(alipayOk));
         // 微信: 已完整配置走 live; 未配置但开启 mock 时允许微信模拟预下单+确认
         boolean wechatOk = weChatPayProperties.isConfigured() || securityProperties.mockEnabled();
         map.put("wechatRechargeEnabled", String.valueOf(wechatOk));
         map.put("wechatPayLive", String.valueOf(weChatPayProperties.isConfigured()));
-        map.put("alipayPayLive", String.valueOf(alipayProperties.isConfigured()));
+        map.put("alipayPayLive", String.valueOf(alipayMiniLive));
         // 支付分开门: 显式开启或 mock 时前端展示一键开通
         map.put("payScoreSignEnabled",
                 String.valueOf(payScoreProperties.enabled() || securityProperties.mockEnabled()));

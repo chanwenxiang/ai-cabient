@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.config.AlipayMiniProperties;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.aicabinet.trade.config.PayScoreProperties;
 import com.aicabinet.trade.config.QrProperties;
@@ -70,6 +71,7 @@ class SystemConfigAuditHistoryTest {
                 auditService,
                 new SecurityProperties(false),
                 new AlipayProperties(false, "", "", "", "", "", "", "", "", "", "", "", ""),
+                new AlipayMiniProperties(false, ""),
                 new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
                 new PayScoreProperties(false, false, 550, false, "", "", "", ""),
                 new WeChatWebProperties(false, "", ""),

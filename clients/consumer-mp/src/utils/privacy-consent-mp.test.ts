@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  acceptPrivacyConsent,
+  isAlipayMpRuntime,
   isWeixinMpRuntime,
   shouldShowMpPrivacyConsent
 } from '@aicabinet/shared-uni/privacy-consent';
@@ -15,12 +17,16 @@ import {
  * - 查询抛错/失败 → 不弹不抛。
  */
 describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
-  const g = globalThis as { wx?: unknown; window?: unknown };
+  const g = globalThis as { wx?: unknown; my?: unknown; uni?: unknown; window?: unknown };
   const prevWx = g.wx;
+  const prevMy = g.my;
+  const prevUni = g.uni;
   const prevWindow = g.window;
 
   afterEach(() => {
     g.wx = prevWx;
+    g.my = prevMy;
+    g.uni = prevUni;
     g.window = prevWindow;
   });
 
@@ -85,5 +91,46 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
       getPrivacySetting: (o: { fail?: () => void }) => o.fail?.()
     };
     await expect(shouldShowMpPrivacyConsent()).resolves.toBe(false);
+  });
+
+  it('无 my → 非支付宝 mp 运行时', () => {
+    g.my = undefined;
+    expect(isAlipayMpRuntime()).toBe(false);
+  });
+
+  it('浏览器 H5 即使拿到 my.getPrivacySetting 也判 false', () => {
+    asBrowserH5();
+    g.my = { getPrivacySetting: () => {} };
+    expect(isAlipayMpRuntime()).toBe(false);
+  });
+
+  it('支付宝 needAuthorization=true → 弹首屏隐私窗', async () => {
+    g.my = {
+      getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
+        o.success?.({ needAuthorization: true })
+    };
+    expect(isAlipayMpRuntime()).toBe(true);
+    await expect(shouldShowMpPrivacyConsent()).resolves.toBe(true);
+  });
+
+  it('支付宝同意会调用 requirePrivacyAuthorize 并落本地标记', async () => {
+    let listener: ((event: { resolve: (value: { event: string; buttonId: string }) => void }) => void) | undefined;
+    const setStorageSync = vi.fn();
+    g.uni = { setStorageSync };
+    g.my = {
+      getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
+        o.success?.({ needAuthorization: true }),
+      onNeedPrivacyAuthorization: (cb: typeof listener) => {
+        listener = cb;
+        return { off: vi.fn() };
+      },
+      requirePrivacyAuthorize: (o: { success?: () => void }) => {
+        listener?.({ resolve: (value) => expect(value.event).toBe('agree') });
+        o.success?.();
+      }
+    };
+
+    await expect(acceptPrivacyConsent()).resolves.toBe(true);
+    expect(setStorageSync).toHaveBeenCalledWith('aicabinet_privacy_consent_v1', '1');
   });
 });

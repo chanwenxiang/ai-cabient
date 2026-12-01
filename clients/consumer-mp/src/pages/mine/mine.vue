@@ -243,6 +243,7 @@
     <view v-if="devTools && authed" class="dev-section">
       <text class="dev-label">体验充值</text>
       <view class="menu-list">
+        <!-- #ifndef MP-ALIPAY -->
         <view
           v-if="wechatRechargeEnabled"
           role="button"
@@ -257,6 +258,7 @@
           </view>
           <text class="menu-badge">{{ rechargeLoading ? '处理中…' : '充 ¥20' }}</text>
         </view>
+        <!-- #endif -->
         <!-- #ifdef MP-ALIPAY -->
         <view
           v-if="alipayRechargeEnabled"

@@ -1,7 +1,7 @@
 {
   "name": "AI开门柜-消费者",
   "appid": "__UNI__AICABINET_CONSUMER",
-  "description": "AI开门柜 消费者微信小程序",
+  "description": "AI开门柜 消费者小程序",
   "versionName": "0.1.0",
   "versionCode": "100",
   "transformPx": false,

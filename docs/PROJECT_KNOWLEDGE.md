@@ -701,6 +701,15 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-11-30（支付宝小程序代码待办收口）
+
+- 修复公开配置把主应用证书配置误当小程序支付就绪：`alipayPayLive` 改为同时要求 `AlipayMiniProperties.isConfigured()`，`ALIPAY_MP_ENABLED=false` 时不再展示真实充值；mock 模式仍可体验充值但不会宣称 live。
+- 支付宝端反馈联系方式、申诉相册拒权提示、帮助页充值说明改为支付宝口径；`manifest.json` 描述改为中性消费者小程序，开发态微信充值入口在支付宝端编译期移除。
+- 共享隐私组件接入支付宝 `my.getPrivacySetting / my.requirePrivacyAuthorize / onNeedPrivacyAuthorization`，首页与登录页在支付宝端可弹出隐私政策并在同意后同步官方授权；微信/H5 原路径保留。
+- 消费者入口增加 `Object.entries`、`String.replaceAll`、`Promise.finally` 运行时兼容，mp-alipay 产物仍保持 es2015，高风险语法扫描均为 0。
+- 支付宝免密按用户拍板保留现状，等产品申请后再做，不在本轮隐藏或改造。
+- 验证：consumer 231/231、merchant 288/288、trade 3815/3815，consumer/merchant type-check、mp-alipay release 构建、支付分文案/共享组件/支付宝接线/换行门禁全部通过。本轮未部署、未推送。
+
 ### 2026-11-30（真机续测收口 + 设备详情改价单位 MA-499）
 
 - 真机续测通过：MA-498 开门不拉门自动失败并解冻；雪碧覆盖价 ¥3.00 真实购买订单 `1796031889709758861775` PAID 300、PREAUTH_CAPTURE 300、商户分账 300、库存 3→2；盘点 +1/-1 两次调账、批次、流水、审计齐全，库存恢复 2；消费者订单通知偏好 `ORDER` false→true 写入/还原通过。
@@ -732,7 +741,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 - WA-024：同步直发失败后的二次 enqueue 以 `hasOutbox` 为最终持久化判据；撞唯一键但行已存在仍走 outbox，两次 enqueue 均失败且查无行时明确 error，不再把 `dispatchByKey=false` 当成已送达。
 - WA-062：`lostClaims` 改为只回补 Redis zset，不在本地表直接处置；超时处理始终由 `ZREM` 抢占链唯一授权。`ZADD=false` 视为成员已存在，null/异常才保留本地条目；扫描链对 hash 丢失的已抢占命令保守写 TIMEOUT 并留痕。
-- 验证：NotificationService/outbox/DeviceCommandTracker 定向 46/46、trade 全量 3806/3806、device 全量 67/67；P2/P3/operational/concurrency 门禁通过。尚未部署。
+- 验证：NotificationService/outbox/DeviceCommandTracker 定向 46/46、trade 全量 3806/3806、device 全量 67/67；P2/P3/operational/concurrency 门禁通过。尚未部署。 theirs
 ### 2026-11-30（支付宝体验版修复、OpenID 提现实测与场景阻塞）
 
 - 消费者小程序修复支付宝运行时无 `globalThis`、mp-alipay 语法目标、落地页/登录页半屏、原生标题栏、Alipay UA 被误判为 H5、App 与页面并发 OAuth 等问题；微信支付分/授权/充值文案与协议内容按 `MP-ALIPAY` 编译期隔离。支付宝开发者工具模拟器确认完整首页与「扫码开门 · 关门自动结算」，21:12 体验版上传成功（源码包 510.87 KB）。

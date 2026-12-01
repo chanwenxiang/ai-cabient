@@ -50,7 +50,7 @@
           <input
             class="input"
             :value="contactInfo"
-            placeholder="手机号或微信，方便回访"
+            :placeholder="contactPlaceholder"
             @input="contactInfo = eventInputValue($event)"
           />
 
@@ -131,6 +131,11 @@ const historyError = ref('');
 const history = ref<UserFeedbackDto[]>([]);
 
 const typeOptions = dictOptions('feedback_type');
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+const contactPlaceholder = isMpAlipay ? '手机号或支付宝账号，方便回访' : '手机号或微信，方便回访';
 
 onLoad((opts) => {
   const fromQuery = (opts?.deviceId as string) || '';
