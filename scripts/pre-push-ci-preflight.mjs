@@ -151,6 +151,17 @@ run('gate-test-coupling', node, [
   'origin/dev...HEAD'
 ]);
 
+// 5.5) 运行态漂移（本地独有：需要 docker，CI 无 docker 环境，故不进聚合链也不进 ci.yml）
+// 🔴 2026-12-01 D2 审计实测：trade 镜像构建于 11-23（f3e0f864），而修复提交在 11-28，
+//    容器只是 restart 过 ⇒ 源码、单测、CI 全绿，用户看到的仍是旧行为。当时落后 256 个提交。
+//    判据：从运行镜像 tag 里取 commit sha 与 HEAD 比；落后且区间含后端/迁移改动 ⇒ error。
+//    默认只 WARN（开发中改后端不重建镜像是常态，硬红会逼人绕过）；--full 档升级为 strict 判红。
+run('runtime-drift:test', node, [resolve(root, 'scripts/check-runtime-drift.test.mjs')]);
+run('runtime-drift', node, [
+  resolve(root, 'scripts/check-runtime-drift.mjs'),
+  ...(full ? ['--strict'] : [])
+]);
+
 // 6) 按改动面加检
 const changed = gitDiffNames();
 const adminSrcChanged = changed.some((n) => n.startsWith('clients/admin-vue/src/'));
