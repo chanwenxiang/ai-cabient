@@ -23,5 +23,7 @@ public record MerchantDto(
         /** MA-165：营业执照图片 URL（提现资质）。 */
         String businessLicenseUrl,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        /** 主联系人姓名（merchant.contact_name）；2026-12-01 补，此前后台该列恒空。 */
+        String contactName
 ) {}

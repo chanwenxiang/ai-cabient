@@ -506,7 +506,8 @@ public class MerchantDevicePortalService {
                 m.isPackFieldEnabled(), m.isPackBizEnabled(), m.isPackTeamEnabled(),
                 m.getParentMerchantId(),
                 m.getLegalPerson(), m.getBusinessLicenseUrl(),
-                m.getCreatedAt(), m.getUpdatedAt()
+                m.getCreatedAt(), m.getUpdatedAt(),
+                m.getContactName()
         );
     }
 

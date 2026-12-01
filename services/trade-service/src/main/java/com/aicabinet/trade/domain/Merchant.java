@@ -23,6 +23,13 @@ public class Merchant {
     private String contactPhone;
 
     /**
+     * 主联系人姓名（`merchant.contact_name`）。
+     * 2026-12-01：库里早有此列，但实体与 {@code MerchantDto} 都没映射 ⇒ 后台「商户与分账」
+     * 的联系人列恒空（D2 假表格扫描发现）。此处补齐读映射；写入仍走既有保存链路。
+     */
+    private String contactName;
+
+    /**
      * 平台分账费率（万分比）。2026-10-17 拍板「这笔费用是否存在还没定，先不收」⇒ 默认 0；
      * 0 = 平台不抽成，此时分账**不发微信请求**，商户份额整笔走钱包入账
      * （见 RevenueSplitService 与 WeChatProfitSharingService 的 0 抽成闸）。

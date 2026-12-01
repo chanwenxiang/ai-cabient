@@ -126,19 +126,6 @@
               </el-table-column>
               <el-table-column
                 align="center"
-                label="操作人"
-                width="110"
-                class-name="col-status"
-                label-class-name="col-status"
-              >
-                <template #default="{ row }">
-                  <span v-if="row.dispositionOperatorId">{{ row.dispositionOperatorId }}</span>
-                  <span v-else-if="row.dispositionStatus === 'ACKED'" class="muted">系统</span>
-                  <span v-else class="muted">—</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                align="center"
                 label="时间"
                 width="168"
                 class-name="col-status"
