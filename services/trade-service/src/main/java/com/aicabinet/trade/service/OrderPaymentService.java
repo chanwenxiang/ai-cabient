@@ -1194,8 +1194,9 @@ public class OrderPaymentService {
             clawbackPointsQuietly(prep.userId(), prep.refundCents(), prep.orderId(), prep.idemKey());
             if (notificationService != null) {
                 // WA-063：通知键必须与终结器 SettlementPartialRefundService 完全同源（refundNotificationKey）——
-                // 旧实现 PARTIAL 也用 resumeToken（不带金额），终结器用 partialNotificationToken（行集指纹+金额），
-                // 同一笔退款两把持久化幂等键并存 ⇒ 站内信 insertIgnore 不收敛，可能双发。
+                // 旧实现两侧各用一把键（我方 resumeToken 不带金额，终结器按「行集指纹+本次退款金额」），
+                // 同一笔退款两把持久化幂等键并存 ⇒ 站内信 insertIgnore 不收敛，可能双发；
+                // 2026-11-30 clientRefundId 改造后两侧统一到含 :C:<clientRefundId> 的 per-op 键。
                 notificationService.notifyRefundAfterCommit(prep.userId(), prep.orderId(),
                         prep.refundCents(), true, refundNotificationKey(prep));
             }
@@ -1471,32 +1472,25 @@ public class OrderPaymentService {
      * WA-063：退款<b>通知</b>幂等键——必须与终结器 {@code SettlementPartialRefundService}
      * 完全同源，全支付层（同步 refundOrder / finalizeLiveOrderRefund 幂等重放 / finalize 成功三处）共用：
      * <ul>
-     *   <li>PARTIAL：{@link RefundResumeService#partialNotificationToken}（行集指纹+本次退款金额）——
-     *       终结器 {@code partialNotificationKey} 就是它的直传包装；ContextLine 与 PartialRefundLine
-     *       都有 skuId/quantity，经 {@link RefundResumeService.ContextLine#toRequestLine()} 映射后指纹一致
-     *       （与续跑 {@code resumeOrderRefund} 的映射完全相同，续跑命中同键）。</li>
-     *   <li>FULL：保持 {@code resumeToken}（FULL:orderId）。</li>
+     *   <li>有上下文：直接复用 {@code context.resumeToken()}。PARTIAL 的 resumeToken 由
+     *       {@link RefundResumeService#partialToken(String, java.util.List, String)} 生成，
+     *       带 {@code :C:<clientRefundId>} per-op 段，与终结器 {@code partialNotificationKey}
+     *       是同一表达式；FULL 保持 {@code FULL:orderId}。</li>
      *   <li>无上下文（历史/纯余额路径）：保持 {@code idemKey}，幂等键形状一字不改。</li>
      * </ul>
-     * 旧实现 PARTIAL 也用 resumeToken（不带金额）——与终结器两把键并存，同一笔退款
-     * 站内信 insertIgnore 不收敛，可能双发。
-     *
-     * <p>⚠️ 残留声明：同订单、同行集指纹、<b>同金额</b>的第二轮部分退款（如行未退满时按剩余
-     * 行再退一次恰好同额）仍会命中同一通知键被吞——彻底区分需 per-op 键（按退款操作实体生成），
-     * 随退款操作实体后续改造，本批不扩模型。</p>
+     * 演进史：旧实现 PARTIAL 用 {@code resumeToken}（不带金额）而终结器用「行集指纹+本次退款金额」，
+     * 两把键并存 ⇒ 同一笔退款站内信 insertIgnore 不收敛、可能双发。2026-11-30 clientRefundId
+     * 改造后两侧统一到 per-op 键（{@code :C:<cid>}），比按金额区分更彻底；随之不再需要
+     * 旧的「行集指纹+金额」通知键，故 {@code RefundResumeService.partialNotificationToken} 已删除。
      */
     static String refundNotificationKey(OrderRefundPrep prep) {
         RefundResumeService.OrderRefundContext context = prep.refundContext();
         if (context == null) {
+            // 无上下文（历史/纯余额路径）：保持原 idemKey 形态，幂等键一字不改
             return prep.idemKey();
         }
-        if ("PARTIAL".equals(context.kind())) {
-            // WA-063（clientRefundId 版，2026-11-30）：partialContext 已把含 :C: 的 per-op 键
-            // 存进 resumeToken（RefundResumeService.partialContext → partialToken(id, lines, cid)），
-            // 与终结器 SettlementPartialRefundService.partialNotificationKey 同一表达式 ⇒
-            // 直接复用即为同源；旧「指纹+金额」形态仅作无 clientRefundId 历史数据的回退。
-            return context.resumeToken();
-        }
+        // 有上下文：PARTIAL 的 resumeToken 已含 :C:<clientRefundId>（per-op），FULL 为 FULL:orderId，
+        // 与终结器 partialNotificationKey 是同一表达式，直接复用即同源（不再需要按 kind 分叉）
         return context.resumeToken();
     }
 

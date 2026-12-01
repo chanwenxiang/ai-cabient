@@ -3133,10 +3133,10 @@
 > | 账单结算成功通知 | `GfrUn8H-O-b2fmsL1YMFCg-hGepBDesgYFW66NGO0o0` | amount9/thing16/time11 |
 > | 退款成功通知 | `VSvhZloDH3uqPgQOyJNfMXpgVEfq25IBi-TaodW0Bv4` | amount3/time5/character_string1/thing2/thing16 |
 > | 提现成功通知 | `dlbnFcORnMkOmJgb5eeBMElHjbY-Ywy6e6qJuqzWw9k` | amount2/amount4/amount5/time3/time9 |
-> | 提现失败提醒 | `3UQtGY1NlgcjHhaiFexocToXcOjBSS_WqpJIlryzsQk` | character_string5/amount2/time3（const4 当前不可用，省略） |
-> | 售后订单处理通知 | `cXWjNET-A38SumQwbE7Iaq8DDs4gr4ueImIRS44ucGk` | character_string1/thing5/amount2（const7 当前不可用，省略） |
+> | 提现失败提醒 | `3UQtGY1NlgcjHhaiFexocToXcOjBSS_WqpJIlryzsQk` | character_string5/amount2/time3/const4（失败原因枚举：账户信息有误/其他原因/提现次数超限） |
+> | 售后订单处理通知 | `cXWjNET-A38SumQwbE7Iaq8DDs4gr4ueImIRS44ucGk` | character_string1/thing5/amount2/const7（处理结果枚举：处理中/已退款/已关闭） |
 >
-> 提现失败模板的 `const4` 与售后模板的 `const7` 字段当前对任何值都返回 47003，实测省略后可正常发送，因此代码不再下发这两个字段。提现 `NOT_ENOUGH` 首次失败发一次提醒，后续每小时恢复重试保持静默，成功后再发成功通知；退款/提现/售后通知均在事务提交后执行，避免 HTTP 占用资金事务。
+> 2026-11-28 已按审核后的枚举恢复下发 `const4` 与 `const7`；2026-11-30 测试服真实发送 `const4=提现次数超限`，微信返回 `errcode=0 / errmsg=ok`。提现 `NOT_ENOUGH` 首次失败发一次提醒，后续每小时恢复重试保持静默，成功后再发成功通知；退款/提现/售后通知均在事务提交后执行，避免 HTTP 占用资金事务。
 >
 > 证据：<https://developers.weixin.qq.com/doc/service/api/notify/template/api_sendtemplatemessage.html>（模板消息发送）、<https://developers.weixin.qq.com/doc/service/guide/product/template_message/Template_Message_Operation_Specifications.html>（模板消息运营规范）、<https://developers.weixin.qq.com/doc/service/guide/product/subscription_messages/intro.html>（订阅通知对照，本次不采用）。取证日期：2026-11-26。
 

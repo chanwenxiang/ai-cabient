@@ -137,18 +137,6 @@ public class RefundResumeService {
         return "PARTIAL:" + orderId + ":C:" + clientRefundId.trim();
     }
 
-    /**
-     * WA-063：部分退款<b>通知</b>幂等键 = {@link #partialToken} + ":" + 本次退款金额（分，负数按 0）。
-     * 同一订单、同一行集指纹的多轮部分退款（行未退满时再次发起同指纹退款）金额不同，
-     * 通知键必须区分——否则第二轮的站内信/微信卡片按语义幂等被第一轮整体吞掉。
-     * 与 {@link #partialToken}（续跑 resumeToken）刻意保持独立，只用于通知幂等。
-     */
-    public static String partialNotificationToken(String orderId,
-                                                  List<OrderRefundRequest.PartialRefundLine> lines,
-                                                  int refundCents) {
-        return partialToken(orderId, lines) + ":" + Math.max(0, refundCents);
-    }
-
     public static String orderContextJson(OrderRefundContext context) {
         if (context == null) {
             return null;

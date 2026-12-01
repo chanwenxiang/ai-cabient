@@ -34,25 +34,6 @@ class RefundResumeServiceTest {
 
     private RefundResumeService service;
 
-    @Test
-    void partialNotificationToken_distinguishesRoundsByRefundCents() {
-        // WA-063：同一订单同一行集指纹的多轮部分退款，通知键必须带本次金额区分；
-        // 续跑 resumeToken（partialToken）保持不含金额——改了会孤儿化在途上下文。
-        List<OrderRefundRequest.PartialRefundLine> lines =
-                List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false));
-        String base = RefundResumeService.partialToken("O-1", lines);
-        String first = RefundResumeService.partialNotificationToken("O-1", lines, 320);
-        String second = RefundResumeService.partialNotificationToken("O-1", lines, 400);
-
-        org.junit.jupiter.api.Assertions.assertEquals(base + ":320", first);
-        org.junit.jupiter.api.Assertions.assertEquals(base + ":400", second);
-        assertTrue(!first.equals(second), "同指纹不同金额的通知键必须不同");
-        assertTrue(base.startsWith("PARTIAL:O-1:") && !base.contains(":320"),
-                "resumeToken 保持旧行集指纹形态，不受通知键改动影响");
-        assertTrue(RefundResumeService.partialNotificationToken("O-1", lines, -5)
-                .equals(base + ":0"), "负金额按 0 归一");
-    }
-
     @BeforeEach
     void setUp() {
         service = new RefundResumeService(paymentOperationMapper, orderRepository,

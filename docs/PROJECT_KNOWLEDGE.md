@@ -701,6 +701,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-01（服务号枚举字段实测收口 + WA-063 死代码清理）
+
+- 服务号模板 `const4`（提现失败原因）/`const7`（售后处理结果）已按过审枚举下发，2026-11-30 测试服真实发送 `WITHDRAW_FAILED`，`const4=提现次数超限` 返回 `errcode=0 / errmsg=ok`；`docs/COMPETITOR_BENCHMARK.md`、`GO_LIVE_ACCEPTANCE_2026-11-22.md`、`production-launch-checklist.md` 状态同步为 PASS。
+- ⛔ **服务号金额字段不加「元」（2026-12-01 决策，勿再改）**：本仓模板文案本身已含「元」字（形如「销售额：`{{amount9.DATA}}`元」），代码只传纯数字两位小数。微信规范 `amount.DATA` 虽允许「结尾可带元」，但此处再加会在客户端显示成 `3.00元元`。当日已撤回一版「统一补元」改动（含 `money()` 归一并拼「元」的实现与配套断言）。
+- WA-063 收尾：2026-11-30 `clientRefundId` 改造后，退款通知键两侧统一为 per-op（`partialToken(orderId, lines, clientRefundId)` 带 `:C:<cid>` 段），旧的「行集指纹+本次金额」方法 `RefundResumeService.partialNotificationToken` 已无实际调用点，删除；`OrderPaymentService.refundNotificationKey` 同步删掉冗余的 PARTIAL 特判（两个分支曾返回同一值）并把 javadoc 对齐到现状，消除指向已删方法的 `{@link}`。
+- `MerchantWithdrawService.finalizeFundingRetryExhaustedOne` 去掉多余嵌套块，纯格式整理，逻辑一字未变。
+
 ### 2026-11-30（真机续测收口 + 设备详情改价单位 MA-499）
 
 - 真机续测通过：MA-498 开门不拉门自动失败并解冻；雪碧覆盖价 ¥3.00 真实购买订单 `1796031889709758861775` PAID 300、PREAUTH_CAPTURE 300、商户分账 300、库存 3→2；盘点 +1/-1 两次调账、批次、流水、审计齐全，库存恢复 2；消费者订单通知偏好 `ORDER` false→true 写入/还原通过。

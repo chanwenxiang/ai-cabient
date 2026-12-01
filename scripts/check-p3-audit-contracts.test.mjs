@@ -105,10 +105,10 @@ inject(
   'orderPayment',
   (s) =>
     s.replace(
-      '"PARTIAL".equals(context.kind())) {',
-      '"PARTIAL".equals(context.kind())) {\n            return RefundResumeService.partialNotificationToken(prep.orderId(), null, 0);'
+      'return context.resumeToken();',
+      'return RefundResumeService.partialNotificationToken(prep.orderId(), null, 0);'
     ),
-  'PARTIAL 分支塞回旧「指纹+金额」拼键（clientRefundId 禁入判据）'
+  '有上下文键换回已删除的旧「指纹+金额」partialNotificationToken（clientRefundId 禁入判据）'
 );
 inject(
   'WA-063',

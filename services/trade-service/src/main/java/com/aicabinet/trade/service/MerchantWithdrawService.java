@@ -760,43 +760,41 @@ public class MerchantWithdrawService {
      */
     @Transactional
     public int finalizeFundingRetryExhaustedOne(MerchantWithdrawRequest stale, Instant now) {
-        {
-            return runWithMerchantWalletLock(stale.getMerchantId(), () -> {
-                    MerchantWithdrawRequest current = requireRequest(stale.getRequestId());
-                    if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())
-                            || current.getPayoutRetryCount() == null
-                            || current.getPayoutRetryCount() < FUNDING_RETRY_MAX
-                            || current.getLastPayoutBlockReason() == null
-                            || current.getLastPayoutBlockReason().isBlank()) {
-                        return 0;
-                    }
-                    log.warn("funding retry exhausted, finalize FAILED requestId={} retryCount={} lastReason={}",
-                            current.getRequestId(), current.getPayoutRetryCount(), current.getLastPayoutBlockReason());
-                    // 🔴 CAS 先行：只有真的拿到收尾权才留审计/释放冻结/发通知；
-                    //    0 行=并发方（另一实例/线程）已收尾，跳过，绝不重复解冻。
-                    String closingMessage = "备付恢复自动重试已达上限，停止自动重试转人工处理";
-                    if (withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0) {
-                        log.info("funding retry exhausted lost race (already finalized): requestId={}",
-                                current.getRequestId());
-                        return 0;
-                    }
-                    auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED",
-                            BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
-                            "备付不足自动重试超限（" + current.getPayoutRetryCount()
-                                    + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
-                    // 内存快照与 DB 对齐（通知参数与后续日志读取一致）
-                    current.setStatus("FAILED");
-                    current.setPayoutMessage(closingMessage);
-                    current.setLastPayoutBlockReason(null);
-                    current.setNextPayoutRetryAt(null);
-                    current.setUpdatedAt(now);
-                    merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(),
-                            WITHDRAW, String.valueOf(current.getRequestId()),
-                            "提现打款失败释放（备付重试超限收尾）");
-                    notifyWithdrawAfterCommit(current, false, closingMessage);
-                    return 1;
-                });
-        }
+        return runWithMerchantWalletLock(stale.getMerchantId(), () -> {
+            MerchantWithdrawRequest current = requireRequest(stale.getRequestId());
+            if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())
+                    || current.getPayoutRetryCount() == null
+                    || current.getPayoutRetryCount() < FUNDING_RETRY_MAX
+                    || current.getLastPayoutBlockReason() == null
+                    || current.getLastPayoutBlockReason().isBlank()) {
+                return 0;
+            }
+            log.warn("funding retry exhausted, finalize FAILED requestId={} retryCount={} lastReason={}",
+                    current.getRequestId(), current.getPayoutRetryCount(), current.getLastPayoutBlockReason());
+            // 🔴 CAS 先行：只有真的拿到收尾权才留审计/释放冻结/发通知；
+            //    0 行=并发方（另一实例/线程）已收尾，跳过，绝不重复解冻。
+            String closingMessage = "备付恢复自动重试已达上限，停止自动重试转人工处理";
+            if (withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0) {
+                log.info("funding retry exhausted lost race (already finalized): requestId={}",
+                        current.getRequestId());
+                return 0;
+            }
+            auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED",
+                    BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
+                    "备付不足自动重试超限（" + current.getPayoutRetryCount()
+                            + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
+            // 内存快照与 DB 对齐（通知参数与后续日志读取一致）
+            current.setStatus("FAILED");
+            current.setPayoutMessage(closingMessage);
+            current.setLastPayoutBlockReason(null);
+            current.setNextPayoutRetryAt(null);
+            current.setUpdatedAt(now);
+            merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(),
+                    WITHDRAW, String.valueOf(current.getRequestId()),
+                    "提现打款失败释放（备付重试超限收尾）");
+            notifyWithdrawAfterCommit(current, false, closingMessage);
+            return 1;
+        });
     }
 
     private static boolean isFundingFailure(MerchantWithdrawPayoutService.PayoutResult result) {

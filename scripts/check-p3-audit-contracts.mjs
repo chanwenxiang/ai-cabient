@@ -9,10 +9,10 @@
  *      绝不能复用 markPayoutFailed（其 WHERE 限 PAYING ⇒ 超限单 0 行 ⇒ 假修复），
  *      finalizeFundingRetryExhausted 体内不得再出现 self.finalizePayout/markPayoutFailed；
  *      收尾消息不得含 NOT_ENOUGH/备付金不足 禁词（isFundingFailure 命中会再排重试）。
- *   B  WA-063：支付层退款通知键必须与终结器同源——PARTIAL 用
- *      RefundResumeService.partialNotificationToken（行集指纹+金额，ContextLine 经
- *      toRequestLine 映射），FULL 保持 resumeToken，无上下文用 idemKey；
- *      同源残留（同指纹同额二轮部分退仍同键）须在注释里如实声明。
+ *   B  WA-063：支付层退款通知键必须与终结器同源——有上下文一律复用
+ *      context.resumeToken()（PARTIAL 由 partialToken 生成、含 :C:<clientRefundId> per-op 段；
+ *      FULL 为 FULL:orderId），无上下文保持 idemKey；不得重新引入已删除的
+ *      partialNotificationToken（旧的「行集指纹+本次金额」键）。
  *   C  WA-024：外部渠道声明锁（SETNX）被并发持有必须抛 NotifyClaimBusyException
  *      （三个渠道发送点），dispatchSuccessful 原样上抛（不落 FAILED 日志/不包状态异常），
  *      listener 特殊处理：release 去重槽 + 原样上抛，绝不 markDone。
@@ -168,12 +168,16 @@ export function findP3AuditViolations(input) {
     );
   } else {
     // clientRefundId 版（2026-11-30）：per-op 键由 partialContext 写进 resumeToken，
-    // PARTIAL 分支复用 context.resumeToken() 即与终结器同源；旧「指纹+金额」仅历史回退。
-    requireAll(problems, 'WA-063', keyBody, [
-      '"PARTIAL".equals(context.kind())',
-      'context.resumeToken()',
-      'return prep.idemKey();'
-    ]);
+    // 有上下文一律复用 context.resumeToken() 即与终结器同源；旧「指纹+金额」仅历史回退。
+    //
+    // 2026-12-01 判据调整：原第 1 条要求源码出现 `"PARTIAL".equals(context.kind())`，
+    // 但 clientRefundId 改造后 PARTIAL / FULL 的键表达式已统一为 resumeToken（分叉下沉到
+    // partialToken 内部按 cid 生成），两分支返回同一值 ⇒ 该字面串只对应「保留一段死分支」，
+    // 与真实约束脱钩，故移除。真正要守的语义改由三条更贴边的判据表达：
+    //   ① 无上下文必须仍回到 idemKey（键形态不许被顺手改掉）；
+    //   ② 有上下文必须用 context.resumeToken()（不许换回不带 :C: 的 partialToken）；
+    //   ③ 不得重新出现已删除的 partialNotificationToken。
+    requireAll(problems, 'WA-063', keyBody, ['context.resumeToken()', 'return prep.idemKey();']);
     if (keyBody.includes('partialNotificationToken')) {
       problems.push(
         'WA-063: PARTIAL 分支仍在拼旧「指纹+金额」键——须复用含 :C: per-op 身份的 context.resumeToken()（与终结器同源）'
