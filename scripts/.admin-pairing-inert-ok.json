@@ -1,8 +1,8 @@
 {
-  "verifiedAt": "2026-12-01T04:51:15.655Z",
+  "verifiedAt": "2026-12-01T05:01:35.158Z",
   "inputs": {
     "packages/shared-uni/src/components/privacy-consent-modal.vue": "4a6a72a7d1f922bcea511bb90250814879c78c2a",
-    "packages/shared-uni/src/polyfills.ts": "cd3867d241e79d075f5aa41c9e330166d5aa81fa",
+    "packages/shared-uni/src/polyfills.ts": "222a9a8dc18b1a149218bebcb526e30960e15402",
     "packages/shared-uni/src/privacy-consent.ts": "fc1ff1e341e5b4ddb4437988a5014c6f16bb6ca3",
     "packages/shared-uni/src/use-privacy-consent.ts": "5a5b77d24ed27c1deb8b3aa1edad31896fb89c8d"
   },
