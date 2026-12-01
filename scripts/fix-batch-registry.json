@@ -4864,6 +4864,10 @@
     {
       "commit": "e2a795ac",
       "why": "支付宝隐私授权与运行时兼容收口：从 fix/alipay-openid-onboarding worktree 的 21 个未提交改动、基于最新 origin/dev（含 fastjson 修复）3way 重放，跨 consumer-mp/shared-uni/trade 三端（隐私组件接支付宝 my.getPrivacySetting 系列、Promise.finally 等 polyfill、SystemConfig 扩展 flag 测试）。缺陷本体在 docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md 与 ALIPAY_MINI_APP_LAUNCH.md 按主题描述，未按本表「条目→应改文件 + totalItems」逐条点数；与 969894db（多缺陷合并修复）同型，故入白名单带理由"
+    },
+    {
+      "commit": "547a9c65",
+      "why": "路由声明自洽修复（非审计条目）：/settlement-payees 由 fd9022bb 引入时只写 meta.title，缺 name 与 meta.group；两处均有兜底（keep-alive 用 name||path、面包屑优先 findNavByPath）⇒ 不报错、不影响功能。条目来自代码演进而非任何审计报告的「条目→文件」清单，无法按 totalItems 逐条点数；同批 9cf1e3c3 新增 check:admin-route-name-group 钉住该类遗漏（chore 提交不纳入本表判据）。与 2643830a/e2a795ac 同型，故入白名单带理由"
     }
   ]
 }
