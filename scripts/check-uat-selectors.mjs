@@ -386,96 +386,111 @@ function isFrameworkClass(name) {
   return FRAMEWORK_PREFIXES.some(([prefix]) => name.startsWith(prefix));
 }
 
-let failed = false;
+// 同批夹具（S8③）要能直接调纯函数：导出判据 + 主流程仅在直跑时执行。
+export {
+  collectClassTokens,
+  collectPlaceholderTokens,
+  extractPlaceholders,
+  extractSelectorGroups,
+  stripComments
+};
 
-// —— 自动跟随：双向扫。手写清单会悄悄落后于磁盘（实测漏了 4 个套件），必须让磁盘说话。 ——
-const onDisk = discoverSuites();
-const mapped = new Set([...SUITES.map((s) => s.file), ...UNMAPPED.keys()]);
-for (const f of onDisk) {
-  if (!mapped.has(f)) {
-    failed = true;
-    console.error(
-      `✗ ${f}\n    未被本门禁覆盖：它的类选择器 / placeholder 处于**零校验**状态。\n` +
-        `    请把驱动的前端源码根加进 SUITES；确实无法静态校验则登记进 UNMAPPED 并写明理由。`
-    );
-  }
-}
-for (const f of mapped) {
-  if (!onDisk.includes(f)) {
-    failed = true;
-    console.error(
-      `✗ ${f}\n    条目已过期：磁盘上已无此套件（重命名 / 删除后请同步 SUITES / UNMAPPED，别留僵尸条目）。`
-    );
-  }
-}
+function main() {
+  let failed = false;
 
-for (const suite of SUITES) {
-  const suitePath = path.join(ROOT, suite.file);
-  if (!fs.existsSync(suitePath)) {
-    console.error(`✗ 套件缺失：${suite.file}`);
-    failed = true;
-    continue;
+  // —— 自动跟随：双向扫。手写清单会悄悄落后于磁盘（实测漏了 4 个套件），必须让磁盘说话。 ——
+  const onDisk = discoverSuites();
+  const mapped = new Set([...SUITES.map((s) => s.file), ...UNMAPPED.keys()]);
+  for (const f of onDisk) {
+    if (!mapped.has(f)) {
+      failed = true;
+      console.error(
+        `✗ ${f}\n    未被本门禁覆盖：它的类选择器 / placeholder 处于**零校验**状态。\n` +
+          `    请把驱动的前端源码根加进 SUITES；确实无法静态校验则登记进 UNMAPPED 并写明理由。`
+      );
+    }
   }
-
-  const available = new Set();
-  const placeholders = new Set();
-  for (const root of suite.roots) {
-    for (const file of walk(path.join(ROOT, root))) {
-      const src = fs.readFileSync(file, 'utf8');
-      for (const t of collectClassTokens(src)) available.add(t);
-      for (const p of collectPlaceholderTokens(src)) placeholders.add(p);
+  for (const f of mapped) {
+    if (!onDisk.includes(f)) {
+      failed = true;
+      console.error(
+        `✗ ${f}\n    条目已过期：磁盘上已无此套件（重命名 / 删除后请同步 SUITES / UNMAPPED，别留僵尸条目）。`
+      );
     }
   }
 
-  // 只看代码：注释里提到某个（已修复的）选择器属正常文档，不应报红
-  const code = stripComments(fs.readFileSync(suitePath, 'utf8'));
+  for (const suite of SUITES) {
+    const suitePath = path.join(ROOT, suite.file);
+    if (!fs.existsSync(suitePath)) {
+      console.error(`✗ 套件缺失：${suite.file}`);
+      failed = true;
+      continue;
+    }
 
-  // 选择器**组**：组内 ≥1 个分支的类名全部命中 ⇒ 通过（回退链语义）；整组全死才报红。
-  // 无类名的分支（#id / [attr] / 标签）本门禁判不了 ⇒ 不计入，也不算「活分支」。
-  const checkedTokens = new Set();
-  const deadGroups = [];
-  for (const g of extractSelectorGroups(code)) {
-    const branches = g.branches
-      .filter((b) => b.tokens.length > 0)
-      .map((b) => ({
-        ...b,
-        missing: b.tokens.filter((t) => !available.has(t) && !isFrameworkClass(t))
-      }));
-    if (!branches.length) continue;
-    for (const b of branches) for (const t of b.tokens) checkedTokens.add(t);
-    if (!branches.some((b) => b.missing.length === 0)) deadGroups.push({ ...g, branches });
-  }
-
-  const usedPlaceholders = extractPlaceholders(code);
-  const missingPh = [...usedPlaceholders.entries()].filter(([s]) => !placeholders.has(s));
-
-  if (deadGroups.length || missingPh.length) {
-    failed = true;
-    console.error(`✗ ${suite.file}`);
-    for (const g of deadGroups) {
-      console.error(`    选择器组 '${g.raw}'  :${g.line} —— 整组都取不到元素：`);
-      for (const b of g.branches) {
-        console.error(`        分支 '${b.raw}' 缺 ${b.missing.map((m) => `.${m}`).join('、')}`);
+    const available = new Set();
+    const placeholders = new Set();
+    for (const root of suite.roots) {
+      for (const file of walk(path.join(ROOT, root))) {
+        const src = fs.readFileSync(file, 'utf8');
+        for (const t of collectClassTokens(src)) available.add(t);
+        for (const p of collectPlaceholderTokens(src)) placeholders.add(p);
       }
     }
-    for (const [s, line] of missingPh) {
-      console.error(`    placeholder "${s}"  :${line} 在 ${suite.roots.join(' + ')} 中不存在`);
+
+    // 只看代码：注释里提到某个（已修复的）选择器属正常文档，不应报红
+    const code = stripComments(fs.readFileSync(suitePath, 'utf8'));
+
+    // 选择器**组**：组内 ≥1 个分支的类名全部命中 ⇒ 通过（回退链语义）；整组全死才报红。
+    // 无类名的分支（#id / [attr] / 标签）本门禁判不了 ⇒ 不计入，也不算「活分支」。
+    const checkedTokens = new Set();
+    const deadGroups = [];
+    for (const g of extractSelectorGroups(code)) {
+      const branches = g.branches
+        .filter((b) => b.tokens.length > 0)
+        .map((b) => ({
+          ...b,
+          missing: b.tokens.filter((t) => !available.has(t) && !isFrameworkClass(t))
+        }));
+      if (!branches.length) continue;
+      for (const b of branches) for (const t of b.tokens) checkedTokens.add(t);
+      if (!branches.some((b) => b.missing.length === 0)) deadGroups.push({ ...g, branches });
     }
-  } else {
-    console.log(
-      `✓ ${suite.file}（类选择器 ${checkedTokens.size} 个、placeholder ${usedPlaceholders.size} 个全部命中）`
-    );
+
+    const usedPlaceholders = extractPlaceholders(code);
+    const missingPh = [...usedPlaceholders.entries()].filter(([s]) => !placeholders.has(s));
+
+    if (deadGroups.length || missingPh.length) {
+      failed = true;
+      console.error(`✗ ${suite.file}`);
+      for (const g of deadGroups) {
+        console.error(`    选择器组 '${g.raw}'  :${g.line} —— 整组都取不到元素：`);
+        for (const b of g.branches) {
+          console.error(`        分支 '${b.raw}' 缺 ${b.missing.map((m) => `.${m}`).join('、')}`);
+        }
+      }
+      for (const [s, line] of missingPh) {
+        console.error(`    placeholder "${s}"  :${line} 在 ${suite.roots.join(' + ')} 中不存在`);
+      }
+    } else {
+      console.log(
+        `✓ ${suite.file}（类选择器 ${checkedTokens.size} 个、placeholder ${usedPlaceholders.size} 个全部命中）`
+      );
+    }
   }
+
+  if (failed) {
+    console.error(
+      '\n::error::UAT 套件里存在源码中不存在的类选择器或 placeholder。' +
+        '这类定位永远取不到元素 → 用例恒假红（选填字段则静默空转），并占用 UAT_MAX_FAIL 基线额度、掩盖真实回归。' +
+        '请核对真值来源（组件模板的 class / placeholder）后修正；若为框架运行时类，请在 FRAMEWORK_PREFIXES 里登记。'
+    );
+    process.exit(1);
+  }
+  console.log(
+    '\nPASS check-uat-selectors：所有 UAT 类选择器与 placeholder 都能在其驱动的前端源码中找到。'
+  );
 }
 
-if (failed) {
-  console.error(
-    '\n::error::UAT 套件里存在源码中不存在的类选择器或 placeholder。' +
-      '这类定位永远取不到元素 → 用例恒假红（选填字段则静默空转），并占用 UAT_MAX_FAIL 基线额度、掩盖真实回归。' +
-      '请核对真值来源（组件模板的 class / placeholder）后修正；若为框架运行时类，请在 FRAMEWORK_PREFIXES 里登记。'
-  );
-  process.exit(1);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
 }
-console.log(
-  '\nPASS check-uat-selectors：所有 UAT 类选择器与 placeholder 都能在其驱动的前端源码中找到。'
-);
