@@ -19,3 +19,10 @@ WHERE p.perm_code = 'ops:merchant:update'
     SELECT 1 FROM ops_role_permission r
     WHERE r.role_id = 1 AND r.permission_id = p.permission_id
   );
+
+-- 🔴 显式 id INSERT 必须把序列推到 MAX（V106/V107 同款尾巴）：否则新环境 nextval=726
+-- 会撞 730 主键（SeedSequenceDriftSqlIT.noSequenceLagsBehindSeededIds 抓的就是这个）。
+SELECT setval(
+    pg_get_serial_sequence('ops_permission', 'permission_id'),
+    GREATEST((SELECT COALESCE(MAX(permission_id), 1) FROM ops_permission), 1)
+);
