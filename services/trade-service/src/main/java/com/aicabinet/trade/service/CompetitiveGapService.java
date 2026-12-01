@@ -340,10 +340,94 @@ public class CompetitiveGapService {
     public List<MerchantRoleTemplateDto> listRoleTemplates(Long operatorId) {
         permissionService.requireAnyPermission(operatorId, "ops:merchant:list", PERM_OPS_RBAC_ASSIGN);
         return roleTemplateMapper.findAllOrdered().stream()
-                .map(t -> new MerchantRoleTemplateDto(
-                        t.getTemplateKey(), t.getTemplateName(), t.getDescription(),
-                        t.getPermissionHint(), t.getSortOrder()))
+                .map(this::toRoleTemplateDto)
                 .toList();
+    }
+
+    @Transactional
+    public MerchantRoleTemplateDto createRoleTemplate(Long operatorId, MerchantRoleTemplateDto body) {
+        permissionService.requireAnyPermission(operatorId, "ops:merchant:update", PERM_OPS_RBAC_ASSIGN);
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        String key = normalizeTemplateKey(body.templateKey());
+        String name = requireTemplateName(body.templateName());
+        if (roleTemplateMapper.findById(key).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "推荐岗位编码已存在：" + key);
+        }
+        MerchantRoleTemplate entity = new MerchantRoleTemplate();
+        entity.setTemplateKey(key);
+        entity.setTemplateName(name);
+        entity.setDescription(trimOrEmpty(body.description(), 255));
+        entity.setPermissionHint(trimOrEmpty(body.permissionHint(), 500));
+        entity.setSortOrder(Math.max(0, body.sortOrder()));
+        roleTemplateMapper.insert(entity);
+        auditService.appendLog(operatorId, "MERCHANT_ROLE_TEMPLATE_CREATE", "MERCHANT_ROLE_TEMPLATE", key,
+                "name=" + name + ",sortOrder=" + entity.getSortOrder());
+        return toRoleTemplateDto(entity);
+    }
+
+    @Transactional
+    public MerchantRoleTemplateDto updateRoleTemplate(Long operatorId, String templateKey,
+                                                      MerchantRoleTemplateDto body) {
+        permissionService.requireAnyPermission(operatorId, "ops:merchant:update", PERM_OPS_RBAC_ASSIGN);
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        String key = normalizeTemplateKey(templateKey);
+        MerchantRoleTemplate entity = roleTemplateMapper.findById(key)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "推荐岗位不存在：" + key));
+        String name = requireTemplateName(body.templateName());
+        entity.setTemplateName(name);
+        entity.setDescription(trimOrEmpty(body.description(), 255));
+        entity.setPermissionHint(trimOrEmpty(body.permissionHint(), 500));
+        entity.setSortOrder(Math.max(0, body.sortOrder()));
+        roleTemplateMapper.updateById(entity);
+        auditService.appendLog(operatorId, "MERCHANT_ROLE_TEMPLATE_UPDATE", "MERCHANT_ROLE_TEMPLATE", key,
+                "name=" + name + ",sortOrder=" + entity.getSortOrder());
+        return toRoleTemplateDto(entity);
+    }
+
+    @Transactional
+    public void deleteRoleTemplate(Long operatorId, String templateKey) {
+        permissionService.requireAnyPermission(operatorId, "ops:merchant:update", PERM_OPS_RBAC_ASSIGN);
+        String key = normalizeTemplateKey(templateKey);
+        MerchantRoleTemplate existing = roleTemplateMapper.findById(key)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "推荐岗位不存在：" + key));
+        roleTemplateMapper.deleteById(key);
+        auditService.appendLog(operatorId, "MERCHANT_ROLE_TEMPLATE_DELETE", "MERCHANT_ROLE_TEMPLATE", key,
+                "name=" + existing.getTemplateName());
+    }
+
+    private MerchantRoleTemplateDto toRoleTemplateDto(MerchantRoleTemplate t) {
+        return new MerchantRoleTemplateDto(
+                t.getTemplateKey(), t.getTemplateName(), t.getDescription(),
+                t.getPermissionHint(), t.getSortOrder());
+    }
+
+    private static String normalizeTemplateKey(String raw) {
+        String key = raw == null ? "" : raw.trim();
+        if (key.isEmpty() || key.length() > 64 || !key.matches("[A-Za-z0-9_\\-]+")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "岗位编码必填，仅支持 1-64 位字母、数字、下划线或连字符");
+        }
+        return key;
+    }
+
+    private static String requireTemplateName(String raw) {
+        String name = raw == null ? "" : raw.trim();
+        if (name.isEmpty() || name.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "岗位名称必填且不超过 64 字");
+        }
+        return name;
+    }
+
+    private static String trimOrEmpty(String raw, int maxLen) {
+        if (raw == null) {
+            return "";
+        }
+        String s = raw.trim();
+        return s.length() > maxLen ? s.substring(0, maxLen) : s;
     }
 
     // ---- M3 device ops + policy ----

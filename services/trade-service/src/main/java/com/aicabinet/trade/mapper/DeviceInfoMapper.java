@@ -59,10 +59,18 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
     }
 
     default List<DeviceInfo> findOfflineUpdatedBefore(java.time.Instant cutoff) {
+        return findOfflineUpdatedBefore(cutoff, 500);
+    }
+
+    default List<DeviceInfo> findOfflineUpdatedBefore(java.time.Instant cutoff, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        // 仅补报「曾上线过」（WS online_since 或 MQTT last_heartbeat_at 非空）的离线柜；未装机新柜不误报
         return selectList(Wrappers.<DeviceInfo>lambdaQuery()
                 .eq(DeviceInfo::getOnlineStatus, "OFFLINE")
                 .lt(DeviceInfo::getUpdatedAt, cutoff)
-                .orderByAsc(DeviceInfo::getUpdatedAt));
+                .and(w -> w.isNotNull(DeviceInfo::getOnlineSince).or().isNotNull(DeviceInfo::getLastHeartbeatAt))
+                .orderByAsc(DeviceInfo::getUpdatedAt)
+                .last("LIMIT " + lim));
     }
 
     default List<DeviceInfo> findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(

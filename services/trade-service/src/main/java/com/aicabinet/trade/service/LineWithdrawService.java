@@ -146,6 +146,11 @@ public class LineWithdrawService {
     }
 
     public LineWithdrawRequestDto merchantApply(Long userId, long amountCents, String requestNo) {
+        return merchantApply(userId, amountCents, requestNo, null);
+    }
+
+    public LineWithdrawRequestDto merchantApply(Long userId, long amountCents, String requestNo,
+                                                Long payoutAccountId) {
         LineManager manager = lineManagerService.findByUserId(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "未绑定线长身份"));
         if (!LineManagerService.STATUS_ACTIVE.equalsIgnoreCase(manager.getStatus())) {
@@ -154,7 +159,7 @@ public class LineWithdrawService {
         // 🔴 V321：走 userId 找 线长时 userId 必然非空，但保留门禁以防将来
         //    出现「线长记录存在、user_id 为空」的数据（当前 apply 路径已能拦）。
         withdrawEligibilityService.requireLineWithdrawEligible(userId);
-        return createWithdraw(manager, amountCents, requestNo, userId);
+        return createWithdraw(manager, amountCents, requestNo, userId, payoutAccountId);
     }
 
     public LineWithdrawRequestDto review(Long operatorId, long requestId, boolean approve, String remark) {
@@ -270,6 +275,16 @@ public class LineWithdrawService {
                     LineWalletAccount account = lineWalletService.findAccount(manager.getManagerId());
                     long balance = value(account == null ? null : account.getBalanceCents());
                     long frozen = value(account == null ? null : account.getFrozenCents());
+                    List<com.aicabinet.common.dto.PayoutAccountOptionDto> payoutAccounts =
+                            payoutAccountService == null ? List.of()
+                                    : payoutAccountService.listByOwner(
+                                            PayoutConstants.PAYEE_OWNER_LINE_MANAGER,
+                                            String.valueOf(manager.getManagerId())).stream()
+                                    .filter(a -> "ACTIVE".equalsIgnoreCase(a.getStatus()))
+                                    .map(a -> new com.aicabinet.common.dto.PayoutAccountOptionDto(
+                                            a.getAccountId(), a.getChannel(), a.getAccountNoMask(),
+                                            Boolean.TRUE.equals(a.getIsDefault())))
+                                    .toList();
                     return new LineWalletOverviewDto(
                             true,
                             manager.getManagerId(),
@@ -281,7 +296,8 @@ public class LineWithdrawService {
                             lineManagerService.ledgersForManager(manager.getManagerId(), 10),
                             withdrawMapper.findByManagerIdOrderByCreatedAtDesc(manager.getManagerId(), 10).stream()
                                     .map(this::toDto)
-                                    .toList()
+                                    .toList(),
+                            payoutAccounts
                     );
                 })
                 .orElseGet(() -> new LineWalletOverviewDto(
@@ -290,8 +306,14 @@ public class LineWithdrawService {
 
     private LineWithdrawRequestDto createWithdraw(LineManager manager, long amountCents, String requestNo,
                                                   Long submitterUserId) {
+        return createWithdraw(manager, amountCents, requestNo, submitterUserId, null);
+    }
+
+    private LineWithdrawRequestDto createWithdraw(LineManager manager, long amountCents, String requestNo,
+                                                  Long submitterUserId, Long payoutAccountId) {
         return runWithLineWalletLock(manager.getManagerId(), () -> {
-            PayoutGate gate = self.persistWithdrawApplication(manager, amountCents, requestNo, submitterUserId);
+            PayoutGate gate = self.persistWithdrawApplication(
+                    manager, amountCents, requestNo, submitterUserId, payoutAccountId);
             if (gate.shouldPayout()) {
                 return self.executePayout(gate.requestId());
             }
@@ -302,6 +324,12 @@ public class LineWithdrawService {
     @Transactional
     public PayoutGate persistWithdrawApplication(LineManager manager, long amountCents, String requestNo,
                                                  Long submitterUserId) {
+        return persistWithdrawApplication(manager, amountCents, requestNo, submitterUserId, null);
+    }
+
+    @Transactional
+    public PayoutGate persistWithdrawApplication(LineManager manager, long amountCents, String requestNo,
+                                                 Long submitterUserId, Long payoutAccountId) {
         // R2-B2（与商户链同构）：回放查询必须先于 validateAmount —— 超时重试时余额已被自己冻结，
         // 先校验金额只会把「其实已提现成功」报成「可用余额不足」。
         String no = normalizeRequestNo(requestNo);
@@ -328,7 +356,7 @@ public class LineWithdrawService {
         // 🔴 必须在 validateAmount 之前：渠道限额校验依赖账户的 channel 与 accountId
         //    （单收款人单日 / 单通道当日总额两个维度都要用到）。
         PayoutAccount payeeAccount = payoutAccountService.resolveForApply(
-                PayoutConstants.PAYEE_OWNER_LINE_MANAGER, String.valueOf(manager.getManagerId()), null);
+                PayoutConstants.PAYEE_OWNER_LINE_MANAGER, String.valueOf(manager.getManagerId()), payoutAccountId);
         validateAmount(manager.getManagerId(), amountCents, payeeAccount);
         Instant now = Instant.now();
         LineWithdrawRequest request = new LineWithdrawRequest();
