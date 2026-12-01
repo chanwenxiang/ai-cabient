@@ -27,7 +27,8 @@ assert(body.length > 100, 'GUARDED 清单提取失败（结构变了要先同步
 
 // 逐条：[ '路径', { job: '…', why: '…' } ]
 const entries = [...body.matchAll(/\[\s*'([^']+\.java)'\s*,\s*\{([\s\S]*?)\}\s*\]/g)];
-assert(entries.length >= 30, `GUARDED 条目数异常（读到 ${entries.length}，提取器可能失效）`);
+// 2026-12-01 合并批新增 5 条 *IT.java 登记（60 条）：下限随真实登记收紧，防止提取器失效时静默少读
+assert(entries.length >= 60, `GUARDED 条目数异常（读到 ${entries.length}，提取器可能失效）`);
 
 const JOBS = new Set(['integration', 'build']);
 let badJob = 0;
@@ -182,5 +183,32 @@ assert(
   /不可变/.test(settlementAdjustment[2]) && /APPROVED/.test(settlementAdjustment[2]),
   'SettlementBillAdjustmentSqlIT 的 why 必须点名不可变触发器与仅 APPROVED 计入净额'
 );
+
+// 2026-12-01 合并批（资金/仓储/通知复查 + 将邑指令）新登记的 5 个 Docker IT：
+// 判据 mjs 同批加了这 5 条 GUARDED，夹具必须钉住它们，否则「改判据不动夹具」（S8③）会红。
+// 每条验三件事：已在清单、job=integration（*IT.java 走 failsafe）、why 点名真库证据而非空话。
+for (const [pathSuffix, whyKeyword] of [
+  ['trade/integration/NotificationDispatchOutboxMapperSqlIT.java', 'markSent'],
+  ['trade/integration/RevenueSplitPendingReversalMigrationSqlIT.java', 'V537'],
+  ['trade/integration/WeChatOfficialBindingTicketStoreRedisIT.java', 'nonce'],
+  ['device/service/DeviceCommandTrackerRedisIT.java', 'TIMEOUT'],
+  ['jiangyi/tracker/CommandTrackerRedisIT.java', 'pullFailed']
+]) {
+  const name = pathSuffix
+    .split('/')
+    .pop()
+    .replace(/\.java$/, '');
+  // 🔴 必须按完整路径后缀匹配：`CommandTrackerRedisIT.java` 会误命中 `DeviceCommandTrackerRedisIT.java`
+  const entry = entries.find(([, rel]) => rel.endsWith(pathSuffix));
+  assert(
+    !!entry,
+    `${name} 必须在 GUARDED 里登记（合并批新增 Docker IT，缺 Docker 时只有清单能证明它被守）`
+  );
+  assert(
+    /job:\s*'integration'/.test(entry[2]),
+    `${name} 属 *IT.java ⇒ job 必须是 integration（failsafe）`
+  );
+  assert(entry[2].includes(whyKeyword), `${name} 的 why 必须点名 ${whyKeyword} 这条真库证据判据`);
+}
 
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);
