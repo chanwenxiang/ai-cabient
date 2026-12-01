@@ -17,7 +17,8 @@
 #   bash scripts/deploy-prod.sh                 # 部署本地 HEAD
 #   PROD_HOST=1.2.3.4 PROD_USER=root bash ...   # 覆盖目标
 # 环境变量：PROD_HOST / PROD_USER / PROD_DIR / PROD_SSH_KEY / PROD_PORT
-#           TRADE_REPLICAS / DEVICE_REPLICAS / JIANGYI_REPLICAS（默认 1，正式 HA trade=2）
+#           TRADE_REPLICAS / DEVICE_REPLICAS / JIANGYI_REPLICAS（默认 trade=2，其余 1）
+#           trade 默认必须是 2：HAProxy 靠多副本才成立，缩成 1 则重启即中断、XXL 执行器只剩一个。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,7 +32,7 @@ PROD_DIR="${PROD_DIR:-/data/apps/ai-cabinet}"
 PROD_SSH_KEY="${PROD_SSH_KEY:-$HOME/.ssh/aicabinet-prod.pem}"
 PROD_SSH_KEY="${PROD_SSH_KEY/#\~/$HOME}"   # Actions 场景传 ~ 开头路径，变量内不会自动展开
 PROD_PORT="${PROD_PORT:-22}"
-TRADE_REPLICAS="${TRADE_REPLICAS:-1}"
+TRADE_REPLICAS="${TRADE_REPLICAS:-2}"
 DEVICE_REPLICAS="${DEVICE_REPLICAS:-1}"
 JIANGYI_REPLICAS="${JIANGYI_REPLICAS:-1}"
 
