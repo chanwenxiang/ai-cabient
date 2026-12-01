@@ -506,6 +506,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/merchant-role-templates/{templateKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateRoleTemplate"];
+        post?: never;
+        delete: operations["deleteRoleTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/merchant-onboarding/{onboardingId}": {
         parameters: {
             query?: never;
@@ -3423,6 +3439,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["adjust_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/merchant-role-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["roleTemplates"];
+        put?: never;
+        post: operations["createRoleTemplate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8382,22 +8414,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/ops/admin/merchant-role-templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["roleTemplates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v2/ops/admin/merchant-onboarding/live-hints": {
         parameters: {
             query?: never;
@@ -12581,6 +12597,20 @@ export interface components {
             message?: string;
             data?: components["schemas"]["MerchantOpsConfigDto"];
         };
+        MerchantRoleTemplateDto: {
+            templateKey?: string;
+            templateName?: string;
+            description?: string;
+            permissionHint?: string;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        ApiResponseMerchantRoleTemplateDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantRoleTemplateDto"];
+        };
         UpsertMerchantOnboardingRequest: {
             merchantId: string;
             channel: string;
@@ -15214,6 +15244,8 @@ export interface components {
             amountCents: number;
             requestNo?: string;
             merchantId?: string;
+            /** Format: int64 */
+            payoutAccountId?: number;
         };
         ArrearsWriteOffRequest: {
             reason?: string;
@@ -18522,14 +18554,6 @@ export interface components {
             message?: string;
             data?: components["schemas"]["MerchantRoleTemplateDto"][];
         };
-        MerchantRoleTemplateDto: {
-            templateKey?: string;
-            templateName?: string;
-            description?: string;
-            permissionHint?: string;
-            /** Format: int32 */
-            sortOrder?: number;
-        };
         ApiResponseListMerchantPaymentOnboardingDto: {
             /** Format: int32 */
             code?: number;
@@ -20169,6 +20193,14 @@ export interface components {
             pendingSettleCents?: number;
             recentLedgers?: components["schemas"]["MerchantWalletLedgerDto"][];
             recentWithdraws?: components["schemas"]["MerchantWithdrawRequestDto"][];
+            payoutAccounts?: components["schemas"]["PayoutAccountOptionDto"][];
+        };
+        PayoutAccountOptionDto: {
+            /** Format: int64 */
+            accountId?: number;
+            channel?: string;
+            accountNoMask?: string;
+            isDefault?: boolean;
         };
         ApiResponseWithdrawConfirmTicketDto: {
             /** Format: int32 */
@@ -20720,6 +20752,7 @@ export interface components {
             availableCents?: number;
             recentLedgers?: components["schemas"]["LineWalletLedgerDto"][];
             recentWithdraws?: components["schemas"]["LineWithdrawRequestDto"][];
+            payoutAccounts?: components["schemas"]["PayoutAccountOptionDto"][];
         };
         ApiResponseListPullOffTaskDto: {
             /** Format: int32 */
@@ -22599,6 +22632,54 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseMerchantOpsConfigDto"];
+                };
+            };
+        };
+    };
+    updateRoleTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantRoleTemplateDto"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantRoleTemplateDto"];
+                };
+            };
+        };
+    };
+    deleteRoleTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
         };
@@ -27993,6 +28074,50 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseMerchantWalletAccountDto"];
+                };
+            };
+        };
+    };
+    roleTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListMerchantRoleTemplateDto"];
+                };
+            };
+        };
+    };
+    createRoleTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantRoleTemplateDto"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantRoleTemplateDto"];
                 };
             };
         };
@@ -36052,26 +36177,6 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
-                };
-            };
-        };
-    };
-    roleTemplates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResponseListMerchantRoleTemplateDto"];
                 };
             };
         };
