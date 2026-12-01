@@ -4833,6 +4833,10 @@
     {
       "commit": "0fcd834c",
       "why": "ui-barehex 棘轮 +1 漂移收口（本轮合并门禁修尾）：1 文件，把新增 .alipay-scan-hint 的裸 rgba(255,255,255,.86) 改回同文件既有的 var(--white,#ffffff)，零业务代码、零新审计条目，与 3229e914/4736edee（门禁收尾补丁）同型，无法按条目→文件对账，故入白名单带理由"
+    },
+    {
+      "commit": "99ea80a5",
+      "why": "docker-tests-guarded 负向夹具同批 amend（前序 436b213d 经 prettier 格式化后 amend 改哈希，内容语义不变）：fix-batch 登记按 commit 短哈希对账，新哈希需补登；条目本体仍是合并批门禁契约收口、无新审计条目，与 3229e914/4736edee 门禁收尾补丁同型，故入白名单带理由"
     }
   ]
 }
