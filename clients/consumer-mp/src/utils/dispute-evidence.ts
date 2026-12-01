@@ -6,6 +6,11 @@ import { API_BASE_URL } from '@/config/api';
 import type { FileAttachmentDto } from '@aicabinet/shared-types';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+
 export type LocalEvidence = {
   localPath: string;
   fileId?: number;
@@ -38,7 +43,11 @@ export async function pickAndUploadEvidence(
     // 用户拒绝相册授权 → 明确提示，不再静默无反馈（2026-10-23 第五轮审计）
     const { paths, denied } = await safeChooseImageWithReason(remain);
     if (denied) {
-      showError('需要相册权限：请在微信「设置-隐私-照片」中允许后重试');
+      showError(
+        isMpAlipay
+          ? '需要相册权限：请在支付宝「设置—隐私—相册」中允许后重试'
+          : '需要相册权限：请在微信「设置—隐私—照片」中允许后重试'
+      );
       return current;
     }
     if (!paths.length) return current;

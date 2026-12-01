@@ -707,6 +707,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ⛔ **服务号金额字段不加「元」（2026-12-01 决策，勿再改）**：本仓模板文案本身已含「元」字（形如「销售额：`{{amount9.DATA}}`元」），代码只传纯数字两位小数。微信规范 `amount.DATA` 虽允许「结尾可带元」，但此处再加会在客户端显示成 `3.00元元`。当日已撤回一版「统一补元」改动（含 `money()` 归一并拼「元」的实现与配套断言）。
 - WA-063 收尾：2026-11-30 `clientRefundId` 改造后，退款通知键两侧统一为 per-op（`partialToken(orderId, lines, clientRefundId)` 带 `:C:<cid>` 段），旧的「行集指纹+本次金额」方法 `RefundResumeService.partialNotificationToken` 已无实际调用点，删除；`OrderPaymentService.refundNotificationKey` 同步删掉冗余的 PARTIAL 特判（两个分支曾返回同一值）并把 javadoc 对齐到现状，消除指向已删方法的 `{@link}`。
 - `MerchantWithdrawService.finalizeFundingRetryExhaustedOne` 去掉多余嵌套块，纯格式整理，逻辑一字未变。
+### 2026-11-30（支付宝小程序代码待办收口）
+
+- 修复公开配置把主应用证书配置误当小程序支付就绪：`alipayPayLive` 改为同时要求 `AlipayMiniProperties.isConfigured()`，`ALIPAY_MP_ENABLED=false` 时不再展示真实充值；mock 模式仍可体验充值但不会宣称 live。
+- 支付宝端反馈联系方式、申诉相册拒权提示、帮助页充值说明改为支付宝口径；`manifest.json` 描述改为中性消费者小程序，开发态微信充值入口在支付宝端编译期移除。
+- 共享隐私组件接入支付宝 `my.getPrivacySetting / my.requirePrivacyAuthorize / onNeedPrivacyAuthorization`，首页与登录页在支付宝端可弹出隐私政策并在同意后同步官方授权；微信/H5 原路径保留。
+- 消费者入口增加 `Object.entries`、`String.replaceAll`、`Promise.finally` 运行时兼容，mp-alipay 产物仍保持 es2015，高风险语法扫描均为 0。
+- 支付宝免密按用户拍板保留现状，等产品申请后再做，不在本轮隐藏或改造。
+- 验证：consumer 231/231、merchant 288/288、trade 3815/3815，consumer/merchant type-check、mp-alipay release 构建、支付分文案/共享组件/支付宝接线/换行门禁全部通过。本轮未部署、未推送。
 
 ### 2026-11-30（真机续测收口 + 设备详情改价单位 MA-499）
 
@@ -739,7 +747,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 - WA-024：同步直发失败后的二次 enqueue 以 `hasOutbox` 为最终持久化判据；撞唯一键但行已存在仍走 outbox，两次 enqueue 均失败且查无行时明确 error，不再把 `dispatchByKey=false` 当成已送达。
 - WA-062：`lostClaims` 改为只回补 Redis zset，不在本地表直接处置；超时处理始终由 `ZREM` 抢占链唯一授权。`ZADD=false` 视为成员已存在，null/异常才保留本地条目；扫描链对 hash 丢失的已抢占命令保守写 TIMEOUT 并留痕。
-- 验证：NotificationService/outbox/DeviceCommandTracker 定向 46/46、trade 全量 3806/3806、device 全量 67/67；P2/P3/operational/concurrency 门禁通过。尚未部署。
+- 验证：NotificationService/outbox/DeviceCommandTracker 定向 46/46、trade 全量 3806/3806、device 全量 67/67；P2/P3/operational/concurrency 门禁通过。尚未部署。 theirs
 ### 2026-11-30（支付宝体验版修复、OpenID 提现实测与场景阻塞）
 
 - 消费者小程序修复支付宝运行时无 `globalThis`、mp-alipay 语法目标、落地页/登录页半屏、原生标题栏、Alipay UA 被误判为 H5、App 与页面并发 OAuth 等问题；微信支付分/授权/充值文案与协议内容按 `MP-ALIPAY` 编译期隔离。支付宝开发者工具模拟器确认完整首页与「扫码开门 · 关门自动结算」，21:12 体验版上传成功（源码包 510.87 KB）。

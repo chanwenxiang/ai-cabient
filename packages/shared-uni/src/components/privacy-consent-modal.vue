@@ -57,6 +57,7 @@
 
 <script setup lang="ts">
 import { acceptPrivacyConsent, isWeixinMpRuntime } from '@aicabinet/shared-uni/privacy-consent';
+import { showError } from '@aicabinet/shared-uni/notify';
 
 /** mp 端渲染官方隐私同意按钮（open-type=agreePrivacyAuthorization）；H5 等其余端走普通按钮。 */
 const isMpWeixin = isWeixinMpRuntime();
@@ -77,8 +78,12 @@ function openPolicy() {
   uni.navigateTo({ url: props.policyUrl });
 }
 
-function onAccept() {
-  acceptPrivacyConsent();
+async function onAccept() {
+  const ok = await acceptPrivacyConsent();
+  if (!ok) {
+    showError('隐私授权未完成，请重试');
+    return;
+  }
   emit('accepted');
 }
 

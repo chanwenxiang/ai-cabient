@@ -139,7 +139,7 @@ class RiskRuntimeConfigTest {
         when(lockService.tryLock(anyString(), org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
         SystemConfigService service = new SystemConfigService(configRepository, historyRepository,
-                auditService, null, null, null, null, null, null, null, null, lockService, null);
+                auditService, null, null, null, null, null, null, null, null, null, lockService, null);
         for (String value : new String[]{"0", "-1", "abc", "1.5", ""}) {
             ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                     () -> service.upsert(SystemConfigService.RISK_MAX_DISPUTES_PER_7_DAYS,

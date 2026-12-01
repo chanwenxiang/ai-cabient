@@ -1,4 +1,4 @@
-/** H5 首屏隐私同意：两端共用存储键与判定（运行时探测，不依赖条件编译）。 */
+/** H5 与微信/支付宝小程序隐私同意：共用存储键与运行时分派。 */
 
 import { getRuntimeApi } from './runtime-api';
 
@@ -20,8 +20,41 @@ export function hasPrivacyConsent(): boolean {
   }
 }
 
-export function acceptPrivacyConsent(): void {
+export function acceptPrivacyConsent(): Promise<boolean> {
+  const alipay = alipayPrivacyApi();
+  if (isAlipayMpRuntime() && typeof alipay?.requirePrivacyAuthorize === 'function') {
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let subscription: { off?: () => void } | undefined;
+      const listener = (event: AlipayPrivacyEvent) =>
+        event.resolve({ event: 'agree', buttonId: 'privacy-accept' });
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        try {
+          if (subscription?.off) subscription.off();
+          else alipay.offNeedPrivacyAuthorization?.(listener);
+        } catch {
+          /* ignore cleanup failure */
+        }
+        resolve(ok);
+      };
+      try {
+        subscription = alipay.onNeedPrivacyAuthorization?.(listener);
+        alipay.requirePrivacyAuthorize?.({
+          success: () => finish(true),
+          fail: () => finish(false)
+        });
+      } catch {
+        finish(false);
+      }
+    }).then((ok) => {
+      if (ok) uni.setStorageSync(PRIVACY_CONSENT_KEY, '1');
+      return ok;
+    });
+  }
   uni.setStorageSync(PRIVACY_CONSENT_KEY, '1');
+  return Promise.resolve(true);
 }
 
 /** H5 且未同意时需要弹出首屏隐私窗。 */
@@ -50,6 +83,32 @@ function wxPrivacyApi(): WxPrivacyApi | undefined {
   return w && typeof w === 'object' ? (w as WxPrivacyApi) : undefined;
 }
 
+type AlipayPrivacyEvent = {
+  resolve: (value: { event: 'agree'; buttonId: string } | { event: 'disagree' }) => void;
+};
+
+type AlipayPrivacyApi = {
+  getPrivacySetting?: (o: {
+    success?: (res: { needAuthorization?: boolean; privacyContractName?: string }) => void;
+    fail?: () => void;
+  }) => void;
+  requirePrivacyAuthorize?: (o: { success?: () => void; fail?: () => void }) => void;
+  onNeedPrivacyAuthorization?: (listener: (event: AlipayPrivacyEvent) => void) => {
+    off?: () => void;
+  };
+  offNeedPrivacyAuthorization?: (listener: (event: AlipayPrivacyEvent) => void) => void;
+};
+
+function alipayPrivacyApi(): AlipayPrivacyApi | undefined {
+  const m = getRuntimeApi('my');
+  return m && typeof m === 'object' ? (m as AlipayPrivacyApi) : undefined;
+}
+
+export function isAlipayMpRuntime(): boolean {
+  if (isH5PrivacyRuntime()) return false;
+  return typeof alipayPrivacyApi()?.getPrivacySetting === 'function';
+}
+
 /**
  * 微信小程序运行时判定。
  *
@@ -76,7 +135,20 @@ export function isWeixinMpRuntime(): boolean {
  * 无 wx / 低版本基础库无此 API / 查询失败 → 一律 false 不弹（漏网场景由微信官方默认弹窗兜底）。
  */
 export function shouldShowMpPrivacyConsent(): Promise<boolean> {
-  return new Promise((resolve) => {
+  const alipayGetSetting = alipayPrivacyApi()?.getPrivacySetting;
+  if (typeof alipayGetSetting === 'function') {
+    return new Promise<boolean>((resolve) => {
+      try {
+        alipayGetSetting({
+          success: (res) => resolve(res?.needAuthorization === true),
+          fail: () => resolve(false)
+        });
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+  return new Promise<boolean>((resolve) => {
     const getSetting = wxPrivacyApi()?.getPrivacySetting;
     if (typeof getSetting !== 'function') {
       resolve(false);

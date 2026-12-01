@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.config.AlipayMiniProperties;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.aicabinet.trade.config.PayScoreProperties;
 import com.aicabinet.trade.config.QrProperties;
@@ -58,6 +59,7 @@ class SystemConfigExtensionFlagsTest {
                 auditService,
                 new SecurityProperties(false),
                 new AlipayProperties(false, "", "", "", "", "", "", "", "", "", "", "", ""),
+                new AlipayMiniProperties(false, ""),
                 new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
                 new PayScoreProperties(false, false, 550, false, "", "", "", ""),
                 new WeChatWebProperties(false, "", ""),
@@ -73,9 +75,35 @@ class SystemConfigExtensionFlagsTest {
                 .thenReturn(Optional.empty());
     }
 
+    private void rebuildService(SecurityProperties security, AlipayProperties alipay,
+                                AlipayMiniProperties mini) {
+        service = new SystemConfigService(
+                repository,
+                historyRepository,
+                auditService,
+                security,
+                alipay,
+                mini,
+                new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
+                new PayScoreProperties(false, false, 550, false, "", "", "", ""),
+                new WeChatWebProperties(false, "", ""),
+                new WeChatMiniAppProperties(false, "", "", "", "", "", "", "", "", "", "", "formal"),
+                new QrProperties("", "", "", "", ""),
+                com.aicabinet.trade.config.MerchantDailyReportProperties.disabled(),
+                distributedLockService,
+                null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+    }
+
+    private static AlipayProperties configuredAlipay() {
+        return new AlipayProperties(true, "app-id", "seller", "private-key",
+                "https://openapi.alipay.com/gateway.do", "notify", "return",
+                "GENERAL_WITHHOLDING", "agreement-notify", "DEFAULT",
+                "app-cert", "alipay-cert", "root-cert");
+    }
+
     /** 让某个键在「库」里有值。 */
-    private void stub(String key, String value) {
-        SystemConfig row = new SystemConfig();
+    private void stub(String key, String value) {        SystemConfig row = new SystemConfig();
         row.setConfigKey(key);
         row.setConfigValue(value);
         when(repository.findById(key)).thenReturn(Optional.of(row));
@@ -121,6 +149,7 @@ class SystemConfigExtensionFlagsTest {
                 auditService,
                 new SecurityProperties(false),
                 new AlipayProperties(false, "", "", "", "", "", "", "", "", "", "", "", ""),
+                new AlipayMiniProperties(false, ""),
                 new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
                 new PayScoreProperties(false, false, 550, false, "", "", "", ""),
                 new WeChatWebProperties(false, "", ""),
@@ -193,5 +222,35 @@ class SystemConfigExtensionFlagsTest {
         var consumer = service.consumerPublicConfig();
         assertEquals("true", consumer.get("wxAdEnabled"), "开关必须如实下发");
         assertEquals("", consumer.get("wxAdUnitId"), "没配 ID 就必须是空串，前端据此不渲染");
+    }
+
+    @Test
+    void alipayPayLive_falseWhenMiniDisabled_evenIfMainConfigured() {
+        rebuildService(new SecurityProperties(false), configuredAlipay(),
+                new AlipayMiniProperties(false, "mini-app-id"));
+
+        var consumer = service.consumerPublicConfig();
+        assertEquals("false", consumer.get("alipayPayLive"));
+        assertEquals("false", consumer.get("alipayRechargeEnabled"));
+    }
+
+    @Test
+    void alipayPayLive_trueWhenMiniEnabled() {
+        rebuildService(new SecurityProperties(false), configuredAlipay(),
+                new AlipayMiniProperties(true, "mini-app-id"));
+
+        var consumer = service.consumerPublicConfig();
+        assertEquals("true", consumer.get("alipayPayLive"));
+        assertEquals("true", consumer.get("alipayRechargeEnabled"));
+    }
+
+    @Test
+    void alipayMock_allowsRechargeButNeverReportsLive() {
+        rebuildService(new SecurityProperties(true), configuredAlipay(),
+                new AlipayMiniProperties(false, "mini-app-id"));
+
+        var consumer = service.consumerPublicConfig();
+        assertEquals("false", consumer.get("alipayPayLive"));
+        assertEquals("true", consumer.get("alipayRechargeEnabled"));
     }
 }

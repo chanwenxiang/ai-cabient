@@ -175,6 +175,10 @@ let isMpWeixin = false;
 // #ifdef MP-WEIXIN
 isMpWeixin = true;
 // #endif
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
 
 const faqs = [
   {
@@ -191,7 +195,9 @@ const faqs = [
   },
   {
     q: '余额怎么充值？',
-    a: '在「我的」或「账户充值」选择微信充值；支付宝小程序内可选择支付宝充值。'
+    a: isMpAlipay
+      ? '支付宝小程序暂未开通在线充值，请联系现场运营或使用账户余额。'
+      : '在「我的」或「账户充值」选择微信充值；支付宝小程序内可选择支付宝充值。'
   },
   {
     q: '柜机打不开或关不上怎么办？',
