@@ -31,6 +31,95 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-deploy-compose-chain]';
 const DEPLOY_SH = 'scripts/deploy-prod.sh';
 
+/**
+ * 解析 compose 文件里 `services:` 下的顶层服务名与 depends_on 依赖。
+ * 只认 2 空格缩进的 `name:`（顶层服务）；depends_on 支持映射写法
+ * （`depends_on:` 后紧跟 6 空格缩进的依赖名），这是本仓 overlay 的唯一写法。
+ * 列表写法（`- name`）也一并吃进来，避免将来改写后判据静默失效。
+ */
+export function parseComposeServices(yaml) {
+  const services = new Map();
+  let inServices = false;
+  let current = null;
+  let inDepends = false;
+  for (const raw of yaml.split(/\r?\n/)) {
+    const line = raw.replace(/\s+$/, '');
+    if (/^services:\s*$/.test(line)) {
+      inServices = true;
+      current = null;
+      continue;
+    }
+    // 顶层其它键（networks/volumes…）结束 services 段
+    if (/^[A-Za-z]/.test(line)) {
+      inServices = false;
+      current = null;
+      inDepends = false;
+      continue;
+    }
+    if (!inServices) continue;
+    const svc = line.match(/^ {2}([A-Za-z0-9._-]+):\s*$/);
+    if (svc) {
+      current = svc[1];
+      services.set(current, { dependsOn: [] });
+      inDepends = false;
+      continue;
+    }
+    if (!current) continue;
+    if (/^ {4}depends_on:\s*$/.test(line)) {
+      inDepends = true;
+      continue;
+    }
+    if (inDepends) {
+      const mapForm = line.match(/^ {6}([A-Za-z0-9._-]+):/);
+      const listForm = line.match(/^ {6}-\s*([A-Za-z0-9._-]+)\s*$/);
+      const hit = mapForm || listForm;
+      if (hit) {
+        services.get(current).dependsOn.push(hit[1]);
+        continue;
+      }
+      inDepends = false;
+    }
+  }
+  return services;
+}
+
+/**
+ * 抽出 deploy-prod.sh 里所有 `up -d …` 的目标服务名与是否带 --no-deps。
+ * 先按管道截断（`… xxl-job-mysql 2>&1 | tail -3` 里的 tail/| 不是服务名），
+ * 再丢掉选项（`-` 开头）、`--scale svc=2` 这类含 `=` 的参数、以及
+ * `"${C[@]}"` 这类变量拼写（含 `$`/`"`/`{`/`}`），只留纯服务名。
+ */
+export function parseUpTargets(script) {
+  const code = script
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n');
+  const plan = [];
+  for (const m of code.matchAll(/\bup\s+-d\b([^\n]*)/g)) {
+    const raw = m[1];
+    const head = raw.split('|')[0].replace(/\d?>&\d/g, '');
+    const targets = head
+      .split(/[\s\\]+/)
+      .filter((t) => t && !t.startsWith('-') && !t.includes('=') && !/[$"{}()&;<>]/.test(t));
+    if (targets.length === 0) continue;
+    plan.push({ targets, noDeps: /--no-deps\b/.test(raw) });
+  }
+  return plan;
+}
+
+/** 依赖闭包：从 roots 出发，沿 depends_on 展开（含 roots 自身）。 */
+function dependencyClosure(services, roots) {
+  const out = new Set();
+  const stack = [...roots];
+  while (stack.length) {
+    const n = stack.pop();
+    if (!n || out.has(n)) continue;
+    out.add(n);
+    for (const d of services.get(n)?.dependsOn ?? []) stack.push(d);
+  }
+  return out;
+}
+
 function fail(msg) {
   console.error(`${TAG} FAIL: ${msg}`);
   process.exit(1);
@@ -43,8 +132,17 @@ function fail(msg) {
  *     已应用迁移被带理由豁免改写后，目标库 checksum 落后 ⇒ 容器起来即 Validate failed。
  *     只要求"调用过"是不够的——放在 `compose build` 之后等于白跑十几分钟才发现，
  *     所以这里比对两个索引位置。
+ *  C. **链里的服务必须真被 up**（2026-12-01 补）：F7 原本只校验
+ *     `-f infra/docker-compose.xxljob.yml` 在链中，可 2026-12-01 在预发环境实测发现
+ *     `xxl-job-mysql` / `xxl-job-admin` **容器从未创建过**（`docker ps -a` 为空）——文件在链里、
+ *     profile 也对，但 deploy-prod.sh 的 up 语句只列了 prometheus/alertmanager/trade/device/
+ *     jiangyi/lb，调度中心从来没被启动。判据与 F7 的意图（"换机重建后任务停摆"）脱钩，
+ *     所以绿灯放行了一个「生产开着 XXL_JOB_ENABLED 就会全量停跑」的形态。
+ *     C 项解析 xxljob.yml 的顶层服务与该文件的 depends_on，要求每个服务要么被某条
+ *     `up -d` 直接列出，要么在某条**不带 --no-deps** 的 up 的依赖闭包内
+ *     （带 --no-deps 时不带起依赖，必须显式列出）。
  */
-export function evaluate(script, trackedSet, existsFn) {
+export function evaluate(script, trackedSet, existsFn, xxljobYaml) {
   const problems = [];
   // 🔴 比对位置前必须剥掉整行注释：deploy-prod.sh 的文件头流程说明里就写着
   // `compose build trade-service`，不剥的话 indexOf 先命中注释 ⇒ 顺序判据恒假（本仓
@@ -80,6 +178,30 @@ export function evaluate(script, trackedSet, existsFn) {
       'flyway-drift-check 必须在 `compose build trade-service` 之前（红=中止部署，别让构建白跑）'
     );
   }
+  // C. 链里的服务必须真被 up（见头注；2026-12-01 预发环境实测 xxl-job 容器从未创建）
+  if (typeof xxljobYaml === 'string') {
+    const services = parseComposeServices(xxljobYaml);
+    if (services.size === 0) {
+      // 解析失败必须红：否则 C 项恒绿，等于没测（本仓「判据与被判对象脱钩」同族）
+      problems.push(
+        'infra/docker-compose.xxljob.yml 解析不出任何顶层服务 —— 解析规则失效，C 项判据形同虚设'
+      );
+    } else {
+      const plan = parseUpTargets(script);
+      const covered = new Set();
+      for (const { targets, noDeps } of plan) {
+        for (const n of noDeps ? targets : dependencyClosure(services, targets)) covered.add(n);
+      }
+      for (const name of services.keys()) {
+        if (!covered.has(name)) {
+          problems.push(
+            `infra/docker-compose.xxljob.yml 的服务 "${name}" 从未被 deploy-prod.sh 的 up 语句启动` +
+              '（XXL_JOB_ENABLED=true 时调度中心缺失 ⇒ 托管任务全部让位停跑）'
+          );
+        }
+      }
+    }
+  }
   return problems;
 }
 
@@ -98,14 +220,23 @@ async function main() {
       .map((s) => s.trim())
       .filter(Boolean)
   );
-  const problems = evaluate(script, tracked, (ref) => existsSync(resolve(ROOT, ref)));
+  // C 项的输入：读不到就给 undefined（A 项已对「文件缺失」报红，避免重复噪音）
+  let xxljobYaml;
+  try {
+    xxljobYaml = readFileSync(resolve(ROOT, 'infra/docker-compose.xxljob.yml'), 'utf8');
+  } catch {
+    xxljobYaml = undefined;
+  }
+  const problems = evaluate(script, tracked, (ref) => existsSync(resolve(ROOT, ref)), xxljobYaml);
   if (problems.length > 0) {
     fail(
       `deploy-prod.sh 部署链不完整 (AU-185 / 漂移对账):\n  ${problems.join('\n  ')}\n` +
         '补齐文件、修 -f 引用，或把 flyway-drift-check 挪到 build 之前。'
     );
   }
-  console.log(`${TAG} OK：compose 链完整且 Flyway 漂移对账在 build 之前`);
+  console.log(
+    `${TAG} OK：compose 链完整、Flyway 漂移对账在 build 之前、xxljob overlay 内服务均被 up`
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

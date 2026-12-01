@@ -118,4 +118,52 @@ const REAL_TRACKED = new Set([
   );
 }
 
+// 9) C 项：xxljob overlay 里的服务必须**真被 up**。
+//    2026-12-01 预发环境实测的形态：`-f docker-compose.xxljob.yml` 在链里、profile 也对，
+//    但 up 语句从来只列 prometheus/alertmanager/trade/device/jiangyi/lb —— 两个容器
+//    `docker ps -a` 里根本不存在。F7 只查文件在链中，这条形态一路绿灯。
+{
+  const xxljobYaml = readFileSync(resolve(ROOT, 'infra/docker-compose.xxljob.yml'), 'utf8');
+  const p = evaluate(real, REAL_TRACKED, existsAll, xxljobYaml);
+  assert(p.length === 0, `真实脚本 + 真实 overlay 应判完整：${p.join(' | ')}`);
+
+  // 9a) 摘掉两条 up ⇒ 红，且两个服务各自精确命中（不能靠一条报错蒙混）
+  const noUp = real
+    .replace(/^.*up -d --no-deps xxl-job-mysql[^\n]*$/m, '')
+    .replace(/^.*up -d --no-deps xxl-job-admin[^\n]*$/m, '');
+  assert(noUp !== real, '夹具前提：真实脚本应含两条 xxl-job up');
+  const p2 = evaluate(noUp, REAL_TRACKED, existsAll, xxljobYaml);
+  assert(p2.some((x) => x.includes('"xxl-job-mysql"')), `缺 mysql up 必须红：${p2.join(' | ')}`);
+  assert(p2.some((x) => x.includes('"xxl-job-admin"')), `缺 admin up 必须红：${p2.join(' | ')}`);
+
+  // 9b) 只 up admin 且带 --no-deps ⇒ mysql 仍红（--no-deps 不启动依赖）
+  const onlyAdminNoDeps = [
+    'C="docker compose -f infra/docker-compose.yml -f infra/docker-compose.apps.yml -f infra/docker-compose.xxljob.yml"',
+    'node scripts/flyway-drift-check.mjs',
+    '$C build trade-service',
+    '$C up -d --no-deps xxl-job-admin'
+  ].join('\n');
+  const p3 = evaluate(onlyAdminNoDeps, TRACKED, existsAll, xxljobYaml);
+  assert(
+    p3.some((x) => x.includes('"xxl-job-mysql"')),
+    `--no-deps 不带起依赖，mysql 必须红：${p3.join(' | ')}`
+  );
+  assert(
+    !p3.some((x) => x.includes('"xxl-job-admin"')),
+    `admin 已被 up，不应再报：${p3.join(' | ')}`
+  );
+
+  // 9c) 不带 --no-deps 只 up admin ⇒ 绿（依赖闭包覆盖 mysql，判据不能死板到误伤这种写法）
+  const onlyAdminWithDeps = onlyAdminNoDeps.replace('--no-deps ', '');
+  const p4 = evaluate(onlyAdminWithDeps, TRACKED, existsAll, xxljobYaml);
+  assert(p4.length === 0, `不带 --no-deps 时依赖闭包应覆盖 mysql：${p4.join(' | ')}`);
+
+  // 9d) overlay 解析不出服务 ⇒ 必须红（解析失效时不能静默恒绿）
+  const p5 = evaluate(real, REAL_TRACKED, existsAll, 'version: "3"\n');
+  assert(
+    p5.some((x) => x.includes('解析不出任何顶层服务')),
+    `解析失效必须自我暴露：${p5.join(' | ')}`
+  );
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

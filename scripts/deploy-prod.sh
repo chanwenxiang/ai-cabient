@@ -229,6 +229,14 @@ export IMAGE_TAG="$SHA"
 "${C[@]}" up -d --no-deps --force-recreate --scale "jiangyi-gateway=$JIANGYI_REPLICAS" jiangyi-gateway 2>&1 | tail -3
 "${C[@]}" up -d --no-deps --force-recreate trade-lb 2>&1 | tail -3
 
+# XXL-JOB 调度中心：生产必须存在。XXL_JOB_ENABLED=true 时内置 @Scheduled 会**无条件让位**，
+# 调度中心起不来 = 全部托管任务静默停跑（shouldYieldToXxlJob 只看配置项，不探测 admin 可达性），
+# 所以顺序不可颠倒：先起调度库并等 healthy，再起 admin。
+# 刻意不加 --force-recreate：调度库/调度中心无版本变更时保持不动，
+# 避免每次业务部署都重启调度中心（会导致在跑的任务被中断、执行器重连抖动）。
+"${C[@]}" up -d --no-deps xxl-job-mysql 2>&1 | tail -3
+"${C[@]}" up -d --no-deps xxl-job-admin 2>&1 | tail -3
+
 wait_healthy() {
   local service="$1" expected="$2" image="$3"
   local i id actual expected_id all
@@ -267,6 +275,31 @@ wait_healthy trade-service "$TRADE_REPLICAS" "ai-cabinet/trade-service:$SHA"
 wait_healthy device-service "$DEVICE_REPLICAS" "ai-cabinet/device-service:$SHA"
 wait_healthy jiangyi-gateway "$JIANGYI_REPLICAS" "ai-cabinet/jiangyi-gateway:$SHA"
 wait_healthy trade-lb 1 "haproxy:2.9-alpine@sha256:3e29449a6beed63262e36104adf531b4e41b359f61937303f5ea8607987b3748"
+
+# xxl-job-admin 镜像不自带 healthcheck（只有 mysql 有），只能用 HTTP 探针判就绪。
+# ⚠️ 3.x 的 context-path 是 "/"，不能带 /xxl-job-admin 前缀（实测该路径 404；
+# 与 docker-compose.apps.yml：admin-addresses 不带前缀是同一条约束）。
+# 根路径 302 跳 /toLogin 即视为就绪，故用 2xx/3xx 匹配而非 curl -f。
+wait_xxl_admin() {
+  local i port code
+  port="${XXL_JOB_ADMIN_PORT:-18090}"
+  for i in $(seq 1 48); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/" 2>/dev/null || echo 000)"
+    case "$code" in
+      2??|3??)
+        echo "✅ xxl-job-admin ready（127.0.0.1:${port}，HTTP ${code}）"
+        return 0
+        ;;
+    esac
+    sleep 5
+  done
+  echo "❌ xxl-job-admin 未在 240s 内就绪（调度中心不可用时托管任务会全部让位停跑）"
+  docker logs ai-cabinet-xxl-job-admin-1 --tail 40 2>&1 || true
+  return 1
+}
+
+wait_healthy xxl-job-mysql 1 "mysql:8.0"
+wait_xxl_admin
 
 wait_monitoring() {
   local i
