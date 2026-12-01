@@ -51,9 +51,9 @@ jobs:
         with:
           # workflow_run 的 GITHUB_SHA 是默认分支最新提交，不是被部署的那个提交，必须显式指定。
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
-          # 需要 HEAD^ 做 diff，2 层够用（多提交批量推送时只覆盖最后一个提交 ⇒ 只会漏判，
-          # 退化成「手动打标签」，不会误部署）。
-          fetch-depth: 2
+          # 需要看最近若干个提交做 diff：一次推送常含多个提交（如 fix + 登记），
+          # 只看 HEAD^ 会漏判（2026-12-01 实证，见下方 Detect 步骤注释）。
+          fetch-depth: 6
 
       - name: Detect deploy-relevant changes
         id: detect
@@ -80,15 +80,18 @@ jobs:
             exit 0
           fi
 
-          PREV="$(git rev-parse "$HEAD_SHA^" 2>/dev/null || true)"
-          if [ -z "$PREV" ]; then
-            # 首次提交无从 diff，保守放行给人判断
+          # 🔴 判据窗口＝最近 5 个提交的**并集**，不是 HEAD^..HEAD。
+          # 2026-12-01 实证：一次推送两个提交（fix(payout) 改 services/ + 随后的登记提交只改
+          # scripts/），HEAD 是登记提交 ⇒ 只看 HEAD^ 判成「仅脚本变更」而漏排队，deploy 被 skip。
+          # 超过 5 个提交的批量推送仍可能漏判，方向安全（退化成手动推 deploy-* 标签），绝不误部署。
+          RANGE="$(git rev-list -5 "$HEAD_SHA" 2>/dev/null || git rev-parse "$HEAD_SHA")"
+          if [ -z "$RANGE" ]; then
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-            echo "reason=无父提交，保守排队" >> "$GITHUB_OUTPUT"
+            echo "reason=无法取提交范围，保守排队" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-
-          CHANGED="$(git diff --name-only "$PREV" "$HEAD_SHA" || true)"
+          CHANGED="$(for c in $RANGE; do git show --name-only --format='' "$c"; done | sort -u | sed '/^$/d')"
+          echo "窗口内提交数：$(printf '%s\n' "$RANGE" | grep -c . || true)"
           echo "本次改动文件数：$(printf '%s\n' "$CHANGED" | grep -c . || true)"
           printf '%s\n' "$CHANGED" | head -30
 
