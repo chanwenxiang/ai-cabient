@@ -7,7 +7,12 @@
  *
  *   node scripts/check-runtime-drift.test.mjs
  */
-import { evaluateDrift, evaluateFlywayDrift, isBackendPath, parseImageSha } from './check-runtime-drift.mjs';
+import {
+  evaluateDrift,
+  evaluateFlywayDrift,
+  isBackendPath,
+  parseImageSha
+} from './check-runtime-drift.mjs';
 
 const TAG = '[check-runtime-drift.test]';
 let checks = 0;
