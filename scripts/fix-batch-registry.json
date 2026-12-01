@@ -4908,6 +4908,10 @@
     {
       "commit": "fdc50fea",
       "why": "本提交：恢复 V540 首次合入版本（净效果归零）+ 新增 V541 backfill setval（SeedSequenceDriftSqlIT 判据：下一个发号 ≥ MAX(730)）。与 2643830a 同型，故入白名单带理由"
+    },
+    {
+      "commit": "1b19b84e",
+      "why": "V540 豁免头补登（与 eddc8827/fdc50fea 同一迁移拆分链）：eddc8827 误改已冻结的 V540 本体，恢复+V541 拆分后 CI 的 immutable 门禁以「推送前 origin/dev」为基线仍红 ⇒ 按门禁开放的 M 豁免通道补 MIGRATION_IMMUTABLE_EXEMPT 头（附本地库实测：V540 未被任何持久库应用，生产 V539）。无审计报告承载；与 2643830a 同型，故入白名单带理由"
     }
   ]
 }
