@@ -15114,6 +15114,7 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            contactName?: string;
         };
         SubmitProfitSharingRequest: {
             wxTransactionId?: string;
