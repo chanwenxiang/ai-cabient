@@ -108,4 +108,23 @@ assert(evaluateTzPin(OK, []).length === 0, `合规文件应绿：${evaluateTzPin
   }
 }
 
+// 9) `.worktrees` 不进扫描面（2026-12-01 实证：为同步 main 上的 workflow 在仓内建了
+//    `.worktrees/main-sync-<date>/`，那是 main 分支的工作副本，其旧 Dockerfile 缺时区双钉
+//    ⇒ 门禁精确报红但报的是别的分支的代码，与 dev 判据无关 = 假红）
+{
+  const probeDir = join(ROOT, '.worktrees', `tzpin-walk-probe-${process.pid}`);
+  mkdirSync(probeDir, { recursive: true });
+  writeFileSync(join(probeDir, 'Dockerfile'), 'FROM eclipse-temurin:21-jre\n');
+  try {
+    const leaked = walkDockerfiles(ROOT).filter((rel) => rel.startsWith('.worktrees/'));
+    assert(leaked.length === 0, `.worktrees 下的 Dockerfile 不应进扫描面：${leaked.join(',')}`);
+  } finally {
+    try {
+      rmSync(probeDir, { recursive: true, force: true });
+    } catch {
+      /* safe-delete 垫片可能拦 ⇒ 探针目录留在 .worktrees 无害，且已被排除出扫描面 */
+    }
+  }
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

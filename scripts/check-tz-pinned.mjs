@@ -98,7 +98,11 @@ export function walkDockerfiles(dir, out = []) {
       continue; // 同上：条目在 readdir 与 stat 之间消失
     }
     if (st.isDirectory()) {
-      if (['node_modules', 'target', '.git', 'dist', '.tmp'].includes(name)) continue;
+      // 🔴 `.worktrees` 必须排除（2026-12-01 实证）：多会话并行时会在仓内建 worktree，那是
+      // 「另一分支的工作副本」，不是本仓面。实测为同步 main 上的 workflow 建了
+      // `.worktrees/main-sync-<date>/`，其中 main 分支的旧 infra/docker/*.Dockerfile 缺时区双钉
+      // ⇒ 本门禁精确报红，但报的是别的分支的代码、退出码 1 与真实判据无关 = 假红。
+      if (['node_modules', 'target', '.git', 'dist', '.tmp', '.worktrees'].includes(name)) continue;
       walkDockerfiles(full, out);
     } else if (/^Dockerfile/i.test(name) || /\.Dockerfile$/i.test(name)) {
       out.push(relative(ROOT, full).replace(/\\/g, '/'));
