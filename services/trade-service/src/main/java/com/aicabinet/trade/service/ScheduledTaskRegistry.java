@@ -191,6 +191,17 @@ public class ScheduledTaskRegistry {
         register("merchant-daily-report", "商户经营日报（微信）", FINANCE,
                 ScheduleZones.desc("每日 07:30"), 600,
                 merchantDailyIncomeNotifyScheduler::notifyYesterdayReport);
+        // 2026-12-01：补跑任务在 WA-027 就进了超期看护名单（ScheduledTaskStaleMonitor
+        // 的 SPRING_RESIDENT_TASK_KEYS），却**从来没有 register 过**。看护扫到「名单里有、
+        // 注册表查不到」的 key 会直接判 NOT_REGISTERED 并 return——**这一步在阈值判断之前**，
+        // 于是：ScheduleZones 里配的 26h 阈值运行期完全不生效、每轮巡检恒报超期、
+        // SCHEDULED_TASK_STALE:GLOBAL 那张单自 2026-11-30 起永远结不了案。
+        // 危害不止噪音：看护从此无法用「有没有 OPEN 单」判断健康，真停摆会被淹掉。
+        // 运营台的「立即执行」对它同样报「任务未注册」。与 settlement-bill（R19-A1）同族，
+        // 现由 check-scheduled-task-watched 的 R4（看护面 → 注册面）静态兜住。
+        register("merchant-daily-report-retry", "商户经营日报补跑（微信）", FINANCE,
+                ScheduleZones.desc("每日 09:40"), 600,
+                merchantDailyIncomeNotifyScheduler::retryYesterdayReport);
         register("machine-payee-bill", "机器账单出账（付场地方）", FINANCE,
                 ScheduleZones.desc("每月 1 日 01:10"), 1800,
                 machinePayeeBillJob::generateMonthlyBills);

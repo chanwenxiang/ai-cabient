@@ -33,6 +33,15 @@
  *   R3 看护面自身不能缩水：`watchedKeys()` 必须同时聚合上面两个来源，且两份来源都解析出非空。
  *      否则把 `SPRING_RESIDENT_TASK_KEYS` 从 `watchedKeys()` 里删掉，R1/R2 会拿一份已经
  *      不生效的名单去比对，门禁照样全绿（判据与被判对象脱钩）。
+ *   R4 看护面 → 注册面（2026-12-01 补）：`watchedKeys()` 里的每个 key 都必须能在
+ *      `ScheduledTaskRegistry` 里找到 `register(...)`，或因条件装配登记进 `conditionallyAbsent`。
+ *      R1/R2 都只问「这个 key 有没有人看护」，从不问反方向「看护名单里的 key 是否真的存在」——
+ *      而 `ScheduledTaskScan#scan` 遇到查不到 descriptor 的 key 会直接判 `NOT_REGISTERED`
+ *      **并 return（在阈值判断之前）**，于是：该任务配的 `ScheduleZones` 阈值在运行期完全无效、
+ *      每轮巡检都判超期、`SCHEDULED_TASK_STALE:GLOBAL` **永远无法结案**。
+ *      实证：`merchant-daily-report-retry`（WA-027 只把它加进 `SPRING_RESIDENT_TASK_KEYS`，
+ *      没补 register）——它每天 09:40 都按时跑，却自 2026-11-30 起让看护恒报「超期 1 个」，
+ *      把真停摆告警淹成噪音。R1/R2 对此全部放行，因为方向反了。
  *
  * 豁免必须写在下方 EXEMPT 且带理由：门禁只认「显式决定」，不认「碰巧没扫到」。
  *
@@ -89,6 +98,13 @@ const EXEMPT_REGISTRY_KEYS = new Map([
       '（Prometheus up{job="trade-service"} == 0）。登记进注册表只是为了运营台能手工触发，不是为了被看护。'
   ]
 ]);
+
+/**
+ * 看护名单侧的显式豁免（R4）：key 进了 `SPRING_RESIDENT_TASK_KEYS` / `KEYS`，但**刻意**不在
+ * `ScheduledTaskRegistry` 注册。目前为空 —— 若将来真出现，必须写清「为什么它可以既被看护
+ * 又不可手工触发」。空表本身是判据：任何新增项都得经过一次人工决定，而不是碰巧没扫到。
+ */
+const EXEMPT_WATCHED_KEYS = new Map([]);
 
 function fail(msg) {
   console.error(`${TAG} FAIL: ${msg}`);
@@ -266,6 +282,44 @@ export function parseResidentKeys(src) {
   const end = src.indexOf(');', open);
   if (end < 0) return null;
   return [...src.slice(open, end).matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1]);
+}
+
+/** 从 `conditionallyAbsent.add("xxx")` 里取「因条件装配而有意不注册」的 key。 */
+export function parseConditionallyAbsent(src) {
+  return [...src.matchAll(/conditionallyAbsent\.add\(\s*"([a-z0-9-]+)"/g)].map((m) => m[1]);
+}
+
+/**
+ * R4 纯判据（见文件头 R4）：看护名单 → 注册表。
+ *
+ * <p>为什么必须单独一条：`ScheduledTaskStaleMonitor#scan` 对「名单里有、注册表查不到」的 key
+ * 直接 `stale.add(NOT_REGISTERED)` 并 continue，**该分支在阈值判断之前 return**。于是
+ * ① 该任务在 `ScheduleZones` 里配的阈值运行期完全无效（配了也不看）；
+ * ② 每轮巡检都判超期 ⇒ `stale` 恒非空 ⇒ `resolveSystem("看护任务已恢复按时执行")` 永不执行
+ *    ⇒ `SCHEDULED_TASK_STALE:GLOBAL` 那张单永远结不了案；
+ * ③ 运营台的「立即执行」对该任务报「任务未注册」。
+ * 最坏的不是噪音，是**真停摆被永久噪音掩盖**：看护已无法用「有没有 OPEN 单」判断健康。
+ */
+export function checkWatchedRegistered({
+  managedKeys,
+  residentKeys,
+  registryKeys,
+  conditionallyAbsentKeys = [],
+  exemptKeys = new Set()
+}) {
+  const problems = [];
+  const registered = new Set([...registryKeys, ...conditionallyAbsentKeys]);
+  const watched = new Set([...managedKeys, ...residentKeys]);
+  for (const key of watched) {
+    if (exemptKeys.has(key) || registered.has(key)) continue;
+    problems.push(
+      `看护名单里的 "${key}" 在 ScheduledTaskRegistry 里既没有 register(...) 也不在 conditionallyAbsent ` +
+        `—— 看护扫到它会走 NOT_REGISTERED 分支（在阈值判断之前 return）：每轮误报、` +
+        `SCHEDULED_TASK_STALE 永不结案、它的 ScheduleZones 阈值配了也不生效、运营台「立即执行」报未注册。` +
+        `请补 register(...)；若确实有意不注册，登记进 conditionallyAbsent 并写明理由`
+    );
+  }
+  return problems;
 }
 
 /** R3：看护名单必须由两份来源聚合而成，且解析结果非空。 */
@@ -463,6 +517,42 @@ export function selfTest() {
     fail(`--self-test 基线误判红（watchedKeys 正常形态）：${JSON.stringify(compositionOk)}`);
   }
 
+  // R4：看护名单里的 key 必须在注册表里有 descriptor（否则看护恒判 NOT_REGISTERED）
+  const watchedUnregistered = checkWatchedRegistered({
+    managedKeys: base.managedKeys,
+    residentKeys: [...base.residentKeys, 'watched-but-unregistered'],
+    registryKeys: ['managed-ok', 'resident-ok']
+  });
+  if (!watchedUnregistered.some((p) => p.includes('watched-but-unregistered'))) {
+    fail('--self-test 判别力失效：看护名单里有、注册表里没有 ⇒ 未判红');
+  }
+  const watchedRegisteredOk = checkWatchedRegistered({
+    managedKeys: base.managedKeys,
+    residentKeys: base.residentKeys,
+    registryKeys: ['managed-ok', 'resident-ok']
+  });
+  if (watchedRegisteredOk.length) {
+    fail(`--self-test 基线误判红（看护名单与注册表一致）：${JSON.stringify(watchedRegisteredOk)}`);
+  }
+  const conditionallyAbsentOk = checkWatchedRegistered({
+    managedKeys: base.managedKeys,
+    residentKeys: [...base.residentKeys, 'cond-absent'],
+    registryKeys: ['managed-ok', 'resident-ok'],
+    conditionallyAbsentKeys: ['cond-absent']
+  });
+  if (conditionallyAbsentOk.length) {
+    fail('--self-test 判别力失效：conditionallyAbsent 里已登记 ⇒ 仍被判红');
+  }
+  const watchedExemptOk = checkWatchedRegistered({
+    managedKeys: base.managedKeys,
+    residentKeys: [...base.residentKeys, 'exempt-watched'],
+    registryKeys: ['managed-ok', 'resident-ok'],
+    exemptKeys: new Set(['exempt-watched'])
+  });
+  if (watchedExemptOk.length) {
+    fail('--self-test 判别力失效：显式豁免的看护 key ⇒ 仍被判红');
+  }
+
   // 注释剥离必须等长保留行号（否则所有行号证据都会偏）
   const sample = 'a\n// @Scheduled\nb\n/* x\ny */\nc';
   const masked = maskJavaComments(sample);
@@ -531,6 +621,16 @@ export function runCli() {
       scheduledEntries,
       exemptClasses: new Set(EXEMPT_CLASSES.keys()),
       exemptRegistryKeys: new Set(EXEMPT_REGISTRY_KEYS.keys())
+    })
+  );
+
+  problems.push(
+    ...checkWatchedRegistered({
+      managedKeys,
+      residentKeys,
+      registryKeys: registryEntries.map((e) => e.key),
+      conditionallyAbsentKeys: parseConditionallyAbsent(registryMasked),
+      exemptKeys: new Set(EXEMPT_WATCHED_KEYS.keys())
     })
   );
 
