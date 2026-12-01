@@ -394,7 +394,8 @@ export default {
 }
 .alipay-scan-hint {
   margin-top: 22rpx;
-  color: rgba(255, 255, 255, 0.86);
+  /* 语义令牌替代裸 rgba(255,255,255,.86)，与同文件白字一致（ui-barehex 棘轮只减不增） */
+  color: var(--white, #ffffff);
   font-size: 24rpx;
   line-height: 34rpx;
   text-align: center;
