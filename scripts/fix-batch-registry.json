@@ -4442,6 +4442,21 @@
           "why": "sessionId 随 hash 丢失不可知，openDoorFailed 无法路由——保守 TIMEOUT 状态留痕+error 已为可达上限"
         }
       ]
+    },
+    {
+      "commit": "2eed80e7",
+      "report": "docs/ALIPAY_PAYMENT_AUDIT_2026-11-28.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "ALIPAY-P3-ORDER-TITLE",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/AlipayTransferClient.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/payout/AlipayTransferClientTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
