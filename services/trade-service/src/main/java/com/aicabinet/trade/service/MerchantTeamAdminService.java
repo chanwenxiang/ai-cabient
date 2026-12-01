@@ -74,6 +74,12 @@ public class MerchantTeamAdminService {
     private final PasswordEncoder passwordEncoder;
     private final OperatorUserIdAllocator operatorUserIdAllocator;
     private final DistributedLockService distributedLockService;
+    private com.aicabinet.trade.mapper.MerchantRoleTemplateMapper roleTemplateMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRoleTemplateMapper(com.aicabinet.trade.mapper.MerchantRoleTemplateMapper roleTemplateMapper) {
+        this.roleTemplateMapper = roleTemplateMapper;
+    }
 
     public MerchantTeamAdminService(PermissionService permissionService,
                                     MerchantPortalGuard merchantPortalGuard,
@@ -126,6 +132,23 @@ public class MerchantTeamAdminService {
     public List<MerchantTeamRoleDto> listTeamRoles(Long userId) {
         permissionService.requireAnyPermission(userId, "merchant:users:invite", MERCHANT_USERS_EDIT);
         merchantPortalGuard.requireAccess(userId);
+        if (roleTemplateMapper != null) {
+            List<MerchantTeamRoleDto> fromTemplates = new ArrayList<>();
+            Set<String> seenRoles = new java.util.HashSet<>();
+            for (com.aicabinet.trade.domain.MerchantRoleTemplate t : roleTemplateMapper.findAllOrdered()) {
+                String roleKey = t.getPermissionHint() == null ? "" : t.getPermissionHint().trim();
+                if (!MERCHANT_TEAM_ROLE_KEYS.contains(roleKey) || !seenRoles.add(roleKey)) {
+                    continue;
+                }
+                String name = t.getTemplateName() == null || t.getTemplateName().isBlank()
+                        ? roleKey : t.getTemplateName().trim();
+                String desc = t.getDescription() == null ? "" : t.getDescription().trim();
+                fromTemplates.add(new MerchantTeamRoleDto(roleKey, name, desc));
+            }
+            if (!fromTemplates.isEmpty()) {
+                return fromTemplates;
+            }
+        }
         return List.of(
                 new MerchantTeamRoleDto(MERCHANT, "商户管理员", "全量经营与团队管理"),
                 new MerchantTeamRoleDto(MERCHANT_STORE_MANAGER, "店长", "现场+经营只读，可看团队"),

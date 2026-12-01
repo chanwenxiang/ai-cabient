@@ -476,8 +476,16 @@
                               ? undefined
                               : centsToYuanNumber(pricingRowFor(card.skuId)?.overridePriceCents)
                           "
-                          :min="centsToYuanNumber(pricingRowFor(card.skuId)?.minPriceCents)"
-                          :max="centsToYuanNumber(pricingRowFor(card.skuId)?.maxPriceCents)"
+                          :min="
+                            pricingRowFor(card.skuId)?.minPriceCents == null
+                              ? undefined
+                              : centsToYuanNumber(pricingRowFor(card.skuId)?.minPriceCents)
+                          "
+                          :max="
+                            pricingRowFor(card.skuId)?.maxPriceCents == null
+                              ? undefined
+                              : centsToYuanNumber(pricingRowFor(card.skuId)?.maxPriceCents)
+                          "
                           :precision="2"
                           :step="0.5"
                           :controls="false"

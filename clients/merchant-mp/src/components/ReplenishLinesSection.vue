@@ -42,7 +42,7 @@
               @click="$emit('adjust-qty', line, -1)"
               >−</text
             >
-            <text class="qty">{{ line.quantity }}</text>
+            <text class="qty">{{ displayLineQty(line) }}</text>
             <text
               class="qty-btn"
               role="button"
@@ -97,7 +97,21 @@ const props = defineProps<{
   lineTypeLabel?: (t?: string | null) => string;
   lineStatusLabel?: (line: Line) => string;
   isPullOffType?: (t?: string | null) => boolean;
+  /** 补货输入方式：ADD_QTY（补充数量，默认） / AFTER_QTY（补后数量） */
+  inputMode?: string;
+  inventoryCaps?: Record<string, { quantity: number; capacity: number }>;
 }>();
+
+function displayLineQty(line: Line): string {
+  const qty = Number(line.quantity ?? 0);
+  if (props.inputMode === 'AFTER_QTY' && !props.pullOff && !callFn(props.isPullOffType, false, line.lineType)) {
+    const cap = props.inventoryCaps?.[String(line.skuId || '')];
+    if (cap) {
+      return `补后 ${cap.quantity + qty}`;
+    }
+  }
+  return String(qty);
+}
 
 defineEmits<{
   'adjust-qty': [line: Line, delta: number];

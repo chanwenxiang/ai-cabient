@@ -130,7 +130,7 @@
           <text class="quick-label">柜机列表</text>
         </view>
         <view
-          v-if="canReplenishment"
+          v-if="showPrepList"
           class="quick-item"
           role="button"
           aria-label="备货单"
@@ -192,7 +192,7 @@
       <!-- 备货单入口（CB-072/073）：明细搬进独立页面，首页只留一行概览 + 跳转。
            备货在去柜之前，故排在「今日补货」上方。 -->
       <view
-        v-if="canReplenishment"
+        v-if="showPrepList"
         class="card prep-entry"
         role="button"
         aria-label="备货单"
@@ -312,7 +312,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consent-modal.vue';
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
@@ -320,7 +320,7 @@ import { UI_COPY, loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
 import { getBelowCapsulePadPx } from '@aicabinet/shared-uni/status-bar';
 import { menuIcon } from '@/utils/menu-icon';
-import { hasPerm } from '@/utils/merchant-api';
+import { hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useHomeWorkbench } from '@/composables/useHomeWorkbench';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 
@@ -383,7 +383,19 @@ const {
 } = useHomeWorkbench();
 
 /** 备货单概览（CB-073）：台数 / 商品种数，明细在备货单页 */
+const useStockingList = ref(true);
+const showPrepList = computed(() => canReplenishment.value && useStockingList.value);
 const prepGroupCount = computed(() => prepList.value.length);
+
+async function syncUseStockingList() {
+  if (!canReplenishment.value) return;
+  try {
+    const cfg = await merchantApi.opsConfig();
+    useStockingList.value = cfg?.useStockingList !== false;
+  } catch {
+    useStockingList.value = true;
+  }
+}
 /** 角标 99+ 封顶（与 todo-badge.ts 同口径；完整计数仍用于逻辑判断） */
 function badgeText(count?: number | null) {
   const n = Number(count ?? 0);
@@ -450,6 +462,7 @@ function goDeviceStocktake() {
 onShow(() => {
   refreshPrivacyGate();
   void load();
+  void syncUseStockingList();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 

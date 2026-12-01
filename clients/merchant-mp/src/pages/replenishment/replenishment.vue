@@ -353,6 +353,8 @@
             :line-type-label="lineTypeLabel"
             :line-status-label="lineStatusLabel"
             :is-pull-off-type="isPullOffType"
+            :input-mode="replenishInputType"
+            :inventory-caps="inventoryCaps"
             @adjust-qty="adjustQty"
             @scan-product="scanProduct"
           />
@@ -519,6 +521,16 @@ const {
 } = useReplenishmentDoorState();
 /** skuId -> { quantity, capacity }：开门柜补货上限数据源（台账），详情打开时加载 */
 const inventoryCaps = ref<Record<string, { quantity: number; capacity: number }>>({});
+const replenishInputType = ref<'ADD_QTY' | 'AFTER_QTY'>('ADD_QTY');
+
+async function syncReplenishInputType() {
+  try {
+    const cfg = await merchantApi.opsConfig();
+    replenishInputType.value = cfg?.replenishInputType === 'AFTER_QTY' ? 'AFTER_QTY' : 'ADD_QTY';
+  } catch {
+    replenishInputType.value = 'ADD_QTY';
+  }
+}
 /**
  * skuId -> 后端下发的可补量（D28-A5）。与提交封顶同一个数，
  * 录入 `+` 与详情收敛都从这里取，客户端不再自己算第二层。
@@ -723,6 +735,7 @@ onLoad((opts) => {
 onShow(() => {
   preferredId.value = getPreferredDeviceId();
   void load();
+  void syncReplenishInputType();
 });
 // 2026-11-10：原先直接把 load 交给 onPullDownRefresh，没有调用 stopPullDownRefresh，
 // 下拉后转圈会一直挂着不收回。stop 放 finally 保证失败也收起。

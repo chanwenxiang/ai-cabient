@@ -198,12 +198,29 @@ async function save() {
         <view class="row">
           <view class="row-copy">
             <text class="row-title">按补货单补货</text>
-            <text class="row-desc">开启后须按系统补货单执行</text>
+            <text class="row-desc">开启后在首页展示备货单入口</text>
           </view>
           <switch
             :checked="cfg.useStockingList"
             color="var(--brand)"
             @change="(e) => onFlagChange('useStockingList', e)"
+          />
+        </view>
+        <view class="row">
+          <view class="row-copy">
+            <text class="row-title">按补后数量输入</text>
+            <text class="row-desc">开启后补货页按「补后总量」展示（关闭为补充数量）</text>
+          </view>
+          <switch
+            :checked="cfg.replenishInputType === 'AFTER_QTY'"
+            color="var(--brand)"
+            @change="
+              (e) => {
+                if (!cfg) return;
+                const val = Boolean((e as { detail?: { value?: boolean } })?.detail?.value);
+                cfg.replenishInputType = val ? 'AFTER_QTY' : 'ADD_QTY';
+              }
+            "
           />
         </view>
         <view class="actions">

@@ -1018,7 +1018,7 @@ public class MerchantPortalController {
     public ApiResponse<LineWithdrawRequestDto> lineWalletWithdraw(
             HttpServletRequest request, @Valid @RequestBody WithdrawApplyRequest body) {
         return ApiResponse.ok(support.lineWithdrawService().merchantApply(
-                userId(request), body.amountCents(), body.requestNo()));
+                userId(request), body.amountCents(), body.requestNo(), body.payoutAccountId()));
     }
 
     /** 商户主体钱包：分账账本入账后可自主提现（演示默认 Mock 打款）。 */
@@ -1035,7 +1035,7 @@ public class MerchantPortalController {
     public ApiResponse<MerchantWithdrawRequestDto> walletWithdraw(
             HttpServletRequest request, @Valid @RequestBody WithdrawApplyRequest body) {
         return ApiResponse.ok(support.merchantWithdrawService().merchantApply(
-                userId(request), body.amountCents(), body.requestNo(), body.merchantId()));
+                userId(request), body.amountCents(), body.requestNo(), body.merchantId(), body.payoutAccountId()));
     }
 
     /**

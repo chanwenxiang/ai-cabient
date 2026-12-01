@@ -79,6 +79,15 @@
           >
             <view class="picker">提现商户：{{ selectedMerchantLabel }}</view>
           </picker>
+          <picker
+            v-if="payoutAccountOptions.length > 0"
+            :range="payoutAccountOptions"
+            range-key="label"
+            :value="selectedPayoutAccountIndex"
+            @change="onPayoutAccountPick"
+          >
+            <view class="picker">提现方式：{{ selectedPayoutAccountLabel }}</view>
+          </picker>
           <app-button
             :disabled="submitting"
             :loading="submitting"
@@ -320,11 +329,64 @@ function onMerchantPick(e: { detail: { value: string | number } }) {
   const next = merchantOptions.value[idx]?.merchantId || '';
   if (!next || next === selectedMerchantId.value) return;
   selectedMerchantId.value = next;
+  selectedPayoutAccountId.value = null;
   overview.value = null;
   // 清掉在途提现的幂等键（2026-10-23 第五轮审计 L-5）：requestNo 全局唯一，
   // 跨商户复用会撞旧商户的单 → 409「提现单号已被其它请求占用」且文案对商户费解
   pendingRequestNo = '';
   void load();
+}
+
+interface PayoutAccountOptionItem {
+  accountId: number;
+  channel: string;
+  accountNoMask: string;
+  isDefault: boolean;
+}
+
+const selectedPayoutAccountId = ref<number | null>(null);
+const payoutAccountOptions = computed(() => {
+  const list =
+    (overview.value as { payoutAccounts?: PayoutAccountOptionItem[] } | null)?.payoutAccounts || [];
+  return list.map((a) => {
+    const chLabel = displayLabel('pay_channel', a.channel, a.channel);
+    const mask = a.accountNoMask ? `（${a.accountNoMask}）` : '';
+    const def = a.isDefault ? ' · 默认' : '';
+    return {
+      accountId: a.accountId,
+      label: `${chLabel}${mask}${def}`
+    };
+  });
+});
+const selectedPayoutAccountIndex = computed(() => {
+  const idx = payoutAccountOptions.value.findIndex(
+    (a) => a.accountId === selectedPayoutAccountId.value
+  );
+  return idx >= 0 ? idx : 0;
+});
+const selectedPayoutAccountLabel = computed(() => {
+  const hit = payoutAccountOptions.value.find((a) => a.accountId === selectedPayoutAccountId.value);
+  return hit?.label || payoutAccountOptions.value[0]?.label || '默认收款账户';
+});
+
+function syncDefaultPayoutAccount(data: unknown) {
+  const list = ((data as { payoutAccounts?: PayoutAccountOptionItem[] } | null)?.payoutAccounts ||
+    []) as PayoutAccountOptionItem[];
+  if (!list.length) {
+    selectedPayoutAccountId.value = null;
+    return;
+  }
+  if (list.some((a) => a.accountId === selectedPayoutAccountId.value)) return;
+  const def = list.find((a) => a.isDefault) || list[0];
+  selectedPayoutAccountId.value = def?.accountId ?? null;
+}
+
+function onPayoutAccountPick(e: { detail: { value: string | number } }) {
+  const idx = Number(e.detail.value);
+  const next = payoutAccountOptions.value[idx]?.accountId ?? null;
+  if (next == null || next === selectedPayoutAccountId.value) return;
+  selectedPayoutAccountId.value = next;
+  pendingRequestNo = '';
 }
 
 const displayName = computed(() => {
@@ -469,10 +531,12 @@ async function load() {
       const data = await merchantApi.wallet(selectedMerchantId.value || undefined);
       if (seq !== loadSeq) return;
       overview.value = data;
+      syncDefaultPayoutAccount(data);
     } else {
       const data = await merchantApi.lineWallet();
       if (seq !== loadSeq) return;
       overview.value = data;
+      syncDefaultPayoutAccount(data);
     }
   } catch (e) {
     if (seq !== loadSeq) return;
@@ -554,7 +618,8 @@ async function submitWithdraw() {
       amountCents: amountCents!,
       requestNo: pendingRequestNo,
       merchantId: selectedMerchantId.value || undefined,
-      boundMerchantCount: boundMerchants.value.length
+      boundMerchantCount: boundMerchants.value.length,
+      payoutAccountId: selectedPayoutAccountId.value ?? undefined
     });
     if (props.role === 'merchant') {
       await merchantApi.walletWithdraw(body);
