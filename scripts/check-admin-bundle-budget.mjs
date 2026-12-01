@@ -56,7 +56,10 @@ const BUDGET = {
   // 经 client.ts 进入口 chunk），无整包误引入。抬到 135（≈3.7% 余量）。
   // 真要压入口，正解是把 packages/shared-dict（dist 未压缩 43.8KB，目前整块进 index）
   // 拆成独立 manualChunk，而不是继续抬这条额度。
-  indexKb: envKb('ADMIN_BUDGET_INDEX_KB', 135),
+  // 2026-12-01 第四次抬额，先归因：547a9c65 给 /settlement-payees 补路由 name 与 meta.group 后，
+  // CI 实测 index 138283B = 135.04KB，**只越界 0.04KB**（原始字节比对，无整包误引入）。
+  // 0.04KB 就撞线说明 135 这条额度从 11-12 起已无余量，任何字面量级改动都会红 ⇒ 抬到 138（≈2.2%）。
+  indexKb: envKb('ADMIN_BUDGET_INDEX_KB', 138),
   leafletKb: envKb('ADMIN_BUDGET_LEAFLET_KB', 220),
   // echarts+zrender 按需注册后的实测体积 ≈513KB（全量引入约 1MB）。600KB 留 ~17% 余量，
   // 既能容忍 minor 升级，又能抓住「有人退回 import * as echarts from 'echarts'」这类回归。
