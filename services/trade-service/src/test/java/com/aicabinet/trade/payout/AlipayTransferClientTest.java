@@ -150,6 +150,38 @@ class AlipayTransferClientTest {
         assertEquals("商户货款结算", model.getTransferSceneReportInfos().get(0).getInfoContent());
         assertEquals("ALIPAY_USER_ID", model.getPayeeInfo().getIdentityType());
         assertEquals("2088000000000001", model.getPayeeInfo().getIdentity());
+        assertEquals("商户提现", model.getOrderTitle());
+    }
+
+    /** 线长提现走「佣金报酬」场景 ⇒ 账单标题必须是线长口径，不能沿用「商户提现」。 */
+    @Test
+    void transfer_lineCommissionUsesLineOrderTitle() throws Exception {
+        when(alipayClient.certificateExecute(any(AlipayFundTransUniTransferRequest.class)))
+                .thenReturn(response(true, "SUCCESS", "ORDER-LINE", null));
+        PayoutChannel.PayoutCommand command = new PayoutChannel.PayoutCommand(
+                43L, "MW0000000044", "PAYEE_TYPE_PERSONAL", "李四",
+                "2088000000000002", 500L, "线长提现 MW44", "佣金报酬");
+
+        client.transfer(command);
+
+        ArgumentCaptor<AlipayFundTransUniTransferRequest> captor =
+                ArgumentCaptor.forClass(AlipayFundTransUniTransferRequest.class);
+        org.mockito.Mockito.verify(alipayClient).certificateExecute(captor.capture());
+        AlipayFundTransUniTransferModel model = (AlipayFundTransUniTransferModel) captor.getValue().getBizModel();
+        assertEquals("线长佣金提现", model.getOrderTitle());
+        assertEquals("佣金报酬", model.getTransferSceneName());
+        assertEquals("佣金报酬说明", model.getTransferSceneReportInfos().get(0).getInfoType());
+        assertEquals("线长佣金分成", model.getTransferSceneReportInfos().get(0).getInfoContent());
+    }
+
+    /** 未识别场景走中性标题：既不冒充商户业务，也不冒充线长业务。 */
+    @Test
+    void orderTitleFor_unknownSceneIsNeutral() {
+        assertEquals("提现", AlipayTransferClient.orderTitleFor(null));
+        assertEquals("提现", AlipayTransferClient.orderTitleFor(""));
+        assertEquals("提现", AlipayTransferClient.orderTitleFor("其他场景"));
+        assertEquals("商户提现", AlipayTransferClient.orderTitleFor("业务结算"));
+        assertEquals("线长佣金提现", AlipayTransferClient.orderTitleFor("佣金报酬"));
     }
 
     @Test

@@ -166,7 +166,9 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 
 ### P3：线长提现的支付宝订单标题固定为“商户提现”
 
-**证据**
+**状态：已修复（2026-12-01）。** 标题改由 `transferSceneName` 推导：`佣金报酬` ⇒「线长佣金提现」，`业务结算` ⇒「商户提现」，未识别场景 ⇒ 中性「提现」（不冒充任一方业务）。场景名同步收成常量 `SCENE_MERCHANT_SETTLEMENT` / `SCENE_LINE_COMMISSION`，与 `transferSceneReportInfos` 共用一份，避免魔法串双源。
+
+**证据（修复前）**
 
 - `AlipayTransferClient.java:69` 固定 `model.setOrderTitle("商户提现")`
 
@@ -211,6 +213,13 @@ OAuth 接口增加场景/AppID 参数，小程序场景使用 `ALIPAY_MP_APP_ID`
 - OAuth 拿到的是 `ALIPAY_OPEN_ID`，不是 `2088` UID；收款账户与转账出口已兼容 OpenID，且 OpenID 转账不发送未确认姓名。
 - 真实 ¥1 请求返回 `TRANSFER_SCENE_NAME_ILLEGAL`；官方查单返回 `ORDER_NOT_EXIST`，证明支付宝未受理、未出款。测试单已审计取消解冻，临时下限、备款与默认账户均已还原。
 - `alipay.fund.trans.scene.query`（`product_code=MERCHANT_TRANSFER`、`biz_scene=SCENE_MANAGE`）返回成功但场景列表为空；需在商家平台申报并生效「业务结算」。代码侧将 `TRANSFER_SCENE_NAME_BLANK/ILLEGAL` 归为明确拒绝，避免无谓卡 `PAYING`；trade 全量 3812/3812 通过。
+
+## 2.5 2026-12-01 P3 账单标题按业务类型区分
+
+- 标题由 `transferSceneName` 推导：`佣金报酬` ⇒「线长佣金提现」，`业务结算` ⇒「商户提现」，未识别场景 ⇒ 中性「提现」（不冒充任一方业务）。
+- 场景名收成常量 `SCENE_MERCHANT_SETTLEMENT` / `SCENE_LINE_COMMISSION`，标题与 `transferSceneReportInfos` 共用同一份口径，避免两处硬编码各自漂移。
+- `AlipayTransferClientTest` 20/20：新增 `transfer_lineCommissionUsesLineOrderTitle`（走真实 `transfer` 断言模型标题与场景上报项）、`orderTitleFor_unknownSceneIsNeutral`（null/空/未知场景均走中性标题）。
+- 负向：把标题改回硬编码「商户提现」⇒ `transfer_lineCommissionUsesLineOrderTitle` 精确失败（`expected: <线长佣金提现> but was: <商户提现>`），20 条中只挂这 1 条；还原后 md5 一致、20/20 复绿。
 
 ## 3. 当前建议
 

@@ -30,6 +30,10 @@ import org.springframework.stereotype.Component;
 public class AlipayTransferClient {
 
     private static final Logger log = LoggerFactory.getLogger(AlipayTransferClient.class);
+    /** 支付宝转账场景：商户货款结算（商户提现）。 */
+    static final String SCENE_MERCHANT_SETTLEMENT = "业务结算";
+    /** 支付宝转账场景：线长佣金报酬（线长提现）。 */
+    static final String SCENE_LINE_COMMISSION = "佣金报酬";
     private static final Pattern ALIPAY_USER_ID_RE = Pattern.compile("^2088[0-9]{12}$");
     private static final Pattern ALIPAY_OPEN_ID_RE = Pattern.compile("^(?=.*[A-Za-z_-])[A-Za-z0-9_-]{16,128}$");
     private static final Set<String> DEFINITE_REJECTIONS = Set.of(
@@ -138,7 +142,7 @@ public class AlipayTransferClient {
         try {
             AlipayFundTransUniTransferModel model = new AlipayFundTransUniTransferModel();
             model.setOutBizNo(command.idemKey());
-            model.setOrderTitle("商户提现");
+            model.setOrderTitle(orderTitleFor(command.transferSceneName()));
             model.setRemark(command.remark());
             model.setBizScene("DIRECT_TRANSFER");
             model.setProductCode("TRANS_ACCOUNT_NO_PWD");
@@ -232,11 +236,28 @@ public class AlipayTransferClient {
         return winner != null ? winner : built;
     }
 
+    /**
+     * 支付宝转账账单标题（收款方账单与商户账都会显示）。
+     *
+     * <p>🔴 不能对线长出款沿用「商户提现」（2026-12-01 前为硬编码）：线长提现的收款方是线长
+     * 个人，账单标题写成商户业务会让收款人误以为是商户误付款而拒收/申诉。未识别场景走中性
+     * 标题，不冒充任何一方业务。
+     */
+    static String orderTitleFor(String transferSceneName) {
+        if (SCENE_LINE_COMMISSION.equals(transferSceneName)) {
+            return "线长佣金提现";
+        }
+        if (SCENE_MERCHANT_SETTLEMENT.equals(transferSceneName)) {
+            return "商户提现";
+        }
+        return "提现";
+    }
+
     private List<TransferSceneReportInfo> transferSceneReportInfos(String sceneName) {
-        if ("业务结算".equals(sceneName)) {
+        if (SCENE_MERCHANT_SETTLEMENT.equals(sceneName)) {
             return List.of(sceneReportInfo("结算款项名称", "商户货款结算"));
         }
-        if ("佣金报酬".equals(sceneName)) {
+        if (SCENE_LINE_COMMISSION.equals(sceneName)) {
             return List.of(sceneReportInfo("佣金报酬说明", "线长佣金分成"));
         }
         return List.of();
