@@ -311,7 +311,14 @@ public class CompetitiveGapService {
     private MerchantOpsConfigDto doSaveOpsConfig(Long operatorId, String merchantId, MerchantOpsConfigDto body) {
         MerchantOpsConfig cfg = opsConfigMapper.findByIdForUpdate(merchantId).orElseGet(MerchantOpsConfig::new);
         cfg.setMerchantId(merchantId);
-        cfg.setStockingType(nz(body.stockingType(), "CAPACITY"));
+        // 2026-12-01：备货类型已在后台下线（全仓无任何业务消费点，只存库+拼审计日志），
+        // 前端不再传值。按下方 stockoutThresholdPct 同一模式改成「未传则保留现值」——
+        // 否则商户保存其他开关时，存量 SALES 会被静默重置成默认 CAPACITY（改写数据，不是展示问题）。
+        if (body.stockingType() != null && !body.stockingType().isBlank()) {
+            cfg.setStockingType(body.stockingType());
+        } else if (cfg.getStockingType() == null || cfg.getStockingType().isBlank()) {
+            cfg.setStockingType("CAPACITY"); // 首次建档仍给默认值；已有值一律不动
+        }
         // 百分比阈值入口已在商户端下线（2026-10-28 拍板「按后台阈值为准统一」）：
         // 未传（<=0）时**保留库中现值**，不再回落 50 —— 否则商户保存其他开关会把后台设的百分比冲掉。
         // 🔴 该字段依赖「货道容量」，开门柜（无货道）不参与判定，仅存量货道柜还在用。
@@ -320,7 +327,12 @@ public class CompetitiveGapService {
         } else if (cfg.getStockoutThresholdPct() <= 0) {
             cfg.setStockoutThresholdPct(50);
         }
-        cfg.setTallyMode(nz(body.tallyMode(), "INDEPENDENT"));
+        // 同上：理货模式同样已下线，未传则保留现值，避免存量 ONCE 被重置为 INDEPENDENT。
+        if (body.tallyMode() != null && !body.tallyMode().isBlank()) {
+            cfg.setTallyMode(body.tallyMode());
+        } else if (cfg.getTallyMode() == null || cfg.getTallyMode().isBlank()) {
+            cfg.setTallyMode("INDEPENDENT"); // 首次建档默认值；已有值不动
+        }
         cfg.setUseStockingList(body.useStockingList());
         cfg.setReplenishInputType(nz(body.replenishInputType(), "ADD_QTY"));
         cfg.setPhotoStocktake(body.photoStocktake());

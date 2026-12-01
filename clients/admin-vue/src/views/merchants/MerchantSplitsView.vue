@@ -919,6 +919,8 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 const route = useRoute();
 const { router, goPath } = useNavAccess();
 const auth = useAuthStore();
+/** 模板里直接调 hasPerm(...)：Vue 只暴露 setup 顶层的绑定，不能直接写 auth.hasPerm */
+const hasPerm = (perm: string) => auth.hasPerm(perm);
 const canEdit = computed(() => auth.hasPerm('ops:merchant:edit'));
 const canSplit = computed(() => auth.hasPerm('ops:merchant:split'));
 
@@ -1080,11 +1082,14 @@ type MerchantOpsConfig = {
   maxInflightOrders?: number;
 };
 type MerchantRoleTemplate = {
+  /** 后端岗位模板主键（编辑/删除用它定位），旧字段 templateCode/code 仅作兼容回显 */
+  templateKey?: string;
   templateName?: string;
   templateCode?: string;
   code?: string;
   description?: string;
   permissionHint?: string;
+  sortOrder?: number;
   permissions?: unknown[];
   permissionCount?: number;
 };
