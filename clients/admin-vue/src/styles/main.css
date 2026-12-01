@@ -1683,6 +1683,25 @@ a:focus-visible {
   overflow-y: visible;
 }
 
+/*
+ * 内容包裹型 tabs 的「切换抖动」收口（2026-12-01 用户实测：组织与点位三 Tab 来回切换整页
+ * 上下跳；同构页面共 21 个，故收在全局层）。
+ * 根因：pane 高度差异极大（组织树空列表 ≈200px vs 合同/账单表格 ≈600px），「高度跟内容走」
+ * 让卡片在切换瞬间先缩后胀，主区滚动位置随之被钳制 ⇒ 视觉上是整页跳动。
+ * 解法：给 .el-tabs__content 设**固定下限** 480px（≈ 工具行 + 筛选行 + 表头 + 数行 + 分页）：
+ * 短 pane 留有界空白，长 pane 仍向下伸展——切换高度落差从 ~400px 压到 ~150px 内。
+ * 注意：这是有界下限，不是被否决过的 min-height:100%（那会把空卡片撑满主区）。
+ */
+.layout-main-scroll > .page-card > .el-card__body > .el-tabs:not(.status-tabs) > .el-tabs__content,
+.layout-main-scroll
+  > .page-fill
+  > .page-card
+  > .el-card__body
+  > .el-tabs:not(.status-tabs)
+  > .el-tabs__content {
+  min-height: 480px;
+}
+
 /* 内容包裹型 tabs：表格自然撑高由页面滚动，表头跟随内容（不吸顶、不盖住 tabs/筛选栏） */
 .layout-main-scroll
   > .page-card
