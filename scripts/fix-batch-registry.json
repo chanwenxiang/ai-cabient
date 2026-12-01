@@ -4896,6 +4896,10 @@
     {
       "commit": "9abd645",
       "why": "UI 抖动缺陷修复（非审计报告条目）：内容包裹型 el-tabs 全局加 480px 内容下限，收 21 页 Tab 切换抖动。发现于验证会话的 UI 巡检，无独立审计报告承载「条目→文件」清单，无法按 totalItems 点数；产物重出见 183ff7fe（build(admin)）。与 2643830a 同型，故入白名单带理由"
+    },
+    {
+      "commit": "ecb12d9b",
+      "why": "权限码漏种即时修复（PermissionCodeDriftTest 抓出）：c460d985 新增的商户角色模板 CRUD 用了 ops:merchant:update 但 Flyway 未种入，CI Build & Test 3845 例中唯一红灯。V540 backfill 补种 + 授超管。验证会话即时缺陷，无审计报告承载；与 2643830a 同型，故入白名单带理由"
     }
   ]
 }
