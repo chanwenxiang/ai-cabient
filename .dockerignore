@@ -20,6 +20,10 @@ node_modules/
 # Git
 .git/
 
+# 别的工作副本（git worktree）：不是本仓构建面，且可能含损坏的临时产物
+# （2026-12-02：.worktrees/alipay-payout/.tmp 里损坏的 node_modules 让 jiangyi 构建上下文发送失败）
+.worktrees/
+
 # OS
 .DS_Store
 Thumbs.db
