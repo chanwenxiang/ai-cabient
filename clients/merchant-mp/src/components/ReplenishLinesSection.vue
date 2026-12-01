@@ -104,7 +104,11 @@ const props = defineProps<{
 
 function displayLineQty(line: Line): string {
   const qty = Number(line.quantity ?? 0);
-  if (props.inputMode === 'AFTER_QTY' && !props.pullOff && !callFn(props.isPullOffType, false, line.lineType)) {
+  if (
+    props.inputMode === 'AFTER_QTY' &&
+    !props.pullOff &&
+    !callFn(props.isPullOffType, false, line.lineType)
+  ) {
     const cap = props.inventoryCaps?.[String(line.skuId || '')];
     if (cap) {
       return `补后 ${cap.quantity + qty}`;

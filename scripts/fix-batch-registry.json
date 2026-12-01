@@ -4868,6 +4868,30 @@
     {
       "commit": "547a9c65",
       "why": "路由声明自洽修复（非审计条目）：/settlement-payees 由 fd9022bb 引入时只写 meta.title，缺 name 与 meta.group；两处均有兜底（keep-alive 用 name||path、面包屑优先 findNavByPath）⇒ 不报错、不影响功能。条目来自代码演进而非任何审计报告的「条目→文件」清单，无法按 totalItems 逐条点数；同批 9cf1e3c3 新增 check:admin-route-name-group 钉住该类遗漏（chore 提交不纳入本表判据）。与 2643830a/e2a795ac 同型，故入白名单带理由"
+    },
+    {
+      "commit": "c460d985",
+      "why": "功能批非审计条目：提现可选渠道、推荐岗位 CRUD 联动、运营配置接真及 MA-499/500 收口（merchant/admin 双端 + OpsGapFeaturesController 商户角色模板 CRUD）。条目来自功能演进而非任何审计报告的「条目→文件」清单，无法按 totalItems 逐条点数；MA-499/500 的收口本体在 docs/module-audit/ISSUES.md 按条目描述。与 969894db（功能批合并修复）同型，故入白名单带理由"
+    },
+    {
+      "commit": "0f31e1f6",
+      "why": "c460d985 的验证收尾补丁（与 66351a5a 同一修复在另一分支的提交，经 c7956a1b 双历史收敛）：修验证发现的静默重置与类型缺失。条目本体是验证会话的即时缺陷，无审计报告承载，无法按 totalItems 点数；与 2643830a（部署链验证发现的缺陷）同型，故入白名单带理由"
+    },
+    {
+      "commit": "66351a5a",
+      "why": "同 0f31e1f6（同一修复在 fix/ma499-ma500-followup 分支的另一份提交，c7956a1b 收敛双历史时保留）：内容与 0f31e1f6 同源，按 commit 哈希逐条登记以过门禁。与 969894db 同型，故入白名单带理由"
+    },
+    {
+      "commit": "7410c1eb",
+      "why": "D2 假表格审计的工具链收口（非审计条目本体）：判据识别前端空值守卫 + CrudTable 重合度阈值 50→60。判据调整随 caa56919 的审计结论走（有兜底的「操作人」列属误判删除→恢复），无法按报告条目点数；与 2643830a（验证会话新发现的门禁缺口）同型，故入白名单带理由"
+    },
+    {
+      "commit": "caa56919",
+      "why": "D2 假表格专项验证的修复（非审计报告条目）：补商户主联系人姓名映射（MerchantDto.contactName，openapi.ts 同步重生成 d328344d）+ 移除风控「操作人」假列（该列基于过期 schema，e19faebf 为其 revert）。审计发现来自验证会话的即时结论，无独立报告文件承载「条目→文件」清单，无法按 totalItems 点数；与 2643830a 同型，故入白名单带理由"
+    },
+    {
+      "commit": "64902fcc",
+      "why": "853f6610 推送批验证发现的模板语法错误即时修复：ops-config.vue 内联箭头误用 TS as 断言，vue-tsc 报 TS1109/TS1005 编译失败（handler 移进 script 语义等价）。验证会话即时缺陷，无审计报告承载；与 2643830a 同型，故入白名单带理由"
     }
   ]
 }

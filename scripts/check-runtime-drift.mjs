@@ -27,7 +27,7 @@
  * 退出码：0 = 通过（含 warn/skip，环境不可用时也返回 0，避免 preflight 被环境问题拦红）；
  *         1 = strict 下存在 error，或 git 不可用。
  */
-import { spawnSync } from 'node:child_process';
+import { runAsync } from './lib/async-spawn.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -117,21 +117,23 @@ export function isBackendPath(p) {
   );
 }
 
-function sh(cmd, args) {
-  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', shell: false });
+// 🔴 必须走异步子进程（check-gate-runtime-hygiene 判据）：WorkBuddy 垫片下同步 spawn
+// EBUSY 会把「没跑」记成「全红」。runAsync 的 status 永不为 null，与原 sh 判据等价。
+async function sh(cmd, args) {
+  const r = await runAsync(cmd, args, { cwd: ROOT });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 
-function main() {
+async function main() {
   const strict = process.argv.includes('--strict');
-  const head = sh('git', ['rev-parse', '--short=8', 'HEAD']);
+  const head = await sh('git', ['rev-parse', '--short=8', 'HEAD']);
   if (!head.ok) {
     console.error('[check-runtime-drift] 无法读取 HEAD —— git 环境异常，判红');
     process.exit(1);
   }
   const headSha = head.out;
 
-  const ps = sh('docker', ['ps', '--format', '{{.Names}}\t{{.Image}}']);
+  const ps = await sh('docker', ['ps', '--format', '{{.Names}}\t{{.Image}}']);
   if (!ps.ok) {
     console.log('[check-runtime-drift] SKIP：docker 不可用，无法核对运行态');
     process.exit(0);
@@ -155,11 +157,11 @@ function main() {
     let commitsBehind = -1;
     let backendChanged = false;
     if (row.sha && row.sha !== headSha) {
-      const anc = sh('git', ['merge-base', '--is-ancestor', row.sha, 'HEAD']);
+      const anc = await sh('git', ['merge-base', '--is-ancestor', row.sha, 'HEAD']);
       if (anc.ok) {
-        const cnt = sh('git', ['rev-list', '--count', `${row.sha}..HEAD`]);
+        const cnt = await sh('git', ['rev-list', '--count', `${row.sha}..HEAD`]);
         commitsBehind = cnt.ok ? Number(cnt.out) : -1;
-        const files = sh('git', ['diff', '--name-only', `${row.sha}..HEAD`]);
+        const files = await sh('git', ['diff', '--name-only', `${row.sha}..HEAD`]);
         backendChanged = files.ok && files.out.split(/\r?\n/).some(isBackendPath);
       }
     }
@@ -182,7 +184,7 @@ function main() {
     if (versions.length) codeMax = Math.max(...versions);
   }
   let dbMax = null;
-  const q = sh('docker', [
+  const q = await sh('docker', [
     'exec',
     '-i',
     'ai-cabinet-postgres-1',
@@ -227,5 +229,8 @@ if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
 ) {
-  main();
+  main().catch((e) => {
+    console.error('[check-runtime-drift] 异常退出：', e?.stack || e);
+    process.exit(1);
+  });
 }

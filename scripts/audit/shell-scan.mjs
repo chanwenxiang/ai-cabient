@@ -30,7 +30,12 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const CLIENTS = [
   { key: 'admin', label: '管理系统', dirs: ['clients/admin-vue/src'] },
-  { key: 'consumer', label: '消费者小程序(微信+支付宝)', dirs: ['clients/consumer-mp/src'], splitByPlatform: true },
+  {
+    key: 'consumer',
+    label: '消费者小程序(微信+支付宝)',
+    dirs: ['clients/consumer-mp/src'],
+    splitByPlatform: true
+  },
   { key: 'merchant', label: '商户小程序', dirs: ['clients/merchant-mp/src'] },
   { key: 'alipay', label: '支付宝小程序', dirs: ['clients/alipay-mp-shell'] }
 ];
@@ -62,28 +67,60 @@ function maskComments(src) {
   while (i < n) {
     const c = src[i];
     const c2 = src.slice(i, i + 2);
+    // 逗号表达式 ((a),(b),(c)) 会触发 eslint no-unused-expressions，改成等价语句块
     if (mode === 'code') {
-      if (c2 === '//') (mode = 'line'), (out += '  '), (i += 2);
-      else if (c2 === '/*') (mode = 'block'), (out += '  '), (i += 2);
-      else if (c === '"' || c === "'" || c === '`') (mode = 'str'), (quote = c), (out += c), i++;
-      else out += c, i++;
+      if (c2 === '//') {
+        mode = 'line';
+        out += '  ';
+        i += 2;
+      } else if (c2 === '/*') {
+        mode = 'block';
+        out += '  ';
+        i += 2;
+      } else if (c === '"' || c === "'" || c === '`') {
+        mode = 'str';
+        quote = c;
+        out += c;
+        i++;
+      } else {
+        out += c;
+        i++;
+      }
       continue;
     }
     if (mode === 'line') {
-      if (c === '\n') (mode = 'code'), (out += c);
-      else out += ' ';
+      if (c === '\n') {
+        mode = 'code';
+        out += c;
+      } else {
+        out += ' ';
+      }
       i++;
       continue;
     }
     if (mode === 'block') {
-      if (c2 === '*/') (mode = 'code'), (out += '  '), (i += 2);
-      else out += c === '\n' ? '\n' : ' ', i++;
+      if (c2 === '*/') {
+        mode = 'code';
+        out += '  ';
+        i += 2;
+      } else {
+        out += c === '\n' ? '\n' : ' ';
+        i++;
+      }
       continue;
     }
     // str
-    if (c === '\\') (out += src.slice(i, i + 2)), (i += 2);
-    else if (c === quote) (mode = 'code'), (out += c), i++;
-    else out += c, i++;
+    if (c === '\\') {
+      out += src.slice(i, i + 2);
+      i += 2;
+    } else if (c === quote) {
+      mode = 'code';
+      out += c;
+      i++;
+    } else {
+      out += c;
+      i++;
+    }
   }
   return out;
 }
@@ -114,7 +151,11 @@ function checkNoDataSource(relPath, raw, masked) {
   if (apiRefs.some((re) => re.test(masked))) return null;
   // 取数委托给子组件（页面只做组装）也是合理结构，不算空壳
   if (/from '@\/components\//.test(masked)) return null;
-  return { type: 'S1', title: '疑似无数据源页面', detail: `${lines} 行模板但零 API 引用、也未委托子组件` };
+  return {
+    type: 'S1',
+    title: '疑似无数据源页面',
+    detail: `${lines} 行模板但零 API 引用、也未委托子组件`
+  };
 }
 
 /** S3：硬编码假数据（组件级常量数组 ≥3 个对象字面量，且被模板消费） */
@@ -159,7 +200,8 @@ function checkDeadHandlers(raw, masked) {
     /(?:function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{\s*\}|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{\s*\}|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\s*\([^)]*\)\s*\{\s*\})/g;
   for (const m of masked.matchAll(emptyFnRe)) {
     const name = m[1] || m[2] || m[3];
-    const bound = new RegExp(`@click(?:\\.[a-z]+)*=["'][^"']*\\b${name}\\b`).test(masked) ||
+    const bound =
+      new RegExp(`@click(?:\\.[a-z]+)*=["'][^"']*\\b${name}\\b`).test(masked) ||
       new RegExp(`\\b${name}\\s*\\}`).test(masked);
     hits.push({
       type: 'S4',
@@ -178,7 +220,10 @@ function checkDeadHandlers(raw, masked) {
     const end = findTagEnd(masked, start);
     if (end < 0) continue;
     const attrs = masked.slice(start, end);
-    if (/@click|native-type|v-on:click|@tap|bindtap|catchtap|disabled|v-if|v-else|v-for/.test(attrs)) continue;
+    if (
+      /@click|native-type|v-on:click|@tap|bindtap|catchtap|disabled|v-if|v-else|v-for/.test(attrs)
+    )
+      continue;
     // el-dropdown 的触发器按钮：点击由父级 trigger="click" + @command 处理，按钮自身无需 @click
     // （2026-12-01 实测：不加这条，22 条 S5 全是它）
     const before = masked.slice(Math.max(0, start - 300), start);
@@ -263,7 +308,8 @@ for (const client of CLIENTS) {
         const gap = checkPlatformGap(masked);
         if (gap) found.push(gap);
       }
-      for (const f of found) results.push({ client: client.key, clientLabel: client.label, file: relPath, ...f });
+      for (const f of found)
+        results.push({ client: client.key, clientLabel: client.label, file: relPath, ...f });
     }
   }
 }
@@ -301,5 +347,9 @@ const outPath = process.argv.includes('--json')
   ? process.argv[process.argv.indexOf('--json') + 1]
   : '.tmp/shell-scan-result.json';
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-fs.writeFileSync(outPath, JSON.stringify({ scanned, counts: { byType, byClient }, results }, null, 2), 'utf8');
+fs.writeFileSync(
+  outPath,
+  JSON.stringify({ scanned, counts: { byType, byClient }, results }, null, 2),
+  'utf8'
+);
 console.log(`\n明细已写 ${outPath}`);

@@ -37,7 +37,10 @@ function parseRoutes() {
     .split(/\r?\n/)
     .map((l) => l.replace(/\/\/.*$/, ''))
     .join('\n');
-  const body = src.slice(src.indexOf('const bizChildren'), src.indexOf('const router = createRouter'));
+  const body = src.slice(
+    src.indexOf('const bizChildren'),
+    src.indexOf('const router = createRouter')
+  );
   const offsets = [...body.matchAll(/path: '/g)].map((m) => m.index);
   const out = [];
   for (let i = 0; i < offsets.length; i++) {
@@ -71,7 +74,9 @@ const stripLineComments = (s) =>
  */
 function collectColFields(block) {
   const map = new Map(); // field -> guarded
-  for (const col of block.matchAll(/<el-table-column\b[\s\S]*?<\/el-table-column>|<el-table-column\b[^>]*\/>/g)) {
+  for (const col of block.matchAll(
+    /<el-table-column\b[\s\S]*?<\/el-table-column>|<el-table-column\b[^>]*\/>/g
+  )) {
     if (/type="(expand|selection|index)"/.test(col[0])) continue;
     const seg = col[0];
     for (const f of seg.matchAll(/\b(?:row|scope\.row|item)\.([A-Za-z_$][\w$]*)/g)) {
@@ -85,7 +90,8 @@ function collectColFields(block) {
       if (!map.has(f[1])) map.set(f[1], false);
     }
   }
-  for (const skip of ['index', '$index', 'length', 'toString', 'value', 'label', 'key']) map.delete(skip);
+  for (const skip of ['index', '$index', 'length', 'toString', 'value', 'label', 'key'])
+    map.delete(skip);
   return [...map.entries()].map(([field, guarded]) => ({ field, guarded }));
 }
 
@@ -150,7 +156,9 @@ function collectByArray(node, groups, depth = 0) {
   }
 }
 
-const routes = parseRoutes().filter((r) => (ONLY ? r.route.includes(ONLY) : true)).slice(0, LIMIT);
+const routes = parseRoutes()
+  .filter((r) => (ONLY ? r.route.includes(ONLY) : true))
+  .slice(0, LIMIT);
 const browser = await chromium.launch({ headless: true });
 const ctx = await browser.newContext({
   viewport: { width: 1600, height: 1000 },
@@ -189,7 +197,10 @@ for (const r of routes) {
   // 🔴 页面健康检查：登录态失效/权限加载失败时页面不会发业务请求，
   // 此时「数组为空」是环境问题，不是数据问题。必须单独归类，否则会把
   // 「没加载出来」误报成「没有假表格」（2026-12-01 实测：token 过期导致 3 张表被误判为无数据）。
-  const bodyText = await page.locator('body').innerText().catch(() => '');
+  const bodyText = await page
+    .locator('body')
+    .innerText()
+    .catch(() => '');
   const broken = /权限加载失败|无权访问|页面不存在|重新登录/.test(bodyText);
   if (broken) {
     const hit = (bodyText.match(/权限加载失败|无权访问|页面不存在/) || ['未知'])[0];
@@ -257,15 +268,21 @@ for (const r of routes) {
 await browser.close();
 
 if (authBroken.length) {
-  console.log(`\n🔴 ${authBroken.length} 个页面未正常加载（登录态/权限问题），本次结论**不完整**：`);
+  console.log(
+    `\n🔴 ${authBroken.length} 个页面未正常加载（登录态/权限问题），本次结论**不完整**：`
+  );
   authBroken.forEach((r) => console.log(`   ${r}`));
   console.log(`   处置：重跑 .tmp/pw-login.mjs 刷新登录态后再扫。\n`);
 }
-console.log(`页面 ${routes.length} 个，表格 ${tableCount} 张；可判定后：疑似假表格 ${findings.length} 处，跳过 ${skipped.length} 处\n`);
+console.log(
+  `页面 ${routes.length} 个，表格 ${tableCount} 张；可判定后：疑似假表格 ${findings.length} 处，跳过 ${skipped.length} 处\n`
+);
 for (const f of findings) {
   console.log(`  ${f.route} → :data="${f.arrName}"（${f.rowsSeen} 行）`);
   console.log(`      列字段缺失 ${f.missing.length}/${f.totalFields}：${f.missing.join(', ')}`);
-  console.log(`      该数组实际 key：${f.arrKeys.slice(0, 12).join(', ')}${f.arrKeys.length > 12 ? '…' : ''}`);
+  console.log(
+    `      该数组实际 key：${f.arrKeys.slice(0, 12).join(', ')}${f.arrKeys.length > 12 ? '…' : ''}`
+  );
 }
 if (!findings.length) console.log('  （无）');
 if (skipped.length) {
@@ -274,7 +291,13 @@ if (skipped.length) {
   if (skipped.length > 15) console.log(`  … 其余 ${skipped.length - 15}`);
 }
 
-const outPath = argv.includes('--json') ? argv[argv.indexOf('--json') + 1] : '.tmp/d2-fake-column-result.json';
+const outPath = argv.includes('--json')
+  ? argv[argv.indexOf('--json') + 1]
+  : '.tmp/d2-fake-column-result.json';
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-fs.writeFileSync(outPath, JSON.stringify({ tableCount, findings, skipped, authBroken }, null, 2), 'utf8');
+fs.writeFileSync(
+  outPath,
+  JSON.stringify({ tableCount, findings, skipped, authBroken }, null, 2),
+  'utf8'
+);
 console.log(`\n明细已写 ${outPath}`);

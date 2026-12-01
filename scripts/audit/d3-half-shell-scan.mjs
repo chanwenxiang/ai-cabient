@@ -54,7 +54,8 @@ function walkApiJava(dir, acc = []) {
   return acc;
 }
 
-const WRITE_RE = /@(Post|Put|Delete|Patch)Mapping\s*\(\s*(?:value\s*=\s*)?(?:path\s*=\s*)?"([^"]*)"/g;
+const WRITE_RE =
+  /@(Post|Put|Delete|Patch)Mapping\s*\(\s*(?:value\s*=\s*)?(?:path\s*=\s*)?"([^"]*)"/g;
 const CLASS_MAPPING_RE = /@RequestMapping\s*\(\s*(?:value\s*=\s*)?(?:path\s*=\s*)?"([^"]*)"/;
 
 const normalize = (p) =>
@@ -79,16 +80,27 @@ for (const abs of backendFiles) {
     // 权限码：取该映射后 400 字符内最近的 @RequiresPermissions / @PreAuthorize
     const tail = src.slice(m.index, m.index + 400);
     const perm =
-      (/@RequiresPermissions\(\s*(?:\{[^}]*\}|"[^"]*")/.exec(tail) || [])[0]?.replace(/@RequiresPermissions\(\s*/, '') ||
+      (/@RequiresPermissions\(\s*(?:\{[^}]*\}|"[^"]*")/.exec(tail) || [])[0]?.replace(
+        /@RequiresPermissions\(\s*/,
+        ''
+      ) ||
       (/hasAuthority\('([^']+)'\)/.exec(tail) || [])[1] ||
       '';
-    endpoints.push({ file: rel, method, path: full, base, perm: perm.replace(/["{}]/g, '').slice(0, 60) });
+    endpoints.push({
+      file: rel,
+      method,
+      path: full,
+      base,
+      perm: perm.replace(/["{}]/g, '').slice(0, 60)
+    });
   }
 }
 
 // ── Step 2：前端文本索引（四端全量源码拼一份，便于整词检索） ────────────
 const SHARED_DIRS = ['packages/shared-api/src'];
-const sharedText = SHARED_DIRS.flatMap((d) => walk(path.join(ROOT, d))).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+const sharedText = SHARED_DIRS.flatMap((d) => walk(path.join(ROOT, d)))
+  .map((f) => fs.readFileSync(f, 'utf8'))
+  .join('\n');
 
 const clientText = {};
 for (const c of CLIENT_DIRS) {
@@ -125,7 +137,13 @@ for (const e of endpoints) {
   );
   const anyHit = Object.values(hits).some(Boolean);
   const isCallback = /(notify|callback|webhook|return-url)/.test(e.path);
-  rows.push({ ...e, keywords: kws, owner, hits, orphan: !anyHit && !isCallback && owner !== 'internal' });
+  rows.push({
+    ...e,
+    keywords: kws,
+    owner,
+    hits,
+    orphan: !anyHit && !isCallback && owner !== 'internal'
+  });
 }
 
 // ── 自检：解析器先用已知样本校验自己（铁律）─────────────────────────────
@@ -150,18 +168,27 @@ const byOwner = {};
 for (const r of orphans) byOwner[r.owner] = (byOwner[r.owner] || 0) + 1;
 
 console.log(`后端写接口 ${rows.length} 个（${backendFiles.length} 个 Controller）`);
-console.log(`四端源码：${CLIENT_DIRS.map((c) => `${c.label} ${clientText[c.key + ':files']} 文件`).join(' / ')}`);
+console.log(
+  `四端源码：${CLIENT_DIRS.map((c) => `${c.label} ${clientText[c.key + ':files']} 文件`).join(' / ')}`
+);
 console.log(`\n前端零引用的写接口：${orphans.length} 个（按归属：${JSON.stringify(byOwner)}）`);
 
 const ORDER = ['admin', 'merchant', 'consumer', 'internal'];
-const OWNER_LABEL = { admin: '管理后台', merchant: '商户端', consumer: '消费者端/公共', internal: '内部调用' };
+const OWNER_LABEL = {
+  admin: '管理后台',
+  merchant: '商户端',
+  consumer: '消费者端/公共',
+  internal: '内部调用'
+};
 for (const o of ORDER) {
   const list = orphans.filter((r) => r.owner === o);
   if (!list.length) continue;
   console.log(`\n===== ${OWNER_LABEL[o]}（${list.length}）=====`);
   for (const r of list) {
     console.log(`  ${r.method.padEnd(6)} ${r.path}`);
-    console.log(`         搜索词=${r.keywords.join(' + ')} | ${r.file.split('/').pop()}${r.perm ? ' | perm=' + r.perm : ''}`);
+    console.log(
+      `         搜索词=${r.keywords.join(' + ')} | ${r.file.split('/').pop()}${r.perm ? ' | perm=' + r.perm : ''}`
+    );
   }
 }
 

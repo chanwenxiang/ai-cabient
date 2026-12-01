@@ -36,10 +36,39 @@ const CLIENTS = [
 
 /** 不是「数据行字段」的常见成员名 */
 const NOISE = new Set([
-  'index', '$index', 'length', 'toString', 'valueOf', 'value', 'label', 'key',
-  'name', 'id', 'type', 'map', 'filter', 'find', 'some', 'every', 'slice',
-  'split', 'join', 'replace', 'trim', 'toFixed', 'includes', 'push', 'forEach',
-  'reduce', 'sort', 'concat', 'flat', 'at', 'then', 'catch', 'finally'
+  'index',
+  '$index',
+  'length',
+  'toString',
+  'valueOf',
+  'value',
+  'label',
+  'key',
+  'name',
+  'id',
+  'type',
+  'map',
+  'filter',
+  'find',
+  'some',
+  'every',
+  'slice',
+  'split',
+  'join',
+  'replace',
+  'trim',
+  'toFixed',
+  'includes',
+  'push',
+  'forEach',
+  'reduce',
+  'sort',
+  'concat',
+  'flat',
+  'at',
+  'then',
+  'catch',
+  'finally'
 ]);
 
 function walk(dir, acc = []) {
@@ -73,12 +102,24 @@ try {
   const out = execFileSync(
     DOCKER,
     [
-      'exec', '-i', 'ai-cabinet-postgres-1', 'psql', '-U', 'aicabinet', '-d', 'aicabinet', '-tA',
-      '-c', "SELECT column_name FROM information_schema.columns WHERE table_schema='public'"
+      'exec',
+      '-i',
+      'ai-cabinet-postgres-1',
+      'psql',
+      '-U',
+      'aicabinet',
+      '-d',
+      'aicabinet',
+      '-tA',
+      '-c',
+      "SELECT column_name FROM information_schema.columns WHERE table_schema='public'"
     ],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 }
   );
-  for (const col of out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+  for (const col of out
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     const camel = col.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
     truth.add(camel);
     truth.add(col);
@@ -95,8 +136,11 @@ for (const c of CLIENTS) {
     for (const abs of walk(path.join(ROOT, rel))) {
       const raw = fs.readFileSync(abs, 'utf8');
       const src = maskComments(raw);
-      for (const m of src.matchAll(/\b(?:interface|type)\s+[A-Za-z_$][\w$]*[^={]*[={]([\s\S]{0,3000}?)\n\s*[})]/g)) {
-        for (const f of m[1].matchAll(/(?:^|\n)\s*([A-Za-z_$][\w$]*)\??\s*:/g)) localDecls.add(f[1]);
+      for (const m of src.matchAll(
+        /\b(?:interface|type)\s+[A-Za-z_$][\w$]*[^={]*[={]([\s\S]{0,3000}?)\n\s*[})]/g
+      )) {
+        for (const f of m[1].matchAll(/(?:^|\n)\s*([A-Za-z_$][\w$]*)\??\s*:/g))
+          localDecls.add(f[1]);
       }
       for (const f of src.matchAll(/(?:^|[\s{,{])([A-Za-z_$][\w$]*)\s*:\s*[^:,}\n]{1,80}[,}]/g)) {
         if (f[1].length <= 30) localDecls.add(f[1]);
@@ -124,14 +168,19 @@ for (const c of CLIENTS) {
       // （`is`、`each`、`strong`、`four`…被当成字段名）——误报会淹没报告。
       // 真正的数据绑定只出现在 {{ }} 与 v-if/:xxx 等属性值内部。
       const exprs = [];
-      for (const m of src.matchAll(/\{\{([\s\S]{0,400}?)\}\}/g)) exprs.push({ text: m[1], at: m.index });
-      for (const m of src.matchAll(/\b(?:v-if|v-else-if|v-show|v-for|v-model|:[\w.-]+)="([^"]{0,400})"/g))
+      for (const m of src.matchAll(/\{\{([\s\S]{0,400}?)\}\}/g))
+        exprs.push({ text: m[1], at: m.index });
+      for (const m of src.matchAll(
+        /\b(?:v-if|v-else-if|v-show|v-for|v-model|:[\w.-]+)="([^"]{0,400})"/g
+      ))
         exprs.push({ text: m[1], at: m.index });
 
       for (const e of exprs) {
         const exprLine = src.slice(0, e.at).split('\n').length;
         // 只认数据行变量：row / item / scope.row / detail / record（去掉 it —— 太短，会撞 printf 等）
-        for (const m of e.text.matchAll(/\b(?:row|item|scope\.row|detail|record)\.([A-Za-z_$][\w$]*)/g)) {
+        for (const m of e.text.matchAll(
+          /\b(?:row|item|scope\.row|detail|record)\.([A-Za-z_$][\w$]*)/g
+        )) {
           const field = m[1];
           if (NOISE.has(field)) continue;
           if (!hits.has(field)) hits.set(field, exprLine);
@@ -162,7 +211,9 @@ for (const f of findings) {
 console.log(
   `真值集合：openapi 属性 ${openapiCount} + 数据库列 ${dbCount}（合并非重复后 ${truth.size}）+ 本地声明 ${localDecls.size}`
 );
-console.log(`扫描 ${scannedFiles} 个前端文件；幽灵字段候选 ${findings.length} 处（涉及 ${byField.size} 个不同字段）\n`);
+console.log(
+  `扫描 ${scannedFiles} 个前端文件；幽灵字段候选 ${findings.length} 处（涉及 ${byField.size} 个不同字段）\n`
+);
 
 const sorted = [...byField.entries()].sort((a, b) => b[1].length - a[1].length);
 for (const [field, places] of sorted.slice(0, 40)) {
@@ -172,11 +223,24 @@ for (const [field, places] of sorted.slice(0, 40)) {
 }
 if (!sorted.length) console.log('  （无）');
 
-const outPath = argv.includes('--json') ? argv[argv.indexOf('--json') + 1] : '.tmp/ghost-field-result.json';
+const outPath = argv.includes('--json')
+  ? argv[argv.indexOf('--json') + 1]
+  : '.tmp/ghost-field-result.json';
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(
   outPath,
-  JSON.stringify({ openapiCount, dbCount, truthSize: truth.size, localDecls: localDecls.size, byClient, findings }, null, 2),
+  JSON.stringify(
+    {
+      openapiCount,
+      dbCount,
+      truthSize: truth.size,
+      localDecls: localDecls.size,
+      byClient,
+      findings
+    },
+    null,
+    2
+  ),
   'utf8'
 );
 console.log(`\n明细已写 ${outPath}`);
