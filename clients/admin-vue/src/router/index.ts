@@ -203,9 +203,17 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '机器账单（场地方）', group: '财务商户', perm: 'ops:device:list' }
   },
   {
+    // 2026-12-01：补 name + meta.group（原路由只写了 title，fd9022bb 引入时遗漏）。
+    // 缺 name 时 keep-alive 的 cache key 退化为 path（AdminLayout 的 `name || path`），
+    // 页签 key 走 path ⇒ 不构成功能缺陷；补 name 是为了能 `router.push({ name: 'settlement-payees' })`
+    // 且与其余 80 条组件路由一致。meta.group 同理：面包屑优先 findNavByPath（本页已在
+    // menu.ts 登记「财务商户」），只有未登记时才回退 meta.group，缺失同样不致命 ——
+    // 补齐是把「让兜底逻辑擦屁股」改成「声明自洽」，避免下一个依赖 meta.group 的消费点踩空。
+    // perm 仍在 menu.ts（ops:settlement:view），守卫读 nav.perm。
     path: 'settlement-payees',
+    name: 'settlement-payees',
     component: () => import('@/views/finance/SettlementPayeesView.vue'),
-    meta: { title: '第三方收款方' }
+    meta: { title: '第三方收款方', group: '财务商户' }
   },
   {
     path: 'merchant-fee-ledgers',
