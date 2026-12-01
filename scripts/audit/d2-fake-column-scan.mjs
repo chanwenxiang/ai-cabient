@@ -60,16 +60,33 @@ const stripLineComments = (s) =>
     })
     .join('\n');
 
-/** 从一个列区块里提取字段（排除 expand/selection/index 这类非数据列） */
+/**
+ * 从一个列区块里提取字段，并标记该字段是否**前端已做空值守卫**。
+ *
+ * 🔴 为什么需要 guarded（2026-12-01 实测）：`OrderReadModel` 类上有
+ *   `@JsonInclude(NON_NULL)`，值为 null 的字段**根本不出现**在响应里。若列写了
+ *   `v-if="row.refundedAt"` 或 `row.payTradeNo || row.paymentOperationId`，
+ *   说明作者本就预期它可能为空 ⇒ 这是正常工作，不是「假表格」。
+ *   不区分就会把「合法的可空字段」全判成缺陷（本次误报了 3 条）。
+ */
 function collectColFields(block) {
-  const fields = new Set();
+  const map = new Map(); // field -> guarded
   for (const col of block.matchAll(/<el-table-column\b[\s\S]*?<\/el-table-column>|<el-table-column\b[^>]*\/>/g)) {
     if (/type="(expand|selection|index)"/.test(col[0])) continue;
-    for (const f of col[0].matchAll(/prop="([A-Za-z_$][\w$]*)"/g)) fields.add(f[1]);
-    for (const f of col[0].matchAll(/\b(?:row|scope\.row|item)\.([A-Za-z_$][\w$]*)/g)) fields.add(f[1]);
+    const seg = col[0];
+    for (const f of seg.matchAll(/\b(?:row|scope\.row|item)\.([A-Za-z_$][\w$]*)/g)) {
+      const field = f[1];
+      const guarded =
+        new RegExp(`v-if="[^"]*\\b(?:row|scope\\.row|item)\\.${field}\\b`).test(seg) ||
+        new RegExp(`\\b(?:row|scope\\.row|item)\\.${field}\\s*(?:\\|\\||\\?\\?|\\?)`).test(seg);
+      map.set(field, Boolean(map.get(field)) || guarded);
+    }
+    for (const f of seg.matchAll(/prop="([A-Za-z_$][\w$]*)"/g)) {
+      if (!map.has(f[1])) map.set(f[1], false);
+    }
   }
-  for (const skip of ['index', '$index', 'length', 'toString', 'value', 'label', 'key']) fields.delete(skip);
-  return [...fields];
+  for (const skip of ['index', '$index', 'length', 'toString', 'value', 'label', 'key']) map.delete(skip);
+  return [...map.entries()].map(([field, guarded]) => ({ field, guarded }));
 }
 
 /**
@@ -195,18 +212,18 @@ for (const r of routes) {
       let bestOverlap = 0;
       for (const g of groups.values()) {
         if (!g.count) continue;
-        const hit = t.fields.filter((f) => g.keys.has(f)).length;
+        const hit = t.fields.filter((f) => g.keys.has(f.field)).length;
         const overlap = t.fields.length ? hit / t.fields.length : 0;
         if (overlap > bestOverlap) {
           bestOverlap = overlap;
           best = g;
         }
       }
-      if (!best || bestOverlap < 0.5) {
+      if (!best || bestOverlap < 0.6) {
         skipped.push({
           route: r.route,
           arrName: 'CrudTable',
-          reason: `无匹配数据源（最高重合度 ${(bestOverlap * 100).toFixed(0)}%）`
+          reason: `无匹配数据源（最高重合度 ${(bestOverlap * 100).toFixed(0)}%，阈值 60%）`
         });
         continue;
       }
@@ -221,7 +238,7 @@ for (const r of routes) {
       keys = g.keys;
       rowsSeen = g.count;
     }
-    const missing = t.fields.filter((f) => !keys.has(f));
+    const missing = t.fields.filter((f) => !keys.has(f.field) && !f.guarded).map((f) => f.field);
     if (missing.length) {
       findings.push({
         route: r.route,
