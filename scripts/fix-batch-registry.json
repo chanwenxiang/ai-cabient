@@ -4900,6 +4900,14 @@
     {
       "commit": "ecb12d9b",
       "why": "权限码漏种即时修复（PermissionCodeDriftTest 抓出）：c460d985 新增的商户角色模板 CRUD 用了 ops:merchant:update 但 Flyway 未种入，CI Build & Test 3845 例中唯一红灯。V540 backfill 补种 + 授超管。验证会话即时缺陷，无审计报告承载；与 2643830a 同型，故入白名单带理由"
+    },
+    {
+      "commit": "eddc8827",
+      "why": "V540 补 setval 的第一版（误改已冻结的 V540 本体，被 543768d0 后的迁移不可变门禁抓出）：意图正确（序列未推进会撞主键，SeedSequenceDriftSqlIT 红）但落点错误——V 迁移提交进 dev 即冻结。由后继提交恢复 V540 原样并以 V541 承载 setval。与 2643830a 同型，故入白名单带理由"
+    },
+    {
+      "commit": "fdc50fea",
+      "why": "本提交：恢复 V540 首次合入版本（净效果归零）+ 新增 V541 backfill setval（SeedSequenceDriftSqlIT 判据：下一个发号 ≥ MAX(730)）。与 2643830a 同型，故入白名单带理由"
     }
   ]
 }
