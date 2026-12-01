@@ -4841,6 +4841,10 @@
     {
       "commit": "99ea80a5",
       "why": "docker-tests-guarded 负向夹具同批 amend（前序 436b213d 经 prettier 格式化后 amend 改哈希，内容语义不变）：fix-batch 登记按 commit 短哈希对账，新哈希需补登；条目本体仍是合并批门禁契约收口、无新审计条目，与 3229e914/4736edee 门禁收尾补丁同型，故入白名单带理由"
+    },
+    {
+      "commit": "2643830a",
+      "why": "部署链缺环（运维验证发现，非审计批次）：deploy-prod.sh 的 up 语句只列 prometheus/alertmanager/trade/device/jiangyi/lb，xxl-job-mysql 与 xxl-job-admin 虽在 -f compose 链里却从未被启动，2026-12-01 预发环境 docker ps -a 实测两容器从未创建。修复含 3 文件：deploy-prod.sh 补两行 up 与 admin 就绪探针、check-deploy-compose-chain 补 C 项判据、夹具 8 条断言。条目本体散落在部署链而非任何审计报告的「条目→文件」清单中，无法按 totalItems 逐条点数；与 969894db（多缺陷合并修复）同型，故入白名单带理由"
     }
   ]
 }
