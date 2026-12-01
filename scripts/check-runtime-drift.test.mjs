@@ -7,7 +7,7 @@
  *
  *   node scripts/check-runtime-drift.test.mjs
  */
-import { evaluateDrift, isBackendPath, parseImageSha } from './check-runtime-drift.mjs';
+import { evaluateDrift, evaluateFlywayDrift, isBackendPath, parseImageSha } from './check-runtime-drift.mjs';
 
 const TAG = '[check-runtime-drift.test]';
 let checks = 0;
@@ -96,5 +96,16 @@ assert(isBackendPath('infra/docker/trade-service.Dockerfile'), 'Dockerfile 应�
 assert(!isBackendPath('clients/admin-vue/src/views/X.vue'), '前端 vue 不算后端');
 assert(!isBackendPath('docs/PROJECT_KNOWLEDGE.md'), '文档不算后端');
 assert(!isBackendPath('scripts/check-x.mjs'), '脚本不算后端');
+
+// ── 7) 数据库 schema 滞后（2026-12-01 误删风控列的事故固化）──────────────
+{
+  const ok = evaluateFlywayDrift({ codeMax: 539, dbMax: 539 });
+  assert(ok.level === 'ok', `schema 持平应为 ok，实际 ${ok.level}`);
+  const lag = evaluateFlywayDrift({ codeMax: 523, dbMax: 522 });
+  assert(lag.level === 'error', `schema 滞后应为 error，实际 ${lag.level}`);
+  assert(/V523/.test(lag.message) && /V522/.test(lag.message), `必须报出版本号：${lag.message}`);
+  const skip = evaluateFlywayDrift({ codeMax: null, dbMax: null });
+  assert(skip.level === 'skip', `读不到版本应 skip，实际 ${skip.level}`);
+}
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

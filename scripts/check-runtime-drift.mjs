@@ -1,29 +1,34 @@
 #!/usr/bin/env node
 /**
- * 门禁：「已修复 ≠ 已部署」——比对**运行中的镜像**与当前 HEAD，发现运行态落后。
+ * 门禁：「已修复 ≠ 已部署」——比对**运行中的镜像**与当前 HEAD，发现运行态落后；
+ * 同时核对**数据库 schema**（迁移写在代码里、没跑到库，同样是运行态失真）。
  *
- * 🔴 为什么需要（2026-12-01 实测）：
- *   D2 假表格审计抓出「余额退款页 userName/reviewerName 永远不显示」，一度被当成代码缺陷。
- *   实际是：修复提交 6b828dc7 在 11-28，而运行镜像 `ai-cabinet/trade-service:f3e0f864-ma407`
- *   构建于 **11-23**，容器只是 restart 过 ⇒ 跑的是 5 天前的代码。
- *   这类「你以为修好了、用户看到的还是旧的」比代码缺陷更难发现：源码、单测、CI 全绿。
+ * 🔴 为什么需要（2026-12-01 两起实测）：
+ *   ① D2 假表格审计抓出「余额退款页 userName/reviewerName 永远不显示」，一度被当成
+ *      代码缺陷。实际是修复提交 6b828dc7 在 11-28，而运行镜像
+ *      `ai-cabinet/trade-service:f3e0f864-ma407` 构建于 **11-23**，容器只是 restart 过。
+ *      实跑时落后 HEAD **256 个提交**。
+ *   ② 同日审计 `risk_event` 时查到「没有 disposition_operator_id 列」，据此删掉了后台
+ *      「操作人」列。实际是 **V523 迁移写在代码里但旧镜像没执行它**，重建镜像后该列
+ *      就有了且服务代码真的在写入。当日已 revert（e19faebf）。
+ *   两起同源：源码、单测、CI 全绿，但「运行态」落后 ⇒ 基于运行态的判断全部失真。
  *
- * 判据（时间戳/哈希比对，不存在解释空间，不会腐化）：
- *   1. 取 HEAD 短 sha；
- *   2. 取所有 `ai-cabinet/*` 镜像的容器，从其 tag 里提取 commit sha；
- *   3. 相等 ⇒ ok；运行 sha 是 HEAD 祖先 ⇒ drift（可算出落后几个提交）；
- *      tag 里没有 sha（如 `:local`）⇒ unknown。
+ * 判据（哈希/版本比对，不存在解释空间，不会腐化）：
+ *   代码滞后：运行镜像 tag 里的 commit sha vs HEAD；是祖先 ⇒ 可算落后数。
+ *   schema 滞后：migration 目录最高 V 号 vs flyway_schema_history 最高版本。
  *
  * 分级（关键设计，避免把人逼去绕过）：
- *   - drift 且落后区间含**后端/迁移**改动 ⇒ `error`（此时任何基于运行态的验证都不可信）
- *   - drift 但只改了文档/前端/脚本 ⇒ `warn`（前端由 dev server 直接读源码，不必重建镜像）
+ *   - 滞后且区间含**后端/迁移**改动 ⇒ `error`（此时任何基于运行态的验证都不可信）
+ *   - 滞后但只改了前端/文档/脚本 ⇒ `warn`（前端 dev server 直接读源码，不必重建）
  *   - 默认**只 WARN 不阻断**；`--strict`（preflight --full 用）才把 error 变成 exit 1。
  *
  * 用法：
  *   node scripts/check-runtime-drift.mjs [--strict]
- * 退出码：0 = 通过（含 warn/skip，环境不可用时也返回 0，避免 preflight 被环境问题拦红）；1 = strict 下存在 error，或 git 不可用
+ * 退出码：0 = 通过（含 warn/skip，环境不可用时也返回 0，避免 preflight 被环境问题拦红）；
+ *         1 = strict 下存在 error，或 git 不可用。
  */
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,9 +43,8 @@ export function parseImageSha(imageRef) {
 }
 
 /**
- * 核心判据（纯函数，供 sibling .test.mjs 直接调用）。
+ * 代码滞后判据（纯函数，供 sibling .test.mjs 直接调用）。
  * @param {{headSha:string, imageSha:string|null, commitsBehind:number, backendChanged:boolean}} p
- * @returns {{level:'ok'|'skip'|'warn'|'error', message:string}}
  */
 export function evaluateDrift({ headSha, imageSha, commitsBehind, backendChanged }) {
   if (!imageSha) {
@@ -74,6 +78,31 @@ export function evaluateDrift({ headSha, imageSha, commitsBehind, backendChanged
   return {
     level: 'warn',
     message: `${detail}（仅前端/文档/脚本改动，dev server 直接读源码，一般无需重建）`
+  };
+}
+
+/**
+ * 数据库 schema 滞后判据（纯函数）。
+ *
+ * 🔴 2026-12-01 实测事故②：审计 `risk_event` 时查到「没有 disposition_operator_id 列」，
+ *   据此删掉了后台「操作人」列。实际是**旧镜像的 DB**：V523 迁移写在代码里但尚未执行，
+ *   重建镜像后该列就有了，且服务代码真的在写入。当日已 revert（e19faebf）。
+ */
+export function evaluateFlywayDrift({ codeMax, dbMax }) {
+  if (codeMax == null || dbMax == null) {
+    return {
+      level: 'skip',
+      message: '无法读取迁移版本（代码目录或 flyway_schema_history 缺失），跳过 schema 核对'
+    };
+  }
+  if (codeMax <= dbMax) {
+    return { level: 'ok', message: `库 schema 已是最新（代码最高 V${codeMax}，库最高 V${dbMax}）` };
+  }
+  return {
+    level: 'error',
+    message:
+      `库 schema 滞后：代码有 V${codeMax}，库只执行到 V${dbMax}（差 ${codeMax - dbMax} 版）` +
+      ' ⇒ 现在查表结构得到的结论不可信（本次误删风控列即此原因），先重启服务让 Flyway 追平'
   };
 }
 
@@ -141,9 +170,40 @@ function main() {
     if (order[v.level] > order[worst]) worst = v.level;
   }
 
+  // ── 数据库 schema 滞后（与代码滞后同源：迁移写在代码里、没跑到库）──
+  const migDir = path.join(ROOT, 'services/trade-service/src/main/resources/db/migration');
+  let codeMax = null;
+  if (fs.existsSync(migDir)) {
+    const versions = fs
+      .readdirSync(migDir)
+      .map((f) => /^V(\d+)__/.exec(f)?.[1])
+      .filter(Boolean)
+      .map(Number);
+    if (versions.length) codeMax = Math.max(...versions);
+  }
+  let dbMax = null;
+  const q = sh('docker', [
+    'exec',
+    '-i',
+    'ai-cabinet-postgres-1',
+    'psql',
+    '-U',
+    'aicabinet',
+    '-d',
+    'aicabinet',
+    '-tA',
+    '-c',
+    "SELECT max(version::int) FROM flyway_schema_history WHERE version ~ '^[0-9]+$'"
+  ]);
+  if (q.ok && q.out) dbMax = Number(q.out);
+  const fv = evaluateFlywayDrift({ codeMax, dbMax });
+  console.log(`\n${fv.level === 'ok' ? '✓' : fv.level === 'error' ? '✗' : '·'} 数据库 schema`);
+  console.log(`    ${fv.message}`);
+  if (order[fv.level] > order[worst]) worst = fv.level;
+
   if (worst === 'error' && strict) {
     console.error(
-      '\n[check-runtime-drift] FAIL（strict）：运行态落后且含后端改动，先重建镜像再验证/推送'
+      '\n[check-runtime-drift] FAIL（strict）：运行态落后（代码或 schema），先重建镜像再验证/推送'
     );
     console.error(
       '  重建：cd infra && IMAGE_TAG=$(git rev-parse --short=8 HEAD) docker compose \\'
