@@ -4446,6 +4446,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "34bf959b",
+      "why": "预发服务器（非生产）柜机通电验证时发现的运维缺陷：merchant-daily-report-retry 在 WA-027 只被加进超期看护名单（SPRING_RESIDENT_TASK_KEYS）却从未注册 descriptor，看护遇到「名单有、注册表无」直接判 NOT_REGISTERED 并 return（该步在阈值判断之前）⇒ 其 ScheduleZones 26h 阈值运行期无效、每轮恒报超期、SCHEDULED_TASK_STALE:GLOBAL 自 2026-11-30 起永不结案，真停摆告警被永久噪音掩盖；修复为补 register 并给 check-scheduled-task-watched 新增 R4（看护面→注册面）判据 + 4 组 self-test，负向验证用真实缺陷（未修代码即精确报红、补后转绿）。不属任何审计报告批次，无法按条目→文件与 totalItems 对账，故入白名单带理由"
+    },
+    {
       "commit": "969894db",
       "why": "真机验收当日 5 条缺陷的合并修复（MA-366 告警文案、MA-367 购物条布局、MA-368 积分只读事务 500、MA-369 订阅横幅、MA-370 会员等级规则缺失），每条已在 docs/module-audit/ISSUES.md 按单条登记（含证据/定性/采纳结论），并各带同轮门禁；不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     },
