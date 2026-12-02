@@ -420,7 +420,9 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'VISION_ANOMALY',
     'SMS_DELIVERY_FAILURE_HIGH',
     'JIANGYI_AUTO_RESTOCK_SYNC_FAIL',
-    'PAYSCORE_DONE_ON_TERMINAL_ORDER'
+    'PAYSCORE_DONE_ON_TERMINAL_ORDER',
+    'WITHDRAW_PAYING_MANUAL',
+    'LINE_WITHDRAW_PAYING_MANUAL'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>

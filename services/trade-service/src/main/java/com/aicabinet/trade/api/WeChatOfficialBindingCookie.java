@@ -9,8 +9,11 @@ import java.util.Base64;
 
 final class WeChatOfficialBindingCookie {
     static final String NAME = "aicabinet_wx_official_bind_nonce";
+    static final String BRIDGE_CSRF_NAME = "aicabinet_wx_official_bridge_csrf";
     private static final String PATH = "/api/v2/public/wechat-official-account";
+    private static final String BRIDGE_PATH = "/api/v2/public/wechat-official-account/bridge";
     private static final int MAX_AGE_SECONDS = 300;
+    private static final int BRIDGE_CSRF_MAX_AGE_SECONDS = 180;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private WeChatOfficialBindingCookie() {}
@@ -22,35 +25,50 @@ final class WeChatOfficialBindingCookie {
     }
 
     static void add(HttpServletResponse response, String nonce, boolean secure) {
-        Cookie cookie = new Cookie(NAME, nonce);
+        addCookie(response, NAME, nonce, PATH, MAX_AGE_SECONDS, secure);
+    }
+
+    static String read(HttpServletRequest request) {
+        return readCookie(request, NAME);
+    }
+
+    static void clear(HttpServletResponse response, boolean secure) {
+        addCookie(response, NAME, "", PATH, 0, secure);
+    }
+
+    static void addBridgeCsrf(HttpServletResponse response, String csrf, boolean secure) {
+        addCookie(response, BRIDGE_CSRF_NAME, csrf, BRIDGE_PATH, BRIDGE_CSRF_MAX_AGE_SECONDS, secure);
+    }
+
+    static String readBridgeCsrf(HttpServletRequest request) {
+        return readCookie(request, BRIDGE_CSRF_NAME);
+    }
+
+    static void clearBridgeCsrf(HttpServletResponse response, boolean secure) {
+        addCookie(response, BRIDGE_CSRF_NAME, "", BRIDGE_PATH, 0, secure);
+    }
+
+    private static void addCookie(HttpServletResponse response, String name, String value,
+                                  String path, int maxAge, boolean secure) {
+        Cookie cookie = new Cookie(name, value);
         cookie.setHttpOnly(true);
         cookie.setSecure(secure);
-        cookie.setPath(PATH);
-        cookie.setMaxAge(MAX_AGE_SECONDS);
+        cookie.setPath(path);
+        cookie.setMaxAge(maxAge);
         cookie.setAttribute("SameSite", "Lax");
         response.addCookie(cookie);
     }
 
-    static String read(HttpServletRequest request) {
+    private static String readCookie(HttpServletRequest request, String name) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
         }
         for (Cookie cookie : cookies) {
-            if (NAME.equals(cookie.getName())) {
+            if (name.equals(cookie.getName())) {
                 return cookie.getValue();
             }
         }
         return null;
-    }
-
-    static void clear(HttpServletResponse response, boolean secure) {
-        Cookie cookie = new Cookie(NAME, "");
-        cookie.setHttpOnly(true);
-        cookie.setSecure(secure);
-        cookie.setPath(PATH);
-        cookie.setMaxAge(0);
-        cookie.setAttribute("SameSite", "Lax");
-        response.addCookie(cookie);
     }
 }

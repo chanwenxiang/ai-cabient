@@ -154,4 +154,72 @@ class MerchantWithdrawChannelRejectedGuardTest {
 
         verify(withdrawMapper, never()).markChannelRejected(anyLong());
     }
+
+    @Test
+    void wechatNotifyTerminalFailMarksChannelRejected() {
+        MerchantWithdrawRequest paying = new MerchantWithdrawRequest();
+        paying.setRequestId(11L);
+        paying.setMerchantId("M-1");
+        paying.setAmountCents(10_000L);
+        paying.setFeeCents(0L);
+        paying.setStatus("PAYING");
+        paying.setIdemKey("MW11");
+        when(withdrawMapper.findByIdemKey("MW11")).thenReturn(Optional.of(paying));
+        when(withdrawMapper.findById(11L)).thenReturn(Optional.of(paying));
+        when(withdrawMapper.finalizeIfPaying(eq(11L), eq("FAILED"), any(), eq("WX-BILL-11"), anyString())).thenReturn(1);
+
+        service.handleTransferNotify("MW11", "CANCELLED", "WX-BILL-11");
+
+        verify(withdrawMapper).markChannelRejected(11L);
+    }
+
+    @Test
+    void queryClosureTerminalFailMarksChannelRejected() {
+        MerchantWithdrawRequest paying = new MerchantWithdrawRequest();
+        paying.setRequestId(12L);
+        paying.setMerchantId("M-1");
+        paying.setAmountCents(10_000L);
+        paying.setFeeCents(0L);
+        paying.setStatus("PAYING");
+        paying.setPayChannel("WECHAT");
+        paying.setIdemKey("MW12");
+        com.aicabinet.trade.payout.PayoutChannel channel = org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(java.util.List.of(paying));
+        when(withdrawMapper.findById(12L)).thenReturn(Optional.of(paying));
+        when(payoutChannelRegistry.find("WECHAT")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("MW12")).thenReturn(Optional.of(
+                new com.aicabinet.trade.payout.PayoutChannel.BillState("FAIL", false, true, "WX-BILL-12", "REJECT")));
+        when(withdrawMapper.finalizeIfPaying(eq(12L), eq("FAILED"), any(), eq("WX-BILL-12"), anyString())).thenReturn(1);
+
+        service.failStalePayingWithdraws();
+
+        verify(withdrawMapper).markChannelRejected(12L);
+    }
+
+    @Test
+    void stalePayingRealChannelReportsOpsExceptionWithoutOrderFkAndSuppressesDuplicateAudit() {
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        service.setOpsExceptionService(opsExceptionService);
+        MerchantWithdrawRequest paying = new MerchantWithdrawRequest();
+        paying.setRequestId(13L);
+        paying.setMerchantId("M-1");
+        paying.setAmountCents(10_000L);
+        paying.setStatus("PAYING");
+        paying.setPayChannel("WECHAT");
+        paying.setIdemKey("MW13");
+        when(withdrawMapper.findById(13L)).thenReturn(Optional.of(paying));
+        when(opsExceptionService.hasOpen("WITHDRAW_PAYING_MANUAL", "MW:13")).thenReturn(false, true);
+
+        // 首轮：上报异常卡点（refs 全 null，绝不借位 orderId 撞 FK）+ 写 1 次审计
+        service.failSingleStalePaying(13L);
+        // 二轮（10 分钟后）：已有 OPEN 卡点 ⇒ 不重复刷审计日志
+        service.failSingleStalePaying(13L);
+
+        verify(opsExceptionService, org.mockito.Mockito.times(2)).report(
+                eq("WITHDRAW_PAYING_MANUAL"), eq("CRITICAL"),
+                eq(new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null)),
+                eq("MW:13"), anyString(), anyString());
+        verify(auditService, org.mockito.Mockito.times(1)).appendLog(
+                eq(0L), eq("MERCHANT_WITHDRAW_PAYOUT_STALE_MANUAL"), eq("MERCHANT_WITHDRAW"), eq("13"), anyString());
+    }
 }

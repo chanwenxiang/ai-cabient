@@ -480,7 +480,10 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "SCHEDULING_POOL_CAPACITY_RISK", "调度并发超连接池上限", "XXL_JOB_WIRING_BROKEN", "XXL-JOB 执行器接线异常",
                 "SPLIT_EXCEPTION", "分账待跟进", "VISION_ANOMALY", "视觉异常告警",
                 // C 档短信到达率巡检（SmsDeliveryProbeScheduler#alert），标签取告警标题原文
-                "SMS_DELIVERY_FAILURE_HIGH", "短信到达率异常")));
+                "SMS_DELIVERY_FAILURE_HIGH", "短信到达率异常",
+                // 2026-12-02（三审 P1）：真实渠道提现卡在 PAYING 转人工异常卡点
+                "WITHDRAW_PAYING_MANUAL", "商户提现打款中待核对",
+                "LINE_WITHDRAW_PAYING_MANUAL", "线长提现打款中待核对")));
         map.put("device_fault_code", t("设备故障码", m(
                 "OFFLINE_TIMEOUT", "离线超时", "TEMP_ABNORMAL", "温度异常",
                 "DOOR_STUCK", "门锁异常", "CAMERA_FAULT", "摄像头故障",

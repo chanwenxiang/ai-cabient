@@ -6,6 +6,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,7 +41,8 @@ public class WeChatOfficialAccountOAuthController {
      * 用户点确认后进 {@code /bridge/confirm} 才换新票、种 nonce Cookie 并 302 到微信授权。</p>
      */
     @GetMapping("/bridge")
-    public ResponseEntity<String> bridgePage(@RequestParam(required = false) String ticket) {
+    public ResponseEntity<String> bridgePage(@RequestParam(required = false) String ticket,
+                                             HttpServletResponse response) {
         WeChatOfficialAccountBindingService.BridgePreview preview;
         try {
             preview = bindingService.bridgePreview(ticket);
@@ -51,19 +53,24 @@ public class WeChatOfficialAccountOAuthController {
                     .header("X-Content-Type-Options", "nosniff")
                     .body(page(false, e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
         }
+        WeChatOfficialBindingCookie.addBridgeCsrf(response, preview.bridgeCsrf(), authProperties.cookieSecure());
         return ResponseEntity.ok()
                 .contentType(HTML)
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
-                .body(confirmPage(preview.maskedPhone(), preview.ticket()));
+                .body(confirmPage(preview.maskedPhone(), preview.confirmToken()));
     }
 
-    /** 确认页按钮的落地端点：换新票 → 种 nonce Cookie → 302 微信授权（原 bridge 逻辑）。 */
-    @GetMapping("/bridge/confirm")
-    public ResponseEntity<String> bridgeConfirm(@RequestParam(required = false) String ticket,
+    /** 确认页表单的落地端点（POST）：校验同浏览器确认 Cookie + 一次性 confirm token → 原子消费原票换新票 → 种 nonce Cookie → 302 微信授权。 */
+    @PostMapping("/bridge/confirm")
+    public ResponseEntity<String> bridgeConfirm(@RequestParam(required = false) String c,
+                                                HttpServletRequest request,
                                                 HttpServletResponse response) {
         WeChatOfficialAccountBindingService.BridgeResult result;
         try {
+            // 三审 P2：POST 表单 + 浏览器绑定 CSRF Cookie + 一次性 confirm token（3 分钟），
+            // 防 GET 链接预抓误消费，也防攻击者自行 GET 确认页拿 token 发给受害者绕过确认页。
+            String ticket = bindingService.resolveConfirmTicket(c, WeChatOfficialBindingCookie.readBridgeCsrf(request));
             result = bindingService.bridge(ticket);
         } catch (ResponseStatusException e) {
             // 无效票返回 HTML 错误页（非 302+Location：web-view 里 Location+空 body 会白屏）
@@ -72,6 +79,8 @@ public class WeChatOfficialAccountOAuthController {
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
                     .body(page(false, e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
+        } finally {
+            WeChatOfficialBindingCookie.clearBridgeCsrf(response, authProperties.cookieSecure());
         }
         WeChatOfficialBindingCookie.add(response, result.browserNonce(), authProperties.cookieSecure());
         return ResponseEntity.status(302)
@@ -114,10 +123,9 @@ public class WeChatOfficialAccountOAuthController {
                 .body(page(success, message));
     }
 
-    private static String confirmPage(String maskedPhone, String ticket) {
-        // ticket 已在服务端校验存在；进 URL 前仍按参数语义编码（防注入）
-        String confirmUrl = "/api/v2/public/wechat-official-account/bridge/confirm?ticket="
-                + java.net.URLEncoder.encode(ticket == null ? "" : ticket, StandardCharsets.UTF_8);
+    private static String confirmPage(String maskedPhone, String confirmToken) {
+        // 表单 POST 携带一次性 confirm token（3 分钟），配同浏览器确认 Cookie——防 GET 预抓与直链绕过
+        String safeToken = HtmlUtils.htmlEscape(confirmToken == null ? "" : confirmToken);
         return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>服务号通知绑定</title></head>"
@@ -126,9 +134,11 @@ public class WeChatOfficialAccountOAuthController {
                 + "<h1 style=\"font-size:22px;margin:0 0 16px;color:#0f766e\">绑服务号通知</h1>"
                 + "<p style=\"font-size:16px;line-height:1.7;margin:0 0 24px\">即将把服务号通知绑定到账号 "
                 + "<b>" + HtmlUtils.htmlEscape(maskedPhone) + "</b>。确认后请在微信授权页同意授权。</p>"
-                + "<a href=\"" + HtmlUtils.htmlEscape(confirmUrl) + "\" style=\"display:block;text-align:center;"
-                + "padding:14px 0;background:#0f766e;color:#fff;border-radius:10px;text-decoration:none;font-size:17px\">"
-                + "确认绑定</a></main></body></html>";
+                + "<form method=\"post\" action=\"/api/v2/public/wechat-official-account/bridge/confirm\" style=\"margin:0\">"
+                + "<input type=\"hidden\" name=\"c\" value=\"" + safeToken + "\">"
+                + "<button type=\"submit\" style=\"display:block;width:100%;border:0;cursor:pointer;text-align:center;"
+                + "padding:14px 0;background:#0f766e;color:#fff;border-radius:10px;font-size:17px\">"
+                + "确认绑定</button></form></main></body></html>";
     }
 
     private static String page(boolean success, String message) {

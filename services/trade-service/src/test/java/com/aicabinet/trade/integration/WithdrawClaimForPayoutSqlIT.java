@@ -4,6 +4,7 @@ import com.aicabinet.trade.domain.LineWithdrawRequest;
 import com.aicabinet.trade.domain.MerchantWithdrawRequest;
 import com.aicabinet.trade.mapper.LineWithdrawRequestMapper;
 import com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper;
+import com.aicabinet.trade.service.MerchantWithdrawService;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -70,6 +71,8 @@ class WithdrawClaimForPayoutSqlIT {
     private LineWithdrawRequestMapper lineMapper;
     @Autowired
     private MerchantWithdrawRequestMapper merchantMapper;
+    @Autowired
+    private MerchantWithdrawService merchantWithdrawService;
 
     @Test
     @DisplayName("线长单：旧状态匹配才抢到 PAYING，第二次同旧值必抢 0 行")
@@ -139,6 +142,28 @@ class WithdrawClaimForPayoutSqlIT {
         assertEquals(1, winners.get(), "两张并发请求都自认为拿到出款权 ⇒ 会向渠道重复转账");
         Optional<LineWithdrawRequest> row = lineMapper.findById(requestId);
         assertTrue(row.isPresent() && "PAYING".equals(row.get().getStatus()));
+    }
+
+    @Test
+    @DisplayName("三审 P1 真库钉：真实渠道卡 PAYING 上报异常卡点不撞 order_id 外键，且二轮去重不刷审计")
+    void stalePayingRealChannel_reportsOpsExceptionWithoutOrderFkAndDeduplicates() {
+        long requestId = seedMerchant("PAYING");
+        jdbc.update("UPDATE merchant_withdraw_request SET pay_channel = 'WECHAT', idem_key = ? WHERE request_id = ?",
+                "MW" + requestId, requestId);
+
+        // 连续扫两轮：首轮新建 OPEN 异常卡点 + 写 1 次审计；次轮命中 OPEN 卡点 ⇒ 不重复建卡点也不刷审计
+        assertEquals(false, merchantWithdrawService.failSingleStalePaying(requestId));
+        assertEquals(false, merchantWithdrawService.failSingleStalePaying(requestId));
+
+        String expectedDedup = "WITHDRAW_PAYING_MANUAL:MW:" + requestId;
+        Integer exceptionCount = jdbc.queryForObject(
+                "SELECT count(*) FROM ops_exception WHERE dedup_key = ? AND status = 'OPEN' AND order_id IS NULL",
+                Integer.class, expectedDedup);
+        assertEquals(1, exceptionCount, "应落且仅落 1 条 OPEN 异常卡点，且 order_id 为 NULL 不撞外键");
+        Integer auditCount = jdbc.queryForObject(
+                "SELECT count(*) FROM admin_audit_log WHERE action = 'MERCHANT_WITHDRAW_PAYOUT_STALE_MANUAL' AND target_id = ?",
+                Integer.class, String.valueOf(requestId));
+        assertEquals(1, auditCount, "同一 OPEN 卡点期间不得每 10 分钟重复刷审计日志");
     }
 
     private long seedLine(String status) {

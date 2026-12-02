@@ -269,7 +269,7 @@ if (!prove && err) {
   }
 }
 const verdict = await resolvePairing({
-  err: err && !inertCacheOk,
+  err: inertCacheOk ? null : err,
   prove,
   rebuild: async () => {
     console.log(

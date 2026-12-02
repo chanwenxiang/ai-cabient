@@ -11,17 +11,23 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
+import { API_BASE_URL } from '@/config/api';
 
 const url = ref('');
 
 onLoad((opts) => {
   try {
     const raw = opts?.url ? decodeURIComponent(String(opts.url)) : '';
+    const base = (
+      API_BASE_URL ||
+      (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '')
+    ).replace(/\/+$/, '');
+    const bridgePrefix = base ? `${base}/api/v2/public/wechat-official-account/bridge?ticket=` : '';
     // 前缀白名单：微信授权页，或我方同域桥接页（/bridge?ticket=，服务端生成、
     // 先种 nonce Cookie 再 302 到微信授权——2026-12-02 P1 修复，见服务端 WeChatOfficialAccountOAuthController）
     if (
       raw.startsWith('https://open.weixin.qq.com/') ||
-      raw.includes('/api/v2/public/wechat-official-account/bridge?ticket=')
+      (bridgePrefix && /^https?:\/\//i.test(bridgePrefix) && raw.startsWith(bridgePrefix))
     ) {
       url.value = raw;
     }

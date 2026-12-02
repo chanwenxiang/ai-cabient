@@ -76,10 +76,40 @@ public class OpsExceptionService {
         return self.report(ExceptionReport.of(type, severity, refs, title, detail));
     }
 
+    /**
+     * 按自定义业务去重键上报异常（无订单/会话/设备外键的域，如提现单 requestId）。
+     *
+     * <p>🔴 {@code ops_exception.order_id/session_id/device_id/user_id} 均有真实外键约束（V215/V217），
+     * 严禁把提现单 ID 等非订单主键值塞进 {@code refs.orderId} 借位去重（真实 PG INSERT 必炸 FK 违例）。
+     * 本重载将 {@code dedupScope} 仅写入 {@code dedup_key = type + ":" + dedupScope}，不污染外键列。</p>
+     */
+    @Transactional
+    public OpsExceptionDto report(String type, String severity, ExceptionReport.ExceptionRefs refs,
+                                  String dedupScope, String title, String detail) {
+        return self.doReport(ExceptionReport.of(type, severity, refs, title, detail), dedupScope);
+    }
+
+    /** 是否已存在同 type + dedupScope 的未关闭（OPEN/PROCESSING）异常卡点，用于抑制周期性重复审计日志。 */
+    @Transactional(readOnly = true)
+    public boolean hasOpen(String type, String dedupScope) {
+        if (type == null || type.isBlank() || dedupScope == null || dedupScope.isBlank()) {
+            return false;
+        }
+        return repository.findFirstByDedupKeyAndStatusIn(type + ":" + dedupScope.trim(), OPEN).isPresent();
+    }
+
     @Transactional
     public OpsExceptionDto report(ExceptionReport request) {
-        String dedup = request.type() + ":" + first(request.refs().sessionId(), request.refs().orderId(),
-                request.refs().deviceId(), String.valueOf(request.refs().userId()));
+        return self.doReport(request, null);
+    }
+
+    @Transactional
+    public OpsExceptionDto doReport(ExceptionReport request, String dedupScope) {
+        String scope = (dedupScope != null && !dedupScope.isBlank())
+                ? dedupScope.trim()
+                : first(request.refs().sessionId(), request.refs().orderId(),
+                        request.refs().deviceId(), String.valueOf(request.refs().userId()));
+        String dedup = request.type() + ":" + scope;
         return runWithDedupLock(dedup, () -> repository.findFirstByDedupKeyAndStatusIn(dedup, OPEN).map(this::toDto).orElseGet(() -> {
             OpsException item = new OpsException();
             item.setExceptionId(BizIds.nextNumeric());

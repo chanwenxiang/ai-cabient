@@ -145,4 +145,21 @@ class SplitReversalReplaySchedulerTest {
         verify(merchantWalletService, never()).debitIfAbsentGuarded(any(), anyLong(), any(), any(), any(), any());
         verify(taskService).finish(eq(SplitReversalReplayScheduler.TASK_KEY), eq("SUCCESS"), anyString(), anyLong());
     }
+
+    @Test
+    void singleRowFailureIsIsolatedAndRemainingRowsStillReplay() {
+        when(taskService.tryBegin(eq(SplitReversalReplayScheduler.TASK_KEY), anyLong())).thenReturn(true);
+        OrderRevenueSplit bad = split("S-1", "M-1", 100);
+        OrderRevenueSplit good = split("S-2", "M-2", 200);
+        when(splitRepository.selectList(any())).thenReturn(List.of(bad, good));
+        when(self.replayOne(eq("S-1"), anyString())).thenThrow(new RuntimeException("钱包锁超时 409"));
+        when(self.replayOne(eq("S-2"), anyString())).thenReturn("REPLAYED");
+
+        scheduler.replayDeferredReversals();
+
+        verify(self).replayOne(eq("S-1"), anyString());
+        verify(self).replayOne(eq("S-2"), anyString());
+        verify(taskService).finish(eq(SplitReversalReplayScheduler.TASK_KEY), eq("FAILED"),
+                org.mockito.ArgumentMatchers.contains("行失败=1"), anyLong());
+    }
 }

@@ -161,6 +161,12 @@
       "why": "外部回调幂等处理，审计语义=渠道事件流水（回调侧不写 admin 审计，事件本身即凭据）"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/WeChatOfficialAccountOAuthController.java",
+      "writes": 1,
+      "cls": "CALLBACK",
+      "why": "服务号 OAuth web-view 桥接确认页（POST /bridge/confirm）：前置 bind-ticket 已写 WECHAT_OFFICIAL_BIND_TICKET/MERCHANT_NOTIFY_OFFICIAL_BIND_TICKET 审计，此处仅校验同浏览器 CSRF Cookie 与一次性确认 token 换发 nonce 并 302 授权，无运营写归因语义"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/WechatPayoutAuthorizationController.java",
       "writes": 1,
       "cls": "CONSUMER_WRITE",

@@ -106,6 +106,8 @@ class MerchantWithdrawNotifyStateTest {
             inOrder.verify(merchantWalletService).consumeFrozenSplit(eq(MERCHANT_ID),
                     eq(10L), eq(0L), eq("WITHDRAW"), eq(String.valueOf(REQUEST_ID)), anyString());
         } else {
+            // 2026-12-02（三审 P2，V543）：渠道回调终态失败必须落 channel_rejected 标记，禁同号重试
+            inOrder.verify(withdrawMapper).markChannelRejected(REQUEST_ID);
             inOrder.verify(merchantWalletService).releaseFrozen(eq(MERCHANT_ID), eq(10L),
                     eq("WITHDRAW"), eq(String.valueOf(REQUEST_ID)), anyString());
         }
@@ -203,9 +205,9 @@ class MerchantWithdrawNotifyStateTest {
 
         clearInvocations(withdrawMapper, merchantWalletService);
 
-        // 终态失败回调：同样必须走代理位（此前裸调即 WA-001 的冻结悬挂/二次冻结来源）
+        // 终态失败回调：同样必须走代理位，且显式传 channelRejected=true（V543 禁同号重试）
         assertTrue(service.handleTransferNotify(IDEM_KEY, "FAIL", "BILL-SELF2").isPresent());
-        verify(selfSpy).finalizeFromChannel(eq(REQUEST_ID), eq(false), eq("BILL-SELF2"), anyString());
+        verify(selfSpy).finalizeFromChannel(eq(REQUEST_ID), eq(false), eq("BILL-SELF2"), anyString(), eq(true));
         assertFinalized(false);
     }
 }

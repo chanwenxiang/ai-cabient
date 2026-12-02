@@ -589,8 +589,9 @@ public class LineWithdrawService {
                         bill.channelOrderNo(), "查单确认已到账");
             }
             if (bill.failed()) {
+                // 2026-12-02（三审 P2）：查单确认渠道终态失败 = 明确拒绝 ⇒ 置 channelRejected（与商户链同构）
                 return self.finalizeFromChannel(request.getRequestId(), false, request.getPayChannel(),
-                        bill.channelOrderNo(), "查单确认渠道终态=" + bill.rawState() + "（" + bill.detail() + "）");
+                        bill.channelOrderNo(), "查单确认渠道终态=" + bill.rawState() + "（" + bill.detail() + "）", true);
             }
         } catch (RuntimeException e) {
             log.warn("payout query closure failed requestId={} err={}", request.getRequestId(), e.toString());
@@ -652,9 +653,27 @@ public class LineWithdrawService {
             if (!WithdrawPayoutPolicy.mayAutoFailOnPayingTimeout(request.getPayChannel())) {
                 log.warn("stale PAYING line withdraw on real channel left for manual reconciliation requestId={} channel={}",
                         requestId, request.getPayChannel());
-                auditService.appendLog(0L, "LINE_WITHDRAW_PAYOUT_STALE_MANUAL", BIZ_LINE_WITHDRAW,
-                        String.valueOf(requestId),
-                        WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
+                // 2026-12-02（三审 P1，与商户链同构）：真实渠道回执丢失落异常卡点（dedupScope 按单去重，
+                // 不借位 order_id 避免撞 V215 ops_exception_order_id_fkey 外键）。已有 OPEN 卡点时抑制每 10 分钟重复写审计。
+                String dedupScope = "LW:" + requestId;
+                boolean alreadyOpen = opsExceptionService != null
+                        && opsExceptionService.hasOpen("LINE_WITHDRAW_PAYING_MANUAL", dedupScope);
+                if (opsExceptionService != null) {
+                    opsExceptionService.report("LINE_WITHDRAW_PAYING_MANUAL", "CRITICAL",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                            dedupScope,
+                            "线长真实渠道提现卡在打款中，需人工核对",
+                            "requestId=" + requestId + " manager=" + request.getManagerId()
+                                    + " amountCents=" + request.getAmountCents()
+                                    + " channel=" + request.getPayChannel()
+                                    + " idemKey=" + request.getIdemKey()
+                                    + "：真实渠道回执丢失禁止自动置 FAILED，请到渠道后台核对后人工收口");
+                }
+                if (!alreadyOpen) {
+                    auditService.appendLog(0L, "LINE_WITHDRAW_PAYOUT_STALE_MANUAL", BIZ_LINE_WITHDRAW,
+                            String.valueOf(requestId),
+                            WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
+                }
                 return false;
             }
             String message = WithdrawPayoutPolicy.payingTimeoutFailMessage(PAYING_TIMEOUT_MINUTES);

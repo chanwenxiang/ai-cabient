@@ -1171,7 +1171,9 @@ public class MerchantWithdrawService {
             self.finalizeFromChannel(requestId, true, transferBillNo, "微信转账到账（用户已确认收款）");
         } else if (WeChatTransferClient.isTerminalFailState(state)) {
             // WA-001：同上——FAILED 分支裸调时状态已落 FAILED 而冻结未释放，重试 markPaying 会二次冻结。
-            self.finalizeFromChannel(requestId, false, transferBillNo, "微信转账终态=" + state + "（回调）");
+            // 2026-12-02（三审 P2）：渠道回调报终态失败 = 渠道明确拒绝（钱确定没出）⇒ channelRejected=true，
+            // 否则确认收款模式（默认模式）下收口成 FAILED 的单不会被重试入口拦，仍拿旧单号撞渠道。
+            self.finalizeFromChannel(requestId, false, transferBillNo, "微信转账终态=" + state + "（回调）", true);
         } else {
             // 非终态（WAIT_USER_CONFIRM / ACCEPTED / PROCESSING / TRANSFERING / CANCELING）与未知 state：
             // 不动单据，等下一次通知或定时查单——这里绝不能当失败处理（会误释放冻结）。
@@ -1224,8 +1226,9 @@ public class MerchantWithdrawService {
                 self.finalizeFromChannel(request.getRequestId(), true, bill.channelOrderNo(),
                         "查单确认已到账");
             } else if (bill.failed()) {
+                // 2026-12-02（三审 P2）：查单确认渠道终态失败 = 明确拒绝 ⇒ 置 channelRejected（同回调分支）
                 self.finalizeFromChannel(request.getRequestId(), false, bill.channelOrderNo(),
-                        "查单确认渠道终态=" + bill.rawState() + "（" + bill.detail() + "）");
+                        "查单确认渠道终态=" + bill.rawState() + "（" + bill.detail() + "）", true);
             }
         } catch (RuntimeException e) {
             log.warn("payout query closure failed requestId={} err={}", request.getRequestId(), e.toString());
@@ -1301,9 +1304,27 @@ public class MerchantWithdrawService {
             if (!WithdrawPayoutPolicy.mayAutoFailOnPayingTimeout(request.getPayChannel())) {
                 log.warn("stale PAYING merchant withdraw on real channel left for manual reconciliation requestId={} channel={}",
                         requestId, request.getPayChannel());
-                auditService.appendLog(0L, "MERCHANT_WITHDRAW_PAYOUT_STALE_MANUAL", BIZ_MERCHANT_WITHDRAW,
-                        String.valueOf(requestId),
-                        WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
+                // 2026-12-02（三审 P1）：真实渠道回执丢失禁止自动 FAILED，落异常卡点（dedupScope 按单去重，
+                // 不借位 order_id 避免撞 V215 ops_exception_order_id_fkey 外键）。已有 OPEN 卡点时抑制每 10 分钟重复写审计。
+                String dedupScope = "MW:" + requestId;
+                boolean alreadyOpen = opsExceptionService != null
+                        && opsExceptionService.hasOpen("WITHDRAW_PAYING_MANUAL", dedupScope);
+                if (opsExceptionService != null) {
+                    opsExceptionService.report("WITHDRAW_PAYING_MANUAL", "CRITICAL",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                            dedupScope,
+                            "真实渠道提现卡在打款中，需人工核对",
+                            "requestId=" + requestId + " merchant=" + request.getMerchantId()
+                                    + " amountCents=" + request.getAmountCents()
+                                    + " channel=" + request.getPayChannel()
+                                    + " idemKey=" + request.getIdemKey()
+                                    + "：真实渠道回执丢失禁止自动置 FAILED（双重支出），请到渠道后台核对后人工收口");
+                }
+                if (!alreadyOpen) {
+                    auditService.appendLog(0L, "MERCHANT_WITHDRAW_PAYOUT_STALE_MANUAL", BIZ_MERCHANT_WITHDRAW,
+                            String.valueOf(requestId),
+                            WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
+                }
                 return false;
             }
             // 🔴 条件 UPDATE：与渠道回调/查单收口并发时，拿快照直写会覆盖已落终态的单

@@ -78,18 +78,28 @@ public class SplitReversalReplayScheduler {
             String roundStamp = ROUND_FMT.format(ZonedDateTime.now(ZoneId.of("Asia/Shanghai")));
             int replayed = 0;
             int stillFrozen = 0;
+            int failed = 0;
             for (OrderRevenueSplit scan : pendingSplits) {
-                String outcome = self.replayOne(scan.getSplitId(), roundStamp);
-                if ("REPLAYED".equals(outcome)) {
-                    replayed++;
-                } else if ("FROZEN".equals(outcome)) {
-                    stillFrozen++;
+                // 2026-12-02（三审 P2）：单行失败必须隔离——某行商户钱包正被提现持锁（5s 超时抛 409）
+                // 时，原实现整轮中断记 FAILED，后排欠账本轮全跳过再等 30 分钟。
+                try {
+                    String outcome = self.replayOne(scan.getSplitId(), roundStamp);
+                    if ("REPLAYED".equals(outcome)) {
+                        replayed++;
+                    } else if ("FROZEN".equals(outcome)) {
+                        stillFrozen++;
+                    }
+                } catch (Exception e) {
+                    failed++;
+                    log.warn("单行冲回重放失败（隔离，下轮再试） splitId={} err={}",
+                            scan.getSplitId(), e.toString());
                 }
             }
-            log.info("分账冲回欠账重放轮次完成：扫描={} 重放成功={} 仍撞冻结={}",
-                    pendingSplits.size(), replayed, stillFrozen);
-            taskService.finish(TASK_KEY, "SUCCESS",
-                    "扫描=" + pendingSplits.size() + " 重放成功=" + replayed + " 仍撞冻结=" + stillFrozen,
+            log.info("分账冲回欠账重放轮次完成：扫描={} 重放成功={} 仍撞冻结={} 行失败={}",
+                    pendingSplits.size(), replayed, stillFrozen, failed);
+            taskService.finish(TASK_KEY, failed > 0 ? "FAILED" : "SUCCESS",
+                    "扫描=" + pendingSplits.size() + " 重放成功=" + replayed + " 仍撞冻结=" + stillFrozen
+                            + " 行失败=" + failed,
                     startNanos);
         } catch (Exception e) {
             log.error("分账冲回欠账重放轮次失败", e);

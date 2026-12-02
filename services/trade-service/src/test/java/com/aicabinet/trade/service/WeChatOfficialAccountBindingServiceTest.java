@@ -204,10 +204,10 @@ class WeChatOfficialAccountBindingServiceTest {
     }
 
     @Test
-    void bridgeExchangesTicketForNewNonceAndAuthorizeUrl() {
+    void bridgeConsumesOldTicketAtomicallyAndIssuesNewNonce() {
         WeChatOfficialBindingTicketStore.Issued issued = new WeChatOfficialBindingTicketStore.Issued(
                 "old-ticket", 100L, "gh_test", Instant.now().plusSeconds(300), "old-nonce-hash");
-        when(ticketStore.lookup("old-ticket")).thenReturn(Optional.of(issued));
+        when(ticketStore.consumeTicket("old-ticket")).thenReturn(Optional.of(issued));
         final String[] issuedNonce = {null};
         when(ticketStore.issue(eq(100L), eq("gh_test"), anyString()))
                 .thenAnswer(inv -> {
@@ -222,5 +222,39 @@ class WeChatOfficialAccountBindingServiceTest {
 
         assertEquals("https://open.weixin.qq.com/authorize", result.authorizeUrl());
         assertEquals(issuedNonce[0], result.browserNonce(), "桥下发的新 nonce 与新票绑定的 nonceHash 同源");
+        verify(ticketStore).consumeTicket("old-ticket");
+        verify(ticketStore, never()).lookup("old-ticket");
+    }
+
+    @Test
+    void bridgePreviewIssuesConfirmTokenBoundToBridgeCsrfWithoutConsumingTicket() {
+        WeChatOfficialBindingTicketStore.Issued issued = new WeChatOfficialBindingTicketStore.Issued(
+                "old-ticket", 100L, "gh_test", Instant.now().plusSeconds(300), "old-nonce-hash");
+        UserInfo user = new UserInfo();
+        user.setPhoneNumber("13800138000");
+        when(ticketStore.lookup("old-ticket")).thenReturn(Optional.of(issued));
+        when(accountService.officialAccountBinding(100L)).thenReturn(user);
+        final String[] boundCsrf = {null};
+        when(ticketStore.issueConfirmToken(eq("old-ticket"), anyString())).thenAnswer(inv -> {
+            boundCsrf[0] = inv.getArgument(1);
+            return "confirm-tok";
+        });
+
+        var preview = service().bridgePreview("old-ticket");
+
+        assertEquals("confirm-tok", preview.confirmToken());
+        assertEquals("138****8000", preview.maskedPhone());
+        assertEquals(boundCsrf[0], preview.bridgeCsrf());
+        verify(ticketStore, never()).consumeTicket(anyString());
+    }
+
+    @Test
+    void resolveConfirmTicketRejectsWrongOrMissingCsrf() {
+        when(ticketStore.consumeConfirmToken("confirm-tok", "wrong-csrf")).thenReturn(Optional.empty());
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service().resolveConfirmTicket("confirm-tok", "wrong-csrf"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
     }
 }

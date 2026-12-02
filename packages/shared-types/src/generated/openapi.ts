@@ -1551,6 +1551,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/public/wechat-official-account/bridge/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bridgeConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/payout/wechat/transfer-notify": {
         parameters: {
             query?: never;
@@ -6852,22 +6868,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["bridgePage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/public/wechat-official-account/bridge/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["bridgeConfirm"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24764,6 +24764,28 @@ export interface operations {
             };
         };
     };
+    bridgeConfirm: {
+        parameters: {
+            query?: {
+                c?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
     transferNotify: {
         parameters: {
             query?: never;
@@ -33988,28 +34010,6 @@ export interface operations {
         };
     };
     bridgePage: {
-        parameters: {
-            query?: {
-                ticket?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": string;
-                };
-            };
-        };
-    };
-    bridgeConfirm: {
         parameters: {
             query?: {
                 ticket?: string;

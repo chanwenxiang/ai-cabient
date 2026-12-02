@@ -51,12 +51,13 @@ public class WeChatOfficialAccountBindingService {
     }
 
     /**
-     * web-view 桥接：凭旧票换新票并下发新 nonce（新票 nonceHash 绑新 nonce，旧票作废语义
-     * 由 TTL 自然过期承担）。回调时 Cookie 携带新 nonce 与 state（新票）匹配 ⇒ 消费成功。
-     * 安全性与原路径等价：ticket 高熵随机、一次性消费、5 分钟 TTL、userId 绑定不变。
+     * web-view 桥接：凭旧票换新票并下发新 nonce。
+     *
+     * <p>2026-12-02（三审 P2）：原票必须<b>原子消费</b>（GETDEL）——原实现走只读 lookup，
+     * 旧票在 TTL 内可无限次换票，泄露链接即便本人已绑完仍可被重复使用覆盖绑定。</p>
      */
     public BridgeResult bridge(String ticket) {
-        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.lookup(ticket)
+        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.consumeTicket(ticket)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));
         String nonce = newNonce();
         WeChatOfficialBindingTicketStore.Issued reissued = ticketStore.issue(issued.userId(), issued.appId(), nonce);
@@ -72,10 +73,21 @@ public class WeChatOfficialAccountBindingService {
         WeChatOfficialBindingTicketStore.Issued issued = ticketStore.lookup(ticket)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定链接无效或已过期，请返回小程序重新发起"));
         UserInfo user = accountService.officialAccountBinding(issued.userId());
-        return new BridgePreview(ticket, maskPhone(user == null ? null : user.getPhoneNumber()));
+        // 三审 P2：确认页下发一次性短效 token + 浏览器绑定 CSRF Cookie——
+        // POST /bridge/confirm 必须同浏览器提交，钓鱼链接既不能直跳也不能跨浏览器复用 token。
+        String bridgeCsrf = newNonce();
+        String confirmToken = ticketStore.issueConfirmToken(ticket, bridgeCsrf);
+        return new BridgePreview(confirmToken, bridgeCsrf, maskPhone(user == null ? null : user.getPhoneNumber()));
     }
 
-    public record BridgePreview(String ticket, String maskedPhone) {}
+    public record BridgePreview(String confirmToken, String bridgeCsrf, String maskedPhone) {}
+
+    /** confirm 端：校验确认 Cookie 并原子解析确认 token → 原 ticket（一次性，已消费即失效）。 */
+    public String resolveConfirmTicket(String confirmToken, String bridgeCsrf) {
+        return ticketStore.consumeConfirmToken(confirmToken, bridgeCsrf)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "确认已失效（3 分钟内有效），请返回小程序重新发起绑定"));
+    }
 
     private static String maskPhone(String phone) {
         String p = phone == null ? "" : phone.trim();

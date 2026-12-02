@@ -20,6 +20,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -68,16 +69,17 @@ class WeChatOfficialAccountOAuthControllerTest {
     }
 
     @Test
-    void bridgeSetsNonceCookieAndRedirectsToAuthorize() throws Exception {
-        // 2026-12-02 P1 修复：桥页下发新 nonce Cookie 后 302 到授权链接——
-        // wx.request/web-view Cookie 隔离下，nonce 只有经桥才能落进 web-view 浏览器环境
+    void bridgeConfirmPostSetsNonceCookieClearsCsrfAndRedirectsToAuthorize() throws Exception {
+        // 2026-12-02 三审 P2：POST 表单 + 同浏览器确认 Cookie + 一次性 confirm token → 消费原票换新票并 302 授权
+        when(bindingService.resolveConfirmTicket("confirm-tok", "csrf-1")).thenReturn("old-ticket");
         when(bindingService.bridge("old-ticket")).thenReturn(
                 new WeChatOfficialAccountBindingService.BridgeResult(
                         "https://open.weixin.qq.com/connect/oauth2/authorize?state=new-ticket", "new-nonce"));
         when(authProperties.cookieSecure()).thenReturn(true);
 
-        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge/confirm")
-                        .param("ticket", "old-ticket"))
+        MvcResult result = mvc().perform(post("/api/v2/public/wechat-official-account/bridge/confirm")
+                        .param("c", "confirm-tok")
+                        .cookie(new jakarta.servlet.http.Cookie(WeChatOfficialBindingCookie.BRIDGE_CSRF_NAME, "csrf-1")))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location",
                         "https://open.weixin.qq.com/connect/oauth2/authorize?state=new-ticket"))
@@ -88,13 +90,25 @@ class WeChatOfficialAccountOAuthControllerTest {
         assertNotNull(cookie);
         assertEquals("new-nonce", cookie.getValue());
         assertEquals("/api/v2/public/wechat-official-account", cookie.getPath());
+        jakarta.servlet.http.Cookie clearedCsrf = result.getResponse().getCookie(WeChatOfficialBindingCookie.BRIDGE_CSRF_NAME);
+        assertNotNull(clearedCsrf);
+        assertEquals(0, clearedCsrf.getMaxAge());
     }
 
     @Test
-    void bridgePageShowsConfirmationWithMaskedAccount() throws Exception {
-        // 二审 P2 确认页：匿名桥必须先显示将绑定的账号并要求显式确认（不直接种 Cookie）
+    void bridgeConfirmGetIsRejectedAsMethodNotAllowed() throws Exception {
+        // 确认端点必须仅允许 POST（防钓鱼直链跳过确认页与微信/网关 GET 预抓误消费 token）
+        mvc().perform(get("/api/v2/public/wechat-official-account/bridge/confirm")
+                        .param("c", "confirm-tok"))
+                .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    void bridgePageShowsPostConfirmFormAndSetsBridgeCsrfCookie() throws Exception {
+        // 二审+三审 P2：匿名桥先显示将绑定的脱敏账号，种下同浏览器 CSRF Cookie，并用 POST 表单携带 confirm token
         when(bindingService.bridgePreview("old-ticket")).thenReturn(
-                new WeChatOfficialAccountBindingService.BridgePreview("old-ticket", "138****8000"));
+                new WeChatOfficialAccountBindingService.BridgePreview("confirm-tok", "csrf-1", "138****8000"));
+        when(authProperties.cookieSecure()).thenReturn(true);
 
         MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
                         .param("ticket", "old-ticket"))
@@ -102,25 +116,31 @@ class WeChatOfficialAccountOAuthControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("确认绑定")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("138****8000")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("bridge/confirm?ticket=old-ticket")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("method=\"post\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"c\" value=\"confirm-tok\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("old-ticket"))))
                 .andReturn();
 
         assertNull(result.getResponse().getCookie("aicabinet_wx_official_bind_nonce"),
                 "确认页阶段不得种 nonce Cookie（须用户显式确认后才种）");
+        jakarta.servlet.http.Cookie csrfCookie = result.getResponse().getCookie(WeChatOfficialBindingCookie.BRIDGE_CSRF_NAME);
+        assertNotNull(csrfCookie, "确认页必须种下同浏览器 CSRF Cookie");
+        assertEquals("csrf-1", csrfCookie.getValue());
+        assertEquals("/api/v2/public/wechat-official-account/bridge", csrfCookie.getPath());
     }
 
     @Test
-    void bridgeWithInvalidTicketReturnsHtmlErrorPageWithoutCookie() throws Exception {
-        when(bindingService.bridge("bad-ticket")).thenThrow(new ResponseStatusException(
-                org.springframework.http.HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));
+    void bridgeWithInvalidConfirmOrMissingCsrfReturnsHtmlErrorPageWithoutNonceCookie() throws Exception {
+        when(bindingService.resolveConfirmTicket("bad-tok", null)).thenThrow(new ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "确认已失效（3 分钟内有效），请返回小程序重新发起绑定"));
 
-        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge/confirm")
-                        .param("ticket", "bad-ticket"))
+        MvcResult result = mvc().perform(post("/api/v2/public/wechat-official-account/bridge/confirm")
+                        .param("c", "bad-tok"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("绑定未完成")))
                 .andReturn();
 
         assertNull(result.getResponse().getCookie("aicabinet_wx_official_bind_nonce"),
-                "无效票据不得种 nonce Cookie");
+                "无效确认不得种 nonce Cookie");
     }
 }

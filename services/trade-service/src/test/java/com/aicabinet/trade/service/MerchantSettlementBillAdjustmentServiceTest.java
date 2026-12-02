@@ -166,6 +166,45 @@ class MerchantSettlementBillAdjustmentServiceTest {
     }
 
     @Test
+    void recordOrderChange_unchangedAmounts_skipsWithoutCreatingAdjustment() {
+        OrderRevenueSplit before = new OrderRevenueSplit();
+        before.setSplitId("S1");
+        before.setMerchantId("M1");
+        before.setGrossCents(1000);
+        before.setPlatformCents(100);
+        before.setMerchantCents(900);
+
+        assertNull(service.recordOrderChange("O-1", before, 1000, 100, 900, false));
+
+        verifyNoInteractions(orderRepository, billRepository, adjustmentRepository, approvalWorkflowService);
+    }
+
+    @Test
+    void recordOrderChange_returnsToHistoricalGross_usesIncrementedSeqByOrderId() {
+        givenConfirmedBill();
+        captureInsert();
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-1");
+        order.setCreatedAt(Instant.parse("2026-09-15T00:00:00Z"));
+        when(orderRepository.findById("O-1")).thenReturn(Optional.of(order));
+        // 模拟已有 2 条系统调整单（先降再升），再次降回 800 时 seq=2，不与历史 S1:g800:0 碰撞
+        when(adjustmentRepository.selectCount(any())).thenReturn(2L);
+        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:g800:2")).thenReturn(Optional.empty());
+        OrderRevenueSplit before = new OrderRevenueSplit();
+        before.setSplitId("S1");
+        before.setMerchantId("M1");
+        before.setGrossCents(1000);
+        before.setPlatformCents(100);
+        before.setMerchantCents(900);
+
+        var item = service.recordOrderChange("O-1", before, 800, 80, 720, false);
+
+        assertEquals("S1:g800:2", item.idempotencyKey());
+        assertEquals("O-1", item.sourceId());
+        assertEquals(-180, item.merchantDeltaCents());
+    }
+
+    @Test
     void create_reusedKeyWithDifferentAmount_isRejected() {
         givenConfirmedBill();
         MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();

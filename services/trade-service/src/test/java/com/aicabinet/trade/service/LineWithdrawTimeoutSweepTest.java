@@ -162,8 +162,34 @@ class LineWithdrawTimeoutSweepTest {
         assertEquals(1, service.failStalePayingWithdraws());
 
         assertEquals("FAILED", stale.getStatus());
+        verify(withdrawMapper).markChannelRejected(57L);
         verify(lineWalletService).releaseFrozen(eq(8L), eq(10_000L), eq("WITHDRAW"), eq("57"), anyString());
         verify(lineWalletService, never()).consumeFrozenSplit(anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void failStalePayingWithdraws_realChannel_reportsOpsExceptionWithoutOrderFkAndSuppressesDuplicateAudit() {
+        OpsExceptionService opsExceptionService = mock(OpsExceptionService.class);
+        service.setOpsExceptionService(opsExceptionService);
+        LineWithdrawRequest stale = new LineWithdrawRequest();
+        stale.setRequestId(58L);
+        stale.setManagerId(8L);
+        stale.setAmountCents(10_000L);
+        stale.setStatus("PAYING");
+        stale.setPayChannel("WECHAT");
+        stale.setIdemKey("LW58");
+        when(withdrawMapper.findById(58L)).thenReturn(Optional.of(stale));
+        when(opsExceptionService.hasOpen("LINE_WITHDRAW_PAYING_MANUAL", "LW:58")).thenReturn(false, true);
+
+        service.failSingleStalePaying(58L);
+        service.failSingleStalePaying(58L);
+
+        verify(opsExceptionService, org.mockito.Mockito.times(2)).report(
+                eq("LINE_WITHDRAW_PAYING_MANUAL"), eq("CRITICAL"),
+                eq(new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null)),
+                eq("LW:58"), anyString(), anyString());
+        verify(auditService, org.mockito.Mockito.times(1)).appendLog(
+                eq(0L), eq("LINE_WITHDRAW_PAYOUT_STALE_MANUAL"), eq("LINE_WITHDRAW"), eq("58"), anyString());
     }
 
     @Test

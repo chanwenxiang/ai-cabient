@@ -124,6 +124,10 @@ check('ciBefore 空白 trim', () => {
   );
   ok(src.includes('blobSha('), 'sha 必须经 git rev-parse HEAD:path 现算（防陈旧）');
   ok(src.includes('verifiedAt'), '缓存文件必须带取证时点');
+  ok(
+    src.includes('err: inertCacheOk ? null : err'),
+    '传给 resolvePairing 的 err 必须保留错误文案（err && !inertCacheOk 会把报错吞成布尔 true）'
+  );
   checks++;
 }
 console.log(`${TAG} OK：${checks} 项断言全过（范围基点三态：fail / skip / ok-empty / proceed）`);
