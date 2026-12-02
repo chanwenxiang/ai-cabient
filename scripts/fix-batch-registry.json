@@ -5042,6 +5042,10 @@
     {
       "commit": "becce2cc",
       "why": "split-reversal-replay 补 ScheduleZones 超期阈值（CI ScheduledTaskStaleMonitorTest 红：每看护任务必须有阈值，取 2×30min=1h）——同批 424c6dc9 的调度器注册链收尾"
+    },
+    {
+      "commit": "d7a2d3c6",
+      "why": "重生成 shared-types：bridge 响应 ResponseEntity<Void>→ResponseEntity<String> 是真实 API 形状变化（CI check-openapi-types 从运行 jar 抓 /v3/api-docs 真判据抓到；上一轮本地 OPENAPI_DRIFT_ACK=1 判断有误—— Void/String 也是形状）。openapi.ts 一条 content 类型变化，纯类型层不进 admin bundle（PROVE_INERT 自证）"
     }
   ]
 }
