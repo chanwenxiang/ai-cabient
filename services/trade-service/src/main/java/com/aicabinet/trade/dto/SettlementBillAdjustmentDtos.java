@@ -49,6 +49,12 @@ public final class SettlementBillAdjustmentDtos {
             long netGrossCents, long netPlatformCents, long netMerchantCents,
             long pendingCount, List<Item> adjustments) {}
 
+    /** 调整单查询下拉的 CONFIRMED 月结单候选（账期倒序，服务端限条数）。 */
+    @Schema(name = "SettlementBillAdjustmentCandidate")
+    public record Candidate(
+            String billNo, String merchantId, LocalDate periodMonth, String status,
+            long grossCents, Instant confirmedAt) {}
+
     public static Item toItem(com.aicabinet.trade.domain.MerchantSettlementBillAdjustment a,
                        List<AuditItem> audits) {
         return new Item(a.getAdjustmentId(), a.getAdjustmentNo(), a.getBillNo(), a.getMerchantId(),

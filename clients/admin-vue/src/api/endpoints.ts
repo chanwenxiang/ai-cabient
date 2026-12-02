@@ -573,6 +573,8 @@ export const AdminEndpoints = {
     `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments`,
   settlementBillAdjustmentReview: (billNo: string, adjustmentId: string | number) =>
     `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments/${encodeURIComponent(String(adjustmentId))}/review`,
+  /** CONFIRMED 月结单候选（调整单查询下拉，ops 端 merchant-settlement-bills） */
+  merchantSettlementBills: `${ops}/merchant-settlement-bills`,
   /** 设备租赁闭环（CB-034）：押金收据化 + 月租应收账单（ops:fund:list / ops:rental:manage） */
   rentalDeposits: `${ops}/device-rental/deposits`,
   rentalDepositEvents: (depositId: string | number) =>

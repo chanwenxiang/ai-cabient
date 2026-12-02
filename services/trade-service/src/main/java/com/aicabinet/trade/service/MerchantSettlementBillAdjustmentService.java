@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -252,6 +253,41 @@ public class MerchantSettlementBillAdjustmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅 CONFIRMED 月结单可创建调整");
         }
         return bill;
+    }
+
+    /**
+     * 调整单查询下拉的 CONFIRMED 月结单候选：billNo/merchantId 模糊，账期倒序限 20 条。
+     * scope：非全局账号按 allowedMerchantIds 下推过滤后再截断（铁律 85：能下推就下推）。
+     */
+    public List<SettlementBillAdjustmentDtos.Candidate> candidates(Long operatorId, String keyword) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:list");
+        var wrapper = com.baomidou.mybatisplus.core.toolkit.Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getStatus, "CONFIRMED")
+                .orderByDesc(MerchantSettlementBill::getPeriodMonth)
+                .orderByAsc(MerchantSettlementBill::getMerchantId)
+                .last("LIMIT 20");
+        String kw = keyword == null ? "" : keyword.trim();
+        if (!kw.isEmpty()) {
+            // billNo 格式 SB+yyyyMM-商户号：like 覆盖月份/商户号输入习惯；去除 like 通配符防注入
+            String safe = kw.replace("%", "").replace("_", "");
+            if (!safe.isEmpty()) {
+                wrapper.and(w -> w.like(MerchantSettlementBill::getBillNo, safe)
+                        .or().eq(MerchantSettlementBill::getMerchantId, kw));
+            } else {
+                wrapper.eq(MerchantSettlementBill::getMerchantId, kw);
+            }
+        }
+        if (!merchantScopeService.isGlobalScope(operatorId)) {
+            Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
+            if (allowed.isEmpty()) {
+                return List.of();
+            }
+            wrapper.in(MerchantSettlementBill::getMerchantId, allowed);
+        }
+        return billRepository.selectList(wrapper).stream()
+                .map(b -> new SettlementBillAdjustmentDtos.Candidate(b.getBillNo(), b.getMerchantId(),
+                        b.getPeriodMonth(), b.getStatus(), b.getGrossCents(), b.getConfirmedAt()))
+                .toList();
     }
 
     private void assertSameRequest(MerchantSettlementBillAdjustment row, CreateRequest request) {

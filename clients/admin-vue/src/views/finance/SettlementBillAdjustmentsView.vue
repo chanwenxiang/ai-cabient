@@ -5,6 +5,7 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { centsToYuanDigits, yuanToCents } from '@/utils/display';
+import HelpTip from '@/components/HelpTip.vue';
 import CrudTable from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 
@@ -41,11 +42,25 @@ type Summary = {
   adjustments: Adjustment[];
 };
 
+/** CONFIRMED 月结单候选（/ops/admin/merchant-settlement-bills；gen:api-types 后可切换生成类型） */
+type Candidate = {
+  billNo: string;
+  merchantId: string;
+  periodMonth: string;
+  status: string;
+  grossCents: number;
+  confirmedAt?: string;
+};
+
 const billNo = ref('');
 const summary = ref<Summary | null>(null);
 const loading = ref(false);
 const saving = ref(false);
 const dialog = ref(false);
+/** 单号候选下拉：手输单号易错，改为远程搜索选择 */
+const candidates = ref<Candidate[]>([]);
+const candidatesLoading = ref(false);
+const candidatesLoaded = ref(false);
 const form = reactive({
   sourceType: 'MANUAL',
   sourceId: '',
@@ -69,8 +84,32 @@ const crud = useCrudTable<Adjustment>({
   autoLoad: false
 });
 
+async function searchCandidates(keyword = '') {
+  candidatesLoading.value = true;
+  try {
+    // api.request 无 query 支持，keyword 需拼进 URL
+    const qs = keyword.trim() ? `?keyword=${encodeURIComponent(keyword.trim())}` : '';
+    const data = await api.request<Candidate[]>(AdminEndpoints.merchantSettlementBills + qs, 'GET');
+    candidates.value = data;
+    candidatesLoaded.value = true;
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '月结单候选加载失败'));
+  } finally {
+    candidatesLoading.value = false;
+  }
+}
+
+function ensureCandidates() {
+  if (!candidatesLoaded.value) void searchCandidates();
+}
+
+function onBillChange(value: string) {
+  if (value) void load();
+  else summary.value = null;
+}
+
 async function load() {
-  if (!billNo.value.trim()) return ElMessage.warning('请输入月结单号');
+  if (!billNo.value.trim()) return ElMessage.warning('请选择月结单号');
   loading.value = true;
   try {
     summary.value = await api.request<Summary>(
@@ -167,20 +206,63 @@ async function review(row: Adjustment, approve: boolean) {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  // 只预拉候选；billNo 未选时不自动 load（避免打开页面即弹「请选择月结单号」警告）
+  void searchCandidates();
+});
 </script>
 
 <template>
-  <div class="page">
-    <div class="toolbar">
-      <el-input
-        v-model="billNo"
-        placeholder="已确认月结单号，如 SB202609-M1"
-        style="max-width: 360px"
-      />
-      <el-button type="primary" :loading="loading" @click="load">查询</el-button>
-      <el-button :disabled="!summary" @click="openCreate">申请调整</el-button>
-    </div>
+  <el-card class="page-card" shadow="never">
+    <template #header>
+      <div class="page-card-head">
+        <div class="page-card-head__meta">
+          <div class="page-card-head__title">
+            <span class="title"
+              >月结调整单<HelpTip
+                content="仅已确认（CONFIRMED）月结单可申请调整；原账单永不回写，只有审批通过的调整金额会带入净额汇总。"
+                aria-label="月结调整单说明"
+            /></span>
+          </div>
+        </div>
+        <div class="page-card-head__actions">
+          <el-button :disabled="!summary" @click="openCreate">申请调整</el-button>
+        </div>
+      </div>
+    </template>
+
+    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="load">
+      <el-form-item label="月结单号">
+        <el-select
+          v-model="billNo"
+          filterable
+          clearable
+          remote
+          :remote-method="searchCandidates"
+          :loading="candidatesLoading"
+          reserve-keyword
+          placeholder="搜索或选择已确认月结单"
+          style="width: 340px"
+          @visible-change="(v: boolean) => v && ensureCandidates()"
+          @change="onBillChange"
+        >
+          <el-option v-for="c in candidates" :key="c.billNo" :value="c.billNo" :label="c.billNo">
+            <div class="candidate-row">
+              <span>{{ c.billNo }}</span>
+              <span class="candidate-row__meta"
+                >商户 {{ c.merchantId }} · 账期 {{ c.periodMonth?.slice(0, 7) }} ·
+                {{ centsToYuanDigits(c.grossCents) }} 元</span
+              >
+            </div>
+          </el-option>
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="loading" :disabled="!billNo" @click="load"
+          >查询</el-button
+        >
+      </el-form-item>
+    </el-form>
 
     <template v-if="summary">
       <p class="meta">
@@ -257,7 +339,7 @@ onMounted(load);
         </el-table-column>
       </CrudTable>
     </template>
-    <el-empty v-else description="输入已确认月结单号后查询调整单" />
+    <el-empty v-else description="选择已确认月结单后查询调整单" />
 
     <el-dialog v-model="dialog" title="申请月结调整" width="560px">
       <el-form label-width="110px">
@@ -292,20 +374,23 @@ onMounted(load);
         ><el-button type="primary" :loading="saving" @click="save">提交审批</el-button></template
       >
     </el-dialog>
-  </div>
+  </el-card>
 </template>
 
 <style scoped>
-.page {
-  padding: 16px;
-}
-.toolbar {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 16px;
-}
 .meta {
   color: var(--el-text-color-secondary);
+}
+.candidate-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+.candidate-row__meta {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .summary-table {
   width: 100%;
