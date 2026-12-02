@@ -83,8 +83,10 @@ inject(
   'withdrawMapper',
   (s) =>
     s.replace(
-      '.eq(MerchantWithdrawRequest::getRequestId, requestId)\n                .eq(MerchantWithdrawRequest::getStatus, "PAYING"));\n    }\n\n    default List<MerchantWithdrawRequest> findByMerchantIdOrderByCreatedAtDesc',
-      '.eq(MerchantWithdrawRequest::getRequestId, requestId));\n    }\n\n    default List<MerchantWithdrawRequest> findByMerchantIdOrderByCreatedAtDesc'
+      '.setSql(blockReason != null, "payout_retry_count = payout_retry_count + 1")\n                .eq(MerchantWithdrawRequest::getRequestId, requestId)\n                .eq(MerchantWithdrawRequest::getStatus, "PAYING"));',
+      // 2026-12-02：锚点改「保留 setSql 行、只拆 WHERE PAYING」——原替换串连带删掉方法尾与后继方法名，
+      // markChannelRejected 插入后已不匹配（旧串会误伤无关文本）
+      '.setSql(blockReason != null, "payout_retry_count = payout_retry_count + 1")\n                .eq(MerchantWithdrawRequest::getRequestId, requestId));'
     ),
   'markPayoutFailed 的 WHERE PAYING 被拆掉（双释放防护失效）'
 );

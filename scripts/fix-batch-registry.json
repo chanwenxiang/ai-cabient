@@ -5050,6 +5050,10 @@
     {
       "commit": "7d3edfbd",
       "why": "用户批准的四条 P2：① 渠道终态失败禁同号重试（channelRejected 组件两链透传 + V543 列 + 重试入口 409 + 本地失败仍可重试的负向对照；顺手修停用拦截 account 空判 NPE）；② 自动调整单幂等键加事件序号 + 金额未变跳过（修「回值碰撞吞单/409 卡流程」）；③ 真实渠道卡 PAYING 进异常卡点（OpsExceptionService.report dedupKey 去重）；④ 桥接页两步确认（/bridge 确认页 → /bridge/confirm 种 Cookie，补回 nonce 语义）。不属任何审计报告批次，故入白名单带理由"
+    },
+    {
+      "commit": "ac0bcc24",
+      "why": "finalizeFromChannel 4 参委托改走 self 代理：P2 契约门禁抓到裸自调用 @Transactional 失效（同类自调用不走 Spring 代理，两链同误）"
     }
   ]
 }
