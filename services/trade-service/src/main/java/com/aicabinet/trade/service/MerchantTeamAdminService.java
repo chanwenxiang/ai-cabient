@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -132,30 +133,37 @@ public class MerchantTeamAdminService {
     public List<MerchantTeamRoleDto> listTeamRoles(Long userId) {
         permissionService.requireAnyPermission(userId, "merchant:users:invite", MERCHANT_USERS_EDIT);
         merchantPortalGuard.requireAccess(userId);
+        // 固定 5 角色为底（2026-12-02 修复：角色集合属于权限体系，不随「推荐岗位」模板增减；
+        // 此前模板驱动「全有或全无」，seed 只映射 3 条 ⇒ 商户端可邀请角色从 5 缩成 3，
+        // 现有「商户管理员/店员」成员无法再被授予同名角色）
+        List<MerchantTeamRoleDto> roles = new ArrayList<>(List.of(
+                new MerchantTeamRoleDto(MERCHANT, "商户管理员", "全量经营与团队管理"),
+                new MerchantTeamRoleDto(MERCHANT_STORE_MANAGER, "店长", "现场+经营只读，可看团队"),
+                new MerchantTeamRoleDto(MERCHANT_FINANCE, "财务", "结算对账与钱包只读"),
+                new MerchantTeamRoleDto(MERCHANT_REPLENISHER, "补货员", "柜机补货与库存"),
+                new MerchantTeamRoleDto(MERCHANT_STAFF, "店员", "通用只读协同")));
         if (roleTemplateMapper != null) {
-            List<MerchantTeamRoleDto> fromTemplates = new ArrayList<>();
-            Set<String> seenRoles = new java.util.HashSet<>();
+            // 推荐岗位模板只做展示增强：permission_hint 命中团队角色键的模板覆盖名称/描述，
+            // 命中不到的模板（如客服/仓库员，hint 是权限码串）忽略，不再影响角色集合本身
+            Map<String, MerchantTeamRoleDto> override = new java.util.LinkedHashMap<>();
             for (com.aicabinet.trade.domain.MerchantRoleTemplate t : roleTemplateMapper.findAllOrdered()) {
                 String roleKey = t.getPermissionHint() == null ? "" : t.getPermissionHint().trim();
-                if (!MERCHANT_TEAM_ROLE_KEYS.contains(roleKey) || !seenRoles.add(roleKey)) {
+                if (!MERCHANT_TEAM_ROLE_KEYS.contains(roleKey) || override.containsKey(roleKey)) {
                     continue;
                 }
                 String name = t.getTemplateName() == null || t.getTemplateName().isBlank()
                         ? roleKey : t.getTemplateName().trim();
                 String desc = t.getDescription() == null ? "" : t.getDescription().trim();
-                fromTemplates.add(new MerchantTeamRoleDto(roleKey, name, desc));
+                override.put(roleKey, new MerchantTeamRoleDto(roleKey, name, desc));
             }
-            if (!fromTemplates.isEmpty()) {
-                return fromTemplates;
+            for (int i = 0; i < roles.size(); i++) {
+                MerchantTeamRoleDto o = override.get(roles.get(i).roleKey());
+                if (o != null) {
+                    roles.set(i, o);
+                }
             }
         }
-        return List.of(
-                new MerchantTeamRoleDto(MERCHANT, "商户管理员", "全量经营与团队管理"),
-                new MerchantTeamRoleDto(MERCHANT_STORE_MANAGER, "店长", "现场+经营只读，可看团队"),
-                new MerchantTeamRoleDto(MERCHANT_FINANCE, "财务", "结算对账与钱包只读"),
-                new MerchantTeamRoleDto(MERCHANT_REPLENISHER, "补货员", "柜机补货与库存"),
-                new MerchantTeamRoleDto(MERCHANT_STAFF, "店员", "通用只读协同")
-        );
+        return roles;
     }
 
     @Transactional

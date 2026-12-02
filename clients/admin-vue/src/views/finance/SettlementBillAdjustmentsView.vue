@@ -84,18 +84,22 @@ const crud = useCrudTable<Adjustment>({
   autoLoad: false
 });
 
+/** 远程搜索序号：慢响应后到不得覆盖新结果（防乱序竞态） */
+let searchSeq = 0;
 async function searchCandidates(keyword = '') {
+  const seq = ++searchSeq;
   candidatesLoading.value = true;
   try {
     // api.request 无 query 支持，keyword 需拼进 URL
     const qs = keyword.trim() ? `?keyword=${encodeURIComponent(keyword.trim())}` : '';
     const data = await api.request<Candidate[]>(AdminEndpoints.merchantSettlementBills + qs, 'GET');
+    if (seq !== searchSeq) return;
     candidates.value = data;
     candidatesLoaded.value = true;
   } catch (error) {
-    ElMessage.error(errorMessage(error, '月结单候选加载失败'));
+    if (seq === searchSeq) ElMessage.error(errorMessage(error, '月结单候选加载失败'));
   } finally {
-    candidatesLoading.value = false;
+    if (seq === searchSeq) candidatesLoading.value = false;
   }
 }
 

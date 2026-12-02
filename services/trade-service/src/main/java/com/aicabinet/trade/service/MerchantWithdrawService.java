@@ -696,8 +696,14 @@ public class MerchantWithdrawService {
             }
         }
         MerchantWithdrawRequest paying = self.markPaying(requestId);
-        Merchant merchant = requireMerchant(paying.getMerchantId());
         PayoutAccount account = resolveSnapshotAccount(paying);
+        // 2026-12-02 口径变更（原 V308 设计「停用不影响历史单，照常打款」，用户拍板改为打款前拦截，
+        // 与线长链同构）：停用账户不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注）。
+        if (!account.isActive()) {
+            self.finalizeFromChannel(requestId, false, null, "收款账户已停用，已解冻，请重新申请提现");
+            return toDto(requireRequest(requestId));
+        }
+        Merchant merchant = requireMerchant(paying.getMerchantId());
         MerchantWithdrawPayoutService.PayoutResult result = payoutService.payout(paying, merchant, account);
         MerchantWithdrawRequestDto dto = self.finalizePayout(requestId, result);
         // CB-033：打款成功后登记平台资金池流出（放在 finalize 事务提交后，台账坏了不影响打款事实）

@@ -233,7 +233,10 @@ function openInvite() {
   form.phoneNumber = '';
   form.password = '';
   form.displayName = '';
-  form.roleKey = 'merchant_staff';
+  // 默认店员；角色列表是运行态拉取的，店员不在列表时退回第一项（避免无选中态提交）
+  form.roleKey = roles.value.some((r) => r.roleKey === 'merchant_staff')
+    ? 'merchant_staff'
+    : (roles.value[0]?.roleKey ?? 'merchant_staff');
   inviteVisible.value = true;
 }
 
@@ -297,6 +300,12 @@ async function onInvite() {
   // 此前本页无上限，超长密码直撞后端才报错
   if (password.length > 64) {
     showError('密码最多 64 位');
+    return;
+  }
+  // 2026-12-02：可邀请角色已固定 5 个，但服务端列表是运行态拉取的——提交前校验所选角色
+  // 确实在当前列表内（默认 merchant_staff 若不在列表中会静默以无效角色创建成员）
+  if (!roles.value.some((r) => r.roleKey === form.roleKey)) {
+    showError('所选角色不可用，请重新选择');
     return;
   }
   saving.value = true;

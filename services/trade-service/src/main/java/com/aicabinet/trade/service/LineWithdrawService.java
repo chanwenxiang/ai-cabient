@@ -430,6 +430,15 @@ public class LineWithdrawService {
         LineWithdrawRequest paying = self.markPaying(requestId);
         LineManager manager = lineManagerService.requireManager(paying.getManagerId());
         PayoutAccount account = resolveSnapshotAccount(paying);
+        // 2026-12-02 口径变更（原 V308 设计「停用不影响历史单，照常打款」，用户拍板改为打款前拦截）：
+        // 申请后、审批等待期间账户被停用 ⇒ 不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注），
+        // 线长重新申请时可另选账户。此时已 markPaying（条件 UPDATE 独占出款权），finalizeFromChannel
+        // 的 finalizeIfPaying 必命中 ⇒ 无重复解冻风险。
+        if (!account.isActive()) {
+            self.finalizeFromChannel(requestId, false, null, null,
+                    "收款账户已停用，已解冻，请重新申请提现");
+            return toDto(requireRequest(requestId));
+        }
         LineWithdrawPayoutService.PayoutResult result = payoutService.payout(paying, manager, account);
         return self.finalizePayout(requestId, result);
     }

@@ -407,5 +407,6 @@ class MerchantWithdrawFundingRetryTest {
         account.setAccountId(1L);
         account.setChannel("WECHAT");
         when(payoutAccountMapper.findByAccountId(1L)).thenReturn(Optional.of(account));
+        account.setStatus("ACTIVE"); // 2026-12-02 打款前拦截上线：默认启用的账户
     }
 }

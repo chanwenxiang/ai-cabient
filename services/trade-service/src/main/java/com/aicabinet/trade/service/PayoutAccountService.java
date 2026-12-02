@@ -33,7 +33,9 @@ import java.util.regex.Pattern;
  *       {@link #resolveForPayout}，仅供发起打款时使用。</li>
  *   <li><b>默认账户唯一</b>：由 {@code uk_payout_account_default} 部分唯一索引保证，
  *       本类通过 {@link PayoutAccountMapper#switchDefault} 做常态路径。</li>
- *   <li><b>停用不影响历史</b>：停用只拦「新申请」，已成立的提现单已有快照，照常打款。</li>
+ *   <li><b>停用拦打款</b>（2026-12-02 口径变更，用户拍板）：停用既拦「新申请」，也拦「历史单
+ *       打款」——两条提现链在 markPaying 后校验 {@code isActive()}，停用走失败落账（FAILED+解冻）。
+ *       原口径「停用不影响历史，照常打款」已废止；本类不再承担该校验，调用方负责。</li>
  * </ol>
  */
 @Service
