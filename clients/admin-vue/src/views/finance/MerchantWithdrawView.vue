@@ -43,7 +43,8 @@
     </template>
 
     <div v-if="payoutMode" class="payout-status">
-      <el-alert :type="payoutMode.mockEnabled ? 'warning' : 'error'" :closable="false" show-icon>
+      <!-- 真实出款=常态（真实通道已接），用 info 不再用 error 红叉；记账打款才是需要警惕的异常态，保持 warning -->
+      <el-alert :type="payoutMode.mockEnabled ? 'warning' : 'info'" :closable="false" show-icon>
         <template #title>
           <span class="payout-note"
             >{{ payoutModeLabel
@@ -415,13 +416,25 @@
         </div>
         <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="loadFeePolicy">
           <el-form-item label="商户编号">
-            <el-input
+            <!-- 商户号手输易错：改下拉选商户目录；目录接口失败时 allow-create 仍可手输兜底 -->
+            <el-select
               v-model="feeMerchantId"
+              filterable
               clearable
-              placeholder="商户号（如 100000000001）"
-              style="width: 220px"
-              @keyup.enter="loadFeePolicy"
-            />
+              allow-create
+              default-first-option
+              :loading="merchantOptionsLoading"
+              placeholder="选择商户号（如 100000000001）"
+              style="width: 260px"
+              @change="(v: string) => v && loadFeePolicy()"
+            >
+              <el-option
+                v-for="m in merchantOptions"
+                :key="m.merchantId"
+                :label="`${m.merchantName || m.merchantId}（${m.merchantId}）`"
+                :value="m.merchantId"
+              />
+            </el-select>
           </el-form-item>
           <el-form-item>
             <el-button type="primary" :loading="feeLoading" @click="loadFeePolicy">查询</el-button>
@@ -794,6 +807,27 @@ const SAMPLE_WITHDRAW_CENTS = 100000; // 示例提现额 ¥1000
 const feeMerchantId = ref('');
 const feeLoading = ref(false);
 const feeLoaded = ref(false);
+/** 商户目录下拉（merchantsCatalog size=500，同 DeviceListView 先例）；失败时 allow-create 手输兜底 */
+type MerchantOption = { merchantId: string; merchantName?: string };
+const merchantOptions = ref<MerchantOption[]>([]);
+const merchantOptionsLoading = ref(false);
+const merchantCatalogLoaded = ref(false);
+async function loadMerchants() {
+  if (merchantCatalogLoaded.value) return;
+  merchantOptionsLoading.value = true;
+  try {
+    const data = await api.request<{ items?: MerchantOption[] }>(
+      AdminEndpoints.merchantsCatalog,
+      'GET'
+    );
+    merchantOptions.value = data.items || [];
+    merchantCatalogLoaded.value = true;
+  } catch {
+    // 目录拉取失败不阻塞费率查询：el-select allow-create 仍可手输商户号
+  } finally {
+    merchantOptionsLoading.value = false;
+  }
+}
 /**
  * R2-A10：面板读数属于哪个商户。改了「商户编号」但没重新查询时，
  * 「保存覆盖/清除覆盖」会拿着 A 的读数去写 B —— 两个写动作前都要比对。
@@ -1043,8 +1077,10 @@ function reload() {
   void loadPayoutMode();
   if (tab.value === 'withdraws') void wdCrud.load();
   else if (tab.value === 'adjust') void loadAdjustTasks();
-  else if (tab.value === 'fee' && feeMerchantId.value.trim()) void loadFeePolicy();
-  else void walletsCrud.load();
+  else if (tab.value === 'fee') {
+    void loadMerchants();
+    if (feeMerchantId.value.trim()) void loadFeePolicy();
+  } else void walletsCrud.load();
 }
 
 async function loadFeePolicy() {

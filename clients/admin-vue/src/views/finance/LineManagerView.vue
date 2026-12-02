@@ -44,7 +44,8 @@
     </template>
 
     <div v-if="payoutMode" class="payout-status">
-      <el-alert :type="payoutMode.mockEnabled ? 'warning' : 'error'" :closable="false" show-icon>
+      <!-- 真实出款=常态（真实通道已接），用 info 不再用 error 红叉；记账打款才是需要警惕的异常态，保持 warning -->
+      <el-alert :type="payoutMode.mockEnabled ? 'warning' : 'info'" :closable="false" show-icon>
         <template #title>
           <span class="payout-note"
             >{{ payoutModeLabel

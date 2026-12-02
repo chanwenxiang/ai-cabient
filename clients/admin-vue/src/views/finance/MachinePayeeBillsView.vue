@@ -14,7 +14,10 @@
           </div>
         </div>
       </template>
-      <el-tabs v-model="activeTab">
+      <el-tabs
+        v-model="activeTab"
+        @tab-change="(t: string | number) => t === 'config' && loadDeviceOptions()"
+      >
         <!-- 月度账单（CrudTable 统一壳：分页/排序/刷新/空态内建） -->
         <el-tab-pane label="月度账单" name="bills">
           <CrudTable
@@ -85,12 +88,24 @@
         <!-- 点位费用配置 -->
         <el-tab-pane label="点位费用配置" name="config">
           <div class="toolbar">
-            <el-input
+            <el-select
               v-model="configDeviceId"
-              placeholder="柜机编号（EG+12 位数字）"
-              style="width: 220px"
-              @keyup.enter="loadConfig"
-            />
+              filterable
+              clearable
+              allow-create
+              default-first-option
+              :loading="deviceOptionsLoading"
+              placeholder="选择柜机（EG+12 位数字）"
+              style="width: 260px"
+              @change="(v: string) => v && loadConfig()"
+            >
+              <el-option
+                v-for="d in deviceOptions"
+                :key="d.deviceId"
+                :label="`${d.deviceName || d.deviceId}（${d.deviceId}）`"
+                :value="d.deviceId"
+              />
+            </el-select>
             <el-button type="primary" :loading="configLoading" @click="loadConfig"
               >查询配置</el-button
             >
@@ -374,6 +389,26 @@ async function submitGenerate(): Promise<void> {
 const configDeviceId = ref('');
 const configLoaded = ref(false);
 const configLoading = ref(false);
+/** 柜机下拉（devicesOptions size=200，同 SettlementPayeesView 先例）；失败时 allow-create 手输兜底 */
+const deviceOptions = ref<{ deviceId: string; deviceName?: string }[]>([]);
+const deviceOptionsLoading = ref(false);
+const deviceCatalogLoaded = ref(false);
+async function loadDeviceOptions() {
+  if (deviceCatalogLoaded.value) return;
+  deviceOptionsLoading.value = true;
+  try {
+    const data = await api.request<
+      | { items?: { deviceId: string; deviceName?: string }[] }
+      | { deviceId: string; deviceName?: string }[]
+    >(AdminEndpoints.devicesOptions, 'GET');
+    deviceOptions.value = Array.isArray(data) ? data : data.items || [];
+    deviceCatalogLoaded.value = true;
+  } catch {
+    // 目录拉取失败不阻塞配置查询：el-select allow-create 仍可手输柜机编号
+  } finally {
+    deviceOptionsLoading.value = false;
+  }
+}
 const configForm = ref<MachinePositionConfig>(emptyConfig(''));
 const configEnabled = ref(true);
 const configElectricYuan = computed({
