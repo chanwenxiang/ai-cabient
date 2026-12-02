@@ -237,7 +237,8 @@ public class ScheduledTaskRegistry {
         // 2026-12-02（外部审查 P2）：分账冲回欠账重放——WA-060/061 转人工的欠账此前
         // 只有「之后再发生全额退款」一个自动消化点，订单不再全退即永久挂账；本任务
         // 每 30 分钟用 debitIfAbsentGuarded 重放（守卫保证冻结未释放时不动账、下轮再试）。
-        register(SplitReversalReplayScheduler.TASK_KEY, "分账冲回欠账重放", "TRADE", "每 30 分钟", 600,
+        // 🔴 key 必须写字面量：check-scheduled-task-watched/seed 静态解析 register(...) 只认字面量
+        register("split-reversal-replay", "分账冲回欠账重放", "TRADE", "每 30 分钟", 600,
                 splitReversalReplayScheduler::replayDeferredReversals);
         register("temp-plan", "温控计划下发", "DEVICE", V_60, 600,
                 deviceTempPlanService::scheduledApply);
