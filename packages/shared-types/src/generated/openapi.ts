@@ -6851,7 +6851,23 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["bridge"];
+        get: operations["bridgePage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/public/wechat-official-account/bridge/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["bridgeConfirm"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33971,7 +33987,29 @@ export interface operations {
             };
         };
     };
-    bridge: {
+    bridgePage: {
+        parameters: {
+            query?: {
+                ticket?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
+    bridgeConfirm: {
         parameters: {
             query?: {
                 ticket?: string;
