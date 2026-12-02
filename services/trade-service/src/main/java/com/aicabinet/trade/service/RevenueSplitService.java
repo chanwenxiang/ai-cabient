@@ -444,10 +444,15 @@ public class RevenueSplitService {
             split.setFailureReason(null);
         }
         splitRepository.save(split);
-        // M01：updateById 忽略 null 列，清列须 wrapper 显式 set(null)
-        splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<OrderRevenueSplit>lambdaUpdate()
-                .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
-                .set(OrderRevenueSplit::getFailureReason, null));
+        // M01：updateById 忽略 null 列，清列须 wrapper 显式 set(null)。
+        // 2026-12-02（外部审查）：清列必须条件化——仅当 failureReason 最终为 null 时才清；
+        // 原先无条件 set(null) 会把上面 if/else 刚设置的「全额退款后分账作废」/退款失败原因
+        // 一并抹掉（与 WA-061 同类：清列覆盖刻意保留的标记；全退路径已条件化，此处同修）。
+        if (split.getFailureReason() == null) {
+            splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<OrderRevenueSplit>lambdaUpdate()
+                    .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
+                    .set(OrderRevenueSplit::getFailureReason, null));
+        }
         log.warn("split adjusted after partial refund (submitted wechat) order={} splitId={} oldMerchant={} newMerchant={} returnCents={} pendingReturn={}",
                 order.getOrderId(), split.getSplitId(), oldMerchantCents, merchantShare, returnCents,
                 split.getWechatPendingReturnNo());

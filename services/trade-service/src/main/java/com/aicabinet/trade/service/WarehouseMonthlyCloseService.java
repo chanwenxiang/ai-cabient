@@ -472,7 +472,16 @@ public class WarehouseMonthlyCloseService {
             java.util.Arrays.fill(weights, 1L);
             weightSum = lines.size();
         } else if (total > weightSum) {
-            throw new IllegalStateException("月结上柜明细分摊超过出库行剩余数量");
+            // 2026-12-02（外部审查）：异常必须带出库行明细（outboundId/sku/剩余量），
+            // 否则历史脏数据触发 fail-closed 时无法定位是哪期哪张出库单
+            String detail = java.util.stream.IntStream.range(0, lines.size())
+                    .mapToObj(i -> "lineId=" + lines.get(i).getLineId()
+                            + ",outboundId=" + lines.get(i).getOutboundId()
+                            + ",sku=" + lines.get(i).getSkuId()
+                            + ",剩余=" + weights[i])
+                    .collect(java.util.stream.Collectors.joining("; "));
+            throw new IllegalStateException("月结上柜明细分摊超过出库行剩余数量：待分摊=" + total
+                    + "，行明细[" + detail + "]");
         }
         long allocated = 0;
         long[] remainders = new long[lines.size()];

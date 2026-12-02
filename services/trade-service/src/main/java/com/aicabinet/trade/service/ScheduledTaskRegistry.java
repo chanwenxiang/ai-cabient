@@ -76,6 +76,7 @@ public class ScheduledTaskRegistry {
                                  GrowthLogArchiveScheduler growthLogArchiveScheduler,
                                  SkuReviewScheduler skuReviewScheduler,
                                  RiskAutoDispositionService riskAutoDispositionService,
+                                 SplitReversalReplayScheduler splitReversalReplayScheduler,
                                  DeviceTempPlanService deviceTempPlanService,
                                  PlatformFundService platformFundService,
                                  DeviceRentalService deviceRentalService,
@@ -233,6 +234,11 @@ public class ScheduledTaskRegistry {
                 deviceAvailabilityJobScheduler::kpiSnapshotFallback);
         register("risk-auto-disposition", "风控事件自动处置", "OPS", "每 15 分钟", 600,
                 riskAutoDispositionService::runScheduled);
+        // 2026-12-02（外部审查 P2）：分账冲回欠账重放——WA-060/061 转人工的欠账此前
+        // 只有「之后再发生全额退款」一个自动消化点，订单不再全退即永久挂账；本任务
+        // 每 30 分钟用 debitIfAbsentGuarded 重放（守卫保证冻结未释放时不动账、下轮再试）。
+        register(SplitReversalReplayScheduler.TASK_KEY, "分账冲回欠账重放", "TRADE", "每 30 分钟", 600,
+                splitReversalReplayScheduler::replayDeferredReversals);
         register("temp-plan", "温控计划下发", "DEVICE", V_60, 600,
                 deviceTempPlanService::scheduledApply);
         // 托管任务停跑的唯一兜底：刻意不列入 XxlJobManagedTasks（否则会跟着一起让位，等于没看护）
