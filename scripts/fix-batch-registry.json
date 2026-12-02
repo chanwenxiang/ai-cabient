@@ -5054,6 +5054,10 @@
     {
       "commit": "ac0bcc24",
       "why": "finalizeFromChannel 4 参委托改走 self 代理：P2 契约门禁抓到裸自调用 @Transactional 失效（同类自调用不走 Spring 代理，两链同误）"
+    },
+    {
+      "commit": "6db3e4ae",
+      "why": "桥接确认页的 API 形状产物重生成：/bridge 改为返回 HTML 确认页、新增 /bridge/confirm 端点（二审 P2 安全增强），shared-types 从运行容器按真判据重生成"
     }
   ]
 }
