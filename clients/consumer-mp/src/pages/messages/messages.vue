@@ -331,12 +331,15 @@ async function onOfficialBind() {
   officialBusy.value = true;
   try {
     const ticket = await consumerApi.wechatOfficialBindTicket();
-    if (!ticket?.authorizeUrl) {
+    // openUrl = 服务端指定的实际打开地址（小程序场景 = 同域桥接页，先种 nonce Cookie 再 302 授权；
+    // 直接开 authorizeUrl 会因 wx.request/web-view Cookie 隔离导致回调必失败，2026-12-02 P1）
+    const openUrl = ticket?.openUrl || ticket?.authorizeUrl;
+    if (!openUrl) {
       showError('服务号授权地址获取失败');
       return;
     }
     uni.navigateTo({
-      url: '/pages/messages/official-account-bind?url=' + encodeURIComponent(ticket.authorizeUrl)
+      url: '/pages/messages/official-account-bind?url=' + encodeURIComponent(openUrl)
     });
   } catch (e) {
     showError(e instanceof Error ? e.message : '服务号绑定失败');

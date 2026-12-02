@@ -53,6 +53,31 @@ public class WeChatOfficialBindingTicketStore {
         return new Issued(ticket, userId, appId, expireAt, nonceHash);
     }
 
+    /** 只读查询（不消费、不校验 nonce）：web-view 桥接页用它取 ticket 归属后再换发新票。 */
+    public Optional<Issued> lookup(String ticket) {
+        if (ticket == null || ticket.isBlank()) {
+            return Optional.empty();
+        }
+        Object raw = redisson.getBucket(KEY_PREFIX + hash(ticket.trim()), StringCodec.INSTANCE).get();
+        if (raw == null || raw.toString().isBlank()) {
+            return Optional.empty();
+        }
+        String[] parts = raw.toString().split("\\|", 4);
+        if (parts.length != 4) {
+            return Optional.empty();
+        }
+        try {
+            long userId = Long.parseLong(parts[0]);
+            Instant expireAt = Instant.ofEpochMilli(Long.parseLong(parts[2]));
+            if (!expireAt.isAfter(Instant.now())) {
+                return Optional.empty();
+            }
+            return Optional.of(new Issued(ticket.trim(), userId, parts[1], expireAt, parts[3]));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
     public Optional<Issued> consume(String ticket, String browserNonce) {
         if (ticket == null || ticket.isBlank() || browserNonce == null || browserNonce.isBlank()) {
             return Optional.empty();

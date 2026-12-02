@@ -13,6 +13,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -29,13 +31,13 @@ class WeChatOfficialAccountOAuthControllerTest {
     @Mock private AuthProperties authProperties;
 
     private MockMvc mvc() {
-        when(authProperties.cookieSecure()).thenReturn(true);
         return MockMvcBuilders.standaloneSetup(
                 new WeChatOfficialAccountOAuthController(bindingService, authProperties)).build();
     }
 
     @Test
     void callbackReturnsChineseSuccessWithoutOpenId() throws Exception {
+        when(authProperties.cookieSecure()).thenReturn(true);
         MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/callback")
                         .param("code", "code-1").param("state", "state-1")
                         .cookie(new jakarta.servlet.http.Cookie("aicabinet_wx_official_bind_nonce", "browser-nonce")))
@@ -63,5 +65,43 @@ class WeChatOfficialAccountOAuthControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("&lt;script&gt;")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<script>"))));
+    }
+
+    @Test
+    void bridgeSetsNonceCookieAndRedirectsToAuthorize() throws Exception {
+        // 2026-12-02 P1 修复：桥页下发新 nonce Cookie 后 302 到授权链接——
+        // wx.request/web-view Cookie 隔离下，nonce 只有经桥才能落进 web-view 浏览器环境
+        when(bindingService.bridge("old-ticket")).thenReturn(
+                new WeChatOfficialAccountBindingService.BridgeResult(
+                        "https://open.weixin.qq.com/connect/oauth2/authorize?state=new-ticket", "new-nonce"));
+        when(authProperties.cookieSecure()).thenReturn(true);
+
+        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
+                        .param("ticket", "old-ticket"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location",
+                        "https://open.weixin.qq.com/connect/oauth2/authorize?state=new-ticket"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn();
+
+        jakarta.servlet.http.Cookie cookie = result.getResponse().getCookie("aicabinet_wx_official_bind_nonce");
+        assertNotNull(cookie);
+        assertEquals("new-nonce", cookie.getValue());
+        assertEquals("/api/v2/public/wechat-official-account", cookie.getPath());
+    }
+
+    @Test
+    void bridgeWithInvalidTicketRedirectsToAdminWithoutCookie() throws Exception {
+        when(bindingService.bridge("bad-ticket")).thenThrow(new ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));
+
+        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
+                        .param("ticket", "bad-ticket"))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string("Location", "/admin/"))
+                .andReturn();
+
+        assertNull(result.getResponse().getCookie("aicabinet_wx_official_bind_nonce"),
+                "无效票据不得种 nonce Cookie");
     }
 }

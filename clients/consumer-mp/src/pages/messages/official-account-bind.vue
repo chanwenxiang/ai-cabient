@@ -17,7 +17,10 @@ const url = ref('');
 onLoad((opts) => {
   try {
     const raw = opts?.url ? decodeURIComponent(String(opts.url)) : '';
-    if (raw.startsWith('https://open.weixin.qq.com/')) {
+    // 前缀白名单：微信授权页，或我方同域桥接页（/bridge?ticket=，服务端生成、
+    // 先种 nonce Cookie 再 302 到微信授权——2026-12-02 P1 修复，见服务端 WeChatOfficialAccountOAuthController）
+    if (raw.startsWith('https://open.weixin.qq.com/')
+      || raw.includes('/api/v2/public/wechat-official-account/bridge?ticket=')) {
       url.value = raw;
     }
   } catch {

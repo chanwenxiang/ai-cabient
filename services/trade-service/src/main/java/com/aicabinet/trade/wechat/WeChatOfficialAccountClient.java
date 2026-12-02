@@ -196,6 +196,20 @@ public class WeChatOfficialAccountClient {
                 + "#wechat_redirect";
     }
 
+    /**
+     * web-view 桥接页地址（2026-12-02 P1 修复）：从 redirectUri 同路径推导——
+     * redirectUri 以 {@code .../wechat-official-account/callback} 结尾，桥为其同目录
+     * {@code bridge?ticket=}，保证桥下发的 nonce Cookie Path（/api/v2/public/wechat-official-account）
+     * 覆盖回调读取点。
+     */
+    public String bridgeUrl(String ticket, String redirectUri) {
+        int i = redirectUri == null ? -1 : redirectUri.lastIndexOf("/callback");
+        if (i < 0) {
+            throw new IllegalStateException("redirect uri 必须以 /callback 结尾，无法推导桥接地址");
+        }
+        return redirectUri.substring(0, i) + "/bridge?ticket=" + encode(ticket);
+    }
+
     private static String encode(String value) {
         return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
     }

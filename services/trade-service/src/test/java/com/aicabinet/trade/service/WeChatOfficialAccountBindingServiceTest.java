@@ -8,6 +8,7 @@ import com.aicabinet.trade.wechat.WeChatOfficialAccountClient;
 import com.aicabinet.trade.wechat.MiniAppTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -59,10 +61,14 @@ class WeChatOfficialAccountBindingServiceTest {
         when(ticketStore.issue(100L, "gh_test", "browser-nonce")).thenReturn(issued);
         when(client.authorizeUrl("raw-ticket", "https://example.test/callback"))
                 .thenReturn("https://open.weixin.qq.com/authorize");
+        // 2026-12-02 P1：CONSUMER 场景 openUrl=同域桥接页（web-view Cookie 隔离修复）
+        when(client.bridgeUrl("raw-ticket", "https://example.test/callback"))
+                .thenReturn("https://example.test/api/v2/public/wechat-official-account/bridge?ticket=raw-ticket");
 
         WeChatOfficialBindTicketDto dto = service().createTicket(100L, "browser-nonce");
 
         assertEquals("https://open.weixin.qq.com/authorize", dto.authorizeUrl());
+        assertEquals("https://example.test/api/v2/public/wechat-official-account/bridge?ticket=raw-ticket", dto.openUrl());
         assertEquals(300, dto.expiresInSeconds());
     }
 
@@ -186,9 +192,32 @@ class WeChatOfficialAccountBindingServiceTest {
         when(client.authorizeUrl("raw-ticket", "https://example.test/callback"))
                 .thenReturn("https://open.weixin.qq.com/authorize");
 
-        WeChatOfficialBindTicketDto dto = service().createTicket(100000006L, "browser-nonce");
+        WeChatOfficialBindTicketDto dto = service().createTicket(100000006L, MiniAppTarget.MERCHANT, "browser-nonce");
 
         assertEquals("https://open.weixin.qq.com/authorize", dto.authorizeUrl());
+        assertEquals("https://open.weixin.qq.com/authorize", dto.openUrl(),
+                "MERCHANT 后台网页场景 Cookie 可达，openUrl 直接为授权链接");
         verify(ticketStore).issue(100000006L, "gh_test", "browser-nonce");
+    }
+
+    @Test
+    void bridgeExchangesTicketForNewNonceAndAuthorizeUrl() {
+        WeChatOfficialBindingTicketStore.Issued issued = new WeChatOfficialBindingTicketStore.Issued(
+                "old-ticket", 100L, "gh_test", Instant.now().plusSeconds(300), "old-nonce-hash");
+        when(ticketStore.lookup("old-ticket")).thenReturn(Optional.of(issued));
+        final String[] issuedNonce = {null};
+        when(ticketStore.issue(eq(100L), eq("gh_test"), anyString()))
+                .thenAnswer(inv -> {
+                    issuedNonce[0] = inv.getArgument(2);
+                    return new WeChatOfficialBindingTicketStore.Issued(
+                            "new-ticket", 100L, "gh_test", Instant.now().plusSeconds(300), "new-nonce-hash");
+                });
+        when(client.authorizeUrl("new-ticket", "https://example.test/callback"))
+                .thenReturn("https://open.weixin.qq.com/authorize");
+
+        var result = service().bridge("old-ticket");
+
+        assertEquals("https://open.weixin.qq.com/authorize", result.authorizeUrl());
+        assertEquals(issuedNonce[0], result.browserNonce(), "桥下发的新 nonce 与新票绑定的 nonceHash 同源");
     }
 }

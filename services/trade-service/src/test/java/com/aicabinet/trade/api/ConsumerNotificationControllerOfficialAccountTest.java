@@ -44,8 +44,7 @@ class ConsumerNotificationControllerOfficialAccountTest {
     @Test
     void bindTicketUsesLoggedInUserAndWritesAudit() throws Exception {
         ArgumentCaptor<String> nonce = ArgumentCaptor.forClass(String.class);
-        when(bindingService.createTicket(eq(100L), nonce.capture())).thenReturn(new WeChatOfficialBindTicketDto(
-                "https://open.weixin.qq.com/authorize", 300));
+        when(bindingService.createTicket(eq(100L), nonce.capture())).thenReturn(new WeChatOfficialBindTicketDto("https://open.weixin.qq.com/authorize", "https://open.weixin.qq.com/authorize", 300));
         when(authProperties.cookieSecure()).thenReturn(true);
 
         org.springframework.test.web.servlet.MvcResult result = mvc().perform(

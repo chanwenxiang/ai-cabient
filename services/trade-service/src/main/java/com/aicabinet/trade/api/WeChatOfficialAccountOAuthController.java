@@ -31,6 +31,35 @@ public class WeChatOfficialAccountOAuthController {
         this.authProperties = authProperties;
     }
 
+    /**
+     * web-view 桥接页（2026-12-02 P1 修复）：小程序 web-view 与 wx.request 的 Cookie
+     * 存储隔离，bind-ticket 在 wx.request 响应里种的 nonce Cookie 到不了 web-view，
+     * 回调永远读不到 ⇒ 小程序路径绑定必失败。桥页凭 ticket 换新票、种新 nonce Cookie
+     * 后 302 到微信授权链接——Cookie 从此落在 web-view 的浏览器环境里，回调可达。
+     */
+    @GetMapping("/bridge")
+    public ResponseEntity<Void> bridge(@RequestParam(required = false) String ticket,
+                                       HttpServletResponse response) {
+        WeChatOfficialAccountBindingService.BridgeResult result;
+        try {
+            result = bindingService.bridge(ticket);
+        } catch (ResponseStatusException e) {
+            response.setHeader("Location", "/admin/");
+            response.setStatus(e.getStatusCode().value());
+            return ResponseEntity.status(e.getStatusCode())
+                    .cacheControl(CacheControl.noStore())
+                    .header("X-Content-Type-Options", "nosniff")
+                    .location(java.net.URI.create("/admin/"))
+                    .build();
+        }
+        WeChatOfficialBindingCookie.add(response, result.browserNonce(), authProperties.cookieSecure());
+        return ResponseEntity.status(302)
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .location(java.net.URI.create(result.authorizeUrl()))
+                .build();
+    }
+
     @GetMapping("/callback")
     public ResponseEntity<String> callback(@RequestParam(required = false) String code,
                                            @RequestParam(required = false) String state,
