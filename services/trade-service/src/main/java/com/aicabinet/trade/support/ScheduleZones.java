@@ -135,6 +135,8 @@ public final class ScheduleZones {
             Map.entry("sku-review-daily", Duration.ofHours(26)),               // 日 04:00 + 2h
             // 运维 / 系统
             Map.entry("charge-pending-reconcile", Duration.ofMinutes(10)),      // 2min ×5
+            // 2026-12-02：分账冲回欠账重放（每 30 分钟）——超期阈值 2×调度间隔
+            Map.entry("split-reversal-replay", Duration.ofHours(1)),            // 30min ×2
             Map.entry("data-consistency", Duration.ofMinutes(20)),             // 5min ×4
             Map.entry("ops-exception-scanner", Duration.ofMinutes(5)),         // 30s ×10
             Map.entry("compensation-process", Duration.ofMinutes(5)),          // 30s ×10
