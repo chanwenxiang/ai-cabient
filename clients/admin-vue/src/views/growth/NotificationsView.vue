@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">消息记录</span>
-            <HelpTip
-              content="站内信发送记录；可手动向消费者 / 商户发信。"
-              aria-label="消息记录说明"
-            />
+            <span class="title"
+              >消息记录<HelpTip
+                content="站内信发送记录；可手动向消费者 / 商户发信。"
+                aria-label="消息记录说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

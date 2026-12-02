@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">通知公告</span>
-            <HelpTip
-              content="仅 CMS 上架：发布后客户端打开公告列表可见，不主动推送。"
-              aria-label="通知公告说明"
-            />
+            <span class="title"
+              >通知公告<HelpTip
+                content="仅 CMS 上架：发布后客户端打开公告列表可见，不主动推送。"
+                aria-label="通知公告说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

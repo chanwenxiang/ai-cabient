@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">投放计划</span>
-            <HelpTip
-              content="投放后消费者小程序首页（开门页）可拉取素材并回传曝光/完播/点击。"
-              aria-label="投放计划说明"
-            />
+            <span class="title"
+              >投放计划<HelpTip
+                content="投放后消费者小程序首页（开门页）可拉取素材并回传曝光/完播/点击。"
+                aria-label="投放计划说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

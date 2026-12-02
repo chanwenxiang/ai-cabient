@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">用户分析</span>
-            <HelpTip
-              content="活跃 / 新增 / 复购 / 沉睡 / 客单价（基于订单数据，无额外埋点）。"
-              aria-label="用户分析说明"
-            />
+            <span class="title"
+              >用户分析<HelpTip
+                content="活跃 / 新增 / 复购 / 沉睡 / 客单价（基于订单数据，无额外埋点）。"
+                aria-label="用户分析说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

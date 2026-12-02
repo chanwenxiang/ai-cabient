@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">角色管理</span>
-            <HelpTip
-              content="角色与权限字符；商户权限码用于 API/角色授权，不驱动小程序导航。"
-              aria-label="角色管理说明"
-            />
+            <span class="title"
+              >角色管理<HelpTip
+                content="角色与权限字符；商户权限码用于 API/角色授权，不驱动小程序导航。"
+                aria-label="角色管理说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

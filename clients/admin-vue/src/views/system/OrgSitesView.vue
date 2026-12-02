@@ -4,8 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">组织与点位</span>
-            <HelpTip content="组织树 · 设备归属 · 点位场地合同。" aria-label="组织与点位说明" />
+            <span class="title"
+              >组织与点位<HelpTip
+                content="组织树 · 设备归属 · 点位场地合同。"
+                aria-label="组织与点位说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

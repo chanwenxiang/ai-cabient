@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">营销活动</span>
-            <HelpTip
-              content="v1 支持「商品立减 / 商品折扣 / 一口价」：指定参与商品、投放范围与时间窗；命中活动价的订单不再叠加优惠券；启用前必须配置轮播横幅。"
-              aria-label="营销活动说明"
-            />
+            <span class="title"
+              >营销活动<HelpTip
+                content="v1 支持「商品立减 / 商品折扣 / 一口价」：指定参与商品、投放范围与时间窗；命中活动价的订单不再叠加优惠券；启用前必须配置轮播横幅。"
+                aria-label="营销活动说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

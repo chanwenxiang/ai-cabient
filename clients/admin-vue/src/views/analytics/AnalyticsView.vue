@@ -5,11 +5,11 @@
         <div class="page-card-head">
           <div class="page-card-head__meta">
             <div class="page-card-head__title">
-              <span class="title">数据分析</span>
-              <HelpTip
-                content="上方为今日 / 近 24 小时快照，不受下方趋势范围影响。"
-                aria-label="数据分析说明"
-              />
+              <span class="title"
+                >数据分析<HelpTip
+                  content="上方为今日 / 近 24 小时快照，不受下方趋势范围影响。"
+                  aria-label="数据分析说明"
+              /></span>
             </div>
           </div>
           <div class="page-card-head__actions">

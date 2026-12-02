@@ -4,8 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">充值管理</span>
-            <HelpTip content="按状态 / 用户筛选充值单；金额居中展示。" aria-label="充值管理说明" />
+            <span class="title"
+              >充值管理<HelpTip
+                content="按状态 / 用户筛选充值单；金额居中展示。"
+                aria-label="充值管理说明"
+            /></span>
           </div>
         </div>
       </div>

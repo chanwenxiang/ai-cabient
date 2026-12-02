@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">会员等级规则</span>
-            <HelpTip
-              content="判级只看累计消费区间；积分倍率影响消费返分，积分门槛仅供 C 端「距下一档」进度展示。"
-              aria-label="会员等级规则说明"
-            />
+            <span class="title"
+              >会员等级规则<HelpTip
+                content="判级只看累计消费区间；积分倍率影响消费返分，积分门槛仅供 C 端「距下一档」进度展示。"
+                aria-label="会员等级规则说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

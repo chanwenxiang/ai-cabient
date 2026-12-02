@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">部门管理</span>
-            <HelpTip
-              content="组织树 + 成员；审批可按部门指派。交易数据范围仍在「运营账号」里配商户/货柜。"
-              aria-label="部门管理说明"
-            />
+            <span class="title"
+              >部门管理<HelpTip
+                content="组织树 + 成员；审批可按部门指派。交易数据范围仍在「运营账号」里配商户/货柜。"
+                aria-label="部门管理说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

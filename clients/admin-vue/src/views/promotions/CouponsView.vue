@@ -4,8 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">优惠券</span>
-            <HelpTip content="券定义与发券；面值 / 门槛等金额列居中。" aria-label="优惠券说明" />
+            <span class="title"
+              >优惠券<HelpTip
+                content="券定义与发券；面值 / 门槛等金额列居中。"
+                aria-label="优惠券说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

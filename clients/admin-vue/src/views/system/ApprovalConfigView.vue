@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">审批流配置</span>
-            <HelpTip
-              content="用节点图配置多级审批；指派支持部门 / 权限 / 角色 / 指定用户。"
-              aria-label="审批流配置说明"
-            />
+            <span class="title"
+              >审批流配置<HelpTip
+                content="用节点图配置多级审批；指派支持部门 / 权限 / 角色 / 指定用户。"
+                aria-label="审批流配置说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

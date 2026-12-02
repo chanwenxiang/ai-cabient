@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">用户反馈</span>
-            <HelpTip
-              content="回复为运营备注，不推送用户；用户可在「我的反馈」自行查看。"
-              aria-label="用户反馈说明"
-            />
+            <span class="title"
+              >用户反馈<HelpTip
+                content="回复为运营备注，不推送用户；用户可在「我的反馈」自行查看。"
+                aria-label="用户反馈说明"
+            /></span>
           </div>
         </div>
       </div>

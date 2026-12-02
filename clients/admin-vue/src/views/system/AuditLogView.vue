@@ -4,11 +4,11 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">审计日志</span>
-            <HelpTip
-              content="管理写操作留痕；ID 默认升序，点击表头可切换升降序。"
-              aria-label="审计日志说明"
-            />
+            <span class="title"
+              >审计日志<HelpTip
+                content="管理写操作留痕；ID 默认升序，点击表头可切换升降序。"
+                aria-label="审计日志说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">

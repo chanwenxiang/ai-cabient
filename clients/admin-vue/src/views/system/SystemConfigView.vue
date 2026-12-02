@@ -4,8 +4,9 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">参数配置</span>
-            <HelpTip content="系统键值配置；支持导入导出。" aria-label="参数配置说明" />
+            <span class="title"
+              >参数配置<HelpTip content="系统键值配置；支持导入导出。" aria-label="参数配置说明"
+            /></span>
           </div>
         </div>
         <div class="page-card-head__actions">
