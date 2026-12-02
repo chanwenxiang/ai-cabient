@@ -386,6 +386,14 @@
       "count": 1,
       "classification": "DISPLAY_ONLY",
       "why": "仅展示文案：buildMessage 柜机编号清单（编号 5、26），全仓无「、」解析读侧"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/wechat/WeChatOfficialAccountClient.java",
+      "sep": "/callback",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "2026-12-02 服务号绑定桥接修复（bridgeUrl 从 redirectUri 同路径推导桥地址）：redirectUri 由运营在 env 配置（WeChatOfficialAccountProperties.resolveRedirectUri 纯透传），写侧不在仓内——路径/协议类外部格式，故 external"
     }
   ]
 }

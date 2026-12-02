@@ -5018,6 +5018,10 @@
     {
       "commit": "25fade57",
       "why": "三项业务修复（外部会话审查发现）：① 停用账户打款前拦截（用户拍板的口径变更，V308「停用不影响历史」废止，两链对称走 finalizeFromChannel 失败落账）；② 团队角色固定 5 个（原推荐岗位模板驱动全有或全无，seed 仅 3 条映射致可邀请角色 5 缩 3，本地运行容器实测复现）+ 修假绿测试（原未注入 roleTemplateMapper）；③ 月结候选远程搜索 seq guard。不属任何审计报告批次，故入白名单带理由"
+    },
+    {
+      "commit": "c554d061",
+      "why": "服务号绑定小程序路径 P1 修复（外部审查发现，代码链证实）：wx.request 与 web-view Cookie 存储隔离 ⇒ bind-ticket 下发的 nonce Cookie 到不了 web-view ⇒ 回调必失败。修复=同域桥接页（TicketStore.lookup + GET /bridge 换新票种新 nonce + 302 授权链接），DTO 加 openUrl 字段，CONSUMER=桥/MERCHANT 后台网页不变；绑定链 29 用例全绿。不属任何审计报告批次，故入白名单带理由"
     }
   ]
 }
