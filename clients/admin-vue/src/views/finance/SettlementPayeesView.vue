@@ -323,7 +323,13 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
       </div>
     </template>
 
-    <CrudTable :table="crud" row-key="payeeId" sort-field-label="账户编号" :actions="rowActions" @action="onRowAction">
+    <CrudTable
+      :table="crud"
+      row-key="payeeId"
+      sort-field-label="账户编号"
+      :actions="rowActions"
+      @action="onRowAction"
+    >
       <template #toolbar>
         <el-select v-model="category" clearable placeholder="类别" style="width: 150px">
           <el-option :label="categoryLabel('SUPPLIER')" value="SUPPLIER" />
