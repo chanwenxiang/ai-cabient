@@ -527,7 +527,7 @@ public class LineWithdrawService {
     @Transactional
     public boolean finalizeFromChannel(long requestId, boolean success, String payChannel,
                                        String channelOrderNo, String message) {
-        return finalizeFromChannel(requestId, success, payChannel, channelOrderNo, message, false);
+        return self.finalizeFromChannel(requestId, success, payChannel, channelOrderNo, message, false);
     }
 
     /**

@@ -1008,7 +1008,7 @@ public class MerchantWithdrawService {
     @Transactional
     public boolean finalizeFromChannel(long requestId, boolean success, String channelOrderNo,
                                        String message) {
-        return finalizeFromChannel(requestId, success, channelOrderNo, message, false);
+        return self.finalizeFromChannel(requestId, success, channelOrderNo, message, false);
     }
 
     /**
