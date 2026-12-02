@@ -5006,6 +5006,10 @@
     {
       "commit": "d5f14719",
       "why": "UI 标签泄漏代码变量名修复批（「按billId」等 9 处改业务中文）+ 新门禁 check-admin-label-no-identifier（mjs/test/preflight 接线）：起因是用户截图驱动的 UI 审查，不属任何审计报告批次；151 文件里绝大多数是 static/admin 产物 chunk，无法按「条目→文件」与 totalItems 对账，故入白名单带理由（同 34bf959b/6ec0d2e1 先例）"
+    },
+    {
+      "commit": "efb99f85",
+      "why": "CrudTable 排序标签回退单点修复（props.sortFieldLabel → 列声明反查 → 「编号」，不再回退原始 sortProp）+ label 门禁 test 第 4 例静态钉住回退链：起因是外部会话审计指出的「门禁正则负向后视排除连字符，抓不到 sort-field-label 漏传」缺口；单文件单点修改，不属任何审计报告批次，故入白名单带理由（同 34bf959b 先例）"
     }
   ]
 }
