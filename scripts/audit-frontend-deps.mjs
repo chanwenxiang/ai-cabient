@@ -27,7 +27,13 @@ const IGNORE_GHSAS = new Set([
   // npm advisory 的 patched_versions = "<0.0.0"、recommendation = "None" ⇒ **官方尚无修复版本**，
   // 且 uni 工具链锁版本不能单独大升（铁律 22）。触发条件是恶意 glob 模式，非用户可控输入。
   // 升级 uni 工具链或官方出补丁后必须删掉本条。
-  'GHSA-fc5q-39xc-vjpf' // picomatch high — uni 编译期传递，无 OSS 修复
+  'GHSA-fc5q-39xc-vjpf', // picomatch high — uni 编译期传递，无 OSS 修复
+  // 2026-12-02 npm audit 库新增通告，依赖路径实测全部为 @dcloudio/uni-* 传递
+  // （pnpm audit --prod --json findings 路径取证），uni 锁 3.0.0-4010520240507001
+  // 不可单独升级（铁律 22）。升级 uni 或官方出补丁后必须删掉这三条。
+  'GHSA-37g9-w4hg-h9qr', // ws high — uni-mp-weixin 传递（构建/模拟器侧；小程序运行时无 Node ws）
+  'GHSA-c859-jr93-m5j4', // minimatch moderate — uni-cli-shared > unplugin-auto-import 构建链
+  'GHSA-6jpm-p5cq-9q44' // terser moderate — uni-app-vite > vite 构建链（sourcemap 不上生产）
 ]);
 
 const SEVERITY_RANK = { critical: 4, high: 3, moderate: 2, low: 1, info: 0 };
