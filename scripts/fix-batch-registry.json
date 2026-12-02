@@ -5010,6 +5010,10 @@
     {
       "commit": "efb99f85",
       "why": "CrudTable 排序标签回退单点修复（props.sortFieldLabel → 列声明反查 → 「编号」，不再回退原始 sortProp）+ label 门禁 test 第 4 例静态钉住回退链：起因是外部会话审计指出的「门禁正则负向后视排除连字符，抓不到 sort-field-label 漏传」缺口；单文件单点修改，不属任何审计报告批次，故入白名单带理由（同 34bf959b 先例）"
+    },
+    {
+      "commit": "f3173f31",
+      "why": "微信订阅消息金额字段补「元」单位（MerchantDailyReportNotifier.wechatAmount 按键名前缀自适应，number 键不加元防 47003）：起因是商户截图实证「结算金额 0.00」无单位；单文件小修不属任何审计报告批次，故入白名单带理由（同 34bf959b 先例）"
     }
   ]
 }
