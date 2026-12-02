@@ -42,13 +42,11 @@ public class WeChatOfficialAccountBindingService {
         }
         WeChatOfficialBindingTicketStore.Issued issued = ticketStore.issue(userId, properties.appId(), browserNonce);
         String authorizeUrl = client.authorizeUrl(issued.ticket(), properties.resolveRedirectUri());
-        // 2026-12-02 P1 修复：小程序 web-view 与 wx.request 的 Cookie 存储隔离，
-        // wx.request 响应里种的 nonce Cookie 到不了 web-view ⇒ 小程序路径直接开授权链接必失败。
-        // openUrl = 前端实际应打开的地址：小程序（CONSUMER）经同域桥接页种 Cookie 后 302 授权；
-        // 浏览器直开场景（MERCHANT 后台网页）Cookie 本就可达，仍直接开授权链接。
-        String openUrl = target == MiniAppTarget.MERCHANT
-                ? authorizeUrl
-                : client.bridgeUrl(issued.ticket(), properties.resolveRedirectUri());
+        // 2026-12-02 P1 修复：wx.request 与 web-view 的 Cookie 存储隔离 ⇒ bind-ticket 响应里
+        // 种的 nonce 到不了 web-view，小程序路径直接开授权链接必失败（二审复核：MERCHANT 的
+        // 唯一调用方也是商户小程序 web-view（notify.vue:183），后台前端并无调用——两端都走桥）。
+        // openUrl = 前端实际应打开的地址：一律经同域桥接页种 Cookie 后 302 授权。
+        String openUrl = client.bridgeUrl(issued.ticket(), properties.resolveRedirectUri());
         return new WeChatOfficialBindTicketDto(authorizeUrl, openUrl, (int) WeChatOfficialBindingTicketStore.TTL.toSeconds());
     }
 

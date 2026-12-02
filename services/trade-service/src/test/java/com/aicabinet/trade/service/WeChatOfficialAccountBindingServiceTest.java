@@ -191,12 +191,15 @@ class WeChatOfficialAccountBindingServiceTest {
         when(ticketStore.issue(100000006L, "gh_test", "browser-nonce")).thenReturn(issued);
         when(client.authorizeUrl("raw-ticket", "https://example.test/callback"))
                 .thenReturn("https://open.weixin.qq.com/authorize");
+        // 二审复核：MERCHANT 的唯一调用方也是商户小程序 web-view（notify.vue:183），后台前端无调用
+        // ⇒ MERCHANT 与 CONSUMER 同走桥接（2026-12-02 二审 P1）
+        when(client.bridgeUrl("raw-ticket", "https://example.test/callback"))
+                .thenReturn("https://example.test/api/v2/public/wechat-official-account/bridge?ticket=raw-ticket");
 
         WeChatOfficialBindTicketDto dto = service().createTicket(100000006L, MiniAppTarget.MERCHANT, "browser-nonce");
 
         assertEquals("https://open.weixin.qq.com/authorize", dto.authorizeUrl());
-        assertEquals("https://open.weixin.qq.com/authorize", dto.openUrl(),
-                "MERCHANT 后台网页场景 Cookie 可达，openUrl 直接为授权链接");
+        assertEquals("https://example.test/api/v2/public/wechat-official-account/bridge?ticket=raw-ticket", dto.openUrl());
         verify(ticketStore).issue(100000006L, "gh_test", "browser-nonce");
     }
 

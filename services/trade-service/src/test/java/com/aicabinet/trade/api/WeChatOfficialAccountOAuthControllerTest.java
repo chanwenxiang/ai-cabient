@@ -91,14 +91,14 @@ class WeChatOfficialAccountOAuthControllerTest {
     }
 
     @Test
-    void bridgeWithInvalidTicketRedirectsToAdminWithoutCookie() throws Exception {
+    void bridgeWithInvalidTicketReturnsHtmlErrorPageWithoutCookie() throws Exception {
         when(bindingService.bridge("bad-ticket")).thenThrow(new ResponseStatusException(
                 org.springframework.http.HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));
 
         MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
                         .param("ticket", "bad-ticket"))
                 .andExpect(status().isBadRequest())
-                .andExpect(header().string("Location", "/admin/"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("绑定未完成")))
                 .andReturn();
 
         assertNull(result.getResponse().getCookie("aicabinet_wx_official_bind_nonce"),

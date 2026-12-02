@@ -6,8 +6,10 @@ import com.aicabinet.trade.service.wallet.WalletMutationOutcome;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.format.DateTimeFormatter;
 import java.time.ZoneId;
@@ -15,7 +17,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
- * 分账冲回欠账重放（2026-12-02，外部审查 P2 修复）。
+ * 分账冲回欠账重放（2026-12-02，外部审查 P2 修复；同日二审 P0 修正）。
  *
  * <p><b>背景</b>：WA-060/WA-061 起，退款冲回撞提现冻结时不再裸扣击穿，而是把欠账
  * 持久化到 {@code wallet_reversal_pending_cents}（部分退累加差额、全退按
@@ -23,14 +25,15 @@ import java.util.List;
  * 之后再发生<b>全额退款</b>——订单不再全退，欠账永久挂着且无人重放。</p>
  *
  * <p><b>本任务</b>：每 30 分钟扫描 {@code wallet_reversal_pending_cents > 0} 的分账行，
- * 用 {@code debitIfAbsentGuarded} 重放冲回——该守卫本就带「扣后击穿提现冻结则不动账」
- * 保护，故重放天然安全：冻结未释放时返回 FROZEN_DEFERRED 原样保留、下轮再试；
- * 扣款成功（APPLIED）则条件 UPDATE 清欠账列与转人工标记（条件带原值防并发双清，
- * 列清空用显式 set(null) 走 M01 口径）。</p>
- *
- * <p><b>幂等与并发</b>：调度重入由 {@code tryBegin}（600s 幂等窗）挡住；重放流水
- * refId 每轮唯一（{@code splitId:r<时间戳>}），同轮内渠道幂等键防双扣；清列条件更新
- * 以原 pending 值为守卫，与打款路径并发时不产生二次冲回。</p>
+ * 每行在一个独立事务里完成「锁行 → 扣款 → 清账」（二审 P0 修正）：</p>
+ * <ul>
+ *   <li>{@code FOR UPDATE} 锁分账行，杜绝与全额退款冲正并发双扣；</li>
+ *   <li>钱包引擎 {@code debitIfAbsentGuarded} 事务传播 REQUIRED，与清账同事务——
+ *       任一失败整体回滚，不存在「扣款已提交、清账失败」的中间态（首版 {@code set(null)}
+ *       撞 V537 NOT NULL 约束会引发每 30 分钟重复扣款，已改 {@code set(0L)}）；</li>
+ *   <li>守卫语义不变：冻结未释放时 FROZEN_DEFERRED 不动账、欠账原样保留、下轮再试；</li>
+ *   <li>{@code tryBegin}/{@code finish} 配对落执行记录（RiskAutoDisposition 同模式）。</li>
+ * </ul>
  */
 @Service
 public class SplitReversalReplayScheduler {
@@ -43,60 +46,96 @@ public class SplitReversalReplayScheduler {
     private final OrderRevenueSplitMapper splitRepository;
     private final MerchantWalletService merchantWalletService;
     private final ScheduledTaskService taskService;
+    private final SplitReversalReplayScheduler self;
 
     public SplitReversalReplayScheduler(OrderRevenueSplitMapper splitRepository,
                                         MerchantWalletService merchantWalletService,
-                                        ScheduledTaskService taskService) {
+                                        ScheduledTaskService taskService,
+                                        @Lazy SplitReversalReplayScheduler self) {
         this.splitRepository = splitRepository;
         this.merchantWalletService = merchantWalletService;
         this.taskService = taskService;
+        // @Transactional 需经代理调用（同类自调用不走代理），项目惯例：@Lazy 注入自身代理
+        this.self = self;
     }
 
     @Scheduled(fixedDelayString = "${aicabinet.split.reversal-replay-ms:1800000}", initialDelay = 180_000)
     public void replayDeferredReversals() {
+        long startNanos = System.nanoTime();
         if (!taskService.tryBegin(TASK_KEY, 600)) {
             return;
         }
-        List<OrderRevenueSplit> pendingSplits = splitRepository.selectList(
-                Wrappers.<OrderRevenueSplit>lambdaQuery()
-                        .gt(OrderRevenueSplit::getWalletReversalPendingCents, 0)
-                        .orderByAsc(OrderRevenueSplit::getSplitId)
-                        .last("LIMIT " + BATCH_LIMIT));
-        if (pendingSplits.isEmpty()) {
-            return;
-        }
-        String roundStamp = ROUND_FMT.format(ZonedDateTime.now(ZoneId.of("Asia/Shanghai")));
-        int replayed = 0;
-        int stillFrozen = 0;
-        for (OrderRevenueSplit split : pendingSplits) {
-            long pending = Math.max(0, split.getWalletReversalPendingCents());
-            if (pending <= 0) {
-                continue;
+        try {
+            List<OrderRevenueSplit> pendingSplits = splitRepository.selectList(
+                    Wrappers.<OrderRevenueSplit>lambdaQuery()
+                            .gt(OrderRevenueSplit::getWalletReversalPendingCents, 0)
+                            .orderByAsc(OrderRevenueSplit::getSplitId)
+                            .last("LIMIT " + BATCH_LIMIT));
+            if (pendingSplits.isEmpty()) {
+                taskService.finish(TASK_KEY, "SUCCESS", "无待冲回欠账", startNanos);
+                return;
             }
-            WalletMutationOutcome outcome = merchantWalletService.debitIfAbsentGuarded(
-                    split.getMerchantId(),
-                    pending,
-                    "SPLIT_PARTIAL_REVERSE",
-                    "SPLIT_REPLAY",
-                    split.getSplitId() + ":r" + roundStamp,
-                    "延迟冲回重放 " + split.getOrderId());
-            if (outcome == WalletMutationOutcome.APPLIED) {
-                int updated = splitRepository.update(null, Wrappers.<OrderRevenueSplit>lambdaUpdate()
-                        .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
-                        .eq(OrderRevenueSplit::getWalletReversalPendingCents, pending)
-                        .set(OrderRevenueSplit::getWalletReversalPendingCents, null)
-                        .set(OrderRevenueSplit::getFailureReason, null));
-                if (updated > 0) {
+            String roundStamp = ROUND_FMT.format(ZonedDateTime.now(ZoneId.of("Asia/Shanghai")));
+            int replayed = 0;
+            int stillFrozen = 0;
+            for (OrderRevenueSplit scan : pendingSplits) {
+                String outcome = self.replayOne(scan.getSplitId(), roundStamp);
+                if ("REPLAYED".equals(outcome)) {
                     replayed++;
-                    log.info("延迟冲回重放成功 splitId={} order={} merchant={} amount={}",
-                            split.getSplitId(), split.getOrderId(), split.getMerchantId(), pending);
+                } else if ("FROZEN".equals(outcome)) {
+                    stillFrozen++;
                 }
-            } else {
-                // FROZEN_DEFERRED：冻结仍未释放，保持欠账原样，下轮再试
-                stillFrozen++;
             }
+            log.info("分账冲回欠账重放轮次完成：扫描={} 重放成功={} 仍撞冻结={}",
+                    pendingSplits.size(), replayed, stillFrozen);
+            taskService.finish(TASK_KEY, "SUCCESS",
+                    "扫描=" + pendingSplits.size() + " 重放成功=" + replayed + " 仍撞冻结=" + stillFrozen,
+                    startNanos);
+        } catch (Exception e) {
+            log.error("分账冲回欠账重放轮次失败", e);
+            taskService.finish(TASK_KEY, "FAILED", e.getMessage(), startNanos);
         }
-        log.info("分账冲回欠账重放轮次完成：扫描={} 重放成功={} 仍撞冻结={}",
-                pendingSplits.size(), replayed, stillFrozen);
+    }
+
+    /**
+     * 单行重放：独立事务 = FOR UPDATE 锁行 → 校验欠账仍在 → 钱包扣款（同事务）→ 清账。
+     * 任一失败整体回滚，杜绝「扣款已提交、清账撞 NOT NULL」导致的重复扣款（二审 P0）。
+     *
+     * @return REPLAYED / FROZEN / SKIP（欠账已被并发方清零）
+     */
+    @Transactional
+    public String replayOne(String splitId, String roundStamp) {
+        OrderRevenueSplit split = splitRepository.selectOne(
+                Wrappers.<OrderRevenueSplit>lambdaQuery()
+                        .eq(OrderRevenueSplit::getSplitId, splitId)
+                        .last("FOR UPDATE"));
+        if (split == null) {
+            return "SKIP";
+        }
+        long pending = Math.max(0, split.getWalletReversalPendingCents());
+        if (pending <= 0) {
+            return "SKIP";
+        }
+        WalletMutationOutcome outcome = merchantWalletService.debitIfAbsentGuarded(
+                split.getMerchantId(),
+                pending,
+                "SPLIT_PARTIAL_REVERSE",
+                "SPLIT_REPLAY",
+                split.getSplitId() + ":r" + roundStamp,
+                "延迟冲回重放 " + split.getOrderId());
+        if (outcome != WalletMutationOutcome.APPLIED) {
+            // FROZEN_DEFERRED：冻结仍未释放——本事务未做任何写，回滚无副作用，欠账原样保留下轮再试
+            log.info("延迟冲回重放仍撞提现冻结 splitId={} order={} pending={}",
+                    split.getSplitId(), split.getOrderId(), pending);
+            return "FROZEN";
+        }
+        // 🔴 清账必须 set(0L)：V537 定义 wallet_reversal_pending_cents NOT NULL，set(null) 必撞约束
+        splitRepository.update(null, Wrappers.<OrderRevenueSplit>lambdaUpdate()
+                .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
+                .set(OrderRevenueSplit::getWalletReversalPendingCents, 0L)
+                .set(OrderRevenueSplit::getFailureReason, null));
+        log.info("延迟冲回重放成功 splitId={} order={} merchant={} amount={}",
+                split.getSplitId(), split.getOrderId(), split.getMerchantId(), pending);
+        return "REPLAYED";
     }
 }

@@ -255,12 +255,14 @@ public class MerchantDailyReportNotifier {
      * 金额按「元」两位小数，笔数为整数——微信 amount/number 类型都按字符串收。
      */
     Map<String, String> buildFields(MerchantDailyReport report) {
+        // 🔴 日报订阅消息金额不加「元」——PROJECT_KNOWLEDGE 2026-12-01 决策（勿再改）：
+        // 经营日报模板文案本身含「元」，代码再补会显示「3.00元元」。2026-12-02 商户截图实证
+        // 「账单结算成功通知」（服务号 amount9）模板文案不带元，才有了 buildOfficialFields 的补元，
+        // 两条链路口径不同，勿合并。
         Map<String, String> data = new LinkedHashMap<>();
-        data.put(reportProperties.resolveSalesKey(),
-                wechatAmount(reportProperties.resolveSalesKey(), report.salesCents()));
+        data.put(reportProperties.resolveSalesKey(), yuan(report.salesCents()));
         data.put(reportProperties.resolveOrdersKey(), String.valueOf(report.orderCount()));
-        data.put(reportProperties.resolveAvgKey(),
-                wechatAmount(reportProperties.resolveAvgKey(), report.avgCents()));
+        data.put(reportProperties.resolveAvgKey(), yuan(report.avgCents()));
         return data;
     }
 
@@ -269,6 +271,8 @@ public class MerchantDailyReportNotifier {
      * 模板没有订单数字段，微信卡片只发金额+商户名+时间；订单数与客单价仍在站内信文案里。
      */
     Map<String, String> buildOfficialFields(MerchantDailyReport report, String merchantName) {
+        // 2026-12-02 商户截图实证：服务号「账单结算成功通知」模板文案不带「元」（生产 48d339db
+        // 传纯数字仍显示 0.00），故本链路补元；与 buildFields（日报订阅，模板自带元勿加）口径不同。
         Map<String, String> data = new LinkedHashMap<>();
         data.put(reportProperties.resolveOfficialSalesKey(),
                 wechatAmount(reportProperties.resolveOfficialSalesKey(), report.salesCents()));

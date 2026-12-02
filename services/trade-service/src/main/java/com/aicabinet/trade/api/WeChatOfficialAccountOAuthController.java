@@ -38,19 +38,18 @@ public class WeChatOfficialAccountOAuthController {
      * 后 302 到微信授权链接——Cookie 从此落在 web-view 的浏览器环境里，回调可达。
      */
     @GetMapping("/bridge")
-    public ResponseEntity<Void> bridge(@RequestParam(required = false) String ticket,
-                                       HttpServletResponse response) {
+    public ResponseEntity<String> bridge(@RequestParam(required = false) String ticket,
+                                         HttpServletResponse response) {
         WeChatOfficialAccountBindingService.BridgeResult result;
         try {
             result = bindingService.bridge(ticket);
         } catch (ResponseStatusException e) {
-            response.setHeader("Location", "/admin/");
-            response.setStatus(e.getStatusCode().value());
+            // 无效票返回 HTML 错误页（非 302+Location：web-view 里 Location+空 body 会白屏）
             return ResponseEntity.status(e.getStatusCode())
+                    .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
-                    .location(java.net.URI.create("/admin/"))
-                    .build();
+                    .body(page(false, e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
         }
         WeChatOfficialBindingCookie.add(response, result.browserNonce(), authProperties.cookieSecure());
         return ResponseEntity.status(302)

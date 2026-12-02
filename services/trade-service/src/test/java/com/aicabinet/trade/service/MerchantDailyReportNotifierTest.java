@@ -144,9 +144,9 @@ class MerchantDailyReportNotifierTest {
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(f.client()).sendSubscribeMessage(eq("openid-101"), eq("tpl-daily-report"),
                 eq("pages/home/home"), data.capture(), eq(MiniAppTarget.MERCHANT));
-        assertEquals("1901.23元", data.getValue().get("amount1"), "销售额（元，两位小数；amount 类型结尾可带元）");
+        assertEquals("1901.23", data.getValue().get("amount1"), "销售额（纯数字——日报模板文案自带元，2026-12-01 决策勿加）");
         assertEquals("293", data.getValue().get("number2"), "成交笔数");
-        assertEquals("6.49元", data.getValue().get("amount3"), "客单价 1901.23/293 四舍五入（amount 类型带元）");
+        assertEquals("6.49", data.getValue().get("amount3"), "客单价（纯数字，同上）");
         assertEquals(3, data.getValue().size(), "只发模板已定义的三项，多传键会被微信拒");
     }
 
