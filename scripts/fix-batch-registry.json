@@ -5026,6 +5026,14 @@
     {
       "commit": "230a597f",
       "why": "外部审查 P2/P3 三项收尾：① 冲回欠账重放定时任务（SplitReversalReplayScheduler，注册 key split-reversal-replay，每 30 分钟扫 pending>0 用 debitIfAbsentGuarded 重放，守卫保证冻结未释放不动账，修掉「欠账只有再全退才有自动消化点」的永久挂账缺口）；② 月结分摊 fail-closed 异常补出库行明细；③ 分账部分退清列条件化（不再抹掉刻意保留的失败标记，与 WA-061 同类同修）。不属任何审计报告批次，故入白名单带理由"
+    },
+    {
+      "commit": "72668fb5",
+      "why": "split-reversal-replay 纳入 ScheduledTaskStaleMonitor 看护名单：新冲回欠账重放任务停跑=欠账永久挂账零告警（形态同 charge-pending-reconcile F1「建好了没进名单」）"
+    },
+    {
+      "commit": "4691c8df",
+      "why": "门禁连锁适配：registry register 改字面量（check-scheduled-task-watched/seed 静态解析只认字面量，常量引用=识别不到）+ null-clear 注释压缩回窗（缓解窗口按行距判定，长注释把 wrapper 推出 save 后 8 行）"
     }
   ]
 }
