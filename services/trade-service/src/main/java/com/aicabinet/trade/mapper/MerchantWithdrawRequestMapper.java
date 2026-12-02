@@ -98,6 +98,17 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .eq(MerchantWithdrawRequest::getStatus, "PAYING"));
     }
 
+    /**
+     * 2026-12-02（V543，二审 P2）：渠道**明确拒绝**标记——独立条件 UPDATE，不动既有失败落账签名
+     * （避免为加一列波及全部打款测试桩）。仅对已 FAILED 的行生效，重复调用幂等。
+     */
+    default int markChannelRejected(long requestId) {
+        return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
+                .set(MerchantWithdrawRequest::getChannelRejected, Boolean.TRUE)
+                .eq(MerchantWithdrawRequest::getRequestId, requestId)
+                .eq(MerchantWithdrawRequest::getStatus, "FAILED"));
+    }
+
     default List<MerchantWithdrawRequest> findByMerchantIdOrderByCreatedAtDesc(String merchantId, int limit) {
         int lim = Math.min(Math.max(limit, 1), 50);
         return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()

@@ -76,7 +76,7 @@ class WeChatOfficialAccountOAuthControllerTest {
                         "https://open.weixin.qq.com/connect/oauth2/authorize?state=new-ticket", "new-nonce"));
         when(authProperties.cookieSecure()).thenReturn(true);
 
-        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
+        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge/confirm")
                         .param("ticket", "old-ticket"))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location",
@@ -91,11 +91,30 @@ class WeChatOfficialAccountOAuthControllerTest {
     }
 
     @Test
+    void bridgePageShowsConfirmationWithMaskedAccount() throws Exception {
+        // 二审 P2 确认页：匿名桥必须先显示将绑定的账号并要求显式确认（不直接种 Cookie）
+        when(bindingService.bridgePreview("old-ticket")).thenReturn(
+                new WeChatOfficialAccountBindingService.BridgePreview("old-ticket", "138****8000"));
+
+        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
+                        .param("ticket", "old-ticket"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("确认绑定")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("138****8000")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("bridge/confirm?ticket=old-ticket")))
+                .andReturn();
+
+        assertNull(result.getResponse().getCookie("aicabinet_wx_official_bind_nonce"),
+                "确认页阶段不得种 nonce Cookie（须用户显式确认后才种）");
+    }
+
+    @Test
     void bridgeWithInvalidTicketReturnsHtmlErrorPageWithoutCookie() throws Exception {
         when(bindingService.bridge("bad-ticket")).thenThrow(new ResponseStatusException(
                 org.springframework.http.HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));
 
-        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge")
+        MvcResult result = mvc().perform(get("/api/v2/public/wechat-official-account/bridge/confirm")
                         .param("ticket", "bad-ticket"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("绑定未完成")))

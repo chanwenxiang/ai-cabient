@@ -146,7 +146,9 @@ public class LineWithdrawPayoutService {
                         "微信通道返回「待用户确认」，线长端无确认入口，保持 PAYING 转人工核对",
                         request.getIdemKey());
             }
-            return PayoutResult.failure(channel.channel(), result.channelOrderNo(), result.message());
+            return result.channelRejected()
+                    ? PayoutResult.rejected(channel.channel(), result.channelOrderNo(), result.message())
+                    : PayoutResult.failure(channel.channel(), result.channelOrderNo(), result.message());
         } catch (PayoutChannel.PayoutPendingException e) {
             // 🔴 结果不确定 ⇒ 绝不当失败（会释放冻结），直接传播给上层保持 PAYING
             log.error("line withdraw payout PENDING: requestId={}, channel={}, orderNo={}, reason={}",
@@ -212,14 +214,26 @@ public class LineWithdrawPayoutService {
             boolean success,
             String payChannel,
             String payoutRef,
-            String message
+            String message,
+            /** 2026-12-02（二审 P2）：渠道明确拒绝（可确定未出款）——落库后同号重试必徒劳，重试入口拦截。 */
+            boolean channelRejected
     ) {
+        /** 兼容 4 参构造（历史调用点/测试）。 */
+        public PayoutResult(boolean success, String payChannel, String payoutRef, String message) {
+            this(success, payChannel, payoutRef, message, false);
+        }
+
         static PayoutResult success(String channel, String ref, String message) {
-            return new PayoutResult(true, channel, ref, message);
+            return new PayoutResult(true, channel, ref, message, false);
         }
 
         static PayoutResult failure(String channel, String ref, String message) {
-            return new PayoutResult(false, channel, ref, message);
+            return new PayoutResult(false, channel, ref, message, false);
+        }
+
+        /** 渠道明确拒绝（可确定未出款）：落库后 channel_rejected=true，重试入口据此拦截。 */
+        static PayoutResult rejected(String channel, String ref, String message) {
+            return new PayoutResult(false, channel, ref, message, true);
         }
     }
 }

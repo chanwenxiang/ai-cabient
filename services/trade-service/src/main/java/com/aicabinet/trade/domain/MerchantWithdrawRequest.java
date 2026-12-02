@@ -35,6 +35,8 @@ public class MerchantWithdrawRequest {
     private Integer payoutRetryCount;
     /** 最近一次备付不足/ NOT_ENOUGH 原因。 */
     private String lastPayoutBlockReason;
+    /** 2026-12-02（V543）：渠道对本次打款**明确拒绝**（可确定未出款）——FAILED 后同号重试必徒劳，重试入口据此拦截。 */
+    private Boolean channelRejected;
     private Instant paidAt;
     private Instant createdAt;
     private Instant updatedAt;

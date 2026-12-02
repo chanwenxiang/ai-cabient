@@ -93,6 +93,14 @@ public class MerchantWithdrawService {
     private final AdminAuditService auditService;
     private final DistributedLockService distributedLockService;
     private final ApprovalWorkflowService approvalWorkflowService;
+
+    /** 2026-12-02（二审 P2）：真实渠道提现卡 PAYING 进异常卡点（可选注入，避免动 20 参构造器与全部测试）。 */
+    private OpsExceptionService opsExceptionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
+        this.opsExceptionService = opsExceptionService;
+    }
     /** MA-407 确认收款模式：待用户确认票据（24h UX 凭证，放 Redis）。 */
     private final PayoutConfirmTicketStore confirmTicketStore;
     /** 服务号资金通知：提现成功/终态失败；null 容忍（既有单测不关心通知）。 */
@@ -471,8 +479,17 @@ public class MerchantWithdrawService {
         return runWithMerchantWalletLock(pre.getMerchantId(), () -> {
             // AU-007 同形修正：闸门以<b>锁内重查</b>为准。原先判的是加锁前读的快照 ——
             // 等锁期间并发方可能已把单据推到 PAID/FAILED，用旧快照放行会多一次渠道调用与记账。
-            if (!Set.of(STATUS_APPROVED, "FAILED").contains(requireRequest(requestId).getStatus())) {
+            MerchantWithdrawRequest current = requireRequest(requestId);
+            if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
+            }
+            // 2026-12-02（二审 P2）：渠道明确拒绝过的单，同号重试必然徒劳——微信商家转账口径
+            // 「终态失败须换新单号，同号重试判重复」，重试只会让单据再进 PAYING 假在途 1 小时
+            // 并给商户多发一次失败通知。引导走「取消解冻 → 重新申请」（新单新号，语义干净）。
+            if ("FAILED".equals(current.getStatus()) && Boolean.TRUE.equals(current.getChannelRejected())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "渠道已明确拒绝该笔打款（" + (current.getPayoutMessage() == null ? "原因见备注"
+                                : current.getPayoutMessage()) + "），同号重试无效，请取消后由商户重新申请");
             }
             auditService.appendLog(operatorId, "MERCHANT_WITHDRAW_PAYOUT", BIZ_MERCHANT_WITHDRAW,
                     String.valueOf(requestId), "打款金额(分)=" + pre.getAmountCents());
@@ -699,7 +716,7 @@ public class MerchantWithdrawService {
         PayoutAccount account = resolveSnapshotAccount(paying);
         // 2026-12-02 口径变更（原 V308 设计「停用不影响历史单，照常打款」，用户拍板改为打款前拦截，
         // 与线长链同构）：停用账户不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注）。
-        if (!account.isActive()) {
+        if (account != null && !account.isActive()) {
             self.finalizeFromChannel(requestId, false, null, "收款账户已停用，已解冻，请重新申请提现");
             return toDto(requireRequest(requestId));
         }
@@ -961,6 +978,10 @@ public class MerchantWithdrawService {
             log.info("sync payout failure lost race: requestId={}", requestId);
             return toDto(requireRequest(requestId));
         }
+        // 2026-12-02（V543）：渠道明确拒绝落标记，重试入口据此拦截同号重试（独立条件 UPDATE，幂等）
+        if (result.channelRejected()) {
+            withdrawMapper.markChannelRejected(requestId);
+        }
         // 打款失败即释放冻结，避免冻结悬挂（与人工 cancelFailed 解冻口径一致；日限额统计仍排除终态）
         merchantWalletService.releaseFrozen(request.getMerchantId(), request.getAmountCents(),
                 WITHDRAW, String.valueOf(request.getRequestId()), "提现打款失败释放");
@@ -987,6 +1008,16 @@ public class MerchantWithdrawService {
     @Transactional
     public boolean finalizeFromChannel(long requestId, boolean success, String channelOrderNo,
                                        String message) {
+        return finalizeFromChannel(requestId, success, channelOrderNo, message, false);
+    }
+
+    /**
+     * @param channelRejected 渠道<b>明确拒绝</b>（可确定未出款）：落 FAILED 时写入标记列，
+     *                        重试入口据此拦截同号重试（2026-12-02 二审 P2，V543）。
+     */
+    @Transactional
+    public boolean finalizeFromChannel(long requestId, boolean success, String channelOrderNo,
+                                       String message, boolean channelRejected) {
         MerchantWithdrawRequest request = requireRequest(requestId);
         if (!"PAYING".equals(request.getStatus())) {
             log.info("channel finalize skipped (not PAYING): requestId={}, status={}",
@@ -1000,6 +1031,10 @@ public class MerchantWithdrawService {
         if (withdrawMapper.finalizeIfPaying(requestId, status, now, ref, trim(message)) == 0) {
             log.info("channel finalize lost race: requestId={}, target={}", requestId, status);
             return false;
+        }
+        // 2026-12-02（V543）：明确拒绝独立落标记（不动 finalizeIfPaying 签名——加列不波及测试桩）
+        if (!success && channelRejected) {
+            withdrawMapper.markChannelRejected(requestId);
         }
         long feeCents = request.getFeeCents() == null ? 0L : request.getFeeCents();
         if (success) {

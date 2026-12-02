@@ -63,6 +63,28 @@ public class WeChatOfficialAccountBindingService {
         return new BridgeResult(client.authorizeUrl(reissued.ticket(), properties.resolveRedirectUri()), nonce);
     }
 
+    /**
+     * 桥接确认页数据（2026-12-02 二审 P2）：桥是全匿名 GET，凭 ticket 即换新票并种 Cookie ——
+     * 任何人拿到链接都能在自己的浏览器完成绑定，nonce 不再证明「票据在本浏览器创建」。
+     * 加确认页把这层语义补回来：用户看到「绑定到账号 138****8000」并显式确认后才种 Cookie。
+     */
+    public BridgePreview bridgePreview(String ticket) {
+        WeChatOfficialBindingTicketStore.Issued issued = ticketStore.lookup(ticket)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定链接无效或已过期，请返回小程序重新发起"));
+        UserInfo user = accountService.officialAccountBinding(issued.userId());
+        return new BridgePreview(ticket, maskPhone(user == null ? null : user.getPhoneNumber()));
+    }
+
+    public record BridgePreview(String ticket, String maskedPhone) {}
+
+    private static String maskPhone(String phone) {
+        String p = phone == null ? "" : phone.trim();
+        if (p.length() >= 7) {
+            return p.substring(0, 3) + "****" + p.substring(p.length() - 4);
+        }
+        return p.isEmpty() ? "当前账号" : p;
+    }
+
     public record BridgeResult(String authorizeUrl, String browserNonce) {}
 
     /** 与 api 包 WeChatOfficialBindingCookie.issue() 同算法（32B SecureRandom → base64url）。 */

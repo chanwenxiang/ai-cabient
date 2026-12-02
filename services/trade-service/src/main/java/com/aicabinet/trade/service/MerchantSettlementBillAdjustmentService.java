@@ -75,6 +75,13 @@ public class MerchantSettlementBillAdjustmentService {
     public SettlementBillAdjustmentDtos.Item recordOrderChange(String orderId, OrderRevenueSplit before,
                                                                long newGrossCents, long newPlatformCents,
                                                                long newMerchantCents, boolean fullRefund) {
+        // 2026-12-02（二审）：金额与分账行当前值完全一致 = 本次无实质变更（典型形态：
+        // 上游事务提交后重试）。直接跳过——否则 delta=0 会在幂等命中/校验处报 409/400，
+        // 把退款或改单流程卡住。
+        if (newGrossCents == before.getGrossCents() && newPlatformCents == before.getPlatformCents()
+                && newMerchantCents == before.getMerchantCents()) {
+            return null;
+        }
         CabinetOrder order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "订单不存在"));
         if (order.getCreatedAt() == null) {
@@ -90,7 +97,14 @@ public class MerchantSettlementBillAdjustmentService {
                 return null;
             }
             boolean full = fullRefund || newGrossCents == 0;
-            String key = before.getSplitId() + (full ? ":full" : ":g" + newGrossCents);
+            // 2026-12-02（二审 P2）：原键 = split + 调整后金额，订单净额回到历史值（争议改单
+            // 先降后升再降）时键碰撞：同额静默吞、异额 409 卡流程。改为「split + 金额 + 该分账
+            // 已有调整单序号」：不同事件序号递增不碰撞；同一事件的重试由上方「金额未变即跳过」
+            // 与账期锁保证幂等，不会因序号变化重复建单。
+            long seq = adjustmentRepository.selectCount(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<MerchantSettlementBillAdjustment>lambdaQuery()
+                    .eq(MerchantSettlementBillAdjustment::getSourceId, before.getSplitId()));
+            String key = before.getSplitId() + (full ? ":full" : ":g" + newGrossCents) + ":" + seq;
             return createInternal(null, new CreateRequest(
                     billNo, key,
                     full ? "REFUND" : (newGrossCents < before.getGrossCents() ? "REFUND" : "SUPPLEMENT"), orderId,

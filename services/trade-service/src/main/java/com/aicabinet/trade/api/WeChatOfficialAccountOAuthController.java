@@ -32,14 +32,36 @@ public class WeChatOfficialAccountOAuthController {
     }
 
     /**
-     * web-view 桥接页（2026-12-02 P1 修复）：小程序 web-view 与 wx.request 的 Cookie
-     * 存储隔离，bind-ticket 在 wx.request 响应里种的 nonce Cookie 到不了 web-view，
-     * 回调永远读不到 ⇒ 小程序路径绑定必失败。桥页凭 ticket 换新票、种新 nonce Cookie
-     * 后 302 到微信授权链接——Cookie 从此落在 web-view 的浏览器环境里，回调可达。
+     * web-view 桥接页（2026-12-02 P1 修复 + 二审 P2 确认页）：小程序 web-view 与 wx.request
+     * 的 Cookie 存储隔离，bind-ticket 在 wx.request 响应里种的 nonce Cookie 到不了 web-view，
+     * 回调永远读不到 ⇒ 小程序路径绑定必失败。
+     *
+     * <p>两步走：本端点先渲染<b>确认页</b>（显示将要绑定的账号，防「拿到链接即可绑定」），
+     * 用户点确认后进 {@code /bridge/confirm} 才换新票、种 nonce Cookie 并 302 到微信授权。</p>
      */
     @GetMapping("/bridge")
-    public ResponseEntity<String> bridge(@RequestParam(required = false) String ticket,
-                                         HttpServletResponse response) {
+    public ResponseEntity<String> bridgePage(@RequestParam(required = false) String ticket) {
+        WeChatOfficialAccountBindingService.BridgePreview preview;
+        try {
+            preview = bindingService.bridgePreview(ticket);
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode())
+                    .contentType(HTML)
+                    .cacheControl(CacheControl.noStore())
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(page(false, e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
+        }
+        return ResponseEntity.ok()
+                .contentType(HTML)
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(confirmPage(preview.maskedPhone(), preview.ticket()));
+    }
+
+    /** 确认页按钮的落地端点：换新票 → 种 nonce Cookie → 302 微信授权（原 bridge 逻辑）。 */
+    @GetMapping("/bridge/confirm")
+    public ResponseEntity<String> bridgeConfirm(@RequestParam(required = false) String ticket,
+                                                HttpServletResponse response) {
         WeChatOfficialAccountBindingService.BridgeResult result;
         try {
             result = bindingService.bridge(ticket);
@@ -90,6 +112,23 @@ public class WeChatOfficialAccountOAuthController {
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
                 .body(page(success, message));
+    }
+
+    private static String confirmPage(String maskedPhone, String ticket) {
+        // ticket 已在服务端校验存在；进 URL 前仍按参数语义编码（防注入）
+        String confirmUrl = "/api/v2/public/wechat-official-account/bridge/confirm?ticket="
+                + java.net.URLEncoder.encode(ticket == null ? "" : ticket, StandardCharsets.UTF_8);
+        return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>服务号通知绑定</title></head>"
+                + "<body style=\"margin:0;background:#f5f5f5;font-family:sans-serif;color:#111827\">"
+                + "<main style=\"max-width:420px;margin:80px auto;padding:28px;background:#fff;border-radius:12px\">"
+                + "<h1 style=\"font-size:22px;margin:0 0 16px;color:#0f766e\">绑服务号通知</h1>"
+                + "<p style=\"font-size:16px;line-height:1.7;margin:0 0 24px\">即将把服务号通知绑定到账号 "
+                + "<b>" + HtmlUtils.htmlEscape(maskedPhone) + "</b>。确认后请在微信授权页同意授权。</p>"
+                + "<a href=\"" + HtmlUtils.htmlEscape(confirmUrl) + "\" style=\"display:block;text-align:center;"
+                + "padding:14px 0;background:#0f766e;color:#fff;border-radius:10px;text-decoration:none;font-size:17px\">"
+                + "确认绑定</a></main></body></html>";
     }
 
     private static String page(boolean success, String message) {

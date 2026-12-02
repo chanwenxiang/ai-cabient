@@ -49,6 +49,16 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
                 .eq(LineWithdrawRequest::getStatus, "PAYING"));
     }
 
+    /**
+     * 2026-12-02（V543，二审 P2）：渠道**明确拒绝**标记——独立条件 UPDATE，仅对已 FAILED 的行生效。
+     */
+    default int markChannelRejected(long requestId) {
+        return update(null, Wrappers.<LineWithdrawRequest>lambdaUpdate()
+                .set(LineWithdrawRequest::getChannelRejected, Boolean.TRUE)
+                .eq(LineWithdrawRequest::getRequestId, requestId)
+                .eq(LineWithdrawRequest::getStatus, "FAILED"));
+    }
+
     default List<LineWithdrawRequest> findByManagerIdOrderByCreatedAtDesc(Long managerId, int limit) {
         int lim = Math.min(Math.max(limit, 1), 50);
         return selectList(Wrappers.<LineWithdrawRequest>lambdaQuery()

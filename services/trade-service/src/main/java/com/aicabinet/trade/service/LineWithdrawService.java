@@ -67,6 +67,14 @@ public class LineWithdrawService {
     private final PayoutChannelRegistry payoutChannelRegistry;
     private final PermissionService permissionService;
     private final AdminAuditService auditService;
+
+    /** 2026-12-02（二审 P2）：真实渠道提现卡 PAYING 进异常卡点（可选注入，避免动构造器与全部测试）。 */
+    private OpsExceptionService opsExceptionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
+        this.opsExceptionService = opsExceptionService;
+    }
     private final DistributedLockService distributedLockService;
     private final ApprovalWorkflowService approvalWorkflowService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
@@ -226,8 +234,16 @@ public class LineWithdrawService {
             // AU-007 同形修正（2026-10-21 与商户链一起收口）：闸门以<b>锁内重查</b>为准。
             // 原先判的是加锁前读的快照 —— 等锁期间并发方可能已把单据推到 PAID/FAILED，
             // 用旧快照放行会多一次渠道调用与记账。
-            if (!Set.of(STATUS_APPROVED, "FAILED").contains(requireRequest(requestId).getStatus())) {
+            LineWithdrawRequest current = requireRequest(requestId);
+            if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
+            }
+            // 2026-12-02（二审 P2，与商户链同构）：渠道明确拒绝过的单同号重试必徒劳
+            //（微信：终态失败须换单号），引导取消后重新申请。
+            if ("FAILED".equals(current.getStatus()) && Boolean.TRUE.equals(current.getChannelRejected())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "渠道已明确拒绝该笔打款（" + (current.getPayoutMessage() == null ? "原因见备注"
+                                : current.getPayoutMessage()) + "），同号重试无效，请取消后重新申请");
             }
             auditService.appendLog(operatorId, "LINE_WITHDRAW_PAYOUT", BIZ_LINE_WITHDRAW,
                     String.valueOf(requestId), "打款金额(分)=" + pre.getAmountCents());
@@ -434,7 +450,7 @@ public class LineWithdrawService {
         // 申请后、审批等待期间账户被停用 ⇒ 不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注），
         // 线长重新申请时可另选账户。此时已 markPaying（条件 UPDATE 独占出款权），finalizeFromChannel
         // 的 finalizeIfPaying 必命中 ⇒ 无重复解冻风险。
-        if (!account.isActive()) {
+        if (account != null && !account.isActive()) {
             self.finalizeFromChannel(requestId, false, null, null,
                     "收款账户已停用，已解冻，请重新申请提现");
             return toDto(requireRequest(requestId));
@@ -503,7 +519,7 @@ public class LineWithdrawService {
     @Transactional
     public LineWithdrawRequestDto finalizePayout(long requestId, LineWithdrawPayoutService.PayoutResult result) {
         self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
-                result.payoutRef(), result.message());
+                result.payoutRef(), result.message(), result.channelRejected());
         return toDto(requireRequest(requestId));
     }
 
@@ -511,6 +527,16 @@ public class LineWithdrawService {
     @Transactional
     public boolean finalizeFromChannel(long requestId, boolean success, String payChannel,
                                        String channelOrderNo, String message) {
+        return finalizeFromChannel(requestId, success, payChannel, channelOrderNo, message, false);
+    }
+
+    /**
+     * @param channelRejected 渠道<b>明确拒绝</b>（可确定未出款）：落 FAILED 时写入标记列，
+     *                        重试入口据此拦截同号重试（2026-12-02 二审 P2，V543）。
+     */
+    @Transactional
+    public boolean finalizeFromChannel(long requestId, boolean success, String payChannel,
+                                       String channelOrderNo, String message, boolean channelRejected) {
         LineWithdrawRequest request = requireRequest(requestId);
         if (!"PAYING".equals(request.getStatus())) {
             return false;
@@ -523,6 +549,10 @@ public class LineWithdrawService {
         // CONCURRENCY: 条件 UPDATE 是回调/查单/立即打款并发时唯一终态闸，0 行即放弃资金动作。
         if (withdrawMapper.finalizeIfPaying(requestId, status, now, payChannel, ref, note) == 0) {
             return false;
+        }
+        // 2026-12-02（V543）：明确拒绝独立落标记（不动 finalizeIfPaying 签名）
+        if (!success && channelRejected) {
+            withdrawMapper.markChannelRejected(requestId);
         }
         long feeCents = request.getFeeCents() == null ? 0L : request.getFeeCents();
         if (success) {

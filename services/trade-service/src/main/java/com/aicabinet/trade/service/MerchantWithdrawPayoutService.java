@@ -149,7 +149,9 @@ public class MerchantWithdrawPayoutService {
                 return PayoutResult.awaitingUserConfirm(channel.channel(), result.channelOrderNo(),
                         result.confirmPackage(), result.message());
             }
-            return PayoutResult.failure(channel.channel(), result.channelOrderNo(), result.message());
+            return result.channelRejected()
+                    ? PayoutResult.rejected(channel.channel(), result.channelOrderNo(), result.message())
+                    : PayoutResult.failure(channel.channel(), result.channelOrderNo(), result.message());
         } catch (PayoutChannel.PayoutPendingException e) {
             // 🔴 结果不确定 ⇒ 绝不当失败（会释放冻结），直接传播给上层保持 PAYING
             log.error("merchant withdraw payout PENDING: requestId={}, channel={}, orderNo={}, reason={}",
@@ -243,24 +245,32 @@ public class MerchantWithdrawPayoutService {
             /** 确认收款模式：已建单待用户确认（资金已锁，未到账）。 */
             boolean awaitingUserConfirm,
             /** 拉起微信确认页所需的 package（仅待确认时有值）。 */
-            String confirmPackage
+            String confirmPackage,
+            /** 2026-12-02（二审 P2）：渠道明确拒绝（可确定未出款）——落库后同号重试必徒劳，重试入口拦截。 */
+            boolean channelRejected
     ) {
         static PayoutResult success(String channel, String ref, String message) {
-            return new PayoutResult(true, channel, ref, message, false, null);
+            return new PayoutResult(true, channel, ref, message, false, null, false);
         }
 
-        /** 兼容 4 参构造（历史调用点/测试）：等价于「非待确认」。 */
+        /** 兼容 4 参构造（历史调用点/测试）：等价于「非待确认」。
+         *  2026-12-02：record 加第 7 组件 channelRejected 后此处补 false。 */
         public PayoutResult(boolean success, String payChannel, String payoutRef, String message) {
-            this(success, payChannel, payoutRef, message, false, null);
+            this(success, payChannel, payoutRef, message, false, null, false);
         }
 
         static PayoutResult failure(String channel, String ref, String message) {
-            return new PayoutResult(false, channel, ref, message, false, null);
+            return new PayoutResult(false, channel, ref, message, false, null, false);
+        }
+
+        /** 渠道明确拒绝（可确定未出款）：落库后 channel_rejected=true，重试入口据此拦截。 */
+        static PayoutResult rejected(String channel, String ref, String message) {
+            return new PayoutResult(false, channel, ref, message, false, null, true);
         }
 
         static PayoutResult awaitingUserConfirm(String channel, String ref, String confirmPackage,
                                                 String message) {
-            return new PayoutResult(false, channel, ref, message, true, confirmPackage);
+            return new PayoutResult(false, channel, ref, message, true, confirmPackage, false);
         }
     }
 }

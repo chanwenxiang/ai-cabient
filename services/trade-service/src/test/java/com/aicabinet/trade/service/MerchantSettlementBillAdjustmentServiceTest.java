@@ -93,7 +93,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
         order.setOrderId("O-1");
         order.setCreatedAt(Instant.parse("2026-09-15T00:00:00Z"));
         when(orderRepository.findById("O-1")).thenReturn(Optional.of(order));
-        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:full")).thenReturn(Optional.empty());
+        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:full:0")).thenReturn(Optional.empty());
         OrderRevenueSplit before = new OrderRevenueSplit();
         before.setSplitId("S1");
         before.setMerchantId("M1");
@@ -156,7 +156,7 @@ class MerchantSettlementBillAdjustmentServiceTest {
         existing.setPlatformDeltaCents(-100);
         existing.setMerchantDeltaCents(-900);
         existing.setReason("订单全额退款，冲正已确认月结");
-        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:full"))
+        when(adjustmentRepository.findByMerchantAndKey("M1", "S1:full:0"))
                 .thenReturn(Optional.of(existing));
 
         assertEquals(7L, service.recordOrderChange("O-1", before, 0, 0, 0, true).adjustmentId());

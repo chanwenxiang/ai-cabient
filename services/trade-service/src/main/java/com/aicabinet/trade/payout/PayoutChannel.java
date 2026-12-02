@@ -138,11 +138,14 @@ public interface PayoutChannel {
      * @param confirmPackage 拉起用户确认页的 package（仅 awaitingUserConfirm 时非空）
      */
     record PayoutResult(boolean success, boolean awaitingUserConfirm, String channelOrderNo,
-                        String message, String confirmPackage) {
+                        String message, String confirmPackage,
+                        /** 2026-12-02（二审 P2）：渠道**明确拒绝**（可确定未出款）——上层落 FAILED 后
+                         *  同号重试必然徒劳（微信口径：终态失败须换单号），重试入口据此拦截。 */
+                        boolean channelRejected) {
 
         /** 出款成功（终态）。 */
         public static PayoutResult paid(String channelOrderNo, String message) {
-            return new PayoutResult(true, false, channelOrderNo, message, null);
+            return new PayoutResult(true, false, channelOrderNo, message, null, false);
         }
 
         /**
@@ -152,7 +155,7 @@ public interface PayoutChannel {
          */
         public static PayoutResult awaitingUserConfirm(String channelOrderNo, String confirmPackage,
                                                        String message) {
-            return new PayoutResult(false, true, channelOrderNo, message, confirmPackage);
+            return new PayoutResult(false, true, channelOrderNo, message, confirmPackage, false);
         }
 
         /**
@@ -160,7 +163,7 @@ public interface PayoutChannel {
          * 上层据此释放冻结并置 FAILED。
          */
         public static PayoutResult rejected(String message) {
-            return new PayoutResult(false, false, null, message, null);
+            return new PayoutResult(false, false, null, message, null, true);
         }
 
         /**
@@ -169,7 +172,7 @@ public interface PayoutChannel {
          */
         public static PayoutResult notReady(String channel, String requiredAuth) {
             return new PayoutResult(false, false, null,
-                    channel + " 提现通道未接入（需完成" + requiredAuth + "后方可出款）", null);
+                    channel + " 提现通道未接入（需完成" + requiredAuth + "后方可出款）", null, false);
         }
     }
 
