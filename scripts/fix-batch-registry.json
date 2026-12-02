@@ -5034,6 +5034,14 @@
     {
       "commit": "4691c8df",
       "why": "门禁连锁适配：registry register 改字面量（check-scheduled-task-watched/seed 静态解析只认字面量，常量引用=识别不到）+ null-clear 注释压缩回窗（缓解窗口按行距判定，长注释把 wrapper 推出 save 后 8 行）"
+    },
+    {
+      "commit": "424c6dc9",
+      "why": "二审 4 项修复：① P0 冲回欠账重放重复扣款（V537 NOT NULL 撞 set(null) 约束——重写为每行独立事务 FOR UPDATE 锁行+引擎扣款同事务+set(0L)，tryBegin/finish 配对，测试 5 例锁死口径）；② P1 MERCHANT 绑定也走桥（二审复核唯一调用方是商户小程序 web-view 而非后台网页）；③ P1 日报链路回退纯数字（恢复 2026-12-01 ⛔ 勿再改决策，两模板口径两分）；④ P2 桥接无效票改 HTML 错误页防 web-view 白屏。不属任何审计报告批次，故入白名单带理由"
+    },
+    {
+      "commit": "becce2cc",
+      "why": "split-reversal-replay 补 ScheduleZones 超期阈值（CI ScheduledTaskStaleMonitorTest 红：每看护任务必须有阈值，取 2×30min=1h）——同批 424c6dc9 的调度器注册链收尾"
     }
   ]
 }
