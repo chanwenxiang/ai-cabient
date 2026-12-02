@@ -5022,10 +5022,6 @@
     {
       "commit": "c554d061",
       "why": "服务号绑定小程序路径 P1 修复（外部审查发现，代码链证实）：wx.request 与 web-view Cookie 存储隔离 ⇒ bind-ticket 下发的 nonce Cookie 到不了 web-view ⇒ 回调必失败。修复=同域桥接页（TicketStore.lookup + GET /bridge 换新票种新 nonce + 302 授权链接），DTO 加 openUrl 字段，CONSUMER=桥/MERCHANT 后台网页不变；绑定链 29 用例全绿。不属任何审计报告批次，故入白名单带理由"
-    },
-    {
-      "commit": "c554d061",
-      "why": "服务号绑定小程序路径 P1 修复（外部审查发现，代码链证实）：wx.request 与 web-view Cookie 存储隔离 ⇒ bind-ticket 下发的 nonce Cookie 到不了 web-view ⇒ 回调必失败。修复=同域桥接页（TicketStore.lookup + GET /bridge 换新票种新 nonce + 302 授权链接），DTO 加 openUrl 字段，CONSUMER=桥/MERCHANT 后台网页不变；绑定链 29 用例全绿。不属任何审计报告批次，故入白名单带理由"
     }
   ]
 }
