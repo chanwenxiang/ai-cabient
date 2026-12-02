@@ -8414,6 +8414,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/merchant-settlement-bills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CONFIRMED 月结单候选（调整单查询下拉） */
+        get: operations["candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/merchant-onboarding/live-hints": {
         parameters: {
             query?: never;
@@ -18547,6 +18564,23 @@ export interface components {
             remark?: string;
             /** Format: date-time */
             createdAt?: string;
+        };
+        ApiResponseListSettlementBillAdjustmentCandidate: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SettlementBillAdjustmentCandidate"][];
+        };
+        SettlementBillAdjustmentCandidate: {
+            billNo?: string;
+            merchantId?: string;
+            /** Format: date */
+            periodMonth?: string;
+            status?: string;
+            /** Format: int64 */
+            grossCents?: number;
+            /** Format: date-time */
+            confirmedAt?: string;
         };
         ApiResponseListMerchantRoleTemplateDto: {
             /** Format: int32 */
@@ -36177,6 +36211,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+        };
+    };
+    candidates: {
+        parameters: {
+            query?: {
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListSettlementBillAdjustmentCandidate"];
                 };
             };
         };
