@@ -5058,6 +5058,10 @@
     {
       "commit": "6db3e4ae",
       "why": "桥接确认页的 API 形状产物重生成：/bridge 改为返回 HTML 确认页、新增 /bridge/confirm 端点（二审 P2 安全增强），shared-types 从运行容器按真判据重生成"
+    },
+    {
+      "commit": "966664a9",
+      "why": "三审遗留修复与真库验证收口：① OpsExceptionService 增 dedupScope 重载避开 V215 order_id 外键，商户/线长 failSingleStalePaying 接异常卡点并抑制重复审计，同步 SysDictBootstrap 与 todo-list.test.ts；② 月结调整单 seq 计数修正为 billNo + sourceId=orderId；③ 回调/查单终态失败补传 channelRejected=true；④ 服务号桥接确认页改 POST 表单 + 浏览器 CSRF Cookie + 原子消费原票，双端改用 API_BASE_URL/origin 严格前缀，重生成 openapi.ts 并登记 S9；⑤ 分账欠账重放逐行隔离 + check-admin-artifact-pairing 吞错修复；配 3 份真库 PostgreSQL/Redis 集成测试。不属既有审计报告批次，故入白名单带理由"
     }
   ]
 }
