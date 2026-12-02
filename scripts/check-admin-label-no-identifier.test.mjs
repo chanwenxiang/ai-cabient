@@ -38,8 +38,27 @@ try {
   r = await runCase('<template><el-table-column label="userId" /></template>', 1);
   if (r.exit !== 1) throw new Error(`label="userId" 应红，exit=${r.exit}\n${r.out}`);
   if (!/userId/.test(r.out)) throw new Error(`红输出应指名 userId：${r.out}`);
+
+  // D：CrudTable 回退链防回归——页面漏传 sort-field-label 时组件回退不得再用原始 sortProp
+  //   （2026-12-02 单点修复：改为列声明反查中文列名 → 「编号」；此处钉住防止回退被改回去。
+  //    门禁正文正则扫不到 sort-field-label 漏传（负向后视排除连字符），故只能在此静态钉住）
+  const crud = fs.readFileSync(
+    path.join(ROOT, 'clients/admin-vue/src/components/CrudTable.vue'),
+    'utf8'
+  );
+  if (/sortFieldLabel\s*\|\|\s*table\.sortProp/.test(crud)) {
+    throw new Error(
+      'CrudTable 排序标签回退不得直接用 table.sortProp（变量名泄漏起因，见 2026-12-02 修复）'
+    );
+  }
+  if (!/不回退到原始 sortProp|label !== table\.sortProp/.test(crud)) {
+    throw new Error('CrudTable 回退链应有「列声明反查 + 安全词兜底」的修复痕迹');
+  }
+  checks++;
 } finally {
   fs.rmSync(probe, { force: true });
 }
 
-console.log(`[check-admin-label-no-identifier.test] OK：${checks} 例（中文绿 / ID 绿 / 驼峰红）`);
+console.log(
+  `[check-admin-label-no-identifier.test] OK：${checks} 例（中文绿 / ID 绿 / 驼峰红 / CrudTable 回退链）`
+);

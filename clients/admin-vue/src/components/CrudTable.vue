@@ -703,7 +703,17 @@ async function dataBatchDelete() {
   await table.load();
 }
 
-const sortFieldLabel = computed(() => props.sortFieldLabel || table.sortProp);
+const sortFieldLabel = computed(() => {
+  if (props.sortFieldLabel) return props.sortFieldLabel;
+  // 页面漏传 sortFieldLabel 时，从列声明反查中文列名（key=prop 或重复列 prop#n）；
+  // 反查不到或列声明本身也没写 label（label===prop）时回退通用词——
+  // 🔴 绝不回退到原始 sortProp：那是「按billId」类变量名泄漏的起因（2026-12-02 单点修复）
+  const hit = allCols.value.find(
+    (c) => c.key === table.sortProp || c.key.startsWith(`${table.sortProp}#`)
+  );
+  const label = hit?.label;
+  return label && label !== table.sortProp ? label : '编号';
+});
 const showMetaBar = computed(
   () =>
     Boolean(table.sortProp) ||
