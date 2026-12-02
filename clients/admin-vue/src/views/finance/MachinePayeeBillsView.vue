@@ -20,6 +20,7 @@
           <CrudTable
             :table="crud"
             row-key="billId"
+            sort-field-label="账单编号"
             :actions="rowActions"
             actions-test-id="machine-bill"
             @action="onRowAction"
@@ -46,7 +47,7 @@
                 >手动出账</el-button
               >
             </template>
-            <el-table-column prop="billId" label="ID" width="80" />
+            <el-table-column prop="billId" label="账单编号" width="100" />
             <el-table-column prop="billMonth" label="账期" width="100" />
             <el-table-column prop="deviceId" label="柜机" width="140" />
             <el-table-column label="费用类型" width="110">

@@ -162,6 +162,15 @@ run('runtime-drift', node, [
   ...(full ? ['--strict'] : [])
 ]);
 
+// 5.6) admin UI 标签不得泄漏代码变量名（2026-12-01 用户截图「按billId」；
+//     同批 9 处：排序标签回退字段名 + 列头/表单 label="userId" 等）
+run('admin-label-no-identifier:test', node, [
+  resolve(root, 'scripts/check-admin-label-no-identifier.test.mjs')
+]);
+run('admin-label-no-identifier', node, [
+  resolve(root, 'scripts/check-admin-label-no-identifier.mjs')
+]);
+
 // 6) 按改动面加检
 const changed = gitDiffNames();
 const adminSrcChanged = changed.some((n) => n.startsWith('clients/admin-vue/src/'));

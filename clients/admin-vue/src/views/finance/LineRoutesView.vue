@@ -20,6 +20,7 @@
           <CrudTable
             :table="routesCrud"
             row-key="id"
+            sort-field-label="线路编号"
             :actions="routeActions"
             actions-test-id="line-route"
             @action="onRouteAction"
@@ -36,9 +37,9 @@
                 >新建线路</el-button
               >
             </template>
-            <el-table-column prop="id" label="ID" width="70" />
+            <el-table-column prop="id" label="线路编号" width="90" />
             <el-table-column prop="routeName" label="线路名称" min-width="140" />
-            <el-table-column prop="managerId" label="线长（负责人 userId）" width="180" />
+            <el-table-column prop="managerId" label="线长（负责人编号）" width="180" />
             <el-table-column prop="remark" label="备注" min-width="140" />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
@@ -78,7 +79,7 @@
           </CrudTable>
           <h4>补货员佣金（按实际补货留痕）</h4>
           <CrudTable :table="summaryStaffsCrud" row-key="staffUserId" :show-refresh="false">
-            <el-table-column prop="staffUserId" label="补货员 userId" width="140" />
+            <el-table-column prop="staffUserId" label="补货员编号" width="140" />
             <el-table-column prop="restockQty" label="补货件数" width="120" />
             <el-table-column label="佣金（元）">
               <template #default="{ row }">{{ yuan(row.commissionCents) }}</template>
@@ -94,11 +95,12 @@
           <CrudTable
             :table="walletsCrud"
             row-key="staffUserId"
+            sort-field-label="补货员"
             :actions="walletActions"
             actions-test-id="staff-wallet"
             @action="onWalletAction"
           >
-            <el-table-column prop="staffUserId" label="补货员 userId" width="140" />
+            <el-table-column prop="staffUserId" label="补货员编号" width="140" />
             <el-table-column label="余额（元）" width="140">
               <template #default="{ row }">{{ yuan(row.balanceCents) }}</template>
             </el-table-column>
@@ -144,8 +146,8 @@
         :show-refresh="false"
         @action="onMemberAction"
       >
-        <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="userId" label="userId" width="110" />
+        <el-table-column prop="id" label="成员行编号" width="90" />
+        <el-table-column prop="userId" label="成员编号" width="110" />
         <el-table-column label="角色" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.role === 'MANAGER' ? 'danger' : 'primary'">
@@ -163,7 +165,7 @@
       </CrudTable>
       <el-divider>添加/更新成员（同一人可既是线长又是补货员，两行并行）</el-divider>
       <el-form inline>
-        <el-form-item label="userId">
+        <el-form-item label="成员编号">
           <el-input-number v-model="memberForm.userId" :min="1" controls-position="right" />
         </el-form-item>
         <el-form-item label="角色">

@@ -55,14 +55,14 @@
           :action-width="200"
           actions-testid="ad-campaign"
           empty-text="暂无投放计划"
-          sort-field-label="ID"
+          sort-field-label="活动编号"
           :csv="csvOptions"
           @action="onAction"
         >
           <el-table-column
             prop="campaignId"
-            label="ID"
-            width="80"
+            label="活动编号"
+            width="90"
             align="center"
             class-name="col-status"
             label-class-name="col-status"

@@ -18,6 +18,7 @@
       <CrudTable
         :table="crud"
         row-key="ledgerId"
+        sort-field-label="台账编号"
         :actions="rowActions"
         actions-test-id="fee-ledger"
         @action="onRowAction"
@@ -57,7 +58,7 @@
             按日期重跑日扣
           </el-button>
         </template>
-        <el-table-column prop="ledgerId" label="ID" width="80" />
+        <el-table-column prop="ledgerId" label="台账编号" width="100" />
         <el-table-column prop="merchantId" label="商户" width="150" />
         <el-table-column prop="feeDate" label="费用日期" width="120" />
         <el-table-column label="费用类型" width="110">

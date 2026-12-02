@@ -38,11 +38,11 @@
           :action-width="140"
           :actions-testid="'notify'"
           empty-text="暂无消息记录"
-          sort-field-label="ID"
+          sort-field-label="通知编号"
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="id" label="ID" width="80" class-name="col-text" />
+          <el-table-column prop="id" label="通知编号" width="90" class-name="col-text" />
           <el-table-column
             label="时间"
             width="150"

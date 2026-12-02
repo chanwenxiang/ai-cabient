@@ -96,7 +96,7 @@
             clearable
           />
         </el-form-item>
-        <el-form-item label="websocket">
+        <el-form-item label="WebSocket 地址">
           <el-input
             v-model="jiangyiForm.socketUrl"
             maxlength="256"

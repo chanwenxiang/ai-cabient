@@ -96,14 +96,14 @@
           :actions="rowActions"
           :action-width="140"
           actions-testid="ad-asset"
-          sort-field-label="ID"
+          sort-field-label="素材编号"
           :csv="csvOptions"
           @action="onAction"
         >
           <el-table-column
             prop="assetId"
-            label="ID"
-            width="80"
+            label="素材编号"
+            width="90"
             align="center"
             class-name="col-status"
             label-class-name="col-status"

@@ -323,7 +323,7 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
       </div>
     </template>
 
-    <CrudTable :table="crud" row-key="payeeId" :actions="rowActions" @action="onRowAction">
+    <CrudTable :table="crud" row-key="payeeId" sort-field-label="账户编号" :actions="rowActions" @action="onRowAction">
       <template #toolbar>
         <el-select v-model="category" clearable placeholder="类别" style="width: 150px">
           <el-option :label="categoryLabel('SUPPLIER')" value="SUPPLIER" />
@@ -343,7 +343,7 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
         />
         <el-button type="primary" @click="crud.load({ resetPage: true })">查询</el-button>
       </template>
-      <el-table-column prop="payeeId" label="ID" width="80" class-name="col-text" />
+      <el-table-column prop="payeeId" label="账户编号" width="100" class-name="col-text" />
       <el-table-column prop="payeeName" label="收款方名称" min-width="160" class-name="col-text" />
       <el-table-column label="类型" width="90" class-name="col-status">
         <template #default="{ row }">{{ typeLabel(row.payeeType) }}</template>
