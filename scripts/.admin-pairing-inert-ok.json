@@ -1,7 +1,7 @@
 {
-  "verifiedAt": "2026-12-02T08:51:37.990Z",
+  "verifiedAt": "2026-12-02T11:57:06.087Z",
   "inputs": {
-    "packages/shared-types/src/generated/openapi.ts": "14c6797f76f92f7938608006a2bed032ef6609b7"
+    "packages/shared-types/src/generated/openapi.ts": "ab9a0d094df47b31661980bed18cfa9faa878847"
   },
   "note": "PROVE_INERT rebuild verified byte-identical"
 }
