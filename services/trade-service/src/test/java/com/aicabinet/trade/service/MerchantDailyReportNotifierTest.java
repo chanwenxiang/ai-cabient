@@ -144,10 +144,20 @@ class MerchantDailyReportNotifierTest {
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(f.client()).sendSubscribeMessage(eq("openid-101"), eq("tpl-daily-report"),
                 eq("pages/home/home"), data.capture(), eq(MiniAppTarget.MERCHANT));
-        assertEquals("1901.23", data.getValue().get("amount1"), "销售额（元，两位小数）");
+        assertEquals("1901.23元", data.getValue().get("amount1"), "销售额（元，两位小数；amount 类型结尾可带元）");
         assertEquals("293", data.getValue().get("number2"), "成交笔数");
-        assertEquals("6.49", data.getValue().get("amount3"), "客单价 1901.23/293 四舍五入");
+        assertEquals("6.49元", data.getValue().get("amount3"), "客单价 1901.23/293 四舍五入（amount 类型带元）");
         assertEquals(3, data.getValue().size(), "只发模板已定义的三项，多传键会被微信拒");
+    }
+
+    @Test
+    void amountUnitOnlyForAmountTypeKeys_numberStaysPlain() {
+        // 运营换模板把金额键配成 number*（number 类型只收纯数字，带元会被 47003 整条拒发）
+        // ⇒ 按键名前缀自适应：amount* 带元，number*/其它前缀保持纯数字
+        assertEquals("1901.23", MerchantDailyReportNotifier.wechatAmount("number1", 190123L));
+        assertEquals("1901.23", MerchantDailyReportNotifier.wechatAmount("salesAmount", 190123L));
+        assertEquals("1901.23元", MerchantDailyReportNotifier.wechatAmount("amount9", 190123L));
+        assertEquals("0.00元", MerchantDailyReportNotifier.wechatAmount("amount1", 0L));
     }
 
     @Test
@@ -182,8 +192,8 @@ class MerchantDailyReportNotifierTest {
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(f.officialClient()).sendTemplateMessage(eq("official-openid"), data.capture(), anyString(),
                 eq(MiniAppTarget.MERCHANT), eq("pages/home/home"));
-        assertEquals(Map.of("amount9", "1901.23", "thing16", "测试商户", "time11", "2026年10月15日"),
-                data.getValue(), "服务号模板键名与金额/商户名/时间映射");
+        assertEquals(Map.of("amount9", "1901.23元", "thing16", "测试商户", "time11", "2026年10月15日"),
+                data.getValue(), "服务号模板键名与金额（amount 类型结尾带元）/商户名/时间映射");
         verify(f.client(), never()).sendSubscribeMessage(anyString(), anyString(), anyString(), anyMap(), any());
     }
 

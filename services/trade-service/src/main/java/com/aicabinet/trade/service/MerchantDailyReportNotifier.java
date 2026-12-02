@@ -256,9 +256,11 @@ public class MerchantDailyReportNotifier {
      */
     Map<String, String> buildFields(MerchantDailyReport report) {
         Map<String, String> data = new LinkedHashMap<>();
-        data.put(reportProperties.resolveSalesKey(), yuan(report.salesCents()));
+        data.put(reportProperties.resolveSalesKey(),
+                wechatAmount(reportProperties.resolveSalesKey(), report.salesCents()));
         data.put(reportProperties.resolveOrdersKey(), String.valueOf(report.orderCount()));
-        data.put(reportProperties.resolveAvgKey(), yuan(report.avgCents()));
+        data.put(reportProperties.resolveAvgKey(),
+                wechatAmount(reportProperties.resolveAvgKey(), report.avgCents()));
         return data;
     }
 
@@ -268,7 +270,8 @@ public class MerchantDailyReportNotifier {
      */
     Map<String, String> buildOfficialFields(MerchantDailyReport report, String merchantName) {
         Map<String, String> data = new LinkedHashMap<>();
-        data.put(reportProperties.resolveOfficialSalesKey(), yuan(report.salesCents()));
+        data.put(reportProperties.resolveOfficialSalesKey(),
+                wechatAmount(reportProperties.resolveOfficialSalesKey(), report.salesCents()));
         if (merchantName != null && !merchantName.isBlank()) {
             data.put(reportProperties.resolveOfficialMerchantNameKey(),
                     merchantName.length() <= 20 ? merchantName : merchantName.substring(0, 20));
@@ -377,5 +380,16 @@ public class MerchantDailyReportNotifier {
 
     static String yuan(long cents) {
         return BigDecimal.valueOf(cents, 2).toPlainString();
+    }
+
+    /**
+     * 微信订阅消息金额字段格式化（2026-12-02 补单位：商户看到「0.00」不知道是元）。
+     * 官方格式约束：amount 类型 = 1 个币种符号 + 10 位以内纯数字，可带小数，结尾可带「元」
+     * ⇒ 纯数字后缀「元」合法；number 类型只收纯数字，带「元」会被 47003 整条拒发。
+     * 键名可配置（运营换模板即换键名），故按键名前缀自适应：amount* 带元，其余保持纯数字。
+     */
+    static String wechatAmount(String key, long cents) {
+        String v = yuan(cents);
+        return key != null && key.startsWith("amount") ? v + "元" : v;
     }
 }
