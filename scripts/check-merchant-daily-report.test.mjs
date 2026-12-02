@@ -88,9 +88,10 @@ assert(noMerchantId !== real.notifier, '注入③b锚点 merchantId 条件找不
 inject({ notifier: noMerchantId }, '注入③b幂等缺 merchantId', 'merchantId');
 
 // ④ 关键词名写死 —— 换模板要改代码（且与后台不一致就 400）
+// 2026-12-02 金额补单位后字段值改为 wechatAmount(resolveSalesKey(), …)，锚点同步适配
 const hardKey = real.notifier.replace(
-  'data.put(reportProperties.resolveSalesKey(), yuan(report.salesCents()));',
-  'data.put("amount1", yuan(report.salesCents()));'
+  'data.put(reportProperties.resolveSalesKey(),',
+  'data.put("amount1",'
 );
 assert(hardKey !== real.notifier, '注入④锚点 resolveSalesKey 找不到');
 inject({ notifier: hardKey }, '注入④关键词写死', 'amount1');
