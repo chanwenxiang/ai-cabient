@@ -66,6 +66,9 @@ public class ScheduledTaskStaleMonitor {
                     // WA-027：日报失败当日补跑（09:40 错峰），与主跑 merchant-daily-report 同等需要看护
                     "merchant-daily-report-retry",
                     "settlement-bill",
+                    // 2026-12-02：分账冲回欠账重放——WA-060/061 转人工欠账的唯一自动消化点，
+                    // 停跑 = 冲回欠账永久挂账且零告警（形态同 charge-pending-reconcile F1）
+                    "split-reversal-replay",
                     // R5-E2：config 开关在任务体内，tryBegin/finish 照走（留痕刷新），收编安全
                     "auto-replenish-task",
                     "sms-delivery-probe",
