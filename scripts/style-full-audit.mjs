@@ -61,6 +61,20 @@ const read = (p) => {
 };
 const rel = (p) => relative(join(ROOT), p).replaceAll('\\', '/');
 
+/**
+ * uni-app 的 pages.json 允许整行 `// #ifdef MP-WEIXIN` / `// #endif` 条件编译注释
+ * （支付宝端据此排除微信专属分包），但标准 JSON.parse 不认注释。
+ * 只剥「整行以 // 开头」的行，字符串里的 https:// 等不会被误伤。
+ * 门禁仍需真 JSON：注入非法字符必须照常红（见下方解析点）。
+ */
+function parsePagesJson(src) {
+  const withoutDirectives = src
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*\/\//.test(line))
+    .join('\n');
+  return JSON.parse(withoutDirectives);
+}
+
 const HEX = /#[0-9a-fA-F]{3,8}\b/g;
 const VAR_OR_HEX = /var\([^()]*\)|#[0-9a-fA-F]{3,8}\b/g; // var(...) 整体吞掉，兜底色不算裸色
 
@@ -270,7 +284,7 @@ for (const [appName, app] of Object.entries(APPS)) {
       .map(rel)
       .filter((f) => !regSet.has(f.replace(/^clients\/admin-vue\/src\//, '')));
   } else {
-    const pj = JSON.parse(read(join(srcDir, 'pages.json')));
+    const pj = parsePagesJson(read(join(srcDir, 'pages.json')));
     registry.globalStyle = pj.globalStyle || null;
     registry.tabBar = pj.tabBar
       ? {
