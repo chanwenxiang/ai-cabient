@@ -32,13 +32,16 @@ public class ProductionStartupValidator {
     private final Environment environment;
     private final InternalApiProperties internalApiProperties;
     private final String jwtSecret;
+    private final SingleInstanceGuard singleInstanceGuard;
 
     public ProductionStartupValidator(Environment environment,
                                       InternalApiProperties internalApiProperties,
-                                      @Value("${aicabinet.jiangyi.jwt-secret:}") String jwtSecret) {
+                                      @Value("${aicabinet.jiangyi.jwt-secret:}") String jwtSecret,
+                                      SingleInstanceGuard singleInstanceGuard) {
         this.environment = environment;
         this.internalApiProperties = internalApiProperties;
         this.jwtSecret = jwtSecret;
+        this.singleInstanceGuard = singleInstanceGuard;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -54,6 +57,8 @@ public class ProductionStartupValidator {
                             + "(empty CIDR means any source IP with a valid key can call /internal/**)");
         }
         requireJwtSecret();
+        // MA-436：多副本会让 WS 会话 JVM Map 静默失效，单实例守卫抢锁失败即 fail-loud 拒绝启动。
+        singleInstanceGuard.acquire();
         log.info("jiangyi-gateway production configuration validated");
     }
 

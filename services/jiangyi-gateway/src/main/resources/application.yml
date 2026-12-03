@@ -33,6 +33,10 @@ aicabinet:
     jwt-secret: ${JIANGYI_JWT_SECRET:}
     # 设备 token 有效期（秒），默认 7 天
     token-ttl-seconds: ${JIANGYI_TOKEN_TTL_SECONDS:604800}
+    # MA-436 单实例守卫：WS 会话是 JVM 内存 Map，多副本会让开门/模型下发静默失败。
+    # 默认开启（Redis SETNX 单实例锁，第二个实例 fail-loud 拒绝启动）；确需多实例须先
+    # 完成跨实例会话路由，再显式设 false 关闭本闸。
+    single-instance-lock-enabled: ${JIANGYI_SINGLE_INSTANCE_LOCK_ENABLED:true}
     # 我方公网基址（与 trade 侧同名 env）。用途一：域名自钉——设备开机会拉
     # domainConfig/getConfigDomainByIdentifier（实测跟 COMMON_URL 同基址），本值
     # + /jiangyi/api 就是回给设备的域名，让「已经在我方」的设备每次开机重钉一次。

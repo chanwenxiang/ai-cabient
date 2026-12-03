@@ -21,8 +21,12 @@ class ProductionStartupValidatorTest {
     private ProductionStartupValidator build(String profile, String internalKey, String cidrs, String jwtSecret) {
         Environment environment = mock(Environment.class);
         when(environment.getActiveProfiles()).thenReturn(new String[] { profile });
+        // MA-436：单实例守卫在单测里用 mock（不做真实 Redis），acquire() 恒放行，
+        // 守卫自身的行为由 SingleInstanceGuardTest 独立钉死。
+        SingleInstanceGuard guard = mock(SingleInstanceGuard.class);
+        when(guard.acquire()).thenReturn(true);
         return new ProductionStartupValidator(environment,
-                new InternalApiProperties(internalKey, cidrs, ""), jwtSecret);
+                new InternalApiProperties(internalKey, cidrs, ""), jwtSecret, guard);
     }
 
     @Test
