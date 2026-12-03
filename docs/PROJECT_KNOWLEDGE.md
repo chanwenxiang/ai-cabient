@@ -701,10 +701,15 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-03（服务号结算卡片金额「元」口径实测落定 + 12-02 三审收口）
+
+- ✅ **服务号/订阅消息金额「元」口径两分（覆盖 2026-12-01 旧记）**：2026-12-03 真机实测确认，服务号「账单结算成功通知」（`amount9`，`MerchantDailyReportNotifier#buildOfficialFields`）模板文案本身**不带「元」**，代码走 `wechatAmount` 补「元」后客户端显示 `0.00元` 正常（勿再改回纯数字）；商户小程序经营日报订阅消息（`amount1`/`amount3`，`MerchantDailyReportNotifier#buildFields`）模板文案自带「元」，保持纯数字不补元。两模板口径不同，切勿合并，也勿盲目统一改 `ExternalNotificationDispatcher` 其余服务号模板。
+- 2026-12-02 晚三审收口已合入 `origin/dev`（`966664a9` + `52b8ec3d`，CI run `46908747511` 5/5 全绿）：`OpsExceptionService` 新增 `dedupScope` 重载避开 V215 `order_id` 外键，商户/线长真实渠道卡 PAYING 落 `WITHDRAW_PAYING_MANUAL` / `LINE_WITHDRAW_PAYING_MANUAL` 卡点并抑制重复审计；月结调整单 `seq` 计数修正为 `billNo + sourceId=orderId`；回调/查单终态失败补传 `channelRejected=true`；服务号桥接确认页改 POST 表单 + 同浏览器 CSRF Cookie + 原子消费原票，双端 `official-account-bind.vue` 改用 `API_BASE_URL`/同源前缀；分账欠账重放逐行异常隔离；补齐 3 份真库 PostgreSQL/Redis 集成测试。
+
 ### 2026-12-01（服务号枚举字段实测收口 + WA-063 死代码清理）
 
 - 服务号模板 `const4`（提现失败原因）/`const7`（售后处理结果）已按过审枚举下发，2026-11-30 测试服真实发送 `WITHDRAW_FAILED`，`const4=提现次数超限` 返回 `errcode=0 / errmsg=ok`；`docs/COMPETITOR_BENCHMARK.md`、`GO_LIVE_ACCEPTANCE_2026-11-22.md`、`production-launch-checklist.md` 状态同步为 PASS。
-- ⛔ **服务号金额字段不加「元」（2026-12-01 决策，勿再改）**：本仓模板文案本身已含「元」字（形如「销售额：`{{amount9.DATA}}`元」），代码只传纯数字两位小数。微信规范 `amount.DATA` 虽允许「结尾可带元」，但此处再加会在客户端显示成 `3.00元元`。当日已撤回一版「统一补元」改动（含 `money()` 归一并拼「元」的实现与配套断言）。
+- ⛔ **服务号金额字段不加「元」（2026-12-01 决策；⚠️ 已由上方 2026-12-03 真机实测更正分流）**：原记本仓模板文案含「元」字，2026-12-03 实测确认**服务号「账单结算成功通知」(`amount9`) 文案不带「元」须补元**（显示 `0.00元` 正常），仅**经营日报订阅消息**(`buildFields`) 模板自带「元」不加。当日撤回的是 `ExternalNotificationDispatcher.money()` 统一补元改动。
 - WA-063 收尾：2026-11-30 `clientRefundId` 改造后，退款通知键两侧统一为 per-op（`partialToken(orderId, lines, clientRefundId)` 带 `:C:<cid>` 段），旧的「行集指纹+本次金额」方法 `RefundResumeService.partialNotificationToken` 已无实际调用点，删除；`OrderPaymentService.refundNotificationKey` 同步删掉冗余的 PARTIAL 特判（两个分支曾返回同一值）并把 javadoc 对齐到现状，消除指向已删方法的 `{@link}`。
 - `MerchantWithdrawService.finalizeFundingRetryExhaustedOne` 去掉多余嵌套块，纯格式整理，逻辑一字未变。
 ### 2026-11-30（支付宝小程序代码待办收口）
