@@ -15,16 +15,18 @@
           <text class="tagline">扫码开门 · 拿了就走</text>
         </view>
         <view
-          class="landing-mine"
+          class="landing-mine-hit"
           :style="{ top: landingHeadStyle.paddingTop }"
           role="button"
           aria-label="我的"
           data-testid="landing-mine-entry"
           @click="$emit('mine')"
         >
-          <view class="landing-mine-icon" aria-hidden="true">
-            <view class="landing-mine-head" />
-            <view class="landing-mine-body" />
+          <view class="landing-mine">
+            <view class="landing-mine-icon" aria-hidden="true">
+              <view class="landing-mine-head" />
+              <view class="landing-mine-body" />
+            </view>
           </view>
         </view>
       </view>
@@ -359,9 +361,17 @@ export default {
   flex-direction: column;
   align-items: center;
 }
-.landing-mine {
+/* 热区 88rpx（无障碍最小点击区）；视觉圆底 76rpx 居中，右移 6rpx 抵消内缩，外观位置不变 */
+.landing-mine-hit {
   position: absolute;
-  right: 8rpx;
+  right: 2rpx;
+  width: 88rpx;
+  height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.landing-mine {
   width: 76rpx;
   height: 76rpx;
   box-sizing: border-box;

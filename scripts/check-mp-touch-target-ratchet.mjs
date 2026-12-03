@@ -70,7 +70,9 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 新增的 merchant-mp 实名页只用 app-button / 带 min-height 88rpx 的 input，未引入新的不可验项。
 // 270→269（2026-11-26）：HomeLanding 的券包入口与错误关闭按钮补足 88rpx 热区，不可验项各减 1。
 // 269→267（2026-11-27 #54）：HomeCartBar 购物车主操作、再次开门与求助按钮补足可测热区。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 267;
+// 267→266（2026-12-03 支付宝端）：首页「我的」改圆底人形图标后做热区/视觉分离——
+// 外层 .landing-mine-hit 显式 88×88 可验，内层 76rpx 纯视觉不可点 ⇒ 不可验项 -1。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 266;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：
