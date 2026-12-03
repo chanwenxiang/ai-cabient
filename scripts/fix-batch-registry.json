@@ -5090,6 +5090,10 @@
     {
       "commit": "8960f2db",
       "why": "CI E2E 卡死根治（共享容器 + 券核销拆事务死锁修复）：测试基建（AbstractContainerE2ETest 单例容器、5 个 E2E 类改造、门禁跳过抽象基类）与后端死锁修复（SettlementOrderFinalizeService/UnpaidOrderService 把 markUsed 移出收口事务，根因是 user_coupon.order_id 有 FK 到 cabinet_order 致 REQUIRES_NEW 嵌套自等待死锁）。纯技术/基建修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "6058a791",
+      "why": "E2E 测试限流/风控阈值放宽到共享容器基类（根治开门 429）：把 RiskControlService 开门风控 maxOpensPerHour 与 ApiRateLimitService 各限流阈值统一上移到 AbstractContainerE2ETest 的 @DynamicPropertySource（各 1000），删除 SettlementComboMatrixE2ETest 重复放宽。纯测试基建修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }

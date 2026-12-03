@@ -98,12 +98,27 @@ class SettlementComboMatrixE2ETest extends AbstractContainerE2ETest {
      */
     @AfterEach
     void restoreDemoJiangyiRegistration() {
-        if (jiangyiRegisteredDeviceId == null) {
-            return;
+        if (jiangyiRegisteredDeviceId != null) {
+            jiangyiDeviceMapper.deleteById(jiangyiRegisteredDeviceId);
+            jiangyiDeviceDirectory.evict(jiangyiRegisteredDeviceId);
+            jiangyiRegisteredDeviceId = null;
         }
-        jiangyiDeviceMapper.deleteById(jiangyiRegisteredDeviceId);
-        jiangyiDeviceDirectory.evict(jiangyiRegisteredDeviceId);
-        jiangyiRegisteredDeviceId = null;
+        restoreSeededActivityDraft();
+    }
+
+    /**
+     * 用例结束后把本类 seed 的活动价「R17矩阵SKU立减」置回 DRAFT，还原成「不命中」。
+     *
+     * <p>🔴 必须还原（共享容器 2026-12-03）：本类用 {@link #seedActivity} 给演示 SKU 建活动价
+     * （立减 100），测试末尾补扣链腿把活动停在 ACTIVE，而 {@code seedActivity} 无清理钩子 ⇒ 活动
+     * 永久残留，后续 {@code MemberOrderChainE2ETest} 的会员单会命中这个活动价（250 &lt; 会员价 343），
+     * 把「会员单全链路」污染成「活动价单」。置 DRAFT 而非 DELETE：{@code seedActivity} 幂等复用
+     * 同一活动（按 activity_name 查重），删除会让下次重跑重建，置 DRAFT 保留定义且结算侧
+     * {@code PromotionActivityMapper} 只命中 UPPER(status)='ACTIVE'，DRAFT 不生效。
+     */
+    private void restoreSeededActivityDraft() {
+        jdbc.update("UPDATE promotion_activity SET status = 'DRAFT' "
+                + "WHERE activity_name = 'R17矩阵SKU立减'");
     }
 
     /** 矩阵运行态：一条组合链的落库快照。 */
