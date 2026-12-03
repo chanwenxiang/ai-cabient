@@ -5102,6 +5102,10 @@
     {
       "commit": "32f3a6aa",
       "why": "R17 矩阵测试补活动价清理 + 补登 6058a791 白名单：SettlementComboMatrixE2ETest 补 @AfterEach 把 seed 的活动价置回 DRAFT（共享容器残留会污染后续 MemberOrderChainE2ETest 会员单）。纯测试修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "2c909910",
+      "why": "会员等级「只升不降」保护（根治 REQUIRES_NEW 读不到未提交充值单致误降级）：refreshLevelOnRecharge 挂起充值事务另开事务重算，读不到刚充值的钱，把已升档用户降回 NORMAL 致结算会员折扣失效。applyLevelIfChanged 按 sortorder 比较新旧等级权重，新低即抑制。纯缺陷修复（非业务审计条目），不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }
