@@ -1063,6 +1063,25 @@ public class OrderPaymentService {
                 .orElse(false);
     }
 
+    /** 本笔按行部分退款是否已完成本地下游收尾（以该笔流水的 refundContextJson.downstreamStatus=DONE 为准，兼容组合支付多腿）。 */
+    public boolean isPartialRefundFinalized(String orderId, String fingerprint, String clientRefundId) {
+        List<PaymentOperation> operations = findCompletedRefunds(orderId, fingerprint, clientRefundId).stream()
+                .sorted(java.util.Comparator.comparing(
+                        PaymentOperation::getCreatedAt,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .toList();
+        if (operations.isEmpty()) {
+            return false;
+        }
+        String latestBaseKey = baseRefundIdempotencyKey(operations.get(0).getIdempotencyKey());
+        return operations.stream()
+                .filter(op -> latestBaseKey.equals(baseRefundIdempotencyKey(op.getIdempotencyKey())))
+                .map(PaymentOperation::getRefundContextJson)
+                .map(RefundResumeService::parseOrderContext)
+                .flatMap(Optional::stream)
+                .anyMatch(ctx -> "DONE".equals(ctx.downstreamStatus()));
+    }
+
     /** L2-1：卡单痕迹查询（CHARGE_PENDING 超时告警巡检用）。 */
     public java.util.List<PaymentOperation> findStaleChargePending(java.time.Instant cutoff, int limit) {
         return paymentOperationRepository.findStaleChargePending(cutoff, limit);

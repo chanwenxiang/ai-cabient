@@ -188,17 +188,22 @@ public class SettlementPartialRefundService {
         CabinetOrder fresh = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
         String clientRefundId = clientRefundIdFromNotificationKey(orderId, notificationKey);
+        String fingerprint = refundLinesFingerprint(refundLines);
         int priorRefunded = Math.max(0, fresh.getRefundedCents() - refundCents);
-        if (("REFUNDED".equals(fresh.getStatus()) || "PARTIAL_REFUNDED".equals(fresh.getStatus()))
-                && fresh.getRefundedCents() >= priorRefunded + refundCents) {
+        // 2026-12-03：禁止拿「PARTIAL_REFUNDED + refundedCents >= priorRefunded + refundCents」早退——
+        // OrderPaymentService 早已把本次退款累加进 refundedCents，故 priorRefunded + refundCents 恒等于
+        // refundedCents；第 2 笔及以上部分退款走异步确认/故障续跑时订单本来就是 PARTIAL_REFUNDED，
+        // 旧条件恒真导致永久跳过扣行/回库/冲分账。改为认「本笔退款上下文已 DONE」或「整单已退净 REFUNDED」。
+        if (orderPaymentService.isPartialRefundFinalized(orderId, fingerprint, clientRefundId)
+                || (CabinetConstants.ORDER_STATUS_REFUNDED.equals(fresh.getStatus())
+                        && fresh.getTotalAmountCents() <= 0)) {
             log.info("partial refund retry already finalized order={} refundCents={} status={}",
                     orderId, refundCents, fresh.getStatus());
             notifyRefundFinalized(fresh, refundCents, notificationKey);
             return new PartialRefundResult(refundCents, fresh.getStatus(), false);
         }
         // prepare 与「本地已扣行」标记同事务提交；有标记就只补 finalize，绝不重复扣行
-        if (orderPaymentService.isPartialRefundPrepared(
-                orderId, refundLinesFingerprint(refundLines), clientRefundId)) {
+        if (orderPaymentService.isPartialRefundPrepared(orderId, fingerprint, clientRefundId)) {
             return finalizeOnly(fresh, refundLines, refundCents, priorRefunded, notificationKey);
         }
         try {
@@ -349,6 +354,10 @@ public class SettlementPartialRefundService {
         revenueSplitService.adjustSplitAfterPartialRefund(order, full);
         orderRepository.save(order);
         orderSupport.replaceOrderLines(order);
+        // 与 finalize 同事务落本笔 DONE 标记（CAS 幂等），杜绝「finalize 已提交但外层未标 DONE」时重复冲分账
+        if (prep.notificationKey() != null && !prep.notificationKey().isBlank()) {
+            orderPaymentService.markRefundContextDone(order.getOrderId(), prep.notificationKey());
+        }
         log.info("partial refund order={} refundCents={} status={} anyRestored={}",
                 order.getOrderId(), refundCents, order.getStatus(), prep.anyRestored());
         notifyRefundFinalized(order, refundCents, prep.notificationKey());

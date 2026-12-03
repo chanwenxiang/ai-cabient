@@ -254,20 +254,22 @@ public class CommissionClawbackService {
 
     /** 累计冲回行递增（无则建行；唯一键兜底并发，撞键时事务回滚、次日重算自愈）。 */
     private long upsertClawback(String ownerType, long ownerId, String deviceId, LocalDate bizDate,
-                                long addCents, long addRefundGmv, int addCount) {
+                                long addCents, long totalRefundGmv, int totalCount) {
+        // CONCURRENCY: 事务内 FOR UPDATE 串行化同日累计行更新，首次建行由唯一索引 uk_commission_clawback 兜底并发。
         CommissionClawback row = clawbackMapper.selectOne(Wrappers.<CommissionClawback>lambdaQuery()
                 .eq(CommissionClawback::getOwnerType, ownerType)
                 .eq(CommissionClawback::getOwnerId, ownerId)
                 .eq(CommissionClawback::getDeviceId, deviceId)
-                .eq(CommissionClawback::getBizDate, bizDate));
+                .eq(CommissionClawback::getBizDate, bizDate)
+                .last("FOR UPDATE"));
         if (row == null) {
             row = new CommissionClawback();
             row.setOwnerType(ownerType);
             row.setOwnerId(ownerId);
             row.setDeviceId(deviceId);
             row.setBizDate(bizDate);
-            row.setRefundGmvCents(addRefundGmv);
-            row.setOrderCount(addCount);
+            row.setRefundGmvCents(totalRefundGmv);
+            row.setOrderCount(totalCount);
             row.setClawbackCents(addCents);
             row.setStatus("POSTED");
             row.setCreatedAt(Instant.now());
@@ -275,8 +277,10 @@ public class CommissionClawbackService {
             clawbackMapper.insert(row);
             return addCents;
         }
-        row.setRefundGmvCents(nvl(row.getRefundGmvCents()) + addRefundGmv);
-        row.setOrderCount(nvl(row.getOrderCount()) + addCount);
+        // 2026-12-03：gmvDelta 与 countDelta 为自发佣以来的累计值（非增量），必须覆写而非 +=；
+        // 只有 addCents（net = gross - already）是本次增量。
+        row.setRefundGmvCents(totalRefundGmv);
+        row.setOrderCount(totalCount);
         row.setClawbackCents(nvl(row.getClawbackCents()) + addCents);
         row.setUpdatedAt(Instant.now());
         clawbackMapper.updateById(row);

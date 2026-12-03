@@ -257,4 +257,24 @@ class WalletWithdrawFreezeIdempotencyTest {
         order.verify(ledgerMapper).listByRefAndEntryTypes(
                 eq(WalletDomain.MERCHANT.column()), eq("M-1"), eq(REF_TYPE), eq("R-313C"), any());
     }
+
+    @Test
+    @DisplayName("🔴 2026-12-03：提现冻结窗口内发生无冻结闸负扣导致 balance < frozen 后，真实打款收尾 consumeFrozenSplit 必须成功并正确挂负")
+    void consumeFrozenSplit_afterAllowNegativeDebitDropsBalanceBelowFrozen_succeedsAndGoesNegative() {
+        balanceCents = 10_000L;
+        frozenCents = 0L;
+        engine.freezeForWithdraw(WalletDomain.MERCHANT, "M-1", 10_000L, REF_TYPE, "W-NEG", "提现冻结");
+        // 日扣费 / 佣金扣回（WA-060 无冻结闸）将余额压到低于冻结额
+        engine.debitIfAbsentAllowNegative(WalletDomain.MERCHANT, "M-1", 500L,
+                "DAILY_FEE", "DAILY_FEE", "M-1:2026-12-03", "日费挂账");
+        assertEquals(9_500L, balanceCents);
+        assertEquals(10_000L, frozenCents);
+
+        // 外部渠道已真实打款成功，收尾消费冻结绝不可 412 回滚
+        engine.consumeFrozenSplit(WalletDomain.MERCHANT, "M-1", 9_900L, 100L,
+                REF_TYPE, "W-NEG", "提现打款成功");
+
+        assertEquals(-500L, balanceCents, "余额应精确体现欠平台 500 分日费");
+        assertEquals(0L, frozenCents, "本单冻结应清零");
+    }
 }

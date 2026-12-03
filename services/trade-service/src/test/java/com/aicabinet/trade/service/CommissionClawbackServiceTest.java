@@ -273,4 +273,36 @@ class CommissionClawbackServiceTest {
         verify(staffWalletService, never()).debitIfAbsentAllowNegative(anyLong(), anyLong(),
                 anyString(), anyString(), anyString(), anyString());
     }
+
+    @Test
+    void multiDayCumulativeRefund_overwritesRefundGmvAndOrderCountInsteadOfDoubleAdding() {
+        // 2026-12-03：同一业务日分两日发生退款——第 1 日已退 2000（1 单、已冲回 100），
+        // 第 2 日再退 3000（累计退 5000、累计少 2 单，累计应冲回 250，本次净冲 150）。
+        when(lineCommissionDailyMapper.selectList(any()))
+                .thenReturn(List.of(managerRow(10_000L, 3, 500L)));
+        when(orderMapper.findByDeviceIdAndCreatedAtBetween(any(), any(), any()))
+                .thenReturn(List.of(paidOrder(5_000)));
+        when(managerMapper.findById(1L)).thenReturn(Optional.of(manager(500, 0)));
+
+        CommissionClawback existing = new CommissionClawback();
+        existing.setId(88L);
+        existing.setOwnerType(CommissionClawback.OWNER_MANAGER);
+        existing.setOwnerId(1L);
+        existing.setDeviceId("D1");
+        existing.setBizDate(LocalDate.now().minusDays(2));
+        existing.setRefundGmvCents(2_000L);
+        existing.setOrderCount(1);
+        existing.setClawbackCents(100L);
+        when(clawbackMapper.selectOne(any())).thenReturn(existing);
+
+        assertEquals(1, service.reverseRecentRefunds());
+
+        ArgumentCaptor<CommissionClawback> updated = ArgumentCaptor.forClass(CommissionClawback.class);
+        verify(clawbackMapper).updateById(updated.capture());
+        assertEquals(5_000L, updated.getValue().getRefundGmvCents(), "累计退款 GMV 应覆写为 5000，非 2000+5000=7000");
+        assertEquals(2, updated.getValue().getOrderCount(), "累计退款单数应覆写为 2，非 1+2=3");
+        assertEquals(250L, updated.getValue().getClawbackCents(), "累计冲回额应为 100+150=250");
+        verify(lineWalletService).debitIfAbsentAllowNegative(eq(1L), eq(150L),
+                eq("COMMISSION_CLAWBACK"), eq("COMMISSION_CLAWBACK"), anyString(), anyString());
+    }
 }

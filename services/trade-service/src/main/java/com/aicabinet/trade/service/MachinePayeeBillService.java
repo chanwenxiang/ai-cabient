@@ -1,12 +1,12 @@
 package com.aicabinet.trade.service;
 
-import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.MachinePayeeBill;
 import com.aicabinet.trade.domain.MachinePositionConfig;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.MachinePayeeBillMapper;
 import com.aicabinet.trade.mapper.MachinePositionConfigMapper;
 import com.aicabinet.trade.support.CommissionParamBounds;
+import com.aicabinet.trade.support.ScheduleZones;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +17,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.YearMonth;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 
@@ -36,7 +35,6 @@ import java.util.Set;
 @Service
 public class MachinePayeeBillService {
     private static final Logger log = LoggerFactory.getLogger(MachinePayeeBillService.class);
-    private static final Set<String> PAID_STATUSES = Set.of("PAID", "COMPLETED");
     /** 电费类型只认这两个值（V356 列注释 + V429 表注释同源；按量档因无计量暂缓）。 */
     private static final Set<String> ELECTRIC_TYPES = Set.of("NONE", "FIXED");
     /** 月电费上限（分）= ¥10,000：数量级防线，口径同 {@link CommissionParamBounds#FIXED_CENTS_MAX}。 */
@@ -68,24 +66,38 @@ public class MachinePayeeBillService {
 
     /** 出某账期（上月）机器账单，返回生成笔数。唯一键幂等，重复执行只补缺失项。 */
     public int generateMonthly(YearMonth month) {
-        List<MachinePositionConfig> configs = configMapper.selectList(
-                Wrappers.<MachinePositionConfig>lambdaQuery()
-                        .eq(MachinePositionConfig::getEnabled, 1));
+        return generateMonthlyForScope(month, null);
+    }
+
+    /** 运营手动出账：按操作者设备范围生成，并留 admin 审计（S9 P2）。 */
+    public int generateMonthly(Long operatorId, YearMonth month) {
+        Set<String> allowed = merchantScopeService.allowedDeviceIds(operatorId);
+        int created = generateMonthlyForScope(month, allowed);
+        auditService.appendLog(operatorId, "MACHINE_PAYEE_BILL_GENERATE", "MACHINE_PAYEE_BILL",
+                month.toString(), "created=" + created);
+        return created;
+    }
+
+    private int generateMonthlyForScope(YearMonth month, Set<String> allowedDeviceIds) {
+        if (allowedDeviceIds != null && allowedDeviceIds.isEmpty()) {
+            return 0;
+        }
+        var query = Wrappers.<MachinePositionConfig>lambdaQuery()
+                .eq(MachinePositionConfig::getEnabled, 1);
+        if (allowedDeviceIds != null) {
+            query.in(MachinePositionConfig::getDeviceId, allowedDeviceIds);
+        }
+        List<MachinePositionConfig> configs = configMapper.selectList(query);
         String billMonth = month.toString();
         int created = 0;
         for (MachinePositionConfig cfg : configs) {
+            if (allowedDeviceIds != null && !allowedDeviceIds.contains(cfg.getDeviceId())) {
+                continue;
+            }
             created += upsertElectricBill(cfg, billMonth);
             created += upsertShareBill(cfg, month, billMonth);
         }
         log.info("machine payee bills generated month={} count={}", billMonth, created);
-        return created;
-    }
-
-    /** 运营手动出账：定时任务无操作者，手动入口必须留 admin 审计（S9 P2）。 */
-    public int generateMonthly(Long operatorId, YearMonth month) {
-        int created = generateMonthly(month);
-        auditService.appendLog(operatorId, "MACHINE_PAYEE_BILL_GENERATE", "MACHINE_PAYEE_BILL",
-                month.toString(), "created=" + created);
         return created;
     }
 
@@ -102,6 +114,7 @@ public class MachinePayeeBillService {
     }
 
     private int upsertShareBill(MachinePositionConfig cfg, YearMonth month, String billMonth) {
+        // CONCURRENCY: 并发出账由唯一索引 uk_machine_bill_month_type (device_id, bill_month, fee_type) 兜底防重。
         int bps = cfg.getShareBps() == null ? 0 : cfg.getShareBps();
         if (bps <= 0) {
             return 0;
@@ -109,14 +122,12 @@ public class MachinePayeeBillService {
         if (exists(cfg.getDeviceId(), billMonth, "SHARE")) {
             return 0;
         }
-        ZoneId zone = ZoneId.of("Asia/Shanghai");
-        Instant from = month.atDay(1).atStartOfDay(zone).toInstant();
-        Instant to = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant();
-        long gmv = orderMapper.findByDeviceIdAndCreatedAtBetween(cfg.getDeviceId(), from, to)
-                .stream()
-                .filter(o -> o.getStatus() != null && PAID_STATUSES.contains(o.getStatus().toUpperCase()))
-                .mapToLong(CabinetOrder::getTotalAmountCents)
-                .sum();
+        Instant from = month.atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
+        Instant to = month.plusMonths(1).atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
+        // 2026-12-03：对齐全仓单一真相源 CommissionBaseCalc.netGmv（含 PARTIAL_REFUNDED 且扣减 refundedCents），
+        // 修复旧实现踢掉 PARTIAL_REFUNDED 整单、对 PAID 金额退款单未扣退款额的问题。
+        long gmv = CommissionBaseCalc.netGmv(
+                orderMapper.findByDeviceIdAndCreatedAtBetween(cfg.getDeviceId(), from, to));
         long share = gmv * bps / 10_000L;
         if (share <= 0) {
             return 0;

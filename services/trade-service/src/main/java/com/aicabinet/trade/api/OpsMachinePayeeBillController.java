@@ -61,8 +61,10 @@ public class OpsMachinePayeeBillController {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "billMonth 须为 YYYY-MM");
         }
-        if (month.isAfter(YearMonth.now())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "billMonth 不能是未来账期");
+        YearMonth currentMonth = YearMonth.now(com.aicabinet.trade.support.ScheduleZones.ZONE);
+        if (!month.isBefore(currentMonth)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "billMonth 须为已结束的历史账期（早于 " + currentMonth + "）");
         }
         return ApiResponse.ok(billService.generateMonthly(operatorId, month));
     }

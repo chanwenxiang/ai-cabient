@@ -416,19 +416,23 @@ public class BalanceRefundService {
      * 余额仅补扣未成功部分，随后复用三段式（PROCESSING → 渠道 → REFUNDED/PARTIAL）。
      */
     public BalanceRefundRequest resumePartialRefund(Long operatorId, long requestId) {
-        // 先取已完成切片快照（续退事务只会追加新切片，不会改动既有行）
-        List<BalanceRefundAllocation> doneBefore = allocationMapper.findByRequestId(requestId);
+        // 2026-12-03：只取此前真正 SUCCEEDED 的切片快照；历史 FAILED 切片已冲回余额，
+        // 若未过滤直接传入 doneBefore，续退再失败时会把首轮 FAILED 金额算进 succeededCents
+        // （导致本次补扣额 reverseCents 算成 0 吞用户余额，且把历史 FAILED 切片改标成 SUCCEEDED）。
+        List<BalanceRefundAllocation> doneBefore = allocationMapper.findByRequestId(requestId).stream()
+                .filter(a -> SLICE_SUCCEEDED.equals(a.getStatus()))
+                .toList();
         List<BalanceRefundAllocation> resumed = self.debitRemainingAndMarkProcessing(requestId);
         BalanceRefundRequest req = requestMapper.selectById(requestId);
         if (req == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "退款申请不存在");
         }
         if (resumed.isEmpty()) {
-            // AU-137：仅当全部切片确认 SUCCEEDED 才置 REFUNDED——旧实现无此防御，
-            // 部分成功+部分失败时 remain=0 会走到这里谎报 REFUNDED（用户损失失败切片金额）
-            boolean allSucceeded = allocationMapper.findByRequestId(requestId).stream()
-                    .allMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
-            if (allSucceeded) {
+            // 2026-12-03：用「无在途切片且 SUCCEEDED 金额合计 >= 申请额」判结案，
+            // 不能用 allMatch(SUCCEEDED)——否则含历史 FAILED 切片的续退成功后会永久卡死在 PARTIAL。
+            List<BalanceRefundAllocation> current = allocationMapper.findByRequestId(requestId);
+            boolean anyProcessing = current.stream().anyMatch(a -> SLICE_PROCESSING.equals(a.getStatus()));
+            if (!anyProcessing && isAmountFullySucceeded(req, current)) {
                 return self.markRefundSuccess(requestId);
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -446,8 +450,10 @@ public class BalanceRefundService {
                                                   List<BalanceRefundAllocation> doneBefore) {
         List<BalanceRefundAllocation> succeeded = new ArrayList<>();
         List<BalanceRefundAllocation> processing = new ArrayList<>();
+        List<BalanceRefundAllocation> unattempted = new ArrayList<>();
         RuntimeException failure = null;
-        for (BalanceRefundAllocation alloc : allocations) {
+        for (int i = 0; i < allocations.size(); i++) {
+            BalanceRefundAllocation alloc = allocations.get(i);
             try {
                 PaymentService.ChannelRefundResult result = paymentService.refundRechargeChannelPartial(
                         alloc.getRechargeOrderId(), alloc.getAmountCents(),
@@ -483,6 +489,11 @@ public class BalanceRefundService {
                 }
                 if (probe == PaymentService.SliceRefundProbe.UNKNOWN) {
                     processing.add(alloc);
+                    // 2026-12-03：UNKNOWN 提前中断后，排在后面的切片从未发往渠道也无 PaymentOperation，
+                    // 必须单独收口标 FAILED 并冲回其扣款，不能留在 PROCESSING 永久悬空。
+                    for (int j = i + 1; j < allocations.size(); j++) {
+                        unattempted.add(allocations.get(j));
+                    }
                     break;
                 }
                 failure = e;
@@ -493,7 +504,9 @@ public class BalanceRefundService {
         }
         if (failure == null) {
             if (!processing.isEmpty()) {
-                return self.markChannelSliceProgress(req.getRequestId(), succeeded);
+                return unattempted.isEmpty()
+                        ? self.markChannelSliceProgress(req.getRequestId(), succeeded)
+                        : self.markChannelSliceProgress(req.getRequestId(), succeeded, unattempted);
             }
             return self.markRefundSuccess(req.getRequestId());
         }
@@ -508,23 +521,63 @@ public class BalanceRefundService {
     @Transactional
     public BalanceRefundRequest markChannelSliceProgress(long requestId,
                                                         List<BalanceRefundAllocation> succeeded) {
+        return markChannelSliceProgress(requestId, succeeded, List.of());
+    }
+
+    /** 渠道处理中与成功切片并存；若有因 UNKNOWN 提前中断而从未发往渠道的尾部切片，只冲回尾部未发切片。 */
+    @Transactional
+    public BalanceRefundRequest markChannelSliceProgress(long requestId,
+                                                        List<BalanceRefundAllocation> succeeded,
+                                                        List<BalanceRefundAllocation> unattempted) {
         // CONCURRENCY: 退款申请行 FOR UPDATE 串行化回调/查单，切片状态用 updateStatusIfCurrent 条件更新。
         BalanceRefundRequest req = requestMapper.selectByIdForUpdate(requestId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "退款申请不存在"));
         for (BalanceRefundAllocation slice : succeeded) {
             allocationMapper.updateStatusIfCurrent(slice.getAllocationId(), SLICE_PROCESSING, SLICE_SUCCEEDED);
         }
+        if (unattempted != null && !unattempted.isEmpty()) {
+            int reverseUnattempted = 0;
+            int reversedCount = 0;
+            String firstRef = null;
+            for (BalanceRefundAllocation slice : unattempted) {
+                if (allocationMapper.updateStatusIfCurrent(
+                        slice.getAllocationId(), SLICE_PROCESSING, SLICE_FAILED) > 0) {
+                    reverseUnattempted += Math.max(0, slice.getAmountCents());
+                    reversedCount++;
+                    if (firstRef == null) {
+                        firstRef = slice.getOutRefundNo() != null
+                                ? slice.getOutRefundNo() : String.valueOf(slice.getAllocationId());
+                    }
+                }
+            }
+            if (reverseUnattempted > 0) {
+                balanceLedgerService.change(req.getUserId(), reverseUnattempted, "BALANCE_REFUND_REVERSAL",
+                        String.valueOf(req.getRequestId()),
+                        "BALANCE_REFUND_REVERSAL:" + req.getRequestNo() + ":U:" + firstRef + ":" + reversedCount,
+                        "余额退款未发起切片冲回 " + req.getRequestNo());
+            }
+        }
         List<BalanceRefundAllocation> current = allocationMapper.findByRequestId(requestId);
-        boolean allSucceeded = !current.isEmpty()
-                && current.stream().allMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
         boolean anyProcessing = current.stream().anyMatch(a -> SLICE_PROCESSING.equals(a.getStatus()));
-        if (allSucceeded) {
+        if (!anyProcessing && isAmountFullySucceeded(req, current)) {
             return self.markRefundSuccess(requestId);
         }
-        req.setStatus(anyProcessing ? STATUS_PROCESSING : STATUS_PARTIAL);
+        boolean anySucceeded = current.stream().anyMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
+        req.setStatus(anyProcessing ? STATUS_PROCESSING : (anySucceeded ? STATUS_PARTIAL : STATUS_FAILED));
         req.setUpdatedAt(Instant.now());
         requestMapper.updateById(req);
         return req;
+    }
+
+    private static boolean isAmountFullySucceeded(BalanceRefundRequest req, List<BalanceRefundAllocation> slices) {
+        if (req == null || req.getAmountCents() <= 0 || slices == null || slices.isEmpty()) {
+            return false;
+        }
+        int succeededCents = slices.stream()
+                .filter(a -> SLICE_SUCCEEDED.equals(a.getStatus()))
+                .mapToInt(BalanceRefundAllocation::getAmountCents)
+                .sum();
+        return succeededCents >= req.getAmountCents();
     }
 
     public boolean hasChannelSlice(String outRefundNo) {
@@ -674,8 +727,8 @@ public class BalanceRefundService {
         req.setFailReason(null);
         req.setUpdatedAt(Instant.now());
         requestMapper.updateById(req);
-        // AU-137：切片行级状态落权威（续退判定不再靠 request 状态推断）
-        allocationMapper.updateStatusByRequestId(requestId, SLICE_SUCCEEDED);
+        // AU-137 + 2026-12-03：仅把在途 PROCESSING 切片推进为 SUCCEEDED，保留历史 FAILED 切片留痕
+        allocationMapper.updateStatusByRequestIdIfCurrent(requestId, SLICE_PROCESSING, SLICE_SUCCEEDED);
         // M01：updateById 忽略 null 列，fail_reason 清列须 wrapper 显式 set(null)
         requestMapper.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<BalanceRefundRequest>lambdaUpdate()
                 .eq(BalanceRefundRequest::getRequestId, req.getRequestId())

@@ -56,6 +56,10 @@ class BalanceRefundResumePlanningTest {
 
     @BeforeEach
     void setUp() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                BalanceRefundRequest.class);
         service = new BalanceRefundService(requestMapper, allocationMapper, accountMapper,
                 rechargeOrderMapper, paymentService, balanceLedgerService, permissionService,
                 auditService, distributedLockService, approvalWorkflowService, systemConfigService,
@@ -171,5 +175,73 @@ class BalanceRefundResumePlanningTest {
 
         verify(balanceLedgerService).change(eq(913L), eq(-600), eq("BALANCE_REFUND"),
                 eq("911"), eq("BALANCE_REFUND_RESUME:BR-911:2"), anyString());
+    }
+
+    /** 2026-12-03：端到端续退再失败——doneBefore 必须只含历史 SUCCEEDED，不能把首轮 FAILED 算进去吞掉本次补扣额。 */
+    @Test
+    void resumePartialRefund_secondFailure_reversesRedebitedAmountAndPreservesFailedSliceStatus() {
+        BalanceRefundRequest r = req();
+        BalanceRefundAllocation s1 = slice(1, "RC-1", 400, "SUCCEEDED");
+        BalanceRefundAllocation s2 = slice(2, "RC-2", 600, "FAILED");
+        List<BalanceRefundAllocation> store = new java.util.ArrayList<>(List.of(s1, s2));
+
+        when(requestMapper.selectByIdForUpdate(911L)).thenReturn(Optional.of(r));
+        when(requestMapper.selectById(911L)).thenReturn(r);
+        when(allocationMapper.findByRequestId(911L)).thenAnswer(inv -> List.copyOf(store));
+        when(allocationMapper.insert(any(BalanceRefundAllocation.class))).thenAnswer(inv -> {
+            BalanceRefundAllocation inserted = inv.getArgument(0);
+            inserted.setAllocationId(3L);
+            store.add(inserted);
+            return 1;
+        });
+        when(allocationMapper.updateStatus(anyLong(), anyString())).thenAnswer(inv -> {
+            long id = inv.getArgument(0);
+            String st = inv.getArgument(1);
+            store.stream().filter(a -> id == a.getAllocationId()).forEach(a -> a.setStatus(st));
+            return 1;
+        });
+        when(rechargeOrderMapper.findRefundablePaidByUser(913L)).thenReturn(List.of(recharge("RC-2", 800, 0)));
+        when(paymentService.refundRechargeChannelPartial(eq("RC-2"), eq(600), anyString(), eq("BR911-S3")))
+                .thenThrow(new RuntimeException("channel rejected again"));
+        when(paymentService.probeChannelRefundAccepted("RC-2", "BR911-S3"))
+                .thenReturn(PaymentService.SliceRefundProbe.NOT_FOUND);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service.resumePartialRefund(1L, 911L));
+
+        // 必须冲回本次补扣的 +600（旧实现因 doneBefore 含 S2 导致 reverseCents = 1000 - (400+600) = 0 吞用户钱）
+        verify(balanceLedgerService).change(eq(913L), eq(600), eq("BALANCE_REFUND_REVERSAL"),
+                eq("911"), eq("BALANCE_REFUND_REVERSAL:BR-911:3"), anyString());
+        assertEquals("SUCCEEDED", s1.getStatus());
+        assertEquals("FAILED", s2.getStatus(), "历史 FAILED 切片绝不得被覆写为 SUCCEEDED");
+        assertEquals("FAILED", store.get(2).getStatus());
+        assertEquals("PARTIAL", r.getStatus());
+    }
+
+    /** 2026-12-03：含历史 FAILED 切片的续退切片走异步确认成功时，必须按 SUCCEEDED 总额结案 REFUNDED 而非卡死在 PARTIAL。 */
+    @Test
+    void confirmChannelSliceSuccess_withHistoricalFailedSlice_completesRequestToRefunded() {
+        BalanceRefundRequest r = req();
+        r.setStatus("PROCESSING");
+        BalanceRefundAllocation s1 = slice(1, "RC-1", 400, "SUCCEEDED");
+        BalanceRefundAllocation s2 = slice(2, "RC-2", 600, "FAILED");
+        BalanceRefundAllocation s3 = slice(3, "RC-2", 600, "PROCESSING");
+        List<BalanceRefundAllocation> store = new java.util.ArrayList<>(List.of(s1, s2, s3));
+
+        when(allocationMapper.findByOutRefundNoForUpdate("BR911-S3")).thenReturn(Optional.of(s3));
+        when(allocationMapper.updateStatusIfCurrent(3L, "PROCESSING", "SUCCEEDED")).thenAnswer(inv -> {
+            s3.setStatus("SUCCEEDED");
+            return 1;
+        });
+        when(requestMapper.selectByIdForUpdate(911L)).thenReturn(Optional.of(r));
+        when(allocationMapper.findByRequestId(911L)).thenAnswer(inv -> List.copyOf(store));
+        when(requestMapper.update(any(), any())).thenReturn(1);
+
+        BalanceRefundRequest finalized = service.confirmChannelSliceSuccess("BR911-S3");
+
+        assertEquals("REFUNDED", finalized.getStatus(), "SUCCEEDED 总额已达 1000，应结案 REFUNDED 而非退回 PARTIAL");
+        verify(allocationMapper).updateStatusByRequestIdIfCurrent(911L, "PROCESSING", "SUCCEEDED");
+        verify(allocationMapper, never()).updateStatusByRequestId(anyLong(), anyString());
+        assertEquals("FAILED", s2.getStatus(), "历史 FAILED 切片审计留痕应保持 FAILED");
     }
 }

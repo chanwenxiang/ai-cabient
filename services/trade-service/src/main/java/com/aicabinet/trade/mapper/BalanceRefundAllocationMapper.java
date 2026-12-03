@@ -22,6 +22,14 @@ public interface BalanceRefundAllocationMapper extends BaseTradeMapper<BalanceRe
                 .set(BalanceRefundAllocation::getStatus, status));
     }
 
+    /** 仅推进当前处于 expectedStatus 的切片，保留历史 FAILED 切片真实审计留痕。 */
+    default int updateStatusByRequestIdIfCurrent(Long requestId, String expectedStatus, String nextStatus) {
+        return update(null, Wrappers.<BalanceRefundAllocation>lambdaUpdate()
+                .eq(BalanceRefundAllocation::getRequestId, requestId)
+                .eq(BalanceRefundAllocation::getStatus, expectedStatus)
+                .set(BalanceRefundAllocation::getStatus, nextStatus));
+    }
+
     /** AU-137：按主键标单条切片状态。 */
     default int updateStatus(Long allocationId, String status) {
         return update(null, Wrappers.<BalanceRefundAllocation>lambdaUpdate()

@@ -165,10 +165,6 @@ public class WarehouseMonthlyCloseService {
             counted = flowStocktakeBySku(nextLabel, wh);
             countedFromFlow = !counted.isEmpty();
         }
-        for (String skuId : counted.keySet()) {
-            bySku.computeIfAbsent(skuId, k -> new Acc());
-        }
-
         // ── 损耗四列归集 ────────────────────────────────────────────────────────────────
         Map<String, Integer> expiredBySku = writeOffBySku(wh, start, end,
                 com.aicabinet.common.constants.WriteOffReasonCategory.EXPIRED);
@@ -176,6 +172,26 @@ public class WarehouseMonthlyCloseService {
                 com.aicabinet.common.constants.WriteOffReasonCategory.DAMAGED);
         Map<String, Integer> guestFlowBySku = flowBySku(periodLabel, wh,
                 ExternalImportTemplate.OP_GUEST_WATER);
+        // 2026-12-03：将期初实盘/外部期初盘点、本期实盘、报损与外部客情流水里的 SKU 全部并入，
+        // 防止无本系统 warehouse_movement 且本期未盘的存量商品从月结表静默消失。
+        for (String skuId : prevCounted.keySet()) {
+            bySku.computeIfAbsent(skuId, k -> new Acc());
+        }
+        for (String skuId : prevFlowStocktake.keySet()) {
+            bySku.computeIfAbsent(skuId, k -> new Acc());
+        }
+        for (String skuId : counted.keySet()) {
+            bySku.computeIfAbsent(skuId, k -> new Acc());
+        }
+        for (String skuId : expiredBySku.keySet()) {
+            bySku.computeIfAbsent(skuId, k -> new Acc());
+        }
+        for (String skuId : rockBySku.keySet()) {
+            bySku.computeIfAbsent(skuId, k -> new Acc());
+        }
+        for (String skuId : guestFlowBySku.keySet()) {
+            bySku.computeIfAbsent(skuId, k -> new Acc());
+        }
         Map<String, Integer> countedFinal = counted;
 
         List<String> skuIds = new ArrayList<>(bySku.keySet());

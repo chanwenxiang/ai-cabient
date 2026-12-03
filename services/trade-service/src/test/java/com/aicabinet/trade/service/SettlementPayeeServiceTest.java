@@ -257,6 +257,37 @@ class SettlementPayeeServiceTest {
         verify(payeeMapper, never()).updateById(any());
     }
 
+    @Test
+    void createAccount_normalizesChannelAndAccountTypeBeforePersistAndResolve() {
+        SettlementPayee payee = payee(1L, "COMPANY", "SUPPLIER", "ACTIVE");
+        payee.setSupplierId("SUP-A");
+        when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
+        when(payeeMapper.findById(1L)).thenReturn(Optional.of(payee));
+        when(accountMapper.selectCount(any())).thenReturn(0L);
+        ArgumentCaptor<SettlementPayeeAccount> inserted = ArgumentCaptor.forClass(SettlementPayeeAccount.class);
+        doAnswer(inv -> {
+            SettlementPayeeAccount saved = inv.getArgument(0);
+            saved.setAccountId(99L);
+            return 1;
+        }).when(accountMapper).insert(inserted.capture());
+
+        SettlementPayeeAccountUpsertRequest dirtyCaseReq = new SettlementPayeeAccountUpsertRequest(
+                1L, " bank ", " company ", " 对公户 ", "6222020202020202020",
+                "工商银行", null, null, null, null, true);
+
+        SettlementPayeeAccountDto dto = service.createAccount(1L, dirtyCaseReq);
+
+        assertEquals("BANK", inserted.getValue().getChannel());
+        assertEquals("COMPANY", inserted.getValue().getAccountType());
+        assertEquals("BANK", dto.channel());
+        assertEquals("COMPANY", dto.accountType());
+
+        when(accountMapper.findById(99L)).thenReturn(Optional.of(inserted.getValue()));
+        SettlementPayeeService.OfflinePayeeSnapshot snap =
+                service.resolveForOffline(1L, 99L, "SUP-A", null, null);
+        assertEquals("BANK", snap.channel());
+    }
+
     private static SettlementPayee payee(Long id, String type, String category, String status) {
         SettlementPayee payee = new SettlementPayee();
         payee.setPayeeId(id);

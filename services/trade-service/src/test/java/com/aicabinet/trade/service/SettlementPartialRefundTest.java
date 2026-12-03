@@ -48,6 +48,7 @@ class SettlementPartialRefundTest {
     @Mock NotificationService notificationService;
 
     SettlementService settlementService;
+    SettlementPartialRefundService partialRefundService;
 
     @BeforeEach
     void setUp() {
@@ -60,7 +61,7 @@ class SettlementPartialRefundTest {
                 null, orderRepository,
                 null, null, null, null, null,
                 orderSupport, null);
-        SettlementPartialRefundService partialRefundService = new SettlementPartialRefundService(
+        partialRefundService = new SettlementPartialRefundService(
                 orderRepository, orderPaymentService, inventoryService, revenueSplitService,
                 couponService, orderSupport, null);
         org.springframework.test.util.ReflectionTestUtils.setField(partialRefundService, "self", partialRefundService);
@@ -499,5 +500,93 @@ class SettlementPartialRefundTest {
         verify(notificationService).notifyRefundAfterCommit(10001L, "O-R", 400, true,
                 RefundResumeService.partialToken("O-R",
                         List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false))));
+    }
+
+    /** 2026-12-03：第 2 笔部分退款走异步确认/故障续跑时，订单已是 PARTIAL_REFUNDED 且 refundedCents 已加本次额，绝不得误判早退。 */
+    @Test
+    void resumeLocalPartialRefund_secondPartialOnAlreadyPartialOrder_executesPrepareAndFinalize() {
+        CabinetOrder order = paidOrder();
+        order.setStatus("PARTIAL_REFUNDED");
+        order.setTotalAmountCents(600);
+        order.setOriginalAmountCents(600);
+        // 第 1 笔退 400，第 2 笔退 SKU-B×1（300）已由 OrderPaymentService 累加到 700
+        order.setRefundedCents(700);
+        order.setLines(new ArrayList<>(List.of(line("SKU-B", "B", 2, 300, "B2"))));
+
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
+        doNothing().when(orderLineRepository).deleteByOrderId(anyString());
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        when(orderPaymentService.isPartialRefundFinalized(eq("O-R"), anyString(), any())).thenReturn(false);
+
+        List<OrderRefundRequest.PartialRefundLine> secondLines =
+                List.of(new OrderRefundRequest.PartialRefundLine("SKU-B", 1, false));
+        String token = RefundResumeService.partialToken("O-R", secondLines);
+
+        var result = partialRefundService.resumeLocalPartialRefund(
+                "O-R", secondLines, false, 300, token);
+
+        assertEquals(300, result.refundedCents());
+        assertEquals("PARTIAL_REFUNDED", result.status());
+        assertEquals(300, order.getTotalAmountCents());
+        assertEquals(1, order.getLines().size());
+        assertEquals(1, order.getLines().get(0).getQuantity());
+        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, false);
+        verify(orderPaymentService).markRefundContextDone("O-R", token);
+    }
+
+    /** 2026-12-03：第 2 笔部分退款退完剩余全部商品走异步续跑时，必须转 REFUNDED 并全额冲分账。 */
+    @Test
+    void resumeLocalPartialRefund_secondPartialClearingRemaining_transitionsToRefunded() {
+        CabinetOrder order = paidOrder();
+        order.setStatus("PARTIAL_REFUNDED");
+        order.setTotalAmountCents(600);
+        order.setOriginalAmountCents(600);
+        order.setRefundedCents(1000);
+        order.setLines(new ArrayList<>(List.of(line("SKU-B", "B", 2, 300, "B2"))));
+
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
+        doNothing().when(orderLineRepository).deleteByOrderId(anyString());
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(true));
+        when(orderPaymentService.isPartialRefundFinalized(eq("O-R"), anyString(), any())).thenReturn(false);
+
+        List<OrderRefundRequest.PartialRefundLine> finalLines =
+                List.of(new OrderRefundRequest.PartialRefundLine("SKU-B", 2, false));
+        String token = RefundResumeService.partialToken("O-R", finalLines);
+
+        var result = partialRefundService.resumeLocalPartialRefund(
+                "O-R", finalLines, false, 600, token);
+
+        assertEquals("REFUNDED", result.status());
+        assertEquals("REFUNDED", order.getStatus());
+        assertEquals(0, order.getTotalAmountCents());
+        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, true);
+        verify(orderPaymentService).markRefundContextDone("O-R", token);
+    }
+
+    /** 2026-12-03：本笔退款上下文已标 DONE 后重放必须幂等早退，不得重复扣行或冲分账。 */
+    @Test
+    void resumeLocalPartialRefund_whenContextAlreadyDone_returnsIdempotently() {
+        CabinetOrder order = paidOrder();
+        order.setStatus("PARTIAL_REFUNDED");
+        order.setTotalAmountCents(300);
+        order.setRefundedCents(700);
+        when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
+        when(orderPaymentService.isPartialRefundFinalized(eq("O-R"), anyString(), any())).thenReturn(true);
+
+        List<OrderRefundRequest.PartialRefundLine> lines =
+                List.of(new OrderRefundRequest.PartialRefundLine("SKU-B", 1, false));
+        String token = RefundResumeService.partialToken("O-R", lines);
+
+        var result = partialRefundService.resumeLocalPartialRefund(
+                "O-R", lines, false, 300, token);
+
+        assertEquals(300, result.refundedCents());
+        assertEquals("PARTIAL_REFUNDED", result.status());
+        verify(orderRepository, never()).findByIdForUpdate(anyString());
+        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean());
     }
 }

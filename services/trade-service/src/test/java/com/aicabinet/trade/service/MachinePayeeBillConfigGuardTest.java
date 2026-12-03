@@ -34,6 +34,7 @@ class MachinePayeeBillConfigGuardTest {
 
     @Mock private MachinePositionConfigMapper configMapper;
     @Mock private MachinePayeeBillMapper billMapper;
+    @Mock private com.aicabinet.trade.mapper.CabinetOrderMapper orderMapper;
     @Mock private MerchantScopeService merchantScopeService;
     @Mock private SettlementPayeeService settlementPayeeService;
 
@@ -43,7 +44,7 @@ class MachinePayeeBillConfigGuardTest {
 
     @BeforeEach
     void setUp() {
-        service = new MachinePayeeBillService(configMapper, billMapper, null, adminAuditService,
+        service = new MachinePayeeBillService(configMapper, billMapper, orderMapper, adminAuditService,
                 merchantScopeService, settlementPayeeService);
         when(settlementPayeeService.resolveForOffline(41L, 42L, null, null, "DEV-1"))
                 .thenReturn(new SettlementPayeeService.OfflinePayeeSnapshot(
@@ -196,5 +197,72 @@ class MachinePayeeBillConfigGuardTest {
         // R16-MA-175：insert-or-update 前必须先拿配置行锁（并发双保存的竞态收口）
         verify(configMapper).findByIdForUpdateRaw("DEV-1");
         verify(configMapper).insert(any(MachinePositionConfig.class));
+    }
+
+    @Test
+    void generateMonthly_usesNetGmvIncludingPartialRefundedAndDeductingRefundsOnPaid() {
+        MachinePositionConfig c = cfg(1000, "NONE", 0L, 1, "场地方");
+        c.setDeviceId("DEV-1");
+        when(configMapper.selectList(any())).thenReturn(java.util.List.of(c));
+        when(billMapper.selectCount(any())).thenReturn(0L);
+
+        com.aicabinet.trade.domain.CabinetOrder partial = new com.aicabinet.trade.domain.CabinetOrder();
+        partial.setStatus("PARTIAL_REFUNDED");
+        partial.setPaidAmountCents(10_000);
+        partial.setTotalAmountCents(8_000);
+        partial.setRefundedCents(2_000);
+
+        com.aicabinet.trade.domain.CabinetOrder paidWithAmountRefund = new com.aicabinet.trade.domain.CabinetOrder();
+        paidWithAmountRefund.setStatus("PAID");
+        paidWithAmountRefund.setPaidAmountCents(5_000);
+        paidWithAmountRefund.setTotalAmountCents(5_000);
+        paidWithAmountRefund.setRefundedCents(1_000);
+
+        com.aicabinet.trade.domain.CabinetOrder fullyRefunded = new com.aicabinet.trade.domain.CabinetOrder();
+        fullyRefunded.setStatus("REFUNDED");
+        fullyRefunded.setPaidAmountCents(3_000);
+        fullyRefunded.setRefundedCents(3_000);
+
+        when(orderMapper.findByDeviceIdAndCreatedAtBetween(any(), any(), any()))
+                .thenReturn(java.util.List.of(partial, paidWithAmountRefund, fullyRefunded));
+
+        int created = service.generateMonthly(java.time.YearMonth.of(2026, 10));
+
+        assertEquals(1, created);
+        ArgumentCaptor<MachinePayeeBill> cap = ArgumentCaptor.forClass(MachinePayeeBill.class);
+        verify(billMapper).insert(cap.capture());
+        // 净 GMV = (10000 - 2000) + (5000 - 1000) + 0 = 12000；10% 分成 = 1200
+        assertEquals(12_000L, cap.getValue().getGmvCents());
+        assertEquals(1_200L, cap.getValue().getAmountCents());
+    }
+
+    @Test
+    void generateMonthly_operatorScoped_onlyGeneratesAllowedDevices() {
+        MachinePositionConfig inScope = cfg(0, "FIXED", 5_000L, 1, "甲");
+        inScope.setDeviceId("DEV-IN");
+        MachinePositionConfig outScope = cfg(0, "FIXED", 5_000L, 1, "乙");
+        outScope.setDeviceId("DEV-OUT");
+        when(merchantScopeService.allowedDeviceIds(9L)).thenReturn(java.util.Set.of("DEV-IN"));
+        when(configMapper.selectList(any())).thenReturn(java.util.List.of(inScope, outScope));
+        when(billMapper.selectCount(any())).thenReturn(0L);
+
+        int created = service.generateMonthly(9L, java.time.YearMonth.of(2026, 10));
+
+        assertEquals(1, created);
+        ArgumentCaptor<MachinePayeeBill> cap = ArgumentCaptor.forClass(MachinePayeeBill.class);
+        verify(billMapper).insert(cap.capture());
+        assertEquals("DEV-IN", cap.getValue().getDeviceId());
+    }
+
+    @Test
+    void controllerGenerate_rejectsCurrentUnfinishedMonth() {
+        com.aicabinet.trade.api.OpsMachinePayeeBillController controller =
+                new com.aicabinet.trade.api.OpsMachinePayeeBillController(service);
+        String current = java.time.YearMonth.now(com.aicabinet.trade.support.ScheduleZones.ZONE).toString();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.generate(current));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(configMapper, never()).selectList(any());
     }
 }

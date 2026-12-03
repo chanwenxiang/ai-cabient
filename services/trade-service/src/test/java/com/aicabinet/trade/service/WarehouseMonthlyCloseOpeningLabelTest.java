@@ -141,4 +141,30 @@ class WarehouseMonthlyCloseOpeningLabelTest {
         assertEquals(42, dto.lines().get(0).openingQty(),
                 "期初应取本期标签 periodLabel 的 42；取到 99 说明又用了 prevLabel");
     }
+
+    /** 2026-12-03：仅存在外部期初盘点或客情用水流水、无系统仓库流水且本期未盘的 SKU 也必须出现在月结表中。 */
+    @Test
+    void closeSheet_includesSkusOnlyInOpeningFlowOrGuestWaterFlow() {
+        when(flowMapper.selectList(any())).thenAnswer(inv -> {
+            AbstractWrapper<?, ?, ?> w = inv.getArgument(0);
+            w.getSqlSegment();
+            String params = String.valueOf(w.getParamNameValuePairs());
+            if (params.contains("GUEST_WATER")) {
+                return List.of(flow(MONTH, "SKU-GUEST", 5));
+            }
+            if (params.contains(MONTH)) {
+                return List.of(flow(MONTH, "SKU-OPEN-ONLY", 18));
+            }
+            return List.of();
+        });
+
+        WarehouseMonthlyCloseDto dto = service.closeSheet(WH, YEAR_MONTH);
+
+        assertEquals(2, dto.lines().size());
+        var guest = dto.lines().stream().filter(l -> "SKU-GUEST".equals(l.skuId())).findFirst().orElseThrow();
+        var openOnly = dto.lines().stream().filter(l -> "SKU-OPEN-ONLY".equals(l.skuId())).findFirst().orElseThrow();
+        assertEquals(5, guest.guestWaterQty());
+        assertEquals(18, openOnly.openingQty());
+        assertEquals(18, openOnly.expectedQty());
+    }
 }

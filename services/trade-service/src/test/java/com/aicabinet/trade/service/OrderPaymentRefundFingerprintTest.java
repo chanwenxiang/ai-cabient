@@ -129,6 +129,26 @@ class OrderPaymentRefundFingerprintTest {
                 OrderPaymentService.refundNotificationKey(prep("O-N", 800, "idem-n", null)));
     }
 
+    @Test
+    void isPartialRefundFinalized_checksDoneContextAcrossComboPayLegs() {
+        Instant now = Instant.now();
+        var lines = List.of(new com.aicabinet.common.dto.OrderRefundRequest.PartialRefundLine("SKU-A", 1, false));
+        var pendingCtx = RefundResumeService.partialContext("O-1", lines, false, 500, "部分退");
+        var doneCtx = new RefundResumeService.OrderRefundContext(
+                pendingCtx.version(), pendingCtx.kind(), pendingCtx.resumeToken(), pendingCtx.orderId(),
+                pendingCtx.restoreInventory(), pendingCtx.refundLines(), pendingCtx.totalCents(),
+                pendingCtx.reason(), "DONE");
+
+        PaymentOperation channel = op("REFUND:O-1:500:L:fp:WECHAT", 400, now);
+        channel.setRefundContextJson(RefundResumeService.orderContextJson(pendingCtx));
+        PaymentOperation balance = op("REFUND:O-1:500:L:fp:BALANCE", 100, now.plusSeconds(1));
+        when(paymentOperationMapper.selectList(any())).thenReturn(List.of(channel, balance));
+        org.junit.jupiter.api.Assertions.assertFalse(service.isPartialRefundFinalized("O-1", "fp", null));
+
+        channel.setRefundContextJson(RefundResumeService.orderContextJson(doneCtx));
+        assertTrue(service.isPartialRefundFinalized("O-1", "fp", null));
+    }
+
     private static OrderPaymentService.OrderRefundPrep prep(String orderId, int refundCents,
                                                             String idemKey,
                                                             RefundResumeService.OrderRefundContext context) {

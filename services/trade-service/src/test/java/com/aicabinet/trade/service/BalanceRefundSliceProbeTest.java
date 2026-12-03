@@ -255,6 +255,44 @@ class BalanceRefundSliceProbeTest {
         assertEquals("PROCESSING", r.getStatus(), "仍有在途片时不得提前转 PARTIAL 重划切片");
     }
 
+    /** 2026-12-03：多切片中段遇 UNKNOWN 中断时，后续从未发往渠道的切片必须标 FAILED 并冲回其扣款，绝不能留在 PROCESSING 永久悬空。 */
+    @Test
+    void probeUnknown_withUnattemptedTrailingSlices_reversesOnlyUnattemptedAndKeepsUnknownProcessing() {
+        BalanceRefundRequest r = req();
+        r.setAmountCents(900);
+        BalanceRefundAllocation s1 = alloc(1L, "RC-1", 300, "BR901-S1");
+        BalanceRefundAllocation s2 = alloc(2L, "RC-2", 300, "BR901-S2");
+        BalanceRefundAllocation s3 = alloc(3L, "RC-3", 300, "BR901-S3");
+
+        when(paymentService.refundRechargeChannelPartial(eq("RC-1"), eq(300), anyString(), eq("BR901-S1")))
+                .thenReturn(new PaymentService.ChannelRefundResult("BR901-S1", "SUCCESS"));
+        when(paymentService.refundRechargeChannelPartial(eq("RC-2"), eq(300), anyString(), eq("BR901-S2")))
+                .thenThrow(new RuntimeException("timeout"));
+        when(paymentService.probeChannelRefundAccepted("RC-2", "BR901-S2"))
+                .thenReturn(PaymentService.SliceRefundProbe.UNKNOWN);
+        when(requestMapper.selectByIdForUpdate(901L)).thenReturn(Optional.of(r));
+        when(allocationMapper.updateStatusIfCurrent(1L, "PROCESSING", "SUCCEEDED")).thenAnswer(inv -> {
+            s1.setStatus("SUCCEEDED");
+            return 1;
+        });
+        when(allocationMapper.updateStatusIfCurrent(3L, "PROCESSING", "FAILED")).thenAnswer(inv -> {
+            s3.setStatus("FAILED");
+            return 1;
+        });
+        when(allocationMapper.findByRequestId(901L)).thenReturn(List.of(s1, s2, s3));
+
+        BalanceRefundRequest out = ReflectionTestUtils.invokeMethod(service, "runChannelSlices",
+                r, List.of(s1, s2, s3), List.of());
+
+        assertEquals("PROCESSING", out.getStatus());
+        assertEquals("SUCCEEDED", s1.getStatus());
+        assertEquals("PROCESSING", s2.getStatus(), "UNKNOWN 切片保持在途等待核对");
+        assertEquals("FAILED", s3.getStatus(), "未发起的尾部切片应标 FAILED");
+        verify(balanceLedgerService).change(eq(903L), eq(300), eq("BALANCE_REFUND_REVERSAL"),
+                eq("901"), eq("BALANCE_REFUND_REVERSAL:BR-901:U:BR901-S3:1"), anyString());
+        verify(paymentService, never()).refundRechargeChannelPartial(eq("RC-3"), anyInt(), anyString(), anyString());
+    }
+
     private BalanceRefundAllocation alloc(long id, String rechargeOrderId, int cents, String outRefundNo) {
         BalanceRefundAllocation a = new BalanceRefundAllocation();
         a.setAllocationId(id);

@@ -456,8 +456,12 @@ public class WalletEngine {
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         "本单冻结不足：可扣 " + held + " 分 < 应付 " + gross + " 分");
             }
-            if (value(account.getBalanceCents()) < gross || value(account.getFrozenCents()) < gross) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "冻结或余额不足");
+            // 2026-12-03：仅校验冻结额（held + frozen >= gross），不再以 balance < gross 阻断——
+            // WA-060 明确放开日扣费/押金扣款/线长佣金冲回的无冻结闸负扣（debitIfAbsentAllowNegative），
+            // 在途提现期间挂账扣费可令 balance < frozen；若此处拦 balance < gross，外部真实打款成功后的
+            // 收尾事务会被 412 回滚（「钱出账、钱包未扣」）。消费冻结后 balance 允许落负以体现欠费挂账。
+            if (value(account.getFrozenCents()) < gross) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "冻结金额不足");
             }
             long balance = value(account.getBalanceCents()) - gross;
             long frozen = value(account.getFrozenCents()) - gross;

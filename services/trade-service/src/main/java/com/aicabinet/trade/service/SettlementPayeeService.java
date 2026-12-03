@@ -157,14 +157,14 @@ public class SettlementPayeeService {
         if (!"ACTIVE".equals(payee.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方已停用，不能新增账户");
         }
-        validateAccount(request, payee.getPayeeType());
+        ValidatedAccount validated = validateAccount(request, payee.getPayeeType());
         SettlementPayeeAccount account = new SettlementPayeeAccount();
         account.setPayeeId(payee.getPayeeId());
-        account.setChannel(request.channel());
-        account.setAccountType(request.accountType());
-        account.setAccountName(request.accountName().trim());
-        account.setAccountNoCipher(cipher.encrypt(request.accountNo().trim()));
-        account.setAccountNoMask(cipher.mask(request.accountNo().trim()));
+        account.setChannel(validated.channel());
+        account.setAccountType(validated.accountType());
+        account.setAccountName(validated.accountName());
+        account.setAccountNoCipher(cipher.encrypt(validated.accountNo()));
+        account.setAccountNoMask(cipher.mask(validated.accountNo()));
         account.setBankName(trimToNull(request.bankName()));
         account.setBankProvince(trimToNull(request.bankProvince()));
         account.setBankCity(trimToNull(request.bankCity()));
@@ -368,13 +368,15 @@ public class SettlementPayeeService {
         }
     }
 
-    private static void validateAccount(SettlementPayeeAccountUpsertRequest request, String payeeType) {
+    private record ValidatedAccount(String channel, String accountType, String accountName, String accountNo) {}
+
+    private static ValidatedAccount validateAccount(SettlementPayeeAccountUpsertRequest request, String payeeType) {
         String channel = requireOne(request.channel(), CHANNELS, "channel");
         String accountType = requireOne(request.accountType(), PAYEE_TYPES, "accountType");
         if (!payeeType.equals(accountType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账户类型必须与收款方类型一致");
         }
-        required(request.accountName(), "accountName", 128);
+        String accountName = required(request.accountName(), "accountName", 128);
         String accountNo = required(request.accountNo(), "accountNo", 128);
         if (accountNo.startsWith("DEMO-ENCRYPTED-PLACEHOLDER")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "演示占位账号不能用于真实收款方档案");
@@ -389,6 +391,7 @@ public class SettlementPayeeService {
         if (bankCode != null && !bankCode.matches("\\d{12}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "联行号须为 12 位数字");
         }
+        return new ValidatedAccount(channel, accountType, accountName, accountNo);
     }
 
     private SettlementPayeeDto toDto(SettlementPayee payee) {
