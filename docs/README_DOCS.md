@@ -51,6 +51,7 @@
 | [GO_LIVE_EXECUTION_PLAN.md](GO_LIVE_EXECUTION_PLAN.md) | 2026-07 上线主计划（**含过时 YOLO 叙述**，文首有勘误） |
 | [CODE_FIX_CHECKLIST.md](CODE_FIX_CHECKLIST.md) | 代码修复清单 |
 | [production-launch-checklist.md](production-launch-checklist.md) | 上线门禁清单 |
+| [PROD_ACCEPTANCE_PLAN_2026-12-03.md](PROD_ACCEPTANCE_PLAN_2026-12-03.md) | **上线收口总清单（现行验收真源）**：单 SKU + ¥0.1 预授权 + 真支付真短信环境下的四端全场景收口计划；含四端覆盖矩阵、三层测试基线、真金预算、跨天/跨月测法、支付宝分层阻塞、通用边界与系统级测试；**上线前除两种免密外全收口** |
 | [three-end-full-audit-2026-09-15.md](three-end-full-audit-2026-09-15.md) | **2026-09-15 三端全面审查（现行审计真源，13 章）** |
 
 ### 历史 P0（2026-07 快照，供对照）
@@ -94,4 +95,4 @@
 
 ---
 
-**索引更新日期**: 2026-09-15
+**索引更新日期**: 2026-12-03
