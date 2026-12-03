@@ -113,6 +113,10 @@ public class SettlementOrderFinalizeService {
             return self.settleAsPending(session, order, e.getMessage(), "CHARGE_FAILED");
         }
         OrderReadModel dto = self.finalizePaidSettlement(session, order, prep.coupon());
+        // 🔴 券核销移到 finalize 事务提交之后（自等待死锁根治，见 markUsedAfterFinalize）：
+        // finalizePaidSettlement 是 REQUIRES_NEW，返回即已提交、cabinet_order 锁已释放，
+        // 此时再核销券不会因 user_coupon.order_id 的 FK 校验去等 cabinet_order 锁。
+        markUsedAfterFinalize(order, prep.coupon());
         // 痕迹收口放在 finalize 事务提交之后：finalize 失败则保持 PENDING 供对账捞取，
         // 绝不出现「痕迹 FINALIZED、本地却没记账」的不可见缺口。
         try {
@@ -123,12 +127,50 @@ public class SettlementOrderFinalizeService {
         return dto;
     }
 
+    /**
+     * 结算收口后的券核销，独立于 {@link #finalizePaidSettlement} 的 REQUIRES_NEW 事务执行。
+     *
+     * <p>为什么拆出来（自等待死锁根治，2026-12-03）：{@code markUsed} 是 REQUIRES_NEW，
+     * 且 {@code user_coupon.order_id} 有 FK 到 {@code cabinet_order.order_id}
+     * （{@code pg_constraint.user_coupon_order_id_fkey}）。若在 finalizePaidSettlement 事务内同步
+     * 调用，本事务已 {@code UPDATE cabinet_order} 持行锁，markUsed 挂起本事务另开事务去
+     * {@code UPDATE user_coupon}，其 FK 校验要读 cabinet_order 行 ⇒ 等本事务释放 ⇒ 自等待死锁。
+     * 移到收口事务提交后执行，父事务锁已释放，不再交叉。
+     *
+     * <p>语义对齐审计批次4（P0-5 降级后的健壮性建议）：券核销失败不回滚已成功扣款——券未核销
+     * 的后果是「券可再次使用」，比整笔结算失败（货款两空需人工）轻；留 HIGH 痕迹交运营处理。
+     */
+    private void markUsedAfterFinalize(CabinetOrder order, CouponService.BestCoupon appliedCoupon) {
+        if (appliedCoupon == null) {
+            return;
+        }
+        try {
+            couponService.markUsed(
+                    order.getUserId(),
+                    appliedCoupon.couponId(),
+                    order.getOrderId(),
+                    order.getDeviceId(),
+                    order.getCouponDiscountCents()
+            );
+        } catch (Exception e) {
+            log.error("coupon markUsed failed after charge orderId={} couponId={}",
+                    order.getOrderId(), appliedCoupon.couponId(), e);
+            opsExceptionService.report("COUPON_MARKUSED_FAILED", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
+                    "券核销失败（扣款已完成）", "orderId=" + order.getOrderId()
+                            + " couponId=" + appliedCoupon.couponId() + " err=" + e.getMessage());
+        }
+    }
+
     /** prepare 结果：未支付时直接带回可返回的 DTO。 */
     record SettlementPrep(CabinetOrder order, CouponService.BestCoupon coupon, OrderReadModel earlyDto) {}
 
     /** 短事务①：落单 + 扣库存 + 绑券（不接触渠道）。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public SettlementPrep prepareSettlement(ShoppingSession session, List<RecognizedItem> items) {
+        // CONCURRENCY: findBySessionId 幂等判重 + deductForOrder 原子扣库存（条件 UPDATE）。
+        // 并发/重投同一 sessionId 时，先到者落单、后到者命中 existing 直接返回，不会重复扣库存。
         // 幂等：并发/重投时已有订单直接返回（旧 settleManual 的重复判定移到这里，
         // 因为它现在不在事务里，读-判-写必须收进 prepare 的短事务）。
         var existing = orderRepository.findBySessionId(session.getSessionId());
@@ -164,36 +206,28 @@ public class SettlementOrderFinalizeService {
         return new SettlementPrep(order, appliedCoupon, null);
     }
 
-    /** 短事务③：钱已到账后的收口（冻结毛额 / 券核销 / 分账 / 会话绑定 / 会员与通知）。 */
+    /**
+     * 短事务③：钱已到账后的收口（冻结毛额 / 券核销 / 分账 / 会话绑定 / 会员与通知）。
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public OrderReadModel finalizePaidSettlement(ShoppingSession session, CabinetOrder order,
                                           CouponService.BestCoupon appliedCoupon) {
+        // CONCURRENCY: REQUIRES_NEW 短事务 + 幂等。prepareSettlement 已落单（按 sessionId 幂等
+        // 判重），本收口事务只做「已收款后果」的增量写，无跨请求共享可变的读-判-写竞争；券核销
+        // 的并发由 CouponService.markUsed 内部 runWithCouponUseLock（Redis 锁）+ findByIdForUpdate
+        // （行锁）保证，且已移出本事务（见 markUsedAfterFinalize）。
         // F-9（CB-057）：钱已收到 ⇒ 立刻冻结毛额。此后 total 会被部分退款摊薄、
         // 被争议改单回写，佣金基数只认这一列，不再跟着 total 漂。
         orderPaymentService.freezePaidAmount(order);
         orderRepository.save(order);
-        if (appliedCoupon != null) {
-            // 审计批次4（P0-5 降级后的健壮性建议）：券核销失败不回滚已成功扣款——
-            // 券未核销的后果是「券可再次使用」，比整笔结算失败（货款两空需人工）轻；
-            // 留 HIGH 痕迹交运营处理。
-            try {
-                couponService.markUsed(
-                        order.getUserId(),
-                        appliedCoupon.couponId(),
-                        order.getOrderId(),
-                        order.getDeviceId(),
-                        order.getCouponDiscountCents()
-                );
-            } catch (Exception e) {
-                log.error("coupon markUsed failed after charge orderId={} couponId={}",
-                        order.getOrderId(), appliedCoupon.couponId(), e);
-                opsExceptionService.report("COUPON_MARKUSED_FAILED", "HIGH",
-                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                                order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
-                        "券核销失败（扣款已完成）", "orderId=" + order.getOrderId()
-                                + " couponId=" + appliedCoupon.couponId() + " err=" + e.getMessage());
-            }
-        }
+        // 🔴 券核销已移出本事务（见 finalizeOrder 的 markUsedAfterFinalize）：markUsed 是
+        //   REQUIRES_NEW，而 user_coupon.order_id 有 FK 到 cabinet_order.order_id
+        //   （pg_constraint.user_coupon_order_id_fkey）——若在本 REQUIRES_NEW 事务内同步调，
+        //   本事务已 UPDATE cabinet_order 持行锁，markUsed 挂起本事务另开事务去 UPDATE
+        //   user_coupon，FK 校验要读 cabinet_order 行 ⇒ 等本事务释放 ⇒ 自等待死锁
+        //   （SettlementComboMatrixE2ETest 组合链 2026-12-03 复现，pg_locks 实证 PID68
+        //   UPDATE cabinet_order idle-in-transaction、PID69 UPDATE user_coupon 等 transactionid）。
+        //   移到 finalize 事务提交后执行：cabinet_order 锁已释放，FK 校验通过。
         // recordSplit 刻意**不**包 try：分账/钱包入账是资金动作，失败必须随本事务整体
         // 回滚（订单已落库、扣款已完成，由对账/补记收敛，不能静默无分账）。
         revenueSplitService.recordSplit(order);

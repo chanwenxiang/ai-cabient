@@ -584,10 +584,50 @@ public class UnpaidOrderService {
             orderPaymentService.chargeOrder(order, requestedChannel);
             finalized = requiresNewTx.execute(status -> finalizeCollected(order.getOrderId()));
         }
+        markUsedAfterCollect(finalized);
         afterCollected(finalized);
     }
 
+    /**
+     * 补扣收口后的券核销，独立于 {@link #finalizeCollected} 的 REQUIRES_NEW 事务执行。
+     *
+     * <p>为什么拆出来（死锁根治，2026-12-03）：{@code markUsed} 是 REQUIRES_NEW，若在
+     * {@code finalizeCollected} 事务内同步调用，父事务仍持 {@code cabinet_order} 行锁时另开
+     * 事务去 {@code SELECT user_coupon ... FOR UPDATE}，两条链对 {@code cabinet_order} /
+     * {@code user_coupon} 的锁序交叉 ⇒ 互相等待死锁（ConsumerE2ETest.f6 补扣链 20:30 复现，
+     * pg_locks 实证）。移到收口事务提交后执行，父事务锁已释放，不再交叉。
+     *
+     * <p>语义对齐 {@code SettlementOrderFinalizeService#finalizePaidSettlement}（R21-1/P0-5）：
+     * 券核销失败不回滚已成功扣款——券残留 UNUSED 的代价轻于整笔结算失败（货款两空需人工），
+     * 留 HIGH 痕迹交运营处理。此处补齐 {@code finalizeCollected} 原本缺失的 try/catch 保护。
+     */
+    private void markUsedAfterCollect(CabinetOrder order) {
+        if (order.getCouponId() == null || order.getCouponDiscountCents() <= 0) {
+            return;
+        }
+        try {
+            couponService.markUsed(
+                    order.getUserId(),
+                    order.getCouponId(),
+                    order.getOrderId(),
+                    order.getDeviceId(),
+                    order.getCouponDiscountCents());
+        } catch (Exception e) {
+            log.error("coupon markUsed failed after collect orderId={} couponId={}",
+                    order.getOrderId(), order.getCouponId(), e);
+            opsExceptionService.report("COUPON_MARKUSED_FAILED", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
+                    "券核销失败（补扣已完成）", "orderId=" + order.getOrderId()
+                            + " couponId=" + order.getCouponId() + " err=" + e.getMessage());
+        }
+    }
+
     private CabinetOrder finalizeCollected(String orderId) {
+        // CONCURRENCY: findByIdForUpdate 行锁 + REQUIRES_NEW 短事务。并发补扣/对账同一 orderId
+        // 时以 cabinet_order 行锁串行化，后到者读到已 PAID 状态即幂等跳过；券核销的并发由
+        // CouponService.markUsed 内部 runWithCouponUseLock（Redis 锁）+ findByIdForUpdate 保证，
+        // 且已移出本事务（见 markUsedAfterCollect）。
         CabinetOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
         order.setStatus("PAID");
@@ -599,14 +639,11 @@ public class UnpaidOrderService {
             orderRepository.clearOrderCouponSelection(
                     order.getOrderId(), order.getTotalAmountCents(), Instant.now());
         }
-        if (order.getCouponId() != null && order.getCouponDiscountCents() > 0) {
-            couponService.markUsed(
-                    order.getUserId(),
-                    order.getCouponId(),
-                    order.getOrderId(),
-                    order.getDeviceId(),
-                    order.getCouponDiscountCents());
-        }
+        // 🔴 券核销已移出本事务（见 chargeAndFinalize / reconcileChargePending 的
+        //   markUsedAfterCollect）：markUsed 是 REQUIRES_NEW，若留在本 REQUIRES_NEW 事务内，
+        //   父事务仍持 cabinet_order 行锁时另开事务锁 user_coupon ⇒ 两表锁序交叉死锁
+        //   （ConsumerE2ETest.f6 补扣链 20:30 复现，pg_locks 实证 PID61 UPDATE cabinet_order
+        //   持 user_coupon RowExclusiveLock，PID62 SELECT user_coupon FOR UPDATE 等事务 ID）。
         revenueSplitService.recordSplit(order);
         unpaidDunningService.onUnpaidCleared(order.getUserId());
         // 渠道成功/自动对账都要释放开门预授权；capture/已释放场景幂等 no-op
@@ -648,6 +685,7 @@ public class UnpaidOrderService {
                 return false;
             }
             CabinetOrder finalized = requiresNewTx.execute(status -> finalizeCollected(orderId));
+            markUsedAfterCollect(finalized);
             afterCollected(finalized);
             return true;
         });

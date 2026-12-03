@@ -5082,6 +5082,10 @@
     {
       "commit": "7f9d75e8",
       "why": "推送前预检自指修复：首页「我的」按钮热区/视觉分离（外层 88rpx 可验）+ 触控不可验基线 267→266（含成因与负向验证）+ 补两条历史 fix 提交白名单。纯门禁校准与登记，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "c1bd981f",
+      "why": "MA-436 将邑网关 WS 会话跨实例 P1 修复（ISSUES.md 已登记）：新增 SingleInstanceGuard（Redis SETNX 抢锁 + 10s 续租 + owner 比对释放）接入 ProductionStartupValidator，第二实例抢不到锁即 fail-loud 拒绝启动，把「scale 后 WS 会话 JVM Map 静默失效」变成「启动即拦」；MA-432 定风险接受（固件不带 secret 服务端无法根治）。单点 P1 修复、不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }

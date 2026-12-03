@@ -2,30 +2,22 @@ package com.aicabinet.trade.e2e;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
-import com.aicabinet.trade.client.DeviceServiceClient;
 import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.service.DemoDataService;
+import com.aicabinet.trade.service.InventoryLotService;
 import com.aicabinet.trade.service.JiangyiDeviceDirectory;
 import com.aicabinet.trade.support.DemoFixture;
 
@@ -61,37 +53,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * + 钱包冲平；部分退 ⇒ 折后式 {@code Σ剩余行 − coupon = total}、gross 不变、分账保份额、
  * 钱包差额 clawback 入账（AU-182）。补扣链腿：低余额 PENDING → 充值 → pay，活动单补扣不占券（MA-039）。
  */
-@Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
 @DisplayName("R17 批2：会员×活动×券组合矩阵 + 退款三面 + 补扣链")
-class SettlementComboMatrixE2ETest {
+class SettlementComboMatrixE2ETest extends AbstractContainerE2ETest {
 
-    @Container
-    @SuppressWarnings("resource")
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("aicabinet_test")
-            .withUsername("test")
-            .withPassword("test");
-
-    @Container
-    @SuppressWarnings("resource")
-    static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
-            .withExposedPorts(6379);
-
+    /**
+     * 本类的专属测试放宽配置（叠加在基类共享的 datasource/redis 之上）：
+     * 预授权闸默认 2000 分会挡「低余额 PENDING」剧本（演示单总额 486 < 2000）⇒ 关闸；
+     * 11 条链同用户连发，默认 20 次/小时建会话限流必撞 ⇒ 放宽；
+     * 风控开门 5 次/小时也会拦第 6 条链（RiskControlService:98）⇒ 放宽。
+     */
     @DynamicPropertySource
-    static void containerProps(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.data.redis.host", redis::getHost);
-        registry.add("spring.data.redis.port", () -> String.valueOf(redis.getMappedPort(6379)));
-        // 预授权闸默认 2000 分会挡「低余额 PENDING」剧本（演示单总额 486 < 2000）⇒ 本矩阵关闸
+    static void matrixProps(DynamicPropertyRegistry registry) {
         registry.add("checkout.preauth-cents", () -> "0");
-        // 11 条链同用户连发，默认 20 次/小时的建会话限流必撞 ⇒ 测试放宽
         registry.add("aicabinet.rate-limit.max-session-creates-per-hour", () -> "200");
-        // 风控开门 5 次/小时也会拦第 6 条链（RiskControlService:98）
         registry.add("aicabinet.risk.max-opens-per-hour", () -> "100");
     }
 
@@ -107,13 +81,33 @@ class SettlementComboMatrixE2ETest {
     private JiangyiDeviceMapper jiangyiDeviceMapper;
     @Autowired
     private JiangyiDeviceDirectory jiangyiDeviceDirectory;
-
-    /** 设备服务未运行：开门指令 mock 成功。 */
-    @MockBean
-    private DeviceServiceClient deviceServiceClient;
+    @Autowired
+    private InventoryLotService inventoryLotService;
 
     @Value("${aicabinet.internal-api.key}")
     private String internalApiKey;
+
+    /** {@link #registerDemoAsJiangyiBound} 本次**真的插进去**的柜号；没插则为 null（见 {@link #restoreDemoJiangyiRegistration()}）。 */
+    private String jiangyiRegisteredDeviceId;
+
+    /**
+     * 用例结束后把演示柜的将邑登记**撤掉**，还原成「非将邑柜」。
+     *
+     * <p>🔴 必须还原（共享容器 2026-12-03）：与 {@code ConsumerE2ETest} 同一套共享库，本类把
+     * 演示柜登记成 BOUND 后若不撤，后续其它 E2E 类的 {@code pickExistingDemoDevice()} 会排除这台柜，
+     * 于是走到新建分支、用常量名「演示智能柜」INSERT，撞 {@code uk_device_name}（V76）。
+     * 实测红线：本类/ {@code MerchantE2ETest.storeManager_deviceDetail} 报
+     * {@code duplicate key value violates unique constraint "uk_device_name"}。
+     */
+    @AfterEach
+    void restoreDemoJiangyiRegistration() {
+        if (jiangyiRegisteredDeviceId == null) {
+            return;
+        }
+        jiangyiDeviceMapper.deleteById(jiangyiRegisteredDeviceId);
+        jiangyiDeviceDirectory.evict(jiangyiRegisteredDeviceId);
+        jiangyiRegisteredDeviceId = null;
+    }
 
     /** 矩阵运行态：一条组合链的落库快照。 */
     private record ComboRun(String combo, String orderId, int gross, int member, int activity,
@@ -480,6 +474,20 @@ class SettlementComboMatrixE2ETest {
     }
 
     private void ensureStock(String deviceId, String skuId, int qty) {
+        // 🔴 共享容器（2026-12-03）：柜一旦被前置测试类的结算链切成「批次台账（lot）」模式，
+        // 购物车可售量就走 device_sku_lot 的批次汇总（availableSellableQuantity → hasLotForSku
+        // → sellableQuantity），此时只写 device_sku_inventory 是无效的（会被 syncAggregateInventory
+        // 用批次和覆盖回旧值）。实测红线：combo=0-0-0 加购 2 件 SKU-MILK-001 报 409「库存不足 当前=1」。
+        // 修法：有批次时走 restoreToBatch 补足（它内部正确维护批次 + syncAggregateInventory 汇总），
+        // 无批次仍走汇总表直写（保持非 lot 模式的轻量）。
+        if (inventoryLotService.hasLotForSku(deviceId, skuId)) {
+            int have = inventoryLotService.sellableQuantity(deviceId, skuId);
+            if (have < qty) {
+                inventoryLotService.restoreToBatch(deviceId, skuId,
+                        "TEST-R17-" + System.currentTimeMillis(), qty - have, "TEST", "e2e-ensureStock");
+            }
+            return;
+        }
         jdbc.update("INSERT INTO device_sku_inventory (device_id, sku_id, quantity, capacity) "
                         + "VALUES (?,?,?,?) ON CONFLICT (device_id, sku_id) "
                         + "DO UPDATE SET quantity = EXCLUDED.quantity",
@@ -581,6 +589,7 @@ class SettlementComboMatrixE2ETest {
             device.setDeviceSn("r17" + Math.abs(deviceId.hashCode()));
             device.setStatus("BOUND");
             jiangyiDeviceMapper.insert(device);
+            jiangyiRegisteredDeviceId = deviceId; // 只有本次插的才由 @AfterEach 撤
         }
         jiangyiDeviceDirectory.evict(deviceId);
     }

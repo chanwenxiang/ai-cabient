@@ -44,6 +44,16 @@ function fail(msg) {
 // 只认 `^\s*@Testcontainers` —— 注释里提到这个词不算（否则「注释里举个例子」就能骗过判据）。
 const JAVA_ANNOTATION = /^[ \t]*@Testcontainers\b/m;
 
+// 抽象基类不算「会被真跑的测试类」：surefire/failsafe 按命名约定执行，抽象类无法实例化，
+// 它承载 @Testcontainers 只是为了让子类继承 `disabledWithoutDocker` 语义（2026-12-03 共享容器
+// AbstractContainerE2ETest 引入）。若把基类也当测试类登记进 GUARDED，会制造「清单里有、但
+// 永远不会真跑」的假条目，违背规则 1 的本意。故扫描时排除 abstract class 声明。
+const ABSTRACT_KEYWORD = /\babstract\s+class\b/;
+function isAbstractClass(src) {
+  // 只认「abstract 与 class 之间无换行」的相邻声明，避免误伤「abstract 出现在注释/字符串」。
+  return ABSTRACT_KEYWORD.test(src);
+}
+
 function walkJava(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -693,7 +703,12 @@ if (sources.length < 10) {
 }
 
 const discovered = sources
-  .filter((f) => JAVA_ANNOTATION.test(readFileSync(f, 'utf8')))
+  .filter((f) => {
+    const src = readFileSync(f, 'utf8');
+    if (!JAVA_ANNOTATION.test(src)) return false;
+    // 抽象基类承载 @Testcontainers 仅供子类继承，本身不会被 surefire/failsafe 执行 ⇒ 不算测试类。
+    return !isAbstractClass(src);
+  })
   .map((f) => relative(root, f).replace(/\\/g, '/'))
   .sort();
 

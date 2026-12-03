@@ -2,27 +2,16 @@ package com.aicabinet.trade.e2e;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
-import com.aicabinet.trade.client.DeviceServiceClient;
 import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.service.DemoDataService;
@@ -64,33 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * （交接书 §4「不碰别的会话的容器/栈」）⇒ 本段以「可重复、随 CI 跑」的 E2E 形态挣得，
  * 活栈复走留在 R11 段 2（届时须先确认无人在用，见 AUTO-RUN-HANDOFF §5）。
  */
-@Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
 @DisplayName("R11 段1：会员单全链路（结算→分账→钱包）四层互证")
-class MemberOrderChainE2ETest {
-
-    @Container
-    @SuppressWarnings("resource")
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("aicabinet_test")
-            .withUsername("test")
-            .withPassword("test");
-
-    @Container
-    @SuppressWarnings("resource")
-    static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
-            .withExposedPorts(6379);
-
-    @DynamicPropertySource
-    static void containerProps(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.data.redis.host", redis::getHost);
-        registry.add("spring.data.redis.port", () -> String.valueOf(redis.getMappedPort(6379)));
-    }
+class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -105,12 +69,30 @@ class MemberOrderChainE2ETest {
     @Autowired
     private JiangyiDeviceDirectory jiangyiDeviceDirectory;
 
-    /** 设备服务未运行：开门指令 mock 成功，避免会话创建时远程调用失败回滚。 */
-    @MockBean
-    private DeviceServiceClient deviceServiceClient;
-
     @Value("${aicabinet.internal-api.key}")
     private String internalApiKey;
+
+    /** {@link #registerDemoAsJiangyiBound} 本次**真的插进去**的柜号；没插则为 null（见 {@link #restoreDemoJiangyiRegistration()}）。 */
+    private String jiangyiRegisteredDeviceId;
+
+    /**
+     * 用例结束后把演示柜的将邑登记**撤掉**，还原成「非将邑柜」。
+     *
+     * <p>🔴 必须还原（共享容器 2026-12-03）：与 {@code ConsumerE2ETest} 同一套共享库，本类把
+     * 演示柜登记成 BOUND 后若不撤，后续其它 E2E 类的 {@code pickExistingDemoDevice()} 会排除这台柜，
+     * 于是走到新建分支、用常量名「演示智能柜」INSERT，撞 {@code uk_device_name}（V76）。
+     * 实测红线：{@code MerchantE2ETest.storeManager_deviceDetail} / {@code SettlementComboMatrixE2ETest}
+     * 报 {@code duplicate key value violates unique constraint "uk_device_name"}。
+     */
+    @AfterEach
+    void restoreDemoJiangyiRegistration() {
+        if (jiangyiRegisteredDeviceId == null) {
+            return;
+        }
+        jiangyiDeviceMapper.deleteById(jiangyiRegisteredDeviceId);
+        jiangyiDeviceDirectory.evict(jiangyiRegisteredDeviceId);
+        jiangyiRegisteredDeviceId = null;
+    }
 
     @Test
     void memberOrder_settlesOnceAndMoneyClosesAcrossFourLayers() throws Exception {
@@ -355,6 +337,7 @@ class MemberOrderChainE2ETest {
             device.setDeviceSn("r11" + Math.abs(deviceId.hashCode()));
             device.setStatus("BOUND");
             jiangyiDeviceMapper.insert(device);
+            jiangyiRegisteredDeviceId = deviceId; // 只有本次插的才由 @AfterEach 撤
         }
         jiangyiDeviceDirectory.evict(deviceId);
     }

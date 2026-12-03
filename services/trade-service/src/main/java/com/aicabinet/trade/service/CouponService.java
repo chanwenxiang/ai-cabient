@@ -801,8 +801,13 @@ public class CouponService {
     // 用 try/catch 调本方法做「券核销失败不回滚主资金」的副操作。若本方法保持 REQUIRED，
     // 内层并发过期/已核销抛 409 会先把共享物理事务标成 rollback-only，外层 catch 兜住后
     // 提交仍炸 UnexpectedRollbackException，把 freezePaidAmount/recordSplit/会话绑定整笔回滚
-    // （钱扣了、分账没了）。改 REQUIRES_NEW 挂起外层另开事务，内部异常不毒化外层；
-    // user_coupon.order_id 是普通字段（无 FK 到 cabinet_order），独立事务不会 FK violation。
+    // （钱扣了、分账没了）。改 REQUIRES_NEW 挂起外层另开事务，内部异常不毒化外层。
+    // 🔴 修正（2026-12-03）：user_coupon.order_id 实际**有** FK 到 cabinet_order.order_id
+    //   （V66__coupon_promotion_system.sql:58 建表时内联 REFERENCES，pg_constraint 系统命名
+    //   user_coupon_order_id_fkey）——旧注释「无 FK」是错的。因此本 REQUIRES_NEW 事务若在
+    //   父事务仍持 cabinet_order 行锁时执行，UPDATE user_coupon 的 FK 校验会去等父事务的
+    //   cabinet_order 锁 ⇒ 自等待死锁。故调用方（SettlementOrderFinalizeService.finalizeOrder /
+    //   UnpaidOrderService.chargeAndFinalize）必须把 markUsed 放到收口事务**提交后**再调。
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markUsed(Long userId, Long couponId, String orderId, String deviceId, int discountCents) {
         runWithCouponUseLock(couponId, () -> {

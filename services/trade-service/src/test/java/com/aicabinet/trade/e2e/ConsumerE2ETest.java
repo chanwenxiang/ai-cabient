@@ -7,23 +7,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import com.aicabinet.common.enums.SessionState;
-import com.aicabinet.trade.client.DeviceServiceClient;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.domain.ShoppingSession;
@@ -61,32 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 演示柜登记为 {@code jiangyi_device} BOUND → 关门停在 RECOGNIZING →
  * {@code POST /internal/v1/vision/edge-results} 带识别明细才结案。
  */
-@Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-class ConsumerE2ETest {
-
-    @Container
-    @SuppressWarnings("resource") // lifecycle owned by Testcontainers JUnit extension
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("aicabinet_test")
-            .withUsername("test")
-            .withPassword("test");
-
-    @Container
-    @SuppressWarnings("resource") // lifecycle owned by Testcontainers JUnit extension
-    static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
-            .withExposedPorts(6379);
-
-    @DynamicPropertySource
-    static void containerProps(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("spring.data.redis.host", redis::getHost);
-        registry.add("spring.data.redis.port", () -> String.valueOf(redis.getMappedPort(6379)));
-    }
+class ConsumerE2ETest extends AbstractContainerE2ETest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -96,10 +59,6 @@ class ConsumerE2ETest {
 
     @Value("${aicabinet.internal-api.key}")
     private String internalApiKey;
-
-    /** 设备服务未运行：开门指令直接 mock 成功，避免会话创建时远程调用失败回滚。 */
-    @MockBean
-    private DeviceServiceClient deviceServiceClient;
 
     @Autowired
     private CabinetOrderMapper cabinetOrderMapper;

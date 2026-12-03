@@ -9,7 +9,7 @@
  *   node scripts/check-docker-tests-guarded.test.mjs
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-docker-tests-guarded.test]';
@@ -45,7 +45,7 @@ for (const [, rel, block] of entries) {
     missing++;
     continue;
   }
-  if (!readFileSync(abs, 'utf8').includes('@Testcontainers')) notTestcontainers++;
+  if (!hasTestcontainersOrInherits(abs)) notTestcontainers++;
 }
 assert(badJob === 0, `有 ${badJob} 条登记缺少合法 job（integration/build）`);
 assert(thinWhy === 0, `有 ${thinWhy} 条登记的 why 依据短于 20 字（空话登记=假守卫）`);
@@ -54,6 +54,23 @@ assert(
   notTestcontainers === 0,
   `有 ${notTestcontainers} 条登记的目标类不带 @Testcontainers（不是 Docker 依赖用例，不该占位）`
 );
+
+/**
+ * 判据（check-docker-tests-guarded.mjs）的「发现列表」只认**文件自身行首**的
+ * {@code @Testcontainers}，而 e2e/*E2ETest.java 靠继承 {@code AbstractContainerE2ETest}
+ * 基类获得注解（基类带 {@code @Testcontainers(disabledWithoutDocker=true)}）——
+ * 子类文件里没有这个字面量。夹具若只查文件自身，会把这类「靠继承获得 Docker 依赖」的
+ * 合法用例误判成「普通测试塞进 GUARDED 占位」。故这里放宽：文件自身不含时，解析其
+ * {@code extends X} 并在同目录找 X.java，基类含注解即视为合法。
+ */
+function hasTestcontainersOrInherits(abs) {
+  const own = readFileSync(abs, 'utf8');
+  if (own.includes('@Testcontainers')) return true;
+  const m = /class\s+\w+\s+extends\s+([A-Za-z0-9_]+)/.exec(own);
+  if (!m) return false;
+  const parent = join(dirname(abs), `${m[1]}.java`);
+  return existsSync(parent) && readFileSync(parent, 'utf8').includes('@Testcontainers');
+}
 
 // 本批新增条目（CB-086 欠款账龄查询）：正向用例，退成未登记/写错 job 都要红
 const mine = entries.find(([, rel]) => rel.endsWith('WalletArrearsSqlIT.java'));
