@@ -5094,6 +5094,14 @@
     {
       "commit": "6058a791",
       "why": "E2E 测试限流/风控阈值放宽到共享容器基类（根治开门 429）：把 RiskControlService 开门风控 maxOpensPerHour 与 ApiRateLimitService 各限流阈值统一上移到 AbstractContainerE2ETest 的 @DynamicPropertySource（各 1000），删除 SettlementComboMatrixE2ETest 重复放宽。纯测试基建修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "3249d44a",
+      "why": "R11 会员链 E2E 充值提到 500 元（根治储值等级重算降级致 member=0）：充值 200 < SILVER min_recharge=500，refreshLevelOnRecharge 重算把测试硬设的 SILVER 打回 NORMAL，结算无会员折扣 ⇒ MA-029 非零断言红。充到 500 元让等级靠「储值即升级」真实达标。纯测试修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "32f3a6aa",
+      "why": "R17 矩阵测试补活动价清理 + 补登 6058a791 白名单：SettlementComboMatrixE2ETest 补 @AfterEach 把 seed 的活动价置回 DRAFT（共享容器残留会污染后续 MemberOrderChainE2ETest 会员单）。纯测试修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }
