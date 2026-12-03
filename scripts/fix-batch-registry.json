@@ -5062,6 +5062,14 @@
     {
       "commit": "966664a9",
       "why": "三审遗留修复与真库验证收口：① OpsExceptionService 增 dedupScope 重载避开 V215 order_id 外键，商户/线长 failSingleStalePaying 接异常卡点并抑制重复审计，同步 SysDictBootstrap 与 todo-list.test.ts；② 月结调整单 seq 计数修正为 billNo + sourceId=orderId；③ 回调/查单终态失败补传 channelRejected=true；④ 服务号桥接确认页改 POST 表单 + 浏览器 CSRF Cookie + 原子消费原票，双端改用 API_BASE_URL/origin 严格前缀，重生成 openapi.ts 并登记 S9；⑤ 分账欠账重放逐行隔离 + check-admin-artifact-pairing 吞错修复；配 3 份真库 PostgreSQL/Redis 集成测试。不属既有审计报告批次，故入白名单带理由"
+    },
+    {
+      "commit": "48a244b7",
+      "why": "外部评审第三轮 7 处发现（退款续跑早退/余额切片/提现负扣/机器账单口径/佣金累计/收款方归一化/月结并 SKU），改动由评审方在本地完成、本次代为提交；7 条均已补定向单测，属跨模块资金修复，故入白名单带理由"
+    },
+    {
+      "commit": "6b581562",
+      "why": "绑定页回退误导 UX 修正（真机 10:00 实测：成功后按返回重载已消费票据显示「绑定未完成」）：标题中性化 + 回退提示 + 同步断言；不改绑定语义与票据一次性"
     }
   ]
 }
