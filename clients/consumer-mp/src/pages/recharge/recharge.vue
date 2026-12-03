@@ -9,10 +9,17 @@
 
       <view class="refund-entry">
         <text class="refund-title">申请退余额</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="refund-hint"
+          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7 个工作日到账。</text
+        >
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="refund-hint"
           >仅可退回仍对应微信/支付宝充值的可用余额；审核通过后原路退回，一般 1–7
           个工作日到账。</text
         >
+        <!-- #endif -->
         <view class="refund-row">
           <input
             class="refund-input"
@@ -518,6 +525,13 @@ async function loadConfig() {
       wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
       wechatPayLive: cfg?.wechatPayLive
     });
+    // #ifdef MP-ALIPAY
+    // R21-支付宝：对称清零微信变量（对齐上方 #ifndef MP-ALIPAY 清支付宝变量的写法）。
+    // 支付宝端微信支付按钮已被 #ifndef MP-ALIPAY 编掉，wechatPayLive 留着只会污染
+    // 「暂未开通在线充值」提示的跨端判断（!wechatPayLive 恒 false ⇒ 有金额却无按钮）。
+    wechatPayLive.value = false;
+    wechatRechargeEnabled.value = false;
+    // #endif
   } catch {
     mockEnabled.value = false;
     rechargeMaxCents.value = 500_000;

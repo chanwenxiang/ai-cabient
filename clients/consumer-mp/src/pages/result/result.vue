@@ -51,7 +51,12 @@
           ><text class="balance-caption">扣款后余额</text
           ><text class="balance-number strong">{{ fmtMoney(order.balanceAfterCents) }}</text></view
         >
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="trial-note">账户余额仅供参考；免密支付以支付宝账单为准</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="trial-note">账户余额仅供参考；免密支付以微信/支付宝账单为准</text>
+        <!-- #endif -->
       </view>
 
       <view class="card">

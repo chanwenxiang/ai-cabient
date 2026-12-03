@@ -345,12 +345,13 @@ async function onSignAlipay() {
   try {
     const res = await consumerApi.signAlipayAgreement();
     if (res.pending && res.signFormHtml) {
-      // 🔴 平台边界（成因对齐 verify.vue 同款兜底）：支付宝签约页只能在支付宝环境打开，
-      // 微信小程序无法跳转（平台封锁）⇒ 生产（live/pending）时绝不能报「已开通」。
+      // 兜底：后端返回的 signFormHtml 是支付宝 H5 签约表单，只能在支付宝 H5/内嵌浏览器
+      // 用 <form> 自动提交打开。微信小程序（平台封锁）与支付宝小程序（无 document/Blob）
+      // 都消费不了它。支付宝免密代扣资质接入中，暂以「余额预授权开门」兜底，等资质就绪
+      // 后改走 my.tradePay 周期扣款签约（小程序原生能力）。
       await showConfirm({
-        title: '请在支付宝内开通',
-        content:
-          '支付宝免密需在支付宝扫柜码进入后开通（不做支付宝小程序）。当前环境无法跳转签约页。',
+        title: '支付宝免密暂未开放',
+        content: '支付宝免密代扣正在接入中，暂未开放签约。当前可先充值余额，用余额预授权开门。',
         showCancel: false
       });
       account.value = await consumerApi.account();

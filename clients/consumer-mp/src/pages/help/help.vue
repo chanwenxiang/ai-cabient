@@ -28,6 +28,7 @@
           send-message-* + show-message-card 让用户可把「帮助中心」卡片发给客服定位场景。
           🔴 H5 无此能力 ⇒ isMpWeixin 隐藏（同 M-P2-14 口径）。
         -->
+        <!-- #ifdef MP-WEIXIN -->
         <button
           v-if="isMpWeixin"
           class="support-row support-row--contact"
@@ -45,6 +46,7 @@
           </view>
           <view class="support-action">进入会话</view>
         </button>
+        <!-- #endif -->
         <view
           v-if="supportEmail"
           class="support-row"
@@ -187,7 +189,9 @@ const faqs = [
   },
   {
     q: '如何扣款？会不会多扣？',
-    a: '优先使用微信/支付宝免密；未开通时可使用账户余额兜底。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
+    a: isMpAlipay
+      ? '优先使用支付宝免密；未开通时可使用账户余额兜底。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
+      : '优先使用微信/支付宝免密；未开通时可使用账户余额兜底。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
   },
   {
     q: '如何申请退款？',

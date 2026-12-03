@@ -161,5 +161,6 @@ export function payReadyHint(
   }
   if (acc.passwordFreeReady) return '已开通免密支付';
   if (availableCents(acc) >= preauthCents) return `可用余额可预授权开门（约 ¥${needYuan}）`;
-  return `请开通微信/支付宝免密，或充值可用余额至 ¥${needYuan} 以上`;
+  // 渠道兜底（非 WECHAT/ALIPAY）：用中性「免密支付」表述，避免支付宝端露出「微信」字样。
+  return `请开通免密支付，或充值可用余额至 ¥${needYuan} 以上`;
 }

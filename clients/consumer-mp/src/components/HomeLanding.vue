@@ -22,7 +22,10 @@
           data-testid="landing-mine-entry"
           @click="$emit('mine')"
         >
-          我的
+          <view class="landing-mine-icon" aria-hidden="true">
+            <view class="landing-mine-head" />
+            <view class="landing-mine-body" />
+          </view>
         </view>
       </view>
 
@@ -118,9 +121,6 @@
           </view>
           <text class="scan-cta-title">{{ opening ? '正在开门…' : '扫码开门' }}</text>
         </button>
-        <!-- #ifdef MP-ALIPAY -->
-        <text class="alipay-scan-hint">扫码开门 · 关门自动结算</text>
-        <!-- #endif -->
         <!-- 扩展功能 consumer.coupon_entry.enabled：券包入口前置到首页；默认关闭 ⇒ 不渲染 -->
         <view
           v-if="couponEntryVisible"
@@ -152,6 +152,18 @@
       <!-- #ifndef MP-ALIPAY -->
       <view class="landing-score">
         <pay-score-tag variant="slogan" show-score tone="light" />
+      </view>
+      <!-- #endif -->
+      <!--
+        支付宝端底部品牌标语（对齐微信端支付分标语位与文案格式）：芝麻先享（动态金额
+        模式）对标微信支付分「先享后付」。准入门槛同为 550 分（芝麻信用 550 分及以上，
+        与微信支付分 550 分门槛一致，见人民银行征信局报告/人民日报客户端）。
+        芝麻先享尚未开通（卡服务商解约），此处先放纯文字占位，等开通 + 拿到官方 logo
+        后补图标（同微信 payscore-logo 的官方切图口径）。
+      -->
+      <!-- #ifdef MP-ALIPAY -->
+      <view class="landing-score">
+        <text class="zhima-slogan">芝麻先享 | 550分及以上优享</text>
       </view>
       <!-- #endif -->
     </view>
@@ -349,18 +361,35 @@ export default {
 }
 .landing-mine {
   position: absolute;
-  right: 0;
-  min-width: 104rpx;
-  padding: 14rpx 24rpx;
+  right: 8rpx;
+  width: 76rpx;
+  height: 76rpx;
   box-sizing: border-box;
-  border-radius: 999rpx;
+  border-radius: 50%;
   background: var(--on-deep-fill);
   border: 1rpx solid var(--on-deep-border);
-  color: var(--white, #ffffff);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  text-align: center;
-  line-height: 1.2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 方案 A：圆底 + 白色人形图标（头 + 身体），替代原「我的」文字胶囊，更简洁不抢扫码焦点 */
+.landing-mine-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.landing-mine-head {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background: var(--white, #ffffff);
+}
+.landing-mine-body {
+  width: 40rpx;
+  height: 20rpx;
+  margin-top: 6rpx;
+  border-radius: 20rpx 20rpx 0 0;
+  background: var(--white, #ffffff);
 }
 .landing-head {
   flex-shrink: 0;
@@ -392,13 +421,13 @@ export default {
   padding: 0;
   background: transparent;
 }
-.alipay-scan-hint {
-  margin-top: 22rpx;
-  /* 语义令牌替代裸 rgba(255,255,255,.86)，与同文件白字一致（ui-barehex 棘轮只减不增） */
+/* 支付宝端底部品牌标语：白字、与微信支付分标语同位置同调性（深色照片底） */
+.zhima-slogan {
   color: var(--white, #ffffff);
   font-size: 24rpx;
   line-height: 34rpx;
   text-align: center;
+  letter-spacing: 1rpx;
 }
 
 .landing-action {

@@ -1,4 +1,5 @@
 <template>
+  <!-- #ifdef MP-WEIXIN -->
   <view
     class="ps-tag"
     :class="[
@@ -14,6 +15,11 @@
     <text v-if="showScore" class="ps-tag__score">{{ scoreText }}</text>
     <text v-else class="ps-tag__biz">{{ bizText }}</text>
   </view>
+  <!-- #endif -->
+  <!-- #ifndef MP-WEIXIN -->
+  <!-- 微信支付分是微信专属品牌：支付宝等其它端渲染空，避免品牌/竞品泄漏进产物。 -->
+  <view v-if="false" />
+  <!-- #endif -->
 </template>
 
 <script setup lang="ts">

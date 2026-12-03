@@ -97,7 +97,7 @@
           >余额不足？去充值</view
         >
         <text v-if="devTools" class="hint"
-          >当前为体验开通流程；正式环境将跳转微信/支付宝签约。</text
+          ><!-- #ifdef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转支付宝签约。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信/支付宝签约。<!-- #endif --></text
         >
         <text v-if="err" class="err">{{ err }}</text>
       </view>
@@ -296,9 +296,8 @@ async function onSignAlipay() {
         return;
       }
       await showConfirm({
-        title: '请在支付宝内开通',
-        content:
-          '支付宝免密需在支付宝扫柜码进入后开通（不做支付宝小程序）。当前环境无法跳转签约页。',
+        title: '支付宝免密暂未开放',
+        content: '支付宝免密代扣正在接入中，暂未开放签约。当前可先充值余额，用余额预授权开门。',
         showCancel: false
       });
       account.value = await consumerApi.account();

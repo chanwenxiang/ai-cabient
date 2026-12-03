@@ -15,6 +15,7 @@
     <app-nav-bar title="消息中心" />
     <app-underline-tabs layout="scroll" :items="msgTabItems" :value="filter" @change="onMsgTab" />
     <view class="page-body">
+      <!-- #ifdef MP-WEIXIN -->
       <view v-if="showSubscribeBanner && !officialConfigured" class="subscribe-banner">
         <view class="subscribe-copy">
           <text class="subscribe-title">开启微信消息提醒</text>
@@ -39,6 +40,7 @@
           </button>
         </view>
       </view>
+      <!-- #endif -->
 
       <view v-if="pendingCount > 0" class="todo-banner" @click="goPendingOrders">
         <view class="todo-copy">

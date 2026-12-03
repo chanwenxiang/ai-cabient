@@ -440,9 +440,47 @@ const profileSub = computed(() => {
   return '已登录';
 });
 const nicknameBusy = ref(false);
-/** 微信昵称自助编辑（L2-身份展示）：系统弹窗输入，保存后整份刷新账户。 */
+/** 昵称自助编辑（L2-身份展示）：弹窗输入，保存后整份刷新账户。 */
 async function onEditNickname() {
   if (!authed.value || nicknameBusy.value) return;
+  let confirmed = false;
+  let nickname = '';
+  // #ifdef MP-ALIPAY
+  // 支付宝端 uni.showModal 不支持 editable（弹不出输入框），改用 my.prompt（带输入框对话框）。
+  // 用 getRuntimeApi 安全取 my（与 consumer-api.ts 的 alipayAuthCode 同规范），避免直接引用全局对象。
+  const myApi = getRuntimeApi('my') as
+    | {
+        prompt?: (o: {
+          title?: string;
+          message?: string;
+          placeholder?: string;
+          okButtonText?: string;
+          cancelButtonText?: string;
+          success?: (r: { ok?: boolean; inputValue?: string }) => void;
+          fail?: () => void;
+        }) => void;
+      }
+    | undefined;
+  const alipayRes = await new Promise<{ ok?: boolean; inputValue?: string }>((resolve) => {
+    const prompt = myApi?.prompt;
+    if (typeof prompt !== 'function') {
+      resolve({ ok: false });
+      return;
+    }
+    prompt({
+      title: '设置昵称',
+      message: '1-20 个字符',
+      placeholder: '1-20 个字符',
+      okButtonText: '保存',
+      cancelButtonText: '取消',
+      success: resolve,
+      fail: () => resolve({ ok: false })
+    });
+  });
+  confirmed = !!alipayRes.ok;
+  nickname = String(alipayRes.inputValue || '').trim();
+  // #endif
+  // #ifndef MP-ALIPAY
   const res = await new Promise<UniApp.ShowModalRes>((resolve) => {
     uni.showModal({
       title: '设置昵称',
@@ -453,8 +491,10 @@ async function onEditNickname() {
       fail: () => resolve({ confirm: false, cancel: true, content: '' } as UniApp.ShowModalRes)
     });
   });
-  const nickname = String(res.content || '').trim();
-  if (!res.confirm || !nickname) return;
+  confirmed = res.confirm;
+  nickname = String(res.content || '').trim();
+  // #endif
+  if (!confirmed || !nickname) return;
   nicknameBusy.value = true;
   try {
     await consumerApi.updateNickname(nickname);

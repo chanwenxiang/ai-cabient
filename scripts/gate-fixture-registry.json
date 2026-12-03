@@ -75,6 +75,7 @@
     "check-mp-payscore-copywriting.mjs": "scripts/devops/verify-mp-payscore-copywriting-gate.mjs",
     "check-outbound-remainder-ledger.mjs": "scripts/devops/verify-outbound-remainder-gate.mjs",
     "check-alipay-shell-gate.mjs": "scripts/devops/verify-alipay-shell-gate.mjs",
+    "check-alipay-mp-leak.mjs": "scripts/devops/verify-alipay-mp-leak.mjs",
     "check-merchant-me-gated-load.mjs": "scripts/devops/verify-merchant-me-gated-load.mjs",
     "check-session-refresh-contract.mjs": "scripts/devops/verify-session-refresh-contract.mjs",
     "check-placement-event-auth-contract.mjs": "scripts/devops/verify-placement-event-auth-contract.mjs",

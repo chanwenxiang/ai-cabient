@@ -1,0 +1,162 @@
+/**
+ * check-alipay-mp-leak 门禁的负向验证（铁律 75：门禁判据必须能红）。
+ *
+ * 三态同 verify-alipay-shell-gate：⓪ 基线绿 → ① 逐条注入真违规（每条单独挣红）
+ * → ② 还原绿 → ③ 主入口严格档 + 沙箱已删。全程只写沙箱副本，不碰真实 dist 产物。
+ *
+ * 因为 mp-alipay 产物是 gitignore 的（CI 不构建、本机才可能有），负向验证**不依赖
+ * 真实产物**：用沙箱目录构造最小产物树，喂给 checkLeak 纯函数 + 主入口严格档。
+ * 锚点失配 = 抛错（探针与判据脱钩必须重新对准）。
+ *
+ * 用法：node scripts/devops/verify-alipay-mp-leak.mjs
+ */
+import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { runAsync } from '../lib/async-spawn.mjs';
+import { checkLeak } from '../check-alipay-mp-leak.mjs';
+
+const ROOT = resolve(import.meta.dirname, '..', '..');
+const GATE_REL = 'scripts/check-alipay-mp-leak.mjs';
+const SANDBOX = resolve(ROOT, '.tmp', `alipay-mp-leak-${process.pid}`);
+
+function mk(rel, content) {
+  const p = join(SANDBOX, rel);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, content, 'utf8');
+  return p;
+}
+
+/** 构造一个「干净」的最小产物树：8 个无泄漏 axml + 无泄漏 app.json。 */
+function buildCleanTree() {
+  if (existsSync(SANDBOX)) rmSync(SANDBOX, { recursive: true, force: true });
+  mkdirSync(SANDBOX, { recursive: true });
+  mk('app.json', JSON.stringify({ pages: ['pages/index/index'], window: {} }));
+  for (let i = 0; i < 8; i += 1) {
+    mk(`pages/p${i}/p${i}.axml`, `<view class="page">支付宝端内容 ${i}</view>\n`);
+  }
+}
+
+/** 读取沙箱当前产物树的 axml 内容 + app.json。 */
+function sandboxAxmls() {
+  const axmls = [];
+  (function walk(dir) {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.axml')) {
+        axmls.push({ rel: basename(p), text: readFileSync(p, 'utf8') });
+      }
+    }
+  })(SANDBOX);
+  const appJsonPath = join(SANDBOX, 'app.json');
+  return {
+    axmls,
+    appJson: existsSync(appJsonPath) ? readFileSync(appJsonPath, 'utf8') : null,
+    hasDist: true
+  };
+}
+
+async function runGate() {
+  const r = await runAsync(process.execPath, [resolve(ROOT, GATE_REL), SANDBOX], { cwd: ROOT });
+  if (r.spawnError) throw new Error(`门禁子进程起不来（${r.spawnError}）`);
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+const INJECTS = [
+  {
+    name: 'axml 模板泄漏「微信」',
+    inject: () => {
+      writeFileSync(
+        join(SANDBOX, 'pages', 'p0', 'p0.axml'),
+        `<view>请开通微信支付分</view>\n`,
+        'utf8'
+      );
+    },
+    expect: '微信'
+  },
+  {
+    name: 'axml 模板泄漏「支付分」',
+    inject: () => {
+      writeFileSync(
+        join(SANDBOX, 'pages', 'p1', 'p1.axml'),
+        `<text>开通支付分免密</text>\n`,
+        'utf8'
+      );
+    },
+    expect: '支付分'
+  },
+  {
+    name: 'axml 模板泄漏「服务号」',
+    inject: () => {
+      writeFileSync(
+        join(SANDBOX, 'pages', 'p2', 'p2.axml'),
+        `<text>绑定服务号通知</text>\n`,
+        'utf8'
+      );
+    },
+    expect: '服务号'
+  },
+  {
+    name: 'app.json 标题泄漏竞品字样',
+    inject: () => {
+      writeFileSync(
+        join(SANDBOX, 'app.json'),
+        JSON.stringify({
+          pages: ['pages/index/index'],
+          window: { navigationBarTitleText: '微信支付分' }
+        }),
+        'utf8'
+      );
+    },
+    expect: 'app.json'
+  }
+];
+
+let failed = 0;
+for (const inj of INJECTS) {
+  buildCleanTree();
+  inj.inject();
+  const problems = checkLeak(sandboxAxmls());
+  if (problems.length === 0) {
+    console.error(`✗ 负向「${inj.name}」未挣红：注入「${inj.expect}」后 checkLeak 仍返回空`);
+    failed += 1;
+  } else if (!problems.some((p) => p.includes(inj.expect))) {
+    console.error(
+      `✗ 负向「${inj.name}」判据失配：报错未含「${inj.expect}」\n  ${problems.join('\n  ')}`
+    );
+    failed += 1;
+  } else {
+    console.log(`✓ 负向「${inj.name}」挣红`);
+  }
+}
+
+// ② 基线绿（还原后）
+buildCleanTree();
+const cleanProblems = checkLeak(sandboxAxmls());
+if (cleanProblems.length !== 0) {
+  console.error(`✗ 基线绿失败：干净树被误判红\n  ${cleanProblems.join('\n  ')}`);
+  failed += 1;
+} else {
+  console.log('✓ 基线绿（干净产物零命中）');
+}
+
+// ③ 主入口严格档（显式传产物路径）
+buildCleanTree();
+const r = await runGate();
+if (r.code !== 0) {
+  console.error(`✗ 主入口严格档失败（干净树 exit ${r.code}）\n${r.out}`);
+  failed += 1;
+} else {
+  console.log('✓ 主入口严格档通过');
+}
+
+// 清理沙箱
+if (existsSync(SANDBOX)) rmSync(SANDBOX, { recursive: true, force: true });
+
+if (failed > 0) {
+  console.error(`\nverify-alipay-mp-leak: ${failed} 项失败`);
+  process.exit(1);
+}
+console.log(
+  `\nverify-alipay-mp-leak: ${INJECTS.length} 负向 + 基线绿 + 主入口严格档 全过，沙箱已清`
+);

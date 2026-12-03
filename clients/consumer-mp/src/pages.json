@@ -129,6 +129,7 @@
         }
       ]
     },
+    // #ifdef MP-WEIXIN
     {
       "root": "pages/payout-authorization",
       "pages": [
@@ -143,6 +144,7 @@
         }
       ]
     },
+    // #endif
     {
       "root": "pages/marketing",
       "pages": [
@@ -221,6 +223,7 @@
             "titlePenetrate": "YES"
           }
         },
+        // #ifdef MP-WEIXIN
         {
           "path": "official-account-bind",
           "style": {
@@ -228,6 +231,7 @@
             "backgroundColor": "#ffffff"
           }
         }
+        // #endif
       ]
     },
     {
