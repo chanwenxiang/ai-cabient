@@ -20,6 +20,7 @@
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `.cursor/rules/pre-push-ci-green.mdc`                | **推送前预检** format/lint/门禁；禁止盲推                                                                   |
 | `.cursor/rules/critical-judgment.mdc`                | **先判断再执行**；不合理先建议，不盲目照做                                                                  |
+| `.cursor/rules/money-state-change-discipline.mdc`    | **资金与状态机改动六条全局纪律**（同族入口对齐 / 共享原语反查 / 防 `rollback-only` / 二轮反假绿测试）     |
 | `.cursor/rules/competitor-benchmark-before-code.mdc` | **写业务代码前先查竞品/官方做法**，结论入 `docs/COMPETITOR_BENCHMARK.md`；门禁 `check:competitor-benchmark` |
 | `.cursor/rules/project-knowledge-living.mdc`         | 活文档必读必补 + WorkBuddy 索引                                                                             |
 | `.cursor/rules/project-core.mdc`                     | 模块 / API / Flyway                                                                                         |

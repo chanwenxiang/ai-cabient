@@ -1,0 +1,59 @@
+---
+description: 资金、状态机、事务与多入口改动六条全局纪律（防单点漏改、rollback-only 毒化、二轮假绿测试）
+alwaysApply: true
+---
+
+# 资金与状态机改动六条全局纪律
+
+> 沉淀自多轮跨模块深审的真实高频根因：单点打补丁漏镜像入口、改共享原语未反查下游、Spring `REQUIRED` 事务内 `try/catch` 触发 `rollback-only`、纯 mock 首轮单测遮蔽二轮与异常退化。写业务代码与修复缺陷时**全程适用**。
+
+## 1. 同族兄弟入口横向对齐（禁止单点打补丁）
+
+凡修改**资金守卫、状态迁移、毛额冻结、数据范围（`MerchantScopeService`）、幂等凭据、失败留痕**中的任一项，落码前必须先 `grep` 同业务域的全部镜像入口并逐条核对：
+
+- **手动入口 vs 定时/自动入口**（如手动关单 vs 超时自动关单、手动出账 vs 月批出账）；
+- **同步通道 vs 异步回调/定时查单**（如同步渠道退款 vs 对账器确认、关门主结算 vs 支付分回调）；
+- **首轮执行 vs 二轮续跑/重放**（如首笔部分退 vs 二次部分退、首次 `insert` vs 次日 `update`）；
+- **同服务全套方法**（如列表/结清/配置已加设备范围时，批量出账/导出/详情不得漏加）。
+
+## 2. 改共享原语必反查全量调用方与下游不变量
+
+修改共享基础设施/原语（`WalletEngine`、`OrderPaymentService`、`CommissionBaseCalc`、`CouponService`、`OpsExceptionService` 等）的约束、状态副作用或返回值前，必须 `grep` **所有调用方与同链下游**，显式核实新旧不变量是否冲突：
+
+- 放开上游守卫（如允许 `balance < frozen` 挂负扣费）时，必须同步检查下游消费/收尾路径（如 `consumeFrozenSplit`）是否仍以旧不变量阻断真实已出款交易；
+- 修改支付层落账时点（如提前累加 `refundedCents`）时，必须同步核对下游重试/早退公式是否会变成恒真短路。
+
+## 3. 事务内 `try/catch` 降级严禁调用 `REQUIRED` `@Transactional` 方法
+
+在 `@Transactional` 方法内用 `try/catch` 做「副操作失败不影响主资金落库」（核销券、记会员积分、写异常单等）时：
+
+- **禁止**直接调用默认 `Propagation.REQUIRED` 的 `@Transactional` Spring Bean——内层抛 `RuntimeException` 会在进入 `catch` 前将共享物理事务标为 `rollback-only`，最终提交炸 `UnexpectedRollbackException`，把主资金落库和 `catch` 里的留痕全部回滚；
+- 必须二选一：① 挪到主事务提交之后执行；② 被调方法显式标 `Propagation.REQUIRES_NEW`（并确认不与外层已持有的行锁互等）；
+- 纯只读元数据查询（如查 `device_info.merchant_id`）**禁止**调用 `*ForUpdate*` 加排他行锁。
+
+## 4. 历史多轮状态、累计/增量口径与时区显式钉死
+
+- **多轮明细表**（退款切片、调整单、冲回台账等）：
+  - 读「已完成」必须显式按状态过滤，不得把历史 `FAILED` 行计入已完成；
+  - 结案按业务守恒量（如 `无在途 && ΣSUCCEEDED >= amountCents`），禁用会被历史 `FAILED` 永久卡死的 `allMatch(SUCCEEDED)`；
+  - 终态推进只 CAS `PROCESSING → SUCCEEDED`，保留历史 `FAILED` 审计留痕。
+- **累计值 vs 增量值**：入参为累计值时，`update` 必须覆写而非 `+=`；校验阶段归一化后的枚举/字符串（`trim().toUpperCase()`）必须把归一化结果直接落库，不得丢弃后存原始入参。
+- **幂等凭据先于一切早退落账**：扣回/回滚/冲正类操作的幂等流水，必须在 `amount<=0`、`actual<=0`、`余额不足` 等所有早退 `return` 之前落一行 0 值流水作凭据，不得因「无可扣金额」就跳过留痕（对照 `earnPoints` 已落 0 分防重复累加、`doClawbackPointsOnRefund` 早退漏落即为反例）。
+- **释放/回滚金额取真值，禁硬编码 0**：释放活动预算、返还占用额时必须传原核销折扣/原占用额（如 `uc.getDiscountCents()`），禁止字面量 `0` 使 `Math.min(reserved, 0)` 恒为无操作。
+- **账期/日期边界**：一律显式传入 `ScheduleZones.ZONE`，禁止裸用依赖 JVM 默认时区的 `LocalDate.now(clock)` / `YearMonth.now()`；按月汇总/分成禁止对未结束的当月提前锁账。
+
+## 5. 反假绿测试：必测二轮重入、异常分支与真实编排入口
+
+修复资金、状态机或并发问题时，新增回归测试必须满足：
+
+- **测第二轮与已有历史态**：不能只测首笔（如 `PAID` 首退、首次 `insert`），必须覆盖二笔/续跑（如 `PARTIAL_REFUNDED` 二次退、含 `FAILED` 切片续退再失败、已有台账行二次 `updateById`）；
+- **从真实外层入口测**：不得只用反射测内部子方法或手工传入已过滤的假参数而绕过外层编排逻辑；
+- **钉住失败/边界分支**：收尾路径钉 `CAS == 0`；归一化字段传小写含空白并串后续精确比对；
+- **全量回归**：修改完成后必须跑通对应模块**全量单测**与 `pnpm check:audit-gates`，不得只凭定向测试绿即宣告完成。
+
+## 6. 状态机收口完备，不留半截接线与幽灵状态
+
+- 禁止只加字段/setter/注释而漏写实际调用点；
+- 多阶段看门狗/登记态（如 `OPEN → CLOSE → DOING`）在跃迁到下一阶段或终态时必须成对注销旧阶段，防止旧定时器提前误杀或终态后重复触发；
+- 订单/账务状态**终态推进必须 CAS**（`UPDATE ... WHERE status=<快照态>`，0 行即放弃重读），禁止裸 `updateById` 全字段覆盖终态——快照级早退挡不住读后写（TOCTOU）窗口，已 `CANCELLED` 的单会被迟到回调覆盖回 `PAID`；
+- 关单/取消入口必须先守卫已发生的资金事实（净实收 > 0、在途 `CHARGE_PENDING`），通过后对称释放该单占用的全部资源（库存、预授权、已核销优惠券与活动预算）。
