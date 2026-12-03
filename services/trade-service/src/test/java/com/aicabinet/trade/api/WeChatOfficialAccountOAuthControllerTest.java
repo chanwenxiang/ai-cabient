@@ -137,7 +137,10 @@ class WeChatOfficialAccountOAuthControllerTest {
         MvcResult result = mvc().perform(post("/api/v2/public/wechat-official-account/bridge/confirm")
                         .param("c", "bad-tok"))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("绑定未完成")))
+                // 2026-12-03：票据失效标题改中性「绑定链接已失效」（回退重载场景不误判成绑定失败）
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("绑定链接已失效")))
+                // 回退重载提示必须在（否则用户仍会把「失效」当失败）
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("若你刚才已看到过「绑定成功」")))
                 .andReturn();
 
         assertNull(result.getResponse().getCookie("aicabinet_wx_official_bind_nonce"),

@@ -51,7 +51,7 @@ public class WeChatOfficialAccountOAuthController {
                     .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
-                    .body(page(false, e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
+                    .body(page(false, "绑定链接已失效", e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
         }
         WeChatOfficialBindingCookie.addBridgeCsrf(response, preview.bridgeCsrf(), authProperties.cookieSecure());
         return ResponseEntity.ok()
@@ -78,7 +78,7 @@ public class WeChatOfficialAccountOAuthController {
                     .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
-                    .body(page(false, e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
+                    .body(page(false, "绑定链接已失效", e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
         } finally {
             WeChatOfficialBindingCookie.clearBridgeCsrf(response, authProperties.cookieSecure());
         }
@@ -142,15 +142,35 @@ public class WeChatOfficialAccountOAuthController {
     }
 
     private static String page(boolean success, String message) {
+        return page(success, null, message);
+    }
+
+    /**
+     * @param caption 页面标题；null 时成功用「绑定成功」、失败用「绑定未完成」。
+     *                2026-12-03：票据已消费（web-view 回退重载）用「绑定链接已失效」中性标题——
+     *                回退看到「绑定未完成」会被误判成绑定失败。
+     */
+    private static String page(boolean success, String caption, String message) {
         String color = success ? "#0f766e" : "#b91c1c";
+        String title = caption != null ? caption : (success ? "绑定成功" : "绑定未完成");
+        // 2026-12-03 真机反馈（体验版实测）：票据一次性 + web-view 回退重载 ⇒ 成功页按返回键会
+        // 重新请求已消费的票据，看到「绑定未完成」，被误判为失败。
+        // 🔴 不用 <script>（wx.miniProgram 自动返回）解决：页面回显用户可控 reason，测试有
+        //    「响应不得含 <script>」的 XSS 纵深判据，不为此放宽。改为文案区分场景。
+        String hint = success
+                ? "绑定已生效，可直接点击左上角返回小程序，无需重复操作。"
+                : "若你刚才已看到过「绑定成功」，说明绑定已完成——本页只是回退触发的重复加载"
+                        + "（绑定链接一次性，用过即失效），不影响结果，直接返回小程序即可。";
         return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>服务号通知绑定</title></head>"
                 + "<body style=\"margin:0;background:#f5f5f5;font-family:sans-serif;color:#111827\">"
                 + "<main style=\"max-width:420px;margin:80px auto;padding:28px;background:#fff;border-radius:12px\">"
                 + "<h1 style=\"font-size:22px;margin:0 0 16px;color:" + color + "\">"
-                + (success ? "绑定成功" : "绑定未完成") + "</h1>"
+                + HtmlUtils.htmlEscape(title) + "</h1>"
                 + "<p style=\"font-size:16px;line-height:1.7;margin:0\">" + HtmlUtils.htmlEscape(message) + "</p>"
+                + "<p style=\"font-size:14px;line-height:1.6;color:#6b7280;margin:14px 0 0\">"
+                + HtmlUtils.htmlEscape(hint) + "</p>"
                 + "</main></body></html>";
     }
 }
