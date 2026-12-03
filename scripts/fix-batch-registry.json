@@ -5086,6 +5086,10 @@
     {
       "commit": "c1bd981f",
       "why": "MA-436 将邑网关 WS 会话跨实例 P1 修复（ISSUES.md 已登记）：新增 SingleInstanceGuard（Redis SETNX 抢锁 + 10s 续租 + owner 比对释放）接入 ProductionStartupValidator，第二实例抢不到锁即 fail-loud 拒绝启动，把「scale 后 WS 会话 JVM Map 静默失效」变成「启动即拦」；MA-432 定风险接受（固件不带 secret 服务端无法根治）。单点 P1 修复、不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "8960f2db",
+      "why": "CI E2E 卡死根治（共享容器 + 券核销拆事务死锁修复）：测试基建（AbstractContainerE2ETest 单例容器、5 个 E2E 类改造、门禁跳过抽象基类）与后端死锁修复（SettlementOrderFinalizeService/UnpaidOrderService 把 markUsed 移出收口事务，根因是 user_coupon.order_id 有 FK 到 cabinet_order 致 REQUIRES_NEW 嵌套自等待死锁）。纯技术/基建修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }

@@ -57,16 +57,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SettlementComboMatrixE2ETest extends AbstractContainerE2ETest {
 
     /**
-     * 本类的专属测试放宽配置（叠加在基类共享的 datasource/redis 之上）：
-     * 预授权闸默认 2000 分会挡「低余额 PENDING」剧本（演示单总额 486 < 2000）⇒ 关闸；
-     * 11 条链同用户连发，默认 20 次/小时建会话限流必撞 ⇒ 放宽；
-     * 风控开门 5 次/小时也会拦第 6 条链（RiskControlService:98）⇒ 放宽。
+     * 本类的专属测试放宽配置（叠加在基类共享的 datasource/redis/限流放宽之上）：
+     * 预授权闸默认 2000 分会挡「低余额 PENDING」剧本（演示单总额 486 < 2000）⇒ 关闸。
+     * 建会话/开门等限流已统一在基类放宽（见 AbstractContainerE2ETest.containerProps），此处不再重复。
      */
     @DynamicPropertySource
     static void matrixProps(DynamicPropertyRegistry registry) {
         registry.add("checkout.preauth-cents", () -> "0");
-        registry.add("aicabinet.rate-limit.max-session-creates-per-hour", () -> "200");
-        registry.add("aicabinet.risk.max-opens-per-hour", () -> "100");
     }
 
     @Autowired

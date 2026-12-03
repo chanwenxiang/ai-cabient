@@ -62,6 +62,22 @@ public abstract class AbstractContainerE2ETest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> String.valueOf(REDIS.getMappedPort(6379)));
+        // 🔴 共享容器 ⇒ 共享 postgres/redis ⇒ 限流/风控计数跨测试类累积（2026-12-03 CI 实证）：
+        //   mock 微信登录 code2Session 恒返回 mock_openid_10001 ⇒ 所有 E2E 类共用 userId=10001。
+        //   a) RiskControlService 开门风控：sessionRepository.countByUserIdAndCreatedAtAfter 查库，
+        //      maxOpensPerHour 默认 5 —— MemberOrderChain/SettlementComboMatrix 先跑给 10001 建满
+        //      1h 窗口 session，ConsumerE2ETest 再开门 ⇒ 「开门过于频繁」429（本次 CI 真实失败点）。
+        //   b) ApiRateLimitService：Redis 计数（session_create/coupon_claim/order_pay/open_door…），
+        //      各默认 20/20/30/30，跨类累积同样会误拦。
+        // E2E 本就要反复建会话/开门/用券/支付验证业务链路，生产阈值在测试环境必然误拦，故全部放宽
+        // 到远大于全套件用量的值。此前仅 SettlementComboMatrixE2ETest 单类放宽，共享容器后不够。
+        registry.add("aicabinet.rate-limit.max-session-creates-per-hour", () -> "1000");
+        registry.add("aicabinet.rate-limit.max-coupon-claims-per-hour", () -> "1000");
+        registry.add("aicabinet.rate-limit.max-order-pays-per-hour", () -> "1000");
+        registry.add("aicabinet.rate-limit.max-open-doors-per-hour", () -> "1000");
+        registry.add("aicabinet.rate-limit.max-open-doors-per-device-per-hour", () -> "1000");
+        registry.add("aicabinet.rate-limit.max-fault-reports-per-hour", () -> "1000");
+        registry.add("aicabinet.risk.max-opens-per-hour", () -> "1000");
     }
 
     /**
