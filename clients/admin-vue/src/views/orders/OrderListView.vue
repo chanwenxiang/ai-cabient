@@ -1450,7 +1450,8 @@ async function collectUnpaid(row: { orderId: string }) {
 async function cancelUnpaid(row: { orderId: string }) {
   try {
     const { value } = await ElMessageBox.prompt(
-      `关闭未支付订单 ${row.orderId} 将回滚库存。可选同时拉黑用户。`,
+      `关闭未支付订单 ${row.orderId} 将回滚库存，可选同时拉黑用户。` +
+        '若该单已有扣款或在途扣款记录，系统将拒绝关单，请改走退款处置。',
       '关闭未支付订单',
       {
         inputPlaceholder: '关单原因（至少4字）',
