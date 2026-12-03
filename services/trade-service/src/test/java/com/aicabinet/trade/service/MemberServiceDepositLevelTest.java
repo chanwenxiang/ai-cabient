@@ -195,6 +195,49 @@ class MemberServiceDepositLevelTest {
         verify(memberRepository, never()).save(any(Member.class));
     }
 
+    // ── 只升不降：REQUIRES_NEW 读不到未提交充值单时不得把已升档用户降回 NORMAL ──
+
+    /**
+     * refreshLevelOnRecharge 用 REQUIRES_NEW 挂起充值事务另开事务重算，读不到「同一请求
+     * 刚充值、尚未提交」的充值单 ⇒ netRechargeOf 得到旧值（此处模拟为 0），算得 NORMAL。
+     * 两条口径单调不减，等级本就不该回落：新等级权重低于当前等级时应抑制降级，保持 SILVER。
+     */
+    @Test
+    void rechargeRefresh_doesNotDowngradeWhenDepositNotYetVisible() {
+        long userId = 9009L;
+        // 用户已升 SILVER（消费或历史充值达标），但本次重算读到的净充值=0（充值单未提交）
+        Member member = memberOf(userId, MemberService.LEVEL_SILVER, "0");
+        stubLockAndMember(userId, member);
+        stubRules(defaultRules());
+        // 让 sortOrderOf 走真实 sortorder（V283：NORMAL=1, SILVER=2）
+        when(levelRuleRepository.findByLevelCode("NORMAL")).thenReturn(Optional.of(rule("NORMAL", 0, 1000, 0)));
+        when(levelRuleRepository.findByLevelCode("SILVER")).thenReturn(Optional.of(rule("SILVER", 1000, 5000, 500)));
+        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
+
+        memberService.refreshLevelOnRecharge(userId);
+
+        assertEquals(MemberService.LEVEL_SILVER, member.getMemberLevel(),
+                "净充值读不到（REQUIRES_NEW 未提交）时不得把已升档用户降回 NORMAL");
+        verify(memberRepository, never()).save(any(Member.class));
+    }
+
+    /** 正向对照：升档不受「只升不降」影响，NORMAL → SILVER 仍应正常发生。 */
+    @Test
+    void rechargeRefresh_stillUpgradesWhenTierReached() {
+        long userId = 9010L;
+        Member member = memberOf(userId, MemberService.LEVEL_NORMAL, "0");
+        stubLockAndMember(userId, member);
+        stubRules(defaultRules());
+        when(levelRuleRepository.findByLevelCode("NORMAL")).thenReturn(Optional.of(rule("NORMAL", 0, 1000, 0)));
+        when(levelRuleRepository.findByLevelCode("SILVER")).thenReturn(Optional.of(rule("SILVER", 1000, 5000, 500)));
+        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(50_000L);
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        memberService.refreshLevelOnRecharge(userId);
+
+        assertEquals(MemberService.LEVEL_SILVER, member.getMemberLevel());
+    }
+
     // ── 反向对照：运营台保存规则不得抹掉新增的储值门槛 ──────────────────────────
 
     /**

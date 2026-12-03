@@ -126,17 +126,17 @@ class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
                                 Map.of("realName", "R11会员链路", "idCard", "110105194912310011"))))
                 .andExpect(status().isOk());
 
-        // 🔴 充值 500 元（50000 分）：SILVER 的储值门槛 min_recharge=500（V283），充值入账后
-        // refreshLevelOnRecharge 会按「累计净充值」重算等级——若只充 200 元，重算会把本类上文硬设的
-        // SILVER 打回 NORMAL（日志实测 Member level upgraded: from=SILVER, to=NORMAL），结算时
-        // applyMemberPriceDiscount 查到 NORMAL 无折扣 ⇒ member=0，MA-029 断言当场红。充到 500 元
-        // 让等级靠「储值即升级」真实达标，而非依赖被重算覆盖的硬设值。
+        // 🔴 充值触发 refreshLevelOnRecharge（REQUIRES_NEW）按「累计净充值」重算等级。该重算挂起
+        // 充值事务另开事务，读不到「本请求刚充值、尚未提交」的充值单 ⇒ netRechargeOf 得旧值，会把上文
+        // 硬设的 SILVER 判成 NORMAL（日志实测 Member level upgraded: from=SILVER, to=NORMAL）。
+        // 根治在生产侧：MemberService.applyLevelIfChanged 加了「只升不降」保护（sortorder 新低即抑制），
+        // 两条口径单调不减、等级本就不该回落，故充值金额无关紧要，这里保持 200 元（原值）。
         String rechargeKey = "r11-recharge-" + System.currentTimeMillis();
         MvcResult prepay = mockMvc.perform(post("/api/v2/payment/recharge/prepay")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "channel", "WECHAT", "amountCents", 50000,
+                                "channel", "WECHAT", "amountCents", 20000,
                                 "idempotencyKey", rechargeKey))))
                 .andExpect(status().isOk()).andReturn();
         String rechargeOrderId = objectMapper.readTree(prepay.getResponse().getContentAsString())

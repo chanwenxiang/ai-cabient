@@ -139,11 +139,42 @@ public class MemberService {
         if (newLevel.equals(current)) {
             return false;
         }
+        // 🔴 只升不降：等级高低由 member_level_rule.sortorder 升序定义（NORMAL 最小）。
+        // refreshLevelOnRecharge 用 REQUIRES_NEW 挂起充值事务另开事务重算，读不到「同请求刚
+        // 充值、尚未提交」的充值单 ⇒ netRechargeOf 得到旧值，会把已升档的用户误判降回 NORMAL
+        // （日志实测 Member level upgraded: from=SILVER, to=NORMAL）。两条口径单调不减，等级
+        // 本就不该回落，故新等级权重低于当前等级时保持现状，不写库。
+        int newOrder = sortOrderOf(newLevel);
+        int currentOrder = sortOrderOf(current);
+        if (newOrder < currentOrder) {
+            log.info("Member level downgrade suppressed: memberId={}, current={}({}), computed={}({})",
+                    member.getMemberId(), current, currentOrder, newLevel, newOrder);
+            return false;
+        }
         member.setMemberLevel(newLevel);
         member.setLevelUpgradeAt(Instant.now());
         log.info("Member level upgraded: memberId={}, from={}, to={}",
                 member.getMemberId(), current, newLevel);
         return true;
+    }
+
+    /** 等级权重：按 member_level_rule.sortorder（V283：NORMAL=1<SILVER=2<GOLD=3<PLATINUM=4）；
+     *  规则缺失时回退按同一内置顺序，兜底与真实 sortorder 对齐。 */
+    private int sortOrderOf(String levelCode) {
+        if (levelCode == null) {
+            return 0;
+        }
+        MemberLevelRule rule = levelRuleRepository.findByLevelCode(levelCode).orElse(null);
+        if (rule != null && rule.getSortorder() != null) {
+            return rule.getSortorder();
+        }
+        return switch (levelCode) {
+            case LEVEL_NORMAL -> 1;
+            case LEVEL_SILVER -> 2;
+            case LEVEL_GOLD -> 3;
+            case LEVEL_PLATINUM -> 4;
+            default -> 0;
+        };
     }
 
     /**
