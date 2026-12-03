@@ -254,6 +254,7 @@ public class DeviceRentalService {
      */
     @Transactional
     public DeviceRentalDeposit settle(Long operatorId, Long depositId, String remark) {
+        // CONCURRENCY: adjustBalance 条件 UPDATE（返回 0 即 CAS 失败抛 409）+ creditIfAbsent 幂等键
         permissionService.requirePermission(operatorId, "ops:rental:manage");
         DeviceRentalDeposit deposit = requireDeposit(depositId);
         merchantScopeService.requireDeviceAccess(operatorId, deposit.getDeviceId());
@@ -296,8 +297,12 @@ public class DeviceRentalService {
                         remark == null || remark.isBlank() ? "退租结算返还（线下）" : remark.trim(),
                         operatorId);
             }
-        } else if (contractExpired) {
-            // 押金已按月退完 + 满 contractYears：发期满奖励（refId 与月度退还链一致 ⇒ 幂等不双发）
+        }
+        // R21-4（P1）：原「退余额」与「发奖励」是互斥 if/else if——余额未退完（refund>0）且已满期时
+        // 只走退余额分支、跳过期满奖励并置 SETTLED，违反方法契约「满 contractYears 撤机：免扣安装费
+        // + 发期满奖励」。退余额与发奖励是正交动作，拆成两个独立 if：余额照退、奖励照发，互不排斥。
+        if (contractExpired) {
+            // 满 contractYears 撤机：发期满奖励（refId 与月度退还链一致 ⇒ 幂等不双发）。
             long reward = deposit.getExpireRewardCents() == null ? 0L : deposit.getExpireRewardCents();
             if (reward > 0 && "ONLINE".equals(deposit.getChargeMode())) {
                 boolean credited = merchantWalletService.creditIfAbsent(deposit.getMerchantId(), reward,
@@ -338,7 +343,10 @@ public class DeviceRentalService {
         }
         java.time.LocalDate created =
                 java.time.LocalDate.ofInstant(deposit.getCreatedAt(), com.aicabinet.trade.support.ScheduleZones.ZONE);
-        return !created.plusYears(contractYears).isAfter(java.time.LocalDate.now(clock));
+        // R21-4（时区口径）：created 已按 ScheduleZones.ZONE 归一，now 也必须同 zone，
+        // 否则 JVM 默认时区非 Asia/Shanghai（如 UTC 容器）时，每月 1 日 01:30 会把当天算成上月。
+        return !created.plusYears(contractYears).isAfter(
+                java.time.LocalDate.now(clock.withZone(com.aicabinet.trade.support.ScheduleZones.ZONE)));
     }
 
     // ── 押金按月退还（对齐老系统 MachineGuaranteeCashTask，2026-10-14 拍板） ──
@@ -355,6 +363,7 @@ public class DeviceRentalService {
      */
     @Transactional
     public int runMonthlyRefunds() {
+        // CONCURRENCY: creditIfAbsent 幂等键（refId 去重）+ adjustBalance 条件 UPDATE（余额回补 CAS）
         java.time.LocalDate today = java.time.LocalDate.now(clock);
         int monthIndex = today.getYear() * 12 + today.getMonthValue();
         List<DeviceRentalDeposit> held = depositMapper.selectList(
@@ -421,12 +430,16 @@ public class DeviceRentalService {
                 long reward = expired && deposit.getExpireRewardCents() != null
                         ? deposit.getExpireRewardCents() : 0L;
                 if (reward > 0) {
-                    merchantWalletService.creditIfAbsent(deposit.getMerchantId(), reward,
+                    // R21-4：creditIfAbsent 返回 false（重跑/并发已发过）时不能再 insertEvent，
+                    // 否则重复台账事件。对齐 settle 分支的 if (credited) 判断。
+                    boolean credited = merchantWalletService.creditIfAbsent(deposit.getMerchantId(), reward,
                             "DEPOSIT_EXPIRE_REWARD", "RENTAL_DEPOSIT_REFUND",
                             deposit.getDepositId() + "|REWARD",
                             "押金期满奖励（柜机 " + deposit.getDeviceId() + "）");
-                    insertEvent(deposit.getDepositId(), DeviceRentalDeposit.EVENT_RETURN, reward,
-                            "期满奖励", null);
+                    if (credited) {
+                        insertEvent(deposit.getDepositId(), DeviceRentalDeposit.EVENT_RETURN, reward,
+                                "期满奖励", null);
+                    }
                 }
             }
         }

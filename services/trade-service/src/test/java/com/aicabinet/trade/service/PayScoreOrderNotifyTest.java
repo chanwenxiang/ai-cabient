@@ -91,6 +91,10 @@ class PayScoreOrderNotifyTest {
         when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
         when(cabinetOrderMapper.updateById(o)).thenReturn(1);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        // R21-2：DONE 回调补插 CHARGE 后必须冻结毛额 paidAmountCents（否则部分退款会双倍扣减净 GMV）。
+        // chargedCompletedCents 是 PaymentOperationMapper default 方法，mock 下默认返回 0，
+        // 显式 stub 350 钉住「冻结值 = 已完成 CHARGE 合计」。
+        when(paymentOperationMapper.chargedCompletedCents("1792659779535535992400")).thenReturn(350);
 
         var event = new ObjectMapper().createObjectNode()
                 .put("out_order_no", "1792659000000000000001")
@@ -102,6 +106,8 @@ class PayScoreOrderNotifyTest {
         verify(cabinetOrderMapper).updateById(cap.capture());
         assertEquals("PAID", cap.getValue().getStatus());
         assertEquals("WX-TF-1", cap.getValue().getPayTradeNo());
+        // R21-2：毛额已冻结（原先留在 0，部分退款会按 totalAmount 回落再减 refunded 双倍扣减）
+        assertEquals(350, cap.getValue().getPaidAmountCents());
         ArgumentCaptor<com.aicabinet.trade.domain.PaymentOperation> opCap =
                 ArgumentCaptor.forClass(com.aicabinet.trade.domain.PaymentOperation.class);
         verify(paymentOperationMapper).insert(opCap.capture());

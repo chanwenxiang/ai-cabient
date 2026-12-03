@@ -188,11 +188,24 @@ public class UnpaidOrderService {
 
     @Transactional
     public UnpaidOrderActionResultDto cancel(Long operatorId, String orderId, CancelUnpaidOrderRequest request) {
+        // CONCURRENCY: runWithOrderPaymentLock 显式锁 key（下单/关单/补缴同锁，防并发关单与扣款交错）
         permissionService.requirePermission(operatorId, "ops:order:cancel");
         return runWithOrderPaymentLock(orderId, () -> {
             CabinetOrder order = requirePendingScoped(operatorId, orderId);
             String reason = request.reason().trim();
+            // R21-3a（同族入口对齐）：自动关单 cancelSingleExpiredOrder 已对「净实收 > 0」设
+            // HIGH 拦截，但手动关单漏了这道守卫——带预授权冲抵实收的 PENDING 单被关掉会「货回库
+            // 但钱已扣」，用户白付且不退款。此处与自动关单同源：净实收>0 或在途渠道扣款未回执
+            // 一律禁止关单，转运营走退款处置（预授权冲抵钱已到账，不能当普通欠款单关掉）。
+            if (orderPaymentService.netCompletedCents(orderId) > 0
+                    || orderPaymentService.hasChargePending(orderId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该单已有扣款/在途扣款记录，禁止直接关单，请走退款处置");
+            }
             restoreInventory(order);
+            // R21-3b（对称释放）：消费者可在 PENDING 单上 useCoupon 立即把券置 USED 并占活动预算，
+            // 未支付即关单必须对称返还（USED→UNUSED + 释放预算），否则券永久卡 USED 无法再用。
+            couponService.releaseStaleUsedCouponsForOrder(orderId);
             order.setStatus(STATUS_CANCELLED);
             orderRepository.save(order);
             consumerPreauthService.releaseBySessionId(order.getSessionId());
@@ -447,8 +460,12 @@ public class UnpaidOrderService {
     }
 
     private boolean cancelSingleExpiredOrder(CabinetOrder order, int hours, boolean autoBlacklist) {
+        // CONCURRENCY: runWithOrderPaymentLock 显式锁 + findByIdForUpdate 行锁（锁内复查净实收/在途扣款）
         // F1-C：净额>0 的 PENDING 单禁止自动取消——取消=货回库但冲抵款已扣（用户白付），
         // 必须人工退款处置。转 HIGH 异常，单保持 PENDING。
+        // R21-3a：这道守卫此前只在锁外做一次快照检查，锁内未复查——抢到锁的窗口里可能已发生
+        // 扣款（预授权冲抵/在途渠道回执），锁外查 0、锁内已 >0，仍会误关单。现在下移进锁内，
+        // 在 findByIdForUpdate 拿到行后、restoreInventory 之前复查净实收与在途扣款。
         if (orderPaymentService.netCompletedCents(order.getOrderId()) > 0) {
             opsExceptionService.report(
                     "UNPAID_CANCEL_NET_BLOCKED",
@@ -466,7 +483,21 @@ public class UnpaidOrderService {
             if (locked == null || !STATUS_PENDING.equals(locked.getStatus())) {
                 return null;
             }
+            // 锁内复查：快照检查（锁外）之后、抢到锁之前的窗口里可能已发生扣款或在途回执。
+            if (orderPaymentService.netCompletedCents(order.getOrderId()) > 0
+                    || orderPaymentService.hasChargePending(order.getOrderId())) {
+                opsExceptionService.report(
+                        "UNPAID_CANCEL_NET_BLOCKED",
+                        "HIGH",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                null, null, order.getOrderId(), order.getUserId()),
+                        "待支付单存在净入账或在途扣款，禁止自动取消",
+                        "订单 " + order.getOrderId() + " 锁内复查发现扣款记录，自动取消已拦截；请人工核对后退款处置");
+                return null;
+            }
             restoreInventory(locked);
+            // R21-3b：与手动关单同源——对称释放已核销优惠券，券永久卡 USED 无法再用。
+            couponService.releaseStaleUsedCouponsForOrder(order.getOrderId());
             locked.setStatus(STATUS_CANCELLED);
             orderRepository.save(locked);
             consumerPreauthService.releaseBySessionId(locked.getSessionId());

@@ -348,6 +348,11 @@ public class DeviceReportController {
                 }
                 // 受理结论已回：关门兜底使命完成
                 commandTracker.complete(CommandTracker.Kind.CLOSE, sessionId, deviceId);
+                // R21-7（P2）：走过大模型的单在 uploadOrderError 里登记了 DOING 兜底，正常返回这里
+                // 只 complete(CLOSE) 会漏 complete(DOING)——每笔正常结算单 10 分钟后都会白发一次
+                // recognizeTimeout。DOING 与 CLOSE 是不同阶段看门狗，必须成对注销（无 DOING 登记时
+                // complete 因 hash 无主会被拒，属幂等 no-op）。
+                commandTracker.complete(CommandTracker.Kind.DOING, sessionId, deviceId);
             } else {
                 // AU-063（批次 11）：转发失败不撤销关门兜底——旧实现 finally 无条件 complete，
                 // trade 不可达时识别数据丢失且 300s watchdog 不再触发（仅靠 trade 侧扫描）。
@@ -423,8 +428,19 @@ public class DeviceReportController {
         if (DoorStateNormalizer.isDoing(bigModel)) {
             log.info("jiangyi order entering big-model review deviceId={} orderNo={}",
                     deviceId, body.orderNo());
+            String orderNo = body.orderNo();
+            // R21-7（P2）：orderNo 空时无单可盯，不能登记 DOING（register 会因 unsafe key 跳过，
+            // 且会留下悬空 DOING）；异常分支（下方 isBlank 检查）与这里必须同源对齐。
+            if (isBlank(orderNo)) {
+                log.warn("jiangyi order big-model review with blank orderNo deviceId={} — nothing to track",
+                        deviceId);
+                return ok();
+            }
+            // R21-7：进入 10min 大模型复核前，必须先注销开门时登记的 5min CLOSE 兜底——否则
+            // 大模型复核超过 5 分钟就被 sweepClose 提前判超时打成 DISPUTED，10 分钟窗口形同虚设。
+            commandTracker.evict(CommandTracker.Kind.CLOSE, orderNo);
             // 登记 10min 兜底：二次甄别若不来，超时转 DISPUTED
-            commandTracker.register(CommandTracker.Kind.DOING, body.orderNo(), deviceId,
+            commandTracker.register(CommandTracker.Kind.DOING, orderNo, deviceId,
                     String.valueOf(request.getAttribute(DeviceAuthInterceptor.ATTR_IDENTIFIER)));
             return ok();
         }

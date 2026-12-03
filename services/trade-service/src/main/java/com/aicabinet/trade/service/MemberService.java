@@ -207,7 +207,13 @@ public class MemberService {
     }
 
     /** 订单支付成功后累计消费并刷新会员等级。 */
-    @Transactional
+    // R21-1（结算/支付分回调审计）：调用方（finalizePaidSettlement / PayScoreOrderNotifyService.handlePaid）
+    // 在钱已真扣后 try/catch 调本方法做「会员统计失败不回滚主资金」的副操作。保持 REQUIRED 时，
+    // 内部拿 user 锁冲突/建号异常抛 RuntimeException 会把共享物理事务标 rollback-only，外层 catch
+    // 兜住后提交仍炸 UnexpectedRollbackException，连 freezePaidAmount/recordSplit 一起回滚。
+    // 改 REQUIRES_NEW 挂起外层另开事务（同仓 refreshLevelOnRecharge 已用同范式）；member 表
+    // 与外层订单行无 FK，独立事务安全。调用方仍须 try/catch，否则异常继续向外传播。
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onOrderPaid(Long userId, int paidAmountCents, String orderId) {
         if (userId == null || paidAmountCents <= 0) {
             return;
@@ -359,8 +365,14 @@ public class MemberService {
     /**
      * 退款时按比例扣回积分（幂等：同一退款键只扣一次）。
      * 多节点：member 行锁 + 流水 source 唯一索引。
+     *
+     * <p>R21-1：调用方 {@code OrderPaymentService.confirmProcessingOrderRefund}（REQUIRED 事务）
+     * try/catch 调本方法做「扣回失败不回滚退款收口」的副操作。保持 REQUIRED 时内部异常会把
+     * 外层事务标 rollback-only，提交炸 UnexpectedRollbackException 连 refundedCents 累加与
+     * finalize 一起回滚。改 REQUIRES_NEW（同仓 refreshLevelOnRecharge 范式）；points_log.source_id
+     * 是字符串非 FK，独立事务安全。调用方仍须 try/catch。
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void clawbackPointsOnRefund(Long userId, int refundAmountCents, String orderId, String refundKey) {
         if (userId == null || refundAmountCents <= 0 || orderId == null || orderId.isBlank()) {
             return;
@@ -372,6 +384,7 @@ public class MemberService {
     }
 
     private void doClawbackPointsOnRefund(Long userId, int refundAmountCents, String orderId, String refundKey) {
+        // CONCURRENCY: findByUserIdForUpdate 行锁 + points_log ORDER_REFUND 唯一索引幂等（同源 earnPoints）
         String sourceId = orderId + ":" + (refundKey == null ? "default" : refundKey);
         Member member = memberRepository.findByUserIdForUpdate(userId).orElse(null);
         if (member == null) {
@@ -400,11 +413,17 @@ public class MemberService {
         int clawback = rate.multiply(BigDecimal.valueOf(refundAmountCents, 2))
                 .setScale(0, RoundingMode.DOWN).intValue();
         if (clawback <= 0) {
+            // R21-5（P2）：落 0 值 ORDER_REFUND 流水作幂等凭据。rollbackSpentQuietly 已扣 total_spent，
+            // 不落行则同一退款键重放时 existsByMemberAndSource 恒 false，会反复扣减 total_spent 至归零
+            // （对照 earnPoints 落 0 分防重复累加；明细列表按 points<>0 过滤，消费者看不到这行）。
+            pointsLogRepository.save(clawbackLog(member, 0, sourceId, "退款扣回积分（无可扣积分）"));
             return;
         }
         int available = nz(member.getAvailablePoints());
         int actual = Math.min(clawback, available);
         if (actual <= 0) {
+            // 同上：available==0（用户已花完积分）时也落 0 值幂等凭据，防止重放重复扣 total_spent。
+            pointsLogRepository.save(clawbackLog(member, 0, sourceId, "退款扣回积分（可用积分为零）"));
             return;
         }
         // 扣回是「消耗」而非「撤销发放」：total 只增不减，漏归 used 会破 POINTS_IDENTITY 恒等式（CB-058）
@@ -413,16 +432,21 @@ public class MemberService {
         member.setUpdatedAt(Instant.now());
         memberRepository.save(member);
 
+        pointsLogRepository.save(clawbackLog(member, -actual, sourceId, "退款扣回积分"));
+        log.info("points clawback memberId={} order={} refund={} points={}",
+                member.getMemberId(), orderId, refundAmountCents, actual);
+    }
+
+    /** 退款扣回积分流水（points 可 0：0 值行是 ORDER_REFUND 幂等凭据，不进消费者明细）。 */
+    private MemberPointsLog clawbackLog(Member member, int points, String sourceId, String description) {
         MemberPointsLog entry = new MemberPointsLog();
         entry.setMemberId(member.getMemberId());
-        entry.setPoints(-actual);
+        entry.setPoints(points);
         entry.setPointsType("USE");
         entry.setSourceType("ORDER_REFUND");
         entry.setSourceId(sourceId);
-        entry.setDescription("退款扣回积分");
-        pointsLogRepository.save(entry);
-        log.info("points clawback memberId={} order={} refund={} points={}",
-                member.getMemberId(), orderId, refundAmountCents, actual);
+        entry.setDescription(description);
+        return entry;
     }
 
     /**

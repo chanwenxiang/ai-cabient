@@ -819,7 +819,8 @@ class CouponServiceTest {
         var device = new com.aicabinet.trade.domain.DeviceInfo();
         device.setDeviceId("CAB-999");
         device.setMerchantId("M2");
-        when(deviceInfoMapper.findByIdForUpdateRaw("CAB-999")).thenReturn(device);
+        // R21-6：merchantIdOf 已从 findByIdForUpdateRaw（FOR UPDATE）改为无锁 selectById。
+        when(deviceInfoMapper.selectById("CAB-999")).thenReturn(device);
         stubUsablePair(amountOffDef("MERCHANT", null, "M1"), "CAB-999");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,

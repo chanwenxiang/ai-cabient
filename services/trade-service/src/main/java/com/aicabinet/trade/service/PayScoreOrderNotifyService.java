@@ -224,6 +224,18 @@ public class PayScoreOrderNotifyService {
         }
         order.setStatus("PAID");
         order.setPayTradeNo(tradeNo);
+        // R21-2（支付分回调审计）：结算收口时该单还是 USER_PAYING（微信尚未扣款），
+        // finalizePaidSettlement.freezePaidAmount 那时没有 COMPLETED 的 CHARGE 流水，
+        // paidAmountCents 留在 0。现在 CHARGE 流水已补插（上方 COMPLETED），必须在这里
+        // 冻结毛额，否则日后部分退款时 CommissionBaseCalc.grossCents 因 paidAmountCents==0
+        // 回落取 totalAmountCents 再减 refundedCents，退款被扣两遍（退≥50% 净额直接归零）。
+        // 直接内联 OrderPaymentService.freezePaidAmount 的等价逻辑：本类不能依赖
+        // OrderPaymentService（后者依赖 PayScoreService，会成环），chargedCompletedCents
+        // 走已注入的 paymentOperationMapper default 方法，口径与 V384 回填逐字一致。
+        int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId());
+        if (grossCents > order.getPaidAmountCents()) {
+            order.setPaidAmountCents(grossCents);
+        }
         if (cabinetOrderMapper.updateById(order) == 0) {
             // CAS 已把支付分订单推到 DONE；订单却没更新成功时整笔事务必须回滚，
             // 不能确认通知已处理并吞掉 nonce，否则渠道重投也补不齐本地实收状态。

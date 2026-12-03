@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -616,7 +617,11 @@ public class CouponService {
     /** 查柜机所属商户；查不到返回 null（判定侧会按「无法判定 ⇒ 不阻断」处理）。 */
     private String merchantIdOf(String deviceId) {
         try {
-            DeviceInfo dev = deviceInfoMapper.findByIdForUpdateRaw(deviceId);
+            // R21-6（P2）：纯只读元数据反查禁用 findByIdForUpdateRaw（FOR UPDATE 排他行锁）——
+            // 每次结算选券/用券都会锁 device_info 行，与设备心跳/状态更新抢锁、有死锁风险；
+            // 且只读事务或撞锁超时会被 catch 吞成 null，经 CouponScopeValidator 按「无法判定⇒放行」
+            // 处理，限商户券反而跨商户生效。改无锁 selectById。
+            DeviceInfo dev = deviceInfoMapper.selectById(deviceId);
             return dev == null ? null : dev.getMerchantId();
         } catch (RuntimeException e) {
             // 🔴 查设备失败不能连带让「用券」失败 —— 那是可降级的元数据查询。
@@ -762,7 +767,10 @@ public class CouponService {
             return false;
         }
         CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
-        releasePromotionBudgetIfAny(def, 0);
+        // R21-8（P3）：原传字面量 0，releasePromotionBudgetIfAny 内 Math.min(reserved, 0) 恒 0，
+        // 完全没有释放核销时占用的活动预算。取核销时实际折扣真值 uc.discountCents
+        // （releasePromotionBudgetIfAny 内部已 Math.max(0, Math.min(reserved, …)) clamp，无需外层再 clamp）。
+        releasePromotionBudgetIfAny(def, uc.getDiscountCents() == null ? 0 : uc.getDiscountCents());
         order.setCouponId(null);
         order.setCouponDiscountCents(0);
         if (order.getOrderId() != null) {
@@ -789,7 +797,13 @@ public class CouponService {
         promotionService.releaseBudget(def.getActivityId(), releaseCents);
     }
 
-    @Transactional
+    // R21-1（2026-11-13 起审计批次4）：结算收口（finalizePaidSettlement）在钱已真扣后，
+    // 用 try/catch 调本方法做「券核销失败不回滚主资金」的副操作。若本方法保持 REQUIRED，
+    // 内层并发过期/已核销抛 409 会先把共享物理事务标成 rollback-only，外层 catch 兜住后
+    // 提交仍炸 UnexpectedRollbackException，把 freezePaidAmount/recordSplit/会话绑定整笔回滚
+    // （钱扣了、分账没了）。改 REQUIRES_NEW 挂起外层另开事务，内部异常不毒化外层；
+    // user_coupon.order_id 是普通字段（无 FK 到 cabinet_order），独立事务不会 FK violation。
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markUsed(Long userId, Long couponId, String orderId, String deviceId, int discountCents) {
         runWithCouponUseLock(couponId, () -> {
             doMarkUsed(userId, couponId, orderId, deviceId, discountCents);
