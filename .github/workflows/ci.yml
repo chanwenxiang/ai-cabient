@@ -334,6 +334,9 @@ jobs:
           while IFS= read -r src; do
             # 只认真正的注解行（行首，允许缩进）——注释里提到 @Testcontainers 不算。
             grep -qE '^[[:space:]]*@Testcontainers' "$src" || continue
+            # 跳过 abstract class：它承载 @Testcontainers 只是让子类继承 disabledWithoutDocker
+            # 语义（AbstractContainerE2ETest），本身永不会被 surefire 执行、也无报告，不算「假绿」。
+            grep -qE '\babstract[[:space:]]+class[[:space:]]' "$src" && continue
             mod=${src%%/src/test/java/*}
             [ -d "$mod/target" ] || continue      # 本 job 没构建该模块 ⇒ 不在范围内
             fqcn=${src#*/src/test/java/}
