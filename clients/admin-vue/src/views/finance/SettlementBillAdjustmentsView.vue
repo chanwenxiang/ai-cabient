@@ -186,8 +186,15 @@ async function save() {
 
 async function review(row: Adjustment, approve: boolean) {
   try {
+    // P1-35（2026-12-04）：审批调整单时必须看到**本次调整金额**，而且是三项都给。
+    // 原确认框只有「通过/驳回」两个字，审批人看不到自己在批多少钱——调整单改动的是商户结算额。
+    // 只给「商户调整」不够：毛额/平台/商户三项是同一次调整的三个面，审批人需要判断「平台为什么变」。
+    const grossText = centsToYuanDigits(row.grossDeltaCents);
+    const platformText = centsToYuanDigits(row.platformDeltaCents);
+    const merchantText = centsToYuanDigits(row.merchantDeltaCents);
+    const amountSummary = `毛额 ${grossText} 元｜平台 ${platformText} 元｜商户 ${merchantText} 元`;
     const { value } = await ElMessageBox.prompt(
-      '请输入审批备注',
+      `调整单 ${row.adjustmentNo}｜${amountSummary}\n请输入审批备注`,
       approve ? '通过调整单' : '驳回调整单',
       {
         inputValidator: (value: string) => value.trim().length > 0 || '审批备注不能为空',
@@ -322,8 +329,22 @@ onMounted(() => {
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <template v-if="row.status === 'PENDING'">
-              <el-button link type="success" @click="review(row, true)">通过</el-button>
-              <el-button link type="danger" @click="review(row, false)">驳回</el-button>
+              <!-- P1-35：审批动作后端要 ops:merchant-withdraw:review，而路由只挂了 :list。
+                不补指令时「有 list 无 review」的账号能看到按钮、点了才 403。 -->
+              <el-button
+                v-hasPermi="['ops:merchant-withdraw:review']"
+                link
+                type="success"
+                @click="review(row, true)"
+                >通过</el-button
+              >
+              <el-button
+                v-hasPermi="['ops:merchant-withdraw:review']"
+                link
+                type="danger"
+                @click="review(row, false)"
+                >驳回</el-button
+              >
             </template>
             <span v-else>{{ row.reviewRemark || '—' }}</span>
           </template>

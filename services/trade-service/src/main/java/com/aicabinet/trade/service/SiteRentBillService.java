@@ -39,6 +39,8 @@ public class SiteRentBillService {
     private final DistributedLockService distributedLockService;
     private final FeeBillMonthResolver monthResolver;
     private final SettlementPayeeService settlementPayeeService;
+    /** P1-27：租金账单带设备维度，读写两侧都必须过操作者设备范围。 */
+    private final MerchantScopeService merchantScopeService;
 
     public SiteRentBillService(SiteRentBillMapper billMapper,
                                SiteContractMapper contractMapper,
@@ -47,7 +49,8 @@ public class SiteRentBillService {
                                AdminAuditService auditService,
                                DistributedLockService distributedLockService,
                                FeeBillMonthResolver monthResolver,
-                               SettlementPayeeService settlementPayeeService) {
+                               SettlementPayeeService settlementPayeeService,
+                               MerchantScopeService merchantScopeService) {
         this.billMapper = billMapper;
         this.contractMapper = contractMapper;
         this.ruleMapper = ruleMapper;
@@ -56,6 +59,7 @@ public class SiteRentBillService {
         this.distributedLockService = distributedLockService;
         this.monthResolver = monthResolver;
         this.settlementPayeeService = settlementPayeeService;
+        this.merchantScopeService = merchantScopeService;
     }
 
     @Transactional(readOnly = true)
@@ -64,16 +68,22 @@ public class SiteRentBillService {
         permissionService.requirePermission(operatorId, "ops:org:list");
         int p = monthResolver.clampPage(page);
         int s = monthResolver.clampPageSize(size);
-        var result = billMapper.searchPage(blankToNull(billMonth), blankToNull(status), contractId, p, s);
+        // P1-27：范围下推到 SQL（null=全局不限 / 空集=一台都看不见 / 非空=限定设备）。
+        // 原实现不带范围 ⇒ 任何持 ops:org:list 的受限运营都能读到全部合同租金账单（含金额、收款账户掩码）。
+        var deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
+        var result = billMapper.searchPage(blankToNull(billMonth), blankToNull(status), contractId,
+                deviceIds, p, s);
         return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
     }
 
     @Transactional(readOnly = true)
     public List<SiteRentBillDto> listByContract(Long operatorId, Long contractId, String billMonth) {
         permissionService.requirePermission(operatorId, "ops:org:list");
-        requireContract(contractId);
+        SiteContract contract = requireContract(contractId);
+        // P1-27：按合同维度读也必须过设备范围（合同带 deviceId）。
+        merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
         if (billMonth == null || billMonth.isBlank()) {
-            return billMapper.searchPage(null, null, contractId, 1, monthResolver.clampPageSize(null))
+            return billMapper.searchPage(null, null, contractId, null, 1, monthResolver.clampPageSize(null))
                     .getRecords().stream().map(this::toDto).toList();
         }
         String month = monthResolver.requireValid(billMonth);
@@ -123,6 +133,14 @@ public class SiteRentBillService {
                                     String voucherNo, Instant paidAt, String remark) {
         permissionService.requirePermission(operatorId, "ops:org:edit");
         SiteRentBill bill = requireBill(billId);
+        // CONCURRENCY: requireBill 用 selectByIdForUpdate（H30(a) 行锁）与 voidBill/重出账互斥；
+        // 已付分支再按 收款方+账户+凭证号+时间 做幂等判定，重复提交不会重复登记付款事实。
+        // P1-27：标记已付是**对外付款事实登记**，必须限定在操作者设备范围内。
+        // 原实现只有权限校验 ⇒ 任何持 ops:org:edit 的受限运营可把其他片区的账单登记为
+        // 「已付 + 凭证号」，付款事实可被伪造且无范围告警（OpsDeviceScopeInterceptor 只拦
+        // 路径里的 {deviceId}，/site-rent-bills/{billId}/pay 不被覆盖）。
+        // 范式对齐 MachinePayeeBillService 的 R19-3 处置。
+        merchantScopeService.requireDeviceAccess(operatorId, bill.getDeviceId());
         if (CabinetConstants.FEE_BILL_STATUS_VOID.equals(bill.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已作废账单不可标记已付");
         }
@@ -169,6 +187,8 @@ public class SiteRentBillService {
     public SiteRentBillDto voidBill(Long operatorId, Long billId) {
         permissionService.requirePermission(operatorId, "ops:org:edit");
         SiteRentBill bill = requireBill(billId);
+        // P1-27：作废同样是资金处置动作，必须过设备范围（与 markPaid 同判据）。
+        merchantScopeService.requireDeviceAccess(operatorId, bill.getDeviceId());
         if (CabinetConstants.FEE_BILL_STATUS_PAID.equals(bill.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已付账单不可作废");
         }

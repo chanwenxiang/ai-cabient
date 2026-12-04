@@ -128,6 +128,15 @@ public class AuthService {
         UserInfo user = requireExistingUser(phone);
         requireLoginable(user);
         verifyPassword(user, request.password());
+        // P0-1（2026-12-04）：消费者密码登录口**不得**给运营账号签发会话。
+        // 运营判据是 userId >= OPERATOR_USER_ID_START（与 realm 无关），而 adminLogin 才有
+        // requireOperator + TOTP 挑战。此处缺守卫时，运营账号可打 /api/v2/auth/password-login
+        // 拿到全权会话，2FA 形同虚设——实测两个运营号 TOTP 均未开启，一旦开启即刻失效。
+        // 运营账号必须走 adminLogin（TOTP 未开启时也由它给出明确引导）。
+        if (OperatorAuth.isOperator(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "运营账号请使用管理端登录入口（需二次验证）");
+        }
         loginThrottleService.clearFailures(phone);
         return tokenFor(user);
     }

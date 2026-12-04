@@ -8,7 +8,17 @@
 --   admin MySQL URL 已带 serverTimezone=Asia/Shanghai）
 -- 首次初始化：挂到 xxl-job-mysql 的 docker-entrypoint-initdb.d（见 docker-compose.xxljob.yml）
 -- 已有库升级（新增排期即需重跑，幂等）：
---   docker exec -i <xxl-mysql> mysql -uroot -pxxljob xxl_job < infra/xxl-job/seed_aicabinet_jobs.sql
+--   docker exec -i <xxl-mysql> mysql -uroot -pxxljob --default-character-set=utf8mb4 xxl_job \
+--     < infra/xxl-job/seed_aicabinet_jobs.sql
+--   🔴 `--default-character-set=utf8mb4` **不可省**（P2-94，2026-12-04）。
+--   容器内 LANG 常为 C/POSIX ⇒ mysql 客户端默认按 latin1 发送，而服务端列是 utf8mb4，
+--   于是把 UTF-8 字节逐字节当 latin1 字符存下去 = 经典 double-encode mojibake。
+--   实证：活库 40 条业务 job 有 39 条 job_desc 首字节落在 C3 段（HEX=C3A6C593C2AA…），
+--   「未付订单自动取消」8 个字变成 CHAR_LENGTH=24（正好 3 倍），运营在调度台只能靠
+--   handler 名（如 unpaidCancelJob）辨认任务。本文件本身是正确 UTF-8（已逐字节验），
+--   问题只在导入时的客户端连接字符集。
+--   已有乱码库需按 job_desc 的双重编码逆向还原（见 docs/P0_FIX_PLAN 之外单独处置），
+--   切勿直接重跑本文件——重跑只会把乱码再写一遍。
 --
 -- 路由：FAILOVER（多实例下单选一台执行，失败的自动转下一台）；阻塞：SERIAL_EXECUTION。
 -- executor_fail_retry_count：只读巡检类 0，写型/资金/通知类 1~2。

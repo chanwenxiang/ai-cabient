@@ -189,6 +189,208 @@ public class AdminDataManageService {
             "recharge_order", "balance_refund_request", "balance_refund_allocation",
             "line_commission_daily", "staff_commission_daily");
 
+    /**
+     * P0-2（2026-12-04 复核补漏）：**写通道专用**保护表 —— 「改一格就是改钱」的余额/金额主表。
+     *
+     * <p><b>为什么不能只靠 {@link #FUNDS_LEDGER_TABLES}</b>：那份清单是 R22-5 为「**删除**」设计的
+     * ——它要解决的是「无下游 FK、删掉后对账对象静默消失」的表，所以按语义后缀 + 点名枚举。
+     * 但「写」的风险面完全不同：删除怕的是**账本凭证消失**，写入怕的是**余额/金额被直接改写**。
+     * 余额主表 {@code wallet_account}（{@code balance_cents}，V544 外键的父表）既没有匹配后缀、
+     * 也不在那份清单里，于是上一版 {@link #requireWritable} 修完之后，
+     * <b>{@code wallet_account.balance_cents} 仍然可以经通用通道改成任意值</b>——
+     * 与该方法 javadoc 里举的头号危害例证自相矛盾。
+     *
+     * <p><b>为什么单独一份清单而不并进 {@link #FUNDS_LEDGER_TABLES}</b>：那份同时被
+     * {@link #deleteProtectedTables()} 消费，已随 R22-5 在实库取证验证过；把写面风险表混进去
+     * 会让删除路径的语义一起漂移（删除已由 schema 外键图递归推导，另有判据）。
+     * 两份清单分开，各自演进、互不掩护。
+     *
+     * <p><b>清单边界（对应审查报告 §15.2「谁算资金表要签字」）</b>：本清单是**技术侧当前认定**，
+     * 不是业务签字结果。判据是「该表的错会直接变成钱，且有独立业务接口可走」：
+     * <ul>
+     *   <li>{@code wallet_account} / {@code platform_fund_account}：余额主表，改一格即资损。
+     *       前者正是 V544 外键的父表，也是 P0-2 上一版漏掉的那张</li>
+     *   <li>{@code platform_fund_flow} / {@code refund_flow}：资金流水，即账本事实本身</li>
+     *   <li>{@code cabinet_order_line}：{@code line_amount_cents} 是分账、退款分摊、结算的共同分母</li>
+     *   <li>{@code member}：{@code total_spent} 参与会员等级与累计口径（净额回收，MA-284）</li>
+     *   <li>{@code finance_margin_daily_lock}：日毛利固化值，历史日只读不回算（P1-39）</li>
+     * </ul>
+     *
+     * <p>⚠️ <b>{@code cabinet_order} 刻意不在本清单里</b>：它虽然带 {@code total_amount_cents} /
+     * {@code refunded_cents}（改一格就是改资金事实），但 {@code AdminDataManageTablePolicyTest}
+     * 的 {@code MUST_STAY_MANAGED} 已把它登记为「运营本来就该能订正的业务表」。
+     * <b>这是一个待签字的冲突，不要单方面在代码里推翻既有决策</b>——要么 §15.2 签字把它移出
+     * {@code MUST_STAY_MANAGED} 并加进本清单，要么承认它经通用通道订正是可接受的业务需要。
+     * 在那之前本清单不碰它，避免「代码悄悄改了运营的操作流而无人知晓」。
+     *
+     * <p>制度签字后若某表确定可经通用通道订正，从本清单移除并留记录；**不要**因为「运营一直在用」
+     * 就默认它可以写——那正是 P0-2 的成因。
+     */
+    private static final Set<String> WRITE_PROTECTED_TABLES = Set.of(
+            "wallet_account", "platform_fund_account", "platform_fund_flow",
+            "cabinet_order_line", "member",
+            "finance_margin_daily_lock", "refund_flow",
+            // ↓ 报告 §17.2 补漏（2026-12-04）：外审拿实库 information_schema 扫出 73 张带金额列基表，
+            // 40 张仍可经本通道直改，其中 20 张「改了就是改钱」。以下 9 张是纯资金账本/交易记录，
+            // 运营没有订正需求（核对走只读），且都有独立业务接口可走。
+            "order_split_return_leg", "merchant_settlement_bill_adjustment",
+            "line_withdraw_request", "merchant_withdraw_request",
+            "consumer_preauth_hold", "device_rental_deposit",
+            "supplier_payable", "supplier_payment", "payscore_order",
+            // ↓ 实库盘点补漏（2026-12-04）：纯事件流水，运营无订正需求（无 status 列，
+            // 只有 event_type / amount_cents / reason / operator_id / created_at）。
+            "device_rental_deposit_event",
+            // ↓ 同批：账本/快照类，运营只能读（对账走只读页）
+            "supplier_payable_entry", // 供应商应付**分录**（流水）
+            "warehouse_monthly_close_line", // 月结差异行（盘点快照）
+            "sku_delist_review", // 下架评审（营收快照）
+            // ↓ 外部同步 / 聚合事实（2026-12-04）：运营改这些等于伪造事实，不是订正。
+            //    external_* 由 OpsExternalImportController 从渠道导入；ad_revenue_daily 是聚合结果
+            //    （全仓无写接口）；jiangyi_recognition_report 是将邑上报的第三方金额。
+            "external_product", "external_channel_flow",
+            "ad_revenue_daily", "jiangyi_recognition_report");
+
+    /**
+     * P0-2 补漏（2026-12-04）：**写保护列** —— 只挡写、不挡读。
+     *
+     * <p><b>为什么不是整表挡</b>：{@code cabinet_order} 被
+     * {@code AdminDataManageTablePolicyTest.MUST_STAY_MANAGED} 登记为「运营本来就该能订正」，
+     * 整表挡会推翻既有决策、打断运营订正状态/备注的能力。但金额列不一样 ——
+     * {@code total_amount_cents} / {@code paid_amount_cents} / {@code refunded_cents} 是
+     * 分账、退款上限、结算单、日毛利锁、佣金基数的**共同分母**，改一格等于同时改所有下游口径，
+     * 而通用通道没有幂等键、没有流水、没有写前镜像（报告实测：改完巡检照样报绿）。
+     *
+     * <p><b>为什么读不挡</b>：运营需要**看**金额才能核对。挡住读会让「数据管理」对这张表失去核对价值，
+     * 也会逼人绕过本通道去查库。所以判据是「看得见、改不了」，与
+     * {@link #DERIVED_COLUMNS}（读写皆排除，因为派生列读了回写就会与集合打架）刻意不同。
+     *
+     * <p><b>为什么显式拒绝而不是静默跳过</b>：{@code validatedColumns} 对排除列是静默 {@code continue}
+     * ——那对派生列是对的（前端不显示，回写时丢弃无感），但对金额列会让运营**以为改成功了**。
+     * 这里直接抛 403 并点名被拒的列。
+     *
+     * <p>清单判据：该列的错会直接变成钱，且有独立业务接口可走。制度签字（§15.2）后可增减。
+     *
+     * <p><b>为什么这四张表用列级而不是整表挡</b>（报告 §17.2 点名的 20 张「改了就是改钱」里，
+     * 16 张是纯资金账本已整表挡；余下 4 张是**业务主表带金额列**，整表挡会打断运营订正非金额列）：
+     * <ul>
+     *   <li>{@code cabinet_order}：运营要订正状态/备注（既有决策 MUST_STAY_MANAGED）</li>
+     *   <li>{@code user_info}：34 列里只有 {@code total_spent_cents} 一个金额列，其余全是用户资料 ——
+     *       整表挡等于不让运营改用户信息</li>
+     *   <li>{@code invoice_request}：12 列里运营要改的是 {@code title}（抬头）/ {@code tax_no} /
+     *       {@code email} / {@code reject_reason}（驳回原因），只有金额不能碰</li>
+     *   <li>{@code payment_reconciliation}：{@code platform_total} / {@code ledger_total} /
+     *       {@code diff_cents} / {@code channel_fee_cents} 是**系统跑出来的对账结果**，
+     *       改了等于伪造对账；但 {@code status} 留给运营标记核对</li>
+     * </ul>
+     *
+     * <p><b>为什么用 {@code Map.ofEntries} 而不是 {@code Map.of}</b>：{@code Map.of} 最多 10 对
+     * key-value，而本清单按实库盘点已超过（17 张表）。用 {@code Map.of} 会在编译期就崩。
+     *
+     * <p><b>列清单以实库 {@code information_schema} 为准，不以迁移文件扫描为准</b>：
+     * 迁移扫描会漏「一条 ALTER 加多列」的后续列（V127 的 {@code device_info} 就是），
+     * 也会把「建后被 DROP」的表算进来。门禁 {@code check-money-column-registration} 负责增量，
+     * 存量口径必须查实库。
+     */
+    private static final Map<String, Set<String>> WRITE_PROTECTED_COLUMNS = Map.ofEntries(
+            Map.entry("cabinet_order", Set.of(
+                    "total_amount_cents", "paid_amount_cents", "refunded_cents",
+                    "gross_amount_cents", "original_amount_cents",
+                    "member_discount_cents", "activity_discount_cents", "coupon_discount_cents",
+                    "balance_before_cents", "balance_after_cents")),
+            Map.entry("user_info", Set.of("total_spent_cents")),
+            Map.entry("invoice_request", Set.of("amount_cents")),
+            Map.entry("payment_reconciliation", Set.of(
+                    "platform_total", "ledger_total", "diff_cents", "channel_fee_cents")),
+            // ↓ 实库盘点补漏（2026-12-04）：运营要订正的是**非金额**业务列
+            // （责任方/索赔单号/对账标记/质检状态），金额列一律不可经通用通道改。
+            Map.entry("inventory_write_off", Set.of("cost_cents", "claim_amount_cents")),
+            Map.entry("payment_platform_bill_line", Set.of("amount_cents", "fee_cents")),
+            Map.entry("purchase_order_line", Set.of("unit_cost_cents")),
+            // ↓ 主表带金额列（10 张）：运营要改的是商品/设备/合同/会话/供应商的业务字段
+            Map.entry("device_info", Set.of(
+                    "data_fee_cents", "deposit_cents", "rent_cents", "total_sales_cents")),
+            Map.entry("shopping_session", Set.of("coupon_discount_cents", "preauth_cents")),
+            Map.entry("site_contract", Set.of("monthly_fee_cents")),
+            Map.entry("site_rent_split_rule", Set.of("fixed_cents")),
+            Map.entry("warehouse_monthly_close", Set.of("loss_amount_cents", "surplus_amount_cents")),
+            Map.entry("supplier", Set.of("credit_limit_cents")),
+            Map.entry("sku_catalog", Set.of(
+                    "price_cents", "max_price_cents", "min_price_cents",
+                    "near_expiry_price_cents", "purchase_cost_cents")),
+            Map.entry("slot_template_line", Set.of("price_cents")),
+            Map.entry("user_coupon", Set.of("discount_cents")),
+            Map.entry("warehouse_inbound_line", Set.of("unit_cost_cents")),
+            // ↓ 配置值（2026-12-04，§15.2 签字前按常见情况先定）：这些列运营**该配**，
+            //    但该走各自的业务页面/接口（券管理、活动管理、定价、点位、线路、等级规则）——
+            //    通用通道无业务校验、无幂等、无业务上下文审计，所以挡金额列、留其余列订正能力。
+            Map.entry("coupon_definition", Set.of("denomination_cents", "min_spend_cents")),
+            Map.entry("promotion_activity", Set.of(
+                    "budget_cents", "used_cents", "fixed_price_cents", "reduce_cents")),
+            Map.entry("member_level_rule", Set.of("max_spent", "min_spent")),
+            Map.entry("line_route_member", Set.of("commission_per_unit_cents")),
+            Map.entry("line_promo_task", Set.of("bounty_cents")),
+            Map.entry("machine_position_config", Set.of("electric_amount_cents")),
+            Map.entry("device_sku_price", Set.of("price_cents")),
+            Map.entry("merchant", Set.of("min_settle_amount_cents")));
+
+    /** 该表不可经本通道**写入**的列（读不受影响）；无则空集。包级可见：纯逻辑单测可钉。 */
+    static Set<String> writeProtectedColumns(String table) {
+        if (table == null || table.isBlank()) {
+            return Set.of();
+        }
+        return WRITE_PROTECTED_COLUMNS.getOrDefault(table.trim().toLowerCase(), Set.of());
+    }
+
+    /** 写路径拦截：命中写保护列即 403，并点名被拒列（不静默跳过）。 */
+    private void requireColumnsWritable(String table, Map<String, Object> columns) {
+        if (columns == null || columns.isEmpty()) {
+            return;
+        }
+        Set<String> protectedCols = writeProtectedColumns(table);
+        if (protectedCols.isEmpty()) {
+            return;
+        }
+        List<String> hit = columns.keySet().stream()
+                .filter(protectedCols::contains)
+                .sorted()
+                .toList();
+        if (!hit.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "金额/资金列不开放通用写通道：" + table + "." + String.join(", ", hit)
+                            + "（可读不可改；请走对应业务接口或审批流程）");
+        }
+    }
+
+    /**
+     * P0-2（2026-12-04）：资金/账本表**不开放通用写通道**。
+     *
+     * <p>此前只有删除路径消费 {@link #isFundsLedgerTable}（见 {@link #deleteProtectedTables()}），
+     * 而 {@link #updateRow} / {@link #insertRow} 只做 {@link #requireManaged} + 列白名单，
+     * 于是可以直接把 {@code wallet_account.balance_cents} 改成任意值、把
+     * {@code payment_operation.status} 拨回 {@code COMPLETED}——而且一致性巡检读的就是同一批表，
+     * 改完照样报绿（自证式造假，见 §02 P0-2）。
+     *
+     * <p>资金数据的更正必须走各自业务接口（带幂等键与流水），或走 §15.2 约定的审批通道；
+     * 通用通道只保留「看」的能力。**不要**用「反正有审计日志」为写开绿灯——
+     * 有该权限的人同样能改审计，事后记账不如事前禁止。
+     */
+    private void requireWritable(String table) {
+        if (isWriteProtectedTable(table)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "资金/账本表不开放通用写通道：" + table + "（请走对应业务接口或审批流程）");
+        }
+    }
+
+    /**
+     * 写通道保护判定（P0-2）：账本语义表 **或** 余额/金额主表。
+     *
+     * <p>与 {@link #isFundsLedgerTable} 的关系：后者是删除侧判据，这里是它的超集。
+     * 两份清单刻意不合并——删除与写入的风险面不同，合并会让其中一侧的语义漂移。
+     */
+    static boolean isWriteProtectedTable(String table) {
+        return isFundsLedgerTable(table) || WRITE_PROTECTED_TABLES.contains(table);
+    }
+
     /** 资金/账本语义表判定（R22-5）。 */
     static boolean isFundsLedgerTable(String table) {
         if (table == null || FUNDS_LEDGER_TABLES.contains(table)) {
@@ -381,6 +583,8 @@ public class AdminDataManageService {
     @Transactional
     public int updateRow(Long operatorId, String table, String id, Map<String, Object> columns) {
         requireManaged(table);
+        requireWritable(table);
+        requireColumnsWritable(table, columns);
         Map<String, String> types = columnTypes(table);
         PkColumn pk = primaryKey(table);
         Map<String, Object> safe = validatedColumns(types, columns, excludedForWrite(table, pk.name()));
@@ -465,6 +669,8 @@ public class AdminDataManageService {
     @Transactional
     public int insertRow(Long operatorId, String table, Map<String, Object> columns) {
         requireManaged(table);
+        requireWritable(table);
+        requireColumnsWritable(table, columns);
         Map<String, String> types = columnTypes(table);
         Map<String, Object> safe = validatedColumns(types, columns, excludedForWrite(table, null));
         if (safe.isEmpty()) {

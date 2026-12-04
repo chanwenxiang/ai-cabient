@@ -10,6 +10,7 @@ import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.OrderRevenueSplit;
+import com.aicabinet.trade.domain.RevenueSplitStatuses;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -137,10 +138,13 @@ public class MerchantWorkbenchQueryService {
         if (merchantIds == null) {
             merchantIds = Set.of();
         }
+        // P1-38：收益口径必须带状态集（冲正行金额保留原值，漏排即虚高）。见 RevenueSplitStatuses。
         long incomeToday = merchantIds.isEmpty() ? 0
-                : splitRepository.sumMerchantCentsByMerchantIdInSince(merchantIds, startOfDay);
+                : splitRepository.sumMerchantCentsByMerchantIdInAndStatusInSince(
+                        merchantIds, RevenueSplitStatuses.EARNED, startOfDay);
         long incomeTotal = merchantIds.isEmpty() ? 0
-                : splitRepository.sumMerchantCentsByMerchantIdIn(merchantIds);
+                : splitRepository.sumMerchantCentsByMerchantIdInAndStatusIn(
+                        merchantIds, RevenueSplitStatuses.EARNED);
         long pendingSplits = merchantIds.isEmpty() ? 0
                 : splitRepository.countByMerchantIdInAndStatusIn(merchantIds, PENDING_SPLIT_STATUSES);
         long pendingAmount = merchantIds.isEmpty() ? 0

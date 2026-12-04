@@ -35,6 +35,7 @@ class SiteRentBillRowLockTest {
     @Mock private DistributedLockService distributedLockService;
     @Mock private FeeBillMonthResolver monthResolver;
     @Mock private SettlementPayeeService settlementPayeeService;
+    @Mock private MerchantScopeService merchantScopeService;
 
     private SiteRentBillService service;
 
@@ -42,7 +43,7 @@ class SiteRentBillRowLockTest {
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
                 permissionService, auditService, distributedLockService, monthResolver,
-                settlementPayeeService);
+                settlementPayeeService, merchantScopeService);
         lenient().when(settlementPayeeService.resolveForOffline(41L, 42L, null, 3L, null))
                 .thenReturn(new SettlementPayeeService.OfflinePayeeSnapshot(
                         41L, 42L, "收款方", "收款方", "****1234", "BANK"));

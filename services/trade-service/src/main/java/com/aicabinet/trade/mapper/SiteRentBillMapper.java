@@ -26,11 +26,28 @@ public interface SiteRentBillMapper extends BaseTradeMapper<SiteRentBill> {
                 .orderByAsc(SiteRentBill::getBillId));
     }
 
-    default Page<SiteRentBill> searchPage(String billMonth, String status, Long contractId, int page, int size) {
+    /**
+     * P1-27（2026-12-04）：分页查询**必须**带设备范围下推集合。
+     *
+     * <p>{@code deviceIds} 契约与 {@code MerchantScopeService.allowedDeviceIds} 一致：
+     * {@code null} = 全局账号（不加谓词）；空集 = 范围内一台柜机都没有（直接返回空页，
+     * <b>绝不能</b>退化成「查全部」）；非空 = 限定设备。</p>
+     *
+     * <p>为什么必须下推到 SQL：报告 P1-27 指出原实现「任何持 ops:org:edit 的受限运营可读全部合同
+     * 租金账单（含金额、场地、收款账户掩码）」。若先查全量再内存过滤，超额取数会造成窗口截断
+     * （铁律 85），分页总数也会错。</p>
+     */
+    default Page<SiteRentBill> searchPage(String billMonth, String status, Long contractId,
+                                          java.util.Collection<String> deviceIds, int page, int size) {
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            // 受限账号范围内无设备 ⇒ 空结果。**不能**落到下面那条「不加谓词」的分支。
+            return new Page<>(page, size);
+        }
         var q = Wrappers.<SiteRentBill>lambdaQuery()
                 .eq(billMonth != null && !billMonth.isBlank(), SiteRentBill::getBillMonth, billMonth)
                 .eq(status != null && !status.isBlank(), SiteRentBill::getStatus, status)
                 .eq(contractId != null, SiteRentBill::getContractId, contractId)
+                .in(deviceIds != null, SiteRentBill::getDeviceId, deviceIds)
                 .orderByDesc(SiteRentBill::getBillMonth)
                 .orderByDesc(SiteRentBill::getBillId);
         return selectPage(new Page<>(page, size), q);

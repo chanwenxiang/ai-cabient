@@ -139,10 +139,10 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
     return c == null ? 0 : c;
     }
 
-        long sumMerchantCentsByMerchantIdInSince( @org.springframework.data.repository.query.Param("merchantIds") Collection<String> merchantIds, @org.springframework.data.repository.query.Param("since") java.time.Instant since);
-
-
-        long sumMerchantCentsByMerchantIdIn( @org.springframework.data.repository.query.Param("merchantIds") Collection<String> merchantIds);
+// P1-38：不带状态集的「今日/累计收益」入口已下线——冲正只改 status、金额列保留原值，
+        // 少了状态过滤就把已退款的钱算成收益（实测虚高 500 分）。收益一律走
+        // sumMerchantCentsByMerchantIdInAndStatusIn[Since]，状态集取 RevenueSplitStatuses.EARNED。
+        // 铁律 62：删口径同时删入口，不留半截可调用路径。
 
 
     default List<OrderRevenueSplit> findByMerchantIdInAndCreatedAtAfter( Collection<String> merchantIds, java.time.Instant since) {
@@ -177,6 +177,9 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
     }
 
         long sumMerchantCentsByMerchantIdInAndStatusIn( @org.springframework.data.repository.query.Param("merchantIds") Collection<String> merchantIds, @org.springframework.data.repository.query.Param("statuses") Collection<String> statuses);
+
+
+        long sumMerchantCentsByMerchantIdInAndStatusInSince( @org.springframework.data.repository.query.Param("merchantIds") Collection<String> merchantIds, @org.springframework.data.repository.query.Param("statuses") Collection<String> statuses, @org.springframework.data.repository.query.Param("since") java.time.Instant since);
 
 
         long sumSuccessMerchantCentsByMerchantIdInSince( @org.springframework.data.repository.query.Param("merchantIds") Collection<String> merchantIds, @org.springframework.data.repository.query.Param("since") java.time.Instant since);

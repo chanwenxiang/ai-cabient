@@ -223,9 +223,37 @@ public class RiskControlService {
     }
 
     private void autoBlacklist(Long userId, String reason) {
-        if (!distributedLockService.tryLock(blacklistLockKey(userId), 60, 5)) {
+        String lockKey = blacklistLockKey(userId);
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             log.warn("blacklist auto lock busy userId={}", userId);
             return;
+        }
+        // P1-37（2026-12-04）：锁必须活到**事务结束**，不能活到方法结束。
+        // 本方法常被带事务的调用方内联执行（DisputeService.saveOpenTicket → onDisputeCreated），
+        // 而原实现 finally 里就 unlock：第二个线程抢到锁后读不到尚未提交的黑名单行
+        // （findByIdForUpdate 返回空），于是继续 insert，撞 user_blacklist 主键 → 申诉 500。
+        // 有事务同步时把释放挂到 afterCompletion（提交/回滚都会触发）；无事务形态当场释放。
+        //
+        // ⚠️ 已知边界（不是本次引入）：租约仍是 tryLock 的 60 秒。事务若超过 60 秒，
+        // Redisson 会自动释放锁，保护随之失效（退回原竞态）。申诉创建事务正常远小于 60 秒；
+        // 真要消除需给本调用链加 DistributedLockService 的 renew 续租（该能力已存在，三态语义），
+        // 属于单独一轮改动，不在这里做。
+        // 释放路径安全：DistributedLockService.unlock 内部先判 isHeldByCurrentThread()，
+        // 租约已过期/已易主时只记 warn、不会误解锁他人锁，也不会向 afterCompletion 抛异常。
+        java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable release = () -> {
+            if (released.compareAndSet(false, true)) {
+                distributedLockService.unlock(lockKey);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int status) {
+                            release.run();
+                        }
+                    });
         }
         try {
             if (blacklistRepository.findByIdForUpdate(userId).isPresent()) {
@@ -239,7 +267,11 @@ public class RiskControlService {
             blacklistRepository.save(bl);
             recordEvent(userId, null, "BLACKLIST_AUTO", "BLOCK", Map.of(REASON, reason));
         } finally {
-            distributedLockService.unlock(blacklistLockKey(userId));
+            // 无事务（同步未激活）时才在这里释放；有事务时交给 afterCompletion，
+            // released 标记保证两条路径不会重复 unlock。
+            if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                release.run();
+            }
         }
     }
 

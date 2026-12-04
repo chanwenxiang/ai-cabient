@@ -1173,6 +1173,28 @@ public class PaymentService {
     }
 
     /**
+     * 余额侧扣款幂等键（P0-3）：与渠道侧同骨架，尾部 {@code :DEBIT} 区分两行事实。
+     *
+     * <p><b>为什么不复用 {@link #rechargeRefundIdempotencyKey}</b>：那一行的用途是「渠道退款单」，
+     * 会被 {@code recordRechargeRefundOperation} 按幂等键查回来更新 status/gateway_trade_no；
+     * 若余额扣款用同一个键，渠道行会被并进余额行、{@code gateway_trade_no} 永不落库，
+     * 查单器（{@code WeChatRefundReconciler.resolveOutTradeNo}）就找不到这笔退款。
+     *
+     * <p><b>为什么不是固定键</b>：固定键使「同一单的第二次部分退款」命中幂等去重而不扣余额
+     * （见 {@link #debitForRechargeRefund} 注释）。本键由「订单号 + 本次退款额 + 稳定退款单号」
+     * 组成，重试同一笔退款时三段全同（幂等成立），不同金额必然不同键（缺陷消除）。
+     *
+     * <p><b>已知残留</b>：同一单两次退款额完全相同时仍会撞键。本路径（整单/剩余额直退）每次都会把
+     * 剩余可退本金退完，因此实际不可达；真要消除需让退款意图先持久化再派生单号（slice 路径已是此形）。
+     *
+     * <p>键形保持 {@code recharge-refund:} 前缀可被
+     * {@code MockPlatformBillProvider.rechargeOrderIdFromIdempotency} 解析回订单号（对账不断链）。
+     */
+    static String rechargeRefundDebitIdempotencyKey(String orderId, int refundCents, String refundNo) {
+        return "RECHARGE-REFUND:" + orderId + ":" + refundCents + ":" + refundNo + ":DEBIT";
+    }
+
+    /**
      * Legacy 充值单可能未写入 wx_transaction_id / alipay_trade_no：
      * 先查 recharge-credit 流水 gateway，再向微信/支付宝查单回填。
      */
@@ -1450,8 +1472,16 @@ public class PaymentService {
                     "本金已消费完毕，无可退金额（充值 " + yuan(order.getAmountCents())
                             + "，当前余额 " + yuan(balance) + "，其中赠送 " + yuan(bonusRemaining) + "）");
         }
+        // P0-3（2026-12-04）：幂等键必须含退款额与稳定退款单号。固定键 "recharge-refund:{orderId}"
+        // 在同一单发生第二次部分退款时会命中已有流水（change 幂等返回旧流水，调用方不校验 applied）
+        // ⇒ 余额不再扣、渠道却照退，即「渠道多退、账面少扣」。
+        // 单号取 fullRefundNo(order)（由不可变订单号派生，重试同号、渠道可去重）。
+        // 余额侧与渠道侧是**两行不同事实**（余额扣减 / 渠道退款单），故尾部加 :DEBIT 区分——
+        // 否则 recordRechargeRefundOperation 会按幂等键复用余额行，丢掉 gateway_trade_no
+        // 与「reason 尾部 #orderId」的查单契约（R22-1），退款单将无法被查单器推进。
         balanceLedgerService.change(order.getUserId(), -refundCents,
-                "RECHARGE_REFUND", order.getOrderId(), "recharge-refund:" + order.getOrderId(),
+                "RECHARGE_REFUND", order.getOrderId(),
+                rechargeRefundDebitIdempotencyKey(order.getOrderId(), refundCents, fullRefundNo(order)),
                 reason == null || reason.isBlank() ? "充值退款" : reason);
         if (bonusRemaining > 0) {
             // 独立流水 + 独立幂等键：赠送冲销与退款扣款可分别审计，也避免与主退款幂等键串味

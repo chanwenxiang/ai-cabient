@@ -191,11 +191,14 @@ async function batchReviewAll(approve: boolean) {
     return;
   }
   const action = approve ? '通过并原路退款' : '驳回';
+  // P1-34（2026-12-04）：这条批量动作会**扣减用户余额**，确认框必须给出合计金额。
+  // 只报条数时运营无法核对「这次一共退多少」，而错退的代价是真实资金。
+  const totalCents = targets.reduce((sum, r) => sum + (r.amountCents || 0), 0);
   try {
     const { value } = await ElMessageBox.prompt(
       approve
-        ? `确认批量通过 ${targets.length} 条申请？将按充值单 FIFO 原路退款并扣减用户余额。`
-        : `确认批量驳回 ${targets.length} 条申请？将释放冻结金额。`,
+        ? `确认批量通过 ${targets.length} 条申请？合计 ${yuan(totalCents)}，将按充值单 FIFO 原路退款并扣减用户余额。`
+        : `确认批量驳回 ${targets.length} 条申请（合计 ${yuan(totalCents)}）？将释放冻结金额。`,
       `批量${action}`,
       {
         confirmButtonText: action,

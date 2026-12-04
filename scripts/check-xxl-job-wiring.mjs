@@ -662,6 +662,28 @@ for (const file of composeFiles) {
 }
 
 if (!adminImageSeen) fail('infra/ 下未找到 xxl-job-admin 服务定义，门禁已失效');
+// —— P2-94（2026-12-04）：seed 头注释给出的升级命令必须带 --default-character-set=utf8mb4 ——
+// 容器内 LANG 常为 C/POSIX ⇒ mysql 客户端默认按 latin1 发送，而服务端列是 utf8mb4，
+// 于是 UTF-8 字节被逐字节当 latin1 字符存下去 = double-encode mojibake。
+// 活库实测：40 条业务 job 有 39 条 job_desc 首字节落在 C3 段（HEX=C3A6C593C2AA…），
+// 「未付订单自动取消」8 个字变成 CHAR_LENGTH=24（正好 3 倍）。本文件本身是正确 UTF-8，
+// 问题只在导入时的客户端连接字符集 —— 所以这条判据钉在「注释里的命令示例」上，
+// 防止有人照着缺参数的示例重跑、把乱码再写一遍。
+const seedImportCmds = seedSource
+  .split('\n')
+  .filter((l) => /^\s*--/.test(l) && /\bmysql\b/.test(l) && /<|source\b/.test(l));
+if (seedImportCmds.length === 0) {
+  fail('seed_aicabinet_jobs.sql 头注释里找不到 mysql 导入命令示例，本规则已失效，请同步本脚本');
+}
+for (const line of seedImportCmds) {
+  if (!/--default-character-set=utf8mb4/.test(line)) {
+    problems.push(
+      `seed_aicabinet_jobs.sql 头注释的导入命令缺 --default-character-set=utf8mb4：` +
+        `${line.trim()}（P2-94：照此重跑会把 job_desc 写成 double-encode 乱码）`
+    );
+  }
+}
+
 if (addressDefaults.length === 0) fail('未找到任何 XXL_JOB_ADMIN_ADDRESSES 默认值，门禁已失效');
 if (declaredPaths.size === 0) fail('无法判定 xxl-job-admin 的 context-path，门禁已失效');
 

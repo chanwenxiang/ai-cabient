@@ -606,6 +606,16 @@ public class OpsRbacService {
     }
 
     private void replaceUserRoles(Long actorUserId, Long userId, List<Long> roleIds) {
+        // P1-36（2026-12-04）：目标保护——非超管不得变更超管的角色集合。
+        // 此前只挡「授予 ADMIN」（下文的 assigningAdmin 判定），却没挡「摘掉目标超管」：
+        // roleIds == null 的清空分支直接 deleteByIdUserId，任何有 ops:rbac:assign:role 的人
+        // 都能把超管摘成权限真空。同类 doDisableOperator / resetOperatorPassword 都有目标保护，
+        // 这里缺一条。注意判据是**目标**是否超管，而不是「本次是否授予 ADMIN」。
+        boolean actorIsAdmin = userHasRoleKey(actorUserId, ADMIN);
+        if (!actorIsAdmin && userHasRoleKey(userId, ADMIN)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "无权变更超级管理员的角色");
+        }
         if (roleIds == null) {
             userRoleRepository.deleteByIdUserId(userId);
             auditService.appendLog(actorUserId, "OPS_USER_ROLE_ASSIGN", "USER", String.valueOf(userId),
@@ -623,7 +633,7 @@ public class OpsRbacService {
             }
             resolved.add(role);
         }
-        if (assigningAdmin && !userHasRoleKey(actorUserId, ADMIN)) {
+        if (assigningAdmin && !actorIsAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CANNOT_ASSIGN_ADMIN_ROLE);
         }
         boolean platformReplenisher = resolved.stream()

@@ -9,6 +9,7 @@ import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.mapper.OrderSplitReturnLegMapper;
 import com.aicabinet.trade.payment.WeChatProfitSharingService;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,8 +18,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -191,6 +196,61 @@ class CompensationTaskSchedulerTest {
 
         assertEquals("FAILED", task.getStatus());
         assertTrue(task.getResult().contains("unsupported task type"));
+    }
+
+    /**
+     * P2-93 回归钉：两次微信 HTTP 调用点**必须无活跃事务**。
+     *
+     * <p>这条比「断言 processTask 上没有 {@code @Transactional}」更强：后者只钉注解，
+     * 挡不住「注解没了但外层被别的调用方包进事务」。这里直接在 HTTP 调用点读
+     * {@code TransactionSynchronizationManager.isActualTransactionActive()} ——
+     * 有人把 {@code @Transactional} 加回 {@code processTask}，或给它套一层事务代理，本条即红。
+     *
+     * <p>为什么无事务是对的：内层 {@code applyReturnOutcome} 等自带短事务（{@code self.} 自注入），
+     * 而领取/收尾/重排三步都是 {@code WHERE status=<快照态>} 的条件 UPDATE，不依赖外层事务。
+     */
+    @Test
+    void processTask_mustNotRunHttpInsideTransaction() {
+        CompensationTask task = pendingReturnTask(11L);
+        OrderSplitReturnLeg leg = openLeg(11L, "PSR-X");
+        // 三次 selectById 都给开放腿 ⇒ 流程会依次走到 refreshPendingReturn 与 retryFailedReturnLegs
+        when(legRepository.selectById(11L)).thenReturn(leg, leg, leg);
+        when(splitRepository.selectById("SPLIT-X")).thenReturn(pendingSplit());
+        when(merchantRepository.findById("M-1")).thenReturn(Optional.of(merchant()));
+
+        when(profitSharingService.refreshPendingReturn(any(), eq(leg))).thenAnswer(inv -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive(),
+                    "refreshPendingReturn（微信查单 HTTP）被包进了 DB 事务 —— P2-93 回归："
+                            + "整个处理期会持连接跨 HTTP 超时，且已成功的 applyReturnOutcome 会被回滚");
+            return true;
+        });
+        when(profitSharingService.retryFailedReturnLegs(anyList(), anyMap())).thenAnswer(inv -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive(),
+                    "retryFailedReturnLegs（微信提交回退 HTTP）被包进了 DB 事务 —— P2-93 回归");
+            return 0;
+        });
+
+        scheduler.processTask(task);
+
+        verify(profitSharingService).refreshPendingReturn(any(), eq(leg));
+        verify(profitSharingService).retryFailedReturnLegs(anyList(), anyMap());
+    }
+
+    /**
+     * P2-93 主判据（静态）：{@code processTask} 上**不得**有 {@code @Transactional}。
+     *
+     * <p>为什么必须配这条：{@link #processTask_mustNotRunHttpInsideTransaction} 读的是
+     * {@code isActualTransactionActive()}，而本测试类直接 {@code new} 调度器、不经 Spring 代理 ——
+     * 注解在单测里根本不生效，那条断言恒真。所以「有人把注解加回来」只能靠反射钉住。
+     * 两条各管一半：反射钉注解，行为钉「即使有代理也无事务」（后者在集成测试里才真正生效）。
+     */
+    @Test
+    void processTask_mustNotCarryTransactionalAnnotation() throws Exception {
+        Method m = CompensationTaskScheduler.class.getMethod("processTask", CompensationTask.class);
+        assertNull(m.getAnnotation(Transactional.class),
+                "processTask 又带上了 @Transactional —— P2-93 回归：内层那些「短事务」会按 REQUIRED "
+                        + "加入外层事务，微信查单/提交回退 HTTP 就被包进 DB 事务（持连接跨 HTTP 超时，"
+                        + "且已成功的 applyReturnOutcome 会被回滚）。修法见方法上的 javadoc。");
     }
 
     private static CompensationTask pendingReturnTask(long legId) {

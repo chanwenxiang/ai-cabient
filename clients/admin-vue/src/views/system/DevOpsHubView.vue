@@ -29,6 +29,7 @@
             </el-button>
             <el-button
               v-if="tool.id === 'sonarqube'"
+              v-hasPermi="['ops:devops:scan']"
               type="warning"
               link
               :loading="sonarScanning"

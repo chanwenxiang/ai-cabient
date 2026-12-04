@@ -215,6 +215,23 @@ jobs:
       - name: R20 P3-4 silent trace gate self-test
         run: node scripts/check-payment-callback-silent-trace.mjs --self-test
 
+      # P1-38 收益口径：分账冲正只改 status、金额列保留原值（MA-487），任何漏排冲正行的
+      # SUM(merchant_cents) 都会把已退款的钱算成商户收益（实测虚高 500 分 = 两张全额退款单）。
+      # 钉住：收益合计必带状态谓词、历史无状态入口已下线、口径只能来自 RevenueSplitStatuses。
+      - name: P1-38 revenue split status single source gate
+        run: node scripts/check-revenue-split-status-single-source.mjs
+
+      - name: P1-38 revenue split status gate self-test
+        run: node scripts/check-revenue-split-status-single-source.mjs --self-test
+
+      # P0 不变量：运营登录口守卫（P0-1）、资金表写守卫（P0-2）、钱包流水外键（P0-4）。
+      # 三条都是「删掉一行守卫就静默回退」的类型，必须靠门禁钉住而不是靠代码评审。
+      - name: P0 invariants gate
+        run: node scripts/check-p0-invariants.mjs
+
+      - name: P0 invariants gate self-test
+        run: node scripts/check-p0-invariants.mjs --self-test
+
       # R20 P3-7：配置读汇聚进程内 TTL 缓存 + 四处写后精准失效（修「每单 N 次查库」）。
       - name: R20 P3-7 system config cache gate
         run: node scripts/check-system-config-cache.mjs

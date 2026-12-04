@@ -51,6 +51,7 @@ class SiteRentBillPaidTrailTest {
     @Mock private DistributedLockService distributedLockService;
     @Mock private FeeBillMonthResolver monthResolver;
     @Mock private SettlementPayeeService settlementPayeeService;
+    @Mock private MerchantScopeService merchantScopeService;
 
     private static final Instant PAID_AT = Instant.parse("2026-08-31T02:00:00Z");
     private static final SettlementPayeeService.OfflinePayeeSnapshot PAYEE =
@@ -62,7 +63,7 @@ class SiteRentBillPaidTrailTest {
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
                 permissionService, auditService, distributedLockService, monthResolver,
-                settlementPayeeService);
+                settlementPayeeService, merchantScopeService);
         lenient().when(settlementPayeeService.resolveForOffline(41L, 42L, null, 3L, null))
                 .thenReturn(PAYEE);
         // lenient：部分负向用例（已作废/已付幂等）在状态检查阶段就返回，不会走到这些调用

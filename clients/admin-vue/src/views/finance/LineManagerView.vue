@@ -1750,11 +1750,14 @@ async function batchReviewWithdraws(approve: boolean) {
     return;
   }
   const label = approve ? '通过并打款' : '驳回';
+  // P1-33（2026-12-04）：批量打款必须在确认框里给出**合计金额**。只报条数时，
+  // 「100 条 × 5 元」和「100 条 × 500 元」在确认框里长得一模一样，运营看不出这次点下去会转出多少钱。
+  const totalCents = targets.reduce((sum, r) => sum + (r.amountCents || 0), 0);
   try {
     await ElMessageBox.confirm(
       approve
-        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？`
-        : `确认批量驳回 ${targets.length} 条线长提现申请？`,
+        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？合计 ${yuan(totalCents)}。`
+        : `确认批量驳回 ${targets.length} 条线长提现申请（合计 ${yuan(totalCents)}）？`,
       `批量${label}`,
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
     );

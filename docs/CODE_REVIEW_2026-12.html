@@ -1,0 +1,1568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Cabinet 代码审查报告 · 2026-12-04</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1c2024; --ink-2:#4a5259; --ink-3:#7a848c;
+    --line:#e3e6ea; --accent:#1b4d8f; --accent-soft:#eaf0f8;
+    --p0:#b42318; --p0-bg:#fdf2f0; --p1:#b54708; --p1-bg:#fdf6ec;
+    --p2:#1b4d8f; --p2-bg:#eef3fa; --p3:#5d6b76; --p3-bg:#f1f3f5;
+    --ok:#146c43; --ok-bg:#edf7f1;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Source Han Sans SC",system-ui,sans-serif;
+    font-size:15px; line-height:1.75; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1040px; margin:0 auto; padding:40px 24px 72px}
+  header.head{padding-bottom:26px; border-bottom:2px solid var(--ink); margin-bottom:28px}
+  .kicker{font-size:12px; letter-spacing:.14em; color:var(--ink-3); text-transform:uppercase; margin-bottom:10px}
+  h1{font-size:30px; line-height:1.3; margin:0 0 14px; font-weight:700; letter-spacing:-.01em}
+  .meta{display:flex; flex-wrap:wrap; gap:8px 22px; font-size:13px; color:var(--ink-2)}
+  .meta b{color:var(--ink); font-weight:600}
+  h2{font-size:21px; margin:44px 0 6px; padding-top:18px; border-top:1px solid var(--line); font-weight:700}
+  h2 .num{color:var(--ink-3); font-weight:400; margin-right:10px; font-variant-numeric:tabular-nums}
+  h3{font-size:16px; margin:26px 0 8px; font-weight:700}
+  p{margin:10px 0}
+  .lede{font-size:16px; color:var(--ink-2); margin:18px 0 26px}
+  .lede strong{color:var(--ink)}
+  /* 统计卡 */
+  .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:26px 0 8px}
+  .stat{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px}
+  .stat .k{font-size:12px; color:var(--ink-3); letter-spacing:.04em}
+  .stat .v{font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.3}
+  .stat.p0 .v{color:var(--p0)} .stat.p1 .v{color:var(--p1)}
+  .stat.p2 .v{color:var(--p2)} .stat.p3 .v{color:var(--p3)}
+  /* 结论块 */
+  .verdict{background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:18px 20px; margin:24px 0}
+  .verdict p:first-child{margin-top:0} .verdict p:last-child{margin-bottom:0}
+  /* 问题卡 */
+  .issue{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px 22px; margin:18px 0}
+  .issue.p0{border-left:4px solid var(--p0)}
+  .issue.p1{border-left:4px solid var(--p1)}
+  .issue.p2{border-left:4px solid var(--p2)}
+  .issue-head{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:4px}
+  .badge{display:inline-block; font-size:11px; font-weight:700; letter-spacing:.06em; padding:2px 8px; border-radius:4px; white-space:nowrap}
+  .badge.p0{background:var(--p0-bg); color:var(--p0)}
+  .badge.p1{background:var(--p1-bg); color:var(--p1)}
+  .badge.p2{background:var(--p2-bg); color:var(--p2)}
+  .badge.p3{background:var(--p3-bg); color:var(--p3)}
+  .badge.ok{background:var(--ok-bg); color:var(--ok)}
+  .issue h3{margin:0; font-size:16.5px}
+  .loc{font-family:Consolas,"SF Mono",Menlo,monospace; font-size:12px; color:var(--ink-3); word-break:break-all; margin:2px 0 12px}
+  .field{display:grid; grid-template-columns:64px 1fr; gap:4px 12px; margin:10px 0}
+  .field .lab{font-size:12px; color:var(--ink-3); letter-spacing:.04em; padding-top:3px}
+  .field .val{font-size:14.5px}
+  pre{background:#1e242b; color:#dfe6ee; border-radius:8px; padding:12px 14px; overflow-x:auto; margin:10px 0; font-size:12.5px; line-height:1.6}
+  code{font-family:Consolas,"SF Mono",Menlo,monospace}
+  p code,li code,td code{background:#eef1f4; color:#25303a; padding:1px 5px; border-radius:4px; font-size:12.5px}
+  /* 表格 */
+  .tbl-wrap{overflow-x:auto; margin:16px 0}
+  table{width:100%; border-collapse:collapse; background:var(--card); font-size:13.5px}
+  th,td{text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top}
+  th{background:#f0f2f5; font-size:12px; letter-spacing:.04em; color:var(--ink-2); font-weight:600; white-space:nowrap}
+  td.mono{font-family:Consolas,Menlo,monospace; font-size:11.8px; color:var(--ink-3); word-break:break-all; min-width:190px}
+  tr:last-child td{border-bottom:none}
+  /* 列表 */
+  ol.rank,ul.plain{margin:12px 0; padding-left:22px}
+  ol.rank li,ul.plain li{margin:7px 0}
+  /* 亮点 */
+  .good{background:var(--ok-bg); border:1px solid #cfe6d9; border-radius:10px; padding:18px 22px; margin:16px 0}
+  .good .issue-head{margin-bottom:2px}
+  /* 页脚 */
+  footer{margin-top:52px; padding-top:20px; border-top:1px solid var(--line); font-size:12.5px; color:var(--ink-3)}
+  footer p{margin:6px 0}
+  .note{font-size:13px; color:var(--ink-3); margin:8px 0}
+  @media (max-width:720px){
+    .wrap{padding:26px 16px 48px} h1{font-size:23px}
+    .stats{grid-template-columns:repeat(2,1fr)}
+    .field{grid-template-columns:1fr} .field .lab{padding-top:0}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="head">
+  <div class="kicker">Code Review Report</div>
+  <h1>AI Cabinet（AI 开门柜）代码审查报告</h1>
+  <div class="meta">
+    <span>仓库 <b>ai-cabinet</b></span>
+    <span>HEAD <b>4ecf9c4c</b></span>
+    <span>工作区 <b>干净（未修改代码）</b></span>
+    <span>审查日期 <b>2026-12-04</b></span>
+    <span>方式 <b>只读静态审查</b></span>
+  </div>
+</header>
+
+<p class="lede">
+这次审查覆盖 <strong>4 个后端模块、4 个客户端、5 个共享包与 534 个数据库迁移脚本</strong>。结论是：
+工程纪律明显高于同类项目平均水平（482 个门禁脚本、幂等键设计、fail-closed 语义、资金不变量在 DB 层固化），
+但存在 <strong>4 个 P0 级问题</strong>，集中在两处最容易出事的边界——
+<strong>「身份」与「资金事实」</strong>：运营双因子认证可从另一入口绕过；通用运维数据通道可以改资金表，
+而巡检读的正是同一批表，造假后仍然报绿。另有 26 个 P1 问题，多数是「渠道结果不确定时被当成确定」这一类资金风险的变体。<b>本版已补入服务器实测验证与四个未审模块的补审（§09），以及结算与账单域的第四轮补审（§10）</b>——其中两条原先为推断的资金异常，经实测<b>都不成立</b>（详见 §9.8），已就地更正。
+</p>
+
+<div class="stats">
+  <div class="stat p0"><div class="k">P0 严重</div><div class="v">4</div></div>
+  <div class="stat p1"><div class="k">P1 高</div><div class="v">38</div></div>
+  <div class="stat p2"><div class="k">P2 中</div><div class="v">93</div></div>
+  <div class="stat p3"><div class="k">P3 低</div><div class="v">75</div></div>
+</div>
+
+<div class="verdict">
+  <p><strong>一句话判断</strong>：这不是一个「质量差」的仓库，而是一个「已经很强、但强项与弱项高度不对称」的仓库。门禁、幂等、对账这些「防回归」的工程做得相当扎实；问题几乎全部落在<b>边界判定</b>上——谁算运营、什么算已退款、哪些表算资金事实。这类缺陷不会在正常路径暴露，只在异常路径、重试路径和内部人操作路径上暴露，而它们恰好是资损的主要来源。</p>
+  <p><strong>必须先处理的三件事</strong>：① 运营账号从 <code>/api/v2/auth/password-login</code> 登录可完全跳过 TOTP；② 后台「通用数据管理」可 <code>UPDATE</code> 资金表且不留资金流水；③ 充值退款「失败→回补→重试」的幂等键固定，会造出「渠道已退、本地没扣」的净损失。</p>
+</div>
+
+<h2><span class="num">01</span>审查范围与覆盖度</h2>
+<p>仓库规模（已排除 <code>node_modules</code>、<code>target</code>、<code>.pnpm-store</code>、<code>.tmp</code>）：</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>模块</th><th>规模</th><th>本次深度</th></tr></thead>
+  <tbody>
+    <tr><td><code>services/trade-service</code></td><td>1,609 个 Java 文件 / 约 259,000 行</td><td>资金链与鉴权链逐行精读；其余按风险抽样</td></tr>
+    <tr><td><code>services/common</code></td><td>455 文件 / 10,291 行</td><td>内部接口鉴权、MQTT 主题、HTTP 出口逐行</td></tr>
+    <tr><td><code>services/jiangyi-gateway</code></td><td>54 文件 / 9,350 行</td><td>主源码 31/31 文件全覆盖</td></tr>
+    <tr><td><code>services/device-service</code></td><td>29 文件 / 4,332 行</td><td>主源码 16/16 文件全覆盖</td></tr>
+    <tr><td>Flyway 迁移</td><td>534 个 <code>V*.sql</code> / 22,649 行</td><td>30 个全文精读 + 189 个语句级核查 + 534 个机械扫描</td></tr>
+    <tr><td>前端（admin-vue / 双小程序 / shared）</td><td>约 570 文件 / 约 13 万行</td><td>入口、请求层、路由守卫、状态管理通读 + 32 个页面抽样</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">逐行精读约占总量的 13%–15%。其余为结构级检查与模式扫描。因此本报告的问题是「已确认存在」的下限，不代表「只有这些」。测试代码（602+ 个测试文件）仅用于旁证，未做覆盖率评估；代码侧结论为静态推理；<b>数据库侧已在服务器做只读验证</b>（见 §09，含部署版本一致性比对）；仍未执行测试与门禁。</p>
+
+<h2><span class="num">02</span>P0 · 严重问题</h2>
+<div class="verdict">
+  <p><strong>实测状态（2026-12-04，服务器 120.25.246.179，只读）</strong>：四条 P0 的<b>代码缺陷全部成立</b>，但<b>三条在该环境尚未被触发</b>——数据管理通道对资金表零次写操作（<code>admin_audit_log</code> 无任何 <code>DATA_*</code> 记录）；两个运营账号均未开启 TOTP（即"当前无 2FA 可绕，一旦启用即失效"）；充值退款实际走的是另一条键规范正确的切片路径。只有 <b>P0-4 的结构缺陷是既成事实</b>：<code>wallet_ledger</code> 在库中确实没有指向 <code>wallet_account</code> 的外键。</p>
+</div>
+
+<div class="issue p0">
+  <div class="issue-head"><span class="badge p0">P0-1</span><h3>运营双因子认证可被完全绕过：消费者登录入口给运营账号签发全权会话</h3></div>
+  <div class="loc">services/trade-service/src/main/java/com/aicabinet/trade/service/AuthService.java:122-133 · api/AuthController.java:91-97</div>
+  <div class="field"><div class="lab">问题</div><div class="val">TOTP 只在 <code>adminLogin</code> / <code>adminLoginByPassword</code> 两条运营入口校验。而消费者入口 <code>loginByPassword</code> 只验密码，既不做 <code>requireOperator</code>，也不看 <code>isTotpEnabled</code>，直接签发正式 token。该 token 的运营身份判据是 <code>userId &gt;= OPERATOR_USER_ID_START</code> 加角色，与「从哪个 realm 签发」无关，因此可直接调用 <code>/api/v2/ops/**</code>。</div></div>
+  <div class="loc">证据（消费者入口，对比运营入口）</div>
+<pre><code>// AuthService.java:122 —— 消费者密码登录：无运营闸、无 TOTP 分支
+public LoginResponse loginByPassword(PasswordLoginRequest request) {
+    UserInfo user = requireExistingUser(phone);
+    requireLoginable(user);
+    verifyPassword(user, request.password());
+    loginThrottleService.clearFailures(phone);
+    return tokenFor(user);          // ← 直接签发正式会话
+}
+
+// AuthService.java:152 —— 运营入口才有第二因子
+verifyPassword(user, request.password());
+requireOperator(user);
+if (user.isTotpEnabled()) { return new LoginResponse(jwtService.createTwoFactorChallengeToken(...), ..., true); }</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val">任何知道运营账号密码（或能接收其短信验证码）的人，走 <code>POST /api/v2/auth/password-login</code> 即可跳过第二因子，按该账号角色获得运营后台权限，最高可达 <code>ops:admin</code>。这正好抵消了 2FA 存在的唯一目的。旁证：商户入口 <code>merchant-password-login</code> 调用的却是带 2FA 的 <code>adminLoginByPassword</code>，两个入口行为不一致，说明这是缺陷而非设计。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">① 在 <code>loginByPassword</code> / <code>login</code> 中，当 <code>OperatorAuth.isOperator(user)</code> 为真时强制转入 2FA challenge 分支（或直接拒绝并提示走运营入口）；② 给 <code>AuthInterceptor</code> 增加 realm 断言——非 ADMIN realm 签发的 token 不得访问管理面路径，让 token 里的 <code>act</code> 真正参与授权；③ 补一条端到端测试：运营号密码登录 → 断言响应 <code>twoFactorRequired=true</code>。</div></div>
+</div>
+
+<div class="issue p0">
+  <div class="issue-head"><span class="badge p0">P0-2</span><h3>「通用数据管理」通道可直改资金表，且对账巡检与它读同一批表，造假后报绿</h3></div>
+  <div class="loc">services/trade-service/src/main/java/com/aicabinet/trade/service/AdminDataManageService.java:382-415（updateRow）· :465-489（insertRow）· :231-236（资金判定的唯一消费点）</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>isFundsLedgerTable</code> 的语义后缀集合（<code>_ledger</code> / <code>_bill</code> / <code>_split</code> / <code>_operation</code> …）只在 <code>deleteProtectedTables()</code> 里被使用。<code>updateRow</code> / <code>insertRow</code> 只做三件事：<code>requireManaged(table)</code>、列存在于 <code>information_schema</code>、非凭据列。没有任何资金语义拦截。</div></div>
+<pre><code>// AdminDataManageService.java:383 —— 写通道的全部校验
+requireManaged(table);
+Map&lt;String, String&gt; types = columnTypes(table);
+PkColumn pk = primaryKey(table);
+Map&lt;String, Object&gt; safe = validatedColumns(types, columns, excludedForWrite(table, pk.name()));
+// 之后直接拼接 UPDATE ... SET 并执行，无 isFundsLedgerTable 判断</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val"><code>wallet_account</code>、<code>platform_fund_account</code>、<code>refund_flow</code>、<code>payout_account</code> 等表既不在 6 张显式排除清单里，也不匹配上述后缀，因此可被改写。典型后果：把 <code>payment_operation.status</code> 从 <code>REFUND_PROCESSING</code> 改成 <code>COMPLETED</code>（渠道一分钱没退）；把 <code>wallet_account.balance_cents</code> 改成任意值而不产生 <code>wallet_ledger</code> 行。更关键的是 <code>DataConsistencyService</code> 的 <code>*_WALLET_LEDGER_SUM</code>、<code>REFUND_AMOUNT</code> 等判据读的正是这些表，两端同时被改即「自洽」，巡检查不出异常。审计会留下 <code>DATA_UPDATE</code> 记录，但资金事实已被伪造。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">把「删受保护」升级为「写受保护」：<code>updateRow</code> / <code>insertRow</code> 对资金语义表直接 403，或只放行白名单列并强制二次授权；后缀集合补齐 <code>_account</code>、<code>_flow</code>、<code>_payout</code>；把 <code>deleteProtectedTables</code> 泛化为单一 <code>writeDeniedTables</code> 判据，消除「删受限、改不受限」的不对称。补一条纯逻辑单测钉住「资金表在 write 通道必红」。</div></div>
+</div>
+
+<div class="issue p0">
+  <div class="issue-head"><span class="badge p0">P0-3</span><h3>充值退款「失败 → 回补 → 重试」路径：幂等键固定 + 终态不可复活，造出「渠道已退款、本地未扣款」</h3></div>
+  <div class="loc">services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java:1453-1455（扣款幂等键）· :1484-1502（失败回补）· :1285-1295（退款流水状态推进）· :1020-1032（状态闸）</div>
+  <div class="field"><div class="lab">问题</div><div class="val">退款扣款使用固定幂等键 <code>"recharge-refund:" + orderId</code>，且 <code>change()</code> 丢弃了 <code>applied</code> 返回值。失败时流水被写成 <code>REFUND_FAILED</code>，而 <code>confirmRechargeChannelRefund</code> 要求目标状态等于当前状态才推进，<code>REFUND_FAILED</code> 永远进不了 <code>COMPLETED</code>。</div></div>
+<pre><code>// PaymentService.java:1453 —— 键里没有「第几次尝试」，重试命中同一条
+balanceLedgerService.change(order.getUserId(), -refundCents,
+        "RECHARGE_REFUND", order.getOrderId(), "recharge-refund:" + order.getOrderId(), reason);
+
+// PaymentService.java:1030 —— 目标状态必须等于当前状态
+if (!targetStatus.equals(current.getStatus())) { return false; }</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val">完整链条：运营发起 1000 分退款 → 本地扣 700（余额 0）→ 渠道异常且查单 <code>NOT_FOUND</code> → 流水置 <code>REFUND_FAILED</code>，余额回补 700，接口报错。运营再次点退款：扣款命中旧幂等键，<b>不再扣款</b>（余额仍 700）；渠道用稳定单号重发，这次真正受理成功；但本地状态闸拒绝推进，<code>refunded_cents</code> 保持 0、订单仍 <code>PAID</code>。结果：用户余额 700 + 渠道到账 700，而原本只值 1000（已消费 300），<b>单笔净损失 700 分</b>，账面无任何「已退」痕迹，对账也发现不了。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">① 幂等键与「退款尝试事实」绑定：<code>recharge-refund:{orderId}:{outRefundNo}</code>，并改用 <code>changeTracked</code> 判断 <code>applied</code>，<code>applied=false</code> 时不得继续渠道退款；② 允许 <code>REFUND_FAILED → COMPLETED</code> 的受控条件迁移（<code>WHERE status='REFUND_FAILED' AND refund_context-&gt;&gt;'localStatus'='CHANNEL_FAILED'</code>），或失败时作废该幂等键；③ 回补应写入显式终态 <code>COMPENSATED</code>，重试前必须先读该状态；④ 补不变量测试：<code>Σ(已完成 RECHARGE_REFUND 流水) == recharge_order.refunded_cents</code>，并覆盖「失败→回补→重试」。</div></div>
+  <div class="field"><div class="lab">落地状态（2026-12-04 13:5x，已执行第 ① 项的前一半）</div><div class="val">扣款幂等键已从固定键改为 <code>rechargeRefundDebitIdempotencyKey(orderId, refundCents, refundNo)</code> = <code>RECHARGE-REFUND:{orderId}:{cents}:{refundNo}:DEBIT</code>，单号取 <code>fullRefundNo(order)</code>（<code>RF-FULL-{orderId}</code>，由不可变订单号派生 ⇒ 重试同号）。尾部 <code>:DEBIT</code> 是必需的：余额扣减与渠道退款单是<b>两行不同事实</b>，共键会让 <code>recordRechargeRefundOperation</code> 按幂等键复用余额行、<code>gateway_trade_no</code> 永不落库，查单器（<code>WeChatRefundReconciler.resolveOutTradeNo</code>）就找不到这笔退款。键形保持 <code>recharge-refund:</code> 前缀，<code>MockPlatformBillProvider.rechargeOrderIdFromIdempotency</code> 仍能解析回订单号，对账不断链。<br><b>未做的部分（须单独排期）</b>：② 的 <code>REFUND_FAILED → COMPLETED</code> 受控迁移、③ 的 <code>COMPENSATED</code> 终态、以及改用 <code>changeTracked</code> 校验 <code>applied</code>——三者都要动状态机。<b>因此本条只消除了「同一单第二次退款不扣款」，「失败→回补→重试」链条仍然存在，不能标记为已修完。</b><br><b>验收</b>：<code>PaymentServiceTest</code> <b>42/42 通过</b>；其中 <code>:303-304</code> 那条「把固定资损键写成期望值」的断言已改为断言键形（ArgumentCaptor），并新增 <code>debitForRechargeRefund_differentAmounts_produceDifferentIdempotencyKeys</code> 回归（两次不同金额 ⇒ 键必须不同）。</div></div>
+</div>
+
+<div class="issue p0">
+  <div class="issue-head"><span class="badge p0">P0-4</span><h3>钱包账户表可被删除且与流水无外键，删除后余额对账永久失明</h3></div>
+  <div class="loc">services/trade-service/src/main/resources/db/migration/V388__unify_three_domain_wallets.sql:22-46 · DataConsistencyService.java:835-843</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>wallet_ledger</code> 只有自增主键，没有指向 <code>wallet_account</code> 的外键；因此 <code>wallet_account</code> 既不满足「有 RESTRICT 外键指向」的删表保护判据，后缀也不匹配 <code>_ledger</code>，可被 <code>DELETE /api/v2/ops/admin/data/wallet_account/{domain}</code> 删除。而余额↔流水校验是从账户表出发的 <code>LEFT JOIN</code>。</div></div>
+<pre><code>-- V388:32-46 —— wallet_ledger 无 FK，只有 CHECK (domain IN (...))
+
+-- DataConsistencyService.java:838 —— 从账户表起 LEFT JOIN
+"FROM wallet_account a "
++ "LEFT JOIN wallet_ledger l ON l.domain = a.domain AND l.owner_id = a.owner_id "</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val">删掉账户行后：① 该 owner 整体从对账结果集消失，余额与流水的差额<b>不再被检测</b>；② <code>wallet_ledger</code> 行成为孤儿，<code>WALLET_LEDGER_CHAIN</code> 只比相邻行相对差，扫不出；③ 商户可见余额凭空消失。与 P0-2 叠加，同一条链上的余额、流水、分账、退款状态四个环节都能被单点改写。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val"><code>wallet_ledger(domain, owner_id)</code> 增加外键指向 <code>wallet_account</code>（<code>ON DELETE RESTRICT</code>），同时获得级联保护资格；补一条「孤儿流水」（<code>NOT EXISTS</code> 账户）判据，把当前单向检测改为双向。</div></div>
+</div>
+
+<h2><span class="num">03</span>P1 · 高风险问题</h2>
+<p>以下 15 条按「资金 → 数据 → 认证 → 设备」分组。每条都标注了触发条件，未标注前提的属稳定触发。</p>
+
+<h3>3.1 资金与交易</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-1</span><h3>渠道退款返回 UNKNOWN（2xx 但响应体缺 status）时被判定为已退并记账</h3></div>
+  <div class="loc">service/OrderPaymentService.java:1460-1476 · :1641-1647</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>weChatRefundStatus</code> 对空响应返回 <code>"UNKNOWN"</code>；<code>finalizeLiveOrderRefund</code> 只把 <code>ABNORMAL</code> / <code>PROCESSING</code> 排除，其余全部落到 <code>recordOperation(REFUND, COMPLETED)</code>，随后加 <code>refunded_cents</code>、发成功通知、清掉查单痕迹。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">条件触发：渠道响应体被网关替换/截断、或返回未识别的状态值。结果「钱可能没退，账已退」，且痕迹已 FINALIZED，后续巡检捞不到。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">改为白名单语义：只有 <code>SUCCESS</code> 记账；<code>PROCESSING</code> 转处理中；<code>ABNORMAL</code> 转失败；<b>其余（含 UNKNOWN）保持 PROCESSING 并保留 REFUND_INITIATED 痕迹 + 告警</b>，交给退款对账任务收口。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-2</span><h3>支付宝退款异常一律回补余额，不做任何查单，与微信链不对称</h3></div>
+  <div class="loc">service/PaymentService.java:776-797</div>
+  <div class="field"><div class="lab">问题</div><div class="val">微信异常分支会调 <code>probeChannelRefundAccepted</code> 区分 ACCEPTED / NOT_FOUND / UNKNOWN，UNKNOWN 时拒绝回补；支付宝分支直接 <code>compensateRechargeRefundDebit</code> 后抛错。而支付宝的 <code>probeChannelRefundAccepted</code> 固定返回 UNKNOWN。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">条件触发：支付宝退款请求超时或连接中断但渠道已受理。用户同时拿到渠道退款与钱包余额回补，形成双倍资金，且 <code>refunded_cents</code> 不动。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">补齐 <code>alipay.trade.fastpay.refund.query</code> 查单；在具备查单能力前，支付宝异常分支不得回补，改为「保留扣款 + 转人工 + 告警」，与微信 UNKNOWN 分支同款。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-3</span><h3>一致性「人工修复」用 @Transactional 包住渠道退款，且 FIXED 记录先于退款落账提交</h3></div>
+  <div class="loc">service/DataConsistencyService.java:1503-1531（方法级 @Transactional）· :1569-1590（注释称「事务外退款」）· :1549-1567（markFixedInTx 为 REQUIRES_NEW）</div>
+  <div class="field"><div class="lab">问题</div><div class="val">方法注释明确写「事务外退款」，但 <code>doRefundOutsideTx</code> 实际运行在外层 <code>@Transactional</code> 之内：<code>refundOrder</code> 刻意设计为无外层长期事务，此处被包住后订单行锁与 DB 连接横跨整个渠道 HTTP；<code>markFixedInTx</code> 是 REQUIRES_NEW，会先独立提交「已修复 + 审计」，而退款流水仍挂在外层未提交事务里。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">条件触发：外层提交失败（连接中断、后续语句报错）。结果「钱已退、<code>payment_operation</code> 无 COMPLETED 流水、一致性记录却是 FIXED」，该记录再不会被巡检或人工重放。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">去掉 <code>fixInconsistencyDetailed</code> 的 <code>@Transactional</code>，改成与 <code>chargeOrder/refundOrder</code> 同构的三段式：<code>applyFixInTx</code>（REQUIRES_NEW 提交）→ 事务外退款 → <code>markFixedInTx</code>（REQUIRES_NEW）。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-4</span><h3>退款最终落地缺少上限校验，并发路径可把 refunded_cents 推过订单面额</h3></div>
+  <div class="loc">service/PaymentService.java:1092-1107</div>
+  <div class="field"><div class="lab">问题</div><div class="val">「可退额 = 面额 − 已退」在渠道调用<b>之前</b>的另一个事务里计算；<code>finalizeChannelPartialRefund</code> 在 <code>FOR UPDATE</code> 内只做加法，无上限判断。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">条件触发：两笔退款并发（各自 600 / 面额 1000）或「渠道手工退款同步」与系统退款同时发生。<code>refunded_cents</code> 可大于 <code>amount_cents</code>，后续对账与「退款未推进」巡检全部失真。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">在 <code>FOR UPDATE</code> 内加断言 <code>already + refundCents &lt;= amountCents</code>；超限时不加金额、写 <code>refund_context</code> 待人工 + 告警；<code>syncChannelSideRefund</code> 走同一把 <code>recharge:{orderId}</code> 锁。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-5</span><h3>微信分账提交把「结果不确定」当失败，且失败后不查单</h3></div>
+  <div class="loc">payment/WeChatProfitSharingService.java:99-104</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>post</code> 对超时/5xx 抛异常，<code>catch</code> 后一律 <code>finalizeFailed</code> 落 <code>WECHAT_FAILED</code>。重试时同一 <code>out_order_no</code> 会收到「订单已存在」，再次落失败。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">条件触发：微信已受理分账（商户真收到钱）但本地记失败。运营看到「失败」可能改走钱包/转账再付一笔，形成重复出资。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">捕获异常后先 <code>refreshSplitStatus</code> 查单再定状态；查不到则保持 <code>ACCRUED</code> 并告警，禁止直接落失败终态。</div></div>
+</div>
+
+<h3>3.2 数据与迁移</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-6</span><h3>V344 在生产执行整表 DELETE，且前提已被证伪（造成过真实事故）</h3></div>
+  <div class="loc">db/migration/V344__production_demo_seed_guard.sql:142/144/146 · V497__restore_member_level_rules.sql:1-18</div>
+<pre><code>-- V344:142-146，仅在 seed_env != 'none'（即生产/预发）时执行
+DELETE FROM points_redeem_item;
+DELETE FROM member_level_rule;     -- 上线前整表清空
+DELETE FROM payment_reconciliation;</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val">保护方向反了：越是生产越执行无条件整表删除。后果已有实证记录——V497 的脚本头写明「V344 清演示数据时把功能必需的配置表一起清空了，生产 2026-11-20 实测 0 行」，会员等级名回退英文编码、会员价折扣整体失效；<code>payment_reconciliation</code> 被清则直接毁掉对账审计痕迹。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">整表删除前先断言「无非演示行」，否则 <code>RAISE EXCEPTION</code>（V375 已有正确范例）；配置表用 upsert 补回而非删除。同批检查 V215（静默删订单/分账/会话）、V218（清支付流水 user_id、删余额退款申请）、V207（按状态优先级删重复分账行，可能保留金额较小的一行）——这三处都无计数、无异常、无归档，建议统一改为「检出即报错，交人工处置」。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-7</span><h3>金额存在两套真相：DECIMAL「元」与 BIGINT「分」并存，且累计消费无任何巡检</h3></div>
+  <div class="loc">V79__member_management.sql:11 · V99__member_marketing_consumer.sql:12（<code>total_spent DECIMAL(12,2)</code>）· V67:24（<code>total_spent_cents BIGINT</code>，Java 侧零引用）</div>
+  <div class="field"><div class="lab">影响</div><div class="val">会员等级/会员价按「元」的 <code>member.total_spent</code> 判定，订单与钱包按「分」记录。任一处舍入或钳位偏差都会改变折扣档位，而 <code>DataConsistencyService</code> 中 <code>total_spent</code> 出现 0 次。另有 55 个 <code>INT</code> 金额列，上限约 2147 万元，对聚合列是潜在溢出面。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">统一到分：新增 <code>total_spent_cents</code> 回填写入、双写过渡、再下线 DECIMAL；把「累计消费 = Σ订单净额」做成一条巡检判据；新表金额列一律 BIGINT。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-8</span><h3>软删除与既有唯一索引冲突：逻辑删除行永久占用唯一键</h3></div>
+  <div class="loc">V238__audit_soft_delete_baseline.sql:30-42（加 <code>is_deleted</code>）· V3__auth_payment.sql:21（<code>idx_user_phone</code>）· V300__sku_unique_name_spec.sql:25</div>
+  <div class="field"><div class="lab">问题</div><div class="val">全库 91 个唯一索引，无一带 <code>WHERE is_deleted = false</code> 局部条件；而 <code>UserInfo</code> / <code>DeviceInfo</code> / <code>Merchant</code> / <code>SkuCatalog</code> / <code>RepairTicket</code> 均有 <code>@TableLogic</code>。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">逻辑删除用户后同一手机号无法再注册（撞唯一键 23505，且报错文案是「已存在」）；逻辑删除 SKU 后同「名称+规格」无法重建。V300 的冲突处理是改写商品 <code>spec</code> 字段（<code>'重复-' || sku_id</code>），属于用污染业务数据来满足约束。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">唯一索引改局部索引 <code>WHERE is_deleted = false</code>（PostgreSQL 支持）；<code>V300</code> 的 dedupe 改为报错交人工。</div></div>
+</div>
+
+<h3>3.3 认证与会话</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-9</span><h3>会话无绝对上限：30 分钟 token + 7 天刷新宽限可无限接力续期</h3></div>
+  <div class="loc">auth/JwtService.java:120-133 · application.yml:163/169 · api/AuthController.java:180-220</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>validateForRefresh</code> 接受「已过期但仍在 604800 秒宽限内」的 token；刷新即发新的 30 分钟 token，新 token 又带 7 天宽限。服务端因此无法回答「这个账号最长能在线多久」，也没有 token family / 重用检测。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">Bearer token 一旦泄露（日志、截图、旧客户端本地存储、代理），攻击者只要每 7 天刷新一次即可长期保持会话。发版也不再截断这条链（<code>boot</code> 纪元已从进程启动迁到 Redis）。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">加绝对会话上限（<code>iat + maxSessionSeconds</code>，超限刷新直接 401）；refresh 引入 token family，同一 jti 二次使用即整族吊销；提供「登出所有设备」。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-10</span><h3>改密/重置密码/封禁/注销均不吊销既有会话</h3></div>
+  <div class="loc">service/AuthService.java:179-203（adminResetPassword）· :209-230（changeOwnPassword）· auth/SessionRevocationService.java:38-48</div>
+  <div class="field"><div class="lab">问题</div><div class="val">全仓不存在「按用户吊销」能力，吊销粒度只有单个 jti 黑名单；<code>AuthInterceptor</code> 校验入口不查账号状态，<code>status=INACTIVE/DELETED</code> 只在登录与刷新时校验。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">改密/重置本应是账号被接管的应急动作，但攻击者会话仍可用最长 30 分钟（配合 P1-9 可自行续期）；封禁运营账号同理存在生效窗口。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">引入 <code>aicabinet:auth:user-epoch:&lt;userId&gt;</code>（Redis，改密/封禁/注销时自增），token 内带 <code>ue</code> claim，不匹配即 401；或维护 user → 活跃 jti 集合做批量吊销。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-11</span><h3>服务间只有一把共享 INTERNAL_API_KEY，空 CIDR 在非生产 profile 下等于「任意 IP 可调」</h3></div>
+  <div class="loc">common/common-core/.../security/InternalApiAuthInterceptor.java:32-42 · application.yml:142 · config/ProductionStartupValidator.java:219-222</div>
+  <div class="field"><div class="lab">问题</div><div class="val">trade / device-service / gateway 三方共用同一 key，默认值 <code>dev-internal-key-change-me</code>；来源限制只在 prod/staging 下被强制（<code>validateProductionProfile</code> 才 <code>requireCidr</code>），其他 profile 下「key + 空 CIDR」即任意来源 IP 可调。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">任一服务 key 泄露即横向打通全部内部面：开门、重启、模型下发、把 OPENING 单置 FAILED 并释放预授权、读任意设备视频、下发 UNLOCK。属于「内网信任 + 单钥」的典型单点。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">按调用方拆 key 并支持滚动双钥；增加 <code>ts + nonce + HMAC(body)</code> 签名；CIDR 缺省改为 deny（未配置即拒绝），并把该断言提到全部 profile。</div></div>
+</div>
+
+<h3>3.4 设备接入</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-12</span><h3>设备令牌仅凭 SN 签发，无任何持有性证明（需「已绑定 + 已激活」两个前置）</h3></div>
+  <div class="loc">jiangyi-gateway/.../api/DeviceTokenController.java:81-125 · auth/DeviceTokenService.java:55-69</div>
+  <div class="field"><div class="lab">问题</div><div class="val">换取凭据的唯一输入是 <code>deviceSn</code>。代码已加三道缓解（<code>BOUND</code> 状态、<code>authEnabled</code> 激活制、同 SN 10 分钟 2 次限频），但没有任何设备侧预置密钥、challenge/签名、nonce 或证书绑定。token TTL 默认 7 天。</div></div>
+  <div class="field"><div class="lab">定级说明</div><div class="val">分路审查时被评为 P0，我按「已激活制 + 限频」的实际缓解下调为 P1。触发条件为：已知某台<b>已绑定且已激活</b>的柜机 SN（SN 属出厂可枚举标识，且 token 端点存在 404/403 可区分的枚举 oracle）。一旦成立，可在该柜正在识别时伪造 <code>forms</code> 改变结算结果、伪造门/锁状态推进或终止会话、向该柜 OSS 目录写视频。跨柜越权已被 trade 侧的设备-会话绑定校验挡住，影响限于同柜。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">TTL 缩短到小时级；下发时给每台设备写入 bootstrap secret，token 端点改为 <code>HMAC(deviceSn + nonce + ts)</code> 校验；识别上报帧加消息级 nonce 防重放；所有失败响应统一成同一 envelope（消除枚举 oracle），未知 SN 也走同一限频桶。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-13</span><h3>把「依赖不可用」当「认证失败」：trade 抖动会踢掉全部设备连接并引发重连风暴</h3></div>
+  <div class="loc">jiangyi-gateway/.../ws/DeviceWebSocketHandler.java:359-373 · :377-390</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>authorize()</code> 每次上行帧、每次下行发送都调 trade；任何异常（超时、5xx）都走 <code>failClosed</code> 关闭连接。而重连握手又必须查 trade。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">trade 抖动 → 全量断连 → 设备立即重连 → 重连也要查 trade → 「依赖故障 → 连接风暴 → 依赖更慢」的正反馈，在 trade 恢复前无法收敛。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">区分 <code>Rejected</code>（验签失败 / 版本落后 / 状态非 BOUND）与 <code>DependencyUnavailable</code>；后者保持连接、跳过本次下发、记 metric 并退避重试。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-14</span><h3>WS 无入站限流，且每帧触发一次内部 HTTP 鉴权；识别上报 forms 无数量上限</h3></div>
+  <div class="loc">DeviceWebSocketHandler.java:129-141 · :343-374 · api/DeviceReportController.java:301-314 · normalize/RecognitionNormalizer.java:56-72</div>
+  <div class="field"><div class="lab">问题</div><div class="val">上行帧无令牌桶/裁剪，每帧一次 trade 内部调用（且在 session 锁内串行）；<code>forms</code> 长度与字段长度均无上限，解析时每条 form 至少一次同步内部调用。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">单连接即可把数千 QPS 压到 trade 的内部接口；一次 POST 可放大 2N 次内部调用（N 可达数万），同时占用 servlet 线程。这是 P1-12 的最佳放大器。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">连接级鉴权结果缓存 30–60 秒（吊销靠版本号单调 + 主动失效）；入站限流并在超限时断开；<code>forms ≤ 50</code> 且字段限长；改为批量解析端点 + 整请求超时预算。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-15</span><h3>SingleInstanceGuard.renew() 用 setIfPresent 覆盖他人锁，与注释语义相反</h3></div>
+  <div class="loc">jiangyi-gateway/.../config/SingleInstanceGuard.java:85-99</div>
+<pre><code>/** 定时续租：只有「锁值仍是我自己」才续（Lua 比对），锁被抢走后不覆盖他人。 */
+@Scheduled(fixedDelay = RENEW_INTERVAL_MS)
+public void renew() {
+    redis.opsForValue().setIfPresent(LOCK_KEY, owner, LOCK_TTL);   // SET ... XX，不比较值</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val">本实例假死超过锁 TTL（GC / 磁盘 / Redis 抖动）后锁被另一实例接管；本实例恢复后下一轮续租把 owner 改回自己，两个实例都认为持锁，<code>acquire()</code> 的 fail-loud 保护失效，WS 会话表分裂（正是该机制要防的场景）。同时对方 <code>release()</code> 因 Lua 比对失败而不删锁，留下残留。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">续租也改 Lua（<code>if get==owner then pexpire ... end</code>）；续租返回 0 即视为失去单实例资格，记 error 并自重启。</div></div>
+</div>
+
+<h2><span class="num">04</span>P2 · 结构与健壮性问题</h2>
+<p>不逐条展开，按类给出定位与修法。这些在当前实现下多数被其他机制兜住，但兜住它们的是「恰好每个入口都写了行锁」这类巧合，而非设计保证。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th><th>建议</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>事务先开、锁后取（自身规则 MA-276 已写明，仍有 6 处）</td><td class="mono">RevenueSplitService.java:251/869、MerchantWithdrawService.java:810/1296、CouponService.java:328、DataConsistencyService.java:1491</td><td>统一成 recordSplit 范式：public 无事务 → self.xxxInTx() → 锁包住事务</td></tr>
+    <tr><td>2</td><td>无事务调用方下 FOR UPDATE 退化为瞬时锁，与注释矛盾</td><td class="mono">OrderPaymentService.java:2150-2174</td><td>取行锁挪进短事务；互斥明确交由 Redis 锁</td></tr>
+    <tr><td>3</td><td>markRefundFailed 二次改状态但不 save（死代码，误导有 CAS 保护）</td><td class="mono">OrderPaymentService.java:1926-1945</td><td>删掉第二段，原因列并入条件 UPDATE</td></tr>
+    <tr><td>4</td><td>孤儿 @Select 被 failIfInitiated 接住（当前惰性，重构后生效）</td><td class="mono">mapper/PaymentOperationMapper.java:358-367</td><td>删除该注解，语义并回 findStaleChargePending</td></tr>
+    <tr><td>5</td><td>券过期批处理整实体覆盖，可与并发核销互相覆盖</td><td class="mono">CouponService.java:883-891</td><td>改条件 UPDATE，只对真正翻转的行释放预算</td></tr>
+    <tr><td>6</td><td>券门槛非法小数抛 500，(int) 强转大额静默溢出</td><td class="mono">CouponService.java:926</td><td>try/catch 转 400；long 范围判断</td></tr>
+    <tr><td>7</td><td>116 个金额列缺 &gt;= 0 约束，只收口 3 处</td><td class="mono">V461:9-10</td><td>优先 wallet_account / wallet_ledger / payment_operation</td></tr>
+    <tr><td>8</td><td>out-of-order:true 且存在编号倒挂（V398/399/401 低于已发布号）</td><td class="mono">application.yml:55</td><td>保留逃生门同时硬门禁「新号 = max+1」</td></tr>
+    <tr><td>9</td><td>迁移元数据断层：V1–V199 的 MIGRATION_KIND 覆盖率 0%，回滚说明覆盖率约 12%</td><td class="mono">db/rollback/（仅 1 个说明文件）</td><td>新增脚本硬门禁；历史脚本按表编回滚手册</td></tr>
+    <tr><td>10</td><td>余额对账两个盲区：内连接 LATERAL 漏掉无 BALANCE 流水账户；不检测「流水有、账户无」</td><td class="mono">DataConsistencyService.java:638/835</td><td>改 LEFT JOIN LATERAL；补孤儿流水判据</td></tr>
+    <tr><td>11</td><td>FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」</td><td class="mono">DataConsistencyService.java:1406-1427</td><td>引入 AUTO_CLOSED 状态并落审计</td></tr>
+    <tr><td>12</td><td>种子脚本注释自称有生产守卫，实际无 seed_env 判定</td><td class="mono">db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15</td><td>补守卫，或把注释改成事实</td></tr>
+    <tr><td>13</td><td>2FA 录入与换绑手机号无 step-up（会话被劫持即可持久化接管）</td><td class="mono">OpsRbacController.java:46-49、OpsRbacService.java:912</td><td>要求当前密码或现有 TOTP 确认；换绑给旧号发提示并审计</td></tr>
+    <tr><td>14</td><td>TOTP 不记录已用 counter，90 秒窗口内可重放</td><td class="mono">auth/TotpService.java:41-53</td><td>持久化 last_used_step，原子更新后拒绝重复</td></tr>
+    <tr><td>15</td><td>登录锁定仅按手机号维度，可定向锁死他人账号</td><td class="mono">auth/LoginThrottleService.java:29-42</td><td>改为「手机号 + IP/设备」二维；运营号恒验图形码</td></tr>
+    <tr><td>16</td><td>OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频）</td><td class="mono">oss/OssStsService.java:136-172/239-262</td><td>STS 会话缓存；presign 入参加 deviceId 并强校验前缀</td></tr>
+    <tr><td>17</td><td>CommandTracker.register 不校验设备归属，可跨柜覆盖待回执记录</td><td class="mono">tracker/CommandTracker.java:102-129</td><td>register 用 Lua 做 owner 一致性校验</td></tr>
+    <tr><td>18</td><td>门磁去重「先看后写」，重投并发下可双转发</td><td class="mono">mqtt/DoorEventDeduplicator.java:46-67</td><td>转发前 SET NX PX 抢占 in-flight 键</td></tr>
+    <tr><td>19</td><td>发布端 cleanSession=false 且每次启动随机 clientId，broker 孤儿会话堆积</td><td class="mono">mqtt/MqttConnectOptionsFactory.java:30-33、MqttCommandPublisher.java:47</td><td>发布端单独构造 options，cleanSession(true)</td></tr>
+    <tr><td>20</td><td>MQTT 与 WS 均未限制消息体大小（WS 只设了 idle timeout）</td><td class="mono">MqttEventListener.java:202、config/WebSocketConfig.java:41-54</td><td>显式设缓冲区上限，超限丢弃并记指标</td></tr>
+    <tr><td>21</td><td>提现「在途」被包成 500，运营无法区分处理中与真失败，可能重复申请</td><td class="mono">MerchantWithdrawService.java:1671-1684</td><td>映射 409/202 并提示「打款在途」</td></tr>
+    <tr><td>22</td><td>前端版本检测的定时器与监听无 teardown，每轮登录叠加一份</td><td class="mono">admin-vue/src/utils/build-version-check.ts:59-60、layouts/AdminLayout.vue:782/807-815</td><td>返回 stop() 并在 onUnmounted 调用</td></tr>
+    <tr><td>23</td><td>keep-alive 首屏 onMounted 与 onActivated 双触发，首屏请求翻倍</td><td class="mono">views/devices/DeviceDetailView.vue:1491-1511（同类 4 处）</td><td>按仓内已有的 activatedOnce 范式统一</td></tr>
+    <tr><td>24</td><td>生产 CORS 门禁与 prod 配置自相矛盾：同源部署留空必然启动失败</td><td class="mono">ProductionStartupValidator.java:388-391 vs application-prod.yml:15-17</td><td>validator 先过滤空串再判，或 prod 去掉占位强制填值</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2><span class="num">05</span>P3 · 低风险与可维护性</h2>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th><th>建议</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>V85 是空壳迁移（全文仅一行 Placeholder），且与 V86 同名 description</td><td class="mono">V85__production_enhancements.sql</td><td>内容并入 V86 或改名说明</td></tr>
+    <tr><td>2</td><td>7 处脚本自述改过已应用迁移，需 flyway repair 对齐 checksum</td><td class="mono">V459/V466/V470/V473/V483/V485/V540</td><td>把 repair 记录成运维步骤，避免下次误判</td></tr>
+    <tr><td>3</td><td>insertRow 的审计定位键取「第一个提交列的值」，不是主键</td><td class="mono">AdminDataManageService.java:486-487</td><td>改用主键（自增返回或回查）</td></tr>
+    <tr><td>4</td><td>deleteRow 走硬删除绕过软删除语义，级联删 member 会留下孤儿积分流水</td><td class="mono">AdminDataManageService.java:372-373、V218:78-83</td><td>对 @TableLogic 表改软删；积分流水补外键</td></tr>
+    <tr><td>5</td><td>失败计数上限 200，真实不一致超过 200 时对外数字停在 200</td><td class="mono">DataConsistencyService.getFailedChecks()</td><td>返回真实总数，分页展示明细</td></tr>
+    <tr><td>6</td><td>对账把「不动余额的备忘类型」写成字面量清单</td><td class="mono">DataConsistencyService.java:103-109</td><td>增加「对余额影响额」列，判据读列而非读类型</td></tr>
+    <tr><td>7</td><td>V497 引用一个不存在的门禁 check:seed-guard-scope</td><td class="mono">V497__restore_member_level_rules.sql:18</td><td>落实该脚本，或删除这条治理承诺</td></tr>
+    <tr><td>8</td><td>文档与规模漂移：seed README 与 yml 注释称 277 个迁移，实际 534</td><td class="mono">db/seed/README.md、application.yml:58</td><td>同步数字，或改为不写具体数量</td></tr>
+    <tr><td>9</td><td>支付/分账无领域事件，DomainEventPublisher 仅打日志，下游只能轮询表</td><td class="mono">event/LoggingDomainEventPublisher.java:9-15</td><td>明确该包为会话事件专用；要事件化走 DB outbox</td></tr>
+    <tr><td>10</td><td>渠道额度硬编码且分散两处（20_000 / 200_000），语义重叠不同步</td><td class="mono">payout/WeChatPayoutChannel.java:77、WeChatTransferClient.java:147</td><td>并入 PayoutChannelLimits 单一来源</td></tr>
+    <tr><td>11</td><td>筛选条件变更后未重置页码，出现空页闪现与一轮无用请求</td><td class="mono">views/warehouse/WarehouseExpiryAlertsView.vue:121-133</td><td>筛选 handler 一律 crud.search()</td></tr>
+    <tr><td>12</td><td>手机号与图形验证码走 URL query，PII 进访问日志</td><td class="mono">packages/shared-api/src/index.ts:312-323</td><td>改放请求体；或对 auth 路径关闭 query 日志</td></tr>
+    <tr><td>13</td><td>服务端下发的 URL 直接 window.open，未校验协议白名单</td><td class="mono">views/system/DevOpsHubView.vue:193-216</td><td>前置 URL 解析 + http(s) 与允许域校验</td></tr>
+    <tr><td>14</td><td>超大组件：10 个 .vue 超过 1600 行，小程序首页 3429 行；单文件承载 7 个不相干域</td><td class="mono">MerchantSplitsView.vue:2138、consumer-mp/pages/index/index.vue:3429</td><td>按域拆子组件 + composables，下调体积门禁阈值</td></tr>
+    <tr><td>15</td><td>yuanToCents 两份实现语义不一致：admin 版对超大输入静默返回错值</td><td class="mono">admin-vue/src/utils/display.ts:156-167 vs shared-uni/src/format.ts:120-132</td><td>admin 版 re-export shared-uni 实现</td></tr>
+    <tr><td>16</td><td>uni-app 全家桶锁在 2024-05 构建版本，约 19 个月未升级</td><td class="mono">consumer-mp/package.json:32-36</td><td>建升级台账 + 回归清单（三端必须同步升）</td></tr>
+    <tr><td>17</td><td>根 test:mp 指向的 test:ci 只跑类型检查与 UAT，不含 vitest，本地易误判「测过了」</td><td class="mono">package.json:18、clients/*/package.json:20/17</td><td>test:ci 补 vitest run</td></tr>
+    <tr><td>18</td><td>开发便利项入库：urlCheck:false 随项目文件提交</td><td class="mono">alipay-mp-shell/mini.project.json:9、双小程序 project.config.json</td><td>分离发布配置，发布前单独校验域名白名单</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2><span class="num">06</span>做得好的地方</h2>
+<p>评级不能只列问题。以下七项在本类项目中属于明显高于平均水平的实现，修复上述缺陷时应<b>保留这些约束</b>，否则会把「强项」一起改掉。</p>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 1</span><h3>门禁体系是「可失败的」，而不是形式</h3></div>
+  <p><code>scripts/</code> 下 482 个脚本，CI 里 40 余道门禁<b>各自配了自测</b>（<code>check-*.test.mjs</code>），覆盖迁移安全、迁移不可变、编号顺序、种子/schema 分离、MySQL 方言、OpenAPI 重生成、幻影分页、调度器实体保存、token 存储、路由权限、UAT 选择器等。另有 tracked files 的 secret scan 与生产环境模板闸。这类「门禁自己也被测」的做法能防止「门禁静默失效」这一最隐蔽的退化形式。</p>
+</div>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 2</span><h3>资金幂等被固化到数据库层，而不是靠应用层防重</h3></div>
+  <p>V494 把 <code>payment_operation</code> 的渠道单号唯一索引重定义为 <code>WHERE status='COMPLETED'</code> 的局部唯一索引（允许审计痕迹行与资金行同号）；V489 用 <code>UNIQUE NULLS NOT DISTINCT</code> 并在建索引前先做重复预检、检出即 <code>RAISE EXCEPTION</code> 且提示「禁止自动合并」；V509 把提现与微信资金账单的幂等钉在库层。三者组合后，「同请求重复记账」在 DB 层即失败。</p>
+</div>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 3</span><h3>渠道「结果不确定」有明确契约，且三条实现一致遵守</h3></div>
+  <p><code>PayoutChannel</code> 定义 <code>PayoutResult</code> 三态与 <code>PayoutPendingException</code>，注释写明「换单号 = 重复出款」；微信转账、支付宝转账、微信分账三条实现都把未知码/429/5xx 兜到 Pending。这是资金系统里最容易写错、也最贵的一处语义，这里的处理比多数同类系统成熟。</p>
+</div>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 4</span><h3>鉴权默认拒绝 + 对象级授权被提到机制层</h3></div>
+  <p><code>/api/v2/**</code> 默认鉴权、白名单逐条具名；配套 <code>AuthWhitelistTest</code> 与 <code>PermissionCodeDriftTest</code> 交叉比对「注解 / 服务调用 / 种子」，防止新接口忘授权与权限码无种子。101 个 Controller、822 个端点中，ops 域 538 个端点几乎全部带 <code>@RequiresPermissions</code>；设备范围由 <code>OpsDeviceScopeInterceptor</code> 在路径前缀上统一拦，商户域走 <code>MerchantPortalGuard</code> + <code>pushdownDeviceIds</code> 的「null=不限 / 空集=不可见」显式契约。</p>
+</div>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 5</span><h3>通用数据管理通道挡住了 SQL 注入，且方向正确</h3></div>
+  <p>虽然写通道的资金保护有缺口（P0-2），但注入面确实是堵死的：表名走 <code>[a-z0-9_]+</code> 正则 + <code>information_schema</code> 存在性校验，列名必须在 <code>columnTypes(table)</code> 内，CAST 目标类型取自 <code>information_schema</code> 而非用户输入；全仓唯一一处 <code>inSql</code> 拼接（<code>DisputeTicketMapper</code>）也有 <code>^[A-Za-z0-9_.:\-]{1,64}$</code> 白名单。这类「白名单 + 元数据校验」的做法值得作为其他动态 SQL 的模板。</p>
+</div>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 6</span><h3>MQTT 消费侧的不丢语义与线程隔离做得完整</h3></div>
+  <p>手动 ACK + <code>cleanSession=false</code> + 「转发成功后才写幂等键」+ 有界转发池（<code>AbortPolicy</code> 保留未 ACK 交 broker 重投，而非 <code>CallerRuns</code> 拖慢 Paho 回调线程），并把回调线程与出站 HTTP 彻底隔离。配套的静态门禁 <code>check-mqtt-callback-no-blocking-rpc</code> 还防回归。</p>
+</div>
+
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点 7</span><h3>前端在「资金动作」与「会话失效」上判得准</h3></div>
+  <p>401 只在刷新端点明确 401/403 时清会话，429/5xx/网络失败一律保会话（踩过误踢登录之后的正确做法），刷新单飞 + Web Locks 跨标签页串行。金额全程整数分，全仓无浮点金额计算。批量提现确认框带合计金额与条数（「只报条数等于让运营盲签」），批量串行执行避免钱包锁互抢。</p>
+</div>
+
+<h2><span class="num">07</span>未覆盖与待确认</h2>
+<h3>仍不可覆盖（边界已明确）</h3>
+<ul class="plain">
+  <li><b>逐行覆盖率约 13%–15%</b>。P1 以下同类型问题仍有遗漏可能，尤其在 67 个未抽样的 admin 页面、<code>service/</code> 下 40 余个未读业务服务（结算、补货、仓库、争议、风控、发票等）。第二轮补审又覆盖了 4 个模块（见 §09），但未做全量。</li>
+  <li><b>宿主 nginx vhost 与 TLS 层不在仓库</b>（<code>deploy-prod.sh:377</code> 自述"手写于服务器"）：443 监听、证书链、HSTS、<code>client_max_body_size</code>、哪些路径被反代出去，只能登录宿主看，代码侧无法审。</li>
+  <li><b>EMQX 生产认证种子 CSV 未入库</b>（<code>.gitignore</code> 排除）：生产是否真不含共享设备账号，只能按 ACL 注释采信。</li>
+  <li><b>将邑固件行为不在本仓</b>：设备侧是否校验服务端证书、是否发 <code>*Sure</code> 回执，真实答案在厂商固件里。</li>
+  <li><b>GitHub <code>production</code> environment 的 required reviewers</b> 属仓库设置，代码侧不可验证。</li>
+  <li><b>运行态并发</b>未做压测：P0-3 的"失败→回补→重试"仍需单测复现；真实双请求竞态不应该在环境内用写操作验证。</li>
+  <li><b>未执行测试与门禁</b>：校验对象仍是代码与数据，不是测试结果。</li>
+</ul>
+<h3><span class="badge p0">更正</span> 上一版中的一处推断已被实测推翻</h3>
+<ul class="plain">
+  <li>上一版在数据核查中曾算得"商户钱包余额与流水差 200 分"。<b>该数字是我的查询口径错误</b>——账本把冻结/解冻也记进 <code>amount_cents</code>，而余额不含冻结。按官网口径剔除 <code>WITHDRAW_FREEZE</code> / <code>WITHDRAW_RELEASE</code> 后：<code>Σ = 350 = balance_cents</code>，<b>账本自洽，不存在差额</b>。此处以实测为准。</li>
+  <li>同时确认：巡检任务 <code>data-consistency</code> 每日运行（最近 2026-12-04 04:00，SUCCESS「巡检通过，无不一致」），<code>data_consistency_record</code> 从未产出 FAIL 记录。上一版"巡检可能未启用"的疑虑解除。</li>
+</ul>
+<h3>待确认：三项已全部收口（2026-12-04 12:1x）</h3>
+<ul class="plain">
+  <li>与 P0-2 相关的<b>发生性</b>：全库无任何 <code>DATA_UPDATE</code> / <code>DATA_INSERT</code> 记录，该通道对资金表零写入。缺陷仍在（下一次点击就会生效），但未被使用。</li>
+  <li>P0-1 可利用面：运营账号 2 个、开启 TOTP 0 个。<b>当前不存在"绕过"事实，缺陷形态是"一旦启用 2FA 即失效"</b>。</li>
+  <li>P0-4：已定论为既成事实——<code>wallet_ledger</code> 在库中确无指向 <code>wallet_account</code> 的外键。</li>
+  <li><b>已收口 ①</b> <code>member.total_spent</code>：<b>净额口径，无偏差</b>。<code>550 分 = Σ面额 1050 − 已退 400</code>，四种口径交叉验证一致；代码侧 <code>MemberService.java:427/484/503</code> 明确"按净额回收"。<b>上一版"差 5.00 元"是我第二次口径错误</b>（拿全额比净额），P1-7 因实测无偏差<b>降为 P2</b>（仅剩"元/分双口径、无巡检项"的设计问题）。</li>
+  <li><b>已收口 ②</b> EMQX 运行态 ACL：<b>与仓库一致，未分叉</b>。生效源只有 <code>file: /opt/emqx/etc/aicabinet-acl.conf</code>，其 md5 与仓库文件逐字节相同；容器内另有 <code>acl.conf</code>（149 行）是 EMQX 自带默认模板（首行 <code>%%------ Default ACL rules</code>），不是 Dashboard 产物。另确认 <code>no_match = deny</code>、<code>deny_action = disconnect</code>。</li>
+  <li><b>已收口 ③</b> IP 限流：<b>确实不存在</b>。宿主 nginx 1.18.0 全配置 <code>limit_req</code>/<code>limit_conn</code> 零命中；应用层 <code>assertIpAllowed</code> 全仓仅 1 个调用点（扫码落地页 <code>CabinetOpenLandingController.java:55</code>）。代码注释"由网关互补"不成立。网络层只有 <code>iptables -P INPUT DROP</code> + 云安全组，属"封端口"而非"限频率"。</li>
+</ul>
+
+<h2><span class="num">08</span>建议的修复顺序</h2>
+<ol class="rank">
+  <li><b>本周（P0）</b>：堵住 <code>/api/v2/auth/password-login</code> 的运营登录通道并加 realm 断言；把资金语义表加入通用数据管理写通道的拒绝集；修充值退款幂等键与 <code>REFUND_FAILED → COMPLETED</code> 的受控迁移。三条都可以独立上线，互相不依赖。</li>
+  <li><b>下周（P1 资金）</b>：渠道退款状态改白名单语义（UNKNOWN 不入账）；支付宝退款补查单或禁止自动回补；一致性修复去掉外层事务；退款落地加上限断言；分账提交失败前先查单。这一组共用「不确定态」的判定口径，建议一次改完统一测。</li>
+  <li><b>随后（P1 认证与数据）</b>：会话绝对上限 + token family；改密/封禁的按用户吊销；V344 类整表删除改断言；金额单位统一到分；软删除改局部唯一索引。</li>
+  <li><b>中期（P2 结构性）</b>：事务与锁顺序统一成 recordSplit 范式；设备认证升级为「bootstrap secret + HMAC + nonce」；内部接口拆 key + 签名 + CIDR 默认 deny；对账补双向判据与孤儿流水。</li>
+</ol>
+<p class="note">不建议按 P3 清单从头清：这些项多数不影响正确性，先动它们会扩大改动面，反而让 P0/P1 的修复难以评审。</p>
+
+<h2><span class="num">09</span>附录 · 服务器实测与第二轮补审</h2>
+<p>本节回应「未覆盖的还能覆盖吗」。答案是<b>能补的已经补完，不能补的是有明确物理边界的</b>。同时，本轮实测<b>推翻了上一版的一处推断</b>，已在上文就地更正——审查报告如果只增不改，比不写更危险。</p>
+
+<h3>9.1 先证明"审的就是线上跑的"</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>核对项</th><th>方法</th><th>结果</th></tr></thead>
+  <tbody>
+    <tr><td>部署版本</td><td>服务器 <code>/data/apps/prod-src-*.tar.gz</code> 最新包名</td><td>SHA = <code>4ecf9c4c7d76…</code>，与本地 HEAD <b>完全一致</b></td></tr>
+    <tr><td>源码一致性</td><td>抽 5 个关键文件做 md5 比对（本地先剥除 CRLF）</td><td><code>AuthService</code> / <code>AdminDataManageService</code> / <code>PaymentService</code> / <code>DataConsistencyService</code> / <code>V344</code> <b>逐个相等</b></td></tr>
+    <tr><td>数据库</td><td><code>docker exec … psql</code> 只读管道</td><td>PostgreSQL 16.16；Flyway 541 行<b>全部 success</b>，最新 V543（12-03 09:32）</td></tr>
+    <tr><td>环境定性</td><td><code>scripts/deploy-prod.sh:40</code> 自述</td><td>「使用内置默认目标（<b>当前为测试服务器</b>）」→ 与你说的"模拟生产的测试环境"一致</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">方法论提醒：本地是 Windows（CRLF），直接对 md5 会得到 4 个"不一致"的假警报。剥掉 <code>\r</code> 后全部相等——<b>先排除工具差异，再谈代码差异</b>。</p>
+
+<h3>9.2 四条 P0 的实测结论</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>编号</th><th>代码缺陷</th><th>是否已在该环境发生</th><th>证据</th></tr></thead>
+  <tbody>
+    <tr><td>P0-1</td><td>运营 2FA 可从消费者入口绕过</td><td><b>未发生，但形态更值得注意</b></td><td>运营号 2 个，<code>totp_enabled</code> 全为 false → 当前"无 2FA 可绕"，缺陷是"一开启就失效"</td></tr>
+    <tr><td>P0-2</td><td>数据管理通道可改资金表</td><td><b>未发生</b></td><td><code>admin_audit_log</code> 中 <code>DATA_*</code> 命中资金表 <b>0</b> 次；全库无任何 <code>DATA_UPDATE</code>/<code>DATA_INSERT</code></td></tr>
+    <tr><td>P0-3</td><td>充值退款固定幂等键</td><td><b>未发生，且发现团队已有正确范式</b></td><td>3 笔 <code>RECHARGE_REFUND</code> 与订单 <code>refunded_cents</code> 一致（10/90/100）；实际走的是切片路径，键含金额与单号</td></tr>
+    <tr><td>P0-4</td><td>钱包账户可删、账本无外键</td><td><b>结构缺陷为既成事实</b></td><td>库中 <code>wallet_ledger</code> 只有 PK + <code>CHECK(domain)</code>，无 <code>REFERENCES</code>；但当前无孤儿流水</td></tr>
+  </tbody>
+</table>
+</div>
+<p><b>P0-3 的精化（这一条比原来更准）</b>：同一次"充值退款"在这个仓库里有两条实现，幂等键规范不同——</p>
+<pre><code>// 直退路径 PaymentService.java:1454 —— 键里只有 orderId（缺陷）
+"RECHARGE_REFUND", order.getOrderId(), "recharge-refund:" + order.getOrderId(), ...
+
+// 切片路径 PaymentService.java:1172 —— 键含金额与退款单号（正确范式）
+return "RECHARGE-REFUND:" + orderId + ":" + refundCents + ":" + refundNo;</code></pre>
+<p>所以问题不是"团队不会做"，而是<b>同一语义存在两套键规范</b>，其中一套是错的。这比"整体设计有缺陷"更好修：对齐到 1172 行的范式即可。</p>
+
+<h3>9.3 第二轮补审：四个模块</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>模块</th><th>实际状态</th><th>主要结论</th></tr></thead>
+  <tbody>
+    <tr><td><code>vision-service/</code></td><td><b>已于 d83a9380（2026-10-17）整目录删除</b>，当前 HEAD 无源码</td><td>上一版把它列为"未覆盖"是错误预设。按删除前最后一版审了 51 个文件，问题（超时失效、同步阻塞、默认凭据）已随下线消解，仅作历史基线</td></tr>
+    <tr><td><code>edge/android-app/</code></td><td><b>已于 47188717（2026-10-18）退役</b>，仅剩 794 个 <code>build/</code> 产物</td><td>产物里是<b>修复前</b>的 <code>allowBackup=true</code> 与明文 dev 口令常量，与最后源码相反——谁去 grep 都会得出反向结论，建议删除</td></tr>
+    <tr><td><code>edge/device-simulator/</code></td><td>在用（4 个 Java 文件）</td><td><b>与真机不同源</b>：只覆盖 57 条设备面路径中的 5 条；不发心跳（2 分钟内被判离线）、不发 <code>*Sure</code> 回执（唯一可靠的开门完成路径）、零重连 → <b>"联调全绿"不等于"真机可用"</b></td></tr>
+    <tr><td><code>infra/</code> 与部署链</td><td>在用</td><td>无 P0（无 privileged、端口基本只绑回环、EMQX 匿名已关）。4 个 P1 见下表，全部是<b>可靠性与可复现性</b>问题</td></tr>
+    <tr><td><code>proto/cabinet.proto</code></td><td>文档化契约，无代码生成</td><td>与 Java 实现<b>大面积字段漂移</b>（<code>timestamp</code>/<code>reason</code>/<code>Heartbeat.metrics</code>/<code>RecognitionResult</code> 等），而门禁只比对 oneof 名称集合 → 漂移全部不会被拦</td></tr>
+    <tr><td>测试有效性</td><td>620 个测试文件 / 4081 个 <code>@Test</code></td><td>对"钉住资金与鉴权缺陷"评 <b>3/10</b>。82 个"并发测试"里 78 个是锁桩（永远不会有两个请求同时进方法）；2FA 只测了有护栏的那条入口</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>9.4 第二轮新增的 P1（6 条）</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th><th>建议</th></tr></thead>
+  <tbody>
+    <tr><td>N1</td><td>部署是"先删后验"，失败无自动回滚；回滚只存在于脚本尾部的注释里</td><td class="mono">scripts/deploy-prod.sh:226-231/275-278/387-402</td><td>切换前打 <code>:rollback</code> tag + <code>trap ERR</code> 自动回滚，或改蓝绿</td></tr>
+    <tr><td>N2</td><td>服务器侧无部署互斥：CI 靠 concurrency 串行，人工部署不串行，同一目录可能被两个 SHA 交替解包</td><td class="mono">deploy-prod.sh:78-126；deploy-prod.yml:33-36</td><td>脚本开头 <code>flock -n</code>，并在解包前后记 <code>DEPLOYING_SHA</code></td></tr>
+    <tr><td>N3</td><td>生产部署目标主机与账号来自脚本硬编码 <code>root@120.25.246.179</code>，且 <code>accept-new</code> 首次即信任</td><td class="mono">deploy-prod.sh:29-30/44；deploy-prod.yml:141-144</td><td>host/user/指纹改为 environment secret 显式传入（缺失即失败），改 <code>StrictHostKeyChecking=yes</code></td></tr>
+    <tr><td>N4</td><td>仓库内无任何 TLS/HSTS 配置，唯一 443 与证书在宿主 vhost（不在仓库）</td><td class="mono">infra/gateway/nginx-full.conf:26；deploy-prod.sh:377</td><td>宿主 vhost 入库并加门禁；明确 HSTS 与"http 过渡态"的显式 ACK</td></tr>
+    <tr><td>N5</td><td>模拟器与真机不同源（见 9.3），验收绿灯可能掩盖真机链路空白</td><td class="mono">JiangyiDeviceSimulator.java:90-113/255-276；DeviceReportController.java:84/137</td><td>模拟器加"固件模式"，同时发文档路径与固件实路径（含空 orderNo 形态）</td></tr>
+    <tr><td>N6</td><td>模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天</td><td class="mono">JiangyiDeviceSimulator.java:191-192/210/228</td><td>只打前 8 位；<code>/token</code> 路径响应体脱敏；URI 里的 token 剔除</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>9.5 第二轮新增的 P2 / P3（14 / 17 条）</h3>
+<p class="note">这些是补审带来的增量，不在上文 §04/§05 表格里。列出行以便统计口径可核。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>级别</th><th>问题（位置）</th></tr></thead>
+  <tbody>
+    <tr><td><span class="badge p2">P2</span></td><td>Redis 口令进容器 argv（<code>docker-compose.yml:42</code>）· xxl-job DB 口令与 accessToken 进 java 命令行（<code>production.yml:300</code>）· 应用直接用 MinIO root 凭据（<code>apps.yml:125-126</code>）· Grafana 匿名 Viewer + 共用 htpasswd（<code>production.yml:239-245</code>）· 换机重建被两个 gitignore 必需文件卡死（<code>production.yml:194</code>、<code>apps.yml:418</code>）· Flyway 漂移对账只认本机 postgres 容器（<code>deploy-prod.sh:190-200</code>）· tar 陈旧文件清理白名单不覆盖配置类（<code>deploy-prod.sh:147</code>）· 镜像在生产主机现场构建、无 digest 传递（<code>deploy-prod.sh:224-227</code>）</td></tr>
+    <tr><td><span class="badge p2">P2</span></td><td>将邑模拟器零重连（<code>:279-289</code>）· <code>updateModel</code> 只走 HTTP 缺 <code>updateModelSure</code> → 10 分钟后必然假红（<code>:138-178</code>）· <code>/close</code> 接受 GET 且无认证、绑 0.0.0.0（<code>DeviceSimulator.java:492-497/391</code>）· compose 默认拉起已退役的 MQTT 模式（<code>docker-compose.full.yml:522-526</code>）· android 遗留 build 产物含修复前 manifest 与明文口令（<code>merged_manifest/mockDebug:30-37</code>）· heartbeat 链路在联调中零覆盖（同 P2-1 条）</td></tr>
+    <tr><td><span class="badge p3">P3</span></td><td><code>stat -c</code> 阻断 macOS 部署（<code>deploy-prod.sh:94</code>）· <code>Dockerfile.java-service</code> 缺 HEALTHCHECK/JAVA_OPTS/堆策略（<code>:1/7/24</code>）· 8 个镜像未钉 digest（<code>mysql:8.0</code> 等）· promtail 的 <code>:ro</code> docker.sock 是假隔离（<code>observability.yml:48</code>）· alertmanager SMTP 口令 644（<code>apps.yml:515</code>）· feishu-relay 每次部署恒 unhealthy（<code>apps.yml:458</code>）· <code>prod-managed.yml:21</code> 注释过期（仍称 compose 不在 git）· nginx conf 靠 <code>-f</code> 顺序决胜且门禁不校验顺序</td></tr>
+    <tr><td><span class="badge p3">P3</span></td><td>模拟器对 SN 单因子换 token（<code>:182-201</code>）· 模拟器恒回 <code>success=true</code>（<code>SimulatorSupport.java:128-133</code>）· 广告 IMPRESSION 与 COMPLETE 同 tick 连发（<code>DeviceSimulator.java:221-222</code>）· <code>SELF_TEST</code> 不处理（<code>:300-317</code>）· <code>/close</code> 与服务端定时可并发双关门（<code>:339-347/492-512</code>）· 模拟器无任何负例（403/404/429 分支零覆盖）· proto 无 <code>reserved</code>、<code>SessionState</code> 缺 UNSPECIFIED=0</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>9.6 测试体系为什么漏掉这 4 个 P0</h3>
+<p>这不是"没写测试"，而是<b>测试的选题跟着"改过的地方"走</b>：每修一个 MA-xxx 就补一条对应用例和一条门禁，于是<b>没人改过的空白面永远没有用例</b>。四个 P0 恰好全在空白面上：</p>
+<ul class="plain">
+  <li><b>P0-1</b>：两条孪生登录方法，测了带 2FA 的 <code>adminLogin</code>，没测不带 2FA 的 <code>loginByPassword</code>（后者全仓仅一条"消费者停用"用例）。没有"身份 × 入口"的矩阵断言。</li>
+  <li><b>P0-2</b>：删除侧有闸有测（<code>check-ledger-immutability</code> 甚至钉住了 <code>deleteRow</code> 的放行闸），<b>写入侧在测试与门禁里双双 0 命中</b>——<code>updateRow</code> 从来没被任何用例或脚本提到过。</li>
+  <li><b>P0-3</b>：最刺眼的证据是 <code>PaymentServiceTest.java:303-304</code> —— <b>测试把这个固定键写成了期望值</b>。测试不仅没拦住，还替缺陷背了书。而同一仓库里 <code>OrderPaymentIdempotencyTest.java:142-155</code> 已经展示了正确写法（不同事件必须不同键），只用于积分。</li>
+  <li><b>P0-4</b>：<code>deleteProtectedTables()</code> 的保护表是<b>从外键图递归推导</b>出来的，而 <code>wallet_ledger</code> 从来没建外键 → 推导结果里天然没有它 → 闸静默放行。这是一个"保护机制依赖它所保护对象本身"的循环依赖。</li>
+</ul>
+<p><b>建议的测试补法（按性价比排序）</b>：① 一条"登录入口 × 身份"的参数化矩阵测试（P0-1）；② <code>updateRow</code> 对资金表必须抛异常且 <code>verifyNoInteractions(jdbc)</code>（P0-2）；③ 一条真库 IT：退 3000 再退 7000，断言两行流水、合计 10000、键不相等（P0-3）；④ <code>wallet_ledger</code> 加外键后，让"删账户"变成 <code>DataIntegrityViolationException</code>（P0-4）。这四条都不需要改动业务语义，只补断言。</p>
+
+<h3>9.7 统计口径</h3>
+<p class="note">顶部统计（P0 4 / P1 38 / P2 90 / P3 67）的累加过程：第一轮 4/15/24/18 → 第二轮（补审四模块）0/6/14/17 → P1-7 因实测无偏差降为 P2（P1 −1、P2 +1）→ 第四轮（结算与账单域）0/6/14/13 → 第五轮（仓库补货 + 前端资金按钮）0/8/22/9 → 第六轮（广度扫描）0/2/8/5 → 第七轮（Mapper XML 口径）0/2/7/5。<b>已退役模块</b>（vision-service 7 条 P1、android-app 历史项）<b>未计入</b>，因为当前 HEAD 已无对应源码；它们只在 §9.3 作为历史基线提及。这样统计反映的是"你现在需要处理的问题量"，而不是"曾经有多少问题"。</p>
+
+<h3>9.8 三项待确认的收口结果</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>项</th><th>原先怎么写的</th><th>实测定论</th><th>对清单的影响</th></tr></thead>
+  <tbody>
+    <tr><td><code>member.total_spent</code> 口径</td><td>「实测 user 1 差 5.00 元，需确认退款是否应计入」</td><td><b>净额口径，无偏差</b>：4 单共 1050 分，其中 2 单全额退款各 250，故 <code>total_spent = 550 = 1050 − 500</code>；<code>sum_net_all</code> / <code>sum_paid_net</code> / <code>sum_net_with_refund_states</code> 三种口径全为 550</td><td>P1-7 <b>降为 P2</b>（仅剩元/分双口径与无巡检项）</td></tr>
+    <tr><td>EMQX 运行态 ACL</td><td>「<code>acl.conf</code> 被 Dashboard 改过会落盘，可能与仓库分叉且无门禁发现」</td><td><b>未分叉</b>：生效源仅 <code>file: aicabinet-acl.conf</code>，md5 与仓库逐字节相同；<code>acl.conf</code> 是自带默认模板</td><td>该条<b>撤销</b>；但"ACL 变更无门禁比对"仍作文档级建议保留</td></tr>
+    <tr><td>网关 IP 限流</td><td>「代码注释称由网关互补，配置不在本仓」</td><td><b>不存在</b>：宿主 nginx 全配置无 <code>limit_req</code>/<code>limit_conn</code>；应用层 IP 限流仅扫码落地页 1 处</td><td>P2-15 与"登录无 IP 限流"<b>坐实</b>，危害不减轻</td></tr>
+  </tbody>
+</table>
+</div>
+<p><b>关于我自己的两次口径错误</b>：第一次是算钱包差额时没剔除 <code>WITHDRAW_FREEZE</code>/<code>RELEASE</code>（误得"差 200 分"）；第二次是拿"含退款的全额"去比"净额累计消费"（误得"差 5 元"）。两次都是<b>同一类错误：拿两个不同口径的数直接相减</b>。这类错误的杀伤力在于它长得像发现，所以已在正文两处就地标注更正——审查报告只增不改，比不写更危险。</p>
+
+<h3>9.9 还需要再审查其他未覆盖的吗</h3>
+<p class="note">建议 ①（结算与账单域）已于 2026-12-04 12:2x 执行完毕，结果见 §10。建议 ②③ 仍待你决定。</p>
+<p><b>不建议全量续审，但建议补三个点。</b> 理由是：核心资金链路（支付/退款/分账/提现/对账）与全部鉴权入口已经逐行走完，剩余未覆盖是「广度」而非「深度」——再扫 67 个 admin 页面和 40 余个业务服务，边际收益明显下降，而且会把「已可行动的问题清单」稀释成「一份更长的清单」。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>建议</th><th>范围</th><th>为什么值得</th><th>成本</th></tr></thead>
+  <tbody>
+    <tr><td><b>值得补 ①</b></td><td>结算与账单域：<code>merchant_settlement_bill</code>、<code>platform_fund_account</code>、<code>platform_fund_flow</code>、<code>OpsFinanceController</code> 与相关 service</td><td>这是「钱从商户 → 平台 → 收款人」最长的一条链，横跨多张表与多个人工审批点；本轮的 P0-2/P0-4 恰好落在这条链的末端</td><td>1 个子代理，约半天</td></tr>
+    <tr><td><b>值得补 ②</b></td><td>仓库与补货域：<code>WarehouseService</code>(2263 行)、<code>ReplenishmentService</code>(2236 行)、盘点差异</td><td>不动钱但决定「货值认定与补货决策」，且盘点差异一旦错会以资损形式暴露在结算侧；这两个文件是仓库里最大的两个业务类</td><td>1 个子代理，约半天</td></tr>
+    <tr><td><b>值得补 ③</b></td><td>前端「资金类按钮」：提现审核、退款、调账、冻结/解冻页面的二次确认与权限映射</td><td>后端缺陷常被前端的「便利操作」放大；P0-2 那个数据管理台如果界面上有「编辑」按钮，风险等级会立刻上升</td><td>1 个子代理，约 2 小时</td></tr>
+  </tbody>
+</table>
+</div>
+<p><b>不建议做的</b>：67 个 admin 页面逐页审（多数是表单 + 列表，问题重复度高）· <code>tools/</code> 与 <code>testdata/</code>（非生产代码）· <code>.tmp/</code> 下 20+ 份历史快照（不是当前代码）。</p>
+<p class="note">如果你只想挑一处：<b>建议选 ①结算与账单域</b>——它把本轮四个 P0 中的两个（数据管理可写资金表、钱包账户可删）指向的同一批表，又向前延伸了两跳。</p>
+
+<h2><span class="num">10</span>结算与账单域（第四轮补审）</h2>
+<p>这一轮按建议 ① 补审了「钱从商户 → 平台 → 收款人」这条最长的链：18 个结算主线类（约 3900 行）+ 17 个平台资金与账单类（约 4300 行）+ 20 个 Controller/domain/mapper，两份报告互相独立完成后合并。版本一致性沿用 §9.1 的结论（部署包 SHA 与本地 HEAD 相同），不再重复证明。</p>
+
+<div class="verdict">
+  <p><strong>结论先行</strong>：这个域<b>没有发现新的 P0</b>——金额守恒、幂等键、四舍五入方向这些最容易出事的地方做得比预想好。真正的问题不是「算错钱」，而是<strong>同一个词有四个定义</strong>：<code>营收/销售额</code>在四个模块各写一份 SUM，值必然不等；<code>LEDGER_ONLY</code> 在一张报表算「已入账」、在另一张算「待结算」；<code>已确认月结单</code>在代码里只被读、从不被写。加上<b>订单在扣款前就被写成 PAID</b> 这一条，构成了本轮最需要处理的两件事。</p>
+</div>
+
+<h3>10.1 结算金额公式（外部核对用）</h3>
+<p>把「钱怎么算出来的」写成公式，比列问题更有用——出账不对时可以直接按公式逐项对。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>环节</th><th>公式</th><th>舍入方向</th></tr></thead>
+  <tbody>
+    <tr><td>行级定价</td><td><code>unit = 活动价 ?? 会员价 ?? 目录价</code>（活动与会员不叠加，取优）；<code>line = unit × qty</code></td><td>long 累加后夹进 int 列域，超限 400</td></tr>
+    <tr><td>订单头四项</td><td><code>gross=Σ目录价×qty</code>、<code>member=Σ(目录−会员)×qty</code>、<code>activity=Σ(会员−成交)×qty</code>、<code>total=Σ成交×qty</code><br>恒等式：<code>gross − member − activity = total</code></td><td>整数分</td></tr>
+    <tr><td>券</td><td><code>disc=min(券面额, total)</code>、<code>payable=max(0,total−disc)</code>；<b>活动折扣 &gt; 0 时跳过券</b></td><td>整数分</td></tr>
+    <tr><td>分账</td><td><code>net=max(0,冻结实收−已退)</code>、<code>platform=net×rateBps÷10000</code>、<code>merchant=net−platform</code></td><td>平台向下取整，<b>商户吃余数</b>（不丢分）</td></tr>
+    <tr><td>按行部分退款</td><td><code>newCoupon=round(旧券×新小计÷旧小计)</code>、<code>newPayable=max(0,新小计−newCoupon)</code>、<code>refund=max(0,旧应付−newPayable)</code></td><td>HALF_UP；<code>refunded</code> 再夹到实收上限</td></tr>
+    <tr><td>月结单</td><td><code>settled=Σmerchant(status=SUCCESS)</code>、<code>pending=Σmerchant(其余有效)</code>、<code>platform+merchant=gross</code></td><td>整数分</td></tr>
+    <tr><td>租金</td><td><code>Σ各方应付 ≡ 合同月费</code>；先扣 fixed，余额按 shareBps 拆，余数补首条规则；<code>Σfixed &gt; 月费</code> 抛 400</td><td>整数分</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">结论：分账用「向下取整 + 商户吃余数」、退款券摊用「HALF_UP」——两处舍入方向不同，但<b>各自守恒</b>，不存在同一恒等式内两种方向。这是这块代码里最专业的一处。</p>
+
+<h3>10.2 结算主线：2 个 P1 + 5 个 P2</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-22</span><h3>订单在「扣款之前」就被写成 PAID；渠道硬失败后留下无流水的 PAID 单，重试还会把它坐实成 COMPLETED</h3></div>
+  <div class="loc">SettlementOrderFinalizeService.java:195-197（先置 PAID 落库）· :102-116（扣款在后）· :176-179（重试早退）</div>
+<pre><code>order.setInventoryDeducted(true);
+order.setStatus(unpaid ? "PENDING" : "PAID");   // ← 扣款还没发生
+orderRepository.save(order);                    // ← 已提交（REQUIRES_NEW）
+
+try { orderPaymentService.chargeOrder(order); }
+catch (ResponseStatusException e) {
+    if (!isInsufficientBalance(e)) { throw e; } // ← 502/412 都走这里，PAID 已落库
+    return self.settleAsPending(...);
+}</code></pre>
+  <div class="field"><div class="lab">影响</div><div class="val">渠道 502/412 时，库里是「订单 PAID + 库存已扣 + 会话 FAILED + <b>零流水、零分账行</b>」。此后任何一次重试都会命中 <code>:176</code> 的 existing 早退返回这张 PAID 单，<code>SessionSettleService:78</code> 随即把会话推成 COMPLETED —— <b>没收到钱被永久记为已收款</b>。而 <code>CommissionBaseCalc:41-44</code> 在 <code>paidAmountCents=0</code> 时回落 total，连佣金基数也一起虚高。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">PAID 只能由「确认收到钱」写入：prepare 落中间态（<code>PAYING</code>），<code>chargeOrder</code> 成功或 <code>restoreCompletedCharge</code> 命中后才置 PAID；existing 早退分支加「有流水 / paidAmount&gt;0 / 状态非 PAID」校验，否则转人工。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-23</span><h3>演示零元结案在 PostgreSQL 下会自锁：REQUIRES_NEW 内更新被外层 FOR UPDATE 钉住的会话行</h3></div>
+  <div class="loc">SessionSettleService.java:265-268 · SettlementOrderFinalizeService.java:170/212-213/235</div>
+  <div class="field"><div class="lab">问题</div><div class="val">外层 <code>@Transactional</code> + <code>findByIdForUpdate</code> 持有会话行锁，随后 <code>settleManual</code> 走的 <code>prepareSettlement</code>/<code>finalizePaidSettlement</code> 都是 <code>REQUIRES_NEW</code>（新连接），在 <code>:235</code> 又 <code>save(session)</code> 同一行。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">PostgreSQL 只检测事务之间的等待环；这里是<b>应用线程等内层、内层等外层锁</b>，不构成环 → 不会被死锁检测杀掉，表现为请求线程挂死并长期占用连接与会话锁。仅在 <code>mockEnabled=true</code> 的演示/联调路径可达，故列 P1。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">去掉外层 <code>@Transactional</code>，或去掉 <code>:268</code> 的 <code>FOR UPDATE</code>，保证「加锁与写库在同一事务」。<b>本条为代码路径推断，未在真库复现</b>（本环境该路径无数据）。</div></div>
+</div>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>P2 问题</th><th>位置</th><th>建议</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>锁序反转：<code>order-pay→session:settle</code> 与反向并存，同会话并发时双向 5s 超时、双方各抛 409</td><td class="mono">SettlementConfirmDisputeService.java:87/94 vs DisputeService.java:362/463</td><td>统一锁序，或收敛到订单级单锁</td></tr>
+    <tr><td>2</td><td>争议改单无幂等键，<code>delta</code> 按「当前目录价」重算，价格/券变动时重放会二次扣款</td><td class="mono">SettlementConfirmDisputeService.java:211-217</td><td>加 <code>clientRequestId</code> 或 items 指纹 + 订单版本号</td></tr>
+    <tr><td>3</td><td>月结重建锁 120s 无续租；并发 insert 无 DKE 兜底 → 整月回滚静默不出账</td><td class="mono">MerchantSettlementBillService.java:84-105/118-121</td><td>用 <code>LockHeartbeat</code> 续租；撞键降级为 update；按商户分批提交</td></tr>
+    <tr><td>4</td><td><b>CONFIRMED 月结单全仓无写入点</b>，<code>confirmed_at</code> 无写入者 → 调整单链路在应用内不可达</td><td class="mono">MerchantSettlementBillAdjustmentService.java:270；全仓仅读</td><td>补 <code>confirm()</code> 服务与端点（状态 + 时间 + 审计 + 二次确认）</td></tr>
+    <tr><td>5</td><td>部分退款重建剩余行时丢掉 <code>activityId</code>/行级活动折扣，后续改单按「当前活动」重定价</td><td class="mono">SettlementPartialRefundMath.java:97-107</td><td>按剩余数量等比复制行级活动字段</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">另有 6 条 P3（部分退款预估副本缺字段、券比例取整导致「零元退款」卡点、调整单审计不含金额 before/after、Controller 静默用 path 覆盖 body 的 billNo、同 SKU 多行合并后重算行金额、重力辅助硬编码 0.98 置信度）。</p>
+
+<h3>10.3 平台资金与账单：4 个 P1 + 9 个 P2</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-24</span><h3>「营收」在四个模块各写一份 SUM，值必然不等，且日毛利快照固化后不可回溯</h3></div>
+  <div class="loc">FinanceReportService.java:51-71 · FundBillService.java:171-186/439-446 · MerchantFinanceService.java:338-347 · CommissionBaseCalc.java:32-40 · CabinetOrderMapper.xml:48-52</div>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>口径</th><th>取数</th><th>过滤</th></tr></thead>
+      <tbody>
+        <tr><td>财务看板 / 日毛利（固化）</td><td><code>SUM(cabinet_order.total_amount_cents)</code></td><td><b>无状态过滤</b>，不减已退</td></tr>
+        <tr><td>资金日账单「销售额」</td><td><code>order_revenue_split.gross_cents</code></td><td>排除 VOIDED/REVERSED</td></tr>
+        <tr><td>商户月账单「销售额」</td><td><code>cabinet_order_line.line_amount_cents</code> 日聚合</td><td>另减即时/余额退款</td></tr>
+        <tr><td>机具分成基数 GMV</td><td><code>CommissionBaseCalc.netGmv</code></td><td>仅 PAID/COMPLETED/PARTIAL_REFUNDED，<code>paid−refunded</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="field"><div class="lab">实测</div><div class="val">同一份 <code>cabinet_order</code>：<code>SUM(total_amount_cents)</code> = <b>1050</b>，而「可计状态 + 净额」= <b>550</b>，差 500（正好是两张已全额退款的单）。<b>口径分裂在数据上直接可见</b>，不是理论问题。</div></div>
+  <div class="field"><div class="lab">危害</div><div class="val">① 平台毛利把未收到钱的 PENDING 单与已全额退款的单算成营收，成本侧又不减退款；② 日毛利每天 00:05 被写死进 <code>finance_margin_daily_lock</code>，口径一改历史无法重算；③ 机具账单按净 GMV 付场地方、平台按 total 算毛利，两边永不相等。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">先定「平台营收」唯一口径（建议复用 <code>CommissionBaseCalc</code> 的 <code>paid−refunded</code> + 可计状态），把看板与固化切到同一 SQL；固化表加 <code>formula_version</code> 以便区分历史。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-25</span><h3>财务日报「历史日」读全局毛利快照，忽略操作者数据范围——与同一报表「今天」的口径相反</h3></div>
+  <div class="loc">FinanceReportService.java:126-142 · FundBillService.java:517-522</div>
+  <div class="field"><div class="lab">问题</div><div class="val"><code>marginForDay(operatorId, day)</code> 方法体只做 <code>findById(day)</code>，<b>operatorId 完全没用</b>；而日毛利锁是全平台一份的全局键。于是同一个 7/30 天折线里：「今天」按设备范围实时算，「历史日」读全平台快照。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">受限范围的运营账号能通过历史日看到<b>其他商户</b>的营收/成本/毛利（越权读），同时趋势线在「今天」处断崖，报表本身不可用。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">受限范围不得读全局快照（返回 null 走实时范围计算）；或按设备维度固化；若产品定义「该页仅全局账号可看」，就在入口加 <code>isGlobalScope</code> 硬门禁。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-26</span><h3>场地租金批量出账：任一合同异常 → 整批回滚，全平台当月账单归零</h3></div>
+  <div class="loc">SiteRentBillService.java:92-119/317-320（allocate 抛 400）· :208-215（只挡租期不匹配）</div>
+  <div class="field"><div class="lab">影响</div><div class="val">一处分账规则配错（或并发 409）就整月所有合同不出账；运营在「租金账单」页看到的是「本月没有账单」，而不是「出账失败」——只有 <code>scheduled_task</code> 一行 FAILED。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">按合同拆事务（<code>REQUIRES_NEW</code>），逐合同 try/catch 收集失败清单；参数错误跳过该合同并告警，只有全批失败才 FAILED。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-27</span><h3>租金账单「标记已付 / 作废」无设备范围校验，也无主体校验</h3></div>
+  <div class="loc">SiteRentBillService.java:121-166（markPaid）· :168-184（voidBill）· :43-50（构造函数无 MerchantScopeService）</div>
+  <div class="field"><div class="lab">证据</div><div class="val">构造函数依赖里<b>没有</b> <code>MerchantScopeService</code>；<code>markPaid</code> 只有 <code>requirePermission(operatorId, "ops:org:edit")</code> 后直接 <code>requireBill(billId)</code>。对照同仓 <code>MachinePayeeBillService.java:199-200</code> 在 R19-3 专门补了 <code>requireDeviceAccess</code>。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">任何持 <code>ops:org:edit</code> 的受限运营可读全部合同租金账单（含金额、场地、收款账户掩码），并把<b>其他片区</b>的对外付款登记为「已付 + 凭证号」——付款事实可被伪造，且无范围告警。<code>OpsDeviceScopeInterceptor</code> 只拦路径里的 <code>{deviceId}</code>，<code>/site-rent-bills/{billId}/pay</code> 不被覆盖。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">注入 <code>MerchantScopeService</code>：<code>list</code> 按 <code>contract.deviceId</code> 下推，<code>markPaid/voidBill</code> 加 <code>requireDeviceAccess</code>。</div></div>
+</div>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>P2 问题</th><th>位置</th><th>建议</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>充值（recharge）缺金额上限，sweep/adjust 都有 → 备付门禁可被写成天文数字</td><td class="mono">PlatformFundService.java:147-165</td><td>套 <code>MoneyLimits.MAX_PLATFORM_FLOW_CENTS</code></td></tr>
+    <tr><td>2</td><td>收款账户可多户并存、结清时由操作人任选 → 可打给已被替换的旧卡</td><td class="mono">SettlementPayeeService.java:149-193/241-285</td><td>有默认账户则强制使用；变更加审批</td></tr>
+    <tr><td>3</td><td><code>LEDGER_ONLY</code> 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」</td><td class="mono">FundBillService.java:605-607 vs MerchantFinanceService.java:37-38</td><td>收口成一处状态常量</td></tr>
+    <tr><td>4</td><td>流量费「月结账单」用当前日额×天数，「台账」按当日配置逐日扣 → 改过费率的月份三张表三个数；结算单<b>完全没有费用列</b></td><td class="mono">DeviceDataFeeBillService.java:163-168；MerchantFinanceService.java:291-309</td><td>月结改读台账合计；结算单加费用列或写明不含</td></tr>
+    <tr><td>5</td><td>日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源</td><td class="mono">FundBillService.java:188-221/536</td><td>按 channel 分桶，只摊微信</td></tr>
+    <tr><td>6</td><td><code>site_rent_bill</code> 唯一键被 V277 降级为普通索引，防重只剩应用层；<code>unlock</code> 在事务提交前释放</td><td class="mono">V277:6-9；SiteRentBillService.java:432-442</td><td>改 partial unique <code>WHERE status &lt;&gt; 'VOID'</code>；解锁挪到 afterCompletion</td></tr>
+    <tr><td>7</td><td>机具账单批量出账无事务，中途异常留半批；且全仓无作废/重算入口</td><td class="mono">MachinePayeeBillService.java:81-102</td><td>per-device try/catch + ON CONFLICT DO NOTHING；补 voidBill</td></tr>
+    <tr><td>8</td><td>平台资金恒等式（balance = Σflow）<b>无任何巡检</b>；balance 允许为负，只有缺口告警</td><td class="mono">PlatformFundService.java:313-378；DataConsistencyService 无此项</td><td>加 <code>PLATFORM_FUND_IDENTITY</code> 检查项</td></tr>
+    <tr><td>9</td><td>费用台账「标记已收」无行锁/无范围校验；<code>rerun-daily-fees</code> 会全平台实扣</td><td class="mono">MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90</td><td>行锁 + 状态 CAS；rerun 加范围与二次确认</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">另有 7 条 P3（<code>solidified</code> 标记对任何历史日都为 true、归集核对与结算单「月」不同源、渠道费 <code>idempotency_key</code> 含随机段等于形同虚设、平台资金 Controller 入参强转可 500、打款台账登记失败只 log 不告警、账期偏移无上下界、租金自动调整无阈值）。</p>
+
+<h3>10.4 数据库实测（第四轮）</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>核对项</th><th>结果</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>营收口径分裂</td><td><b>1050（全额）vs 550（净额）</b></td><td>差 500 = 两张全额退款单；坐实 P1-24</td></tr>
+    <tr><td>平台资金恒等式</td><td><b>成立</b>：balance 0 = Σflow 0</td><td>该账户仅 1 个、无流水；机制层面成立但无巡检</td></tr>
+    <tr><td>分账守恒</td><td><b>成立</b>：4 行 0 破，gap=0</td><td><code>platform+merchant=gross</code> 全部成立</td></tr>
+    <tr><td>分账状态</td><td><code>LEDGER_ONLY</code> 2 行(550)、<code>VOIDED</code> 2 行(500)</td><td><b>LEDGER_ONLY 是实际在用的状态</b>，所以口径冲突不是理论问题</td></tr>
+    <tr><td>结算单勾稽</td><td><b>成立</b>：settled+pending=merchant，platform+merchant=gross</td><td>1 张 2026-11 单，PENDING</td></tr>
+    <tr><td>月结单状态</td><td><b>仅 PENDING，无 CONFIRMED</b></td><td>与「全仓无 CONFIRMED 写入点」互相印证，坐实 P2-4</td></tr>
+    <tr><td>租金/机具/费用台账</td><td><b>均为空表</b></td><td>该环境无数据，P2-4/6/7 只能到代码级，无法实证</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">口径纪律：这一轮我<b>先查列语义再算数</b>（上一轮两次口径错误的教训）。例如 <code>platform_fund_flow</code> 没有冻结类流水，所以 <code>Σflow</code> 可以直接与 <code>balance</code> 比；而 <code>wallet_ledger</code> 有 FREEZE/RELEASE，必须剔除——两张表看着像，口径完全不同。</p>
+
+<h3>10.5 这个域真正的问题</h3>
+<p>不是算错钱。倍数、余数、守恒都写得比多数系统严谨（分账向下取整让商户吃余数、退款券摊 HALF_UP、金额列一律 long 累加再夹列域并显式 400）。</p>
+<p><b>问题是「同一个词有四个定义」</b>——营收、已入账、已确认、费用，每个都至少两处各写一份。这类缺陷不会在单个页面报错，只在「商户问这笔钱到没到」时表现为两个页面给相反答案。修复成本也低：把口径收口成常量/单一 SQL，比改业务逻辑便宜一个量级。</p>
+<p><b>下一步优先级</b>：① P1-22（订单先 PAID 后扣款）——这是唯一会产生「无流水 PAID 单」的路径，且重试会坐实；② P1-24 营收口径收口 + <code>formula_version</code>；③ P1-25 历史日快照的越权读；④ P2-4 补 <code>confirm()</code> 让调整链路闭环；⑤ P1-27 租金账单的范围校验（一行注入即可）。</p>
+
+<h3>10.6 两个 P1 的补丁方案（只给方案，未落盘）</h3>
+<p>原始要求是「只审查不改代码」，所以这里给到<b>可直接照做的粒度</b>——改动量都很小，正常路径零改动。</p>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-22 补丁</span><h3>四步，约 60 行</h3></div>
+  <p><b>第 1 步｜失败路径先回退状态</b>（<code>SettlementOrderFinalizeService.java:110-116</code>）</p>
+<pre><code>} catch (ResponseStatusException e) {
+    if (!isInsufficientBalance(e)) {
+        self.markChargeUnconfirmed(session, order, e.getReason());   // 新增
+        throw e;
+    }</code></pre>
+  <p>新增 <code>markChargeUnconfirmed</code>（<code>REQUIRES_NEW</code>）：<code>order.status ← PENDING</code>、写一条 <code>payment_operation(CHARGE, FAILED, reason)</code> 痕迹、保留 <code>CHARGE:S:{sessionId}</code> 键；<b>库存不回滚</b>（货已出、钱未到 = 该走补缴，与现有 <code>settleAsPending</code> 语义一致）。</p>
+  <p><b>第 2 步｜堵住重试早退</b>（同文件 <code>:176-179</code>）</p>
+<pre><code>if (existing.isPresent()) {
+    CabinetOrder o = existing.get();
+    if ("PAID".equals(o.getStatus()) &amp;&amp; o.getPaidAmountCents() == 0
+            &amp;&amp; !hasCompletedCharge(o.getOrderId())) {
+        self.demoteOrphanPaid(o);       // 上次 PAID 但无流水：降级后重走
+    }
+    return new SettlementPrep(o, null, orderSupport.toDto(o));
+}</code></pre>
+  <p><b>第 3 步｜堵住佣金基数回落</b>（<code>CommissionBaseCalc.java:41-44</code>）：<code>paidAmountCents==0</code> 回落 <code>total</code> 的逻辑加条件——只有存在 COMPLETED 的 CHARGE 流水才回落，否则基数记 0。</p>
+  <p><b>第 4 步｜两条回归测试</b>：① charge 抛 502 → 断言 <code>order.status != PAID</code> 且存在 FAILED 痕迹；② 同 session 重试 → 断言第二次<b>真的再次发起 charge</b>，而不是直接返回成功。</p>
+  <p class="note">为什么不直接加 <code>PAYING</code> 状态：要动 <code>V464</code> 的状态 CHECK 与全部状态分支，回归面太大。上面的改法只碰异常路径。</p>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-24 补丁</span><h3>三步，顺序不能反</h3></div>
+  <p><b>第 1 步｜定唯一口径</b>：新增 <code>RevenueCaliber</code>（与 <code>PaymentOperationTypes</code> 同包）：<code>REVENUE_STATUSES = {PAID, COMPLETED, PARTIAL_REFUNDED}</code>、<code>net = paid_amount_cents − refunded_cents</code>。四个模块引用同一常量与同一段 SQL。</p>
+  <p><b>第 2 步｜切三处取数</b>：<code>FinanceReportService.java:51-71</code>、<code>FundBillService.java:171-186</code>、<code>MerchantFinanceService.java:338-347</code>；<code>order_revenue_split</code> 的「分账口径」保留，但 UI 上标明。</p>
+  <p><b>第 3 步｜固化表加版本</b>：<code>finance_margin_daily_lock</code> 增 <code>formula_version</code>（迁移 V544 起），重算与展示都带版本；否则历史日仍是旧数，趋势线断在切换点。</p>
+  <p><b>回归测试</b>：一条集成测试钉住「同一份订单数据，四个入口取数必须相等」，并覆盖「全额退款后毛利下降、部分退款按比例下降」。</p>
+  <p class="note">顺序：<b>先收口 → 再加版本 → 最后才重算历史</b>。反过来会产出两套互相矛盾的历史数。</p>
+</div>
+
+<h2><span class="num">11</span>仓库与补货域（第五轮补审）</h2>
+<p>范围：<code>WarehouseService</code>(2263) + <code>ReplenishmentService</code>(2236) + <code>AutoReplenishmentTaskService</code>(109) + 4 个 Controller，另按需补读 <code>WarehouseStocktakeService</code>(553)、<code>WarehouseBinService</code>(336)、<code>WarehouseTransferService</code>(307)、<code>InventoryOpsService</code>(299)、<code>InventoryLotService</code>(1002)、<code>SalesVelocityService</code>(72) 与 V314/V413/V457/V464/V538。<b>无 P0</b>。</p>
+
+<div class="verdict">
+  <p><strong>这个域的核心问题</strong>：库存「账面自洽」不等于「实物正确」。P1-1 的盘点差量用<b>过账时刻</b>的货位账面做基准，却把差额叠加到<b>仓库总账</b>——期间的出入库会被抵消两次，结果是<b>数量虚增或虚减，而「期初 + Σ流水 = 余额」巡检查不出来</b>（因为流水本身是自洽的）。这比「算错一个数」更麻烦：它让巡检失去意义。</p>
+</div>
+
+<h3>11.1 五个 P1</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th><th>触发与影响</th></tr></thead>
+  <tbody>
+    <tr><td>P1-28</td><td>盘点差量基准错位：<code>delta = countedQty − binCurrent(过账时)</code>，再叠加到 <code>inventory.quantity</code></td><td class="mono">WarehouseService.java:356/374-397</td><td>建单→过账之间发货 20 件，实盘仍填 100 → 总账 100、实物 80，<b>静默虚增 20</b>；<code>diffQty</code> 显示 0、流水自洽、巡检查不出</td></tr>
+    <tr><td>P1-29</td><td>盘点可自审自批：「完成」与「过账」合并为一个动作，同一账号可走完全程，无第二人、无强制凭证</td><td class="mono">WarehouseStocktakeService.java:293/305/385；domain 无 approved_by</td><td>仓管/商户自行制造盘亏即可抹平偷拿；商户端拍照<b>可选</b>，设备侧才强制</td></tr>
+    <tr><td>P1-30</td><td>销量口径无订单状态过滤：退款/失败/取消单全部计入销量</td><td class="mono">CabinetOrderLineMapper.xml:23-25；SalesVelocityService.java:35/61</td><td>退款单抬高 <code>avgDaily</code> → <code>ropPoint</code> 偏高 → 过量补货、资金压死；与结算 GMV 口径不一致（与 P1-24 同源）</td></tr>
+    <tr><td>P1-31</td><td><code>warehouseId</code> 空白时回退「任意 ACTIVE 仓」，闸门只校验「该仓有负责人」</td><td class="mono">WarehouseService.java:242/1831/1943-1954</td><td>多商户部署下可把货入他人仓、读他人库存；对比 <code>requireWarehouseManagedBy</code> 有集合校验</td></tr>
+    <tr><td>P1-32</td><td>建议→任务→出库单<b>显式不做防重</b>，重复调用重复预留 DRAFT</td><td class="mono">ReplenishmentService.java:1769/1772/1810；AutoReplenishmentTaskService.java:96</td><td>连点两次 → 两份预留 → <code>available</code> 被吃两次 → 真实出库报「可用库存不足」；清理只收空草稿，活跃路线的重复 DRAFT 不回收</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>11.2 十个 P2（按危害排序）</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>货位移库不写任何库存流水，货位历史无法复原</td><td class="mono">WarehouseBinService.java:189-204</td></tr>
+    <tr><td>2</td><td>调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔</td><td class="mono">WarehouseTransferService.java:206-222</td></tr>
+    <tr><td>3</td><td>盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径）</td><td class="mono">WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113</td></tr>
+    <tr><td>4</td><td>补货侧 ROP 只用「平摊日均 × 固定天数」，<code>RopProperties</code> 的趋势/服务水平参数在补货侧完全不生效</td><td class="mono">SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205</td></tr>
+    <tr><td>5</td><td><code>warehouse_movement</code> 无幂等键，三个原语重放即重复记账（巡检仍自洽）</td><td class="mono">WarehouseService.java:292/356/423/1754</td></tr>
+    <tr><td>6</td><td>盘点过账只比总量、不比预留 → 可把总账压到低于 DRAFT 占用，令出库单永久卡死</td><td class="mono">WarehouseService.java:374 vs :1728</td></tr>
+    <tr><td>7</td><td>整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口</td><td class="mono">WarehouseStocktakeService.java:315；WarehouseService.java:1965</td></tr>
+    <tr><td>8</td><td>仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 <code>pushdownDeviceIds</code>）</td><td class="mono">OpsWarehouseAdminService.java:176-180</td></tr>
+    <tr><td>9</td><td>设备台账可被整机直写 <code>quantity</code>，无流水、无凭证、无乐观锁</td><td class="mono">ReplenishmentService.java:283/313-318</td></tr>
+    <tr><td>10</td><td>报损/货值取 SKU 当前目录价，批次实际进价 <code>unit_cost_cents</code> 写而不用（全仓无读取方）</td><td class="mono">InventoryOpsService.java:113；WarehouseService.java:321</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">另有 6 条 P3：<code>route_id</code> 无唯一约束导致 <code>selectOne</code> 可能 500、<code>applyLineReceipt</code> 未跳过 CANCELLED 行、过期告警任务无设备范围校验、库存列表只显示 &gt;0 使零库存不可见、无货位历史库存直接 400 阻断整单、手工改量不记「建议 vs 实填」差异。</p>
+
+<h3>11.3 这个域的公式（外部核对用）</h3>
+<ul class="plain">
+  <li><b>可用量</b>：批次可用 = <code>inventory.quantity − Σ(outbound_line.quantity where outbound.status in (DRAFT,PICKED) and handover_status &lt;&gt; CANCELLED)</code></li>
+  <li><b>发运扣减</b>只校验 <code>quantity &gt;= line.quantity</code>（自身即预留持有人）；<b>非发运扣减</b>（退货/报损/调拨出）走含预留的 <code>deductAvailableWarehouseStock</code></li>
+  <li><b>补货建议三条腿</b>：货道 PAR 补齐 → 低库存触发 → ROP（<code>avgDaily × (leadTime + safety)</code>，默认 3 天，目标 <code>max(2×rop, book+1)</code>），每条都再被货道余量、台账容量、在途量三次截断</li>
+  <li><b>货值</b>：报损 = 目录价 × 数量；COGS = 行数量 × 下单时成本快照；批次进价已落库但无人消费 → <b>三处基准</b></li>
+</ul>
+
+<h2><span class="num">12</span>前端资金类按钮（第五轮补审）</h2>
+<p>范围：admin-vue 12 个资金页面（提现审核 1568 行、余额退款 408、平台资金池 422、月结调整 411、费率台账 238、机具账单 502、租金账单 733、线长管理 1920、收款方 553、场地 1560+、订单退款 1500+、充值退款）+ 商户端 <code>WalletPage</code>(890) + 消费端充值/免密授权 + <code>CrudTable/TableActions</code> 机制层。</p>
+
+<p><b>这一节只回答一个问题</b>：前端有没有把后端那些资金缺陷「变得更危险」。答案是<b>有三处</b>。</p>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-33</span><h3>线长提现「批量通过并打款」的确认框只报条数，不报合计金额</h3></div>
+  <div class="loc">LineManagerView.vue:1754-1757</div>
+<pre><code>await ElMessageBox.confirm(
+    isBatchApprove
+        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？`   // ← 只有条数
+        : `确认批量驳回 ${targets.length} 条线长提现申请？`,</code></pre>
+  <div class="field"><div class="lab">为什么是 P1</div><div class="val">同族的商户提现页 <code>MerchantWithdrawView.vue:1395-1401</code> 已经带合计，并且在注释里写明「<b>批量点下去是真金白银的打款，只报条数等于让运营盲签</b>」——说明这不是无意识取舍，而是<b>同族页面没跟上</b>。批量打款是直接出款动作，勾错一行不会得到任何金额信号。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">照抄商户页的 <code>totalCents</code> 合计算法，并附前 3 条单号。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-34</span><h3>余额退款「批量通过」确认框只报条数</h3></div>
+  <div class="loc">BalanceRefundView.vue:194-198</div>
+  <div class="field"><div class="lab">为什么是 P1</div><div class="val">批量通过 = 逐笔真实原路退款 + 扣减<b>用户余额</b>。确认框只有条数与一句「将按充值单 FIFO 原路退款」，没有合计金额、没有申请方清单。这是本报告里唯一会直接动消费者账户的批量入口。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val"><code>targets.reduce((s,r)=&gt;s+r.amountCents,0)</code> 合计 + 参与人清单；批量驳回同时展示将释放的冻结总额。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-35</span><h3>月结调整单的「通过/驳回」既不显示金额，按钮也没有权限门禁</h3></div>
+  <div class="loc">SettlementBillAdjustmentsView.vue:187-191（审批框）、:322-327（按钮）、router/index.ts:70-77（路由权限）</div>
+<pre><code>const { value } = await ElMessageBox.prompt(
+    '请输入审批备注',                    // ← 无单号、无三项调整额
+    approve ? '通过调整单' : '驳回调整单', ...);
+
+&lt;el-button link type="success" @click="review(row, true)"&gt;通过&lt;/el-button&gt;   // ← 无 v-hasPermi</code></pre>
+  <div class="field"><div class="lab">两处独立缺陷</div><div class="val">① 审批框把「审批一笔改账」退化成「填个备注」，看不见毛额/平台/商户三项调整额；② 按钮没有 <code>v-hasPermi</code>，页面路由权限是 <code>ops:merchant-withdraw:list</code>，而后端 create/review 要 <code>:review</code> —— <b>只有 <code>:list</code> 权限的账号能看到并点击「通过」，靠 403 兜底</b>。这正是「权限只体现在后端报错」的典型。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">确认框正文改为「调整单号｜商户｜毛额/平台/商户三项｜原因」；按钮补 <code>v-hasPermi="['ops:merchant-withdraw:review']"</code>，路由 <code>perm</code> 同步。</div></div>
+</div>
+
+<h3>12.1 十二个 P2</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>平台资金池「充值/归集/调整」提交即入账，<b>全文件无 <code>ElMessageBox</code></b>；调整允许 0 且负向无上限</td><td class="mono">PlatformFundView.vue:333/110（min -9999999）</td></tr>
+    <tr><td>2</td><td>全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额</td><td class="mono">OrderListView.vue:1227-1229、1376-1377</td></tr>
+    <tr><td>3</td><td>充值单退款 prompt 标题只带 orderId，行里明明有 <code>amountCents</code></td><td class="mono">RechargeListView.vue:242 vs :72</td></tr>
+    <tr><td>4</td><td>调整单「申请」三项金额为裸 <code>el-input</code>，无 min/max/精度；<code>yuanToCents</code> 直接 <code>Number()</code>，「1e3」也能悄悄变成整数分；提交前无确认</td><td class="mono">SettlementBillAdjustmentsView.vue:145-161、:360-368</td></tr>
+    <tr><td>5</td><td>线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 <code>wdRowBusyId</code>）</td><td class="mono">LineManagerView.vue:466-481</td></tr>
+    <tr><td>6</td><td>余额退款行级通过/驳回只有 <code>perm</code> 无 <code>disabled</code></td><td class="mono">BalanceRefundView.vue:115-133</td></tr>
+    <tr><td>7</td><td>补货员钱包「标记打款」无确认、无 loading、任意状态可再点；弹窗默认填满全部余额</td><td class="mono">LineRoutesView.vue:229-232/612-620/639</td></tr>
+    <tr><td>8</td><td>租金账单作废确认不含金额（标记已付<em>含</em>金额，做得好）；行按钮无 disabled</td><td class="mono">DeviceRentalView.vue:487-490/447-456</td></tr>
+    <tr><td>9</td><td>场地租金/流量费账单：流量费「标记已付」与两类「作废」确认都不含上下文（单号/设备/账期/金额）</td><td class="mono">OrgSitesView.vue:1481/1496/1515</td></tr>
+    <tr><td>10</td><td>机具账单「出账」与「保存配置」无 loading；<code>saveConfig</code> 改分账 bps 双击即重复写</td><td class="mono">MachinePayeeBillsView.vue:156-159/219-222</td></tr>
+    <tr><td>11</td><td>收款方「设默认收款账户」单击生效、无确认——改「钱打到哪个账户」只需两次点击；同页「停用」反而有确认</td><td class="mono">SettlementPayeesView.vue:265-268/371-377</td></tr>
+    <tr><td>12</td><td>商户端「申请提现」金额校验很完整，但校验通过<b>直接提交</b>，没有「确认提现 ¥X 到 {账户}」的确认面</td><td class="mono">WalletPage.vue:565-617</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">另有 3 条 P3：调账审批列表加载失败被静默吞掉（<code>MerchantWithdrawView.vue:1039-1041</code>）、消费端退款预检用 <code>Math.round(yuan*100)</code> 与最终值两套口径（<code>recharge.vue:392</code>）、资金类确认按钮文案不统一（有的写「确定」）。</p>
+
+<h3>12.2 六项防护覆盖矩阵</h3>
+<p class="note">① 二次确认含金额/条数/对象 · ② 防重复提交 · ③ 权限映射 · ④ 整数分与上下限 · ⑤ 终态可操作性 · ⑥ 结果反馈。✓ 符合 · △ 部分 · ✗ 缺失</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>页面</th><th>①</th><th>②</th><th>③</th><th>④</th><th>⑤</th><th>⑥</th></tr></thead>
+  <tbody>
+    <tr><td>商户提现审核</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>余额退款</td><td>△ 缺合计</td><td>△ 行级缺</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>平台资金池</td><td>✗ 无确认</td><td>△</td><td>✓</td><td>△ 可 0、无上限</td><td>–</td><td>✓</td></tr>
+    <tr><td>月结调整</td><td>✗ 无金额</td><td>△</td><td><b>✗</b></td><td>△ 自由文本</td><td>✓</td><td>✓</td></tr>
+    <tr><td>费率台账</td><td>✓</td><td>△</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>机具账单</td><td>△</td><td>✗ 出账/配置</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>租金账单</td><td>△ 作废缺</td><td>△</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>线长提现</td><td>△ 批量缺合计</td><td>△ 行级缺</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>补货员打款</td><td>✗</td><td>✗</td><td>✓</td><td>✓</td><td>✗</td><td>✓</td></tr>
+    <tr><td>收款方/账户</td><td>△ 设默认缺</td><td>△</td><td>✓</td><td>–</td><td>△</td><td>✓</td></tr>
+    <tr><td>场地/流量费</td><td>△</td><td>△</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>订单退款</td><td>△ 缺金额</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>充值退款</td><td>△ 缺金额</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>商户端申请提现</td><td>✗ 无确认</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+    <tr><td>消费端退余额</td><td>✓ 含金额</td><td>✓</td><td>–</td><td>△ 双口径</td><td>✓</td><td>✓</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>12.3 做得好的地方</h3>
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点</span><h3>把「为什么」写进代码，而不是只写「做什么」</h3></div>
+  <p><code>MerchantWithdrawView.vue:1395-1401</code> 的注释直接写「批量点下去是真金白银的打款，只报条数等于让运营盲签」；<code>runFundReviewBatch</code> 强制串行并写明「不许改回 <code>Promise.allSettled</code>」（钱包锁互抢 → 不可归因失败）。这类注释让后来者知道约束的原因，比规则文档有效。</p>
+  <p>另外三处也值得保留：<code>money-ui-contracts.ts</code> 把「状态 × 权限」单点化并可单测（线长域直接别名复用）；<code>WalletPage.vue:569-575/634-646</code> 的 <code>requestNo</code> 幂等键区分「传输失败保留 / 业务失败换新」，注释点名原实现会「穿透后端去重造成重复扣减可提余额」——这是本轮唯一真正消除重复提交<b>根因</b>的实现；<code>OpsApprovalInbox.vue:321-325</code> 刻意只对采购单开放内联审批，资金类待办一律跳转到业务页，避免「在收件箱里一句话批掉一笔打款」。</p>
+</div>
+
+<h3>12.4 定性说明</h3>
+<p>前端这 3 条 P1 都属<b>放大风险</b>，不是独立资损路径：真正决定钱的是后端状态机与幂等键。但它们的共同点是<b>把「不可逆动作」做成了「一次点击」</b>——批量打款看不到总额、改收款账户不需要确认、审批改账看不到金额且有权限缺口。这类缺陷的修复成本极低（多数是补一行模板与一行算法），收益却是「让人为错误在发生前停一下」，性价比高于继续深挖后端。</p>
+
+<h2><span class="num">13</span>广度扫描：剩余边缘面</h2>
+<p>这一轮不是深审，是<b>广度扫描</b>。目标只有一个：把「还没看过的部分」变成一个有结论的清单，而不是把它留成一句「未覆盖」。三路并行：剩余 311 个业务服务、87 个前端页面、`tools/`+`testdata/`+`.tmp/`。另外我自己跑了一遍全库机械 grep 做交叉验证。</p>
+<p><b>先说方法上的一个发现</b>：机械 grep 在这个仓库<b>基本失灵</b>。我扫出「事务内远程调用 94 处、setStatus 字面量 115 处、日志含敏感值 24 处」，逐条核对后发现几乎全是注释、`import` 行、正常重试日志。反过来，子代理报的「金额浮点 6 处」里，至少两处是<b>正确实现</b>（见 §13.5）。所以本节只收<b>回读过原文</b>的条目，grep 命中数只作分布参考，不当问题数。</p>
+
+<h3>13.1 剩余业务服务（311 个类）</h3>
+<p>实际服务类 311 个、Controller 103 个，远超我原先估的「40 余个」。按敏感度分档：一档（资金/隐私/权限）23 个，深读 10 个；二档 6 个抽样；三档约 280 个只做结构判断。同时对 435 个写端点做了权限核对。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>危险模式</th><th>命中</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>金额 SUM 未按状态过滤</td><td><b>0</b></td><td>最接近的两处是件数合计与明细行合计，都配了一致性校验</td></tr>
+    <tr><td>事务内做远程调用/发通知</td><td><b>0</b></td><td>三个疑似点都走 <code>*AfterCommit</code>（<code>DisputeService:251</code>、<code>NotificationService:215</code>）</td></tr>
+    <tr><td>缺幂等键的创建动作</td><td><b>0</b></td><td>券用 <code>sourceRef</code> 预查 + 唯一索引兜底；会员流水用 EARN 记录作幂等凭据</td></tr>
+    <tr><td>敏感字段进日志</td><td><b>0</b></td><td>手机号已走 <code>PhoneMask.mask</code>；银行账号只记尾号</td></tr>
+    <tr><td>Controller 写端点无权限注解</td><td>106 → <b>抽验 8 条全为误报</b></td><td>跨行注解、映射与注解之间夹 javadoc、控制器内 <code>requireOwnerPermission</code> 辅助方法</td></tr>
+  </tbody>
+</table>
+</div>
+<p><b>风险画像</b>：这批不是「未加固区」，而是被前几轮审计扫过的区域——<code>R20/R21/MA/AU/WA-052</code> 这类编号注释随处可见，注释本身就在讨论并发与幂等口径。残余风险不在业务公式，在<b>横切契约</b>。</p>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-36</span><h3>替换角色时只校验「谁能给 ADMIN」，不校验「谁不能摘超管」——可把超管摘成权限真空</h3></div>
+  <div class="loc">OpsRbacService.java:608-622（replaceUserRoles）· 对比 :519-521（disableOperator 有目标保护）</div>
+<pre><code>if (roleIds == null) {                       // 清空分支：直接删，无任何保护
+    userRoleRepository.deleteByIdUserId(userId);
+    ...
+}
+if (assigningAdmin &amp;&amp; !userHasRoleKey(actorUserId, ADMIN)) {   // 只校验 actor
+    throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CANNOT_ASSIGN_ADMIN_ROLE);
+}</code></pre>
+  <div class="field"><div class="lab">已核</div><div class="val">同类的 <code>doDisableOperator</code>（:519）与 <code>resetOperatorPassword</code>（:545）都写了 <code>if (userHasRoleKey(userId, ADMIN)) throw</code>——<b>保护目标用户</b>；唯独 <code>replaceUserRoles</code> 只保护「授予」，没保护「剥夺」。</div></div>
+  <div class="field"><div class="lab">影响</div><div class="val">持 <code>ops:rbac:assign:role</code> 的账号（非超管）可把超管的 ADMIN 角色移除或清空，系统进入<b>无人可管理权限</b>的状态，且只能靠改库恢复。这是「一致性缺口随方法数量线性增长」的典型：三条同级方法，两条有保护，一条漏了。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">在 <code>replaceUserRoles</code> 开头加 <code>if (userHasRoleKey(userId, ADMIN) &amp;&amp; !userHasRoleKey(actorUserId, ADMIN)) throw</code>；更彻底的做法是把「目标超管不可被非超管改写」抽成一个断言方法，三条入口共用。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-37</span><h3>自动拉黑在分布式锁内提交前解锁，并发申诉会撞主键并 500</h3></div>
+  <div class="loc">RiskControlService.java:225-242（autoBlacklist）· 调用方 DisputeService.java:568 处于外层事务</div>
+<pre><code>if (!distributedLockService.tryLock(blacklistLockKey(userId), 60, 5)) { ... return; }
+try {
+    if (blacklistRepository.findByIdForUpdate(userId).isPresent()) { return; }
+    blacklistRepository.save(bl);          // 尚未提交
+} finally {
+    distributedLockService.unlock(blacklistLockKey(userId));   // 锁先释放
+}</code></pre>
+  <div class="field"><div class="lab">已核（代码形态）</div><div class="val">锁的释放发生在事务提交之前。第二个线程拿到锁后 <code>findByIdForUpdate</code> 读不到未提交行，走到 <code>save</code> 撞 <code>user_blacklist</code> 的 <code>user_id</code> 主键，异常沿 <code>saveOpenTicket</code> 上抛 → 申诉创建 500。这属于全仓共性模式（见 P2-5），但这里已经有明确的碰撞出口。</div></div>
+  <div class="field"><div class="lab">待确认</div><div class="val"><code>DisputeService:568</code> 的事务边界与上游是否 catch 该异常，我未逐行跟；若上游有 catch 则降级为「申诉偶发失败」而非 500。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">锁的释放挪到 <code>afterCompletion</code>/<code>TransactionSynchronization</code>；或 <code>save</code> 改 <code>INSERT ... ON CONFLICT DO NOTHING</code>，把并发交给 DB 唯一键而不是应用锁。</div></div>
+</div>
+
+<p><b>另外三条值得单说</b>（未计入 P1，属 P2/P3 量级）：</p>
+<ul class="plain">
+  <li><b>定时任务全表扫描设备并逐台下发</b>：<code>DeviceRentalService.java:589</code> 与 <code>:701</code> 都是 <code>selectList(null)</code>，在 <code>@Transactional</code>（:621）内遍历全量 <code>device_info</code>；<code>:701</code> 连 WHERE 都没有。设备量增长会直接转成单事务时长与内存峰值。</li>
+  <li><b>已发布公告可静默改写</b>：<code>AnnouncementService.java:181-208</code> 只拦 <code>ARCHIVED</code>，对 <code>PUBLISHED</code> 允许改标题/正文且不动 <code>publishAt</code>；审计（:204）只记 <code>title</code> 与 <code>status</code>，<b>不记新旧内容差异</b>。对外「官方公告」可在无人可回溯的情况下换内容。</li>
+  <li><b>分布式锁在事务内释放是横切模式</b>：<code>InvoiceService.java:303/314/325</code>、<code>CouponService.java:203-296</code> 同形态，真正排他靠 DB 行锁而非这把锁。今天没出事，但任何新增「先查后写」分支都会落在这个空窗上。</li>
+</ul>
+
+<h3>13.2 前端 87 个页面（模板级）</h3>
+<p>覆盖 87 个 <code>.vue</code> + shared 包，六项机械扫描 + 命中项回读。三项「高危关键词」全部零命中，这比命中更有信息量。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>项</th><th>命中</th><th>结论</th></tr></thead>
+  <tbody>
+    <tr><td><code>v-html</code> / <code>innerHTML</code> / <code>eval</code> / <code>new Function</code></td><td><b>0</b></td><td>唯一 HTML sink 是 <code>AlertRuleView.vue:639</code> 的 <code>dangerouslyUseHTMLString</code>，内容经 <code>:649 escapeHtml</code> 整行转义（<code>&amp; &lt; &gt; " '</code> 全覆盖）——安全，但边界压在一行正则上，改动时需告警</td></tr>
+    <tr><td>金额浮点</td><td>23 处</td><td>19 处 <code>/100</code> 全是分→元<b>展示</b>；写请求体 0 处透传元值（反向换算统一走 <code>display.ts:160 yuanToCents</code>）；唯一 <code>parseFloat</code> 在算 iframe 高度</td></tr>
+    <tr><td>写操作无 loading</td><td>49 页 207 处写请求 → 真空白 2 页</td><td>大部分有，但命名七种不统一；<b>彻底空白的只有 <code>LineRoutesView.vue</code></b> 与 <code>SessionListView.vue</code> 的取消</td></tr>
+    <tr><td>按钮缺权限指令</td><td>596 按钮 / 164 候选 → <b>真实空白 1 处</b></td><td>164 是假阳性：多数由 <code>v-if="canXxx && auth.hasPerm(...)"</code> 或 <code>CrudTable action.perm</code> 守护，只是没用指令。<b>权限表达有三套并行</b>，这是假阳性的全部来源</td></tr>
+    <tr><td>定时器/监听未清理</td><td>8 个文件 → <b>0 处泄漏</b></td><td>全部配 <code>onUnmounted</code>；<code>shared-uni/auto-refresh.ts</code> 还有 <code>dispose()</code>，轮询器用引用计数</td></tr>
+    <tr><td>超大组件（&gt;1200 行）</td><td><b>16 个</b></td><td>最大 <code>MerchantSplitsView</code> 2138 行，单文件承载列表+抽屉+多对话框</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="issue p2">
+  <div class="issue-head"><span class="badge p2">P2-13</span><h3>月结单「生成」按钮零权限门闩，而路由只要求读权限——能看的人就能覆盖未审批单</h3></div>
+  <div class="loc">WarehouseMonthlyCloseSheetsView.vue:60（<code>@click="generate"</code>）· router/index.ts:277（<code>meta.perm = ops:warehouse:list</code>）· :194 注释「未审批状态随时可重新生成覆盖」· 同页 :674 行内审批反而有 <code>ops:warehouse:edit</code></div>
+  <div class="field"><div class="lab">为什么单列</div><div class="val">这是 87 个页面里<b>唯一一处连 <code>hasPerm</code>/<code>v-hasPermi</code>/<code>canXxx</code> 都找不到</b>的页面级写按钮。真问题不是「缺指令」，而是<b>权限粒度与操作破坏力不匹配</b>：只有查看权的人就能重新生成并覆盖已生成的未审批月结单。同页的处置按钮（:505）反而有守护，说明作者知道要分级，只是漏了生成入口。</div></div>
+  <div class="field"><div class="lab">待确认</div><div class="val">前端无门闩 ≠ 可越权。后端 <code>OpsSettlementBillController</code> 是否要求 <code>ops:warehouse:edit</code>，我未核——若后端有闸，这条降为「界面误导」。</div></div>
+</div>
+
+<p><b>另两条局部真实风险</b>（不是同质问题）：<code>LineRoutesView.vue</code> 全文件零 loading 且<b>新建线路无幂等键</b>（:488 POST），双击产生两条重复线路，而线路决定派单范围与线长提成归属——吊诡的是同文件的 <code>submitPayout</code>（:642）<b>有</b> <code>requestNo</code> 幂等键并注释「重试安全」，属于「幂等只做了一半」；<code>ExceptionListView.vue</code> 的 8 处行级写操作（:919/:940/:1130/:1146/:1215/:1281/:1319）没有 per-row 忙碌态，而同文件已有 <code>manualSubmitting</code>/<code>repairResolving</code>——也是漏做而非无意识。</p>
+
+<h3>13.3 tools / testdata / .tmp：这一节的安全发现与代码无关</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>对象</th><th>体积</th><th>是否入库/进生产</th><th>结论</th></tr></thead>
+  <tbody>
+    <tr><td><code>tools/</code></td><td>1 文件</td><td>被跟踪 → 进 tar 与 build context，不进镜像层</td><td>本地 ESLint 插件，无风险</td></tr>
+    <tr><td><code>testdata/</code></td><td>12.2 MB</td><td>被跟踪 → 同上</td><td>识别回归素材，被 <code>check-demo-video-format</code> 引用，<b>不可删</b></td></tr>
+    <tr><td><code>.tmp/</code></td><td><b>35.9 GB / 202 万文件</b></td><td>被 gitignore → 不进 tar</td><td>见下方 P2-14</td></tr>
+    <tr><td>根 <code>.tmp-*.log</code></td><td>14.8 MB / 31 文件</td><td>被 gitignore</td><td>纯卫生</td></tr>
+    <tr><td><code>output/</code>、<code>将邑对接资料/</code></td><td>0.2 MB / 323 MB</td><td>被 gitignore</td><td>被 docs 6 处引用，删了会让溯源失效</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="issue p2">
+  <div class="issue-head"><span class="badge p2">P2-14</span><h3><code>.tmp/</code> 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制</h3></div>
+  <div class="loc">.tmp/prod-src-*.tar.gz（18 个）· 17 个 token / cookie 文件（JWT <code>exp</code> 最晚 2026-12-02 02:33）· <code>db-dev-20261201*.sql.gz</code>（2 份 ×1.5 MB，<b>dev 库</b>）</div>
+  <div class="field"><div class="lab">定性</div><div class="val">不是「生产库导出进了仓库」——<b>提交面是干净的</b>（全部命中 .gitignore，<code>git archive</code> 不带走）。<b>2026-12-04 13:2x 复核推翻了上一版「活凭据」的判断</b>：17 个文件的 JWT <code>exp</code> <b>全部早于当前时间</b>（最晚 2026-12-02 02:33），因此不能直接冒用；<code>db-dev-*.sql.gz</code> 是 <b>dev 库</b>而非生产库（含手机号等 PII，仍需处置）。<b>尚未确认的一项</b>：<code>admin-auth.json</code> 存的是 <code>cookies</code> 数组，是否携带 7 天宽限期的 refresh 票据——cookie 不是 JWT，不能凭 <code>exp</code> 判定。详见 §15.1。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">三步：① 核 <code>admin-auth.json</code> 的 cookie 键名，若含长效票据，<b>唯一有效手段是轮换会话签名密钥做一次性全体下线</b>（改密与封禁都不吊销既有会话，见 P1-10）；② dev 备份与源码包移出工作区（保留最近 1 份备回滚）；③ 其余密钥无需按「已泄露」处理。注意 <code>.tmp</code> 不能删——<code>build-admin-docker.sh:35</code> 会重建。</div></div>
+</div>
+
+<p><b>另外三条 P3</b>：三个 <code>jiangyi-*.mjs</code> 脚本默认 base 指向<b>生产域名/厂商生产 API</b>（<code>jiangyi-day1-check.mjs:37</code>、<code>jiangyi-restock-probe.mjs:19</code>、<code>jiangyi-gather-r5.mjs:41</code>）；<code>payscore_form_fill_pack.py:21</code> 硬编码真实小程序 AppID 并自述「线上 1100 余台」；<code>.dockerignore</code> 未排 <code>testdata/</code>、<code>将邑对接资料/</code>、<code>output/</code>、<code>.tmp-*</code>，与 <code>.gitignore</code> 口径不一致（本地 <code>docker build</code> 会传 300 MB+ 无关上下文；生产走 tar 故当前不构成泄露）。</p>
+<p class="note">关于 <code>deploy-prod.sh</code>：这一节独立印证了 N3——它<b>默认目标就是真实生产机</b>，只打印一行警告、无 <code>--yes</code>/交互确认，门槛只有「私钥存在 + 工作区干净」。<code>bash scripts/deploy-prod.sh</code> 一条命令即可对生产重建服务。已计入 §9.4 N3/N1，不重复计数。</p>
+
+<h3>13.4 机械 grep 的反例：为什么不能拿命中数当问题数</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>我的 grep 命中</th><th>命中数</th><th>回读后的真相</th></tr></thead>
+  <tbody>
+    <tr><td>事务内远程调用</td><td>94</td><td>绝大多数是 <code>import</code> 行与 <code>RedissonClient</code> 类型声明；真正的事务内 HTTP 在补偿域 0 命中</td></tr>
+    <tr><td><code>setStatus("XXX")</code> 字面量</td><td>115</td><td>多数在行锁或同事务内，重复执行结果相同；无 CAS 的代价只是「并发双击产生一次有效副作用」</td></tr>
+    <tr><td>日志含敏感值</td><td>24</td><td>大多是「token refreshed, retrying once」这类<b>不含值</b>的提示</td></tr>
+    <tr><td>金额浮点（子代理报 6 处）</td><td>6</td><td><b>至少 2 处是正确实现</b>：<code>AdRevenueSyncService:195 toEcpmMicros</code> 用 <code>BigDecimal</code> 放大 100 倍存微元，注释写明「6.79 分存整数会截成 6，误差 11%」并区分 NaN 与 0——这是全仓<b>金额处理的正面样板</b>；<code>JiangyiCabinetCaptureService:40</code> 的 <code>double salePriceYuan</code> 只用于<b>只读对账</b>（厂商货道 vs 我方清单），不进结算</td></tr>
+  </tbody>
+</table>
+</div>
+<p>这四行是本节最重要的结论：<b>在这个仓库里，「用 grep 找问题」的假阳性率高于 90%</b>。原因是它已经过若干轮治理，代码里留了大量解释性注释与防御性代码——正则看不见「为什么」。所以本报告始终坚持「命中的每一条都回读原文」。</p>
+
+<h3>13.5 广度扫描的结论</h3>
+<p><b>边缘面不是「藏着更多 P0」的地方。</b> 311 个服务里四类高危模式全零命中，87 个页面里 XSS/定时器泄漏全零命中，Controller 确权接近全覆盖。这轮真正值钱的两条发现，一条是权限一致性缺口（P1-36），一条是仓库工作区里的生产凭据（P2-14）——<b>后者与代码质量无关，但风险高于任何一条 P2</b>。</p>
+<p>剩下的是「同质低级问题」：loading 命名七种、权限表达三套、16 个 1200+ 行巨型组件。它们不会致资损，但会让「每加一个按钮就要判断用哪种写法」成为长期税。修法不是逐个改，而是<b>选一套表达方式并加门禁</b>（比如：所有写操作按钮必须带 <code>v-hasPermi</code>，用 lint 规则拦住）。</p>
+
+<h2><span class="num">14</span>Mapper XML 的 SUM / CASE WHEN 口径（第七轮）</h2>
+<p>这是唯一没被前六轮覆盖的横切面：80 个 mapper XML 里 9 个含聚合（7 个含 <code>SUM</code>/<code>CASE WHEN</code>，2 个仅 <code>COUNT</code>），合计 974 行逐行读完，加上 Java 侧 <code>@Select</code> 内联聚合做对照，最后回库量化。结论比预想的分量重——<b>找到了两个 P1，而且都能用数据坐实</b>。</p>
+
+<div class="verdict">
+  <p><strong>核心结论：XML 与 Java 不同源。</strong> <code>PaymentOperationTypes</code> 这个「单一事实源」只覆盖 <code>payment_operation</code> 净额，而 9 个含聚合的 mapper 里<b>没有一条以 <code>payment_operation</code> 为数据源</b>——全仓 XML 中该词只出现一次，是 <code>cabinet_order.payment_operation_id</code> 的回填列（<code>CabinetOrderMapper.xml:117-124</code>），不是 JOIN。金额类聚合分散在 <code>cabinet_order</code> / <code>cabinet_order_line</code> / <code>order_revenue_split</code> / <code>recharge_order</code> 四张表，件数与容量类在 <code>device_sku_lot</code> / <code>device_sku_inventory</code> / <code>warehouse_outbound_line</code>。所以「营收/商户收益/退款」在仓库里是多份独立实现，其中两份互相矛盾。</p>
+</div>
+
+<h3>14.1 数据实证（本轮最硬的两组）</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>口径</th><th>SQL 取数</th><th>实测值</th></tr></thead>
+  <tbody>
+    <tr><td>商户工作台「累计收益」</td><td><code>SUM(merchant_cents)</code> <b>无状态过滤</b>（<code>OrderRevenueSplitMapper.xml:13-17</code>）</td><td><b>1050</b> 分（LEDGER_ONLY 550 + VOIDED 500）</td></tr>
+    <tr><td>商户结算单 <code>merchant_cents</code></td><td>只计 <code>LEDGER_ONLY</code>（<code>MerchantSettlementBillService:182-186</code>）</td><td><b>550</b> 分</td></tr>
+    <tr><td colspan="2"><b>差额</b></td><td><b>500 分 = 两张全额退款单</b></td></tr>
+    <tr><td>日毛利锁固化的「营收」</td><td><code>SUM(total_amount_cents)</code> 无状态过滤、不减退款（<code>CabinetOrderMapper.xml:48-53</code>）</td><td><b>1050</b> 分</td></tr>
+    <tr><td>可计状态净额（<code>CommissionBaseCalc</code> 口径）</td><td>仅 PAID/COMPLETED/PARTIAL_REFUNDED，<code>paid−refunded</code></td><td><b>550</b> 分</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">这两组数据不是推算：库里恰好有 2 张已全额退款的单（各 250 分），<code>order_revenue_split</code> 里对应 2 行 <code>VOIDED</code>（各 250）。所以「虚高 500」与「两张退款单」是一一对应的。</p>
+
+<h3>14.2 两个 P1</h3>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-38</span><h3>商户收益聚合不排 <code>VOIDED</code>，全额退款冲正后仍计收益，与结算单直接对不上</h3></div>
+  <div class="loc">OrderRevenueSplitMapper.xml:7-17（今日/累计收益，无状态过滤）· 对比 :20-25（待结算，带 status IN）与 :27-32（已结算，<code>status='SUCCESS'</code>）· 调用方 MerchantWorkbenchQueryService.java:140-143</div>
+<pre><code>&lt;select id="sumMerchantCentsByMerchantIdIn" resultType="long"&gt;
+  SELECT COALESCE(SUM(s.merchant_cents), 0) FROM order_revenue_split s
+  WHERE s.merchant_id IN
+  &lt;foreach ...&gt;#{__item}&lt;/foreach&gt;
+  &lt;!-- 没有任何 status 条件 --&gt;
+&lt;/select&gt;</code></pre>
+  <div class="field"><div class="lab">同族方法的对照</div><div class="val">同一个 Mapper 里四条方法，<b>两条带过滤、两条不带</b>：<code>...AndStatusIn</code>（:20）与 <code>sumSuccess...</code>（:27）都有；而「今日收益」「累计收益」这两条没有。Java 侧 <code>OrderRevenueSplitMapper.java:197-199</code> 甚至明确写「排除冲正行（VOIDED/REVERSED 不构成平台收入）」——<b>同一张表的三套写法，两套排 VOIDED，一套不排</b>。</div></div>
+  <div class="field"><div class="lab">实测影响</div><div class="val">商户工作台显示「累计收益 1050」，同一商户的 11 月结算单是 550，差 500 = 两张全额退款单。冲正只把状态改成 <code>VOIDED</code>、<b>金额列保留</b>（<code>RevenueSplitService.java:269</code>），所以漏排就等于把退掉的钱继续算成收益。<b>不产生打款动作</b>（下单即入钱包），但商户拿两份数字对不上，这是最容易被投诉的一类错误。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">两条 SQL 各加 <code>AND s.status NOT IN ('VOIDED','REVERSED')</code>；更好的做法是把「有效分账状态集」提成常量（对照 <code>PaymentOperationTypes</code> 的做法），让四条方法共用。</div></div>
+</div>
+
+<div class="issue p1">
+  <div class="issue-head"><span class="badge p1">P1-39</span><h3>日毛利锁把「含未付、不减退款」的营收固化入库，成为历史财务页不可回改的既定真值</h3></div>
+  <div class="loc">FundBillService.java:441-446（取数）· CabinetOrderMapper.xml:48-53（无状态过滤、不减退款）· FinanceMarginLockScheduler.java:28-38（<code>cron 0 5 0 * * *</code>）· FinanceReportService.java:126-138（历史日直接读锁定值）</div>
+  <div class="field"><div class="lab">为什么比 P1-38 重</div><div class="val">P1-38 是<b>展示错，改 SQL 就好</b>；这一条是<b>写进库的历史真值</b>：每天 00:05 把毛额营收算出的 <code>margin = revenue − cogs</code> 落到 <code>finance_margin_daily_lock</code>，而 <code>FinanceReportService</code> 对历史日<b>只读锁定值、不再回算</b>。所以口径一改，历史页仍然是旧数，趋势线断在切换点——这正是 P1-24 里要求的 <code>formula_version</code> 要解决的问题。</div></div>
+  <div class="field"><div class="lab">额外一层混淆</div><div class="val">同一列 <code>total_amount_cents</code> 在两条路径上语义不同：<code>SettlementPartialRefundService.java:509</code> 会把它摊薄成退后金额，而 <code>OrderPaymentService</code> 的退款路径只累加 <code>refunded_cents</code>、不动 <code>total</code>。于是同一天里「有的单摊薄、有的没摊薄」，<code>margin</code> 没有统一含义。</div></div>
+  <div class="field"><div class="lab">建议</div><div class="val">与 P1-24 合并处理：先把营收口径收到 <code>CommissionBaseCalc</code>（净额 + 3 状态），再给固化表加 <code>formula_version</code>，最后按版本决定「重算」还是「沿用」。顺序不能反。</div></div>
+</div>
+
+<h3>14.3 七个 P2</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>问题</th><th>位置</th><th>当前是否触发</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>营收两套互斥口径：XML 毛额（无状态、不减退款）vs <code>CommissionBaseCalc</code> 净额；金额列、状态集、退款三处全不同</td><td class="mono">CabinetOrderMapper.xml:8/14/50/83/89/96；CabinetOrderLineMapper.xml:196/212 vs CommissionBaseCalc:26/47-49</td><td><b>已触发</b>（1050 vs 550）</td></tr>
+    <tr><td>2</td><td>商户账单销售额只排 <code>FAILED</code>，<code>CANCELLED</code> 与长期 <code>PENDING</code> 未排；同系统内第三种状态集 <code>IN ('PAID','REFUNDED')</code> 并存</td><td class="mono">CabinetOrderLineMapper.xml:229-233、:279；MockPlatformBillProvider.java:34</td><td>库内无 CANCELLED 带额单，未触发</td></tr>
+    <tr><td>3</td><td>销量三类聚合无状态过滤，直接驱动补货量、安全库存与下架评审（未付款/已退款件数全计入「已售」）</td><td class="mono">CabinetOrderLineMapper.xml:21-28、:30-37、:41-47</td><td>已触发（与 P1-30 同源）</td></tr>
+    <tr><td>4</td><td>CASE 把 <code>VOIDED</code> 归入「非 SUCCESS 金额」，与 <code>WECHAT_FAILED/PENDING/ACCRUED</code> 混在一个数里；<code>c7</code> 只数失败笔数不含 VOIDED，两列不可互验</td><td class="mono">OrderRevenueSplitMapper.xml:40-42、:61-63</td><td>已触发（前端若当「待结算」展示即误导）</td></tr>
+    <tr><td>5</td><td>在架批次合计大小写敏感：XML 裸 <code>IN ('ON_SALE',…)</code> vs 巡检 <code>UPPER(COALESCE(...))</code></td><td class="mono">DeviceSkuLotMapper.xml:6-12/19-27/39-51；DataConsistencyService.java:104-105/463/491</td><td><b>当前未触发</b>：库里只有 <code>ON_SALE</code>(2) 与 <code>DEPLETED</code>(2)，无小写/NULL 存量</td></tr>
+    <tr><td>6</td><td>退款按行分摊用 <code>total_amount_cents</code> 作分母，而该列在部分退款路径已被摊薄 → 分摊额可超原行金额，且整数除法逐行截断使 <code>Σc6 ≠ refunded_cents</code></td><td class="mono">CabinetOrderLineMapper.xml:79-84 vs DataConsistencyService.java:1027-1028</td><td>库内无 PARTIAL_REFUNDED 单，无法实证</td></tr>
+    <tr><td>7</td><td>「已支付订单」聚合用 <code>status &lt;&gt; 'PENDING'</code> 补集写法，<code>CANCELLED/FAILED/REFUNDED</code> 全落入；新增状态会默认被算作已支付</td><td class="mono">CabinetOrderMapper.xml:72-79</td><td>用于行为分析展示面</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>14.4 XML 与 Java 的七组「两套写法」</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>#</th><th>语义</th><th>XML 侧</th><th>Java 侧</th><th>差异实质</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>营收</td><td>6 处 <code>SUM(total_amount_cents)</code> + 2 处行金额</td><td><code>CommissionBaseCalc</code> 净额</td><td>金额列 / 状态集 / 退款三处全不同</td></tr>
+    <tr><td>2</td><td>商户收益</td><td>4 条方法，2 条不排 VOIDED</td><td>结算单与归集核对均排</td><td>是否含冲正</td></tr>
+    <tr><td>3</td><td>退款金额</td><td>按行分摊 + 整单 SUM</td><td><code>GREATEST(0, paid − refunded)</code></td><td>分摊 vs 整单；分母是否被摊薄</td></tr>
+    <tr><td>4</td><td>行金额合计</td><td>1 处</td><td>2 处手写同构 SQL</td><td>数值一致，但同一式子写三遍</td></tr>
+    <tr><td>5</td><td>在架批次</td><td>4 处裸 IN + 1 处 CASE 子查询</td><td>巡检 4 处 <code>UPPER(COALESCE)</code></td><td>大小写 / NULL</td></tr>
+    <tr><td>6</td><td>销售额状态集</td><td><code>&lt;&gt; 'FAILED'</code></td><td><code>IN ('PAID','REFUNDED')</code> / 3 状态</td><td>三种状态集并存</td></tr>
+    <tr><td>7</td><td>商户账单净额</td><td><code>selectMerchantBillSalesByDay</code> − <code>RefundsByDay</code></td><td><code>MerchantFinanceService</code> 组装</td><td>这是<b>唯一减法做全</b>的口径，其余营收视图都没有它</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>14.5 做得好的地方</h3>
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点</span><h3>「口径类修复必须扫全副本」这条教训真的落地了</h3></div>
+  <p><code>PaymentOperationTypes</code> 类注释直接写明：起因是 F-10 只修了一条读路径，而同一份「已完成净额 = 进 − 退」在仓库里还有 4 个手写副本，导致余额预付单恒报「期望 686 ≠ 实际 0」；教训编号 <code>lessons-learned #326</code>，并有 258 行的 <code>check-payment-net-types-single-source.mjs</code> 钉住。历史那 4 处手写副本现已全部改成调用 <code>netCaseSql</code>。这是本轮唯一合格的单源化范本——<b>也正是 §14 该照着做而没做的地方</b>。</p>
+</div>
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点</span><h3>把差异显式化，而不是抹平</h3></div>
+  <p><code>DeviceSkuLotMapper</code> 把「运营口径可售」与「消费者口径可售」拆成两个方法，注释写明「用错一边就是禁用开关失效或报表凭空少货」；<code>selectSumBookQtyBySlot</code> 明确「不按 status 过滤，BLOCKED 仍物理占位，否则容量虚低导致超补（H35）」。<code>MerchantFinanceService</code> 也声明「本页利润额与月度结算单口径不同、不互相替代」。这让后来者能判断「该用哪个」，而不是靠猜。</p>
+</div>
+<div class="good">
+  <div class="issue-head"><span class="badge ok">亮点</span><h3>退款归日与「毛额 − 退款」减法链设计完整</h3></div>
+  <p><code>selectMerchantBillRefundsByDay</code> 切到 <code>refund_flow</code> 逐笔、按 <code>refunded_at</code> 归日，注释把 MA-271 的动机、切换等价性、精度残留（多次部分退款归最近月）全写明；商户账单是唯一把「销售额 − 即时退款 − 余额退款 − 成本 − 流量费」减到底的口径。</p>
+</div>
+
+<h3>14.6 边界与未量化项</h3>
+<ul class="plain">
+  <li>其余 71 个 mapper 只做结构抽检（按 <code>SUM</code>/<code>CASE</code> 关键字筛）。<b>无关键字的隐式聚合已补验</b>：全仓 XML 与 Java 里 <code>FILTER (WHERE</code> / <code>OVER (PARTITION</code> 共 4 处命中——<code>CabinetOrderLineMapper.xml:138,169</code> 是退款聚合子查询里「有过退款的订单数」（<code>COUNT(*) FILTER</code>，语义正确）、<code>AdPlayEventMapper:33-36</code> 按 <code>event_type</code> 数曝光/点击（非金额，注释还写明了「两套 id 不共用一列」的历史错法）、<code>DataConsistencyService:917</code> 的 <code>LAG(...) OVER</code> 本身就是余额链校验。<b>这一类已确认无口径问题。</b></li>
+  <li>Java 侧 <code>@Select</code> 内联聚合已做定向抽验（27 个含 <code>@Select</code> 的文件里 6 个带聚合）：<code>PaymentOperationMapper</code> 的净现金流 / 渠道费 / 充值退款三条<b>全带 <code>status='COMPLETED'</code> 与带符号 <code>CASE</code></b>、<code>PlatformFundFlowMapper:22,26</code>、<code>OrderSplitReturnLegMapper:62,69</code>（SUCCESS 与 open 两方法互补）、<code>PurchaseOrderLineMapper:21</code>（带 <code>o.status IN ('CREATED','PARTIAL_RECEIVED')</code>）、<code>WarehouseInventoryMapper:90</code>（带 <code>quantity &gt; 0</code>），<b>未发现口径缺陷</b>——<b>第 8 类「两套写法」在 Java 侧反而比 XML 侧干净</b>。仍非全量逐行。</li>
+  <li><code>device-service</code> / <code>jiangyi-gateway</code> 的 Java 源码里<b>没有任何 SQL 字符串</b>（无 mapper、无 <code>JdbcTemplate</code>），取数全部经 trade-service API，因此不存在「跨服务口径不一致」这一类问题。</li>
+  <li>P2-2 / P2-6 / P2-7 的<b>实际金额影响未量化</b>：库里无 <code>CANCELLED</code> 带额单、无 <code>PARTIAL_REFUNDED</code> 单，只有 4 张订单的样本，方向上可推导、量级上不可外推。</li>
+  <li>P2-5 的大小写问题<b>当前未触发</b>（存量全是大写），但它会在第一次出现小写写入时静默生效，所以仍列 P2。</li>
+</ul>
+
+<h3>14.7 为什么这两条 P1 从未被巡检发现</h3>
+<p>20 项巡检干的全部是<b>「同一口径内部的守恒」与「存在性」</b>：分账行是否满足 <code>platform_cents + merchant_cents = gross_cents</code>（<code>DataConsistencyService.java:952-960</code>，它自己也排除 <code>VOIDED</code>）、已付款订单是否缺分账行（<code>:983-992</code>）、钱包 <code>Σ流水 = 余额</code>（<code>:835</code>）、退款额 <code>= Σ</code> 退款流水（<code>:675-687</code>）。<b>没有一项在问「这个口径本身排除了什么」</b>，而 <code>finance_margin</code> 在巡检代码里零命中。</p>
+<p>所以 P1-38 / P1-39 属于<b>永远不会变红</b>那一类：巡检只会确认「1050 = 平台 + 商户」是闭合的，不会告诉你这 1050 里有一半已经退给用户了。这不是巡检写错了——它的设计目标就是守恒；要覆盖口径问题需要的是<b>跨口径比对</b>，而不是单口径闭合。一条断言就够：「同商户同区间，<code>SUM(merchant_cents) WHERE status NOT IN ('VOIDED','REVERSED')</code> 必须等于结算单 <code>merchant_cents</code> 合计」——这条今天上线会立刻把 P1-38 打红（1050 ≠ 550）。</p>
+
+<h3>14.8 补丁方案（供改代码方执行，按序）</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>步</th><th>动作</th><th>位置</th><th>不做会怎样</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>给两条无状态过滤的收益查询加「有效分账状态集」，<b>且提成常量而不是就地写裸谓词</b></td><td><code>OrderRevenueSplitMapper.xml:7-17</code></td><td>加了下一次新增状态（如 <code>CHARGEBACK</code>）还会漏；该 Mapper 现已并存三套谓词（无 / <code>IN</code> 列表 / <code>= 'SUCCESS'</code>），改完应只剩两套并注明差异</td></tr>
+    <tr><td>2</td><td><b>不单独改 SQL</b>，跟着 P1-24 走：① 定 <code>RevenueCaliber</code>（状态集 + <code>net = paid − refunded</code>）→ ② 切 <code>FinanceReportService:51-71</code> / <code>FundBillService:171-186,441-446</code> / <code>MerchantFinanceService:338-347</code> → ③ 才加 <code>finance_margin_daily_lock.formula_version</code>（V544 起）</td><td><code>FundBillService.java:441-446</code> → <code>CabinetOrderMapper.xml:48-53</code></td><td>顺序反了会把错误固化两遍：先加版本列、后改口径，历史行会带着「v1 = 含未付、不减退款」被标成「已验证口径」，比现在更难查</td></tr>
+    <tr><td>3</td><td>在巡检 revenueSplit 组新增上述<b>跨口径</b>断言（先修第 1 步再加，否则存量立刻报红）</td><td><code>DataConsistencyService.java:952</code> 邻近</td><td>P1-38/P1-39 继续无自动发现机制，同类口径分叉只能靠人肉读 SQL 才发现</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note"><b>落地状态（2026-12-04 13:4x，已执行，非方案）</b>：<b>第 1 步已落地</b>——两条无状态入口从 XML（<code>OrderRevenueSplitMapper.xml:6-17</code>）与 Java 接口中<b>直接删除</b>（删口径同时删入口，不留半截可调用路径），改为新增 <code>sumMerchantCentsByMerchantIdInAndStatusIn[Since]</code>，由调用方显式传 <code>RevenueSplitStatuses.EARNED</code>；状态域按代码与迁移取证（11 个状态，正向枚举，<code>EARNED</code> 与 <code>NOT_EARNED</code> 互补不交，单测钉住并集 = 11）。<b>第 3 步改为静态门禁</b>：<code>scripts/check-revenue-split-status-single-source.mjs</code>（已接 <code>check:audit-gates</code> 聚合链 + CI 两段 + 反例自检），运行时「收益口径 == 结算单合计」<b>不采用</b>——结算单只计 <code>LEDGER_ONLY</code>，与收益口径<b>合法不等</b>，硬比会让巡检长期误报，需等 P1-24 定下 <code>RevenueCaliber</code> 再做跨口径比对。<b>第 2 步（P1-39）仍随 P1-24 推进。</b></p>
+<p class="note"><b>验收证据</b>：服务器只读复算 <code>unfiltered=1050 / earned=550 / 结算单口径=550</code>（<b>虚高的 500 分已被排除，收益与结算单自证一致</b>）；<code>mvn -o -pl services/trade-service -am compile</code> 通过；新增单测 <code>RevenueSplitStatusesTest</code> 4/4 通过；<code>check-mapper-xml-binding</code>（80 个 XML 的 statement id 与 Java 声明对齐）通过；新门禁正反用例均通过（坏样本命中 10 条）。</p>
+
+<div class="good">
+  <div class="issue-head"><span class="badge no">不要做</span><h3>不要给 <code>VOIDED</code> 行的金额列清零</h3></div>
+  <p>看起来「冲正了就该把金额抹掉」最省事，但 <code>RevenueSplitService.java:260-272</code> 的冲正路径<b>先</b>调 <code>settlementBillAdjustmentService.recordOrderChange(orderId, split, 0, 0, 0, true)</code>、<b>再</b>置 <code>VOIDED</code>，注释写明「必须在改 split 前捕获原金额；原 CONFIRMED 账单不动，只追加调整单」（MA-487）。清列会让这笔调整单记成 0 元变更，比对账口径错位更糟。正确修法是「读的时候排除」，不是「写的时候清零」。</p>
+</div>
+
+<h2><span class="num">15</span>三件「不是代码缺陷」的事：复核与处置建议（第八轮）</h2>
+<p>这三件都不属于「改代码能解决」，但每一件都比一条 P2 更值得先动。本轮做了定向复核，<b>其中一件的上一版结论被推翻</b>——原样留着会让人做错误的应急动作。</p>
+
+<h3>15.1 .tmp：从「活凭据」降级为「过期票据 + 信息暴露」</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>对象</th><th>清点</th><th>复核结论（2026-12-04 13:2x）</th></tr></thead>
+  <tbody>
+    <tr><td>JWT access token</td><td>17 个文件</td><td><b>全部已失效</b>：<code>exp</code> 最晚为 2026-12-02 02:33（<code>token.txt</code>）与 02:33（<code>remote-token.txt</code>），早于当前。签发即用、30 分钟过期，没有一个是长效的</td></tr>
+    <tr><td>浏览器 cookie</td><td><code>admin.cookies</code> / <code>adminck.txt</code> / <code>ck.txt</code> / <code>admin-auth.json</code></td><td>前三个含 1 个 JWT（同已过期）；<code>admin-auth.json</code> 是 <code>cookies</code> + <code>origins</code> 数组，<b>是否含 7 天 refresh 宽限票据未确认</b>——cookie 形态无法用 <code>exp</code> 判定</td></tr>
+    <tr><td>生产源码包</td><td>18 个 <code>tar.gz</code></td><td>内容与线上同源（SHA 已验），但仓库本身也有同份代码 → 增量暴露主要是构建产物与提交之外的东西</td></tr>
+    <tr><td>数据库备份</td><td><code>db-dev-20261201*.sql.gz</code> 2 份</td><td><b>dev 库</b>，非生产；含手机号等 PII，需处置但不构成生产数据泄露</td></tr>
+  </tbody>
+</table>
+</div>
+<p><b>推荐动作（按序，30 分钟内可收）</b>：① 打开 <code>.tmp/admin-auth.json</code> 看 cookie 键名，若出现 refresh / 长时效票据，则<b>只能轮换会话签名密钥</b>——不要指望改密或封禁，P1-10 已证它们都不吊销既有会话，这会让人误以为「已经处置了」而实际票据仍然可用；② 把 dev 备份与 18 个源码包移到工作区外（加密归档），只留最近 1 份备回滚；③ 长期做法是给 <code>.tmp</code> 加访问控制或改用用户级临时目录，别把它固定在仓库根下。</p>
+<p class="note">上一版写「JWT 可能仍然有效」的依据只是「文件还在、时间不远」，没有解码 <code>exp</code>。这类判断必须先看票据本身，而不是看文件 mtime——与 P1-38 那次「拿全额比净额」是同一类错误：<b>结论下得比证据快。</b></p>
+
+<h3>15.2 资金表写入的制度前置（P0-1 / P0-2 的真正阻塞点）</h3>
+<p>代码侧的事实已经钉死：<code>AdminDataManageController</code> 挂在 <code>/api/v2/ops/admin/data</code>，<code>:77</code> 是 <code>DELETE</code>、<code>:86</code> 是 <code>PUT</code>，<b>控制层没有任何权限注解</b>，鉴权全靠 service 的 <code>requireOperator</code> + <code>requireManaged</code>；而 <code>isFundsLedgerTable()</code>（<code>AdminDataManageService.java:193</code>）只被 <code>deleteProtectedTables()</code>（<code>:209</code>）消费，<code>:233/:243/:363</code> 全部落在删除路径上。<b>写路径没有任何一层知道「这是资金表」。</b></p>
+<p>实测面也一致：运营号 2 个、TOTP 开启 0 个、<code>admin_audit_log</code> 里 <code>DATA_*</code> 命中资金表 0 次。这三组数字说明的不是「功能好用」，而是<b>没有人真的在用、也没有人知道该用</b>。所以先定制度，代码才有验收标准：</p>
+<ul class="plain">
+  <li><b>谁算「资金表」要签字</b>。这不是技术判断而是业务判断——哪些表的错会直接变成钱（<code>wallet_account.balance_cents</code>、<code>payment_operation.status</code>、<code>member.total_spent</code>…）。清单定了，<code>isFundsLedgerTable</code> 才有编译期以外的权威。</li>
+  <li><b>「改资金表」要独立权限点 + 双人确认</b>。现状是复用 <code>ops</code> 的 managed 范围，一个人有该范围就能改。</li>
+  <li><b>审计要不可变</b>。<code>DATA_*</code> 现在写进 <code>admin_audit_log</code>，而有该权限的人理论上也能通过同一通道动审计表——「写前镜像 + 只追加表」比「事后记账」有用得多。</li>
+</ul>
+
+<h3>15.3 测试体系：上一轮 3/10 打低了，但关键缺口是真的</h3>
+<p>复核后要改两处。先是<b>把正面资产算进去</b>：<code>.github/workflows/ci.yml:317-347</code> 有一段「有源码但没有 surefire 报告 ⇒ 该测试根本没执行」的检测，专门抓 <code>@Testcontainers(disabledWithoutDocker = true)</code> 导致整类被静默禁用这种假绿；52 个 <code>*IT</code> 与 <code>*Test</code> 分层也是清楚的。<b>这是有人在认真做测试治理的证据</b>，上一轮只看了「有没有断言」没看「有没有防假绿」。</p>
+<p>但缺口同样明确：<b>关键口径零断言</b>。<code>MerchantFinanceServiceTest</code> 与 <code>DataConsistencyServiceTest</code> 里 <code>VOIDED</code> 零命中，<code>finance_margin</code> 在全部测试里零命中——意味着 P1-38 / P1-39 修完之后<b>没有任何回归网</b>，下次改这一带的人不会红。</p>
+<p>还有一处已确认的假保护：<code>PaymentServiceTest:303-304</code> 把固定资损键写成了期望值——</p>
+<pre><code>verify(balanceLedgerService).change(10001L, -7000, "RECHARGE_REFUND", "R-PART",
+        "recharge-refund:R-PART", "test remainder");</code></pre>
+<p>修 P0-3 时这条会先变红。按经验，最省事的处置方式是「把期望值更新成新键」——但只要新键仍由 <code>orderId</code> 单独派生，问题就还在。这条应该<b>与 P0-3 同批改</b>，并且在提交说明里写清「此期望值此前固化的是缺陷」。</p>
+<p><b>最小回归网（3 个断言，约 60 行，够用）</b>：① SQL IT：同商户同区间 <code>SUM(merchant_cents) WHERE status NOT IN ('VOIDED','REVERSED')</code> 必须等于结算单 <code>merchant_cents</code> 合计（<code>SettlementBillAdjustmentSqlIT</code> 已有夹具可复用）；② 服务层单测：一单成交 + 一次全额退款后，工作台「累计收益」必须<b>下降</b>而不是持平；③ 日毛利锁幂等：同一天跑两次，第二次不得覆盖 <code>formula_version='v1'</code> 的存量行。</p>
+<p><b>评分调整：测试体系 3/10 → 5/10</b>。治理机制在，口径断言不在。这个差别决定了「修完会不会回弹」。</p>
+
+<h3>15.4 推荐执行顺序</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>时点</th><th>动作</th><th>为什么是这个顺序</th></tr></thead>
+  <tbody>
+    <tr><td><b>今天</b>（30 分钟，不碰代码）</td><td>核 <code>admin-auth.json</code> 的 cookie → 若有长效票据则轮换会话签名密钥；dev 备份与源码包移出工作区</td><td>唯一一件能当场收干净的；密钥不轮换就永远处于「不知道能不能用」的悬空状态</td></tr>
+    <tr><td><b>本周</b>（会议，不碰代码）</td><td>资金表清单签字 + 独立权限点 + 双人确认 + 审计不可变</td><td>P0-2 的代码怎么改都取决于这条；不定就只能在「删有保护、写没保护」上打补丁</td></tr>
+    <tr><td><b>与 P0 同批</b></td><td>P0-3 与 <code>PaymentServiceTest:303-304</code> 一起改；P1-38 配断言 ①；P1-39 跟 P1-24 的 <code>RevenueCaliber</code> 一起走</td><td>测试与修复同批，避免「修完被旧测试保护着不生效」</td></tr>
+  </tbody>
+</table>
+</div>
+<p>三件里只有 15.1 今天能收干净，另两件都需要有人签字——<b>这不是审查能推进的部分，我不建议用再审一轮来代替决策。</b></p>
+
+<h2><span class="num">16</span>P0 批量落地与门禁（第九轮，2026-12-04 14:0x）</h2>
+<div class="verdict">
+  <p><strong>§02 四条 P0 的现状：三条已修，一条只修了一半。</strong> 这一轮不是再出方案，而是把能确定的部分落成代码 + 机制：P0-1（运营登录口）、P0-2（资金表写通道）、P0-4（钱包流水外键）已修并各配断言；<b>P0-3 只修了幂等键那一半，状态机三件事仍未动</b>，不能算修完。</p>
+</div>
+
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>条目</th><th>状态</th><th>改动落点</th><th>验收</th></tr></thead>
+  <tbody>
+    <tr><td>P0-1 运营登录可绕 TOTP</td><td><b>已修</b></td><td><code>AuthService.loginByPassword</code> 增加 <code>OperatorAuth.isOperator(user)</code> 守卫 → 403「运营账号请使用管理端登录入口」；运营只能走 <code>adminLogin</code>（那里才有 TOTP 挑战）</td><td><code>AuthServicePhoneAndTwoFactorTest</code> 全绿（消费者路径不受影响）</td></tr>
+    <tr><td>P0-2 通用通道可改资金表</td><td><b>已修</b></td><td>新增 <code>requireWritable(table)</code>（命中 <code>isFundsLedgerTable</code> → 403），挂到 <code>updateRow</code> / <code>insertRow</code>；删除路径原有保护不变</td><td><code>AdminDataManageBindingTest</code> / <code>AdminDataManageColumnContractTest</code> 全绿</td></tr>
+    <tr><td>P0-4 钱包流水无外键</td><td><b>已修</b></td><td>迁移 <code>V544__wallet_ledger_account_fk.sql</code>：<code>fk_wallet_ledger_account(domain, owner_id) → wallet_account(domain, owner_id) ON DELETE RESTRICT</code>；先跑 <code>DO</code> 断言无孤儿行，有孤儿则<b>上线当场失败</b></td><td>迁移编号门禁 / 迁移安全 / MySQL 方言三条门禁全绿</td></tr>
+    <tr><td>P0-3 退款失败不可复活</td><td><b>部分修</b></td><td>已做：扣款幂等键改为 <code>RECHARGE-REFUND:{orderId}:{cents}:{refundNo}:DEBIT</code>（见 §02 P0-3 落地状态）。<b>未做</b>：<code>REFUND_FAILED → COMPLETED</code> 受控迁移、<code>COMPENSATED</code> 终态、<code>changeTracked</code> 的 <code>applied</code> 校验</td><td><code>PaymentServiceTest</code> 42/42；<b>「失败→回补→重试」链条仍在</b></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>16.1 门禁：能静态判定的都已钉住</h3>
+<ul class="plain">
+  <li><code>scripts/check-p0-invariants.mjs</code>（本轮新增）：① <code>loginByPassword</code> 必须含运营守卫；② <code>updateRow</code>/<code>insertRow</code> 必须调 <code>requireWritable</code> 且方法存在；③ 必须有迁移声明 <code>fk_wallet_ledger_account</code> 且带 <code>ON DELETE RESTRICT</code>。<code>--self-test</code> 用反例证明门禁不是假绿（坏样本命中 5 条）。已接 <code>check:audit-gates</code> 聚合链与 CI 两段。</li>
+  <li><code>scripts/check-revenue-split-status-single-source.mjs</code>（P1-38 那轮）：收益合计必带状态谓词、历史无状态入口不得复现、口径只能来自 <code>RevenueSplitStatuses.EARNED</code>。</li>
+  <li><b>为什么只有这些能门禁化</b>：门禁靠「形态」判定（某个调用必须在某个方法里、某个约束必须在某个迁移里）。<b>状态机行为</b>（P0-3 后半：失败态能否被推进、回补是否写终态）没有静态形态，grep 钉不住——只能靠测试。这也是我建议下一批先补那三条测试再动状态机的原因。</li>
+</ul>
+
+<h3>16.2 本轮验收证据</h3>
+<p><code>mvn -o -pl services/trade-service -am compile</code> exit 0；<code>AuthServicePhoneAndTwoFactorTest</code> / <code>AdminDataManageBindingTest</code> / <code>AdminDataManageColumnContractTest</code> exit 0；<code>check-p0-invariants</code>（含 self-test）、<code>check-revenue-split-status-single-source</code>（含 self-test）、<code>check-migration-number-order</code>（基线 V543 → 新增 1 个、无倒挂）、<code>check-migration-safety</code>、<code>check-mysql-isms-in-migrations</code>（541 个 SQL、0 命中）全部 exit 0。</p>
+
+<h3>16.3 没有做的部分（不要当成已完成）</h3>
+<ul class="plain">
+  <li><b>P1 38 条 / P2 90 条 / P3 67 条未动。</b>P2/P3 里相当一部分是卫生与命名一致性，不是缺陷；逐条改会制造比问题更大的回归面。</li>
+  <li><b>P0-3 的状态机三件事</b>需要先写「失败→回补→重试」的回归测试再动，否则改完无法判断是否更糟。</li>
+  <li><b>P2-14（<code>.tmp/</code> 凭据）与 §15.2（资金表清单签字）</b>不是代码能解决的：前者要人工核 cookie 是否含长效票据并决定是否轮换签名密钥，后者要业务签字。</li>
+</ul>
+
+<h2><span class="num">17</span>对第九轮修复的外审核实（只核实、不改代码）</h2>
+<p>外审提出四处问题。逐条取证后 <b>四条全部成立</b>，其中第一条导致 §16 里 P0-2「已修」的定性偏重，本节予以更正：<b>P0-2 应读作「部分修」</b>——只挡住了已知删除清单覆盖的表，没挡住余额主表本身。</p>
+
+<h3>17.1 逐条核实</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>外审结论</th><th>成立</th><th>证据</th></tr></thead>
+  <tbody>
+    <tr><td>P0-2 漏了 <code>wallet_account</code>，与自身 javadoc 矛盾</td><td><b>成立</b></td><td><code>EXCLUDED_TABLES</code>（<code>AdminDataManageService.java:65-77</code>）含 <code>user_account</code> 但<b>不含</b> <code>wallet_account</code>；<code>isFundsLedgerTable</code>（<code>:193</code>）= 5 张点名表 + 6 个后缀（<code>_ledger/_bill/_split/_clawback/_points_log/_operation</code>），<code>wallet_account</code> 两处都不命中 → <code>requireWritable</code> 放行。<b>javadoc 写着「可以直接把 wallet_account.balance_cents 改成任意值」，修完之后这句话依然成立</b></td></tr>
+    <tr><td>门禁假绿：注释掉守卫仍绿</td><td><b>成立</b></td><td>用门禁自身导出的 <code>runChecks</code> 做真实注入：把 <code>requireWritable(table);</code> 与 <code>if (OperatorAuth.isOperator(user))</code> 注释掉 → <b>0 问题</b>。缺 <code>maskComments()</code>（铁律 84①）</td></tr>
+    <tr><td>门禁没钉住「复合键外键」</td><td><b>成立</b></td><td>注入单列 <code>FOREIGN KEY (domain) REFERENCES wallet_account (domain) ON DELETE RESTRICT</code> → <b>0 问题</b>。而 <code>wallet_account</code> 主键是 <code>(domain, owner_id)</code>，单列 FK 在 PG 里<b>根本建不出来</b>；自带的 self-test 用「约束名不对」当反例，恰好绕开了这个真问题</td></tr>
+    <tr><td><code>methodBody</code> 靠 <code>'\n    }'</code> 截断，脆弱</td><td><b>成立</b></td><td>实测 <code>updateRow</code> 提取 1982 字符、结尾 <code>return rows;</code>——当前正确；但 8 处缩进已被破坏成顶格，一旦方法尾括号也顶格就退化为「截到文件尾」，<code>updateRow</code> 会被 <code>insertRow</code> 的守卫掩护</td></tr>
+    <tr><td>8 处缩进被破坏</td><td><b>成立</b></td><td>实测 <code>indent=0</code>：<code>AdminDataManageService:402/487</code>、<code>AuthService:128</code>、<code>PaymentService:1171/1475</code>、<code>PaymentServiceTest:223/274/309</code></td></tr>
+  </tbody>
+</table>
+</div>
+<p class="note">P0-3 没有门禁（只有单测），这一点外审说得对且可接受：状态机行为没有静态形态可钉。但应在门禁注释里写清「P0-3 仅由 <code>PaymentServiceTest</code> 兜住，改动状态机时必须先补 3 条回归」。这一条尚未写进脚本，留给修正方。</p>
+
+<h3>17.2 通用写通道的真实边界（本轮新审查产物）</h3>
+<p>拿实库 <code>information_schema</code> 扫出 <b>73 张带金额列的基表</b>，按现有守卫规则比对：<b>14 张已被挡</b>（删除+写），<b>40 张仍可经通用通道直改</b>，其中 20 张「改了就是改钱」。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>仍可直改、且改动即等于改钱（20 张）</th><th>金额列</th></tr></thead>
+  <tbody>
+    <tr><td><code>wallet_account</code>（V544 的 FK 父表，余额主表）</td><td>balance_cents, frozen_cents</td></tr>
+    <tr><td><code>cabinet_order</code></td><td>gross/paid/refunded/total_amount_cents</td></tr>
+    <tr><td><code>cabinet_order_line</code></td><td>line_amount_cents, unit_cost/price_cents</td></tr>
+    <tr><td><code>refund_flow</code></td><td>amount_cents</td></tr>
+    <tr><td><code>platform_fund_account</code> / <code>platform_fund_flow</code></td><td>balance_cents / amount_cents, balance_after_cents</td></tr>
+    <tr><td><code>finance_margin_daily_lock</code></td><td>revenue/cogs/margin/write_off_cents</td></tr>
+    <tr><td><code>merchant_withdraw_request</code> / <code>line_withdraw_request</code></td><td>amount_cents, fee_cents</td></tr>
+    <tr><td><code>merchant_settlement_bill_adjustment</code></td><td>gross/platform/merchant_delta_cents</td></tr>
+    <tr><td><code>order_split_return_leg</code></td><td>cents</td></tr>
+    <tr><td><code>payment_reconciliation</code></td><td>ledger_total, platform_total, diff_cents</td></tr>
+    <tr><td><code>payscore_order</code></td><td>actual/total_amount_cents</td></tr>
+    <tr><td><code>consumer_preauth_hold</code></td><td>hold_cents</td></tr>
+    <tr><td><code>device_rental_deposit</code></td><td>amount_cents, balance_cents, monthly_refund_cents</td></tr>
+    <tr><td><code>invoice_request</code> / <code>supplier_payable</code> / <code>supplier_payment</code></td><td>amount_cents（+ paid_amount_cents）</td></tr>
+    <tr><td><code>member</code> / <code>user_info</code></td><td>total_spent（/ total_spent_cents）</td></tr>
+  </tbody>
+</table>
+</div>
+<p>另外 20 张属于「价格 / 展示 / 可重算聚合」类（<code>sku_catalog</code>、<code>device_sku_price</code>、<code>coupon_definition</code>、<code>promotion_activity</code>、<code>shopping_session</code>、<code>ad_revenue_daily</code>、<code>warehouse_monthly_close</code> 等），按 §R22-5 的原意<b>可以不禁</b>，但需要在清单里明确「不禁」而不是「漏了」。</p>
+<div class="verdict">
+  <p><strong>审查结论：这不只是「漏加一张表」，是黑名单方向本身的不收敛。</strong> <code>isFundsLedgerTable</code> 是 R22-5 为「删除保护」设计的语义判据（后缀 + 点名），复用它做写闸必然漏掉「名字里没有 _ledger/_bill 的余额主表」。再补一张 <code>wallet_account</code> 只能治这一次——下次新表（比如分账退款账户）还会漏。<b>正确方向是反向白名单：通用通道只允许写登记过的业务表，其余一律 403。</b>这个决定属于 §15.2 的「资金表清单签字」，不是纯代码问题。</p>
+</div>
+
+<h3>17.3 交给修正方的验收条件（本节不落代码）</h3>
+<ul class="plain">
+  <li><b>写闸改白名单</b>：<code>requireWritable</code> 从「黑名单挡资金表」改为「白名单放行业务表」，未登记表一律 403；<code>wallet_account</code>、<code>cabinet_order</code>、<code>order_split_return_leg</code>、<code>refund_flow</code>、<code>platform_fund_*</code>、<code>finance_margin_daily_lock</code>、<code>*_withdraw_request</code> 必须不在白名单内。</li>
+  <li><b>门禁硬性要求</b>：① 复用仓里已有的 <code>maskComments()</code> 再匹配；② 断言 <code>FOREIGN KEY (domain, owner_id)</code> <b>复合两列</b>与 <code>REFERENCES wallet_account (domain, owner_id)</code> 一致，拒绝单列；③ self-test 必须用<b>真实文件做注入</b>（拷一份改一处再跑），手写小样本测不出 <code>methodBody</code> 那类脆弱点；④ 在门禁头注释写明「P0-3 无静态形态，仅由 <code>PaymentServiceTest</code> 兜底」。</li>
+  <li><b>格式</b>：把 8 处顶格行恢复缩进（<code>AdminDataManageService:402/487</code>、<code>AuthService:128</code>、<code>PaymentService:1171/1475</code>、<code>PaymentServiceTest:223/274/309</code>），否则既是格式门禁的债，也踩在 <code>methodBody</code> 脆弱点上。</li>
+  <li><b>不要把 §16 的「P0-2 已修」当成结论</b>：那段描述的是「挡了哪些」，不是「挡全了」。修完白名单后应把 §16 该行改成「已修（白名单口径）」。</li>
+</ul>
+
+<h2><span class="num">18</span>营收取数点全集（第十轮，只审查）</h2>
+<p>P1-24 给的清单只有 4 处取数点。本轮把「全库 <code>SUM(...金额列...)</code>」扫了一遍，确认<b>清单本身不完整</b>：<b>89 处命中，54 处不带 <code>status</code> 谓词</b>。但逐条读完后，真正的缺陷<b>不是 54 个</b>——分类轴不是「有没有 status」，而是<b>该表有没有「可被排掉的行」</b>和<b>口径有没有被声明过</b>。</p>
+
+<h3>18.1 分类结果</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>类别</th><th>数量</th><th>代表位置</th><th>判定依据</th></tr></thead>
+  <tbody>
+    <tr><td>表本身无状态列，无行可排</td><td>6 类</td><td><code>PlatformFundFlowMapper:22,26</code>（只有 <code>flow_type</code>）、<code>SupplierReconciliationService:116,126</code>（<code>supplier_payment</code> 无 status）、<code>WriteOffClaimLedgerService:81</code>（<code>inventory_write_off</code> 无 status）、<code>AdRevenueDailyMapper:45,63</code>（日报）</td><td>实库 <code>information_schema</code> 取列验证：这三张表<b>没有</b> status 列，「漏过滤」不成立</td></tr>
+    <tr><td>巡检/守恒判据</td><td>4 处</td><td><code>DataConsistencyService:298,418,686,1717</code></td><td>本身就是「按同一批行校对」，加状态过滤反而破坏了它要查的闭合关系</td></tr>
+    <tr><td><b>已声明口径</b>（毛额，含退款，产品已拍）</td><td>1 处</td><td><code>CabinetOrderMapper.java:443</code> ROI「带动营收」</td><td>注释明写「<b>不过滤订单状态</b>…ROI 的带动营收是含退款单的毛额（口径未变，改口径要产品拍板）」——<b>有决策留痕，不能算缺陷</b></td></tr>
+    <tr><td><b>已文档化但未声明为“临时”</b></td><td>4 处</td><td><code>CabinetOrderMapper.xml:8,14,20,26</code> · <code>CabinetOrderMapper.java:164-171</code> · <code>AdminDeviceDailyRevenueDto:5</code> · <code>OpsDeviceAdminService:356</code></td><td>同一句「不过滤状态，保证日序列可与累计对平」被抄了 4 份——<b>它把「自洽」当成了「正确」</b></td></tr>
+    <tr><td><b>未声明口径（本轮新增）</b></td><td>3 处</td><td><code>FinanceReportService:52-71,150-159</code> · <code>FundBillService:441-446,497-506</code> · <code>MerchantAnalyticsService:96-113</code></td><td>见 18.2</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>18.2 新增 P2-91：设备毛利由「含退款营收 − 含损耗成本」算出，且三处销售额互不相等</h3>
+<p>三处「销售额 / 毛利」各自取数，没有一处声明口径：</p>
+<ul class="plain">
+  <li><code>FinanceReportService:52-71</code>：<code>revenue = sumTotalAmount*(…)</code>（<b>不减退款</b>）− <code>cogs = sumCogsByDeviceIds*(…)</code>（<b>不过滤状态</b>）− <code>writeOffCost</code>；<code>:150-159</code> 对历史区间同样算法。</li>
+  <li><code>FundBillService:441-446 / 497-506</code>：同一对函数，风控口径的「毛利」。</li>
+  <li><code>MerchantAnalyticsService:96-113</code>：<code>todaySales / monthSales / revenue</code> 走 <code>sumRevenueByDeviceIdsSince</code>（<code>line_amount_cents</code>，<b>既无状态过滤也不减退款</b>）。</li>
+</ul>
+<p><b>为什么这是缺陷而不是「口径不同」</b>：同一系统里 <code>MerchantFinanceService</code> 的商户账单是<b>唯一把「销售额 − 即时退款 − 余额退款 − 成本 − 流量费」减到底</b>的口径（§14.5 已列为亮点）。也就是说「毛利」在设备线是毛额、在商户线是净额，<b>两边都不带口径声明</b>，运营同时看两个页面会得出两个都“对”的结论。这与 P1-24 同根，但<b>不在原先 4 处清单里</b>——说明收敛时若照报告清单改，会漏掉设备这条线。</p>
+
+<h3>18.3 新增 P3-68：把「不过滤状态」写成文档契约，会被后来者当正确口径复制</h3>
+<p><code>AdminDeviceDailyRevenueDto:5</code> 的注释是：「口径与设备报表累计/今日营收一致（<code>SUM(total_amount_cents)</code> 不过滤状态），日序列求和可与累计对平」。这句话本身没错（内部自洽），但它<b>把一个待决口径写成了契约</b>：后来者读到的是「这就是规定」，而不是「这是待收敛的毛额」。实际已经复制了 4 份。<b>修法不是改这四处 SQL，而是让「营收 = 净额」有单一事实源</b>，把「毛额」显式标注为「ROI/趋势用，不对账」。</p>
+
+<h3>18.4 本轮方法学结论</h3>
+<ul class="plain">
+  <li><b>「SUM 不带 status」不能当判据</b>：54 个命中里，真正未声明口径的只有 3 处；其余 51 处要么表里根本没有可排的行（<b>已用实库列验证</b>），要么口径已声明、要么是守恒判据本身。<b>拿 grep 命中数排名会把人带偏。</b></li>
+  <li><b>判据应当是两条</b>：① 该表<b>有没有</b>「可被排掉的行」（status/void/deleted 列是否存在）；② 该口径<b>有没有</b>被声明过（注释里写清「毛额」还是「净额」，以及谁有资格改）。</li>
+  <li><b>P1-24 的收敛范围要重算</b>：原清单 4 处 → 实际 7 处（+设备毛利 3 处）。<b>按清单改会漏设备线</b>，这是本轮最有价值的结论。</li>
+  <li>本轮未发现新的 P0/P1；<b>第十轮结束时统计为 P0 4 / P1 38 / P2 91 / P3 68</b>。</li>
+</ul>
+
+<h2><span class="num">19</span>定时任务与异步链路（第十一轮，只审查）</h2>
+<p>前七轮审的是「被调用方」——支付、结算、对账、Mapper、前端按钮。这一轮换到<b>调用方</b>：谁在半夜触发这些资金逻辑。范围是 <b>59 个调度相关类</b>（40 个已进 XXL 托管、12 个 Spring 常驻、7 个基础设施类）＋ <b>Kafka 通知消费者 2 个</b> ＋ <code>infra/xxl-job/seed_aicabinet_jobs.sql</code> 全部 40 行。</p>
+
+<div class="verdict">
+  <p><strong>结论先行</strong>：调度框架本身是这个仓库里<b>最成熟</b>的一块——分布式锁 + 租约心跳 + 让位 + 执行记录 + 超期看护，每一处都能看到具体事故编号（M19 / R18-6 / R19-8 / F1）和恢复设计。本轮真正的发现不在锁上，而在两处<b>「框架自己声明过、但没人接着做」</b>的地方：</p>
+  <p>① 容量自检明确写着「XXL 的 JobThread 占用<b>未计入</b>」，而 seed 里可以静态算出同一秒最多 <b>22 个 job</b> 并发触发——按 2 连接/任务的上界口径是 44 条需求，压在 2 个副本各 20 条的池上。<b>但这只是口径推演，实测没有表现（见 §19.2 的更正）</b>，所以它降成了观察项 P3-74。<br>
+  ② 补偿任务把<b>微信 HTTP 包在 @Transactional 里</b>，而同仓另外两处代码（<code>WeChatProfitSharingService.applyReturnOutcome</code> 的注释、<code>ProfitSharingRetryScheduler</code> 的类注释）都明确写了「事务里不得有渠道 HTTP」——同一个仓库对同一个问题给了两个相反答案。</p>
+</div>
+
+<h3>19.1 执行守卫的覆盖：干净</h3>
+<p>逐个核对 40 个托管任务与 12 个常驻任务的执行入口：<b>全部都有 <code>tryBegin</code> / <code>finish</code> 配对</b>，且 ArchUnit 规则（<code>TradeArchitectureTest.scheduledMustCallTryBegin</code>，判 <code>getMethodCallsFromSelf()</code>）把「把 tryBegin 藏进私有 helper」也堵住了。异常分支的写法分两种：<code>catch → finish(FAILED) → throw</code>（RefundRetry / ChargePending / Compensation / LineCommission …）与 <code>catch → finish(FAILED) → return</code>（Unpaid / Recharge / Deposit …）。前者依赖 handler 读不到异常后的 lastRun 兜底（R19-8 的设计），后者靠 <code>finish</code> 直接落库——两条路都能把 FAILED 写进去，<b>没有发现「吞异常还记 SUCCESS」的漏网者</b>。</p>
+<p>时钟也一致：所有 <code>cron</code> 都带 <code>zone = ${aicabinet.schedule.zone:Asia/Shanghai}</code> 或经 <code>ScheduleZones.ZONE</code>；本轮的 12 个资金类任务<b>没有一处</b>用 <code>LocalDate.now()</code> 裸调（统计窗口的 <code>atStartOfDay(ZONE)</code> 也一并核过）。</p>
+
+<h3>19.2 P2-92 → 已降级为 P3-74：容量口径用了过强的上界，实测无表现</h3>
+<p><code>SchedulingPoolCapacitySelfCheck</code> 的判据是「@Scheduled 并发 × 2 ≤ Hikari 上限」，当前 8 × 2 = 16 ≤ 20，<b>启动即绿</b>。但它的类注释与结论文案都写了同一句话：「XXL-JOB 已启用，其 JobThread（3.x 每 jobId 一条）的连接占用<b>读不到上限</b>，请按调度中心实际并发另行确认」。这句话被留在了日志里，<b>没有任何地方接着确认</b>。</p>
+<p>而 seed 的 cron 是静态的，可以直接算。按 40 条排期逐秒推演（同一分钟第 0 秒触发的 job 集合）：</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>触发时刻</th><th>同秒触发 job 数</th><th>按 2 连接/任务计峰值</th><th>连接池</th><th>判定</th></tr></thead>
+  <tbody>
+    <tr><td>每分钟第 0 秒（基线，如 01:03:00）</td><td>10</td><td>20</td><td>20</td><td>刚好持平</td></tr>
+    <tr><td>每 5 分钟第 0 秒（如 01:05:00）</td><td>13</td><td>26</td><td>20</td><td><b>超 30%</b></td></tr>
+    <tr><td>每 15 分钟第 0 秒（如 01:15:00）</td><td>19</td><td>38</td><td>20</td><td><b>超 90%</b></td></tr>
+    <tr><td>整点（如 01:00:00）</td><td>21</td><td>42</td><td>20</td><td><b>超 110%</b></td></tr>
+    <tr><td>02:00:00</td><td>22</td><td>44</td><td>20</td><td><b>超 120%</b></td></tr>
+  </tbody>
+</table>
+</div>
+<p>「2 连接/任务」不是我另立的口径，是自检自己在 R19-20 里写下的：任务体持外层事务连接，收尾的 <code>finish</code> 是 <code>REQUIRES_NEW</code>，另要一条。按这个尺子，每 5 分钟就有一次超限。<b>但这把尺子在两处量错了，下面这段是读完活库后的更正。</b></p>
+
+<div class="verdict">
+  <p><strong>更正（2026-12-04 14:5x，服务器只读核实）：P2-92 降级为 P3-74，不成立「容量已超限」这个结论。</strong></p>
+  <p><strong>错在哪</strong>：① <b>没算副本数</b>。线上是 <code>trade-service-1</code> / <code>trade-service-2</code> <b>两个实例</b>，XXL 按 <code>FAILOVER</code> <b>单选派发</b>（同一 job 一次只给一台），所以 22 个 job 是<b>分摊到两台</b>，不是压在一台上——我上一版按单实例算，把结论放大了约一倍。<br>
+  ② <b>把「上界口径」当成了「实际占用」</b>。2 连接/任务是「任务在事务里跑满 + finish 另开」的最坏假设；实际绝大多数任务体不带 <code>@Transactional</code>，只在每条 SQL 期间借连接，收尾的 <code>finish</code> 才短暂占第二条。</p>
+  <p><strong>按 2 副本重算</strong>：同秒 10 / 13 / 19 / 21 / 22 个 job → 每实例期望 5 / 6.5 / 9.5 / 10.5 / 11 个 → ×2 连接 = <b>10 / 13 / 19 / 21 / 22 条</b>。只有整点与 02:00 会在<b>完美均分</b>下刚好触到 20 上限，其余时刻都在池内。</p>
+  <p><strong>实测反证（决定性的）</strong>：<code>xxl_job_log</code> 里业务 job（id ≥ 101）近 7 天<b>共 63,454 次执行，<code>handle_code=200</code> 63,454 次、<code>500</code>（执行失败）0 次</b>；调度时刻到执行器开始处理的延迟 <b>max 2ms、<code>gt1s</code> 0 条</b>——<b>没有任何排队，更没有任何连接超时</b>。若并发真的打满，Hikari 30s 超时会把任务打成 500，这里一条都没有。</p>
+  <p><strong>保留下来的部分</strong>：「同一秒最多 22 个 job 触发」是静态事实，「自检不计 XXL 侧」也是事实——所以仍是一条<b>观察项（P3-74）</b>，建议把分钟级任务按秒错开（<code>0 0/1</code> / <code>5 0/1</code> / <code>10 0/1</code>），成本近零。但<b>不要按「已超限」去改 <code>DB_POOL_SIZE</code></b>：把池调大只会把这个假设性问题搬到 PG 的 <code>max_connections</code>（当前 100，实测活跃 14）上。</p>
+  <p><strong>这是我在本次审查里第三次同类失误</strong>（前两次：<code>wallet_ledger</code> 拿含冻结核对的流水直接比余额、<code>member.total_spent</code> 拿全额比净额）。三次的共同点都是<b>拿一个未经验证的口径直接算数并据此下结论</b>。这次的对策是把「口径是否被实测支持」作为出结论的前置条件——先查 <code>xxl_job_log</code>，再决定这条能不能叫 P2。</p>
+</div>
+
+<h3>19.3 新增 P2-93：补偿任务把微信 HTTP 包进 @Transactional，与同仓两处注释直接矛盾</h3>
+<p>同一件事，仓库里有两个相反的答案：</p>
+<ul class="plain">
+  <li><code>WeChatProfitSharingService.java:485-489</code>：<code>applyReturnOutcome</code> 上写「<b>短事务：只把查单/回退结果落到腿 + 投影，不包含任何渠道 HTTP</b>」。</li>
+  <li><code>ProfitSharingRetryScheduler.java:48-51</code>：调度入口<b>刻意不加事务</b>，注释写「内部 submitSplit 是『短事务 → HTTP → 短事务』三段式，<b>外层事务会让微信 HTTP 又被包进 DB 事务</b>，且任一坏行抛错会回滚整批」。</li>
+  <li><code>CompensationTaskScheduler.java:90</code>：<code>@Transactional public void processTask(...)</code>，方法体里 <code>:136</code> 调 <code>refreshPendingReturn</code>（→ <code>:352 queryReturnOutcome</code>，<b>HTTP 查单</b>）、<code>:142</code> 调 <code>retryFailedReturnLegs</code>（→ <code>:470</code> 查单 + <code>:475 returnMerchantShare</code>，<b>HTTP 提交回退</b>）。<b>正是前两处注释要避免的形态。</b></li>
+</ul>
+<p><b>后果</b>：① 一个补偿任务的整个处理期（最长 5 次退避、每次一次查单 + 一次回退提交）都在一个 DB 事务里，持连接跨 HTTP 超时；② 事务里同时握着 <code>claimIfPending</code> 写下的 <code>compensation_task</code> 行锁，另一实例的 <code>findExecutableTasks</code> 快照会撞上它；③ 一旦 HTTP 后段抛异常，同一事务里<b>已经成功的 <code>applyReturnOutcome</code> 落库也会被回滚</b>——下轮查单幂等可自愈，但白白多打一轮微信接口。</p>
+<p>该任务每 30 秒一轮、<code>SERIAL_EXECUTION</code>、租约 600s，正常路径下它<b>恰好被锁和退避兜住了</b>，所以属 P2 而非 P1。但这是「两条正确原则中的一条没被遵守」，不是「口径不同」——修法明确：把 <code>processTask</code> 拆成「短事务领任务 → 无事务调 HTTP → 短事务落结果 + 决策」，与 <code>ProfitSharingRetryScheduler</code> 完全同构。</p>
+
+<h3>19.4 新增 P3 五条（低风险/观测性；第 6 条 P3-74 见 §19.2 的降级说明）</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>编号</th><th>问题</th><th>位置与证据</th><th>影响与修法</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><b>P3-69</b></td>
+      <td>「跳过」会覆盖上一轮的真实失败痕迹，且被调度台记成成功</td>
+      <td><code>ScheduledTaskService.java:321-333</code> <code>markSkipped</code> 无条件写 <code>last_result='SKIPPED'</code>（设计上不推进 <code>last_run_at</code>，这是对的）；<code>ScheduledTaskXxlJobHandler.java:271-281</code> skip 分支直接 <code>handleSuccess("skipped")</code>。</td>
+      <td>当运维「立即执行」与定时触发重叠（或上一轮 FAILED 后手工重触）时，失败原因被 SKIPPED 覆盖，调度台显示成功；<code>last_run_at</code> 不前进，看护虽能报 OVERDUE，但<b>失败原因已丢</b>。修法：<code>markSkipped</code> 只在 <code>last_result</code> 为空或 SUCCESS 时覆盖，并保留 <code>last_message</code>；skip 时把上一轮 FAILED 作为 message 带出。</td>
+    </tr>
+    <tr>
+      <td><b>P3-70</b></td>
+      <td>扣款「首次告警」只开 2 分钟窗口，跳过一轮就永久错过</td>
+      <td><code>ChargePendingReconciler.java:116-135</code>：<code>ageMinutes &gt;= 15 &amp;&amp; ageMinutes &lt; 17</code> 才报 HIGH。</td>
+      <td>任务 <code>fixedDelay 120s</code>，窗口 2 分钟＝<b>恰好一次机会</b>。该轮若 lock busy（前一轮处理 20 条远程查单可能超 2 分钟）或整批异常，则不再告警，只剩 60 分钟的升级告警。修法：改成「<code>age ≥ 15</code> 且该痕迹未报过」（依赖 <code>ops_exception</code> 去重键，已有）。</td>
+    </tr>
+    <tr>
+      <td><b>P3-71</b></td>
+      <td>线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径</td>
+      <td><code>LineCommissionJob.java:173-178</code>（审计 T4）把查重升到 <code>(biz_date, device_id)</code>；但 <code>V133__line_manager_wallet.sql:139-140</code> 的唯一索引仍是 <code>(manager_id, biz_date, device_id)</code>。</td>
+      <td>换绑线长后，两任 manager 各插一行在 DB 层<b>都合法</b>，只靠 <code>existsByBizDateAndDeviceId</code> 拦。这与 V379 自己写的「幂等不能只活在代码里」形成对照。修法：加一条 <code>UNIQUE(biz_date, device_id)</code>（需先检出历史双行），或保留旧键但补一个「同 device-day 单行」的约束/触发器。</td>
+    </tr>
+    <tr>
+      <td><b>P3-72</b></td>
+      <td>订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS</td>
+      <td><code>SessionExpireService.java:97/134/198/205/243/287</code> 与 <code>CompensationTaskScheduler.java:85</code> 把 <code>CabinetConstants.ORDER_STATUS_FAILED</code>（值 <code>"FAILED"</code>）传给 <code>finish(result)</code>；<code>OpsExceptionScannerService.java:45-48</code> 在 <code>properties.enabled()==false</code> 时 <code>return</code>，<code>finally</code> 仍 <code>finish(SUCCESS, "运维监控未启用")</code>。</td>
+      <td>前者值恰好相同所以当前无害，但语义混用会在任一侧改值时静默失配（对照 <code>ReconciliationScheduler:57-66</code> 已按 F1 改成 <code>SKIPPED</code>）。后者让运营台对「扫描根本没开」显示为成功，与 F1 的结论相反。修法：结果码用 <code>ScheduledTaskResult</code> 枚举；开关关闭统一记 <code>SKIPPED</code>。</td>
+    </tr>
+    <tr>
+      <td><b>P3-73</b></td>
+      <td>通知「已发送但去重槽没转 DONE」会导致重投重复发送</td>
+      <td><code>NotificationDispatchListener.java:169-175</code>：<code>dispatcher.dispatch(msg)</code> 成功后 <code>markDone</code> 抛异常；<code>:177-186</code> catch 里 <code>release(key, owner)</code> 删槽后上抛 → Kafka 重投 → 重新 claim 成功 → 再 dispatch。</td>
+      <td>去重设计（Lua CAS + owner 校验 + BUSY 有界等待）整体是对的，唯一缝隙是「发送成功、标记失败」。当前靠渠道侧 SENT 日志兜底防双发（注释 WA-021 已写明），<b>已核实（14:59）：两条通道都有兜底，P3-73 撤销。</b><code>ExternalNotificationDispatcher</code> 在 <code>WECHAT_OFFICIAL</code>(:150)、<code>WECHAT_SUBSCRIBE</code>(:205)、<code>SMS</code>(:436) 三处发送前都先调 <code>alreadySent</code>（:502-508，按 <code>client_msg_id + channel + status=SENT</code> 查 <code>notification_log</code>），命中即跳过；另有 Redis SETNX 声明锁（WA-024，:516）补「查后发」竞态窗口，busy 时抛 <code>NotifyClaimBusyException</code> 走重投而非静默记成功。生产唯一构造点 <code>NotificationService.java:146-152</code> 里 <code>clientMsgId</code> 先被算成非空（<code>idempotencyKey</code> 派生），故写入(:619) 与查询(:504) 同源。重投到达时第二次 dispatch 会命中 SENT 直接跳过——<b>不会重复发送</b>。残留缝隙仅一处：写入存未 trim 的 <code>msg.clientMsgId()</code>、查询用带 trim 的 <code>resolveClientMsgId()</code>，若调用方传入带前后空格的 id 则不匹配，列为观察项、不单独计 P3。</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<h3>19.5 这一轮值得记下的「做得好」</h3>
+<ul class="plain">
+  <li><b>租约心跳的三态设计</b>：<code>RenewOutcome</code> 区分 LOST / TRANSIENT，Redis 瞬断不再一次抖动就永久停租；<code>inspectRenewalGuard</code> 把「标志消失」「线程已死」分开处理，后者是 F1 用真事故换来的（替死线程续租会把锁钉 6.6 小时）。</li>
+  <li><b>skip 不推进 <code>last_run_at</code></b>：这是整个看护体系能工作的前提——「跳过≠执行」。注释里写了两次全量停摆的真实形态（XXL 执行器注册 404 / 调度中心漏部署），并选择让它变成 OVERDUE 而不是假绿。</li>
+  <li><b>退款闭环的分频</b>：查单每分钟、重发每小时，且 <code>exhaustOverdue</code> 在置失败前<b>先查渠道</b>（BR4），避免把「已退款成功但本地未收口」误标 FAILED。</li>
+  <li><b>分账冲回重放</b>：单行独立事务 + <code>FOR UPDATE</code> + 同事务清账，注释里记录了首版 <code>set(null)</code> 撞 NOT NULL 会每 30 分钟重复扣款的那次修正。</li>
+</ul>
+
+<h3>19.6 统计与方法学</h3>
+<ul class="plain">
+  <li>本轮<b>未发现新的 P0/P1</b>；新增 <b>P2 2 条</b>（P2-93 事务边界、P2-94 调度台乱码）、<b>P3 5 条</b>（P3-69 ~ P3-72、以及由 P2-92 降级而来的 P3-74）。<b>P3-73 经 14:59 核实撤销</b>（`ExternalNotificationDispatcher` 三条外部渠道都有 SENT 日志幂等 + Redis 声明锁）。统计更新为 <b>P0 4 / P1 38 / P2 93 / P3 73</b>。</li>
+  <li><b>「并发」这类结论必须算出来，不能凭感觉</b>：本轮把 40 条 cron 逐秒展开，才看到「每 15 分钟 19 个同秒」。这与前两轮的口径教训同源——先把口径（这里是「同秒触发」与「每任务 2 连接」）定死，再算数。</li>
+  <li><b>「两处注释互相矛盾」是高价值信号</b>：它不需要推断运行时行为，只要把同一仓里对同一模式的两种写法并排放，就能定位「哪一处没遵守已经定过的原则」。P2-93 即由此得出。</li>
+  <li>本轮两条「待确认」已在 14:5x / 14:59 全部收口：XXL 运行态已读活库（见 §19.7），<code>ExternalNotificationDispatcher</code> 的渠道 SENT 幂等已核实有兜底（P3-73 撤销）。<b>仍不可覆盖</b>：真实并发压测（不在生产环境做写操作）。</li>
+</ul>
+
+<h3>19.7 新增 P2-94：调度中心里 39/40 个任务名是乱码（活库实测）</h3>
+<p><b>结论先行：这不是终端显示问题，是库内字节就是错的。</b>活库 <code>xxl_job_info</code> 读出来是标准 mojibake（双重编码），运营在 XXL 调度台看到的任务名是一串 <code>æœªä»˜è®¢å•…</code>。</p>
+<ul class="plain">
+  <li><b>取证（HEX 级）</b>：<code>SELECT HEX(job_desc) WHERE id=101</code> = <code>C3A6C593C2AA…</code>。「未」的 UTF-8 字节是 <code>E6 9C AA</code>，被<b>逐字节当 latin1</b> 解成 <code>ä</code>/<code>œ</code>/<code>ª</code>，再按 UTF-8 存回库——这正是经典 double-encode。旁证：该行 <code>CHAR_LENGTH=24</code>，而「未付订单自动取消」只有 8 个字，<b>正好 3 倍</b>。</li>
+  <li><b>全量</b>：40 条业务 job 中 <b>39 条</b>首字符落在 <code>C3</code> 段（U+00E4~U+00E8，latin1 高位字符），即已污染；1 条未命中（<b>待定位</b>，可能是纯 ASCII 名）。</li>
+  <li><b>根因不在文件</b>：<code>infra/xxl-job/seed_aicabinet_jobs.sql</code> 本身是<b>正确 UTF-8、无 BOM、无 mojibake</b>（已逐字节验）。问题出在<b>导入/重跑时的客户端连接字符集</b>——seed 头注释推荐的升级命令 <code>docker exec -i &lt;xxl-mysql&gt; mysql -uroot -pxxljob xxl_job &lt; seed_aicabinet_jobs.sql</code> <b>没有 <code>--default-character-set=utf8mb4</code></b>；容器内 <code>LANG</code> 为 C/POSIX 时，mysql 客户端按 latin1 发送，服务端列是 utf8mb4，于是把 UTF-8 字节原样当成 latin1 字符存了下去。<b>按文档写的步骤重跑一次，就会稳定复现一次。</b></li>
+  <li><b>影响面</b>：限于 XXL 调度中心页面（<code>xxl-job-admin</code> 用 <code>characterEncoding=UTF-8</code> 读 utf8mb4，拿到的就是乱码字符）。自建运营台读 PG 的 <code>scheduled_task.name</code>，<b>不受影响</b>。但调度中心正是值班排查的<b>第一现场</b>——44 条任务只能靠 <code>unpaidCancelJob</code> 这类 handler 名辨认。</li>
+  <li><b>修法三步</b>：① 在 seed 文件<b>首行</b>加 <code>SET NAMES utf8mb4;</code>（initdb 与手工重跑走同一文件，最稳）；② 已污染的库一次性修（<b>先拿一行试</b>）：<code>UPDATE xxl_job_info SET job_desc = CONVERT(BINARY(CONVERT(job_desc USING latin1)) USING utf8mb4) WHERE id &gt;= 101;</code>；③ seed 头注释那条命令补 <code>--default-character-set=utf8mb4</code>，否则下次重跑又脏。</li>
+  <li><b>定性 P2</b>：不是资损、不影响调度本身（cron/handler 都是 ASCII，错不了），但把「事故第一现场」变成不可读界面，且文档里的操作步骤会稳定复现它。</li>
+</ul>
+
+<h2><span class="num">20</span>admin 写操作型页面（第十三轮，只审查）</h2>
+<p>范围：<code>clients/admin-vue/src/views</code> 全部 87 个页面。识别分两步：① 正则找「真发写请求」的页面（<code>.post/.put/.delete</code> 或 <code>method:'post'</code>）→ 11 个；② 更可靠的口径——按<b>危险动作按钮</b>找（删除/作废/审核/通过/驳回/退款/打款/冻结/解冻/重置/禁用/批量/生成/撤销/调整/下发/核销/扣款/入账/调价/停用）→ <b>44 个</b>。再按资金相邻度与不可逆性抽 6 个逐行回读。</p>
+
+<div class="verdict">
+  <p><strong>结论先行</strong>：写操作型页面的防护<b>整体是到位的</b>——资金类页面的确认框、loading、权限判断基本都在，本轮只挖出<b>1 条 P3</b>。</p>
+  <p>更值得记下来的是方法学：本仓的权限表达<b>三套并行</b>（<code>v-hasPermi</code> 指令 / <code>auth.hasPerm()</code> 计算属性 / <code>canEdit|canReview|canRun</code> 变量），所以「页面里有没有 v-hasPermi」这个判据的假阳性率极高——机械扫出的 17 个 NO-PERM 候选里，抽验 6 个有 <b>5 个是假阳性</b>。正确判据是四段链：按钮 → handler → 端点 → <b>后端注解</b>。</p>
+</div>
+
+<h3>20.1 六个高价值页面的回读结果</h3>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>页面</th><th>权限表达</th><th>二次确认</th><th>防连点</th><th>判定</th></tr></thead>
+  <tbody>
+    <tr><td><code>finance/BalanceRefundView</code>（余额退款）</td><td><code>auth.hasPerm('ops:balance-refund:review')</code> → <code>canReview</code></td><td><code>ElMessageBox.prompt</code>，含<b>合计金额</b>与「扣减用户余额」提示；批量<b>串行</b>执行（决策 C）</td><td><code>:loading</code> 按 approve/reject 区分</td><td>规范（P1-34 / P1-33 已修）</td></tr>
+    <tr><td><code>warehouse/WarehouseMonthlyCloseSheetsView</code>（盘点月结）</td><td><b>无任何权限判断</b></td><td>生成/编辑<b>无确认</b>；处置仅靠弹窗</td><td>生成有 <code>:loading="generating"</code>；<b>处置与编辑按钮无 loading</b></td><td><b>P3-75</b></td></tr>
+    <tr><td><code>system/ScheduledTaskView</code>（定时任务）</td><td><code>v-if="canEdit"</code></td><td>启停/批量执行/立即执行/删除<b>四处都有 confirm</b>，且复述任务名</td><td><code>:loading="editSaving"</code></td><td>规范</td></tr>
+    <tr><td><code>merchants/MerchantOnboardingView</code>（进件审核）</td><td><code>v-if="canEdit"</code></td><td>2 处 confirm</td><td><code>:loading="saving"</code></td><td>规范</td></tr>
+    <tr><td><code>users/UserListView</code>（用户调整）</td><td>—（操作列按权限渲染）</td><td>调整前 confirm</td><td><code>:loading="adjustSaving"</code></td><td>规范</td></tr>
+    <tr><td><code>reconciliation/ReconciliationView</code>（执行对账）</td><td><code>v-if="canRun"</code></td><td>专用弹窗：选日期 + 渠道 + 口径提示</td><td>—</td><td>规范</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>20.2 新增 P3-75：盘点月结页三个写操作按钮缺权限指令与防连点</h3>
+<p><code>WarehouseMonthlyCloseSheetsView.vue</code> 全文件<b>没有一处权限判断</b>（<code>grep -E 'v-hasPermi|hasPerm|checkPermi|canEdit'</code> 零命中），而它有三个写操作入口：</p>
+<ul class="plain">
+  <li><code>:56-63</code> 「生成 / 重新生成未审批」→ <code>POST /warehouse/close-sheets/generate</code></li>
+  <li><code>:379-390</code> 「处置」→ <code>POST /warehouse/close-sheets/{id}/lines/{lineId}/disposition</code>，弹窗标题自己写着<b>「差异处置（不可逆）」</b></li>
+  <li><code>:391-398</code> 「编辑」→ <code>PATCH /warehouse/close-sheets/{id}/lines/{lineId}</code></li>
+</ul>
+<p><b>三个问题的性质要分开</b>：</p>
+<ul class="plain">
+  <li><b>不是越权</b>：后端四个写端点全部标了 <code>@RequiresPermissions("ops:warehouse:edit")</code>（见 20.3）。无权限的运营点下去只会拿到 403。</li>
+  <li><b>是可感受的可用性缺陷</b>：按钮对无权限者照常显示、照常可点，点了才报错；而该页是财务与仓管共用的高频页，403 会被误读成「系统坏了」。</li>
+  <li><b>是防误触缺陷</b>：<code>confirmDispose</code>（<code>:809</code>）内部设了 <code>disposing.value = true</code>，但 <code>:501-505</code> 的按钮<b>没有绑 <code>:loading</code></b>；<code>confirmEditLine</code>（<code>:769</code>）同样设了 <code>editLineSaving</code> 而 <code>:453-460</code> 的按钮没绑。对「不可逆」的差异处置，连点两次就是两次提交（后端状态机会挡住第二次，但报错形态对运营不友好）。</li>
+  <li><b>处置缺二次确认复述</b>：弹窗里只显示「SKU：X 件，金额 Y」，未复述「本次将写入索赔台账/计入损耗」的后果。对照 <code>ScheduledTaskView</code> 的四处 confirm 都复述了任务名，这里可以更严。</li>
+</ul>
+<p><b>修法</b>：三个按钮加 <code>v-hasPermi="['ops:warehouse:edit']"</code>；<code>:501</code> 绑 <code>:loading="disposing"</code>、<code>:453</code> 绑 <code>:loading="editLineSaving"</code>；<code>confirmDispose</code> 提交前加一次 <code>ElMessageBox.confirm</code> 复述「SKU / 差异件数 / 影响（索赔或损耗）」，与标题里的「不可逆」对齐。</p>
+
+<h3>20.3 收口 §13 的待确认项：该页后端确实要求 <code>ops:warehouse:edit</code></h3>
+<p>§13 留过一条「<code>WarehouseMonthlyCloseSheetsView.vue:60</code> 生成按钮：后端是否要求 <code>ops:warehouse:edit</code>」。现已查到答案——<b>要求</b>，四个写端点全部带注解：</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>端点</th><th>方法</th><th>注解位置</th></tr></thead>
+  <tbody>
+    <tr><td><code>/warehouse/close-sheets/generate</code></td><td>POST</td><td><code>OpsWarehouseController.java:415</code></td></tr>
+    <tr><td><code>/warehouse/close-sheets/{closeId}/approve</code></td><td>POST</td><td><code>:443</code></td></tr>
+    <tr><td><code>/warehouse/close-sheets/{closeId}/lines/{lineId}/disposition</code></td><td>POST</td><td><code>:456</code></td></tr>
+    <tr><td><code>/warehouse/close-sheets/{closeId}/lines/{lineId}</code></td><td>PATCH</td><td><code>:474</code></td></tr>
+  </tbody>
+</table>
+</div>
+<p>所以定性从「可能是越权缺口」收敛为「<b>可用性 + 防误触</b>缺口」，定 P3 而不是 P1。这条与 P1-35（调整单审批按钮缺 <code>v-hasPermi</code>、路由 <code>:list</code> 对后端 <code>:review</code>）是同一族，但严重度不同：P1-35 是「权限码层面的错配」，这里是「后端已挡住、前端没提示」。</p>
+
+<h3>20.4 为什么机械扫描在这一项上不能用</h3>
+<ul class="plain">
+  <li><b>17 个 NO-PERM 候选，抽验 6 个有 5 个假阳性</b>：<code>BalanceRefundView</code> 用 <code>auth.hasPerm</code>、<code>ScheduledTaskView</code>/<code>MerchantOnboardingView</code> 用 <code>canEdit</code>、<code>WarehouseView</code> 用 <code>v-hasPermi</code> + 8 个 <code>canXxx</code> <b>双轨</b>、<code>ReconciliationView</code> 用 <code>canRun</code>。</li>
+  <li><b>11 个「有写调用」里也有假阳性</b>：<code>WarehouseView</code> 的 4 处命中全是 <code>loadedTabs.value.delete('inventory')</code> 这类 <code>Set</code> 操作，与后端无关。</li>
+  <li><b>「危险按钮」关键词会误抓</b>：<code>ReplenishmentStaffView</code> 命中 2 个危险按钮，实际该页只有「查询/重置」——命中的是别处文案。</li>
+  <li><b>正确判据（已在本轮执行）</b>：① 按钮文案 → ② <code>@click</code> 的 handler → ③ handler 里调用的 <code>AdminEndpoints.*</code> → ④ 后端 Controller 的 <code>@RequiresPermissions</code>。<b>四段任一断开才叫缺陷</b>；只看前三段会漏判「后端其实有注解」，只看第一段会大量误判。</li>
+</ul>
+
+<h3>20.5 首轮统计（6 页抽读）</h3>
+<ul class="plain">
+  <li>首轮新增 <b>P3 1 条</b>（P3-75），并收口 §13 一条待确认。</li>
+  <li>当时的覆盖：44 个含危险按钮的页面里按资金相邻度抽读 6 个（余额退款、盘点月结、定时任务、进件审核、用户调整、执行对账）；其余 38 个只到机械层。<b>下面 20.6 把这一块补完了。</b></li>
+</ul>
+
+<h3>20.6 剩余页面按四段链补全（脚本化，覆盖 87 页）</h3>
+<p>把「按钮 → handler → <code>AdminEndpoints.*</code> → 后端 <code>@RequiresPermissions</code>」做成脚本跑全量，数据源两处：<code>clients/admin-vue/src/api/endpoints.ts</code>（393 个 ops 域端点）与 <code>trade-service/api/*.java</code>（101 个 Controller）。</p>
+<p><b>结果：28 个页面存在「前端确实发写请求 + 后端确有权限注解」的端点对，其中 2 个页面零权限判断。</b>另 16 个页面只有 GET —— 它们的「写端点」是扫描假象。</p>
+<div class="tbl-wrap">
+<table>
+  <thead><tr><th>页面</th><th>写入口（前端实参 method）</th><th>后端权限</th><th>页面已有防护</th><th>缺的是</th></tr></thead>
+  <tbody>
+    <tr><td><code>users/PhoneVerifyView</code>（<b>P3-76，新</b>）</td><td>POST <code>phoneVerifyLogs</code>（登记）、PUT/DELETE <code>phoneVerifyLog(id)</code></td><td><code>ops:phone-verify:edit</code></td><td>删除有 <code>ElMessageBox.confirm</code>(:269)，保存有 <code>:loading="saving"</code>(:129)</td><td><b>权限提示</b>：三处入口对无 <code>:edit</code> 权限者照常可点，点了才 403</td></tr>
+    <tr><td><code>warehouse/WarehouseMonthlyCloseSheetsView</code>（P3-75，已记）</td><td>POST generate / POST disposition / PATCH line</td><td><code>ops:warehouse:edit</code></td><td>生成有 <code>:loading</code>；处置与编辑无</td><td>权限提示 + 防连点 + 不可逆复述</td></tr>
+  </tbody>
+</table>
+</div>
+<p>其余 26 个页面（<code>MerchantSplitsView</code> 34 处、<code>OrgSitesView</code> 17、<code>FinanceView</code> 16、<code>SystemConfigView</code> 14、<code>DeviceListView</code> 12、<code>RiskView</code> 11、<code>SkuListView</code> 11 …）都有权限判断，且金额相邻度高的几个已在 §12 逐按钮核过。<b>它们的剩余风险不是「完全没保护」，而是「页面有判断、个别按钮是否都覆盖」——本轮未逐按钮穷举。</b></p>
+
+<div class="verdict">
+<p><strong>本轮最有价值的一条是脚本口径的自我修正</strong>：第一版按「页面引用了哪些端点 key」判定，把 <code>print/PrintView</code> 判成写页面（它引用了 <code>AdminEndpoints.skus</code>，而后端 <code>POST /skus</code> 带 <code>ops:sku:edit</code>）。回读发现该页<b>所有请求都是 <code>'GET'</code></b>（:200/:217/:220/:225/:236/:239/:246），是纯打印渲染页。修正为「按 <code>api.request(url, 'METHOD')</code> 的 method 字面量匹配」后，假阳性消失。</p>
+<p><strong>结论：页面引用写端点 ≠ 页面会发写请求。</strong>这和 §20.4 的结论是同一条纪律——四段链里「handler 实际用什么 method」不能省，否则会把只读页判成高危页。</p>
+</div>
+
+<h3>20.7 本轮总统计与未覆盖</h3>
+<ul class="plain">
+  <li>第十三轮合计新增 <b>P3 2 条</b>（P3-75 盘点月结、P3-76 手机验证流水），收口 §13 一条待确认。统计更新为 <b>P0 4 / P1 38 / P2 93 / P3 75</b>。</li>
+  <li><b>未覆盖的部分要说明清楚</b>：① 后端 644 条 <code>@RequiresPermissions</code> 里，6 条写法不可解析（非 <code>@RequiresPermissions("x")</code> 简写）、101 条未能与紧随的 Mapping 配对（注解被其他注解隔开或跨行），这部分端点<b>未参与匹配</b>；② 26 个「有权限判断」的页面未逐按钮穷举；③ 通过 <code>CrudTable</code>/composable 封装的写操作不在本次脚本的 <code>api.request</code> 匹配范围内。</li>
+  <li>性质判断统一：这批缺口都是<b>「后端已挡住、前端没提示」</b>的可用性问题（点了才 403），不是越权，也不产生资损——所以全部定 P3，不升 P1。</li>
+</ul>
+<footer>
+  <p><b>审查方式</b>：第一轮六路并行只读代码审查（资金链路 / 设备接入 / 认证授权 / SQL 与数据一致性 / 前端 / 架构与配置）；第二轮补审四个模块（设备模拟器 / 基础设施与部署 / proto 契约 / 测试有效性），并对 P0 结论逐条回读源码复核。<b>第三轮连服务器做了只读验证</b>（见 §09）：先比对部署包 SHA 与关键文件哈希，确认审查对象即线上代码，再用只读 SQL 核对资金事实与审计痕迹。全程未修改任何代码、未执行写操作、未重启任何容器。</p>
+  <p><b>行号基准</b>：HEAD <code>4ecf9c4c</code>，服务器部署包 <code>prod-src-4ecf9c4c….tar.gz</code>，工作区干净。若后续提交改动这些文件，行号需按 diff 重新对齐。</p>
+  <p><b>分级口径</b>：P0 = 资损 / 认证绕过 / 数据不可恢复；P1 = 明确缺陷但需特定条件触发；P2 = 设计或健壮性缺陷，当前被其他机制兜住；P3 = 可维护性、文档漂移、局部不一致。</p>
+  <p>报告文件：<code>docs/CODE_REVIEW_2026-12.html</code> · 审查记录：<code>docs/CODE_REVIEW_2026-12.md</code></p>
+</footer>
+
+</div>
+</body>
+</html>

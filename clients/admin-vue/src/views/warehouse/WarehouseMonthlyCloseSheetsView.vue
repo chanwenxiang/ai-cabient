@@ -54,6 +54,7 @@
         <el-button type="primary" data-testid="mcs-search-btn" @click="search">查询</el-button>
         <el-button data-testid="mcs-reset-btn" @click="resetFilter">重置</el-button>
         <el-button
+          v-hasPermi="['ops:warehouse:edit']"
           type="success"
           :loading="generating"
           data-testid="mcs-generate-btn"
@@ -382,6 +383,7 @@
                   row.gapDisposition === 'PENDING' &&
                   (row.gapQty ?? 0) !== 0
                 "
+                v-hasPermi="['ops:warehouse:edit']"
                 size="small"
                 data-testid="mcs-dispose-btn"
                 @click="openDispose(row)"
@@ -390,6 +392,7 @@
               </el-button>
               <el-button
                 v-if="detail?.status === 'DRAFT'"
+                v-hasPermi="['ops:warehouse:edit']"
                 size="small"
                 data-testid="mcs-edit-line-btn"
                 @click="openEditLine(row)"
@@ -811,6 +814,26 @@ async function confirmDispose() {
   if (disposeMode.value === 'CLAIM' && !disposeParty.value.trim()) {
     ElMessage.warning('进索赔台账必须填责任方');
     return;
+  }
+  // P3-75（2026-12-04）：差异处置**不可逆**（弹窗标题已写），但原实现点「确认」即提交，
+  // 弹窗里只有 SKU/件数/金额，没有复述「本次将写入索赔台账 / 计入损耗」的后果 ——
+  // 对照 ScheduledTaskView 的四处 confirm 都复述了任务名，这里补齐。
+  const line = disposeLine.value;
+  const amount =
+    line.gapAmountCents != null ? yuanTextZero(line.gapAmountCents) : '金额未配（成本未配置）';
+  const effect =
+    disposeMode.value === 'CLAIM'
+      ? `写入索赔台账（责任方：${disposeParty.value.trim()}）`
+      : '计入正常损耗（不进索赔）';
+  try {
+    await ElMessageBox.confirm(
+      `SKU ${line.skuId}｜差异 ${line.gapQty} 件｜金额 ${amount}\n` +
+        `本次将${effect}，提交后不可撤销。`,
+      '确认处置（不可逆）',
+      { type: 'warning', confirmButtonText: '确认处置', cancelButtonText: '再想想' }
+    );
+  } catch {
+    return; // 用户取消
   }
   disposing.value = true;
   try {

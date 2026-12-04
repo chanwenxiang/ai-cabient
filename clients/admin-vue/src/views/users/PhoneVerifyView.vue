@@ -9,7 +9,9 @@
           </div>
         </div>
         <div class="page-card-head__actions">
-          <el-button type="primary" @click="openCreate">登记验证</el-button>
+          <el-button v-hasPermi="['ops:phone-verify:edit']" type="primary" @click="openCreate"
+            >登记验证</el-button
+          >
         </div>
       </div>
     </template>
@@ -195,7 +197,10 @@ const csvOptions: CrudCsvOptions = {
 function rowActions(_row: PhoneVerifyRow): CrudRowAction[] {
   return [
     { key: 'edit', label: '编辑', icon: Edit, type: 'primary', perm: 'ops:phone-verify:edit' },
-    { key: 'delete', label: '删除', icon: Delete, type: 'danger' }
+    // P3-76（2026-12-04）：删除走 ops:phone-verify:delete（后端 OpsGapFeaturesController:315），
+    // 与编辑的 :edit 不是同一个权限码 —— 原实现漏了 perm ⇒ 无删除权限者仍能看到并点击，
+    // 点了才拿 403，会被误读成「系统坏了」。
+    { key: 'delete', label: '删除', icon: Delete, type: 'danger', perm: 'ops:phone-verify:delete' }
   ];
 }
 

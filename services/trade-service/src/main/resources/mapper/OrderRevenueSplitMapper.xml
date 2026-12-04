@@ -3,17 +3,21 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aicabinet.trade.mapper.OrderRevenueSplitMapper">
 
-  <select id="sumMerchantCentsByMerchantIdInSince" resultType="long">
+<!--
+    收益口径（P1-38）：商户「今日/累计收益」必须显式带状态集，且状态集只能来自
+    com.aicabinet.trade.domain.RevenueSplitStatuses。冲正只改 status、金额列保留原值
+    （RevenueSplitService#doVoidSplitOnFullRefund，MA-487），漏排即把已退给用户的钱继续算成收益
+    （隔离环境实测：无过滤 1050 分 vs 结算单 550 分，虚高 500 = 两张全额退款单）。
+    本文件里 id 以 sum 开头且含 merchant_cents 的语句都必须出现 status 谓词，
+    由 scripts/check-revenue-split-status-single-source.mjs 钉住。
+  -->
+  <select id="sumMerchantCentsByMerchantIdInAndStatusInSince" resultType="long">
     SELECT COALESCE(SUM(s.merchant_cents), 0) FROM order_revenue_split s
     WHERE s.merchant_id IN
     <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    AND s.status IN
+    <foreach collection="statuses" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     AND s.created_at &gt;= #{since}
-  </select>
-
-  <select id="sumMerchantCentsByMerchantIdIn" resultType="long">
-    SELECT COALESCE(SUM(s.merchant_cents), 0) FROM order_revenue_split s
-    WHERE s.merchant_id IN
-    <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
   </select>
 
   <select id="sumMerchantCentsByMerchantIdInAndStatusIn" resultType="long">

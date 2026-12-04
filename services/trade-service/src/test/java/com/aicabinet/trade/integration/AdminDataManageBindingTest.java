@@ -136,8 +136,10 @@ class AdminDataManageBindingTest {
 
     @Test
     void updateRow_stringValueForIntegerColumn_is404() {
+        // 整数列夹具用 user_id 而非 total_amount_cents：后者已被 P0-2 的列级写保护挡住
+        // （403 早于「记录不存在」的 404），本用例要测的是**值绑定/存在性**顺序，不是金额可写性。
         ResponseStatusException e = thrown(() ->
-                service.updateRow(1L, "cabinet_order", "not-exist-order", Map.of("total_amount_cents", "100")));
+                service.updateRow(1L, "cabinet_order", "not-exist-order", Map.of("user_id", "100")));
         assertEquals(HttpStatus.NOT_FOUND, e.getStatusCode());
     }
 
@@ -160,9 +162,10 @@ class AdminDataManageBindingTest {
         // 「值确实无法按列类型解析」是一种 data exception（class 22），必须被 Spring 归类成
         // DataIntegrityViolationException —— 只有这样控制器的 @ExceptionHandler 才接得住并翻成 400。
         // 若退化成 BadSqlGrammarException(class 42)，就会落兜底 500。
+        // 整数列夹具用 user_id（非金额列）：total_amount_cents 已被 P0-2 列级写保护挡在 403。
         assertThrows(
                 org.springframework.dao.DataIntegrityViolationException.class,
-                () -> service.updateRow(1L, "cabinet_order", "not-exist-order", Map.of("total_amount_cents", "abc")));
+                () -> service.updateRow(1L, "cabinet_order", "not-exist-order", Map.of("user_id", "abc")));
     }
 
     // —— 对照：确认没把原本正常的 varchar 主键路径改坏 ——

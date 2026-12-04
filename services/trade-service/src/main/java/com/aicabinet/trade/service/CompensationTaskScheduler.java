@@ -15,7 +15,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -87,7 +86,41 @@ public class CompensationTaskScheduler {
         }
     }
 
-    @Transactional
+    /**
+     * P2-93（2026-12-04）：**本方法刻意不加 {@code @Transactional}**。
+     *
+     * <p>原实现带 {@code @Transactional}，而方法体里两次调微信 HTTP：
+     * {@code refreshPendingReturn}（→ {@code queryReturnOutcome} 查单）与
+     * {@code retryFailedReturnLegs}（→ {@code returnMerchantShare} 提交回退）。Spring 默认
+     * {@code REQUIRED} 传播 ⇒ 内层那些「短事务」全部**加入**外层大事务，于是：
+     * <ol>
+     *   <li>整个处理期（最长 5 次退避，每次一次查单 + 一次回退提交）都在一个 DB 事务里，
+     *       <b>持连接跨 HTTP 超时</b>；</li>
+     *   <li>事务里同时握着 {@code claimIfPending} 写下的 {@code compensation_task} 行锁，
+     *       另一实例的 {@code findExecutableTasks} 快照会撞上它；</li>
+     *   <li>HTTP 后段抛异常时，同一事务里已经成功的 {@code applyReturnOutcome} 落库也会被回滚 ——
+     *       下轮查单幂等可自愈，但白白多打一轮微信接口。</li>
+     * </ol>
+     *
+     * <p><b>同仓两处注释早就给了正确答案，只是这一处没遵守</b>：
+     * {@code WeChatProfitSharingService.applyReturnOutcome} 写「短事务：只把查单/回退结果
+     * 落到腿 + 投影，不包含任何渠道 HTTP」；{@code ProfitSharingRetryScheduler} 调度入口
+     * 刻意不加事务，注释写「内部 submitSplit 是『短事务 → HTTP → 短事务』三段式，外层事务会让
+     * 微信 HTTP 又被包进 DB 事务」。去掉本方法的注解后，本方法与后者**完全同构**。
+     *
+     * <p><b>为什么去掉外层事务不丢原子性</b>：本链路上每一步落库都是**条件 UPDATE**，
+     * 自带守卫、不依赖外层事务：
+     * <ul>
+     *   <li>领取：{@code claimIfPending}（{@code WHERE status='PENDING'}，0 行即整条放弃）</li>
+     *   <li>落终态：{@code finishIfProcessing}（{@code WHERE status='PROCESSING'}）</li>
+     *   <li>退避重排：{@code rescheduleIfProcessing}（同上）</li>
+     * </ul>
+     * 内层 {@code applyReturnOutcome} 等仍有自己的短事务（{@code self.} 自注入保证代理生效）。
+     * 判据与铁律 87② 一致：<b>定时清扫须 {@code UPDATE … WHERE status=<快照态>}，0 行即整条放弃</b>。
+     *
+     * <p>🔴 回归钉见 {@code CompensationTaskSchedulerTest.processTask_mustNotRunHttpInsideTransaction}：
+     * 它在两次 HTTP 调用点断言「无活跃事务」，光把注解加回来就会红。
+     */
     public void processTask(CompensationTask task) {
         // F5：条件领取。扫描结果可能是几秒前的 PENDING 快照，另一实例可能已领取/终结；
         // 无条件 save(PROCESSING) 会把别人的终态复活成处理中。

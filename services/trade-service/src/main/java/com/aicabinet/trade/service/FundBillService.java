@@ -43,6 +43,18 @@ public class FundBillService {
     /** 写权限点（V341 只授 admin）：日毛利锁是全局日键，读权限不足以承担这个写。 */
     private static final String PERM_OPS_FUND_MANAGE = "ops:fund:manage";
 
+    /**
+     * 当前日毛利固化所用的营收口径版本（V545 / P1-39）。
+     *
+     * <p>{@code v1-gross-no-refund} = {@code SUM(cabinet_order.total_amount_cents)}，
+     * **无状态过滤、不减退款**。实测该口径 1050 分 vs 净额口径 550 分，差 500 = 两张全额退款单。</p>
+     *
+     * <p>P1-24 把营收收口到 {@code RevenueCaliber} 后应新增 {@code v2}；
+     * <b>不要</b>把本常量改成 v2 去覆盖 v1 存量行 —— 写入侧会拒绝跨版本覆盖，
+     * 存量历史日必须保持它当时的口径（历史日不回算是设计约束）。</p>
+     */
+    private static final String CURRENT_MARGIN_FORMULA_VERSION = "v1-gross-no-refund";
+
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     /**
@@ -435,6 +447,8 @@ public class FundBillService {
     }
 
     private FinanceMarginLockDto doSolidifyMargin(Long operatorId, LocalDate day) {
+        // CONCURRENCY: 外层 solidifyMargin → runWithMarginSolidifyLock 以 tryLock(marginSolidifyLockKey(day),120s,5) 互斥；
+        // 同一 bizDate 同时只有一个固化线程，本方法绝不脱离该锁直接调用。
         Instant start = day.atStartOfDay(ZONE).toInstant();
         Instant end = day.plusDays(1).atStartOfDay(ZONE).toInstant();
         Set<String> deviceIds = operatorId == null ? null : merchantScopeService.allowedDeviceIds(operatorId);
@@ -447,6 +461,16 @@ public class FundBillService {
         long orderCount = countOrdersBetween(deviceIds, start, end);
 
         FinanceMarginDailyLock lock = marginLockMapper.findById(day).orElseGet(FinanceMarginDailyLock::new);
+        // P1-39（V545）：拒绝用**不同口径**覆盖已固化的历史日。
+        // 原实现 findById().orElseGet(new) + save ⇒ 同一天重跑会直接覆盖，
+        // 于是「口径切换后重跑历史日」会把旧口径的记录换成新口径，而历史日**不回算**是设计约束
+        // ⇒ 历史被静默改写且无人察觉。同版本重跑仍允许（保持既有行为，不打断日常重试）。
+        if (lock.getFormulaVersion() != null
+                && !CURRENT_MARGIN_FORMULA_VERSION.equals(lock.getFormulaVersion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该日毛利已按口径 " + lock.getFormulaVersion() + " 固化，拒绝用 "
+                            + CURRENT_MARGIN_FORMULA_VERSION + " 覆盖（历史日不回算，见 P1-39）");
+        }
         lock.setBizDate(day);
         lock.setRevenueCents(revenue);
         lock.setCogsCents(cogs);
@@ -455,6 +479,9 @@ public class FundBillService {
         lock.setOrderCount(orderCount);
         lock.setLockedAt(Instant.now());
         lock.setLockedBy(operatorId);
+        // 显式写入：MyBatis-Plus 全仓无 FieldStrategy，null 列会被跳过 ⇒ 不写就永远拿 DB 默认值，
+        // 口径切换后无法表达「这一行是新口径」。
+        lock.setFormulaVersion(CURRENT_MARGIN_FORMULA_VERSION);
         marginLockMapper.save(lock);
         return toLockDto(lock, true);
     }

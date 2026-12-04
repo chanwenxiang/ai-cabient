@@ -220,15 +220,19 @@ class PaymentServiceTest {
         when(userAccountRepository.findByIdForUpdate(10001L)).thenReturn(Optional.of(account));
         PaymentOperation operation = new PaymentOperation();
         operation.setOperationId("BL-REFUND");
-        when(balanceLedgerService.change(10001L, -500, "RECHARGE_REFUND", "R002",
-                "recharge-refund:R002", "test refund")).thenReturn(operation);
+        when(balanceLedgerService.change(eq(10001L), eq(-500), eq("RECHARGE_REFUND"), eq("R002"),
+                anyString(), eq("test refund"))).thenReturn(operation);
 
         var dto = paymentService.refundRecharge("R002", "test refund");
 
         assertEquals("REFUNDED", dto.status());
         verify(rechargeOrderRepository).save(order);
-        verify(balanceLedgerService).change(10001L, -500, "RECHARGE_REFUND", "R002",
-                "recharge-refund:R002", "test refund");
+        var debitKeyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService).change(eq(10001L), eq(-500), eq("RECHARGE_REFUND"), eq("R002"),
+                debitKeyCaptor.capture(), eq("test refund"));
+        // P0-3：余额扣款键必须是「订单号 + 退款额 + 稳定单号 + :DEBIT」，不得再是固定键
+        assertTrue(debitKeyCaptor.getValue().startsWith("RECHARGE-REFUND:R002:500:"), debitKeyCaptor.getValue());
+        assertTrue(debitKeyCaptor.getValue().endsWith(":DEBIT"), debitKeyCaptor.getValue());
         var opCaptor = org.mockito.ArgumentCaptor.forClass(PaymentOperation.class);
         verify(paymentOperationRepository).save(opCaptor.capture());
         PaymentOperation channelOp = opCaptor.getValue();
@@ -268,8 +272,10 @@ class PaymentServiceTest {
 
         assertEquals("REFUNDED", dto.status(), "部分退款也要结案，不能留在 PAID");
         // 只退本金余额 70（100 - 已消费 30）
-        verify(balanceLedgerService).change(10001L, -7000, "RECHARGE_REFUND", "R010",
-                "recharge-refund:R010", "test refund");
+        var debitKeyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService).change(eq(10001L), eq(-7000), eq("RECHARGE_REFUND"), eq("R010"),
+                debitKeyCaptor.capture(), eq("test refund"));
+        assertTrue(debitKeyCaptor.getValue().startsWith("RECHARGE-REFUND:R010:7000:"), debitKeyCaptor.getValue());
         // 赠送 20 同时作废（否则用户可以「退款拿现金 + 留赠送」）
         verify(balanceLedgerService).change(10001L, -2000, "RECHARGE_BONUS_REVOKE", "R010",
                 "recharge-bonus-revoke:R010", "退款作废充值赠送");
@@ -300,9 +306,49 @@ class PaymentServiceTest {
 
         paymentService.refundRecharge("R-PART", "test remainder");
 
-        verify(balanceLedgerService).change(10001L, -7000, "RECHARGE_REFUND", "R-PART",
-                "recharge-refund:R-PART", "test remainder");
+        var debitKeyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService).change(eq(10001L), eq(-7000), eq("RECHARGE_REFUND"), eq("R-PART"),
+                debitKeyCaptor.capture(), eq("test remainder"));
+        assertTrue(debitKeyCaptor.getValue().startsWith("RECHARGE-REFUND:R-PART:7000:"), debitKeyCaptor.getValue());
         assertEquals(10000, order.getRefundedCents(), "累计退款不得超过面额");
+    }
+
+    /**
+     * P0-3 回归钉（2026-12-04）：同一充值单的**两次不同金额退款**必须产生不同的余额扣款幂等键。
+     *
+     * <p>修前：直退路径用固定键 {@code "recharge-refund:" + orderId} ⇒ 第二次调用
+     * {@code balanceLedgerService.change} 命中已有流水被幂等去重，<b>余额不再扣</b>，
+     * 而渠道退款照发 ⇒ 用户「拿到退款 + 留住余额」双得（渠道多退、账面少扣），
+     * 且重试路径会把这种不一致当成「已完成」坐实。
+     */
+    @Test
+    void debitForRechargeRefund_differentAmounts_produceDifferentIdempotencyKeys() {
+        RechargeOrder order = paidOrder("R-SEQ", 10001L, 10000);
+        UserAccount account = new UserAccount();
+        account.setUserId(10001L);
+        account.setBalanceCents(10000);
+
+        when(rechargeOrderRepository.findByIdForUpdate("R-SEQ")).thenReturn(Optional.of(order));
+        when(userAccountRepository.findByIdForUpdate(10001L)).thenReturn(Optional.of(account));
+        PaymentOperation op = new PaymentOperation();
+        op.setOperationId("BL-SEQ");
+        when(balanceLedgerService.change(any(), anyInt(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(op);
+
+        paymentService.debitForRechargeRefund("R-SEQ", "first");
+        order.setRefundedCents(3000);   // 已退 30
+        account.setBalanceCents(7000);  // 余额同步减少
+        paymentService.debitForRechargeRefund("R-SEQ", "second");
+
+        var keyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService, times(2)).change(any(), anyInt(), eq("RECHARGE_REFUND"),
+                eq("R-SEQ"), keyCaptor.capture(), anyString());
+        var keys = keyCaptor.getAllValues();
+        assertEquals(2, keys.size());
+        assertNotEquals(keys.get(0), keys.get(1),
+                "两次部分退款的余额扣款幂等键必须不同，否则第二次去重不扣款、渠道照退");
+        assertTrue(keys.get(0).startsWith("RECHARGE-REFUND:R-SEQ:10000:"), keys.get(0));
+        assertTrue(keys.get(1).startsWith("RECHARGE-REFUND:R-SEQ:7000:"), keys.get(1));
     }
 
     /** 已退满（面额 = 已退）⇒ 直接拒绝，不得再发渠道退款。 */
