@@ -5106,6 +5106,10 @@
     {
       "commit": "2c909910",
       "why": "会员等级「只升不降」保护（根治 REQUIRES_NEW 读不到未提交充值单致误降级）：refreshLevelOnRecharge 挂起充值事务另开事务重算，读不到刚充值的钱，把已升档用户降回 NORMAL 致结算会员折扣失效。applyLevelIfChanged 按 sortorder 比较新旧等级权重，新低即抑制。纯缺陷修复（非业务审计条目），不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "9428d609",
+      "why": "build 守卫跳过 abstract class（根治共享容器基类被误判无报告）：共享容器改造把 @Testcontainers 上移到 AbstractContainerE2ETest 抽象基类，ci.yml 的 Docker-backed 守卫仍扫抽象基类检查 surefire 报告，抽象类永不执行致误判。纯 CI 门禁脚本修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }
