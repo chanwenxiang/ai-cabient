@@ -5110,6 +5110,10 @@
     {
       "commit": "9428d609",
       "why": "build 守卫跳过 abstract class（根治共享容器基类被误判无报告）：共享容器改造把 @Testcontainers 上移到 AbstractContainerE2ETest 抽象基类，ci.yml 的 Docker-backed 守卫仍扫抽象基类检查 surefire 报告，抽象类永不执行致误判。纯 CI 门禁脚本修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
+      "commit": "dc31f07d",
+      "why": "CI run 1587 integration job 唯一红点（jiangyi-gateway 28 例 1 error）：DeviceAuthIT 用 @MockBean 短路 StringRedisTemplate 后，MA-436 的 SingleInstanceGuard.renew() 与既有 SessionWatchdog.sweep() 仍每 10s 在调度线程调用 redis.opsForValue()（mock 返 null ⇒ NPE，日志留 renew failed / sweep skipped），与测试线程 resetMocks() 的 when(redis.execute(...)) 并发污染 Mockito invocation 记录 ⇒ WrongTypeOfReturnValue「Long cannot be returned by opsForValue()」，17 例中随机 1 例中招。处置只改测试面：@TestPropertySource 关掉 single-instance-lock-enabled，并 @MockBean SessionWatchdog（无开关、无人注入），生产代码零改动。纯测试基建修复，不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     }
   ]
 }
