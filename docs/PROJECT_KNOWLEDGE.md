@@ -701,7 +701,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
-### 2026-12-03（服务号结算卡片金额「元」口径实测落定 + 12-02 三审收口）
+### 2026-12-04（CI build 连红收口：abstract 误判 revert→reapply + 新漏洞 CVE-2026-59281 豁免）
+
+- 🔴 **「CI 不触发」是双重误判，根因是登录态掉线**：12-04 早间连续多次 push（含空提交、revert）在 Actions 页看起来「无反应」，一度怀疑 workflow 被禁用/配额耗尽/concurrency 锁死。实锤：`gh auth status` 与用户 GitHub 网页登录**同时掉线**，`gh api` 查到的 `total_count=0` 是认证失效的假空，push 事件其实全程正常触发。教训：**判「CI 没反应」先核 `gh auth status` 与网页登录态**，别拿失效 token 查出的空结果当结论（同铁律 54「401≠链路通」）。
+- ✅ **abstract 误判修复的 revert→reapply**：`AbstractContainerE2ETest` 抽象基类承载 `@Testcontainers` 仅为让 5 个子类继承 `disabledWithoutDocker` 语义，本身永无 surefire 报告，被 build job 的 `set -euo pipefail` 守卫误判「无报告=没跑测试」。修复 `9428d609` 加了 `grep -qE '\babstract[[:space:]]+class[[:space:]]' "$src" && continue` 跳过；但排查「CI 不触发」时误把修复 revert 掉（`7f23b268`），确认 CI 正常后又 `git revert 7f23b268` → `faf8bd12`（Reapply）。build 失败日志实锤修复生效：abstract 类被正确跳过，5 个 concrete 子类（AdminE2ETest/ConsumerE2ETest/MemberOrderChainE2ETest/MerchantE2ETest/SettlementComboMatrixE2ETest）正常。
+- ✅ **新漏洞 CVE-2026-59281（GHSA-549f-4rpc-3rw9）加豁免**：Spring Framework 反射型 XSS via EscapedErrors（CVSS MODERATE `AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N`），2026-12-03 OSV 刚收录、今日首次命中 `spring-web@6.2.19`。**处置＝加豁免，非抬版本**：6.2 线唯一 fixed=6.2.20 为「Enterprise Support Only」（Maven Central 实测 6.2 线最高 6.2.19），唯一开源修复是 7.0.9（Boot 4.x，与项目「不升级 Boot」决策冲突）。**结构性不可达实测**：触发需「Errors HTML escaping 开启 + 视图层渲染」，本项目纯 REST（ViewResolver/Thymeleaf/Freemarker/XsltView/ModelAndView 全仓零命中），唯一 `getFieldErrors()`（`GlobalExceptionHandler:134`）只取 field/message 拼 JSON 经 Jackson 序列化返回、非 HTML 渲染。与既有两条 `GHSA-pc63-qcmh-9cmg`/`GHSA-j9f9-w8pj-32f8` 同族（Framework 6.2 EOL 线）。已在 `scripts/audit-backend-deps.mjs` 的 `WAIVED` 加三段式依据（①不可利用依据②是否临时③跟进动作）。
+
+
 
 - ✅ **服务号/订阅消息金额「元」口径两分（覆盖 2026-12-01 旧记）**：2026-12-03 真机实测确认，服务号「账单结算成功通知」（`amount9`，`MerchantDailyReportNotifier#buildOfficialFields`）模板文案本身**不带「元」**，代码走 `wechatAmount` 补「元」后客户端显示 `0.00元` 正常（勿再改回纯数字）；商户小程序经营日报订阅消息（`amount1`/`amount3`，`MerchantDailyReportNotifier#buildFields`）模板文案自带「元」，保持纯数字不补元。两模板口径不同，切勿合并，也勿盲目统一改 `ExternalNotificationDispatcher` 其余服务号模板。
 - 2026-12-02 晚三审收口已合入 `origin/dev`（`966664a9` + `52b8ec3d`，CI run `46908747511` 5/5 全绿）：`OpsExceptionService` 新增 `dedupScope` 重载避开 V215 `order_id` 外键，商户/线长真实渠道卡 PAYING 落 `WITHDRAW_PAYING_MANUAL` / `LINE_WITHDRAW_PAYING_MANUAL` 卡点并抑制重复审计；月结调整单 `seq` 计数修正为 `billNo + sourceId=orderId`；回调/查单终态失败补传 `channelRejected=true`；服务号桥接确认页改 POST 表单 + 同浏览器 CSRF Cookie + 原子消费原票，双端 `official-account-bind.vue` 改用 `API_BASE_URL`/同源前缀；分账欠账重放逐行异常隔离；补齐 3 份真库 PostgreSQL/Redis 集成测试。

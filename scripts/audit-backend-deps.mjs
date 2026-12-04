@@ -245,7 +245,38 @@ const WAIVED = new Set([
   //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 撤销本豁免并复验；
   //    · 与 GHSA-pc63-qcmh-9cmg 同为「Framework 6.2 EOL 线」风险，两条须一并复评。
   //    2026-10-08 风险接受（决策：不订阅、不升级；接受结构性不可达 + 该线无 OSS 修复）。
-  'GHSA-j9f9-w8pj-32f8'
+  'GHSA-j9f9-w8pj-32f8',
+
+  // GHSA-549f-4rpc-3rw9 / CVE-2026-59281：Spring Framework 反射型 XSS via EscapedErrors（CVSS MODERATE，
+  // AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N）。2026-12-03 OSV 首次命中（advisory 2026-08-27 发布，
+  // 仅在 OSV 全树扫到 spring-web 6.2.19）。
+  //
+  // ① 不可利用依据（结构性，非配置性）：
+  //    触发需三条件同时成立——(a) 应用对 Errors 实例开启 HTML escaping（Spring 视图层 <form:errors>
+  //    标签机制）；(b) 用无参 Errors.getFieldErrors()/getFieldError() 渲染字段错误；(c) 走 Spring
+  //    视图层渲染到 HTML。本项目三条全部结构性不满足（2026-12-04 实测）：
+  //      · ViewResolver / Thymeleaf / Freemarker / XsltView / ModelAndView / InternalResourceView
+  //        在 services/*/src/main/java 下零命中，全部对外接口为 @ResponseBody REST + admin 静态
+  //        资源转发，不经视图层 ⇒ HTML escaping 与视图渲染均不存在；
+  //      · 唯一一处 getFieldErrors()（GlobalExceptionHandler:134 handleValidation）只是取 field /
+  //        defaultMessage 经 ApiMessages.formatValidationFieldError 格式化中文文案，再进
+  //        ApiResponse.error() 由 Jackson 序列化成 JSON 返回；Jackson 按 JSON 语义转义，不产生
+  //        HTML 上下文，且响应 content-type 为 application/json（非 text/html）。
+  //    ⇒ 保持「纯 REST + 静态资源转发 + JSON 序列化」架构则本 CVE 无法被触发。
+  //
+  // ② 是否临时：**否**。OSV 数据面实测 affected = Framework 6.2.0–6.2.19，6.2 线唯一 fixed=6.2.20
+  //    为「Enterprise Support Only」（Maven Central 实测 6.2 线最高 6.2.19，无 6.2.20）；唯一开源
+  //    修复是 7.0.9（Boot 4.x 线）。6.2 OSS 已于 2026-06-30 EOL 且 3.5 是 3.x 末版，6.2 线不会再
+  //    有 OSS 补丁。与上两条同族：出路只有①升 Boot 4/Framework 7.0.9+ ②Broadcom 企业订阅
+  //    ③第三方 backport，本项目决策为**不订阅、不升级**。
+  //
+  // ③ 跟进动作（触发式，非排期式）：
+  //    · 若将来引入视图渲染（Thymeleaf/Freemarker）或对 Errors 开启 HTML escaping 渲染 → 本条立即
+  //      转为「可利用」，**必须先行处置**（不得先上线后补）；
+  //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 撤销本豁免并复验；
+  //    · 与 GHSA-pc63-qcmh-9cmg / GHSA-j9f9-w8pj-32f8 同为「Framework 6.2 EOL 线」风险，三条须一并复评。
+  //    2026-12-04 风险接受（决策：不订阅、不升级；接受结构性不可达 + 该线无 OSS 修复）。
+  'GHSA-549f-4rpc-3rw9'
 ]);
 for (let i = 0; i < packages.length; i++) {
   const vulns = data.results?.[i]?.vulns || [];
