@@ -49,7 +49,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "aicabinet.jiangyi.token-ttl-seconds=3600",
         "aicabinet.trade-service.url=http://localhost:59999",
         // MockMvc 上下文没有 jakarta.websocket ServerContainer 属性，WS 容器工厂 bean 在本类不可构造（见 WebSocketConfig 属性闸注释）
-        "aicabinet.jiangyi.ws-container.enabled=false"
+        "aicabinet.jiangyi.ws-container.enabled=false",
+        // 🔴 MA-436 单实例锁在本类必须关掉：Redis 被 @MockBean 短路成 mock，但 @Scheduled 调度器
+        // 仍启用，SingleInstanceGuard.renew() 每 10s 在**调度线程**上调用 redis.opsForValue()
+        // （mock 返回 null ⇒ NPE），与测试线程 resetMocks() 里的 when(redis.execute(...)) 并发，
+        // 会污染 Mockito 的 stubbing 状态并抛
+        // WrongTypeOfReturnValue「Long cannot be returned by opsForValue()」——
+        // 表现为 DeviceAuthIT 偶发红（2026-12-04 CI run 1587 实锤：errors=1 正落在此）。
+        // 守卫自身逻辑由 SingleInstanceGuardTest 6 例直接覆盖，此处关闭不损失保护。
+        "aicabinet.jiangyi.single-instance-lock-enabled=false"
 })
 class DeviceAuthIT {
 
@@ -67,6 +75,26 @@ class DeviceAuthIT {
 
     @MockBean
     private com.aicabinet.jiangyi.tracker.CommandTracker commandTracker;
+
+    /**
+     * 🔴 本类必须把两个「@Scheduled 每 10s 碰 Redis」的后台组件挡掉，否则会偶发红。
+     *
+     * <p>2026-12-04 CI run 1587 实锤：{@code DeviceAuthIT} 报
+     * {@code WrongTypeOfReturnValue: Long cannot be returned by opsForValue()}，
+     * 落点 {@code resetMocks()} 的 {@code when(redis.execute(...))}。原因是调度线程与测试线程
+     * 并发调用同一个 mock（Redis 被本类 {@code @MockBean} 短路）：Context 启动后 10s 起，
+     * {@code SingleInstanceGuard.renew()} 与 {@code SessionWatchdog.sweep()} 分别在调度线程上
+     * 调 {@code redis.opsForValue()}（mock 返回 null ⇒ NPE，日志留「renew failed」/
+     * 「sweep skipped」），与测试线程的 stubbing 相撞，污染 Mockito 的 invocation 记录。
+     * 该类 17 例中随机 1 例中招（本次 {@code lockFailIsForwardedToTradeOpenFailed}）。</p>
+     *
+     * <p>处置：① guard 用产品自带开关 {@code single-instance-lock-enabled=false} 关掉
+     * （其 {@code renew()} 首行即 return，不碰 Redis；守卫自身逻辑由 SingleInstanceGuardTest
+     * 6 例覆盖）；② watchdog 无开关且无人注入，直接 mock 掉，其 {@code sweep()} 变 no-op。
+     * 两个调度源都归零后，测试线程的 stubbing 不再有并发干扰。</p>
+     */
+    @MockBean
+    private com.aicabinet.jiangyi.tracker.SessionWatchdog sessionWatchdog;
 
     @MockBean
     private StringRedisTemplate redis;
