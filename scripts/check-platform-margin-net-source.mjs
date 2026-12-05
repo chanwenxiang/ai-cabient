@@ -45,6 +45,40 @@ const TARGETS = [
 // 旧口径方法名前缀：命中即红。新净额口径为 sumNetRevenue / sumCogsCountable / countCountable。
 const LEGACY_RE = /\bsumTotalAmount|\bsumCogs(?!Countable)/;
 
+// P3-68（2026-12-05）：毛额侧必须有「不对账」口径声明——否则待决口径会被当契约复制
+// （AdminDeviceDailyRevenueDto 的旧注释已实际复制 4 份）。声明文件写死：声明消失即红。
+const DECLARATION_TARGETS = [
+  {
+    rel: 'services/common/common-core/src/main/java/com/aicabinet/common/dto/AdminDeviceDailyRevenueDto.java',
+    mustContain: '不对账',
+    why: '毛额序列必须声明「ROI/趋势展示用，不对账」'
+  },
+  {
+    rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantAnalyticsService.java',
+    mustContain: '不对账',
+    why: '商户分析销售额必须声明「毛额趋势口径，不对账」'
+  },
+  {
+    rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java',
+    mustContain: '净额对账口径',
+    why: '财务看板必须声明「净额对账口径」（对账唯一事实源）'
+  }
+];
+
+/** 口径声明判据（声明写在 javadoc 里，掩注释前先查原文）。 */
+export function checkDeclarations(targets = DECLARATION_TARGETS, root = ROOT) {
+  const problems = [];
+  for (const { rel, mustContain, why } of targets) {
+    const src = readFileSync(join(root, rel), 'utf8');
+    if (!src.includes(mustContain)) {
+      problems.push(
+        `${rel}: 缺少口径声明「${mustContain}」（${why}）——P3-68 判据：待决口径不得写成无声明契约`
+      );
+    }
+  }
+  return problems;
+}
+
 /** 掩掉 Java 注释（等长空格保行号），避免 javadoc 里的方法名骗过判据（铁律 84①）。 */
 function maskComments(src) {
   let out = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
@@ -72,6 +106,22 @@ export function check(src) {
 
 function selfTest() {
   let failed = 0;
+  // P3-68 声明判据双向：现状必须绿；删声明必须红（读内存判定，不动磁盘）
+  const declBase = checkDeclarations();
+  if (declBase.length !== 0) {
+    failed++;
+    console.log(`✗ 口径声明现状应绿，实红 ${declBase.length} 条: ${declBase[0]}`);
+  } else {
+    console.log(`✓ 口径声明现状绿（${DECLARATION_TARGETS.length} 文件）`);
+  }
+  const withoutDecl = DECLARATION_TARGETS.map((t) => ({ ...t, mustContain: '__never_present__' }));
+  const declRed = checkDeclarations(withoutDecl);
+  if (declRed.length !== DECLARATION_TARGETS.length) {
+    failed++;
+    console.log(`✗ 删声明负向验证应红 ${DECLARATION_TARGETS.length} 条，实得 ${declRed.length}`);
+  } else {
+    console.log(`✓ 删口径声明 → 红并点名（判据可失败）`);
+  }
   for (const { rel, anchor } of TARGETS) {
     const abs = join(ROOT, rel);
     const original = readFileSync(abs, 'utf8');
@@ -130,7 +180,12 @@ if (process.argv.includes('--self-test')) {
 }
 
 let total = 0;
-let problems = [];
+let problems = checkDeclarations();
+if (problems.length) {
+  console.error(`${TAG} 口径声明缺失：`);
+  for (const p of problems) console.error(`  - ${p}`);
+  process.exit(1);
+}
 for (const { rel } of TARGETS) {
   const src = readFileSync(join(ROOT, rel), 'utf8');
   const p = check(src);
@@ -143,6 +198,7 @@ if (problems.length) {
   process.exit(1);
 }
 console.log(
-  `${TAG} OK：${total} 个平台毛利面（FinanceReportService / FundBillService）均为净额口径 ` +
+  `${TAG} OK：${total} 个平台毛利面（FinanceReportService / FundBillService）均为净额口径，` +
+    `${DECLARATION_TARGETS.length} 个毛额面口径声明在位 ` +
     `(sumNetRevenue + sumCogsCountable + CommissionBaseCalc.COUNTABLE_STATUSES 同源)`
 );

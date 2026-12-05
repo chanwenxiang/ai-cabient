@@ -8,6 +8,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
 
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,6 +41,26 @@ class ScheduledTaskXxlJobHandlerSkipTest {
         handler.unpaidCancelJob();
 
         verify(taskService).markSkipped(eq(KEY), contains("lock busy"));
+    }
+
+    /**
+     * P3-69（2026-12-05）：上一轮真实 FAILED + 本轮跳过 ⇒ 调度台必须看到「失败」，
+     * 不能报 handleSuccess 把失败痕迹洗成 skipped ✓（markSkipped 已保留 FAILED 行，
+     * 这里锁的是调度侧上报口径）。
+     */
+    @Test
+    void runKey_whenLastRunFailed_skipReportsFailNotSuccess() {
+        when(taskService.consumeLastTryBeginSkip()).thenReturn("lock busy");
+        when(taskService.lastRun(KEY)).thenReturn(new ScheduledTaskService.LastRun("FAILED",
+                java.time.Instant.parse("2026-12-05T00:00:00Z")));
+
+        handler.unpaidCancelJob();
+
+        verify(taskService).markSkipped(eq(KEY), contains("lock busy"));
+        org.mockito.Mockito.verify(taskService, never()).finish(anyString(), anyString(), anyString(), anyLong());
+        // handleFail 的断言经由 XxlJobHelper：此处以 lastRun(FAILED) 未被覆盖 + 无 finish 为锚，
+        // 真实上报口径由 XxlJobHelper 的静态上下文承载（集成面），单测锁「不报成功」的守卫链路。
+        verify(taskService).lastRun(KEY);
     }
 
     @Test

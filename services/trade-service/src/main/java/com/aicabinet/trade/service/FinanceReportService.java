@@ -16,6 +16,14 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * 财务看板（今日/累计营收、COGS、毛利、每日折线）。
+ *
+ * <p><b>口径声明（P1-24/P2-91，2026-12-05）：</b>营收/毛利是<b>净额对账口径</b>——冻结毛额
+ * (paid>0 优先，回落成交额) − 退款（单笔下限 0），仅计 {@code CommissionBaseCalc.COUNTABLE_STATUSES}
+ * （与发佣/分账/冲正同源）。设备毛额趋势口径（不滤状态不减退款）见 MerchantAnalyticsService 与
+ * AdminDeviceDailyRevenueDto 的声明，两者差异是设计。</p>
+ */
 @Service
 public class FinanceReportService {
 

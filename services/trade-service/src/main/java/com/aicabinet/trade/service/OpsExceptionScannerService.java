@@ -42,10 +42,16 @@ public class OpsExceptionScannerService {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "运维监控未启用";
         try {
         if (!properties.enabled()) {
-            summary = "运维监控未启用";
+            // P3-72（2026-12-05）：开关关闭不是「执行成功」——原实现落到 finally 的 finish(SUCCESS)
+            // 假绿且推进 last_run_at，看护永不告警。记 SKIPPED（调度台渲染 warning 色），
+            // 沿用 OpsFeeBillJob/ReconciliationScheduler 的 finish(SKIPPED) 先例。
+            taskService.finish(OPS_EXCEPTION_SCANNER, ScheduledTaskService.RESULT_SKIPPED,
+                    "运维监控未启用（ops-monitoring.enabled=false）", start);
+            finished = true;
             return;
         }
         // WAITING_UPLOAD → UPLOAD_STUCK 那一路扫描已删（2026-10-17 拍板「A 全撤」）：该状态在全代码
@@ -62,11 +68,12 @@ public class OpsExceptionScannerService {
         summary = "开门滞留 " + door + "，识别 " + recognizing + "，结算 " + settling;
     } catch (Exception e) {
         failed = true;
-        taskService.finish(OPS_EXCEPTION_SCANNER, "FAILED", e.getMessage(), start);
+        finished = true;
+        taskService.finish(OPS_EXCEPTION_SCANNER, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
         throw e;
     } finally {
-        if (!failed) {
-            taskService.finish(OPS_EXCEPTION_SCANNER, "SUCCESS", summary, start);
+        if (!finished) {
+            taskService.finish(OPS_EXCEPTION_SCANNER, ScheduledTaskService.RESULT_SUCCESS, summary, start);
         }
     }
     }

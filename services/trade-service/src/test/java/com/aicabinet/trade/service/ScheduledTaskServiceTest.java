@@ -11,9 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -184,6 +186,29 @@ class ScheduledTaskServiceTest {
 
         assertNull(row.getLastRunAt(), "从未执行过的任务被跳过后仍应保持「无执行记录」，看护才能报 NEVER_RUN");
         assertEquals("SKIPPED", row.getLastResult());
+    }
+
+    /**
+     * P3-69（2026-12-05）：上一轮真实失败（FAILED）痕迹不得被「跳过」覆盖。
+     * 运维「立即执行」与定时触发重叠时，失败原因一旦被 SKIPPED 覆盖，调度台排障线索丢失；
+     * 跳过只是「这轮没轮到我跑」，FAILED 痕迹保留到下一次真实执行（finish）为止。
+     */
+    @Test
+    void markSkipped_preservesFailedTrace() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("reconciliation");
+        row.setLastResult("FAILED");
+        row.setLastMessage("tradebill 500");
+        java.time.Instant lastRealRun = java.time.Instant.parse("2026-12-05T00:00:00Z");
+        row.setLastRunAt(lastRealRun);
+        when(mapper.findByIdForUpdate("reconciliation")).thenReturn(java.util.Optional.of(row));
+
+        service(false).markSkipped("reconciliation", "skipped: manual rerun overlapped");
+
+        assertEquals("FAILED", row.getLastResult(), "跳过不得覆盖上一轮 FAILED 痕迹");
+        assertEquals("tradebill 500", row.getLastMessage(), "失败原因必须原样保留");
+        assertEquals(lastRealRun, row.getLastRunAt());
+        verify(mapper, never()).save(any());
     }
 
     /**

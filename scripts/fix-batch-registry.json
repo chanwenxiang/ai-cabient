@@ -4861,6 +4861,60 @@
           "why": "历史日不回算是设计约束（P1-39 formula_version 机制拒绝跨版本覆盖）；v1 行保留原口径，趋势线在切换点有断点是接受的代价，formula_version 可区分历史"
         }
       ]
+    },
+    {
+      "commit": "PENDING",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 6,
+      "items": [
+        {
+          "id": "P3-69 markSkipped 无条件写 SKIPPED 覆盖上一轮 FAILED 痕迹，XXL skip 分支 handleSuccess 假绿",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ScheduledTaskServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandlerSkipTest.java"
+          ]
+        },
+        {
+          "id": "P3-72 订单状态常量 ORDER_STATUS_FAILED 被当任务结果码用；运维监控开关关闭被记 SUCCESS 假绿",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SessionExpireService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CompensationTaskScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionScannerService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsExceptionScannerServiceTest.java"
+          ]
+        },
+        {
+          "id": "P3-70 扣款首次告警只开 2 分钟窗口（fixedDelay 120s 下恰好一次机会），错过即永久漏报",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ChargePendingReconciler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ChargePendingReconcilerTest.java"
+          ]
+        },
+        {
+          "id": "P3-71 线长佣金 DB 唯一键仍 (manager_id, biz_date, device_id) 旧口径，与应用层 (biz_date, device_id) 查重分裂",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V548__line_commission_unique_biz_date_device.sql"
+          ]
+        },
+        {
+          "id": "P2-91+P3-68 设备线营收毛额无口径声明被当契约复制（AdminDeviceDailyRevenueDto/MerchantAnalytics/FinanceReport），净额对账唯一事实源须声明",
+          "files": [
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/AdminDeviceDailyRevenueDto.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantAnalyticsService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java",
+            "scripts/check-platform-margin-net-source.mjs"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "P2-13 月结单生成按钮零权限门闩（本轮不改）",
+          "why": "报告口径滞后：前后端门闩均已在 36c9c371（2026-12-04）落位——前端 v-hasPermi(ops:warehouse:edit) + 后端 @RequiresPermissions(ops:warehouse:edit)，本轮核实无须再改"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [

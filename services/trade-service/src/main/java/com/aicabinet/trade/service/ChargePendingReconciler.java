@@ -15,7 +15,7 @@ import java.util.List;
  * B1-B2：CHARGE_PENDING（渠道扣款结果未知）自动对账。
  *
  * <p>2 分钟静默后按痕迹里的 attempted_channel 查单：SUCCESS 补收口；
- * FAILED/CLOSED 终结痕迹允许重试；UNKNOWN 下一轮。15 分钟仍未知发一次 HIGH 告警，
+ * FAILED/CLOSED 终结痕迹允许重试；UNKNOWN 下一轮。15 分钟起对未知痕迹发 HIGH 告警（P3-70：按 ops_exception dedup 去重，OPEN 期间不重发；不再用 2 分钟窗口——任务 fixedDelay 120s 时窗口=恰好一次机会，该轮 lock busy/批异常就永久错过），
  * 60 分钟由既有 alertStaleChargePendingOps 升级。旧痕迹无元数据 ⇒ 不自动收口，只告警。</p>
  */
 @Component
@@ -25,7 +25,6 @@ public class ChargePendingReconciler {
     static final String TASK_KEY = "charge-pending-reconcile";
     static final long QUIET_SECONDS = 120;
     static final long FIRST_ALERT_MINUTES = 15;
-    static final long FIRST_ALERT_WINDOW_MINUTES = 2;
 
     private final PaymentOperationMapper paymentOperationMapper;
     private final OrderPaymentService orderPaymentService;
@@ -119,8 +118,10 @@ public class ChargePendingReconciler {
             return;
         }
         long ageMinutes = Duration.between(createdAt, Instant.now()).toMinutes();
-        if (ageMinutes < FIRST_ALERT_MINUTES
-                || ageMinutes >= FIRST_ALERT_MINUTES + FIRST_ALERT_WINDOW_MINUTES) {
+        // P3-70（2026-12-05）：只要 age ≥ 15 就报，未报过与否交给 ops_exception 去重痕迹
+        // （dedup_key = CHARGE_PENDING_UNRESOLVED:orderId，OPEN 期间不重发）——原 2 分钟窗口
+        // 在 fixedDelay 120s 下等于恰好一次机会，该轮锁忙/批异常就永久错过首次告警。
+        if (ageMinutes < FIRST_ALERT_MINUTES) {
             return;
         }
         opsExceptionService.report(

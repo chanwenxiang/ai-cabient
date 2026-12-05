@@ -21,6 +21,17 @@ import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * 商户端经营分析（销售额 / 毛利 / 动销 / 畅销榜）。
+ *
+ * <p><b>口径声明（P2-91，2026-12-05）：</b>本服务的 todaySales/monthSales/revenue 取
+ * {@code line_amount_cents}（下发行金额），<b>不过滤订单状态、不减退款</b>；margin = 同源营收 − 同源 COGS。
+ * 这是<b>毛额趋势口径</b>，供商户自查 ROI / 环比趋势，<b>不对账</b>。</p>
+ *
+ * <p>对账口径（销售额 − 退款 − 成本 − 流量费减到底的<b>净额</b>）唯一事实源在
+ * FinanceReportService / FundBillService（{@code CommissionBaseCalc.COUNTABLE_STATUSES} 同源，P1-24）；
+ * 商户资金月账单见 MerchantFinanceService。两个页面数字不同不是缺陷，差异构成见各口径声明。</p>
+ */
 @Service
 public class MerchantAnalyticsService {
     private static final String BEST_SELLER = "BEST_SELLER";

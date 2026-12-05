@@ -79,9 +79,9 @@ public class CompensationTaskScheduler {
             String summary = tasks.isEmpty()
                     ? "本次无补偿任务"
                     : "处理补偿任务 " + tasks.size() + " 条";
-            taskService.finish(COMPENSATION_PROCESS, "SUCCESS", summary, start);
+            taskService.finish(COMPENSATION_PROCESS, ScheduledTaskService.RESULT_SUCCESS, summary, start);
         } catch (Exception e) {
-            taskService.finish(COMPENSATION_PROCESS, CabinetConstants.ORDER_STATUS_FAILED, e.getMessage(), start);
+            taskService.finish(COMPENSATION_PROCESS, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         }
     }

@@ -58,6 +58,16 @@ public class ScheduledTaskService {
 
     private static final Pattern TASK_KEY_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9_-]{1,62}$");
 
+    /**
+     * 任务结果码（调度域专用，P3-72，2026-12-05）：{@code finish}/{@code markSkipped} 的 result 口径。
+     * <p>🔴 与订单状态 {@link com.aicabinet.common.constants.CabinetConstants#ORDER_STATUS_FAILED} 是<b>两个域</b>——后者是
+     * {@code cabinet_order.status} 的取值，碰巧同为 "FAILED" 才被错拿来当任务结果码用。
+     * 任务结果码一旦要扩（如部分失败），订单状态域不会跟着走；调用方一律用本组常量。</p>
+     */
+    public static final String RESULT_SUCCESS = "SUCCESS";
+    public static final String RESULT_FAILED = "FAILED";
+    public static final String RESULT_SKIPPED = "SKIPPED";
+
     private final ScheduledTaskMapper taskRepository;
     private final ScheduledTaskRegistry registry;
     private final DistributedLockService lockService;
@@ -317,6 +327,12 @@ public class ScheduledTaskService {
      * <p>副作用是**期望的**：让位给 XXL 但调度中心从不派发 ⇒ last_run_at 冻住 ⇒ 看护按
      * OVERDUE 报出来；而另一实例真在跑时它会 finish 推进时间戳，多实例部署不会误报。
      * 停用（enabled=false）的任务看护本就跳过，不会因此刷出告警。</p>
+     *
+     * <p><b>P3-69（2026-12-05）：上一轮真实失败（FAILED）痕迹不得被「跳过」覆盖。</b>
+     * 运维「立即执行」与定时触发重叠（或上一轮 FAILED 后手工重触）时，失败原因一旦被
+     * SKIPPED 覆盖，调度台就只剩一条「跳过」，排障线索丢失。跳过只是「这轮没轮到我跑」，
+     * 不代表上一轮的失败已被处理——FAILED 痕迹保留到下一次真实执行（{@link #finish}）为止。
+     * XXL 调度侧配套：skip 分支读到上轮 FAILED 时上报 handleFail，不再 handleSuccess。</p>
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markSkipped(String taskKey, String message) {
@@ -324,8 +340,12 @@ public class ScheduledTaskService {
         if (row == null) {
             return;
         }
+        // P3-69：保留失败痕迹——SKIPPED 不覆盖 FAILED（last_run_at 本就不推进，见上）。
+        if (RESULT_FAILED.equalsIgnoreCase(row.getLastResult())) {
+            return;
+        }
         Instant now = Instant.now();
-        row.setLastResult("SKIPPED");
+        row.setLastResult(RESULT_SKIPPED);
         row.setLastMessage(truncate(message, 500));
         row.setLastDurationMs(0L);
         row.setUpdatedAt(now);
@@ -340,7 +360,7 @@ public class ScheduledTaskService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finish(String taskKey, String result, String message, long startNanos) {
-        if ("FAILED".equalsIgnoreCase(result) && meterRegistry != null) {
+        if (RESULT_FAILED.equalsIgnoreCase(result) && meterRegistry != null) {
             meterRegistry.counter(FAILURE_COUNTER, "task_key", taskKey).increment();
         }
         try {
@@ -516,10 +536,10 @@ public class ScheduledTaskService {
         if (message != null && !message.isBlank()) {
             return message.trim();
         }
-        if ("FAILED".equals(result)) {
+        if (RESULT_FAILED.equals(result)) {
             return "执行失败";
         }
-        if ("SKIPPED".equals(result)) {
+        if (RESULT_SKIPPED.equals(result)) {
             return "已跳过";
         }
         return "本次无处理";

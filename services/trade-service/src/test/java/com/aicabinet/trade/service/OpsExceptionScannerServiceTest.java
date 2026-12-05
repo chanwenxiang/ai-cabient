@@ -46,4 +46,26 @@ class OpsExceptionScannerServiceTest {
             throw new AssertionError(e);
         }
     }
+
+    /**
+     * P3-72（2026-12-05）：开关关闭不是「执行成功」——原实现落到 finally 的 finish(SUCCESS)
+     * 假绿且推进 last_run_at（看护永不告警）。必须记 SKIPPED（调度台渲染 warning 色）。
+     */
+    @Test
+    void scanDisabledRecordsSkippedNotSuccess() {
+        ShoppingSessionMapper sessions = mock(ShoppingSessionMapper.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        when(tasks.tryBegin(anyString(), anyLong())).thenReturn(true);
+        SystemConfigService cfg = mock(SystemConfigService.class);
+        var scanner = new OpsExceptionScannerService(sessions, exceptions,
+                new OpsMonitoringProperties(false, 10, 3, 3), tasks, cfg);
+
+        scanner.scan();
+
+        verify(tasks).finish(eq("ops-exception-scanner"),
+                eq(ScheduledTaskService.RESULT_SKIPPED), contains("ops-monitoring.enabled=false"), anyLong());
+        verify(tasks, never()).finish(anyString(), eq(ScheduledTaskService.RESULT_SUCCESS), anyString(), anyLong());
+        verifyNoInteractions(sessions, exceptions);
+    }
 }

@@ -277,6 +277,16 @@ public class ScheduledTaskXxlJobHandler {
                 } catch (Exception recordEx) {
                     XxlJobHelper.log("record skip status failed key={}: {}", key, recordEx.toString());
                 }
+                // P3-69（2026-12-05）：上一轮真实失败（FAILED）不被本轮「跳过」覆盖（markSkipped 已保留
+                // FAILED 痕迹），调度侧同样不得把它报成成功——上轮 FAILED 时改报 handleFail，
+                // 让调度台看到的是失败而不是 skipped ✓。
+                ScheduledTaskService.LastRun lastRunBeforeSkip = taskService.lastRun(key);
+                if (lastRunBeforeSkip != null
+                        && ScheduledTaskService.RESULT_FAILED.equalsIgnoreCase(lastRunBeforeSkip.result())) {
+                    XxlJobHelper.handleFail("failed:" + key
+                            + " (last run FAILED; this round skipped: " + skipReason + ")");
+                    return;
+                }
                 XxlJobHelper.handleSuccess("skipped:" + key + " (" + skipReason + ")");
                 return;
             }

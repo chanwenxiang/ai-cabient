@@ -1,6 +1,5 @@
 package com.aicabinet.trade.service;
 
-import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.config.SessionExpireProperties;
 import com.aicabinet.trade.domain.CabinetOrder;
@@ -30,7 +29,6 @@ public class SessionExpireService {
     private static final String SESSION_OPENING_EXPIRE = "session-opening-expire";
     private static final String SESSION_RESTOCK_EXPIRE = "session-restock-expire";
     private static final String SESSION_DOOR_OPEN_EXPIRE = "session-door-open-expire";
-    private static final String STATUS_SUCCESS = "SUCCESS";
 
     private static final Logger log = LoggerFactory.getLogger(SessionExpireService.class);
 
@@ -94,11 +92,11 @@ public class SessionExpireService {
             }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(SESSION_OPENING_EXPIRE, CabinetConstants.ORDER_STATUS_FAILED, e.getMessage(), start);
+            taskService.finish(SESSION_OPENING_EXPIRE, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(SESSION_OPENING_EXPIRE, STATUS_SUCCESS, summary, start);
+                taskService.finish(SESSION_OPENING_EXPIRE, ScheduledTaskService.RESULT_SUCCESS, summary, start);
             }
         }
     }
@@ -131,11 +129,11 @@ public class SessionExpireService {
             }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(SESSION_RESTOCK_EXPIRE, CabinetConstants.ORDER_STATUS_FAILED, e.getMessage(), start);
+            taskService.finish(SESSION_RESTOCK_EXPIRE, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(SESSION_RESTOCK_EXPIRE, STATUS_SUCCESS, summary, start);
+                taskService.finish(SESSION_RESTOCK_EXPIRE, ScheduledTaskService.RESULT_SUCCESS, summary, start);
             }
         }
     }
@@ -195,18 +193,18 @@ public class SessionExpireService {
                 // 有会话释放失败 ⇒ 冻结仍在、钱还悬着，任务必须记 FAILED（不再报「已清扫」）
                 summary = "释放 " + released + " 个，失败 " + releaseFailed + " 个（冻结仍在，需人工核查）";
                 finished = true;
-                taskService.finish(SESSION_FAILED_HOLDCLEAR, CabinetConstants.ORDER_STATUS_FAILED, summary, start);
+                taskService.finish(SESSION_FAILED_HOLDCLEAR, ScheduledTaskService.RESULT_FAILED, summary, start);
                 opsExceptionService.report("FAILED_SESSION_HOLD_CLEAR", "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
                         "FAILED 会话预授权清扫部分失败", summary);
             }
         } catch (Exception e) {
             finished = true;
-            taskService.finish(SESSION_FAILED_HOLDCLEAR, CabinetConstants.ORDER_STATUS_FAILED, e.getMessage(), start);
+            taskService.finish(SESSION_FAILED_HOLDCLEAR, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!finished) {
-                taskService.finish(SESSION_FAILED_HOLDCLEAR, STATUS_SUCCESS, summary, start);
+                taskService.finish(SESSION_FAILED_HOLDCLEAR, ScheduledTaskService.RESULT_SUCCESS, summary, start);
             }
         }
     }
@@ -240,11 +238,11 @@ public class SessionExpireService {
             }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(SESSION_DOOR_OPEN_EXPIRE, CabinetConstants.ORDER_STATUS_FAILED, e.getMessage(), start);
+            taskService.finish(SESSION_DOOR_OPEN_EXPIRE, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(SESSION_DOOR_OPEN_EXPIRE, STATUS_SUCCESS, summary, start);
+                taskService.finish(SESSION_DOOR_OPEN_EXPIRE, ScheduledTaskService.RESULT_SUCCESS, summary, start);
             }
         }
     }
@@ -284,12 +282,12 @@ public class SessionExpireService {
             }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(SESSION_RECOGNIZING_EXPIRE, CabinetConstants.ORDER_STATUS_FAILED, e.getMessage(), start);
+            taskService.finish(SESSION_RECOGNIZING_EXPIRE, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!failed) {
                 taskService.finish(SESSION_RECOGNIZING_EXPIRE,
-                        failures > 0 ? CabinetConstants.ORDER_STATUS_FAILED : STATUS_SUCCESS, summary, start);
+                        failures > 0 ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS, summary, start);
             }
         }
     }

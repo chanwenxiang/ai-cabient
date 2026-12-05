@@ -91,6 +91,24 @@ class ChargePendingReconcilerTest {
                 any(), eq("渠道扣款结果仍未确认"), contains("16 分钟"));
     }
 
+    /**
+     * P3-70（2026-12-05）：原实现 age∈[15,17) 才报——fixedDelay 120s 下等于恰好一次机会，
+     * 该轮 lock busy/批异常就永久错过首次告警。修后只要 age ≥ 15 就报，
+     * 未报过与否交给 ops_exception 去重（dedup_key 按 orderId，OPEN 期间不重发）。
+     */
+    @Test
+    void unknown_beyondOldWindowStillAlerts() {
+        PaymentOperation trace = trace("WECHAT", 40, 30);
+        when(paymentOperationMapper.findStaleChargePending(any(), eq(20))).thenReturn(List.of(trace));
+        when(orderPaymentService.queryPendingCharge(trace)).thenReturn(
+                OrderPaymentService.ChargeQueryResult.unknown("WECHAT"));
+
+        reconciler.run();
+
+        verify(opsExceptionService).report(eq("CHARGE_PENDING_UNRESOLVED"), eq("HIGH"),
+                any(), eq("渠道扣款结果仍未确认"), contains("30 分钟"));
+    }
+
     @Test
     void legacyTraceWithoutMetadata_isNotQueried() {
         PaymentOperation trace = trace(null, null, 20);
