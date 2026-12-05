@@ -5179,7 +5179,6 @@
             "clients/admin-vue/src/views/devices/DeviceDetailView.vue",
             "clients/admin-vue/src/views/warehouse/WarehouseExpiryAlertsView.vue",
             "clients/admin-vue/src/utils/display.ts",
-            "services/trade-service/src/main/resources/static/admin"
           ]
         }
       ],
