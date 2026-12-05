@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.ReplenishmentRouteDto;
 import com.aicabinet.common.dto.ReplenishmentSuggestDto;
 import com.aicabinet.trade.domain.ReplenishmentRoute;
 import com.aicabinet.trade.domain.ReplenishmentTask;
@@ -201,5 +202,65 @@ class ReplenishmentServiceSuggestTaskTest {
                 () -> service.createTaskFromSuggestion(ACTOR, "  ", null));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    /**
+     * P1-32：同设备已有「建议生成」的 PENDING 任务时必须复用，不再造第二条路线 + 第二份预留。
+     * 反例形态（原实现）：连点两次 → 两份 DRAFT 出库预留 → available 被吃两次 → 真实出库报库存不足。
+     */
+    @Test
+    void createTaskFromSuggestion_reusesActiveSuggestTaskInsteadOfCreatingDuplicate() {
+        ReplenishmentTask active = new ReplenishmentTask();
+        active.setTaskId(11L);
+        active.setRouteId(5L);
+        active.setDeviceId(DEVICE);
+        active.setStatus("PENDING");
+        active.setNotes("from-suggest:" + DEVICE);
+        when(taskRepository.findByDeviceIdAndStatusIn(DEVICE, List.of("PENDING", "IN_PROGRESS")))
+                .thenReturn(List.of(active));
+        ReplenishmentRoute existing = new ReplenishmentRoute();
+        existing.setRouteId(5L);
+        existing.setStatus("PLANNED");
+        when(routeRepository.selectById(5L)).thenReturn(existing);
+
+        ReplenishmentRouteDto dto = service.createTaskFromSuggestion(ACTOR, DEVICE, null);
+
+        assertEquals(5L, dto.routeId());
+        // 复用路径不得再写库：没有新路线、新任务、新预留
+        verify(routeRepository, org.mockito.Mockito.never()).save(any());
+        verify(taskRepository, org.mockito.Mockito.never()).save(any());
+        verify(warehouseService, org.mockito.Mockito.never()).createOutboundForRoute(any(), any(), any());
+    }
+
+    /** 手工建的并行补货任务（notes 不以 from-suggest: 开头）不参与复用——那是运营有意开的另一条路线。 */
+    @Test
+    void createTaskFromSuggestion_ignoresManualActiveTask() {
+        ReplenishmentTask manual = new ReplenishmentTask();
+        manual.setTaskId(12L);
+        manual.setRouteId(6L);
+        manual.setDeviceId(DEVICE);
+        manual.setStatus("PENDING");
+        manual.setNotes("手工补货");
+        when(taskRepository.findByDeviceIdAndStatusIn(DEVICE, List.of("PENDING", "IN_PROGRESS")))
+                .thenReturn(List.of(manual));
+        when(warehouseService.suggestForDevice(DEVICE)).thenReturn(List.of(suggest("SKU-A", 3)));
+        when(routeRepository.save(any())).thenAnswer(inv -> {
+            ReplenishmentRoute r = inv.getArgument(0);
+            r.setRouteId(8L);
+            return r;
+        });
+        when(taskRepository.save(any())).thenAnswer(inv -> {
+            ReplenishmentTask t = inv.getArgument(0);
+            t.setTaskId(13L);
+            return t;
+        });
+        when(deviceSlotService.allocateRestockQuantity(DEVICE, "SKU-A", 3))
+                .thenReturn(List.of(new DeviceSlotService.SlotRestockAllocation("A1", 3)));
+        when(taskRepository.findByRouteId(8L)).thenReturn(List.of());
+
+        ReplenishmentRouteDto dto = service.createTaskFromSuggestion(ACTOR, DEVICE, null);
+
+        assertEquals(8L, dto.routeId());
+        verify(routeRepository).save(any());
     }
 }
