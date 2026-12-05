@@ -15,6 +15,16 @@ import java.time.Instant;
 public class SessionRevocationService {
 
     private static final String KEY_PREFIX = "aicabinet:auth:deny:jti:";
+    /**
+     * P1-10：**按用户**的会话纪元（递增计数）。改密/重置/封禁/注销时 +1，
+     * 使该用户**全部**既有 token 立即失效 —— 原实现只有「按 jti 吊销」，全仓不存在按用户吊销能力，
+     * 于是改密这种"账号可能已被接管"的应急动作，攻击者会话仍能用满 30 分钟（配合 P1-9 还能续期）。
+     *
+     * <p>为什么用计数器而不是「用户 → 活跃 jti 集合」：集合要随每次登录/登出增删、
+     * 还要处理清理；计数器只增不减，token 里带签发时的值，比对不等即失效，天然幂等且无集合维护成本。
+     */
+    private static final String USER_EPOCH_PREFIX = "aicabinet:auth:user-epoch:";
+
 
     private final RedissonClient redisson;
 
@@ -45,6 +55,38 @@ public class SessionRevocationService {
         }
         RBucket<String> bucket = redisson.getBucket(KEY_PREFIX + jti.trim(), StringCodec.INSTANCE);
         bucket.set("1", ttl);
+    }
+
+    /**
+     * P1-10：该用户当前的会话纪元。Redis 里没有记录时视为 0（与"从未 bump 过"一致）。
+     *
+     * <p>读失败必须**降级为 0 而不是抛异常**：这是每个请求都会走的热路径，
+     * Redis 抖动若直接 401 会让全站掉线 —— 0 意味着"放行旧 token"，与本次改动前的行为等价。
+     */
+    public long currentUserEpoch(Long userId) {
+        if (userId == null) {
+            return 0L;
+        }
+        try {
+            return redisson.getAtomicLong(USER_EPOCH_PREFIX + userId).get();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /**
+     * P1-10：把该用户的会话纪元 +1 —— 既有全部 token 在下一次校验时即被拒。
+     *
+     * <p>调用点（改密 / 管理员重置 / 封禁 / 注销）必须**与业务动作同事务或后置**：
+     * 先 bump 再改密，若改密失败，用户会被踢下线但仍用旧密码 —— 只是多输一次密码，可接受；
+     * 反过来先改密再 bump，若 bump 失败则"密码已换、旧会话还活着"，那是真实风险敞口。
+     * ⇒ 先 bump，后改密。
+     */
+    public void bumpUserEpoch(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        redisson.getAtomicLong(USER_EPOCH_PREFIX + userId).incrementAndGet();
     }
 
     public boolean isRevoked(String jti) {

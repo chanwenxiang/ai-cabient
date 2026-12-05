@@ -33,6 +33,11 @@ public class JwtService {
      * 于是「从首登算起已过多久」在服务端不可知 ⇒ 泄露的 token 每 7 天刷一次即可永久保持会话。
      */
     static final String SESSION_START_CLAIM = "sst";
+    /**
+     * P1-10：**用户会话纪元**（签发时该用户的 epoch 值）。校验时与 Redis 当前值比对，
+     * 不等即拒 —— 改密/重置/封禁/注销会 bump 它，从而一次性作废该用户全部既有 token。
+     */
+    static final String USER_EPOCH_CLAIM = "ue";
     static final String SCOPE_SESSION = "session";
     static final String SCOPE_TWO_FACTOR_CHALLENGE = "2FA_CHALLENGE";
     private static final long TWO_FACTOR_CHALLENGE_SECONDS = 300;
@@ -83,6 +88,7 @@ public class JwtService {
                 .claim(BOOT_CLAIM, serverBootMarker.epochMillis())
                 .claim(SCOPE_CLAIM, SCOPE_SESSION)
                 .claim(SESSION_START_CLAIM, (sessionStart == null ? now : sessionStart).toEpochMilli())
+                .claim(USER_EPOCH_CLAIM, sessionRevocationService.currentUserEpoch(userId))
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expirationSeconds)))
                 .signWith(key);
@@ -195,6 +201,7 @@ public class JwtService {
         assertBoot(claims);
         assertNotRevoked(claims);
         long userId = Long.parseLong(claims.getSubject());
+        assertUserEpoch(claims, userId);
         String act = claims.get(ACCOUNT_TYPE_CLAIM, String.class);
         if (act == null || act.isBlank()) {
             act = userId >= CabinetConstants.OPERATOR_USER_ID_START
@@ -232,6 +239,27 @@ public class JwtService {
         String jti = claims.getId();
         if (jti != null && !jti.isBlank() && sessionRevocationService.isRevoked(jti)) {
             throw new InvalidSessionTokenException("token revoked", SessionReject.REVOKED);
+        }
+    }
+
+    /**
+     * P1-10：用户会话纪元比对 —— 改密/重置/封禁/注销 bump 后，该用户全部旧 token 立即作废。
+     *
+     * <p>老 token（本改动前签发）没有 {@code ue} claim ⇒ 视为 0。若该用户从未被 bump 过
+     * （当前纪元也是 0），它们继续可用（平滑过渡）；一旦发生过任一吊销动作，旧 token 一并作废 ——
+     * 这正是我们要的语义。
+     *
+     * <p>只在 Redis 读失败时 {@code currentUserEpoch} 降级返回 0：宁可放行也不让全站掉线，
+     * 且此时与"从未 bump"等价（安全面回到改动前，不新增风险）。
+     */
+    private void assertUserEpoch(Claims claims, long userId) {
+        Object raw = claims.get(USER_EPOCH_CLAIM);
+        long tokenEpoch = raw instanceof Number n ? n.longValue() : 0L;
+        long current = sessionRevocationService.currentUserEpoch(userId);
+        if (tokenEpoch != current) {
+            throw new InvalidSessionTokenException(
+                    "user session epoch changed (token=" + tokenEpoch + " current=" + current + ")",
+                    SessionReject.USER_EPOCH_CHANGED);
         }
     }
 
@@ -295,6 +323,7 @@ public class JwtService {
         REVOKED,
         EXPIRED_BEYOND_GRACE,
         /** P1-9：从首次登录算起已超过 max-session-seconds。 */ SESSION_LIFETIME_EXCEEDED,
+        /** P1-10：该用户的会话纪元已变（改密/重置/封禁/注销），旧 token 一律作废。 */ USER_EPOCH_CHANGED,
         SCOPE_DENIED,
         UNSPECIFIED
     }

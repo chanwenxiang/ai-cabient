@@ -225,6 +225,7 @@ public class AuthController {
             case EXPIRED_BEYOND_GRACE -> ApiMessages.REFRESH_GRACE_EXPIRED;
             // P1-9：会话绝对寿命用尽 —— 必须重新登录（刷新也救不回来）
             case SESSION_LIFETIME_EXCEEDED -> ApiMessages.SESSION_LIFETIME_EXCEEDED;
+            case USER_EPOCH_CHANGED -> ApiMessages.SESSION_EPOCH_USER_CHANGED;
             case REVOKED -> ApiMessages.SESSION_REVOKED_ELSEWHERE;
             case BOOT_CHANGED -> ApiMessages.SESSION_EPOCH_RESET;
             case MISSING_BOOT, SCOPE_DENIED, UNSPECIFIED -> ApiMessages.INVALID_TOKEN;

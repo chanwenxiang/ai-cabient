@@ -26,6 +26,13 @@ public final class ApiMessages {
      * 而不是「我明明刚用过怎么掉线了」。
      */
     public static final String SESSION_LIFETIME_EXCEEDED = "登录时间过长，请重新登录以继续使用";
+    /**
+     * P1-10：该用户的会话纪元已变（改密 / 管理员重置 / 封禁 / 注销）。
+     *
+     * <p>与 {@link #SESSION_REVOKED_ELSEWHERE} 的区别：那句是「这次登录被单独踢掉」，
+     * 这句是「账号本身发生了安全事件，全部登录一并作废」—— 用户需要知道要去查密码/账号状态。
+     */
+    public static final String SESSION_EPOCH_USER_CHANGED = "账号安全设置已变更（密码修改/账号状态变化），请重新登录";
     public static final String INVALID_PHONE = "手机号格式不正确";
     public static final String INVALID_CODE = "验证码错误或已过期";
     public static final String SMS_SEND_TOO_FREQUENT = "验证码发送过于频繁，请稍后再试";

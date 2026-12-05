@@ -9,6 +9,8 @@ import com.aicabinet.common.dto.WxLoginRequest;
 import com.aicabinet.common.dto.AlipayLoginRequest;
 import com.aicabinet.trade.auth.JwtService;
 import com.aicabinet.trade.auth.LoginThrottleService;
+import com.aicabinet.trade.auth.SessionRevocationService;
+import lombok.extern.slf4j.Slf4j;
 import com.aicabinet.trade.config.AuthProperties;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.domain.UserAccount;
@@ -34,6 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.function.Supplier;
 import com.aicabinet.trade.wechat.MiniAppTarget;
 
+@Slf4j
 @Service
 public class AuthService {
     private static final String V_1_D_10 = "1\\d{10}";
@@ -58,6 +61,33 @@ public class AuthService {
 
     /** AU-149：登录成功即视为对当期隐私政策的同意，落 user_consent_log（幂等留痕）。 */
     private final UserConsentLogService userConsentLogService;
+
+    /**
+     * P1-10：按用户吊销会话（改密/重置/封禁/注销时 bump 纪元）。
+     *
+     * <p>为什么用 setter 注入而不是构造参数：本类构造已有 16 个参数、3 处测试装配，
+     * 再加一个会让所有装配点都改一遍，而它只在少数几个应急动作里用到。
+     * 测试装配下为 null ⇒ {@link #bumpUserEpochQuietly} 直接跳过（等同本改动前的行为）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SessionRevocationService sessionRevocationService;
+
+    /**
+     * P1-10：bump 该用户会话纪元（失败不阻断业务动作，但记 error 日志）。
+     *
+     * <p>**必须在密码落库之前调用**：先 bump 后改密，若改密失败，用户只是多输一次密码；
+     * 反过来若 bump 失败而密码已换，就是「密码已换、旧会话还活着」—— 那是真实风险敞口。
+     */
+    private void bumpUserEpochQuietly(Long userId) {
+        if (sessionRevocationService == null || userId == null) {
+            return;
+        }
+        try {
+            sessionRevocationService.bumpUserEpoch(userId);
+        } catch (Exception e) {
+            log.error("bump user session epoch failed userId={} —— 旧会话可能仍有效，需人工核查", userId, e);
+        }
+    }
 
     public AuthService(UserInfoMapper userInfoRepository,
                        UserAccountMapper userAccountRepository,
@@ -204,6 +234,8 @@ public class AuthService {
         runWithUserAccountLock(user.getUserId(), () -> {
             UserInfo locked = userInfoRepository.findByIdForUpdate(user.getUserId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+            // P1-10：先 bump 会话纪元（该用户全部旧 token 立即失效），再落新密码
+            bumpUserEpochQuietly(user.getUserId());
             locked.setPasswordHash(passwordEncoder.encode(newPassword));
             userInfoRepository.save(locked);
             auditPhoneVerify(locked.getUserId(), phone, "SMS_RESET");
@@ -231,6 +263,8 @@ public class AuthService {
         runWithUserAccountLock(userId, () -> {
             UserInfo locked = userInfoRepository.findByIdForUpdate(userId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+            // P1-10：同上 —— 改密是「账号可能已被接管」的应急动作
+            bumpUserEpochQuietly(userId);
             locked.setPasswordHash(passwordEncoder.encode(newPassword));
             userInfoRepository.save(locked);
             auditPhoneVerify(userId, locked.getPhoneNumber(), "PASSWORD_CHANGE");

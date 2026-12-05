@@ -209,4 +209,42 @@ class JwtServiceRefreshGraceTest {
         assertTrue(delta <= 1,
                 "refresh 必须继承原 token 的会话起点（实测差 " + delta + " ms），否则绝对上限失效");
     }
+
+    // —— P1-10：按用户吊销（会话纪元）————————————————————————————————
+
+    /**
+     * 🔴 P1-10 主判据：用户会话纪元变了 ⇒ 旧 token 一律作废。
+     *
+     * <p>缺陷形态：全仓只有「按 jti 吊销」，不存在按用户吊销 ⇒ 改密/重置/封禁/注销之后，
+     * 攻击者的会话仍能用满 30 分钟（配合 P1-9 还能自己续期）。改密本该是「账号可能已被接管」
+     * 的应急动作，却踢不掉任何既有会话。
+     *
+     * <p>判据靠 token 里的 {@code ue} 与 Redis 当前纪元比对：签发时是 0、改密后 Redis 变 1 ⇒ 拒。
+     */
+    @Test
+    void validate_afterUserEpochBumped_rejectsExistingToken() {
+        // 签发时纪元=0（且 boot 从 mock 取）
+        org.mockito.Mockito.when(sessionRevocationService.currentUserEpoch(13800138001L))
+                .thenReturn(0L, 1L);
+        String token = jwtService.createToken(13800138001L, "CONSUMER");
+
+        JwtService.InvalidSessionTokenException ex = assertThrows(
+                JwtService.InvalidSessionTokenException.class,
+                () -> jwtService.validateAndGetPrincipal(token));
+
+        assertEquals(JwtService.SessionReject.USER_EPOCH_CHANGED, ex.reason(),
+                "改密/封禁后旧 token 必须以独立成因被拒（不能混进 REVOKED/EXPIRED）");
+    }
+
+    /** 纪元未变 ⇒ 正常放行（bump 不该误伤同代 token）。 */
+    @Test
+    void validate_userEpochUnchanged_passes() {
+        org.mockito.Mockito.when(sessionRevocationService.currentUserEpoch(13800138001L))
+                .thenReturn(3L, 3L);
+        String token = jwtService.createToken(13800138001L, "CONSUMER");
+
+        JwtService.SessionPrincipal principal = jwtService.validateAndGetPrincipal(token);
+
+        assertEquals(13800138001L, principal.userId());
+    }
 }
