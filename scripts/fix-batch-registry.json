@@ -4915,6 +4915,68 @@
           "why": "报告口径滞后：前后端门闩均已在 36c9c371（2026-12-04）落位——前端 v-hasPermi(ops:warehouse:edit) + 后端 @RequiresPermissions(ops:warehouse:edit)，本轮核实无须再改"
         }
       ]
+    },
+    {
+      "commit": "b2cd2544",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 8,
+      "items": [
+        {
+          "id": "MA-428",
+          "files": []
+        },
+        {
+          "id": "MA-435",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ScheduledTaskServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-439",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/metrics/CabinetMetrics.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DeviceInfoMapper.java",
+            "infra/prometheus/alert_rules.yml",
+            "clients/admin-vue/src/views/system/DevOpsHubView.vue"
+          ]
+        },
+        {
+          "id": "MA-440",
+          "files": [
+            "infra/docker-compose.production.yml",
+            "services/device-service/src/main/java/com/aicabinet/device/config/ProductionStartupValidator.java",
+            "services/device-service/src/test/java/com/aicabinet/device/config/DeviceProductionValidatorMqttTcpGateTest.java"
+          ]
+        },
+        {
+          "id": "MA-441",
+          "files": []
+        },
+        {
+          "id": "MA-446",
+          "files": [
+            "infra/docker-compose.apps.yml",
+            "infra/gateway/host-nginx-cabinet.easygovm.com.conf",
+            "scripts/deploy-prod.sh"
+          ]
+        },
+        {
+          "id": "MA-447",
+          "files": [
+            "docs/module-audit/ISSUES.md"
+          ]
+        },
+        {
+          "id": "MA-448",
+          "files": [
+            "scripts/backup-postgres.sh",
+            "scripts/backup-database.sh",
+            "scripts/restore-drill-postgres.sh"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
