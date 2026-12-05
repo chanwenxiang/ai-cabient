@@ -28,18 +28,26 @@ const DIRS = [
 ];
 /** 业务配置表：清演示数据的脚本不得 DELETE/TRUNCATE。 */
 const CONFIG_TABLES = ['member_level_rule'];
-const DEMO_MARKER = /清演示|删除演示|演示数据|demo[_-]?data/i;
+/** 豁免：V344 是 2026-10-24 那次「误清演示数据」事故的**修复本体**（把 V79/V99 演示种子
+ *  收进 seed_env 守卫时清掉了 member_level_rule），它的 DELETE 是当时的既定动作；
+ *  V497 已按原口径回填。防线是防**后续**脚本再犯，不追溯历史修复。 */
+const EXEMPT_FILES = ['V344__production_demo_seed_guard.sql'];
+const DEMO_MARKER = /清(理)?演示|删除演示|演示数据|demo[_-]?data/i;
 
 const problems = [];
 
 for (const dir of DIRS) {
-  const files = readdirSync(join(ROOT, dir)).filter((f) => f.endsWith('.sql'));
+  const files = readdirSync(join(ROOT, dir)).filter(
+    (f) => f.endsWith('.sql') && !EXEMPT_FILES.includes(f)
+  );
   for (const file of files) {
     const text = readFileSync(join(ROOT, dir, file), 'utf8');
     if (!DEMO_MARKER.test(text)) continue;
     for (const table of CONFIG_TABLES) {
+      // 🔴 DELETE 分支必须带 FROM 后的 \s+：'(DELETE\s+FROM)member_level_rule' 会把
+      //  「DELETE FROM member_level_rule」漏掉（FROM 与表名间有空格）——自测夹具抓出来的。
       const hit = text.match(
-        new RegExp(`(DELETE\\s+FROM|TRUNCATE\\s+(TABLE\\s+)?)${table}\\b`, 'i')
+        new RegExp(`(DELETE\\s+FROM\\s+|TRUNCATE\\s+(TABLE\\s+)?)${table}\\b`, 'i')
       );
       if (hit) {
         problems.push(
