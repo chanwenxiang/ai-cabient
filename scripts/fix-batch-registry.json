@@ -4977,6 +4977,49 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "f1ab9631",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "P1-11 后续：内网来源 403 补可诊断 body（空 body 致 E2E 全挂时误判）",
+          "files": [
+            "services/common/common-core/src/main/java/com/aicabinet/common/security/InternalApiAuthInterceptor.java",
+            "services/device-service/src/test/java/com/aicabinet/common/security/InternalApiAuthInterceptorTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "e2db77c6",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-446 部署链路：Flyway 对账临时文件落仓内 .tmp（Windows mktemp 致 safe-delete 假红）",
+          "files": [
+            "scripts/deploy-prod.sh"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "b729bc64",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-446 部署实测：gateway 补回 nginx 最小能力集（cap_drop ALL 致 Restarting 循环）",
+          "files": [
+            "infra/docker-compose.apps.yml"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
