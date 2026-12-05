@@ -160,6 +160,22 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
     }
 
     /**
+     * 已激活（曾经上报过心跳）的设备台数 —— MA-439 的告警分母。
+     *
+     * <p>为什么不能直接拿「全部设备」当分母：新装的柜机在首次心跳前 {@code online_status}
+     * 恒为 OFFLINE、{@code last_heartbeat_at} 为 NULL。若把它们计入，「唯一设备尚未激活」
+     * 会被判成「全部设备离线」critical 告警，且这条告警永远不会自行恢复 ——
+     * 实测（2026-12-05）唯一设备 EG858564255060 就是此形态，告警自 11-24 持续 firing。
+     *
+     * <p>口径：已删除的不算；心跳时间非空才算「激活过」。在线率与全离线判定都应基于它。
+     */
+    default long countActivated() {
+        Long c = selectCount(Wrappers.<DeviceInfo>lambdaQuery()
+                .isNotNull(DeviceInfo::getLastHeartbeatAt));
+        return c == null ? 0 : c;
+    }
+
+    /**
      * **在线**且固件版本 ≠ 期望值的台数（P0-1 阶段 B「边缘盒监控」的固件漂移信号）。
      *
      * <p>NULL 语义：从未上报过固件的设备也算「不合规」（{@code isNull ... or().ne(...)}），

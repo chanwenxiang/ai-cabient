@@ -140,8 +140,10 @@ const promQueries = [
   { label: '在线设备数', expr: 'cabinet_devices_online' },
   { label: '设备总数', expr: 'cabinet_devices_count' },
   {
+    // MA-439（2026-12-05）：离线率分母用 activated（曾心跳过的设备），与 Prometheus
+    // DeviceOfflineRateHigh 同一口径。用全量设备数时，未激活的新柜机会把离线率钉在 100%。
     label: '设备离线率',
-    expr: '(cabinet_devices_count - cabinet_devices_online) / cabinet_devices_count'
+    expr: '(cabinet_devices_activated_count - cabinet_devices_online) / cabinet_devices_activated_count'
   },
   { label: '开门成功速率', expr: 'rate(cabinet_door_open_total{result="success"}[5m])' },
   { label: '开门失败速率', expr: 'rate(cabinet_door_open_total{result="failure"}[5m])' },

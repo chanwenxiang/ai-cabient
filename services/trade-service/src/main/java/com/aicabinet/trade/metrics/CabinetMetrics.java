@@ -34,6 +34,8 @@ public class CabinetMetrics {
     private final DistributionSummary recognitionConfidence;
     private final AtomicLong devicesOnline = new AtomicLong();
     private final AtomicLong devicesTotal = new AtomicLong();
+    /** MA-439：曾经上报过心跳的设备数（告警分母）。与 {@link #devicesTotal} 的差别见 refreshDeviceGauges。 */
+    private final AtomicLong devicesActivated = new AtomicLong();
     private final AtomicLong edgeFirmwareOutdated = new AtomicLong();
     private final String expectedFirmware;
 
@@ -67,6 +69,11 @@ public class CabinetMetrics {
         // 复现：registry.gauge("x.y.total", …) → x_y；registry.gauge("x.y.count", …) → x_y_count。
         // 用 `.count` 既避开该坑又保留「这是总数」的语义。
         registry.gauge("cabinet.devices.count", devicesTotal);
+        // MA-439（2026-12-05）：告警分母必须排除「从未激活」的设备。
+        // 只有一台新柜机、还没通过心跳时，count=1/online=0 会被 DeviceAllOffline 判成
+        // 「全部设备离线」critical，而且永远不会自愈（同一台设备从没上线过）。
+        // activated 口径 = last_heartbeat_at 非空；为 0 时两条离线告警都不应成立。
+        registry.gauge("cabinet.devices.activated.count", devicesActivated);
         this.recognitionConfidence = DistributionSummary.builder("cabinet.recognition.confidence")
                 .description("平台采纳的识别结果整体置信度分布（0–1），按需人工复核率一起看")
                 .baseUnit("ratio")
@@ -81,6 +88,7 @@ public class CabinetMetrics {
     public void refreshDeviceGauges(DeviceInfoMapper deviceRepository) {
         devicesTotal.set(deviceRepository.count());
         devicesOnline.set(deviceRepository.countByOnlineStatus("ONLINE"));
+        devicesActivated.set(deviceRepository.countActivated());
         if (expectedFirmware == null || expectedFirmware.isBlank()) {
             edgeFirmwareOutdated.set(-1);
         } else {

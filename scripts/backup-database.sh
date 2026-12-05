@@ -77,9 +77,16 @@ if [ -f "$STATE_FILE" ]; then
   fi
 fi
 
-log "pg_dump container=$PG_CONTAINER db=$PG_DB -> $FINAL_FILE"
-docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc --no-owner > "$TMP_FILE" \
-  || die "pg_dump exited non-zero —— 备份未生成（严禁吞错继续）"
+log "pg_dump db=$PG_DB -> $FINAL_FILE"
+# MA-448（2026-12-05）：DB_URL 直连优先（托管 PG 场景）。容器模式保留为默认回退。
+if [ -n "${DB_URL:-}" ]; then
+  command -v pg_dump >/dev/null 2>&1 || die "设了 DB_URL 但宿主无 pg_dump，无法直连备份"
+  pg_dump "$DB_URL" -Fc --no-owner > "$TMP_FILE" \
+    || die "pg_dump(DB_URL) exited non-zero —— 备份未生成（严禁吞错继续）"
+else
+  docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc --no-owner > "$TMP_FILE" \
+    || die "pg_dump exited non-zero —— 备份未生成（严禁吞错继续）"
+fi
 
 SIZE="$(stat -c%s "$TMP_FILE" 2>/dev/null || stat -f%z "$TMP_FILE")"
 [ "$SIZE" -ge 1024 ] || die "pg_dump 产物仅 ${SIZE} 字节，疑似空库/失败 —— 拒绝入库备份集"

@@ -109,9 +109,11 @@ groups:
           description: "履约核心指标恶化，建议立即排查离线柜与 EMQX"
 
       - alert: DeviceOfflineRateHigh
+        # MA-439（2026-12-05）：分母改用 activated（曾上报过心跳的设备）。
+        # 用全量设备数会把「新柜机还没首次心跳」算成离线，对单机部署等于永久 100% 离线。
         expr: |
-          (cabinet_devices_count - cabinet_devices_online)
-          / (cabinet_devices_count > 0) > 0.2
+          (cabinet_devices_activated_count - cabinet_devices_online)
+          / (cabinet_devices_activated_count > 0) > 0.2
         for: 10m
         labels:
           severity: warning
@@ -125,7 +127,9 @@ groups:
           description: "离线率 {{ $value | humanizePercentage }}，请查看设备运维"
 
       - alert: DeviceAllOffline
-        expr: cabinet_devices_count > 0 and cabinet_devices_online == 0
+        # MA-439：只在「有已激活设备、但一台都不在线」时才算全离线。
+        # activated=0（还没有任何柜机完成首次心跳）不是故障，是部署初期。
+        expr: cabinet_devices_activated_count > 0 and cabinet_devices_online == 0
         for: 3m
         labels:
           severity: critical

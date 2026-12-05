@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -271,6 +272,8 @@ public class ScheduledTaskService {
         // R18-6 配套：登记「执行中」标志（finish finally 移除），心跳续租前校验——
         // 防止 finish 已收尾而心跳句柄晚到/漏 cancel 时把锁继续钉在续租上限。
         leaseHolders.put(taskKey, Thread.currentThread());
+        // 新一轮开始：清掉上一代可能残留的「失锁」标记（清理是幂等的）。
+        leaseAborted.remove(taskKey);
         CURRENT_TASK_KEY.set(taskKey);
         startLeaseHeartbeat(taskKey, leaseSeconds, Thread.currentThread().getId());
         LAST_SKIP_REASON.remove();
@@ -309,6 +312,8 @@ public class ScheduledTaskService {
             holder.interrupt();
             leaseHolders.remove(taskKey, holder);
         }
+        // MA-435：记下「本代失锁」，让 finish 把这一轮的结果标成不可信。
+        leaseAborted.add(taskKey);
         cancelLeaseHeartbeat(taskKey);
         log.error("任务锁已终止 task={} reason={} —— 已中断持锁线程，防止继续产生副作用", taskKey, reason);
     }
@@ -360,7 +365,19 @@ public class ScheduledTaskService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finish(String taskKey, String result, String message, long startNanos) {
-        if (RESULT_FAILED.equalsIgnoreCase(result) && meterRegistry != null) {
+        // MA-435：本轮已判定失锁时，任务体仍可能带着「成功」回来 —— 强制改写为 FAILED，
+        // 避免调度台显示一条两个实例都成功、实际却不可信的记录。
+        String effectiveResult = result;
+        String effectiveMessage = message;
+        if (leaseAborted.remove(taskKey)) {
+            effectiveResult = RESULT_FAILED;
+            effectiveMessage = (message == null || message.isBlank())
+                    ? "锁已丢失：本轮执行被中断，结果不可信"
+                    : "锁已丢失：本轮结果不可信（原报：" + message + "）";
+            log.error("任务在失锁后汇报结果，按不可信处理 task={} 原结果={} msg={}",
+                    taskKey, result, effectiveMessage);
+        }
+        if (RESULT_FAILED.equalsIgnoreCase(effectiveResult) && meterRegistry != null) {
             meterRegistry.counter(FAILURE_COUNTER, "task_key", taskKey).increment();
         }
         try {
@@ -368,8 +385,8 @@ public class ScheduledTaskService {
             if (row != null) {
                 Instant now = Instant.now();
                 row.setLastRunAt(now);
-                row.setLastResult(result);
-                row.setLastMessage(truncate(defaultMessage(result, message), 500));
+                row.setLastResult(effectiveResult);
+                row.setLastMessage(truncate(defaultMessage(effectiveResult, effectiveMessage), 500));
                 row.setLastDurationMs(Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L));
                 row.setUpdatedAt(now);
                 taskRepository.save(row);
@@ -402,6 +419,19 @@ public class ScheduledTaskService {
      *  心跳每轮校验「仍是同一线程 且 该线程仍存活」，任一不成立立即停租 ——
      *  线程已终止还给锁续租，等于替一个不存在的执行者把锁钉死。 */
     private final Map<String, Thread> leaseHolders = new ConcurrentHashMap<>();
+    /**
+     * MA-435（2026-12-05）：本代已被判定「锁丢失」的 taskKey。
+     *
+     * <p>背景：失锁处理已是「interrupt 持锁线程 + 停心跳」（{@link #stopLeaseAndInterrupt}），
+     * 长任务在批间调用 {@link #ensureLeaseHeld()} 自停。但任务体若在**最后一个批间检查之后**
+     * 才写完副作用（或不检查中断），调度入口仍会带着「成功」来 {@link #finish} ——
+     * 台账上就成了「两个实例都成功」，与真正发生的事不符。
+     *
+     * <p>因此把「失锁」记为一次性的标记：{@code finish} 读到它时把结果强制改写为 FAILED
+     * 并保留原文，让运维在调度台看到「这轮不可信」而不是一条假的 SUCCESS。
+     * 标记由 {@code tryBegin}（新一轮开始）与 {@code finish}（收尾）清除，不会跨轮残留。
+     */
+    private final Set<String> leaseAborted = ConcurrentHashMap.newKeySet();
 
     /** 心跳续租的前置结论。抽成独立判据是为了能直接单测三种终止形态，
      *  而不是靠 sleep 等心跳线程跑一轮（那种测试必然不稳）。 */

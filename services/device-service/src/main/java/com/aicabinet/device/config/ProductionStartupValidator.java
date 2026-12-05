@@ -50,16 +50,14 @@ public class ProductionStartupValidator {
             log.warn("device-service staging mode — MQTT TLS check skipped");
             return;
         }
-        if (mqttProperties.broker() != null && mqttProperties.broker().startsWith("tcp://")) {
-            // 2026-10-13 生产首启调整：P2-10 的 TLS truststore 供给链未落地，且当前无任何柜机
-            // 经 MQTT 接入（将邑柜走 WS 网关），设备接入前必须补齐 TLS 并删除本豁免。
-            // 显式豁免开关默认缺省=仍硬拒绝，fail-loud 不变。
-            if (!"true".equalsIgnoreCase(environment.getProperty("MQTT_ALLOW_TCP", ""))) {
-                throw new IllegalStateException("Production MQTT must use ssl:// broker URL "
-                        + "(or set MQTT_ALLOW_TCP=true explicitly for the pre-device TLS transition)");
-            }
-            log.warn("MQTT_ALLOW_TCP=true —— 生产 MQTT 暂走明文 tcp://（compose 内网、当前无柜机经 MQTT 接入）；"
-                    + "设备接入前必须落地 TLS truststore 供给链（审计 P2-10）并删除本豁免");
+        if (mqttProperties.broker() != null
+                && mqttProperties.broker().trim().toLowerCase().startsWith("tcp://")) {
+            // MA-440（2026-12-05）：TCP 豁免已撤。此前 2026-10-13 留了 MQTT_ALLOW_TCP=true 的
+            // 过渡开关（当时 TLS truststore 供给链未落地、无柜机经 MQTT 接入）。现在 8883 TLS
+            // 全链已通（后端 pub/evt 两个连接常驻、证书由 Let's Encrypt 续期 hook 维护），
+            // 继续保留开关只会给「broker URL 被改回 tcp://」留后门，故直接硬拒绝。
+            throw new IllegalStateException("Production MQTT must use ssl:// broker URL "
+                    + "(plaintext tcp:// is no longer permitted; MA-440 removed the transition opt-out)");
         }
         if (!mqttProperties.hasCredentials()) {
             throw new IllegalStateException("Production requires MQTT username/password");

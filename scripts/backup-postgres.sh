@@ -80,7 +80,17 @@ TS="$(date +%Y%m%d-%H%M%S)"
 OUT="$BACKUP_DIR/aicabinet-$TS.dump"
 TMP="$OUT.tmp"
 
-docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$TMP"
+# MA-448（2026-12-05）：支持托管 PG / 直连模式。
+#   DB_URL=postgresql://user:pass@host:5432/db 时用宿主 pg_dump 直连（不依赖本机 docker/容器名），
+#   这是切到云托管 PG 后唯一可行的路径——原实现固定 docker exec 本机容器，托管形态直接失效。
+#   密码含特殊字符时不要写进 URL，改用 PGPASSWORD 环境变量。
+if [ -n "${DB_URL:-}" ]; then
+  command -v pg_dump >/dev/null 2>&1 \
+    || { alert CRITICAL "设了 DB_URL 但宿主无 pg_dump，无法直连备份"; exit 1; }
+  pg_dump "$DB_URL" -Fc --no-owner > "$TMP"
+else
+  docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$TMP"
+fi
 
 SIZE=$(wc -c < "$TMP")
 if [ "$SIZE" -lt "$MIN_BYTES" ]; then

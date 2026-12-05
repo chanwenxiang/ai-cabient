@@ -111,8 +111,7 @@ services:
       SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.production}
       SPRING_DATA_REDIS_SSL_ENABLED: ${REDIS_SSL:-false}
-      # P2-10 过渡豁免（2026-10-13）：true=允许明文 tcp://（设备接入前必须落地 TLS 并删除）
-      MQTT_ALLOW_TCP: ${MQTT_ALLOW_TCP:-}
+      # MA-440（2026-12-05）：TCP 豁免已撤——变量不再透传，启动校验器也不再读它。
       # 生产要求每部署唯一 clientId（validator 硬校验，缺省 device-service 会被拒）
       MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:?set MQTT_CLIENT_ID (unique per deployment) in .env.production}
 
@@ -182,6 +181,10 @@ services:
       EMQX_AUTHORIZATION__SOURCES__1__TYPE: file
       EMQX_AUTHORIZATION__SOURCES__1__ENABLE: "true"
       EMQX_AUTHORIZATION__SOURCES__1__PATH: /opt/emqx/etc/aicabinet-acl.conf
+      # MA-440（2026-12-05）：生产关闭明文 MQTT listener。设备/后端只有 8883 TLS 一条通道；
+      # 端口映射里对应的 1883 也已删除。此前「TCP 1883 仅供不支持 TLS 的柜机过渡」的
+      # 前提已不成立（在网柜机走将邑 WS，后端两个 MQTT 连接均 ssl://）。
+      EMQX_LISTENERS__TCP__DEFAULT__ENABLE: "false"
       EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE: /opt/emqx/etc/certs/aicabinet/fullchain.pem
       EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE: /opt/emqx/etc/certs/aicabinet/privkey.pem
       EMQX_NODE_COOKIE: ${EMQX_NODE_COOKIE:?set a strong random EMQX_NODE_COOKIE in .env.production}
@@ -197,11 +200,10 @@ services:
       - /etc/aicabinet/tls/${EMQX_TLS_DOMAIN:-cabinet.easygovm.com}:/opt/emqx/etc/certs/aicabinet:ro
     ports:
       # 审计 P2-11：显式端口策略（原缺省=继承 base 层回环，真机接入必然手改、无门禁看护）。
-      # 设备 MQTT：TCP 1883 仅供不支持 TLS 的柜机过渡——绑业务网卡（env 可覆盖绑定地址）；
+      # MA-440（2026-12-05）：明文 1883 映射已删除，listener 也已关闭——只剩 8883 TLS。
       # TLS 8883 使用 cabinet.easygovm.com 的 Let’s Encrypt 证书；设备客户端仍需按实际接入方式配置信任与主机名。
       # Dashboard 18083 只许回环（运维本机访问，绝不暴露）。
       # 轮换提醒（P1-6）：改凭据后必须 up -d --force-recreate emqx，restart 不会重导 bootstrap。
-      - "${EMQX_MQTT_BIND:-127.0.0.1}:${EMQX_MQTT_PORT:-11883}:1883"
       - "${EMQX_MQTT_TLS_BIND:-127.0.0.1}:${EMQX_MQTT_TLS_PORT:-18883}:8883"
       - "127.0.0.1:${EMQX_DASHBOARD_PORT:-18083}:18083"
     logging:

@@ -10,8 +10,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.env.Environment;
 
 /**
- * 钉住 device 生产门禁的 MQTT TLS 豁免开关（2026-10-13 生产首启调整）：
- * tcp:// 默认仍硬拒绝；显式 MQTT_ALLOW_TCP=true 才放行（P2-10 TLS 落地前的过渡，fail-loud 不变）。
+ * 钉住 device 生产门禁的 MQTT 协议约束。
+ *
+ * <p>2026-12-05（MA-440）：TCP 豁免已撤。8883 TLS 全链已在生产实测通过（后端 pub/evt 两个
+ * 连接常驻），继续保留 {@code MQTT_ALLOW_TCP} 等于给「哪天 broker URL 被改回 tcp://」留后门。
+ * 现在无论是否设置该变量，prod 只接受 {@code ssl://}。
  */
 class DeviceProductionValidatorMqttTcpGateTest {
 
@@ -41,15 +44,30 @@ class DeviceProductionValidatorMqttTcpGateTest {
                 .hasMessageContaining("ssl://");
     }
 
+    /**
+     * 撤豁免的负向钉：即使部署环境里还留着历史变量 {@code MQTT_ALLOW_TCP=true}，
+     * 也不能放行明文 broker——否则「撤豁免」只是改了个字面量。
+     */
     @Test
-    void prodTcpBrokerAllowedWithExplicitOptOut() {
+    void prodTcpBrokerRejectedEvenWhenLegacyOptOutVariableIsSet() {
         ProductionStartupValidator v = build("tcp://emqx:1883", "true");
-        assertThatCode(v::validateProductionConfig).doesNotThrowAnyException();
+        assertThatThrownBy(v::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ssl://");
     }
 
     @Test
     void prodSslBrokerNeverRequiresOptOut() {
         ProductionStartupValidator v = build("ssl://emqx:8883", "");
         assertThatCode(v::validateProductionConfig).doesNotThrowAnyException();
+    }
+
+    /** URL 带大写/前后空格也算 tcp：判定用 trim + regionMatches，避免「tcp:// 」绕过。 */
+    @Test
+    void prodTcpBrokerWithLeadingSpaceIsRejected() {
+        ProductionStartupValidator v = build("  tcp://emqx:1883", "");
+        assertThatThrownBy(v::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ssl://");
     }
 }

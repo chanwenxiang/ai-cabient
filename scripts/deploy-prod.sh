@@ -373,16 +373,20 @@ esac
 echo "✅ admin 入口 $IDX_JS = 200；业务 API = 200；校验文件 /o = $OTXT、根 = $OHTML；jiangyi 探针 = $JY"
 REMOTE3
 
-echo "── [6b/7] 公网端到端探针（宿主 nginx 层，warn-only）──"
-# 宿主 nginx vhost 手写于服务器、不在仓库（2026-11-19 备忘「建议纳入 infra/」）；
-# 该层失败不回滚容器（容器层已验），但要打出来让人工核对 vhost。
+echo "── [6b/7] 公网端到端探针（宿主 nginx 层，硬失败）──"
+# 宿主 nginx vhost 自 2026-12-05 起入库：infra/gateway/host-nginx-cabinet.easygovm.com.conf
+# （MA-446）。本段从 warn-only 改为**硬失败**：公网入口是用户实际访问的那一层，
+# 它坏了却「部署成功」会让人误以为已经上线可用。
 PUB="https://cabinet.easygovm.com"
+PUB_HDR=$(curl -sI --max-time 15 "$PUB/o/aHNmrbOhxm.txt" 2>/dev/null || true)
 PUB_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$PUB/o/aHNmrbOhxm.txt" || echo 000)
-if [ "$PUB_CODE" = "200" ]; then
-  echo "✅ 公网校验文件 $PUB/o/aHNmrbOhxm.txt = 200"
-else
-  echo "⚠️ 公网 $PUB/o/aHNmrbOhxm.txt → $PUB_CODE（宿主 nginx 层问题，容器层已 200；请人工核对 vhost）"
+[ "$PUB_CODE" = "200" ] || { echo "❌ 公网 $PUB/o/aHNmrbOhxm.txt → $PUB_CODE（容器层已 200，宿主 nginx 层失败；核对 vhost）"; exit 1; }
+# HSTS 缺失 = 浏览器可能退回不可升级的明文会话；版本号泄露 = 给攻击者省一步指纹识别。
+echo "$PUB_HDR" | grep -qi '^strict-transport-security:' || { echo "❌ 公网缺 Strict-Transport-Security（vhost 未加载或安全头被删）"; exit 1; }
+if echo "$PUB_HDR" | grep -qi '^server: nginx/[0-9]'; then
+  echo "❌ 公网响应泄露 nginx 版本（server_tokens 未关）"; exit 1
 fi
+echo "✅ 公网校验文件 = 200，HSTS 在位，server_tokens 已关"
 
 echo "── [7/7] 完成 ──"
 echo "✅ 生产已部署 $SHA_SHORT；服务器归档与 .tmp 本地归档可手动清理"

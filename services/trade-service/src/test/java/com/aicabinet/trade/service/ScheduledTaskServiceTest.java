@@ -238,4 +238,55 @@ class ScheduledTaskServiceTest {
         assertEquals(ScheduledTaskService.RenewalGuard.STOP_THREAD_DEAD,
                 ScheduledTaskService.inspectRenewalGuard(dead, dead.getId()));
     }
+
+    /**
+     * MA-435：失锁后任务体仍可能带着「成功」回来。finish 必须把它改写成 FAILED 并保留原文，
+     * 否则调度台会显示两个实例都成功，而实际这一轮的结果已不可信。
+     */
+    @Test
+    void finish_forcesFailedWhenLeaseWasAborted() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("x");
+        when(mapper.findByIdForUpdate("x")).thenReturn(java.util.Optional.of(row));
+
+        ScheduledTaskService svc = service(false);
+        // 模拟心跳判定 LOST：这里 holder 不在 map 里，不会真的 interrupt 当前线程。
+        svc.stopLeaseAndInterrupt("x", Thread.currentThread().getId(), "LOST");
+
+        svc.finish("x", ScheduledTaskService.RESULT_SUCCESS, "处理 10 条", System.nanoTime());
+
+        assertEquals(ScheduledTaskService.RESULT_FAILED, row.getLastResult());
+        assertTrue(row.getLastMessage().contains("锁已丢失"), row.getLastMessage());
+        assertTrue(row.getLastMessage().contains("处理 10 条"), "原文必须保留以便排障");
+    }
+
+    /** 未失锁时 finish 行为不变：这条用例防「加了改写后把所有成功都判红」。 */
+    @Test
+    void finish_keepsSuccessWhenNoLeaseAbort() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("y");
+        when(mapper.findByIdForUpdate("y")).thenReturn(java.util.Optional.of(row));
+
+        service(false).finish("y", ScheduledTaskService.RESULT_SUCCESS, "ok", System.nanoTime());
+
+        assertEquals(ScheduledTaskService.RESULT_SUCCESS, row.getLastResult());
+        assertEquals("ok", row.getLastMessage());
+    }
+
+    /** 失锁标记是一次性的：同一 taskKey 收尾后，下一轮成功不得再被改写。 */
+    @Test
+    void finish_abortFlagIsSingleUse() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("z");
+        when(mapper.findByIdForUpdate("z")).thenReturn(java.util.Optional.of(row));
+
+        ScheduledTaskService svc = service(false);
+        svc.stopLeaseAndInterrupt("z", Thread.currentThread().getId(), "MAX_RENEWALS");
+        svc.finish("z", ScheduledTaskService.RESULT_SUCCESS, "first", System.nanoTime());
+        assertEquals(ScheduledTaskService.RESULT_FAILED, row.getLastResult());
+
+        svc.finish("z", ScheduledTaskService.RESULT_SUCCESS, "second", System.nanoTime());
+        assertEquals("second", row.getLastMessage());
+        assertEquals(ScheduledTaskService.RESULT_SUCCESS, row.getLastResult());
+    }
 }
