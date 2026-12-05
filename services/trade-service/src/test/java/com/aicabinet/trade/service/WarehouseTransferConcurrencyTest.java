@@ -29,13 +29,17 @@ class WarehouseTransferConcurrencyTest {
     @Mock private PermissionService permissionService;
     @Mock private AdminAuditService auditService;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private com.aicabinet.trade.mapper.WarehouseMovementMapper movementMapper;
+    @Mock private com.aicabinet.trade.mapper.InventoryWriteOffMapper writeOffMapper;
+    @Mock private com.aicabinet.trade.mapper.SkuCatalogMapper skuCatalogMapper;
 
     private WarehouseTransferService service;
 
     @BeforeEach
     void setUp() {
         service = new WarehouseTransferService(orderMapper, lineMapper, warehouseMapper,
-                warehouseService, permissionService, auditService, distributedLockService, null);
+                warehouseService, permissionService, auditService, distributedLockService,
+                movementMapper, writeOffMapper, skuCatalogMapper, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 

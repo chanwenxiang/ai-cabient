@@ -4,9 +4,15 @@ import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.dto.CreateWarehouseTransferRequest;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.WarehouseTransferDto;
+import com.aicabinet.trade.domain.InventoryWriteOff;
+import com.aicabinet.trade.domain.SkuCatalog;
+import com.aicabinet.trade.domain.WarehouseMovement;
 import com.aicabinet.trade.domain.WarehouseTransferLine;
 import com.aicabinet.trade.domain.WarehouseTransferOrder;
+import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
+import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
+import com.aicabinet.trade.mapper.WarehouseMovementMapper;
 import com.aicabinet.trade.mapper.WarehouseTransferLineMapper;
 import com.aicabinet.trade.mapper.WarehouseTransferOrderMapper;
 import com.aicabinet.trade.util.BizIds;
@@ -33,6 +39,12 @@ public class WarehouseTransferService {
     private final PermissionService permissionService;
     private final AdminAuditService auditService;
     private final DistributedLockService distributedLockService;
+    /** 审计 2026-12 §11 P2 #2：在途损耗补写库存流水。 */
+    private final WarehouseMovementMapper movementMapper;
+    /** 审计 2026-12 §11 P2 #2：在途损耗进报损台账（inventory_write_off），可挂索赔。 */
+    private final InventoryWriteOffMapper writeOffMapper;
+    /** 货值口径与报损链路一致：SKU 当前进价（purchase_cost_cents）× 损耗量。 */
+    private final SkuCatalogMapper skuCatalogMapper;
     private final WarehouseTransferService self;
 
     public WarehouseTransferService(WarehouseTransferOrderMapper orderMapper,
@@ -42,6 +54,9 @@ public class WarehouseTransferService {
                                     PermissionService permissionService,
                                     AdminAuditService auditService,
                                     DistributedLockService distributedLockService,
+                                    WarehouseMovementMapper movementMapper,
+                                    InventoryWriteOffMapper writeOffMapper,
+                                    SkuCatalogMapper skuCatalogMapper,
                                     @Lazy WarehouseTransferService self) {
         this.orderMapper = orderMapper;
         this.lineMapper = lineMapper;
@@ -50,6 +65,9 @@ public class WarehouseTransferService {
         this.permissionService = permissionService;
         this.auditService = auditService;
         this.distributedLockService = distributedLockService;
+        this.movementMapper = movementMapper;
+        this.writeOffMapper = writeOffMapper;
+        this.skuCatalogMapper = skuCatalogMapper;
         this.self = self;
     }
 
@@ -219,6 +237,9 @@ public class WarehouseTransferService {
             line.setLossReason(res.lossReason());
             line.setLossNote(r == null ? null : blankToNull(r.lossNote()));
             lineMapper.updateById(line);
+            if (res.loss() > 0) {
+                recordTransferLoss(order, line, res, operatorId);
+            }
         }
         order.setStatus("RECEIVED");
         order.setReceivedAt(Instant.now());
@@ -230,6 +251,83 @@ public class WarehouseTransferService {
 
     /** V314 收货登记：每行可填实收/ 损耗/ 原因；未登记的行按「全部到齐」。 */
     public record ReceiveCommand(java.util.List<ReceiveLine> lines) {}
+
+    /**
+     * 审计 2026-12 §11 P2 #2（成因）：此前在途损耗只落在调拨行（loss_qty/loss_reason），
+     * 既无库存流水也无报损台账，货值无处可挂 → 责任方索赔没有任何账面依据。
+     * 现在收货时对每个有损耗的行做两件事：
+     * <ol>
+     *   <li>写两条 {@code warehouse_movement} 流水（调入仓账面）：
+     *   {@code TRANSFER_LOSS_ARRIVAL +loss}（按发运口径「到货」的对冲行）与
+     *   {@code TRANSFER_LOSS -loss}（损耗核销）。两条净和为 0——损耗量在发运时已随
+     *   TRANSFER_OUT 从调出仓扣掉，调入仓余额本就不含这批货，
+     *   流水净和 0 与余额变动 0 一致，因此「期初+Σ流水=余额」巡检
+     *   （DataConsistencyService.checkWarehouseLedgerConsistency）不会因此翻红；
+     *   同时 TRANSFER_IN 累计口径等于发运量，流水可完整复原「发了多少、到了多少、损了多少」。</li>
+     *   <li>落 {@code inventory_write_off} 报损台账（warehouseId=调入仓、binId=null——
+     *   货未落到任何货位；reason 按损耗原因受控归一到 EXPIRED/DAMAGED/THEFT/OTHER；
+     *   costCents 与报损链路同口径 = SKU 当前进价 × 损耗量）。台账有了 cost 与
+     *   claim 字段，责任方（承运方/供应商）索赔才有挂账入口；claimNo/claimAmountCents
+     *   留空由人工在追责认定时补登（与 V311 语义一致：null=尚未认定）。</li>
+     * </ol>
+     */
+    private void recordTransferLoss(WarehouseTransferOrder order, WarehouseTransferLine line,
+                                    TransferLossValidator.Result res, Long operatorId) {
+        String wh = order.getToWarehouseId();
+        String refId = String.valueOf(order.getTransferId());
+        // 符号口径（与 WarehouseTransferLossLedgerTest 对齐）：ARRIVAL=「发运应收」正数对冲，
+        // LOSS=「损耗核销」负数——两条净和为 0（发运时调出仓已扣，调入仓账面本就不含这批），
+        // 损耗在报表上读作「损失 10 件」而不是正数。
+        saveLossMovement(wh, line, -res.loss(), "TRANSFER_LOSS", refId, operatorId);
+        saveLossMovement(wh, line, res.loss(), "TRANSFER_LOSS_ARRIVAL", refId, operatorId);
+
+        int loss = res.loss();
+        Integer unitCost = skuCatalogMapper.findById(line.getSkuId())
+                .map(SkuCatalog::getPurchaseCostCents)
+                .orElse(null);
+        String reason = writeOffReasonFor(res.lossReason());
+        InventoryWriteOff entry = new InventoryWriteOff();
+        // 在途损耗不属于任何设备/货位：device_id 与 bin_id 均为 null，
+        // warehouse_id 指向调入仓 —— ck_write_off_location 只要求 device/warehouse 恰好一边非空。
+        entry.setWarehouseId(wh);
+        entry.setSkuId(line.getSkuId());
+        entry.setBatchNo(line.getBatchNo());
+        entry.setQuantity(loss);
+        entry.setReason(reason);
+        entry.setReasonCategory(com.aicabinet.common.constants.WriteOffReasonCategory.infer(reason));
+        // responsibleParty / claimNo / claimAmountCents 保持 null = 尚未认定，人工追责时补登。
+        entry.setCostCents(unitCost != null ? unitCost * loss : 0);
+        entry.setOperatorId(operatorId);
+        writeOffMapper.insert(entry);
+    }
+
+    private void saveLossMovement(String warehouseId, WarehouseTransferLine line, int deltaQty,
+                                  String movementType, String refId, Long operatorId) {
+        WarehouseMovement entity = new WarehouseMovement();
+        entity.setWarehouseId(warehouseId);
+        entity.setSkuId(line.getSkuId());
+        entity.setBatchNo(line.getBatchNo());
+        entity.setMovementType(movementType);
+        entity.setDeltaQty(deltaQty);
+        entity.setRefType("TRANSFER");
+        entity.setRefId(refId);
+        entity.setOperatorId(operatorId);
+        movementMapper.insert(entity);
+    }
+
+    /**
+     * 损耗原因（运营自由文本）→ 报损台账受控原因（EXPIRED/DAMAGED/THEFT/OTHER）。
+     * 精确命中白名单才透传，其余一律 OTHER —— 不猜，免得「丢了」被算成「破损」。
+     */
+    static String writeOffReasonFor(String lossReason) {
+        String normalized = lossReason == null ? "" : lossReason.trim().toUpperCase();
+        for (String allowed : java.util.List.of("EXPIRED", "DAMAGED", "THEFT", "OTHER")) {
+            if (allowed.equals(normalized)) {
+                return allowed;
+            }
+        }
+        return "OTHER";
+    }
 
     /** V314 单行收货登记。 */
     public record ReceiveLine(Long lineId, Integer receivedQty, Integer lossQty,
