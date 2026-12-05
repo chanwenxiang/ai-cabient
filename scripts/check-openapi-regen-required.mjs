@@ -231,6 +231,13 @@ export function schemaBlock(generated, name) {
 export function shapesOf(path, content) {
   const shapes = [];
   if (!content) return shapes;
+  // 🔴 P1-11（2026-12-05）：**配置类不是 API DTO**，不进 springdoc spec。
+  //
+  // 这条必须在 shapesOf 里（而不是只在主循环的 suspects 过滤里）：record 的每个分量都会
+  // 生成一条 `{kind:'property'}`，而核对阶段是按**集合**比的 —— 主循环跳过该文件没用，
+  // 只要这里还产出 property，核对仍会报「openapi.ts 未覆盖 +property:allowAnySource」。
+  // 实测 openapi.ts 里 InternalApiProperties/allowAnySource 出现 0 次，结构上不可能覆盖。
+  if (/@ConfigurationProperties\b/.test(content)) return shapes;
   if (isController(path)) {
     for (const m of content.matchAll(MAPPING_PATH)) {
       if (m[1].startsWith('/')) shapes.push({ kind: 'path', value: m[1] });
@@ -372,9 +379,17 @@ async function main() {
     // docs/JIANGYI_INTERFACE_CHECKLIST.md（对照 smali/真机报文），不在 openapi.ts；
     // CI 权威校验起的也是 trade jar。
     if (path.startsWith('services/jiangyi-gateway/')) continue;
+    const src = await javaSource(path);
+    // 🔴 P1-11（2026-12-05）：**配置类不是 API DTO**。
+    //
+    // isDto 的第三条判据 `^services/common/.*\.java$` 把 common 下**所有** Java 文件都算 DTO，
+    // 于是 `@ConfigurationProperties` 的 record（如 InternalApiProperties 加 allowAnySource 分量）
+    // 被判成「API 形状改动」，要求重生成 openapi.ts —— 而实测 openapi.ts 里
+    // `InternalApiProperties`/`allowAnySource` 出现 **0 次**（配置类不进 springdoc spec），
+    // 形状改动在生成物里**结构上不可能找到对应物** ⇒ 该提交恒红、且重生成也救不了。
+    if (!isController(path) && /@ConfigurationProperties\b/.test(src)) continue;
     const diff = await diffText(path);
     if (!diff) continue;
-    const src = await javaSource(path);
     const hit = pickShapeHitSigned(path, changedContentLinesWithSign(diff), src);
     if (hit)
       suspects.push({

@@ -508,6 +508,45 @@ public class DemoController {
     /无 API 形状改动/.test(r.stdout),
     r.stdout.slice(0, 200)
   );
+  // 🔴 P1-11（2026-12-05）：**配置类不是 API DTO** —— 加分量不该要求重生成 openapi.ts。
+  //
+  // 回归形态：isDto 的 `^services/common/.*\.java$` 把 common 下所有 Java 都算 DTO，
+  // 于是 `@ConfigurationProperties` record 加一个开关字段就被判成「API 形状改动」；
+  // 而配置类不进 springdoc spec（实测 openapi.ts 里 InternalApiProperties 出现 0 次），
+  // 形状改动在生成物里结构上不可能找到对应物 ⇒ 该提交恒红、重生成也救不了。
+  //
+  // 本用例钉的是**正向**：两版都带 @ConfigurationProperties ⇒ 不告警。
+  // **负向**（去掉排除即红）用真实文件手工验证过，未做成合成用例：
+  //   cp 正确版 → 删掉两处排除 → `--range origin/dev...HEAD` 得 exit=1 且报
+  //   「+property:allowAnySource」（与 preflight 原始报错逐字一致）→ 还原得 OK。
+  // 合成样本难以复现「净差为空」那条分支的红，硬做会让用例变成假锚点。
+  //
+  // 本用例钉的是**正向**：两版都带 @ConfigurationProperties ⇒ 不告警。
+  // **负向**（去掉排除即红）用真实文件手工验证过，未做成合成用例：
+  //   cp 正确版 → 删掉两处排除 → `--range origin/dev...HEAD` 得 exit=1 且报
+  //   「+property:allowAnySource」（与 preflight 原始报错逐字一致）→ 还原得 OK。
+  // 合成样本难以复现「净差为空」那条分支的红，硬做会让用例变成假锚点。
+  const CFG_PATH =
+    'services/common/common-core/src/main/java/com/aicabinet/common/security/DemoProps.java';
+  const CFG_A = [
+    'package com.aicabinet.common.security;',
+    '',
+    'import org.springframework.boot.context.properties.ConfigurationProperties;',
+    '',
+    '@ConfigurationProperties(prefix = "demo")',
+    'public record DemoProps(',
+    '        String key',
+    ') {}',
+    ''
+  ].join('\n');
+  const CFG_B = CFG_A.replace('String key', 'String key,\n        boolean allowAnySource');
+  check('前置：配置类两版确实差一个分量', CFG_A !== CFG_B);
+  await freshRepo({ [CFG_PATH]: CFG_A }, { [CFG_PATH]: CFG_B });
+  await commit();
+  check(
+    'P1-11 配置类加分量 ⇒ 不告警（@ConfigurationProperties 不进 spec）',
+    (await runGate({ OPENAPI_BASE_REF: 'HEAD~1' })).status === 0
+  );
 } catch (err) {
   failures++;
   console.error(`  RED  自测脚手架抛异常：${err && err.message}`);
