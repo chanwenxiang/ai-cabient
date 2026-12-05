@@ -130,7 +130,7 @@
     "check:revenue-split-status-single-source": "node scripts/check-revenue-split-status-single-source.mjs",
     "check:p0-invariants": "node scripts/check-p0-invariants.mjs",
     "check:p0-invariants-negative": "node scripts/check-p0-invariants.mjs --self-test",
-    "check:revenue-split-status-single-source-negative": "node scripts/check-revenue-split-status-single-source.mjs --self-test",
+    "check:revenue-split-status-single-source-negative": "node scripts/check-revenue-split-status-single-source.test.mjs",
     "check:uat-consumers": "node scripts/check-uat-consumers.mjs",
     "check:uat-selectors": "node scripts/check-uat-selectors.test.mjs && node scripts/check-uat-selectors.mjs",
     "check:device-code-input": "node scripts/check-device-code-input.mjs",

@@ -34,6 +34,16 @@ try {
   writeFileSync(seed, src);
   await expectRed('check-xxl-job-wiring.mjs', sb.root, '接线不一致');
   checks++;
+
+  // 注入：头注释的 mysql 导入命令缺 --default-character-set=utf8mb4（P2-94）
+  // 成因：容器内 LANG 常为 C/POSIX ⇒ 客户端按 latin1 发送、服务端列是 utf8mb4 ⇒
+  // 每个 UTF-8 字节被当 latin1 字符存一遍 = double-encode 乱码（活库实测 39/40 条 job_desc 中招）。
+  // 先恢复上一步注入的 cron，再单变量验证这条判据（否则两处缺陷混在一起、红因不可归）。
+  let src2 = readFileSync(seed, 'utf8').replace("'0 0/15 1 * 1 ?'", "'0 0/15 * * * ?'");
+  src2 = src2.replace(/--default-character-set=utf8mb4\s*/g, '');
+  writeFileSync(seed, src2);
+  await expectRed('check-xxl-job-wiring.mjs', sb.root, 'utf8mb4');
+  checks++;
 } finally {
   /* 沙箱留给系统清理 */
 }
