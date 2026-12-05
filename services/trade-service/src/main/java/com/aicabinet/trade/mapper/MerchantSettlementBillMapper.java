@@ -2,6 +2,7 @@ package com.aicabinet.trade.mapper;
 
 import com.aicabinet.trade.domain.MerchantSettlementBill;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.LocalDate;
@@ -10,6 +11,38 @@ import java.util.List;
 
 @Mapper
 public interface MerchantSettlementBillMapper extends BaseTradeMapper<MerchantSettlementBill> {
+
+    /**
+     * 重建写入 = 原子 upsert（审计 §10#62）。
+     *
+     * <p>为什么不是「insert → catch DuplicateKeyException → update」：在 PostgreSQL 里唯一键冲突
+     * 会把调用方事务打成 aborted（25P02），后续语句全部失败——整月回滚、静默不出账，正是本条要修
+     * 的现象（同款教训见 {@code RefundFlowMapper#insertIgnore}）。撞键必须在 SQL 内消化。</p>
+     *
+     * <p>CONFIRMED 行由 {@code DO UPDATE ... WHERE status <> 'CONFIRMED'} 挡住（F5 冻结语义不变，
+     * 且 status/confirmed_at 一律不被覆盖）。</p>
+     *
+     * @return 1=本次插入或刷新；0=CONFIRMED 已冻结、未改动
+     */
+    @Insert("""
+            INSERT INTO merchant_settlement_bill (merchant_id, period_month, bill_no, status, order_count,
+                                                  gross_cents, platform_cents, merchant_cents, settled_cents,
+                                                  pending_cents, failed_count, computed_at)
+            VALUES (#{merchantId}, #{periodMonth}, #{billNo}, 'PENDING', #{orderCount},
+                    #{grossCents}, #{platformCents}, #{merchantCents}, #{settledCents},
+                    #{pendingCents}, #{failedCount}, #{computedAt})
+            ON CONFLICT (merchant_id, period_month) DO UPDATE SET
+                order_count = EXCLUDED.order_count,
+                gross_cents = EXCLUDED.gross_cents,
+                platform_cents = EXCLUDED.platform_cents,
+                merchant_cents = EXCLUDED.merchant_cents,
+                settled_cents = EXCLUDED.settled_cents,
+                pending_cents = EXCLUDED.pending_cents,
+                failed_count = EXCLUDED.failed_count,
+                computed_at = EXCLUDED.computed_at
+            WHERE merchant_settlement_bill.status <> 'CONFIRMED'
+            """)
+    int upsertSnapshot(MerchantSettlementBill row);
 
     /** 联合主键点查（实体无 @TableId，禁用 selectById）。 */
     default MerchantSettlementBill findByMerchantAndPeriod(String merchantId, LocalDate periodMonth) {

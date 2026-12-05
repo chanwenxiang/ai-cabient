@@ -39,12 +39,15 @@ public class OpsMerchantFeeLedgerController {
     private final MerchantFeeLedgerService feeLedgerService;
     private final AdminAuditService auditService;
     private final MerchantDailyIncomeNotifyScheduler feeScheduler;
+    private final com.aicabinet.trade.service.MerchantScopeService merchantScopeService;
 
     public OpsMerchantFeeLedgerController(MerchantFeeLedgerService feeLedgerService, AdminAuditService auditService,
-                                          MerchantDailyIncomeNotifyScheduler feeScheduler) {
+                                          MerchantDailyIncomeNotifyScheduler feeScheduler,
+                                          com.aicabinet.trade.service.MerchantScopeService merchantScopeService) {
         this.feeLedgerService = feeLedgerService;
         this.auditService = auditService;
         this.feeScheduler = feeScheduler;
+        this.merchantScopeService = merchantScopeService;
     }
 
     @Operation(summary = "台账列表（按商户/状态/费用类型过滤）")
@@ -67,7 +70,8 @@ public class OpsMerchantFeeLedgerController {
     @Operation(summary = "按日期重跑周期费用日扣（F-4 拍板：漏扣不自动补，人工带日期补跑）")
     @PostMapping("/rerun-daily-fees")
     @RequiresPermissions("ops:merchant-withdraw:adjust")
-    public ApiResponse<Map<String, Object>> rerunDailyFees(HttpServletRequest request, @RequestParam String feeDate) {
+    public ApiResponse<Map<String, Object>> rerunDailyFees(HttpServletRequest request, @RequestParam String feeDate,
+                                                           @RequestParam(required = false) Boolean confirmAll) {
         LocalDate date = parseFeeDate(feeDate);
         LocalDate today = LocalDate.now(ScheduleZones.ZONE);
         if (date.isAfter(today.minusDays(1))) {
@@ -79,10 +83,22 @@ public class OpsMerchantFeeLedgerController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "feeDate 回溯不得超过 " + RERUN_LOOKBACK_DAYS + " 天（久历史请走线下对账）");
         }
+        // 审计 §10#73：本接口是**全平台真扣**（逐商户 debitIfAbsentAllowNegative），原来只校验权限码，
+        // 任何持 ops:merchant-withdraw:adjust 的域受限账号点一下就能对全平台商户实扣费用。
+        // 两道闸（放在扣款前）：① 仅全域账号可执行；② 必须显式二次确认 confirmAll=true。
+        Long operatorId = operatorId(request);
+        if (!merchantScopeService.isGlobalScope(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "按日期重跑日扣是全平台动作，仅全域账号可执行；片区账请走线下对账");
+        }
+        if (!Boolean.TRUE.equals(confirmAll)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该操作会对全平台商户实扣当日周期费用，请带 confirmAll=true 二次确认");
+        }
         long charged = feeScheduler.rerunDailyFees(date);
         // MA-091：这条分支会经 debitIfAbsentAllowNegative **真扣商户钱包**，此前零归因
-        auditService.appendLog(operatorId(request), "MERCHANT_FEE_RERUN_DAILY", "MERCHANT_FEE_LEDGER",
-                date.toString(), "chargedCents=" + charged);
+        auditService.appendLog(operatorId, "MERCHANT_FEE_RERUN_DAILY", "MERCHANT_FEE_LEDGER",
+                date.toString(), "chargedCents=" + charged + ";confirmAll=" + confirmAll);
         return ApiResponse.ok(Map.of(
                 "feeDate", date.toString(),
                 "chargedCents", charged,

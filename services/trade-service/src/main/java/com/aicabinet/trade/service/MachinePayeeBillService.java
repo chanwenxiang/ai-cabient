@@ -90,14 +90,25 @@ public class MachinePayeeBillService {
         List<MachinePositionConfig> configs = configMapper.selectList(query);
         String billMonth = month.toString();
         int created = 0;
+        int failed = 0;
         for (MachinePositionConfig cfg : configs) {
             if (allowedDeviceIds != null && !allowedDeviceIds.contains(cfg.getDeviceId())) {
                 continue;
             }
-            created += upsertElectricBill(cfg, billMonth);
-            created += upsertShareBill(cfg, month, billMonth);
+            // 审计 §10#71：原实现整批无隔离——任一柜机配置异常（如 GMV 查询失败、撞唯一键的
+            // 竞态窗口）就中断循环，前面已出账、后面全无账，运营台只看到「出账笔数比柜机少」。
+            // 逐柜 try/catch：单柜失败记日志并继续，其余柜机照常出账（口径同日结批「单商户失败
+            // 不阻断全量」）。全批失败与否由日志与返回笔数体现，不再整批消失。
+            try {
+                created += upsertElectricBill(cfg, billMonth);
+                created += upsertShareBill(cfg, month, billMonth);
+            } catch (RuntimeException e) {
+                failed++;
+                log.error("machine payee bill generate failed deviceId={} month={}: {}",
+                        cfg.getDeviceId(), billMonth, e.toString());
+            }
         }
-        log.info("machine payee bills generated month={} count={}", billMonth, created);
+        log.info("machine payee bills generated month={} count={} failed={}", billMonth, created, failed);
         return created;
     }
 
@@ -105,12 +116,10 @@ public class MachinePayeeBillService {
         if (!"FIXED".equalsIgnoreCase(cfg.getElectricType()) || nvl(cfg.getElectricAmountCents()) <= 0) {
             return 0;
         }
-        if (exists(cfg.getDeviceId(), billMonth, "ELECTRIC")) {
+        if (existsActive(cfg.getDeviceId(), billMonth, "ELECTRIC")) {
             return 0;
         }
-        billMapper.insert(bill(cfg.getDeviceId(), billMonth, "ELECTRIC",
-                cfg.getElectricAmountCents(), null, cfg));
-        return 1;
+        return upsert(cfg.getDeviceId(), billMonth, "ELECTRIC", cfg.getElectricAmountCents(), null, cfg);
     }
 
     private int upsertShareBill(MachinePositionConfig cfg, YearMonth month, String billMonth) {
@@ -119,7 +128,7 @@ public class MachinePayeeBillService {
         if (bps <= 0) {
             return 0;
         }
-        if (exists(cfg.getDeviceId(), billMonth, "SHARE")) {
+        if (existsActive(cfg.getDeviceId(), billMonth, "SHARE")) {
             return 0;
         }
         Instant from = month.atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
@@ -132,16 +141,52 @@ public class MachinePayeeBillService {
         if (share <= 0) {
             return 0;
         }
-        billMapper.insert(bill(cfg.getDeviceId(), billMonth, "SHARE", share, gmv, cfg));
+        return upsert(cfg.getDeviceId(), billMonth, "SHARE", share, gmv, cfg);
+    }
+
+    /**
+     * 写入一行账单：无行则 insert；有 **VOID** 行则按本次配置重算并复活为 PENDING；
+     * 有 PENDING/SETTLED 行则跳过（幂等）。
+     *
+     * <p>审计 §10#71：唯一索引 (device_id, bill_month, fee_type) 决定了「作废后重出账」只能
+     * 复用同一行——原实现只有 insert，作废行会永久挡住该柜该账期（等于没有重算入口）。
+     * 复活时金额与 GMV 一律按当前配置重算，并把 remark 置空（旧作废原因不延续）。</p>
+     */
+    private int upsert(String deviceId, String billMonth, String feeType,
+                       long amountCents, Long gmvCents, MachinePositionConfig cfg) {
+        MachinePayeeBill existing = find(deviceId, billMonth, feeType);
+        if (existing == null) {
+            billMapper.insert(bill(deviceId, billMonth, feeType, amountCents, gmvCents, cfg));
+            return 1;
+        }
+        if (!"VOID".equalsIgnoreCase(existing.getStatus())) {
+            return 0;
+        }
+        existing.setAmountCents(amountCents);
+        existing.setGmvCents(gmvCents);
+        existing.setPayeeName(cfg.getPayeeName());
+        existing.setPayeePhone(cfg.getPayeePhone());
+        existing.setStatus("PENDING");
+        // ⚠️ updateById 跳过 null：remark/settledAt 不能靠 setNull 清空，这里改写成因文案
+        existing.setRemark("作废后按当前点位配置重算重新出账");
+        billMapper.updateById(existing);
+        log.info("machine payee bill revived from VOID deviceId={} month={} type={} amountCents={}",
+                deviceId, billMonth, feeType, amountCents);
         return 1;
     }
 
-    private boolean exists(String deviceId, String billMonth, String feeType) {
-        Long c = billMapper.selectCount(Wrappers.<MachinePayeeBill>lambdaQuery()
+    /** 存在未作废的同键行（PENDING/SETTLED）= 本账期已出过账，跳过。 */
+    private boolean existsActive(String deviceId, String billMonth, String feeType) {
+        MachinePayeeBill existing = find(deviceId, billMonth, feeType);
+        return existing != null && !"VOID".equalsIgnoreCase(existing.getStatus());
+    }
+
+    private MachinePayeeBill find(String deviceId, String billMonth, String feeType) {
+        return billMapper.selectOne(Wrappers.<MachinePayeeBill>lambdaQuery()
                 .eq(MachinePayeeBill::getDeviceId, deviceId)
                 .eq(MachinePayeeBill::getBillMonth, billMonth)
-                .eq(MachinePayeeBill::getFeeType, feeType));
-        return c != null && c > 0;
+                .eq(MachinePayeeBill::getFeeType, feeType)
+                .last("LIMIT 1"));
     }
 
     private MachinePayeeBill bill(String deviceId, String billMonth, String feeType,
@@ -236,6 +281,38 @@ public class MachinePayeeBillService {
                 String.valueOf(billId), "billMonth=" + bill.getBillMonth()
                         + " voucherNo=" + bill.getVoucherNo()
                         + " payeeId=" + payee.payeeId() + " mask=" + payee.accountNoMask());
+    }
+
+    /**
+     * 作废账单（PENDING → VOID，已结清的不可作废）。
+     *
+     * <p>审计 §10#71：全仓原无作废/重算入口——出账规则配错（分成比例、电费额）时，错账只能
+     * 靠改库。作废后走 {@code generateMonthly} 同账期重出（见 {@link #upsert}：复用同一行、
+     * 按当前配置重算并复活为 PENDING），唯一索引不再把重算堵死。</p>
+     */
+    @Transactional
+    public void voidBill(Long operatorId, Long billId, String reason) {
+        MachinePayeeBill bill = billMapper.findByIdForUpdateRaw(billId);
+        if (bill == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "账单不存在");
+        }
+        merchantScopeService.requireDeviceAccess(operatorId, bill.getDeviceId());
+        if ("SETTLED".equals(bill.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已结清账单不可作废（需先线下收回款项）");
+        }
+        if ("VOID".equals(bill.getStatus())) {
+            return; // 幂等
+        }
+        String trimmed = reason == null ? null : reason.trim();
+        if (trimmed == null || trimmed.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "作废必须填写原因");
+        }
+        bill.setStatus("VOID");
+        bill.setRemark(trimmed.length() > 200 ? trimmed.substring(0, 200) : trimmed);
+        billMapper.updateById(bill);
+        auditService.appendLog(operatorId, "MACHINE_PAYEE_BILL_VOID", "MACHINE_PAYEE_BILL",
+                String.valueOf(billId), "billMonth=" + bill.getBillMonth() + " feeType=" + bill.getFeeType()
+                        + " amountCents=" + bill.getAmountCents() + " reason=" + trimmed);
     }
 
     /** 点位费用配置（按柜）。R19-3：读配置同样按设备范围鉴权（含收款人姓名/电话）。 */

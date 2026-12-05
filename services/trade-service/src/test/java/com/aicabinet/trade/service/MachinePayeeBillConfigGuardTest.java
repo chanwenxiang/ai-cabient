@@ -265,4 +265,77 @@ class MachinePayeeBillConfigGuardTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verify(configMapper, never()).selectList(any());
     }
+
+    /** 审计 §10#71：作废前置条件——已结清的账单不可作废（钱已付出）。 */
+    @Test
+    void voidBill_settledBill_rejected() {
+        MachinePayeeBill settled = new MachinePayeeBill();
+        settled.setBillId(9L);
+        settled.setDeviceId("DEV-1");
+        settled.setStatus("SETTLED");
+        when(billMapper.findByIdForUpdateRaw(9L)).thenReturn(settled);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.voidBill(9L, 9L, "费率配错"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(billMapper, never()).updateById(any());
+    }
+
+    /** 审计 §10#71：作废后重出账复用同一行（唯一索引），按当前配置重算并复活为 PENDING。 */
+    @Test
+    void generateMonthly_revivesVoidRowInsteadOfInserting() {
+        MachinePositionConfig c = cfg(1000, "NONE", 0L, 1, "场地方");
+        c.setDeviceId("DEV-1");
+        when(configMapper.selectList(any())).thenReturn(java.util.List.of(c));
+        MachinePayeeBill voided = new MachinePayeeBill();
+        voided.setBillId(11L);
+        voided.setDeviceId("DEV-1");
+        voided.setBillMonth("2026-10");
+        voided.setFeeType("SHARE");
+        voided.setStatus("VOID");
+        voided.setAmountCents(999L);
+        when(billMapper.selectOne(any())).thenReturn(voided);
+
+        com.aicabinet.trade.domain.CabinetOrder paid = new com.aicabinet.trade.domain.CabinetOrder();
+        paid.setStatus("PAID");
+        paid.setPaidAmountCents(10_000);
+        paid.setTotalAmountCents(10_000);
+        when(orderMapper.findByDeviceIdAndCreatedAtBetween(any(), any(), any()))
+                .thenReturn(java.util.List.of(paid));
+
+        int created = service.generateMonthly(java.time.YearMonth.of(2026, 10));
+
+        assertEquals(1, created);
+        verify(billMapper, never()).insert(any(MachinePayeeBill.class));
+        verify(billMapper).updateById(voided);
+        assertEquals("PENDING", voided.getStatus());
+        assertEquals(1_000L, voided.getAmountCents());
+        assertEquals(10_000L, voided.getGmvCents());
+    }
+
+    /** 审计 §10#71：单柜异常不阻断整批（原本一个异常就中断循环，留半批）。 */
+    @Test
+    void generateMonthly_singleDeviceFailureDoesNotAbortBatch() {
+        MachinePositionConfig bad = cfg(1000, "NONE", 0L, 1, "甲");
+        bad.setDeviceId("DEV-BAD");
+        MachinePositionConfig good = cfg(1000, "NONE", 0L, 1, "乙");
+        good.setDeviceId("DEV-GOOD");
+        when(configMapper.selectList(any())).thenReturn(java.util.List.of(bad, good));
+        when(orderMapper.findByDeviceIdAndCreatedAtBetween(org.mockito.ArgumentMatchers.eq("DEV-BAD"), any(), any()))
+                .thenThrow(new IllegalStateException("boom"));
+        com.aicabinet.trade.domain.CabinetOrder paid = new com.aicabinet.trade.domain.CabinetOrder();
+        paid.setStatus("PAID");
+        paid.setPaidAmountCents(10_000);
+        paid.setTotalAmountCents(10_000);
+        when(orderMapper.findByDeviceIdAndCreatedAtBetween(org.mockito.ArgumentMatchers.eq("DEV-GOOD"), any(), any()))
+                .thenReturn(java.util.List.of(paid));
+
+        int created = service.generateMonthly(java.time.YearMonth.of(2026, 10));
+
+        assertEquals(1, created);
+        ArgumentCaptor<MachinePayeeBill> cap = ArgumentCaptor.forClass(MachinePayeeBill.class);
+        verify(billMapper).insert(cap.capture());
+        assertEquals("DEV-GOOD", cap.getValue().getDeviceId());
+    }
 }

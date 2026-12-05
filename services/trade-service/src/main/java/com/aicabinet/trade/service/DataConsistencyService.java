@@ -95,6 +95,12 @@ public class DataConsistencyService {
     static final String REVENUE_SPLIT_REFUND_STALE = "REVENUE_SPLIT_REFUND_STALE";
     /** B3（V485）：退款流水合计必须等于订单 refunded_cents（漏埋点/双记的巡检兜底）。 */
     static final String REFUND_FLOW_VS_ORDER_MISMATCH = "REFUND_FLOW_VS_ORDER_MISMATCH";
+    /**
+     * 审计 §10#72：平台资金池恒等式 balance = Σflow（{@code platform_fund_account.balance_cents}
+     * 必须等于该账户 {@code platform_fund_flow.amount_cents} 合计）。原实现只有「余额 vs 在途待付」
+     * 的备付缺口告警，没有任何巡检——台账写坏或余额被负向写到 10 亿都不会有人知道。
+     */
+    static final String PLATFORM_FUND_IDENTITY = "PLATFORM_FUND_IDENTITY";
     private static final String WAREHOUSE_NEGATIVE = "WAREHOUSE_NEGATIVE";
     private static final String WAREHOUSE_LEDGER = "WAREHOUSE_LEDGER";
     private static final String WAREHOUSE_RESERVED = "WAREHOUSE_RESERVED";
@@ -295,6 +301,7 @@ public class DataConsistencyService {
             checkDeviceLedgerConsistency();
             checkOutboundHandoverConsistency();
             checkCrossLinkConsistency();
+            checkPlatformFundIdentityConsistency();
         } catch (RuntimeException e) {
             // R19-7（2026-11-12）：以前这里 `catch (Exception) { log.error }` 后继续往下走，
             // 于是巡检中途崩掉时 getFailedChecks() 只反映「已跑完的那几项」，
@@ -1343,6 +1350,43 @@ public class DataConsistencyService {
     }
 
     /**
+     * 平台资金池恒等式（审计 §10#72）：{@code balance_cents = Σ platform_fund_flow.amount_cents}。
+     *
+     * <p>为什么只巡检不自动修：差额方向未知（漏记流水 / 绕过 flow 直改余额 / 重复登记），
+     * 自动「按流水对齐」= 猜测资金方向。余额为负额外单列——{@code gatePayout} 会把它算成
+     * 「可用为负」而静默跳过全部打款，只会在备付告警里表现为「缺口很大」，看不出是台账坏了。</p>
+     *
+     * <p>口径说明：{@code platform_fund_flow} 没有冻结类流水（FREEZE/RELEASE 在
+     * {@code wallet_ledger}），所以 Σflow 可直接与 balance 比，不需剔除任何类型。</p>
+     */
+    void checkPlatformFundIdentityConsistency() {
+        String sql = "SELECT a.account_id, a.channel, a.balance_cents, "
+                + "COALESCE(SUM(f.amount_cents), 0) AS flow_sum, "
+                + "CASE WHEN a.balance_cents < 0 THEN 'NEGATIVE_BALANCE' ELSE 'BALANCE_NE_FLOW_SUM' END AS kind "
+                + "FROM platform_fund_account a "
+                + "LEFT JOIN platform_fund_flow f ON f.account_id = a.account_id "
+                + "GROUP BY a.account_id, a.channel, a.balance_cents "
+                + "HAVING a.balance_cents < 0 OR a.balance_cents <> COALESCE(SUM(f.amount_cents), 0) "
+                + "LIMIT " + CHECK_BATCH;
+
+        Set<String> failing = new HashSet<>();
+        List<Map<String, Object>> rows = requireJdbc().queryForList(sql);
+        for (Map<String, Object> row : rows) {
+            String accountId = String.valueOf(row.get("account_id"));
+            failing.add(accountId);
+            String kind = String.valueOf(row.get("kind"));
+            recordInconsistency(PLATFORM_FUND_IDENTITY, "platform_fund_account",
+                    accountId,
+                    "flowSum=" + row.get("flow_sum"), "balance=" + row.get("balance_cents"),
+                    "NEGATIVE_BALANCE".equals(kind)
+                            ? "平台资金池账户余额为负（渠道 " + row.get("channel") + "）：会把备付校验算成可用为负、静默跳过全部打款"
+                            : "平台资金池恒等式不平（渠道 " + row.get("channel")
+                                    + "）：balance ≠ Σflow，需人工按流水核对补录");
+        }
+        resolveStaleFailuresIfComplete(PLATFORM_FUND_IDENTITY, failing, rows.size());
+    }
+
+    /**
      * 柜机账余额公式：按（设备×SKU×批次）聚合 device_sku_lot 余额，必须等于
      * inventory_movement.delta_qty 合计。批次可能拆多个货道 lot 行，故按批次组聚合。
      *
@@ -1810,6 +1854,8 @@ public class DataConsistencyService {
                  // 用三桶之和回写等于悄悄把它改小（CB-058 拍板 D：更正应由人工按流水做增量归集）。
                  POINTS_IDENTITY, POINTS_BALANCE, CROSS_LINK ->
                      FixOutcome.fail("该类仅巡检记录，请人工核对处理");
+            // 审计 §10#72：平台资金池恒等式差额方向未知（漏记/绕过/重复登记），自动对齐=猜资金方向
+            case PLATFORM_FUND_IDENTITY -> FixOutcome.fail("该类仅巡检记录，请人工按流水核对处理");
             // 冻结毛额是佣金/GMV 基数来源列（CB-057/F-9），自动改写=动钱，必须人工按流水定方向（G11）
             case PAID_GROSS_MISMATCH -> FixOutcome.fail("该类仅巡检记录，请人工核对处理");
             default -> FixOutcome.fail("不支持自动修复的类型: " + checkType);

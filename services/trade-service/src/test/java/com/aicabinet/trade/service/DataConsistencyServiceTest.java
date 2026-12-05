@@ -2043,4 +2043,37 @@ class DataConsistencyServiceTest {
         assertTrue(unionSql.contains("MAX(ABS(balance_cents))"));
         assertTrue(unionSql.contains("information_schema") == false, "第二条查询不该再扫元数据");
     }
+
+    /**
+     * 审计 §10#72：平台资金池恒等式巡检（balance = Σflow）此前完全缺失——只备付缺口告警，
+     * 台账写坏或余额被负向写成天文数字都不会有人知道。这里钉住 SQL 口径与落 FAIL 记录。
+     */
+    @Test
+    void checkPlatformFundIdentityConsistency_recordsBalanceVsFlowGap() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(
+                Map.of("account_id", 1L, "channel", "WECHAT", "balance_cents", 500L,
+                        "flow_sum", 400L, "kind", "BALANCE_NE_FLOW_SUM"),
+                Map.of("account_id", 2L, "channel", "ALIPAY", "balance_cents", -100L,
+                        "flow_sum", -100L, "kind", "NEGATIVE_BALANCE")));
+        when(consistencyRepository.findByCheckTypeAndCheckKeyAndStatus(anyString(), anyString(), anyString()))
+                .thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+
+        service.checkPlatformFundIdentityConsistency();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("platform_fund_account"));
+        assertTrue(sql.contains("platform_fund_flow"));
+        assertTrue(sql.contains("SUM(f.amount_cents)"), "恒等式基数必须是流水合计");
+        assertTrue(sql.contains("balance_cents < 0"), "负余额必须单列检出");
+
+        ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
+        verify(consistencyRepository, times(2)).save(captor.capture());
+        assertEquals(DataConsistencyService.PLATFORM_FUND_IDENTITY, captor.getAllValues().get(0).getCheckType());
+        assertEquals("1", captor.getAllValues().get(0).getCheckKey());
+        assertEquals("balance=-100", captor.getAllValues().get(1).getActualValue());
+    }
 }
