@@ -48,6 +48,7 @@ public class OpsTwoFactorService {
     private final AdminAuditService auditService;
     private final LoginThrottleService loginThrottleService;
     private final byte[] recoveryPepper;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     public OpsTwoFactorService(UserInfoMapper userInfoRepository,
                                OpsTwoFactorRecoveryCodeMapper recoveryRepository,
@@ -57,7 +58,8 @@ public class OpsTwoFactorService {
                                DistributedLockService distributedLockService,
                                AuthProperties authProperties,
                                AdminAuditService auditService,
-                               LoginThrottleService loginThrottleService) {
+                               LoginThrottleService loginThrottleService,
+                               org.springframework.security.crypto.password.PasswordEncoder passwordEncoder) {
         this.userInfoRepository = userInfoRepository;
         this.recoveryRepository = recoveryRepository;
         this.totpService = totpService;
@@ -66,6 +68,7 @@ public class OpsTwoFactorService {
         this.distributedLockService = distributedLockService;
         this.auditService = auditService;
         this.loginThrottleService = loginThrottleService;
+        this.passwordEncoder = passwordEncoder;
         String secret = authProperties == null ? null : authProperties.jwtSecret();
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("aicabinet.auth.jwt-secret required for 2FA recovery hash");
@@ -112,7 +115,9 @@ public class OpsTwoFactorService {
     }
 
     @Transactional
-    public void confirm(Long operatorId, String code) {
+    public void confirm(Long operatorId, String code, String password) {
+        // §04#13：密码 step-up 在拿 2FA 锁之前做——验证失败不占锁、不进审计
+        verifyStepUpPassword(operatorId, password);
         runWithTwoFactorLock(operatorId, () -> {
             doConfirm(operatorId, code);
             return null;
@@ -196,7 +201,9 @@ public class OpsTwoFactorService {
     }
 
     @Transactional
-    public void disable(Long operatorId, String code) {
+    public void disable(Long operatorId, String code, String password) {
+        // §04#13：关闭 2FA 是攻击者最想要的一步，密码 step-up 必须同样过
+        verifyStepUpPassword(operatorId, password);
         runWithTwoFactorLock(operatorId, () -> {
             doDisable(operatorId, code);
             return null;
@@ -222,6 +229,23 @@ public class OpsTwoFactorService {
                 .set(UserInfo::getUpdatedAt, Instant.now()));
         auditService.appendLog(operatorId, "OPS_2FA_DISABLE", "USER", String.valueOf(operatorId), null);
         recoveryRepository.deleteByUserId(operatorId);
+    }
+
+    /**
+     * §04#13（2026-12-06）：2FA confirm/disable 的当前密码 step-up。
+     * 原先只验 6 位动态码——会话被劫持后攻击者不需要密码就能把 2FA 关掉/换成自己的
+     * （动态码在攻击者手机上），2FA 反而变成「接管后快速落锁」的工具。
+     * 动态码（持有物）+ 密码（记忆物）双因子齐过才允许改 2FA 状态。
+     * 密码错误与「用户不存在」统一 403，不区分（防枚举）。
+     */
+    private void verifyStepUpPassword(Long operatorId, String password) {
+        String hash = userInfoRepository.findById(operatorId)
+                .map(UserInfo::getPasswordHash)
+                .orElse(null);
+        if (password == null || password.isBlank() || hash == null || hash.isBlank()
+                || !passwordEncoder.matches(password, hash)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前密码不正确");
+        }
     }
 
     private UserInfo requireOperatorUser(Long userId) {

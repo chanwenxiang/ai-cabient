@@ -94,6 +94,15 @@
               >确认绑定</el-button
             >
           </div>
+          <!-- §04#13：启用/关闭 2FA 是账号接管的最后一道门，除动态码外必须再验当前密码 -->
+          <el-input
+            v-model="confirmPassword"
+            type="password"
+            show-password
+            placeholder="当前登录密码（§04#13 二次确认）"
+            class="code-input step-up-input"
+            @keyup.enter="confirm"
+          />
           <p class="meta warn">
             请立即保存以下 8 个后备码（仅显示一次），丢失后只能联系管理员重置：
           </p>
@@ -115,6 +124,16 @@
           >关闭双因子认证</el-button
         >
       </div>
+      <!-- §04#13：关闭 2FA 是攻击者最想要的一步，同样要验当前密码 -->
+      <el-input
+        v-if="!twoFactorEnabled"
+        v-model="disablePassword"
+        type="password"
+        show-password
+        placeholder="当前登录密码（二次确认）"
+        class="code-input step-up-input"
+        @keyup.enter="disable"
+      />
     </div>
 
     <el-dialog v-model="editVisible" title="编辑资料" :close-on-click-modal="false">
@@ -275,6 +294,9 @@ const twoFactorLoading = ref(false);
 const enrollData = ref<TwoFactorEnroll | null>(null);
 const confirmCode = ref('');
 const disableCode = ref('');
+// §04#13：2FA 启用/关闭的当前密码 step-up
+const confirmPassword = ref('');
+const disablePassword = ref('');
 
 onMounted(() => {
   void loadTwoFactorStatus();
@@ -310,16 +332,22 @@ async function enroll() {
 
 async function confirm() {
   const code = confirmCode.value.trim();
+  const password = confirmPassword.value;
+  if (!password) {
+    ElMessage.error('请输入当前登录密码（§04#13 二次确认）');
+    return;
+  }
   if (!code) {
     ElMessage.warning('请输入动态码');
     return;
   }
   twoFactorLoading.value = true;
   try {
-    await api.request(AdminEndpoints.rbacMeTwoFactorConfirm, 'POST', { code });
+    await api.request(AdminEndpoints.rbacMeTwoFactorConfirm, 'POST', { code, password });
     twoFactorEnabled.value = true;
     enrollData.value = null;
     confirmCode.value = '';
+    confirmPassword.value = '';
     ElMessage.success('双因子认证已启用');
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '启用失败');
@@ -330,15 +358,21 @@ async function confirm() {
 
 async function disable() {
   const code = disableCode.value.trim();
+  const password = disablePassword.value;
+  if (!password) {
+    ElMessage.error('请输入当前登录密码（二次确认）');
+    return;
+  }
   if (!code) {
     ElMessage.warning('请输入动态码');
     return;
   }
   twoFactorLoading.value = true;
   try {
-    await api.request(AdminEndpoints.rbacMeTwoFactorDisable, 'POST', { code });
+    await api.request(AdminEndpoints.rbacMeTwoFactorDisable, 'POST', { code, password });
     twoFactorEnabled.value = false;
     disableCode.value = '';
+    disablePassword.value = '';
     ElMessage.success('已关闭双因子认证');
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '关闭失败');
@@ -551,6 +585,12 @@ onActivated(() => {
 }
 .code-input {
   max-width: 260px;
+}
+
+/* §04#13：密码 step-up 输入独占一行 */
+.step-up-input {
+  width: 100%;
+  margin-top: 8px;
 }
 .recovery-codes {
   display: flex;

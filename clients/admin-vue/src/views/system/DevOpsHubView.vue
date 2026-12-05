@@ -214,8 +214,21 @@ async function triggerSonarScan() {
   }
 }
 
+// §05#37（2026-12-06）：tool.url 与 actionsUrl 都是**服务端下发的任意串**，
+// 原实现 window.open 不做任何校验 —— javascript:/data: 伪协议、file: 都会被当链接打开，
+// 运营台登录态下的 XSS 落地点。收窄：只放行 http(s) 绝对地址，其余一律拒绝并提示。
 function openExternal(url: string) {
-  window.open(url, '_blank', 'noopener,noreferrer');
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    // 非常规协议不弹窗不报错——正常使用不会走到这里，走到就是有人在喂非法串
+    return;
+  }
+  window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
 }
 
 function openPromQuery(expr: string) {

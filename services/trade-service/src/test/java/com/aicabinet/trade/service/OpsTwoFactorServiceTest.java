@@ -62,6 +62,7 @@ class OpsTwoFactorServiceTest {
     @Mock private AuthService authService;
     @Mock private DistributedLockService distributedLockService;
     @Mock private com.aicabinet.trade.auth.LoginThrottleService loginThrottleService;
+    @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     private OpsTwoFactorService service;
 
@@ -74,7 +75,16 @@ class OpsTwoFactorServiceTest {
                 totpService, jwtService, authService, distributedLockService,
                 new AuthProperties(JWT_SECRET, 3600L, false, false, 5, 15, null, AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS, AuthProperties.DEFAULT_MAX_SESSION_SECONDS),
                 org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class),
-                loginThrottleService);
+                loginThrottleService,
+                passwordEncoder);
+    }
+
+    /** §04#13 step-up stub：给用户挂密码哈希并让 passwordEncoder 对 "pw" 放行。 */
+    private UserInfo stubStepUp(UserInfo user) {
+        user.setPasswordHash("HASH");
+        when(userInfoRepository.findById(user.getUserId())).thenReturn(java.util.Optional.of(user));
+        when(passwordEncoder.matches("pw", "HASH")).thenReturn(true);
+        return user;
     }
 
     private UserInfo operator(boolean enabled, String secret) {
@@ -105,23 +115,48 @@ class OpsTwoFactorServiceTest {
 
     @Test
     void confirm_shouldEnableWhenCodeValid() {
-        UserInfo user = operator(false, SECRET);
+        UserInfo user = stubStepUp(operator(false, SECRET));
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
         when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
 
-        service.confirm(OPERATOR_ID, "123456");
+        service.confirm(OPERATOR_ID, "123456", "pw");
 
         assertTrue(user.isTotpEnabled());
         verify(userInfoRepository).save(user);
     }
 
+    /** §04#13：密码不对时 403，且动态码校验根本不该被触达（先密码后动态码）。 */
+    @Test
+    void confirm_shouldRejectWrongPassword() {
+        UserInfo user = operator(false, SECRET);
+        user.setPasswordHash("HASH");
+        when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(java.util.Optional.of(user));
+        when(passwordEncoder.matches("bad", "HASH")).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.confirm(OPERATOR_ID, "123456", "bad"));
+
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(totpService, org.mockito.Mockito.never()).verifyAndConsume(any(), any(), any());
+        assertFalse(user.isTotpEnabled());
+    }
+
+    /** §04#13：密码缺失（null/空白）同样 403——DTO @NotBlank 兜底，服务层再兜一层。 */
+    @Test
+    void confirm_shouldRejectBlankPassword() {
+        UserInfo user = operator(false, SECRET);
+        assertThrows(ResponseStatusException.class,
+                () -> service.confirm(OPERATOR_ID, "123456", " "));
+        assertFalse(user.isTotpEnabled());
+    }
+
     @Test
     void confirm_shouldRejectInvalidCode() {
-        UserInfo user = operator(false, SECRET);
+        UserInfo user = stubStepUp(operator(false, SECRET));
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
         when(totpService.verifyAndConsume(eq(SECRET), eq("000000"), any())).thenReturn(false);
 
-        assertThrows(ResponseStatusException.class, () -> service.confirm(OPERATOR_ID, "000000"));
+        assertThrows(ResponseStatusException.class, () -> service.confirm(OPERATOR_ID, "000000", "pw"));
         assertFalse(user.isTotpEnabled());
     }
 
@@ -211,11 +246,11 @@ class OpsTwoFactorServiceTest {
 
     @Test
     void disable_shouldClearSecretWhenCodeValid() {
-        UserInfo user = operator(true, SECRET);
+        UserInfo user = stubStepUp(operator(true, SECRET));
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
         when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
 
-        service.disable(OPERATOR_ID, "123456");
+        service.disable(OPERATOR_ID, "123456", "pw");
 
         assertFalse(user.isTotpEnabled());
         assertEquals(null, user.getTotpSecret());

@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.auth.JwtService;
 import com.aicabinet.trade.auth.TotpService;
 import com.aicabinet.trade.config.AuthProperties;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.OpsTwoFactorRecoveryCodeMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ class OpsTwoFactorConcurrencyTest {
     @Mock private JwtService jwtService;
     @Mock private AuthService authService;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     private OpsTwoFactorService service;
 
@@ -38,7 +40,8 @@ class OpsTwoFactorConcurrencyTest {
                 totpService, jwtService, authService, distributedLockService,
                 new AuthProperties("ai-cabinet-test-secret-key-32bytes!!", 3600L, false, false, 5, 15, null, AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS, AuthProperties.DEFAULT_MAX_SESSION_SECONDS),
                 org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class),
-                org.mockito.Mockito.mock(com.aicabinet.trade.auth.LoginThrottleService.class));
+                org.mockito.Mockito.mock(com.aicabinet.trade.auth.LoginThrottleService.class),
+                passwordEncoder);
     }
 
     @Test
@@ -58,9 +61,15 @@ class OpsTwoFactorConcurrencyTest {
         when(distributedLockService.tryLock(
                 OpsTwoFactorService.opsTwoFactorLockKey(OPERATOR_ID), 60L, 5L))
                 .thenReturn(true);
-        when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(java.util.Optional.empty());
+        // §04#13 后 step-up 在锁外先跑：本用例测的是「锁释放」，密码 stub 放行，
+        // 让异常发生在 doConfirm 的 findByIdForUpdate 空用户（404）上
+        UserInfo user = new UserInfo();
+        user.setPasswordHash("HASH");
+        when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(java.util.Optional.of(user));
+        when(passwordEncoder.matches(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
-        assertThrows(ResponseStatusException.class, () -> service.confirm(OPERATOR_ID, "123456"));
+        assertThrows(ResponseStatusException.class, () -> service.confirm(OPERATOR_ID, "123456", "pw"));
 
         verify(distributedLockService).unlock(OpsTwoFactorService.opsTwoFactorLockKey(OPERATOR_ID));
     }
