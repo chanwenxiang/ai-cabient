@@ -23,6 +23,13 @@ spring:
       - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
 
 aicabinet:
+  # P1-11（2026-12-05）起内网来源白名单**缺省 deny**。测试上下文里 MockMvc 的
+  # remoteAddr 恒为 127.0.0.1，不显式声明 CIDR 时所有 /internal/** 一律空 body 403
+  # （E2E 的 heartbeat / vision edge-results 全挂，表现为「建会话前心跳就 403」）。
+  # 刻意用最小 CIDR 而不是 allow-any-source：后者语义是「任意来源」，属联调逃生阀，
+  # 不该写进测试配置被后来者复制到生产。
+  internal-api:
+    allowed-cidrs: 127.0.0.1/32
   security:
     mock-enabled: true
     captcha-enabled: false
