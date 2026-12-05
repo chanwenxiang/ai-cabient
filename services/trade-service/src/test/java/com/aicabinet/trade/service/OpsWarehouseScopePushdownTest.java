@@ -23,6 +23,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 /**
@@ -101,8 +103,10 @@ class OpsWarehouseScopePushdownTest {
     void listWarehousesPage_filtersToScopedWarehouses() {
         when(merchantScopeService.isGlobalScope(OPERATOR)).thenReturn(false);
         when(merchantScopeService.allowedDevices(OPERATOR)).thenReturn(devicesOf("WH-MINE", "WH-ALSO"));
-        when(warehouseService.listWarehousesPage(null, 0, 500)).thenReturn(new PageResult<>(
-                List.of(wh("WH-MINE"), wh("WH-OTHER"), wh("WH-ALSO")), 0, 500, 3));
+        // 2026-12-06：范围下推改为 Mapper 层 IN —— 断言仓号集合真的传进了分页查询
+        when(warehouseService.listWarehousesPage(eq(null), eq(0), eq(20),
+                argThat(c -> c != null && c.size() == 2 && c.containsAll(java.util.List.of("WH-MINE", "WH-ALSO"))))).thenReturn(new PageResult<>(
+                List.of(wh("WH-MINE"), wh("WH-ALSO")), 0, 20, 2));
 
         PageResult<WarehouseDto> page = service.listWarehousesPage(OPERATOR, null, 0, 20);
 
@@ -116,8 +120,8 @@ class OpsWarehouseScopePushdownTest {
     void listWarehousesPage_emptyScopeReturnsEmptyPage() {
         when(merchantScopeService.isGlobalScope(OPERATOR)).thenReturn(false);
         when(merchantScopeService.allowedDevices(OPERATOR)).thenReturn(List.of());
-        when(warehouseService.listWarehousesPage(any(), anyInt(), anyInt()))
-                .thenReturn(new PageResult<>(List.of(), 0, 500, 5));
+        when(warehouseService.listWarehousesPage(any(), anyInt(), anyInt(), argThat(java.util.Collection::isEmpty)))
+                .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
 
         PageResult<WarehouseDto> page = service.listWarehousesPage(OPERATOR, null, 0, 20);
 

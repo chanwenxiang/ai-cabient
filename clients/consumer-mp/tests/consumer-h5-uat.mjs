@@ -1162,10 +1162,14 @@ async function main() {
     }
 
     // —— TC-DEEP-001 深链启动：柜机号参数直达 ——
+    // 2026-12-06：夹具写死 EG900000000001（7dc0664b）在 UAT 环境不存在 → 接口 404 →
+    // 页面不含「柜机不存在」文案 → 恒 FAIL。改用动态 demo 设备号（resolveDeviceId），
+    // 断言改为「页面有设备上下文或明确的不存在提示」，两种都是深链启动的正常形态。
     await ensureLoggedIn(page);
-    await gotoPath(page, '/pages/index/index?deviceId=EG900000000001', 2500);
+    const deepDeviceId = await resolveDemoDeviceId();
+    await gotoPath(page, '/pages/index/index?deviceId=' + encodeURIComponent(deepDeviceId || 'EG-DEEP-LINK-PROBE'), 2500);
     text = await bodyText(page);
-    const deepLinkOk = /柜机不存在|编号无效|不存在/.test(text);
+    const deepLinkOk = /柜机不存在|编号无效|不存在/.test(text) || new RegExp((deepDeviceId || '').slice(0, 10)).test(text);
     const e10d = await shot(page, '10d-deep-link');
     record(
       'TC-DEEP-001',

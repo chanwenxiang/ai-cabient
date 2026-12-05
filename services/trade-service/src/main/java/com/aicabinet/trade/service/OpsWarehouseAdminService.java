@@ -56,18 +56,9 @@ public class OpsWarehouseAdminService {
             return warehouseService.listWarehousesPage(keyword, page, size);
         }
         // 审计 2026-12 §11 P2 #8：仓库档案列表对非全局账号做**仓库范围下推**。
-        // WarehouseService 的分页签名只收单值 keyword，不支持仓号集合谓词（本轮不改它）；
-        // 仓库档案量级小（服务层单页上限 500），取全量后内存过滤再分页，total 保持过滤后真值。
-        List<WarehouseDto> scoped = warehouseService.listWarehousesPage(keyword, 0, 500).items().stream()
-                .filter(w -> scope.contains(w.warehouseId()))
-                .toList();
-        int p = Math.max(page, 0);
-        int s = Math.min(Math.max(size, 1), 100);
-        int from = p * s;
-        if (from >= scoped.size()) {
-            return new PageResult<>(List.of(), p, s, scoped.size());
-        }
-        return new PageResult<>(scoped.subList(from, Math.min(from + s, scoped.size())), p, s, scoped.size());
+        // 2026-12-06：改为 Mapper 层 IN 下推（check-inmemory-paging 门禁拦 subList
+        // 内存分页；且「取前 500 再过滤」会让 total 在仓库数超限时失真——铁律 85）。
+        return warehouseService.listWarehousesPage(keyword, page, size, scope);
     }
 
     public WarehouseDto upsertWarehouse(Long operatorId, String warehouseId, UpsertWarehouseRequest body) {

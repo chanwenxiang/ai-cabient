@@ -143,9 +143,15 @@ public class WarehouseService {
 
     @Transactional(readOnly = true)
     public PageResult<WarehouseDto> listWarehousesPage(String keyword, int page, int size) {
+        return listWarehousesPage(keyword, page, size, null);
+    }
+
+    /** §11#83：仓库范围下推分页——warehouseIds null=不限 / 空集=零范围（空页）/ 非空=IN 下推。 */
+    public PageResult<WarehouseDto> listWarehousesPage(
+            String keyword, int page, int size, java.util.Collection<String> warehouseIds) {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 500);
-        var result = warehouseRepository.searchPage(keyword, p, s);
+        var result = warehouseRepository.searchPage(keyword, p, s, warehouseIds);
         List<WarehouseDto> items = result.getRecords().stream().map(this::toWarehouseDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
