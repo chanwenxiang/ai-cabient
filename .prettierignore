@@ -11,3 +11,6 @@ edge
 testdata
 # openapi-typescript 产物；format 与 gen 冲突会导致 CI OpenAPI regen 失败
 packages/shared-types/src/generated/
+# 门禁自检探针目录（check-admin-label-no-identifier.test.mjs 动态写入的临时 .vue，
+# 写入与清理和 format:check 存在跨进程时序竞态 ⇒ preflight 假红；见 2026-12-05 修复）
+clients/admin-vue/src/views/.gate-probe/
