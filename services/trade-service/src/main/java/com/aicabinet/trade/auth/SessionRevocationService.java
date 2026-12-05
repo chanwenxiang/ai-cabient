@@ -1,5 +1,6 @@
 package com.aicabinet.trade.auth;
 
+import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -11,6 +12,7 @@ import java.time.Instant;
 /**
  * 会话 JWT 吊销：按 jti 写入 Redis 黑名单，TTL 对齐 token 剩余有效期。
  */
+@Slf4j
 @Service
 public class SessionRevocationService {
 
@@ -87,6 +89,21 @@ public class SessionRevocationService {
             return;
         }
         redisson.getAtomicLong(USER_EPOCH_PREFIX + userId).incrementAndGet();
+    }
+
+    /**
+     * P1-10：bump 且**吞异常**（记 error）。供改密/重置/封禁/注销等业务入口调用 ——
+     * 这些动作的主流程不该因为 Redis 抖动而失败，但必须留 error 日志（旧会话可能仍有效，需人工核查）。
+     */
+    public void bumpUserEpochQuietly(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        try {
+            bumpUserEpoch(userId);
+        } catch (Exception e) {
+            log.error("bump user session epoch failed userId={} —— 旧会话可能仍有效，需人工核查", userId, e);
+        }
     }
 
     public boolean isRevoked(String jti) {

@@ -27,6 +27,15 @@ public class AccountService {
 
     private static final Logger log = LoggerFactory.getLogger(AccountService.class);
 
+    /**
+     * P1-10：注销后立刻作废该用户全部既有会话。
+     *
+     * <p>setter 注入（不是构造参数）：本类只有注销这一处需要它，不值得为此改动所有装配点；
+     * 测试装配下为 null 时跳过（等同改动前行为）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.auth.SessionRevocationService sessionRevocationService;
+
     private final UserInfoMapper userInfoRepository;
     private final UserAccountMapper userAccountRepository;
     private final PayScoreService payScoreService;
@@ -136,6 +145,12 @@ public class AccountService {
         }
         if (balanceRefundRequestMapper.countByUserIdAndStatus(userId, "PROCESSING") > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "有进行中的余额退款，请待退款完成后再注销");
+        }
+
+        // P1-10：注销是账号级动作 —— 先 bump 会话纪元，让该用户全部既有 token 立即失效。
+        // 放在匿名化落库之前：即使后续 DB 语句失败，用户已被踢下线（宁可多输一次，不可留活会话）。
+        if (sessionRevocationService != null) {
+            sessionRevocationService.bumpUserEpochQuietly(userId);
         }
 
         // 匿名化落库：M01——MyBatis-Plus updateById 忽略 null 列，清列必须 wrapper 显式

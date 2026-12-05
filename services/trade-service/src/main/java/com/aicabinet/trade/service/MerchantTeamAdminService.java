@@ -63,6 +63,10 @@ public class MerchantTeamAdminService {
             MERCHANT_STORE_MANAGER, MERCHANT_REPLENISHER
     );
 
+    /** P1-10：停用团队成员后立刻作废其会话（否则被封禁的人还能用到 token 过期）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.auth.SessionRevocationService sessionRevocationService;
+
     private final PermissionService permissionService;
     private final MerchantPortalGuard merchantPortalGuard;
     private final MerchantFeaturePackService merchantFeaturePackService;
@@ -210,6 +214,10 @@ public class MerchantTeamAdminService {
         assertTeamMemberAccess(operatorId, targetUserId);
         target.setStatus("INACTIVE");
         userInfoRepository.save(target);
+        // P1-10：停用即作废该用户全部会话
+        if (sessionRevocationService != null) {
+            sessionRevocationService.bumpUserEpochQuietly(targetUserId);
+        }
         auditService.appendLog(operatorId, "MERCHANT_USER_DISABLE", "USER", String.valueOf(targetUserId), null);
         return toMerchantUserDto(target, false);
     }
