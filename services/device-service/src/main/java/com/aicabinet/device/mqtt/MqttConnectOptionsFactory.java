@@ -25,11 +25,29 @@ public class MqttConnectOptionsFactory {
         this.properties = properties;
     }
 
+    /** 订阅端 options：{@code cleanSession=false}。 */
     public MqttConnectOptions create() {
+        return build(false);
+    }
+
+    /**
+     * 发布端 options：{@code cleanSession=true}。
+     *
+     * <p>报告 §04#19（P2）：发布端 clientId 每次启动都带随机后缀，若沿用订阅端的
+     * {@code cleanSession=false}，broker 会为每个新 clientId 保留一份持久会话（订阅关系、
+     * 未读消息、会话状态），重启 N 次就堆积 N 个<b>永不有人连回</b>的孤儿会话。
+     * 发布端没有「断线后补投」的需求（连接由 {@code ensureConnected} 现连现发），
+     * 也不需要持久订阅，因此 cleanSession=true：会话随断连丢弃，不占 broker 资源。</p>
+     */
+    public MqttConnectOptions createPublisher() {
+        return build(true);
+    }
+
+    private MqttConnectOptions build(boolean cleanSession) {
         MqttConnectOptions options = new MqttConnectOptions();
         options.setAutomaticReconnect(true);
-        options.setCleanSession(false);
-        // C11：cleanSession=false 保证处理失败未 ACK 的 QoS1 消息在重连后由 broker 重投；
+        options.setCleanSession(cleanSession);
+        // C11（订阅端）：cleanSession=false 保证处理失败未 ACK 的 QoS1 消息在重连后由 broker 重投；
         // 手动 ACK 开关在 MqttEventListener.connect() 里对 client 实例调用 setManualAcks(true)。
         options.setConnectionTimeout(10);
         options.setKeepAliveInterval(30);

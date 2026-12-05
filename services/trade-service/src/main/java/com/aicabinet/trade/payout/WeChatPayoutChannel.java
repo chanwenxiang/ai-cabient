@@ -71,10 +71,30 @@ public class WeChatPayoutChannel implements PayoutChannel {
         return PayoutConstants.PAYEE_TYPE_PERSONAL;
     }
 
+    /**
+     * 微信「商家转账到零钱」当前核准额度（2026-11-23 商户平台实测）：
+     * 单笔 ¥200 / 单收款人单日 ¥2000 / 本商户号单日 ¥5 万。
+     *
+     * <p>报告 §05#34（P3）：这些额度此前只作为 {@link #channelLimits()} 里的裸字面量存在，
+     * 而 {@link WeChatTransferClient} 里另有三个 {@code 200_000L}——语义是「≥¥2000 必须传
+     * 加密收款人姓名」这条<b>敏感字段要求</b>，与额度无关。两个 200000 长得一样、含义不同，
+     * 调额度时极易被一起改错（改了额度就会连带放宽/收紧加密闸）。拆成命名常量并由
+     * transfer 客户端引用，保证「同数不同义」在代码里一眼可分。</p>
+     */
+    static final long SINGLE_LIMIT_CENTS = 20_000L;
+    static final long PER_PAYEE_DAILY_LIMIT_CENTS = 200_000L;
+    static final long DAILY_TOTAL_LIMIT_CENTS = 5_000_000L;
+
+    /**
+     * 微信要求「单笔 ≥ ¥2000 必须传加密收款人姓名」的闸值（敏感字段加密要求，不是渠道额度）。
+     * 本实现不传姓名字段 ⇒ 必须在此处 fail-closed 拒绝，而不是让微信回 PARAM_ERROR。
+     */
+    public static final long ENCRYPTED_PAYEE_NAME_REQUIRED_CENTS = 200_000L;
+
     @Override
     public PayoutChannelLimits channelLimits() {
-        // 与商户号实际核准额度一致（2026-11-23 商户平台实测）：单笔 ¥200 / 单用户单日 ¥2000 / 单商户单日 ¥5 万
-        return new PayoutChannelLimits(20_000L, 200_000L, 5_000_000L);
+        return new PayoutChannelLimits(
+                SINGLE_LIMIT_CENTS, PER_PAYEE_DAILY_LIMIT_CENTS, DAILY_TOTAL_LIMIT_CENTS);
     }
 
     @Override

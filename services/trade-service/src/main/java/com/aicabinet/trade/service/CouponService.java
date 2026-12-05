@@ -880,18 +880,42 @@ public class CouponService {
         boolean failed = false;
         String summary = "本次无过期优惠券";
         try {
-            List<UserCoupon> expired = userCouponRepository.findByStatusAndExpireAtBefore(CabinetConstants.COUPON_STATUS_UNUSED, Instant.now());
+            Instant now = Instant.now();
+            List<UserCoupon> candidates = userCouponRepository.findByStatusAndExpireAtBefore(
+                    CabinetConstants.COUPON_STATUS_UNUSED, now);
             Map<Long, CouponDefinition> defs = loadDefinitionsByIds(
-                    expired.stream().map(UserCoupon::getCouponDefId).toList());
-            for (UserCoupon uc : expired) {
-                uc.setStatus(CabinetConstants.COUPON_STATUS_EXPIRED);
+                    candidates.stream().map(UserCoupon::getCouponDefId).toList());
+            int expiredCount = 0;
+            for (UserCoupon uc : candidates) {
+                // 报告 §04#5（P2）：原实现是「整实体覆盖」——批处理开头读出 UNUSED 快照，
+                // 结束时 saveAll 把整行写回。若批处理与 useCoupon 并发，用户在批处理读完之后、
+                // saveAll 之前核销成功（行锁 + status=USED），saveAll 会把 USED 覆盖回 EXPIRED，
+                // 且下面 releasePromotionBudgetIfAny 再释放一次预算（券已用、预算还退）⇒ 双花。
+                // 改条件 UPDATE：只对「此刻仍是 UNUSED 且确已过 expire_at」的行翻转，
+                // 翻转成功（1 行）才释放预算。并发核销先提交 ⇒ 本行 0 行受影响，不覆盖也不释放；
+                // 本 UPDATE 先提交 ⇒ useCoupon 的 findByIdForUpdate 读到 EXPIRED 直接判「已过期」拒用。
+                // 两侧都靠同一行的行锁串行，不存在「都成功」的交错，故不会双写也不会重复释放。
+                int flipped = userCouponRepository.update(null,
+                        // 用字符串列名的 UpdateWrapper 而不是 lambdaUpdate()：后者要 MyBatis-Plus 的
+                        // TableInfo lambda 缓存，纯 Mockito 单测（无 MyBatis 上下文）里会抛
+                        // "can not find lambda cache for this entity"。列名与实体默认映射一致
+                        // （couponId→coupon_id / status→status / expireAt→expire_at）。
+                        new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserCoupon>()
+                                .eq("coupon_id", uc.getCouponId())
+                                .eq("status", CabinetConstants.COUPON_STATUS_UNUSED)
+                                .lt("expire_at", now)
+                                .set("status", CabinetConstants.COUPON_STATUS_EXPIRED));
+                if (flipped <= 0) {
+                    // 已被并发核销/返还抢先：保持对方的结果，本次不释放预算（释放权只归真正翻转的行）
+                    continue;
+                }
+                expiredCount++;
                 CouponDefinition def = defs.get(uc.getCouponDefId());
                 releasePromotionBudgetIfAny(def, PromotionService.budgetReserveCents(def));
             }
-            userCouponRepository.saveAll(expired);
-            if (!expired.isEmpty()) {
-                summary = "过期优惠券 " + expired.size() + " 张";
-                log.info("expired {} overdue coupons", expired.size());
+            if (expiredCount > 0) {
+                summary = "过期优惠券 " + expiredCount + " 张";
+                log.info("expired {} overdue coupons", expiredCount);
             }
         } catch (Exception e) {
             failed = true;
@@ -923,8 +947,24 @@ public class CouponService {
         String name = couponName.trim();
         java.util.regex.Matcher claimed = COUPON_NAME_THRESHOLD_PATTERN.matcher(name);
         if (claimed.find()) {
-            int claimedCents = (int) YuanFen.toCents(new BigDecimal(claimed.group(1).trim()));
-            if (claimedCents != minSpendCents) {
+            // 报告 §04#6（P2）：券名里的门槛是用户可控的字符串。原实现把 new BigDecimal(...)、
+            // YuanFen.toCents(...)（>2 位小数抛 IllegalArgumentException，溢出抛 ArithmeticException）
+            // 和 (int) 强转裸放在一起：非法小数 ⇒ 未捕获的 IllegalArgumentException ⇒ 500；
+            // 超大金额（> Integer.MAX_VALUE 分）经 (int) 静默截断成负数 ⇒ 与 minSpendCents 比较时
+            // 结论随机，运营看到的是「名字与门槛不符」这种误导性 400。
+            // 这里统一转成明确的 400，并做 long→int 的范围判断，不再依赖强转。
+            long claimedCents;
+            try {
+                claimedCents = YuanFen.toCents(new BigDecimal(claimed.group(1).trim()));
+            } catch (IllegalArgumentException | ArithmeticException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "券名里的「满 " + claimed.group(1) + " 元」不是合法金额（最多两位小数且在合理范围内）", e);
+            }
+            if (claimedCents < 0 || claimedCents > Integer.MAX_VALUE) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "券名里的门槛「满 " + claimed.group(1) + " 元」超出可支持范围");
+            }
+            if ((int) claimedCents != minSpendCents) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "券名里的「满 " + claimed.group(1) + " 元」与最低消费 "
                                 + String.format("%.2f", minSpendCents / 100.0) + " 元不符，请改名字或改门槛");

@@ -50,7 +50,9 @@ public class MqttCommandPublisher {
     @PostConstruct
     public void connect() throws MqttException {
         client = new MqttClient(mqttProperties.broker(), clientId, filePersistence("publisher"));
-        client.connect(connectOptionsFactory.create());
+        // 报告 §04#19：发布端走 cleanSession=true 的专用 options——clientId 带随机后缀，
+        // 用订阅端的持久会话语义会让 broker 每重启一次就留下一个孤儿会话。
+        client.connect(connectOptionsFactory.createPublisher());
         connectionRegistry.setPublisherConnected(true);
         log.info("MQTT command publisher connected to {}", mqttProperties.broker());
     }
@@ -132,7 +134,8 @@ public class MqttCommandPublisher {
         }
         if (!client.isConnected()) {
             connectionRegistry.setPublisherConnected(false);
-            client.connect(connectOptionsFactory.create());
+            // §04#19：重连同样走发布端 options（cleanSession=true），否则重连后又变回持久会话
+            client.connect(connectOptionsFactory.createPublisher());
             connectionRegistry.setPublisherConnected(true);
         }
     }

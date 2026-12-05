@@ -47,6 +47,10 @@ public class CommandTracker {
     private static final String KEY_MODEL = "jiangyi:cmd:model:pending";
     private static final String KEY_MODEL_DEVICE_PREFIX = "jiangyi:cmd:model:device:";
     private static final Duration MODEL_DEVICE_TTL = Duration.ofHours(2);
+    /** pending hash 的存活时长（与旧实现一致：2 小时）。 */
+    private static final Duration HASH_TTL = Duration.ofHours(2);
+    /** OPEN 的「最近会话」反查索引存活时长（与旧实现一致：1 分钟）。 */
+    private static final Duration OPEN_RECENT_TTL = Duration.ofMinutes(1);
     private static final RedisScript<Long> REGISTER_MODEL = new DefaultRedisScript<>(
             "local ok = redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[5]); "
                     + "if not ok then return 0 end; "
@@ -86,6 +90,24 @@ public class CommandTracker {
                     + "if KEYS[3] ~= '' then redis.call('zrem', KEYS[3], ARGV[1]) end; "
                     + "redis.call('del', KEYS[1]); return 1",
             Long.class);
+    private static final RedisScript<Long> REGISTER_PENDING = new DefaultRedisScript<>(
+            // 报告 §04#17（P2）：register 原先对 OPEN/CLOSE/DOING 是「无脑 hset」——同一 sessionId
+            // 换一台设备再登记，会把别人柜机正在等的回执记录整条覆盖（deviceId/identifier/issuedAt
+            // 全被改写），原设备到点收不到回执、被覆盖方则永不出队（幽灵 pending 直到 watchdog 判超时）。
+            // 这里把「读 owner → 比对 → 写」放进一段 Lua：Redis 单线程执行，两步之间没有并发窗口，
+            // 因此不会出现「查的时候是我的、写的时候换人了」的交错。owner 不同 ⇒ 返回 0 拒绝登记，
+            // 调用方（OpenDoorController 等）保持既有 fail-soft 语义（不登记、不抛错）。
+            "local owner = redis.call('hget', KEYS[1], 'deviceId'); "
+                    + "if owner and owner ~= ARGV[2] then return 0 end; "
+                    + "redis.call('zadd', KEYS[2], ARGV[3], ARGV[1]); "
+                    + "if KEYS[3] ~= '' then "
+                    + "redis.call('zadd', KEYS[3], ARGV[3], ARGV[1]); "
+                    + "redis.call('pexpire', KEYS[3], ARGV[5]); "
+                    + "end; "
+                    + "redis.call('hset', KEYS[1], 'deviceId', ARGV[2], 'identifier', ARGV[4], "
+                    + "'issuedAt', ARGV[3], 'status', 'PENDING', 'pullFailed', 'false'); "
+                    + "redis.call('pexpire', KEYS[1], ARGV[6]); return 1",
+            Long.class);
     private static final String HASH_FMT = "jiangyi:cmd:%s:%s";
     private static final java.util.regex.Pattern SAFE_SESSION_KEY =
             java.util.regex.Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
@@ -98,7 +120,11 @@ public class CommandTracker {
         this.redis = redis;
     }
 
-    /** 登记待回执阶段；MODEL 以设备 NX 标记保证同设备最多一个 pending。 */
+    /**
+     * 登记待回执阶段；MODEL 以设备 NX 标记保证同设备最多一个 pending。
+     * 非 MODEL 三类（OPEN/CLOSE/DOING）在 Redis 内原子校验 owner：同一 sessionId 已被<b>另一台设备</b>
+     * 登记时返回 false，不覆盖原记录（§04#17）。
+     */
     public boolean register(Kind kind, String sessionId, String deviceId, String identifier) {
         if (!isSafeSessionKey(sessionId)) {
             // AU-061：body.orderNo 固件不可信——直接 format 进 Redis key 会被注入
@@ -124,29 +150,28 @@ public class CommandTracker {
             log.info("jiangyi tracker registered kind=MODEL sessionId={} deviceId={}", sessionId, deviceId);
             return true;
         }
-        writePending(kind, sessionId, deviceId, identifier);
-        return true;
-    }
-
-    private void writePending(Kind kind, String sessionId, String deviceId, String identifier) {
-        String zkey = zsetKey(kind);
-        String hkey = hashKey(kind, sessionId);
-        long now = System.currentTimeMillis();
-        redis.opsForZSet().add(zkey, sessionId, now);
-        if (kind == Kind.OPEN && deviceId != null && !deviceId.isBlank()) {
-            String recentKey = openRecentKey(deviceId);
-            redis.opsForZSet().add(recentKey, sessionId, now);
-            redis.expire(recentKey, Duration.ofMinutes(1));
+        if (deviceId == null || deviceId.isBlank()) {
+            // 历史实现用 Map.of 写 hash，deviceId=null 会直接 NPE（500）；这里显式 fail-soft 拒绝。
+            log.warn("jiangyi tracker register REJECTED blank deviceId kind={} deploymentId={}", kind, sessionId);
+            return false;
         }
-        redis.opsForHash().putAll(hkey, Map.of(
-                "deviceId", deviceId,
-                "identifier", identifier,
-                "issuedAt", String.valueOf(now),
-                "status", "PENDING",
-                "pullFailed", "false"));
-        redis.expire(hkey, Duration.ofHours(2));
+        long now = System.currentTimeMillis();
+        String recentKey = kind == Kind.OPEN ? openRecentKey(deviceId) : "";
+        Long registered = redis.execute(REGISTER_PENDING,
+                List.of(hashKey(kind, sessionId), zsetKey(kind), recentKey),
+                sessionId, deviceId.trim(), String.valueOf(now),
+                identifier == null ? "" : identifier,
+                String.valueOf(OPEN_RECENT_TTL.toMillis()),
+                String.valueOf(HASH_TTL.toMillis()));
+        if (registered == null || registered != 1L) {
+            // §04#17：该 sessionId 已有别的设备在等回执 ⇒ 拒绝登记，不改写、不覆盖。
+            log.warn("jiangyi tracker register REJECTED kind={} sessionId={} caller={} (owned by another device)",
+                    kind, sessionId, deviceId);
+            return false;
+        }
         log.info("jiangyi tracker registered kind={} sessionId={} deviceId={}",
                 kind, sessionId, deviceId);
+        return true;
     }
 
     /**

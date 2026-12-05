@@ -35,6 +35,25 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * 以 {@code application/x-www-form-urlencoded} 提交的请求体。
+ *
+ * <p>报告 §05#36（P3）：手机号 + 图形验证码原先拼在 URL query 里（{@code /auth/sms-code?...}），
+ * 访问日志、网关日志、浏览器历史都会把 PII 原样记下来。改为放请求体即可——后端控制器用的是
+ * {@code @RequestParam}，Spring MVC 对表单体同样绑定（不是只有 query 才认），所以无需改后端。
+ */
+export class FormBody {
+  constructor(private readonly fields: Record<string, string | undefined>) {}
+
+  toString(): string {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(this.fields)) {
+      if (value !== undefined && value !== null) params.set(key, value);
+    }
+    return params.toString();
+  }
+}
+
+/**
  * R15-K2：静默刷新的结果分类（口径对齐 shared-uni 2026-11-11 修正）。
  * 只有刷新端点「明确拒绝」（401/403）才是会话失效；429（网关 auth_ratelimit）、
  * 5xx（发版窗口）、网络抖动一律 transient——旧写法 catch-all 返回 false 让
@@ -139,11 +158,19 @@ export class ApiClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let res: Awaited<ReturnType<typeof fetch>>;
+    // §05#36：FormBody 走表单编码（后端 @RequestParam 可绑定），其余仍走 JSON
+    let encodedBody: string | undefined;
+    if (body instanceof FormBody) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+      encodedBody = body.toString();
+    } else if (body != null) {
+      encodedBody = JSON.stringify(body);
+    }
     try {
       res = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
         headers,
-        body: body != null ? JSON.stringify(body) : undefined,
+        body: encodedBody,
         credentials: 'same-origin',
         signal: controller.signal
       });
@@ -310,15 +337,16 @@ export class ApiClient {
 
   /** 运营后台忘记密码：发送短信验证码（须先过图形验证码）。 */
   sendAdminSmsCode(phoneNumber: string, captcha: { captchaId: string; captchaCode: string }) {
-    const query = new URLSearchParams({
-      phoneNumber,
-      captchaId: captcha.captchaId,
-      captchaCode: captcha.captchaCode
-    });
+    // 报告 §05#36：手机号/图形验证码是 PII，不得进 URL query（会被访问日志原样记录）。
+    // 改放表单体，后端 @RequestParam 照常绑定；控制器无需改动。
     return this.request<void>(
-      `/api/v2/auth/sms-code?${query.toString()}`,
+      '/api/v2/auth/sms-code',
       'POST',
-      undefined,
+      new FormBody({
+        phoneNumber,
+        captchaId: captcha.captchaId,
+        captchaCode: captcha.captchaCode
+      }),
       false
     );
   }

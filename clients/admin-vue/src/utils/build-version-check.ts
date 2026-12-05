@@ -15,6 +15,8 @@ import { ElMessageBox } from 'element-plus';
 let knownMainScript = '';
 let checking = false;
 let prompting = false;
+/** 当前已安装的 teardown（null = 未启动）。 */
+let stopActive: (() => void) | null = null;
 
 function detectMainScript(html: string): string | null {
   const m = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/);
@@ -27,9 +29,28 @@ function currentMainScript(): string | null {
   return last ? last.getAttribute('src') : null;
 }
 
-export function startBuildVersionCheck(intervalMs = 5 * 60_000): void {
+/**
+ * 启动版本检测，返回 {@code stop()}。
+ *
+ * <p>报告 §04#22（P2）：原实现只 addEventListener + setInterval，从不摘除——AdminLayout 每次
+ * 重新挂载（重新登录、切换布局）都会再叠一份 focus 监听与一个 interval。叠 N 份 = 每 5 分钟
+ * 发 N 次 HTML 请求与 N 次确认弹窗；模块变量 checking/prompting 只能阻止「同时进行」，
+ * 挡不住同轮重复拉取。这里做两层：
+ * <ol>
+ *   <li>返回 stop()，调用方应在 onUnmounted 调用（AdminLayout.vue 的 onUnmounted 里）；
+ *   <li>模块内幂等：再次 start 前先执行上一份 teardown。即使调用方忘记 stop，
+ *       布局重挂载也不会叠加监听/定时器。</li>
+ * </ol>
+ */
+export function startBuildVersionCheck(intervalMs = 5 * 60_000): () => void {
+  // 幂等：先卸掉上一份，避免「每轮登录叠加一份」
+  stopActive?.();
+
   knownMainScript = currentMainScript() || '';
-  if (!knownMainScript) return;
+  if (!knownMainScript) {
+    stopActive = null;
+    return () => {};
+  }
   const check = async () => {
     if (checking || prompting) return;
     checking = true;
@@ -57,5 +78,14 @@ export function startBuildVersionCheck(intervalMs = 5 * 60_000): void {
     }
   };
   window.addEventListener('focus', check);
-  window.setInterval(check, intervalMs);
+  const timer = window.setInterval(check, intervalMs);
+  const stop = () => {
+    window.removeEventListener('focus', check);
+    window.clearInterval(timer);
+    if (stopActive === stop) {
+      stopActive = null;
+    }
+  };
+  stopActive = stop;
+  return stop;
 }

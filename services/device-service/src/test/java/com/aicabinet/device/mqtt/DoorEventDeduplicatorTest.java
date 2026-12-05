@@ -116,4 +116,37 @@ class DoorEventDeduplicatorTest {
         assertTrue(deduplicator.tryAcquireForwardSlot(null, "OPEN"));
         assertTrue(deduplicator.tryAcquireForwardSlot("S", null));
     }
+
+    /** §04#18：in-flight 抢占是原子的——在途期间同事件的第二份投递必须抢不到。 */
+    @Test
+    void tryClaimForward_isExclusiveWhileInFlight() {
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator();
+
+        var first = deduplicator.tryClaimForward("S-INFLIGHT", "CLOSED", "seq:1");
+        assertTrue(first.isPresent());
+        assertTrue(deduplicator.tryClaimForward("S-INFLIGHT", "CLOSED", "seq:1").isEmpty(),
+                "先看后写的窗口已被 SET NX 堵住：第二份投递不得并行转发");
+        assertTrue(deduplicator.tryClaimForward("S-INFLIGHT", "CLOSED", "seq:2").isPresent(),
+                "不同 fingerprint 是不同事件，不互相阻塞");
+
+        deduplicator.releaseForward("S-INFLIGHT", "CLOSED", "seq:1", first.orElseThrow());
+        assertTrue(deduplicator.tryClaimForward("S-INFLIGHT", "CLOSED", "seq:1").isPresent(),
+                "转发失败/结束后，重投必须能重新抢占（否则事件被假去重拖到超时）");
+    }
+
+    /** §04#18：释放只认自己的 token——过期后别人重新抢占的键不能被迟到的 release 删掉。 */
+    @Test
+    void releaseForward_ignoresForeignToken() {
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator();
+
+        var stale = deduplicator.tryClaimForward("S-STALE", "CLOSED", "seq:1").orElseThrow();
+        var current = deduplicator.tryClaimForward("S-STALE-2", "CLOSED", "seq:1").orElseThrow();
+
+        // 迟到的释放（stale 与 current 不是同一份抢占）
+        deduplicator.releaseForward("S-STALE-2", "CLOSED", "seq:1", stale);
+
+        assertTrue(deduplicator.tryClaimForward("S-STALE-2", "CLOSED", "seq:1").isEmpty(),
+                "他人仍在途的抢占不得被误删");
+        deduplicator.releaseForward("S-STALE-2", "CLOSED", "seq:1", current);
+    }
 }

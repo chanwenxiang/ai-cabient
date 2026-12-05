@@ -355,14 +355,6 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
                                                              @Param("end") java.time.Instant end,
                                                              @Param("channel") String channel);
 
-    /** L2-1：卡在 CHARGE_PENDING 超过阈值的渠道扣款痕迹（回执丢失/进程中断），供告警巡检。 */
-    @Select("""
-            SELECT * FROM payment_operation
-            WHERE status = 'CHARGE_PENDING'
-              AND created_at < #{cutoff}
-            ORDER BY created_at ASC
-            LIMIT #{limit}
-            """)
     /** F5：退款痕迹置失败必须带状态谓词，0 行说明已被并发闭环，禁止覆盖终态。 */
     default int failIfInitiated(String operationId, java.time.Instant updatedAt) {
         if (operationId == null || operationId.isBlank()) {
@@ -388,7 +380,16 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
                 .set(PaymentOperation::getUpdatedAt, updatedAt));
     }
 
-    /** F3a：超过静默期仍停留在 CHARGE_PENDING 的扣款痕迹（供对账收敛）。 */
+    /**
+     * F3a / L2-1：超过静默期仍停留在 CHARGE_PENDING 的扣款痕迹（回执丢失/进程中断），
+     * 供对账收敛与告警巡检复用同一口径。
+     *
+     * <p>报告 §04#4：这段「卡在 CHARGE_PENDING」的 SQL 原先还以<b>孤儿 {@code @Select}</b>
+     * 形式挂在同文件的 {@code failIfInitiated} default 方法头上——MyBatis 会把注解得给紧随其后的
+     * default 方法，等于一条永不执行的死 SQL，且它比本方法少了 {@code operation_type='CHARGE'}
+     * 谓词。当前惰性，但任何「给 default 方法加参数/换签名」的重构都可能把它接活成第二个口径。
+     * 已删除该注解，语义并回这里：只认 {@code CHARGE} + {@code CHARGE_PENDING} + 超静默期。</p>
+     */
     @Select("""
             SELECT * FROM payment_operation
             WHERE operation_type = 'CHARGE'

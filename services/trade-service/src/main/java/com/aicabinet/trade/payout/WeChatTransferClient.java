@@ -144,7 +144,9 @@ public class WeChatTransferClient {
             body.put("user_recv_perception", properties.userRecvPerception().trim());
         }
         // 🔴 金额 >= ¥2000 必须传加密姓名；本实现不支持敏感字段加密 ⇒ fail-closed 拒绝
-        if (netCents >= 200_000L) {
+        //    §05#34：闸值取 {@link WeChatPayoutChannel#ENCRYPTED_PAYEE_NAME_REQUIRED_CENTS} 单源，
+        //    与渠道单笔额度（SINGLE_LIMIT_CENTS）是两个不同语义，别混用。
+        if (netCents >= WeChatPayoutChannel.ENCRYPTED_PAYEE_NAME_REQUIRED_CENTS) {
             throw new PayoutChannel.PayeeIncompatibleException(
                     "微信转账单笔 ≥ ¥2000 需传加密收款人姓名（本通道尚未接入敏感字段加密），拒绝出款");
         }
@@ -243,7 +245,8 @@ public class WeChatTransferClient {
         // 🔴 与 transfer() 同一条 fail-closed 闸：金额 >= ¥2000 微信要求加密收款人姓名，
         //    本实现不传姓名字段 ⇒ 一旦渠道单笔限额上调，确认收款通道同样会被微信 PARAM_ERROR 拒。
         //    与类头 javadoc「金额 ≥2000 且姓名缺失直接拒绝」的承诺对齐，别让文档说一套代码做一套。
-        if (netCents >= 200_000L) {
+        //    §05#34：闸值单源在 WeChatPayoutChannel，语义是加密要求而非额度。
+        if (netCents >= WeChatPayoutChannel.ENCRYPTED_PAYEE_NAME_REQUIRED_CENTS) {
             throw new PayoutChannel.PayeeIncompatibleException(
                     "微信转账单笔 ≥ ¥2000 需传加密收款人姓名（本通道尚未接入敏感字段加密），拒绝出款");
         }

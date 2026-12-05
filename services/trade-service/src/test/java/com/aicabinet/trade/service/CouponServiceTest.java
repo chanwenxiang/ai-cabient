@@ -373,6 +373,20 @@ class CouponServiceTest {
         CouponService.validateNameMatchesThreshold("新人立减 ¥2", 0);
     }
 
+    @Test
+    @DisplayName("§04#6：券名门槛非法小数 / 超大金额一律 400，不再 500 或 (int) 静默截断")
+    void validateNameMatchesThreshold_malformedAmountIsBadRequest() {
+        // 三位小数：YuanFen.toCents 抛 IllegalArgumentException，原先裸奔成 500
+        ResponseStatusException tooPrecise = assertThrows(ResponseStatusException.class,
+                () -> CouponService.validateNameMatchesThreshold("满 99.999 减 10 券", 9999));
+        assertEquals(HttpStatus.BAD_REQUEST, tooPrecise.getStatusCode());
+
+        // 2,147,483,648 分 > Integer.MAX_VALUE：原 (int) 强转截断为负数，结论随机
+        ResponseStatusException overflow = assertThrows(ResponseStatusException.class,
+                () -> CouponService.validateNameMatchesThreshold("满 21474836.48 减 10 券", 0));
+        assertEquals(HttpStatus.BAD_REQUEST, overflow.getStatusCode());
+    }
+
     private static UserCoupon userCoupon(Long id, String status, Instant expireAt) {
         UserCoupon uc = new UserCoupon();
         uc.setCouponId(id);
@@ -757,12 +771,42 @@ class CouponServiceTest {
         when(userCouponRepository.findByStatusAndExpireAtBefore(eq("UNUSED"), any()))
                 .thenReturn(List.of(expired));
         when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of(def));
+        // 报告 §04#5：整实体 saveAll 改为条件 UPDATE（WHERE coupon_id + status='UNUSED' + expire_at < now），
+        // 1 行=真正翻转；只有翻转的行才释放预算
+        when(userCouponRepository.update(isNull(), any())).thenReturn(1);
 
         couponService.expireOverdueCoupons();
 
-        assertEquals("EXPIRED", expired.getStatus());
         verify(promotionService).releaseBudget(99L, 400);
-        verify(userCouponRepository).saveAll(anyList());
+        verify(userCouponRepository).update(isNull(), any());
+        // 不再整实体覆盖（那会把并发核销写成的 USED 覆盖回 EXPIRED）
+        verify(userCouponRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    @DisplayName("§04#5：条件 UPDATE 0 行（已被并发核销抢先）时不释放活动预算")
+    void expireOverdueCoupons_skipsBudgetReleaseWhenRowNotFlipped() {
+        var racy = new UserCoupon();
+        racy.setCouponId(2L);
+        racy.setUserId(10001L);
+        racy.setCouponDefId(10L);
+        racy.setStatus("UNUSED");
+        racy.setExpireAt(Instant.now().minus(1, ChronoUnit.DAYS));
+
+        var def = new CouponDefinition();
+        def.setCouponDefId(10L);
+        def.setActivityId(99L);
+        def.setDenominationCents(400);
+
+        when(userCouponRepository.findByStatusAndExpireAtBefore(eq("UNUSED"), any()))
+                .thenReturn(List.of(racy));
+        when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of(def));
+        // 并发 useCoupon 已把该行改成 USED ⇒ 条件 UPDATE 命中 0 行
+        when(userCouponRepository.update(isNull(), any())).thenReturn(0);
+
+        couponService.expireOverdueCoupons();
+
+        verify(promotionService, never()).releaseBudget(anyLong(), anyInt());
     }
 
     // ── AU-110 负向验证：手动核销必须过 DEVICE/MERCHANT 范围 ──
