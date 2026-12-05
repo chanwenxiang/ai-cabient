@@ -33,6 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -105,7 +107,7 @@ class OpsTwoFactorServiceTest {
     void confirm_shouldEnableWhenCodeValid() {
         UserInfo user = operator(false, SECRET);
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
-        when(totpService.verify(SECRET, "123456")).thenReturn(true);
+        when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
 
         service.confirm(OPERATOR_ID, "123456");
 
@@ -117,7 +119,7 @@ class OpsTwoFactorServiceTest {
     void confirm_shouldRejectInvalidCode() {
         UserInfo user = operator(false, SECRET);
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
-        when(totpService.verify(SECRET, "000000")).thenReturn(false);
+        when(totpService.verifyAndConsume(eq(SECRET), eq("000000"), any())).thenReturn(false);
 
         assertThrows(ResponseStatusException.class, () -> service.confirm(OPERATOR_ID, "000000"));
         assertFalse(user.isTotpEnabled());
@@ -128,7 +130,7 @@ class OpsTwoFactorServiceTest {
         UserInfo user = operator(true, SECRET);
         when(jwtService.validateChallengeToken("CHAL")).thenReturn(OPERATOR_ID);
         when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
-        when(totpService.verify(SECRET, "123456")).thenReturn(true);
+        when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
         LoginResponse expected = new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false);
         when(authService.finalizeTwoFactorLogin(OPERATOR_ID)).thenReturn(expected);
 
@@ -147,7 +149,7 @@ class OpsTwoFactorServiceTest {
         UserInfo user = operator(true, SECRET);
         when(jwtService.validateChallengeToken("CHAL")).thenReturn(OPERATOR_ID);
         when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
-        when(totpService.verify(SECRET, "000000")).thenReturn(false);
+        when(totpService.verifyAndConsume(eq(SECRET), eq("000000"), any())).thenReturn(false);
 
         assertThrows(ResponseStatusException.class, () -> service.verifyChallenge("CHAL", "000000"));
 
@@ -177,7 +179,7 @@ class OpsTwoFactorServiceTest {
         UserInfo user = operator(true, SECRET);
         when(jwtService.validateChallengeToken("CHAL")).thenReturn(OPERATOR_ID);
         when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
-        when(totpService.verify(SECRET, "654321")).thenReturn(true);
+        when(totpService.verifyAndConsume(eq(SECRET), eq("654321"), any())).thenReturn(true);
         when(authService.finalizeTwoFactorLogin(OPERATOR_ID))
                 .thenReturn(new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false));
 
@@ -211,7 +213,7 @@ class OpsTwoFactorServiceTest {
     void disable_shouldClearSecretWhenCodeValid() {
         UserInfo user = operator(true, SECRET);
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
-        when(totpService.verify(SECRET, "123456")).thenReturn(true);
+        when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
 
         service.disable(OPERATOR_ID, "123456");
 

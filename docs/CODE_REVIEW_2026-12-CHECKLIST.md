@@ -30,7 +30,7 @@
 | §04 P2 · 结构与健壮性问题#7 | — | 116 个金额列缺 >= 0 约束，只收口 3 处 | V461:9-10 | open | — |
 | §04 P2 · 结构与健壮性问题#9 | — | 迁移元数据断层：V1–V199 的 MIGRATION_KIND 覆盖率 0%，回滚说明覆盖率约 12% | db/rollback/（仅 1 个说明文件） | open | — |
 | §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | open | — |
-| §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | open | — |
+| §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | fixed | 一次性消费：Redis CAS 记账 totp:used:{userId}，同 counter 第二次拒（含并发 CAS 失败与时钟回拨）；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | open | — |
 | §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | open | — |
 | §04 P2 · 结构与健壮性问题#17 | — | CommandTracker.register 不校验设备归属，可跨柜覆盖待回执记录 | tracker/CommandTracker.java:102-129 | open | — |

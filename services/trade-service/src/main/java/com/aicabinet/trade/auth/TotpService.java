@@ -1,5 +1,7 @@
 package com.aicabinet.trade.auth;
 
+import org.redisson.api.RBucket;
+import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.Mac;
@@ -8,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -22,6 +25,15 @@ public class TotpService {
     private static final int WINDOW = 1;
     private static final int CODE_DIGITS = 6;
     private static final String BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    /** 已消费 counter 的 key 前缀；TTL 覆盖整个 ±1 窗口（3 步）。 */
+    private static final String USED_KEY_PREFIX = "totp:used:";
+    private static final long CONSUME_TTL_SECONDS = 3L * STEP_SECONDS;
+
+    private final RedissonClient redissonClient;
+
+    public TotpService(RedissonClient redissonClient) {
+        this.redissonClient = redissonClient;
+    }
 
     public String generateSecret() {
         byte[] bytes = new byte[SECRET_BYTES];
@@ -39,17 +51,53 @@ public class TotpService {
     }
 
     public boolean verify(String secret, String code) {
+        return matchCounter(secret, code) != null;
+    }
+
+    /**
+     * P2（CODE_REVIEW_2026-12 §04，2026-12-05）：校验并**消费**——同一 subject 的同一 counter
+     * 只能成功一次，阻断 ±1 窗口（90 秒）内的重放。
+     *
+     * <p>原实现只做「码是否匹配」：截获一次动态码后，在窗口内可反复用它完成登录 / 开关 2FA，
+     * 而这正是 MA-072 认定的「账号接管最后一道门」。窗口 90 秒足够一次重放。
+     *
+     * <p>消费记账放 Redis 而不是进程内 Map：trade 默认 2 副本，进程内去重等于没去重。
+     * 用 {@code compareAndSet} 而非 set：两个并发请求只有一个能把 counter 推进（另一个 CAS 失败）。
+     * 只允许 counter 前进（{@code prev >= matched} 直接拒），顺带挡住「时钟回拨后旧码复活」。
+     */
+    public boolean verifyAndConsume(String secret, String code, String subject) {
+        if (redissonClient == null) {
+            throw new IllegalStateException("TotpService 未注入 RedissonClient，无法保证动态码一次性");
+        }
+        Long matched = matchCounter(secret, code);
+        if (matched == null) {
+            return false;
+        }
+        RBucket<Long> bucket = redissonClient.getBucket(USED_KEY_PREFIX + subject);
+        Long prev = bucket.get();
+        if (prev != null && prev >= matched) {
+            return false;
+        }
+        if (!bucket.compareAndSet(prev, matched)) {
+            return false;
+        }
+        bucket.expire(Duration.ofSeconds(CONSUME_TTL_SECONDS));
+        return true;
+    }
+
+    /** 命中的 counter（-WINDOW..+WINDOW），不命中返回 null。抽出来是为了让「校验」与「消费」共用一次计算。 */
+    Long matchCounter(String secret, String code) {
         if (secret == null || secret.isBlank()
                 || code == null || !code.matches("\\d{" + CODE_DIGITS + "}")) {
-            return false;
+            return null;
         }
         long counter = Instant.now().getEpochSecond() / STEP_SECONDS;
         for (long c = counter - WINDOW; c <= counter + WINDOW; c++) {
             if (constantTimeEquals(code, generateCode(secret, c))) {
-                return true;
+                return c;
             }
         }
-        return false;
+        return null;
     }
 
     String generateCode(String secret, long counter) {

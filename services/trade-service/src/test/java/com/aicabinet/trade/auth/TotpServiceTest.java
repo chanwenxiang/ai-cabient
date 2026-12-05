@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TotpServiceTest {
 
-    private final TotpService service = new TotpService();
+    private final TotpService service = new TotpService(null);
 
     /** RFC 6238 附录 B 官方测试向量（secret = "12345678901234567890"）。 */
     @Test

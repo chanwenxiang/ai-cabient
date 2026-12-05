@@ -124,7 +124,8 @@ public class OpsTwoFactorService {
         if (user.isTotpEnabled()) {
             return;
         }
-        if (user.getTotpSecret() == null || !totpService.verify(user.getTotpSecret(), code)) {
+        if (user.getTotpSecret() == null
+                || !totpService.verifyAndConsume(user.getTotpSecret(), code, String.valueOf(operatorId))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "动态码不正确");
         }
         user.setTotpEnabled(true);
@@ -158,7 +159,9 @@ public class OpsTwoFactorService {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "登录失败次数过多，请稍后重新登录");
         }
-        if (user.isTotpEnabled() && totpService.verify(user.getTotpSecret(), code)) {
+        // P2（2026-12-05）：一次性消费——同一码在 ±1 窗口内重复提交一律拒，堵「截获后重放」。
+        if (user.isTotpEnabled()
+                && totpService.verifyAndConsume(user.getTotpSecret(), code, String.valueOf(userId))) {
             loginThrottleService.clearFailures(phone);
             return authService.finalizeTwoFactorLogin(userId);
         }
@@ -205,7 +208,7 @@ public class OpsTwoFactorService {
         if (!user.isTotpEnabled()) {
             return;
         }
-        if (!totpService.verify(user.getTotpSecret(), code)) {
+        if (!totpService.verifyAndConsume(user.getTotpSecret(), code, String.valueOf(operatorId))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "动态码不正确");
         }
         user.setTotpEnabled(false);
