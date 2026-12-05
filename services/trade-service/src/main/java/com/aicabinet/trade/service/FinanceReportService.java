@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
@@ -48,12 +49,17 @@ public class FinanceReportService {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return emptyStats();
         }
+        // P1-24（2026-12-05）：财务看板营收/COGS 从「SUM(total_amount_cents) 无状态过滤」切换到
+        // CommissionBaseCalc 同源净额口径（可计状态 + 冻结毛额 − 退款）。原先把未收到钱的 PENDING
+        // 单与已全额退款的单都算成营收（实测同库两口径差 500 = 两张全额退款单），成本侧又不减退款
+        // ⇒ 毛利虚高且与机具分成基数（netGmv）永不相等。
+        Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
         long revenueToday = deviceIds == null
-                ? orderRepository.sumTotalAmountSince(startOfDay)
-                : orderRepository.sumTotalAmountByDeviceIdInSince(deviceIds, startOfDay);
+                ? orderRepository.sumNetRevenue(null, startOfDay, null, statuses)
+                : orderRepository.sumNetRevenue(deviceIds, startOfDay, null, statuses);
         long cogsToday = deviceIds == null
-                ? lineRepository.sumCogsSince(startOfDay)
-                : lineRepository.sumCogsByDeviceIdsSince(deviceIds, startOfDay);
+                ? lineRepository.sumCogsCountable(null, startOfDay, null, statuses)
+                : lineRepository.sumCogsCountable(deviceIds, startOfDay, null, statuses);
         long writeOffToday = deviceIds == null
                 ? writeOffRepository.sumCostCentsSince(startOfDay)
                 : writeOffRepository.sumCostCentsByDeviceIdsSince(deviceIds, startOfDay);
@@ -64,11 +70,11 @@ public class FinanceReportService {
                 ? orderRepository.countByCreatedAtAfter(startOfDay)
                 : orderRepository.countByDeviceIdInAndCreatedAtAfter(deviceIds, startOfDay);
         long revenueTotal = deviceIds == null
-                ? orderRepository.sumTotalAmount()
-                : orderRepository.sumTotalAmountByDeviceIdIn(deviceIds);
+                ? orderRepository.sumNetRevenue(null, null, null, statuses)
+                : orderRepository.sumNetRevenue(deviceIds, null, null, statuses);
         long cogsTotal = deviceIds == null
-                ? lineRepository.sumCogsTotal()
-                : lineRepository.sumCogsByDeviceIdsSince(deviceIds, Instant.EPOCH);
+                ? lineRepository.sumCogsCountable(null, null, null, statuses)
+                : lineRepository.sumCogsCountable(deviceIds, null, null, statuses);
         long grossMarginToday = revenueToday - cogsToday;
         return new FinanceStatsDto(
                 revenueToday,
@@ -146,17 +152,20 @@ public class FinanceReportService {
     }
 
     private long sumDailyRevenue(Set<String> deviceIds, Instant start, Instant end) {
+        // P1-24：净额口径（同 stats/固化，状态集合同源 CommissionBaseCalc.COUNTABLE_STATUSES）
+        Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
         if (deviceIds == null) {
-            return orderRepository.sumTotalAmountBetween(start, end);
+            return orderRepository.sumNetRevenue(null, start, end, statuses);
         }
-        return deviceIds.isEmpty() ? 0 : orderRepository.sumTotalAmountByDeviceIdInBetween(deviceIds, start, end);
+        return deviceIds.isEmpty() ? 0 : orderRepository.sumNetRevenue(deviceIds, start, end, statuses);
     }
 
     private long sumDailyCogs(Set<String> deviceIds, Instant start, Instant end) {
+        Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
         if (deviceIds == null) {
-            return lineRepository.sumCogsBetween(start, end);
+            return lineRepository.sumCogsCountable(null, start, end, statuses);
         }
-        return deviceIds.isEmpty() ? 0 : lineRepository.sumCogsByDeviceIdsBetween(deviceIds, start, end);
+        return deviceIds.isEmpty() ? 0 : lineRepository.sumCogsCountable(deviceIds, start, end, statuses);
     }
 
     private long sumDailyWriteOff(Set<String> deviceIds, Instant start, Instant end) {

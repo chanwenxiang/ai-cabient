@@ -7,10 +7,12 @@ import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,12 +29,18 @@ class FinanceReportServiceTest {
         FundBillService fundBill = mock(FundBillService.class);
         Set<String> devices = Set.of("CAB-1");
         when(scope.allowedDeviceIds(7L)).thenReturn(devices);
-        when(orders.sumTotalAmountByDeviceIdInSince(any(), any())).thenReturn(1_000L);
-        when(lines.sumCogsByDeviceIdsSince(any(), any())).thenReturn(600L, 6_000L);
+        // P1-24：看板切净额口径（可计状态 + 冻结毛额 − 退款），stub 换到新 mapper 方法。
+        // 🔴 statuses 必须与 CommissionBaseCalc.COUNTABLE_STATUSES 同源（eq 精确比对，不是 any()）——
+        //    调用方若本地另写状态清单，发佣/分账/看板就会再次口径分裂（P1-24 的病根）。
+        when(orders.sumNetRevenue(eq(devices), any(), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(1_000L);
+        when(lines.sumCogsCountable(eq(devices), any(), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(600L, 6_000L);
         when(writeOffs.sumCostCentsByDeviceIdsSince(any(), any())).thenReturn(50L);
         when(writeOffs.sumQuantityByDeviceIdsSince(any(), any())).thenReturn(1L);
         when(orders.countByDeviceIdInAndCreatedAtAfter(any(), any())).thenReturn(4L);
-        when(orders.sumTotalAmountByDeviceIdIn(devices)).thenReturn(10_000L);
+        when(orders.sumNetRevenue(eq(devices), eq(null), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(10_000L);
 
         FinanceStatsDto result = new FinanceReportService(orders, lines, writeOffs, scope, fundBill, null).stats(7L);
 
@@ -41,6 +49,7 @@ class FinanceReportServiceTest {
         assertEquals(250L, result.averageOrderValueTodayCents());
         assertEquals(0.4, result.grossMarginRateToday(), 0.0001);
         verify(orders, never()).sumTotalAmountSince(any(Instant.class));
+        verify(orders, never()).sumTotalAmountByDeviceIdInSince(any(), any());
     }
 
     @Test
@@ -57,5 +66,6 @@ class FinanceReportServiceTest {
         assertEquals(0L, result.revenueTodayCents());
         assertEquals(0L, result.orderToday());
         verify(orders, never()).sumTotalAmount();
+        verify(orders, never()).sumNetRevenue(any(), any(), any(), any(Collection.class));
     }
 }

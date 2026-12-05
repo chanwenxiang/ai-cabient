@@ -44,7 +44,8 @@ import static org.mockito.Mockito.when;
 class FinanceMarginFormulaVersionTest {
 
     private static final String V1 = "v1-gross-no-refund";
-    private static final String V2 = "v2-net-caliber";
+    /** P1-24（2026-12-05）口径切换：生产 CURRENT_MARGIN_FORMULA_VERSION 同步改为本值。 */
+    private static final String V2 = "v2-net-countable";
     private static final LocalDate DAY = LocalDate.of(2026, 12, 3);
 
     private FinanceMarginDailyLockMapper marginLockMapper;
@@ -58,11 +59,12 @@ class FinanceMarginFormulaVersionTest {
         CabinetOrderLineMapper lineMapper = mock(CabinetOrderLineMapper.class);
         InventoryWriteOffMapper writeOffMapper = mock(InventoryWriteOffMapper.class);
 
-        // operatorId=null ⇒ 全局范围分支；三个取数都喂 0，让断言只关心版本列
-        when(orderMapper.sumTotalAmountBetween(any(), any())).thenReturn(0L);
-        when(lineMapper.sumCogsBetween(any(), any())).thenReturn(0L);
+        // operatorId=null ⇒ 全局范围分支；取数都喂 0，让断言只关心版本列。
+        // P1-24 切净额口径后固化走 sumNetRevenue/sumCogsCountable/countCountable。
+        when(orderMapper.sumNetRevenue(any(), any(), any(), any())).thenReturn(0L);
+        when(lineMapper.sumCogsCountable(any(), any(), any(), any())).thenReturn(0L);
         when(writeOffMapper.sumCostCentsBetween(any(), any())).thenReturn(0L);
-        when(orderMapper.selectCount(any())).thenReturn(0L);
+        when(orderMapper.countCountable(any(), any(), any(), any())).thenReturn(0L);
 
         service = new FundBillService(
                 null, null, null, marginLockMapper, null, orderMapper, lineMapper,
@@ -103,14 +105,14 @@ class FinanceMarginFormulaVersionTest {
         ArgumentCaptor<FinanceMarginDailyLock> captor =
                 ArgumentCaptor.forClass(FinanceMarginDailyLock.class);
         verify(marginLockMapper).save(captor.capture());
-        assertEquals(V1, captor.getValue().getFormulaVersion(),
+        assertEquals(V2, captor.getValue().getFormulaVersion(),
                 "固化记录没有写入口径版本 ⇒ V545 的列是死列，口径切换后历史无法区分");
     }
 
     /** 同版本重跑必须允许（保持既有行为，不打断日常重试/补跑）。 */
     @Test
     void sameVersion_rerunIsAllowed() {
-        when(marginLockMapper.findById(DAY)).thenReturn(Optional.of(existing(V1)));
+        when(marginLockMapper.findById(DAY)).thenReturn(Optional.of(existing(V2)));
 
         assertDoesNotThrow(this::invoke);
         verify(marginLockMapper).save(any());
@@ -119,11 +121,11 @@ class FinanceMarginFormulaVersionTest {
     /** 🔴 跨版本必须拒绝：历史日不回算是设计约束，用新口径覆盖等于静默改写历史。 */
     @Test
     void differentVersion_rerunIsRejected() {
-        when(marginLockMapper.findById(DAY)).thenReturn(Optional.of(existing(V2)));
+        when(marginLockMapper.findById(DAY)).thenReturn(Optional.of(existing(V1)));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, this::invoke);
         assertEquals(409, ex.getStatusCode().value(), "跨版本覆盖必须 409，实际：" + ex.getStatusCode());
-        assertTrue(ex.getReason() != null && ex.getReason().contains(V2),
+        assertTrue(ex.getReason() != null && ex.getReason().contains(V1),
                 "错误信息必须点明存量口径版本，否则运维不知道撞了什么：" + ex.getReason());
         verify(marginLockMapper, never()).save(any());
     }

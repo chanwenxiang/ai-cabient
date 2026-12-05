@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -53,7 +54,7 @@ public class FundBillService {
      * <b>不要</b>把本常量改成 v2 去覆盖 v1 存量行 —— 写入侧会拒绝跨版本覆盖，
      * 存量历史日必须保持它当时的口径（历史日不回算是设计约束）。</p>
      */
-    private static final String CURRENT_MARGIN_FORMULA_VERSION = "v1-gross-no-refund";
+    private static final String CURRENT_MARGIN_FORMULA_VERSION = "v2-net-countable";
 
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -449,16 +450,22 @@ public class FundBillService {
     private FinanceMarginLockDto doSolidifyMargin(Long operatorId, LocalDate day) {
         // CONCURRENCY: 外层 solidifyMargin → runWithMarginSolidifyLock 以 tryLock(marginSolidifyLockKey(day),120s,5) 互斥；
         // 同一 bizDate 同时只有一个固化线程，本方法绝不脱离该锁直接调用。
+        // P1-24（2026-12-05）：营收/COGS 切 CommissionBaseCalc 同源净额口径（v2-net-countable）——
+        // 原口径 SUM(total_amount_cents) 无状态过滤不减退款，把 PENDING/全额退款单算成营收
+        // 且成本不回冲 ⇒ 毛利虚高、与机具分成基数（netGmv）永不相等。历史 v1 固化行不受影响
+        // （P1-39 的 formula_version 拒绝跨版本覆盖）。
+        Collection<String> countableStatuses = CommissionBaseCalc.COUNTABLE_STATUSES;
         Instant start = day.atStartOfDay(ZONE).toInstant();
         Instant end = day.plusDays(1).atStartOfDay(ZONE).toInstant();
         Set<String> deviceIds = operatorId == null ? null : merchantScopeService.allowedDeviceIds(operatorId);
-        long revenue = sumScoped(deviceIds, () -> orderMapper.sumTotalAmountBetween(start, end),
-                () -> orderMapper.sumTotalAmountByDeviceIdInBetween(deviceIds, start, end));
-        long cogs = sumScoped(deviceIds, () -> lineMapper.sumCogsBetween(start, end),
-                () -> lineMapper.sumCogsByDeviceIdsBetween(deviceIds, start, end));
+        long revenue = sumScoped(deviceIds, () -> orderMapper.sumNetRevenue(null, start, end, countableStatuses),
+                () -> orderMapper.sumNetRevenue(deviceIds, start, end, countableStatuses));
+        long cogs = sumScoped(deviceIds, () -> lineMapper.sumCogsCountable(null, start, end, countableStatuses),
+                () -> lineMapper.sumCogsCountable(deviceIds, start, end, countableStatuses));
         long writeOff = sumScoped(deviceIds, () -> writeOffMapper.sumCostCentsBetween(start, end),
                 () -> writeOffMapper.sumCostCentsByDeviceIdsBetween(deviceIds, start, end));
-        long orderCount = countOrdersBetween(deviceIds, start, end);
+        long orderCount = sumScoped(deviceIds, () -> orderMapper.countCountable(null, start, end, countableStatuses),
+                () -> orderMapper.countCountable(deviceIds, start, end, countableStatuses));
 
         FinanceMarginDailyLock lock = marginLockMapper.findById(day).orElseGet(FinanceMarginDailyLock::new);
         // P1-39（V545）：拒绝用**不同口径**覆盖已固化的历史日。
@@ -508,36 +515,22 @@ public class FundBillService {
     }
 
     private FinanceMarginLockDto liveMarginForToday(Long operatorId, LocalDate day) {
+        // P1-24：今日 live 口径与固化（doSolidifyMargin）同源 —— 净额 + 可计状态。
+        // 两侧不同源的话「今天」与「固化后历史日」又会在版本切换点断崖。
+        Collection<String> countableStatuses = CommissionBaseCalc.COUNTABLE_STATUSES;
         Instant start = day.atStartOfDay(ZONE).toInstant();
         Instant end = day.plusDays(1).atStartOfDay(ZONE).toInstant();
         Set<String> deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
-        long revenue = sumMarginRevenue(deviceIds, start, end);
-        long cogs = sumMarginCogs(deviceIds, start, end);
-        long writeOff = sumMarginWriteOff(deviceIds, start, end);
-        long orderCount = countOrdersBetween(deviceIds, start, end);
+        long revenue = sumScoped(deviceIds, () -> orderMapper.sumNetRevenue(null, start, end, countableStatuses),
+                () -> orderMapper.sumNetRevenue(deviceIds, start, end, countableStatuses));
+        long cogs = sumScoped(deviceIds, () -> lineMapper.sumCogsCountable(null, start, end, countableStatuses),
+                () -> lineMapper.sumCogsCountable(deviceIds, start, end, countableStatuses));
+        long writeOff = sumScoped(deviceIds, () -> writeOffMapper.sumCostCentsBetween(start, end),
+                () -> writeOffMapper.sumCostCentsByDeviceIdsBetween(deviceIds, start, end));
+        long orderCount = sumScoped(deviceIds, () -> orderMapper.countCountable(null, start, end, countableStatuses),
+                () -> orderMapper.countCountable(deviceIds, start, end, countableStatuses));
         return new FinanceMarginLockDto(day.toString(), revenue, cogs, revenue - cogs, writeOff, orderCount,
                 null, null, false);
-    }
-
-    private long sumMarginRevenue(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds == null) {
-            return orderMapper.sumTotalAmountBetween(start, end);
-        }
-        return deviceIds.isEmpty() ? 0 : orderMapper.sumTotalAmountByDeviceIdInBetween(deviceIds, start, end);
-    }
-
-    private long sumMarginCogs(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds == null) {
-            return lineMapper.sumCogsBetween(start, end);
-        }
-        return deviceIds.isEmpty() ? 0 : lineMapper.sumCogsByDeviceIdsBetween(deviceIds, start, end);
-    }
-
-    private long sumMarginWriteOff(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds == null) {
-            return writeOffMapper.sumCostCentsBetween(start, end);
-        }
-        return deviceIds.isEmpty() ? 0 : writeOffMapper.sumCostCentsByDeviceIdsBetween(deviceIds, start, end);
     }
 
     /**
@@ -603,20 +596,6 @@ public class FundBillService {
                 lock.getLockedBy(),
                 locked
         );
-    }
-
-    private long countOrdersBetween(Set<String> deviceIds, Instant start, Instant end) {
-        var q = Wrappers.<com.aicabinet.trade.domain.CabinetOrder>lambdaQuery()
-                .ge(com.aicabinet.trade.domain.CabinetOrder::getCreatedAt, start)
-                .lt(com.aicabinet.trade.domain.CabinetOrder::getCreatedAt, end);
-        if (deviceIds != null) {
-            if (deviceIds.isEmpty()) {
-                return 0;
-            }
-            q.in(com.aicabinet.trade.domain.CabinetOrder::getDeviceId, deviceIds);
-        }
-        Long c = orderMapper.selectCount(q);
-        return c == null ? 0 : c;
     }
 
     private static LocalDate parseDate(String raw, LocalDate fallback) {

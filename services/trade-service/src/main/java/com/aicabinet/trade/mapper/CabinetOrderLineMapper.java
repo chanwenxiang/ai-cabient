@@ -208,4 +208,15 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
             @Param("end") Instant end);
+
+    /**
+     * P1-24（2026-12-05）：平台 COGS 唯一口径 —— 只计可计订单（statuses 必须传
+     * {@code CommissionBaseCalc.COUNTABLE_STATUSES}）的行成本。旧口径 {@code sumCogs*} 把
+     * PENDING 单与全额退款单的行成本也算进毛利分母（货退回/未收款但成本照扣），与净额营收
+     * 相减必然低估毛利。时间窗/deviceIds 语义同 CabinetOrderMapper.sumNetRevenue。
+     */
+    long sumCogsCountable(@Param("deviceIds") Collection<String> deviceIds,
+                          @Param("start") Instant start,
+                          @Param("end") Instant end,
+                          @Param("statuses") Collection<String> statuses);
 }

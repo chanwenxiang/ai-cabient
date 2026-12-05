@@ -464,4 +464,32 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
                 .gt(CabinetOrder::getCreatedAt, since));
     }
 
+    /**
+     * P1-24（2026-12-05）：平台营收唯一口径 SQL —— 与 {@link com.aicabinet.trade.service.CommissionBaseCalc}
+     * 同源（发佣/分账/冲正已共用该口径，AU-182）：
+     * <ul>
+     *   <li><b>状态</b>：仅 {@code statuses} 集合（调用方必须传
+     *       {@code CommissionBaseCalc.COUNTABLE_STATUSES}，禁止本地另写清单）；</li>
+     *   <li><b>毛额</b>：{@code paid_amount_cents &gt; 0 ? paid_amount_cents : GREATEST(total_amount_cents, 0)}
+     *       （收款时点冻结值优先，冻结 0 回落成交额——与 {@code CommissionBaseCalc.grossCents} 一致）；</li>
+     *   <li><b>净额</b>：{@code GREATEST(毛额 − GREATEST(refunded_cents,0), 0)}（单笔下限 0，
+     *       全额退款单贡献 0 而非负数——与 {@code CommissionBaseCalc.netCents} 一致）。</li>
+     * </ul>
+     * 时间窗：start/end 均 null = 不限（累计）；仅 start = since；两者齐 = [start, end)。
+     * deviceIds null = 全平台；空集由调用方短路返回 0（不进 SQL）。
+     *
+     * <p>🔴 旧口径 {@code sumTotalAmount*}（无状态过滤、不减退款）仍被工作台「营业额」展示使用，
+     * 平台毛利/固化/分成一律走本方法（门禁 check:platform-margin-net-source 钉住调用方白名单）。
+     */
+    long sumNetRevenue(@Param("deviceIds") Collection<String> deviceIds,
+                       @Param("start") Instant start,
+                       @Param("end") Instant end,
+                       @Param("statuses") Collection<String> statuses);
+
+    /** 平台口径的可计订单数（状态集合同 {@link #sumNetRevenue}，客单价分母与营收同口径）。 */
+    long countCountable(@Param("deviceIds") Collection<String> deviceIds,
+                        @Param("start") Instant start,
+                        @Param("end") Instant end,
+                        @Param("statuses") Collection<String> statuses);
+
 }

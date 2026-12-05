@@ -122,4 +122,45 @@
       AND (payment_operation_id IS NULL OR payment_operation_id = '')
     ]]>
   </update>
+
+  <!-- P1-24：平台营收唯一口径（净额 + 可计状态），口径细节见 CabinetOrderMapper.sumNetRevenue javadoc。
+       状态集合必须由调用方传 CommissionBaseCalc.COUNTABLE_STATUSES（同源，禁止本地另写）。 -->
+  <select id="sumNetRevenue" resultType="long">
+    SELECT COALESCE(SUM(GREATEST(
+             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
+                  THEN o.paid_amount_cents
+                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0)
+             END - GREATEST(COALESCE(o.refunded_cents, 0), 0), 0)), 0)
+    FROM cabinet_order o
+    WHERE UPPER(o.status) IN
+    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    <if test="deviceIds != null">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    <if test="start != null">
+      AND o.created_at &gt;= #{start}
+    </if>
+    <if test="end != null">
+      AND o.created_at &lt; #{end}
+    </if>
+  </select>
+
+  <!-- P1-24：可计订单数（与 sumNetRevenue 同状态口径；客单价分母）。 -->
+  <select id="countCountable" resultType="long">
+    SELECT COUNT(*)
+    FROM cabinet_order o
+    WHERE UPPER(o.status) IN
+    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    <if test="deviceIds != null">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    <if test="start != null">
+      AND o.created_at &gt;= #{start}
+    </if>
+    <if test="end != null">
+      AND o.created_at &lt; #{end}
+    </if>
+  </select>
 </mapper>

@@ -4827,6 +4827,27 @@
           "why": "V300 已应用禁重写（checksum 铁律）且为一次性回填不再运行；未来迁移遇重复键会建索引失败报错交人工，语义已达成"
         }
       ]
+    },
+    {
+      "commit": "PENDING",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 3,
+      "items": [
+        {
+          "id": "P1-24 营收四口径分裂：看板与固化切 CommissionBaseCalc 同源净额口径（可计状态+冻结毛额−退款），固化版本升 v2-net-countable",
+          "files": ["services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java", "services/trade-service/src/main/resources/mapper/CabinetOrderMapper.xml", "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderLineMapper.java", "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml", "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java", "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java", "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceReportServiceTest.java", "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceMarginFormulaVersionTest.java", "scripts/check-platform-margin-net-source.mjs", "package.json"]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "P1-24 另两项：工作台/商户分析的营业额口径（OpsWorkbench/MerchantWorkbench/MerchantAnalytics 的 sumTotalAmount*/sumCogs* 调用）",
+          "why": "UI 语义是「订单额/销售额」展示（铁律 12：语义真相在文案），不进资金/固化/分成链路；MerchantFinanceService 月账单与 FundBillService 资金日账单销售额（revenue_split 口径）是产品定义的账单指标。统一它们会改变账单语义，若产品要求统一另排批次"
+        },
+        {
+          "id": "P1-24 另一项：历史固化日按新口径重算",
+          "why": "历史日不回算是设计约束（P1-39 formula_version 机制拒绝跨版本覆盖）；v1 行保留原口径，趋势线在切换点有断点是接受的代价，formula_version 可区分历史"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [

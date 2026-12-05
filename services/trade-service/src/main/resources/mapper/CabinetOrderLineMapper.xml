@@ -286,4 +286,22 @@
     GROUP BY to_char(rf.refunded_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
     ORDER BY c0
   </select>
+
+  <!-- P1-24：平台 COGS 唯一口径（仅可计订单），口径细节见 CabinetOrderLineMapper.sumCogsCountable javadoc。 -->
+  <select id="sumCogsCountable" resultType="long">
+    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
+    WHERE UPPER(o.status) IN
+    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    <if test="deviceIds != null">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    <if test="start != null">
+      AND o.created_at &gt;= #{start}
+    </if>
+    <if test="end != null">
+      AND o.created_at &lt; #{end}
+    </if>
+  </select>
 </mapper>
