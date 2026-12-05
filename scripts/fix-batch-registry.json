@@ -5029,11 +5029,11 @@
         {
           "id": "P1-30 销量口径无状态过滤：退款/失败/取消单计入销量（三处 SQL 加 COUNTABLE_STATUSES 传参）",
           "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderLineMapper.java",
-            "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SalesVelocityService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/PurchaseSuggestionService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/PurchaseSuggestionServiceTest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderLineMapper.java",
+            "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SalesVelocityService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PurchaseSuggestionService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PurchaseSuggestionServiceTest.java",
             "services/trade-service/src/test/java/com/aicabinet/trade/service/SalesVelocityServiceTest.java"
           ]
         }
@@ -5048,7 +5048,7 @@
         {
           "id": "P1-32 建议→任务不防重：连点双份 DRAFT 预留（改按 from-suggest 活跃任务复用）",
           "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java",
             "services/trade-service/src/test/java/com/aicabinet/trade/service/ReplenishmentServiceSuggestTaskTest.java"
           ]
         }
@@ -5063,11 +5063,11 @@
         {
           "id": "TOTP 动态码不记录已用 counter 可重放（改 Redis CAS 一次性消费，三处 2FA 动作接入）",
           "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/auth/TotpService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsTwoFactorService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/auth/TotpServiceTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/auth/TotpReplayGuardTest.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsTwoFactorServiceTest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/auth/TotpService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsTwoFactorService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/auth/TotpServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/auth/TotpReplayGuardTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsTwoFactorServiceTest.java",
             "docs/CODE_REVIEW_2026-12-CHECKLIST.md"
           ]
         }
@@ -5082,8 +5082,8 @@
         {
           "id": "登录锁定仅按手机号维度可定向锁死他人账号（改逐 IP + 全局 3 倍双维度预算）",
           "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/auth/LoginThrottleService.java",
-            "services/trade-service/src/test/java/com/aicabinet/trade/auth/LoginThrottleDoSTest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/auth/LoginThrottleService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/auth/LoginThrottleDoSTest.java",
             "docs/CODE_REVIEW_2026-12-CHECKLIST.md"
           ]
         }
@@ -5098,8 +5098,8 @@
         {
           "id": "OSS 预签名读策略覆盖整前缀，任一调用方可签出任意柜机视频（收窄到单对象）",
           "files": [
-            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/oss/OssStsService.java",
-            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/oss/OssStsServiceTest.java",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/oss/OssStsService.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/oss/OssStsServiceTest.java",
             "docs/CODE_REVIEW_2026-12-CHECKLIST.md"
           ]
         }
@@ -5114,19 +5114,19 @@
         {
           "id": "结算与账单域 §10 十条（锁序/早退/月结 upsert+confirm/退款等比/流水上限/收款人默认/数据费台账/机具应付作废/资金巡检/结清 CAS）",
           "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/DisputeService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementConfirmDisputeService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantSettlementBillMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsSettlementBillController.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPartialRefundMath.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPayeeService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceDataFeeBillService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/MachinePayeeBillService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFeeLedgerService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsMachinePayeeBillController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DisputeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementConfirmDisputeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantSettlementBillMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsSettlementBillController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPartialRefundMath.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPayeeService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceDataFeeBillService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MachinePayeeBillService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFeeLedgerService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsMachinePayeeBillController.java",
             "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsMerchantFeeLedgerController.java"
           ]
         }
@@ -5141,19 +5141,19 @@
         {
           "id": "结构与健壮性 §04/§05 十二条（孤儿@Select/券覆盖双花/门槛溢出/命令原子校验/事件幂等/发布端会话/报文上限/提现202/版本检查幂等/日志语义/额度常量/表单体）",
           "files": [
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/PaymentOperationMapper.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/payout/WeChatPayoutChannel.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/payout/WeChatTransferClient.java",
-            "services/trade-service/src/main/java/com/aicabinet/trade/event/LoggingDomainEventPublisher.java",
-            "services/device-service/src/main/java/com/aicabinet/device/mqtt/DoorEventDeduplicator.java",
-            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttEventListener.java",
-            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttConnectOptionsFactory.java",
-            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttCommandPublisher.java",
-            "services/device-service/src/main/java/com/aicabinet/device/metrics/DeviceMqttMetrics.java",
-            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/tracker/CommandTracker.java",
-            "clients/admin-vue/src/utils/build-version-check.ts",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/PaymentOperationMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/WeChatPayoutChannel.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/payout/WeChatTransferClient.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/event/LoggingDomainEventPublisher.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/DoorEventDeduplicator.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttEventListener.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttConnectOptionsFactory.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttCommandPublisher.java",
+            "services/device-service/src/main/java/com/aicabinet/device/metrics/DeviceMqttMetrics.java",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/tracker/CommandTracker.java",
+            "clients/admin-vue/src/utils/build-version-check.ts",
             "packages/shared-api/src/index.ts"
           ]
         }
@@ -5168,17 +5168,17 @@
         {
           "id": "前端资金按钮与体验 §12 十条（确认框金额/后果、双击守卫、行级 disabled、首屏重复请求、yuanToCents 单源）",
           "files": [
-            "clients/admin-vue/src/views/finance/PlatformFundView.vue",
-            "clients/admin-vue/src/views/orders/OrderListView.vue",
-            "clients/admin-vue/src/views/recharges/RechargeListView.vue",
-            "clients/admin-vue/src/views/finance/LineRoutesView.vue",
-            "clients/admin-vue/src/views/finance/DeviceRentalView.vue",
-            "clients/admin-vue/src/views/system/OrgSitesView.vue",
-            "clients/admin-vue/src/views/finance/MachinePayeeBillsView.vue",
-            "clients/admin-vue/src/views/finance/SettlementPayeesView.vue",
-            "clients/admin-vue/src/views/devices/DeviceDetailView.vue",
-            "clients/admin-vue/src/views/warehouse/WarehouseExpiryAlertsView.vue",
-            "clients/admin-vue/src/utils/display.ts",
+            "clients/admin-vue/src/views/finance/PlatformFundView.vue",
+            "clients/admin-vue/src/views/orders/OrderListView.vue",
+            "clients/admin-vue/src/views/recharges/RechargeListView.vue",
+            "clients/admin-vue/src/views/finance/LineRoutesView.vue",
+            "clients/admin-vue/src/views/finance/DeviceRentalView.vue",
+            "clients/admin-vue/src/views/system/OrgSitesView.vue",
+            "clients/admin-vue/src/views/finance/MachinePayeeBillsView.vue",
+            "clients/admin-vue/src/views/finance/SettlementPayeesView.vue",
+            "clients/admin-vue/src/views/devices/DeviceDetailView.vue",
+            "clients/admin-vue/src/views/warehouse/WarehouseExpiryAlertsView.vue",
+            "clients/admin-vue/src/utils/display.ts"
           ]
         }
       ],
