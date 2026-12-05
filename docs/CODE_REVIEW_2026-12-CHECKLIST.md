@@ -17,62 +17,58 @@
 | 状态 | 条数 |
 |---|---|
 | fixed（编号已登记） | 40 |
-| touched（待确认） | 39 |
-| open（未修） | 2 |
-| fixed（本轮人工确认） | 16 |
+| touched（待确认） | 5 |
+| open（未修） | 32 |
+| fixed（本轮人工确认） | 20 |
 | notAdopted | 21 |
 | fixed（子代理交付） | 39 |
 
-## open（未修）（2）
+## open（未修）（32）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
+| §04 P2 · 结构与健壮性问题#1 | — | 事务先开、锁后取（自身规则 MA-276 已写明，仍有 6 处） | RevenueSplitService.java:251/869、MerchantWithdrawService.java:810/1296、CouponSer | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §04 P2 · 结构与健壮性问题#2 | — | 无事务调用方下 FOR UPDATE 退化为瞬时锁，与注释矛盾 | OrderPaymentService.java:2150-2174 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §04 P2 · 结构与健壮性问题#3 | — | markRefundFailed 二次改状态但不 save（死代码，误导有 CAS 保护） | OrderPaymentService.java:1926-1945 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | §04 P2 · 结构与健壮性问题#7 | — | 116 个金额列缺 >= 0 约束，只收口 3 处 | V461:9-10 | open | — |
+| §04 P2 · 结构与健壮性问题#10 | — | 余额对账两个盲区：内连接 LATERAL 漏掉无 BALANCE 流水账户；不检测「流水有、账户无」 | DataConsistencyService.java:638/835 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §04 P2 · 结构与健壮性问题#11 | — | FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」 | DataConsistencyService.java:1406-1427 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §04 P2 · 结构与健壮性问题#13 | — | 2FA 录入与换绑手机号无 step-up（会话被劫持即可持久化接管） | OpsRbacController.java:46-49、OpsRbacService.java:912 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §04 P2 · 结构与健壮性问题#24 | — | 生产 CORS 门禁与 prod 配置自相矛盾：同源部署留空必然启动失败 | ProductionStartupValidator.java:388-391 vs application-prod.yml:15-17 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §05 P3 · 低风险与可维护性#27 | — | insertRow 的审计定位键取「第一个提交列的值」，不是主键 | AdminDataManageService.java:486-487 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §05 P3 · 低风险与可维护性#28 | — | deleteRow 走硬删除绕过软删除语义，级联删 member 会留下孤儿积分流水 | AdminDataManageService.java:372-373、V218:78-83 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §05 P3 · 低风险与可维护性#30 | — | 对账把「不动余额的备忘类型」写成字面量清单 | DataConsistencyService.java:103-109 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §05 P3 · 低风险与可维护性#32 | — | 文档与规模漂移：seed README 与 yml 注释称 277 个迁移，实际 534 | db/seed/README.md、application.yml:58 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §05 P3 · 低风险与可维护性#37 | — | 服务端下发的 URL 直接 window.open，未校验协议白名单 | views/system/DevOpsHubView.vue:193-216 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §09 附录 · 服务器实测与第二轮补审#50 | — | 部署是"先删后验"，失败无自动回滚；回滚只存在于脚本尾部的注释里 | scripts/deploy-prod.sh:226-231/275-278/387-402 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §09 附录 · 服务器实测与第二轮补审#51 | — | 服务器侧无部署互斥：CI 靠 concurrency 串行，人工部署不串行，同一目录可能被两个 SHA 交替解包 | deploy-prod.sh:78-126；deploy-prod.yml:33-36 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §09 附录 · 服务器实测与第二轮补审#52 | — | 生产部署目标主机与账号来自脚本硬编码 root@120.25.246.179 ，且 accept-new 首次即信任 | deploy-prod.sh:29-30/44；deploy-prod.yml:141-144 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §10 结算与账单域（第四轮补审）#67 | — | LEDGER_ONLY 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」 | FundBillService.java:605-607 vs MerchantFinanceService.java:37-38 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §10 结算与账单域（第四轮补审）#69 | — | 日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源 | FundBillService.java:188-221/536 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §10 结算与账单域（第四轮补审）#70 | — | site_rent_bill 唯一键被 V277 降级为普通索引，防重只剩应用层； unlock 在事务提交前释放 | V277:6-9；SiteRentBillService.java:432-442 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §12 前端资金类按钮（第五轮补审）#89 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §12 前端资金类按钮（第五轮补审）#90 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §12 前端资金类按钮（第五轮补审）#91 | — | 余额退款行级通过/驳回只有 perm 无 disabled | BalanceRefundView.vue:115-133 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#99 | — | 营收两套互斥口径：XML 毛额（无状态、不减退款）vs CommissionBaseCalc 净额；金额列、状态集、退款三处全不同 | CabinetOrderMapper.xml:8/14/50/83/89/96；CabinetOrderLineMapper.xml:196/212 vs Co | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#100 | — | 商户账单销售额只排 FAILED ， CANCELLED 与长期 PENDING 未排；同系统内第三种状态集 IN ('PAID','REFUNDED') 并存 | CabinetOrderLineMapper.xml:229-233、:279；MockPlatformBillProvider.java:34 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#102 | — | CASE 把 VOIDED 归入「非 SUCCESS 金额」，与 WECHAT_FAILED/PENDING/ACCRUED 混在一个数里； c7 只数失败笔数不含 VOIDED，两列不可互验 | OrderRevenueSplitMapper.xml:40-42、:61-63 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#103 | — | 在架批次合计大小写敏感：XML 裸 IN ('ON_SALE',…) vs 巡检 UPPER(COALESCE(...)) | DeviceSkuLotMapper.xml:6-12/19-27/39-51；DataConsistencyService.java:104-105/463/ | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#104 | — | 退款按行分摊用 total_amount_cents 作分母，而该列在部分退款路径已被摊薄 → 分摊额可超原行金额，且整数除法逐行截断使 Σc6 ≠ refunded_cents | CabinetOrderLineMapper.xml:79-84 vs DataConsistencyService.java:1027-1028 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#105 | — | 「已支付订单」聚合用 status <> 'PENDING' 补集写法， CANCELLED/FAILED/REFUNDED 全落入；新增状态会默认被算作已支付 | CabinetOrderMapper.xml:72-79 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 
-## touched（待确认）（39）
+## touched（待确认）（5）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
-| §04 P2 · 结构与健壮性问题#1 | — | 事务先开、锁后取（自身规则 MA-276 已写明，仍有 6 处） | RevenueSplitService.java:251/869、MerchantWithdrawService.java:810/1296、CouponSer | touched | — |
-| §04 P2 · 结构与健壮性问题#2 | — | 无事务调用方下 FOR UPDATE 退化为瞬时锁，与注释矛盾 | OrderPaymentService.java:2150-2174 | touched | — |
-| §04 P2 · 结构与健壮性问题#3 | — | markRefundFailed 二次改状态但不 save（死代码，误导有 CAS 保护） | OrderPaymentService.java:1926-1945 | touched | — |
-| §04 P2 · 结构与健壮性问题#8 | — | out-of-order:true 且存在编号倒挂（V398/399/401 低于已发布号） | application.yml:55 | touched | — |
-| §04 P2 · 结构与健壮性问题#10 | — | 余额对账两个盲区：内连接 LATERAL 漏掉无 BALANCE 流水账户；不检测「流水有、账户无」 | DataConsistencyService.java:638/835 | touched | — |
-| §04 P2 · 结构与健壮性问题#11 | — | FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」 | DataConsistencyService.java:1406-1427 | touched | — |
-| §04 P2 · 结构与健壮性问题#13 | — | 2FA 录入与换绑手机号无 step-up（会话被劫持即可持久化接管） | OpsRbacController.java:46-49、OpsRbacService.java:912 | touched | — |
-| §04 P2 · 结构与健壮性问题#24 | — | 生产 CORS 门禁与 prod 配置自相矛盾：同源部署留空必然启动失败 | ProductionStartupValidator.java:388-391 vs application-prod.yml:15-17 | touched | — |
-| §05 P3 · 低风险与可维护性#27 | — | insertRow 的审计定位键取「第一个提交列的值」，不是主键 | AdminDataManageService.java:486-487 | touched | — |
-| §05 P3 · 低风险与可维护性#28 | — | deleteRow 走硬删除绕过软删除语义，级联删 member 会留下孤儿积分流水 | AdminDataManageService.java:372-373、V218:78-83 | touched | — |
-| §05 P3 · 低风险与可维护性#30 | — | 对账把「不动余额的备忘类型」写成字面量清单 | DataConsistencyService.java:103-109 | touched | — |
-| §05 P3 · 低风险与可维护性#32 | — | 文档与规模漂移：seed README 与 yml 注释称 277 个迁移，实际 534 | db/seed/README.md、application.yml:58 | touched | — |
-| §05 P3 · 低风险与可维护性#37 | — | 服务端下发的 URL 直接 window.open，未校验协议白名单 | views/system/DevOpsHubView.vue:193-216 | touched | — |
-| §09 附录 · 服务器实测与第二轮补审#50 | — | 部署是"先删后验"，失败无自动回滚；回滚只存在于脚本尾部的注释里 | scripts/deploy-prod.sh:226-231/275-278/387-402 | touched | — |
-| §09 附录 · 服务器实测与第二轮补审#51 | — | 服务器侧无部署互斥：CI 靠 concurrency 串行，人工部署不串行，同一目录可能被两个 SHA 交替解包 | deploy-prod.sh:78-126；deploy-prod.yml:33-36 | touched | — |
-| §09 附录 · 服务器实测与第二轮补审#52 | — | 生产部署目标主机与账号来自脚本硬编码 root@120.25.246.179 ，且 accept-new 首次即信任 | deploy-prod.sh:29-30/44；deploy-prod.yml:141-144 | touched | — |
-| §09 附录 · 服务器实测与第二轮补审#53 | — | 仓库内无任何 TLS/HSTS 配置，唯一 443 与证书在宿主 vhost（不在仓库） | infra/gateway/nginx-full.conf:26；deploy-prod.sh:377 | touched | — |
-| §09 附录 · 服务器实测与第二轮补审#55 | — | 模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天 | JiangyiDeviceSimulator.java:191-192/210/228 | touched | — |
-| §10 结算与账单域（第四轮补审）#67 | — | LEDGER_ONLY 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」 | FundBillService.java:605-607 vs MerchantFinanceService.java:37-38 | touched | — |
-| §10 结算与账单域（第四轮补审）#69 | — | 日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源 | FundBillService.java:188-221/536 | touched | — |
-| §10 结算与账单域（第四轮补审）#70 | — | site_rent_bill 唯一键被 V277 降级为普通索引，防重只剩应用层； unlock 在事务提交前释放 | V277:6-9；SiteRentBillService.java:432-442 | touched | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | touched | — |
 | §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | touched | — |
-| §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | touched | — |
-| §11 仓库与补货域（第五轮补审）#79 | — | 补货侧 ROP 只用「平摊日均 × 固定天数」， RopProperties 的趋势/服务水平参数在补货侧完全不生效 | SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205 | touched | — |
-| §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | touched | — |
-| §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | touched | — |
+| §11 仓库与补货域（第五轮补审）#79 | — | 补货侧 ROP 只用「平摊日均 × 固定天数」， RopProperties 的趋势/服务水平参数在补货侧完全不生效 | SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205 | touched | 报告前提部分不成立：PurchaseSuggestionService 已消费 trend/safetyServiceLevel；「补货侧」平摊 ropPoint 是否属本条需人工定性 |
 | §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | touched | — |
-| §11 仓库与补货域（第五轮补审）#84 | — | 设备台账可被整机直写 quantity ，无流水、无凭证、无乐观锁 | ReplenishmentService.java:283/313-318 | touched | — |
-| §12 前端资金类按钮（第五轮补审）#89 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | touched | — |
-| §12 前端资金类按钮（第五轮补审）#90 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | touched | — |
-| §12 前端资金类按钮（第五轮补审）#91 | — | 余额退款行级通过/驳回只有 perm 无 disabled | BalanceRefundView.vue:115-133 | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#99 | — | 营收两套互斥口径：XML 毛额（无状态、不减退款）vs CommissionBaseCalc 净额；金额列、状态集、退款三处全不同 | CabinetOrderMapper.xml:8/14/50/83/89/96；CabinetOrderLineMapper.xml:196/212 vs Co | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#100 | — | 商户账单销售额只排 FAILED ， CANCELLED 与长期 PENDING 未排；同系统内第三种状态集 IN ('PAID','REFUNDED') 并存 | CabinetOrderLineMapper.xml:229-233、:279；MockPlatformBillProvider.java:34 | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#101 | — | 销量三类聚合无状态过滤，直接驱动补货量、安全库存与下架评审（未付款/已退款件数全计入「已售」） | CabinetOrderLineMapper.xml:21-28、:30-37、:41-47 | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#102 | — | CASE 把 VOIDED 归入「非 SUCCESS 金额」，与 WECHAT_FAILED/PENDING/ACCRUED 混在一个数里； c7 只数失败笔数不含 VOIDED，两列不可互验 | OrderRevenueSplitMapper.xml:40-42、:61-63 | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#103 | — | 在架批次合计大小写敏感：XML 裸 IN ('ON_SALE',…) vs 巡检 UPPER(COALESCE(...)) | DeviceSkuLotMapper.xml:6-12/19-27/39-51；DataConsistencyService.java:104-105/463/ | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#104 | — | 退款按行分摊用 total_amount_cents 作分母，而该列在部分退款路径已被摊薄 → 分摊额可超原行金额，且整数除法逐行截断使 Σc6 ≠ refunded_cents | CabinetOrderLineMapper.xml:79-84 vs DataConsistencyService.java:1027-1028 | touched | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#105 | — | 「已支付订单」聚合用 status <> 'PENDING' 补集写法， CANCELLED/FAILED/REFUNDED 全落入；新增状态会默认被算作已支付 | CabinetOrderMapper.xml:72-79 | touched | — |
+| §11 仓库与补货域（第五轮补审）#84 | — | 设备台账可被整机直写 quantity ，无流水、无凭证、无乐观锁 | ReplenishmentService.java:283/313-318 | touched | 报告「无乐观锁」前提不成立：requireMatchingInventoryVersion 与批次账本禁直写已在成稿前存在；剩余面=非批次账本设备直写，是否接受需人工 |
 
 ## fixed（编号已登记）（40）
 
@@ -119,16 +115,19 @@
 | P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
 | P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
 
-## fixed（本轮人工确认）（16）
+## fixed（本轮人工确认）（20）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
+| §04 P2 · 结构与健壮性问题#8 | — | out-of-order:true 且存在编号倒挂（V398/399/401 低于已发布号） | application.yml:55 | fixed | 核实已修：check-migration-number-order 硬门禁存在（含红/绿自测），application.yml 注释明确挂接 |
 | §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | fixed | R__seed_demo_ops_merchant_bindings 正文补 ${seed_env} IN (local,dev,uat) 守卫（与 V202/R__seed_consumer_ad_banner 同款），生产不再误写演示绑定 |
 | §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | fixed | Redis CAS 一次性消费 totp:used:{userId}，同 counter 第二次拒；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | fixed | 双维度预算：逐 IP 锁来源 + 全局 3 倍阈值兜底，换来源不被连带锁死；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | fixed | 读会话 inline Policy 收窄到单 objectKey（原 dirName* 整前缀），越界 key 签发前仍拒；3 例钉测 |
 | §05 P3 · 低风险与可维护性#29 | — | 失败计数上限 200，真实不一致超过 200 时对外数字停在 200 | DataConsistencyService.getFailedChecks() | fixed | 巡检对外数字改真实 COUNT（mapper countByStatus）；failures 列表仍 200 上限（展示用途），两者语义分开 |
 | §05 P3 · 低风险与可维护性#31 | — | V497 引用一个不存在的门禁 check:seed-guard-scope | V497__restore_member_level_rules.sql:18 | fixed | 落地承诺：新建 scripts/check-seed-guard-scope.mjs（清演示数据不得 DELETE/TRUNCATE member_level_rule），已接线 package.json check:seed-guard-scope |
+| §09 附录 · 服务器实测与第二轮补审#53 | — | 仓库内无任何 TLS/HSTS 配置，唯一 443 与证书在宿主 vhost（不在仓库） | infra/gateway/nginx-full.conf:26；deploy-prod.sh:377 | fixed | 核实已修：443+证书与 HSTS 已入仓（infra/gateway/host-nginx-*.conf），deploy-prod.sh 公网探针硬校验 HSTS |
+| §09 附录 · 服务器实测与第二轮补审#55 | — | 模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天 | JiangyiDeviceSimulator.java:191-192/210/228 | fixed | 模拟器日志全量脱敏 maskSecret（WS URL/POST 响应体/异常消息三处，只留前 8 位） |
 | §09 附录 · 服务器实测与第二轮补审#56 | — | Redis 口令进容器 argv（ docker-compose.yml:42 ）· xxl-job DB 口令与 accessToken 进 java 命令行（ production.yml:300 ）· 应用直接用  |  | fixed | entrypoint 现场生成 /tmp/redis.conf 再启动（argv 只剩配置文件路径），docker compose config 通过 |
 | §09 附录 · 服务器实测与第二轮补审#58 | — | stat -c 阻断 macOS 部署（ deploy-prod.sh:94 ）· Dockerfile.java-service 缺 HEALTHCHECK/JAVA_OPTS/堆策略（ :1/7/24 ）· 8 个镜 |  | fixed | 本地与远端两处 stat -c 换 wc -c（BSD/GNU 通用），bash -n 语法过 |
 | P1-28 | P1 | 盘点差量基准错位： delta = countedQty − binCurrent(过账时) ，再叠加到 inventory.quantity | WarehouseService.java:356/374-397 | fixed | 核实已修：adjustStocktake 差值基准取过账时刻货位账面（binCurrent，行锁内读），非建单快照 bookQty |
@@ -139,6 +138,7 @@
 | §11 仓库与补货域（第五轮补审）#81 | — | 盘点过账只比总量、不比预留 → 可把总账压到低于 DRAFT 占用，令出库单永久卡死 | WarehouseService.java:374 vs :1728 | fixed | adjustStocktake 过账前校验 newTotal ≥ 该仓该批次出库预留占用（sumAllocatedQty），不足 409 并给出可执行处置 |
 | §11 仓库与补货域（第五轮补审）#85 | — | 报损/货值取 SKU 当前目录价，批次实际进价 unit_cost_cents 写而不用（全仓无读取方） | InventoryOpsService.java:113；WarehouseService.java:321 | fixed | writeOff 货值优先批次入库实价（WarehouseInboundLineMapper.latestUnitCostCents，同仓同批最近一次入库行），无记录回落目录价并注明口径 |
 | P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | fixed | 核实已修（2026-12-04）：批量通过确认框已含合计金额 totalCents，且提示「扣减用户余额」 |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#101 | — | 销量三类聚合无状态过滤，直接驱动补货量、安全库存与下架评审（未付款/已退款件数全计入「已售」） | CabinetOrderLineMapper.xml:21-28、:30-37、:41-47 | fixed | P1-30 批：三处销量聚合均加 o.status IN (COUNTABLE_STATUSES) 传参 |
 
 ## notAdopted（撤销/表扬项/延后）（21）
 
