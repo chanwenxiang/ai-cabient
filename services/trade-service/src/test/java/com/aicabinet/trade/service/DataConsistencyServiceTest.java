@@ -1987,6 +1987,39 @@ class DataConsistencyServiceTest {
         verify(consistencyRepository, never()).save(any());
     }
 
+    // —— P1-7 主判据：累计消费两套真相对账 ——————————————————————————
+
+    /** 真异常必须先报红：两列漂移就是「同名的累计消费在两个单位上各存一份」。 */
+    @Test
+    void checkMemberTotalSpentConsistency_recordsTrueMismatch() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(
+                Map.of("member_id", "9", "expected", 1999L, "calculated", 1000L)));
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+
+        service.checkMemberTotalSpentConsistency();
+
+        ArgumentCaptor<DataConsistencyRecord> captor =
+                ArgumentCaptor.forClass(DataConsistencyRecord.class);
+        verify(consistencyRepository).save(captor.capture());
+        assertEquals("MEMBER_TOTAL_SPENT", captor.getValue().getCheckType());
+        assertEquals("1999", captor.getValue().getExpectedValue());
+        assertEquals("1000", captor.getValue().getActualValue());
+    }
+
+    /** 合法空态不得报红（否则巡检天天刷屏、真告警被淹没）。 */
+    @Test
+    void checkMemberTotalSpentConsistency_consistentRowNotReturnedBySql() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+
+        service.checkMemberTotalSpentConsistency();
+
+        verify(consistencyRepository, never()).save(any());
+    }
+
     /** 动态扫描必须真的拼出 UNION ALL + MAX(ABS(...))：写死清单就失去了「覆盖未来新列」的意义。 */
     @Test
     void checkIntMoneyColumnOverflow_buildsUnionAllQuery() {

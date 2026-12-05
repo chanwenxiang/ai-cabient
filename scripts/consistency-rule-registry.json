@@ -1,7 +1,7 @@
 {
   "note": "S15 巡检规则夹具登记（check-consistency-rule-fixtures）：DataConsistencyService 每条规则必须登记 + 有正负两夹具（合法空态不报红 + 真异常报红，范式=checkOrderConsistency_consistentRowNotReturnedBySql/recordsTrueMismatch）。判据：①新 check 方法不登记即红；②fixtureClass 锚点必须存在且含规则名；③夹具不足的规则数 maxMissingFixtures 只许减；④已齐夹具的规则数只许增（fixtureOk 计数棘轮）。R22 §8.4 拍板（两侧皆 0 是否 MATCHED）影响个别规则的「合法空态」定义，拍板前夹具判据只到引用计数层。",
   "seedDate": "2026-11-13",
-  "seedFixtureOk": 25,
+  "seedFixtureOk": 29,
   "maxMissingFixtures": 0,
   "entries": [
     {
@@ -192,6 +192,20 @@
       "fixtureRefs": 2,
       "fixtureOk": true,
       "why": "B3/V485 新增规则，同批配正负双夹具：consistentRowNotReturnedBySql（合法空态不报红 + SQL 双表锚点）/ recordsTrueMismatch（真异常报红，500 vs 300）"
+    },
+    {
+      "rule": "checkMemberTotalSpentConsistency",
+      "fixtureClass": "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+      "fixtureRefs": 2,
+      "fixtureOk": true,
+      "why": "P1-7 新增：正负双夹具（两列漂移报红 / 一致不报红）；判据只比 member.total_spent×100 与 user_info.total_spent_cents，不重算订单（退款时序口径未定，硬比会长期误报）"
+    },
+    {
+      "rule": "checkIntMoneyColumnOverflow",
+      "fixtureClass": "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+      "fixtureRefs": 3,
+      "fixtureOk": true,
+      "why": "P1-7 次生：三条夹具（越阈值报红 / 未越阈值静默 / 动态拼 UNION ALL）；阈值 1 亿分=100 万元，作用是兜「未来把聚合值写进单笔列」，不驱动改类型"
     }
   ]
 }

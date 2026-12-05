@@ -402,6 +402,14 @@
       "count": 1,
       "classification": "external",
       "why": "2026-12-02 服务号绑定桥接修复（bridgeUrl 从 redirectUri 同路径推导桥地址）：redirectUri 由运营在 env 配置（WeChatOfficialAccountProperties.resolveRedirectUri 纯透传），写侧不在仓内——路径/协议类外部格式，故 external"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+      "sep": "\\\\.",
+      "kind": "reader",
+      "count": 1,
+      "classification": "internal",
+      "why": "P1-7 次生 INT_MONEY_OVERFLOW：write 侧把 table+'.'+column 拼成 col_key（见同方法内 UNION ALL 拼接），read 侧用 split(\"\\.\") 拆回 table 做 tableName；写读同源、同一方法内配对，无跨层格式耦合"
     }
   ]
 }

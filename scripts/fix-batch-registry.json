@@ -4547,6 +4547,301 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "36c9c371",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 17,
+      "items": [
+        {
+          "id": "P0-1 运营账号绕过 loginByPassword 的 TOTP",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AuthService.java"
+          ]
+        },
+        {
+          "id": "P0-2 通用数据通道可直改资金表",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AdminDataManageService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/integration/AdminDataManageBindingTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/AdminDataManageWritePolicyTest.java"
+          ]
+        },
+        {
+          "id": "P0-3 充值部分退款幂等键固定",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PaymentServiceTest.java"
+          ]
+        },
+        {
+          "id": "P0-4 wallet_ledger 无外键",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V544__wallet_ledger_account_fk.sql"
+          ]
+        },
+        {
+          "id": "P1-27 租金账单 markPaid/voidBill 无设备范围校验",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/SiteRentBillMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SiteRentBillScopeTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SiteRentBillRowLockTest.java"
+          ]
+        },
+        {
+          "id": "P1-33/34 批量资金确认框补合计金额",
+          "files": [
+            "clients/admin-vue/src/views/finance/BalanceRefundView.vue",
+            "clients/admin-vue/src/views/finance/LineManagerView.vue"
+          ]
+        },
+        {
+          "id": "P1-35 调整单审批补齐毛额/平台/商户三项",
+          "files": [
+            "clients/admin-vue/src/views/finance/SettlementBillAdjustmentsView.vue"
+          ]
+        },
+        {
+          "id": "P1-36 replaceUserRoles 清空分支无目标超管保护",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsRbacSuperAdminProtectionTest.java"
+          ]
+        },
+        {
+          "id": "P1-37 autoBlacklist 锁释放时机",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RiskControlService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RiskControlAutoBlacklistLockScopeTest.java"
+          ]
+        },
+        {
+          "id": "P1-38 收益合计缺状态谓词",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/RevenueSplitStatuses.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/OrderRevenueSplitMapper.java",
+            "services/trade-service/src/main/resources/mapper/OrderRevenueSplitMapper.xml",
+            "services/trade-service/src/test/java/com/aicabinet/trade/domain/RevenueSplitStatusesTest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWorkbenchQueryService.java"
+          ]
+        },
+        {
+          "id": "P1-39 日毛利锁加 formula_version",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V545__finance_margin_formula_version.sql",
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/FinanceMarginDailyLock.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceMarginFormulaVersionTest.java"
+          ]
+        },
+        {
+          "id": "P2-93 补偿任务把微信 HTTP 包进事务",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CompensationTaskScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/CompensationTaskSchedulerTest.java"
+          ]
+        },
+        {
+          "id": "P2-94 调度台任务名乱码",
+          "files": [
+            "infra/xxl-job/seed_aicabinet_jobs.sql",
+            "scripts/check-xxl-job-wiring.mjs"
+          ]
+        },
+        {
+          "id": "P3-75 盘点月结页写入口补权限指令",
+          "files": [
+            "clients/admin-vue/src/views/warehouse/WarehouseMonthlyCloseSheetsView.vue"
+          ]
+        },
+        {
+          "id": "P3-76 手机验证流水页 delete 缺 perm",
+          "files": [
+            "clients/admin-vue/src/views/users/PhoneVerifyView.vue"
+          ]
+        },
+        {
+          "id": "新发现 DevOpsHubView 整页零权限表达",
+          "files": [
+            "clients/admin-vue/src/views/system/DevOpsHubView.vue"
+          ]
+        },
+        {
+          "id": "配套门禁：P0 静态判据 / 金额列登记 / 写页权限",
+          "files": [
+            "scripts/check-p0-invariants.mjs",
+            "scripts/check-money-column-registration.mjs",
+            "scripts/check-admin-write-page-perm.mjs",
+            "scripts/check-revenue-split-status-single-source.mjs",
+            "package.json",
+            ".github/workflows/ci.yml",
+            "scripts/composed-literal-registry.json",
+            "docs/AUDIT_GATE_LEDGER_2026-12-04.md",
+            "docs/CODE_REVIEW_2026-12.html",
+            "docs/CODE_REVIEW_2026-12.md",
+            "docs/P0_FIX_PLAN_2026-12-04.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "8ab0d6d6",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 4,
+      "items": [
+        {
+          "id": "P1-25 财务日报历史日越权读",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FundBillMarginForDayScopeTest.java"
+          ]
+        },
+        {
+          "id": "P1-26 场地租金批量出账整批回滚",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SiteRentBillContractTermTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SiteRentBillPaidTrailTest.java"
+          ]
+        },
+        {
+          "id": "P1-6 V344 无条件整表 DELETE",
+          "files": [
+            "scripts/check-migration-unconditional-delete.mjs",
+            "package.json"
+          ]
+        },
+        {
+          "id": "P1-7 累计消费两套真相",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V546__member_total_spent_cents_backfill.sql",
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/Member.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/UserInfoMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MemberService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+            "scripts/check-member-total-spent-dual-write.mjs"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "4e968ece",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 5,
+      "items": [
+        {
+          "id": "P1-1 渠道退款 UNKNOWN 被记账",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OrderPaymentIdempotencyTest.java"
+          ]
+        },
+        {
+          "id": "P1-2 支付宝退款异常一律回补余额",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java"
+          ]
+        },
+        {
+          "id": "P1-3 一致性人工修复用事务包住渠道退款",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java"
+          ]
+        },
+        {
+          "id": "P1-4 退款落地缺上限校验",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java"
+          ]
+        },
+        {
+          "id": "P1-5 微信分账提交把结果不确定当失败",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/payment/WeChatProfitSharingService.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "c3aed1f3",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "P1-22 订单在扣款之前就被写成 PAID",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderFinalizeService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementOrderChargeFailureDowngradeTest.java",
+            "scripts/check-settle-charge-failure-downgrade.mjs",
+            "package.json"
+          ]
+        },
+        {
+          "id": "P1-23 演示零元结案自锁",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SessionSettleService.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "35038238",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "P1-9 会话无绝对上限",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/auth/JwtService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/config/AuthProperties.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AuthService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/AuthController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/support/ApiMessages.java",
+            "services/trade-service/src/main/resources/application.yml",
+            "services/trade-service/src/test/java/com/aicabinet/trade/auth/JwtServiceRefreshGraceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "3c79a6e1",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "P1-10 改密/重置/封禁/注销不吊销会话（核心：密码类）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/auth/SessionRevocationService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/auth/JwtService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AuthService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/AuthController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/support/ApiMessages.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/auth/JwtServiceRefreshGraceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "0a8c69d3",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "P1-10 尾巴：注销与停用也立即作废会话",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/auth/SessionRevocationService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AccountService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantTeamAdminService.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
