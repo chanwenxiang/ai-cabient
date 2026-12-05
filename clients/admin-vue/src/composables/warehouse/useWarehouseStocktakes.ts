@@ -206,46 +206,20 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     } finally {
       deps.saving.value = false;
     }
-    ElMessage.success('盘点已完成');
+    // P1-29：完成 ≠ 过账。差异落库存必须换人，提示里说清楚下一步找谁做。
+    ElMessage.success('盘点已完成，待另一位运营「复盘调整」过账');
     await reloadStocktakeDetailSafely();
   }
 
-  /** P2-6：完成并过账（全行实盘校验 + 差异全量过账，一个动作） */
-  async function completeAndAdjustStocktakeAction() {
-    const id = stocktakeDetail.value.stocktakeId;
-    const diffLines = Number(stocktakeDetail.value.diffLineCount ?? 0);
-    if (
-      !(await confirmStocktakeWrite(
-        `确认完成并过账？差异行将按实盘数量全量调整入库${
-          diffLines > 0 ? `（当前 ${diffLines} 行差异）` : ''
-        }。`,
-        '完成并过账'
-      ))
-    )
-      return;
-    if (!assertAllLinesCounted()) return;
-    deps.saving.value = true;
-    try {
-      if (!(await persistStocktakeLines())) return;
-      await api.request(AdminEndpoints.warehouseStocktakeCompleteAndAdjust(id), 'POST');
-    } catch (e) {
-      ElMessage.error(errorMessage(e, '完成并过账失败'));
-      return;
-    } finally {
-      deps.saving.value = false;
-    }
-    ElMessage.success('盘点已完成，差异已过账');
-    await reloadStocktakeDetailSafely();
-  }
 
   async function adjustStocktakeAction() {
     const id = stocktakeDetail.value.stocktakeId;
     const diffLines = Number(stocktakeDetail.value.diffLineCount ?? 0);
     if (
       !(await confirmStocktakeWrite(
-        `确认复盘调整？将按实盘差异再次调整入库${
+        `确认复盘调整？将按实盘差异调整入库${
           diffLines > 0 ? `（当前 ${diffLines} 行差异）` : ''
-        }。`,
+        }。P1-29：过账必须是第二人，录入人自己点会被拒。`,
         '复盘调整'
       ))
     )
@@ -289,7 +263,6 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     openStocktakeDetail,
     saveStocktakeLines,
     completeStocktakeAction,
-    completeAndAdjustStocktakeAction,
     adjustStocktakeAction,
     cancelStocktakeAction
   };

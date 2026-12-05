@@ -117,6 +117,10 @@ class WarehouseServiceTest {
                 .thenReturn(List.of(managerRow(TEST_WAREHOUSE_ID, 9L)));
         when(warehouseManagerRepository.listByWarehouseId("WH-SAT"))
                 .thenReturn(List.of(managerRow("WH-SAT", 40L)));
+        // P1-31（2026-12-05）：写路径的仓闸门从「该仓有负责人」收紧为「你是该仓负责人」，
+        // 这些用例跑的是业务断言（幂等键复用、锁冲突…），不是权限负向，故默认放行。
+        // 真正的越权负向在 WarehouseWriteScopeTest 里单独钉。
+        when(warehouseManagerRepository.isManager(anyString(), any())).thenReturn(true);
     }
 
     @Test
@@ -779,6 +783,8 @@ class WarehouseServiceTest {
         when(userInfoRepository.selectById(7L)).thenReturn(manager);
         when(warehouseManagerRepository.listByWarehouseId("WH-001"))
                 .thenReturn(List.of(managerRow("WH-001", 7L)));
+        // setUp 里为了业务用例默认 isManager=true；本用例测的是越权负向，必须显式覆盖回来
+        when(warehouseManagerRepository.isManager("WH-001", 9L)).thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> warehouseService.requireWarehouseManagedBy("WH-001", 9L));

@@ -18,10 +18,10 @@
 |---|---|
 | fixed（编号已登记） | 40 |
 | touched（待确认） | 32 |
-| open（未修） | 78 |
-| fixed（本轮人工确认） | 7 |
+| open（未修） | 76 |
+| fixed（本轮人工确认） | 9 |
 
-## open（未修）（78）
+## open（未修）（76）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -77,8 +77,6 @@
 | §10 结算与账单域（第四轮补审）#73 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | open | — |
 | §10 结算与账单域（第四轮补审）-74 | — | 四步，约 60 行 |  | open | — |
 | §10 结算与账单域（第四轮补审）-75 | — | 三步，顺序不能反 |  | open | — |
-| P1-29 | P1 | 盘点可自审自批：「完成」与「过账」合并为一个动作，同一账号可走完全程，无第二人、无强制凭证 | WarehouseStocktakeService.java:293/305/385；domain 无 approved_by | open | — |
-| P1-31 | P1 | warehouseId 空白时回退「任意 ACTIVE 仓」，闸门只校验「该仓有负责人」 | WarehouseService.java:242/1831/1943-1954 | open | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | open | — |
 | §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | open | — |
 | §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | open | — |
@@ -186,7 +184,7 @@
 | P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
 | P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
 
-## fixed（本轮人工确认）（7）
+## fixed（本轮人工确认）（9）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -194,6 +192,8 @@
 | §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | fixed | 双维度预算：逐 IP 锁来源 + 全局 3 倍阈值兜底，换来源不被连带锁死；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | fixed | 读会话 inline Policy 收窄到单 objectKey（原 dirName* 整前缀），越界 key 签发前仍拒；3 例钉测 |
 | P1-28 | P1 | 盘点差量基准错位： delta = countedQty − binCurrent(过账时) ，再叠加到 inventory.quantity | WarehouseService.java:356/374-397 | fixed | 核实已修：adjustStocktake 差值基准取过账时刻货位账面（binCurrent，行锁内读），非建单快照 bookQty |
+| P1-29 | P1 | 盘点可自审自批：「完成」与「过账」合并为一个动作，同一账号可走完全程，无第二人、无强制凭证 | WarehouseStocktakeService.java:293/305/385；domain 无 approved_by | fixed | V549 加 completed_by/approved_by/approved_at；过账换人（同人 403），合并动作下线；商户端与后台入口收敛为「完成→他人复盘调整」；3+1 例钉测 |
 | P1-30 | P1 | 销量口径无订单状态过滤：退款/失败/取消单全部计入销量 | CabinetOrderLineMapper.xml:23-25；SalesVelocityService.java:35/61 | fixed | 三处销量 SQL 加 o.status IN，状态集取 CommissionBaseCalc.COUNTABLE_STATUSES 传参；8/8 绿 |
+| P1-31 | P1 | warehouseId 空白时回退「任意 ACTIVE 仓」，闸门只校验「该仓有负责人」 | WarehouseService.java:242/1831/1943-1954 | fixed | 写路径改 resolveWriteWarehouseId：空白不再回退任意 ACTIVE 仓（单人单仓自动取/多仓400/无仓403），指定仓须本人为负责人；6 例钉测 |
 | P1-32 | P1 | 建议→任务→出库单 显式不做防重 ，重复调用重复预留 DRAFT | ReplenishmentService.java:1769/1772/1810；AutoReplenishmentTaskService.java:96 | fixed | 同设备活跃 from-suggest 任务复用，不再造第二条路线+第二份 DRAFT 预留；19/19 绿 |
 | P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | fixed | 核实已修（2026-12-04）：批量通过确认框已含合计金额 totalCents，且提示「扣减用户余额」 |

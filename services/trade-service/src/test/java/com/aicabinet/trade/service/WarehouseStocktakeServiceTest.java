@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
@@ -221,6 +222,62 @@ class WarehouseStocktakeServiceTest {
                 () -> service.adjust(1L, 1L, new AdjustStocktakeRequest(List.of(1L))));
     }
 
+    // ── P1-29（V549）：盘点双人复核 ──
+
+    /** 录入人自己过账 ⇒ 403，且不得产生任何库存副作用。 */
+    @Test
+    void adjust_rejectsCompleterPostingOwnStocktake() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        st.setCompletedBy(1L);
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setBinId(5L);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        // 403 在行遍历之前抛出 ⇒ 行查询 stub 用不到，避免 UnnecessaryStubbing
+        org.mockito.Mockito.lenient().when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L))
+                .thenReturn(List.of(line));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adjust(1L, 1L, null));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(warehouseService, org.mockito.Mockito.never())
+                .adjustStocktake(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 第二人过账 ⇒ 通过，并留下 approved_by / approved_at 痕迹。 */
+    @Test
+    void adjust_allowsSecondOperatorAndRecordsApprover() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        st.setCompletedBy(1L);
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setBinId(5L);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.adjust(2L, 1L, null);
+
+        assertEquals(2L, st.getApprovedBy());
+        org.junit.jupiter.api.Assertions.assertNotNull(st.getApprovedAt());
+        assertEquals("ADJUSTED", st.getStatus());
+    }
+
+    /** 存量单 completed_by 为 null（V549 之前的历史数据）⇒ 允许任何人补过账，不把老单卡死。 */
+    @Test
+    void adjust_allowsLegacyCompletedWithoutCompleter() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setBinId(5L);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.adjust(1L, 1L, null);
+
+        assertEquals("ADJUSTED", st.getStatus());
+        assertEquals(1L, st.getApprovedBy());
+    }
+
     @Test
     void cancel_shouldRejectNonDraft() {
         WarehouseStocktake st = stocktake("COMPLETED");
@@ -332,37 +389,18 @@ class WarehouseStocktakeServiceTest {
         return l;
     }
 
+    /**
+     * P1-29（2026-12-05）：合并动作「完成并过账」已下线——同一账号自审自批，且失败时整事务回滚
+     * 会让用户以为「完成也没生效」。现在只回一个可解释的 403 + 正确操作路径。
+     */
     @Test
-    void completeAndAdjust_validatesAllCounted_thenPostsDifferencesInOneAction() {
-        WarehouseStocktake st = stocktake("DRAFT");
-        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 12, null, "PENDING");
-        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
-        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
-        stubInMemoryLines();
-        when(lineRepository.findById(1L)).thenReturn(Optional.of(line));
-        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
-
-        service.updateLine(1L, 1L, 1L, new UpdateStocktakeLineRequest(10, null, null));
-
-        var dto = service.completeAndAdjust(1L, 1L);
-
-        // 全行已盘校验 → 完成；差异（12→10）直接过账，无「已完未调」中间态
-        assertEquals("ADJUSTED", dto.status());
-        verify(warehouseService).adjustStocktake(org.mockito.ArgumentMatchers.argThat(
-                cmd -> cmd.countedQty() == 10));
-        verify(lineRepository, org.mockito.Mockito.atLeastOnce()).save(org.mockito.ArgumentMatchers.any());
-    }
-
-    @Test
-    void completeAndAdjust_rejectsWhenAnyLineUncounted() {
-        WarehouseStocktake st = stocktake("DRAFT");
-        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 12, null, "PENDING");
-        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
-        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
-        // 不录实盘 ⇒ 全行未盘，doComplete 直接 400，不落账
-
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+    void completeAndAdjust_isOfflineForDualReview() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.completeAndAdjust(1L, 1L));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("第二人复核"), String.valueOf(ex.getReason()));
+        // 不得产生任何副作用
         verify(warehouseService, org.mockito.Mockito.never())
                 .adjustStocktake(org.mockito.ArgumentMatchers.any());
     }

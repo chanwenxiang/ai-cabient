@@ -239,7 +239,8 @@ public class WarehouseService {
         if (request.requestId() == null || request.requestId().isBlank() || request.requestId().length() > 128) {
             throw badRequest("requestId required and must be at most 128 characters");
         }
-        String wh = resolveWarehouseId(request.warehouseId());
+        // P1-31：写路径必须落到「本人负责的仓」，空白仓不再回退任意 ACTIVE 仓
+        String wh = resolveWriteWarehouseId(request.warehouseId(), operatorId);
         warehouseRepository.findByIdForUpdate(wh).orElseThrow(() -> notFound(WAREHOUSE));
         WarehouseInboundRequest canonical = new WarehouseInboundRequest(wh, request.refNo(), request.notes(),
                 request.lines(), request.requestId(), null);
@@ -293,7 +294,7 @@ public class WarehouseService {
         if (command.qty() <= 0) {
             throw badRequest(QUANTITY_MUST_BE_POSITIVE);
         }
-        String wh = resolveWarehouseId(command.warehouseId());
+        String wh = resolveWriteWarehouseId(command.warehouseId(), command.operatorId());
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         // 审计批次4：治理收口到库存原语层（上游 ProcurementService 已挡，此处纵深）——
         // 采购入库不允许落无主仓（与 inbound/P2-8 同宽严）。
@@ -335,7 +336,8 @@ public class WarehouseService {
         if (qty <= 0) {
             throw badRequest(QUANTITY_MUST_BE_POSITIVE);
         }
-        String wh = resolveWarehouseId(warehouseId);
+        // P1-31：与 inbound / 盘点调整同一道写路径闸门
+        String wh = resolveWriteWarehouseId(warehouseId, operatorId);
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         requireManagedOutboundWarehouse(wh);
         requireBin(wh, binId);
@@ -355,7 +357,7 @@ public class WarehouseService {
     @Transactional
     public void adjustStocktake(StocktakeAdjustCommand command) {
         // CONCURRENCY: 批次 Redis 锁 + 总仓/货位行 FOR UPDATE，盘点差量与两账更新同临界区。
-        String wh = resolveWarehouseId(command.warehouseId());
+        String wh = resolveWriteWarehouseId(command.warehouseId(), command.operatorId());
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         LotSpec lot = command.lot();
         requireBin(wh, command.binId());
@@ -424,7 +426,7 @@ public class WarehouseService {
         if (command.deltaQty() == 0) {
             return;
         }
-        String wh = resolveWarehouseId(command.warehouseId());
+        String wh = resolveWriteWarehouseId(command.warehouseId(), command.operatorId());
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         LotSpec lot = command.lot();
         requireBin(wh, command.binId());
@@ -1852,6 +1854,12 @@ public class WarehouseService {
      */
     public Warehouse requireWarehouseManagedBy(String warehouseId, Long userId) {
         Warehouse warehouse = requireWarehouseExists(warehouseId);
+        // 系统/内部调用（operatorId=null）没有账号维度：退化为「该仓有人负责」，
+        // 与改造前的 requireManagedOutboundWarehouse 同宽严，避免把自动链路一并挡死。
+        if (userId == null) {
+            requireManagedOutboundWarehouse(warehouse.getWarehouseId());
+            return warehouse;
+        }
         if (warehouseManagerRepository.isManager(warehouse.getWarehouseId(), userId)) {
             return warehouse;
         }
@@ -1937,6 +1945,43 @@ public class WarehouseService {
             return warehouseId.trim();
         }
         return resolveDefaultWarehouseId();
+    }
+
+    /**
+     * 写路径专用仓解析（CODE_REVIEW_2026-12 §11.1 P1-31，2026-12-05）。
+     *
+     * <p>原实现所有写入口都走 {@link #resolveWarehouseId}：仓号空白时回退到
+     * {@link #resolveDefaultWarehouseId()}——「库内任意一个 ACTIVE 仓」。多商户部署下，
+     * 调用方不传仓就能把货入到**别人**的仓；闸门 {@code requireManagedOutboundWarehouse}
+     * 又只校验「这个仓有负责人」（任一人），等于给了跨商户写入的缝。
+     *
+     * <p>现在两条硬规则：
+     * <ul>
+     *   <li>指定了仓 ⇒ 必须**是该仓负责人**（V412 集合，多人任一即通过）；</li>
+     *   <li>没指定仓 ⇒ 只在「本人正好负责 1 个仓」时自动取它，否则 400 要求显式选择。
+     *       绝不再回退到「任意 ACTIVE 仓」。</li>
+     * </ul>
+     * 系统任务（{@code operatorId == null}，如自动巡检/结算链路）没有「本人负责的仓」概念，
+     * 只能走指定仓分支，且负责人校验退化为「该仓有人负责」（与改造前一致）。
+     */
+    private String resolveWriteWarehouseId(String warehouseId, Long operatorId) {
+        if (warehouseId != null && !warehouseId.isBlank()) {
+            String wh = warehouseId.trim();
+            requireWarehouseManagedBy(wh, operatorId);
+            return wh;
+        }
+        if (operatorId == null) {
+            throw badRequest("写入仓库时必须指定仓库（系统任务不接受空白仓号）");
+        }
+        List<String> managed = warehouseManagerRepository.listWarehouseIdsByUserId(operatorId);
+        if (managed.size() == 1) {
+            return managed.get(0);
+        }
+        if (managed.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "你不是任何分仓的负责人，无法写入库存；请联系运营在「仓库概览」配置");
+        }
+        throw badRequest("请选择仓库：你负责 " + managed.size() + " 个分仓，不能自动推断");
     }
 
     /** 空白仓 ID：取库内 ACTIVE 仓（标准 12 位优先），禁止回退写死 WH-DEMO-001。 */

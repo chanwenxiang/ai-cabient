@@ -280,21 +280,25 @@ public class WarehouseStocktakeService {
         }
         st.setStatus("COMPLETED");
         st.setCompletedAt(Instant.now());
+        // P1-29（V549）：记下录入完成人，供过账时校验「不能自己审自己」。
+        st.setCompletedBy(operatorId);
         refreshTotals(st);
         stocktakeRepository.save(st);
         return toDto(st);
     }
 
     /**
-     * P2-6：完成并过账——同锁同事务串「全行实盘校验→COMPLETED」与「差异全量过账」，
-     * 消除「已完未调」中间态；需分步复核时仍可用 complete/adjust 独立动作。
+     * P1-29（2026-12-05）：合并动作已**下线**——「完成」与「过账」由同一账号在一次请求里走完，
+     * 等于自审自批，且失败时整事务回滚会让用户以为「完成也没生效」，成因不透明。
+     *
+     * <p>现在只保留签名给旧客户端一个可解释的 403（附正确操作路径）：
+     * 先「完成盘点」→ 由**另一位**运营在后台「复盘调整」过账。
      */
     @Transactional
     public StocktakeDto completeAndAdjust(Long operatorId, Long stocktakeId) {
-        return runWithStocktakeLock(stocktakeId, () -> {
-            StocktakeDto completed = doComplete(operatorId, stocktakeId);
-            return doAdjust(operatorId, stocktakeId, null);
-        });
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "「完成并过账」已下线：盘点差异直接改库存且不可逆，过账必须由第二人复核——"
+                        + "请先「完成盘点」，再由另一位运营执行「复盘调整」");
     }
 
     @Transactional
@@ -307,6 +311,15 @@ public class WarehouseStocktakeService {
         authorize(operatorId, PERM_OPS_WAREHOUSE_EDIT, st.getWarehouseId());
         if (!"COMPLETED".equals(st.getStatus())) {
             throw conflict("stocktake must be completed before adjusting");
+        }
+        // 🔴 P1-29（V549，2026-12-05）：过账必须换人。
+        //   原实现「完成」与「过账」可由同一账号在一次请求里走完（completeAndAdjust），
+        //   仓管/商户自己制造盘亏就能把偷拿抹平，事后也没有第二人痕迹可查。
+        //   存量单 completed_by 为 null（历史未留痕）⇒ 放行：无法证明当时是谁录的，
+        //   拒绝反而把老单永远卡在「已完未调」。
+        if (st.getCompletedBy() != null && st.getCompletedBy().equals(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "盘点过账需第二人复核：本单由你完成录入，不能由你过账（差异落库存不可逆）");
         }
         Set<Long> selected = request != null && request.lineIds() != null && !request.lineIds().isEmpty()
                 ? new HashSet<>(request.lineIds())
@@ -349,6 +362,12 @@ public class WarehouseStocktakeService {
                 && l.getDiffQty() != 0 && !ADJUSTED.equals(l.getStatus()));
         if (!anyDiffLeft) {
             st.setStatus(ADJUSTED);
+            // P1-29（V549）：这是「第二人痕迹」——谁在什么时刻过的账。
+            // 只在本次真把全单过完时写；重复调用（已 ADJUSTED）不覆盖首次真值。
+            if (st.getApprovedBy() == null) {
+                st.setApprovedBy(operatorId);
+                st.setApprovedAt(Instant.now());
+            }
         }
         stocktakeRepository.save(st);
         return toDto(st);
