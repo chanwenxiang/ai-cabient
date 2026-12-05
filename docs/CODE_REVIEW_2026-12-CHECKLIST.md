@@ -17,29 +17,24 @@
 | 状态 | 条数 |
 |---|---|
 | fixed（编号已登记） | 40 |
-| touched（待确认） | 37 |
-| open（未修） | 11 |
-| fixed（本轮人工确认） | 9 |
+| touched（待确认） | 35 |
+| open（未修） | 6 |
+| fixed（本轮人工确认） | 16 |
 | notAdopted | 21 |
 | fixed（子代理交付） | 39 |
 
-## open（未修）（11）
+## open（未修）（6）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
 | §04 P2 · 结构与健壮性问题#7 | — | 116 个金额列缺 >= 0 约束，只收口 3 处 | V461:9-10 | open | — |
-| §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | open | — |
-| §05 P3 · 低风险与可维护性#29 | — | 失败计数上限 200，真实不一致超过 200 时对外数字停在 200 | DataConsistencyService.getFailedChecks() | open | — |
-| §05 P3 · 低风险与可维护性#31 | — | V497 引用一个不存在的门禁 check:seed-guard-scope | V497__restore_member_level_rules.sql:18 | open | — |
 | §09 附录 · 服务器实测与第二轮补审#55 | — | 模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天 | JiangyiDeviceSimulator.java:191-192/210/228 | open | — |
-| §09 附录 · 服务器实测与第二轮补审#56 | — | Redis 口令进容器 argv（ docker-compose.yml:42 ）· xxl-job DB 口令与 accessToken 进 java 命令行（ production.yml:300 ）· 应用直接用  |  | open | — |
-| §09 附录 · 服务器实测与第二轮补审#58 | — | stat -c 阻断 macOS 部署（ deploy-prod.sh:94 ）· Dockerfile.java-service 缺 HEALTHCHECK/JAVA_OPTS/堆策略（ :1/7/24 ）· 8 个镜 |  | open | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | open | — |
 | §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | open | — |
 | §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | open | — |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
 
-## touched（待确认）（37）
+## touched（待确认）（35）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -66,10 +61,8 @@
 | §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | touched | — |
 | §11 仓库与补货域（第五轮补审）#79 | — | 补货侧 ROP 只用「平摊日均 × 固定天数」， RopProperties 的趋势/服务水平参数在补货侧完全不生效 | SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205 | touched | — |
 | §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | touched | — |
-| §11 仓库与补货域（第五轮补审）#81 | — | 盘点过账只比总量、不比预留 → 可把总账压到低于 DRAFT 占用，令出库单永久卡死 | WarehouseService.java:374 vs :1728 | touched | — |
 | §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | touched | — |
 | §11 仓库与补货域（第五轮补审）#84 | — | 设备台账可被整机直写 quantity ，无流水、无凭证、无乐观锁 | ReplenishmentService.java:283/313-318 | touched | — |
-| §11 仓库与补货域（第五轮补审）#85 | — | 报损/货值取 SKU 当前目录价，批次实际进价 unit_cost_cents 写而不用（全仓无读取方） | InventoryOpsService.java:113；WarehouseService.java:321 | touched | — |
 | §12 前端资金类按钮（第五轮补审）#89 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | touched | — |
 | §12 前端资金类按钮（第五轮补审）#90 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | touched | — |
 | §12 前端资金类按钮（第五轮补审）#91 | — | 余额退款行级通过/驳回只有 perm 无 disabled | BalanceRefundView.vue:115-133 | touched | — |
@@ -126,18 +119,25 @@
 | P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
 | P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
 
-## fixed（本轮人工确认）（9）
+## fixed（本轮人工确认）（16）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
+| §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | fixed | R__seed_demo_ops_merchant_bindings 正文补 ${seed_env} IN (local,dev,uat) 守卫（与 V202/R__seed_consumer_ad_banner 同款），生产不再误写演示绑定 |
 | §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | fixed | Redis CAS 一次性消费 totp:used:{userId}，同 counter 第二次拒；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | fixed | 双维度预算：逐 IP 锁来源 + 全局 3 倍阈值兜底，换来源不被连带锁死；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | fixed | 读会话 inline Policy 收窄到单 objectKey（原 dirName* 整前缀），越界 key 签发前仍拒；3 例钉测 |
+| §05 P3 · 低风险与可维护性#29 | — | 失败计数上限 200，真实不一致超过 200 时对外数字停在 200 | DataConsistencyService.getFailedChecks() | fixed | 巡检对外数字改真实 COUNT（mapper countByStatus）；failures 列表仍 200 上限（展示用途），两者语义分开 |
+| §05 P3 · 低风险与可维护性#31 | — | V497 引用一个不存在的门禁 check:seed-guard-scope | V497__restore_member_level_rules.sql:18 | fixed | 落地承诺：新建 scripts/check-seed-guard-scope.mjs（清演示数据不得 DELETE/TRUNCATE member_level_rule），已接线 package.json check:seed-guard-scope |
+| §09 附录 · 服务器实测与第二轮补审#56 | — | Redis 口令进容器 argv（ docker-compose.yml:42 ）· xxl-job DB 口令与 accessToken 进 java 命令行（ production.yml:300 ）· 应用直接用  |  | fixed | entrypoint 现场生成 /tmp/redis.conf 再启动（argv 只剩配置文件路径），docker compose config 通过 |
+| §09 附录 · 服务器实测与第二轮补审#58 | — | stat -c 阻断 macOS 部署（ deploy-prod.sh:94 ）· Dockerfile.java-service 缺 HEALTHCHECK/JAVA_OPTS/堆策略（ :1/7/24 ）· 8 个镜 |  | fixed | 本地与远端两处 stat -c 换 wc -c（BSD/GNU 通用），bash -n 语法过 |
 | P1-28 | P1 | 盘点差量基准错位： delta = countedQty − binCurrent(过账时) ，再叠加到 inventory.quantity | WarehouseService.java:356/374-397 | fixed | 核实已修：adjustStocktake 差值基准取过账时刻货位账面（binCurrent，行锁内读），非建单快照 bookQty |
 | P1-29 | P1 | 盘点可自审自批：「完成」与「过账」合并为一个动作，同一账号可走完全程，无第二人、无强制凭证 | WarehouseStocktakeService.java:293/305/385；domain 无 approved_by | fixed | V549 加 completed_by/approved_by/approved_at；过账换人（同人 403），合并动作下线；商户端与后台入口收敛为「完成→他人复盘调整」；3+1 例钉测 |
 | P1-30 | P1 | 销量口径无订单状态过滤：退款/失败/取消单全部计入销量 | CabinetOrderLineMapper.xml:23-25；SalesVelocityService.java:35/61 | fixed | 三处销量 SQL 加 o.status IN，状态集取 CommissionBaseCalc.COUNTABLE_STATUSES 传参；8/8 绿 |
 | P1-31 | P1 | warehouseId 空白时回退「任意 ACTIVE 仓」，闸门只校验「该仓有负责人」 | WarehouseService.java:242/1831/1943-1954 | fixed | 写路径改 resolveWriteWarehouseId：空白不再回退任意 ACTIVE 仓（单人单仓自动取/多仓400/无仓403），指定仓须本人为负责人；6 例钉测 |
 | P1-32 | P1 | 建议→任务→出库单 显式不做防重 ，重复调用重复预留 DRAFT | ReplenishmentService.java:1769/1772/1810；AutoReplenishmentTaskService.java:96 | fixed | 同设备活跃 from-suggest 任务复用，不再造第二条路线+第二份 DRAFT 预留；19/19 绿 |
+| §11 仓库与补货域（第五轮补审）#81 | — | 盘点过账只比总量、不比预留 → 可把总账压到低于 DRAFT 占用，令出库单永久卡死 | WarehouseService.java:374 vs :1728 | fixed | adjustStocktake 过账前校验 newTotal ≥ 该仓该批次出库预留占用（sumAllocatedQty），不足 409 并给出可执行处置 |
+| §11 仓库与补货域（第五轮补审）#85 | — | 报损/货值取 SKU 当前目录价，批次实际进价 unit_cost_cents 写而不用（全仓无读取方） | InventoryOpsService.java:113；WarehouseService.java:321 | fixed | writeOff 货值优先批次入库实价（WarehouseInboundLineMapper.latestUnitCostCents，同仓同批最近一次入库行），无记录回落目录价并注明口径 |
 | P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | fixed | 核实已修（2026-12-04）：批量通过确认框已含合计金额 totalCents，且提示「扣减用户余额」 |
 
 ## notAdopted（撤销/表扬项/延后）（21）
