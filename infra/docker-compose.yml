@@ -39,7 +39,10 @@ services:
       - "127.0.0.1:6379:6379"
     # L2-4：Redis 启用密码（dev 默认 devredis，production overlay 强制 :? 强口令）；
     # 使用方经 SPRING_DATA_REDIS_PASSWORD / REDIS_PASSWORD 对齐，忘记配会让依赖服务启动即报错（fail-loud）。
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-devredis}"]
+    # 🔴 §09#56（2026-12-06）：口令不进 argv —— 原写法 `--requirepass ${REDIS_PASSWORD}`
+    # 会让口令出现在 `docker inspect`/`ps`/`/proc/*/cmdline`（宿主上任何用户可见）。
+    # 改为容器入口用环境变量现场生成配置文件再启动：argv 里只有 /tmp/redis.conf 路径。
+    entrypoint: ["sh", "-c", "printf 'requirepass %s\\n' \"$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf --appendonly yes"]
     # AOF 持久化必须落卷：否则容器重建即丢 captcha/幂等键等状态（2026-10-16 审计 A5）
     volumes:
       - redisdata:/data

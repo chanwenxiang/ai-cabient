@@ -48,7 +48,8 @@ class InventoryOpsConcurrencyTest {
     void setUp() {
         service = new InventoryOpsService(lotService, deviceValidationService, skuCatalogRepository,
                 inventoryRepository, writeOffRepository, opsPolicyService, distributedLockService,
-                warehouseService, merchantScopeService);
+                warehouseService, merchantScopeService,
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseInboundLineMapper.class));
     }
 
     @Test

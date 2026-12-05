@@ -90,8 +90,10 @@ echo "── [2/7] 上传 ${PROD_HOST} ──"
 # 一致才跳过；不一致或任一侧算不了哈希 ⇒ 回退重新上传覆盖（不 fail 整个部署——本地包由
 # git archive 现打、重传总能得到真包，fail-safe 而非 fail-closed）。
 LOCAL_SHA="$(sha256_of "$TARBALL" 2>/dev/null || true)"
-REMOTE_SIZE=$(ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" "stat -c %s /data/apps/prod-src-${SHA}.tar.gz 2>/dev/null || echo 0")
-LOCAL_SIZE=$(stat -c %s "$TARBALL")
+# §09#58（2026-12-06）：`stat -c` 是 GNU 语法，macOS（BSD stat）不认 ⇒ 从 macOS 发部署直接挂。
+# `wc -c <` 两端语义一致（BSD/GNU 都支持），输出空白统一剥掉再比较。
+REMOTE_SIZE=$(ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" "wc -c < /data/apps/prod-src-${SHA}.tar.gz 2>/dev/null | tr -d '[:space:]' || echo 0")
+LOCAL_SIZE=$(wc -c < "$TARBALL" | tr -d '[:space:]')
 SKIP_UPLOAD=0
 if [ "$REMOTE_SIZE" = "$LOCAL_SIZE" ] && [ "$LOCAL_SIZE" != "0" ]; then
   if [ -z "$LOCAL_SHA" ]; then

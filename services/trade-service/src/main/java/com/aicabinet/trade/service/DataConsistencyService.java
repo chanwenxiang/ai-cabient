@@ -311,8 +311,10 @@ public class DataConsistencyService {
             throw e;
         }
         log.info("数据一致性巡检结束");
-        List<DataConsistencyRecord> failed = getFailedChecks();
-        return failed == null ? 0 : failed.size();
+        // §05#29（2026-12-06）：对外数字必须走真实 COUNT——getFailedChecks() 带 200 上限，
+        // 真实超过 200 时「巡检发现 200 条」会让运营严重低估失控程度。列表展示仍走
+        // getFailedChecks()（前 200 条 + 总数），两者语义分开。
+        return Math.toIntExact(consistencyRepository.countByStatus(STATUS_FAIL));
     }
 
     /**

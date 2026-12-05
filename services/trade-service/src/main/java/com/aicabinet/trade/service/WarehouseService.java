@@ -396,6 +396,16 @@ public class WarehouseService {
             if (newTotal < 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "盘点后总仓库存超出有效范围");
             }
+            // 🔴 §11#81（2026-12-06）：过账只比总量、不比预留 —— 总账可以被压到低于
+            // DRAFT/PICKED 出库单的预留占用，出库单发运时 available(=总量−预留) 恒 ≤0，
+            // 永久卡死（清理只收空草稿，带预留的在途单不回收）。过账前必须保证
+            // newTotal ≥ 该仓该批次出库预留占用；不够就拒绝并给出可执行的处置。
+            int reserved = outboundLineRepository.sumAllocatedQty(wh, lot.skuId(), lot.batchNo());
+            if (newTotal < reserved) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "盘点后总账 " + newTotal + " 低于该批次出库预留占用 " + reserved
+                                + "，会把在途出库单永久卡死；请先完成/取消相关出库单，或修正实盘数");
+            }
             inv.setQuantity(newTotal);
             if (inv.getProductionDate() == null) inv.setProductionDate(lot.productionDate());
             if (inv.getExpiryDate() == null) inv.setExpiryDate(lot.expiryDate());

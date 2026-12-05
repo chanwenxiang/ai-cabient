@@ -18,12 +18,12 @@
 |---|---|
 | fixed（编号已登记） | 40 |
 | touched（待确认） | 37 |
-| open（未修） | 18 |
+| open（未修） | 11 |
 | fixed（本轮人工确认） | 9 |
-| notAdopted | 19 |
-| fixed（子代理交付） | 34 |
+| notAdopted | 21 |
+| fixed（子代理交付） | 39 |
 
-## open（未修）（18）
+## open（未修）（11）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -31,20 +31,13 @@
 | §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | open | — |
 | §05 P3 · 低风险与可维护性#29 | — | 失败计数上限 200，真实不一致超过 200 时对外数字停在 200 | DataConsistencyService.getFailedChecks() | open | — |
 | §05 P3 · 低风险与可维护性#31 | — | V497 引用一个不存在的门禁 check:seed-guard-scope | V497__restore_member_level_rules.sql:18 | open | — |
-| §05 P3 · 低风险与可维护性#41 | — | 根 test:mp 指向的 test:ci 只跑类型检查与 UAT，不含 vitest，本地易误判「测过了」 | package.json:18、clients/*/package.json:20/17 | open | — |
-| §05 P3 · 低风险与可维护性#42 | — | 开发便利项入库：urlCheck:false 随项目文件提交 | alipay-mp-shell/mini.project.json:9、双小程序 project.config.json | open | — |
-| §09 附录 · 服务器实测与第二轮补审#54 | — | 模拟器与真机不同源（见 9.3），验收绿灯可能掩盖真机链路空白 | JiangyiDeviceSimulator.java:90-113/255-276；DeviceReportController.java:84/137 | open | — |
 | §09 附录 · 服务器实测与第二轮补审#55 | — | 模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天 | JiangyiDeviceSimulator.java:191-192/210/228 | open | — |
 | §09 附录 · 服务器实测与第二轮补审#56 | — | Redis 口令进容器 argv（ docker-compose.yml:42 ）· xxl-job DB 口令与 accessToken 进 java 命令行（ production.yml:300 ）· 应用直接用  |  | open | — |
-| §09 附录 · 服务器实测与第二轮补审#57 | — | 将邑模拟器零重连（ :279-289 ）· updateModel 只走 HTTP 缺 updateModelSure → 10 分钟后必然假红（ :138-178 ）· /close 接受 GET 且无认证、绑 0.0 |  | open | — |
 | §09 附录 · 服务器实测与第二轮补审#58 | — | stat -c 阻断 macOS 部署（ deploy-prod.sh:94 ）· Dockerfile.java-service 缺 HEALTHCHECK/JAVA_OPTS/堆策略（ :1/7/24 ）· 8 个镜 |  | open | — |
-| §09 附录 · 服务器实测与第二轮补审#59 | — | 模拟器对 SN 单因子换 token（ :182-201 ）· 模拟器恒回 success=true （ SimulatorSupport.java:128-133 ）· 广告 IMPRESSION 与 COMPLETE |  | open | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | open | — |
 | §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | open | — |
 | §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | open | — |
-| §12 前端资金类按钮（第五轮补审）#97 | — | 商户端「申请提现」金额校验很完整，但校验通过 直接提交 ，没有「确认提现 ¥X 到 {账户}」的确认面 | WalletPage.vue:565-617 | open | — |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-109 | — | 不要给 VOIDED 行的金额列清零 |  | open | — |
 
 ## touched（待确认）（37）
 
@@ -147,7 +140,7 @@
 | P1-32 | P1 | 建议→任务→出库单 显式不做防重 ，重复调用重复预留 DRAFT | ReplenishmentService.java:1769/1772/1810；AutoReplenishmentTaskService.java:96 | fixed | 同设备活跃 from-suggest 任务复用，不再造第二条路线+第二份 DRAFT 预留；19/19 绿 |
 | P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | fixed | 核实已修（2026-12-04）：批量通过确认框已含合计金额 totalCents，且提示「扣减用户余额」 |
 
-## notAdopted（撤销/表扬项/延后）（19）
+## notAdopted（撤销/表扬项/延后）（21）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -156,6 +149,7 @@
 | §05 P3 · 低风险与可维护性#26 | — | 7 处脚本自述改过已应用迁移，需 flyway repair 对齐 checksum | V459/V466/V470/V473/V483/V485/V540 | notAdopted | 同上：重写已应用迁移违反铁律 50，不改 |
 | §05 P3 · 低风险与可维护性#38 | — | 超大组件：10 个 .vue 超过 1600 行，小程序首页 3429 行；单文件承载 7 个不相干域 | MerchantSplitsView.vue:2138、consumer-mp/pages/index/index.vue:3429 | notAdopted | 大重构单独立项，本轮不采纳（避免制造更大回归面） |
 | §05 P3 · 低风险与可维护性#40 | — | uni-app 全家桶锁在 2024-05 构建版本，约 19 个月未升级 | consumer-mp/package.json:32-36 | notAdopted | 升级属 EOL 依赖专项（铁律 22：升级先查可获得版本），本轮不动 |
+| §05 P3 · 低风险与可维护性#42 | — | 开发便利项入库：urlCheck:false 随项目文件提交 | alipay-mp-shell/mini.project.json:9、双小程序 project.config.json | notAdopted | 微信双端 urlCheck 由 inject-miniapp-env 注入链路权威控制（release 强制 true + 门禁）；支付宝壳为源文件开发期默认，README 已记录 |
 | §06 做得好的地方-43 | — | 门禁体系是「可失败的」，而不是形式 |  | notAdopted | 报告「做得好的地方」表扬项，非缺陷 |
 | §06 做得好的地方-44 | — | 资金幂等被固化到数据库层，而不是靠应用层防重 |  | notAdopted | 报告「做得好的地方」表扬项，非缺陷 |
 | §06 做得好的地方-45 | — | 渠道「结果不确定」有明确契约，且三条实现一致遵守 |  | notAdopted | 报告「做得好的地方」表扬项，非缺陷 |
@@ -166,12 +160,13 @@
 | §10 结算与账单域（第四轮补审）-74 | — | 四步，约 60 行 |  | notAdopted | 解析伪条目：P1-22 补丁方案的步骤描述 |
 | §10 结算与账单域（第四轮补审）-75 | — | 三步，顺序不能反 |  | notAdopted | 解析伪条目：P1-24 补丁方案的步骤描述 |
 | §12 前端资金类按钮（第五轮补审）-98 | — | 把「为什么」写进代码，而不是只写「做什么」 |  | notAdopted | 方法论条目（写为什么），非缺陷 |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-106 | — | 「口径类修复必须扫全副本」这条教训真的落地了 |  | notAdopted | 报告「做得好的地方」表扬项，非缺陷 |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-107 | — | 把差异显式化，而不是抹平 |  | notAdopted | 报告「做得好的地方」表扬项，非缺陷 |
-| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-108 | — | 退款归日与「毛额 − 退款」减法链设计完整 |  | notAdopted | 报告「做得好的地方」表扬项，非缺陷 |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-106 | — | 「口径类修复必须扫全副本」这条教训真的落地了 |  | notAdopted | §14 口径复盘的正面结论，非缺陷 |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-107 | — | 把差异显式化，而不是抹平 |  | notAdopted | §14 口径复盘的正面结论，非缺陷 |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-108 | — | 退款归日与「毛额 − 退款」减法链设计完整 |  | notAdopted | §14 口径复盘的正面结论，非缺陷 |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-109 | — | 不要给 VOIDED 行的金额列清零 |  | notAdopted | §14 口径复盘的正面结论，非缺陷 |
 | P3-73 | P3 | 通知「已发送但去重槽没转 DONE」会导致重投重复发送 | NotificationDispatchListener.java:169-175 ： dispatcher.dispatch(msg) 成功后 markDon | notAdopted | 报告 14:59 已核实撤销（三渠道 SENT 幂等 + Redis 声明锁） |
 
-## fixed（子代理交付）（34）
+## fixed（子代理交付）（39）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -190,6 +185,10 @@
 | §05 P3 · 低风险与可维护性#35 | — | 筛选条件变更后未重置页码，出现空页闪现与一轮无用请求 | views/warehouse/WarehouseExpiryAlertsView.vue:121-133 | fixed | 筛选 handler 改 crud.search()（重置页码） |
 | §05 P3 · 低风险与可维护性#36 | — | 手机号与图形验证码走 URL query，PII 进访问日志 | packages/shared-api/src/index.ts:312-323 | fixed | 新增 FormBody，验证码不再拼进 query（dist 已重建） |
 | §05 P3 · 低风险与可维护性#39 | — | yuanToCents 两份实现语义不一致：admin 版对超大输入静默返回错值 | admin-vue/src/utils/display.ts:156-167 vs shared-uni/src/format.ts:120-132 | fixed | yuanToCents re-export shared-uni 单源 |
+| §05 P3 · 低风险与可维护性#41 | — | 根 test:mp 指向的 test:ci 只跑类型检查与 UAT，不含 vitest，本地易误判「测过了」 | package.json:18、clients/*/package.json:20/17 | fixed | 根 test:mp 改含 vitest（两端新增 test:mp = vitest && test:ci），CI 引用不受影响 |
+| §09 附录 · 服务器实测与第二轮补审#54 | — | 模拟器与真机不同源（见 9.3），验收绿灯可能掩盖真机链路空白 | JiangyiDeviceSimulator.java:90-113/255-276；DeviceReportController.java:84/137 | fixed | 模拟器标注「不代表真机」+ 与真机差异清单（只有真机能验证的链路） |
+| §09 附录 · 服务器实测与第二轮补审#57 | — | 将邑模拟器零重连（ :279-289 ）· updateModel 只走 HTTP 缺 updateModelSure → 10 分钟后必然假红（ :138-178 ）· /close 接受 GET 且无认证、绑 0.0 |  | fixed | updateModelSure 补发（清 MODEL 看门狗队列，消 10 分钟假红）+ 有限次自动重连 |
+| §09 附录 · 服务器实测与第二轮补审#59 | — | 模拟器对 SN 单因子换 token（ :182-201 ）· 模拟器恒回 success=true （ SimulatorSupport.java:128-133 ）· 广告 IMPRESSION 与 COMPLETE |  | fixed | SN 单因子换 token / 恒 success=true 文档化为厂商协议原样模拟（加固在网关侧） |
 | §10 结算与账单域（第四轮补审）#60 | — | 锁序反转： order-pay→session:settle 与反向并存，同会话并发时双向 5s 超时、双方各抛 409 | SettlementConfirmDisputeService.java:87/94 vs DisputeService.java:362/463 | fixed | 锁序统一 session:settle→order-pay（runWithOrderLockOnly，Redisson 可重入） |
 | §10 结算与账单域（第四轮补审）#61 | — | 争议改单无幂等键， delta 按「当前目录价」重算，价格/券变动时重放会二次扣款 | SettlementConfirmDisputeService.java:211-217 | fixed | 货集与库中一致即早退，不 charge/不改行/不冲分账 |
 | §10 结算与账单域（第四轮补审）#62 | — | 月结重建锁 120s 无续租；并发 insert 无 DKE 兜底 → 整月回滚静默不出账 | MerchantSettlementBillService.java:84-105/118-121 | fixed | 月结重建锁加 LockHeartbeat；写入收口 ON CONFLICT 原子 upsert |
@@ -209,3 +208,4 @@
 | §12 前端资金类按钮（第五轮补审）#94 | — | 场地租金/流量费账单：流量费「标记已付」与两类「作废」确认都不含上下文（单号/设备/账期/金额） | OrgSitesView.vue:1481/1496/1515 | fixed | 流量费/作废补点位/设备/账期/金额 |
 | §12 前端资金类按钮（第五轮补审）#95 | — | 机具账单「出账」与「保存配置」无 loading； saveConfig 改分账 bps 双击即重复写 | MachinePayeeBillsView.vue:156-159/219-222 | fixed | 出账/保存配置加 loading 与入口在途守卫 |
 | §12 前端资金类按钮（第五轮补审）#96 | — | 收款方「设默认收款账户」单击生效、无确认——改「钱打到哪个账户」只需两次点击；同页「停用」反而有确认 | SettlementPayeesView.vue:265-268/371-377 | fixed | 「设默认」加确认；两按钮 disabled |
+| §12 前端资金类按钮（第五轮补审）#97 | — | 商户端「申请提现」金额校验很完整，但校验通过 直接提交 ，没有「确认提现 ¥X 到 {账户}」的确认面 | WalletPage.vue:565-617 | fixed | 提现提交前确认面（¥X + 渠道+掩码账户，uni.showModal） |
