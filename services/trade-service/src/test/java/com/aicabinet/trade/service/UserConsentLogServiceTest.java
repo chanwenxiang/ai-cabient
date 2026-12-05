@@ -41,11 +41,18 @@ class UserConsentLogServiceTest {
         assertNotNull(consentTx);
         assertEquals(Propagation.REQUIRES_NEW, consentTx.propagation());
 
+        // P1-9（35038238）：refreshSession 拆成「无注解委托 refreshSession(Long)」+
+        // 「带 @Transactional(readOnly) 的 refreshSession(Long, Instant)」。事务语义随内层，
+        // 断言必须打在内层方法上——否则测到的是一条根本没有事务注解的委托方法。
         Transactional refreshTx = AuthService.class
-                .getMethod("refreshSession", Long.class)
+                .getMethod("refreshSession", Long.class, java.time.Instant.class)
                 .getAnnotation(Transactional.class);
         assertNotNull(refreshTx);
         assertTrue(refreshTx.readOnly());
+        // 委托层刻意不加 @Transactional：内层已声明，外层再包一层会让 readOnly 语义重复且
+        // 掩盖「sst 透传」这条契约。钉住这一点，防后人「顺手补注解」把两层都包起来。
+        assertNull(AuthService.class.getMethod("refreshSession", Long.class)
+                .getAnnotation(Transactional.class));
     }
 
     @Test
