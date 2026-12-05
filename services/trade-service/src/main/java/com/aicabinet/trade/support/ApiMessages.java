@@ -18,6 +18,14 @@ public final class ApiMessages {
     public static final String REFRESH_GRACE_EXPIRED = "登录已超过有效期，请重新登录";
     public static final String SESSION_REVOKED_ELSEWHERE = "该登录已退出或被管理员下线，请重新登录";
     public static final String SESSION_EPOCH_RESET = "系统会话已重置，请重新登录";
+    /**
+     * P1-9：会话达到**绝对**寿命（不是单 token 过期，也不是宽限期耗尽）。
+     *
+     * <p>文案必须与另外两句区分开：宽限期是「闲置太久」，纪元重置是「服务端主动踢」，
+     * 这一句是「登录太久、必须重新验证身份」—— 用户看到的是「每隔一段时间要重输一次密码」，
+     * 而不是「我明明刚用过怎么掉线了」。
+     */
+    public static final String SESSION_LIFETIME_EXCEEDED = "登录时间过长，请重新登录以继续使用";
     public static final String INVALID_PHONE = "手机号格式不正确";
     public static final String INVALID_CODE = "验证码错误或已过期";
     public static final String SMS_SEND_TOO_FREQUENT = "验证码发送过于频繁，请稍后再试";

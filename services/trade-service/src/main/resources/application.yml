@@ -167,6 +167,15 @@ aicabinet:
     # ✔ 2026-10-24 用户拍板（商户端登录体验复盘）：补货员「每天上班开一次」的节奏恰好踩在 24h 宽限线上（两次打开间隔 >24.5h 即断会话 ⇒ 天天输密码）。
     #    调到 7 天：每周输一次，体感≈免密；密码永不出服务端（否决「记住密码」方案——2026-10-16 A6⑥ 审计已拍板删除，勿回潮）。
     refresh-grace-seconds: ${JWT_REFRESH_GRACE_SECONDS:604800}
+    # P1-9：会话**绝对**上限（秒），从首次登录算起、不因 refresh 重置。
+    # 背景：refresh-grace-seconds 只约束「单个 token 过期后还能续多久」，而 refresh 每次都发新 token、
+    #   新 token 又有新的宽限窗口 ⇒ 泄露的 Bearer token 每 7 天刷一次即可**永久**保持会话，
+    #   服务端无法回答「这个账号最长能在线多久」。
+    # 取值 30 天（而不是压到 7 天）：7 天是 2026-10-24 拍板的「补货员每周开一次≈免密」体验线，
+    #   压到 7 天会变成「每周必输一次密码」。30 天 ≈ 最多连续 4 周不重登，把泄露 token 的
+    #   利用窗口从「无限」收窄到 30 天，同时不动那条体验线。此值属产品决策，可调。
+    # 0 = 不限制（仅本地联调排障；生产为 0 由 check:auth-max-session 门禁拦）。
+    max-session-seconds: ${JWT_MAX_SESSION_SECONDS:2592000}
     cookie-enabled: ${AUTH_COOKIE_ENABLED:true}
     cookie-secure: ${AUTH_COOKIE_SECURE:false}
     login-max-failures: ${LOGIN_MAX_FAILURES:5}

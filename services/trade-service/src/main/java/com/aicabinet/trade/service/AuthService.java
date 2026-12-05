@@ -478,9 +478,18 @@ public class AuthService {
     }
 
     private LoginResponse tokenFor(UserInfo user) {
+        return tokenFor(user, null);
+    }
+
+    /**
+     * @param sessionStart P1-9：会话起点。{@code null} = 全新登录；refresh 必须传原 token 的 sst，
+     *                     否则新 token 的 sst 会被重置成「现在」，绝对会话上限永远撞不到。
+     */
+    private LoginResponse tokenFor(UserInfo user, java.time.Instant sessionStart) {
         // AU-149：同意留痕走旁路（失败不阻断登录），DB 层 (user_id, type, version) 幂等
         userConsentLogService.recordPrivacyConsent(user.getUserId());
-        String token = jwtService.createToken(user.getUserId(), OperatorAuth.resolveAccountType(user));
+        String token = jwtService.createToken(user.getUserId(),
+                OperatorAuth.resolveAccountType(user), sessionStart);
         return new LoginResponse(token, user.getUserId(), jwtService.getExpirationSeconds(),
                 serverBootMarker.epochMillis(), authProperties.cookieEnabled(), false);
     }
@@ -503,13 +512,23 @@ public class AuthService {
     }
 
     /** 在 token 仍有效时续期（滑动过期，活跃用户不中断操作） */
-    @Transactional(readOnly = true)
     public LoginResponse refreshSession(Long userId) {
+        return refreshSession(userId, null);
+    }
+
+    /**
+     * P1-9：续期并**继承会话起点**。
+     *
+     * @param sessionStart 来自原 token 的 {@code sst}；传 null 会让 sst 重置成「现在」，
+     *                     使绝对会话上限失效 —— 调用方（AuthController.refresh）必须传。
+     */
+    @Transactional(readOnly = true)
+    public LoginResponse refreshSession(Long userId, java.time.Instant sessionStart) {
         UserInfo user = userInfoRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, ApiMessages.INVALID_TOKEN));
         // H23：已停用账号不得续期，与登录路径同门槛
         requireActiveAccount(user.getUserId());
-        return tokenFor(user);
+        return tokenFor(user, sessionStart);
     }
 
     private static String normalizePhone(String phone) {

@@ -54,7 +54,8 @@ class SmsCodeServiceTest {
         AuthProperties auth = new AuthProperties(
                 "secret", 3600, false, false, 5, 15,
                 new AuthProperties.SmsProperties(null, 300, null, "webhook", null, null, null, null, null),
-                86_400L);
+                86_400L,
+                AuthProperties.DEFAULT_MAX_SESSION_SECONDS);
         service = new SmsCodeService(auth, new SecurityProperties(false), smsSender, codeRepository, redisson);
         lenient().when(redisson.getAtomicLong(anyString())).thenReturn(failCounter);
         // getBucket 是泛型方法，用 doReturn 绕过类型推断（RBucket<String> vs RBucket<Object>）

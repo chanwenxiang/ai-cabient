@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -72,7 +73,7 @@ class AuthServicePhoneAndTwoFactorTest {
         service = new AuthService(userInfoRepository, userAccountRepository, jwtService,
                 weChatMiniAppClient, weChatWebOAuthClient, alipayOauthClient, smsCodeService,
                 passwordEncoder, serverBootMarker,
-                new AuthProperties("test-secret", 3600L, false, false, 5, 15, null, AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS),
+                new AuthProperties("test-secret", 3600L, false, false, 5, 15, null, AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS, AuthProperties.DEFAULT_MAX_SESSION_SECONDS),
                 new SecurityProperties(false),
                 loginThrottleService, phoneVerifyLogMapper, distributedLockService,
                 new UserConsentLogService(org.mockito.Mockito.mock(com.aicabinet.trade.mapper.UserConsentLogMapper.class), null), null);
@@ -93,7 +94,7 @@ class AuthServicePhoneAndTwoFactorTest {
         when(userInfoRepository.findByWxOpenId(OPEN_ID)).thenReturn(Optional.empty());
         when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(user));
         when(userInfoRepository.findByIdForUpdate(user.getUserId())).thenReturn(Optional.of(user));
-        when(jwtService.createToken(user.getUserId(), CabinetConstants.ACCOUNT_TYPE_CONSUMER)).thenReturn("token");
+        when(jwtService.createToken(eq(user.getUserId()), eq(CabinetConstants.ACCOUNT_TYPE_CONSUMER), any())).thenReturn("token");
         when(jwtService.getExpirationSeconds()).thenReturn(3600L);
     }
 
@@ -109,7 +110,7 @@ class AuthServicePhoneAndTwoFactorTest {
                 () -> service.login(new LoginRequest(PHONE, "123456", null)));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        verify(jwtService, never()).createToken(anyLong(), anyString());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any());
     }
 
     @Test
@@ -138,7 +139,7 @@ class AuthServicePhoneAndTwoFactorTest {
                 () -> service.wxLogin(new WxLoginRequest("wx-code", null, null)));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        verify(jwtService, never()).createToken(anyLong(), anyString());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any());
     }
 
     @Test
@@ -147,7 +148,7 @@ class AuthServicePhoneAndTwoFactorTest {
         UserInfo user = consumerUser();
         when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(user));
         when(smsCodeService.verifyCode(PHONE, "123456")).thenReturn(true);
-        when(jwtService.createToken(user.getUserId(), CabinetConstants.ACCOUNT_TYPE_CONSUMER)).thenReturn("token");
+        when(jwtService.createToken(eq(user.getUserId()), eq(CabinetConstants.ACCOUNT_TYPE_CONSUMER), any())).thenReturn("token");
         when(jwtService.getExpirationSeconds()).thenReturn(3600L);
 
         LoginResponse response = service.login(new LoginRequest(PHONE, "123456", null));
@@ -219,7 +220,7 @@ class AuthServicePhoneAndTwoFactorTest {
         operator.setTotpEnabled(true);
         when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(operator));
         when(smsCodeService.verifyCode(PHONE, "123456")).thenReturn(true);
-        when(jwtService.createToken(operator.getUserId(), CabinetConstants.ACCOUNT_TYPE_OPERATOR))
+        when(jwtService.createToken(eq(operator.getUserId()), eq(CabinetConstants.ACCOUNT_TYPE_OPERATOR), any()))
                 .thenReturn("session-token");
         when(jwtService.getExpirationSeconds()).thenReturn(3600L);
         when(userInfoRepository.findById(operator.getUserId())).thenReturn(Optional.of(operator));
@@ -238,7 +239,7 @@ class AuthServicePhoneAndTwoFactorTest {
         UserInfo operator = operatorUser();
         when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(operator));
         when(smsCodeService.verifyCode(PHONE, "123456")).thenReturn(true);
-        when(jwtService.createToken(operator.getUserId(), CabinetConstants.ACCOUNT_TYPE_OPERATOR))
+        when(jwtService.createToken(eq(operator.getUserId()), eq(CabinetConstants.ACCOUNT_TYPE_OPERATOR), any()))
                 .thenReturn("session-token");
         when(jwtService.getExpirationSeconds()).thenReturn(3600L);
         when(userInfoRepository.findById(operator.getUserId())).thenReturn(Optional.of(operator));
@@ -262,7 +263,7 @@ class AuthServicePhoneAndTwoFactorTest {
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         assertEquals(ApiMessages.ACCOUNT_DISABLED, ex.getReason());
-        verify(jwtService, never()).createToken(anyLong(), anyString());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any());
     }
 
     // ---- MA-371（2026-11-20 真机验收）：既有 openid 账号 + 一键授权手机号必须补绑 ----
@@ -284,7 +285,7 @@ class AuthServicePhoneAndTwoFactorTest {
     }
 
     private void stubTokenFor(UserInfo user) {
-        when(jwtService.createToken(user.getUserId(), CabinetConstants.ACCOUNT_TYPE_CONSUMER)).thenReturn("token");
+        when(jwtService.createToken(eq(user.getUserId()), eq(CabinetConstants.ACCOUNT_TYPE_CONSUMER), any())).thenReturn("token");
         when(jwtService.getExpirationSeconds()).thenReturn(3600L);
     }
 

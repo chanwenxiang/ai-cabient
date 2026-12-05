@@ -66,7 +66,8 @@ class AuthServiceAdminResetTest {
                 weChatMiniAppClient, weChatWebOAuthClient, alipayOauthClient, smsCodeService,
                 passwordEncoder, serverBootMarker,
                 new AuthProperties("test-secret", 3600L, false, false, 5, 15, null,
-                        AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS),
+                        AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS,
+                        AuthProperties.DEFAULT_MAX_SESSION_SECONDS),
                 new SecurityProperties(false),
                 loginThrottleService, phoneVerifyLogMapper, distributedLockService,
                 new UserConsentLogService(mock(UserConsentLogMapper.class), null), null);

@@ -176,6 +176,7 @@ class AliyunSmsSenderTest {
         AuthProperties.SmsProperties sms = new AuthProperties.SmsProperties(
                 "123456", 300, null, "aliyun", accessKeyId, accessKeySecret, "sign", "SMS_1", "cn-hangzhou");
         return new AuthProperties("jwt-secret", 1800, true, false, 5, 5, sms,
-                AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS);
+                AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS,
+                AuthProperties.DEFAULT_MAX_SESSION_SECONDS);
     }
 }

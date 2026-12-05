@@ -16,14 +16,37 @@ public record AuthProperties(
         int loginLockMinutes,
         SmsProperties sms,
         /** 过期 token 仅允许 refresh 的宽限期（秒）。0/负数回退默认 86400（24h）。 */
-        long refreshGraceSeconds
+        long refreshGraceSeconds,
+        /**
+         * P1-9：会话**绝对**上限（秒），从**首次登录**算起 —— 不因 refresh 而重置。
+         *
+         * <p>为什么必须有：{@code refresh-grace-seconds} 只约束「单个 token 过期后还能续多久」，
+         * 而 refresh 每次都发新 token、新 token 又有新的宽限窗口 ⇒ 服务端无法回答
+         * 「这个账号最长能在线多久」，泄露的 Bearer token 每 7 天刷一次即可**永久**保持会话。
+         *
+         * <p>为什么取 30 天（而不是等于 7 天宽限）：7 天是 2026-10-24 用户拍板的
+         * 「补货员每周开一次≈免密」体验线，压到 7 天会变成「每周必输一次密码」。
+         * 30 天 ≈ 最多连续 4 周不重登，把泄露 token 的利用窗口从「无限」收窄到 30 天，
+         * 同时不动那条体验线。<b>此值属产品决策，可经
+         * {@code aicabinet.auth.max-session-seconds} 调整。</b>
+         *
+         * <p>0/负数表示**不限制**（仅用于本地联调排障，生产不得为 0 —— 由
+         * {@code check:auth-max-session} 门禁兜住）。
+         */
+        long maxSessionSeconds
 ) {
     /** 未显式配置 refresh-grace-seconds 时的默认宽限期：24 小时。 */
     public static final long DEFAULT_REFRESH_GRACE_SECONDS = 86400L;
 
+    /** P1-9：未配置 max-session-seconds 时的默认会话绝对上限：30 天。 */
+    public static final long DEFAULT_MAX_SESSION_SECONDS = 2_592_000L;
+
     public AuthProperties {
         if (refreshGraceSeconds <= 0) {
             refreshGraceSeconds = DEFAULT_REFRESH_GRACE_SECONDS;
+        }
+        if (maxSessionSeconds < 0) {
+            maxSessionSeconds = DEFAULT_MAX_SESSION_SECONDS;
         }
     }
     public record SmsProperties(

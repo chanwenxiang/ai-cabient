@@ -43,7 +43,8 @@ class JwtServiceRefreshGraceTest {
     @BeforeEach
     void setUp() {
         AuthProperties props = new AuthProperties(
-                SECRET, 1800L, true, false, 5, 15, null, GRACE_SECONDS);
+                SECRET, 1800L, true, false, 5, 15, null, GRACE_SECONDS,
+                AuthProperties.DEFAULT_MAX_SESSION_SECONDS);
         jwtService = new JwtService(props, serverBootMarker, sessionRevocationService);
         key = Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
         lenient().when(serverBootMarker.epochMillis()).thenReturn(BOOT);
@@ -150,5 +151,62 @@ class JwtServiceRefreshGraceTest {
                 org.mockito.ArgumentMatchers.eq("jti-grace-revoke"),
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.eq(GRACE_SECONDS));
+    }
+
+    // —— P1-9：会话绝对上限 ————————————————————————————————————————————
+
+    /**
+     * 🔴 P1-9 主判据：从**首次登录**算起超过 {@code max-session-seconds} ⇒ refresh 必须拒。
+     *
+     * <p>缺陷形态：`validateForRefresh` 只判「单 token 过期是否在宽限期内」，而 refresh 每次都发
+     * 新 token、新 token 又有新宽限窗口 ⇒ 泄露的 Bearer token 每 7 天刷一次即可**永久**保持会话，
+     * 服务端也答不出「这个账号最长能在线多久」。
+     *
+     * <p>为什么这条必须靠 sst 而不是 iat：iat 在每次 refresh 时都被重置成「现在」，
+     * 用它判绝对上限等于永远判不出来。
+     */
+    @Test
+    void validateForRefresh_sessionBeyondAbsoluteLifetime_rejected() {
+        Instant sessionStart = Instant.now()
+                .minusSeconds(AuthProperties.DEFAULT_MAX_SESSION_SECONDS + 60);
+        // token 本身没过期（exp = now+1800），只有「会话起点」越界
+        String token = jwtService.createToken(13800138001L, "CONSUMER", sessionStart);
+
+        JwtService.InvalidSessionTokenException ex = assertThrows(
+                JwtService.InvalidSessionTokenException.class,
+                () -> jwtService.validateForRefresh(token));
+
+        assertEquals(JwtService.SessionReject.SESSION_LIFETIME_EXCEEDED, ex.reason(),
+                "超过绝对会话寿命必须用独立成因拒绝（不能混进宽限期/纪元/吊销）");
+    }
+
+    /** 会话起点在上限内 ⇒ 照常放行（别把正常用户挡在外面）。 */
+    @Test
+    void validateForRefresh_sessionWithinAbsoluteLifetime_succeeds() {
+        Instant sessionStart = Instant.now().minusSeconds(3600);
+        String token = jwtService.createToken(13800138001L, "CONSUMER", sessionStart);
+
+        JwtService.SessionPrincipal principal = jwtService.validateForRefresh(token);
+
+        assertEquals(13800138001L, principal.userId());
+    }
+
+    /**
+     * 🔴 P1-9 另一半：refresh **必须继承 sst**，不能重置。
+     *
+     * <p>如果只加校验、不加继承，每次 refresh 都会把会话起点刷新成「现在」⇒ 绝对上限永远撞不到，
+     * 等于没修。这条钉的是「继承」这个动作本身。
+     */
+    @Test
+    void refreshSession_inheritsSessionStart() {
+        Instant sessionStart = Instant.now().minusSeconds(7200);
+        String token = jwtService.createToken(13800138001L, "CONSUMER", sessionStart);
+
+        JwtService.SessionPrincipal principal = jwtService.validateForRefresh(token);
+
+        // sst 是毫秒精度，允许 1ms 抖动
+        long delta = Math.abs(principal.sessionStart().toEpochMilli() - sessionStart.toEpochMilli());
+        assertTrue(delta <= 1,
+                "refresh 必须继承原 token 的会话起点（实测差 " + delta + " ms），否则绝对上限失效");
     }
 }

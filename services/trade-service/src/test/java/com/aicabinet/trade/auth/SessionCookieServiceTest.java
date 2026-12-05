@@ -25,7 +25,8 @@ class SessionCookieServiceTest {
                 15,
                 new AuthProperties.SmsProperties("123456", 300, null, "webhook",
                         null, null, null, null, null),
-                AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS);
+                AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS,
+                AuthProperties.DEFAULT_MAX_SESSION_SECONDS);
         service = new SessionCookieService(props);
     }
 

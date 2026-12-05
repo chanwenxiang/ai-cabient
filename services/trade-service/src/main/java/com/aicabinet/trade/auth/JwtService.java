@@ -26,6 +26,13 @@ public class JwtService {
     static final String SCOPE_CLAIM = "scope";
     /** account type: CONSUMER / OPERATOR */
     static final String ACCOUNT_TYPE_CLAIM = "act";
+    /**
+     * P1-9：**会话起点**（epoch millis），首次登录时写入、refresh 时**原样继承**。
+     *
+     * <p>没有它就无法实施绝对会话上限：refresh 每次都发新 token，`iat` 会被重置成「现在」，
+     * 于是「从首登算起已过多久」在服务端不可知 ⇒ 泄露的 token 每 7 天刷一次即可永久保持会话。
+     */
+    static final String SESSION_START_CLAIM = "sst";
     static final String SCOPE_SESSION = "session";
     static final String SCOPE_TWO_FACTOR_CHALLENGE = "2FA_CHALLENGE";
     private static final long TWO_FACTOR_CHALLENGE_SECONDS = 300;
@@ -34,6 +41,8 @@ public class JwtService {
     private final long expirationSeconds;
     /** 过期 token 仅允许 refresh 的宽限期（秒）。 */
     private final long refreshGraceSeconds;
+    /** P1-9：会话绝对上限（秒），从 {@link #SESSION_START_CLAIM} 算起。<=0 表示不限制。 */
+    private final long maxSessionSeconds;
     private final ServerBootMarker serverBootMarker;
     private final SessionRevocationService sessionRevocationService;
 
@@ -47,6 +56,7 @@ public class JwtService {
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationSeconds = authProperties.expirationSeconds();
         this.refreshGraceSeconds = authProperties.refreshGraceSeconds();
+        this.maxSessionSeconds = authProperties.maxSessionSeconds();
         this.serverBootMarker = serverBootMarker;
         this.sessionRevocationService = sessionRevocationService;
     }
@@ -56,12 +66,23 @@ public class JwtService {
     }
 
     public String createToken(Long userId, String accountType) {
+        return createToken(userId, accountType, null);
+    }
+
+    /**
+     * P1-9：带**会话起点**的签发。refresh 时必须传原 token 的 {@code sst}，
+     * 新 token 的时间线才接得上（否则每次刷新都等于"重新登录"，绝对上限失效）。
+     *
+     * @param sessionStart 会话起点；{@code null} = 本次是全新登录
+     */
+    public String createToken(Long userId, String accountType, Instant sessionStart) {
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .id(UUID.randomUUID().toString().replace("-", ""))
                 .subject(String.valueOf(userId))
                 .claim(BOOT_CLAIM, serverBootMarker.epochMillis())
                 .claim(SCOPE_CLAIM, SCOPE_SESSION)
+                .claim(SESSION_START_CLAIM, (sessionStart == null ? now : sessionStart).toEpochMilli())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expirationSeconds)))
                 .signWith(key);
@@ -129,7 +150,33 @@ public class JwtService {
                         "token expired beyond refresh grace", SessionReject.EXPIRED_BEYOND_GRACE);
             }
         }
+        // 🔴 P1-9（2026-12-05）：**绝对会话上限**，在宽限期判断之外单独一刀。
+        //
+        // 宽限期只约束「单个 token 过期后还能续多久」；refresh 每次都发新 token、新 token 又有
+        // 新的 7 天宽限 ⇒ 不设这道闸，泄露的 Bearer token 每 7 天刷一次就能**永久**保持会话，
+        // 服务端也答不出「这个账号最长能在线多久」。判据取 sst（首次登录时刻），不是 iat
+        // （iat 每次刷新都重置，等于没判）。
+        //
+        // 老 token（本改动前签发）没有 sst claim ⇒ 退回用 iat，最多多给一个"从旧 token 签发时算"的
+        // 完整上限，属可接受的平滑过渡；它们本来也活不过 30 天。
+        Instant sessionStart = sessionStartOf(claims);
+        if (maxSessionSeconds > 0
+                && sessionStart.plusSeconds(maxSessionSeconds).isBefore(Instant.now())) {
+            throw new InvalidSessionTokenException(
+                    "session exceeded absolute lifetime (" + maxSessionSeconds + "s)",
+                    SessionReject.SESSION_LIFETIME_EXCEEDED);
+        }
         return toSessionPrincipal(claims);
+    }
+
+    /** 会话起点：优先 {@code sst}，老 token 退回 {@code iat}。 */
+    static Instant sessionStartOf(Claims claims) {
+        Object raw = claims.get(SESSION_START_CLAIM);
+        if (raw instanceof Number n) {
+            return Instant.ofEpochMilli(n.longValue());
+        }
+        Instant iat = claims.getIssuedAt() == null ? null : claims.getIssuedAt().toInstant();
+        return iat == null ? Instant.now() : iat;
     }
 
     /** 校验签名、过期与服务启动 epoch，返回 userId；拒绝 2FA challenge 等非会话 scope。 */
@@ -155,7 +202,8 @@ public class JwtService {
                     : CabinetConstants.ACCOUNT_TYPE_CONSUMER;
         }
         Instant exp = claims.getExpiration() == null ? null : claims.getExpiration().toInstant();
-        return new SessionPrincipal(userId, act.trim().toUpperCase(), claims.getId(), exp);
+        return new SessionPrincipal(userId, act.trim().toUpperCase(), claims.getId(), exp,
+                sessionStartOf(claims));
     }
 
     /** 吊销会话 token（登出 / refresh 轮换）；无效签名忽略。grace 感知：过期但在宽限内的 token 也入黑名单，防宽限窗口重放。 */
@@ -220,7 +268,8 @@ public class JwtService {
         return null;
     }
 
-    public record SessionPrincipal(long userId, String accountType, String jti, Instant expiresAt) {}
+    public record SessionPrincipal(long userId, String accountType, String jti, Instant expiresAt,
+                                   /** P1-9：会话起点；refresh 必须继承它，否则绝对上限失效。 */ Instant sessionStart) {}
 
     public static class InvalidSessionTokenException extends RuntimeException {
         /** 会话被拒的成因（CB-070：让端点能各说各话，而不是压成一句「登录已失效」）。 */
@@ -245,6 +294,7 @@ public class JwtService {
         BOOT_CHANGED,
         REVOKED,
         EXPIRED_BEYOND_GRACE,
+        /** P1-9：从首次登录算起已超过 max-session-seconds。 */ SESSION_LIFETIME_EXCEEDED,
         SCOPE_DENIED,
         UNSPECIFIED
     }

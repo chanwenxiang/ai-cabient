@@ -39,7 +39,7 @@ class AuthInterceptorTest {
         when(sessionCookieService.resolveTokenForPath(eq(request), eq("/api/v2/ops/admin/devices")))
                 .thenReturn("admin-jwt");
         when(jwtService.validateAndGetPrincipal("admin-jwt"))
-                .thenReturn(new JwtService.SessionPrincipal(100000001L, "OPERATOR", "jti1", null));
+                .thenReturn(new JwtService.SessionPrincipal(100000001L, "OPERATOR", "jti1", null, null));
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
         assertEquals(100000001L, request.getAttribute(AuthInterceptor.ATTR_USER_ID));
@@ -55,7 +55,7 @@ class AuthInterceptorTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         when(jwtService.validateAndGetPrincipal("bearer-jwt"))
-                .thenReturn(new JwtService.SessionPrincipal(100000001L, "OPERATOR", "jti2", null));
+                .thenReturn(new JwtService.SessionPrincipal(100000001L, "OPERATOR", "jti2", null, null));
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
         assertEquals(100000001L, request.getAttribute(AuthInterceptor.ATTR_USER_ID));
