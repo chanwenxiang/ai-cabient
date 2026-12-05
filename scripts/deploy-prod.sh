@@ -181,7 +181,12 @@ echo "── [4/7] Flyway checksum 漂移对账（红=中止）──"
 # 分工：服务器只导出四列（凭据留在 postgres 容器自己的 env 里，不打印不落盘），
 # 比对在本地仓内迁移文件上做——服务器既没有 node 也没有 JDK（现场构建全在 Docker 里），
 # 而这里必须在 `compose build` **之前**判掉，不能让 19 分钟的构建白跑。
-APPLIED_TMP="$(mktemp)"
+# 临时文件放仓内 .tmp/ 而不是 mktemp：Windows git-bash 的 mktemp 返回 /tmp/xxx，
+# 被驱动成 C:/... 后收尾 rm 触发 safe-delete 的 "embedded drive prefix" 假红（铁律 89 家族），
+# 且与 CODEBUDDY_SAFE_DELETE_ENABLED=0 的绕过在同一台机器上不稳定复现。
+mkdir -p .tmp
+APPLIED_TMP=".tmp/flyway-applied-$$.txt"
+: > "$APPLIED_TMP"
 trap 'rm -f "$APPLIED_TMP"' EXIT
 ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$PROD_DIR" > "$APPLIED_TMP" << 'DRIFT'
 set -euo pipefail
