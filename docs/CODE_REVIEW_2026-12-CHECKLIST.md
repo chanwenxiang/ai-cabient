@@ -17,24 +17,20 @@
 | 状态 | 条数 |
 |---|---|
 | fixed（编号已登记） | 40 |
-| touched（待确认） | 35 |
-| open（未修） | 6 |
+| touched（待确认） | 39 |
+| open（未修） | 2 |
 | fixed（本轮人工确认） | 16 |
 | notAdopted | 21 |
 | fixed（子代理交付） | 39 |
 
-## open（未修）（6）
+## open（未修）（2）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
 | §04 P2 · 结构与健壮性问题#7 | — | 116 个金额列缺 >= 0 约束，只收口 3 处 | V461:9-10 | open | — |
-| §09 附录 · 服务器实测与第二轮补审#55 | — | 模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天 | JiangyiDeviceSimulator.java:191-192/210/228 | open | — |
-| §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | open | — |
-| §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | open | — |
-| §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | open | — |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
 
-## touched（待确认）（35）
+## touched（待确认）（39）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -55,13 +51,17 @@
 | §09 附录 · 服务器实测与第二轮补审#51 | — | 服务器侧无部署互斥：CI 靠 concurrency 串行，人工部署不串行，同一目录可能被两个 SHA 交替解包 | deploy-prod.sh:78-126；deploy-prod.yml:33-36 | touched | — |
 | §09 附录 · 服务器实测与第二轮补审#52 | — | 生产部署目标主机与账号来自脚本硬编码 root@120.25.246.179 ，且 accept-new 首次即信任 | deploy-prod.sh:29-30/44；deploy-prod.yml:141-144 | touched | — |
 | §09 附录 · 服务器实测与第二轮补审#53 | — | 仓库内无任何 TLS/HSTS 配置，唯一 443 与证书在宿主 vhost（不在仓库） | infra/gateway/nginx-full.conf:26；deploy-prod.sh:377 | touched | — |
+| §09 附录 · 服务器实测与第二轮补审#55 | — | 模拟器把设备 token 打进标准输出（含完整响应体与带 token 的 WS URL），TTL 7 天 | JiangyiDeviceSimulator.java:191-192/210/228 | touched | — |
 | §10 结算与账单域（第四轮补审）#67 | — | LEDGER_ONLY 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」 | FundBillService.java:605-607 vs MerchantFinanceService.java:37-38 | touched | — |
 | §10 结算与账单域（第四轮补审）#69 | — | 日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源 | FundBillService.java:188-221/536 | touched | — |
 | §10 结算与账单域（第四轮补审）#70 | — | site_rent_bill 唯一键被 V277 降级为普通索引，防重只剩应用层； unlock 在事务提交前释放 | V277:6-9；SiteRentBillService.java:432-442 | touched | — |
+| §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | touched | — |
+| §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | touched | — |
 | §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | touched | — |
 | §11 仓库与补货域（第五轮补审）#79 | — | 补货侧 ROP 只用「平摊日均 × 固定天数」， RopProperties 的趋势/服务水平参数在补货侧完全不生效 | SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205 | touched | — |
 | §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | touched | — |
 | §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | touched | — |
+| §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | touched | — |
 | §11 仓库与补货域（第五轮补审）#84 | — | 设备台账可被整机直写 quantity ，无流水、无凭证、无乐观锁 | ReplenishmentService.java:283/313-318 | touched | — |
 | §12 前端资金类按钮（第五轮补审）#89 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | touched | — |
 | §12 前端资金类按钮（第五轮补审）#90 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | touched | — |
