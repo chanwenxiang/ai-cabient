@@ -13,6 +13,7 @@
     "build:h5": "uni build",
     "type-check": "vue-tsc --noEmit",
     "test": "vitest run",
+    "test:mp": "npm run test && npm run test:ci",
     "test:uat": "node tests/merchant-h5-uat.mjs",
     "test:ci": "npm run type-check && npm run test:uat"
   },
