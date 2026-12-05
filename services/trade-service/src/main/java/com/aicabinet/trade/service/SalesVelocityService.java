@@ -35,8 +35,10 @@ public class SalesVelocityService {
     public Map<String, SkuVelocity> velocityBySku(String deviceId) {
         Instant since7 = LocalDate.now(ZONE).minusDays(7).atStartOfDay(ZONE).toInstant();
         Instant since14 = LocalDate.now(ZONE).minusDays(14).atStartOfDay(ZONE).toInstant();
-        Map<String, Integer> sold7 = toMap(lineRepository.sumSoldQtyBySkuSince(deviceId, since7));
-        Map<String, Integer> sold14 = toMap(lineRepository.sumSoldQtyBySkuSince(deviceId, since14));
+        Map<String, Integer> sold7 = toMap(lineRepository.sumSoldQtyBySkuSince(
+                deviceId, since7, CommissionBaseCalc.COUNTABLE_STATUSES));
+        Map<String, Integer> sold14 = toMap(lineRepository.sumSoldQtyBySkuSince(
+                deviceId, since14, CommissionBaseCalc.COUNTABLE_STATUSES));
 
         Map<String, SkuVelocity> out = new HashMap<>();
         for (String skuId : sold14.keySet()) {

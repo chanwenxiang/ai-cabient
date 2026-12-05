@@ -125,23 +125,35 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
     long sumCogsTotal();
 
     List<LinkedHashMap<String, Object>> selectSumSoldQtyBySkuSince(
-            @Param("deviceId") String deviceId, @Param("since") Instant since);
+            @Param("deviceId") String deviceId, @Param("since") Instant since,
+            @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> sumSoldQtyBySkuSince(String deviceId, Instant since) {
-        return ColumnMapRows.toObjectRows(selectSumSoldQtyBySkuSince(deviceId, since), 2);
+    /**
+     * 设备维度销量（P1-30，2026-12-05）：状态集合**必须**传
+     * {@link com.aicabinet.trade.service.CommissionBaseCalc#COUNTABLE_STATUSES}。
+     *
+     * <p>原实现只按时间过滤，退款/失败/取消单也计入销量 ⇒ {@code avgDaily} 被抬高、
+     * {@code ropPoint} 偏高 ⇒ 过量补货压资金，且与结算 GMV 口径分叉。
+     * 不在这里写死状态清单（跨语言口径必须单一来源，见 check:platform-margin-net-source 的教训）。
+     */
+    default List<Object[]> sumSoldQtyBySkuSince(String deviceId, Instant since, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(selectSumSoldQtyBySkuSince(deviceId, since, statuses), 2);
     }
 
-    List<LinkedHashMap<String, Object>> selectSumSoldQtyAllSince(@Param("since") Instant since);
+    List<LinkedHashMap<String, Object>> selectSumSoldQtyAllSince(
+            @Param("since") Instant since, @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> sumSoldQtyAllSince(Instant since) {
-        return ColumnMapRows.toObjectRows(selectSumSoldQtyAllSince(since), 2);
+    /** 全仓维度销量；状态集合同样必须与结算口径同源（见 {@link #sumSoldQtyBySkuSince}）。 */
+    default List<Object[]> sumSoldQtyAllSince(Instant since, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(selectSumSoldQtyAllSince(since, statuses), 2);
     }
 
-    /** 按 SKU + 自然日（Asia/Shanghai）聚合销量，供采购建议趋势预测使用。 */
-    List<LinkedHashMap<String, Object>> selectSoldQtyDailySince(@Param("since") Instant since);
+    /** 按 SKU + 自然日（Asia/Shanghai）聚合销量，供采购建议趋势预测使用（同样只计可结算状态）。 */
+    List<LinkedHashMap<String, Object>> selectSoldQtyDailySince(
+            @Param("since") Instant since, @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> soldQtyDailySince(Instant since) {
-        return ColumnMapRows.toObjectRows(selectSoldQtyDailySince(since), 3);
+    default List<Object[]> soldQtyDailySince(Instant since, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(selectSoldQtyDailySince(since, statuses), 3);
     }
 
     long sumCogsBetween(@Param("start") Instant start, @Param("end") Instant end);
