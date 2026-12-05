@@ -434,10 +434,19 @@ services:
     restart: unless-stopped
     # MA-446：nginx 容器内绑 80/443 与宿主套接字无关；Docker 默认
     # net.ipv4.ip_unprivileged_port_start=0 ⇒ 去 cap 后仍可监听 80（部署后实测校验）。
+    # 🔴 2026-12-05 首次部署实测：只 drop ALL 会让 gateway 进入 Restarting 循环 ——
+    #   nginx master 以 root 启动后要把 /var/cache/nginx/* chown 给 worker（uid 101）并 setuid，
+    #   日志 `chown(...client_temp, 101) failed (1: Operation not permitted)`。
+    #   故按「最小能力集」补回 4 项，其余仍全 drop。
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - NET_BIND_SERVICE
     volumes:
       - ./gateway/nginx.compose.conf:/etc/nginx/conf.d/default.conf:ro
       # M12：/devops/grafana/ 网关层 HTTP Basic。
