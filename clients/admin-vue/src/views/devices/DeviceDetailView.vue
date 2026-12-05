@@ -1506,7 +1506,18 @@ onMounted(async () => {
   }
 });
 
+/**
+ * §04 P2#23：keep-alive 下 onMounted 与首次 onActivated 相邻触发，
+ * 两者都发同一批请求（detail/qr/related/skus）⇒ 首屏请求翻倍。
+ * 按仓内既有 activatedOnce 范式（MerchantSplitsView / CouponsView）跳过首次 activated：
+ * onMounted 已经拉过完整首屏，此处只在「从别的页面切回来」时软刷新。
+ */
+let activatedOnce = false;
 onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true;
+    return;
+  }
   void reload();
 });
 </script>

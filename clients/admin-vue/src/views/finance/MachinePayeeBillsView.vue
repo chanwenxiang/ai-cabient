@@ -154,7 +154,11 @@
               <el-switch v-model="configEnabled" />
             </el-form-item>
             <el-form-item>
-              <el-button v-hasPermi="['ops:device:edit']" type="primary" @click="saveConfig"
+              <el-button
+                v-hasPermi="['ops:device:edit']"
+                type="primary"
+                :loading="configSaving"
+                @click="saveConfig"
                 >保存配置</el-button
               >
             </el-form-item>
@@ -217,8 +221,10 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="generateDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitGenerate">出账（幂等，可重跑）</el-button>
+        <el-button :disabled="generateSaving" @click="generateDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="generateSaving" @click="submitGenerate"
+          >出账（幂等，可重跑）</el-button
+        >
       </template>
     </el-dialog>
   </div>
@@ -356,6 +362,9 @@ async function submitSettle(): Promise<void> {
 }
 
 const generateDialogVisible = ref(false);
+// §12 #95：出账按钮此前无 loading，双击＝两次 POST（幂等能兜住重复账单，
+// 但第二次会覆盖首次的提示条数，运营分不清「跑了几条」）。在途锁住按钮。
+const generateSaving = ref(false);
 // 出账=出「上月」账：默认上个月（与每月 1 日自动任务同口径）
 const generateMonth = ref(upperMonth());
 
@@ -371,7 +380,8 @@ function openGenerate(): void {
 }
 
 async function submitGenerate(): Promise<void> {
-  if (!generateMonth.value) return;
+  if (!generateMonth.value || generateSaving.value) return;
+  generateSaving.value = true;
   try {
     const n = await api.request<number>(
       AdminEndpoints.machinePayeeBillGenerate(generateMonth.value),
@@ -383,6 +393,8 @@ async function submitGenerate(): Promise<void> {
     await applyFilters();
   } catch (e) {
     ElMessage.error(errorMessage(e, '出账失败，请重试'));
+  } finally {
+    generateSaving.value = false;
   }
 }
 
@@ -411,6 +423,9 @@ async function loadDeviceOptions() {
 }
 const configForm = ref<MachinePositionConfig>(emptyConfig(''));
 const configEnabled = ref(true);
+// §12 #95：保存配置此前无 loading —— 分账 bps 是「钱怎么分」的参数，
+// 双击就写两次（第二次覆盖第一次，时序上还可能是旧值后到）。在途锁住按钮 + 函数入口守卫。
+const configSaving = ref(false);
 const configElectricYuan = computed({
   get: () => centsToYuanNumber(configForm.value.electricAmountCents),
   set: (v: number) => {
@@ -473,7 +488,9 @@ async function saveConfig(): Promise<void> {
     ElMessage.warning('收款人姓名必填');
     return;
   }
+  if (configSaving.value) return;
   const body = { ...configForm.value, enabled: configEnabled.value ? 1 : 0 };
+  configSaving.value = true;
   try {
     await api.request(
       AdminEndpoints.machinePayeeBillConfig(configForm.value.deviceId),
@@ -483,6 +500,8 @@ async function saveConfig(): Promise<void> {
     ElMessage.success('配置已保存（只影响后续账期）');
   } catch (e) {
     ElMessage.error(errorMessage(e, '配置保存失败，请重试'));
+  } finally {
+    configSaving.value = false;
   }
 }
 </script>

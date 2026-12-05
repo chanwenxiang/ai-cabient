@@ -238,12 +238,20 @@ function onAction({ key, row }: { key: string; row: Record<string, unknown> }) {
 async function refundRecharge(row: Record<string, unknown>) {
   const orderId = String(row.orderId || '');
   if (!orderId) return;
+  // §12 #88：标题原先只有 orderId —— 行里明明有 amountCents，
+  // 而这是原路退真金白银的入口，确认面必须让运营看到「退哪一单、退多少钱、给谁」。
+  const amountText = yuan(Number(row.amountCents) || 0);
+  const channelText = displayLabel('pay_channel', String(row.channel || ''), '未知渠道');
   try {
-    const { value } = await ElMessageBox.prompt('请输入退款原因（可选）', `退款 ${orderId}`, {
-      confirmButtonText: '确认退款',
-      cancelButtonText: '取消',
-      inputPlaceholder: '退款原因'
-    });
+    const { value } = await ElMessageBox.prompt(
+      `充值单 ${displayBizNo(orderId)}｜用户 ${row.userId ?? '暂无'}｜${channelText}｜退款金额 ${amountText}（原路退回并按充值单核销）。请填写退款原因（可选）`,
+      `退款 ${amountText}`,
+      {
+        confirmButtonText: '确认退款',
+        cancelButtonText: '取消',
+        inputPlaceholder: '退款原因'
+      }
+    );
     refundBusyId.value = orderId;
     await api.request(AdminEndpoints.rechargeRefund(orderId), 'POST', {
       reason: (value || '').trim() || undefined

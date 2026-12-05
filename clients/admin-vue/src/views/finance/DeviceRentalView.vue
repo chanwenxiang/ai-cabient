@@ -391,6 +391,8 @@ interface DepositEvent {
 
 const tab = ref('bills');
 const submitting = ref(false);
+/** 账单行的在途定位（§12 #93）：两动作共用一个 submitting 时，仍要知道是哪一行在跑 */
+const billBusyId = ref(0);
 
 function formatTime(v?: string) {
   // Instant(UTC) → 北京时间；此前截断把 UTC 当本地展示，慢 8 小时（2026-10-14 巡检）
@@ -445,15 +447,26 @@ function billTagType(s: string) {
 
 function billActions(row: RentalBill): CrudRowAction[] {
   if (row.status !== 'UNPAID') return [];
+  // §12 #93：两个动作共用 submitting 这一个在途标记，且在途时按钮仍可点 ⇒
+  // 先点「标记已付」再点「作废」（或连点）会打出两个互相矛盾的写请求。按行置灰。
+  const busy = billBusyId.value === row.billId;
   return [
     {
       key: 'markPaid',
       label: '标记已付',
       icon: CircleCheck,
       type: 'success',
-      perm: 'ops:rental:manage'
+      perm: 'ops:rental:manage',
+      disabled: busy
     },
-    { key: 'void', label: '作废', icon: CircleClose, type: 'danger', perm: 'ops:rental:manage' }
+    {
+      key: 'void',
+      label: '作废',
+      icon: CircleClose,
+      type: 'danger',
+      perm: 'ops:rental:manage',
+      disabled: busy
+    }
   ];
 }
 
@@ -472,6 +485,7 @@ async function markPaid(row: RentalBill) {
   } catch {
     return;
   }
+  billBusyId.value = row.billId;
   submitting.value = true;
   try {
     await api.request(AdminEndpoints.rentalBillMarkPaid(row.billId), 'POST', {});
@@ -481,19 +495,23 @@ async function markPaid(row: RentalBill) {
     ElMessage.error(e instanceof Error ? e.message : '操作失败，请重试');
   } finally {
     submitting.value = false;
+    billBusyId.value = 0;
   }
 }
 
 async function voidBill(row: RentalBill) {
   try {
+    // §12 #93：「标记已付」的确认框已带金额，作废的反而不带——作废把这条应收凭空抹掉，
+    // 更需要金额：没有金额就分不清抹掉的是 300 元还是 30000 元。
     await ElMessageBox.confirm(
-      `作废后不可恢复：设备 ${row.deviceId} ${row.billMonth} 账单`,
+      `作废后不可恢复：设备 ${row.deviceId} ${row.billMonth} 月租 ${yuan(row.amountCents)}（状态「未付」→「作废」，该笔应收不再计入对账）？`,
       '作废账单',
-      { type: 'warning' }
+      { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '取消' }
     );
   } catch {
     return;
   }
+  billBusyId.value = row.billId;
   submitting.value = true;
   try {
     await api.request(AdminEndpoints.rentalBillVoid(row.billId), 'POST', {});
@@ -503,6 +521,7 @@ async function voidBill(row: RentalBill) {
     ElMessage.error(e instanceof Error ? e.message : '操作失败，请重试');
   } finally {
     submitting.value = false;
+    billBusyId.value = 0;
   }
 }
 

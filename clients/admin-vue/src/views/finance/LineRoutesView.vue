@@ -218,17 +218,26 @@
           <el-input-number
             v-model="payoutYuan"
             :min="0.01"
+            :max="payoutMaxYuan"
             :precision="2"
             controls-position="right"
+            :disabled="payoutSubmitting"
           />
+          <span class="form-hint">本次最多可打款 {{ yuan(activeWallet?.balanceCents) }}</span>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="payoutRemark" placeholder="如：支付宝代发回执号" />
+          <el-input
+            v-model="payoutRemark"
+            placeholder="如：支付宝代发回执号"
+            :disabled="payoutSubmitting"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="payoutDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitPayout">确认出账</el-button>
+        <el-button :disabled="payoutSubmitting" @click="payoutDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="payoutSubmitting" @click="submitPayout"
+          >确认出账</el-button
+        >
       </template>
     </el-dialog>
 
@@ -260,7 +269,7 @@
 
 <script setup lang="ts">
 import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Box, Edit, Money, Tickets, User } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -349,6 +358,14 @@ const payoutYuan = ref(0);
 const payoutRequestNo = ref('');
 const payoutRemark = ref('');
 const ledgerDialogVisible = ref(false);
+// §12 #92：出账是资金动作，在途必须锁住按钮（此前无 loading，双击＝两笔打款）
+const payoutSubmitting = ref(false);
+/** 在途的钱包 userId：行按钮按行置灰，避免同一行连点（弹窗关掉到响应返回之间仍可点） */
+const payoutBusyId = ref(0);
+/** 打款金额上限（元）：余额为 0 时给 0，靠 min 拦住 0 元打款 */
+const payoutMaxYuan = computed(() =>
+  Math.max(0, centsToYuanNumber(activeWallet.value?.balanceCents ?? 0))
+);
 
 function basisText(basis: string): string {
   return basis === 'RESTOCK_QTY' ? '按补货数量' : '按销售额';
@@ -606,7 +623,8 @@ async function saveChief(): Promise<void> {
   chiefDialogVisible.value = false;
 }
 
-function walletActions(): CrudRowAction[] {
+function walletActions(row: Wallet): CrudRowAction[] {
+  const balanceCents = Number(row.balanceCents) || 0;
   return [
     {
       key: 'payout',
@@ -614,7 +632,10 @@ function walletActions(): CrudRowAction[] {
       icon: Money,
       type: 'primary',
       // 审计 T6（2026-10-15）：对齐后端 OpsStaffWalletController（payout=ops:line-manager:edit）
-      perm: 'ops:line-manager:edit'
+      perm: 'ops:line-manager:edit',
+      // §12 #92：余额为 0 时没有可打款金额（后端也会拒），在途时锁住本行——
+      // 此前任意状态都能再点，一次误触就是第二笔出账。
+      disabled: balanceCents <= 0 || payoutBusyId.value === row.staffUserId
     },
     { key: 'ledger', label: '流水', icon: Tickets, perm: 'ops:line-manager:list' }
   ];
@@ -627,7 +648,9 @@ async function onWalletAction(payload: { key: string; row: Wallet }): Promise<vo
 
 function openPayout(row: Wallet): void {
   activeWallet.value = row;
-  payoutYuan.value = Math.max(0.01, centsToYuanNumber(row.balanceCents));
+  // §12 #92：不再默认填满全部余额——预填满值让「改金额」变成「删数字」，
+  // 想打部分款的人极易顺手把整笔余额打出去（而余额是累计入账，打出去不可逆）。
+  payoutYuan.value = 0;
   payoutRemark.value = '';
   payoutRequestNo.value =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -637,10 +660,37 @@ function openPayout(row: Wallet): void {
 }
 
 async function submitPayout(): Promise<void> {
-  if (!activeWallet.value) return;
+  const wallet = activeWallet.value;
+  if (!wallet) return;
+  // 在途守卫：按钮已有 loading，但 Enter/重复事件仍可能再次触发
+  if (payoutSubmitting.value) return;
+  const cents = yuanToCents(payoutYuan.value);
+  const balanceCents = Number(wallet.balanceCents) || 0;
+  if (cents == null || cents <= 0) {
+    ElMessage.warning('打款金额必须大于 0');
+    return;
+  }
+  if (cents > balanceCents) {
+    ElMessage.warning(`打款金额不能超过可打款余额 ${yuan(balanceCents)}`);
+    return;
+  }
+  const remainingCents = balanceCents - cents;
   try {
-    await api.request(AdminEndpoints.staffWalletPayout(activeWallet.value.staffUserId), 'POST', {
-      amountCents: yuanToCents(payoutYuan.value) ?? 0,
+    // §12 #92：此前「确认出账」直接 POST，没有二次确认面。线下打款一旦记错人/记错金额，
+    // 只能靠人工冲正。确认面必须给出：打给谁、打多少、打完剩多少。
+    await ElMessageBox.confirm(
+      `确认向补货员 ${wallet.staffUserId} 标记线下打款 ${yuan(cents)}？当前余额 ${yuan(balanceCents)}，打款后剩 ${yuan(remainingCents)}。该操作只登记台账，请确保线下已实际付款。`,
+      '确认出账',
+      { type: 'warning', confirmButtonText: '确认出账', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  payoutSubmitting.value = true;
+  payoutBusyId.value = wallet.staffUserId;
+  try {
+    await api.request(AdminEndpoints.staffWalletPayout(wallet.staffUserId), 'POST', {
+      amountCents: cents,
       remark: payoutRemark.value,
       requestNo: payoutRequestNo.value
     });
@@ -652,6 +702,9 @@ async function submitPayout(): Promise<void> {
     // （P1-5）⇒ 打款失败时弹窗不关、列表不刷、零提示，运营会重复提交。
     // 弹窗保持打开，requestNo 复用同一幂等键，重试安全。
     ElMessage.error(errorMessage(e, '标记出账失败'));
+  } finally {
+    payoutSubmitting.value = false;
+    payoutBusyId.value = 0;
   }
 }
 
@@ -673,6 +726,12 @@ onMounted(() => {
 }
 .chief-tag {
   margin-right: 4px;
+}
+/* 打款弹窗的「最多可打款」提示：紧跟在金额输入后，同 PlatformFundView 的写法 */
+.form-hint {
+  margin-left: 8px;
+  font-size: var(--admin-font-size-sm);
+  color: var(--el-text-color-secondary);
 }
 h4 {
   margin: 14px 0 6px;
