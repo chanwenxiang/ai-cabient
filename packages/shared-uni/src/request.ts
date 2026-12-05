@@ -164,6 +164,34 @@ export function classifyMpTransportError(errMsg: string | undefined): MpTranspor
   return null;
 }
 
+/**
+ * 域名白名单拒绝的特征串（支付宝 `my.request` 实测原文：
+ * 「[API `my.request` 未配置域名白名单] 域名白名单中不包含 "xxx"。无权访问域名」）。
+ *
+ * <p>为什么要单独判：这类失败**请求根本没发出**（Network 面板空白、服务端零访问日志），
+ * 但平台只回 `request:fail`，被笼统归到「网络不太稳定」——把**配置故障**伪装成**网络抖动**，
+ * 让排查方向直接跑偏（2026-12-05 实测：IDE 内订单页全部加载失败，真因是白名单）。</p>
+ */
+const DOMAIN_WHITELIST_HINTS = [
+  '白名单',
+  '无权访问',
+  '域名不合法',
+  'domain whitelist',
+  'not allowed domain'
+];
+
+function isDomainWhitelistRejection(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  return DOMAIN_WHITELIST_HINTS.some((hint) => lower.includes(hint.toLowerCase()));
+}
+
+/** 从 baseUrl 取 host，仅用于提示文案。 */
+function hostOf(baseUrl: string): string {
+  return String(baseUrl || '')
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0];
+}
+
 /** 请求失败文案：区分 request:fail（网络层）、timeout、以及服务端消息。 */
 export function formatMpRequestError(
   errMsg: string | undefined,
@@ -174,6 +202,19 @@ export function formatMpRequestError(
   const raw = errMsg || '网络错误';
   const verbose = isDevBuild || isLocalDebugApi(baseUrl);
   const apiHint = verbose && baseUrl ? `（当前 API：${baseUrl}）` : '';
+  // 域名白名单必须先判：它也可能带 `request:fail` 前缀，落到下面只会得到「网络不太稳定」。
+  if (isDomainWhitelistRejection(raw)) {
+    const host = hostOf(baseUrl);
+    if (verbose) {
+      return (
+        `请求被域名白名单拦截（${host || '未知域名'}）：请在小程序后台「开发管理 → 服务器域名」把它加入 HTTP 请求域名白名单；` +
+        '本地联调可先在开发者工具「详情 → 项目配置」勾选「忽略 HTTP 请求域名合法性检查」' +
+        apiHint
+      );
+    }
+    // 生产包同样会被拦，但这是配置故障而非网络抖动，文案不能诱导用户无限重试。
+    return '服务暂时不可用，请稍后重试';
+  }
   if (raw === 'request:fail' || raw.includes('request:fail')) {
     const pointsToLoopback = /localhost|127\.0\.0\.1/i.test(baseUrl);
     if (!isH5Runtime() && pointsToLoopback) {
