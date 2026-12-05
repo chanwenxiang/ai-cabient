@@ -1,0 +1,150 @@
+# CODE_REVIEW_2026-12 清单（可执行台账）
+
+> 来源：`docs/CODE_REVIEW_2026-12.html`（2026-12-04 15:17 成稿，13 轮审查）。
+> 报告顶部统计卡写 P0 4 / P1 38 / P2 93 / P3 75 = **210**，但那是**轮次累加计数**
+> （同一问题在不同轮次重复计入不同级别，见报告「统计的累加过程」一节）。
+> 逐条展开的唯一条目是 **114** 条（34 个 issue-head + 80 条问题表行）。本表按唯一条目对照，作为后续修复的工作台账。
+
+**状态口径**：
+
+| 值 | 含义 |
+|---|---|
+| `fixed` | 已在某个修复批里修过（本批初判为 registered，人工确认后改 fixed） |
+| `touched` | 条目指的文件被修复批改过，但**不一定是修这条**，需逐条读代码确认 |
+| `open` | 未在任何修复批里出现（未修） |
+| `notAdopted` | 报告已注明撤销/降级/不采纳 |
+
+| 状态 | 条数 |
+|---|---|
+| fixed（编号已登记） | 36 |
+| touched（待确认） | 26 |
+| open（未修） | 52 |
+
+## open（未修）（52）
+
+| id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
+|---|---|---|---|---|---|
+| §04 P2 · 结构与健壮性问题#4 | — | 孤儿 @Select 被 failIfInitiated 接住（当前惰性，重构后生效） | mapper/PaymentOperationMapper.java:358-367 | open | — |
+| §04 P2 · 结构与健壮性问题#5 | — | 券过期批处理整实体覆盖，可与并发核销互相覆盖 | CouponService.java:883-891 | open | — |
+| §04 P2 · 结构与健壮性问题#6 | — | 券门槛非法小数抛 500，(int) 强转大额静默溢出 | CouponService.java:926 | open | — |
+| §04 P2 · 结构与健壮性问题#7 | — | 116 个金额列缺 >= 0 约束，只收口 3 处 | V461:9-10 | open | — |
+| §04 P2 · 结构与健壮性问题#9 | — | 迁移元数据断层：V1–V199 的 MIGRATION_KIND 覆盖率 0%，回滚说明覆盖率约 12% | db/rollback/（仅 1 个说明文件） | open | — |
+| §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | open | — |
+| §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | open | — |
+| §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | open | — |
+| §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | open | — |
+| §04 P2 · 结构与健壮性问题#17 | — | CommandTracker.register 不校验设备归属，可跨柜覆盖待回执记录 | tracker/CommandTracker.java:102-129 | open | — |
+| §04 P2 · 结构与健壮性问题#18 | — | 门磁去重「先看后写」，重投并发下可双转发 | mqtt/DoorEventDeduplicator.java:46-67 | open | — |
+| §04 P2 · 结构与健壮性问题#19 | — | 发布端 cleanSession=false 且每次启动随机 clientId，broker 孤儿会话堆积 | mqtt/MqttConnectOptionsFactory.java:30-33、MqttCommandPublisher.java:47 | open | — |
+| §04 P2 · 结构与健壮性问题#20 | — | MQTT 与 WS 均未限制消息体大小（WS 只设了 idle timeout） | MqttEventListener.java:202、config/WebSocketConfig.java:41-54 | open | — |
+| §04 P2 · 结构与健壮性问题#21 | — | 提现「在途」被包成 500，运营无法区分处理中与真失败，可能重复申请 | MerchantWithdrawService.java:1671-1684 | open | — |
+| §04 P2 · 结构与健壮性问题#22 | — | 前端版本检测的定时器与监听无 teardown，每轮登录叠加一份 | admin-vue/src/utils/build-version-check.ts:59-60、layouts/AdminLayout.vue:782/807 | open | — |
+| §04 P2 · 结构与健壮性问题#23 | — | keep-alive 首屏 onMounted 与 onActivated 双触发，首屏请求翻倍 | views/devices/DeviceDetailView.vue:1491-1511（同类 4 处） | open | — |
+| §05 P3 · 低风险与可维护性#25 | — | V85 是空壳迁移（全文仅一行 Placeholder），且与 V86 同名 description | V85__production_enhancements.sql | open | — |
+| §05 P3 · 低风险与可维护性#26 | — | 7 处脚本自述改过已应用迁移，需 flyway repair 对齐 checksum | V459/V466/V470/V473/V483/V485/V540 | open | — |
+| §05 P3 · 低风险与可维护性#29 | — | 失败计数上限 200，真实不一致超过 200 时对外数字停在 200 | DataConsistencyService.getFailedChecks() | open | — |
+| §05 P3 · 低风险与可维护性#31 | — | V497 引用一个不存在的门禁 check:seed-guard-scope | V497__restore_member_level_rules.sql:18 | open | — |
+| §05 P3 · 低风险与可维护性#33 | — | 支付/分账无领域事件，DomainEventPublisher 仅打日志，下游只能轮询表 | event/LoggingDomainEventPublisher.java:9-15 | open | — |
+| §05 P3 · 低风险与可维护性#34 | — | 渠道额度硬编码且分散两处（20_000 / 200_000），语义重叠不同步 | payout/WeChatPayoutChannel.java:77、WeChatTransferClient.java:147 | open | — |
+| §05 P3 · 低风险与可维护性#35 | — | 筛选条件变更后未重置页码，出现空页闪现与一轮无用请求 | views/warehouse/WarehouseExpiryAlertsView.vue:121-133 | open | — |
+| §05 P3 · 低风险与可维护性#36 | — | 手机号与图形验证码走 URL query，PII 进访问日志 | packages/shared-api/src/index.ts:312-323 | open | — |
+| §05 P3 · 低风险与可维护性#38 | — | 超大组件：10 个 .vue 超过 1600 行，小程序首页 3429 行；单文件承载 7 个不相干域 | MerchantSplitsView.vue:2138、consumer-mp/pages/index/index.vue:3429 | open | — |
+| §05 P3 · 低风险与可维护性#39 | — | yuanToCents 两份实现语义不一致：admin 版对超大输入静默返回错值 | admin-vue/src/utils/display.ts:156-167 vs shared-uni/src/format.ts:120-132 | open | — |
+| §05 P3 · 低风险与可维护性#40 | — | uni-app 全家桶锁在 2024-05 构建版本，约 19 个月未升级 | consumer-mp/package.json:32-36 | open | — |
+| §05 P3 · 低风险与可维护性#41 | — | 根 test:mp 指向的 test:ci 只跑类型检查与 UAT，不含 vitest，本地易误判「测过了」 | package.json:18、clients/*/package.json:20/17 | open | — |
+| §05 P3 · 低风险与可维护性#42 | — | 开发便利项入库：urlCheck:false 随项目文件提交 | alipay-mp-shell/mini.project.json:9、双小程序 project.config.json | open | — |
+| §06 做得好的地方#43 | — | 锁序反转： order-pay→session:settle 与反向并存，同会话并发时双向 5s 超时、双方各抛 409 | SettlementConfirmDisputeService.java:87/94 vs DisputeService.java:362/463 | open | — |
+| §06 做得好的地方#44 | — | 争议改单无幂等键， delta 按「当前目录价」重算，价格/券变动时重放会二次扣款 | SettlementConfirmDisputeService.java:211-217 | open | — |
+| §06 做得好的地方#45 | — | 月结重建锁 120s 无续租；并发 insert 无 DKE 兜底 → 整月回滚静默不出账 | MerchantSettlementBillService.java:84-105/118-121 | open | — |
+| §06 做得好的地方#46 | — | CONFIRMED 月结单全仓无写入点 ， confirmed_at 无写入者 → 调整单链路在应用内不可达 | MerchantSettlementBillAdjustmentService.java:270；全仓仅读 | open | — |
+| §06 做得好的地方#47 | — | 部分退款重建剩余行时丢掉 activityId /行级活动折扣，后续改单按「当前活动」重定价 | SettlementPartialRefundMath.java:97-107 | open | — |
+| §06 做得好的地方#48 | — | 充值（recharge）缺金额上限，sweep/adjust 都有 → 备付门禁可被写成天文数字 | PlatformFundService.java:147-165 | open | — |
+| §06 做得好的地方#49 | — | 收款账户可多户并存、结清时由操作人任选 → 可打给已被替换的旧卡 | SettlementPayeeService.java:149-193/241-285 | open | — |
+| §06 做得好的地方#51 | — | 流量费「月结账单」用当前日额×天数，「台账」按当日配置逐日扣 → 改过费率的月份三张表三个数；结算单 完全没有费用列 | DeviceDataFeeBillService.java:163-168；MerchantFinanceService.java:291-309 | open | — |
+| §06 做得好的地方#54 | — | 机具账单批量出账无事务，中途异常留半批；且全仓无作废/重算入口 | MachinePayeeBillService.java:81-102 | open | — |
+| §06 做得好的地方#55 | — | 平台资金恒等式（balance = Σflow） 无任何巡检 ；balance 允许为负，只有缺口告警 | PlatformFundService.java:313-378；DataConsistencyService 无此项 | open | — |
+| §06 做得好的地方#56 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | open | — |
+| P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | open | — |
+| §06 做得好的地方#57 | — | 平台资金池「充值/归集/调整」提交即入账， 全文件无 ElMessageBox ；调整允许 0 且负向无上限 | PlatformFundView.vue:333/110（min -9999999） | open | — |
+| §06 做得好的地方#58 | — | 全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额 | OrderListView.vue:1227-1229、1376-1377 | open | — |
+| §06 做得好的地方#59 | — | 充值单退款 prompt 标题只带 orderId，行里明明有 amountCents | RechargeListView.vue:242 vs :72 | open | — |
+| §06 做得好的地方#63 | — | 补货员钱包「标记打款」无确认、无 loading、任意状态可再点；弹窗默认填满全部余额 | LineRoutesView.vue:229-232/612-620/639 | open | — |
+| §06 做得好的地方#64 | — | 租金账单作废确认不含金额（标记已付 含 金额，做得好）；行按钮无 disabled | DeviceRentalView.vue:487-490/447-456 | open | — |
+| §06 做得好的地方#65 | — | 场地租金/流量费账单：流量费「标记已付」与两类「作废」确认都不含上下文（单号/设备/账期/金额） | OrgSitesView.vue:1481/1496/1515 | open | — |
+| §06 做得好的地方#66 | — | 机具账单「出账」与「保存配置」无 loading； saveConfig 改分账 bps 双击即重复写 | MachinePayeeBillsView.vue:156-159/219-222 | open | — |
+| §06 做得好的地方#67 | — | 收款方「设默认收款账户」单击生效、无确认——改「钱打到哪个账户」只需两次点击；同页「停用」反而有确认 | SettlementPayeesView.vue:265-268/371-377 | open | — |
+| §06 做得好的地方#68 | — | 商户端「申请提现」金额校验很完整，但校验通过 直接提交 ，没有「确认提现 ¥X 到 {账户}」的确认面 | WalletPage.vue:565-617 | open | — |
+| P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
+| P3-73 | P3 | 通知「已发送但去重槽没转 DONE」会导致重投重复发送 | NotificationDispatchListener.java:169-175 ： dispatcher.dispatch(msg) 成功后 markDon | open | — |
+
+## touched（待确认）（26）
+
+| id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
+|---|---|---|---|---|---|
+| §04 P2 · 结构与健壮性问题#1 | — | 事务先开、锁后取（自身规则 MA-276 已写明，仍有 6 处） | RevenueSplitService.java:251/869、MerchantWithdrawService.java:810/1296、CouponSer | touched | — |
+| §04 P2 · 结构与健壮性问题#2 | — | 无事务调用方下 FOR UPDATE 退化为瞬时锁，与注释矛盾 | OrderPaymentService.java:2150-2174 | touched | — |
+| §04 P2 · 结构与健壮性问题#3 | — | markRefundFailed 二次改状态但不 save（死代码，误导有 CAS 保护） | OrderPaymentService.java:1926-1945 | touched | — |
+| §04 P2 · 结构与健壮性问题#8 | — | out-of-order:true 且存在编号倒挂（V398/399/401 低于已发布号） | application.yml:55 | touched | — |
+| §04 P2 · 结构与健壮性问题#10 | — | 余额对账两个盲区：内连接 LATERAL 漏掉无 BALANCE 流水账户；不检测「流水有、账户无」 | DataConsistencyService.java:638/835 | touched | — |
+| §04 P2 · 结构与健壮性问题#11 | — | FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」 | DataConsistencyService.java:1406-1427 | touched | — |
+| §04 P2 · 结构与健壮性问题#13 | — | 2FA 录入与换绑手机号无 step-up（会话被劫持即可持久化接管） | OpsRbacController.java:46-49、OpsRbacService.java:912 | touched | — |
+| §04 P2 · 结构与健壮性问题#24 | — | 生产 CORS 门禁与 prod 配置自相矛盾：同源部署留空必然启动失败 | ProductionStartupValidator.java:388-391 vs application-prod.yml:15-17 | touched | — |
+| §05 P3 · 低风险与可维护性#27 | — | insertRow 的审计定位键取「第一个提交列的值」，不是主键 | AdminDataManageService.java:486-487 | touched | — |
+| §05 P3 · 低风险与可维护性#28 | — | deleteRow 走硬删除绕过软删除语义，级联删 member 会留下孤儿积分流水 | AdminDataManageService.java:372-373、V218:78-83 | touched | — |
+| §05 P3 · 低风险与可维护性#30 | — | 对账把「不动余额的备忘类型」写成字面量清单 | DataConsistencyService.java:103-109 | touched | — |
+| §05 P3 · 低风险与可维护性#32 | — | 文档与规模漂移：seed README 与 yml 注释称 277 个迁移，实际 534 | db/seed/README.md、application.yml:58 | touched | — |
+| §05 P3 · 低风险与可维护性#37 | — | 服务端下发的 URL 直接 window.open，未校验协议白名单 | views/system/DevOpsHubView.vue:193-216 | touched | — |
+| §06 做得好的地方#50 | — | LEDGER_ONLY 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」 | FundBillService.java:605-607 vs MerchantFinanceService.java:37-38 | touched | — |
+| §06 做得好的地方#52 | — | 日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源 | FundBillService.java:188-221/536 | touched | — |
+| §06 做得好的地方#53 | — | site_rent_bill 唯一键被 V277 降级为普通索引，防重只剩应用层； unlock 在事务提交前释放 | V277:6-9；SiteRentBillService.java:432-442 | touched | — |
+| §06 做得好的地方#60 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | touched | — |
+| §06 做得好的地方#61 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | touched | — |
+| §06 做得好的地方#62 | — | 余额退款行级通过/驳回只有 perm 无 disabled | BalanceRefundView.vue:115-133 | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#69 | — | 营收两套互斥口径：XML 毛额（无状态、不减退款）vs CommissionBaseCalc 净额；金额列、状态集、退款三处全不同 | CabinetOrderMapper.xml:8/14/50/83/89/96；CabinetOrderLineMapper.xml:196/212 vs Co | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#70 | — | 商户账单销售额只排 FAILED ， CANCELLED 与长期 PENDING 未排；同系统内第三种状态集 IN ('PAID','REFUNDED') 并存 | CabinetOrderLineMapper.xml:229-233、:279；MockPlatformBillProvider.java:34 | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#71 | — | 销量三类聚合无状态过滤，直接驱动补货量、安全库存与下架评审（未付款/已退款件数全计入「已售」） | CabinetOrderLineMapper.xml:21-28、:30-37、:41-47 | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#72 | — | CASE 把 VOIDED 归入「非 SUCCESS 金额」，与 WECHAT_FAILED/PENDING/ACCRUED 混在一个数里； c7 只数失败笔数不含 VOIDED，两列不可互验 | OrderRevenueSplitMapper.xml:40-42、:61-63 | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#73 | — | 在架批次合计大小写敏感：XML 裸 IN ('ON_SALE',…) vs 巡检 UPPER(COALESCE(...)) | DeviceSkuLotMapper.xml:6-12/19-27/39-51；DataConsistencyService.java:104-105/463/ | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#74 | — | 退款按行分摊用 total_amount_cents 作分母，而该列在部分退款路径已被摊薄 → 分摊额可超原行金额，且整数除法逐行截断使 Σc6 ≠ refunded_cents | CabinetOrderLineMapper.xml:79-84 vs DataConsistencyService.java:1027-1028 | touched | — |
+| §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#75 | — | 「已支付订单」聚合用 status <> 'PENDING' 补集写法， CANCELLED/FAILED/REFUNDED 全落入；新增状态会默认被算作已支付 | CabinetOrderMapper.xml:72-79 | touched | — |
+
+## fixed（编号已登记）（36）
+
+| id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
+|---|---|---|---|---|---|
+| P0-1 | P0 | 运营双因子认证可被完全绕过：消费者登录入口给运营账号签发全权会话 |  | fixed | — |
+| P0-2 | P0 | 「通用数据管理」通道可直改资金表，且对账巡检与它读同一批表，造假后报绿 |  | fixed | — |
+| P0-3 | P0 | 充值退款「失败 → 回补 → 重试」路径：幂等键固定 + 终态不可复活，造出「渠道已退款、本地未扣款」 |  | fixed | — |
+| P0-4 | P0 | 钱包账户表可被删除且与流水无外键，删除后余额对账永久失明 |  | fixed | — |
+| P1-1 | P1 | 渠道退款返回 UNKNOWN（2xx 但响应体缺 status）时被判定为已退并记账 |  | fixed | — |
+| P1-2 | P1 | 支付宝退款异常一律回补余额，不做任何查单，与微信链不对称 |  | fixed | — |
+| P1-3 | P1 | 一致性「人工修复」用 @Transactional 包住渠道退款，且 FIXED 记录先于退款落账提交 |  | fixed | — |
+| P1-4 | P1 | 退款最终落地缺少上限校验，并发路径可把 refunded_cents 推过订单面额 |  | fixed | — |
+| P1-5 | P1 | 微信分账提交把「结果不确定」当失败，且失败后不查单 |  | fixed | — |
+| P1-6 | P1 | V344 在生产执行整表 DELETE，且前提已被证伪（造成过真实事故） |  | fixed | — |
+| P1-7 | P1 | 金额存在两套真相：DECIMAL「元」与 BIGINT「分」并存，且累计消费无任何巡检 |  | fixed | — |
+| P1-8 | P1 | 软删除与既有唯一索引冲突：逻辑删除行永久占用唯一键 |  | fixed | — |
+| P1-9 | P1 | 会话无绝对上限：30 分钟 token + 7 天刷新宽限可无限接力续期 |  | fixed | — |
+| P1-10 | P1 | 改密/重置密码/封禁/注销均不吊销既有会话 |  | fixed | — |
+| P1-11 | P1 | 服务间只有一把共享 INTERNAL_API_KEY，空 CIDR 在非生产 profile 下等于「任意 IP 可调」 |  | fixed | — |
+| P1-12 | P1 | 设备令牌仅凭 SN 签发，无任何持有性证明（需「已绑定 + 已激活」两个前置） |  | fixed | — |
+| P1-13 | P1 | 把「依赖不可用」当「认证失败」：trade 抖动会踢掉全部设备连接并引发重连风暴 |  | fixed | — |
+| P1-14 | P1 | WS 无入站限流，且每帧触发一次内部 HTTP 鉴权；识别上报 forms 无数量上限 |  | fixed | — |
+| P1-15 | P1 | SingleInstanceGuard.renew() 用 setIfPresent 覆盖他人锁，与注释语义相反 |  | fixed | — |
+| P1-22 | P1 | 门禁体系是「可失败的」，而不是形式 |  | fixed | — |
+| P1-23 | P1 | 演示零元结案在 PostgreSQL 下会自锁：REQUIRES_NEW 内更新被外层 FOR UPDATE 钉住的会话行 |  | fixed | — |
+| P1-24 | P1 | 「营收」在四个模块各写一份 SUM，值必然不等，且日毛利快照固化后不可回溯 |  | fixed | — |
+| P1-25 | P1 | 财务日报「历史日」读全局毛利快照，忽略操作者数据范围——与同一报表「今天」的口径相反 |  | fixed | — |
+| P1-26 | P1 | 场地租金批量出账：任一合同异常 → 整批回滚，全平台当月账单归零 |  | fixed | — |
+| P1-27 | P1 | 租金账单「标记已付 / 作废」无设备范围校验，也无主体校验 |  | fixed | — |
+| P1-33 | P1 | 四步，约 60 行 |  | fixed | — |
+| P1-35 | P1 | 月结调整单的「通过/驳回」既不显示金额，按钮也没有权限门禁 |  | fixed | — |
+| P1-36 | P1 | 把「为什么」写进代码，而不是只写「做什么」 |  | fixed | — |
+| P1-37 | P1 | 自动拉黑在分布式锁内提交前解锁，并发申诉会撞主键并 500 |  | fixed | — |
+| P2-13 | P2 | 月结单「生成」按钮零权限门闩，而路由只要求读权限——能看的人就能覆盖未审批单 |  | fixed | — |
+| P1-38 | P1 | 商户收益聚合不排 VOIDED ，全额退款冲正后仍计收益，与结算单直接对不上 |  | fixed | — |
+| P1-39 | P1 | 日毛利锁把「含未付、不减退款」的营收固化入库，成为历史财务页不可回改的既定真值 |  | fixed | — |
+| P3-69 | P3 | 「跳过」会覆盖上一轮的真实失败痕迹，且被调度台记成成功 | ScheduledTaskService.java:321-333 markSkipped 无条件写 last_result='SKIPPED' （设计上不推进 | fixed | — |
+| P3-70 | P3 | 扣款「首次告警」只开 2 分钟窗口，跳过一轮就永久错过 | ChargePendingReconciler.java:116-135 ： ageMinutes >= 15 && ageMinutes < 17 才报 HI | fixed | — |
+| P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
+| P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
