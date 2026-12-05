@@ -96,6 +96,12 @@ export function useAnnouncementDetail(
    * 提示，也不能挂重试按钮（同族判据见 device-detail「参数缺失属入口问题，不是网络故障」）。
    */
   const missingId = ref(false);
+  /**
+   * MA-501：区分「服务端明确 404（公告不存在/已下线）」与「网络/其他瞬时失败」。
+   * 前者重试读的还是同一个 id ⇒ 必然再 404，重试按钮承诺做不到（同 MA-035 判据）；
+   * 此时两端都改给「返回公告列表」指路，不给重试。
+   */
+  const notFound = ref(false);
   const item = ref<AnnouncementDto | null>(null);
   let announceId = 0;
 
@@ -108,6 +114,7 @@ export function useAnnouncementDetail(
       return;
     }
     missingId.value = false;
+    notFound.value = false;
     loading.value = !item.value;
     error.value = '';
     try {
@@ -116,6 +123,8 @@ export function useAnnouncementDetail(
     } catch (e) {
       if (!item.value) {
         item.value = null;
+        // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 不可恢复。
+        notFound.value = (e as { status?: number }).status === 404;
         error.value = e instanceof Error ? e.message : '加载失败';
       }
     } finally {
@@ -143,6 +152,7 @@ export function useAnnouncementDetail(
     loading,
     error,
     missingId,
+    notFound,
     item,
     load,
     formatTime,

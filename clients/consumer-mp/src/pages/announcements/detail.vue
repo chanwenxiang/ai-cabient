@@ -4,9 +4,11 @@
     <view v-if="loading && !item" class="state">{{ UI_COPY.loading }}</view>
     <view v-else-if="error && !item" class="state">
       <text class="err">{{ error }}</text>
-      <!-- MA-035：没带公告编号时「重试」读的还是同一个空 id，永远不可能成功 ⇒ 不给重试，改成指路 -->
+      <!-- MA-035/MA-501：「缺编号」与「服务端 404（不存在/已下线）」都不可通过重试恢复——
+           重试读的还是同一个 id ⇒ 必然再失败。两类都改指路「返回公告列表」，只留网络类错误给重试。 -->
       <text v-if="missingId" class="hint">请从「通知公告」列表点开一条公告</text>
-      <app-button v-if="!missingId" label="重试" @click="() => load()" />
+      <text v-else-if="notFound" class="hint">该公告可能已下线，可返回列表查看其他公告</text>
+      <app-button v-if="!missingId && !notFound" label="重试" @click="() => load()" />
       <app-button v-else label="返回公告列表" @click="goList" />
     </view>
     <view v-else-if="item" class="article">
@@ -35,8 +37,17 @@ import { useAnnouncementDetail } from '@aicabinet/shared-uni/announcements';
 import { consumerApi } from '@/utils/consumer-api';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
-const { loading, error, missingId, item, load, formatTime, priorityLabel, priorityClass } =
-  useAnnouncementDetail((id) => consumerApi.getAnnouncement(id));
+const {
+  loading,
+  error,
+  missingId,
+  notFound,
+  item,
+  load,
+  formatTime,
+  priorityLabel,
+  priorityClass
+} = useAnnouncementDetail((id) => consumerApi.getAnnouncement(id));
 
 function goList() {
   uni.redirectTo({

@@ -6,10 +6,19 @@
       <error-state
         v-else-if="error && !item"
         :title="error"
-        :hint="missingId ? '请从「通知公告」列表点开一条公告' : '请检查网络后重试'"
-        :show-retry="!missingId"
+        :hint="
+          missingId
+            ? '请从「通知公告」列表点开一条公告'
+            : notFound
+              ? '该公告可能已下线，可返回列表查看其他公告'
+              : '请检查网络后重试'
+        "
+        :show-retry="!missingId && !notFound"
         @retry="() => load()"
-      />
+      >
+        <!-- MA-501：服务端 404（不存在/已下线）与缺参同判——重试读的还是同一个 id 必然再失败，改指路 -->
+        <app-button v-if="missingId || notFound" label="返回公告列表" @click="goList" />
+      </error-state>
       <view v-else-if="item" class="card article">
         <view class="meta">
           <text
@@ -34,8 +43,24 @@ import { useAnnouncementDetail } from '@aicabinet/shared-uni/announcements';
 import { merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
-const { loading, error, missingId, item, load, formatTime, priorityLabel, priorityClass } =
-  useAnnouncementDetail((id) => merchantApi.getAnnouncement(id));
+const {
+  loading,
+  error,
+  missingId,
+  notFound,
+  item,
+  load,
+  formatTime,
+  priorityLabel,
+  priorityClass
+} = useAnnouncementDetail((id) => merchantApi.getAnnouncement(id));
+
+function goList() {
+  uni.redirectTo({
+    url: '/pages/announcements/announcements',
+    fail: () => uni.reLaunch({ url: '/pages/announcements/announcements' })
+  });
+}
 
 onLoad((query) => {
   const announceId = Number(query?.id || 0);

@@ -1740,3 +1740,35 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 > - 数字漂移族：MA-261/MA-290 + MA-226（已 fixed）。
 
 > **2026-11-22 复核不成立撤账（后台复核报告两条，HEAD 实读证伪）**：①「V485 回填直插可空 merchant_id 进 NOT NULL」——现 HEAD 回填 SQL 已带 `COALESCE(o.merchant_id,'UNKNOWN')`（V485:43），且 prod 11-19 起多次部署 trade healthy 证明迁移已应用无撞；②「validateFundKeyValue 溢出绕过天花板」——S3-3b 单源化后走 `YuanFen.toCents`，其内部是 `movePointRight(2).longValueExact()`（YuanFen.java:31），截断转换已不存在。
+
+## 2026-12-05 UI 审查新发现（消费者端公告详情 404 死路）
+
+| ID | 级 | 状态 | 端/页面 | 一句话 | 源码定位 | 修法建议 |
+|----|----|------|---------|--------|----------|----------|
+| MA-501 | P2 | fixed（2026-12-05：shared-uni `notFound` 分型一处修两端 + 4 例钉测） | consumer-mp `pages/announcements/detail`（公告详情） | 带 id 打开一条服务端不存在的公告时，页面给「公告不存在」+「重试」，而重试读的还是同一个 id ⇒ 必然再 404；MA-035 只收了「没带编号」那一侧 | `clients/consumer-mp/src/pages/announcements/detail.vue:6-12`；`packages/shared-uni/src/announcements.ts:98-110`（`missingId` 判定单点，两端共用） | 把「缺参」与「服务端 404 / 已下线」分开：404 时给「返回公告列表」或指路文案，不给重试；改 `packages/shared-uni` 后须重烤 dist（`check:shared-dist-fresh`） |
+
+### MA-501 明细
+
+- 级别/状态：P2 / **fixed（2026-12-05，shared-uni `notFound` 分型一处修两端 + 4 例钉测）**
+- 端与页面：consumer-mp `pages/announcements/detail`（微信端实测；支付宝端同源码同页，未单独取图）
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / `12ac3260`
+- 环境：微信开发者工具 + `miniprogram-automator`（`cli auto --project` 指向消费者壳，`--auto-port 9421`）；注入消费者 token 后 `reLaunch`；API 指向 `https://cabinet.easygovm.com`
+- 复现步骤：
+  1) `GET /api/v2/announcements/9900000001` → **404** `{"code":404,"message":"公告不存在"}`（远端公告表 0 条，该 id 属本地环境造数）；
+  2) `reLaunch('/pages/announcements/detail?id=9900000001')` → 页面显示「公告不存在」+「重试」；
+  3) 点「重试」→ `load(9900000001)` 仍是同一 id，结果不变，永远 404。
+- 期望 / 实际：不可恢复的 404 应给「返回公告列表」或指路（与 MA-035 的缺参分支一致）/ 实际给「重试」，按钮承诺做不到
+- 证据：`docs/module-audit/evidence/RUI01-consumer-announcements-detail-404-retry.png`（详情 404 + 重试）；`docs/module-audit/evidence/RUI01-consumer-announcements-list-empty.png`（列表空态，佐证问题不在列表数据）
+- 源码定位：`clients/consumer-mp/src/pages/announcements/detail.vue:6-12` 的 `v-if="!missingId"` 分支；`packages/shared-uni/src/announcements.ts:98-110` 的 `missingId` 只在「未传 id」时置 true
+- 判级依据：不涉资金/数据/主流程阻断，属「文案与交互承诺不符」类体验缺陷 ⇒ P2（`docs/module-audit/README.md` 级别表「P2 体验/样式/文案缺陷」）
+- 关联：**MA-035**（同族；上一轮只覆盖「没带公告编号」，本条补「带了 id 但服务端不存在/已下线」）。两端共用 `useAnnouncementDetail` ⇒ 改一处修两端
+- 修复记录：2026-12-05，执行人：WorkBuddy AI。判据单点落在两端共用的
+  `packages/shared-uni/src/announcements.ts` `useAnnouncementDetail`：新增 `notFound` ref，
+  catch 里读 mp 请求层挂在错误对象上的 `status === 404`（`createMpApiError` 实锤）置位，
+  load 重开时复位；404 ⇒ notFound=true（不可恢复），非 404（网络/5xx/无 status）⇒ false（保留重试）。
+  两端 UI 各自消费：consumer-mp `detail.vue` 404 分支换「该公告可能已下线，可返回列表查看其他公告」
+  +「返回公告列表」按钮、隐藏重试（与 MA-035 缺参分支同构）；merchant-mp `detail.vue` 的
+  `error-state` 同步 `:show-retry="!missingId && !notFound"` + 指路文案 + slot「返回公告列表」（新增 `goList`）。
+  注：shared-uni 无 dist（exports 直指 src），无需重烤；`check:shared-dist-fresh` 跑过确认。
+  钉测：`clients/consumer-mp/src/composables/use-announcement-detail.test.ts` 4 例
+  （404 置位 / 网络+500 不置位 / 成功不复位 / 先 404 后成功复位），`vi.hoisted` 桩 uni storage。
