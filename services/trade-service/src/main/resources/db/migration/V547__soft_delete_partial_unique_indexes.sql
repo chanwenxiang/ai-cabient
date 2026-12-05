@@ -1,8 +1,12 @@
 -- MIGRATION_KIND: schema
 -- MIGRATION_REVIEWED: yes
--- LOCK_RISK: low
--- TABLES: user_info, merchant, device_info, sku_catalog
+-- LOCK_RISK: high
+-- ROLLBACK: 可逆——DROP 局部索引 + 按各索引原始定义（V3/V76/V144/V300/V148/V301/V520）重建全量索引
+-- TABLES: user_info (~演示数十行；生产按账号规模), merchant, device_info, sku_catalog
 -- COMPETITOR_REF: N/A（数据库约束修复，无对外业务语义变更）
+-- LOCK_RISK 说明：热表（user_info）非 CONCURRENTLY 建索引，V301 同款惯例（CONCURRENTLY 不能进
+-- 事务，Flyway 每迁移一个事务）。dev/staging 实测毫秒级短锁；生产须低峰执行（每条 DROP+CREATE
+-- 短持 AccessExclusive/Create 锁）。约束只放宽不收紧（局部化），存量数据必满足，无 dedupe 长事务。
 -- NOTES: P1-8 —— 软删除行不再永久占用业务唯一键（报告 §03 P1-8）。五张 @TableLogic 表
 --        （UserInfo/DeviceInfo/Merchant/SkuCatalog/RepairTicket）中 repair_ticket 无唯一索引；
 --        其余四张表上 8 个业务语义唯一索引全是全量唯一（V3/V76/V144/V300/V148/V301/V520），
