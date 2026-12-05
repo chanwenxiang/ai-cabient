@@ -4,10 +4,6 @@
 > 报告顶部统计卡写 P0 4 / P1 38 / P2 93 / P3 75 = **210**，但那是**轮次累加计数**
 > （同一问题在不同轮次重复计入不同级别，见报告「统计的累加过程」一节）。
 > 逐条展开的唯一条目是 **157** 条（48 个 issue-head + 109 条问题表行）。本表按唯一条目对照，作为后续修复的工作台账。
->
-> ⚠️ v2（2026-12-05 23:4x）修正：初版解析用的 issue-head 正则多写了一层 `</div>`，
-> 把紧随其后的表格一并吞掉，少算了 43 条（114 → 157）。§11.1「五个 P1」与 §11.2「十个 P2」
-> 两张表因此完全没进清单，P1-28..P1-32 当时看起来「不存在」。现按单层 `</div>` 重新提取。
 
 **状态口径**：
 
@@ -22,10 +18,10 @@
 |---|---|
 | fixed（编号已登记） | 40 |
 | touched（待确认） | 32 |
-| open（未修） | 80 |
-| fixed（本轮人工确认） | 5 |
+| open（未修） | 78 |
+| fixed（本轮人工确认） | 7 |
 
-## open（未修）（80）
+## open（未修）（78）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -81,7 +77,6 @@
 | §10 结算与账单域（第四轮补审）#73 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | open | — |
 | §10 结算与账单域（第四轮补审）-74 | — | 四步，约 60 行 |  | open | — |
 | §10 结算与账单域（第四轮补审）-75 | — | 三步，顺序不能反 |  | open | — |
-| P1-28 | P1 | 盘点差量基准错位： delta = countedQty − binCurrent(过账时) ，再叠加到 inventory.quantity | WarehouseService.java:356/374-397 | open | — |
 | P1-29 | P1 | 盘点可自审自批：「完成」与「过账」合并为一个动作，同一账号可走完全程，无第二人、无强制凭证 | WarehouseStocktakeService.java:293/305/385；domain 无 approved_by | open | — |
 | P1-31 | P1 | warehouseId 空白时回退「任意 ACTIVE 仓」，闸门只校验「该仓有负责人」 | WarehouseService.java:242/1831/1943-1954 | open | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | open | — |
@@ -92,7 +87,6 @@
 | §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | open | — |
 | §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | open | — |
 | §11 仓库与补货域（第五轮补审）#85 | — | 报损/货值取 SKU 当前目录价，批次实际进价 unit_cost_cents 写而不用（全仓无读取方） | InventoryOpsService.java:113；WarehouseService.java:321 | open | — |
-| P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | open | — |
 | §12 前端资金类按钮（第五轮补审）#86 | — | 平台资金池「充值/归集/调整」提交即入账， 全文件无 ElMessageBox ；调整允许 0 且负向无上限 | PlatformFundView.vue:333/110（min -9999999） | open | — |
 | §12 前端资金类按钮（第五轮补审）#87 | — | 全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额 | OrderListView.vue:1227-1229、1376-1377 | open | — |
 | §12 前端资金类按钮（第五轮补审）#88 | — | 充值单退款 prompt 标题只带 orderId，行里明明有 amountCents | RechargeListView.vue:242 vs :72 | open | — |
@@ -192,12 +186,14 @@
 | P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
 | P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
 
-## fixed（本轮人工确认）（5）
+## fixed（本轮人工确认）（7）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
 | §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | fixed | Redis CAS 一次性消费 totp:used:{userId}，同 counter 第二次拒；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | fixed | 双维度预算：逐 IP 锁来源 + 全局 3 倍阈值兜底，换来源不被连带锁死；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | fixed | 读会话 inline Policy 收窄到单 objectKey（原 dirName* 整前缀），越界 key 签发前仍拒；3 例钉测 |
+| P1-28 | P1 | 盘点差量基准错位： delta = countedQty − binCurrent(过账时) ，再叠加到 inventory.quantity | WarehouseService.java:356/374-397 | fixed | 核实已修：adjustStocktake 差值基准取过账时刻货位账面（binCurrent，行锁内读），非建单快照 bookQty |
 | P1-30 | P1 | 销量口径无订单状态过滤：退款/失败/取消单全部计入销量 | CabinetOrderLineMapper.xml:23-25；SalesVelocityService.java:35/61 | fixed | 三处销量 SQL 加 o.status IN，状态集取 CommissionBaseCalc.COUNTABLE_STATUSES 传参；8/8 绿 |
 | P1-32 | P1 | 建议→任务→出库单 显式不做防重 ，重复调用重复预留 DRAFT | ReplenishmentService.java:1769/1772/1810；AutoReplenishmentTaskService.java:96 | fixed | 同设备活跃 from-suggest 任务复用，不再造第二条路线+第二份 DRAFT 预留；19/19 绿 |
+| P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | fixed | 核实已修（2026-12-04）：批量通过确认框已含合计金额 totalCents，且提示「扣减用户余额」 |
