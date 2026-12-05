@@ -86,6 +86,44 @@ class DeviceWebSocketHandlerTest {
         return session;
     }
 
+    // —— P1-13：依赖不可用 ≠ 认证失败 ————————————————————————————————
+
+    /**
+     * 🔴 主判据：trade 连不上（连接拒绝/超时）⇒ 判为依赖不可用 ⇒ 保持连接。
+     *
+     * <p>原实现一刀切 failClosed：trade 抖动会踢掉全部设备连接，而重连握手也要查 trade
+     * ⇒ 「依赖故障 → 连接风暴 → 依赖更慢」的正反馈，trade 恢复前不收敛。
+     */
+    @Test
+    void dependencyUnavailable_whenConnectionFails() {
+        assertTrue(DeviceWebSocketHandler.isDependencyUnavailable(
+                new org.springframework.web.client.ResourceAccessException("connect timed out")));
+    }
+
+    /** trade 5xx = 对方挂了 ⇒ 依赖不可用（不是「你被拒绝」）。 */
+    @Test
+    void dependencyUnavailable_whenTradeReturns5xx() {
+        assertTrue(DeviceWebSocketHandler.isDependencyUnavailable(
+                org.springframework.web.client.HttpServerErrorException.create(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                        "unavailable", null, null, null)));
+    }
+
+    /** 401/403 才是真拒绝：key 错、越权调用 —— 这类必须断连并告警。 */
+    @Test
+    void notDependencyUnavailable_whenTradeRejects4xx() {
+        assertFalse(DeviceWebSocketHandler.isDependencyUnavailable(
+                org.springframework.web.client.HttpClientErrorException.create(
+                        org.springframework.http.HttpStatus.UNAUTHORIZED, "denied", null, null, null)));
+    }
+
+    /** 业务拒绝（设备不存在 / 未绑定 / 版本落后）沿用原语义抛 IllegalStateException ⇒ 断连。 */
+    @Test
+    void notDependencyUnavailable_forBusinessRejections() {
+        assertFalse(DeviceWebSocketHandler.isDependencyUnavailable(
+                new IllegalStateException("device not bound")));
+    }
+
     @Test
     void sendOpenStockDoor_offlineReturnsFalse() {
         assertFalse(handler.sendOpenStockDoor(IDENTIFIER, "STK-1"));

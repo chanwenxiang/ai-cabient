@@ -89,7 +89,28 @@ public class SingleInstanceGuard {
             return;
         }
         try {
-            redis.opsForValue().setIfPresent(LOCK_KEY, owner, LOCK_TTL);
+            // 🔴 P1-15（2026-12-05）：原实现用 `opsForValue().setIfPresent(key, owner, ttl)` ——
+            // 它的语义是「**key 存在就 set**」，**不比对值**，于是锁被新实例抢走后本实例的续租
+            // 会把它改写成自己的 owner，与隔壁注释「只有锁值仍是我自己才续、抢走后不覆盖他人」
+            // 完全相反。后果：双实例并存时租约在两者间反复翻转，fail-loud 的 SETNX 守卫
+            // 退化成「谁都拿得到、谁都抢不走」。
+            //
+            // 改为与 release() 同款的 GET 比对 + PEXPIRE Lua（原子）。
+            String renewScript =
+                    "if redis.call('get', KEYS[1]) == ARGV[1] "
+                            + "then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
+            Long renewed = redis.execute(
+                    new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                            renewScript, Long.class),
+                    java.util.List.of(LOCK_KEY), owner, String.valueOf(LOCK_TTL.toMillis()));
+            if (renewed == null || renewed == 0L) {
+                // 锁已不是本实例的（过期后被新实例 SETNX 拿走）⇒ 绝不覆盖，只告警。
+                // 不在这里 exit：启动时 acquire 的语义已闭环，这里只暴露「双实例并存」这个事实。
+                log.error("jiangyi-gateway single-instance lock renew REFUSED: lock is no longer owned "
+                        + "by this instance (owner={}); NOT overwriting. A second instance likely holds it — "
+                        + "device WS sessions are JVM-local, expect open-door/model-push to fail on one side.",
+                        owner);
+            }
         } catch (Exception e) {
             // 续租失败只记 warn：下一轮重试；即便锁过期被他人抢走，acquire 语义已在本实例
             // 启动时闭环，续租失败不意味着「本实例该停」——只意味着「下一实例可能误入」，

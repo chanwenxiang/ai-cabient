@@ -367,11 +367,51 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
             }
             return true;
         } catch (Exception e) {
+            // 🔴 P1-13（2026-12-05）：**「依赖不可用」不是「认证失败」**。
+            //
+            // 原实现一刀切 failClosed：trade 超时/5xx 也会被当成「验签失败」关掉连接。
+            // 而重连握手同样要查 trade ⇒ trade 抖动 → 全量断连 → 设备立即重连 → 重连又查 trade
+            // ⇒ 「依赖故障 → 连接风暴 → 依赖更慢」的正反馈，在 trade 恢复前无法收敛。
+            //
+            // 现在分两路：依赖不可用 ⇒ **保持连接**、跳过本次处理、计数告警，让设备自然重试；
+            // 真正的拒绝（验签/版本落后/非 BOUND/设备缺失）才 failClosed。
+            if (isDependencyUnavailable(e)) {
+                dependencyUnavailableCount.incrementAndGet();
+                // 不记录异常消息/堆栈（与下方同因：避免夹带 token 本体）；只记类型。
+                log.warn("jiangyi ws auth SKIPPED (trade unavailable, connection kept) "
+                                + "identifier={} session={} reason={} cumulative={}",
+                        identifier, session.getId(), e.getClass().getSimpleName(),
+                        dependencyUnavailableCount.get());
+                return false;
+            }
             // 不记录异常消息/堆栈，避免第三方异常或未来日志改动夹带 token 本体。
             failClosed(session, identifier, e.getClass().getSimpleName());
             return false;
         }
     }
+
+    /**
+     * 判定异常是「依赖不可用」还是「被拒绝」。
+     *
+     * <p>`ResourceAccessException` = 连接被拒/读超时/连接超时（trade 进程不在、网络断、GC 卡住）——
+     * 这类必须保持连接。`RestClientResponseException` 要按状态码分：**5xx 是对方挂了**，
+     * 4xx（401/403/404）才是「你被拒绝」（key 错、设备不存在、未绑定）。
+     */
+    static boolean isDependencyUnavailable(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof org.springframework.web.client.ResourceAccessException) {
+                return true;
+            }
+            if (t instanceof org.springframework.web.client.RestClientResponseException rc) {
+                return rc.getStatusCode().is5xxServerError();
+            }
+        }
+        return false;
+    }
+
+    /** P1-13：依赖不可用累计次数（供健康检查/运维观测；不引入新的 metric 依赖）。 */
+    private final java.util.concurrent.atomic.AtomicLong dependencyUnavailableCount =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /** 撤销/依赖异常时立即摘除本连接登记并报离线；旧连接关闭不能误伤顶替它的新连接。 */
     private void failClosed(WebSocketSession session, String identifier, String reason) {

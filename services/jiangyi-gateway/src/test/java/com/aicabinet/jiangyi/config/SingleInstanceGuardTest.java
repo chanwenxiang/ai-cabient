@@ -56,11 +56,30 @@ class SingleInstanceGuardTest {
         assertDoesNotThrow(g::acquire);
     }
 
+    /**
+     * 🔴 P1-15：续租必须是「**先比对 owner 再改 TTL**」。
+     *
+     * <p>原实现用 {@code setIfPresent(key, owner, ttl)} —— 那是「key 存在就 set」，
+     * **不比对值** ⇒ 锁被新实例 SETNX 抢走后，本实例的续租会把 owner 改写回自己，
+     * 与注释语义完全相反。这条用例同时钉住「不再调用 setIfPresent」。
+     */
     @Test
-    void renewUsesSetIfPresentToOnlyExtendOwnLock() {
+    void renewExtendsOnlyWhenOwnerMatches() {
+        when(redis.execute(any(), any(java.util.List.class), anyString(), anyString()))
+                .thenReturn(1L);
         guard(true).renew();
-        // 续租必须用 setIfPresent（比对 owner），而非无条件 set，避免覆盖他人的锁
-        verify(ops).setIfPresent(anyString(), anyString(), any(Duration.class));
+        verify(redis).execute(any(), any(java.util.List.class), anyString(), anyString());
+        verify(ops, never()).setIfPresent(anyString(), anyString(), any(Duration.class));
+        verify(ops, never()).set(anyString(), anyString(), any(Duration.class));
+    }
+
+    /** 锁已不归本实例（Lua 返回 0）⇒ 不覆盖、不报成功（只打 error 日志）。 */
+    @Test
+    void renewDoesNotOverwriteForeignLock() {
+        when(redis.execute(any(), any(java.util.List.class), anyString(), anyString()))
+                .thenReturn(0L);
+        assertDoesNotThrow(() -> guard(true).renew());
+        verify(ops, never()).setIfPresent(anyString(), anyString(), any(Duration.class));
     }
 
     @Test

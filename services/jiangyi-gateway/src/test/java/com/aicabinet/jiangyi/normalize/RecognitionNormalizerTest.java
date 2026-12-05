@@ -6,6 +6,7 @@ import com.aicabinet.jiangyi.client.TradeInternalClient.MappingView;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,6 +45,54 @@ class RecognitionNormalizerTest {
                                                        String productName) {
         return new RecognitionNormalizer.Form(classId, quantity, thirdPid, priceFen, productName,
                 null, null, "可乐300ml", null, null);
+    }
+
+    // —— P1-14：forms 数量与字段长度上限 ——————————————————————————
+
+    /**
+     * 🔴 主判据：forms 超上限 ⇒ 直接拒绝，**一次内部调用都不该发生**。
+     *
+     * <p>每条 form 至少一次 resolveMapping → 内部 HTTP 调 trade（且在 session 锁内串行）。
+     * N 无上限时，一次 POST 就能放大成 N 次内部调用（可到数万）——这是 P1-12 的最佳放大器。
+     */
+    @Test
+    void formsOverLimit_rejectedWithoutAnyInternalCall() {
+        List<RecognitionNormalizer.Form> huge = new ArrayList<>();
+        for (int i = 0; i < RecognitionNormalizer.MAX_FORMS + 1; i++) {
+            huge.add(form(7, 1));
+        }
+
+        List<VisionRecognitionResultDto.Item> items = normalizer.normalize("D1", huge);
+
+        assertTrue(items.isEmpty(), "超上限必须判空（调用方据此 fail-closed）");
+        verifyNoInteractions(trade);
+    }
+
+    /** 字段超长同样拒绝：一个字段塞几十万字会放大解析/日志开销。 */
+    @Test
+    void overlongField_rejectedWithoutAnyInternalCall() {
+        String overlong = "x".repeat(RecognitionNormalizer.MAX_FIELD_LEN + 1);
+        RecognitionNormalizer.Form bad = new RecognitionNormalizer.Form(7, 1, null, null, null,
+                null, overlong, null, null, null);
+
+        List<VisionRecognitionResultDto.Item> items = normalizer.normalize("D1", List.of(bad));
+
+        assertTrue(items.isEmpty());
+        verifyNoInteractions(trade);
+    }
+
+    /** 恰好等于上限仍应放行（边界不得误杀）。 */
+    @Test
+    void exactlyAtLimits_stillProcessed() {
+        when(trade.resolveMapping("D1", 7)).thenReturn(
+                Optional.of(new MappingView(7, "可乐", "SKU-7", "ACTIVE", "MANUAL")));
+        String atLimit = "x".repeat(RecognitionNormalizer.MAX_FIELD_LEN);
+        RecognitionNormalizer.Form f = new RecognitionNormalizer.Form(7, 1, null, null, null,
+                null, atLimit, null, null, null);
+
+        List<VisionRecognitionResultDto.Item> items = normalizer.normalize("D1", List.of(f));
+
+        assertEquals(1, items.size());
     }
 
     @Test

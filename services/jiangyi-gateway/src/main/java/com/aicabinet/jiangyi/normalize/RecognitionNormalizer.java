@@ -57,10 +57,27 @@ public class RecognitionNormalizer {
         if (deviceId == null || deviceId.isBlank() || forms == null || forms.isEmpty()) {
             return List.of();
         }
+        // 🔴 P1-14（2026-12-05）：**forms 数量与字段长度都必须有上限**。
+        //
+        // 每条 form 至少一次 resolveSkuId → 内部 HTTP 调 trade，且这段在 session 锁内串行。
+        // 一次 POST body 有 N 个 form 就能放大成 N 次内部调用（N 无上限时可到数万），
+        // 单连接即可把 trade 的内部接口压垮 —— 这是 P1-12 的最佳放大器。
+        //
+        // 50 是实测口径：一台柜一次开门识别不可能超过 50 件。
+        if (forms.size() > MAX_FORMS) {
+            log.warn("jiangyi recognition rejected: forms count {} exceeds limit {} deviceId={}",
+                    forms.size(), MAX_FORMS, deviceId);
+            return List.of();
+        }
         List<VisionRecognitionResultDto.Item> items = new ArrayList<>(forms.size());
         for (Form form : forms) {
             if (form.quantity() == null || form.quantity() <= 0) {
                 log.warn("jiangyi recognition form invalid deviceId={} form={}", deviceId, form);
+                return List.of();
+            }
+            if (hasOverlongField(form)) {
+                log.warn("jiangyi recognition rejected: form field longer than {} deviceId={} form={}",
+                        MAX_FIELD_LEN, deviceId, form);
                 return List.of();
             }
             String skuId = resolveSkuId(deviceId, form);
@@ -70,6 +87,25 @@ public class RecognitionNormalizer {
             items.add(new VisionRecognitionResultDto.Item(skuId, form.quantity(), 1.0d));
         }
         return items;
+    }
+
+    /** P1-14：单次识别上报的 form 数量上限（一台柜一次开门不可能超过这个量）。 */
+    static final int MAX_FORMS = 50;
+    /** P1-14：映射输入字段长度上限（防「一个字段塞几十万字」放大解析与日志开销）。 */
+    static final int MAX_FIELD_LEN = 128;
+
+    /** 只校验会参与映射/落库/日志的字符串字段；price/quantity 是数字，另有取值范围。 */
+    static boolean hasOverlongField(Form form) {
+        return overlong(form.barCode())
+                || overlong(form.productCode())
+                || overlong(form.txtName())
+                || overlong(form.specialId())
+                || overlong(form.productName())
+                || overlong(form.floorNum());
+    }
+
+    private static boolean overlong(String v) {
+        return v != null && v.length() > MAX_FIELD_LEN;
     }
 
     /** thirdPid（将邑标准商品 id）优先，回落 classId 映射；两条都落空返回 null。 */
