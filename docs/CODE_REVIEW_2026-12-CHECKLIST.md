@@ -25,29 +25,29 @@
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
-| §04 P2 · 结构与健壮性问题#4 | — | 孤儿 @Select 被 failIfInitiated 接住（当前惰性，重构后生效） | mapper/PaymentOperationMapper.java:358-367 | open | — |
-| §04 P2 · 结构与健壮性问题#5 | — | 券过期批处理整实体覆盖，可与并发核销互相覆盖 | CouponService.java:883-891 | open | — |
-| §04 P2 · 结构与健壮性问题#6 | — | 券门槛非法小数抛 500，(int) 强转大额静默溢出 | CouponService.java:926 | open | — |
+| §04 P2 · 结构与健壮性问题#4 | — | 孤儿 @Select 被 failIfInitiated 接住（当前惰性，重构后生效） | mapper/PaymentOperationMapper.java:358-367 | fixed | 删孤儿 @Select，语义并入 findStaleChargePending |
+| §04 P2 · 结构与健壮性问题#5 | — | 券过期批处理整实体覆盖，可与并发核销互相覆盖 | CouponService.java:883-891 | fixed | 券过期改条件 UPDATE（并发核销 0 行不释放预算，堵双花） |
+| §04 P2 · 结构与健壮性问题#6 | — | 券门槛非法小数抛 500，(int) 强转大额静默溢出 | CouponService.java:926 | fixed | toCents 异常→400，long→int 范围判断 |
 | §04 P2 · 结构与健壮性问题#7 | — | 116 个金额列缺 >= 0 约束，只收口 3 处 | V461:9-10 | open | — |
 | §04 P2 · 结构与健壮性问题#9 | — | 迁移元数据断层：V1–V199 的 MIGRATION_KIND 覆盖率 0%，回滚说明覆盖率约 12% | db/rollback/（仅 1 个说明文件） | open | — |
 | §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | open | — |
-| §04 P2 · 结构与健壮性问题#17 | — | CommandTracker.register 不校验设备归属，可跨柜覆盖待回执记录 | tracker/CommandTracker.java:102-129 | open | — |
-| §04 P2 · 结构与健壮性问题#18 | — | 门磁去重「先看后写」，重投并发下可双转发 | mqtt/DoorEventDeduplicator.java:46-67 | open | — |
-| §04 P2 · 结构与健壮性问题#19 | — | 发布端 cleanSession=false 且每次启动随机 clientId，broker 孤儿会话堆积 | mqtt/MqttConnectOptionsFactory.java:30-33、MqttCommandPublisher.java:47 | open | — |
-| §04 P2 · 结构与健壮性问题#20 | — | MQTT 与 WS 均未限制消息体大小（WS 只设了 idle timeout） | MqttEventListener.java:202、config/WebSocketConfig.java:41-54 | open | — |
-| §04 P2 · 结构与健壮性问题#21 | — | 提现「在途」被包成 500，运营无法区分处理中与真失败，可能重复申请 | MerchantWithdrawService.java:1671-1684 | open | — |
-| §04 P2 · 结构与健壮性问题#22 | — | 前端版本检测的定时器与监听无 teardown，每轮登录叠加一份 | admin-vue/src/utils/build-version-check.ts:59-60、layouts/AdminLayout.vue:782/807 | open | — |
-| §04 P2 · 结构与健壮性问题#23 | — | keep-alive 首屏 onMounted 与 onActivated 双触发，首屏请求翻倍 | views/devices/DeviceDetailView.vue:1491-1511（同类 4 处） | open | — |
+| §04 P2 · 结构与健壮性问题#17 | — | CommandTracker.register 不校验设备归属，可跨柜覆盖待回执记录 | tracker/CommandTracker.java:102-129 | fixed | register 改 Lua 原子 owner 校验 |
+| §04 P2 · 结构与健壮性问题#18 | — | 门磁去重「先看后写」，重投并发下可双转发 | mqtt/DoorEventDeduplicator.java:46-67 | fixed | 转发前 SET NX PX 抢占 + token 条件释放 |
+| §04 P2 · 结构与健壮性问题#19 | — | 发布端 cleanSession=false 且每次启动随机 clientId，broker 孤儿会话堆积 | mqtt/MqttConnectOptionsFactory.java:30-33、MqttCommandPublisher.java:47 | fixed | 新增 createPublisher()（cleanSession=true），发布端不再误用订阅端会话 |
+| §04 P2 · 结构与健壮性问题#20 | — | MQTT 与 WS 均未限制消息体大小（WS 只设了 idle timeout） | MqttEventListener.java:202、config/WebSocketConfig.java:41-54 | fixed | 64KiB 报文上限，超限 ACK 丢弃 + metrics 计数 |
+| §04 P2 · 结构与健壮性问题#21 | — | 提现「在途」被包成 500，运营无法区分处理中与真失败，可能重复申请 | MerchantWithdrawService.java:1671-1684 | fixed | PayoutPendingException 500→202「打款在途」 |
+| §04 P2 · 结构与健壮性问题#22 | — | 前端版本检测的定时器与监听无 teardown，每轮登录叠加一份 | admin-vue/src/utils/build-version-check.ts:59-60、layouts/AdminLayout.vue:782/807 | fixed | 返回 stop() + 模块幂等，重复 start 不叠加 |
+| §04 P2 · 结构与健壮性问题#23 | — | keep-alive 首屏 onMounted 与 onActivated 双触发，首屏请求翻倍 | views/devices/DeviceDetailView.vue:1491-1511（同类 4 处） | fixed | activatedOnce 跳过首次 onActivated（首屏请求翻倍） |
 | §05 P3 · 低风险与可维护性#25 | — | V85 是空壳迁移（全文仅一行 Placeholder），且与 V86 同名 description | V85__production_enhancements.sql | open | — |
 | §05 P3 · 低风险与可维护性#26 | — | 7 处脚本自述改过已应用迁移，需 flyway repair 对齐 checksum | V459/V466/V470/V473/V483/V485/V540 | open | — |
 | §05 P3 · 低风险与可维护性#29 | — | 失败计数上限 200，真实不一致超过 200 时对外数字停在 200 | DataConsistencyService.getFailedChecks() | open | — |
 | §05 P3 · 低风险与可维护性#31 | — | V497 引用一个不存在的门禁 check:seed-guard-scope | V497__restore_member_level_rules.sql:18 | open | — |
-| §05 P3 · 低风险与可维护性#33 | — | 支付/分账无领域事件，DomainEventPublisher 仅打日志，下游只能轮询表 | event/LoggingDomainEventPublisher.java:9-15 | open | — |
-| §05 P3 · 低风险与可维护性#34 | — | 渠道额度硬编码且分散两处（20_000 / 200_000），语义重叠不同步 | payout/WeChatPayoutChannel.java:77、WeChatTransferClient.java:147 | open | — |
-| §05 P3 · 低风险与可维护性#35 | — | 筛选条件变更后未重置页码，出现空页闪现与一轮无用请求 | views/warehouse/WarehouseExpiryAlertsView.vue:121-133 | open | — |
-| §05 P3 · 低风险与可维护性#36 | — | 手机号与图形验证码走 URL query，PII 进访问日志 | packages/shared-api/src/index.ts:312-323 | open | — |
+| §05 P3 · 低风险与可维护性#33 | — | 支付/分账无领域事件，DomainEventPublisher 仅打日志，下游只能轮询表 | event/LoggingDomainEventPublisher.java:9-15 | fixed | 类注释明确「无投递保证，资金域走 DB outbox」 |
+| §05 P3 · 低风险与可维护性#34 | — | 渠道额度硬编码且分散两处（20_000 / 200_000），语义重叠不同步 | payout/WeChatPayoutChannel.java:77、WeChatTransferClient.java:147 | fixed | 额度拆三个具名常量，加密闸金额单源化 |
+| §05 P3 · 低风险与可维护性#35 | — | 筛选条件变更后未重置页码，出现空页闪现与一轮无用请求 | views/warehouse/WarehouseExpiryAlertsView.vue:121-133 | fixed | 筛选 handler 改 crud.search()（重置页码） |
+| §05 P3 · 低风险与可维护性#36 | — | 手机号与图形验证码走 URL query，PII 进访问日志 | packages/shared-api/src/index.ts:312-323 | fixed | 新增 FormBody，验证码不再拼进 query（dist 已重建） |
 | §05 P3 · 低风险与可维护性#38 | — | 超大组件：10 个 .vue 超过 1600 行，小程序首页 3429 行；单文件承载 7 个不相干域 | MerchantSplitsView.vue:2138、consumer-mp/pages/index/index.vue:3429 | open | — |
-| §05 P3 · 低风险与可维护性#39 | — | yuanToCents 两份实现语义不一致：admin 版对超大输入静默返回错值 | admin-vue/src/utils/display.ts:156-167 vs shared-uni/src/format.ts:120-132 | open | — |
+| §05 P3 · 低风险与可维护性#39 | — | yuanToCents 两份实现语义不一致：admin 版对超大输入静默返回错值 | admin-vue/src/utils/display.ts:156-167 vs shared-uni/src/format.ts:120-132 | fixed | yuanToCents re-export shared-uni 单源 |
 | §05 P3 · 低风险与可维护性#40 | — | uni-app 全家桶锁在 2024-05 构建版本，约 19 个月未升级 | consumer-mp/package.json:32-36 | open | — |
 | §05 P3 · 低风险与可维护性#41 | — | 根 test:mp 指向的 test:ci 只跑类型检查与 UAT，不含 vitest，本地易误判「测过了」 | package.json:18、clients/*/package.json:20/17 | open | — |
 | §05 P3 · 低风险与可维护性#42 | — | 开发便利项入库：urlCheck:false 随项目文件提交 | alipay-mp-shell/mini.project.json:9、双小程序 project.config.json | open | — |
@@ -64,17 +64,17 @@
 | §09 附录 · 服务器实测与第二轮补审#57 | — | 将邑模拟器零重连（ :279-289 ）· updateModel 只走 HTTP 缺 updateModelSure → 10 分钟后必然假红（ :138-178 ）· /close 接受 GET 且无认证、绑 0.0 |  | open | — |
 | §09 附录 · 服务器实测与第二轮补审#58 | — | stat -c 阻断 macOS 部署（ deploy-prod.sh:94 ）· Dockerfile.java-service 缺 HEALTHCHECK/JAVA_OPTS/堆策略（ :1/7/24 ）· 8 个镜 |  | open | — |
 | §09 附录 · 服务器实测与第二轮补审#59 | — | 模拟器对 SN 单因子换 token（ :182-201 ）· 模拟器恒回 success=true （ SimulatorSupport.java:128-133 ）· 广告 IMPRESSION 与 COMPLETE |  | open | — |
-| §10 结算与账单域（第四轮补审）#60 | — | 锁序反转： order-pay→session:settle 与反向并存，同会话并发时双向 5s 超时、双方各抛 409 | SettlementConfirmDisputeService.java:87/94 vs DisputeService.java:362/463 | open | — |
-| §10 结算与账单域（第四轮补审）#61 | — | 争议改单无幂等键， delta 按「当前目录价」重算，价格/券变动时重放会二次扣款 | SettlementConfirmDisputeService.java:211-217 | open | — |
-| §10 结算与账单域（第四轮补审）#62 | — | 月结重建锁 120s 无续租；并发 insert 无 DKE 兜底 → 整月回滚静默不出账 | MerchantSettlementBillService.java:84-105/118-121 | open | — |
-| §10 结算与账单域（第四轮补审）#63 | — | CONFIRMED 月结单全仓无写入点 ， confirmed_at 无写入者 → 调整单链路在应用内不可达 | MerchantSettlementBillAdjustmentService.java:270；全仓仅读 | open | — |
-| §10 结算与账单域（第四轮补审）#64 | — | 部分退款重建剩余行时丢掉 activityId /行级活动折扣，后续改单按「当前活动」重定价 | SettlementPartialRefundMath.java:97-107 | open | — |
-| §10 结算与账单域（第四轮补审）#65 | — | 充值（recharge）缺金额上限，sweep/adjust 都有 → 备付门禁可被写成天文数字 | PlatformFundService.java:147-165 | open | — |
-| §10 结算与账单域（第四轮补审）#66 | — | 收款账户可多户并存、结清时由操作人任选 → 可打给已被替换的旧卡 | SettlementPayeeService.java:149-193/241-285 | open | — |
-| §10 结算与账单域（第四轮补审）#68 | — | 流量费「月结账单」用当前日额×天数，「台账」按当日配置逐日扣 → 改过费率的月份三张表三个数；结算单 完全没有费用列 | DeviceDataFeeBillService.java:163-168；MerchantFinanceService.java:291-309 | open | — |
-| §10 结算与账单域（第四轮补审）#71 | — | 机具账单批量出账无事务，中途异常留半批；且全仓无作废/重算入口 | MachinePayeeBillService.java:81-102 | open | — |
-| §10 结算与账单域（第四轮补审）#72 | — | 平台资金恒等式（balance = Σflow） 无任何巡检 ；balance 允许为负，只有缺口告警 | PlatformFundService.java:313-378；DataConsistencyService 无此项 | open | — |
-| §10 结算与账单域（第四轮补审）#73 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | open | — |
+| §10 结算与账单域（第四轮补审）#60 | — | 锁序反转： order-pay→session:settle 与反向并存，同会话并发时双向 5s 超时、双方各抛 409 | SettlementConfirmDisputeService.java:87/94 vs DisputeService.java:362/463 | fixed | 锁序统一 session:settle→order-pay（runWithOrderLockOnly，Redisson 可重入） |
+| §10 结算与账单域（第四轮补审）#61 | — | 争议改单无幂等键， delta 按「当前目录价」重算，价格/券变动时重放会二次扣款 | SettlementConfirmDisputeService.java:211-217 | fixed | 货集与库中一致即早退，不 charge/不改行/不冲分账 |
+| §10 结算与账单域（第四轮补审）#62 | — | 月结重建锁 120s 无续租；并发 insert 无 DKE 兜底 → 整月回滚静默不出账 | MerchantSettlementBillService.java:84-105/118-121 | fixed | 月结重建锁加 LockHeartbeat；写入收口 ON CONFLICT 原子 upsert（PG 下 DKE 25P02 整月回滚） |
+| §10 结算与账单域（第四轮补审）#63 | — | CONFIRMED 月结单全仓无写入点 ， confirmed_at 无写入者 → 调整单链路在应用内不可达 | MerchantSettlementBillAdjustmentService.java:270；全仓仅读 | fixed | 新增 confirm()：权限+商户范围+金额二次确认+状态 CAS+审计（POST /{billNo}/confirm） |
+| §10 结算与账单域（第四轮补审）#64 | — | 部分退款重建剩余行时丢掉 activityId /行级活动折扣，后续改单按「当前活动」重定价 | SettlementPartialRefundMath.java:97-107 | fixed | 退款剩余行等比复制 activityId/activityDiscountCents（整数 HALF_UP） |
+| §10 结算与账单域（第四轮补审）#65 | — | 充值（recharge）缺金额上限，sweep/adjust 都有 → 备付门禁可被写成天文数字 | PlatformFundService.java:147-165 | fixed | recharge 套 MoneyLimits.MAX_PLATFORM_FLOW_CENTS |
+| §10 结算与账单域（第四轮补审）#66 | — | 收款账户可多户并存、结清时由操作人任选 → 可打给已被替换的旧卡 | SettlementPayeeService.java:149-193/241-285 | fixed | resolveForOffline 只认默认账户（换卡先 setDefault 留审计） |
+| §10 结算与账单域（第四轮补审）#68 | — | 流量费「月结账单」用当前日额×天数，「台账」按当日配置逐日扣 → 改过费率的月份三张表三个数；结算单 完全没有费用列 | DeviceDataFeeBillService.java:163-168；MerchantFinanceService.java:291-309 | fixed | 月结金额改读 merchant_fee_ledger DATA 台账合计；费用列与调整单 delta 口径留 V550 |
+| §10 结算与账单域（第四轮补审）#71 | — | 机具账单批量出账无事务，中途异常留半批；且全仓无作废/重算入口 | MachinePayeeBillService.java:81-102 | fixed | 逐柜 try/catch 不中断整批；新增 voidBill（SETTLED 不可作废）+ 作废行重出账 |
+| §10 结算与账单域（第四轮补审）#72 | — | 平台资金恒等式（balance = Σflow） 无任何巡检 ；balance 允许为负，只有缺口告警 | PlatformFundService.java:313-378；DataConsistencyService 无此项 | fixed | 新增 PLATFORM_FUND_IDENTITY 巡检（balance≠Σflow、负余额），仅巡检不自动修 |
+| §10 结算与账单域（第四轮补审）#73 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | fixed | 结清改状态 CAS + 商户范围校验；rerun 两道闸（全域账号 + confirmAll） |
 | §10 结算与账单域（第四轮补审）-74 | — | 四步，约 60 行 |  | open | — |
 | §10 结算与账单域（第四轮补审）-75 | — | 三步，顺序不能反 |  | open | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | open | — |
@@ -85,14 +85,14 @@
 | §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | open | — |
 | §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | open | — |
 | §11 仓库与补货域（第五轮补审）#85 | — | 报损/货值取 SKU 当前目录价，批次实际进价 unit_cost_cents 写而不用（全仓无读取方） | InventoryOpsService.java:113；WarehouseService.java:321 | open | — |
-| §12 前端资金类按钮（第五轮补审）#86 | — | 平台资金池「充值/归集/调整」提交即入账， 全文件无 ElMessageBox ；调整允许 0 且负向无上限 | PlatformFundView.vue:333/110（min -9999999） | open | — |
-| §12 前端资金类按钮（第五轮补审）#87 | — | 全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额 | OrderListView.vue:1227-1229、1376-1377 | open | — |
-| §12 前端资金类按钮（第五轮补审）#88 | — | 充值单退款 prompt 标题只带 orderId，行里明明有 amountCents | RechargeListView.vue:242 vs :72 | open | — |
-| §12 前端资金类按钮（第五轮补审）#92 | — | 补货员钱包「标记打款」无确认、无 loading、任意状态可再点；弹窗默认填满全部余额 | LineRoutesView.vue:229-232/612-620/639 | open | — |
-| §12 前端资金类按钮（第五轮补审）#93 | — | 租金账单作废确认不含金额（标记已付 含 金额，做得好）；行按钮无 disabled | DeviceRentalView.vue:487-490/447-456 | open | — |
-| §12 前端资金类按钮（第五轮补审）#94 | — | 场地租金/流量费账单：流量费「标记已付」与两类「作废」确认都不含上下文（单号/设备/账期/金额） | OrgSitesView.vue:1481/1496/1515 | open | — |
-| §12 前端资金类按钮（第五轮补审）#95 | — | 机具账单「出账」与「保存配置」无 loading； saveConfig 改分账 bps 双击即重复写 | MachinePayeeBillsView.vue:156-159/219-222 | open | — |
-| §12 前端资金类按钮（第五轮补审）#96 | — | 收款方「设默认收款账户」单击生效、无确认——改「钱打到哪个账户」只需两次点击；同页「停用」反而有确认 | SettlementPayeesView.vue:265-268/371-377 | open | — |
+| §12 前端资金类按钮（第五轮补审）#86 | — | 平台资金池「充值/归集/调整」提交即入账， 全文件无 ElMessageBox ；调整允许 0 且负向无上限 | PlatformFundView.vue:333/110（min -9999999） | fixed | 充值/归集/调整加确认（账户·金额·变动后余额·依据） |
+| §12 前端资金类按钮（第五轮补审）#87 | — | 全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额 | OrderListView.vue:1227-1229、1376-1377 | fixed | 全额退款确认带金额；按行退款加预估金额 |
+| §12 前端资金类按钮（第五轮补审）#88 | — | 充值单退款 prompt 标题只带 orderId，行里明明有 amountCents | RechargeListView.vue:242 vs :72 | fixed | 退款 prompt 补金额/用户/渠道 |
+| §12 前端资金类按钮（第五轮补审）#92 | — | 补货员钱包「标记打款」无确认、无 loading、任意状态可再点；弹窗默认填满全部余额 | LineRoutesView.vue:229-232/612-620/639 | fixed | 标记打款加确认+loading+行级 disabled |
+| §12 前端资金类按钮（第五轮补审）#93 | — | 租金账单作废确认不含金额（标记已付 含 金额，做得好）；行按钮无 disabled | DeviceRentalView.vue:487-490/447-456 | fixed | 作废确认补金额与后果；按钮按行 disabled |
+| §12 前端资金类按钮（第五轮补审）#94 | — | 场地租金/流量费账单：流量费「标记已付」与两类「作废」确认都不含上下文（单号/设备/账期/金额） | OrgSitesView.vue:1481/1496/1515 | fixed | 流量费/作废补点位/设备/账期/金额 |
+| §12 前端资金类按钮（第五轮补审）#95 | — | 机具账单「出账」与「保存配置」无 loading； saveConfig 改分账 bps 双击即重复写 | MachinePayeeBillsView.vue:156-159/219-222 | fixed | 出账/保存配置加 loading 与入口在途守卫 |
+| §12 前端资金类按钮（第五轮补审）#96 | — | 收款方「设默认收款账户」单击生效、无确认——改「钱打到哪个账户」只需两次点击；同页「停用」反而有确认 | SettlementPayeesView.vue:265-268/371-377 | fixed | 「设默认」加确认；两按钮 disabled |
 | §12 前端资金类按钮（第五轮补审）#97 | — | 商户端「申请提现」金额校验很完整，但校验通过 直接提交 ，没有「确认提现 ¥X 到 {账户}」的确认面 | WalletPage.vue:565-617 | open | — |
 | §12 前端资金类按钮（第五轮补审）-98 | — | 把「为什么」写进代码，而不是只写「做什么」 |  | open | — |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
