@@ -59,7 +59,8 @@ class SiteRentBillScopeTest {
                 mock(DistributedLockService.class),
                 mock(FeeBillMonthResolver.class),
                 mock(SettlementPayeeService.class),
-                merchantScopeService);
+                merchantScopeService,
+                null);
 
         SiteRentBill bill = new SiteRentBill();
         bill.setBillId(BILL_ID);
@@ -130,7 +131,7 @@ class SiteRentBillScopeTest {
                 billMapper, mock(SiteContractMapper.class), mock(SiteRentSplitRuleMapper.class),
                 mock(PermissionService.class), mock(AdminAuditService.class),
                 mock(DistributedLockService.class), monthResolver,
-                mock(SettlementPayeeService.class), merchantScopeService);
+                mock(SettlementPayeeService.class), merchantScopeService, null);
 
         java.util.Set<String> allowed = java.util.Set.of("DEV-MINE");
         when(merchantScopeService.allowedDeviceIds(OPERATOR)).thenReturn(allowed);
@@ -152,7 +153,7 @@ class SiteRentBillScopeTest {
                 billMapper, mock(SiteContractMapper.class), mock(SiteRentSplitRuleMapper.class),
                 mock(PermissionService.class), mock(AdminAuditService.class),
                 mock(DistributedLockService.class), monthResolver,
-                mock(SettlementPayeeService.class), merchantScopeService);
+                mock(SettlementPayeeService.class), merchantScopeService, null);
 
         when(merchantScopeService.allowedDeviceIds(OPERATOR)).thenReturn(java.util.Set.of());
 

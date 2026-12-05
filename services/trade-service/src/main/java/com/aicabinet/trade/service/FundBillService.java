@@ -540,9 +540,35 @@ public class FundBillService {
         return deviceIds.isEmpty() ? 0 : writeOffMapper.sumCostCentsByDeviceIdsBetween(deviceIds, start, end);
     }
 
-    /** 财务报表：历史日优先读固化快照 */
+    /**
+     * 财务报表：历史日优先读固化快照。
+     *
+     * <p>P1-25（2026-12-04）：<b>本方法原先完全没用 {@code operatorId}</b>，只做
+     * {@code findById(day)} —— 而日毛利锁是<b>全平台一份的全局键</b>（主键就是 {@code biz_date}）。
+     * 于是同一张 7/30 天折线里：「今天」按设备范围实时算、「历史日」读全平台快照，受限范围的运营
+     * 账号能<b>越权读到其他商户的营收/成本/毛利</b>，且趋势线在「今天」处断崖、报表本身不可用。
+     *
+     * <p><b>修法：受限范围不得读全局快照</b>（报告 §03 P1-25 建议的第一条）。返回 {@code null}
+     * 后，调用方 {@code FinanceReportService.buildDailyFinance} 会自动落到实时范围计算分支，
+     * 与同一报表「今天」的口径完全一致 ⇒ 既堵越权读，也让趋势线连续。
+     *
+     * <p><b>为什么守卫放在本方法而不是调用方</b>：这里是数据出口，任何调用方都受保护；
+     * 未来新增调用方不会因为忘了判范围而重新打开越权读。
+     *
+     * <p><b>判据与写入侧口径一致</b>：{@link #solidifyMargin} 用
+     * {@code merchantScopeService.isGlobalScope(operatorId)} 拒绝非全局范围固化（它的 javadoc 早就
+     * 写明「受限运营一按就把全平台 revenue/cogs 覆盖成自己那几台柜」）。读取侧必须用**同一个**
+     * API 判范围 —— 两侧各用各的（一边 {@code isGlobalScope}、一边 {@code allowedDeviceIds != null}）
+     * 迟早漂移。
+     *
+     * <p>代价：每次调用多一次范围查询（30 天窗口最多 30 次）。本方法只有这一个调用方、
+     * 且该查询很轻，优先保证边界正确。
+     */
     @Transactional(readOnly = true)
     public FinanceMarginLockDto marginForDay(Long operatorId, LocalDate day) {
+        if (!merchantScopeService.isGlobalScope(operatorId)) {
+            return null;
+        }
         return marginLockMapper.findById(day)
                 .map(l -> toLockDto(l, true))
                 .orElse(null);

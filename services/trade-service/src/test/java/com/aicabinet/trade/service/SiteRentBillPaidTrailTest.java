@@ -63,7 +63,7 @@ class SiteRentBillPaidTrailTest {
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
                 permissionService, auditService, distributedLockService, monthResolver,
-                settlementPayeeService, merchantScopeService);
+                settlementPayeeService, merchantScopeService, null);
         lenient().when(settlementPayeeService.resolveForOffline(41L, 42L, null, 3L, null))
                 .thenReturn(PAYEE);
         // lenient：部分负向用例（已作废/已付幂等）在状态检查阶段就返回，不会走到这些调用

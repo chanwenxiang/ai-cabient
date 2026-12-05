@@ -1939,4 +1939,75 @@ class DataConsistencyServiceTest {
         assertEquals("SALE_OK", saved.getExpectedValue());
         assertEquals("INVENTORY_FLAG", saved.getActualValue());
     }
+
+    // —— P1-7 次生风险：INT 金额列逼近上限 ————————————————————————————————
+
+    /**
+     * 🔴 P1-7 次生风险回归钉：某 INT 金额列越过阈值必须报出来。
+     *
+     * <p>报告 §03 P1-7 说「55 个 INT 金额列对聚合列是潜在溢出面」，但实测**真聚合列
+     * （gmv / total_sales / total_spent_cents）已全是 BIGINT** —— 54 个 INT 里没有一个是聚合列。
+     * 所以本规则不驱动改类型（{@code ALTER TYPE integer→bigint} 会重写整表 + 独占锁），
+     * 而是兜「未来有人把聚合值写进单笔列」这种误用。
+     */
+    @Test
+    void checkIntMoneyColumnOverflow_alertsWhenColumnNearsIntLimit() {
+        when(jdbcTemplate.queryForList(anyString()))
+                .thenReturn(
+                        List.of(Map.of("t", "cabinet_order", "c", "total_amount_cents")),
+                        List.of(Map.of("col_key", "cabinet_order.total_amount_cents", "mx", 200_000_000L)));
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+
+        service.checkIntMoneyColumnOverflow();
+
+        ArgumentCaptor<DataConsistencyRecord> captor =
+                ArgumentCaptor.forClass(DataConsistencyRecord.class);
+        verify(consistencyRepository).save(captor.capture());
+        DataConsistencyRecord saved = captor.getValue();
+        assertEquals("INT_MONEY_OVERFLOW", saved.getCheckType());
+        assertEquals("cabinet_order.total_amount_cents", saved.getCheckKey());
+        assertEquals("200000000", saved.getActualValue());
+    }
+
+    /** 未越阈值不得误报（否则巡检天天刷屏、真告警被淹没）。 */
+    @Test
+    void checkIntMoneyColumnOverflow_silentWhenBelowThreshold() {
+        when(jdbcTemplate.queryForList(anyString()))
+                .thenReturn(
+                        List.of(Map.of("t", "cabinet_order", "c", "total_amount_cents")),
+                        List.of(Map.of("col_key", "cabinet_order.total_amount_cents", "mx", 99_999_999L)));
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+
+        service.checkIntMoneyColumnOverflow();
+
+        verify(consistencyRepository, never()).save(any());
+    }
+
+    /** 动态扫描必须真的拼出 UNION ALL + MAX(ABS(...))：写死清单就失去了「覆盖未来新列」的意义。 */
+    @Test
+    void checkIntMoneyColumnOverflow_buildsUnionAllQuery() {
+        when(jdbcTemplate.queryForList(anyString()))
+                .thenReturn(
+                        List.of(
+                                Map.of("t", "cabinet_order", "c", "total_amount_cents"),
+                                Map.of("t", "user_account", "c", "balance_cents")),
+                        List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+
+        service.checkIntMoneyColumnOverflow();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(2)).queryForList(sqlCaptor.capture());
+        String unionSql = sqlCaptor.getAllValues().get(1);
+        assertTrue(unionSql.contains("UNION ALL"), "必须拼成一条 UNION ALL，避免 N 次往返");
+        assertTrue(unionSql.contains("MAX(ABS(total_amount_cents))"));
+        assertTrue(unionSql.contains("MAX(ABS(balance_cents))"));
+        assertTrue(unionSql.contains("information_schema") == false, "第二条查询不该再扫元数据");
+    }
 }

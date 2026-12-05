@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -15,6 +16,22 @@ import org.springframework.data.domain.Pageable;
 public interface UserInfoMapper extends BaseTradeMapper<UserInfo> {
 
     UserInfo findByIdForUpdateRaw(@Param("userId") Long userId);
+
+    /**
+     * P1-7：累计消费（**分**）原子累加 —— 与 {@code member.total_spent}（**元**）双写。
+     *
+     * <p><b>为什么用原子 SQL 而不是读改写</b>：本方法在 {@code onOrderPaid} 的
+     * {@code REQUIRES_NEW} 事务里被调用，同一用户可能有多笔订单并发回调；
+     * 读改写会丢更新，而 {@code total_spent_cents = total_spent_cents + ?} 交给 PG 行锁。
+     *
+     * <p><b>为什么写在 Mapper 而不是改实体</b>：{@code UserInfo} 实体刻意没有映射
+     * {@code total_spent_cents}（34 列里只有资料字段），给它加字段会让所有 {@code selectById}
+     * 多查一列、并让 {@code updateById} 有机会把它写回旧值。用一条定向 UPDATE 最小侵入。
+     */
+    @Update(
+            "UPDATE user_info SET total_spent_cents = total_spent_cents + #{deltaCents}"
+                    + " WHERE user_id = #{userId}")
+    int addTotalSpentCents(@Param("userId") Long userId, @Param("deltaCents") long deltaCents);
 
     default Optional<UserInfo> findByIdForUpdate(Long userId) {
         return Optional.ofNullable(findByIdForUpdateRaw(userId));

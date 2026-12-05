@@ -57,6 +57,38 @@ public class DataConsistencyService {
     private static final String INVENTORY_NO_LOT_LEDGER = "INVENTORY_NO_LOT_LEDGER";
     private static final String POINTS_BALANCE = "POINTS_BALANCE";
     private static final String POINTS_IDENTITY = "POINTS_IDENTITY";
+    /**
+     * P1-7：会员累计消费的两套真相对账。
+     *
+     * <p>{@code member.total_spent} 是 {@code DECIMAL(12,2)}「元」（{@code MemberService.onOrderPaid}
+     * 累加、{@code calculateMemberLevel} 判等级），{@code user_info.total_spent_cents} 是
+     * {@code BIGINT}「分」。报告 §03 P1-7 指出该分列「Java 侧零引用」，且
+     * DataConsistencyService 里 {@code total_spent} 出现 0 次 ⇒ 两列必然不等、且无人发现。
+     *
+     * <p>V546 已回填、{@code onOrderPaid} 已双写，本规则负责「之后不许再漂」。
+     * 判据只比两列（不重算订单），因为「累计消费 = Σ订单净额」还涉及退款/部分退的时序口径，
+     * 硬比会让巡检长期误报（报告 §18.3 的教训）—— 跨口径比对等 P1-24 定下 RevenueCaliber 再做。
+     */
+    private static final String MEMBER_TOTAL_SPENT = "MEMBER_TOTAL_SPENT";
+    /**
+     * P2 级观察项（P1-7 的次生风险）：INT 金额列逼近上限。
+     *
+     * <p>全库约 54 个金额列是 {@code integer}（上限 2,147,483,647 分 ≈ <b>2147 万元</b>）。
+     * 报告 §03 P1-7 判断「对聚合列是潜在溢出面」，但**实测否定了一半**：
+     * 真正的聚合列（{@code device_info.total_sales_cents} / {@code *_gmv_cents} /
+     * {@code user_info.total_spent_cents}）**已全部是 BIGINT**；54 个 INT 里没有一个是聚合列，
+     * 都是单笔交易金额（几百元）或配置单价（万元级），2147 万到不了。
+     *
+     * <p>所以本规则**不驱动改类型**（{@code ALTER TYPE integer→bigint} 在 PG 会重写整表 +
+     * 取 ACCESS EXCLUSIVE 锁，54 列散在 40+ 张表，为一个到不了的上限去锁核心交易表不划算），
+     * 而是**兜住「未来有人把聚合值写进单笔列」**这种误用：一旦某列真的逼近上限，
+     * 说明它被当成了累加器，那时再按需迁移。
+     */
+    private static final String INT_MONEY_OVERFLOW = "INT_MONEY_OVERFLOW";
+    /** 告警阈值：1 亿分 = 100 万元。取 INT 上限（2147 万元）的 1/21，留足迁移窗口。 */
+    private static final long INT_MONEY_WARN_CENTS = 100_000_000L;
+
+
     private static final String REVENUE_SPLIT_SUM = "REVENUE_SPLIT_SUM";
     private static final String REVENUE_SPLIT_MISSING = "REVENUE_SPLIT_MISSING";
     /** MA-270：已退款订单的分账毛额必须等于净额（冻结毛额 − refunded）。 */
@@ -240,6 +272,8 @@ public class DataConsistencyService {
             checkInventoryNoLotLedgerConsistency();
             checkPointsConsistency();
             checkPointsIdentityConsistency();
+            checkMemberTotalSpentConsistency();
+            checkIntMoneyColumnOverflow();
             checkCouponIssuedConsistency();
             checkCouponOverQuotaConsistency();
             checkWalletBalanceConsistency();
@@ -606,6 +640,106 @@ public class DataConsistencyService {
                     "累计积分 " + expected + " ≠ available+used+expired " + actual);
         }
         resolveStaleFailuresIfComplete(POINTS_IDENTITY, failing, rows.size());
+    }
+
+    /**
+     * P1-7：会员累计消费「两套真相」对账 —— {@code member.total_spent}（元）vs
+     * {@code user_info.total_spent_cents}（分）。
+     *
+     * <p>期望值取「元 × 100」，因为 {@code onOrderPaid} 的累加就是
+     * {@code BigDecimal.valueOf(paidAmountCents, 2)}（分 → 元），两侧同源、可逐行精确比对。
+     *
+     * <p><b>为什么不比「Σ订单净额」</b>：那要处理退款/部分退的时序（订单已退但退款回调未到、
+     * 结算与补缴两条路径的幂等），口径未定前硬比会让巡检长期误报 —— 正是报告 §18.3
+     * 「口径未实测支持就出结论」的教训。跨口径比对等 P1-24 的 RevenueCaliber 落地后再加。
+     */
+    void checkMemberTotalSpentConsistency() {
+        String sql = "SELECT m.member_id, "
+                + "round(COALESCE(m.total_spent, 0) * 100)::bigint AS expected, "
+                + "COALESCE(u.total_spent_cents, 0) AS calculated "
+                + "FROM member m "
+                + "JOIN user_info u ON u.user_id = m.user_id "
+                + "WHERE round(COALESCE(m.total_spent, 0) * 100)::bigint"
+                + " <> COALESCE(u.total_spent_cents, 0) "
+                + "LIMIT " + CHECK_BATCH;
+
+        Set<String> failing = new HashSet<>();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
+        for (Map<String, Object> row : rows) {
+            String memberId = String.valueOf(row.get("member_id"));
+            failing.add(memberId);
+            String expected = String.valueOf(row.get(EXPECTED));
+            String actual = String.valueOf(row.get("calculated"));
+            recordInconsistency(MEMBER_TOTAL_SPENT, "member",
+                    memberId, expected, actual,
+                    "累计消费（分）" + actual + " ≠ member.total_spent×100 " + expected
+                            + "（两套真相已漂移：onOrderPaid 双写与回填必须同时生效）");
+        }
+        resolveStaleFailuresIfComplete(MEMBER_TOTAL_SPENT, failing, rows.size());
+    }
+
+    /**
+     * P1-7 次生风险：INT 金额列逼近上限（详见 {@link #INT_MONEY_OVERFLOW} 的说明）。
+     *
+     * <p><b>为什么动态扫 {@code information_schema} 而不是写死清单</b>：写死清单 = fail-open
+     * （新增的 INT 金额列不会被覆盖），而这条规则的全部价值就在「覆盖未来」。
+     * 表名/列名来自库内元数据、且经 {@code ^[a-z0-9_]+$} 校验后才拼进 SQL，无注入面。
+     *
+     * <p><b>为什么一条 UNION ALL 而不是 N 条查询</b>：54 个独立 {@code SELECT MAX} 会跑 54 个
+     * 往返；拼成一条后 PG 一次规划、可并行。代价是语句较长，但只读、无锁。
+     *
+     * <p>阈值口径：{@code MAX(ABS(col))}，负值（冲正/红冲行）也纳入 —— 溢出与符号无关。
+     */
+    void checkIntMoneyColumnOverflow() {
+        List<Map<String, Object>> cols = jdbcTemplate.queryForList(
+                "SELECT c.table_name AS t, c.column_name AS c FROM information_schema.columns c "
+                        + "JOIN information_schema.tables tb ON tb.table_name = c.table_name"
+                        + " AND tb.table_schema = c.table_schema "
+                        + "WHERE c.table_schema = 'public' AND tb.table_type = 'BASE TABLE'"
+                        + " AND c.data_type = 'integer'"
+                        + " AND (c.column_name LIKE '%cents' OR c.column_name LIKE '%amount%') "
+                        + "ORDER BY c.table_name, c.column_name");
+
+        StringBuilder sql = new StringBuilder();
+        for (Map<String, Object> row : cols) {
+            String table = String.valueOf(row.get("t"));
+            String col = String.valueOf(row.get("c"));
+            // 元数据来自库内，但仍校验标识符形状 —— 拼接 SQL 时不接受任何非标识符字符
+            if (!table.matches("[a-z0-9_]+") || !col.matches("[a-z0-9_]+")) {
+                continue;
+            }
+            if (sql.length() > 0) {
+                sql.append(" UNION ALL ");
+            }
+            sql.append("SELECT '")
+                    .append(table)
+                    .append('.')
+                    .append(col)
+                    .append("' AS col_key, COALESCE(MAX(ABS(")
+                    .append(col)
+                    .append(")), 0)::bigint AS mx FROM ")
+                    .append(table);
+        }
+        if (sql.length() == 0) {
+            return;
+        }
+
+        Set<String> failing = new HashSet<>();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString());
+        for (Map<String, Object> row : rows) {
+            String colKey = String.valueOf(row.get("col_key"));
+            long max = ((Number) row.get("mx")).longValue();
+            if (max < INT_MONEY_WARN_CENTS) {
+                continue;
+            }
+            failing.add(colKey);
+            recordInconsistency(INT_MONEY_OVERFLOW, colKey.split("\\.")[0], colKey,
+                    "≤" + INT_MONEY_WARN_CENTS, String.valueOf(max),
+                    "INT 金额列已达 " + max + " 分（" + (max / 100) + " 元），"
+                            + "逼近 INT 上限 21.47 亿分 / 2147 万元。"
+                            + "该列被当成累加器了？先查写入侧，再决定是否迁移为 BIGINT");
+        }
+        resolveStaleFailuresIfComplete(INT_MONEY_OVERFLOW, failing, failing.size());
     }
 
     /**

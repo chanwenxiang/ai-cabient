@@ -5,6 +5,7 @@ import com.aicabinet.trade.mapper.MemberLevelRuleMapper;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +20,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -31,6 +33,7 @@ class MemberOnOrderPaidConcurrencyTest {
     @Mock private MemberLevelRuleMapper levelRuleRepository;
     @Mock private MemberPointsLogMapper pointsLogRepository;
     @Mock private RechargeOrderMapper rechargeOrderRepository;
+    @Mock private UserInfoMapper userInfoMapper;
     @Mock private DistributedLockService distributedLockService;
 
     private MemberService memberService;
@@ -38,7 +41,7 @@ class MemberOnOrderPaidConcurrencyTest {
     @BeforeEach
     void setUp() {
         memberService = new MemberService(memberRepository, levelRuleRepository, pointsLogRepository,
-                rechargeOrderRepository, distributedLockService, (invitee, inviter, order) -> null, null);
+                rechargeOrderRepository, userInfoMapper, distributedLockService, (invitee, inviter, order) -> null, null);
         ReflectionTestUtils.setField(memberService, "self", memberService);
     }
 
@@ -148,5 +151,60 @@ class MemberOnOrderPaidConcurrencyTest {
         memberService.onOrderPaid(10001L, 500, "O-1");
 
         verify(distributedLockService).unlock(MemberService.memberUserLockKey(10001L));
+    }
+
+    // —— P1-7：累计消费「元列 + 分列」双写 ————————————————————————————
+
+    /**
+     * 🔴 P1-7 回归钉：支付成功必须同时累加 {@code user_info.total_spent_cents}（分）。
+     *
+     * <p>缺陷形态：{@code member.total_spent}（元）在累加，而 {@code user_info.total_spent_cents}
+     * （分）**业务代码从未写过**（报告 §03 P1-7「Java 侧零引用」）⇒ 同名的累计消费在两个单位上
+     * 各存一份且必然不等，DataConsistencyService 里 {@code total_spent} 出现 0 次、无人发现。
+     *
+     * <p>断言的是**分**的原始值（1999），不是元 —— 传错单位是本条要防的第二类错误。
+     */
+    @Test
+    void onOrderPaid_dualWritesTotalSpentCents() {
+        when(distributedLockService.tryLock(MemberService.memberUserLockKey(10001L), 60L, 5L))
+                .thenReturn(true);
+        Member member = new Member();
+        member.setMemberId(1L);
+        member.setUserId(10001L);
+        member.setMemberLevel(MemberService.LEVEL_NORMAL);
+        member.setTotalSpent(java.math.BigDecimal.ZERO);
+        member.setOrderCount(0);
+        when(memberRepository.findByUserIdForUpdate(10001L)).thenReturn(Optional.of(member));
+        when(levelRuleRepository.findByLevelCode(MemberService.LEVEL_NORMAL)).thenReturn(Optional.empty());
+        when(pointsLogRepository.existsByMemberAndSource(1L, "ORDER", "O-1")).thenReturn(false);
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        memberService.onOrderPaid(10001L, 1999, "O-1");
+
+        verify(userInfoMapper).addTotalSpentCents(10001L, 1999L);
+    }
+
+    /**
+     * P1-7 幂等：同一订单重复回调**不得**再次累加分列。
+     *
+     * <p>判据与 {@code member.total_spent} 共用同一道闸（{@code points_log} 的 ORDER 行），
+     * 所以两条腿不会一条计了另一条没计。
+     */
+    @Test
+    void onOrderPaid_whenOrderAlreadyCounted_doesNotDualWriteCents() {
+        when(distributedLockService.tryLock(MemberService.memberUserLockKey(10001L), 60L, 5L))
+                .thenReturn(true);
+        Member member = new Member();
+        member.setMemberId(1L);
+        member.setUserId(10001L);
+        member.setMemberLevel(MemberService.LEVEL_NORMAL);
+        member.setTotalSpent(new java.math.BigDecimal("19.99"));
+        member.setOrderCount(1);
+        when(memberRepository.findByUserIdForUpdate(10001L)).thenReturn(Optional.of(member));
+        when(pointsLogRepository.existsByMemberAndSource(1L, "ORDER", "O-1")).thenReturn(true);
+
+        memberService.onOrderPaid(10001L, 1999, "O-1");
+
+        verify(userInfoMapper, never()).addTotalSpentCents(anyLong(), anyLong());
     }
 }

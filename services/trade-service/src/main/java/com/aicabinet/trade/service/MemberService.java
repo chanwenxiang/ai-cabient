@@ -7,6 +7,7 @@ import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberLevelRuleMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.support.InviteCodes;
 import com.aicabinet.common.dto.MemberLevelRuleDto;
 import org.slf4j.Logger;
@@ -57,6 +58,7 @@ public class MemberService {
     private final MemberLevelRuleMapper levelRuleRepository;
     private final MemberPointsLogMapper pointsLogRepository;
     private final RechargeOrderMapper rechargeOrderRepository;
+    private final UserInfoMapper userInfoMapper;
     private final DistributedLockService distributedLockService;
     private final FirstOrderInviteSettler inviteSettler;
     private final MemberService self;
@@ -65,6 +67,7 @@ public class MemberService {
                          MemberLevelRuleMapper levelRuleRepository,
                          MemberPointsLogMapper pointsLogRepository,
                          RechargeOrderMapper rechargeOrderRepository,
+                         UserInfoMapper userInfoMapper,
                          DistributedLockService distributedLockService,
                          FirstOrderInviteSettler inviteSettler,
                          @Lazy MemberService self) {
@@ -72,6 +75,7 @@ public class MemberService {
         this.levelRuleRepository = levelRuleRepository;
         this.pointsLogRepository = pointsLogRepository;
         this.rechargeOrderRepository = rechargeOrderRepository;
+        this.userInfoMapper = userInfoMapper;
         this.distributedLockService = distributedLockService;
         this.inviteSettler = inviteSettler;
         this.self = self;
@@ -79,6 +83,8 @@ public class MemberService {
 
     @Transactional
     public Member createMember(Long userId) {
+        // CONCURRENCY: runWithMemberUserLock(userId) —— Redis 分布式锁 member-user:<userId>（tryLock 60s/5s），
+        //   锁内 findByUserIdForUpdate 再取行锁；同一用户的并发建号只有一个能落行，其余读到已存在的行。
         return runWithMemberUserLock(userId, () -> {
             Member existing = memberRepository.findByUserIdForUpdate(userId).orElse(null);
             if (existing != null) {
@@ -98,26 +104,11 @@ public class MemberService {
         });
     }
 
-    @Transactional
-    public void updateMemberStats(Long memberId, BigDecimal orderAmount) {
-        Member preview = memberRepository.findById(memberId).orElse(null);
-        if (preview == null || preview.getUserId() == null) {
-            return;
-        }
-        runWithMemberUserLock(preview.getUserId(), () -> {
-            doUpdateMemberStats(memberId, orderAmount);
-            return null;
-        });
-    }
-
-    private void doUpdateMemberStats(Long memberId, BigDecimal orderAmount) {
-        Member member = memberRepository.findByIdForUpdate(memberId).orElse(null);
-        if (member == null) {
-            return;
-        }
-        applyMemberStatsDelta(member, orderAmount);
-        memberRepository.save(member);
-    }
+    // P1-7（2026-12-04）：原 `updateMemberStats(memberId, orderAmount)` 与 `doUpdateMemberStats`
+    // 已删除。它是 `onOrderPaid` 之前的旧入口，**生产代码零调用**（只有单测在测它），
+    // 且**没有 onOrderPaid 的幂等闸**（points_log 的 ORDER 行）—— 保留它等于留一个
+    // 「无幂等的累计消费入口」：同一单重放就会把 member.total_spent 与 order_count 双计。
+    // 如需按 memberId 累加，走 onOrderPaid（它带幂等 + 双写 user_info.total_spent_cents）。
 
     private void applyMemberStatsDelta(Member member, BigDecimal orderAmount) {
         member.setTotalSpent(member.getTotalSpent().add(orderAmount));
@@ -261,6 +252,15 @@ public class MemberService {
                 return null;
             }
             applyMemberStatsDelta(member, BigDecimal.valueOf(paidAmountCents, 2));
+            // P1-7：双写「分」列（user_info.total_spent_cents）。此前该列**业务代码从未写过**
+            // （报告 §03 P1-7「Java 侧零引用」），于是同名的累计消费在两个单位上各存一份且必然不等，
+            // 而 DataConsistencyService 里 total_spent 出现 0 次 —— 没有任何巡检会发现。
+            // 这里在**同一幂等闸之后**累加，与 member.total_spent 共享「该单已计入」的判据；
+            // 单位收敛（下线 DECIMAL）需要独立过渡期，不在本次改动内。
+            // 原子 SQL 而非读改写：本事务 REQUIRES_NEW 下可能与其他订单并发。
+            if (member.getUserId() != null) {
+                userInfoMapper.addTotalSpentCents(member.getUserId(), paidAmountCents);
+            }
             settleInviteRewardIfNeeded(member, orderId);
             memberRepository.save(member);
             self.earnPoints(member, paidAmountCents, orderId);

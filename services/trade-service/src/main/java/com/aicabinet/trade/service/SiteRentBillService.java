@@ -12,8 +12,10 @@ import com.aicabinet.trade.mapper.SiteRentBillMapper;
 import com.aicabinet.trade.mapper.SiteRentSplitRuleMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -41,6 +43,8 @@ public class SiteRentBillService {
     private final SettlementPayeeService settlementPayeeService;
     /** P1-27：租金账单带设备维度，读写两侧都必须过操作者设备范围。 */
     private final MerchantScopeService merchantScopeService;
+    /** 自注入：保证 generateOneContract 的 REQUIRES_NEW 经 Spring 代理生效（P1-26）。 */
+    private final SiteRentBillService self;
 
     public SiteRentBillService(SiteRentBillMapper billMapper,
                                SiteContractMapper contractMapper,
@@ -50,7 +54,8 @@ public class SiteRentBillService {
                                DistributedLockService distributedLockService,
                                FeeBillMonthResolver monthResolver,
                                SettlementPayeeService settlementPayeeService,
-                               MerchantScopeService merchantScopeService) {
+                               MerchantScopeService merchantScopeService,
+                               @Lazy SiteRentBillService self) {
         this.billMapper = billMapper;
         this.contractMapper = contractMapper;
         this.ruleMapper = ruleMapper;
@@ -60,6 +65,7 @@ public class SiteRentBillService {
         this.monthResolver = monthResolver;
         this.settlementPayeeService = settlementPayeeService;
         this.merchantScopeService = merchantScopeService;
+        this.self = self;
     }
 
     @Transactional(readOnly = true)
@@ -99,20 +105,58 @@ public class SiteRentBillService {
                 () -> doGenerateForContract(operatorId, contractId, month, true));
     }
 
-    @Transactional
+    /**
+     * P1-26（2026-12-04）：批量出账**刻意不加 {@code @Transactional}**。
+     *
+     * <p>原实现整个 for 循环跑在一个事务里 ⇒ 任一合同抛异常（{@code allocate} 的
+     * {@code Σfixed > base} 400、或 {@code runWithBillLock} 的 409 锁竞争）就**整批回滚**：
+     * 一处分账规则配错，全平台当月账单归零；而运营在「租金账单」页看到的是「本月没有账单」，
+     * 不是「出账失败」—— 只有 scheduled_task 一行 FAILED，没有任何合同级的失败线索。
+     *
+     * <p>修法：逐合同拆成独立事务（{@link #generateOneContract} 的 {@code REQUIRES_NEW}），
+     * 单条失败只跳过该合同并记失败清单，成功的照常落库。
+     *
+     * <p><b>返回语义不变</b>（仍只返回成功生成的账单），失败清单走日志 + 全批失败时抛异常，
+     * 不改 DTO ⇒ 不触发 {@code gen:api-types} 与前端改动。
+     */
     public List<SiteRentBillDto> generateForAllActive(Long operatorId, GenerateMonthlyFeeBillsRequest request) {
         permissionService.requirePermission(operatorId, "ops:org:edit");
         return generateAllInternal(operatorId, monthResolver.resolve(request == null ? null : request.billMonth()));
     }
 
-    /** 定时任务入口：无操作员鉴权。 */
-    @Transactional
+    /** 定时任务入口：无操作员鉴权。同样不加事务（见 {@link #generateForAllActive}）。 */
     public List<SiteRentBillDto> autoGenerate(String billMonthOrBlank) {
         return generateAllInternal(null, monthResolver.resolve(billMonthOrBlank));
     }
 
+    /**
+     * P1-26：单合同出账，**独立事务**（{@code REQUIRES_NEW}）。
+     *
+     * <p>必须经 {@code self.} 调用才走代理 —— 同类内直接调会让 {@code @Transactional} 失效，
+     * 独立事务就退化成「整批一个事务」，等于没修。
+     *
+     * <p>{@code strict=false}：批量出账时账期落在租期之外不报错（跳过即可），
+     * 与手动单条出账（{@link #generateForContract} 的 {@code strict=true}）刻意不同。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<SiteRentBillDto> generateOneContract(Long operatorId, Long contractId, String month) {
+        return runWithBillLock(contractId, month,
+                () -> doGenerateForContract(operatorId, contractId, month, false));
+    }
+
+    /**
+     * P1-26：逐合同出账，失败只跳过该合同。
+     *
+     * <p><b>409 锁竞争不算失败</b>：那意味着另一实例正在处理同一合同，它会出账，
+     * 本实例跳过即可（记 info 不记 error，否则告警会被正常的并发派发刷满）。
+     *
+     * <p><b>只有全批失败才抛异常</b>（让调度台记 FAILED）：部分成功时抛异常会让调度台
+     * 显示失败、但库里其实有一半账单已出，反而更误导。
+     */
     private List<SiteRentBillDto> generateAllInternal(Long operatorId, String month) {
         List<SiteRentBillDto> created = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        int attempted = 0;
         for (SiteContract c : contractMapper.findAllOrderByUpdatedDesc()) {
             if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(c.getStatus())
                     && !"EXPIRING".equalsIgnoreCase(c.getStatus())) {
@@ -121,10 +165,34 @@ public class SiteRentBillService {
             if (billMapper.countNonVoidByContractAndMonth(c.getContractId(), month) > 0) {
                 continue;
             }
-            created.addAll(runWithBillLock(c.getContractId(), month,
-                    () -> doGenerateForContract(operatorId, c.getContractId(), month, false)));
+            attempted++;
+            try {
+                created.addAll(self.generateOneContract(operatorId, c.getContractId(), month));
+            } catch (ResponseStatusException e) {
+                if (e.getStatusCode().value() == HttpStatus.CONFLICT.value()) {
+                    log.info("site rent bill lock busy, another instance handling contractId={} month={}",
+                            c.getContractId(), month);
+                    continue;
+                }
+                failures.add("contractId=" + c.getContractId() + ": " + e.getMessage());
+                log.warn("site rent bill generation failed contractId={} month={} reason={}",
+                        c.getContractId(), month, e.getMessage());
+            } catch (Exception e) {
+                failures.add("contractId=" + c.getContractId() + ": " + e.getMessage());
+                log.warn("site rent bill generation failed contractId={} month={}",
+                        c.getContractId(), month, e);
+            }
         }
-        log.info("site rent bills generated for month={} count={} operatorId={}", month, created.size(), operatorId);
+        if (!failures.isEmpty()) {
+            log.error("site rent bill generation partial failure month={} failed={}/{} details={}",
+                    month, failures.size(), attempted, failures);
+            if (created.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                        "场地租金批量出账全部失败（" + failures.size() + "/" + attempted + "）：" + failures);
+            }
+        }
+        log.info("site rent bills generated for month={} count={} attempted={} failed={} operatorId={}",
+                month, created.size(), attempted, failures.size(), operatorId);
         return created;
     }
 

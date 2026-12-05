@@ -5,6 +5,7 @@ import com.aicabinet.trade.mapper.MemberLevelRuleMapper;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +39,7 @@ class MemberOnOrderPaidInviteSettleTest {
     @Mock private MemberLevelRuleMapper levelRuleRepository;
     @Mock private MemberPointsLogMapper pointsLogRepository;
     @Mock private RechargeOrderMapper rechargeOrderRepository;
+    @Mock private UserInfoMapper userInfoMapper;
     @Mock private DistributedLockService distributedLockService;
     @Mock private FirstOrderInviteSettler inviteSettler;
 
@@ -46,7 +48,7 @@ class MemberOnOrderPaidInviteSettleTest {
     @BeforeEach
     void setUp() {
         memberService = new MemberService(memberRepository, levelRuleRepository, pointsLogRepository,
-                rechargeOrderRepository, distributedLockService, inviteSettler, null);
+                rechargeOrderRepository, userInfoMapper, distributedLockService, inviteSettler, null);
         ReflectionTestUtils.setField(memberService, "self", memberService);
         when(distributedLockService.tryLock(MemberService.memberUserLockKey(10001L), 60L, 5L))
                 .thenReturn(true);

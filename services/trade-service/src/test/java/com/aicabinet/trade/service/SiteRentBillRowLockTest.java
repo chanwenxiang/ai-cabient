@@ -43,7 +43,7 @@ class SiteRentBillRowLockTest {
     void setUp() {
         service = new SiteRentBillService(billMapper, contractMapper, ruleMapper,
                 permissionService, auditService, distributedLockService, monthResolver,
-                settlementPayeeService, merchantScopeService);
+                settlementPayeeService, merchantScopeService, null);
         lenient().when(settlementPayeeService.resolveForOffline(41L, 42L, null, 3L, null))
                 .thenReturn(new SettlementPayeeService.OfflinePayeeSnapshot(
                         41L, 42L, "收款方", "收款方", "****1234", "BANK"));

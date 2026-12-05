@@ -7,6 +7,7 @@ import com.aicabinet.trade.mapper.MemberLevelRuleMapper;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,7 @@ class MemberServiceDepositLevelTest {
     @Mock private MemberLevelRuleMapper levelRuleRepository;
     @Mock private MemberPointsLogMapper pointsLogRepository;
     @Mock private RechargeOrderMapper rechargeOrderRepository;
+    @Mock private UserInfoMapper userInfoMapper;
     @Mock private DistributedLockService distributedLockService;
     @Mock private AdminAuditService adminAuditService;
 
@@ -51,7 +53,7 @@ class MemberServiceDepositLevelTest {
     @BeforeEach
     void setUp() {
         memberService = new MemberService(memberRepository, levelRuleRepository, pointsLogRepository,
-                rechargeOrderRepository, distributedLockService, (invitee, inviter, order) -> null, null);
+                rechargeOrderRepository, userInfoMapper, distributedLockService, (invitee, inviter, order) -> null, null);
         ReflectionTestUtils.setField(memberService, "self", memberService);
     }
 

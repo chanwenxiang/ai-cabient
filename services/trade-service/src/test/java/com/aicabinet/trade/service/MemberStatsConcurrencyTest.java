@@ -5,6 +5,7 @@ import com.aicabinet.trade.mapper.MemberLevelRuleMapper;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +29,7 @@ class MemberStatsConcurrencyTest {
     @Mock private MemberLevelRuleMapper levelRuleRepository;
     @Mock private MemberPointsLogMapper pointsLogRepository;
     @Mock private RechargeOrderMapper rechargeOrderRepository;
+    @Mock private UserInfoMapper userInfoMapper;
     @Mock private DistributedLockService distributedLockService;
 
     private MemberService memberService;
@@ -35,7 +37,7 @@ class MemberStatsConcurrencyTest {
     @BeforeEach
     void setUp() {
         memberService = new MemberService(memberRepository, levelRuleRepository, pointsLogRepository,
-                rechargeOrderRepository, distributedLockService, (invitee, inviter, order) -> null, null);
+                rechargeOrderRepository, userInfoMapper, distributedLockService, (invitee, inviter, order) -> null, null);
     }
 
     @Test
@@ -62,26 +64,7 @@ class MemberStatsConcurrencyTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
 
-    @Test
-    void updateMemberStats_unlocksLockAfterSuccess() {
-        Member preview = new Member();
-        preview.setMemberId(10L);
-        preview.setUserId(202L);
-        when(memberRepository.findById(10L)).thenReturn(Optional.of(preview));
-        when(distributedLockService.tryLock(
-                MemberService.memberUserLockKey(202L), 60L, 5L))
-                .thenReturn(true);
-        Member locked = new Member();
-        locked.setMemberId(10L);
-        locked.setUserId(202L);
-        locked.setTotalSpent(BigDecimal.ZERO);
-        locked.setOrderCount(0);
-        locked.setMemberLevel(MemberService.LEVEL_NORMAL);
-        when(memberRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(locked));
-        when(levelRuleRepository.findByStatusOrderBySortorderAsc("ACTIVE")).thenReturn(java.util.List.of());
-
-        memberService.updateMemberStats(10L, BigDecimal.ONE);
-
-        verify(distributedLockService).unlock(MemberService.memberUserLockKey(202L));
-    }
+    // P1-7（2026-12-04）：原 updateMemberStats_unlocksLockAfterSuccess 用例已随
+    // MemberService.updateMemberStats 一起删除 —— 该入口是 onOrderPaid 之前的旧路径，
+    // 生产零调用且没有幂等闸（同一单重放会把累计消费双计）。铁律 62：删功能同步删钉住它的用例。
 }
