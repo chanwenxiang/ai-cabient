@@ -372,6 +372,11 @@ class OrderPaymentIdempotencyTest {
         order.setPayTradeNo(null);
         stubNetCharged("O-WX-BACKFILL", 500);
         when(paymentOperationRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        // P1-1（2026-12-05）：渠道响应必须**明确 SUCCESS** 才算退款成功。
+        // 原夹具没 stub createRefund ⇒ Mockito 默认返回 null ⇒ weChatRefundStatus(null)="UNKNOWN"，
+        // 而旧实现把 UNKNOWN 也当已退记账，这两条用例才能通过 —— 等于用「缺陷形态」当「成功夹具」。
+        when(weChatPayClient.createRefund(anyString(), anyString(), anyInt(), anyInt(), anyString()))
+                .thenReturn(successRefundResponse());
         when(paymentOperationRepository.findLatestGatewayTradeNoForCharge("O-WX-BACKFILL", "WECHAT"))
                 .thenReturn(Optional.of("WX-LEGACY-TXN"));
         when(cabinetOrderRepository.backfillPayTradeNoIfAbsent("O-WX-BACKFILL", "WX-LEGACY-TXN")).thenReturn(1);
@@ -390,6 +395,60 @@ class OrderPaymentIdempotencyTest {
         verify(weChatPayClient, times(1)).createRefund(
                 eq("O-WX-BACKFILL"), anyString(), eq(500), eq(500), anyString());
         verifyNoMoreInteractions(balanceLedgerService);
+    }
+
+    /**
+     * 🔴 P1-1 回归钉：渠道 2xx 但响应体**缺 status** ⇒ 不得记已退。
+     *
+     * <p>缺陷形态：{@code weChatRefundStatus} 对空响应返回 {@code UNKNOWN}，
+     * 而旧实现只排除 {@code ABNORMAL}/{@code PROCESSING}，UNKNOWN 落到
+     * {@code recordOperation(REFUND, COMPLETED)} + 累加 {@code refundedCents} + 发成功通知
+     * + 清查单痕迹 ⇒ <b>钱可能没退、账已退</b>，且痕迹被 FINALIZED 后巡检捞不到。
+     *
+     * <p>修后：UNKNOWN 落 {@code REFUND_PROCESSING} 痕迹（标签写明真实渠道值）+ 告警 +
+     * 抛 409 让调用方中止，**累计退款额不动**。
+     */
+    @Test
+    void refund_unknownChannelStatus_doesNotRecordRefund() {
+        service = new OrderPaymentService(
+                userInfoRepository,
+                payScoreService,
+                weChatPayClient,
+                alipayPayClient,
+                new WeChatPayProperties(true, "app", "mch", "notify", "v3key", "serial", "key", "cert", true),
+                new SecurityProperties(false),
+                paymentOperationRepository,
+                cabinetOrderRepository,
+                distributedLockService,
+                balanceLedgerService,
+                new CheckoutProperties(true, 2000),
+                sessionRepository,
+                null,
+                null,
+                null,
+                null,
+                null,
+                memberService,
+                null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        CabinetOrder order = order("O-WX-UNKNOWN", 10001L, 500, "WECHAT");
+        order.setPayTradeNo("WX-TXN-U");
+        stubOrderLock(order);
+        stubNetCharged("O-WX-UNKNOWN", 500);
+        when(paymentOperationRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        when(paymentOperationRepository.findCompletedPaymentOpsByOrderId("O-WX-UNKNOWN"))
+                .thenReturn(List.of(chargeOp("WECHAT", 500)));
+        // 2xx 但响应体没有 status 字段（网关替换/截断、或渠道返回未识别值）
+        when(weChatPayClient.createRefund(anyString(), anyString(), anyInt(), anyInt(), anyString()))
+                .thenReturn(com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode());
+
+        var ex = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.refundOrder(order, 500, "unknown status"));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals(0, order.getRefundedCents(),
+                "渠道状态 UNKNOWN 不得记已退（P1-1：钱可能没退）");
     }
 
     @Test
@@ -469,6 +528,9 @@ class OrderPaymentIdempotencyTest {
         stubOrderLock(order);
         stubNetCharged("O-COMBO-LEG", 1000);
         // 幂等键的金额段取「请求额与毛实扣的较小者」（MA-161 A2 重试稳定性），与净额同源
+        // P1-1：同上 —— 必须明确 SUCCESS，不能靠「null 响应被当已退」通过
+        when(weChatPayClient.createRefund(anyString(), anyString(), anyInt(), anyInt(), anyString()))
+                .thenReturn(successRefundResponse());
         when(paymentOperationRepository.chargedCompletedCents("O-COMBO-LEG")).thenReturn(1000);
         when(paymentOperationRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
         when(paymentOperationRepository.findCompletedPaymentOpsByOrderId("O-COMBO-LEG"))
@@ -555,5 +617,18 @@ class OrderPaymentIdempotencyTest {
         order.setTotalAmountCents(amountCents);
         order.setPayChannel(channel);
         return order;
+    }
+
+    /**
+     * P1-1：渠道退款**明确成功**的响应体。
+     *
+     * <p>{@code OrderPaymentService.weChatRefundStatus} 只认 {@code status} 字段；
+     * 缺失或未识别一律 {@code UNKNOWN}，而 P1-1 之后 UNKNOWN **不记账**。
+     * 所以「退款成功」的用例必须显式给 SUCCESS —— 不能再依赖 Mockito 默认返回 null。
+     */
+    private static com.fasterxml.jackson.databind.JsonNode successRefundResponse() {
+        return com.fasterxml.jackson.databind.node.JsonNodeFactory.instance
+                .objectNode()
+                .put("status", "SUCCESS");
     }
 }

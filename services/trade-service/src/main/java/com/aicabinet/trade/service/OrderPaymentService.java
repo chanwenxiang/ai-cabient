@@ -1196,9 +1196,14 @@ public class OrderPaymentService {
                 self.recordRefundInitiated(prep);
                 String refundStatus = executeLiveChannelRefund(prep);
                 if (!self.finalizeLiveOrderRefund(prep, refundStatus)) {
-                    if ("PROCESSING".equalsIgnoreCase(refundStatus)) {
+                    // P1-1（2026-12-05）：ABNORMAL 与「未确认」必须给不同出口。
+                    // 原实现只把 PROCESSING 归到「处理中」，UNKNOWN 落进 ABNORMAL 分支的
+                    // BAD_GATEWAY 文案「结果异常，已转人工核对」—— 运营会以为渠道明确失败、
+                    // 可以改走钱包/转账再退一笔，而实际是「不知道退没退」⇒ 可能退两笔。
+                    if (!isAbnormalRefundStatus(refundStatus)) {
                         throw new ResponseStatusException(HttpStatus.CONFLICT,
-                                "微信退款处理中，确认成功后再完成订单退款");
+                                "渠道退款状态未确认（status=" + refundStatus + "），已保留查单痕迹并告警；"
+                                        + "请勿重复发起，等退款对账收口后再完成订单退款");
                     }
                     // R20-1：渠道 ABNORMAL ⇒ 不记已退、不清痕迹、不回扣积分、不冲分账。
                     // 必须抛错让调用方中止（保持订单原状态），否则「钱没退成、单已 REFUNDED」。
@@ -1465,6 +1470,23 @@ public class OrderPaymentService {
             recordProcessingRefund(locked, prep);
             return false;
         }
+        // 🔴 P1-1（2026-12-05）：**白名单语义** —— 只有 SUCCESS 才记账。
+        //
+        // 原实现只把 ABNORMAL / PROCESSING 排除，其余全部落到下面的 recordOperation(REFUND, COMPLETED)
+        // + 累加 refundedCents + 发成功通知 + 清查单痕迹。而 weChatRefundStatus 对「响应体缺 status」
+        // 返回 "UNKNOWN"（网关替换/截断响应、或渠道返回未识别值时都会出现）⇒ **钱可能没退，账已退**，
+        // 且痕迹被 FINALIZED、后续巡检捞不到。
+        //
+        // 修法：UNKNOWN / 任何未识别值一律按「未确认」处理 —— 留 REFUND_PROCESSING 痕迹
+        // （标签写明真实渠道值，便于运营区分「微信说在处理」和「我们不知道」）+ 运营告警 +
+        // 交给 RefundRetryScheduler / WeChatRefundReconciler 查单收口，绝不在此记已退。
+        String normalizedStatus = channelRefundStatus == null ? "" : channelRefundStatus.trim();
+        if (!"SUCCESS".equalsIgnoreCase(normalizedStatus)) {
+            recordProcessingRefund(locked, prep,
+                    normalizedStatus.isEmpty() ? "UNKNOWN" : normalizedStatus);
+            alertRefundUncertain(locked, prep, normalizedStatus);
+            return false;
+        }
         String outRefundNo = deterministicRefundNo(prep.idemKey());
         String reason = channelRefundStatus != null && !channelRefundStatus.isBlank()
                 ? prep.reason() + " [refund:" + channelRefundStatus + "]"
@@ -1523,8 +1545,21 @@ public class OrderPaymentService {
     }
 
     private void recordProcessingRefund(CabinetOrder order, OrderRefundPrep prep) {
+        recordProcessingRefund(order, prep, "PROCESSING");
+    }
+
+    /**
+     * 落一笔「未确认」的退款痕迹（REFUND_PROCESSING），痕迹标签随渠道返回值区分。
+     *
+     * <p>P1-1（2026-12-05）：标签从固定 {@code PROCESSING} 改成参数，因为现在有两种
+     * 「没结论」：渠道明确回 {@code PROCESSING}（微信已受理、在退），和
+     * {@code UNKNOWN}（2xx 但响应体缺 {@code status}，被网关替换/截断，或返回未识别值）。
+     * 两者都要留在 PROCESSING 交对账收口，但**必须能区分** —— 否则运营看到
+     * {@code [refund:PROCESSING]} 会以为是"微信正常处理中"，而实际上我们根本不知道退没退。
+     */
+    private void recordProcessingRefund(CabinetOrder order, OrderRefundPrep prep, String statusLabel) {
         String key = prep.idemKey();
-        String reason = reasonOrDefault(prep.reason()) + " [refund:PROCESSING]";
+        String reason = reasonOrDefault(prep.reason()) + " [refund:" + statusLabel + "]";
         paymentOperationRepository.findByIdempotencyKey(key).ifPresentOrElse(existing -> {
             if ("REFUND_PROCESSING".equals(existing.getStatus())) {
                 paymentOperationRepository.touchProcessingRefund(existing.getOperationId(),
@@ -1629,6 +1664,34 @@ public class OrderPaymentService {
                             + "本地未记退款、未回扣积分、未冲减分账，请人工核对后再处置");
         } catch (Exception e) {
             log.warn("ops alert failed refund abnormal order={}", order.getOrderId(), e);
+        }
+    }
+
+    /**
+     * P1-1：渠道退款状态**未确认**（UNKNOWN 或任何未识别值）时的运营告警。
+     *
+     * <p>与 {@code alertRefundAbnormal} 的区别：ABNORMAL 是「渠道明确说退失败」，
+     * 运营可以直接改走别的路径；UNKNOWN 是「**我们不知道**退没退」——
+     * 此时**绝不能**让运营重复发起退款（可能退两笔），必须等对账查单收口。
+     * 所以告警文案要明确写「勿重复发起」。
+     */
+    private void alertRefundUncertain(CabinetOrder order, OrderRefundPrep prep, String rawStatus) {
+        log.error("channel refund status uncertain, refund NOT recorded order={} channel={} amount={} status={}",
+                prep.orderId(), prep.channel(), prep.channelRefundCents(), rawStatus);
+        if (opsAlertDispatcher == null) {
+            // 单测/裁剪装配下告警器可能为空；不能因此让退款路径 NPE（日志已记录）
+            return;
+        }
+        try {
+            opsAlertDispatcher.sendAfterCommit("CHANNEL_REFUND_STATUS_UNCERTAIN",
+                    "渠道退款状态未确认（未记已退，勿重复发起）",
+                    "orderId=" + order.getOrderId() + " channel=" + prep.channel()
+                            + " amount=" + prep.channelRefundCents() + " 分；渠道返回状态="
+                            + (rawStatus == null || rawStatus.isBlank() ? "(空/缺字段)" : rawStatus)
+                            + "。本地已留 REFUND_PROCESSING 痕迹、未记已退、未回扣积分、未冲减分账；"
+                            + "请等退款对账查单收口，**期间勿重复发起退款**（可能退两笔）");
+        } catch (Exception e) {
+            log.warn("ops alert failed refund uncertain order={}", order.getOrderId(), e);
         }
     }
 

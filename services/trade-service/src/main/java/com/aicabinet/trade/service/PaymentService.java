@@ -792,8 +792,34 @@ public class PaymentService {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "充值退款渠道结果未确认，已保留扣款并等待查单，禁止自动回补 order=" + orderId, e);
                 }
-                self.compensateRechargeRefundDebit(orderId, debit.refundCents(), debit.bonusRevokedCents(), reason);
-                throw e;
+                // 🔴 P1-2（2026-12-05）：支付宝分支**不得无条件回补余额**。
+                //
+                // 微信分支会 probeChannelRefundAccepted 区分 ACCEPTED / NOT_FOUND / UNKNOWN，
+                // UNKNOWN 时拒绝回补；而支付宝分支原来直接 compensateRechargeRefundDebit 后抛错。
+                // 偏偏 probeChannelRefundAccepted 对支付宝**固定返回 UNKNOWN**（未接
+                // alipay.trade.fastpay.refund.query）—— 于是「支付宝退款请求超时/连接中断但渠道已受理」时，
+                // 用户同时拿到渠道退款与钱包余额回补，形成**双倍资金**，且 refunded_cents 不动。
+                //
+                // 修法（与微信 UNKNOWN 分支同款）：保留扣款、不记已退、转人工核对 + 告警。
+                // 取舍：若渠道**确实没受理**，用户会短暂处于「钱扣着没退回」—— 这比双倍资金好：
+                // 前者由运营核对后一键补回即可收敛，后者是真实资损且难追回。
+                // 具备支付宝查单能力后，本分支应改为与微信三路探测同构。
+                log.error("alipay recharge refund status uncertain, keep debit for manual review"
+                        + " order={} amount={} cause={}", orderId, debit.refundCents(), e.toString());
+                if (opsAlertDispatcher != null) {
+                    try {
+                        opsAlertDispatcher.sendAfterCommit("ALIPAY_RECHARGE_REFUND_UNCERTAIN",
+                                "支付宝充值退款结果未确认（已保留扣款）",
+                                "orderId=" + orderId + " amount=" + debit.refundCents() + " 分；渠道异常="
+                                        + e.getMessage() + "。支付宝无查单能力（未接 "
+                                        + "alipay.trade.fastpay.refund.query），本地**未回补余额、未记已退**；"
+                                        + "请到支付宝商户后台核对后再处置，**勿重复发起退款**");
+                    } catch (Exception alertEx) {
+                        log.warn("ops alert failed alipay refund uncertain order={}", orderId, alertEx);
+                    }
+                }
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "支付宝充值退款结果未确认，已保留扣款并转人工核对，禁止自动回补 order=" + orderId, e);
             }
             if ("PROCESSING".equalsIgnoreCase(status)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -1098,7 +1124,38 @@ public class PaymentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.ORDER_NOT_PAID);
         }
         int already = Math.max(0, order.getRefundedCents());
-        order.setRefundedCents(already + refundCents);
+        // 🔴 P1-4（2026-12-05）：**本方法必须自己带上限断言**。
+        //
+        // 原实现只做加法。「可退额 = 面额 − 已退」的校验在 prepareChannelPartialRefund 里，
+        // 而那是在**渠道调用之前**的另一个事务：两笔退款并发（各 600 / 面额 1000）时各自
+        // prepare 都看到 already=0、refundable=1000 ⇒ 都放行 ⇒ 渠道都退成功 ⇒ 本方法各 +600
+        // ⇒ refunded_cents=1200 > 面额 1000，后续对账与「退款未推进」巡检全部失真。
+        //
+        // 修法：在 FOR UPDATE 内**封顶**。为什么封顶而不是抛异常：走到这里渠道**钱已经退出去了**，
+        // 抛异常只会让本地记不上账 ⇒ 「渠道已退、本地未记」更糟。封顶保证账实不超面额，
+        // 超额部分（overflow）靠告警交人工追。
+        int cap = Math.max(0, order.getAmountCents());
+        int next = already + refundCents;
+        if (next > cap) {
+            int overflow = next - cap;
+            log.error("channel refund exceeds order amount, capping refunded_cents order={}"
+                            + " already={} add={} cap={} overflow={}",
+                    orderId, already, refundCents, cap, overflow);
+            if (opsAlertDispatcher != null) {
+                try {
+                    opsAlertDispatcher.sendAfterCommit("CHANNEL_REFUND_EXCEEDS_ORDER_AMOUNT",
+                            "渠道退款超订单面额（本地已封顶）",
+                            "orderId=" + orderId + " 已退=" + already + " 本次=" + refundCents
+                                    + " 面额=" + cap + " 超额=" + overflow
+                                    + " 分。渠道已实际退款、本地 refunded_cents 已封顶到面额；"
+                                    + "请核对渠道流水后人工处置超额部分（勿再发起退款）");
+                } catch (Exception alertEx) {
+                    log.warn("ops alert failed refund overflow order={}", orderId, alertEx);
+                }
+            }
+            next = cap;
+        }
+        order.setRefundedCents(next);
         if (order.getRefundedCents() >= order.getAmountCents()) {
             order.setStatus("REFUNDED");
             order.setRefundedAt(Instant.now());

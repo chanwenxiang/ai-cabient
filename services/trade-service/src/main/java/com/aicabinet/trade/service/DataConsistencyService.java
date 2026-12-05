@@ -1622,7 +1622,6 @@ public class DataConsistencyService {
     }
 
     /** 人工修复入口：ORDER_AMOUNT / INVENTORY_* / 行金额 / 券核销 / 支付多收 可修（积分两类只巡检）。 */
-    @Transactional
     public boolean fixInconsistency(Long operatorId, Long recordId) {
         return self.fixInconsistencyDetailed(operatorId, recordId).fixed();
     }
@@ -1633,8 +1632,23 @@ public class DataConsistencyService {
      * <p>MA-116：修复链会直改订单头金额、清券、并触发<b>真实退款</b>，此前连操作者都没有——
      * 修错了无法回答「谁按了修复」。现在 operatorId 从 Controller 透传，成功后写
      * {@code admin_audit_log(action=CONSISTENCY_FIX)}，detail 带 checkType/checkKey/结果。
+     *
+     * <p>🔴 P1-3（2026-12-05）：<b>本方法与其 {@code fixInconsistency} 均刻意不加 {@code @Transactional}</b>。
+     *
+     * <p>原实现两者都带，而方法注释早就写着「事务外退款」—— 实际上 {@code doRefundOutsideTx}
+     * 跑在外层事务**之内**：{@code refundOrder} 刻意设计为无外层长期事务，被包住后订单行锁与
+     * DB 连接横跨整个渠道 HTTP。更糟的是 {@code applyFixInTx} / {@code markFixedInTx} 都是
+     * {@code REQUIRES_NEW}（先独立提交），而退款流水挂在外层未提交事务里 ⇒ 外层一旦提交失败，
+     * 就是「钱已退、payment_operation 无 COMPLETED 流水、一致性记录却已是 FIXED」——
+     * 该记录再不会被巡检或人工重放。
+     *
+     * <p>去掉外层事务后即与 {@code chargeOrder/refundOrder} 同构的三段式：
+     * {@code applyFixInTx}（REQUIRES_NEW 提交）→ <b>事务外退款</b> → {@code markFixedInTx}（REQUIRES_NEW）。
+     * 退款链内部的原子性由 {@code refundOrder} / {@code adjustSplitAfterPartialRefund} 各自的
+     * {@code @Transactional} 保证，不依赖这层外层事务。
+     *
+     * <p>{@code runWithConsistencyRecordLock} 是分布式锁（非事务），去掉注解不影响互斥。
      */
-    @Transactional
     public FixOutcome fixInconsistencyDetailed(Long operatorId, Long recordId) {
         return runWithConsistencyRecordLock(recordId, () -> doFixInconsistencyDetailed(operatorId, recordId));
     }

@@ -34,6 +34,8 @@ import lombok.Setter;
 @Setter
 public class WeChatProfitSharingService {
     private static final String WECHAT_SUBMITTED = "WECHAT_SUBMITTED";
+    /** 渠道**明确**拒绝/关闭且有 fail_reason 时的终态。P1-5 起只由查单结论写入（提交异常不再直接落到这里）。 */
+    private static final String WECHAT_FAILED = "WECHAT_FAILED";
     private static final String LEDGER_ONLY = "LEDGER_ONLY";
     private static final String VOIDED = "VOIDED";
 
@@ -100,8 +102,69 @@ public class WeChatProfitSharingService {
             JsonNode resp = weChatPayV3Client.post("/v3/profitsharing/orders", prep.body());
             return self.finalizeSubmitted(prep.split(), prep.wxTransactionId(), resp.path("order_id").asText());
         } catch (Exception e) {
-            return self.finalizeFailed(prep.split(), prep.wxTransactionId(), e);
+            // 🔴 P1-5（2026-12-05）：**结果不确定 ≠ 失败**。
+            //
+            // 原实现一律 finalizeFailed 落 WECHAT_FAILED。但 post 的异常覆盖了三类语义完全不同的情况：
+            // ① 4xx 业务拒绝（确定失败）；② 超时/5xx/连接中断（**微信可能已受理，只是没拿到响应**）。
+            // 全落失败会造成：运营看到「失败」改走钱包/转账再付一笔 ⇒ **重复出资**；
+            // 且重试时同一 out_order_no 会收到「订单已存在」，再落一次失败 ⇒ 永久卡在 FAILED。
+            //
+            // 修法：先查单定状态；查不到就**保持原状态**（不落失败终态）+ 写原因 + 告警，交对账收口。
+            return self.resolveSubmitUncertainty(prep, e);
         }
+    }
+
+    /**
+     * P1-5：提交异常后的收口 —— 先查单，查不到结论就保持原状态。
+     *
+     * <p>为什么用 {@link #refreshSplitStatus} 而不是自己判断异常类型：
+     * {@code applyRemoteState} 的状态映射是可靠且保守的（{@code FINISHED}/{@code PROCESSING} →
+     * WECHAT_SUBMITTED、{@code CLOSED}+fail_reason → WECHAT_FAILED、**未知 state 不改状态**）；
+     * 而按异常类型判断区分不了「网关 502 但微信已受理」这种情况。
+     *
+     * <p>查单本身失败时 {@code refreshSplitStatus} 只调 {@code persistFailureReason}
+     * （只改原因、不改状态），正是我们要的。
+     */
+    public OrderRevenueSplit resolveSubmitUncertainty(PreparedSubmission prep, Exception cause) {
+        OrderRevenueSplit queried = null;
+        try {
+            queried = self.refreshSplitStatus(prep.split());
+        } catch (Exception qe) {
+            log.warn("profit sharing query after submit failure also failed splitId={}",
+                    prep.split().getSplitId(), qe);
+        }
+        if (queried != null) {
+            String status = queried.getStatus();
+            if (WECHAT_SUBMITTED.equals(status) || "SUCCESS".equalsIgnoreCase(status)
+                    || WECHAT_FAILED.equalsIgnoreCase(status)) {
+                // 查单给出了确定结论（已提交 / 明确失败），直接采信
+                log.info("profit sharing submit uncertainty resolved by query splitId={} status={}",
+                        queried.getSplitId(), status);
+                return queried;
+            }
+        }
+        return self.markSubmitUncertain(prep, cause);
+    }
+
+    /**
+     * P1-5：把「提交结果未确认」落成**非终态** + 原因标记，绝不写 WECHAT_FAILED。
+     *
+     * <p>状态保持调用前的值（{@code ACCRUED} 之类），由分账对账任务继续查单推进；
+     * {@code failure_reason} 写明「未确认」而不是「失败」，避免运营按失败处置。
+     */
+    @Transactional
+    public OrderRevenueSplit markSubmitUncertain(PreparedSubmission prep, Exception cause) {
+        OrderRevenueSplit fresh = splitRepository.findById(prep.split().getSplitId()).orElse(prep.split());
+        if (WECHAT_FAILED.equals(fresh.getStatus()) || VOIDED.equalsIgnoreCase(fresh.getStatus())) {
+            return fresh;
+        }
+        fresh.setWechatTransactionId(prep.wxTransactionId());
+        fresh.setFailureReason(truncate("分账提交结果未确认（" + cause.getMessage()
+                + "）：微信可能已受理，已交分账对账查单收口，**勿按失败处置或重复出资**"));
+        splitRepository.save(fresh);
+        log.error("wechat profit sharing submit UNCERTAIN (NOT failed) splitId={} orderId={} cause={}",
+                fresh.getSplitId(), fresh.getOrderId(), cause.toString());
+        return fresh;
     }
 
     /** tx1：校验、短路、持久化 out_order_no、组装请求体。 */
@@ -234,7 +297,7 @@ public class WeChatProfitSharingService {
     @Transactional
     public OrderRevenueSplit finalizeFailed(OrderRevenueSplit prep, String wxTransactionId, Exception cause) {
         OrderRevenueSplit fresh = splitRepository.findById(prep.getSplitId()).orElse(prep);
-        fresh.setStatus("WECHAT_FAILED");
+        fresh.setStatus(WECHAT_FAILED);
         fresh.setWechatTransactionId(wxTransactionId);
         fresh.setFailureReason(truncate(cause.getMessage()));
         log.warn("wechat profit sharing failed splitId={}", fresh.getSplitId(), cause);
@@ -648,7 +711,7 @@ public class WeChatProfitSharingService {
             }
             case "CLOSED" -> {
                 if (failReason != null && !failReason.isBlank()) {
-                    split.setStatus("WECHAT_FAILED");
+                    split.setStatus(WECHAT_FAILED);
                     split.setFailureReason(truncate(failReason));
                 } else {
                     split.setStatus(WECHAT_SUBMITTED);
