@@ -5472,7 +5472,49 @@
       ],
       "notAdopted": []
     }
-  ],
+  ,
+    {
+      "commit": "eadae3f2",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§04#13 2FA 密码 step-up / §04#24 CORS 空串归一化 / §05#37 openExternal 协议白名单",
+          "files": [
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/TwoFactorCodeRequest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsTwoFactorService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRbacController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/config/CorsProperties.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsTwoFactorServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsTwoFactorConcurrencyTest.java",
+            "clients/admin-vue/src/views/profile/ProfileView.vue",
+            "clients/admin-vue/src/views/system/DevOpsHubView.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "eadae3f2",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§04#13 2FA 密码 step-up / §04#24 CORS 空串归一化 / §05#37 openExternal 协议白名单",
+          "files": [
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/TwoFactorCodeRequest.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsTwoFactorService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRbacController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/config/CorsProperties.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsTwoFactorServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsTwoFactorConcurrencyTest.java",
+            "clients/admin-vue/src/views/profile/ProfileView.vue",
+            "clients/admin-vue/src/views/system/DevOpsHubView.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
+    }],
   "unregisteredAllowlist": [
     {
       "commit": "34bf959b",
