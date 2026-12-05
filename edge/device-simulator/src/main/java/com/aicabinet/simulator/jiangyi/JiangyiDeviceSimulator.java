@@ -243,7 +243,7 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
                 body().put("deviceSn", deviceSn), false);
         JsonNode data = resp.path("data");
         if (resp.path("status").asInt() != 200 || data.path("token").asText("").isBlank()) {
-            throw new IllegalStateException("取 token 失败：" + resp);
+            throw new IllegalStateException("取 token 失败：status=" + resp.path("status").asInt() + " " + maskSecret(resp.toString()));
         }
         this.token = data.path("token").asText();
         this.identifier = data.path("identifier").asText("");
@@ -266,7 +266,7 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
                 .connectTimeout(Duration.ofSeconds(10))
                 .buildAsync(uri, this)
                 .get();
-        log("WS 已连接 " + uri);
+        log("WS 已连接 " + maskSecret(uri.toString()));
     }
 
     private JsonNode post(String path, ObjectNode body) throws Exception {
@@ -284,7 +284,7 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
         }
         HttpResponse<String> resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         JsonNode node = MAPPER.readTree(resp.body() == null || resp.body().isBlank() ? "{}" : resp.body());
-        log("POST " + path + " → " + resp.statusCode() + " " + resp.body());
+        log("POST " + path + " → " + resp.statusCode() + " " + maskSecret(resp.body()));
         return node;
     }
 
@@ -360,4 +360,18 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
         log("WS 错误：" + error.getMessage());
         keepAlive.countDown();
     }
+    /**
+     * §09#55（2026-12-06）：token TTL 7 天且单因子可换，任何 stdout 输出都脱敏——
+     * 原 WS 日志带完整 ?token=、POST 日志打完整响应体，取 token 失败时整个 JSON 进异常消息。
+     * 这里只保留前 8 位便于联调对照（与审计建议一致），其余截断。
+     */
+    private static String maskSecret(String text) {
+        if (text == null) {
+            return null;
+        }
+        String masked = text.replaceAll("(token=)([A-Za-z0-9._-]{8})[A-Za-z0-9._-]*", "$1$2…");
+        masked = masked.replaceAll("(\"token\"\\s*:\\s*\")([A-Za-z0-9._-]{8})[A-Za-z0-9._-]*", "$1$2…");
+        return masked;
+    }
+
 }
