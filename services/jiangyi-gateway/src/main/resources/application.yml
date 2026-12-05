@@ -23,7 +23,9 @@ aicabinet:
   internal-api:
     # trade → gateway 转发（如开门指令）经 InternalApiAuthInterceptor 校验同一把 key
     key: ${INTERNAL_API_KEY:dev-internal-key-change-me}
+    # P1-11：空=拒绝（缺省 deny）；逃生阀见 allow-any-source
     allowed-cidrs: ${INTERNAL_API_ALLOWED_CIDRS:}
+    allow-any-source: ${INTERNAL_API_ALLOW_ANY_SOURCE:false}
     trusted-proxy-cidrs: ${INTERNAL_API_TRUSTED_PROXY_CIDRS:}
   trade-service:
     url: ${AICABINET_TRADE_SERVICE_URL:http://localhost:8080}

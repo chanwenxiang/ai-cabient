@@ -34,8 +34,23 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
             response.setStatus(HttpStatus.UNAUTHORIZED.value());
             return false;
         }
-        if (internalApiProperties.hasCidrRestriction()
-                && !CidrAllowlist.isAllowed(resolveClientIp(request), internalApiProperties.allowedCidrList())) {
+        // 🔴 P1-11（2026-12-05）：来源白名单**缺省 deny**。
+        //
+        // 原实现是 `hasCidrRestriction() && !isAllowed(...)` —— 未配置 CIDR 时整条判据短路放行，
+        // 只校验 key。而 dev 的默认 key 就写在本仓库的 application.yml 与 infra/.env 里
+        // （`dev-internal-key-change-me`），于是「默认 key + 空 CIDR」= **任意 IP 可调内部面**：
+        // 开门、重启、模型下发、把 OPENING 单置 FAILED 并释放预授权、读任意设备视频。
+        // 任一服务的 key 泄露即横向打通全部内部面。
+        //
+        // 现在：没配 CIDR 就拒绝，除非显式 allow-any-source（本地联调逃生阀，prod/staging 由启动校验拦）。
+        if (!internalApiProperties.hasCidrRestriction()) {
+            if (!internalApiProperties.allowAnySource()) {
+                response.setStatus(HttpStatus.FORBIDDEN.value());
+                return false;
+            }
+            return true;
+        }
+        if (!CidrAllowlist.isAllowed(resolveClientIp(request), internalApiProperties.allowedCidrList())) {
             response.setStatus(HttpStatus.FORBIDDEN.value());
             return false;
         }

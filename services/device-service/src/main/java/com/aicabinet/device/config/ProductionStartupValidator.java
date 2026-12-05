@@ -32,6 +32,12 @@ public class ProductionStartupValidator {
             return;
         }
         requireSecret(internalApiProperties.key(), DEV_INTERNAL_KEY, "INTERNAL_API_KEY");
+        // P1-11：生产/预发禁止「允许任意来源」的逃生阀（只该用于本地联调/CI）
+        if ((isProdProfile() || isStagingProfile()) && internalApiProperties.allowAnySource()) {
+            throw new IllegalStateException(
+                    "Production/staging forbids INTERNAL_API_ALLOW_ANY_SOURCE=true for device-service "
+                            + "(it would accept /internal/** from any source IP with a valid key)");
+        }
         if (isProdProfile() && !internalApiProperties.hasCidrRestriction()) {
             throw new IllegalStateException(
                     "Production requires INTERNAL_API_ALLOWED_CIDRS for device-service /internal/**");

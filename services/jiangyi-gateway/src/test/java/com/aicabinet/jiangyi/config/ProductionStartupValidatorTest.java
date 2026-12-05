@@ -6,6 +6,7 @@ import org.springframework.core.env.Environment;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -26,13 +27,31 @@ class ProductionStartupValidatorTest {
         SingleInstanceGuard guard = mock(SingleInstanceGuard.class);
         when(guard.acquire()).thenReturn(true);
         return new ProductionStartupValidator(environment,
-                new InternalApiProperties(internalKey, cidrs, ""), jwtSecret, guard);
+                new InternalApiProperties(internalKey, cidrs, "", false), jwtSecret, guard);
     }
 
     @Test
     void prodRejectsDevDefaultInternalApiKey() {
         assertThrows(IllegalStateException.class,
                 () -> build("prod", "dev-internal-key-change-me", "172.16.0.0/12", STRONG_JWT).validate());
+    }
+
+    /**
+     * 🔴 P1-11：生产/预发**禁止**「允许任意来源」逃生阀。
+     *
+     * <p>它是给本地联调/CI 用的（容器网段不可预知）；一旦在生产开启，等于把
+     * 「默认 key + 空 CIDR」的老问题原样装回去 —— 而那条路正是 P1-11 要堵的。
+     */
+    @Test
+    void prodRejectsAllowAnySourceEscapeHatch() {
+        Environment environment = mock(Environment.class);
+        when(environment.getActiveProfiles()).thenReturn(new String[] { "prod" });
+        SingleInstanceGuard guard = mock(SingleInstanceGuard.class);
+        when(guard.acquire()).thenReturn(true);
+        ProductionStartupValidator validator = new ProductionStartupValidator(environment,
+                new InternalApiProperties(STRONG_KEY, "172.16.0.0/12", "", true), STRONG_JWT, guard);
+        IllegalStateException ex = assertThrows(IllegalStateException.class, validator::validate);
+        assertTrue(ex.getMessage().contains("ALLOW_ANY_SOURCE"), "拒绝原因须点名该开关");
     }
 
     @Test

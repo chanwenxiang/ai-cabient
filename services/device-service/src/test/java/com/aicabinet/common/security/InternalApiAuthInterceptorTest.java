@@ -20,7 +20,7 @@ class InternalApiAuthInterceptorTest {
     private final MockHttpServletResponse response = new MockHttpServletResponse();
 
     private static InternalApiProperties props(String allowedCidrs, String trustedProxyCidrs) {
-        return new InternalApiProperties("test-key", allowedCidrs, trustedProxyCidrs);
+        return new InternalApiProperties("test-key", allowedCidrs, trustedProxyCidrs, false);
     }
 
     private boolean preHandle(InternalApiProperties properties, MockHttpServletRequest request) {
@@ -40,10 +40,35 @@ class InternalApiAuthInterceptorTest {
         return request;
     }
 
+    /**
+     * 🔴 P1-11：**未配置 CIDR 必须拒绝**（而不是「只校验 key」）。
+     *
+     * 旧语义下「默认 key + 空 CIDR」= 任意 IP 可调内部面：开门、重启、模型下发、
+     * 把 OPENING 单置 FAILED 释放预授权、读任意设备视频。而默认 key 就写在本仓库里。
+     */
     @Test
-    void withoutCidrRestrictionHeaderOnlyCheckApplies() {
-        assertTrue(preHandle(props(null, null), request("8.8.8.8", null, null)));
-        assertTrue(preHandle(props("", ""), request("10.1.2.3", "anything", null)));
+    void withoutCidrRestriction_deniedByDefault() {
+        assertFalse(preHandle(props(null, null), request("8.8.8.8", null, null)));
+        assertEquals(HttpStatus.FORBIDDEN.value(), response.getStatus());
+    }
+
+    /** 显式逃生阀（本地联调/CI）：allow-any-source=true 时才恢复「只校验 key」。 */
+    @Test
+    void withoutCidrRestriction_allowedOnlyWhenExplicitlyAllowed() {
+        InternalApiProperties anySource =
+                new InternalApiProperties("test-key", null, null, true);
+        assertTrue(preHandle(anySource, request("8.8.8.8", null, null)));
+        // 空字符串与 null 等价（都不是有效白名单）
+        InternalApiProperties emptyAny =
+                new InternalApiProperties("test-key", "", "", true);
+        assertTrue(preHandle(emptyAny, request("10.1.2.3", "anything", null)));
+    }
+
+    /** 配了 CIDR 但来源不在白名单 ⇒ 仍拒绝（缺省 deny 不得放松已配置的白名单）。 */
+    @Test
+    void withCidrRestriction_outsideListDenied() {
+        assertFalse(preHandle(props("10.0.0.0/8", null), request("8.8.8.8", null, null)));
+        assertEquals(HttpStatus.FORBIDDEN.value(), response.getStatus());
     }
 
     @Test

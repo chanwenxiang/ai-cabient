@@ -56,7 +56,7 @@ class TradeServiceClientRetryTest {
 
     @Test
     void notifyDoorEvent_succeedsOnThirdAttempt() {
-        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null));
+        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null, false));
         DoorEventRequest req = new DoorEventRequest(
                 "S-RETRY", "CAB-001", DoorState.CLOSED, System.currentTimeMillis());
 
@@ -77,7 +77,7 @@ class TradeServiceClientRetryTest {
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null));
+        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null, false));
         DoorEventRequest req = new DoorEventRequest(
                 "S-FAIL", "CAB-001", DoorState.CLOSED, System.currentTimeMillis());
 
@@ -100,7 +100,7 @@ class TradeServiceClientRetryTest {
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null));
+        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null, false));
         client.openDoorFailed("S-H54", "开门指令确认超时");
 
         assertEquals("test-key", captured[0]);
@@ -122,7 +122,7 @@ class TradeServiceClientRetryTest {
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null));
+        TradeServiceClient client = new TradeServiceClient(baseUrl, new InternalApiProperties("test-key", null, null, false));
         client.notifyOpsAlert("EDGE_QUEUE_ABANDON", "queue abandoned", "CAB-001");
 
         assertEquals("test-key", captured[0]);

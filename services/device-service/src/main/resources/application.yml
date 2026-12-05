@@ -16,7 +16,9 @@ spring:
 aicabinet:
   internal-api:
     key: ${INTERNAL_API_KEY:dev-internal-key-change-me}
+    # P1-11：空=拒绝（缺省 deny）；逃生阀见 allow-any-source
     allowed-cidrs: ${INTERNAL_API_ALLOWED_CIDRS:}
+    allow-any-source: ${INTERNAL_API_ALLOW_ANY_SOURCE:false}
     # M08：可信反代网段；空=不信任 X-Forwarded-For/X-Real-IP（只用直连地址）
     trusted-proxy-cidrs: ${INTERNAL_API_TRUSTED_PROXY_CIDRS:}
   mqtt:

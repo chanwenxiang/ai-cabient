@@ -140,8 +140,13 @@ aicabinet:
     coupons-page-path: ${AICABINET_CONSUMER_COUPONS_PAGE_PATH:/pages/coupons/coupons}
   internal-api:
     key: ${INTERNAL_API_KEY:dev-internal-key-change-me}
-    # 逗号分隔 CIDR；空=不限制。生产建议 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    # 逗号分隔 CIDR 白名单。P1-11 起**空=拒绝**（原语义「空=不限制」等于任意 IP 可调内部面）。
+    # 生产/预发必须显式配置；缺省 deny 由 InternalApiAuthInterceptor 执行。
+    # 生产建议 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     allowed-cidrs: ${INTERNAL_API_ALLOWED_CIDRS:}
+    # P1-11 逃生阀：true 时允许「未配 CIDR 也放行任意来源」。只该用于本地联调/CI；
+    # prod/staging 置 true 会被 ProductionStartupValidator 拒绝启动。
+    allow-any-source: ${INTERNAL_API_ALLOW_ANY_SOURCE:false}
     # M08：可信反代网段；空=不信任 X-Forwarded-For/X-Real-IP（只用直连地址）
     trusted-proxy-cidrs: ${INTERNAL_API_TRUSTED_PROXY_CIDRS:}
   identity-verify:

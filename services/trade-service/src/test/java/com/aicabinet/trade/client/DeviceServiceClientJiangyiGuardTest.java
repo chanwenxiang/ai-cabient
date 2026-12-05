@@ -38,7 +38,7 @@ class DeviceServiceClientJiangyiGuardTest {
         client = new DeviceServiceClient(
                 "http://localhost:1",
                 "http://localhost:2",
-                new InternalApiProperties("test-key", null, null),
+                new InternalApiProperties("test-key", null, null, false),
                 directory,
                 RetryRegistry.ofDefaults());
     }

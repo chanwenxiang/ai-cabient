@@ -51,6 +51,13 @@ public class ProductionStartupValidator {
             return;
         }
         requireInternalKey();
+        // P1-11：生产/预发禁止「允许任意来源」的逃生阀 —— 它只该出现在本地联调/CI，
+        // 一旦在生产开启，等于把「默认 key + 空 CIDR」的老问题原样装回去。
+        if (internalApiProperties.allowAnySource()) {
+            throw new IllegalStateException(
+                    "Production/staging forbids INTERNAL_API_ALLOW_ANY_SOURCE=true for jiangyi-gateway "
+                            + "(it would accept /internal/** from any source IP with a valid key)");
+        }
         if (!internalApiProperties.hasCidrRestriction()) {
             throw new IllegalStateException(
                     "Production/staging requires INTERNAL_API_ALLOWED_CIDRS for jiangyi-gateway "
