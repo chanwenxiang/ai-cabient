@@ -261,8 +261,23 @@ public class SessionSettleService {
 
     /**
      * 演示关门且购物车为空：零元订单并完结会话（与文案「未选则不扣款」一致）。
+     *
+     * <p>🔴 P1-23（2026-12-05）：<b>本方法刻意不加 {@code @Transactional}</b>。
+     *
+     * <p>原实现带事务，于是 {@code repository.findByIdForUpdate(sessionId)} 在**外层事务**里
+     * 持有 {@code shopping_session} 行锁；而 {@code settleManual} 走的
+     * {@code prepareSettlement} / {@code finalizePaidSettlement} 都是 {@code REQUIRES_NEW}
+     * （**新连接、新事务**），其中还会 {@code save(session)} 同一行 ——
+     * 形成「**应用线程等内层、内层等外层锁**」。
+     *
+     * <p>PostgreSQL 只检测**事务之间**的等待环；这里是应用线程等内层事务、内层事务等外层事务的行锁，
+     * 不构成环 ⇒ 不会被死锁检测杀掉，表现为请求线程挂死并长期占用连接与会话锁。
+     * （本条为代码路径推断，未在真库复现 —— 该路径仅 {@code mockEnabled=true} 的演示/联调可达。）
+     *
+     * <p>去掉外层事务后：{@code findByIdForUpdate} 在没有事务时**不持锁**（行锁只在事务内有效），
+     * 互斥仍由 {@code sessionService.runWithSessionLifeLock}（Redis 锁 + 心跳）保证。
+     * 会话状态推进的原子性由 {@code sessionService.transition} 自身的事务负责。
      */
-    @Transactional
     public SessionDto completeDemoZeroSettle(Long userId, String sessionId) {
         return sessionService.runWithSessionLifeLock(sessionId, () -> {
             ShoppingSession session = repository.findByIdForUpdate(sessionId)

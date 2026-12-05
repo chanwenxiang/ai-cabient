@@ -108,6 +108,19 @@ public class SettlementOrderFinalizeService {
             return self.settleAsPending(session, order, e.getMessage(), "CHARGE_UNCONFIRMED");
         } catch (ResponseStatusException e) {
             if (!isInsufficientBalance(e)) {
+                // 🔴 P1-22（2026-12-05）：渠道**硬失败**时订单不能停在「PAID 但无流水」。
+                //
+                // 根因链：prepareSettlement 在**扣款之前**就把 status 置为 PAID 并 save（REQUIRES_NEW
+                // 已提交）—— 这是并发幂等所需（先落单，后到者按 sessionId 命中 existing）。
+                // 但 chargeOrder 抛非余额不足异常时，原实现直接 throw，订单留在 PAID 且一条
+                // payment_operation 都没有；重试时 prepareSettlement 的 existing 分支会直接返回
+                // 这个 PAID 订单的 DTO ⇒ 「钱没扣、单已付」被永久固化，再也走不到扣款。
+                //
+                // 修法：硬失败即把 PAID 回退成 PENDING 并记风控事件，再抛出。
+                // **刻意不动金额与券**（不复用 settleAsPending 的 clearCouponSelection）——
+                // 订单金额是按券算好的，清券会让「订单总额」与「优惠券明细」对不上；
+                // 用户看到的仍是同一笔商品与同一金额，只是状态回到未付。
+                self.downgradePaidAfterChargeFailure(order, e);
                 throw e;
             }
             return self.settleAsPending(session, order, e.getMessage(), "CHARGE_FAILED");
@@ -264,6 +277,41 @@ public class SettlementOrderFinalizeService {
                 session.getSessionId(), order.getOrderId(), order.getTotalAmountCents(),
                 order.getCouponDiscountCents(), order.getPayChannel());
         return orderSupport.toDto(order);
+    }
+
+    /**
+     * P1-22：渠道硬失败后把订单从 PAID 回退成 PENDING。
+     *
+     * <p>为什么必须回退：PAID 在系统里等于「钱已到账」。扣款根本失败却留 PAID ⇒ 用户看到已付、
+     * 运营看报表也已付，而 payment_operation 里没有任何流水；重试又因 sessionId 幂等直接返回
+     * 这个 PAID 单，永远不会重新扣款。
+     *
+     * <p>为什么 {@code REQUIRES_NEW}：调用它的外层（finalizeOrder）无事务，但回退必须**独立提交** ——
+     * 否则紧随其后抛出的异常会把回退一起回滚。
+     *
+     * <p>为什么先重读再判 {@code PAID}：并发补缴可能已把这单推进成 COMPLETED，
+     * 此时**绝不能**把它打回 PENDING。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void downgradePaidAfterChargeFailure(CabinetOrder order, ResponseStatusException cause) {
+        CabinetOrder fresh = orderRepository.findById(order.getOrderId()).orElse(null);
+        if (fresh == null) {
+            return;
+        }
+        if (!"PAID".equals(fresh.getStatus())) {
+            log.info("charge hard failed but order no longer PAID, keep as-is order={} status={}",
+                    fresh.getOrderId(), fresh.getStatus());
+            return;
+        }
+        fresh.setStatus("PENDING");
+        orderRepository.save(fresh);
+        // 内存对象同步（调用方可能继续用 order 组装响应）
+        order.setStatus("PENDING");
+        riskControlService.onUnpaidOrderCreated(fresh.getUserId(), fresh.getDeviceId(),
+                fresh.getOrderId(), "CHARGE_HARD_FAILED", fresh.getTotalAmountCents());
+        log.error("charge HARD FAILED, order downgraded PAID→PENDING order={} amount={} cause={}",
+                fresh.getOrderId(), fresh.getTotalAmountCents(),
+                cause == null ? "(null)" : cause.getReason());
     }
 
     /** 短事务③'：扣款失败/结果不明 → 落 PENDING，交补缴或对账，不把整笔结算判死。 */
