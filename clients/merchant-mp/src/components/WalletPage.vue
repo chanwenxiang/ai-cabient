@@ -603,7 +603,7 @@ async function submitWithdraw() {
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
       title: '确认提现',
-      content: `将提现 ¥${fmtMoney(amountCents ?? 0)} 到 ${selectedPayoutAccountLabel.value}，请确认收款账户无误。`,
+      content: `将提现 ${fmtMoney(amountCents ?? 0)} 到 ${selectedPayoutAccountLabel.value}，请确认收款账户无误。`,
       confirmText: '确认提现',
       cancelText: '再想想',
       success: (res) => resolve(res.confirm === true),

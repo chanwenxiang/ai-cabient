@@ -42,21 +42,31 @@ let DEVICE_ID = process.env.DEMO_DEVICE_ID || process.env.E2E_DEVICE_ID || '';
 
 async function resolveDemoDeviceId() {
   if (DEVICE_ID) return DEVICE_ID;
-  const tradeBase =
-    process.env.E2E_BASE_URL || process.env.TRADE_BASE_URL || 'http://127.0.0.1:8080';
+  // 2026-12-06：CI 里 demo ensure 拿不到设备号（8080 端口只有本地旧栈有；CI 是
+  // gateway:80 / trade:18080）⇒ DEVICE_ID 空 → RPT-002 等「填柜机编号」用例恒 FAIL。
+  // 逐个基址试，第一个返回 code=0 的为准。
+  const tradeBases = [
+    process.env.E2E_BASE_URL,
+    process.env.TRADE_BASE_URL,
+    'http://127.0.0.1:80',
+    'http://127.0.0.1:18080',
+    'http://127.0.0.1:8080'
+  ].filter(Boolean);
   const key = process.env.INTERNAL_API_KEY || 'dev-internal-key-change-me';
-  try {
-    const r = await fetch(`${tradeBase}/internal/v1/demo/ensure`, {
-      method: 'POST',
-      headers: { 'X-Internal-Api-Key': key }
-    });
-    const j = await r.json().catch(() => null);
-    if (j?.code === 0 && j?.data?.deviceId) {
-      DEVICE_ID = String(j.data.deviceId);
-      return DEVICE_ID;
+  for (const tradeBase of tradeBases) {
+    try {
+      const r = await fetch(tradeBase + '/internal/v1/demo/ensure', {
+        method: 'POST',
+        headers: { 'X-Internal-Api-Key': key }
+      });
+      const j = await r.json().catch(() => null);
+      if (j?.code === 0 && j?.data?.deviceId) {
+        DEVICE_ID = String(j.data.deviceId);
+        return DEVICE_ID;
+      }
+    } catch {
+      /* fall through：换下一个基址 */
     }
-  } catch {
-    /* fall through */
   }
   return DEVICE_ID;
 }

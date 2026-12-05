@@ -285,19 +285,19 @@ class WarehouseServiceTest {
         w1.setWarehouseId("WH-001");
         w1.setWarehouseName("主仓库");
 
-        when(warehouseRepository.searchPage(null, 0, 500)).thenReturn(pageOf(w1));
+        when(warehouseRepository.searchPage(null, 0, 500, null)).thenReturn(pageOf(w1));
 
         var result = warehouseService.listWarehouses();
 
         assertEquals(1, result.size());
         assertEquals("WH-001", result.get(0).warehouseId());
         assertEquals("主仓库", result.get(0).warehouseName());
-        verify(warehouseRepository, times(1)).searchPage(null, 0, 500);
+        verify(warehouseRepository, times(1)).searchPage(null, 0, 500, null);
     }
 
     @Test
     void listWarehouses_shouldReturnEmpty_whenNoData() {
-        when(warehouseRepository.searchPage(null, 0, 500)).thenReturn(pageOf());
+        when(warehouseRepository.searchPage(null, 0, 500, null)).thenReturn(pageOf());
 
         var result = warehouseService.listWarehouses();
 
