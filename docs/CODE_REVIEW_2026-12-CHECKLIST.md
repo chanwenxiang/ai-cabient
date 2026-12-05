@@ -32,7 +32,7 @@
 | §04 P2 · 结构与健壮性问题#12 | — | 种子脚本注释自称有生产守卫，实际无 seed_env 判定 | db/seed/R__seed_demo_ops_merchant_bindings.sql:5 vs :9-15 | open | — |
 | §04 P2 · 结构与健壮性问题#14 | — | TOTP 不记录已用 counter，90 秒窗口内可重放 | auth/TotpService.java:41-53 | fixed | 一次性消费：Redis CAS 记账 totp:used:{userId}，同 counter 第二次拒（含并发 CAS 失败与时钟回拨）；6 例钉测 |
 | §04 P2 · 结构与健壮性问题#15 | — | 登录锁定仅按手机号维度，可定向锁死他人账号 | auth/LoginThrottleService.java:29-42 | fixed | 双维度预算：逐 IP 锁来源、全局 3 倍阈值兜底撞库，换来源不再被连带锁死；6 例钉测 |
-| §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | open | — |
+| §04 P2 · 结构与健壮性问题#16 | — | OSS 预签名每次 AssumeRole，读策略覆盖整前缀（任一调用方可签出任意柜机视频） | oss/OssStsService.java:136-172/239-262 | fixed | 读会话 inline Policy 收窄到单个 objectKey（原先 dirName* 整前缀）；越界 key 签发前仍拒；3 例钉测 |
 | §04 P2 · 结构与健壮性问题#17 | — | CommandTracker.register 不校验设备归属，可跨柜覆盖待回执记录 | tracker/CommandTracker.java:102-129 | open | — |
 | §04 P2 · 结构与健壮性问题#18 | — | 门磁去重「先看后写」，重投并发下可双转发 | mqtt/DoorEventDeduplicator.java:46-67 | open | — |
 | §04 P2 · 结构与健壮性问题#19 | — | 发布端 cleanSession=false 且每次启动随机 clientId，broker 孤儿会话堆积 | mqtt/MqttConnectOptionsFactory.java:30-33、MqttCommandPublisher.java:47 | open | — |

@@ -144,7 +144,7 @@ public class OssStsService {
             return null;
         }
         long ttl = presignSeconds();
-        String policy = readPolicyJson(properties.getBucket(), properties.getDirName());
+        String policy = readPolicyJson(properties.getBucket(), key);
         String body = callSts(properties.getRoleArn(), sessionName("presign"),
                 Math.max(sessionSeconds(), ttl), policy);
         if (body == null) {
@@ -254,11 +254,22 @@ public class OssStsService {
         return key;
     }
 
-    /** inline Policy：会话只许 GetObject 本桶 dirName 前缀（与 {@link #uploadPolicyJson} 对称）。 */
-    static String readPolicyJson(String bucket, String dirName) {
+    /**
+     * inline Policy：会话只许 GetObject **这一个对象**。
+     *
+     * <p>🔴 CODE_REVIEW_2026-12 §04（2026-12-05）：原实现 Resource 是 {@code dirName*} 整前缀。
+     * STS 会话凭证随预签名 URL 一并发给调用方，前缀级读权意味着任一调用方拿这批临时凭证
+     * 就能直读同前缀下**任意柜机**的视频 —— 对象归属校验（{@link #normalizeObjectKey}）
+     * 只在签发那一刻做过一次，凭证离开我方后就再无校验点。收窄到单对象后，
+     * 这批凭证最多只能读它被签发的那一个 key。
+     *
+     * <p>与 {@link #uploadPolicyJson} 的分工不变：上传仍按设备目录前缀（一机上多文件），
+     * 读只给单对象（一次点击看一个视频）。
+     */
+    static String readPolicyJson(String bucket, String objectKey) {
         return "{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\","
                 + "\"Action\":[\"oss:GetObject\"],"
-                + "\"Resource\":[\"acs:oss:*:*:" + bucket + "/" + dirName + "*\"]}]}";
+                + "\"Resource\":[\"acs:oss:*:*:" + bucket + "/" + objectKey + "\"]}]}";
     }
 
     /**
