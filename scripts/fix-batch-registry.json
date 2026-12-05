@@ -4772,6 +4772,44 @@
           "why": "两者都是部署/协议变更而非代码修复：拆 key 要改 .env.production + 三份 compose + 三方部署礼包；HMAC 要三个调用方与两个被调方同时改造联调，且须先有 key 拆分才谈得上按调用方签名。本轮先堵「默认 key + 空 CIDR = 任意 IP 可调内部面」这条最高危路径，其余两项独立立项。"
         }
       ]
+    },
+    {
+      "commit": "31e5a050",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 5,
+      "items": [
+        {
+          "id": "P1-15 SingleInstanceGuard.renew 用 setIfPresent 覆盖他人锁",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/config/SingleInstanceGuard.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/config/SingleInstanceGuardTest.java"
+          ]
+        },
+        {
+          "id": "P1-13 依赖不可用被当成认证失败 ⇒ 连接风暴",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/ws/DeviceWebSocketHandler.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/ws/DeviceWebSocketHandlerTest.java"
+          ]
+        },
+        {
+          "id": "P1-14 forms 无数量/长度上限 ⇒ 2N 放大",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/normalize/RecognitionNormalizer.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/normalize/RecognitionNormalizerTest.java"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "P1-12 设备令牌仅凭 SN 签发（bootstrap secret + HMAC + nonce + 统一 envelope）",
+          "why": "需设备侧固件配合预置密钥并改造 token 端点协议，属跨端协议变更；同柜影响面已被「已绑定+已激活+限频」压到 P1，需独立里程碑排期"
+        },
+        {
+          "id": "P1-14 另两项：WS 入站限流令牌桶 + 连接级鉴权结果缓存 30–60s",
+          "why": "是纵深防御的幂等优化，改动面在 WS 帧循环与鉴权链；与 P1-12 的鉴权改造同批做更省（否则同一段代码要改两遍）"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [
