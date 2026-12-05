@@ -4814,7 +4814,7 @@
     {
       "commit": "e0c6d05a",
       "report": "docs/CODE_REVIEW_2026-12.html",
-      "totalItems": 1,
+      "totalItems": 2,
       "items": [
         {
           "id": "P1-8 软删除行永久占用业务唯一键（@TableLogic 表唯一索引未局部化）",
