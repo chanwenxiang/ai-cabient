@@ -5214,6 +5214,75 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "b1a76df5",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "仓库域边缘三条（移库流水/调拨损耗收口报损台账/仓库域商户范围下推）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseBinService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseTransferService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsWarehouseAdminService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SysDictBootstrap.java",
+            "packages/shared-dict/src/index.ts",
+            "packages/shared-dict/dist/index.d.ts",
+            "packages/shared-dict/dist/index.js",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseBinServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseBinConcurrencyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseTransferConcurrencyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseTransferLossLedgerTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsWarehouseScopePushdownTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "10719562",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "模拟器可观测性与商户提现确认面（差异清单/updateModelSure+重连/协议文档化/确认弹窗/test:mp 语义）",
+          "files": [
+            "edge/device-simulator/src/main/java/com/aicabinet/simulator/jiangyi/JiangyiDeviceSimulator.java",
+            "edge/device-simulator/src/main/java/com/aicabinet/simulator/DeviceSimulator.java",
+            "clients/merchant-mp/src/components/WalletPage.vue",
+            "clients/consumer-mp/package.json",
+            "clients/merchant-mp/package.json",
+            "clients/alipay-mp-shell/README.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "07bd96a1",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "七条（seed 守卫/巡检真实 COUNT/seed-guard-scope 门禁/口令出 argv/stat 跨平台/过账比预留/报损失实价）",
+          "files": [
+            "services/trade-service/src/main/resources/db/seed/R__seed_demo_ops_merchant_bindings.sql",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DataConsistencyRecordMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+            "scripts/check-seed-guard-scope.mjs",
+            "package.json",
+            "infra/docker-compose.yml",
+            "scripts/deploy-prod.sh",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryOpsService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/WarehouseInboundLineMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/InventoryOpsConcurrencyTest.java",
+            "docs/CODE_REVIEW_2026-12-CHECKLIST.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
