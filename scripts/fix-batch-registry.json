@@ -5455,6 +5455,22 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "a3966574",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "CI 收尾（¥ 双货币/demo ensure 多基址/仓库分页 stub 对齐 4 参）",
+          "files": [
+            "clients/merchant-mp/src/components/WalletPage.vue",
+            "clients/consumer-mp/tests/consumer-h5-uat.mjs",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
