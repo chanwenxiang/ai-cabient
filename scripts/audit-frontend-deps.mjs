@@ -33,7 +33,18 @@ const IGNORE_GHSAS = new Set([
   // 不可单独升级（铁律 22）。升级 uni 或官方出补丁后必须删掉这三条。
   'GHSA-37g9-w4hg-h9qr', // ws high — uni-mp-weixin 传递（构建/模拟器侧；小程序运行时无 Node ws）
   'GHSA-c859-jr93-m5j4', // minimatch moderate — uni-cli-shared > unplugin-auto-import 构建链
-  'GHSA-6jpm-p5cq-9q44' // terser moderate — uni-app-vite > vite 构建链（sourcemap 不上生产）
+  'GHSA-6jpm-p5cq-9q44', // terser moderate — uni-app-vite > vite 构建链（sourcemap 不上生产）
+  // 2026-12-04 npm 通告新增（CI 2026-12-05 首红）。两条都是 vue-i18n 的 **SSR sanitize** 漏洞，
+  // 依赖路径实测唯一：根 overrides 钉的 @intlify/core-base@9.14.5 ← @dcloudio/uni-cli-shared（编译期）。
+  // 不忽略的理由逐条排除：
+  //   ① 本仓没有 SSR：三端都是 SPA / mp-weixin，无 vue/server-renderer 渲染路径；
+  //   ② 全仓无 useI18n/createI18n 调用（grep 0 命中），不存在 escapeParameter 与不可信翻译；
+  //   ③ uni 运行时用自研 @dcloudio/uni-i18n，不经 vue-i18n 的 sanitize；
+  //   ④ @intlify 官方明确 v9/v10 不再修复（advisory："v9 and v10 are not supported"），
+  //      而 uni 锁 3.0.0-4010520240507001 不能单独大升（铁律 22）。
+  // 升级 uni 工具链后必须删掉这两条并重跑本门禁。
+  'GHSA-9qc3-h48f-7h96', // vue-i18n high — @intlify/core-base 9.14.5（uni 编译期传递，无 SSR）
+  'GHSA-786j-gfwp-vhm5' // vue-i18n moderate — 同上
 ]);
 
 const SEVERITY_RANK = { critical: 4, high: 3, moderate: 2, low: 1, info: 0 };
