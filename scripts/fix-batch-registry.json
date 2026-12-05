@@ -4818,7 +4818,9 @@
       "items": [
         {
           "id": "P1-8 软删除行永久占用业务唯一键（@TableLogic 表唯一索引未局部化）",
-          "files": ["services/trade-service/src/main/resources/db/migration/V547__soft_delete_partial_unique_indexes.sql"]
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V547__soft_delete_partial_unique_indexes.sql"
+          ]
         }
       ],
       "notAdopted": [
@@ -4835,7 +4837,18 @@
       "items": [
         {
           "id": "P1-24 营收四口径分裂：看板与固化切 CommissionBaseCalc 同源净额口径（可计状态+冻结毛额−退款），固化版本升 v2-net-countable",
-          "files": ["services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java", "services/trade-service/src/main/resources/mapper/CabinetOrderMapper.xml", "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderLineMapper.java", "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml", "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java", "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java", "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceReportServiceTest.java", "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceMarginFormulaVersionTest.java", "scripts/check-platform-margin-net-source.mjs", "package.json"]
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java",
+            "services/trade-service/src/main/resources/mapper/CabinetOrderMapper.xml",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderLineMapper.java",
+            "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceReportServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceMarginFormulaVersionTest.java",
+            "scripts/check-platform-margin-net-source.mjs",
+            "package.json"
+          ]
         }
       ],
       "notAdopted": [
