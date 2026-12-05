@@ -16,7 +16,13 @@ import { runAsync } from './lib/async-spawn.mjs';
 
 const ROOT = process.cwd();
 const script = path.join(ROOT, 'scripts/check-admin-label-no-identifier.mjs');
-const probeDir = path.join(ROOT, 'clients/admin-vue/src/views');
+// 🔴 探针必须放在点开头子目录（.gate-probe）而非 views 直下：
+//    prettier format:check 的 glob `clients/**/*.vue` 会扫到 views 直下的探针，
+//    与 preflight 的 format:check 步骤竞态（2026-12-05 连续 3 次 preflight 假红）。
+//    prettier 默认不展开点开头目录，而门禁 walk() 不跳点目录（只跳 node_modules|dist）
+//    ⇒ 探针仍在门禁真实扫描面（views 子树）内，判据保真；对 prettier 隐身。
+const probeDir = path.join(ROOT, 'clients/admin-vue/src/views/.gate-probe');
+fs.mkdirSync(probeDir, { recursive: true });
 const probe = path.join(probeDir, '__label_gate_probe__.vue');
 
 let checks = 0;
