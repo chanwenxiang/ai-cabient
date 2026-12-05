@@ -4750,6 +4750,28 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "45986932",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "P1-11 内部面来源白名单缺省 deny（部分：key 拆分/HMAC 未做）",
+          "files": [
+            "services/common/common-core/src/main/java/com/aicabinet/common/security/InternalApiAuthInterceptor.java",
+            "services/common/common-core/src/main/java/com/aicabinet/common/security/InternalApiProperties.java",
+            "services/device-service/src/main/java/com/aicabinet/device/config/ProductionStartupValidator.java",
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/config/ProductionStartupValidator.java"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "P1-11 另外两个建议：按调用方拆 key（含滚动双钥）+ ts/nonce/HMAC(body) 防重放",
+          "why": "两者都是部署/协议变更而非代码修复：拆 key 要改 .env.production + 三份 compose + 三方部署礼包；HMAC 要三个调用方与两个被调方同时改造联调，且须先有 key 拆分才谈得上按调用方签名。本轮先堵「默认 key + 空 CIDR = 任意 IP 可调内部面」这条最高危路径，其余两项独立立项。"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [
