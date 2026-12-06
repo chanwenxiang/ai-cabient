@@ -7,6 +7,7 @@ import com.aicabinet.trade.domain.PaymentOperationTypes;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DataChangeLogMapper;
 import com.aicabinet.trade.mapper.DataConsistencyRecordMapper;
+import com.aicabinet.trade.service.wallet.WalletLedgerEntryTypes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -144,14 +145,20 @@ public class DataConsistencyService {
     /**
      * 钱包冻结/解冻的<b>备忘行</b>：只挪冻结维度、<b>不改变总余额</b>（freeze 不动 balance、
      * release 亦不动），故对账「Σ资金流水 = 总余额」时必须剔除（见 {@link #checkWalletLedgerSumConsistency(String)}）。
+     *
+     * <p>§05#30（2026-12-06）：字面量清单已上收为
+     * {@link com.aicabinet.trade.service.wallet.WalletLedgerEntryTypes#MEMO_ENTRY_TYPES_SQL}
+     * 单源——本类不再手写类型清单，新增备忘类型只改那一处。
      */
-    private static final String LEDGER_MEMO_ENTRY_TYPES = "'WITHDRAW_FREEZE', 'WITHDRAW_RELEASE'";
+    private static final String LEDGER_MEMO_ENTRY_TYPES = WalletLedgerEntryTypes.MEMO_ENTRY_TYPES_SQL;
 
     private static final Logger log = LoggerFactory.getLogger(DataConsistencyService.class);
 
     public static final String STATUS_PASS = "PASS";
     public static final String STATUS_FAIL = "FAIL";
     public static final String STATUS_FIXED = "FIXED";
+    /** §04#11：巡检自动关闭的误报——与人工修复的 FIXED 区分，带审计。 */
+    public static final String STATUS_AUTO_CLOSED = "AUTO_CLOSED";
 
     /** 单轮巡检最多落库的不一致条数，避免全表扫描撑爆内存。 */
     private static final int CHECK_BATCH = 200;
@@ -779,10 +786,16 @@ public class DataConsistencyService {
      * 余额账户 vs 最近一条余额渠道流水的 balance_after（仅有 BALANCE 流水时比对）。
      */
     void checkWalletBalanceConsistency() {
+        // §04#10（2026-12-06）：原 JOIN LATERAL 有两个盲区——
+        // ① 「无 BALANCE 流水但余额≠0」的账户被内连接整行滤掉（充值入口全走新渠道后
+        //    老账户的孤儿余额永远不巡检）；
+        // ② 「BALANCE 流水存在但 user_account 无此账户」（删号残留）完全不检测。
+        // ① 改 LEFT JOIN LATERAL + 空流水时按 expected<>0 判红；② 补孤儿流水判据。
         String sql = "SELECT ua.user_id, ua.balance_cents AS expected, "
-                + "latest.balance_after_cents AS actual "
+                + "latest.balance_after_cents AS actual, "
+                + "(latest.balance_after_cents IS NULL) AS no_flow "
                 + "FROM user_account ua "
-                + "JOIN LATERAL ( "
+                + "LEFT JOIN LATERAL ( "
                 + "  SELECT po.balance_after_cents "
                 + "  FROM payment_operation po "
                 + "  WHERE po.user_id = ua.user_id AND po.channel = 'BALANCE' "
@@ -790,22 +803,45 @@ public class DataConsistencyService {
                 + "  ORDER BY po.created_at DESC, po.operation_id DESC "
                 + "  LIMIT 1 "
                 + ") latest ON true "
-                + "WHERE ua.balance_cents <> latest.balance_after_cents "
+                + "WHERE (latest.balance_after_cents IS NULL AND ua.balance_cents <> 0) "
+                + "OR ua.balance_cents <> latest.balance_after_cents "
+                + "LIMIT " + CHECK_BATCH;
+
+        // ② 孤儿流水：BALANCE COMPLETED 流水指向不存在的账户
+        String orphanSql = "SELECT DISTINCT po.user_id "
+                + "FROM payment_operation po "
+                + "WHERE po.channel = 'BALANCE' AND po.status = 'COMPLETED' "
+                + "AND NOT EXISTS (SELECT 1 FROM user_account ua WHERE ua.user_id = po.user_id) "
                 + "LIMIT " + CHECK_BATCH;
 
         Set<String> failing = new HashSet<>();
+        int foundCount = 0;
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
+        foundCount += rows.size();
         for (Map<String, Object> row : rows) {
             String userId = String.valueOf(row.get("user_id"));
             failing.add(userId);
+            boolean noFlow = Boolean.TRUE.equals(row.get("no_flow"));
             recordInconsistency(WALLET_BALANCE, "user_account",
                     userId,
                     String.valueOf(row.get(EXPECTED)),
                     String.valueOf(row.get(ACTUAL)),
-                    "账户余额 " + row.get(EXPECTED) + " ≠ 最近流水余额 "
-                            + row.get(ACTUAL) + "（请人工核对充值/退款/调账）");
+                    noFlow
+                            ? "账户余额 " + row.get(EXPECTED) + " ≠ 0 但无任何 BALANCE 流水"
+                                    + "（盲区①：请人工核对充值/调账来源）"
+                            : "账户余额 " + row.get(EXPECTED) + " ≠ 最近流水余额 "
+                                    + row.get(ACTUAL) + "（请人工核对充值/退款/调账）");
         }
-        resolveStaleFailuresIfComplete(WALLET_BALANCE, failing, rows.size());
+        List<Map<String, Object>> orphans = jdbcTemplate.queryForList(orphanSql);
+        foundCount += orphans.size();
+        for (Map<String, Object> row : orphans) {
+            String userId = String.valueOf(row.get("user_id"));
+            failing.add(userId);
+            recordInconsistency(WALLET_BALANCE, "user_account",
+                    userId, null, null,
+                    "BALANCE 流水存在但 user_account 无此账户（盲区②：删号残留，请人工核对）");
+        }
+        resolveStaleFailuresIfComplete(WALLET_BALANCE, failing, foundCount);
     }
 
     /**
@@ -1582,7 +1618,9 @@ public class DataConsistencyService {
         resolveStaleFailures(checkType, stillFailing);
     }
 
-    /** 本轮未再检出的 FAIL 标记为 FIXED，避免历史误报常驻 failCount。 */
+    /** 本轮未再检出的 FAIL 不再冒充人工修复（§04#11）：改置 AUTO_CLOSED + 落审计，
+     * 与 fixInconsistencyDetailed 的人工 FIXED 区分——运营报表上「FIXED」必须是真人
+     * 核过的结论，自动关闭的误报单独成列。 */
     void resolveStaleFailures(String checkType, Set<String> stillFailing) {
         try {
             List<DataConsistencyRecord> open = consistencyRepository
@@ -1595,9 +1633,13 @@ public class DataConsistencyService {
                 if (stillFailing != null && stillFailing.contains(consistencyRecord.getCheckKey())) {
                     continue;
                 }
-                consistencyRecord.setStatus(STATUS_FIXED);
+                consistencyRecord.setStatus(STATUS_AUTO_CLOSED);
                 consistencyRecord.setFixedAt(now);
                 consistencyRepository.save(consistencyRecord);
+                auditService.appendLog(null, "CONSISTENCY_AUTO_CLOSED", "CONSISTENCY_RECORD",
+                        String.valueOf(consistencyRecord.getId()),
+                        "type=" + checkType + " key=" + consistencyRecord.getCheckKey()
+                                + " 本轮巡检未再检出，自动关闭");
                 log.info("一致性误报已自动关闭 type={} key={} recordId={}",
                         checkType, consistencyRecord.getCheckKey(), consistencyRecord.getId());
             }

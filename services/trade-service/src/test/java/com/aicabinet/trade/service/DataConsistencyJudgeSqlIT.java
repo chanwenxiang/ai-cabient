@@ -374,8 +374,10 @@ class DataConsistencyJudgeSqlIT {
 
         assertFalse(hasFail("INVENTORY_NO_LOT_LEDGER", deviceId + "|" + skuId),
                 "有批次账本后不该再报（否则是新的恒假阳性）");
-        assertEquals(1, checkStatusCount("INVENTORY_NO_LOT_LEDGER", deviceId + "|" + skuId, "FIXED"),
-                "旧 FAIL 必须被收口成 FIXED，而不是留着占 failCount");
+        // §04#11：巡检自动收口改置 AUTO_CLOSED（FIXED 留给人工修复），且必须落审计
+        assertEquals(1, checkStatusCount("INVENTORY_NO_LOT_LEDGER", deviceId + "|" + skuId,
+                DataConsistencyService.STATUS_AUTO_CLOSED),
+                "旧 FAIL 必须被自动收口成 AUTO_CLOSED，而不是留着占 failCount");
     }
 
     @Test

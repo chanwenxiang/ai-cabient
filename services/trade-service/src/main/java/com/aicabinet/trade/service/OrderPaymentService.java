@@ -1995,9 +1995,9 @@ public class OrderPaymentService {
             log.info("refund trace no longer INITIATED, skip fail opId={}", trace.getOperationId());
             return;
         }
-        PaymentOperation op = paymentOperationRepository.findById(trace.getOperationId()).orElse(trace);
-        op.setStatus("REFUND_FAILED");
-        op.setUpdatedAt(Instant.now());
+        // §04#3（2026-12-06）：删掉死代码段——原先 findById + setStatus 后无 save，
+        // 状态落库全靠上面的 failIfInitiated 条件更新；这段只改了内存对象，却让读者
+        // 误以为这里有第二次 CAS 保护。告警文案用入参 trace 即可（字段与库中终态一致）。
         try {
             opsAlertDispatcher.sendAfterCommit("REFUND_RETRY_EXHAUSTED", "渠道退款重试耗尽",
                     "orderId=" + trace.getOrderId() + " amount=" + trace.getAmountCents()
