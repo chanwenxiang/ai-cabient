@@ -52,13 +52,14 @@ public class MerchantWorkbenchQueryService {
     private static final String MEDIUM = "MEDIUM";
 
     /**
-     * 商户「待分账」状态集（与 {@link MerchantFinanceService} 一致）。
+     * 商户「待分账」状态集——§10#67（2026-12-06）收口到 {@link RevenueSplitStatuses#PENDING_SETTLE}
+     * 单源，与 {@link MerchantFinanceService} 同一常量。原本地清单含 LEDGER_ONLY，
+     * 与资金日账单「已入账」口径相反（LEDGER_ONLY = 仅记账已入钱包，V382），已移出。
      * 注意：运营 OpsWorkbench 使用另一套（含 FAILED / 不含 PENDING），见 G1。
      */
-    public static final List<String> PENDING_SPLIT_STATUSES = List.of(
-            STATUS_PENDING, "ACCRUED", "LEDGER_ONLY", "WECHAT_SUBMITTED", "SUBMITTED"
-    );
-    public static final List<String> FAILED_SPLIT_STATUSES = List.of("WECHAT_FAILED", "FAILED");
+    public static final List<String> PENDING_SPLIT_STATUSES = RevenueSplitStatuses.PENDING_SETTLE;
+    /** 分账失败状态集——同上收口到 {@link RevenueSplitStatuses#FAILED_SETTLE}。 */
+    public static final List<String> FAILED_SPLIT_STATUSES = RevenueSplitStatuses.FAILED_SETTLE;
     private static final int WORKBENCH_ITEM_CAP = 50;
 
     private final PermissionService permissionService;

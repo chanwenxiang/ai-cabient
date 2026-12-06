@@ -211,6 +211,56 @@ class FundBillChannelFeeRateTest {
         assertEquals(FundDailyBillDto.SOURCE_ESTIMATED, rows.get(0).channelFeeSource());
     }
 
+    @Test
+    @DisplayName("§10#69：仅其它渠道（ALIPAY）有实结 ⇒ 微信商户行回落估算，不把别渠道手续费摊进来")
+    void dailyBill_nonWechatOnlyActualFee_fallsBackToEstimate() {
+        when(systemConfigService.getInt("fund.channel_fee_bps", 60)).thenReturn(60);
+        // ALIPAY 实结 90 分：order_revenue_split 只承载微信分账（无 channel 列），
+        // 该桶没有摊分载体——原实现会把它合并进日总额摊给微信商户行（基数不同源），现已分桶丢弃
+        PaymentReconciliation alipay = new PaymentReconciliation();
+        alipay.setReconDate(java.time.LocalDate.of(2026, 8, 15));
+        alipay.setChannel("ALIPAY");
+        alipay.setChannelFeeCents(90L);
+        when(reconMapper.findByReconDateBetweenOrderByReconDateDesc(any(), any()))
+                .thenReturn(List.of(alipay));
+        when(splitMapper.selectList(any())).thenReturn(List.of(split()));
+
+        List<FundDailyBillDto> rows = service.listDailyBills(1L, "2026-08-01", "2026-08-31");
+
+        assertEquals(1, rows.size());
+        assertEquals(60L, rows.get(0).channelFeeCents());
+        assertEquals(FundDailyBillDto.SOURCE_ESTIMATED, rows.get(0).channelFeeSource());
+    }
+
+    @Test
+    @DisplayName("§10#69：微信+支付宝混合实结 ⇒ 只有微信桶按 gross 摊给商户行，Σ摊分 == 微信桶")
+    void dailyBill_mixedChannels_allocatesWechatBucketOnly() {
+        PaymentReconciliation wechat = new PaymentReconciliation();
+        wechat.setReconDate(java.time.LocalDate.of(2026, 8, 15));
+        wechat.setChannel("WECHAT");
+        wechat.setChannelFeeCents(90L);
+        PaymentReconciliation alipay = new PaymentReconciliation();
+        alipay.setReconDate(java.time.LocalDate.of(2026, 8, 15));
+        alipay.setChannel("ALIPAY");
+        alipay.setChannelFeeCents(500L);
+        when(reconMapper.findByReconDateBetweenOrderByReconDateDesc(any(), any()))
+                .thenReturn(List.of(wechat, alipay));
+        OrderRevenueSplit m1 = split();
+        OrderRevenueSplit m2 = split();
+        m2.setMerchantId("M-2");
+        m2.setGrossCents(30_000L);
+        when(splitMapper.selectList(any())).thenReturn(List.of(m1, m2));
+        lenient().when(merchantMapper.findAll()).thenReturn(List.of(
+                merchant("M-1", "测试商户"), merchant("M-2", "商户二")));
+
+        List<FundDailyBillDto> rows = service.listDailyBills(1L, "2026-08-01", "2026-08-31");
+
+        // ALIPAY 500 分不进摊分：Σ两行通道费 == 微信桶 90（23 + 67，尾差挂最大 gross 行）
+        long sumFee = rows.stream().mapToLong(FundDailyBillDto::channelFeeCents).sum();
+        assertEquals(90L, sumFee);
+        assertEquals(FundDailyBillDto.SOURCE_ACTUAL, rows.get(0).channelFeeSource());
+    }
+
     private static Merchant merchant(String id, String name) {
         Merchant m = new Merchant();
         m.setMerchantId(id);

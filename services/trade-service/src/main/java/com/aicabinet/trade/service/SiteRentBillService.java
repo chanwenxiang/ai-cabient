@@ -43,7 +43,7 @@ public class SiteRentBillService {
     private final SettlementPayeeService settlementPayeeService;
     /** P1-27：租金账单带设备维度，读写两侧都必须过操作者设备范围。 */
     private final MerchantScopeService merchantScopeService;
-    /** 自注入：保证 generateOneContract 的 REQUIRES_NEW 经 Spring 代理生效（P1-26）。 */
+    /** 自注入：保证出账事务体（doGenerateForContractTx / doGenerateOneContractInNewTx）经 Spring 代理生效（P1-26 / §10#70）。 */
     private final SiteRentBillService self;
 
     public SiteRentBillService(SiteRentBillMapper billMapper,
@@ -96,13 +96,29 @@ public class SiteRentBillService {
         return billMapper.findByContractAndMonth(contractId, month).stream().map(this::toDto).toList();
     }
 
-    @Transactional
+    /**
+     * §10#70（2026-12-06）：手动出账，**Redis 锁在最外层、事务在内**。
+     *
+     * <p>原实现本方法整体 {@code @Transactional}，{@code runWithBillLock} 在事务**内**取锁，
+     * {@code finally} 解锁发生在事务提交**前**——并发出账的第二个事务在锁释放后、
+     * 第一个事务提交前执行 {@code countNonVoidByContractAndMonth}，读不到未提交的插入
+     * ⇒ 防重只剩应用层一行查询，双写重复账单（{@code site_rent_bill} 唯一键已被 V277
+     * 降级为普通索引，DB 层无兜底）。修法对齐 DisputeService 的 {@code runWithOrderLockOnly}
+     * 范式：锁最外层，事务体经 {@code self} 代理（{@link #doGenerateForContractTx}）在锁内。
+     */
     public List<SiteRentBillDto> generateForContract(Long operatorId, Long contractId,
                                                      GenerateMonthlyFeeBillsRequest request) {
         String month = monthResolver.resolve(request == null ? null : request.billMonth());
         // strict=true：手动出账时账期落在合同租期之外要明确报错（不是静默 0 张）
         return runWithBillLock(contractId, month,
-                () -> doGenerateForContract(operatorId, contractId, month, true));
+                () -> self.doGenerateForContractTx(operatorId, contractId, month, true));
+    }
+
+    /** §10#70：出账事务体。必须经 {@code self.} 调用才走代理——同类直调 {@code @Transactional} 失效。 */
+    @Transactional
+    public List<SiteRentBillDto> doGenerateForContractTx(Long operatorId, Long contractId,
+                                                         String month, boolean strict) {
+        return doGenerateForContract(operatorId, contractId, month, strict);
     }
 
     /**
@@ -130,7 +146,12 @@ public class SiteRentBillService {
     }
 
     /**
-     * P1-26：单合同出账，**独立事务**（{@code REQUIRES_NEW}）。
+     * P1-26：单合同出账——**锁在最外层、独立事务在内**（§10#70，2026-12-06）。
+     *
+     * <p>原实现 {@code REQUIRES_NEW} 事务先开、{@code runWithBillLock} 在事务内取锁/解锁：
+     * unlock 先于 commit，防重窗口与 {@link #generateForContract} 相同。批量路径
+     * {@link #generateAllInternal} 经 {@code self.} 调用本方法，每合同仍是独立事务
+     * （{@code REQUIRES_NEW} 经 {@link #doGenerateOneContractInNewTx} 代理生效）。
      *
      * <p>必须经 {@code self.} 调用才走代理 —— 同类内直接调会让 {@code @Transactional} 失效，
      * 独立事务就退化成「整批一个事务」，等于没修。
@@ -138,10 +159,15 @@ public class SiteRentBillService {
      * <p>{@code strict=false}：批量出账时账期落在租期之外不报错（跳过即可），
      * 与手动单条出账（{@link #generateForContract} 的 {@code strict=true}）刻意不同。
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<SiteRentBillDto> generateOneContract(Long operatorId, Long contractId, String month) {
         return runWithBillLock(contractId, month,
-                () -> doGenerateForContract(operatorId, contractId, month, false));
+                () -> self.doGenerateOneContractInNewTx(operatorId, contractId, month));
+    }
+
+    /** §10#70：单合同出账事务体（REQUIRES_NEW 保持 P1-26「每合同独立事务」语义）。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<SiteRentBillDto> doGenerateOneContractInNewTx(Long operatorId, Long contractId, String month) {
+        return doGenerateForContract(operatorId, contractId, month, false);
     }
 
     /**
@@ -285,6 +311,15 @@ public class SiteRentBillService {
         if (billMapper.countNonVoidByContractAndMonth(contractId, month) > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该合同 " + month + " 账期已出账");
         }
+        // §10#70（DB 兜底方案，**刻意不落地**——V277 已把 site_rent_bill 的唯一键降级为普通索引，
+        // 而已应用迁移禁重写（铁律 50 / Flyway checksum）。防重现在由「Redis 锁在事务外层 +
+        // 事务内行锁重查」承担，DB 层唯一约束留待后续新迁移补齐）：
+        //   CREATE UNIQUE INDEX CONCURRENTLY uk_site_rent_bill_active
+        //     ON site_rent_bill (contract_id, bill_month, party_type, COALESCE(party_id, ''))
+        //     WHERE status <> 'VOID';
+        // 落地前置：① 生产先跑重复扫描（同合同同账期同方 >1 张非 VOID 账单须先清理）；
+        // ② party_id 可空，COALESCE 归并 NULL 的语义需业务确认（同合同同账期同方仅一张有效账单）；
+        // ③ CONCURRENTLY 不能在 Flyway 事务内跑，迁移需按仓内 no-transaction 迁移先例处理。
 
         int baseFee = Math.max(0, contract.getMonthlyFeeCents());
         YearMonth ym = YearMonth.parse(month);

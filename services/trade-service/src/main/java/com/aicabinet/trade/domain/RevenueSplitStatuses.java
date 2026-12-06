@@ -23,9 +23,13 @@ import java.util.List;
  * 微信直连分账成功态 {@code SUCCESS} 亦为真实写入态（{@code RevenueSplitService:399/497/573}），
  * 只是当前隔离环境 4 单未走到——<b>不能因为它当下不出现就判为死谓词</b>。
  *
- * <p><b>本类只管「收益口径」。</b>{@code 待分账}（{@code MerchantWorkbenchQueryService#PENDING_SPLIT_STATUSES}）
- * 与 {@code 结算单实收}（{@code MerchantSettlementBillService} 只计 {@code LEDGER_ONLY}）是另外两个
- * 合法口径，<b>不允许用本类的集合去替换它们</b>——口径不同不是缺陷，未声明才是（P1-24 收敛）。
+ * <p><b>本类只管「收益口径」，但也承载另两个口径的状态集</b>：{@code 待分账/待结算}
+ * （{@link #PENDING_SETTLE}，消费方 {@code MerchantFinanceService} / {@code MerchantWorkbenchQueryService}）
+ * 与 {@code 已入账}（{@link #MERCHANT_CREDITED}，消费方 {@code FundBillService} 日账单、
+ * {@code MerchantSettlementBillService} 结算单）。<b>三个口径互不相同、不允许互相替换</b>，
+ * 但**同一个状态在每个口径里的归类必须单源**——审计 §10#67（2026-12-06）：
+ * {@code LEDGER_ONLY} 曾同时被日账单算「已入账」、商户端算「待结算」，同一笔钱两张报表两个含义；
+ * 修复即把三套状态清单收口到本类常量，任何一方不得再私写状态字面量清单。
  */
 public final class RevenueSplitStatuses {
 
@@ -72,6 +76,36 @@ public final class RevenueSplitStatuses {
     public static final List<String> NOT_EARNED = List.of(
             PENDING, VOIDED, REVERSED, FAILED, WECHAT_FAILED
     );
+
+    /**
+     * <b>已入账口径</b>（审计 §10#67 收口，2026-12-06）：钱<b>已经给到商户</b>的状态集。
+     *
+     * <p>{@code LEDGER_ONLY} 是「仅记账、不走渠道分账」终态——商户份额<b>已整笔入可提现钱包</b>
+     * （{@code WeChatProfitSharingService} 零抽成闸、V382 迁移注释均如此定义），
+     * 与渠道直连成功态 {@code SUCCESS}/{@code SETTLED} 同属「已入账」。
+     * 消费方：{@code FundBillService} 资金日账单 credited、{@code MerchantSettlementBillService} 结算单 settled。
+     */
+    public static final List<String> MERCHANT_CREDITED = List.of(SUCCESS, SETTLED, LEDGER_ONLY);
+
+    /**
+     * <b>待分账/待结算口径</b>（审计 §10#67 收口，2026-12-06）：钱<b>还没进商户钱包</b>的在途状态集。
+     *
+     * <p>分腿未成立（{@link #PENDING}）、应计未入账（{@link #ACCRUED}）、已提交等回调
+     * （{@link #WECHAT_SUBMITTED}/{@link #SUBMITTED}）。<b>{@link #LEDGER_ONLY} 不在此列</b>——
+     * 原实现把它算进「待结算」，与资金日账单把同一状态算「已入账」直接相反（§10#67 主缺陷），
+     * 且商户端「待结算金额」因此虚含已入钱包的份额。消费方：
+     * {@code MerchantFinanceService} / {@code MerchantWorkbenchQueryService} 的
+     * {@code PENDING_SPLIT_STATUSES}。
+     */
+    public static final List<String> PENDING_SETTLE = List.of(PENDING, ACCRUED, WECHAT_SUBMITTED, SUBMITTED);
+
+    /**
+     * <b>分账失败口径</b>：渠道失败/通用失败，钱没到、需重试或人工介入。
+     * 与 {@link #MERCHANT_CREDITED}、{@link #PENDING_SETTLE} 互斥不重叠。
+     * 消费方：{@code MerchantFinanceService} / {@code MerchantWorkbenchQueryService} 的
+     * {@code FAILED_SPLIT_STATUSES}。
+     */
+    public static final List<String> FAILED_SETTLE = List.of(WECHAT_FAILED, FAILED);
 
     private RevenueSplitStatuses() {}
 }
