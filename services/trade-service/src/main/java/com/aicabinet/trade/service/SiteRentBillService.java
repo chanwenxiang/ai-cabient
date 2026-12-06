@@ -137,7 +137,14 @@ public class SiteRentBillService {
      */
     public List<SiteRentBillDto> generateForAllActive(Long operatorId, GenerateMonthlyFeeBillsRequest request) {
         permissionService.requirePermission(operatorId, "ops:org:edit");
-        return generateAllInternal(operatorId, monthResolver.resolve(request == null ? null : request.billMonth()));
+        String month = monthResolver.resolve(request == null ? null : request.billMonth());
+        List<SiteRentBillDto> created = generateAllInternal(operatorId, month);
+        // 写端点归因（S9）：批量出账在聚合层补一条留痕——每合同的 GEN 散条在事务体里，
+        // 端点→方法→self 链深度超出端点级归因解析的 4 跳，聚合层这条既修归因可达性，
+        // 又让批量操作的审计有一条带总量口径的记录（与逐合同留痕互补，不算重复）。
+        auditService.appendLog(operatorId, "SITE_RENT_BILL_GEN_ALL", "CONTRACT", "*",
+                "month=" + month + " bills=" + created.size() + " operator=" + operatorId);
+        return created;
     }
 
     /** 定时任务入口：无操作员鉴权。同样不加事务（见 {@link #generateForAllActive}）。 */

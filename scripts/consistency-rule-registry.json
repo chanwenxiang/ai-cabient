@@ -206,6 +206,13 @@
       "fixtureRefs": 3,
       "fixtureOk": true,
       "why": "P1-7 次生：三条夹具（越阈值报红 / 未越阈值静默 / 动态拼 UNION ALL）；阈值 1 亿分=100 万元，作用是兜「未来把聚合值写进单笔列」，不驱动改类型"
+    },
+    {
+      "rule": "checkPlatformFundIdentityConsistency",
+      "fixtureClass": "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+      "fixtureRefs": 2,
+      "fixtureOk": true,
+      "why": "审计 §10#72（2026-12-06）：平台资金池恒等式 balance=Σflow 巡检——负夹具 recordsBalanceVsFlowGap（BALANCE_NE_FLOW_SUM/NEGATIVE_BALANCE 双路径落 FAIL），正夹具 consistentRowNotReturnedBySql（合法空态不报红）"
     }
   ]
 }

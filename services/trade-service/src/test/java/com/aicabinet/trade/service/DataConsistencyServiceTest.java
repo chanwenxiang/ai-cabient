@@ -2053,6 +2053,26 @@ class DataConsistencyServiceTest {
     }
 
     /**
+     * S15 正夹具：合法空态（balance=Σflow 且无负余额）不落任何 FAIL 记录。
+     */
+    @Test
+    void checkPlatformFundIdentityConsistency_consistentRowNotReturnedBySql() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndCheckKeyAndStatus(anyString(), anyString(), anyString()))
+                .thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+
+        service.checkPlatformFundIdentityConsistency();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
+        String sql = sqlCaptor.getAllValues().get(0);
+        assertTrue(sql.contains("platform_fund_account"), "SQL 应含 platform_fund_account");
+        verify(consistencyRepository, never()).save(any());
+    }
+
+    /**
      * 审计 §10#72：平台资金池恒等式巡检（balance = Σflow）此前完全缺失——只备付缺口告警，
      * 台账写坏或余额被负向写成天文数字都不会有人知道。这里钉住 SQL 口径与落 FAIL 记录。
      */
