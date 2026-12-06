@@ -61,7 +61,10 @@ const main = async () => {
     'utf8'
   );
   try {
-    check('注入「清演示数据 + DELETE member_level_rule」后门禁红（exit 1）', (await runGate()) === 1);
+    check(
+      '注入「清演示数据 + DELETE member_level_rule」后门禁红（exit 1）',
+      (await runGate()) === 1
+    );
   } finally {
     // 🔴 无论断言成败都要清夹具，并再跑一遍确认零残留
     if (existsSync(TARGET)) rmSync(TARGET, { force: true });
