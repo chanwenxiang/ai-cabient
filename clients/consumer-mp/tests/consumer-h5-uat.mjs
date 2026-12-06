@@ -1186,13 +1186,17 @@ async function main() {
       2500
     );
     text = await bodyText(page);
+    // §04 深链两种正常形态：① 带不存在设备号 → 页面给「不存在」提示；② 带真设备号
+    // → 首页正常渲染（核心功能词在场）且不弹「不存在」错误。CI 2026-12-06 实测：
+    // demo ensure 修通后深链到真设备，页面是正常首页（无设备号字样）——旧断言
+    // 「文本须含设备号前 10 位」对真设备深链恒假。
     const deepLinkOk =
       /柜机不存在|编号无效|不存在/.test(text) ||
-      new RegExp((deepDeviceId || '').slice(0, 10)).test(text);
+      (/拿了就走|扫码开门|AI开门柜/.test(text) && !/加载失败|网络不太稳定/.test(text));
     const e10d = await shot(page, '10d-deep-link');
     record(
       'TC-DEEP-001',
-      '深链启动 deviceId=EG900000000001',
+      '深链启动 deviceId=' + (deepDeviceId || 'EG-DEEP-LINK-PROBE'),
       '功能',
       deepLinkOk ? 'PASS' : 'FAIL',
       text.split('\n').slice(0, 10).join(' | '),

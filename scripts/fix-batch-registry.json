@@ -5785,7 +5785,75 @@
         }
       ]
     }
-  ],
+  ,
+    {
+      "commit": "6e5f8420",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "预检八红收口（S15 登记/CAS 豁免/WA-034 锚点随迁/归因基线重种+聚合审计）",
+          "files": [
+            "scripts/consistency-rule-registry.json",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+            "scripts/status-write-cas-baseline.json",
+            "scripts/check-p3-audit-contracts.mjs",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java",
+            "scripts/write-endpoint-attribution-baseline.json"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "6e5f8420",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "预检八红收口（S15 登记/CAS 豁免/WA-034 锚点随迁/归因基线重种+聚合审计）",
+          "files": [
+            "scripts/consistency-rule-registry.json",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+            "scripts/status-write-cas-baseline.json",
+            "scripts/check-p3-audit-contracts.mjs",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java",
+            "scripts/write-endpoint-attribution-baseline.json"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "2459cf98",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "V553 撤销 wallet_account.balance CHECK（欠费语义修正）+ CI internal API allow-any-source",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V553__wallet_account_allow_negative_balance.sql",
+            ".github/workflows/ci.yml"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "2459cf98",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "V553 撤销 wallet_account.balance CHECK（欠费语义修正）+ CI internal API allow-any-source",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V553__wallet_account_allow_negative_balance.sql",
+            ".github/workflows/ci.yml"
+          ]
+        }
+      ],
+      "notAdopted": []
+    }],
   "unregisteredAllowlist": [
     {
       "commit": "34bf959b",
