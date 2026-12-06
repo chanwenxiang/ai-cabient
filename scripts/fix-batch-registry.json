@@ -5788,6 +5788,24 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "fdf992e4",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-511 ① 间距栅格 mp 端归零（983 处 / 81 文件）+ check:ui-spacing-ratchet 棘轮 + 台账",
+          "files": [
+            "clients/consumer-mp/src/App.vue",
+            "clients/merchant-mp/src/App.vue",
+            "scripts/check-ui-spacing-ratchet.mjs",
+            "scripts/ui-spacing-ratchet-baseline.json",
+            "docs/module-audit/ISSUES.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
