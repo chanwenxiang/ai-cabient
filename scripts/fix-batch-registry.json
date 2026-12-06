@@ -5806,6 +5806,23 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "c8dcbf8f",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-511 ① 间距栅格 admin 端归零（856 处 / 103 文件）+ 棘轮基线 0/0 + 台账销号",
+          "files": [
+            "clients/admin-vue/src/styles/main.css",
+            "clients/admin-vue/src/components/CrudTable.vue",
+            "scripts/ui-spacing-ratchet-baseline.json",
+            "docs/module-audit/ISSUES.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
