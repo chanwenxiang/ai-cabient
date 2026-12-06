@@ -1169,7 +1169,8 @@ onUnmounted(() => {
   /* 覆盖 EP .el-main 默认 padding，避免双 padding 叠高导致亚像素溢出 */
   --el-main-padding: 0;
   /* 左右对称留白；侧栏竖条已用隐藏原生滚动条解决，勿再清零左侧 padding */
-  padding: var(--admin-space-md, var(--space-3)) var(--admin-space-lg, var(--space-4)) var(--space-6) var(--admin-space-lg, var(--space-4));
+  padding: var(--admin-space-md, var(--space-3)) var(--admin-space-lg, var(--space-4))
+    var(--space-6) var(--admin-space-lg, var(--space-4));
   box-sizing: border-box;
   /* 页面级滚动：内容超宽时由页面横向滚动，而非表格内部滚动 */
   overflow-x: auto;
