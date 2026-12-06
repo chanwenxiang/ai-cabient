@@ -5773,6 +5773,21 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "502da592",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-512 预估端点 authz 声明 + 写端点归因基线重种（499 端点 / 352 归因 / 147 未归因对平）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OrderController.java",
+            "scripts/write-endpoint-attribution-baseline.json"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
