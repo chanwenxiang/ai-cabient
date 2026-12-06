@@ -1049,15 +1049,16 @@ async function submitDispute() {
 function orderRefundConfirmContent(
   isPartial: boolean,
   restoreInventory: boolean | undefined,
-  lineCount: number
+  lineCount: number,
+  estimatedCents?: number | null
 ): string {
   return refundConfirmContent({
     isPartial,
     restoreInventory,
     lineCount,
-    // 全额退款额 = 服务端下发的当前净实付（与后端 waiveAndRefund 的 netCompletedCents 同源），前端不自算；
-    // 按行退款额由服务端按比例摊，这里不传（传 null）⇒ 文案不写金额
-    refundAmountCents: isPartial ? null : order.value?.totalAmountCents,
+    // 全额 = 服务端净实付；按行 = MA-512 服务端只读预估（与写侧同口径，前端不自算）；
+    // 预估失败时 estimatedCents 为 null ⇒ 降级为「不写金额」文案。
+    refundAmountCents: isPartial ? estimatedCents : order.value?.totalAmountCents,
     payChannelLabel: refundRouteLabel.value
   });
 }
@@ -1086,9 +1087,24 @@ async function submitRefund() {
     return;
   }
   const isPartial = lines.length > 0;
+  // MA-512：按行分支先取服务端预估金额（与写侧同口径）。失败不阻塞退款，只降级为不写金额。
+  let estimatedCents: number | null = null;
+  if (isPartial) {
+    try {
+      const estimate = await consumerApi.estimateRefund(oid, {
+        reason,
+        evidenceFileIds: evidenceFileIds(evidence.value),
+        restoreInventory,
+        lines
+      });
+      estimatedCents = estimate?.refundCents ?? null;
+    } catch (e) {
+      console.warn('按行退款预估失败，确认弹窗降级为不写金额', e);
+    }
+  }
   const confirmed = await showConfirm({
     title: isPartial ? '确认按行退款' : '确认退款',
-    content: orderRefundConfirmContent(isPartial, restoreInventory, lines.length),
+    content: orderRefundConfirmContent(isPartial, restoreInventory, lines.length, estimatedCents),
     confirmText: '确认退款'
   });
   if (!confirmed) return;
@@ -1311,15 +1327,27 @@ function callSupport() {
 .info-row {
   display: flex;
   justify-content: space-between;
+  /* 值可能是更小字号的等宽字体（订单编号 / 流水号）：按首行基线对齐，标签与值才在同一条线上 */
+  align-items: baseline;
   padding: 12rpx 0;
 }
 .info-label {
+  flex-shrink: 0;
   font-size: var(--font-size-body);
   color: var(--text-muted, #666);
 }
 .info-value {
   font-size: var(--font-size-body);
   color: var(--text-primary);
+}
+/* 长编号（19～22 位）：右对齐、必要时折行、等宽数字，便于逐位核对 */
+.info-value.mono {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+  text-align: right;
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
 }
 /* 回到用户手里的钱才是正向金额（CB-095） */
 .info-value.pos {

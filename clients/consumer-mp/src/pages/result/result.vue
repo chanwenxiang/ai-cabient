@@ -170,14 +170,18 @@
       </view>
     </view>
     <view v-else class="card btn-stack">
-      <text class="empty-title">暂无结算结果</text>
-      <text class="empty-desc">订单尚未生成或已失效，可回首页继续购物，或到订单列表查看</text>
-      <view class="btn-slot">
-        <app-button label="回首页" @click="goHome" />
-      </view>
-      <view class="btn-slot">
-        <app-button variant="ghost" label="查看订单" @click="goOrders" />
-      </view>
+      <empty-state
+        compact
+        title="暂无结算结果"
+        hint="订单尚未生成或已失效，可回首页继续购物，或到订单列表查看"
+      >
+        <view class="btn-slot">
+          <app-button label="回首页" @click="goHome" />
+        </view>
+        <view class="btn-slot">
+          <app-button variant="ghost" label="查看订单" @click="goOrders" />
+        </view>
+      </empty-state>
     </view>
 
     <!-- CB-082：关门后活动弹窗（运营配置，二选一位置；同活动当天只弹一次） -->

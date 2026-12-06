@@ -38,7 +38,23 @@ const negativeCases = [
   [
     'MA-502',
     'navBar',
-    (s) => s.replace('const holderStyle = { height: `${nav.total}px` };', 'const holderStyle = {};')
+    (s) =>
+      s.replace(
+        /const holderStyle = computed\(\(\) => \(\{[\s\S]*?\}\)\);/,
+        'const holderStyle = computed(() => ({}));'
+      )
+  ],
+  // 只去掉占位底色（高度仍在）→ 只应报「底色同源」：下拉刷新时顶栏与正文之间会露出页面底色
+  ['MA-502', 'navBar', (s) => s.replace('px`, background: props.bg }));', 'px` }));')],
+  // 占位高度写死、不再取 nav.total → 只应报「高度同源」
+  [
+    'MA-502',
+    'navBar',
+    (s) =>
+      s.replace(
+        'height: `${nav.total}px`, background: props.bg',
+        'height: `82px`, background: props.bg'
+      )
   ],
   [
     'MA-502',
@@ -200,8 +216,18 @@ const negativeCases = [
     'orderDetail',
     (s) =>
       s.replace(
-        'refundAmountCents: isPartial ? null : order.value?.totalAmountCents,',
+        'refundAmountCents: isPartial ? estimatedCents : order.value?.totalAmountCents,',
         'refundAmountCents: order.value?.totalAmountCents,'
+      )
+  ],
+  // MA-512 后端：把同源调用改掉 ⇒ 必须报红（门禁能红才算门禁）
+  [
+    'MA-512',
+    'orderService',
+    (s) =>
+      s.replace(
+        'settlementService.estimatePartialRefundCents(order, lines)',
+        'order.getTotalAmountCents()'
       )
   ],
   [

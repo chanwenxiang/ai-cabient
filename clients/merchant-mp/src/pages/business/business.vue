@@ -100,7 +100,7 @@
               <text class="sku-money">{{ money(sku.revenueCents) }}</text>
             </view>
           </view>
-          <view v-if="!analytics.topSkus?.length" class="empty">本柜该区间暂无成交记录</view>
+          <empty-state v-if="!analytics.topSkus?.length" compact title="本柜该区间暂无成交记录" />
         </view>
         <view v-if="insightRows.length" class="card">
           <view class="section-head">
@@ -162,6 +162,7 @@ import { computed, ref } from 'vue';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { showError } from '@/utils/notify';
 import HelpTip from '@aicabinet/shared-uni/components/help-tip.vue';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import {
   changeClass,

@@ -105,48 +105,23 @@
             <view class="card-main">
               <view class="card-copy">
                 <text class="card-goods">{{ lineSummaryText(item) }}</text>
-                <text class="card-meta"
-                  >{{ channelText(item.payChannel) }} · {{ formatTime(item.createdAt) }}</text
-                >
-                <text
-                  v-if="item.splitStatus && item.splitStatus !== 'LEDGER_ONLY'"
-                  class="card-meta"
-                  >分账 {{ splitStatusText(item.splitStatus) }}</text
-                >
-                <text
-                  v-if="
-                    Number(item.couponDiscountCents ?? 0) +
-                      Number(item.memberDiscountCents ?? 0) +
-                      Number(item.activityDiscountCents ?? 0) >
-                    0
-                  "
-                  class="card-discount"
-                >
-                  优惠减{{
-                    money(
-                      Number(item.couponDiscountCents ?? 0) +
-                        Number(item.memberDiscountCents ?? 0) +
-                        Number(item.activityDiscountCents ?? 0)
-                    )
-                  }}
-                </text>
-                <text
-                  v-if="
-                    item.status === 'REFUNDED' ||
-                    item.status === 'PARTIAL_REFUNDED' ||
-                    item.refundedAt ||
-                    refundCents(item) > 0
-                  "
-                  class="card-refund"
-                >
-                  {{
-                    displayLabel(
-                      'order_status',
-                      item.status === 'PARTIAL_REFUNDED' ? 'PARTIAL_REFUNDED' : 'REFUNDED'
-                    )
-                  }}{{ refundCents(item) > 0 ? ` ${money(refundCents(item))}` : ''
-                  }}{{ item.refundedAt ? ` · ${formatTime(item.refundedAt)}` : '' }}
-                </text>
+                <!-- 信息密度（MA-511 ③）：零散的状态行并成两条行内片段，信息一条不减，
+                     商品行以下从最多 5 行收到 2～3 行 -->
+                <view class="card-meta-row">
+                  <text class="card-meta"
+                    >{{ channelText(item.payChannel) }} · {{ formatTime(item.createdAt) }}</text
+                  ><text v-if="splitShown(item)" class="card-meta">
+                    · 分账 {{ splitStatusText(item.splitStatus) }}</text
+                  >
+                </view>
+                <view v-if="refundShown(item) || discountCents(item) > 0" class="card-meta-row">
+                  <text v-if="refundShown(item)" class="card-refund">{{ refundText(item) }}</text
+                  ><text v-if="discountCents(item) > 0" class="card-discount"
+                    >{{ refundShown(item) ? ' · ' : '' }}优惠减{{
+                      money(discountCents(item))
+                    }}</text
+                  >
+                </view>
                 <text class="card-id">单号 {{ fullId(item.orderId) }}</text>
               </view>
               <view class="card-amount-col">
@@ -568,6 +543,38 @@ function formatTime(t?: string) {
   return formatDateTimeShort(t, '暂无');
 }
 
+// 卡片两条行内片段的取值（MA-511 ③）：金额与判定只算一次，模板里不再堆长表达式
+function discountCents(item: OpenApiOrderReadModelMerchant): number {
+  return (
+    Number(item.couponDiscountCents ?? 0) +
+    Number(item.memberDiscountCents ?? 0) +
+    Number(item.activityDiscountCents ?? 0)
+  );
+}
+
+function splitShown(item: OpenApiOrderReadModelMerchant): boolean {
+  return Boolean(item.splitStatus) && item.splitStatus !== 'LEDGER_ONLY';
+}
+
+function refundShown(item: OpenApiOrderReadModelMerchant): boolean {
+  return (
+    item.status === 'REFUNDED' ||
+    item.status === 'PARTIAL_REFUNDED' ||
+    Boolean(item.refundedAt) ||
+    refundCents(item) > 0
+  );
+}
+
+function refundText(item: OpenApiOrderReadModelMerchant): string {
+  const label = displayLabel(
+    'order_status',
+    item.status === 'PARTIAL_REFUNDED' ? 'PARTIAL_REFUNDED' : 'REFUNDED'
+  );
+  const amount = refundCents(item) > 0 ? ` ${money(refundCents(item))}` : '';
+  const at = item.refundedAt ? ` · ${formatTime(item.refundedAt)}` : '';
+  return `${label}${amount}${at}`;
+}
+
 function onDetail(item: OpenApiOrderReadModelMerchant) {
   if (!item.orderId) return;
   uni.navigateTo({
@@ -577,16 +584,15 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 </script>
 
 <style scoped>
+.card-meta-row {
+  margin-top: 8rpx;
+}
 .card-discount {
-  display: block;
-  margin-top: 4rpx;
   font-size: var(--font-size-sm);
   color: var(--color-danger);
   font-weight: 600;
 }
 .card-refund {
-  display: block;
-  margin-top: 4rpx;
   font-size: var(--font-size-sm);
   color: var(--warning, #b45309);
 }
@@ -812,8 +818,6 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   flex-shrink: 0;
 }
 .card-meta {
-  display: block;
-  margin-top: 8rpx;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }

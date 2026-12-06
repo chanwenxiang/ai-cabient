@@ -49,7 +49,11 @@ export const FILES = {
   member: 'clients/consumer-mp/src/pages/member/index.vue',
   pointsRedeem: 'clients/consumer-mp/src/pages/points/redeem.vue',
   help: 'clients/consumer-mp/src/pages/help/help.vue',
-  policy: 'clients/consumer-mp/src/pages/policy/detail.vue'
+  policy: 'clients/consumer-mp/src/pages/policy/detail.vue',
+  // MA-512 后端：预估只读端点（与写侧同源，归属校验防 IDOR）
+  orderController:
+    'services/trade-service/src/main/java/com/aicabinet/trade/api/OrderController.java',
+  orderService: 'services/trade-service/src/main/java/com/aicabinet/trade/service/OrderService.java'
 };
 
 /**
@@ -159,11 +163,19 @@ export function findUiReviewViolations(sources, trace) {
     'MA-502',
     'app-nav-bar 顶层必须用 .app-nav-holder（等高占位）包住 .app-nav'
   );
+  const holderStyleSrc =
+    (/const holderStyle = computed\(\(\) => \(\{[\s\S]*?\}\)\);/.exec(navBar) || [])[0] || '';
   need(
     navBar.includes("import { readNavMetrics } from '@aicabinet/shared-uni/status-bar';") &&
-      navBar.includes('const holderStyle = { height: `${nav.total}px` };'),
+      holderStyleSrc.includes('height: `${nav.total}px`'),
     'MA-502',
     '占位高度必须取 readNavMetrics().total（与顶栏自身高度同源）'
+  );
+  need(
+    holderStyleSrc.includes('background: props.bg') &&
+      /const wrapStyle = computed\(\(\) => \(\{\s*background: props\.bg,/.test(navBar),
+    'MA-502',
+    '占位块底色必须与顶栏同源（都取 props.bg）：下拉刷新时正文整体下移而 fixed 顶栏钉在原地，透明占位会在顶栏与正文之间露出一条页面底色'
   );
   need(
     inBlock('navBar', /#ifndef H5/, /\.app-nav\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;/),
@@ -342,11 +354,25 @@ export function findUiReviewViolations(sources, trace) {
     'MA-504',
     'resultRefundConfirmContent 必须委托 refundConfirmContent（详情页/结果页同一份文案）'
   );
+  // MA-512（2026-12-06）后按行分支的金额来自服务端只读预估（有则写、失败降级 null），
+  // 不再写死 null；判据同步但仍钉住「前端不自算」——金额必须来自服务端变量。
   need(
-    orderDetail.includes('refundAmountCents: isPartial ? null : order.value?.totalAmountCents,') &&
-      orderDetail.includes('payChannelLabel: refundRouteLabel.value'),
-    'MA-504',
-    '订单详情退款确认：全额金额取服务端下发的当前净实付，按行退款传 null（前端不自算）'
+    /refundAmountCents:\s*isPartial\s*\?\s*\w*[Ee]stimated\w*\s*:\s*order\.value\?\.totalAmountCents,/.test(
+      orderDetail
+    ) && orderDetail.includes('payChannelLabel: refundRouteLabel.value'),
+    'MA-504/MA-512',
+    '订单详情退款确认：全额取服务端净实付，按行取服务端预估（前端不自算，失败降级不写金额）'
+  );
+  // MA-512 后端同源：只读预估走 OrderService → settlementService 同一方法 + 归属校验（防 IDOR）。
+  const orderServiceSrc = src('orderService');
+  const orderControllerSrc = src('orderController');
+  need(
+    orderControllerSrc.includes('/refund/estimate') &&
+      orderServiceSrc.includes('@Transactional(readOnly = true)') &&
+      /settlementService\.estimatePartialRefundCents\(order, lines\)/.test(orderServiceSrc) &&
+      /order\.getUserId\(\)\.equals\(userId\)/.test(orderServiceSrc),
+    'MA-512',
+    '后端预估端点须只读、走与写侧同源的 estimatePartialRefundCents，并做订单归属校验（防 IDOR）'
   );
   const result = src('result');
   need(

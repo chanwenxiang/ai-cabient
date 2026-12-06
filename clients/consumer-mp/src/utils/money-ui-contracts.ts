@@ -146,13 +146,14 @@ function refundAmountClause(refundAmountCents: number | null | undefined): strin
  *
  * - **全额**带退款金额。金额必须是服务端下发的**当前净实付**（`OrderPaymentLedger`：已完成扣款 −
  *   已完成退款），与服务端全额退款额 `netCompletedCents` 同源同公式；前端不自算。
- * - **按行**不带金额：按行退款额由服务端按比例摊（含券分摊），没有预估接口，前端算不准就不写。
+ * - **按行**带预估金额（MA-512）：金额来自服务端只读预估接口（与写侧同口径，前端不自算），
+ *   接口失败/未给时降级为「不写金额」文案——宁可少说，不可说错。
  */
 export function refundConfirmContent(input: {
   isPartial: boolean;
   restoreInventory: boolean | undefined;
   lineCount: number;
-  /** 全额退款金额（分）：服务端下发的当前净实付；缺省则不写金额 */
+  /** 退款金额（分）：全额=服务端净实付；按行=服务端预估（MA-512）；缺省则不写金额 */
   refundAmountCents?: number | null;
   /** 页面「支付方式」一栏的字典标签；缺省则不带括号 */
   payChannelLabel?: string | null;
@@ -160,13 +161,15 @@ export function refundConfirmContent(input: {
   const { isPartial, restoreInventory, lineCount } = input;
   const route = refundRouteText(input.payChannelLabel);
   if (isPartial) {
+    // MA-512：预估金额由服务端给，前端不自己按比例算；没有则维持旧文案（不写金额）
+    const head = `${refundAmountClause(input.refundAmountCents)}将退款所选 ${lineCount} 行商品`;
     if (restoreInventory == null) {
-      return `将退款所选 ${lineCount} 行商品，款项${route}；是否回库由平台规则判定。是否继续？`;
+      return `${head}，款项${route}；是否回库由平台规则判定。是否继续？`;
     }
     if (restoreInventory) {
-      return `将退款所选 ${lineCount} 行商品并回库，款项${route}。是否继续？`;
+      return `${head}并回库，款项${route}。是否继续？`;
     }
-    return `将退款所选 ${lineCount} 行商品（不回库），款项${route}。是否继续？`;
+    return `${head}（不回库），款项${route}。是否继续？`;
   }
   const head = `${refundAmountClause(input.refundAmountCents)}将${route}`;
   if (restoreInventory == null) {

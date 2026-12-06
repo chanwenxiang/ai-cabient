@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.OrderReadModel;
 import com.aicabinet.common.dto.OrderRefundRequest;
 import com.aicabinet.common.dto.OrderRefundResultDto;
+import com.aicabinet.common.dto.RefundEstimateDto;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.CabinetOrderLine;
@@ -131,6 +132,22 @@ public class OrderService {
     @Transactional
     public OrderRefundResultDto refundMyOrder(Long userId, String orderId, OrderRefundRequest request) {
         return disputeService.refundByConsumer(userId, orderId, request);
+    }
+
+    /**
+     * MA-512：按行退款预估（只读）。归属校验复用 getMyOrder 的「查不到即 404」范式（防 IDOR），
+     * 金额走 settlementService 与写侧同一方法（铁律 51）——前端仅展示，实际金额以退款接口为准。
+     * 空行集按 0 处理（前端按行分支保证 lines 非空，后端不替前端做业务假设）。
+     */
+    @Transactional(readOnly = true)
+    public RefundEstimateDto estimateMyRefund(Long userId, String orderId, OrderRefundRequest request) {
+        CabinetOrder order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
+        if (!order.getUserId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND);
+        }
+        List<OrderRefundRequest.PartialRefundLine> lines = request == null ? null : request.lines();
+        return new RefundEstimateDto(settlementService.estimatePartialRefundCents(order, lines));
     }
 
     private OrderReadModel toSummary(CabinetOrder order) {

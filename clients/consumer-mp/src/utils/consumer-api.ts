@@ -1041,6 +1041,9 @@ export const consumerApi = {
       'POST',
       body
     ),
+  /** MA-512：按行退款金额只读预估；失败/无返回由调用方降级为「不写金额」文案 */
+  estimateRefund: (orderId: string, body: import('@aicabinet/shared-types').OrderRefundRequest) =>
+    request<{ refundCents: number }>(ConsumerEndpoints.orderRefundEstimate(orderId), 'POST', body),
   applyInvoice: (orderId: string, body: { title: string; taxNo?: string; email?: string }) =>
     request<{ invoiceId: number; status: string }>(
       ConsumerEndpoints.orderInvoice(orderId),

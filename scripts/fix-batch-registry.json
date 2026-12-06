@@ -5741,6 +5741,38 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "342b9f8a",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-511 部分收口：消息聚合真 bug / 商户订单卡 / 问号反馈 / 单号基线（另一 AI 交接批）",
+          "files": [
+            "clients/merchant-mp/src/utils/message-groups.ts",
+            "packages/shared-uni/src/components/help-tip.vue",
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "63f726de",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "空态迁移 19 处 + MA-512 按行退款预估接口（DTO+端点+gen:api-types+前端+门禁）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OrderController.java",
+            "packages/shared-types/src/generated/openapi.ts",
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [

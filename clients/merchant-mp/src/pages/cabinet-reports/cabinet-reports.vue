@@ -68,7 +68,7 @@
           :title="salesError"
           @retry="loadSalesReports"
         />
-        <view v-else-if="!listedSalesRows.length" class="empty">该区间暂无销售明细</view>
+        <empty-state v-else-if="!listedSalesRows.length" compact title="该区间暂无销售明细" />
         <template v-else>
           <view v-for="r in listedSalesRows" :key="r.dimKey" class="sku-row">
             <view class="sku-main">
@@ -112,6 +112,7 @@ import UniEcharts from 'uni-echarts';
 import { provideEcharts } from 'uni-echarts/shared';
 import { echarts } from '@/utils/echarts-setup';
 import { loadMerchantFlags, merchantChartsEnabled } from '@/utils/merchant-config';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import {
   SALES_CHART_METRICS,
   buildSalesChartOption,

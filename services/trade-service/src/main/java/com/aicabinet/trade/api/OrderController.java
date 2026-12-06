@@ -93,6 +93,16 @@ public class OrderController {
         return ApiResponse.ok(orderService.refundMyOrder(userId, orderId, body));
     }
 
+    /** MA-512：按行退款确认弹窗的只读预估金额（与写侧同口径，前端只展示不据此入账）。 */
+    @PostMapping("/{orderId}/refund/estimate")
+    public ApiResponse<com.aicabinet.common.dto.RefundEstimateDto> estimateRefund(
+            HttpServletRequest request,
+            @PathVariable("orderId") String orderId,
+            @Valid @RequestBody OrderRefundRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(orderService.estimateMyRefund(userId, orderId, body));
+    }
+
     @PostMapping("/{orderId}/invoice")
     public ApiResponse<InvoiceRequestDto> applyInvoice(
             HttpServletRequest request,

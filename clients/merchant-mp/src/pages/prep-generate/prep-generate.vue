@@ -11,13 +11,11 @@
       />
 
       <view v-if="loading" class="empty-inline">{{ loadingLabel('预览') }}</view>
-      <view v-else-if="!groups.length" class="card empty-card">
-        <text class="empty-title">暂无可备货柜机</text>
-        <text class="empty-hint">名下柜机里没有已上架商品</text>
+      <view v-else-if="!groups.length" class="card">
+        <empty-state title="暂无可备货柜机" hint="名下柜机里没有已上架商品" />
       </view>
-      <view v-else-if="!visibleGroups.length" class="card empty-card">
-        <text class="empty-title">没有匹配的柜机</text>
-        <text class="empty-hint">换个名称或编码试试</text>
+      <view v-else-if="!visibleGroups.length" class="card">
+        <empty-state title="没有匹配的柜机" hint="换个名称或编码试试" />
       </view>
 
       <view v-for="group in visibleGroups" :key="group.deviceId" class="card">
@@ -110,6 +108,7 @@ import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';

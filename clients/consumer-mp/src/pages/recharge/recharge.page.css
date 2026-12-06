@@ -21,11 +21,13 @@
   font-size: var(--font-size-md);
 }
 .bal-amount {
-  color: var(--brand);
+  /* 余额是中性金额：层级靠字号字重，不占用品牌色（与订单金额同一口径，MA-503） */
+  color: var(--text-primary);
   font-size: 72rpx;
   font-weight: 700;
   margin-top: 10rpx;
   display: block;
+  font-variant-numeric: tabular-nums;
 }
 .refund-entry {
   background: var(--card-bg, #ffffff);

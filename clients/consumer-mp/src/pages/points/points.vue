@@ -67,10 +67,12 @@
             hint="请检查网络后重试"
             @retry="load"
           />
-          <view v-else-if="!logs.length" class="empty">
-            <text class="empty-title">暂无积分记录</text>
-            <text class="empty-hint">购物支付后自动返积分，可在结算后查看</text>
-          </view>
+          <empty-state
+            v-else-if="!logs.length"
+            compact
+            title="暂无积分记录"
+            hint="购物支付后自动返积分，可在结算后查看"
+          />
           <view v-else class="log-list">
             <view v-for="l in logs" :key="l.id" class="log-row">
               <view class="log-main">
@@ -289,21 +291,6 @@ function goRedeem() {
 .card-link {
   font-size: var(--font-size-caption);
   color: var(--brand);
-}
-.empty {
-  padding: 48rpx 0 32rpx;
-  text-align: center;
-}
-.empty-title {
-  display: block;
-  font-size: var(--font-size-body);
-  color: var(--text-muted, #4b5563);
-}
-.empty-hint {
-  display: block;
-  margin-top: 8rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
 }
 .log-row {
   display: flex;

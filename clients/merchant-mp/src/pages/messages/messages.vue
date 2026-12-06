@@ -22,27 +22,37 @@
         hint="补货、结算到账会出现在这里。争议和库存请去「待办」。"
       />
       <view v-else class="wx-cells">
-        <view
-          v-for="m in visibleList"
-          role="button"
-          :key="m.id"
-          class="wx-cell"
-          :class="{ unread: !m.read }"
-          hover-class="wx-cell-hover"
-          @click="onOpen(m)"
-        >
-          <view class="msg-head">
-            <view class="msg-title-row">
-              <view v-if="!m.read" class="wx-dot" />
-              <text v-if="bizTypeLabel(m.bizType)" class="biz-tag">{{
-                bizTypeLabel(m.bizType)
-              }}</text>
-              <text class="msg-title">{{ sanitizeNotifyTitle(m.title) }}</text>
+        <!-- 按日聚合（MA-511 ③）：日期分组标题；同一天指向同一业务对象的同名通知并成一行（正文逐条保留） -->
+        <view v-for="g in dayGroups" :key="g.dayKey || 'unknown'" class="msg-day">
+          <text v-if="g.dayLabel" class="msg-day-head">{{ g.dayLabel }}</text>
+          <view
+            v-for="row in g.rows"
+            :key="row.key"
+            role="button"
+            class="wx-cell"
+            :class="{ unread: row.unread }"
+            hover-class="wx-cell-hover"
+            @click="onOpenRow(row)"
+          >
+            <view class="msg-head">
+              <view class="msg-title-row">
+                <view v-if="row.unread" class="wx-dot" />
+                <text v-if="bizTypeLabel(row.lead.bizType)" class="biz-tag">{{
+                  bizTypeLabel(row.lead.bizType)
+                }}</text>
+                <text class="msg-title">{{ sanitizeNotifyTitle(row.lead.title) }}</text>
+                <text v-if="row.items.length > 1" class="msg-count">{{ row.items.length }} 条</text>
+              </view>
+              <text class="msg-time">{{ formatTime(row.lead.createdAt) }}</text>
             </view>
-            <text class="msg-time">{{ formatTime(m.createdAt) }}</text>
+            <text v-for="(body, i) in row.bodies" :key="i" class="msg-body">{{ body }}</text>
+            <text v-if="row.hiddenBodies > 0" class="msg-body msg-more"
+              >另有 {{ row.hiddenBodies }} 条内容不同的通知</text
+            >
+            <view v-if="row.lead.bizId" class="msg-biz"
+              >关联单号：{{ displayBizNo(row.lead.bizId) }}</view
+            >
           </view>
-          <text class="msg-body">{{ rewriteBizNosInText(m.body) }}</text>
-          <view v-if="m.bizId" class="msg-biz">关联单号：{{ displayBizNo(m.bizId) }}</view>
         </view>
         <text v-if="listTruncated" class="list-cap"
           >仅显示最近 100 条，更早的消息请到对应单据页查看</text
@@ -66,6 +76,7 @@ import {
   rewriteBizNosInText,
   sanitizeNotifyTitle
 } from '@aicabinet/shared-uni/format';
+import { buildMessageDayGroups, type MessageRow } from '@/utils/message-groups';
 
 const { me, refresh: refreshMe } = useMerchantMe();
 
@@ -114,6 +125,13 @@ const visibleList = computed(() => {
   if (filter.value === 'unread') return list.value.filter((m) => !m.read);
   return list.value.filter((m) => matchBizFilter(m, filter.value));
 });
+
+// 按日聚合只重排展示：已读与跳转仍落在每一条消息上（见 utils/message-groups）
+const dayGroups = computed(() =>
+  buildMessageDayGroups(visibleList.value, {
+    bodyOf: (m) => rewriteBizNosInText(m.body)
+  })
+);
 
 const unreadCount = computed(() => list.value.filter((m) => !m.read).length);
 
@@ -298,10 +316,13 @@ function navigateForNotification(type: string, id: string) {
   NOTIFICATION_NAVIGATORS[type]?.(id);
 }
 
-async function onOpen(m: OpenApiNotificationDto) {
-  await markNotificationReadIfNeeded(m);
-  const id = m.bizId ? encodeURIComponent(m.bizId) : '';
-  navigateForNotification(String(m.bizType || '').toUpperCase(), id);
+async function onOpenRow(row: MessageRow) {
+  const lead = row.items[0];
+  if (!lead) return;
+  // 聚合行里的每一条都标记已读（否则未读圆点会一直挂着）；跳转按最新一条
+  await Promise.all(row.items.map((m) => markNotificationReadIfNeeded(m)));
+  const id = lead.bizId ? encodeURIComponent(lead.bizId) : '';
+  navigateForNotification(String(lead.bizType || '').toUpperCase(), id);
 }
 
 function formatTime(t?: string) {
@@ -342,6 +363,28 @@ function formatTime(t?: string) {
 }
 /* 2026-10-23 死 CSS 清理：.empty/.empty-title/.empty-hint（空态走 EmptyState 组件）、
    .msg-card（模板只用 wx-cell）——均与模板零匹配后删除 */
+/* 按日聚合（MA-511 ③）：日期分组标题。.wx-cells 整体是白底，标题条用页面底色区分 */
+.msg-day-head {
+  display: block;
+  padding: 16rpx 32rpx 8rpx;
+  font-size: var(--font-size-caption);
+  color: var(--text-subtle);
+  background: var(--page-bg);
+}
+.msg-count {
+  flex-shrink: 0;
+  padding: 0 10rpx;
+  border-radius: var(--radius-tag);
+  background: var(--color-border-subtle);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.msg-more {
+  color: var(--text-subtle);
+}
+.msg-body + .msg-body {
+  margin-top: 4rpx;
+}
 .msg-head {
   display: flex;
   justify-content: space-between;

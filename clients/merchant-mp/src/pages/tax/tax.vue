@@ -27,7 +27,7 @@
           <text class="merchant-name">{{ currentMerchantName }}</text>
         </view>
 
-        <view v-if="!taxMerchantId" class="empty">暂无绑定商户</view>
+        <empty-state v-if="!taxMerchantId" compact title="暂无绑定商户" />
         <view v-else class="tax-form">
           <view class="field">
             <text class="field-label">公司名称</text>
@@ -77,7 +77,7 @@
           <text v-else class="hint">当前账号不能改税号，请联系管理员</text>
         </view>
       </view>
-      <view v-else class="card empty">暂无绑定商户</view>
+      <view v-else class="card"><empty-state compact title="暂无绑定商户" /></view>
     </view>
   </view>
 </template>
@@ -86,6 +86,7 @@
 import { computed, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import { showConfirm, showError, showSuccess } from '@/utils/notify';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import {
   isMerchantMeFromServer,
