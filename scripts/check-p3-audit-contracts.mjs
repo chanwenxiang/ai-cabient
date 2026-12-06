@@ -86,13 +86,15 @@ export function findP3AuditViolations(input) {
   // §04#1（2026-12-06）锁挪出事务后：CAS/解冻/通知三段搬到事务体
   // doFinalizeFundingRetryExhaustedOneTx 内（finalizeFundingRetryExhaustedOne 只剩锁+委托）——锚点随迁，
   // 判据语义不变：三段仍必须在同一事务体（@Transactional）内。
-  const oneBody = methodBody(
-    masked.withdrawService,
-    'doFinalizeFundingRetryExhaustedOneTx(MerchantWithdrawRequest stale, Instant now)'
-  ) ?? methodBody(
-    masked.withdrawService,
-    'finalizeFundingRetryExhaustedOne(MerchantWithdrawRequest stale, Instant now)'
-  );
+  const oneBody =
+    methodBody(
+      masked.withdrawService,
+      'doFinalizeFundingRetryExhaustedOneTx(MerchantWithdrawRequest stale, Instant now)'
+    ) ??
+    methodBody(
+      masked.withdrawService,
+      'finalizeFundingRetryExhaustedOne(MerchantWithdrawRequest stale, Instant now)'
+    );
   if (scanBody === null || oneBody === null) {
     problems.push('WA-034: finalizeFundingRetryExhausted/One 方法体缺失（判据锚点失效）');
   } else {
