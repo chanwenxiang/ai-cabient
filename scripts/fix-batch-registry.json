@@ -5568,6 +5568,166 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "6ac35a98",
+      "report": "docs/UI_REVIEW_2026-12.html",
+      "totalItems": 20,
+      "items": [
+        {
+          "id": "MA-502 自定义顶栏小程序端 fixed + 等高占位（两端 55 页）；柜机页筛选栏吸顶偏移单源；商户工作台顶部遮罩",
+          "files": [
+            "packages/shared-uni/src/components/app-nav-bar.vue",
+            "packages/shared-uni/src/status-bar.ts",
+            "clients/merchant-mp/src/App.vue",
+            "clients/merchant-mp/src/pages/devices/devices.vue",
+            "clients/merchant-mp/src/pages/home/home.vue"
+          ]
+        },
+        {
+          "id": "MA-503 订单金额中性深色（订单详情 合计/实付/商品行；结算结果页 实付/商品行），退款额正向绿",
+          "files": [
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/pages/result/result.vue"
+          ]
+        },
+        {
+          "id": "MA-504 「立即退款」降为红描边 danger-outline + 二次确认写明金额与「按本单支付方式原路退回」",
+          "files": [
+            "packages/shared-uni/src/components/app-button.vue",
+            "clients/consumer-mp/src/utils/money-ui-contracts.ts",
+            "clients/consumer-mp/src/utils/money-ui-contracts.test.ts",
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/pages/result/result.vue"
+          ]
+        },
+        {
+          "id": "MA-505 支付宝端不再叠加自绘返回键",
+          "files": [
+            "packages/shared-uni/src/components/app-nav-bar.vue",
+            "docs/ALIPAY_MINI_APP_LAUNCH.md"
+          ]
+        },
+        {
+          "id": "MA-506 五页错误态统一共享 error-state 并分型（缺参/不存在不给重试，未登录给「去登录」）",
+          "files": [
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/pages/dispute/detail.vue",
+            "clients/consumer-mp/src/pages/result/result.vue",
+            "clients/consumer-mp/src/pages/messages/official-account-bind.vue",
+            "clients/merchant-mp/src/pages/tally-records/tally-records.vue"
+          ]
+        },
+        {
+          "id": "MA-507 审核单详情：超时步骤橙色警示、无明细整句、联系客服带箭头并补足 88rpx 热区",
+          "files": [
+            "clients/consumer-mp/src/pages/dispute/detail.vue",
+            "docs/module-audit/evidence/RUI03-consumer-dispute-overdue-contact.png"
+          ]
+        },
+        {
+          "id": "MA-508 app-underline-tabs 滚动态右缘渐隐提示",
+          "files": [
+            "packages/shared-uni/src/components/app-underline-tabs.vue",
+            "docs/module-audit/evidence/RUI03-consumer-orders-tabs-edge-fade.png"
+          ]
+        },
+        {
+          "id": "MA-509 商户端金额语义色：利润额仅负数标红、订单详情合计行统一、告警统计按语义取色、结算对账/经营分析主数字中性深色",
+          "files": [
+            "clients/merchant-mp/src/pages/bills/bills.vue",
+            "clients/merchant-mp/src/pages/order-detail/order-detail.vue",
+            "clients/merchant-mp/src/pages/alerts/alerts.vue",
+            "clients/merchant-mp/src/pages/settlements/settlements.vue",
+            "clients/merchant-mp/src/pages/business/business.page.css",
+            "docs/module-audit/evidence/RUI03-merchant-alerts-kpi-colors.png",
+            "docs/module-audit/evidence/RUI03-merchant-settlements-neutral-hero.png"
+          ]
+        },
+        {
+          "id": "MA-510 文案/层级/主次小项 11 处",
+          "files": [
+            "clients/merchant-mp/src/pages/tally-records/tally-records.vue",
+            "clients/merchant-mp/src/pages/orders/orders.vue",
+            "clients/merchant-mp/src/pages/device-detail/device-detail.vue",
+            "clients/consumer-mp/src/pages/help/help.vue",
+            "clients/consumer-mp/src/pages/policy/detail.vue",
+            "clients/consumer-mp/src/pages/mine/mine.vue",
+            "clients/consumer-mp/src/pages/mine/mine.page.css",
+            "clients/consumer-mp/src/pages/member/index.vue",
+            "clients/consumer-mp/src/pages/recharge/recharge.vue",
+            "clients/consumer-mp/src/pages/marketing/index.vue",
+            "clients/consumer-mp/src/pages/balance/balance.vue",
+            "clients/consumer-mp/src/pages/points/redeem.vue"
+          ]
+        },
+        {
+          "id": "防回潮门禁 check-ui-review-202612-contracts（74 条判据 + 79 条负向夹具 + 覆盖核对）接入 check:audit-gates；裸色棘轮 mp hex6 基线 205→200",
+          "files": [
+            "scripts/check-ui-review-202612-contracts.mjs",
+            "scripts/check-ui-review-202612-contracts.test.mjs",
+            "scripts/check-ui-barehex-ratchet.mjs",
+            "package.json"
+          ]
+        },
+        {
+          "id": "台账/活文档/竞品台账回填与证据图（ISSUES MA-502～512、PROJECT_KNOWLEDGE §4 + Changelog、CB-094/095/096）",
+          "files": [
+            "docs/module-audit/ISSUES.md",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/COMPETITOR_BENCHMARK.md",
+            "docs/UI_REVIEW_2026-12.html",
+            "docs/UI_REVIEW_2026-12.md",
+            "docs/module-audit/evidence/RUI03-consumer-order-detail-paid.png",
+            "docs/module-audit/evidence/RUI03-consumer-order-detail-bottom-sticky-nav.png",
+            "docs/module-audit/evidence/RUI03-consumer-order-detail-not-found.png",
+            "docs/module-audit/evidence/RUI03-consumer-mine-bottom-sticky-nav.png",
+            "docs/module-audit/evidence/RUI03-consumer-result-neutral-amount.png",
+            "docs/module-audit/evidence/RUI03-merchant-home-scrolled-top-guard.png",
+            "docs/module-audit/evidence/RUI03-merchant-tally-missing-param.png",
+            "docs/module-audit/evidence/RUI02-alipay-balance-double-back.png",
+            "docs/module-audit/evidence/RUI02-alipay-orders-double-back.png"
+          ]
+        }
+      ],
+      "notAdopted": [
+        {
+          "id": "间距栅格 --space-* 未落地（上千处改动）",
+          "why": "已立项 docs/UI_STYLE_UNIFICATION_PLAN.md 的独立治理阶段，不并入本批（MA-511-1）"
+        },
+        {
+          "id": "消费者订单列表到底后底部留白偏大、19 位订单号小灰字可读性",
+          "why": "装饰性，留白 160rpx 来历不明，待确认历史原因再动（MA-511-2）"
+        },
+        {
+          "id": "商户消息中心经营日报未按日聚合、订单卡 6 行信息密度",
+          "why": "涉及信息架构调整，待拍板（MA-511-3）"
+        },
+        {
+          "id": "问号图标承载说明（商户 business「全店待结算 ?」「AI 经营洞察 ?」），移动端无 hover",
+          "why": "需先定移动端说明形态（副标题 / 点击弹层），待拍板（MA-511-4）"
+        },
+        {
+          "id": "商户 splits 空态形态、消费者 mine 头像姓氏占位、tabbar 红点挂载位置",
+          "why": "涉及产品形态，待拍板（MA-511-5）"
+        },
+        {
+          "id": "消费者余额页 / 充值页大号余额仍为品牌色",
+          "why": "不在审查清单与「订单金额用色」拍板范围内，是否按同一原则统一待用户拍板（MA-511-6）"
+        },
+        {
+          "id": "登录页微信绿",
+          "why": "维持不改：2026-11-03 令牌语义拍板，且符合微信品牌规范（MA-511-7）"
+        },
+        {
+          "id": "按行退款确认弹窗显示预估金额",
+          "why": "服务端只有按比例摊分的内部计算、没有对外预估接口，需先加预估接口（MA-512，open）"
+        },
+        {
+          "id": "核实不成立 5 条：订单详情底部贴底 / 商户「我的」页最后一行被 tabBar 压 / 柜机详情星标无文案 / 返回图标两套 / 工作台首屏静态即被遮",
+          "why": "以审查报告自带截图或源码反证，见 ISSUES.md 本节「核实不成立」；其中「工作台首屏被遮」实为滚动穿透，已由 MA-502 修复"
+        }
+      ]
     }
   ],
   "unregisteredAllowlist": [
