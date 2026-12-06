@@ -17,26 +17,21 @@
 | 状态 | 条数 |
 |---|---|
 | fixed（编号已登记） | 40 |
-| touched（待确认） | 9 |
-| open（未修） | 1 |
-| fixed（本轮人工确认） | 24 |
+| touched（待确认） | 5 |
+| open（未修） | 0 |
+| fixed（本轮人工确认） | 29 |
 | notAdopted | 21 |
 | fixed（子代理交付） | 62 |
 
-## open（未修）（1）
+## open（未修）（0）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
-| P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
 
-## touched（待确认）（9）
+## touched（待确认）（5）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
-| §04 P2 · 结构与健壮性问题#3 | — | markRefundFailed 二次改状态但不 save（死代码，误导有 CAS 保护） | OrderPaymentService.java:1926-1945 | touched | — |
-| §04 P2 · 结构与健壮性问题#10 | — | 余额对账两个盲区：内连接 LATERAL 漏掉无 BALANCE 流水账户；不检测「流水有、账户无」 | DataConsistencyService.java:638/835 | touched | — |
-| §04 P2 · 结构与健壮性问题#11 | — | FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」 | DataConsistencyService.java:1406-1427 | touched | — |
-| §05 P3 · 低风险与可维护性#30 | — | 对账把「不动余额的备忘类型」写成字面量清单 | DataConsistencyService.java:103-109 | touched | — |
 | §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | touched | — |
 | §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | touched | — |
 | §11 仓库与补货域（第五轮补审）#79 | — | 补货侧 ROP 只用「平摊日均 × 固定天数」， RopProperties 的趋势/服务水平参数在补货侧完全不生效 | SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205 | touched | 报告前提部分不成立：PurchaseSuggestionService 已消费 trend/safetyServiceLevel；「补货侧」平摊 ropPoint 是否属本条需人工定性 |
@@ -88,7 +83,7 @@
 | P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
 | P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
 
-## fixed（本轮人工确认）（24）
+## fixed（本轮人工确认）（29）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -116,6 +111,11 @@
 | §11 仓库与补货域（第五轮补审）#85 | — | 报损/货值取 SKU 当前目录价，批次实际进价 unit_cost_cents 写而不用（全仓无读取方） | InventoryOpsService.java:113；WarehouseService.java:321 | fixed | writeOff 货值优先批次入库实价（WarehouseInboundLineMapper.latestUnitCostCents，同仓同批最近一次入库行），无记录回落目录价并注明口径 |
 | P1-34 | P1 | 余额退款「批量通过」确认框只报条数 |  | fixed | 核实已修（2026-12-04）：批量通过确认框已含合计金额 totalCents，且提示「扣减用户余额」 |
 | §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#101 | — | 销量三类聚合无状态过滤，直接驱动补货量、安全库存与下架评审（未付款/已退款件数全计入「已售」） | CabinetOrderLineMapper.xml:21-28、:30-37、:41-47 | fixed | P1-30 批：三处销量聚合均加 o.status IN (COUNTABLE_STATUSES) 传参 |
+| P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | fixed | 已清理（2026-12-06 用户拍板）：18 个 prod-src tar 4.9GB + 11 个 token 值文件 + jar/日志合计约 5.1GB；造 token 脚本与审计快照保留 |
+| §04 P2 · 结构与健壮性问题#3 | — | markRefundFailed 二次改状态但不 save（死代码，误导有 CAS 保护） | OrderPaymentService.java | fixed | 删死代码段，状态落库只由 failIfInitiated 条件更新（日志与测试钉住） |
+| §04 P2 · 结构与健壮性问题#10 | — | 余额对账两个盲区：内连接 LATERAL 漏掉无 BALANCE 流水账户；不检测「流水有、账户无」 | DataConsistencyService.java | fixed | JOIN LATERAL→LEFT JOIN 收录无流水余额≠0 账户 + 孤儿流水判据（BLIND①②） |
+| §04 P2 · 结构与健壮性问题#11 | — | FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」 | DataConsistencyService.java | fixed | 自动收口改 STATUS_AUTO_CLOSED + appendLog；FIXED 留给人工路径 |
+| §05 P3 · 低风险与可维护性#30 | — | 对账把「不动余额的备忘类型」写成字面量清单 | DataConsistencyService.java | fixed | 上收 WalletLedgerEntryTypes 单源，SQL 片段由 List 派生 |
 
 ## notAdopted（撤销/表扬项/延后）（21）
 
