@@ -48,9 +48,43 @@ class SettlementPartialRefundMathTest {
         assertEquals(1, remaining.get(0).getQuantity());
     }
 
+    /**
+     * 审计 §10#64：剩余行必须保留行级活动留档（activityId + 等比缩放的 activityDiscountCents），
+     * 否则后续争议改单按「当前活动」重定价（活动结束/改价即变金额）。
+     */
     @Test
-    void copyOrderForPartialRefundEstimate_isDeepEnough() {
-        CabinetOrder order = new CabinetOrder();
+    void buildRemainingLines_keepsActivityTrailScaledByQuantity() {
+        CabinetOrderLine src = line("A", 3, 900);
+        src.setActivityId(77L);
+        src.setActivityDiscountCents(300);   // 3 件共减 300 分（每件 100）
+        Map<String, CabinetOrderLine> bySku = SettlementPartialRefundMath.mergeLinesBySku(List.of(src));
+
+        List<CabinetOrderLine> remaining = SettlementPartialRefundMath.buildRemainingLines(
+                bySku, Map.of("A", 1));
+
+        assertEquals(1, remaining.size());
+        CabinetOrderLine left = remaining.get(0);
+        assertEquals(2, left.getQuantity());
+        assertEquals(77L, left.getActivityId());
+        // 2/3 × 300 = 200（按剩余数量等比，不丢活动留档）
+        assertEquals(200, left.getActivityDiscountCents());
+    }
+
+    /** 无活动行不得凭空写入 activityId/折扣。 */
+    @Test
+    void buildRemainingLines_withoutActivity_keepsNullActivityId() {
+        Map<String, CabinetOrderLine> bySku = SettlementPartialRefundMath.mergeLinesBySku(
+                List.of(line("A", 2, 200)));
+
+        List<CabinetOrderLine> remaining = SettlementPartialRefundMath.buildRemainingLines(
+                bySku, Map.of("A", 1));
+
+        assertEquals(null, remaining.get(0).getActivityId());
+        assertEquals(0, remaining.get(0).getActivityDiscountCents());
+    }
+
+    @Test
+    void copyOrderForPartialRefundEstimate_isDeepEnough() {        CabinetOrder order = new CabinetOrder();
         order.setOrderId("O-1");
         order.setTotalAmountCents(300);
         order.setLines(List.of(line("A", 1, 300)));

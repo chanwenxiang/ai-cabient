@@ -156,12 +156,12 @@ export function discountZheText(bps: unknown): string {
 /**
  * 元（表单输入）→ 分。经 toFixed(2) 再拆整/小位，避免 `0.29*100` 浮点误差。
  * @returns 非法输入返回 null
+ *
+ * 🔴 §05 P3#39：此前这里是 admin 自建的第二份实现，与 `shared-uni/format.ts` 双口径——
+ * 语义差别只在「超大输入」：本地版对 `1e15` 这类超出安全整数范围的元值，会先 toFixed(2)
+ * 丢掉低位、再乘 100 得到**一个看起来很正常的错值**（静默错账，而不是报错）；
+ * shared 版对 `Math.abs(n) > MAX_SAFE_INTEGER/100` 与 `!Number.isSafeInteger(cents)` 返回 null。
+ * 资金页所有 `?? 0` 兜底都假定 null = 非法，故统一 re-export 单源实现，
+ * 不要再把本地实现写回来（两份实现对同一输入必须给同一答案）。
  */
-export function yuanToCents(yuan: unknown): number | null {
-  if (yuan == null || yuan === '') return null;
-  const n = Number(yuan);
-  if (!Number.isFinite(n)) return null;
-  const sign = n < 0 ? -1 : 1;
-  const [whole, frac = '00'] = Math.abs(n).toFixed(2).split('.');
-  return sign * (Number(whole) * 100 + Number(frac));
-}
+export { yuanToCents } from '@aicabinet/shared-uni/format';

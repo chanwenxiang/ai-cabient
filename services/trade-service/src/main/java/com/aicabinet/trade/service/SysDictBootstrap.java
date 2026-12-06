@@ -420,7 +420,11 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "MANUAL_INBOUND", "手工入库",
                 "OUTBOUND", "出库", "OUTBOUND_SHIP", "领货出库", "RETURN", "退回", "ADJUSTMENT", "库存调整",
                 // D28-B11：这三类流水一直在写（盘点 / 货位增减 / 撤销领货回库），字典缺 ⇒ 流水页显示「未知」。
-                "STOCKTAKE", "盘点调整", "BIN_STOCK", "货位变动", "OUTBOUND_CANCEL", "领货撤销回库")));
+                "STOCKTAKE", "盘点调整", "BIN_STOCK", "货位变动", "OUTBOUND_CANCEL", "领货撤销回库",
+                // 审计 2026-12 §11 P2 #1/#2：移库流水（净和 0，OUT/IN 互指对方货位）
+                // 与调拨在途损耗流水（LOSS 核销 + ARRIVAL 按发运数到账的对冲行）。
+                "BIN_MOVE_OUT", "货位移出", "BIN_MOVE_IN", "货位移入",
+                "TRANSFER_LOSS", "调拨损耗核销", "TRANSFER_LOSS_ARRIVAL", "调拨损耗到账对冲")));
         map.put("business_reference_type", t("业务关联类型", m(
                 "PURCHASE_ORDER", "采购单", "PURCHASE_RETURN", "采购退货", "OUTBOUND_ORDER", "出库单",
                 "WAREHOUSE_INBOUND", "仓库入库", "WAREHOUSE_OUTBOUND", "仓库出库",
@@ -430,7 +434,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "WRITE_OFF", "报损核销", "GUEST_WATER", "客情用水",
                 // D28-B11：流水「关联业务」列的码——盘点单 / 货位 / 调拨进出（调拨行的 movement_type 是 BIN_STOCK，
                 // 区分进出只看这里，缺了就是「未知」）。
-                "STOCKTAKE", "盘点单", "BIN_INBOUND", "货位入库", "TRANSFER_OUT", "调拨出库", "TRANSFER_IN", "调拨入库")));
+                "STOCKTAKE", "盘点单", "BIN_INBOUND", "货位入库", "TRANSFER_OUT", "调拨出库", "TRANSFER_IN", "调拨入库",
+                // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
+                "BIN_MOVE", "货位间移库", "TRANSFER", "调拨单")));
         map.put("replenishment_route_status", t("补货路线状态", m(
                 "PLANNED", "待执行", STATUS_IN_PROGRESS, "执行中", STATUS_COMPLETED, "已完成", STATUS_CANCELLED, "已取消")));
         map.put("replenishment_task_status", t("补货任务状态", m(

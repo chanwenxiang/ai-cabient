@@ -34,9 +34,15 @@ public class MerchantFinanceService {
 
 
     private static final int EXPORT_LIMIT = 5000;
-    private static final List<String> PENDING_SPLIT_STATUSES = List.of(
-            "PENDING", "ACCRUED", "LEDGER_ONLY", "WECHAT_SUBMITTED", "SUBMITTED");
-    private static final List<String> FAILED_SPLIT_STATUSES = List.of("WECHAT_FAILED", "FAILED");
+    // §10#67（2026-12-06）：待结算口径收口到 RevenueSplitStatuses.PENDING_SETTLE 单源。
+    // 原清单把 LEDGER_ONLY 也算「待结算」，而 LEDGER_ONLY 的权威语义是「仅记账、商户份额
+    // 已整笔入钱包」（V382 / WeChatProfitSharingService 零抽成闸）——资金日账单
+    // （FundBillService.isMerchantCreditedStatus）与月结单都把它算「已入账」，
+    // 商户端独算「待结算」，同一笔钱两张报表两个含义，且「待结算金额」虚含已入钱包的份额。
+    // 修复 = LEDGER_ONLY 移出待结算；三个口径的状态集一律引用 RevenueSplitStatuses 常量，
+    // 不再私写字面量清单。
+    private static final List<String> PENDING_SPLIT_STATUSES = RevenueSplitStatuses.PENDING_SETTLE;
+    private static final List<String> FAILED_SPLIT_STATUSES = RevenueSplitStatuses.FAILED_SETTLE;
 
     private final PermissionService permissionService;
     private final MerchantFeaturePackService merchantFeaturePackService;

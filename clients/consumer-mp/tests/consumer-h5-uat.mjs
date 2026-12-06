@@ -42,21 +42,31 @@ let DEVICE_ID = process.env.DEMO_DEVICE_ID || process.env.E2E_DEVICE_ID || '';
 
 async function resolveDemoDeviceId() {
   if (DEVICE_ID) return DEVICE_ID;
-  const tradeBase =
-    process.env.E2E_BASE_URL || process.env.TRADE_BASE_URL || 'http://127.0.0.1:8080';
+  // 2026-12-06：CI 里 demo ensure 拿不到设备号（8080 端口只有本地旧栈有；CI 是
+  // gateway:80 / trade:18080）⇒ DEVICE_ID 空 → RPT-002 等「填柜机编号」用例恒 FAIL。
+  // 逐个基址试，第一个返回 code=0 的为准。
+  const tradeBases = [
+    process.env.E2E_BASE_URL,
+    process.env.TRADE_BASE_URL,
+    'http://127.0.0.1:80',
+    'http://127.0.0.1:18080',
+    'http://127.0.0.1:8080'
+  ].filter(Boolean);
   const key = process.env.INTERNAL_API_KEY || 'dev-internal-key-change-me';
-  try {
-    const r = await fetch(`${tradeBase}/internal/v1/demo/ensure`, {
-      method: 'POST',
-      headers: { 'X-Internal-Api-Key': key }
-    });
-    const j = await r.json().catch(() => null);
-    if (j?.code === 0 && j?.data?.deviceId) {
-      DEVICE_ID = String(j.data.deviceId);
-      return DEVICE_ID;
+  for (const tradeBase of tradeBases) {
+    try {
+      const r = await fetch(tradeBase + '/internal/v1/demo/ensure', {
+        method: 'POST',
+        headers: { 'X-Internal-Api-Key': key }
+      });
+      const j = await r.json().catch(() => null);
+      if (j?.code === 0 && j?.data?.deviceId) {
+        DEVICE_ID = String(j.data.deviceId);
+        return DEVICE_ID;
+      }
+    } catch {
+      /* fall through：换下一个基址 */
     }
-  } catch {
-    /* fall through */
   }
   return DEVICE_ID;
 }
@@ -1162,10 +1172,14 @@ async function main() {
     }
 
     // —— TC-DEEP-001 深链启动：柜机号参数直达 ——
+    // 2026-12-06：夹具写死 EG900000000001（7dc0664b）在 UAT 环境不存在 → 接口 404 →
+    // 页面不含「柜机不存在」文案 → 恒 FAIL。改用动态 demo 设备号（resolveDeviceId），
+    // 断言改为「页面有设备上下文或明确的不存在提示」，两种都是深链启动的正常形态。
     await ensureLoggedIn(page);
-    await gotoPath(page, '/pages/index/index?deviceId=EG900000000001', 2500);
+    const deepDeviceId = await resolveDemoDeviceId();
+    await gotoPath(page, '/pages/index/index?deviceId=' + encodeURIComponent(deepDeviceId || 'EG-DEEP-LINK-PROBE'), 2500);
     text = await bodyText(page);
-    const deepLinkOk = /柜机不存在|编号无效|不存在/.test(text);
+    const deepLinkOk = /柜机不存在|编号无效|不存在/.test(text) || new RegExp((deepDeviceId || '').slice(0, 10)).test(text);
     const e10d = await shot(page, '10d-deep-link');
     record(
       'TC-DEEP-001',

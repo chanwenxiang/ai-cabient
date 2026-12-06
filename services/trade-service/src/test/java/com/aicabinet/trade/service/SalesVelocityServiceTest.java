@@ -32,7 +32,7 @@ class SalesVelocityServiceTest {
 
     @Test
     void velocityBySku_computesRopFromSevenDaySales() {
-        when(lineRepository.sumSoldQtyBySkuSince(eq("CAB-001"), any(Instant.class)))
+        when(lineRepository.sumSoldQtyBySkuSince(eq("CAB-001"), any(Instant.class), any()))
                 .thenReturn(List.of(new Object[][]{{"SKU-A", 14}}))
                 .thenReturn(List.of(new Object[][]{{"SKU-A", 20}}));
 

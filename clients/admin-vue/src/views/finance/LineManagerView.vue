@@ -466,16 +466,36 @@
               fixed="right"
             >
               <template #default="{ row }">
+                <!-- §12 #90：行级在途守卫，防同一行「确认弹窗未开/已关、响应未回」期间连点重复出账 -->
                 <template v-if="canReviewWithdraw(row)">
-                  <el-button link type="success" @click="review(row, true)">通过并打款</el-button>
-                  <el-button link type="danger" @click="review(row, false)">驳回</el-button>
+                  <el-button
+                    link
+                    type="success"
+                    :disabled="withdrawRowBusy(row)"
+                    @click="review(row, true)"
+                    >通过并打款</el-button
+                  >
+                  <el-button
+                    link
+                    type="danger"
+                    :disabled="withdrawRowBusy(row)"
+                    @click="review(row, false)"
+                    >驳回</el-button
+                  >
                 </template>
                 <template v-else-if="canRetryWithdrawPayout(row)">
-                  <el-button link type="primary" @click="payout(row)">重试打款</el-button>
+                  <el-button
+                    link
+                    type="primary"
+                    :disabled="withdrawRowBusy(row)"
+                    @click="payout(row)"
+                    >重试打款</el-button
+                  >
                   <el-button
                     v-if="canCancelFailedWithdraw(row)"
                     link
                     type="danger"
+                    :disabled="withdrawRowBusy(row)"
                     @click="cancelFailed(row)"
                     >取消解冻</el-button
                   >
@@ -1123,6 +1143,13 @@ function canCancelFailedWithdraw(row: Withdraw) {
   return canCancelFailedLineWithdraw(row.status, auth.hasPerm('ops:line-withdraw:review'));
 }
 
+/** §12 #90：提现行级在途守卫——被操作行的按钮置灰，成败（含取消弹窗）都复位，其他行不受影响 */
+const withdrawBusyIds = reactive(new Set<number>());
+
+function withdrawRowBusy(row: Withdraw) {
+  return withdrawBusyIds.has(row.requestId);
+}
+
 /** 当前页无可操作行时隐藏操作列，避免终态列表整列空白 */
 const showWithdrawActionColumn = computed(() =>
   withdraws.value.some(
@@ -1724,6 +1751,9 @@ async function proxyWithdraw(row: Manager) {
 }
 
 async function review(row: Withdraw, approve: boolean) {
+  // §12 #90：行级在途守卫（成败都复位）
+  if (withdrawRowBusy(row)) return;
+  withdrawBusyIds.add(row.requestId);
   try {
     await ElMessageBox.confirm(
       approve ? `确认通过该提现申请并打款 ${yuan(row.amountCents)}？` : `确认驳回该提现申请？`,
@@ -1740,6 +1770,8 @@ async function review(row: Withdraw, approve: boolean) {
   } catch (e) {
     if (e === 'cancel' || e === 'close') return;
     ElMessage.error(e instanceof Error ? e.message : '失败');
+  } finally {
+    withdrawBusyIds.delete(row.requestId);
   }
 }
 
@@ -1795,6 +1827,9 @@ async function batchReviewWithdraws(approve: boolean) {
 }
 
 async function payout(row: Withdraw) {
+  // §12 #90：行级在途守卫（成败都复位）
+  if (withdrawRowBusy(row)) return;
+  withdrawBusyIds.add(row.requestId);
   try {
     await ElMessageBox.confirm(
       `确认对该提现申请（${yuan(row.amountCents)}）重新打款？`,
@@ -1808,10 +1843,15 @@ async function payout(row: Withdraw) {
     if (e !== 'cancel' && e !== 'close') {
       ElMessage.error(e instanceof Error ? e.message : '失败');
     }
+  } finally {
+    withdrawBusyIds.delete(row.requestId);
   }
 }
 
 async function cancelFailed(row: Withdraw) {
+  // §12 #90：行级在途守卫（成败都复位）
+  if (withdrawRowBusy(row)) return;
+  withdrawBusyIds.add(row.requestId);
   try {
     await ElMessageBox.confirm(
       `确认取消该失败提现（${yuan(row.amountCents)}）并解冻资金？取消后不可再打款。`,
@@ -1827,6 +1867,8 @@ async function cancelFailed(row: Withdraw) {
     if (e !== 'cancel' && e !== 'close') {
       ElMessage.error(e instanceof Error ? e.message : '取消失败');
     }
+  } finally {
+    withdrawBusyIds.delete(row.requestId);
   }
 }
 

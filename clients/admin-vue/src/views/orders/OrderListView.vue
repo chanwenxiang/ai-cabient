@@ -749,6 +749,10 @@
         </el-table-column>
       </el-table>
       <template #footer>
+        <!-- §12 #87：选完件数先把金额摆出来，别让运营在最后一步的确认框里才第一次看到钱 -->
+        <div class="partial-estimate">
+          预估退款 ¥{{ money(partialEstimatedCents) }}（按单价×件数，实际以服务端按优惠分摊结算）
+        </div>
         <el-button @click="partialOpen = false">取消</el-button>
         <el-button type="danger" :loading="!!refundingId" @click="submitPartialRefund"
           >确认按行退款</el-button
@@ -1224,10 +1228,32 @@ async function openDetail(row: OrderSummary) {
   }
 }
 
-async function promptRefundReason(orderId: string): Promise<string | null> {
+function refundableCents(row: { totalAmountCents?: number; refundedCents?: number }) {
+  // 部分退款过的单还能全额退「剩余可退」，故不能直接拿 totalAmountCents 报数
+  return Math.max(0, Number(row.totalAmountCents || 0) - Number(row.refundedCents || 0));
+}
+
+/**
+ * 全额退款确认框必须带金额（§12 #87）：此前正文只有「全部金额」四个字，
+ * 运营在真正出款的确认面上看不到要退多少钱，勾错单也没有金额信号。
+ * 已部分退过的单要同时给出「订单额 / 已退 / 本次可退」三个数，避免把剩余额当成全额。
+ */
+async function promptRefundReason(row: {
+  orderId: string;
+  totalAmountCents?: number;
+  refundedCents?: number;
+}): Promise<string | null> {
+  const orderId = row.orderId;
+  const refunded = Number(row.refundedCents || 0);
+  const refundable = refundableCents(row);
+  const amountText = `¥${money(refundable)}`;
+  const detailText =
+    refunded > 0
+      ? `本次退 ${amountText}（订单 ¥${money(row.totalAmountCents)}，已退 ¥${money(refunded)}）`
+      : `全额 ${amountText}`;
   const { value } = await ElMessageBox.prompt(
-    `确认原路退回订单 ${orderId} 的全部金额？`,
-    '全额退款',
+    `确认原路退回订单 ${displayBizNo(orderId)} 的${detailText}？`,
+    `全额退款 ${amountText}`,
     {
       inputPlaceholder: '请填写退款原因（至少4字）',
       inputValidator: (v) =>
@@ -1259,9 +1285,14 @@ async function promptRefundInventoryRestore(): Promise<boolean | undefined> {
   }
 }
 
-async function refundOrder(row: { orderId: string; status?: string }) {
+async function refundOrder(row: {
+  orderId: string;
+  status?: string;
+  totalAmountCents?: number;
+  refundedCents?: number;
+}) {
   try {
-    const reason = await promptRefundReason(row.orderId);
+    const reason = await promptRefundReason(row);
     if (reason === null) return;
     const restoreChoice = await promptRefundInventoryRestore();
     if (restoreChoice === undefined) return;
@@ -1318,8 +1349,14 @@ type PartialRow = {
   maxQty: number;
   qty: number;
   restore: boolean;
+  /** 行单价（分）：用于确认面报「预估退款额」（§12 #87 —— 原确认框只报件数不报金额） */
+  unitCents: number;
 };
 const partialRows = ref<PartialRow[]>([]);
+/** 按行退款预估额（分）：确认面前先让运营看到「这一单选了多少钱」 */
+const partialEstimatedCents = computed(() =>
+  partialRows.value.filter((r) => r.qty > 0).reduce((s, r) => s + r.unitCents * r.qty, 0)
+);
 
 type PartialLineSource = Partial<OrderLineDto> & {
   sku_id?: string;
@@ -1340,13 +1377,21 @@ function openPartialRefund(row: OrderSummary) {
   partialReason.value = '按行部分退款';
   partialRows.value = lines
     .filter((l) => l && (l.skuId || l.sku_id) && Number(l.quantity || l.qty || 0) > 0)
-    .map((l) => ({
-      skuId: String(l.skuId || l.sku_id),
-      skuName: String(l.skuName || l.sku_name || l.title || l.skuId || l.sku_id || ''),
-      maxQty: Number(l.quantity || l.qty || 0),
-      qty: 0,
-      restore: false
-    }));
+    .map((l) => {
+      const maxQty = Number(l.quantity || l.qty || 0);
+      // 单价优先取行单价；缺失时用行小计/数量摊回，只做金额展示的估算，不参与请求体
+      const unitCents = Number(
+        l.unitPriceCents || Math.round(Number(l.lineAmountCents || 0) / Math.max(1, maxQty))
+      );
+      return {
+        skuId: String(l.skuId || l.sku_id),
+        skuName: String(l.skuName || l.sku_name || l.title || l.skuId || l.sku_id || ''),
+        maxQty,
+        qty: 0,
+        restore: false,
+        unitCents: Number.isFinite(unitCents) ? unitCents : 0
+      };
+    });
   if (!partialRows.value.length) {
     ElMessage.warning('无有效商品行');
     return;
@@ -1372,9 +1417,12 @@ async function submitPartialRefund() {
     return;
   }
   const qtySum = lines.reduce((s, l) => s + l.quantity, 0);
+  // §12 #87：确认框原先只报「N 个 SKU、M 件」——退款金额才是不可逆的那一项。
+  // 预估额 = Σ 行单价 × 本次退件数（服务端会按优惠分摊重算，故文案写明「预估」）
+  const estimatedCents = partialEstimatedCents.value;
   try {
     await ElMessageBox.confirm(
-      `确认按行退款订单 ${partialOrderId.value}？共 ${lines.length} 个 SKU、${qtySum} 件。该操作会写入资金与审计记录。`,
+      `确认按行退款订单 ${displayBizNo(partialOrderId.value)}？共 ${lines.length} 个 SKU、${qtySum} 件，预估退款 ¥${money(estimatedCents)}（以服务端按优惠分摊后的结算额为准）。该操作会写入资金与审计记录。`,
       '确认按行退款',
       { type: 'warning', confirmButtonText: '确认退款', cancelButtonText: '取消' }
     );
@@ -1851,5 +1899,12 @@ onActivated(() => {
 }
 .partial-reason {
   margin-bottom: 12px;
+}
+/* 确认框脚部的预估金额：单独一行左对齐（金额是这一段里最该被看见的信息，不跟按钮抢右对齐） */
+.partial-estimate {
+  margin-bottom: 10px;
+  text-align: left;
+  font-size: var(--admin-font-size-table);
+  color: var(--el-color-warning);
 }
 </style>

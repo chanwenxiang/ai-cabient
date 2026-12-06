@@ -325,11 +325,11 @@
         </view>
       </template>
       <template v-else>
-        <view class="dock-side">
-          <app-button :loading="acting" variant="outline" label="仅完成" @click="doComplete" />
-        </view>
         <view class="dock-main">
-          <app-button :loading="acting" label="完成并过账" @click="doCompleteAndAdjust" />
+          <!-- P1-29（2026-12-05）：商户端不再提供「完成并过账」。
+               盘点差异直接改库存且不可逆，商户自己录、自己过等于自审自批；
+               过账必须由另一位运营在后台「复盘调整」执行，故这里只保留「提交待复核」。 -->
+          <app-button :loading="acting" label="提交待复核" @click="doComplete" />
         </view>
       </template>
     </view>
@@ -913,26 +913,6 @@ function doComplete() {
     },
     '仅完成',
     '确认完成'
-  );
-}
-
-function doCompleteAndAdjust() {
-  confirmThen(
-    async () => {
-      acting.value = true;
-      try {
-        if (!(await persistUnsavedLines())) return;
-        detail.value = await merchantApi.warehouseStocktakeCompleteAndAdjust(detailId.value);
-        showSuccess('已过账');
-        await loadDetail();
-      } catch (e) {
-        showError(e instanceof Error ? e.message : '过账失败');
-      } finally {
-        acting.value = false;
-      }
-    },
-    '完成并过账',
-    '确认过账'
   );
 }
 

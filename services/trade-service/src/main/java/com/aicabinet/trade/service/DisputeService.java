@@ -1712,7 +1712,30 @@ public class DisputeService {
         T get(CabinetOrder order);
     }
 
+    /**
+     * 订单支付锁 + 行锁。
+     *
+     * <p>审计 §10#60（锁序反转）：全仓结算链的锁序是 <b>session:settle → order-pay</b>
+     * ——{@code settleManual} / {@code confirmDisputedItems} 先拿会话锁，随后
+     * {@code chargeOrder} / {@code applyPaymentDelta} 再拿订单锁。本方法原来反着来
+     * （先订单锁，动作里的 {@code waiveAndRefund} 再取会话锁），于是「消费者结算」与
+     * 「运营退款」并发时：A 持会话锁等订单锁、B 持订单锁等会话锁，双方各等 5s 后各抛 409。
+     * 现按统一锁序把会话锁提到最外层（会话 id 由订单只读查出；订单不存在时退化为只拿订单锁，
+     * 动作内会按 404 报出）。Redisson 锁同线程可重入，内层 {@code waiveAndRefund} 再取同一把
+     * 会话锁是加计数，不会自锁。</p>
+     */
     private <T> T runWithOrderPaymentLock(String orderId, LockedOrderSupplier<T> action) {
+        String sessionId = orderRepository.findById(orderId)
+                .map(CabinetOrder::getSessionId)
+                .orElse(null);
+        if (sessionId == null) {
+            return runWithOrderLockOnly(orderId, action);
+        }
+        return settlementService.runWithSessionSettleLock(sessionId,
+                () -> runWithOrderLockOnly(orderId, action));
+    }
+
+    private <T> T runWithOrderLockOnly(String orderId, LockedOrderSupplier<T> action) {
         if (!distributedLockService.tryLock(OrderPaymentService.orderPaymentLockKey(orderId), 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "订单支付处理中，请稍后重试");
         }

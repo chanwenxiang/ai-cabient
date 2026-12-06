@@ -5,6 +5,26 @@ export const API_PREFIX = `/api/${API_VERSION}`;
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
+/**
+ * 以 {@code application/x-www-form-urlencoded} 提交的请求体。
+ *
+ * <p>报告 §05#36（P3）：手机号 + 图形验证码原先拼在 URL query 里（{@code /auth/sms-code?...}），
+ * 访问日志、网关日志、浏览器历史都会把 PII 原样记下来。改为放请求体即可——后端控制器用的是
+ * {@code @RequestParam}，Spring MVC 对表单体同样绑定（不是只有 query 才认），所以无需改后端。
+ */
+export class FormBody {
+    constructor(fields) {
+        this.fields = fields;
+    }
+    toString() {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(this.fields)) {
+            if (value !== undefined && value !== null)
+                params.set(key, value);
+        }
+        return params.toString();
+    }
+}
 function isRetriableTransportError(err) {
     if (!(err instanceof Error))
         return false;
@@ -68,11 +88,20 @@ export class ApiClient {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), this.timeoutMs);
         let res;
+        // §05#36：FormBody 走表单编码（后端 @RequestParam 可绑定），其余仍走 JSON
+        let encodedBody;
+        if (body instanceof FormBody) {
+            headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+            encodedBody = body.toString();
+        }
+        else if (body != null) {
+            encodedBody = JSON.stringify(body);
+        }
         try {
             res = await this.fetchImpl(`${this.baseUrl}${path}`, {
                 method,
                 headers,
-                body: body != null ? JSON.stringify(body) : undefined,
+                body: encodedBody,
                 credentials: 'same-origin',
                 signal: controller.signal
             });
@@ -221,12 +250,13 @@ export class ApiClient {
     }
     /** 运营后台忘记密码：发送短信验证码（须先过图形验证码）。 */
     sendAdminSmsCode(phoneNumber, captcha) {
-        const query = new URLSearchParams({
+        // 报告 §05#36：手机号/图形验证码是 PII，不得进 URL query（会被访问日志原样记录）。
+        // 改放表单体，后端 @RequestParam 照常绑定；控制器无需改动。
+        return this.request('/api/v2/auth/sms-code', 'POST', new FormBody({
             phoneNumber,
             captchaId: captcha.captchaId,
             captchaCode: captcha.captchaCode
-        });
-        return this.request(`/api/v2/auth/sms-code?${query.toString()}`, 'POST', undefined, false);
+        }), false);
     }
     /** 运营后台忘记密码：短信验证码 + 图形验证码重置密码。 */
     resetAdminPassword(payload) {

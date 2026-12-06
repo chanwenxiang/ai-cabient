@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { centsToYuanDigits, yuanTextZero as yuan } from '@/utils/display';
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -112,6 +112,9 @@ function statusTagType(s?: string): 'success' | 'warning' | 'danger' | 'info' {
   }
 }
 
+/** §12 #91：行级在途守卫——审核中的行按钮置灰（成败/取消弹窗都复位），其他行不受影响 */
+const reviewBusyIds = reactive(new Set<number>());
+
 function rowActions(row: BalanceRefundRequestDto): CrudRowAction[] {
   if (row.status !== 'PENDING_REVIEW') return [];
   return [
@@ -120,14 +123,16 @@ function rowActions(row: BalanceRefundRequestDto): CrudRowAction[] {
       label: '通过',
       icon: CircleCheck,
       type: 'success',
-      perm: 'ops:balance-refund:review'
+      perm: 'ops:balance-refund:review',
+      disabled: reviewBusyIds.has(row.requestId)
     },
     {
       key: 'reject',
       label: '驳回',
       icon: CircleClose,
       type: 'danger',
-      perm: 'ops:balance-refund:review'
+      perm: 'ops:balance-refund:review',
+      disabled: reviewBusyIds.has(row.requestId)
     }
   ];
 }
@@ -158,6 +163,9 @@ function reset() {
 }
 
 async function review(row: BalanceRefundRequestDto, approve: boolean) {
+  // §12 #91：行级在途守卫（成败都复位）
+  if (reviewBusyIds.has(row.requestId)) return;
+  reviewBusyIds.add(row.requestId);
   const action = approve ? '通过并原路退款' : '驳回';
   try {
     const { value } = await ElMessageBox.prompt(
@@ -181,6 +189,8 @@ async function review(row: BalanceRefundRequestDto, approve: boolean) {
   } catch (e) {
     if (e === 'cancel' || e === 'close') return;
     ElMessage.error(e instanceof Error ? e.message : '操作失败，请重试');
+  } finally {
+    reviewBusyIds.delete(row.requestId);
   }
 }
 

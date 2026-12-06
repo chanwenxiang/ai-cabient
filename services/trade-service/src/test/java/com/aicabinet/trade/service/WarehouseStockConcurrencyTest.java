@@ -57,6 +57,11 @@ class WarehouseStockConcurrencyTest {
                 null /*scope*/, null /*audit*/, warehouseManagerRepository, binRepository,
                 binStockRepository, null /*self*/);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        // P1-31：写路径仓闸门改为「你是该仓负责人」，本类测的是锁冲突语义，权限默认放行。
+        org.mockito.Mockito.lenient()
+                .when(warehouseManagerRepository.isManager(
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(true);
     }
 
     @Test

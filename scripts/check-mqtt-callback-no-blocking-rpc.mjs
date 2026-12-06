@@ -135,7 +135,11 @@ function evaluate(read) {
   }
 
   // ── R5 队列满＝背压：不 ACK、不计失败、有指标 ──
-  const submit = methodBody(listener, 'private void submitForward(');
+  // §04#18（2026-12-05）：submitForward 返回 boolean（转发前 SET NX PX 抢占需要知道
+  // 提交是否成功，失败要归还 in-flight 键），不再是 void —— 判据同步放宽。
+  const submit =
+    methodBody(listener, 'private boolean submitForward(') ??
+    methodBody(listener, 'private void submitForward(');
   if (submit === null) {
     bad('找不到唯一转发提交口 submitForward');
   } else {

@@ -49,7 +49,7 @@ class PurchaseSuggestionServiceTest {
 
     @Test
     void suggest_shouldComputeQtyFromVelocityMinusOnHandAndPending() {
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 14}, new Object[]{"SKU-B", 0}))
                 .thenReturn(rows(new Object[]{"SKU-A", 20}, new Object[]{"SKU-B", 2}));
         when(warehouseInventoryRepository.sumQtyBySku(any()))
@@ -80,7 +80,7 @@ class PurchaseSuggestionServiceTest {
 
     @Test
     void suggest_shouldSkipSkuWithoutRecentSales() {
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 7}))
                 .thenReturn(rows());
         when(warehouseInventoryRepository.sumQtyBySku(any())).thenReturn(rows());
@@ -96,7 +96,7 @@ class PurchaseSuggestionServiceTest {
 
     @Test
     void suggest_shouldSkipWhenStockCoversDemand() {
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 7}))
                 .thenReturn(rows(new Object[]{"SKU-A", 14}));
         when(warehouseInventoryRepository.sumQtyBySku(any()))
@@ -112,7 +112,7 @@ class PurchaseSuggestionServiceTest {
 
     @Test
     void suggest_shouldFilterByWarehouseWhenProvided() {
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 7}))
                 .thenReturn(rows(new Object[]{"SKU-A", 14}));
         when(warehouseInventoryRepository.sumQtyBySku(eq("WH-001"))).thenReturn(rows());
@@ -132,10 +132,10 @@ class PurchaseSuggestionServiceTest {
         for (int i = 0; i < 28; i++) {
             series[i] = i; // 0..27，近 7 日 21..27 共 168
         }
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 168}))
                 .thenReturn(rows(new Object[]{"SKU-A", 287}));
-        when(orderLineRepository.soldQtyDailySince(any()))
+        when(orderLineRepository.soldQtyDailySince(any(), any()))
                 .thenReturn(dailyRows("SKU-A", series));
         when(warehouseInventoryRepository.sumQtyBySku(any())).thenReturn(rows());
         when(purchaseOrderLineRepository.pendingQtyBySku(any())).thenReturn(rows());
@@ -162,10 +162,10 @@ class PurchaseSuggestionServiceTest {
         for (int i = 0; i < 28; i++) {
             series[i] = 27 - i; // 27..0，近 7 日 6..0 共 21，近 14 日共 91
         }
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 21}))
                 .thenReturn(rows(new Object[]{"SKU-A", 91}));
-        when(orderLineRepository.soldQtyDailySince(any()))
+        when(orderLineRepository.soldQtyDailySince(any(), any()))
                 .thenReturn(dailyRows("SKU-A", series));
         when(warehouseInventoryRepository.sumQtyBySku(any())).thenReturn(rows());
         when(purchaseOrderLineRepository.pendingQtyBySku(any())).thenReturn(rows());
@@ -188,10 +188,10 @@ class PurchaseSuggestionServiceTest {
     void suggest_shouldStaySalesDrivenWhenTrendFlat() {
         int[] series = new int[28];
         java.util.Arrays.fill(series, 3);
-        when(orderLineRepository.sumSoldQtyAllSince(any()))
+        when(orderLineRepository.sumSoldQtyAllSince(any(), any()))
                 .thenReturn(rows(new Object[]{"SKU-A", 21}))
                 .thenReturn(rows(new Object[]{"SKU-A", 42}));
-        when(orderLineRepository.soldQtyDailySince(any()))
+        when(orderLineRepository.soldQtyDailySince(any(), any()))
                 .thenReturn(dailyRows("SKU-A", series));
         when(warehouseInventoryRepository.sumQtyBySku(any())).thenReturn(rows());
         when(purchaseOrderLineRepository.pendingQtyBySku(any())).thenReturn(rows());

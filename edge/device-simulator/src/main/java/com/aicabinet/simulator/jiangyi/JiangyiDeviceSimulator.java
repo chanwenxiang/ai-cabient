@@ -21,6 +21,18 @@ import java.util.concurrent.CountDownLatch;
  *
  * <p>与 DeviceSimulator（MQTT/chzh8）完全独立：将邑是 HTTP+WS 协议，无 MQTT 面。</p>
  *
+ * <p>⚠️ 这<b>只是联调模拟器</b>：全部日志与流程均为「模拟器行为，不代表真机固件」
+ * （CODE_REVIEW_2026-12 §09 附录#54）。与真机的已知差异——<b>联调全绿 ≠ 真机可用</b>，
+ * 下列链路只有真机才能验证：</p>
+ * <ul>
+ *   <li>不发 {@code heartBeat}（真机每 10s 一次；模拟器静默 2 分钟即被 trade 巡检判离线）
+ *       ——心跳保持/离线判定链路只有真机覆盖（§9.3）</li>
+ *   <li>不回 {@code openDoorSure}/{@code sendOpenStockDoorSure} 门回执（唯一可靠的开门完成
+ *       路径，log3 真机实证）——开门看门狗的「正常回执」分支只有真机走</li>
+ *   <li>识别上报恒为合法 form；空 orderNo（强制开门）、未知 classId、403/404/429 等负例
+ *       零覆盖（§9.5 P3）</li>
+ * </ul>
+ *
  * <p>环境变量：</p>
  * <ul>
  *   <li>{@code JIANGYI_GATEWAY_BASE} — gateway 基址，默认 {@code http://localhost:18084}
@@ -32,6 +44,9 @@ import java.util.concurrent.CountDownLatch;
  *   <li>{@code JIANGYI_SIM_TEXT_NAME} —（二期）按 textName 从 classes.txt 对照行号取 classId
  *       （0-based，可用 {@code JIANGYI_SIM_CLASS_ID_BASE} 改 1-based）；设置后覆盖
  *       {@code JIANGYI_SIM_CLASS_ID}。classes 内容来自 updateModel 下发的 textUrl</li>
+ *   <li>{@code JIANGYI_SIM_RECONNECT_MS} — WS 断开后重连退避间隔，默认 {@code 5000}</li>
+ *   <li>{@code JIANGYI_SIM_RECONNECT_MAX} — 最大重连次数，默认 {@code 10}；{@code 0} 关闭重连
+ *       （断开即退出，旧行为）</li>
  * </ul>
  *
  * <p>用法：{@code java -jar device-simulator.jar jiangyi}（模块 shade 入口见 pom exec 配置，
@@ -57,7 +72,8 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
     private volatile String currentModelName;
     private volatile String currentTextUrl;
     private volatile List<String> classesRows = List.of();
-    private final CountDownLatch keepAlive = new CountDownLatch(1);
+    /** 当前 WS 断开信号；§09#57 重连循环每轮重建（原 final 单发版只支持一次连接）。 */
+    private volatile CountDownLatch keepAlive = new CountDownLatch(1);
 
     public JiangyiDeviceSimulator(String base, String deviceSn, int classId, int qty, long shoppingMs) {
         this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
@@ -77,18 +93,52 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
     }
 
     private void run() throws Exception {
-        log("启动：base=" + base + " sn=" + deviceSn);
+        // §09#54：显式「模拟器」标记——本进程的 token 换取/开门流程/模型回执全是模拟器行为，
+        // 不代表真机固件；联调全绿不等于真机可用（差异清单见类注释）。
+        log("【模拟器】本进程是联调模拟器（jiangyi），以下行为不代表真机固件：");
+        log("【模拟器】base=" + base + " sn=" + deviceSn);
         // ① 取 token（V16 §4.2.3：设备以 SN 换 token）
         fetchToken();
         // ② WS 在线（wss://…/websocket/device/{identifier}?token=）
-        connectWebSocket();
-        log("在线等待 openDoor 指令…（Ctrl+C 退出）");
-        keepAlive.await();
+        // §09#57：原实现零重连——网关重启/网络抖动后进程直接退出，联调者易误判设备仍在线。
+        // 改为有限次自动重连：复用已取 token（TTL 7 天）与 identifier，不重走 SN 换 token；
+        // 默认 10 次 × 5s 退避，可用 env 调整，JIANGYI_SIM_RECONNECT_MAX=0 恢复旧行为（断开即退）。
+        long backoffMs = Math.max(1000L, Long.parseLong(env("JIANGYI_SIM_RECONNECT_MS", "5000")));
+        int maxRetries = Integer.parseInt(env("JIANGYI_SIM_RECONNECT_MAX", "10"));
+        int failures = 0;
+        while (true) {
+            // latch 在连接前重建：连接过程中若已断开（onClose/onError），countDown 落在本轮 latch 上
+            keepAlive = new CountDownLatch(1);
+            try {
+                connectWebSocket();
+            } catch (Exception e) {
+                failures++;
+                if (maxRetries <= 0 || failures > maxRetries) {
+                    log("连接失败 " + failures + " 次，放弃退出（需人工排查后重启）");
+                    return;
+                }
+                log("连接失败：" + e.getMessage() + "，" + backoffMs + "ms 后重试（"
+                        + failures + "/" + maxRetries + "）");
+                Thread.sleep(backoffMs);
+                continue;
+            }
+            failures = 0;
+            log("在线等待 openDoor 指令…（Ctrl+C 退出）");
+            keepAlive.await(); // onClose / onError 会 countDown
+            if (maxRetries <= 0) {
+                log("WS 已断开（重连已关闭），退出");
+                return;
+            }
+            log("WS 已断开，第 " + (failures + 1) + "/" + maxRetries + " 次重连（" + backoffMs + "ms 后）…");
+            Thread.sleep(backoffMs);
+        }
     }
 
     /** ③ 收到购物开门指令 → 模拟用户：开锁 → 拉门 → 购物 → 关门识别。 */
     private void onOpenDoor(String sessionId) {
-        log("收到 openDoor orderNo=" + sessionId + "（=我方 sessionId）");
+        // §09#54：关键路径标记——以下全自动流程是模拟器行为；真机是用户实拉门/实识别，
+        // 且真机会回 openDoorSure 门回执，本模拟器不回（见类注释差异清单）。
+        log("收到 openDoor orderNo=" + sessionId + "（=我方 sessionId）【模拟器行为，不代表真机】");
         try {
             post("/jiangyi/api/device/uploadLockState",
                     body().put("orderNo", sessionId).put("lockStatus", "success"));
@@ -172,6 +222,12 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
             post("/jiangyi/api/deviceInfo/downloadModelNotify",
                     body().put("identifier", identifier).put("modelName", modelName));
             log("已上报 downloadModelNotify（HTTP §4.2.5）modelName=" + modelName);
+            // §09#57：补发 WS 上行 updateModelSure（log3 真机实证形态 {"msgType":"updateModelSure",
+            // "msgContent":""}，网关 DeviceWebSocketHandler 按 deviceId 清空 MODEL 看门狗队列）。
+            // 原实现只发 HTTP downloadModelNotify、缺这一帧 → 网关 10 分钟模型下发超时
+            // （SessionWatchdog MODEL_TIMEOUT_MS）必然假红置 FAILED。
+            sendWs("{\"msgType\":\"updateModelSure\",\"msgContent\":\"\"}");
+            log("已上行 WS updateModelSure（§09#57，模拟真机回执）modelName=" + modelName);
         } catch (Exception e) {
             log("updateModel 模拟失败：" + e.getMessage());
         }
@@ -180,11 +236,14 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
     // ---------- 基础设施 ----------
 
     private void fetchToken() throws Exception {
+        // §09#59：按 V16 §4.2.3 厂商协议原样「仅凭 deviceSn 单因子换 token」——这是将邑真机
+        // 协议语义，模拟器刻意不改；单因子的安全加固在网关侧（P1-12：已绑定+已激活双前置
+        // 已修），不在模拟器。非法 SN/未激活/429 等负例只有真机或专项测试能覆盖。
         JsonNode resp = post("/jiangyi/api/token/openDoorDeviceStatus",
                 body().put("deviceSn", deviceSn), false);
         JsonNode data = resp.path("data");
         if (resp.path("status").asInt() != 200 || data.path("token").asText("").isBlank()) {
-            throw new IllegalStateException("取 token 失败：" + resp);
+            throw new IllegalStateException("取 token 失败：status=" + resp.path("status").asInt() + " " + maskSecret(resp.toString()));
         }
         this.token = data.path("token").asText();
         this.identifier = data.path("identifier").asText("");
@@ -207,7 +266,7 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
                 .connectTimeout(Duration.ofSeconds(10))
                 .buildAsync(uri, this)
                 .get();
-        log("WS 已连接 " + uri);
+        log("WS 已连接 " + maskSecret(uri.toString()));
     }
 
     private JsonNode post(String path, ObjectNode body) throws Exception {
@@ -225,12 +284,26 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
         }
         HttpResponse<String> resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         JsonNode node = MAPPER.readTree(resp.body() == null || resp.body().isBlank() ? "{}" : resp.body());
-        log("POST " + path + " → " + resp.statusCode() + " " + resp.body());
+        log("POST " + path + " → " + resp.statusCode() + " " + maskSecret(resp.body()));
         return node;
     }
 
     private static ObjectNode body() {
         return MAPPER.createObjectNode();
+    }
+
+    /** WS 上行一帧完整文本；失败只记日志——回执通道故障不应中断模拟器主流程（§09#57）。 */
+    private void sendWs(String text) {
+        WebSocket socket = this.ws;
+        if (socket == null) {
+            log("WS 上行跳过（未连接）：" + text);
+            return;
+        }
+        try {
+            socket.sendText(text, true);
+        } catch (Exception e) {
+            log("WS 上行失败：" + e.getMessage());
+        }
     }
 
     private static String env(String key, String def) {
@@ -287,4 +360,18 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
         log("WS 错误：" + error.getMessage());
         keepAlive.countDown();
     }
+    /**
+     * §09#55（2026-12-06）：token TTL 7 天且单因子可换，任何 stdout 输出都脱敏——
+     * 原 WS 日志带完整 ?token=、POST 日志打完整响应体，取 token 失败时整个 JSON 进异常消息。
+     * 这里只保留前 8 位便于联调对照（与审计建议一致），其余截断。
+     */
+    private static String maskSecret(String text) {
+        if (text == null) {
+            return null;
+        }
+        String masked = text.replaceAll("(token=)([A-Za-z0-9._-]{8})[A-Za-z0-9._-]*", "$1$2…");
+        masked = masked.replaceAll("(\"token\"\\s*:\\s*\")([A-Za-z0-9._-]{8})[A-Za-z0-9._-]*", "$1$2…");
+        return masked;
+    }
+
 }

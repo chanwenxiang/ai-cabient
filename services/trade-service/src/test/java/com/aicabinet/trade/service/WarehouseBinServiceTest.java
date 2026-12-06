@@ -48,6 +48,7 @@ class WarehouseBinServiceTest {
     @Mock private WarehouseService warehouseService;
     @Mock private WarehouseOutboundLineMapper outboundLineMapper;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private com.aicabinet.trade.mapper.WarehouseMovementMapper movementRepository;
 
     private WarehouseBinService service;
 
@@ -55,7 +56,7 @@ class WarehouseBinServiceTest {
     void setUp() {
         service = new WarehouseBinService(permissionService, binRepository,
                 binStockRepository, warehouseRepository, skuCatalogRepository, warehouseService,
-                outboundLineMapper, distributedLockService);
+                outboundLineMapper, distributedLockService, movementRepository);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
     }
 
@@ -170,6 +171,50 @@ class WarehouseBinServiceTest {
         assertEquals(4, target.getQuantity());
     }
 
+    /**
+     * 审计 2026-12 §11 P2 #1：移库必须留库存流水，货位历史才能复原。
+     * 钉的是流水形态本身：OUT/IN 两条、binId 各归其位、delta 互为相反数
+     * （净和为 0 ⇒ 「期初+Σ流水=余额」巡检不会翻红）、refType/refId 互指对方货位。
+     */
+    @Test
+    void moveBetweenBins_recordsNetZeroMovementLedger() {
+        WarehouseBin from = bin(1L, "WH-001", "A-01", null);
+        WarehouseBin to = bin(2L, "WH-001", "A-02", null);
+        WarehouseBinStock row = binStock(from, "SKU-A", "B1", LocalDate.now().plusDays(30), 10);
+        when(binRepository.findById(1L)).thenReturn(Optional.of(from));
+        when(binRepository.findById(2L)).thenReturn(Optional.of(to));
+        when(binStockRepository.findByBinIdAndSkuIdAndBatchNoForUpdate(1L, "SKU-A", "B1"))
+                .thenReturn(Optional.of(row));
+        when(binStockRepository.findByBinIdAndSkuIdAndBatchNoForUpdate(2L, "SKU-A", "B1"))
+                .thenReturn(Optional.empty());
+        when(binStockRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.moveBetweenBins(7L, new BinMoveRequest(1L, 2L, "SKU-A", "B1", 4));
+
+        ArgumentCaptor<com.aicabinet.trade.domain.WarehouseMovement> captor =
+                ArgumentCaptor.forClass(com.aicabinet.trade.domain.WarehouseMovement.class);
+        verify(movementRepository, org.mockito.Mockito.times(2)).insert(captor.capture());
+        var movements = captor.getAllValues();
+        assertEquals(2, movements.size());
+        int net = movements.stream().mapToInt(com.aicabinet.trade.domain.WarehouseMovement::getDeltaQty).sum();
+        assertEquals(0, net, "移库不动总账：两条流水净和必须为 0，否则巡检翻红");
+        var out = movements.stream()
+                .filter(m -> "BIN_MOVE_OUT".equals(m.getMovementType())).findFirst().orElseThrow();
+        var in = movements.stream()
+                .filter(m -> "BIN_MOVE_IN".equals(m.getMovementType())).findFirst().orElseThrow();
+        assertEquals(-4, out.getDeltaQty());
+        assertEquals(1L, out.getBinId());
+        assertEquals("2", out.getRefId());
+        assertEquals("BIN_MOVE", out.getRefType());
+        assertEquals(4, in.getDeltaQty());
+        assertEquals(2L, in.getBinId());
+        assertEquals("1", in.getRefId());
+        assertEquals("WH-001", out.getWarehouseId());
+        assertEquals("SKU-A", out.getSkuId());
+        assertEquals("B1", out.getBatchNo());
+        assertEquals(7L, out.getOperatorId());
+    }
+
     @Test
     void moveBetweenBins_shouldRejectMovingAllocatedStock() {
         WarehouseBin from = bin(1L, "WH-001", "A-01", null);
@@ -203,9 +248,9 @@ class WarehouseBinServiceTest {
     }
 
     /**
-     * D28-A4：移库只在货位账内部挪——不动仓库批次账、也不写库存流水。
-     * 类注释与 bins 页文案都承诺了这条边界；哪天把总账同步接上（或给移库补流水），这两处文案必须同步改，
-     * 别让「货位账与仓库账一致」这类说法在没做完的链路上先写出来。
+     * D28-A4（审计 2026-12 §11 P2 #1 修订）：移库只在货位账内部挪——不动仓库批次账
+     * （不调 binStockChange）；流水自本审计起补写，但净和为 0（见
+     * {@link #moveBetweenBins_recordsNetZeroMovementLedger()}）。
      */
     @Test
     void moveBetweenBins_leavesWarehouseAggregateUntouched() {

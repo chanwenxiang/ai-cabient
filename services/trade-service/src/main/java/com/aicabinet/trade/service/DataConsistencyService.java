@@ -7,6 +7,7 @@ import com.aicabinet.trade.domain.PaymentOperationTypes;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DataChangeLogMapper;
 import com.aicabinet.trade.mapper.DataConsistencyRecordMapper;
+import com.aicabinet.trade.service.wallet.WalletLedgerEntryTypes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -95,6 +96,12 @@ public class DataConsistencyService {
     static final String REVENUE_SPLIT_REFUND_STALE = "REVENUE_SPLIT_REFUND_STALE";
     /** B3（V485）：退款流水合计必须等于订单 refunded_cents（漏埋点/双记的巡检兜底）。 */
     static final String REFUND_FLOW_VS_ORDER_MISMATCH = "REFUND_FLOW_VS_ORDER_MISMATCH";
+    /**
+     * 审计 §10#72：平台资金池恒等式 balance = Σflow（{@code platform_fund_account.balance_cents}
+     * 必须等于该账户 {@code platform_fund_flow.amount_cents} 合计）。原实现只有「余额 vs 在途待付」
+     * 的备付缺口告警，没有任何巡检——台账写坏或余额被负向写到 10 亿都不会有人知道。
+     */
+    static final String PLATFORM_FUND_IDENTITY = "PLATFORM_FUND_IDENTITY";
     private static final String WAREHOUSE_NEGATIVE = "WAREHOUSE_NEGATIVE";
     private static final String WAREHOUSE_LEDGER = "WAREHOUSE_LEDGER";
     private static final String WAREHOUSE_RESERVED = "WAREHOUSE_RESERVED";
@@ -138,14 +145,20 @@ public class DataConsistencyService {
     /**
      * 钱包冻结/解冻的<b>备忘行</b>：只挪冻结维度、<b>不改变总余额</b>（freeze 不动 balance、
      * release 亦不动），故对账「Σ资金流水 = 总余额」时必须剔除（见 {@link #checkWalletLedgerSumConsistency(String)}）。
+     *
+     * <p>§05#30（2026-12-06）：字面量清单已上收为
+     * {@link com.aicabinet.trade.service.wallet.WalletLedgerEntryTypes#MEMO_ENTRY_TYPES_SQL}
+     * 单源——本类不再手写类型清单，新增备忘类型只改那一处。
      */
-    private static final String LEDGER_MEMO_ENTRY_TYPES = "'WITHDRAW_FREEZE', 'WITHDRAW_RELEASE'";
+    private static final String LEDGER_MEMO_ENTRY_TYPES = WalletLedgerEntryTypes.MEMO_ENTRY_TYPES_SQL;
 
     private static final Logger log = LoggerFactory.getLogger(DataConsistencyService.class);
 
     public static final String STATUS_PASS = "PASS";
     public static final String STATUS_FAIL = "FAIL";
     public static final String STATUS_FIXED = "FIXED";
+    /** §04#11：巡检自动关闭的误报——与人工修复的 FIXED 区分，带审计。 */
+    public static final String STATUS_AUTO_CLOSED = "AUTO_CLOSED";
 
     /** 单轮巡检最多落库的不一致条数，避免全表扫描撑爆内存。 */
     private static final int CHECK_BATCH = 200;
@@ -295,6 +308,7 @@ public class DataConsistencyService {
             checkDeviceLedgerConsistency();
             checkOutboundHandoverConsistency();
             checkCrossLinkConsistency();
+            checkPlatformFundIdentityConsistency();
         } catch (RuntimeException e) {
             // R19-7（2026-11-12）：以前这里 `catch (Exception) { log.error }` 后继续往下走，
             // 于是巡检中途崩掉时 getFailedChecks() 只反映「已跑完的那几项」，
@@ -304,8 +318,10 @@ public class DataConsistencyService {
             throw e;
         }
         log.info("数据一致性巡检结束");
-        List<DataConsistencyRecord> failed = getFailedChecks();
-        return failed == null ? 0 : failed.size();
+        // §05#29（2026-12-06）：对外数字必须走真实 COUNT——getFailedChecks() 带 200 上限，
+        // 真实超过 200 时「巡检发现 200 条」会让运营严重低估失控程度。列表展示仍走
+        // getFailedChecks()（前 200 条 + 总数），两者语义分开。
+        return Math.toIntExact(consistencyRepository.countByStatus(STATUS_FAIL));
     }
 
     /**
@@ -770,10 +786,16 @@ public class DataConsistencyService {
      * 余额账户 vs 最近一条余额渠道流水的 balance_after（仅有 BALANCE 流水时比对）。
      */
     void checkWalletBalanceConsistency() {
+        // §04#10（2026-12-06）：原 JOIN LATERAL 有两个盲区——
+        // ① 「无 BALANCE 流水但余额≠0」的账户被内连接整行滤掉（充值入口全走新渠道后
+        //    老账户的孤儿余额永远不巡检）；
+        // ② 「BALANCE 流水存在但 user_account 无此账户」（删号残留）完全不检测。
+        // ① 改 LEFT JOIN LATERAL + 空流水时按 expected<>0 判红；② 补孤儿流水判据。
         String sql = "SELECT ua.user_id, ua.balance_cents AS expected, "
-                + "latest.balance_after_cents AS actual "
+                + "latest.balance_after_cents AS actual, "
+                + "(latest.balance_after_cents IS NULL) AS no_flow "
                 + "FROM user_account ua "
-                + "JOIN LATERAL ( "
+                + "LEFT JOIN LATERAL ( "
                 + "  SELECT po.balance_after_cents "
                 + "  FROM payment_operation po "
                 + "  WHERE po.user_id = ua.user_id AND po.channel = 'BALANCE' "
@@ -781,22 +803,45 @@ public class DataConsistencyService {
                 + "  ORDER BY po.created_at DESC, po.operation_id DESC "
                 + "  LIMIT 1 "
                 + ") latest ON true "
-                + "WHERE ua.balance_cents <> latest.balance_after_cents "
+                + "WHERE (latest.balance_after_cents IS NULL AND ua.balance_cents <> 0) "
+                + "OR ua.balance_cents <> latest.balance_after_cents "
+                + "LIMIT " + CHECK_BATCH;
+
+        // ② 孤儿流水：BALANCE COMPLETED 流水指向不存在的账户
+        String orphanSql = "SELECT DISTINCT po.user_id "
+                + "FROM payment_operation po "
+                + "WHERE po.channel = 'BALANCE' AND po.status = 'COMPLETED' "
+                + "AND NOT EXISTS (SELECT 1 FROM user_account ua WHERE ua.user_id = po.user_id) "
                 + "LIMIT " + CHECK_BATCH;
 
         Set<String> failing = new HashSet<>();
+        int foundCount = 0;
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
+        foundCount += rows.size();
         for (Map<String, Object> row : rows) {
             String userId = String.valueOf(row.get("user_id"));
             failing.add(userId);
+            boolean noFlow = Boolean.TRUE.equals(row.get("no_flow"));
             recordInconsistency(WALLET_BALANCE, "user_account",
                     userId,
                     String.valueOf(row.get(EXPECTED)),
                     String.valueOf(row.get(ACTUAL)),
-                    "账户余额 " + row.get(EXPECTED) + " ≠ 最近流水余额 "
-                            + row.get(ACTUAL) + "（请人工核对充值/退款/调账）");
+                    noFlow
+                            ? "账户余额 " + row.get(EXPECTED) + " ≠ 0 但无任何 BALANCE 流水"
+                                    + "（盲区①：请人工核对充值/调账来源）"
+                            : "账户余额 " + row.get(EXPECTED) + " ≠ 最近流水余额 "
+                                    + row.get(ACTUAL) + "（请人工核对充值/退款/调账）");
         }
-        resolveStaleFailuresIfComplete(WALLET_BALANCE, failing, rows.size());
+        List<Map<String, Object>> orphans = jdbcTemplate.queryForList(orphanSql);
+        foundCount += orphans.size();
+        for (Map<String, Object> row : orphans) {
+            String userId = String.valueOf(row.get("user_id"));
+            failing.add(userId);
+            recordInconsistency(WALLET_BALANCE, "user_account",
+                    userId, null, null,
+                    "BALANCE 流水存在但 user_account 无此账户（盲区②：删号残留，请人工核对）");
+        }
+        resolveStaleFailuresIfComplete(WALLET_BALANCE, failing, foundCount);
     }
 
     /**
@@ -1343,6 +1388,43 @@ public class DataConsistencyService {
     }
 
     /**
+     * 平台资金池恒等式（审计 §10#72）：{@code balance_cents = Σ platform_fund_flow.amount_cents}。
+     *
+     * <p>为什么只巡检不自动修：差额方向未知（漏记流水 / 绕过 flow 直改余额 / 重复登记），
+     * 自动「按流水对齐」= 猜测资金方向。余额为负额外单列——{@code gatePayout} 会把它算成
+     * 「可用为负」而静默跳过全部打款，只会在备付告警里表现为「缺口很大」，看不出是台账坏了。</p>
+     *
+     * <p>口径说明：{@code platform_fund_flow} 没有冻结类流水（FREEZE/RELEASE 在
+     * {@code wallet_ledger}），所以 Σflow 可直接与 balance 比，不需剔除任何类型。</p>
+     */
+    void checkPlatformFundIdentityConsistency() {
+        String sql = "SELECT a.account_id, a.channel, a.balance_cents, "
+                + "COALESCE(SUM(f.amount_cents), 0) AS flow_sum, "
+                + "CASE WHEN a.balance_cents < 0 THEN 'NEGATIVE_BALANCE' ELSE 'BALANCE_NE_FLOW_SUM' END AS kind "
+                + "FROM platform_fund_account a "
+                + "LEFT JOIN platform_fund_flow f ON f.account_id = a.account_id "
+                + "GROUP BY a.account_id, a.channel, a.balance_cents "
+                + "HAVING a.balance_cents < 0 OR a.balance_cents <> COALESCE(SUM(f.amount_cents), 0) "
+                + "LIMIT " + CHECK_BATCH;
+
+        Set<String> failing = new HashSet<>();
+        List<Map<String, Object>> rows = requireJdbc().queryForList(sql);
+        for (Map<String, Object> row : rows) {
+            String accountId = String.valueOf(row.get("account_id"));
+            failing.add(accountId);
+            String kind = String.valueOf(row.get("kind"));
+            recordInconsistency(PLATFORM_FUND_IDENTITY, "platform_fund_account",
+                    accountId,
+                    "flowSum=" + row.get("flow_sum"), "balance=" + row.get("balance_cents"),
+                    "NEGATIVE_BALANCE".equals(kind)
+                            ? "平台资金池账户余额为负（渠道 " + row.get("channel") + "）：会把备付校验算成可用为负、静默跳过全部打款"
+                            : "平台资金池恒等式不平（渠道 " + row.get("channel")
+                                    + "）：balance ≠ Σflow，需人工按流水核对补录");
+        }
+        resolveStaleFailuresIfComplete(PLATFORM_FUND_IDENTITY, failing, rows.size());
+    }
+
+    /**
      * 柜机账余额公式：按（设备×SKU×批次）聚合 device_sku_lot 余额，必须等于
      * inventory_movement.delta_qty 合计。批次可能拆多个货道 lot 行，故按批次组聚合。
      *
@@ -1536,7 +1618,9 @@ public class DataConsistencyService {
         resolveStaleFailures(checkType, stillFailing);
     }
 
-    /** 本轮未再检出的 FAIL 标记为 FIXED，避免历史误报常驻 failCount。 */
+    /** 本轮未再检出的 FAIL 不再冒充人工修复（§04#11）：改置 AUTO_CLOSED + 落审计，
+     * 与 fixInconsistencyDetailed 的人工 FIXED 区分——运营报表上「FIXED」必须是真人
+     * 核过的结论，自动关闭的误报单独成列。 */
     void resolveStaleFailures(String checkType, Set<String> stillFailing) {
         try {
             List<DataConsistencyRecord> open = consistencyRepository
@@ -1549,9 +1633,13 @@ public class DataConsistencyService {
                 if (stillFailing != null && stillFailing.contains(consistencyRecord.getCheckKey())) {
                     continue;
                 }
-                consistencyRecord.setStatus(STATUS_FIXED);
+                consistencyRecord.setStatus(STATUS_AUTO_CLOSED);
                 consistencyRecord.setFixedAt(now);
                 consistencyRepository.save(consistencyRecord);
+                auditService.appendLog(null, "CONSISTENCY_AUTO_CLOSED", "CONSISTENCY_RECORD",
+                        String.valueOf(consistencyRecord.getId()),
+                        "type=" + checkType + " key=" + consistencyRecord.getCheckKey()
+                                + " 本轮巡检未再检出，自动关闭");
                 log.info("一致性误报已自动关闭 type={} key={} recordId={}",
                         checkType, consistencyRecord.getCheckKey(), consistencyRecord.getId());
             }
@@ -1810,6 +1898,8 @@ public class DataConsistencyService {
                  // 用三桶之和回写等于悄悄把它改小（CB-058 拍板 D：更正应由人工按流水做增量归集）。
                  POINTS_IDENTITY, POINTS_BALANCE, CROSS_LINK ->
                      FixOutcome.fail("该类仅巡检记录，请人工核对处理");
+            // 审计 §10#72：平台资金池恒等式差额方向未知（漏记/绕过/重复登记），自动对齐=猜资金方向
+            case PLATFORM_FUND_IDENTITY -> FixOutcome.fail("该类仅巡检记录，请人工按流水核对处理");
             // 冻结毛额是佣金/GMV 基数来源列（CB-057/F-9），自动改写=动钱，必须人工按流水定方向（G11）
             case PAID_GROSS_MISMATCH -> FixOutcome.fail("该类仅巡检记录，请人工核对处理");
             default -> FixOutcome.fail("不支持自动修复的类型: " + checkType);

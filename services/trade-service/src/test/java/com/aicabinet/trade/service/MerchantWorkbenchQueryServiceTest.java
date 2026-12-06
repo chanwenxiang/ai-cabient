@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.MerchantWorkbenchDto;
 import com.aicabinet.common.dto.OpsActionItemDto;
+import com.aicabinet.trade.domain.RevenueSplitStatuses;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -75,10 +76,10 @@ class MerchantWorkbenchQueryServiceTest {
                 || ops.stream().anyMatch(s -> s.contains("FAILED")));
         assertTrue(ops.contains("ACCRUED"));
 
-        // 与商户财务结算 overview 同源口径
-        assertEquals(
-                List.of("PENDING", "ACCRUED", "LEDGER_ONLY", "WECHAT_SUBMITTED", "SUBMITTED"),
-                merchant);
+        // 与商户财务结算 overview 同源口径（§10#67：两侧都引用 RevenueSplitStatuses.PENDING_SETTLE）
+        assertEquals(RevenueSplitStatuses.PENDING_SETTLE, merchant);
+        // §10#67 钉测：LEDGER_ONLY = 仅记账已入钱包，不得再算「待分账」（与资金日账单口径相反曾是主缺陷）
+        assertFalse(merchant.contains("LEDGER_ONLY"));
     }
 
     @Test

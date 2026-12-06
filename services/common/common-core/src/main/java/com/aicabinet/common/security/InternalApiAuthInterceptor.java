@@ -45,16 +45,31 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
         // 现在：没配 CIDR 就拒绝，除非显式 allow-any-source（本地联调逃生阀，prod/staging 由启动校验拦）。
         if (!internalApiProperties.hasCidrRestriction()) {
             if (!internalApiProperties.allowAnySource()) {
-                response.setStatus(HttpStatus.FORBIDDEN.value());
+                // 2026-12-05 实测教训：这个分支原先只 setStatus，响应是**空 body 403**。
+                // P1-11 上线后 E2E 的 /internal/** 全挂，看到的就是「心跳 403、无任何原因」，
+                // 排查只能翻拦截器源码。现在把成因写进 body（不泄露配置值本身）。
+                deny(response, "INTERNAL_API_SOURCE_NOT_CONFIGURED");
                 return false;
             }
             return true;
         }
         if (!CidrAllowlist.isAllowed(resolveClientIp(request), internalApiProperties.allowedCidrList())) {
-            response.setStatus(HttpStatus.FORBIDDEN.value());
+            deny(response, "INTERNAL_API_SOURCE_DENIED");
             return false;
         }
         return true;
+    }
+
+    /** 403 统一出口：状态码 + 可诊断的 JSON body（不落 IP、不落配置值）。 */
+    private static void deny(HttpServletResponse response, String reason) {
+        response.setStatus(HttpStatus.FORBIDDEN.value());
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("application/json;charset=UTF-8");
+        try {
+            response.getWriter().write("{\"message\":\"" + reason + "\"}");
+        } catch (java.io.IOException ignored) {
+            // 写 body 失败不影响拒绝语义
+        }
     }
 
     /**

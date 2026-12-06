@@ -78,6 +78,16 @@ public class OpsMachinePayeeBillController {
         return ApiResponse.ok(null);
     }
 
+    @Operation(summary = "作废账单（PENDING→VOID；作废后重新出账会按当前配置重算并复活同一行）")
+    @PostMapping("/{billId}/void")
+    @RequiresPermissions("ops:device:edit")
+    public ApiResponse<Void> voidBill(HttpServletRequest request, @PathVariable Long billId,
+                                      @RequestParam(required = false) String reason) {
+        // 审计 §10#71：此前全仓无作废/重算入口，出账规则配错只能改库
+        billService.voidBill(operatorId(request), billId, reason);
+        return ApiResponse.ok(null);
+    }
+
     @Operation(summary = "点位费用配置（按柜）")
     @GetMapping("/config/{deviceId}")
     @RequiresPermissions("ops:device:list")

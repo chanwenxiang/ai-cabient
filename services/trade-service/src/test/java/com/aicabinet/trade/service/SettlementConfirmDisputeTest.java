@@ -481,4 +481,39 @@ class SettlementConfirmDisputeTest {
         l.setLineAmountCents(unit * qty);
         return l;
     }
+
+    /**
+     * 审计 §10#61：同一批货再确认一次 = 重放。原实现会「按当前目录价重算 delta」→ 新幂等键
+     * （ADJUST_CHARGE:{orderId}:{delta}）→ 二次扣款。货集未变必须早退：不扣款、不改行、不冲分账。
+     */
+    @Test
+    void confirmDisputedItems_identicalItemSet_isIdempotentNoCharge() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-IDEM");
+        session.setUserId(10001L);
+        session.setDeviceId("CAB-1");
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-IDEM");
+        order.setSessionId("S-IDEM");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("PAID");
+        order.setTotalAmountCents(800);
+        order.setInventoryDeducted(true);
+        order.setLines(new ArrayList<>(List.of(line("SKU-A", "A", 2, 400))));
+
+        when(orderRepository.findBySessionId("S-IDEM")).thenReturn(Optional.of(order));
+
+        var result = settlementService.confirmDisputedItems(
+                session,
+                List.of(new RecognizedItem("SKU-A", 2, 1f)));
+
+        assertEquals(800, result.originalAmountCents());
+        assertEquals(800, result.finalAmountCents());
+        assertEquals(0, result.adjustmentCents());
+        verify(orderPaymentService, org.mockito.Mockito.never()).applyPaymentDelta(any(), anyInt());
+        verify(orderRepository, org.mockito.Mockito.never()).save(any());
+        verify(revenueSplitService, org.mockito.Mockito.never()).adjustSplitAfterOrderChange(any(), anyInt());
+    }
 }

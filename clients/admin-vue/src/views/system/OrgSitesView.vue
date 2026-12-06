@@ -1480,7 +1480,13 @@ async function submitRentPay() {
 
 async function voidBill(row: SiteRentBillDto) {
   try {
-    await ElMessageBox.confirm(`确认作废该账单？`, '作废账单', { type: 'warning' });
+    // §12 #94：原先正文只有「确认作废该账单？」——列表里一屏十几条账单，
+    // 没有点位/设备/账期/金额就无法确认点的是哪一条，而作废不可恢复。
+    await ElMessageBox.confirm(
+      `作废后不可恢复：点位 ${row.siteName || row.deviceId || '暂无'}｜${row.billMonth || '账期不明'} 场地租金 ${yuanTextZero(row.amountCents || 0)}（该笔应收不再计入对账）`,
+      '作废账单',
+      { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '取消' }
+    );
   } catch {
     return;
   }
@@ -1495,10 +1501,11 @@ async function voidBill(row: SiteRentBillDto) {
 
 async function markDataFeePaid(row: DeviceDataFeeBillDto) {
   try {
+    // §12 #94：设备+账期已带，但缺金额——「标记已付」是确认一笔应收已结清的动作
     await ElMessageBox.confirm(
-      `确认将「${row.deviceName || row.deviceId} · ${row.billMonth}」流量费标记已付？仅改台账，不会扣款。`,
+      `确认将「${row.deviceName || row.deviceId} · ${row.billMonth}」流量费 ${yuanTextZero(row.amountCents || 0)} 标记已付？仅改台账，不会扣款。`,
       '标记已付',
-      { type: 'warning' }
+      { type: 'warning', confirmButtonText: '确认标记', cancelButtonText: '取消' }
     );
   } catch {
     return;
@@ -1514,7 +1521,12 @@ async function markDataFeePaid(row: DeviceDataFeeBillDto) {
 
 async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
   try {
-    await ElMessageBox.confirm(`确认作废该流量费账单？`, '作废账单', { type: 'warning' });
+    // §12 #94：同场地租金的作废，必须能认出是哪一台柜、哪个账期、多少钱
+    await ElMessageBox.confirm(
+      `作废后不可恢复：设备 ${row.deviceName || row.deviceId}｜${row.billMonth || '账期不明'} 流量费 ${yuanTextZero(row.amountCents || 0)}（该笔应收不再计入对账）`,
+      '作废账单',
+      { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '取消' }
+    );
   } catch {
     return;
   }

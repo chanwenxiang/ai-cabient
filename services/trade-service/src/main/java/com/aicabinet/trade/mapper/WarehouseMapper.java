@@ -20,12 +20,30 @@ public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
 
     /** page 为 0-based。 */
     default Page<Warehouse> searchPage(String keyword, int page, int size) {
+        return searchPage(keyword, page, size, null);
+    }
+
+    /**
+     * 带仓库范围下推的分页（§11#83，2026-12-06）：{@code warehouseIds} 为 null 表示不限；
+     * 空集合=零数据范围 ⇒ 直接返回空页（不走 IN () 空列表 SQL）。过滤在 DB 层完成，
+     * total 为过滤后真值——不允许「取前 500 再内存过滤」（窗口截断 + total 失真）。
+     */
+    default Page<Warehouse> searchPage(String keyword, int page, int size, java.util.Collection<String> warehouseIds) {
         var query = Wrappers.<Warehouse>lambdaQuery().orderByAsc(Warehouse::getWarehouseId);
         if (keyword != null && !keyword.isBlank()) {
             String kw = keyword.trim();
             query.and(w -> w.like(Warehouse::getWarehouseId, kw)
                     .or().like(Warehouse::getWarehouseName, kw)
                     .or().like(Warehouse::getAddress, kw));
+        }
+        if (warehouseIds != null) {
+            if (warehouseIds.isEmpty()) {
+                Page<Warehouse> empty = new Page<>(page + 1L, size);
+                empty.setTotal(0);
+                empty.setRecords(java.util.List.of());
+                return empty;
+            }
+            query.in(Warehouse::getWarehouseId, warehouseIds);
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

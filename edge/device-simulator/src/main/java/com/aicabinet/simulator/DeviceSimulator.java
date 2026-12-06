@@ -523,6 +523,8 @@ public class DeviceSimulator implements MqttCallbackExtended {
 
     private void publishAck(String commandId) throws Exception {
         // 报文构造见 SimulatorSupport.ackPayload（P0-7）
+        // §09#59：模拟器恒回 success=true（联调便利，原实现如此，本轮不改协议语义）——
+        // 真实固件存在 ack 失败/超时分支；模拟器全绿不代表真机可用，ack 负例只有真机/E2E 覆盖。
         byte[] payload = mapper.writeValueAsBytes(
                 SimulatorSupport.ackPayload(commandId, true, System.currentTimeMillis()));
         client.publish(MqttTopics.event(deviceId), new MqttMessage(payload));

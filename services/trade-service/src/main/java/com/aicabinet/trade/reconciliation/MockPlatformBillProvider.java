@@ -8,6 +8,7 @@ import com.aicabinet.trade.domain.RechargeOrder;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.PaymentOperationMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
+import com.aicabinet.trade.service.CommissionBaseCalc;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.stereotype.Component;
 
@@ -31,7 +32,24 @@ public class MockPlatformBillProvider implements PlatformBillProvider {
             "ALIPAY",
             "MOCK"
     );
-    private static final Set<String> BILLABLE_ORDER_STATUSES = Set.of("PAID", "REFUNDED");
+    /**
+     * 通道账单可计状态集（审计 §14#100 收口，2026-12-06）。
+     *
+     * <p>原第三套状态集 {@code ('PAID','REFUNDED')} 与销售额口径并存且不同源，漏
+     * {@code COMPLETED}/{@code PARTIAL_REFUNDED}：这些订单同样走过通道支付，其 CHARGE 流水
+     * 在 ledger 里，mock 账单却不给支付行 ⇒ 对账恒等式「账单入账 = ledger CHARGE 流水」翻红。
+     * 现以 {@link CommissionBaseCalc#COUNTABLE_STATUSES} 为基数单源（禁止再私写状态字面量清单），
+     * 追加 {@link CabinetConstants#ORDER_STATUS_REFUNDED}——全额退款单的<b>支付</b>仍在通道账单与
+     * ledger 里（退款由下方 REFUND 行单独呈现，一正一负），排除它同样对不平。
+     * 「通道账单」与「销售额报表」（COUNTABLE_STATUSES）是两个口径，不互相替换。
+     */
+    private static final Set<String> BILLABLE_ORDER_STATUSES = buildBillableStatuses();
+
+    private static Set<String> buildBillableStatuses() {
+        Set<String> statuses = new java.util.HashSet<>(CommissionBaseCalc.COUNTABLE_STATUSES);
+        statuses.add(CabinetConstants.ORDER_STATUS_REFUNDED);
+        return Set.copyOf(statuses);
+    }
     private static final Set<String> GATEWAY_REFUND_TYPES = Set.of("REFUND", "RECHARGE_REFUND");
 
     private final ReconciliationProperties properties;

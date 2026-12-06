@@ -45,9 +45,11 @@ public class WalletEngine {
     /**
      * 会改动「冻结占用额」的流水类型：冻结记负、释放/扣款记正 ⇒ 本单占用额 = {@code -Σamount}。
      * 新增任何动冻结的 entryType 必须加进来，否则该单的幂等判据会把占用额算小（多释放）。
+     *
+     * <p>§05#30（2026-12-06）：清单上收 {@link WalletLedgerEntryTypes#FROZEN_ENTRY_TYPES} 单源，
+     * 本类不再手写字面清单。
      */
-    private static final Set<String> FROZEN_ENTRY_TYPES =
-            Set.of("WITHDRAW_FREEZE", "WITHDRAW_RELEASE", "WITHDRAW_PAID", "WITHDRAW_FEE");
+    private static final Set<String> FROZEN_ENTRY_TYPES = WalletLedgerEntryTypes.FROZEN_ENTRY_TYPES;
 
     public WalletEngine(WalletAccountMapper accountMapper,
                         WalletLedgerMapper ledgerMapper,
@@ -517,9 +519,9 @@ public class WalletEngine {
         for (WalletLedger row : rows) {
             long amount = row.getAmountCents() == null ? 0L : Math.abs(row.getAmountCents());
             String type = row.getEntryType();
-            if ("WITHDRAW_FREEZE".equals(type)) {
+            if (WalletLedgerEntryTypes.WITHDRAW_FREEZE.equals(type)) {
                 frozen += amount;
-            } else if ("WITHDRAW_RELEASE".equals(type)) {
+            } else if (WalletLedgerEntryTypes.WITHDRAW_RELEASE.equals(type)) {
                 released += amount;
             } else {
                 // WITHDRAW_PAID / WITHDRAW_FEE：渠道已付，冻结同样被消耗

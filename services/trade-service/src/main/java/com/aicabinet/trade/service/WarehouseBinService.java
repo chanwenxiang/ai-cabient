@@ -8,11 +8,13 @@ import com.aicabinet.common.dto.WarehouseBinDto;
 import com.aicabinet.common.dto.WarehouseBinStockDto;
 import com.aicabinet.trade.domain.WarehouseBin;
 import com.aicabinet.trade.domain.WarehouseBinStock;
+import com.aicabinet.trade.domain.WarehouseMovement;
 import com.aicabinet.trade.mapper.WarehouseOutboundLineMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseBinMapper;
 import com.aicabinet.trade.mapper.WarehouseBinStockMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
+import com.aicabinet.trade.mapper.WarehouseMovementMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +30,9 @@ import java.util.List;
  * 仓库货位管理：货位档案、货位库存查询、入库到货位、货位间移库。
  *
  * 货位账与总仓账的关系：
- * - 「入库到货位」同步总仓批次账并记 BIN_INBOUND；货位间移库只动货位账。
+ * - 「入库到货位」同步总仓批次账并记 BIN_INBOUND；货位间移库只动货位账，
+ *   但自审计 2026-12 §11 P2 #1 起会补写净和为 0 的 BIN_MOVE_OUT / BIN_MOVE_IN 流水留痕
+ *   （只复原货位历史，不改总账）。
  * - 规划出库时优先把已有货位库存分配到出库行；发运扣货位，取消未签收回仓恢复。
  * - 未分配货位的总仓库存不写货位账，因此货位合计仍可能小于批次库存，不能替代总仓真值。
  */
@@ -46,6 +50,8 @@ public class WarehouseBinService {
     private final WarehouseService warehouseService;
     private final WarehouseOutboundLineMapper outboundLineMapper;
     private final DistributedLockService distributedLockService;
+    /** 审计 2026-12 §11 P2 #1：移库补写库存流水（净和为 0，只留痕不动账）。 */
+    private final WarehouseMovementMapper movementRepository;
 
     public WarehouseBinService(PermissionService permissionService,
                                WarehouseBinMapper binRepository,
@@ -54,7 +60,8 @@ public class WarehouseBinService {
                                SkuCatalogMapper skuCatalogRepository,
                                WarehouseService warehouseService,
                                WarehouseOutboundLineMapper outboundLineMapper,
-                               DistributedLockService distributedLockService) {
+                               DistributedLockService distributedLockService,
+                               WarehouseMovementMapper movementRepository) {
         this.permissionService = permissionService;
         this.binRepository = binRepository;
         this.binStockRepository = binStockRepository;
@@ -63,6 +70,7 @@ public class WarehouseBinService {
         this.warehouseService = warehouseService;
         this.outboundLineMapper = outboundLineMapper;
         this.distributedLockService = distributedLockService;
+        this.movementRepository = movementRepository;
     }
 
     @Transactional(readOnly = true)
@@ -200,8 +208,35 @@ public class WarehouseBinService {
             binStockRepository.save(fromRow);
             doAddBinStock(to.getBinId(), skuId, batchNo,
                     fromRow.getProductionDate(), fromRow.getExpiryDate(), qty);
+            // 审计 2026-12 §11 P2 #1（成因）：此前移库只改两行货位账、不写任何库存流水，
+            // 货位级历史无法复原（谁在何时把多少货从哪个货位挪到哪个货位）。
+            // 这里补写 BIN_MOVE_OUT / BIN_MOVE_IN 两条流水（binId 归属各自货位，
+            // refId 互指对方货位，operatorId 留操作人）。注意语义边界：移库**不动**
+            // warehouse_inventory 总账（同仓内挪位，总账本就不应变），
+            // 两条流水按 (warehouse_id, sku_id, batch_no) 求和恒为 0，
+            // 与余额变动（0）一致 —— 因此「期初+Σ流水=余额」巡检
+            // （DataConsistencyService.checkWarehouseLedgerConsistency）不会因此翻红。
+            saveBinMovement(from, to.getBinId(), skuId, batchNo, -qty,
+                    "BIN_MOVE_OUT", operatorId);
+            saveBinMovement(to, from.getBinId(), skuId, batchNo, qty,
+                    "BIN_MOVE_IN", operatorId);
             return null;
         });
+    }
+
+    private void saveBinMovement(WarehouseBin bin, Long peerBinId, String skuId, String batchNo,
+                                 int deltaQty, String movementType, Long operatorId) {
+        WarehouseMovement entity = new WarehouseMovement();
+        entity.setWarehouseId(bin.getWarehouseId());
+        entity.setSkuId(skuId);
+        entity.setBatchNo(batchNo);
+        entity.setBinId(bin.getBinId());
+        entity.setMovementType(movementType);
+        entity.setDeltaQty(deltaQty);
+        entity.setRefType("BIN_MOVE");
+        entity.setRefId(String.valueOf(peerBinId));
+        entity.setOperatorId(operatorId);
+        movementRepository.insert(entity);
     }
 
     private void doAddBinStock(Long binId, String skuId, String batchNo,

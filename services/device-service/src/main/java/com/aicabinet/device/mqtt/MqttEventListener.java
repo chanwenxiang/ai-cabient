@@ -49,6 +49,17 @@ public class MqttEventListener implements MqttCallbackExtended {
     private static final int FORWARD_POOL_SIZE = 8;
     private static final int FORWARD_QUEUE_CAPACITY = 256;
 
+    /**
+     * 报告 §04#20（P2）：单条 MQTT 事件报文体上限 64 KiB。
+     *
+     * <p>此前 MQTT 与 WS 都没设上限（WS 只有 idle timeout）。设备凭据一旦被滥用，单条几 MB 的
+     * JSON 会在 {@code objectMapper.readTree} 处先放大成数倍临时对象，既拖慢 Paho 回调线程
+     * （会导致后续 ACK 排队），也可被当作低成本内存放大手段。正常门磁/心跳/告警报文都在 1 KiB
+     * 量级，64 KiB 留足余量。超限的报文重投也只会再次超限 ⇒ 立刻 ACK 丢弃并记指标，
+     * 不对它做任何解析（也不进 deliveryFailures，避免把攻击流量记成「业务处理失败」）。</p>
+     */
+    private static final int MAX_PAYLOAD_BYTES = 64 * 1024;
+
 
     private static final Logger log = LoggerFactory.getLogger(MqttEventListener.class);
 
@@ -141,13 +152,15 @@ public class MqttEventListener implements MqttCallbackExtended {
      * 直接留作未 ACK（broker 重连后重投），且**不计入 deliveryFailures**——
      * 背压不是「处理失败」，不该把消息推到「连续 3 次失败 ACK 丢弃」的阈值里。
      */
-    private void submitForward(String topic, MqttMessage message, Runnable task) {
+    private boolean submitForward(String topic, MqttMessage message, Runnable task) {
         try {
             forwardExecutor.execute(task);
+            return true;
         } catch (RejectedExecutionException e) {
             metrics.recordForwardRejected();
             log.warn("mqtt forward queue full, left unacked for redelivery topic={} messageId={}",
                     topic, message.getId());
+            return false;
         }
     }
 
@@ -199,6 +212,14 @@ public class MqttEventListener implements MqttCallbackExtended {
     @Override
     public void messageArrived(String topic, MqttMessage message) {
         metrics.recordMessageIn();
+        int payloadBytes = message.getPayload() == null ? 0 : message.getPayload().length;
+        if (payloadBytes > MAX_PAYLOAD_BYTES) {
+            metrics.recordMessageOversized();
+            log.warn("oversized mqtt message dropped topic={} bytes={} limit={}",
+                    topic, payloadBytes, MAX_PAYLOAD_BYTES);
+            acknowledgeMessage(topic, message);
+            return;
+        }
         String body = new String(message.getPayload(), StandardCharsets.UTF_8);
         JsonNode node;
         try {
@@ -438,16 +459,33 @@ public class MqttEventListener implements MqttCallbackExtended {
         }
         // R20-10：回调线程到此为止——只做 JSON 解析/去重/限流等纯内存操作，
         // 出站 HTTP 与随后的 mark/ACK 全部交给工作线程。
+        // §04#18：转发前先抢占 in-flight 键（SET NX PX）。seen() 只是「读」，重投并发时
+        // 双方都读不到键 ⇒ 同一事件被转发两次；抢占成功的那一份才有权调 trade。
+        DoorEventDeduplicator.ForwardClaim claim =
+                deduplicator.tryClaimForward(sessionId, doorStateStr, fingerprint).orElse(null);
+        if (claim == null) {
+            metrics.recordDoorDeduped();
+            log.info("door event already in flight, duplicated delivery dropped session={} state={}",
+                    sessionId, doorStateStr);
+            acknowledgeMessage(topic, message);
+            return;
+        }
         DoorEventRequest request = new DoorEventRequest(
                 sessionId, deviceId, doorState, System.currentTimeMillis(), gravityDeltasJson);
-        submitForward(topic, message, () -> forwardDoorEvent(topic, body, message, request,
-                sessionId, doorStateStr, fingerprint));
+        boolean submitted = submitForward(topic, message, () -> forwardDoorEvent(topic, body, message, request,
+                sessionId, doorStateStr, fingerprint, claim));
+        if (!submitted) {
+            // 提交被拒（队列满）：消息留作未 ACK 等重投，必须立刻归还 in-flight 抢占，
+            // 否则重投会在 2 分钟 TTL 内被自己挡住（假去重，事件被拖到超时才处理）。
+            deduplicator.releaseForward(sessionId, doorStateStr, fingerprint, claim);
+        }
     }
 
     /** R20-10：ACK 与幂等键仍严格排在 HTTP 成功之后（C11 + M11），只是换了线程。 */
     private void forwardDoorEvent(String topic, String body, MqttMessage message,
                                   DoorEventRequest request, String sessionId,
-                                  String doorStateStr, String fingerprint) {
+                                  String doorStateStr, String fingerprint,
+                                  DoorEventDeduplicator.ForwardClaim claim) {
         try {
             tradeServiceClient.notifyDoorEvent(request);
             // M11：转发成功后才写幂等键；失败不 mark，重投后 seen=false 可再处理
@@ -458,6 +496,9 @@ public class MqttEventListener implements MqttCallbackExtended {
             // C11/M11：转发失败不 ACK 也不 mark，broker 重连后重投（B-2）
             metrics.recordTradeFailure();
             onProcessingFailure(topic, body, message, e);
+        } finally {
+            // 成功/失败都要归还抢占：失败后重投必须能重新抢占（失败不等于「已转发」）
+            deduplicator.releaseForward(sessionId, doorStateStr, fingerprint, claim);
         }
     }
 

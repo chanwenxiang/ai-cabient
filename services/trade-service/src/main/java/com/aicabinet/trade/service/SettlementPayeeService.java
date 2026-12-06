@@ -254,6 +254,13 @@ public class SettlementPayeeService {
         if (!payee.getPayeeType().equals(account.getAccountType())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方类型与账户类型不一致");
         }
+        // 审计 §10#66：同一收款方可并存多张 ACTIVE 卡，付款时由操作人任选 ⇒ 可把钱打到
+        // 已被替换的旧卡（旧卡仍是 ACTIVE，只是不再默认）。口径收口为：**付款只认默认账户**，
+        // 换卡必须先 setDefault（留审计 SETTLEMENT_PAYEE_ACCOUNT_DEFAULT）再付款。
+        if (!Boolean.TRUE.equals(account.getIsDefault())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "只能付到该收款方的默认账户，请先在「收款账户」设默认后再付款");
+        }
         int subjects = (supplierId != null ? 1 : 0) + (siteContractId != null ? 1 : 0)
                 + (deviceId != null ? 1 : 0);
         if (subjects != 1) {

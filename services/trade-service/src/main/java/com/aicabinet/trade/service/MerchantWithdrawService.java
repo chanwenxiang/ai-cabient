@@ -762,6 +762,15 @@ public class MerchantWithdrawService {
             } catch (PayoutChannel.PayoutPendingException e) {
                 log.warn("funding retry remains PAYING requestId={} orderNo={} reason={}",
                         candidate.getRequestId(), e.channelOrderNo(), e.getMessage());
+            } catch (ResponseStatusException e) {
+                // §04#21：runWithMerchantWalletLock 已把「渠道结果不确定」映射成 202，
+                // 这里按「仍在途」记，别降级成普通失败日志（否则运维会以为重试没发出去）。
+                if (e.getStatusCode().value() == HttpStatus.ACCEPTED.value()) {
+                    log.warn("funding retry remains PAYING requestId={} reason={}",
+                            candidate.getRequestId(), e.getReason());
+                } else {
+                    log.warn("funding retry failed requestId={} err={}", candidate.getRequestId(), e.toString());
+                }
             } catch (Exception e) {
                 log.warn("funding retry failed requestId={} err={}", candidate.getRequestId(), e.toString());
             }
@@ -1676,6 +1685,15 @@ public class MerchantWithdrawService {
             return action.get();
         } catch (ResponseStatusException e) {
             throw e;
+        } catch (PayoutChannel.PayoutPendingException e) {
+            // 报告 §04#21（P2）：渠道结果不确定（超时/未知）时 executePayout 保持 PAYING 并抛
+            // PayoutPendingException。原先被下面的 catch-all 包成 500，运营台只看到「服务器错误」，
+            // 无法区分「打款其实已发起、在途等回执」与「真正失败」——最常见后果是再点一次打款/再提一单，
+            // 而资金侧其实已经出款（只靠渠道幂等键兜底，心理上也不该让运营去赌）。
+            // 映射为 202 Accepted + 明确文案：单据留在 PAYING，由查单/回调收口；客户端据 202 提示「打款在途」。
+            throw new ResponseStatusException(HttpStatus.ACCEPTED,
+                    "打款已提交，渠道结果在途（单号 " + (e.channelOrderNo() == null ? "见单据" : e.channelOrderNo())
+                            + "），请勿重复申请，稍后在单据详情查单", e);
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {

@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -125,6 +127,94 @@ public class DoorEventDeduplicator {
         evictExpired(now);
         Long previous = recent.get(key);
         return previous != null && now - previous < TTL_MS;
+    }
+
+    // ── §04#18：转发前 in-flight 抢占（堵「先看后写」的并发双转发） ─────────────────
+    // 报告 §04#18（P2）：seen() 是「读」，mark() 是转发成功后的「写」，两者之间的窗口里，
+    // broker 重投/双实例同时收到同一条事件时双方都 seen()=false ⇒ 同一门磁事件被转发两次。
+    // 修法：转发前以 SET NX PX 抢占一个 in-flight 键（独立于「已完成」去重键），抢不到说明
+    // 已有一份在途，直接 ACK 丢弃；转发结束（成功 mark 或失败）再按 token 条件释放。
+    // 为什么 Crash 不会丢事件：in-flight 键带 TTL，进程崩溃后自然过期，重投仍可再次抢占并转发。
+    private static final Duration INFLIGHT_TTL = Duration.ofMinutes(2);
+    private static final String INFLIGHT_MARK = KEY_PREFIX + "inflight:";
+    private static final RedisScript<Long> RELEASE_IF_OWNER = defaultReleaseScript();
+
+    private static RedisScript<Long> defaultReleaseScript() {
+        return new DefaultRedisScript<>(
+                "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) "
+                        + "else return 0 end",
+                Long.class);
+    }
+
+    /** in-flight 抢占凭据：释放时必须原样带回，避免把别人的抢占删掉。 */
+    public record ForwardClaim(String token) {}
+
+    private final ConcurrentHashMap<String, String> inflightLocal = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> inflightLocalAt = new ConcurrentHashMap<>();
+
+    /**
+     * 转发前抢占 in-flight 键。返回 empty = 已有另一份投递在转发，调用方应直接 ACK 丢弃。
+     *
+     * <p>NULL 参数（缺 session/doorState）不参与抢占，返回一个本地 token 让调用方逻辑直通。
+     */
+    public java.util.Optional<ForwardClaim> tryClaimForward(String sessionId, String doorState, String fingerprint) {
+        String token = java.util.UUID.randomUUID().toString();
+        if (sessionId == null || doorState == null) {
+            return java.util.Optional.of(new ForwardClaim(token));
+        }
+        String key = INFLIGHT_MARK + sessionId + ":" + doorState + ":"
+                + (fingerprint != null ? fingerprint : "");
+        if (redis != null) {
+            try {
+                Boolean claimed = redis.opsForValue().setIfAbsent(key, token, INFLIGHT_TTL);
+                if (!redisAvailable) {
+                    redisAvailable = true;
+                    log.info("redis door-event inflight recovered");
+                }
+                return Boolean.TRUE.equals(claimed)
+                        ? java.util.Optional.of(new ForwardClaim(token))
+                        : java.util.Optional.empty();
+            } catch (Exception e) {
+                if (redisAvailable) {
+                    redisAvailable = false;
+                    log.warn("redis door-event inflight unavailable, fallback to local: {}", e.toString());
+                }
+            }
+        }
+        return claimLocal(key, token) ? java.util.Optional.of(new ForwardClaim(token)) : java.util.Optional.empty();
+    }
+
+    /** 转发结束（成功/失败/提交被拒）释放 in-flight 抢占；token 不匹配时不动别人的键。 */
+    public void releaseForward(String sessionId, String doorState, String fingerprint, ForwardClaim claim) {
+        if (claim == null || sessionId == null || doorState == null) {
+            return;
+        }
+        String key = INFLIGHT_MARK + sessionId + ":" + doorState + ":"
+                + (fingerprint != null ? fingerprint : "");
+        if (redis != null) {
+            try {
+                redis.execute(RELEASE_IF_OWNER, java.util.List.of(key), claim.token());
+            } catch (Exception e) {
+                log.warn("redis door-event inflight release failed: {}", e.toString());
+            }
+        }
+        if (inflightLocal.remove(key, claim.token())) {
+            inflightLocalAt.remove(key);
+        }
+    }
+
+    private boolean claimLocal(String key, String token) {
+        long now = System.currentTimeMillis();
+        Long prev = inflightLocalAt.get(key);
+        if (prev != null && now - prev < INFLIGHT_TTL.toMillis()) {
+            return false;
+        }
+        if (inflightLocal.size() > 256) {
+            inflightLocalAt.entrySet().removeIf(e -> now - e.getValue() >= INFLIGHT_TTL.toMillis());
+        }
+        inflightLocal.put(key, token);
+        inflightLocalAt.put(key, now);
+        return true;
     }
 
     private void evictExpired(long now) {

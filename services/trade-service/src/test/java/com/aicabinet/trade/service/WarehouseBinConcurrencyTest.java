@@ -29,6 +29,7 @@ class WarehouseBinConcurrencyTest {
     @Mock private WarehouseService warehouseService;
     @Mock private WarehouseOutboundLineMapper outboundLineMapper;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private com.aicabinet.trade.mapper.WarehouseMovementMapper movementRepository;
 
     private WarehouseBinService service;
 
@@ -36,7 +37,7 @@ class WarehouseBinConcurrencyTest {
     void setUp() {
         service = new WarehouseBinService(permissionService, binRepository, binStockRepository,
                 warehouseRepository, skuCatalogRepository, warehouseService, outboundLineMapper,
-                distributedLockService);
+                distributedLockService, movementRepository);
     }
 
     @Test

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.YearMonth;
@@ -49,17 +50,36 @@ public class MerchantSettlementBillService {
     private static final Logger log = LoggerFactory.getLogger(MerchantSettlementBillService.class);
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter BILL_MONTH = DateTimeFormatter.ofPattern("yyyyMM");
+    /** 账期锁租约（秒）；按 租约/3 续租（心跳周期见构造）。 */
+    static final long LOCK_LEASE_SECONDS = 120;
 
     private final OrderRevenueSplitMapper splitRepository;
     private final MerchantSettlementBillMapper billRepository;
     private final DistributedLockService distributedLockService;
+    private final PermissionService permissionService;
+    private final MerchantScopeService merchantScopeService;
+    private final AdminAuditService auditService;
+    /**
+     * MA-274 同款心跳。审计 §10#62：重建是「全月商户 × (select + insert)」的长任务，
+     * 原实现 120s 租约无续租 ⇒ 商户多时锁先过期，第二个实例接管后双跑重复出账，
+     * 撞唯一键又让**整月**回滚（见下方 insert 的 DuplicateKeyException 兜底）。
+     */
+    private final LockHeartbeat rebuildLockHeartbeat;
 
     public MerchantSettlementBillService(OrderRevenueSplitMapper splitRepository,
                                          MerchantSettlementBillMapper billRepository,
-                                         DistributedLockService distributedLockService) {
+                                         DistributedLockService distributedLockService,
+                                         PermissionService permissionService,
+                                         MerchantScopeService merchantScopeService,
+                                         AdminAuditService auditService) {
         this.splitRepository = splitRepository;
         this.billRepository = billRepository;
         this.distributedLockService = distributedLockService;
+        this.permissionService = permissionService;
+        this.merchantScopeService = merchantScopeService;
+        this.auditService = auditService;
+        this.rebuildLockHeartbeat = new LockHeartbeat(distributedLockService, LOCK_LEASE_SECONDS,
+                LOCK_LEASE_SECONDS / 3, "settlement-bill-rebuild-lock-heartbeat");
     }
 
     static String settlementBillLockKey(YearMonth month) {
@@ -83,15 +103,19 @@ public class MerchantSettlementBillService {
      */
     @Transactional
     public int rebuildMonth(YearMonth month) {
-        if (!distributedLockService.tryLock(settlementBillLockKey(month), 120, 5)) {
+        String lockKey = settlementBillLockKey(month);
+        if (!distributedLockService.tryLock(lockKey, LOCK_LEASE_SECONDS, 5)) {
             log.warn("settlement bill rebuild lock busy month={}", month);
             return 0;
         }
-        String lockKey = settlementBillLockKey(month);
+        // 审计 §10#62：租约到期前持续续租（否则长任务被第二实例接管 → 双跑重复出账）。
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                rebuildLockHeartbeat.start(lockKey, Thread.currentThread().getId());
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
+                    rebuildLockHeartbeat.stop(heartbeat);
                     distributedLockService.unlock(lockKey);
                 }
             });
@@ -100,6 +124,7 @@ public class MerchantSettlementBillService {
         try {
             return doRebuildMonth(month);
         } finally {
+            rebuildLockHeartbeat.stop(heartbeat);
             distributedLockService.unlock(lockKey);
         }
     }
@@ -115,33 +140,16 @@ public class MerchantSettlementBillService {
 
         int written = 0;
         for (MerchantSettlementBill row : rows) {
-            MerchantSettlementBill existing =
-                    billRepository.findByMerchantAndPeriod(row.getMerchantId(), row.getPeriodMonth());
-            if (existing == null) {
-                billRepository.insert(row);
-            } else if ("CONFIRMED".equalsIgnoreCase(existing.getStatus())) {
-                // F5：已确认的结算单是双方对过账的事实，重建不得回溯改金额。
-                // 跨月退款/补差要走调整单，而不是把已签字的数字悄悄刷新（否则商户对账时
-                // 拿到的金额与当初确认的不一致，且没有任何变更痕迹）。
-                log.warn("settlement bill CONFIRMED, skip rebuild override merchant={} period={}",
-                        existing.getMerchantId(), existing.getPeriodMonth());
-                continue;
+            // 审计 §10#62：写入收口成一条原子 upsert（ON CONFLICT … WHERE status <> 'CONFIRMED'）：
+            // ① 并发实例已插入同键行时不再抛 DuplicateKeyException——在 PostgreSQL 里那会把整个月
+            //    事务打成 aborted，整月回滚、运营台只看到「本月没有账单」（静默不出账）；
+            // ② CONFIRMED 行由 SQL 的 WHERE 冻结（F5：已对账事实不得回溯改金额，走调整单）。
+            if (billRepository.upsertSnapshot(row) > 0) {
+                written++;
             } else {
-                // 快照刷新只动金额与统计时间；status/confirmedAt 保留。
-                // 🔴 联合主键无 @TableId，禁用 updateById，按 wrapper 更新。
-                existing.setOrderCount(row.getOrderCount());
-                existing.setGrossCents(row.getGrossCents());
-                existing.setPlatformCents(row.getPlatformCents());
-                existing.setMerchantCents(row.getMerchantCents());
-                existing.setSettledCents(row.getSettledCents());
-                existing.setPendingCents(row.getPendingCents());
-                existing.setFailedCount(row.getFailedCount());
-                existing.setComputedAt(row.getComputedAt());
-                billRepository.update(existing, Wrappers.<MerchantSettlementBill>lambdaQuery()
-                        .eq(MerchantSettlementBill::getMerchantId, existing.getMerchantId())
-                        .eq(MerchantSettlementBill::getPeriodMonth, existing.getPeriodMonth()));
+                log.warn("settlement bill CONFIRMED, skip rebuild override merchant={} period={}",
+                        row.getMerchantId(), row.getPeriodMonth());
             }
-            written++;
         }
 
         deleteStaleRows(month, rows);
@@ -167,6 +175,99 @@ public class MerchantSettlementBillService {
                         .eq(MerchantSettlementBill::getPeriodMonth, month.atDay(1)));
                 log.info("settlement bill stale row removed month={} merchant={}", month, old.getMerchantId());
             }
+        }
+    }
+
+    /**
+     * 人工确认月结单（PENDING → CONFIRMED，写 confirmed_at）。
+     *
+     * <p>审计 §10#63：全仓此前**没有任何 CONFIRMED 写入点**（只在重建时被读来冻结），
+     * 于是 {@code merchant_settlement_bill_adjustment} 那条「仅 CONFIRMED 可建调整」的链路
+     * 在应用内不可达——已对过账的月份无法签字，跨月退款也就无从调整。本方法补上唯一的写入点。</p>
+     *
+     * <p>为什么必须二次确认金额：确认后金额被冻结（重建不再刷新），只能走调整单。所以要求调用方
+     * 回传<b>它看到的</b> merchantCents，与库里不一致说明期间被重建刷新过 → 409 让人重看，
+     * 不允许「照着旧数字签字」。状态 CAS（WHERE status='PENDING'）挡住并发双确认。</p>
+     *
+     * @param expectedMerchantCents 前端展示的商户分成合计（二次确认用）
+     */
+    @Transactional
+    public MerchantSettlementBill confirm(Long operatorId, String billNo, Long expectedMerchantCents) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        if (billNo == null || billNo.isBlank()) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "月结单号不能为空");
+        }
+        if (expectedMerchantCents == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "缺少二次确认金额（请带上当前商户分成合计）");
+        }
+        MerchantSettlementBill bill = billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getBillNo, billNo.trim()))
+                .stream().findFirst().orElseThrow(() -> new ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
+        merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
+        if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
+            return bill; // 幂等：已确认直接返回（不重复写 confirmedAt/审计）
+        }
+        YearMonth period = YearMonth.from(bill.getPeriodMonth());
+        return withLock(settlementBillLockKey(period), () -> doConfirm(operatorId, billNo.trim(),
+                expectedMerchantCents, period));
+    }
+
+    private MerchantSettlementBill doConfirm(Long operatorId, String billNo, long expectedMerchantCents,
+                                             YearMonth period) {
+        MerchantSettlementBill bill = billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getBillNo, billNo))
+                .stream().findFirst().orElseThrow(() -> new ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
+        if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
+            return bill;
+        }
+        if (bill.getMerchantCents() != expectedMerchantCents) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结金额已变动（当前商户分成 " + bill.getMerchantCents() + " 分），请刷新后重新确认");
+        }
+        MerchantSettlementBill patch = new MerchantSettlementBill();
+        patch.setStatus("CONFIRMED");
+        patch.setConfirmedAt(Instant.now());
+        int updated = billRepository.update(patch, Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getMerchantId, bill.getMerchantId())
+                .eq(MerchantSettlementBill::getPeriodMonth, bill.getPeriodMonth())
+                // 状态 CAS：并发确认/重建插队时只有一方能改（MyBatis-Plus 的 wrapper 仅作 WHERE）
+                .eq(MerchantSettlementBill::getStatus, "PENDING"));
+        if (updated <= 0) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单已被并发确认或重建，请刷新后重试");
+        }
+        auditService.appendLog(operatorId, "MERCHANT_SETTLEMENT_BILL_CONFIRM", "MERCHANT_SETTLEMENT_BILL",
+                billNo, "period=" + period + ";merchant=" + bill.getMerchantId()
+                        + ";merchantCents=" + bill.getMerchantCents());
+        log.info("settlement bill confirmed bill={} merchant={} period={} operator={}",
+                billNo, bill.getMerchantId(), period, operatorId);
+        return billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getBillNo, billNo))
+                .stream().findFirst().orElse(bill);
+    }
+
+    /** 与重建/调整单共用同一把账期锁；事务提交后才释放（避免「提交前解锁」读到未提交状态）。 */
+    private <T> T withLock(String lockKey, java.util.function.Supplier<T> action) {
+        if (!distributedLockService.tryLock(lockKey, LOCK_LEASE_SECONDS, 5)) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "该账期正在重建/确认，请稍后重试");
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    distributedLockService.unlock(lockKey);
+                }
+            });
+            return action.get();
+        }
+        try {
+            return action.get();
+        } finally {
+            distributedLockService.unlock(lockKey);
         }
     }
 

@@ -77,6 +77,16 @@ class MqttEventListenerDoorTest {
             store.put(inv.getArgument(0), "1");
             return null;
         }).when(valueOps).set(anyString(), eq("1"), any(Duration.class));
+        // §04#18：转发前 SET NX PX 抢占 in-flight 键——共享去重器必须模拟这个原子的 set-if-absent，
+        // 否则两个实例都会拿到「抢不到/未知」的默认 null，被误当成已在途而双双丢弃。
+        when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            if (store.containsKey(key)) {
+                return false;
+            }
+            store.put(key, inv.getArgument(1));
+            return true;
+        });
         return new DoorEventDeduplicator(redis);
     }
 

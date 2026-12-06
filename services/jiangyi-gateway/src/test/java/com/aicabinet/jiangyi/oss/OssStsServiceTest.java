@@ -8,6 +8,7 @@ import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -90,9 +91,35 @@ class OssStsServiceTest {
                 policy.path("Statement").get(0).path("Resource").get(0).asText());
     }
 
+    /**
+     * CODE_REVIEW_2026-12 §04：预签名读会话原先收窄到 {@code jiangyi-video/*} 整前缀 ——
+     * 可凭证是随 URL 交给调用方的，前缀级读权等于「任一调用方可直读任意柜机视频」。
+     * 现在必须精确到那一个对象，资源串里不许出现通配。
+     */
     @Test
-    void uploadTokenFailsClosedOnInvalidDeviceId() {
+    void presignReadPolicyNarrowsToSingleObjectWithoutWildcard() throws Exception {
         StubStsService service = new StubStsService(props());
+        service.presignGet("jiangyi-video/EG858564255060/evt-20261205.mp4");
+
+        var policy = MAPPER.readTree(service.lastPolicy);
+        assertEquals("oss:GetObject", policy.path("Statement").get(0).path("Action").get(0).asText());
+        String resource = policy.path("Statement").get(0).path("Resource").get(0).asText();
+        assertEquals("acs:oss:*:*:ai-cabinet-by/jiangyi-video/EG858564255060/evt-20261205.mp4", resource);
+        // OSS 资源串的 `acs:oss:*:*` 段本身带星号，这里只判「对象路径部分」没有前缀通配
+        assertFalse(resource.endsWith("jiangyi-video/*"), "读策略不得带前缀通配：" + resource);
+    }
+
+    /** 越界 key 仍要在签发前拒掉（前缀校验不因策略收窄而放松）。 */
+    @Test
+    void presignRejectsKeyOutsideConfiguredPrefix() {
+        StubStsService service = new StubStsService(props());
+
+        assertNull(service.presignGet("other-bucket-prefix/a.mp4"));
+        assertNull(service.lastPolicy, "越界 key 不应发起 STS 调用");
+    }
+
+    @Test
+    void uploadTokenFailsClosedOnInvalidDeviceId() {        StubStsService service = new StubStsService(props());
         // 2026-10-16 白名单放宽为大写字母数字 [A-Z0-9]{6,20}（EG 编号可发凭证）后，
         // 负向夹具改用仍被拒的形态：含连字符 / 过短 / 过长 / null → 不出网、不发「未知目录」凭证
         assertNull(service.issueUploadToken("dev-999"));
@@ -169,10 +196,12 @@ class OssStsServiceTest {
                 "https://ai-cabinet-by.oss-cn-shenzhen.aliyuncs.com/jiangyi-video/a.mp4?"), presigned.url());
         assertTrue(presigned.url().contains("OSSAccessKeyId=STS.ak"));
         assertTrue(presigned.url().contains("security-token=STS.token"));
-        // 读会话的 inline Policy 必须是 GetObject（与上传会话的 PutObject 对称收窄）
+        // 读会话的 inline Policy 必须是 GetObject，且**收窄到这一个对象**
+        // （2026-12-05：原断言为 jiangyi-video/* 整前缀 —— 凭证随 URL 交给调用方，
+        //  前缀级读权等于任一调用方可读任意柜机视频，见 §04 条目）。
         var policy = MAPPER.readTree(service.lastPolicy);
         assertEquals("oss:GetObject", policy.path("Statement").get(0).path("Action").get(0).asText());
-        assertEquals("acs:oss:*:*:ai-cabinet-by/jiangyi-video/*",
+        assertEquals("acs:oss:*:*:ai-cabinet-by/jiangyi-video/a.mp4",
                 policy.path("Statement").get(0).path("Resource").get(0).asText());
         assertTrue(service.lastSessionName.startsWith("jy-presign-"), service.lastSessionName);
     }

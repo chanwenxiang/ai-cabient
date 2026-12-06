@@ -263,6 +263,18 @@ async function onRowAction(payload: { key: string; row: SettlementPayee }) {
 }
 
 async function setDefault(row: SettlementPayee, account: SettlementPayeeAccount) {
+  try {
+    // §12 #96：「设默认」决定「钱打到哪个账户」，可它单击即生效，而同页「停用」反而有确认——
+    // 改收款账户比停用一个账户更不可逆（错打出去的钱要靠人工追回），必须二次确认。
+    await ElMessageBox.confirm(
+      `确认把「${row.payeeName}（${row.payeeId}）」的默认收款账户改为 ${channelLabel(account.channel)} · ${account.accountNoMask}？此后该收款方的分账/账单打款将默认打到该账户（已提交的在途打款不受影响）。`,
+      '设默认收款账户',
+      { type: 'warning', confirmButtonText: '确认设置', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  if (saving.value) return;
   saving.value = true;
   try {
     await api.request(
@@ -372,6 +384,7 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
                 v-if="canEdit && account.status === 'ACTIVE' && !account.isDefault"
                 link
                 type="primary"
+                :disabled="saving"
                 @click="setDefault(row, account)"
                 >设默认</el-button
               >
@@ -379,6 +392,7 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
                 v-if="canEdit && account.status === 'ACTIVE'"
                 link
                 type="danger"
+                :disabled="saving"
                 @click="disableAccount(row, account)"
                 >停用</el-button
               >

@@ -304,7 +304,25 @@ class SettlementPayeeServiceTest {
         account.setPayeeId(payeeId);
         account.setAccountType("COMPANY");
         account.setStatus(status);
+        // 审计 §10#66：付款只认默认账户，测试基线账户恒为默认（非默认的负向用例单独构造）
+        account.setIsDefault(true);
         return account;
+    }
+
+    /** 审计 §10#66：非默认的旧卡不能用于付款——否则改卡后仍能打给已替换的账户。 */
+    @Test
+    void resolveForOffline_rejectsNonDefaultAccount() {
+        SettlementPayee payee = payee(1L, "COMPANY", "SUPPLIER", "ACTIVE");
+        payee.setSupplierId("SUP-A");
+        when(payeeMapper.findById(1L)).thenReturn(Optional.of(payee));
+        SettlementPayeeAccount stale = account(42L, 1L, "ACTIVE");
+        stale.setIsDefault(false);
+        when(accountMapper.findById(42L)).thenReturn(Optional.of(stale));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.resolveForOffline(1L, 42L, "SUP-A", null, null));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
     }
 
     private static SettlementPayeeAccountUpsertRequest accountRequest(String accountNo) {

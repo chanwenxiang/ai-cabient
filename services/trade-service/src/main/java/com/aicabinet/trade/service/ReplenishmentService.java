@@ -1766,13 +1766,32 @@ public class ReplenishmentService {
      * {@link #seedDraftRestockLines}）。口径与建议页一致（fillToPar=false：
      * 仅 minLevel/ROP 触发，在途已抵扣）；批次（batchNo/生产/效期）留空，
      * 由仓配出库链路回填（generateLinesFromOutbound 已支持按出库行回写）。
-     * 不做防重：同设备可重复生成，任务 notes 带 from-suggest: 前缀便于甄别合并。
+     * <b>P1-32（2026-12-05）已改为幂等复用</b>：同设备已有 PENDING/IN_PROGRESS 的
+     * {@code from-suggest:} 任务时直接返回既有路线——原先「不做防重」会重复预留（见方法内注释）。
      */
     @Transactional
     public ReplenishmentRouteDto createTaskFromSuggestion(Long operatorId, String deviceId, Long assigneeUserId) {
         String dev = deviceId == null ? "" : deviceId.trim();
         if (dev.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择设备");
+        }
+        // P1-32（2026-12-05）：同设备已有「建议生成」的待执行/执行中任务时**直接复用**，不再造新单。
+        // 原实现显式「不做防重」：连点两次会生成两条路线 + 两份 DRAFT 出库预留，
+        // available 被吃两次，真实出库时报「可用库存不足」；而清理只收空草稿，
+        // 活跃路线的重复 DRAFT 不会被回收，缺口就此固化。
+        // 只复用 notes=from-suggest: 开头的任务：手工建的补货任务可能是有意并行的另一条路线。
+        for (ReplenishmentTask active : taskRepository.findByDeviceIdAndStatusIn(
+                dev, List.of(STATUS_PENDING, STATUS_IN_PROGRESS))) {
+            String notes = active.getNotes();
+            if (notes == null || !notes.startsWith("from-suggest:")) {
+                continue;
+            }
+            ReplenishmentRoute existing = routeRepository.selectById(active.getRouteId());
+            if (existing != null) {
+                log.info("createTaskFromSuggestion 复用既有任务 task={} route={} device={}",
+                        active.getTaskId(), existing.getRouteId(), dev);
+                return toRouteDto(existing);
+            }
         }
         Map<String, Integer> skuQty = new LinkedHashMap<>();
         for (ReplenishmentSuggestDto s : warehouseService.suggestForDevice(dev)) {

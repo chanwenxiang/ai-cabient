@@ -32,5 +32,11 @@ public class WarehouseStocktake {
     private Instant createdAt;
     private Instant startedAt;
     private Instant completedAt;
+    /** P1-29（V549）：录入完成人；与 approvedBy 必须不同人（双人复核）。 */
+    private Long completedBy;
+    /** P1-29（V549）：复核过账人；存量历史单为 null（未留痕，允许他人补过账）。 */
+    private Long approvedBy;
+    /** P1-29（V549）：过账时刻。 */
+    private Instant approvedAt;
 
 }

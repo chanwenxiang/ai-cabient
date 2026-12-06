@@ -598,6 +598,19 @@ async function submitWithdraw() {
     showError('请先选择提现商户');
     return;
   }
+  // §12#97：校验通过后先出确认面（金额 + 收款账户掩码），用户确认后才调接口——
+  // 原实现校验通过即直接提交，误触会直接发起资金动作。
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '确认提现',
+      content: `将提现 ${fmtMoney(amountCents ?? 0)} 到 ${selectedPayoutAccountLabel.value}，请确认收款账户无误。`,
+      confirmText: '确认提现',
+      cancelText: '再想想',
+      success: (res) => resolve(res.confirm === true),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) return;
   submitting.value = true;
   withdrawError.value = '';
   try {

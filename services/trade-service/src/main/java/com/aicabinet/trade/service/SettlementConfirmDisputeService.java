@@ -86,7 +86,7 @@ public class SettlementConfirmDisputeService {
             List<RecognizedItem> items) {
         return settlement.runWithSessionSettleLock(session.getSessionId(), () -> {
             ConfirmDisputePrep prep = self.prepareConfirmDispute(session.getSessionId(), items);
-            if (prep.firstChargeDone()) {
+            if (prep.firstChargeDone() || prep.noChange()) {
                 return prep.result();
             }
             if (prep.paymentDelta() != 0) {
@@ -135,10 +135,11 @@ public class SettlementConfirmDisputeService {
             ShoppingSession session,
             List<RecognizedItem> oldItems,
             List<RecognizedItem> newItems,
-            java.util.Map<String, String> batchBySku) {
+            java.util.Map<String, String> batchBySku,
+            boolean noChange) {
         static ConfirmDisputePrep firstCharge(SettlementService.ConfirmDisputeResult result) {
             return new ConfirmDisputePrep(true, result, null, 0, 0, 0,
-                    null, null, null, null);
+                    null, null, null, null, false);
         }
 
         static ConfirmDisputePrep adjust(CabinetOrder order, int originalPayable, int finalTotal, int paymentDelta,
@@ -147,7 +148,13 @@ public class SettlementConfirmDisputeService {
                                          List<RecognizedItem> newItems,
                                          java.util.Map<String, String> batchBySku) {
             return new ConfirmDisputePrep(false, null, order, originalPayable, finalTotal, paymentDelta,
-                    session, oldItems, newItems, batchBySku);
+                    session, oldItems, newItems, batchBySku, false);
+        }
+
+        /** 审计 §10#61：货集与库中一致 = 无实质变更（重放），直接回当前订单、不动钱不动行。 */
+        static ConfirmDisputePrep noop(SettlementService.ConfirmDisputeResult result) {
+            return new ConfirmDisputePrep(false, result, null, 0, 0, 0,
+                    null, null, null, null, true);
         }
     }
 
@@ -209,6 +216,16 @@ public class SettlementConfirmDisputeService {
                         (a, b) -> a));
 
         int originalPayable = order.getTotalAmountCents();
+        // 审计 §10#61：重放同一次争议确认时货集与库中完全一致 ⇒ 无实质变更。原实现仍会走
+        // 「按当前目录价/券规则重算 → delta → ADJUST_CHARGE:{orderId}:{delta}」：价格或券一变
+        // 就算出**新的** delta（新幂等键），重放即二次扣款。货集未变直接早退，不 charge 不改行。
+        // ⚠️ DISPUTED 除外：该状态还要靠 finalize 落到 PAID（关单），不能早退。
+        if (!"DISPUTED".equals(order.getStatus()) && sameItemSet(order.getLines(), items)) {
+            log.info("dispute confirm no change, skip adjust session={} order={} total={}",
+                    sessionId, order.getOrderId(), originalPayable);
+            return ConfirmDisputePrep.noop(new SettlementService.ConfirmDisputeResult(
+                    orderSupport.toDto(order), originalPayable, originalPayable, 0));
+        }
         // 成交即定价：原单已有行沿用其活动决策，改单不读当前活动（P2-4 的根因）
         orderSupport.applyItemsToOrder(order, items,
                 SettlementOrderSupport.preservedActivityFromLines(order.getLines()));
@@ -226,6 +243,34 @@ public class SettlementConfirmDisputeService {
                 sessionId, order.getOrderId(), originalPayable, finalTotal, delta);
         return ConfirmDisputePrep.adjust(order, originalPayable, finalTotal, delta,
                 session, oldItems, items, batchBySku);
+    }
+
+    /**
+     * 请求货集是否与库中现有行完全一致（按 SKU 汇总数量比较、忽略顺序）。
+     *
+     * <p>审计 §10#61：这是「同一次改单重放」的判据——货没变就说明这次确认没有实质变更，
+     * 不该再按当前价格重算差额（那正是重放二次扣款的入口）。空集/无行一律视为「有变更」，
+     * 交给后续校验按 400/409 报出。</p>
+     */
+    static boolean sameItemSet(java.util.List<com.aicabinet.trade.domain.CabinetOrderLine> lines,
+                               java.util.List<RecognizedItem> items) {
+        if (lines == null || lines.isEmpty() || items == null || items.isEmpty()) {
+            return false;
+        }
+        java.util.Map<String, Integer> persisted = new java.util.HashMap<>();
+        for (var line : lines) {
+            if (line.getSkuId() != null) {
+                persisted.merge(line.getSkuId(), line.getQuantity(), Integer::sum);
+            }
+        }
+        java.util.Map<String, Integer> requested = new java.util.HashMap<>();
+        for (RecognizedItem item : items) {
+            if (item == null || item.skuId() == null) {
+                return false;
+            }
+            requested.merge(item.skuId(), Math.max(0, item.quantity()), Integer::sum);
+        }
+        return !persisted.isEmpty() && persisted.equals(requested);
     }
 
     /**

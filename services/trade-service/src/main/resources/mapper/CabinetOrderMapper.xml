@@ -3,6 +3,22 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aicabinet.trade.mapper.CabinetOrderMapper">
 
+  <!--
+    审计 §14#99 / §18.3 P3-68（2026-12-06）口径声明——本文件的 SUM(total_amount_cents) 系列是
+    【有意保留的毛额 GMV 口径】：不过滤订单状态、不减退款，供工作台/设备页「营业额」与
+    趋势序列展示（OpsWorkbenchQueryService / MerchantWorkbenchQueryService / MerchantDevicePortalService /
+    MerchantAnalyticsService / OpsDeviceAdminService）。日序列求和与「累计营业额」可对平，
+    但与财务看板/商户月账单（净额）对不平——这是设计，不是 bug，后来者不得把它当营收对账口径复制。
+
+    营收对账唯一事实源 = 下面 sumNetRevenue（净额 + CommissionBaseCalc.COUNTABLE_STATUSES 传参，
+    P1-24）；两者差异由 formula_version（V545）与声明分隔。切净额的进一步收敛随 P1-24
+    RevenueCaliber 推进（报告 §14.8 步骤 2），本批不改这些语句的语义。
+
+    已下线的无消费方旧口径入口（铁律 62：删口径必须删入口，防止复活）：
+      sumTotalAmountBetween（原 FundBillService 日毛利取数，P1-39 已切 sumNetRevenue）
+      sumTotalAmountByDeviceIdInBetween（无任何调用方）
+  -->
+
   <select id="sumTotalAmountSince" resultType="long">
     <![CDATA[
     SELECT COALESCE(SUM(o.total_amount_cents), 0) FROM cabinet_order o WHERE o.created_at >= #{since}
@@ -45,12 +61,8 @@
     ORDER BY c1 ASC, c0 ASC
   </select>
 
-  <select id="sumTotalAmountBetween" resultType="long">
-    <![CDATA[
-    SELECT COALESCE(SUM(o.total_amount_cents), 0) FROM cabinet_order o
-    WHERE o.created_at >= #{start} AND o.created_at < #{end}
-    ]]>
-  </select>
+  <!-- 审计 §14#99：毛额 GMV（有意保留，见文件头口径声明）。原 FundBillService 取数入口
+       已随 P1-39 切 sumNetRevenue，本语句无任何调用方，按铁律 62 连入口一并下线。 -->
 
   <select id="findOrderIdsBetween" resultType="string">
     <![CDATA[
@@ -64,6 +76,11 @@
     ]]>
   </select>
 
+  <!-- 审计 §14#105（2026-12-06）：「已支付」改白名单正集。原 status <> 'PENDING' 补集写法会把
+       CANCELLED/FAILED 全落进「已支付」，且新增状态（如 DISPUTED）默认计入。
+       白名单 = 付过钱的状态族（PAID/COMPLETED/PARTIAL_REFUNDED/REFUNDED，含全额退款单——
+       用户确实付过款，行为分析里不应凭空消失），与 CommissionBaseCalc.COUNTABLE_STATUSES 的
+       关系：COUNTABLE ∪ {REFUNDED}。UPPER 与 sumNetRevenue 同款大小写归一。 -->
   <!-- S-P2-3：用户行为分析用按用户聚合，禁止 findAll 拉全表实体 -->
   <select id="selectUserPaidOrderAgg" resultType="java.util.LinkedHashMap">
     <![CDATA[
@@ -74,7 +91,7 @@
            MAX(o.created_at) AS c4
     FROM cabinet_order o
     WHERE o.user_id IS NOT NULL
-      AND o.status <> 'PENDING'
+      AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
     GROUP BY o.user_id
     ]]>
   </select>
@@ -92,12 +109,7 @@
     AND o.created_at &gt;= #{since}
   </select>
 
-  <select id="sumTotalAmountByDeviceIdInBetween" resultType="long">
-    SELECT COALESCE(SUM(o.total_amount_cents), 0) FROM cabinet_order o
-    WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
-  </select>
+  <!-- 审计 §14#99：本语句无任何调用方，按铁律 62 连入口一并下线（毛额口径声明见文件头）。 -->
 
   <select id="findByIdForUpdateRaw" resultType="com.aicabinet.trade.domain.CabinetOrder">
     <![CDATA[

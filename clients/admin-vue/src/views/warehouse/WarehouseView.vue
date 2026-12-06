@@ -656,7 +656,6 @@
         @save-stocktake="saveStocktake"
         @save-stocktake-lines="saveStocktakeLines"
         @complete-stocktake="completeStocktakeAction"
-        @complete-and-adjust-stocktake="completeAndAdjustStocktakeAction"
         @cancel-stocktake="cancelStocktakeAction"
         @adjust-stocktake="adjustStocktakeAction"
       />
@@ -1703,7 +1702,6 @@ const {
   openStocktakeDetail,
   saveStocktakeLines,
   completeStocktakeAction,
-  completeAndAdjustStocktakeAction,
   adjustStocktakeAction,
   cancelStocktakeAction
 } = useWarehouseStocktakes({

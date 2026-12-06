@@ -6,8 +6,11 @@ import com.aicabinet.common.dto.GenerateMonthlyFeeBillsRequest;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.trade.domain.DeviceDataFeeBill;
 import com.aicabinet.trade.domain.DeviceInfo;
+import com.aicabinet.trade.domain.MerchantFeeLedger;
 import com.aicabinet.trade.mapper.DeviceDataFeeBillMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
+import com.aicabinet.trade.mapper.MerchantFeeLedgerMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -34,6 +37,7 @@ public class DeviceDataFeeBillService {
 
     private final DeviceDataFeeBillMapper billMapper;
     private final DeviceInfoMapper deviceMapper;
+    private final MerchantFeeLedgerMapper feeLedgerMapper;
     private final PermissionService permissionService;
     private final AdminAuditService auditService;
     private final DistributedLockService distributedLockService;
@@ -42,6 +46,7 @@ public class DeviceDataFeeBillService {
 
     public DeviceDataFeeBillService(DeviceDataFeeBillMapper billMapper,
                                     DeviceInfoMapper deviceMapper,
+                                    MerchantFeeLedgerMapper feeLedgerMapper,
                                     PermissionService permissionService,
                                     AdminAuditService auditService,
                                     DistributedLockService distributedLockService,
@@ -49,6 +54,7 @@ public class DeviceDataFeeBillService {
                                     MerchantScopeService merchantScopeService) {
         this.billMapper = billMapper;
         this.deviceMapper = deviceMapper;
+        this.feeLedgerMapper = feeLedgerMapper;
         this.permissionService = permissionService;
         this.auditService = auditService;
         this.distributedLockService = distributedLockService;
@@ -96,8 +102,9 @@ public class DeviceDataFeeBillService {
         List<DeviceDataFeeBillDto> created = new ArrayList<>();
         for (DeviceInfo device : deviceMapper.findAllOrderByDeviceIdAsc()) {
             long perDay = device.getDataFeeCents() == null ? 0L : device.getDataFeeCents();
-            if (perDay <= 0) {
-                // 0/NULL=不收或没配卡：合法状态，直接跳过（不出 0 元账单、不报错）
+            if (perDay <= 0 && ledgerFeeForMonth(device.getDeviceId(), month) <= 0) {
+                // 0/NULL=不收或没配卡：合法状态，直接跳过（不出 0 元账单、不报错）。
+                // 审计 §10#68：台账有逐台行（月中改过费率、现已改为 0）仍要出账，不能静默漏掉真扣过的钱。
                 continue;
             }
             if (billMapper.countNonVoidByDeviceAndMonth(device.getDeviceId(), month) > 0) {
@@ -161,11 +168,15 @@ public class DeviceDataFeeBillService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该柜机 " + month + " 流量费已出账");
         }
         long perDay = device.getDataFeeCents() == null ? 0L : device.getDataFeeCents();
-        if (perDay <= 0) {
+        // 审计 §10#68：原实现只按「当前日额 × 当月天数」快照，而日结台账（merchant_fee_ledger
+        // 的 DATA 行）按**当日配置**逐日扣——月中改过费率时，同一个月的「月结账单」「台账合计」
+        // 「商户月账单」三张表三个数。改为：台账有逐台行就以台账合计为账（那是真扣过的钱），
+        // 没有逐台行（开关未开/历史月/未改造日）才回落日额快照，并在备注里写明来源。
+        long ledgerFee = ledgerFeeForMonth(deviceId, month);
+        if (perDay <= 0 && ledgerFee <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该柜机未配置流量费或为 0（不收），无法出账");
         }
-        // 快照口径为分/天（2026-10-16 F-3 拍板）：月账单=日额 × 当月天数
-        long fee = perDay * YearMonth.parse(month).lengthOfMonth();
+        long fee = ledgerFee > 0 ? ledgerFee : perDay * YearMonth.parse(month).lengthOfMonth();
         if (fee > Integer.MAX_VALUE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "流量费金额过大");
         }
@@ -177,8 +188,10 @@ public class DeviceDataFeeBillService {
         bill.setBillMonth(month);
         bill.setAmountCents((int) fee);
         bill.setStatus(CabinetConstants.FEE_BILL_STATUS_UNPAID);
-        bill.setRemark("由柜机流量费(分/天)×" + YearMonth.parse(month).lengthOfMonth()
-                + "天快照生成；标记已付不触发自动扣款");
+        bill.setRemark(ledgerFee > 0
+                ? "由流量费日结台账(" + month + "合计)取数生成；标记已付不触发自动扣款"
+                : "由柜机流量费(分/天)×" + YearMonth.parse(month).lengthOfMonth()
+                        + "天快照生成；标记已付不触发自动扣款");
         bill.setCreatedAt(now);
         bill.setUpdatedAt(now);
         billMapper.insert(bill);
@@ -189,6 +202,27 @@ public class DeviceDataFeeBillService {
         log.info("data fee bill generated deviceId={} month={} amountCents={} operatorId={}",
                 deviceId, month, fee, operatorId);
         return toDto(bill);
+    }
+
+    /**
+     * 该柜机该账期的流量费日结台账合计（分），无逐台行返回 0。
+     *
+     * <p>审计 §10#68：不筛 status——日结写入的行恒为 SETTLED（行即收据，没扣到钱不留行），
+     * PENDING 只用于人工补录的历史行，钱同样已发生；口径与
+     * {@code MerchantFeeLedgerMapper#sumAmountByMerchantsAndTypeAndMonth} 一致。</p>
+     */
+    long ledgerFeeForMonth(String deviceId, String month) {
+        YearMonth ym = YearMonth.parse(month);
+        List<MerchantFeeLedger> rows = feeLedgerMapper.selectList(Wrappers.<MerchantFeeLedger>lambdaQuery()
+                .eq(MerchantFeeLedger::getDeviceId, deviceId)
+                .eq(MerchantFeeLedger::getFeeType, MerchantFeeLedger.FEE_TYPE_DATA)
+                .ge(MerchantFeeLedger::getFeeDate, ym.atDay(1))
+                .le(MerchantFeeLedger::getFeeDate, ym.atEndOfMonth()));
+        long sum = 0L;
+        for (MerchantFeeLedger row : rows) {
+            sum += row.getAmountCents() == null ? 0L : row.getAmountCents();
+        }
+        return sum;
     }
 
     private DeviceDataFeeBill requireBill(Long billId) {

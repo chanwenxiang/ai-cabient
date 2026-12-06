@@ -25,6 +25,8 @@ import java.util.function.Supplier;
 @Service
 public class InventoryOpsService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(InventoryOpsService.class);
+
     private static final Set<String> WRITE_OFF_REASONS = Set.of(
             "EXPIRED", "DAMAGED", "THEFT", "OTHER");
 
@@ -39,6 +41,7 @@ public class InventoryOpsService {
     private final WarehouseService warehouseService;
     /** N-06（2026-11-17）：报损/盘调都是**写**，deviceId 在 body ⇒ 拦截器看不见，须在服务入口过范围闸。 */
     private final MerchantScopeService merchantScopeService;
+    private final com.aicabinet.trade.mapper.WarehouseInboundLineMapper inboundLineRepository;
 
     public InventoryOpsService(InventoryLotService lotService,
                                DeviceValidationService deviceValidationService,
@@ -48,7 +51,8 @@ public class InventoryOpsService {
                                MerchantOpsPolicyService opsPolicyService,
                                DistributedLockService distributedLockService,
                                WarehouseService warehouseService,
-                               MerchantScopeService merchantScopeService) {
+                               MerchantScopeService merchantScopeService,
+                               com.aicabinet.trade.mapper.WarehouseInboundLineMapper inboundLineRepository) {
         this.lotService = lotService;
         this.deviceValidationService = deviceValidationService;
         this.skuCatalogRepository = skuCatalogRepository;
@@ -58,6 +62,7 @@ public class InventoryOpsService {
         this.distributedLockService = distributedLockService;
         this.warehouseService = warehouseService;
         this.merchantScopeService = merchantScopeService;
+        this.inboundLineRepository = inboundLineRepository;
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.dto.FinanceMarginLockDto;
 import com.aicabinet.common.dto.FundDailyBillDto;
 import com.aicabinet.common.dto.FundLedgerEntryDto;
@@ -8,6 +9,7 @@ import com.aicabinet.trade.domain.FinanceMarginDailyLock;
 import com.aicabinet.trade.domain.Merchant;
 import com.aicabinet.trade.domain.OrderRevenueSplit;
 import com.aicabinet.trade.domain.PaymentReconciliation;
+import com.aicabinet.trade.domain.RevenueSplitStatuses;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -199,22 +201,37 @@ public class FundBillService {
         }
 
         // CB-020③：日实结通道费 = 当日全部渠道对账主表 channel_fee_cents 非 null 合计。
-        // 实结是「日×渠道」粒度而账单行是「日×商户」——按当日各商户 gross 占比分摊，尾差挂当日最大商户行；
-        // 当日无任何实结（未对账/历史行/Mock 通道）⇒ 整日回落 bps 估算（SOURCE_ESTIMATED），前端可辨来源。
-        Map<String, Long> dailyActualFee = new HashMap<>();
+        // §10#69（2026-12-06）：按 **channel 分桶**（日×渠道），只有 WECHAT 桶参与摊给商户行——
+        // order_revenue_split 只承载微信分账（无 channel 列，逐单明细行固定标 WECHAT），
+        // 原实现把全渠道 fee 合并成一个日总额后按微信 gross 摊给所有商户行，
+        // 分摊基数（微信 gross）与费用基数（全渠道手续费）不同源：ALIPAY 的手续费会被
+        // 摊进微信商户行，虚高商户端通道费。非微信渠道当前无分账行作摊分载体 ⇒ 该桶
+        // 不摊、丢弃（渠道账单页仍可按 channel 查看实结，ReconciliationService）。
+        // 历史/异常渠道值为空的行按 WECHAT 归桶（runDaily 默认渠道即 WECHAT）。
+        Map<String, Map<String, Long>> dailyActualFeeByChannel = new HashMap<>();
         if (reconMapper != null) {
             for (PaymentReconciliation r : reconMapper.findByReconDateBetweenOrderByReconDateDesc(from, to)) {
                 if (r != null && r.getChannelFeeCents() != null && r.getReconDate() != null) {
-                    dailyActualFee.merge(r.getReconDate().toString(), r.getChannelFeeCents(), Long::sum);
+                    String channel = r.getChannel() == null || r.getChannel().isBlank()
+                            ? CabinetConstants.PAY_CHANNEL_WECHAT
+                            : r.getChannel().trim().toUpperCase();
+                    dailyActualFeeByChannel
+                            .computeIfAbsent(r.getReconDate().toString(), k -> new HashMap<>())
+                            .merge(channel, r.getChannelFeeCents(), Long::sum);
                 }
             }
         }
         Map<String, Long> dailyGross = new HashMap<>();
         aggs.forEach((k, v) -> dailyGross.merge(k.date(), v.gross, Long::sum));
-        // 实结存在但当日无有效分账（全 VOIDED）⇒ 无分摊载体，丢弃避免除零
-        dailyActualFee.keySet().removeIf(d -> {
-            Long g = dailyGross.get(d);
-            return g == null || g <= 0;
+        // 微信桶可分摊前提：当日有有效分账载体（gross > 0）。仅其它渠道有实结 ⇒ 微信行
+        // 整日回落 bps 估算（SOURCE_ESTIMATED），不再把别渠道的费用摊进来。
+        Map<String, Long> dailyActualFee = new HashMap<>();
+        dailyActualFeeByChannel.forEach((d, byChannel) -> {
+            Long wechatFee = byChannel.get(CabinetConstants.PAY_CHANNEL_WECHAT);
+            Long dayGross = dailyGross.get(d);
+            if (wechatFee != null && dayGross != null && dayGross > 0) {
+                dailyActualFee.put(d, wechatFee);
+            }
         });
 
         List<FundDailyBillDto> out = new ArrayList<>();
@@ -635,7 +652,12 @@ public class FundBillService {
     }
 
     static boolean isMerchantCreditedStatus(String status) {
-        return "SUCCESS".equals(status) || "SETTLED".equals(status) || "LEDGER_ONLY".equals(status);
+        // §10#67（2026-12-06）：口径收口到 RevenueSplitStatuses.MERCHANT_CREDITED 单源。
+        // 原本本清单把 LEDGER_ONLY 算「已入账」，而商户端（MerchantFinanceService /
+        // MerchantWorkbenchQueryService 的 PENDING_SPLIT_STATUSES）把同一状态算「待结算」——
+        // 同一笔钱两张报表两个含义。LEDGER_ONLY 的权威语义是「仅记账已入钱包」（V382），
+        // 「已入账」侧是对的，商户端已随本条移出。
+        return RevenueSplitStatuses.MERCHANT_CREDITED.contains(status);
     }
 
     private FinanceMarginLockDto runWithMarginSolidifyLock(LocalDate day,

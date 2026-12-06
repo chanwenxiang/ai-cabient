@@ -109,12 +109,14 @@
         <el-form-item :label="amountKind === 'adjust' ? '调整金额' : '金额'" required>
           <el-input-number
             v-model="amountForm.yuan"
-            :min="amountKind === 'adjust' ? -9999999 : 0.01"
+            :min="amountKind === 'adjust' ? adjustMinYuan : 0.01"
             :precision="2"
             :step="100"
             style="width: 200px"
           />
-          <span v-if="amountKind === 'adjust'" class="form-hint">调整支持负数（差错更正）</span>
+          <span v-if="amountKind === 'adjust'" class="form-hint"
+            >调整支持负数（差错更正），下限为当前备付余额 {{ yuan(amountTarget?.balanceCents) }}（不允许调成负数）</span
+          >
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="amountForm.remark" placeholder="资金来源 / 依据" />
@@ -206,11 +208,11 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, yuanToCents } from '@/utils/display';
+import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { computed, reactive, ref } from 'vue';
 import { Download, EditPen, Plus, Tickets } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
@@ -330,6 +332,47 @@ function openAmount(row: FundAccount, kind: AmountKind) {
   amountVisible.value = true;
 }
 
+/**
+ * 调整的下限 = 当前备付余额（负数方向）。
+ * 存在理由（§12 #86）：原先 min 写死 -9999999，等于「负向无上限」，
+ * 一次手滑就能把备付台账调成负数——而备付余额是提现打款前的校验基准，
+ * 负余额会让后续所有校验失去意义。差错更正只该把余额拉回真实值，不该凭空扣穿。
+ */
+const adjustMinYuan = computed(() => -centsToYuanNumber(amountTarget.value?.balanceCents ?? 0));
+
+const AMOUNT_ACTION_LABEL: Record<AmountKind, string> = {
+  recharge: '登记充值',
+  sweep: '登记归集',
+  adjust: '差错调整'
+};
+
+async function confirmAmount(target: FundAccount, cents: number) {
+  const balanceCents = Number(target.balanceCents) || 0;
+  const afterCents = balanceCents + cents;
+  const account = `${target.channel} 账户（${target.accountName || target.accountId}）`;
+  // §12 #86：此前三种动作都是「提交即入账」，全文件没有任何二次确认。
+  // 这是直接改备付台账的动作（且调整不可自动对账回归），必须让运营在点下去之前看到
+  // 账户、变动金额与变动后余额——只报金额等于让运营自己心算。
+  const lines = [
+    `确认${AMOUNT_ACTION_LABEL[amountKind.value]}：${account}`,
+    `本次变动 ${yuan(cents)}；当前备付 ${yuan(balanceCents)} → 变动后 ${yuan(afterCents)}`,
+    amountKind.value === 'adjust'
+      ? '调整用于差错更正，会直接入账并留流水，请与原凭证核对后再提交。'
+      : '登记后立即入账，将作为商户提现打款前的备付校验依据。'
+  ];
+  if (amountForm.remark.trim()) lines.push(`依据：${amountForm.remark.trim()}`);
+  try {
+    await ElMessageBox.confirm(lines.join('；'), AMOUNT_ACTION_LABEL[amountKind.value], {
+      type: 'warning',
+      confirmButtonText: '确认入账',
+      cancelButtonText: '取消'
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function submitAmount() {
   const target = amountTarget.value;
   if (!target) return;
@@ -338,6 +381,18 @@ async function submitAmount() {
     ElMessage.warning('金额必须大于 0');
     return;
   }
+  // 调整允许负数但不允许 0（0 变动仍会落一条流水，纯噪音）
+  if (amountKind.value === 'adjust' && cents === 0) {
+    ElMessage.warning('调整金额不能为 0');
+    return;
+  }
+  if (cents < 0 && cents + (Number(target.balanceCents) || 0) < 0) {
+    ElMessage.warning(
+      `调整后备付余额不能为负（当前 ${yuan(target.balanceCents)}，最多可调整 -${yuan(target.balanceCents)}）`
+    );
+    return;
+  }
+  if (!(await confirmAmount(target, cents))) return;
   submitting.value = true;
   try {
     const url =

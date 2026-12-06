@@ -47,9 +47,12 @@ class InternalApiAuthInterceptorTest {
      * 把 OPENING 单置 FAILED 释放预授权、读任意设备视频。而默认 key 就写在本仓库里。
      */
     @Test
-    void withoutCidrRestriction_deniedByDefault() {
+    void withoutCidrRestriction_deniedByDefault() throws Exception {
         assertFalse(preHandle(props(null, null), request("8.8.8.8", null, null)));
         assertEquals(HttpStatus.FORBIDDEN.value(), response.getStatus());
+        // 2026-12-05 教训：这个 403 曾是**空 body**，E2E 全挂时只能翻拦截器源码才能知道原因。
+        assertTrue(response.getContentAsString().contains("INTERNAL_API_SOURCE_NOT_CONFIGURED"),
+                response.getContentAsString());
     }
 
     /** 显式逃生阀（本地联调/CI）：allow-any-source=true 时才恢复「只校验 key」。 */
@@ -66,9 +69,12 @@ class InternalApiAuthInterceptorTest {
 
     /** 配了 CIDR 但来源不在白名单 ⇒ 仍拒绝（缺省 deny 不得放松已配置的白名单）。 */
     @Test
-    void withCidrRestriction_outsideListDenied() {
+    void withCidrRestriction_outsideListDenied() throws Exception {
         assertFalse(preHandle(props("10.0.0.0/8", null), request("8.8.8.8", null, null)));
         assertEquals(HttpStatus.FORBIDDEN.value(), response.getStatus());
+        // 与「没配 CIDR」区分开：两者都是 403，但处置完全不同（一个去配白名单，一个去改来源）。
+        assertTrue(response.getContentAsString().contains("INTERNAL_API_SOURCE_DENIED"),
+                response.getContentAsString());
     }
 
     @Test

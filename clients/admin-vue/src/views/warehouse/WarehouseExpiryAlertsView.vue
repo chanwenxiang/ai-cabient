@@ -118,8 +118,15 @@ const URGENCY_LABEL: Record<string, string> = {
   NORMAL: displayLabel('expiry_urgency', 'NORMAL')
 };
 
+/**
+ * §05 P3#35：筛选变化必须回第 1 页。
+ *
+ * 存在理由：此前两个 handler 都调 `crud.load()`（保留当前页码）——在第 3 页把仓库切到一个
+ * 只有 1 页数据的仓库，会先渲染一屏空表、再被后端页码裁到空页，
+ * 运营看到的是「没有数据」而不是「筛选后没有数据」。改走 `crud.search()`（重置页码）。
+ */
 function onFilterChange() {
-  crud.load();
+  void crud.search();
 }
 
 function onDaysChange() {
@@ -129,7 +136,7 @@ function onDaysChange() {
     daysAhead.value = 30;
     return;
   }
-  crud.load();
+  void crud.search();
 }
 </script>
 

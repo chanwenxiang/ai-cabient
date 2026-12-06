@@ -545,6 +545,10 @@ export declare const DICT: {
         readonly ADJUSTMENT: "库存调整";
         readonly STOCKTAKE: "盘点调整";
         readonly BIN_STOCK: "货位变动";
+        readonly BIN_MOVE_OUT: "货位移出";
+        readonly BIN_MOVE_IN: "货位移入";
+        readonly TRANSFER_LOSS: "调拨损耗核销";
+        readonly TRANSFER_LOSS_ARRIVAL: "调拨损耗到账对冲";
     };
     readonly business_reference_type: {
         readonly PURCHASE_ORDER: "采购单";
@@ -563,6 +567,8 @@ export declare const DICT: {
         readonly BIN_INBOUND: "货位入库";
         readonly TRANSFER_OUT: "调拨出库";
         readonly TRANSFER_IN: "调拨入库";
+        readonly BIN_MOVE: "货位间移库";
+        readonly TRANSFER: "调拨单";
     };
     /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
     readonly approval_biz_type: {

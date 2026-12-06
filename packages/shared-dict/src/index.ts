@@ -587,7 +587,12 @@ export const DICT = {
     RETURN: '退回',
     ADJUSTMENT: '库存调整',
     STOCKTAKE: '盘点调整',
-    BIN_STOCK: '货位变动'
+    BIN_STOCK: '货位变动',
+    // 审计 2026-12 §11 P2 #1/#2：货位间移库（净和 0）与调拨在途损耗（核销+到账对冲）。
+    BIN_MOVE_OUT: '货位移出',
+    BIN_MOVE_IN: '货位移入',
+    TRANSFER_LOSS: '调拨损耗核销',
+    TRANSFER_LOSS_ARRIVAL: '调拨损耗到账对冲'
   },
   business_reference_type: {
     PURCHASE_ORDER: '采购单',
@@ -606,7 +611,10 @@ export const DICT = {
     STOCKTAKE: '盘点单',
     BIN_INBOUND: '货位入库',
     TRANSFER_OUT: '调拨出库',
-    TRANSFER_IN: '调拨入库'
+    TRANSFER_IN: '调拨入库',
+    // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
+    BIN_MOVE: '货位间移库',
+    TRANSFER: '调拨单'
   },
   /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
   approval_biz_type: {

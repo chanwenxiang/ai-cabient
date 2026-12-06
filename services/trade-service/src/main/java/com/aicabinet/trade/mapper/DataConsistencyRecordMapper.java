@@ -21,6 +21,12 @@ public interface DataConsistencyRecordMapper extends BaseTradeMapper<DataConsist
         return findByStatus(status, 200);
     }
 
+    /** 真实总数（无 LIMIT）——§05#29：巡检「不一致数」不能停在 200 的列表上限上。 */
+    default long countByStatus(String status) {
+        return selectCount(com.baomidou.mybatisplus.core.toolkit.Wrappers.<DataConsistencyRecord>lambdaQuery()
+                .eq(DataConsistencyRecord::getStatus, status));
+    }
+
     default List<DataConsistencyRecord> findByStatus(String status, int limit) {
         int lim = Math.max(1, Math.min(limit, 500));
         return selectList(Wrappers.<DataConsistencyRecord>lambdaQuery()

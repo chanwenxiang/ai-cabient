@@ -98,7 +98,7 @@ class DataConsistencyServiceTest {
         service.checkPaymentConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("LEFT JOIN payment_operation") || sql.contains("LEFT JOIN"));
         assertTrue(sql.contains("COMPLETED"));
@@ -118,7 +118,7 @@ class DataConsistencyServiceTest {
         service.checkPaidGrossConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("paid_amount_cents > 0"), "只扫冻结过的单（0=从未扣到款，读侧回落 total）");
         assertTrue(sql.contains("COMPLETED"));
@@ -187,8 +187,12 @@ class DataConsistencyServiceTest {
 
         ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
         verify(consistencyRepository).save(captor.capture());
-        assertEquals(DataConsistencyService.STATUS_FIXED, captor.getValue().getStatus());
+        // §04#11：自动关闭不再是 FIXED（那是人工核过的语义），改 AUTO_CLOSED + 审计
+        assertEquals(DataConsistencyService.STATUS_AUTO_CLOSED, captor.getValue().getStatus());
         assertNotNull(captor.getValue().getFixedAt());
+        verify(auditService).appendLog(org.mockito.ArgumentMatchers.eq((Long) null),
+                eq("CONSISTENCY_AUTO_CLOSED"), eq("CONSISTENCY_RECORD"),
+                eq(String.valueOf(stale.getId())), org.mockito.ArgumentMatchers.contains("自动关闭"));
     }
 
     @Test
@@ -200,7 +204,7 @@ class DataConsistencyServiceTest {
         service.checkOrderConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("coupon_discount_cents"));
         assertTrue(sql.contains("member_discount_cents"));
@@ -463,7 +467,7 @@ class DataConsistencyServiceTest {
         service.checkPointsConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("SUM(l.points)"));
         assertTrue(sql.contains("member_points_log"));
@@ -541,11 +545,12 @@ class DataConsistencyServiceTest {
         service.checkWalletBalanceConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
-        String sql = sqlCaptor.getValue();
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
+        // §04#10 后第一条是主比对 SQL、第二条是孤儿流水 SQL——getValue() 取最后一条
+        String sql = sqlCaptor.getAllValues().get(0);
         assertTrue(sql.contains("user_account"));
         assertTrue(sql.contains("balance_after_cents"));
-        assertTrue(sql.contains("WALLET_BALANCE") || sql.contains("BALANCE"));
+        assertTrue(sql.contains("BALANCE"));
     }
 
     @Test
@@ -695,7 +700,7 @@ class DataConsistencyServiceTest {
         service.checkOrderConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         assertTrue(sqlCaptor.getValue().contains("PARTIAL_REFUNDED"));
     }
 
@@ -712,7 +717,7 @@ class DataConsistencyServiceTest {
         service.checkInventoryOrphanLotConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         assertTrue(sqlCaptor.getValue().contains("NOT EXISTS"));
         ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
         verify(consistencyRepository).save(captor.capture());
@@ -733,7 +738,7 @@ class DataConsistencyServiceTest {
         service.checkInventoryNoLotLedgerConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         // 缺任何一条腿都不再是「有建档、有汇总、无账本」这个形态（B批 A 档，§7.38）
         assertTrue(sql.contains("NOT EXISTS (SELECT 1 FROM device_sku_lot"),
@@ -782,7 +787,7 @@ class DataConsistencyServiceTest {
         service.checkPointsIdentityConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("available_points"));
         assertTrue(sql.contains("used_points"));
@@ -799,7 +804,7 @@ class DataConsistencyServiceTest {
         service.checkWalletLatestBalanceConsistency("MERCHANT");
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("wallet_account"));
         assertTrue(sql.contains("wallet_ledger"));
@@ -1128,7 +1133,7 @@ class DataConsistencyServiceTest {
         service.checkWalletLedgerChainConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         // 链判据补的是「Σ 和最近快照同时看不出中间行被改」的盲区
         assertTrue(sql.contains("LAG(l.balance_after) OVER (PARTITION BY l.domain, l.owner_id"), sql);
@@ -1172,7 +1177,7 @@ class DataConsistencyServiceTest {
         // 口径钉死：只对已启用批次账本（存在任意 lot 行）的柜机校验，
         // 否则无批次柜机（演示柜）会永久报「汇总≠批次」假阳性
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         assertTrue(sqlCaptor.getValue().contains("EXISTS (SELECT 1 FROM device_sku_lot"),
                 sqlCaptor.getValue());
         assertTrue(sqlCaptor.getValue().contains("device_sku_inventory"));
@@ -1190,7 +1195,7 @@ class DataConsistencyServiceTest {
         service.checkPaymentConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("payment_operation"), "SQL 应含 payment_operation（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1224,7 +1229,7 @@ class DataConsistencyServiceTest {
         service.checkInventoryConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("device_sku_lot"), "SQL 应含 device_sku_lot（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1258,7 +1263,7 @@ class DataConsistencyServiceTest {
         service.checkInventoryOrphanLotConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("device_sku_lot"), "SQL 应含 device_sku_lot（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1292,7 +1297,7 @@ class DataConsistencyServiceTest {
         service.checkInventoryNoLotLedgerConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("device_sku_inventory"), "SQL 应含 device_sku_inventory（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1326,7 +1331,7 @@ class DataConsistencyServiceTest {
         service.checkPointsConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("member_points_log"), "SQL 应含 member_points_log（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1360,7 +1365,7 @@ class DataConsistencyServiceTest {
         service.checkPointsIdentityConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("member"), "SQL 应含 member（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1394,7 +1399,7 @@ class DataConsistencyServiceTest {
         service.checkCouponIssuedConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("user_coupon"), "SQL 应含 user_coupon（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1428,7 +1433,7 @@ class DataConsistencyServiceTest {
         service.checkWalletBalanceConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("payment_operation"), "SQL 应含 payment_operation（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1436,7 +1441,10 @@ class DataConsistencyServiceTest {
 
     @Test
     void checkWalletBalanceConsistency_recordsTrueMismatch() {
-        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(Map.of("user_id", "U1", "expected", 50, "actual", 40)));
+        // §04#10 后本检查跑两条 SQL（主比对 + 孤儿流水），按顺序 stub
+        when(jdbcTemplate.queryForList(anyString()))
+                .thenReturn(List.of(Map.of("user_id", "U1", "expected", 50, "actual", 40, "no_flow", false)))
+                .thenReturn(List.of());
         when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
                 .thenReturn(List.of());
         when(consistencyRepository.findByCheckTypeAndCheckKeyAndStatus(anyString(), anyString(), anyString()))
@@ -1446,9 +1454,9 @@ class DataConsistencyServiceTest {
 
         ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
         verify(consistencyRepository, atLeastOnce()).save(captor.capture());
-        DataConsistencyRecord saved = captor.getValue();
+        DataConsistencyRecord saved = captor.getAllValues().stream()
+                .filter(r -> "U1".equals(r.getCheckKey())).findFirst().orElseThrow();
         assertEquals("WALLET_BALANCE", saved.getCheckType());
-        assertEquals("U1", saved.getCheckKey());
         assertEquals("50", saved.getExpectedValue());
         assertEquals("40", saved.getActualValue());
     }
@@ -1462,7 +1470,7 @@ class DataConsistencyServiceTest {
         service.checkOrderLineSumConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("cabinet_order_line"), "SQL 应含 cabinet_order_line（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1496,7 +1504,7 @@ class DataConsistencyServiceTest {
         service.checkCouponUsedLinkConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("user_coupon"), "SQL 应含 user_coupon（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1530,7 +1538,7 @@ class DataConsistencyServiceTest {
         service.checkCouponOverQuotaConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("coupon_definition"), "SQL 应含 coupon_definition（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1564,7 +1572,7 @@ class DataConsistencyServiceTest {
         service.checkRevenueSplitSumConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("order_revenue_split"), "SQL 应含 order_revenue_split（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1598,7 +1606,7 @@ class DataConsistencyServiceTest {
         service.checkRevenueSplitMissingConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("order_revenue_split"), "SQL 应含 order_revenue_split（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1634,7 +1642,7 @@ class DataConsistencyServiceTest {
         service.checkRevenueSplitRefundStaleConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("order_revenue_split"), sql);
         assertTrue(sql.contains("paid_amount_cents"), "净额基数必须是冻结毛额列：" + sql);
@@ -1672,7 +1680,7 @@ class DataConsistencyServiceTest {
         service.checkRefundFlowVsOrderConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("refund_flow"), sql);
         assertTrue(sql.contains("cabinet_order"), "必须 JOIN 订单表（FAILED 排除/聚合对照）：" + sql);
@@ -1773,7 +1781,7 @@ class DataConsistencyServiceTest {
         service.checkWarehouseNegativeConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("warehouse_inventory"), "SQL 应含 warehouse_inventory（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1807,7 +1815,7 @@ class DataConsistencyServiceTest {
         service.checkWarehouseLedgerConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("warehouse_movement"), "SQL 应含 warehouse_movement（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1841,7 +1849,7 @@ class DataConsistencyServiceTest {
         service.checkOutboundHandoverConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("warehouse_in_transit"), "SQL 应含 warehouse_in_transit（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -1875,7 +1883,7 @@ class DataConsistencyServiceTest {
         service.checkDeviceLedgerConsistency();
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("inventory_movement"), "SQL 应含 inventory_movement（判据形态被改则这里红）：" + sql.substring(0, 120));
         verify(consistencyRepository, never()).save(any());
@@ -2042,5 +2050,38 @@ class DataConsistencyServiceTest {
         assertTrue(unionSql.contains("MAX(ABS(total_amount_cents))"));
         assertTrue(unionSql.contains("MAX(ABS(balance_cents))"));
         assertTrue(unionSql.contains("information_schema") == false, "第二条查询不该再扫元数据");
+    }
+
+    /**
+     * 审计 §10#72：平台资金池恒等式巡检（balance = Σflow）此前完全缺失——只备付缺口告警，
+     * 台账写坏或余额被负向写成天文数字都不会有人知道。这里钉住 SQL 口径与落 FAIL 记录。
+     */
+    @Test
+    void checkPlatformFundIdentityConsistency_recordsBalanceVsFlowGap() {
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(
+                Map.of("account_id", 1L, "channel", "WECHAT", "balance_cents", 500L,
+                        "flow_sum", 400L, "kind", "BALANCE_NE_FLOW_SUM"),
+                Map.of("account_id", 2L, "channel", "ALIPAY", "balance_cents", -100L,
+                        "flow_sum", -100L, "kind", "NEGATIVE_BALANCE")));
+        when(consistencyRepository.findByCheckTypeAndCheckKeyAndStatus(anyString(), anyString(), anyString()))
+                .thenReturn(List.of());
+        when(consistencyRepository.findByCheckTypeAndStatus(anyString(), anyString()))
+                .thenReturn(List.of());
+
+        service.checkPlatformFundIdentityConsistency();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, atLeastOnce()).queryForList(sqlCaptor.capture());
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("platform_fund_account"));
+        assertTrue(sql.contains("platform_fund_flow"));
+        assertTrue(sql.contains("SUM(f.amount_cents)"), "恒等式基数必须是流水合计");
+        assertTrue(sql.contains("balance_cents < 0"), "负余额必须单列检出");
+
+        ArgumentCaptor<DataConsistencyRecord> captor = ArgumentCaptor.forClass(DataConsistencyRecord.class);
+        verify(consistencyRepository, times(2)).save(captor.capture());
+        assertEquals(DataConsistencyService.PLATFORM_FUND_IDENTITY, captor.getAllValues().get(0).getCheckType());
+        assertEquals("1", captor.getAllValues().get(0).getCheckKey());
+        assertEquals("balance=-100", captor.getAllValues().get(1).getActualValue());
     }
 }

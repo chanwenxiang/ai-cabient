@@ -86,10 +86,13 @@ public class PurchaseSuggestionService {
         int window = Math.max(RECENT_LEVEL_DAYS, ropProperties.forecastWindowDays());
         Instant sinceWindow = today.minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
 
-        Map<String, Integer> sold7 = toMap(orderLineRepository.sumSoldQtyAllSince(since7));
-        Map<String, Integer> sold14 = toMap(orderLineRepository.sumSoldQtyAllSince(since14));
+        // P1-30（2026-12-05）：销量只计可结算状态，与结算 GMV 同源（COUNTABLE_STATUSES 单一来源）。
+        Map<String, Integer> sold7 = toMap(orderLineRepository.sumSoldQtyAllSince(
+                since7, CommissionBaseCalc.COUNTABLE_STATUSES));
+        Map<String, Integer> sold14 = toMap(orderLineRepository.sumSoldQtyAllSince(
+                since14, CommissionBaseCalc.COUNTABLE_STATUSES));
         Map<String, Map<LocalDate, Integer>> daily = bucketDaily(
-                orderLineRepository.soldQtyDailySince(sinceWindow));
+                orderLineRepository.soldQtyDailySince(sinceWindow, CommissionBaseCalc.COUNTABLE_STATUSES));
         Map<String, Integer> onHand = toMap(warehouseInventoryRepository.sumQtyBySku(wh));
         Map<String, Integer> pending = toMap(purchaseOrderLineRepository.pendingQtyBySku(wh));
 

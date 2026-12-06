@@ -97,17 +97,44 @@ class CommandTrackerTest {
 
     @Test
     void register_normalNumericSessionId_writesPending() {
-        tracker.register(CommandTracker.Kind.CLOSE, "1728000000000123456789", "D-1", "id-1");
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
 
-        verify(zSet).add(eq("jiangyi:cmd:close:pending"), eq("1728000000000123456789"), anyDouble());
-        verify(hash).putAll(eq("jiangyi:cmd:close:1728000000000123456789"), any(Map.class));
+        assertTrue(tracker.register(CommandTracker.Kind.CLOSE, "1728000000000123456789", "D-1", "id-1"));
+
+        // §04#17：owner 校验与写 pending 合并进一段 Lua（KEYS[3] 为空 = 非 OPEN，不写 recent 索引）
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of("jiangyi:cmd:close:1728000000000123456789",
+                        "jiangyi:cmd:close:pending", "")),
+                eq("1728000000000123456789"), eq("D-1"), anyString(), eq("id-1"),
+                anyString(), anyString());
     }
 
     @Test
     void register_openAlsoWritesRecentLookupIndex() {
-        tracker.register(CommandTracker.Kind.OPEN, "1728000000000123456789", "D-1", "id-1");
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
 
-        verify(zSet).add(eq(CommandTracker.openRecentKey("D-1")), eq("1728000000000123456789"), anyDouble());
+        assertTrue(tracker.register(CommandTracker.Kind.OPEN, "1728000000000123456789", "D-1", "id-1"));
+
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of("jiangyi:cmd:open:1728000000000123456789",
+                        "jiangyi:cmd:open:pending", CommandTracker.openRecentKey("D-1"))),
+                eq("1728000000000123456789"), eq("D-1"), anyString(), eq("id-1"),
+                anyString(), anyString());
+    }
+
+    /** §04#17：同一 sessionId 已被别的设备登记 ⇒ Lua 返回 0，register 拒绝登记且不改写原记录。 */
+    @Test
+    void register_foreignOwner_isRejectedWithoutOverwrite() {
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any(), any(), any(), any(), any())).thenReturn(0L);
+
+        assertFalse(tracker.register(CommandTracker.Kind.CLOSE,
+                "1728000000000123456789", "D-ATTACKER", "id-1"));
+
+        verify(zSet, never()).add(anyString(), anyString(), anyDouble());
+        verify(hash, never()).putAll(anyString(), any(Map.class));
     }
 
     @Test

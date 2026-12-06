@@ -128,14 +128,7 @@
           >保存实盘</el-button
         >
         <el-button type="success" :loading="saving" @click="emit('completeStocktake')"
-          >完成盘点</el-button
-        >
-        <el-button
-          type="success"
-          plain
-          :loading="saving"
-          @click="emit('completeAndAdjustStocktake')"
-          >完成并过账</el-button
+          >完成盘点（待他人复核）</el-button
         >
         <el-button
           v-if="stocktakeDetail.status === 'DRAFT'"
@@ -178,7 +171,6 @@ const emit = defineEmits<{
   saveStocktake: [];
   saveStocktakeLines: [];
   completeStocktake: [];
-  completeAndAdjustStocktake: [];
   cancelStocktake: [];
   adjustStocktake: [];
 }>();

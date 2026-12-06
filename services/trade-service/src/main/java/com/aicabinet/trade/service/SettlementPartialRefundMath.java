@@ -104,9 +104,31 @@ public final class SettlementPartialRefundMath {
                 copy.setBatchNo(src.getBatchNo());
                 copy.setSlotId(src.getSlotId());
                 copy.setUnitCostCents(src.getUnitCostCents());
+                // 审计 §10#64：剩余行丢了 activityId/行级活动折扣。后续争议改单按
+                // SettlementOrderSupport.preservedActivityFromLines 读**行上留档**来冻结活动价，
+                // 行上没留档 ⇒ 改单按「当前活动」重定价（活动结束/改价即变金额）。
+                // 按剩余数量等比复制（与行金额同为「单位价×数量」口径，整除取整不丢分给平台）。
+                copy.setActivityId(src.getActivityId());
+                copy.setActivityDiscountCents(scaleByQuantity(
+                        src.getActivityDiscountCents(), left, Math.max(1, src.getQuantity())));
                 remaining.add(copy);
             }
         }
         return remaining;
+    }
+
+    /**
+     * 行级优惠额按剩余数量等比缩放（分单位整数运算，HALF_UP，不引入浮点）。
+     * 审计 §10#64：与 {@code CouponService.proportionalCouponDiscount} 同为「比例摊」，
+     * 但基数是数量而非小计（行优惠额本就按件摊在行上）。
+     */
+    static int scaleByQuantity(int amountCents, int leftQty, int totalQty) {
+        if (amountCents <= 0 || leftQty <= 0 || totalQty <= 0) {
+            return 0;
+        }
+        long scaled = (long) amountCents * leftQty;
+        // 先加半个除数再整除 = 四舍五入，避免 .5 分被截断成少记优惠（订单侧应扣更多）
+        long rounded = (scaled + totalQty / 2) / totalQty;
+        return (int) Math.min(Integer.MAX_VALUE, rounded);
     }
 }

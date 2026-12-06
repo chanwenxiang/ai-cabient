@@ -51,14 +51,14 @@ public class OpsRbacController {
     @PostMapping("/rbac/me/two-factor/confirm")
     public ApiResponse<Void> confirmTwoFactor(HttpServletRequest request,
                                               @Valid @RequestBody TwoFactorCodeRequest body) {
-        opsTwoFactorService.confirm(operatorId(request), body.code());
+        opsTwoFactorService.confirm(operatorId(request), body.code(), body.password());
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/rbac/me/two-factor/disable")
     public ApiResponse<Void> disableTwoFactor(HttpServletRequest request,
                                               @Valid @RequestBody TwoFactorCodeRequest body) {
-        opsTwoFactorService.disable(operatorId(request), body.code());
+        opsTwoFactorService.disable(operatorId(request), body.code(), body.password());
         return ApiResponse.ok(null);
     }
 

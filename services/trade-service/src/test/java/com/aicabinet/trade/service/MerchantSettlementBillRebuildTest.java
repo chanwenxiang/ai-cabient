@@ -53,12 +53,16 @@ class MerchantSettlementBillRebuildTest {
     @Mock private OrderRevenueSplitMapper splitRepository;
     @Mock private MerchantSettlementBillMapper billRepository;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private PermissionService permissionService;
+    @Mock private MerchantScopeService merchantScopeService;
+    @Mock private AdminAuditService auditService;
 
     private MerchantSettlementBillService service;
 
     @BeforeEach
     void setUp() {
-        service = new MerchantSettlementBillService(splitRepository, billRepository, distributedLockService);
+        service = new MerchantSettlementBillService(splitRepository, billRepository, distributedLockService,
+                permissionService, merchantScopeService, auditService);
         when(distributedLockService.tryLock(
                 MerchantSettlementBillService.settlementBillLockKey(MONTH), 120, 5)).thenReturn(true);
         when(splitRepository.findByOrderCreatedAtBetween(any(), any())).thenReturn(List.of());
@@ -134,45 +138,36 @@ class MerchantSettlementBillRebuildTest {
         givenSplitsInMonth(
                 split("M1", "SUCCESS", 1000, 100, 900),
                 split("M2", "LEDGER_ONLY", 500, 50, 450));
-        when(billRepository.findByMerchantAndPeriod(any(), any())).thenReturn(null);
+        when(billRepository.upsertSnapshot(any())).thenReturn(1);
 
         int written = service.rebuildMonth(MONTH);
 
         assertEquals(2, written);
         ArgumentCaptor<MerchantSettlementBill> captor = ArgumentCaptor.forClass(MerchantSettlementBill.class);
-        verify(billRepository, times(2)).insert(captor.capture());
+        verify(billRepository, times(2)).upsertSnapshot(captor.capture());
         assertEquals(2, captor.getAllValues().size());
+        // 审计 §10#62：写入必须是原子 upsert（裸 insert 撞键在 PG 里会把整月打成 aborted）
+        verify(billRepository, never()).insert(any(MerchantSettlementBill.class));
         verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
     }
 
+    /** F5：CONFIRMED 行由 upsert 的 WHERE status<>'CONFIRMED' 挡掉（返回 0，不改金额/状态）。 */
     @Test
     void rebuildMonth_confirmedBillIsFrozen() {
         givenSplitsInMonth(split("M1", "SUCCESS", 1000, 100, 900));
-        MerchantSettlementBill existing = new MerchantSettlementBill();
-        existing.setMerchantId("M1");
-        existing.setPeriodMonth(MONTH.atDay(1));
-        existing.setBillNo("SB202609-M1");
-        existing.setStatus("CONFIRMED");
-        Instant confirmedAt = Instant.parse("2026-10-01T00:00:00Z");
-        existing.setConfirmedAt(confirmedAt);
-        existing.setGrossCents(1);
-        when(billRepository.findByMerchantAndPeriod("M1", MONTH.atDay(1))).thenReturn(existing);
+        when(billRepository.upsertSnapshot(any())).thenReturn(0);
 
         int written = service.rebuildMonth(MONTH);
 
-        // F5：已确认单是双方对过账的事实，重建既不改金额也不改状态（跨月退款走调整单）。
         assertEquals(0, written);
         verify(billRepository, never()).insert(any(MerchantSettlementBill.class));
         verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
-        assertEquals(1, existing.getGrossCents());
-        assertEquals("CONFIRMED", existing.getStatus());
-        assertEquals(confirmedAt, existing.getConfirmedAt());
     }
 
     @Test
     void rebuildMonth_deletesStaleRowsWithoutCurrentSplits() {
         givenSplitsInMonth(split("M1", "SUCCESS", 1000, 100, 900));
-        when(billRepository.findByMerchantAndPeriod(any(), any())).thenReturn(null);
+        when(billRepository.upsertSnapshot(any())).thenReturn(1);
         MerchantSettlementBill stale = new MerchantSettlementBill();
         stale.setMerchantId("M3");
         stale.setPeriodMonth(MONTH.atDay(1));
@@ -188,7 +183,7 @@ class MerchantSettlementBillRebuildTest {
     @Test
     void rebuildMonth_doesNotDeleteConfirmedStaleRow() {
         givenSplitsInMonth(split("M1", "SUCCESS", 1000, 100, 900));
-        when(billRepository.findByMerchantAndPeriod(any(), any())).thenReturn(null);
+        when(billRepository.upsertSnapshot(any())).thenReturn(1);
         MerchantSettlementBill stale = new MerchantSettlementBill();
         stale.setMerchantId("M3");
         stale.setPeriodMonth(MONTH.atDay(1));
@@ -210,5 +205,65 @@ class MerchantSettlementBillRebuildTest {
         assertEquals(0, written);
         verify(billRepository, never()).insert(any(MerchantSettlementBill.class));
         verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).upsertSnapshot(any());
+    }
+
+    // —— 审计 §10#63：CONFIRMED 写入点（此前全仓无写入者，调整单链路不可达） ——
+
+    private MerchantSettlementBill pendingBill(long merchantCents) {
+        MerchantSettlementBill bill = new MerchantSettlementBill();
+        bill.setMerchantId("M1");
+        bill.setPeriodMonth(MONTH.atDay(1));
+        bill.setBillNo("SB202609-M1");
+        bill.setStatus("PENDING");
+        bill.setMerchantCents(merchantCents);
+        return bill;
+    }
+
+    @Test
+    void confirm_pendingBill_writesConfirmedStatusAndAudit() {
+        MerchantSettlementBill bill = pendingBill(900);
+        when(billRepository.selectList(any())).thenReturn(List.of(bill));
+        when(billRepository.update(any(MerchantSettlementBill.class), any())).thenReturn(1);
+
+        service.confirm(7L, "SB202609-M1", 900L);
+
+        ArgumentCaptor<MerchantSettlementBill> patch = ArgumentCaptor.forClass(MerchantSettlementBill.class);
+        verify(billRepository).update(patch.capture(), any());
+        assertEquals("CONFIRMED", patch.getValue().getStatus());
+        assertNotNull(patch.getValue().getConfirmedAt());
+        verify(auditService).appendLog(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.eq("MERCHANT_SETTLEMENT_BILL_CONFIRM"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 金额被重建刷新过（与前端看到的不一致）→ 409，不允许「照着旧数字签字」。 */
+    @Test
+    void confirm_amountDrift_isRejected() {
+        when(billRepository.selectList(any())).thenReturn(List.of(pendingBill(900)));
+
+        org.springframework.web.server.ResponseStatusException error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.confirm(7L, "SB202609-M1", 800L));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+    }
+
+    /** 状态 CAS 挡并发：WHERE status='PENDING' 未命中（0 行）→ 409，不再重复写审计。 */
+    @Test
+    void confirm_statusCasMiss_isRejected() {
+        when(billRepository.selectList(any())).thenReturn(List.of(pendingBill(900)));
+        when(billRepository.update(any(MerchantSettlementBill.class), any())).thenReturn(0);
+
+        org.springframework.web.server.ResponseStatusException error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.confirm(7L, "SB202609-M1", 900L));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+        verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
 }

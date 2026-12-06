@@ -149,6 +149,10 @@ public class PlatformFundService {
         if (amountCents <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "充值金额必须大于 0（负数请走人工调整并填原因）");
         }
+        // 审计 §10#65：充值原只有「>0」判定、无上限，而 sweep/adjust 都有（R19-6）——同一条台账
+        // 三个入口只有充值能写 9e18，备付门禁（gatePayout 读 balance）随即可被写成天文数字而恒放行。
+        com.aicabinet.trade.support.MoneyLimits.requirePositiveWithin(
+                "充值金额", amountCents, com.aicabinet.trade.support.MoneyLimits.MAX_PLATFORM_FLOW_CENTS);
         return manualFlow(accountId, PlatformFundFlow.TYPE_RECHARGE, amountCents, operatorId, remark);
     }
 
