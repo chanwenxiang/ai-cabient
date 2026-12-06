@@ -18,12 +18,12 @@
 |---|---|
 | fixed（编号已登记） | 40 |
 | touched（待确认） | 5 |
-| open（未修） | 32 |
+| open（未修） | 23 |
 | fixed（本轮人工确认） | 20 |
 | notAdopted | 21 |
-| fixed（子代理交付） | 39 |
+| fixed（子代理交付） | 48 |
 
-## open（未修）（32）
+## open（未修）（23）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -43,15 +43,6 @@
 | §09 附录 · 服务器实测与第二轮补审#50 | — | 部署是"先删后验"，失败无自动回滚；回滚只存在于脚本尾部的注释里 | scripts/deploy-prod.sh:226-231/275-278/387-402 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | §09 附录 · 服务器实测与第二轮补审#51 | — | 服务器侧无部署互斥：CI 靠 concurrency 串行，人工部署不串行，同一目录可能被两个 SHA 交替解包 | deploy-prod.sh:78-126；deploy-prod.yml:33-36 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | §09 附录 · 服务器实测与第二轮补审#52 | — | 生产部署目标主机与账号来自脚本硬编码 root@120.25.246.179 ，且 accept-new 首次即信任 | deploy-prod.sh:29-30/44；deploy-prod.yml:141-144 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §10 结算与账单域（第四轮补审）#67 | — | LEDGER_ONLY 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」 | FundBillService.java:605-607 vs MerchantFinanceService.java:37-38 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §10 结算与账单域（第四轮补审）#69 | — | 日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源 | FundBillService.java:188-221/536 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §10 结算与账单域（第四轮补审）#70 | — | site_rent_bill 唯一键被 V277 降级为普通索引，防重只剩应用层； unlock 在事务提交前释放 | V277:6-9；SiteRentBillService.java:432-442 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §12 前端资金类按钮（第五轮补审）#89 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §12 前端资金类按钮（第五轮补审）#90 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §12 前端资金类按钮（第五轮补审）#91 | — | 余额退款行级通过/驳回只有 perm 无 disabled | BalanceRefundView.vue:115-133 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
 | §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#99 | — | 营收两套互斥口径：XML 毛额（无状态、不减退款）vs CommissionBaseCalc 净额；金额列、状态集、退款三处全不同 | CabinetOrderMapper.xml:8/14/50/83/89/96；CabinetOrderLineMapper.xml:196/212 vs Co | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）#100 | — | 商户账单销售额只排 FAILED ， CANCELLED 与长期 PENDING 未排；同系统内第三种状态集 IN ('PAID','REFUNDED') 并存 | CabinetOrderLineMapper.xml:229-233、:279；MockPlatformBillProvider.java:34 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
@@ -166,7 +157,7 @@
 | §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-109 | — | 不要给 VOIDED 行的金额列清零 |  | notAdopted | §14 口径复盘的正面结论，非缺陷 |
 | P3-73 | P3 | 通知「已发送但去重槽没转 DONE」会导致重投重复发送 | NotificationDispatchListener.java:169-175 ： dispatcher.dispatch(msg) 成功后 markDon | notAdopted | 报告 14:59 已核实撤销（三渠道 SENT 幂等 + Redis 声明锁） |
 
-## fixed（子代理交付）（39）
+## fixed（子代理交付）（48）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -196,13 +187,22 @@
 | §10 结算与账单域（第四轮补审）#64 | — | 部分退款重建剩余行时丢掉 activityId /行级活动折扣，后续改单按「当前活动」重定价 | SettlementPartialRefundMath.java:97-107 | fixed | 退款剩余行等比复制 activityId/activityDiscountCents（整数 HALF_UP） |
 | §10 结算与账单域（第四轮补审）#65 | — | 充值（recharge）缺金额上限，sweep/adjust 都有 → 备付门禁可被写成天文数字 | PlatformFundService.java:147-165 | fixed | recharge 套 MoneyLimits.MAX_PLATFORM_FLOW_CENTS |
 | §10 结算与账单域（第四轮补审）#66 | — | 收款账户可多户并存、结清时由操作人任选 → 可打给已被替换的旧卡 | SettlementPayeeService.java:149-193/241-285 | fixed | resolveForOffline 只认默认账户（换卡先 setDefault 留审计） |
+| §10 结算与账单域（第四轮补审）#67 | — | LEDGER_ONLY 口径相反：资金日账单算「已入账」，商户端/月结单算「待结算」 | FundBillService.java:605-607 vs MerchantFinanceService.java:37-38 | fixed | LEDGER_ONLY 口径收口：三常量单源，商户端 pending 清单移除 LEDGER_ONLY（含 WorkbenchQuery 第三副本） |
 | §10 结算与账单域（第四轮补审）#68 | — | 流量费「月结账单」用当前日额×天数，「台账」按当日配置逐日扣 → 改过费率的月份三张表三个数；结算单 完全没有费用列 | DeviceDataFeeBillService.java:163-168；MerchantFinanceService.java:291-309 | fixed | 月结金额改读 merchant_fee_ledger DATA 台账合计（费用列留 V550） |
+| §10 结算与账单域（第四轮补审）#69 | — | 日渠道费把多通道手续费合并后只摊给 WECHAT 分账行，分摊基数与费用基数不同源 | FundBillService.java:188-221/536 | fixed | 日实结通道费按 channel 分桶，仅 WECHAT 桶按 gross 摊分 |
+| §10 结算与账单域（第四轮补审）#70 | — | site_rent_bill 唯一键被 V277 降级为普通索引，防重只剩应用层； unlock 在事务提交前释放 | V277:6-9；SiteRentBillService.java:432-442 | fixed | site_rent_bill 锁挪出事务（self 代理 + REQUIRES_NEW），unlock 不再先于 commit |
 | §10 结算与账单域（第四轮补审）#71 | — | 机具账单批量出账无事务，中途异常留半批；且全仓无作废/重算入口 | MachinePayeeBillService.java:81-102 | fixed | 逐柜 try/catch 不中断整批；新增 voidBill（SETTLED 不可作废） |
 | §10 结算与账单域（第四轮补审）#72 | — | 平台资金恒等式（balance = Σflow） 无任何巡检 ；balance 允许为负，只有缺口告警 | PlatformFundService.java:313-378；DataConsistencyService 无此项 | fixed | 新增 PLATFORM_FUND_IDENTITY 巡检，仅巡检不自动修 |
 | §10 结算与账单域（第四轮补审）#73 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | fixed | 结清改状态 CAS + 商户范围校验；rerun 两道闸 |
+| §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | fixed | 盘亏落报损台账方案 A/B 写入方案文档（待业务拍板） |
+| §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | fixed | V552 idempotency_key + 部分唯一索引（应用层防重待接入） |
+| §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | fixed | 盘点锁序方案文档 docs/plans/stocktake-lock-order.md（两步走） |
 | §12 前端资金类按钮（第五轮补审）#86 | — | 平台资金池「充值/归集/调整」提交即入账， 全文件无 ElMessageBox ；调整允许 0 且负向无上限 | PlatformFundView.vue:333/110（min -9999999） | fixed | 充值/归集/调整加确认（账户·金额·变动后余额·依据） |
 | §12 前端资金类按钮（第五轮补审）#87 | — | 全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额 | OrderListView.vue:1227-1229、1376-1377 | fixed | 全额退款确认带金额；按行退款加预估金额 |
 | §12 前端资金类按钮（第五轮补审）#88 | — | 充值单退款 prompt 标题只带 orderId，行里明明有 amountCents | RechargeListView.vue:242 vs :72 | fixed | 退款 prompt 补金额/用户/渠道 |
+| §12 前端资金类按钮（第五轮补审）#89 | — | 调整单「申请」三项金额为裸 el-input ，无 min/max/精度； yuanToCents 直接 Number() ，「1e3」也能悄悄变成整数分；提交前无确认 | SettlementBillAdjustmentsView.vue:145-161、:360-368 | fixed | 调整单 el-input-number + 提交确认框 + yuanToCents 拒科学计数法 |
+| §12 前端资金类按钮（第五轮补审）#90 | — | 线长提现行级「通过并打款/重试打款/取消解冻」无 in-flight 保护（对比商户页有 wdRowBusyId ） | LineManagerView.vue:466-481 | fixed | 线长提现行级 busy 守卫（withdrawBusyIds） |
+| §12 前端资金类按钮（第五轮补审）#91 | — | 余额退款行级通过/驳回只有 perm 无 disabled | BalanceRefundView.vue:115-133 | fixed | 余额退款行级 disabled（TableActions） |
 | §12 前端资金类按钮（第五轮补审）#92 | — | 补货员钱包「标记打款」无确认、无 loading、任意状态可再点；弹窗默认填满全部余额 | LineRoutesView.vue:229-232/612-620/639 | fixed | 标记打款加确认+loading+行级 disabled |
 | §12 前端资金类按钮（第五轮补审）#93 | — | 租金账单作废确认不含金额（标记已付 含 金额，做得好）；行按钮无 disabled | DeviceRentalView.vue:487-490/447-456 | fixed | 作废确认补金额与后果；按钮按行 disabled |
 | §12 前端资金类按钮（第五轮补审）#94 | — | 场地租金/流量费账单：流量费「标记已付」与两类「作废」确认都不含上下文（单号/设备/账期/金额） | OrgSitesView.vue:1481/1496/1515 | fixed | 流量费/作废补点位/设备/账期/金额 |

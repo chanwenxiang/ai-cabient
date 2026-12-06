@@ -5492,6 +5492,46 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "051b3fbe",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§12 前端行级守卫三条（调整单确认框+科学计数法拒收/线长行级 busy/余额退款行级 disabled）",
+          "files": [
+            "clients/admin-vue/src/views/finance/SettlementBillAdjustmentsView.vue",
+            "clients/admin-vue/src/views/finance/LineManagerView.vue",
+            "clients/admin-vue/src/views/finance/BalanceRefundView.vue",
+            "packages/shared-uni/src/format.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "8c94166f",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§10 口径三条（LEDGER_ONLY 收口/渠道费分桶/锁挪出事务）+ V552 幂等键迁移 + 盘点锁序与盘损方案文档",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/RevenueSplitStatuses.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFinanceService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWorkbenchQueryService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentBillService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/domain/RevenueSplitStatusesTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FundBillChannelFeeRateTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWorkbenchQueryServiceTest.java",
+            "services/trade-service/src/main/resources/db/migration/V552__warehouse_movement_idempotency.sql",
+            "docs/plans/stocktake-lock-order.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
