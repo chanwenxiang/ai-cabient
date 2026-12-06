@@ -714,6 +714,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ **防回潮门禁 `check:ui-review-202612-contracts`**（`scripts/check-ui-review-202612-contracts.mjs` + `.test.mjs`，已接 `check:audit-gates`）：74 条判据、79 条负向夹具、4 条注释反例，外加「每条判据都必须被负向夹具命中」的覆盖核对——首跑就抓到 1 条没有夹具能命中的判据。判据检查前剥注释但保留条件编译指令行（H5 与小程序顶栏定位不同，「哪端生效」本身就是判据）。
 - 🔴 **踩坑四条**：① `automator.connect()` 后 `disconnect()` 不返回 Promise，写 `.catch()` 直接崩；两端并行跑截图时开发者工具响应大量超时，必须逐端顺序跑，并给量测类调用加超时保护；② 写门禁时注释里不能出现块注释的结束定界符（JSDoc 里写 `/* #ifdef X */` 会把注释提前截断，常量定义被吃进正则字面量，报的是 `ReferenceError` 而不是语法错）；③ 取函数体要先跳过形参括号——形参里的对象类型也带花括号，直接取第一个 `{` 会把类型字面量当成函数体；④ 推送预检首关 prettier 会把模板标签折成一行一个属性，契约门禁的模板判据必须用 `\s+` 连接属性——首次预检时盘点记录页的折行就让一条判据失配（自测已加折行夹具钉住）。
 - 🔴 **门禁未改**：用户提出把竞品台账「每条 ≥3 家对照主体」改成 2，我建议不改（另有一条「≥2 家同行」未变，省不了功夫，只会让官方一手源变成可选，且对资金类条目一律生效），用户接受，维持 ≥3。
+- ⚠️ **推送 dev 时预检未全绿（用户知情覆盖，2026-12-06）**：预检只剩 3 项后端门禁红——`check:write-endpoint-attribution`（含 SiteRentBillController 写端点审计留痕 4/4 → 3/4 的真实退化）、`check:status-write-cas`（`MachinePayeeBillService#voidBill` 未登记）、`check:consistency-rule-fixtures`（`checkPlatformFundIdentityConsistency` 未登记）；在不含本批的 `origin/dev b83a75a9` 上复跑报错一致，属结算 / 账单域 §10 批次遗留，本批零新增。用户知情后明确同意推送；三项待其归属会话处理，本批未动后端代码与基线。另一条经验：**共享 dev 上别的会话的格式违规与未登记 fix 提交会把本分支预检打红**，处理办法见「本地 CI / 构建对齐」相关记录。
 
 ### 2026-12-04（CI build 连红收口：abstract 误判 revert→reapply + 新漏洞 CVE-2026-59281 豁免）
 

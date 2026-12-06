@@ -1779,6 +1779,7 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 > **级别口径**：审查报告自评的 P0 / P1 全部是「样式 / 文案 / 交互承诺」类缺陷，按本目录 README 级别表（P0＝资金算错 / 数据损坏 / 安全 / 整模块不可用）入账为 **P2**；优化建议为 P3。
 > **复现与验收环境**：微信开发者工具 + `miniprogram-automator`（`cli auto --project` 指向 release 产物壳，端口 9431 / 9432）。**产物必须是 release 构建**（`pnpm --filter @aicabinet/<端> build:mp-weixin`：appid 真值、`urlCheck=true`、无回环基址），API 指向模拟生产测试服务器 `https://cabinet.easygovm.com`。修后共拍 30 页 80 张逐页核对，未发现回归。支付宝端没有自动化截图口，只做到「构建通过 + 源码核对」，**需在支付宝 IDE / 真机肉眼复认**。
 > **防回潮**：`scripts/check-ui-review-202612-contracts.mjs`（74 条判据 + 79 条负向夹具 + 4 条注释反例 + 逐条覆盖核对），已接 `check:audit-gates`。
+> **推送留痕（2026-12-06）**：推送 dev 前预检 `exit 1`，仅剩 3 项后端门禁红——`check:write-endpoint-attribution`（OpsSettlementBillController 新写端点未入基线；SiteRentBillController 归因 4/4 → 3/4）、`check:status-write-cas`（`MachinePayeeBillService#voidBill` 未登记）、`check:consistency-rule-fixtures`（`checkPlatformFundIdentityConsistency` 未登记）。三项在不含本批的 `origin/dev b83a75a9` 上复跑报错一致，属 dev 既有（结算 / 账单域 §10 批次），本批零新增；**用户知情后明确同意推送**（「按推荐，现在推」）。三项由其归属会话处理，本批未动后端代码与基线。
 > **竞品对照**：CB-094（顶栏避让与吸顶）、CB-095（金额用色）、CB-096（退款入口与二次确认）。
 
 | ID | 级 | 状态 | 端/页面 | 一句话 | 源码定位 | 修法 |
