@@ -17,10 +17,10 @@
 | 状态 | 条数 |
 |---|---|
 | fixed（编号已登记） | 40 |
-| touched（待确认） | 5 |
+| touched（待确认） | 3 |
 | open（未修） | 0 |
-| fixed（本轮人工确认） | 29 |
-| notAdopted | 21 |
+| fixed（本轮人工确认） | 30 |
+| notAdopted | 22 |
 | fixed（子代理交付） | 62 |
 
 ## open（未修）（0）
@@ -28,14 +28,14 @@
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
 
-## touched（待确认）（5）
+## touched（待确认）（3）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
-| §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | touched | — |
+| §11 仓库与补货域（第五轮补审）#76 | — | 货位移库不写任何库存流水，货位历史无法复原 | WarehouseBinService.java:189-204 | fixed | 已修未销号：WarehouseBinService:53/211-214 补写 BIN_MOVE_OUT/IN 两条流水（净和 0 不动总账），成因与 refId 互指语义边界均有注释 |
 | §11 仓库与补货域（第五轮补审）#77 | — | 调拨在途损耗只落单据行，无流水、无货值、不进报损台账 → 无法索赔 | WarehouseTransferService.java:206-222 | touched | — |
 | §11 仓库与补货域（第五轮补审）#79 | — | 补货侧 ROP 只用「平摊日均 × 固定天数」， RopProperties 的趋势/服务水平参数在补货侧完全不生效 | SalesVelocityService.java:61 与 PurchaseSuggestionService.java:173-205 | touched | 报告前提部分不成立：PurchaseSuggestionService 已消费 trend/safetyServiceLevel；「补货侧」平摊 ropPoint 是否属本条需人工定性 |
-| §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | touched | — |
+| §11 仓库与补货域（第五轮补审）#83 | — | 仓库域读写只有权限判定，无商户/仓库范围下推（补货域已有 pushdownDeviceIds ） | OpsWarehouseAdminService.java:176-180 | notAdopted | 报告前提不成立：OpsWarehouseAdminService 已有 requireWarehouseInScope / requireWarehouseRead / requireOutboundInScope 范围下推，并非「只有权限判定」 |
 | §11 仓库与补货域（第五轮补审）#84 | — | 设备台账可被整机直写 quantity ，无流水、无凭证、无乐观锁 | ReplenishmentService.java:283/313-318 | touched | 报告「无乐观锁」前提不成立：requireMatchingInventoryVersion 与批次账本禁直写已在成稿前存在；剩余面=非批次账本设备直写，是否接受需人工 |
 
 ## fixed（编号已登记）（40）
@@ -83,7 +83,7 @@
 | P3-71 | P3 | 线长佣金「同柜同日只付一次」只靠应用层查重，DB 唯一键仍是旧口径 | LineCommissionJob.java:173-178 （审计 T4）把查重升到 (biz_date, device_id) ；但 V133__line_ | fixed | — |
 | P3-72 | P3 | 订单状态常量被当成「任务结果码」用；开关关闭被记成 SUCCESS | SessionExpireService.java:97/134/198/205/243/287 与 CompensationTaskScheduler.jav | fixed | — |
 
-## fixed（本轮人工确认）（29）
+## fixed（本轮人工确认）（30）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
@@ -117,7 +117,7 @@
 | §04 P2 · 结构与健壮性问题#11 | — | FAIL 记录被自动置 FIXED，不写审计、不区分「人工修复」与「误报关闭」 | DataConsistencyService.java | fixed | 自动收口改 STATUS_AUTO_CLOSED + appendLog；FIXED 留给人工路径 |
 | §05 P3 · 低风险与可维护性#30 | — | 对账把「不动余额的备忘类型」写成字面量清单 | DataConsistencyService.java | fixed | 上收 WalletLedgerEntryTypes 单源，SQL 片段由 List 派生 |
 
-## notAdopted（撤销/表扬项/延后）（21）
+## notAdopted（撤销/表扬项/延后）（22）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
