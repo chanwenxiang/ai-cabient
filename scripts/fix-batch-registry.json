@@ -5729,21 +5729,7 @@
       "notAdopted": []
     },
     {
-      "commit": "e07b08e7",
-      "report": "docs/CODE_REVIEW_2026-12.html",
-      "totalItems": 1,
-      "items": [
-        {
-          "id": "V553 修正 ledger 约束名（ck_wallet_ledger_bafter_nonneg，欠费负数流水）",
-          "files": [
-            "services/trade-service/src/main/resources/db/migration/V553__wallet_account_allow_negative_balance.sql"
-          ]
-        }
-      ],
-      "notAdopted": []
-    },
-    {
-      "commit": "e07b08e7",
+      "commit": "48b2c92e",
       "report": "docs/CODE_REVIEW_2026-12.html",
       "totalItems": 1,
       "items": [
