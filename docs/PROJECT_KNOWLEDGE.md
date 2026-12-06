@@ -705,7 +705,8 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ### 2026-12-06（四端 UI 审查修复批：小程序两端 MA-502～512 + 防回潮门禁）
 
-- ✅ **DuMate《UI_REVIEW_2026-12》小程序两端的问题已修完并实拍核对**：台账 `docs/module-audit/ISSUES.md` 的 MA-502～510 为 fixed，MA-511 / 512 为 open（待拍板 / 待预估接口），另有 5 条「核实不成立」记在同节不领号。审查报告自评的 P0 / P1 都是样式 / 文案 / 交互承诺类，按仓内口径入账为 P2。
+- ✅ **接手批收口（见下方同日条目）**：MA-512 已销号 fixed（按行退款预估端点 + 前端接入，`63f726de`）；MA-511 的 2/3/4/6 已收口，5/7 为不采纳 / 有意不同，仅剩 1（`--space-*` 栅格）由 `UI_STYLE_UNIFICATION_PLAN` 独立阶段承接，故仍 open。另修 `check-admin-artifact-pairing` 持久自证缓存未入库导致 CI 红的问题——**本地用 `ADMIN_PAIR_PROVE_INERT=1` 自证后必须把 `scripts/.admin-pairing-inert-ok.json` 一并提交**，否则 CI 默认模式读不到缓存。
+- ✅ **DuMate《UI_REVIEW_2026-12》小程序两端的问题已修完并实拍核对**：台账 `docs/module-audit/ISSUES.md` 的 MA-502～510 为 fixed，MA-511 / 512 原为 open（待拍板 / 待预估接口，现状见本日首条），另有 5 条「核实不成立」记在同节不领号。审查报告自评的 P0 / P1 都是样式 / 文案 / 交互承诺类，按仓内口径入账为 P2。
 - 🔴 **自定义顶栏改为「小程序端 fixed + 等高占位」**（MA-502，两端 55 页共用 `app-nav-bar`）：原先 `position: relative`，长页一滚顶栏就跟着走，正文穿进状态栏、返回键被顶出屏幕。配套：顶栏高度单源 `readNavMetrics()`（`packages/shared-uni/src/status-bar.ts`）；柜机页筛选栏（全仓唯一 sticky）偏移取它；商户工作台加 `.dash-top-guard` 遮住滚动时穿到顶栏下的头图；商户 `App.vue` 的直接子选择器改指 `.app-nav-holder`。**新页面约定见 §4「小程序自定义顶栏」三条。**
 - ✅ **金额用色按用户拍板收敛**（MA-503 / MA-509，CB-095）：合计 / 实付 / 商品行 / 商户利润额与结算、经营主数字一律中性深色，层级靠字号字重；退款与入账用 `--color-pos`；红只给负数与异常（利润额仅亏损标红，告警统计按语义取色）。余额页 / 充值页大号余额仍是品牌色，不在拍板范围，归 MA-511。
 - ✅ **退款入口降级 + 二次确认写清金额与去向**（MA-504，CB-096）：「立即退款」由全宽正红实心改红描边（`app-button` 新增 `danger-outline`）；`refundConfirmContent` 统一生成确认文案，全额写「退款金额 ¥X，将按本单支付方式（…）原路退回」，按行不写金额（没有预估接口，MA-512）。金额直接取服务端 `totalAmountCents`——只读核实它与 `netCompletedCents` 同源同公式，前端不自算；去向不推断到账账户（退款按流水渠道拆腿，读模型只有一个 `payChannel`）。

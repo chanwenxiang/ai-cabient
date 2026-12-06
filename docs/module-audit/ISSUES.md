@@ -1793,8 +1793,8 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 | MA-508 | P2 | fixed（2026-12-06：代码 + release 实拍） | 共享 `app-underline-tabs`（consumer `orders`、merchant `alerts` / `messages`） | 横向标签行溢出时右侧被硬裁，用户不知道还能横滑 | `app-underline-tabs.vue` | 滚动态右缘加渐隐提示（量到最后一个标签才出现，`pointer-events: none`） |
 | MA-509 | P2 | fixed（2026-12-06：代码 + release 实拍） | merchant `bills` / `order-detail` / `alerts` / `settlements` / `business` | 金额语义色四套并存：账单「利润额」恒红、订单详情同页三种金额色、结算与经营主数字青绿而钱包黑 | 各页金额样式 | 利润额仅负数标红；订单详情合计行统一中性；告警统计按语义取色；结算 / 经营主数字与钱包同为中性深色 |
 | MA-510 | P3 | fixed（2026-12-06：代码 + release 实拍） | 两端 11 页 | 文案 / 层级 / 主次小项：盘点页 tab 显示占位数字、导出说明是开发者口径、柜机详情 KPI 缺单位、帮助页提示卡对比度不足、我的页资料卡重复余额、充值页退余额入口与支付按钮抢眼等 | 见明细 | 逐项见明细 |
-| MA-511 | P3 | **open（需产品拍板）** | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 待拍板后分批处理 |
-| MA-512 | P3 | **open** | trade 退款读模型 + consumer 退款确认弹窗 | 按行退款的确认弹窗无法显示预估金额：服务端只有按比例摊分的内部计算，没有对外预估接口 | `RefundPolicyService.estimatePartialRefundCents` | 新增按行退款预估接口后，前端在按行分支接入金额 |
+| MA-511 | P3 | **open（2/3/4/6 已收口，余 1 项另立阶段）** | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 采纳 2/3/4/6；不采纳 5/7；1 不纳入本批、另立 `UI_STYLE_UNIFICATION_PLAN` 独立阶段 |
+| MA-512 | P3 | fixed（2026-12-06：源码 + 本地实跑 + 门禁绿） | trade 退款读模型 + consumer 退款确认弹窗 | 按行退款的确认弹窗无法显示预估金额：服务端只有按比例摊分的内部计算，没有对外预估接口 | `RefundPolicyService.estimatePartialRefundCents` | 新增只读预估端点 `POST /api/v2/orders/{orderId}/refund/estimate`，前端按行分支取服务端预估；失败降级不写金额 |
 
 ### MA-502 明细
 
@@ -1929,27 +1929,31 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 
 ### MA-511 明细
 
-- 级别/状态：P3 / **open（需产品拍板，未修）**
+- 级别/状态：P3 / **open（2026-12-06 部分收口；余 1 项另立阶段）**
 - 端与页面：两端
 - 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
 - 判级依据：优化建议且涉及取舍 ⇒ P3
-- 内容（审查报告提出、本批有意未采纳）：
-  1. `--space-*` 间距栅格未落地（上千处改动）：已立项 `docs/UI_STYLE_UNIFICATION_PLAN.md` 的独立阶段，不并入本批。
-  2. consumer `orders`：列表到底后底部留白偏大（`.list-foot` 160rpx，来历不明）；19 位订单号小灰字可读性。
-  3. merchant `messages`：同一天的「经营日报」多条平铺，未按日聚合；`orders` 订单卡 6 行信息密度偏高。
-  4. merchant `business`：「全店待结算 ?」「AI 经营洞察 ?」用问号图标承载解释，移动端没有 hover。
-  5. merchant `splits` 空态形态与其它页不一致；consumer `mine` 头像用姓氏占位、tabbar 红点挂载位置——涉及产品形态。
-  6. consumer `balance` / `recharge`：大号余额仍是品牌色。不在审查清单与「订单金额用色」拍板范围内；若按同一原则一并改中性深色，各是一行样式。
-  7. 登录页微信绿：维持不改（2026-11-03 令牌语义拍板，且符合微信品牌规范）。
+- 内容（审查报告提出；逐项落结论）：
+  1. `--space-*` 间距栅格未落地（上千处改动）⇒ **不采纳（本批）**：已立项 `docs/UI_STYLE_UNIFICATION_PLAN.md` 的独立阶段，不并入本批；这是本条仍为 open 的唯一剩余项。
+  2. consumer `orders`：列表到底后底部留白偏大（`.list-foot` 160rpx，来历不明）；19 位订单号小灰字可读性 ⇒ **采纳**：留白改 24rpx + 安全区（原生 tabBar 不占页面视口），单号提一档对比度并等宽；订单详情长编号加 `.info-value.mono` 基线对齐。
+  3. merchant `messages`：同一天的「经营日报」多条平铺，未按日聚合；`orders` 订单卡 6 行信息密度偏高 ⇒ **采纳**：新增 `utils/message-groups.ts` 按日聚合（同名通知并成一行、正文逐条保留、每条都标已读），订单卡零散状态行并为 2～3 条行内片段。
+  4. merchant `business`：「全店待结算 ?」「AI 经营洞察 ?」用问号图标承载解释，移动端没有 hover ⇒ **采纳**：`help-tip` 加 `hover-class` + 80ms + 品牌色按下反馈。
+  5. merchant `splits` 空态形态与其它页不一致；consumer `mine` 头像用姓氏占位、tabbar 红点挂载位置 ⇒ **不采纳**：逐项复核不成立——分账空态本就是共享组件标准形态；消费者端无消息标签，红点挂「我的」唯一合理；两端一致的首字头像设计，账户无头像字段。
+  6. consumer `balance` / `recharge`：大号余额仍是品牌色 ⇒ **采纳**：与 MA-503 订单金额同一口径，改 `--text-primary` + 等宽数字，层级靠字号字重。
+  7. 登录页微信绿 ⇒ **有意不同**：维持不改（2026-11-03 令牌语义拍板，且符合微信品牌规范）。
+- 修复记录（2026-12-06，执行人：WorkBuddy 接手批，锚 `342b9f8a` / `63f726de`）：2/3/4/6 已落地并有 `check-ui-review-202612-contracts` 判据钉住；5/7 为不采纳 / 有意不同，不需代码改动；1 由独立阶段承接，本条保持 open 只因该项。
 
 ### MA-512 明细
 
-- 级别/状态：P3 / **open**
+- 级别/状态：P3 / **fixed（2026-12-06：源码 + 本地实跑 + 门禁绿）**
 - 端与页面：trade 退款读模型 + consumer 退款确认弹窗（按行分支）
 - 发现人/日期/HEAD：ZCode（修 MA-504 时发现）/ 2026-12-05 / 基线 `95988871`
-- 现状：按行退款的金额由服务端 `RefundPolicyService.estimatePartialRefundCents` 按比例摊分（含券分摊），只有内部计算、没有对外预估接口 ⇒ 前端确认弹窗写不出「退款金额」，只写行数与去向。
-- 期望：新增「按行退款预估」只读接口（入参订单号 + 行集合，出参预估金额与分摊明细），前端在按行分支接入 `refundConfirmContent` 的金额参数。
+- 修前：按行退款的金额由服务端 `RefundPolicyService.estimatePartialRefundCents` 按比例摊分（含券分摊），只有内部计算、没有对外预估接口 ⇒ 前端确认弹窗写不出「退款金额」，只写行数与去向。
+- 修后：只读端点 `POST /api/v2/orders/{orderId}/refund/estimate`（`OrderController` → `OrderService.estimateMyRefund`，归属校验防 IDOR，复用 `settlementService.estimatePartialRefundCents`）；新增 `RefundEstimateDto`，`clients/consumer-mp` endpoints / `consumer-api` 接入，按行确认弹窗取服务端预估；**预估失败时降级为不写金额，绝不前端自算**。
+- 证据：`packages/shared-types/src/generated/openapi.ts` 由重建 trade 镜像抓 spec 后 `gen:api-types` 生成（新增 52 行）；`money-ui-contracts.test.ts` 语义改「有预估写金额、无预估降级」；`check-ui-review-202612-contracts.mjs` 的 MA-512 后端同源判据 + 负向夹具。
+- 验证：consumer vitest 245/245、merchant vitest 302/302、两端 vue-tsc、format、UI 契约门禁 82 负向全命中；`permission-matrix` 已声明 `authz:`，写端点归因基线重种为 499 端点 / 352 归因 / 147 未归因。
 - 关联：MA-504
+- 修复记录（2026-12-06，执行人：WorkBuddy 接手批，锚 `63f726de` / `502da592`）：补齐另一 AI 未竟的后端预估接口与前端接入，台账同批销号。
 
 ### 核实不成立（不领号）
 
