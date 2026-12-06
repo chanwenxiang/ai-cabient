@@ -221,7 +221,9 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="generateSaving" @click="generateDialogVisible = false">取消</el-button>
+        <el-button :disabled="generateSaving" @click="generateDialogVisible = false"
+          >取消</el-button
+        >
         <el-button type="primary" :loading="generateSaving" @click="submitGenerate"
           >出账（幂等，可重跑）</el-button
         >

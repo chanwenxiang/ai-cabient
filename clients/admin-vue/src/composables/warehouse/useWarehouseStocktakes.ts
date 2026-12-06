@@ -211,7 +211,6 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     await reloadStocktakeDetailSafely();
   }
 
-
   async function adjustStocktakeAction() {
     const id = stocktakeDetail.value.stocktakeId;
     const diffLines = Number(stocktakeDetail.value.diffLineCount ?? 0);

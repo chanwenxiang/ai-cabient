@@ -234,7 +234,9 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="payoutSubmitting" @click="payoutDialogVisible = false">取消</el-button>
+        <el-button :disabled="payoutSubmitting" @click="payoutDialogVisible = false"
+          >取消</el-button
+        >
         <el-button type="primary" :loading="payoutSubmitting" @click="submitPayout"
           >确认出账</el-button
         >

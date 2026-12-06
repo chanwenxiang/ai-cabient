@@ -115,7 +115,8 @@
             style="width: 200px"
           />
           <span v-if="amountKind === 'adjust'" class="form-hint"
-            >调整支持负数（差错更正），下限为当前备付余额 {{ yuan(amountTarget?.balanceCents) }}（不允许调成负数）</span
+            >调整支持负数（差错更正），下限为当前备付余额
+            {{ yuan(amountTarget?.balanceCents) }}（不允许调成负数）</span
           >
         </el-form-item>
         <el-form-item label="备注">

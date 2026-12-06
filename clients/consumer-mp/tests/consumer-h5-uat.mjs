@@ -1177,9 +1177,15 @@ async function main() {
     // 断言改为「页面有设备上下文或明确的不存在提示」，两种都是深链启动的正常形态。
     await ensureLoggedIn(page);
     const deepDeviceId = await resolveDemoDeviceId();
-    await gotoPath(page, '/pages/index/index?deviceId=' + encodeURIComponent(deepDeviceId || 'EG-DEEP-LINK-PROBE'), 2500);
+    await gotoPath(
+      page,
+      '/pages/index/index?deviceId=' + encodeURIComponent(deepDeviceId || 'EG-DEEP-LINK-PROBE'),
+      2500
+    );
     text = await bodyText(page);
-    const deepLinkOk = /柜机不存在|编号无效|不存在/.test(text) || new RegExp((deepDeviceId || '').slice(0, 10)).test(text);
+    const deepLinkOk =
+      /柜机不存在|编号无效|不存在/.test(text) ||
+      new RegExp((deepDeviceId || '').slice(0, 10)).test(text);
     const e10d = await shot(page, '10d-deep-link');
     record(
       'TC-DEEP-001',
