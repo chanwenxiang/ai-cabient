@@ -5728,6 +5728,26 @@
           "why": "以审查报告自带截图或源码反证，见 ISSUES.md 本节「核实不成立」；其中「工作台首屏被遮」实为滚动穿透，已由 MA-502 修复"
         }
       ]
+    },
+    {
+      "commit": "efb3c151",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§14 口径族六条（毛额钉死/状态白名单/VOIDED 排除/批次大小写/退款分摊钳制/已支付正集）",
+          "files": [
+            "services/trade-service/src/main/resources/mapper/CabinetOrderMapper.xml",
+            "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml",
+            "services/trade-service/src/main/resources/mapper/DeviceSkuLotMapper.xml",
+            "services/trade-service/src/main/resources/mapper/OrderRevenueSplitMapper.xml",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/MockPlatformBillProvider.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
