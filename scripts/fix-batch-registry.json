@@ -6319,6 +6319,10 @@
     {
       "commit": "03fcc2b7",
       "why": "preflight format:check 连续假红（2026-12-05）：check-admin-label-no-identifier.test.mjs 的探针写在 clients/admin-vue/src/views 直下，被 format:check 的 glob clients/**/*.vue 扫到，且探针写入/清理与 format:check 存在跨进程时序竞态，连续 3 次 preflight 在 format:check 挂掉。处置：探针挪到点开头子目录 .gate-probe/（prettier 默认不展开点目录，门禁 walk() 不跳点目录 ⇒ 判据仍落在真实扫描面 views 子树内，保真），test 自检 4 例全过 + prettier 全 glob 绿双向验证。纯测试基建修复，不属审计批次，故入白名单带理由"
+    },
+    {
+      "commit": "b86baa49",
+      "why": "纯门禁自测脚本修复，不属任何审计报告批次：fix(gate): check-seed-guard-scope.test.mjs 子进程改 async-spawn（上一批漏 add，CI hygiene 红）——只动 scripts/check-seed-guard-scope.test.mjs（CI hygiene 红），无法按「条目→文件 + totalItems」对账，故入白名单带理由（2026-12-06 由 UI 审查修复批会话代登记：推送预检的覆盖对账门禁要求，原提交方当时尚未登记）"
     }
   ]
 }
