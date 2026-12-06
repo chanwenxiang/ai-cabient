@@ -93,7 +93,11 @@ public class OrderController {
         return ApiResponse.ok(orderService.refundMyOrder(userId, orderId, body));
     }
 
-    /** MA-512：按行退款确认弹窗的只读预估金额（与写侧同口径，前端只展示不据此入账）。 */
+    /**
+     * MA-512：按行退款确认弹窗的只读预估金额（与写侧同口径，前端只展示不据此入账）。
+     * authz: self-service —— 订单归属由 OrderService.estimateMyRefund 按登录态 userId 校验，
+     * 非本人订单返回 404（与 refundMyOrder 同口径）；只读，无状态写入。
+     */
     @PostMapping("/{orderId}/refund/estimate")
     public ApiResponse<com.aicabinet.common.dto.RefundEstimateDto> estimateRefund(
             HttpServletRequest request,
