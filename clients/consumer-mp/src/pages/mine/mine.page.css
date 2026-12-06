@@ -1,15 +1,15 @@
 .mine-page {
   min-height: 100%;
   box-sizing: border-box;
-  padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   background: var(--page-bg, #ededed);
 }
 .profile-cell {
   display: flex;
   align-items: center;
-  gap: 24rpx;
-  margin: 0 0 16rpx;
-  padding: 32rpx;
+  gap: var(--gap-md);
+  margin: 0 0 var(--gap-sm);
+  padding: var(--gap-lg);
   background: #ffffff;
   box-sizing: border-box;
 }
@@ -45,7 +45,7 @@
 }
 .hello-sub {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: 26rpx;
   color: #888888;
   line-height: 1.4;
@@ -54,7 +54,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   margin-top: 12rpx;
 }
 .tag {
@@ -88,11 +88,11 @@
   flex-shrink: 0;
   font-size: 26rpx;
   color: var(--brand);
-  margin-right: 8rpx;
+  margin-right: var(--gap-xs);
 }
 .setup-banner {
-  margin: 16rpx var(--page-gutter, 24rpx) 0;
-  padding: 24rpx 28rpx;
+  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  padding: var(--gap-md) 28rpx;
   border-radius: 16rpx;
   background: #ffffff;
   display: flex;
@@ -114,7 +114,7 @@
 .setup-arrow {
   display: inline-flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   color: var(--brand);
   font-size: var(--font-size-body);
   font-weight: 500;
@@ -128,10 +128,10 @@
 }
 
 .pay-pref-block {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .pay-pref-inner {
-  padding: 24rpx 32rpx 20rpx;
+  padding: var(--gap-md) var(--gap-lg) 20rpx;
   background: #ffffff;
 }
 .pay-pref-title {
@@ -151,7 +151,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   padding-top: 14rpx;
   border-top: 1rpx solid var(--color-border-subtle, #edf1ef);
 }
@@ -169,8 +169,8 @@
 }
 
 .quick-grid {
-  margin: 16rpx 0 0;
-  padding: 24rpx 8rpx;
+  margin: var(--gap-sm) 0 0;
+  padding: var(--gap-md) var(--gap-xs);
   background: #ffffff;
   border-radius: 0;
   display: flex;
@@ -196,28 +196,28 @@
 }
 
 .menu-list {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   background: #ffffff;
   border-radius: 0;
   overflow: hidden;
 }
 .logout-standalone {
   /* 2026-10-21 拆卡后仍保留 24rpx 间距：独立白卡 + 明显间隔，彻底解决「贴着」 */
-  margin-top: 24rpx;
-  padding-bottom: 8rpx;
+  margin-top: var(--gap-md);
+  padding-bottom: var(--gap-xs);
   border-radius: var(--radius-panel, 24rpx);
 }
 .menu-cell {
   background: #ffffff;
   margin-bottom: 0;
-  padding: 22rpx 32rpx;
+  padding: 22rpx var(--gap-lg);
   border: none;
   border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
   border-radius: 0;
   box-shadow: none;
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   min-height: 88rpx;
   box-sizing: border-box;
 }
@@ -265,7 +265,7 @@
   width: 0.55em;
   height: 0.55em;
   font-size: var(--font-size-md);
-  margin-left: 8rpx;
+  margin-left: var(--gap-xs);
 }
 .menu-badge {
   font-size: var(--font-size-sm);
@@ -286,12 +286,12 @@
 }
 
 .dev-section {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   padding: 0;
 }
 .dev-label {
   display: block;
-  margin: 0 32rpx 12rpx;
+  margin: 0 var(--gap-lg) 12rpx;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
   letter-spacing: 1rpx;
@@ -299,12 +299,12 @@
 
 /* 偏好设置（本机自定义项；2026-10-14 新增）：复用 dev-section 的分组节奏 */
 .pref-section {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   padding: 0;
 }
 .pref-label {
   display: block;
-  margin: 0 32rpx 12rpx;
+  margin: 0 var(--gap-lg) 12rpx;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
   letter-spacing: 1rpx;

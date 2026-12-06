@@ -473,11 +473,11 @@ function formatTime(t?: string) {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 16rpx 0 calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) 0 calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .loading {
-  padding: 120rpx 32rpx;
+  padding: 120rpx var(--gap-lg);
   text-align: center;
   color: var(--text-muted, #8a968e);
 }
@@ -486,14 +486,14 @@ function formatTime(t?: string) {
 }
 .msg-cap {
   display: block;
-  padding: 20rpx 0 8rpx;
+  padding: 20rpx 0 var(--gap-xs);
   text-align: center;
   font-size: var(--font-size-xs);
   color: var(--text-subtle, #9aa4a0);
 }
 .msg-card {
   margin: 0;
-  padding: 26rpx 32rpx;
+  padding: 26rpx var(--gap-lg);
   border-radius: 0;
   background: #ffffff;
   box-shadow: none;
@@ -505,7 +505,7 @@ function formatTime(t?: string) {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .msg-title-row {
   display: flex;
@@ -548,8 +548,8 @@ function formatTime(t?: string) {
   color: var(--text-muted, #8a968e);
 }
 .card {
-  margin-top: 16rpx;
-  padding: 26rpx 32rpx;
+  margin-top: var(--gap-sm);
+  padding: 26rpx var(--gap-lg);
   border-radius: 0;
   background: #ffffff;
 }
@@ -590,7 +590,7 @@ function formatTime(t?: string) {
 }
 .official-status {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--brand);
 }
@@ -599,7 +599,7 @@ function formatTime(t?: string) {
   min-width: 176rpx;
   min-height: 88rpx;
   margin: 0;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   border-radius: 16rpx;
   font-size: var(--font-size-caption);
   line-height: 1.2;
@@ -617,18 +617,18 @@ function formatTime(t?: string) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
-  margin: 0 0 16rpx;
-  padding: 24rpx 32rpx;
+  gap: var(--gap-sm);
+  margin: 0 0 var(--gap-sm);
+  padding: var(--gap-md) var(--gap-lg);
   border-radius: 0;
   background: #ffffff;
 }
 .todo-banner {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  margin: 0 0 16rpx;
-  padding: 24rpx 32rpx;
+  gap: var(--gap-sm);
+  margin: 0 0 var(--gap-sm);
+  padding: var(--gap-md) var(--gap-lg);
   border-radius: 0;
   background: #ffffff;
 }

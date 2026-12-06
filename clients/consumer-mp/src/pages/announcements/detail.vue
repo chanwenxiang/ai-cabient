@@ -88,8 +88,8 @@ onLoad((query) => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
-  padding: 80rpx var(--page-gutter, 24rpx);
+  gap: var(--gap-sm);
+  padding: 80rpx var(--page-gutter, var(--gap-md));
   color: var(--text-muted);
   font-size: var(--font-size-md);
 }
@@ -108,21 +108,21 @@ onLoad((query) => {
   border: none;
 }
 .article {
-  margin: 20rpx var(--page-gutter, 24rpx) 0;
+  margin: 20rpx var(--page-gutter, var(--gap-md)) 0;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel);
-  padding: 28rpx var(--page-gutter, 24rpx);
+  padding: 28rpx var(--page-gutter, var(--gap-md));
 }
 .meta {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .tag {
   font-size: var(--font-size-sm);
   line-height: 1;
-  padding: 8rpx 12rpx;
+  padding: var(--gap-xs) 12rpx;
   border-radius: var(--radius-pill);
   font-weight: 600;
 }
@@ -148,7 +148,7 @@ onLoad((query) => {
   font-weight: 700;
   color: var(--text-primary, #0f172a);
   line-height: 1.35;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .expire,
 .scope {

@@ -69,15 +69,15 @@ export default { name: 'ErrorState' };
   max-width: 100%;
   box-sizing: border-box;
   text-align: center;
-  padding: 48rpx 0 24rpx;
+  padding: 48rpx 0 var(--gap-md);
 }
 .error-state.compact {
-  padding: 28rpx 0 16rpx;
+  padding: 28rpx 0 var(--gap-sm);
 }
 .error-icon {
   width: 88rpx;
   height: 88rpx;
-  margin: 0 auto 16rpx;
+  margin: 0 auto var(--gap-sm);
   border-radius: 50%;
   background: #f7e4e4;
   color: var(--danger, var(--color-danger));
@@ -111,7 +111,7 @@ export default { name: 'ErrorState' };
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 20rpx;
   width: 100%;
 }

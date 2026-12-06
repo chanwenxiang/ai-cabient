@@ -254,8 +254,8 @@ function goMessages() {
 .hero {
   position: relative;
   overflow: hidden;
-  margin: 24rpx var(--page-gutter, 24rpx) 0;
-  padding: 36rpx 32rpx 28rpx;
+  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  padding: 36rpx var(--gap-lg) 28rpx;
   border-radius: 16rpx;
   color: var(--text-primary, #14201b);
   background: var(--card-bg, #ffffff);
@@ -288,7 +288,7 @@ function goMessages() {
 }
 .hero-level {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-h2);
   font-weight: 800;
   color: var(--brand);
@@ -304,7 +304,7 @@ function goMessages() {
 }
 .spent-chip {
   min-width: 140rpx;
-  padding: 16rpx 22rpx;
+  padding: var(--gap-sm) 22rpx;
   border-radius: var(--radius-card);
   background: var(--brand-soft, #f0fdf4);
   text-align: center;
@@ -375,7 +375,7 @@ function goMessages() {
   align-items: center;
   justify-content: space-between;
   margin-top: 20rpx;
-  padding: 16rpx 22rpx;
+  padding: var(--gap-sm) 22rpx;
   border-radius: 18rpx;
   background: var(--brand-soft, #f0fdf4);
 }
@@ -392,7 +392,7 @@ function goMessages() {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx 20rpx;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .hero-meta-item {
   font-size: var(--font-size-sm);
@@ -426,7 +426,7 @@ function goMessages() {
   grid-template-columns: repeat(4, 1fr);
   gap: 12rpx;
   /* 2026-10-14 用户反馈「左右边距太挤」：宫格此前贴屏，与 hero 卡 24rpx 对齐 */
-  margin: 22rpx var(--page-gutter, 24rpx) 0;
+  margin: 22rpx var(--page-gutter, var(--gap-md)) 0;
 }
 .quick {
   padding: 22rpx 10rpx;
@@ -450,7 +450,7 @@ function goMessages() {
 }
 .quick-title {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   font-weight: 650;
   color: var(--text-primary, #1f2a24);
@@ -464,8 +464,8 @@ function goMessages() {
 
 .section {
   /* 2026-10-14 用户反馈「左右边距太挤」：权益/等级区块此前全幅贴屏，统一 24rpx */
-  margin: 24rpx var(--page-gutter, 24rpx) 0;
-  padding: 28rpx var(--page-gutter, 24rpx);
+  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  padding: 28rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   box-shadow: none;

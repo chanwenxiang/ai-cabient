@@ -54,8 +54,8 @@ assert(
 );
 
 const smallHit = real.replace(
-  '.cart-help-btn {\n  margin: 0;\n  padding: 0 24rpx;\n  min-width: 88rpx;\n  min-height: 88rpx;',
-  '.cart-help-btn {\n  margin: 0;\n  padding: 0 24rpx;\n  min-width: 88rpx;\n  min-height: 64rpx;'
+  '.cart-help-btn {\n  margin: 0;\n  padding: 0 var(--gap-md);\n  min-width: 88rpx;\n  min-height: 88rpx;',
+  '.cart-help-btn {\n  margin: 0;\n  padding: 0 var(--gap-md);\n  min-width: 88rpx;\n  min-height: 64rpx;'
 );
 assert(smallHit !== real, '注入锚点 88rpx 热区找不到');
 assert(

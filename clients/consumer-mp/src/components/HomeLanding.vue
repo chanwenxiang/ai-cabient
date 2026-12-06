@@ -350,7 +350,7 @@ export default {
   align-items: center;
   width: 100%;
   /* 底栏未藏住时扫码文案会从 tabBar 上钻出来；预留原生 tabBar≈48px + 安全区 */
-  padding: 0 32rpx calc(112rpx + env(safe-area-inset-bottom));
+  padding: 0 var(--gap-lg) calc(112rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .landing-top {
@@ -503,7 +503,7 @@ export default {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   box-shadow: 0 16rpx 40rpx rgba(4, 47, 36, 0.35);
   /* hover-class 切换时给一点过渡，否则 scale 跳变、缺少按压反馈 */
   transition:
@@ -640,7 +640,7 @@ export default {
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--white);
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   background: rgba(17, 94, 89, 0.55);
   border: 1rpx solid rgba(255, 255, 255, 0.32);
@@ -654,7 +654,7 @@ export default {
   min-height: 88rpx;
   box-sizing: border-box;
   margin: 12rpx auto 0;
-  padding: 8rpx var(--page-gutter, 24rpx);
+  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-pill);
   background: rgba(17, 94, 89, 0.55);
   border: 1rpx solid rgba(255, 255, 255, 0.32);
@@ -732,7 +732,7 @@ export default {
   margin-top: 12rpx;
 }
 .error-action {
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   color: var(--white);
   font-size: var(--font-size-sm);
@@ -761,8 +761,8 @@ export default {
   display: flex;
   align-items: center;
   gap: 10rpx;
-  margin: 0 auto 24rpx;
-  padding: 12rpx var(--page-gutter, 24rpx);
+  margin: 0 auto var(--gap-md);
+  padding: 12rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-pill);
   background: rgba(4, 31, 26, 0.62);
   border: 1rpx solid rgba(255, 255, 255, 0.22);
@@ -785,7 +785,7 @@ export default {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-lg) var(--gap-lg) calc(var(--gap-lg) + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: rgba(4, 31, 26, 0.42);
 }
@@ -803,7 +803,7 @@ export default {
   max-width: 520rpx;
   margin-left: auto;
   margin-right: auto;
-  padding: 28rpx var(--page-gutter, 24rpx) 24rpx;
+  padding: 28rpx var(--page-gutter, var(--gap-md)) var(--gap-md);
   border-radius: var(--radius-card);
   background: var(--brand-deep, #115e59);
   border: 1rpx solid rgba(255, 255, 255, 0.16);
@@ -821,7 +821,7 @@ export default {
 }
 .landing-sheet-body {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: rgba(255, 255, 255, var(--on-deep-opacity-78));
   line-height: 1.5;
@@ -830,7 +830,7 @@ export default {
 .landing-sheet-label {
   display: block;
   margin-top: 22rpx;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: rgba(255, 255, 255, var(--on-deep-opacity-78));
   text-align: center;
@@ -840,7 +840,7 @@ export default {
   width: 100%;
   height: 88rpx;
   margin-bottom: 20rpx;
-  padding: 0 var(--page-gutter, 24rpx);
+  padding: 0 var(--page-gutter, var(--gap-md));
   box-sizing: border-box;
   border-radius: var(--radius-control);
   background: var(--brand-ink, #043f32);
@@ -855,9 +855,9 @@ export default {
   display: flex;
   align-items: stretch;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   width: 100%;
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   box-sizing: border-box;
 }
 .landing-sheet .app-btn {
@@ -871,7 +871,7 @@ export default {
 .landing-sheet-btn {
   flex: 1 1 0;
   min-width: 0;
-  padding: 18rpx 16rpx;
+  padding: 18rpx var(--gap-sm);
   border-radius: var(--radius-pill);
   border: 1rpx solid rgba(255, 255, 255, 0.28);
   color: var(--white);
@@ -891,7 +891,7 @@ export default {
   justify-content: center;
   align-items: center;
   width: 100%;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .landing-sheet-cancel {
   display: block;
@@ -899,7 +899,7 @@ export default {
   text-align: center;
   color: rgba(255, 255, 255, var(--on-deep-opacity-78));
   font-size: var(--font-size-body);
-  padding: 8rpx 0;
+  padding: var(--gap-xs) 0;
   box-sizing: border-box;
 }
 </style>

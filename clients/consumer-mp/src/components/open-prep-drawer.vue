@@ -457,7 +457,7 @@ function onCancel() {
   margin: 0 auto;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card) 30rpx 0 0;
-  padding: 18rpx 32rpx calc(34rpx + env(safe-area-inset-bottom));
+  padding: 18rpx var(--gap-lg) calc(34rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   box-shadow: 0 -18rpx 55rpx rgba(15, 23, 42, 0.2);
   max-height: 90vh;
@@ -469,7 +469,7 @@ function onCancel() {
   height: 8rpx;
   background: var(--text-subtle, #cbd5e1);
   border-radius: 4rpx;
-  margin: 0 auto 24rpx;
+  margin: 0 auto var(--gap-md);
 }
 .drawer-title {
   font-size: var(--font-size-display-sm);
@@ -483,7 +483,7 @@ function onCancel() {
   color: var(--text-subtle, #888);
   display: block;
   text-align: center;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   margin-bottom: 28rpx;
 }
 .prep-steps {
@@ -531,7 +531,7 @@ function onCancel() {
   background: var(--brand-wx, #07c160);
 }
 .drawer-body {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 /*
  * 块级按钮槽：小程序自定义组件默认 inline 级 + .app-btn--block 宽 100%
@@ -544,13 +544,13 @@ function onCancel() {
   font-size: var(--font-size-body);
   color: var(--text-muted, #666);
   display: block;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .input {
   background: var(--page-bg, #ededed);
   border: 1rpx solid var(--color-border-subtle);
   border-radius: 17rpx;
-  padding: 22rpx var(--page-gutter, 24rpx);
+  padding: 22rpx var(--page-gutter, var(--gap-md));
   margin-bottom: 20rpx;
   font-size: var(--font-size-lg);
 }
@@ -564,7 +564,7 @@ function onCancel() {
 .balance-row {
   display: flex;
   justify-content: space-between;
-  padding: 16rpx 0 24rpx;
+  padding: var(--gap-sm) 0 var(--gap-md);
   font-size: var(--font-size-md);
   color: var(--text-muted, #666);
 }
@@ -573,7 +573,7 @@ function onCancel() {
   font-weight: 600;
 }
 .drawer-body > .app-btn {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   width: 100%;
 }
 .btn-hover {
@@ -584,23 +584,23 @@ function onCancel() {
   color: var(--text-subtle);
   display: block;
   text-align: center;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .fallback-block {
   margin-top: 28rpx;
-  padding-top: 24rpx;
+  padding-top: var(--gap-md);
   border-top: 1rpx solid var(--color-border-subtle);
 }
 .fallback-title {
   display: block;
   font-size: var(--font-size-body);
   color: var(--text-muted);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
   font-weight: 600;
 }
 .balance-sub {
   display: block;
-  margin: 8rpx 0 12rpx;
+  margin: var(--gap-xs) 0 12rpx;
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
@@ -614,11 +614,11 @@ function onCancel() {
   line-height: 1.5;
 }
 .channel-pick {
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .channel-chips {
   display: flex;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 12rpx;
 }
 .channel-chip {
@@ -639,7 +639,7 @@ function onCancel() {
 }
 .drawer-body > .app-btn,
 .drawer-body > .app-btn {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   width: 100%;
 }
 .balance-warning + .app-btn,
@@ -662,14 +662,14 @@ function onCancel() {
   font-size: var(--font-size-body);
   display: block;
   text-align: center;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .cancel-link {
   display: block;
   text-align: center;
   color: var(--text-subtle, #888);
   font-size: var(--font-size-md);
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   padding: 12rpx 0;
 }
 </style>

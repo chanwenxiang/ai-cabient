@@ -170,7 +170,7 @@ function goRedeem() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .loading {
@@ -182,7 +182,7 @@ function goRedeem() {
   display: flex;
   justify-content: space-between;
   gap: 20rpx;
-  padding: 32rpx;
+  padding: var(--gap-lg);
   border-radius: var(--radius-card);
   color: var(--text-primary, #14201b);
   background: #ffffff;
@@ -248,8 +248,8 @@ function goRedeem() {
  * 说明是**整句**，不是可对照的短值 —— 版式必须给它整行宽度 + 左对齐。
  */
 .summary-note {
-  margin-top: 16rpx;
-  padding: 20rpx var(--page-gutter, 24rpx);
+  margin-top: var(--gap-sm);
+  padding: 20rpx var(--page-gutter, var(--gap-md));
   border-radius: 18rpx;
   background: var(--brand-soft, #f0fdf4);
 }
@@ -261,7 +261,7 @@ function goRedeem() {
 }
 .summary-note-text {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-muted, #7b8a81);
   line-height: 1.6;
@@ -269,8 +269,8 @@ function goRedeem() {
   word-break: break-all;
 }
 .card {
-  margin: 24rpx 0 0;
-  padding: 28rpx var(--page-gutter, 24rpx);
+  margin: var(--gap-md) 0 0;
+  padding: 28rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   width: 100%;
@@ -281,7 +281,7 @@ function goRedeem() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .card-title {
   font-size: var(--font-size-lg);
@@ -331,7 +331,7 @@ function goRedeem() {
 }
 .log-cap {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
   font-size: var(--font-size-xs);
   color: var(--text-subtle, #9aa4a0);

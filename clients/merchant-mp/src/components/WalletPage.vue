@@ -701,7 +701,7 @@ defineExpose({ reload: load });
 }
 .name {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   color: var(--text-muted, #64748b);
   font-size: var(--font-size-caption);
 }
@@ -709,7 +709,7 @@ defineExpose({ reload: load });
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
 }
 .bal-label {
   color: var(--text-muted, #64748b);
@@ -721,7 +721,7 @@ defineExpose({ reload: load });
 }
 .bal-sub {
   display: flex;
-  gap: 24rpx;
+  gap: var(--gap-md);
   margin-top: 12rpx;
   color: var(--text-subtle, #94a3b8);
   font-size: var(--font-size-sm);
@@ -732,7 +732,7 @@ defineExpose({ reload: load });
   width: 100%;
   height: 108rpx;
   min-height: 108rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   padding: 0 28rpx;
   box-sizing: border-box;
   /* 2026-11-02：灰底+灰边看起来像禁用态；改白底 + 浅边，输入区更像可编辑控件 */
@@ -795,8 +795,8 @@ defineExpose({ reload: load });
   margin-bottom: 12rpx;
 }
 .picker {
-  margin-bottom: 16rpx;
-  padding: 20rpx var(--page-gutter, 24rpx);
+  margin-bottom: var(--gap-sm);
+  padding: 20rpx var(--page-gutter, var(--gap-md));
   background: var(--page-bg, #ededed);
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-panel);
@@ -817,13 +817,13 @@ defineExpose({ reload: load });
   display: block;
 }
 .row-item {
-  padding: 16rpx 0;
+  padding: var(--gap-sm) 0;
   border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
 .row-main {
   display: flex;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   font-size: var(--font-size-md);
 }
 .row-sub {
@@ -882,13 +882,13 @@ defineExpose({ reload: load });
 .banner-err {
   background: #f9eded;
   color: var(--color-danger);
-  padding: 16rpx 20rpx;
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-control);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   font-size: var(--font-size-body);
 }
 .banner-retry {
-  margin-left: 16rpx;
+  margin-left: var(--gap-sm);
   text-decoration: underline;
 }
 .loading-inline {
@@ -897,7 +897,7 @@ defineExpose({ reload: load });
   padding: 40rpx;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

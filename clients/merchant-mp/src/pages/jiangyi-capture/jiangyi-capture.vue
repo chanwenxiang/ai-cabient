@@ -225,23 +225,23 @@ async function submit() {
 
 <style scoped>
 .page-body {
-  padding: 24rpx;
+  padding: var(--gap-md);
 }
 .card {
   background: #ffffff;
   border-radius: 16rpx;
-  padding: 24rpx;
-  margin-bottom: 24rpx;
+  padding: var(--gap-md);
+  margin-bottom: var(--gap-md);
 }
 .label {
   display: block;
   font-size: 28rpx;
   color: #333333;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .rules {
-  margin-bottom: 24rpx;
-  padding: 16rpx 20rpx;
+  margin-bottom: var(--gap-md);
+  padding: var(--gap-sm) 20rpx;
   background: var(--color-primary-soft);
   border-radius: 8rpx;
 }
@@ -254,14 +254,14 @@ async function submit() {
 .row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  margin-bottom: 16rpx;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
 }
 .input {
   flex: 1;
   border: 1rpx solid #dddddd;
   border-radius: 8rpx;
-  padding: 12rpx 16rpx;
+  padding: 12rpx var(--gap-sm);
   font-size: 28rpx;
 }
 /* 热区按三端统一判据钉死（check:mp-touch-target-ratchet：短边 88rpx，两边都要能算出来） */
@@ -278,15 +278,15 @@ async function submit() {
 .meta {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   font-size: 26rpx;
   color: #555555;
 }
 .shot {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  padding: 16rpx 0;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) 0;
   border-bottom: 1rpx solid #f0f0f0;
 }
 .shot-hint {
@@ -305,7 +305,7 @@ async function submit() {
   background: #f5f5f5;
 }
 .submit {
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   width: 100%;
   height: 88rpx;
   min-height: 88rpx;
@@ -317,7 +317,7 @@ async function submit() {
 }
 .tip {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   font-size: 24rpx;
   color: #999999;
 }

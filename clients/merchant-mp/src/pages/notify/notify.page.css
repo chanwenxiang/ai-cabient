@@ -5,12 +5,12 @@
   overflow-x: hidden;
 }
 .page-body {
-  padding: 16rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--gap-lg) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   width: 100%;
 }
 .intro {
-  margin: 0 0 16rpx;
+  margin: 0 0 var(--gap-sm);
 }
 .intro-title {
   display: block;
@@ -20,14 +20,14 @@
 }
 .intro-desc {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--text-muted);
 }
 .card {
-  margin: 0 0 16rpx;
-  padding: 24rpx;
+  margin: 0 0 var(--gap-sm);
+  padding: var(--gap-md);
   width: 100%;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel, 18rpx);
@@ -37,8 +37,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
-  padding: 16rpx 20rpx;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-control);
   background: var(--brand-soft);
   box-sizing: border-box;
@@ -57,7 +57,7 @@
   font-weight: 700;
 }
 .bind-actions {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .actions {
   margin-top: 20rpx;
@@ -65,7 +65,7 @@
 }
 .hint {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
   color: var(--text-subtle);
   font-size: var(--font-size-sm);
@@ -81,14 +81,14 @@
 }
 .official-desc {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--text-muted);
 }
 .official-status {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--brand);
 }
@@ -106,7 +106,7 @@
   margin-top: 12rpx;
 }
 .official-types text {
-  padding: 6rpx 16rpx;
+  padding: 6rpx var(--gap-sm);
   border-radius: 999rpx;
   background: var(--brand-soft);
   color: var(--brand-deep, var(--brand));
@@ -115,13 +115,13 @@
 }
 .notify-types {
   display: grid;
-  gap: 16rpx;
-  margin-top: 16rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
 }
 .notify-type {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   font-size: var(--font-size-body);
   color: var(--text-muted);
 }

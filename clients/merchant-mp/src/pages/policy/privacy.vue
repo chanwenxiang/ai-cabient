@@ -32,7 +32,7 @@
 
 <style scoped>
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
 }
 .card {
   background: var(--card-bg, #ffffff);
@@ -48,7 +48,7 @@
 }
 .h {
   display: block;
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   font-weight: 700;
   color: var(--text-primary);
 }

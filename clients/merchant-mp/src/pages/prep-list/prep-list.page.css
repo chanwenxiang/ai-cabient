@@ -6,8 +6,8 @@
 .page-body {
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  gap: var(--gap-sm);
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .sort-bar {
@@ -22,7 +22,7 @@
   color: var(--text-subtle);
 }
 .sort-btn {
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-tag);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -35,10 +35,10 @@
 .summary {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-control);
-  padding: 24rpx 22rpx;
+  padding: var(--gap-md) 22rpx;
   border: 1rpx solid var(--color-border);
 }
 .summary-copy {
@@ -140,7 +140,7 @@
   min-height: 72rpx;
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding-bottom: 10rpx;
 }
 .group-head::after {
@@ -204,7 +204,7 @@
 .total-cell {
   display: flex;
   align-items: baseline;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   min-width: 0;
 }
 .total-label {
@@ -222,8 +222,8 @@
 .line-row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  padding: 16rpx 0;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) 0;
   border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
 .line-copy {
@@ -311,7 +311,7 @@
 }
 .empty-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle, #cbd5e1);
 }

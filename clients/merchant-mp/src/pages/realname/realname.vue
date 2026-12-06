@@ -115,13 +115,13 @@ async function onSubmit() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .card {
   background: var(--card-bg);
   border-radius: var(--radius-card);
-  padding: 32rpx;
+  padding: var(--gap-lg);
   border: 1rpx solid var(--card-border);
 }
 .card-title {
@@ -142,7 +142,7 @@ async function onSubmit() {
   font-size: var(--font-size-body);
   color: var(--text-muted);
   margin-bottom: 12rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .input {
   width: 100%;
@@ -153,7 +153,7 @@ async function onSubmit() {
   border: 1rpx solid var(--card-border);
   border-radius: var(--radius-card);
   padding: 0 var(--page-gutter);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   font-size: var(--font-size-lg);
   color: var(--color-text-primary);
   box-sizing: border-box;
@@ -164,12 +164,12 @@ async function onSubmit() {
 .err {
   color: var(--color-danger);
   font-size: var(--font-size-body);
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   display: block;
 }
 .done-card {
   text-align: center;
-  padding: 48rpx 32rpx;
+  padding: 48rpx var(--gap-lg);
 }
 .done-icon {
   font-size: 88rpx;

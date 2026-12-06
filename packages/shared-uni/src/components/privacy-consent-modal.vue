@@ -107,7 +107,7 @@ function onDecline() {
 .privacy-card {
   width: 100%;
   max-width: 640rpx;
-  padding: 40rpx 32rpx 28rpx;
+  padding: 40rpx var(--gap-lg) 28rpx;
   border-radius: var(--radius-card, 24rpx);
   background: var(--card-bg, #fff);
   box-shadow: 0 24rpx 48rpx rgba(15, 23, 42, 0.16);
@@ -120,7 +120,7 @@ function onDecline() {
 }
 .privacy-body {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   font-size: var(--font-size-body, 26rpx);
   line-height: 1.55;
   color: var(--text-muted, #475569);
@@ -135,8 +135,8 @@ function onDecline() {
 }
 .privacy-actions {
   display: flex;
-  gap: 16rpx;
-  margin-top: 32rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-lg);
 }
 .privacy-btn {
   position: relative;

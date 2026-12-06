@@ -46,20 +46,20 @@ defineEmits<{
   position: relative;
   z-index: 1;
   margin-top: 22rpx;
-  padding: 16rpx 0 calc(8rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) 0 calc(var(--gap-xs) + env(safe-area-inset-bottom));
   background: var(--color-bg-card, #fff);
   border-top: 1rpx solid var(--color-border, #e2e8f0);
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 /* 🔴 原 `.action-dock :deep(.app-btn)` 在小程序端永不命中（组件样式隔离，lessons #288）。 */
 .dock-btn {
   margin-top: 0;
 }
 .complete-banner {
-  margin-top: 8rpx;
-  padding: 18rpx 16rpx;
+  margin-top: var(--gap-xs);
+  padding: 18rpx var(--gap-sm);
   border-radius: 18rpx;
   color: var(--brand-deep, #166534);
   background: var(--brand-soft, #dcfce7);

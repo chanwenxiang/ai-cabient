@@ -1793,7 +1793,7 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 | MA-508 | P2 | fixed（2026-12-06：代码 + release 实拍） | 共享 `app-underline-tabs`（consumer `orders`、merchant `alerts` / `messages`） | 横向标签行溢出时右侧被硬裁，用户不知道还能横滑 | `app-underline-tabs.vue` | 滚动态右缘加渐隐提示（量到最后一个标签才出现，`pointer-events: none`） |
 | MA-509 | P2 | fixed（2026-12-06：代码 + release 实拍） | merchant `bills` / `order-detail` / `alerts` / `settlements` / `business` | 金额语义色四套并存：账单「利润额」恒红、订单详情同页三种金额色、结算与经营主数字青绿而钱包黑 | 各页金额样式 | 利润额仅负数标红；订单详情合计行统一中性；告警统计按语义取色；结算 / 经营主数字与钱包同为中性深色 |
 | MA-510 | P3 | fixed（2026-12-06：代码 + release 实拍） | 两端 11 页 | 文案 / 层级 / 主次小项：盘点页 tab 显示占位数字、导出说明是开发者口径、柜机详情 KPI 缺单位、帮助页提示卡对比度不足、我的页资料卡重复余额、充值页退余额入口与支付按钮抢眼等 | 见明细 | 逐项见明细 |
-| MA-511 | P3 | **open（2/3/4/6 已收口，余 1 项另立阶段）** | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 采纳 2/3/4/6；不采纳 5/7；1 不纳入本批、另立 `UI_STYLE_UNIFICATION_PLAN` 独立阶段 |
+| MA-511 | P3 | **open（① mp 归零 / admin 待迁；2/3/4/6 已收口）** | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 采纳 2/3/4/6；不采纳 5/7；① mp 983 处已迁 `--gap-*` 且裸 rpx 归零，admin 856 处 `--space-*` 待逐页迁，`check:ui-spacing-ratchet` 只减不增 |
 | MA-512 | P3 | fixed（2026-12-06：源码 + 本地实跑 + 门禁绿） | trade 退款读模型 + consumer 退款确认弹窗 | 按行退款的确认弹窗无法显示预估金额：服务端只有按比例摊分的内部计算，没有对外预估接口 | `RefundPolicyService.estimatePartialRefundCents` | 新增只读预估端点 `POST /api/v2/orders/{orderId}/refund/estimate`，前端按行分支取服务端预估；失败降级不写金额 |
 
 ### MA-502 明细
@@ -1929,19 +1929,19 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 
 ### MA-511 明细
 
-- 级别/状态：P3 / **open（2026-12-06 部分收口；余 1 项另立阶段）**
+- 级别/状态：P3 / **open（2026-12-06：① mp 已归零、admin 待迁；2/3/4/6 已收口）**
 - 端与页面：两端
 - 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
 - 判级依据：优化建议且涉及取舍 ⇒ P3
 - 内容（审查报告提出；逐项落结论）：
-  1. `--space-*` 间距栅格未落地（上千处改动）⇒ **不采纳（本批）**：已立项 `docs/UI_STYLE_UNIFICATION_PLAN.md` 的独立阶段，不并入本批；这是本条仍为 open 的唯一剩余项。
+  1. 间距栅格未落地 ⇒ **采纳（分端推进）**：mp 端 2026-12-06 已把 983 处落在 8/16/24/32rpx 阶上的 padding/margin/gap 字面量迁到 `--gap-xs/sm/md/lg`（81 个文件），裸阶值归零；admin 端 `--space-1..8` 令牌早已定义，但 856 处裸 px 仍待逐页迁移，`docs/UI_STYLE_UNIFICATION_PLAN.md` 独立阶段承接。新增 `check:ui-spacing-ratchet`（基线 admin 856 / mp 0，只减不增 + 双端负向夹具）防回潮；这是本条仍为 open 的唯一剩余项。
   2. consumer `orders`：列表到底后底部留白偏大（`.list-foot` 160rpx，来历不明）；19 位订单号小灰字可读性 ⇒ **采纳**：留白改 24rpx + 安全区（原生 tabBar 不占页面视口），单号提一档对比度并等宽；订单详情长编号加 `.info-value.mono` 基线对齐。
   3. merchant `messages`：同一天的「经营日报」多条平铺，未按日聚合；`orders` 订单卡 6 行信息密度偏高 ⇒ **采纳**：新增 `utils/message-groups.ts` 按日聚合（同名通知并成一行、正文逐条保留、每条都标已读），订单卡零散状态行并为 2～3 条行内片段。
   4. merchant `business`：「全店待结算 ?」「AI 经营洞察 ?」用问号图标承载解释，移动端没有 hover ⇒ **采纳**：`help-tip` 加 `hover-class` + 80ms + 品牌色按下反馈。
   5. merchant `splits` 空态形态与其它页不一致；consumer `mine` 头像用姓氏占位、tabbar 红点挂载位置 ⇒ **不采纳**：逐项复核不成立——分账空态本就是共享组件标准形态；消费者端无消息标签，红点挂「我的」唯一合理；两端一致的首字头像设计，账户无头像字段。
   6. consumer `balance` / `recharge`：大号余额仍是品牌色 ⇒ **采纳**：与 MA-503 订单金额同一口径，改 `--text-primary` + 等宽数字，层级靠字号字重。
   7. 登录页微信绿 ⇒ **有意不同**：维持不改（2026-11-03 令牌语义拍板，且符合微信品牌规范）。
-- 修复记录（2026-12-06，执行人：WorkBuddy 接手批，锚 `342b9f8a` / `63f726de`）：2/3/4/6 已落地并有 `check-ui-review-202612-contracts` 判据钉住；5/7 为不采纳 / 有意不同，不需代码改动；1 由独立阶段承接，本条保持 open 只因该项。
+- 修复记录（2026-12-06，执行人：WorkBuddy 接手批，锚 `342b9f8a` / `63f726de` / 间距批）：2/3/4/6 已落地并有 `check-ui-review-202612-contracts` 判据钉住；5/7 为不采纳 / 有意不同，不需代码改动；① mp 已归零、admin 由独立阶段承接，本条保持 open 只因 admin 那 856 处。
 
 ### MA-512 明细
 

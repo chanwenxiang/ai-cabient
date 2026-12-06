@@ -494,7 +494,7 @@ useAutoRefresh({
   /* 头图与顶部遮罩共用的渐变绘制高度：两者取同一个值，渐变才能逐像素对齐 */
   --dash-grad-h: 180px;
   min-height: 100%;
-  padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   background: var(--page-bg);
 }
 /*
@@ -525,7 +525,7 @@ useAutoRefresh({
   background-size: 100% var(--dash-grad-h);
   background-repeat: no-repeat;
   background-color: var(--brand);
-  padding: 12rpx var(--page-gutter, 24rpx) 28rpx;
+  padding: 12rpx var(--page-gutter, var(--gap-md)) 28rpx;
   color: var(--white);
   border-radius: 0;
   margin: 0;
@@ -555,12 +555,12 @@ useAutoRefresh({
 }
 
 .scan-card {
-  margin: 12rpx var(--page-gutter, 24rpx) 0;
+  margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
   position: relative;
   z-index: 2;
   background: var(--card-bg);
   border-radius: var(--radius-control);
-  padding: 16rpx 18rpx;
+  padding: var(--gap-sm) 18rpx;
   display: flex;
   align-items: center;
   gap: 12rpx;
@@ -613,7 +613,7 @@ useAutoRefresh({
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin: 14rpx var(--page-gutter, 24rpx) 0;
+  margin: 14rpx var(--page-gutter, var(--gap-md)) 0;
 }
 .quick-item {
   position: relative;
@@ -642,7 +642,7 @@ useAutoRefresh({
 }
 .quick-label {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   font-weight: 600;
@@ -653,7 +653,7 @@ useAutoRefresh({
   right: 10rpx;
   min-width: 32rpx;
   height: 32rpx;
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
   border-radius: var(--radius-panel);
   background: var(--color-danger);
   color: var(--white);
@@ -663,8 +663,8 @@ useAutoRefresh({
 }
 
 .card {
-  margin: 16rpx var(--page-gutter, 24rpx) 0;
-  padding: 32rpx;
+  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  padding: var(--gap-lg);
   width: auto;
   max-width: none;
   background: var(--card-bg);
@@ -678,7 +678,7 @@ useAutoRefresh({
   position: relative;
   min-width: 88rpx;
   min-height: 72rpx;
-  margin: 16rpx var(--page-gutter, 24rpx) 12rpx;
+  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 12rpx;
   padding: 18rpx 20rpx;
   display: flex;
   align-items: center;
@@ -723,12 +723,12 @@ useAutoRefresh({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .section-head-tools {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .section {
   font-weight: 700;
@@ -761,13 +761,13 @@ useAutoRefresh({
   color: var(--brand);
 }
 .empty-inline {
-  padding: 16rpx 0 4rpx;
+  padding: var(--gap-sm) 0 4rpx;
   text-align: center;
   color: var(--text-subtle);
   font-size: var(--font-size-body);
 }
 .empty-actions {
-  padding-bottom: 16rpx;
+  padding-bottom: var(--gap-sm);
 }
 .empty-title {
   display: block;
@@ -777,7 +777,7 @@ useAutoRefresh({
 }
 .empty-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
@@ -785,7 +785,7 @@ useAutoRefresh({
 .prep-entry {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -913,8 +913,8 @@ useAutoRefresh({
 
 .ops-overview {
   display: flex;
-  margin: 16rpx var(--page-gutter, 24rpx) 0;
-  padding: 28rpx 16rpx 24rpx;
+  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  padding: 28rpx var(--gap-sm) var(--gap-md);
   background: var(--card-bg);
   border-radius: var(--radius-panel, 24rpx);
   width: auto;
@@ -964,7 +964,7 @@ useAutoRefresh({
 .kpi-mini {
   display: flex;
   gap: 12rpx;
-  margin: 16rpx 0 20rpx;
+  margin: var(--gap-sm) 0 20rpx;
 }
 .kpi-mini > view {
   flex: 1;
@@ -989,7 +989,7 @@ useAutoRefresh({
   color: var(--color-danger);
 }
 .banner-err {
-  margin: 16rpx var(--page-gutter, 24rpx) 0;
+  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
   padding: 18rpx 22rpx;
   border-radius: var(--radius-panel);
   background: var(--danger-soft);
@@ -998,7 +998,7 @@ useAutoRefresh({
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .banner-retry {
   color: var(--brand);

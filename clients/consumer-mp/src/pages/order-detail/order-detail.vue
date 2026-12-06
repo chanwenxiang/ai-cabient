@@ -1225,13 +1225,13 @@ function callSupport() {
 .section {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel);
-  padding: 24rpx;
+  padding: var(--gap-md);
   margin-bottom: 20rpx;
 }
 .section-title {
   font-size: var(--font-size-md);
   font-weight: 600;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   display: block;
   color: var(--text-primary);
 }
@@ -1241,7 +1241,7 @@ function callSupport() {
   align-items: center;
   padding: 14rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle);
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .item-thumb {
   width: 80rpx;
@@ -1290,7 +1290,7 @@ function callSupport() {
 .total-row.pay {
   padding-top: 12rpx;
   border-top: 1rpx solid var(--card-border);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 /*
  * 金额用色（2026-12-05 用户拍板，CB-095）：合计与实付都用一级文字色，红色只留给真正的警示，
@@ -1314,7 +1314,7 @@ function callSupport() {
 .discount-row {
   display: flex;
   justify-content: space-between;
-  padding: 8rpx 0;
+  padding: var(--gap-xs) 0;
 }
 .discount-label {
   font-size: var(--font-size-caption);
@@ -1344,7 +1344,7 @@ function callSupport() {
 .info-value.mono {
   flex: 1;
   min-width: 0;
-  margin-left: 24rpx;
+  margin-left: var(--gap-md);
   text-align: right;
   word-break: break-all;
   font-variant-numeric: tabular-nums;
@@ -1457,7 +1457,7 @@ function callSupport() {
   overscroll-behavior: contain;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card) 24rpx 0 0;
-  padding: 32rpx 28rpx calc(32rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-lg) 28rpx calc(var(--gap-lg) + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .dispute-title {
@@ -1476,13 +1476,13 @@ function callSupport() {
   display: block;
   font-size: var(--font-size-caption);
   color: var(--text-subtle, #888);
-  margin: 0 0 8rpx;
+  margin: 0 0 var(--gap-xs);
 }
 .chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .reason-chip {
   padding: 10rpx 18rpx;
@@ -1505,7 +1505,7 @@ function callSupport() {
   padding: 20rpx;
   box-sizing: border-box;
   font-size: var(--font-size-md);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .btn-submit {
   width: 100%;
@@ -1526,9 +1526,9 @@ function callSupport() {
 .dispute-actions {
   display: flex;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   width: 100%;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   box-sizing: border-box;
 }
 .dispute-actions .btn-outline,
@@ -1556,10 +1556,10 @@ function callSupport() {
   color: var(--text-subtle, #888);
   margin-top: 20rpx;
   font-size: var(--font-size-md);
-  padding: 8rpx;
+  padding: var(--gap-xs);
 }
 .partial-block {
-  margin: 16rpx 0 8rpx;
+  margin: var(--gap-sm) 0 var(--gap-xs);
 }
 .refund-scope {
   display: flex;
@@ -1582,7 +1582,7 @@ function callSupport() {
 }
 .hint {
   display: block;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
   color: var(--text-subtle);
   font-size: var(--font-size-sm);
   line-height: 1.5;

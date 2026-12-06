@@ -244,13 +244,13 @@ async function onSubmit() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .tabs {
   display: flex;
   gap: 12rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .tab {
   padding: 12rpx 28rpx;
@@ -265,7 +265,7 @@ async function onSubmit() {
   font-weight: 650;
 }
 .hero {
-  padding: 8rpx 8rpx 24rpx;
+  padding: var(--gap-xs) var(--gap-xs) var(--gap-md);
 }
 .hero-title {
   font-size: var(--font-size-h2);
@@ -276,14 +276,14 @@ async function onSubmit() {
 .hero-sub {
   font-size: var(--font-size-body);
   color: var(--text-subtle, #888);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   display: block;
 }
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
-  padding: 32rpx;
-  margin: 0 0 16rpx;
+  padding: var(--gap-lg);
+  margin: 0 0 var(--gap-sm);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -293,14 +293,14 @@ async function onSubmit() {
   color: var(--text-muted, #666);
   display: block;
   margin-bottom: 12rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .input {
   background: var(--page-bg, #ededed);
   border-radius: var(--radius-control);
-  padding: 22rpx var(--page-gutter, 24rpx);
+  padding: 22rpx var(--page-gutter, var(--gap-md));
   font-size: var(--font-size-lg);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .issue-grid {
   display: flex;
@@ -309,7 +309,7 @@ async function onSubmit() {
   margin-bottom: 20rpx;
 }
 .issue-chip {
-  padding: 14rpx var(--page-gutter, 24rpx);
+  padding: 14rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card);
   background: var(--page-bg, #ededed);
   font-size: var(--font-size-body);
@@ -325,10 +325,10 @@ async function onSubmit() {
   min-height: 180rpx;
   background: var(--page-bg, #ededed);
   border-radius: var(--radius-control);
-  padding: 20rpx var(--page-gutter, 24rpx);
+  padding: 20rpx var(--page-gutter, var(--gap-md));
   font-size: var(--font-size-md);
   box-sizing: border-box;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .counter {
   display: block;
@@ -347,15 +347,15 @@ async function onSubmit() {
   color: var(--color-danger);
   font-size: var(--font-size-body);
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
 }
 .state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
-  padding: 64rpx var(--page-gutter, 24rpx);
+  gap: var(--gap-sm);
+  padding: 64rpx var(--page-gutter, var(--gap-md));
   color: var(--text-subtle, #888);
   font-size: var(--font-size-md);
 }
@@ -367,7 +367,7 @@ async function onSubmit() {
 .history-list {
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .history-card {
   padding: 28rpx;
@@ -410,7 +410,7 @@ async function onSubmit() {
 }
 .history-device {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
@@ -421,7 +421,7 @@ async function onSubmit() {
   color: var(--text-subtle);
 }
 .reply-box {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   padding: 20rpx;
   border-radius: var(--radius-panel);
   background: var(--brand-soft, #f0fdf4);
@@ -431,7 +431,7 @@ async function onSubmit() {
   font-size: var(--font-size-sm);
   color: var(--brand);
   font-weight: 650;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .reply-body {
   display: block;
@@ -441,7 +441,7 @@ async function onSubmit() {
 }
 .reply-time {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }

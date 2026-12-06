@@ -572,7 +572,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 
 <style scoped>
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
 }
 /* 吸底条占位：否则最后一行商品被压在提交条下面 */
 .page-body-dock {
@@ -593,7 +593,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   flex-direction: column;
   align-items: center;
   gap: 12rpx;
-  padding: 16rpx 0 8rpx;
+  padding: var(--gap-sm) 0 var(--gap-xs);
 }
 .scan-mark {
   width: 104rpx;
@@ -645,7 +645,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .cabinet-name-row {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .cabinet-name {
   flex: 1;
@@ -676,7 +676,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 /* —— ② 开门 / 凭证 并排 —— */
 .op-grid {
   display: flex;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-bottom: 12rpx;
 }
 .op-tile {
@@ -725,7 +725,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .goods-row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 18rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle, #f3f4f6);
 }
@@ -838,7 +838,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   display: flex;
   flex-direction: column;
   gap: 10rpx;
-  margin: 16rpx 0 8rpx;
+  margin: var(--gap-sm) 0 var(--gap-xs);
   padding: 20rpx;
   border-radius: 18rpx;
   background: var(--brand-soft, #f0fdfa);
@@ -898,7 +898,8 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   display: flex;
   align-items: center;
   gap: 20rpx;
-  padding: 16rpx var(--page-gutter, 24rpx) calc(16rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--page-gutter, var(--gap-md))
+    calc(var(--gap-sm) + env(safe-area-inset-bottom));
   background: var(--card-bg, #fff);
   border-top: 1rpx solid var(--color-border-subtle, #f3f4f6);
   box-shadow: 0 -4rpx 20rpx rgba(15, 23, 42, 0.06);

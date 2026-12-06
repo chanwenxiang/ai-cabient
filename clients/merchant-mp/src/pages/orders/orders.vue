@@ -585,7 +585,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 
 <style scoped>
 .card-meta-row {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .card-discount {
   font-size: var(--font-size-sm);
@@ -618,19 +618,19 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 /* .empty 已删（模板零匹配，空态走 error-state 组件） */
 .loading {
   text-align: center;
-  padding: 80rpx var(--page-gutter, 24rpx);
+  padding: 80rpx var(--page-gutter, var(--gap-md));
   color: var(--text-muted, #64748b);
   font-size: var(--font-size-md);
 }
 .loading.inline {
-  padding: 40rpx var(--page-gutter, 24rpx);
+  padding: 40rpx var(--page-gutter, var(--gap-md));
 }
 /* 2026-10-23 死 CSS 清理：.compact-empty/.err/.card-hover/.card-thumb/.card-time
    均与模板零匹配（错误态走 error-state 组件、hover 用 wx-cell-hover、时间并入 card-meta） */
 .filter-panel {
   background: var(--card-bg, #ffffff);
   border-radius: 0;
-  padding: 20rpx var(--page-gutter, 24rpx) 14rpx;
+  padding: 20rpx var(--page-gutter, var(--gap-md)) 14rpx;
   margin: 0;
   border: none;
   border-bottom: 1rpx solid rgba(0, 0, 0, 0.08);
@@ -640,7 +640,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 .search-row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .search-input {
   /* 对齐 ui-search：88rpx / 20rpx / #f1f5f9（原 72/8/#f7f7f7） */
@@ -659,7 +659,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 .filter-aux {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   flex-wrap: nowrap;
   white-space: nowrap;
   margin-top: 14rpx;
@@ -669,7 +669,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 }
 .aux-link {
   position: relative;
-  padding: 8rpx 4rpx;
+  padding: var(--gap-xs) 4rpx;
   /* MA-157：横向热区此前只靠内容撑开（实测 26–39px < 88rpx）。用 min-width 而非负 inset，
      是因为这些 chip 横向相邻且间隙仅 8rpx——负 inset 会让相邻热区互相重叠，比小热区更糟。 */
   min-width: 88rpx;
@@ -704,7 +704,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   inset: -28rpx 0;
 }
 .filter-picker {
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
   color: var(--text-muted, #334155);
@@ -729,15 +729,15 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 }
 .export-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-xs);
   color: var(--text-subtle);
 }
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--card-radius, 22rpx);
-  padding: 24rpx;
-  margin: 0 0 16rpx;
+  padding: var(--gap-md);
+  margin: 0 0 var(--gap-sm);
   border: 1rpx solid var(--card-border, var(--color-border));
 }
 .card-header {
@@ -826,7 +826,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   text-align: center;
   color: var(--text-subtle);
   font-size: var(--font-size-sm);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .load-more {
   display: block;
@@ -834,7 +834,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   color: var(--brand, #0d9488);
   font-size: var(--font-size-caption);
   font-weight: 600;
-  padding: 20rpx 0 8rpx;
+  padding: 20rpx 0 var(--gap-xs);
 }
 .page-body {
   padding: 0 0 calc(48rpx + env(safe-area-inset-bottom));

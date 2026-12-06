@@ -167,11 +167,11 @@ function onSubmit() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .hero {
-  padding: 16rpx 8rpx 24rpx;
+  padding: var(--gap-sm) var(--gap-xs) var(--gap-md);
 }
 .hero-title {
   font-size: var(--font-size-h2);
@@ -182,20 +182,20 @@ function onSubmit() {
 .hero-sub {
   font-size: var(--font-size-body);
   color: var(--text-subtle, #888);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   display: block;
 }
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
-  padding: 32rpx;
+  padding: var(--gap-lg);
 }
 .field-label {
   font-size: var(--font-size-body);
   color: var(--text-muted, #666);
   display: block;
   margin-bottom: 12rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .input {
   width: 100%;
@@ -203,14 +203,14 @@ function onSubmit() {
   line-height: 88rpx;
   background: var(--page-bg, #ededed);
   border-radius: var(--radius-control);
-  padding: 0 var(--page-gutter, 24rpx);
+  padding: 0 var(--page-gutter, var(--gap-md));
   font-size: var(--font-size-lg);
   font-family: var(--app-font);
   font-weight: 500;
   color: var(--text-primary, #14201b);
   text-align: center;
   box-sizing: border-box;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .issue-grid {
   display: flex;
@@ -219,7 +219,7 @@ function onSubmit() {
   margin-bottom: 20rpx;
 }
 .issue-chip {
-  padding: 14rpx var(--page-gutter, 24rpx);
+  padding: 14rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card);
   background: var(--page-bg, #ededed);
   font-size: var(--font-size-body);
@@ -235,10 +235,10 @@ function onSubmit() {
   min-height: 160rpx;
   background: var(--page-bg, #ededed);
   border-radius: var(--radius-control);
-  padding: 20rpx var(--page-gutter, 24rpx);
+  padding: 20rpx var(--page-gutter, var(--gap-md));
   font-size: var(--font-size-md);
   box-sizing: border-box;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .counter {
   display: block;
@@ -248,8 +248,8 @@ function onSubmit() {
   margin-bottom: 20rpx;
 }
 .tip-card {
-  margin-top: 8rpx;
-  padding: 24rpx;
+  margin-top: var(--gap-xs);
+  padding: var(--gap-md);
   border-radius: var(--radius-card);
   background: var(--page-bg, #ededed);
 }
@@ -261,7 +261,7 @@ function onSubmit() {
 }
 .tip-body {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   line-height: 1.5;
@@ -274,7 +274,7 @@ function onSubmit() {
   font-weight: 600;
 }
 .submit-bar {
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   padding: 0 4rpx;
   position: relative;
   z-index: 2;
@@ -292,7 +292,7 @@ function onSubmit() {
   color: var(--color-danger);
   font-size: var(--font-size-body);
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
 }
 </style>

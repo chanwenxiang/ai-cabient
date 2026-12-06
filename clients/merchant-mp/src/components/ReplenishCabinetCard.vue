@@ -60,7 +60,7 @@ defineEmits<{
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .cabinet-chip {
   padding: 10rpx 20rpx;

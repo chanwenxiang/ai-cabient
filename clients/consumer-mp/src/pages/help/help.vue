@@ -284,15 +284,15 @@ function goOrders() {
 }
 .page {
   min-height: 100%;
-  padding: 24rpx var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: transparent;
 }
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: 16rpx;
-  padding: 24rpx;
-  margin: 0 0 16rpx;
+  padding: var(--gap-md);
+  margin: 0 0 var(--gap-sm);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -303,12 +303,12 @@ function goOrders() {
   font-size: var(--font-size-md);
   font-weight: 700;
   color: var(--text-primary, #14201b);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .support-row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 22rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle, #f3f4f6);
   box-sizing: border-box;
@@ -437,7 +437,7 @@ function goOrders() {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   width: 100%;
   box-sizing: border-box;
 }

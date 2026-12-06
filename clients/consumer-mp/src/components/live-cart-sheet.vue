@@ -148,7 +148,7 @@ const totalAmountCents = computed(() =>
   max-height: 72vh;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card) 28rpx 0 0;
-  padding: 4rpx 28rpx calc(24rpx + env(safe-area-inset-bottom));
+  padding: 4rpx 28rpx calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -158,7 +158,7 @@ const totalAmountCents = computed(() =>
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 12rpx 0 8rpx;
+  padding: 12rpx 0 var(--gap-xs);
 }
 .sheet-handle {
   width: 72rpx;
@@ -167,7 +167,7 @@ const totalAmountCents = computed(() =>
   background: var(--color-border);
 }
 .sheet-head {
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .sheet-title {
   display: block;
@@ -206,7 +206,7 @@ const totalAmountCents = computed(() =>
 .sheet-row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 18rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
@@ -258,7 +258,7 @@ const totalAmountCents = computed(() =>
   color: var(--brand);
 }
 .sheet-foot {
-  padding-top: 16rpx;
+  padding-top: var(--gap-sm);
   margin-top: 4rpx;
   border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
@@ -266,15 +266,15 @@ const totalAmountCents = computed(() =>
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16rpx;
-  margin-bottom: 16rpx;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
 }
 /* 支付方式 / 计费规则行（CB-067 规范 P11 订单提交页=基本说明） */
 .sheet-pay-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 10rpx 0;
   border-top: 1rpx solid var(--border-color, #eef2f6);
 }
@@ -307,7 +307,7 @@ const totalAmountCents = computed(() =>
 .sheet-actions {
   display: flex;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .sheet-action {
   flex: 1;

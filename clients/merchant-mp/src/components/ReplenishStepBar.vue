@@ -48,8 +48,8 @@ function stepClass(step: number) {
 .step-row {
   display: flex;
   justify-content: space-between;
-  gap: 8rpx;
-  margin: 8rpx 0 20rpx;
+  gap: var(--gap-xs);
+  margin: var(--gap-xs) 0 20rpx;
   position: relative;
 }
 .step-row.four::before {
@@ -71,7 +71,7 @@ function stepClass(step: number) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   opacity: 0.45;
 }
 .step.active,

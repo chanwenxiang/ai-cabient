@@ -65,12 +65,12 @@ async function submit() {
 
 <style scoped>
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
 }
 .card {
   background: #fff;
   border-radius: 16rpx;
-  padding: 24rpx;
+  padding: var(--gap-md);
   display: flex;
   flex-direction: column;
   gap: 20rpx;
@@ -78,7 +78,7 @@ async function submit() {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .label {
   font-size: 26rpx;
@@ -87,7 +87,7 @@ async function submit() {
 .input {
   border: 1rpx solid #dcdfe6;
   border-radius: 12rpx;
-  padding: 16rpx 20rpx;
+  padding: var(--gap-sm) 20rpx;
   font-size: 28rpx;
 }
 .hint {
@@ -100,7 +100,7 @@ async function submit() {
 .input {
   height: 88rpx;
   min-height: 88rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   border: none;
   border-radius: var(--radius-control, 12px);
   background: #f1f5f9;

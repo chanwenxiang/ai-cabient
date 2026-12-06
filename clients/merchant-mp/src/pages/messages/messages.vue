@@ -340,7 +340,7 @@ function formatTime(t?: string) {
 .list-cap {
   display: block;
   text-align: center;
-  padding: 20rpx 24rpx 8rpx;
+  padding: 20rpx var(--gap-md) var(--gap-xs);
   color: var(--text-subtle);
   font-size: var(--font-size-caption);
 }
@@ -348,7 +348,7 @@ function formatTime(t?: string) {
   padding-left: 0;
   padding-right: 0;
   padding-top: 0;
-  padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
 }
 .wx-cell-hover {
   background: #ececec !important;
@@ -366,7 +366,7 @@ function formatTime(t?: string) {
 /* 按日聚合（MA-511 ③）：日期分组标题。.wx-cells 整体是白底，标题条用页面底色区分 */
 .msg-day-head {
   display: block;
-  padding: 16rpx 32rpx 8rpx;
+  padding: var(--gap-sm) var(--gap-lg) var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-subtle);
   background: var(--page-bg);
@@ -389,7 +389,7 @@ function formatTime(t?: string) {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .msg-title-row {
   display: flex;
@@ -427,7 +427,7 @@ function formatTime(t?: string) {
   line-height: 1.5;
 }
 .msg-biz {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }

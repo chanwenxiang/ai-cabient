@@ -39,7 +39,7 @@ export default { name: 'ListSkeleton' };
 .sk-card {
   display: flex;
   align-items: center;
-  gap: 24rpx;
+  gap: var(--gap-md);
   padding: 28rpx;
   border-radius: 20rpx;
   background: var(--card-bg);

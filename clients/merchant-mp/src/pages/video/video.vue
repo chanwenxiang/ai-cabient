@@ -238,7 +238,7 @@ function goBack() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--spacing-lg, 24rpx) var(--page-gutter, 24rpx) 48rpx;
+  padding: var(--spacing-lg, var(--gap-md)) var(--page-gutter, var(--gap-md)) 48rpx;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -268,11 +268,11 @@ function goBack() {
   display: block;
   margin-top: 12rpx;
   font-size: var(--font-size-body);
-  padding: 0 32rpx;
+  padding: 0 var(--gap-lg);
   line-height: 1.5;
 }
 .retry-link {
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   min-height: 88rpx;
   display: inline-flex;
   align-items: center;
@@ -287,11 +287,11 @@ function goBack() {
   font-size: var(--font-size-xs);
 }
 .meta.warn {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   color: var(--warning);
 }
 .tips {
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -307,11 +307,11 @@ function goBack() {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 16rpx;
-  margin-top: 24rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-md);
 }
 .clip-chip {
-  padding: 8rpx var(--page-gutter, 24rpx);
+  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-pill, 999rpx);
   border: 1rpx solid var(--card-border, #e2e8f0);
   background: var(--card-bg);

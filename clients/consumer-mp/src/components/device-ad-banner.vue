@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ad-banner {
-  margin: 12rpx var(--page-gutter, 24rpx) 0;
+  margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
   border-radius: var(--radius-panel);
   overflow: hidden;
   background: var(--color-border-subtle);
@@ -300,7 +300,7 @@ onBeforeUnmount(() => {
 }
 .ad-caption {
   display: block;
-  padding: 8rpx 16rpx 12rpx;
+  padding: var(--gap-xs) var(--gap-sm) 12rpx;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }

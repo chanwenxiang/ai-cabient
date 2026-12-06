@@ -44,7 +44,7 @@ onLoad((opts) => {
   background: var(--page-bg);
 }
 .empty {
-  padding: 96rpx 32rpx;
+  padding: 96rpx var(--gap-lg);
   text-align: center;
 }
 </style>

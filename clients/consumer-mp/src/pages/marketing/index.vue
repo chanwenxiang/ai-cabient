@@ -340,7 +340,7 @@ function remainText(end?: string) {
 }
 .page-body {
   /* 唯一水平边距：banner / 入口卡 / 底部操作同宽（勿用 CSS 变量，旧基础库可能整段 padding 失效） */
-  padding: 20rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: 20rpx var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   width: 100%;
 }
@@ -422,7 +422,7 @@ function remainText(end?: string) {
   align-items: center;
   justify-content: center;
   margin-top: 22rpx;
-  padding: 8rpx 18rpx;
+  padding: var(--gap-xs) 18rpx;
   min-height: 48rpx;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.2);
@@ -446,8 +446,8 @@ function remainText(end?: string) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 28rpx var(--page-gutter, 24rpx);
-  margin: 0 0 16rpx;
+  padding: 28rpx var(--page-gutter, var(--gap-md));
+  margin: 0 0 var(--gap-sm);
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
@@ -486,8 +486,8 @@ function remainText(end?: string) {
   color: var(--text-primary, #1b3027);
 }
 .campaign {
-  padding: 26rpx var(--page-gutter, 24rpx);
-  margin-bottom: 16rpx;
+  padding: 26rpx var(--page-gutter, var(--gap-md));
+  margin-bottom: var(--gap-sm);
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
@@ -523,7 +523,7 @@ function remainText(end?: string) {
 }
 .campaign-desc {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-muted, #849087);
   line-height: 1.5;
@@ -533,7 +533,7 @@ function remainText(end?: string) {
   justify-content: space-between;
   align-items: center;
   margin-top: 18rpx;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .campaign-time-wrap {
   display: flex;
@@ -575,12 +575,12 @@ function remainText(end?: string) {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 /* 按钮间距落在块级 view 上：页面 scoped 样式无法进入 app-button 组件内部，
    原先的 `.market-actions .app-btn + .app-btn { margin-top }` 是死规则（真机两按钮贴死实锤）。
    通栏/高度由 AppButton 自身 block 默认值统一（微信 88rpx 触控）。 */
 .market-btn-second {
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
 }
 </style>

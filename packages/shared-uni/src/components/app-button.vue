@@ -173,7 +173,7 @@ export default { name: 'AppButton' };
   color: var(--color-link, var(--brand, #0d9488));
   min-height: 64rpx;
   height: auto;
-  padding: 8rpx 12rpx;
+  padding: var(--gap-xs) 12rpx;
   box-shadow: none;
   font-weight: 600;
 }

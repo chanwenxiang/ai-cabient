@@ -426,7 +426,7 @@ function playVideo() {
 }
 .loading {
   text-align: center;
-  padding: 80rpx var(--page-gutter, 24rpx);
+  padding: 80rpx var(--page-gutter, var(--gap-md));
   color: var(--text-muted);
   font-size: var(--font-size-md);
 }
@@ -434,7 +434,7 @@ function playVideo() {
   background: linear-gradient(135deg, var(--brand-soft), var(--white));
   color: var(--text-primary, #14201b);
   border-radius: var(--radius-panel);
-  padding: 28rpx var(--page-gutter, 24rpx);
+  padding: 28rpx var(--page-gutter, var(--gap-md));
   margin-bottom: 20rpx;
   border: 1rpx solid var(--brand-soft, #d1fae5);
   text-align: center;
@@ -462,7 +462,7 @@ function playVideo() {
 }
 .status-amt {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-h1);
   font-weight: 700;
   /* 金额不用品牌色（2026-12-05 UI 审查）：本页金额统一中性深色，实收行才是主数字 */
@@ -472,8 +472,8 @@ function playVideo() {
 .section {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel);
-  padding: 24rpx;
-  margin-bottom: 16rpx;
+  padding: var(--gap-md);
+  margin-bottom: var(--gap-sm);
   border: 1rpx solid var(--color-border);
 }
 .section-title {
@@ -481,13 +481,13 @@ function playVideo() {
   font-size: var(--font-size-body);
   font-weight: 600;
   color: var(--text-primary, #0f172a);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .line {
   display: flex;
   align-items: flex-start;
-  padding: 16rpx 0;
-  gap: 16rpx;
+  padding: var(--gap-sm) 0;
+  gap: var(--gap-sm);
 }
 .line-thumb {
   width: 96rpx;
@@ -513,7 +513,7 @@ function playVideo() {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .line-name {
   flex: 1;
@@ -567,7 +567,7 @@ function playVideo() {
 .info-row {
   display: flex;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 10rpx 0;
   font-size: var(--font-size-body);
 }
@@ -590,8 +590,8 @@ function playVideo() {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16rpx;
-  margin-top: 8rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-xs);
 }
 .app-btn,
 .btn-outline {
@@ -606,7 +606,7 @@ function playVideo() {
   font-weight: 600;
   min-height: 88rpx;
   line-height: 1.2;
-  padding: 0 32rpx;
+  padding: 0 var(--gap-lg);
   margin: 0;
 }
 .btn-outline {
@@ -620,7 +620,7 @@ function playVideo() {
   border: none;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

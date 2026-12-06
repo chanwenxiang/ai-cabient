@@ -294,7 +294,7 @@ uni-button {
 /* 搜索框 / 筛选 chips（商户端页面逐页对齐用） */
 .ui-search {
   height: 88rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   display: flex;
   align-items: center;
   background: #f1f5f9;
@@ -305,9 +305,9 @@ uni-button {
 .ui-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   height: 60rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   border-radius: 999rpx;
   background: #f1f5f9;
   color: var(--color-text-secondary, #475569);

@@ -132,7 +132,7 @@ const emptyTip = computed(() => {
 .evidence-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-bottom: 20rpx;
 }
 .evidence-row.recap {
@@ -180,7 +180,7 @@ const emptyTip = computed(() => {
   width: 100%;
   min-height: 140rpx;
   height: auto;
-  padding: 24rpx 20rpx;
+  padding: var(--gap-md) 20rpx;
   box-sizing: border-box;
   border: 2rpx dashed var(--text-subtle, #cbd5e1);
   background: var(--page-bg, #ededed);
@@ -189,7 +189,7 @@ const emptyTip = computed(() => {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   text-align: center;
 }
 .evidence-empty-title {

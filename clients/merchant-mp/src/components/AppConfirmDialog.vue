@@ -90,7 +90,7 @@ const emit = defineEmits<{
 .confirm-card {
   width: 100%;
   max-width: 620rpx;
-  padding: 36rpx 32rpx 28rpx;
+  padding: 36rpx var(--gap-lg) 28rpx;
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   box-shadow: 0 24rpx 48rpx rgba(15, 23, 42, 0.18);
@@ -103,7 +103,7 @@ const emit = defineEmits<{
 }
 .confirm-body {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   color: var(--text-muted, #475569);
   font-size: var(--font-size-body);
   line-height: 1.55;
@@ -114,7 +114,7 @@ const emit = defineEmits<{
   align-items: flex-start;
   gap: 12rpx;
   margin-top: 20rpx;
-  padding: 16rpx 14rpx;
+  padding: var(--gap-sm) 14rpx;
   border-radius: var(--radius-control);
   background: var(--page-bg, #ededed);
   color: var(--text-muted, #334155);
@@ -128,8 +128,8 @@ const emit = defineEmits<{
 }
 .confirm-actions {
   display: flex;
-  gap: 16rpx;
-  margin-top: 32rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-lg);
 }
 .confirm-btn {
   flex: 1;

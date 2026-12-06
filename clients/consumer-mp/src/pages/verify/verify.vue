@@ -334,11 +334,11 @@ function goShop() {
 }
 .page-body {
   /* 2026-10-23 三页侧距统一走 --page-gutter token（help/member/verify 口径一致） */
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .hero {
-  padding: 16rpx 8rpx 24rpx;
+  padding: var(--gap-sm) var(--gap-xs) var(--gap-md);
 }
 .hero-title {
   font-size: var(--font-size-h2);
@@ -349,7 +349,7 @@ function goShop() {
 .hero-sub {
   font-size: var(--font-size-body);
   color: var(--text-subtle, #888);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   display: block;
 }
 .steps {
@@ -357,7 +357,7 @@ function goShop() {
   align-items: center;
   justify-content: center;
   margin: 0 0 20rpx;
-  padding: 24rpx 22rpx;
+  padding: var(--gap-md) 22rpx;
   border-radius: var(--radius-card);
   background: var(--page-bg, #ededed);
   border: 1rpx solid var(--color-border-subtle, #edf1ef);
@@ -366,7 +366,7 @@ function goShop() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .step-dot {
   width: 56rpx;
@@ -398,7 +398,7 @@ function goShop() {
   width: 120rpx;
   height: 4rpx;
   background: var(--card-border);
-  margin: 0 16rpx 28rpx;
+  margin: 0 var(--gap-sm) 28rpx;
 }
 .step-line.done {
   background: var(--brand);
@@ -406,7 +406,7 @@ function goShop() {
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
-  padding: 32rpx;
+  padding: var(--gap-lg);
   margin: 0;
   border: none;
   box-shadow: none;
@@ -465,7 +465,7 @@ function goShop() {
   font-size: var(--font-size-body);
   color: var(--text-muted, #666);
   margin-bottom: 12rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .input {
   width: 100%;
@@ -475,14 +475,14 @@ function goShop() {
   background: var(--page-bg, #ededed);
   border: 1rpx solid var(--card-border, #e8eeeb);
   border-radius: var(--radius-panel);
-  padding: 0 var(--page-gutter, 24rpx);
-  margin-bottom: 16rpx;
+  padding: 0 var(--page-gutter, var(--gap-md));
+  margin-bottom: var(--gap-sm);
   font-size: var(--font-size-lg);
   color: var(--color-text-primary);
   box-sizing: border-box;
 }
 .btn-stack > .app-btn + .app-btn {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .btn-hover {
   opacity: 0.85;
@@ -490,7 +490,7 @@ function goShop() {
 .err {
   color: var(--color-danger);
   font-size: var(--font-size-body);
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   display: block;
 }
 .status-row {
@@ -510,7 +510,7 @@ function goShop() {
 .hint {
   font-size: var(--font-size-caption);
   color: var(--text-subtle);
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   display: block;
   line-height: 1.5;
 }
@@ -521,7 +521,7 @@ function goShop() {
 }
 .done-card {
   text-align: center;
-  padding: 48rpx 32rpx;
+  padding: 48rpx var(--gap-lg);
 }
 /*
  * 微信支付分品牌标语容器（CB-067 规范 P6）：
@@ -529,14 +529,14 @@ function goShop() {
  * 不得与标题/描述贴在一起被读成一句话。
  */
 .done-score-slogan {
-  margin: 24rpx 0;
+  margin: var(--gap-md) 0;
   display: flex;
   justify-content: center;
 }
 .done-icon {
   font-size: 88rpx;
   display: block;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   color: var(--brand);
 }
 .done-title {
@@ -548,13 +548,13 @@ function goShop() {
 .done-desc {
   font-size: var(--font-size-body);
   color: var(--text-subtle, #888);
-  margin: 12rpx 0 16rpx;
+  margin: 12rpx 0 var(--gap-sm);
   display: block;
 }
 .done-meta {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   margin-bottom: 28rpx;
   font-size: var(--font-size-caption);
   color: var(--text-muted);

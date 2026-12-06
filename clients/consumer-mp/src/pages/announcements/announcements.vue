@@ -98,15 +98,15 @@ onShow(() => {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
-  padding: 80rpx var(--page-gutter, 24rpx);
+  gap: var(--gap-sm);
+  padding: 80rpx var(--page-gutter, var(--gap-md));
   color: var(--text-muted);
   font-size: var(--font-size-md);
 }
@@ -115,7 +115,7 @@ onShow(() => {
   text-align: center;
 }
 .retry {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   background: var(--brand);
   color: var(--white);
   border: none;
@@ -123,12 +123,12 @@ onShow(() => {
 .list {
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: 16rpx;
-  padding: 28rpx 28rpx 24rpx;
+  padding: 28rpx 28rpx var(--gap-md);
   box-shadow: none;
 }
 .card-hover {
@@ -144,7 +144,7 @@ onShow(() => {
 .tag {
   font-size: var(--font-size-sm);
   line-height: 1;
-  padding: 8rpx 12rpx;
+  padding: var(--gap-xs) 12rpx;
   border-radius: var(--radius-pill);
   font-weight: 600;
 }

@@ -81,26 +81,26 @@ onLoad((query) => {
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
-  padding: 32rpx 28rpx;
+  padding: var(--gap-lg) 28rpx;
   box-shadow: 0 8rpx 24rpx rgba(13, 148, 136, 0.06);
 }
 .state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   color: var(--text-muted);
 }
 .meta {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .tag {
   font-size: var(--font-size-sm);
   line-height: 1;
-  padding: 8rpx 12rpx;
+  padding: var(--gap-xs) 12rpx;
   border-radius: var(--radius-pill);
   font-weight: 600;
 }
@@ -122,7 +122,7 @@ onLoad((query) => {
   font-weight: 700;
   color: var(--brand-deep);
   line-height: 1.35;
-  margin-bottom: 24rpx;
+  margin-bottom: var(--gap-md);
 }
 .content {
   display: block;
@@ -133,7 +133,8 @@ onLoad((query) => {
   line-height: 1.75;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(24rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md))
+    calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

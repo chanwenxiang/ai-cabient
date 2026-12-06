@@ -163,7 +163,7 @@ watch(
   background: var(--card-bg, #fff);
   border-bottom: 1rpx solid var(--card-border, #e8eeea);
   /* 2026-10-28：tabs 与下方列表/内容贴在一起（此前无下边距），补下边距全局修复 */
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   box-sizing: border-box;
 }
 .wx-tabs--scroll {
@@ -199,7 +199,7 @@ watch(
 }
 .wx-tab-label {
   /* 2026-11-02 全局观感：标签从「纯文字」改胶囊，选中态给淡色底，比下划线更清晰 */
-  padding: 10rpx 24rpx;
+  padding: 10rpx var(--gap-md);
   border-radius: 999rpx;
   font-size: var(--font-size-lg, 30rpx);
   line-height: 1.2;
@@ -216,10 +216,10 @@ watch(
   color: var(--brand, #0d9488);
 }
 .wx-tab-badge {
-  margin-left: 8rpx;
+  margin-left: var(--gap-xs);
   min-width: 28rpx;
   height: 28rpx;
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
   border-radius: 28rpx;
   background: var(--danger, #b91c1c);
   color: #fff;

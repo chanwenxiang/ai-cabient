@@ -772,8 +772,8 @@ async function saveSettings() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
-  padding: 16rpx 0;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) 0;
   border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
 .velocity-row:last-child {
@@ -795,7 +795,7 @@ async function saveSettings() {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8rpx 16rpx;
+  gap: var(--gap-xs) var(--gap-sm);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
@@ -836,7 +836,7 @@ async function saveSettings() {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .title {
   font-size: var(--font-size-xl);
@@ -869,7 +869,7 @@ async function saveSettings() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 18rpx;
 }
 .meta-block {
@@ -877,7 +877,7 @@ async function saveSettings() {
   flex-direction: column;
   align-items: flex-start;
   margin-top: 10rpx;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .meta-line {
   display: block;
@@ -887,12 +887,12 @@ async function saveSettings() {
   margin-top: 0;
 }
 .meta-line + .meta-line {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .locked-banner {
   display: block;
   margin-top: 12rpx;
-  padding: 12rpx 16rpx;
+  padding: 12rpx var(--gap-sm);
   border-radius: var(--radius-control);
   background: #f5e7dd;
   color: var(--warning, #92400e);
@@ -900,7 +900,7 @@ async function saveSettings() {
   line-height: 1.4;
 }
 .meta-line.stock-warn {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .meta-line.stock-warn,
 .meta.stock-warn {
@@ -910,7 +910,7 @@ async function saveSettings() {
 .section {
   font-weight: 600;
   display: block;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .capture-tip {
   display: block;
@@ -925,7 +925,7 @@ async function saveSettings() {
 /* 柜机设置：显示名称 + 备注拼排两列 */
 .settings-grid {
   display: flex;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .settings-grid .field {
   flex: 1 1 0;
@@ -947,7 +947,7 @@ async function saveSettings() {
 .pref-row {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   font-size: var(--font-size-body);
   color: var(--brand);
 }
@@ -969,7 +969,7 @@ async function saveSettings() {
   background: #f1f5f9;
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-control, 12px);
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   margin: 0;
   font-size: var(--font-size-md);
   color: var(--text-primary, #0f172a);
@@ -992,7 +992,7 @@ async function saveSettings() {
 .goods-list {
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 12rpx;
 }
 .goods-row {
@@ -1001,7 +1001,7 @@ async function saveSettings() {
   gap: 20rpx;
   border: 1px solid var(--card-border, #e2e8f0);
   border-radius: 12rpx;
-  padding: 16rpx;
+  padding: var(--gap-sm);
   background: var(--white, #ffffff);
   box-sizing: border-box;
 }
@@ -1031,7 +1031,7 @@ async function saveSettings() {
 .goods-title-row {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   min-width: 0;
 }
 .goods-badge {
@@ -1060,7 +1060,7 @@ async function saveSettings() {
 }
 .action-row {
   display: flex;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 16px;
   width: 100%;
   box-sizing: border-box;
@@ -1077,8 +1077,8 @@ async function saveSettings() {
   max-width: none !important;
   margin: 0 !important;
   align-self: stretch !important;
-  padding-left: 16rpx !important;
-  padding-right: 16rpx !important;
+  padding-left: var(--gap-sm) !important;
+  padding-right: var(--gap-sm) !important;
   font-size: var(--font-size-md) !important;
   box-sizing: border-box !important;
 }
@@ -1086,7 +1086,7 @@ async function saveSettings() {
   color: var(--color-danger);
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 /* CB-050：KPI 条与快捷操作宫格 */
@@ -1113,7 +1113,7 @@ async function saveSettings() {
 .action-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 12rpx;
 }
 .action-cell {

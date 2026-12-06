@@ -295,13 +295,13 @@ function goBack() {
 
 <style scoped>
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
 }
 .card {
   background: #fff;
   border-radius: 16rpx;
-  padding: 24rpx;
-  margin-bottom: 24rpx;
+  padding: var(--gap-md);
+  margin-bottom: var(--gap-md);
 }
 .load-more {
   display: block;
@@ -309,12 +309,12 @@ function goBack() {
   color: var(--brand, #0d9488);
   font-size: var(--font-size-caption);
   font-weight: 600;
-  padding: 12rpx 0 8rpx;
+  padding: 12rpx 0 var(--gap-xs);
 }
 .head-card {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .title {
   font-size: 32rpx;
@@ -326,13 +326,13 @@ function goBack() {
 }
 .mode-tabs {
   display: flex;
-  gap: 16rpx;
-  margin-bottom: 24rpx;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-md);
 }
 .mode-tab {
   flex: 1;
   text-align: center;
-  padding: 16rpx 0;
+  padding: var(--gap-sm) 0;
   border-radius: 12rpx;
   background: #fff;
   font-size: 28rpx;
@@ -348,7 +348,7 @@ function goBack() {
 .record-card {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .record-head {
   display: flex;

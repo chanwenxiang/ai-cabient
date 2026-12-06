@@ -9,7 +9,7 @@
 .search-input {
   flex: 1;
   height: 64rpx;
-  padding: 0 var(--page-gutter, 24rpx);
+  padding: 0 var(--page-gutter, var(--gap-md));
   border-radius: 8rpx;
   background: var(--surface-muted);
   border: none;
@@ -46,7 +46,7 @@
 .state-wrap {
   flex: 1;
   /* 与订单卡片 margin 左右 24rpx 对齐，避免空态按钮比列表更窄 */
-  padding: 48rpx var(--page-gutter, 24rpx) 32rpx;
+  padding: 48rpx var(--page-gutter, var(--gap-md)) var(--gap-lg);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -58,10 +58,10 @@
 }
 .state-wrap.inline {
   flex: 0;
-  padding: 24rpx;
+  padding: var(--gap-md);
 }
 .state-wrap.compact {
-  padding: 32rpx var(--page-gutter, 24rpx);
+  padding: var(--gap-lg) var(--page-gutter, var(--gap-md));
 }
 /*
  * 块级按钮槽：.state-wrap 虽是 flex column 但**没有 gap**，两个 app-button 会零间距贴死
@@ -103,7 +103,7 @@
   letter-spacing: 1rpx;
 }
 .review-section {
-  padding: 8rpx var(--page-gutter, 24rpx) 0;
+  padding: var(--gap-xs) var(--page-gutter, var(--gap-md)) 0;
 }
 .review-card {
   display: flex;
@@ -186,8 +186,8 @@
   font-weight: 600;
 }
 .review-more {
-  margin-top: 8rpx;
-  padding: 16rpx 20rpx;
+  margin-top: var(--gap-xs);
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-panel);
   background: var(--surface-muted);
   color: var(--color-link-secondary);
@@ -201,14 +201,14 @@
   max-width: 100%;
   box-sizing: border-box;
   background: var(--card-bg);
-  padding: 8rpx var(--page-gutter, 24rpx) 12rpx;
+  padding: var(--gap-xs) var(--page-gutter, var(--gap-md)) 12rpx;
 }
 .filter-aux {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8rpx 28rpx;
-  padding: 8rpx 0 4rpx;
+  gap: var(--gap-xs) 28rpx;
+  padding: var(--gap-xs) 0 4rpx;
 }
 .aux-link {
   display: inline-flex;
@@ -216,7 +216,7 @@
   justify-content: center;
   min-width: 88rpx;
   min-height: 88rpx;
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
   box-sizing: border-box;
   font-size: 26rpx;
   color: var(--text-muted);
@@ -232,7 +232,7 @@
   box-sizing: border-box;
 }
 .order-card {
-  margin: 0 var(--page-gutter, 24rpx) 16rpx;
+  margin: 0 var(--page-gutter, var(--gap-md)) var(--gap-sm);
   padding: 26rpx 28rpx;
   border-radius: 16rpx;
   background: var(--card-bg);
@@ -243,7 +243,7 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .order-meta {
   min-width: 0;
@@ -322,7 +322,7 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .order-copy-main {
   flex: 1;
@@ -339,7 +339,7 @@
 .order-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   margin-top: 10rpx;
 }
 .order-tag {
@@ -392,7 +392,7 @@
   justify-content: space-between;
   align-items: center;
   margin-top: 18rpx;
-  padding-top: 16rpx;
+  padding-top: var(--gap-sm);
   border-top: 1rpx dashed var(--color-border-subtle);
 }
 .order-bottom-left {
@@ -420,7 +420,7 @@
   color: var(--color-warning);
 }
 .load-more {
-  padding: 20rpx 0 8rpx;
+  padding: 20rpx 0 var(--gap-xs);
   text-align: center;
   font-size: var(--font-size-caption);
   color: var(--text-subtle);
@@ -430,7 +430,7 @@
 }
 .list-foot {
   /* 原生 tabBar 不占页面视口，不需要为它预留 160rpx；与同为标签页的「我的」同一口径 */
-  padding: 28rpx var(--page-gutter, 24rpx) calc(24rpx + env(safe-area-inset-bottom));
+  padding: 28rpx var(--page-gutter, var(--gap-md)) calc(var(--gap-md) + env(safe-area-inset-bottom));
   text-align: center;
 }
 .foot-link {

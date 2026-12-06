@@ -49,7 +49,7 @@
 
 | 阶 | admin | mp（theme.css） |
 |----|-------|-----------------|
-| 间距 | `--space-1..8` = 4/8/12/16/20/24/32/40px | `--gap-xs/sm/md/lg` = 8/16/24/32rpx |
+| 间距 | `--space-1..8` = 4/8/12/16/20/24/32/40px（令牌已定义；存量 856 处裸 px 待逐页迁） | `--gap-xs/sm/md/lg` = 8/16/24/32rpx（2026-12-06 已迁 983 处，裸 rpx 归零；`check:ui-spacing-ratchet` 钉住） |
 | 圆角 | `--admin-radius-card/-control/-dialog` = 10/8/12px（收口双档并存） | `--radius-card/control/dialog` = 24/16/32rpx |
 | 阴影 | `--shadow-card/-dropdown/-modal` 三档递进 | 两档弱化（mp 阴影宜轻） |
 

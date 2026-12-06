@@ -5,12 +5,12 @@
   overflow-x: hidden;
 }
 .page-body {
-  padding: 16rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--gap-lg) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   width: 100%;
 }
 .intro {
-  margin: 0 0 16rpx;
+  margin: 0 0 var(--gap-sm);
 }
 .intro-title {
   display: block;
@@ -20,14 +20,14 @@
 }
 .intro-desc {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--text-muted);
 }
 .period-card {
   margin: 0 0 12rpx;
-  padding: 16rpx 20rpx 12rpx;
+  padding: var(--gap-sm) 20rpx 12rpx;
   width: 100%;
   background: var(--card-bg, #ffffff);
   border: 1rpx solid var(--brand-mist);
@@ -39,12 +39,12 @@
 }
 .report-dims {
   display: flex;
-  gap: 8rpx;
-  margin: 8rpx 0 16rpx;
+  gap: var(--gap-xs);
+  margin: var(--gap-xs) 0 var(--gap-sm);
 }
 .aux-link {
   position: relative;
-  padding: 8rpx 16rpx 8rpx 0;
+  padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
   font-size: var(--font-size-sm);
   color: var(--text-muted, #475569);
 }
@@ -58,14 +58,14 @@
   font-weight: 600;
 }
 .cabinet-pick {
-  margin-top: 16rpx;
-  padding: 16rpx 20rpx;
+  margin-top: var(--gap-sm);
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-control);
   background: var(--brand-soft);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   box-sizing: border-box;
   width: 100%;
 }
@@ -90,7 +90,7 @@
 }
 .card {
   margin: 0 0 12rpx;
-  padding: 24rpx;
+  padding: var(--gap-md);
   width: 100%;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel, 18rpx);
@@ -105,13 +105,13 @@
 }
 .report-dims {
   display: flex;
-  gap: 8rpx;
-  margin: 8rpx 0 16rpx;
+  gap: var(--gap-xs);
+  margin: var(--gap-xs) 0 var(--gap-sm);
 }
 .chart-block {
-  margin-top: 8rpx;
-  margin-bottom: 8rpx;
-  padding: 16rpx 0;
+  margin-top: var(--gap-xs);
+  margin-bottom: var(--gap-xs);
+  padding: var(--gap-sm) 0;
   box-sizing: border-box;
 }
 .chart-title {
@@ -126,7 +126,7 @@
   margin-bottom: 12rpx;
 }
 .chart-metric {
-  padding: 6rpx 8rpx 6rpx 0;
+  padding: 6rpx var(--gap-xs) 6rpx 0;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
@@ -139,7 +139,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   padding: 22rpx 0;
   border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
   box-sizing: border-box;
@@ -175,7 +175,7 @@
 }
 .empty {
   text-align: center;
-  padding: 40rpx 8rpx;
+  padding: 40rpx var(--gap-xs);
   color: var(--text-subtle);
 }
 .list-cap {
@@ -186,7 +186,7 @@
   font-size: var(--font-size-caption);
 }
 .actions {
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   width: 100%;
 }
 
@@ -199,7 +199,7 @@
   /* MA-157：height 已显式（60+伪元素 56=116 可证），唯独横向无量可算；补 min-width 让判据成立，
      实测本行宽 50px 已达标，此值只做下限兜底。 */
   min-width: 88rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   border-radius: 999rpx;
   background: #f1f5f9;
   font-size: 26rpx;

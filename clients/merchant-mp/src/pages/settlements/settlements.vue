@@ -539,14 +539,14 @@ function onExport() {
 .period-card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel);
-  padding: 16rpx 20rpx 18rpx;
+  padding: var(--gap-sm) 20rpx 18rpx;
   margin-bottom: 20rpx;
 }
 .date-bar {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   overflow: hidden;
   max-height: 96rpx;
   position: relative;
@@ -555,7 +555,7 @@ function onExport() {
 .date-chip {
   min-width: 220rpx;
   height: 56rpx;
-  padding: 0 16rpx;
+  padding: 0 var(--gap-sm);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -583,7 +583,7 @@ function onExport() {
   /* MA-157：本页原先无任何 padding，纵向热区实测 43.1px、横向 33px 双双不达标。
      padding 对齐 orders 页（实测同配方纵向 51.1px），横向用 min-width 而非负 inset——
      负 inset 会和相邻可点元素热区重叠。 */
-  padding: 8rpx 4rpx;
+  padding: var(--gap-xs) 4rpx;
   min-width: 88rpx;
   min-height: 32rpx;
   text-align: center;
@@ -603,12 +603,12 @@ function onExport() {
   background: var(--card-bg, #ffffff);
   border: none;
   border-radius: var(--radius-panel);
-  padding: 28rpx 30rpx 24rpx;
+  padding: 28rpx 30rpx var(--gap-md);
   margin-bottom: 20rpx;
 }
 .hero {
   text-align: center;
-  padding-bottom: 24rpx;
+  padding-bottom: var(--gap-md);
   margin-bottom: 20rpx;
   border-bottom: 1rpx solid var(--color-border);
 }
@@ -632,7 +632,7 @@ function onExport() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
@@ -666,7 +666,7 @@ function onExport() {
   font-variant-numeric: tabular-nums;
 }
 .fail-strip {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   padding: 12rpx 14rpx;
   border-radius: var(--radius-tag);
   background: var(--danger-soft);
@@ -674,8 +674,8 @@ function onExport() {
   font-size: var(--font-size-sm);
 }
 .banner-err {
-  margin-bottom: 16rpx;
-  padding: 16rpx 20rpx;
+  margin-bottom: var(--gap-sm);
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-control);
   background: var(--danger-soft);
   color: var(--color-danger);
@@ -690,7 +690,7 @@ function onExport() {
 }
 .section-warn {
   margin-bottom: 12rpx;
-  padding: 12rpx 16rpx;
+  padding: 12rpx var(--gap-sm);
   border-radius: var(--radius-tag);
   background: var(--warning-soft);
   color: var(--accent-orange);
@@ -699,13 +699,13 @@ function onExport() {
 .section {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel);
-  padding: 24rpx;
+  padding: var(--gap-md);
   margin-bottom: 20rpx;
 }
 .section-title {
   font-size: var(--font-size-md);
   font-weight: 600;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
   display: block;
 }
 .ledger-row {
@@ -720,7 +720,7 @@ function onExport() {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .ledger-title-wrap {
   min-width: 0;
@@ -748,14 +748,14 @@ function onExport() {
 }
 .ledger-time {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
 .meta-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   margin-top: 12rpx;
 }
 .meta-pill {
@@ -767,7 +767,7 @@ function onExport() {
 }
 .device-fail {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--color-danger);
   font-weight: 600;
@@ -775,7 +775,7 @@ function onExport() {
 .loading-inline {
   font-size: var(--font-size-caption);
   color: var(--text-subtle);
-  padding: 24rpx 0;
+  padding: var(--gap-md) 0;
   text-align: center;
 }
 .actions {
@@ -785,7 +785,7 @@ function onExport() {
   align-items: stretch;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

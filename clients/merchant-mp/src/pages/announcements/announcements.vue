@@ -91,7 +91,7 @@ onPullDownRefresh(async () => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   color: var(--text-muted);
 }
 .item-hover {
@@ -106,7 +106,7 @@ onPullDownRefresh(async () => {
 .tag {
   font-size: var(--font-size-sm);
   line-height: 1;
-  padding: 8rpx 12rpx;
+  padding: var(--gap-xs) 12rpx;
   border-radius: var(--radius-pill);
   font-weight: 600;
 }
@@ -125,7 +125,7 @@ onPullDownRefresh(async () => {
   line-height: 1;
   padding: 6rpx 10rpx;
   border-radius: var(--radius-pill);
-  margin-left: 8rpx;
+  margin-left: var(--gap-xs);
 }
 .time {
   margin-left: auto;
@@ -148,7 +148,7 @@ onPullDownRefresh(async () => {
 }
 .action {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   font-size: var(--font-size-caption);
   color: var(--brand);
   font-weight: 600;
@@ -156,7 +156,7 @@ onPullDownRefresh(async () => {
   min-width: 140rpx;
 }
 .page-body {
-  padding: 0 0 calc(24rpx + env(safe-area-inset-bottom));
+  padding: 0 0 calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

@@ -174,7 +174,7 @@ function goPoints() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .balance-bar {
@@ -182,7 +182,7 @@ function goPoints() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   padding: 26rpx 28rpx;
   border-radius: var(--radius-card);
   color: var(--text-primary, #14201b);
@@ -217,9 +217,9 @@ function goPoints() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 20rpx;
-  padding: 24rpx;
+  padding: var(--gap-md);
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
 }

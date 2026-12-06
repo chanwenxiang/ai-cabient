@@ -577,7 +577,7 @@ function previewEvidence(img: FileAttachmentDto) {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  margin: 24rpx var(--page-gutter, 24rpx) 0;
+  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
   padding: 30rpx;
   border-radius: var(--radius-card);
   background: linear-gradient(135deg, var(--brand-soft, #e8f5e9), var(--white));
@@ -628,7 +628,7 @@ function previewEvidence(img: FileAttachmentDto) {
   text-overflow: ellipsis;
 }
 .card {
-  margin: 20rpx var(--page-gutter, 24rpx) 0;
+  margin: 20rpx var(--page-gutter, var(--gap-md)) 0;
   padding: 28rpx;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
@@ -636,7 +636,7 @@ function previewEvidence(img: FileAttachmentDto) {
 }
 .tl-row {
   display: flex;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 18rpx;
 }
 .tl-dot {
@@ -697,7 +697,7 @@ function previewEvidence(img: FileAttachmentDto) {
 .evidence-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .evidence-img {
   width: 160rpx;
@@ -710,7 +710,7 @@ function previewEvidence(img: FileAttachmentDto) {
   font-size: var(--font-size-body);
   color: var(--text-muted, #334155);
   line-height: 1.4;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -719,7 +719,7 @@ function previewEvidence(img: FileAttachmentDto) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 24rpx;
+  gap: var(--gap-md);
   padding: 10rpx 0;
 }
 .info-label {
@@ -757,14 +757,14 @@ function previewEvidence(img: FileAttachmentDto) {
 .empty-lines {
   font-size: var(--font-size-body);
   color: var(--text-subtle);
-  padding: 8rpx 0;
+  padding: var(--gap-xs) 0;
 }
 .bill-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 16rpx;
-  padding-top: 16rpx;
+  margin-top: var(--gap-sm);
+  padding-top: var(--gap-sm);
   border-top: 1rpx solid var(--color-border);
 }
 .bill-label {
@@ -784,11 +784,11 @@ function previewEvidence(img: FileAttachmentDto) {
   color: var(--text-muted);
 }
 .actions {
-  padding: 28rpx var(--page-gutter, 24rpx) 8rpx;
+  padding: 28rpx var(--page-gutter, var(--gap-md)) var(--gap-xs);
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .app-btn,
 .btn-ghost {
@@ -823,7 +823,7 @@ function previewEvidence(img: FileAttachmentDto) {
   align-items: center;
   justify-content: center;
   min-height: 88rpx;
-  padding: 12rpx 0 8rpx;
+  padding: 12rpx 0 var(--gap-xs);
   font-size: var(--font-size-body);
   color: var(--color-link);
 }

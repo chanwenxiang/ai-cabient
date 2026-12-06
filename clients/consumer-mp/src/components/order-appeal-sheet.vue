@@ -183,13 +183,13 @@ function onReasonInput(e: unknown) {
 }
 .order-appeal-panel.surface-order-detail {
   border-radius: var(--radius-card) 24rpx 0 0;
-  padding: 32rpx 28rpx calc(32rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-lg) 28rpx calc(var(--gap-lg) + env(safe-area-inset-bottom));
 }
 .order-appeal-panel.surface-result {
   max-width: 520px;
   margin: 0 auto;
   border-radius: var(--radius-card) 30rpx 0 0;
-  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-lg) var(--gap-lg) calc(var(--gap-lg) + env(safe-area-inset-bottom));
 }
 .order-appeal-title {
   font-size: var(--font-size-h3);
@@ -211,13 +211,13 @@ function onReasonInput(e: unknown) {
 .order-appeal-sub.surface-result {
   font-size: var(--font-size-body);
   text-align: center;
-  margin: 12rpx 0 24rpx;
+  margin: 12rpx 0 var(--gap-md);
 }
 .chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .reason-chip {
   padding: 10rpx 18rpx;
@@ -236,13 +236,13 @@ function onReasonInput(e: unknown) {
   display: block;
   font-size: var(--font-size-caption);
   color: var(--text-muted);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .field-label-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .field-label-row .field-label {
   margin-bottom: 0;
@@ -262,7 +262,7 @@ function onReasonInput(e: unknown) {
 .order-appeal-input.surface-order-detail {
   min-height: 140rpx;
   background: var(--page-bg, #ededed);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .order-appeal-input.surface-result {
   min-height: 180rpx;
@@ -286,7 +286,7 @@ function onReasonInput(e: unknown) {
 .evidence-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .surface-result .evidence-row {
   gap: 14rpx;
@@ -386,10 +386,10 @@ function onReasonInput(e: unknown) {
 }
 .order-appeal-cancel.surface-order-detail {
   margin-top: 20rpx;
-  padding: 8rpx;
+  padding: var(--gap-xs);
 }
 .order-appeal-cancel.surface-result {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   padding: 12rpx;
 }
 </style>

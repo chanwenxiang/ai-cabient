@@ -116,20 +116,20 @@ async function onAuthorize() {
   background: var(--bg-page, #f5f6f8);
 }
 .page-body {
-  padding: 32rpx;
+  padding: var(--gap-lg);
 }
 .intro-card {
   background: var(--bg-card, #fff);
   border-radius: 20rpx;
-  padding: 32rpx;
-  margin-bottom: 32rpx;
+  padding: var(--gap-lg);
+  margin-bottom: var(--gap-lg);
 }
 .intro-title {
   display: block;
   font-size: 34rpx;
   font-weight: 600;
   color: var(--text-primary, #1a1a1a);
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
 }
 .intro-desc {
   display: block;
@@ -148,7 +148,7 @@ async function onAuthorize() {
 }
 .hint {
   display: block;
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   font-size: 26rpx;
   color: var(--text-danger, #d4380d);
   line-height: 1.6;

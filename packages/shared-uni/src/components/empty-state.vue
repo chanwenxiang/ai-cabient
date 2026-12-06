@@ -95,15 +95,15 @@ export default { name: 'EmptyState' };
   max-width: 100%;
   box-sizing: border-box;
   text-align: center;
-  padding: 64rpx 0 24rpx;
+  padding: 64rpx 0 var(--gap-md);
 }
 .empty-state.compact {
-  padding: 40rpx 0 16rpx;
+  padding: 40rpx 0 var(--gap-sm);
 }
 .empty-icon {
   width: 88rpx;
   height: 88rpx;
-  margin: 0 auto 16rpx;
+  margin: 0 auto var(--gap-sm);
   border-radius: 50%;
   background: var(--brand-soft, #f0fdfa);
   color: var(--brand, #0d9488);
@@ -193,17 +193,17 @@ export default { name: 'EmptyState' };
   line-height: 1.5;
   text-align: center;
   align-self: center;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
 }
 .empty-actions {
   margin-top: 28rpx;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
 }
 </style>

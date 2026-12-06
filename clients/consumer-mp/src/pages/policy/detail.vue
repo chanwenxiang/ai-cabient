@@ -326,13 +326,13 @@ onLoad((query) => {
   background: var(--card-bg, #ffffff);
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .policy-card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
-  padding: 32rpx 28rpx;
+  padding: var(--gap-lg) 28rpx;
   box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
 }
 .policy-updated {
@@ -362,7 +362,7 @@ onLoad((query) => {
 }
 .related {
   margin-top: 12rpx;
-  padding-top: 24rpx;
+  padding-top: var(--gap-md);
   border-top: 1rpx solid var(--color-border-subtle);
 }
 .related-title {
@@ -380,7 +380,7 @@ onLoad((query) => {
 .related-link {
   font-size: var(--font-size-caption);
   color: var(--brand);
-  padding: 8rpx 16rpx;
+  padding: var(--gap-xs) var(--gap-sm);
   border-radius: var(--radius-pill);
   background: var(--brand-soft);
 }
@@ -391,13 +391,13 @@ onLoad((query) => {
 }
 .related-link.help {
   display: inline-block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   background: transparent;
   padding: 0;
 }
 .related-hint {
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }

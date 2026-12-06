@@ -223,7 +223,7 @@ uni-page-body::-webkit-scrollbar {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 12rpx 0;
   font-size: 26rpx;
 }
@@ -244,14 +244,14 @@ uni-page-body::-webkit-scrollbar {
   font-size: 32rpx;
   font-weight: 650;
   color: var(--text-primary);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .empty-desc {
   display: block;
   font-size: 26rpx;
   color: var(--text-muted);
   line-height: 1.45;
-  margin-bottom: 24rpx;
+  margin-bottom: var(--gap-md);
 }
 
 button::after {
@@ -274,7 +274,7 @@ input {
   height: 88rpx;
   font-size: 28rpx;
   line-height: 1.4;
-  padding: 0 var(--page-gutter, 24rpx);
+  padding: 0 var(--page-gutter, var(--gap-md));
 }
 
 /*
@@ -284,8 +284,8 @@ input {
 .card {
   background: var(--white);
   border-radius: var(--radius-card);
-  padding: 24rpx;
-  margin: 0 0 16rpx;
+  padding: var(--gap-md);
+  margin: 0 0 var(--gap-sm);
   width: auto;
   max-width: 100%;
   box-sizing: border-box;
@@ -294,13 +294,13 @@ input {
 }
 
 .wx-cells {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   background: #fff;
   overflow: hidden;
 }
 .wx-cell {
   position: relative;
-  padding: 32rpx;
+  padding: var(--gap-lg);
   background: #fff;
   box-sizing: border-box;
 }
@@ -328,7 +328,7 @@ input {
 
 .page-body {
   /* 2026-10-28：补顶部留白——此前仅有左右 gutter，内容直接贴住导航栏/筛选区（与 .page 的 24rpx 对齐） */
-  padding: 24rpx var(--page-gutter, 24rpx) 0;
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
   box-sizing: border-box;
 }
 
@@ -426,7 +426,7 @@ input {
 .footer-actions > button + button,
 .error-card > uni-button + uni-button,
 .error-card > button + button {
-  margin-top: 16rpx !important;
+  margin-top: var(--gap-sm) !important;
 }
 
 .action-row > .app-btn,
@@ -438,22 +438,22 @@ input {
   max-width: none;
   margin: 0;
   align-self: stretch;
-  padding-left: 16rpx;
-  padding-right: 16rpx;
+  padding-left: var(--gap-sm);
+  padding-right: var(--gap-sm);
 }
 
 .empty-actions {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   width: 100%;
 }
 
 .empty-actions > .app-btn + .app-btn,
 .empty-actions > uni-button + uni-button,
 .empty-actions > button + button {
-  margin-top: 24rpx !important;
+  margin-top: var(--gap-md) !important;
 }
 
 button,

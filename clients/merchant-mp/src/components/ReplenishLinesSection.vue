@@ -188,7 +188,7 @@ function recapSecondary(line: Line) {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin: 28rpx 0 14rpx;
 }
 .section-heading-main {
@@ -240,7 +240,7 @@ function recapSecondary(line: Line) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 12rpx 16rpx;
+  gap: 12rpx var(--gap-sm);
 }
 .product-thumb-img {
   width: 56rpx;
@@ -279,7 +279,7 @@ function recapSecondary(line: Line) {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  padding: 4rpx 8rpx;
+  padding: 4rpx var(--gap-xs);
   border-radius: var(--radius-pill);
   background: var(--brand-soft);
 }
@@ -368,7 +368,7 @@ function recapSecondary(line: Line) {
   font-size: var(--font-size-xs, 20rpx);
 }
 .empty.small {
-  padding: 24rpx 0;
+  padding: var(--gap-md) 0;
   text-align: center;
   color: var(--text-muted);
   font-size: var(--font-size-sm);

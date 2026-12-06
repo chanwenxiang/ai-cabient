@@ -537,7 +537,7 @@ async function onLogout() {
 }
 .hint {
   display: block;
-  margin: 8rpx 0 20rpx;
+  margin: var(--gap-xs) 0 20rpx;
   font-size: var(--font-size-caption);
   color: var(--text-muted);
 }
@@ -552,15 +552,15 @@ async function onLogout() {
   background: #f1f5f9;
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-control, 12px);
-  padding: 0 24rpx;
-  margin-bottom: 16rpx;
+  padding: 0 var(--gap-md);
+  margin-bottom: var(--gap-sm);
   font-size: var(--font-size-md);
   color: var(--text-primary, #0f172a);
 }
 .dialog-actions {
   display: flex;
-  gap: 16rpx;
-  margin-top: 8rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-xs);
 }
 .btn {
   flex: 1;
@@ -584,15 +584,15 @@ async function onLogout() {
 
 .page {
   min-height: 100%;
-  padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   background: var(--page-bg, #ededed);
 }
 .profile-cell {
   display: flex;
   align-items: center;
-  gap: 24rpx;
-  margin: 0 0 16rpx;
-  padding: 32rpx 32rpx 36rpx;
+  gap: var(--gap-md);
+  margin: 0 0 var(--gap-sm);
+  padding: var(--gap-lg) var(--gap-lg) 36rpx;
   background: #ffffff;
   box-sizing: border-box;
 }
@@ -630,7 +630,7 @@ async function onLogout() {
   font-size: 26rpx;
   color: #888888;
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -656,7 +656,7 @@ async function onLogout() {
    *    只剩相邻两张 menu-list 贴在一起。
    * 两条路径都会产生「两张卡片黏成一块」，所以间距放在**卡片**上而不是标签上。
    */
-  margin: 0 var(--page-gutter, 24rpx) 16rpx;
+  margin: 0 var(--page-gutter, var(--gap-md)) var(--gap-sm);
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-control);
   overflow: hidden;
@@ -722,7 +722,7 @@ async function onLogout() {
   width: 0.55em;
   height: 0.55em;
   font-size: var(--font-size-md);
-  margin-left: 8rpx;
+  margin-left: var(--gap-xs);
 }
 .danger {
   color: var(--color-danger);
@@ -748,13 +748,13 @@ async function onLogout() {
   display: flex;
   flex-direction: column;
   gap: 12rpx;
-  margin: 16rpx 0;
+  margin: var(--gap-sm) 0;
 }
 .org-cell {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20rpx var(--page-gutter, 24rpx);
+  padding: 20rpx var(--page-gutter, var(--gap-md));
   border: 1rpx solid var(--color-border, #ebeef5);
   border-radius: 12rpx;
 }

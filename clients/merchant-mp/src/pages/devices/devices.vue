@@ -439,7 +439,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 
 .devices-page {
   padding: 0;
-  padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   min-height: 100%;
   background: var(--page-tint, #f0fdfa);
   box-sizing: border-box;
@@ -452,7 +452,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   display: flex;
   align-items: stretch;
   background: var(--card-bg, #ffffff);
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
   border-bottom: 1rpx solid var(--color-border-subtle, #e2e8f0);
 }
 .tool-item {
@@ -490,7 +490,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   bottom: 0;
   width: 64rpx;
   height: 6rpx;
-  margin-left: -32rpx;
+  margin-left: -var(--gap-lg);
   border-radius: 6rpx;
   background: var(--brand, #0d9488);
 }
@@ -504,8 +504,8 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 /* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
 .devices-page > .card,
 .devices-page .device-card {
-  margin-left: var(--page-gutter, 24rpx);
-  margin-right: var(--page-gutter, 24rpx);
+  margin-left: var(--page-gutter, var(--gap-md));
+  margin-right: var(--page-gutter, var(--gap-md));
   width: auto;
   max-width: none;
   box-sizing: border-box;
@@ -526,13 +526,13 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 /* 2026-11-10：状态标签并进名称行后不再独占右侧竖列，横向并排、整体靠右 */
 .device-tags {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   flex: 0 0 auto;
 }
 .tag {
@@ -635,7 +635,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   z-index: 5;
   isolation: isolate;
   background: var(--page-bg, #ededed);
-  padding: 16rpx var(--page-gutter, 24rpx) 12rpx;
+  padding: var(--gap-sm) var(--page-gutter, var(--gap-md)) 12rpx;
 }
 .search {
   /* 对齐 ui-search：高 88rpx、20rpx 圆角、浅灰底（原来 72rpx/8rpx/白底，显得单薄） */
@@ -667,7 +667,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .device-left {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   flex: 1;
   min-width: 0;
 }
@@ -722,7 +722,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .name-row {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   max-width: 100%;
 }
 .name-row .name {
@@ -751,13 +751,13 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   display: flex;
   align-items: flex-end;
   gap: 12rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .stat-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8rpx 12rpx;
+  gap: var(--gap-xs) 12rpx;
   /* 与 .nav-link 抢宽度：可压缩，否则长 chips 会把导航顶出卡片 */
   flex: 1;
   min-width: 0;

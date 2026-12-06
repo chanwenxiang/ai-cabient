@@ -143,9 +143,9 @@ export default {
   z-index: 5;
   isolation: isolate;
   background: var(--card-bg);
-  padding: 16rpx var(--page-gutter);
-  padding-bottom: calc(16rpx + constant(safe-area-inset-bottom));
-  padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--page-gutter);
+  padding-bottom: calc(var(--gap-sm) + constant(safe-area-inset-bottom));
+  padding-bottom: calc(var(--gap-sm) + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -166,13 +166,13 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   min-width: 0;
 }
 .cart-info {
   flex: 1;
   min-width: 0;
-  padding-right: 8rpx;
+  padding-right: var(--gap-xs);
 }
 .cart-hint {
   display: block;
@@ -218,7 +218,7 @@ export default {
   right: -8rpx;
   min-width: 32rpx;
   height: 32rpx;
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
   border-radius: var(--radius-panel);
   background: var(--brand);
   color: var(--white);
@@ -289,7 +289,7 @@ export default {
   border-radius: var(--radius-pill);
 }
 .shopping-guidance {
-  padding: 16rpx 20rpx;
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-panel);
   background: var(--surface-muted);
   color: var(--text-muted);
@@ -301,7 +301,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   min-width: 0;
   flex-wrap: nowrap;
 }
@@ -330,7 +330,7 @@ export default {
 }
 .cart-help-btn {
   margin: 0;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   min-width: 88rpx;
   min-height: 88rpx;
   height: 88rpx;
@@ -363,7 +363,7 @@ export default {
   border: none;
 }
 .cart-status-chip {
-  padding: 0 32rpx;
+  padding: 0 var(--gap-lg);
   min-height: 88rpx;
   line-height: 88rpx;
   border-radius: var(--radius-pill);

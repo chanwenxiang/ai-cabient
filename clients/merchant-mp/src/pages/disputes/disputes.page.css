@@ -24,8 +24,8 @@
 .card {
   background: var(--card-bg);
   border-radius: var(--radius-panel);
-  padding: 24rpx var(--page-gutter, 24rpx) 20rpx;
-  margin-bottom: 16rpx;
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) 20rpx;
+  margin-bottom: var(--gap-sm);
   border: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -36,7 +36,7 @@
 .card-head {
   display: flex;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .card-title {
   flex: 1;
@@ -74,7 +74,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8rpx 16rpx;
+  gap: var(--gap-xs) var(--gap-sm);
   margin-top: 12rpx;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
@@ -102,7 +102,7 @@
 .card-amount-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 8rpx 20rpx;
+  gap: var(--gap-xs) 20rpx;
   margin-top: 12rpx;
   font-size: var(--font-size-caption);
   color: var(--brand);
@@ -125,8 +125,8 @@
 .card-foot {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  margin-top: 16rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
   padding-top: 14rpx;
   border-top: 1rpx solid var(--brand-mist);
 }
@@ -151,7 +151,7 @@
   min-width: 88rpx;
   min-height: 48rpx;
   text-align: center;
-  padding: 8rpx 22rpx;
+  padding: var(--gap-xs) 22rpx;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -172,7 +172,7 @@
   text-align: center;
   color: var(--text-subtle);
   font-size: var(--font-size-sm);
-  padding: 8rpx 0 24rpx;
+  padding: var(--gap-xs) 0 var(--gap-md);
 }
 .load-more {
   display: block;
@@ -180,7 +180,7 @@
   color: var(--brand, #0d9488);
   font-size: var(--font-size-caption);
   font-weight: 600;
-  padding: 20rpx 0 8rpx;
+  padding: 20rpx 0 var(--gap-xs);
 }
 .detail-title {
   font-size: var(--font-size-xl);
@@ -203,7 +203,7 @@
      flex-basis 0 会在内容矮时把 scroll-view 压成 0 高整块消失 */
   flex: 1 1 auto;
   min-height: 0;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .detail-rows {
   border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
@@ -270,7 +270,7 @@
   margin-top: 20rpx;
 }
 .suggest-block {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .suggest-row {
   margin-top: 12rpx;
@@ -281,7 +281,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .suggest-name {
   flex: 1;
@@ -312,7 +312,7 @@
 }
 .resolution-sub {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-subtle, #64748b);
 }
@@ -325,7 +325,7 @@
 .evidence-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   margin-top: 12rpx;
 }
 .evidence-img {
@@ -335,6 +335,6 @@
   background: var(--color-border-subtle, #f1f5f9);
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }

@@ -378,7 +378,7 @@ async function savePrice(p: MerchantSkuPricing) {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 
 .toolbar-main {
@@ -399,7 +399,7 @@ async function savePrice(p: MerchantSkuPricing) {
   white-space: nowrap;
   flex-shrink: 0;
   margin: 0;
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   background: var(--brand-soft);
   color: var(--brand);
@@ -433,8 +433,8 @@ async function savePrice(p: MerchantSkuPricing) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
-  padding: 16rpx 0;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) 0;
   border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
 .history-row:last-child {
@@ -476,18 +476,18 @@ async function savePrice(p: MerchantSkuPricing) {
 .warn {
   color: var(--warning, #d97706);
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .tip {
   color: var(--brand, #0d9488);
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 24rpx;
+  gap: var(--gap-md);
 }
 .row-main {
   flex: 1;
@@ -531,7 +531,7 @@ async function savePrice(p: MerchantSkuPricing) {
   gap: 4rpx;
   margin-top: 10rpx;
   height: 64rpx;
-  padding: 0 16rpx;
+  padding: 0 var(--gap-sm);
   border-radius: 999rpx;
   background: var(--page-bg, #ededed);
   border: 1rpx solid var(--color-border);
@@ -560,14 +560,14 @@ async function savePrice(p: MerchantSkuPricing) {
 }
 .price-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: 20rpx;
   color: var(--text-subtle);
   line-height: 1.3;
 }
 .banner-err {
   margin: 0 0 12rpx;
-  padding: 16rpx 20rpx;
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-control);
   background: #f9eded;
   color: var(--color-danger);
@@ -584,7 +584,7 @@ async function savePrice(p: MerchantSkuPricing) {
   color: var(--color-danger);
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 /* 调价历史弹层（AppSheet bodyScroll=false）：列表滚动区，flex 列内占满剩余高度可滚动 */

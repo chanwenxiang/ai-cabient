@@ -871,7 +871,7 @@ function goHelp() {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  margin: 24rpx var(--page-gutter, 24rpx) 0;
+  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
   padding: 30rpx;
   border-radius: var(--radius-card);
   background: linear-gradient(135deg, var(--brand-soft, #e8f5e9), var(--white));
@@ -932,7 +932,7 @@ function goHelp() {
 }
 .amount-card {
   text-align: center;
-  margin: 20rpx var(--page-gutter, 24rpx) 18rpx;
+  margin: 20rpx var(--page-gutter, var(--gap-md)) 18rpx;
   padding: 34rpx;
   border-radius: var(--radius-card);
   box-shadow: none;
@@ -1008,7 +1008,7 @@ function goHelp() {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 18rpx 0;
   border-bottom: 1px solid var(--color-border-subtle, #f1f5f9);
 }
@@ -1040,7 +1040,7 @@ function goHelp() {
 .info-row {
   display: flex;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 12rpx 0;
   border-bottom: 1px solid var(--page-bg, #ededed);
 }
@@ -1074,7 +1074,7 @@ function goHelp() {
   display: flex;
   justify-content: space-between;
   padding: 14rpx 0 0;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .sum-row.discount .sum-value {
   color: var(--warning, #d97706);
@@ -1095,29 +1095,29 @@ function goHelp() {
 }
 .coupon-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--warning);
 }
 .footer-actions {
-  padding: 20rpx var(--page-gutter, 24rpx) 38rpx;
+  padding: 20rpx var(--page-gutter, var(--gap-md)) 38rpx;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .secondary-actions {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 8rpx;
-  padding: 12rpx 0 8rpx;
+  gap: var(--gap-xs);
+  padding: 12rpx 0 var(--gap-xs);
 }
 .secondary-link {
   font-size: var(--font-size-body);
   color: var(--text-muted);
-  padding: 8rpx;
+  padding: var(--gap-xs);
 }
 .secondary-link.warn {
   color: var(--warning);
@@ -1207,20 +1207,20 @@ function goHelp() {
   text-align: center;
   font-size: var(--font-size-body);
   color: var(--brand-wx, #07c160);
-  padding: 8rpx 0;
+  padding: var(--gap-xs) 0;
 }
 .btn-hover {
   opacity: 0.85;
 }
 .error-card {
-  margin: 24rpx;
+  margin: var(--gap-md);
   padding: 40rpx 28rpx;
   text-align: center;
 }
 /* 后端尚未吐出账单（识别/结算中）：不是错误态，页面会自动轮询跟进 */
 .pending-card {
-  margin: 24rpx;
-  padding: 64rpx 32rpx;
+  margin: var(--gap-md);
+  padding: 64rpx var(--gap-lg);
   text-align: center;
 }
 .pending-icon {

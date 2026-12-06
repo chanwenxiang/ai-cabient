@@ -4,7 +4,7 @@
   box-sizing: border-box;
 }
 .page-body {
-  padding: 16rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--gap-lg) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .invite-card {
@@ -12,7 +12,7 @@
   align-items: center;
   gap: 20rpx;
   margin-bottom: 20rpx;
-  padding: 22rpx var(--page-gutter, 24rpx) 22rpx 20rpx;
+  padding: 22rpx var(--page-gutter, var(--gap-md)) 22rpx 20rpx;
   background: var(--brand);
   border-radius: var(--radius-panel, 18rpx);
   box-sizing: border-box;
@@ -62,8 +62,8 @@
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-panel, 18rpx);
-  padding: 24rpx 28rpx 24rpx 22rpx;
-  margin-bottom: 16rpx;
+  padding: var(--gap-md) 28rpx var(--gap-md) 22rpx;
+  margin-bottom: var(--gap-sm);
   box-sizing: border-box;
 }
 .card.inactive {
@@ -73,7 +73,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   color: var(--text-muted);
 }
 .row {
@@ -132,7 +132,7 @@
   display: flex;
   align-items: center;
   gap: 10rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .status-tag {
   /* 正常态（启用中）不该抢眼：10 行绿色粗体是噪音；只有停用才需要警示色 */
@@ -154,13 +154,13 @@
   font-size: var(--font-size-sm);
   color: var(--brand);
   background: var(--brand-soft);
-  padding: 8rpx 16rpx;
+  padding: var(--gap-xs) var(--gap-sm);
   border-radius: var(--radius-pill);
   font-weight: 600;
 }
 .more {
   background: transparent;
-  padding-right: 8rpx;
+  padding-right: var(--gap-xs);
   color: var(--text-muted);
 }
 .dialog-title {
@@ -168,7 +168,7 @@
   font-size: var(--font-size-xl);
   font-weight: 700;
   color: var(--brand-deep);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .hint {
   display: block;
@@ -187,20 +187,20 @@
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-control);
   padding: 0 20rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   font-size: var(--font-size-md);
   color: var(--text-primary, #0f172a);
 }
 .role-row {
   display: flex;
   gap: 12rpx;
-  margin: 8rpx 0 24rpx;
+  margin: var(--gap-xs) 0 var(--gap-md);
 }
 .role-row.wrap {
   flex-wrap: wrap;
 }
 .role-chip {
-  padding: 12rpx var(--page-gutter, 24rpx);
+  padding: 12rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-pill);
   background: var(--color-border-subtle, #f1f5f9);
   color: var(--text-muted);
@@ -213,7 +213,7 @@
 }
 .dialog-actions {
   display: flex;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .section {
   margin-bottom: 28rpx;
@@ -267,7 +267,7 @@
   height: 88rpx;
   min-height: 88rpx;
   line-height: 88rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   border-radius: var(--radius-control, 12px);
   background: #f1f5f9;
 }
@@ -275,7 +275,7 @@
 textarea,
 .textarea {
   min-height: 140rpx;
-  padding: 20rpx 24rpx;
+  padding: 20rpx var(--gap-md);
   border-radius: var(--radius-control, 12px);
   background: #f1f5f9;
   box-sizing: border-box;

@@ -414,8 +414,8 @@ async function finishLoginFlow() {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: calc(24rpx + env(safe-area-inset-top)) var(--page-gutter, 24rpx)
-    calc(24rpx + env(safe-area-inset-bottom));
+  padding: calc(var(--gap-md) + env(safe-area-inset-top)) var(--page-gutter, var(--gap-md))
+    calc(var(--gap-md) + env(safe-area-inset-bottom));
   overflow-x: hidden;
   overflow-y: auto;
   gap: 0;
@@ -443,9 +443,9 @@ async function finishLoginFlow() {
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   margin-top: 12rpx;
-  padding: 8rpx 18rpx;
+  padding: var(--gap-xs) 18rpx;
   border-radius: var(--radius-pill);
   background: rgba(13, 148, 136, 0.18);
 }
@@ -470,7 +470,7 @@ async function finishLoginFlow() {
   width: 100%;
   max-width: 320px;
   margin: 0 auto;
-  padding: 24rpx 22rpx 24rpx;
+  padding: var(--gap-md) 22rpx var(--gap-md);
   border-radius: var(--radius-card);
   background: rgba(8, 24, 30, 0.82);
   border: 2rpx solid rgba(148, 210, 198, 0.22);
@@ -505,7 +505,7 @@ async function finishLoginFlow() {
   font-size: var(--font-size-caption);
   color: var(--brand-tint, var(--brand-mist));
   font-weight: 500;
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .input {
   display: block;
@@ -515,7 +515,7 @@ async function finishLoginFlow() {
   background: rgba(8, 24, 30, 0.42);
   border: 2rpx solid rgba(148, 210, 198, 0.3);
   border-radius: var(--radius-control);
-  padding: 0 var(--page-gutter, 24rpx);
+  padding: 0 var(--page-gutter, var(--gap-md));
   font-size: var(--font-size-md);
   color: var(--page-tint, #f0fdfa);
   line-height: 76rpx;
@@ -538,7 +538,7 @@ async function finishLoginFlow() {
 .err {
   color: var(--color-danger);
   display: block;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
   font-size: var(--font-size-body);
 }

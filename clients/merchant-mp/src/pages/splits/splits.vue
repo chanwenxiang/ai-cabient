@@ -339,9 +339,9 @@ async function loadMore() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
-  margin-bottom: 16rpx;
-  padding: 16rpx 20rpx;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   border: 1rpx solid var(--brand);
@@ -355,13 +355,13 @@ async function loadMore() {
 .focus-clear {
   font-size: var(--font-size-caption);
   color: var(--text-muted);
-  padding: 4rpx 8rpx;
+  padding: 4rpx var(--gap-xs);
 }
 .card {
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card);
   padding: 28rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   box-shadow: 0 8rpx 24rpx rgba(13, 148, 136, 0.06);
   border: 2rpx solid transparent;
 }
@@ -372,7 +372,7 @@ async function loadMore() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   color: var(--text-muted);
 }
 .head {
@@ -384,7 +384,7 @@ async function loadMore() {
 .tag {
   font-size: var(--font-size-sm);
   line-height: 1;
-  padding: 8rpx 12rpx;
+  padding: var(--gap-xs) 12rpx;
   border-radius: var(--radius-pill);
   font-weight: 600;
 }
@@ -413,7 +413,7 @@ async function loadMore() {
 }
 .meta {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
 }
@@ -426,7 +426,7 @@ async function loadMore() {
 }
 .load-more {
   text-align: center;
-  padding: 24rpx 16rpx;
+  padding: var(--gap-md) var(--gap-sm);
   color: var(--brand);
   font-size: var(--font-size-caption);
   font-weight: 600;
@@ -434,12 +434,13 @@ async function loadMore() {
 .trunc-hint {
   display: block;
   text-align: center;
-  padding: 16rpx;
+  padding: var(--gap-sm);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(24rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md))
+    calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

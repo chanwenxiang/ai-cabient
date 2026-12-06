@@ -113,7 +113,7 @@ const emit = defineEmits<{ close: [] }>();
 .app-sheet-handle {
   width: 64rpx;
   height: 8rpx;
-  margin: 0 auto 16rpx;
+  margin: 0 auto var(--gap-sm);
   border-radius: 4rpx;
   background: var(--text-subtle, #cbd5e1);
 }

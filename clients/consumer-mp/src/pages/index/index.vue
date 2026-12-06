@@ -2615,8 +2615,8 @@ function stopDevicePoll() {
   text-align: center;
 }
 .shopping-banner {
-  margin: 12rpx var(--page-gutter, 24rpx) 0;
-  padding: 22rpx var(--page-gutter, 24rpx);
+  margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
+  padding: 22rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card, 24rpx);
   background: linear-gradient(135deg, var(--brand-soft, #f0fdfa), var(--brand-soft, #f0fdfa));
   border: 1rpx solid var(--brand-mist, #ccfbf1);
@@ -2658,7 +2658,7 @@ function stopDevicePoll() {
 }
 
 .catalog-tools {
-  padding: 0 var(--page-gutter, 24rpx) 4rpx;
+  padding: 0 var(--page-gutter, var(--gap-md)) 4rpx;
 }
 .search-box {
   position: relative;
@@ -2682,7 +2682,7 @@ function stopDevicePoll() {
   color: var(--text-subtle);
 }
 .search-clear {
-  padding: 6rpx 4rpx 6rpx 16rpx;
+  padding: 6rpx 4rpx 6rpx var(--gap-sm);
   color: var(--text-subtle);
   font-size: var(--font-size-h3);
   line-height: 1;
@@ -2743,7 +2743,7 @@ function stopDevicePoll() {
   flex: 1;
   height: 0;
   min-height: 0;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .list-bottom {
   height: 16rpx;
@@ -2752,7 +2752,7 @@ function stopDevicePoll() {
 .loading-card {
   text-align: center;
   padding: 48rpx;
-  margin: 0 16rpx;
+  margin: 0 var(--gap-sm);
 }
 .catalog-empty-actions {
   display: flex;
@@ -2776,14 +2776,14 @@ function stopDevicePoll() {
   align-items: center;
   justify-content: center;
   gap: 4rpx;
-  padding: 10rpx var(--page-gutter, 24rpx) 12rpx;
+  padding: 10rpx var(--page-gutter, var(--gap-md)) 12rpx;
 }
 .support-link {
   font-size: var(--font-size-caption);
   color: var(--text-muted, #5f6b66);
   line-height: 1.4;
   /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉 */
-  padding: 8rpx var(--page-gutter, 24rpx);
+  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
 }
 .support-link:active {
   opacity: 0.6;
@@ -2846,7 +2846,7 @@ function stopDevicePoll() {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .product-thumb.cat-drink {
   background: linear-gradient(135deg, var(--info-soft), var(--info-soft));
@@ -2884,7 +2884,7 @@ function stopDevicePoll() {
   right: 6rpx;
   min-width: 32rpx;
   height: 32rpx;
-  padding: 0 8rpx;
+  padding: 0 var(--gap-xs);
   border-radius: var(--radius-panel);
   background: var(--brand-wx, #048746);
   color: var(--white);
@@ -2904,7 +2904,7 @@ function stopDevicePoll() {
   -webkit-box-orient: vertical;
   overflow: hidden;
   min-height: 58rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   text-align: center;
 }
 .product-spec {
@@ -2971,7 +2971,7 @@ function stopDevicePoll() {
   align-items: center;
   justify-content: center;
   height: 320rpx;
-  margin: 16rpx 0;
+  margin: var(--gap-sm) 0;
   border-radius: var(--radius-card, 12rpx);
   background: var(--page-bg, #ededed);
   overflow: hidden;
@@ -2999,7 +2999,7 @@ function stopDevicePoll() {
 .landing-sheet {
   width: 100%;
   max-width: 560rpx;
-  padding: 28rpx 24rpx 24rpx;
+  padding: 28rpx var(--gap-md) var(--gap-md);
   border-radius: var(--radius-card, 24rpx);
   background: var(--brand-deep, #115e59);
   border: 1rpx solid var(--on-deep-border-soft);
@@ -3021,13 +3021,13 @@ function stopDevicePoll() {
 .landing-sheet-actions {
   display: flex;
   align-items: stretch;
-  gap: 16rpx;
-  margin-top: 24rpx;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-md);
 }
 .landing-sheet-btn {
   flex: 1 1 0;
   min-width: 0;
-  padding: 18rpx 16rpx;
+  padding: 18rpx var(--gap-sm);
   border-radius: var(--radius-pill);
   background: var(--brand-ink, #043f32);
   color: var(--white, #ffffff);
@@ -3040,7 +3040,7 @@ function stopDevicePoll() {
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
-  padding: 18rpx 16rpx;
+  padding: 18rpx var(--gap-sm);
   border: none;
   border-radius: var(--radius-pill);
   background: var(--brand, #0d9488);
@@ -3059,7 +3059,7 @@ function stopDevicePoll() {
 .detail-row {
   display: flex;
   justify-content: space-between;
-  padding: 8rpx 0;
+  padding: var(--gap-xs) 0;
 }
 .detail-k {
   color: var(--on-deep-text-78);
@@ -3269,7 +3269,7 @@ function stopDevicePoll() {
 .flow-hint {
   font-size: var(--font-size-md);
   color: var(--on-deep-text-78);
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
   line-height: 1.5;
   max-width: 560rpx;
@@ -3277,7 +3277,7 @@ function stopDevicePoll() {
 .flow-device {
   font-size: var(--font-size-body);
   color: #5eead4;
-  margin-top: 24rpx;
+  margin-top: var(--gap-md);
   padding: 10rpx 18rpx;
   border-radius: var(--radius-pill);
   background: var(--on-deep-fill-soft);
@@ -3286,7 +3286,7 @@ function stopDevicePoll() {
 .flow-err {
   font-size: var(--font-size-body);
   color: #fca5a5;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   text-align: center;
 }
 .flow-cancel {
@@ -3309,7 +3309,7 @@ function stopDevicePoll() {
   border: none;
 }
 .flow-slow-hint {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   padding: 0 40rpx;
   font-size: var(--font-size-caption);
   color: var(--on-deep-text-78);

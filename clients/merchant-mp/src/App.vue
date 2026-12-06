@@ -270,7 +270,7 @@ uni-page-body {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 12rpx 0;
   font-size: 26rpx;
 }
@@ -321,8 +321,8 @@ input {
 .card {
   background: var(--color-bg-card, #fff);
   border-radius: var(--radius-card, 16rpx);
-  padding: 32rpx;
-  margin: 0 0 16rpx;
+  padding: var(--gap-lg);
+  margin: 0 0 var(--gap-sm);
   width: auto;
   max-width: 100%;
   box-sizing: border-box;
@@ -331,13 +331,13 @@ input {
 }
 
 .wx-cells {
-  margin: 16rpx 0 0;
+  margin: var(--gap-sm) 0 0;
   background: #fff;
   overflow: hidden;
 }
 .wx-cell {
   position: relative;
-  padding: 32rpx;
+  padding: var(--gap-lg);
   background: #fff;
   box-sizing: border-box;
 }
@@ -365,7 +365,7 @@ input {
 
 .page-body {
   /* 2026-10-28：补顶部留白——此前仅有左右 gutter，内容直接贴住导航栏/筛选区（与 .page 的 24rpx 对齐） */
-  padding: 24rpx var(--page-gutter, 24rpx) 0;
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
   box-sizing: border-box;
 }
 
@@ -374,7 +374,7 @@ input {
   color: var(--white);
   border: none;
   border-radius: var(--radius-btn, 16rpx);
-  padding: 0 32rpx;
+  padding: 0 var(--gap-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -448,14 +448,14 @@ input {
   max-width: none;
   margin: 0;
   align-self: stretch;
-  padding-left: 16rpx;
-  padding-right: 16rpx;
+  padding-left: var(--gap-sm);
+  padding-right: var(--gap-sm);
 }
 
 .empty-actions > .app-btn + .app-btn,
 .empty-actions > uni-button + uni-button,
 .empty-actions > button + button {
-  margin-top: 24rpx !important;
+  margin-top: var(--gap-md) !important;
 }
 
 .app-btn:active {

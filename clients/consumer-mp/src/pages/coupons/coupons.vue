@@ -231,19 +231,19 @@ function pickForNextOpen(c: CouponDto) {
   min-height: 100%;
 }
 .page-body {
-  padding: 16rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .loading {
   text-align: center;
-  padding: 80rpx var(--page-gutter, 24rpx);
+  padding: 80rpx var(--page-gutter, var(--gap-md));
   color: var(--text-muted, #64748b);
 }
 .coupon-card {
   display: flex;
   background: var(--card-bg, #ffffff);
   border-radius: 16rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: var(--gap-sm);
   overflow: hidden;
   border: none;
   box-shadow: none;
@@ -262,7 +262,7 @@ function pickForNextOpen(c: CouponDto) {
   align-items: center;
   justify-content: center;
   background: linear-gradient(135deg, var(--accent-orange), var(--accent-orange));
-  padding: 24rpx;
+  padding: var(--gap-md);
 }
 .coupon-card.expired .coupon-left {
   background: var(--card-border);
@@ -286,7 +286,7 @@ function pickForNextOpen(c: CouponDto) {
 .coupon-status-row {
   display: flex;
   justify-content: flex-end;
-  margin: -4rpx 0 8rpx;
+  margin: -4rpx 0 var(--gap-xs);
 }
 .coupon-name {
   display: block;
@@ -306,7 +306,7 @@ function pickForNextOpen(c: CouponDto) {
 .coupon-expire {
   font-size: var(--font-size-sm);
   color: var(--card-border);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   display: block;
 }
 .coupon-scope,
@@ -326,7 +326,7 @@ function pickForNextOpen(c: CouponDto) {
   margin-top: 12rpx;
   font-size: var(--font-size-sm);
   color: var(--brand-deep);
-  padding: 8rpx 16rpx;
+  padding: var(--gap-xs) var(--gap-sm);
   min-height: 48rpx;
   border-radius: var(--radius-pill);
   background: var(--brand-soft);
@@ -361,6 +361,6 @@ function pickForNextOpen(c: CouponDto) {
 
 /* 旧 WebView 不支持 flex gap：第二个空态按钮的间距兜底 */
 .empty-btn-second {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 </style>

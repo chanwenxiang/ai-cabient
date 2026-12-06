@@ -6,7 +6,7 @@
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  gap: var(--gap-sm);
 }
 .card {
   background: var(--card-bg, #ffffff);
@@ -56,7 +56,7 @@
   align-items: center;
 }
 .empty-inline {
-  padding: 24rpx 0;
+  padding: var(--gap-md) 0;
   text-align: center;
   color: var(--text-subtle);
   font-size: var(--font-size-caption);
@@ -65,7 +65,7 @@
   display: flex;
   align-items: center;
   gap: 14rpx;
-  padding: 16rpx 0;
+  padding: var(--gap-sm) 0;
   border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
 }
 .line-row:first-of-type {
@@ -112,7 +112,7 @@
 .qty-box {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: var(--gap-xs);
 }
 .qty-btn {
   position: relative;
@@ -148,7 +148,7 @@
   height: 88rpx;
   min-height: 88rpx;
   line-height: 88rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   border-radius: var(--radius-control, 12px);
   background: #f1f5f9;
   border: 1rpx solid var(--color-border);
@@ -159,7 +159,7 @@
 textarea,
 .textarea {
   min-height: 140rpx;
-  padding: 20rpx 24rpx;
+  padding: 20rpx var(--gap-md);
   border-radius: var(--radius-control, 12px);
   background: #f1f5f9;
   box-sizing: border-box;
@@ -192,6 +192,6 @@ textarea,
   margin-bottom: 12rpx;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }

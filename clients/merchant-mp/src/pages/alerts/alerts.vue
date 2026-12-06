@@ -498,7 +498,7 @@ useAutoRefresh({
 <style scoped>
 .alerts-page {
   min-height: 100%;
-  padding: 0 0 calc(24rpx + env(safe-area-inset-bottom));
+  padding: 0 0 calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: var(--page-tint, #f0fdfa);
 }
@@ -513,11 +513,11 @@ useAutoRefresh({
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12rpx;
-  margin: 12rpx var(--page-gutter, 24rpx) 24rpx;
+  margin: 12rpx var(--page-gutter, var(--gap-md)) var(--gap-md);
 }
 .kpi-card {
   border-radius: var(--radius-panel);
-  padding: 22rpx 16rpx;
+  padding: 22rpx var(--gap-sm);
   text-align: center;
   background: var(--card-bg, #ffffff);
   border: 1rpx solid var(--color-border);
@@ -563,14 +563,14 @@ useAutoRefresh({
 /* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
 .alerts-page > .card,
 .alerts-page .alert-card {
-  margin-left: var(--page-gutter, 24rpx);
-  margin-right: var(--page-gutter, 24rpx);
+  margin-left: var(--page-gutter, var(--gap-md));
+  margin-right: var(--page-gutter, var(--gap-md));
   width: auto;
   max-width: none;
   box-sizing: border-box;
 }
 .alert-card {
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -585,7 +585,7 @@ useAutoRefresh({
   font-size: var(--font-size-xs);
   padding: 4rpx 12rpx;
   border-radius: var(--radius-tag);
-  margin-right: 8rpx;
+  margin-right: var(--gap-xs);
   pointer-events: none;
 }
 .tag.dispute {
@@ -611,7 +611,7 @@ useAutoRefresh({
 .title {
   font-weight: 600;
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   pointer-events: none;
 }
 .meta {

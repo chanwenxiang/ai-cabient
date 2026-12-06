@@ -213,7 +213,7 @@ function goRecharge() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: 24rpx var(--page-gutter, 24rpx) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .summary {
@@ -221,14 +221,14 @@ function goRecharge() {
   justify-content: space-between;
   align-items: center;
   gap: 20rpx;
-  padding: 32rpx;
+  padding: var(--gap-lg);
   border-radius: var(--radius-card);
   background: #ffffff;
   border: none;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  margin: 0 0 24rpx;
+  margin: 0 0 var(--gap-md);
 }
 .summary-main {
   flex: 1;
@@ -241,7 +241,7 @@ function goRecharge() {
 }
 .summary-value {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: 56rpx;
   font-weight: 800;
   line-height: 1;
@@ -263,7 +263,7 @@ function goRecharge() {
 }
 .card {
   margin: 0;
-  padding: 28rpx var(--page-gutter, 24rpx);
+  padding: 28rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   width: 100%;
@@ -272,7 +272,7 @@ function goRecharge() {
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
 }
 .card-head {
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .card-title {
   font-size: var(--font-size-lg);
@@ -280,7 +280,7 @@ function goRecharge() {
   color: var(--text-primary, #1b3027);
 }
 .empty {
-  padding: 48rpx 0 32rpx;
+  padding: 48rpx 0 var(--gap-lg);
   text-align: center;
   color: var(--text-muted, #8a968e);
   font-size: var(--font-size-body);
@@ -292,7 +292,7 @@ function goRecharge() {
 }
 .empty-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle, #9aa4a0);
 }
@@ -309,7 +309,7 @@ function goRecharge() {
 .log-main {
   flex: 1;
   min-width: 0;
-  padding-right: 16rpx;
+  padding-right: var(--gap-sm);
 }
 .log-title {
   display: block;
@@ -335,7 +335,7 @@ function goRecharge() {
   color: var(--color-pos);
 }
 .more {
-  padding: 24rpx 0 8rpx;
+  padding: var(--gap-md) 0 var(--gap-xs);
   text-align: center;
   font-size: var(--font-size-caption);
   color: var(--brand);
