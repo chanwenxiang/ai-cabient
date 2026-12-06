@@ -5532,6 +5532,42 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "4d892edd",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§04#3 死代码删除 / §04#10 对账两盲区（LEFT JOIN + 孤儿流水）/ §04#11 AUTO_CLOSED 状态+审计 / §05#30 备忘类型单源",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletEngine.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/wallet/WalletLedgerEntryTypes.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/DataConsistencyJudgeSqlIT.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "a17dcd25",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§05#27 审计主键 / §05#28 deleteRow 软删 / §05#32 迁移数文档 / §09#50 自动回滚 / §09#51 部署互斥哨兵 / §09#52 部署目标 env 化",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AdminDataManageService.java",
+            "scripts/deploy-prod.sh",
+            "services/trade-service/src/main/resources/application.yml",
+            "services/trade-service/src/main/resources/db/seed/README.md"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
