@@ -66,7 +66,9 @@ async function resolveDemoDeviceId() {
       }
       // 诊断留痕（2026-12-06）：CI 里 4 个基址全 miss 却静默 fall through，
       // 没有任何线索可查——把每个基址的 HTTP 状态与响应码打出来。
-      console.warn(`demo/ensure ${tradeBase} -> http=${r.status} code=${j?.code} msg=${j?.msg ?? j?.message ?? ''}`);
+      console.warn(
+        `demo/ensure ${tradeBase} -> http=${r.status} code=${j?.code} msg=${j?.msg ?? j?.message ?? ''}`
+      );
     } catch (e) {
       console.warn(`demo/ensure ${tradeBase} -> 连接失败: ${e.message}`);
     }
