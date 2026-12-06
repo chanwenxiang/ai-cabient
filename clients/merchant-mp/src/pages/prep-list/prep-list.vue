@@ -121,13 +121,11 @@
           />
           <text v-if="!canRequest" class="err">当前账号无补货发起权限，仅可查看</text>
         </block>
-        <view v-else class="card empty-card">
-          <text class="empty-title">{{
-            pendingGroups.length ? '没有匹配的柜机' : '暂无待备货商品'
-          }}</text>
-          <text class="empty-hint">{{
-            pendingGroups.length ? '换个名称或编码试试' : '各柜内商品已补满'
-          }}</text>
+        <view v-else class="card">
+          <empty-state
+            :title="pendingGroups.length ? '没有匹配的柜机' : '暂无待备货商品'"
+            :hint="pendingGroups.length ? '换个名称或编码试试' : '各柜内商品已补满'"
+          />
         </view>
       </block>
 
@@ -190,13 +188,11 @@
               <text class="qty-val">备 {{ prepPackText(row) }}</text>
             </view>
           </view>
-          <view v-if="!visibleGeneratedGroups.length" class="card empty-card">
-            <text class="empty-title">{{
-              generatedGroups.length ? '没有匹配的柜机' : '暂无待备货商品'
-            }}</text>
-            <text class="empty-hint">{{
-              generatedGroups.length ? '换个名称或编码试试' : '切到「待确认」生成备货任务'
-            }}</text>
+          <view v-if="!visibleGeneratedGroups.length" class="card">
+            <empty-state
+              :title="generatedGroups.length ? '没有匹配的柜机' : '暂无待备货商品'"
+              :hint="generatedGroups.length ? '换个名称或编码试试' : '切到「待确认」生成备货任务'"
+            />
           </view>
         </block>
       </block>
@@ -218,6 +214,7 @@ import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';

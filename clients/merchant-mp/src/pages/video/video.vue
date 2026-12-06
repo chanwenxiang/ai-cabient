@@ -12,8 +12,7 @@
         <view v-if="canRetry" role="button" class="retry-link" @click="retryLoad">重新加载</view>
       </view>
       <view v-else-if="!src" class="state">
-        <text class="state-title">缺少视频地址</text>
-        <text class="state-desc">{{ emptyStateDesc }}</text>
+        <empty-state compact title="缺少视频地址" :hint="emptyStateDesc" />
       </view>
       <template v-else>
         <video
@@ -67,6 +66,7 @@ import {
   type OrderVideoPlaylist
 } from '@/utils/order-video-url';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { readWindowInfo } from '@aicabinet/shared-uni/status-bar';
 
 const src = ref('');

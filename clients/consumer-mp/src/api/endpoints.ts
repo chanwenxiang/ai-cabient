@@ -80,6 +80,9 @@ export const ConsumerEndpoints = {
   orderDetail: (orderId: string) => `${API_PREFIX}/orders/${encodeURIComponent(orderId)}`,
   orderPay: (orderId: string) => `${API_PREFIX}/orders/${encodeURIComponent(orderId)}/pay`,
   orderRefund: (orderId: string) => `${API_PREFIX}/orders/${encodeURIComponent(orderId)}/refund`,
+  /** MA-512：按行退款只读预估（与写侧同口径，仅用于确认弹窗展示） */
+  orderRefundEstimate: (orderId: string) =>
+    `${API_PREFIX}/orders/${encodeURIComponent(orderId)}/refund/estimate`,
   orderInvoice: (orderId: string) => `${API_PREFIX}/orders/${encodeURIComponent(orderId)}/invoice`,
   /** 争议 */
   disputes: `${API_PREFIX}/disputes`,

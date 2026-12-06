@@ -1049,15 +1049,16 @@ async function submitDispute() {
 function orderRefundConfirmContent(
   isPartial: boolean,
   restoreInventory: boolean | undefined,
-  lineCount: number
+  lineCount: number,
+  estimatedCents?: number | null
 ): string {
   return refundConfirmContent({
     isPartial,
     restoreInventory,
     lineCount,
-    // 全额退款额 = 服务端下发的当前净实付（与后端 waiveAndRefund 的 netCompletedCents 同源），前端不自算；
-    // 按行退款额由服务端按比例摊，这里不传（传 null）⇒ 文案不写金额
-    refundAmountCents: isPartial ? null : order.value?.totalAmountCents,
+    // 全额 = 服务端净实付；按行 = MA-512 服务端只读预估（与写侧同口径，前端不自算）；
+    // 预估失败时 estimatedCents 为 null ⇒ 降级为「不写金额」文案。
+    refundAmountCents: isPartial ? estimatedCents : order.value?.totalAmountCents,
     payChannelLabel: refundRouteLabel.value
   });
 }
@@ -1086,9 +1087,24 @@ async function submitRefund() {
     return;
   }
   const isPartial = lines.length > 0;
+  // MA-512：按行分支先取服务端预估金额（与写侧同口径）。失败不阻塞退款，只降级为不写金额。
+  let estimatedCents: number | null = null;
+  if (isPartial) {
+    try {
+      const estimate = await consumerApi.estimateRefund(oid, {
+        reason,
+        evidenceFileIds: evidenceFileIds(evidence.value),
+        restoreInventory,
+        lines
+      });
+      estimatedCents = estimate?.refundCents ?? null;
+    } catch (e) {
+      console.warn('按行退款预估失败，确认弹窗降级为不写金额', e);
+    }
+  }
   const confirmed = await showConfirm({
     title: isPartial ? '确认按行退款' : '确认退款',
-    content: orderRefundConfirmContent(isPartial, restoreInventory, lines.length),
+    content: orderRefundConfirmContent(isPartial, restoreInventory, lines.length, estimatedCents),
     confirmText: '确认退款'
   });
   if (!confirmed) return;

@@ -9,6 +9,7 @@ import { showError } from '@/utils/notify';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import type {
   OpenApiPageResultDeviceOpsEventDto,
   OpenApiPageResultTallyRecordRowDto
@@ -258,7 +259,7 @@ function goBack() {
             </text>
           </view>
           <view v-if="restockLoaded && !restockRows.length" class="card">
-            <text class="meta">近 30 天没有配货记录</text>
+            <empty-state compact title="近 30 天没有配货记录" />
           </view>
           <text v-if="restockHasMore" role="button" class="load-more" @click="loadMore">
             {{
@@ -277,7 +278,7 @@ function goBack() {
             <text class="meta">{{ e.detail || '' }}</text>
           </view>
           <view v-if="stocktakeLoaded && !stocktakeRows.length" class="card">
-            <text class="meta">暂无盘点记录——可在柜机详情点「柜机盘点」开始第一次实盘</text>
+            <empty-state compact title="暂无盘点记录——可在柜机详情点「柜机盘点」开始第一次实盘" />
           </view>
           <text v-if="stocktakeHasMore" role="button" class="load-more" @click="loadMore">
             {{

@@ -24,9 +24,12 @@
             >已按缺货与销量建议预填数量，可直接调整</text
           >
           <view v-if="draftLoading" class="empty-inline">{{ loadingLabel('建议') }}</view>
-          <view v-else-if="!draftLines.length" class="empty-inline">
-            该柜机暂无在架商品（商品已下架或柜内无台账）
-          </view>
+          <empty-state
+            v-else-if="!draftLines.length"
+            compact
+            title="该柜机暂无在架商品"
+            hint="（商品已下架或柜内无台账）"
+          />
           <view
             v-for="line in draftLines"
             role="button"
@@ -86,6 +89,7 @@ import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { formatSkuNameWithSpec } from '@aicabinet/shared-uni/format';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, merchantApi, softFallback, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { getPreferredDeviceId } from '@/utils/preferred-device';

@@ -1727,6 +1727,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/orders/{orderId}/refund/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["estimateRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/orders/{orderId}/pay": {
         parameters: {
             query?: never;
@@ -13797,6 +13813,16 @@ export interface components {
             inventoryRestored?: boolean;
             partial?: boolean;
         };
+        ApiResponseRefundEstimateDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["RefundEstimateDto"];
+        };
+        RefundEstimateDto: {
+            /** Format: int32 */
+            refundCents?: number;
+        };
         PayOrderRequest_Consumer: {
             channel?: string;
         };
@@ -25110,6 +25136,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseOrderRefundResultDto"];
+                };
+            };
+        };
+    };
+    estimateRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseRefundEstimateDto"];
                 };
             };
         };

@@ -140,6 +140,24 @@ describe('money-ui-contracts · 退款请求体', () => {
     expect(resultRefundConfirmContent(undefined)).toContain('平台规则');
   });
 
+  it('按行退款金额来自服务端预估（MA-512）：有则写、无则降级旧文案', () => {
+    const withAmount = refundConfirmContent({
+      isPartial: true,
+      restoreInventory: true,
+      lineCount: 2,
+      refundAmountCents: 1234
+    });
+    expect(withAmount).toContain('退款金额 ¥12.34');
+    expect(withAmount).toContain('并回库');
+    const noAmount = refundConfirmContent({
+      isPartial: true,
+      restoreInventory: false,
+      lineCount: 2
+    });
+    expect(noAmount).not.toContain('退款金额');
+    expect(noAmount).toContain('不回库');
+  });
+
   it('确认文案：全额退款带金额与去向（金额由调用方传服务端净实付，函数只负责格式化）', () => {
     expect(
       refundConfirmContent({
@@ -204,7 +222,7 @@ describe('money-ui-contracts · 退款请求体', () => {
     }
   });
 
-  it('确认文案：按行退款不写金额（金额由服务端按比例摊，前端算不准），去向说明照常带', () => {
+  it('确认文案：按行退款金额来自服务端预估（MA-512），未给则降级不写，去向说明照常带', () => {
     expect(
       refundConfirmContent({
         isPartial: true,
@@ -213,7 +231,9 @@ describe('money-ui-contracts · 退款请求体', () => {
         refundAmountCents: 300,
         payChannelLabel: '微信'
       })
-    ).toBe('将退款所选 2 行商品并回库，款项按本单支付方式（微信）原路退回。是否继续？');
+    ).toBe(
+      '退款金额 ¥3.00，将退款所选 2 行商品并回库，款项按本单支付方式（微信）原路退回。是否继续？'
+    );
     expect(
       refundConfirmContent({
         isPartial: true,
@@ -222,7 +242,9 @@ describe('money-ui-contracts · 退款请求体', () => {
         refundAmountCents: 300,
         payChannelLabel: '微信'
       })
-    ).toBe('将退款所选 1 行商品（不回库），款项按本单支付方式（微信）原路退回。是否继续？');
+    ).toBe(
+      '退款金额 ¥3.00，将退款所选 1 行商品（不回库），款项按本单支付方式（微信）原路退回。是否继续？'
+    );
     expect(
       refundConfirmContent({
         isPartial: true,
@@ -233,11 +255,11 @@ describe('money-ui-contracts · 退款请求体', () => {
     ).toBe(
       '将退款所选 3 行商品，款项按本单支付方式（微信）原路退回；是否回库由平台规则判定。是否继续？'
     );
+    // 无预估（接口失败/未给）⇒ 降级不写金额
     const partial = refundConfirmContent({
       isPartial: true,
       restoreInventory: true,
-      lineCount: 2,
-      refundAmountCents: 300
+      lineCount: 2
     });
     expect(partial).not.toContain('退款金额');
     expect(partial).not.toContain('¥');

@@ -57,10 +57,11 @@
         hint="请检查网络后重试"
         @retry="load"
       />
-      <view v-else-if="!visibleList.length" class="empty">
-        <text class="empty-title">{{ emptyTitle }}</text>
-        <text class="empty-hint">订单支付、充值到账、优惠券提醒等会出现在这里</text>
-      </view>
+      <empty-state
+        v-else-if="!visibleList.length"
+        :title="emptyTitle"
+        hint="订单支付、充值到账、优惠券提醒等会出现在这里"
+      />
       <view v-else class="msg-list">
         <view
           v-for="m in visibleList"
@@ -479,21 +480,6 @@ function formatTime(t?: string) {
   padding: 120rpx 32rpx;
   text-align: center;
   color: var(--text-muted, #8a968e);
-}
-.empty {
-  padding: 120rpx 32rpx;
-  text-align: center;
-}
-.empty-title {
-  display: block;
-  font-size: var(--font-size-md);
-  color: var(--text-muted, #4b5563);
-}
-.empty-hint {
-  display: block;
-  margin-top: 8rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
 }
 .msg-list {
   background: #ffffff;

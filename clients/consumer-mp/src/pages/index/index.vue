@@ -129,15 +129,14 @@
           ><text class="meta">{{ loadingLabel('商品') }}</text></view
         >
         <view v-else-if="!products.length" class="card loading-card catalog-empty">
-          <text class="empty-title">本柜暂无上架商品</text>
-          <text class="empty-hint">仍可开门；未取走商品不会产生扣费</text>
+          <empty-state compact title="本柜暂无上架商品" hint="仍可开门；未取走商品不会产生扣费" />
         </view>
         <view v-else-if="!filteredProducts.length" class="card loading-card catalog-empty">
-          <text class="empty-title">未找到匹配商品</text>
-          <text class="empty-hint">换个关键词或分类试试</text>
-          <view class="empty-actions">
-            <text role="button" class="empty-link" @click="resetCatalogFilter">查看全部商品</text>
-          </view>
+          <empty-state compact title="未找到匹配商品" hint="换个关键词或分类试试">
+            <view class="catalog-empty-actions">
+              <text role="button" class="empty-link" @click="resetCatalogFilter">查看全部商品</text>
+            </view>
+          </empty-state>
         </view>
         <view v-else class="product-grid">
           <view
@@ -2755,24 +2754,9 @@ function stopDevicePoll() {
   padding: 48rpx;
   margin: 0 16rpx;
 }
-.catalog-empty .empty-title {
-  display: block;
-  font-size: var(--font-size-lg);
-  font-weight: 700;
-  color: var(--text-primary, #223029);
-}
-.catalog-empty .empty-hint {
-  display: block;
-  margin-top: 10rpx;
-  font-size: var(--font-size-caption);
-  color: var(--text-muted, #849087);
-  line-height: 1.5;
-}
-.catalog-empty .empty-actions {
+.catalog-empty-actions {
   display: flex;
   justify-content: center;
-  gap: 28rpx;
-  margin-top: 20rpx;
 }
 .catalog-empty .empty-link {
   font-size: var(--font-size-body);

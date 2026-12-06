@@ -216,8 +216,18 @@ const negativeCases = [
     'orderDetail',
     (s) =>
       s.replace(
-        'refundAmountCents: isPartial ? null : order.value?.totalAmountCents,',
+        'refundAmountCents: isPartial ? estimatedCents : order.value?.totalAmountCents,',
         'refundAmountCents: order.value?.totalAmountCents,'
+      )
+  ],
+  // MA-512 后端：把同源调用改掉 ⇒ 必须报红（门禁能红才算门禁）
+  [
+    'MA-512',
+    'orderService',
+    (s) =>
+      s.replace(
+        'settlementService.estimatePartialRefundCents(order, lines)',
+        'order.getTotalAmountCents()'
       )
   ],
   [

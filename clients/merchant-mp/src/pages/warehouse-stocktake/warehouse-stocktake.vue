@@ -36,9 +36,10 @@
           <view class="empty-inline">加载中…</view>
         </view>
         <view v-else-if="!stocktakes.length" class="card">
-          <view class="empty-inline">
-            {{ statusTab === 'ALL' ? '暂无盘点单' : `没有「${tabLabel}」的盘点单` }}
-          </view>
+          <empty-state
+            compact
+            :title="statusTab === 'ALL' ? '暂无盘点单' : `没有「${tabLabel}」的盘点单`"
+          />
         </view>
         <template v-else>
           <view
@@ -204,7 +205,7 @@
               <text class="section">盘点明细</text>
               <text class="list-stat">{{ editRows.length }} 行</text>
             </view>
-            <view v-if="!editRows.length" class="empty-inline">该仓暂无有货批次，无需盘点</view>
+            <empty-state v-if="!editRows.length" compact title="该仓暂无有货批次，无需盘点" />
             <view v-for="row in editRows" :key="row.lineId" class="line">
               <view class="line-top">
                 <text class="line-name">{{ row.skuName }}</text>
@@ -343,6 +344,7 @@ import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 import {
   safeChooseImageWithReason,
