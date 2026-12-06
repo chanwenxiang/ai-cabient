@@ -259,7 +259,8 @@
   word-break: break-all;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle);
+  /* 单号要能读、能对、能报给客服：最浅一档灰在白底上对比度约 2.6:1，提一档（约 4.9:1） */
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .chip {
@@ -428,7 +429,8 @@
   color: var(--text-muted);
 }
 .list-foot {
-  padding: 28rpx var(--page-gutter, 24rpx) calc(160rpx + env(safe-area-inset-bottom));
+  /* 原生 tabBar 不占页面视口，不需要为它预留 160rpx；与同为标签页的「我的」同一口径 */
+  padding: 28rpx var(--page-gutter, 24rpx) calc(24rpx + env(safe-area-inset-bottom));
   text-align: center;
 }
 .foot-link {

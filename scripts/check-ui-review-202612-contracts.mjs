@@ -159,11 +159,19 @@ export function findUiReviewViolations(sources, trace) {
     'MA-502',
     'app-nav-bar 顶层必须用 .app-nav-holder（等高占位）包住 .app-nav'
   );
+  const holderStyleSrc =
+    (/const holderStyle = computed\(\(\) => \(\{[\s\S]*?\}\)\);/.exec(navBar) || [])[0] || '';
   need(
     navBar.includes("import { readNavMetrics } from '@aicabinet/shared-uni/status-bar';") &&
-      navBar.includes('const holderStyle = { height: `${nav.total}px` };'),
+      holderStyleSrc.includes('height: `${nav.total}px`'),
     'MA-502',
     '占位高度必须取 readNavMetrics().total（与顶栏自身高度同源）'
+  );
+  need(
+    holderStyleSrc.includes('background: props.bg') &&
+      /const wrapStyle = computed\(\(\) => \(\{\s*background: props\.bg,/.test(navBar),
+    'MA-502',
+    '占位块底色必须与顶栏同源（都取 props.bg）：下拉刷新时正文整体下移而 fixed 顶栏钉在原地，透明占位会在顶栏与正文之间露出一条页面底色'
   );
   need(
     inBlock('navBar', /#ifndef H5/, /\.app-nav\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;/),

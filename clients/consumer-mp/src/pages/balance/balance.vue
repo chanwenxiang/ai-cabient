@@ -245,7 +245,9 @@ function goRecharge() {
   font-size: 56rpx;
   font-weight: 800;
   line-height: 1;
-  color: var(--brand);
+  /* 余额是中性金额：层级靠字号字重，不占用品牌色（与订单金额同一口径，MA-503） */
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .summary-sub {
   display: block;

@@ -6,6 +6,8 @@
 <template>
   <view
     class="help-tip-hit"
+    hover-class="help-tip-hit--pressed"
+    hover-stay-time="80"
     role="button"
     :aria-label="ariaLabel || label || '说明'"
     @click="onTap"
@@ -61,5 +63,10 @@ function onTap() {
   color: var(--text-muted);
   font-size: 22rpx;
   font-weight: 700;
+}
+/* 按下反馈：手机上没有 hover，点之前看不出它是能点的（MA-511 ④）——按下时圆点转品牌色 */
+.help-tip-hit--pressed .help-tip {
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 </style>

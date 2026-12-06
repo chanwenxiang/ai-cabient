@@ -1311,15 +1311,27 @@ function callSupport() {
 .info-row {
   display: flex;
   justify-content: space-between;
+  /* 值可能是更小字号的等宽字体（订单编号 / 流水号）：按首行基线对齐，标签与值才在同一条线上 */
+  align-items: baseline;
   padding: 12rpx 0;
 }
 .info-label {
+  flex-shrink: 0;
   font-size: var(--font-size-body);
   color: var(--text-muted, #666);
 }
 .info-value {
   font-size: var(--font-size-body);
   color: var(--text-primary);
+}
+/* 长编号（19～22 位）：右对齐、必要时折行、等宽数字，便于逐位核对 */
+.info-value.mono {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+  text-align: right;
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
 }
 /* 回到用户手里的钱才是正向金额（CB-095） */
 .info-value.pos {

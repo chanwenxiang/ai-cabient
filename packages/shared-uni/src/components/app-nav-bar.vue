@@ -73,8 +73,13 @@ nativeBack = true;
 
 const nav = readNavMetrics();
 
-/** 文档流里的占位：顶栏在小程序端固定定位后，由它顶出等高的空间，页面内容不下坠也不上窜 */
-const holderStyle = { height: `${nav.total}px` };
+/**
+ * 文档流里的占位：顶栏在小程序端固定定位后，由它顶出等高的空间，页面内容不下坠也不上窜。
+ * 底色与顶栏同源（props.bg）：平时被顶栏完全盖住；下拉刷新时正文整体下移而 fixed 顶栏钉在原地
+ * （开发者工具实测：占位下移 50px、顶栏 top 恒为 0），透明占位会在顶栏与正文之间露出一条页面底色，
+ * 同色占位则看起来是顶栏被下拉「拉长」。
+ */
+const holderStyle = computed(() => ({ height: `${nav.total}px`, background: props.bg }));
 
 const wrapStyle = computed(() => ({
   background: props.bg,
