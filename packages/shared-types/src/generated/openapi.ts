@@ -3461,6 +3461,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/merchant-settlement-bills/{billNo}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认月结单（PENDING→CONFIRMED，金额二次确认） */
+        post: operations["confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/merchant-role-templates": {
         parameters: {
             query?: never;
@@ -3537,6 +3554,23 @@ export interface paths {
         put?: never;
         /** 按日期重跑周期费用日扣（F-4 拍板：漏扣不自动补，人工带日期补跑） */
         post: operations["rerunDailyFees"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/machine-payee-bills/{billId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 作废账单（PENDING→VOID；作废后重新出账会按当前配置重算并复活同一行） */
+        post: operations["voidBill_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4885,7 +4919,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["voidBill_1"];
+        post: operations["voidBill_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4933,7 +4967,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["voidBill_2"];
+        post: operations["voidBill_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14930,6 +14964,7 @@ export interface components {
         };
         TwoFactorCodeRequest: {
             code: string;
+            password: string;
         };
         CreatePurchaseReturnRequest: {
             /** Format: int64 */
@@ -15338,6 +15373,37 @@ export interface components {
             arrearsSince?: string;
             /** Format: int64 */
             arrearsAgeDays?: number;
+        };
+        ApiResponseMerchantSettlementBill: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantSettlementBill"];
+        };
+        MerchantSettlementBill: {
+            merchantId?: string;
+            /** Format: date */
+            periodMonth?: string;
+            billNo?: string;
+            status?: string;
+            /** Format: int32 */
+            orderCount?: number;
+            /** Format: int64 */
+            grossCents?: number;
+            /** Format: int64 */
+            platformCents?: number;
+            /** Format: int64 */
+            merchantCents?: number;
+            /** Format: int64 */
+            settledCents?: number;
+            /** Format: int64 */
+            pendingCents?: number;
+            /** Format: int32 */
+            failedCount?: number;
+            /** Format: date-time */
+            computedAt?: string;
+            /** Format: date-time */
+            confirmedAt?: string;
         };
         ApiResponseMerchantFeeLedger: {
             /** Format: int32 */
@@ -28167,6 +28233,30 @@ export interface operations {
             };
         };
     };
+    confirm: {
+        parameters: {
+            query: {
+                expectedMerchantCents: number;
+            };
+            header?: never;
+            path: {
+                billNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantSettlementBill"];
+                };
+            };
+        };
+    };
     roleTemplates: {
         parameters: {
             query?: never;
@@ -28315,6 +28405,7 @@ export interface operations {
         parameters: {
             query: {
                 feeDate: string;
+                confirmAll?: boolean;
             };
             header?: never;
             path?: never;
@@ -28329,6 +28420,30 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
+                };
+            };
+        };
+    };
+    voidBill_1: {
+        parameters: {
+            query?: {
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                billId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
         };
@@ -30717,7 +30832,7 @@ export interface operations {
             };
         };
     };
-    voidBill_1: {
+    voidBill_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -30787,7 +30902,7 @@ export interface operations {
             };
         };
     };
-    voidBill_2: {
+    voidBill_3: {
         parameters: {
             query?: never;
             header?: never;
