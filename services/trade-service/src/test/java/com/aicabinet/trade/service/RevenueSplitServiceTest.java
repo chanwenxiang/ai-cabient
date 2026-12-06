@@ -73,6 +73,36 @@ class RevenueSplitServiceTest {
         org.mockito.Mockito.lenient()
                 .when(selfProxy.findSplitAfterRace(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(inv -> service.findSplitAfterRace(inv.getArgument(0)));
+        // §04#1（2026-12-06）：voidSplitOnFullRefund / adjustSplitAfterOrderChange /
+        // adjustSplitAfterPartialRefund / confirmLedgerOnly / resyncSplitForOrder 同样改为
+        // 「锁最外层 + self 代理事务体」；纯单测里把新事务体委托回真实逻辑。
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            service.doVoidSplitOnFullRefundTx(inv.getArgument(0));
+            return null;
+        })
+                .when(selfProxy).doVoidSplitOnFullRefundTx(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            service.doAdjustSplitAfterOrderChangeTx(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        })
+                .when(selfProxy).doAdjustSplitAfterOrderChangeTx(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyInt());
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            service.doAdjustSplitAfterPartialRefundTx(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        })
+                .when(selfProxy).doAdjustSplitAfterPartialRefundTx(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyBoolean());
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            return service.doConfirmLedgerOnlyTx(inv.getArgument(0), inv.getArgument(1));
+        })
+                .when(selfProxy).doConfirmLedgerOnlyTx(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            service.doResyncSplitForOrderTx(inv.getArgument(0));
+            return null;
+        })
+                .when(selfProxy).doResyncSplitForOrderTx(org.mockito.ArgumentMatchers.any());
         // MA-276 修正：doRecordSplit 经 self.insertSplitNested（生产是 NESTED/savepoint）；
         // 纯单测无 Spring 代理，委托回真实的 save 行为。
         org.mockito.Mockito.lenient()
@@ -418,6 +448,9 @@ class RevenueSplitServiceTest {
     @Test
     void confirmLedgerOnly_acquiresLockAndCreditsWallet() {
         OrderRevenueSplit split = ledgerSplit("SPLIT-L", "O-L");
+        // §04#1 后锁在最外层：mock tryLock 默认 false ⇒ 不补 stub 会走「锁忙」分支返回 null
+        org.mockito.Mockito.lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
+                .thenReturn(true);
 
         when(orderRepository.findById("O-L")).thenReturn(Optional.of(collectedOrder("O-L")));
         when(splitRepository.findByOrderIdForUpdate("O-L")).thenReturn(Optional.of(split));

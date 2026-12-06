@@ -2215,12 +2215,18 @@ public class OrderPaymentService {
         if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "订单支付处理中，请稍后重试");
         }
-        // MA-274：chargeOrder 的渠道 HTTP 在 DB 事务内进行（H41 已落 CHARGE_PENDING 痕迹兜双扣），
-        // 持锁可达分钟级而租约固定 60s ⇒ 到点被第二实例接管双跑。挂租约/3 心跳续租；
+        // MA-274：chargeOrder 渠道 HTTP 已在 DB 事务外（Phase A 去事务化），持锁仍可达分钟级
+        // 而租约固定 60s ⇒ 到点被第二实例接管双跑。挂租约/3 心跳续租；
         // LOST 只报错不停活（此刻停活更危险），双跑风险保持可见。
         java.util.concurrent.ScheduledFuture<?> heartbeat =
                 lockHeartbeat.start(lockKey, Thread.currentThread().getId());
         try {
+            // §04#2（2026-12-06，清单「无事务调用方下 FOR UPDATE 退化为瞬时锁」）：
+            // 本读取在**无事务上下文**执行（MA-274 Phase A 刻意去事务，autocommit）——
+            // FOR UPDATE 行锁随语句结束即释放，仅为「读到最新已提交行」的读一致性，
+            // **不构成并发互斥**；本段互斥完全由上方 Redis 锁 + 心跳续租承担。
+            // 与注释旧表述「渠道 HTTP 在 DB 事务内 / 行锁横跨持锁期」已不符（H41/MA-274
+            // 拆段后行锁从不存在于 HTTP 期间），如实声明，勿再误读为行锁互斥。
             CabinetOrder locked = cabinetOrderRepository.findByIdForUpdate(orderId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
             action.accept(locked);

@@ -67,6 +67,20 @@ class RevenueSplitConcurrencyTest {
         org.mockito.Mockito.lenient()
                 .when(selfProxy.findSplitAfterRace(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(inv -> service.findSplitAfterRace(inv.getArgument(0)));
+        // §04#1（2026-12-06）：与 RevenueSplitServiceTest 同款——新事务体委托回真实逻辑
+        org.mockito.Mockito.lenient().doAnswer(inv -> { service.doResyncSplitForOrderTx(inv.getArgument(0)); return null; })
+                .when(selfProxy).doResyncSplitForOrderTx(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.lenient().doAnswer(inv -> { service.doVoidSplitOnFullRefundTx(inv.getArgument(0)); return null; })
+                .when(selfProxy).doVoidSplitOnFullRefundTx(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.lenient().doAnswer(inv -> { service.doAdjustSplitAfterOrderChangeTx(inv.getArgument(0), inv.getArgument(1)); return null; })
+                .when(selfProxy).doAdjustSplitAfterOrderChangeTx(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyInt());
+        org.mockito.Mockito.lenient().doAnswer(inv -> { service.doAdjustSplitAfterPartialRefundTx(inv.getArgument(0), inv.getArgument(1)); return null; })
+                .when(selfProxy).doAdjustSplitAfterPartialRefundTx(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyBoolean());
+        org.mockito.Mockito.lenient().doAnswer(inv -> { service.doConfirmLedgerOnlyTx(inv.getArgument(0), inv.getArgument(1)); return null; })
+                .when(selfProxy).doConfirmLedgerOnlyTx(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test

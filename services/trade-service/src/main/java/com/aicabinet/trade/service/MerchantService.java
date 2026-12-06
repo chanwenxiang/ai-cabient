@@ -52,6 +52,8 @@ public class MerchantService {
     private final WeChatPayProperties weChatPayProperties;
     private final DistributedLockService distributedLockService;
     private final MerchantIdService merchantIdService;
+    /** §04#1：自注入——确认仅记账的事务体经 Spring 代理生效（同 SiteRentBillService §10#70 范式）。 */
+    private final MerchantService self;
 
     public MerchantService(MerchantMapper merchantRepository,
                            DeviceInfoMapper deviceRepository,
@@ -64,7 +66,8 @@ public class MerchantService {
                            ProfitSharingProperties profitSharingProperties,
                            WeChatPayProperties weChatPayProperties,
                            DistributedLockService distributedLockService,
-                           MerchantIdService merchantIdService) {
+                           MerchantIdService merchantIdService,
+                           @org.springframework.context.annotation.Lazy MerchantService self) {
         this.merchantRepository = merchantRepository;
         this.deviceRepository = deviceRepository;
         this.splitRepository = splitRepository;
@@ -77,6 +80,7 @@ public class MerchantService {
         this.weChatPayProperties = weChatPayProperties;
         this.distributedLockService = distributedLockService;
         this.merchantIdService = merchantIdService;
+        this.self = self;
     }
 
     @Transactional(readOnly = true)
@@ -308,30 +312,39 @@ public class MerchantService {
 
     /**
      * 确认仅记账完结：无微信分账接收方时商户份额已入钱包，运营确认后不再占用「分账待跟进」。
+     *
+     * <p>§04#1（2026-12-06 / MA-276）：锁必须在事务之外——去 {@code @Transactional}，
+     * {@code runWithOrderSplitLock} 最外层，事务体经 {@code self} 代理进
+     * {@link #doConfirmLedgerOnlyTx}。内层 {@code revenueSplitService.confirmLedgerOnly}
+     * 的订单分账锁在本锁（Redisson 可重入、同 key 同线程）内再入安全。
      */
-    @Transactional
     public RevenueSplitDto confirmLedgerOnly(Long operatorId, String splitId, String reason) {
         permissionService.requirePermission(operatorId, PERM_OPS_MERCHANT_SPLIT);
         OrderRevenueSplit split = splitRepository.findById(splitId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.INVALID_REQUEST));
-        return runWithOrderSplitLock(split.getOrderId(), () -> {
-            OrderRevenueSplit locked = splitRepository.findByOrderIdForUpdate(split.getOrderId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.INVALID_REQUEST));
-            merchantScopeService.requireMerchantAccess(operatorId, locked.getMerchantId());
-            OrderRevenueSplit updated;
-            try {
-                updated = revenueSplitService.confirmLedgerOnly(locked);
-            } catch (IllegalStateException e) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
-            }
-            String note = (reason == null || reason.isBlank()) ? "ledger-confirmed" : reason.trim();
-            auditService.appendLog(operatorId, "SPLIT_LEDGER_CONFIRM", SPLIT, splitId,
-                    ORDERID + locked.getOrderId() + "; reason=" + note);
-            String merchantName = merchantRepository.findById(locked.getMerchantId())
-                    .map(Merchant::getMerchantName)
-                    .orElse(null);
-            return toSplitDto(updated, merchantName);
-        });
+        return runWithOrderSplitLock(split.getOrderId(),
+                () -> self.doConfirmLedgerOnlyTx(operatorId, splitId, split.getOrderId(), reason));
+    }
+
+    /** §04#1：确认仅记账事务体。必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public RevenueSplitDto doConfirmLedgerOnlyTx(Long operatorId, String splitId, String orderId, String reason) {
+        OrderRevenueSplit locked = splitRepository.findByOrderIdForUpdate(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.INVALID_REQUEST));
+        merchantScopeService.requireMerchantAccess(operatorId, locked.getMerchantId());
+        OrderRevenueSplit updated;
+        try {
+            updated = revenueSplitService.confirmLedgerOnly(locked);
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
+        String note = (reason == null || reason.isBlank()) ? "ledger-confirmed" : reason.trim();
+        auditService.appendLog(operatorId, "SPLIT_LEDGER_CONFIRM", SPLIT, splitId,
+                ORDERID + locked.getOrderId() + "; reason=" + note);
+        String merchantName = merchantRepository.findById(locked.getMerchantId())
+                .map(Merchant::getMerchantName)
+                .orElse(null);
+        return toSplitDto(updated, merchantName);
     }
 
     @Transactional(readOnly = true)
