@@ -723,15 +723,15 @@ onMounted(() => {
 
 <style scoped>
 .chief-line {
-  margin-right: 8px;
+  margin-right: var(--space-2);
   font-size: 13px;
 }
 .chief-tag {
-  margin-right: 4px;
+  margin-right: var(--space-1);
 }
 /* 打款弹窗的「最多可打款」提示：紧跟在金额输入后，同 PlatformFundView 的写法 */
 .form-hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }

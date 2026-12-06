@@ -500,9 +500,9 @@ onBeforeUnmount(() => {
   z-index: var(--z-map-control, 500);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border-radius: 10px;
   background: color-mix(in srgb, var(--layout-card) 96%, transparent);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
@@ -519,12 +519,12 @@ onBeforeUnmount(() => {
   font-size: var(--admin-font-size-sm);
   color: var(--layout-text);
   background: color-mix(in srgb, var(--layout-card) 92%, transparent);
-  padding: 4px 10px;
+  padding: var(--space-1) 10px;
   border-radius: 999px;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .map-count-btn {
   margin: 0;
@@ -547,7 +547,7 @@ onBeforeUnmount(() => {
   width: 280px;
   z-index: var(--z-map-control, 500);
   border-radius: 10px;
-  padding: 12px;
+  padding: var(--space-3);
   background: color-mix(in srgb, var(--layout-card) 96%, transparent);
   border: 1px solid var(--layout-border);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
@@ -555,11 +555,11 @@ onBeforeUnmount(() => {
 }
 .map-side__title {
   font-weight: 600;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   font-size: var(--admin-font-size-table);
 }
 .map-side__item {
-  padding: 10px 8px;
+  padding: 10px var(--space-2);
   border-radius: 8px;
   cursor: pointer;
   border: 1px solid transparent;
@@ -573,7 +573,7 @@ onBeforeUnmount(() => {
 .row-main {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 .row-sub {
@@ -582,7 +582,7 @@ onBeforeUnmount(() => {
   margin-top: 2px;
 }
 .row-actions {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 /* 中等宽度：先收窄输入框、再收浮层右边界，别让工具行长出第三行压住地图 */
 @media (max-width: 1240px) {

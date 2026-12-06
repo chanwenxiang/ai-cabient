@@ -128,7 +128,7 @@ onActivated(() => {
 
 <style scoped>
 .flow-steps {
-  margin: 4px 0 8px;
+  margin: var(--space-1) 0 var(--space-2);
 }
 .steps-bar :deep(.el-step) {
   cursor: pointer;
@@ -140,6 +140,6 @@ onActivated(() => {
   font-size: 12px;
 }
 .flow-error {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 </style>

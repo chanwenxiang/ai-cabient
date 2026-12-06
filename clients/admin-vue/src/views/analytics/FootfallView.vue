@@ -249,11 +249,11 @@ function barHeight(orders: number) {
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 .kpi-card {
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border: 1px solid var(--layout-border, #ebeef5);
   border-radius: 10px;
   background: var(--el-fill-color-light);
@@ -265,17 +265,17 @@ function barHeight(orders: number) {
   color: var(--layout-text);
 }
 .kpi-l {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-hint);
   color: var(--layout-muted);
 }
 .section-title {
-  margin: 16px 0 10px;
+  margin: var(--space-4) 0 10px;
   font-size: var(--admin-font-size-title);
   font-weight: 600;
 }
 .section-hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-size: var(--admin-font-size-sm);
   font-weight: 400;
   color: var(--el-text-color-secondary);
@@ -291,9 +291,9 @@ function barHeight(orders: number) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  margin: 16px 0 10px;
+  margin: var(--space-4) 0 10px;
 }
 .footfall-table-wrap {
   width: 100%;
@@ -310,11 +310,11 @@ function barHeight(orders: number) {
 .hour-bars {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
   height: 150px;
   width: 100%;
   min-width: 0;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .hour-bar-col {
   flex: 1;
@@ -332,7 +332,7 @@ function barHeight(orders: number) {
   border-radius: 3px 3px 0 0;
 }
 .hour-label {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: 10px;
   color: var(--el-text-color-secondary);
 }

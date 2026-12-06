@@ -258,8 +258,8 @@ onUnmounted(stopPoll);
 
 <style scoped>
 .jy-panel {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .jy-panel-head {
@@ -267,12 +267,12 @@ onUnmounted(stopPoll);
   align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .jy-panel-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -297,7 +297,7 @@ onUnmounted(stopPoll);
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 .jy-toolbar-label {
   font-size: var(--admin-font-size-table);
@@ -315,10 +315,10 @@ onUnmounted(stopPoll);
   width: 100%;
 }
 .jy-skipped {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .jy-empty-hint {
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
   font-size: var(--admin-font-size-sm);
@@ -329,20 +329,20 @@ onUnmounted(stopPoll);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 .jy-progress {
   margin-top: 14px;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border-radius: 8px;
   background: var(--el-fill-color-light);
 }
 .jy-progress-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   margin-bottom: 10px;
 }

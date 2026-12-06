@@ -318,7 +318,7 @@ function shelvedQtyText(row: {
 
 <style scoped>
 .tip {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 .muted {
   color: var(--layout-muted);

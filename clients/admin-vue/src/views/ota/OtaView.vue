@@ -683,24 +683,24 @@ onMounted(() => {
 
 <style scoped>
 .form-group-title {
-  margin: 4px 0 12px;
+  margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }
 .form-group-title:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .field-hint {
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
   line-height: 1.5;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .field-hint.inline {
   margin-top: 0;
-  margin-left: 8px;
+  margin-left: var(--space-2);
 }
 </style>

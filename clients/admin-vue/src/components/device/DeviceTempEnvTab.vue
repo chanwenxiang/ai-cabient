@@ -113,7 +113,7 @@ const emit = defineEmits<{
 <style scoped>
 .temp-plan-box,
 .env-box {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
   padding: 14px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
@@ -122,8 +122,8 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 .pane-head h4 {
   margin: 0;
@@ -132,15 +132,15 @@ const emit = defineEmits<{
 .temp-plan-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .pane-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 .muted {
   color: var(--el-text-color-secondary);

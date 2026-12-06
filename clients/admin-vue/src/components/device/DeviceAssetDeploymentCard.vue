@@ -516,12 +516,12 @@ const dataFeeYuan = computed({
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -541,7 +541,7 @@ const dataFeeYuan = computed({
   color: var(--el-text-color-secondary);
 }
 .form-hint {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   font-size: var(--admin-font-size-sm);
   line-height: 1.4;
 }
@@ -549,10 +549,10 @@ const dataFeeYuan = computed({
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
   line-height: 1.4;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .asset-form {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .asset-group-title {
   margin: 2px 0 10px;
@@ -562,14 +562,14 @@ const dataFeeYuan = computed({
 }
 .asset-group-title:not(:first-child) {
   margin-top: 14px;
-  padding-top: 12px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .asset-deployed {
-  margin-left: 8px;
+  margin-left: var(--space-2);
 }
 .cmd-section-label {
-  margin: 4px 0 8px;
+  margin: var(--space-1) 0 var(--space-2);
   font-size: var(--admin-font-size-sm);
   font-weight: 600;
   color: var(--el-text-color-secondary);
@@ -577,8 +577,8 @@ const dataFeeYuan = computed({
 .cmd-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
   align-items: center;
 }
 .life-btn-wrap {

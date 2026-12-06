@@ -1835,15 +1835,15 @@ function setInboundDialog(open: boolean) {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .warehouse-tab-groups {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 16px;
-  margin: 0 0 12px;
+  gap: 10px var(--space-4);
+  margin: 0 0 var(--space-3);
   flex-shrink: 0;
 }
 .rule-help {
@@ -1855,7 +1855,7 @@ function setInboundDialog(open: boolean) {
   color: var(--el-text-color-secondary);
 }
 .tab-group-count {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   font-size: var(--admin-font-size-sm);
   opacity: 0.72;
 }
@@ -1881,7 +1881,7 @@ function setInboundDialog(open: boolean) {
   min-height: 200px;
 }
 .warehouse-tab-groups :deep(.el-radio-button__inner) {
-  padding: 8px 14px;
+  padding: var(--space-2) 14px;
 }
 .page-card-head__meta {
   min-width: 0;
@@ -1889,11 +1889,11 @@ function setInboundDialog(open: boolean) {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .title {
@@ -1914,7 +1914,7 @@ function setInboundDialog(open: boolean) {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 10px 12px 12px;
+  padding: 10px var(--space-3) var(--space-3);
   overflow-x: auto;
 }
 .expand-panel .line-table {
@@ -1949,10 +1949,10 @@ function setInboundDialog(open: boolean) {
   outline: 1px solid color-mix(in srgb, var(--app-primary, #0f766e) 35%, transparent);
 }
 .sla-banner {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 .tab-load-failed {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 .sla-cell {
   display: grid;
@@ -1975,7 +1975,7 @@ function setInboundDialog(open: boolean) {
   font-size: var(--admin-font-size-table);
 }
 .tip {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 .positive {
   color: #059669;
@@ -1988,17 +1988,17 @@ function setInboundDialog(open: boolean) {
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 16px;
+  gap: 0 var(--space-4);
 }
 .section-title {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 8px 0 12px;
+  margin: var(--space-2) 0 var(--space-3);
   font-weight: 700;
 }
 .purchase-line-card {
-  padding: 16px;
+  padding: var(--space-4);
   margin-bottom: 14px;
   border: 1px solid var(--layout-border);
   border-radius: 12px;
@@ -2047,7 +2047,7 @@ function setInboundDialog(open: boolean) {
   box-sizing: border-box;
 }
 .receive-table {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 @media (max-width: 900px) {

@@ -68,8 +68,8 @@ check(
 check('清理后门禁回绿（exit 0）', (await runGate()) === 0);
 check(
   'admin 分支：超标判红、持平放行',
-  ratchetProblems({ admin: 857, mp: 0 }, { admin: 856, mp: 0 }).length === 1 &&
-    ratchetProblems({ admin: 856, mp: 0 }, { admin: 856, mp: 0 }).length === 0
+  ratchetProblems({ admin: 1, mp: 0 }, { admin: 0, mp: 0 }).length === 1 &&
+    ratchetProblems({ admin: 0, mp: 0 }, { admin: 0, mp: 0 }).length === 0
 );
 
 if (failures) {

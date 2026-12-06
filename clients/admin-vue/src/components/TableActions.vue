@@ -94,7 +94,7 @@ const more = computed(() => {
   width: 100%;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-1);
   flex-wrap: nowrap;
 }
 .action-icon-wrap {

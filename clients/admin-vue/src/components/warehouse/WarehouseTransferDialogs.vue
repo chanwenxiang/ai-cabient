@@ -108,7 +108,7 @@ const emit = defineEmits<{
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 16px;
+  gap: 0 var(--space-4);
 }
 .span-2 {
   grid-column: 1 / -1;

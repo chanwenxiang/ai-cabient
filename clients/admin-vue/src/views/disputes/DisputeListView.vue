@@ -1617,7 +1617,7 @@ onMounted(async () => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1626,7 +1626,7 @@ onMounted(async () => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1639,20 +1639,20 @@ onMounted(async () => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .review-code-tabs {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 .detected-classes {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
   line-height: 1.4;
 }
 .reason-block {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
 }
@@ -1686,24 +1686,24 @@ onMounted(async () => {
   line-height: 1.5;
 }
 .resolve-feedback {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .status-tabs {
   margin: 0 0 10px;
 }
 .items-title {
   font-weight: 600;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   font-size: var(--admin-font-size-table);
 }
 .ai-suggest-block {
-  margin: 12px 0 4px;
+  margin: var(--space-3) 0 var(--space-1);
 }
 .suggest-alert {
   margin: 0 0 10px;
 }
 .no-video-guide {
-  margin: 8px 0;
+  margin: var(--space-2) 0;
 }
 .hidden-input {
   display: none;
@@ -1728,7 +1728,7 @@ onMounted(async () => {
 }
 .workbench-suggest,
 .adjust-block {
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   background: color-mix(in srgb, var(--el-fill-color-blank) 70%, transparent);
@@ -1746,7 +1746,7 @@ onMounted(async () => {
   background: #0f172a;
 }
 .video-loading {
-  padding: 36px 12px;
+  padding: 36px var(--space-3);
   text-align: center;
   color: var(--el-text-color-secondary);
   border: 1px dashed var(--el-border-color);
@@ -1754,14 +1754,14 @@ onMounted(async () => {
 }
 .manual-lines {
   display: grid;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 .workbench-settle-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 @media (max-width: 900px) {
   .workbench-grid {

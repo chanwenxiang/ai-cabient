@@ -532,7 +532,7 @@ onActivated(applyRouteHighlight);
 
 <style scoped>
 .mb {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .muted {
   color: var(--el-text-color-secondary);

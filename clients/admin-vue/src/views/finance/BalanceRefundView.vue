@@ -416,6 +416,6 @@ async function batchReviewAll(approve: boolean) {
   color: var(--el-text-color-placeholder);
 }
 .keyword-scope-hint {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 </style>

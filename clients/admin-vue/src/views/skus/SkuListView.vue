@@ -1625,7 +1625,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1634,7 +1634,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1647,7 +1647,7 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .sku-thumb {
@@ -1673,7 +1673,7 @@ onActivated(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
 }
 .sku-image-field .el-upload {
@@ -1691,27 +1691,27 @@ onActivated(() => {
 }
 /* 弹窗分组标题（基础信息/价格与效期/展示与备注），组间距放在标题上 */
 .form-group-title {
-  margin: 4px 0 12px;
+  margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }
 .form-group-title:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 /* 条码输入 + 查官方资料按钮同行；扫码枪回车即触发查询 */
 .barcode-field {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
 }
 .barcode-field .el-input {
   flex: 1;
 }
 .sku-preview {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   width: 96px;
   height: 96px;
   border-radius: 8px;

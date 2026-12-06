@@ -288,17 +288,17 @@ const emit = defineEmits<{
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 16px;
+  gap: 0 var(--space-4);
 }
 .section-title {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 8px 0 12px;
+  margin: var(--space-2) 0 var(--space-3);
   font-weight: 700;
 }
 .purchase-line-card {
-  padding: 16px;
+  padding: var(--space-4);
   margin-bottom: 14px;
   border: 1px solid var(--layout-border);
   border-radius: 12px;

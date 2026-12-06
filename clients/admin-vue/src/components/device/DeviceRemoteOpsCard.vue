@@ -333,12 +333,12 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -352,7 +352,7 @@ watch(
 .ops-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0 24px;
+  gap: 0 var(--space-6);
 }
 @media (max-width: 1200px) {
   .ops-grid {
@@ -363,7 +363,7 @@ watch(
   min-width: 0;
 }
 .cmd-section-label {
-  margin: 4px 0 8px;
+  margin: var(--space-1) 0 var(--space-2);
   font-size: var(--admin-font-size-sm);
   font-weight: 600;
   color: var(--el-text-color-secondary);
@@ -371,21 +371,21 @@ watch(
 .cmd-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
   align-items: center;
 }
 .open-door-alert {
   margin-bottom: 14px;
 }
 .repair-section {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 /* 策略锁 4 个开关 2×2 排布：原纵向一行一个，右列被撑得过长 */
 .policy-switch-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 24px;
+  gap: 0 var(--space-6);
 }
 @media (max-width: 640px) {
   .policy-switch-grid {
@@ -393,25 +393,25 @@ watch(
   }
 }
 .policy-lock-label {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 .policy-load-failed {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .policy-load-failed__body {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .policy-priority-hint {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
 }
 .refund-save-btn {
   margin-left: 10px;
 }
 .inherit-hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
@@ -419,10 +419,10 @@ watch(
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
   line-height: 1.4;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .lock-restock-hint {
-  margin: 8px 0 12px;
+  margin: var(--space-2) 0 var(--space-3);
 }
 .policy-form :deep(.field-hint) {
   flex-basis: 100%;

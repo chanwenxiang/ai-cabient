@@ -170,12 +170,12 @@ function isBelowCost(row: DevicePricingRow): boolean {
   min-height: 160px;
 }
 .pricing-hint {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .sku-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .sku-img {
   width: 36px;

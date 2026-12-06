@@ -511,12 +511,12 @@ async function saveConfig(): Promise<void> {
 <style scoped>
 .toolbar {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   margin-bottom: 10px;
 }
 .hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }

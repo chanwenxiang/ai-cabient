@@ -975,7 +975,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -984,7 +984,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -997,34 +997,34 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .brand-card {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
   border: 1px solid var(--el-border-color-lighter);
 }
 .brand-card-head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   font-weight: 600;
 }
 .brand-form {
   max-width: 560px;
 }
 .runtime-config-unit {
-  margin-left: 12px;
+  margin-left: var(--space-3);
   color: var(--el-text-color-primary);
 }
 .runtime-config-source {
-  margin-left: 12px;
+  margin-left: var(--space-3);
   color: var(--el-text-color-secondary);
 }
 .brand-logo-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .brand-logo-preview {

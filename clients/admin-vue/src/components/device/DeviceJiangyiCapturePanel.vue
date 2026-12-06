@@ -320,8 +320,8 @@ onUnmounted(stopPoll);
   flex-direction: column;
 }
 .jy-panel {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .jy-panel-head {
@@ -329,12 +329,12 @@ onUnmounted(stopPoll);
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .jy-panel-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -357,7 +357,7 @@ onUnmounted(stopPoll);
   margin-top: 10px;
 }
 .jy-empty-hint {
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
   font-size: var(--admin-font-size-sm);
@@ -365,15 +365,15 @@ onUnmounted(stopPoll);
   color: var(--el-text-color-secondary);
 }
 .jy-session {
-  margin-top: 12px;
-  padding: 10px 12px;
+  margin-top: var(--space-3);
+  padding: 10px var(--space-3);
   border-radius: 8px;
   background: var(--el-fill-color-light);
 }
 .jy-session-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .jy-session-label {
@@ -387,7 +387,7 @@ onUnmounted(stopPoll);
 }
 .jy-session-actions {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   margin-top: 10px;
 }
 .jy-mono {

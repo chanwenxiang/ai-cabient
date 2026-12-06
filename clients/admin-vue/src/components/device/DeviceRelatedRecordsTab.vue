@@ -263,7 +263,7 @@ function sessionKindLabel(kind?: string | null) {
 }
 /* MA-009：段级「共 N 条 · 查看全部」跟标题同行，字号降一级、不加粗，别抢标题权重 */
 .section-more {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-size: var(--admin-font-size-body);
   font-weight: 400;
 }

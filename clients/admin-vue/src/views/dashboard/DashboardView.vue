@@ -850,7 +850,7 @@ onMounted(() => load({ silent: true }));
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -859,11 +859,11 @@ onMounted(() => load({ silent: true }));
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 .title {
@@ -876,17 +876,17 @@ onMounted(() => load({ silent: true }));
   line-height: 1.4;
 }
 .zone-row {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 .zone-card {
   height: 100%;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .zone-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .zone-title {
   font-weight: 600;
@@ -911,7 +911,7 @@ onMounted(() => load({ silent: true }));
   border: 1px solid var(--layout-border);
   background: var(--el-fill-color-blank);
   border-radius: var(--radius-tag);
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   cursor: pointer;
   font-size: var(--admin-font-size-table);
   color: var(--layout-text);
@@ -931,20 +931,20 @@ onMounted(() => load({ silent: true }));
   color: var(--el-text-color-secondary);
 }
 .zone-extra {
-  margin-top: 8px;
+  margin-top: var(--space-2);
   padding: 0;
 }
 .queue-card {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .stats-row {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .stat-tile {
   background: var(--el-fill-color-light);
   border: 1px solid var(--layout-border);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   height: 100%;
   box-sizing: border-box;
   text-align: center;
@@ -981,15 +981,15 @@ onMounted(() => load({ silent: true }));
 .stat-hint {
   font-size: var(--admin-font-size-sm);
   color: var(--layout-muted);
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .table-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  margin: 8px 0 12px;
+  margin: var(--space-2) 0 var(--space-3);
 }
 .table-meta {
   font-size: var(--admin-font-size-table);

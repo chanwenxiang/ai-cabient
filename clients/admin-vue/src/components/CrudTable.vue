@@ -1195,7 +1195,7 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
 .crud-table__toolbar {
   display: flex;
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
@@ -1207,7 +1207,7 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
   background: var(--layout-card, var(--el-bg-color, #fff));
   /* 纵向内边距收到最小：这一行与分页行都是「表格的自己人」，
@@ -1219,13 +1219,13 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
 .crud-table__meta-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .crud-table__meta-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-left: auto;
   flex-wrap: wrap;
 }
@@ -1236,7 +1236,7 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
 .crud-table__selection-hint {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 2px 10px;
   border-radius: var(--radius-tag, 8px);
   background: color-mix(in srgb, var(--app-primary, #0f766e) 10%, transparent);
@@ -1284,7 +1284,7 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 22px 16px 26px;
+  padding: 22px var(--space-4) 26px;
   color: var(--layout-muted, var(--el-text-color-secondary));
 }
 .crud-empty__icon {
@@ -1296,7 +1296,7 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
   font-size: var(--admin-font-size-table, 13px);
 }
 .crud-empty__extra {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 /*
  * EP 的 .el-table__empty-text 自带 `width: 50%; line-height: 60px`，

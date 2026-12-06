@@ -622,7 +622,7 @@ onMounted(load);
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -631,11 +631,11 @@ onMounted(load);
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 .title {
@@ -649,7 +649,7 @@ onMounted(load);
 }
 .header-hint {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--layout-muted);
 }
@@ -657,22 +657,22 @@ onMounted(load);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  margin-top: 16px;
-  padding: 12px 16px;
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--layout-border);
   border-radius: 12px;
   background: var(--layout-card);
 }
 .trend-title {
   font-weight: 600;
-  margin-right: 8px;
+  margin-right: var(--space-2);
 }
 .stats-row .stat-tile {
   border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 4px;
+  padding: var(--space-3) 14px;
+  margin-bottom: var(--space-1);
   border: 1px solid var(--layout-border);
   background: var(--el-fill-color-light);
   position: relative;
@@ -726,14 +726,14 @@ onMounted(load);
 .stat-hint {
   font-size: var(--admin-font-size-sm);
   color: var(--layout-muted);
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .muted {
   color: var(--layout-muted);
   font-size: var(--admin-font-size-sm);
 }
 .donut-legend-list .muted {
-  margin-left: 4px;
+  margin-left: var(--space-1);
 }
 .snapshot-desc :deep(.el-descriptions__label) {
   width: 110px;

@@ -134,7 +134,7 @@ function closeDialog() {
   color: var(--layout-muted);
 }
 .plan-form {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .plan-device-list {
   width: 100%;
@@ -142,7 +142,7 @@ function closeDialog() {
   overflow: auto;
   border: 1px solid var(--layout-border);
   border-radius: 6px;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   background: var(--layout-card);
 }
 .plan-device-group {
@@ -154,7 +154,7 @@ function closeDialog() {
   display: flex;
   align-items: center;
   min-height: 40px;
-  padding: 6px 12px;
+  padding: 6px var(--space-3);
   cursor: pointer;
   box-sizing: border-box;
 }
@@ -173,7 +173,7 @@ function closeDialog() {
 .plan-dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
   position: relative;
   z-index: 2;
 }

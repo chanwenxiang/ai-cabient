@@ -374,7 +374,7 @@ function lastTime(value?: string | number | null) {
   gap: 10px;
 }
 .kpi-card {
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border-radius: 10px;
   background: var(--el-fill-color-light);
   border: 1px solid var(--layout-border, #ebeef5);
@@ -397,14 +397,14 @@ function lastTime(value?: string | number | null) {
 }
 .kpi-sub {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: #9aa4a0;
 }
 .split-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  gap: var(--space-4);
   margin-top: 18px;
 }
 @media (max-width: 1100px) {

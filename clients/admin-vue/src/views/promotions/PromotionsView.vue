@@ -1358,7 +1358,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1367,7 +1367,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1380,7 +1380,7 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .muted {
@@ -1391,7 +1391,7 @@ onActivated(() => {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   line-height: 1.2;
 }
 .budget-full-tag {
@@ -1401,11 +1401,11 @@ onActivated(() => {
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
   line-height: 1.5;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .form-group-title {
-  margin: 8px 0 12px;
-  padding-top: 8px;
+  margin: var(--space-2) 0 var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--el-border-color-lighter);
   font-weight: 600;
   color: var(--el-text-color-secondary);
@@ -1419,7 +1419,7 @@ onActivated(() => {
 .placement-preview {
   width: 240px;
   height: 150px;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 4px;
 }
@@ -1432,7 +1432,7 @@ onActivated(() => {
   width: 100%;
 }
 .placement-hint {
-  margin: -4px 0 8px;
+  margin: -var(--space-1) 0 var(--space-2);
 }
 :global(.promo-dialog .el-dialog__body) {
   overflow: visible;

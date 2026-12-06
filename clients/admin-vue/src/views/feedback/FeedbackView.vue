@@ -347,7 +347,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -356,7 +356,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -385,7 +385,7 @@ onActivated(() => {
   font-size: var(--admin-font-size-table);
 }
 .reply-content {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
   color: var(--layout-muted);
   line-height: 1.5;
 }

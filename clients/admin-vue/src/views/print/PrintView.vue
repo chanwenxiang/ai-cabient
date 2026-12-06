@@ -296,7 +296,7 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 24px;
+  padding: var(--space-3) var(--space-6);
   background: #fff;
   border-bottom: 1px solid #e4e7ed;
 }
@@ -306,10 +306,10 @@ onMounted(load);
 }
 .toolbar-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .toolbar-btn {
-  padding: 6px 16px;
+  padding: 6px var(--space-4);
   border: 1px solid #dcdfe6;
   border-radius: 6px;
   background: #fff;
@@ -332,22 +332,22 @@ onMounted(load);
      改成随视口收缩并把内边距计入宽度，任何宽度都居中；打印媒体查询里另有 100% 宽度覆盖。 */
   box-sizing: border-box;
   width: min(720px, calc(100% - 32px));
-  margin: 24px auto;
-  padding: 32px 40px;
+  margin: var(--space-6) auto;
+  padding: var(--space-7) var(--space-8);
   background: #fff;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
 }
 @media (max-width: 760px) {
   .print-sheet {
-    padding: 20px 16px;
+    padding: var(--space-5) var(--space-4);
   }
 }
 .sheet-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 20px;
-  padding-bottom: 12px;
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-3);
   border-bottom: 2px solid #303133;
 }
 .sheet-head h1 {
@@ -370,7 +370,7 @@ onMounted(load);
 .print-table th,
 .print-table td {
   border: 1px solid #dcdfe6;
-  padding: 7px 8px;
+  padding: 7px var(--space-2);
   text-align: left;
 }
 .print-table th {
@@ -381,17 +381,17 @@ onMounted(load);
   text-align: right;
 }
 .sheet-foot {
-  margin-top: 16px;
+  margin-top: var(--space-4);
   color: #909399;
   font-size: var(--admin-font-size-sm);
 }
 .label-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
 }
 .label-card {
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px dashed #909399;
   border-radius: 6px;
   page-break-inside: avoid;
@@ -408,8 +408,8 @@ onMounted(load);
   color: #606266;
 }
 .label-barcode {
-  margin-top: 8px;
-  padding: 6px 8px;
+  margin-top: var(--space-2);
+  padding: 6px var(--space-2);
   border: 1px solid #dcdfe6;
   border-radius: 4px;
   font-family: var(--app-font-mono);

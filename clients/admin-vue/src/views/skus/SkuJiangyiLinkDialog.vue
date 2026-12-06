@@ -952,7 +952,7 @@ defineExpose({ open });
   border: 1px solid var(--color-border);
   border-left: 3px solid var(--el-color-success);
   border-radius: 6px;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   margin-bottom: 14px;
   background: var(--el-fill-color-lighter, #fafafa);
 }
@@ -976,13 +976,13 @@ defineExpose({ open });
 .jy-auto-bind-hint {
   font-size: 12px;
   color: var(--color-text-tertiary);
-  margin-top: 4px;
+  margin-top: var(--space-1);
   line-height: 1.5;
 }
 .jy-auto-bind-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   font-size: 12px;
   margin-top: 6px;
@@ -994,7 +994,7 @@ defineExpose({ open });
   color: var(--color-text-tertiary);
 }
 .jy-link-section {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 .jy-link-label {
   font-size: 13px;
@@ -1003,9 +1003,9 @@ defineExpose({ open });
 }
 .jy-link-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   flex-wrap: wrap;
 }
 .jy-link-mono {
@@ -1015,7 +1015,7 @@ defineExpose({ open });
 .jy-link-empty {
   font-size: 12px;
   color: var(--color-text-tertiary);
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 .jy-link-summary {
   font-size: 12px;
@@ -1027,7 +1027,7 @@ defineExpose({ open });
   flex-wrap: wrap;
 }
 .jy-link-alert {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .jy-link-thumb {
   width: 56px;
@@ -1061,11 +1061,11 @@ defineExpose({ open });
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2) 10px;
   border: 1px solid var(--color-border);
   border-radius: 6px;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .jy-link-card-main {
   min-width: 0;
@@ -1074,7 +1074,7 @@ defineExpose({ open });
 .jy-link-card-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .jy-link-card-line {
   font-size: 13px;
@@ -1099,7 +1099,7 @@ defineExpose({ open });
 }
 .jy-link-img-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   width: 100%;
 }
@@ -1114,7 +1114,7 @@ defineExpose({ open });
 .jy-compare {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .jy-compare-col {
   min-width: 0;
@@ -1122,7 +1122,7 @@ defineExpose({ open });
 .jy-compare-title {
   font-size: 13px;
   font-weight: 600;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .jy-compare-img-box {
   width: 100%;
@@ -1140,13 +1140,13 @@ defineExpose({ open });
 }
 .jy-compare-name {
   font-size: 14px;
-  margin: 8px 0 4px;
+  margin: var(--space-2) 0 var(--space-1);
   word-break: break-all;
 }
 .jy-compare-row {
   font-size: 12px;
   color: var(--color-text-secondary);
-  margin-top: 4px;
+  margin-top: var(--space-1);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1157,7 +1157,7 @@ defineExpose({ open });
   font-weight: 600;
 }
 .jy-compare-reasons {
-  margin: 4px 0 0 18px;
+  margin: var(--space-1) 0 0 18px;
   padding: 0;
   font-size: 12px;
   color: var(--el-color-danger);

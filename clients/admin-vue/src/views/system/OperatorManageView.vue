@@ -370,7 +370,7 @@
               :key="r.roleId"
               :value="r.roleId"
               :title="r.roleKey"
-              style="display: block; margin: 8px 0"
+              style="display: block; margin: var(--space-2) 0"
             >
               {{ r.roleName }}
             </el-checkbox>
@@ -398,7 +398,7 @@
           :key="r.roleId"
           :value="r.roleId"
           :title="r.roleKey"
-          style="display: block; margin: 8px 0"
+          style="display: block; margin: var(--space-2) 0"
         >
           {{ r.roleName }}
         </el-checkbox>
@@ -493,7 +493,7 @@
             aria-label="人员货柜范围"
           />
         </div>
-        <el-radio-group v-model="deviceScopeMode" style="margin: 12px 0">
+        <el-radio-group v-model="deviceScopeMode" style="margin: var(--space-3) 0">
           <el-radio value="ALL">全部货柜</el-radio>
           <el-radio value="DEVICE_IDS">勾选柜机</el-radio>
           <el-radio value="ROUTE">线路</el-radio>
@@ -1310,7 +1310,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1319,7 +1319,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1332,11 +1332,11 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .role-tag {
-  margin: 0 4px 4px 0;
+  margin: 0 var(--space-1) var(--space-1) 0;
 }
 .tag-cell {
   display: inline-flex;
@@ -1351,7 +1351,7 @@ onActivated(() => {
   color: var(--el-text-color-secondary);
 }
 .scope-alert {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .rule-help {
   display: flex;
@@ -1364,7 +1364,7 @@ onActivated(() => {
 .merchant-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   max-height: 360px;
   overflow: auto;
 }
@@ -1372,7 +1372,7 @@ onActivated(() => {
   min-height: 120px;
 }
 .role-hint {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .account-form :deep(.el-input__wrapper),
 .reset-pwd-form :deep(.el-input__wrapper) {
@@ -1405,7 +1405,7 @@ onActivated(() => {
   transition: background-color 99999s ease-out;
 }
 .role-group-title {
-  margin: 12px 0 4px;
+  margin: var(--space-3) 0 var(--space-1);
   font-size: var(--admin-font-size-table);
   font-weight: 600;
   color: var(--el-text-color-regular);
@@ -1415,32 +1415,32 @@ onActivated(() => {
 }
 /* 弹窗分组标题（基本信息 / 角色与组织）；组间距放在标题上，与商品建档弹窗同口径 */
 .form-group-title {
-  margin: 4px 0 12px;
+  margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }
 .form-group-title:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 /* 角色勾选改两列后，左右两列的组标题对齐（首列标题不再额外上间距） */
 .role-cols .role-group-title:first-child {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 /* G2-11 ⑪：商户范围对话框搜索条 + total 提示 */
 .merchant-search-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 4px 0 8px;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
 }
 .merchant-total-hint {
   font-size: var(--admin-font-size-sm);
 }
 .merchant-outside-title {
-  margin: 12px 0 4px;
+  margin: var(--space-3) 0 var(--space-1);
   font-size: var(--admin-font-size-table);
   font-weight: 600;
   color: var(--el-text-color-regular);

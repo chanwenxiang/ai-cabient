@@ -471,7 +471,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -480,7 +480,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -507,8 +507,8 @@ onActivated(() => {
   color: var(--el-text-color-secondary);
 }
 .adjust-user {
-  padding: 12px 14px;
-  margin-bottom: 16px;
+  padding: var(--space-3) 14px;
+  margin-bottom: var(--space-4);
   border: 1px solid var(--layout-border);
   border-radius: 10px;
   background: var(--el-fill-color-light);

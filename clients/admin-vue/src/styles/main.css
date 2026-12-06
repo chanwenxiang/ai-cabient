@@ -6,7 +6,7 @@
   left: -9999px;
   top: 0;
   z-index: var(--z-skip-link, 10000);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   background: var(--app-primary, #0f766e);
   color: #fff;
   border-radius: 0 0 var(--radius-tag) 0;
@@ -570,7 +570,7 @@ select {
   overflow-y: scroll;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  padding: 16px 20px 24px;
+  padding: var(--space-4) var(--space-5) var(--space-6);
   scrollbar-gutter: stable;
 }
 
@@ -639,7 +639,7 @@ select {
   display: grid;
   /* 数量列须 ≥ EP input-number（右控件）默认宽，132 会溢出盖住「删除」 */
   grid-template-columns: minmax(0, 1fr) 150px max-content;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 .el-drawer.drawer-workbench .manual-line .el-select,
@@ -659,7 +659,7 @@ select {
 .el-drawer.drawer-workbench .manual-line-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 .el-drawer.drawer-workbench .manual-line-toolbar > .el-button {
@@ -682,9 +682,9 @@ select {
   display: flex;
   /* 禁止 wrap：滚动条占位闪动时勿把「开门记录」挤到第二行 */
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  margin-top: 8px;
+  margin-top: var(--space-2);
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -740,7 +740,7 @@ select {
   text-align: center;
   font-family: inherit;
   font-size: var(--admin-font-size-table);
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 
 /*
@@ -761,7 +761,7 @@ select {
   font-family: inherit;
   font-size: var(--admin-font-size-table);
   /* 表头只有一行文字、没有按钮，可以比表体紧 */
-  padding: 4px 0;
+  padding: var(--space-1) 0;
 }
 
 .layout-main-scroll .el-table th.el-table__cell,
@@ -780,7 +780,7 @@ select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   line-height: 1.35;
   font-family: inherit;
   font-size: inherit;
@@ -804,12 +804,12 @@ select {
   text-overflow: clip;
   /* 上下 2px：这层 padding 会叠在按钮高度上一起决定整表行高，见上面 td 段的说明 */
   /* 右侧 12px：sticky 操作列贴容器右缘时给图标留安全边距（UAT 1366） */
-  padding: 2px 12px 2px 6px;
+  padding: 2px var(--space-3) 2px 6px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 /* 裸 link 操作列：统一居中，避免按钮数变化时左右乱飘 */
@@ -818,7 +818,7 @@ select {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--space-1) var(--space-2);
   width: 100%;
 }
 
@@ -1008,7 +1008,7 @@ select {
      纵向单独收窄 —— 卡片头只有「标题 + 一句说明」，70px 里 28px 是纯内边距，
      而它下方的每 1px 都是从数据区里扣出来的（见 CrudTable.calcMaxHeight）。
      实测 1440×900：卡片头 70 → 58，多出来的直接落在可见行数上。 */
-  padding: 8px var(--admin-card-pad-x, 16px);
+  padding: var(--space-2) var(--admin-card-pad-x, var(--space-4));
   border-bottom: 1px solid var(--layout-border);
 }
 
@@ -1016,7 +1016,7 @@ select {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
@@ -1029,7 +1029,7 @@ select {
 .header-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   flex-shrink: 0;
 }
@@ -1050,7 +1050,7 @@ select {
   justify-content: flex-end;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   /*
    * 🔴 上间距只留一条 6px 呼吸缝（原 12px margin + 8px padding-top + CrudTable 外壳 3px
    *    ⇒ 表体底边到分页内容共 23px 纯白）。
@@ -1073,7 +1073,7 @@ select {
   flex-shrink: 0;
   isolation: isolate;
   background: var(--layout-card, var(--el-bg-color, #fff));
-  padding: 0 0 12px;
+  padding: 0 0 var(--space-3);
   min-height: 44px;
   box-sizing: border-box;
 }
@@ -1082,7 +1082,7 @@ select {
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  row-gap: 8px;
+  row-gap: var(--space-2);
   max-width: 100%;
   line-height: 32px;
   overflow: visible;
@@ -1102,7 +1102,7 @@ select {
 }
 
 .page-pager .el-pagination__editor.el-input {
-  margin: 0 8px;
+  margin: 0 var(--space-2);
 }
 
 .muted {
@@ -1175,7 +1175,7 @@ a:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   min-height: 40px;
 }
 
@@ -1186,7 +1186,7 @@ a:focus-visible {
 
 .el-drawer__header {
   margin-bottom: 0;
-  padding: 16px 20px;
+  padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--layout-border);
   color: var(--layout-text);
 }
@@ -1196,8 +1196,8 @@ a:focus-visible {
 }
 
 .el-form--inline .el-form-item {
-  margin-right: 12px;
-  margin-bottom: 8px;
+  margin-right: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .el-alert {
@@ -1270,7 +1270,7 @@ a:focus-visible {
 .page-card {
   width: 100%;
   max-width: 100%;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
   min-width: 0;
   /* 卡片不裁剪内容：宽表格交由页面横向滚动 */
   overflow: visible !important;
@@ -1278,7 +1278,7 @@ a:focus-visible {
 }
 
 .page-card > .el-card__body {
-  padding: var(--admin-card-pad-y, 14px) var(--admin-card-pad-x, 16px);
+  padding: var(--admin-card-pad-y, 14px) var(--admin-card-pad-x, var(--space-4));
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -1384,7 +1384,7 @@ a:focus-visible {
 /* 有底部分页时，卡片 body 多留底边，避免「前往 n 页」贴视口/卡片底边被裁 */
 .layout-main-scroll > .page-card > .el-card__body:has(> .page-pager),
 .layout-main-scroll > .page-fill > .page-card > .el-card__body:has(> .page-pager) {
-  padding-bottom: 20px;
+  padding-bottom: var(--space-5);
 }
 
 .layout-main-scroll > .page-card > .el-card__body > .warehouse-tab-groups,
@@ -1760,14 +1760,14 @@ a:focus-visible {
   flex-shrink: 0;
   margin-top: var(--admin-space-sm, 6px);
   margin-bottom: 0;
-  padding-bottom: 4px;
+  padding-bottom: var(--space-1);
 }
 
 .page-card-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
@@ -1779,7 +1779,7 @@ a:focus-visible {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .page-card-head__title .title {
@@ -1796,16 +1796,16 @@ a:focus-visible {
 
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
 }
 
 .kpi-grid {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 @media (min-width: 900px) {
@@ -1904,8 +1904,8 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
   padding-bottom: 6px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
@@ -2412,13 +2412,13 @@ a:focus-visible {
 .table-scroll .el-table__empty-text {
   white-space: normal;
   line-height: 1.5;
-  padding: 0 16px;
+  padding: 0 var(--space-4);
   max-width: min(480px, 90vw);
 }
 
 /* 展开行二级表：铺满可用宽度，避免 margin 裁切与列不对齐 */
 .table-scroll .el-table__expanded-cell {
-  padding: 8px 12px 12px !important;
+  padding: var(--space-2) var(--space-3) var(--space-3) !important;
   background: color-mix(in srgb, var(--layout-bg, #f8fafc) 70%, transparent);
 }
 .table-scroll .el-table__expanded-cell .el-table {
@@ -2464,10 +2464,10 @@ a:focus-visible {
 
 @media (max-width: 768px) {
   .el-main {
-    padding: 12px !important;
+    padding: var(--space-3) !important;
   }
   .page-heading {
-    gap: 12px;
+    gap: var(--space-3);
   }
   .page-heading p {
     display: none;
@@ -2500,17 +2500,17 @@ a:focus-visible {
   }
 
   .filter-bar--responsive .filter-item-actions .el-button + .el-button {
-    margin-left: 8px;
+    margin-left: var(--space-2);
   }
 }
 
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: flex-end;
   /* 16 → 12 → 8：筛选栏与表之间的这段空隙不承载任何内容，却直接从数据区高度里扣 */
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .filter-bar .el-form-item {
@@ -2990,7 +2990,7 @@ a:focus-visible {
 .layout-main-scroll > .page-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--admin-space-md, 12px);
+  gap: var(--admin-space-md, var(--space-3));
   min-height: 0;
 }
 
@@ -3051,7 +3051,7 @@ button.stat-tile,
 
 /* 状态筛选 tabs 统一密度 */
 .status-tabs.el-tabs {
-  margin-bottom: var(--admin-space-md, 12px);
+  margin-bottom: var(--admin-space-md, var(--space-3));
 }
 
 .status-tabs .el-tabs__header {
@@ -3064,13 +3064,13 @@ button.stat-tile,
 
 /* 弹窗头部分隔，对齐抽屉 */
 .el-dialog__header {
-  padding: 16px 20px;
+  padding: var(--space-4) var(--space-5);
   margin-right: 0;
   border-bottom: 1px solid var(--layout-border);
 }
 
 .el-dialog__body {
-  padding: 16px 20px 20px;
+  padding: var(--space-4) var(--space-5) var(--space-5);
   overscroll-behavior: contain;
 }
 
@@ -3079,8 +3079,8 @@ button.stat-tile,
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 20px 16px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-4);
   border-top: 1px solid var(--layout-border);
 }
 
@@ -3109,7 +3109,7 @@ button.stat-tile,
 .layout-main-scroll .el-alert + .filter-bar,
 .layout-main-scroll .el-alert + .el-form,
 .layout-main-scroll .el-alert + .table-scroll {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 /* 面包屑 / 顶栏可读性 */
@@ -3142,5 +3142,5 @@ button.stat-tile,
 
 /* 空态与加载区最小高度，避免闪一下塌陷 */
 .layout-main-scroll .el-empty {
-  padding: 32px 16px;
+  padding: var(--space-7) var(--space-4);
 }

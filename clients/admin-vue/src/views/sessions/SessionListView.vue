@@ -967,7 +967,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -976,7 +976,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -989,7 +989,7 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .status-tabs {
@@ -1039,17 +1039,17 @@ onActivated(() => {
   margin-top: 2px;
 }
 .mb12 {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .tl-detail {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
 .tl-actions {
-  margin-top: 16px;
+  margin-top: var(--space-4);
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 :deep(.el-table .is-overdue > td.el-table__cell) {

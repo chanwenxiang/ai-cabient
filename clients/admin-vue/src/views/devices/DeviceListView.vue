@@ -502,7 +502,7 @@
                 aria-label="点位坐标填写口径"
             /></span>
           </template>
-          <div style="display: flex; gap: 8px; width: 100%">
+          <div style="display: flex; gap: var(--space-2); width: 100%">
             <el-input-number
               v-model="createForm.latitude"
               :controls="false"
@@ -1298,7 +1298,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1307,7 +1307,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1320,13 +1320,13 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .ops-board {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
   padding: 0;
   min-width: 0;
   border: none;
@@ -1336,7 +1336,7 @@ onActivated(() => {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: var(--radius-tag);
   background: var(--el-fill-color-blank);
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   text-align: center;
   cursor: pointer;
   display: grid;
@@ -1400,7 +1400,7 @@ onActivated(() => {
   font-weight: 650;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .device-thumb {
   width: 30px;
@@ -1419,7 +1419,7 @@ onActivated(() => {
   font-size: var(--admin-font-size-sm);
 }
 .policy-hint {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
   line-height: 1.5;

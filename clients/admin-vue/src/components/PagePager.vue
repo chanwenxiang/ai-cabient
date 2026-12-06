@@ -20,12 +20,12 @@ withDefaults(
 
 <style scoped>
 .page-pager {
-  margin-top: 12px;
+  margin-top: var(--space-3);
   display: flex;
   justify-content: flex-end;
   align-items: center;
   min-height: 40px;
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
   overflow: visible;
   position: relative;
   z-index: 2;

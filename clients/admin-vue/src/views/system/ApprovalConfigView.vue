@@ -685,7 +685,7 @@ onActivated(() => {
   color: var(--el-text-color-regular);
 }
 .flow-preview {
-  padding: 12px 16px 16px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
   overflow-x: auto;
 }
 .flow-preview__rail {
@@ -698,7 +698,7 @@ onActivated(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border-radius: 10px;
   border: 1px solid var(--el-border-color);
   background: var(--el-bg-color);
@@ -728,7 +728,7 @@ onActivated(() => {
 .flow-arrow {
   width: 28px;
   height: 2px;
-  margin: 0 4px;
+  margin: 0 var(--space-1);
   background: var(--el-border-color-darker);
   position: relative;
   flex-shrink: 0;
@@ -743,8 +743,8 @@ onActivated(() => {
 }
 
 .flow-meta {
-  margin-bottom: 8px;
-  padding-bottom: 8px;
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .flow-meta__form {
@@ -757,14 +757,14 @@ onActivated(() => {
   gap: 0;
   max-height: min(68vh, 720px);
   overflow-y: auto;
-  padding: 8px 4px 16px;
+  padding: var(--space-2) var(--space-1) var(--space-4);
   background: radial-gradient(circle at 1px 1px, var(--el-border-color-lighter) 1px, transparent 0)
     0 0 / 16px 16px;
   border-radius: 8px;
 }
 .flow-node {
   width: min(420px, 100%);
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border-radius: 12px;
   border: 1px solid var(--el-border-color);
   background: var(--el-bg-color);
@@ -793,7 +793,7 @@ onActivated(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .flow-node__badge {
   font-size: var(--admin-font-size-sm);
@@ -808,17 +808,17 @@ onActivated(() => {
   font-size: var(--admin-font-size-title);
 }
 .flow-node__sub {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
 .flow-node__name {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .flow-node__fields {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .flow-node__footer {
   margin-top: 10px;
@@ -830,7 +830,7 @@ onActivated(() => {
   flex-direction: column;
   align-items: center;
   width: 40px;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -859,18 +859,18 @@ onActivated(() => {
 .flow-ends {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--space-3);
   width: min(420px, 100%);
 }
 .form-group-title {
-  margin: 4px 0 12px;
+  margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }
 .form-group-title:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 </style>

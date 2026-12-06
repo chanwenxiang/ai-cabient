@@ -1491,16 +1491,16 @@ onMounted(reload);
 
 <style scoped>
 .mb {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .payout-status {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .payout-readiness {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px var(--space-3);
   margin-top: 6px;
   font-size: var(--admin-font-size-sm);
   color: var(--layout-muted);
@@ -1539,8 +1539,8 @@ onMounted(reload);
   font-variant-numeric: tabular-nums;
 }
 .dialog-merchant {
-  padding: 12px 14px;
-  margin-bottom: 16px;
+  padding: var(--space-3) 14px;
+  margin-bottom: var(--space-4);
   border: 1px solid var(--layout-border);
   border-radius: 10px;
   background: var(--el-fill-color-light);
@@ -1556,7 +1556,7 @@ onMounted(reload);
 }
 .dialog-balance {
   display: flex;
-  gap: 20px;
+  gap: var(--space-5);
   margin-top: 10px;
   font-size: var(--admin-font-size-table);
   color: var(--layout-muted);

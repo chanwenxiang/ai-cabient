@@ -1482,7 +1482,7 @@ onActivated(() => {
 
 <style scoped>
 .mapping-tabs {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .mapping-tabs :deep(.el-tabs__item) {
   font-size: 14px;
@@ -1494,11 +1494,11 @@ onActivated(() => {
   margin-top: 18px;
 }
 .review-status-alert {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-5);
 }
 .review-toggle {
   margin-top: 10px;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .review-form .el-form-item {
   margin-bottom: 18px;
@@ -1522,7 +1522,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1531,7 +1531,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1544,24 +1544,24 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .jy-device-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  padding: 12px 16px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: 8px;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
   justify-items: center;
   text-align: center;
 }
 .jy-device-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   /* grid 子项默认 min-width:auto 会被长模型名撑破、溢出撞邻列；置 0 才能收缩截断 */
   min-width: 0;
   max-width: 100%;
@@ -1578,7 +1578,7 @@ onActivated(() => {
   color: var(--el-text-color-secondary);
 }
 .field-hint {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
   line-height: 1.4;
@@ -1588,20 +1588,20 @@ onActivated(() => {
   font-size: 12px;
 }
 .jy-model-card {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 .jy-model-alert {
-  margin-top: 12px;
-  margin-bottom: 12px;
+  margin-top: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 .jy-fallback-alert {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .jy-preview-rows {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 6px 16px;
-  margin-bottom: 12px;
+  gap: 6px var(--space-4);
+  margin-bottom: var(--space-3);
 }
 .jy-preview-row {
   display: flex;
@@ -1611,10 +1611,10 @@ onActivated(() => {
 }
 .jy-model-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .jy-deploy-card {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 </style>

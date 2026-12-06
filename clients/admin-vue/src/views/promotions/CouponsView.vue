@@ -923,7 +923,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -932,7 +932,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -945,19 +945,19 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 /* 弹窗分组标题（券面信息 / 使用范围）与字段提示：与商品建档弹窗同一口径 */
 .form-group-title {
-  margin: 4px 0 12px;
+  margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }
 .form-group-title:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .field-hint {

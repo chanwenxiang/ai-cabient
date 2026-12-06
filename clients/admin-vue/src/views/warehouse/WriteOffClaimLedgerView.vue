@@ -274,7 +274,7 @@ function locationLabel(r: ClaimRow) {
   justify-content: space-between;
 }
 .hint {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }

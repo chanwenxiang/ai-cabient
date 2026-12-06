@@ -170,7 +170,7 @@ defineExpose({ open });
 
 <style scoped>
 .rv-tip {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .rv-body {
   min-height: 120px;
@@ -193,10 +193,10 @@ defineExpose({ open });
 .rv-clip-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 13px;
   color: var(--color-text-secondary);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .rv-video {
   width: 100%;

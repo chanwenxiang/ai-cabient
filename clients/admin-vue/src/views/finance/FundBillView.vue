@@ -621,14 +621,14 @@ watch(tab, (v) => {
 
 <style scoped>
 .t1-alert {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .range-hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
 .search-result-hint {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

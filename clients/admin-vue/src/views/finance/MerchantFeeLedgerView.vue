@@ -233,6 +233,6 @@ async function submitRerun(): Promise<void> {
 
 <style scoped>
 .tip {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 </style>

@@ -136,14 +136,14 @@ onMounted(load);
 .kpi-card {
   border: 1px solid var(--layout-border, #ebeef5);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   background: var(--el-fill-color-light);
   text-align: center;
 }
 .kpi-label {
   font-size: var(--admin-font-size-hint);
   color: var(--layout-muted);
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .kpi-value {
   font-size: var(--admin-font-size-display-lg);

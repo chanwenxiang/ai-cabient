@@ -145,7 +145,7 @@ const steps: StepView[] = [
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -154,7 +154,7 @@ const steps: StepView[] = [
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -167,18 +167,18 @@ const steps: StepView[] = [
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .jy-steps {
-  margin-top: 20px;
+  margin-top: var(--space-5);
 }
 .jy-step-body {
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
 }
 .jy-step-desc {
   font-size: 13px;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .jy-step-points {
   margin: 0;
@@ -201,7 +201,7 @@ const steps: StepView[] = [
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 16px;
+  margin-top: var(--space-4);
   font-size: 13px;
   color: var(--el-text-color-secondary);
 }

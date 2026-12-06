@@ -238,7 +238,7 @@ onMounted(async () => {
             :remote-method="searchSkus"
             :loading="skuSearching"
             placeholder="按商品名称搜我方商品（免记 69 码），如：冰红茶"
-            style="width: 100%; margin-bottom: 8px"
+            style="width: 100%; margin-bottom: var(--space-2)"
             @change="onPickSku"
           >
             <el-option
@@ -258,7 +258,7 @@ onMounted(async () => {
               <el-button :loading="stateLoading" @click="loadState">查询</el-button>
             </template>
           </el-input>
-          <el-descriptions v-if="state" :column="1" border style="margin-top: 12px">
+          <el-descriptions v-if="state" :column="1" border style="margin-top: var(--space-3)">
             <el-descriptions-item label="条码">{{
               state.barCode || queryBarCode
             }}</el-descriptions-item>
@@ -288,7 +288,7 @@ onMounted(async () => {
           <el-empty v-else description="搜商品名或输入 69 码后查询" :image-size="60" />
         </el-card>
 
-        <el-card header="批量刷新状态（无副作用）" style="margin-top: 16px">
+        <el-card header="批量刷新状态（无副作用）" style="margin-top: var(--space-4)">
           <el-input
             v-model="refreshText"
             type="textarea"
@@ -298,7 +298,7 @@ onMounted(async () => {
           <el-button
             type="primary"
             :loading="refreshLoading"
-            style="margin-top: 8px"
+            style="margin-top: var(--space-2)"
             @click="canEdit ? doRefresh() : ElMessage.info(NEED_EDIT_HINT)"
             >刷新</el-button
           >
@@ -364,7 +364,7 @@ onMounted(async () => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -373,7 +373,7 @@ onMounted(async () => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .page-card-head__title .title {
   font-size: 16px;
@@ -388,7 +388,7 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.6;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .reject-cause {
   color: var(--el-color-danger);

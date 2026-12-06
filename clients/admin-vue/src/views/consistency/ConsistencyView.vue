@@ -649,11 +649,11 @@ onActivated(() => {
 }
 .kpi-tags {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin: 12px 0 16px;
+  margin: var(--space-3) 0 var(--space-4);
 }
 .t1-alert {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 </style>

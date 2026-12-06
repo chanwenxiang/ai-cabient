@@ -444,7 +444,7 @@ onMounted(() => {
 .candidate-row {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
 }
 .candidate-row__meta {
@@ -455,12 +455,12 @@ onMounted(() => {
 .summary-table {
   width: 100%;
   max-width: 760px;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
   border-collapse: collapse;
 }
 .summary-table th,
 .summary-table td {
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border-bottom: 1px solid var(--el-border-color-lighter);
   text-align: left;
 }

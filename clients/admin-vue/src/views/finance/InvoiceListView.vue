@@ -430,12 +430,12 @@ function onStatusChange() {
 
 <style scoped>
 .mb {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .muted {
   color: var(--el-text-color-placeholder);
 }
 .keyword-scope-hint {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 </style>

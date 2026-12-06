@@ -888,7 +888,7 @@ onUnmounted(() => {
   width: 100%;
   color: #f8fafc;
   font-weight: 700;
-  padding: 14px 16px;
+  padding: 14px var(--space-4);
   font-size: 0.95rem;
   white-space: nowrap;
   overflow: hidden;
@@ -991,8 +991,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px 0 8px;
+  gap: var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-2);
   background: var(--layout-topbar);
   border-bottom: 1px solid var(--layout-border);
   height: var(--header-height);
@@ -1003,7 +1003,7 @@ onUnmounted(() => {
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
@@ -1032,9 +1032,9 @@ onUnmounted(() => {
 .user-trigger {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   cursor: pointer;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: 8px;
   min-width: 0;
   flex-shrink: 1;
@@ -1106,19 +1106,19 @@ onUnmounted(() => {
     display: none;
   }
   .user-trigger {
-    padding: 4px;
+    padding: var(--space-1);
     flex-shrink: 0;
   }
 }
 .tags-view {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   /* 固定高度：避免横向滚动条显隐把主内容区顶上/顶下 */
   height: 40px;
   min-height: 40px;
   max-height: 40px;
-  padding: 0 12px 0 16px;
+  padding: 0 var(--space-3) 0 var(--space-4);
   background: var(--layout-topbar);
   border-bottom: 1px solid var(--layout-border);
   flex-shrink: 0;
@@ -1142,7 +1142,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  padding-left: 4px;
+  padding-left: var(--space-1);
   border-left: 1px solid var(--layout-border);
 }
 @media (max-width: 640px) {
@@ -1165,11 +1165,11 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--admin-space-md, 12px);
+  gap: var(--admin-space-md, var(--space-3));
   /* 覆盖 EP .el-main 默认 padding，避免双 padding 叠高导致亚像素溢出 */
   --el-main-padding: 0;
   /* 左右对称留白；侧栏竖条已用隐藏原生滚动条解决，勿再清零左侧 padding */
-  padding: var(--admin-space-md, 12px) var(--admin-space-lg, 16px) 24px var(--admin-space-lg, 16px);
+  padding: var(--admin-space-md, var(--space-3)) var(--admin-space-lg, var(--space-4)) var(--space-6) var(--admin-space-lg, var(--space-4));
   box-sizing: border-box;
   /* 页面级滚动：内容超宽时由页面横向滚动，而非表格内部滚动 */
   overflow-x: auto;
@@ -1237,7 +1237,7 @@ onUnmounted(() => {
   min-height: 44px;
 }
 :deep(.el-sub-menu .el-sub-menu > .el-sub-menu__title) {
-  padding-left: 40px !important;
+  padding-left: var(--space-8) !important;
 }
 :deep(.el-sub-menu .el-sub-menu .el-menu-item) {
   padding-left: 56px !important;
@@ -1248,7 +1248,7 @@ onUnmounted(() => {
   font-size: var(--admin-font-size-menu);
 }
 :deep(.sidebar-scroll .el-scrollbar__view) {
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
 }
 </style>
 
@@ -1281,7 +1281,7 @@ onUnmounted(() => {
   color: var(--layout-text);
 }
 .tag-context-menu li {
-  padding: 8px 14px;
+  padding: var(--space-2) 14px;
   font-size: var(--admin-font-size-table);
   cursor: pointer;
 }

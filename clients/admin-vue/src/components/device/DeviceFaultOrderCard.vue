@@ -88,18 +88,18 @@ onMounted(load);
 
 <style scoped>
 .fault-card {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 .page-card-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;

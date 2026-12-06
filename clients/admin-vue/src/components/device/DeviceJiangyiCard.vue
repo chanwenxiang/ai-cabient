@@ -618,9 +618,9 @@ onMounted(load);
 <style scoped>
 .jy-form-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  margin-top: 12px;
+  margin-top: var(--space-3);
   flex-wrap: wrap;
 }
 .jy-input-sn {
@@ -634,7 +634,7 @@ onMounted(load);
 }
 .jy-bind-block {
   margin-top: 14px;
-  padding: 14px 16px 16px;
+  padding: 14px var(--space-4) var(--space-4);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   background: var(--el-fill-color-extra-light);
@@ -647,7 +647,7 @@ onMounted(load);
 }
 .jy-mapping-block {
   margin-top: 14px;
-  padding: 14px 16px 16px;
+  padding: 14px var(--space-4) var(--space-4);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   background: var(--el-fill-color-extra-light);
@@ -655,7 +655,7 @@ onMounted(load);
 .jy-mapping-entry {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .jy-mapping-hint {
@@ -679,7 +679,7 @@ onMounted(load);
   margin-left: 6px;
 }
 .jy-tip {
-  margin: 8px 0;
+  margin: var(--space-2) 0;
 }
 .jy-tag-gap {
   margin-left: 6px;

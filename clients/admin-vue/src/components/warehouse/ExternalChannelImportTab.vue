@@ -900,16 +900,16 @@ onMounted(async () => {
 .external-import-tab {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .template-hint {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 .preview-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
   background: var(--el-fill-color-lighter);

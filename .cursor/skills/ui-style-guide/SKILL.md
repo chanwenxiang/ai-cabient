@@ -81,7 +81,7 @@ description: >-
 
 ```bash
 pnpm check:ui-barehex-ratchet        # 裸色棘轮（只减不增）
-pnpm check:ui-spacing-ratchet        # 间距阶裸值棘轮（admin 856 / mp 0，只减不增）
+pnpm check:ui-spacing-ratchet        # 间距阶裸值棘轮（两端基线 0/0，只减不增）
 pnpm check:admin-banner-ratchet      # admin 常驻 el-alert 棘轮（基线 52）
 node scripts/check-mp-a11y-coverage.mjs      # mp role/aria 覆盖（阈值 95%）
 node scripts/check-mp-touch-target-ratchet.mjs # mp 小热区棘轮（<88rpx，基线 0；--print 看清单）

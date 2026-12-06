@@ -558,8 +558,8 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
 .account-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
 }
 .muted {
   color: var(--layout-muted);

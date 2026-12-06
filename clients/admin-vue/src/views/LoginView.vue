@@ -784,7 +784,7 @@ async function onSubmitTwoFactor() {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 24px;
+  padding: var(--space-6);
 }
 .login-bg {
   position: absolute;
@@ -906,7 +906,7 @@ async function onSubmitTwoFactor() {
   z-index: 3;
   width: 100%;
   max-width: 400px;
-  padding: 36px 32px 28px;
+  padding: 36px var(--space-7) 28px;
   border-radius: 16px;
   border: 1px solid rgba(148, 210, 198, 0.22);
   /* 扁平实心卡：去掉玻璃模糊，与两端小程序登录一致（R3-A01） */
@@ -966,7 +966,7 @@ async function onSubmitTwoFactor() {
   text-shadow: 0 1px 10px rgba(2, 10, 14, 0.7);
 }
 .login-card :deep(.el-form-item) {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-5);
 }
 .login-card :deep(.el-form-item__label) {
   font-weight: 500;
@@ -979,7 +979,7 @@ async function onSubmitTwoFactor() {
   border-radius: 10px;
   background: rgba(8, 24, 30, 0.42);
   box-shadow: 0 0 0 1px rgba(148, 210, 198, 0.26) inset;
-  padding: 4px 12px;
+  padding: var(--space-1) var(--space-3);
   backdrop-filter: none;
 }
 .login-card :deep(.el-input__inner) {
@@ -1028,7 +1028,7 @@ async function onSubmitTwoFactor() {
 .submit-btn {
   width: 100%;
   height: 44px;
-  margin-top: 8px;
+  margin-top: var(--space-2);
   border-radius: 10px;
   font-size: 1rem;
   font-weight: 600;
@@ -1067,12 +1067,12 @@ async function onSubmitTwoFactor() {
 }
 .err {
   color: #ef4444;
-  margin: 12px 0 0;
+  margin: var(--space-3) 0 0;
   text-align: center;
   font-size: 0.875rem;
 }
 .twofa-head {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .twofa-title {
   margin: 0;
@@ -1089,7 +1089,7 @@ async function onSubmitTwoFactor() {
 .twofa-extras {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
   margin-top: 10px;
 }
 .login-extras {
@@ -1097,8 +1097,8 @@ async function onSubmitTwoFactor() {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 12px;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
   color: rgba(207, 250, 254, 0.72);
   text-shadow: 0 1px 8px rgba(2, 10, 14, 0.6);
   --el-color-primary: var(--app-primary, #0f766e);
@@ -1125,7 +1125,7 @@ async function onSubmitTwoFactor() {
   color: #5eead4;
   font-size: var(--admin-font-size-table);
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 2px var(--space-1);
 }
 .link-btn:hover,
 .link-btn:focus-visible {
@@ -1134,7 +1134,7 @@ async function onSubmitTwoFactor() {
   text-decoration: underline;
 }
 .reset-tip {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-4);
   font-size: var(--admin-font-size-table);
   line-height: 1.5;
   color: #64748b;
@@ -1142,7 +1142,7 @@ async function onSubmitTwoFactor() {
 .hint {
   color: rgba(207, 250, 254, 0.6);
   font-size: 0.8rem;
-  margin: 20px 0 0;
+  margin: var(--space-5) 0 0;
   text-align: center;
 }
 </style>

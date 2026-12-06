@@ -626,15 +626,15 @@ onActivated(() => {
   margin-bottom: 14px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
 }
 
 .trend-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .trend-title {
@@ -650,7 +650,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
@@ -663,7 +663,7 @@ onActivated(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .title {
@@ -679,9 +679,9 @@ onActivated(() => {
 
 .kpi-grid {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 @media (min-width: 900px) {
@@ -700,7 +700,7 @@ onActivated(() => {
   min-width: 0;
   width: 100%;
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border: 1px solid var(--layout-border);
   background: var(--el-fill-color-light);
   position: relative;

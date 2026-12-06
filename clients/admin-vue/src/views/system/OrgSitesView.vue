@@ -1553,19 +1553,19 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 /* 组织树区域：随内容增高，避免整页白底空荡 */
 :deep(.el-tree) {
   --el-tree-node-content-height: 40px;
-  padding: 4px 0 8px;
+  padding: var(--space-1) 0 var(--space-2);
   background: transparent;
 }
 :deep(.el-tree-node__content) {
   height: auto;
   min-height: 40px;
-  padding: 4px 8px 4px 0;
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
   border-radius: 8px;
 }
 :deep(.el-tree-node__content:hover) {
@@ -1575,7 +1575,7 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: var(--space-2) 10px;
   flex: 1;
   min-width: 0;
   padding: 2px 0;
@@ -1586,17 +1586,17 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
 .tree-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
   margin-left: auto;
 }
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 12px;
+  gap: 0 var(--space-3);
 }
 .rent-sum {
-  margin-bottom: 12px;
-  padding: 8px 12px;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: 8px;
   font-size: var(--admin-font-size-table);
   background: var(--el-fill-color-light);
@@ -1615,8 +1615,8 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
   color: var(--el-color-warning-dark-2, #b45309);
 }
 .rent-card {
-  margin-bottom: 12px;
-  padding: 12px 14px;
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) 14px;
   border: 1px solid var(--layout-border, #e5e7eb);
   border-radius: 10px;
   background: var(--layout-card, #fff);
@@ -1635,7 +1635,7 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
 .rent-card__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
+  gap: 10px var(--space-3);
 }
 @media (min-width: 720px) {
   .rent-card__grid {
@@ -1644,7 +1644,7 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
 }
 .rent-field label {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--layout-muted, #64748b);
 }
@@ -1652,7 +1652,7 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
   width: 100%;
 }
 .field-hint {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   line-height: 1.4;
   color: var(--layout-muted, #64748b);

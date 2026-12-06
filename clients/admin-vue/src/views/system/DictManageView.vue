@@ -777,7 +777,7 @@ onBeforeUnmount(() => {
 }
 .type-search {
   flex-shrink: 0;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .dict-type-scroll,
 .dict-item-scroll {
@@ -817,7 +817,7 @@ onBeforeUnmount(() => {
   .dict-split {
     grid-template-columns: 1fr !important;
     height: auto;
-    gap: 16px;
+    gap: var(--space-4);
   }
   .dict-splitter {
     display: none;
@@ -844,7 +844,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -866,7 +866,7 @@ onBeforeUnmount(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
 }

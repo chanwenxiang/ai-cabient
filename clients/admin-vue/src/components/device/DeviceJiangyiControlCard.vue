@@ -365,7 +365,7 @@ onMounted(async () => {
 
 <style scoped>
 .control-card {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 .page-card-head {
   display: flex;
@@ -375,7 +375,7 @@ onMounted(async () => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -389,7 +389,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 12px 0 8px;
+  margin: var(--space-3) 0 var(--space-2);
 }
 .jy-signal-at {
   color: var(--el-text-color-secondary);
@@ -404,8 +404,8 @@ onMounted(async () => {
 .jy-sound-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 4px 0 14px;
+  gap: var(--space-3);
+  margin: var(--space-1) 0 14px;
 }
 .jy-sound-label {
   font-size: 13px;

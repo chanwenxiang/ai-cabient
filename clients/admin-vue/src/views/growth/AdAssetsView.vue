@@ -452,7 +452,7 @@ function formatDateTime(iso?: string) {
 }
 .upload-box {
   margin-bottom: 14px;
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
 }
@@ -468,7 +468,7 @@ function formatDateTime(iso?: string) {
   border-radius: 6px;
 }
 .muted {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }

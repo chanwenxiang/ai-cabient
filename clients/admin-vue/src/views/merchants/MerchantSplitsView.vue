@@ -1987,7 +1987,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1996,7 +1996,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -2009,7 +2009,7 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .link-cell {
   appearance: none;
@@ -2030,7 +2030,7 @@ onActivated(() => {
   font-size: inherit;
 }
 .status-banner {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .rule-help {
   display: flex;
@@ -2043,9 +2043,9 @@ onActivated(() => {
 .license-field {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   width: 100%;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .license-thumb {
   width: 72px;
@@ -2055,7 +2055,7 @@ onActivated(() => {
   cursor: zoom-in;
 }
 .status-meta {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-weight: 400;
   opacity: 0.85;
   font-size: var(--admin-font-size-sm);
@@ -2065,7 +2065,7 @@ onActivated(() => {
   font-size: var(--admin-font-size-table);
 }
 .dialog-hint {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
   color: var(--layout-muted);
   line-height: 1.5;
 }
@@ -2074,11 +2074,11 @@ onActivated(() => {
 }
 .org-toolbar {
   display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 .org-tree {
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--el-border-color);
   border-radius: 8px;
   min-height: 240px;
@@ -2087,8 +2087,8 @@ onActivated(() => {
 .org-tree :deep(.el-tree-node__content) {
   height: auto !important;
   min-height: 48px;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
   align-items: center;
 }
 .org-tree :deep(.el-tree-node__expand-icon) {
@@ -2105,8 +2105,8 @@ onActivated(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-right: 8px;
+  gap: var(--space-3);
+  padding-right: var(--space-2);
   min-width: 0;
   width: 100%;
 }
@@ -2132,7 +2132,7 @@ onActivated(() => {
 }
 .org-node__actions {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 </style>

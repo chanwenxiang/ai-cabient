@@ -248,18 +248,18 @@ onMounted(load);
 .devops-hub {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .devops-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .devops-header h2 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
   font-size: var(--admin-font-size-display);
 }
 
@@ -270,7 +270,7 @@ onMounted(load);
 }
 
 .tool-grid {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .tool-card {
@@ -281,8 +281,8 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 
 .tool-name {
@@ -290,7 +290,7 @@ onMounted(load);
 }
 
 .tool-desc {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-table);
   min-height: 36px;
@@ -299,25 +299,25 @@ onMounted(load);
 .tool-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .grafana-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
 .prom-query-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .prom-note {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .grafana-frame-wrap {

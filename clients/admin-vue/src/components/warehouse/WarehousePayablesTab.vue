@@ -225,6 +225,6 @@ const emit = defineEmits<{
 
 <style scoped>
 .payable-summary {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

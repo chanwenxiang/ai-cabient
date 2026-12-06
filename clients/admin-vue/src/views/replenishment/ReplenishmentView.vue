@@ -1470,19 +1470,19 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1495,7 +1495,7 @@ onActivated(() => {
 }
 .kpi-tags {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   align-items: center;
 }
@@ -1511,7 +1511,7 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
 }
@@ -1520,14 +1520,14 @@ onActivated(() => {
   width: 0;
   min-width: 100%;
   box-sizing: border-box;
-  padding: 8px 44px 12px;
+  padding: var(--space-2) 44px var(--space-3);
   overflow: hidden;
 }
 .route-meta {
   display: flex;
-  gap: 24px;
+  gap: var(--space-6);
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
   color: var(--layout-muted);
   font-size: var(--admin-font-size-table);
 }
@@ -1567,7 +1567,7 @@ onActivated(() => {
 }
 .check-in-cell {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   justify-items: center;
   line-height: 1.3;
 }
@@ -1595,7 +1595,7 @@ onActivated(() => {
 }
 .lines-drawer {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 .lines-drawer .table-scroll {
@@ -1643,13 +1643,13 @@ onActivated(() => {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 10px;
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 .evidence-item {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
+  padding: var(--space-2);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   font-size: var(--admin-font-size-table);
@@ -1691,7 +1691,7 @@ onActivated(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--space-3);
   margin-top: 14px;
 }
 .lines-action-hint {
@@ -1699,14 +1699,14 @@ onActivated(() => {
   color: var(--el-color-warning);
 }
 .lines-dot {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   vertical-align: super;
 }
 .status-stack {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .online-tag {
   margin-left: 6px;
@@ -1714,9 +1714,9 @@ onActivated(() => {
 }
 .tab-toolbar {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
   flex-wrap: wrap;
 }
 .expiry-hint {
@@ -1730,13 +1730,13 @@ onActivated(() => {
 }
 @media (max-width: 760px) {
   .route-detail {
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
   }
 }
 </style>
 
 <style scoped>
 .tab-desc-hint {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 </style>

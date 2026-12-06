@@ -897,7 +897,7 @@ async function exportCsv() {
 
 <style scoped>
 .block {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .rule-help {
   display: flex;
@@ -909,7 +909,7 @@ async function exportCsv() {
 }
 .drawer-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .gap-loss {
   color: var(--el-color-danger);

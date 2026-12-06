@@ -527,11 +527,11 @@ const emit = defineEmits<{
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 8px 0 12px;
+  margin: var(--space-2) 0 var(--space-3);
   font-weight: 700;
 }
 .purchase-line-card {
-  padding: 16px;
+  padding: var(--space-4);
   margin-bottom: 14px;
   border: 1px solid var(--layout-border);
   border-radius: 12px;
@@ -580,7 +580,7 @@ const emit = defineEmits<{
   box-sizing: border-box;
 }
 .receive-table {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .muted {
   color: var(--layout-muted);

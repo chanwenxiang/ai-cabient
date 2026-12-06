@@ -613,13 +613,13 @@ onMounted(async () => {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .kpi-tile {
   background: var(--el-fill-color-light);
   border: 1px solid var(--layout-border, #ebeef5);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   text-align: center;
 }
 .kpi-tile.warn .kpi-value {
@@ -630,7 +630,7 @@ onMounted(async () => {
   color: var(--layout-muted, #64748b);
 }
 .kpi-value {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-display-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;

@@ -1761,7 +1761,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1770,7 +1770,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1783,7 +1783,7 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .link-cell {
   appearance: none;
@@ -1805,7 +1805,7 @@ onActivated(() => {
 }
 .goods-cell {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   width: 100%;
   text-align: center;
   justify-items: center;
@@ -1852,7 +1852,7 @@ onActivated(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: 4px;
+  margin-left: var(--space-1);
   width: 14px;
   height: 14px;
   border-radius: 50%;
@@ -1882,14 +1882,14 @@ onActivated(() => {
   margin-left: 2px;
 }
 .section-title {
-  margin: 16px 0 8px;
+  margin: var(--space-4) 0 var(--space-2);
   font-size: var(--admin-font-size-menu);
 }
 .drawer-actions {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 .order-timeline {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .partial-hint {
   margin: 0 0 10px;
@@ -1898,7 +1898,7 @@ onActivated(() => {
   line-height: 1.5;
 }
 .partial-reason {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 /* 确认框脚部的预估金额：单独一行左对齐（金额是这一段里最该被看见的信息，不跟按钮抢右对齐） */
 .partial-estimate {

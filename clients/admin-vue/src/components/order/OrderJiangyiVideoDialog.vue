@@ -227,12 +227,12 @@ defineExpose({ open });
 
 <style scoped>
 .ov-tip {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .ov-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-bottom: 10px;
 }
 .ov-actions-hint {
@@ -256,10 +256,10 @@ defineExpose({ open });
 .ov-clip-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 13px;
   color: var(--color-text-secondary);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .ov-video {
   width: 100%;

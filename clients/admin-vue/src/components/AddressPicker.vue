@@ -419,7 +419,7 @@ watch(
  */
 .address-picker__row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   flex-wrap: wrap;
   width: 100%;
@@ -443,7 +443,7 @@ watch(
   min-width: 160px;
 }
 .address-picker__hint {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: 12px;
   line-height: 1.5;
   color: var(--layout-muted);

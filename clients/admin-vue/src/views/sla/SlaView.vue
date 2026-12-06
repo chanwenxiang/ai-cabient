@@ -164,7 +164,7 @@ onMounted(load);
 
 <style scoped>
 .stat-row {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 .stat-tile {
   display: block;
@@ -173,8 +173,8 @@ onMounted(load);
   background: var(--el-fill-color-light);
   border: 1px solid var(--layout-border, #ebeef5);
   border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 12px;
+  padding: var(--space-3) 14px;
+  margin-bottom: var(--space-3);
   cursor: default;
   color: inherit;
   font: inherit;
@@ -189,11 +189,11 @@ onMounted(load);
   font-weight: 700;
 }
 .stat-hint {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
 .rt-block {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 </style>

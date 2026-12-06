@@ -38,7 +38,7 @@ withDefaults(
   justify-content: center;
   width: 16px;
   height: 16px;
-  margin-left: 4px;
+  margin-left: var(--space-1);
   padding: 0;
   border: 0;
   border-radius: 50%;

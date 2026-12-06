@@ -181,7 +181,7 @@ const emit = defineEmits<{
   display: none;
 }
 .filter-bar--compact {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .line-table {
   width: 100%;

@@ -1485,7 +1485,7 @@ onMounted(async () => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -1494,7 +1494,7 @@ onMounted(async () => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1507,7 +1507,7 @@ onMounted(async () => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .link-cell {
   appearance: none;
@@ -1552,7 +1552,7 @@ onMounted(async () => {
   color: var(--el-color-danger);
 }
 .resolve-feedback {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .workbench-stack {
   display: flex;
@@ -1573,7 +1573,7 @@ onMounted(async () => {
 .items-title {
   font-size: var(--admin-font-size-table);
   font-weight: 600;
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
   color: var(--layout-text);
 }
 .video-loading {
@@ -1585,19 +1585,19 @@ onMounted(async () => {
   border-radius: 8px;
 }
 .suggest-alert {
-  margin: 8px 0 10px;
+  margin: var(--space-2) 0 10px;
 }
 .adjust-block {
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   background: color-mix(in srgb, var(--el-fill-color-blank) 70%, transparent);
 }
 .manual-reason {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .review-video-wrap {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   border-radius: 6px;
   overflow: hidden;
   background: #0f172a;
@@ -1609,7 +1609,7 @@ onMounted(async () => {
   background: #0f172a;
 }
 .section-title {
-  margin: 4px 0 8px;
+  margin: var(--space-1) 0 var(--space-2);
   font-size: var(--admin-font-size-menu);
   color: var(--layout-text);
 }
@@ -1620,13 +1620,13 @@ onMounted(async () => {
 }
 .manual-lines {
   display: grid;
-  gap: 8px;
-  margin: 8px 0;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
 }
 .workbench-settle-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: 10px;
 }
 @media (max-width: 900px) {

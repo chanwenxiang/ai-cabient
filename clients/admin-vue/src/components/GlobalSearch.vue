@@ -333,7 +333,7 @@ onUnmounted(() => {
   text-align: left;
 }
 .result-list {
-  margin-top: 12px;
+  margin-top: var(--space-3);
   max-height: 360px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -345,11 +345,11 @@ onUnmounted(() => {
   font: inherit;
   color: inherit;
   background: transparent;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border-radius: 8px;
   cursor: pointer;
   border: 1px solid var(--layout-border);
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .result-item:hover {
   background: var(--layout-hover);
@@ -369,13 +369,13 @@ onUnmounted(() => {
 .result-section {
   font-size: 12px;
   color: var(--layout-muted);
-  margin: 4px 2px 6px;
+  margin: var(--space-1) 2px 6px;
   font-weight: 600;
 }
 .hint {
   color: var(--layout-muted);
   font-size: 13px;
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 @media (max-width: 900px) {
   .global-search {
@@ -383,7 +383,7 @@ onUnmounted(() => {
   }
   .search-trigger {
     width: 40px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     justify-content: center;
   }
   .search-trigger__text {

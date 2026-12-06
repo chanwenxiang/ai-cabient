@@ -1530,11 +1530,11 @@ onActivated(() => {
 .device-ops {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .device-ops > .el-page-header {
-  margin-bottom: 8px;
-  padding-bottom: 4px;
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 /*
@@ -1542,17 +1542,17 @@ onActivated(() => {
  * 原先这里自带 15px/600/3px 圆角条的覆盖，导致设备详情 tabs 与其它页面观感不一致，已删。
  */
 .detail-tabs {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .page-head-meta {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .page-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .page-title {
@@ -1570,7 +1570,7 @@ onActivated(() => {
 .device-hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 16px;
+  gap: var(--space-4);
   align-items: stretch;
 }
 @media (max-width: 1280px) {
@@ -1585,7 +1585,7 @@ onActivated(() => {
   gap: 14px;
 }
 .info-group-title {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   font-size: var(--admin-font-size-sm);
   font-weight: 600;
   color: var(--el-text-color-secondary);
@@ -1593,7 +1593,7 @@ onActivated(() => {
 .info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px 20px;
+  gap: var(--space-3) var(--space-5);
 }
 .info-item {
   display: flex;
@@ -1631,7 +1631,7 @@ onActivated(() => {
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
-  gap: 8px;
+  gap: var(--space-2);
 }
 .kpi-grid .stat-tile {
   margin-bottom: 0;
@@ -1650,7 +1650,7 @@ onActivated(() => {
 }
 .hero-qr .page-card-head {
   flex-wrap: wrap;
-  row-gap: 8px;
+  row-gap: var(--space-2);
 }
 .hero-qr .qr-tips {
   max-width: 100%;
@@ -1659,7 +1659,7 @@ onActivated(() => {
 .temp-action-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   margin-top: 14px;
   margin-bottom: 14px;
@@ -1675,7 +1675,7 @@ onActivated(() => {
 }
 .qr-card .qr-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 /* 2026-11-20 用户定夺：本卡在 >1280 时固定落在 340px 右列，横向「左码右信息」永远放不下
@@ -1686,21 +1686,21 @@ onActivated(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  padding: 4px 0 0;
+  gap: var(--space-4);
+  padding: var(--space-1) 0 0;
 }
 .qr-side {
   width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
 @media (max-width: 1280px) {
   .qr-body {
     flex-direction: row;
     align-items: flex-start;
-    gap: 24px;
+    gap: var(--space-6);
   }
   .qr-side {
     width: auto;
@@ -1710,7 +1710,7 @@ onActivated(() => {
 .qr-link-row {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .qr-link-label {
@@ -1721,7 +1721,7 @@ onActivated(() => {
 .qr-link {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: 6px;
   background: var(--el-fill-color-light);
   color: var(--el-text-color-regular);
@@ -1753,13 +1753,13 @@ onActivated(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--el-text-color-secondary);
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
   background: var(--el-fill-color-lighter);
   box-sizing: border-box;
-  padding: 16px;
+  padding: var(--space-4);
 }
 .qr-empty.is-loading {
   border-style: solid;
@@ -1809,7 +1809,7 @@ onActivated(() => {
   line-height: 1.6;
 }
 .qr-tips li {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .qr-tips li:last-child {
   margin-bottom: 0;
@@ -1824,8 +1824,8 @@ onActivated(() => {
   cursor: default;
   background: var(--el-fill-color-light);
   border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 8px;
+  padding: var(--space-3) 14px;
+  margin-bottom: var(--space-2);
 }
 .stat-tile.warn {
   background: color-mix(in srgb, var(--el-color-warning) 12%, var(--layout-card, #fff));
@@ -1837,7 +1837,7 @@ onActivated(() => {
 .stat-value {
   font-size: var(--admin-font-size-display-lg);
   font-weight: 700;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-variant-numeric: tabular-nums;
 }
 .stat-hint {
@@ -1849,12 +1849,12 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -1866,7 +1866,7 @@ onActivated(() => {
   line-height: 1.4;
 }
 .inherit-hint {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
@@ -1884,19 +1884,19 @@ onActivated(() => {
 }
 .slot-toolbar {
   display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 /* 弹窗分组标题（陈列配置/现场盘点），与商品建档弹窗同款（CB-028） */
 .form-group-title {
-  margin: 4px 0 12px;
+  margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
 }
 .form-group-title:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--el-border-color-lighter);
 }
 /* ===== 图1 对照（叮当小柜，2026-10-15）：上限/阈值提示条 + 商品卡片墙 + 排序列表 ===== */
@@ -1904,9 +1904,9 @@ onActivated(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 12px;
-  padding: 8px 12px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: 6px;
   background: var(--el-fill-color-light);
   font-size: var(--admin-font-size-sm);
@@ -1917,14 +1917,14 @@ onActivated(() => {
 .sku-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 12px;
+  gap: var(--space-3);
 }
 /* CB-080：已下架残留台账块——弱化呈现，不做卡片底色 */
 .delisted-residual {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 .delisted-residual-title {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
 }
@@ -1932,8 +1932,8 @@ onActivated(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  padding: 4px 0;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) 0;
   font-size: var(--admin-font-size-sm);
 }
 .delisted-residual-row .muted {
@@ -1953,7 +1953,7 @@ onActivated(() => {
   align-items: center;
   justify-content: center;
   min-height: 96px;
-  margin-top: 16px;
+  margin-top: var(--space-4);
   font-size: var(--admin-font-size-sm);
 }
 .sku-card {
@@ -1990,7 +1990,7 @@ onActivated(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .sku-card-brand {
   font-size: var(--admin-font-size-sm);
@@ -2032,7 +2032,7 @@ onActivated(() => {
 .sku-card-price-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   font-size: var(--admin-font-size-sm);
 }
@@ -2061,7 +2061,7 @@ onActivated(() => {
   display: flex;
   justify-content: center;
   gap: 10px;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 /* el-button 相邻默认 margin-left:12px 会与 flex gap 叠加，归零用 gap 控距 */
 .sku-card-actions .el-button + .el-button {

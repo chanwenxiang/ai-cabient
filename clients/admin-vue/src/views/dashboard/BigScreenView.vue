@@ -1134,9 +1134,9 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
   height: 68px;
-  padding: 0 20px;
+  padding: 0 var(--space-5);
   background: linear-gradient(180deg, rgba(12, 32, 60, 0.92), rgba(7, 20, 38, 0.4));
   border-bottom: 1px solid rgba(64, 144, 255, 0.22);
 }
@@ -1244,7 +1244,7 @@ onBeforeUnmount(() => {
   background: rgba(251, 191, 36, 0.12);
   border: 1px solid rgba(251, 191, 36, 0.45);
   border-radius: 4px;
-  padding: 1px 8px;
+  padding: 1px var(--space-2);
   white-space: nowrap;
 }
 /* 大屏极简按钮。动作按钮走 el-button —— admin-table-gate 禁止视图内出现原生 button 元素。
@@ -1258,7 +1258,7 @@ onBeforeUnmount(() => {
   background: rgba(45, 212, 191, 0.08);
   border: 1px solid rgba(45, 212, 191, 0.35);
   border-radius: 4px;
-  padding: 4px 10px;
+  padding: var(--space-1) 10px;
   cursor: pointer;
   transition: background 0.2s ease;
   text-decoration: none;
@@ -1298,8 +1298,8 @@ onBeforeUnmount(() => {
 .bs-kpis {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px 20px 0;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) 0;
   position: relative;
 }
 .bs-kpi {
@@ -1308,8 +1308,8 @@ onBeforeUnmount(() => {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: var(--space-3);
+  padding: var(--space-3) 14px;
   text-align: left;
   background: linear-gradient(135deg, rgba(20, 48, 86, 0.66), rgba(9, 24, 46, 0.55));
   border: 1px solid rgba(64, 144, 255, 0.2);
@@ -1387,11 +1387,11 @@ onBeforeUnmount(() => {
 /* ---------- 趋势时间窗切换 ---------- */
 .bs-range {
   display: inline-flex;
-  gap: 4px;
-  margin-left: 8px;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
 }
 .bs-root .bs-range-btn {
-  padding: 1px 8px;
+  padding: 1px var(--space-2);
   font-size: 11px;
   border-radius: 3px;
   color: #8fa8c7;
@@ -1416,7 +1416,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: minmax(300px, 360px) minmax(0, 1fr) minmax(300px, 360px);
   gap: 14px;
-  padding: 14px 20px 16px;
+  padding: 14px var(--space-5) var(--space-4);
   position: relative;
 }
 .bs-col {
@@ -1432,7 +1432,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 14px 12px;
+  padding: 0 14px var(--space-3);
   background:
     linear-gradient(var(--corner), var(--corner)) left 0 top 0 / var(--cs) 2px,
     linear-gradient(var(--corner), var(--corner)) left 0 top 0 / 2px var(--cs),
@@ -1451,10 +1451,10 @@ onBeforeUnmount(() => {
 .bs-panel-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   height: 38px;
   margin: 0 -14px 6px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 1.5px;
@@ -1469,7 +1469,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .bs-title-meta {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0;
@@ -1527,14 +1527,14 @@ onBeforeUnmount(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .bs-legend li {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: 12px;
   color: #cfe3ff;
 }
@@ -1614,7 +1614,7 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   z-index: 500;
   display: flex;
-  gap: 16px;
+  gap: var(--space-4);
   padding: 6px 14px;
   font-size: 12px;
   color: #d7e7ff;
@@ -1704,7 +1704,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .bs-rank-name {
   font-size: 12.5px;
@@ -1742,7 +1742,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   align-items: center;
   font-size: 12px;
-  padding: 5px 4px;
+  padding: 5px var(--space-1);
 }
 .bs-table-head {
   color: #8fa8c7;
@@ -1806,7 +1806,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: stretch;
   gap: 10px;
-  padding: 7px 4px;
+  padding: 7px var(--space-1);
 }
 .bs-action + .bs-action {
   border-top: 1px solid rgba(64, 144, 255, 0.1);
@@ -1882,7 +1882,7 @@ onBeforeUnmount(() => {
   color: #6c86a8;
   font-size: 12px;
   text-align: center;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
 }
 
 /* ---------- 窄屏降级：纵向堆叠 + 页面滚动 ---------- */
@@ -1902,8 +1902,8 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     height: auto;
     min-height: 68px;
-    padding: 8px 20px;
-    row-gap: 4px;
+    padding: var(--space-2) var(--space-5);
+    row-gap: var(--space-1);
   }
   .bs-side--right {
     margin-left: auto;
@@ -1986,7 +1986,7 @@ onBeforeUnmount(() => {
 /* AMap 自定义 InfoWindow 外壳（深色玻璃） */
 .bs-iw {
   min-width: 170px;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   background: rgba(8, 22, 42, 0.94);
   border: 1px solid rgba(45, 212, 191, 0.45);
   border-radius: 6px;
@@ -2014,7 +2014,7 @@ onBeforeUnmount(() => {
 }
 /* 弹窗内「查看设备详情」（弹窗 DOM 由地图库注入，非 scoped） */
 .bs-popup-link {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   cursor: pointer;
   font-size: 11.5px;
   color: #2dd4bf;

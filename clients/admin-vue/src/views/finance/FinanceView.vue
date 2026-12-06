@@ -554,7 +554,7 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -563,11 +563,11 @@ watch(
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .title {
   font-weight: 600;
@@ -580,7 +580,7 @@ watch(
 }
 .header-hint {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   font-size: var(--admin-font-size-sm);
   color: var(--layout-muted);
 }
@@ -588,27 +588,27 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  margin-top: 16px;
-  padding: 12px 16px;
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--layout-border);
   border-radius: 12px;
   background: var(--layout-card);
 }
 .trend-title {
   font-weight: 600;
-  margin-right: 8px;
+  margin-right: var(--space-2);
 }
 .kpi-row {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 .kpi-tile {
   background: var(--el-fill-color-light);
   border: 1px solid var(--layout-border);
   border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 8px;
+  padding: var(--space-3) 14px;
+  margin-bottom: var(--space-2);
   height: 100%;
   box-sizing: border-box;
   position: relative;
@@ -663,7 +663,7 @@ watch(
 .kpi-value {
   font-size: var(--admin-font-size-display-lg);
   font-weight: 700;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   color: var(--layout-text);
 }
 .kpi-hint {
@@ -675,12 +675,12 @@ watch(
   color: var(--color-danger);
 }
 .sku-panel {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 .snapshot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-2);
   align-content: start;
 }
 .snapshot-tile {

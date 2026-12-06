@@ -564,18 +564,18 @@ onActivated(() => {
 
 <style scoped>
 .twofa-card {
-  margin-top: 20px;
-  padding: 16px;
+  margin-top: var(--space-5);
+  padding: var(--space-4);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;
   background: var(--el-fill-color-blank);
 }
 .enroll-box {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 .secret-input {
   max-width: 420px;
-  margin: 8px 0;
+  margin: var(--space-2) 0;
 }
 .enroll-row {
   display: flex;
@@ -590,13 +590,13 @@ onActivated(() => {
 /* §04#13：密码 step-up 输入独占一行 */
 .step-up-input {
   width: 100%;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .recovery-codes {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 .warn {
   color: #b45309;
@@ -609,7 +609,7 @@ onActivated(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .page-card-head__meta {
@@ -618,7 +618,7 @@ onActivated(() => {
 .page-card-head__title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .title {
   font-weight: 600;
@@ -631,13 +631,13 @@ onActivated(() => {
 }
 .page-card-head__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .profile-head {
   display: flex;
-  gap: 16px;
+  gap: var(--space-4);
   align-items: center;
 }
 .avatar {
@@ -665,7 +665,7 @@ onActivated(() => {
 }
 
 .profile-desc {
-  margin-top: 20px;
+  margin-top: var(--space-5);
   max-width: 560px;
 }
 
@@ -681,14 +681,14 @@ onActivated(() => {
 }
 .meta {
   color: var(--el-text-color-secondary);
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   font-size: var(--admin-font-size-sm);
 }
 
 .logo-edit {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .logo-edit .avatar {

@@ -747,6 +747,6 @@ watch(tab, (v) => {
 
 <style scoped>
 .t1-alert {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 </style>

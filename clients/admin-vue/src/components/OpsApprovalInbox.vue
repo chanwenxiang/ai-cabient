@@ -474,15 +474,15 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .inbox-title {
   font-weight: 600;
   font-size: 14px;
 }
 .inbox-section + .inbox-section {
-  margin-top: 12px;
-  padding-top: 8px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--layout-border, #e2e8f0);
 }
 .section-label {
@@ -500,13 +500,13 @@ onUnmounted(() => {
 }
 .inbox-actions {
   display: flex;
-  gap: 8px;
-  padding: 0 10px 8px;
+  gap: var(--space-2);
+  padding: 0 10px var(--space-2);
 }
 .inbox-item {
   display: block;
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   border: none;
   border-radius: 8px;
   background: transparent;

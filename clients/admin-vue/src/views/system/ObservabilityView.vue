@@ -266,37 +266,37 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .observability {
-  padding: 16px;
+  padding: var(--space-4);
 }
 
 .obs-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .obs-header h2 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
 }
 
 .obs-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .obs-alert {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .obs-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
 }
 
 .obs-tips {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 
 .obs-tip-list {
