@@ -1775,7 +1775,7 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 
 ## 2026-12-06 四端 UI 审查修复批（DuMate《UI_REVIEW_2026-12》· 小程序两端）
 
-> **来源**：`docs/UI_REVIEW_2026-12.html`（DuMate 产出，未入库）与 `docs/UI_ACCEPTANCE_2026-12.html`（核实结论：主体可信，3 处现状已变 + 6 处与事实不符）。
+> **来源**：`docs/UI_REVIEW_2026-12.html`（DuMate 产出；两份报告随本批入库，此前只在本地）。同期的验收报告 `docs/UI_ACCEPTANCE_2026-12.html` **经核实主体可信，但有 3 处现状已变 + 6 处与事实不符，勿直接当验收结论用**。
 > **级别口径**：审查报告自评的 P0 / P1 全部是「样式 / 文案 / 交互承诺」类缺陷，按本目录 README 级别表（P0＝资金算错 / 数据损坏 / 安全 / 整模块不可用）入账为 **P2**；优化建议为 P3。
 > **复现与验收环境**：微信开发者工具 + `miniprogram-automator`（`cli auto --project` 指向 release 产物壳，端口 9431 / 9432）。**产物必须是 release 构建**（`pnpm --filter @aicabinet/<端> build:mp-weixin`：appid 真值、`urlCheck=true`、无回环基址），API 指向模拟生产测试服务器 `https://cabinet.easygovm.com`。修后共拍 30 页 80 张逐页核对，未发现回归。支付宝端没有自动化截图口，只做到「构建通过 + 源码核对」，**需在支付宝 IDE / 真机肉眼复认**。
 > **防回潮**：`scripts/check-ui-review-202612-contracts.mjs`（74 条判据 + 79 条负向夹具 + 4 条注释反例 + 逐条覆盖核对），已接 `check:audit-gates`。

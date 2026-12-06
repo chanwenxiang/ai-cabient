@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Cabinet 四端 UI 审查 · 最终验收报告（2026-12-05）</title>
+<style>
+  :root{
+    --ink:#0f172a; --ink2:#334155; --muted:#64748b; --line:#e2e8f0;
+    --brand:#0d9488; --brand-d:#115e59; --p0:#b91c1c; --p1:#b45309; --p2:#0369a1;
+    --ok:#047857; --bg:#f8fafc;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:32px 28px 56px;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+       color:var(--ink);background:#fff;line-height:1.72;font-size:14px;max-width:960px;margin-inline:auto}
+  header{border-bottom:3px solid var(--brand);padding-bottom:14px;margin-bottom:22px}
+  .eyebrow{color:var(--brand);font-weight:700;letter-spacing:.08em;font-size:12px;text-transform:uppercase}
+  h1{font-size:25px;margin:6px 0 8px;line-height:1.35}
+  .meta{color:var(--muted);font-size:12.5px}
+  .meta b{color:var(--ink2)}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:4px solid var(--brand)}
+  h3{font-size:14.5px;margin:18px 0 6px;color:var(--brand-d)}
+  p{margin:8px 0}
+  table{width:100%;border-collapse:collapse;margin:10px 0 14px;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:var(--bg);font-weight:600;color:var(--ink2)}
+  code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12px;
+        font-family:"Cascadia Mono",Consolas,monospace}
+  .verdict{border:2px solid var(--brand);border-radius:10px;padding:16px 18px;background:#f0fdfa;margin:14px 0}
+  .verdict b{color:var(--brand-d)}
+  .grade{display:inline-block;font-weight:700;font-size:12px;padding:1px 7px;border-radius:999px;color:#fff}
+  .g0{background:var(--p0)} .g1{background:var(--p1)} .g2{background:var(--p2)}
+  .st-ok{color:var(--ok);font-weight:700} .st-pend{color:var(--p1);font-weight:700}
+  .st-wait{color:var(--muted);font-weight:700}
+  ol,ul{margin:8px 0 14px 22px;padding:0} li{margin:4px 0}
+  .sign{display:flex;gap:18px;margin-top:10px;flex-wrap:wrap}
+  .sign div{flex:1 1 200px;border:1px dashed var(--line);border-radius:8px;padding:12px 14px;min-height:82px}
+  .sign span{color:var(--muted);font-size:12px}
+  footer{margin-top:30px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+  @media print{
+    body{padding:0 8mm;font-size:11.5pt;max-width:none}
+    h2{page-break-after:avoid} table{page-break-inside:auto}
+    tr,li{page-break-inside:avoid} header{page-break-after:avoid}
+    .verdict{background:#fff}
+  }
+  @page{size:A4;margin:14mm 12mm}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="eyebrow">Acceptance Report</div>
+  <h1>AI Cabinet 四端 UI / 布局审查 · 最终验收报告</h1>
+  <div class="meta">
+    报告编号 <b>UI-ACC-2026-12</b> · 出具日期 <b>2026-12-05</b> · 版本 <b>v1.0（收口版）</b><br>
+    审查对象 <b>消费者端 mp-weixin、商户端 merchant-mp、后台 admin-vue、支付宝端 mp-alipay</b><br>
+    配套明细 <b>docs/UI_REVIEW_2026-12.html</b>（10 章正文，本验收报告只做结论与签核，不重复正文）
+  </div>
+</header>
+
+<h2>一、验收判定</h2>
+
+<div class="verdict">
+  <b>判定：通过了审查、缺陷已登记并分级，附条件验收。</b><br>
+  四端取证已完成，结论可按优先级直接排期；报告范围内<b>不遗留无法解释的现象</b>。三项未取证项均为外部条件（体验版、真机摄像头、远端货批次），已逐项写入验收清单，<b>不构成验收阻塞</b>。审查期间发现并已闭环的两处工程问题（公告详情 404 死路、支付宝端双返回键叠加）见第四节。
+</div>
+
+<table>
+  <tr><th style="width:150px">验收维度</th><th style="width:96px">结论</th><th>依据</th></tr>
+  <tr><td>四端覆盖完整性</td><td class="st-ok">符合</td><td>消费者 24 页、商户 38 页、后台静态量化全量、支付宝 22 页，见第二节</td></tr>
+  <tr><td>取证可复算</td><td class="st-ok">符合</td><td>截图按「页 × 首屏/到底」成对留存；量化结论标注计数口径（如 25 种 px 值 / 830 处）</td></tr>
+  <tr><td>缺陷分级可排期</td><td class="st-ok">符合</td><td>P0 4 条 / P1 11 条 / P2 一批，均附页面与证据定位</td></tr>
+  <tr><td>修复闭环</td><td class="st-ok">符合</td><td>MA-501 已提交 <code>e6e71e93</code>；支付宝双返回键已修（工作区，按指示暂不提交）</td></tr>
+  <tr><td>未取证项处置</td><td class="st-ok">符合</td><td>1 项代码级关闭、1 项空态取证、2 项移交验收清单，见第五节</td></tr>
+  <tr><td>报告完整性</td><td class="st-ok">符合</td><td>HTML 10 章 54,471 字节，标签全平衡；md 工作文档同步</td></tr>
+</table>
+
+<h2>二、验收范围与取证口径</h2>
+
+<table>
+  <tr><th style="width:120px">端</th><th>对象与环境</th><th style="width:120px">覆盖量</th><th style="width:210px">证据</th></tr>
+  <tr>
+    <td>消费者端<br><code>mp-weixin</code></td>
+    <td><code>clients/consumer-mp/dist/build/mp-weixin</code>；微信开发者工具 + <code>cli auto</code> / miniprogram-automator，登录态 <code>consumer_token</code></td>
+    <td><b>24 页全量</b><br>首屏 + 滚到底</td>
+    <td>48 张（<code>ui-shots3</code>）+ 真实业务态 8 张（<code>ui-shots4</code>）</td>
+  </tr>
+  <tr>
+    <td>商户端<br><code>merchant-mp</code></td>
+    <td><code>clients/merchant-mp/dist/build/mp-weixin</code>（appid <code>wxf7de3625991a6431</code>，主包 6 + 分包 32，tabBar 4 页）；登录 <code>POST /auth/merchant-password-login</code></td>
+    <td><b>38 页全量</b><br>527×1137</td>
+    <td>76 张（<code>ui-shots-merchant</code>）；首轮 278×599 已作废并重跑</td>
+  </tr>
+  <tr>
+    <td>后台<br><code>admin-vue</code></td>
+    <td><code>clients/admin-vue/src</code> 静态量化（未构建 dist，方法为同口径复算对比）</td>
+    <td>141 个 <code>.vue</code> + 112 <code>.ts</code> + 2 <code>.css</code>，样式文本 2.54 M 字符</td>
+    <td>报告第八章（可复算计数表）</td>
+  </tr>
+  <tr>
+    <td>支付宝端<br><code>mp-alipay</code></td>
+    <td><code>clients/consumer-mp/dist/build/mp-alipay</code>（主包 6 + 分包 16）；与微信端<b>同源码双端编译</b>，按差异对照取证</td>
+    <td><b>22 页</b><br>差异对照 + 外壳实测</td>
+    <td><code>ui-shots7</code> 平台外壳 3 张；产物重建后复核 22 页 / 0 缺陷</td>
+  </tr>
+</table>
+
+<p><b>口径声明</b>：所有「页数」按 <code>app.json</code> 声明的可路由页计；截图按「首屏 + 滚到底」成对留存，长页不得只留首屏；量化结论只报可复算的计数与取值分布，不写主观感受；两端数据不同源（本地 docker 与远端 <code>cabinet.easygovm.com</code> 是两套库），涉及端上行为的判断一律以远端为准。</p>
+
+<h2>三、缺陷分级与状态</h2>
+
+<h3>3.1 P0（阻断体验，建议本周内处理）</h3>
+<table>
+  <tr><th style="width:56px">级别</th><th>问题</th><th style="width:150px">影响面</th><th style="width:92px">状态</th></tr>
+  <tr><td><span class="grade g0">P0</span></td><td><b>滚动内容穿透状态栏与胶囊按钮</b>：滚到底后正文直接铺进状态栏区域，被刘海切断、被右上胶囊压住</td><td>消费者 ≥5 页（help / policy / E1 / E2 / E4）</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g0">P0</span></td><td><b>金额颜色语义错乱</b>：「商品合计」用正红、「实付」用青绿，已退款单的 <code>¥0.00</code> 也是红</td><td>order-detail 全状态</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g0">P0</span></td><td><b>不可逆资金操作视觉权重最高</b>：全宽正红实心「立即退款」比主按钮更刺眼，且无二次确认复述</td><td>order-detail</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g0">P0</span></td><td><b>商户端首屏静态遮挡</b>：工作台三宫格第一格被刘海裁切、第三格「经营分析」被胶囊压住、待办徽标只露一角（非滚动穿透，是首屏就遮）</td><td>merchant home</td><td class="st-pend">待修</td></tr>
+</table>
+
+<h3>3.2 P1（结构性，需一次集中改造）</h3>
+<table>
+  <tr><th style="width:56px">级别</th><th>问题</th><th style="width:150px">影响面</th><th style="width:92px">状态</th></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>间距无栅格</b>：无 <code>--space-*</code> 体系；消费者 padding 10 种取值 / 约 67 处，<code>rpx</code> 1255 处 vs <code>px</code> 54 处混用</td><td>全端</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>空态四套写法并行</b>：有的双按钮、有的一个按钮都没有、有的对「订单不存在」给「重试」</td><td>6 页</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>品牌色断层 + 返回图标两套</b>：登录页主按钮用微信绿 <code>#07C160</code>，其余全 teal；返回图标「‹」与「↑」并存</td><td>login / help / policy / bind</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>支付宝端双返回键叠加</b>：原生白色返回键与页面自绘深色键斜向错位 2–3px，呈「重叠 + 一层黑色」</td><td>支付宝多页（含 tab 页）</td><td class="st-ok">已修<br>未提交</td></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>商户端底部安全区缺失 / 横向溢出两页</b>：「经营分析」被 tabBar 压半；筛选行与顶部 tab 第五项被截断</td><td>mine / orders / messages</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>商户端状态色与金额语义无统一规则</b>：审核=红 / 故障=灰 / 库存=橙；利润额红、主数字青绿与黑色四套并存</td><td>alerts / bills / settlements / wallet</td><td class="st-pend">待修</td></tr>
+  <tr><td><span class="grade g1">P1</span></td><td><b>开发者口径暴露到界面</b>：如「导出仅按「柜机」筛选…」、钱包驳回原因出现测试备注</td><td>orders / wallet</td><td class="st-pend">待修</td></tr>
+</table>
+
+<h3>3.3 P2（细节，随迭代清理）</h3>
+<p>SLA 超时节点无橙色警示、19 位订单编号无分组不可复制、<code>member</code> 与 <code>recharge</code> 重复信息未合并、「联系客服」可点与纯文本两种形态并存、问号图标承载解释（移动端无 hover）、同类空态两套形态（整页空态 vs 顶部红字横条）、后台圆角 94.6% 硬编码与 25 种 px 间距值等。</p>
+
+<p><b>后台对照的关键判断</b>：后台「感觉还行」并非自身纪律更强，而是 Element Plus 把差异藏住了——表格/表单/弹窗的间距与圆角由组件内部保证。一经量化，后台自写部分反而更差：圆角 155 处字面值 vs 9 处变量（94.6% 硬编码）、间距 25 种 px 值 / 830 处、spacing token 0 个。后台真正领先的只有两件，且都具体：<b>色彩变量体系（含暗色主题，<code>var(--el-*)</code> 540 处）</b>与<b>危险操作默认二次确认（<code>ElMessageBox.confirm</code> 150 处）</b>——恰是消费者端最缺的两项。</p>
+
+<h2>四、修复与验证记录</h2>
+
+<table>
+  <tr><th style="width:120px">事项</th><th>处置与证据</th><th style="width:110px">状态</th></tr>
+  <tr>
+    <td>MA-501<br>公告详情 404 死路</td>
+    <td>P2 已登记台账并修复：<code>shared-uni</code> 一处「not found」分型修两端（消费者/商户 <code>detail.vue</code>），提交 <code>e6e71e93</code>。门禁 <code>check:ledger-evidence</code>（262 文档）、<code>check:audit-report-registered</code>（台账 423 条）复跑均绿。</td>
+    <td class="st-ok">已提交</td>
+  </tr>
+  <tr>
+    <td>支付宝双返回键</td>
+    <td>平台规则所致：支付宝原生标题栏「返回」<b>始终展示且不支持隐藏</b>（官方《导航栏使用须知》），原生栏又因 <code>transparentTitle: always</code> + <code>titlePenetrate: YES</code> 保留，页面再自绘一枚即叠加。修法：<code>app-nav-bar.vue</code> 增 <code>nativeBack</code>（<code>#ifdef MP-ALIPAY</code> 置 true），支付宝只留原生键、保留空占位维持标题居中，微信链路不变。复验：重烤产物条件分支生效、<code>check:alipay-mp-wiring</code>（19 断言）/<code>check:alipay-mp-leak</code>/<code>check:shared-uni-asset-consistency</code>（16 对）/<code>vue-tsc</code> 全绿；用户肉眼复认。</td>
+    <td class="st-pend">已修<br>未提交</td>
+  </tr>
+  <tr>
+    <td>首页入口脚本被覆盖<br>（审查期事故）</td>
+    <td>取证时的坐标误点把路由串写入 <code>dist/build/mp-alipay/pages/index/index.js</code> 编辑器缓冲区，20:31 该缓冲区落盘为 21 字节，导致首页入口脚本失效。20:44 以 <code>npm run build:mp-alipay</code> 重建恢复：<code>index.js</code> 61,461 字节、<code>app.json</code> 与事故前逐字节一致、22 页 <code>node --check</code> 0 错、四件套 0 缺失；顺带把 <code>mini.project.json</code> 的 appid 修正为顶层 <code>appid</code>。<b>属审查执行造成的问题，已全额恢复并复核，不进入待修清单。</b></td>
+    <td class="st-ok">已恢复</td>
+  </tr>
+  <tr>
+    <td>取证用盘点单</td>
+    <td><code>PD20261205-001</code>（远端深圳仓 / DRAFT / 0 明细）已按指示作废：<code>POST /merchant/warehouse/stocktakes/3/cancel</code> → <code>CANCELLED</code>，详情回读与列表复核一致。<b>无业务数据残留。</b></td>
+    <td class="st-ok">已作废</td>
+  </tr>
+</table>
+
+<h2>五、遗留项与验收条件</h2>
+
+<table>
+  <tr><th style="width:170px">项</th><th>验收条件（满足即关闭）</th><th style="width:110px">谁执行</th></tr>
+  <tr>
+    <td>支付宝白名单回归</td>
+    <td>体验版进入「订单」页，三条同时成立：① 不出现「加载失败」；② 请求有实际网络往返；③ 服务端日志出现该请求。已配置的仅为 1 条 HTTP 请求域名 <code>https://cabinet.easygovm.com</code>。</td>
+    <td class="st-wait">体验版<br>（业务侧 1 分钟）</td>
+  </tr>
+  <tr>
+    <td>讲义拍摄位 6–8</td>
+    <td>真机现场拍三张，核对取景框与提示文案是否与配置一致；UI 审查只对「配置的代码层一致性」负责，已移交 <code>docs/ALIPAY_MINI_APP_LAUNCH.md</code> 第四节前置表。</td>
+    <td class="st-wait">真机现场</td>
+  </tr>
+  <tr>
+    <td>盘点「差异 / 调整」态</td>
+    <td>远端深圳仓有真实货批次后重进明细页，验证差异行渲染与「完成并过账」权重；当前 0 行 + 「该仓暂无货批次」属数据条件缺口，非页面缺陷。另附两条待确认线索：<code>0/0</code> 进度条语义、写「无需盘点」仍给「完成并过账」主按钮。</td>
+    <td class="st-wait">数据侧<br>（有批次后）</td>
+  </tr>
+  <tr>
+    <td>双返回键改动提交</td>
+    <td>按要求<b>暂不提交</b>，改动留在工作区（<code>packages/shared-uni/src/components/app-nav-bar.vue</code>），未领号。后续提交时按仓库规矩单独提交并回填台账。</td>
+    <td class="st-wait">待指示</td>
+  </tr>
+</table>
+
+<h2>六、证据索引</h2>
+<table>
+  <tr><th style="width:200px">证据</th><th>位置与说明</th></tr>
+  <tr><td>正文（10 章）</td><td><code>docs/UI_REVIEW_2026-12.html</code>；工作文档 <code>docs/UI_REVIEW_2026-12.md</code></td></tr>
+  <tr><td>消费者端截图</td><td><code>ui-shots3</code>（24 页 × 2）、<code>ui-shots4</code>（真实业务态 4 页 × 2）</td></tr>
+  <tr><td>商户端截图</td><td><code>ui-shots-merchant</code>（38 页 × 2，527×1137）</td></tr>
+  <tr><td>支付宝外壳实测</td><td><code>ui-shots7</code>（index 首屏、help / policy / order-detail 滚到底）</td></tr>
+  <tr><td>缺陷证据图</td><td><code>docs/module-audit/evidence/RUI01-*</code>（公告列表空态、详情 404 重试）、<code>RUI02-*</code>（支付宝双返回键整屏 2 张 + 5 倍像素对照 2 张）</td></tr>
+  <tr><td>台账</td><td><code>docs/module-audit/ISSUES.md</code>（MA-501 明细，P2）</td></tr>
+</table>
+
+<h2>七、签署</h2>
+<div class="sign">
+  <div><span>审查方（DuMate）</span><br><br>结论：<b>附条件通过</b><br>2026-12-05</div>
+  <div><span>业务验收人</span><br><br>结论：□ 通过　□ 有条件通过　□ 退回<br>签字 / 日期：</div>
+  <div><span>技术负责人</span><br><br>结论：□ 通过　□ 有条件通过　□ 退回<br>签字 / 日期：</div>
+</div>
+
+<footer>
+  本报告只做结论与签核，缺陷明细、逐页清单、量化过程与自我纠错记录见 <code>docs/UI_REVIEW_2026-12.html</code>。<br>
+  报告内所有计数均可复算（页数以 <code>app.json</code> 路由声明为口径），引用请保留报告编号 UI-ACC-2026-12。
+</footer>
+
+</body>
+</html>
