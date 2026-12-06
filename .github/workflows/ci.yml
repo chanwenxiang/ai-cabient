@@ -921,6 +921,10 @@ jobs:
       AICABINET_MOCK_ENABLED: 'true'
       JWT_SECRET: ci-e2e-jwt-secret-32bytes-minimum
       INTERNAL_API_KEY: ci-e2e-internal-api-key
+      # P1-11：internal API 无 CIDR 配置时缺省 deny（2026-12-05 上线）——CI 直跑的后端
+      # 未配来源白名单 ⇒ demo/ensure 等 /internal/** 全 403，TC-RPT-002 等「填柜机编号」
+      # 用例连锁失败。CI 单机自环回调，显式开 allow-any-source 逃生阀。
+      INTERNAL_API_ALLOW_ANY_SOURCE: 'true'
       # 已知失败基线（ratchet）。首次接入取本地实测值；若 CI 数据导致偏差请据实校准，
       # 但只允许下调（修复）或平级调整（环境差异），不允许为了变绿而上调。
       # 2026-09-16：consumer 5 → 4 → **0**。第二批假红/假绿的根因逐个挖掉之后归零：
