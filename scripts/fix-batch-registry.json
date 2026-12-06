@@ -5568,6 +5568,62 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "efb3c151",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§14 口径族六条（毛额钉死/状态白名单/VOIDED 排除/批次大小写/退款分摊钳制/已支付正集）",
+          "files": [
+            "services/trade-service/src/main/resources/mapper/CabinetOrderMapper.xml",
+            "services/trade-service/src/main/resources/mapper/CabinetOrderLineMapper.xml",
+            "services/trade-service/src/main/resources/mapper/DeviceSkuLotMapper.xml",
+            "services/trade-service/src/main/resources/mapper/OrderRevenueSplitMapper.xml",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/MockPlatformBillProvider.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "497a3954",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "§04#1 11 处锁挪出事务（RevenueSplit5/Withdraw3/Coupon2/MerchantService1）+ §04#2 行锁注释如实化 + 测试断言与夹具同步",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OrderPaymentRefundRetryTraceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RevenueSplitConcurrencyTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantConcurrencyTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "b86baa49",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "check-seed-guard-scope.test.mjs 子进程改 async-spawn（runAsync 契约返回 status 非 code）——CI hygiene 红根因是上一批漏 add 该文件",
+          "files": [
+            "scripts/check-seed-guard-scope.test.mjs"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
