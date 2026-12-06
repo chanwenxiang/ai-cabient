@@ -163,12 +163,15 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
      * CB-018①：柜机×日营收聚合，返回行 [c0=device_id, c1=Asia/Shanghai 日(java.sql.Date),
      * c2=营收分, c3=订单数]。口径与 {@link #sumAmountByDeviceId} 一致（SUM(total_amount_cents)
      * 不过滤状态），保证日序列求和可与报表「累计营收」对平；{@code deviceIds} 为 null=全部（scope 由调用方裁剪）。
+     *
+     * <p>🔴 口径声明（审计 §14#99 / P3-68，2026-12-06）：这是<b>有意保留的毛额 GMV 口径</b>——
+     * 只作趋势/展示用、<b>不对账</b>，与财务看板/商户月账单（净额，{@link #sumNetRevenue}）对不平是设计。
+     * 不要把「可对平」当成营收对账口径的正确性证明。
      */
     List<java.util.LinkedHashMap<String, Object>> selectRevenueDailyByDeviceSince(
             @Param("deviceIds") Collection<String> deviceIds, @Param("since") Instant since);
 
-
-        long sumTotalAmountBetween(@Param("start") Instant start, @Param("end") Instant end);
+    // 审计 §14#99：sumTotalAmountBetween 已随 P1-39 切 sumNetRevenue 后无调用方，按铁律 62 下线（XML 同步删除）。
 
 
         java.util.List<String> findOrderIdsBetween(@Param("start") Instant start, @Param("end") Instant end);
@@ -191,8 +194,14 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     /**
-     * 已支付（非 PENDING）订单按用户聚合：userId / orderCount / revenueCents / firstAt / lastAt。
+     * 已支付订单按用户聚合：userId / orderCount / revenueCents / firstAt / lastAt。
      * 供用户行为分析；禁止用 {@link #findAll()} 物化全表。
+     *
+     * <p>审计 §14#105（2026-12-06）：「已支付」为白名单正集
+     * {@code UPPER(status) IN ('PAID','COMPLETED','PARTIAL_REFUNDED','REFUNDED')}
+     * （= {@code CommissionBaseCalc.COUNTABLE_STATUSES} ∪ {REFUNDED}——全额退款单用户确实付过款，
+     * 行为分析不应凭空消失）。原 {@code status <> 'PENDING'} 补集会把 CANCELLED/FAILED
+     * 与未来新增状态默认算作已支付，已废弃。
      */
     java.util.List<java.util.LinkedHashMap<String, Object>> selectUserPaidOrderAgg();
 
@@ -406,9 +415,7 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     long sumTotalAmountByDeviceIdInSince(@Param("deviceIds") Collection<String> deviceIds,
                                          @Param("since") Instant since);
 
-    long sumTotalAmountByDeviceIdInBetween(@Param("deviceIds") Collection<String> deviceIds,
-                                           @Param("start") Instant start,
-                                           @Param("end") Instant end);
+    // 审计 §14#99：sumTotalAmountByDeviceIdInBetween 无任何调用方，按铁律 62 下线（XML 同步删除）。
 
     default List<CabinetOrder> findByCouponIdInAndCreatedAtAfter(
             Collection<Long> couponIds, Instant since) {

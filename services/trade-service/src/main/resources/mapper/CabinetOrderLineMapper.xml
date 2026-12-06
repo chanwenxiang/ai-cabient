@@ -88,9 +88,19 @@
            COALESCE(SUM(l.line_amount_cents), 0) AS c3,
            COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
            COUNT(DISTINCT o.order_id) AS c5,
+           <!-- 审计 §14#104（2026-12-06）退款按行分摊口径：
+                原分母裸用 total_amount_cents，而该列在争议改单路径会被摊薄
+                （SettlementPartialRefundService.setTotalAmountCents），多轮改单后累计 refunded_cents
+                可超过摊薄后的 total ⇒ 分摊比例 >1、单行分摊额超过行金额。
+                修法：分母取 GREATEST(total, refunded)（把比例数学上钳在 ≤1，对未摊薄订单与旧式完全一致），
+                外层再 LEAST 到行金额兜底；分母 ≤0（无行金额/异常单）归 0。
+                残留已知边界：整数除法逐行截断 ±1/行、且退款所属行被争议改单删除时无法归位
+                （dev 实测 Σc6=2216 vs 订单 refunded 合计 2430，差 214 为结构性，非本式可闭合）。 -->
            COALESCE(SUM(
-             CASE WHEN COALESCE(o.total_amount_cents, 0) > 0
-               THEN (CAST(o.refunded_cents AS bigint) * l.line_amount_cents) / o.total_amount_cents
+             CASE WHEN GREATEST(COALESCE(o.total_amount_cents, 0), COALESCE(o.refunded_cents, 0)) > 0
+               THEN LEAST(l.line_amount_cents,
+                    (CAST(COALESCE(o.refunded_cents, 0) AS bigint) * l.line_amount_cents)
+                    / GREATEST(COALESCE(o.total_amount_cents, 0), COALESCE(o.refunded_cents, 0)))
                ELSE 0 END
            ), 0) AS c6,
            COUNT(DISTINCT CASE WHEN COALESCE(o.refunded_cents, 0) > 0 THEN o.order_id END) AS c7
@@ -121,9 +131,13 @@
            COALESCE(SUM(l.line_amount_cents), 0) AS c3,
            COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
            COUNT(DISTINCT o.order_id) AS c5,
+           <!-- 审计 §14#104：分母 GREATEST(total, refunded) + LEAST 行金额钳制，与上方
+                selectSkuBreakdownBetween 的 c6 同款（理由与残留边界见那里的注释，两处必须同步改）。 -->
            COALESCE(SUM(
-             CASE WHEN COALESCE(o.total_amount_cents, 0) &gt; 0
-               THEN (CAST(o.refunded_cents AS bigint) * l.line_amount_cents) / o.total_amount_cents
+             CASE WHEN GREATEST(COALESCE(o.total_amount_cents, 0), COALESCE(o.refunded_cents, 0)) &gt; 0
+               THEN LEAST(l.line_amount_cents,
+                    (CAST(COALESCE(o.refunded_cents, 0) AS bigint) * l.line_amount_cents)
+                    / GREATEST(COALESCE(o.total_amount_cents, 0), COALESCE(o.refunded_cents, 0)))
                ELSE 0 END
            ), 0) AS c6,
            COUNT(DISTINCT CASE WHEN COALESCE(o.refunded_cents, 0) &gt; 0 THEN o.order_id END) AS c7
@@ -231,7 +245,14 @@
   <!-- 商户账单（图4 对照，2026-10-15）：按日聚合销售额/销售量/成本；merchantIds 由功能包范围解析。
        R22-4（2026-11-12）：to_char 必须带 AT TIME ZONE 'Asia/Shanghai'——PG 会话时区为 UTC，
        裸 to_char 得到 UTC 日 ⇒ 上海 00:00–07:59 的成交记到前一天、月界整笔落上月（实测 4 笔跨日）。
-       与 MerchantFinanceService 的 ScheduleZones.ZONE 月窗口必须同源，改一边会变成跨日+跨窗。 -->
+       与 MerchantFinanceService 的 ScheduleZones.ZONE 月窗口必须同源，改一边会变成跨日+跨窗。
+       审计 §14#100（2026-12-06）：销售额状态集由 status <> 'FAILED' 补集改为白名单正集
+       UPPER(status) IN ('PAID','COMPLETED','PARTIAL_REFUNDED','REFUNDED')
+       = CommissionBaseCalc.COUNTABLE_STATUSES ∪ {REFUNDED}——原补集会把 CANCELLED/长期 PENDING
+       与未来新增状态默认计入销售额。全额退款单（REFUNDED）必须与下方退款查询【同集】保留：
+       退款按 refund_flow 归日（MA-271），若销售侧排除 REFUNDED 而退款侧不排，跨月减法链
+       「销售额 − 退款」会把同一笔退款多减一遍；两边同集才能保证 毛额−退款=净额 不翻红。
+       下拉 selectMerchantBillRefundsByDay 必须与这里逐字同集，改一边必改另一边。 -->
   <select id="selectMerchantBillSalesByDay" resultType="java.util.LinkedHashMap">
     SELECT to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS c0,
            COALESCE(SUM(l.quantity), 0) AS c1,
@@ -240,7 +261,7 @@
            COUNT(DISTINCT o.order_id) AS c4
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
-      AND o.status &lt;&gt; 'FAILED'
+      AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
       AND o.merchant_id IN
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">
@@ -288,7 +309,9 @@
     JOIN cabinet_order o ON o.order_id = rf.order_id
     WHERE rf.refunded_at &gt;= #{start}
       AND rf.refunded_at &lt; #{end}
-      AND o.status &lt;&gt; 'FAILED'
+      <!-- 审计 §14#100：与上方 selectMerchantBillSalesByDay 逐字同集（COUNTABLE_STATUSES ∪ {REFUNDED}），
+           保证「销售额 − 退款」减法两侧对同一批订单取数，恒等式不翻红；原 <> 'FAILED' 补集废弃。 -->
+      AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
       AND rf.merchant_id IN
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">

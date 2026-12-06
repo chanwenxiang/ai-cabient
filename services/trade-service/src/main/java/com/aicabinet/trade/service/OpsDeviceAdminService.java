@@ -357,6 +357,9 @@ public class OpsDeviceAdminService {
      * 不过滤状态），日序列求和可与累计对平；天数走 {@link OpsAnalyticsQueryService#normalizeTrendDays}
      * 档位（7/30/90）。deviceId 参数可深链单台设备——scope 外的设备号<b>返回空列表不 404</b>，
      * 与报表页「无权限设备不显示」行为一致，同时防设备号探测。
+     *
+     * <p>🔴 口径声明（审计 §14#99 / P3-68，2026-12-06）：毛额 GMV，<b>有意保留、只作趋势展示不对账</b>；
+     * 与财务/月账单净额口径（sumNetRevenue）对不平是设计，勿当对账口径复制。
      */
     public List<AdminDeviceDailyRevenueDto> deviceDailyRevenue(Long operatorId, String deviceId, int days) {
         permissionService.requirePermission(operatorId, "ops:report:device");

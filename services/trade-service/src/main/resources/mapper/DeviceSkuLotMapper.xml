@@ -3,11 +3,18 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aicabinet.trade.mapper.DeviceSkuLotMapper">
 
+  <!--
+    审计 §14#103（2026-12-06）：本文件所有批次状态谓词统一 UPPER(l.status) IN (...)，
+    与巡检侧 UPPER(COALESCE(l.status,…))（DataConsistencyService）同款大小写归一——
+    原裸 IN 对小写写入（如将来某写入路径漏 toUpperCase）会静默少货：报表/可售合计与巡检
+    各看各的，两侧数字不一致且不报红。当前库内全为大写存量，此改动 dev 数字不变，
+    防的是「第一次小写写入时静默生效」。
+  -->
   <select id="sumSellableQuantity" resultType="int">
     <![CDATA[
     SELECT COALESCE(SUM(l.quantity), 0) FROM device_sku_lot l
     WHERE l.device_id = #{deviceId} AND l.sku_id = #{skuId}
-      AND l.status IN ('ON_SALE', 'NEAR_EXPIRY')
+      AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY')
     ]]>
   </select>
 
@@ -21,7 +28,7 @@
     SELECT l.sku_id AS c0, COALESCE(SUM(l.quantity), 0) AS c1
     FROM device_sku_lot l
     WHERE l.device_id = #{deviceId}
-      AND l.status IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
+      AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
     GROUP BY l.sku_id
     ]]>
   </select>
@@ -44,7 +51,7 @@
            ON s.device_id = l.device_id
           AND UPPER(s.slot_code) = UPPER(l.slot_id)
     WHERE l.device_id = #{deviceId}
-      AND l.status IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
+      AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
       AND COALESCE(s.enabled, true) = true
     GROUP BY l.sku_id
     ]]>
@@ -62,7 +69,7 @@
           AND UPPER(s.slot_code) = UPPER(l.slot_id)
     WHERE l.device_id IN
     <foreach collection="deviceIds" item="d" open="(" separator="," close=")">#{d}</foreach>
-      AND l.status IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
+      AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
       AND COALESCE(s.enabled, true) = true
     GROUP BY l.device_id, l.sku_id
   </select>
@@ -70,7 +77,7 @@
   <select id="countNearExpiry" resultType="long">
     <![CDATA[
     SELECT COUNT(*) FROM device_sku_lot l
-    WHERE l.status IN ('ON_SALE', 'NEAR_EXPIRY')
+    WHERE UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY')
       AND l.quantity > 0
       AND l.expiry_date <= #{nearDate}
       AND l.expiry_date > #{today}
@@ -80,7 +87,7 @@
   <select id="countExpiredWithStock" resultType="long">
     <![CDATA[
     SELECT COUNT(*) FROM device_sku_lot l
-    WHERE l.status IN ('ON_SALE', 'NEAR_EXPIRY', 'BLOCKED')
+    WHERE UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY', 'BLOCKED')
       AND l.quantity > 0
       AND l.expiry_date < #{today}
     ]]>
