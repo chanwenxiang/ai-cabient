@@ -5757,6 +5757,22 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "63f726de",
+      "report": "docs/CODE_REVIEW_2026-12.html",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "空态迁移 19 处 + MA-512 按行退款预估接口（DTO+端点+gen:api-types+前端+门禁）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OrderController.java",
+            "packages/shared-types/src/generated/openapi.ts",
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
