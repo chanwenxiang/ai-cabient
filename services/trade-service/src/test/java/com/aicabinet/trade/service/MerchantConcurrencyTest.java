@@ -55,7 +55,10 @@ class MerchantConcurrencyTest {
                 permissionService, auditService, merchantScopeService, profitSharingService,
                 revenueSplitService, new ProfitSharingProperties(false, false, false, 20),
                 new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
-                distributedLockService, merchantIdService);
+                distributedLockService, merchantIdService, null);
+        // §04#1：纯单测无 Spring 代理，self 用本体替代（仅 confirmLedgerOnly 路径需要；
+        // 本用例只测 upsertMerchant 锁竞争，不触该路径）。
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 
     @Test

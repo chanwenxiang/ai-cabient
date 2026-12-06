@@ -247,13 +247,26 @@ public class RevenueSplitService {
 
     /**
      * 订单全额退款后冲正分账：已有分账记录改为 VOIDED，避免账本仍显示应分金额。
+     *
+     * <p>§04#1（2026-12-06，清单「事务先开、锁后取」/ 自身规则 MA-276「锁必须在事务之外」）：
+     * 本方法**刻意不带** {@code @Transactional}。旧形态是「事务包住锁」：事务在方法入口先开，
+     * {@code runWithOrderSplitLock} 在事务内取锁，{@code finally} 解锁发生在提交**前** ⇒
+     * 锁失效窗口横跨「解锁→提交」，并发持有者读不到未提交的 VOIDED 改写、钱包冲正可重放。
+     * 现在对齐 {@link #recordSplit} 的范式：锁最外层，事务体经 {@code self} 代理进
+     * {@link #doVoidSplitOnFullRefundTx}（REQUIRED——与 MA-276 修订同口径：有外层事务则 join
+     * 保 FK 可见性，无外层则自开短事务、锁横跨提交）。
      */
-    @Transactional
     public void voidSplitOnFullRefund(String orderId) {
         if (orderId == null || orderId.isBlank()) {
             return;
         }
-        runWithOrderSplitLock(orderId, () -> doVoidSplitOnFullRefund(orderId));
+        runWithOrderSplitLock(orderId, () -> self.doVoidSplitOnFullRefundTx(orderId));
+    }
+
+    /** §04#1：冲正事务体。必须经 {@code self.} 调用才走代理——同类直调 {@code @Transactional} 失效。 */
+    @Transactional
+    public void doVoidSplitOnFullRefundTx(String orderId) {
+        doVoidSplitOnFullRefund(orderId);
     }
 
     private void doVoidSplitOnFullRefund(String orderId) {
@@ -300,13 +313,23 @@ public class RevenueSplitService {
 
     /**
      * 争议改单/部分退后按应付变化调整分账（增额重算、减额部分冲正/回退）。
+     *
+     * <p>§04#1（2026-12-06 / MA-276）：锁必须在事务之外——去 {@code @Transactional}，
+     * {@code runWithOrderSplitLock} 最外层，事务体经 {@code self} 代理进
+     * {@link #doAdjustSplitAfterOrderChangeTx}（REQUIRED，见 {@link #recordSplit} 同款口径）。
      */
-    @Transactional
     public void adjustSplitAfterOrderChange(CabinetOrder order, int priorPayableCents) {
         if (order == null || order.getOrderId() == null || order.getOrderId().isBlank()) {
             return;
         }
-        runWithOrderSplitLock(order.getOrderId(), () -> doAdjustSplitAfterOrderChange(order, priorPayableCents));
+        runWithOrderSplitLock(order.getOrderId(),
+                () -> self.doAdjustSplitAfterOrderChangeTx(order, priorPayableCents));
+    }
+
+    /** §04#1：调整事务体。必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public void doAdjustSplitAfterOrderChangeTx(CabinetOrder order, int priorPayableCents) {
+        doAdjustSplitAfterOrderChange(order, priorPayableCents);
     }
 
     private void doAdjustSplitAfterOrderChange(CabinetOrder order, int priorPayableCents) {
@@ -376,13 +399,23 @@ public class RevenueSplitService {
 
     /**
      * 部分/全额退款后调整分账：账本重算、钱包冲正，已提交微信分账则本地重算并标记需人工回退。
+     *
+     * <p>§04#1（2026-12-06 / MA-276）：锁必须在事务之外——去 {@code @Transactional}，
+     * {@code runWithOrderSplitLock} 最外层，事务体经 {@code self} 代理进
+     * {@link #doAdjustSplitAfterPartialRefundTx}（REQUIRED，见 {@link #recordSplit} 同款口径）。
      */
-    @Transactional
     public void adjustSplitAfterPartialRefund(CabinetOrder order, boolean fullRefund) {
         if (order == null || order.getOrderId() == null || order.getOrderId().isBlank()) {
             return;
         }
-        runWithOrderSplitLock(order.getOrderId(), () -> doAdjustSplitAfterPartialRefund(order, fullRefund));
+        runWithOrderSplitLock(order.getOrderId(),
+                () -> self.doAdjustSplitAfterPartialRefundTx(order, fullRefund));
+    }
+
+    /** §04#1：部分退/全额退调整事务体。必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public void doAdjustSplitAfterPartialRefundTx(CabinetOrder order, boolean fullRefund) {
+        doAdjustSplitAfterPartialRefund(order, fullRefund);
     }
 
     private void doAdjustSplitAfterPartialRefund(CabinetOrder order, boolean fullRefund) {
@@ -550,8 +583,11 @@ public class RevenueSplitService {
     /**
      * 运营确认仅记账完结：无微信分账接收方时商户份额已入钱包，运营确认后不再占用「分账待跟进」。
      * 幂等：已 SETTLED / SUCCESS 直接返回。
+     *
+     * <p>§04#1（2026-12-06 / MA-276）：锁必须在事务之外——去 {@code @Transactional}，
+     * {@code runWithOrderSplitLock} 最外层，事务体经 {@code self} 代理进
+     * {@link #doConfirmLedgerOnlyTx}（REQUIRED，见 {@link #recordSplit} 同款口径）。
      */
-    @Transactional
     public OrderRevenueSplit confirmLedgerOnly(OrderRevenueSplit split) {
         if (split == null) {
             throw new IllegalArgumentException("split required");
@@ -560,7 +596,13 @@ public class RevenueSplitService {
             throw new IllegalArgumentException("split orderId required");
         }
         return runWithOrderSplitLock(split.getOrderId(),
-                () -> doConfirmLedgerOnly(split.getSplitId(), split.getOrderId()));
+                () -> self.doConfirmLedgerOnlyTx(split.getSplitId(), split.getOrderId()));
+    }
+
+    /** §04#1：确认完结事务体。必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public OrderRevenueSplit doConfirmLedgerOnlyTx(String splitId, String orderId) {
+        return doConfirmLedgerOnly(splitId, orderId);
     }
 
     private OrderRevenueSplit doConfirmLedgerOnly(String splitId, String orderId) {
@@ -677,13 +719,23 @@ public class RevenueSplitService {
 
     /**
      * 争议改单后按新订单金额重算分账（仅未终态账本可改；已提交微信/已冲正则跳过）。
+     *
+     * <p>§04#1（2026-12-06 / MA-276）：锁必须在事务之外——去 {@code @Transactional}，
+     * {@code runWithOrderSplitLock} 最外层，事务体经 {@code self} 代理进
+     * {@link #doResyncSplitForOrderTx}（REQUIRED，见 {@link #recordSplit} 同款口径；
+     * 内层 {@code insertSplitNested} 的 NESTED 语义不受影响——REQUIRED 自开/join 后总有事务）。
      */
-    @Transactional
     public void resyncSplitForOrder(CabinetOrder order) {
         if (order == null || order.getOrderId() == null || order.getOrderId().isBlank()) {
             return;
         }
-        runWithOrderSplitLock(order.getOrderId(), () -> doResyncSplitForOrder(order));
+        runWithOrderSplitLock(order.getOrderId(), () -> self.doResyncSplitForOrderTx(order));
+    }
+
+    /** §04#1：重算事务体。必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public void doResyncSplitForOrderTx(CabinetOrder order) {
+        doResyncSplitForOrder(order);
     }
 
     private void doResyncSplitForOrder(CabinetOrder order) {

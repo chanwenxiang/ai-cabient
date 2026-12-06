@@ -240,12 +240,15 @@ class OrderPaymentRefundRetryTraceTest {
     @Test
     void markRefundFailed_setsStatusAndAlertsOps() {
         PaymentOperation t = trace("O-RT-5", "rk5", "WECHAT");
-        when(paymentOperationRepository.findById("OP-rk5")).thenReturn(Optional.of(t));
-
         service.markRefundFailed(t, "超 30 分钟无终态");
 
-        assertEquals("REFUND_FAILED", t.getStatus());
+        // §04#3（2026-12-06）：状态落库只由 failIfInitiated 条件更新负责；服务不得
+        // 再对内存对象 setStatus（原死代码制造的「有二次 CAS」假象已删）。
+        // mock 的 failIfInitiated 返回 1 行 ⇒ 告警路径被走；内存对象保持 INITIATED。
+
+        assertEquals("REFUND_INITIATED", t.getStatus());
         verify(paymentOperationRepository).failIfInitiated(eq("OP-rk5"), any());
+        verify(paymentOperationRepository, never()).save(any(PaymentOperation.class));
         verify(opsAlertDispatcher).sendAfterCommit(eq("REFUND_RETRY_EXHAUSTED"), eq("渠道退款重试耗尽"),
                 contains("O-RT-5"));
     }

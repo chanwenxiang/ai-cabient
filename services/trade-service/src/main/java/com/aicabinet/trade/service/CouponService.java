@@ -325,10 +325,22 @@ public class CouponService {
 
     // ── 核销 ────────────────────────────────────────────
 
-    @Transactional
+    /**
+     * 手动核销。§04#1（2026-12-06，清单「事务先开、锁后取」/ 自身规则 MA-276「锁必须在事务之外」）：
+     * 本方法**刻意不带** {@code @Transactional}。旧形态是「事务包住锁」：事务先开、
+     * {@code runWithCouponUseLock} 在事务内取锁，解锁发生在提交前 ⇒ 并发持有者在锁失效窗口
+     * 读不到未提交的 USED 改写/预算核减。修法对齐 {@code SiteRentBillService}（§10#70）范式：
+     * 锁最外层，事务体经 {@code self} 代理进 {@link #doUseCouponTx}。
+     */
     public CouponDto useCoupon(Long userId, Long couponId, String orderId, String deviceId) {
         return runWithCouponUseLock(couponId,
-                () -> doUseCoupon(userId, couponId, orderId, deviceId));
+                () -> self.doUseCouponTx(userId, couponId, orderId, deviceId));
+    }
+
+    /** §04#1：核销事务体。必须经 {@code self.} 调用才走代理——同类直调 {@code @Transactional} 失效。 */
+    @Transactional
+    public CouponDto doUseCouponTx(Long userId, Long couponId, String orderId, String deviceId) {
+        return doUseCoupon(userId, couponId, orderId, deviceId);
     }
 
     private CouponDto doUseCoupon(Long userId, Long couponId, String orderId, String deviceId) {
@@ -808,12 +820,22 @@ public class CouponService {
     //   父事务仍持 cabinet_order 行锁时执行，UPDATE user_coupon 的 FK 校验会去等父事务的
     //   cabinet_order 锁 ⇒ 自等待死锁。故调用方（SettlementOrderFinalizeService.finalizeOrder /
     //   UnpaidOrderService.chargeAndFinalize）必须把 markUsed 放到收口事务**提交后**再调。
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    // §04#1（2026-12-06 / MA-276）：锁必须在事务之外——public markUsed 去 @Transactional，
+    // runWithCouponUseLock 最外层，事务体经 self 代理进 doMarkUsedInNewTx（保留 REQUIRES_NEW，
+    // R21-1/2026-12-03 的传播语义不变）。锁失效窗口不再横跨「解锁→提交」。
     public void markUsed(Long userId, Long couponId, String orderId, String deviceId, int discountCents) {
-        runWithCouponUseLock(couponId, () -> {
-            doMarkUsed(userId, couponId, orderId, deviceId, discountCents);
-            return null;
-        });
+        runWithCouponUseLock(couponId,
+                () -> {
+                    self.doMarkUsedInNewTx(userId, couponId, orderId, deviceId, discountCents);
+                    return null;
+                });
+    }
+
+    /** §04#1：核销标记事务体（REQUIRES_NEW 语义不变，见上方 R21-1/2026-12-03 注释）。
+     *  必须经 {@code self.} 调用才走代理。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void doMarkUsedInNewTx(Long userId, Long couponId, String orderId, String deviceId, int discountCents) {
+        doMarkUsed(userId, couponId, orderId, deviceId, discountCents);
     }
 
     private void doMarkUsed(Long userId, Long couponId, String orderId, String deviceId, int discountCents) {

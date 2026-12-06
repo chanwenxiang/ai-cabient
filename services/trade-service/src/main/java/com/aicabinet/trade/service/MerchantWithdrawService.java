@@ -209,7 +209,13 @@ public class MerchantWithdrawService {
                 .toList();
     }
 
-    @Transactional
+    /**
+     * 运营调账。§04#1（2026-12-06，清单「事务先开、锁后取」/ 自身规则 MA-276「锁必须在事务之外」）：
+     * 本方法**刻意不带** {@code @Transactional}。旧形态是「事务包住锁」：事务先开、
+     * {@code runWithMerchantWalletLock} 在事务内取锁，解锁发生在提交前 ⇒ 并发方拿到锁读到
+     * 未提交的调账流水。修法对齐 {@link #cancelFailed}（AU-007 ①）同款：锁最外层，
+     * 事务体经 {@code self} 代理进 {@link #adjustLocked}。
+     */
     public MerchantWalletAccountDto adjust(Long operatorId, String merchantId, long amountCents, String remark) {
         permissionService.requirePermission(operatorId, "ops:merchant-withdraw:adjust");
         merchantScopeService.requireMerchantAccess(operatorId, merchantId);
@@ -217,27 +223,31 @@ public class MerchantWithdrawService {
         if (amountCents == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调账金额不能为 0");
         }
-        return runWithMerchantWalletLock(merchantId, () -> {
-            String refId = BizIds.nextNumeric();
-            String note = remark == null || remark.isBlank() ? "运营调账" : remark.trim();
-            if (amountCents > 0) {
-                merchantWalletService.credit(merchantId, amountCents, "ADJUST", "OPS_ADJUST", refId, note);
-            } else {
-                merchantWalletService.debit(merchantId, -amountCents, "ADJUST", "OPS_ADJUST", refId, note);
-            }
-            auditService.appendLog(operatorId, BIZ_WALLET_ADJUST, "MERCHANT_WALLET", merchantId,
-                    "金额(分)=" + amountCents + "；备注=" + note);
-            if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
-                Merchant merchant = requireMerchant(merchantId);
-                approvalWorkflowService.start(
-                        BIZ_WALLET_ADJUST,
-                        refId,
-                        operatorId,
-                        "商户调账 " + merchant.getMerchantName() + " ¥"
-                                + yuan(amountCents));
-            }
-            return toAccountDto(requireMerchant(merchantId));
-        });
+        return runWithMerchantWalletLock(merchantId, () -> self.adjustLocked(operatorId, merchantId, amountCents, remark));
+    }
+
+    /** §04#1：调账事务体。只在持有钱包锁后进入；必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public MerchantWalletAccountDto adjustLocked(Long operatorId, String merchantId, long amountCents, String remark) {
+        String refId = BizIds.nextNumeric();
+        String note = remark == null || remark.isBlank() ? "运营调账" : remark.trim();
+        if (amountCents > 0) {
+            merchantWalletService.credit(merchantId, amountCents, "ADJUST", "OPS_ADJUST", refId, note);
+        } else {
+            merchantWalletService.debit(merchantId, -amountCents, "ADJUST", "OPS_ADJUST", refId, note);
+        }
+        auditService.appendLog(operatorId, BIZ_WALLET_ADJUST, "MERCHANT_WALLET", merchantId,
+                "金额(分)=" + amountCents + "；备注=" + note);
+        if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
+            Merchant merchant = requireMerchant(merchantId);
+            approvalWorkflowService.start(
+                    BIZ_WALLET_ADJUST,
+                    refId,
+                    operatorId,
+                    "商户调账 " + merchant.getMerchantName() + " ¥"
+                            + yuan(amountCents));
+        }
+        return toAccountDto(requireMerchant(merchantId));
     }
 
     @Transactional(readOnly = true)
@@ -806,9 +816,11 @@ public class MerchantWithdrawService {
     }
 
     /**
-     * 单笔备付重试超限收尾（必须在事务内经 {@code self} 代理调用）：
-     * 条件更新（CAS）抢收尾权 ⇒ 审计 ⇒ 释放冻结 ⇒ 通知，四步同事务原子生效；
-     * 钱包锁在事务内获取，与 {@code runWithMerchantWalletLock} 的锁语义一致。
+     * 单笔备付重试超限收尾（§04#1，2026-12-06 / MA-276「锁必须在事务之外」）：
+     * 本方法**刻意不带** {@code @Transactional}——旧形态「事务包住锁」的解锁早于提交，
+     * 并发收尾方在锁失效窗口里能读到未提交的终态改写。现在是锁最外层，四步
+     * （条件更新 CAS 抢收尾权 ⇒ 审计 ⇒ 释放冻结 ⇒ 通知）作为事务体经 {@code self}
+     * 代理进 {@link #doFinalizeFundingRetryExhaustedOneTx}，同一事务原子生效。
      *
      * <p>🔴 收尾消息<b>不得</b>携带 {@code NOT_ENOUGH}/{@code 备付金不足} 关键词：
      * {@link #isFundingFailure} 命中会再排下一次重试，收尾就永远收不住。
@@ -816,43 +828,47 @@ public class MerchantWithdrawService {
      *
      * @return 1=本笔完成收尾；0=条件不满足或并发方已收尾。
      */
-    @Transactional
     public int finalizeFundingRetryExhaustedOne(MerchantWithdrawRequest stale, Instant now) {
-        return runWithMerchantWalletLock(stale.getMerchantId(), () -> {
-            MerchantWithdrawRequest current = requireRequest(stale.getRequestId());
-            if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())
-                    || current.getPayoutRetryCount() == null
-                    || current.getPayoutRetryCount() < FUNDING_RETRY_MAX
-                    || current.getLastPayoutBlockReason() == null
-                    || current.getLastPayoutBlockReason().isBlank()) {
-                return 0;
-            }
-            log.warn("funding retry exhausted, finalize FAILED requestId={} retryCount={} lastReason={}",
-                    current.getRequestId(), current.getPayoutRetryCount(), current.getLastPayoutBlockReason());
-            // 🔴 CAS 先行：只有真的拿到收尾权才留审计/释放冻结/发通知；
-            //    0 行=并发方（另一实例/线程）已收尾，跳过，绝不重复解冻。
-            String closingMessage = "备付恢复自动重试已达上限，停止自动重试转人工处理";
-            if (withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0) {
-                log.info("funding retry exhausted lost race (already finalized): requestId={}",
-                        current.getRequestId());
-                return 0;
-            }
-            auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED",
-                    BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
-                    "备付不足自动重试超限（" + current.getPayoutRetryCount()
-                            + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
-            // 内存快照与 DB 对齐（通知参数与后续日志读取一致）
-            current.setStatus("FAILED");
-            current.setPayoutMessage(closingMessage);
-            current.setLastPayoutBlockReason(null);
-            current.setNextPayoutRetryAt(null);
-            current.setUpdatedAt(now);
-            merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(),
-                    WITHDRAW, String.valueOf(current.getRequestId()),
-                    "提现打款失败释放（备付重试超限收尾）");
-            notifyWithdrawAfterCommit(current, false, closingMessage);
-            return 1;
-        });
+        return runWithMerchantWalletLock(stale.getMerchantId(),
+                () -> self.doFinalizeFundingRetryExhaustedOneTx(stale, now));
+    }
+
+    /** §04#1：收尾事务体。只在持有钱包锁后进入；必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public int doFinalizeFundingRetryExhaustedOneTx(MerchantWithdrawRequest stale, Instant now) {
+        MerchantWithdrawRequest current = requireRequest(stale.getRequestId());
+        if (!Set.of(STATUS_APPROVED, "FAILED").contains(current.getStatus())
+                || current.getPayoutRetryCount() == null
+                || current.getPayoutRetryCount() < FUNDING_RETRY_MAX
+                || current.getLastPayoutBlockReason() == null
+                || current.getLastPayoutBlockReason().isBlank()) {
+            return 0;
+        }
+        log.warn("funding retry exhausted, finalize FAILED requestId={} retryCount={} lastReason={}",
+                current.getRequestId(), current.getPayoutRetryCount(), current.getLastPayoutBlockReason());
+        // 🔴 CAS 先行：只有真的拿到收尾权才留审计/释放冻结/发通知；
+        //    0 行=并发方（另一实例/线程）已收尾，跳过，绝不重复解冻。
+        String closingMessage = "备付恢复自动重试已达上限，停止自动重试转人工处理";
+        if (withdrawMapper.markFundingRetryExhausted(current.getRequestId(), now, closingMessage) == 0) {
+            log.info("funding retry exhausted lost race (already finalized): requestId={}",
+                    current.getRequestId());
+            return 0;
+        }
+        auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_RETRY_EXHAUSTED",
+                BIZ_MERCHANT_WITHDRAW, String.valueOf(current.getRequestId()),
+                "备付不足自动重试超限（" + current.getPayoutRetryCount()
+                        + " 次），停止自动重试转人工处理；最后原因=" + current.getLastPayoutBlockReason());
+        // 内存快照与 DB 对齐（通知参数与后续日志读取一致）
+        current.setStatus("FAILED");
+        current.setPayoutMessage(closingMessage);
+        current.setLastPayoutBlockReason(null);
+        current.setNextPayoutRetryAt(null);
+        current.setUpdatedAt(now);
+        merchantWalletService.releaseFrozen(current.getMerchantId(), current.getAmountCents(),
+                WITHDRAW, String.valueOf(current.getRequestId()),
+                "提现打款失败释放（备付重试超限收尾）");
+        notifyWithdrawAfterCommit(current, false, closingMessage);
+        return 1;
     }
 
     private static boolean isFundingFailure(MerchantWithdrawPayoutService.PayoutResult result) {
@@ -1302,52 +1318,63 @@ public class MerchantWithdrawService {
         return progressed;
     }
 
-    @Transactional
+    /**
+     * PAYING 超时单笔收口（§04#1，2026-12-06 / MA-276「锁必须在事务之外」）：
+     * 本方法**刻意不带** {@code @Transactional}——旧形态「事务包住锁」的解锁早于提交，
+     * 并发方（渠道回调/查单收口）在锁失效窗口里读不到未提交的 FAILED 终态。
+     * 现在是锁最外层（锁键所需的 merchantId 先做一次只读查询，锁内正文重查为准），
+     * 事务体经 {@code self} 代理进 {@link #doFailSingleStalePayingTx}。
+     */
     public boolean failSingleStalePaying(long requestId) {
-        return runWithMerchantWalletLock(requireRequest(requestId).getMerchantId(), () -> {
-            MerchantWithdrawRequest request = requireRequest(requestId);
-            if (!"PAYING".equals(request.getStatus())) {
-                return false;
+        return runWithMerchantWalletLock(requireRequest(requestId).getMerchantId(),
+                () -> self.doFailSingleStalePayingTx(requestId));
+    }
+
+    /** §04#1：超时收口事务体。只在持有钱包锁后进入；必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public boolean doFailSingleStalePayingTx(long requestId) {
+        MerchantWithdrawRequest request = requireRequest(requestId);
+        if (!"PAYING".equals(request.getStatus())) {
+            return false;
+        }
+        // F3 判据单点化（P3-1b）：真实渠道回执丢失时自动置 FAILED = 双重支出，禁止
+        if (!WithdrawPayoutPolicy.mayAutoFailOnPayingTimeout(request.getPayChannel())) {
+            log.warn("stale PAYING merchant withdraw on real channel left for manual reconciliation requestId={} channel={}",
+                    requestId, request.getPayChannel());
+            // 2026-12-02（三审 P1）：真实渠道回执丢失禁止自动 FAILED，落异常卡点（dedupScope 按单去重，
+            // 不借位 order_id 避免撞 V215 ops_exception_order_id_fkey 外键）。已有 OPEN 卡点时抑制每 10 分钟重复写审计。
+            String dedupScope = "MW:" + requestId;
+            boolean alreadyOpen = opsExceptionService != null
+                    && opsExceptionService.hasOpen("WITHDRAW_PAYING_MANUAL", dedupScope);
+            if (opsExceptionService != null) {
+                opsExceptionService.report("WITHDRAW_PAYING_MANUAL", "CRITICAL",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                        dedupScope,
+                        "真实渠道提现卡在打款中，需人工核对",
+                        "requestId=" + requestId + " merchant=" + request.getMerchantId()
+                                + " amountCents=" + request.getAmountCents()
+                                + " channel=" + request.getPayChannel()
+                                + " idemKey=" + request.getIdemKey()
+                                + "：真实渠道回执丢失禁止自动置 FAILED（双重支出），请到渠道后台核对后人工收口");
             }
-            // F3 判据单点化（P3-1b）：真实渠道回执丢失时自动置 FAILED = 双重支出，禁止
-            if (!WithdrawPayoutPolicy.mayAutoFailOnPayingTimeout(request.getPayChannel())) {
-                log.warn("stale PAYING merchant withdraw on real channel left for manual reconciliation requestId={} channel={}",
-                        requestId, request.getPayChannel());
-                // 2026-12-02（三审 P1）：真实渠道回执丢失禁止自动 FAILED，落异常卡点（dedupScope 按单去重，
-                // 不借位 order_id 避免撞 V215 ops_exception_order_id_fkey 外键）。已有 OPEN 卡点时抑制每 10 分钟重复写审计。
-                String dedupScope = "MW:" + requestId;
-                boolean alreadyOpen = opsExceptionService != null
-                        && opsExceptionService.hasOpen("WITHDRAW_PAYING_MANUAL", dedupScope);
-                if (opsExceptionService != null) {
-                    opsExceptionService.report("WITHDRAW_PAYING_MANUAL", "CRITICAL",
-                            new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
-                            dedupScope,
-                            "真实渠道提现卡在打款中，需人工核对",
-                            "requestId=" + requestId + " merchant=" + request.getMerchantId()
-                                    + " amountCents=" + request.getAmountCents()
-                                    + " channel=" + request.getPayChannel()
-                                    + " idemKey=" + request.getIdemKey()
-                                    + "：真实渠道回执丢失禁止自动置 FAILED（双重支出），请到渠道后台核对后人工收口");
-                }
-                if (!alreadyOpen) {
-                    auditService.appendLog(0L, "MERCHANT_WITHDRAW_PAYOUT_STALE_MANUAL", BIZ_MERCHANT_WITHDRAW,
-                            String.valueOf(requestId),
-                            WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
-                }
-                return false;
+            if (!alreadyOpen) {
+                auditService.appendLog(0L, "MERCHANT_WITHDRAW_PAYOUT_STALE_MANUAL", BIZ_MERCHANT_WITHDRAW,
+                        String.valueOf(requestId),
+                        WithdrawPayoutPolicy.payingTimeoutManualNote(request.getPayChannel(), request.getAmountCents()));
             }
-            // 🔴 条件 UPDATE：与渠道回调/查单收口并发时，拿快照直写会覆盖已落终态的单
-            if (withdrawMapper.finalizeIfPaying(requestId, "FAILED", Instant.now(), request.getPayoutRef(),
-                    WithdrawPayoutPolicy.payingTimeoutFailMessage(PAYING_TIMEOUT_MINUTES)) == 0) {
-                return false;
-            }
-            merchantWalletService.releaseFrozen(request.getMerchantId(), request.getAmountCents(),
-                    WITHDRAW, String.valueOf(request.getRequestId()), "提现打款超时释放");
-            auditService.appendLog(0L, "MERCHANT_WITHDRAW_PAYOUT_TIMEOUT", BIZ_MERCHANT_WITHDRAW,
-                    String.valueOf(requestId),
-                    WithdrawPayoutPolicy.payingTimeoutAutoNote(request.getAmountCents()));
-            return true;
-        });
+            return false;
+        }
+        // 🔴 条件 UPDATE：与渠道回调/查单收口并发时，拿快照直写会覆盖已落终态的单
+        if (withdrawMapper.finalizeIfPaying(requestId, "FAILED", Instant.now(), request.getPayoutRef(),
+                WithdrawPayoutPolicy.payingTimeoutFailMessage(PAYING_TIMEOUT_MINUTES)) == 0) {
+            return false;
+        }
+        merchantWalletService.releaseFrozen(request.getMerchantId(), request.getAmountCents(),
+                WITHDRAW, String.valueOf(request.getRequestId()), "提现打款超时释放");
+        auditService.appendLog(0L, "MERCHANT_WITHDRAW_PAYOUT_TIMEOUT", BIZ_MERCHANT_WITHDRAW,
+                String.valueOf(requestId),
+                WithdrawPayoutPolicy.payingTimeoutAutoNote(request.getAmountCents()));
+        return true;
     }
 
     private void validateAmount(String merchantId, long amountCents, PayoutAccount payeeAccount) {
