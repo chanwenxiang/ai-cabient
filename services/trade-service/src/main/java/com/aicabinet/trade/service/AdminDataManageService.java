@@ -567,17 +567,35 @@ public class AdminDataManageService {
                     "该表存在可能阻止删除的下游引用，未开放删除：" + table);
         }
         PkColumn pk = primaryKey(table);
+        Map<String, String> types = columnTypes(table);
         // R22-5（四端审计 2026-11-12）：删除审计补 before 全值——此前只记 pk=xxx，
         // 事后既不知道删了多少钱、也无法重建（对齐 DATA_UPDATE 的 before/after 口径）。
-        // 行取不到时不提前抛 404：继续走 DELETE 原有「0 行 → 404」路径（与 updateRow 同款语义）。
-        Map<String, Object> beforeRow = selectRowAsText(table, pk, id, columnTypes(table).keySet());
-        int rows = jdbc.update(
-                "DELETE FROM " + table + " WHERE " + pk.name() + " = " + placeholder(pk.udt()), id);
+        // 行取不到时不提前抛 404：继续走删除的原有「0 行 → 404」路径（与 updateRow 同款语义）。
+        Map<String, Object> beforeRow = selectRowAsText(table, pk, id, types.keySet());
+        // §05#28（2026-12-06）：带 is_deleted 标记的表（@TableLogic 软删语义，见 V238 基线）改走
+        // **软删**（UPDATE is_deleted = true），不再硬 DELETE。硬删会绕过软删除语义并触发级联：
+        // 实测危害链是 DELETE user_info → V218 的 member_user_id_fkey **ON DELETE CASCADE**
+        // 连坐删 member → member 的积分流水失去主体，留下孤儿流水。软删后父行仍在、级联不触发，
+        // 且与业务侧 @TableLogic 的读口径一致（删除后同样查询不可见）。
+        // 判据按 information_schema 现查（is_deleted 且类型 bool），不手写表清单——手写清单必漂。
+        int rows;
+        String mode;
+        if ("bool".equals(types.get("is_deleted"))) {
+            rows = jdbc.update(
+                    "UPDATE " + table + " SET is_deleted = " + placeholder("bool")
+                            + " WHERE " + pk.name() + " = " + placeholder(pk.udt()),
+                    true, id);
+            mode = "软删(is_deleted=true)";
+        } else {
+            rows = jdbc.update(
+                    "DELETE FROM " + table + " WHERE " + pk.name() + " = " + placeholder(pk.udt()), id);
+            mode = "硬删";
+        }
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在：" + table + "." + id);
         }
         auditService.appendLog(operatorId, "DATA_DELETE", table.toUpperCase(), id,
-                "pk=" + pk.name() + "; before=" + beforeRow);
+                "mode=" + mode + "; pk=" + pk.name() + "; before=" + beforeRow);
     }
 
     @Transactional
@@ -686,11 +704,28 @@ public class AdminDataManageService {
         }
         cols.setLength(cols.length() - 2);
         marks.setLength(marks.length() - 2);
-        int rows = jdbc.update(
-                "INSERT INTO " + table + " (" + cols + ") VALUES (" + marks + ")",
-                params.toArray());
-        auditService.appendLog(operatorId, "DATA_INSERT", table.toUpperCase(),
-                String.valueOf(safe.values().iterator().next()), "columns=" + String.join(",", safe.keySet()));
+        // §05#27（2026-12-06）：审计定位键改取**主键**。旧实现取「第一个提交列的值」——
+        // 提交列序与主键无关，审计里的定位键既可能张冠李戴、也可能命中凭据列形态，
+        // 事后无法按它定位到新插入的行。现在用 INSERT ... RETURNING 主键列取真实主键：
+        // 应用侧赋值 / identity / 默认生成三种形态都能拿回；表无主键时记 null 并注明。
+        PkColumn pk = findPrimaryKey(table);
+        int rows;
+        String auditKey;
+        if (pk != null) {
+            auditKey = jdbc.queryForObject(
+                    "INSERT INTO " + table + " (" + cols + ") VALUES (" + marks + ") RETURNING " + pk.name(),
+                    (rs, i) -> rs.getString(1),
+                    params.toArray());
+            rows = 1;
+        } else {
+            rows = jdbc.update(
+                    "INSERT INTO " + table + " (" + cols + ") VALUES (" + marks + ")",
+                    params.toArray());
+            auditKey = "null";
+        }
+        auditService.appendLog(operatorId, "DATA_INSERT", table.toUpperCase(), auditKey,
+                "columns=" + String.join(",", safe.keySet()) + "; pk="
+                        + (pk == null ? "null（该表无主键，审计定位键缺失）" : pk.name()));
         return rows;
     }
 
@@ -730,6 +765,18 @@ public class AdminDataManageService {
     private record PkColumn(String name, String udt) {}
 
     private PkColumn primaryKey(String table) {
+        PkColumn pk = findPrimaryKey(table);
+        if (pk == null) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "该表没有主键，不支持按行操作：" + table);
+        }
+        return pk;
+    }
+
+    /**
+     * 主键列；表**没有主键时返回 null** 而不是抛错 —— 供 {@link #insertRow} 的审计定位键
+     * 区分「无主键 ⇒ 记 null 并注明」与「有主键 ⇒ 取值」两种形态（§05#27）。
+     */
+    private PkColumn findPrimaryKey(String table) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT kcu.column_name AS name, col.udt_name AS udt "
                         + "FROM information_schema.table_constraints tc "
@@ -742,7 +789,7 @@ public class AdminDataManageService {
                         + "AND tc.constraint_type = 'PRIMARY KEY' ORDER BY kcu.ordinal_position",
                 table);
         if (rows.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "该表没有主键，不支持按行操作：" + table);
+            return null;
         }
         Map<String, Object> row = rows.get(0);
         return new PkColumn(String.valueOf(row.get("name")), String.valueOf(row.get("udt")));

@@ -15,8 +15,8 @@
 #
 # 用法：
 #   bash scripts/deploy-prod.sh                 # 部署本地 HEAD
-#   PROD_HOST=1.2.3.4 PROD_USER=root bash ...   # 覆盖目标
-# 环境变量：PROD_HOST / PROD_USER / PROD_DIR / PROD_SSH_KEY / PROD_PORT
+#   DEPLOY_HOST=1.2.3.4 DEPLOY_USER=root bash ... # 覆盖目标（§09#52 规范入口；PROD_HOST/PROD_USER 亦兼容）
+# 环境变量：DEPLOY_HOST / DEPLOY_USER（规范）/ PROD_HOST / PROD_USER（兼容别名）/ PROD_DIR / PROD_SSH_KEY / PROD_PORT
 #           TRADE_REPLICAS / DEVICE_REPLICAS / JIANGYI_REPLICAS（默认 trade=2，其余 1）
 #           trade 默认必须是 2：HAProxy 靠多副本才成立，缩成 1 则重启即中断、XXL 执行器只剩一个。
 set -euo pipefail
@@ -26,8 +26,13 @@ cd "$ROOT"
 
 PROD_HOST_EXPLICIT="${PROD_HOST:-}"
 PROD_USER_EXPLICIT="${PROD_USER:-}"
-PROD_HOST="${PROD_HOST:-120.25.246.179}"
-PROD_USER="${PROD_USER:-root}"
+# §09#52（2026-12-06）：目标主机/账号改为 env 显式传入——DEPLOY_HOST/DEPLOY_USER 是规范入口
+# （与既有 PROD_HOST/PROD_USER 等价，两者任传其一即可）。
+# ⚠️ 内置默认 root@120.25.246.179 是**测试服务器**的凭据，**待轮换**：生产部署必须显式传
+# DEPLOY_HOST/DEPLOY_USER（缺失时下方有醒目告警，不得把默认值当生产地址）；CI 侧应改用
+# environment secret 注入。默认值轮换/下线只改下面两行。
+PROD_HOST="${PROD_HOST:-${DEPLOY_HOST:-120.25.246.179}}"
+PROD_USER="${PROD_USER:-${DEPLOY_USER:-root}}"
 PROD_DIR="${PROD_DIR:-/data/apps/ai-cabinet}"
 PROD_SSH_KEY="${PROD_SSH_KEY:-$HOME/.ssh/aicabinet-prod.pem}"
 PROD_SSH_KEY="${PROD_SSH_KEY/#\~/$HOME}"   # Actions 场景传 ~ 开头路径，变量内不会自动展开
@@ -43,6 +48,78 @@ fi
 # 注意：ssh 端口是小写 -p，scp 是大写 -P（scp -p=保留时间戳，端口会被当成本地文件）
 SSH_OPTS=(-i "$PROD_SSH_KEY" -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o BatchMode=yes)
 SSH_CMD=("$PROD_USER@$PROD_HOST")
+
+# ── §09#51：服务器侧部署互斥 + §09#50：失败自动回滚（2026-12-06）──
+# CI 的 concurrency 只串行 Actions 自己；人工部署与 CI 并发时，两个 SHA 会交替解包同一目录。
+# 哨兵文件 $PROD_DIR/.deploying：部署开始置位，30 分钟内的新部署直接拒绝；超时视为
+# 异常退出残留自动覆盖（自愈，不需要人工清）。哨兵由 EXIT trap 兜底释放（含 Ctrl-C/失败路径）。
+DEPLOY_MUTEX=0    # 已持有互斥哨兵 → EXIT 时释放
+DEPLOY_OK=0       # 部署完整走完 → 置 1；否则 EXIT 时尝试自动回滚
+release_deploy_mutex() {
+  [ "$DEPLOY_MUTEX" = "1" ] || return 0
+  if ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" "rm -f '$PROD_DIR/.deploying'" 2>/dev/null; then
+    echo "✅ 部署互斥哨兵已释放（$PROD_DIR/.deploying）"
+  else
+    # fail-safe：清理失败不阻断退出；哨兵 30 分钟自动过期兜底
+    echo "⚠️ 互斥哨兵 $PROD_DIR/.deploying 清理失败（30 分钟后自动过期；也可手动 rm）"
+  fi
+  return 0
+}
+rollback_on_failure() {
+  [ "$DEPLOY_MUTEX" = "1" ] || return 0
+  [ "$DEPLOY_OK" = "0" ] || return 0
+  echo "⚠️ 部署中途失败：尝试自动回滚到上一版本（fail-safe：回滚失败只告警，不掩盖部署失败）…"
+  # 回滚脚本内部刻意不用 set -e：每一步尽力而为，任何一步失败都继续后面的步骤。
+  if ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$PROD_DIR" << 'ROLLBACK'
+set -uo pipefail
+DIR="$1"
+case "$DIR" in /data/apps/*) ;; *) echo "⚠️ 部署目录异常（$DIR），拒绝自动回滚"; exit 0 ;; esac
+SNAP="$DIR.prev-deploy"
+if [ -f "$DIR/.deploy-rollback-arm" ] && [ -d "$SNAP" ]; then
+  # 形态校验：两边都必须像部署树，才允许 rm -rf 现树（防误删）
+  if [ -d "$SNAP/infra" ] && [ -d "$DIR/infra" ]; then
+    rm -rf "$DIR"
+    mv "$SNAP" "$DIR"
+    echo "✅ 已恢复部署前源码树（源码与 infra compose 链回到上一版本状态）"
+  else
+    echo "⚠️ 快照/现树形态校验不过（缺 infra/），拒绝 rm -rf；请人工核对 $SNAP"
+  fi
+else
+  echo "（失败发生在解包/快照之前，服务器源码树未破坏，无需恢复）"
+  rm -f "$DIR/.deploy-rollback-arm" 2>/dev/null || true
+  exit 0
+fi
+PREV=""
+[ -f "$DIR/.last-deployed-sha" ] && PREV="$(cat "$DIR/.last-deployed-sha")"
+if [ -n "$PREV" ] && [ -d "$DIR/infra" ]; then
+  echo "尝试用上一版本镜像重建应用容器（IMAGE_TAG=$PREV，best-effort）…"
+  C=(docker compose -p ai-cabinet --env-file "$DIR/infra/.env.production"
+    -f "$DIR/infra/docker-compose.yml" -f "$DIR/infra/docker-compose.apps.yml"
+    -f "$DIR/infra/docker-compose.production.yml" -f "$DIR/infra/docker-compose.prod-server.yml"
+    -f "$DIR/infra/docker-compose.xxljob.yml" --profile apps)
+  if IMAGE_TAG="$PREV" "${C[@]}" up -d --no-deps --force-recreate trade-service device-service jiangyi-gateway trade-lb gateway; then
+    echo "✅ 应用容器已回滚到上一版本镜像"
+  else
+    echo "⚠️ 容器回滚失败：请人工按本脚本尾部口径 B 处置（旧容器若仍在跑旧镜像，服务可能未断）"
+  fi
+else
+  echo "⚠️ 未知上一版本 SHA（服务器无 .last-deployed-sha），容器未自动回滚；请人工确认在跑镜像版本"
+fi
+ROLLBACK
+  then
+    :
+  else
+    echo "⚠️ 自动回滚 SSH 执行失败：请人工按脚本尾部 A/B/C 口径处置（回滚失败不掩盖部署失败）"
+  fi
+  return 0
+}
+on_exit_cleanup() {
+  [ -n "${APPLIED_TMP:-}" ] && rm -f "$APPLIED_TMP" 2>/dev/null
+  rollback_on_failure
+  release_deploy_mutex
+  return 0
+}
+trap on_exit_cleanup EXIT
 
 # WA-054：本地内容哈希。GNU coreutils 优先（Linux/Actions runner），macOS 回退 shasum。
 # 两个都没有时输出空（调用方据此回退重新上传，fail-safe）。
@@ -73,6 +150,26 @@ fi
 SHA="$(git rev-parse HEAD)"
 SHA_SHORT="$(git rev-parse --short HEAD)"
 echo "✅ 工作区干净，部署 HEAD = $SHA_SHORT ($SHA)"
+
+echo "── [0b/7] 部署互斥（服务器哨兵，§09#51） ──"
+ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$PROD_DIR" "$SHA" << 'MUTEX'
+set -euo pipefail
+DIR="$1"; SHA="$2"
+S="$DIR/.deploying"
+if [ -f "$S" ]; then
+  MTIME="$(stat -c %Y "$S" 2>/dev/null || echo 0)"
+  AGE=$(( $(date +%s) - MTIME ))
+  if [ "$AGE" -lt 1800 ]; then
+    echo "❌ 已有部署在进行：哨兵 $S（持有者 SHA=$(cat "$S")，已开始 ${AGE}s）。"
+    echo "   30 分钟内拒绝新部署；如确认是残留（上次部署已人工确认死亡）可 rm 后重试。"
+    exit 3
+  fi
+  echo "⚠️ 哨兵 $S 已存在 ${AGE}s（>30 分钟），视为上次异常退出的残留，覆盖"
+fi
+printf '%s\n' "$SHA" > "$S"
+echo "✅ 部署互斥哨兵已持有（$S）"
+MUTEX
+DEPLOY_MUTEX=1
 
 echo "── [1/7] 打源码归档 ──"
 TARBALL=".tmp/prod-src-${SHA}.tar.gz"
@@ -125,6 +222,16 @@ ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$SHA" "$PROD_DI
 set -euo pipefail
 SHA="$1"; DIR="$2"
 cd "$DIR"
+# §09#50（2026-12-06）：解包前先留**回滚快照**。cp -al 是硬链接拷贝——秒级、近零额外空间
+# （部署期间只改源码/infra 文件，不动数据卷），失败时回滚 =「rm 现树 + mv 快照回来」。
+# .deploy-rollback-arm 是回滚武装标记：本地 EXIT trap 据此判断失败是否发生在「已可能破坏
+# 旧版」之后（上传/drift-check 失败时无标记 → 不做任何恢复动作）。
+SNAP="$DIR.prev-deploy"
+rm -rf "$SNAP"
+cp -al "$DIR" "$SNAP"
+rm -f "$SNAP/.deploying" "$SNAP/.deploy-rollback-arm"
+touch "$DIR/.deploy-rollback-arm"
+echo "✅ 回滚快照就绪：$SNAP（硬链接拷贝）"
 tar -xzf "/data/apps/prod-src-${SHA}.tar.gz"
 ADMIN_REL="services/trade-service/src/main/resources/static/admin"
 tar -tzf "/data/apps/prod-src-${SHA}.tar.gz" "${ADMIN_REL}/" \
@@ -189,7 +296,8 @@ echo "── [4/7] Flyway checksum 漂移对账（红=中止）──"
 mkdir -p .tmp
 APPLIED_TMP=".tmp/flyway-applied-$$.txt"
 : > "$APPLIED_TMP"
-trap 'rm -f "$APPLIED_TMP"' EXIT
+# 临时文件清理由顶部统一 EXIT trap（on_exit_cleanup）承担，这里不再另设/清除 trap——
+# 否则互斥哨兵释放与失败自动回滚（§09#50/#51）会在中段被 `trap - EXIT` 摘掉。
 ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$PROD_DIR" > "$APPLIED_TMP" << 'DRIFT'
 set -euo pipefail
 DIR="$1"
@@ -212,7 +320,6 @@ if ! node scripts/flyway-drift-check.mjs --applied-file "$APPLIED_TMP"; then
   exit 1
 fi
 rm -f "$APPLIED_TMP"
-trap - EXIT
 echo "✅ 目标库 checksum 与本次部署的迁移文件逐条一致"
 
 echo "── [5/7] 构建 SHA 镜像 + 按副本数重建应用 ──"
@@ -395,7 +502,20 @@ if echo "$PUB_HDR" | grep -qi '^server: nginx/[0-9]'; then
 fi
 echo "✅ 公网校验文件 = 200，HSTS 在位，server_tokens 已关"
 
+# §09#50：所有健康检查/探针全绿后即视为部署成功——DEPLOY_OK 置 1 必须在 [7/7] 收尾**之前**，
+# 这样 finalize（清快照）失败只告警，不会触发回滚把一次已成功的部署整个退回去。
+DEPLOY_OK=1
+
 echo "── [7/7] 完成 ──"
+# §09#50：部署成功后收尾——清除回滚武装标记、丢弃上一版本快照、记录本次 SHA
+# （.last-deployed-sha 供下次失败时自动回滚到「这一个」版本；文件随源码树一起被打进快照）。
+ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$PROD_DIR" "$SHA" << 'FINALIZE'
+set -euo pipefail
+DIR="$1"; SHA="$2"
+rm -rf "$DIR.prev-deploy" "$DIR/.deploy-rollback-arm"
+printf '%s\n' "$SHA" > "$DIR/.last-deployed-sha"
+echo "✅ 回滚快照已清理，.last-deployed-sha = ${SHA:0:12}"
+FINALIZE
 echo "✅ 生产已部署 $SHA_SHORT；服务器归档与 .tmp 本地归档可手动清理"
 # 🔴 MA-318（2026-11-17）：旧文案写「git checkout <旧SHA> && 重新跑本脚本」是**错的**，
 # 照做会在 §[4/7] 的 flyway-drift-check 直接红（库里已应用的新迁移在旧树里不存在，
