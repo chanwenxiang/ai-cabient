@@ -18,17 +18,15 @@
 |---|---|
 | fixed（编号已登记） | 40 |
 | touched（待确认） | 9 |
-| open（未修） | 3 |
+| open（未修） | 1 |
 | fixed（本轮人工确认） | 24 |
 | notAdopted | 21 |
-| fixed（子代理交付） | 60 |
+| fixed（子代理交付） | 62 |
 
-## open（未修）（3）
+## open（未修）（1）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
-| §04 P2 · 结构与健壮性问题#1 | — | 事务先开、锁后取（自身规则 MA-276 已写明，仍有 6 处） | RevenueSplitService.java:251/869、MerchantWithdrawService.java:810/1296、CouponSer | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
-| §04 P2 · 结构与健壮性问题#2 | — | 无事务调用方下 FOR UPDATE 退化为瞬时锁，与注释矛盾 | OrderPaymentService.java:2150-2174 | open | 确认轮判定：文件虽被修批触碰，但本条问题代码未动（2026-12-06） |
 | P2-14 | P2 | .tmp/ 里躺着 18 份生产源码包、17 个已失效 JWT、dev 库导出，无任何访问控制 |  | open | — |
 
 ## touched（待确认）（9）
@@ -145,10 +143,12 @@
 | §14 Mapper XML 的 SUM / CASE WHEN 口径（第七轮）-109 | — | 不要给 VOIDED 行的金额列清零 |  | notAdopted | §14 口径复盘的正面结论，非缺陷 |
 | P3-73 | P3 | 通知「已发送但去重槽没转 DONE」会导致重投重复发送 | NotificationDispatchListener.java:169-175 ： dispatcher.dispatch(msg) 成功后 markDon | notAdopted | 报告 14:59 已核实撤销（三渠道 SENT 幂等 + Redis 声明锁） |
 
-## fixed（子代理交付）（60）
+## fixed（子代理交付）（62）
 
 | id | 级别 | 问题 | 位置 | 状态 | 处置（修完填） |
 |---|---|---|---|---|---|
+| §04 P2 · 结构与健壮性问题#1 | — | 事务先开、锁后取（自身规则 MA-276 已写明，仍有 6 处） | RevenueSplitService.java:251/869、MerchantWithdrawService.java:810/1296、CouponSer | fixed | 11 处锁挪出事务（RevenueSplit5/Withdraw3/Coupon2/MerchantService1，self 代理范式）；长尾 ~40 文件建议专项 |
+| §04 P2 · 结构与健壮性问题#2 | — | 无事务调用方下 FOR UPDATE 退化为瞬时锁，与注释矛盾 | OrderPaymentService.java:2150-2174 | fixed | runWithOrderPaymentLock 注释如实化：行锁仅读一致性，互斥靠 Redis 锁+心跳 |
 | §04 P2 · 结构与健壮性问题#4 | — | 孤儿 @Select 被 failIfInitiated 接住（当前惰性，重构后生效） | mapper/PaymentOperationMapper.java:358-367 | fixed | 删孤儿 @Select，语义并入 findStaleChargePending |
 | §04 P2 · 结构与健壮性问题#5 | — | 券过期批处理整实体覆盖，可与并发核销互相覆盖 | CouponService.java:883-891 | fixed | 券过期改条件 UPDATE（并发核销 0 行不释放预算，堵双花） |
 | §04 P2 · 结构与健壮性问题#6 | — | 券门槛非法小数抛 500，(int) 强转大额静默溢出 | CouponService.java:926 | fixed | toCents 异常→400，long→int 范围判断 |
