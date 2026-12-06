@@ -13,3 +13,9 @@
 --   V551 的 VALIDATE 同步失效于本列（约束已删，validate 无对象可校）。
 
 ALTER TABLE wallet_account DROP CONSTRAINT IF EXISTS ck_wallet_account_balance_nonneg;
+
+-- wallet_ledger.balance_after 同类语义错误：欠费场景流水余额同样可以为负
+-- （余额转负那一刻的 ledger 行 balance_after<0，WalletArrears IT 造数 SPLIT_REVERSE
+--   -10000 即被拒）。流水列本身（amount_cents）方向语义 V550 已排除，此处只撤余额列。
+ALTER TABLE wallet_ledger DROP CONSTRAINT IF EXISTS ck_wallet_ledger_balance_after_nonneg;
+
