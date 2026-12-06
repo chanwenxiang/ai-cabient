@@ -119,6 +119,9 @@ export function centsToYuanDigits(cents?: number | null, empty = '0.00'): string
  */
 export function yuanToCents(yuan: unknown): number | null {
   if (yuan == null || yuan === '') return null;
+  // §12 #89：拒绝科学计数法字符串（'1e3'、'1E-3'）——Number() 会把它静默当合法数值，
+  // 金额录入里这类输入必须按非法处理（返回 null），不能悄悄变成整数分
+  if (typeof yuan === 'string' && /[eE]/.test(yuan)) return null;
   const n = Number(yuan);
   if (!Number.isFinite(n)) return null;
   // 超过 Number 安全整数对应元时 toFixed/运算会丢精度

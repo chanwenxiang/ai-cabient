@@ -64,12 +64,16 @@ const candidatesLoaded = ref(false);
 const form = reactive({
   sourceType: 'MANUAL',
   sourceId: '',
-  gross: '',
-  platform: '',
-  merchant: '',
+  /** §12 #89：三项金额改 el-input-number（precision=2、按安全整数范围给 min/max），
+   *  裸 el-input 曾放过「1e3」这类科学计数法静默变整数分 */
+  gross: null as number | null,
+  platform: null as number | null,
+  merchant: null as number | null,
   reason: '',
   remark: ''
 });
+/** 三项金额录入界（元）：对称卡到 yuanToCents 安全整数可承载的范围（超出会被单源拒收） */
+const maxAdjustYuan = Math.floor(Number.MAX_SAFE_INTEGER / 1e2);
 let requestKey = '';
 
 const statusText: Record<string, string> = {
@@ -132,9 +136,9 @@ function openCreate() {
   Object.assign(form, {
     sourceType: 'MANUAL',
     sourceId: '',
-    gross: '',
-    platform: '',
-    merchant: '',
+    gross: null,
+    platform: null,
+    merchant: null,
     reason: '',
     remark: ''
   });
@@ -146,9 +150,9 @@ async function save() {
   if (
     !form.sourceId.trim() ||
     !form.reason.trim() ||
-    !form.gross ||
-    !form.platform ||
-    !form.merchant
+    form.gross == null ||
+    form.platform == null ||
+    form.merchant == null
   ) {
     return ElMessage.warning('请完整填写来源、三项金额和原因');
   }
@@ -160,6 +164,19 @@ async function save() {
   }
   if (platformDeltaCents + merchantDeltaCents !== grossDeltaCents) {
     return ElMessage.warning('毛额调整必须等于平台调整加商户调整');
+  }
+  // §12 #89：提交前二次确认，必须带本次三项调整金额——调整单改动的是商户结算额，
+  // 数字填错方向（正负）或错位（多打一个 0）只有看到金额才能拦住
+  try {
+    await ElMessageBox.confirm(
+      `月结单 ${billNo.value.trim()}｜来源 ${form.sourceId.trim()}\n` +
+        `毛额调整 ${centsToYuanDigits(grossDeltaCents)} 元｜平台调整 ${centsToYuanDigits(platformDeltaCents)} 元｜商户调整 ${centsToYuanDigits(merchantDeltaCents)} 元。` +
+        `提交后进入审批流程，未审批前不改动净额。`,
+      '提交调整单确认',
+      { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '返回修改' }
+    );
+  } catch {
+    return;
   }
   saving.value = true;
   try {
@@ -379,13 +396,31 @@ onMounted(() => {
           ><el-input v-model="form.sourceId" maxlength="160"
         /></el-form-item>
         <el-form-item label="毛额调整（元）"
-          ><el-input v-model="form.gross" inputmode="decimal"
+          ><el-input-number
+            v-model="form.gross"
+            :min="-maxAdjustYuan"
+            :max="maxAdjustYuan"
+            :precision="2"
+            controls-position="right"
+            style="width: 100%"
         /></el-form-item>
         <el-form-item label="平台调整（元）"
-          ><el-input v-model="form.platform" inputmode="decimal"
+          ><el-input-number
+            v-model="form.platform"
+            :min="-maxAdjustYuan"
+            :max="maxAdjustYuan"
+            :precision="2"
+            controls-position="right"
+            style="width: 100%"
         /></el-form-item>
         <el-form-item label="商户调整（元）"
-          ><el-input v-model="form.merchant" inputmode="decimal"
+          ><el-input-number
+            v-model="form.merchant"
+            :min="-maxAdjustYuan"
+            :max="maxAdjustYuan"
+            :precision="2"
+            controls-position="right"
+            style="width: 100%"
         /></el-form-item>
         <el-form-item label="原因"
           ><el-input v-model="form.reason" type="textarea" maxlength="500"
