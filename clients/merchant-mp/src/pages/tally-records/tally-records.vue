@@ -184,15 +184,27 @@ function taskStatusLabel(s: string): string {
 }
 
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
+
+/** 缺参属不可恢复错误（重试读同一个空 id 永远失败）：给「返回上一页」兜底动作 */
+function goBack() {
+  uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/home' }) });
+}
 </script>
 
 <template>
   <view>
     <app-nav-bar title="理货记录" home-url="/pages/home/home" />
     <view class="page-body">
-      <view v-if="!deviceId" class="card"
-        ><text class="err">缺少柜机参数，请从柜机详情进入</text></view
+      <!-- 缺参走共享 error-state 整页空态（与 device-detail/announcements-detail 同形态）；
+           不可恢复 ⇒ 不给重试，只给返回动作（2026-12-05 UI 审查：去顶部红字横条） -->
+      <error-state
+        v-if="!deviceId"
+        title="缺少柜机参数"
+        hint="请从柜机详情进入"
+        :show-retry="false"
       >
+        <app-button label="返回上一页" @click="goBack" />
+      </error-state>
       <template v-else>
         <view class="card head-card">
           <text class="title">{{ deviceName || `柜机 ${deviceId}` }}</text>
@@ -206,7 +218,7 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
             role="button"
             @click="switchMode('restock')"
           >
-            <text>配货（{{ restockLoaded ? restockTotal : '…' }}）</text>
+            <text>{{ restockLoaded ? `配货（${restockTotal}）` : '配货' }}</text>
           </view>
           <view
             class="mode-tab"
@@ -214,7 +226,7 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
             role="button"
             @click="switchMode('stocktake')"
           >
-            <text>盘点（{{ stocktakeLoaded ? stocktakeTotal : '…' }}）</text>
+            <text>{{ stocktakeLoaded ? `盘点（${stocktakeTotal}）` : '盘点' }}</text>
           </view>
         </view>
 
@@ -310,9 +322,6 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 .meta {
   font-size: 24rpx;
   color: #909399;
-}
-.err {
-  color: #d03050;
 }
 .mode-tabs {
   display: flex;

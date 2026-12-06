@@ -147,6 +147,7 @@
         >
         <app-button
           class="tip-card-cta"
+          variant="outline"
           label="查看我的订单"
           aria-label="查看我的订单"
           @click="goOrders"
@@ -478,23 +479,24 @@ function goOrders() {
   color: var(--text-muted, #64748b);
   line-height: 1.6;
 }
+/* 账单疑问提示卡（2026-12-05 UI 审查）：原为米黄底 + 橙字的硬编码配色，游离在品牌色体系之外；
+   改回品牌浅底 + 中性文字色，动作与上方各行同为「非实心」形态。 */
 .tip-card {
-  background: #f9f1eb;
-  border: 1rpx solid #eacfba;
+  background: var(--brand-soft);
+  border: 1rpx solid var(--color-border);
 }
 .tip-title {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--warning, #b45309);
+  color: var(--text-primary);
 }
 .tip-body {
   display: block;
   margin-top: 10rpx;
   font-size: var(--font-size-caption);
-  color: var(--warning, #b45309);
+  color: var(--text-muted);
   line-height: 1.55;
-  opacity: 0.9;
 }
 /* 🔴 原 `.tip-card :deep(.app-btn)` 在小程序端永不命中（组件样式隔离，lessons #288）。
  * 间距改加在宿主节点上。 */

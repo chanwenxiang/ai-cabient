@@ -4,14 +4,18 @@
     <view v-if="loading" class="card"
       ><text class="meta">{{ UI_COPY.loading }}</text></view
     >
+    <!-- 与订单详情/审核详情同一套错误态（共享 error-state）：缺参数 / 404 不给「重试」（MA-501 同族判据） -->
     <view v-else-if="error" class="card error-card">
-      <text class="err">{{ error }}</text>
-      <view class="btn-slot">
+      <error-state
+        :title="error"
+        :hint="errorHint"
+        :show-retry="!errorUnrecoverable"
+        :retrying="loading"
+        @retry="retryLoad"
+      >
         <app-button label="回首页" @click="goHome" />
-      </view>
-      <view class="btn-slot">
         <app-button variant="ghost" label="查看订单" @click="goOrders" />
-      </view>
+      </error-state>
     </view>
     <view v-else-if="recognizing" class="card pending-card">
       <text class="pending-icon">…</text>
@@ -129,7 +133,7 @@
           class="info-row"
         >
           <text class="info-label">退款</text>
-          <text class="info-value warn"
+          <text class="info-value pos"
             >{{ order.status === 'PARTIAL_REFUNDED' ? '部分退款' : '已退款'
             }}{{ refundCents(order) > 0 ? ` ${fmtMoney(refundCents(order))}` : ''
             }}{{ order.refundedAt ? ` · ${formatPayTime(order.refundedAt)}` : '' }}</text
@@ -275,6 +279,16 @@ import OrderAppealSheet from '@/components/order-appeal-sheet.vue';
 
 const loading = ref(true);
 const error = ref('');
+/**
+ * 入口问题分型（决定错误态给不给「重试」，MA-501 同族判据）：缺参数 / 服务端 404 时
+ * 重试读的还是同一个参数 ⇒ 不给「重试」，只留「回首页 / 查看订单」。
+ */
+const errorUnrecoverable = ref(false);
+const errorHint = computed(() =>
+  errorUnrecoverable.value
+    ? '入口没有带订单编号，或该订单已不存在，请到订单列表查看'
+    : '请检查网络后重试'
+);
 // 后端还在识别/生成账单：不是错误，本页会自动轮询跟进（见 useAutoRefresh）
 const recognizing = ref(false);
 const order = ref<OrderDetailDto | null>(null);
@@ -557,7 +571,8 @@ async function bootstrap(opts?: Record<string, string>) {
   const nextOrder = String(opts?.orderId || order.value?.orderId || '').trim();
   const key = `${nextOrder}|${nextSession}`;
   if (!nextOrder && !nextSession) {
-    error.value = '缺少订单信息';
+    error.value = '找不到这笔账单';
+    errorUnrecoverable.value = true;
     loading.value = false;
     return;
   }
@@ -566,6 +581,7 @@ async function bootstrap(opts?: Record<string, string>) {
   sessionId.value = nextSession;
   order.value = null;
   error.value = '';
+  errorUnrecoverable.value = false;
   disputeFiled.value = false;
   refundDone.value = false;
   showDispute.value = false;
@@ -613,6 +629,8 @@ async function loadBySession(sid: string) {
       recognizing.value = true;
     }
   } catch (e) {
+    // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 会话不存在，重试必然再 404
+    errorUnrecoverable.value = (e as { status?: number }).status === 404;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     loading.value = false;
@@ -623,10 +641,17 @@ async function loadByOrderId(oid: string) {
   try {
     applyOrderSnapshot(await consumerApi.getOrder(oid));
   } catch (e) {
+    errorUnrecoverable.value = (e as { status?: number }).status === 404;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     loading.value = false;
   }
+}
+
+/** 错误态的「重试」：同一组参数重新走一遍 bootstrap（先清掉已加载标记，否则会被同键短路） */
+function retryLoad() {
+  loadedKey = '';
+  void bootstrap();
 }
 
 /**
@@ -770,7 +795,12 @@ async function submitRefund() {
   const restoreInventory = inferRestoreInventory(reason, selectedChip.value);
   const confirmed = await showConfirm({
     title: '确认退款',
-    content: resultRefundConfirmContent(restoreInventory),
+    content: resultRefundConfirmContent(restoreInventory, {
+      // 退款额 = 服务端下发的当前净实付（结果页只有首次全额退，与上方实付卡片是同一个数），前端不自算
+      refundAmountCents: order.value?.totalAmountCents,
+      // 字典解析不出渠道（含 UNKNOWN）就不带括号，不在弹窗里写「未知」
+      payChannelLabel: order.value?.payChannel === 'UNKNOWN' ? '' : payChannelText.value
+    }),
     confirmText: '确认退款'
   });
   if (!confirmed) return;
@@ -912,7 +942,8 @@ function goHelp() {
 .amount {
   font-size: 66rpx;
   font-weight: 800;
-  color: var(--brand);
+  /* 实付金额中性深色（2026-12-05 用户拍板，CB-095）：与订单详情同口径，层级靠字号字重 */
+  color: var(--text-primary);
   letter-spacing: -2rpx;
   display: block;
   margin-top: 4rpx;
@@ -994,7 +1025,8 @@ function goHelp() {
   color: var(--text-muted, #849087);
 }
 .line-amt {
-  color: var(--brand-wx, #07c160);
+  /* 商品行金额是支出不是入账：中性深色，与订单详情商品行同口径（CB-095） */
+  color: var(--text-primary);
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -1024,6 +1056,11 @@ function goHelp() {
 }
 .info-value.warn {
   color: var(--warning, #b45309);
+}
+/* 回到用户手里的钱是正向金额，与订单详情页同口径（CB-095） */
+.info-value.pos {
+  color: var(--color-pos);
+  font-weight: 600;
 }
 .empty-lines {
   font-size: var(--font-size-body);
@@ -1170,12 +1207,6 @@ function goHelp() {
 }
 .btn-hover {
   opacity: 0.85;
-}
-.err {
-  color: var(--color-danger);
-  display: block;
-  margin-bottom: 24rpx;
-  text-align: center;
 }
 .error-card {
   margin: 24rpx;

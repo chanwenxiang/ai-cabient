@@ -347,7 +347,8 @@ onLoad((query) => {
 }
 .section-title {
   display: block;
-  font-size: var(--font-size-md);
+  /* 章节标题要比正文大一档（原来 14px 对 13px，只靠加粗几乎分不出层级，长文难扫读） */
+  font-size: var(--font-size-lg);
   font-weight: 700;
   color: var(--color-text-primary);
   margin-bottom: 12rpx;
@@ -355,7 +356,7 @@ onLoad((query) => {
 .section-p {
   display: block;
   font-size: var(--font-size-body);
-  color: var(--text-muted, #4b5563);
+  color: var(--text-muted);
   line-height: 1.7;
   margin-bottom: 10rpx;
 }

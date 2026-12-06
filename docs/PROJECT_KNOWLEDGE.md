@@ -81,9 +81,11 @@ infra/                     Compose、网关、监控
 | 服务间 | `/internal/v1/...` + `X-Internal-Api-Key` |
 | DB | Postgres `localhost:15433/aicabinet`；只许 Flyway |
 | 鉴权 | 生产标准；本地 `dev` + mock，禁关安全边界图省事 |
-| 文案 | 用户可见须中文（`ui-copy-zh`） |
+| 文案 | 用户可见须中文（`ui-copy-zh`）；退款确认文案只走 `clients/consumer-mp/src/utils/money-ui-contracts.ts` 的 `refundConfirmContent`（详情页 / 结果页同一份，不在页面里另写） |
 | 验收口径 | **mp-weixin 是双小程序唯一验收权威**（2026-09-26 定）；2026-10-05 收紧：**小程序 H5 不作验收面、不再为它投入修复**（dev:h5 起不来/双 vue 错配均不修）。注意：CI `e2e-h5` job 混装——consumer/merchant H5 两步可按冒烟看待，但同 job 内 three-end business / admin console / role-regression UAT 跑在**运营后台**，不受此口径影响、仍必须绿 |
 | UI Token | 禁裸业务 hex；`z-index` 用 `--z-*`；表格列语义 class |
+| 小程序自定义顶栏 | `app-nav-bar` 在小程序端是 **fixed + 等高占位**（`.app-nav-holder`，高度取 `readNavMetrics().total`），H5 留在文档流（2026-12-06 MA-502）。🔴 新页面三条：① 页面内吸顶元素的 `top` 一律取 `readNavMetrics().total`，**不要**按状态栏高度另算；② 全局样式选「顶栏后面的第一个块」用 `> .app-nav-holder`，**不要**选 `.app-nav`（它已脱离文档流，量不到高度）；③ 不要再给顶栏包一层占位容器（`getCustomNavPlaceStyle` 是旧写法，仅 alerts / devices 两页遗留，高度同源无害） |
+| 金额用色 | 默认中性深色 `--text-primary`，层级靠字号字重；回到用户手里的钱（退款 / 入账）用 `--color-pos`；红只给需要用户注意的负数 / 异常（2026-12-05 用户拍板，CB-095）。新页面不得拿品牌色或红色给金额做强调；门禁 `check:ui-review-202612-contracts` 钉住现有口径 |
 | 金额单位 | **存储 + 接口 JSON 一律「分」（整数、字段名必带 `Cents`）；展示一律走各端唯一认可的「分→元」函数；表单输入按元、写回前 `yuanToCents` 转分**。两处「元」例外见 §6.1 |
 | 改 API | common-core DTO + 调用方 + `shared-types` 同步 |
 | 密钥 | 环境变量；禁止提交 |
@@ -700,6 +702,18 @@ gross − member − activity − coupon = total      （部分退款单例外�
 ---
 
 ## 12. Changelog（按日追加，新条目在上）
+
+### 2026-12-06（四端 UI 审查修复批：小程序两端 MA-502～512 + 防回潮门禁）
+
+- ✅ **DuMate《UI_REVIEW_2026-12》小程序两端的问题已修完并实拍核对**：台账 `docs/module-audit/ISSUES.md` 的 MA-502～510 为 fixed，MA-511 / 512 为 open（待拍板 / 待预估接口），另有 5 条「核实不成立」记在同节不领号。审查报告自评的 P0 / P1 都是样式 / 文案 / 交互承诺类，按仓内口径入账为 P2。
+- 🔴 **自定义顶栏改为「小程序端 fixed + 等高占位」**（MA-502，两端 55 页共用 `app-nav-bar`）：原先 `position: relative`，长页一滚顶栏就跟着走，正文穿进状态栏、返回键被顶出屏幕。配套：顶栏高度单源 `readNavMetrics()`（`packages/shared-uni/src/status-bar.ts`）；柜机页筛选栏（全仓唯一 sticky）偏移取它；商户工作台加 `.dash-top-guard` 遮住滚动时穿到顶栏下的头图；商户 `App.vue` 的直接子选择器改指 `.app-nav-holder`。**新页面约定见 §4「小程序自定义顶栏」三条。**
+- ✅ **金额用色按用户拍板收敛**（MA-503 / MA-509，CB-095）：合计 / 实付 / 商品行 / 商户利润额与结算、经营主数字一律中性深色，层级靠字号字重；退款与入账用 `--color-pos`；红只给负数与异常（利润额仅亏损标红，告警统计按语义取色）。余额页 / 充值页大号余额仍是品牌色，不在拍板范围，归 MA-511。
+- ✅ **退款入口降级 + 二次确认写清金额与去向**（MA-504，CB-096）：「立即退款」由全宽正红实心改红描边（`app-button` 新增 `danger-outline`）；`refundConfirmContent` 统一生成确认文案，全额写「退款金额 ¥X，将按本单支付方式（…）原路退回」，按行不写金额（没有预估接口，MA-512）。金额直接取服务端 `totalAmountCents`——只读核实它与 `netCompletedCents` 同源同公式，前端不自算；去向不推断到账账户（退款按流水渠道拆腿，读模型只有一个 `payChannel`）。
+- ✅ **错误态、标签溢出、审核单与文案小项**（MA-506～510）：五页错误态统一共享 `error-state` 并分型（缺参 / 不存在不给「重试」、未登录给「去登录」）；横向标签行溢出时右缘渐隐；审核单超时步骤橙色警示、「联系客服」带箭头并补足 88rpx 热区；11 页文案 / 层级 / 主次小项。支付宝端双返回键（MA-505）随本批带入，**需在支付宝 IDE / 真机复认**（没有自动化截图口）。
+- ✅ **验收方式**：release 构建（appid 真值、`urlCheck=true`）连模拟生产测试服务器，`miniprogram-automator` 拍 30 页 80 张逐页核对。实测判据：页面滚动后 `.app-nav` 的文档坐标 `top` 恒等于 `scrollTop` 即吸顶生效。
+- ✅ **防回潮门禁 `check:ui-review-202612-contracts`**（`scripts/check-ui-review-202612-contracts.mjs` + `.test.mjs`，已接 `check:audit-gates`）：74 条判据、79 条负向夹具、4 条注释反例，外加「每条判据都必须被负向夹具命中」的覆盖核对——首跑就抓到 1 条没有夹具能命中的判据。判据检查前剥注释但保留条件编译指令行（H5 与小程序顶栏定位不同，「哪端生效」本身就是判据）。
+- 🔴 **踩坑四条**：① `automator.connect()` 后 `disconnect()` 不返回 Promise，写 `.catch()` 直接崩；两端并行跑截图时开发者工具响应大量超时，必须逐端顺序跑，并给量测类调用加超时保护；② 写门禁时注释里不能出现块注释的结束定界符（JSDoc 里写 `/* #ifdef X */` 会把注释提前截断，常量定义被吃进正则字面量，报的是 `ReferenceError` 而不是语法错）；③ 取函数体要先跳过形参括号——形参里的对象类型也带花括号，直接取第一个 `{` 会把类型字面量当成函数体；④ 推送预检首关 prettier 会把模板标签折成一行一个属性，契约门禁的模板判据必须用 `\s+` 连接属性——首次预检时盘点记录页的折行就让一条判据失配（自测已加折行夹具钉住）。
+- 🔴 **门禁未改**：用户提出把竞品台账「每条 ≥3 家对照主体」改成 2，我建议不改（另有一条「≥2 家同行」未变，省不了功夫，只会让官方一手源变成可选，且对资金类条目一律生效），用户接受，维持 ≥3。
 
 ### 2026-12-04（CI build 连红收口：abstract 误判 revert→reapply + 新漏洞 CVE-2026-59281 豁免）
 

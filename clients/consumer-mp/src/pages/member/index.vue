@@ -85,7 +85,7 @@
       </view>
     </view>
 
-    <view class="section">
+    <view v-if="benefits.length" class="section">
       <text class="section-title">会员权益</text>
       <view class="benefit-list">
         <view v-for="b in benefits" :key="b.title" class="benefit-row">
@@ -136,9 +136,12 @@ const loadError = ref('');
 const couponCount = ref(0);
 const expireSoonCoupons = ref(0);
 
-const progressWidth = computed(
-  () => `${Math.min(100, Math.max(0, profile.value?.progressPercent || 0))}%`
-);
+const progressWidth = computed(() => {
+  const pct = Math.min(100, Math.max(0, profile.value?.progressPercent || 0));
+  // 进度极小（如 5.5/1000 ≈ 0.55%）时按真实百分比渲染肉眼不可见；给约 2% 的最小可见宽度
+  // 让用户知道进度条存在，数值本身仍由下方文案如实展示，不夸大进度。
+  return pct > 0 && pct < 2 ? '2%' : `${pct}%`;
+});
 const currentLevel = computed(() => {
   const code = profile.value?.levelCode;
   return (profile.value?.levels || []).find((x) => x.levelCode === code) || null;
@@ -147,16 +150,14 @@ const currentLevel = computed(() => {
 const levelsConfigured = computed(() => (profile.value?.levels || []).length > 0);
 const currentLevelRate = computed(() => currentLevel.value?.pointsRate ?? null);
 
-/** 权益文案由当前档位规则生成（积分倍率 / 会员折扣 / 升级进度），不再写死营销话术。 */
+/**
+ * 权益文案由当前档位规则生成（会员折扣 / 最高档位），不再写死营销话术。
+ * 2026-12-05 UI 审查：积分倍率与「距下一档还差约 ¥x」已分别在顶部 hero 的
+ * 「积分倍率」与升级进度条文案里展示，权益区不再重复同一信息。
+ */
 const benefits = computed(() => {
   const rows: Array<{ mark: string; title: string; desc: string }> = [];
   const lv = currentLevel.value;
-  const rate = Number(lv?.pointsRate ?? 1);
-  rows.push({
-    mark: 'member',
-    title: '积分加速',
-    desc: `当前档位消费 ¥1 = ${Number.isFinite(rate) ? rate : 1} 积分`
-  });
   const discount = Number(lv?.priceDiscountPct ?? 0);
   if (Number.isFinite(discount) && discount > 0) {
     rows.push({
@@ -165,13 +166,7 @@ const benefits = computed(() => {
       desc: `结算享 ${discount}% 会员折扣（以商品与活动规则为准）`
     });
   }
-  if (profile.value?.nextLevelName) {
-    rows.push({
-      mark: 'hot',
-      title: '消费升级',
-      desc: `距${profile.value.nextLevelName}还差约 ${formatYuan(Number(profile.value.spentToNextLevel || 0))} 累计消费`
-    });
-  } else if (levelsConfigured.value) {
+  if (levelsConfigured.value && !profile.value?.nextLevelName) {
     rows.push({
       mark: 'hot',
       title: '最高档位',

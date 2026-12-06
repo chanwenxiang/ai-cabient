@@ -59,7 +59,9 @@
           </view>
           <view class="kpi-cell kpi-profit">
             <text class="kpi-label">利润额</text>
-            <text class="kpi-value">{{ money(bill.profitCents) }}</text>
+            <text class="kpi-value" :class="{ neg: Number(bill.profitCents ?? 0) < 0 }">{{
+              money(bill.profitCents)
+            }}</text>
           </view>
         </view>
         <view class="bill-note">
@@ -326,9 +328,12 @@ onPullDownRefresh(async () => {
   font-size: 15px;
   font-weight: 600;
   color: var(--text-primary, #1f2329);
+  /* 金额排版：等宽数字（ui-style-guide 硬规则） */
+  font-variant-numeric: tabular-nums;
 }
-.kpi-profit .kpi-value {
-  color: var(--danger, #b91c1c);
+/* 金额语义（2026-12-05 UI 审查）：零/正利润用中性深色，只有亏损（负数）才标红 */
+.kpi-profit .kpi-value.neg {
+  color: var(--color-neg);
 }
 .bill-note {
   margin-top: 10px;
@@ -365,10 +370,12 @@ onPullDownRefresh(async () => {
 .day-profit {
   font-size: 13px;
   font-weight: 600;
-  color: var(--danger, #b91c1c);
+  /* 与上方利润额 KPI 同口径：零/正值中性深色，只有负数（亏损）标红（2026-12-05 UI 审查） */
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .day-profit.neg {
-  color: var(--brand-deep, #1f9d55);
+  color: var(--color-neg);
 }
 .day-grid {
   display: grid;
@@ -389,6 +396,7 @@ onPullDownRefresh(async () => {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary, #1f2329);
+  font-variant-numeric: tabular-nums;
 }
 .muted.center {
   text-align: center;

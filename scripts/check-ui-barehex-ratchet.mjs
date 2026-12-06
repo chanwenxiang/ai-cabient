@@ -46,8 +46,10 @@ const BASELINES = {
   //  mp hex6 1075→205 / hex3 71→8 / rgba 163→161。数百处伪命中原为令牌兜底语法，
   //  剩余为真裸色，棘轮继续只减不增。
   // 2026-11-27 #54：HomeCartBar 阴影/清空按钮底色改语义令牌，mp rgba 161→158。
+  // 2026-12-05 UI 审查修复批：删除我的页资料卡重复余额的三条死规则、帮助页提示卡改品牌令牌、
+  //  商户端盘点记录页红字横条改共享 error-state 等，mp hex6 205→200（HEAD 实测），显式下调。
   admin: { hex6: 188, hex3: 19, hex8: 1, rgba: 143 },
-  mp: { hex6: 205, hex3: 8, hex8: 0, rgba: 158 }
+  mp: { hex6: 200, hex3: 8, hex8: 0, rgba: 158 }
 };
 
 const ADMIN_GLOBS = [

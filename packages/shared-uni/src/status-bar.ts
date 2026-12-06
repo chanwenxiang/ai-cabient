@@ -85,6 +85,54 @@ export function getCapsuleRightGutterPx(): number {
   return 96;
 }
 
+/** 顶栏最小高度（px）：胶囊几何取不到时的保底，须与 app-nav-bar.vue 里 .app-nav 的 min-height 一致 */
+export const NAV_MIN_HEIGHT_PX = 76;
+
+/**
+ * 自定义顶栏的几何（px 数值，单源）：paddingTop≈胶囊 top，行高≈胶囊高，右侧预留胶囊宽度。
+ * 顶栏组件与需要贴着顶栏吸顶的页面（如柜机页筛选栏）都从这里取，保证口径一致。
+ */
+export function readNavMetrics(): {
+  paddingTop: number;
+  rowHeight: number;
+  sideMin: number;
+  /** 顶栏整体高度：paddingTop + 行高，且不低于 NAV_MIN_HEIGHT_PX */
+  total: number;
+} {
+  let paddingTop = 0;
+  let rowHeight = 0;
+  let sideMin = 96;
+  try {
+    if (typeof uni.getMenuButtonBoundingClientRect === 'function') {
+      const menu = uni.getMenuButtonBoundingClientRect();
+      const winW = Number(readWindowInfo()?.windowWidth) || 375;
+      const top = Number(menu?.top) || 0;
+      const height = Number(menu?.height) || 0;
+      const left = Number(menu?.left) || 0;
+      if (top > 0) paddingTop = Math.ceil(top);
+      if (height > 0) rowHeight = Math.ceil(height);
+      if (left > 0) sideMin = Math.max(44, Math.ceil(winW - left + 8));
+    }
+  } catch {
+    /* fall through */
+  }
+  if (paddingTop < 20) {
+    try {
+      paddingTop = getStatusBarPadPx();
+    } catch {
+      paddingTop = 44;
+    }
+  }
+  if (paddingTop < 20) paddingTop = 44;
+  if (rowHeight < 28) rowHeight = 32;
+  return {
+    paddingTop,
+    rowHeight,
+    sideMin,
+    total: Math.max(NAV_MIN_HEIGHT_PX, paddingTop + rowHeight)
+  };
+}
+
 /** 自定义顶栏在页面上的原生占位：组件挂不上时也不能让正文顶进胶囊 */
 export function getCustomNavPlaceStyle(): {
   minHeight: string;

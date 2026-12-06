@@ -1772,3 +1772,194 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
   注：shared-uni 无 dist（exports 直指 src），无需重烤；`check:shared-dist-fresh` 跑过确认。
   钉测：`clients/consumer-mp/src/composables/use-announcement-detail.test.ts` 4 例
   （404 置位 / 网络+500 不置位 / 成功不复位 / 先 404 后成功复位），`vi.hoisted` 桩 uni storage。
+
+## 2026-12-06 四端 UI 审查修复批（DuMate《UI_REVIEW_2026-12》· 小程序两端）
+
+> **来源**：`docs/UI_REVIEW_2026-12.html`（DuMate 产出，未入库）与 `docs/UI_ACCEPTANCE_2026-12.html`（核实结论：主体可信，3 处现状已变 + 6 处与事实不符）。
+> **级别口径**：审查报告自评的 P0 / P1 全部是「样式 / 文案 / 交互承诺」类缺陷，按本目录 README 级别表（P0＝资金算错 / 数据损坏 / 安全 / 整模块不可用）入账为 **P2**；优化建议为 P3。
+> **复现与验收环境**：微信开发者工具 + `miniprogram-automator`（`cli auto --project` 指向 release 产物壳，端口 9431 / 9432）。**产物必须是 release 构建**（`pnpm --filter @aicabinet/<端> build:mp-weixin`：appid 真值、`urlCheck=true`、无回环基址），API 指向模拟生产测试服务器 `https://cabinet.easygovm.com`。修后共拍 30 页 80 张逐页核对，未发现回归。支付宝端没有自动化截图口，只做到「构建通过 + 源码核对」，**需在支付宝 IDE / 真机肉眼复认**。
+> **防回潮**：`scripts/check-ui-review-202612-contracts.mjs`（74 条判据 + 79 条负向夹具 + 4 条注释反例 + 逐条覆盖核对），已接 `check:audit-gates`。
+> **竞品对照**：CB-094（顶栏避让与吸顶）、CB-095（金额用色）、CB-096（退款入口与二次确认）。
+
+| ID | 级 | 状态 | 端/页面 | 一句话 | 源码定位 | 修法 |
+|----|----|------|---------|--------|----------|------|
+| MA-502 | P2 | fixed（2026-12-06：代码 + release 实拍；待部署） | 两端 55 页共用 `app-nav-bar`；merchant `pages/devices`、`pages/home` | 自定义顶栏是 `position: relative`，随页面一起滚走：长页滚动后正文穿进状态栏与胶囊区，标题被裁、返回键被顶出屏幕 | `packages/shared-uni/src/components/app-nav-bar.vue`（`.app-nav` 基础规则） | 小程序端 `fixed` + 等高占位 `.app-nav-holder`；页面内吸顶元素偏移取 `readNavMetrics().total`；工作台加顶部遮罩 |
+| MA-503 | P2 | fixed（2026-12-06：代码 + release 实拍） | consumer `pages/order-detail`、`pages/result` | 「商品合计」正红、「实付」品牌青绿、已退款单的 ¥0.00 也是红色；结果页实付品牌色、商品行微信绿——红/绿/青同时承担强调与语义 | `order-detail.vue` 的 `.total-amount`、`.total-row.pay .total-amount`；`result.vue` 的 `.amount`、`.line-amt` | 合计 / 实付 / 商品行一律 `--text-primary`（层级靠字号字重）；退款额 `--color-pos` |
+| MA-504 | P2 | fixed（2026-12-06：代码 + 16 例单测 + release 实拍） | consumer `pages/order-detail`、`pages/result` | 全宽正红实心「立即退款」比主按钮更抢眼；确认弹窗不写金额，也不写钱退到哪里 | `order-detail.vue` 退款按钮；`clients/consumer-mp/src/utils/money-ui-contracts.ts` | 降为红描边 `danger-outline`；确认文案写明退款金额与「按本单支付方式原路退回」 |
+| MA-505 | P2 | fixed（2026-12-06：代码 + 支付宝端构建通过；待真机复认） | 两端所有自绘顶栏页（支付宝端） | 支付宝端原生导航栏已带返回键，自绘返回键又画一个 ⇒ 两个返回键叠加 | `app-nav-bar.vue` 返回键 `v-if` | `#ifdef MP-ALIPAY` 内 `nativeBack = true`，自绘返回键不渲染 |
+| MA-506 | P2 | fixed（2026-12-06：代码 + release 实拍） | consumer `order-detail` / `dispute/detail` / `result` / `messages/official-account-bind`；merchant `tally-records` | 缺参 / 订单不存在还给「重试」（重试读的还是同一个空参数），或用红字横条；错误态多套写法并存 | 各页错误分支 | 统一共享 `error-state` 并分型：缺参给出口、未登录给「去登录」、404 不给重试 |
+| MA-507 | P2 | fixed（2026-12-06：代码 + release 实拍） | consumer `pages/dispute/detail` | SLA 超时的步骤没有警示色；「本次未计费商品」像个空标题；「联系客服」看不出可点 | `detail.vue` 时间线与底部联系区 | 超时步骤橙色圆点 + 橙色说明；无明细改整句；联系行加箭头并补足 88rpx 热区 |
+| MA-508 | P2 | fixed（2026-12-06：代码 + release 实拍） | 共享 `app-underline-tabs`（consumer `orders`、merchant `alerts` / `messages`） | 横向标签行溢出时右侧被硬裁，用户不知道还能横滑 | `app-underline-tabs.vue` | 滚动态右缘加渐隐提示（量到最后一个标签才出现，`pointer-events: none`） |
+| MA-509 | P2 | fixed（2026-12-06：代码 + release 实拍） | merchant `bills` / `order-detail` / `alerts` / `settlements` / `business` | 金额语义色四套并存：账单「利润额」恒红、订单详情同页三种金额色、结算与经营主数字青绿而钱包黑 | 各页金额样式 | 利润额仅负数标红；订单详情合计行统一中性；告警统计按语义取色；结算 / 经营主数字与钱包同为中性深色 |
+| MA-510 | P3 | fixed（2026-12-06：代码 + release 实拍） | 两端 11 页 | 文案 / 层级 / 主次小项：盘点页 tab 显示占位数字、导出说明是开发者口径、柜机详情 KPI 缺单位、帮助页提示卡对比度不足、我的页资料卡重复余额、充值页退余额入口与支付按钮抢眼等 | 见明细 | 逐项见明细 |
+| MA-511 | P3 | **open（需产品拍板）** | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 待拍板后分批处理 |
+| MA-512 | P3 | **open** | trade 退款读模型 + consumer 退款确认弹窗 | 按行退款的确认弹窗无法显示预估金额：服务端只有按比例摊分的内部计算，没有对外预估接口 | `RefundPolicyService.estimatePartialRefundCents` | 新增按行退款预估接口后，前端在按行分支接入金额 |
+
+### MA-502 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + release 实拍；待部署测试服务器）**
+- 端与页面：consumer-mp 21 页 + merchant-mp 34 页（全部使用 `<app-nav-bar>` 的页面）；另含 merchant `pages/devices`（筛选栏吸顶）与 `pages/home`（工作台头图）
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 复现（修前）：订单详情、审核详情、我的、帮助中心等长页往下滚 → 顶栏整体滚出视口，正文顶进状态栏；返回键不可见
+- 修后实测：`.app-nav` 的文档坐标 `top` 恒等于页面 `scrollTop`（order-detail 滚 111 → top=111；mine 滚 540 → top=540；balance 滚 805 → top=805），即始终贴在视口顶。修前是 `position: relative`，按同一测法该值应恒为 0（未单独实测，以留存截图为准）
+- 证据：`evidence/RUI03-consumer-order-detail-bottom-sticky-nav.png`、`evidence/RUI03-consumer-mine-bottom-sticky-nav.png`、`evidence/RUI03-merchant-home-scrolled-top-guard.png`
+- 源码定位：`packages/shared-uni/src/components/app-nav-bar.vue`；`packages/shared-uni/src/status-bar.ts`；`clients/merchant-mp/src/App.vue`；`clients/merchant-mp/src/pages/devices/devices.vue`；`clients/merchant-mp/src/pages/home/home.vue`
+- 判级依据：返回键被顶出屏幕＝页面级操作不可达，但不涉资金 / 数据 ⇒ P2
+- 关联：MA-505（同一组件）、CB-094
+- 修复记录（2026-12-06，执行人：ZCode）：
+  1. `app-nav-bar.vue`：外层加 `.app-nav-holder`（高度取 `readNavMetrics().total`，占住文档流）；`/* #ifndef H5 */` 块里 `.app-nav { position: fixed; top: 0; left: 0; right: 0 }`；`/* #ifdef H5 */` 块里 `.app-nav-holder { display: contents }`（H5 桌面「手机框」模式下 `fixed` 会相对浏览器窗口定位，保持文档流）。
+  2. `status-bar.ts`：新增 `readNavMetrics()`（胶囊矩形推导 paddingTop / rowHeight / sideMin / total，`total = max(76, paddingTop + rowHeight)`）与 `NAV_MIN_HEIGHT_PX`，顶栏高度单源。
+  3. `merchant-mp/src/App.vue`：全局直接子选择器 `.page-root > .app-nav` / `.page > .app-nav` → 指向 `.app-nav-holder`（文档流里占位的是它）。
+  4. `pages/devices/devices.vue`：筛选栏（全仓唯一 `position: sticky` 元素）小程序端 `top` 由 0 改为 `readNavMetrics().total`（贴在固定顶栏下方）。`filtersStyle` 只声明一次：条件编译对 vue-tsc 不可见，两段各声明一次 TS2451 必红。
+  5. `pages/home/home.vue`：新增 `.dash-top-guard`（`fixed`、`z-index: 20`、品牌渐变），滚动时盖住穿到顶栏下方的头图；H5 隐藏。审查报告说的「工作台首屏静态即被遮」经留存图核对是滚动穿透（那张「首屏」图距到底只差约 100px），由本条一并解决。
+  6. 回归面排查：全仓 `fixed` 元素 15 处层级均无冲突（弹层遮罩 `z-index ≥ 90` > 顶栏 20）；`alerts.vue` / `devices.vue` 外层遗留的 `.nav-place` 旧占位与新占位同源同高，未动。
+- ⚠️ 待复认：支付宝端 `position: fixed` 表现需在支付宝 IDE / 真机肉眼确认（无自动化截图口）。
+
+### MA-503 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + release 实拍）**
+- 端与页面：consumer-mp `pages/order-detail`（全状态）、`pages/result`
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 修前：「商品合计」正红、「实付」品牌青绿；已退款单「剩余商品合计 ¥0.00 / 实付 ¥0.00」用红色强调一个 0；结果页「实付金额」品牌色、商品行微信绿
+- 修后：合计 / 实付 / 结果页实付与商品行 `--text-primary`（层级靠字号字重）；退款额 `--color-pos`
+- 证据：`evidence/RUI03-consumer-order-detail-paid.png`、`evidence/RUI03-consumer-result-neutral-amount.png`
+- 源码定位：`order-detail.vue` 的 `.total-amount`、`.total-row.pay .total-amount`、`.info-value.pos`；`result.vue` 的 `.amount`、`.line-amt`、`.info-value.pos`
+- 判级依据：纯样式语义缺陷 ⇒ P2
+- 关联：MA-509（商户端同口径）、CB-095
+- 决策依据：2026-12-05 用户拍板「金额中性深色为主（已退款用正向绿，红色只作警示）」
+- 修复记录（2026-12-06，执行人：ZCode）：上述五个规则改为令牌色；结算结果页是同一笔订单金额的另一入口，同批对齐。余额页 / 充值页的大号余额仍为品牌色，不在审查清单与拍板范围内，归 MA-511 待拍板。
+
+### MA-504 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + 16 例单测 + release 实拍）**
+- 端与页面：consumer-mp `pages/order-detail`、`pages/result`
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 修前：底部按钮顺序为 青绿实心「再去本柜购物」→ 全宽正红实心「立即退款」→ 三个描边按钮；不可逆资金操作是页面上视觉权重最高的元素。确认弹窗只写「将立即全额退款；是否回库由平台规则判定。是否继续？」，没有金额，也没有钱退到哪里
+- 修后：「立即退款」为红描边（卡底色 + 红字红描边，`app-button` 新增 `danger-outline`）；确认文案由 `refundConfirmContent` 统一生成——
+  - 全额、回库规则未定：`退款金额 ¥3.00，将按本单支付方式（余额）原路退回；是否回库由平台规则判定。是否继续？`
+  - 全额、回库 / 不回库：在「并把本单商品回库（适用于没拿/误识别）」与「但库存不回库（货已拿走/仅退款）」之间取其一
+  - 按行：`将退款所选 2 行商品，款项按本单支付方式（余额）原路退回；…是否继续？`——**不写金额**（没有预估接口，见 MA-512）
+- 证据：`evidence/RUI03-consumer-order-detail-paid.png`
+- 源码定位：`order-detail.vue`（退款按钮 `variant`、`refundRouteLabel`、`orderRefundConfirmContent` 入参）；`result.vue`（`resultRefundConfirmContent` 调用）；`packages/shared-uni/src/components/app-button.vue`；`clients/consumer-mp/src/utils/money-ui-contracts.ts`
+- 判级依据：资金操作入口的视觉权重与确认信息缺失，但资金动作本身的服务端校验完整 ⇒ P2
+- 关联：MA-161（按渠道拆腿退款，决定「去向」能写到多细）、MA-512（按行预估）、CB-096
+- 口径核实（只读源码）：消费者全额退款额 = 服务端 `netCompletedCents`（Σ 已完成 CHARGE / ADJUST_CHARGE / PREAUTH_CAPTURE − Σ REFUND），与详情页 `totalAmountCents`（`OrderPaymentLedger.apply`：charged − refunded）同源同公式 ⇒ 前端直接取 `order.totalAmountCents`，不自算。「去向」只写到支付方式：退款按每笔入账流水的渠道拆腿，读模型只有一个 `payChannel`，组合单前端分不出各腿，因此不在前端推断到账账户。
+- 修复记录（2026-12-06，执行人：ZCode）：新增 `refundRouteText` / `refundAmountClause` / `refundConfirmContent`，`resultRefundConfirmContent` 改为委托后者（两页同一份）；服务端没给金额或渠道时不硬凑。单测 `money-ui-contracts.test.ts` 16 例全过（新增 4 组：全额带金额去向的精确字符串 / 金额·渠道缺省不硬凑 / 按行不写金额且不含 ¥ / 结果页与详情同一份）。
+
+### MA-505 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + 支付宝端构建通过；待真机复认）**
+- 端与页面：consumer-mp 支付宝端所有自绘顶栏页（余额明细、订单等）
+- 发现人/日期/HEAD：DuMate UI 审查补报（2026-12-05 20:49）/ 基线 `95988871`
+- 修前：支付宝端原生导航栏自带返回键，自绘顶栏又画一个 ⇒ 两个返回键左右错位叠加
+- 证据（修前）：`evidence/RUI02-alipay-balance-double-back.png`、`evidence/RUI02-alipay-orders-double-back.png`
+- 源码定位：`app-nav-bar.vue` 返回键的 `v-if`
+- 判级依据：视觉重复，不影响返回 ⇒ P2
+- 关联：MA-502（同一组件）
+- 修复记录：`let nativeBack = false`，`// #ifdef MP-ALIPAY` 块内置 `true`，自绘返回键 `v-if="!hideBack && !nativeBack"`。同一变量只声明一次（条件编译对 vue-tsc 不可见）。
+
+### MA-506 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + release 实拍）**
+- 端与页面：consumer `pages/order-detail`、`pages/dispute/detail`、`pages/result`、`pages/messages/official-account-bind`；merchant `pages/tally-records`
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 修前：入口没带编号或订单不存在时，订单详情与审核详情也给「重试」（重试读的还是同一个空参数）；结果页只有一行红字、没有任何出口；公众号绑定页是手写空态；盘点记录页是顶部红字横条
+- 修后：五页统一用共享 `error-state`，按原因分型——缺参 / 不存在：不给重试，给「返回订单列表」「回首页 + 查看订单」「返回上一页」或指路文案；未登录：按钮写「去登录」；网络 / 5xx：保留「重试」
+- 证据：`evidence/RUI03-consumer-order-detail-not-found.png`、`evidence/RUI03-merchant-tally-missing-param.png`
+- 源码定位：`order-detail.vue`（`loadNotFound` / `goOrders`）；`dispute/detail.vue`（`missingParam` / `needLogin` / `abortReload`）；`result.vue`（`errorUnrecoverable` / `retryLoad`）；`official-account-bind.vue`；`tally-records.vue`（`goBack`）
+- 判级依据：「重试」承诺做不到属交互承诺不符 ⇒ P2
+- 关联：MA-501、MA-035（同族：不可恢复的错误不给重试）
+- 修复记录（2026-12-06，执行人：ZCode）：各页新增分型标记，404 按 mp 请求层挂在错误对象上的 `status` 判定；四页手写的 `class="err"` 红字样式删除。
+
+### MA-507 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + release 实拍）**
+- 端与页面：consumer `pages/dispute/detail`
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 修前：超时未处理的步骤「账单审核中」与正常步骤同色；无商品明细时只显示「本次未计费商品」，像个空标题；「联系客服」只有一行字，看不出可点
+- 修后：超时步骤橙色圆点 + 橙色「已超时，加急处理中」；无明细显示整句「本次审核结果没有商品明细，最终扣款以下方金额为准」；「联系客服 / 邮箱」带箭头，整行 88rpx 热区
+- 证据：`evidence/RUI03-consumer-dispute-overdue-contact.png`
+- 源码定位：`dispute/detail.vue`（`reviewStepOverdue` → `step.overdue`、`.tl-dot.overdue`、`.tl-detail.overdue`、`.empty-lines`、`.contact-link`）
+- 判级依据：样式与文案缺陷 ⇒ P2
+- 修复记录（2026-12-06，执行人：ZCode）：箭头类挂在内层 `<text>` 上、外层 `.contact-link` 只留 `min-height: 88rpx`——热区门禁按「可点元素的每个类」计数，两个类都挂在外层会 +1 判红。
+
+### MA-508 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + release 实拍）**
+- 端与页面：共享组件 `app-underline-tabs` 的滚动态——consumer `pages/orders`，merchant `pages/alerts`、`pages/messages`
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 修前：标签总宽超过屏宽时右侧被硬裁，没有任何「还能横滑」的提示
+- 修后：右缘 88rpx 渐隐条，只在最后一个标签超出容器时出现（`onMounted` 与标签数变化时量一次，滚动时节流重量）
+- 证据：`evidence/RUI03-consumer-orders-tabs-edge-fade.png`
+- 源码定位：`packages/shared-uni/src/components/app-underline-tabs.vue`（`.wx-tabs-shell`、`.wx-tabs-edge`、`measureEdge`）
+- 判级依据：可发现性缺陷 ⇒ P2
+- 修复记录（2026-12-06，执行人：ZCode）。`check:mp-tabs-layout` 已规定 ≥5 项的标签必须用 `layout="scroll"`，本条补的是 scroll 形态的溢出提示。
+
+### MA-509 明细
+
+- 级别/状态：P2 / **fixed（2026-12-06；代码 + release 实拍）**
+- 端与页面：merchant `pages/bills`、`pages/order-detail`、`pages/alerts`、`pages/settlements`、`pages/business`
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 修前：账单「利润额 ¥0.00」恒红；订单详情同页三种金额色（顶部色块青绿、「已扣」灰、「实收」黑）；结算对账与经营分析主数字青绿、钱包可用余额黑——四套并存
+- 修后：利润额与按日利润仅负数（亏损）标红；订单详情顶部金额与各合计行统一 `--text-primary` + 等宽数字；告警统计按语义取色（审核＝品牌色、故障＝红、库存＝橙、临期＝中性灰）；结算对账与经营分析主数字改中性深色，与钱包 / 账单 / 订单详情同色
+- 证据：`evidence/RUI03-merchant-alerts-kpi-colors.png`、`evidence/RUI03-merchant-settlements-neutral-hero.png`
+- 源码定位：`bills.vue`（`.kpi-profit .kpi-value.neg`、`.day-profit` / `.day-profit.neg`）；`order-detail.vue`（`.sum-val`）；`alerts.vue`（`.kpi-card.{dispute,offline,stock,expiry} .n`）；`settlements.vue` 与 `business/business.page.css`（`.hero-amount`）
+- 判级依据：红色语义被「利润额」占用会掩盖真正的异常 ⇒ P2
+- 关联：MA-503（消费者端同口径）、CB-095
+- 说明：结算 / 经营主数字改中性深色是 CB-095「金额中性深色」原则的延伸适用（用户拍板的原则，非竞品对照的直接结论），层级靠字号字重。经营分析页「全店待结算」仍为橙色（待办语义，与告警统计「库存＝橙」同口径）。
+
+### MA-510 明细
+
+- 级别/状态：P3 / **fixed（2026-12-06；代码 + release 实拍）**
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 判级依据：优化建议 ⇒ P3
+- 逐项：
+  1. merchant `tally-records`：tab 标签在数据加载前显示 `配货（{{ restockTotal }}）` 这类占位 → 未加载时只写「配货」「盘点」。
+  2. merchant `orders`：导出说明「导出仅按『柜机』筛选（状态 / 时间 / 关键词只影响列表）」是开发者口径 → 「导出范围为所选柜机的全部订单，不受状态、时间、关键词筛选影响」；筛选行改横向 `scroll-view`，窄屏不被折行。
+  3. merchant `device-detail`：KPI「今日订单量」缺单位 → 「今日订单量(单)」；最近上线 / 离线无值时一个写「无」一个留空 → 统一「暂无」。
+  4. consumer `help`：提示卡白底与正文同色、正文用 `opacity` 淡化 → 品牌浅底 + 边框，标题深色、正文 `--text-muted`；CTA 降为描边。
+  5. consumer `policy`：小节标题与正文同字号 → 标题 `--font-size-lg`，正文 `--text-muted`。
+  6. consumer `mine`：资料卡右上角与下方「可用余额」行重复展示余额 → 撤掉资料卡那一处，相关三条死样式一并删除。
+  7. consumer `member`：进度 0.55% 时进度条肉眼不可见 → 大于 0 且小于 2% 给 2% 最小可见宽度（数值文案仍如实）；权益区「积分加速」「消费升级」与其它入口重复 → 撤掉两行。
+  8. consumer `recharge`：「申请退余额」排在首屏主区块、提交按钮是红色实心，「返回我的」是描边 → 退余额整体挪到「充值记录」之后、提交改描边，「返回我的」改文字按钮。逻辑零改动。
+  9. consumer `marketing`：轮播只有一张图仍显示指示点 → `:indicator-dots="banners.length > 1"`。
+  10. consumer `balance`：流水收入与支出同色 → 收入 / 退款入账 `--color-pos` + 等宽数字。
+  11. consumer `points/redeem`：手写空态 → 共享 `<empty-state>`。
+
+### MA-511 明细
+
+- 级别/状态：P3 / **open（需产品拍板，未修）**
+- 端与页面：两端
+- 发现人/日期/HEAD：DuMate UI 审查 / 2026-12-05 / 基线 `95988871`
+- 判级依据：优化建议且涉及取舍 ⇒ P3
+- 内容（审查报告提出、本批有意未采纳）：
+  1. `--space-*` 间距栅格未落地（上千处改动）：已立项 `docs/UI_STYLE_UNIFICATION_PLAN.md` 的独立阶段，不并入本批。
+  2. consumer `orders`：列表到底后底部留白偏大（`.list-foot` 160rpx，来历不明）；19 位订单号小灰字可读性。
+  3. merchant `messages`：同一天的「经营日报」多条平铺，未按日聚合；`orders` 订单卡 6 行信息密度偏高。
+  4. merchant `business`：「全店待结算 ?」「AI 经营洞察 ?」用问号图标承载解释，移动端没有 hover。
+  5. merchant `splits` 空态形态与其它页不一致；consumer `mine` 头像用姓氏占位、tabbar 红点挂载位置——涉及产品形态。
+  6. consumer `balance` / `recharge`：大号余额仍是品牌色。不在审查清单与「订单金额用色」拍板范围内；若按同一原则一并改中性深色，各是一行样式。
+  7. 登录页微信绿：维持不改（2026-11-03 令牌语义拍板，且符合微信品牌规范）。
+
+### MA-512 明细
+
+- 级别/状态：P3 / **open**
+- 端与页面：trade 退款读模型 + consumer 退款确认弹窗（按行分支）
+- 发现人/日期/HEAD：ZCode（修 MA-504 时发现）/ 2026-12-05 / 基线 `95988871`
+- 现状：按行退款的金额由服务端 `RefundPolicyService.estimatePartialRefundCents` 按比例摊分（含券分摊），只有内部计算、没有对外预估接口 ⇒ 前端确认弹窗写不出「退款金额」，只写行数与去向。
+- 期望：新增「按行退款预估」只读接口（入参订单号 + 行集合，出参预估金额与分摊明细），前端在按行分支接入 `refundConfirmContent` 的金额参数。
+- 关联：MA-504
+
+### 核实不成立（不领号）
+
+以下各条以审查报告自带截图或源码反证，记录在此避免下一轮重复提：
+
+1. **订单详情底部按钮贴底**：`.page-body` 已有 `calc(48rpx + env(safe-area-inset-bottom))`，报告截图未开安全区模拟。
+2. **商户「我的」页最后一行被 tabBar 压**：留存到底图里「退出登录」完整可见，底部 padding 与其它 tab 页一致。
+3. **柜机详情「☆」纯图标无文案**：真实态显示「☆ 设为常驻柜」，且代码带 `aria-label`。
+4. **返回图标两套**：公众号绑定页是 `web-view` 页，用微信原生导航栏，不可自绘，不属于样式漂移。
+5. **商户工作台「首屏静态即被遮」**：是滚动穿透，已并入 MA-502 修复。
+6. **`UI_ACCEPTANCE` 里的「3 处现状已变 + 6 处与事实不符」**：见上一轮核实结论，不重复展开。
+
+**防回潮**：`pnpm check:ui-review-202612-contracts`。
+

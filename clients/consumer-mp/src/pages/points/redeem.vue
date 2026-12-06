@@ -15,10 +15,11 @@
         hint="请检查网络后重试"
         @retry="load"
       />
-      <view v-else-if="!items.length" class="empty">
-        <text class="empty-title">暂无兑换商品</text>
-        <text class="empty-hint">运营上架积分兑换后即可兑换优惠券</text>
-      </view>
+      <empty-state
+        v-else-if="!items.length"
+        title="暂无兑换商品"
+        hint="运营上架积分兑换后即可兑换优惠券"
+      />
       <view v-else class="item-list">
         <view v-for="item in items" :key="item.itemId" class="item-card">
           <view class="item-main">
@@ -211,21 +212,6 @@ function goPoints() {
   padding: 120rpx 0;
   text-align: center;
   color: var(--text-muted, #8a968e);
-}
-.empty {
-  padding: 120rpx 0;
-  text-align: center;
-}
-.empty-title {
-  display: block;
-  font-size: var(--font-size-md);
-  color: var(--text-muted, #4b5563);
-}
-.empty-hint {
-  display: block;
-  margin-top: 8rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
 }
 .item-card {
   display: flex;

@@ -224,9 +224,10 @@ uni-page-body {
   background: var(--page-bg);
 }
 
-/* 顶栏通栏：不再用负 margin 抵消页面 padding；内容区用 .page-body */
-.page-root > .app-nav,
-.page > .app-nav {
+/* 顶栏通栏：不再用负 margin 抵消页面 padding；内容区用 .page-body
+   （小程序端顶栏自身 fixed 定位，文档流里占位的是 .app-nav-holder） */
+.page-root > .app-nav-holder,
+.page > .app-nav-holder {
   margin: 0;
   width: 100%;
   box-sizing: border-box;

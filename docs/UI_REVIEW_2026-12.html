@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Cabinet 消费者小程序 UI 审查报告（2026-12-04）</title>
+<style>
+:root{--ink:#12232b;--sub:#5b6b74;--line:#e3e8ea;--bg:#f6f8f8;--teal:#0f6b62;--red:#c0392b;--amber:#b8791a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px 64px}
+header{background:linear-gradient(135deg,#0f6b62,#134e4a);color:#fff;padding:40px 0 32px;margin-bottom:28px}
+header .wrap{padding-bottom:0}
+h1{margin:0 0 8px;font-size:26px;letter-spacing:.5px}
+.meta{color:#b9d9d5;font-size:13px}
+h2{font-size:19px;margin:36px 0 14px;padding-left:11px;border-left:4px solid var(--teal)}
+h3{font-size:16px;margin:22px 0 10px}
+p,li{color:var(--ink)}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:14px 0}
+.kpi{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+.kpi div{flex:1 1 150px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.kpi b{display:block;font-size:24px;color:var(--teal);line-height:1.2}
+.kpi span{font-size:12px;color:var(--sub)}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13.5px;margin:14px 0}
+th,td{padding:9px 11px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#eef3f2;color:#254b46;font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+td.p0{color:var(--red);font-weight:600}
+td.p1{color:var(--amber);font-weight:600}
+code{background:#eef3f2;padding:1px 5px;border-radius:4px;font-size:12.5px;font-family:Consolas,Monaco,monospace}
+.tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:20px;background:#e6f0ee;color:var(--teal);margin-right:6px}
+.tag.r{background:#fbe9e7;color:var(--red)}
+.tag.a{background:#fdf1de;color:var(--amber)}
+blockquote{margin:12px 0;padding:10px 16px;background:#fff;border-left:4px solid #cfdadb;color:var(--sub);font-size:13.5px}
+footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:var(--sub);font-size:12.5px}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<h1>AI Cabinet 消费者小程序（consumer-mp）UI 审查报告</h1>
+<div class="meta">对象：微信消费者端 · 测试环境 https://cabinet.easygovm.com · 微信开发者工具 3.x · iPhone 12/13 模拟（390×762 / DPR 3 / SDK 3.18.1）<br>取证日：2026-12-04 · 覆盖 24 页 × 首屏/到底 48 张 + 真实业务态补截 8 张</div>
+</div></header>
+<div class="wrap">
+<main>
+
+<h2>一、结论先行</h2>
+<div class="card">
+<p>这端的问题<b>不是"某几页难看"，而是缺一套全局约束</b>。字号与圆角其实已经收进 <code>var(--font-size-*)</code> / <code>var(--radius-*)</code>；<b>塌的是间距、金额语义、危险操作权重、以及自定义导航栏的安全区</b>。这四件事不收敛，逐页修补只会越补越乱。</p>
+</div>
+<div class="kpi">
+<div><b>24</b><span>页面全量取证</span></div>
+<div><b>5</b><span>页滚动穿透状态栏</span></div>
+<div><b>4</b><span>套空态写法并行</span></div>
+<div><b>10</b><span>种 padding 取值</span></div>
+</div>
+<table>
+<tr><th style="width:64px">优先级</th><th>结论</th><th style="width:150px">影响面</th></tr>
+<tr><td class="p0">P0</td><td><b>滚动内容穿透状态栏与胶囊按钮</b>：滚到底后正文直接铺进状态栏区域，被刘海切断、被右上胶囊压住</td><td>至少 5 页，属全局布局缺陷</td></tr>
+<tr><td class="p0">P0</td><td><b>金额颜色语义错乱</b>：「商品合计」用正红、「实付」用青绿，已退款单的 <code>¥0.00</code> 也是红色</td><td>order-detail 全状态</td></tr>
+<tr><td class="p0">P0</td><td><b>不可逆资金操作视觉权重最高</b>：全宽正红实心「立即退款」比主按钮更刺眼</td><td>order-detail</td></tr>
+<tr><td class="p1">P1</td><td><b>间距无栅格</b>：padding 至少 10 种取值，无 <code>--space-*</code> 体系；<code>rpx</code> 1255 处 vs <code>px</code> 54 处混用</td><td>全端</td></tr>
+<tr><td class="p1">P1</td><td><b>空态四套写法并行</b>：有的双按钮、有的一个按钮都没有、有的对「订单不存在」给「重试」</td><td>6 页</td></tr>
+<tr><td class="p1">P1</td><td><b>品牌色断层 + 返回图标两套</b>：登录页主按钮用微信绿 <code>#07C160</code>，其余全 teal；返回图标「‹」与「↑」并存</td><td>login / help / policy / bind</td></tr>
+<tr><td class="p2">P2</td><td>同类信息多种形态（联系客服可点/不可点）、空标题、SLA 超时无视觉警示、订单编号无分组</td><td>order-detail / dispute</td></tr>
+</table>
+<p><b>收口状态（2026-12-05 21:0x，用户复认「可以了」）</b>：四端全部完成——消费者端 <code>mp-weixin</code> <b>24 页全量</b>（48 张）、商户端 <code>merchant-mp</code> <b>38 页</b>（76 张）、后台 <code>admin-vue</code> 静态量化抽查（第八章）、支付宝端 <code>mp-alipay</code> <b>22 页</b>采用同源对照 + 3 张平台外壳实测（第十章）。剩余 3 项纯属外部条件（体验版白名单回归、真机拍摄位、远端货批次差异态），已分别写入验收清单，不阻塞本报告成立；本轮补报的 P1「支付宝端双返回键」已修并经用户复认，事故性产物覆盖（<code>pages/index/index.js</code>）亦已重建恢复并复核 22 页。本报告据此收口，后续只接验收反馈，不再新开取证。</p>
+<h2>二、取证方法与三次自我纠错</h2>
+<div class="card">
+<p>截图链路：<code>cli auto --project &lt;壳工程&gt; --auto-port 9421</code> → <code>automator.connect('ws://127.0.0.1:9421')</code>。这条链路上有三个必须遵守的约束，都是踩过才认的：</p>
+<ol>
+<li><b>导航与截图必须分两个连接</b>。同一连接内 <code>reLaunch</code> 之后 <code>screenshot</code> 会返回 OK 但不写盘（静默失效）。</li>
+<li><b>路由字符串必须由 node 从文件读</b>，不能经 shell 传参——git-bash 会把 <code>/pages/...</code> 改写成 Windows 本地路径。</li>
+<li><b>tabBar 页只能用 <code>switchTab</code></b>，<code>reLaunch</code> 对 tabBar 页无效。</li>
+</ol>
+<p>登录态走 <code>/auth/wx-login</code>：<code>callWxMethod('login')</code> 取 code → 换 token → 写 <code>consumer_token</code> 到 storage（token 有效期 1800s，全量跑一次约 6 分钟，够用；跨批次需重新取）。</p>
+</div>
+<h3>2.1 截图完整性审计：用户质疑「有重复的和没截完的」——成立</h3>
+<table>
+<tr><th style="width:120px">批次</th><th>实况</th><th style="width:90px">结论</th></tr>
+<tr><td>第 1 批</td><td>24 页 × 2 张共 48 张，<b>全部是 <code>pages/mine/mine</code></b>。未登录时 <code>reLaunch</code> 任何业务页都被路由守卫踢回 tabbar 页，且导航报错被 <code>&gt;/dev/null</code> 吞掉。</td><td>整批作废</td></tr>
+<tr><td>第 2 批</td><td>24 页里 <b>13 页首屏与到底两张 md5 完全相同</b>。根因不是页面短，而是只靠 <code>wx.pageScrollTo</code> 滚动——<code>orders</code> 的滚动发生在 <code>&lt;scroll-view&gt;</code> 里，页面级滚动对它无效。</td><td>整批作废</td></tr>
+<tr><td>第 3 批</td><td>滚动改<b>双通道</b>（页面 + 逐个 <code>scroll-view.scrollTo(0,999999)</code>），并<b>反复推进到画面 md5 不再变化</b>才判定到底；<code>login</code> 页先 <code>clearStorageSync</code> 再导航（否则被守卫重定向回首页，截到的是首页）。</td><td>当前有效</td></tr>
+</table>
+<blockquote>「已发出滚动命令」不等于「已经滚到底」。判据只能是画面是否还在变。第 2 批把 <code>orders</code> 判成「页面本来短」是我的误判——修正后该页底部确实出现「没有更多了 / 故障报修 / 帮助与客服」。</blockquote>
+<p>修正后：<b>14 页真有滚动、10 页两张相同</b>。10 页中 5 页是缺参数空态（<code>result</code>/<code>order-detail</code>/<code>dispute</code>/<code>points-redeem</code>/<code>coupons</code>），5 页是真短页（<code>payout</code>/<code>points</code>/<code>announcements</code>/<code>announcements-detail</code>/<code>feedback</code>，第 1 轮画面即不再变化）。</p>
+<h3>2.2 真实业务态补截</h3>
+<p>空态不是页面缺陷，是缺参数。用 token 调 <code>/api/v2/orders</code> 与 <code>/api/v2/disputes/mine</code> 取真实单号后带参重进，补到 4 页真实态：<code>order-detail</code> PAID / REFUNDED、<code>dispute/detail</code> OPEN / RESOLVED。下面第五章的结论全部来自这 4 页。</p>
+
+<h2>三、系统性问题</h2>
+<h3>3.1 间距没有栅格——这是"看着乱"的第一来源</h3>
+<table>
+<tr><th style="width:150px">维度</th><th>实测</th><th style="width:150px">判断</th></tr>
+<tr><td>padding 取值</td><td>至少 10 种：<code>0</code>×17、<code>32rpx</code>×8、<code>24rpx+safe-area</code>×8、<code>24rpx</code>×6、<code>8rpx 0</code>×5、<code>28rpx</code>×5、<code>20rpx</code>×5、<code>12rpx 0</code>×5、<code>30rpx</code>×4、<code>18rpx 0</code>×4</td><td class="p1">无 <code>--space-*</code> 体系</td></tr>
+<tr><td>单位混用</td><td><code>rpx</code> 1255 处 vs <code>px</code> 54 处</td><td class="p1">px 在 390pt 上不缩放</td></tr>
+<tr><td>字号</td><td>340+ 处走 <code>var(--font-size-*)</code></td><td>已规范</td></tr>
+<tr><td>圆角</td><td>110 处走 <code>var(--radius-*)</code>，硬编码约 20 处</td><td>已规范</td></tr>
+</table>
+<p>结论：问题集中在<b>间距</b>，不在字号/圆角。补一套 <code>--space-1..6</code>（建议 8/12/16/20/24/32rpx 六档）并把 <code>padding</code>/<code>margin</code> 收进去，是把"乱"按住的最低成本动作。</p>
+
+<h3>3.2 金额颜色语义不自洽</h3>
+<div class="card">
+<p>同一屏内：「商品合计 <span style="color:#c0392b;font-weight:600">¥3.00</span>」是正红，「实付 <span style="color:#0f6b62;font-weight:600">¥3.00</span>」是青绿。已退款单更极端：「剩余商品合计 <span style="color:#c0392b;font-weight:600">¥0.00</span>」——<b>用红色强调一个 0</b>。红色在这套 UI 里既承担"合计"又暗示"警示/涨价"，语义已经双重占用。</p>
+<p>建议：<b>红色只保留给"需要用户注意的负数/退款/异常"</b>；合计与实付同色系（实付加重），零值一律中性灰。</p>
+</div>
+
+<h3>3.3 不可逆操作被做成页面上最醒目的按钮</h3>
+<div class="card">
+<p><code>order-detail</code> 底部按钮顺序：青绿实心「再去本柜购物」→ <b>全宽正红实心「立即退款」</b> → 三个描边按钮（提交账单申诉 / 申请开票 / 帮助与客服）。退款是不可逆资金操作，现在是页面上视觉权重最高的元素，且与主操作平级并列。</p>
+<p>建议：退款降为<b>描边或文字按钮</b>，并在点击后叠二次确认（复述金额与原路退回渠道）；主操作保留实心。</p>
+</div>
+
+<h3>3.4 空态有四套写法并行</h3>
+<table>
+<tr><th style="width:150px">页面</th><th>写法</th><th style="width:130px">问题</th></tr>
+<tr><td><code>coupons</code></td><td>图标 + 标题 + 副文 + 实心主按钮「扫码购物」+ 描边「看热门活动」</td><td>这套最完整</td></tr>
+<tr><td><code>announcements</code></td><td>图标 + 标题 + 副文，<b>没有任何按钮</b></td><td class="p1">无下一步</td></tr>
+<tr><td><code>order-detail</code></td><td>浅灰 <code>#999</code> 文案「订单不存在」+ 描边「重试」</td><td class="p1">错误文案用弱色；「不存在」给「重试」语义无效</td></tr>
+<tr><td><code>dispute/detail</code></td><td>红字「缺少审核单参数」+ 实心「重试」</td><td>与上一行的错误态写法互不相同</td></tr>
+</table>
+<p>同属错误态，一个用浅灰一个用正红；同属空态，一个双按钮一个零按钮。建议抽 <code>&lt;EmptyState type="empty|error|denied" /&gt;</code> 统一：<code>empty</code> 必带下一步动作，<code>error</code> 用深色正文 + 明确可执行动作（「不存在」不给「重试」，给「返回订单列表」）。</p>
+<h2>四、24 页逐页清单</h2>
+<p>「滚动」列是实测：<b>页面滚动</b>为 <code>page.scrollTop</code> 实测值，<b>scroll-view</b> 表示滚动发生在容器内，<b>动效</b>表示无滚动但画面持续变化，<b>一屏内</b>表示第 1 轮画面即不再变化。</p>
+<table>
+<tr><th style="width:30px">#</th><th style="width:190px">页面</th><th style="width:130px">滚动</th><th>主要观察</th></tr>
+<tr><td>1</td><td><code>pages/index/index</code></td><td>动效</td><td>首页 AI 开门柜：扫码开门圆钮居中、微信支付分提示；右上有「我的」入口</td></tr>
+<tr><td>2</td><td><code>pages/orders/orders</code></td><td>scroll-view</td><td><b>横向 tab 溢出</b>，第 5 个 tab 只露出「有」半个字且无横滑提示；「需要关注」卡片与搜索框之间大片空白；19 位单号小灰字难读；列表到底后仍留约 200px 空白</td></tr>
+<tr><td>3</td><td><code>pages/mine/mine</code></td><td>页面 541</td><td>同一余额展示两次（用户卡右上 <code>¥20.00</code> + 「可用余额 ¥20.00」）；头像用姓氏字「产」占位；tabbar 红点 15 挂在「我的」而非消息</td></tr>
+<tr><td>4</td><td><code>pages/login/login</code></td><td>动效</td><td><b>主按钮用微信绿 <code>#07C160</code></b>，全站其余为 teal；微信授权 / 其他方式 / 返回三层入口 + 协议链接堆在同一张卡片内</td></tr>
+<tr><td>5</td><td><code>pages/verify/verify</code></td><td>一屏内</td><td>内容不足一屏，未见遮挡</td></tr>
+<tr><td>6</td><td><code>pages/result/result</code></td><td>空态</td><td>标题「账单结果」与内容「缺少订单信息」互斥；只有「回首页」、无返回</td></tr>
+<tr><td>7</td><td><code>pages/order-detail/*</code></td><td>空态→见第五章</td><td>空态「订单不存在」用浅灰弱色 + 「重试」（语义无效）；真实态问题见第五章</td></tr>
+<tr><td>8</td><td><code>pages/dispute/detail</code></td><td>空态→见第五章</td><td>空态红字「缺少审核单参数」+ 实心「重试」；真实态问题见第五章</td></tr>
+<tr><td>9</td><td><code>pages/recharge/recharge</code></td><td>页面 585</td><td><b>首屏主区块是「申请退余额」</b>，标题与主动作语义冲突；底部「返回我的」比吸底「微信支付 ¥20.00」更醒目</td></tr>
+<tr><td>10</td><td><code>pages/balance/balance</code></td><td>页面 805</td><td>扣款金额用黑色，未与收入/支出做色彩语义区分</td></tr>
+<tr><td>11</td><td><code>pages/payout-authorization/*</code></td><td>一屏内</td><td>第 1 轮即停，未见遮挡</td></tr>
+<tr><td>12</td><td><code>pages/marketing/index</code></td><td>一屏内</td><td>「热门活动」横幅下方只有一个指示点（实际单图），指示器无意义；同页 3 个以上进入口</td></tr>
+<tr><td>13</td><td><code>pages/member/index</code></td><td>页面 218</td><td>同一信息重复：<code>¥1=1分</code>、<code>距银卡还差 ¥995.00</code> 各出现两次；进度条按 5.50/1000 渲染，视觉上几乎不可见</td></tr>
+<tr><td>14</td><td><code>pages/points/points</code></td><td>一屏内</td><td>第 1 轮即停</td></tr>
+<tr><td>15</td><td><code>pages/points/redeem</code></td><td>一屏内（空态）</td><td>「我的积分 5 / 明细›」一张卡 + 「暂无兑换商品」，其余 80% 空白</td></tr>
+<tr><td>16</td><td><code>pages/coupons/coupons</code></td><td>一屏内（空态）</td><td>空态写法<b>最完整</b>（图标 + 标题 + 副文 + 双按钮）；4 个 tab 均匀铺满——可作其他页的对齐样板</td></tr>
+<tr><td>17</td><td><code>pages/messages/messages</code></td><td>页面 1398</td><td>滚到底后画面反而变小，底部为纯文本列表，未见遮挡</td></tr>
+<tr><td>18</td><td><code>pages/messages/official-account-bind</code></td><td>一屏内</td><td>「绑定地址无效」空态；<b>返回图标是圆形「↑」</b>，与 help/policy 的「‹」两套并存</td></tr>
+<tr><td>19</td><td><code>pages/announcements/announcements</code></td><td>一屏内（空态）</td><td>「暂无通知公告」<b>无任何按钮</b>，用户无下一步</td></tr>
+<tr><td>20</td><td><code>pages/announcements/detail</code></td><td>一屏内</td><td>第 1 轮即停</td></tr>
+<tr><td>21</td><td><code>pages/help/help</code></td><td>页面 316</td><td><b>滚动穿透</b>：到底后「去反馈」被右上胶囊压住；7 项联系客服行高约 80px/行，首屏被 7 行占满；底部米黄底 + 橙字卡片游离于 teal 体系，且卡片内再嵌全宽实心按钮，与上方同级「去查看」动作重复</td></tr>
+<tr><td>22</td><td><code>pages/policy/detail</code></td><td>页面 1002</td><td><b>滚动穿透</b>：正文被刘海切断；章节标题（如「六、退货与退款」）与正文同字号、仅靠加粗区分，长文扫读成本高；底部「相关条款」四个 chip 与正文排版脉络不一致</td></tr>
+<tr><td>23</td><td><code>pages/report/report</code></td><td>页面 28</td><td>轻微滚动，其余正常</td></tr>
+<tr><td>24</td><td><code>pages/feedback/feedback</code></td><td>一屏内</td><td>表单完整（类型 / 内容 0-500 / 联系方式 / 柜机编号 / 提交），一屏内排布合理</td></tr>
+</table>
+<h2>五、真实业务态深审（带真实单号补截）</h2>
+<p>这一章的结论只有拿到真实数据才能看见——空态截图里它们全是空白。</p>
+<h3>5.1 订单详情（PAID，单号 1796031889709758861775）</h3>
+<table>
+<tr><th style="width:170px">区块</th><th>实测</th></tr>
+<tr><td>状态卡</td><td>「已支付 / 关门自动扣款成功，如有疑问可立即退款或提交申诉」</td></tr>
+<tr><td>商品清单</td><td>雪碧柠檬味汽水 330ml · x1 · 批次 TEST-20261124 · 单价 ¥3.00</td></tr>
+<tr><td>金额</td><td><b>商品合计 <span style="color:#c0392b">¥3.00</span>（正红）</b> / 实付 <span style="color:#0f6b62">¥3.00</span>（青绿）</td></tr>
+<tr><td>按钮区</td><td>再去本柜购物（teal 实心）→ <b>立即退款（全宽正红实心）</b> → 提交账单申诉 / 申请开票 / 帮助与客服（描边）</td></tr>
+<tr><td>首屏底部</td><td>「客服电话：4000182992」<b>被底边切掉一半</b>，滚到底才完整 → 底部安全区未留白</td></tr>
+<tr><td>到底后</td><td>状态卡被刘海与状态栏裁掉上半，<b>胶囊按钮浮在正文上</b></td></tr>
+</table>
+<h3>5.2 订单详情（REFUNDED，单号 1795763752065479003344）</h3>
+<table>
+<tr><th style="width:170px">区块</th><th>实测</th></tr>
+<tr><td>状态卡</td><td>「已退款 / 已退款至原支付渠道或账户余额」</td></tr>
+<tr><td>金额</td><td>商品清单 ¥2.50；<b>剩余商品合计 <span style="color:#c0392b">¥0.00</span>（正红）</b> / 实付 <span style="color:#0f6b62">¥0.00</span></td></tr>
+<tr><td>支付信息</td><td>多出 流水号 / 退款 / 退款时间；其中 <b>label「退款」+ value「已退款 ¥2.50」重复用词</b></td></tr>
+<tr><td>按钮区</td><td>只剩「再去本柜购物」+「帮助与客服」，已退款单无申诉与开票入口</td></tr>
+<tr><td>到底后</td><td><b>导航标题「订单详情」本身被裁掉一半</b>——穿透已经影响到导航栏文字</td></tr>
+</table>
+<h3>5.3 账单审核（OPEN，单号 1795765628564149309670）</h3>
+<div class="card">
+<p>状态卡「账单审核中 / 审核中·暂不扣款」；审核说明含柜机 <code>EG858564255060</code>、购物单号、提交时间。处理进度三节点：已提交申诉 → 账单审核中（<b>副文案「已超时，加急处理中」</b>）→ 待结案。</p>
+<p><b>问题一：SLA 超时在视觉上不存在。</b>「已超时」只有纯文字，颜色、图标和正常节点完全一致，用户扫一眼看不出这事已经逾期。</p>
+<p><b>问题二：联系客服是纯文本。</b>「联系客服 4000182992」「邮箱 cwx@easygovm.com」没有任何点击标识，而 <code>order-detail</code> 的「客服电话 ›」是可点行——同一信息两种交互。</p>
+<p>页面 40% 为空白，主按钮「返回订单列表」之后大片留白无收束。</p>
+</div>
+<h3>5.4 账单审核（RESOLVED，单号 1795870347599396547602）</h3>
+<div class="card">
+<p>状态卡「人工审核已完成 / 已结案·扣款 ¥2.50 / 退款 ¥2.50」；审核说明含提交时间、处理时间、退款渠道「原路退回·余额」。</p>
+<p><b>空标题：「审核结果」下的「本次未计费商品」只有一行灰字，下面没有任何内容</b>，紧接着就是「最终扣款 ¥2.50」。读者会以为商品列表漏渲染了——这是全报告里最容易被当成 bug 的一处。</p>
+<p>到底后状态卡同样被刘海裁切，胶囊浮在审核卡片上。</p>
+</div>
+
+<h2>六、修复优先级</h2>
+<h3>第 1 步（建议本周做，都是小改动、收益最大）</h3>
+<table>
+<tr><th style="width:46px">序</th><th>动作</th><th style="width:220px">对应证据</th></tr>
+<tr><td>1</td><td><b>自定义导航栏页加滚动区遮罩</b>：内容区顶端留出状态栏高度 + 胶囊区高度，滚动内容不得绘制在导航栏区域内</td><td>5 页穿透（help / policy / E1 / E2 / E4）</td></tr>
+<tr><td>2</td><td><b>收敛金额颜色</b>：红色只给负数/退款/异常；合计与实付同色系；<code>¥0.00</code> 改中性灰</td><td>E1「合计」、E2「剩余商品合计 ¥0.00」</td></tr>
+<tr><td>3</td><td><b>退款按钮降级 + 二次确认</b>：改描边或文字按钮，点击后复述金额与原路退回渠道</td><td>E1 全宽正红「立即退款」</td></tr>
+<tr><td>4</td><td><b>补底部安全区</b>：首屏最后一个区块不得贴底</td><td>E1「客服电话」被切</td></tr>
+<tr><td>5</td><td><b>删掉或填充空标题</b></td><td>E4「本次未计费商品」</td></tr>
+</table>
+<h3>第 2 步（结构性，需要一次集中改造）</h3>
+<table>
+<tr><th style="width:46px">序</th><th>动作</th><th style="width:220px">对应证据</th></tr>
+<tr><td>6</td><td>建立 <code>--space-1..6</code> 六档栅格，把 10 种 padding 收进去；<code>px</code> 统一改 <code>rpx</code></td><td>§3.1 量化</td></tr>
+<tr><td>7</td><td>抽 <code>&lt;EmptyState&gt;</code> 与 <code>&lt;ErrorState&gt;</code>：空态必带下一步动作，错误态用深色正文 + 可执行动作（「不存在」→「返回订单列表」）</td><td>§3.4 四套写法</td></tr>
+<tr><td>8</td><td><code>orders</code> 横向 tab 改为自适应或允许横滑并加渐隐提示</td><td>第 2 页</td></tr>
+<tr><td>9</td><td>统一「联系客服」为可点行（chevron + 点击态）</td><td>E1/E2 可点 vs E3/E4 纯文本</td></tr>
+<tr><td>10</td><td>统一返回图标为「‹」；登录页主按钮改回 teal 体系</td><td>第 4 / 18 页</td></tr>
+</table>
+<h3>第 3 步（细节）</h3>
+<p>SLA 超时节点加橙色标签或图标；19 位订单编号按 4 位分组或允许点击复制；<code>member</code> 与 <code>recharge</code> 的重复信息合并；<code>marketing</code> 单图去掉无意义指示点。</p>
+
+<h2>七、未取证与待确认</h2>
+<table>
+<tr><th style="width:158px">项</th><th style="width:84px">现状</th><th>处置（2026-12-05 定）</th><th style="width:112px">条件 / 谁做</th></tr>
+<tr><td><code>result</code> 真实态</td><td><b>关闭</b></td><td>改代码级取证：该页只有 5 个分支（loading / error / recognizing / order / 空态），字段全部来自同一订单读模型（<code>totalAmountCents</code>、<code>lines</code>、会员/活动/券抵扣、扣款前后余额、<code>paidAt</code>/<code>refundedAt</code>），与已用真实 PAID/REFUNDED 单验证过的 <code>order-detail</code> 同源 ⇒ 截图增量≈0。页面独有逻辑是「账单生成中」轮询自动刷新，属柜机结算链路，不是 UI 审查能覆盖的</td><td>我（结论已出）</td></tr>
+<tr><td>支付宝端 <code>orderdetail_bottom</code></td><td><b>转验收</b></td><td>IDE 侧取证<b>放弃</b>（工具不可用：<code>ideservice.alipay.com</code> 登录刷新 <code>Failed to fetch</code>；缺 <code>dynamic_modules_download/volansLocalConfig.json</code>；多实例并存 + <code>Object has been destroyed</code>；Lite 窗口尺寸固定，<code>ShowWindow</code>/<code>SetWindowPos</code> 均被拒）。改为<b>体验版 / 真机必验项</b>：订单页不出现「加载失败」+ Network 有请求 + 服务端日志出现该请求，三条齐即证白名单生效</td><td>你（体验版 1 分钟）</td></tr>
+<tr><td><code>jiangyi-capture</code> 第 6–8 拍摄位</td><td><b>移交</b></td><td>移出 UI 审查，挂进真机验收清单（<code>docs/ALIPAY_MINI_APP_LAUNCH.md</code> 第四节前置表）；UI 审查只保留「拍摄位配置的代码层一致性」结论</td><td>真机现场</td></tr>
+<tr><td><code>warehouse-stocktake</code> 盘点明细</td><td><b>已取证（空态）</b></td><td>2026-12-05 19:33 用测试商户号建单 <code>PD20261205-001</code>（深圳仓 / DRAFT）并进明细页：<b>盘点明细 0 行</b> + 「该仓暂无货批次，无需盘点」+ 进度「已录入 0/0」 ⇒ <b>差异 / 调整态需真实货批次才能构造</b>，远端该分仓无库存账本，属数据条件缺口（非页面缺陷）。另记两条待确认线索：① <code>0/0</code> 进度条语义（0 分母）；② 页面写着「无需盘点」却仍给「完成并过账」主按钮。<br>取证完成后已<b>作废</b>（2026-12-05 21:1x，远端商户接口 <code>POST /merchant/warehouse/stocktakes/3/cancel</code> → <code>CANCELLED</code>，详情回读与列表复核一致）</td><td><b>已作废</b><br>2026-12-05 21:1x</td></tr>
+</table>
+<p>原表其余行已过期，一并更正：<code>merchant-mp</code> 38 页已完成（76 张）、<code>admin-vue</code> 对照抽查已完成（第八章）、支付宝端工具链已验证无 CLI 并改为同源对照（第十章）；「文案排版」维度用户未选，本轮未做。</p>
+<p>公告详情页 <code>announcements/detail</code> 已于 2026-12-05 19:0x 取证完毕：列表空态 + 带参 404 态，结论为<b>空态正确</b>（远端 0 条公告），同时发现「404 仍给重试」的死路，已登记 <b>MA-501</b>（P2）——<b>已修复并提交</b>：<code>e6e71e93</code>「公告详情 404 不再给死路重试——shared-uni notFound 分型一处修两端」（消费端 <code>detail.vue</code> + 商户端 <code>detail.vue</code> + <code>announcements.ts</code> 分型 + 75 行用例），台账 423 条、<code>check:ledger-evidence</code>（262 文档）与 <code>check:audit-report-registered</code> 复跑均绿。</p>
+<p><b>收口（2026-12-05 20:4x）</b>：① 上表 4 项中 1 项关闭（代码级取证）、1 项已取证（空态 + 数据条件缺口）、2 项移交外部条件（体验版 / 真机），均不再由本轮推进；② 期间发生一次<b>产物事故</b>——为取证对 IDE 做坐标点击时把 <code>pages/orders/orders</code> 敲进 <code>dist/build/mp-alipay/pages/index/index.js</code> 的编辑器缓冲区，<b>20:31 该缓冲区被保存落盘</b>，首页入口脚本被顶成 21 字节裸路由串（用户看到「项目首页没了」即此因）；<b>20:44 已用 <code>npm run build:mp-alipay</code> 重建恢复</b>：<code>index.js</code> 61461 字节、<code>index.axml</code>/<code>.acss</code>/<code>.json</code> 与事故前逐字节一致，全 22 页 <code>node --check</code> 0 错、四件套 0 缺失，<code>app.json</code>（主包 6 / 分包 14 / tabBar 3）逐字节一致，<code>mini.project.json</code> 反而从 <code>unknownConfig.appid</code> 修正为<b>顶层 <code>appid</code></b>（<code>2021007118617439</code>），<code>check:alipay-mp-wiring</code> / <code>check:alipay-mp-leak</code> / <code>check:shared-uni-asset-consistency</code> / <code>check:ui-barehex-ratchet</code> / <code>check:shared-dist-fresh</code> 全绿；③ 重建后的产物已含 MA-501 修复，故 <code>RUI01-*</code> 两张证据图对应修复前产物，结论仍成立。据此本报告收口。</p>
+<p><b>20:49 补报的 P1 —— 支付宝端「双返回键」叠加（已修）</b>：多页顶部出现两个 <code>‹</code>（白色 = 支付宝原生键、深色 = <code>app-nav-bar</code> 自绘键，斜向错位 2–3px），用户描述为「返回重叠了，有一层黑色的」。根因是平台规则叠加：支付宝原生标题栏的「返回」<b>始终展示且不支持隐藏</b>（官方《导航栏使用须知》按钮表：返回 =「始终展示」/ 去除或隐藏「不支持」，仅「返回首页」可用 <code>my.hideBackHome()</code> 去掉），而页面配置为 <code>transparentTitle: always</code> + <code>titlePenetrate: YES</code>（原生栏透明但仍在），<code>app-nav-bar</code> 又自绘一枚 ⇒ 必然叠两个；深色那一层就是自绘的 <code>.app-nav-arrow{color:#0f172a}</code>。像素级判据（同页放大 5 倍对照）：微信端仅 1 个深色箭头（<code>evidence/RUI02-zoom-weixin-5x.png</code>），支付宝端 2 个（<code>evidence/RUI02-zoom-alipay-5x.png</code>；整屏 <code>RUI02-alipay-orders-double-back.png</code> / <code>RUI02-alipay-balance-double-back.png</code>）。修法：<code>app-nav-bar.vue</code> 增 <code>nativeBack</code>（<code>#ifdef MP-ALIPAY</code> 置 true），模板改 <code>v-if="!hideBack &amp;&amp; !nativeBack"</code> —— 支付宝只留原生键，仍渲染空占位维持标题居中；微信链路不变。复验：<code>build:mp-alipay</code> 重烤后组件 axml 条件走 <code>nativeBack</code> 分支、<code>nativeBack=true</code>；<code>check:alipay-mp-wiring</code>（19 断言）/ <code>check:alipay-mp-leak</code> / <code>check:shared-uni-asset-consistency</code>（16 对）/ <code>vue-tsc --noEmit</code> 全绿。<b>改动未提交</b>——21:06 用户明确「暂时不用提交」，故 <code>app-nav-bar.vue</code> 这一处改动留在工作区，不领号、不单独提交。</p>
+<h2>八、后台（admin-vue）对照抽查</h2>
+<p>方法：静态量化 <code>clients/admin-vue/src</code>（141 个 <code>.vue</code> + 112 个 <code>.ts</code> + 2 个 <code>.css</code>，样式文本 2.54 M 字符），与消费者端用同一组口径对比。本节只报可复算的计数。</p>
+<table>
+<tr><th style="width:110px">维度</th><th>admin-vue 实测</th><th>consumer-mp 实测</th><th style="width:110px">谁更稳</th></tr>
+<tr><td>间距栅格</td><td>padding/margin <b>25 种 px 值 / 830 处</b>；8/12/16/4px 占 64%，另有 6/10/14/18/2px 共 28% 破坏 4px 网格；<b>spacing token 0 个</b>；<code>gap</code> 383 处</td><td>padding 10 种 / 约 67 处；<code>--space-*</code> 同样 0 个</td><td class="p1">两家都没体系</td></tr>
+<tr><td>字号</td><td>变量 338 处 vs 字面 124 处（73% 走变量）</td><td>变量 340+ vs 字面约 20（94%+）</td><td>前端更好</td></tr>
+<tr><td>圆角</td><td><b>字面 155 处 vs 变量 9 处（94.6% 硬编码）</b></td><td>变量 110 处，硬编码约 20</td><td>前端<b>明显</b>更好</td></tr>
+<tr><td>色彩治理</td><td>定义 <code>--color-success/warning/danger</code> 并映射到 <code>--el-color-*</code>，含暗色主题第二套值；<code>var(--el-*)</code> 540 处、<code>var(--</code>) 合计 1452 处</td><td>无色彩语义变量；金额红/青并用</td><td>后台更稳</td></tr>
+<tr><td>危险操作</td><td><code>type="danger"</code> 86 处，仅 7 处 <code>plain</code>；但 <code>ElMessageBox.confirm</code> 150 处、<code>ElMessageBox</code> 合计 275 处</td><td>「立即退款」全宽正红实心，未见二次确认</td><td>后台更稳</td></tr>
+<tr><td>金额列</td><td>统一 <code>class-name="col-money"</code> 右对齐列；<b>无正负语义类</b></td><td>合计正红 / 实付青绿，<code>¥0.00</code> 也红</td><td>都缺语义色</td></tr>
+</table>
+<div class="card">
+<p><b>核心判断：后台"感觉还行"，主要不是它自己的样式纪律更强，而是 Element Plus 把差异藏起来了</b>——表格、表单、弹窗、标签的间距与圆角由组件内部保证，看上去天然齐整。一经量化，后台<b>自己写的部分反而更差</b>：圆角 94.6% 硬编码（前端已有 110 处变量）、间距 25 种取值、0 个间距 token。</p>
+<p>后台真正领先前端的是两件，且都很具体：<b>①色彩有变量体系并带暗色主题</b>（<code>--color-danger</code> 等语义色映射到 <code>--el-color-*</code>）；<b>②危险操作默认走二次确认</b>（150 处 <code>ElMessageBox.confirm</code>）。这两件正好是消费者端最缺的。</p>
+</div>
+<h3>8.1 双向修复建议</h3>
+<table>
+<tr><th style="width:120px">方向</th><th>动作</th></tr>
+<tr><td>后台 → 前端</td><td>把 <code>--color-success/warning/danger</code> 的<b>语义约定</b>搬过去，作为金额颜色判定依据（收入/支出/退款/警示各一色）；把「危险操作必二次确认」写成前端评审硬性项</td></tr>
+<tr><td>前端 → 后台</td><td>把前端已验证有效的<b>圆角/字号变量化</b>反向补进后台（155 处字面圆角收进 <code>--radius-*</code>）；后台补一套 <code>--space-*</code> 六档，收掉 25 种 px 取值</td></tr>
+<tr><td>两端共同</td><td>建 <code>--space-*</code> 栅格（建议 4/8/12/16/20/24px）；抽金额展示组件，正负与零值统一走语义类，不用裸 inline 颜色</td></tr>
+</table>
+<blockquote>口径说明：后台为 <code>px</code>（Web），前端为 <code>rpx</code>（小程序），不可按数值大小直接比较；上表比较的是<b>取值种类数、变量化比例、是否存在栅格体系</b>这三件与单位无关的指标。</blockquote>
+
+<h2>九、商户端（merchant-mp）审查</h2>
+<h3>9.1 取证</h3>
+<p>对象 <code>clients/merchant-mp/dist/build/mp-weixin</code>，appid <code>wxf7de3625991a6431</code>，共 <b>38 页</b>（主包 6 + 分包 32），tabBar 4 页（工作台/柜机/待办/我的）。登录走 <code>POST /auth/merchant-password-login</code>（<code>phoneNumber</code> + <code>password</code>），token 写入 <code>merchant_token</code>。</p>
+<blockquote><b>一次返工</b>：首轮截图只有 <b>278×599</b>（消费者端是 520×1120），UI 细节无法判读；原因是商户实例的模拟器缩放小于消费者实例。放大后重跑，全量 38 页为 <b>527×1137</b>，本章结论只基于这一版。</blockquote>
+<h3>9.2 商户端独有的新问题</h3>
+<table>
+<tr><th style="width:130px">问题</th><th>证据</th><th style="width:70px">级别</th></tr>
+<tr><td>首屏顶部即被遮挡</td><td><code>home</code> 工作台首屏三宫格：第一格图标被刘海裁切、<b>第三格「经营分析」被右上胶囊压住</b>、「待办事项」红色徽标只露一角。这不是滚动后穿透，是<b>静态首屏就遮</b></td><td class="p0">P0</td></tr>
+<tr><td>底部安全区缺失</td><td><code>mine</code> 最后一行「经营分析」被 tabBar 压掉一半</td><td class="p1">P1</td></tr>
+<tr><td>横向溢出（两页）</td><td><code>orders</code> 筛选行「全部柜机 / 全部时间 / 今天 / 近7天 / 近30天 / 零元单」右侧贴边，后面还有「导出」；<code>messages</code> 顶部 tab 第五个「订…」被截断</td><td class="p1">P1</td></tr>
+<tr><td>开发者口径暴露到界面</td><td><code>orders</code> 灰字「导出仅按「柜机」筛选（状态/时间/关键词只影响列表）」；<code>wallet</code> 驳回原因里出现「<b>验驳回触发提现失败通知</b>」这种测试备注</td><td class="p1">P1</td></tr>
+<tr><td>状态色无统一语义</td><td><code>alerts</code> 四块统计：审核 1 = <span style="color:#c0392b">红</span>、故障 1 = <span style="color:#5b6b74">灰</span>、库存 1 = <span style="color:#b8791a">橙</span>、临期 0 = <span style="color:#0f6b62">青</span>——「故障」用灰、「库存」用橙，规则不明</td><td class="p1">P1</td></tr>
+<tr><td>移动端不可发现的说明符</td><td><code>business</code>「全店待结算 ?」「AI 经营洞察 ?」用问号图标承载解释，移动端无 hover、无 tooltip</td><td class="p2">P2</td></tr>
+<tr><td>同类空态两套形态</td><td>「缺参数」既有整页空态（<code>device-detail</code>/<code>announcements-detail</code>，红感叹号 + 深色标题），又有顶部红字横条（<code>tally-records</code>）；<code>splits</code> 又是青绿图标空态</td><td class="p2">P2</td></tr>
+<tr><td>金额语义与消费者端同病</td><td><code>bills</code>「利润额 <span style="color:#c0392b">¥0.00</span>」用红；<code>settlements</code>/<code>business</code> 主数字用青绿、<code>wallet</code> 可用余额用黑——四套并存</td><td class="p1">P1</td></tr>
+</table>
+<h3>9.3 值得保留的样板（建议推广到另两端）</h3>
+<table>
+<tr><th style="width:150px">页面</th><th>做得对的地方</th></tr>
+<tr><td><code>settlements</code> 结算对账</td><td>主数字「所选区间·商户所得 ¥3.00」+ 三小卡（待分账/已结算/客单价）+ 按日汇总 + 结算批次 + 月结，<b>一屏内完成「总—分—期」三层</b>，本端信息层级最好的一页</td></tr>
+<tr><td><code>prep-list</code> / <code>prep-generate</code></td><td>把「当前库存 2 件 → 配送后 5 件」用箭头对比 + 数量步进器；「确认生成（1 台柜）」把影响范围写进按钮文案</td></tr>
+<tr><td><code>pricing</code> 点位定价</td><td>「基准价 ¥2.50 / 可改 ¥0.01–¥5.00 / 已覆盖」三态并列，编辑框内嵌在行内，清空即恢复基准——交互意图清楚</td></tr>
+<tr><td><code>warehouse-stocktake</code></td><td>底部固定「全部·1 单」+「发起盘点」，列表与主操作分离干净</td></tr>
+</table>
+<h3>9.4 信息密度：与消费者端正好相反</h3>
+<div class="card">
+<p>消费者端的问题是太空（<code>points-redeem</code> 80% 空白），商户端反过来——<b>单卡塞满</b>：<code>orders</code> 一张订单卡 6 行（柜机名+状态、商品、余额·时间、分账·已冲正、退款金额·时间、单号），一屏只放 3–4 单；<code>messages</code> 一屏 6 条「经营日报」全是 0.00 元重复内容，未按日聚合；<code>replenishment</code> 一张卡同时塞任务号、柜机名、设备编号、地址、4 个标签、履约链路、2 个按钮。</p>
+<p>建议：<code>orders</code> 把「分账/已冲正」「单号」降为次级灰字或折叠进详情；<code>messages</code> 同类日报按日聚合，只展示当日首条 + 「当日共 2 条」。</p>
+</div>
+<h3>9.5 与消费者端合并后的优先级</h3>
+<table>
+<tr><th style="width:46px">序</th><th>动作</th><th style="width:170px">覆盖端</th></tr>
+<tr><td>1</td><td>统一处理<b>顶部安全区 + 胶囊避让 + 底部安全区</b>：内容不得绘制在状态栏/胶囊/tabBar 之下。商户端首屏即被遮，说明不是滚动引起，是布局基线没留</td><td>两端</td></tr>
+<tr><td>2</td><td>金额语义色出一套规则并对齐各处（消费者 合计/实付/剩余，商户 利润额/主数字/余额），红色只给负向与异常</td><td>两端 + 后台</td></tr>
+<tr><td>3</td><td>横向溢出统一处理：筛选行允许横滑 + 边缘渐隐，或改两行</td><td>商户 orders / messages</td></tr>
+<tr><td>4</td><td>清理开发者口径：导出说明改用户语言；测试备注（「验驳回触发提现失败通知」）不得进生产文案</td><td>商户 orders / wallet</td></tr>
+<tr><td>5</td><td>危险操作二次确认（用现有 teal 体系实现）</td><td>两端</td></tr>
+</table>
+<h3>9.6 真实业务态补截（带真实主键重进）</h3>
+<p>用商户 token 调 <code>/merchant/devices</code>、<code>/merchant/orders</code>、<code>/merchant/replenishment/tasks</code> 取真实主键，带参重进 4 页：<code>device-detail?id=EG858564255060</code>、<code>order-detail?orderId=1796031889709758861775</code>、<code>video?taskId=239</code>、<code>tally-records?deviceId=…</code>。</p>
+<table>
+<tr><th style="width:130px">页面</th><th>真实态里才发现的问题</th><th style="width:70px">级别</th></tr>
+<tr><td><code>tally-records</code></td><td>tab 标签直接把加载占位符渲染出来：<b>「盘点 (...)」</b>——括号里是省略号，说明未就绪时把占位符写进了 label</td><td class="p1">P1</td></tr>
+<tr><td><code>order-detail</code></td><td>同一页出现<b>第三种金额色</b>：顶部色块「¥3.00」青绿、「已扣 ¥3.00」灰、「实收 ¥3.00」黑——把 §9.2 的「四套并存」再坐实一次</td><td class="p1">P1</td></tr>
+<tr><td><code>device-detail</code></td><td>① 左侧「★」是<b>纯图标按钮、无任何文案</b>，与右侧全宽「导航到柜」并排且同高，用户无法预判点了会发生什么；② 三数字块单位不齐：<b>「今日销售额(元)」/「今日订单量」/「本月销售额(元)」</b>——首尾带单位、中间不带；③ 「最近上线」值为「无」，与旁边「最近离线」的时间格式不对等</td><td class="p2">P2</td></tr>
+<tr><td><code>order-detail</code> 顶部</td><td>把状态「已支付」和金额「¥3.00」堆在同一个淡青块内居中，且<b>金额字号远大于状态</b>；消费者端同页是「状态 + 说明文案」结构——两端同页信息主次不同</td><td class="p2">P2</td></tr>
+<tr><td><code>video</code></td><td>「第 1 段 · 通道 1 / 通道 2」两个 chip 无内容指引（通道差异要靠用户猜）；「补货任务 <b>239</b>」与柜机号 <code>EG858564255060</code> 两套编号体例并列</td><td class="p2">P2</td></tr>
+</table>
+<div class="card">
+<p><b>更正一条此前的说法</b>：先前把 <code>line-wallet</code>、<code>splits</code>、<code>announcements/detail</code> 一并列为「缺参数空态」是错的——</p>
+<p><code>line-wallet</code> 的「未绑定线长身份…商户主体提现请使用「商户钱包」」是<b>真实态</b>（该账号确实不是线长）；<code>splits</code> 的「暂无分账异常」是<b>真实空态</b>（本账号确无异常分账）；<code>announcements</code> 接口返回 <b>0 条</b>，详情页<b>无数据可进</b>，属真实无数据，不是参数缺失。真正靠参数才能看到的只有 <code>device-detail</code> / <code>order-detail</code> / <code>video</code> / <code>tally-records</code> 四页，现已全部补齐。</p>
+</div>
+<blockquote>商户端剩余未取证项：<code>announcements/detail</code>（<b>已取证 19:0x</b>：列表「暂无通知公告」、带参详情「公告不存在」+「重试」；远端接口匿名实测 <code>data:[]</code>，小程序连的就是远端 ⇒ <b>空态正确，不是缺陷</b>，本地库里那 2 条只在本地环境。有数据态需在远端管理端发公告。另见 P2：带 id 404 仍给「重试」，点了永远是同一个 404）、<code>jiangyi-capture</code> 第 6–8 张拍摄位（需真机摄像头）、<code>warehouse-stocktake</code> 盘点明细（现存仅 1 条 <code>PD20261028-001</code>，DRAFT／OPEN、<code>started_at</code> 为空、9 行明细，<b>无进行中单</b>）。②③仍硬阻塞（需真机摄像头 / 无进行中盘点单）。</blockquote>
+<h2>十、支付宝端（mp-alipay）：同源码双端编译，不必重跑 22 页</h2>
+<h3>10.1 结论：这是同一份代码</h3>
+<p>支付宝消费者端与微信消费者端共用一套源码 <code>clients/consumer-mp/src</code>，由 uni-app 条件编译产出两个产物：<code>dist/build/mp-weixin</code>（24 页）与 <code>dist/build/mp-alipay</code>（22 页）。所谓「去掉微信特有的、加上支付宝特有的」，在代码上就是条件编译块的增减，不是另一套实现。</p>
+<div class="card">
+<p><b>量出来的差异</b>：24 个文件含条件编译，共 <b>77 个顶层完整块</b> —— <b>MP-ALIPAY 44 块</b>（<code>#ifndef MP-ALIPAY</code> 30 / <code>#ifdef MP-ALIPAY</code> 14）、<b>MP-WEIXIN 19 块</b>、H5 14 块。抽象层完全共享：<code>uni.*</code> 有效调用 <b>231 处 / 27 个 API</b>（navigateTo 70、getStorageSync 35、switchTab 23、login 3）。</p>
+<p><b>页数 24 → 22 也是这个机制</b>：少掉的 <code>payout-authorization</code> 分包与 <code>messages/official-account-bind</code> 页，在 <code>src/pages.json:132-147</code>、<code>226-234</code> 被 <code>#ifdef MP-WEIXIN</code> 整块裁除——两者都是微信专属流程，属预期，不是漏编。</p>
+<p><b>同时撤回一条旧结论</b>：此前记录「支付宝版 tabBar 是空数组、没有底部导航」是误读旧产物。复测 <code>mp-alipay/app.json</code> 的 <code>tabBar</code> 有 <b>3 项</b>（首页 / 订单 / 我的），与微信版完全一致。</p>
+</div>
+<h3>10.2 差异四类，各有定位</h3>
+<table>
+<tr><th style="width:118px">类别</th><th>典型位置与内容</th></tr>
+<tr><td>文案与通道名</td><td><code>mine.vue:45/48</code>「支付宝授权登录」/「微信授权登录」；<code>verify.vue:28/34</code> 芝麻信用分 vs 微信支付分；<code>HomeLanding.vue:166</code>「芝麻先享 | 550分及以上优享」</td></tr>
+<tr><td>支付按钮整块互换</td><td><code>recharge.vue:109/152</code>、<code>open-prep-drawer.vue:79/106</code>、<code>mine.vue:246/262</code>——微信通道按钮与支付宝通道按钮成对存在，互斥编译</td></tr>
+<tr><td>能力差异分叉</td><td><code>mine.vue:448</code> 支付宝端 <code>uni.showModal</code> 不支持 <code>editable</code> → 改 <code>my.prompt</code>；<code>recharge.ts:291/294</code> 走 <code>my.tradePay</code> 收银台；<code>open-prep-drawer.vue:303</code> 微信 <code>openBusinessView</code>；<code>utils/account.ts:24/27</code> 返回 <code>WECHAT</code>/<code>ALIPAY</code></td></tr>
+<tr><td>渲染补丁</td><td><code>index.vue:3423</code> 支付宝端 <code>page</code> 高度不参与百分比链 → 落地页显式撑满；<code>login.page.css:162/169</code> 两端各写一套 <code>.login-wrap</code> 安全区</td></tr>
+</table>
+<h3>10.3 平台外壳实测：3 张截图，穿透缺陷复现且更宽</h3>
+<p>用支付宝开发者工具模拟器（iPhone 13）取 3 张，裁剪口径只保留手机画面（502×1085）：<code>index_top</code>、<code>help_bottom</code>、<code>policy_bottom</code>。</p>
+<table>
+<tr><th style="width:118px">截图</th><th>看到什么</th><th style="width:96px">判定</th></tr>
+<tr><td><code>index_top</code></td><td>落地页与微信端结构一致（AI开门柜 / 扫码开门圆钮 / 底部提示），底部文案为「芝麻先享 | 550分及以上优享」，正是 <code>HomeLanding.vue:166</code> 的 MP-ALIPAY 分支</td><td class="p2">同源成立</td></tr>
+<tr><td><code>help_bottom</code></td><td>滚到底后<b>顶部仍是列表内容</b>（在线留言 / 柜机故障 / 消息中心），支付宝右上<b>「···」+「◎」两个控件浮在内容之上</b>，「去反馈」紧贴控件下缘被压</td><td class="p1">穿透复现</td></tr>
+<tr><td><code>policy_bottom</code></td><td>正文首行被状态栏区域切断，段落右端被右上控件压住；页面无固定导航栏，导航随内容一起滚走</td><td class="p1">第二例</td></tr>
+</table>
+<blockquote><b>与微信端的关键差别</b>：这是「同源缺陷 + 平台放大」，不是「同源即同表现」。微信是一个胶囊按钮，支付宝是「···」+「◎」两个控件、更宽，遮挡面积更大。所以顶部安全区这条<b>不能靠同源推断</b>，必须两端口径分别定。</blockquote>
+<h3>10.4 未取证与待核</h3>
+<table>
+<tr><th style="width:150px">项</th><th>状态与原因</th></tr>
+<tr><td><code>order-detail</code> 到底</td><td><b>未取证</b>。① IDE 底部「页面路径」仅有只读 ComboBox，合成输入（set_value / Ctrl+A+键入 / 剪贴板粘贴）全部被控件拒绝；② 备用路径不可用：订单列表与公告页均显示「加载失败／网络不太稳定」，计数 0、无卡片可点。<b>并更正一处判断</b>：不是后端不可达——本机 <code>curl https://cabinet.easygovm.com/api/v2/orders</code> 返回 <b>401</b>（可达，仅未鉴权），小程序内失败属会话态或域名白名单问题，未定因</td></tr>
+<tr><td>构建配置</td><td><code>src/manifest.json</code> 的 <code>mp-alipay.appid</code> 是<b>空串</b>（微信侧为 <code>wx6dacefb3671de630</code>），编出的 <code>mini.project.json</code> 只有 <code>unknownConfig.appid</code>；IDE 是否读该字段、能否真机预览/上传<b>待核</b></td></tr>
+<tr><td>未做全量</td><td>按 44:19 的同源关系与本节 3 张实测，22 页全量复截的边际信息极低，本轮<b>刻意不做</b>；其余结论按「样式同源、结论复用」标注</td></tr>
+</table>
+<h3>10.5 给第 §六 章补一条动作</h3>
+<div class="card">
+<p><b>自定义导航页的状态栏遮罩要按平台分开写</b>：微信侧取 <code>uni.getMenuButtonBoundingClientRect()</code>（当前全仓只有 <code>index.vue:579-580</code> 一处，且有 <code>typeof</code> 兜底、支付宝端会走降级）；支付宝侧取「导航栏高度 + 右上控件区宽度」作为遮罩顶部，左右内缩固定值。两端口径不共用同一个 <code>padding-top</code>。</p>
+<p>码位提示：<code>getMenuButtonBoundingClientRect</code> 全仓 2 处、<code>statusBarHeight</code> <b>0 处</b>、CSS <code>env(safe-area-inset-*)</code> 28 处——顶部靠 CSS 兜不住，必须补运行时取值。</p>
+</div>
+<h3>10.6 「加载失败」的真因与修复</h3>
+<p>IDE 里订单页、公告页全部显示「加载失败／网络不太稳定」。这个文案在全仓只有一个产生点（<code>packages/shared-uni/src/request.ts</code> 的 <code>formatMpRequestError()</code>，仅 <code>errMsg</code> 含 <code>request:fail</code> 时回落），所以先按「传输层失败」查，但真正的拦点在更前面——平台层的域名白名单。</p>
+<table>
+<tr><th style="width:96px">层</th><th>事实与证据</th></tr>
+<tr><td>平台层（真因）</td><td>支付宝 IDE 调试器 Console 原文：<code>[API `my.request` 未配置域名白名单] 域名白名单中不包含 "cabinet.easygovm.com"。无权访问域名</code>，并提示本地可在「详情 → 项目配置」勾选「忽略 HTTP 请求域名合法性检查」。请求<b>根本没发出</b>：Network 面板零条目、服务端 4 小时访问日志零请求</td></tr>
+<tr><td>服务端（已排除）</td><td>本机 <code>curl https://cabinet.easygovm.com/api/v2/orders</code> 返回 <b>401</b>（可达、仅未鉴权）；TLS <code>Verify return code: 0</code>；CORS 只回显白名单内 Origin（未知 Origin 直接 403）——三项都不是原因</td></tr>
+<tr><td>IDE 配置（已排除）</td><td>支付宝 IDE 里 <code>urlCheck</code> <b>0 命中</b>；它还在 15:01 把 <code>mini.project.json</code> 重写成 <code>format:2 + compileOptions + unknownConfig</code>，说明<b>不消费 <code>setting</code></b> → 先前「产物补 <code>setting.urlCheck</code>」的想法在支付宝端不成立</td></tr>
+<tr><td>代码（本次修复）</td><td><code>formatMpRequestError()</code> 增加「域名白名单拒绝」前置分流：dev 构建给出<b>具体域名 + 两条修法</b>（后台「开发管理 → 服务器域名」／IDE 勾选忽略域名校验），release 构建降级为「服务暂时不可用，请稍后重试」，不再把<b>配置故障</b>说成<b>网络抖动</b>诱导用户反复重试；<code>classifyMpTransportError()</code> 未动（不碰重试语义）。新增 5 条用例，`vitest` <b>16/16 通过</b></td></tr>
+<tr><td>验证</td><td>勾选「忽略 HTTP 请求域名合法性检查」后复测：订单页从「加载失败」变为正常空态（全部 0 / 已完成 0 / 待支付 0、「暂无订单」），Console 无新增错误</td></tr>
+</table>
+<blockquote><b>上线前必做</b>（<b>✅ 已配置 2026-12-05，待真机／体验版回归</b>）：开放平台 → appid <code>2021007118617439</code> → 开发管理 → 服务器域名，把 <code>https://cabinet.easygovm.com</code> 加进 <b>HTTP 请求域名白名单</b>。IDE 里的勾选只对本地模拟器／真机预览生效，正式版仍会被拦。回归判据：体验版不依赖 IDE 勾选也能取数（订单页不再「加载失败」、Network 面板有请求、服务端日志出现该请求）。<br><br><b>只需 1 条</b>（18:5x 收口）：产物 <code>dist/build/mp-alipay</code> 全量扫域名，业务域名只有该域名；全仓无 <code>uploadFile</code>／<code>downloadFile</code>／<code>connectSocket</code> 调用，上传／下载／WebSocket 域名都不用配；图片走 <code>/api/v2/media/…</code> 相对路径，与 API 同域。<b>待核</b>：库中存在历史绝对 OSS URL 时，<code>&lt;image&gt;</code> 是否另需下载域名白名单未验证。</blockquote>
+<p>尚未取证的 <code>order-detail</code> 到底截图，卡的是数据而非配置：白名单解除后该账号为 <b>0 单</b>，列表无卡片可点，IDE「页面路径」输入框又拒绝合成输入——需真实订单或人工手输参数才能补。</p>
+</main>
+<footer>截图证据：消费者端 <code>ui-shots3</code> 48 张（520×1120）+ 真实态 <code>ui-shots4</code> 8 张；商户端 <code>ui-shots-merchant</code> 76 张（527×1137）。除第八章（后台）为静态量化外，其余结论均来自微信开发者工具真实渲染截图，不含纯代码推断。截图与逐页日志留存于工作文档 <code>docs/UI_REVIEW_2026-12.md</code>。</footer>
+</div>
+</body>
+</html>

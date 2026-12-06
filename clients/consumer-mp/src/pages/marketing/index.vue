@@ -3,12 +3,13 @@
     <app-nav-bar title="热门活动" />
     <view class="page-scroll">
       <view class="page-body">
+        <!-- 单图时指示点无意义（2026-12-05 UI 审查）：≥2 张横幅才显示指示点 -->
         <swiper
           class="banner"
           circular
           autoplay
           :interval="4200"
-          indicator-dots
+          :indicator-dots="banners.length > 1"
           indicator-active-color="var(--brand)"
         >
           <swiper-item v-for="b in banners" :key="b.id">

@@ -19,7 +19,7 @@
 
 <script setup lang="ts">
 export type AppButtonVariant =
-  'primary' | 'ghost' | 'outline' | 'danger' | 'text' | 'alipay' | 'wechat' | 'soft';
+  'primary' | 'ghost' | 'outline' | 'danger' | 'danger-outline' | 'text' | 'alipay' | 'wechat' | 'soft';
 
 /**
  * 尺寸档。`md` 是登录/表单类主按钮，`lg` 是常规行动点，`sm` 是窄按钮。
@@ -154,6 +154,16 @@ export default { name: 'AppButton' };
 .app-btn--danger {
   background: var(--danger, #b91c1c);
   color: var(--white, #ffffff);
+}
+/*
+ * 红色描边：保留「否定类操作」的红色语义，但不与实心主按钮抢权重。
+ * 用于低频、不可逆、又不是本页主动作的操作（如订单详情「立即退款」）——
+ * 一个页面只留一个实心主按钮（2026-12-05 用户拍板，CB-096）。
+ */
+.app-btn--danger-outline {
+  background: var(--card-bg);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 .app-btn--text {
   position: relative;

@@ -101,7 +101,7 @@
           </view>
           <view class="kpi-item">
             <text class="kpi-num">{{ todayOrdersText }}</text>
-            <text class="kpi-label">今日订单量</text>
+            <text class="kpi-label">今日订单量(单)</text>
           </view>
           <view class="kpi-item">
             <text class="kpi-num">{{ monthSalesYuan }}</text>
@@ -467,11 +467,12 @@ function formatFaultTime(reportedAt: string): string {
     return reportedAt;
   }
 }
+// 最近上线/离线同一口径：有值显示时间、无值统一「暂无」（2026-12-05 UI 审查：原来写「无」）
 const lastOnlineText = computed(() =>
-  lastOnlineAt.value ? formatDateTime(lastOnlineAt.value) : '无'
+  lastOnlineAt.value ? formatDateTime(lastOnlineAt.value) : '暂无'
 );
 const lastOfflineText = computed(() =>
-  lastOfflineAt.value ? formatDateTime(lastOfflineAt.value) : '无'
+  lastOfflineAt.value ? formatDateTime(lastOfflineAt.value) : '暂无'
 );
 const SIGNAL_LABELS = ['无信号', '很弱', '一般', '好', '很好'];
 const signalText = computed(() => {

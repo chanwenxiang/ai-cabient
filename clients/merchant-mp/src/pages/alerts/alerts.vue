@@ -535,17 +535,19 @@ useAutoRefresh({
 .kpi-card .n {
   color: var(--brand-deep, #115e59);
 }
+/* 四块统计色语义（2026-12-05 UI 审查统一）：待审核=品牌色（正常流程待办）、
+   故障=红（异常才用红）、库存=橙（warning）、临期=中性灰（有提醒无异常） */
 .kpi-card.dispute .n {
-  color: var(--color-danger);
+  color: var(--brand);
 }
 .kpi-card.offline .n {
-  color: var(--text-muted, #475569);
+  color: var(--color-neg);
 }
 .kpi-card.stock .n {
   color: var(--warning, #d97706);
 }
 .kpi-card.expiry .n {
-  color: var(--brand, #0d9488);
+  color: var(--text-muted);
 }
 .n {
   font-size: var(--font-size-h2);
@@ -665,7 +667,7 @@ useAutoRefresh({
   border: none;
 }
 
-/* KPI 字号层级：数字 48rpx/700、标签 24rpx 灰（颜色语义保持原样：红/灰/橙/绿） */
+/* KPI 字号层级：数字 48rpx/700、标签 24rpx 灰（四卡配色语义见上方 .kpi-card.dispute 等四条） */
 .kpi-card .n {
   font-size: 48rpx;
   font-weight: 700;

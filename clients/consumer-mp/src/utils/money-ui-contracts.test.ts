@@ -139,6 +139,128 @@ describe('money-ui-contracts · 退款请求体', () => {
     ).toContain('不回库');
     expect(resultRefundConfirmContent(undefined)).toContain('平台规则');
   });
+
+  it('确认文案：全额退款带金额与去向（金额由调用方传服务端净实付，函数只负责格式化）', () => {
+    expect(
+      refundConfirmContent({
+        isPartial: false,
+        restoreInventory: true,
+        lineCount: 0,
+        refundAmountCents: 500,
+        payChannelLabel: '微信'
+      })
+    ).toBe(
+      '退款金额 ¥5.00，将按本单支付方式（微信）原路退回，并把本单商品回库（适用于没拿/误识别）。是否继续？'
+    );
+    expect(
+      refundConfirmContent({
+        isPartial: false,
+        restoreInventory: false,
+        lineCount: 0,
+        refundAmountCents: 250,
+        payChannelLabel: '余额'
+      })
+    ).toBe(
+      '退款金额 ¥2.50，将按本单支付方式（余额）原路退回，但库存不回库（货已拿走/仅退款）。是否继续？'
+    );
+    expect(
+      refundConfirmContent({
+        isPartial: false,
+        restoreInventory: undefined,
+        lineCount: 0,
+        refundAmountCents: 199,
+        payChannelLabel: '支付宝'
+      })
+    ).toBe(
+      '退款金额 ¥1.99，将按本单支付方式（支付宝）原路退回；是否回库由平台规则判定。是否继续？'
+    );
+  });
+
+  it('确认文案：服务端没给金额/渠道标签时不硬凑（不写空金额、不带空括号、不写「未知」）', () => {
+    // 金额缺省 ⇒ 不出现「退款金额」字样，也不出现孤立的逗号
+    const noAmount = refundConfirmContent({
+      isPartial: false,
+      restoreInventory: true,
+      lineCount: 0,
+      payChannelLabel: '微信'
+    });
+    expect(noAmount).toBe(
+      '将按本单支付方式（微信）原路退回，并把本单商品回库（适用于没拿/误识别）。是否继续？'
+    );
+    expect(noAmount).not.toContain('退款金额');
+    // 渠道标签缺省/空白 ⇒ 去向说明不带括号
+    for (const label of [undefined, null, '', '   ']) {
+      expect(
+        refundConfirmContent({
+          isPartial: false,
+          restoreInventory: false,
+          lineCount: 0,
+          refundAmountCents: 100,
+          payChannelLabel: label
+        })
+      ).toBe(
+        '退款金额 ¥1.00，将按本单支付方式原路退回，但库存不回库（货已拿走/仅退款）。是否继续？'
+      );
+    }
+  });
+
+  it('确认文案：按行退款不写金额（金额由服务端按比例摊，前端算不准），去向说明照常带', () => {
+    expect(
+      refundConfirmContent({
+        isPartial: true,
+        restoreInventory: true,
+        lineCount: 2,
+        refundAmountCents: 300,
+        payChannelLabel: '微信'
+      })
+    ).toBe('将退款所选 2 行商品并回库，款项按本单支付方式（微信）原路退回。是否继续？');
+    expect(
+      refundConfirmContent({
+        isPartial: true,
+        restoreInventory: false,
+        lineCount: 1,
+        refundAmountCents: 300,
+        payChannelLabel: '微信'
+      })
+    ).toBe('将退款所选 1 行商品（不回库），款项按本单支付方式（微信）原路退回。是否继续？');
+    expect(
+      refundConfirmContent({
+        isPartial: true,
+        restoreInventory: undefined,
+        lineCount: 3,
+        payChannelLabel: '微信'
+      })
+    ).toBe(
+      '将退款所选 3 行商品，款项按本单支付方式（微信）原路退回；是否回库由平台规则判定。是否继续？'
+    );
+    const partial = refundConfirmContent({
+      isPartial: true,
+      restoreInventory: true,
+      lineCount: 2,
+      refundAmountCents: 300
+    });
+    expect(partial).not.toContain('退款金额');
+    expect(partial).not.toContain('¥');
+  });
+
+  it('确认文案：结果页与订单详情是同一份（同族入口对齐），不再各写一套', () => {
+    for (const restore of [true, false, undefined]) {
+      expect(
+        resultRefundConfirmContent(restore, {
+          refundAmountCents: 500,
+          payChannelLabel: '微信'
+        })
+      ).toBe(
+        refundConfirmContent({
+          isPartial: false,
+          restoreInventory: restore,
+          lineCount: 0,
+          refundAmountCents: 500,
+          payChannelLabel: '微信'
+        })
+      );
+    }
+  });
 });
 
 describe('money-ui-contracts · 充值 / 余额退', () => {

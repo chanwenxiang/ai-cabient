@@ -7,62 +7,6 @@
         <text class="bal-amount">{{ balanceYuan }}</text>
       </view>
 
-      <view class="refund-entry">
-        <text class="refund-title">申请退余额</text>
-        <!-- #ifdef MP-ALIPAY -->
-        <text class="refund-hint"
-          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7 个工作日到账。</text
-        >
-        <!-- #endif -->
-        <!-- #ifndef MP-ALIPAY -->
-        <text class="refund-hint"
-          >仅可退回仍对应微信/支付宝充值的可用余额；审核通过后原路退回，一般 1–7
-          个工作日到账。</text
-        >
-        <!-- #endif -->
-        <view class="refund-row">
-          <input
-            class="refund-input"
-            type="digit"
-            :value="refundYuan"
-            placeholder="退款金额（元）"
-            maxlength="8"
-            @input="onRefundYuan"
-          />
-          <app-button
-            variant="danger"
-            compact
-            :block="false"
-            :disabled="refundBusy || !refundAmountCents"
-            :loading="refundBusy"
-            :label="refundBusy ? '提交中…' : '提交申请'"
-            @click="onApplyRefund"
-          />
-        </view>
-        <text v-if="refundError" class="custom-error">{{ refundError }}</text>
-        <text v-if="refundLimitHint" class="refund-hint">{{ refundLimitHint }}</text>
-        <view v-if="refundRequests.length" class="refund-list">
-          <view v-for="r in refundRequests" :key="r.requestId" class="refund-item">
-            <view>
-              <text class="refund-amt">{{ fmtMoney(r.amountCents) }}</text>
-              <text class="refund-meta"
-                >{{ refundStatusLabel(r.status)
-                }}{{ r.requestNo ? ` · ${displayBizNo(r.requestNo)}` : '' }}</text
-              >
-              <text v-if="r.reviewRemark || r.failReason" class="refund-remark">{{
-                r.reviewRemark || r.failReason
-              }}</text>
-            </view>
-            <view class="refund-right">
-              <text class="refund-time">{{ formatRefundTime(r.createdAt) }}</text>
-              <text v-if="r.refundedAt" class="refund-time done"
-                >到账 {{ formatRefundTime(r.refundedAt) }}</text
-              >
-            </view>
-          </view>
-        </view>
-      </view>
-
       <view class="amount-grid">
         <view
           v-for="item in amounts"
@@ -90,14 +34,13 @@
       </view>
 
       <!--
-      🔴 「返回我的」上移到充值按钮**之前**（2026-10-08 用户指位置不对）。
-      成因：它原先夹在「支付按钮组」与「充值记录」之间，读起来像**第三个支付操作**，
-      而它其实是「放弃充值、回到上一页」的导航 —— 位置本身在误导用户。
-      上移后页面结构变清晰：金额选择 → 返回我的 → 支付按钮 → 充值记录。
-      用 `variant="ghost"` 保持次要视觉（它不该与微信/支付宝按钮争主操作位）。
+      「返回我的」上移到充值按钮**之前**（2026-10-08 用户指位置不对）：
+      原先夹在「支付按钮组」与「充值记录」之间，读起来像**第三个支付操作**；
+      位置维持「金额选择 → 返回我的 → 支付按钮」的约定。
+      2026-12-05 UI 审查：ghost 描边形态仍比支付按钮抢眼，降为文字按钮 `variant="text"`。
     -->
       <view class="btn-slot btn-slot--back">
-        <app-button variant="ghost" label="返回我的" @click="goBack" />
+        <app-button variant="text" label="返回我的" @click="goBack" />
       </view>
 
       <!--
@@ -243,6 +186,66 @@
         <!-- G 静默截断提示（2026-10-24 缺陷类门禁）：visibleRecords 只取最近 20 条，
              与销售明细/消息中心同口径明示，避免用户以为看到全量 -->
         <view v-if="visibleRecords.length" class="list-caption">仅展示最近 20 条充值记录</view>
+      </view>
+
+      <!--
+        2026-12-05 UI 审查：本页主题是充值，「申请退余额」从首屏主区块整体挪到页面底部，
+        降为次要入口（提交按钮 danger → outline）；微信/支付宝支付按钮仍是本页唯一实心主动作。
+      -->
+      <view class="refund-entry">
+        <text class="refund-title">申请退余额</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="refund-hint"
+          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7 个工作日到账。</text
+        >
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
+        <text class="refund-hint"
+          >仅可退回仍对应微信/支付宝充值的可用余额；审核通过后原路退回，一般 1–7
+          个工作日到账。</text
+        >
+        <!-- #endif -->
+        <view class="refund-row">
+          <input
+            class="refund-input"
+            type="digit"
+            :value="refundYuan"
+            placeholder="退款金额（元）"
+            maxlength="8"
+            @input="onRefundYuan"
+          />
+          <app-button
+            variant="outline"
+            compact
+            :block="false"
+            :disabled="refundBusy || !refundAmountCents"
+            :loading="refundBusy"
+            :label="refundBusy ? '提交中…' : '提交申请'"
+            @click="onApplyRefund"
+          />
+        </view>
+        <text v-if="refundError" class="custom-error">{{ refundError }}</text>
+        <text v-if="refundLimitHint" class="refund-hint">{{ refundLimitHint }}</text>
+        <view v-if="refundRequests.length" class="refund-list">
+          <view v-for="r in refundRequests" :key="r.requestId" class="refund-item">
+            <view>
+              <text class="refund-amt">{{ fmtMoney(r.amountCents) }}</text>
+              <text class="refund-meta"
+                >{{ refundStatusLabel(r.status)
+                }}{{ r.requestNo ? ` · ${displayBizNo(r.requestNo)}` : '' }}</text
+              >
+              <text v-if="r.reviewRemark || r.failReason" class="refund-remark">{{
+                r.reviewRemark || r.failReason
+              }}</text>
+            </view>
+            <view class="refund-right">
+              <text class="refund-time">{{ formatRefundTime(r.createdAt) }}</text>
+              <text v-if="r.refundedAt" class="refund-time done"
+                >到账 {{ formatRefundTime(r.refundedAt) }}</text
+              >
+            </view>
+          </view>
+        </view>
       </view>
 
       <view v-if="devTools" class="note">体验充值不会产生真实扣款。</view>

@@ -31,7 +31,7 @@
       :value="filter"
       @change="setDeviceFilter"
     />
-    <view class="filters">
+    <view class="filters" :style="filtersStyle">
       <input
         v-model="keyword"
         class="search"
@@ -175,9 +175,15 @@ import { dictLabel } from '@aicabinet/shared-dict';
 import { confirmOpenDeviceNavigation } from '@/utils/open-device-navigation';
 import type { MerchantDeviceInfo } from '@aicabinet/shared-types';
 import { UI_COPY, onlineLabel } from '@aicabinet/shared-uni/ui-copy';
-import { getCustomNavPlaceStyle } from '@aicabinet/shared-uni/status-bar';
+import { getCustomNavPlaceStyle, readNavMetrics } from '@aicabinet/shared-uni/status-bar';
 
 const navPlaceStyle = getCustomNavPlaceStyle();
+/** 筛选栏吸顶时贴在固定顶栏下方：偏移量取顶栏实际高度（与顶栏组件同源，见 readNavMetrics）。
+ * 条件编译对 vue-tsc 不可见 ⇒ 只能声明一次，在小程序分支里赋值（H5 无固定顶栏，不偏移）。 */
+let filtersStyle: Record<string, string> = {};
+// #ifndef H5
+filtersStyle = { top: `${readNavMetrics().total}px` };
+// #endif
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 /** 今日营业额仅报表可见角色展示（店长/财务；店员/补货员不展示，权限口径 2026-09-30 与运营确认） */
 const canSeeRevenue = computed(() =>

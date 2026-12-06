@@ -78,7 +78,31 @@
    > **不是**规则没生效的证据：该规则由微信扫一扫客户端本地判定，根本不发 HTTP 请求。
    > 判断规则是否生效只认真机扫码。
 
-4. **小程序基本资料**：类目（零售 / 自动售货）、隐私协议、用户协议、客服电话（官方会拨测）。
+4. **配置服务器域名白名单（HTTP 请求域名）** —— ✅ **已配置（2026-12-05 用户确认）**，**待真机 / 体验版回归验证**（不配时所有走 API 的页面都在「加载失败」）
+   入口：`open.alipay.com` → 应用 `2021007118617439` → **开发管理 → 服务器域名** → **HTTP 请求域名白名单** → 加
+   `https://cabinet.easygovm.com`（**只需这一条**，依据见下）。
+
+   清单依据（2026-12-05 实测，非推测）：
+   - 产物 `dist/build/mp-alipay` 全量扫域名，业务域名**只有 `https://cabinet.easygovm.com`**；其余是
+     `www.w3.org`（SVG 命名空间）、`cdn2.dcloud.net.cn`（uni-app 内置资源）、`vuejs.org`（文档链接）、
+     `192.168.1.8`（dev 回退，release 不生效）。
+   - `packages/shared-uni` 与 `clients/alipay-mp-shell` 均无 `uploadFile` / `downloadFile` / `connectSocket` 调用
+     → **上传域名、下载域名、WebSocket 域名当前都不用配**。
+   - 图片走相对路径 `/api/v2/media/...`（`shared-uni/src/product-image.ts` 用 `API_BASE_URL` 补前缀），与 API **同域**，
+     不需要额外域名；若库里存在历史绝对 OSS URL 则另议（**待核**）。
+
+   失败症状（会带偏排查方向，务必记住）：页面只显示「**网络不太稳定，请稍后再试**」；控制台原文
+   `[API \`my.request\` 未配置域名白名单] 域名白名单中不包含 "cabinet.easygovm.com"`；
+   Network 面板**零条目**、服务端访问日志**零请求**——失败发生在请求离开设备之前，不是后端、不是 CORS、不是 TLS。
+
+   判据：IDE 里**不勾**「详情 → 项目配置 → 忽略 HTTP 请求域名合法性检查」，订单页等页面也能正常取数；
+   真机预览与体验版同判。
+
+   > ⚠️ 三件事别混：① 上面第 3 项的 **openURL 白名单**是 `my.ap.openURL` 外跳 H5 用的，我们不走 H5，确实不用配；
+   > ② **服务器域名白名单**是 `my.request` 必须配的，不配必拦；③ IDE 那个「忽略 HTTP 请求域名合法性检查」是**本地开关**，
+   > 对上传后的体验版 / 正式版无效——本地通了不代表线上能通。
+
+5. **小程序基本资料**：类目（零售 / 自动售货）、隐私协议、用户协议、客服电话（官方会拨测）。
 
 ## 三、部署侧（配好才能生效）
 
@@ -106,7 +130,7 @@ MP_ALIPAY_APPID=2021007118617439
 pnpm --filter @aicabinet/consumer-mp build:mp-alipay   # 产物 dist/build/mp-alipay
 ```
 
-支付宝开发者工具导入 `dist/build/mp-alipay`（`mini.project.json` 里的 appid 已注入），真机预览 → 上传 → 提审。
+支付宝开发者工具导入 `dist/build/mp-alipay`（`mini.project.json` 里的 appid 已注入，且位于**顶层 `appid`**——`build:mp-alipay` 末段的 `inject-alipay-mp-env.mjs --mode release` 显式写入，不再放在 `unknownConfig` 里，IDE 才认），真机预览 → 上传 → 提审。
 
 > ⚠️ 后端改动了 `PaymentController` 的请求体字段（`payScene`），**重建 trade-service 镜像**后才生效；
 > `gen:api-types` 待重建容器后再跑一次（生成物里 `RechargePrepayRequest` 目前还没有该字段，
@@ -123,6 +147,8 @@ pnpm --filter @aicabinet/consumer-mp build:mp-alipay   # 产物 dist/build/mp-al
 | 关联规则生效范围 = 体验版 | 扫柜门码能进小程序首页 | 已验证（2026-11-20） |
 | 校验文件公网可达 | `https://cabinet.easygovm.com/o/<32位hash>.html` → 200 | 已验证（本机实测 200 text/html 32B） |
 | 服务端支付宝登录可用 | `/api/v2/auth/alipay/login` 存在（旧镜像已有，无需重部署） | 已验证 |
+| **讲义拍摄位 6–8 真机验收**（2026-12-05 由 UI 审查移交） | 真机走一遍 `jiangyi-capture` 拍第 6–8 位并截图；UI 审查只覆盖了拍摄位的**代码层配置一致性**，真机画面必须自验 | 你 / 现场 |
+| **支付宝端订单页取数回归**（白名单生效证据） | 体验版进「订单」页：不出现「加载失败／网络不太稳定」+ Network 面板有请求 + 服务端访问日志出现该请求，三条齐即证白名单生效。IDE 侧取证已放弃（工具故障，见 `docs/UI_REVIEW_2026-12.md` 工具节） | 你（体验版 1 分钟） |
 
 > 🔴 **WS 空闲超时 90 秒**（`WebSocketConfig.setMaxSessionIdleTimeout(90_000)`）：柜机必须每 90 秒内有上行流量，否则被踢下线、开门 503。
 > ✅ **2026-11-20 生产实测通过，不改超时**：09:37:55 最后一条 `jiangyi ws connected`，此后约 35 分钟无人碰柜机，

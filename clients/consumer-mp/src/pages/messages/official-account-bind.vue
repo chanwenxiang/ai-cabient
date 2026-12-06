@@ -1,9 +1,10 @@
 <template>
   <view class="page-root">
     <web-view v-if="url" :src="url" />
+    <!-- 地址无效：走共享 error-state，与其它页的错误态同一形态（返回靠本页原生导航栏，不另加按钮）。
+         本页是 web-view 页，必须保留原生导航栏（web-view 会铺满整页并盖住自绘顶栏）。 -->
     <view v-else class="empty">
-      <text class="empty-title">绑定地址无效</text>
-      <text class="empty-hint">请返回消息中心重新发起绑定</text>
+      <error-state title="绑定地址无效" hint="请返回消息中心重新发起绑定" :show-retry="false" />
     </view>
   </view>
 </template>
@@ -43,18 +44,7 @@ onLoad((opts) => {
   background: var(--page-bg);
 }
 .empty {
-  padding: 160rpx 48rpx;
+  padding: 96rpx 32rpx;
   text-align: center;
-}
-.empty-title {
-  display: block;
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-}
-.empty-hint {
-  display: block;
-  margin-top: 12rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
 }
 </style>

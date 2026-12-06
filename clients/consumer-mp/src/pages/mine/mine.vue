@@ -21,10 +21,8 @@
           }}</text>
         </view>
       </view>
-      <view v-if="authed" class="profile-side">
-        <text class="profile-bal">{{ balanceYuan }}</text>
-        <text class="profile-bal-hint">可用余额</text>
-      </view>
+      <!-- 2026-12-05 UI 审查：资料卡点按是设昵称/登录，不承担余额入口；右上余额与下方
+           「可用余额」行（带冻结额 + 充值入口）重复，撤除纯展示的那一份。 -->
       <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
     </view>
 

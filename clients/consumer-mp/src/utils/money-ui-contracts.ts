@@ -7,6 +7,7 @@ import {
   RESULT_PAGE_REFUNDABLE_STATUSES as SHARED_RESULT_PAGE_REFUNDABLE_STATUSES,
   isRefundableOrderStatus
 } from '@aicabinet/shared-uni/order-refund-policy';
+import { fmtMoney } from '@aicabinet/shared-uni/format';
 
 // 状态白名单的唯一源在 shared-uni（P2-7）：三端曾各写一套，同一张单在不同页能做的操作不同
 export const ORDER_DETAIL_REFUNDABLE_STATUSES = CONSUMER_ORDER_REFUNDABLE_STATUSES;
@@ -119,38 +120,76 @@ export function buildOrderRefundLines(input: {
     }));
 }
 
+/**
+ * 退款去向说明。
+ *
+ * 🔴 只陈述「按本单支付方式原路退回」，**不在前端推断具体到账账户**：服务端按每笔入账流水的渠道
+ * 拆腿退款（渠道腿凭原交易号退回微信/支付宝，余额腿退回钱包，MA-161），而订单读模型只有一个
+ * `payChannel`——组合单（预授权冲抵 + 余额补扣）在前端分不出来，写成「退回至微信」会与实际到账不符。
+ * 渠道名只是复述页面「支付方式」一栏，拿不到字典标签就不带括号。
+ */
+export function refundRouteText(payChannelLabel?: string | null): string {
+  const label = String(payChannelLabel ?? '').trim();
+  return label ? `按本单支付方式（${label}）原路退回` : '按本单支付方式原路退回';
+}
+
+/** 金额是否可作为「退款金额」写进文案：服务端没给或非数 ⇒ 不写（不拿 0 或占位去凑） */
+function refundAmountClause(refundAmountCents: number | null | undefined): string {
+  if (refundAmountCents == null || !Number.isFinite(Number(refundAmountCents))) {
+    return '';
+  }
+  return `退款金额 ${fmtMoney(refundAmountCents)}，`;
+}
+
+/**
+ * 退款确认文案：订单详情与结算结果页共用（同族入口文案对齐，CB-096）。
+ *
+ * - **全额**带退款金额。金额必须是服务端下发的**当前净实付**（`OrderPaymentLedger`：已完成扣款 −
+ *   已完成退款），与服务端全额退款额 `netCompletedCents` 同源同公式；前端不自算。
+ * - **按行**不带金额：按行退款额由服务端按比例摊（含券分摊），没有预估接口，前端算不准就不写。
+ */
 export function refundConfirmContent(input: {
   isPartial: boolean;
   restoreInventory: boolean | undefined;
   lineCount: number;
+  /** 全额退款金额（分）：服务端下发的当前净实付；缺省则不写金额 */
+  refundAmountCents?: number | null;
+  /** 页面「支付方式」一栏的字典标签；缺省则不带括号 */
+  payChannelLabel?: string | null;
 }): string {
   const { isPartial, restoreInventory, lineCount } = input;
-  if (restoreInventory == null) {
-    return isPartial
-      ? `将退款所选 ${lineCount} 行商品；是否回库由平台规则判定。是否继续？`
-      : '将立即全额退款；是否回库由平台规则判定。是否继续？';
-  }
+  const route = refundRouteText(input.payChannelLabel);
   if (isPartial) {
-    if (restoreInventory) {
-      return `将退款所选 ${lineCount} 行商品并回库。是否继续？`;
+    if (restoreInventory == null) {
+      return `将退款所选 ${lineCount} 行商品，款项${route}；是否回库由平台规则判定。是否继续？`;
     }
-    return `将退款所选 ${lineCount} 行商品（不回库）。是否继续？`;
+    if (restoreInventory) {
+      return `将退款所选 ${lineCount} 行商品并回库，款项${route}。是否继续？`;
+    }
+    return `将退款所选 ${lineCount} 行商品（不回库），款项${route}。是否继续？`;
+  }
+  const head = `${refundAmountClause(input.refundAmountCents)}将${route}`;
+  if (restoreInventory == null) {
+    return `${head}；是否回库由平台规则判定。是否继续？`;
   }
   if (restoreInventory) {
-    return '将立即全额退款，并把本单商品回库（适用于没拿/误识别）。是否继续？';
+    return `${head}，并把本单商品回库（适用于没拿/误识别）。是否继续？`;
   }
-  return '将立即全额退款，但库存不回库（货已拿走/仅退款）。是否继续？';
+  return `${head}，但库存不回库（货已拿走/仅退款）。是否继续？`;
 }
 
-/** 结果页无行退：文案略简（历史行为） */
-export function resultRefundConfirmContent(restoreInventory: boolean | undefined): string {
-  if (restoreInventory == null) {
-    return '将立即退款；是否回库由平台规则判定。是否继续？';
-  }
-  if (restoreInventory) {
-    return '将立即退款，并把本单商品回库（适用于没拿/误识别）。是否继续？';
-  }
-  return '将立即退款，但库存不回库（货已拿走/仅退款）。是否继续？';
+/** 结果页无行退，只有全额：与订单详情同一份文案（同族入口对齐） */
+export function resultRefundConfirmContent(
+  restoreInventory: boolean | undefined,
+  extra?: { refundAmountCents?: number | null; payChannelLabel?: string | null }
+): string {
+  return refundConfirmContent({
+    isPartial: false,
+    restoreInventory,
+    lineCount: 0,
+    refundAmountCents: extra?.refundAmountCents,
+    payChannelLabel: extra?.payChannelLabel
+  });
 }
 
 export const DEFAULT_BALANCE_REFUND_REASON = '用户申请退可用余额';

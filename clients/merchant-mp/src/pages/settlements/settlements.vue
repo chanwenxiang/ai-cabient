@@ -619,7 +619,8 @@ function onExport() {
 }
 .hero-amount {
   display: block;
-  color: var(--brand-deep);
+  /* 主数字中性深色（2026-12-05 UI 审查 §9.2）：金额一套口径（钱包/账单/订单详情同色），层级靠字号字重 */
+  color: var(--text-primary);
   font-size: 56rpx;
   font-weight: 700;
   line-height: 1.2;

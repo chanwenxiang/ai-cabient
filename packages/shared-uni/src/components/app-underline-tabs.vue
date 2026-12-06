@@ -1,27 +1,32 @@
 <template>
-  <scroll-view
-    v-if="scrollable"
-    class="wx-tabs wx-tabs--scroll"
-    scroll-x
-    :show-scrollbar="false"
-    :scroll-into-view="scrollInto"
-    scroll-with-animation
-  >
-    <view
-      v-for="item in items"
-      :id="tabDomId(item.key)"
-      :key="item.key"
-      class="wx-tab"
-      :class="{ active: isActive(item.key) }"
-      role="button"
-      :aria-label="item.ariaLabel || item.label"
-      @click="onPick(item.key)"
+  <view v-if="scrollable" class="wx-tabs-shell">
+    <scroll-view
+      class="wx-tabs wx-tabs--scroll"
+      scroll-x
+      :show-scrollbar="false"
+      :scroll-into-view="scrollInto"
+      scroll-with-animation
+      @scroll="onScroll"
     >
-      <text class="wx-tab-label">{{ item.label }}</text>
-      <text v-if="item.badge" class="wx-tab-badge">{{ item.badge }}</text>
-      <view class="wx-tab-ink" />
-    </view>
-  </scroll-view>
+      <view
+        v-for="item in items"
+        :id="tabDomId(item.key)"
+        :key="item.key"
+        class="wx-tab"
+        :class="{ active: isActive(item.key) }"
+        role="button"
+        :aria-label="item.ariaLabel || item.label"
+        @click="onPick(item.key)"
+      >
+        <text class="wx-tab-label">{{ item.label }}</text>
+        <text v-if="item.badge" class="wx-tab-badge">{{ item.badge }}</text>
+        <view class="wx-tab-ink" />
+      </view>
+    </scroll-view>
+    <!-- 右缘渐隐：只在本行确有标签被右边缘裁住时出现，提示「右边还能滑」。
+         滚到底 / 本来就放得下就不画，避免对着空白处渐隐。 -->
+    <view v-if="edgeFade" class="wx-tabs-edge" aria-hidden="true" />
+  </view>
   <view v-else class="wx-tabs wx-tabs--equal">
     <view
       v-for="item in items"
@@ -40,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, getCurrentInstance, nextTick, onMounted, ref, watch } from 'vue';
 
 export type UnderlineTabItem = {
   key: string;
@@ -89,9 +94,70 @@ function onPick(key: string) {
   if (isActive(key)) return;
   emit('change', key);
 }
+
+/**
+ * 右缘渐隐开关（2026-12-05 UI 审查：订单页第 5 个标签只露半个字、看不出右边还能滑）。
+ * 判据是实测：最后一个标签的右缘超出本行可视右缘 ⇒ 画；否则不画。
+ * 挂载后与标签项数变化时量一次；滚动中节流重量（120ms），滚到底自然消失。
+ * 量不到节点（极端时序 / 平台差异）时按「有被裁风险」处理——照画，宁多勿漏。
+ */
+const edgeFade = ref(false);
+const instance = getCurrentInstance();
+let measureTimer: ReturnType<typeof setTimeout> | null = null;
+
+function measureEdge() {
+  measureTimer = null;
+  const query = instance?.proxy
+    ? uni.createSelectorQuery().in(instance.proxy)
+    : uni.createSelectorQuery();
+  query.select('.wx-tabs--scroll').boundingClientRect();
+  query.selectAll('.wx-tab').boundingClientRect();
+  query.exec((res) => {
+    const box = res?.[0];
+    const tabs = Array.isArray(res?.[1]) ? res[1] : [];
+    if (!box || !tabs.length) {
+      edgeFade.value = scrollable.value;
+      return;
+    }
+    const last = tabs[tabs.length - 1];
+    edgeFade.value = Number(last.right) > Number(box.right) + 1;
+  });
+}
+
+function scheduleMeasure() {
+  if (measureTimer) return;
+  measureTimer = setTimeout(measureEdge, 120);
+}
+
+function onScroll() {
+  scheduleMeasure();
+}
+
+onMounted(() => {
+  void nextTick(measureEdge);
+});
+watch(
+  () => [props.items.length, scrollable.value],
+  () => {
+    void nextTick(measureEdge);
+  }
+);
 </script>
 
 <style scoped>
+.wx-tabs-shell {
+  position: relative;
+  width: 100%;
+}
+.wx-tabs-edge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 88rpx;
+  height: 88rpx;
+  background: linear-gradient(to right, transparent, var(--card-bg));
+  pointer-events: none;
+}
 .wx-tabs {
   width: 100%;
   background: var(--card-bg, #fff);

@@ -38,27 +38,27 @@
           <view v-if="!(order.lines || []).length" class="muted">{{ linesEmptyText }}</view>
           <view v-if="chargedCents > 0" class="sum-row">
             <text>已扣</text>
-            <text>{{ money(chargedCents) }}</text>
+            <text class="sum-val">{{ money(chargedCents) }}</text>
           </view>
           <view v-if="order.couponDiscountCents" class="sum-row">
             <text>券优惠</text>
-            <text>减{{ money(order.couponDiscountCents) }}</text>
+            <text class="sum-val">减{{ money(order.couponDiscountCents) }}</text>
           </view>
           <view v-if="Number(order.memberDiscountCents || 0) > 0" class="sum-row">
             <text>会员优惠</text>
-            <text>减{{ money(order.memberDiscountCents) }}</text>
+            <text class="sum-val">减{{ money(order.memberDiscountCents) }}</text>
           </view>
           <view v-if="Number(order.activityDiscountCents || 0) > 0" class="sum-row">
             <text>活动优惠</text>
-            <text>减{{ money(order.activityDiscountCents) }}</text>
+            <text class="sum-val">减{{ money(order.activityDiscountCents) }}</text>
           </view>
           <view v-if="refundCents > 0" class="sum-row">
             <text>已退</text>
-            <text>{{ money(refundCents) }}</text>
+            <text class="sum-val">{{ money(refundCents) }}</text>
           </view>
           <view class="sum-row strong">
             <text>实收</text>
-            <text>{{ money(receivedCents) }}</text>
+            <text class="sum-val">{{ money(receivedCents) }}</text>
           </view>
         </view>
 
@@ -465,7 +465,9 @@ function playVideo() {
   margin-top: 8rpx;
   font-size: var(--font-size-h1);
   font-weight: 700;
-  color: var(--brand);
+  /* 金额不用品牌色（2026-12-05 UI 审查）：本页金额统一中性深色，实收行才是主数字 */
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .section {
   background: var(--card-bg, #ffffff);
@@ -541,6 +543,7 @@ function playVideo() {
   font-size: var(--font-size-md);
   color: var(--text-primary);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .sum-row {
   display: flex;
@@ -550,6 +553,11 @@ function playVideo() {
   border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
   font-size: var(--font-size-body);
   color: var(--text-muted);
+}
+/* 金额值与标签分层：标签灰、金额中性深色（2026-12-05 UI 审查，同页不再出现第三种金额色） */
+.sum-val {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .sum-row.strong {
   color: var(--text-primary, #0f172a);

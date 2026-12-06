@@ -5,6 +5,8 @@
     >
     <error-state v-else-if="error && !meName" :title="error" @retry="load" />
     <view v-else>
+      <!-- 顶部固定遮罩：头图随页面滚走后，状态栏与胶囊区仍由头图的渐变盖住，正文不再穿进刘海/胶囊 -->
+      <view class="dash-top-guard" :style="topGuardStyle" aria-hidden="true" />
       <view v-if="error" class="banner-err"
         ><text>{{ error }}</text
         ><text role="button" aria-label="重试" class="banner-retry" @click="load()"
@@ -332,6 +334,11 @@ const headerPadStyle = {
   paddingTop: getBelowCapsulePadPx(8) + 'px'
 };
 
+/** 顶部遮罩高度 = 胶囊下沿。头图留白 = 胶囊下沿 + 8，问候语在遮罩之下，首屏不会被盖住 */
+const topGuardStyle = {
+  height: getBelowCapsulePadPx(0) + 'px'
+};
+
 const {
   preferredId,
   loading,
@@ -484,12 +491,40 @@ useAutoRefresh({
 
 <style scoped>
 .page {
+  /* 头图与顶部遮罩共用的渐变绘制高度：两者取同一个值，渐变才能逐像素对齐 */
+  --dash-grad-h: 180px;
   min-height: 100%;
   padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
   background: var(--page-bg);
 }
+/*
+ * 头图在文档流里，滚动后会整体滚走，正文便穿进状态栏与胶囊区（2026-12-05 UI 审查 P0 实测：
+ * 审查那张「首屏遮挡」图其实是页面滚了 378px 之后的画面，真首屏无遮挡）。
+ * 遮罩与头图共用同一段渐变和同一个渐变尺寸：首屏时与头图上部重合，滚动后留在顶部，
+ * 看起来就是「头图的顶部留在屏幕上」。层级低于弹层、高于正文；胶囊在原生层，永远最上。
+ */
+.dash-top-guard {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  background: linear-gradient(165deg, var(--brand-deep) 0%, var(--brand) 55%, var(--brand) 100%);
+  background-size: 100% var(--dash-grad-h);
+  background-repeat: no-repeat;
+  background-color: var(--brand);
+}
+/* #ifdef H5 */
+.dash-top-guard {
+  /* H5 桌面端「手机框」模式下 fixed 会相对浏览器窗口定位，与顶栏组件口径一致：H5 不启用 */
+  display: none;
+}
+/* #endif */
 .dash-header {
   background: linear-gradient(165deg, var(--brand-deep) 0%, var(--brand) 55%, var(--brand) 100%);
+  background-size: 100% var(--dash-grad-h);
+  background-repeat: no-repeat;
+  background-color: var(--brand);
   padding: 12rpx var(--page-gutter, 24rpx) 28rpx;
   color: var(--white);
   border-radius: 0;

@@ -36,7 +36,7 @@
               >重置</text
             >
           </view>
-          <view class="filter-aux">
+          <scroll-view scroll-x :show-scrollbar="false" class="filter-aux">
             <picker
               :range="deviceOptions"
               range-key="label"
@@ -70,10 +70,10 @@
               @click="exportOrders"
               >{{ exporting ? '导出中…' : '导出' }}</text
             >
-          </view>
+          </scroll-view>
           <!-- 口径说明（审计 M3）：后端导出仅支持柜机筛选；状态/时间/关键词只影响列表 -->
           <text v-if="canExport" class="export-hint"
-            >导出仅按「柜机」筛选（状态/时间/关键词只影响列表）</text
+            >导出范围为所选柜机的全部订单，不受状态、时间、关键词筛选影响</text
           >
         </view>
 
@@ -648,12 +648,18 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   padding: 0 28rpx;
   font-size: var(--font-size-body);
 }
+/* 筛选行横向滑动（2026-12-05 UI 审查）：窄屏不再换行/挤贴右缘，超宽部分左右滑出；
+   写法对齐 consumer index .category-row（scroll-view + nowrap + 单行高度） */
 .filter-aux {
   display: flex;
   align-items: center;
   gap: 8rpx;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   margin-top: 14rpx;
+  width: 100%;
+  height: 88rpx;
+  box-sizing: border-box;
 }
 .aux-link {
   position: relative;

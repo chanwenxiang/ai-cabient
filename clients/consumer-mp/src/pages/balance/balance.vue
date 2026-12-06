@@ -325,10 +325,12 @@ function goRecharge() {
 .log-amount {
   font-size: var(--font-size-lg);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--text-primary, #1f2a24);
 }
 .log-amount.income {
-  color: var(--brand);
+  /* 收入/退款入账用正向色；支出保持上面的中性深色，两者按符号区分（2026-12-05 UI 审查） */
+  color: var(--color-pos);
 }
 .more {
   padding: 24rpx 0 8rpx;

@@ -1,32 +1,34 @@
 <template>
-  <view class="app-nav" :style="wrapStyle">
-    <view class="app-nav-row" :style="rowStyle">
-      <view
-        v-if="!hideBack"
-        class="app-nav-back"
-        hover-class="app-nav-back-hover"
-        role="button"
-        aria-label="返回"
-        @click="onBack"
-      >
-        <view class="app-nav-arrow app-icon app-icon--back" aria-hidden="true" />
-      </view>
-      <view v-else class="app-nav-back" aria-hidden="true" />
-      <text
-        class="app-nav-title"
-        :style="{
-          color: color,
-          lineHeight: rowStyle.height,
-          paddingLeft: titlePad,
-          paddingRight: titlePad
-        }"
-        >{{ title }}</text
-      >
-      <view
-        class="app-nav-side"
-        :style="{ minWidth: sidePad, height: rowStyle.height, paddingRight: sidePad }"
-      >
-        <slot name="right" />
+  <view class="app-nav-holder" :style="holderStyle">
+    <view class="app-nav" :style="wrapStyle">
+      <view class="app-nav-row" :style="rowStyle">
+        <view
+          v-if="!hideBack && !nativeBack"
+          class="app-nav-back"
+          hover-class="app-nav-back-hover"
+          role="button"
+          aria-label="返回"
+          @click="onBack"
+        >
+          <view class="app-nav-arrow app-icon app-icon--back" aria-hidden="true" />
+        </view>
+        <view v-else class="app-nav-back" aria-hidden="true" />
+        <text
+          class="app-nav-title"
+          :style="{
+            color: color,
+            lineHeight: rowStyle.height,
+            paddingLeft: titlePad,
+            paddingRight: titlePad
+          }"
+          >{{ title }}</text
+        >
+        <view
+          class="app-nav-side"
+          :style="{ minWidth: sidePad, height: rowStyle.height, paddingRight: sidePad }"
+        >
+          <slot name="right" />
+        </view>
       </view>
     </view>
   </view>
@@ -34,7 +36,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { getStatusBarPadPx, readWindowInfo } from '@aicabinet/shared-uni/status-bar';
+import { readNavMetrics } from '@aicabinet/shared-uni/status-bar';
 import { navigateBackOrHome } from '@aicabinet/shared-uni/navigate-back';
 
 const props = withDefaults(
@@ -58,57 +60,35 @@ const props = withDefaults(
   }
 );
 
-/** 顶栏与微信胶囊对齐：paddingTop≈胶囊 top，行高≈胶囊高，右侧预留胶囊宽度 */
-function readCapsuleLayout() {
-  let paddingTop = 0;
-  let rowHeight = 0;
-  let sideMin = 96;
-  try {
-    if (typeof uni.getMenuButtonBoundingClientRect === 'function') {
-      const menu = uni.getMenuButtonBoundingClientRect();
-      const winW = Number(readWindowInfo()?.windowWidth) || 375;
-      const top = Number(menu?.top) || 0;
-      const height = Number(menu?.height) || 0;
-      const left = Number(menu?.left) || 0;
-      if (top > 0) paddingTop = Math.ceil(top);
-      if (height > 0) rowHeight = Math.ceil(height);
-      if (left > 0) sideMin = Math.max(44, Math.ceil(winW - left + 8));
-    }
-  } catch {
-    /* fall through */
-  }
-  if (paddingTop < 20) {
-    try {
-      paddingTop = getStatusBarPadPx();
-    } catch {
-      paddingTop = 44;
-    }
-  }
-  if (paddingTop < 20) paddingTop = 44;
-  if (rowHeight < 28) rowHeight = 32;
-  return {
-    paddingTop: paddingTop + 'px',
-    rowHeight: rowHeight + 'px',
-    sideMin: sideMin + 'px'
-  };
-}
+/**
+ * 支付宝原生标题栏的「返回」按钮**始终展示且不支持隐藏**（官方《导航栏使用须知》：
+ * 返回 = 展示规则「始终展示」/ 去除或隐藏「不支持」；仅「返回首页」可用 my.hideBackHome 去掉）。
+ * 页面再自绘一个就会出现「白色原生键 + 深色自绘键」斜向叠加（2026-12-05 用户实测多页复现），
+ * 故支付宝端只保留原生键；仍渲染空的 .app-nav-back 占位，维持标题居中所需的左侧留白。
+ */
+let nativeBack = false;
+// #ifdef MP-ALIPAY
+nativeBack = true;
+// #endif
 
-const layout = readCapsuleLayout();
+const nav = readNavMetrics();
+
+/** 文档流里的占位：顶栏在小程序端固定定位后，由它顶出等高的空间，页面内容不下坠也不上窜 */
+const holderStyle = { height: `${nav.total}px` };
 
 const wrapStyle = computed(() => ({
   background: props.bg,
   color: props.color,
-  paddingTop: layout.paddingTop,
+  paddingTop: `${nav.paddingTop}px`,
   boxSizing: 'border-box' as const,
-  width: '100%',
-  flexShrink: 0
+  width: '100%'
 }));
 
 const rowStyle = computed(() => ({
-  height: layout.rowHeight
+  height: `${nav.rowHeight}px`
 }));
 
-const sidePad = layout.sideMin;
+const sidePad = `${nav.sideMin}px`;
 
 /**
  * 标题两侧留白**必须等宽**：标题是 absolute left:0/right:0 + text-align:center，
@@ -116,10 +96,7 @@ const sidePad = layout.sideMin;
  * sidePad（胶囊避让≈90~102px），标题被整体推左 ≈25px，各页面标题表现为「不居中」。
  * 取两侧较大者做等宽留白，既不压胶囊也不偏左。
  */
-const titlePad = computed(() => {
-  const reserve = Math.max(52, Math.ceil(Number.parseFloat(layout.sideMin) || 0));
-  return `${reserve}px`;
-});
+const titlePad = computed(() => `${Math.max(52, nav.sideMin)}px`);
 
 function onBack() {
   navigateBackOrHome(props.homeUrl);
@@ -134,6 +111,10 @@ export default {
 </script>
 
 <style scoped>
+.app-nav-holder {
+  width: 100%;
+  flex-shrink: 0;
+}
 .app-nav {
   position: relative;
   z-index: 20;
@@ -146,6 +127,26 @@ export default {
   color: #ffffff;
   border-bottom: 1rpx solid rgba(255, 255, 255, 0.12);
 }
+/*
+ * 小程序端顶栏固定在视口顶部（自定义导航栏的通行做法：fixed + 等高占位 .app-nav-holder）。
+ * 原先的 position: relative 让顶栏随页面一起滚走：长页滚动后正文穿进状态栏与胶囊区，
+ * 标题被裁、返回键被顶出屏幕（2026-12-05 UI 审查 P0，两端 55 页共用本组件）。
+ * H5 保持文档流：桌面端「手机框」模式下 fixed 会相对浏览器窗口而不是手机框定位。
+ */
+/* #ifndef H5 */
+.app-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+/* #endif */
+/* #ifdef H5 */
+.app-nav-holder {
+  /* H5 顶栏留在文档流里（见上），自身已占位，外层不再占高 */
+  display: contents;
+}
+/* #endif */
 .app-nav-row {
   position: relative;
   padding: 0 8px;

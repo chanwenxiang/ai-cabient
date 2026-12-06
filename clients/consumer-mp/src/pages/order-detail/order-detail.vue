@@ -5,9 +5,23 @@
       <view v-if="loading && !order" class="loading"
         ><text>{{ UI_COPY.loading }}</text></view
       >
+      <!-- 与审核详情/公告详情同一套错误态（共享 error-state）：缺订单编号 / 服务端 404 是入口问题，
+           重试读的还是同一个参数 ⇒ 必然再失败，不给「重试」，给能走通的动作（MA-501 同族判据）。 -->
       <view v-else-if="error && !order" class="error">
-        <text>{{ error }}</text>
-        <app-button variant="outline" style="margin-top: 24rpx" label="重试" @click="reload" />
+        <error-state
+          :title="error"
+          :hint="errorHint"
+          :show-retry="!loadNotFound"
+          :retrying="loading"
+          @retry="reload"
+        >
+          <app-button
+            v-if="loadNotFound"
+            variant="outline"
+            label="返回订单列表"
+            @click="goOrders"
+          />
+        </error-state>
       </view>
       <view v-else-if="order">
         <view class="status-bar" :class="'status-' + (order?.status || '').toLowerCase()">
@@ -112,7 +126,7 @@
             class="info-row"
           >
             <text class="info-label">退款</text>
-            <text class="info-value"
+            <text class="info-value pos"
               >{{
                 displayLabel(
                   'order_status',
@@ -154,7 +168,7 @@
           />
           <app-button
             v-if="canRefund"
-            variant="danger"
+            variant="danger-outline"
             :disabled="refundLoading || disputeLoading"
             :label="refundDone ? displayLabel('order_status', 'REFUNDED') : '立即退款'"
             @click="openRefund"
@@ -461,6 +475,16 @@ const memberShownCents = computed(() => {
 });
 const loading = ref(true);
 const error = ref('');
+/**
+ * 入口问题分型（决定错误态给不给「重试」，MA-501 同族判据）：缺订单编号 / 服务端 404 时
+ * 重试读的还是同一个参数 ⇒ 不给「重试」，给「返回订单列表」。
+ */
+const loadNotFound = ref(false);
+const errorHint = computed(() =>
+  loadNotFound.value
+    ? '入口没有带订单编号，或该订单已不存在，请从订单列表重新进入'
+    : '请检查网络后重试'
+);
 const showDispute = ref(false);
 const refundMode = ref(false);
 const disputeReason = ref('');
@@ -548,7 +572,8 @@ async function bootstrap(opt?: Record<string, string | undefined>) {
   const nextId = resolveOrderId(opt);
   if (!nextId) {
     orderId.value = '';
-    error.value = '缺少订单编号';
+    error.value = '找不到这个订单';
+    loadNotFound.value = true;
     loading.value = false;
     return;
   }
@@ -656,13 +681,15 @@ async function loadPayChannels() {
 
 async function reload() {
   if (!orderId.value) {
-    error.value = '缺少订单编号';
+    error.value = '找不到这个订单';
+    loadNotFound.value = true;
     loading.value = false;
     return;
   }
   const seq = ++reloadSeq;
   if (!order.value) loading.value = true;
   error.value = '';
+  loadNotFound.value = false;
   try {
     const next = await consumerApi.getOrder(orderId.value);
     if (seq !== reloadSeq) return;
@@ -674,10 +701,18 @@ async function reload() {
     }
   } catch (e) {
     if (seq !== reloadSeq) return;
-    if (!order.value) error.value = e instanceof Error ? e.message : '加载失败';
+    if (!order.value) {
+      // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 订单不存在，重试必然再 404
+      loadNotFound.value = (e as { status?: number }).status === 404;
+      error.value = e instanceof Error ? e.message : '加载失败';
+    }
   } finally {
     if (seq === reloadSeq) loading.value = false;
   }
+}
+
+function goOrders() {
+  uni.switchTab({ url: '/pages/orders/orders' });
 }
 
 const statusIcon = computed(() => {
@@ -849,6 +884,12 @@ const payChannelText = computed(() => {
   return displayLabel('pay_channel', ch, '未知渠道');
 });
 
+/** 退款确认弹窗里复述的「支付方式」标签：字典解析不出（含 UNKNOWN）就不带括号，不写「未知」 */
+const refundRouteLabel = computed(() => {
+  const ch = order.value?.payChannel;
+  return ch && ch !== 'UNKNOWN' ? displayLabel('pay_channel', ch, '') : '';
+});
+
 /**
  * 是否展示微信支付分品牌标签（CB-067 规范 P11/P14）。
  * 🔴 仅 WECHAT 渠道——支付宝侧品牌体系不同，不得套用微信支付分 logo。
@@ -1010,7 +1051,15 @@ function orderRefundConfirmContent(
   restoreInventory: boolean | undefined,
   lineCount: number
 ): string {
-  return refundConfirmContent({ isPartial, restoreInventory, lineCount });
+  return refundConfirmContent({
+    isPartial,
+    restoreInventory,
+    lineCount,
+    // 全额退款额 = 服务端下发的当前净实付（与后端 waiveAndRefund 的 netCompletedCents 同源），前端不自算；
+    // 按行退款额由服务端按比例摊，这里不传（传 null）⇒ 文案不写金额
+    refundAmountCents: isPartial ? null : order.value?.totalAmountCents,
+    payChannelLabel: refundRouteLabel.value
+  });
 }
 
 async function submitRefund() {
@@ -1227,18 +1276,24 @@ function callSupport() {
   border-top: 1rpx solid var(--card-border);
   margin-top: 8rpx;
 }
+/*
+ * 金额用色（2026-12-05 用户拍板，CB-095）：合计与实付都用一级文字色，红色只留给真正的警示，
+ * 免得与同页的退款入口、「需要关注」提示抢同一个语义；实付是这页用户最该看清的数字，
+ * 用最大字号。原先是「合计红、实付青绿、实付反而更小」，层级倒置。
+ */
 .total-row.pay .total-amount {
-  color: var(--brand);
-  font-size: var(--font-size-h3);
+  color: var(--text-primary);
+  font-size: var(--font-size-display-sm);
 }
 .total-label {
   font-size: var(--font-size-md);
   font-weight: 600;
 }
 .total-amount {
-  font-size: var(--font-size-display-sm);
+  font-size: var(--font-size-h3);
   font-weight: 700;
-  color: var(--danger);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .discount-row {
   display: flex;
@@ -1265,6 +1320,11 @@ function callSupport() {
 .info-value {
   font-size: var(--font-size-body);
   color: var(--text-primary);
+}
+/* 回到用户手里的钱才是正向金额（CB-095） */
+.info-value.pos {
+  color: var(--color-pos);
+  font-weight: 600;
 }
 .mono {
   font-family: var(--app-font-mono);

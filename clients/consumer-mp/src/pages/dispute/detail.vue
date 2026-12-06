@@ -5,8 +5,18 @@
       ><text class="meta">{{ UI_COPY.loading }}</text></view
     >
     <view v-else-if="error && !ticket" class="state">
-      <text class="err">{{ error }}</text>
-      <app-button label="重试" @click="bootstrap" />
+      <!-- 与订单详情/公告详情同一套错误态（共享 error-state）：缺参数/未登录是入口问题，
+           重试读的还是同一个空参数 ⇒ 不给「重试」，给能走通的动作（MA-501 同族判据）。 -->
+      <error-state
+        :title="error"
+        :hint="errorHint"
+        :show-retry="!missingParam"
+        :retry-text="needLogin ? '去登录' : '重试'"
+        :retrying="loading"
+        @retry="bootstrap"
+      >
+        <app-button v-if="missingParam" variant="outline" label="返回订单列表" @click="goOrders" />
+      </error-state>
     </view>
     <empty-state
       v-else-if="!ticket"
@@ -53,11 +63,16 @@
       <view class="card">
         <text class="section-title">处理进度</text>
         <view v-for="(step, i) in timeline" :key="i" class="tl-row">
-          <view class="tl-dot" :class="{ done: step.done, current: step.current }" />
+          <view
+            class="tl-dot"
+            :class="{ done: step.done, current: step.current, overdue: step.overdue }"
+          />
           <view class="tl-copy">
             <text class="tl-title">{{ step.title }}</text>
             <text v-if="step.time" class="tl-time">{{ step.time }}</text>
-            <text v-if="step.detail" class="tl-detail">{{ step.detail }}</text>
+            <text v-if="step.detail" class="tl-detail" :class="{ overdue: step.overdue }">{{
+              step.detail
+            }}</text>
           </view>
         </view>
       </view>
@@ -96,7 +111,9 @@
             <text class="line-amt">{{ fmtLine(line) }}</text>
           </view>
         </view>
-        <view v-else class="empty-lines">本次未计费商品</view>
+        <!-- resolutionItems 为空时给一句完整说明：原文案「本次未计费商品」像小标题下面漏了内容，
+             读者会以为商品列表没渲染出来（2026-12-05 UI 审查）。不替用户推断金额，指向下方「最终扣款」。 -->
+        <text v-else class="empty-lines">本次审核结果没有商品明细，最终扣款以下方金额为准</text>
         <view class="bill-row">
           <text class="bill-label">最终扣款</text>
           <text class="bill-amount">{{ fmtMoney(ticket.billedAmountCents ?? 0) }}</text>
@@ -111,12 +128,26 @@
           label="返回订单列表"
           @click="goOrders"
         />
-        <text v-if="servicePhone" role="button" class="contact-link" @click="contactOps"
-          >联系客服 {{ servicePhone }}</text
+        <!-- 与订单详情「客服电话 ›」同一形态：可点行带箭头 + 链接色（原来是无任何点击标识的灰字）。
+             箭头类挂内层 text：热区门禁按「可点元素的每个类」计数，外层只留能量出 88rpx 的 .contact-link。 -->
+        <view
+          v-if="servicePhone"
+          role="button"
+          aria-label="联系客服"
+          class="contact-link"
+          @click="contactOps"
         >
-        <text v-if="supportEmail" role="button" class="contact-link" @click="copySupportEmail"
-          >邮箱 {{ supportEmail }}</text
+          <text class="app-link-chevron">联系客服 {{ servicePhone }}</text>
+        </view>
+        <view
+          v-if="supportEmail"
+          role="button"
+          aria-label="复制客服邮箱"
+          class="contact-link"
+          @click="copySupportEmail"
         >
+          <text class="app-link-chevron">邮箱 {{ supportEmail }}</text>
+        </view>
       </view>
     </view>
   </view>
@@ -149,6 +180,18 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const loading = ref(true);
 const error = ref('');
+/**
+ * 入口问题分型（决定错误态给不给「重试」，MA-501 同族判据）：
+ * - missingParam：入口没带审核单编号，重试读的还是空参数 ⇒ 不给重试，给「返回订单列表」；
+ * - needLogin：未登录，重试即重新走登录确认，按钮文案写「去登录」。
+ */
+const missingParam = ref(false);
+const needLogin = ref(false);
+const errorHint = computed(() => {
+  if (missingParam.value) return '入口没有带审核单编号，请从订单详情或消息中心重新进入';
+  if (needLogin.value) return '登录后即可查看审核进度';
+  return '请检查网络后重试';
+});
 const ticket = ref<DisputeTicketDto | null>(null);
 const sessionId = ref('');
 const ticketId = ref('');
@@ -175,6 +218,13 @@ function reviewStepDetail(t: NonNullable<typeof ticket.value>, resolved: boolean
   return '请耐心等待';
 }
 
+/** SLA 已超时且仍未见审核结论：时间线节点要给出警示色，不能只在副文案里写「已超时」三个字 */
+function reviewStepOverdue(t: NonNullable<typeof ticket.value>, resolved: boolean): boolean {
+  if (resolved) return false;
+  if ((t as { operatorNote?: string }).operatorNote) return false;
+  return !!(t as { slaOverdue?: boolean }).slaOverdue;
+}
+
 function closeStepTitle(status: string): string {
   const s = String(status || '').toUpperCase();
   if (s === 'RESOLVED' || s === 'CLOSED') {
@@ -194,7 +244,8 @@ const timeline = computed(() => {
       time: t.createdAt ? formatTime(t.createdAt) : '',
       detail: t.reason || '',
       done: true,
-      current: status === 'OPEN' || status === 'PENDING'
+      current: status === 'OPEN' || status === 'PENDING',
+      overdue: false
     },
     {
       title:
@@ -205,7 +256,8 @@ const timeline = computed(() => {
       time: t.resolvedAt ? formatTime(t.resolvedAt) : '',
       detail: reviewStepDetail(t, resolved),
       done: resolved,
-      current: !resolved
+      current: !resolved,
+      overdue: reviewStepOverdue(t, resolved)
     },
     {
       title: closeStepTitle(status),
@@ -219,7 +271,8 @@ const timeline = computed(() => {
           `最终扣款 ${fmtMoney(t.billedAmountCents ?? 0)}`
         : '结案后可在订单详情查看退款到账',
       done: resolved,
-      current: false
+      current: false,
+      overdue: false
     }
   ];
   return steps;
@@ -307,9 +360,7 @@ function disputeRedirectPath() {
 
 async function bootstrap() {
   if (!(await requireConsumerAuth('查看审核详情需先完成登录', disputeRedirectPath()))) {
-    loading.value = false;
-    error.value = '请先登录后查看审核详情';
-    ticket.value = null;
+    abortReload('请先登录后查看审核详情', 'auth');
     return;
   }
   await reload();
@@ -366,19 +417,21 @@ function findTicketInList(list: DisputeTicketDto[]): DisputeTicketDto | null {
   return null;
 }
 
-function abortReload(message: string) {
+function abortReload(message: string, kind?: 'param' | 'auth') {
   error.value = message;
   ticket.value = null;
   loading.value = false;
+  missingParam.value = kind === 'param';
+  needLogin.value = kind === 'auth';
 }
 
 function canReloadDispute(): boolean {
   if (!isConsumerLoggedIn()) {
-    abortReload('请先登录后查看审核详情');
+    abortReload('请先登录后查看审核详情', 'auth');
     return false;
   }
   if (!ticketId.value && !sessionId.value) {
-    abortReload('缺少审核单参数');
+    abortReload('找不到这张审核单', 'param');
     return false;
   }
   return true;
@@ -389,6 +442,8 @@ async function reload() {
   const seq = ++reloadSeq;
   if (!ticket.value) loading.value = true;
   error.value = '';
+  missingParam.value = false;
+  needLogin.value = false;
   try {
     const found = await consumerApi.getMyDispute({
       ticketId: ticketId.value || undefined,
@@ -518,11 +573,6 @@ function previewEvidence(img: FileAttachmentDto) {
 .meta {
   color: var(--text-subtle, #888);
 }
-.err {
-  display: block;
-  color: var(--color-danger);
-  margin-bottom: 24rpx;
-}
 .status-header {
   display: flex;
   align-items: center;
@@ -604,6 +654,11 @@ function previewEvidence(img: FileAttachmentDto) {
   background: var(--brand);
   box-shadow: 0 0 0 6rpx rgba(13, 148, 136, 0.15);
 }
+/* SLA 超时：节点与副文案一起转警示色，正常节点与超时节点一眼可分（不能只靠「已超时」三个字） */
+.tl-dot.overdue {
+  background: var(--warning);
+  box-shadow: 0 0 0 6rpx var(--warning-soft);
+}
 .tl-copy {
   flex: 1;
   min-width: 0;
@@ -621,6 +676,10 @@ function previewEvidence(img: FileAttachmentDto) {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: 1.4;
+}
+.tl-detail.overdue {
+  color: var(--warning);
+  font-weight: 600;
 }
 .section-title {
   display: block;
@@ -759,10 +818,13 @@ function previewEvidence(img: FileAttachmentDto) {
   opacity: 0.88;
 }
 .contact-link {
-  display: block;
-  text-align: center;
+  /* 可点行：链接色 + 箭头（app-link-chevron），热区纵向凑满 88rpx */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88rpx;
   padding: 12rpx 0 8rpx;
   font-size: var(--font-size-body);
-  color: var(--text-muted);
+  color: var(--color-link);
 }
 </style>
