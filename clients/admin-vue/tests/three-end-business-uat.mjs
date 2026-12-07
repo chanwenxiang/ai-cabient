@@ -363,9 +363,11 @@ async function main() {
 
     await page.goto(`${MERCHANT}/pages/orders/orders`, { waitUntil: 'domcontentloaded' });
     // 同上：商户端导航栏标题就是「柜机订单」⇒ 旧正则被外壳满足。改判内容容器 + 列表项。
+    // 列表行真类名是 `.wx-cell`（merchant-mp/src/pages/orders/orders.vue）；`.card` 是 UI 重设计
+    // 前的旧类名，订单页模板里已无元素带它（只剩 .card-* 子元素与死 CSS），取不到 ⇒ T-M02 恒红。
     const mOrders = await mpListPageState(page, {
       contentSel: '.page-body .filter-panel',
-      itemSel: '.page-body .card'
+      itemSel: '.page-body .wx-cell'
     });
     record('T-M02', '商户柜机订单', mOrders.ok, mOrders.detail, await shot(page, 'm02-orders'));
     mOrders.ok ? pass++ : fail++;

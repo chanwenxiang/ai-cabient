@@ -546,9 +546,11 @@ async function main() {
     );
     mOk ? pass++ : fail++;
     await page.goto(`${MERCHANT}/pages/orders/orders`, { waitUntil: 'domcontentloaded' });
+    // 列表行真类名是 `.wx-cell`（merchant-mp/src/pages/orders/orders.vue）；`.card` 是 UI 重设计前的
+    // 旧类名，订单页模板里已无元素带它（只剩 .card-* 子元素与死 CSS）⇒ 取不到，D-M02 恒红。
     const mSee = await mpListPageState(page, {
       contentSel: '.page-body .filter-panel',
-      itemSel: '.page-body .card'
+      itemSel: '.page-body .wx-cell'
     });
     record(
       'D-M02',
@@ -561,9 +563,10 @@ async function main() {
 
     await page.goto(`${MERCHANT}/pages/disputes/disputes`, { waitUntil: 'domcontentloaded' });
     // 该页没有 .filter-panel，内容分支由 `.tabs-pill` + 列表/空态/错误态共同界定
+    // 争议列表行同样是 `.wx-cell`（merchant-mp/src/pages/disputes/disputes.vue），不是 `.card`。
     const mDisp = await mpListPageState(page, {
       contentSel: '.page-body .tabs-pill',
-      itemSel: '.page-body .card'
+      itemSel: '.page-body .wx-cell'
     });
     record(
       'D-M03',

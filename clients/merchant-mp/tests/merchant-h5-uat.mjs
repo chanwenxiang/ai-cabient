@@ -933,8 +933,12 @@ async function main() {
     await gotoPath(page, '/pages/disputes/disputes');
     await page.waitForTimeout(1500);
     text = await bodyText(page);
+    // 争议列表行真类名是 `.wx-cell`（merchant-mp/src/pages/disputes/disputes.vue 的
+    // `<view v-for … class="wx-cell">`）；`.card` 是 UI 重设计前的旧类名，该页只有
+    // `.card-head/.card-title…` 这类子元素，`.card` 本身已无元素 ⇒ 旧判据恒判「无争议卡」，
+    // 于是这条用例在有数据的库上也永远 SKIP（结构性假绿）。只认真类名。
     const hasDisputeCard = await page.evaluate(() => {
-      const cards = document.querySelectorAll('.card');
+      const cards = document.querySelectorAll('.wx-cell');
       for (const card of cards) {
         const t = (card.textContent || '').trim();
         if (t && !/暂无待处理争议|用户申诉/.test(t)) return true;
@@ -945,7 +949,7 @@ async function main() {
       record('M-10d', '争议详情抽屉', '功能', 'SKIP', '当前无待处理争议单', null);
     } else {
       const clickedDispute = await page.evaluate(() => {
-        const cards = document.querySelectorAll('.card');
+        const cards = document.querySelectorAll('.wx-cell');
         for (const card of cards) {
           const t = (card.textContent || '').trim();
           if (t && !/暂无待处理争议|用户申诉/.test(t)) {
