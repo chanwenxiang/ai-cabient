@@ -84,6 +84,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # 2026-12-06 read_only 根文件系统：JVM 只写 /app/logs（文件日志 + HeapDumpPath）与 /tmp。
+    # /app/logs 必须是持久卷而非 tmpfs —— 重启后日志与堆转储不能丢（MA-446 同源结论）。
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
     # 默认同机单副本；多实例见 infra/docker-compose.ha.yml + docs/HIGH_AVAILABILITY.md
     # （定时任务已 Redis 选举，Flyway 有 PG advisory lock，可 --scale trade-service=2）
     build:
@@ -275,6 +280,8 @@ services:
       XXL_JOB_EXECUTOR_PORT: ${XXL_JOB_EXECUTOR_PORT:-9999}
     volumes:
       - ./certs/alipay:/etc/aicabinet/alipay:ro
+      # read_only 必需：文件日志与 HeapDumpPath 都落这里，且必须持久（重启不丢）
+      - trade-logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -301,6 +308,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # 2026-12-06 read_only：同 trade-service，日志卷 + /tmp tmpfs。
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
     build:
       context: ..
       dockerfile: infra/docker/device-service.Dockerfile
@@ -323,6 +334,11 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:-devredis}
+    volumes:
+      - device-logs:/app/logs
+      # dockerfile 里另有 mkdir -p /app/data/mqtt-paho（Paho 持久化）——read_only 下必须也是卷，
+      # 否则 MQTT 会话状态无法落盘（会静默退化为内存态）。
+      - device-data:/app/data
     depends_on:
       emqx:
         condition: service_started
@@ -350,6 +366,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # 2026-12-06 read_only：同 trade-service（JVM 日志 /app/logs + /tmp）。
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
     build:
       context: ..
       dockerfile: Dockerfile.java-service
@@ -376,6 +396,8 @@ services:
       JIANGYI_OSS_BUCKET: ${JIANGYI_OSS_BUCKET:-ai-cabinet-by}
       JIANGYI_OSS_DIR_NAME: ${JIANGYI_OSS_DIR_NAME:-jiangyi-video/}
       JIANGYI_OSS_SESSION_SECONDS: ${JIANGYI_OSS_SESSION_SECONDS:-900}
+    volumes:
+      - jiangyi-logs:/app/logs
     depends_on:
       trade-lb:
         condition: service_healthy
@@ -413,8 +435,14 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # 2026-12-06 read_only：haproxy 需写 pid/socket（/run）与运行时状态（/var/lib/haproxy）。
+    # /run 必须 mode=1777 —— 容器以非 root（haproxy 用户）运行，tmpfs 默认 755 实测 /run/probe Permission denied。
+    read_only: true
+    tmpfs:
+      - /run:size=8m,mode=1777
     volumes:
       - ./gateway/trade-lb.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - haproxy-lib:/var/lib/haproxy
     depends_on:
       trade-service:
         condition: service_healthy
@@ -447,6 +475,16 @@ services:
       - SETUID
       - SETGID
       - NET_BIND_SERVICE
+    # 2026-12-06 read_only：nginx 运行时目录必须可写。
+    # 🔴 2026-12-07 实测更正：nginx:alpine 的 /var/log/nginx/access.log、error.log 是 → /dev/stdout、
+    #   /dev/stderr 的**符号链接**，日志本就走容器 stdout（json-file → promtail docker_sd 采集），不落文件；
+    #   nginx-logs 卷只是把镜像里这两个链接原样复制进空卷，将来真改文件日志时才有落点（用 tmpfs 会丢）。
+    #   真正致命的是 cache：缺可写落点直接 `mkdir() "/var/cache/nginx/client_temp" failed (30: Read-only
+    #   file system)` 退出（minio-proxy 同款实测复现）。
+    # cache 由 master 启动时 chown 给 worker（uid 101）——保留上面 4 项 cap 正是为这一步。
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
     volumes:
       - ./gateway/nginx.compose.conf:/etc/nginx/conf.d/default.conf:ro
       # M12：/devops/grafana/ 网关层 HTTP Basic。
@@ -456,6 +494,10 @@ services:
       # （infra/.env）本地生成。生产起栈前必须先跑该脚本——缺文件时 compose 会把
       # 挂载源建成目录致 nginx 启动失败（fail-loud，属预期护栏）。
       - ./gateway/grafana.htpasswd:/etc/nginx/grafana.htpasswd:ro
+      # read_only 必需：cache 供 worker chown/setuid（缺则 emerg 退出）、run 存 pid；logs 见上（实为 stdout 符号链接落点）
+      - nginx-cache:/var/cache/nginx
+      - nginx-run:/var/run
+      - nginx-logs:/var/log/nginx
     depends_on:
       trade-lb:
         condition: service_healthy
@@ -470,11 +512,35 @@ services:
         max-size: "50m"
         max-file: "3"
 
+  # 2026-12-07 read_only：minio-proxy 与 gateway 同为 nginx:alpine，同样必须给 cache/run 可写落点，
+  # 否则 `mkdir() "/var/cache/nginx/client_temp" failed (30: Read-only file system)` 直接退出（已实测复现）。
+  # 它是纯反代，cache/run 都只是临时态 ⇒ 用 tmpfs（不必持久），/var/log/nginx 的 stdout 符号链接不受影响。
+  # 注意：基础层未给本服务 cap_drop，nginx master 仍需 CHOWN/SETUID/SETGID 把 cache 交给 worker；
+  # 若将来给 minio-proxy 也 drop ALL，必须像 gateway 一样补回这 4 项，否则同样起不来。
+  minio-proxy:
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+      - /var/cache/nginx:size=32m
+      - /var/run:size=4m
+
+  # 2026-12-07 read_only：grafana 数据落 grafana-data 卷（/var/lib/grafana，含 grafana.db/plugins），
+  # /tmp 走 tmpfs，provisioning 本就是只读挂载。实测 10.4.0：起服健康 200，无只读报错。
+  # 日志里那两条 provisioning/plugins、notifiers 目录不存在属镜像自带噪音，与 read_only 无关。
+  grafana:
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+
   prometheus:
     # P3-r19-14（2026-11-12）：补单容器内存上限，防一个服务吃满宿主。
     mem_limit: ${PROMETHEUS_MEM_LIMIT:-512m}
     stop_grace_period: 30s
     restart: unless-stopped
+    # 2026-12-06 read_only：数据落 prometheus-data 卷，/tmp 走 tmpfs。
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
     volumes:
       - ./monitoring/prometheus.compose.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
@@ -504,6 +570,12 @@ services:
       PORT: "8098"
       FEISHU_WEBHOOK_URL: ${FEISHU_WEBHOOK_URL:-}
       FEISHU_SIGN_SECRET: ${FEISHU_SIGN_SECRET:-}
+      # read_only 下 Python 不能写 __pycache__ 到 /app，直接禁掉字节码缓存
+      PYTHONDONTWRITEBYTECODE: "1"
+    # 2026-12-06 read_only：脚本只读挂载，仅需 /tmp 可写。
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
     volumes:
       - "./monitoring/feishu-relay.py:/app/feishu-relay.py:ro"
     ports: ["127.0.0.1:${FEISHU_RELAY_PORT:-18098}:8098"]
@@ -569,3 +641,24 @@ services:
       - "./monitoring/alertmanager.email.yml:/etc/alertmanager/alertmanager.yml.tpl:ro"
       - "./monitoring/email.tmpl:/etc/alertmanager/email.tmpl:ro"
     ports: ["127.0.0.1:${ALERTMANAGER_PORT:-19093}:9093"]
+
+# 2026-12-06 read_only 加固新增的命名卷：JVM 日志三件 + nginx 运行时三件 + haproxy 状态一件。
+# 日志卷刻意用命名卷而非 tmpfs —— 重启后日志与堆转储必须保留（promtail 走 docker_sd 读容器日志，
+# 文件日志本身是排障与堆分析的唯一残留物）。
+# 🔴 卷属主坑（2026-12-07 实测）：新建命名卷默认 root:root 755，而 JVM 以非 root（app）运行。
+#   只有「镜像里该目录已存在且属主是 app」时，Docker 才会在建卷时把属主一起复制进去
+#   （trade-logs 实测 uid 100:101 = app，可写）。镜像没预建该目录时新卷是 root:root ⇒
+#   device-service 直接 `IllegalStateException: failed to create MQTT persistence dir data/mqtt-paho/publisher`
+#   退出；jiangyi-gateway 的 /app/logs 报 Permission denied（两者均已实测复现并修复）。
+#   故：① 三个 JVM Dockerfile 必须预建 /app/logs（device 另加 /app/data/mqtt-paho）——已补齐；
+#   ② 升级前已存在的卷若属主是 root，一次性纠正：
+#      docker run --rm -v <卷名>:/l alpine chown -R <uid>:<gid> /l
+volumes:
+  trade-logs:
+  device-logs:
+  device-data:
+  jiangyi-logs:
+  nginx-cache:
+  nginx-run:
+  nginx-logs:
+  haproxy-lib:

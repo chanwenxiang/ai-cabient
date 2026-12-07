@@ -13,7 +13,11 @@ ENV TZ=Asia/Shanghai
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo "$TZ" > /etc/timezone
 WORKDIR /app
 # 审计 P3：非 root 运行（对齐 infra/docker/*.Dockerfile 的 USER app 约定）
+# read_only 加固（2026-12-07）：必须预建 /app/logs —— compose 给本镜像系列挂了命名卷 /app/logs，
+# 而新建命名卷默认 root:root 755；只有镜像里该目录已存在，Docker 建卷时才连属主一起复制（app:app）。
+# 缺这一步时非 root 的 JVM 写堆转储/文件日志直接 Permission denied（jiangyi-gateway 实测复现）。
 RUN useradd --system --create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /app/logs \
     && chown -R app:app /app
 COPY --from=build --chown=app:app /workspace/${MODULE}/target/*.jar /app/app.jar
 EXPOSE 8080

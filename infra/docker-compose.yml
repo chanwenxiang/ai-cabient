@@ -111,8 +111,12 @@ services:
       - minio-internal
     volumes:
       - miniodata:/data
+# 🔴 2026-12-07 修正：镜像（minio/minio@14cea49…）**不含 wget**，原写法
+    #   `wget -q -O - …` 恒报 `wget: command not found` ⇒ 健康检查永久 unhealthy（实测失败 44 次），
+    #   而服务本身是好的（经 minio-proxy 打 19000/minio/health/live 返 200）。镜像内有 curl（/usr/bin/curl），
+    #   与 docker-compose.prod-server.yml 的写法保持一致。
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:9000/minio/health/live || exit 1"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
       interval: 10s
       timeout: 5s
       retries: 10
