@@ -6410,6 +6410,10 @@
     {
       "commit": "d19fe62b",
       "why": "CI 红灯修复：修复批白名单补登 b03bc656/9a81a7da/f14c505a + UAT 种子订单补 inventory_deducted 以满足 V271 约束（后者致 e2e-h5 Flyway 迁移失败）：缺陷直修与门禁自身修复，无审计条目号可对账，故入白名单带理由"
+    },
+    {
+      "commit": "21312ebe",
+      "why": "商户 H5 订单列表 UAT 的 M-10b 选择器过期（.card → .wx-cell）：种子补上 2 条 UAT 订单后由 SKIP 翻成 FAIL，属用例假红直修，无审计条目号可对账，故入白名单带理由"
     }
   ]
 }
