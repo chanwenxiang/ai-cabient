@@ -233,30 +233,59 @@ async function dismissPrivacyConsent(page) {
 }
 
 async function merchantLogin(page) {
-  // 商户端：密码登录，无图形验证码
-  await page.goto(`${MERCHANT}/pages/login/login`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(700);
-  await dismissPrivacyConsent(page);
-  const phone = page
-    .locator('[data-testid="login-phone"] input, [data-testid="login-phone"] .uni-input-input')
-    .first();
-  const pwd = page
-    .locator(
-      '[data-testid="login-password"] input, [data-testid="login-password"] .uni-input-input'
-    )
-    .first();
-  await phone.click();
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.type('13800138001', { delay: 20 });
-  await pwd.click();
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.type('123456', { delay: 20 });
-  await page.locator('[data-testid="login-submit"]').first().click();
-  await page.waitForTimeout(2200);
-  return !!(await page.evaluate(
-    () =>
-      localStorage.getItem('merchant_token') || localStorage.getItem('merchant_cookie_auth') || ''
-  ));
+  // 商户端：密码登录，无图形验证码。
+  // CI 实测（run 47745427136 的第 19 步）：D-M01 恒 fail，随后 D-M02/D-M03 因未登录一起红。
+  // 同一时段 three-end-business-uat 的 T-M01（同账号同密码）是绿的，差别只在时序：
+  // 本函数用固定 700ms 就把按键打进**可能还没挂载**的表单、点击还没出现的隐私弹窗，
+  // 提交前也不再等（business 版是 800ms + 提交前 400ms）。
+  // 因此不再赌固定 sleep：① 等表单真的可见；② 弹窗/提交各处理一次；③ 轮询登录态标记；
+  // ④ 失败重试一次，并把 URL + 页面文案带回，避免下次只看到「fail」两个字。
+  let diag = '';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await page.goto(`${MERCHANT}/pages/login/login`, { waitUntil: 'domcontentloaded' });
+    await dismissPrivacyConsent(page);
+    const phone = page
+      .locator('[data-testid="login-phone"] input, [data-testid="login-phone"] .uni-input-input')
+      .first();
+    const pwd = page
+      .locator(
+        '[data-testid="login-password"] input, [data-testid="login-password"] .uni-input-input'
+      )
+      .first();
+    const mounted = await phone
+      .waitFor({ state: 'visible', timeout: 12000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!mounted) {
+      diag = `attempt${attempt}: 登录表单 12s 内未挂载 url=${page.url()}`;
+      continue;
+    }
+    await dismissPrivacyConsent(page);
+    await phone.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('13800138001', { delay: 20 });
+    await pwd.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('123456', { delay: 20 });
+    await page.waitForTimeout(400);
+    await page.locator('[data-testid="login-submit"]').first().click();
+    // 商户 H5 走 HttpOnly Cookie，localStorage 里只有 merchant_cookie_auth 标记（没有 JWT）
+    const ok = await page
+      .waitForFunction(
+        () =>
+          !!(
+            localStorage.getItem('merchant_token') || localStorage.getItem('merchant_cookie_auth')
+          ),
+        null,
+        { timeout: 6000 }
+      )
+      .then(() => true)
+      .catch(() => false);
+    if (ok) return { ok: true, detail: attempt === 1 ? 'ok' : `ok（第 ${attempt} 次尝试）` };
+    const seen = (await bodyText(page)).split('\n').filter(Boolean).slice(0, 5).join(' | ');
+    diag = `attempt${attempt}: url=${page.url()} body=${seen}`.slice(0, 240);
+  }
+  return { ok: false, detail: diag || 'fail' };
 }
 
 /**
@@ -536,12 +565,13 @@ async function main() {
     cSee.ok ? pass++ : fail++;
 
     // —— 商户（无图形验证码）——
-    const mOk = await merchantLogin(page);
+    const mLogin = await merchantLogin(page);
+    const mOk = mLogin.ok;
     record(
       'D-M01',
       '商户登录（密码，无图形码）',
       mOk,
-      mOk ? 'ok' : 'fail',
+      mLogin.detail,
       await shot(page, '07-merchant-login')
     );
     mOk ? pass++ : fail++;
