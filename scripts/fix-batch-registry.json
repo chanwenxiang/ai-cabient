@@ -6406,6 +6406,10 @@
     {
       "commit": "f14c505a",
       "why": "容器 read_only 根文件系统加固 9 服务 + minio healthcheck 修复（镜像内无 wget 致健康检查恒 unhealthy）：运维加固与缺陷直修，非审计报告批次条目，无条目号可对账，故入白名单带理由"
+    },
+    {
+      "commit": "d19fe62b",
+      "why": "CI 红灯修复：修复批白名单补登 b03bc656/9a81a7da/f14c505a + UAT 种子订单补 inventory_deducted 以满足 V271 约束（后者致 e2e-h5 Flyway 迁移失败）：缺陷直修与门禁自身修复，无审计条目号可对账，故入白名单带理由"
     }
   ]
 }
