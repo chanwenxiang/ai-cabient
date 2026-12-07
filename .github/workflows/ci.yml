@@ -925,6 +925,10 @@ jobs:
       # 未配来源白名单 ⇒ demo/ensure 等 /internal/** 全 403，TC-RPT-002 等「填柜机编号」
       # 用例连锁失败。CI 单机自环回调，显式开 allow-any-source 逃生阀。
       INTERNAL_API_ALLOW_ANY_SOURCE: 'true'
+      # 争议 UAT 夹具（db/seed/R__seed_dispute_uat_fixture.sql）只在 seed_env=uat 时写入：
+      # 设 uat 后 CI 空库启动即带上 OPEN/终态争议种子；其余 IN('local','dev','uat') 的演示种子
+      # 同样生效（与默认 local 无行为差异）。测试 profile 未设该值 ⇒ 默认 local ⇒ 夹具不落测试库。
+      SEED_ENV: 'uat'
       # 已知失败基线（ratchet）。首次接入取本地实测值；若 CI 数据导致偏差请据实校准，
       # 但只允许下调（修复）或平级调整（环境差异），不允许为了变绿而上调。
       # 2026-09-16：consumer 5 → 4 → **0**。第二批假红/假绿的根因逐个挖掉之后归零：
@@ -1145,8 +1149,9 @@ jobs:
       #     PENDING_APPROVAL），node2 的 assignee **硬编码 100000007**（即 V116 的财务）。
       #     CI 空库按 116 < 254 顺序执行 ⇒ FK 成立（本机库因主键段被外部重排而缺该 ID，
       #     所以才需要手工重放 —— 那是本机特有，不是 CI 问题）。
-      # 守卫：application.yml:43 `seed_env: ${SEED_ENV:local}`，CI 未设 SEED_ENV ⇒ 落 local ⇒
-      #      守卫放行（只有 application-prod.yml:21 置 none 才跳过 V254 的写语句）。
+      # 守卫：application.yml:43 `seed_env: ${SEED_ENV:local}`。本 job 已设 `SEED_ENV: uat`
+      #      （争议夹具需要），仍属各演示种子的放行集合 IN('local','dev','uat') ⇒ 行为与 local 一致；
+      #      只有 application-prod.yml:21 置 none 才跳过 V254 的写语句。
       #
       # 🔴 这三个脚本**不读 UAT_MAX_FAIL**（`exit(fail>0?1:0)` 纯零容忍），与 H5 套件形态不同
       #    ⇒ 不给基线，非 0 即红。注意 role-regression / batch-imp 的 summary `total` =
@@ -1186,6 +1191,11 @@ jobs:
       #    exit 3 把「崩溃」与「环境未就绪」分开。
       - name: Imp dispute copy UAT
         shell: bash
+        # 夹具工单号（db/seed/R__seed_dispute_uat_fixture.sql）：显式指定可避免在其它
+        # 演示工单存在时挑到不同样本，导致断言口径随库漂移。
+        env:
+          DEMO_DISPUTE_TICKET_BILLED: '9000000000000000102'
+          DEMO_DISPUTE_TICKET_REFUND: '9000000000000000103'
         run: |
           set -uo pipefail
           set +e
@@ -1196,26 +1206,28 @@ jobs:
             exit 0
           fi
           if [ "$code" -eq 2 ]; then
-            echo '::warning::imp-dispute-copy UAT 本次 0 条断言（环境未就绪 exit 2 早退：消费者登录未落 token 或 /api/v2/disputes/mine 不可用）。「步骤绿」≠「争议文案被验证过」。'
+            echo '::warning::imp-dispute-copy UAT 本次 0 条断言（环境未就绪 exit 2 早退：消费者登录未落 token 或 /api/v2/disputes/mine 不可用）。争议种子本应由 db/seed/R__seed_dispute_uat_fixture.sql（SEED_ENV=uat）提供 —— 出现本告警说明夹具未生效。「步骤绿」≠「争议文案被验证过」。'
             exit 0
           fi
           exit 1
         working-directory: clients/consumer-mp
 
-      # 前置：scripts/create-open-dispute.ps1 生成种子 —— 它必须走 MQTT 模拟购物链路
-      # （模拟器 + EMQX + 端侧识别上报/低置信度）造出一条 DISPUTED 会话，争议单才有处可挂。
-      # 🔴 本行此前写「Linux 下等价地由后端接口建单」，**那是假的**（2026-09-20 取证）：
-      #    不存在能造 shopping_session 的产品接口 —— /internal/v1/demo/ensure 只补主数据
-      #    （SKU/设备/槽位/仓库/用户），而消费者建争议单 POST /api/v2/disputes 要求会话已处于
-      #    COMPLETED/DISPUTED（DisputeService.java:206），Flyway 也没有任何种子写
-      #    shopping_session/orders。所以 CI 里这条路**无解**，不是「没接线」。
-      # 结论：本步骤在 CI 中**必然 0 断言**（种子缺失 → exit 2 → 降级）。这不是回归，
-      #    但**不能静默**：退出前显式声明「本次 0 断言」，否则绿色步骤会让人误以为争议 UI
-      #    被测过（下面的 warning 注解即为此）。
+      # 前置：争议种子由 Flyway 可重复种子 `db/seed/R__seed_dispute_uat_fixture.sql` 提供
+      # （后端启动时自动应用；固定 session 9000000000000000001 / ticket 9000000000000000101）。
+      # 🔴 历史（2026-12-06 前）：CI 靠 `scripts/create-open-dispute.ps1` 走 MQTT 模拟购物链路造种；
+      #    CI 没有模拟器/EMQX，云端识别引擎退役后也没有等价 REST 路径，Flyway 当时也没有任何种子写
+      #    shopping_session/orders ⇒ 本步骤曾长期 exit 2 → warning → **一条用例都不跑**。
+      # 现在改为**DB 夹具直插**：会话（DISPUTED）+ 工单（OPEN）由 SQL 落库，不再依赖 MQTT。
+      # OPEN_DISPUTE_TICKET/OPEN_DISPUTE_SESSION 是夹具固定单号；UAT 读不到时仍 exit 2 → warning
+      # （保持「环境未就绪」与「真回归」的区分，不伪造通过）。
       # M17：不再 continue-on-error 无条件吞失败；改为失败后重试 1 次（共 2 次，留间隔等环境就绪），
       # 真实回归（非环境类失败）最终仍会让 job 变红。
       - name: Three-end dispute UAT
         shell: bash
+        env:
+          # 与 db/seed/R__seed_dispute_uat_fixture.sql 保持一致（D-A04 会消耗该 OPEN 工单）
+          OPEN_DISPUTE_TICKET: '9000000000000000101'
+          OPEN_DISPUTE_SESSION: '9000000000000000001'
         run: |
           set -uo pipefail
           max=2
@@ -1242,7 +1254,7 @@ jobs:
             sleep 15
           done
           if [ "$final" -eq 2 ]; then
-            echo '::warning::dispute UAT 本次 0 条断言（种子缺失 → exit 2 早退，一条用例都没跑）：CI 缺 .tmp/open-dispute.json 种子链路（模拟器+MQTT 关门后无端侧识别结果 → fail-closed 占位转人工；云端识别引擎已退役，仓内无等价 REST 路径，见本步骤注释）。「步骤绿」≠「争议 UI 被验证过」。真实回归请本地跑 create-open-dispute.ps1 + 本 UAT。'
+            echo '::warning::dispute UAT 本次 0 条断言（种子缺失 → exit 2 早退，一条用例都没跑）：OPEN_DISPUTE_TICKET/OPEN_DISPUTE_SESSION 未设置或夹具未落库（db/seed/R__seed_dispute_uat_fixture.sql，需 SEED_ENV=uat）。「步骤绿」≠「争议 UI 被验证过」。'
             exit 0
           fi
           exit 1

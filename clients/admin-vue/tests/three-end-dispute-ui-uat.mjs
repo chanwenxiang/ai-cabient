@@ -320,15 +320,32 @@ async function checkCheckboxByLabel(page, label) {
 }
 
 async function main() {
-  if (!fs.existsSync(DISPUTE_FILE)) {
-    console.error(`缺少 ${DISPUTE_FILE}，请先运行: .\\scripts\\create-open-dispute.ps1`);
-    process.exit(2);
+  // 种子来源（按优先级）：
+  //   ① OPEN_DISPUTE_TICKET / OPEN_DISPUTE_SESSION —— CI 直接用 DB 夹具
+  //      (`db/seed/R__seed_dispute_uat_fixture.sql`) 的固定单号，不依赖被 .gitignore 的
+  //      `.tmp/open-dispute.json`（CI 里永远不存在，旧行为导致 exit 2 → 0 断言）。
+  //   ② `.tmp/open-dispute.json` —— 本机既有链路（create-open-dispute.ps1 / AUTOSEED）。
+  // 两者都没有才 exit 2（环境未就绪），不伪造通过。
+  const envTicketId = String(process.env.OPEN_DISPUTE_TICKET || '').trim();
+  const envSessionId = String(process.env.OPEN_DISPUTE_SESSION || '').trim();
+  let ticketId = envTicketId;
+  let sessionId = envSessionId;
+  if (fs.existsSync(DISPUTE_FILE)) {
+    try {
+      const dispute = JSON.parse(fs.readFileSync(DISPUTE_FILE, 'utf8').replace(/^\uFEFF/, ''));
+      if (!ticketId) ticketId = String(dispute.ticketId || '');
+      if (!sessionId) sessionId = String(dispute.sessionId || '');
+    } catch (e) {
+      console.error(`${DISPUTE_FILE} 解析失败：${e}`);
+      process.exit(2);
+    }
   }
-  const dispute = JSON.parse(fs.readFileSync(DISPUTE_FILE, 'utf8').replace(/^\uFEFF/, ''));
-  let ticketId = String(dispute.ticketId || '');
-  let sessionId = String(dispute.sessionId || '');
   if (!ticketId || !sessionId) {
-    console.error('open-dispute.json 缺少 ticketId/sessionId');
+    console.error(
+      `缺少 OPEN 争议种子：请设置 OPEN_DISPUTE_TICKET/OPEN_DISPUTE_SESSION`
+        + `（CI 由 db/seed/R__seed_dispute_uat_fixture.sql 提供），`
+        + `或本机运行 .\\scripts\\create-open-dispute.ps1 生成 ${DISPUTE_FILE}`
+    );
     process.exit(2);
   }
   console.log(`Using OPEN dispute ticket=${ticketId} session=${sessionId}`);
