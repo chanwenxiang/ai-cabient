@@ -592,20 +592,25 @@ async function main() {
     mSee.ok ? pass++ : fail++;
 
     await page.goto(`${MERCHANT}/pages/disputes/disputes`, { waitUntil: 'domcontentloaded' });
-    // 该页没有 .filter-panel，内容分支由 `.tabs-pill` + 列表/空态/错误态共同界定
-    // 争议列表行同样是 `.wx-cell`（merchant-mp/src/pages/disputes/disputes.vue），不是 `.card`。
+    // 该页**没有** `.filter-panel`，也没有 `.tabs-pill`：标签栏是共享组件 app-underline-tabs，
+    // 真实类名 `.wx-tabs/.wx-tab`，且渲染在 `.page-body` **外面**（`.tabs-pill` 全端只剩 App.vue
+    // 里的死 CSS 规则）⇒ 旧判据 `.page-body .tabs-pill` 恒 false，D-M03 结构上不可能 PASS。
+    // 新口径：内容容器 `.page-body` 可见 + 标签栏 `.wx-tabs` 有标签 + 「列表项 或 空态」二者之一成立。
+    // 注意 D-A04 已把工单结案，此处出现空态是正常结果（`mpListPageState` 把空态算作已落定），不是缺陷。
     const mDisp = await mpListPageState(page, {
-      contentSel: '.page-body .tabs-pill',
+      contentSel: '.page-body',
       itemSel: '.page-body .wx-cell'
     });
+    const mTabs = await page.evaluate(() => document.querySelectorAll('.wx-tabs .wx-tab').length);
+    const mDispOk = mDisp.ok && mTabs > 0;
     record(
       'D-M03',
       '商户争议页状态',
-      mDisp.ok,
-      mDisp.detail,
+      mDispOk,
+      `tabs=${mTabs} ${mDisp.detail}`,
       await shot(page, '09-merchant-disputes')
     );
-    mDisp.ok ? pass++ : fail++;
+    mDispOk ? pass++ : fail++;
   } finally {
     await browser.close();
   }
