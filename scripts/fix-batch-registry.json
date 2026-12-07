@@ -6394,6 +6394,18 @@
     {
       "commit": "03fcc2b7",
       "why": "preflight format:check 连续假红（2026-12-05）：check-admin-label-no-identifier.test.mjs 的探针写在 clients/admin-vue/src/views 直下，被 format:check 的 glob clients/**/*.vue 扫到，且探针写入/清理与 format:check 存在跨进程时序竞态，连续 3 次 preflight 在 format:check 挂掉。处置：探针挪到点开头子目录 .gate-probe/（prettier 默认不展开点目录，门禁 walk() 不跳点目录 ⇒ 判据仍落在真实扫描面 views 子树内，保真），test 自检 4 例全过 + prettier 全 glob 绿双向验证。纯测试基建修复，不属审计批次，故入白名单带理由"
+    },
+    {
+      "commit": "b03bc656",
+      "why": "CI 门禁自身修复（非审计条目）：read_only 批新加的 compose 覆盖块未重复 base 的 restart/stop_grace_period，触发 check-compose-restart / check-compose-stop-grace 红；另 UAT 脚本未过 prettier。均属门禁/CI 修复，无审计报告条目可对账，故入白名单带理由"
+    },
+    {
+      "commit": "9a81a7da",
+      "why": "小程序下拉刷新顶部白带修复（consumer pages/orders 与 merchant globalStyle 的 backgroundColorTop 由 #ffffff 改 #0d9488，各 1 行）：现场实测缺陷直修，非审计报告批次条目，无条目号可对账，故入白名单带理由"
+    },
+    {
+      "commit": "f14c505a",
+      "why": "容器 read_only 根文件系统加固 9 服务 + minio healthcheck 修复（镜像内无 wget 致健康检查恒 unhealthy）：运维加固与缺陷直修，非审计报告批次条目，无条目号可对账，故入白名单带理由"
     }
   ]
 }

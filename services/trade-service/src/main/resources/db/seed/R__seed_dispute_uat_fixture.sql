@@ -46,12 +46,16 @@ ON CONFLICT (session_id) DO NOTHING;
 INSERT INTO cabinet_order (
     order_id, session_id, user_id, device_id, device_name, merchant_id, merchant_name,
     total_amount_cents, paid_amount_cents, status, pay_channel, refunded_cents,
-    gross_amount_cents, created_at, updated_at
+    gross_amount_cents, inventory_deducted, created_at, updated_at
 )
+-- 🔴 inventory_deducted 必须 TRUE：V271 的 assert_cabinet_order_inventory_link() 对
+--   PAID / PARTIAL_REFUNDED 且存在明细行的订单强制要求 inventory_deducted=true，
+--   且只豁免 created_at < 2026-09-10（本夹具是 NOW()-10 天，不在豁免区间）。
+--   缺这一列曾致 CI e2e-h5 的 Flyway 迁移直接失败（提交时 CONSTRAINT TRIGGER 校验）。
 SELECT v.order_id, v.session_id, 10001, 'CAB-UAT-DISPUTE', 'UAT争议夹具柜机',
        'MCH-DEFAULT', '默认直营商户',
        v.total_cents, v.total_cents, v.status, 'BALANCE', v.refunded_cents,
-       v.total_cents, NOW() - INTERVAL '10 days', NOW()
+       v.total_cents, TRUE, NOW() - INTERVAL '10 days', NOW()
 FROM (VALUES
     ('9000000000000000201', '9000000000000000002', 350, 0,   'COMPLETED'),
     ('9000000000000000202', '9000000000000000003', 500, 200, 'PARTIAL_REFUNDED')

@@ -15,6 +15,7 @@
 - 2026-12-07（用户更正）：先前那条「给接手的人留提醒」属**其他会话**的交接内容，不必写进本仓库文档——该节已移除，只保留技术结论与取证。
 - 2026-12-07（用户）：**邮件与飞书告警都不需要**，保持不配；read_only 任务范围**不含**告警通道配置。
 - 2026-12-07（用户）：把 minio 的账号/密码改为 `cwx` / `cwx2000927..`（仅本地栈，写入 `infra/.env`，该文件已被 `.gitignore:43` 忽略）。
+- 2026-12-07（用户，10:58）：要求配置 gh 凭据（「本地好像存了」），以便直接读 Actions 日志定位剩余红灯。
 - 2026-12-07（用户，10:48）：「ci 红了」——已复现（gh 未认证，改本地跑同口径门禁）：① `check-compose-restart` 与 `check-compose-stop-grace` 均 rc=1，因为我新加的 `minio-proxy`/`grafana` 覆盖块只写了 read_only/tmpfs，**未重复 base 的 `restart`/`stop_grace_period`**（门禁按单文件逐服务判，不认 overlay 继承）；② `pnpm format:check` 在 `clients/admin-vue/tests/three-end-dispute-ui-uat.mjs` 报格式不合（prettier 只覆盖 clients/packages/scripts，docs/infra/services 已忽略）。修法：补齐两项声明 + prettier --write。
 - 2026-12-07（用户，10:43）：要求清掉 `ai-cabinet-uip0` 残留目录；**远程分支暂不删**（16 个远程已合入分支继续保留）。
 - 2026-12-07（用户，10:37）：要求「其他分支都合进 dev、删掉本地其他分支、提交推送」。已核查的事实：
@@ -64,6 +65,26 @@
   - ⚠️ **2026-12-07 用户拍板：两条告警通道都不配** → 告警通道不属本任务范围；alertmanager 会持续 `Restarting (2)`（fail-closed 设计使然）。要给栈留个干净状态，可 `docker compose … stop alertmanager` 或在非告警场景不启该服务；feishu-alert-relay 会一直 `unhealthy`（同一原因）。
 
 ## 关键证据及证据分析
+
+### CI 红灯修复（2026-12-07 10:52，提交 `b03bc656`）
+- 复现方式：`gh` 未认证（`gh auth login` 未完成），改**本地跑 CI 同口径门禁**定位，不靠猜。
+- 红的两处（均为本轮改动引入）：
+  1. `check-compose-restart` rc=1 / `check-compose-stop-grace` rc=1 —— 门禁**按单文件逐服务**判，不认 overlay 继承；我新加的 `minio-proxy`、`grafana` 覆盖块只写了 `read_only`/`tmpfs`，未重复 base 的 `restart`/`stop_grace_period`。
+  2. `pnpm format:check` 在 `clients/admin-vue/tests/three-end-dispute-ui-uat.mjs` 报格式不合（prettier 范围只含 `clients/**`、`packages/**`、`scripts/**`；`docs/`、`infra/`、`services/` 已在 `.prettierignore`，故我的 compose/Dockerfile/文档不受此项约束）。
+- 修法：两个覆盖块补 `restart: unless-stopped` + `stop_grace_period: 30s`（与 base 同值）；UAT 脚本 `prettier --write`。
+- 复验（本地全绿）：compose 六门禁（restart / stop-grace / ports / image-tags / minio-proxy-isolation / ops-alert-channels）均 rc=0；`pnpm format:check` 全部符合；`pnpm lint` 0 error（47 条既存 warning）；migration 四门禁（safety / seed-separation / mysql-isms / number-order / immutable）均 OK；`check-ui-review-202612-contracts`、`check-audit-report-registered` OK。
+- 附带验证：`.github/workflows/ci.yml` 可被 prettier 的 YAML 解析器通过（语法有效）；新 seed SQL `R__seed_dispute_uat_fixture.sql` 在本地库**事务内试跑后 ROLLBACK**，`psql -v ON_ERROR_STOP=1` 返回 rc=0、无语法错。
+- **边界**：以上是本地复现，不等于已看到 Actions 日志；若 CI 仍有其它 job 红，需提供 gh 凭据或失败日志才能定位。
+
+### gh 凭据接入与 Actions 日志定位（2026-12-07 11:00–11:20）
+- **凭据来源（全部用本机既存，不新建 PAT）**：`gh` 原本未登录、`GH_TOKEN`/`GITHUB_TOKEN` 均空、无 `~/.config/gh` 与 `~/.netrc`。`git config credential.helper=manager` 指向的 `D:/devTools/WorkBuddy/.../git-credential-manager.exe` **不存在**，故 `git credential fill` 报 `No such file or directory`；改直接调 `/mingw64/bin/git-credential-manager get`（**未改 git config**），从 Windows 凭据管理器 `git:https://github.com` 取出 token，`gh auth login --with-token` 成功 → 账号 `chanwenxiang`，scopes `gist, read:org, repo`（**无 `workflow`**：读日志够用，`run rerun`/取消 run 之类可能需补授权）。
+- **dev 上的真实红灯（读 Actions 日志，非本地猜）**：
+  - run `47737364990`（`a3721b85`）结论 `cancelled`——被同分支 `concurrency: cancel-in-progress` 顶掉，不是失败；其 job：`admin-artifacts` success、`build` success、`mini-programs` **failure**、`e2e-h5` **failure**、`integration` cancelled。
+  - run `47738859309`（`b03bc656`）`mini-programs` 仍 **failure**（同一红点复现）、`admin-artifacts` success、其余进行中。
+- **红灯 1：`check-fix-batch-coverage`（mini-programs 的 `Audit regression gates` 步骤，exit 1）**——日志原文 `[check-fix-batch-coverage] FAIL fix 提交未登记：b03bc656f1e2 / 9a81a7dac3c3 / f14c505aa39c`。修法：`scripts/fix-batch-registry.json` 的 `unregisteredAllowlist` 补登这 3 批（107→110，含各自为什么算「修复批外的门禁自身修复」）。
+- **红灯 2：e2e-h5 的 Flyway 迁移失败**——`SQL State 23000 / ERROR: cabinet_order 9000000000000000202 PAID with lines requires inventory_deducted=true / PL/pgSQL function assert_cabinet_order_inventory_link() line 24 at RAISE`。约束来源 `V271__cross_link_and_inventory_guard.sql`：`PAID`/`PARTIAL_REFUNDED` 且有明细行时强制 `inventory_deducted=true`，只豁免 `created_at < 2026-09-10`；而 `R__seed_dispute_uat_fixture.sql` 的订单是 `NOW()-10 天`、列清单里**没写** `inventory_deducted`（列默认 FALSE），故迁移即红。修法：种子 INSERT 补该列并置 `TRUE`。
+- **本地验证**：种子在 `ai-cabinet-postgres-1/aicabinet` **事务内先删这两行再插、随后 ROLLBACK**（避免 `ON CONFLICT DO NOTHING` 造成的假绿），输出 `invd=9000000000000000201:true,9000000000000000202:true`，V271 约束通过；`check-fix-batch-coverage` rc=0（cutoff 后 305 个 fix/perf 提交全登记或豁免）、flyway 五门禁全绿、`format:check` 全绿。
+- **边界（重要）**：整链 `pnpm check:audit-gates`（约 200 支）在本机**反复触发沙箱协议错误** `ws_closed_before_terminal`，整链只跑通前 80 支（全绿）+ 与本次改动直接相关的 6 支（`seed-guard-scope`/`inventory-sku-ledger`/`dispute-vendor-tail`/`consistency-rule-fixtures`/`uat-selectors`/`uat-consumers`）逐个 rc=0；**剩余支未在本地验证，以 CI 结果为准**。CI 在 `Audit regression gates` 内遇到第一个失败即退出，故该链后续门禁此前从未在 CI 跑过，存在后续新红的可能。
 
 ### 逐服务验证结果（2026-12-07，真实镜像 + 本机 docker）
 | 服务 | 起服方式 | 结果 | 关键判据 |
