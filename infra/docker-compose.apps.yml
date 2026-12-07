@@ -518,6 +518,10 @@ services:
   # 注意：基础层未给本服务 cap_drop，nginx master 仍需 CHOWN/SETUID/SETGID 把 cache 交给 worker；
   # 若将来给 minio-proxy 也 drop ALL，必须像 gateway 一样补回这 4 项，否则同样起不来。
   minio-proxy:
+    # 覆盖块必须重复 base 的常驻声明：check:compose-restart / check:compose-stop-grace 按**单文件**
+    # 逐个扫「常驻服务必须有 restart + stop_grace_period」，不接受「base 里已经有了」。
+    restart: unless-stopped
+    stop_grace_period: 30s
     read_only: true
     tmpfs:
       - /tmp:size=16m
@@ -528,6 +532,9 @@ services:
   # /tmp 走 tmpfs，provisioning 本就是只读挂载。实测 10.4.0：起服健康 200，无只读报错。
   # 日志里那两条 provisioning/plugins、notifiers 目录不存在属镜像自带噪音，与 read_only 无关。
   grafana:
+    # 同 minio-proxy：覆盖块要自带 restart + stop_grace_period（门禁按单文件判）。
+    restart: unless-stopped
+    stop_grace_period: 30s
     read_only: true
     tmpfs:
       - /tmp:size=64m

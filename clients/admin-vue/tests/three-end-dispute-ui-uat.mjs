@@ -342,9 +342,9 @@ async function main() {
   }
   if (!ticketId || !sessionId) {
     console.error(
-      `缺少 OPEN 争议种子：请设置 OPEN_DISPUTE_TICKET/OPEN_DISPUTE_SESSION`
-        + `（CI 由 db/seed/R__seed_dispute_uat_fixture.sql 提供），`
-        + `或本机运行 .\\scripts\\create-open-dispute.ps1 生成 ${DISPUTE_FILE}`
+      `缺少 OPEN 争议种子：请设置 OPEN_DISPUTE_TICKET/OPEN_DISPUTE_SESSION` +
+        `（CI 由 db/seed/R__seed_dispute_uat_fixture.sql 提供），` +
+        `或本机运行 .\\scripts\\create-open-dispute.ps1 生成 ${DISPUTE_FILE}`
     );
     process.exit(2);
   }
