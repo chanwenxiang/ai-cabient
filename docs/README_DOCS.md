@@ -51,7 +51,8 @@
 | [GO_LIVE_EXECUTION_PLAN.md](GO_LIVE_EXECUTION_PLAN.md) | 2026-07 上线主计划（**含过时 YOLO 叙述**，文首有勘误） |
 | [CODE_FIX_CHECKLIST.md](CODE_FIX_CHECKLIST.md) | 代码修复清单 |
 | [production-launch-checklist.md](production-launch-checklist.md) | 上线门禁清单 |
-| [PROD_ACCEPTANCE_PLAN_2026-12-03.md](PROD_ACCEPTANCE_PLAN_2026-12-03.md) | **上线收口总清单（现行验收真源）**：单 SKU + ¥0.1 预授权 + 真支付真短信环境下的四端全场景收口计划；含四端覆盖矩阵、三层测试基线、真金预算、跨天/跨月测法、支付宝分层阻塞、通用边界与系统级测试；**上线前除两种免密外全收口** |
+| [PROD_ACCEPTANCE_PLAN_2026-12-03.md](PROD_ACCEPTANCE_PLAN_2026-12-03.md) | **上线收口总清单（现行验收真源，12-07 修订）**：单 SKU + ¥0.1 预授权 + 真支付真短信下的四端全场景收口；含四端矩阵、三层基线、真金预算、将邑识别双路径、UI 截图专项、多副本并发、跨天/跨月测法、支付宝分层阻塞；**§0.0 = 12-07 代码变更修订补丁（会话寿命/盘点双人复核/负余额合法/内部面白名单/2FA）**；上线前除两种免密外全收口 |
+| [CODE_REVIEW_2026-12-CHECKLIST.md](CODE_REVIEW_2026-12-CHECKLIST.md) | **2026-12 代码审计清单（141 fixed / 0 open / 2 touched）**：P0~P3 域内修复状态与证据 |
 | [three-end-full-audit-2026-09-15.md](three-end-full-audit-2026-09-15.md) | **2026-09-15 三端全面审查（现行审计真源，13 章）** |
 
 ### 历史 P0（2026-07 快照，供对照）

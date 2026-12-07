@@ -92,6 +92,10 @@ services:
     # AU-148（批次 10）：常驻服务重启自愈——宿主重启后入口/依赖自动拉起
     restart: unless-stopped
     stop_grace_period: 30s
+    # 生产同 trade：移除 base 的宿主 8081 发布，否则 --scale device-service=2 会端口冲突
+    # （设备经 EMQX 接入、不直连 HTTP；gateway 走 http://device-service:8081 由 Docker DNS 轮询副本）。
+    # 需本机调试改走 docker exec 或临时单独起。
+    ports: !reset []
     environment:
       SPRING_PROFILES_ACTIVE: prod
       # 链路追踪出口（observability 栈的 tempo，与 trade 同步开启）
