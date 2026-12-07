@@ -1143,7 +1143,9 @@ export const merchantApi = {
       {
         purchaseOrderId: number;
         supplierId: string;
+        supplierName?: string;
         warehouseId: string;
+        warehouseName?: string;
         status: string;
         refNo?: string;
         notes?: string;

@@ -45,19 +45,30 @@
         </view>
         <view class="field">
           <text class="field-label">密码</text>
-          <input
-            v-model="password"
-            class="input"
-            password
-            aria-label="密码"
-            autocomplete="current-password"
-            :focus="focusField === 'password'"
-            placeholder="请输入登录密码…"
-            placeholder-class="ph"
-            confirm-type="go"
-            data-testid="login-password"
-            @confirm="onLogin"
-          />
+          <view class="pw-wrap">
+            <input
+              v-model="password"
+              class="input pw-input"
+              :password="!showPassword"
+              aria-label="密码"
+              autocomplete="current-password"
+              :focus="focusField === 'password'"
+              placeholder="请输入登录密码…"
+              placeholder-class="ph"
+              confirm-type="go"
+              data-testid="login-password"
+              @confirm="onLogin"
+            />
+            <!-- 2026-12-07 用户要求「眼睛」图标（不是文字），直接复用运营后台同款 Element Plus 图标 -->
+            <view
+              class="pw-eye"
+              :style="{ backgroundImage: showPassword ? eyeOpenIcon : eyeHideIcon }"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              role="button"
+              data-testid="login-password-toggle"
+              @tap="showPassword = !showPassword"
+            />
+          </view>
         </view>
 
         <!-- L2-2：连续登录失败后后端要求图形验证码，按需出现 -->
@@ -188,6 +199,14 @@ const demoHint =
 
 const phone = ref(isDev && demoPhone ? demoPhone : '');
 const password = ref(isDev && demoPassword ? demoPassword : '');
+const showPassword = ref(false);
+// 运营后台同款眼睛图标（Element Plus View / Hide，路径取自后台产物）。内联 base64 避免引字体/图片资源。
+const EYE_OPEN_SVG =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDI0IDEwMjQiPjxwYXRoIGZpbGw9IiNjY2ZiZjEiIGQ9Ik01MTIgMTYwYzMyMCAwIDUxMiAzNTIgNTEyIDM1MlM4MzIgODY0IDUxMiA4NjQgMCA1MTIgMCA1MTJzMTkyLTM1MiA1MTItMzUybTAgNjRjLTIyNS4yOCAwLTM4NC4xMjggMjA4LjA2NC00MzYuOCAyODggNTIuNjA4IDc5Ljg3MiAyMTEuNDU2IDI4OCA0MzYuOCAyODggMjI1LjI4IDAgMzg0LjEyOC0yMDguMDY0IDQzNi44LTI4OC01Mi42MDgtNzkuODcyLTIxMS40NTYtMjg4LTQzNi44LTI4OG0wIDY0YTIyNCAyMjQgMCAxIDEgMCA0NDggMjI0IDIyNCAwIDAgMSAwLTQ0OG0wIDY0YTE2MC4xOSAxNjAuMTkgMCAwIDAtMTYwIDE2MGMwIDg4LjE5MiA3MS43NDQgMTYwIDE2MCAxNjBzMTYwLTcxLjgwOCAxNjAtMTYwLTcxLjc0NC0xNjAtMTYwLTE2MCIvPjwvc3ZnPg==';
+const EYE_HIDE_SVG =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDI0IDEwMjQiPjxwYXRoIGZpbGw9IiNjY2ZiZjEiIGQ9Ik04NzYuOCAxNTYuOGMwLTkuNi0zLjItMTYtOS42LTIyLjRzLTEyLjgtOS42LTIyLjQtOS42LTE2IDMuMi0yMi40IDkuNkw3MzYgMjIwLjhjLTY0LTMyLTEzNy42LTUxLjItMjI0LTYwLjgtMTYwIDE2LTI4OCA3My42LTM3Ny42IDE3NlMwIDQ5NiAwIDUxMnM0OCA3My42IDEzNC40IDE3NmMyMi40IDI1LjYgNDQuOCA0OCA3My42IDY3LjJsLTg2LjQgODkuNmMtNi40IDYuNC05LjYgMTIuOC05LjYgMjIuNHMzLjIgMTYgOS42IDIyLjQgMTIuOCA5LjYgMjIuNCA5LjYgMTYtMy4yIDIyLjQtOS42bDcwNC03MTAuNGMzLjItNi40IDYuNC0xMi44IDYuNC0yMi40bS02NDYuNCA1MjhRMTE1LjIgNTc5LjIgNzYuOCA1MTJxNDMuMi03MiAxNTMuNi0xNzIuOEMzMDQgMjcyIDQwMCAyMzAuNCA1MTIgMjI0YzY0IDMuMiAxMjQuOCAxOS4yIDE3NiA0NC44bC01NC40IDU0LjRDNTk4LjQgMzAwLjggNTYwIDI4OCA1MTIgMjg4Yy02NCAwLTExNS4yIDIyLjQtMTYwIDY0cy02NCA5Ni02NCAxNjBjMCA0OCAxMi44IDg5LjYgMzUuMiAxMjQuOEwyNTYgNzA3LjJjLTkuNi02LjQtMTkuMi0xNi0yNS42LTIyLjRtMTQwLjgtOTZRMzUyIDU1NS4yIDM1MiA1MTJjMC00NC44IDE2LTgzLjIgNDgtMTEyczY3LjItNDggMTEyLTQ4YzI4LjggMCA1NC40IDYuNCA3My42IDE5LjJ6TTg4OS41OTkgMzM2Yy0xMi44LTE2LTI4LjgtMjguOC00MS42LTQxLjZsLTQ4IDQ4YzczLjYgNjcuMiAxMjQuOCAxMjQuOCAxNTAuNCAxNjkuNnEtNDMuMiA3Mi0xNTMuNiAxNzIuOGMtNzMuNiA2Ny4yLTE3Mi44IDEwOC44LTI4NC44IDExNS4yLTUxLjItMy4yLTk5LjItMTIuOC0xNDAuOC0yOC44bC00OCA0OGM1Ny42IDIyLjQgMTE4LjQgMzguNCAxODguOCA0NC44IDE2MC0xNiAyODgtNzMuNiAzNzcuNi0xNzZTMTAyNCA1MjggMTAyNCA1MTJzLTQ4LjAwMS03My42LTEzNC40MDEtMTc2Ii8+PC9zdmc+';
+const eyeOpenIcon = `url("${EYE_OPEN_SVG}")`;
+const eyeHideIcon = `url("${EYE_HIDE_SVG}")`;
 const loading = ref(false);
 const err = ref('');
 const focusField = ref('');
@@ -527,6 +546,32 @@ async function finishLoginFlow() {
 }
 .ph {
   color: rgba(204, 251, 241, 0.4);
+}
+/* 密码框 + 右侧眼睛图标（2026-12-07 用户要求图标形态，不用文字）
+ * 🔴 图标纯 CSS 画（与 theme.css 的 .app-icon 同一思路，不引图标字体）：
+ *   眼形 = 椭圆描边；瞳孔 = 实心圆；隐藏态 = 斜杠压住整个眼形。 */
+.pw-wrap {
+  position: relative;
+  display: block;
+}
+/* 右侧留出图标位，避免文字压到眼睛下面 */
+.pw-input {
+  padding-right: 92rpx;
+}
+/* 🔴 图标复用运营后台同款（Element Plus View / Hide）：SVG 路径取自后台产物内联，
+ * 形态与后台一致；不引图标字体、不新增裸色值（颜色烤进 SVG）。热区 88rpx=44px。 */
+.pw-eye {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  /* 热区 88rpx=44px（check:mp-touch-target-ratchet）；图标由 :style 注入，避免第二条
+   * 复合选择器被门禁当成「第二个可点类」（实测会 +1 不可验） */
+  width: 88rpx;
+  height: 88rpx;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 42rpx 42rpx;
 }
 /* 🔴 不要用 `:deep(.app-btn…)` 改按钮外观 —— 小程序端自定义组件样式隔离使它**永不命中**
  * （实测编译产物为 `.data-v-页面 .app-btn`，而按钮带组件自己的 `data-v-ca006858`）。

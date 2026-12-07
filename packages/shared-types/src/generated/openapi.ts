@@ -15023,7 +15023,9 @@ export interface components {
             /** Format: int64 */
             purchaseOrderId?: number;
             warehouseId?: string;
+            warehouseName?: string;
             supplierId?: string;
+            supplierName?: string;
             status?: string;
             notes?: string;
             reasonCategory?: string;
@@ -15086,7 +15088,9 @@ export interface components {
             /** Format: int64 */
             purchaseOrderId?: number;
             supplierId?: string;
+            supplierName?: string;
             warehouseId?: string;
+            warehouseName?: string;
             status?: string;
             refNo?: string;
             /** Format: int64 */

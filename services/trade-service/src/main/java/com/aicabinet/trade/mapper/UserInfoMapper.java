@@ -27,9 +27,14 @@ public interface UserInfoMapper extends BaseTradeMapper<UserInfo> {
      * <p><b>为什么写在 Mapper 而不是改实体</b>：{@code UserInfo} 实体刻意没有映射
      * {@code total_spent_cents}（34 列里只有资料字段），给它加字段会让所有 {@code selectById}
      * 多查一列、并让 {@code updateById} 有机会把它写回旧值。用一条定向 UPDATE 最小侵入。
+     *
+     * <p><b>为什么夹 GREATEST(0, …)</b>：退款回退（{@code rollbackSpentQuietly}）传负 delta 时，
+     * {@code member.total_spent} 侧夹 0（历史数据/跨期退款可能大于当前记账值）；
+     * 本列必须同策略，否则退款一次两套真相就漂移（生产实测 MEMBER_TOTAL_SPENT 巡检 FAIL：
+     * member 850 vs user_info 1150，2026-12-07 审计轮）。正向累加传正 delta，GREATEST 无影响。
      */
     @Update(
-            "UPDATE user_info SET total_spent_cents = total_spent_cents + #{deltaCents}"
+            "UPDATE user_info SET total_spent_cents = GREATEST(0, total_spent_cents + #{deltaCents})"
                     + " WHERE user_id = #{userId}")
     int addTotalSpentCents(@Param("userId") Long userId, @Param("deltaCents") long deltaCents);
 

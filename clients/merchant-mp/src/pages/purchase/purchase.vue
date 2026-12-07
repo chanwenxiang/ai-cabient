@@ -71,7 +71,9 @@
               satellitePurchaseStatusLabel(order.status)
             }}</text>
           </view>
-          <text class="req-meta">供应商 {{ supplierName(order.supplierId) }}</text>
+          <text class="req-meta"
+            >供应商 {{ order.supplierName || supplierName(order.supplierId) }}</text
+          >
           <view v-if="order.lines?.length" class="line-list">
             <view
               v-for="line in order.lines"
@@ -145,9 +147,12 @@ import {
   satellitePurchaseStatusLabel
 } from '@/utils/purchase-display';
 
+// 2026-12-07 修：app-underline-tabs 的 items 字段名是 key（其余 17 处页面都按 key 传），
+// 这里误写成 value ⇒ item.key 全为 undefined，两个页签都不高亮、点击 onPick(undefined) 无反应
+//（用户实测「单据点不动」）。改回 key。
 const modeTabs = [
-  { value: 'create', label: '申请' },
-  { value: 'list', label: '单据' }
+  { key: 'create', label: '申请' },
+  { key: 'list', label: '单据' }
 ];
 const mode = ref<'create' | 'list'>('create');
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
@@ -229,6 +234,7 @@ const orders = ref<
   {
     purchaseOrderId: number;
     supplierId: string;
+    supplierName?: string;
     status: string;
     lines?: OrderLine[];
   }[]

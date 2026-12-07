@@ -56,10 +56,30 @@ public class SessionOpenService {
         this.payScoreService = payScoreService;
     }
 
+    /** 进行中会话的守卫窗口（分钟）：超过则视为卡死会话，不再拦新开门。 */
+    private static final long INFLIGHT_GUARD_MINUTES = 30;
+
     @Transactional
     public SessionDto persistConsumerOpeningSession(Long userId, CreateSessionRequest request) {
         String entryChannel = resolveEntryChannel(request.entryChannel());
         userValidationService.validateCanOpenDoor(userId, request.deviceId(), entryChannel);
+        // 🔴 2026-12-07（用户实测场景触发）：**已有进行中会话时禁止再开新门**。
+        // 原来只靠 idempotencyKey 去重 —— 同一 key 才复用，换了 key（前端重新点开门/换设备）就会
+        // 新建第二个会话 ⇒ 双冻结、双结算、库存重复扣。余额不足时这洞被"余额拦截"掩盖，
+        // 余额充足就会真出问题（用户问"扣完 3 元后返回再点开门会怎样"时发现）。
+        // 守卫窗口 30 分钟：覆盖正常取货时长；超窗视为卡死会话，交给既有超时收敛任务处理。
+        ShoppingSession inflight = repository.findFirstByUserIdAndStateInOrderByCreatedAtDesc(userId,
+                java.util.List.of(SessionState.OPENING, SessionState.SHOPPING)).orElse(null);
+        if (inflight != null && inflight.getCreatedAt() != null
+                && inflight.getCreatedAt().isAfter(java.time.Instant.now().minus(
+                        INFLIGHT_GUARD_MINUTES, java.time.temporal.ChronoUnit.MINUTES))) {
+            boolean sameDevice = request.deviceId() != null && request.deviceId().equals(inflight.getDeviceId());
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.PRECONDITION_FAILED,
+                    sameDevice
+                            ? "您有一笔正在进行的取货，请先关门完成结算后再开门"
+                            : "您有一笔正在进行的取货（其他柜机），请先完成该笔后再开新柜");
+        }
         deviceValidationService.requireDevice(request.deviceId());
         deviceValidationService.ensureDeviceAvailable(request.deviceId());
         opsPolicyService.requireInflightCapacity(request.deviceId());

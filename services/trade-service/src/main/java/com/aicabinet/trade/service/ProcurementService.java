@@ -768,6 +768,30 @@ public class ProcurementService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
 
+    /**
+     * 引用转名称（2026-12-07 用户要求）：列表/详情一律展示名称，不暴露编号。
+     *
+     * <p>原实现只回 {@code supplierId}/{@code warehouseId}，名称由前端「先拉全量列表再映射」补齐——
+     * 拉不到就静默退化成编号（采购单列表实测出现「供应商 338645532800」）。同族
+     * {@link com.aicabinet.common.dto.SupplierPayableDto} 早已带名称，此处对齐。
+     * 查不到不抛错（历史脏数据不应让整页 500），回落编号由调用方决定展示。
+     */
+    private String supplierName(String supplierId) {
+        if (supplierId == null || supplierId.isBlank()) {
+            return null;
+        }
+        Supplier supplier = supplierRepository.findById(supplierId).orElse(null);
+        return supplier == null ? null : supplier.getSupplierName();
+    }
+
+    private String warehouseName(String warehouseId) {
+        if (warehouseId == null || warehouseId.isBlank()) {
+            return null;
+        }
+        Warehouse warehouse = warehouseRepository.findById(warehouseId).orElse(null);
+        return warehouse == null ? null : warehouse.getWarehouseName();
+    }
+
     private PurchaseOrderDto toPurchaseDto(PurchaseOrder order) {
         return toPurchaseDto(order, null);
     }
@@ -776,7 +800,9 @@ public class ProcurementService {
         return new PurchaseOrderDto(
                 order.getPurchaseOrderId(),
                 order.getSupplierId(),
+                supplierName(order.getSupplierId()),
                 order.getWarehouseId(),
+                warehouseName(order.getWarehouseId()),
                 order.getStatus(),
                 order.getRefNo(),
                 order.getOperatorId(),
@@ -804,7 +830,9 @@ public class ProcurementService {
                 ret.getReturnId(),
                 ret.getPurchaseOrderId(),
                 ret.getWarehouseId(),
+                warehouseName(ret.getWarehouseId()),
                 ret.getSupplierId(),
+                supplierName(ret.getSupplierId()),
                 ret.getStatus(),
                 ret.getNotes(),
                 // V318：归因字段必须回传，否则前端看不到「填了没有」，

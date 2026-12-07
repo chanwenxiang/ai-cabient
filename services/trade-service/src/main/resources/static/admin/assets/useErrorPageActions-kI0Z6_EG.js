@@ -1,0 +1,1 @@
+import{j as s}from"./ui-vendor-ts1l8Cqt.js";import{g as a,U as c}from"./index-FHcIj0Bg.js";function k(){const o=s(),n=a();function t(){return c(n)}function r(){o.replace(t())}function u(){var e;if(((e=window.history.state)==null?void 0:e.back)!=null){o.back();return}r()}return{resolveHome:t,goHome:r,goBack:u}}export{k as u};

@@ -375,6 +375,8 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
    * 后端 `SysDictBootstrap.exception_type` 全集（2026-11-13 抄录，共 42 类；欠账修复批补 R20/R22 漏抄 2 码，
    * 2026-11-17 F3a 补 `CHARGE_SETTLED_NOT_BOOKED`）。数量不是判据——判据是与后端字典逐码对齐，
    * 漏一个 `check:todo-type-coverage` 就红。
+   * 2026-12-07 催付三段式补 `UNPAID_DEBT_HOLD`/`UNPAID_CALL_REQUIRED`（均落「审核」卡，人工跟进）。
+   * ⚠️ 数组内不得插行间注释：门禁按「code, 逗号, 下一个引号」配对提取，注释会误断序列。
    */
   const DICT_TYPES = [
     'DISPUTE',
@@ -413,6 +415,8 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'CHARGE_PENDING_RECONCILE_MANUAL',
     'REFUND_SYNC_NOT_ADVANCED',
     'UNPAID_CANCEL_NET_BLOCKED',
+    'UNPAID_DEBT_HOLD',
+    'UNPAID_CALL_REQUIRED',
     'SCHEDULED_TASK_STALE',
     'SCHEDULING_POOL_CAPACITY_RISK',
     'XXL_JOB_WIRING_BROKEN',

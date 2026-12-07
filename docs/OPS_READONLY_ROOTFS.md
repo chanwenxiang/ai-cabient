@@ -16,6 +16,7 @@
 - 2026-12-07（用户）：**邮件与飞书告警都不需要**，保持不配；read_only 任务范围**不含**告警通道配置。
 - 2026-12-07（用户）：把 minio 的账号/密码改为 `cwx` / `cwx2000927..`（仅本地栈，写入 `infra/.env`，该文件已被 `.gitignore:43` 忽略）。
 - 2026-12-07（用户，10:58）：要求配置 gh 凭据（「本地好像存了」），以便直接读 Actions 日志定位剩余红灯。
+- 2026-12-07（用户，13:09）：「你编译一下 三个小程序和本地的容器，保证是最新的」——即消费者微信小程序、商户微信小程序、支付宝小程序（consumer-mp 的 mp-alipay 构建，alipay-mp-shell 壳本身无编译步骤）均重新出产物；本地三个源码构建镜像（trade-service / device-service / jiangyi-gateway）重建并重建容器，确保跑的是当前 dev（`2ae2e890`）代码。
 - 2026-12-07（用户，10:48）：「ci 红了」——已复现（gh 未认证，改本地跑同口径门禁）：① `check-compose-restart` 与 `check-compose-stop-grace` 均 rc=1，因为我新加的 `minio-proxy`/`grafana` 覆盖块只写了 read_only/tmpfs，**未重复 base 的 `restart`/`stop_grace_period`**（门禁按单文件逐服务判，不认 overlay 继承）；② `pnpm format:check` 在 `clients/admin-vue/tests/three-end-dispute-ui-uat.mjs` 报格式不合（prettier 只覆盖 clients/packages/scripts，docs/infra/services 已忽略）。修法：补齐两项声明 + prettier --write。
 - 2026-12-07（用户，10:43）：要求清掉 `ai-cabinet-uip0` 残留目录；**远程分支暂不删**（16 个远程已合入分支继续保留）。
 - 2026-12-07（用户，10:37）：要求「其他分支都合进 dev、删掉本地其他分支、提交推送」。已核查的事实：
@@ -51,6 +52,7 @@
 - [x] 逐服务容器级验证（真实镜像、真实依赖）：9/9 通过，无 "Read-only file system"，健康检查全绿
 - [x] 整栈同时运行回归（2026-12-07，用户停掉原栈后本地起本仓库 full 链：13 个容器全 Up，详见「整栈回归」）
 - [ ] 生产窗口执行上线（步骤已写入本文件，待执行）
+- [x] 重新编译三个小程序 + 重建本地容器（2026-12-07 13:0x～13:3x，结果见「三端产物与本地容器重建」）
 
 ### 未解决项与下一步
 - **CI 复核（进行中，2026-12-07 11:45 起）**：gh 已认证可直读 Actions 日志。已修三处红并推送（`d19fe62b` 白名单+种子 `inventory_deducted` / `984e9c23` 白名单登记 / `21312ebe` M-10b 选择器 `.card`→`.wx-cell` / `54e066a1` 白名单登记）；run `47741822111` 仍红在 `Merchant H5 UAT`，新 run `47743886466`（`54e066a1`）在跑。待确认：① `mini-programs` 的 `Audit regression gates` 全链是否全过（此前在 `check-fix-batch-coverage` 即退出）；② e2e-h5 修好 M-10b 后 14–19 步（Three-end business / Admin / Admin role / Admin batch import / Imp dispute / Three-end dispute UAT）是否还有随种子数据翻红的用例。
@@ -88,7 +90,21 @@
 - **边界（重要）**：整链 `pnpm check:audit-gates`（约 200 支）在本机**反复触发沙箱协议错误** `ws_closed_before_terminal`，整链只跑通前 80 支（全绿）+ 与本次改动直接相关的 6 支（`seed-guard-scope`/`inventory-sku-ledger`/`dispute-vendor-tail`/`consistency-rule-fixtures`/`uat-selectors`/`uat-consumers`）逐个 rc=0；**剩余支未在本地验证，以 CI 结果为准**。CI 在 `Audit regression gates` 内遇到第一个失败即退出，故该链后续门禁此前从未在 CI 跑过，存在后续新红的可能。
 - **第三处红（run `47741822111`，e2e-h5 的 `Merchant H5 UAT`）**：`✗ M-10b 订单详情 — 接口有 2 条订单但列表渲染 0 张卡片`。根因不是列表缺陷，而是**用例选择器过期**：`merchant-h5-uat.mjs` 数的是 `.page-body .card`，而 `orders.vue` 列表行在 UI 重设计后只带 `.wx-cell`（`.card` 只剩子元素 `.card-*` 与死 CSS 规则）。旧 run（`64a9d3e8`）里同一条是 **SKIP「环境无订单（接口返回 0 条）」**，所以选择器失效从未暴露；本轮种子补齐 2 条订单（350/500 分、非零元）后立刻变成 FAIL，白占 `UAT_MAX_FAIL_MERCHANT=0` 的额度。为什么 `check-uat-selectors` 没拦住：该门禁的可用类名是**全端源码并集**，其它页面仍有 `.card` ⇒ 单页失效被并集掩盖。修法：M-10b 的等待/计数/点击三处统一改 `.page-body .wx-cell`，不留旧名回退链；门禁复跑 PASS。
 - **第四处红（run `47743886466`，第 14 步 `Three-end business UAT`）**：M-10b 修好后前进一步，红变成 `✗ T-M02 商户柜机订单 — .page-body .filter-panel=true .page-body .card=0 empty=false`——**同一根因第二种写法**：`three-end-business-uat.mjs` 的 `itemSel` 也是 `.page-body .card`。同类失效一并收口（均已改为 `.wx-cell`）：`three-end-business-uat.mjs` T-M02、`three-end-dispute-ui-uat.mjs` D-M02（订单）/ D-M03（争议）、`merchant-h5-uat.mjs` M-10d（争议卡判据——旧判据恒判「无争议卡」，有数据也永远 SKIP，属**结构性假绿**，不是无害跳过）。修复批 `035d50fc`，`check-uat-selectors` PASS、prettier 通过；白名单已登记（`ade2310f`）。
-- **未验证**：e2e-h5 的 15–19 步（Admin console / Admin role / Admin batch import / Imp dispute copy / Three-end dispute UAT）在本轮仍全部 skipped，是否还有同类选择器失效或随种子数据翻红的用例，只能看下一次 CI。
+- **第五处红（run `47745427136`，第 19 步 `Three-end dispute UAT`）**：15–18 步已全绿，第一步失败的是 `D-M01/D-M02/D-M03`。① D-M01 商户登录恒 fail，连带 D-M02/D-M03（未登录就没有内容）；同一 job 里 `three-end-business-uat` 的 T-M01（同账号同密码）是绿的，差别只在时序：dispute 套件固定 sleep 700ms 就开始点输入框/弹窗，提交前也不等（business 版是 800ms + 400ms）。② D-M02 同 `.card` 失效（已修）。③ D-M03 的 `.page-body .tabs-pill` **全端已无元素**（标签栏是共享组件 app-underline-tabs，真类名 `.wx-tabs/.wx-tab`、且位于 `.page-body` 外层；`.tabs-pill` 只剩 App.vue 死 CSS）⇒ 结构上不可能 PASS。修法：`merchantLogin` 改为「等表单可见 → 处理弹窗 → 提交前 400ms → 轮询登录态 6s → 失败重试一次并带回 url+页面文案」（`5ecb8438`）；D-M03 改判 `.page-body` + 显式断言 `.wx-tabs .wx-tab` 有标签，列表项或空态二者之一成立即通过（`0c9b01e8`）。
+- **第六处红（run `47748276095`，同一第 19 步）**：加固后 D-M01 **✓ ok**、D-M02 **✓ .wx-cell=2**，只剩 `✗ D-M03 — tabs-pill=false wx-cell=0 empty=true`。要点：该步之前 D-A04 已用运营 UI 把工单**免单结案**，商户「待审核」自然为空 ⇒ `empty=true` 是**正常结果**，旧判据把它当失败。已按上条口径修（`0c9b01e8`），待下一次 CI 复核。
+- **未验证**：修复后 e2e-h5 是否全绿；另外 `integration` job 在本轮多次为 cancelled（concurrency），未单独核查其结论。
+
+### 三端产物与本地容器重建（2026-12-07 13:09〜13:3x）
+- **消费者微信小程序**：`pnpm build:consumer-mp` rc=0；`check-mp-scoped-hash` OK（wxml/wxss scoped 哈希成对）、`mark-mp-build-kind release`、`check-mp-release-bundle` OK（appid=`wx6dacefb3671de630`、urlCheck=true、无回环基址）。产物 `clients/consumer-mp/dist/build/mp-weixin`。
+- **商户微信小程序**：`pnpm build:merchant-mp` rc=0；同上三项判据均 OK（appid=`wxf7de3625991a6431`）。产物 `clients/merchant-mp/dist/build/mp-weixin`。
+- **支付宝小程序**：`pnpm --filter @aicabinet/consumer-mp build:mp-alipay` rc=0，`inject-alipay-mp-env` 把 `mini.project.json` 的 appid 从占位 `touristappid` 注入为真实 **2021007118617**；产物 `clients/consumer-mp/dist/build/mp-alipay`（导入支付宝开发者工具即用）。
+- **alipay-mp-shell 壳**：无编译步骤（纯项目目录，直接导入上传）；跑 `check:alipay-shell-gate` → OK「12 个文件零命中——支付宝口径、占位如实说明、无网络调用、凭证不落仓」。
+- **本地容器**：`docker compose --env-file .env -f docker-compose.yml -f docker-compose.apps.yml -f docker-compose.xxljob.yml -f docker-compose.win-ports.yml --profile apps build`（rc=0，BuildKit 788s，镜像构建含 maven 全量下载）；随后 `… up -d` rc=0。
+  - 镜像：`trade-service:local`=`a17dde1db7a7`（新建）、`jiangyi-gateway:local`=`aa1c7918f639`（新建）、`device-service:local`=`56932de9e7a6`（**cache hit，镜像 ID 与 4 小时前一致**——device-service 源码自上次构建后无提交，非未重建）。
+  - 容器：`trade-service` / `device-service` / `jiangyi-gateway` 均已用上述镜像重建，均 **healthy**；三容器 `docker inspect .Image` 与对应 tag 镜像 ID **逐一一致**。
+  - 冒烟：`http://127.0.0.1/actuator/health`=**200**（gateway→trade-lb→trade 全链路）、`http://127.0.0.1:18080/actuator/health`=**200**；三新容器近 5 分钟日志 `read-only file system|permission denied` 命中 **0**。
+  - 未变：alertmanager 仍 `Restarting (2)`、`feishu-alert-relay` 仍 `unhealthy`（用户明确不配告警，fail-closed 预期）；其余 14 个容器 Up / healthy。
+- **工具反馈**：三个构建均改用「detached cmd（PowerShell Start-Process + .cmd 写 rc 文件）」跑，因为前台长命令反复触发沙箱 `ws_closed_before_terminal`（mp 构建第一次启动即被连带杀死，需重启）；日志在 `C:\Users\cwx\AppData\Local\Temp\ghprobe\{build-consumer2,build-merchant2,build-alipay,docker-build2,docker-up}.log`。
 
 ### 逐服务验证结果（2026-12-07，真实镜像 + 本机 docker）
 | 服务 | 起服方式 | 结果 | 关键判据 |

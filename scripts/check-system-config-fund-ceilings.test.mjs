@@ -27,7 +27,9 @@ const REAL_SRC = `
             BALANCE_REFUND_MAX_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
             BALANCE_REFUND_MIN_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
             CHECKOUT_PREAUTH_CENTS, (long) CommissionParamBounds.PREAUTH_CENTS_CEILING,
-            PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L);
+            PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L,
+            // 2026-12-07：bps 上限 10000 = 100%，超了等于平台拿走全部，属荒谬值
+            PLATFORM_COMMISSION_RATE_BPS, 10_000L);
 
     static final java.util.Map<String, Long> FUND_YUAN_KEYS = java.util.Map.of(
             PLATFORM_FUND_PLAN_BUFFER_YUAN, 10_000_000L,
@@ -83,13 +85,24 @@ check('删 FUND_YUAN_KEYS 分支 ⇒ 红', () => {
 
 check('分账接收方上限被放到 10000L ⇒ 红（MA-389）', () => {
   const bad = REAL_SRC.replace(
-    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L);',
-    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 10000L);'
+    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L,',
+    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 10000L,'
   );
   assert.ok(
     fundCeilingProblems(bad).some((p) =>
       p.includes('PROFIT_SHARING_RECEIVER_MAX_PERCENT 天花板不再是')
     ),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('平台分成比例天花板被放大 ⇒ 红（2026-12-07 新键）', () => {
+  const bad = REAL_SRC.replace(
+    'PLATFORM_COMMISSION_RATE_BPS, 10_000L);',
+    'PLATFORM_COMMISSION_RATE_BPS, 100_000L);'
+  );
+  assert.ok(
+    fundCeilingProblems(bad).some((p) => p.includes('PLATFORM_COMMISSION_RATE_BPS 天花板不再是')),
     fundCeilingProblems(bad).join('|')
   );
 });

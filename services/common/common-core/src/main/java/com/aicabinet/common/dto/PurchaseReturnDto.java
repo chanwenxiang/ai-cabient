@@ -7,7 +7,11 @@ public record PurchaseReturnDto(
         Long returnId,
         Long purchaseOrderId,
         String warehouseId,
+        /** 仓库名称（2026-12-07：展示名称，不暴露编号）。 */
+        String warehouseName,
         String supplierId,
+        /** 供应商名称（同上）。 */
+        String supplierName,
         String status,
         String notes,
         /**

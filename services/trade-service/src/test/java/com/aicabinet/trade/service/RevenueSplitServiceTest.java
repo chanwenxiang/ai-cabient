@@ -53,6 +53,7 @@ class RevenueSplitServiceTest {
     @Mock private CabinetOrderMapper orderRepository;
     @Mock private MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
     @Mock private OpsAlertDispatcher opsAlertDispatcher;
+    @Mock private SystemConfigService systemConfigService;
 
     private RevenueSplitService service;
 
@@ -62,7 +63,12 @@ class RevenueSplitServiceTest {
         service = new RevenueSplitService(splitRepository, deviceRepository, merchantRepository,
                 profitSharingService, merchantWalletService, returnCompensationService,
                 profitSharingAlertService, distributedLockService, returnLegService, orderRepository,
-                settlementBillAdjustmentService, opsAlertDispatcher, selfProxy);
+                settlementBillAdjustmentService, systemConfigService, opsAlertDispatcher, selfProxy);
+        // 2026-12-07：平台费率改为「系统配置优先」；既有用例按商户列断言 ⇒ 默认让配置读取返回哨兵 -1
+        org.mockito.Mockito.lenient()
+                .when(systemConfigService.getInt(
+                        SystemConfigService.PLATFORM_COMMISSION_RATE_BPS, -1))
+                .thenReturn(-1);
         // MA-276：recordSplit 经 self 代理进 REQUIRES_NEW 内层；纯单测里没有 Spring 代理，
         // 用 mock self 把 doRecordSplitInTx / findSplitAfterRace 委托回同包的真实方法，
         // 保证锁内路径与生产共用同一份业务逻辑。
@@ -316,6 +322,23 @@ class RevenueSplitServiceTest {
         when(deviceRepository.findById("CAB-1")).thenReturn(Optional.of(device));
         when(merchantRepository.findById("M-1")).thenReturn(Optional.of(merchant));
         when(splitRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+
+    @Test
+    void recordSplit_systemConfigRate_overridesMerchantRate() {
+        // 2026-12-07 用户拍板：平台分成比例做成系统配置。配置存在时优先于商户列（商户 500 不再生效）。
+        stubSplitPath("O-CFG", 500);
+        org.mockito.Mockito.lenient()
+                .when(systemConfigService.getInt(
+                        SystemConfigService.PLATFORM_COMMISSION_RATE_BPS, -1))
+                .thenReturn(1000);
+        OrderRevenueSplit split = service.recordSplit(splitOrder("O-CFG", 1000, 1000, 0)).orElseThrow();
+
+        assertEquals(100L, split.getPlatformCents(), "配置 1000bps ⇒ 1000 × 10% = 100 分（覆盖商户 5%）");
+        assertEquals(900L, split.getMerchantCents(), "商户应得 900 分");
+        assertEquals(1000L, split.getPlatformCents() + split.getMerchantCents(),
+                "平台+商户仍恒等于毛额");
     }
 
     @Test

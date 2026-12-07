@@ -253,9 +253,19 @@ public class ExternalNotificationDispatcher {
      * 金额取业务方渲染参数里的 {@code amount}；失败原因取 {@code failureReason}。
      */
     private OfficialSendSpec resolveOfficialSpec(NotificationDispatchMessage msg) {
+        // 2026-12-07 实锤缺陷：催付(unpaid_order_dunning) 的 bizType 也是 ORDER ⇒ 曾落到下面的
+        // 「ORDER/RECHARGE」分支，套用**支付成功**模板（服务号「消费成功通知」），把「待支付 3 元」
+        // 发成了「消费成功 · 消费金额 3 元」——用户以为已扣款，实际订单仍是 PENDING（严重误导）。
+        // 用户拍板：催付以**短信**为主（aliyun 模板 SMS_512512665 已配）+ 小程序订阅消息；
+        // 服务号不发。若日后在公众号申请到专用「待支付提醒」模板，再在此处按 templateId 分支发送。
+        if ("unpaid_order_dunning".equalsIgnoreCase(msg.templateCode())) {
+            log.info("skip official account for dunning template={} bizId={}（催付走短信+订阅消息）",
+                    msg.templateCode(), msg.bizId());
+            return null;
+        }
         String type = msg.bizType() == null ? "" : msg.bizType().trim().toUpperCase(Locale.ROOT);
         Map<String, String> params = msg.smsParams() == null ? Map.of() : msg.smsParams();
-        String amount = params.get("amount");
+        String amount = withYuan(params.get("amount"));
         String now = nowForWechat();
         if ("ORDER".equals(type) || "RECHARGE".equals(type)) {
             Map<String, String> data = new java.util.LinkedHashMap<>();
@@ -323,7 +333,7 @@ public class ExternalNotificationDispatcher {
             if (orderAmount == null || orderAmount.isBlank()) {
                 orderAmount = amount;
             }
-            data.put("amount2", firstNonBlank(orderAmount, "0.00"));
+            data.put("amount2", withYuan(firstNonBlank(orderAmount, "0.00")));
             data.put("const7", disputeResultEnum(params.get("resolutionType")));
             return new OfficialSendSpec(weChatOfficialAccountProperties.resolveDisputeTemplateId(), data,
                     weChatOfficialAccountProperties.isDisputeConfigured(), MiniAppTarget.CONSUMER,
@@ -365,6 +375,21 @@ public class ExternalNotificationDispatcher {
         if (value != null && !value.isBlank()) {
             data.put(key, value);
         }
+    }
+
+    /**
+     * 服务号 amount 型字段补「元」单位（2026-12-07 消费者侧漏修，商户侧 2026-12-02 已修，同款依据）。
+     *
+     * <p>官方格式约束：{@code amount} 型 = 可带币种符号 + 10 位内数字 + 可选小数 + <b>结尾可带「元」</b>；
+     * 而 {@code number} 型只收纯数字，带「元」会被 47003 整条拒发。本类投递的金额键统一为
+     * {@code amount2/3/4/5}，故于此收口；非金额键不经本方法。
+     */
+    private static String withYuan(String amount) {
+        if (amount == null || amount.isBlank()) {
+            return amount;
+        }
+        String v = amount.trim();
+        return v.endsWith("元") ? v : v + "元";
     }
 
     private static String firstNonBlank(String value, String fallback) {

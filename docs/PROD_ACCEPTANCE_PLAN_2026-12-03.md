@@ -96,15 +96,31 @@
 | `merchant.withdraw.min_cents` | **100（¥1）** | ✅ 已是测试值（原计划要临时改），**Phase 6 需还原为 1000** |
 | 识别映射 | **1 条 ACTIVE**：`class_id=29 → sku 100009`，`text_name=kkkl_xb_qsnmw_pttz_330ml`（雪碧 330ml 听）；其余 68 条 DISABLED | ✅ 路径 A（雪碧存量结算）**前提已就绪** |
 | 柜内库存 | `sku 100009` 数量 **2** / 容量 5 | ✅ 单 SKU 确认 |
-| 柜机在线 | `EG858564255060` = BOUND，但 `last_ws_online_at = 2026-12-01 04:16` ⇒ **已离线约 146 小时（6 天）** | 🔴 **最大阻塞**：真机/识别/补货全部需要柜机现场通电联网 |
+| 柜机在线 | `EG858564255060` = BOUND；12-07 14:50 有 WS 心跳 | ✅ **已通电上线**（此前曾离线 146h） |
 | 残留数据 | cabinet_order **4 条**（11-23~11-30，`PAID`/`REFUNDED`，渠道 BALANCE）+ 用户 28 + 设备 1 | Phase 0-F 盘点范围**比预想小**，就这 4 单 + 关联账本 |
 | **运营账号** | 全库 `account_type=OPERATOR` 4 个：`15156276077`(100000006, role=**admin**, 2FA=**f**) / `13800138001`(12, role=merchant) / `13900008888`(100000007, role=merchant+merchant_store_manager) / **`19964170038`(100000008, role=merchant_store_manager, 2026-12-07 AI 建号)** | ✅ 盘点双人复核已具备（分仓 `114954265543` 现有两个负责人：100000007 + 100000008）；演示号 `13900000001~5` 仍不存在 |
 
 > ⚠️ **真金预算铁律**：因「真金不可逆 + 短信流控」双红线成立，全程真出款严格 ≤5 笔（§2），其余全走冻结/释放/记账逻辑。
-> 🔴 **开测前仅剩 1 项**：
-> **柜机通电联网**：`EG858564255060` 已离线 146 小时，真机/识别/补货全部依赖它（用户：开测即可通电）。
+### 0.11 Phase 0 执行记录（2026-12-07 14:5x 实测）
 
-> ✅ **已处理（2026-12-07）**：
+| 步骤 | 结果 |
+|------|------|
+| 0-A 部署健康 | ✅ trade×2 / device×2 healthy、jiangyi×1、gateway 200、Flyway V553、commit `2ae2e890`；**柜机 `EG858564255060` 已上线**（14:50 心跳） |
+| 0-F 残留盘点（只读） | 订单 4（2 PAID 250/300、2 REFUNDED 250/250）、商户钱包 `350/0`、消费者 28 户合计 `2000/0`、流水 30 条（末笔 `balance_after=350` → **账实一致**）、支付操作 41/46014、预授权**无冻结残留**（NONE 12 / RELEASED 2）、库存三层对平（柜机 2 = 批次 1+1；分仓 0 = 流水 +3/−3）、10 条 ADJUST **已对冲净 0** |
+| 历史遗留结案 | ✅ 争议 `1795765628564149309670`（11-27 开门超时未关门）走 **resolve(KEEP 维持原账单，零金额) → close(CLOSED)**；会话同步 `DISPUTED→COMPLETED`。仅状态变化，资金/库存/订单/流水**零变动**（已比对基线） |
+| 0-E L1 基线 | ✅ 已固化 `.tmp/baseline-L1-post-clean-20261207.txt`：`consumer 2000/0/28 · merchant 350/0 · ledger 30/150 · payment_ops 41/46014 · orders 4 · disputes_open 0 · sessions 14/completed 12 · device_inv 2 · lot 2 · wh 0` |
+| 0-B ¥0.1 预授权（真机） | ✅ **通过**（12-07 15:01 / 15:07 两次开门）：`PREAUTH_FREEZE 10` → `PREAUTH_RELEASE 10` 成对、`payment_operation` 幂等键 `PREAUTH_*:<sessionId>`、`consumer_preauth_hold.hold_cents=10 RELEASED`、余额 2000/冻结 0 无残留、无订单、库存仍 2。**注意**：预授权是内部静默冻结，余额充足时**不弹窗**（非微信支付分产品）；流水落 `payment_operation`，**不在 `wallet_ledger`**（后者仅 MERCHANT 域） |
+| 0-B 副产物（用户拍板改配置） | 空关门 `forms=[]` 首次落 `DISPUTED` + OPEN 争议（原 `settlement.empty_auto_complete=false` 设计：防摄像头静默失败）。**用户 2026-12-07 15:11 明确「空关门不应生争议」** ⇒ 已改 `settlement.empty_auto_complete=true`（`system_config_history` + 审计各 1 条），并把 2 条历史争议 `KEEP` 零金额结案（OPEN 归 0）。风险：静默失败亦判 0 件→漏收，靠 Phase 5 + 监控兜底 |
+| **Phase 1.2 首单结算（真机取 1 件）** | ✅ 15:20 会话 `1796628046860399924234`：识别 `FORWARDED` 1 件（`sku 100009`, confidence 1.0）→ 订单 `PAID 300`（¥3.00，1×300）→ 库存 **2→1**（批次 `B-2026-11-27` 1→0 `DEPLETED`，先进先出正确）→ 余额 **2000→1700**、冻结 0 → 记账 **`PREAUTH_FREEZE 10` + `CHARGE 290` = `PREAUTH_CAPTURE 10` + `300`** 四列恒等 → 分账 `gross 300 / platform 0 / merchant 300`、商户钱包 **350→650**、`SPLIT_CREDIT 300` → **争议 0** → 服务号 `SENT` 无 `47003`。⚠️ 观察项：本次 `platform_cents=0`（平台抽成 0），需确认与商务口径一致 |
+| **服务号金额单位缺陷（已修）** | 消费者侧 `ExternalNotificationDispatcher` 金额裸数字无「元」（商户侧 2026-12-02 已修同款）⇒ 新增 `withYuan()` 收口 `amount2/3/4/5`（已是「元」结尾不重复追加），官方约束：`amount` 型可带「元」、`number` 型带「元」会被 47003 拒发。镜像 `tradefix20261207` 已替换 trade 双副本（healthy），实测 `order_paid` 服务号 `SENT` 且无 47003 |
+
+> 🔴 **API 调用备忘（本轮实测）**：ops 写接口需 `X-Requested-With: XMLHttpRequest`（否则 403「请求缺少安全校验头」）；
+> 登录 `POST /api/v2/auth/admin-password-login` 必带 `captchaId/captchaCode`（`GET /api/v2/auth/captcha` 取图）。
+> ops 写接口权限按角色：争议结案需 `ops:dispute:resolve`。
+
+### 0.12 开测前项处置（2026-12-07）
+
+> **处置明细**：
 > - **device-service 已扩到 2 副本**（healthy）：`production.yml` 补 `ports: !reset []`（与 trade 同先例，否则 `--scale` 端口冲突）；Docker DNS 双 A 记录 `172.19.0.8 / 172.19.0.20` 轮询；两副本均订阅 `$share/aicabinet/cabinet/+/evt`（共享订阅 ⇒ 消息分发不重复消费）；clientId 订阅端带 HOSTNAME、发布端随机后缀，互不踢。
 > - 第二盘点复核账号已建（`19964170038` / user 100000008 / `merchant_store_manager` / 深圳仓第二负责人 / 密码已设并 `checkpw` 校验通过 / 审计 `log_id=293`）。
 > - **`checkout.preauth_cents` 已 2000 → 10**（`system_config_history` + 审计 `CONFIG_UPSERT` 各 1 条）；公网 `public/consumer-config` 运行态已验证返回 `preauthCents=10`。**Phase 6 须还原 2000。**
@@ -284,7 +300,7 @@
 |------|------|------|----------|
 | 1.1 | 采购入分仓 → 领货 → 真机补货上柜（单 SKU 上 5 件） | `逻辑` | 分仓/柜机/批次三层库存守恒，`supplier_payable` 精准 |
 | 1.2 | 扫码 → 预授权 0.1 → 开门 → 取 1 件 → 关门结算 | `真金` | 自动 `PAID`，`PREAUTH_CAPTURE` 实付 + `PREAUTH_RELEASE` 余款四列恒等，库存 -1 |
-| 1.3 | 空关门（0 件） | `逻辑` | 预授权全额释放、不扣款、不生 `DISPUTED`、库存不变（MA-417 复测） |
+| 1.3 | 空关门（0 件，设备上报 `EMPTY_FORMS`） | `逻辑` | 预授权全额释放、**不扣款**、库存不变。🔴 **已按用户拍板改配置（2026-12-07）**：`settlement.empty_auto_complete=true` ⇒ 空识别**自动零结**，会话 `COMPLETED`、**不产生争议单**。判据：`COMPLETED` + 金额 0 + 库存不变 + `dispute_ticket` 无新增。⚠️ 风险（已知并接受）：摄像头静默失败亦判 0 件 ⇒ 漏收；靠 Phase 5 识别准确率与「0 件占比」监控兜底 |
 | 1.4 | 拿 2 件 → 放回 1 件 → 结算 1 件 | `逻辑` | 识别数量准，金额与库存一致 |
 | 1.5 | 拿 2 件 → 全放回 → 结算 0 件 | `逻辑` | 不扣款、库存不变、无争议 |
 
@@ -382,7 +398,7 @@
 
 | 编号 | 项 | 通过标准 |
 |------|-----|----------|
-| 6.1 | 还原所有临时配置 | `preauth`/`min_cents`/`review_threshold` 还原 + 留审计 |
+| 6.1 | 还原所有临时配置 | `preauth`/`min_cents`/`review_threshold` 还原 + 留审计；**`settlement.empty_auto_complete`**（12-07 已由 false→true，用户拍板）按上线决策**保留或还原 false**，二者都需留痕 |
 | 6.2 | 冲平测试调账/库存 | 三层库存账实对平，清理测试账号数据 |
 | 6.3 | 清场后复跑 全量一致性巡检 | 证明清干净且没清坏 |
 

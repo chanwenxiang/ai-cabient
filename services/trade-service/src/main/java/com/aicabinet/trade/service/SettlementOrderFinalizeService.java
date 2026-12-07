@@ -258,15 +258,21 @@ public class SettlementOrderFinalizeService {
             } catch (Exception e) {
                 log.warn("member stats update failed order={}", order.getOrderId(), e);
             }
-            try {
-                notificationService.notifyConsumer(
-                        session.getUserId(),
-                        "order_paid",
-                        Map.of("orderId", order.getOrderId(), "amount", yuan(order.getTotalAmountCents())),
-                        "ORDER",
-                        order.getOrderId());
-            } catch (Exception e) {
-                log.warn("order paid notification failed order={}", order.getOrderId(), e);
+            // 2026-12-07 用户拍板：0 元零结单不发「消费成功通知」——用户看到「消费成功 0 元」易误解为已扣款。
+            // 会员统计仍照发（0 元对累计消费无影响，且保持既有口径）；只抑制通知本身。
+            if (order.getTotalAmountCents() > 0) {
+                try {
+                    notificationService.notifyConsumer(
+                            session.getUserId(),
+                            "order_paid",
+                            Map.of("orderId", order.getOrderId(), "amount", yuan(order.getTotalAmountCents())),
+                            "ORDER",
+                            order.getOrderId());
+                } catch (Exception e) {
+                    log.warn("order paid notification failed order={}", order.getOrderId(), e);
+                }
+            } else {
+                log.info("skip order_paid notification for zero-amount order={}", order.getOrderId());
             }
         } else {
             log.info("deferred member-stats and order_paid notify (uncollected order) "

@@ -146,7 +146,7 @@ const emit = defineEmits<{
           label-class-name="col-text"
         >
           <template #default="{ row }">
-            {{ supplierName(String(row.supplierId || '')) }}
+            {{ row.supplierName || supplierName(String(row.supplierId || '')) }}
           </template>
         </el-table-column>
         <el-table-column

@@ -948,6 +948,98 @@ function checkTerminalSessionAdopt(files) {
   }
 }
 
+/**
+ * T. 页签 items 字段名写错：{@code app-underline-tabs} 读的是 {@code item.key}，
+ * 但数据源写成 {@code value} ⇒ 所有页签 item.key 都是 undefined，
+ * **两个页签都不高亮、点击回调拿到 undefined 静默无反应**（用户实测「采购-单据点不动」）。
+ *
+ * 判据：解析 `<app-underline-tabs :items="X">` 的数据源（支持同文件 const、经 utils 常量间接引用、
+ * 内联数组），数组对象必须出现 `key:`；只出现 `value:` 即判红。
+ * `.map(...)` 形态要求回调返回对象里有 `key:`。
+ */
+function checkTabsItemKey(files) {
+  for (const f of files) {
+    if (/\.test\.ts$/.test(f)) continue;
+    const code = readSource(f);
+    if (code === null) continue;
+    if (!code.includes('app-underline-tabs')) continue;
+    const tagRe = /<app-underline-tabs[\s\S]{0,600}?>/g;
+    for (const tag of code.matchAll(tagRe)) {
+      const itemsAttr = /:items="([^"]+)"/.exec(tag[0]);
+      if (!itemsAttr) continue;
+      const binding = itemsAttr[1].trim();
+      const line = code.slice(0, tag.index).split('\n').length;
+      const bodies = [];
+      if (binding.startsWith('[')) {
+        bodies.push({ text: binding, where: '(内联数组)' });
+      } else {
+        // 同文件定义
+        const own = new RegExp(
+          `(?:const|let|var)\\s+${binding}\\s*(?::[^=\\n]+)?=\\s*([\\s\\S]*?);`
+        );
+        const m = code.match(own);
+        if (m) bodies.push({ text: m[1], where: '同文件' });
+        // 间接：const X = IMPORTED_CONST，再按 import 找到源文件
+        const alias = m ? /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(m[1]) : null;
+        if (alias) {
+          const sym = alias[1];
+          const imp = new RegExp(
+            `import\\s*\\{[^}]*\\b${sym}\\b[^}]*\\}\\s*from\\s*['"]([^'"]+)['"]`
+          ).exec(code);
+          if (imp) {
+            const rel = imp[1].replace(/^@\//, '');
+            const candidates = files.filter(
+              (x) =>
+                x.replace(/\\/g, '/').endsWith(`/src/${rel}.ts`) ||
+                x.replace(/\\/g, '/').endsWith(`/src/${rel}.js`)
+            );
+            for (const c of candidates) {
+              const src2 = readSource(c);
+              const def =
+                src2 &&
+                new RegExp(`export\\s+const\\s+${sym}\\s*(?::[^=\\n]+)?=\\s*([\\s\\S]*?);`).exec(
+                  src2
+                );
+              if (def) bodies.push({ text: def[1], where: rel });
+            }
+          }
+        }
+        if (bodies.length === 0) continue; // 动态来源（computed/props）留给类型检查，不在此误报
+      }
+      for (const b of bodies) {
+        // 🔴 必须**逐个对象**判：数组里只要还有一个对象是 value:，那个页签就是死的。
+        // 首版写成「任一对象有 key 就算过」，负向注入（只把 list 改回 value）仍全绿 ⇒ 判据漏检，已修。
+        const objs = b.text.match(/\{[^{}]*\}/g) || [];
+        let caught = false;
+        for (const o of objs) {
+          if (/\bkey\s*:/.test(o)) continue;
+          if (!/\bvalue\s*:/.test(o)) continue;
+          caught = true;
+          break;
+        }
+        // map 形态：回调返回对象必须直接带 key:
+        if (
+          !caught &&
+          objs.length === 0 &&
+          /=>\s*\(?\s*\{/.test(b.text) &&
+          !/\bkey\s*:/.test(b.text)
+        ) {
+          caught = true;
+        }
+        if (caught) {
+          report(
+            'T',
+            f,
+            line,
+            `:items="${binding}"（${b.where}）的页签对象用的是 value: 而不是 key: —— app-underline-tabs 只读 item.key，` +
+              `结果所有页签 key=undefined、不高亮且点击无反应。修法：{ key: '...', label: '...' }`
+          );
+        }
+      }
+    }
+  }
+}
+
 // ── 汇总 ──────────────────────────────────────────────────────────────────
 const allFiles = [];
 for (const app of APPS) allFiles.push(...walk(join(root, app.src)));
@@ -981,6 +1073,7 @@ checkUnboundedCache(allFiles);
 checkSubscribeTapContext(allFiles);
 checkIdempotencyKeyLocalStore(allFiles);
 checkTerminalSessionAdopt(allFiles);
+checkTabsItemKey(allFiles);
 
 // P 类按 app 解析静态目录（/static/... 在哪个包的 src 下找哪个包）；
 // shared-uni 是共享层，但组件未必被两端都注册（easycom 只在用到它的 app 的 pages.json
@@ -1365,6 +1458,16 @@ const SELFTEST_CASES = [
     cls: 'S',
     code: '// adopt_fulfilled 分支必须过 isAdoptableSession\nfunction other() {\n  noop();\n}',
     hit: false
+  },
+  {
+    cls: 'T',
+    code: 'const modeTabs = [{ value: \'create\', label: \'申请\' }];\n<app-underline-tabs :items="modeTabs" :value="mode" />',
+    hit: true
+  },
+  {
+    cls: 'T',
+    code: 'const modeTabs = [{ key: \'create\', label: \'申请\' }];\n<app-underline-tabs :items="modeTabs" :value="mode" />',
+    hit: false
   }
 ];
 
@@ -1401,6 +1504,7 @@ for (const c of SELFTEST_CASES) {
   if (c.cls === 'Q') checkSubscribeTapContext(single);
   if (c.cls === 'R') checkIdempotencyKeyLocalStore(single);
   if (c.cls === 'S') checkTerminalSessionAdopt(single);
+  if (c.cls === 'T') checkTabsItemKey(single);
   if (c.cls === 'P') checkAssetExists(single, join(root, 'clients/consumer-mp/src'));
   const fired = problems.length > before;
   if (fired !== c.hit) {
@@ -1438,5 +1542,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `${TAG} OK: ${allFiles.length} 个文件，A 分页死锁 / B 组件生命周期 / C 切换上下文 / D 原始 errMsg / E 端点插值 / F 在途门闩(F1-F4) / G 静默截断 / H 翻页污染 / I blob 泄漏 / J 死导入 / K 刷新失败登出 / L 硬编码版本 / M 模板 ID / N 负缓存钉死 / O 无界缓存 / P 资产悬空引用 / Q 订阅tap上下文 / R 幂等键局部容器 / S 终态会话接管 十九个类全部零命中（自检 ${SELFTEST_CASES.length} 例通过）`
+  `${TAG} OK: ${allFiles.length} 个文件，A 分页死锁 / B 组件生命周期 / C 切换上下文 / D 原始 errMsg / E 端点插值 / F 在途门闩(F1-F4) / G 静默截断 / H 翻页污染 / I blob 泄漏 / J 死导入 / K 刷新失败登出 / L 硬编码版本 / M 模板 ID / N 负缓存钉死 / O 无界缓存 / P 资产悬空引用 / Q 订阅tap上下文 / R 幂等键局部容器 / S 终态会话接管 二十个类全部零命中（新增 T 页签 key 字段名）（自检 ${SELFTEST_CASES.length} 例通过）`
 );

@@ -111,13 +111,15 @@ export function wxSubscribeStateProblems({ client, properties, appYml, compose, 
   //    sendSubscribeMessage 只 return false ⇒ 催付静默失败、页面只留「已记审计」。
   //
   //    实际写法是「先赋值给局部变量再传」，故要跟踪数据流而不能只看调用实参：
-  //    ① 收集 `x = …subscribeTemplateId()` 的变量名（商户模板来源）
+  //    ① 收集 `x = …subscribeTemplateId()` 的变量名（商户模板来源）。
+  //       2026-12-07 起 templateId 赋值含多行三元（专用催付模板回退分支），故捕获允许跨行、
+  //       但不得跨语句（`[^;]*` 以分号为界——语句级判定，避免把别处赋值串进来）。
   //    ② 消费者调用实参里出现这些变量 ⇒ 红
   //    这样同一文件里「商户变量走商户调用、消费者变量走消费者调用」的写法不会被误判。
   for (const [file, raw] of Object.entries(callers)) {
     const src = maskComments(raw);
     const merchantVars = new Set();
-    const assign = /(\w+)\s*=\s*[^;\n]*subscribeTemplateId\s*\(/g;
+    const assign = /(\w+)\s*=\s*[^;]*?subscribeTemplateId\s*\(/g;
     let a;
     while ((a = assign.exec(src)) !== null) merchantVars.add(a[1]);
     const call = /sendSubscribeMessage\s*\(([\s\S]*?)\)\s*;/g;

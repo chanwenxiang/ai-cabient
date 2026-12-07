@@ -153,6 +153,30 @@ public class SystemConfigService {
      * 清仓与时段折扣**取更深者**，不做折上折 —— 否则商户无法预知最终售价。
      */
     public static final String PRICING_CLEARANCE_ENABLED = "pricing.clearance.enabled";
+    /**
+     * 人工电话催收待办的金额门槛（分）。2026-12-07 用户拍板：**默认 0 = 有欠款就提示**，
+     * 把"要不要打电话"的选择权交给客服（系统只负责别漏掉任何一笔欠款）。
+     */
+    public static final String UNPAID_CALL_MIN_CENTS = "unpaid.call.min_cents";
+
+    /** 欠款多久之后提示人工电话催收（分钟，默认 1440=24h）。 */
+    public static final String UNPAID_CALL_AFTER_MINUTES = "unpaid.call.after_minutes";
+
+    /**
+     * 欠款催缴短信的**重发间隔**分钟数（2026-12-07 用户拍板：12h 首条 → 24h 第二条）。
+     * 原实现写死 24h 节流（REMIND_INTERVAL_HOURS），会导致「12h 首条 + 24h 第二条」里
+     * 第二条被节流吃掉（实际要到 36h 才发）。
+     */
+    public static final String UNPAID_SMS_THROTTLE_MINUTES = "unpaid.sms.throttle_minutes";
+
+    /**
+     * 欠款催缴短信的延后**分钟数**（2026-12-07 用户拍板）。
+     *
+     * <p>策略：欠款**当场**只发小程序订阅消息（免费、不打扰）；若仍未支付，超过本值后再发
+     * <b>催缴短信</b>（短信有成本且是强打扰，属第二道）。≤0 按默认 12 处理，上限 43200（30 天）。
+     */
+    public static final String UNPAID_SMS_DELAY_MINUTES = "unpaid.sms.delay_minutes";
+
     /** 滞销判定天数阈值（&gt;0 生效）；最早可售批次入库满该天数即视为滞销。0 或负数 = 不生效。 */
     public static final String PRICING_CLEARANCE_STOCK_AGE_DAYS = "pricing.clearance.stock_age_days";
     /**
@@ -222,6 +246,15 @@ public class SystemConfigService {
     public static final String OPS_BRAND_LOGO_URL = "ops.brand.logo_url";
     /** 消费者开门预授权冻结金额(分), 优先于配置文件, 柜机押金可覆盖. */
     public static final String CHECKOUT_PREAUTH_CENTS = "checkout.preauth_cents";
+    /**
+     * 平台分成比例（bps，万分比），1000 = 10%。
+     *
+     * <p>2026-12-07 用户拍板：平台抽成从「商户资料 {@code merchant.platform_rate_bps}」升为<b>系统配置</b>——
+     * 原来商户列配 0 就恒 0 抽成（{@code platform_cents} 永远 0），运营无法在不改商户档案的前提下调整。
+     * 语义：本键为全局默认；商户列 {@code platform_rate_bps > 0} 时按商户覆盖（特批商户）。
+     * 单源判据在 {@code RevenueSplitService#resolvePlatformRateBps}。
+     */
+    public static final String PLATFORM_COMMISSION_RATE_BPS = "platform.commission.rate_bps";
     /** 识别为空时是否自动零结（未取货/拿了又放回）；默认 false 进争议。键名随 V385 去重力化。 */
     public static final String SETTLEMENT_EMPTY_AUTO_COMPLETE =
             "settlement.empty_auto_complete";
@@ -506,7 +539,9 @@ public class SystemConfigService {
             // S12 扩面（2026-11-14 拍板）：此前完全无写侧校验的预授权键入守卫族（0 仍合法=关闭）。
             CHECKOUT_PREAUTH_CENTS,
             // MA-389：分账接收方上限决定「钱走分账还是走钱包」——资金路由键，必须留痕且可审计。
-            PROFIT_SHARING_RECEIVER_MAX_PERCENT);
+            PROFIT_SHARING_RECEIVER_MAX_PERCENT,
+            // 2026-12-07：平台分成比例直接决定每单平台/商户切分，属资金路由键，必须留痕。
+            PLATFORM_COMMISSION_RATE_BPS);
 
     /**
      * DC-6（2026-10-19 拍板）：上限型资金键——<b>0 不再表示「不限制」</b>。
@@ -532,7 +567,9 @@ public class SystemConfigService {
             BALANCE_REFUND_MIN_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
             CHECKOUT_PREAUTH_CENTS, (long) CommissionParamBounds.PREAUTH_CENTS_CEILING,
             // MA-389：百分数，>100 无意义（接收方拿不回超过订单毛额）
-            PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L);
+            PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L,
+            // 2026-12-07：bps 上限 10000 = 100%，超了等于平台拿走全部，属荒谬值
+            PLATFORM_COMMISSION_RATE_BPS, 10_000L);
 
     /**
      * MA-179：元单位资金键（元字符串，可带 ≤2 位小数）——不能进 {@link #FUND_GUARDED_KEYS}
@@ -1099,6 +1136,21 @@ public class SystemConfigService {
                 "自动结算最低整体识别置信度（低于则触发人工审；单品另看 SKU 扣款阈值）");
         upsertIfAbsent(SETTLEMENT_EMPTY_AUTO_COMPLETE, FALSE,
                 "识别为空是否自动零结（未取货/拿了又放回）；默认 false 进争议");
+        upsertIfAbsent(UNPAID_CALL_MIN_CENTS, "0",
+                "人工电话催收待办的金额门槛（分）。0 = 只要有欠款就提示（默认），由客服判断是否电话");
+        upsertIfAbsent(UNPAID_CALL_AFTER_MINUTES, "1440", "欠款多久后提示人工电话催收（分钟，默认 24h）");
+        upsertIfAbsent(UNPAID_SMS_THROTTLE_MINUTES, "720",
+                "欠款催缴短信重发间隔（默认 720=12h）：配合 delay=720 ⇒ 12h 首条、24h 第二条");
+        upsertIfAbsent(UNPAID_SMS_DELAY_MINUTES, "720",
+                "欠款催缴：当场只发订阅消息，超过该分钟数仍未付再发催缴短信（默认 720=12h；测试可设 2）");
+        upsertIfAbsent(PLATFORM_COMMISSION_RATE_BPS, "1000",
+                "平台分成比例（bps，万分比；1000=10%，上限 10000）。全局默认，商户 platform_rate_bps>0 时覆盖");
+        // 2026-12-07 催付三段式：两个模板键 seed 空串=未配置（运行时 getValue 空 ⇒ 优雅跳过该渠道）。
+        // 注册表登记见 feature-flags.json（R3 读取点→注册表；空 seed 满足 R5，无需动门禁 runtimeFallback 白名单）
+        upsertIfAbsent("wechat.official.unpaid_template", "",
+                "公众号欠款催付模板ID（服务号模板 thing6/character_string1/amount2/time4）。空=跳过公众号渠道");
+        upsertIfAbsent("wechat.consumer.unpaid_template", "",
+                "消费者小程序欠款订阅消息模板ID。空=跳过订阅消息渠道");
         upsertIfAbsent(DISPUTE_AUTO_OPEN, "true",
                 "识别低置信是否自动开争议工单；false 时仍结算但记日志（空车/超时等安全路径不受影响）");
         upsertIfAbsent(REFUND_DEFAULT_POLICY, "AUTO_REFUND",

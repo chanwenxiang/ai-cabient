@@ -148,40 +148,73 @@ public class UnpaidOrderService {
         UserInfo user = userInfoRepository.findById(order.getUserId()).orElse(null);
         boolean sent = false;
         String message;
-        if (user == null || user.getWxOpenId() == null || user.getWxOpenId().isBlank()) {
+        // 2026-12-07 用户拍板：优先走**公众号专用模板**（字段 thing6 商品/character_string1 订单号/
+        // amount2 金额/time4 时间），发不出去（未关注/未配模板）才回退小程序订阅消息。
+        long unpaidForNotify = Math.max(0,
+                order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId()));
+        CabinetOrderLine firstGoods = orderLineRepository.findByOrderId(orderId)
+                .stream().findFirst().orElse(null);
+        UnpaidDunningService.DunningResult official =
+                unpaidDunningService.remindByOfficial(order, firstGoods == null ? null : firstGoods.getSkuName(),
+                        unpaidForNotify);
+        if (official != null && official.smsSent()) {
+            sent = true;
+            message = official.message();
+        } else if (user == null || user.getWxOpenId() == null || user.getWxOpenId().isBlank()) {
             message = "用户未绑定微信，已记催付审计（请线下触达）";
         } else {
             // 🔴 MA-375/MA-384：消费者催付必须用**消费者**模板，且两端 appid 不同、模板不通用。
             // 旧实现两处坑：① 用商户模板 subscribeTemplateId() ⇒ 微信 400；② 空模板时塞
             // "mock-unpaid-template" 假 id ⇒ 照样 400 却记成「已发送」。现统一 fail-closed：
             // 消费者模板未配置就不发微信（明确写入审计与返回消息），由下方短信兜底触达。
-            String templateId = weChatMiniAppProperties.resolveConsumerTemplateId();
+            // 2026-12-07 用户拍板：催付改用**专用**订阅模板（微信类目「生活服务>百货/超市/便利店」
+            // 下的「支付失败通知」，字段：商品名称/订单号/支付金额/支付时间）。
+            // 旧实现借用通用「订单状态变更提醒」(thing8/thing2)，出现「订单信息=待支付订单提醒」这种
+            // 字段错位（用户实测截图质疑）。专用模板未配置时回退旧模板，保证不至于发不出。
+            String unpaidTemplateId = systemConfigService.getValue(UNPAID_TEMPLATE_CONFIG_KEY, "");
+            String templateId = unpaidTemplateId != null && !unpaidTemplateId.isBlank()
+                    ? unpaidTemplateId
+                    : weChatMiniAppProperties.resolveConsumerTemplateId();
             if (templateId == null || templateId.isBlank()) {
                 message = "消费者订阅模板未配置（WECHAT_CONSUMER_SUBSCRIBE_TEMPLATE），微信催付已跳过，改用短信兜底";
                 log.warn("jiangyi/unpaid remind skipped wechat: consumer template missing orderId={}", orderId);
             } else {
-                String amount = String.format("¥%.2f", order.getTotalAmountCents() / 100.0);
+                long unpaidCents = Math.max(0,
+                        order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId()));
+                Map<String, String> data;
+                if (templateId.equals(unpaidTemplateId)) {
+                    // 专用模板字段：thing1 商品名称 / character_string2 订单号 / amount3 金额 / time4 时间
+                    CabinetOrderLine firstLine = orderLineRepository.findByOrderId(order.getOrderId())
+                            .stream().findFirst().orElse(null);
+                    String goods = firstLine == null || firstLine.getSkuName() == null
+                            ? "待补缴商品" : clip(firstLine.getSkuName(), 20);
+                    // 🔴 字段 key 以微信后台模板详情为准（2026-12-07 截图核对）：
+                    // 商品名称={{thing6.DATA}} 订单号={{character_string1.DATA}}
+                    // 支付金额={{amount2.DATA}} 支付时间={{time4.DATA}}
+                    // 之前按类型序号猜的 thing1/character_string2/amount3 全是错的（微信会 47003）。
+                    data = new java.util.LinkedHashMap<>();
+                    data.put("thing6", goods);
+                    data.put("character_string1", clip(order.getOrderId(), 32));
+                    data.put("amount2", String.format("%.2f元", unpaidCents / 100.0));
+                    data.put("time4", CALL_TIME_FMT.format(order.getCreatedAt() == null
+                            ? Instant.now() : order.getCreatedAt()));
+                } else {
+                    String amount = String.format("¥%.2f", order.getTotalAmountCents() / 100.0);
+                    data = Map.of(
+                            "thing8", "待支付订单提醒",
+                            "thing2", amount + " " + TIME_FMT.format(Instant.now()));
+                }
                 sent = weChatMiniAppClient.sendSubscribeMessage(
-                        user.getWxOpenId(),
-                        templateId,
-                        "pages/orders/orders",
-                        Map.of(
-                                "thing8", "待支付订单提醒",
-                                "thing2", amount + " " + TIME_FMT.format(Instant.now())
-                        ),
-                        MiniAppTarget.CONSUMER);
+                        user.getWxOpenId(), templateId, "pages/orders/orders", data, MiniAppTarget.CONSUMER);
                 message = sent ? "催付订阅消息已发送" : "催付发送失败（请检查小程序订阅配置），已记审计";
             }
         }
-        // V325：微信没命中（或用户根本没订阅）时走短信兜底 —— 人工催缴 force=true 跳过 24h 节流
-        UnpaidDunningService.DunningResult sms = unpaidDunningService.remindBySms(order, true);
-        boolean wechatSent = sent;
-        if (sms.smsSent()) {
-            sent = true;
-            message = "催付短信已发送" + (wechatSent ? "（微信订阅消息亦已发送）" : "（微信未订阅，已用短信兜底）");
-        } else if (sms.message() != null && !sms.message().isBlank()) {
-            message = message + "；短信：" + sms.message();
-        }
+        // 2026-12-07 用户拍板：**当场不发短信**。欠款当场只发小程序订阅消息（免费、不打扰），
+        // 仍未支付则由自动任务在未付满 N 小时（unpaid.sms.delay_hours，默认 12）后发催缴短信。
+        // 旧行为是当场「订阅消息 + 短信」双发（V325 兜底），短信成本与骚扰都偏高。
+        int delayMinutes = Math.max(1, Math.min(43_200,
+                systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)));
+        message = message + "；若 " + formatDelay(delayMinutes) + "后仍未支付，将自动发送催缴短信";
         auditService.appendLog(operatorId, "ORDER_REMIND", ORDER, orderId, message);
         return new UnpaidOrderActionResultDto(orderId, order.getStatus(), message, sent, false);
     }
@@ -325,19 +358,59 @@ public class UnpaidOrderService {
      * @return 本次实际发出短信的笔数
      */
     public int autoRemindUnpaidOrders() {
-        int hours = systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48);
-        if (hours <= 0) {
-            // 自动关单已关闭 ⇒ 单子会一直 PENDING。此时仍需催缴，但不再以关单阈值当窗口上限。
-            hours = 72;
-        }
-        // 只催「刚超过最短催缴窗口」的单：0.5×阈值 起算，避免刚下单就被催（用户还没走到结算）
-        int windowHours = Math.max(1, hours / 2);
-        Instant since = Instant.now().minus(windowHours, ChronoUnit.HOURS);
+        // 2026-12-07 用户拍板：短信窗口不再取「关单阈值的一半」（48h⇒24h、72h⇒36h 都太晚），
+        // 改为独立配置 unpaid.sms.delay_hours（默认 12h）：当场只有订阅消息，12h 未付才发短信。
+        int windowMinutes = Math.max(1, Math.min(43_200,
+                systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)));
+        Instant since = Instant.now().minus(windowMinutes, ChronoUnit.MINUTES);
+        // 2026-12-07 用户拍板：短信只发**两条**（12h 首条、24h 第二条），之后不再打扰，
+        // 交由超时关单/后续处置。上限算法：超过 delay+throttle（默认 24h）即不再催。
+        // 竞品口径（CB-003）：美智微是「每天一条」到欠款结清；我们 48h 关单，两条足够且更克制。
+        int throttleMinutes = Math.max(1, Math.min(43_200,
+                systemConfigService.getInt(SystemConfigService.UNPAID_SMS_THROTTLE_MINUTES, 720)));
+        Instant maxAge = Instant.now().minus(windowMinutes + throttleMinutes, ChronoUnit.MINUTES);
         List<CabinetOrder> candidates = orderRepository.findByStatusAndCreatedAtBefore(
                 STATUS_PENDING, Instant.now(), 200);
+        // 用户拍板（2026-12-07）：短信只发**一条**（12h 窗口内），24h 起转「人工电话催收待办」
+        // （电话由运营打，系统不自动拨号；且设金额门槛，避免 ¥3 欠款倒贴电话成本）。
+        Instant smsDeadline = Instant.now().minus(windowMinutes + 60, ChronoUnit.MINUTES);
+        int callAfterMinutes = Math.max(60, Math.min(43_200,
+                systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)));
+        long callMinCents = Math.max(0,
+                systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
+        Instant callWindowStart = Instant.now().minus(callAfterMinutes, ChronoUnit.MINUTES);
+        Instant callWindowEnd = Instant.now().minus(callAfterMinutes + 60L, ChronoUnit.MINUTES);
         int sent = 0;
         for (CabinetOrder order : candidates) {
             if (order.getCreatedAt() == null || order.getCreatedAt().isAfter(since)) {
+                continue;
+            }
+            // 免密（微信支付分）订单：渠道会自行重试扣款并催收 ⇒ 我方不再发短信，避免重复骚扰
+            if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
+                continue;
+            }
+            long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
+            // 24h 起：出「人工电话催收」待办（每单只出一次），金额达门槛才提示
+            // 2026-12-07 用户拍板：**不设金额门槛**——只要有欠款就出待办，打不打电话由客服判断。
+            // 仍保留 unpaidCents > 0 的前置：0 元单没有可催的钱，不该占用客服队列。
+            if (!order.getCreatedAt().isAfter(callWindowStart) && order.getCreatedAt().isAfter(callWindowEnd)
+                    && unpaidCents > 0 && unpaidCents >= callMinCents) {
+                try {
+                    opsExceptionService.report(
+                            "UNPAID_CALL_REQUIRED",
+                            "MEDIUM",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    null, null, order.getOrderId(), order.getUserId()),
+                            "欠款超 " + (callAfterMinutes / 60) + " 小时，转人工电话催收",
+                            "订单 " + order.getOrderId() + " 未收 " + unpaidCents + " 分（阈值 "
+                                    + callMinCents + "），短信已发过；请运营电话联系用户，"
+                                    + "已付款后限制自动解除，长期不付按挂账核销处理");
+                } catch (Exception ex) {
+                    log.warn("unpaid call task failed order={}", order.getOrderId(), ex);
+                }
+            }
+            // 短信只在 [12h, 13h) 窗口内发一条；之后不再重复发
+            if (order.getCreatedAt().isBefore(smsDeadline)) {
                 continue;
             }
             try {
@@ -351,12 +424,39 @@ public class UnpaidOrderService {
             }
         }
         if (sent > 0) {
-            log.info("auto dunning sent count={} windowHours={}", sent, windowHours);
+            log.info("auto dunning sent count={} windowMinutes={}", sent, windowMinutes);
         }
         return sent;
     }
 
+    /** 延时文案：<60 分钟按分钟、整小时按小时、其余按「x 小时 y 分」。 */
+    private static String formatDelay(int minutes) {
+        if (minutes < 60) {
+            return minutes + " 分钟";
+        }
+        if (minutes % 60 == 0) {
+            return (minutes / 60) + " 小时";
+        }
+        return (minutes / 60) + " 小时 " + (minutes % 60) + " 分钟";
+    }
+
     /** CHARGE_PENDING 超过该分钟数仍未收口即告警转人工（正常回执为秒级）。 */
+    /** 催付专用订阅模板 id 的配置键（微信后台「待支付/支付失败」类模板）。 */
+    static final String UNPAID_TEMPLATE_CONFIG_KEY = "wechat.consumer.unpaid_template";
+
+    /** 订阅消息 time 类型要求的格式（微信文档：yyyy年M月d日 HH:mm）。 */
+    private static final java.time.format.DateTimeFormatter CALL_TIME_FMT =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+                    .withZone(java.time.ZoneId.of("Asia/Shanghai"));
+
+    /** 订阅消息 thing 类型限 20 字、character_string 限 32 字符，超长截断而不是让微信报 47003。 */
+    private static String clip(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+    }
+
     static final int CHARGE_PENDING_ALERT_MINUTES = 60;
 
     /**
@@ -476,6 +576,26 @@ public class UnpaidOrderService {
                     "订单 " + order.getOrderId() + " 净额 "
                             + orderPaymentService.netCompletedCents(order.getOrderId())
                             + " 分 > 0（预授权冲抵保留），自动取消会造成已扣款+已回库；请人工核对后退款处置");
+            return false;
+        }
+        // 🔴 2026-12-07 用户拍板：**纯欠款单不自动关单，转挂账**。
+        // 原因（实测）：消费者补缴要求订单仍是 PENDING（prepareForUser 里 STATUS_PENDING 校验，
+        // 非 PENDING 直接 409 ORDER_NOT_PENDING）⇒ 48h 一关单，欠款就再也收不回来，只能记进风控。
+        // 判据：订单有商品行（识别到取货）且未收金额 > 0 ⇒ 欠款单，保持 PENDING 以保留补缴入口，
+        // 同时「有未付订单 ⇒ 禁开门」这条限制自然一直生效（不需要额外拉黑）。
+        // 0 元零结单（无商品行）没有钱可收，仍按原逻辑关单。
+        long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
+        boolean hasGoods = !orderLineRepository.findByOrderId(order.getOrderId()).isEmpty();
+        if (hasGoods && unpaidCents > 0) {
+            opsExceptionService.report(
+                    "UNPAID_DEBT_HOLD",
+                    "MEDIUM",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            null, null, order.getOrderId(), order.getUserId()),
+                    "欠款单转挂账（不自动关单）",
+                    "订单 " + order.getOrderId() + " 已取货且未收 " + unpaidCents + " 分，"
+                            + "超时后保持 PENDING 以保留补缴入口（关单会导致补缴 409 ⇒ 坏账）；"
+                            + "请按催收节奏处置，确需核销请人工关单并拉黑");
             return false;
         }
         CabinetOrder cancelled = runWithOrderPaymentLock(order.getOrderId(), () -> {

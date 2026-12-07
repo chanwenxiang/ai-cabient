@@ -95,6 +95,23 @@
   🔴 **催缴节奏须与官方状态机对齐**：竞品是「小时级重试 + 2 小时转待守约 + 7 天转逾期」，不是无限期重试。升级动作见 CB-004。
 
 ✅ **V325 已落地（2026-10-07）**：`UnpaidDunningService` + 催缴模板 `unpaid_order_dunning`（`channels` 含 `SMS`）。
+**📌 2026-12-07 用户拍板调整（覆盖 V325 的"当场双发"）：分模式催收**
+
+| 模式 | 当场 | 12h | 24h | 48h |
+|---|---|---|---|---|
+| **免密**（微信支付分 / 支付宝先享） | 订阅消息 + 禁开门 | 渠道自动重试+渠道催收，**我方不发短信** | 渠道催收 | 欠款单挂账（不关单） |
+| **余额**（预授权） | 订阅消息 + 禁开门 | **短信 1 条** | 人工电话待办（**有欠款就提示，不设金额门槛**；打不打由客服判断） | 欠款单挂账（不关单） |
+
+落地要点（均在 `UnpaidOrderService`）：
+- `remind()` **不再当场发短信**（原 V325 是订阅+短信双发；实测会与渠道催收重复、成本高）。
+- 短信只在 `[delay, delay+60min)` 窗口发**一条**（配置 `unpaid.sms.delay_minutes`，默认 720=12h）。
+- 24h 起转 `UNPAID_CALL_REQUIRED` 运营待办（**系统不自动拨号**）；门槛 `unpaid.call.min_cents`（默认 **0=有欠款就提示**），阈值见 `unpaid.call.after_minutes`。
+- **48h 不关欠款单**：`cancelSingleExpiredOrder` 新增守卫 `UNPAID_DEBT_HOLD` —— 有商品行且未收>0 保持 PENDING。
+  依据：补缴要求 `PENDING`（非 PENDING 直接 409）⇒ 一关单就变坏账、钱再也收不回；保持 PENDING 还能让
+  `debt.block_open_on_pending` 的限制自然常驻。仅 **0 元单/人工核销**才关单，人工核销时用 `order.unpaid.auto_blacklist` 拉黑。
+- 免密订单（`payscore_order` 有记录）一律跳过我方短信。
+
+
   
 关键发现：短信链路**早已存在**（`ExternalNotificationDispatcher.sendSms` + `WebhookSmsSender.sendMessage`），
   

@@ -165,12 +165,16 @@ export function buildUpdateLineBody(
  * 页签仍是自造的「待录入/录入中/已过账」，于是同一张单徽章写「草稿」、
  * 页签写「待录入」，两个词指一个状态。已过账在字典里是「已调整」。
  */
-export const STOCKTAKE_STATUS_TABS: { value: string; label: string }[] = [
-  { value: 'ALL', label: '全部' },
-  { value: 'DRAFT', label: stocktakeStatusLabel('DRAFT') },
-  { value: 'IN_PROGRESS', label: stocktakeStatusLabel('IN_PROGRESS') },
-  { value: 'COMPLETED', label: stocktakeStatusLabel('COMPLETED') },
-  { value: 'ADJUSTED', label: stocktakeStatusLabel('ADJUSTED') }
+/**
+ * 盘点状态页签。🔴 2026-12-07：字段名必须是 {@code key} —— {@code app-underline-tabs} 读的是
+ * {@code item.key}（同批采购页把 key 写成 value，导致「单据」页签点不动、两个页签都不高亮）。
+ */
+export const STOCKTAKE_STATUS_TABS: { key: string; label: string }[] = [
+  { key: 'ALL', label: '全部' },
+  { key: 'DRAFT', label: stocktakeStatusLabel('DRAFT') },
+  { key: 'IN_PROGRESS', label: stocktakeStatusLabel('IN_PROGRESS') },
+  { key: 'COMPLETED', label: stocktakeStatusLabel('COMPLETED') },
+  { key: 'ADJUSTED', label: stocktakeStatusLabel('ADJUSTED') }
 ];
 
 /** 行是否可编辑（仅 DRAFT/IN_PROGRESS 可录；COMPLETED 后只能走复盘调整）。 */

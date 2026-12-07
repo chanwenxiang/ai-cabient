@@ -444,9 +444,7 @@ const isDone = computed(() => {
 /** 盲盘录入中：不显示盘盈/盘亏方向、原因选项给全量（不泄露账面方向）。 */
 const isBlindActive = computed(() => detail.value?.mode === 'BLIND' && !isDone.value);
 
-const tabLabel = computed(
-  () => statusTabs.find((t) => t.value === statusTab.value)?.label || '全部'
-);
+const tabLabel = computed(() => statusTabs.find((t) => t.key === statusTab.value)?.label || '全部');
 
 /** 吸底条左侧：能盘就报当前筛选下的单据数，不能盘就说清为什么（按钮禁用不能没有理由）。 */
 const dockSummary = computed(() => {

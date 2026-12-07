@@ -4,7 +4,10 @@ import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.UnpaidDunningRecord;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.UnpaidDunningRecordMapper;
+import com.aicabinet.trade.config.WeChatOfficialAccountProperties;
 import com.aicabinet.trade.mapper.UserInfoMapper;
+import com.aicabinet.trade.wechat.MiniAppTarget;
+import com.aicabinet.trade.wechat.WeChatOfficialAccountClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,19 +57,40 @@ public class UnpaidDunningService {
     public static final int THRESHOLD_RESTRICT = 2;
     /** 进入 TIER_RESTRICT_PREAUTH 的累计次数。 */
     public static final int THRESHOLD_RESTRICT_PREAUTH = 3;
-    /** 催缴最小间隔（小时）：竞品是「每天」，我们取 24h 避免同一用户被短信轰炸。 */
-    private static final int REMIND_INTERVAL_HOURS = 24;
+    /**
+     * 催缴最小间隔（分钟）：2026-12-07 由写死 24h 改为系统配置 {@code unpaid.sms.throttle_minutes}
+     * （默认 720=12h）——否则「12h 首条 + 24h 第二条」的第二条会被 24h 节流吃掉。
+     */
+    private static final int DEFAULT_REMIND_INTERVAL_MINUTES = 720;
+
+    /** 公众号催付专用模板 ID 的配置键（微信后台模板消息详情字段：thing6/character_string1/amount2/time4）。 */
+    public static final String OFFICIAL_UNPAID_TEMPLATE_KEY = "wechat.official.unpaid_template";
 
     private final UnpaidDunningRecordMapper dunningRepository;
     private final UserInfoMapper userInfoRepository;
     private final NotificationService notificationService;
+    /** 2026-12-07：催缴短信间隔/节奏改为系统配置（原先写死 24h）。 */
+    private final SystemConfigService systemConfigService;
+    /** 2026-12-07：短信总闸（NOTIFY_SMS_ENABLED）关着时必须如实返回"没发"，不能报假成功。 */
+    private final NotifyChannelSwitchService notifyChannelSwitch;
+    /** 催付公众号模板消息（2026-12-07）：用专用模板而非"消费成功通知"。 */
+    private final WeChatOfficialAccountClient officialClient;
+    private final WeChatOfficialAccountProperties officialProperties;
 
     public UnpaidDunningService(UnpaidDunningRecordMapper dunningRepository,
                                 UserInfoMapper userInfoRepository,
-                                NotificationService notificationService) {
+                                NotificationService notificationService,
+                                SystemConfigService systemConfigService,
+                                NotifyChannelSwitchService notifyChannelSwitch,
+                                WeChatOfficialAccountClient officialClient,
+                                WeChatOfficialAccountProperties officialProperties) {
         this.dunningRepository = dunningRepository;
         this.userInfoRepository = userInfoRepository;
         this.notificationService = notificationService;
+        this.systemConfigService = systemConfigService;
+        this.notifyChannelSwitch = notifyChannelSwitch;
+        this.officialClient = officialClient;
+        this.officialProperties = officialProperties;
     }
 
     /**
@@ -181,7 +205,8 @@ public class UnpaidDunningService {
             return new DunningResult(false, "NONE", "用户无手机号（异常：登录需短信验证码），请线下触达");
         }
         if (!force && recentlyReminded(userId)) {
-            return new DunningResult(false, "NONE", "24 小时内已催缴过，请稍后再试");
+            return new DunningResult(false, "NONE",
+                    "催缴间隔未到（" + throttleMinutes() + " 分钟），请稍后再试");
         }
         String amount = BigDecimal.valueOf(order.getTotalAmountCents(), 2).stripTrailingZeros().toPlainString();
         try {
@@ -194,9 +219,14 @@ public class UnpaidDunningService {
             markReminded(userId);
             // notifyConsumer 内部已按模板 channels 决定是否真发短信并落库；
             // 短信总开关（aicabinet.notify.sms-enabled）关闭时它会只落站内信。
-            log.info("dunning notified userId={} orderId={} tier={}",
-                    userId, order.getOrderId(), currentTier(userId));
-            return new DunningResult(true, "SMS", "催缴通知已发送（短信需 sms-enabled 开启）");
+            // 🔴 2026-12-07 实锤：NOTIFY_SMS_ENABLED=false 时 notifyConsumer 只落站内信，
+            // 旧代码却返回 smsSent=true ⇒ 运营看到「催付短信已发送」，实际一条短信都没发（假绿）。
+            boolean smsOn = notifyChannelSwitch.smsEnabled();
+            log.info("dunning notified userId={} orderId={} tier={} smsEnabled={}",
+                    userId, order.getOrderId(), currentTier(userId), smsOn);
+            return new DunningResult(smsOn, smsOn ? "SMS" : "IN_APP",
+                    smsOn ? "催缴短信已发送"
+                            : "催缴短信通道未开启（NOTIFY_SMS_ENABLED=false）：仅落站内信，未真正发短信");
         } catch (Exception ex) {
             log.warn("dunning notify failed userId={} orderId={}", userId, order.getOrderId(), ex);
             return new DunningResult(false, "NONE", "催缴发送失败，已记日志");
@@ -219,10 +249,63 @@ public class UnpaidDunningService {
         }
     }
 
+    /**
+     * 公众号模板消息催付（2026-12-07 用户拍板）：用**专用**模板，绝不套「消费成功通知」。
+     *
+     * <p>模板字段以微信后台详情为准：`thing6` 商品名称 / `character_string1` 订单号 /
+     * `amount2` 支付金额 / `time4` 支付时间。模板ID 存系统配置 {@code wechat.official.unpaid_template}，
+     * 运营可在后台换模板而无需重新部署。
+     *
+     * @return 未绑定公众号/未配模板/发送失败 均返回 {@code notified=false}，由调用方决定是否回退订阅消息
+     */
+    public DunningResult remindByOfficial(CabinetOrder order, String goodsName, long unpaidCents) {
+        String templateId = systemConfigService.getValue(OFFICIAL_UNPAID_TEMPLATE_KEY, "");
+        if (templateId == null || templateId.isBlank()) {
+            return new DunningResult(false, "NONE", "未配置公众号催付模板（wechat.official.unpaid_template）");
+        }
+        UserInfo user = order == null || order.getUserId() == null
+                ? null : userInfoRepository.findById(order.getUserId()).orElse(null);
+        if (user == null || user.getWxOfficialOpenId() == null || user.getWxOfficialOpenId().isBlank()
+                || !officialProperties.appId().equals(user.getWxOfficialAppId())) {
+            return new DunningResult(false, "NONE", "用户未绑定本公众号，无法走公众号催付");
+        }
+        java.util.Map<String, String> data = new java.util.LinkedHashMap<>();
+        data.put("thing6", clipText(goodsName == null || goodsName.isBlank() ? "开门柜商品" : goodsName, 20));
+        data.put("character_string1", clipText(order.getOrderId(), 32));
+        data.put("amount2", String.format("%.2f元", unpaidCents / 100.0));
+        data.put("time4", timeFmt(order.getCreatedAt()));
+        boolean ok = officialClient.sendTemplateMessage(
+                user.getWxOfficialOpenId(), templateId, data, "unpaid:" + order.getOrderId(),
+                MiniAppTarget.CONSUMER, "pages/orders/orders", officialProperties.isConfigured());
+        log.info("official dunning send orderId={} ok={} template={}", order.getOrderId(), ok, templateId);
+        return new DunningResult(ok, "WECHAT_OFFICIAL",
+                ok ? "催付公众号模板消息已发送" : "催付公众号模板消息发送失败（检查模板ID/字段名/是否已关注公众号）");
+    }
+
+    /** 公众号模板 thing 限 20 字、character_string 限 32 字符。 */
+    private static String clipText(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+    }
+
+    private static String timeFmt(java.time.Instant at) {
+        return java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+                .withZone(java.time.ZoneId.of("Asia/Shanghai"))
+                .format(at == null ? java.time.Instant.now() : at);
+    }
+
+    private int throttleMinutes() {
+        int v = systemConfigService.getInt(SystemConfigService.UNPAID_SMS_THROTTLE_MINUTES,
+                DEFAULT_REMIND_INTERVAL_MINUTES);
+        return Math.max(1, Math.min(43_200, v));
+    }
+
     private boolean recentlyReminded(Long userId) {
         return dunningRepository.findByUserId(userId)
                 .map(r -> r.getLastRemindedAt() != null
-                        && r.getLastRemindedAt().isAfter(Instant.now().minus(REMIND_INTERVAL_HOURS, ChronoUnit.HOURS)))
+                        && r.getLastRemindedAt().isAfter(Instant.now().minus(throttleMinutes(), ChronoUnit.MINUTES)))
                 .orElse(false);
     }
 

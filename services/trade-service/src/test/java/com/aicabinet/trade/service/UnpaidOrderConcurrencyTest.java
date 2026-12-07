@@ -30,7 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -140,10 +142,14 @@ class UnpaidOrderConcurrencyTest {
         when(weChatMiniAppProperties.resolveConsumerTemplateId()).thenReturn("consumer-tpl");
         when(weChatMiniAppClient.sendSubscribeMessage(eq("openid-1"), eq("consumer-tpl"),
                 eq("pages/orders/orders"), anyMap(), eq(MiniAppTarget.CONSUMER))).thenReturn(true);
-        when(unpaidDunningService.remindBySms(eq(order), eq(true)))
-                .thenReturn(new UnpaidDunningService.DunningResult(false, "NONE", "skip"));
+        // 2026-12-07 行为变更：当场**只发订阅消息**，短信改由延时任务在满 delay 后发，
+        // 所以这里不再 stub remindBySms（否则 UnnecessaryStubbing 报红），并断言当场不发短信。
+        when(unpaidDunningService.remindByOfficial(any(), any(), anyLong()))
+                .thenReturn(new UnpaidDunningService.DunningResult(false, "NONE", "未配置公众号催付模板"));
 
         service.remind(100L, "O-REMIND");
+
+        verify(unpaidDunningService, never()).remindBySms(any(), anyBoolean());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);

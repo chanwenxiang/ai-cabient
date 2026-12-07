@@ -44,6 +44,14 @@ public class WeChatPlatformBillProvider implements PlatformBillProvider {
                     "WeChat platform bill unavailable: configure WECHAT_* or set RECON_MOCK_ENABLED=true. "
                             + "Empty bill download is disabled to avoid silent MISMATCH.");
         }
+        // 🔴 2026-12-07 实测缺陷：后台「立即对账」默认/可选当天日期时，微信 v3 直接返回
+        // 400 PARAM_ERROR「账单日期格式不正确」——真实原因是**账单 T+1 生成**（次日 9:00 后才可下载），
+        // 微信的错误文案误导（看起来像格式问题）。这里前置拦成可读提示，避免运营以为接口坏了。
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        if (!date.isBefore(today)) {
+            throw new IllegalStateException("微信账单需次日生成：请选择 " + today.minusDays(1)
+                    + " 及更早的日期（当天账单次日 9:00 后可下载）");
+        }
         String billType = reconciliationProperties.wechatBillType();
         String path = "/v3/bill/tradebill?bill_date=" + date + "&bill_type=" + billType;
         WeChatPayV3Client.HttpResult result = v3Client.getWithStatus(path);

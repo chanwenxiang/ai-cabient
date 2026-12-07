@@ -483,6 +483,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "CHARGE_PENDING_UNRESOLVED", "渠道扣款结果未确认", "CHARGE_SETTLED_NOT_BOOKED", "渠道已扣款但本地未记账",
                 "PAYSCORE_ORDER_UNLINKED", "支付分单长期未关联订单", "CHARGE_PENDING_RECONCILE_MANUAL", "渠道扣款成功无法自动收口",
                 "UNPAID_CANCEL_NET_BLOCKED", "待支付净入账阻断取消", "SCHEDULED_TASK_STALE", "定时任务停摆",
+                // 2026-12-07 催付三段式：48h 关单守卫改挂账（不关单）+ 24h 起待电话催收（客服跟进）
+                "UNPAID_DEBT_HOLD", "欠款挂账不关单", "UNPAID_CALL_REQUIRED", "待电话催收",
                 "SCHEDULING_POOL_CAPACITY_RISK", "调度并发超连接池上限", "XXL_JOB_WIRING_BROKEN", "XXL-JOB 执行器接线异常",
                 "SPLIT_EXCEPTION", "分账待跟进", "VISION_ANOMALY", "视觉异常告警",
                 // C 档短信到达率巡检（SmsDeliveryProbeScheduler#alert），标签取告警标题原文

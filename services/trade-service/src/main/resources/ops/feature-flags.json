@@ -781,6 +781,38 @@
       "unit": "小时"
     },
     {
+      "key": "unpaid.sms.delay_minutes",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "720",
+      "description": "欠款催缴：当场只发订阅消息，超过该分钟数仍未付再发催缴短信（默认720=12h；一次性窗口起点=delay+节流）",
+      "unit": "分钟"
+    },
+    {
+      "key": "unpaid.sms.throttle_minutes",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "720",
+      "description": "欠款催缴节流：同一用户跨渠道两次催收的最小间隔（公众号/短信/站内信共享）",
+      "unit": "分钟"
+    },
+    {
+      "key": "unpaid.call.min_cents",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "0",
+      "description": "欠款挂账后提示客服电话催收的金额门槛，0=有欠款就提示（用户 2026-12-07 拍板：选择权交给客服）",
+      "unit": "分"
+    },
+    {
+      "key": "unpaid.call.after_minutes",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "1440",
+      "description": "欠款挂账多久后升级为待电话催收（UNPAID_CALL_REQUIRED 待办）",
+      "unit": "分钟"
+    },
+    {
       "key": "recharge.max_cents",
       "group": "交易与资金",
       "type": "NUMBER",
@@ -961,6 +993,27 @@
       "type": "TEXT",
       "default": "0",
       "description": "总线路负责人（userId，多个用英文逗号分隔）；0=未指定，可随时改指"
+    },
+    {
+      "key": "platform.commission.rate_bps",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "1000",
+      "description": "平台分成比例（bps，万分比；1000=10%，上限10000）。全局默认，商户 platform_rate_bps>0 时覆盖"
+    },
+    {
+      "key": "wechat.official.unpaid_template",
+      "group": "消息触达",
+      "type": "TEXT",
+      "default": "",
+      "description": "公众号欠款催付模板ID（服务号模板 thing6/character_string1/amount2/time4）。空=跳过公众号渠道"
+    },
+    {
+      "key": "wechat.consumer.unpaid_template",
+      "group": "消息触达",
+      "type": "TEXT",
+      "default": "",
+      "description": "消费者小程序欠款订阅消息模板ID。空=跳过订阅消息渠道"
     }
   ]
 }

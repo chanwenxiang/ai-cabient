@@ -82,20 +82,23 @@
   </select>
 
   <select id="selectSkuBreakdownBetween" resultType="java.util.LinkedHashMap">
+    <!-- 审计 §14#104（2026-12-06）退款按行分摊口径：
+         原分母裸用 total_amount_cents，而该列在争议改单路径会被摊薄
+         （SettlementPartialRefundService.setTotalAmountCents），多轮改单后累计 refunded_cents
+         可超过摊薄后的 total ⇒ 分摊比例 >1、单行分摊额超过行金额。
+         修法：分母取 GREATEST(total, refunded)（把比例数学上钳在 ≤1，对未摊薄订单与旧式完全一致），
+         外层再 LEAST 到行金额兜底；分母 ≤0（无行金额/异常单）归 0。
+         残留已知边界：整数除法逐行截断 ±1/行、且退款所属行被争议改单删除时无法归位
+         （dev 实测 Σc6=2216 vs 订单 refunded 合计 2430，差 214 为结构性，非本式可闭合）。
+         ⚠️ 本 select 的 SQL 在 CDATA 内：XML 注释写进 CDATA 会成为字面 SQL 文本发给 PG
+         （生产实测销售报表 500「syntax error at or near （SettlementPartialRefundService」，
+         2026-12-07 审计轮），注释必须放在 CDATA 外。 -->
     <![CDATA[
     SELECT l.sku_id AS c0, l.sku_name AS c1,
            COALESCE(SUM(l.quantity), 0) AS c2,
            COALESCE(SUM(l.line_amount_cents), 0) AS c3,
            COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
            COUNT(DISTINCT o.order_id) AS c5,
-           <!-- 审计 §14#104（2026-12-06）退款按行分摊口径：
-                原分母裸用 total_amount_cents，而该列在争议改单路径会被摊薄
-                （SettlementPartialRefundService.setTotalAmountCents），多轮改单后累计 refunded_cents
-                可超过摊薄后的 total ⇒ 分摊比例 >1、单行分摊额超过行金额。
-                修法：分母取 GREATEST(total, refunded)（把比例数学上钳在 ≤1，对未摊薄订单与旧式完全一致），
-                外层再 LEAST 到行金额兜底；分母 ≤0（无行金额/异常单）归 0。
-                残留已知边界：整数除法逐行截断 ±1/行、且退款所属行被争议改单删除时无法归位
-                （dev 实测 Σc6=2216 vs 订单 refunded 合计 2430，差 214 为结构性，非本式可闭合）。 -->
            COALESCE(SUM(
              CASE WHEN GREATEST(COALESCE(o.total_amount_cents, 0), COALESCE(o.refunded_cents, 0)) > 0
                THEN LEAST(l.line_amount_cents,

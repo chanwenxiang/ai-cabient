@@ -115,4 +115,43 @@ const commented = {
 assert(commented.client !== real.client, '注入锚点 buildSubscribeBody 找不到');
 assert(wxSubscribeStateProblems(commented).length === 0, '注释里的旧字面量不得误判为红');
 
-console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / 五种注入红 / 注释不误判）`);
+// ⑦ 多行三元把商户模板赋给局部变量再发消费者 ⇒ 必红（2026-12-07 跨语句捕获形态）。
+//    旧判据 `[^;\n]*` 不跨行，遇「= urgent ? …」多行三元会漏捕 ⇒ 假绿，此夹具钉住新判据。
+const multilineTpl = {
+  ...real,
+  callers: {
+    ...real.callers,
+    [unpaidKey]:
+      real.callers[unpaidKey] +
+      '\n        String tplId = urgent\n' +
+      '                ? weChatMiniAppProperties.subscribeTemplateId()\n' +
+      '                : weChatMiniAppProperties.resolveConsumerTemplateId();\n' +
+      '        weChatMiniAppClient.sendSubscribeMessage(openid, tplId, MiniAppTarget.CONSUMER, Map.of());\n'
+  }
+};
+assert(
+  wxSubscribeStateProblems(multilineTpl).some((p) => p.includes('商户模板')),
+  '多行三元赋值商户模板再发消费者必须红（捕获允许跨行）'
+);
+
+// ⑧ 分号必须截断捕获（语句级判定）：subscribeTemplateId 只出现在上一条独立语句，
+//    不得被串进下一条赋值的捕获 ⇒ 消费者用 consumerId 仍绿。
+const stmtBound = {
+  ...real,
+  callers: {
+    ...real.callers,
+    [unpaidKey]:
+      real.callers[unpaidKey] +
+      '\n        String merchantOnly = weChatMiniAppProperties.subscribeTemplateId();\n' +
+      '        String consumerId = weChatMiniAppProperties.resolveConsumerTemplateId();\n' +
+      '        weChatMiniAppClient.sendSubscribeMessage(openid, consumerId, MiniAppTarget.CONSUMER, Map.of());\n'
+  }
+};
+assert(
+  wxSubscribeStateProblems(stmtBound).length === 0,
+  '分号后的独立语句不得被串进捕获（`[^;]*` 以分号为界）'
+);
+
+console.log(
+  `${TAG} OK：${checks} 项断言全过（真树绿 / 五种注入红 / 注释不误判 / 跨语句捕获红·分号截断绿）`
+);

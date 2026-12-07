@@ -79,8 +79,8 @@ describe('labels', () => {
 
   it('筛选页签与状态徽章同一套词（防「草稿/待录入」两个词指一个状态）', () => {
     for (const tab of STOCKTAKE_STATUS_TABS) {
-      if (tab.value === 'ALL') continue;
-      expect(tab.label).toBe(stocktakeStatusLabel(tab.value));
+      if (tab.key === 'ALL') continue;
+      expect(tab.label).toBe(stocktakeStatusLabel(tab.key));
     }
   });
 });

@@ -342,6 +342,14 @@ const COMMENT_PROBES = [
   }
 ];
 
+// 2026-12-07 T 类（页签 items 字段名 key/value）：采购页把 key 写成 value ⇒「单据」点不动
+INJECT.T = {
+  file: 'clients/merchant-mp/src/pages/purchase/purchase.vue',
+  from: "  { key: 'list', label: '单据' }",
+  to: "  { value: 'list', label: '单据' }",
+  expect: 'purchase.vue'
+};
+
 const CLASSES = Object.keys(INJECT);
 const TARGET_RELS = [
   ...new Set([...CLASSES.map((c) => INJECT[c].file), ...COMMENT_PROBES.map((c) => c.file)])

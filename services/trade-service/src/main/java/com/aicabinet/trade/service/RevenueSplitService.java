@@ -60,6 +60,8 @@ public class RevenueSplitService {
     private final CabinetOrderMapper orderRepository;
     /** MA-487：已确认月结不随退款回写，生成独立待审批调整单。 */
     private final MerchantSettlementBillAdjustmentService settlementBillAdjustmentService;
+    /** 2026-12-07：平台分成比例改为系统配置（全局默认 + 商户覆盖），见 {@link #resolvePlatformRateBps}。 */
+    private final SystemConfigService systemConfigService;
     /** WA-061：冲正撞冻结转人工时的运营告警通道；null 容忍（既有单测不关心告警）。 */
     private final OpsAlertDispatcher opsAlertDispatcher;
 
@@ -80,6 +82,7 @@ public class RevenueSplitService {
                                ProfitSharingReturnLegService returnLegService,
                                CabinetOrderMapper orderRepository,
                                MerchantSettlementBillAdjustmentService settlementBillAdjustmentService,
+                               SystemConfigService systemConfigService,
                                OpsAlertDispatcher opsAlertDispatcher,
                                @org.springframework.context.annotation.Lazy RevenueSplitService self) {
         this.splitRepository = splitRepository;
@@ -93,8 +96,27 @@ public class RevenueSplitService {
         this.returnLegService = returnLegService;
         this.orderRepository = orderRepository;
         this.settlementBillAdjustmentService = settlementBillAdjustmentService;
+        this.systemConfigService = systemConfigService;
         this.opsAlertDispatcher = opsAlertDispatcher;
         this.self = self;
+    }
+
+    /**
+     * 平台分成比例（bps）单源判据：<b>系统配置优先</b>，商户列 {@code platform_rate_bps > 0} 时按商户覆盖。
+     *
+     * <p>2026-12-07 用户拍板：原实现只读商户列，商户列配 0 ⇒ 平台抽成恒 0（{@code platform_cents} 永远 0，
+     * 测试与运营都无法在不改商户档案的前提下调整）。现在全局比例可在后台系统配置改，商户特批仍走商户列。
+     * 配置读不到（哨兵 &lt; 0，仅键缺失时出现）才回落商户列；配置显式 0 = 平台不抽成（合法业务值）。
+     */
+    int resolvePlatformRateBps(Merchant merchant) {
+        int fromConfig = systemConfigService.getInt(SystemConfigService.PLATFORM_COMMISSION_RATE_BPS, -1);
+        if (fromConfig >= 0) {
+            return fromConfig;
+        }
+        if (merchant == null) {
+            return 0;
+        }
+        return Math.max(0, merchant.getPlatformRateBps());
     }
 
     /**
@@ -200,7 +222,7 @@ public class RevenueSplitService {
         // （冻结毛额−refunded）。此前用 totalAmountCents：金额退不改写 total ⇒ 部分退后
         // 分账不冲减（原 1000 退 700 仍按 1000 拆分）；按行退又会把冻结值再减一遍 total。
         long gross = CommissionBaseCalc.netCents(order);
-        long platform = gross * merchant.getPlatformRateBps() / 10_000L;
+        long platform = gross * resolvePlatformRateBps(merchant) / 10_000L;
         long merchantShare = gross - platform;
 
         OrderRevenueSplit split = new OrderRevenueSplit();
@@ -445,7 +467,7 @@ public class RevenueSplitService {
             log.warn("skip split resync (partial refund): merchant missing or inactive {}", split.getMerchantId());
             return;
         }
-        int rateBps = merchant.getPlatformRateBps();
+        int rateBps = resolvePlatformRateBps(merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -498,7 +520,7 @@ public class RevenueSplitService {
             log.warn("skip split resync (increase): merchant missing or inactive {}", split.getMerchantId());
             return;
         }
-        int rateBps = merchant.getPlatformRateBps();
+        int rateBps = resolvePlatformRateBps(merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -764,7 +786,7 @@ public class RevenueSplitService {
             log.warn("skip split resync (local): merchant missing or inactive {}", split.getMerchantId());
             return;
         }
-        int rateBps = merchant.getPlatformRateBps();
+        int rateBps = resolvePlatformRateBps(merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态

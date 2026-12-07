@@ -113,6 +113,7 @@ class NestedSavepointBehaviorTest {
                     Mockito.mock(ProfitSharingReturnLegService.class),
                     Mockito.mock(CabinetOrderMapper.class),
                     Mockito.mock(MerchantSettlementBillAdjustmentService.class),
+                    Mockito.mock(com.aicabinet.trade.service.SystemConfigService.class),
                     Mockito.mock(com.aicabinet.trade.service.OpsAlertDispatcher.class),
                     Mockito.mock(RevenueSplitService.class));
         }

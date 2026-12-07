@@ -492,6 +492,10 @@ public class MemberService {
      * 按字面看像漏了、实际是刻意跳过的分支。
      */
     private void rollbackSpentQuietly(Member member, int refundAmountCents) {
+        // CONCURRENCY: 唯一调用链在 runWithMemberUserLock(userId)（Redis 分布式锁）内，
+        // 且入口已 findByUserIdForUpdate 行锁（doClawbackPointsOnRefund）⇒ member 实体读改写串行化；
+        // user_info 腿为条件 UPDATE（GREATEST(0,…) 原子钳 0）；重复退款由 points_log ORDER_REFUND
+        // 唯一索引幂等闸挡在调用方（同源 earnPoints）。
         if (refundAmountCents <= 0) {
             return;
         }
@@ -503,6 +507,13 @@ public class MemberService {
         member.setTotalSpent(next);
         member.setUpdatedAt(Instant.now());
         memberRepository.save(member);
+        // P1-7 双写的对称腿：退款回退 member.total_spent 的同时，必须同步回退
+        // user_info.total_spent_cents（同夹 0 语义，见 mapper GREATEST）——
+        // 否则两套真相在第一笔退款后就漂移（生产实测巡检 MEMBER_TOTAL_SPENT FAIL
+        // 850 vs 1150，2026-12-07 审计轮）。同处一个幂等闸内（ORDER_REFUND 流水）。
+        if (member.getUserId() != null) {
+            userInfoMapper.addTotalSpentCents(member.getUserId(), -refundAmountCents);
+        }
         log.info("member spent rolled back memberId={} refund={} spent={}",
                 member.getMemberId(), refundAmountCents, next);
     }

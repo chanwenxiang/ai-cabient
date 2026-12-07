@@ -43,9 +43,21 @@ class UnpaidDunningServiceTest {
     @Mock private UnpaidDunningRecordMapper dunningRepository;
     @Mock private UserInfoMapper userInfoRepository;
     @Mock private NotificationService notificationService;
+    /** 2026-12-07：催缴间隔改为系统配置（unpaid.sms.throttle_minutes），构造器多一个依赖。 */
+    @Mock private SystemConfigService systemConfigService;
+    @Mock private NotifyChannelSwitchService notifyChannelSwitch;
+    @Mock private com.aicabinet.trade.wechat.WeChatOfficialAccountClient officialClient;
+    @Mock private com.aicabinet.trade.config.WeChatOfficialAccountProperties officialProperties;
 
     private UnpaidDunningService service() {
-        return new UnpaidDunningService(dunningRepository, userInfoRepository, notificationService);
+        // 默认按 12h 节流口径（配置读不到时回落 720），保持既有用例语义不变
+        org.mockito.Mockito.lenient()
+                .when(systemConfigService.getInt(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(720);
+        org.mockito.Mockito.lenient().when(notifyChannelSwitch.smsEnabled()).thenReturn(true);
+        return new UnpaidDunningService(dunningRepository, userInfoRepository, notificationService,
+                systemConfigService, notifyChannelSwitch, officialClient, officialProperties);
     }
 
     private static UnpaidDunningRecord existing(long userId, int count, int tier) {

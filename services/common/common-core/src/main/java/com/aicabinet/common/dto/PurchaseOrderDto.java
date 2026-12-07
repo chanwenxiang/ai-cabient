@@ -6,7 +6,11 @@ import java.util.List;
 public record PurchaseOrderDto(
         Long purchaseOrderId,
         String supplierId,
+        /** 供应商名称（2026-12-07 用户要求：列表/详情展示名称，不暴露编号）。 */
+        String supplierName,
         String warehouseId,
+        /** 仓库名称（同上，避免前端查不到映射就退化成编号）。 */
+        String warehouseName,
         String status,
         String refNo,
         Long operatorId,
