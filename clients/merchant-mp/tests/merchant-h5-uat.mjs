@@ -632,12 +632,20 @@ async function main() {
 
     // —— M-10b 订单详情 ——
     await gotoPath(page, '/pages/orders/orders');
+    // 列表行真类名是 `.wx-cell`（clients/merchant-mp/src/pages/orders/orders.vue 的
+    // `<view v-for … class="wx-cell">`）。`.card` 是 2026-11 商户端 UI 重设计**之前**的旧类名：
+    // 重设计后订单页模板里已无任何元素带 `card`（只剩 `.card-header/.card-main…` 子元素和
+    // `.card` 死 CSS 规则）。而 check-uat-selectors 的可用类名集合是**全端源码并集**，其它页面
+    // 仍有 `.card` ⇒ 门禁照旧放行，选择器却在订单页恒取不到元素。
+    // 后果：种子补上 UAT 订单后（接口返回 2 条）本用例由 SKIP 翻成 FAIL——假红，白占
+    // UAT_MAX_FAIL_MERCHANT=0 的额度。现在只认真类名，不留旧名回退链（回退链会重新掩盖失效）。
     // 等列表「落定」：卡片出现 **或** 空态出现（两者都说明请求已返回）。
     // 原来只靠固定 sleep，CI 上 API 冷启动时会踩空 → 误报 FAIL。
     await page
       .waitForFunction(
         () =>
-          !!document.querySelector('.page-body .card') || !!document.querySelector('.empty-state'),
+          !!document.querySelector('.page-body .wx-cell') ||
+          !!document.querySelector('.empty-state'),
         null,
         { timeout: 15000 }
       )
@@ -645,7 +653,7 @@ async function main() {
     await page.waitForTimeout(300);
 
     const orderCardCount = await page.evaluate(
-      () => document.querySelectorAll('.page-body .card').length
+      () => document.querySelectorAll('.page-body .wx-cell').length
     );
     text = await bodyText(page);
 
@@ -688,9 +696,9 @@ async function main() {
       );
     } else {
       const clickedOrder = await page.evaluate(() => {
-        // `.order-card` 是重构前的旧类名（已无任何元素使用），保留在回退链里只会掩盖
-        // 选择器失效；真值来源是 clients/merchant-mp/src/pages/orders/orders.vue 的 `.card`。
-        const card = document.querySelector('.page-body .card') || document.querySelector('.card');
+        // `.order-card` 是更早的旧类名、`.card` 是 UI 重设计前的旧类名，两者在订单页都已无
+        // 任何元素使用；保留在回退链里只会掩盖选择器失效。真值来源：orders.vue 列表行 `.wx-cell`。
+        const card = document.querySelector('.page-body .wx-cell');
         if (!card) return false;
         card.click();
         return true;
