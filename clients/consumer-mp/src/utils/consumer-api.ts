@@ -764,12 +764,12 @@ export async function logoutConsumerSession() {
  * 无论服务端结果如何，成功路径都清本地会话（与登出同口径）。
  */
 export async function deleteConsumerAccount() {
-  try {
-    await request<void>(ConsumerEndpoints.accountDelete, 'POST', null, true);
-  } finally {
-    clearConsumerSession();
-    markConsumerExplicitLogout();
-  }
+  // 2026-12-08：原 try/finally 在 409 守卫失败（余额未清/协议未解除/退款进行中）
+  // 时也会清本地会话 ⇒ 注销被拒却被静默登出，与 mine.vue「409 后留在本页」意图相悖。
+  // 改为仅在请求成功后清理；失败把服务端守卫文案（409 message）抛给 showError 直出。
+  await request<void>(ConsumerEndpoints.accountDelete, 'POST', null, true);
+  clearConsumerSession();
+  markConsumerExplicitLogout();
 }
 
 export const consumerApi = {
