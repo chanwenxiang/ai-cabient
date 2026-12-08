@@ -9,6 +9,38 @@
     :class="{ 'cart-bar--above-tab': aboveTabBar, 'cart-bar--shopping': shopping }"
   >
     <template v-if="shopping">
+      <!-- 2026-12-08 用户拍板：请关门提示上移、购物车贴近底部——关门是当前主任务，
+           拇指区留给高频的「查看清单」。两块无顺序依赖样式，纯 DOM 互换。 -->
+      <!-- 真机：请关门=状态；刷新=主操作；未出账单=次操作，三层视觉明确分离。 -->
+      <view v-if="!mockEnabled" class="live-door-actions">
+        <view class="door-status" role="status" aria-live="polite">
+          <text class="door-status-title">请关门</text>
+          <text class="door-status-desc">关好后系统自动识别结算</text>
+        </view>
+        <view class="door-action-buttons">
+          <button
+            class="cart-help-btn"
+            hover-class="btn-hover"
+            :loading="pollRefreshing"
+            :disabled="pollRefreshing"
+            @click.stop="$emit('refresh')"
+          >
+            刷新状态
+          </button>
+          <button
+            class="cart-help-btn ghost"
+            hover-class="btn-hover"
+            aria-label="关门后未出账单？获取帮助"
+            @click.stop="$emit('needHelp')"
+          >
+            未出账单？
+          </button>
+        </view>
+      </view>
+      <!-- mock 的「关门结算」对真机会话无效，只保留物理动作说明，不放假按钮。 -->
+      <view v-if="mockEnabled" class="shopping-guidance" role="status" aria-live="polite">
+        取货后请关好柜门，系统会自动识别结算
+      </view>
       <!-- 第一行只承载购物车与清空；状态说明和操作不挤在同一横向控件组。 -->
       <view class="shopping-main-row">
         <view
@@ -41,36 +73,6 @@
           @click.stop="$emit('clearCart')"
           >清空</text
         >
-      </view>
-      <!-- mock 的「关门结算」对真机会话无效，只保留物理动作说明，不放假按钮。 -->
-      <view v-if="mockEnabled" class="shopping-guidance" role="status" aria-live="polite">
-        取货后请关好柜门，系统会自动识别结算
-      </view>
-      <!-- 真机：请关门=状态；刷新=主操作；未出账单=次操作，三层视觉明确分离。 -->
-      <view v-else class="live-door-actions">
-        <view class="door-status" role="status" aria-live="polite">
-          <text class="door-status-title">请关门</text>
-          <text class="door-status-desc">关好后系统自动识别结算</text>
-        </view>
-        <view class="door-action-buttons">
-          <button
-            class="cart-help-btn"
-            hover-class="btn-hover"
-            :loading="pollRefreshing"
-            :disabled="pollRefreshing"
-            @click.stop="$emit('refresh')"
-          >
-            刷新状态
-          </button>
-          <button
-            class="cart-help-btn ghost"
-            hover-class="btn-hover"
-            aria-label="关门后未出账单？获取帮助"
-            @click.stop="$emit('needHelp')"
-          >
-            未出账单？
-          </button>
-        </view>
       </view>
     </template>
     <template v-else>
