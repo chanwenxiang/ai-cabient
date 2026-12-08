@@ -6597,6 +6597,10 @@
     {
       "commit": "b6eab262",
       "why": "支付宝真测实锤：formatError 的 kind 固定文案覆盖服务端精确驳回文案——412 精确金额（¥0.10/可用¥3.00）显示成误导「默认预授权约 ¥20」，409 欠款文案同理。改中文 message 直透、固定文案只兜英文/空文案；5 用例钉跨端契约。"
+    },
+    {
+      "commit": "76b7c5b2",
+      "why": "支付宝真机截图（15:56）实锤：page-root{height:100vh} 模拟器生效、真机 webview 失效（vh 单位真机不可靠）。根节点改内联 windowHeight(px)（orders/marketing 同款终版方案），非 MP-ALIPAY 端零改动。"
     }
   ]
 }
