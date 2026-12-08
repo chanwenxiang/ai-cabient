@@ -198,7 +198,8 @@ class ExternalNotificationDispatcherTest {
                 data.capture(), eq("client-1"), eq(MiniAppTarget.CONSUMER),
                 eq("pages/order-detail/order-detail?orderId=O1"), eq(true));
         assertEquals("订单支付成功", data.getValue().get("thing2"));
-        assertEquals("12.00", data.getValue().get("amount3"));
+        // 服务号 amount 型字段统一带「元」单位（withYuan 收口，商户侧 2026-12-02 同款依据）
+        assertEquals("12.00元", data.getValue().get("amount3"));
         assertEquals("测试品牌", data.getValue().get("thing20"));
         assertTrue(data.getValue().get("time6") != null, "消费时间必须填写");
         verify(weChatMiniAppClient, never()).sendSubscribeMessage(anyString(), anyString(), anyString(), anyMap(), any());
@@ -224,7 +225,7 @@ class ExternalNotificationDispatcherTest {
         verify(weChatOfficialAccountClient).sendTemplateMessage(eq("official-openid"), eq("official-refund-tpl"),
                 data.capture(), eq("refund-client"), eq(MiniAppTarget.CONSUMER),
                 eq("pages/order-detail/order-detail?orderId=O1"), eq(true));
-        assertEquals("5.50", data.getValue().get("amount3"));
+        assertEquals("5.50元", data.getValue().get("amount3"));
         assertEquals("O1", data.getValue().get("character_string1"));
         assertEquals("测试品牌", data.getValue().get("thing16"));
         assertTrue(data.getValue().get("time5") != null);
@@ -247,9 +248,9 @@ class ExternalNotificationDispatcherTest {
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
         verify(weChatOfficialAccountClient).sendTemplateMessage(eq("official-openid"), eq("official-withdraw-tpl"),
                 data.capture(), eq("withdraw-1"), eq(MiniAppTarget.MERCHANT), eq("pages/wallet/wallet"), eq(true));
-        assertEquals("1.00", data.getValue().get("amount2"));
-        assertEquals("0.10", data.getValue().get("amount4"));
-        assertEquals("0.90", data.getValue().get("amount5"));
+        assertEquals("1.00元", data.getValue().get("amount2"));
+        assertEquals("0.10元", data.getValue().get("amount4"));
+        assertEquals("0.90元", data.getValue().get("amount5"));
         assertEquals("2026年11月26日 10:00", data.getValue().get("time3"));
         assertTrue(data.getValue().get("time9") != null);
         ArgumentCaptor<NotificationLog> logCaptor = ArgumentCaptor.forClass(NotificationLog.class);
@@ -291,7 +292,7 @@ class ExternalNotificationDispatcherTest {
                 eq("official-withdraw-failed-tpl"), data.capture(), eq(clientMsgId),
                 eq(MiniAppTarget.MERCHANT), eq("pages/wallet/wallet"), eq(true));
         assertEquals("M1", data.getValue().get("character_string5"));
-        assertEquals("1.00", data.getValue().get("amount2"));
+        assertEquals("1.00元", data.getValue().get("amount2"));
         assertEquals(expected, data.getValue().get("const4"));
     }
 
@@ -334,7 +335,7 @@ class ExternalNotificationDispatcherTest {
                 eq("pages/dispute/detail?ticketId=T1"), eq(true));
         assertEquals("O1", data.getValue().get("character_string1"));
         assertEquals("雪碧", data.getValue().get("thing5"));
-        assertEquals("5.00", data.getValue().get("amount2"));
+        assertEquals("5.00元", data.getValue().get("amount2"));
         assertEquals(expected, data.getValue().get("const7"));
     }
 

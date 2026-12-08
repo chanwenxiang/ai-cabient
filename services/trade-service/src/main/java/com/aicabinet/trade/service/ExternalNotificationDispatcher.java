@@ -299,8 +299,8 @@ public class ExternalNotificationDispatcher {
             if (amount != null && !amount.isBlank()) {
                 data.put("amount2", amount);
             }
-            putNonBlank(data, "amount4", params.get("fee"));
-            putNonBlank(data, "amount5", params.get("receivedAmount"));
+            putNonBlank(data, "amount4", withYuan(params.get("fee")));
+            putNonBlank(data, "amount5", withYuan(params.get("receivedAmount")));
             data.put("time3", firstNonBlank(params.get("requestTime"), now));
             data.put("time9", now);
             return new OfficialSendSpec(weChatOfficialAccountProperties.resolveWithdrawTemplateId(), data,
