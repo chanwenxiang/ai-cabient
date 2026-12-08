@@ -6526,6 +6526,18 @@
     {
       "commit": "952d83a8",
       "why": "三真 bug 修复：①outbox markDead 写 next_retry_at=NULL 撞 NOT NULL（DEAD 转态永失败→FAILED 行无限重试）——去掉该列写入；②盘点行唯一键缺 bin_id（Flyway V556 补）；③结算批次全冲正仍显示 SETTLED——聚合加冲正计数+状态判定+字典/终态集合同步。"
+    },
+    {
+      "commit": "61d4c06e",
+      "why": "竞品主体别名补「小嗨柜」——嗨便利旗下开门柜小程序名（CB-097 台账引用未命中别名正则，peer 计数 1<2 挂 CI）。负向验证：假主体拒计。"
+    },
+    {
+      "commit": "43b35255",
+      "why": "测试文件 request-error-mode.test.ts 裸写 /api/v2/sessions 违反 C2 端点注册表门禁——改用 ConsumerEndpoints.sessions。"
+    },
+    {
+      "commit": "b9b71f1e",
+      "why": "采集页新增 input 背景误用裸 #ffffff 触发 ui-barehex 棘轮——改 var(--card-bg,#ffffff) 令牌。"
     }
   ]
 }
