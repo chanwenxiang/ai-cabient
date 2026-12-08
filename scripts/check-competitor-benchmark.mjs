@@ -83,8 +83,9 @@ const SUBJECT_ALIASES = [
   // 开门柜直接同行（peer）
   { re: /友宝|ubox|友客云/i, id: '友宝UBOX', kind: 'peer' },
   { re: /丰e|丰宜/i, id: '丰e足食', kind: 'peer' },
-  // 嗨便利：开门 AI 视觉柜 + SaaS 运营平台同行（CB-050/051 的首要对照，官网 hibianli.cn）
-  { re: /嗨便利|hibianli/i, id: '嗨便利', kind: 'peer' },
+  // 嗨便利：开门 AI 视觉柜 + SaaS 运营平台同行（CB-050/051 的首要对照，官网 hibianli.cn）；
+  // 「小嗨柜」是嗨便利旗下开门柜小程序名（CB-097 首次以该名引用）——同一主体，归一计数。
+  { re: /嗨便利|hibianli|小嗨柜/i, id: '嗨便利', kind: 'peer' },
   { re: /哈哈零兽|武汉哈哈/i, id: '哈哈零兽', kind: 'peer' },
   { re: /美智微/i, id: '美智微', kind: 'peer' },
   // CB-069 补货清单范围：智购科技（开门柜 SaaS，官方站点写明「零销售商品果断下架」）、
