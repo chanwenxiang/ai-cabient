@@ -448,7 +448,11 @@ function mpRequestOnce<T>(
     // X-Requested-With：H5 Cookie 会话的写请求需同源标记（后端 AuthInterceptor CSRF 双保险）
     const header: Record<string, string> = {
       'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest'
+      'X-Requested-With': 'XMLHttpRequest',
+      // mp 兼容错误模式：业务驳回（412/409/429/422/400）服务端包装为 200+code=原状态码
+      // —— 支付宝 IDE 模拟器对非 2xx 走 fail 回调丢 body（2026-12-08 真测定性），
+      // 带此头才能在 success 分支还原服务端真实文案。401/403/404/5xx 不包装。
+      'X-Error-Mode': '200-json'
     };
     if (auth && opts.getToken()) header.Authorization = 'Bearer ' + opts.getToken();
     uni.request({
@@ -523,6 +527,24 @@ function mpRequestOnce<T>(
         }
         if (res.statusCode >= 200 && res.statusCode < 300 && body?.code === 0) {
           resolve(body.data as T);
+          return;
+        }
+        // X-Error-Mode 包装还原：服务端把业务驳回（412/409/429/422/400）包装成
+        // HTTP 200 + code=原状态码 + message——此处按 code!=0 还原为带原状态码的
+        // 错误对象，下游 classifyOpenError/formatError 语义不变（真实文案直出）。
+        if (
+          res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          body &&
+          typeof body.code === 'number' &&
+          body.code !== 0
+        ) {
+          reject(
+            createMpApiError(
+              localizeApiMessage(body?.message, `请求失败 (${body.code})`),
+              body.code
+            )
+          );
           return;
         }
         const err = createMpApiError(

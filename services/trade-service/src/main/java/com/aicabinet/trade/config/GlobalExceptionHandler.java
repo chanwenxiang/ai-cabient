@@ -226,12 +226,40 @@ public class GlobalExceptionHandler {
 
     private static ResponseEntity<ApiResponse<Void>> withTrace(ResponseEntity<ApiResponse<Void>> response) {
         String traceId = RequestCorrelation.traceId();
-        if ("-".equals(traceId)) {
-            return response;
-        }
         HttpHeaders headers = new HttpHeaders();
         headers.putAll(response.getHeaders());
-        headers.set(TRACE_HEADER, traceId);
+        if (!"-".equals(traceId)) {
+            headers.set(TRACE_HEADER, traceId);
+        }
+        // X-Error-Mode: 200-json —— mp 客户端兼容模式（2026-12-08 支付宝 IDE 真测定性：
+        // IDE 模拟器对非 2xx 响应走 fail 回调，状态码与 body 双双丢失 ⇒ 412/409/429 等
+        // 业务驳回全部被客户端误报成「网络不通」）。带此头的调用方（shared-uni mpRequest
+        // 统一注入）业务驳回包装为 HTTP 200 + body.code=原状态码 + message，客户端在
+        // success 分支按 code!=0 还原；401/403/404/5xx 语义敏感（auth/越权/路由/故障）
+        // 保持真实状态码不包装。不带头的调用方（admin-vue/e2e/第三方）行为完全不变。
+        Integer wrapped = mpCompatWrappedCode(response.getStatusCode());
+        if (wrapped != null) {
+            return new ResponseEntity<>(response.getBody(), headers, HttpStatus.OK);
+        }
         return new ResponseEntity<>(response.getBody(), headers, response.getStatusCode());
+    }
+
+    /** mp 兼容模式下需要包装为 200 的业务驳回状态码；null 表示保持原状态码。 */
+    private static Integer mpCompatWrappedCode(org.springframework.http.HttpStatusCode status) {
+        try {
+            jakarta.servlet.http.HttpServletRequest req = ((org.springframework.web.context.request.ServletRequestAttributes)
+                            org.springframework.web.context.request.RequestContextHolder.getRequestAttributes())
+                    .getRequest();
+            if (!"200-json".equals(req.getHeader("X-Error-Mode"))) {
+                return null;
+            }
+        } catch (IllegalStateException | NullPointerException e) {
+            return null; // 非请求上下文（测试直调等）保持原样
+        }
+        int code = status.value();
+        if (code == 400 || code == 409 || code == 412 || code == 422 || code == 429) {
+            return code;
+        }
+        return null;
     }
 }

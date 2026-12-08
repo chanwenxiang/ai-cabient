@@ -161,4 +161,55 @@ class GlobalExceptionHandlerTest {
         assertNotNull(res.getBody());
         assertTrue(res.getBody().message().contains("Wechatpay-Timestamp"));
     }
+
+    /**
+     * 2026-12-08 支付宝 IDE 真测定性：IDE 模拟器对非 2xx 响应走 fail 回调（状态码与
+     * body 双双丢失）⇒ 412/409/429 业务驳回全被客户端误报「网络不通」。mp 兼容模式
+     * （请求带 X-Error-Mode: 200-json）下业务驳回包装为 HTTP 200 + body.code=原状态码。
+     */
+    @Test
+    void withTrace_mpCompatMode_wrapsBusinessRejectsAs200KeepingBodyCode() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-Error-Mode", "200-json");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+
+        try {
+            var precondition = new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    "您有 1 笔待支付账单，请先补缴后再开门");
+            var res412 = handler.handleResponseStatus(precondition);
+            assertEquals(200, res412.getStatusCode().value(),
+                    "mp 兼容模式下 412 业务驳回必须包装为 200（IDE 非 2xx 丢 body）");
+            assertEquals(412, res412.getBody().code(),
+                    "body.code 必须保留原状态码，客户端按 code!=0 还原真实文案");
+
+            var tooMany = new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    ApiMessages.TOO_MANY_OPENS);
+            var res429 = handler.handleResponseStatus(tooMany);
+            assertEquals(200, res429.getStatusCode().value());
+            assertEquals(429, res429.getBody().code());
+
+            var forbidden = new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问");
+            var res403 = handler.handleResponseStatus(forbidden);
+            assertEquals(403, res403.getStatusCode().value(),
+                    "403 越权语义不得包装为 200（B-04 门禁口径）");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void withTrace_withoutErrorMode_keepsRealStatusCodes() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            var precondition = new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "可用余额不足");
+            var res = handler.handleResponseStatus(precondition);
+            assertEquals(412, res.getStatusCode().value(),
+                    "未带 mp 兼容头的调用方保持 412 原状态码");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
 }
