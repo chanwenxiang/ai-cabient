@@ -6514,6 +6514,10 @@
     {
       "commit": "5c0be1e9",
       "why": "全仓原生 input 怪癖扫描收口：merchant jiangyi-capture input 补显式白底+88rpx 触区高度（index 搜索框白带同因预防）。"
+    },
+    {
+      "commit": "acae23cf",
+      "why": "用户拍板 UX：订单页底部故障报修/帮助客服两大 pill 改首页同款一行小字辅助链接；触区棘轮基线 266→265 同步。"
     }
   ]
 }
