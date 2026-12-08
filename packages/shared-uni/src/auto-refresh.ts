@@ -146,7 +146,10 @@ export const SETTLEMENT_BATCH_TERMINAL_STATUSES = [
   'PAID',
   'FAILED',
   'PARTIAL_FAILED',
-  'COMPLETED'
+  'COMPLETED',
+  // CB-098（2026-12-08）：退款冲正后的批次终态——不得进轮询空转
+  'VOIDED',
+  'PARTIAL_VOIDED'
 ] as const;
 
 /** 结算批次的未终态：后端定时任务正在推进，值得继续轮询 */

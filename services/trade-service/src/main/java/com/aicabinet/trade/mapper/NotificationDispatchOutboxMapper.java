@@ -71,7 +71,7 @@ public interface NotificationDispatchOutboxMapper {
                        @Param("error") String error, @Param("maxRetry") int maxRetry);
     @Update("""
             UPDATE notification_dispatch_outbox
-            SET status = 'DEAD', next_retry_at = NULL, sent_at = NULL,
+            SET status = 'DEAD', sent_at = NULL,
                 last_error = #{error}, updated_at = NOW()
             WHERE id = #{id} AND status IN ('PENDING', 'FAILED')
               AND retry_count + 1 >= #{maxRetry}
@@ -81,7 +81,7 @@ public interface NotificationDispatchOutboxMapper {
 
     @Update("""
             UPDATE notification_dispatch_outbox
-            SET status = 'DEAD', next_retry_at = NULL, sent_at = NULL,
+            SET status = 'DEAD', sent_at = NULL,
                 last_error = #{error}, updated_at = NOW()
             WHERE id = #{id}
             """)

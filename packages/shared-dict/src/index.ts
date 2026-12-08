@@ -691,6 +691,7 @@ export const DICT = {
     CHARGE_PENDING_STALE: '渠道扣款回执超时',
     UNPAID_CANCEL_NET_BLOCKED: '待支付净入账阻断取消',
     SCHEDULED_TASK_STALE: '定时任务停摆',
+    ALERT_CHANNEL_UNCONFIGURED: '运营告警渠道未配置',
     SCHEDULING_POOL_CAPACITY_RISK: '调度并发超连接池上限',
     XXL_JOB_WIRING_BROKEN: 'XXL-JOB 执行器接线异常',
     SPLIT_EXCEPTION: '分账待跟进',
@@ -730,7 +731,10 @@ export const DICT = {
     PAID: '已支付',
     FAILED: '失败',
     PARTIAL_FAILED: '部分失败',
-    COMPLETED: '已完成'
+    COMPLETED: '已完成',
+    // CB-098（2026-12-08）：退款冲正批次的展示口径——不得再显示「已结算」
+    VOIDED: '已冲正',
+    PARTIAL_VOIDED: '部分冲正'
   },
   /** 商户月度结算单状态（V330，CB-020），与 settlement_batch_status 是两套枚举 */
   merchant_settlement_bill_status: {
@@ -830,6 +834,7 @@ export const DICT = {
     PROFIT_SHARING_RETURN_SUBMIT_FAILED: '分账回退提交失败',
     XXL_JOB_WIRING_BROKEN: 'XXL-JOB 执行器接线异常',
     SCHEDULED_TASK_STALE: '定时任务停摆',
+    ALERT_CHANNEL_UNCONFIGURED: '运营告警渠道未配置',
     VISION_ANOMALY: '视觉异常告警',
     IN_TRANSIT_OVERDUE: '未上柜超时'
   },

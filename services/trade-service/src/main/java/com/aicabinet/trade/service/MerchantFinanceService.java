@@ -689,7 +689,10 @@ public class MerchantFinanceService {
         long settled = toLong(at(row, 8));
         long pending = toLong(at(row, 9));
         long failed = toLong(at(row, 10));
-        String status = settlementBatchStatus(failed, pending, "PENDING");
+        long voided = toLong(at(row, 11));
+        // CB-098 展示口径（2026-12-08 真机退款验收）：全冲正批次不得显示 SETTLED——
+        // 订单退款后分账行 VOIDE，批次若仍标 SETTLED 会误导商户以为退款没生效。
+        String status = settlementBatchStatus(failed, pending, voided, orderCount, "PENDING");
         return new MerchantSettlementBatchDto(
                 batchNo, merchantId, merchantNames.get(merchantId), settleAfter, settledAt,
                 orderCount, gross, platform, merchant, settled, pending, failed, status
@@ -839,12 +842,17 @@ public class MerchantFinanceService {
         return configured ? "CONFIGURED" : "MISSING";
     }
 
-    private static String settlementBatchStatus(long failed, long pending, String pendingStatus) {
+    private static String settlementBatchStatus(long failed, long pending, long voided, long orderCount,
+                                                String pendingStatus) {
         if (failed > 0) {
             return "PARTIAL_FAILED";
         }
         if (pending > 0) {
             return pendingStatus;
+        }
+        // CB-098：冲正计数非 0 时展示冲正语义（全部行冲正=VOIDED，混合=PARTIAL_VOIDED）。
+        if (voided > 0) {
+            return voided >= orderCount ? "VOIDED" : "PARTIAL_VOIDED";
         }
         return "SETTLED";
     }

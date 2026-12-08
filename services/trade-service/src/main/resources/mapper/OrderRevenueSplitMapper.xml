@@ -68,7 +68,10 @@
            CAST(COALESCE(SUM(CASE WHEN s.status = 'SUCCESS' THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c8,
            <!-- 审计 §14#102：c9 同 c6（§selectAggregateDailyByMerchants 注释），排除 VOIDED/REVERSED。 -->
            CAST(COALESCE(SUM(CASE WHEN s.status &lt;&gt; 'SUCCESS' AND s.status NOT IN ('VOIDED', 'REVERSED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c9,
-           CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c10
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c10,
+           <!-- CB-098 展示口径：VOIDED/REVERSED 计数——全冲正批次应展示「已冲正」而非 SETTLED
+                （2026-12-08 真机退款验收发现：已退款 ¥3 单的批次仍显示 SETTLED，误导商户）。 -->
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('VOIDED', 'REVERSED') THEN 1 ELSE 0 END), 0) AS bigint) AS c11
     FROM order_revenue_split s
     WHERE s.merchant_id IN
     <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
