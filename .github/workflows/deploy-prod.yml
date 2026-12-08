@@ -109,7 +109,10 @@ jobs:
   deploy:
     needs: gate
     if: needs.gate.outputs.should_deploy == 'true'
-    runs-on: ubuntu-latest
+    # 2026-12-08：runs-on 改阿里云 ECS 自托管 runner（label prod-deploy）——
+    # 海外 ubuntu-latest → 服务器跨境 scp 实测仅 ~52KB/s，273MB 源码包上传 50 分钟+；
+    # runner 落在服务器本机后上传=本地拷贝，部署总耗时 50min → ~7min（本地接管实测）。
+    runs-on: [self-hosted, prod-deploy]
     # 2026-11-21：20 分钟实测两次被打爆——缓存冷重建（apk 层失效）时镜像构建 19 分钟+；
     # apk 源已钉国内镜像根治，超时留余量防 Maven 冷下载等长尾。
     # 2026-11-22：部署链加 jiangyi-gateway 镜像构建（同 Dockerfile.java-service、独立模块），
