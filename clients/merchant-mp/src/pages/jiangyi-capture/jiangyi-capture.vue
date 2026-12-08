@@ -263,6 +263,11 @@ async function submit() {
   border-radius: 8rpx;
   padding: 12rpx var(--gap-sm);
   font-size: 28rpx;
+  /* 2026-12-08 支付宝原生 input 怪癖统一显式化（index 搜索框白带同因）：
+     原生层默认白底 + 默认高度会溢出容器，无显式声明的 input 一律补齐。 */
+  background: #ffffff;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 /* 热区按三端统一判据钉死（check:mp-touch-target-ratchet：短边 88rpx，两边都要能算出来） */
 .mini {
