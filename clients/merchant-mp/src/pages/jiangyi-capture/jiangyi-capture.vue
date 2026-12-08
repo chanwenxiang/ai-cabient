@@ -265,7 +265,7 @@ async function submit() {
   font-size: 28rpx;
   /* 2026-12-08 支付宝原生 input 怪癖统一显式化（index 搜索框白带同因）：
      原生层默认白底 + 默认高度会溢出容器，无显式声明的 input 一律补齐。 */
-  background: #ffffff;
+  background: var(--card-bg, #ffffff);
   min-height: 88rpx;
   box-sizing: border-box;
 }
