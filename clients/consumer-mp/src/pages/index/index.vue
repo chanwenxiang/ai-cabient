@@ -2698,7 +2698,14 @@ function stopDevicePoll() {
 .search-input {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  /* 2026-12-08 支付宝端审查器实锤：原生 input 自带白底（rgb(255,255,255)）且默认
+     高度 45.76px 超出 search-box 容器（64rpx≈32px），白底向下溢出一截横贯成「白带」。
+     显式透明背景 + 归零原生 padding + 与容器同高的显式高度，三端行为拉齐。 */
+  height: 64rpx;
+  line-height: 64rpx;
+  background: transparent;
+  border: none;
+  padding: 0;
   font-size: var(--font-size-body);
   color: var(--text-primary, #0f172a);
 }
