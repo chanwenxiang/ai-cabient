@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mpRequest } from '@aicabinet/shared-uni/request';
+import { ConsumerEndpoints } from '@/api/endpoints';
 
 /**
  * 2026-12-08 X-Error-Mode 端到端契约（支付宝 IDE 非 2xx 丢 body 的兼容还原）：
@@ -45,7 +46,7 @@ afterEach(() => {
 });
 
 async function respond(statusCode: number, data: unknown) {
-  const promise = mpRequest(session(), '/api/v2/sessions', 'POST', { deviceId: 'x' });
+  const promise = mpRequest(session(), ConsumerEndpoints.sessions, 'POST', { deviceId: 'x' });
   const req = pendingReqs[0];
   expect(req).toBeTruthy();
   req.success({ statusCode, data });
@@ -54,7 +55,7 @@ async function respond(statusCode: number, data: unknown) {
 
 describe('X-Error-Mode 端到端契约', () => {
   it('请求头必须带 X-Error-Mode: 200-json', async () => {
-    const p = mpRequest(session(), '/api/v2/sessions', 'POST', {});
+    const p = mpRequest(session(), ConsumerEndpoints.sessions, 'POST', {});
     expect(pendingReqs[0].header['X-Error-Mode']).toBe('200-json');
     pendingReqs[0].success({ statusCode: 200, data: { code: 0, data: null } });
     await p;
