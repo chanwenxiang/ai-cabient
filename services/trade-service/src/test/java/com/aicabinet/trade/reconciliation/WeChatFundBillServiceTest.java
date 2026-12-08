@@ -68,6 +68,22 @@ class WeChatFundBillServiceTest {
     }
 
     @Test
+    void statementCreating_treatedAsNotReadyInsteadOfFailingTheWholeJob() {
+        LocalDate date = LocalDate.of(2026, 12, 5);
+        String path = "/v3/bill/fundflowbill?bill_date=" + date + "&account_type=OPERATION";
+        when(client.getWithStatus(path)).thenReturn(new WeChatPayV3Client.HttpResult(400,
+                objectMapper.createObjectNode()
+                        .put("code", "STATEMENT_CREATING")
+                        .put("message", "请求的账单正在生成中")));
+
+        WeChatFundBillCsvParser.FundBill bill = new WeChatFundBillService(client).fetchOperatingAccount(date);
+
+        assertEquals(0, bill.lines().size());
+        assertNull(bill.endingBalanceCents());
+        verify(client, never()).download(anyString(), any(), any());
+    }
+
+    @Test
     void otherNon2xx_stillFailsInsteadOfLookingLikeEmptyBill() {
         LocalDate date = LocalDate.of(2026, 11, 24);
         String path = "/v3/bill/fundflowbill?bill_date=" + date + "&account_type=OPERATION";

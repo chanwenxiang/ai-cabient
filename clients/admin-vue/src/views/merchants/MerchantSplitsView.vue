@@ -379,13 +379,14 @@
             label-class-name="col-text"
           />
           <el-table-column
-            prop="permissionHint"
-            label="权限提示"
+            label="关联角色"
             min-width="200"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
-          />
+          >
+            <template #default="{ row }">{{ roleHintLabel(row.permissionHint) }}</template>
+          </el-table-column>
           <el-table-column
             label="权限数"
             width="90"
@@ -462,14 +463,22 @@
                 filterable
                 allow-create
                 default-first-option
-                placeholder="选择关联的商户 RBAC 角色（将同步到商户小程序团队管理）"
+                placeholder="选择关联的商户团队角色（将同步到商户小程序团队管理）"
                 style="width: 100%"
               >
-                <el-option label="商户管理员（merchant）" value="merchant" />
-                <el-option label="店长（merchant_store_manager）" value="merchant_store_manager" />
-                <el-option label="财务（merchant_finance）" value="merchant_finance" />
-                <el-option label="补货员（merchant_replenisher）" value="merchant_replenisher" />
-                <el-option label="店员（merchant_staff）" value="merchant_staff" />
+                <el-option
+                  v-for="opt in ROLE_OPTIONS"
+                  :key="opt.value"
+                  :label="opt.label"
+                  :value="opt.value"
+                />
+                <!-- 历史值兜底：V125 遗留的权限码串原值保留，只换成中文说明，避免回显裸英文 -->
+                <el-option
+                  v-if="legacyHintOption"
+                  :key="legacyHintOption.value"
+                  :label="legacyHintOption.label"
+                  :value="legacyHintOption.value"
+                />
               </el-select>
             </el-form-item>
           </el-form>
@@ -1124,6 +1133,46 @@ function countPermissionHints(row: MerchantRoleTemplate): number | string {
     .map((s) => s.trim())
     .filter(Boolean).length;
 }
+
+/**
+ * 商户团队角色（与后端 MerchantTeamAdminService 固定的 5 个角色同源）。
+ * 选项只显示中文名：值仍是角色键，但把 `补货员（merchant_replenisher）` 这种英文后缀去掉了，
+ * 运营看的是岗位不是代码。
+ */
+const ROLE_OPTIONS = [
+  { value: 'merchant', label: '商户管理员' },
+  { value: 'merchant_store_manager', label: '店长' },
+  { value: 'merchant_finance', label: '财务' },
+  { value: 'merchant_replenisher', label: '补货员' },
+  { value: 'merchant_staff', label: '店员' },
+  { value: 'merchant_service', label: '客服' }
+] as const;
+
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(
+  ROLE_OPTIONS.map((o) => [o.value, o.label])
+);
+
+/**
+ * 关联角色显示：角色键→中文名；V125 遗留的权限码串→「历史权限串 · N 项权限」。
+ * 裸权限码原样回显（如 merchant:orders:list,merchant:disputes:list）正是这次要修的问题。
+ */
+function roleHintLabel(value?: string): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '未关联';
+  if (ROLE_LABELS[raw]) return ROLE_LABELS[raw];
+  if (raw.includes(':')) {
+    const n = raw.split(',').map((s) => s.trim()).filter(Boolean).length;
+    return `历史权限串 · ${n} 项权限（建议改选角色）`;
+  }
+  return raw; // allow-create 自定义角色键：原样展示
+}
+
+/** 编辑历史数据时，把原值挂成一个选项，保证既不显示裸英文、也不会被误清空 */
+const legacyHintOption = computed(() => {
+  const raw = roleTplForm.value.permissionHint.trim();
+  if (!raw || ROLE_LABELS[raw] || !raw.includes(':')) return null;
+  return { value: raw, label: roleHintLabel(raw) };
+});
 
 function openRoleTplCreate() {
   roleTplForm.value = {

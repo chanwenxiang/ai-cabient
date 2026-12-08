@@ -667,6 +667,7 @@ export const DICT = {
         CHARGE_PENDING_STALE: '渠道扣款回执超时',
         UNPAID_CANCEL_NET_BLOCKED: '待支付净入账阻断取消',
         SCHEDULED_TASK_STALE: '定时任务停摆',
+        ALERT_CHANNEL_UNCONFIGURED: '运营告警渠道未配置',
         SCHEDULING_POOL_CAPACITY_RISK: '调度并发超连接池上限',
         XXL_JOB_WIRING_BROKEN: 'XXL-JOB 执行器接线异常',
         SPLIT_EXCEPTION: '分账待跟进',
@@ -806,6 +807,7 @@ export const DICT = {
         PROFIT_SHARING_RETURN_SUBMIT_FAILED: '分账回退提交失败',
         XXL_JOB_WIRING_BROKEN: 'XXL-JOB 执行器接线异常',
         SCHEDULED_TASK_STALE: '定时任务停摆',
+        ALERT_CHANNEL_UNCONFIGURED: '运营告警渠道未配置',
         VISION_ANOMALY: '视觉异常告警',
         IN_TRANSIT_OVERDUE: '未上柜超时'
     },

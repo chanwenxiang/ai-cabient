@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
 
 /**
  * 商户门户团队成员 / 角色管理（原 MerchantPortalService team 簇）。
- * Pass 3F G5：角色 ID 硬编码 6–11，须与 DB seed 对齐。
+ * Pass 3F G5：角色 ID 硬编码 6–12，须与 DB seed 对齐。
  */
 @Service
 public class MerchantTeamAdminService {
@@ -47,6 +47,8 @@ public class MerchantTeamAdminService {
     private static final String MERCHANT_USERS_EDIT = "merchant:users:edit";
     private static final String MERCHANT_FINANCE = "merchant_finance";
     private static final String MERCHANT_STAFF = "merchant_staff";
+    /** 2026-12-08：客服从「并到店员」改成独立角色（V555）。客诉/订单为主，不给现场作业权。 */
+    private static final String MERCHANT_SERVICE = "merchant_service";
     private static final String MERCHANT_ADMIN = "merchant_admin";
     private static final String MERCHANT = "merchant";
     private static final String LITERAL = "成员不存在";
@@ -57,10 +59,11 @@ public class MerchantTeamAdminService {
     public static final long MERCHANT_FINANCE_ROLE_ID = 8L;
     public static final long MERCHANT_STORE_MANAGER_ROLE_ID = 10L;
     public static final long MERCHANT_REPLENISHER_ROLE_ID = 11L;
+    public static final long MERCHANT_SERVICE_ROLE_ID = 12L;
 
     private static final Set<String> MERCHANT_TEAM_ROLE_KEYS = Set.of(
             MERCHANT, MERCHANT_ADMIN, MERCHANT_STAFF, MERCHANT_FINANCE,
-            MERCHANT_STORE_MANAGER, MERCHANT_REPLENISHER
+            MERCHANT_STORE_MANAGER, MERCHANT_REPLENISHER, MERCHANT_SERVICE
     );
 
     /** P1-10：停用团队成员后立刻作废其会话（否则被封禁的人还能用到 token 过期）。 */
@@ -145,7 +148,8 @@ public class MerchantTeamAdminService {
                 new MerchantTeamRoleDto(MERCHANT_STORE_MANAGER, "店长", "现场+经营只读，可看团队"),
                 new MerchantTeamRoleDto(MERCHANT_FINANCE, "财务", "结算对账与钱包只读"),
                 new MerchantTeamRoleDto(MERCHANT_REPLENISHER, "补货员", "柜机补货与库存"),
-                new MerchantTeamRoleDto(MERCHANT_STAFF, "店员", "通用只读协同")));
+                new MerchantTeamRoleDto(MERCHANT_STAFF, "店员", "通用只读协同"),
+                new MerchantTeamRoleDto(MERCHANT_SERVICE, "客服", "客诉处理与订单查询")));
         if (roleTemplateMapper != null) {
             // 推荐岗位模板只做展示增强：permission_hint 命中团队角色键的模板覆盖名称/描述，
             // 命中不到的模板（如客服/仓库员，hint 是权限码串）忽略，不再影响角色集合本身
@@ -340,6 +344,7 @@ public class MerchantTeamAdminService {
             case MERCHANT_FINANCE -> "财务";
             case MERCHANT_REPLENISHER -> "补货员";
             case MERCHANT_STAFF -> "店员";
+            case MERCHANT_SERVICE -> "客服";
             default -> roleKey;
         };
         return new MerchantUserDto(
@@ -365,6 +370,7 @@ public class MerchantTeamAdminService {
             case MERCHANT_STORE_MANAGER -> MERCHANT_STORE_MANAGER_ROLE_ID;
             case MERCHANT_REPLENISHER -> MERCHANT_REPLENISHER_ROLE_ID;
             case MERCHANT_STAFF -> MERCHANT_STAFF_ROLE_ID;
+            case MERCHANT_SERVICE -> MERCHANT_SERVICE_ROLE_ID;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的角色: " + roleKey);
         };
     }

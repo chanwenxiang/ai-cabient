@@ -520,6 +520,49 @@ public class OpsAlertDispatcher {
     public record ChannelProbe(String channel, boolean delivered, String detail) {
     }
 
+    /** 单个渠道的配置状态（只看配没配，不发任何请求）。 */
+    public record ChannelState(String channel, boolean configured) {
+    }
+
+    /**
+     * 各渠道配置状态快照：全部渠道与邮件都空 ⇒ 后续所有告警都只会写日志、外面收不到。
+     *
+     * <p>仅供 {@code AlertChannelGuard} 巡检与运营台展示，<b>不发送任何请求</b>；
+     * 与 {@link #probeChannels} 的区别是它不做试发（试发会被群里的同事看到）。</p>
+     *
+     * @param anyConfigured 是否至少有一个可用渠道
+     * @param configured    可用渠道名
+     * @param missing       未配置渠道名
+     */
+    public record ChannelStatus(boolean anyConfigured, List<String> configured, List<String> missing) {
+    }
+
+    public ChannelStatus channelStatus() {
+        List<ChannelState> states = new ArrayList<>();
+        for (Channel channel : CHANNELS) {
+            String url = systemConfigService.getValue(channel.configKey(), "");
+            states.add(new ChannelState(channel.name(), url != null && !url.isBlank()));
+        }
+        states.add(new ChannelState("EMAIL", emailConfigured()));
+        List<String> configured = states.stream().filter(ChannelState::configured)
+                .map(ChannelState::channel).toList();
+        List<String> missing = states.stream().filter(state -> !state.configured())
+                .map(ChannelState::channel).toList();
+        return new ChannelStatus(!configured.isEmpty(), configured, missing);
+    }
+
+    /** 邮件渠道没有 URL：判据 = enabled 且主机/账号/密码/收件人四项齐全（与 tryEmail 同口径）。 */
+    private boolean emailConfigured() {
+        if (!"true".equalsIgnoreCase(systemConfigService.getValue(
+                SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
+            return false;
+        }
+        return !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, "").isBlank()
+                && !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_USERNAME, "").isBlank()
+                && !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD, "").isBlank()
+                && !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_TO, "").isBlank();
+    }
+
     /**
      * 逐渠道试发一条消息，返回每个**已配置**渠道的真实投递结果（未配置的渠道没有 URL，无从试发）。
      *

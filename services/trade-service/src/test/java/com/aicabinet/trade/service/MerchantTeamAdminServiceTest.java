@@ -61,6 +61,9 @@ class MerchantTeamAdminServiceTest {
         assertEquals(8L, service.resolveMerchantRoleId("merchant_finance"));
         assertEquals(10L, service.resolveMerchantRoleId("merchant_store_manager"));
         assertEquals(11L, service.resolveMerchantRoleId("merchant_replenisher"));
+        // V555：客服独立成角色（原本并到 merchant_staff）
+        assertEquals(12L, service.resolveMerchantRoleId("merchant_service"));
+        assertEquals(MerchantTeamAdminService.MERCHANT_SERVICE_ROLE_ID, service.resolveMerchantRoleId("MERCHANT_SERVICE"));
         assertEquals(MerchantTeamAdminService.MERCHANT_STAFF_ROLE_ID, service.resolveMerchantRoleId(null));
         assertEquals(MerchantTeamAdminService.MERCHANT_ROLE_ID, MerchantTeamAdminService.MERCHANT_ROLE_ID);
     }
@@ -73,15 +76,17 @@ class MerchantTeamAdminServiceTest {
     }
 
     @Test
-    void listTeamRoles_returnsFiveFixedRoles() {
-        // 2026-12-02 修复：固定 5 角色为底，不随「推荐岗位」模板增减（原实现模板驱动全有或全无，
-        // seed 只映射 3 条 ⇒ 可邀请角色 5 缩 3）。无模板（mapper 返回空表）⇒ 原始 5 角色
+    void listTeamRoles_returnsFixedRolesRegardlessOfTemplates() {
+        // 2026-12-02 修复：固定角色为底，不随「推荐岗位」模板增减（原实现模板驱动全有或全无，
+        // seed 只映射 3 条 ⇒ 可邀请角色 5 缩 3）。2026-12-08 V555 客服独立 ⇒ 由 5 个变 6 个。
         when(roleTemplateMapper.findAllOrdered()).thenReturn(List.of());
         List<MerchantTeamRoleDto> roles = service.listTeamRoles(1L);
-        assertEquals(5, roles.size());
+        assertEquals(6, roles.size());
         assertTrue(roles.stream().anyMatch(r -> "merchant".equals(r.roleKey())));
         assertTrue(roles.stream().anyMatch(r -> "merchant_staff".equals(r.roleKey())));
+        assertTrue(roles.stream().anyMatch(r -> "merchant_service".equals(r.roleKey())));
         assertTrue(roles.stream().anyMatch(r -> "店长".equals(r.roleName())));
+        assertTrue(roles.stream().anyMatch(r -> "客服".equals(r.roleName())));
     }
 
     @Test
@@ -93,19 +98,20 @@ class MerchantTeamAdminServiceTest {
         store.setPermissionHint("merchant_store_manager");
         store.setSortOrder(1);
         com.aicabinet.trade.domain.MerchantRoleTemplate junk = new com.aicabinet.trade.domain.MerchantRoleTemplate();
-        junk.setTemplateName("客服");
+        junk.setTemplateName("客诉助理");
         junk.setPermissionHint("merchant:orders:list,merchant:disputes:list"); // 权限码串 ≠ 角色键 ⇒ 忽略
         junk.setSortOrder(0);
         when(roleTemplateMapper.findAllOrdered()).thenReturn(List.of(junk, store));
 
         List<MerchantTeamRoleDto> roles = service.listTeamRoles(1L);
-        assertEquals(5, roles.size(), "角色集合恒为 5，模板命中与否不影响集合大小");
+        assertEquals(6, roles.size(), "角色集合恒定（V555 起 6 个），模板命中与否不影响集合大小");
         assertTrue(roles.stream().anyMatch(r -> "merchant".equals(r.roleKey())), "商户管理员不得因模板未映射而消失");
         assertTrue(roles.stream().anyMatch(r -> "merchant_staff".equals(r.roleKey())), "店员不得因模板未映射而消失");
         var overridden = roles.stream().filter(r -> "merchant_store_manager".equals(r.roleKey())).findFirst().orElseThrow();
         assertEquals("门店现场负责人", overridden.roleName(), "命中模板覆盖展示名");
         assertEquals("模板定制描述", overridden.description());
-        assertTrue(roles.stream().noneMatch(r -> "客服".equals(r.roleName())), "权限码串模板不得注入新角色");
+        assertTrue(roles.stream().noneMatch(r -> "客诉助理".equals(r.roleName())),
+                "权限码串模板不得注入新角色（客服自 V555 起是内置角色，故改断模板自带的名称）");
     }
 
     @Test

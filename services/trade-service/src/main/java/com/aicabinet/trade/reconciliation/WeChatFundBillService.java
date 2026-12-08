@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.Set;
 
 @Component
 public class WeChatFundBillService {
@@ -20,13 +21,25 @@ public class WeChatFundBillService {
         this.client = client;
     }
 
+    /**
+     * 账单「还没生成好」的返回码，等同于「当日无账单」处理，不得升级成任务失败。
+     *
+     * <p>2026-12-08 取证（CB-033）：T+1 资金账单一早常返回 {@code STATEMENT_CREATING}
+     * （请求的账单正在生成中），此前落进 {@code !is2xx()} 分支直接抛异常 ⇒ 整条
+     * 「每日对账」任务判 FAILED、当日既不对平也没有第二次机会，运营台只看得到失败、
+     * 台账余额长期停在建账值。现在与 {@code NO_STATEMENT_EXIST} 同口径返回空账单，
+     * 由 10:30 主跑 / 14:30 重试（{@code aicabinet.reconciliation.scheduled-cron}）继续。</p>
+     */
+    private static final Set<String> NOT_READY_CODES = Set.of("NO_STATEMENT_EXIST", "STATEMENT_CREATING");
+
     public WeChatFundBillCsvParser.FundBill fetchOperatingAccount(LocalDate date) {
         String path = "/v3/bill/fundflowbill?bill_date=" + date + "&account_type=OPERATION";
         WeChatPayV3Client.HttpResult result = client.getWithStatus(path);
         JsonNode response = result.body();
-        if (result.status() == 404 || "NO_STATEMENT_EXIST".equals(response.path("code").asText(""))) {
-            log.info("wechat operating-account fund bill unavailable date={} status={} code={}",
-                    date, result.status(), response.path("code").asText(""));
+        String code = response.path("code").asText("");
+        if (result.status() == 404 || NOT_READY_CODES.contains(code)) {
+            log.info("wechat operating-account fund bill not ready date={} status={} code={}",
+                    date, result.status(), code);
             return WeChatFundBillCsvParser.parse("", date);
         }
         if (!result.is2xx()) {

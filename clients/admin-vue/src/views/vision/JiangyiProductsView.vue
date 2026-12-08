@@ -229,10 +229,12 @@ onMounted(async () => {
     <el-row :gutter="16" style="margin-top: 16px">
       <el-col :span="12">
         <el-card header="查厂商状态（按商品名或 69 码）">
+          <!-- remote-show-suffix：remote+filterable 默认无下拉箭头，用户会以为是纯输入框（同月结单那处） -->
           <el-select
             v-model="pickedSkuId"
             filterable
             remote
+            remote-show-suffix
             clearable
             reserve-keyword
             :remote-method="searchSkus"

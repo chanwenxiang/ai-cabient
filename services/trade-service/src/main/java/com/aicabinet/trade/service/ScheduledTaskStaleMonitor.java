@@ -198,10 +198,19 @@ public class ScheduledTaskStaleMonitor {
                     ? "看护任务 " + watchedKeys().size() + " 个均按时执行"
                     : "超期 " + stale.size() + " 个：" + stale.stream()
                             .map(StaleTask::taskKey).collect(Collectors.joining("、"));
-            if (stale.isEmpty()) {
+if (stale.isEmpty()) {
                 exceptionService.resolveSystem(ALERT_TYPE, GLOBAL_BUSINESS_KEY, "看护任务已恢复按时执行");
             } else {
                 onStale(stale);
+            }
+            // 告警渠道体检：全空时把「告警发不出去」变成运营台可见的一条 WARN 异常（只写站内、不外发）。
+            // 放在看护里顺带跑，是为了不额外新增 @Scheduled 入口（H38：未登记的 @Scheduled 执行记录会被丢弃）。
+            try {
+                if (alertChannelGuard != null) {
+                    alertChannelGuard.evaluate();
+                }
+            } catch (Exception e) {
+                log.warn("alert channel guard failed: {}", e.getMessage());
             }
         } catch (Exception e) {
             failed = true;
@@ -213,6 +222,19 @@ public class ScheduledTaskStaleMonitor {
                 taskService.finish(TASK_KEY, "SUCCESS", summary, start);
             }
         }
+    }
+
+/**
+     * 告警渠道体检（可选注入）：单测直接 {@code new} 本类时不参与，避免污染既有断言。
+     *
+     * <p>为什么不放在构造函数：本类的单测按位置参数构造，多一个参数会连带改一堆测试；
+     * setter 注入 + {@code required=false} 既保持 Spring 侧可用，也不影响既有用例。</p>
+     */
+    private AlertChannelGuard alertChannelGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAlertChannelGuard(AlertChannelGuard alertChannelGuard) {
+        this.alertChannelGuard = alertChannelGuard;
     }
 
     /** 只读巡检，便于单测直接断言（不触发告警与指标刷新）。 */

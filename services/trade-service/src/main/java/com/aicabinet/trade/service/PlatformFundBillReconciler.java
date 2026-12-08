@@ -64,7 +64,10 @@ public class PlatformFundBillReconciler {
         }
         WeChatFundBillCsvParser.FundBill bill = fundBillService.fetchOperatingAccount(date);
         if (bill.endingBalanceCents() == null) {
-            return new ReconResult(date, false, 0L, null, null, "账单无资金流水，跳过余额核对");
+            // 空账单有两种：账单未生成好（STATEMENT_CREATING 已按「未就绪」返回空）与当日真无流水。
+            // 两者都不应把「每日对账」判失败——10:30 主跑没过，14:30 会再拉一次。
+            return new ReconResult(date, false, 0L, null, null,
+                    "账单未就绪或当日无流水，跳过余额核对（10:30 主跑 / 14:30 重试）");
         }
         return self.applyRecon(date, found.get().getAccountId(), bill.endingBalanceCents());
     }

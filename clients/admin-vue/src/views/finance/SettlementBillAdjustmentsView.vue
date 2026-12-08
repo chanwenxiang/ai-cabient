@@ -261,15 +261,19 @@ onMounted(() => {
 
     <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="load">
       <el-form-item label="月结单号">
+        <!-- 🔴 remote-show-suffix 不能省：Element Plus 对 remote + filterable 的 select 默认把后缀箭头置空
+             （useSelect.mjs：remote && filterable && !remoteShowSuffix ⇒ iconComponent = ''），
+             于是这个「能点开选」的选择器长得和输入框一模一样，用起来像要手填单号。 -->
         <el-select
           v-model="billNo"
           filterable
           clearable
           remote
+          remote-show-suffix
           :remote-method="searchCandidates"
           :loading="candidatesLoading"
           reserve-keyword
-          placeholder="搜索或选择已确认月结单"
+          placeholder="选择已确认月结单（可输入单号/商户号筛选）"
           style="width: 340px"
           @visible-change="(v: boolean) => v && ensureCandidates()"
           @change="onBillChange"
@@ -283,6 +287,16 @@ onMounted(() => {
               >
             </div>
           </el-option>
+          <!-- 候选为空时别留一片空白：区分「没有已确认月结单」与「接口没返回」 -->
+          <template #empty>
+            <p class="select-empty-hint">
+              {{
+                candidatesLoading
+                  ? '加载中…'
+                  : '当前范围内暂无已确认月结单（PENDING 需先确认才能调整）'
+              }}
+            </p>
+          </template>
         </el-select>
       </el-form-item>
       <el-form-item>
@@ -451,6 +465,13 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   white-space: nowrap;
+}
+.select-empty-hint {
+  margin: 0;
+  padding: var(--space-2) 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  text-align: center;
 }
 .summary-table {
   width: 100%;

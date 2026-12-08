@@ -823,10 +823,12 @@ onMounted(async () => {
           <span>{{ bindTarget?.externalName }}（{{ bindTarget?.externalKey }}）</span>
         </el-form-item>
         <el-form-item label="本系统 SKU">
+          <!-- remote-show-suffix：Element Plus 对 remote+filterable 默认置空后缀箭头，不加上会看着像纯输入框 -->
           <el-select
             v-model="bindSkuId"
             filterable
             remote
+            remote-show-suffix
             :remote-method="searchSkus"
             :loading="skuSearchLoading"
             placeholder="输入名称/ID 搜索"

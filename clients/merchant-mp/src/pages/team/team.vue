@@ -194,7 +194,8 @@ const roles = ref<MerchantTeamRoleDto[]>([
   { roleKey: 'merchant_store_manager', roleName: '店长' },
   { roleKey: 'merchant_finance', roleName: '财务' },
   { roleKey: 'merchant_replenisher', roleName: '补货员' },
-  { roleKey: 'merchant_staff', roleName: '店员' }
+  { roleKey: 'merchant_staff', roleName: '店员' },
+  { roleKey: 'merchant_service', roleName: '客服' }
 ]);
 const inviteVisible = ref(false);
 const manageVisible = ref(false);

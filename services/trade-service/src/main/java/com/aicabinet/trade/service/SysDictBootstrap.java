@@ -297,7 +297,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 // M06+M07：后端实际会发出但此前未 seed 的告警类型，补齐与 shared-dict 对齐
                 "PROFIT_SHARING_RETURN_SUBMIT_FAILED", "分账回退提交失败",
                 "XXL_JOB_WIRING_BROKEN", "XXL-JOB 执行器接线异常",
-                "SCHEDULED_TASK_STALE", "定时任务停摆",
+"SCHEDULED_TASK_STALE", "定时任务停摆",
+                // 2026-12-08：告警渠道全空时落的一条可见异常（AlertChannelGuard），避免「看护在跑但等于哑的」
+                "ALERT_CHANNEL_UNCONFIGURED", "运营告警渠道未配置",
                 "VISION_ANOMALY", "视觉异常告警",
                 "IN_TRANSIT_OVERDUE", "未上柜超时")));
         map.put("ad_asset_type", t("广告素材类型", m(
@@ -491,7 +493,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "SMS_DELIVERY_FAILURE_HIGH", "短信到达率异常",
                 // 2026-12-02（三审 P1）：真实渠道提现卡在 PAYING 转人工异常卡点
                 "WITHDRAW_PAYING_MANUAL", "商户提现打款中待核对",
-                "LINE_WITHDRAW_PAYING_MANUAL", "线长提现打款中待核对")));
+                "LINE_WITHDRAW_PAYING_MANUAL", "线长提现打款中待核对",
+                // 2026-12-08：告警渠道全空时 AlertChannelGuard 写站内 WARN（此前字典缺项 ⇒ 异常台渲染不出类型）
+                "ALERT_CHANNEL_UNCONFIGURED", "运营告警渠道未配置")));
         map.put("device_fault_code", t("设备故障码", m(
                 "OFFLINE_TIMEOUT", "离线超时", "TEMP_ABNORMAL", "温度异常",
                 "DOOR_STUCK", "门锁异常", "CAMERA_FAULT", "摄像头故障",

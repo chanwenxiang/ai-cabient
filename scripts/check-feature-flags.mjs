@@ -441,7 +441,7 @@ const EXPECTED_DYNAMIC_SITES = new Map([
   [
     'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsAlertDispatcher.java',
     {
-      exprs: ['channel.configKey()', 'channel.configKey()', 'configKey'],
+      exprs: ['channel.configKey()', 'channel.configKey()', 'channel.configKey()', 'configKey'],
       why: '渠道键来自 CHANNELS 里的 SystemConfigService.OPS_ALERT_* 常量，均已登记在册'
     }
   ],

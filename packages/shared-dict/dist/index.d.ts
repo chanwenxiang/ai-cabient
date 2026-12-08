@@ -652,6 +652,7 @@ export declare const DICT: {
         readonly CHARGE_PENDING_STALE: "渠道扣款回执超时";
         readonly UNPAID_CANCEL_NET_BLOCKED: "待支付净入账阻断取消";
         readonly SCHEDULED_TASK_STALE: "定时任务停摆";
+        readonly ALERT_CHANNEL_UNCONFIGURED: "运营告警渠道未配置";
         readonly SCHEDULING_POOL_CAPACITY_RISK: "调度并发超连接池上限";
         readonly XXL_JOB_WIRING_BROKEN: "XXL-JOB 执行器接线异常";
         readonly SPLIT_EXCEPTION: "分账待跟进";
@@ -791,6 +792,7 @@ export declare const DICT: {
         readonly PROFIT_SHARING_RETURN_SUBMIT_FAILED: "分账回退提交失败";
         readonly XXL_JOB_WIRING_BROKEN: "XXL-JOB 执行器接线异常";
         readonly SCHEDULED_TASK_STALE: "定时任务停摆";
+        readonly ALERT_CHANNEL_UNCONFIGURED: "运营告警渠道未配置";
         readonly VISION_ANOMALY: "视觉异常告警";
         readonly IN_TRANSIT_OVERDUE: "未上柜超时";
     };

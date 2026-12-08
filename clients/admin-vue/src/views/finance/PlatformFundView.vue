@@ -10,6 +10,10 @@
                 aria-label="平台资金池口径"
             /></span>
             <span class="hint">备付余额仅供当日参考，以渠道实盘为准</span>
+            <!-- 把「余额为什么一直不动」摆在页面上：读 scheduled_task 的 reconciliation 行 -->
+            <span v-if="reconHint" class="hint recon-hint" :class="{ 'recon-hint--warn': reconWarn }">
+              {{ reconHint }}
+            </span>
           </div>
         </div>
         <div class="page-card-head__actions">
@@ -211,7 +215,7 @@
 <script setup lang="ts">
 import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { Download, EditPen, Plus, Tickets } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -248,6 +252,43 @@ function formatTime(v?: string) {
   if (!v) return '无';
   return formatDateTimeMinute(v);
 }
+
+// ── 最近对账（余额长期不动时，页面上要能看出对账到底跑没跑、为什么没调平） ─────
+interface ReconTask {
+  taskKey: string;
+  lastRunAt?: string | null;
+  lastResult?: string | null;
+  lastMessage?: string | null;
+}
+
+const RESULT_LABELS: Record<string, string> = { SUCCESS: '成功', FAILED: '失败', SKIPPED: '跳过' };
+
+const reconTask = ref<ReconTask | null>(null);
+const reconWarn = computed(() => !!reconTask.value?.lastResult && reconTask.value.lastResult !== 'SUCCESS');
+const reconHint = computed(() => {
+  const t = reconTask.value;
+  if (!t) return '';
+  const when = t.lastRunAt ? formatTime(t.lastRunAt) : '未执行';
+  const result = RESULT_LABELS[t.lastResult || ''] || t.lastResult || '未知';
+  const detail = t.lastResult === 'SUCCESS' || !t.lastMessage ? '' : `：${t.lastMessage.slice(0, 60)}`;
+  return `最近对账 ${when} ${result}${detail}`;
+});
+
+async function loadReconStatus() {
+  try {
+    const list = await api.request<ReconTask[]>(AdminEndpoints.scheduledTasks, 'GET');
+    reconTask.value = Array.isArray(list)
+      ? (list.find((t) => t.taskKey === 'reconciliation') ?? null)
+      : null;
+  } catch {
+    // 这行只是辅助信息：无 ops:task:list 权限或接口异常时静默，不让资金页跟着报错
+    reconTask.value = null;
+  }
+}
+
+onMounted(() => {
+  void loadReconStatus();
+});
 
 // ── 账户列表（CrudTable 化：分页壳 / 空态 / 刷新 / 操作列统一收口） ────────
 const accountCrud = useCrudTable<FundAccount>({
@@ -461,6 +502,12 @@ async function openFlows(row: FundAccount) {
 </script>
 
 <style scoped>
+.recon-hint {
+  margin-left: var(--space-2);
+}
+.recon-hint--warn {
+  color: var(--el-color-danger);
+}
 .t1-alert {
   margin-bottom: var(--space-3);
 }

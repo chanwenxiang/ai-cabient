@@ -21,7 +21,10 @@
       </div>
     </template>
 
-    <el-tabs v-model="activeTab">
+    <!-- 🔴 必须带 class="status-tabs"：pane 是空的、真正内容（筛选栏 + 表格）是下面的兄弟节点。
+         缺这个 class 会被 main.css 当成「内容包裹型 tabs」，给空的 .el-tabs__content 套上
+         min-height:480px —— 于是 tab 头和筛选栏之间凭空多出一条大块白（本页实测）。 -->
+    <el-tabs v-model="activeTab" class="status-tabs">
       <el-tab-pane label="补货员效率" name="staff" />
       <el-tab-pane label="理货记录" name="tally" />
     </el-tabs>
@@ -219,6 +222,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 
 type StaffRow = {
   userId: number;
@@ -288,7 +292,9 @@ function resetTally() {
 
 function formatTallyTime(v?: string) {
   if (!v) return '未完成';
-  return v.replace('T', ' ').slice(0, 16);
+  // 🔴 completedAt 是后端 Instant(UTC)：直接 `replace('T',' ').slice(0,16)` 会把 UTC 当北京时间展示，慢 8 小时
+  // （同 PlatformFundView 2026-10-14 巡检结论）。统一走 shared-uni 的分钟级格式化。
+  return formatDateTimeMinute(v);
 }
 
 // 首次切到台账 tab 时拉取（避免进页即多一次查询）

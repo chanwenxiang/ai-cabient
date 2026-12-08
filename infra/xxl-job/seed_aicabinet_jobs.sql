@@ -85,7 +85,7 @@ INSERT INTO `xxl_job_info`(
  'CRON', '0 0/15 * * * ?', 'DO_NOTHING', 'FAILOVER',
  'profitSharingRetryJob', '', 'SERIAL_EXECUTION', 900, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (104, 10, '每日对账', now(), now(), 'aicabinet', '',
- 'CRON', '0 30 10,14 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 30 10,14 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'reconciliationJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (105, 10, '线长佣金入账', now(), now(), 'aicabinet', '',
  'CRON', '0 20 0 * * ?', 'DO_NOTHING', 'FAILOVER',
@@ -94,16 +94,16 @@ INSERT INTO `xxl_job_info`(
  'CRON', '0 5 0 * * ?', 'DO_NOTHING', 'FAILOVER',
  'financeMarginJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (119, 10, '周期费用月结出账', now(), now(), 'aicabinet', '',
- 'CRON', '0 30 1 1 * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 30 1 1 * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'opsFeeBillMonthlyJob', '', 'SERIAL_EXECUTION', 3600, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (140, 10, '商户日结通知（T+1）', now(), now(), 'aicabinet', '',
  'CRON', '0 20 0 * * ?', 'DO_NOTHING', 'FAILOVER',
  'merchantDailyIncomeNotifyJob', '', 'SERIAL_EXECUTION', 1800, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (141, 10, '机器账单出账（付场地方）', now(), now(), 'aicabinet', '',
- 'CRON', '0 10 1 1 * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 10 1 1 * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'machinePayeeBillJob', '', 'SERIAL_EXECUTION', 3600, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (142, 10, '押金按月退还（对齐老系统）', now(), now(), 'aicabinet', '',
- 'CRON', '0 30 1 1 * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 30 1 1 * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'depositMonthlyRefundJob', '', 'SERIAL_EXECUTION', 3600, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 -- ── 营销 ────────────────────────────────────────────────────────────────
 (108, 10, '优惠券过期处理', now(), now(), 'aicabinet', '',
@@ -165,26 +165,26 @@ INSERT INTO `xxl_job_info`(
  'withdrawPayingTimeoutJob', '', 'SERIAL_EXECUTION', 900, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 -- 备付恢复重试：每小时按渠道结果重试 NOT_ENOUGH/备付不足单，失败不重复告警
 (146, 10, '提现备付恢复重试', now(), now(), 'aicabinet', '',
- 'CRON', '0 20 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 20 * * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'withdrawFundingRetryJob', '', 'SERIAL_EXECUTION', 900, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 -- CB-033 平台资金日检：备付金缺口推送 + 归集交叉核对
 (133, 10, '平台资金日检', now(), now(), 'aicabinet', '',
- 'CRON', '0 10 8 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 10 8 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'platformFundDailyJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 -- CB-034 租赁账单日检：月租幂等出账 + 欠租逾期锁柜/结清解锁
 (134, 10, '租赁账单日检', now(), now(), 'aicabinet', '',
- 'CRON', '0 20 8 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 20 8 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'deviceRentalDailyJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 -- 仓库月结草稿自动生成（V348 账期制，2026-10-13 用户拍板 A）：每日 02:10 幂等检查，
 -- 刚结束账期(26~25)无草稿则生成；只算差异不扣款，财务线下核对
 (135, 10, '仓库月结草稿生成', now(), now(), 'aicabinet', '',
- 'CRON', '0 10 2 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 10 2 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'warehouseMonthlyCloseJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 -- MA-377 商户经营日报（微信）：07:30 单独推昨日销售额/笔数/客单价。
 -- 与 00:20 的「商户日结通知（T+1）」分开排期——站内信静默入库、微信是真弹窗，
 -- 混在一起的结局是半夜把商户叫醒，然后对方关掉提醒。
 (145, 10, '商户经营日报（微信）', now(), now(), 'aicabinet', '',
- 'CRON', '0 30 7 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 30 7 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'merchantDailyReportJob', '', 'SERIAL_EXECUTION', 600, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0)
 ON DUPLICATE KEY UPDATE
   `job_desc`=VALUES(`job_desc`),
