@@ -707,10 +707,7 @@ export const DICT = {
         PAID: '已支付',
         FAILED: '失败',
         PARTIAL_FAILED: '部分失败',
-        COMPLETED: '已完成',
-        // CB-098（2026-12-08）：退款冲正批次的展示口径——不得再显示「已结算」
-        VOIDED: '已冲正',
-        PARTIAL_VOIDED: '部分冲正'
+        COMPLETED: '已完成'
     },
     /** 商户月度结算单状态（V330，CB-020），与 settlement_batch_status 是两套枚举 */
     merchant_settlement_bill_status: {
