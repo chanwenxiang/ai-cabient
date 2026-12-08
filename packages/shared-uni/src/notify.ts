@@ -27,12 +27,17 @@ export function showAppToast(
   options?: { icon?: ToastIcon; duration?: number; mask?: boolean }
 ) {
   const text = String(title || '').trim() || '操作失败';
-  uni.showToast({
+  const payload: Record<string, unknown> = {
     title: text.length > 20 ? `${text.slice(0, 19)}…` : text,
     icon: options?.icon ?? 'none',
-    duration: options?.duration ?? TOAST_DURATION_MS,
-    mask: options?.mask ?? false
-  });
+    duration: options?.duration ?? TOAST_DURATION_MS
+  };
+  // 2026-12-08 支付宝真测：IDE 控制台警告「showToast 暂不支持 mask」——mask 字段
+  // 仅微信语义（防穿透点击），支付宝端传了会刷警告，按平台条件编译注入。
+  // #ifdef MP-WEIXIN || H5
+  payload.mask = options?.mask ?? false;
+  // #endif
+  uni.showToast(payload as UniApp.ShowToastOptions);
 }
 
 export function showSuccess(title: string, duration = TOAST_DURATION_MS) {
