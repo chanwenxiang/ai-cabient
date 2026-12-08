@@ -121,6 +121,9 @@ const SUBJECT_ALIASES = [
   { re: /创弗/i, id: '创弗', kind: 'peer' },
   { re: /dozzon/i, id: 'DOZZON', kind: 'peer' },
   { re: /缤果|小麦铺|小麦便利|盒子便利店/i, id: '盒子便利店系', kind: 'peer' },
+  // CB-098：人人取/萤启（开门柜 SaaS 同行，官方帮助中心 mrdoc.renrenqu.com 写明待支付
+  // 订单四渠道通知——订阅消息+芝麻守约+代扣循环+短信兜底）——首次入台账，登记为主体。
+  { re: /人人取|萤启|renrenqu/i, id: '人人取', kind: 'peer' },
   // CB-045：美团（含无人零售/智能柜业务）+ 政府消费券官方活动规则——券退款口径对照
   { re: /美团|meituan/i, id: '美团', kind: 'peer' },
   { re: /消费券|上海静安/i, id: '政府消费券', kind: 'official' },
