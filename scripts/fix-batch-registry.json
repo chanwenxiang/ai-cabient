@@ -6522,6 +6522,10 @@
     {
       "commit": "1ed5dabe",
       "why": "支付宝 IDE 控制台警告「showToast 暂不支持 mask」——mask 按平台条件编译注入（微信/H5 才传），支付宝产物实测 0 处。"
+    },
+    {
+      "commit": "952d83a8",
+      "why": "三真 bug 修复：①outbox markDead 写 next_retry_at=NULL 撞 NOT NULL（DEAD 转态永失败→FAILED 行无限重试）——去掉该列写入；②盘点行唯一键缺 bin_id（Flyway V556 补）；③结算批次全冲正仍显示 SETTLED——聚合加冲正计数+状态判定+字典/终态集合同步。"
     }
   ]
 }
