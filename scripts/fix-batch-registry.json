@@ -6581,6 +6581,10 @@
     {
       "commit": "deec2d0c",
       "why": "019723ef 的纵深补刀：组件/页面 scoped acss 的 100vh 在支付宝端实测同样不生效（样式隔离对 .class.data-v-xxx 链式选择器不可靠，页面级无 scoped 规则才生效）。HomeLanding 最终 position:fixed 四边钉死视口（用户确认修复）+ 内联 windowHeight(px) 双保险；orders/marketing 根节点内联 px。"
+    },
+    {
+      "commit": "57641d81",
+      "why": "支付宝模拟器实测：请求失败原生 toast 位置不可控（居中盖列表），长文案换行成三大块黑窗。文案压缩到一行+完整排查指引改 console.warn（P3 文案/体验类）。"
     }
   ]
 }
