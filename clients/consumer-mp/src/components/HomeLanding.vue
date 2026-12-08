@@ -303,6 +303,15 @@ export default {
   overflow: hidden;
   background: var(--brand-deep, #115e59);
 }
+/* #ifdef MP-ALIPAY */
+/* 支付宝端 page 高度不参与百分比链（index 购物页 2026-12-08 真测实锤同因）：
+   .landing 的 height:100% 失效 ⇒ 沉底布局（.landing-action flex-end）失去参照，
+   开门错误卡从「扫码圆钮正上方」跑到头部标题下方、底部留出一截青底。
+   显式 100vh 撑满视口；#ifdef 只影响支付宝端，微信端零改动。 */
+.landing {
+  height: 100vh;
+}
+/* #endif */
 .landing-bg {
   position: absolute;
   left: 0;

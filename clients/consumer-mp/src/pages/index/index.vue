@@ -3405,8 +3405,10 @@ page {
   flex-direction: column;
 }
 /* #ifdef MP-ALIPAY */
-/* 支付宝端 page 高度不参与百分比链，落地页须显式撑满视口。 */
-.page-root.is-landing {
+/* 支付宝端 page 高度不参与百分比链，page-root 的 height:100% 撑不满视口：
+   落地页撑不满、购物态更糟——下方漏出 page 兜底青底（#115e59）一大块
+   （2026-12-08 支付宝模拟器真测实锤）。整个 page-root 显式 100vh，落地/购物两态都盖满。 */
+.page-root {
   height: 100vh;
 }
 /* #endif */

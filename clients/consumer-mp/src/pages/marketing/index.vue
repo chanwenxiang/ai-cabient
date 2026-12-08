@@ -322,6 +322,15 @@ function remainText(end?: string) {
   display: flex;
   flex-direction: column;
 }
+/* #ifdef MP-ALIPAY */
+/* 支付宝端 page 高度不参与百分比链（index 购物页 2026-12-08 真测实锤同因）：
+   根节点 height:100% 撑不满 ⇒ .page-scroll（flex:1 + height:0）塌成 0 高。
+   显式 100vh 撑满视口；#ifdef 只影响支付宝端，微信端零改动。 */
+.page {
+  height: 100vh;
+  min-height: 100vh;
+}
+/* #endif */
 .page-scroll {
   flex: 1 1 0;
   height: 0;
