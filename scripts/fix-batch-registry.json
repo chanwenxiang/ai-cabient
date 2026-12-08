@@ -6557,6 +6557,14 @@
     {
       "commit": "0c9b01e8",
       "why": "三端争议 UAT 的 D-M03 判据修正（.tabs-pill 死选择器 + 结案后空态属正常）：用例假红直修，无审计条目号可对账，故入白名单带理由"
+    },
+    {
+      "commit": "eabe1ae9",
+      "why": "验收测试（PROD_ACCEPTANCE 2026-12-03）推进中的缺陷收口批：UNPAID 催付链路（dict 内置集/feature-flags 7 键/seed 模板键）、采购单 supplierName/warehouseName 透传（服务器镜像 tradefix20261207e 已验证）、MemberService 并发声明锚点、门禁判据对齐（fund-ceilings/wx-subscribe-state⑤）与 admin 产物重建，无审计条目号可对账，故入白名单带理由"
+    },
+    {
+      "commit": "c0460473",
+      "why": "CI 红灯修复：服务号 amount 型字段统一带「元」（withYuan 消费者侧收口）的测试断言对齐 + 补齐 javadoc 声称但实现漏掉的 fee/receivedAmount 收口，属 CI 假红直修，无审计条目号可对账，故入白名单带理由"
     }
   ]
 }
