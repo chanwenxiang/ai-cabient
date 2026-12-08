@@ -72,7 +72,9 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 269→267（2026-11-27 #54）：HomeCartBar 购物车主操作、再次开门与求助按钮补足可测热区。
 // 267→266（2026-12-03 支付宝端）：首页「我的」改圆底人形图标后做热区/视觉分离——
 // 外层 .landing-mine-hit 显式 88×88 可验，内层 76rpx 纯视觉不可点 ⇒ 不可验项 -1。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 266;
+// 266→265（2026-12-08）：订单页底部「故障报修/帮助与客服」两个大 pill 按钮改为
+// 首页同款一行小字辅助链接（用户拍板），pill 形态的两个不可验项随 DOM 删除消失。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 265;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：

@@ -445,26 +445,25 @@
   font-size: var(--font-size-body);
   color: var(--color-link-secondary);
 }
+/* 2026-12-08 用户拍板：两个大 pill 改一行小字辅助链接（首页支持条同款，主次分明）。 */
 .foot-actions {
   display: flex;
-  gap: 20rpx;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-.foot-btn {
-  display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 88rpx;
-  padding: 14rpx 28rpx;
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-body);
-  color: var(--color-link-secondary);
-  background: var(--color-border-subtle);
+  gap: 4rpx;
+  padding: 8rpx 0 24rpx;
 }
-.foot-btn.primary {
-  color: var(--brand);
-  background: var(--brand-soft);
-  font-weight: 600;
+.foot-link {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted, #5f6b66);
+  line-height: 1.4;
+  /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉（首页同款） */
+  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
+}
+.foot-link:active {
+  opacity: 0.6;
+}
+.foot-sep {
+  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
 }

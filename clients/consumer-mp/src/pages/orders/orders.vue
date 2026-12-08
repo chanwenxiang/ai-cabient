@@ -270,9 +270,12 @@
           >
           <view v-else-if="orders.length && !hasMore" class="load-more hint">没有更多了</view>
           <view class="list-foot">
+            <!-- 2026-12-08 用户拍板：两个大 pill 按钮改为首页同款一行小字辅助链接
+                 （兜底操作不做主操作视觉，主次分明与首页支持条统一）。 -->
             <view class="foot-actions">
-              <text role="button" class="foot-btn" @click="goReport">故障报修</text>
-              <text role="button" class="foot-btn primary" @click="goHelp">帮助与客服</text>
+              <text role="button" class="foot-link" @click="goReport">故障报修</text>
+              <text class="foot-sep" aria-hidden="true">·</text>
+              <text role="button" class="foot-link" @click="goHelp">帮助与客服</text>
             </view>
           </view>
         </view>
