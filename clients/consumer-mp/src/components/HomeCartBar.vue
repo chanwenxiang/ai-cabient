@@ -10,17 +10,25 @@
   >
     <template v-if="shopping">
       <!--
-        2026-12-08 用户拍板：删除「刷新状态 / 未出账单？」按钮——结算轮询本就自动
-        进行，手动刷新为冗余兜底；帮助路径在订单页与客服（1930 行 needHelp 弹窗
-        逻辑保留供复用）。「关门提示 + 购物车」合并单行，取代 2026-11-27 #54 的
-        两行结构：行内仅剩两段内容，#54 的窄屏错位风险不复存在。
+        2026-12-08 用户拍板 + 竞品对标（CB-018）：
+        live 购物车隐藏——live-cart 生产方（jiangyi-gateway 实时识别推送）未接入，
+        恒为 ¥0.00 死显示；全行业开门柜购物页（小麦/支付宝官方模板/小嗨柜）只做
+        状态提示，无实时购物车。live 态仅居中「请关门」状态条；
+        mock 演示模式保留购物车（演示完整购物流程）。
       -->
-      <view class="shopping-single-row">
+      <view
+        v-if="!mockEnabled"
+        class="door-status door-status--standalone"
+        role="status"
+        aria-live="polite"
+      >
+        <text class="door-status-title">请关门</text>
+        <text class="door-status-desc">关好后系统自动识别结算</text>
+      </view>
+      <view v-else class="shopping-single-row">
         <view class="door-status" role="status" aria-live="polite">
           <text class="door-status-title">请关门</text>
-          <text class="door-status-desc">
-            {{ mockEnabled ? '取货后请关好柜门，系统会自动识别结算' : '关好后系统自动识别结算' }}
-          </text>
+          <text class="door-status-desc">取货后请关好柜门，系统会自动识别结算</text>
         </view>
         <view class="shopping-main-row">
           <view
@@ -45,7 +53,7 @@
             </view>
           </view>
           <text
-            v-if="mockEnabled && shoppingCartQty > 0"
+            v-if="shoppingCartQty > 0"
             role="button"
             class="cart-clear-btn"
             data-testid="cart-clear"
@@ -302,6 +310,12 @@ export default {
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   line-height: 1.4;
+}
+/* live 态独立居中状态条（购物车隐藏后的唯一内容）。 */
+.door-status--standalone {
+  align-items: center;
+  text-align: center;
+  width: 100%;
 }
 .cart-status-chip {
   padding: 0 var(--gap-lg);

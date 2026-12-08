@@ -21,18 +21,26 @@ const real = readFileSync(CART_BAR_FILE, 'utf8');
 assert(real.length > 2000, '真实 HomeCartBar.vue 读取失败（锚点漂移）');
 assert(actionBarProblems(real).length === 0, '真实仓面必须绿');
 
-// 1) 单行容器被破坏（space-between 移除）
-const noSplit = real.replace(
-  '.shopping-single-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;',
-  '.shopping-single-row {\n  display: flex;\n  align-items: center;'
+// 1) live 购物车闸被拆除（mockEnabled 条件移除）
+const noGate = real.replace(
+  'v-if="!mockEnabled"\n        class="door-status door-status--standalone"',
+  'class="door-status door-status--standalone"'
 );
-assert(noSplit !== real, '注入锚点 shopping-single-row space-between 找不到');
+assert(noGate !== real, '注入锚点 v-if="!mockEnabled" 找不到');
 assert(
-  actionBarProblems(noSplit).some((p) => p.includes('单行平分')),
-  '拆掉单行平分必须红'
+  actionBarProblems(noGate).some((p) => p.includes('mockEnabled 闸')),
+  'live 购物车闸被拆必须红'
 );
 
-// 2) 已删按钮回加（反向判据）
+// 2) 居中状态条类被删（模板与样式段全部替换，防 replace 单次只换第一处）
+const noStandalone = real.replaceAll('door-status--standalone', 'door-status-x');
+assert(noStandalone !== real, '注入锚点 door-status--standalone 找不到');
+assert(
+  actionBarProblems(noStandalone).some((p) => p.includes('door-status--standalone')),
+  '删除居中状态条必须红'
+);
+
+// 3) 已删按钮回加（反向判据）
 const regressed = real.replace(
   '<text class="door-status-title">请关门</text>',
   '<text class="door-status-title">请关门</text><button class="cart-help-btn">刷新状态</button>'
@@ -43,7 +51,7 @@ assert(
   '回加已删按钮必须红'
 );
 
-// 3) 遗留选择器回加
+// 4) 遗留选择器回加
 const legacy = real.replace(
   '.shopping-single-row {',
   '.live-door-actions {}\n.shopping-single-row {'
@@ -54,7 +62,7 @@ assert(
   '回加遗留选择器必须红'
 );
 
-// 4) 主操作热区缩小
+// 5) 主操作热区缩小
 const smallHit = real.replace(
   '.cart-shop-main {\n  flex: 1;\n  min-width: 88rpx;\n  min-height: 88rpx;',
   '.cart-shop-main {\n  flex: 1;\n  min-width: 88rpx;\n  min-height: 64rpx;'
@@ -65,7 +73,7 @@ assert(
   '缩小主操作热区必须红'
 );
 
-// 5) 购物态分层破坏
+// 6) 购物态分层破坏
 const flat = real.replace('flex-direction: column;', 'flex-direction: row;');
 assert(flat !== real, '注入锚点购物态分层找不到');
 assert(
@@ -73,15 +81,15 @@ assert(
   '把购物车与状态重新混排必须红'
 );
 
-// 6) a11y live-region 被删
-const noA11y = real.replace('role="status" aria-live="polite"', '');
+// 7) a11y live-region 被删（属性跨行与同行两种形态都覆盖）
+const noA11y = real.replaceAll('role="status"', '').replaceAll('aria-live="polite"', '');
 assert(noA11y !== real, '注入锚点 role=status 找不到');
 assert(
   actionBarProblems(noA11y).some((p) => p.includes('live-region')),
   '删除读屏 live-region 必须红'
 );
 
-// 7) 裸色值新增
+// 8) 裸色值新增
 const nakedColor = real.replace('color: var(--text-primary);', 'color: #115e59;');
 assert(nakedColor !== real, '注入锚点令牌色找不到');
 assert(
@@ -89,4 +97,4 @@ assert(
   '新增裸色值必须红'
 );
 
-console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / 七种注入红）`);
+console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / 八种注入红）`);

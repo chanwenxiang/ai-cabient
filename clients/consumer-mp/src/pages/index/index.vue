@@ -2557,7 +2557,9 @@ function stopDevicePoll() {
   flex-direction: column;
   box-sizing: border-box;
   overflow: hidden;
-  background: var(--card-bg, #ffffff);
+  /* 2026-12-08 用户反馈「背景太白」+ 竞品对标（CB-018）：品牌浅色衬底，
+     商品卡白底自背景浮出；is-landing 态由下方规则覆盖为深色。 */
+  background: var(--brand-soft, #f0fdfa);
   position: relative;
 }
 .page-root.is-landing {
