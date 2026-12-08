@@ -261,7 +261,13 @@
         现降为**一行小字辅助操作**：无描边、弱色、居中，字号仅 --font-size-caption。
         它是「兜底能力」不是「主操作」，就该用主次分明的层级，而不是抢注意力。
       -->
-      <view class="support-tools">
+      <!--
+        🔴 故障报修 / 换一台 —— 落地态保留（2026-10-08 用户澄清：常态入口，resetDevice
+        全仓仅此一处）；**购物态隐藏**（2026-12-08 用户拍板）：门已开会话进行中，
+        「换一台」必然被拒、报修也不合时宜，购物态下属于矛盾操作；设备异常自救
+        仍可走错误卡「换一台」与订单页报修入口。
+      -->
+      <view v-if="!sessionActive" class="support-tools">
         <text role="button" class="support-link" @click="goReport">故障报修</text>
         <text class="support-sep" aria-hidden="true">·</text>
         <text role="button" class="support-link" @click="resetDevice">换一台</text>
