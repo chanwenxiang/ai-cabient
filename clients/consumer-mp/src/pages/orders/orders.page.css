@@ -450,8 +450,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4rpx;
-  padding: 8rpx 0 24rpx;
+  gap: var(--gap-xs);
+  padding: var(--gap-xs) 0 var(--gap-md);
 }
 .foot-link {
   font-size: var(--font-size-caption);
