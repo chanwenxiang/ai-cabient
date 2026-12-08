@@ -6510,6 +6510,10 @@
     {
       "commit": "a8c525a3",
       "why": "用户审查器实锤：支付宝原生 input 自带白底（rgb(255,255,255)）且默认高 45.76px 超出搜索框容器 32px，白底溢出成白带。search-input 显式 transparent+padding:0+显式 64rpx 高度。"
+    },
+    {
+      "commit": "5c0be1e9",
+      "why": "全仓原生 input 怪癖扫描收口：merchant jiangyi-capture input 补显式白底+88rpx 触区高度（index 搜索框白带同因预防）。"
     }
   ]
 }
