@@ -140,8 +140,8 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
-      "count": 2,
-      "why": "P1-7 对账 SQL 的元→分换算：round(member.total_spent * 100) 与 user_info.total_spent_cents 比对（SELECT 与 WHERE 各一处）。这是 **SQL 内**换算，走不了 YuanFen.toCents；不换算就无法在同一语句里逐行比两列（全表读回 Java 再比会让巡检在真实规模下不可用）。语义是金额、方向是元→分，scale=2 由列定义保证，无精度损失"
+      "count": 3,
+      "why": "P1-7 对账 SQL 的元→分换算：round(member.total_spent * 100) 与 user_info.total_spent_cents 比对（SELECT 与 WHERE 各一处）。这是 **SQL 内**换算，走不了 YuanFen.toCents；不换算就无法在同一语句里逐行比两列（全表读回 Java 再比会让巡检在真实规模下不可用）。语义是金额、方向是元→分，scale=2 由列定义保证，无精度损失。12-08 +1：fixMemberTotalSpent 修复 SQL 同款换算（member 元口径 → 分回写 user_info.total_spent_cents），与巡检 SELECT 同一表达式"
     }
   ],
   "javaTotal": 20,

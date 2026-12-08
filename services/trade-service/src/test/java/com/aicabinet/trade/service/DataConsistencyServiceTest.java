@@ -172,6 +172,75 @@ class DataConsistencyServiceTest {
     }
 
     @Test
+    void fixInconsistency_memberTotalSpent_alignsUserInfoToMember() {
+        DataConsistencyRecord record = new DataConsistencyRecord();
+        record.setId(41L);
+        record.setCheckType("MEMBER_TOTAL_SPENT");
+        record.setCheckKey("5");
+        record.setExpectedValue("850");
+        record.setActualValue("1150");
+        record.setStatus(DataConsistencyService.STATUS_FAIL);
+
+        when(consistencyRepository.findByIdForUpdate(41L)).thenReturn(java.util.Optional.of(record));
+        when(jdbcTemplate.queryForList(anyString(), eq("5"))).thenReturn(List.of(
+                Map.of("user_id", 1L, "member_cents", 850L)));
+        when(jdbcTemplate.query(startsWith("SELECT COALESCE(total_spent_cents"),
+                anyIntExtractor(), eq(1L))).thenReturn(1150);
+
+        DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 41L);
+
+        assertTrue(outcome.fixed(), outcome.message());
+        assertTrue(outcome.message().contains("850"), "回写目标值必须出现在结果里");
+        verify(jdbcTemplate).update(contains("UPDATE user_info SET total_spent_cents"),
+                eq(850L), eq(1L));
+    }
+
+    @Test
+    void fixInconsistency_memberTotalSpent_refusesWhenMemberDriftedAfterScan() {
+        DataConsistencyRecord record = new DataConsistencyRecord();
+        record.setId(42L);
+        record.setCheckType("MEMBER_TOTAL_SPENT");
+        record.setCheckKey("5");
+        record.setExpectedValue("850");
+        record.setActualValue("1150");
+        record.setStatus(DataConsistencyService.STATUS_FAIL);
+
+        when(consistencyRepository.findByIdForUpdate(42L)).thenReturn(java.util.Optional.of(record));
+        // 巡检后 member 侧又变了（900 ≠ 记录 850）⇒ 拒修防错对齐
+        when(jdbcTemplate.queryForList(anyString(), eq("5"))).thenReturn(List.of(
+                Map.of("user_id", 1L, "member_cents", 900L)));
+
+        DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 42L);
+
+        assertFalse(outcome.fixed());
+        assertTrue(outcome.message().contains("重新巡检"));
+        verify(jdbcTemplate, never()).update(anyString(), (Object[]) any());
+    }
+
+    @Test
+    void fixInconsistency_memberTotalSpent_skipsWhenAlreadyConsistent() {
+        DataConsistencyRecord record = new DataConsistencyRecord();
+        record.setId(43L);
+        record.setCheckType("MEMBER_TOTAL_SPENT");
+        record.setCheckKey("5");
+        record.setExpectedValue("850");
+        record.setActualValue("1150");
+        record.setStatus(DataConsistencyService.STATUS_FAIL);
+
+        when(consistencyRepository.findByIdForUpdate(43L)).thenReturn(java.util.Optional.of(record));
+        when(jdbcTemplate.queryForList(anyString(), eq("5"))).thenReturn(List.of(
+                Map.of("user_id", 1L, "member_cents", 850L)));
+        when(jdbcTemplate.query(startsWith("SELECT COALESCE(total_spent_cents"),
+                anyIntExtractor(), eq(1L))).thenReturn(850);
+
+        DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 43L);
+
+        assertTrue(outcome.fixed(), outcome.message());
+        assertTrue(outcome.message().contains("无需修复"));
+        verify(jdbcTemplate, never()).update(anyString(), (Object[]) any());
+    }
+
+    @Test
     void resolveStaleFailures_marksMissingKeysFixed() {
         DataConsistencyRecord stale = new DataConsistencyRecord();
         stale.setId(1793L);

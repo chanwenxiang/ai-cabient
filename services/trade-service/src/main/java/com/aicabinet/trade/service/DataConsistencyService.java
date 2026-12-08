@@ -1883,6 +1883,9 @@ public class DataConsistencyService {
             case ORDER_LINE_SUM -> fixOrderLineSum(consistencyRecord, refunds);
             case COUPON_USED_LINK -> fixCouponUsedLink(consistencyRecord);
             case PAYMENT_AMOUNT -> fixPaymentAmount(consistencyRecord, refunds);
+            // MEMBER_TOTAL_SPENT 可自动修：漂移方向已知（退款回退漏 user_info 侧，member 数值
+            // 是双写都生效时的应有值），不涉及资金转移，只是把派生计数器对齐权威侧。
+            case MEMBER_TOTAL_SPENT -> fixMemberTotalSpent(consistencyRecord);
             case REFUND_AMOUNT, WALLET_BALANCE,
                  REVENUE_SPLIT_SUM, REVENUE_SPLIT_MISSING,
                  // MA-270：回算分账会冲正商户钱包（钱会变），与 PAID_GROSS_MISMATCH 同档 —— 不自动改。
@@ -2188,6 +2191,51 @@ public class DataConsistencyService {
         } catch (NumberFormatException e) {
             return 0;
         }
+    }
+
+    /**
+     * MEMBER_TOTAL_SPENT 修复：以 {@code member.total_spent}（元）为权威口径，把
+     * {@code user_info.total_spent_cents} 对齐回 {@code round(member×100)}（夹 0，与
+     * {@code UserInfoMapper} 的 GREATEST 钳制同语义）。
+     *
+     * <p><b>为什么 member 侧权威</b：漂移的唯一已实证成因是退款回退漏 user_info 侧
+     * （{@code rollbackSpentQuietly} 原先只回退 member），member 数值即「双写都生效时」的
+     * 应有值；12-07 历史漂移的人工对齐（user_id=1 1150→850）也按此口径。两侧写入路径
+     * （{@code onOrderPaid} 双写 + rollback 双回退）现已同事务生效，对齐后不应再漂移。
+     *
+     * <p>守卫同库存修复：重读两侧现值，member 侧与巡检记录不符（巡检后又变了）⇒ 拒修请重扫；
+     * 两侧已一致则直接报成功。
+     */
+    private FixOutcome fixMemberTotalSpent(DataConsistencyRecord consistencyRecord) {
+        String memberId = consistencyRecord.getCheckKey();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT user_id, round(COALESCE(total_spent, 0) * 100)::bigint AS member_cents "
+                        + "FROM member WHERE member_id = ?",
+                memberId);
+        if (rows.isEmpty()) {
+            return FixOutcome.fail("member 不存在: " + memberId);
+        }
+        long userId = ((Number) rows.get(0).get("user_id")).longValue();
+        long memberCents = ((Number) rows.get(0).get("member_cents")).longValue();
+        if (memberCents != parseRecordCents(consistencyRecord.getExpectedValue())) {
+            return FixOutcome.fail("member 侧巡检后已变化（现 " + memberCents + " ≠ 记录 "
+                    + consistencyRecord.getExpectedValue() + "），请重新巡检后再修复");
+        }
+        long userCents = queryInt(
+                "SELECT COALESCE(total_spent_cents, 0) FROM user_info WHERE user_id = ?",
+                userId);
+        if (userCents == memberCents) {
+            return FixOutcome.ok("两侧已一致（" + memberCents + " 分），无需修复");
+        }
+        if (userCents != parseRecordCents(consistencyRecord.getActualValue())) {
+            return FixOutcome.fail("user_info 侧巡检后已变化（现 " + userCents + " ≠ 记录 "
+                    + consistencyRecord.getActualValue() + "），请重新巡检后再修复");
+        }
+        jdbcTemplate.update(
+                "UPDATE user_info SET total_spent_cents = ? WHERE user_id = ?",
+                Math.max(0, memberCents), userId);
+        return FixOutcome.ok("已将 user_info.total_spent_cents 对齐 member 口径 "
+                + userCents + " → " + Math.max(0, memberCents) + "（分，user_id=" + userId + "）");
     }
 
     private FixOutcome fixCouponUsedLink(DataConsistencyRecord consistencyRecord) {
