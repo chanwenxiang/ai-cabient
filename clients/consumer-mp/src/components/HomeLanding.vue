@@ -4,7 +4,7 @@
     landingError / showManual / deviceInput 为双向 model（原页内联赋值语义不变）；
     动作（扫码/重试/充值/券包/登录/关闭授权/确认开门）全部上抛，编排仍归首页。
   -->
-  <view class="landing">
+  <view class="landing" :style="landingRootStyle">
     <image class="landing-bg" :src="landingBgUrl" mode="aspectFill" aria-hidden="true" />
     <view class="landing-overlay" />
 
@@ -231,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
 const props = defineProps<{
   landingBgUrl: string;
@@ -282,6 +282,19 @@ const deviceInput = computed({
 function noop() {
   /* 阻止冒泡占位（原页面同名空函数） */
 }
+
+/**
+ * 支付宝端撑满：page 高度不参与百分比链，且组件 scoped acss 的
+ * `.landing{height:100vh}` 实测不生效（2026-12-08 支付宝模拟器实锤：
+ * 页面级 `.page-root{height:100vh}` 生效、组件内同规则无效——样式隔离
+ * 对 `.class.data-v-xxx` 链式选择器不可靠）。改用系统窗口高度（px）走
+ * 内联样式，绕开选择器/单位/样式隔离三重不确定性；微信端留空零影响。
+ */
+const landingRootStyle = ref('');
+// #ifdef MP-ALIPAY
+const landingSys = uni.getSystemInfoSync();
+landingRootStyle.value = `height:${landingSys.windowHeight}px`;
+// #endif
 </script>
 
 <script lang="ts">
@@ -304,12 +317,16 @@ export default {
   background: var(--brand-deep, #115e59);
 }
 /* #ifdef MP-ALIPAY */
-/* 支付宝端 page 高度不参与百分比链（index 购物页 2026-12-08 真测实锤同因）：
-   .landing 的 height:100% 失效 ⇒ 沉底布局（.landing-action flex-end）失去参照，
-   开门错误卡从「扫码圆钮正上方」跑到头部标题下方、底部留出一截青底。
-   显式 100vh 撑满视口；#ifdef 只影响支付宝端，微信端零改动。 */
+/* 支付宝端撑满兜底：page 高度不参与百分比链（购物页青底实锤），且实测
+   scoped acss 的 height:100vh 不生效（页面级无 scoped 规则才生效）。
+   最终手段 = fixed 四边钉死视口：与高度单位、父级百分比链、样式隔离全部解耦，
+   是小程序端最稳的全屏技术。内联 windowHeight(px)（landingRootStyle）作双保险。 */
 .landing {
-  height: 100vh;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
 }
 /* #endif */
 .landing-bg {

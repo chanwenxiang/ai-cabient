@@ -1,5 +1,5 @@
 <template>
-  <view class="page page-fill">
+  <view class="page page-fill" :style="alipayRootStyle">
     <app-nav-bar title="我的订单" home-url="/pages/index/index" />
     <app-underline-tabs
       layout="scroll"
@@ -285,6 +285,19 @@
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
 import { computed, ref } from 'vue';
+
+/**
+ * 支付宝端撑满：page 高度不参与百分比链，组件/页面 scoped acss 的
+ * `.page{height:100vh}` 实测不生效（2026-12-08 支付宝模拟器实锤，页面级
+ * 无 scoped 的规则才生效）。用系统窗口高度（px）内联样式兜底，
+ * 绕开选择器/单位/样式隔离；微信端留空零影响。
+ * 详见 components/HomeLanding.vue 同名处理与 landingRootStyle 注释。
+ */
+const alipayRootStyle = ref('');
+// #ifdef MP-ALIPAY
+const alipayRootSys = uni.getSystemInfoSync();
+alipayRootStyle.value = `height:${alipayRootSys.windowHeight}px`;
+// #endif
 import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
 import { loadConsumerFlags, orderSearchEnabled } from '@/utils/feature-flags';
 import {
