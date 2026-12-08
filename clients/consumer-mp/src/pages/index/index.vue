@@ -1,5 +1,5 @@
 <template>
-  <view class="page-root page-fill" :class="{ 'is-landing': showLanding }">
+  <view class="page-root page-fill" :class="{ 'is-landing': showLanding }" :style="alipayRootStyle">
     <view v-if="showLanding" class="landing-host">
       <HomeLanding
         v-model:landing-error="landingError"
@@ -565,6 +565,21 @@ import type {
 
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
   usePrivacyConsentModal();
+
+// 支付宝端真机复测（2026-12-08 15:56 截图实锤）：page-root{height:100vh} 模拟器生效、
+// 真机 webview 失效——vh/百分比链/样式隔离在支付宝端逐层被实测不可靠。
+// 内联 windowHeight(px) 是 orders/marketing 已用的终版方案：绝对单位，不依赖任何高度链。
+// 非 MP-ALIPAY 端保持空对象（样式零改动）。
+const alipayRootStyle = ref<Record<string, string>>({});
+// #ifdef MP-ALIPAY
+try {
+  alipayRootStyle.value = {
+    height: (uni.getSystemInfoSync().windowHeight || 0) + 'px'
+  };
+} catch {
+  /* 取不到系统高度时维持 CSS 现状 */
+}
+// #endif
 
 /** 真机：标题从微信胶囊下方起排，避免顶穿状态栏 */
 const landingHeadStyle = ref({
