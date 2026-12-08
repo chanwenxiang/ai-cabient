@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /**
- * `check-shopping-action-bar.mjs` 的负向夹具（2026-11-20 真机布局反馈）。
+ * `check-shopping-action-bar.mjs` 的负向夹具。
+ *
+ * 2026-12-08 用户拍板形态：单行平分（关门提示+购物车）、刷新/求助按钮删除。
+ * 每个断言 = 注入一个违规变体必须红；真实仓面必须绿（正负双向验证）。
  *
  *   node scripts/check-shopping-action-bar.test.mjs
  */
@@ -18,44 +21,43 @@ const real = readFileSync(CART_BAR_FILE, 'utf8');
 assert(real.length > 2000, '真实 HomeCartBar.vue 读取失败（锚点漂移）');
 assert(actionBarProblems(real).length === 0, '真实仓面必须绿');
 
-const wrap = real.replace('flex-wrap: nowrap;', 'flex-wrap: wrap;');
-assert(wrap !== real, '注入锚点 flex-wrap 找不到');
+// 1) 单行容器被破坏（space-between 移除）
+const noSplit = real.replace(
+  '.shopping-single-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;',
+  '.shopping-single-row {\n  display: flex;\n  align-items: center;'
+);
+assert(noSplit !== real, '注入锚点 shopping-single-row space-between 找不到');
 assert(
-  actionBarProblems(wrap).some((p) => p.includes('不换行')),
-  '恢复 wrap 必须红'
+  actionBarProblems(noSplit).some((p) => p.includes('单行平分')),
+  '拆掉单行平分必须红'
 );
 
-const width = real.replace('  flex-wrap: nowrap;', '  max-width: 58%;\n  flex-wrap: nowrap;');
-assert(width !== real, '注入锚点 max-width 找不到');
+// 2) 已删按钮回加（反向判据）
+const regressed = real.replace(
+  '<text class="door-status-title">请关门</text>',
+  '<text class="door-status-title">请关门</text><button class="cart-help-btn">刷新状态</button>'
+);
+assert(regressed !== real, '注入锚点「请关门」文案找不到');
 assert(
-  actionBarProblems(width).some((p) => p.includes('max-width')),
-  '重加宽度上限必须红'
+  actionBarProblems(regressed).some((p) => p.includes('刷新状态')),
+  '回加已删按钮必须红'
 );
 
-const dropped = real.replaceAll('未出账单？', '');
-assert(dropped !== real, '注入锚点「未出账单？」找不到');
+// 3) 遗留选择器回加
+const legacy = real.replace(
+  '.shopping-single-row {',
+  '.live-door-actions {}\n.shopping-single-row {'
+);
+assert(legacy !== real, '注入锚点 .shopping-single-row 找不到');
 assert(
-  actionBarProblems(dropped).some((p) => p.includes('未出账单')),
-  '靠删掉求助按钮换整齐必须红'
+  actionBarProblems(legacy).some((p) => p.includes('遗留选择器')),
+  '回加遗留选择器必须红'
 );
 
-const promoted = real.replace('.cart-help-btn.ghost {', '.cart-help-btn {');
-assert(promoted !== real, '注入锚点 ghost 次操作规则找不到');
-assert(
-  actionBarProblems(promoted).some((p) => p.includes('次操作')),
-  '去掉 ghost 次操作规则必须红'
-);
-
-const flat = real.replace('flex-direction: column;', 'flex-direction: row;');
-assert(flat !== real, '注入锚点购物态分层找不到');
-assert(
-  actionBarProblems(flat).some((p) => p.includes('flex-direction: column')),
-  '把购物车、状态、按钮重新混排必须红'
-);
-
+// 4) 主操作热区缩小
 const smallHit = real.replace(
-  '.cart-help-btn {\n  margin: 0;\n  padding: 0 var(--gap-md);\n  min-width: 88rpx;\n  min-height: 88rpx;',
-  '.cart-help-btn {\n  margin: 0;\n  padding: 0 var(--gap-md);\n  min-width: 88rpx;\n  min-height: 64rpx;'
+  '.cart-shop-main {\n  flex: 1;\n  min-width: 88rpx;\n  min-height: 88rpx;',
+  '.cart-shop-main {\n  flex: 1;\n  min-width: 88rpx;\n  min-height: 64rpx;'
 );
 assert(smallHit !== real, '注入锚点 88rpx 热区找不到');
 assert(
@@ -63,8 +65,25 @@ assert(
   '缩小主操作热区必须红'
 );
 
-const nakedColor = real.replace('background: var(--card-bg);', 'background: #ffffff;');
-assert(nakedColor !== real, '注入锚点令牌背景找不到');
+// 5) 购物态分层破坏
+const flat = real.replace('flex-direction: column;', 'flex-direction: row;');
+assert(flat !== real, '注入锚点购物态分层找不到');
+assert(
+  actionBarProblems(flat).some((p) => p.includes('flex-direction: column')),
+  '把购物车与状态重新混排必须红'
+);
+
+// 6) a11y live-region 被删
+const noA11y = real.replace('role="status" aria-live="polite"', '');
+assert(noA11y !== real, '注入锚点 role=status 找不到');
+assert(
+  actionBarProblems(noA11y).some((p) => p.includes('live-region')),
+  '删除读屏 live-region 必须红'
+);
+
+// 7) 裸色值新增
+const nakedColor = real.replace('color: var(--text-primary);', 'color: #115e59;');
+assert(nakedColor !== real, '注入锚点令牌色找不到');
 assert(
   actionBarProblems(nakedColor).some((p) => p.includes('令牌')),
   '新增裸色值必须红'

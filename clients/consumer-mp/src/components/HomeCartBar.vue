@@ -9,70 +9,51 @@
     :class="{ 'cart-bar--above-tab': aboveTabBar, 'cart-bar--shopping': shopping }"
   >
     <template v-if="shopping">
-      <!-- 2026-12-08 用户拍板：请关门提示上移、购物车贴近底部——关门是当前主任务，
-           拇指区留给高频的「查看清单」。两块无顺序依赖样式，纯 DOM 互换。 -->
-      <!-- 真机：请关门=状态；刷新=主操作；未出账单=次操作，三层视觉明确分离。 -->
-      <view v-if="!mockEnabled" class="live-door-actions">
+      <!--
+        2026-12-08 用户拍板：删除「刷新状态 / 未出账单？」按钮——结算轮询本就自动
+        进行，手动刷新为冗余兜底；帮助路径在订单页与客服（1930 行 needHelp 弹窗
+        逻辑保留供复用）。「关门提示 + 购物车」合并单行，取代 2026-11-27 #54 的
+        两行结构：行内仅剩两段内容，#54 的窄屏错位风险不复存在。
+      -->
+      <view class="shopping-single-row">
         <view class="door-status" role="status" aria-live="polite">
           <text class="door-status-title">请关门</text>
-          <text class="door-status-desc">关好后系统自动识别结算</text>
+          <text class="door-status-desc">
+            {{ mockEnabled ? '取货后请关好柜门，系统会自动识别结算' : '关好后系统自动识别结算' }}
+          </text>
         </view>
-        <view class="door-action-buttons">
-          <button
-            class="cart-help-btn"
-            hover-class="btn-hover"
-            :loading="pollRefreshing"
-            :disabled="pollRefreshing"
-            @click.stop="$emit('refresh')"
+        <view class="shopping-main-row">
+          <view
+            role="button"
+            class="cart-shop-main"
+            data-testid="open-live-cart-sheet"
+            aria-label="查看购物车"
+            @click="$emit('openCart')"
           >
-            刷新状态
-          </button>
-          <button
-            class="cart-help-btn ghost"
-            hover-class="btn-hover"
-            aria-label="关门后未出账单？获取帮助"
-            @click.stop="$emit('needHelp')"
+            <view class="cart-icon-wrap">
+              <image
+                class="cart-icon"
+                src="/static/icon-cart.svg"
+                mode="aspectFit"
+                style="width: 40rpx; height: 40rpx"
+              />
+              <text class="cart-badge">{{ cartBadgeText }}</text>
+            </view>
+            <view class="cart-shop-text">
+              <text class="cart-shop-label">{{ shoppingCartLabel }}</text>
+              <text class="cart-shop-amt">{{ shoppingCartAmount }}</text>
+            </view>
+          </view>
+          <text
+            v-if="mockEnabled && shoppingCartQty > 0"
+            role="button"
+            class="cart-clear-btn"
+            data-testid="cart-clear"
+            aria-label="清空购物车"
+            @click.stop="$emit('clearCart')"
+            >清空</text
           >
-            未出账单？
-          </button>
         </view>
-      </view>
-      <!-- mock 的「关门结算」对真机会话无效，只保留物理动作说明，不放假按钮。 -->
-      <view v-if="mockEnabled" class="shopping-guidance" role="status" aria-live="polite">
-        取货后请关好柜门，系统会自动识别结算
-      </view>
-      <!-- 第一行只承载购物车与清空；状态说明和操作不挤在同一横向控件组。 -->
-      <view class="shopping-main-row">
-        <view
-          role="button"
-          class="cart-shop-main"
-          data-testid="open-live-cart-sheet"
-          aria-label="查看购物车"
-          @click="$emit('openCart')"
-        >
-          <view class="cart-icon-wrap">
-            <image
-              class="cart-icon"
-              src="/static/icon-cart.svg"
-              mode="aspectFit"
-              style="width: 40rpx; height: 40rpx"
-            />
-            <text class="cart-badge">{{ cartBadgeText }}</text>
-          </view>
-          <view class="cart-shop-text">
-            <text class="cart-shop-label">{{ shoppingCartLabel }}</text>
-            <text class="cart-shop-amt">{{ shoppingCartAmount }}</text>
-          </view>
-        </view>
-        <text
-          v-if="mockEnabled && shoppingCartQty > 0"
-          role="button"
-          class="cart-clear-btn"
-          data-testid="cart-clear"
-          aria-label="清空购物车"
-          @click.stop="$emit('clearCart')"
-          >清空</text
-        >
       </view>
     </template>
     <template v-else>
@@ -165,9 +146,10 @@ export default {
   gap: 12rpx;
 }
 .shopping-main-row {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--gap-sm);
   min-width: 0;
 }
@@ -290,28 +272,25 @@ export default {
   background: var(--brand-soft);
   border-radius: var(--radius-pill);
 }
-.shopping-guidance {
-  padding: var(--gap-sm) 20rpx;
-  border-radius: var(--radius-panel);
-  background: var(--surface-muted);
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-  line-height: 1.5;
-}
-/* 状态与操作分组，避免「请关门」看起来像第三个按钮。 */
-.live-door-actions {
+/*
+ * 2026-12-08 用户拍板：刷新状态/未出账单? 按钮删除（结算轮询本就自动进行，
+ * 手动刷新为冗余兜底；帮助路径在订单页与客服），关门提示与购物车合并单行。
+ * 行内两段：左状态（door-status）+ 右购物车（shopping-main-row），
+ * 取代 2026-11-27 #54 两行结构——行内仅剩两段，#54 窄屏错位风险不复存在。
+ */
+.shopping-single-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--gap-sm);
+  gap: var(--gap-md);
   min-width: 0;
-  flex-wrap: nowrap;
 }
 .door-status {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 4rpx;
 }
 .door-status-title {
@@ -323,46 +302,6 @@ export default {
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   line-height: 1.4;
-}
-.door-action-buttons {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-}
-.cart-help-btn {
-  margin: 0;
-  padding: 0 var(--gap-md);
-  min-width: 88rpx;
-  min-height: 88rpx;
-  height: 88rpx;
-  line-height: 1.2;
-  background: var(--brand);
-  color: var(--white);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-/* 触区门禁按复合选择器的末段类名读取，单列 .ghost 保证短边可测量。 */
-.ghost {
-  min-width: 88rpx;
-  min-height: 88rpx;
-}
-.cart-help-btn.ghost {
-  background: var(--card-bg);
-  color: var(--text-muted);
-  border: 1rpx solid var(--color-border);
-  font-weight: 500;
-}
-.cart-help-btn[disabled] {
-  opacity: 0.6;
-}
-.cart-help-btn::after {
-  border: none;
 }
 .cart-status-chip {
   padding: 0 var(--gap-lg);

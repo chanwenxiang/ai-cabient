@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * 门禁：购物态底部动作条必须区分「购物车 / 状态 / 主操作 / 次操作」四层。
+ * 门禁：购物态底部动作条——单行平分形态。
  *
- * 2026-11-27 #54：旧版把「请关门」状态 chip 与两个按钮横排，视觉上像三个同级操作，
- * 窄屏还会错位。现按两行结构钉死：第一行购物车，第二行左侧状态、右侧主次按钮。
+ * 2026-11-27 #54：两行结构（第一行购物车、第二行状态+主次按钮）。
+ * 2026-12-08 用户拍板（覆盖 #54）：刷新/求助按钮删除（轮询自动刷新兜底、
+ * 帮助在订单页/客服），关门提示与购物车合并单行（.shopping-single-row）。
+ * 判据含反向钉死：删除的按钮与遗留选择器不得回加。
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -18,30 +20,28 @@ export function actionBarProblems(raw) {
   const block = (selector) => new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`).exec(src);
   const problems = [];
   const shopping = block('.cart-bar--shopping');
-  const live = block('.live-door-actions');
-  const buttons = block('.door-action-buttons');
-  const primary = block('.cart-help-btn');
-  const ghost = block('.cart-help-btn.ghost');
+  const singleRow = block('.shopping-single-row');
+  const mainAction = block('.cart-shop-main');
   if (!shopping || !/flex-direction:\s*column/.test(shopping[1])) {
     problems.push('购物态必须按行分层（.cart-bar--shopping 使用 flex-direction: column）');
   }
   if (!src.includes('class="shopping-main-row"') || !src.includes('class="door-status"')) {
     problems.push('缺少购物车主行或独立状态区，不能把状态 chip 与按钮混排');
   }
-  if (!live || !/flex-wrap:\s*nowrap/.test(live[1]) || /max-width/.test(live[1])) {
-    problems.push('.live-door-actions 必须不换行且不得设置 max-width');
+  // 2026-12-08 用户拍板：刷新/求助按钮整体删除（轮询自动刷新兜底；帮助在订单页/客服），
+  // 关门提示与购物车合并单行——取代 2026-11-27 #54 两行结构。反向判据钉死删除防回归。
+  if (!singleRow || !/justify-content:\s*space-between/.test(singleRow[1])) {
+    problems.push('购物态必须单行平分（.shopping-single-row 使用 space-between）');
   }
-  if (!buttons || !/display:\s*flex/.test(buttons[1])) {
-    problems.push('缺少 .door-action-buttons，主次操作必须独立成组');
+  if (!src.includes('请关门')) problems.push('缺少关门状态文案「请关门」');
+  for (const label of ['刷新状态', '未出账单？']) {
+    if (src.includes(label)) problems.push(`「${label}」按钮已按用户拍板删除——不得回加`);
   }
-  for (const label of ['请关门', '刷新状态', '未出账单？']) {
-    if (!src.includes(label)) problems.push(`模板里找不到动作「${label}」——不得靠删按钮解决布局`);
+  for (const legacy of ['.door-action-buttons', '.live-door-actions', '.shopping-guidance']) {
+    if (src.includes(legacy)) problems.push(`遗留选择器 ${legacy} 已废弃——须彻底移除`);
   }
-  if (!primary || !/min-height:\s*88rpx/.test(primary[1])) {
-    problems.push('主操作热区必须显式 min-height: 88rpx');
-  }
-  if (!ghost || !/background:\s*var\(--card-bg\)/.test(ghost[1])) {
-    problems.push('次操作必须使用卡片色描边按钮，不能升级成实心主按钮');
+  if (!mainAction || !/min-height:\s*88rpx/.test(mainAction[1])) {
+    problems.push('购物车主操作热区必须显式 min-height: 88rpx');
   }
   if (/text-decoration:\s*underline/.test(src)) {
     problems.push('次操作使用按钮而非下划线文字链，避免与状态文案混排');
@@ -49,11 +49,8 @@ export function actionBarProblems(raw) {
   if (!src.includes('role="status"') || !src.includes('aria-live="polite"')) {
     problems.push('关门状态必须提供读屏 live-region');
   }
-  if (
-    !src.includes('aria-label="查看购物车"') ||
-    !src.includes('aria-label="关门后未出账单？获取帮助"')
-  ) {
-    problems.push('购物车与求助按钮缺少明确 a11y 名称');
+  if (!src.includes('aria-label="查看购物车"')) {
+    problems.push('购物车入口缺少明确 a11y 名称');
   }
   const style = src.match(/<style scoped>[\s\S]*?<\/style>/)?.[0] || '';
   if (/#[0-9a-fA-F]{3,8}\b|rgba?\(/i.test(style)) {
@@ -69,5 +66,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
-  console.log(`${TAG} OK：购物车主行/状态/主次操作分层、88rpx 热区与 a11y 齐备`);
+  console.log(`${TAG} OK：单行平分、按钮已删（反向钉死）、88rpx 热区与 a11y 齐备`);
 }
