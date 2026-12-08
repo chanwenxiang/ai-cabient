@@ -47,6 +47,8 @@ public class SettlementOrderFinalizeService {
     private final OpsExceptionService opsExceptionService;
     /** 记欠款风控事件（让逃单在运营台可见）。 */
     private final RiskControlService riskControlService;
+    /** hold 表权威读取（AP-02 修复：session 快照可能被同事务旧副本覆盖，读侧不信任它）。 */
+    private final ConsumerPreauthService consumerPreauthService;
     private final SettlementOrderSupport orderSupport;
     /** 经 Spring 代理调用本类的短事务方法，避免自调用失效。 */
     private final SettlementOrderFinalizeService self;
@@ -66,6 +68,7 @@ public class SettlementOrderFinalizeService {
                                           SettlementOrderSupport orderSupport,
                                           OpsExceptionService opsExceptionService,
                                           RiskControlService riskControlService,
+                                          ConsumerPreauthService consumerPreauthService,
                                           @Lazy SettlementOrderFinalizeService self) {
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
@@ -82,6 +85,7 @@ public class SettlementOrderFinalizeService {
         this.orderSupport = orderSupport;
         this.opsExceptionService = opsExceptionService;
         this.riskControlService = riskControlService;
+        this.consumerPreauthService = consumerPreauthService;
         this.self = self;
     }
 
@@ -341,13 +345,13 @@ public class SettlementOrderFinalizeService {
             return false;
         }
         try {
-            int hold;
-            if (ConsumerPreauthService.STATUS_FROZEN.equalsIgnoreCase(
-                    session.getPreauthStatus() == null ? "" : session.getPreauthStatus())) {
-                hold = Math.max(0, session.getPreauthCents());
-            } else {
-                hold = 0;
-            }
+            // 🔴 AP-02 修复（2026-12-08）：hold 以 consumer_preauth_hold 表为准，不再读 session 快照。
+            // 实锤链：开门事务里 doFreezeForOpen 在 reload 副本上写快照并 save，调用方随后用旧副本
+            // transition 整行覆盖回 0/NONE（冻结行/账户 frozen 幸存）⇒ 此处读快照得 hold=0 ⇒
+            // validate 的 spendable=balance-frozen+hold 少算冻结额度 ⇒ 「可用+冻结恰好够」被误落
+            // PENDING 欠款（user 20 ¥3 买 ¥3 被自家 ¥0.10 冻结挤成欠款）。hold 表行在同事务必然
+            // 已提交（detect 运行时冻结早已落库），以它为准与 validate 语义（F1-B capture 保留）同源。
+            int hold = consumerPreauthService.frozenHoldCents(session.getSessionId());
             userValidationService.validateSufficientBalanceForCharge(
                     session.getUserId(), order.getTotalAmountCents(), hold);
             return false;

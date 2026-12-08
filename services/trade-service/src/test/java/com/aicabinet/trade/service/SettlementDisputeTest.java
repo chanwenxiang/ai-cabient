@@ -86,7 +86,7 @@ class SettlementDisputeTest {
                 inventoryService, orderPaymentService, userValidationService, couponService, memberService,
                 revenueSplitService, notificationService, displaySnapshotHelper,
                 orderSupport, org.mockito.Mockito.mock(OpsExceptionService.class),
-                org.mockito.Mockito.mock(RiskControlService.class), null);
+                org.mockito.Mockito.mock(RiskControlService.class), consumerPreauthService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(finalizeSvc, "self", finalizeSvc);
         SettlementRecognitionService recognitionSvc = new SettlementRecognitionService(
                 sessionRepository, orderRepository, confidenceService,

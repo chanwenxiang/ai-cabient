@@ -125,10 +125,49 @@ public class ConsumerPreauthService {
         }
         if (skipFreeze) {
             reloadSession(session.getSessionId()).ifPresent(this::clearSessionPreauth);
+            syncPreauthOnto(session);
             return;
         }
         runWithPreauthLock(session.getUserId(),
                 () -> doFreezeForOpen(session.getSessionId()));
+        // 🔴 AP-02 丢失更新修复（2026-12-08）：doFreezeForOpen 在 reload 出的**另一个副本**上写
+        // preauthCents/Status 并 save；调用方（SessionOpenService）随后用自己持有的旧副本
+        // transition(OPENING) 整行 save，把快照盖回 0/NONE——冻结行/账户 frozen/流水幸存，
+        // 但结算 detectUnpaidBeforeCharge 读快照得 hold=0，把「可用+冻结恰好够」的单误落 PENDING
+        // （实锤：user 20 ¥3 余额买 ¥3 雪碧，被 ¥0.10 冻结挤成欠款）。此处在返回前把
+        // hold 表权威状态同步回调用方持有的实体，杜绝同事务旧副本覆盖。
+        syncPreauthOnto(session);
+    }
+
+    /** 把 hold 表权威状态同步到调用方持有的会话实体（写侧防旧副本覆盖，见 freezeForOpen 注释）。 */
+    public void syncPreauthOnto(ShoppingSession session) {
+        if (session == null || session.getSessionId() == null) {
+            return;
+        }
+        holdRepository.findById(session.getSessionId()).ifPresentOrElse(hold -> {
+            if (STATUS_FROZEN.equalsIgnoreCase(blankToNone(hold.getStatus())) && hold.getHoldCents() > 0) {
+                session.setPreauthCents(hold.getHoldCents());
+                session.setPreauthStatus(STATUS_FROZEN);
+            } else {
+                session.setPreauthCents(0);
+                session.setPreauthStatus(STATUS_NONE);
+            }
+        }, () -> {
+            session.setPreauthCents(0);
+            session.setPreauthStatus(STATUS_NONE);
+        });
+    }
+
+    /** 会话当前冻结中的预授权金额（hold 表为准；session 快照可能被旧副本覆盖，读侧不信任它）。 */
+    public int frozenHoldCents(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return 0;
+        }
+        return holdRepository.findById(sessionId)
+                .filter(h -> STATUS_FROZEN.equalsIgnoreCase(blankToNone(h.getStatus())))
+                .map(ConsumerPreauthHold::getHoldCents)
+                .map(c -> Math.max(0, c))
+                .orElse(0);
     }
 
     private void doFreezeForOpen(String sessionId) {

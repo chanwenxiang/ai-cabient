@@ -64,7 +64,7 @@ class SettlementSplitBoundaryTest {
                 sessionRepository, orderRepository, orderLineRepository, deviceValidationService,
                 inventoryService, orderPaymentService, userValidationService, couponService,
                 memberService, revenueSplitService, notificationService, displaySnapshotHelper,
-                orderSupport, opsExceptionService, riskControlService, null);
+                orderSupport, opsExceptionService, riskControlService, org.mockito.Mockito.mock(ConsumerPreauthService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         lenient().when(couponService.selectPreferredOrBest(any(), any(), anyInt(), any()))
                 .thenReturn(Optional.empty());

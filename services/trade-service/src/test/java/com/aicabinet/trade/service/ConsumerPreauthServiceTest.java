@@ -53,7 +53,8 @@ class ConsumerPreauthServiceTest {
     void stubConfigUnset() {
         // Mockito 对 int 返回类型默认给 0；MA-294 后 0=「关闭预授权」是显式语义 ⇒
         // 每个用例若没显式 stub getInt 会静默走关闭路径。类级默认 stub 为 -1（未配置哨兵）。
-        org.mockito.Mockito.when(systemConfigService.getInt(
+        // lenient：frozenHoldCents/syncPreauthOnto 等纯 hold 表用例不消费此 stub。
+        org.mockito.Mockito.lenient().when(systemConfigService.getInt(
                 org.mockito.ArgumentMatchers.eq(
                         com.aicabinet.trade.service.SystemConfigService.CHECKOUT_PREAUTH_CENTS),
                 org.mockito.ArgumentMatchers.eq(-1))).thenReturn(-1);
@@ -111,5 +112,57 @@ class ConsumerPreauthServiceTest {
         // 改用 never() 验证强化语义）
         org.mockito.Mockito.verify(deviceRepository,
                 org.mockito.Mockito.never()).findById(org.mockito.ArgumentMatchers.anyString());
+    }
+
+    // ==================== AP-02 丢失更新修复（2026-12-08） ====================
+
+    private static com.aicabinet.trade.domain.ConsumerPreauthHold hold(String sessionId, int cents, String status) {
+        com.aicabinet.trade.domain.ConsumerPreauthHold h = new com.aicabinet.trade.domain.ConsumerPreauthHold();
+        h.setSessionId(sessionId);
+        h.setUserId(20L);
+        h.setHoldCents(cents);
+        h.setStatus(status);
+        return h;
+    }
+
+    /** 读侧权威：FROZEN hold 金额必须从 hold 表读出（session 快照可能被旧副本覆盖，不可信）。 */
+    @Test
+    void frozenHoldCents_readsAuthoritativeHoldTable() {
+        when(holdRepository.findById("S-HOLD-1")).thenReturn(Optional.of(hold("S-HOLD-1", 10, "FROZEN")));
+        assertEquals(10, service.frozenHoldCents("S-HOLD-1"));
+
+        when(holdRepository.findById("S-HOLD-2")).thenReturn(Optional.of(hold("S-HOLD-2", 10, "RELEASED")));
+        assertEquals(0, service.frozenHoldCents("S-HOLD-2"), "终态 hold 不得计入");
+
+        when(holdRepository.findById("S-HOLD-3")).thenReturn(Optional.empty());
+        assertEquals(0, service.frozenHoldCents("S-HOLD-3"));
+
+        assertEquals(0, service.frozenHoldCents(null));
+        assertEquals(0, service.frozenHoldCents(" "));
+    }
+
+    /** 写侧同步：调用方持有的旧副本必须被 hold 表状态覆写，杜绝 transition 整行覆盖回写。 */
+    @Test
+    void syncPreauthOnto_copiesFrozeHoldOntoCallerEntity() {
+        com.aicabinet.trade.domain.ShoppingSession session = new com.aicabinet.trade.domain.ShoppingSession();
+        session.setSessionId("S-SYNC-1");
+        // 模拟 AP-02 实锤现场：快照被旧副本盖成 0/NONE
+        session.setPreauthCents(0);
+        session.setPreauthStatus("NONE");
+
+        when(holdRepository.findById("S-SYNC-1")).thenReturn(Optional.of(hold("S-SYNC-1", 10, "FROZEN")));
+        service.syncPreauthOnto(session);
+        assertEquals(10, session.getPreauthCents());
+        assertEquals("FROZEN", session.getPreauthStatus());
+
+        // hold 已终态 ⇒ 快照必须归零，不得残留旧值
+        when(holdRepository.findById("S-SYNC-2")).thenReturn(Optional.of(hold("S-SYNC-2", 10, "CAPTURED")));
+        com.aicabinet.trade.domain.ShoppingSession s2 = new com.aicabinet.trade.domain.ShoppingSession();
+        s2.setSessionId("S-SYNC-2");
+        s2.setPreauthCents(10);
+        s2.setPreauthStatus("FROZEN");
+        service.syncPreauthOnto(s2);
+        assertEquals(0, s2.getPreauthCents());
+        assertEquals("NONE", s2.getPreauthStatus());
     }
 }
