@@ -427,8 +427,6 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'PAYSCORE_DONE_ON_TERMINAL_ORDER',
     'WITHDRAW_PAYING_MANUAL',
     'LINE_WITHDRAW_PAYING_MANUAL',
-    // 2026-12-08：告警渠道全空时后端写 ALERT_CHANNEL_UNCONFIGURED（站内 WARN），
-    // 商户端快照漏项 ⇒ check-todo-type-coverage 红。归「审核」兜底卡（需运营人工配渠道）。
     'ALERT_CHANNEL_UNCONFIGURED'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
