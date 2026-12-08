@@ -1348,8 +1348,8 @@ function rejectBlockedDevice(cabinetId: string, avail: DeviceAvailability): bool
   if (!avail.blocked) return false;
   markOpenFailed(cabinetId);
   const err = blockedDeviceLandingError(avail.online, avail.reason, deviceStatusText.value);
+  // 同上：错误卡已带完整动作按钮，不再叠加原生 toast（双弹窗去重）。
   setLandingError(err.msg, err.kind);
-  showError(err.toastTitle);
   return true;
 }
 
@@ -1458,8 +1458,8 @@ async function handleSessionOpenResult(
   const failReason =
     sessionResult.status === 'rejected' ? sessionResult.reason : new Error('开门失败');
   const kind = classifyOpenError(failReason);
+  // 同上：只出错误卡，不再叠加原生 toast（双弹窗去重，2026-12-08 支付宝真测）。
   setLandingError(formatError(failReason), kind);
-  showError(landingError.value);
   return false;
 }
 
@@ -1602,8 +1602,9 @@ async function startShoppingFlow(id: string, scanChannel?: string | null) {
     await openDeviceSession(cabinetId);
   } catch (e) {
     resetDeviceOnOpenFailure(cabinetId);
+    // 开门失败只出错误卡（带「重试开门/换一台」动作），不再叠加原生 toast——
+    // 2026-12-08 支付宝真测：双弹窗同一文案提示两遍，toast 还遮挡页面中段。
     setLandingError(formatError(e), 'other');
-    showError(formatError(e));
   } finally {
     productsLoading.value = false;
     opening.value = false;
