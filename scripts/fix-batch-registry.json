@@ -6486,6 +6486,10 @@
     {
       "commit": "76b7c5b2",
       "why": "支付宝真机截图（15:56）实锤：page-root{height:100vh} 模拟器生效、真机 webview 失效（vh 单位真机不可靠）。根节点改内联 windowHeight(px)（orders/marketing 同款终版方案），非 MP-ALIPAY 端零改动。"
+    },
+    {
+      "commit": "6e00713d",
+      "why": "用户拍板 UX 调整：购物态隐藏故障报修/换一台辅助条（矛盾操作），落地态保留（resetDevice 唯一入口）。"
     }
   ]
 }
