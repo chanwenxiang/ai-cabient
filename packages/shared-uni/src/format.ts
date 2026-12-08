@@ -171,6 +171,14 @@ export function classifyOpenError(err: unknown): OpenErrorKind {
 
 export function formatError(err: unknown): string {
   if (!err) return '未知错误';
+  // 服务端中文业务文案直接透传（2026-12-08 支付宝真测实锤）：
+  // 412「可用余额不足，开门需预授权冻结 ¥0.10（可用 ¥3.00）」这类带精确金额的
+  // 驳回文案，会被下方 kind 固定文案覆盖成误导性的「默认预授权约 ¥20」；
+  // 409「您有 1 笔待支付账单…」同理。message 本身是中文 ⇒ 它就是服务端
+  // 精心写的用户文案，透传优先；固定文案只兜英文/技术错误与空文案。
+  const raw = err as { message?: string; errMsg?: string };
+  const msg = raw?.message || raw?.errMsg;
+  if (msg && /[\u4e00-\u9fa5]/.test(String(msg))) return localizeApiMessage(String(msg));
   const kind = classifyOpenError(err);
   if (kind === 'rate_limit') return '开门过于频繁，请稍后再试';
   if (kind === 'balance')
