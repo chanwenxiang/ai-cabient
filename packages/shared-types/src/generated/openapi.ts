@@ -40105,6 +40105,7 @@ export interface operations {
                 dim?: string;
                 fromDate?: string;
                 toDate?: string;
+                deviceId?: string;
             };
             header?: never;
             path?: never;

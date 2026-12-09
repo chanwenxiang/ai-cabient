@@ -44,8 +44,8 @@
           </view>
           <!-- 手动生成：逐行看柜内全量 SKU 的库存明细与上限，单独一页（2026-10-30 用户要求保留） -->
           <view class="summary-tools">
-            <text class="tool-link" role="button" aria-label="手动生成" @click="goPrepGenerate"
-              >手动生成</text
+            <text class="tool-link" role="button" aria-label="批量备货" @click="goPrepGenerate"
+              >批量备货</text
             >
           </view>
         </view>
@@ -206,7 +206,8 @@
  * - 待确认：只列有缺口的行（建议量 = 上限 − 当前库存 − 已领未上柜 > 0）；
  *   确认量可下调、不能超过建议量；库存按柜汇总（当前 / 配送后）；
  *   底部「确认生成」逐柜调 self-initiate（幂等键/出库/明细复用既有链路）。
- *   柜内全量在架 SKU 属于「手动生成」页，两页分工（2026-10-30 用户拍板）。
+ *   柜内全量在架 SKU 属于「批量备货」页，两页分工（2026-10-30 用户拍板；
+ *   2026-12-09 改名：生成备货单→批量备货，与单柜的「临时补货」区分）。
  * - 已生成：进行中补货任务的出库行 × 件装换算 × 分仓库存（事后反推）。
  */
 import { computed, ref } from 'vue';

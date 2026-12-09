@@ -281,7 +281,15 @@ function onExport() {
   }
   exporting.value = true;
   const { fromDate, toDate } = reportDateRange(days.value);
-  downloadAuthedFile(merchantApi.exportSalesReportsUrl('PRODUCT', fromDate, toDate))
+  // 导出跟随当前货柜（未选=全部柜）
+  downloadAuthedFile(
+    merchantApi.exportSalesReportsUrl(
+      'PRODUCT',
+      fromDate,
+      toDate,
+      selectedDeviceId.value || undefined
+    )
+  )
     .then(async (tempFilePath) => {
       await openExportedFile(tempFilePath, `sales-reports-${days.value}d.csv`);
       showSuccess('导出成功');

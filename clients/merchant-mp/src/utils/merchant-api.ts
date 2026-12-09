@@ -861,9 +861,10 @@ export const merchantApi = {
     merchantAbsUrl(MerchantEndpoints.settlementsExport(from, to)),
   exportOrdersUrl: (deviceId?: string) => merchantAbsUrl(MerchantEndpoints.ordersExport(deviceId)),
   exportDeviceReportsUrl: () => merchantAbsUrl(MerchantEndpoints.deviceReportsExport),
-  exportSalesReportsUrl: (dim = 'PRODUCT', fromDate?: string, toDate?: string) =>
+  // 2026-12-09：带 deviceId——导出与页面当前货柜保持一致（此前恒为全部柜）
+  exportSalesReportsUrl: (dim = 'PRODUCT', fromDate?: string, toDate?: string, deviceId?: string) =>
     merchantAbsUrl(
-      withQuery(MerchantEndpoints.analyticsSalesReportsExport, { dim, fromDate, toDate })
+      withQuery(MerchantEndpoints.analyticsSalesReportsExport, { dim, fromDate, toDate, deviceId })
     ),
   replenishmentSuggestions: (deviceId: string) =>
     request<OpenApiReplenishmentSuggestDto[]>(MerchantEndpoints.replenishmentSuggestions(deviceId)),

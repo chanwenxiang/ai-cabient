@@ -239,7 +239,15 @@ public class MerchantAnalyticsService {
 
     @Transactional(readOnly = true)
     public String salesReportsCsv(Long userId, String dim, String fromDate, String toDate) {
-        return competitiveGapService.salesReportCsv(self.salesReports(userId, dim, fromDate, toDate));
+        return salesReportsCsv(userId, dim, fromDate, toDate, null);
+    }
+
+    /**
+     * 2026-12-09：导出支持按货柜过滤——此前页面显示单柜、导出却是全部柜，
+     * 商户对账时数字对不上。deviceId 为空=全部（兼容旧行为）。
+     */
+    public String salesReportsCsv(Long userId, String dim, String fromDate, String toDate, String deviceId) {
+        return competitiveGapService.salesReportCsv(self.salesReports(userId, dim, fromDate, toDate, deviceId));
     }
 
     @Transactional(readOnly = true)

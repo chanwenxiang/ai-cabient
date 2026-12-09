@@ -1,6 +1,6 @@
 <template>
   <view class="page">
-    <app-nav-bar title="发起补货" home-url="/pages/home/home" />
+    <app-nav-bar title="临时补货" home-url="/pages/home/home" />
     <view class="page-body">
       <view class="panel">
         <view class="card">

@@ -107,7 +107,7 @@
         {
           "path": "self-replenish",
           "style": {
-            "navigationBarTitleText": "发起补货",
+            "navigationBarTitleText": "临时补货",
             "enablePullDownRefresh": true,
             "navigationStyle": "custom"
           }
@@ -403,7 +403,7 @@
         {
           "path": "prep-generate",
           "style": {
-            "navigationBarTitleText": "生成备货单",
+            "navigationBarTitleText": "批量备货",
             "enablePullDownRefresh": true,
             "navigationStyle": "custom"
           }

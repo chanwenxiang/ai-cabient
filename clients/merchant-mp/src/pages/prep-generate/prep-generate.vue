@@ -1,6 +1,6 @@
 <template>
   <view class="page">
-    <app-nav-bar title="生成备货单" home-url="/pages/home/home" />
+    <app-nav-bar title="批量备货" home-url="/pages/home/home" />
     <view class="page-body">
       <input
         v-model="keyword"

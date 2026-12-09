@@ -869,8 +869,10 @@ public class MerchantPortalController {
             HttpServletRequest request,
             @RequestParam(name = "dim", defaultValue = "PRODUCT") String dim,
             @RequestParam(name = "fromDate", required = false) String fromDate,
-            @RequestParam(name = "toDate", required = false) String toDate) {
-        String csv = support.merchantAnalyticsService().salesReportsCsv(userId(request), dim, fromDate, toDate);
+            @RequestParam(name = "toDate", required = false) String toDate,
+            @RequestParam(name = "deviceId", required = false) String deviceId) {
+        String csv = support.merchantAnalyticsService()
+                .salesReportsCsv(userId(request), dim, fromDate, toDate, deviceId);
         return csvAttachment("merchant-sales-reports.csv", csv.getBytes(StandardCharsets.UTF_8));
     }
 
