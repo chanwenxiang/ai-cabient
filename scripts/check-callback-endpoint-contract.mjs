@@ -40,7 +40,8 @@ export function extractCallbackMappings(src, rel) {
     const merchantOfficialConfig = /\/merchant\/notify\/official-account\//.test(full);
     if (
       /notify|callback/i.test(full) &&
-      !/prefs|subscribe|wx-bind/.test(full) &&
+      // 2026-12-09 CB-085：wx-unbind 与 wx-bind 同族（登录态自服务，非外部回调）
+      !/prefs|subscribe|wx-(un)?bind/.test(full) &&
       !merchantOfficialConfig
     ) {
       out.push({ file: rel, path: full, method: m[1] === 'Post' ? 'POST' : 'GET' });

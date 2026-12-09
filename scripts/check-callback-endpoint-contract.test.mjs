@@ -127,7 +127,7 @@ const CTRL = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
   );
 }
 
-// 7) 提取器：prefs/subscribe/wx-bind 商户配置面不算回调
+// 7) 提取器：prefs/subscribe/wx-bind/wx-unbind 商户配置面不算回调（CB-085 补 wx-unbind）
 {
   const src = `
     @RequestMapping("/api/v2/merchant/notify")
@@ -136,6 +136,8 @@ const CTRL = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
       @PostMapping("/subscribe") public void b() {}
       @PostMapping("/official-account/bind-ticket") public void c() {}
       @GetMapping("/official-account/status") public void d() {}
+      @PostMapping("/wx-bind") public void f() {}
+      @PostMapping("/wx-unbind") public void g() {}
       @PostMapping("/notify") public void e() {}
     }`;
   const e = extractCallbackMappings(src, 'x.java');
