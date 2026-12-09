@@ -195,6 +195,18 @@
   font-weight: 500;
 }
 
+/* 2026-12-09 用户拍板：菜单分组标题（购物与资产/消息公告/帮助支持/服务协议）。
+   与 dev-label 同一字阶；组间留 gap-lg，组内白卡由 .menu-list 的 gap-sm 收口。 */
+.menu-group-label {
+  display: block;
+  margin: var(--gap-lg) var(--gap-lg) 12rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+  letter-spacing: 1rpx;
+}
+.menu-group-label:first-of-type {
+  margin-top: var(--gap-sm);
+}
 .menu-list {
   margin: var(--gap-sm) 0 0;
   background: #ffffff;

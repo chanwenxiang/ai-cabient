@@ -102,6 +102,9 @@
       </view>
     </view>
 
+    <!-- 2026-12-09 用户拍板：菜单按心智分组（购物与资产/消息公告/帮助支持/服务协议），
+         此前 13 项平铺一列显得分散。 -->
+    <view class="menu-group-label">购物与资产</view>
     <view class="menu-list">
       <view role="button" class="menu-cell" @click="goIndex">
         <image class="menu-icon" :src="menuIcon('shopping')" mode="aspectFit" />
@@ -127,6 +130,9 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+    </view>
+    <view class="menu-group-label">消息与公告</view>
+    <view class="menu-list">
       <view role="button" class="menu-cell" @click="goMessages">
         <image class="menu-icon" :src="menuIcon('notice')" mode="aspectFit" />
         <view class="menu-text">
@@ -168,6 +174,9 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+    </view>
+    <view class="menu-group-label">帮助与支持</view>
+    <view class="menu-list">
       <view role="button" class="menu-cell" @click="goHelp">
         <image class="menu-icon" :src="menuIcon('help')" mode="aspectFit" />
         <view class="menu-text">
@@ -192,6 +201,9 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+    </view>
+    <view class="menu-group-label">服务协议</view>
+    <view class="menu-list">
       <view role="button" class="menu-cell" @click="goPolicy('agreement')">
         <image class="menu-icon" :src="menuIcon('agreement')" mode="aspectFit" />
         <view class="menu-text">
