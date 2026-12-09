@@ -6737,6 +6737,10 @@
     {
       "commit": "6e6f174f",
       "why": "侧栏合并后 selfpickup-copy 门禁判据同步（负向验证过）+ shared-dict dist 重建。"
+    },
+    {
+      "commit": "3ca67a4f",
+      "why": "撤销本地重建 shared-dict dist（环境差异产物反触发 admin-artifact-pairing，复犯 3fd9e9f8）。"
     }
   ]
 }
