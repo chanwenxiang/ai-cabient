@@ -43,7 +43,10 @@
               :value="deviceIndex"
               @change="onDeviceChange"
             >
-              <view class="filter-picker">{{ deviceLabel }}</view>
+              <view class="filter-picker"
+                >{{ deviceLabel
+                }}<text class="filter-picker-caret" aria-hidden="true">▾</text></view
+              >
             </picker>
             <text
               v-for="t in timeOptions"
@@ -643,14 +646,15 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   gap: var(--gap-sm);
 }
 .search-input {
-  /* 对齐 ui-search：88rpx / 20rpx / #f1f5f9（原 72/8/#f7f7f7） */
+  /* 2026-12-09 用户反馈「这块太丑」：88rpx 深灰大块压迫感重，改细边浅底 pill——
+     与 aux 行 chip 同视觉语言（浅底 + 1rpx 边 + 36rpx 圆角 + 76rpx 高）。 */
   flex: 1;
   min-width: 0;
-  height: 88rpx;
+  height: 76rpx;
   box-sizing: border-box;
-  background: #f1f5f9;
-  border: none;
-  border-radius: 20rpx;
+  background: var(--surface-subtle, #fbfdfd);
+  border: 1rpx solid var(--border-subtle, #e2e8f0);
+  border-radius: 36rpx;
   padding: 0 28rpx;
   font-size: var(--font-size-body);
 }
@@ -662,22 +666,25 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   gap: var(--gap-xs);
   flex-wrap: nowrap;
   white-space: nowrap;
-  margin-top: 14rpx;
+  margin-top: 12rpx;
   width: 100%;
-  height: 88rpx;
+  height: 72rpx;
   box-sizing: border-box;
 }
 .aux-link {
   position: relative;
-  padding: var(--gap-xs) 4rpx;
-  /* MA-157：横向热区此前只靠内容撑开（实测 26–39px < 88rpx）。用 min-width 而非负 inset，
-     是因为这些 chip 横向相邻且间隙仅 8rpx——负 inset 会让相邻热区互相重叠，比小热区更糟。 */
+  /* 2026-12-09：文字链接改 chip（浅底 pill，选中态浅绿底+绿字），与柜机/搜索同语言；
+     padding 撑出 40rpx 高，热区仍由 ::after 扩（MA-157 同口径）。 */
+  padding: 8rpx 20rpx;
   min-width: 88rpx;
   min-height: 32rpx;
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--text-muted, #475569);
   flex-shrink: 0;
+  border-radius: var(--radius-pill, 999rpx);
+  background: transparent;
+  border: 1rpx solid transparent;
 }
 .aux-link::after {
   content: '';
@@ -687,6 +694,8 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 .aux-link.active {
   color: var(--brand);
   font-weight: 600;
+  background: var(--brand-soft);
+  border-color: var(--brand-mist, #99f6e4);
 }
 /* 导出：低频动作降级为 aux 行末链接（原整宽 outline 按钮 + 说明行吃掉约 140rpx 首屏高度）。
    ⚠️ 门禁按类逐个算热区：尺寸写在 .aux-link 上救不了 .aux-export 本身，必须重复声明，
@@ -704,13 +713,22 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   inset: -28rpx 0;
 }
 .filter-picker {
-  padding: var(--gap-xs) 20rpx;
-  border-radius: var(--radius-pill);
+  /* 2026-12-09：浅绿整块视觉重量接近输入框，改细边浅底 chip（与 aux-link 同语言），
+     右侧 ▾ 明示可点开选择器。 */
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 8rpx 20rpx;
+  border-radius: var(--radius-pill, 999rpx);
   font-size: var(--font-size-sm);
   color: var(--text-muted, #334155);
-  background: var(--brand-soft);
-  border: 1rpx solid var(--brand-mist, #99f6e4);
+  background: var(--surface-subtle, #fbfdfd);
+  border: 1rpx solid var(--border-subtle, #e2e8f0);
   flex-shrink: 0;
+}
+.filter-picker-caret {
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
 }
 .filter-reset {
   /* 重置已移到搜索框行尾：与 input 同排（行高 88rpx），热区四周扩都不会撞别的可点目标 */
