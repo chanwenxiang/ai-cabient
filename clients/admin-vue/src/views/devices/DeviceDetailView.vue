@@ -5,6 +5,12 @@
         <div class="page-head-meta">
           <div class="page-title-row">
             <span class="page-title">{{ device?.deviceName || deviceId }}</span>
+            <!-- 🔴 必须留在 .page-title-row 内（横向 flex）：.page-head-meta 是 column flex，
+                 写成它的平级子项会被排到「设备编号」下一行（与 43aab69d 同类问题）。 -->
+            <HelpTip
+              content="空字段有口径：将邑柜不显示柜内温度（厂商协议暂无法获取）；固件版本与 IMEI 厂商未提供时显示「厂商未提供」；序列号取绑定表 SN。缺货=库存为 0，低库存=有货但不超过低库存阈值（可逐商品调整）；「最近开门」= 最新一条开门记录的时间。"
+              aria-label="字段口径"
+            />
             <el-tag
               v-if="device"
               :type="device.onlineStatus === 'ONLINE' ? 'success' : 'info'"
@@ -18,10 +24,6 @@
             <el-tag v-if="metrics?.salesLocked" type="danger" size="small">已锁机</el-tag>
           </div>
           <span class="page-hint">设备编号 {{ deviceId }}</span>
-          <HelpTip
-            content="空字段有口径：将邑柜不显示柜内温度（厂商协议暂无法获取）；固件版本与 IMEI 厂商未提供时显示「厂商未提供」；序列号取绑定表 SN。缺货=库存为 0，低库存=有货但不超过低库存阈值（可逐商品调整）；「最近开门」= 最新一条开门记录的时间。"
-            aria-label="字段口径"
-          />
         </div>
       </template>
       <template #extra>

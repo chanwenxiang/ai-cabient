@@ -4,9 +4,10 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">积分兑换管理</span>
+            <span class="title"
+              >积分兑换管理<HelpTip content="积分兑换优惠券商品。" aria-label="积分兑换说明"
+            /></span>
             <span class="hint">兑换后自动发券并扣积分</span>
-            <HelpTip content="积分兑换优惠券商品。" aria-label="积分兑换说明" />
           </div>
         </div>
         <div class="page-card-head__actions">

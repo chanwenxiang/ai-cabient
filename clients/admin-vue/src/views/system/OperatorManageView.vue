@@ -4,9 +4,12 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">运营账号</span>
+            <span class="title"
+              >运营账号<HelpTip
+                content="按手机号筛选；可分配角色与商户数据范围。"
+                aria-label="运营账号说明"
+            /></span>
             <span class="hint">绑定后仅可见对应设备</span>
-            <HelpTip content="按手机号筛选；可分配角色与商户数据范围。" aria-label="运营账号说明" />
           </div>
         </div>
         <div class="page-card-head__actions">

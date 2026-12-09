@@ -4,12 +4,12 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">告警规则</span>
+            <span class="title"
+              >告警规则<HelpTip
+                content="与「参数配置」同源；仅白名单键会被调度读取，不可再新建任意自定义键。"
+                aria-label="告警规则说明"
+            /></span>
             <span class="hint">仅白名单键可配置</span>
-            <HelpTip
-              content="与「参数配置」同源；仅白名单键会被调度读取，不可再新建任意自定义键。"
-              aria-label="告警规则说明"
-            />
           </div>
         </div>
         <div class="page-card-head__actions">

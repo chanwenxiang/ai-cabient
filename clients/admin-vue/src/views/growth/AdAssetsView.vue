@@ -4,12 +4,12 @@
       <div class="page-card-head">
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
-            <span class="title">素材库</span>
+            <span class="title"
+              >素材库<HelpTip
+                content="素材库；柜机播放与曝光统计接入前仅支持后台预览。"
+                aria-label="素材库说明"
+            /></span>
             <span class="hint">当前仅支持后台预览</span>
-            <HelpTip
-              content="素材库；柜机播放与曝光统计接入前仅支持后台预览。"
-              aria-label="素材库说明"
-            />
           </div>
         </div>
         <div class="page-card-head__actions">
