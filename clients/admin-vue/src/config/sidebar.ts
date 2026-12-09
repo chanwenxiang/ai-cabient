@@ -121,9 +121,10 @@ const GROUP_META: { key: string; label: string; icon: Component }[] = [
   { key: 'overview', label: '概览', icon: DataBoard },
   { key: 'trade', label: '交易履约', icon: Document },
   { key: 'device', label: '设备商品', icon: Monitor },
-  { key: 'warehouse', label: '仓储', icon: House },
-  { key: 'fulfill', label: '履约仓储', icon: Box },
-  { key: 'finance', label: '财务商户', icon: Coin },
+  // 2026-12-09：合并「仓储+履约仓储」→「仓储履约」；拆「财务商户」→「财务结算/商户管理」
+  { key: 'warehouse', label: '仓储履约', icon: House },
+  { key: 'finance', label: '财务结算', icon: Coin },
+  { key: 'merchant', label: '商户管理', icon: OfficeBuilding },
   { key: 'growth', label: '增长风控', icon: Lock },
   { key: 'sys', label: '系统', icon: Setting },
   /** 未登记分组兜底：有权限的菜单仍可见，避免侧栏静默丢失 */
@@ -134,8 +135,12 @@ const GROUP_KEY: Record<string, string> = {
   概览: 'overview',
   交易履约: 'trade',
   设备商品: 'device',
+  仓储履约: 'warehouse',
+  // 旧分组兼容（历史书签/缓存指向旧组名）
   仓储: 'warehouse',
-  履约仓储: 'fulfill',
+  履约仓储: 'warehouse',
+  财务结算: 'finance',
+  商户管理: 'merchant',
   财务商户: 'finance',
   增长风控: 'growth',
   系统: 'sys',

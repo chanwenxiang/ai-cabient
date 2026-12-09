@@ -23,9 +23,9 @@ export const NAV_GROUPS = [
   '概览',
   '交易履约',
   '设备商品',
-  '仓储',
-  '履约仓储',
-  '财务商户',
+  '仓储履约',
+  '财务结算',
+  '商户管理',
   '增长风控',
   '系统'
 ] as const;
@@ -206,21 +206,21 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/replenishment',
     title: '补货调度',
-    group: '履约仓储',
+    group: '仓储履约',
     perm: 'ops:replenishment:list',
     keywords: ['补货', '开门', '路线']
   },
   {
     path: '/warehouse/master',
     title: '仓库与库位',
-    group: '仓储',
+    group: '仓储履约',
     perm: 'ops:warehouse:list',
     keywords: ['仓库', '库位', '货位', 'warehouse']
   },
   {
     path: '/warehouse/procurement',
     title: '采购与供应商',
-    group: '仓储',
+    group: '仓储履约',
     // 与旧「仓库」菜单同码：V111 的采购权授予存在历史漂移（部分仓库角色没跟上），
     // 若用 procurement:list 会让这些角色整页消失；页内 tab 级权限+空态提示兜底
     perm: 'ops:warehouse:list',
@@ -229,7 +229,7 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/warehouse/claims',
     title: '待索赔台账',
-    group: '仓储',
+    group: '仓储履约',
     // 🔴 刻意沿用 `ops:warehouse:list`（与「采购与供应商」同码），**不用**
     //   `ops:replenishment:list` —— 后者只授予了补货调度角色，
     //   而查「谁该赔钱」是**财务/仓库管理**的日常动作，不该只给补货员看。
@@ -240,7 +240,7 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/warehouse/expiry-alerts',
     title: '仓库近效期预警',
-    group: '仓储',
+    group: '仓储履约',
     // 🔴 与设备侧「补货预警」同用 `ops:warehouse:list`：看仓库里哪些批次快到期
     //   是**仓库管理**的日常动作，不该只给补货调度角色。
     perm: 'ops:warehouse:list',
@@ -249,7 +249,7 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/warehouse/monthly-close-sheets',
     title: '月结单台账',
-    group: '仓储',
+    group: '仓储履约',
     // AU-176：V327 月结单面，后端 OpsWarehouseController close-sheets 族 = ops:warehouse:list
     perm: 'ops:warehouse:list',
     keywords: ['月结', '月结单', '台账', 'close-sheet']
@@ -257,14 +257,14 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/warehouse/stock',
     title: '库存与盘点',
-    group: '仓储',
+    group: '仓储履约',
     perm: 'ops:warehouse:list',
     keywords: ['库存', '批次', '盘点', '流水', '月结', 'stock']
   },
   {
     path: '/warehouse/reconciliation',
     title: '供应商对账单',
-    group: '仓储',
+    group: '仓储履约',
     // 🔴 D28-B15：V326 上线时漏登记侧栏——路由在（warehouse/reconciliation）但 findNavByPath
     //   解析不到 ⇒ beforeEach fail-closed，直链必 403，页面成死路。
     //   菜单码沿用兄弟子页口径 `ops:warehouse:list`（ACTIVE 菜单表里没有任何行用
@@ -279,21 +279,21 @@ const BASE_NAV: NavItem[] = [
     // 🔴 铁律 80 / CB-074（2026-10-29）：分仓→柜是补货员**自提自送**，没有「在途」这一段
     //   ——旧标题把它说成柜机那边也有运输在途。本页 = 出库领货 + 跨仓调拨。
     title: '领货与调拨',
-    group: '仓储',
+    group: '仓储履约',
     perm: 'ops:warehouse:list',
     keywords: ['调拨', '出库', '领货', '上柜', '未结', '履约']
   },
   {
     path: '/ota',
     title: '固件版本',
-    group: '履约仓储',
+    group: '仓储履约',
     perm: 'ops:ota:list',
     keywords: ['ota', '固件', '升级', '版本']
   },
   {
     path: '/sla',
     title: '服务时限监控',
-    group: '履约仓储',
+    group: '仓储履约',
     perm: 'ops:sla',
     keywords: ['sla', '服务时限', '开门成功率', '识别耗时', '在线率']
   },
@@ -301,21 +301,21 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/fund-bills',
     title: '资金账单',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:fund:list',
     keywords: ['资金', '账单', '账务', 'ledger']
   },
   {
     path: '/settlement-bill-adjustments',
     title: '月结调整单',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:merchant-withdraw:list',
     keywords: ['月结', '调整', '冲正', '退款', 'settlement']
   },
   {
     path: '/platform-fund',
     title: '平台资金池',
-    group: '财务商户',
+    group: '财务结算',
     // AU-176（2026-10-18）：路由/meta.perm/菜单三缺二 ⇒ 全员（含超管）403；后端 V341 早已就绪
     perm: 'ops:fund:list',
     keywords: ['平台资金', '资金池', '备付', '归集', 'platform-fund']
@@ -323,7 +323,7 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/device-rental',
     title: '设备租赁',
-    group: '财务商户',
+    group: '财务结算',
     // 读面与 OpsDeviceRentalController 的列表权限对齐（ops:fund:list），管理动作页内 ops:rental:manage
     perm: 'ops:fund:list',
     keywords: ['租赁', '租金', '押金', '账单', 'rental']
@@ -331,97 +331,97 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/merchants',
     title: '商户与分账',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:merchant:list',
     keywords: ['商户', '分账', '开关']
   },
   {
     path: '/merchant-onboarding',
     title: '进件工作台',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:merchant:onboard:list',
     keywords: ['进件', '微信', '支付宝', '支付分', 'onboarding']
   },
   {
     path: '/line-managers',
     title: '线长钱包',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:line-manager:list',
     keywords: ['线长', '提现', '佣金', '钱包']
   },
   {
     path: '/line-routes',
     title: '线路与提成',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:replenishment:list',
     keywords: ['线路', '提成', '路线', 'route']
   },
   {
     path: '/machine-payee-bills',
     title: '机器账单（场地方）',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:device:list',
     keywords: ['机器账单', '场地', '电费', '返点', '收款人']
   },
   {
     path: '/settlement-payees',
     title: '第三方收款方',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:settlement:view'
   },
   {
     path: '/merchant-fee-ledgers',
     title: '商户费用台账',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:merchant-withdraw:list',
     keywords: ['费用台账', '租金', '流量费', '欠费', '重跑日扣', '结清']
   },
   {
     path: '/merchant-withdraw',
     title: '商户提现',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:merchant-withdraw:list',
     keywords: ['商户提现', '钱包', '打款', '结算']
   },
   {
     path: '/reconciliation',
     title: '对账',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:reconciliation:list',
     keywords: ['对账', 'recon']
   },
   {
     path: '/consistency',
     title: '数据一致性',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:consistency:list',
     keywords: ['一致性', '巡检', 'consistency', '库存', '金额']
   },
   {
     path: '/recharges',
     title: '充值管理',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:recharge:list',
     keywords: ['充值', '余额']
   },
   {
     path: '/balance-refunds',
     title: '余额退款',
-    group: '财务商户',
+    group: '财务结算',
     perm: 'ops:balance-refund:list',
     keywords: ['余额退款', '退余额', '原路退']
   },
   {
     path: '/invoices',
     title: '开票申请',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:invoice:list',
     keywords: ['开票', '发票', '税号', 'invoice']
   },
   {
     path: '/users',
     title: '用户余额',
-    group: '财务商户',
+    group: '商户管理',
     perm: 'ops:user:list',
     keywords: ['用户', '余额', '实名', '灰度']
   },
@@ -494,7 +494,7 @@ const BASE_NAV: NavItem[] = [
   {
     path: '/replenishment-staff',
     title: '补货员效率',
-    group: '履约仓储',
+    group: '仓储履约',
     perm: 'ops:replenishment:list',
     keywords: ['补货员', '效率', '任务', '准时率', 'replenishment-staff']
   },
@@ -635,7 +635,7 @@ export function findNavByPath(path: string) {
     return {
       path: '/print',
       title: '打印单据',
-      group: '仓储',
+      group: '仓储履约',
       parentTitle: '仓库与库位',
       parentPath: '/warehouse/master',
       perms: ['ops:warehouse:list', 'ops:sku:list', 'ops:procurement:list']
