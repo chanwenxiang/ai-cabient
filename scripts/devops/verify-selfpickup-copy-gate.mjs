@@ -249,8 +249,8 @@ const INJECTS = [
   {
     name: '路由 meta 与侧栏不同名',
     file: F.router,
-    from: "meta: { title: '领货与调拨', group: '仓储' }",
-    to: "meta: { title: '调拨与在途', group: '仓储' }",
+    from: "meta: { title: '领货与调拨', group: '仓储履约' }",
+    to: "meta: { title: '调拨与在途', group: '仓储履约' }",
     expect: '仍有「调拨与在途」'
   },
   {
