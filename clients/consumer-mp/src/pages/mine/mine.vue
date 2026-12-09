@@ -133,6 +133,10 @@
           <text class="menu-title">消息中心</text>
           <text class="menu-desc">订单支付 · 充值到账 · 售后提醒</text>
         </view>
+        <!-- 2026-12-09：未读数字从 tabBar 移到真正的消息入口（用户拍板） -->
+        <text v-if="unreadCount > 0" class="menu-badge">{{
+          unreadCount > 99 ? '99+' : unreadCount
+        }}</text>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
       <view v-if="authed" role="button" class="menu-cell" @click="goBalance">
@@ -219,21 +223,6 @@
           <text class="menu-desc">订单构成与余额明细</text>
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
-    </view>
-
-    <!-- 偏好设置：本机自定义项（存本机 Storage，不上云；2026-10-14 用户新增诉求） -->
-    <view class="pref-section">
-      <text class="pref-label">偏好设置</text>
-      <view class="menu-list">
-        <!-- 版本信息（只读）：客服沟通时用户可直接报版本；更新本身由启动时自动提示 -->
-        <view class="menu-cell">
-          <image class="menu-icon" :src="menuIcon('repair')" mode="aspectFit" />
-          <view class="menu-text">
-            <text class="menu-title">当前版本</text>
-            <text class="menu-desc">{{ appVersionText }}</text>
-          </view>
-        </view>
       </view>
     </view>
 
@@ -371,31 +360,10 @@ import {
 
 const devTools = showDevTools();
 
-/**
- * 版本信息（只读，不做开关）：uni.getAccountInfoSync 仅微信端有，H5 探测失败回退文案。
- * 更新本身由 update-prompt 在启动时自动提示，这里只是让用户/客服能对版本号。
- */
-const appVersionText = (() => {
-  try {
-    const getAccountInfoSync = getRuntimeApi('uni') as
-      { getAccountInfoSync?: () => unknown } | undefined;
-    if (typeof getAccountInfoSync?.getAccountInfoSync !== 'function') {
-      return '新版本将在启动时自动提示更新';
-    }
-    const info = getAccountInfoSync.getAccountInfoSync() as {
-      miniProgram?: { version?: string; envVersion?: string };
-    };
-    const mp = info?.miniProgram || {};
-    const envLabel =
-      mp.envVersion === 'trial' ? '体验版' : mp.envVersion === 'develop' ? '开发版' : '正式版';
-    const ver = mp.version || envLabel;
-    return `${ver} · ${envLabel}，新版本启动时自动提示更新`;
-  } catch {
-    return '新版本将在启动时自动提示更新';
-  }
-})();
 const balanceYuan = ref('--');
 const authed = ref(false);
+// 消息中心未读数（tabBar 只亮红点，数字显示在消息中心菜单行）
+const unreadCount = ref(0);
 const account = ref<AccountDto | null>(null);
 const accountLoading = ref(false);
 const rechargeLoading = ref(false);
@@ -563,7 +531,9 @@ onShow(async () => {
     await ensureConsumerAuth();
     authed.value = isConsumerLoggedIn();
     // tabBar「我的」未读角标：登录态下同步消息未读数（0/未登录清除）
-    void refreshMineTabBadge();
+    void refreshMineTabBadge().then((n) => {
+      unreadCount.value = n;
+    });
     try {
       const cfg = await consumerApi.consumerPublicConfig();
       mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
