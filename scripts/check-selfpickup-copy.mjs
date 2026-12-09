@@ -250,7 +250,8 @@ for (const needle of ['data-testid="warehouse-sibling-nav"', 'v-for="n in wareho
 const REQUIRED = [
   ['warehouseView', 'label="已领未上柜"', 'transit tab 名不再是「已领未上柜」'],
   ['outboundComposable', '确认领货', '出库按钮没有回到「领货」动词'],
-  ['sidebar', "{ key: 'warehouse', label: '仓储', icon: House }", '左侧仓储菜单分组被删掉了'],
+  // 2026-12-09 CB-085：仓储 + 履约仓储合并为「仓储履约」（key 不变，防护意图不变：分组与入口必须在位）
+  ['sidebar', "{ key: 'warehouse', label: '仓储履约', icon: House }", '左侧仓储菜单分组被删掉了'],
   ['menu', "path: '/warehouse/master'", '左侧仓储菜单缺「仓库与库位」入口'],
   ['menu', "title: '领货与调拨'", '侧栏标题不是「领货与调拨」'],
   ['router', "title: '领货与调拨'", '路由 meta.title 与侧栏不同名（同一页三种叫法）'],

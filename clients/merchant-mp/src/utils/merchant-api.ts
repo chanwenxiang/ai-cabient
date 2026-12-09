@@ -729,10 +729,7 @@ export const merchantApi = {
       'POST'
     ),
   notifyOfficialAccountUnbind: () =>
-    request<void>(
-      MerchantEndpoints.notifyOfficialAccountUnbind,
-      'POST'
-    ),
+    request<void>(MerchantEndpoints.notifyOfficialAccountUnbind, 'POST'),
   notifyOfficialAccountStatus: () =>
     request<import('@aicabinet/shared-types').OpenApiWeChatOfficialBindingStatusDto>(
       MerchantEndpoints.notifyOfficialAccountStatus
