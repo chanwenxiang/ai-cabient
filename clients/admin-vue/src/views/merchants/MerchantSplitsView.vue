@@ -1161,7 +1161,10 @@ function roleHintLabel(value?: string): string {
   if (!raw) return '未关联';
   if (ROLE_LABELS[raw]) return ROLE_LABELS[raw];
   if (raw.includes(':')) {
-    const n = raw.split(',').map((s) => s.trim()).filter(Boolean).length;
+    const n = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean).length;
     return `历史权限串 · ${n} 项权限（建议改选角色）`;
   }
   return raw; // allow-create 自定义角色键：原样展示

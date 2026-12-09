@@ -11,7 +11,11 @@
             /></span>
             <span class="hint">备付余额仅供当日参考，以渠道实盘为准</span>
             <!-- 把「余额为什么一直不动」摆在页面上：读 scheduled_task 的 reconciliation 行 -->
-            <span v-if="reconHint" class="hint recon-hint" :class="{ 'recon-hint--warn': reconWarn }">
+            <span
+              v-if="reconHint"
+              class="hint recon-hint"
+              :class="{ 'recon-hint--warn': reconWarn }"
+            >
               {{ reconHint }}
             </span>
           </div>
@@ -264,13 +268,16 @@ interface ReconTask {
 const RESULT_LABELS: Record<string, string> = { SUCCESS: '成功', FAILED: '失败', SKIPPED: '跳过' };
 
 const reconTask = ref<ReconTask | null>(null);
-const reconWarn = computed(() => !!reconTask.value?.lastResult && reconTask.value.lastResult !== 'SUCCESS');
+const reconWarn = computed(
+  () => !!reconTask.value?.lastResult && reconTask.value.lastResult !== 'SUCCESS'
+);
 const reconHint = computed(() => {
   const t = reconTask.value;
   if (!t) return '';
   const when = t.lastRunAt ? formatTime(t.lastRunAt) : '未执行';
   const result = RESULT_LABELS[t.lastResult || ''] || t.lastResult || '未知';
-  const detail = t.lastResult === 'SUCCESS' || !t.lastMessage ? '' : `：${t.lastMessage.slice(0, 60)}`;
+  const detail =
+    t.lastResult === 'SUCCESS' || !t.lastMessage ? '' : `：${t.lastMessage.slice(0, 60)}`;
   return `最近对账 ${when} ${result}${detail}`;
 });
 
