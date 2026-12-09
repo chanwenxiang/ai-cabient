@@ -38,6 +38,19 @@
             @click="toggleLine(line)"
           >
             <view class="check" :class="{ on: line.selected }">{{ line.selected ? '✓' : '' }}</view>
+            <!-- 2026-12-09 真机反馈：补货明细缺商品图，辨识度低 -->
+            <image
+              v-if="line.imageUrl"
+              class="sku-thumb"
+              :src="thumbUrl(line.imageUrl, 200)"
+              mode="aspectFill"
+              lazy-load
+            />
+            <view v-else class="sku-thumb sku-thumb--fallback">
+              <text class="sku-thumb-text">{{
+                (line.skuName || line.skuId || '?').slice(0, 1)
+              }}</text>
+            </view>
             <view class="line-copy">
               <text class="sku-name">{{
                 formatSkuNameWithSpec(line.skuName, line.spec, line.skuId)
@@ -87,6 +100,7 @@ import { computed, ref, watch } from 'vue';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { formatSkuNameWithSpec } from '@aicabinet/shared-uni/format';
+import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';

@@ -1143,7 +1143,7 @@ export const merchantApi = {
       MerchantEndpoints.satellitePurchaseSuppliers
     ),
   satellitePurchaseSkus: () =>
-    request<{ skuId: string; skuName: string; unitCostCents: number }[]>(
+    request<{ skuId: string; skuName: string; unitCostCents: number; imageUrl?: string }[]>(
       MerchantEndpoints.satellitePurchaseSkus
     ),
   satellitePurchaseOrders: () =>

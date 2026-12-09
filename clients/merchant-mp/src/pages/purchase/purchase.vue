@@ -32,15 +32,35 @@
             @click="toggleLine(line)"
           >
             <view class="check" :class="{ on: line.selected }">{{ line.selected ? '✓' : '' }}</view>
+            <!-- 2026-12-09 真机反馈：明细只有名称+编码太简陋——补商品图与价格 -->
+            <image
+              v-if="line.imageUrl"
+              class="sku-thumb"
+              :src="line.imageUrl"
+              mode="aspectFill"
+              lazy-load
+            />
+            <view v-else class="sku-thumb sku-thumb--fallback">
+              <text class="sku-thumb-text">{{
+                (line.skuName || line.skuId || '?').slice(0, 1)
+              }}</text>
+            </view>
             <view class="line-copy">
               <text class="sku-name">{{ line.skuName || line.skuId }}</text>
-              <text class="sku-meta">{{ line.skuId }}</text>
+              <text class="sku-meta">{{ line.skuId }} · 单价 {{ money(line.unitCostCents) }}</text>
+              <text v-if="line.qty > 0" class="sku-sub"
+                >小计 {{ money(line.unitCostCents * line.qty) }}</text
+              >
             </view>
             <view role="button" class="qty-box" @click.stop>
               <text role="button" class="qty-btn" @click="adjustQty(line, -1)">−</text>
               <text class="qty-val">{{ line.qty }}</text>
               <text role="button" class="qty-btn" @click="adjustQty(line, 1)">+</text>
             </view>
+          </view>
+          <view v-if="selectedTotalCents > 0" class="total-row">
+            <text class="total-label">合计（{{ selectedCount }} 种）</text>
+            <text class="total-amount">{{ money(selectedTotalCents) }}</text>
           </view>
         </view>
 
@@ -136,6 +156,8 @@ import { showError, showSuccess } from '@/utils/notify';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
+import { thumbUrl } from '@aicabinet/shared-uni/product-image';
+import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { requestActionErrorMessage } from '@/utils/self-replenish-submit';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
@@ -210,6 +232,7 @@ type SkuLine = {
   skuId: string;
   skuName: string;
   unitCostCents: number;
+  imageUrl?: string;
   selected: boolean;
   qty: number;
 };
@@ -242,6 +265,16 @@ const orders = ref<
 const listLoading = ref(false);
 const listError = ref('');
 const receivingId = ref<number | null>(null);
+
+/** 金额（分→¥）。采购页此前没有任何金额展示，2026-12-09 补。 */
+const money = (cents = 0) => fmtMoney(cents);
+const selectedCount = computed(() => skuLines.value.filter((l) => l.selected && l.qty > 0).length);
+const selectedTotalCents = computed(() =>
+  skuLines.value.reduce(
+    (sum, l) => (l.selected && l.qty > 0 ? sum + l.unitCostCents * l.qty : sum),
+    0
+  )
+);
 
 const canSubmit = computed(() =>
   canSubmitSatellitePurchase({
@@ -349,6 +382,7 @@ async function loadCreate() {
       skuId: sku.skuId,
       skuName: sku.skuName,
       unitCostCents: sku.unitCostCents,
+      imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
       selected: false,
       qty: 0
     }));

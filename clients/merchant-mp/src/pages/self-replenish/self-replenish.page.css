@@ -195,3 +195,22 @@ textarea,
   padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
+
+/* 2026-12-09 真机反馈：补货明细补商品图（缺图用名称首字兜底） */
+.sku-thumb {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  flex-shrink: 0;
+}
+.sku-thumb--fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sku-thumb-text {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--brand);
+}

@@ -20680,6 +20680,7 @@ export interface components {
             skuName?: string;
             /** Format: int32 */
             unitCostCents?: number;
+            imageUrl?: string;
         };
         ApiResponseListPurchaseOrderDto: {
             /** Format: int32 */

@@ -12,6 +12,8 @@ import type {
 export type ReplenishDraftLine = {
   skuId: string;
   skuName: string;
+  /** 商品图（2026-12-09：真机反馈补货明细缺图，辨识度低） */
+  imageUrl?: string;
   /** 规格（如 250ml）；后端已拼进 skuName 时可为空 */
   spec?: string;
   currentQty: number;
@@ -103,6 +105,7 @@ export function mergeInventoryDraftLine(
     // 设备详情 skuInventory 现带 skuName（2026-10-27 后端补的读面注解）；
     // 旧后端/空名时退回编号，不阻塞补货
     skuName: String(row.skuName || skuId),
+    imageUrl: row.imageUrl ? String(row.imageUrl) : undefined,
     currentQty,
     capacity,
     suggestQty,
