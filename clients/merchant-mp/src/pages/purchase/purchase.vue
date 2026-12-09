@@ -47,9 +47,13 @@
             </view>
             <view class="line-copy">
               <text class="sku-name">{{ line.skuName || line.skuId }}</text>
-              <text class="sku-meta">{{ line.skuId }} · 单价 {{ money(line.unitCostCents) }}</text>
-              <text v-if="line.qty > 0" class="sku-sub"
-                >小计 {{ money(line.unitCostCents * line.qty) }}</text
+              <!-- 2026-12-09：成本价用于算采购金额，基准售价供判断毛利；
+                   行小计与底部合计重复，按反馈去掉 -->
+              <text class="sku-meta"
+                >{{ line.skuId }} · 成本 {{ money(line.unitCostCents)
+                }}<text v-if="line.basePriceCents">
+                  · 售价 {{ money(line.basePriceCents) }}</text
+                ></text
               >
             </view>
             <view role="button" class="qty-box" @click.stop>
@@ -232,6 +236,7 @@ type SkuLine = {
   skuId: string;
   skuName: string;
   unitCostCents: number;
+  basePriceCents?: number;
   imageUrl?: string;
   selected: boolean;
   qty: number;
@@ -382,6 +387,7 @@ async function loadCreate() {
       skuId: sku.skuId,
       skuName: sku.skuName,
       unitCostCents: sku.unitCostCents,
+      basePriceCents: sku.basePriceCents || 0,
       imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
       selected: false,
       qty: 0
