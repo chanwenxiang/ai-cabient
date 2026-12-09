@@ -6701,6 +6701,10 @@
     {
       "commit": "6a5748d9",
       "why": "picker 改 view 外包 inline-flex（class 加标签被内置样式覆盖）。"
+    },
+    {
+      "commit": "9f28f1c8",
+      "why": "订单筛选布局：时间行上移、柜机+搜索下置（用户指正）。"
     }
   ]
 }
