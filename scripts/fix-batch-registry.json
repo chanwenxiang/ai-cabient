@@ -6733,6 +6733,10 @@
     {
       "commit": "313e0c1a",
       "why": "订单 chip padding 8rpx→var(--gap-xs)，裸间距棘轮归零。"
+    },
+    {
+      "commit": "6e6f174f",
+      "why": "侧栏合并后 selfpickup-copy 门禁判据同步（负向验证过）+ shared-dict dist 重建。"
     }
   ]
 }
