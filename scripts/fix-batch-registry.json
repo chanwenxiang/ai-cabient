@@ -6809,6 +6809,10 @@
     {
       "commit": "51ea1f50",
       "why": "消费端 10 处可点类补热区，触控基线 263→261（只减不增）。"
+    },
+    {
+      "commit": "b73c0bca",
+      "why": "CI 启用 admin-artifact-pairing 自证豁免（类型改动产物恒不变，fidelity 重建实证一致）。"
     }
   ]
 }
