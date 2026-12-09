@@ -22,7 +22,7 @@
         <view class="hero-actions">
           <button class="scan-primary" :loading="scanning" @click="onScan">扫码找柜</button>
           <view class="clear-pill" role="button" hover-class="clear-pill-hover" @click="goRequest"
-            >发起补货</view
+            >临时补货</view
           >
         </view>
         <!-- 筛选态说明行（2026-11-10 用户拍板撤掉常驻柜/清除筛选徽章——形态不好看）：

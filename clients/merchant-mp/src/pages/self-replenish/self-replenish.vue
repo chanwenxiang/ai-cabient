@@ -85,7 +85,7 @@
         <app-button
           :disabled="submitting || !canSubmit"
           :loading="submitting"
-          :label="submitting ? '提交中…' : `发起补货（${selectedCount} 种）`"
+          :label="submitting ? '提交中…' : `提交补货（${selectedCount} 种）`"
           @click="submit"
         />
         <text class="submit-hint">提交后直接生成补货任务，从仓库领货即可，无需审批</text>

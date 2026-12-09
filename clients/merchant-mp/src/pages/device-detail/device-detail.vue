@@ -138,10 +138,10 @@
               v-if="canRequest"
               class="action-cell"
               role="button"
-              aria-label="发起补货"
+              aria-label="临时补货"
               @click="goRequest"
             >
-              <text>发起补货</text>
+              <text>临时补货</text>
             </view>
             <view class="action-cell" role="button" aria-label="查看货柜订单" @click="goOrders">
               <text>货柜订单</text>
