@@ -558,7 +558,9 @@ import {
   showSuccess,
   showConfirm,
   requestOrderSubscribe,
-  showSubscribeFeedback
+  showSubscribeFeedback,
+  readSubscribeAck,
+  markSubscribeAck
 } from '@/utils/notify';
 import { useHomeCatalog } from '@/composables/use-home-catalog';
 import { useSessionPoll } from '@/composables/use-session-poll';
@@ -1591,10 +1593,25 @@ async function openDeviceSession(cabinetId: string) {
 let openSubscribeBusy = false;
 function requestOpenSubscribe() {
   if (openSubscribeBusy) return;
+  const tmpl = subscribeTmplId.value;
+  // 2026-12-09 真机反馈「每次开门都弹账单提醒已开启」：一次性订阅每单都要重订（请求不能省），
+  // 但用户勾选「总是允许」后微信不再弹授权框、静默 accept——此时若仍弹成功 toast 就是纯骚扰。
+  // 已授权过的模板 → 请求照发、成功静默；仅首次授权弹一次并落已授权标记。
+  if (tmpl && readSubscribeAck(tmpl)) {
+    void requestOrderSubscribe([tmpl]).catch(() => {
+      /* 后台续订失败不打扰用户；下次开门会再请求 */
+    });
+    return;
+  }
   openSubscribeBusy = true;
   // 必须在点击/扫码手势内同步进入 wrapper；提示异步返回，不阻塞开门编排。
-  void requestOrderSubscribe(subscribeTmplId.value ? [subscribeTmplId.value] : undefined)
-    .then((result) => showSubscribeFeedback(result, '账单提醒已开启'))
+  void requestOrderSubscribe(tmpl ? [tmpl] : undefined)
+    .then((result) => {
+      showSubscribeFeedback(result, '账单提醒已开启');
+      if (tmpl && result.items.some((item) => item.tmplId === tmpl && item.status === 'accept')) {
+        markSubscribeAck(tmpl);
+      }
+    })
     .catch(() => showError('提醒授权失败，请重试'))
     .finally(() => {
       openSubscribeBusy = false;
