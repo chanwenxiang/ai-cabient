@@ -6729,6 +6729,10 @@
     {
       "commit": "68fab918",
       "why": "裸色棘轮基线 200 显式锁入（订单 chip 底色）。"
+    },
+    {
+      "commit": "313e0c1a",
+      "why": "订单 chip padding 8rpx→var(--gap-xs)，裸间距棘轮归零。"
     }
   ]
 }
