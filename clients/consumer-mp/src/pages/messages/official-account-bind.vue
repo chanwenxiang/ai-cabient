@@ -1,6 +1,6 @@
 <template>
   <view class="page-root">
-    <web-view v-if="url" :src="url" />
+    <web-view v-if="url" :src="url" @load="onWebviewLoad" />
     <!-- 地址无效：走共享 error-state，与其它页的错误态同一形态（返回靠本页原生导航栏，不另加按钮）。
          本页是 web-view 页，必须保留原生导航栏（web-view 会铺满整页并盖住自绘顶栏）。 -->
     <view v-else class="empty">
@@ -13,6 +13,28 @@
 import { ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import { API_BASE_URL } from '@/config/api';
+import { consumerApi } from '@/utils/consumer-api';
+import { isOfficialBindCallbackUrl } from '@/utils/notify';
+
+// 2026-12-09：与商户端同——回调成功后 web-view 回退会重载一次性票据的 bridge 页
+// 看到「链接失效」。加载回调页时查权威状态，已绑定则自动返回。
+let autoReturned = false;
+function onWebviewLoad(e: { detail?: { src?: string } }) {
+  const src = String(e?.detail?.src || '');
+  if (autoReturned || !isOfficialBindCallbackUrl(src)) return;
+  void consumerApi
+    .wechatOfficialStatus()
+    .then((st) => {
+      if (st?.bound && !autoReturned) {
+        autoReturned = true;
+        uni.showToast({ title: '服务号通知已绑定', icon: 'success' });
+        setTimeout(() => uni.navigateBack(), 500);
+      }
+    })
+    .catch(() => {
+      /* 状态查询失败不打扰 */
+    });
+}
 
 const url = ref('');
 

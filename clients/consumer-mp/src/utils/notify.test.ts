@@ -5,6 +5,7 @@ import {
   requestMerchantSubscribe,
   requestOrderSubscribe,
   showSubscribeFeedback,
+  isOfficialBindCallbackUrl,
   subscribeFeedbackText,
   type SubscribeRequestResult
 } from '@aicabinet/shared-uni/notify';
@@ -73,6 +74,15 @@ describe('微信订阅逐模板回执', () => {
       items: [{ tmplId: 'tpl-a', status: 'skipped' }]
     });
     expect(subscribeFeedbackText(result('skipped'))).toContain('环境或模板不可用');
+  });
+
+  it('服务号绑定回调页判定：只认 public callback path，授权页/bridge 不命中', () => {
+    const base = 'https://cabinet.easygovm.com';
+    expect(isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/callback?code=x&state=y')).toBe(true);
+    expect(isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/callback')).toBe(true);
+    expect(isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/bridge?ticket=x')).toBe(false);
+    expect(isOfficialBindCallbackUrl('https://open.weixin.qq.com/connect/oauth2/authorize?appid=x')).toBe(false);
+    expect(isOfficialBindCallbackUrl('')).toBe(false);
   });
 
   it('全 skipped（环境不支持订阅）时反馈静默不弹——支付宝/无模板场景的开门噪音防回归', () => {

@@ -318,3 +318,17 @@ export function showDisputeResolvedToast(ticket: {
 export function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
+
+/**
+ * 服务号绑定回调页 URL 判定（2026-12-09）：web-view @load 拿到当前 src，
+ * 命中回调页才去查权威绑定状态——已绑定则自动 navigateBack，避免用户手动回退
+ * 触发一次性票据失效页（服务端 callback 返回成功 HTML，回退重载 bridge 票已消费）。
+ * 只对 public 回调 path 判定；授权页 / bridge 确认页不命中。
+ */
+export function isOfficialBindCallbackUrl(src: string): boolean {
+  try {
+    return /\/api\/v2\/public\/wechat-official-account\/callback(?:[?#]|$)/.test(src);
+  } catch {
+    return false;
+  }
+}
