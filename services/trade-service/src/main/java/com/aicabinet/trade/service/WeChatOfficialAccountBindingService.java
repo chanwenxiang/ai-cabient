@@ -132,6 +132,12 @@ public class WeChatOfficialAccountBindingService {
                         && properties.isDisputeConfigured();
     }
 
+    /** 2026-12-09 CB-085：服务号解绑（两端共用，消费者/商户控制器分别暴露端点）。 */
+    public void unbind(Long userId) {
+        requireAccount(userId);
+        accountService.unbindWxOfficialAccount(userId);
+    }
+
     public void complete(String code, String state, String browserNonce) {
         WeChatOfficialBindingTicketStore.Issued issued = ticketStore.consume(state, browserNonce)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "绑定凭证无效或已过期"));

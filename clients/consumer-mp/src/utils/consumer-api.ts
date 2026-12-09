@@ -1145,6 +1145,7 @@ export const consumerApi = {
       ConsumerEndpoints.memberOfficialAccountBindTicket,
       'POST'
     ),
+  wechatOfficialUnbind: () => request<void>(ConsumerEndpoints.memberOfficialAccountUnbind, 'POST'),
   wechatOfficialStatus: () =>
     request<import('@aicabinet/shared-types').OpenApiWeChatOfficialBindingStatusDto>(
       ConsumerEndpoints.memberOfficialAccountStatus

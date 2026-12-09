@@ -97,6 +97,16 @@ public class ConsumerNotificationController {
         return ApiResponse.ok(ticket);
     }
 
+    // authz: self-service —— 只清本人服务号绑定，不动小程序身份列。
+    @PostMapping("/official-account/unbind")
+    public ApiResponse<Void> consumerOfficialAccountUnbind(HttpServletRequest request) {
+        Long userId = userId(request);
+        officialAccountBindingService.unbind(userId);
+        auditService.appendLog(userId, "WECHAT_OFFICIAL_UNBIND", "USER", String.valueOf(userId),
+                "解除服务号通知绑定");
+        return ApiResponse.ok(null);
+    }
+
     @GetMapping("/official-account/status")
     public ApiResponse<WeChatOfficialBindingStatusDto> officialAccountStatus(HttpServletRequest request) {
         return ApiResponse.ok(officialAccountBindingService.status(userId(request)));

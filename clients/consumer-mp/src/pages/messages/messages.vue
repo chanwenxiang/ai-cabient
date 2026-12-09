@@ -35,9 +35,20 @@
             >
             <text class="official-status">{{ officialBound ? '已绑定' : '未绑定' }}</text>
           </view>
-          <button class="official-btn" :disabled="officialBusy" @click="onOfficialBind">
-            {{ officialBusy ? '请求中…' : officialBound ? '重新绑定' : '去绑定' }}
-          </button>
+          <view class="official-actions">
+            <button class="official-btn" :disabled="officialBusy" @click="onOfficialBind">
+              {{ officialBusy ? '请求中…' : officialBound ? '重新绑定' : '去绑定' }}
+            </button>
+            <!-- 2026-12-09 CB-085：解绑入口（同商户端） -->
+            <button
+              v-if="officialBound"
+              class="official-btn official-btn--ghost"
+              :disabled="officialBusy"
+              @click="onOfficialUnbind"
+            >
+              解除绑定
+            </button>
+          </view>
         </view>
       </view>
       <!-- #endif -->
@@ -118,6 +129,7 @@ import { computed, ref } from 'vue';
 import {
   showError,
   showSuccess,
+  showConfirm,
   requestOrderSubscribe,
   readSubscribeAck,
   markSubscribeAck,
@@ -326,6 +338,27 @@ async function onSubscribe() {
     showSubscribeFeedbackWithGuide(result, '已开启，消息将及时送达');
   } finally {
     subscribing.value = false;
+  }
+}
+
+/** 2026-12-09 CB-085：解绑服务号通知——二次确认，只清公众号绑定不动小程序身份。 */
+async function onOfficialUnbind() {
+  if (officialBusy.value) return;
+  const ok = await showConfirm({
+    title: '解除服务号绑定',
+    content: '解绑后订单、充值、退款与售后提醒将不再推送到微信服务号。确定解绑吗？',
+    confirmText: '解除绑定'
+  });
+  if (!ok) return;
+  officialBusy.value = true;
+  try {
+    await consumerApi.wechatOfficialUnbind();
+    officialBound.value = false;
+    showSuccess('已解除服务号绑定');
+  } catch (e) {
+    showError(e instanceof Error ? e.message : '解绑失败');
+  } finally {
+    officialBusy.value = false;
   }
 }
 
@@ -612,6 +645,26 @@ function formatTime(t?: string) {
 }
 .official-btn[disabled] {
   opacity: 0.6;
+}
+/* 2026-12-09 CB-085：服务号绑定/解绑按钮竖排 */
+.official-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  flex-shrink: 0;
+}
+.official-btn--ghost {
+  position: relative;
+  color: var(--brand);
+  background: transparent;
+  border: 1rpx solid var(--brand);
+  min-height: 64rpx;
+}
+/* 视觉 64rpx、热区 88rpx：负 inset 扩纵向 12rpx×2（触控棘轮口径） */
+.official-btn--ghost::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .subscribe-banner {
   display: flex;

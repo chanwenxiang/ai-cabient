@@ -249,6 +249,19 @@ public class AccountService {
         });
     }
 
+    /**
+     * 2026-12-09 CB-085：服务号通知解绑——wrapper 显式 set(null)（updateById 跳 null 铁律）。
+     * 只清公众号绑定列，不动 wx_open_id（消费者小程序身份列，清了会影响账号识别）。
+     */
+    @Transactional
+    public void unbindWxOfficialAccount(Long userId) {
+        userInfoRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<UserInfo>lambdaUpdate()
+                .eq(UserInfo::getUserId, userId)
+                .set(UserInfo::getWxOfficialOpenId, null)
+                .set(UserInfo::getWxOfficialAppId, null)
+                .set(UserInfo::getWxOfficialBoundAt, null));
+    }
+
     @Transactional
     public void bindWxOfficialOpenId(Long userId, String appId, String openId) {
         if (userId == null) {

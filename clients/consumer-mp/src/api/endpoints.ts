@@ -125,6 +125,7 @@ export const ConsumerEndpoints = {
   memberNotificationPrefs: `${API_PREFIX}/member/notifications/prefs`,
   memberOfficialAccountBindTicket: `${API_PREFIX}/member/notifications/official-account/bind-ticket`,
   memberOfficialAccountStatus: `${API_PREFIX}/member/notifications/official-account/status`,
+  memberOfficialAccountUnbind: `${API_PREFIX}/member/notifications/official-account/unbind`,
   /** 营销 */
   marketingBanners: `${API_PREFIX}/marketing/banners`,
   /** P3-6：小程序轮播位曝光/点击留痕（须登录） */
