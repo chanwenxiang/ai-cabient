@@ -6789,6 +6789,10 @@
     {
       "commit": "fd012c8a",
       "why": "采购入库补商品图+单价/小计/合计（后端 DTO 加 imageUrl）；临时补货明细补商品图。"
+    },
+    {
+      "commit": "7dbb2e5f",
+      "why": "采购明细成本价+基准售价（后端 basePriceCents），去掉行小计。"
     }
   ]
 }
