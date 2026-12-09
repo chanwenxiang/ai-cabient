@@ -6749,6 +6749,10 @@
     {
       "commit": "ff40f367",
       "why": "回调契约门禁排除 wx-unbind（登录态自服务，非外部回调）+测试用例扩展。"
+    },
+    {
+      "commit": "0775232e",
+      "why": "审查报告 P1/P2/P3：路由 meta.group 31 条、10 图标、RBAC 目录真拆分 V559、LineRoutes UTC 月份。"
     }
   ]
 }
