@@ -6765,6 +6765,10 @@
     {
       "commit": "a8b33872",
       "why": "销售构成图高度自适应 + 单条不出图（salesChartHeightRpx 纯函数+单测）。"
+    },
+    {
+      "commit": "3bc01734",
+      "why": "构成图条末金额被裁（grid.right 0→72）+ 单测断言。"
     }
   ]
 }
