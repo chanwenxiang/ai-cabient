@@ -6813,6 +6813,10 @@
     {
       "commit": "b73c0bca",
       "why": "CI 启用 admin-artifact-pairing 自证豁免（类型改动产物恒不变，fidelity 重建实证一致）。"
+    },
+    {
+      "commit": "2dccafb2",
+      "why": "补货描述对齐 selfpickup 锚点 + mp 负向夹具改指 bills（原页已删）。"
     }
   ]
 }
