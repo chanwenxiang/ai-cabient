@@ -9,7 +9,12 @@ import { ConsumerEndpoints } from '@/api/endpoints';
  * mpRequest 请求头统一带 X-Error-Mode: 200-json；success 分支按 code!=0 还原为
  * 带 status=原状态码的错误对象 —— classifyOpenError/formatError 拿到真实文案。
  */
-type ReqArgs = { url: string; header: Record<string, string>; success: Function; fail: Function };
+type ReqArgs = {
+  url: string;
+  header: Record<string, string>;
+  success: (res: { statusCode: number; data: unknown }) => void;
+  fail: (err: unknown) => void;
+};
 
 const pendingReqs: ReqArgs[] = [];
 
