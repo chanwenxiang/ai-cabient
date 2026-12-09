@@ -222,22 +222,6 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
-      <view role="button" class="menu-cell" @click="goPasswordChange">
-        <image class="menu-icon" :src="menuIcon('member')" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">修改密码</text>
-          <text class="menu-desc">使用当前密码验证后设置新密码</text>
-        </view>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
-      <view role="button" class="menu-cell" @click="onAbout">
-        <image class="menu-icon" :src="menuIcon('help')" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">关于</text>
-          <text class="menu-desc">商户端 {{ APP_VERSION }}</text>
-        </view>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
     </view>
 
     <!-- CB-018④：在线客服触点（热线来自 merchant.service_phone，未配置时整组不渲染） -->
@@ -382,9 +366,7 @@ function goAnnouncements() {
   uni.navigateTo({ url: '/pages/announcements/announcements' });
 }
 
-// ===== CB-050 扩展：切换组织 / 修改密码 / 关于 =====
-// 2026-10-23 审计 L4：版本号由构建注入（vite define 读 package.json version），不再手写
-const APP_VERSION = __APP_VERSION__;
+// ===== CB-050 扩展：切换组织 =====
 const orgSheetVisible = ref(false);
 const orgs = ref<Array<{ merchantId: string; merchantName: string }>>([]);
 const currentOrgId = ref('');
@@ -399,21 +381,9 @@ const orgSwitchDesc = computed(() =>
   orgs.value.length > 1 ? '点击切换可见组织' : '仅可见当前组织'
 );
 
-function goPasswordChange() {
-  uni.navigateTo({ url: '/pages/password-change/password-change' });
-}
-
 /** 提现打款合规实名（与消费者购物无关，2026-11-20 从消费者端迁回）。 */
 function goRealname() {
   uni.navigateTo({ url: '/pages/realname/realname' });
-}
-
-function onAbout() {
-  uni.showModal({
-    title: '关于',
-    content: `AI Cabinet 商户端 ${APP_VERSION}\n自助开门柜运营平台`,
-    showCancel: false
-  });
 }
 
 function onSwitchOrg() {
