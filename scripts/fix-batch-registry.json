@@ -6793,6 +6793,10 @@
     {
       "commit": "7dbb2e5f",
       "why": "采购明细成本价+基准售价（后端 basePriceCents），去掉行小计。"
+    },
+    {
+      "commit": "8e3119d7",
+      "why": "采购 SKU DTO 补 unit/packQty（按件下单前置，补货保持按支）。"
     }
   ]
 }
