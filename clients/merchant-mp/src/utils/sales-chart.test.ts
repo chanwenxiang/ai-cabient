@@ -148,3 +148,14 @@ describe('salesChartHeightRpx（2026-12-09 自适应高度）', () => {
     expect(salesChartHeightRpx(99)).toBe(420);
   });
 });
+
+describe('salesChartOption 数值标签不被裁', () => {
+  it('grid.right 留足空间（right:0 会把条末金额裁成 ¥31.）', () => {
+    const opt = buildSalesChartOption(
+      [{ dimKey: 'a', dimLabel: '雪碧柠檬味汽水 330ml', revenueCents: 3150 }],
+      'revenue'
+    );
+    const grid = opt.grid as { right?: number };
+    expect(Number(grid.right)).toBeGreaterThanOrEqual(56);
+  });
+});

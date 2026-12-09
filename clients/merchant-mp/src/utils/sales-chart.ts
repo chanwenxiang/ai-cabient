@@ -85,7 +85,9 @@ export function buildSalesChartOption(
 
   return {
     animation: false,
-    grid: { left: 0, right: 0, top: 8, bottom: 0, containLabel: true },
+    // right 必须给条末数值留位：right:0 时 label(position:right) 溢出画布被裁，
+    // 真机截图实证只显示「¥31.」（.50 丢失）。72 够放「¥12,345.67」。
+    grid: { left: 0, right: 72, top: 8, bottom: 0, containLabel: true },
     tooltip: {
       trigger: 'item',
       formatter: (p: unknown) => {
