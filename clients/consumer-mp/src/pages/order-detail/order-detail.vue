@@ -614,9 +614,6 @@ onPullDownRefresh(() => reload().finally(() => uni.stopPullDownRefresh()));
 async function loadSupportPhone() {
   try {
     const cfg = await consumerApi.consumerPublicConfig();
-    const phone = String(cfg?.servicePhone || cfg?.['consumer.service_phone'] || '').trim();
-    if (phone) {
-    }
     // 顺手把已取到的公开配置喂给开关缓存，避免为了读开关再发一次同样的请求
     seedConsumerFlags(cfg);
     payChannelSelectOn.value = payChannelSelectEnabled();
