@@ -6697,6 +6697,10 @@
     {
       "commit": "71434ddf",
       "why": "订单筛选排版：picker 块级改 inline-flex 包裹，柜机与时间合并同一横滑行。"
+    },
+    {
+      "commit": "6a5748d9",
+      "why": "picker 改 view 外包 inline-flex（class 加标签被内置样式覆盖）。"
     }
   ]
 }
