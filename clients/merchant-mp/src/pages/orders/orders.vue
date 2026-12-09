@@ -681,7 +681,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   position: relative;
   /* 2026-12-09：文字链接改 chip（浅底 pill，选中态浅绿底+绿字），与柜机/搜索同语言；
      padding 撑出 40rpx 高，热区仍由 ::after 扩（MA-157 同口径）。 */
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   min-width: 88rpx;
   min-height: 32rpx;
   text-align: center;
@@ -731,7 +731,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   display: inline-flex;
   align-items: center;
   gap: 6rpx;
-  padding: 8rpx 20rpx;
+  padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill, 999rpx);
   font-size: var(--font-size-sm);
   color: var(--text-muted, #334155);
