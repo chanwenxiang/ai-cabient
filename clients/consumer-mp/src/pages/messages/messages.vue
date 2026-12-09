@@ -121,7 +121,7 @@ import {
   requestOrderSubscribe,
   readSubscribeAck,
   markSubscribeAck,
-  showSubscribeFeedback
+  showSubscribeFeedbackWithGuide
 } from '@/utils/notify';
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import {
@@ -323,7 +323,7 @@ async function onSubscribe() {
     subscribeAcked.value = result.items.some(
       (item) => item.tmplId === subscribeTemplateId.value && item.status === 'accept'
     );
-    showSubscribeFeedback(result, '已开启，消息将及时送达');
+    showSubscribeFeedbackWithGuide(result, '已开启，消息将及时送达');
   } finally {
     subscribing.value = false;
   }

@@ -262,6 +262,7 @@ import {
   showConfirm,
   requestOrderSubscribe,
   subscribeFeedbackText,
+  showSubscribeFeedbackWithGuide,
   type SubscribeRequestResult
 } from '@/utils/notify';
 import { onShow } from '@dcloudio/uni-app';
@@ -659,14 +660,7 @@ async function onWeChatRecharge() {
     const { mode } = await runWeChatRecharge(selectedAmountCents.value, key);
     const rechargeText = mode === 'live' ? '充值已到账' : '充值成功';
     if (subscribe.status === 'ok') showSuccess(`${rechargeText}，提醒已开启`);
-    else {
-      uni.showModal({
-        title: rechargeText,
-        content: subscribeFeedbackText(subscribe),
-        showCancel: false,
-        confirmText: '我知道了'
-      });
-    }
+    else showSubscribeFeedbackWithGuide(subscribe, `${rechargeText}，提醒已开启`);
     await loadBalance();
     await loadRecords();
   } catch (e) {

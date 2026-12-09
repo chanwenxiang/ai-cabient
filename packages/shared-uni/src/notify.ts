@@ -332,3 +332,47 @@ export function isOfficialBindCallbackUrl(src: string): boolean {
     return false;
   }
 }
+
+/** 微信端可否打开小程序设置页（支付宝小程序无 uni.openSetting —— 运行时判定，不做条件编译） */
+export function canOpenSubscribeSetting(): boolean {
+  return typeof uni !== 'undefined' && typeof uni.openSetting === 'function';
+}
+
+/**
+ * 「已拒绝订阅」的统一反馈：微信端弹「去设置/暂不」，点前者打开小程序设置页
+ * （用户可在里面重新开启订阅消息）；无 openSetting 的平台（支付宝）降级为普通错误提示。
+ */
+export function showSubscribeRejectGuide(content: string, title = '提醒未开启'): void {
+  if (!canOpenSubscribeSetting()) {
+    showError(content);
+    return;
+  }
+  uni.showModal({
+    title,
+    content,
+    confirmText: '去设置',
+    cancelText: '暂不',
+    success: (res) => {
+      if (res.confirm) {
+        try {
+          uni.openSetting({ fail: () => showError('打开设置失败，请稍后重试') });
+        } catch {
+          showError('打开设置失败，请稍后重试');
+        }
+      }
+    }
+  });
+}
+
+/** 订阅结果含「拒绝」时给引导（带去设置），否则走原反馈。 */
+export function showSubscribeFeedbackWithGuide(
+  result: SubscribeRequestResult,
+  acceptedText = '消息提醒已开启'
+): void {
+  const rejected = result.items.some((item) => item.status === 'reject');
+  if (rejected) {
+    showSubscribeRejectGuide(subscribeFeedbackText(result, acceptedText));
+    return;
+  }
+  showSubscribeFeedback(result, acceptedText);
+}

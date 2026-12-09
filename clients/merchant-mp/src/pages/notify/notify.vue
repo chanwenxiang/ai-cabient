@@ -94,6 +94,7 @@ import {
   showSuccess,
   showLongError,
   showSubscribeFeedback,
+  showSubscribeFeedbackWithGuide,
   subscribeFeedbackText,
   type SubscribeRequestResult
 } from '@/utils/notify';
@@ -153,14 +154,7 @@ async function onBindWx() {
     wxBound.value = !!prefs.wxBound;
     enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
     if (subscribe.status === 'ok') showSubscribeFeedback(subscribe, '微信提醒已绑定');
-    else {
-      uni.showModal({
-        title: '微信账号已绑定',
-        content: subscribeFeedbackText(subscribe),
-        showCancel: false,
-        confirmText: '我知道了'
-      });
-    }
+    else showSubscribeFeedbackWithGuide(subscribe, '微信提醒已绑定');
   } catch (e) {
     const reason = e instanceof Error ? e.message : '绑定失败';
     if (subscribe) showLongError(`${subscribeFeedbackText(subscribe)}；${reason}`, '绑定失败');
@@ -206,12 +200,7 @@ async function onSaveSubscribe() {
     } else if (subscribe?.status === 'ok') {
       showSubscribeFeedback(subscribe, '提醒已开启，偏好已保存');
     } else if (subscribe) {
-      uni.showModal({
-        title: '偏好已保存',
-        content: subscribeFeedbackText(subscribe),
-        showCancel: false,
-        confirmText: '我知道了'
-      });
+      showSubscribeFeedbackWithGuide(subscribe, '提醒已开启，偏好已保存');
     } else {
       showSuccess('偏好已保存');
     }

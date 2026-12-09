@@ -6,6 +6,9 @@ import {
   requestOrderSubscribe,
   showSubscribeFeedback,
   isOfficialBindCallbackUrl,
+  canOpenSubscribeSetting,
+  showSubscribeRejectGuide,
+  showSubscribeFeedbackWithGuide,
   subscribeFeedbackText,
   type SubscribeRequestResult
 } from '@aicabinet/shared-uni/notify';
@@ -76,12 +79,57 @@ describe('微信订阅逐模板回执', () => {
     expect(subscribeFeedbackText(result('skipped'))).toContain('环境或模板不可用');
   });
 
+  it('订阅拒绝引导：无 openSetting（支付宝）降级普通提示；有则弹去设置 modal', () => {
+    const showToast = fakeUni.showToast as ReturnType<typeof vi.fn>;
+    showToast.mockClear();
+    // 无 openSetting：降级为 showError
+    delete (fakeUni as Record<string, unknown>).openSetting;
+    expect(canOpenSubscribeSetting()).toBe(false);
+    showSubscribeRejectGuide('已拒绝提醒');
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ icon: 'none' }));
+
+    // 有 openSetting：弹 modal，confirmText=去设置
+    let modalOpts: Record<string, unknown> | null = null;
+    fakeUni.showModal = (o: Record<string, unknown>) => {
+      modalOpts = o;
+    };
+    fakeUni.openSetting = () => {};
+    expect(canOpenSubscribeSetting()).toBe(true);
+    showSubscribeRejectGuide('已拒绝提醒');
+    expect(modalOpts).toEqual(
+      expect.objectContaining({ confirmText: '去设置', cancelText: '暂不' })
+    );
+
+    // 含 reject 的结果走引导；纯 accept 走成功 toast
+    showToast.mockClear();
+    showSubscribeFeedbackWithGuide({
+      status: 'rejected',
+      items: [{ tmplId: 'tpl-a', status: 'reject' }]
+    });
+    expect(modalOpts).toEqual(expect.objectContaining({ confirmText: '去设置' }));
+    showSubscribeFeedbackWithGuide({
+      status: 'ok',
+      items: [{ tmplId: 'tpl-a', status: 'accept' }]
+    });
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ icon: 'success' }));
+  });
+
   it('服务号绑定回调页判定：只认 public callback path，授权页/bridge 不命中', () => {
     const base = 'https://cabinet.easygovm.com';
-    expect(isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/callback?code=x&state=y')).toBe(true);
-    expect(isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/callback')).toBe(true);
-    expect(isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/bridge?ticket=x')).toBe(false);
-    expect(isOfficialBindCallbackUrl('https://open.weixin.qq.com/connect/oauth2/authorize?appid=x')).toBe(false);
+    expect(
+      isOfficialBindCallbackUrl(
+        base + '/api/v2/public/wechat-official-account/callback?code=x&state=y'
+      )
+    ).toBe(true);
+    expect(
+      isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/callback')
+    ).toBe(true);
+    expect(
+      isOfficialBindCallbackUrl(base + '/api/v2/public/wechat-official-account/bridge?ticket=x')
+    ).toBe(false);
+    expect(
+      isOfficialBindCallbackUrl('https://open.weixin.qq.com/connect/oauth2/authorize?appid=x')
+    ).toBe(false);
     expect(isOfficialBindCallbackUrl('')).toBe(false);
   });
 
