@@ -296,7 +296,8 @@ public class ProcurementService {
                 .filter(s -> s.getPurchaseCostCents() != null && s.getPurchaseCostCents() > 0)
                 .limit(80)
                 .map(s -> new SatelliteSkuOptionDto(s.getSkuId(), s.getSkuName(),
-                        s.getPurchaseCostCents(), s.getPriceCents(), s.getImageUrl()))
+                        s.getPurchaseCostCents(), s.getPriceCents(), s.getImageUrl(),
+                        s.getUnit(), Math.max(1, s.getPackQty())))
                 .toList();
     }
 

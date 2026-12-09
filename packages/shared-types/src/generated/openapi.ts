@@ -20683,6 +20683,13 @@ export interface components {
             /** Format: int32 */
             basePriceCents?: number;
             imageUrl?: string;
+            /** 计量单位（件/支/袋…） */
+            unit?: string;
+            /**
+             * Format: int32
+             * @description 每件支数（CB-061）；1=散装
+             */
+            packQty?: number;
         };
         ApiResponseListPurchaseOrderDto: {
             /** Format: int32 */
