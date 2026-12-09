@@ -75,6 +75,13 @@ describe('微信订阅逐模板回执', () => {
     expect(subscribeFeedbackText(result('skipped'))).toContain('环境或模板不可用');
   });
 
+  it('全 skipped（环境不支持订阅）时反馈静默不弹——支付宝/无模板场景的开门噪音防回归', () => {
+    const showToast = fakeUni.showToast as ReturnType<typeof vi.fn>;
+    showToast.mockClear();
+    showSubscribeFeedback({ status: 'skipped', items: [{ tmplId: 'tpl-a', status: 'skipped' }] });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
   it('无模板 ID 时返回空 skipped 结果', async () => {
     vi.resetModules();
     vi.stubEnv('VITE_WX_SUBSCRIBE_TMPL_IDS', '');
