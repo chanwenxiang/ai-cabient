@@ -47,21 +47,8 @@
           <view class="support-action">进入会话</view>
         </button>
         <!-- #endif -->
-        <view
-          v-if="supportEmail"
-          class="support-row"
-          role="button"
-          aria-label="复制客服邮箱"
-          hover-class="support-row-hover"
-          @click="copySupportEmail"
-        >
-          <view class="support-icon support-icon--mail" aria-hidden="true" />
-          <view class="support-main">
-            <text class="support-label">客服邮箱</text>
-            <text class="support-value">{{ supportEmail }}</text>
-          </view>
-          <view class="support-action">复制</view>
-        </view>
+        <!-- 2026-12-09 用户拍板：消费者端只留客服电话，去掉客服邮箱行（删除的是入口不是配置——
+             后台 consumer.support_email 留着也不渲染）。 -->
         <view
           class="support-row"
           role="button"
@@ -159,15 +146,15 @@
 
 <script setup lang="ts">
 import { onShow } from '@dcloudio/uni-app';
-import { safeMakePhoneCall, safeSetClipboardData } from '@aicabinet/shared-uni/safe-uni-call';
+import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import { ref } from 'vue';
 import { consumerApi } from '@/utils/consumer-api';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError } from '@/utils/notify';
 
 // 2026-10-27 用户拍板：客服电话不写死——从 consumer.service_phone 配置下发，未配置=整行不渲染
 const supportPhoneDisplay = ref('');
 const supportPhoneDial = ref('');
-const supportEmail = ref('');
+// 2026-12-09：邮箱入口已按用户拍板移除，supportEmail 不再读取。
 const openIdx = ref<number | null>(0);
 
 /**
@@ -230,8 +217,6 @@ onShow(async () => {
       supportPhoneDisplay.value = phone;
       supportPhoneDial.value = phone.replaceAll(/[^\d+]/g, '');
     }
-    const email = String(cfg?.supportEmail || cfg?.['ops.support_email'] || '').trim();
-    if (email) supportEmail.value = email;
   } catch {
     /* keep defaults */
   }
@@ -244,14 +229,6 @@ function toggle(idx: number) {
 function callSupport() {
   if (!safeMakePhoneCall(supportPhoneDial.value)) {
     showError(`请拨打 ${supportPhoneDisplay.value}`);
-  }
-}
-
-function copySupportEmail() {
-  const email = supportEmail.value;
-  if (!email) return;
-  if (!safeSetClipboardData(email, () => showSuccess('邮箱已复制'))) {
-    showError(email);
   }
 }
 
@@ -370,10 +347,6 @@ function goOrders() {
 .support-icon--phone::before {
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.81.36 1.6.7 2.35a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.75.34 1.54.57 2.35.7A2 2 0 0 1 22 16.92z'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.81.36 1.6.7 2.35a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.75.34 1.54.57 2.35.7A2 2 0 0 1 22 16.92z'/%3E%3C/svg%3E");
-}
-.support-icon--mail::before {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='2'/%3E%3Cpath d='m22 7-10 7L2 7'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='2'/%3E%3Cpath d='m22 7-10 7L2 7'/%3E%3C/svg%3E");
 }
 .support-icon--notice::before {
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 22h16'/%3E%3Cpath d='M15 2H9v12h6V2z'/%3E%3Cpath d='M9 14h6v8H9z'/%3E%3C/svg%3E");

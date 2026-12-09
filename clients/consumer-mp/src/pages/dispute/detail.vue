@@ -139,15 +139,7 @@
         >
           <text class="app-link-chevron">联系客服 {{ servicePhone }}</text>
         </view>
-        <view
-          v-if="supportEmail"
-          role="button"
-          aria-label="复制客服邮箱"
-          class="contact-link"
-          @click="copySupportEmail"
-        >
-          <text class="app-link-chevron">邮箱 {{ supportEmail }}</text>
-        </view>
+        <!-- 2026-12-09 用户拍板：只留客服电话，去掉邮箱入口。 -->
       </view>
     </view>
   </view>
@@ -155,7 +147,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import { consumerApi, isConsumerLoggedIn, requireConsumerAuth } from '@/utils/consumer-api';
@@ -174,7 +166,7 @@ import {
   fmtMoney
 } from '@aicabinet/shared-uni/format';
 import { parseQuery } from '@aicabinet/shared-uni/query';
-import { safeMakePhoneCall, safeSetClipboardData } from '@aicabinet/shared-uni/safe-uni-call';
+import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import type { DisputeTicketDto, FileAttachmentDto, OrderLineDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
@@ -197,7 +189,7 @@ const sessionId = ref('');
 const ticketId = ref('');
 // 2026-10-27 用户拍板：客服电话不写死，consumer.service_phone 配置下发；未配置不渲染入口
 const servicePhone = ref('');
-const supportEmail = ref('');
+// 2026-12-09：邮箱入口已按用户拍板移除。
 /** fileId/url -> 本地临时路径，避免 image src 带 token */
 const evidenceLocalSrc = ref<Record<string, string>>({});
 
@@ -370,8 +362,6 @@ async function loadServicePhone() {
   try {
     const cfg = await consumerApi.consumerPublicConfig();
     if (cfg?.servicePhone) servicePhone.value = cfg.servicePhone;
-    const email = String(cfg?.supportEmail || '').trim();
-    if (email) supportEmail.value = email;
   } catch {
     /* keep default */
   }
@@ -541,14 +531,6 @@ function contactOps() {
   if (!servicePhone.value) return;
   if (!safeMakePhoneCall(servicePhone.value)) {
     showError(`请拨打 ${servicePhone.value}`);
-  }
-}
-
-function copySupportEmail() {
-  const email = supportEmail.value;
-  if (!email) return;
-  if (!safeSetClipboardData(email, () => showSuccess('邮箱已复制'))) {
-    showError(email);
   }
 }
 
