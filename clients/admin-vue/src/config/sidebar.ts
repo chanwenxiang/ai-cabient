@@ -44,6 +44,17 @@ export interface SidebarNode {
 }
 
 const PATH_ICONS: Record<string, Component> = {
+  // 2026-12-09 CB-085：补齐 10 个回退成文档图标的菜单（按语义选，均已在 import 内）
+  '/jiangyi-products': Box,
+  '/warehouse/monthly-close-sheets': Document,
+  '/warehouse/reconciliation': Coin,
+  '/settlement-bill-adjustments': Document,
+  '/platform-fund': Coin,
+  '/device-rental': Money,
+  '/line-routes': Promotion,
+  '/machine-payee-bills': Coin,
+  '/settlement-payees': Wallet,
+  '/print': Tools,
   '/dashboard': Odometer,
   '/big-screen': DataBoard,
   '/analytics': DataAnalysis,

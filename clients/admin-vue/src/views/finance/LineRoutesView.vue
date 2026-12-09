@@ -351,7 +351,11 @@ const memberPerUnitYuan = ref(0);
 const chiefDialogVisible = ref(false);
 const chiefDraft = ref('0');
 
-const summaryMonth = ref(new Date().toISOString().slice(0, 7));
+// 2026-12-09：默认月份取**本地**年月——toISOString() 是 UTC，每月 1 日 00:00–07:59
+// 会落到上个月（同 WarehouseView 的时区校正写法）
+const summaryMonth = ref(
+  new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 7)
+);
 
 const payoutDialogVisible = ref(false);
 const activeWallet = ref<Wallet | null>(null);

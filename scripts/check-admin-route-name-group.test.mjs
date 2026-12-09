@@ -173,7 +173,10 @@ const OK_ENTRY =
     groups.length === 8,
     `真实 NAV_GROUPS 应为 8 个，实际 ${groups.length}：${groups.join(',')}`
   );
-  assert(groups.includes('财务商户'), `NAV_GROUPS 应含「财务商户」，实际：${groups.join(',')}`);
+  // 2026-12-09 CB-085：财务商户拆为「财务结算」+「商户管理」，仓储两组合并为「仓储履约」
+  assert(groups.includes('财务结算'), `NAV_GROUPS 应含「财务结算」，实际：${groups.join(',')}`);
+  assert(groups.includes('商户管理'), `NAV_GROUPS 应含「商户管理」，实际：${groups.join(',')}`);
+  assert(groups.includes('仓储履约'), `NAV_GROUPS 应含「仓储履约」，实际：${groups.join(',')}`);
 }
 
 // ── 10) 真实仓面必须零业务问题（锚点：修复后 81 条组件路由全合规） ─────────

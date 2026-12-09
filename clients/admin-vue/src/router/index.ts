@@ -64,7 +64,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'fund-bills',
     name: 'fund-bills',
     component: () => import('@/views/finance/FundBillView.vue'),
-    meta: { title: '资金账单', group: '财务商户' }
+    meta: { title: '资金账单', group: '财务结算' }
   },
   {
     path: 'settlement-bill-adjustments',
@@ -72,7 +72,7 @@ const bizChildren: RouteRecordRaw[] = [
     component: () => import('@/views/finance/SettlementBillAdjustmentsView.vue'),
     meta: {
       title: '月结调整单',
-      group: '财务商户',
+      group: '财务结算',
       perm: 'ops:merchant-withdraw:list'
     }
   },
@@ -80,13 +80,13 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'platform-fund',
     name: 'platform-fund',
     component: () => import('@/views/finance/PlatformFundView.vue'),
-    meta: { title: '平台资金池', group: '财务商户', perm: 'ops:fund:list' }
+    meta: { title: '平台资金池', group: '财务结算', perm: 'ops:fund:list' }
   },
   {
     path: 'device-rental',
     name: 'device-rental',
     component: () => import('@/views/finance/DeviceRentalView.vue'),
-    meta: { title: '设备租赁', group: '财务商户', perm: 'ops:fund:list' }
+    meta: { title: '设备租赁', group: '财务结算', perm: 'ops:fund:list' }
   },
   {
     path: 'sales-reports',
@@ -176,31 +176,31 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'replenishment',
     name: 'replenishment',
     component: () => import('@/views/replenishment/ReplenishmentView.vue'),
-    meta: { title: '补货调度', group: '履约仓储' }
+    meta: { title: '补货调度', group: '仓储履约' }
   },
   {
     path: 'merchants',
     name: 'merchants',
     component: () => import('@/views/merchants/MerchantSplitsView.vue'),
-    meta: { title: '商户与分账', group: '财务商户' }
+    meta: { title: '商户与分账', group: '商户管理' }
   },
   {
     path: 'line-managers',
     name: 'line-managers',
     component: () => import('@/views/finance/LineManagerView.vue'),
-    meta: { title: '线长钱包', group: '财务商户' }
+    meta: { title: '线长钱包', group: '商户管理' }
   },
   {
     path: 'line-routes',
     name: 'line-routes',
     component: () => import('@/views/finance/LineRoutesView.vue'),
-    meta: { title: '线路与提成', group: '财务商户', perm: 'ops:replenishment:list' }
+    meta: { title: '线路与提成', group: '商户管理', perm: 'ops:replenishment:list' }
   },
   {
     path: 'machine-payee-bills',
     name: 'machine-payee-bills',
     component: () => import('@/views/finance/MachinePayeeBillsView.vue'),
-    meta: { title: '机器账单（场地方）', group: '财务商户', perm: 'ops:device:list' }
+    meta: { title: '机器账单（场地方）', group: '财务结算', perm: 'ops:device:list' }
   },
   {
     // 2026-12-01：补 name + meta.group（原路由只写了 title，fd9022bb 引入时遗漏）。
@@ -213,31 +213,31 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'settlement-payees',
     name: 'settlement-payees',
     component: () => import('@/views/finance/SettlementPayeesView.vue'),
-    meta: { title: '第三方收款方', group: '财务商户' }
+    meta: { title: '第三方收款方', group: '财务结算' }
   },
   {
     path: 'merchant-fee-ledgers',
     name: 'merchant-fee-ledgers',
     component: () => import('@/views/finance/MerchantFeeLedgerView.vue'),
-    meta: { title: '商户费用台账', group: '财务商户', perm: 'ops:merchant-withdraw:list' }
+    meta: { title: '商户费用台账', group: '财务结算', perm: 'ops:merchant-withdraw:list' }
   },
   {
     path: 'merchant-withdraw',
     name: 'merchant-withdraw',
     component: () => import('@/views/finance/MerchantWithdrawView.vue'),
-    meta: { title: '商户提现', group: '财务商户' }
+    meta: { title: '商户提现', group: '商户管理' }
   },
   {
     path: 'reconciliation',
     name: 'reconciliation',
     component: () => import('@/views/reconciliation/ReconciliationView.vue'),
-    meta: { title: '对账', group: '财务商户' }
+    meta: { title: '对账', group: '财务结算' }
   },
   {
     path: 'consistency',
     name: 'consistency',
     component: () => import('@/views/consistency/ConsistencyView.vue'),
-    meta: { title: '数据一致性', group: '财务商户' }
+    meta: { title: '数据一致性', group: '财务结算' }
   },
   {
     // 旧 /warehouse 保留为兼容入口：按 ?tab= 归入新的仓储子页（侧栏不再出现）
@@ -254,83 +254,83 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'warehouse/master',
     name: 'warehouse-master',
     component: () => import('@/views/warehouse/WarehouseMasterPage.vue'),
-    meta: { title: '仓库与库位', group: '仓储' }
+    meta: { title: '仓库与库位', group: '仓储履约' }
   },
   {
     path: 'warehouse/procurement',
     name: 'warehouse-procurement',
     component: () => import('@/views/warehouse/WarehouseProcurementPage.vue'),
-    meta: { title: '采购与供应商', group: '仓储' }
+    meta: { title: '采购与供应商', group: '仓储履约' }
   },
   {
     //V311 配套（缺口 #4 方案 C）：待索赔台账 —— 谁该赔、赔多少钱
     path: 'warehouse/claims',
     name: 'warehouse-claims',
     component: () => import('@/views/warehouse/WriteOffClaimLedgerView.vue'),
-    meta: { title: '待索赔台账', group: '仓储' }
+    meta: { title: '待索赔台账', group: '仓储履约' }
   },
   {
     // V327（E7 缺口 #9）：月结单台账 —— 两步法（CB-017）：生成草稿→审批锁单→逐行处置
     path: 'warehouse/monthly-close-sheets',
     name: 'warehouse-monthly-close-sheets',
     component: () => import('@/views/warehouse/WarehouseMonthlyCloseSheetsView.vue'),
-    meta: { title: '月结单台账', group: '仓储', perm: 'ops:warehouse:list' }
+    meta: { title: '月结单台账', group: '仓储履约', perm: 'ops:warehouse:list' }
   },
   {
     // V326（E3 缺口 #8）：供应商月度对账单 —— 流水口径（V326 起有数据），期末=期初+应付−退货−付款
     path: 'warehouse/reconciliation',
     name: 'warehouse-reconciliation',
     component: () => import('@/views/warehouse/SupplierReconciliationView.vue'),
-    meta: { title: '供应商对账单', group: '仓储' }
+    meta: { title: '供应商对账单', group: '仓储履约' }
   },
   {
     // V320（缺口 #6）：仓库侧近效期预警 —— 🔴 与设备侧的「补货预警」不是同一份数据
     path: 'warehouse/expiry-alerts',
     name: 'warehouse-expiry-alerts',
     component: () => import('@/views/warehouse/WarehouseExpiryAlertsView.vue'),
-    meta: { title: '仓库近效期预警', group: '仓储' }
+    meta: { title: '仓库近效期预警', group: '仓储履约' }
   },
   {
     path: 'warehouse/stock',
     name: 'warehouse-stock',
     component: () => import('@/views/warehouse/WarehouseStockPage.vue'),
-    meta: { title: '库存与盘点', group: '仓储' }
+    meta: { title: '库存与盘点', group: '仓储履约' }
   },
   {
     path: 'warehouse/fulfillment',
     name: 'warehouse-fulfillment',
     component: () => import('@/views/warehouse/WarehouseFulfillmentPage.vue'),
-    meta: { title: '领货与调拨', group: '仓储' }
+    meta: { title: '领货与调拨', group: '仓储履约' }
   },
   {
     path: 'recharges',
     name: 'recharges',
     component: () => import('@/views/recharges/RechargeListView.vue'),
-    meta: { title: '充值管理', group: '财务商户' }
+    meta: { title: '充值管理', group: '财务结算' }
   },
   {
     path: 'balance-refunds',
     name: 'balance-refunds',
     component: () => import('@/views/finance/BalanceRefundView.vue'),
-    meta: { title: '余额退款', group: '财务商户' }
+    meta: { title: '余额退款', group: '财务结算' }
   },
   {
     path: 'invoices',
     name: 'invoices',
     component: () => import('@/views/finance/InvoiceListView.vue'),
-    meta: { title: '开票申请', group: '财务商户' }
+    meta: { title: '开票申请', group: '商户管理' }
   },
   {
     path: 'merchant-onboarding',
     name: 'merchant-onboarding',
     component: () => import('@/views/merchants/MerchantOnboardingView.vue'),
-    meta: { title: '进件工作台', group: '财务商户' }
+    meta: { title: '进件工作台', group: '商户管理' }
   },
   {
     path: 'users',
     name: 'users',
     component: () => import('@/views/users/UserListView.vue'),
-    meta: { title: '用户余额', group: '财务商户' }
+    meta: { title: '用户余额', group: '商户管理' }
   },
   {
     path: 'phone-verify',
@@ -354,13 +354,13 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'ota',
     name: 'ota',
     component: () => import('@/views/ota/OtaView.vue'),
-    meta: { title: '固件版本', group: '履约仓储' }
+    meta: { title: '固件版本', group: '仓储履约' }
   },
   {
     path: 'sla',
     name: 'sla',
     component: () => import('@/views/sla/SlaView.vue'),
-    meta: { title: '服务时限监控', group: '履约仓储' }
+    meta: { title: '服务时限监控', group: '仓储履约' }
   },
   {
     path: 'risk',
@@ -500,7 +500,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'replenishment-staff',
     name: 'replenishment-staff',
     component: () => import('@/views/growth/ReplenishmentStaffView.vue'),
-    meta: { title: '补货员效率', group: '履约仓储' }
+    meta: { title: '补货员效率', group: '仓储履约' }
   },
   {
     path: 'sku-review',
@@ -566,7 +566,7 @@ const router = createRouter({
       component: () => import('@/views/print/PrintView.vue'),
       // 权限走 findNavByPath('/print') 的 **perms**（OR：仓储/SKU/采购三选一），
       // 由 beforeEach 的 decideNavAccess 判定（MA-317 起 perms 才真的生效）
-      meta: { title: '打印单据', group: '履约仓储' }
+      meta: { title: '打印单据', group: '仓储履约' }
     },
     {
       // 全屏态势大屏：脱离 AdminLayout（无侧栏/页签），权限同 /print 走
