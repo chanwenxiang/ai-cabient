@@ -683,7 +683,9 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   color: var(--text-muted, #475569);
   flex-shrink: 0;
   border-radius: var(--radius-pill, 999rpx);
-  background: transparent;
+  /* 2026-12-09 二改：未选中也必须有形态（浅灰底），此前 transparent 视觉等同纯文字，
+     用户反馈「没啥变化」——分段胶囊：未选中浅灰、选中浅绿。 */
+  background: var(--surface-muted, #f4f7f5);
   border: 1rpx solid transparent;
 }
 .aux-link::after {
