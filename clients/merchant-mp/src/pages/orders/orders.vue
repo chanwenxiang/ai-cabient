@@ -37,10 +37,13 @@
             >
           </view>
           <scroll-view scroll-x :show-scrollbar="false" class="filter-aux">
+            <!-- 2026-12-09 排版修复：uni-app picker 根节点默认块级，直接放 scroll-x 里会独占一行。
+                 包 inline-flex 容器后柜机 chip 与时间 chips 同一横滑行（消除三行堆叠）。 -->
             <picker
               :range="deviceOptions"
               range-key="label"
               :value="deviceIndex"
+              class="filter-picker-wrap"
               @change="onDeviceChange"
             >
               <view class="filter-picker"
@@ -683,9 +686,9 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   color: var(--text-muted, #475569);
   flex-shrink: 0;
   border-radius: var(--radius-pill, 999rpx);
-  /* 2026-12-09 二改：未选中也必须有形态（浅灰底），此前 transparent 视觉等同纯文字，
-     用户反馈「没啥变化」——分段胶囊：未选中浅灰、选中浅绿。 */
-  background: var(--surface-muted, #f4f7f5);
+  /* 2026-12-09 三改：二改的 --surface-muted(#f4f7f5) 在白卡上几乎不可见（真机仍像纯文字），
+     加深一档到 #f1f5f9——分段胶囊：未选中浅灰、选中浅绿。 */
+  background: #f1f5f9;
   border: 1rpx solid transparent;
 }
 .aux-link::after {
@@ -713,6 +716,11 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   content: '';
   position: absolute;
   inset: -28rpx 0;
+}
+.filter-picker-wrap {
+  /* picker 根节点默认块级会把整行占满——inline-flex 收成内容宽，与 aux chips 同行横滑 */
+  display: inline-flex;
+  flex-shrink: 0;
 }
 .filter-picker {
   /* 2026-12-09：浅绿整块视觉重量接近输入框，改细边浅底 chip（与 aux-link 同语言），
