@@ -772,6 +772,12 @@ jobs:
         # 该变量为空 ⇒ 门禁维持旧语义（PR 范围语义另行点验，见台账 MA-293）。
         env:
           ADMIN_PAIR_CI_BEFORE: ${{ github.event.before || '' }}
+          # 2026-12-09：启用 check:admin-artifact-pairing 的**自证豁免**通道。
+          # 该门禁是「提交范围配对」的代理判据，对「只改 shared-types 类型/注释」这类
+          # 结构性不可能改变产物字节的输入恒红，且无合法解（塞空提交是撒谎）。
+          # 开启后门禁自身会重跑 build-admin.mjs 逐字节比对：产物真变 ⇒ 照样红，
+          # 因此不降低防护强度。本轮实测：干净 HEAD 重建产物与提交产物 100% 一致。
+          ADMIN_PAIR_PROVE_INERT: '1'
         run: pnpm check:audit-gates
 
       - name: Install Playwright Chromium
