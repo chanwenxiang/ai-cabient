@@ -1,6 +1,6 @@
 /**
  * 经营分析展示纯函数（debt-tracker M6b）。
- * 禁止依赖 uni / merchantApi；税档保存在 pages/tax，销售报表在 pages/cabinet-reports。
+ * 禁止依赖 uni / merchantApi；税档保存在 pages/tax，销售报表已并入 pages/business。
  */
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 

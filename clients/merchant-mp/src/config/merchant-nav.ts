@@ -159,15 +159,6 @@ export const MERCHANT_DOCS_NAV: MerchantNavItem[] = [
     icon: 'settlements'
   },
   {
-    key: 'cabinet-reports',
-    title: '销售报表',
-    desc: '按货柜查商品与毛利明细、导出',
-    url: '/pages/cabinet-reports/cabinet-reports',
-    perm: ['merchant:analytics:view', 'merchant:reports:view'],
-    pack: 'biz',
-    icon: 'cabinet'
-  },
-  {
     key: 'notify',
     title: '微信提醒',
     desc: '订阅柜机离线、缺货与订单推送',

@@ -204,19 +204,6 @@
       ]
     },
     {
-      "root": "pages/cabinet-reports",
-      "pages": [
-        {
-          "path": "cabinet-reports",
-          "style": {
-            "navigationBarTitleText": "销售报表",
-            "enablePullDownRefresh": true,
-            "navigationStyle": "custom"
-          }
-        }
-      ]
-    },
-    {
       "root": "pages/notify",
       "pages": [
         {
@@ -476,7 +463,6 @@
         "pages/announcements",
         "pages/policy",
         "pages/tax",
-        "pages/cabinet-reports",
         "pages/notify",
         "pages/purchase",
         "pages/warehouse-stocktake"

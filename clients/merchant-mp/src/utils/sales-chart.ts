@@ -136,7 +136,7 @@ export function buildSalesChartOption(
 /**
  * 图表高度（rpx）：每条 56 + 上下留白 24，下限 120（2 条可读）、上限 420。
  * 2026-12-09 真机反馈：固定 420rpx 在单条/双条时留出大片空白（截图实证），
- * 改为按条数自适应；条数 <2 时组件不出图（见 cabinet-reports 的 chartRowCount）。
+ * 改为按条数自适应；条数 <2 时组件不出图（见 business 的 chartRowCount）。
  */
 export function salesChartHeightRpx(rowCount: number): number {
   const n = Math.max(0, Math.min(SALES_CHART_MAX_ROWS, Math.floor(num(rowCount))));

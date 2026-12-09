@@ -88,6 +88,22 @@
             ><text class="section-title">商品经营表现</text
             ><text class="section-sub">本柜全部成交 · 按销售额</text></view
           >
+          <!-- 2026-12-09：销售报表并入本页——构成图（≥2 项才出图，高度按条数自适应） -->
+          <view v-if="chartsEnabled && chartRowCount >= 2" class="chart-block">
+            <view class="chart-metrics">
+              <text
+                v-for="m in chartMetricOptions"
+                :key="'metric-' + m.value"
+                class="aux-link"
+                :class="{ active: chartMetric === m.value }"
+                role="button"
+                :aria-label="m.label"
+                @click="chartMetric = m.value"
+                >{{ m.label }}</text
+              >
+            </view>
+            <uni-echarts :custom-style="chartCustomStyle" :option="chartOption" />
+          </view>
           <view v-for="sku in analytics.topSkus || []" :key="sku.skuId" class="sku-row">
             <view class="sku-main">
               <text class="sku-name">{{ skuTitleWithQty(sku.skuName, sku.qtySold) }}</text>
@@ -101,6 +117,17 @@
             </view>
           </view>
           <empty-state v-if="!analytics.topSkus?.length" compact title="本柜该区间暂无成交记录" />
+          <!-- 2026-12-09：原「销售报表」页的导出能力并入本页 -->
+          <view v-if="canExport" class="actions">
+            <app-button
+              variant="primary"
+              block
+              label="导出报表"
+              :loading="exporting"
+              :disabled="exporting"
+              @click="onExport"
+            />
+          </view>
         </view>
         <view v-if="insightRows.length" class="card">
           <view class="section-head">
@@ -184,8 +211,30 @@ import {
   isStaleBusinessLoad,
   shouldShowBusinessFullLoading
 } from '@/utils/business-load';
-import { isMerchantLoggedIn, hasPerm, merchantApi, softFallback } from '@/utils/merchant-api';
+import {
+  downloadAuthedFile,
+  isMerchantLoggedIn,
+  hasPerm,
+  merchantApi,
+  openExportedFile,
+  softFallback
+} from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
+// 2026-12-09：销售报表并入本页——构成图与导出沿用原页实现
+import UniEcharts from 'uni-echarts';
+import { provideEcharts } from 'uni-echarts/shared';
+import { echarts } from '@/utils/echarts-setup';
+import { loadMerchantFlags, merchantChartsEnabled } from '@/utils/merchant-config';
+import {
+  SALES_CHART_METRICS,
+  SALES_CHART_MAX_ROWS,
+  buildSalesChartOption,
+  salesChartHeightRpx,
+  type SalesChartMetric
+} from '@/utils/sales-chart';
+import { showSuccess } from '@/utils/notify';
+import { reportDateRange } from '@/utils/business-display';
+import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import type {
   MerchantAnalyticsOverview,
   MerchantSettlementOverview,
@@ -198,6 +247,52 @@ const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canViewBusiness = computed(
   () => hasPerm(me.value, 'merchant:reports:view') || hasPerm(me.value, 'merchant:analytics:view')
 );
+
+// ── 销售报表并入（2026-12-09）──────────────────────────────────────────────
+provideEcharts(echarts);
+const chartsEnabled = ref(false);
+const chartMetric = ref<SalesChartMetric>('revenue');
+const chartMetricOptions = SALES_CHART_METRICS;
+const canExport = computed(() => hasPerm(me.value, 'merchant:reports:export'));
+const exporting = ref(false);
+
+/** topSkus → 构成图行（字段名不同，做一次结构适配）。 */
+const chartRows = computed(() =>
+  (analytics.value.topSkus || []).map((sku) => ({
+    dimKey: String(sku.skuId ?? ''),
+    dimLabel: sku.skuName || '',
+    revenueCents: sku.revenueCents ?? 0,
+    marginCents: sku.grossMarginCents ?? 0,
+    qty: sku.qtySold ?? 0
+    // topSkus 无 orderCount（商品维度不拆单数），图表「订单」指标在商品上恒 0
+  }))
+);
+const chartRowCount = computed(() => Math.min(chartRows.value.length, SALES_CHART_MAX_ROWS));
+const chartOption = computed(() => buildSalesChartOption(chartRows.value, chartMetric.value));
+const chartCustomStyle = computed(
+  () => `width: 100%; height: ${salesChartHeightRpx(chartRowCount.value)}rpx`
+);
+
+function onExport() {
+  if (exporting.value) return;
+  if (!canExport.value) {
+    showError(isMerchantMeFromServer() ? '无导出权限' : '网络异常，暂时无法确认权限，请重试');
+    return;
+  }
+  exporting.value = true;
+  const { fromDate, toDate } = reportDateRange(days.value);
+  downloadAuthedFile(merchantApi.exportSalesReportsUrl('PRODUCT', fromDate, toDate))
+    .then(async (tempFilePath) => {
+      await openExportedFile(tempFilePath, `sales-reports-${days.value}d.csv`);
+      showSuccess('导出成功');
+    })
+    .catch((e) => {
+      showError(e instanceof Error ? e.message : '导出失败');
+    })
+    .finally(() => {
+      exporting.value = false;
+    });
+}
 
 const periods = [7, 30, 90];
 const periodTabs = periods.map((d) => ({ key: String(d), label: `近${d}天` }));
@@ -392,7 +487,17 @@ function goFailedSplits() {
   uni.navigateTo({ url: '/pages/splits/splits?status=FAILED' });
 }
 
-onLoad(() => void load(false));
+onLoad(() => {
+  void load(false);
+  // 构成图受经营开关控制（与原销售报表页一致）
+  void loadMerchantFlags()
+    .then(() => {
+      chartsEnabled.value = merchantChartsEnabled();
+    })
+    .catch(() => {
+      chartsEnabled.value = false;
+    });
+});
 onShow(() => {
   if (!loading.value) void load(true);
 });

@@ -495,3 +495,35 @@
   gap: 10rpx;
   min-width: 0;
 }
+
+/* ── 销售报表并入（2026-12-09）：构成图 + 指标切换 + 导出 ─────────────────── */
+.aux-link {
+  position: relative;
+  padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted, #475569);
+}
+/* 视觉小、热区够（触控棘轮口径） */
+.aux-link::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
+}
+.aux-link.active {
+  color: var(--brand);
+  font-weight: 600;
+}
+.chart-block {
+  margin-top: var(--gap-xs);
+  margin-bottom: var(--gap-xs);
+  padding: var(--gap-sm) 0;
+  box-sizing: border-box;
+}
+.chart-metrics {
+  display: flex;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+.actions {
+  margin-top: var(--gap-md);
+}
