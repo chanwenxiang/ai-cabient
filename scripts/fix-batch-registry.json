@@ -6741,6 +6741,10 @@
     {
       "commit": "3ca67a4f",
       "why": "撤销本地重建 shared-dict dist（环境差异产物反触发 admin-artifact-pairing，复犯 3fd9e9f8）。"
+    },
+    {
+      "commit": "fa78eb3e",
+      "why": "自提文案负向测试注入锚点同步「仓储履约」（32 条注入验证过）。"
     }
   ]
 }
