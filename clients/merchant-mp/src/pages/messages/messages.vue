@@ -90,7 +90,8 @@ const filters: Array<{ key: MsgFilter; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'unread', label: '未读' },
   { key: 'REPLENISHMENT', label: '补货' },
-  { key: 'DISPUTE', label: '争议' },
+  // 2026-12-09：去掉「争议」tab——争议的**处理入口**在「待办」（审核 KPI），
+  // 消息中心只做通知流水，争议通知在「全部」里仍可见，避免两个争议入口。
   { key: 'ORDER', label: '订单' },
   { key: 'SETTLEMENT', label: '结算' },
   { key: 'WALLET', label: '钱包' },

@@ -40,7 +40,10 @@
               <text>成本 {{ money(analytics.cogsCents) }}</text>
             </view>
             <view class="hero-meta">
-              <text>毛利率 {{ marginRate }}</text>
+              <view class="kpi-label-row">
+                <text>毛利率 {{ marginRate }}</text>
+                <help-tip label="毛利口径说明" @tap="explainMargin" />
+              </view>
               <text
                 >成交 {{ analytics.orderCount || 0 }} 单 · {{ analytics.itemQtySold || 0 }} 件</text
               >
@@ -467,6 +470,17 @@ function changeDays(value: number) {
 
 function onPeriodTab(key: string) {
   changeDays(Number(key));
+}
+
+/** 2026-12-09：与「账单」口径区分——两页都显示销售额/单数但算法不同。 */
+function explainMargin() {
+  uni.showModal({
+    title: '毛利口径',
+    content:
+      '本页毛利 = 营收 − 商品成本，不含退款与流量费，按近 N 天滑动窗口统计。\n月度净利（扣退款、扣流量费）请看「账单」页——两页数字不同是口径差异，不是错账。',
+    showCancel: false,
+    confirmText: '知道了'
+  });
 }
 
 function explainSettlement() {

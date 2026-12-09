@@ -70,6 +70,11 @@
               bill.dataFeeBasis === 'MERCHANT' ? '（流量费为商户级，不按柜机分摊）' : ''
             }}</text
           >
+          <!-- 2026-12-09：与「经营分析」口径区分——两页都显示销售额/单数但算法不同，
+               商户常问「为什么数字不一样」 -->
+          <text class="bill-note-sub"
+            >本页为月度净利口径（含退款与流量费）；近 N 天的毛利与商品表现看「经营分析」。</text
+          >
         </view>
       </view>
 
@@ -403,5 +408,13 @@ onPullDownRefresh(async () => {
   color: var(--text-muted, #8a8f99);
   padding: 24px 0;
   font-size: 13px;
+}
+
+.bill-note-sub {
+  display: block;
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 </style>
