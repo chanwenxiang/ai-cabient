@@ -23,35 +23,7 @@
              ② 导出从整宽按钮降级为 aux 行末的链接（低频动作不配整宽 + loading 文案已够反馈）；
              ③ 导出口径说明保留（审计 M3 要求披露「导出只认柜机筛选」），收成一行小字。 -->
         <view class="filter-panel">
-          <view class="search-row">
-            <input
-              v-model="keyword"
-              class="search-input"
-              placeholder="搜订单号或柜机"
-              confirm-type="search"
-              aria-label="搜索订单"
-              @confirm="applySearch"
-            />
-            <text role="button" class="filter-reset" aria-label="重置筛选" @click="resetFilters"
-              >重置</text
-            >
-          </view>
           <scroll-view scroll-x :show-scrollbar="false" class="filter-aux">
-            <!-- 2026-12-09 排版修复：小程序 picker 根节点默认块级，直接放 scroll-x 里会独占一行；
-                 且把 inline-flex 加在 picker 标签上会被内置样式覆盖——必须用普通 view 外包。 -->
-            <view class="filter-picker-wrap">
-              <picker
-                :range="deviceOptions"
-                range-key="label"
-                :value="deviceIndex"
-                @change="onDeviceChange"
-              >
-                <view class="filter-picker"
-                  >{{ deviceLabel
-                  }}<text class="filter-picker-caret" aria-hidden="true">▾</text></view
-                >
-              </picker>
-            </view>
             <text
               v-for="t in timeOptions"
               role="button"
@@ -78,6 +50,33 @@
               >{{ exporting ? '导出中…' : '导出' }}</text
             >
           </scroll-view>
+          <view class="search-row">
+            <!-- 2026-12-09 用户指正换位置：柜机=维度筛选，与时间选项同排混淆——移到搜索行左侧 -->
+            <view class="filter-picker-wrap">
+              <picker
+                :range="deviceOptions"
+                range-key="label"
+                :value="deviceIndex"
+                @change="onDeviceChange"
+              >
+                <view class="filter-picker"
+                  >{{ deviceLabel
+                  }}<text class="filter-picker-caret" aria-hidden="true">▾</text></view
+                >
+              </picker>
+            </view>
+            <input
+              v-model="keyword"
+              class="search-input"
+              placeholder="搜订单号或柜机"
+              confirm-type="search"
+              aria-label="搜索订单"
+              @confirm="applySearch"
+            />
+            <text role="button" class="filter-reset" aria-label="重置筛选" @click="resetFilters"
+              >重置</text
+            >
+          </view>
           <!-- 口径说明（审计 M3）：后端导出仅支持柜机筛选；状态/时间/关键词只影响列表 -->
           <text v-if="canExport" class="export-hint"
             >导出范围为所选柜机的全部订单，不受状态、时间、关键词筛选影响</text
@@ -648,6 +647,8 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
+  /* 2026-12-09：排在时间行下方，留一行间距 */
+  margin-top: 12rpx;
 }
 .search-input {
   /* 2026-12-09 用户反馈「这块太丑」：88rpx 深灰大块压迫感重，改细边浅底 pill——
@@ -670,7 +671,8 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   gap: var(--gap-xs);
   flex-wrap: nowrap;
   white-space: nowrap;
-  margin-top: 12rpx;
+  /* 2026-12-09：时间行上移到第一行（用户指正），不再需要上边距 */
+  margin-top: 0;
   width: 100%;
   height: 72rpx;
   box-sizing: border-box;
@@ -719,7 +721,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   inset: -28rpx 0;
 }
 .filter-picker-wrap {
-  /* picker 根节点默认块级会把整行占满——inline-flex 收成内容宽，与 aux chips 同行横滑 */
+  /* 搜索行内左侧的柜机选择器：内容宽、不参与拉伸（picker 根节点块级，view 包裹收宽） */
   display: inline-flex;
   flex-shrink: 0;
 }
