@@ -48,8 +48,13 @@
         <view class="sheet-pay-row">
           <text class="sheet-pay-label">支付方式</text>
           <view class="sheet-pay-value">
+            <!-- #ifndef MP-ALIPAY -->
             <pay-score-tag v-if="payScoreReady" variant="label" biz="先取后付" />
             <text v-else class="sheet-pay-text">{{ payChannelText }}</text>
+            <!-- #endif -->
+            <!-- #ifdef MP-ALIPAY -->
+            <text class="sheet-pay-text">{{ payChannelText }}</text>
+            <!-- #endif -->
           </view>
         </view>
         <view class="sheet-pay-row">
@@ -137,6 +142,8 @@ const totalAmountCents = computed(() =>
 .sheet-mask {
   position: fixed;
   inset: 0;
+  width: 100%;
+  min-height: 100vh;
   z-index: 1200;
   background: rgba(15, 23, 42, 0.45);
   display: flex;
@@ -145,6 +152,7 @@ const totalAmountCents = computed(() =>
 }
 .sheet-panel {
   width: 100%;
+  min-height: 88rpx;
   max-height: 72vh;
   background: var(--card-bg, #ffffff);
   border-radius: var(--radius-card) 28rpx 0 0;
@@ -158,6 +166,8 @@ const totalAmountCents = computed(() =>
   display: flex;
   justify-content: center;
   align-items: center;
+  width: 100%;
+  min-height: 88rpx;
   padding: 12rpx 0 var(--gap-xs);
 }
 .sheet-handle {

@@ -662,6 +662,9 @@ export default {
 }
 .manual-link {
   display: inline-block;
+  /* 2026-12-09 触控棘轮：可点元素须有显式热区（原先靠 padding 撑、判据量不出） */
+  min-height: 88rpx;
+  line-height: 88rpx;
   margin: 0 auto;
   text-align: center;
   font-size: var(--font-size-sm);
@@ -758,6 +761,10 @@ export default {
   margin-top: 12rpx;
 }
 .error-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88rpx;
   padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   color: var(--white);
@@ -807,6 +814,8 @@ export default {
 .landing-mask {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 8;
   display: flex;
   align-items: flex-end;
@@ -823,9 +832,12 @@ export default {
  */
 .landing-mask--centered {
   align-items: center;
+  width: 100%;
+  height: 100%;
 }
 .landing-sheet {
   width: 100%;
+  min-height: 88rpx;
   max-width: 520rpx;
   margin-left: auto;
   margin-right: auto;
@@ -896,7 +908,8 @@ export default {
 }
 .landing-sheet-btn {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 88rpx;
+  min-height: 88rpx;
   padding: 18rpx var(--gap-sm);
   border-radius: var(--radius-pill);
   border: 1rpx solid rgba(255, 255, 255, 0.28);
@@ -922,6 +935,8 @@ export default {
 .landing-sheet-cancel {
   display: block;
   width: 100%;
+  min-height: 88rpx;
+  line-height: 88rpx;
   text-align: center;
   color: rgba(255, 255, 255, var(--on-deep-opacity-78));
   font-size: var(--font-size-body);

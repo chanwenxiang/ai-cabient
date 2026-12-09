@@ -53,7 +53,9 @@
       第二优先级：腾讯流量主广告（微信原生广告组件，`consumer.wx_ad.*`）。
       只在「本柜没有自有投放 + 开关开 + 填了广告单元 ID」时渲染；组件内部再按平台能力收敛。
     -->
+    <!-- #ifndef MP-ALIPAY -->
     <WxAdSlot v-else-if="promoSource === 'wxAd'" :unit-id="adUnitId" />
+    <!-- #endif -->
     <text v-if="campaignName" class="ad-caption">{{ campaignName }}</text>
   </view>
 </template>
@@ -65,7 +67,9 @@ import { API_BASE_URL } from '@/config/api';
 import { consumerApi, isConsumerLoggedIn, onConsumerSessionReady } from '@/utils/consumer-api';
 import { wxAdEnabled, wxAdUnitId } from '@/utils/feature-flags';
 import { resolvePromoSlot } from '@/utils/promo-slot';
+// #ifndef MP-ALIPAY
 import WxAdSlot from '@/components/wx-ad-slot.vue';
+// #endif
 import type { ScreenContentItemDto } from '@aicabinet/shared-types';
 
 const props = defineProps<{
@@ -82,7 +86,13 @@ const props = defineProps<{
  * ⚠️ 开关开**不等于**可渲染：必须同时有广告单元 ID（空 unit-id 会触发组件报错）。
  */
 const adUnitId = wxAdUnitId();
-const wxAdAvailable = wxAdEnabled() && adUnitId !== '';
+// 腾讯流量主广告是微信原生能力：支付宝端恒不可用，避免 promoSource 命中 'wxAd'
+// 后渲染一块空占位（2026-12-09 复审：wx-ad-slot 曾被原样打进 mp-alipay 产物）。
+// 用 let + 条件编译赋值（与 login.vue 的 isMpAlipay 同写法，vue-tsc 不报重复声明）。
+let wxAdAvailable = false;
+// #ifndef MP-ALIPAY
+wxAdAvailable = wxAdEnabled() && adUnitId !== '';
+// #endif
 
 const campaignId = ref<number | null>(null);
 const campaignName = ref('');
@@ -288,6 +298,7 @@ onBeforeUnmount(() => {
 }
 
 .ad-fallback {
+  width: 100%;
   height: 220rpx;
   display: flex;
   align-items: center;
