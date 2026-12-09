@@ -37,20 +37,21 @@
             >
           </view>
           <scroll-view scroll-x :show-scrollbar="false" class="filter-aux">
-            <!-- 2026-12-09 排版修复：uni-app picker 根节点默认块级，直接放 scroll-x 里会独占一行。
-                 包 inline-flex 容器后柜机 chip 与时间 chips 同一横滑行（消除三行堆叠）。 -->
-            <picker
-              :range="deviceOptions"
-              range-key="label"
-              :value="deviceIndex"
-              class="filter-picker-wrap"
-              @change="onDeviceChange"
-            >
-              <view class="filter-picker"
-                >{{ deviceLabel
-                }}<text class="filter-picker-caret" aria-hidden="true">▾</text></view
+            <!-- 2026-12-09 排版修复：小程序 picker 根节点默认块级，直接放 scroll-x 里会独占一行；
+                 且把 inline-flex 加在 picker 标签上会被内置样式覆盖——必须用普通 view 外包。 -->
+            <view class="filter-picker-wrap">
+              <picker
+                :range="deviceOptions"
+                range-key="label"
+                :value="deviceIndex"
+                @change="onDeviceChange"
               >
-            </picker>
+                <view class="filter-picker"
+                  >{{ deviceLabel
+                  }}<text class="filter-picker-caret" aria-hidden="true">▾</text></view
+                >
+              </picker>
+            </view>
             <text
               v-for="t in timeOptions"
               role="button"
