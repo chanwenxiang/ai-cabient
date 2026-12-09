@@ -184,9 +184,9 @@ export const MERCHANT_MORE_NAV: MerchantNavItem[] = [
   },
   {
     key: 'self-replenish',
-    // 2026-12-09：与「批量备货」区分——本页是**单柜**临时补货
+    // 2026-12-09：与「批量备货」区分——本页是单柜临时补货
     title: '临时补货',
-    desc: '单柜缺啥补啥，直接生成补货任务并领货上柜',
+    desc: '缺啥补啥（单柜临时），直接生成补货任务并领货上柜',
     url: '/pages/self-replenish/self-replenish',
     perm: 'merchant:replenishment:view',
     pack: 'field',

@@ -116,7 +116,8 @@ const INJECT = {
     expect: 'tax.vue'
   },
   F3: {
-    file: 'clients/merchant-mp/src/pages/cabinet-reports/cabinet-reports.vue',
+    // 2026-12-09：原 cabinet-reports 已并入经营分析并删页，夹具移到 bills.vue（同形 load）
+    file: 'clients/merchant-mp/src/pages/bills/bills.vue',
     from: 'async function load() {',
     to:
       'async function load() {\n' +
@@ -125,7 +126,7 @@ const INJECT = {
       '  probeF3Loading.value = true;\n}\n' +
       'const probeF3Loading = ref(false);\n' +
       'async function loadReal() {',
-    expect: 'cabinet-reports.vue'
+    expect: 'bills.vue'
   },
   F4: {
     file: 'clients/merchant-mp/src/pages/tax/tax.vue',
@@ -288,7 +289,7 @@ const COMMENT_PROBES = [
     to: '  // ${id} 探针\n  teamRoles:'
   },
   {
-    file: 'clients/merchant-mp/src/pages/cabinet-reports/cabinet-reports.vue',
+    file: 'clients/merchant-mp/src/pages/bills/bills.vue',
     from: 'async function load() {',
     to: '// if (!(await ensureLogin())) return; probeF3Loading.value = true; 探针\nasync function load() {'
   },
