@@ -156,7 +156,7 @@
           >
         </view>
 
-        <view v-if="supportPhoneDisplay" class="actions">
+        <view class="actions">
           <app-button v-if="order?.deviceId" label="再去本柜购物" @click="reopenCabinet" />
           <!-- 后端结算单待支付是 PENDING（SettlementOrderFinalizeService），UNPAID 为另一类应付单；两类都允许去支付 -->
           <app-button
@@ -196,32 +196,7 @@
           <app-button variant="outline" label="帮助与客服" @click="goHelp" />
         </view>
 
-        <view
-          v-if="supportPhoneDisplay"
-          role="button"
-          class="support app-link-chevron"
-          @click="callSupport"
-          >客服电话: {{ supportPhoneDisplay }}</view
-        >
-        <!--
-          在线客服（CB-039）：放订单详情而非订单列表——账单异议天然绑定具体订单，
-          会话可附本单卡片（send-message-path 带 orderId），客服点击直达本单；
-          列表页不加，避免堆入口。H5 隐藏（同 help.vue 口径）。
-        -->
-        <button
-          v-if="isMpWeixin"
-          class="support support--contact"
-          open-type="contact"
-          session-from="mp_order"
-          send-message-title="AI开门柜 · 订单问题咨询"
-          :send-message-path="orderContactPath"
-          show-message-card
-        >
-          <!-- R14-F1：箭头挂内层 text，不挂 button——.support--contact::after{border:none}
-               是去微信原生按钮边框的必要清理，同元素挂 app-link-chevron 会被它把箭头的
-               border-right/bottom 一并抹掉（特异性 page scoped > theme 全局），箭头不渲染。 -->
-          <text class="app-link-chevron">在线客服</text>
-        </button>
+        <!-- 2026-12-09 用户拍板：已有「帮助与客服」按钮直达客服页，底部这两行客服链接是冗余入口，删除。 -->
       </view>
 
       <view
@@ -363,7 +338,6 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import { absoluteImageUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showConfirm } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
@@ -420,13 +394,6 @@ const orderId = ref('');
  * 消息卡片回跳本单，客服在会话里点卡片直达该订单详情。
  * 编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测。
  */
-let isMpWeixin = false;
-// #ifdef MP-WEIXIN
-isMpWeixin = true;
-// #endif
-const orderContactPath = computed(
-  () => `/pages/order-detail/order-detail?orderId=${encodeURIComponent(orderId.value || '')}`
-);
 const order = ref<OrderDetailDto | null>(null);
 
 /**
@@ -529,8 +496,6 @@ const selectedCategory = ref('USER_APPEAL');
 const selectedChip = ref<DisputeReasonChip | null>(null);
 const evidence = ref<LocalEvidence[]>([]);
 // 2026-10-27：客服电话不写死，consumer.service_phone 配置下发；未配置整行不渲染
-const supportPhoneDisplay = ref('');
-const supportPhoneDial = ref('');
 
 /** 合并 onLoad/onShow 同刻并发，避免首屏打两次订单详情 */
 let bootstrapPromise: Promise<void> | null = null;
@@ -651,8 +616,6 @@ async function loadSupportPhone() {
     const cfg = await consumerApi.consumerPublicConfig();
     const phone = String(cfg?.servicePhone || cfg?.['consumer.service_phone'] || '').trim();
     if (phone) {
-      supportPhoneDisplay.value = phone;
-      supportPhoneDial.value = phone.replaceAll(/[^\d+]/g, '');
     }
     // 顺手把已取到的公开配置喂给开关缓存，避免为了读开关再发一次同样的请求
     seedConsumerFlags(cfg);
@@ -1147,12 +1110,6 @@ function reopenCabinet() {
 function goHelp() {
   uni.navigateTo({ url: '/pages/help/help' });
 }
-
-function callSupport() {
-  if (!safeMakePhoneCall(supportPhoneDial.value)) {
-    showError(`请拨打 ${supportPhoneDisplay.value}`);
-  }
-}
 </script>
 
 <style scoped>
@@ -1421,25 +1378,6 @@ function callSupport() {
 .btn-outline::after,
 .btn-refund::after,
 .btn-submit::after {
-  border: none;
-}
-.support {
-  text-align: center;
-  padding: 30rpx;
-  color: var(--brand);
-  font-size: var(--font-size-caption);
-}
-/* 原生 button（open-type=contact）复用 .support 链接样式：去默认边框/底色。
-   🔴 不要再写 font-size/line-height: inherit——那会把 .support 的 caption 字号顶掉，
-   按钮退回微信默认 18px（2026-11-11 订单详情实测：整行被放大成标题）。 */
-.support--contact {
-  margin: 0 auto;
-  width: 100%;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-}
-.support--contact::after {
   border: none;
 }
 .dispute-mask {
