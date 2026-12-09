@@ -3,6 +3,7 @@ import {
   SALES_CHART_MAX_ROWS,
   SALES_CHART_METRICS,
   buildSalesChartOption,
+  salesChartHeightRpx,
   formatSalesMetric,
   salesMetricValue,
   type SalesChartMetric,
@@ -134,5 +135,16 @@ describe('buildSalesChartOption', () => {
     expect(tooltipFormatter(option)({ name: 'A', value: 12_300 })).toBe('A<br/>¥123.00');
     const qtyOption = buildSalesChartOption([{ dimKey: 'A', qty: 7 }], 'qty');
     expect(seriesLabelFormatter(qtyOption)({ value: 7 })).toBe('7 件');
+  });
+});
+
+describe('salesChartHeightRpx（2026-12-09 自适应高度）', () => {
+  it('单条不再撑满 420：2 条=136、8 条封顶 420', () => {
+    expect(salesChartHeightRpx(0)).toBe(120);
+    expect(salesChartHeightRpx(1)).toBe(120);
+    expect(salesChartHeightRpx(2)).toBe(136);
+    expect(salesChartHeightRpx(4)).toBe(248);
+    expect(salesChartHeightRpx(8)).toBe(420);
+    expect(salesChartHeightRpx(99)).toBe(420);
   });
 });

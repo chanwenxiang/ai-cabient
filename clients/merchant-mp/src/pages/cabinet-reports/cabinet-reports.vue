@@ -45,7 +45,9 @@
             >{{ d.label }}</text
           >
         </view>
-        <view v-if="chartsEnabled && salesRows.length" class="chart-block">
+        <!-- 2026-12-09：图表只在 ≥2 个维度时出现——单条横条占满整块且中间大片留白，
+             信息量为零（金额明细里已有）。高度按条数自适应，不再写死 420rpx。 -->
+        <view v-if="chartsEnabled && chartRowCount >= 2" class="chart-block">
           <text class="chart-title">{{ chartTitle }}</text>
           <view class="chart-metrics">
             <text
@@ -59,7 +61,7 @@
               >{{ m.label }}</text
             >
           </view>
-          <uni-echarts custom-style="width: 100%; height: 420rpx" :option="chartOption" />
+          <uni-echarts :custom-style="chartCustomStyle" :option="chartOption" />
         </view>
         <view v-if="reportLoading" class="empty">{{ loadingLabel('报表') }}</view>
         <error-state
@@ -115,7 +117,9 @@ import { loadMerchantFlags, merchantChartsEnabled } from '@/utils/merchant-confi
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import {
   SALES_CHART_METRICS,
+  SALES_CHART_MAX_ROWS,
   buildSalesChartOption,
+  salesChartHeightRpx,
   type SalesChartMetric
 } from '@/utils/sales-chart';
 import { showError, showSuccess } from '@/utils/notify';
@@ -172,6 +176,17 @@ const chartTitle = computed(
   () => `构成（${chartMetricOptions.find((m) => m.value === chartMetric.value)?.label ?? ''}）`
 );
 const chartOption = computed(() => buildSalesChartOption(salesRows.value || [], chartMetric.value));
+/** 参与绘制的维度数（与 buildSalesChartOption 的 slice 上限一致）。 */
+const chartRowCount = computed(() =>
+  Math.min((salesRows.value || []).length, SALES_CHART_MAX_ROWS)
+);
+/**
+ * 图表高度自适应：每条 56rpx + 上下留白 24rpx，下限 120rpx（2 条可读）、上限 420rpx。
+ * 单条/少量数据时不再撑出半屏空白（2026-12-09 真机截图反馈）。
+ */
+const chartCustomStyle = computed(
+  () => `width: 100%; height: ${salesChartHeightRpx(chartRowCount.value)}rpx`
+);
 const cabinetOptions = computed(() =>
   (deviceReports.value || [])
     .filter((d) => d.deviceId)
