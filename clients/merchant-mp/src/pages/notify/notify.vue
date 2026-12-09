@@ -5,7 +5,7 @@
       <view class="intro">
         <text class="intro-title">通知设置</text>
         <text class="intro-desc"
-          >服务号接收经营日报和提现结果；小程序订阅仅用于设备与待办提醒。</text
+          >两类通知互不重复：服务号收经营日报/提现结果，小程序只收柜机异常提醒。</text
         >
       </view>
 
@@ -15,7 +15,7 @@
           <text class="status-val">{{ bindLabel }}</text>
         </view>
         <text class="section-desc"
-          >用于柜机离线、缺货、争议等待办提醒，不影响服务号日报和提现结果。</text
+          >仅用于柜机离线、停售等设备异常提醒（微信订阅消息）；日报与提现结果走服务号，与此无关。</text
         >
         <view v-if="isMpWeixin && subscribeReady" class="actions bind-actions">
           <app-button
@@ -24,6 +24,15 @@
             :loading="notifyBusy"
             :label="wxBound ? '重新绑定' : '开启提醒'"
             @click="onBindWx"
+          />
+          <!-- 2026-12-09 CB-085：解绑入口（openId 唯一约束会锁死换号，必须可自助解绑） -->
+          <app-button
+            v-if="wxBound"
+            variant="outline"
+            block
+            :loading="notifyBusy"
+            label="解除绑定"
+            @click="onUnbindWx"
           />
         </view>
         <text v-else-if="!isMpWeixin" class="hint">仅微信小程序可开启推送</text>
@@ -35,7 +44,7 @@
           <view class="official-copy">
             <text class="field-label">服务号通知</text>
             <text class="official-desc"
-              >经营日报、提现成功与提现失败统一发送到服务号，点击消息可回到商户小程序。</text
+              >经营日报（含低库存/临期汇总）、提现成功与失败、争议结果发送到服务号，点击可回小程序。</text
             >
             <view class="official-types">
               <text>经营日报</text>
@@ -45,18 +54,29 @@
               officialBound ? '已绑定 · 日报/提现已开启' : '未绑定'
             }}</text>
           </view>
-          <app-button
-            variant="soft"
-            :loading="officialBusy"
-            :label="officialBound ? '重新绑定' : '去绑定'"
-            @click="onOfficialBind"
-          />
+          <view class="official-actions">
+            <app-button
+              variant="soft"
+              :loading="officialBusy"
+              :label="officialBound ? '重新绑定' : '去绑定'"
+              @click="onOfficialBind"
+            />
+            <app-button
+              v-if="officialBound"
+              variant="outline"
+              :loading="officialBusy"
+              label="解除绑定"
+              @click="onUnbindOfficial"
+            />
+          </view>
         </view>
       </view>
 
       <view v-if="subscribeReady" class="card">
         <text class="field-label">设备与待办提醒</text>
-        <text class="section-desc">通过小程序订阅消息发送，可单独开关以下类型。</text>
+        <text class="section-desc"
+          >小程序订阅消息按次发送；其余提醒走服务号或站内待办，不在此列。</text
+        >
         <view class="notify-types">
           <view v-for="t in alertTypeOptions" :key="t.value" class="notify-type">
             <switch
@@ -92,6 +112,7 @@ import {
   wxLoginCode,
   showError,
   showSuccess,
+  showConfirm,
   showLongError,
   showSubscribeFeedback,
   showSubscribeFeedbackWithGuide,
@@ -161,6 +182,49 @@ async function onBindWx() {
     else showError(reason);
   } finally {
     notifyBusy.value = false;
+  }
+}
+
+/** 2026-12-09 CB-085：解绑小程序提醒——二次确认，清 openId 与订阅偏好。 */
+async function onUnbindWx() {
+  if (!isMpWeixin || notifyBusy.value) return;
+  const ok = await showConfirm({
+    title: '解除小程序绑定',
+    content: '解绑后将不再收到柜机异常提醒，已保存的提醒偏好也会清除。确定解绑吗？',
+    confirmText: '解除绑定'
+  });
+  if (!ok) return;
+  notifyBusy.value = true;
+  try {
+    const prefs = await merchantApi.notifyWxUnbind();
+    wxBound.value = !!prefs.wxBound;
+    enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
+    showSuccess('已解除小程序绑定');
+  } catch (e) {
+    showError(e instanceof Error ? e.message : '解绑失败');
+  } finally {
+    notifyBusy.value = false;
+  }
+}
+
+/** 2026-12-09 CB-085：解绑服务号通知——二次确认。 */
+async function onUnbindOfficial() {
+  if (officialBusy.value) return;
+  const ok = await showConfirm({
+    title: '解除服务号绑定',
+    content: '解绑后经营日报、提现结果与争议结果将不再推送到服务号。确定解绑吗？',
+    confirmText: '解除绑定'
+  });
+  if (!ok) return;
+  officialBusy.value = true;
+  try {
+    await merchantApi.notifyOfficialAccountUnbind();
+    officialBound.value = false;
+    showSuccess('已解除服务号绑定');
+  } catch (e) {
+    showError(e instanceof Error ? e.message : '解绑失败');
+  } finally {
+    officialBusy.value = false;
   }
 }
 

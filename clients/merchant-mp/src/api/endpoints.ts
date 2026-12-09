@@ -239,6 +239,8 @@ export const MerchantEndpoints = {
   teamRoles: `${API_PREFIX}/merchant/team/roles`,
   notifyPrefs: `${API_PREFIX}/merchant/notify/prefs`,
   notifyWxBind: `${API_PREFIX}/merchant/notify/wx-bind`,
+  notifyWxUnbind: `${API_PREFIX}/merchant/notify/wx-unbind`,
+  notifyOfficialAccountUnbind: `${API_PREFIX}/merchant/notify/official-account/unbind`,
   notifySubscribe: `${API_PREFIX}/merchant/notify/subscribe`,
   notifyOfficialAccountBindTicket: `${API_PREFIX}/merchant/notify/official-account/bind-ticket`,
   notifyOfficialAccountStatus: `${API_PREFIX}/merchant/notify/official-account/status`,

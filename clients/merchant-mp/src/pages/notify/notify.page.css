@@ -132,3 +132,12 @@
   font-weight: 600;
   color: #334155;
 }
+
+/* 2026-12-09 CB-085：服务号卡两个按钮横排（绑定/解绑），与文字区分离 */
+.official-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  align-items: stretch;
+  flex-shrink: 0;
+}

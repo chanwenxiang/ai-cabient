@@ -723,6 +723,16 @@ export const merchantApi = {
       MerchantEndpoints.notifyOfficialAccountBindTicket,
       'POST'
     ),
+  notifyWxUnbind: () =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantNotifyPrefDto>(
+      MerchantEndpoints.notifyWxUnbind,
+      'POST'
+    ),
+  notifyOfficialAccountUnbind: () =>
+    request<void>(
+      MerchantEndpoints.notifyOfficialAccountUnbind,
+      'POST'
+    ),
   notifyOfficialAccountStatus: () =>
     request<import('@aicabinet/shared-types').OpenApiWeChatOfficialBindingStatusDto>(
       MerchantEndpoints.notifyOfficialAccountStatus

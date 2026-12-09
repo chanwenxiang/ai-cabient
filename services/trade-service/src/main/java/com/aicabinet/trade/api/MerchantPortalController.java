@@ -933,6 +933,24 @@ public class MerchantPortalController {
     }
 
     @RequiresPermissions("merchant:portal:access")
+    @PostMapping("/notify/wx-unbind")
+    public ApiResponse<MerchantNotifyPrefDto> notifyWxUnbind(HttpServletRequest request) {
+        MerchantNotifyPrefDto dto = support.merchantNotifyService().unbindWxOpenId(userId(request));
+        auditService.appendLog(userId(request), "MERCHANT_NOTIFY_WX_UNBIND", "MERCHANT_NOTIFY",
+                String.valueOf(userId(request)), "解绑小程序提醒");
+        return ApiResponse.ok(dto);
+    }
+
+    @RequiresPermissions("merchant:portal:access")
+    @PostMapping("/notify/official-account/unbind")
+    public ApiResponse<Void> officialAccountUnbind(HttpServletRequest request) {
+        support.merchantNotifyService().unbindOfficialAccount(userId(request));
+        auditService.appendLog(userId(request), "MERCHANT_NOTIFY_OFFICIAL_UNBIND", "MERCHANT_NOTIFY",
+                String.valueOf(userId(request)), "解绑服务号通知");
+        return ApiResponse.ok(null);
+    }
+
+    @RequiresPermissions("merchant:portal:access")
     @PostMapping("/notify/official-account/bind-ticket")
     public ApiResponse<WeChatOfficialBindTicketDto> officialAccountBindTicket(HttpServletRequest request,
                                                                                HttpServletResponse response) {

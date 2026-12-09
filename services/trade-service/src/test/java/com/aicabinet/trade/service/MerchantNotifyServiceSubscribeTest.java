@@ -43,6 +43,9 @@ class MerchantNotifyServiceSubscribeTest {
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 MerchantSubscribePref.class);
+                TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                UserInfo.class);
     }
 
     @Mock private MerchantPortalGuard merchantPortalGuard;
@@ -101,5 +104,26 @@ class MerchantNotifyServiceSubscribeTest {
 
         // 未知类型被过滤，不 insert 任何行
         verify(subscribePrefRepository, never()).insert(any());
+    }
+
+
+    @Test
+    void unbindWxOpenId_clearsColumnsViaWrapperAndDeletesPrefs() {
+        // 2026-12-09 解绑：openId/appId 必须显式 set(null)（updateById 跳 null），
+        // 订阅偏好一并删除；notify_log 不动（审计保留）。
+        Long userId = 902L;
+        var dto = service.unbindWxOpenId(userId);
+
+        org.junit.jupiter.api.Assertions.assertFalse(dto.wxBound());
+        org.junit.jupiter.api.Assertions.assertTrue(dto.enabledAlertTypes().isEmpty());
+        org.mockito.Mockito.verify(userInfoRepository).update(org.mockito.ArgumentMatchers.isNull(), any());
+        org.mockito.Mockito.verify(subscribePrefRepository).delete(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<MerchantSubscribePref>>any());
+    }
+
+    @Test
+    void unbindOfficialAccount_clearsColumnsViaWrapper() {
+        Long userId = 903L;
+        service.unbindOfficialAccount(userId);
+        org.mockito.Mockito.verify(userInfoRepository).update(org.mockito.ArgumentMatchers.isNull(), any());
     }
 }

@@ -100,14 +100,15 @@ function canSubscribeMessage() {
   return typeof uni !== 'undefined' && typeof uni.requestSubscribeMessage === 'function';
 }
 
+/**
+ * 2026-12-09 CB-085 收敛：只保留真正接了小程序订阅消息发送的类型
+ * （MerchantDeviceIncidentNotifyService.notifyIncident 的 DEVICE_OFFLINE/SALES_LOCKED）。
+ * 其余：争议待审→服务号；低库存/临期→日报站内信；补货任务→小程序待办入口。
+ * 🔴 后端 ALLOWED_ALERT_TYPES 仍接受全部 7 类（历史偏好行不丢），只是 UI 不再暴露无通道开关。
+ */
 export const MERCHANT_ALERT_TYPES = [
-  { value: 'DISPUTE', label: '争议待审' },
   { value: 'DEVICE_OFFLINE', label: '柜机离线' },
-  { value: 'SALES_LOCKED', label: '柜机停售' },
-  { value: 'LOW_STOCK', label: '低库存' },
-  { value: 'EXPIRY', label: '临期下架' },
-  { value: 'REPLENISHMENT', label: '补货任务' },
-  { value: 'EXCEPTION', label: '识别/故障异常' }
+  { value: 'SALES_LOCKED', label: '柜机停售' }
 ] as const;
 
 /** True when compile-time and/or runtime WeChat subscribe template IDs exist. */

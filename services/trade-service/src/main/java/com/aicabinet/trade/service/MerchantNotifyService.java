@@ -97,6 +97,36 @@ public class MerchantNotifyService {
         return new MerchantNotifyPrefDto(user.getWxMerchantOpenId() != null && !user.getWxMerchantOpenId().isBlank(), enabled);
     }
 
+    /**
+     * 2026-12-09：商户端小程序解绑。
+     * 🔴 MyBatis-Plus updateById 跳 null——清 openId/appId 必须走 wrapper 显式 set(null)
+     * （check:mybatis-null-clear 口径，同 AccountService 匿名化）。
+     * 订阅偏好一并删除（解绑后不应再被 notifyIncident 选中）；notify_log 保留审计。
+     */
+    @Transactional
+    public MerchantNotifyPrefDto unbindWxOpenId(Long userId) {
+        merchantPortalGuard.requireAccess(userId);
+        userInfoRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<UserInfo>lambdaUpdate()
+                .eq(UserInfo::getUserId, userId)
+                .set(UserInfo::getWxMerchantOpenId, null)
+                .set(UserInfo::getWxMerchantAppId, null));
+        subscribePrefRepository.delete(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<MerchantSubscribePref>lambdaQuery()
+                        .eq(MerchantSubscribePref::getUserId, userId));
+        return new MerchantNotifyPrefDto(false, java.util.List.of());
+    }
+
+    /** 2026-12-09：服务号通知解绑——清公众号 openId/appId/boundAt，站内订阅偏好不动。 */
+    @Transactional
+    public void unbindOfficialAccount(Long userId) {
+        merchantPortalGuard.requireAccess(userId);
+        userInfoRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<UserInfo>lambdaUpdate()
+                .eq(UserInfo::getUserId, userId)
+                .set(UserInfo::getWxOfficialOpenId, null)
+                .set(UserInfo::getWxOfficialAppId, null)
+                .set(UserInfo::getWxOfficialBoundAt, null));
+    }
+
     /** code2Session 在事务外；落库走短事务。 */
     public MerchantNotifyPrefDto bindWxOpenId(Long userId, String wxCode) {
         merchantPortalGuard.requireAccess(userId);
