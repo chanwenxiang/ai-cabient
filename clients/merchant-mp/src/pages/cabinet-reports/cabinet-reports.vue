@@ -8,11 +8,6 @@
       @change="onPeriodTab"
     />
     <view class="page-body">
-      <view class="intro">
-        <text class="intro-desc"
-          >按货柜看近一段日子卖了哪些商品、毛利多少。对账或报税需要时可以导出。</text
-        >
-      </view>
       <view class="period-card">
         <picker
           v-if="cabinetPickerLabels.length"
@@ -33,17 +28,6 @@
       <view v-else class="card">
         <view class="section-head">
           <text class="section-title">销售明细</text>
-        </view>
-        <view class="report-dims">
-          <text
-            v-for="d in reportDims"
-            role="button"
-            :key="d.value"
-            class="aux-link"
-            :class="{ active: reportDim === d.value }"
-            @click="changeReportDim(d.value)"
-            >{{ d.label }}</text
-          >
         </view>
         <!-- 2026-12-09：图表只在 ≥2 个维度时出现——单条横条占满整块且中间大片留白，
              信息量为零（金额明细里已有）。高度按条数自适应，不再写死 420rpx。 -->
@@ -160,11 +144,6 @@ const exporting = ref(false);
 const reportLoading = ref(false);
 const deviceReports = ref<OpenApiMerchantDeviceReportDto[]>([]);
 const selectedDeviceId = ref('');
-const reportDims = [
-  { value: 'PRODUCT', label: '商品' },
-  { value: 'MARGIN', label: '毛利' }
-];
-const reportDim = ref('PRODUCT');
 const salesRows = ref<OpenApiSalesReportRowDto[]>([]);
 const chartsEnabled = ref(false);
 const chartMetric = ref<SalesChartMetric>('revenue');
@@ -236,8 +215,10 @@ async function loadSalesReports() {
   salesError.value = '';
   try {
     const { fromDate, toDate } = reportDateRange(days.value);
+    // 2026-12-09：维度固定按商品（PRODUCT）。后端 MARGIN 仅换排序（按毛利），
+    // 行集与数字完全相同——真机确认「两个按钮显示一样」，故移除切换。
     const rows = await merchantApi.salesReports(
-      reportDim.value,
+      'PRODUCT',
       fromDate,
       toDate,
       selectedDeviceId.value || undefined
@@ -285,12 +266,6 @@ function onCabinetPick(e: { detail?: { value?: string | number } }) {
   void loadSalesReports();
 }
 
-function changeReportDim(value: string) {
-  if (reportDim.value === value) return;
-  reportDim.value = value;
-  void loadSalesReports();
-}
-
 function changeDays(value: number) {
   if (days.value === value) return;
   days.value = value;
@@ -310,7 +285,7 @@ function onExport() {
   }
   exporting.value = true;
   const { fromDate, toDate } = reportDateRange(days.value);
-  downloadAuthedFile(merchantApi.exportSalesReportsUrl(reportDim.value, fromDate, toDate))
+  downloadAuthedFile(merchantApi.exportSalesReportsUrl('PRODUCT', fromDate, toDate))
     .then(async (tempFilePath) => {
       await openExportedFile(tempFilePath, `sales-reports-${days.value}d.csv`);
       showSuccess('导出成功');
