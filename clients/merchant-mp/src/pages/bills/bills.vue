@@ -75,6 +75,16 @@
           <text class="bill-note-sub"
             >本页为月度净利口径（含退款与流量费）；近 N 天的毛利与商品表现看「经营分析」。</text
           >
+          <!-- 2026-12-09：流量费/租金此前只有汇总数字，看不到逐条扣费依据 -->
+          <view
+            class="bill-note-link"
+            role="button"
+            aria-label="查看费用明细"
+            @click="goSettlementDetail('fee')"
+          >
+            <text>费用明细（租金 / 流量费逐条）</text>
+            <text class="bill-note-chevron">›</text>
+          </view>
         </view>
       </view>
 
@@ -154,6 +164,11 @@ const loadError = ref('');
 function money(cents?: number | null) {
   const n = Number(cents);
   return fmtMoney(Number.isFinite(n) ? n : 0);
+}
+
+/** 2026-12-09：进入结算明细页（费用 / 调整记录两个 tab）。 */
+function goSettlementDetail(tab: 'fee' | 'adjust') {
+  uni.navigateTo({ url: `/pages/settlement-detail/settlement-detail?tab=${tab}` });
 }
 
 function onMonthChange(e: { detail: { value: string } }) {
@@ -416,5 +431,19 @@ onPullDownRefresh(async () => {
   font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.bill-note-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--gap-xs);
+  padding: var(--gap-xs) 0;
+  font-size: var(--font-size-sm);
+  color: var(--brand);
+}
+.bill-note-chevron {
+  font-size: var(--font-size-lg);
+  color: var(--text-subtle);
 }
 </style>

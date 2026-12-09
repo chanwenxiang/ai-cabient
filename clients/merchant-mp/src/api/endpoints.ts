@@ -74,6 +74,9 @@ export const MerchantEndpoints = {
   settlementsOverview: `${API_PREFIX}/merchant/settlements/overview`,
   settlementsDaily: (from: string, to: string) =>
     `${API_PREFIX}/merchant/settlements/daily?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+  // 2026-12-09：费用明细（租金/流量费逐条）与月结调整记录——此前对商户不可见
+  settlementFeeLedgers: () => `${API_PREFIX}/merchant/settlements/fee-ledgers`,
+  settlementAdjustments: () => `${API_PREFIX}/merchant/settlements/adjustments`,
   settlementsBatches: (from: string, to: string) =>
     `${API_PREFIX}/merchant/settlements/batches?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   /** 商户月度结算单（V330，CB-020）：from/to 为 yyyy-MM 可省略，后端默认近 12 个月 */

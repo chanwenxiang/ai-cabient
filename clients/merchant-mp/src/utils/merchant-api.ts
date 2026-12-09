@@ -1131,6 +1131,35 @@ export const merchantApi = {
     request<{ count: number }>(MerchantEndpoints.notificationsUnreadCount),
   markNotificationRead: (id: number) =>
     request<void>(MerchantEndpoints.notificationRead(id), 'POST'),
+  /** 费用明细（租金/流量费逐条，只读最近 200 条）。 */
+  settlementFeeLedgers: (params?: { status?: string; feeType?: string }) =>
+    request<
+      {
+        ledgerId?: number;
+        feeDate?: string;
+        feeType?: string;
+        amountCents?: number;
+        status?: string;
+        settledAt?: string;
+        remark?: string;
+      }[]
+    >(withQuery(MerchantEndpoints.settlementFeeLedgers(), params || {})),
+  /** 月结调整记录（只读，商户可核对结算金额变动原因）。 */
+  settlementAdjustments: (params?: { fromMonth?: string; toMonth?: string }) =>
+    request<
+      {
+        adjustmentNo?: string;
+        billNo?: string;
+        periodMonth?: string;
+        sourceType?: string;
+        merchantDeltaCents?: number;
+        reason?: string;
+        status?: string;
+        createdAt?: string;
+        reviewedAt?: string;
+        reviewRemark?: string;
+      }[]
+    >(withQuery(MerchantEndpoints.settlementAdjustments(), params || {})),
   satelliteWarehouse: () =>
     request<{
       warehouseId: string;

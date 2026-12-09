@@ -1,0 +1,173 @@
+<template>
+  <view class="page">
+    <app-nav-bar title="结算明细" home-url="/pages/home/home" />
+    <app-underline-tabs layout="auto" :items="tabs" :value="tab" @change="switchTab" />
+    <view class="page-body">
+      <!-- 2026-12-09：账单只给流量费汇总、结算页看不到调整单——商户被扣钱无从核对。
+           本页承载两处明细：费用逐条（租金/流量费）与月结调整记录（只读）。 -->
+      <view v-if="tab === 'fee'" class="filter-row">
+        <text
+          v-for="f in feeFilters"
+          :key="f.value"
+          role="button"
+          class="aux-link"
+          :class="{ active: feeStatus === f.value }"
+          :aria-label="'筛选' + f.label"
+          @click="setFeeStatus(f.value)"
+          >{{ f.label }}</text
+        >
+      </view>
+
+      <list-skeleton
+        v-if="loading && !rows.length"
+        :rows="4"
+        :label="tab === 'fee' ? '费用' : '调整'"
+      />
+      <error-state v-else-if="error && !rows.length" :title="error" @retry="() => load()" />
+      <empty-state
+        v-else-if="!rows.length"
+        :title="tab === 'fee' ? '暂无费用记录' : '暂无调整记录'"
+        :hint="
+          tab === 'fee'
+            ? '租金、流量费按日扣记，结算后标记为已结清'
+            : '月结金额有调整时会出现在这里'
+        "
+      />
+
+      <view v-else>
+        <!-- 费用明细 -->
+        <template v-if="tab === 'fee'">
+          <view v-for="row in fees" :key="'fee-' + row.ledgerId" class="card item">
+            <view class="head">
+              <text class="tag" :class="row.status === 'SETTLED' ? 'done' : 'pending'">{{
+                row.status === 'SETTLED' ? '已结清' : '待结清'
+              }}</text>
+              <text class="time">{{ row.feeDate || '' }}</text>
+            </view>
+            <view class="amount-row">
+              <text class="type">{{ feeTypeLabel(row.feeType) }}</text>
+              <text class="amount">{{ money(row.amountCents) }}</text>
+            </view>
+            <text v-if="row.remark" class="meta">{{ row.remark }}</text>
+          </view>
+        </template>
+
+        <!-- 月结调整 -->
+        <template v-else>
+          <view v-for="row in adjustments" :key="'adj-' + row.adjustmentNo" class="card item">
+            <view class="head">
+              <text class="tag" :class="adjStatusClass(row.status)">{{
+                adjStatusLabel(row.status)
+              }}</text>
+              <text class="time">{{ row.periodMonth || '' }}</text>
+            </view>
+            <view class="amount-row">
+              <text class="type">{{ row.adjustmentNo || '' }}</text>
+              <text class="amount" :class="{ neg: Number(row.merchantDeltaCents || 0) < 0 }">{{
+                signedMoney(row.merchantDeltaCents)
+              }}</text>
+            </view>
+            <text v-if="row.reason" class="meta">原因：{{ row.reason }}</text>
+            <text v-if="row.reviewRemark" class="meta">审批意见：{{ row.reviewRemark }}</text>
+          </view>
+        </template>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
+import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
+import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
+import ErrorState from '@aicabinet/shared-uni/components/error-state.vue';
+import ListSkeleton from '@aicabinet/shared-uni/components/list-skeleton.vue';
+import { hasPerm, merchantApi } from '@/utils/merchant-api';
+import { useMerchantMe } from '@/composables/useMerchantMe';
+import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
+
+type FeeRow = Awaited<ReturnType<typeof merchantApi.settlementFeeLedgers>>[number];
+type AdjustRow = Awaited<ReturnType<typeof merchantApi.settlementAdjustments>>[number];
+
+const { me } = useMerchantMe();
+const tabs = [
+  { key: 'fee', label: '费用明细' },
+  { key: 'adjust', label: '调整记录' }
+];
+const feeFilters = [
+  { value: '', label: '全部' },
+  { value: 'PENDING', label: '待结清' },
+  { value: 'SETTLED', label: '已结清' }
+];
+
+const tab = ref<'fee' | 'adjust'>('fee');
+const feeStatus = ref('');
+const loading = ref(true);
+const error = ref('');
+const fees = ref<FeeRow[]>([]);
+const adjustments = ref<AdjustRow[]>([]);
+const rows = computed<Array<FeeRow | AdjustRow>>(() =>
+  tab.value === 'fee' ? fees.value : adjustments.value
+);
+
+const money = (cents?: number) => fmtMoney(Number(cents || 0));
+const signedMoney = (cents?: number) => {
+  const v = Number(cents || 0);
+  return `${v >= 0 ? '+' : ''}${fmtMoney(v)}`;
+};
+const feeTypeLabel = (type?: string) =>
+  type === 'REN' ? '租金' : type === 'DATA' ? '流量费' : type || '费用';
+const adjStatusLabel = (status?: string) =>
+  status === 'APPROVED' ? '已通过' : status === 'REJECTED' ? '已驳回' : '待审批';
+const adjStatusClass = (status?: string) =>
+  status === 'APPROVED' ? 'done' : status === 'REJECTED' ? 'rejected' : 'pending';
+
+function switchTab(key: string) {
+  if (tab.value === key) return;
+  tab.value = key === 'adjust' ? 'adjust' : 'fee';
+  void load();
+}
+
+function setFeeStatus(value: string) {
+  if (feeStatus.value === value) return;
+  feeStatus.value = value;
+  void load();
+}
+
+async function load() {
+  if (!hasPerm(me.value, 'merchant:settlements:view')) {
+    error.value = '当前账号无结算查看权限';
+    loading.value = false;
+    return;
+  }
+  loading.value = true;
+  error.value = '';
+  try {
+    if (tab.value === 'fee') {
+      fees.value = await merchantApi.settlementFeeLedgers(
+        feeStatus.value ? { status: feeStatus.value } : undefined
+      );
+    } else {
+      adjustments.value = await merchantApi.settlementAdjustments();
+    }
+  } catch (e) {
+    error.value = isRetriableMpTransportError(e)
+      ? '网络异常，请稍后重试'
+      : e instanceof Error
+        ? e.message
+        : loadingLabel('明细') + '失败';
+  } finally {
+    loading.value = false;
+  }
+}
+
+onLoad((query) => {
+  if (query?.tab === 'adjust') tab.value = 'adjust';
+  void load();
+});
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
+</script>
+
+<style scoped src="./settlement-detail.page.css"></style>

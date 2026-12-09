@@ -228,6 +228,89 @@ public class MerchantFinanceService {
                 buildProfitSharingStatus(), recentFailures);
     }
 
+    /**
+     * 商户端费用明细（2026-12-09）：账单里只有流量费汇总，商户被扣费无从核对。
+     * 范围口径同结算（BIZ 功能包内的商户），只读最近 200 条。
+     */
+    @Transactional(readOnly = true)
+    public List<com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto> listFeeLedgers(
+            Long userId, String status, String feeType) {
+        permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
+        merchantPortalGuard.requireAccess(userId);
+        Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
+                userId, MerchantFeaturePacks.BIZ);
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            return List.of();
+        }
+        return feeLedgerRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                        .<com.aicabinet.trade.domain.MerchantFeeLedger>lambdaQuery()
+                        .in(com.aicabinet.trade.domain.MerchantFeeLedger::getMerchantId, merchantIds)
+                        .eq(status != null && !status.isBlank(),
+                                com.aicabinet.trade.domain.MerchantFeeLedger::getStatus, status)
+                        .eq(feeType != null && !feeType.isBlank(),
+                                com.aicabinet.trade.domain.MerchantFeeLedger::getFeeType, feeType)
+                        .orderByDesc(com.aicabinet.trade.domain.MerchantFeeLedger::getFeeDate)
+                        .orderByDesc(com.aicabinet.trade.domain.MerchantFeeLedger::getLedgerId)
+                        .last("limit 200"))
+                .stream()
+                .map(l -> new com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto(
+                        l.getLedgerId(), l.getFeeDate(), l.getFeeType(),
+                        l.getAmountCents() == null ? 0L : l.getAmountCents(),
+                        l.getStatus(), l.getSettledAt(), l.getRemark()))
+                .toList();
+    }
+
+    /**
+     * 商户端月结调整记录（2026-12-09）：调整单改变结算金额却对商户不可见，
+     * 金额对不上时无从核对。只暴露商户可理解字段，不含运营账号。
+     */
+    @Transactional(readOnly = true)
+    public List<com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto> listSettlementAdjustments(
+            Long userId, String fromMonth, String toMonth) {
+        permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
+        merchantPortalGuard.requireAccess(userId);
+        Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
+                userId, MerchantFeaturePacks.BIZ);
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            return List.of();
+        }
+        java.time.LocalDate from = parseMonthOrNull(fromMonth);
+        java.time.LocalDate to = parseMonthOrNull(toMonth);
+        return settlementBillAdjustmentRepository.selectList(
+                        com.baomidou.mybatisplus.core.toolkit.Wrappers
+                                .<com.aicabinet.trade.domain.MerchantSettlementBillAdjustment>lambdaQuery()
+                                .in(com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getMerchantId,
+                                        merchantIds)
+                                .ge(from != null,
+                                        com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getPeriodMonth,
+                                        from)
+                                .le(to != null,
+                                        com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getPeriodMonth,
+                                        to)
+                                .orderByDesc(
+                                        com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getCreatedAt)
+                                .last("limit 200"))
+                .stream()
+                .map(a -> new com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto(
+                        a.getAdjustmentNo(), a.getBillNo(), a.getPeriodMonth(), a.getSourceType(),
+                        a.getMerchantDeltaCents(), a.getReason(), a.getStatus(),
+                        a.getCreatedAt(), a.getReviewedAt(), a.getReviewRemark()))
+                .toList();
+    }
+
+    /** 月份入参容错：接受 yyyy-MM 或 yyyy-MM-dd，非法返回 null（= 不过滤）。 */
+    private static java.time.LocalDate parseMonthOrNull(String month) {
+        if (month == null || month.isBlank()) {
+            return null;
+        }
+        String v = month.trim();
+        try {
+            return v.length() <= 7 ? java.time.LocalDate.parse(v + "-01") : java.time.LocalDate.parse(v);
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<MerchantDailySettlementDto> listDailySettlements(Long userId, String fromDate, String toDate) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);

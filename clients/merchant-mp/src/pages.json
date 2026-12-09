@@ -236,6 +236,19 @@
       ]
     },
     {
+      "root": "pages/settlement-detail",
+      "pages": [
+        {
+          "path": "settlement-detail",
+          "style": {
+            "enablePullDownRefresh": true,
+            "navigationBarTitleText": "结算明细",
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/bills",
       "pages": [
         {

@@ -515,6 +515,27 @@ public class MerchantPortalController {
         return ApiResponse.ok(support.merchantFinanceService().getSettlementOverview(userId(request)));
     }
 
+    /** 2026-12-09：费用明细（租金/流量费逐条）——此前商户只看得到月度汇总数字。 */
+    @RequiresPermissions("merchant:settlements:view")
+    @GetMapping("/settlements/fee-ledgers")
+    public ApiResponse<List<com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto>> settlementFeeLedgers(
+            HttpServletRequest request,
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "feeType", required = false) String feeType) {
+        return ApiResponse.ok(support.merchantFinanceService().listFeeLedgers(userId(request), status, feeType));
+    }
+
+    /** 2026-12-09：月结调整记录——调整单改变结算金额却此前对商户不可见。 */
+    @RequiresPermissions("merchant:settlements:view")
+    @GetMapping("/settlements/adjustments")
+    public ApiResponse<List<com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto>>
+            settlementAdjustments(HttpServletRequest request,
+                    @RequestParam(name = "fromMonth", required = false) String fromMonth,
+                    @RequestParam(name = "toMonth", required = false) String toMonth) {
+        return ApiResponse.ok(support.merchantFinanceService()
+                .listSettlementAdjustments(userId(request), fromMonth, toMonth));
+    }
+
     @RequiresPermissions("merchant:settlements:view")
     @GetMapping("/settlements/daily")
     public ApiResponse<List<MerchantDailySettlementDto>> dailySettlements(

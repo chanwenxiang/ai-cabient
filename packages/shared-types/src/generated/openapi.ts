@@ -5598,6 +5598,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/notify/wx-unbind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["notifyWxUnbind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/notify/wx-bind": {
         parameters: {
             query?: never;
@@ -5608,22 +5624,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["notifyWxBind"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/merchant/notify/notifyWxUnbind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["notifyWxUnbind"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5646,6 +5646,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/notify/official-account/unbind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["officialAccountUnbind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/notify/official-account/bind-ticket": {
         parameters: {
             query?: never;
@@ -5656,22 +5672,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["officialAccountBindTicket"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/merchant/notify/officialAccountUnbind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["officialAccountUnbind"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5880,6 +5880,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["markAllRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/member/notifications/official-account/unbind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["consumerOfficialAccountUnbind"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10181,6 +10197,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/settlements/fee-ledgers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["settlementFeeLedgers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/settlements/export": {
         parameters: {
             query?: never;
@@ -10237,6 +10269,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["settlementBatchDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/settlements/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["settlementAdjustments"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11199,22 +11247,6 @@ export interface paths {
         get: operations["unreadCount_1"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/member/notifications/official-account/unbind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["consumerOfficialAccountUnbind"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16483,9 +16515,6 @@ export interface components {
             oldPassword: string;
             newPassword: string;
         };
-        MerchantWxBindRequest: {
-            code?: string;
-        };
         ApiResponseMerchantNotifyPrefDto: {
             /** Format: int32 */
             code?: number;
@@ -16495,6 +16524,9 @@ export interface components {
         MerchantNotifyPrefDto: {
             wxBound?: boolean;
             enabledAlertTypes?: string[];
+        };
+        MerchantWxBindRequest: {
+            code?: string;
         };
         MerchantSubscribeRequest: {
             alertTypes?: string[];
@@ -20604,6 +20636,25 @@ export interface components {
             profitCents?: number;
             days?: components["schemas"]["MerchantBillDayDto"][];
         };
+        ApiResponseListMerchantFeeLedgerItemDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantFeeLedgerItemDto"][];
+        };
+        MerchantFeeLedgerItemDto: {
+            /** Format: int64 */
+            ledgerId?: number;
+            /** Format: date */
+            feeDate?: string;
+            feeType?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            status?: string;
+            /** Format: date-time */
+            settledAt?: string;
+            remark?: string;
+        };
         ApiResponseListMerchantDailySettlementDto: {
             /** Format: int32 */
             code?: number;
@@ -20663,6 +20714,28 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RevenueSplitDto"][];
         };
+        ApiResponseListMerchantSettlementAdjustmentItemDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantSettlementAdjustmentItemDto"][];
+        };
+        MerchantSettlementAdjustmentItemDto: {
+            adjustmentNo?: string;
+            billNo?: string;
+            /** Format: date */
+            periodMonth?: string;
+            sourceType?: string;
+            /** Format: int64 */
+            merchantDeltaCents?: number;
+            reason?: string;
+            status?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            reviewRemark?: string;
+        };
         ApiResponseListSupplierDto: {
             /** Format: int32 */
             code?: number;
@@ -20683,12 +20756,8 @@ export interface components {
             /** Format: int32 */
             basePriceCents?: number;
             imageUrl?: string;
-            /** 计量单位（件/支/袋…） */
             unit?: string;
-            /**
-             * Format: int32
-             * @description 每件支数（CB-061）；1=散装
-             */
+            /** Format: int32 */
             packQty?: number;
         };
         ApiResponseListPurchaseOrderDto: {
@@ -32180,6 +32249,26 @@ export interface operations {
             };
         };
     };
+    notifyWxUnbind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
+                };
+            };
+        };
+    };
     notifyWxBind: {
         parameters: {
             query?: never;
@@ -32204,63 +32293,6 @@ export interface operations {
             };
         };
     };
-    notifyWxUnbind: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
-                };
-            };
-        };
-    };
-    consumerOfficialAccountUnbind: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResponseVoid"];
-                };
-            };
-        };
-    };
-    officialAccountUnbind: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResponseVoid"];
-                };
-            };
-        };
-    };
     notifySubscribe: {
         parameters: {
             query?: never;
@@ -32281,6 +32313,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
+                };
+            };
+        };
+    };
+    officialAccountUnbind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
         };
@@ -32603,6 +32655,26 @@ export interface operations {
         };
     };
     markAllRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
+    consumerOfficialAccountUnbind: {
         parameters: {
             query?: never;
             header?: never;
@@ -38917,6 +38989,29 @@ export interface operations {
             };
         };
     };
+    settlementFeeLedgers: {
+        parameters: {
+            query?: {
+                status?: string;
+                feeType?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListMerchantFeeLedgerItemDto"];
+                };
+            };
+        };
+    };
     exportSettlements: {
         parameters: {
             query?: {
@@ -39004,6 +39099,29 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseListRevenueSplitDto"];
+                };
+            };
+        };
+    };
+    settlementAdjustments: {
+        parameters: {
+            query?: {
+                fromMonth?: string;
+                toMonth?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListMerchantSettlementAdjustmentItemDto"];
                 };
             };
         };

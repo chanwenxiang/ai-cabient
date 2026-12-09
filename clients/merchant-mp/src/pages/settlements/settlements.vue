@@ -80,6 +80,16 @@
         <view v-if="Number(summary.failedOrders) > 0" class="fail-strip">
           <text>分账失败 {{ summary.failedOrders }} 笔，请到分账明细核对</text>
         </view>
+        <!-- 2026-12-09：月结调整单会改变结算金额，此前商户端完全看不到，金额对不上无从核对 -->
+        <view
+          class="detail-entry"
+          role="button"
+          aria-label="查看月结调整记录"
+          @click="goSettlementDetail('adjust')"
+        >
+          <text>月结调整记录</text>
+          <text class="detail-chevron">›</text>
+        </view>
       </view>
 
       <view class="section">
@@ -381,6 +391,11 @@ const rangeTabs = [
   { key: '7d', label: '近7天' },
   { key: 'month', label: '本月' }
 ];
+
+/** 2026-12-09：进入结算明细页（费用 / 调整记录两个 tab）。 */
+function goSettlementDetail(tab: 'fee' | 'adjust') {
+  uni.navigateTo({ url: `/pages/settlement-detail/settlement-detail?tab=${tab}` });
+}
 
 function onRangeTab(key: string) {
   if (key === '7d' || key === 'month') applyRangePreset(key);
@@ -787,5 +802,20 @@ function onExport() {
 .page-body {
   padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
+}
+
+.detail-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--gap-sm);
+  padding: var(--gap-sm) 0;
+  font-size: var(--font-size-sm);
+  color: var(--brand);
+  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+}
+.detail-chevron {
+  font-size: var(--font-size-lg);
+  color: var(--text-subtle);
 }
 </style>

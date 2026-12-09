@@ -1,0 +1,91 @@
+/* 结算明细（费用 / 调整记录）——2026-12-09 新增 */
+.page {
+  min-height: 100vh;
+  background: var(--page-bg, #f5f7fa);
+}
+.page-body {
+  padding: var(--gap-sm) var(--gap-md) var(--gap-lg);
+}
+.filter-row {
+  display: flex;
+  gap: var(--gap-xs);
+  margin-bottom: var(--gap-sm);
+}
+/* 视觉小、热区够（触控棘轮口径：伪元素扩到 88rpx 短边） */
+.aux-link {
+  position: relative;
+  padding: var(--gap-xs) var(--gap-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  border-radius: var(--radius-tag);
+  background: var(--card-bg, #ffffff);
+}
+.aux-link::after {
+  content: '';
+  position: absolute;
+  inset: -20rpx 0;
+}
+.aux-link.active {
+  color: var(--brand);
+  font-weight: 600;
+  background: var(--brand-soft);
+}
+.item {
+  margin-bottom: var(--gap-sm);
+  padding: var(--gap-sm) var(--gap-md);
+  background: var(--card-bg, #ffffff);
+  border-radius: var(--radius-panel);
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tag {
+  padding: 2rpx var(--gap-xs);
+  border-radius: var(--radius-tag);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+.tag.done {
+  color: var(--color-pos, #0d9488);
+  background: var(--brand-soft);
+}
+.tag.pending {
+  color: var(--color-warn, #b45309);
+  background: var(--color-warn-soft, #fef3c7);
+}
+.tag.rejected {
+  color: var(--color-neg, #b91c1c);
+  background: var(--color-neg-soft, #fee2e2);
+}
+.time {
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
+}
+.amount-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: var(--gap-xs);
+}
+.type {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary, #0f172a);
+}
+.amount {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--text-primary, #0f172a);
+}
+.amount.neg {
+  color: var(--color-neg, #b91c1c);
+}
+.meta {
+  display: block;
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
