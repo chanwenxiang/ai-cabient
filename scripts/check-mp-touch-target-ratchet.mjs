@@ -74,7 +74,9 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 外层 .landing-mine-hit 显式 88×88 可验，内层 76rpx 纯视觉不可点 ⇒ 不可验项 -1。
 // 266→265（2026-12-08）：订单页底部「故障报修/帮助与客服」两个大 pill 按钮改为
 // 首页同款一行小字辅助链接（用户拍板），pill 形态的两个不可验项随 DOM 删除消失。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 265;
+// 265→263（2026-12-09）：d62a685d 订单详情删冗余客服双行入口 + 操作按钮区解耦客服配置——
+// 「客服电话: xxx」行与「在线客服」按钮两个不可验项随 DOM 删除消失（门禁实测 263）。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 263;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：
