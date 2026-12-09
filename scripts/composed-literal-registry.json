@@ -164,6 +164,14 @@
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/AlertChannelGuard.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "仅展示文案：告警渠道全空时 String.join(\"、\", status.missing()) 拼站内异常描述（ExceptionReport message），全仓无「、」解析读侧，无写读往返"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelFileParser.java",
       "sep": "、",
       "kind": "writer",
