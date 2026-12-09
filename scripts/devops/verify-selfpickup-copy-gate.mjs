@@ -314,8 +314,9 @@ const INJECTS = [
   {
     name: '左侧仓储菜单分组被删',
     file: F.sidebar,
-    from: "{ key: 'warehouse', label: '仓储', icon: House },",
-    to: "{ key: 'warehouse-hidden', label: '仓储', icon: House },",
+    // 2026-12-09 CB-085：仓储+履约仓储合并为「仓储履约」，注入锚点同步
+    from: "{ key: 'warehouse', label: '仓储履约', icon: House },",
+    to: "{ key: 'warehouse-hidden', label: '仓储履约', icon: House },",
     expect: '左侧仓储菜单分组被删掉了'
   },
   {
