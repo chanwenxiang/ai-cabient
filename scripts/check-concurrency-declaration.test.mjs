@@ -186,5 +186,36 @@ const WRITE_METHOD = `    public void updateStock(String deviceId) {
   check('多行签名方法带锚点=绿', good.problems.length === 0, good.problems.join('|'));
 }
 
+// 12) 2026-12-10：LOCK_RE 白名单改模式匹配后的回归 + 防误匹配
+//     （旧硬编码白名单只认 runWithLock/runWithDeviceLotLock，漏掉 25+ 个同族包装与
+//      findByIdForUpdate 悲观锁原语，WarehouseTransferService#doReceive 双层锁被误判）
+{
+  // 正例：runWithXxxLock 同族包装（任意变体）——锁与写操作须同处被触碰的方法体内
+  const withTransferLock = `class X {\n    public void updateStock(String deviceId) {\n        return runWithTransferLock(transferId, () -> {\n            inventoryMapper.save(lot);\n        });\n    }\n}`;
+  const r1 = judge([
+    { file: 'X.java', content: withTransferLock, changedRanges: [{ start: 2, end: 5 }] }
+  ]);
+  check('runWithXxxLock 同族包装=绿', r1.problems.length === 0, r1.problems.join('|'));
+
+  // 正例：SELECT ... FOR UPDATE 悲观锁原语
+  const withForUpdate = `class X {\n    public void updateStock(String deviceId) {\n        WarehouseTransferOrder order = requireOrderForUpdate(transferId);\n        inventoryMapper.save(lot);\n    }\n}`;
+  const r2 = judge([
+    { file: 'X.java', content: withForUpdate, changedRanges: [{ start: 2, end: 5 }] }
+  ]);
+  check('ForUpdate 悲观锁原语=绿', r2.problems.length === 0, r2.problems.join('|'));
+
+  // 负例：非 runWith 前缀的 Lock 词不得算锁证据（防放宽后误放真问题）
+  const fakeLock = `class X {\n    public void updateStock(String deviceId) {\n        LockInfo info = getLockStatus(deviceId);\n        inventoryMapper.save(lot);\n    }\n}`;
+  const r3 = judge([{ file: 'X.java', content: fakeLock, changedRanges: [{ start: 2, end: 5 }] }]);
+  check('非 runWith 前缀的 Lock 词不算锁=红', r3.problems.length === 1, r3.problems.join('|'));
+
+  // 负例：只 unlock 不算加锁（避开旧白名单 `distributedLock` 的固有误匹配，专注测 unlock）
+  const onlyUnlock = `class X {\n    public void updateStock(String deviceId) {\n        inventoryMapper.save(lot);\n        lockService.unlock(key);\n    }\n}`;
+  const r4 = judge([
+    { file: 'X.java', content: onlyUnlock, changedRanges: [{ start: 2, end: 5 }] }
+  ]);
+  check('只 unlock 不算加锁=红', r4.problems.length === 1, r4.problems.join('|'));
+}
+
 console.log(`\n[check-concurrency-declaration.test] ${pass} 通过 / ${fail} 失败`);
 if (fail > 0) process.exit(1);
