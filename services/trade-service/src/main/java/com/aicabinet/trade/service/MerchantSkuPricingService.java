@@ -220,11 +220,11 @@ public class MerchantSkuPricingService {
         }
         Set<String> deviceIds = devices.stream().map(DeviceInfo::getDeviceId).collect(Collectors.toSet());
         Map<String, String> deviceNames = devices.stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
         Map<String, Map<String, DeviceSkuPrice>> overrideByDevice = priceRepository.findByIdDeviceIdIn(deviceIds)
                 .stream()
                 .collect(Collectors.groupingBy(p -> p.getId().getDeviceId(),
-                        Collectors.toMap(p -> p.getId().getSkuId(), p -> p, (a, b) -> a)));
+                        Collectors.toMap(p -> p.getId().getSkuId(), p -> p, (a, b) -> a, java.util.HashMap::new)));
 
         List<MerchantSkuPricingDto> rows = new ArrayList<>();
         for (String devId : deviceIds) {
@@ -247,7 +247,7 @@ public class MerchantSkuPricingService {
         }
         Map<String, SkuCatalog> skuMap = skuCatalogRepository.findAllById(skuIds).stream()
                 .filter(SkuOnShelf::isOnShelf)
-                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s));
+                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
         Map<String, Integer> qtyBySku = resolveSellableQtyBySku(deviceId, invRows, skuIds);
         Map<String, DeviceSkuPrice> overrides = overrideByDevice.getOrDefault(deviceId, Map.of());
         List<MerchantSkuPricingDto> rows = new ArrayList<>();

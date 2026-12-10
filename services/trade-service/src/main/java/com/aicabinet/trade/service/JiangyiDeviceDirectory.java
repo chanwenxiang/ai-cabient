@@ -76,13 +76,13 @@ public class JiangyiDeviceDirectory {
     /** 批量取厂商 SN（设备列表展示用：一次 IN 查询，避免逐台 selectById 的 N+1）。 */
     public Map<String, String> deviceSnByDeviceIds(Collection<String> deviceIds) {
         if (deviceIds == null || deviceIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return jiangyiDeviceMapper.selectList(Wrappers.<JiangyiDevice>lambdaQuery()
                         .in(JiangyiDevice::getDeviceId, deviceIds))
                 .stream()
                 .filter(d -> d.getDeviceSn() != null)
-                .collect(Collectors.toMap(JiangyiDevice::getDeviceId, JiangyiDevice::getDeviceSn));
+                .collect(Collectors.toMap(JiangyiDevice::getDeviceId, JiangyiDevice::getDeviceSn, (a, b) -> a, java.util.HashMap::new));
     }
 
     /** 按 SN 查设备（gateway token 签发前校验主体）。 */

@@ -50,7 +50,7 @@ public class SettlementConfidenceService {
                 .distinct()
                 .toList();
         Map<String, SkuCatalog> skus = skuCatalogRepository.findAllById(skuIds).stream()
-                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s));
+                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
 
         boolean hasMediumBand = false;
         for (RecognizedItem item : recognition.items()) {

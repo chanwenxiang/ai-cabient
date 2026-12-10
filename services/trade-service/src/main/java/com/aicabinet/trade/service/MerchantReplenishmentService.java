@@ -152,7 +152,7 @@ public class MerchantReplenishmentService {
                             .in(SkuCatalog::getSkuId,
                                     suggestions.stream().map(ReplenishmentSuggestDto::skuId).toList()))
                     .stream()
-                    .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a));
+                    .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
             List<MerchantPrepPreviewItemDto> items = suggestions.stream()
                     .map(s -> {
                         SkuCatalog catalog = catalogBySku.get(s.skuId());

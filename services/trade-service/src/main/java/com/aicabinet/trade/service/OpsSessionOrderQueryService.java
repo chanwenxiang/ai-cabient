@@ -511,7 +511,7 @@ public class OpsSessionOrderQueryService {
      */
     private Map<String, List<CabinetOrderLine>> loadOrderLinesByOrderIds(List<String> orderIds) {
         if (orderIds == null || orderIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return orderLineRepository.findByOrderIds(orderIds).stream()
                 .collect(Collectors.groupingBy(CabinetOrderLine::getOrderId,
@@ -562,11 +562,11 @@ public class OpsSessionOrderQueryService {
 
     private Map<String, String> loadSplitStatusByOrderIds(List<String> orderIds) {
         if (orderIds == null || orderIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return splitRepository.findByOrderIdIn(orderIds).stream()
                 .filter(s -> s.getOrderId() != null && s.getStatus() != null && !s.getStatus().isBlank())
-                .collect(Collectors.toMap(OrderRevenueSplit::getOrderId, OrderRevenueSplit::getStatus, (a, b) -> a));
+                .collect(Collectors.toMap(OrderRevenueSplit::getOrderId, OrderRevenueSplit::getStatus, (a, b) -> a, java.util.HashMap::new));
     }
 
     /** 优先订单上的渠道流水号；空则回退支付操作上的网关单号。 */

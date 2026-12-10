@@ -120,7 +120,7 @@ public class MerchantFinanceService {
                 .collect(Collectors.groupingBy(CabinetOrderLine::getOrderId));
         Map<String, String> splitStatusByOrder = splitRepository.findByOrderIdIn(orderIds).stream()
                 .filter(s -> s.getOrderId() != null && s.getStatus() != null && !s.getStatus().isBlank())
-                .collect(Collectors.toMap(OrderRevenueSplit::getOrderId, OrderRevenueSplit::getStatus, (a, b) -> a));
+                .collect(Collectors.toMap(OrderRevenueSplit::getOrderId, OrderRevenueSplit::getStatus, (a, b) -> a, java.util.HashMap::new));
         return new PageResult<>(
                 result.getContent().stream()
                         .map(o -> orderViewAssembler.assembleSummary(
@@ -217,7 +217,7 @@ public class MerchantFinanceService {
         long failedCount = splitRepository.countByMerchantIdInAndStatusIn(merchantIds, FAILED_SPLIT_STATUSES);
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         List<RevenueSplitDto> recentFailures = splitRepository
                 .findTop5ByMerchantIdInAndStatusInOrderByCreatedAtDesc(merchantIds, FAILED_SPLIT_STATUSES)
                 .stream()
@@ -526,7 +526,7 @@ public class MerchantFinanceService {
         Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now().toString());
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return splitRepository.aggregateBatchByMerchants(merchantIds, from, to).stream()
                 .map(row -> toBatchSettlement(row, merchantNames))
                 .toList();
@@ -562,7 +562,7 @@ public class MerchantFinanceService {
                 merchantIds, from.atDay(1), to.plusMonths(1).atDay(1));
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return bills.stream()
                 .map(b -> toMonthlyBill(b, merchantNames))
                 .toList();
@@ -611,7 +611,7 @@ public class MerchantFinanceService {
                 userId, MerchantFeaturePacks.BIZ);
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return splitRepository.findByMerchantIdInAndSettlementBatchNoOrderByCreatedAtDesc(
                         merchantIds, batchNo.trim()).stream()
                 .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId())))
@@ -658,7 +658,7 @@ public class MerchantFinanceService {
 
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> allowed.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return new PageResult<>(
                 result.getContent().stream()
                         .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId())))
@@ -680,7 +680,7 @@ public class MerchantFinanceService {
                 resolveSplitRangeStart(fromDate), resolveSplitRangeEnd(toDate), pageable);
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> allowed.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         StringBuilder sb = new StringBuilder(
                 "splitId,orderId,merchantId,merchantName,deviceId,grossCents,platformCents,merchantCents,status,createdAt\n");
         for (OrderRevenueSplit s : page.getContent()) {

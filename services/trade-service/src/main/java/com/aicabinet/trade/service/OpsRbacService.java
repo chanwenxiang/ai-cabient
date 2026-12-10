@@ -663,8 +663,7 @@ public class OpsRbacService {
         StringBuilder roleKeys = new StringBuilder();
         // MA-071：重复 roleId 撞复合主键 500，按 roleId 去重
         java.util.List<OpsRole> distinctRoles = resolved.stream()
-                .collect(java.util.stream.Collectors.toMap(OpsRole::getRoleId, r -> r,
-                        (a, b) -> a, java.util.LinkedHashMap::new))
+                .collect(java.util.stream.Collectors.toMap(OpsRole::getRoleId, r -> r, (a, b) -> a, java.util.LinkedHashMap::new))
                 .values().stream().toList();
         for (OpsRole role : distinctRoles) {
             userRoleRepository.insert(new OpsUserRole(userId, role.getRoleId()));

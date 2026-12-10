@@ -119,7 +119,7 @@ public class SkuSceneLimitService {
     @Transactional(readOnly = true)
     public Map<String, Integer> limitQtyBySku(String scene, Collection<String> skuIds) {
         if (scene == null || scene.isBlank() || skuIds == null || skuIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         List<SkuSceneLimit> rows = limitRepository.selectList(
                 Wrappers.<SkuSceneLimit>lambdaQuery()

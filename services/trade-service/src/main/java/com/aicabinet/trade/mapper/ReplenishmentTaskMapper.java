@@ -81,7 +81,7 @@ public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTa
     /** {@link #selectLatestStatusByDeviceIds} 的 Map → (deviceId, status) 视图。 */
     default Map<String, String> findLatestStatusByDeviceIds(Collection<String> deviceIds) {
         if (deviceIds == null || deviceIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         // 同一毫秒建两条任务时 JOIN 会返回两行，取到哪条都不影响「还在不在进行中」的粗判
         Map<String, String> out = new java.util.LinkedHashMap<>();

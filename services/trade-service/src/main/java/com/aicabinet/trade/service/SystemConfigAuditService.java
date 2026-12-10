@@ -98,7 +98,7 @@ public class SystemConfigAuditService {
                 .distinct()
                 .toList();
         Map<Long, UserInfo> users = userInfoRepository.findByUserIdIn(operatorIds).stream()
-                .collect(Collectors.toMap(UserInfo::getUserId, u -> u));
+                .collect(Collectors.toMap(UserInfo::getUserId, u -> u, (a, b) -> a, java.util.HashMap::new));
         return rows.stream().map(row -> toDto(row, users.get(row.getOperatorId()))).toList();
     }
 

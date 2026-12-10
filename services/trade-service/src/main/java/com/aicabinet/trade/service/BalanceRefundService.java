@@ -940,17 +940,17 @@ public class BalanceRefundService {
 
     private Map<Long, UserInfo> loadUsers(List<BalanceRefundRequest> requests) {
         if (userInfoMapper == null || requests == null || requests.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Set<Long> ids = requests.stream()
                 .flatMap(req -> java.util.stream.Stream.of(req.getUserId(), req.getReviewerId()))
                 .filter(id -> id != null && id > 0)
                 .collect(Collectors.toSet());
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return userInfoMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(UserInfo::getUserId, user -> user));
+                .collect(Collectors.toMap(UserInfo::getUserId, user -> user, (a, b) -> a, java.util.HashMap::new));
     }
 
     private static String userDisplayName(UserInfo user, Long userId) {

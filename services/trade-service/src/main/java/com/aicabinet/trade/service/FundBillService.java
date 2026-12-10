@@ -175,7 +175,7 @@ public class FundBillService {
         }
         List<OrderRevenueSplit> splits = splitMapper.selectList(q);
         Map<String, String> merchantNames = merchantMapper.findAll().stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         Set<LocalDate> locked = marginLockMapper.findByBizDateBetween(from, to).stream()
                 .map(FinanceMarginDailyLock::getBizDate)
                 .collect(Collectors.toSet());
@@ -381,7 +381,7 @@ public class FundBillService {
         // 拉取窗口内分账再展开为账务行（演示规模可接受）
         List<OrderRevenueSplit> splits = splitMapper.selectList(q);
         Map<String, String> merchantNames = merchantMapper.findAll().stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
 
         List<FundLedgerEntryDto> rows = new ArrayList<>();
         for (OrderRevenueSplit s : splits) {
@@ -409,7 +409,7 @@ public class FundBillService {
         Map<String, String> deviceNames = keyword == null || keyword.isBlank()
                 ? Map.of()
                 : deviceInfoMapper.findAllOrderByDeviceIdAsc().stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
         rows = filterLedgerRows(rows, keyword, deviceNames);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
@@ -516,7 +516,7 @@ public class FundBillService {
         LocalDate from = parseDate(fromDate, LocalDate.now(ZONE).minusDays(30));
         LocalDate to = parseDate(toDate, LocalDate.now(ZONE));
         Map<LocalDate, FinanceMarginDailyLock> locked = marginLockMapper.findByBizDateBetween(from, to).stream()
-                .collect(Collectors.toMap(FinanceMarginDailyLock::getBizDate, x -> x, (a, b) -> a));
+                .collect(Collectors.toMap(FinanceMarginDailyLock::getBizDate, x -> x, (a, b) -> a, java.util.HashMap::new));
         List<FinanceMarginLockDto> out = new ArrayList<>();
         for (LocalDate d = to; !d.isBefore(from); d = d.minusDays(1)) {
             FinanceMarginDailyLock lock = locked.get(d);

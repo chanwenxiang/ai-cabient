@@ -118,10 +118,10 @@ public class DeviceValidationService {
                 .distinct()
                 .toList();
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, DeviceInfo> devices = deviceInfoRepository.findAllById(ids).stream()
-                .collect(java.util.stream.Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a));
+                .collect(java.util.stream.Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, java.util.HashMap::new));
         Set<String> busy = sessionRepository.findByDeviceIdInAndStateIn(ids, ACTIVE_SESSION_STATES).stream()
                 .map(ShoppingSession::getDeviceId)
                 .collect(java.util.stream.Collectors.toSet());

@@ -80,7 +80,7 @@ public class DeviceCatalogService {
 
         Map<String, SkuCatalog> skuMap = skuCatalogRepository.findAllById(skuIds).stream()
                 .filter(SkuOnShelf::isOnShelf)
-                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s));
+                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
 
         List<DeviceProductDto> result = new ArrayList<>();
         // 促销策略快照读一次、循环内复用：配置是直读 DB 无缓存的，逐 SKU 读会放大成 N×4 次查库。
@@ -147,7 +147,7 @@ public class DeviceCatalogService {
                 .distinct()
                 .toList();
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         int topN = Math.max(1, Math.min(limit, 10));
 
@@ -178,7 +178,7 @@ public class DeviceCatalogService {
         Map<String, SkuCatalog> skuMap = allSkuIds.isEmpty() ? Map.of()
                 : skuCatalogRepository.findAllById(allSkuIds).stream()
                         .filter(SkuOnShelf::isOnShelf)
-                        .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a));
+                        .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
 
         // 3) 价格策略快照一次读（与 listProducts 同：循环内复用，不逐 SKU 查配置）
         PricingPromoPolicy promoPolicy = skuPricingService.loadPromoPolicy();

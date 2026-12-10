@@ -370,14 +370,14 @@ public class JiangyiMappingReviewService {
                 .map(RebuildRow::textName)
                 .toList();
         if (newTextNames.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, String> matched;
         try {
             matched = modelSyncService.uniqueBarcodeSkuMatches(textUrl, newTextNames);
         } catch (RuntimeException e) {
             log.warn("jiangyi auto-hang match failed, new rows stay manual err={}", e.getMessage());
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Set<String> hungSkuIds = new HashSet<>();
         for (JiangyiClassMapping m : existing) {

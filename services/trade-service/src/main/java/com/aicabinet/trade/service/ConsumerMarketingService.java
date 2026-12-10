@@ -170,7 +170,7 @@ public class ConsumerMarketingService {
         }
         List<Long> activityIds = placements.stream().map(PromotionPlacement::getActivityId).distinct().toList();
         Map<Long, PromotionActivity> activities = activityRepository.findAllById(activityIds).stream()
-                .collect(java.util.stream.Collectors.toMap(PromotionActivity::getActivityId, a -> a));
+                .collect(java.util.stream.Collectors.toMap(PromotionActivity::getActivityId, a -> a, (a, b) -> a, java.util.HashMap::new));
         List<MarketingBannerDto> out = new ArrayList<>();
         for (PromotionPlacement p : placements) {
             if (out.size() >= limit) {
@@ -234,7 +234,7 @@ public class ConsumerMarketingService {
         }
         List<Long> activityIds = placements.stream().map(PromotionPlacement::getActivityId).distinct().toList();
         Map<Long, PromotionActivity> activities = activityRepository.findAllById(activityIds).stream()
-                .collect(java.util.stream.Collectors.toMap(PromotionActivity::getActivityId, a -> a));
+                .collect(java.util.stream.Collectors.toMap(PromotionActivity::getActivityId, a -> a, (a, b) -> a, java.util.HashMap::new));
         List<MarketingPopupDto> out = new ArrayList<>();
         for (PromotionPlacement p : placements) {
             PromotionActivity a = activities.get(p.getActivityId());

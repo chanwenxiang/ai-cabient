@@ -292,7 +292,7 @@ public class DeviceAssetService {
             return List.of();
         }
         Map<String, SkuCatalog> skus = skuCatalogMapper.findAll().stream()
-                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a));
+                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
         List<StockHealthRowDto> rows = new ArrayList<>();
         Map<String, Set<String>> lotSkusByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
@@ -331,7 +331,7 @@ public class DeviceAssetService {
                         || routeCode.equalsIgnoreCase(String.valueOf(d.getRouteCode())))
                 .filter(d -> lifecycleStatus == null || lifecycleStatus.isBlank()
                         || lifecycleStatus.equalsIgnoreCase(normalizeLifecycle(d.getLifecycleStatus())))
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, java.util.HashMap::new));
     }
 
     private void appendInventoryHealthRows(List<StockHealthRowDto> rows,

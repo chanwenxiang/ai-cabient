@@ -220,7 +220,7 @@ public class MerchantService {
         Page<OrderRevenueSplit> result = querySplits(allowed, merchantId, statuses, pageable);
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> allowed == null || allowed.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return new PageResult<>(
                 result.getContent().stream()
                         .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId())))
@@ -243,7 +243,7 @@ public class MerchantService {
         Page<OrderRevenueSplit> page = querySplits(allowed, merchantId, statuses, pageable);
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> allowed == null || allowed.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         StringBuilder sb = new StringBuilder(
                 "splitId,orderId,merchantId,merchantName,deviceId,grossCents,platformCents,merchantCents,status,createdAt\n");
         for (OrderRevenueSplit s : page.getContent()) {

@@ -244,7 +244,7 @@ public class JiangyiModelSyncService {
     public Map<String, String> uniqueBarcodeSkuMatches(String textUrl,
                                                        java.util.Collection<String> textNames) {
         if (textNames == null || textNames.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Set<String> wanted = new HashSet<>(textNames);
         List<JiangyiTextNameSku> vendor =

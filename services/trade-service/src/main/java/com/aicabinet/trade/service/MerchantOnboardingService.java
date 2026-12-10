@@ -75,7 +75,7 @@ public class MerchantOnboardingService {
     public List<MerchantPaymentOnboardingDto> list(Long operatorId, String merchantId, String channel, String status) {
         permissionService.requireAnyPermission(operatorId, "ops:merchant:onboard:list", "ops:merchant:list");
         Map<String, String> names = merchantMapper.findAll().stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return onboardingMapper.search(merchantId, channel, status).stream()
                 .filter(o -> {
                     try {

@@ -516,7 +516,7 @@ public class WarehouseService {
         String dev = deviceId.trim();
         Map<String, Integer> inTransitBySku = inTransitService.qtyBySkuForDevice(dev);
         Map<String, ReplenishmentSuggestDto> triggered = self.suggestForDevice(deviceId, true).stream()
-                .collect(Collectors.toMap(ReplenishmentSuggestDto::skuId, s -> s, (a, b) -> a));
+                .collect(Collectors.toMap(ReplenishmentSuggestDto::skuId, s -> s, (a, b) -> a, java.util.HashMap::new));
         Set<String> lotSkus = inventoryLotService.lotLedgerSkuIds(dev);
         // skuId -> [账面, 上限, 建议(未扣在途)]
         Map<String, int[]> agg = new LinkedHashMap<>();
@@ -611,7 +611,7 @@ public class WarehouseService {
         // currentQty 用与设备详情同一条口径（已建账看账本、未建账回台账——货道账面常为 0，
         // 因为补货落账不绑货道）；建议量一律 ≤ 台账容量 − 台账账面，货道 PAR 填得再大也不越界。
         Map<String, DeviceSkuInventory> invBySku = deviceInventoryRepository.findByIdDeviceId(dev).stream()
-                .collect(Collectors.toMap(i -> i.getId().getSkuId(), i -> i, (a, b) -> a));
+                .collect(Collectors.toMap(i -> i.getId().getSkuId(), i -> i, (a, b) -> a, java.util.HashMap::new));
         java.util.Set<String> lotSkus = inventoryLotService.lotLedgerSkuIds(dev);
         return qtyBySku.entrySet().stream()
                 .map(e -> {
@@ -1309,7 +1309,7 @@ public class WarehouseService {
     public WarehouseStaleCleanupResultDto cleanupStaleOutbounds(Long operatorId) {
         Map<Long, String> routeStatusById = routeRepository.findAllByOrderByRouteIdAsc().stream()
                 .filter(r -> r.getRouteId() != null)
-                .collect(Collectors.toMap(ReplenishmentRoute::getRouteId, ReplenishmentRoute::getStatus, (a, b) -> a));
+                .collect(Collectors.toMap(ReplenishmentRoute::getRouteId, ReplenishmentRoute::getStatus, (a, b) -> a, java.util.HashMap::new));
         int cancelledEmptyDrafts = 0;
         int cancelledTerminalDrafts = 0;
         int cancelledOrphanShipped = 0;

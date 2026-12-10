@@ -834,7 +834,7 @@ public class AdminDataManageService {
     private Map<String, Object> validatedColumns(
             Map<String, String> types, Map<String, Object> columns, Set<String> excluded) {
         if (columns == null || columns.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         for (Map.Entry<String, Object> e : columns.entrySet()) {

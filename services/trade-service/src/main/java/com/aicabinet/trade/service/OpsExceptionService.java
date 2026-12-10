@@ -670,7 +670,7 @@ public class OpsExceptionService {
             }
         }
         if (sessionIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, ShoppingSession> cache = new HashMap<>();
         for (ShoppingSession session : support.sessionRepository().findAllById(sessionIds)) {

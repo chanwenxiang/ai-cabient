@@ -469,7 +469,7 @@ public class WeChatProfitSharingService {
             }
         }
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, OrderRevenueSplit> byId = new LinkedHashMap<>();
         for (OrderRevenueSplit split : splitRepository.selectBatchIds(ids)) {

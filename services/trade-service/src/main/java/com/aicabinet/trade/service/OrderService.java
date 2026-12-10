@@ -74,12 +74,12 @@ public class OrderService {
     /** 整页所有订单行的 skuId → imageUrl 映射（两次批查，替代逐单 N 次 selectBatchIds）。 */
     private Map<String, String> loadPageSkuImages(List<String> orderIds) {
         if (orderIds == null || orderIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         try {
             List<CabinetOrderLine> allLines = orderLineRepository.findByOrderIds(orderIds);
             if (allLines == null || allLines.isEmpty()) {
-                return Map.of();
+                return new java.util.HashMap<>();
             }
             List<String> skuIds = allLines.stream()
                     .map(CabinetOrderLine::getSkuId)
@@ -89,7 +89,7 @@ public class OrderService {
                     .distinct()
                     .toList();
             if (skuIds.isEmpty()) {
-                return Map.of();
+                return new java.util.HashMap<>();
             }
             Map<String, String> images = new java.util.HashMap<>();
             for (SkuCatalog sku : skuCatalogMapper.findBySkuIds(skuIds)) {
@@ -100,7 +100,7 @@ public class OrderService {
             }
             return images;
         } catch (RuntimeException e) {
-            return Map.of(); // 与 loadSkuImages 同口径：订单读面不因配图缺失而失败
+            return new java.util.HashMap<>(); // 与 loadSkuImages 同口径：订单读面不因配图缺失而失败
         }
     }
 

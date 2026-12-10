@@ -96,10 +96,10 @@ public class OpsMemberFinanceAdminService {
                 pageable);
         List<Long> userIds = result.getContent().stream().map(UserInfo::getUserId).toList();
         Map<Long, Member> memberByUser = memberRepository.findByUserIds(userIds).stream()
-                .collect(Collectors.toMap(Member::getUserId, m -> m, (a, b) -> a));
+                .collect(Collectors.toMap(Member::getUserId, m -> m, (a, b) -> a, java.util.HashMap::new));
         Set<Long> blacklistedUsers = blacklistRepository.findActiveUserIds(userIds);
         Map<Long, Integer> balanceByUser = userAccountRepository.findByUserIds(userIds).stream()
-                .collect(Collectors.toMap(UserAccount::getUserId, UserAccount::getBalanceCents, (a, b) -> a));
+                .collect(Collectors.toMap(UserAccount::getUserId, UserAccount::getBalanceCents, (a, b) -> a, java.util.HashMap::new));
         return new PageResult<>(
                 result.getContent().stream()
                         .map(u -> toUserDto(u,

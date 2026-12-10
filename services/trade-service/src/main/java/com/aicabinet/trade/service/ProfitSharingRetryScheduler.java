@@ -96,7 +96,7 @@ public class ProfitSharingRetryScheduler {
             Map<String, Merchant> merchants = merchantIds.isEmpty()
                     ? Map.of()
                     : merchantRepository.findAllById(merchantIds).stream()
-                    .collect(Collectors.toMap(Merchant::getMerchantId, m -> m, (a, b) -> a));
+                    .collect(Collectors.toMap(Merchant::getMerchantId, m -> m, (a, b) -> a, java.util.HashMap::new));
             int retried = profitSharingService.retryFailedSplits(failedSplits, merchants);
             int polled = profitSharingService.pollOpenReturnLegs(openLegs);
             int returnRetried = profitSharingService.retryFailedReturnLegs(failedLegs, merchants);

@@ -131,7 +131,7 @@ public class SysDictService {
     @Transactional(readOnly = true)
     public Map<String, String> labelMapOf(String dictType) {
         if (dictType == null || dictType.isBlank()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         String type = dictType.trim().toLowerCase();
         Map<String, String> map = new LinkedHashMap<>();

@@ -456,7 +456,7 @@ public class WarehouseMonthlyCloseService {
             }
         }
         if (outboundIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, List<WarehouseOutboundLine>> byLine = new HashMap<>();
         for (WarehouseOutboundLine line : outboundLineMapper.selectList(
@@ -539,7 +539,7 @@ public class WarehouseMonthlyCloseService {
             }
         }
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, String> names = new HashMap<>();
         for (DeviceInfo device : deviceMapper.selectBatchIds(ids)) {
@@ -573,7 +573,7 @@ public class WarehouseMonthlyCloseService {
                 .eq(WarehouseMonthlyCloseSheet::getWarehouseId, warehouseId)
                 .eq(WarehouseMonthlyCloseSheet::getYearMonth, period.minusMonths(1).toString()));
         if (prev == null) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Integer> counted = new HashMap<>();
         for (WarehouseMonthlyCloseLine line : lineMapper.selectList(Wrappers
@@ -601,7 +601,7 @@ public class WarehouseMonthlyCloseService {
                 .eq(ExternalChannelFlow::getWarehouseId, warehouseId)
                 .eq(ExternalChannelFlow::getOpType, opType));
         if (flows.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Integer> bySku = new HashMap<>();
         for (ExternalChannelFlow flow : flows) {
@@ -622,7 +622,7 @@ public class WarehouseMonthlyCloseService {
                 .ge(InventoryWriteOff::getCreatedAt, start)
                 .lt(InventoryWriteOff::getCreatedAt, end));
         if (rows.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Integer> bySku = new HashMap<>();
         for (InventoryWriteOff row : rows) {
@@ -643,7 +643,7 @@ public class WarehouseMonthlyCloseService {
                 .orderByDesc(WarehouseStocktake::getCompletedAt)
                 .orderByDesc(WarehouseStocktake::getStocktakeId));
         if (done.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Integer> counted = new HashMap<>();
         for (WarehouseStocktakeLine line : stocktakeLineRepository.findByStocktakeIdOrderByLineIdAsc(
@@ -662,7 +662,7 @@ public class WarehouseMonthlyCloseService {
      */
     private Map<String, SkuCatalog> catalogBySku(List<String> skuIds) {
         if (skuIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, SkuCatalog> byId = new HashMap<>();
         for (SkuCatalog sku : skuCatalogRepository.selectBatchIds(skuIds)) {

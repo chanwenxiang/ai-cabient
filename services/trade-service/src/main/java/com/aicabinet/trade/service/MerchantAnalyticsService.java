@@ -390,7 +390,7 @@ public class MerchantAnalyticsService {
 
     private Map<String, String> catalogDisplayNames(Set<String> skuIds) {
         if (skuIds == null || skuIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, String> names = new HashMap<>();
         skuCatalogRepository.findAllById(skuIds).forEach(s -> names.put(s.getSkuId(), skuDisplayName(s)));

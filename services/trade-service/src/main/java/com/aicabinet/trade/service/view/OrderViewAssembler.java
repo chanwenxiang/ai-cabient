@@ -215,7 +215,7 @@ public class OrderViewAssembler {
      */
     private Map<String, String> loadSkuImages(List<CabinetOrderLine> lines) {
         if (skuCatalogMapper == null || lines == null || lines.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         List<String> ids = lines.stream()
                 .map(CabinetOrderLine::getSkuId)
@@ -225,7 +225,7 @@ public class OrderViewAssembler {
                 .distinct()
                 .toList();
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, String> images = new HashMap<>();
         try {
@@ -236,7 +236,7 @@ public class OrderViewAssembler {
                 }
             }
         } catch (RuntimeException e) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return images;
     }

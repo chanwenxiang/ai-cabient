@@ -46,7 +46,7 @@ public class PurchaseReturnSourceService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "采购单不存在"));
         Map<Long, WarehouseBin> bins = binRepository.findAll().stream()
                 .filter(b -> "ACTIVE".equalsIgnoreCase(b.getStatus()))
-                .collect(Collectors.toMap(WarehouseBin::getBinId, b -> b, (a, b) -> a));
+                .collect(Collectors.toMap(WarehouseBin::getBinId, b -> b, (a, b) -> a, java.util.HashMap::new));
         List<PurchaseReturnSourceDto> result = new ArrayList<>();
         for (PurchaseReceiveAllocation allocation :
                 allocationRepository.findByPurchaseOrderIdOrderByAllocationIdAsc(purchaseOrderId)) {

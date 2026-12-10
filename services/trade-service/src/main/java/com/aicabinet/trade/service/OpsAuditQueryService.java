@@ -93,7 +93,7 @@ public class OpsAuditQueryService {
                 .distinct()
                 .toList();
         Map<Long, UserInfo> users = userInfoRepository.findByUserIdIn(operatorIds).stream()
-                .collect(Collectors.toMap(UserInfo::getUserId, u -> u));
+                .collect(Collectors.toMap(UserInfo::getUserId, u -> u, (a, b) -> a, java.util.HashMap::new));
         return logs.stream()
                 .map(log -> toAuditDto(log, users.get(log.getOperatorId())))
                 .toList();
