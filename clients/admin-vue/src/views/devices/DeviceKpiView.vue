@@ -25,17 +25,13 @@
       </div>
     </template>
 
-    <el-alert
+    <el-empty
       v-if="loadFailed"
-      type="error"
-      show-icon
-      :closable="false"
-      title="KPI 加载失败：未取到该日数据（不是「统计为 0」）"
+      :image-size="64"
+      description="KPI 加载失败：未取到该日数据（不是「统计为 0」）"
     >
-      <template #default>
-        <el-button size="small" @click="load">重试</el-button>
-      </template>
-    </el-alert>
+      <el-button size="small" @click="load">重试</el-button>
+    </el-empty>
 
     <div v-else v-loading="loading" class="kpi-grid">
       <div class="kpi-card">

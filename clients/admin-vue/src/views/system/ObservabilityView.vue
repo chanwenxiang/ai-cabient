@@ -18,28 +18,20 @@
       </div>
     </div>
 
-    <el-alert
+    <el-empty
       v-if="loadFailed"
       class="obs-alert"
-      type="error"
-      :closable="false"
-      show-icon
-      title="运维看板信息加载失败（不是「Grafana 未启动」）"
-      description="接口 403/5xx 或网络故障时无法判断 Grafana 状态，请重试。"
+      :image-size="64"
+      description="运维看板信息加载失败（不是「Grafana 未启动」）：接口 403/5xx 或网络故障时无法判断 Grafana 状态，请重试。"
     >
-      <template #default>
-        <el-button size="small" @click="load">重试</el-button>
-      </template>
-    </el-alert>
+      <el-button size="small" @click="load">重试</el-button>
+    </el-empty>
 
-    <el-alert
+    <el-empty
       v-else-if="!loading && !grafanaOnline"
       class="obs-alert"
-      type="warning"
-      :closable="false"
-      show-icon
-      title="Grafana 未启动，无法嵌入看板"
-      description="Grafana 随全栈启动（.\docker-up.ps1）。要看日志还需 Loki/promtail/tempo 在跑：infra\observability.ps1 on"
+      :image-size="64"
+      description="Grafana 未启动，无法嵌入看板。Grafana 随全栈启动（.\docker-up.ps1）；要看日志还需 Loki/promtail/tempo 在跑：infra\observability.ps1 on"
     />
 
     <el-card class="obs-panel" shadow="never">

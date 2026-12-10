@@ -202,17 +202,13 @@
           title="调账资金在发起时已实时入账；审批为事后留痕——驳回请同时人工评估余额冲回。"
           class="adjust-note"
         />
-        <el-alert
+        <el-empty
           v-if="adjustLoadFailed"
-          type="error"
-          show-icon
-          :closable="false"
-          title="调账审批待办加载失败：当前空表不代表「没有待审批」"
+          :image-size="64"
+          description="调账审批待办加载失败：当前空表不代表「没有待审批」"
         >
-          <template #default>
-            <el-button size="small" @click="loadAdjustTasks">重试</el-button>
-          </template>
-        </el-alert>
+          <el-button size="small" @click="loadAdjustTasks">重试</el-button>
+        </el-empty>
         <el-table :data="adjustTasks" v-loading="adjustLoading" size="default">
           <el-table-column prop="instanceId" label="实例" width="180" />
           <el-table-column prop="title" label="标题" min-width="220" />

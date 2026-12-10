@@ -20,7 +20,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // 1) 计数判据：只数 <el-alert，普通标签不算。
 //    ⚠️ 已知窄边界（不在 MA-283 范围）：`<el-alert-custom` 也会被 `\b` 命中，
 //    因为 `t` 与 `-` 之间是词边界；门禁 javadoc 明说自定义标签暂未纳入，
-//    这里不顺便改计数口径（改了会让 45 这个实测值失真）。
+//    这里不顺便改计数口径（改了会让 44 这个实测值失真）。
 assert(countAlerts('<el-alert title="a" />\n<el-alert>') === 2, '两个常驻横幅应计 2');
 assert(
   countAlerts('<el-button>x</el-button>\n<p>el-alert 字样</p>') === 0,
@@ -37,7 +37,9 @@ assert(
 
 // 3) 真实仓面：BASELINE 必须**恰好等于**当前实测横幅数。
 //    这条是 MA-283 的核心——旧实现 BASELINE=52 而实测 49，等于送 3 个免费名额；
-//    且只判单向，横幅删到 45 时基线仍挂 52，又能加回来。当前基线已随实测下调到 45。
+//    且只判单向，横幅删到 45 时基线仍挂 52，又能加回来。当前基线已随实测下调到 44
+//    （2026-12-10：DeviceKpiView / MerchantWithdrawView / ObservabilityView 的失败态
+//    与「Grafana 未启动」提示由 el-alert 改为 el-empty，与仓库既有空态写法一致，净减 1）。
 function walk(dir, out = []) {
   let entries;
   try {
