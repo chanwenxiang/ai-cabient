@@ -50,9 +50,18 @@ export function checkFile(src) {
   if (!code.includes('openBusinessView')) return { ok: true, reasons };
 
   // 逐个调用片段：以 openBusinessView( 为锚点，取其后的一层对象字面量（花括号配平）。
-  let idx = 0;
-  while ((idx = code.indexOf('openBusinessView', idx)) >= 0) {
-    const open = code.indexOf('{', idx);
+  //
+  // 🔴 2026-12-10：锚点必须带左括号 `/openBusinessView\s*\(/`，不能只匹配 `openBusinessView`。
+  // 否则同名 token 会被误当成调用锚点，其后「最近的 `{`」被当成参数对象：
+  //   · 字符串字面量 `expect(source).toContain('wx.openBusinessView')`（测试断言）
+  //     → 其后最近的 `{` 是 `() => {` 的函数体 ⇒ 必然报「缺 extraData / businessType 错误」
+  //     （实测 authorization-auth-guard.test.ts 被误判）
+  //   · 类型声明 `wx?: { openBusinessView: (options) => void }` → 冒号后才是 `(`，不匹配
+  // 加左括号后两者都被正确跳过，真实调用 `wxApi.wx?.openBusinessView({` 仍命中。
+  const CALL_RE = /openBusinessView\s*\(/g;
+  let m;
+  while ((m = CALL_RE.exec(code)) !== null) {
+    const open = code.indexOf('{', m.index);
     if (open < 0) break;
     let depth = 0;
     let end = open;
@@ -81,7 +90,7 @@ export function checkFile(src) {
     if (!/businessType\s*:\s*['"]wxpayScoreEnable['"]/.test(call)) {
       reasons.push("businessType 必须是 'wxpayScoreEnable'");
     }
-    idx = end + 1;
+    CALL_RE.lastIndex = end + 1;
   }
   return { ok: reasons.length === 0, reasons };
 }
@@ -146,6 +155,19 @@ function collect(dir, out = []) {
     `wx.openBusinessView({ businessType: 'wxpayScoreEnable', extraData: { apply_permissions_token: t } });\n` +
     `wx.openBusinessView({ businessType: 'wxpayScoreEnable', queryString: 'x' });`;
   if (checkFile(two).ok) fail('第二个调用违规必须判红');
+
+  // 2026-12-10：锚点带左括号后，字符串字面量 / 类型声明里的同名 token 不得判红
+  // （实测 authorization-auth-guard.test.ts 的 `expect(source).toContain('wx.openBusinessView')`
+  //   被误判成调用——其后最近的 `{` 是 `() => {` 的函数体，被当成参数对象检查）
+  const stringLiteral = `it('文档口径', () => { expect(source).toContain('wx.openBusinessView'); });`;
+  if (!checkFile(stringLiteral).ok) fail('字符串字面量里的 openBusinessView 不得判红');
+
+  const typeDecl = `const api: { openBusinessView: (options: Record<string, unknown>) => void } = {};`;
+  if (!checkFile(typeDecl).ok) fail('类型声明不得判红');
+
+  // 反向保证：带左括号的真实违规调用仍必须判红（防锚点改严后漏判）
+  const realBad = `wxApi.wx?.openBusinessView({ businessType: 'wxpayScoreEnable' });`;
+  if (checkFile(realBad).ok) fail('带左括号的真实违规调用必须仍判红');
 })();
 
 let violations = 0;

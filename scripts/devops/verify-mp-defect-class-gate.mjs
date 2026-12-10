@@ -140,10 +140,14 @@ const INJECT = {
     expect: 'tax.vue'
   },
   G: {
-    file: 'clients/consumer-mp/src/pages/coupons/coupons.vue',
+    // 🔴 2026-12-10：原目标 coupons.vue 已被加上截断提示（「仅显示最近 {{ COUPON_LIST_CAP }} 张优惠券」），
+    // 而类 G 判据对命中 NOTICE_RE 的文件**整体跳过**（check-mp-defect-classes.mjs 的 `if (notice) continue`）
+    // ⇒ 注入的 slice(0,30) 探针永远不会被报出，负向验证恒失败（门禁自证能力失效）。
+    // 改用无截断提示的 announcements.vue（git 干净、`</template>` 唯一）。
+    file: 'clients/consumer-mp/src/pages/announcements/announcements.vue',
     from: '</template>',
     to: '<view>{{ probeArr.slice(0, 30) }}</view>\n</template>',
-    expect: 'coupons.vue'
+    expect: 'announcements.vue'
   },
   H: {
     file: 'clients/merchant-mp/src/pages/tax/tax.vue',
@@ -294,7 +298,9 @@ const COMMENT_PROBES = [
     to: '// if (!(await ensureLogin())) return; probeF3Loading.value = true; 探针\nasync function load() {'
   },
   {
-    file: 'clients/consumer-mp/src/pages/coupons/coupons.vue',
+    // 同上根因：coupons.vue 会被类 G 判据整体跳过，「注释不得命中」的验证会退化成恒通过
+    // （无论注入什么都不会被报出），改用 announcements.vue 保持自证能力。
+    file: 'clients/consumer-mp/src/pages/announcements/announcements.vue',
     from: '</template>',
     to: '<!-- probeArr.slice(0, 30) 探针（注释不得命中） -->\n</template>'
   },
