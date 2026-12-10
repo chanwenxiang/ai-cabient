@@ -216,8 +216,13 @@ export function formatMpRequestError(
     return '服务暂时不可用，请稍后重试';
   }
   if (raw === 'request:fail' || raw.includes('request:fail')) {
+    // 开发期提示（localhost / VITE_API_BASE_URL / 局域网 IP 示例）只在开发构建保留。
+    // 判据必须用调用方传进来的 isDevBuild（runtime-flags 的 isDevBuild() 同时认 MODE===development），
+    // 不能用 import.meta.env.DEV：两端 dev 构建都是 `uni build --mode development`，该模式下 DEV 仍为 false，
+    // 会把提示从「基址正是 localhost」的 dev 包里剥掉——恰是它唯一有用的场景。
+    // release 侧无需额外判据：基址由 validate-miniapp-env 强制为线上 https，pointsToLoopback 恒 false。
     const pointsToLoopback = /localhost|127\.0\.0\.1/i.test(baseUrl);
-    if (!isH5Runtime() && pointsToLoopback) {
+    if (isDevBuild && !isH5Runtime() && pointsToLoopback) {
       return (
         (verbose
           ? '真机访问不了电脑的 localhost。请把 VITE_API_BASE_URL 改成电脑局域网 IP（如 http://192.168.1.8），手机与电脑同一 WiFi，并重新编译'

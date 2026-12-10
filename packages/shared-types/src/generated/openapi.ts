@@ -20636,11 +20636,11 @@ export interface components {
             profitCents?: number;
             days?: components["schemas"]["MerchantBillDayDto"][];
         };
-        ApiResponseListMerchantFeeLedgerItemDto: {
+        ApiResponsePageResultMerchantFeeLedgerItemDto: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["MerchantFeeLedgerItemDto"][];
+            data?: components["schemas"]["PageResultMerchantFeeLedgerItemDto"];
         };
         MerchantFeeLedgerItemDto: {
             /** Format: int64 */
@@ -20654,6 +20654,15 @@ export interface components {
             /** Format: date-time */
             settledAt?: string;
             remark?: string;
+        };
+        PageResultMerchantFeeLedgerItemDto: {
+            items?: components["schemas"]["MerchantFeeLedgerItemDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         ApiResponseListMerchantDailySettlementDto: {
             /** Format: int32 */
@@ -20714,11 +20723,11 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RevenueSplitDto"][];
         };
-        ApiResponseListMerchantSettlementAdjustmentItemDto: {
+        ApiResponsePageResultMerchantSettlementAdjustmentItemDto: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["MerchantSettlementAdjustmentItemDto"][];
+            data?: components["schemas"]["PageResultMerchantSettlementAdjustmentItemDto"];
         };
         MerchantSettlementAdjustmentItemDto: {
             adjustmentNo?: string;
@@ -20735,6 +20744,15 @@ export interface components {
             /** Format: date-time */
             reviewedAt?: string;
             reviewRemark?: string;
+        };
+        PageResultMerchantSettlementAdjustmentItemDto: {
+            items?: components["schemas"]["MerchantSettlementAdjustmentItemDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         ApiResponseListSupplierDto: {
             /** Format: int32 */
@@ -35932,6 +35950,8 @@ export interface operations {
             query?: {
                 deviceId?: string;
                 status?: string;
+                keyword?: string;
+                unassignedOnly?: boolean;
                 page?: number;
                 size?: number;
             };
@@ -39007,7 +39027,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListMerchantFeeLedgerItemDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultMerchantFeeLedgerItemDto"];
                 };
             };
         };
@@ -39121,7 +39141,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListMerchantSettlementAdjustmentItemDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultMerchantSettlementAdjustmentItemDto"];
                 };
             };
         };
