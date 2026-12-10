@@ -427,7 +427,9 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'PAYSCORE_DONE_ON_TERMINAL_ORDER',
     'WITHDRAW_PAYING_MANUAL',
     'LINE_WITHDRAW_PAYING_MANUAL',
-    'ALERT_CHANNEL_UNCONFIGURED'
+    'ALERT_CHANNEL_UNCONFIGURED',
+    'RECON_MISMATCH',
+    'SETTLEMENT_LATE_SPLIT'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>
