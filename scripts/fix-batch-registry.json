@@ -6865,6 +6865,10 @@
     {
       "commit": "c174777b06a2",
       "why": "门禁基建修复：mp-payscore-authorize-params 的锚点从 indexOf('openBusinessView') 改为 /openBusinessView\\s*\\(/——门禁注释本就写「以 openBusinessView( 为锚点」，实现漏了左括号，导致字符串字面量与类型声明里的同名 token 被当成调用锚点、其后最近的 { 被当成参数对象（实测 authorization-auth-guard.test.ts 的 expect(source).toContain('wx.openBusinessView') 被误判缺 extraData），并补 3 条 self-test（字符串字面量不判红 / 类型声明不判红 / 带左括号的真实违规调用仍判红）；verify-mp-defect-class-gate 的类 G 负向验证目标 coupons.vue 换成 announcements.vue——coupons.vue 已被加截断提示，类 G 判据对命中 NOTICE_RE 的文件整体跳过，注入的 slice(0,30) 探针永远不报、负向验证恒失败。2 文件全在 scripts/，零业务代码、非业务审计条目，与 706dff7d / 2e80d406 同型；验证：mp-gate-negative / mp-defect-classes（二十个类零命中、自检 67 例）/ mp-payscore-authorize-params 三门禁全绿，announcements.vue 零污染，ESLint 0 问题"
+    },
+    {
+      "commit": "a03a55164cf6",
+      "why": "门禁基建修复：prod-env-secrets / backup-offsite 两条门禁是 bash 脚本，Windows 上 bash 解析到 C:\\windows\\system32\\bash.exe（WSL 的 bash），而本机 WSL 2.6.2 唯一发行版是 docker-desktop（Docker Desktop 内部精简发行版，没有 /bin/bash）⇒ execvpe(/bin/bash) failed、门禁恒红，与脚本本身无关。新增 scripts/run-bash.mjs 跨平台包装（按 AICABINET_BASH 环境变量 → Windows 下从 where git 反推 Git for Windows 根目录取 bin/bash.exe → 兜底 PATH 里的 bash；不硬编码本机路径，Linux/macOS/CI 行为不变）+ package.json 两条命令改走包装。零业务代码、非业务审计条目，与 706dff7d / 2e80d406 同型；验证：两条门禁转绿（prod-env-secrets 基线绿+8 类红场景命中 / backup-offsite 2 绿+3 红预期负向用例）、script-table-set / doc-commands 绿、run-bash.mjs 未被 audit-gates-wiring 判为缺接线、ESLint 0 问题"
     }
   ]
 }
