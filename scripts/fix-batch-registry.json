@@ -6861,6 +6861,10 @@
     {
       "commit": "37e4181247c3",
       "why": "门禁基建修复：C 阶段（d596ce31）只提交了 35 个纯 A1 文件，28 个混合文件（A1 修复与并行会话业务改动同文件）的 A1 修复留在工作树；本提交用 git apply --cached 精确提取 25 个 A1 hunk 补提交（判据：新增行含 java.util.HashMap::new / new java.util.HashMap<>() 且删除行或 -U8 上下文行含 toMap / Map.of），排除并行会话的 N+1 优化（ReplenishmentService 新增 prefetch 方法 +56 行）、DTO 改动与测试改动。15 文件全在 services/trade-service，零业务逻辑改动（多行 toMap 合并为单行 + 补 factory 属等价安全改写），非业务审计条目，无需条目级登记；验证：staged diff 43 行非 HashMap/toMap 行全部是多行 toMap 被合并的旧形态参数行、业务特征（for/if/方法定义/注释/prefetch/repository）命中 0，A1 门禁绿（994 文件 0 隐患）"
+    },
+    {
+      "commit": "c174777b06a2",
+      "why": "门禁基建修复：mp-payscore-authorize-params 的锚点从 indexOf('openBusinessView') 改为 /openBusinessView\\s*\\(/——门禁注释本就写「以 openBusinessView( 为锚点」，实现漏了左括号，导致字符串字面量与类型声明里的同名 token 被当成调用锚点、其后最近的 { 被当成参数对象（实测 authorization-auth-guard.test.ts 的 expect(source).toContain('wx.openBusinessView') 被误判缺 extraData），并补 3 条 self-test（字符串字面量不判红 / 类型声明不判红 / 带左括号的真实违规调用仍判红）；verify-mp-defect-class-gate 的类 G 负向验证目标 coupons.vue 换成 announcements.vue——coupons.vue 已被加截断提示，类 G 判据对命中 NOTICE_RE 的文件整体跳过，注入的 slice(0,30) 探针永远不报、负向验证恒失败。2 文件全在 scripts/，零业务代码、非业务审计条目，与 706dff7d / 2e80d406 同型；验证：mp-gate-negative / mp-defect-classes（二十个类零命中、自检 67 例）/ mp-payscore-authorize-params 三门禁全绿，announcements.vue 零污染，ESLint 0 问题"
     }
   ]
 }
