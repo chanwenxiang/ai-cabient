@@ -495,7 +495,11 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "WITHDRAW_PAYING_MANUAL", "商户提现打款中待核对",
                 "LINE_WITHDRAW_PAYING_MANUAL", "线长提现打款中待核对",
                 // 2026-12-08：告警渠道全空时 AlertChannelGuard 写站内 WARN（此前字典缺项 ⇒ 异常台渲染不出类型）
-                "ALERT_CHANNEL_UNCONFIGURED", "运营告警渠道未配置")));
+                "ALERT_CHANNEL_UNCONFIGURED", "运营告警渠道未配置",
+                // 2026-12-10 复审：#6 对账差异落运营台账写 RECON_MISMATCH（此前该串只在 ops_alert_type 分类里，
+                // 异常台渲染不出）；#4 已确认账期迟到分账检测写 SETTLEMENT_LATE_SPLIT。标签取 report 站点 title 原文。
+                "RECON_MISMATCH", "对账差异待处置",
+                "SETTLEMENT_LATE_SPLIT", "已确认月结单与源头重算不一致（迟到分账）")));
         map.put("device_fault_code", t("设备故障码", m(
                 "OFFLINE_TIMEOUT", "离线超时", "TEMP_ABNORMAL", "温度异常",
                 "DOOR_STUCK", "门锁异常", "CAMERA_FAULT", "摄像头故障",
