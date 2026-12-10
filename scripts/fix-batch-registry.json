@@ -6857,6 +6857,10 @@
     {
       "commit": "3941edc7df33",
       "why": "门禁基建修复：dispute-vendor-tail 判据从固定 600 字符窗口改为函数体边界匹配（新增 extractFunctionBody 花括号配平，修「函数体加注释/加分支就撑破窗口误报」的魔法数字缺陷，并补 3 组 self-test 证明既不误报也不漏判）+ window-limit-honesty 删陈旧条目 + status-write-cas 摘牌已消失基线站点 + fix-batch-coverage 补 9 条白名单。5 文件全在 scripts/，零业务代码、非业务审计条目，与 706dff7d / 2e80d406 同型"
+    },
+    {
+      "commit": "37e4181247c3",
+      "why": "门禁基建修复：C 阶段（d596ce31）只提交了 35 个纯 A1 文件，28 个混合文件（A1 修复与并行会话业务改动同文件）的 A1 修复留在工作树；本提交用 git apply --cached 精确提取 25 个 A1 hunk 补提交（判据：新增行含 java.util.HashMap::new / new java.util.HashMap<>() 且删除行或 -U8 上下文行含 toMap / Map.of），排除并行会话的 N+1 优化（ReplenishmentService 新增 prefetch 方法 +56 行）、DTO 改动与测试改动。15 文件全在 services/trade-service，零业务逻辑改动（多行 toMap 合并为单行 + 补 factory 属等价安全改写），非业务审计条目，无需条目级登记；验证：staged diff 43 行非 HashMap/toMap 行全部是多行 toMap 被合并的旧形态参数行、业务特征（for/if/方法定义/注释/prefetch/repository）命中 0，A1 门禁绿（994 文件 0 隐患）"
     }
   ]
 }
