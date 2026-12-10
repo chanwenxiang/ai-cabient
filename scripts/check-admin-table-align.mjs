@@ -1,19 +1,24 @@
 /**
  * A07′：admin 表格列语义 class 门禁。
- * - 硬错误：金额语义 label 未挂 col-money（STRICT_MONEY=1）
+ * - 硬错误：金额语义 label 未挂 col-money —— **默认开启**（STRICT_MONEY=0 才临时放宽）
  * - 统计：裸 align="center" 且未挂 col-status/col-action/col-money（建议补语义 class）
  * - 产品对齐：表头+单元格一律居中（main.css）；col-text + align=center 不再视为冲突
  *
  * 用法：node scripts/check-admin-table-align.mjs
- * 默认 STRICT 开启；STRICT=0 可临时放宽裸 align=center
- * STRICT_MONEY=1 时，金额语义未配对 col-money 也失败
+ * 默认 STRICT / STRICT_MONEY 双开；STRICT=0 放宽裸 align=center，STRICT_MONEY=0 放宽金额未配对。
+ *
+ * 2026-12-09：金额未配对从「需显式 STRICT_MONEY=1 才红」改为**默认红**。
+ * 原因：开关只写在脚本里、CI 命令没有前缀 ⇒ 上线以来一直是 WARN，金额列等宽数字形同未约束；
+ * 而 `STRICT_MONEY=1 pnpm ...` 这种环境变量前缀在 Windows 本地（cmd/pnpm）不生效，
+ * 靠前缀把本地与 CI 对齐不可行。改判据为「默认严格、显式 0 才放宽」后两端口径一致。
+ * 16 处存量已于同日补齐，当前 moneyUnpaired=0。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve('clients/admin-vue/src');
 const STRICT = process.env.STRICT !== '0';
-const STRICT_MONEY = process.env.STRICT_MONEY === '1';
+const STRICT_MONEY = process.env.STRICT_MONEY !== '0';
 const MONEY_LABEL =
   /label\s*=\s*["'][^"']*(?:元|金额|余额|毛利|营收|成本|单价|小计|抽成|手续费)[^"']*["']/;
 const bareCenter = [];
@@ -65,7 +70,8 @@ if (STRICT) {
 
 console.log(`[admin-table-align] money-label without col-money: ${moneyUnpaired.length}`);
 if (moneyUnpaired.length > 0) {
-  for (const c of moneyUnpaired.slice(0, 40)) console.log(`  WARN ${c}`);
+  const tag = STRICT_MONEY ? 'FAIL' : 'WARN';
+  for (const c of moneyUnpaired.slice(0, 40)) console.log(`  ${tag} ${c}`);
   if (moneyUnpaired.length > 40) console.log(`  … +${moneyUnpaired.length - 40} more`);
 }
 

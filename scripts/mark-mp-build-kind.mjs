@@ -13,8 +13,8 @@
  * 用法：node scripts/mark-mp-build-kind.mjs <dev|release> <distDir>
  *   distDir 形如 `dist/build/mp-weixin`（相对当前包目录）。
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 const TAG = '[mark-mp-build-kind]';
 const [kind, distDir] = process.argv.slice(2);
@@ -31,9 +31,29 @@ if (!distDir) {
 const target = resolve(process.cwd(), dirname(distDir));
 mkdirSync(target, { recursive: true });
 const file = join(target, '.build-kind');
-writeFileSync(
-  file,
-  JSON.stringify({ kind, distDir, markedAt: new Date().toISOString() }, null, 2) + '\n',
-  'utf8'
-);
-console.log(`${TAG} ${kind} -> ${file}`);
+const key = basename(distDir);
+
+/**
+ * 一个 `dist/build/.build-kind` 同时登记该包目录下的多个产物（mp-weixin / mp-alipay）：
+ * 旧的单条格式只记「最后一次构建」，微信端标记会被支付宝端构建覆盖（2026-12-09 复审）。
+ * 这里改成 entries 映射，并把旧格式自动迁移进来。
+ */
+let entries = {};
+if (existsSync(file)) {
+  try {
+    const prev = JSON.parse(readFileSync(file, 'utf8'));
+    if (prev && typeof prev === 'object') {
+      if (prev.entries && typeof prev.entries === 'object') {
+        entries = { ...prev.entries };
+      } else if (prev.kind && prev.distDir) {
+        entries[basename(prev.distDir)] = prev;
+      }
+    }
+  } catch {
+    /* 损坏的旧标记直接覆盖 */
+  }
+}
+
+entries[key] = { kind, distDir, markedAt: new Date().toISOString() };
+writeFileSync(file, JSON.stringify({ entries }, null, 2) + '\n', 'utf8');
+console.log(`${TAG} ${kind} -> ${file}（${key}）`);

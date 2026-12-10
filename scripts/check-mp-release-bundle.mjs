@@ -27,7 +27,7 @@
  * 夹具：scripts/check-mp-release-bundle.test.mjs（S8④）。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const TAG = '[check-mp-release-bundle]';
@@ -35,35 +35,39 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const DEFAULT_ROOTS = [
   'clients/consumer-mp/dist/build/mp-weixin',
+  'clients/consumer-mp/dist/build/mp-alipay',
   'clients/merchant-mp/dist/build/mp-weixin'
 ];
 
 const LOOPBACK_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost)(?=[:/\s"'`]|$)/i;
-const SCAN_EXT = ['.js', '.json', '.wxml', '.wxss'];
+const SCAN_EXT = ['.js', '.json', '.wxml', '.wxss', '.axml', '.acss'];
 
 /**
  * 纯判定：给已收集好的材料，返回问题清单（空数组=绿）。
  *
- * @param {{hasMarker:boolean, marker:object|null, files:{rel:string,src:string}[], config:object|null}} input
+ * @param {{hasMarker:boolean, marker:object|null, files:{rel:string,src:string}[], config:object|null, platform?:'weixin'|'alipay'}} input
  * @returns {string[]}
  */
 export function evaluateBundle(input) {
+  const platform = input.platform === 'alipay' ? 'alipay' : 'weixin';
+  const buildScript = platform === 'alipay' ? 'build:mp-alipay' : 'build:mp-weixin';
+  const bundleName = platform === 'alipay' ? 'mp-alipay' : 'mp-weixin';
   const failures = [];
 
   // 1) 构建类型标记
   if (!input.hasMarker) {
     failures.push(
       '缺少构建类型标记 dist/build/.build-kind，无法确认这是发布包',
-      '请用 pnpm build:mp-weixin 重新构建（它会写标记）后再上传'
+      `请用 pnpm ${buildScript} 重新构建（它会写标记）后再上传`
     );
   } else if (!input.marker) {
     failures.push('无法解析 dist/build/.build-kind，删除后重新构建');
   } else if (input.marker.kind !== 'release') {
     failures.push(
       `当前产物是 ${input.marker.kind} 包（${input.marker.markedAt || '未知时间'}），不是发布包`,
-      'dev 构建与 release 构建共用 dist/build/mp-weixin，dev 包的 API 基址是 127.0.0.1',
+      `dev 构建与 release 构建共用 dist/build/${bundleName}，dev 包的 API 基址是 127.0.0.1`,
       '上传它会让线上所有请求打回环地址（真机报「访问不了电脑的 localhost」）',
-      '请跑 pnpm build:mp-weixin（release）后再上传'
+      `请跑 pnpm ${buildScript}（release）后再上传`
     );
   }
 
@@ -77,19 +81,23 @@ export function evaluateBundle(input) {
     failures.push(
       `产物里出现回环 API 基址（${offenders.length} 处）`,
       ...offenders.slice(0, 5),
-      '这不是发布包：请跑 pnpm build:mp-weixin 重新构建'
+      `这不是发布包：请跑 pnpm ${buildScript} 重新构建`
     );
   }
 
-  // 3) 产物配置
+  // 3) 产物配置（微信 project.config.json / 支付宝 mini.project.json）
   if (!input.config) {
-    failures.push('缺少 project.config.json');
+    failures.push(
+      platform === 'alipay'
+        ? '缺少 mini.project.json（支付宝产物必带，appid 由 inject-alipay-mp-env 注入）'
+        : '缺少 project.config.json'
+    );
   } else {
     const appid = String(input.config.appid || '').trim();
     if (!appid || appid === 'touristappid') {
       failures.push(`appid 无效：${appid || '(空)'}`);
     }
-    if (input.config.setting?.urlCheck !== true) {
+    if (platform === 'weixin' && input.config.setting?.urlCheck !== true) {
       failures.push(
         `urlCheck=${input.config.setting?.urlCheck}，发布包必须为 true（合法域名校验开启）`,
         '跑 build:mp-weixin 时 --mode release 会把产物改成 true'
@@ -100,16 +108,52 @@ export function evaluateBundle(input) {
   return failures;
 }
 
+/** `dist/build/` 下允许存在的产物目录名；其余一律视为残留旧包（2026-12-09 复审新增）。 */
+export const ALLOWED_BUNDLE_DIRS = ['mp-weixin', 'mp-alipay'];
+
+/**
+ * 纯判定：`dist/build/` 里是否残留了非产物目录（旧包 / 备份包）。
+ *
+ * 背景（2026-12-09 商户端复审）：`dist/build/.mp-weixin-old-1104` 与 `.mp-weixin-prod-1104`
+ * 两个 11-04 的旧包在目录里躺了一个月，其中 old 是 dev 包（基址 http://127.0.0.1）。
+ * 开发者工具按目录名导入/上传，选错即把 dev 包发上线 —— 与 2026-11-19 事故同型。
+ *
+ * @param {string[]} names `dist/build/` 下的目录名
+ * @returns {string[]} 问题清单（空数组=绿）
+ */
+export function evaluateStrayDirs(names) {
+  const stray = (names || []).filter((n) => !ALLOWED_BUNDLE_DIRS.includes(n));
+  if (!stray.length) return [];
+  return [
+    `dist/build/ 下存在非产物目录：${stray.join('、')}`,
+    '旧包/备份包与发布包同处一层，导入/上传时极易选错（dev 包的基址是回环地址）',
+    '请删除这些目录（或移出 dist/），只保留 mp-weixin / mp-alipay'
+  ];
+}
+
 /** 收集一个产物的材料（不做判定）。 */
 export function collectBundle(distDir) {
   const markerFile = join(distDir, '..', '.build-kind');
-  const hasMarker = existsSync(markerFile);
+  const key = basename(distDir);
+  let hasMarker = existsSync(markerFile);
   let marker = null;
   if (hasMarker) {
     try {
-      marker = JSON.parse(readFileSync(markerFile, 'utf8'));
+      const parsed = JSON.parse(readFileSync(markerFile, 'utf8'));
+      if (parsed && parsed.entries && typeof parsed.entries === 'object') {
+        // 新格式：一个 .build-kind 登记同一包目录下多个产物（mp-weixin / mp-alipay）
+        if (parsed.entries[key]) {
+          marker = parsed.entries[key];
+        } else {
+          hasMarker = false; // 本产物没被标记，交给「缺少标记」判据
+        }
+      } else if (parsed && parsed.distDir && basename(parsed.distDir) === key) {
+        marker = parsed; // 旧单条格式（向后兼容）
+      } else if (parsed) {
+        hasMarker = false;
+      }
     } catch {
-      marker = null;
+      marker = null; // 损坏：保持 hasMarker=true ⇒ 判「无法解析」
     }
   }
 
@@ -127,7 +171,9 @@ export function collectBundle(distDir) {
   }
   walk(distDir);
 
-  const configFile = join(distDir, 'project.config.json');
+  const wxConfigFile = join(distDir, 'project.config.json');
+  const aliConfigFile = join(distDir, 'mini.project.json');
+  const configFile = existsSync(wxConfigFile) ? wxConfigFile : aliConfigFile;
   let config = null;
   if (existsSync(configFile)) {
     try {
@@ -137,7 +183,13 @@ export function collectBundle(distDir) {
     }
   }
 
-  return { hasMarker, marker, files, config };
+  return {
+    hasMarker,
+    marker,
+    files,
+    config,
+    platform: configFile === aliConfigFile ? 'alipay' : 'weixin'
+  };
 }
 
 function runOne(label, distDir) {
@@ -169,6 +221,19 @@ function main() {
       for (const line of failures.slice(1)) console.error(`  ${line}`);
       process.exit(1);
     }
+    // 同层残留旧包（2026-12-09 复审）：构建脚本内联调用时一并检查 dist/build/ 的兄弟目录
+    const parentDir = resolve(distDir, '..');
+    const strayFailures = evaluateStrayDirs(
+      readdirSync(parentDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+    );
+    if (strayFailures.length) {
+      console.error(`${TAG} FAIL：${strayFailures[0]}`);
+      for (const line of strayFailures.slice(1)) console.error(`  ${line}`);
+      process.exit(1);
+    }
+
     console.log(`${TAG} OK：release 包（appid=${bundle.config.appid} urlCheck=true 无回环基址）`);
     return;
   }
@@ -183,7 +248,28 @@ function main() {
   }
   const bad = present.filter((x) => runOne(x.rel, x.dir) === false);
   if (bad.length) process.exit(1);
-  console.log(`${TAG} OK：${present.length} 个产物均为 release 包`);
+
+  // 残留旧包：按包目录逐个检查 dist/build/ 的兄弟目录（present 里的 dir 形如 <pkg>/dist/build/mp-weixin）
+  const strayBad = [];
+  for (const rel of ['clients/consumer-mp/dist/build', 'clients/merchant-mp/dist/build']) {
+    const dir = join(ROOT, rel);
+    if (!existsSync(dir)) continue;
+    const failures = evaluateStrayDirs(
+      readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+    );
+    if (failures.length) strayBad.push({ rel, failures });
+  }
+  if (strayBad.length) {
+    for (const item of strayBad) {
+      console.error(`${TAG} FAIL（${item.rel}）：${item.failures[0]}`);
+      for (const line of item.failures.slice(1)) console.error(`  ${line}`);
+    }
+    process.exit(1);
+  }
+
+  console.log(`${TAG} OK：${present.length} 个产物均为 release 包，dist/build/ 无残留旧包`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

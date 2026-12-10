@@ -83,7 +83,6 @@ const packByKey = {
   business: 'biz',
   messages: 'biz',
   tax: 'biz',
-  'cabinet-reports': 'biz',
   team: 'team'
 };
 

@@ -11,7 +11,7 @@
  *
  *   node scripts/check-mp-release-bundle.test.mjs
  */
-import { evaluateBundle } from './check-mp-release-bundle.mjs';
+import { evaluateBundle, evaluateStrayDirs } from './check-mp-release-bundle.mjs';
 
 const TAG = '[check-mp-release-bundle.test]';
 let checks = 0;
@@ -136,5 +136,61 @@ assert(evaluateBundle(bundle()).length === 0, '合格 release 包被误判');
     `缺 project.config.json 未判红：${f.join(' | ')}`
   );
 }
+
+// 10) 支付宝产物（mini.project.json + entries 标记）合格 ⇒ 绿
+{
+  const f = evaluateBundle({
+    hasMarker: true,
+    marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
+    files: [{ rel: 'common/vendor.js', src: 'var base="https://cabinet.example.com";' }],
+    config: { appid: '2021007118617439' },
+    platform: 'alipay'
+  });
+  assert(f.length === 0, `合格支付宝 release 包被误判：${f.join(' | ')}`);
+}
+
+// 11) 支付宝试玩号 touristappid ⇒ 红
+{
+  const f = evaluateBundle({
+    hasMarker: true,
+    marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
+    files: [],
+    config: { appid: 'touristappid' },
+    platform: 'alipay'
+  });
+  assert(
+    f.some((x) => x.includes('appid')),
+    `支付宝 touristappid 未判红：${f.join(' | ')}`
+  );
+}
+
+// 12) 支付宝缺 mini.project.json ⇒ 红
+{
+  const f = evaluateBundle({
+    hasMarker: true,
+    marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
+    files: [],
+    config: null,
+    platform: 'alipay'
+  });
+  assert(
+    f.some((x) => x.includes('mini.project.json')),
+    `缺 mini.project.json 未判红：${f.join(' | ')}`
+  );
+}
+
+// 13) dist/build 残留旧包目录 ⇒ 红（2026-12-09：11-04 的 dev 包曾在目录里躺一个月）
+{
+  const f = evaluateStrayDirs(['mp-weixin', '.mp-weixin-old-1104']);
+  assert(f.length > 0, '残留旧包未判红');
+  assert(
+    f.some((x) => x.includes('.mp-weixin-old-1104')),
+    `应点名残留目录：${f.join(' | ')}`
+  );
+}
+
+// 14) 只有 mp-weixin / mp-alipay ⇒ 绿
+assert(evaluateStrayDirs(['mp-weixin']).length === 0, '干净目录被误判');
+assert(evaluateStrayDirs(['mp-weixin', 'mp-alipay']).length === 0, '两端产物共存被误判');
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

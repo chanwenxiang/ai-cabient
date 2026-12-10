@@ -126,10 +126,6 @@
       "path": "/pages/announcements/announcements"
     },
     {
-      "name": "cabinet-reports",
-      "path": "/pages/cabinet-reports/cabinet-reports"
-    },
-    {
       "name": "self-replenish",
       "path": "/pages/self-replenish/self-replenish"
     }
