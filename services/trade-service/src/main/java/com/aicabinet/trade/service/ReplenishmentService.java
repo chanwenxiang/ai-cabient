@@ -433,14 +433,14 @@ public class ReplenishmentService {
      */
     private Map<Long, Integer> unassignedRestockByTask(List<ReplenishmentTask> tasks) {
         if (tasks.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         List<Long> taskIds = tasks.stream()
                 .map(ReplenishmentTask::getTaskId)
                 .filter(java.util.Objects::nonNull)
                 .toList();
         if (taskIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         List<Map<String, Object>> rows = taskLineRepository.selectMaps(Wrappers.<ReplenishmentTaskLine>query()
                 .select("task_id", "COUNT(*) AS cnt")

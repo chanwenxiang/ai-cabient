@@ -1103,11 +1103,11 @@ public class CouponService {
 
     private Map<Long, CouponDefinition> loadDefinitionsByIds(Collection<Long> defIds) {
         if (defIds == null || defIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Set<Long> unique = defIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
         if (unique.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<Long, CouponDefinition> map = new HashMap<>();
         for (CouponDefinition def : definitionRepository.findAllById(unique)) {

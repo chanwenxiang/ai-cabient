@@ -384,12 +384,10 @@ public class MerchantInventoryPortalService {
                                         .<com.aicabinet.trade.domain.SkuCatalog>lambdaQuery()
                                         .in(com.aicabinet.trade.domain.SkuCatalog::getSkuId, skuIds))
                         .stream()
-                        .collect(Collectors.toMap(
-                                com.aicabinet.trade.domain.SkuCatalog::getSkuId,
-                                s -> s, (a, b) -> a));
+                        .collect(Collectors.toMap(com.aicabinet.trade.domain.SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
         Map<String, DeviceInfo> deviceById = deviceRepository.selectBatchIds(unitsByDeviceSku.keySet())
                 .stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, java.util.HashMap::new));
         Map<String, Map<String, Integer>> capByDeviceSku = loadPrepCapUnits(unitsByDeviceSku.keySet());
         List<MerchantPrepGroupDto> out = new java.util.ArrayList<>();
         for (Map.Entry<String, Map<String, Integer>> deviceEntry : unitsByDeviceSku.entrySet()) {
@@ -584,10 +582,10 @@ public class MerchantInventoryPortalService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         if (routeIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return replenishmentRouteRepository.findAllById(routeIds).stream()
-                .collect(Collectors.toMap(ReplenishmentRoute::getRouteId, r -> r, (a, b) -> a));
+                .collect(Collectors.toMap(ReplenishmentRoute::getRouteId, r -> r, (a, b) -> a, java.util.HashMap::new));
     }
 
     private Double resolveCheckInDistanceM(ReplenishmentTask t) {

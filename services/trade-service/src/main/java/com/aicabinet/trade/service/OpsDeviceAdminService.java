@@ -148,11 +148,7 @@ public class OpsDeviceAdminService {
         List<DeviceInfo> devices = merchantScopeService.allowedDevices(operatorId);
         Set<String> replenishing = replenishingDeviceIds();
         Map<String, ShoppingSession> sessionByDevice = sessionRepository.findByStateIn(ACTIVE_STATES, 2000).stream()
-                .collect(Collectors.toMap(
-                        ShoppingSession::getDeviceId,
-                        s -> s,
-                        OpsDeviceAdminService::preferSessionForDeviceList
-                ));
+                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, OpsDeviceAdminService::preferSessionForDeviceList, java.util.HashMap::new));
         Map<String, String> jiangyiSnByDevice = jiangyiDeviceDirectory.deviceSnByDeviceIds(
                 devices.stream().map(DeviceInfo::getDeviceId).toList());
 
@@ -263,7 +259,7 @@ public class OpsDeviceAdminService {
         Instant todayStart = LocalDate.now(ZoneId.systemDefault())
                 .atStartOfDay(ZoneId.systemDefault()).toInstant();
         Map<String, ShoppingSession> activeByDevice = sessionRepository.findByStateIn(ACTIVE_STATES, 2000).stream()
-                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a));
+                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a, java.util.HashMap::new));
 
         String kw = keyword == null ? "" : keyword.trim().toLowerCase();
         String onlineNorm = online == null || online.isBlank() ? null : online.trim().toUpperCase();
@@ -273,7 +269,7 @@ public class OpsDeviceAdminService {
                 .collect(Collectors.toMap(
                         Merchant::getMerchantId,
                         m -> m.getMerchantName() == null ? "" : m.getMerchantName(),
-                        (a, b) -> a));
+                        (a, b) -> a, java.util.HashMap::new));
 
         // CB-018 ②：近 7 日在线率一次批量取（device_daily_online_rate，快照日=每日 01:10 落昨日），
         // 避免逐设备查询；无样本的设备 onlineRate7d=null（前端显示 —）

@@ -267,11 +267,9 @@ public class MerchantPortalService {
             return List.of();
         }
         Map<String, String> names = merchantRepository.findAll().stream()
-                .collect(Collectors.toMap(
-                        Merchant::getMerchantId,
-                        m -> com.aicabinet.trade.support.MerchantNameSupport.resolve(
+                .collect(Collectors.toMap(Merchant::getMerchantId, m -> com.aicabinet.trade.support.MerchantNameSupport.resolve(
                                 m.getMerchantId(), m.getMerchantName()),
-                        (a, b) -> a));
+                        (a, b) -> a, java.util.HashMap::new));
         return ids.stream()
                 .map(id -> new MerchantOrgDto(id, names.getOrDefault(id, id)))
                 .sorted(java.util.Comparator.comparing(MerchantOrgDto::merchantName))

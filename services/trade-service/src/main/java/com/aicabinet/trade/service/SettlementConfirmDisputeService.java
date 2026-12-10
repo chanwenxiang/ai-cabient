@@ -210,10 +210,7 @@ public class SettlementConfirmDisputeService {
                 .toList();
         var batchBySku = order.getLines().stream()
                 .filter(l -> l.getBatchNo() != null && !l.getBatchNo().isBlank())
-                .collect(Collectors.toMap(
-                        com.aicabinet.trade.domain.CabinetOrderLine::getSkuId,
-                        com.aicabinet.trade.domain.CabinetOrderLine::getBatchNo,
-                        (a, b) -> a));
+                .collect(Collectors.toMap(com.aicabinet.trade.domain.CabinetOrderLine::getSkuId, com.aicabinet.trade.domain.CabinetOrderLine::getBatchNo, (a, b) -> a, java.util.HashMap::new));
 
         int originalPayable = order.getTotalAmountCents();
         // 审计 §10#61：重放同一次争议确认时货集与库中完全一致 ⇒ 无实质变更。原实现仍会走

@@ -199,8 +199,7 @@ public class WarehouseTransferService {
         // 运营登记的实收/ 损耗：key = lineId → 值。缺省的行按「全部到齐」处理。
         var reported = command == null || command.lines() == null
                 ? java.util.Map.<Long, ReceiveLine>of()
-                : command.lines().stream().collect(java.util.stream.Collectors.toMap(
-                        ReceiveLine::lineId, l -> l, (a, b) -> a));
+                : command.lines().stream().collect(java.util.stream.Collectors.toMap(ReceiveLine::lineId, l -> l, (a, b) -> a, java.util.HashMap::new));
 
         // MA-106：登记里未知/不属于本单的 lineId 此前被静默忽略，其损耗数字凭空消失
         // （在途损耗黑洞正是 V314 要堵的场景）——fail-closed

@@ -181,7 +181,7 @@ public class DeviceSlotService {
                         row -> (String) row[0],
                         row -> ((Number) row[1]).intValue(),
                         Integer::sum
-                ));
+                , java.util.HashMap::new));
     }
 
     public List<SkuQuantityDto> inventorySnapshot(String deviceId) {

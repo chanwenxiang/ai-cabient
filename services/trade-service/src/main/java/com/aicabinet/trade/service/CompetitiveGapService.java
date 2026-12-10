@@ -503,7 +503,7 @@ public class CompetitiveGapService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         Map<String, String> names = deviceInfoMapper.findByDeviceIdIn(nameIds).stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
         List<DeviceOpsEventDto> items = result.getRecords().stream()
                 .map(e -> new DeviceOpsEventDto(
                         e.getEventId(), e.getDeviceId(), names.get(e.getDeviceId()),
@@ -755,10 +755,10 @@ public class CompetitiveGapService {
                 .filter(id -> id != null && !id.isBlank())
                 .collect(Collectors.toSet());
         if (ids.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return merchantMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
     }
 
     private PhoneVerifyLogDto toPhoneVerifyDto(PhoneVerifyLog log, Map<String, String> merchantNames) {
@@ -991,7 +991,7 @@ public class CompetitiveGapService {
         Map<String, String> categoryLabels = sysDictService.labelMapOf("category_code");
         Map<String, String> skuCategory = skuCatalogMapper.findAllByOrderBySkuIdAsc().stream()
                 .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> categoryLabel(s.getCategory(), categoryLabels),
-                        (a, b) -> a));
+                        (a, b) -> a, java.util.HashMap::new));
         Map<String, Agg> map = new HashMap<>();
         for (SalesReportRowDto r : aggregateByProduct(deviceIds, start, end)) {
             String cat = skuCategory.getOrDefault(r.dimKey(), UNCATEGORY_LABEL);
@@ -1027,7 +1027,7 @@ public class CompetitiveGapService {
         List<Object[]> rows = lineMapper.deviceBreakdownBetween(deviceIds, start, end);
         Map<String, String> names = deviceInfoMapper.findByDeviceIdIn(
                         rows.stream().map(r -> String.valueOf(r[0])).collect(Collectors.toSet())).stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
         return rows.stream()
                 .map(r -> {
                     String did = String.valueOf(r[0]);
@@ -1075,7 +1075,7 @@ public class CompetitiveGapService {
                 : deviceInfoMapper.findByDeviceIdIn(deviceIds);
         Map<String, String> deviceMerchant = devices.stream()
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId,
-                        d -> d.getMerchantId() == null ? "" : d.getMerchantId(), (a, b) -> a));
+                        d -> d.getMerchantId() == null ? "" : d.getMerchantId(), (a, b) -> a, java.util.HashMap::new));
         List<Object[]> deviceRows = lineMapper.deviceBreakdownBetween(deviceIds, start, end);
         Map<String, Agg> map = new HashMap<>();
         for (Object[] r : deviceRows) {
@@ -1098,7 +1098,7 @@ public class CompetitiveGapService {
         Map<String, String> names = merchantIds.isEmpty()
                 ? Map.of()
                 : merchantMapper.findAllById(merchantIds).stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a));
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return map.entrySet().stream()
                 .map(e -> new SalesReportRowDto(
                         e.getKey(),

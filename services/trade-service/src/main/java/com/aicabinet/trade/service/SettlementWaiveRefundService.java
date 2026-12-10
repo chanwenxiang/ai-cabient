@@ -185,10 +185,7 @@ public class SettlementWaiveRefundService {
                 .toList();
         var batchBySku = order.getLines().stream()
                 .filter(l -> l.getBatchNo() != null && !l.getBatchNo().isBlank())
-                .collect(Collectors.toMap(
-                        CabinetOrderLine::getSkuId,
-                        CabinetOrderLine::getBatchNo,
-                        (a, b) -> a));
+                .collect(Collectors.toMap(CabinetOrderLine::getSkuId, CabinetOrderLine::getBatchNo, (a, b) -> a, java.util.HashMap::new));
         inventoryService.restoreForOrder(order.getDeviceId(), items, batchBySku, order.getOrderId());
         order.setInventoryDeducted(false);
     }
@@ -209,10 +206,7 @@ public class SettlementWaiveRefundService {
                 .toList();
         var batchBySku = order.getLines().stream()
                 .filter(l -> l.getBatchNo() != null && !l.getBatchNo().isBlank())
-                .collect(Collectors.toMap(
-                        CabinetOrderLine::getSkuId,
-                        CabinetOrderLine::getBatchNo,
-                        (a, b) -> a));
+                .collect(Collectors.toMap(CabinetOrderLine::getSkuId, CabinetOrderLine::getBatchNo, (a, b) -> a, java.util.HashMap::new));
         inventoryService.recordRefundKeptGoods(
                 order.getDeviceId(), items, batchBySku, order.getOrderId());
         return false;

@@ -400,7 +400,7 @@ public class MerchantDevicePortalService {
         Instant todayStart = LocalDate.now(ZoneId.systemDefault())
                 .atStartOfDay(ZoneId.systemDefault()).toInstant();
         Map<String, ShoppingSession> activeByDevice = sessionRepository.findByStateIn(ACTIVE_STATES, 2000).stream()
-                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a));
+                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a, java.util.HashMap::new));
 
         return merchantFeaturePackService.allowedDevicesForPack(userId, MerchantFeaturePacks.BIZ).stream()
                 .map(d -> {
@@ -469,22 +469,15 @@ public class MerchantDevicePortalService {
                 .map(ReplenishmentTask::getDeviceId)
                 .collect(Collectors.toSet());
         Map<String, ShoppingSession> activeByDevice = sessionRepository.findByStateIn(ACTIVE_STATES, 2000).stream()
-                .collect(Collectors.toMap(
-                        ShoppingSession::getDeviceId,
-                        s -> s,
-                        (a, b) -> a.getCreatedAt().isAfter(b.getCreatedAt()) ? a : b
-                ));
+                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a.getCreatedAt().isAfter(b.getCreatedAt()) ? a : b
+                , java.util.HashMap::new));
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .collect(Collectors.toMap(
-                        Merchant::getMerchantId,
-                        m -> com.aicabinet.trade.support.MerchantNameSupport.resolve(
+                .collect(Collectors.toMap(Merchant::getMerchantId, m -> com.aicabinet.trade.support.MerchantNameSupport.resolve(
                                 m.getMerchantId(), m.getMerchantName()),
-                        (a, b) -> a));
+                        (a, b) -> a, java.util.HashMap::new));
         Map<String, DeviceSlotService.SkuStockCounts> stockByDevice = devices.stream()
-                .collect(Collectors.toMap(
-                        DeviceInfo::getDeviceId,
-                        d -> deviceSlotService.countSkuStock(d.getDeviceId()),
-                        (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> deviceSlotService.countSkuStock(d.getDeviceId()),
+                        (a, b) -> a, java.util.HashMap::new));
 
         return devices.stream()
                 .map(d -> toDeviceDto(

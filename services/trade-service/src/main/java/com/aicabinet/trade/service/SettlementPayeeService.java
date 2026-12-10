@@ -74,9 +74,7 @@ public class SettlementPayeeService {
                 .collect(java.util.stream.Collectors.toSet());
         Map<Long, String> contractDevices = contractIds.isEmpty() ? Map.of()
                 : siteContractMapper.selectBatchIds(contractIds).stream()
-                        .collect(java.util.stream.Collectors.toMap(
-                                com.aicabinet.trade.domain.SiteContract::getContractId,
-                                com.aicabinet.trade.domain.SiteContract::getDeviceId));
+                        .collect(java.util.stream.Collectors.toMap(com.aicabinet.trade.domain.SiteContract::getContractId, com.aicabinet.trade.domain.SiteContract::getDeviceId, (a, b) -> a, java.util.HashMap::new));
         return payees.stream()
                 .filter(p -> supplierId == null || supplierId.equals(p.getSupplierId()))
                 .filter(p -> siteContractId == null || siteContractId.equals(p.getSiteContractId()))

@@ -327,14 +327,11 @@ public class InventoryService {
 
     private static Map<String, Integer> toQtyMap(List<RecognizedItem> items) {
         if (items == null) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         return items.stream()
                 .filter(i -> i.quantity() > 0)
-                .collect(Collectors.toMap(
-                        RecognizedItem::skuId,
-                        RecognizedItem::quantity,
-                        Integer::sum));
+                .collect(Collectors.toMap(RecognizedItem::skuId, RecognizedItem::quantity, Integer::sum, java.util.HashMap::new));
     }
 
     private static java.util.Set<String> unionKeys(Map<String, Integer> a, Map<String, Integer> b) {

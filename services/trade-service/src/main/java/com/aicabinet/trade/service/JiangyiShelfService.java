@@ -132,8 +132,7 @@ public class JiangyiShelfService {
         }
 
         Map<String, String> deviceNames = deviceInfoMapper.findByDeviceIdIn(devices).stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName,
-                        (a, b) -> a));
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
         List<ShelfDeviceResult> results = new ArrayList<>(devices.size());
         for (String deviceId : devices) {
             String deviceName = deviceNames.get(deviceId);

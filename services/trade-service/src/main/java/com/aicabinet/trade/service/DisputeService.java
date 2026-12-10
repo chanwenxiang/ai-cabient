@@ -1495,7 +1495,7 @@ public class DisputeService {
                         com.aicabinet.trade.domain.UserInfo::getUserId,
                         u -> u.getName() != null && !u.getName().isBlank()
                                 ? u.getName() : u.getPhoneNumber(),
-                        (a, b) -> a));
+                        (a, b) -> a, java.util.HashMap::new));
         return rows.stream()
                 .map(m -> new DisputeMessageDto(
                         m.getMessageId(),
@@ -1562,10 +1562,7 @@ public class DisputeService {
         List<String> skuIds = lines.stream().map(OrderLineDto::skuId).distinct().toList();
         var catalogs = skuCatalogRepository.findAllById(skuIds);
         Map<String, com.aicabinet.trade.domain.SkuCatalog> byId = catalogs.stream()
-                .collect(Collectors.toMap(
-                        com.aicabinet.trade.domain.SkuCatalog::getSkuId,
-                        c -> c,
-                        (a, b) -> a));
+                .collect(Collectors.toMap(com.aicabinet.trade.domain.SkuCatalog::getSkuId, c -> c, (a, b) -> a, java.util.HashMap::new));
         return lines.stream()
                 .map(line -> {
                     var sku = byId.get(line.skuId());
