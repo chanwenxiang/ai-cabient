@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -145,17 +146,19 @@ class ReplenishmentDoorCabinetCompleteTest {
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<ReplenishmentTask> page =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10);
         page.setRecords(List.of(door, shelf));
-        when(taskRepository.searchPage(null, null, 0, 10)).thenReturn(page);
+        when(taskRepository.searchPage(null, null, null, false, 0, 10)).thenReturn(page);
         when(taskLineRepository.selectMaps(any())).thenReturn(List.of(
                 Map.of("task_id", 60L, "cnt", 2L),
                 Map.of("task_id", 61L, "cnt", 3L)));
         when(deviceSlotService.isDoorCabinet("EG-DOOR")).thenReturn(true);
         when(deviceSlotService.isDoorCabinet("CAB-SHELF")).thenReturn(false);
 
-        var out = replenishmentService.listFulfillmentTasksPage(null, null, 0, 10).items();
+        var out = replenishmentService.listFulfillmentTasksPage(null, null, null, false, 0, 10).items();
 
         assertEquals(0, badgeOf(out, 60L), "开门柜无货道概念，待分配恒 0");
         assertEquals(3, badgeOf(out, 61L), "货架柜照旧统计未分配货道的补货行");
+        // 本页两行，聚合查询只能跑一次：原先写在逐行 map 里，同一条 SQL 会按页行数重复跑
+        verify(taskLineRepository, times(1)).selectMaps(any());
     }
 
     @Test

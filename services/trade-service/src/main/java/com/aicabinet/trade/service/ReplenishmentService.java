@@ -390,13 +390,20 @@ public class ReplenishmentService {
         return new PageResult<>(items, p, s, result.getTotal());
     }
 
-    /** 履约任务分页：设备范围下推（`null`=不限，空集=无可见柜机）。R23X C43。 */
+    /**
+     * 履约任务分页：设备范围下推（`null`=不限，空集=无可见柜机）。R23X C43。
+     *
+     * <p>{@code keyword}（任务号 / 柜号 / 柜机名）与 {@code unassignedOnly} 由
+     * {@link ReplenishmentTaskMapper#searchPage} 在 SQL 里过滤，records 与 total 同步收窄；
+     * 徽章计数仍走 {@link #unassignedRestockByTask}，两者判据同源（含开门柜排除）。</p>
+     */
     @Transactional(readOnly = true)
     public PageResult<ReplenishmentFulfillmentTaskDto> listFulfillmentTasksPage(
-            java.util.Collection<String> deviceIds, String status, int page, int size) {
+            java.util.Collection<String> deviceIds, String status, String keyword,
+            boolean unassignedOnly, int page, int size) {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        var result = taskRepository.searchPage(deviceIds, status, p, s);
+        var result = taskRepository.searchPage(deviceIds, status, keyword, unassignedOnly, p, s);
         Map<Long, ReplenishmentRoute> routeById = new HashMap<>();
         for (ReplenishmentTask task : result.getRecords()) {
             Long routeId = task.getRouteId();
@@ -404,9 +411,10 @@ public class ReplenishmentService {
                 routeRepository.findById(routeId).ifPresent(r -> routeById.put(routeId, r));
             }
         }
+        // 徽章计数整页只聚合一次：原先写在逐行 map 里，同一条聚合 SQL 会按页行数重复跑
+        Map<Long, Integer> unassignedByTask = unassignedRestockByTask(result.getRecords());
         List<ReplenishmentFulfillmentTaskDto> items = result.getRecords().stream()
-                .map(task -> toFulfillmentTaskDto(task, routeById.get(task.getRouteId()),
-                        unassignedRestockByTask(result.getRecords())))
+                .map(task -> toFulfillmentTaskDto(task, routeById.get(task.getRouteId()), unassignedByTask))
                 .toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
@@ -419,6 +427,9 @@ public class ReplenishmentService {
      * <p>铁律 78：开门柜（判据=将邑绑定）按商品备货，补货行恒无货道（{@code slot_id} 为空是常态，
      * 见 {@link #applyPendingReplenishmentLines} 的归一逻辑），对它们「待分配」恒等「未上架行数」⇒ 徽章常亮、
      * 「仅待分配」筛选命中全部开门柜。故开门柜任务一律不计数。
+     *
+     * <p>🔴 同一判据在 {@link ReplenishmentTaskMapper#searchPage} 里还有一份 SQL 版（服务端筛选
+     * 「仅含待分配行」），改这里必须同步改那里，否则筛选命中的行会没有徽章。
      */
     private Map<Long, Integer> unassignedRestockByTask(List<ReplenishmentTask> tasks) {
         if (tasks.isEmpty()) {

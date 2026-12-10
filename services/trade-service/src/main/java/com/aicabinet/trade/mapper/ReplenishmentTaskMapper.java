@@ -272,13 +272,24 @@ public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTa
 
     /** page 为 0-based。 */
     /**
-     * 履约任务分页：设备范围**下推**（`null`=不限，空集=无可见柜机）。
+     * 履约任务分页：设备范围**下推**（`null`=不限，空集=无可见柜机），关键词与「仅含待分配行」
+     * 同样下推到 SQL（records 与 total 同步收窄）。
      *
      * <p>R23X C43：原签名只收单值 {@code deviceId}，调用方把 {@code operatorId} 收下后丢掉，
      * 于是不传 deviceId 即返回**全平台**任务（跨商户可枚举）。集合语义与
-     * {@link #findWorkbenchTasks} 一致，别退回「先取全局页再内存过滤」。
+     * {@link #findWorkbenchTasks} 一致，别退回「先取全局页再内存过滤」。</p>
+     *
+     * <p>关键词口径与运营端一致：任务号 / 柜号 / **柜机名**（柜机名在 {@code device_info}，
+     * 用 EXISTS 关联，不把 device_info 拉进 FROM）。原先这两项是前端拉回一页再过滤，
+     * total 仍是全量 ⇒ 翻页即空表（MA-007 / MA-011 同族）。</p>
+     *
+     * <p>{@code unassignedOnly} 与列表徽章同源（{@code ReplenishmentService#unassignedRestockByTask}）：
+     * 存在 applied=false 的 RESTOCK 行且 slot_id 为空，**且排除开门柜**（铁律 78：将邑绑定柜的
+     * 补货行恒无货道，不排除就会命中全部开门柜）。这里与那边是同一判据的两份实现，
+     * 改一处必须同步另一处，否则筛选命中的行会没有徽章。</p>
      */
-    default Page<ReplenishmentTask> searchPage(Collection<String> deviceIds, String status, int page, int size) {
+    default Page<ReplenishmentTask> searchPage(Collection<String> deviceIds, String status,
+            String keyword, boolean unassignedOnly, int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new Page<>(page + 1L, size);
         }
@@ -288,6 +299,23 @@ public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTa
         }
         if (status != null && !status.isBlank()) {
             query.eq(ReplenishmentTask::getStatus, status.trim().toUpperCase());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim() + "%";
+            query.and(w -> w.apply("CAST(task_id AS TEXT) ILIKE {0}", like)
+                    .or().apply("device_id ILIKE {0}", like)
+                    .or().apply("EXISTS (SELECT 1 FROM device_info d"
+                            + " WHERE d.device_id = replenishment_task.device_id"
+                            + " AND d.device_name ILIKE {0})", like));
+        }
+        if (unassignedOnly) {
+            query.apply("EXISTS (SELECT 1 FROM replenishment_task_line l"
+                    + " WHERE l.task_id = replenishment_task.task_id"
+                    + " AND l.applied = false AND l.line_type = 'RESTOCK'"
+                    + " AND (l.slot_id IS NULL OR l.slot_id = ''))")
+                    .apply("NOT EXISTS (SELECT 1 FROM jiangyi_device j"
+                            + " WHERE j.device_id = replenishment_task.device_id"
+                            + " AND j.status = 'BOUND')");
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

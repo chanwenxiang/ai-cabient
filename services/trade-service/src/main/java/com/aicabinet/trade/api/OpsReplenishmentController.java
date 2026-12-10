@@ -94,10 +94,12 @@ public class OpsReplenishmentController {
             HttpServletRequest request,
             @RequestParam(name = "deviceId", required = false) String deviceId,
             @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "unassignedOnly", defaultValue = "false") boolean unassignedOnly,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(replenishmentAdminService.listFulfillmentTasksPage(
-                operatorId(request), deviceId, status, page, size));
+                operatorId(request), deviceId, status, keyword, unassignedOnly, page, size));
     }
 
     @RequiresPermissions("ops:replenishment:export")

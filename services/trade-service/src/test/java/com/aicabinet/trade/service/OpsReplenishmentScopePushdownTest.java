@@ -69,12 +69,12 @@ class OpsReplenishmentScopePushdownTest {
     void listFulfillmentTasksPage_pushesDownAllowedDevices() {
         Set<String> allowed = Set.of("DEV-A", "DEV-B");
         when(merchantScopeService.pushdownDeviceIds(OPERATOR, null)).thenReturn(allowed);
-        when(replenishmentService.listFulfillmentTasksPage(allowed, "OPEN", 0, 20))
+        when(replenishmentService.listFulfillmentTasksPage(allowed, "OPEN", "柜", false, 0, 20))
                 .thenReturn(new PageResult<ReplenishmentFulfillmentTaskDto>(List.of(), 0, 20, 0));
 
-        service.listFulfillmentTasksPage(OPERATOR, null, "OPEN", 0, 20);
+        service.listFulfillmentTasksPage(OPERATOR, null, "OPEN", "柜", false, 0, 20);
 
-        verify(replenishmentService).listFulfillmentTasksPage(allowed, "OPEN", 0, 20);
+        verify(replenishmentService).listFulfillmentTasksPage(allowed, "OPEN", "柜", false, 0, 20);
     }
 
     @Test
@@ -105,13 +105,13 @@ class OpsReplenishmentScopePushdownTest {
     @DisplayName("履约任务分页：范围为空 ⇒ 空集下推（不是空指针，也不是全量）")
     void listFulfillmentTasksPage_emptyScopePushesEmptySet() {
         when(merchantScopeService.pushdownDeviceIds(OPERATOR, null)).thenReturn(Set.of());
-        when(replenishmentService.listFulfillmentTasksPage(Set.of(), null, 0, 20))
+        when(replenishmentService.listFulfillmentTasksPage(Set.of(), null, null, false, 0, 20))
                 .thenReturn(new PageResult<ReplenishmentFulfillmentTaskDto>(List.of(), 0, 20, 0));
 
-        var page = service.listFulfillmentTasksPage(OPERATOR, null, null, 0, 20);
+        var page = service.listFulfillmentTasksPage(OPERATOR, null, null, null, false, 0, 20);
 
         assertEquals(0, page.total());
-        verify(replenishmentService).listFulfillmentTasksPage(Set.of(), null, 0, 20);
+        verify(replenishmentService).listFulfillmentTasksPage(Set.of(), null, null, false, 0, 20);
         verify(replenishmentService, never()).listRoutesPage(null, 0, 20);
     }
 

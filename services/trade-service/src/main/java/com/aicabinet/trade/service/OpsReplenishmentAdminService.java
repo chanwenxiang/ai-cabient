@@ -64,10 +64,12 @@ public class OpsReplenishmentAdminService {
     }
 
     public PageResult<ReplenishmentFulfillmentTaskDto> listFulfillmentTasksPage(
-            Long operatorId, String deviceId, String status, int page, int size) {
+            Long operatorId, String deviceId, String status, String keyword,
+            boolean unassignedOnly, int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
         return replenishmentService.listFulfillmentTasksPage(
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), status, page, size);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), status, keyword,
+                unassignedOnly, page, size);
     }
 
     public ReplenishmentOpsSummaryDto replenishmentSummary(Long operatorId) {
