@@ -6853,6 +6853,10 @@
     {
       "commit": "86948c5bb5ef",
       "why": "consumer-mp 双端平台裁剪与测试补强：pay-score-tag / wx-ad-slot 加 #ifndef MP-ALIPAY 平台门控，verify / 开门抽屉 / 渠道归一 / 渠道列表四处按平台裁掉支付宝入口，account / pay-channel 单测补 timeout 与平台分支覆盖。属平台适配与测试补强，不挂审计条目号、无「条目→文件 + totalItems」可对账，故入白名单带理由"
+    },
+    {
+      "commit": "3941edc7df33",
+      "why": "门禁基建修复：dispute-vendor-tail 判据从固定 600 字符窗口改为函数体边界匹配（新增 extractFunctionBody 花括号配平，修「函数体加注释/加分支就撑破窗口误报」的魔法数字缺陷，并补 3 组 self-test 证明既不误报也不漏判）+ window-limit-honesty 删陈旧条目 + status-write-cas 摘牌已消失基线站点 + fix-batch-coverage 补 9 条白名单。5 文件全在 scripts/，零业务代码、非业务审计条目，与 706dff7d / 2e80d406 同型"
     }
   ]
 }
