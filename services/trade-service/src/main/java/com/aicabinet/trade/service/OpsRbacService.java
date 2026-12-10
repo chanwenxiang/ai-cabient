@@ -261,7 +261,13 @@ public class OpsRbacService {
             p.setSortOrder(request.sortOrder());
         }
         if (request.status() != null && !request.status().isBlank()) {
-            p.setStatus(normalizeStatus(request.status()));
+            String nextStatus = normalizeStatus(request.status());
+            // 🔴 与 doDeletePermission 的内置码保护对称：删除挡了 ops:admin/ops，更新却没挡，
+            // 于是「编辑菜单」就能把内置权限停用 ⇒ 超管通配旁路失效、未显式授给 admin 角色的码全部 403。
+            if (isBuiltInPermission(p.getPermCode()) && INACTIVE.equals(nextStatus)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "系统内置权限不可停用");
+            }
+            p.setStatus(nextStatus);
         }
         permissionRepository.save(p);
         // R14-A1（MA-174 残余第 7 处）：显式清列——updateById 跳 null，path 清空
@@ -292,7 +298,7 @@ public class OpsRbacService {
         if (childCount > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请先删除或停用子菜单");
         }
-        if ("ops:admin".equals(p.getPermCode()) || "ops".equals(p.getPermCode())) {
+        if (isBuiltInPermission(p.getPermCode())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "系统内置权限不可删除");
         }
         p.setStatus(INACTIVE);
@@ -326,6 +332,15 @@ public class OpsRbacService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "权限类型仅支持 M/C/F");
         }
         return t;
+    }
+
+    /**
+     * 系统内置权限码：仅由 V 系列迁移创建/维护，运行时既不可删除也不可停用。
+     *
+     * <p>🔴 删除与更新必须共用这一条判据——历史上只有删除挡了，编辑菜单里的状态单选能把它停用。
+     */
+    private static boolean isBuiltInPermission(String permCode) {
+        return "ops:admin".equals(permCode) || "ops".equals(permCode);
     }
 
     private static String normalizeStatus(String status) {

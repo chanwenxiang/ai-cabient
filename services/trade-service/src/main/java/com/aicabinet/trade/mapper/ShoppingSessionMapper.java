@@ -302,6 +302,28 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     return c == null ? 0 : c;
     }
 
+    /**
+     * 风控「每小时开门」配额专用：只数**真正开过门**的会话。
+     *
+     * <p><b>为什么不能用 {@link #countByUserIdAndCreatedAtAfter}</b>：它不分状态，把
+     * {@code FAILED}（开门指令失败/设备拒绝开门）与 {@code CANCELLED}（开门前用户取消、
+     * 超时未开）也算成一次「开门」。后果不是「少放行」而是「把设备故障伪装成用户刷门」：
+     * 2026-12-09 服务器真机，柜机 D 门被设备判为占用（{@code openDoubleDoorError}）连续拒开 5 次，
+     * 5 条会话全为 FAILED ⇒ 用户第 6 次点开门直接被 429「开门过于频繁」锁 1 小时，
+     * 而真实原因（设备维护态）被完全掩盖，用户只会一直重试、越试越死。
+     *
+     * <p>例外：{@code physicalOpenConfirmed=true} 的取消仍计入——那是「开过门之后才被取消」，
+     * 物理门已经被打开过，属于真实的开门消耗，不能靠取消绕过配额。
+     */
+    default long countRealOpensByUserIdAndCreatedAtAfter(Long userId, java.time.Instant since) {
+    Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery()
+            .eq(ShoppingSession::getUserId, userId)
+            .gt(ShoppingSession::getCreatedAt, since)
+            .and(w -> w.notIn(ShoppingSession::getState, SessionState.FAILED, SessionState.CANCELLED)
+                    .or().eq(ShoppingSession::isPhysicalOpenConfirmed, true)));
+    return c == null ? 0 : c;
+    }
+
     default long countByUserIdAndStateAndCreatedAtAfter(Long userId, SessionState state, java.time.Instant since) {
     Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().eq(ShoppingSession::getUserId, userId).eq(ShoppingSession::getState, state).gt(ShoppingSession::getCreatedAt, since));
     return c == null ? 0 : c;

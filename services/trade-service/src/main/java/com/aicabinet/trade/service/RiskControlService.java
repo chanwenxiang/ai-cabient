@@ -132,7 +132,12 @@ public class RiskControlService {
         }
 
         Instant since1h = now.minus(1, ChronoUnit.HOURS);
-        long recentOpens = sessionRepository.countByUserIdAndCreatedAtAfter(userId, since1h);
+        // 🔴 只数「真正开过门」的会话（FAILED / 未开门的 CANCELLED 不计）：
+        //   开门失败不是「用户开门太频繁」，而是设备侧问题（占用/维护态/离线）。
+        //   按全部会话计数会把设备故障放大成风控命中——2026-12-09 服务器真机：柜机 D 门占用
+        //   连续拒开 5 次（5 条 FAILED），第 6 次直接被 429「开门过于频繁」锁死 1 小时，
+        //   用户看到的是「我开太频繁」，实际是设备开不了门，排查方向被完全带偏。
+        long recentOpens = sessionRepository.countRealOpensByUserIdAndCreatedAtAfter(userId, since1h);
         if (recentOpens >= properties.maxOpensPerHour()) {
             recordEvent(userId, deviceId, "MALICIOUS_OPEN", "WARN",
                     Map.of("opensLastHour", recentOpens));

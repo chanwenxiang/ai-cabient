@@ -482,10 +482,12 @@ class ConsumerE2ETest extends AbstractContainerE2ETest {
      * 终态会话不参与任何「进行中会话」判定，故既不占锁也不影响他人。
      *
      * <p>🔴 {@code createdAt} 刻意**拨回 2 小时前**：{@code RiskControlService.validateCanOpenDoor}
-     * 以 `countByUserIdAndCreatedAtAfter(userId, now-1h)` 计算「近一小时开门次数」，而
-     * `aicabinet.risk.enabled` 默认 **true**、`max-opens-per-hour` 默认 **5**。若让直插会话带上
+     * 以 `countRealOpensByUserIdAndCreatedAtAfter(userId, now-1h)` 计算「近一小时开门次数」，
+     * 而 `aicabinet.risk.enabled` 默认 **true**、`max-opens-per-hour` 默认 **5**。若让直插会话带上
      * 「刚刚创建」的时间戳，本类每跑一轮就白吃 2 次配额（两个用例各一行），
      * 会逐步把同用户的开门用例挤成 429。终态会话本就不代表一次真实开门 ⇒ 时间戳回填才符合语义。
+     * （该口径自 2026-12-09 起只排除 FAILED / 未开门的 CANCELLED；COMPLETED 仍计入，
+     * 故这里的回填依然必需——别因为「反正失败不计」就把时间戳改回来。）
      */
     private String insertCompletedSession(long userId) {
         ShoppingSession session = new ShoppingSession();

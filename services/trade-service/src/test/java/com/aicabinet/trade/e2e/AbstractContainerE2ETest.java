@@ -64,7 +64,7 @@ public abstract class AbstractContainerE2ETest {
         registry.add("spring.data.redis.port", () -> String.valueOf(REDIS.getMappedPort(6379)));
         // 🔴 共享容器 ⇒ 共享 postgres/redis ⇒ 限流/风控计数跨测试类累积（2026-12-03 CI 实证）：
         //   mock 微信登录 code2Session 恒返回 mock_openid_10001 ⇒ 所有 E2E 类共用 userId=10001。
-        //   a) RiskControlService 开门风控：sessionRepository.countByUserIdAndCreatedAtAfter 查库，
+        //   a) RiskControlService 开门风控：sessionRepository.countRealOpensByUserIdAndCreatedAtAfter 查库，
         //      maxOpensPerHour 默认 5 —— MemberOrderChain/SettlementComboMatrix 先跑给 10001 建满
         //      1h 窗口 session，ConsumerE2ETest 再开门 ⇒ 「开门过于频繁」429（本次 CI 真实失败点）。
         //   b) ApiRateLimitService：Redis 计数（session_create/coupon_claim/order_pay/open_door…），
