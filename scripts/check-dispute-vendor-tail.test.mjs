@@ -8,6 +8,7 @@ import {
   BACKEND_FILE,
   FRONTEND_FILE,
   backendProblems,
+  extractFunctionBody,
   frontendProblems
 } from './check-dispute-vendor-tail.mjs';
 
@@ -58,6 +59,39 @@ assert(
   '前端派生字段绕过剥离必须红'
 );
 
+// 2026-12-10：判据从固定 600 字符窗口改为函数体边界后的回归对
+// ① 剥离调用被移除 → 仍必须红（证明没把门禁放宽成摆设）
+const resolvedInjected = frontend.replace(
+  'const reason = stripVendorTail(localizeDisputeReason(ticket.reason));',
+  'const reason = localizeDisputeReason(ticket.reason);'
+);
+assert(resolvedInjected !== frontend, '注入锚点 resolvedConsumerDetail 的 stripVendorTail 找不到');
+assert(
+  frontendProblems(resolvedInjected).some((p) => p.includes('结案详情 reason 未剥离')),
+  '前端结案详情绕过剥离必须红'
+);
+
+// ② 函数体加长（注释/分支增长）不得误报——旧 600 字符窗口判据在此必红
+const padded = frontend.replace(
+  'const reason = stripVendorTail(localizeDisputeReason(ticket.reason));',
+  `// ${'x'.repeat(1500)}\n  const reason = stripVendorTail(localizeDisputeReason(ticket.reason));`
+);
+assert(padded !== frontend, '注入锚点找不到（padding）');
+assert(
+  frontendProblems(padded).length === 0,
+  '函数体加长不得误报——旧 600 字符窗口判据在此会红'
+);
+
+// ③ extractFunctionBody 边界：命中 / 未命中 / 不跨函数
+const resolvedBody = extractFunctionBody(frontend, 'resolvedConsumerDetail');
+assert(
+  resolvedBody !== null && resolvedBody.includes('stripVendorTail(localizeDisputeReason'),
+  'extractFunctionBody 应取到含剥离调用的函数体'
+);
+assert(extractFunctionBody(frontend, '__NOT_EXIST__') === null, '不存在的函数应返回 null');
+
 assert(md5(BACKEND_FILE) === backendBefore, '后端真树被写入污染');
 assert(md5(FRONTEND_FILE) === frontendBefore, '前端真树被写入污染');
-console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / 三种注入红 / md5 零污染）`);
+console.log(
+  `${TAG} OK：${checks} 项断言全过（真树绿 / 四种注入红 / 函数体加长不误报 / md5 零污染）`
+);

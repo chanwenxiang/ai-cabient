@@ -216,13 +216,6 @@
       "why": "参数可覆盖（parseYearMonthOrDefault 兜底，实证）"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillScheduler.java",
-      "unit": "Months(1)",
-      "count": 1,
-      "cls": "ARCHIVE",
-      "why": "保留窗/归档边界（S7 域，config 可调）"
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
       "unit": "Days(1)",
       "count": 1,

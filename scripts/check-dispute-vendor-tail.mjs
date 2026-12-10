@@ -64,6 +64,39 @@ export function backendProblems(source) {
   return problems;
 }
 
+/**
+ * 提取具名函数的方法体（花括号配平，含签名行）。
+ *
+ * 🔴 2026-12-10：旧判据用**固定字符窗口** `resolvedConsumerDetail[\s\S]{0,600}?stripVendorTail`，
+ * 而窗口长度是魔法数字——函数体加注释/加分支就会把距离撑破而误报。实测：同文件只是删了一支
+ * 不可达死代码并补两行中文注释（maskComments 仍占字符），距离从 588 涨到 649 就被判
+ * 「前端结案详情 reason 未剥离设备原文」，而剥离调用一字未动。
+ *
+ * 改为按**函数体边界**判定：同一函数内多远都算命中，跨到下一个函数才算漏。
+ * 注释已由 maskComments 换成等长空格，括号配平不受影响。
+ *
+ * @param {string} src 已 maskComments 的源码
+ * @param {string} name 函数名
+ * @returns {string|null} 函数体（含签名）；找不到声明返回 null
+ */
+export function extractFunctionBody(src, name) {
+  const decl = new RegExp(`function\\s+${name}\\s*\\(`);
+  const m = decl.exec(src);
+  if (!m) return null;
+  const open = src.indexOf('{', m.index);
+  if (open < 0) return null;
+  let depth = 0;
+  for (let j = open; j < src.length; j++) {
+    if (src[j] === '{') depth += 1;
+    else if (src[j] === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(m.index, j + 1);
+    }
+  }
+  // 未配平（源码语法错）→ 取到末尾，由门禁其余判据兜底，不静默放行
+  return src.slice(m.index);
+}
+
 export function frontendProblems(source) {
   const src = maskComments(source);
   const problems = [];
@@ -79,10 +112,10 @@ export function frontendProblems(source) {
   if (!/localizeConsumerDisputeReason[\s\S]{0,240}?stripVendorTail\s*\(/.test(src)) {
     problems.push('前端 localizeConsumerDisputeReason 未剥离设备原文');
   }
+  const resolvedBody = extractFunctionBody(src, 'resolvedConsumerDetail');
   if (
-    !/resolvedConsumerDetail[\s\S]{0,600}?stripVendorTail\s*\(\s*localizeDisputeReason\s*\(/.test(
-      src
-    )
+    !resolvedBody ||
+    !/stripVendorTail\s*\(\s*localizeDisputeReason\s*\(/.test(resolvedBody)
   ) {
     problems.push('前端结案详情 reason 未剥离设备原文');
   }

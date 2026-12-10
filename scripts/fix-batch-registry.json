@@ -6817,6 +6817,42 @@
     {
       "commit": "2dccafb2",
       "why": "补货描述对齐 selfpickup 锚点 + mp 负向夹具改指 bills（原页已删）。"
+    },
+    {
+      "commit": "315e01aac91c",
+      "why": "资金链路复审修复批，对应 docs/TRADE_FINANCE_REVIEW_2026-12-09.md（39 条：P1 #1-#7 / P2 #8-#29 / P3 #30-#39）。提交正文仅采纳 16 条（#1 渠道额度联合方法、#2 线长单收款人额度、#3 费率快照 V560、#4 扩窗重算 rebuild-window-months、#5 回补键绑 op、#6 差异落 ops_exception、#7 月结 MERCHANT_CREDITED、#12 pay_channel 落库、#13 日限额 0 语义、#14 通道过滤放开 ALIPAY、#18 支付分条件 UPDATE、#20 资金账单 fail-closed、#23 advisory xact lock V561、#24 失败日落 FAILED、#25 支付宝账单编码探测、#29 两处 limit 200 改 PageResult），其余 23 条未采纳。逐条「条目→文件 + totalItems」对账待后批按报告点数补登——判据①要求声称文件必须真实出现在该 commit diff、判据②要求 items+notAdopted===totalItems，现阶段无法在不逐条判定采纳状态的前提下机械对账（判错会污染登记表），故入白名单带理由；验证记录见提交正文（资金域回归 501 例 0 失败 0 错误）"
+    },
+    {
+      "commit": "16b4c1c439f2",
+      "why": "权限内置守卫与风险/会话域补齐（OpsRbacService 内置权限守卫、RiskControlService、ShoppingSessionMapper 调整 + 新增 OpsRbacBuiltInPermissionGuardTest / RiskOpenQuotaCountTest + e2e 容器基座补桩）。docs/ADMIN_REVIEW_2026-12-09.md 是前端 admin-vue 复审报告，而本提交改的是后端 Java，归属不明、无对应后端审计报告可按「条目→文件 + totalItems」对账，故入白名单带理由；待确认归属报告后可改判正式入批"
+    },
+    {
+      "commit": "d596ce311140",
+      "why": "门禁基建修复：check-java-batch-query-safety 隐患清零（35 个纯 A1 文件 Map.of() → new java.util.HashMap<>()、两参数 toMap 补 (a,b)->a 与 HashMap::new factory，属等价安全改写）+ A5 check-device-cache-hint / B1 check-frontend-backend-perm-alignment / C1 check-bulk-edit-script-safety 三个门禁判据修正 + 10 个新门禁脚本接入 package.json 与 check:audit-gates 链（wiring 铁律）。零业务逻辑改动、非业务审计条目，与 44478630 / 706dff7d 同型，无需条目级登记；验证：trade-service 编译通过、10 个新门禁全绿、A1 self-test 2/2"
+    },
+    {
+      "commit": "2a5e84cedcc4",
+      "why": "门禁基建修复：check-concurrency-declaration 的 LOCK_RE 锁证据白名单由硬编码方法名（runWithLock/runWithDeviceLotLock）改模式匹配 runWith\\w*Lock|ForUpdate，修掉仓内 25+ 个同族分布式锁包装与 60+ 个 mapper 的 findByIdForUpdate 悲观锁原语被误判「无并发策略证据」的假阳性（实测 WarehouseTransferService#doReceive 双层锁被判红）+ 补 4 条 self-test。2 文件全在 scripts/，零业务代码、非业务审计条目，与 e8981f32 / 52549bac 同型；验证：self-test 20/20、真实门禁转绿、ESLint 0 问题"
+    },
+    {
+      "commit": "a0d1c75d43ea",
+      "why": "门禁登记对齐：check-todo-type-coverage 的 DICT_TYPES 快照补 RECON_MISMATCH / SETTLEMENT_LATE_SPLIT 两类（后端字典已有、前端快照缺；均归「审核」卡，走现有穷尽划分兜底，零业务代码改动）+ composed-literal-registry 的 AlipayBillCsvParser reader「\\n」登记 count 1→2 对齐实际（HEAD 存量漂移，L93 parseCsv + L156 hasHeader 两处命中）。2 文件分别是前端测试快照与门禁登记表，零业务代码、非业务审计条目；验证：两门禁转绿、todo-list.test.ts vitest 34/34"
+    },
+    {
+      "commit": "f8adf334b6a4",
+      "why": "check-exception-type-dict 门禁红的修复：SETTLEMENT_LATE_SPLIT 与 RECON_MISMATCH 代码会写 ops_exception 但字典没有 ⇒ 异常台渲染不出类型；RECON_MISMATCH 此前只存在于 ops_alert_type 分类（告警通道用），异常台账另需登记。单文件 SysDictBootstrap.java 补登 2 码（标签取各 report 站点 title 原文），零业务逻辑、非业务审计条目，无需条目级登记"
+    },
+    {
+      "commit": "a752df8d4e67",
+      "why": "门禁基建修复：ReplenishmentFulfillmentFilterSqlIT 带 @Testcontainers 但未在 GUARDED 清单登记，Audit regression gates 因此红（缺 Docker 时会被静默跳过、0 用例而 mvn 仍绿）。单文件 scripts/check-docker-tests-guarded.mjs 补登记（归 integration job / failsafe 跑 *IT.java，why 写明它钉的三点：关键词命中柜机名 EXISTS 关联 device_info、「仅含待分配行」与徽章同源且排除开门柜、records 与 total 同步收窄且翻页落在过滤集内）。全在 scripts/，零业务代码、非业务审计条目"
+    },
+    {
+      "commit": "53d2111b3f30",
+      "why": "UI 一致性调整 + 门禁基线同步：DeviceKpiView / MerchantWithdrawView / ObservabilityView 的加载失败与「Grafana 未启动」提示由 el-alert 改为 el-empty（与 RepairTicketsView、ReconciliationView 既有加载失败空态一致，文案与重试按钮原样保留）+ admin-banner-ratchet BASELINE 45→44（棘轮只降不升，按实测同步）。不挂审计条目号、无「条目→文件 + totalItems」可对账，故按非审计条目入白名单带理由（与 ddbfc438 同型）"
+    },
+    {
+      "commit": "86948c5bb5ef",
+      "why": "consumer-mp 双端平台裁剪与测试补强：pay-score-tag / wx-ad-slot 加 #ifndef MP-ALIPAY 平台门控，verify / 开门抽屉 / 渠道归一 / 渠道列表四处按平台裁掉支付宝入口，account / pay-channel 单测补 timeout 与平台分支覆盖。属平台适配与测试补强，不挂审计条目号、无「条目→文件 + totalItems」可对账，故入白名单带理由"
     }
   ]
 }
