@@ -449,7 +449,20 @@ const GUARDED = new Map([
         '钉临期下钻的服务端 deviceId 过滤 —— PullOffTaskMapper.searchPage 的 ' +
         '.eq(dev != null, …) 生成的 WHERE 在单测里（mock mapper）从未被数据库执行过；' +
         '本 IT 断 records 与 total 同步收窄（旧前端 filter 让 total 仍是全量 ⇒「显示 N 条/共 M 条」不符）、' +
-        'null 与空白 deviceId 保持全量、status/created_at 倒序不受影响、服务层翻页落在过滤集内'
+'null 与空白 deviceId 保持全量、status/created_at 倒序不受影响、服务层翻页落在过滤集内'
+    }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/ReplenishmentFulfillmentFilterSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；integration job 守卫按源码自动扫全部 *IT.java；' +
+        '2026-12-10 真库实证：补货履约记录的「关键词 / 仅含待分配行」原先是拉回一页再客户端过滤' +
+        '（total 仍是全量 ⇒ 翻页即空表，MA-007 / MA-011 同族），改服务端筛选后条件是 MyBatis-Plus ' +
+        'apply 片段，单测里 mapper 是 mock ⇒ 这段 SQL 从未被任何数据库执行过；本 IT 钉' +
+        '关键词命中柜机名（EXISTS 关联 device_info.device_name）、「仅含待分配行」与徽章同源且排除开门柜' +
+        '（铁律 78：将邑绑定柜的补货行恒无货道）、records 与 total 同步收窄且翻页落在过滤集内'
     }
   ],
   [
