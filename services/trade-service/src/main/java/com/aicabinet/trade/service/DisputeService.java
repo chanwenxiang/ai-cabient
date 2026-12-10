@@ -773,6 +773,7 @@ public class DisputeService {
                 && (body.items() == null || body.items().isEmpty())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.DISPUTE_ITEMS_REQUIRED);
         }
+        validateVideoReviewGate(session, body);
         CabinetOrder order = orderRepository.findBySessionId(session.getSessionId()).orElse(null);
         if (order != null && CabinetConstants.ORDER_STATUS_REFUNDED.equals(order.getStatus())
                 && !WAIVE.equals(resolutionType) && !"KEEP".equals(resolutionType)) {
@@ -1094,6 +1095,44 @@ public class DisputeService {
         return "已确认商品，金额不变";
     }
 
+    /**
+     * C 方案录像合规闸：
+     * <ul>
+     *   <li>会话有录像（video_uri 非空）⇒ 必须 {@code videoReviewed=true}</li>
+     *   <li>会话无录像 ⇒ 必须 {@code noVideoAck=true}（运营确认无录像仍结案）</li>
+     *   <li>两者不能同时为 true（互斥）；也不能同时为 null/false（未完成核验）</li>
+     * </ul>
+     * 适用于 ops / merchant 两条结案路径。
+     */
+    private static void validateVideoReviewGate(ShoppingSession session, ResolveDisputeRequest body) {
+        boolean hasVideo = hasSessionVideo(session == null ? null : session.getVideoUri());
+        Boolean reviewed = body.videoReviewed();
+        Boolean ack = body.noVideoAck();
+
+        if (Boolean.TRUE.equals(reviewed) && Boolean.TRUE.equals(ack)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "录像核验冲突：不能同时勾选已核对和无录像");
+        }
+        if (hasVideo && !Boolean.TRUE.equals(reviewed)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该会话存在录像，结案前必须勾选「已对照录像核对」");
+        }
+        if (!hasVideo && !Boolean.TRUE.equals(ack)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该会话无可用录像，结案前必须勾选「无录像仍结案」");
+        }
+    }
+
+    /**
+     * MA-513：录像核验闸判据的<b>唯一真值源</b>——会话是否带录像（{@code shopping_session.video_uri} 非空）。
+     *
+     * <p>闸校验（{@link #validateVideoReviewGate}）与商户详情下发的
+     * {@code MerchantDisputeDetailDto.videoReviewRequired} 共用本方法，杜绝两处判据漂移；
+     * 客户端不得用「有无可播地址」或列表 {@code hasVideo} 反推（那两个判据与本判据不同源）。
+     */
+    static boolean hasSessionVideo(String videoUri) {
+        return videoUri != null && !videoUri.isBlank();
+    }
+
     /** 结案类型必填；兼容历史脚本把字段写成 action（由 DTO @JsonAlias 映射）。 */
     private static ResolveDisputeRequest requireResolveRequest(ResolveDisputeRequest request) {
         if (request == null) {
@@ -1242,7 +1281,8 @@ public class DisputeService {
                 && permissionService.hasPermission(userId, "merchant:disputes:reply");
         boolean canResolve = DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())
                 && permissionService.hasPermission(userId, "merchant:disputes:resolve");
-        return new MerchantDisputeDetailDto(dto, messages, canReply, canResolve);
+        return new MerchantDisputeDetailDto(dto, messages, canReply, canResolve,
+                hasSessionVideo(dto.videoUri()));
     }
 
     /**
@@ -1298,8 +1338,10 @@ public class DisputeService {
             if (suggested.isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.DISPUTE_ITEMS_REQUIRED);
             }
-            body = new ResolveDisputeRequest(suggested, CONFIRM, null, body.restoreInventory());
+            body = new ResolveDisputeRequest(suggested, CONFIRM, null, body.restoreInventory(),
+                    body.videoReviewed(), body.noVideoAck());
         }
+        validateVideoReviewGate(session, body);
         CabinetOrder order = orderRepository.findBySessionId(session.getSessionId()).orElse(null);
         if (order != null && CabinetConstants.ORDER_STATUS_REFUNDED.equals(order.getStatus())
                 && !WAIVE.equals(resolutionType) && !"KEEP".equals(resolutionType)) {

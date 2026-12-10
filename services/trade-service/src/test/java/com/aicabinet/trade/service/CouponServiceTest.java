@@ -305,7 +305,7 @@ class CouponServiceTest {
         uc.setStatus("UNUSED");
         uc.setExpireAt(Instant.now().plus(30, ChronoUnit.DAYS));
 
-        when(userCouponRepository.findByUserIdAndStatus(10001L, "UNUSED"))
+        when(userCouponRepository.findByUserIdAndStatusOrderByCreatedAtDesc(10001L, "UNUSED", CouponService.LIST_MAX))
                 .thenReturn(List.of(uc));
 
         var def = new CouponDefinition();
@@ -327,7 +327,7 @@ class CouponServiceTest {
     void listUserCoupons_excludesExpiredButStillUnusedRows() {
         UserCoupon stale = userCoupon(1L, "UNUSED", Instant.now().minus(5, ChronoUnit.DAYS));
         UserCoupon fresh = userCoupon(2L, "UNUSED", Instant.now().plus(5, ChronoUnit.DAYS));
-        when(userCouponRepository.findByUserIdAndStatus(10001L, "UNUSED"))
+        when(userCouponRepository.findByUserIdAndStatusOrderByCreatedAtDesc(10001L, "UNUSED", CouponService.LIST_MAX))
                 .thenReturn(List.of(stale, fresh));
         when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of());
 
@@ -336,7 +336,8 @@ class CouponServiceTest {
                 "库里还是 UNUSED 但已过 expire_at 的券不该留在「未使用」页签里");
 
         // 不带筛选时仍要出现，但状态必须是有效状态 EXPIRED（前端据此禁掉「设为优先使用」）
-        when(userCouponRepository.findByUserIdOrderByCreatedAtDesc(10001L)).thenReturn(List.of(stale));
+        when(userCouponRepository.findByUserIdOrderByCreatedAtDesc(10001L, CouponService.LIST_MAX))
+                .thenReturn(List.of(stale));
         var all = couponService.listUserCoupons(10001L, null);
         assertEquals("EXPIRED", all.get(0).status(), "读面下发的必须是有效状态，与 useCoupon/selectBestCoupon 同判据");
 
@@ -344,6 +345,37 @@ class CouponServiceTest {
         when(userCouponRepository.countUnusedNotExpired(anyLong(), any())).thenReturn(1L);
         assertEquals(1L, couponService.countAvailable(10001L));
         verify(userCouponRepository, never()).countByUserIdAndStatus(anyLong(), anyString());
+    }
+
+    @Test
+    @DisplayName("§24：「已过期」页签必须包含库里仍是 UNUSED 但已过期的券（日批没跑），且不混入未过期的 UNUSED")
+    void listUserCoupons_expiredTab_includesStaleUnusedRows() {
+        UserCoupon staleUnused = userCoupon(1L, "UNUSED", Instant.now().minus(5, ChronoUnit.DAYS));
+        UserCoupon dbExpired = userCoupon(2L, "EXPIRED", Instant.now().minus(1, ChronoUnit.DAYS));
+        UserCoupon freshUnused = userCoupon(3L, "UNUSED", Instant.now().plus(5, ChronoUnit.DAYS));
+        when(userCouponRepository.findByUserIdAndStatusInOrderByExpireAtDesc(eq(10001L), anyList(), anyInt()))
+                .thenReturn(List.of(staleUnused, dbExpired, freshUnused));
+        when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of());
+
+        var listed = couponService.listUserCoupons(10001L, "EXPIRED");
+
+        assertEquals(List.of(1L, 2L), listed.stream().map(c -> c.couponId()).toList(),
+                "库里仍 UNUSED 但已过期的券必须出现在「已过期」页签；未过期的 UNUSED 不得混入");
+        // 取数口径：库内 EXPIRED ∪ 库内 UNUSED，且带上有界上限
+        verify(userCouponRepository).findByUserIdAndStatusInOrderByExpireAtDesc(
+                eq(10001L), eq(List.of("UNUSED", "EXPIRED")), eq(CouponService.LIST_MAX));
+    }
+
+    @Test
+    @DisplayName("§24：列表查询必须有界（LIST_MAX），不再整库拉取")
+    void listUserCoupons_passesBoundedLimit() {
+        when(userCouponRepository.findByUserIdOrderByCreatedAtDesc(10001L, CouponService.LIST_MAX))
+                .thenReturn(List.of());
+
+        couponService.listUserCoupons(10001L, null);
+
+        verify(userCouponRepository).findByUserIdOrderByCreatedAtDesc(10001L, CouponService.LIST_MAX);
+        verify(userCouponRepository, never()).findByUserIdOrderByCreatedAtDesc(anyLong());
     }
 
     @Test

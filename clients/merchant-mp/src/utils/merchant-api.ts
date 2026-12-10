@@ -1111,6 +1111,10 @@ export const merchantApi = {
       resolutionType: 'KEEP' | 'WAIVE' | 'CONFIRM';
       restoreInventory?: boolean;
       items?: { skuId: string; quantity: number }[];
+      /** MA-513：录像核验闸——有录像必须 true；与 noVideoAck 互斥，缺一个即 400 */
+      videoReviewed?: boolean;
+      /** MA-513：无录像仍结案确认——与 videoReviewed 互斥 */
+      noVideoAck?: boolean;
     }
   ) =>
     request<{ message?: string; resolutionType?: string }>(

@@ -16,6 +16,12 @@ export type DisputeDetailApiSlice = {
   messages?: { body?: string }[] | null;
   canReply?: boolean;
   canResolve?: boolean;
+  /**
+   * MA-513：录像核验闸判据（后端下发，与 `validateVideoReviewGate` 同源）。
+   * `true`=有录像（结案须 videoReviewed）；`false`=无录像（须 noVideoAck）；
+   * `null`/缺省=未知（详情接口失败或旧后端），客户端必须 fail-closed 不得结案。
+   */
+  videoReviewRequired?: boolean | null;
 };
 
 /** 列表行 + 详情 API → 详情弹层行（含最新消息）。 */

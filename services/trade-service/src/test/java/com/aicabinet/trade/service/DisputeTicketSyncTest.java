@@ -171,7 +171,7 @@ class DisputeTicketSyncTest {
         when(settlementService.waiveAndRefund(eq(session), anyBoolean())).thenReturn(0);
 
         service.resolveTicket(10001L, "D-TEST-002",
-                new ResolveDisputeRequest(List.of(), "WAIVE"));
+                new ResolveDisputeRequest(List.of(), "WAIVE", null, null, null, true)); // noVideoAck=true：session 无录像
 
         verify(opsExceptionService).resolveOpenForSession(eq(10001L), eq("S-TEST-002"),
                 eq("争议结案(WAIVE)同步关闭异常"));
@@ -208,7 +208,7 @@ class DisputeTicketSyncTest {
         final com.aicabinet.common.dto.ResolveDisputeResultDto result;
         try {
             result = service.resolveTicket(10001L, "D-KEEP-1",
-                    new ResolveDisputeRequest(List.of(), "KEEP"));
+                    new ResolveDisputeRequest(List.of(), "KEEP", null, null, null, true)); // noVideoAck=true：session 无录像
             assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty(),
                     "售后通知不得再注册 afterCommit：外部副作用统一由 NotificationService 提交后执行");
         } finally {
@@ -381,6 +381,71 @@ class DisputeTicketSyncTest {
         assertNull(service.rescueCancelledSessionWithLateRecognition("S-RESCUE-002", late));
 
         verify(sessionService, never()).transition(any(), any());
+        verify(disputeRepository, never()).save(any());
+    }
+
+    // ---------- MA-513：商户详情下发录像核验判据 + 商户结案闸必须生效 ----------
+
+    /**
+     * MA-513：商户争议详情必须下发与 {@code validateVideoReviewGate} 同源的判据
+     * （会话 {@code video_uri} 非空 ⇒ true；为空 ⇒ false），客户端不得用「有无可播地址」反推。
+     */
+    @Test
+    void getMerchantDetail_videoReviewRequired_followsSessionVideoUri() {
+        DisputeTicket ticket = new DisputeTicket();
+        ticket.setTicketId("D-MA513");
+        ticket.setSessionId("S-MA513");
+        ticket.setStatus("OPEN");
+        ticket.setItems("[]");
+
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-MA513");
+        session.setDeviceId("CAB-MA513");
+        session.setState(SessionState.DISPUTED);
+        session.setVideoUri("minio://bucket/clip.mp4");
+
+        when(disputeRepository.findById("D-MA513")).thenReturn(Optional.of(ticket));
+        when(sessionRepository.findById("S-MA513")).thenReturn(Optional.of(session));
+        when(disputeMessageRepository.findByTicketIdOrderByCreatedAtAsc("D-MA513")).thenReturn(List.of());
+        when(orderRepository.findBySessionId("S-MA513")).thenReturn(Optional.empty());
+        when(minioVideoService.presignPlaybackUrl(any())).thenReturn(Optional.empty());
+        when(jiangyiOrderVideoService.playByOrderNo("S-MA513")).thenReturn(List.of());
+
+        assertEquals(Boolean.TRUE, service.getMerchantDetail(10001L, "D-MA513").videoReviewRequired(),
+                "会话有录像 ⇒ 必须要求 videoReviewed");
+
+        session.setVideoUri(null);
+        assertEquals(Boolean.FALSE, service.getMerchantDetail(10001L, "D-MA513").videoReviewRequired(),
+                "会话无录像 ⇒ 必须要求 noVideoAck");
+    }
+
+    /**
+     * MA-513：商户结案不带录像核验字段必须 400 —— 闸对商户路径同样生效，
+     * 不能只靠前端自觉（此前商户端从不传这两个字段 ⇒ KEEP/WAIVE/CONFIRM 全部 400，工单等超时免单）。
+     */
+    @Test
+    void resolveAsMerchant_withoutVideoReviewFields_rejectedByGate() {
+        DisputeTicket ticket = new DisputeTicket();
+        ticket.setTicketId("D-MA513-R");
+        ticket.setSessionId("S-MA513-R");
+        ticket.setStatus("OPEN");
+        ticket.setItems("[]");
+
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-MA513-R");
+        session.setDeviceId("CAB-MA513-R");
+        session.setState(SessionState.DISPUTED);
+
+        when(disputeRepository.findByIdForUpdate("D-MA513-R")).thenReturn(Optional.of(ticket));
+        when(sessionRepository.findById("S-MA513-R")).thenReturn(Optional.of(session));
+
+        ResponseStatusException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                ResponseStatusException.class,
+                () -> service.resolveAsMerchant(10001L, "D-MA513-R",
+                        new ResolveDisputeRequest(List.of(), "WAIVE")));
+
+        assertEquals(400, ex.getStatusCode().value());
+        assertTrue(ex.getReason().contains("无录像"), "必须点名缺的是无录像确认");
         verify(disputeRepository, never()).save(any());
     }
 }

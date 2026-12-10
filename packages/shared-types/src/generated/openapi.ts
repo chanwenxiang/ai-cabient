@@ -14041,6 +14041,8 @@ export interface components {
             resolutionType?: string;
             action?: string;
             restoreInventory?: boolean;
+            videoReviewed?: boolean;
+            noVideoAck?: boolean;
         };
         ApiResponseResolveDisputeResultDto: {
             /** Format: int32 */
@@ -16557,6 +16559,7 @@ export interface components {
             messages?: components["schemas"]["DisputeMessageDto"][];
             canReply?: boolean;
             canResolve?: boolean;
+            videoReviewRequired?: boolean;
         };
         MerchantDoorStocktakeRequest: {
             lines: components["schemas"]["StocktakeLine"][];
@@ -16590,6 +16593,11 @@ export interface components {
             deviceId?: string;
             refId?: string;
             lines?: components["schemas"]["LineResult"][];
+        };
+        PointsRedeemRequest: {
+            /** Format: int64 */
+            itemId: number;
+            idempotencyKey?: string;
         };
         ApiResponseCouponDto: {
             /** Format: int32 */
@@ -16937,6 +16945,7 @@ export interface components {
             /** Format: double */
             longitude?: number;
             firmwareVersion?: string;
+            salesLockOwnedByMerchant?: boolean;
         };
         ApiResponseLatestSmsCodeDto: {
             /** Format: int32 */
@@ -32633,9 +32642,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: number;
-                };
+                "application/json": components["schemas"]["PointsRedeemRequest"];
             };
         };
         responses: {

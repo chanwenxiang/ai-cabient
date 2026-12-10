@@ -73,6 +73,72 @@ public class DeviceSalesLockService {
         return commandId;
     }
 
+    /**
+     * MA-515：商户端「停售/恢复售卖」写入的锁因 —— 「商户自己发起的停售」的唯一标识。
+     * <p>🔴 判据是<b>正向白名单</b>：只有这两个值算商户自有锁，其余（平台禁售策略 / 欠租 / 欠费 /
+     * 欠款 / 运维手动 / 维修）一律按平台锁处理，商户不可操作。新增锁因来源时若忘了归类，
+     * 表现为「商户解不开」（可见）而不是「商户能解开平台锁」（静默越权）—— fail-closed。
+     */
+    public static final String MERCHANT_LOCK_REASON = "商户停售";
+    /** 历史值：商户端曾写入的内部标识；存量柜机仍按商户自有锁放行，避免升级后被锁死。 */
+    public static final String LEGACY_MERCHANT_LOCK_REASON = "merchant-portal";
+
+    /** 该锁因是否由商户端发起（判据单源，商户端 DTO 的可解标记也走这里）。 */
+    public static boolean isMerchantOwnedLockReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        String trimmed = reason.trim();
+        return MERCHANT_LOCK_REASON.equals(trimmed) || LEGACY_MERCHANT_LOCK_REASON.equals(trimmed);
+    }
+
+    /**
+     * MA-515：商户端锁机/解锁专用入口 —— 只允许操作「商户自己发起的停售」。
+     * <p>闸门在设备营业锁分布式锁内、以 {@code findByIdForUpdate} 复读库态执行，与其它锁态写入方
+     * （运维 / 策略 / 欠租 / 欠费 / 维修，同一个 {@code device:sales-lock:*} 键）互斥，无 TOCTOU 窗口。
+     * <p>🔴 锁因固定为 {@link #MERCHANT_LOCK_REASON}，<b>不采信客户端传入的 reason</b> ——
+     * 否则商户可以写入平台锁因，或用「先 LOCK 再 UNLOCK」两步绕过归属判定。
+     */
+    public String applyMerchantSalesLock(Long operatorId, String deviceId, boolean locked) {
+        if (deviceId == null || deviceId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备不存在");
+        }
+        return runWithDeviceSalesLock(deviceId, () -> {
+            self.requireMerchantLockOwnership(deviceId, locked);
+            return doApplySalesLock(operatorId, deviceId, locked, MERCHANT_LOCK_REASON, true);
+        });
+    }
+
+    /**
+     * MA-515：商户端锁机/解锁的归属闸 —— 读最新锁态并判定，冲突即 409。
+     * <ul>
+     *   <li>平台禁售（{@code saleForbidden}）⇒ 一律 409（解锁路径会清禁售标记，必须先拦）；</li>
+     *   <li>当前未锁：允许商户发起停售；「恢复售卖」无对象可解 ⇒ 409（否则会顺手清掉禁售标记）；</li>
+     *   <li>当前已锁但锁因不是商户自有 ⇒ 409（平台锁，商户不可覆盖/解除）。</li>
+     * </ul>
+     */
+    @Transactional
+    public void requireMerchantLockOwnership(String deviceId, boolean locked) {
+        DeviceInfo device = deviceRepository.findByIdForUpdate(deviceId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在"));
+        if (Boolean.TRUE.equals(device.getSaleForbidden())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该柜机已被平台禁售，商户无法停售或恢复售卖，请联系运营");
+        }
+        if (!device.salesLockedEnabled()) {
+            if (!locked) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "该柜机当前未停售，无需恢复售卖");
+            }
+            return;
+        }
+        String reason = device.getSalesLockReason();
+        if (!isMerchantOwnedLockReason(reason)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该柜机由平台锁定（" + (reason == null || reason.isBlank() ? "未知原因" : reason)
+                            + "），商户无法操作，请联系运营");
+        }
+    }
+
     static String deviceSalesLockKey(String deviceId) {
         return "device:sales-lock:" + deviceId;
     }

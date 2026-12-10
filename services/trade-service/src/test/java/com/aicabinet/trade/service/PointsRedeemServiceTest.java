@@ -275,4 +275,86 @@ class PointsRedeemServiceTest {
         assertEquals("INACTIVE", captor.getAllValues().get(0).getStatus(), "status 须 trim+大写归一");
         assertEquals("ACTIVE", captor.getAllValues().get(1).getStatus(), "未传 status 默认在架");
     }
+
+    // ── 2026-12-10 审查 P2：积分兑换幂等凭据 ─────────────────────────────
+
+    /** 同一意图重放（响应丢失后用户再点一次）⇒ 返回首次那张券，**零副作用**。 */
+    @Test
+    void redeem_withIdempotencyKey_replaysExistingCouponWithoutSideEffects() {
+        CouponDto existing = new CouponDto(77L, "满 20 减 5 券", "AMOUNT_OFF", 500, 0,
+                "UNUSED", null, null, null, "CODE-EXIST");
+        stubRedeemLocks(100L, 1L);
+        when(couponService.findIssuedBySourceRef(100L, "REDEEM:1:abcdefgh12345678"))
+                .thenReturn(Optional.of(existing));
+
+        CouponDto result = service.redeem(100L, 1L, "abcdefgh12345678");
+
+        assertEquals(77L, result.couponId());
+        verify(redeemItemRepository, never()).tryClaimStock(anyLong());
+        verify(memberRepository, never()).save(org.mockito.ArgumentMatchers.any());
+        verify(pointsLogRepository, never()).save(org.mockito.ArgumentMatchers.any());
+        verify(couponService, never()).issueToUser(anyLong(), anyLong());
+        verify(couponService, never()).issueToUser(
+                org.mockito.ArgumentMatchers.any(), anyLong(), anyLong(),
+                org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 首次兑换：预检未命中 ⇒ 走原流程，发券带 sourceRef（并发由唯一索引兜住）。 */
+    @Test
+    void redeem_withIdempotencyKey_issuesWithSourceRefOnFirstAttempt() {
+        Member member = member(500, 500, 0);
+        PointsRedeemItem item = item(10, 0, 100);
+        CouponDto coupon = new CouponDto(9L, "满 20 减 5 券", "AMOUNT_OFF", 500, 0,
+                "UNUSED", null, null, null, "CODE1");
+        stubRedeemLocks(100L, 1L);
+        when(couponService.findIssuedBySourceRef(100L, "REDEEM:1:abcdefgh12345678"))
+                .thenReturn(Optional.empty());
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
+        when(couponService.issueToUser(null, 100L, 2L, "REDEEM:1:abcdefgh12345678"))
+                .thenReturn(coupon);
+
+        CouponDto result = service.redeem(100L, 1L, "abcdefgh12345678");
+
+        assertEquals(9L, result.couponId());
+        assertEquals(400, member.getAvailablePoints());
+        verify(couponService).issueToUser(null, 100L, 2L, "REDEEM:1:abcdefgh12345678");
+        verify(couponService, never()).issueToUser(anyLong(), anyLong());
+    }
+
+    /** 幂等键长度不合法 ⇒ 400，且**在取锁/查券之前**就拒（不占任何资源）。 */
+    @Test
+    void redeem_rejectsIdempotencyKeyWithInvalidLength() {
+        assertThrows(ResponseStatusException.class, () -> service.redeem(100L, 1L, "short"));
+        assertThrows(ResponseStatusException.class, () -> service.redeem(100L, 1L, "x".repeat(33)));
+
+        verify(distributedLockService, never()).tryLock(
+                org.mockito.ArgumentMatchers.anyString(), anyLong(), anyLong());
+        verify(couponService, never()).findIssuedBySourceRef(
+                anyLong(), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    /** 不带幂等键（老客户端）⇒ 行为与接入前一致：不查重、发券不带 sourceRef。 */
+    @Test
+    void redeem_withoutIdempotencyKey_keepsLegacyPath() {
+        Member member = member(500, 500, 0);
+        PointsRedeemItem item = item(10, 0, 100);
+        CouponDto coupon = new CouponDto(9L, "满 20 减 5 券", "AMOUNT_OFF", 500, 0,
+                "UNUSED", null, null, null, "CODE1");
+        stubRedeemLocks(100L, 1L);
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
+        when(couponService.issueToUser(100L, 2L)).thenReturn(coupon);
+
+        CouponDto result = service.redeem(100L, 1L, null);
+
+        assertEquals(9L, result.couponId());
+        verify(couponService).issueToUser(100L, 2L);
+        verify(couponService, never()).findIssuedBySourceRef(
+                anyLong(), org.mockito.ArgumentMatchers.anyString());
+    }
 }

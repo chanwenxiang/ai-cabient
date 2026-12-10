@@ -69,7 +69,7 @@
           <text v-if="goodsStockHint" class="meta-line stock-warn">{{ goodsStockHint }}</text>
           <text v-if="salesLocked" class="locked-banner"
             >柜机已锁机停售，消费者无法开门；补货仍可按任务操作{{
-              salesLockReason ? `（${salesLockReason}）` : ''
+              salesLockReasonText ? `（${salesLockReasonText}）` : ''
             }}</text
           >
           <view class="head-actions">
@@ -168,13 +168,23 @@
               @click="sendCmd('LOCK')"
             />
             <app-button
-              v-else
+              v-else-if="salesLockOwnedByMerchant"
               class="app-btn-flex"
               :block="false"
               compact
               :loading="cmdBusy"
               label="恢复售卖"
               @click="sendCmd('UNLOCK')"
+            />
+            <!-- MA-515：平台锁（禁售策略/欠租/欠费/欠款/运维手动）商户不可解，后端 409 兜底 -->
+            <app-button
+              v-else
+              class="app-btn-flex"
+              :block="false"
+              compact
+              variant="ghost"
+              disabled
+              label="恢复售卖（平台锁定）"
             />
             <app-button
               class="app-btn-flex"
@@ -185,6 +195,9 @@
               @click="sendCmd('REBOOT')"
             />
           </view>
+          <text v-if="salesLocked && !salesLockOwnedByMerchant" class="meta"
+            >该柜机由平台锁定，商户无法恢复售卖；锁因处理后由运营解锁</text
+          >
         </view>
 
         <view v-if="canEditDevice" class="card" v-show="activeTab === 'settings'">
@@ -350,6 +363,18 @@ const deviceName = ref('');
 const online = ref(false);
 const salesLocked = ref(false);
 const salesLockReason = ref('');
+/** MA-515：后端下发的「锁态是否由商户自己发起」——平台锁时商户不可恢复售卖。 */
+const salesLockOwnedByMerchant = ref(false);
+/**
+ * 锁因展示：MA-515 起商户停售写「商户停售」；历史行仍是内部标识 merchant-portal，
+ * 直接渲染会把内部标识露给商户（MA-528）。
+ */
+const salesLockReasonText = computed(() => {
+  const raw = salesLockReason.value;
+  if (!raw) return '';
+  if (raw === 'merchant-portal') return '商户停售';
+  return raw;
+});
 const address = ref('');
 const routeCode = ref('');
 const lifecycleStatus = ref('');
@@ -520,6 +545,7 @@ function readExtendedDeviceFields(settings: OpenApiMerchantDeviceSettingsDto) {
   return {
     salesLocked: !!settings.salesLocked,
     salesLockReason: String(settings.salesLockReason || ''),
+    salesLockOwnedByMerchant: !!settings.salesLockOwnedByMerchant,
     address: String(settings.address || ''),
     routeCode: String(settings.routeCode || ''),
     lifecycleStatus: String(settings.lifecycleStatus || ''),
@@ -541,6 +567,7 @@ function applyDeviceSettings(settings: OpenApiMerchantDeviceSettingsDto) {
   online.value = String(settings.onlineStatus || '').toUpperCase() === 'ONLINE';
   salesLocked.value = ext.salesLocked;
   salesLockReason.value = ext.salesLockReason;
+  salesLockOwnedByMerchant.value = ext.salesLockOwnedByMerchant;
   address.value = ext.address;
   routeCode.value = ext.routeCode;
   lifecycleStatus.value = ext.lifecycleStatus;

@@ -302,8 +302,12 @@ public class MerchantDevicePortalService {
         e.setEventType("AISLE_AUDIT");
         e.setSeverity("INFO");
         e.setTitle("开门柜盘点 " + refId);
+        // MA-516：凭证 URL 必须落进事件 detail —— 上传配额按「是否已被某次盘点引用」计，
+        // 没有引用记录就分不清「历史凭证」与「只传不提交的孤儿」。
         e.setDetail(diffs
-                + (evidenceUrl != null && !evidenceUrl.isBlank() ? "；凭证=有" : "；凭证=无")
+                + (evidenceUrl != null && !evidenceUrl.isBlank()
+                        ? "；凭证=有（" + evidenceUrl.trim() + "）"
+                        : "；凭证=无")
                 + location);
         e.setCreatedAt(Instant.now());
         return e;
@@ -551,7 +555,9 @@ public class MerchantDevicePortalService {
                 d.getSalesLockReason(),
                 d.getLatitude(),
                 d.getLongitude(),
-                d.getFirmwareVersion()
+                d.getFirmwareVersion(),
+                // MA-515：可解标记单源 —— 与商户端停售/恢复售卖的 409 闸同一判据
+                DeviceSalesLockService.isMerchantOwnedLockReason(d.getSalesLockReason())
         );
     }
 

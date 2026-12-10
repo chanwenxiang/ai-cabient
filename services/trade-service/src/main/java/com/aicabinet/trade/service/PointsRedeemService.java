@@ -116,10 +116,43 @@ public class PointsRedeemService {
         return redeemItemRepository.findAllOrdered().stream().map(this::toDto).toList();
     }
 
+    /** 老签名（不带幂等键）：行为与接入前逐字节一致。 */
     @Transactional
     public CouponDto redeem(Long userId, Long itemId) {
+        return redeem(userId, itemId, null);
+    }
+
+    /**
+     * 积分兑换（2026-12-10 审查 P2：补幂等凭据）。
+     *
+     * <p>{@code idempotencyKey} 为空 ⇒ 非幂等路径（老客户端），行为与接入前一致。
+     * 非空时拼成发券来源幂等引用 {@code REDEEM:<itemId>:<key>}，复用 WA-052 的
+     * {@code user_coupon.source_ref} 口径（局部唯一索引 + ON CONFLICT DO NOTHING）：
+     * <ul>
+     *   <li>兑换前先查同 (userId, sourceRef) 的已发券 —— 命中直接返回那张券，
+     *       **不再扣积分、不再占库存、不再发券**（响应丢失后用户再点一次走这条）；</li>
+     *   <li>没命中才走原流程，发券时带 sourceRef，由唯一索引兜住并发竞态。</li>
+     * </ul>
+     * 幂等键与发券、扣积分在同一事务里（发券事务加入本事务），要么一起提交要么一起回滚，
+     * 所以「券已发出」与「积分已扣」永远同时成立，不会出现只记幂等不扣分的情况。
+     */
+    @Transactional
+    public CouponDto redeem(Long userId, Long itemId, String idempotencyKey) {
         if (userId == null || userId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
+        }
+        // 幂等引用（user_coupon.source_ref，VARCHAR(64)）：空 key = 非幂等路径
+        String sourceRef = null;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            String key = idempotencyKey.trim();
+            if (key.length() < 8 || key.length() > 32) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "idempotencyKey 长度需在 8–32 之间");
+            }
+            sourceRef = "REDEEM:" + itemId + ":" + key;
+            if (sourceRef.length() > 64) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "idempotencyKey 过长");
+            }
         }
         if (!distributedLockService.tryLock(MemberService.memberUserLockKey(userId), 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "会员处理中，请稍后重试");
@@ -130,6 +163,14 @@ public class PointsRedeemService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "兑换繁忙，请稍后重试");
         }
         try {
+            // 🔴 幂等预检必须在**任何副作用之前**（建档 / 行锁 / 占库存 / 扣积分 / 发券）：
+            // 同一意图已兑过 ⇒ 直接返回那张券。
+            if (sourceRef != null) {
+                Optional<CouponDto> existing = couponService.findIssuedBySourceRef(userId, sourceRef);
+                if (existing.isPresent()) {
+                    return existing.get();
+                }
+            }
             if (memberService.getMemberByUserId(userId).isEmpty()) {
                 memberService.createMember(userId);
             }
@@ -148,7 +189,9 @@ public class PointsRedeemService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已兑完");
             }
 
-            CouponDto coupon = couponService.issueToUser(userId, item.getCouponDefId());
+            CouponDto coupon = sourceRef == null
+                    ? couponService.issueToUser(userId, item.getCouponDefId())
+                    : couponService.issueToUser(null, userId, item.getCouponDefId(), sourceRef);
 
             member.setAvailablePoints(nz(member.getAvailablePoints()) - cost);
             member.setUsedPoints(nz(member.getUsedPoints()) + cost);

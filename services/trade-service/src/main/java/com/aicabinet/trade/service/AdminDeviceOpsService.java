@@ -100,12 +100,23 @@ public class AdminDeviceOpsService {
         String reason = request.reason() == null || request.reason().isBlank()
                 ? "merchant-portal" : request.reason().trim();
         return switch (cmd) {
-            case "LOCK" -> lock(userId, device, reason, true);
-            case "UNLOCK" -> lock(userId, device, reason, false);
+            // MA-515：停售/恢复售卖走商户专用入口（归属闸 + 固定锁因），不再采信客户端 reason
+            case "LOCK" -> merchantLock(userId, device.getDeviceId(), true);
+            case "UNLOCK" -> merchantLock(userId, device.getDeviceId(), false);
             case "REBOOT" -> reboot(userId, device, reason);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "商户端仅支持 停售/恢复售卖/重启 指令；远程开门请走补货任务，温控请联系平台");
         };
+    }
+
+    /**
+     * MA-515：商户端停售/恢复售卖 —— 只允许操作「商户自己发起的停售」；
+     * 平台禁售 / 欠租 / 欠费 / 欠款 / 运维手动锁一律 409（判据单源在 DeviceSalesLockService）。
+     */
+    private DeviceOpsCommandResultDto merchantLock(Long userId, String deviceId, boolean locked) {
+        String commandId = salesLockService.applyMerchantSalesLock(userId, deviceId, locked);
+        return new DeviceOpsCommandResultDto(deviceId, locked ? "LOCK" : "UNLOCK", commandId,
+                locked ? "已锁机，消费者无法开门" : "已解锁，恢复营业", locked);
     }
 
     /**

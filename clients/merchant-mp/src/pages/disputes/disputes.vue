@@ -220,6 +220,23 @@
             />
           </view>
         </scroll-view>
+        <!-- MA-513：录像核验必勾（判据由后端下发，与结案闸同源；未知则 fail-closed 禁用结案） -->
+        <view v-if="canResolveDetail" class="video-ack">
+          <view
+            v-if="videoReviewRequired !== null"
+            class="video-ack-row"
+            role="checkbox"
+            :aria-checked="videoAckChecked"
+            data-testid="dispute-video-ack"
+            @click="videoAckChecked = !videoAckChecked"
+          >
+            <text class="video-ack-box">{{ videoAckChecked ? '☑' : '☐' }}</text>
+            <text class="video-ack-text">{{ videoAckLabel }}</text>
+          </view>
+          <text v-else class="video-ack-unknown"
+            >无法确认本单的录像核验要求，请关闭后重新打开详情再试</text
+          >
+        </view>
         <view class="detail-actions">
           <app-button
             v-if="canResolveDetail && !detail?.assignee"
@@ -232,6 +249,7 @@
             v-if="canResolveDetail"
             variant="danger"
             :loading="resolving"
+            :disabled="!canSubmitResolve"
             :label="displayLabel('dispute_resolution', 'WAIVE')"
             @click="resolveFromDetail('WAIVE')"
           />
@@ -245,12 +263,14 @@
             <app-button
               variant="outline"
               :loading="resolving"
+              :disabled="!canSubmitResolve"
               :label="displayLabel('dispute_resolution', 'KEEP')"
               @click="resolveFromDetail('KEEP')"
             />
             <app-button
               variant="outline"
               :loading="resolving"
+              :disabled="!canSubmitResolve"
               :label="displayLabel('dispute_resolution', 'CONFIRM')"
               @click="resolveFromDetail('CONFIRM')"
             />
@@ -302,6 +322,7 @@ import { promptText } from '@/utils/text-prompt';
 import {
   buildMerchantDisputeResolveBody,
   canReplyMerchantDispute,
+  canSubmitMerchantDisputeResolve,
   isTerminalDisputeStatus,
   type MerchantDisputeResolutionType
 } from '@/utils/money-ui-contracts';
@@ -420,6 +441,25 @@ const canResolveDetail = ref(false);
 const resolving = ref(false);
 const claiming = ref(false);
 const moreActionsOpen = ref(false);
+
+/**
+ * MA-513：录像核验必勾。判据由后端详情下发（与结案闸同源），不用「有无可播地址」反推——
+ * 将邑柜 `video_uri` 恒空但台账里有录像，两端判据不同源，猜错后端必 400。
+ * `null` = 详情接口失败/未知 ⇒ fail-closed 禁用结案。
+ */
+const videoReviewRequired = ref<boolean | null>(null);
+const videoAckChecked = ref(false);
+const canSubmitResolve = computed(() =>
+  canSubmitMerchantDisputeResolve({
+    videoReviewRequired: videoReviewRequired.value,
+    acknowledged: videoAckChecked.value
+  })
+);
+const videoAckLabel = computed(() =>
+  videoReviewRequired.value === true
+    ? '我已对照上方购物录像核对'
+    : '本单无平台录像（柜机录像若可播放，请先核对后再勾选），确认仍结案'
+);
 
 const activeTabLabel = computed(() => tabs.find((t) => t.key === activeTab.value)?.label || '');
 const listTruncated = computed(
@@ -634,6 +674,10 @@ async function onDetail(item: MerchantDisputeTicket | MerchantDisputeDetailView)
   });
   canReplyDetail.value = perms.canReplyDetail;
   canResolveDetail.value = perms.canResolveDetail;
+  // MA-513：判据取详情接口的**顶层**字段（mergeDisputeDetailRow 只合并 api.ticket，顶层字段不进 row）；
+  // 详情接口失败 ⇒ null（未知）⇒ fail-closed 禁用结案。
+  videoReviewRequired.value = apiSlice ? (apiSlice.videoReviewRequired ?? null) : null;
+  videoAckChecked.value = false;
   detailVisible.value = true;
 }
 
@@ -655,6 +699,20 @@ async function claimFromDetail() {
 async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   if (!canStartDisputeResolve({ ticketId: detail.value?.ticketId, resolving: resolving.value }))
     return;
+  // MA-513：先判门闩再弹确认（按钮已禁用，这里挡深链/竞态；未勾选不该先问「确认结案」再报错）
+  const body = buildMerchantDisputeResolveBody({
+    resolutionType: type,
+    videoReviewRequired: videoReviewRequired.value,
+    acknowledged: videoAckChecked.value
+  });
+  if (!body) {
+    showError(
+      videoReviewRequired.value === null
+        ? '无法确认本单的录像核验要求，请重新打开详情后再试'
+        : '请先勾选录像核验确认'
+    );
+    return;
+  }
   const labels = disputeResolveTypeLabels(displayLabel);
   const ok = await showConfirm({
     title: labels[type],
@@ -663,7 +721,6 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   if (!ok) return;
   resolving.value = true;
   try {
-    const body = buildMerchantDisputeResolveBody({ resolutionType: type });
     const res = await merchantApi.disputeResolve(detail.value!.ticketId!, body);
     showSuccess(res.message || displayLabel('dispute_status', 'RESOLVED'));
     detailVisible.value = false;

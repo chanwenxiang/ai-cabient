@@ -7,6 +7,7 @@ import com.aicabinet.common.dto.MemberProfileDto;
 import com.aicabinet.common.dto.MemberPointsLogDto;
 import com.aicabinet.common.dto.MemberPointsSummaryDto;
 import com.aicabinet.common.dto.PointsRedeemItemDto;
+import com.aicabinet.common.dto.PointsRedeemRequest;
 import com.aicabinet.trade.service.MemberInviteService;
 import com.aicabinet.trade.service.MemberService;
 import com.aicabinet.trade.service.PointsRedeemService;
@@ -22,7 +23,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v2/member")
@@ -65,16 +65,23 @@ public class MemberController {
         return ApiResponse.ok(pointsRedeemService.redeemItems());
     }
 
+    /**
+     * 积分兑换（2026-12-10 审查 P2：补幂等凭据）。
+     *
+     * <p>原先 body 是 {@code Map<String, Long>}（只带 itemId）。现改为 {@link PointsRedeemRequest}：
+     * {@code idempotencyKey} 可空 —— 老客户端不发即非幂等路径，行为与接入前逐字节一致。
+     */
     @PostMapping("/redeem")
     public ApiResponse<com.aicabinet.common.dto.CouponDto> redeem(
             HttpServletRequest request,
-            @RequestBody Map<String, Long> body) {
-        Long itemId = body == null ? null : body.get("itemId");
+            @Valid @RequestBody PointsRedeemRequest body) {
+        Long itemId = body == null ? null : body.itemId();
         if (itemId == null) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.BAD_REQUEST, "缺少 itemId");
         }
-        return ApiResponse.ok(pointsRedeemService.redeem(userId(request), itemId));
+        return ApiResponse.ok(
+                pointsRedeemService.redeem(userId(request), body.itemId(), body.idempotencyKey()));
     }
 
     private static Long userId(HttpServletRequest request) {

@@ -5,8 +5,11 @@ import {
   buildWalletWithdrawRequestNo,
   canReplyMerchantDispute,
   canResolveMerchantDispute,
+  canSubmitMerchantDisputeResolve,
+  classifyWithdrawSubmitError,
   isTerminalDisputeStatus,
   isTerminalWithdrawStatus,
+  isWithdrawPayoutPending,
   shouldRequireWithdrawMerchantId,
   validateWalletWithdrawAmount,
   validateWalletWithdrawMerchant
@@ -95,20 +98,104 @@ describe('money-ui-contracts · 钱包提现', () => {
     expect(isTerminalWithdrawStatus('FAILED')).toBe(true);
     expect(isTerminalWithdrawStatus('PENDING_REVIEW')).toBe(false);
   });
+
+  it('MA-514：在途判定——未终态单存在即禁止再次发起', () => {
+    expect(isWithdrawPayoutPending([])).toBe(false);
+    expect(isWithdrawPayoutPending([{ status: 'PAID' }, { status: 'FAILED' }])).toBe(false);
+    // PAYING / APPROVED / PENDING_REVIEW / 未知状态都算在途
+    expect(isWithdrawPayoutPending([{ status: 'PAID' }, { status: 'PAYING' }])).toBe(true);
+    expect(isWithdrawPayoutPending([{ status: 'PENDING_REVIEW' }])).toBe(true);
+    expect(isWithdrawPayoutPending([{ status: 'APPROVED' }])).toBe(true);
+    expect(isWithdrawPayoutPending([{ status: undefined }])).toBe(true);
+  });
+
+  it('MA-514：提交失败分类——202 必须保留幂等键', () => {
+    expect(classifyWithdrawSubmitError({ status: 202 })).toBe('PAYOUT_PENDING');
+    // 传输层结果未知（无 status）不能被当成业务失败清键
+    expect(classifyWithdrawSubmitError({ status: undefined, retriableTransport: true })).toBe(
+      'RETRYABLE_TRANSPORT'
+    );
+    expect(classifyWithdrawSubmitError({ status: 500 })).toBe('RETRYABLE_TRANSPORT');
+    expect(classifyWithdrawSubmitError({ status: 502, retriableTransport: false })).toBe(
+      'RETRYABLE_TRANSPORT'
+    );
+    // 业务驳回（余额不足/超限/409）服务端必然未受理 ⇒ 换新键
+    expect(classifyWithdrawSubmitError({ status: 409 })).toBe('BUSINESS_REJECTED');
+    expect(classifyWithdrawSubmitError({ status: 400 })).toBe('BUSINESS_REJECTED');
+    expect(classifyWithdrawSubmitError({})).toBe('BUSINESS_REJECTED');
+  });
 });
 
 describe('money-ui-contracts · 争议结案', () => {
-  it('KEEP/CONFIRM 仅 resolutionType；WAIVE 带 restoreInventory:false', () => {
-    expect(buildMerchantDisputeResolveBody({ resolutionType: 'KEEP' })).toEqual({
-      resolutionType: 'KEEP'
+  it('MA-513：结案体必须带录像核验字段（有录像⇒videoReviewed，无录像⇒noVideoAck）', () => {
+    expect(
+      buildMerchantDisputeResolveBody({
+        resolutionType: 'KEEP',
+        videoReviewRequired: true,
+        acknowledged: true
+      })
+    ).toEqual({ resolutionType: 'KEEP', videoReviewed: true });
+    expect(
+      buildMerchantDisputeResolveBody({
+        resolutionType: 'CONFIRM',
+        videoReviewRequired: false,
+        acknowledged: true
+      })
+    ).toEqual({ resolutionType: 'CONFIRM', noVideoAck: true });
+    expect(
+      buildMerchantDisputeResolveBody({
+        resolutionType: 'WAIVE',
+        videoReviewRequired: true,
+        acknowledged: true
+      })
+    ).toEqual({ resolutionType: 'WAIVE', restoreInventory: false, videoReviewed: true });
+    // 互斥：两个字段绝不同时出现
+    const body = buildMerchantDisputeResolveBody({
+      resolutionType: 'KEEP',
+      videoReviewRequired: true,
+      acknowledged: true
     });
-    expect(buildMerchantDisputeResolveBody({ resolutionType: 'CONFIRM' })).toEqual({
-      resolutionType: 'CONFIRM'
-    });
-    expect(buildMerchantDisputeResolveBody({ resolutionType: 'WAIVE' })).toEqual({
-      resolutionType: 'WAIVE',
-      restoreInventory: false
-    });
+    expect(body?.noVideoAck).toBeUndefined();
+  });
+
+  it('MA-513：未勾选 / 判据未知 ⇒ 不可提交（fail-closed，反假绿）', () => {
+    // 旧实现只发 resolutionType，测试还把它断言成正确——正是这条假绿让 100% 400 的缺陷溜过去
+    expect(buildMerchantDisputeResolveBody({ resolutionType: 'KEEP' })).toBeNull();
+    expect(
+      buildMerchantDisputeResolveBody({
+        resolutionType: 'WAIVE',
+        videoReviewRequired: true,
+        acknowledged: false
+      })
+    ).toBeNull();
+    expect(
+      buildMerchantDisputeResolveBody({
+        resolutionType: 'KEEP',
+        videoReviewRequired: null,
+        acknowledged: true
+      })
+    ).toBeNull();
+    expect(
+      buildMerchantDisputeResolveBody({
+        resolutionType: 'KEEP',
+        videoReviewRequired: undefined,
+        acknowledged: true
+      })
+    ).toBeNull();
+
+    expect(canSubmitMerchantDisputeResolve({ videoReviewRequired: true, acknowledged: true })).toBe(
+      true
+    );
+    expect(
+      canSubmitMerchantDisputeResolve({ videoReviewRequired: false, acknowledged: true })
+    ).toBe(true);
+    expect(
+      canSubmitMerchantDisputeResolve({ videoReviewRequired: true, acknowledged: false })
+    ).toBe(false);
+    expect(canSubmitMerchantDisputeResolve({ videoReviewRequired: null, acknowledged: true })).toBe(
+      false
+    );
+    expect(canSubmitMerchantDisputeResolve({})).toBe(false);
   });
 
   it('回复/结案门闩与 API 覆盖', () => {

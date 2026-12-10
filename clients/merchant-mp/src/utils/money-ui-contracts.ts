@@ -102,6 +102,34 @@ export function isTerminalWithdrawStatus(status?: string | null): boolean {
   return (TERMINAL_WITHDRAW_STATUSES as readonly string[]).includes(s);
 }
 
+/** MA-514：提现单列表里是否还有未到终态（在途）的单——在途期间禁止再次发起提现。 */
+export function isWithdrawPayoutPending(rows: readonly { status?: string | null }[]): boolean {
+  return (rows || []).some((row) => !isTerminalWithdrawStatus(row?.status));
+}
+
+/**
+ * MA-514：提现提交失败的分类（只认状态码/传输层标记，不看文案——文案可改、语义不可变）。
+ *
+ * - `PAYOUT_PENDING`：202 = 后端已建单 + 已冻结 + PAYING（渠道结果在途），**必须保留幂等键**；
+ * - `RETRYABLE_TRANSPORT`：5xx 或传输层结果未知（超时/断网），保留幂等键；
+ * - `BUSINESS_REJECTED`：其余（服务端必然未受理，如余额不足/超限），换新键。
+ *
+ * `retriableTransport` 由调用方传 `isRetriableMpTransportError(e)`——传输层失败没有 status，
+ * 不能只靠状态码判，否则会把「结果未知」误当业务失败清键（MA-514 的成因之一）。
+ */
+export type WithdrawSubmitErrorKind =
+  'PAYOUT_PENDING' | 'RETRYABLE_TRANSPORT' | 'BUSINESS_REJECTED';
+
+export function classifyWithdrawSubmitError(input: {
+  status?: number | null;
+  retriableTransport?: boolean;
+}): WithdrawSubmitErrorKind {
+  if (input?.status === 202) return 'PAYOUT_PENDING';
+  if (input?.retriableTransport === true) return 'RETRYABLE_TRANSPORT';
+  if (typeof input?.status === 'number' && input.status >= 500) return 'RETRYABLE_TRANSPORT';
+  return 'BUSINESS_REJECTED';
+}
+
 export type MerchantDisputeResolutionType = 'KEEP' | 'WAIVE' | 'CONFIRM';
 
 export function isTerminalDisputeStatus(status?: string | null): boolean {
@@ -132,18 +160,47 @@ export function canResolveMerchantDispute(input: {
   return !!input.canResolveFromApi;
 }
 
-export function buildMerchantDisputeResolveBody(input: {
-  resolutionType: MerchantDisputeResolutionType;
-}): {
+export type MerchantDisputeResolveBody = {
   resolutionType: MerchantDisputeResolutionType;
   restoreInventory?: boolean;
-} {
-  const body: {
-    resolutionType: MerchantDisputeResolutionType;
-    restoreInventory?: boolean;
-  } = { resolutionType: input.resolutionType };
+  videoReviewed?: boolean;
+  noVideoAck?: boolean;
+};
+
+/**
+ * MA-513：结案门闩——判据必须由后端下发（与录像核验闸同源），且用户必须显式勾选。
+ *
+ * `videoReviewRequired` 为 `null/undefined`（详情接口失败或旧后端未下发）时**一律不可提交**：
+ * 猜错字段后端必 400，而漏勾等于把合规留痕变成形式。
+ */
+export function canSubmitMerchantDisputeResolve(input: {
+  videoReviewRequired?: boolean | null;
+  acknowledged?: boolean;
+}): boolean {
+  return typeof input?.videoReviewRequired === 'boolean' && input.acknowledged === true;
+}
+
+/**
+ * MA-513：商户结案请求体。必须带录像核验字段——后端 `validateVideoReviewGate` 对商户路径同样生效：
+ * 会话有录像 ⇒ `videoReviewed=true`；无录像 ⇒ `noVideoAck=true`；两者都空即 400
+ * （此前商户端从不传 ⇒ KEEP/WAIVE/CONFIRM 全部 400，工单只能等超时自动免单）。
+ *
+ * 不可提交时返回 `null`，调用方必须 fail-closed（禁用按钮 + 提交前再判一次）。
+ */
+export function buildMerchantDisputeResolveBody(input: {
+  resolutionType: MerchantDisputeResolutionType;
+  videoReviewRequired?: boolean | null;
+  acknowledged?: boolean;
+}): MerchantDisputeResolveBody | null {
+  if (!canSubmitMerchantDisputeResolve(input)) return null;
+  const body: MerchantDisputeResolveBody = { resolutionType: input.resolutionType };
   if (input.resolutionType === 'WAIVE') {
     body.restoreInventory = false;
+  }
+  if (input.videoReviewRequired === true) {
+    body.videoReviewed = true;
+  } else {
+    body.noVideoAck = true;
   }
   return body;
 }

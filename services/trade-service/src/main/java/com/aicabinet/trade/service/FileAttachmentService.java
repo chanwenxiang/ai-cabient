@@ -3,10 +3,13 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.FileAttachmentDto;
 import com.aicabinet.common.storage.ObjectStorageKeys;
 import com.aicabinet.trade.config.MinioProperties;
+import com.aicabinet.trade.domain.DeviceOpsEvent;
 import com.aicabinet.trade.domain.FileAttachment;
+import com.aicabinet.trade.mapper.DeviceOpsEventMapper;
 import com.aicabinet.trade.mapper.FileAttachmentMapper;
 import com.aicabinet.trade.storage.MinioVideoService;
 import com.aicabinet.trade.util.ImageMetadataStripper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -28,12 +31,15 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class FileAttachmentService {
@@ -61,11 +67,16 @@ public class FileAttachmentService {
     private static final int MAX_EVIDENCE = 5;
     /** R15-L3：单用户未绑定（PENDING）凭证配额——堵「只传不绑」的无界堆积面。 */
     private static final int MAX_PENDING_EVIDENCE = 20;
+    /** MA-516：柜机盘点凭证 URL 片段（回看路径）与 fileId 提取式。 */
+    private static final String DEVICE_STOCKTAKE_EVIDENCE_URL_FRAGMENT = "/stocktake-evidence/";
+    private static final Pattern DEVICE_STOCKTAKE_EVIDENCE_FILE_ID_PATTERN =
+            Pattern.compile("/stocktake-evidence/(\\d+)");
     private static final Set<String> ALLOWED_TYPES = Set.of(
             IMAGE_JPEG, "image/jpg", IMAGE_PNG, IMAGE_WEBP, IMAGE_GIF
     );
 
     private final FileAttachmentMapper fileAttachmentMapper;
+    private final DeviceOpsEventMapper deviceOpsEventMapper;
     private final MinioVideoService minioVideoService;
     private final MinioProperties minioProperties;
     private final Path localRoot;
@@ -76,11 +87,13 @@ public class FileAttachmentService {
     private boolean localFallbackEnabled;
 
     public FileAttachmentService(FileAttachmentMapper fileAttachmentMapper,
+                                 DeviceOpsEventMapper deviceOpsEventMapper,
                                  MinioVideoService minioVideoService,
                                  MinioProperties minioProperties,
                                  DistributedLockService distributedLockService,
                                  @Value("${app.storage.local-dir:./data/attachments}") String localDir) {
         this.fileAttachmentMapper = fileAttachmentMapper;
+        this.deviceOpsEventMapper = deviceOpsEventMapper;
         this.minioVideoService = minioVideoService;
         this.minioProperties = minioProperties;
         this.distributedLockService = distributedLockService;
@@ -383,6 +396,53 @@ public class FileAttachmentService {
     }
 
     /**
+     * MA-516：柜机盘点凭证「尚未被任何盘点记录引用」的张数（配额只计这一部分）。
+     * <p>历史实现按 deviceId <b>累计</b>限 5 张且全仓无清理路径 ⇒ 该柜第 6 张起永久 400，
+     * ops-config 打开「盘点必须拍照」时该柜盘点直接被永久阻断。改为「已引用的不再占配额」后，
+     * 历史凭证全部保留可回看，正常流程永不触顶；只传不提交的孤儿仍受
+     * {@link #MAX_PENDING_EVIDENCE} 约束（与争议侧 PENDING 配额同口径）。
+     */
+    long countUnreferencedDeviceStocktakeEvidence(String deviceId) {
+        List<FileAttachment> rows = fileAttachmentMapper.findByRef(REF_DEVICE_STOCKTAKE, deviceId);
+        if (rows.isEmpty()) {
+            return 0L;
+        }
+        Set<Long> referenced = referencedDeviceStocktakeEvidenceFileIds(deviceId);
+        return rows.stream()
+                .filter(r -> r.getFileId() == null || !referenced.contains(r.getFileId()))
+                .count();
+    }
+
+    /**
+     * MA-516：已被某次柜机盘点记录引用的凭证 fileId 集合。
+     * <p>引用记录 = 该柜机 {@code device_ops_event.detail} 里的凭证 URL（提交盘点时写入，
+     * 见 {@code MerchantDevicePortalService#newStocktakeEvent}）；DB 侧先按 URL 片段过滤，
+     * 不做全表扫，也不需要耦合事件类型字面量。
+     */
+    Set<Long> referencedDeviceStocktakeEvidenceFileIds(String deviceId) {
+        List<DeviceOpsEvent> events = deviceOpsEventMapper.selectList(
+                Wrappers.<DeviceOpsEvent>lambdaQuery()
+                        .eq(DeviceOpsEvent::getDeviceId, deviceId)
+                        .like(DeviceOpsEvent::getDetail, DEVICE_STOCKTAKE_EVIDENCE_URL_FRAGMENT));
+        Set<Long> ids = new HashSet<>();
+        for (DeviceOpsEvent event : events) {
+            String detail = event.getDetail();
+            if (detail == null || detail.isBlank()) {
+                continue;
+            }
+            Matcher matcher = DEVICE_STOCKTAKE_EVIDENCE_FILE_ID_PATTERN.matcher(detail);
+            while (matcher.find()) {
+                try {
+                    ids.add(Long.parseLong(matcher.group(1)));
+                } catch (NumberFormatException ignored) {
+                    // 数字溢出等极端情况：当作未引用，宁可多占配额也不误放行
+                }
+            }
+        }
+        return ids;
+    }
+
+    /**
      * CB-050 扩展：柜机扫码盘点凭证（refType=DEVICE_STOCKTAKE，refId=deviceId）。
      * 返回带 url 的附件（运营台可回看）；url 由商户端填入盘点请求 photoEvidenceUrl。
      */
@@ -394,9 +454,29 @@ public class FileAttachmentService {
         if (deviceId == null || deviceId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "柜机不存在");
         }
-        long existing = fileAttachmentMapper.findByRef(REF_DEVICE_STOCKTAKE, deviceId).size();
-        if (existing >= MAX_EVIDENCE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "最多上传 " + MAX_EVIDENCE + " 张盘点照片");
+        // MA-516：配额是「读计数 → 写 insert」的读改写，并发两个上传会同时通过计数闸 ⇒ 必须串行。
+        // 与 uploadStocktakeEvidence / 争议 / 补货凭证同族：按业务对象加分布式锁。
+        String lockKey = "device:stocktake-evidence:" + deviceId;
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "凭证上传处理中，请稍后重试");
+        }
+        try {
+            return doUploadDeviceStocktakeEvidence(userId, deviceId, file);
+        } finally {
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    private FileAttachmentDto doUploadDeviceStocktakeEvidence(Long userId, String deviceId, MultipartFile file) {
+        // CONCURRENCY: 分布式锁 —— 入口 uploadDeviceStocktakeEvidence 已按
+        // lockKey = "device:stocktake-evidence:" + deviceId 串行化（tryLock 60s / finally unlock），
+        // 本方法内的「读配额计数 → 写 insert」读改写不需再加锁（MA-516，与 uploadStocktakeEvidence /
+        // uploadReplenishmentEvidence / uploadDisputeEvidence 同族：外层加锁、内层 doUpload* 只做写）。
+        long unreferenced = countUnreferencedDeviceStocktakeEvidence(deviceId);
+        if (unreferenced >= MAX_PENDING_EVIDENCE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "未提交过的盘点照片已达上限 " + MAX_PENDING_EVIDENCE
+                            + " 张，请先提交盘点或联系运营清理");
         }
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择图片");

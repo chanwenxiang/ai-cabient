@@ -297,6 +297,42 @@
   font-size: var(--font-size-caption);
   color: var(--text-subtle, #64748b);
 }
+
+/* MA-513：录像核验必勾行。显式满宽 + min-height 96rpx（≥88rpx 且留亚像素余量）⇒ 热区可证，
+   不进 touch-target 棘轮的「不可验」档。 */
+.video-ack {
+  margin-top: 20rpx;
+  flex-shrink: 0;
+}
+.video-ack-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  width: 100%;
+  min-height: 96rpx;
+  box-sizing: border-box;
+  padding: 0 var(--gap-md);
+  border: 1rpx solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-control, 16rpx);
+  background: var(--card-bg, #ffffff);
+}
+.video-ack-box {
+  flex-shrink: 0;
+  font-size: var(--font-size-lg, 32rpx);
+  color: var(--brand, #0d9488);
+}
+.video-ack-text {
+  font-size: var(--font-size-sm, 26rpx);
+  color: var(--text-primary, #1e293b);
+  line-height: 1.4;
+}
+.video-ack-unknown {
+  display: block;
+  padding: 12rpx var(--gap-md);
+  font-size: var(--font-size-sm, 26rpx);
+  color: var(--color-danger, #dc2626);
+  line-height: 1.4;
+}
 .dispute-video {
   width: 100%;
   height: 360rpx;

@@ -70,6 +70,10 @@
           <view v-if="withdrawError" class="banner-err">
             <text>{{ withdrawError }}</text>
           </view>
+          <!-- MA-514：202 在途提示（后端原文，toast 截断）——不是错误，不得诱导用户再点一次 -->
+          <view v-if="withdrawPendingNotice" class="banner-info">
+            <text>{{ withdrawPendingNotice }}</text>
+          </view>
           <!-- H53：绑定多商户时必须显式选择提现商户（后端未指定且多绑定返回 400「请指定提现商户」） -->
           <picker
             v-if="multiMerchant"
@@ -89,11 +93,14 @@
             <view class="picker">提现方式：{{ selectedPayoutAccountLabel }}</view>
           </picker>
           <app-button
-            :disabled="submitting"
+            :disabled="submitting || payoutPending"
             :loading="submitting"
             label="申请提现"
             @click="submitWithdraw"
           />
+          <text v-if="payoutPending" class="pending-hint"
+            >有一笔提现在途，到账或失败后才能再次发起（可下拉刷新查看进度）</text
+          >
           <text class="tip">{{ cfg.tip }}</text>
         </view>
 
@@ -227,7 +234,9 @@ import { secureRandomToken } from '@/utils/secure-id';
 import {
   buildWalletWithdrawBody,
   buildWalletWithdrawRequestNo,
+  classifyWithdrawSubmitError,
   isTerminalWithdrawStatus,
+  isWithdrawPayoutPending,
   validateWalletWithdrawAmount,
   validateWalletWithdrawMerchant
 } from '@/utils/money-ui-contracts';
@@ -280,8 +289,17 @@ const loadError = ref('');
 const identityVerified = ref<boolean | null>(null);
 /** 提现被拒的全文原因（实名未完成等）——banner 展示，toast 会截断 */
 const withdrawError = ref('');
+/** MA-514：202 在途提示（后端原文约 50 字，toast 会截断）——info banner，不走红色错误条 */
+const withdrawPendingNotice = ref('');
 const amountYuan = ref('');
 const overview = ref<Overview | null>(null);
+/**
+ * MA-514：存在未到终态的提现单（在途）⇒ 禁止再次发起。
+ * 这是「不持久化幂等键」方案的安全兜底：离开页面键会丢，但只要在途单还在，就不能再生成新键。
+ */
+const payoutPending = computed(() =>
+  isWithdrawPayoutPending((overview.value?.recentWithdraws || []) as { status?: string | null }[])
+);
 // CB-035：待结算 = 已入账但未到 T+1 可提现日的钱，与后端提现闸门同口径（仅商户钱包返回；线长佣金无此概念）
 const pendingSettle = computed(() => {
   const o = overview.value;
@@ -538,6 +556,15 @@ async function load() {
       overview.value = data;
       syncDefaultPayoutAccount(data);
     }
+    // MA-514：在途单已到终态（或从未受理）⇒ 清掉在途提示与内存幂等键。
+    // 键必须清：后端对同 requestNo 只回放旧单（FAILED 也回放成「已提交」），不清就会让下一次
+    // 真实提交被静默吞掉。放在成功路径里——load() 失败时不能清（那时 overview 是旧快照，
+    // 「没有在途单」不可信，留着键让重试走幂等回放才安全）。
+    if (!payoutPending.value) {
+      withdrawPendingNotice.value = '';
+      pendingRequestNo = '';
+      pendingWithdrawCents = 0;
+    }
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
@@ -568,6 +595,11 @@ async function submitWithdraw() {
     props.role === 'merchant' ? 'merchant:wallet:apply' : 'merchant:line-wallet:withdraw';
   if (!hasPerm(me.value, requiredPerm)) {
     showError('当前账号没有提现权限，请联系管理员');
+    return;
+  }
+  // MA-514：在途期间禁止再次发起（按钮已禁用，这里再挡一次深链/陈旧状态）
+  if (payoutPending.value) {
+    showError('有一笔提现在途，请等待到账或失败后再发起');
     return;
   }
   const amountCents = yuanToCents(amountYuan.value);
@@ -613,6 +645,7 @@ async function submitWithdraw() {
   if (!confirmed) return;
   submitting.value = true;
   withdrawError.value = '';
+  withdrawPendingNotice.value = '';
   try {
     // H53：多商户绑定必须显式指定提现商户；单商户/未知绑定交由后端自动解析
     // 接口层审计（2026-10-20）H1：requestNo 是后端幂等键，原实现每次点击重新生成——
@@ -645,13 +678,28 @@ async function submitWithdraw() {
     amountYuan.value = '';
     await load();
   } catch (e) {
-    // 传输类错误（超时/断网）结果未知：保留 requestNo 供重试去重；业务性失败（如余额不足）
-    // 服务端必然未受理，换新键避免下一笔被幂等拒绝。
-    if (!isRetriableMpTransportError(e)) {
+    // MA-514：按状态码分类，不看文案（文案可改、语义不可变）。
+    // - 202（打款已提交、渠道结果在途）：单已建 + 已冻结 + PAYING ⇒ **必须保留幂等键**，
+    //   清键后再点一次就是第二笔提现；同时立即刷新让在途单可见，并禁用再次发起。
+    // - 传输类 / 5xx（结果未知）：保留键，重试复用同键由后端幂等回放。
+    // - 业务性失败（如余额不足）：服务端必然未受理，换新键避免下一笔被幂等拒绝。
+    const kind = classifyWithdrawSubmitError({
+      status: (e as { status?: number })?.status,
+      retriableTransport: isRetriableMpTransportError(e)
+    });
+    const msg = e instanceof Error ? e.message : '提交失败';
+    if (kind === 'PAYOUT_PENDING') {
+      withdrawError.value = '';
+      withdrawPendingNotice.value = msg;
+      showSuccess('已提交，打款在途');
+      amountYuan.value = '';
+      await load();
+      return;
+    }
+    if (kind === 'BUSINESS_REJECTED') {
       pendingRequestNo = '';
       pendingWithdrawCents = 0;
     }
-    const msg = e instanceof Error ? e.message : '提交失败';
     withdrawError.value = msg;
     showError(msg);
   } finally {
@@ -886,6 +934,24 @@ defineExpose({ reload: load });
   border-radius: var(--radius-control);
   margin-bottom: var(--gap-sm);
   font-size: var(--font-size-body);
+}
+/* MA-514：202 在途提示——不是错误，用中性提示条（不红、不诱导重试） */
+.banner-info {
+  background: var(--warning-soft, #fff7ed);
+  border: 1rpx solid var(--color-border, #e2e8f0);
+  color: var(--text-primary, #0f172a);
+  padding: var(--gap-sm) 20rpx;
+  border-radius: var(--radius-control);
+  margin-bottom: var(--gap-sm);
+  font-size: var(--font-size-body);
+  line-height: 1.45;
+}
+.pending-hint {
+  display: block;
+  margin-top: 12rpx;
+  font-size: var(--font-size-sm);
+  color: var(--color-warning, #b45309);
+  line-height: 1.4;
 }
 .banner-retry {
   margin-left: var(--gap-sm);

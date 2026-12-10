@@ -301,21 +301,58 @@ public class CouponService {
         return self.issueToUser(null, userId, couponDefId);
     }
 
+    /**
+     * 按发券来源幂等引用查**已发出**的券（WA-052 同一套 {@code source_ref} 口径）。
+     *
+     * <p>供调用方在「会产生副作用的动作之前」做幂等预检 —— 典型是积分兑换：同一意图
+     * （{@code (userId, itemId, idempotencyKey)}）已兑过就直接返回那张券，
+     * 不再扣积分 / 不再占库存 / 不再发券（2026-12-10 审查 P2）。
+     *
+     * <p>不持锁、不改状态；真正的并发兜底仍是发券侧的
+     * {@code uk_user_coupon_user_source_ref} + {@code ON CONFLICT DO NOTHING}。
+     */
+    @Transactional(readOnly = true)
+    public Optional<CouponDto> findIssuedBySourceRef(Long userId, String sourceRef) {
+        if (userId == null || sourceRef == null || sourceRef.isBlank()) {
+            return Optional.empty();
+        }
+        return userCouponRepository.findByUserIdAndSourceRef(userId, sourceRef)
+                .map(uc -> toDto(uc, definitionRepository.findById(uc.getCouponDefId()).orElse(null)));
+    }
+
     // ── 用户查询 ────────────────────────────────────────
 
+    /**
+     * 单次「我的券」列表的有界上限（2026-12-10 §21/§24）。
+     *
+     * <p>原先无上限：券多的用户每次切页签都是整库拉取（DB 读 + 载荷 + 渲染三头放大）。
+     * 200 是「够用且有界」的折中；前端在条数达到上限时明示「仅显示最近 200 张」。
+     */
+    public static final int LIST_MAX = 200;
+
     public List<CouponDto> listUserCoupons(Long userId, String statusFilter) {
-        boolean filterUnused = statusFilter != null && !statusFilter.isBlank();
-        List<UserCoupon> coupons = filterUnused
-                ? userCouponRepository.findByUserIdAndStatus(userId, statusFilter)
-                : userCouponRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        boolean hasFilter = statusFilter != null && !statusFilter.isBlank();
+        Instant now = Instant.now();
+        List<UserCoupon> coupons;
+        if (!hasFilter) {
+            coupons = userCouponRepository.findByUserIdOrderByCreatedAtDesc(userId, LIST_MAX);
+        } else if (CabinetConstants.COUPON_STATUS_EXPIRED.equalsIgnoreCase(statusFilter)) {
+            // MA-026 补齐（2026-12-10 §21/§24）：库里 status 只在日批或真正用券时翻成 EXPIRED，
+            // 批没跑时已过期的券仍停在 UNUSED ⇒ 只按库内 EXPIRED 取会漏掉它们。
+            // 取「库内 EXPIRED ∪ 库内 UNUSED」，再由下面的 effectiveStatus 过滤收敛。
+            coupons = userCouponRepository.findByUserIdAndStatusInOrderByExpireAtDesc(userId,
+                    List.of(CabinetConstants.COUPON_STATUS_UNUSED, CabinetConstants.COUPON_STATUS_EXPIRED),
+                    LIST_MAX);
+        } else {
+            coupons = userCouponRepository.findByUserIdAndStatusOrderByCreatedAtDesc(userId, statusFilter, LIST_MAX);
+        }
         Map<Long, CouponDefinition> defs = loadDefinitionsByIds(
                 coupons.stream().map(UserCoupon::getCouponDefId).toList());
         // MA-026：按「有效状态」再筛一次——库里 UNUSED 但已过 expire_at 的券（日批没跑时会出现）
         // 不该出现在「未使用」页签里，也不该被前端当成可用券提供「设为优先使用」。
-        Instant now = Instant.now();
         return coupons.stream()
                 .map(uc -> toDto(uc, defs.get(uc.getCouponDefId()), now))
-                .filter(dto -> !filterUnused || statusFilter.equalsIgnoreCase(dto.status()))
+                .filter(dto -> !hasFilter || statusFilter.equalsIgnoreCase(dto.status()))
                 .toList();
     }
 

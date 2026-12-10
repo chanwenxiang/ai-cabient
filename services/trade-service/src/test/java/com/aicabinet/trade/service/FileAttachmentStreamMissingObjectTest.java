@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.config.MinioProperties;
 import com.aicabinet.trade.domain.FileAttachment;
+import com.aicabinet.trade.mapper.DeviceOpsEventMapper;
 import com.aicabinet.trade.mapper.FileAttachmentMapper;
 import com.aicabinet.trade.storage.MinioVideoService;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.doThrow;
 class FileAttachmentStreamMissingObjectTest {
 
     @Mock private FileAttachmentMapper fileAttachmentMapper;
+    @Mock private DeviceOpsEventMapper deviceOpsEventMapper;
     @Mock private MinioVideoService minioVideoService;
     @Mock private MinioProperties minioProperties;
     @Mock private DistributedLockService distributedLockService;
@@ -47,7 +49,7 @@ class FileAttachmentStreamMissingObjectTest {
 
     @BeforeEach
     void setUp() {
-        service = new FileAttachmentService(fileAttachmentMapper, minioVideoService,
+        service = new FileAttachmentService(fileAttachmentMapper, deviceOpsEventMapper, minioVideoService,
                 minioProperties, distributedLockService, "./data/attachments");
     }
 

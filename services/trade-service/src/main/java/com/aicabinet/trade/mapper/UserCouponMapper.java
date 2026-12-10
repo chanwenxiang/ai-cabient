@@ -25,6 +25,42 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
     return selectList(Wrappers.<UserCoupon>lambdaQuery().eq(UserCoupon::getUserId, userId).orderByDesc(UserCoupon::getCreatedAt));
     }
 
+    /**
+     * 有界版「我的券」列表（2026-12-10 §21/§24）：原先无上限，券多的用户每次切页签都是整库拉取。
+     * 排序与无界版一致（created_at 倒序），只在 SQL 尾部加 LIMIT。
+     */
+    default List<UserCoupon> findByUserIdOrderByCreatedAtDesc(Long userId, int limit) {
+        return selectList(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .orderByDesc(UserCoupon::getCreatedAt)
+                .last("LIMIT " + Math.max(1, limit)));
+    }
+
+    /** 有界版「按库内状态」列表（created_at 倒序 + LIMIT）。 */
+    default List<UserCoupon> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, String status, int limit) {
+        return selectList(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .eq(UserCoupon::getStatus, status)
+                .orderByDesc(UserCoupon::getCreatedAt)
+                .last("LIMIT " + Math.max(1, limit)));
+    }
+
+    /**
+     * 「已过期」页签取数（2026-12-10 §21/§24）：库里 status 只在日批（{@code expireOverdueCoupons}）
+     * 或真正用券时翻成 EXPIRED，批没跑时已过期的券仍停在 UNUSED ⇒ 只按库内 EXPIRED 取会漏掉它们。
+     *
+     * <p>取「库内 EXPIRED ∪ 库内 UNUSED」，有效状态由服务层 {@code effectiveStatus} 收敛
+     * （与 {@code useCoupon} / {@code selectBestCoupon} / {@code countAvailable} 同一判据）；
+     * 按 expire_at 倒序（最近过期的在前），保证被 LIMIT 截掉的是最久以前过期的那些。
+     */
+    default List<UserCoupon> findByUserIdAndStatusInOrderByExpireAtDesc(Long userId, List<String> statuses, int limit) {
+        return selectList(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .in(UserCoupon::getStatus, statuses)
+                .orderByDesc(UserCoupon::getExpireAt)
+                .last("LIMIT " + Math.max(1, limit)));
+    }
+
     default Optional<UserCoupon> findByCouponCode(String couponCode) {
     return Optional.ofNullable(selectOne(Wrappers.<UserCoupon>lambdaQuery().eq(UserCoupon::getCouponCode, couponCode)));
     }
