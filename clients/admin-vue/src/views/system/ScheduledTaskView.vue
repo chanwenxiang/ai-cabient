@@ -107,6 +107,7 @@
             <template #default="{ row }">
               <el-switch
                 v-if="canEdit"
+                :key="switchEpoch"
                 :model-value="row.enabled"
                 :loading="togglingKey === row.taskKey"
                 @change="(v: boolean) => onToggle(row, v)"
@@ -365,8 +366,22 @@ async function batchToggle(enabled: boolean) {
     )
   );
   batchLoading.value = '';
-  const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量${label}完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  // 🔴 部分失败此前只报条数、原因全丢
+  const failures = results.flatMap((r, i) =>
+    r.status === 'rejected'
+      ? [`${targets[i].taskName}：${r.reason instanceof Error ? r.reason.message : '操作失败'}`]
+      : []
+  );
+  const ok = results.length - failures.length;
+  if (failures.length) {
+    ElMessage.warning(
+      `批量${label}完成：成功 ${ok}，失败 ${failures.length}（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
+    ElMessage.success(`批量${label}完成：成功 ${ok}`);
+  }
   await crud.load();
 }
 
@@ -388,12 +403,46 @@ async function batchRun() {
     targets.map((row) => api.request(AdminEndpoints.scheduledTaskRun(row.taskKey), 'POST'))
   );
   batchLoading.value = '';
-  const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量执行完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  // 🔴 部分失败此前只报条数、原因全丢
+  const failures = results.flatMap((r, i) =>
+    r.status === 'rejected'
+      ? [`${targets[i].taskName}：${r.reason instanceof Error ? r.reason.message : '执行失败'}`]
+      : []
+  );
+  const ok = results.length - failures.length;
+  if (failures.length) {
+    ElMessage.warning(
+      `批量执行完成：成功 ${ok}，失败 ${failures.length}（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
+    ElMessage.success(`批量执行完成：成功 ${ok}`);
+  }
   await crud.load();
 }
 
+/** 取消开关时强制重渲染开关（model-value 未变，EP 内部状态不会自己回去） */
+const switchEpoch = ref(0);
+
 async function onToggle(row: ScheduledTaskRow, enabled: boolean) {
+  // 🔴 定时任务启停即时生效（自动处置/对账/清扫），此前拨一下开关就提交，无二次确认
+  try {
+    await ElMessageBox.confirm(
+      enabled
+        ? `确认启用「${row.taskName}」？启用后该任务将按计划自动执行。`
+        : `确认停用「${row.taskName}」？停用后该任务不再自动执行。`,
+      enabled ? '启用定时任务' : '停用定时任务',
+      {
+        type: 'warning',
+        confirmButtonText: enabled ? '启用' : '停用',
+        cancelButtonText: '取消'
+      }
+    );
+  } catch {
+    switchEpoch.value += 1;
+    return;
+  }
   togglingKey.value = row.taskKey;
   try {
     await api.request(AdminEndpoints.scheduledTaskEnabled(row.taskKey), 'PUT', { enabled });

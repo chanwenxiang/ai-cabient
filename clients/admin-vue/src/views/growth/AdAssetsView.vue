@@ -230,19 +230,33 @@ function filterByKeyword(rows: MediaAssetDto[]): MediaAssetDto[] {
   });
 }
 
-// 列表状态机统一交给 CrudTable：分页 / ID 本地排序（原 useIdColumnSort，默认升序）/ 多选 / 竞态 / 空态 全部内建
-const crud = useCrudTable<MediaAssetDto>({
-  rowKey: (r) => r.assetId,
-  fetchPage: async (params) => {
-    const q = new URLSearchParams({
-      page: String(params.page),
-      size: String(params.size)
-    });
+/** 拉全量素材（后端无 q 参数）：按页循环到取满 total，带安全上限防死循环。 */
+async function fetchAllAssetPages(): Promise<MediaAssetDto[]> {
+  const size = 200;
+  const all: MediaAssetDto[] = [];
+  for (let page = 0; page < 50; page += 1) {
+    const q = new URLSearchParams({ page: String(page), size: String(size) });
     const data = await api.request<{ items: MediaAssetDto[]; total: number }>(
       AdminEndpoints.adAssetsList(q),
       'GET'
     );
-    return { items: filterByKeyword(data.items || []), total: Number(data.total) || 0 };
+    const items = data.items || [];
+    all.push(...items);
+    if (!items.length || all.length >= (Number(data.total) || 0)) break;
+  }
+  return all;
+}
+
+// 列表状态机统一交给 CrudTable：分页 / ID 本地排序（原 useIdColumnSort，默认升序）/ 多选 / 竞态 / 空态 全部内建
+const crud = useCrudTable<MediaAssetDto>({
+  rowKey: (r) => r.assetId,
+  fetchPage: async (params) => {
+    // 🔴 后端 /ad/assets 无 q 参数：原实现只过滤当前页 ⇒ 跨页素材搜不到、total 仍取服务端值。
+    // 改为拉全量 → 过滤 → 按页切片。
+    const all = await fetchAllAssetPages();
+    const filtered = filterByKeyword(all);
+    const start = params.page * params.size;
+    return { items: filtered.slice(start, start + params.size), total: filtered.length };
   },
   sort: { prop: 'assetId', mode: 'local' }
 });

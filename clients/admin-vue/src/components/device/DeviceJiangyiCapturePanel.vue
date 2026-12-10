@@ -214,7 +214,13 @@ onUnmounted(stopPoll);
               <el-table :data="row.items" size="small" border>
                 <el-table-column prop="productName" label="商品" min-width="180" />
                 <el-table-column prop="productId" label="厂商商品 ID" width="120" />
-                <el-table-column prop="salePriceYuan" label="售价(元)" width="100" />
+                <el-table-column
+                  prop="salePriceYuan"
+                  label="售价(元)"
+                  width="100"
+                  class-name="col-money"
+                  label-class-name="col-money"
+                />
                 <el-table-column prop="stock" label="库存" width="90" />
               </el-table>
             </template>

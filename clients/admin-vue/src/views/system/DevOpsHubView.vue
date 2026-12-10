@@ -87,6 +87,10 @@
           referrerpolicy="no-referrer"
         />
         <el-empty
+          v-else-if="loadFailed"
+          description="运维看板信息加载失败（不是「Grafana 未启动」），请点上方刷新重试"
+        />
+        <el-empty
           v-else
           description="Grafana 未启动。请先运行 .\docker-up.ps1（Grafana 在全栈中）"
         />
@@ -170,10 +174,17 @@ function displayName(tool: DevOpsTool) {
   return NAME_ZH[tool.id] || tool.name;
 }
 
+/** 🔴 失败态：原实现无 catch ⇒ hub 为 null，页面把「接口 403/网络故障」说成「Grafana 未启动」 */
+const loadFailed = ref(false);
+
 async function load() {
   loading.value = true;
   try {
     hub.value = await api.request<DevOpsHub>(AdminEndpoints.devopsHub, 'GET');
+    loadFailed.value = false;
+  } catch (e: unknown) {
+    loadFailed.value = true;
+    ElMessage.error(e instanceof Error ? e.message : '运维看板信息加载失败');
   } finally {
     loading.value = false;
   }

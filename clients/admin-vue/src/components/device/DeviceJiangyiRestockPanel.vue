@@ -202,7 +202,12 @@ onUnmounted(stopPoll);
           />
         </template>
       </el-table-column>
-      <el-table-column label="售价(元)" width="140">
+      <el-table-column
+        label="售价(元)"
+        width="140"
+        class-name="col-money"
+        label-class-name="col-money"
+      >
         <template #default="{ row }">
           <el-input
             v-model="row.priceYuan"

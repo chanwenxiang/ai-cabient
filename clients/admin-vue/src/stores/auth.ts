@@ -314,7 +314,10 @@ export const useAuthStore = defineStore('auth', () => {
         // 本次 restore 降级为失败，会话保留，用户重试即可。
         const outcome = await api.refreshWithOutcome();
         if (outcome.kind === 'invalid') {
-          logout();
+          // 🔴 必须 await：logoutSession 要等网络返回后才清本地会话，
+          // 不 await 就 return false ⇒ 路由守卫继续时 isLoggedIn() 仍为 true 且 rbacHydrated=false
+          // ⇒ 被判成「权限加载失败」跳 rbac-unavailable（文案与真因相反，且「重新加载」静默无反应）
+          await logout();
           return false;
         }
         if (outcome.kind !== 'ok') {

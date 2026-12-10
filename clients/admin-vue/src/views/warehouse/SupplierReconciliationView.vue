@@ -99,14 +99,20 @@ async function generate() {
 const hasAnyData = (r: ReconciliationResult) =>
   r.openingCents !== 0 || r.receivedCents !== 0 || r.returnedCents !== 0 || r.paidCents !== 0;
 
-/** 月份选择器绑定值（Date）与字符串（yyyy-MM）互转。 */
-function onMonthChange(v: Date | null) {
-  if (v) month.value = `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}`;
+/**
+ * 月份选择器回调。
+ *
+ * 🔴 el-date-picker 带 `value-format="YYYY-MM"` 时回传的是**字符串**，旧实现按 Date 取
+ * `getFullYear()` ⇒ 运行期 TypeError、选择器回弹，运营只能对默认上月出单（拿错月份外发）。
+ */
+function onMonthChange(v: string | Date | null) {
+  if (!v) return;
+  if (typeof v === 'string') {
+    month.value = v.slice(0, 7);
+    return;
+  }
+  month.value = `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}`;
 }
-const monthDate = computed<Date | null>(() => {
-  const [y, m] = month.value.split('-').map(Number);
-  return Number.isFinite(y) && Number.isFinite(m) ? new Date(y, m - 1, 1) : null;
-});
 
 /**
  * CSV 导出：一行对账单 + 交叉验证说明，供与供应商线下核对（一期不做系统内收票登记）。
@@ -193,7 +199,7 @@ function exportCsv() {
         </el-form-item>
         <el-form-item label="对账月份">
           <el-date-picker
-            :model-value="monthDate"
+            :model-value="month"
             type="month"
             placeholder="选择月份"
             value-format="YYYY-MM"

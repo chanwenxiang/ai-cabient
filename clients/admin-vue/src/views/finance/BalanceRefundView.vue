@@ -107,6 +107,8 @@ function statusTagType(s?: string): 'success' | 'warning' | 'danger' | 'info' {
       return 'info';
     case 'FAILED':
       return 'danger';
+    case 'PARTIAL':
+      return 'warning';
     default:
       return 'info';
   }
@@ -116,6 +118,20 @@ function statusTagType(s?: string): 'success' | 'warning' | 'danger' | 'info' {
 const reviewBusyIds = reactive(new Set<number>());
 
 function rowActions(row: BalanceRefundRequestDto): CrudRowAction[] {
+  // H63：PARTIAL = 渠道已有成功切片，驳回会与渠道资金不一致（后端 409）⇒ 只给「续退」。
+  // 此前 PARTIAL 既无 tab 也无行操作，部分成功的单在后台根本无法续退。
+  if (row.status === 'PARTIAL') {
+    return [
+      {
+        key: 'approve',
+        label: '续退',
+        icon: CircleCheck,
+        type: 'success',
+        perm: 'ops:balance-refund:review',
+        disabled: reviewBusyIds.has(row.requestId)
+      }
+    ];
+  }
   if (row.status !== 'PENDING_REVIEW') return [];
   return [
     {
@@ -166,12 +182,15 @@ async function review(row: BalanceRefundRequestDto, approve: boolean) {
   // §12 #91：行级在途守卫（成败都复位）
   if (reviewBusyIds.has(row.requestId)) return;
   reviewBusyIds.add(row.requestId);
-  const action = approve ? '通过并原路退款' : '驳回';
+  const isResume = row.status === 'PARTIAL';
+  const action = isResume ? '续退剩余' : approve ? '通过并原路退款' : '驳回';
   try {
     const { value } = await ElMessageBox.prompt(
-      approve
-        ? `确认通过申请 ${displayBizNo(row.requestNo)}？将按充值单 FIFO 原路退回微信/支付宝 ${yuan(row.amountCents)}，并扣减用户余额。`
-        : `确认驳回申请 ${displayBizNo(row.requestNo)}？将释放冻结金额。`,
+      isResume
+        ? `确认续退申请 ${displayBizNo(row.requestNo)}？只重跑此前未成功的切片（已成功部分不会重复退），申请总额 ${yuan(row.amountCents)}。`
+        : approve
+          ? `确认通过申请 ${displayBizNo(row.requestNo)}？将按充值单 FIFO 原路退回微信/支付宝 ${yuan(row.amountCents)}，并扣减用户余额。`
+          : `确认驳回申请 ${displayBizNo(row.requestNo)}？将释放冻结金额。`,
       action,
       {
         confirmButtonText: action,
@@ -180,11 +199,22 @@ async function review(row: BalanceRefundRequestDto, approve: boolean) {
         inputValue: ''
       }
     );
-    await api.request(AdminEndpoints.balanceRefundReview(row.requestId), 'POST', {
-      approve,
-      remark: value || undefined
-    });
-    ElMessage.success(displayLabel('balance_refund_status', approve ? 'REFUNDED' : 'REJECTED'));
+    const updated = await api.request<BalanceRefundRequestDto>(
+      AdminEndpoints.balanceRefundReview(row.requestId),
+      'POST',
+      {
+        approve,
+        remark: value || undefined
+      }
+    );
+    // 续退可能仍是 PARTIAL（还有切片失败）⇒ 按服务端回的状态说，不预设「已退款」
+    ElMessage.success(
+      updated?.status
+        ? displayLabel('balance_refund_status', updated.status)
+        : isResume
+          ? '已提交续退'
+          : displayLabel('balance_refund_status', approve ? 'REFUNDED' : 'REJECTED')
+    );
     await crud.load();
   } catch (e) {
     if (e === 'cancel' || e === 'close') return;
@@ -269,7 +299,7 @@ async function batchReviewAll(approve: boolean) {
             <el-button
               type="success"
               plain
-              :disabled="!crud.hasSelection"
+              :disabled="!crud.hasSelection || batchLoading !== ''"
               :loading="batchLoading === 'approve'"
               @click="batchReviewAll(true)"
               >批量通过</el-button
@@ -277,7 +307,7 @@ async function batchReviewAll(approve: boolean) {
             <el-button
               type="danger"
               plain
-              :disabled="!crud.hasSelection"
+              :disabled="!crud.hasSelection || batchLoading !== ''"
               :loading="batchLoading === 'reject'"
               @click="batchReviewAll(false)"
               >批量驳回</el-button
@@ -295,6 +325,9 @@ async function batchReviewAll(approve: boolean) {
       <el-tab-pane :label="displayLabel('balance_refund_status', 'REFUNDED')" name="REFUNDED" />
       <el-tab-pane :label="displayLabel('balance_refund_status', 'REJECTED')" name="REJECTED" />
       <el-tab-pane label="失败" name="FAILED" />
+      <!-- 部分成功/处理中此前没有入口：运营只能在「全部」里看到一行，且无法续退 -->
+      <el-tab-pane :label="displayLabel('balance_refund_status', 'PARTIAL')" name="PARTIAL" />
+      <el-tab-pane :label="displayLabel('balance_refund_status', 'PROCESSING')" name="PROCESSING" />
       <el-tab-pane label="全部" name="ALL" />
     </el-tabs>
 

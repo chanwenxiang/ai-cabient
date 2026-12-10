@@ -412,7 +412,7 @@
 
     <DeviceFaultOrderCard :device-id="deviceId" />
 
-    <el-tabs v-model="tab" class="detail-tabs">
+    <el-tabs v-model="tab" v-stable-tabs class="detail-tabs">
       <el-tab-pane label="在售商品" name="slots">
         <el-card class="page-card slots-pane-card" shadow="never">
           <div class="slot-toolbar">
@@ -435,8 +435,8 @@
           </div>
           <div class="slot-meta-bar">
             <span>
-              已上架商品数：<strong>{{ listedSkuCount }}</strong
-              >/{{ MAX_SKUS_PER_DEVICE }}
+              <!-- 🔴 后端已无「每柜商品数上限」（货道退场后常量已删），原「/50」是假上限 -->
+              已上架商品数：<strong>{{ listedSkuCount }}</strong>
             </span>
             <span class="stockout-tip">
               缺货＝库存为 0；低库存＝有货但 ≤ 低库存阈值（可逐商品调整），两者均进入商户补货建议。
@@ -529,7 +529,7 @@
                 <div><label>商品ID:</label>{{ card.skuId }}</div>
                 <div><label>条形码:</label>{{ card.barcode || '--' }}</div>
                 <div>
-                  <label>上架时间:</label
+                  <label>商品建档时间:</label
                   >{{ card.shelvedAt ? formatDateTime(card.shelvedAt) : '--' }}
                 </div>
               </div>
@@ -942,9 +942,20 @@ const {
  * 原实现直接铺 activeSessionId（会话 id 串，无语义且进行中会话不随新单移动），已弃用。
  */
 const lastOpenAt = computed(() => {
-  const top = sessions.value[0];
-  if (!top) return undefined;
-  return top.openTime || top.createdAt;
+  // 🔴 列表按 updated_at 倒序（后端 findByFiltersOrderByUpdatedAtDesc）：结算/运维动作会把旧会话顶到最前
+  // ⇒ 取 [0] 拿到的是「最近更新的会话」而不是「最近开门的会话」。改为按开门时刻取最大。
+  let best: string | undefined;
+  let bestMs = -1;
+  for (const s of sessions.value) {
+    const raw = s.openTime || s.createdAt;
+    if (!raw) continue;
+    const ms = new Date(raw).getTime();
+    if (Number.isFinite(ms) && ms > bestMs) {
+      bestMs = ms;
+      best = raw;
+    }
+  }
+  return best;
 });
 const loading = ref(true);
 const metricsHydrated = ref(false);
@@ -1065,7 +1076,6 @@ let qrObjectUrl: string | null = null;
 
 // ===== 图1 对照（叮当小柜，2026-10-15）：卡片墙 / 单柜上限 / 缺货阈值 / 排序 / 重置价格 =====
 // 2026-10-16 改版：陈列网格下线（用户需求），卡片即编辑入口——卡上改覆盖价 + 货道行内编辑。
-const MAX_SKUS_PER_DEVICE = 50; // 与后端 DeviceSlotService.MAX_SKUS_PER_DEVICE 对齐
 const listedSkuCount = computed(() => skuInventory.value.length);
 const _canEditMerchantConfig = computed(() => auth.hasPerm('ops:merchant:edit'));
 
@@ -1295,7 +1305,9 @@ async function onResetPricing() {
     const count = await api.request<number>(AdminEndpoints.devicePricingReset(deviceId), 'POST');
     ElMessage.success(count > 0 ? `已重置 ${count} 个覆盖价` : '该柜没有覆盖价，无需重置');
     await loadPricingRows();
-    pricingCardRef.value?.onActive(true);
+    // 🔴 必须走 reload：卡片自带一份 useDevicePricing 实例，onActive→ensureLoaded 被 hydrated 门闩挡住，
+    // 重置后定价页会继续显示已清除的覆盖价且 version 过期（再改价必 409）
+    pricingCardRef.value?.reload();
   } catch (e) {
     ElMessage.error(errorMessage(e, '重置覆盖价失败'));
   } finally {

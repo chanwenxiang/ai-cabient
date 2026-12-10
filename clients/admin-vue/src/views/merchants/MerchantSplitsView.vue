@@ -31,7 +31,7 @@
       </div>
     </template>
 
-    <el-tabs v-model="tab" @tab-change="onTabChange">
+    <el-tabs v-model="tab" v-stable-tabs @tab-change="onTabChange">
       <el-tab-pane label="组织树" name="org">
         <div class="rule-help">
           <span>组织与抽成口径</span>
@@ -1422,7 +1422,9 @@ const { onExport: exportMerchants } = useListCsv({
         row.allowMerchantPricingEdit ? '是' : '否',
         row.deviceCount ?? 0
       ]);
-  }
+  },
+  // 🔴 不传 scope 时「只导当前页」被静默当成全量（服务端还有更多页）
+  scope: () => ({ total: crudMerchants.total, selected: crudMerchants.hasSelection })
 });
 
 const { onExport: exportSplits } = useListCsv({
@@ -1437,7 +1439,9 @@ const { onExport: exportSplits } = useListCsv({
       money(row.merchantCents),
       dictLabel('split_status', row.status),
       row.failureReason || '无'
-    ])
+    ]),
+  // 🔴 同上：分账明细是服务端分页，导出只含当前页时必须让运营知道
+  scope: () => ({ total: crudSplits.total, selected: crudSplits.hasSelection })
 });
 
 function money(cents?: number) {

@@ -77,12 +77,14 @@ import type { ElInput } from 'element-plus';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { searchNavItems } from '@/config/menu';
 import { useAuthStore } from '@/stores/auth';
+import { useNavAccess } from '@/composables/useNavAccess';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { adminDevWarn } from '@/utils/admin-dev-log';
 
 const router = useRouter();
 const auth = useAuthStore();
+const { canAccessPath } = useNavAccess();
 const keyword = ref('');
 const open = ref(false);
 const inputRef = ref<InstanceType<typeof ElInput>>();
@@ -137,32 +139,44 @@ function goRecord(hit: RecordHit) {
 
 async function searchRecords(q: string) {
   const seq = ++searchSeq;
-  const hits: RecordHit[] = [];
+  /** 按通道分桶：命中此前按各路完成先后 push ⇒ 同一关键词多次搜索顺序可能不同 */
+  const channelHits: RecordHit[][] = [];
   const SEARCH_TIMEOUT_MS = 8_000;
   type PageOrList<T> = T[] | { items?: T[] };
-  const take = <T,>(perm: string, url: string, pick: (items: T[]) => RecordHit[]) => {
-    if (!auth.hasPerm(perm)) return Promise.resolve();
+  const take = <T,>(
+    channel: number,
+    perm: string,
+    pagePath: string,
+    url: string,
+    pick: (items: T[]) => RecordHit[]
+  ) => {
+    // 🔴 记录类命中此前只校验功能码、不校验菜单可见性：菜单被停用时仍出结果，点进去落到「无权访问」
+    if (!auth.hasPerm(perm) || !canAccessPath(pagePath)) return Promise.resolve();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const req = api
       .request<PageOrList<T>>(url, 'GET')
       .then((data) => {
         if (seq !== searchSeq) return;
         const items = Array.isArray(data) ? data : data?.items || [];
-        hits.push(...pick(items));
+        channelHits[channel] = pick(items);
       })
       .catch((err) => {
         adminDevWarn('[admin] 全局搜索单路失败', err);
       });
-    // 单路超时不拖垮整次搜索；慢接口被丢弃
-    return Promise.race([
-      req,
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, SEARCH_TIMEOUT_MS);
-      })
-    ]);
+    // 单路超时不拖垮整次搜索；慢接口被丢弃。
+    // 🔴 定时器此前从不清理：每次搜索 5 路各留一个 8s 定时器。
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SEARCH_TIMEOUT_MS);
+    });
+    return Promise.race([req, timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    });
   };
   await Promise.all([
     take<{ deviceId: string; deviceName?: string; onlineStatus?: string }>(
+      0,
       'ops:device:list',
+      '/devices',
       AdminEndpoints.devicesList(`page=0&size=5&q=${encodeURIComponent(q)}`),
       (items) =>
         items.map((d) => ({
@@ -173,7 +187,9 @@ async function searchRecords(q: string) {
         }))
     ),
     take<{ orderId?: string; payChannel?: string; channel?: string; status?: string }>(
+      1,
       'ops:order:list',
+      '/orders',
       AdminEndpoints.ordersList(`page=0&size=5&orderId=${encodeURIComponent(q)}`),
       (items) =>
         items.map((o) => ({
@@ -191,7 +207,9 @@ async function searchRecords(q: string) {
         }))
     ),
     take<{ sessionId?: string; deviceId?: string; state?: string }>(
+      2,
       'ops:session:list',
+      '/sessions',
       AdminEndpoints.sessionsList(`page=0&size=5&q=${encodeURIComponent(q)}`),
       (items) =>
         items.map((s) => ({
@@ -205,7 +223,9 @@ async function searchRecords(q: string) {
         }))
     ),
     take<{ phoneNumber?: string; userId?: string | number }>(
+      3,
       'ops:user:list',
+      '/users',
       AdminEndpoints.usersSearchByPhone(q),
       (items) =>
         items.map((u) => ({
@@ -217,7 +237,9 @@ async function searchRecords(q: string) {
         }))
     ),
     take<{ merchantId?: string; merchantName?: string }>(
+      4,
       'ops:merchant:list',
+      '/merchants',
       AdminEndpoints.merchantsList(`page=0&size=5&q=${encodeURIComponent(q)}`),
       (items) =>
         items.slice(0, 5).map((m) => ({
@@ -225,12 +247,17 @@ async function searchRecords(q: string) {
           title: m.merchantName || String(m.merchantId || ''),
           meta: `商户 ${m.merchantId || ''}`,
           path: '/merchants',
-          query: { keyword: String(m.merchantId || '') }
+          // 🔴 商户页只认 tab/merchantId（applyRouteQuery 不读 keyword）⇒ 原先跳进去既不过滤也不定位
+          query: { tab: 'splits', merchantId: String(m.merchantId || '') }
         }))
     )
   ]);
   if (seq !== searchSeq) return;
-  recordResults.value = hits.slice(0, 12);
+  // 按固定通道顺序归并（设备 → 订单 → 会话 → 用户 → 商户），不再受各路返回先后影响
+  recordResults.value = channelHits
+    .filter((c) => c?.length)
+    .flat()
+    .slice(0, 12);
 }
 
 watch(keyword, (k) => {

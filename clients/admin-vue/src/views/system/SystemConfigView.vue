@@ -417,7 +417,7 @@ const brandFormSnapshot = () =>
   });
 const brandBaseline = ref(brandFormSnapshot());
 const brandDirty = computed(() => brandFormSnapshot() !== brandBaseline.value);
-const destroyBrandUnsavedGuard = registerUnsavedGuard(() => brandDirty.value);
+const destroyBrandUnsavedGuard = registerUnsavedGuard(() => brandDirty.value, route.path);
 onUnmounted(destroyBrandUnsavedGuard);
 
 const brandMarkPreview = computed(() => {
@@ -499,18 +499,31 @@ const csvOptions: CrudCsvOptions = {
   templateSample: ['demo.config.key', 'value', '说明', ''],
   onImportRows: async (rows) => {
     let ok = 0;
+    const failures: string[] = [];
     for (const row of rows) {
       const configKey = (row['配置键'] || row.configKey || '').trim();
       const configValue = (row['配置值'] || row.configValue || '').trim();
       if (!configKey) continue;
-      await api.request(AdminEndpoints.systemConfigs, 'PUT', {
-        configKey,
-        configValue,
-        description: (row['说明'] || row.description || '').trim()
-      });
-      ok++;
+      // 🔴 逐行隔离：原实现中途失败就整批抛错 ⇒ 已写配置不报、列表也不刷新
+      try {
+        await api.request(AdminEndpoints.systemConfigs, 'PUT', {
+          configKey,
+          configValue,
+          description: (row['说明'] || row.description || '').trim()
+        });
+        ok++;
+      } catch (e) {
+        failures.push(`${configKey}：${e instanceof Error ? e.message : '导入失败'}`);
+      }
     }
     await crud.load();
+    if (failures.length) {
+      ElMessage.warning(
+        `已导入 ${ok} 条；${failures.length} 条失败（${failures.slice(0, 3).join('；')}${
+          failures.length > 3 ? ' 等' : ''
+        }）`
+      );
+    }
     return ok;
   }
 };
@@ -693,6 +706,16 @@ async function saveJiangyiDomain() {
   }
   if (!domain.endsWith('/jiangyi/api')) {
     ElMessage.warning('地址必须含 /jiangyi/api 尾段，否则设备切过来全 404');
+    return;
+  }
+  // 🔴 租户级下发：影响该租户全部柜机（页面自己标了「⚠️ 覆盖全部柜子」），此前点保存即提交
+  try {
+    await ElMessageBox.confirm(
+      `将把设备请求地址下发到本租户全部柜机：${domain}。地址切错会让所有柜机 404，确认下发？`,
+      '确认租户级下发',
+      { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '取消' }
+    );
+  } catch {
     return;
   }
   jiangyiSaving.value = true;

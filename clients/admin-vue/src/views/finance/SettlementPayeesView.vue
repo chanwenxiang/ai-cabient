@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import type {
   SettlementPayee,
   SettlementPayeeAccount
@@ -31,8 +32,14 @@ const crud = useCrudTable<SettlementPayee>({
     if (status.value) query.set('status', status.value);
     if (keyword.value.trim()) query.set('keyword', keyword.value.trim());
     const all = await api.request<SettlementPayee[]>(SettlementPayeeEndpoints.list(query), 'GET');
+    // 🔴 先排序再切片：local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
+    const sorted = sortByPrimaryKey(
+      all,
+      (params.sortProp ?? 'payeeId') as keyof SettlementPayee,
+      params.sortDir ?? 'desc'
+    );
     const start = params.page * params.size;
-    return { items: all.slice(start, start + params.size), total: all.length };
+    return { items: sorted.slice(start, start + params.size), total: all.length };
   },
   errorMessage: '收款方加载失败，请重试'
 });

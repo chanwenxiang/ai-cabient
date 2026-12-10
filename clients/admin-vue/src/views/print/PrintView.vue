@@ -117,6 +117,10 @@
         </div>
       </template>
 
+      <p v-else-if="loadFailed" class="no-print empty-tip">
+        打印数据加载失败（不是「这单没货」）。请关闭后从原页面重新打开，或
+        <el-button link type="primary" @click="load">重试</el-button>
+      </p>
       <p v-else class="no-print empty-tip">暂无打印内容</p>
     </div>
   </div>
@@ -137,6 +141,8 @@ type Row = Record<string, any>;
 
 const route = useRoute();
 const loading = ref(true);
+/** 打印数据加载失败（与「确实没有可打印内容」区分） */
+const loadFailed = ref(false);
 const outbound = ref<Row | null>(null);
 const purchase = ref<Row | null>(null);
 const labels = ref<Row[]>([]);
@@ -266,6 +272,9 @@ async function load() {
     }
     ok = hasPrintableData();
   } catch (e) {
+    // 🔴 失败此前只写开发日志，界面显示「暂无打印内容」——拣货单是仓库实操凭据，
+    // 403/500 会被当成「这单没货」
+    loadFailed.value = true;
     adminDevError('打印数据加载失败', e);
   } finally {
     loading.value = false;

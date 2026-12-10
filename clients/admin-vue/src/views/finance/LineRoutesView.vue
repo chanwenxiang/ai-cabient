@@ -14,7 +14,7 @@
           </div>
         </div>
       </template>
-      <el-tabs v-model="activeTab">
+      <el-tabs v-model="activeTab" v-stable-tabs>
         <!-- 线路管理 -->
         <el-tab-pane label="线路管理" name="routes">
           <CrudTable
@@ -67,13 +67,23 @@
             </template>
             <el-table-column prop="managerId" label="线长 userId" width="140" />
             <el-table-column prop="orderCount" label="订单数" width="100" />
-            <el-table-column label="销售额（元）" width="140">
+            <el-table-column
+              label="销售额（元）"
+              width="140"
+              class-name="col-money"
+              label-class-name="col-money"
+            >
               <template #default="{ row }">{{ yuan(row.gmvCents) }}</template>
             </el-table-column>
-            <el-table-column label="提成（元）">
+            <el-table-column label="提成（元）" class-name="col-money" label-class-name="col-money">
               <template #default="{ row }">{{ yuan(row.commissionCents) }}</template>
             </el-table-column>
-            <el-table-column label="其中退款冲回（元）" width="150">
+            <el-table-column
+              label="其中退款冲回（元）"
+              width="150"
+              class-name="col-money"
+              label-class-name="col-money"
+            >
               <template #default="{ row }">{{ yuan(row.clawbackCents) }}</template>
             </el-table-column>
           </CrudTable>
@@ -81,10 +91,15 @@
           <CrudTable :table="summaryStaffsCrud" row-key="staffUserId" :show-refresh="false">
             <el-table-column prop="staffUserId" label="补货员编号" width="140" />
             <el-table-column prop="restockQty" label="补货件数" width="120" />
-            <el-table-column label="佣金（元）">
+            <el-table-column label="佣金（元）" class-name="col-money" label-class-name="col-money">
               <template #default="{ row }">{{ yuan(row.commissionCents) }}</template>
             </el-table-column>
-            <el-table-column label="其中退款冲回（元）" width="150">
+            <el-table-column
+              label="其中退款冲回（元）"
+              width="150"
+              class-name="col-money"
+              label-class-name="col-money"
+            >
               <template #default="{ row }">{{ yuan(row.clawbackCents) }}</template>
             </el-table-column>
           </CrudTable>
@@ -101,7 +116,12 @@
             @action="onWalletAction"
           >
             <el-table-column prop="staffUserId" label="补货员编号" width="140" />
-            <el-table-column label="余额（元）" width="140">
+            <el-table-column
+              label="余额（元）"
+              width="140"
+              class-name="col-money"
+              label-class-name="col-money"
+            >
               <template #default="{ row }">{{ yuan(row.balanceCents) }}</template>
             </el-table-column>
           </CrudTable>
@@ -159,7 +179,12 @@
           <template #default="{ row }">{{ basisText(row.commissionBasis) }}</template>
         </el-table-column>
         <el-table-column label="GMV 比例(bps)" width="120" prop="commissionRateBps" />
-        <el-table-column label="每件佣金(元)" width="110">
+        <el-table-column
+          label="每件佣金(元)"
+          width="110"
+          class-name="col-money"
+          label-class-name="col-money"
+        >
           <template #default="{ row }">{{ yuan(row.commissionPerUnitCents) }}</template>
         </el-table-column>
       </CrudTable>
@@ -257,10 +282,15 @@
             {{ displayLabel('wallet_entry_type', row.entryType, '未知') }}
           </template>
         </el-table-column>
-        <el-table-column label="金额（元）" width="110">
+        <el-table-column
+          label="金额（元）"
+          width="110"
+          class-name="col-money"
+          label-class-name="col-money"
+        >
           <template #default="{ row }">{{ yuan(row.amountCents) }}</template>
         </el-table-column>
-        <el-table-column label="余额（元）">
+        <el-table-column label="余额（元）" class-name="col-money" label-class-name="col-money">
           <template #default="{ row }">{{ yuan(row.balanceAfter) }}</template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="140" />
@@ -281,6 +311,7 @@ import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { reportSoftFail } from '@/utils/soft-fallback';
 
@@ -384,8 +415,14 @@ const routesCrud = useCrudTable<LineRoute>({
   sort: { prop: 'id', mode: 'local', defaultDir: 'desc' },
   fetchPage: async (p) => {
     const all = await api.request<LineRoute[]>(AdminEndpoints.lineRoutes, 'GET');
+    // 🔴 先排序再切片：local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
+    const sorted = sortByPrimaryKey(
+      all,
+      (p.sortProp ?? 'id') as keyof LineRoute,
+      p.sortDir ?? 'desc'
+    );
     const start = p.page * p.size;
-    return { items: all.slice(start, start + p.size), total: all.length };
+    return { items: sorted.slice(start, start + p.size), total: all.length };
   }
 });
 

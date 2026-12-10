@@ -474,8 +474,11 @@
       <el-form label-width="90px">
         <el-form-item label="处置方式">
           <el-radio-group v-model="disposeMode" data-testid="mcs-dispose-mode">
-            <el-radio value="CLAIM">进索赔台账</el-radio>
+            <!-- 后端只对盘亏（gap<0）开放 CLAIM，盘盈选它必 400 -->
+            <el-radio value="CLAIM" :disabled="(disposeLine?.gapQty ?? 0) > 0">进索赔台账</el-radio>
             <el-radio value="NORMAL_LOSS">正常损耗</el-radio>
+            <!-- 盘盈此前只能被记成「正常损耗」，后端已支持的 SURPLUS（盘盈待查）在 UI 不可达 -->
+            <el-radio value="SURPLUS">盘盈待查</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="disposeMode === 'CLAIM'" label="责任方">
@@ -796,14 +799,15 @@ async function confirmEditLine() {
 // ── 逐行处置 ──
 const disposeOpen = ref(false);
 const disposeLine = ref<CloseSheetLine | null>(null);
-const disposeMode = ref<'CLAIM' | 'NORMAL_LOSS'>('CLAIM');
+const disposeMode = ref<'CLAIM' | 'NORMAL_LOSS' | 'SURPLUS'>('CLAIM');
 const disposeParty = ref('');
 const disposeClaimNo = ref('');
 const disposing = ref(false);
 
 function openDispose(row: CloseSheetLine) {
   disposeLine.value = row;
-  disposeMode.value = row.gapQty != null && row.gapQty > 0 ? 'NORMAL_LOSS' : 'CLAIM';
+  // 盘盈（gap>0）后端只接受 SURPLUS/NORMAL_LOSS，且语义上不是损耗 ⇒ 默认「盘盈待查」
+  disposeMode.value = row.gapQty != null && row.gapQty > 0 ? 'SURPLUS' : 'CLAIM';
   disposeParty.value = '';
   disposeClaimNo.value = '';
   disposeOpen.value = true;
@@ -824,7 +828,9 @@ async function confirmDispose() {
   const effect =
     disposeMode.value === 'CLAIM'
       ? `写入索赔台账（责任方：${disposeParty.value.trim()}）`
-      : '计入正常损耗（不进索赔）';
+      : disposeMode.value === 'SURPLUS'
+        ? '记为盘盈待查（不进索赔、不计损耗）'
+        : '计入正常损耗（不进索赔）';
   try {
     await ElMessageBox.confirm(
       `SKU ${line.skuId}｜差异 ${line.gapQty} 件｜金额 ${amount}\n` +
@@ -876,6 +882,8 @@ function dispositionTag(d: string): 'warning' | 'danger' | 'info' | 'success' {
       return 'danger';
     case 'NORMAL_LOSS':
       return 'info';
+    case 'SURPLUS':
+      return 'warning';
     default:
       return 'success';
   }

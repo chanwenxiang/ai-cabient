@@ -61,7 +61,7 @@
       :title="searchResultHint"
     />
 
-    <el-tabs v-model="tab">
+    <el-tabs v-model="tab" v-stable-tabs>
       <el-tab-pane label="日资金账单" name="bills">
         <div class="table-scroll">
           <div class="table-scroll-inner">
@@ -330,7 +330,7 @@ import PagePager from '@/components/PagePager.vue';
 import CrudTable from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { Refresh } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictLabel, dictOptions } from '@aicabinet/shared-dict';
 import { displayBizNo } from '@aicabinet/shared-uni/format';
 import { api, downloadAuthFile } from '@/api/client';
@@ -593,6 +593,18 @@ async function exportCsv() {
     return;
   }
   if (!assertRangeOk()) return;
+  // 🔴 导出接口只接 from/to（无 keyword）：列表按关键词筛过，导出却是整个账期全量
+  if (appliedKeyword.value.trim()) {
+    try {
+      await ElMessageBox.confirm(
+        `导出接口不支持关键词筛选：本次导出的是所选账期的全量日账单（当前列表已按「${appliedKeyword.value.trim()}」筛选）。确认继续？`,
+        '导出口径提示',
+        { type: 'warning', confirmButtonText: '仍然导出', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
+  }
   const q = queryDates();
   const from = range.value?.[0];
   const to = range.value?.[1];

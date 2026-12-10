@@ -64,7 +64,12 @@
         <el-table-column label="费用类型" width="110">
           <template #default="{ row }">{{ feeTypeText(row.feeType) }}</template>
         </el-table-column>
-        <el-table-column label="金额（元）" width="110">
+        <el-table-column
+          label="金额（元）"
+          width="110"
+          class-name="col-money"
+          label-class-name="col-money"
+        >
           <template #default="{ row }">{{ yuan(row.amountCents) }}</template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -119,6 +124,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 
@@ -154,8 +160,14 @@ const crud = useCrudTable<MerchantFeeLedgerRow>({
       `${AdminEndpoints.merchantFeeLedgers}?${q.toString()}`,
       'GET'
     );
+    // 🔴 先排序再切片：local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
+    const sorted = sortByPrimaryKey(
+      all,
+      (params.sortProp ?? 'ledgerId') as keyof MerchantFeeLedgerRow,
+      params.sortDir ?? 'desc'
+    );
     const start = params.page * params.size;
-    return { items: all.slice(start, start + params.size), total: all.length };
+    return { items: sorted.slice(start, start + params.size), total: all.length };
   }
 });
 

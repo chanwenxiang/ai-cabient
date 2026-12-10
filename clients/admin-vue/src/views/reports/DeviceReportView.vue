@@ -454,36 +454,38 @@ function deviceReportToggleOfflineFilter() {
 }
 
 const kpiTiles = computed(() => {
-  const ready = crud.hydrated;
+  // 🔴 useCrudTable 失败也置 hydrated ⇒ 原来首查失败时 KPI 显示 0 / ¥0.00，与「真实为 0」不可区分
+  const ready = crud.hydrated && !crud.loadFailed;
+  const fallback = crud.loadFailed ? '加载失败' : '…';
   const pageHint = pagePartial.value ? '本页合计' : undefined;
   const deviceCountHint = deviceReportDeviceCountHint(ready);
   const offlineHint = deviceReportOfflineHint(ready);
   return [
     {
       label: '设备数',
-      value: ready ? String(crud.total) : '…',
+      value: ready ? String(crud.total) : fallback,
       accent: 'accent-teal',
       hint: deviceCountHint,
       action: ready ? deviceReportClearOnlineFilter : undefined
     },
     {
       label: '离线设备',
-      value: ready ? String(offlineTotal.value) : '…',
+      value: ready ? String(offlineTotal.value) : fallback,
       accent: 'accent-amber',
       hint: offlineHint,
       action: ready ? deviceReportToggleOfflineFilter : undefined
     },
     {
       label: '累计营收',
-      value: ready ? yuanText(sum.value.revenueTotal) : '…',
+      value: ready ? yuanText(sum.value.revenueTotal) : fallback,
       accent: 'accent-violet',
-      hint: ready ? pageHint || `订单 ${sum.value.orderTotal}` : UI_COPY.loading
+      hint: ready ? pageHint || `订单 ${sum.value.orderTotal}` : fallback
     },
     {
       label: '今日营收',
-      value: ready ? yuanText(sum.value.revenueToday) : '…',
+      value: ready ? yuanText(sum.value.revenueToday) : fallback,
       accent: 'accent-blue',
-      hint: ready ? pageHint : UI_COPY.loading
+      hint: ready ? pageHint : fallback
     }
   ];
 });

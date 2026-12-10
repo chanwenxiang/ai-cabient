@@ -417,23 +417,36 @@ const csvOptions: CrudCsvOptions = {
   onImportRows: async (rows) => {
     if (!selected.value) throw new Error('请先选择字典类型');
     let ok = 0;
+    const failures: string[] = [];
     const t = encodeURIComponent(selected.value.dictType);
     for (const row of rows) {
       const dictValue = (row['值'] || row.dictValue || '').trim();
       const dictLabel = (row['标签'] || row.dictLabel || '').trim();
       if (!dictValue || !dictLabel) continue;
       const sortRaw = (row['排序'] || row.sortOrder || '0').trim();
-      await api.request(AdminEndpoints.dictItems(t), 'POST', {
-        dictValue,
-        dictLabel,
-        sortOrder: Number(sortRaw) || 0,
-        status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
-        remark: ''
-      });
-      ok++;
+      // 🔴 逐行隔离：原实现中途失败就整批抛错 ⇒ 已写字典项不报、列表也不刷新
+      try {
+        await api.request(AdminEndpoints.dictItems(t), 'POST', {
+          dictValue,
+          dictLabel,
+          sortOrder: Number(sortRaw) || 0,
+          status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
+          remark: ''
+        });
+        ok++;
+      } catch (e) {
+        failures.push(`${dictValue}：${e instanceof Error ? e.message : '导入失败'}`);
+      }
     }
     crud.clearSelection();
     await Promise.all([crud.load(), loadTypes(), loadRuntimeDict()]);
+    if (failures.length) {
+      ElMessage.warning(
+        `已导入 ${ok} 条；${failures.length} 条失败（${failures.slice(0, 3).join('；')}${
+          failures.length > 3 ? ' 等' : ''
+        }）`
+      );
+    }
     return ok;
   }
 };

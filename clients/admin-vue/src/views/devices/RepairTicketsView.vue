@@ -666,7 +666,10 @@ async function create() {
   }
 }
 
+/** 详情抽屉代际：连点两个工单时，A 的慢响应不得盖住 B（抽屉标题是 B、内容是 A） */
+let detailSeq = 0;
 async function openDetail(row: Ticket) {
+  const seq = ++detailSeq;
   // 切换工单才清空；同单重开保留壳 + hydrated 门控
   if (detail.value?.ticket?.ticketId !== row.ticketId) {
     detail.value = null;
@@ -674,12 +677,15 @@ async function openDetail(row: Ticket) {
   }
   detailVisible.value = true;
   try {
-    detail.value = await api.request<Detail>(AdminEndpoints.repairTicket(row.ticketId), 'GET');
+    const data = await api.request<Detail>(AdminEndpoints.repairTicket(row.ticketId), 'GET');
+    if (seq !== detailSeq) return;
+    detail.value = data;
   } catch (e) {
+    if (seq !== detailSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '加载详情失败');
     if (!detailHydrated.value) detail.value = null;
   } finally {
-    detailHydrated.value = true;
+    if (seq === detailSeq) detailHydrated.value = true;
   }
 }
 

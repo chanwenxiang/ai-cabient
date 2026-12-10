@@ -754,6 +754,7 @@ const csvOptions: CrudCsvOptions = {
   ],
   onImportRows: async (rows) => {
     let ok = 0;
+    const failures: string[] = [];
     const roleByName = new Map(activeRoles.value.map((r) => [r.roleName, r.roleId]));
     for (const row of rows) {
       const name = (row['姓名'] || row.name || '').trim();
@@ -769,16 +770,28 @@ const csvOptions: CrudCsvOptions = {
             .map((n) => roleByName.get(n))
             .filter((id): id is number => id != null)
         : [];
-      await api.request(AdminEndpoints.rbacOperators, 'POST', {
-        name,
-        phoneNumber,
-        password,
-        status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
-        roleIds
-      });
-      ok++;
+      // 🔴 逐行隔离：原实现中途失败就整批抛错 ⇒ 已建账号不报、列表也不刷新
+      try {
+        await api.request(AdminEndpoints.rbacOperators, 'POST', {
+          name,
+          phoneNumber,
+          password,
+          status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
+          roleIds
+        });
+        ok++;
+      } catch (e) {
+        failures.push(`${phoneNumber}：${e instanceof Error ? e.message : '导入失败'}`);
+      }
     }
     await crud.load();
+    if (failures.length) {
+      ElMessage.warning(
+        `已导入 ${ok} 条；${failures.length} 条失败（${failures.slice(0, 3).join('；')}${
+          failures.length > 3 ? ' 等' : ''
+        }）`
+      );
+    }
     return ok;
   }
 };

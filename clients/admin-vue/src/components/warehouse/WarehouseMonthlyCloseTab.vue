@@ -232,8 +232,8 @@ function shelvedQtyText(row: {
         <el-table-column
           label="单价"
           min-width="76"
-          class-name="col-num"
-          label-class-name="col-num"
+          class-name="col-money"
+          label-class-name="col-money"
         >
           <template #default="{ row }">{{
             row.unitPriceCents == null ? '—' : yuanText(row.unitPriceCents)

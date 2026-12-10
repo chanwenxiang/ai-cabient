@@ -362,23 +362,49 @@ const detailHydrated = ref(false);
 const detail = ref<Row | null>(null);
 const runForm = reactive({ date: '', channel: 'WECHAT' });
 
+/**
+ * 状态/关键词筛选（口径对齐后端 `ReconciliationService#list`：状态精确匹配 + 关键词命中
+ * 对账ID / 日期 / 渠道）。
+ *
+ * 🔴 后端 `/reconciliation` 只声明 from/to/channel 且**整表返回**（无服务端分页、无 status/keyword），
+ * 原实现把 status/keyword 发过去被静默忽略 ⇒ 选「存在差异」仍列出全部批次、本页差异统计也失真。
+ * 这里对**完整数据集**（不是本页行）做过滤，`total` 取过滤后长度，跨页语义正确。
+ */
+function matchesFilters(row: Row): boolean {
+  if (statusFilter.value) {
+    if (String(row.status || '').toUpperCase() !== statusFilter.value.toUpperCase()) return false;
+  }
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) return true;
+  return (
+    String(row.reconId ?? '').includes(kw) ||
+    String(row.reconDate ?? '')
+      .toLowerCase()
+      .includes(kw) ||
+    String(row.channel ?? '')
+      .toLowerCase()
+      .includes(kw)
+  );
+}
+
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / 刷新 / CSV 全部内建。
 // 首查依赖路由筛选参数初始化（onMounted 内 applyRouteQuery 之后），故 autoLoad:false 显式首查。
 const crud = useCrudTable<Row>({
   rowKey: (r) => r.reconId,
   autoLoad: false,
-  fetchPage: (params) => {
+  fetchPage: async (params) => {
     const q = new URLSearchParams({
       page: String(params.page),
       size: String(params.size)
     });
     if (channel.value) q.set('channel', channel.value);
-    if (statusFilter.value) q.set('status', statusFilter.value);
-    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
-    return api.request<Row[] | { items: Row[]; total: number }>(
+    const data = await api.request<Row[] | { items: Row[]; total: number }>(
       AdminEndpoints.reconciliationList(q),
       'GET'
     );
+    const all = Array.isArray(data) ? data : (data.items ?? []);
+    const filtered = all.filter(matchesFilters);
+    return { items: filtered, total: filtered.length };
   }
 });
 
@@ -482,19 +508,25 @@ async function runRecon() {
   }
 }
 
+/** 详情抽屉代际：连点两行时旧响应不得覆盖（否则抽屉显示的是上一批次的明细） */
+let detailSeq = 0;
 async function openDetail(row: Row) {
+  const seq = ++detailSeq;
   if (detail.value?.summary?.reconId !== row.reconId) {
     detail.value = null;
     detailHydrated.value = false;
   }
   detailOpen.value = true;
   try {
-    detail.value = await api.request<Row>(AdminEndpoints.reconciliation(row.reconId), 'GET');
+    const data = await api.request<Row>(AdminEndpoints.reconciliation(row.reconId), 'GET');
+    if (seq !== detailSeq) return;
+    detail.value = data;
   } catch (e) {
+    if (seq !== detailSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '详情加载失败');
     if (!detailHydrated.value) detail.value = null;
   } finally {
-    detailHydrated.value = true;
+    if (seq === detailSeq) detailHydrated.value = true;
   }
 }
 

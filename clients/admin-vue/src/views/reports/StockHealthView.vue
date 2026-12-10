@@ -94,40 +94,46 @@
       <button
         type="button"
         class="kpi-tile warn"
-        :aria-label="crud.hydrated ? `断货行 ${countBy('STOCKOUT')}` : `断货行 ${UI_COPY.loading}`"
+        :aria-label="kpiReady ? `断货行 ${countBy('STOCKOUT')}` : `断货行 ${UI_COPY.loading}`"
       >
         <div class="kpi-label">断货行</div>
-        <div class="kpi-value">{{ crud.hydrated ? countBy('STOCKOUT') : '…' }}</div>
-        <div v-if="!crud.hydrated" class="kpi-hint">{{ UI_COPY.loading }}</div>
+        <div class="kpi-value">{{ kpiReady ? countBy('STOCKOUT') : kpiFallback }}</div>
+        <div v-if="!kpiReady" class="kpi-hint">
+          {{ crud.loadFailed ? '加载失败' : UI_COPY.loading }}
+        </div>
       </button>
       <button
         type="button"
         class="kpi-tile"
-        :aria-label="crud.hydrated ? `低库存行 ${countBy('LOW')}` : `低库存行 ${UI_COPY.loading}`"
+        :aria-label="kpiReady ? `低库存行 ${countBy('LOW')}` : `低库存行 ${UI_COPY.loading}`"
       >
         <div class="kpi-label">低库存行</div>
-        <div class="kpi-value">{{ crud.hydrated ? countBy('LOW') : '…' }}</div>
-        <div v-if="!crud.hydrated" class="kpi-hint">{{ UI_COPY.loading }}</div>
+        <div class="kpi-value">{{ kpiReady ? countBy('LOW') : kpiFallback }}</div>
+        <div v-if="!kpiReady" class="kpi-hint">
+          {{ crud.loadFailed ? '加载失败' : UI_COPY.loading }}
+        </div>
       </button>
       <button
         type="button"
         class="kpi-tile warn"
-        :aria-label="
-          crud.hydrated ? `临期行 ${countBy('NEAR_EXPIRY')}` : `临期行 ${UI_COPY.loading}`
-        "
+        :aria-label="kpiReady ? `临期行 ${countBy('NEAR_EXPIRY')}` : `临期行 ${UI_COPY.loading}`"
       >
         <div class="kpi-label">临期行</div>
-        <div class="kpi-value">{{ crud.hydrated ? countBy('NEAR_EXPIRY') : '…' }}</div>
-        <div v-if="!crud.hydrated" class="kpi-hint">{{ UI_COPY.loading }}</div>
+        <div class="kpi-value">{{ kpiReady ? countBy('NEAR_EXPIRY') : kpiFallback }}</div>
+        <div v-if="!kpiReady" class="kpi-hint">
+          {{ crud.loadFailed ? '加载失败' : UI_COPY.loading }}
+        </div>
       </button>
       <button
         type="button"
         class="kpi-tile"
-        :aria-label="crud.hydrated ? `涉及柜机 ${deviceCount}` : `涉及柜机 ${UI_COPY.loading}`"
+        :aria-label="kpiReady ? `涉及柜机 ${deviceCount}` : `涉及柜机 ${UI_COPY.loading}`"
       >
         <div class="kpi-label">涉及柜机</div>
-        <div class="kpi-value">{{ crud.hydrated ? deviceCount : '…' }}</div>
-        <div v-if="!crud.hydrated" class="kpi-hint">{{ UI_COPY.loading }}</div>
+        <div class="kpi-value">{{ kpiReady ? deviceCount : kpiFallback }}</div>
+        <div v-if="!kpiReady" class="kpi-hint">
+          {{ crud.loadFailed ? '加载失败' : UI_COPY.loading }}
+        </div>
       </button>
     </div>
 
@@ -233,7 +239,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { Box, Delete, Remove, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -509,6 +515,10 @@ function goPlanReplenishment(ids?: string[]) {
     deviceIds: deviceIds.join(',')
   });
 }
+
+/** 🔴 失败也置 hydrated ⇒ 原来首查失败时 KPI 显示 0，与「真实为 0」不可区分 */
+const kpiReady = computed(() => crud.hydrated && !crud.loadFailed);
+const kpiFallback = computed(() => (crud.loadFailed ? '加载失败' : '…'));
 
 function countBy(dim: string) {
   if (dim === 'STOCKOUT') return stockoutCount.value;

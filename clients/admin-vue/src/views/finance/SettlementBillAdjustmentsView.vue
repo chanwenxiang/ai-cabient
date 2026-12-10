@@ -116,19 +116,25 @@ function onBillChange(value: string) {
   else summary.value = null;
 }
 
+/** 月结单切换序号：快速切换时旧响应不得覆盖新单（否则表头是 B 单、金额与调整行是 A 单） */
+let loadSeqNo = 0;
 async function load() {
   if (!billNo.value.trim()) return ElMessage.warning('请选择月结单号');
+  const seq = ++loadSeqNo;
   loading.value = true;
   try {
-    summary.value = await api.request<Summary>(
+    const data = await api.request<Summary>(
       AdminEndpoints.settlementBillAdjustments(billNo.value.trim()),
       'GET'
     );
+    if (seq !== loadSeqNo) return;
+    summary.value = data;
     await crud.load({ silent: true });
   } catch (error) {
+    if (seq !== loadSeqNo) return;
     ElMessage.error(errorMessage(error, '月结调整单加载失败'));
   } finally {
-    loading.value = false;
+    if (seq === loadSeqNo) loading.value = false;
   }
 }
 
@@ -346,7 +352,11 @@ onMounted(() => {
         <el-table-column prop="adjustmentNo" label="调整单号" min-width="210" />
         <el-table-column prop="sourceType" label="来源" width="110" />
         <el-table-column prop="sourceId" label="来源单号" min-width="150" />
-        <el-table-column label="商户调整（元）" width="140"
+        <el-table-column
+          label="商户调整（元）"
+          width="140"
+          class-name="col-money"
+          label-class-name="col-money"
           ><template #default="{ row }">{{
             centsToYuanDigits(row.merchantDeltaCents)
           }}</template></el-table-column

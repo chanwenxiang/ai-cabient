@@ -20,7 +20,7 @@
       </div>
     </template>
 
-    <el-tabs v-model="tab" @tab-change="onTabChange">
+    <el-tabs v-model="tab" v-stable-tabs @tab-change="onTabChange">
       <el-tab-pane label="风险事件" name="events">
         <div class="table-scroll">
           <div class="table-scroll-inner">
@@ -369,7 +369,11 @@ const blacklistCrud = useCrudTable<BlacklistRow>({
       'GET'
     );
     loaded.value.add('blacklist');
-    return data;
+    // 🔴 后端黑名单接口不分页（findAll）：原样返回会让表格渲染全部行、分页器形同虚设
+    //（翻页内容不变、页码却显示 N/20）。这里按页切片，total 取全量长度。
+    const all = Array.isArray(data) ? data : (data.items ?? []);
+    const start = params.page * params.size;
+    return { items: all.slice(start, start + params.size), total: all.length };
   }
 });
 

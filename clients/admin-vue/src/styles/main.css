@@ -849,6 +849,19 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * 数量/件数/差异等纯数字列：`col-num` 早在 `WarehouseMonthlyCloseTab`（上期/采购入库/调入/退货/调出）
+ * 与 `ExternalChannelImportTab`（数量）共 9 列上挂了，但 main.css 一直**没有定义** ⇒ 等于无效类。
+ * 2026-12-09 补齐：只加等宽数字与不换行，对齐交给全表居中规则，视觉不变、列宽不跳。
+ */
+.layout-main-scroll .el-table th.col-num > .cell,
+.layout-main-scroll .el-table td.col-num > .cell,
+.page-card .el-table th.col-num > .cell,
+.page-card .el-table td.col-num > .cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 状态/短枚举/数量列：允许居中；与 align=center 并存，门禁豁免 */
 .layout-main-scroll .el-table th.col-status > .cell,
 .layout-main-scroll .el-table td.col-status > .cell,

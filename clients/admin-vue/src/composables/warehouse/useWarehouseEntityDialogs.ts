@@ -2,7 +2,7 @@ import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
-import { yuanToCents, centsToYuanNumber } from '@/utils/display';
+import { yuanToCents, centsToYuanNumber, yuanTextZero } from '@/utils/display';
 import { errorMessage } from '@/utils/error-message';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import type { PageResult } from '@aicabinet/shared-types';
@@ -297,6 +297,17 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     }
     if (!paymentForm.voucherNo?.trim()) return ElMessage.warning('请填写付款凭证号');
     if (!paymentForm.paidAt) return ElMessage.warning('请选择实际付款时间');
+    // 🔴 付款登记是资金动作：同仓其它动账动作（退货/发运/月结处置）都复述后果，这里补齐
+    try {
+      await ElMessageBox.confirm(
+        `确认登记付款：收款方 #${paymentForm.payeeId}／账户 #${paymentForm.payeeAccountId}｜` +
+          `金额 ${yuanTextZero(amountCents)}｜凭证号 ${paymentForm.voucherNo.trim()}？`,
+        '确认付款登记',
+        { type: 'warning', confirmButtonText: '确认付款', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
     deps.saving.value = true;
     try {
       await api.request(AdminEndpoints.suppliersPayablePay(paymentForm.payableId), 'POST', {

@@ -57,25 +57,47 @@ function lossOf(l: ReceiveRow): number {
 const totalLoss = computed(() => lines.value.reduce((s, l) => s + lossOf(l), 0));
 const hasLoss = computed(() => totalLoss.value > 0);
 
+/** 货位库存行（skuId/batchNo 用于按调拨行匹配，binId/quantity 是下拉要用的） */
+type BinStockRow = {
+  binId: string | number;
+  binCode?: string;
+  quantity: number;
+  skuId?: string | number;
+  batchNo?: string | number;
+};
+
+/** 打开序号：连点两行调拨单时，过期响应不得把 A 的明细配到 B 的单号上 */
+let openSeq = 0;
 async function open(
   id: string | number,
   no: string,
   rawLines: TransferLine[],
   toWarehouseId: string
 ) {
+  const seq = ++openSeq;
   transferId.value = id;
   transferNo.value = no;
   const query = new URLSearchParams({ warehouseId: toWarehouseId, page: '0', size: '100' });
-  const response = await api.request(AdminEndpoints.warehouseBinsStock(query), 'GET');
-  const rows = Array.isArray(response)
-    ? response
-    : (response as { items?: Array<Record<string, unknown>> }).items || [];
+  let rows: BinStockRow[] = [];
+  try {
+    const response = await api.request<BinStockRow[] | { items?: BinStockRow[] }>(
+      AdminEndpoints.warehouseBinsStock(query),
+      'GET'
+    );
+    if (seq !== openSeq) return;
+    rows = Array.isArray(response) ? response : response.items || [];
+  } catch (e) {
+    if (seq !== openSeq) return;
+    // 🔴 原实现是裸 await：货位库存拉失败（403/5xx）时既不提示也不开弹窗，运营只看到「点了没反应」
+    ElMessage.error(errorMessage(e, '货位库存加载失败，无法登记收货'));
+    return;
+  }
   lines.value = (rawLines || []).map((l) => ({
     ...l,
     receivedQty: Number(l.quantity) || 0,
     toBinId: null,
     bins: rows.filter(
-      (bin: Record<string, unknown>) =>
+      (bin) =>
         String(bin.skuId) === String(l.skuId) &&
         String(bin.batchNo) === String(l.batchNo) &&
         Number(bin.quantity) > 0

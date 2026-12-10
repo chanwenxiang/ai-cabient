@@ -1079,6 +1079,10 @@ async function refreshBoardCounts() {
         try {
           const q = new URLSearchParams({ page: '0', size: '1' });
           if (keyword.value.trim()) q.set('q', keyword.value.trim());
+          // 🔴 计数必须与列表同筛选：此前只带 q，看板数字与分页器 total 两套口径
+          if (lifecycleFilter.value) q.set('lifecycleStatus', lifecycleFilter.value);
+          if (coopFilter.value) q.set('coopMode', coopFilter.value);
+          if (routeFilter.value.trim()) q.set('routeCode', routeFilter.value.trim());
           if (spec.online) q.set('online', spec.online);
           if (spec.salesLocked) q.set('salesLocked', spec.salesLocked);
           const data = await api.request<OpenApiPageResultAdminDeviceDto>(
@@ -1099,6 +1103,9 @@ async function refreshBoardCounts() {
             salesLocked: 'true'
           });
           if (keyword.value.trim()) q.set('q', keyword.value.trim());
+          if (lifecycleFilter.value) q.set('lifecycleStatus', lifecycleFilter.value);
+          if (coopFilter.value) q.set('coopMode', coopFilter.value);
+          if (routeFilter.value.trim()) q.set('routeCode', routeFilter.value.trim());
           const data = await api.request<OpenApiPageResultAdminDeviceDto>(
             AdminEndpoints.devicesList(q),
             'GET'

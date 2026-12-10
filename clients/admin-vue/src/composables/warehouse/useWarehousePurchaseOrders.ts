@@ -430,25 +430,34 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     }
   }
 
+  /** 退货来源切换序号：连点两张采购单时旧响应不得覆盖（否则明细与已选采购单不匹配） */
+  let returnSourceSeq = 0;
   async function onReturnPoChange(purchaseOrderId: number | string | null) {
+    const seq = ++returnSourceSeq;
     returnSources.value = [];
     returnForm.lines = [];
     if (!purchaseOrderId) return;
-    const rows = await api.request(AdminEndpoints.purchaseReturnSources(purchaseOrderId), 'GET');
-    returnSources.value = Array.isArray(rows)
-      ? rows
-      : (rows as { items?: WarehousePurchaseRow[] }).items || [];
-    returnForm.lines = returnSources.value.map((source: WarehousePurchaseRow) => ({
-      purchaseLineId: source.purchaseLineId,
-      sourceAllocationId: source.allocationId,
-      sourceBinId: null,
-      skuId: source.skuId,
-      batchNo: source.batchNo,
-      warehouseId: source.warehouseId,
-      availableQty: source.availableQty,
-      bins: source.bins || [],
-      quantity: source.availableQty > 0 ? 1 : 0
-    }));
+    try {
+      const rows = await api.request(AdminEndpoints.purchaseReturnSources(purchaseOrderId), 'GET');
+      if (seq !== returnSourceSeq) return;
+      returnSources.value = Array.isArray(rows)
+        ? rows
+        : (rows as { items?: WarehousePurchaseRow[] }).items || [];
+      returnForm.lines = returnSources.value.map((source: WarehousePurchaseRow) => ({
+        purchaseLineId: source.purchaseLineId,
+        sourceAllocationId: source.allocationId,
+        sourceBinId: null,
+        skuId: source.skuId,
+        batchNo: source.batchNo,
+        warehouseId: source.warehouseId,
+        availableQty: source.availableQty,
+        bins: source.bins || [],
+        quantity: source.availableQty > 0 ? 1 : 0
+      }));
+    } catch (e) {
+      if (seq !== returnSourceSeq) return;
+      ElMessage.error(errorMessage(e, '退货来源加载失败'));
+    }
   }
 
   /** 采购退货确认（原 saveReturn） */

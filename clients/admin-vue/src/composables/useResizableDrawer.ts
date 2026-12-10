@@ -113,10 +113,17 @@ export function useResizableDrawer(options: ResizableDrawerOptions) {
       document.body.style.userSelect = '';
     };
 
+    // 🔴 触摸/系统手势取消不会触发 pointerup：body 的 cursor/userSelect 会残留到下次拖拽
+    const onCancel = () => {
+      detach?.();
+      detach = null;
+    };
+
     detach = () => {
       if (raf) cancelAnimationFrame(raf);
       globalThis.removeEventListener('pointermove', onMove);
       globalThis.removeEventListener('pointerup', onUp);
+      globalThis.removeEventListener('pointercancel', onCancel);
       drawerEl.classList.remove('is-resizing');
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
@@ -126,6 +133,7 @@ export function useResizableDrawer(options: ResizableDrawerOptions) {
     document.body.style.userSelect = 'none';
     globalThis.addEventListener('pointermove', onMove);
     globalThis.addEventListener('pointerup', onUp);
+    globalThis.addEventListener('pointercancel', onCancel);
   }
 
   onBeforeUnmount(() => {

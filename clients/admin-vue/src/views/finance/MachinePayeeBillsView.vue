@@ -56,10 +56,20 @@
             <el-table-column label="费用类型" width="110">
               <template #default="{ row }">{{ feeTypeText(row.feeType) }}</template>
             </el-table-column>
-            <el-table-column label="金额（元）" width="120">
+            <el-table-column
+              label="金额（元）"
+              width="120"
+              class-name="col-money"
+              label-class-name="col-money"
+            >
               <template #default="{ row }">{{ yuan(row.amountCents) }}</template>
             </el-table-column>
-            <el-table-column label="分成基数 GMV（元）" width="150">
+            <el-table-column
+              label="分成基数 GMV（元）"
+              width="150"
+              class-name="col-money"
+              label-class-name="col-money"
+            >
               <template #default="{ row }">{{
                 row.gmvCents == null ? '—' : yuan(row.gmvCents)
               }}</template>
@@ -243,6 +253,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import SettlementPayeePicker from '@/components/SettlementPayeePicker.vue';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 
@@ -294,8 +305,15 @@ const crud = useCrudTable<MachinePayeeBill>({
       `${AdminEndpoints.machinePayeeBills}?${q.toString()}`,
       'GET'
     );
+    // 🔴 先排序再切片：CrudTable 的 local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
+    //（第 1 页 20→1、第 2 页 40→21，工具条却写着「按账单编号 降序」）
+    const sorted = sortByPrimaryKey(
+      all,
+      (params.sortProp ?? 'billId') as keyof MachinePayeeBill,
+      params.sortDir ?? 'desc'
+    );
     const start = params.page * params.size;
-    return { items: all.slice(start, start + params.size), total: all.length };
+    return { items: sorted.slice(start, start + params.size), total: all.length };
   }
 });
 
@@ -457,8 +475,11 @@ async function loadConfig(): Promise<void> {
   }
   // R3-A-R3-2（A7 同族）：输入框 Enter 不受按钮 loading 拦截，在途可并发 ——
   // 用 seq 守卫，晚到的旧响应不得覆盖表单（否则保存会把 A 柜配置写进 B 柜）。
-  if (configLoading.value) return;
+  // 🔴 2026-12-10 审查 P2：原「在途直接 return」会让**切换柜机**时新请求被丢弃，
+  // A 的响应照样落地 ⇒ 下拉显示 B 柜、表单却是 A 柜配置，随后保存会再写一次 A。
+  // 改为纯 seq 守卫，并在请求开始就把表单置为「未加载」，避免 B 加载期间显示 A 的残值。
   const seq = ++configLoadSeq;
+  configLoaded.value = false;
   // 🔴 2026-11-10 审计 P1-5：查询失败时原实现既不提示也不清表单，
   // configLoaded 保持上次的 true ⇒ 表单继续显示**上一台柜机**的分账比例与收款人，
   // 运营照此保存会把这套配置写到当前这台柜（错设备写账）。

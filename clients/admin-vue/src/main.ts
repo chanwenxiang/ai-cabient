@@ -15,6 +15,7 @@ import { installElementPlus } from './plugins/element-plus';
 import { installMessageBoxDefaults } from './plugins/message-box-defaults';
 import { installLogoutMessageGuard } from './plugins/logout-message-guard';
 import { setupHasPermi } from './directives/hasPermi';
+import { setupStableTabs } from './directives/stableTabs';
 import { installTableCellNativeTitle } from './utils/table-cell-native-title';
 import { installAuthTabSync } from './utils/auth-tab-sync';
 import { installUnsavedRouteGuard } from './utils/unsaved-guard';
@@ -31,6 +32,7 @@ const pinia = createPinia();
 const app = createApp(App).use(pinia).use(router);
 installElementPlus(app);
 setupHasPermi(app);
+setupStableTabs(app);
 installTableCellNativeTitle();
 
 useSettingsStore(pinia).init();

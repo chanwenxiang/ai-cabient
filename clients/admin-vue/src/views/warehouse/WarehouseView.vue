@@ -367,7 +367,7 @@
         data-testid="warehouse-empty-perm"
       />
 
-      <el-tabs v-if="!onlyNoVisibleTabs" v-model="tab" @tab-change="onTabChange">
+      <el-tabs v-if="!onlyNoVisibleTabs" v-model="tab" v-stable-tabs @tab-change="onTabChange">
         <el-tab-pane v-if="isPaneVisible('warehouses')" label="仓库概览" name="warehouses">
           <WarehouseOverviewTab
             :table="crud"
@@ -861,9 +861,9 @@ const canProcurementList = computed(() => auth.hasPerm('ops:procurement:list'));
  * 有仓权限没补货权限的人点进去必 403。判据按后端码配对，别按「在仓储页」猜。
  */
 const canReplenishEdit = computed(() => auth.hasPerm('ops:replenishment:edit'));
-const canReviewPurchase = computed(
-  () => canProcurementEdit.value || auth.hasPerm('ops:finance:view')
-);
+// 🔴 后端 review 端点只认 ops:procurement:edit（MA-105 收窄：「不给只读财务码 advertise 一个它永远做不到的写动作」）。
+// 此前 OR 上 ops:finance:view ⇒ 只读财务账号看得见「通过/驳回」，点了必 403。
+const canReviewPurchase = computed(() => canProcurementEdit.value);
 function canReviewPurchaseRow(row: Row) {
   if (!canReviewPurchase.value || row.status !== 'PENDING_APPROVAL') return false;
   // 仅当前节点处理人可见通过/驳回，避免超管误点触发 403 且无 toast（IMP-016）
@@ -929,6 +929,12 @@ function onSelectionChange(rows: Row[]) {
  * 多批次同因时让运营重复提交，比让一个对话框塞 N 行表单更不容易出错。
  */
 function openWriteOff() {
+  // 🔴 pickSelected 空选时返回整页（其它动作靠它做「空选=全量」），报损必须先拦空选：
+  // 否则未勾选就静默拿当前页第一行开不可逆报损弹窗，还提示「已选 N 个批次」
+  if (!selectedKeys.value.length) {
+    ElMessage.warning('请先在「批次库存」里勾选要报损的批次');
+    return;
+  }
   const rows = pickSelected(inventory.value);
   if (!rows.length) {
     ElMessage.warning('请先在「批次库存」里勾选要报损的批次');
@@ -1502,6 +1508,7 @@ const {
   tab,
   selectedKeys,
   filterWarehouseId,
+  keyword,
   filterOutboundStatus,
   loadedTabs,
   loadTab: (name, force) => loadTabHolder.fn(name, force),

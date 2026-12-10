@@ -19,7 +19,21 @@
     </div>
 
     <el-alert
-      v-if="!loading && !grafanaOnline"
+      v-if="loadFailed"
+      class="obs-alert"
+      type="error"
+      :closable="false"
+      show-icon
+      title="运维看板信息加载失败（不是「Grafana 未启动」）"
+      description="接口 403/5xx 或网络故障时无法判断 Grafana 状态，请重试。"
+    >
+      <template #default>
+        <el-button size="small" @click="load">重试</el-button>
+      </template>
+    </el-alert>
+
+    <el-alert
+      v-else-if="!loading && !grafanaOnline"
       class="obs-alert"
       type="warning"
       :closable="false"
@@ -53,6 +67,7 @@
             @load="fitFrames"
           />
         </template>
+        <el-empty v-else-if="loadFailed" description="运维看板信息加载失败" />
         <el-empty v-else description="Grafana 未启动，无法嵌入看板" />
       </div>
     </el-card>
@@ -90,6 +105,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 
 import { AdminEndpoints } from '@/api/endpoints';
@@ -193,10 +209,17 @@ const activeBoardMeta = computed(
   () => boards.value.find((b) => b.key === activeBoard.value) ?? boards.value[0]
 );
 
+/** 🔴 失败态：原实现无 catch ⇒ hub 为 null，页面把「接口 403/网络故障」说成「Grafana 未启动」 */
+const loadFailed = ref(false);
+
 async function load() {
   loading.value = true;
   try {
     hub.value = await api.request<DevOpsHub>(AdminEndpoints.devopsHub, 'GET');
+    loadFailed.value = false;
+  } catch (e: unknown) {
+    loadFailed.value = true;
+    ElMessage.error(e instanceof Error ? e.message : '运维看板信息加载失败');
   } finally {
     loading.value = false;
   }

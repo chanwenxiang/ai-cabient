@@ -219,7 +219,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="状态">
-              <el-radio-group v-model="form.status">
+              <el-radio-group v-model="form.status" :disabled="isBuiltInPerm">
                 <el-radio value="ACTIVE">正常</el-radio>
                 <el-radio value="INACTIVE">停用</el-radio>
               </el-radio-group>
@@ -287,6 +287,14 @@ const form = ref({
   sortOrder: 0,
   status: 'ACTIVE'
 });
+
+/**
+ * 系统内置权限（后端更新/删除都有保护，不可停用）。
+ * 🔴 前端同步禁用状态单选：否则运营能选「停用」并保存，点了才吃 400。
+ */
+const isBuiltInPerm = computed(
+  () => form.value.permCode === 'ops:admin' || form.value.permCode === 'ops'
+);
 
 const depthMap = computed(() => {
   const map = new Map<number, number>();

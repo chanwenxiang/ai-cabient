@@ -341,22 +341,35 @@ async function batchSetStatus(status: 'ACTIVE' | 'INACTIVE') {
   } catch {
     return;
   }
-  try {
-    for (const row of targets) {
-      await api.request(AdminEndpoints.department(row.deptId), 'PUT', {
+  // 🔴 原实现串行 for…await，首个失败即抛错：已成功的条数不报、列表也不刷新（界面停在旧状态）
+  const results = await Promise.allSettled(
+    targets.map((row) =>
+      api.request(AdminEndpoints.department(row.deptId), 'PUT', {
         deptKey: row.deptKey,
         deptName: row.deptName,
         parentId: row.parentId ?? null,
         sortOrder: row.sortOrder,
         status,
         remark: row.remark
-      });
-    }
-    ElMessage.success(`已批量${label}`);
-    await crud.load();
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '批量操作失败');
+      })
+    )
+  );
+  const failures = results.flatMap((r, i) =>
+    r.status === 'rejected'
+      ? [`${targets[i].deptName}：${r.reason instanceof Error ? r.reason.message : '操作失败'}`]
+      : []
+  );
+  const ok = results.length - failures.length;
+  if (failures.length) {
+    ElMessage.warning(
+      `批量${label}完成：成功 ${ok}，失败 ${failures.length}（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
+    ElMessage.success(`已批量${label}（${ok} 个部门）`);
   }
+  await crud.load();
 }
 
 async function loadAllOperators() {

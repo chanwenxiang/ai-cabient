@@ -1,5 +1,5 @@
 import { computed, type Ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, downloadAuthFile } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useListCsv } from '@/composables/useListCsv';
@@ -13,6 +13,8 @@ export type UseWarehouseCsvDeps = {
   tab: Ref<string>;
   selectedKeys: Ref<Array<string | number>>;
   filterWarehouseId: Ref<string>;
+  /** 列表关键词：服务端导出接口不接它，导出前需向运营说明口径差。 */
+  keyword: Ref<string>;
   /** D28-B5：出库导出跟随状态筛选（'actionable' 是组合口径，导全量）。 */
   filterOutboundStatus: Ref<string>;
   loadedTabs: Ref<Set<string>>;
@@ -320,6 +322,10 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
           return deps.inventory.value;
         case 'outbounds':
           return deps.outbounds.value;
+        // 🔴 缺这一支时勾选库存流水行会落 default:[] ⇒ partial 恒 false ⇒
+        // 页头写「导出选中 (N)」却走服务端全量导出
+        case 'movements':
+          return deps.movements.value;
         default:
           return [];
       }
@@ -329,6 +335,19 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
     if (partial || !SERVER_EXPORT_TABS.has(deps.tab.value)) {
       exporters[deps.tab.value]?.();
       return;
+    }
+    // 🔴 服务端导出只带 warehouseId/status：关键词（以及采购/退货的仓库口径、隐藏测试单）都不参与
+    const kw = deps.keyword.value.trim();
+    if (kw) {
+      try {
+        await ElMessageBox.confirm(
+          `导出接口不支持关键词筛选：本次导出的是该页签的全量数据（当前列表已按「${kw}」筛选）。确认继续？`,
+          '导出口径提示',
+          { type: 'warning', confirmButtonText: '仍然导出', cancelButtonText: '取消' }
+        );
+      } catch {
+        return;
+      }
     }
     const labels: Record<string, string> = {
       warehouses: '仓库',

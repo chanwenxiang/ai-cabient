@@ -16,7 +16,7 @@
             <el-button
               type="success"
               plain
-              :disabled="!wdHasSelection"
+              :disabled="!wdHasSelection || wdBatchLoading !== ''"
               :loading="wdBatchLoading === 'approve'"
               @click="batchReviewWithdraws(true)"
               >批量通过</el-button
@@ -24,7 +24,7 @@
             <el-button
               type="danger"
               plain
-              :disabled="!wdHasSelection"
+              :disabled="!wdHasSelection || wdBatchLoading !== ''"
               :loading="wdBatchLoading === 'reject'"
               @click="batchReviewWithdraws(false)"
               >批量驳回</el-button
@@ -1520,6 +1520,17 @@ async function submitPayoutCreate() {
 
 async function setPayoutDefault(row: PayoutAccountRow) {
   if (!accountsTarget.value) return;
+  // 🔴 改默认收款账户比停用一个账户更不可逆（钱会改打到新账户），此前单击即生效；
+  // 对齐同族 SettlementPayeesView 已有的确认口径
+  try {
+    await ElMessageBox.confirm(
+      `确认把账户 ${row.accountNoMask} 设为该线长的默认收款账户？此后新发起的提现将默认打款到该账户。`,
+      '设为默认收款账户',
+      { type: 'warning', confirmButtonText: '设为默认', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
   try {
     await api.request(AdminEndpoints.payoutAccountDefault(row.accountId), 'POST', {
       ownerType: 'LINE_MANAGER',

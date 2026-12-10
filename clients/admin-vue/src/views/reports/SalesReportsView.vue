@@ -75,7 +75,7 @@
         :aria-label="`${tile.label} ${tile.value}`"
       >
         <div class="kpi-label">{{ tile.label }}</div>
-        <div class="kpi-value">{{ crud.hydrated ? tile.value : '…' }}</div>
+        <div class="kpi-value">{{ kpiReady ? tile.value : kpiFallback }}</div>
         <div v-if="tile.hint" class="kpi-hint">{{ tile.hint }}</div>
       </div>
     </div>
@@ -453,6 +453,10 @@ function onSortChange(payload: {
   crud.page = 1;
   void crud.load();
 }
+
+/** 🔴 失败也置 hydrated ⇒ 原来首查失败时 KPI 显示 0 / ¥0.00（表格却同时显示「加载失败」） */
+const kpiReady = computed(() => crud.hydrated && !crud.loadFailed);
+const kpiFallback = computed(() => (crud.loadFailed ? '加载失败' : '…'));
 
 const kpiTiles = computed(() => {
   const s = summary.value;

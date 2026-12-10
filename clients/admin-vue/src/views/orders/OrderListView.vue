@@ -571,6 +571,7 @@
             <el-button
               v-if="detail.status === 'PENDING' && auth.hasPerm('ops:order:remind')"
               type="warning"
+              :loading="pendingActionId === detail.orderId"
               @click="remindOrder(detail)"
               >催付</el-button
             >
@@ -583,6 +584,7 @@
               "
               type="success"
               plain
+              :loading="pendingActionId === detail.orderId"
               @click="collectUnpaid(detail)"
               >补扣收款</el-button
             >
@@ -590,6 +592,7 @@
               v-if="detail.status === 'PENDING' && auth.hasPerm('ops:order:cancel')"
               type="danger"
               plain
+              :loading="pendingActionId === detail.orderId"
               @click="cancelUnpaid(detail)"
               >关单</el-button
             >
@@ -985,11 +988,24 @@ async function probeHiddenZeroOrders(base: URLSearchParams): Promise<number> {
 
 async function onExportMode(mode: string) {
   const selected = crud.pickSelected(crud.items);
-  if (mode === 'orders' && selected.length && selected.length < crud.items.length) {
+  // 🔴 有勾选就导勾选：原判据 `selected.length < crud.items.length` 在「全选本页」时落空，
+  // 按钮写着「导出选中 (N)」却走服务端全量导出（页头 HelpTip 承诺勾选=前端导出）
+  if (mode === 'orders' && selected.length) {
     exportSelectedCsv();
     return;
   }
+  if (mode === 'lines' && selected.length) {
+    ElMessage.warning('按商品行导出暂不支持只导勾选，本次导出当前筛选全量');
+  }
   try {
+    // 🔴 导出接口没有 overdue 参数：勾了「仅超时未付」时导出的是全部待支付订单
+    if (overdueOnly.value) {
+      await ElMessageBox.confirm(
+        '导出接口暂不支持「仅超时未付」：本次导出的是当前筛选下的全部待支付订单（含未超时的）。确认继续？',
+        '导出口径提示',
+        { type: 'warning', confirmButtonText: '仍然导出', cancelButtonText: '取消' }
+      );
+    }
     const q = new URLSearchParams();
     appendOrderFilters(q);
     if (status.value) q.set('status', status.value);
@@ -1515,11 +1531,15 @@ async function cancelUnpaid(row: { orderId: string }) {
       await ElMessageBox.confirm('是否同时拉黑该用户 30 天？', '风控联动', {
         confirmButtonText: '关单并拉黑',
         cancelButtonText: '仅关单',
+        distinguishCancelAndClose: true,
         type: 'warning'
       });
       blacklist = true;
     } catch (error_: unknown) {
-      if (error_ !== 'cancel' && error_ !== 'close') throw error_;
+      // 🔴 ESC / 点 X 属于「放弃整个关单动作」：原实现把 close 与 cancel（仅关单）一视同仁，
+      // 于是按 ESC 也会继续 POST 关单并回滚库存
+      if (error_ === 'close') return;
+      if (error_ !== 'cancel') throw error_;
     }
     pendingActionId.value = row.orderId;
     const result = await api.request<{ message?: string }>(

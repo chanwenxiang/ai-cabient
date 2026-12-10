@@ -508,8 +508,22 @@ async function batchDelete() {
     })
   );
   batchLoading.value = false;
-  const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量删除完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  // 🔴 部分失败此前只报条数、原因全丢
+  const failures = results.flatMap((r, i) =>
+    r.status === 'rejected'
+      ? [`${targets[i].configKey}：${r.reason instanceof Error ? r.reason.message : '删除失败'}`]
+      : []
+  );
+  const ok = results.length - failures.length;
+  if (failures.length) {
+    ElMessage.warning(
+      `批量删除完成：成功 ${ok}，失败 ${failures.length}（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
+    ElMessage.success(`批量删除完成：成功 ${ok}`);
+  }
   await crud.load();
 }
 
@@ -570,6 +584,20 @@ async function save() {
     value = configValue === 'true' ? 'true' : 'false';
   } else {
     value = configValue;
+  }
+  // 🔴 自动处置类键（超时自动关单 / 离线自动解锁等）保存即对线上订单与设备生效，此前无二次确认
+  const isAutoAction =
+    /auto_/.test(configKey) || (configKey.endsWith('_enabled') && value === 'true');
+  if (isAutoAction) {
+    try {
+      await ElMessageBox.confirm(
+        `即将把「${configKey}」设为 ${value || '空'}。这是自动处置类配置，保存后立即对线上订单/设备生效，确认保存？`,
+        '确认自动处置配置',
+        { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
   }
   saving.value = true;
   try {

@@ -25,7 +25,19 @@
       </div>
     </template>
 
-    <div v-loading="loading" class="kpi-grid">
+    <el-alert
+      v-if="loadFailed"
+      type="error"
+      show-icon
+      :closable="false"
+      title="KPI 加载失败：未取到该日数据（不是「统计为 0」）"
+    >
+      <template #default>
+        <el-button size="small" @click="load">重试</el-button>
+      </template>
+    </el-alert>
+
+    <div v-else v-loading="loading" class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">统计日期</div>
         <div class="kpi-value">{{ row?.kpiDate || date || '暂无' }}</div>
@@ -110,6 +122,9 @@ const interventionRateText = computed(() => {
   return rateText(manual / (auto + manual), { unit: 'ratio', digits: 1 });
 });
 
+/** 🔴 失败态：KPI 用 countText 把 null 兜成 0，失败时「设备总数 0」与真实为 0 不可区分 */
+const loadFailed = ref(false);
+
 async function load() {
   loading.value = true;
   try {
@@ -117,7 +132,9 @@ async function load() {
       AdminEndpoints.deviceAvailabilityKpiOn(date.value || undefined),
       'GET'
     );
+    loadFailed.value = false;
   } catch (e: unknown) {
+    loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
     loading.value = false;

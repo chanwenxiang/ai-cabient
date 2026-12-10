@@ -1,5 +1,17 @@
 <template>
-  <el-card v-if="binding?.status === 'BOUND'" class="page-card control-card" shadow="never">
+  <el-alert
+    v-if="bindingFailed"
+    type="error"
+    show-icon
+    :closable="false"
+    title="设备控制信息加载失败（不是「未接入将邑」）"
+  >
+    <template #default>
+      <el-button size="small" @click="loadBinding">重试</el-button>
+    </template>
+  </el-alert>
+
+  <el-card v-else-if="binding?.status === 'BOUND'" class="page-card control-card" shadow="never">
     <template #header>
       <div class="page-card-head">
         <div class="page-card-head__meta">
@@ -21,7 +33,11 @@
           aria-label="信号强度说明"
         />：
         <strong>{{
-          signal?.signalStrength != null ? `${signal.signalStrength}/4` : '未上报（设备未回报）'
+          signalFailed
+            ? '加载失败（点右侧刷新重试）'
+            : signal?.signalStrength != null
+              ? `${signal.signalStrength}/4`
+              : '未上报（设备未回报）'
         }}</strong>
         <span v-if="signal?.reportedAt" class="jy-signal-at">
           （{{ formatDateTime(signal.reportedAt) }}）
@@ -129,6 +145,8 @@ interface JiangyiBindingLite {
 }
 const binding = ref<JiangyiBindingLite | null>(null);
 const bindingLoading = ref(false);
+/** 🔴 失败态：此前 catch 里把 binding 置 null ⇒ 整张控制卡消失，被读成「未接入将邑」 */
+const bindingFailed = ref(false);
 
 async function loadBinding() {
   bindingLoading.value = true;
@@ -138,8 +156,10 @@ async function loadBinding() {
       'GET'
     );
     binding.value = data.binding;
+    bindingFailed.value = false;
   } catch {
     binding.value = null;
+    bindingFailed.value = true;
   } finally {
     bindingLoading.value = false;
   }
@@ -151,6 +171,7 @@ interface SignalView {
   reportedAt?: string | null;
 }
 const signal = ref<SignalView | null>(null);
+const signalFailed = ref(false);
 const signalLoading = ref(false);
 const pullLoading = ref(false);
 
@@ -160,8 +181,11 @@ async function loadSignal() {
     signal.value = await api.request<SignalView>(
       AdminEndpoints.deviceJiangyiSignal(props.deviceId)
     );
+    signalFailed.value = false;
   } catch {
+    // 🔴 此前静默置 null ⇒ 界面把「接口失败」说成「设备未回报」
     signal.value = null;
+    signalFailed.value = true;
   } finally {
     signalLoading.value = false;
   }

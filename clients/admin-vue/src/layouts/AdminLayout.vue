@@ -769,7 +769,16 @@ function pinLayoutViewportHeight() {
   layoutShellEpoch.value += 1;
 }
 
+/** 窗口聚焦刷新权限的最小间隔：Alt-Tab / 看文档回来不必每次都打 3 个接口 */
+const FOCUS_REFRESH_MIN_MS = 30_000;
+let lastFocusRefreshAt = 0;
+/** 版本检测的停止句柄：登出回登录页后必须摘掉，否则 5 分钟 interval 与 focus 监听仍在跑 */
+let stopBuildVersionCheck: (() => void) | undefined;
+
 function onWindowFocus() {
+  const now = Date.now();
+  if (now - lastFocusRefreshAt < FOCUS_REFRESH_MIN_MS) return;
+  lastFocusRefreshAt = now;
   auth.refreshPermissions().catch((err) => {
     adminDevWarn('[admin] 窗口聚焦时刷新权限失败', err);
   });
@@ -779,7 +788,7 @@ onMounted(() => {
   // 断网横幅：布局级监听（navigator.onLine / online+offline 事件），随布局卸载摘除
   startNetworkWatch();
   // 版本更新检测：发版后旧 bundle 标签页聚焦时提示刷新（dev 指纹不变不误报）
-  startBuildVersionCheck();
+  stopBuildVersionCheck = startBuildVersionCheck();
   settings.init();
   pinLayoutViewportHeight();
   syncSidebarWithViewport();
@@ -803,6 +812,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  stopBuildVersionCheck?.();
   stopNetworkWatch();
   stopTableScrollFit();
   globalThis.removeEventListener('click', hideTagMenu);

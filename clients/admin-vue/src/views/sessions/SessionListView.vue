@@ -182,7 +182,7 @@
                 v-if="row.orderId"
                 type="button"
                 class="link-cell mono"
-                @click="goOrders(row.deviceId)"
+                @click="goOrders(row.deviceId, row.orderId)"
               >
                 {{ displayBizNo(row.orderId) }}
               </button>
@@ -292,7 +292,7 @@
               v-if="timelineRow.orderId"
               type="button"
               class="link-cell mono"
-              @click="goOrders(timelineRow.deviceId)"
+              @click="goOrders(timelineRow.deviceId, timelineRow.orderId)"
             >
               {{ timelineRow.orderId }}
             </button>
@@ -345,7 +345,7 @@
           <el-button
             v-if="timelineRow.orderId && canAccessPath('/orders')"
             type="primary"
-            @click="goOrders(timelineRow.deviceId)"
+            @click="goOrders(timelineRow.deviceId, timelineRow.orderId)"
             >查看订单</el-button
           >
         </div>
@@ -523,7 +523,9 @@ function appendSessionFilters(q: URLSearchParams) {
 async function onExport() {
   const selected = crud.pickSelected(crud.displayItems);
   // 有勾选时导出勾选项；否则走服务端 F 码导出（当前筛选条件）
-  if (selected.length && selected.length < crud.displayItems.length) {
+  // 🔴 原判据多了 `selected.length < crud.displayItems.length`：全选本页时落空，
+  // 按钮写着「导出选中 (N)」却走服务端全量导出
+  if (selected.length) {
     exportSelectedCsv();
     return;
   }
@@ -626,7 +628,9 @@ function formatDurationMs(ms?: number | null) {
 
 function sessionDurationMs(row: SessionRow) {
   const start = parseTs(row.openTime || row.createdAt);
-  const end = parseTs(row.closeTime || row.updatedAt);
+  // 🔴 与「时长」列（formatDuration）同口径：已结束会话只认 close_time。
+  // 原先用 updated_at 兜底会被后续运维动作刷新而虚增时长，同一行两个「时长」对不上。
+  const end = parseTs(row.closeTime || (isActiveState(row.state) ? new Date().toISOString() : ''));
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return 0;
   return end - start;
 }
@@ -767,9 +771,11 @@ function openTimeline(row: SessionRow) {
   timelineOpen.value = true;
 }
 
-function goOrders(device?: string) {
+function goOrders(device?: string, orderId?: string) {
   const query: Record<string, string> = {};
   if (device) query.deviceId = device;
+  // 🔴 只带 deviceId 时订单页按关键词 LIKE 整台设备，运营得自己在列表里翻那一单
+  if (orderId) query.orderId = orderId;
   goPath('/orders', query);
 }
 

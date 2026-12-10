@@ -30,7 +30,7 @@
           >
             <div class="stat-label">今日营收</div>
             <div class="stat-value">
-              {{ listHydrated ? yuanTextZero(stats.revenueTodayCents) : '…' }}
+              {{ kpiReady ? yuanTextZero(stats.revenueTodayCents) : kpiFallback }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
@@ -50,7 +50,7 @@
             @keydown.enter="goPath('/orders')"
           >
             <div class="stat-label">今日订单</div>
-            <div class="stat-value">{{ listHydrated ? stats.orderToday || 0 : '…' }}</div>
+            <div class="stat-value">{{ kpiReady ? stats.orderToday || 0 : kpiFallback }}</div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
               <template v-else>{{
@@ -70,7 +70,9 @@
           >
             <div class="stat-label">24h 开门成功率</div>
             <div class="stat-value">
-              {{ listHydrated ? `${((stats.doorSuccessRate24h || 0) * 100).toFixed(1)}%` : '…' }}
+              {{
+                kpiReady ? `${((stats.doorSuccessRate24h || 0) * 100).toFixed(1)}%` : kpiFallback
+              }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
@@ -92,7 +94,9 @@
             <div class="stat-label">24h 自动识别率</div>
             <div class="stat-value">
               {{
-                listHydrated ? `${((stats.recognitionAutoRate24h || 0) * 100).toFixed(1)}%` : '…'
+                kpiReady
+                  ? `${((stats.recognitionAutoRate24h || 0) * 100).toFixed(1)}%`
+                  : kpiFallback
               }}
             </div>
             <div class="stat-hint">
@@ -306,10 +310,10 @@
             <ul v-if="deviceOption" class="donut-legend-list">
               <li>
                 <i style="background: #2dd4bf" />在线
-                {{ listHydrated ? stats.deviceOnline || 0 : '…' }}
+                {{ kpiReady ? stats.deviceOnline || 0 : kpiFallback }}
               </li>
               <li>
-                <i style="background: #64748b" />离线 {{ listHydrated ? offlineDevices : '…' }}
+                <i style="background: #64748b" />离线 {{ kpiReady ? offlineDevices : kpiFallback }}
               </li>
             </ul>
           </div>
@@ -318,10 +322,10 @@
         <ChartPanel title="经营快照" compact>
           <el-descriptions :column="1" border size="small" class="snapshot-desc">
             <el-descriptions-item label="累计营收">
-              {{ listHydrated ? yuanTextZero(stats.revenueTotalCents) : '…' }}
+              {{ kpiReady ? yuanTextZero(stats.revenueTotalCents) : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="累计订单">
-              {{ listHydrated ? stats.orderTotal || 0 : '…' }}
+              {{ kpiReady ? stats.orderTotal || 0 : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="待审争议">
               <template v-if="!listHydrated">暂无</template>
@@ -336,7 +340,7 @@
               <span v-else class="muted">{{ stats.disputeOpen || 0 }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="24h 争议率">
-              {{ listHydrated ? `${((stats.disputeRate24h || 0) * 100).toFixed(1)}%` : '…' }}
+              {{ kpiReady ? `${((stats.disputeRate24h || 0) * 100).toFixed(1)}%` : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="今日毛利率">
               <template v-if="!listHydrated">暂无</template>
@@ -432,6 +436,12 @@ const { router, canAccessPath, goPath } = useNavAccess();
 const loading = ref(false);
 /** 首屏未拉完前勿展示 ¥0 / 0% /「暂无」，避免与真实快照闪错 */
 const listHydrated = ref(false);
+/**
+ * 🔴 KPI 就绪判据：`load()` 的 finally 无条件置 listHydrated，失败时 KPI 会渲染成 0 / ¥0.00，
+ * 与「真实为 0」不可区分（DashboardView 已按同一判据修过）。
+ */
+const kpiReady = computed(() => listHydrated.value && !loadFailed.value);
+const kpiFallback = computed(() => (loadFailed.value ? '加载失败' : '…'));
 /** 各块均失败时图表展示错误态 + 重试 */
 const loadFailed = ref(false);
 const days = ref(parseDays(route.query.days));

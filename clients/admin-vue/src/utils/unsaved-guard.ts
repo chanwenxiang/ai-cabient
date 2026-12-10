@@ -18,15 +18,25 @@ import type { Router } from 'vue-router';
  */
 interface UnsavedGuardEntry {
   isDirty: () => boolean;
+  /**
+   * 归属路由路径。🔴 keep-alive 下页面切走**不会 unmount**（AdminLayout `<keep-alive :max="12">`），
+   * 登记表是模块级的 ⇒ 不带归属路径时，离开参数配置页后**任意页面**的每次跳转都会继续弹
+   * 「当前页面有未保存的更改」（用户已选过「放弃更改并离开」也一样）。带路径后只在离开该页时拦。
+   */
+  path?: string;
 }
 
 const entries = new Set<UnsavedGuardEntry>();
 let beforeUnloadInstalled = false;
 let routeGuardInstalled = false;
 let allowNextNavigation = false;
+/** 当前路由路径（afterEach 维护）：beforeunload 也按它收窄，避免别的缓存页误报 */
+let currentPath = '';
 
-function anyDirty(): boolean {
+function anyDirty(path?: string): boolean {
   for (const entry of entries) {
+    // 登记了归属路径的条目，只有「正在离开的就是那一页」才算脏
+    if (entry.path && path && entry.path !== path) continue;
     try {
       if (entry.isDirty()) return true;
     } catch {
@@ -40,7 +50,7 @@ export function installUnsavedBeforeUnload(): void {
   if (beforeUnloadInstalled || typeof window === 'undefined') return;
   beforeUnloadInstalled = true;
   window.addEventListener('beforeunload', (e: BeforeUnloadEvent) => {
-    if (!anyDirty()) return;
+    if (!anyDirty(currentPath)) return;
     e.preventDefault();
     e.returnValue = '';
   });
@@ -52,7 +62,7 @@ export function installUnsavedRouteGuard(router: Router): void {
   installUnsavedBeforeUnload();
   router.beforeEach(async (to, from) => {
     if (to.path === from.path || allowNextNavigation) return true;
-    if (!anyDirty()) return true;
+    if (!anyDirty(from.path)) return true;
     try {
       await ElMessageBox.confirm('当前页面有未保存的更改，离开将丢失。', '未保存的更改', {
         confirmButtonText: '放弃更改并离开',
@@ -65,14 +75,15 @@ export function installUnsavedRouteGuard(router: Router): void {
     allowNextNavigation = true; // 放行本次，afterEach 复位
     return true;
   });
-  router.afterEach(() => {
+  router.afterEach((to) => {
     allowNextNavigation = false;
+    currentPath = to.path;
   });
 }
 
-/** 注册脏状态检查；返回注销函数（onUnmounted 调用）。 */
-export function registerUnsavedGuard(isDirty: () => boolean): () => void {
-  const entry: UnsavedGuardEntry = { isDirty };
+/** 注册脏状态检查；返回注销函数（onUnmounted 调用）。path = 该页路由路径（建议传，避免跨页误拦）。 */
+export function registerUnsavedGuard(isDirty: () => boolean, path?: string): () => void {
+  const entry: UnsavedGuardEntry = { isDirty, path };
   entries.add(entry);
   installUnsavedBeforeUnload();
   return () => {

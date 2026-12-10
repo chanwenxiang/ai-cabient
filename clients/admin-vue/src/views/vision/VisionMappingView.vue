@@ -81,7 +81,7 @@
         </div>
       </div>
 
-      <el-tabs v-model="mappingTab" class="mapping-tabs">
+      <el-tabs v-model="mappingTab" v-stable-tabs class="mapping-tabs">
         <el-tab-pane label="复核（结算闸口）" name="review">
           <!-- 映射复核（V400）：重训后 classId 整体平移，未复核不结算 -->
           <el-card class="jy-model-card" shadow="never">

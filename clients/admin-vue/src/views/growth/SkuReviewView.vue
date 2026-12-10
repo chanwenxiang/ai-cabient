@@ -195,19 +195,32 @@ function filterByKeyword(rows: ReviewRow[]): ReviewRow[] {
   );
 }
 
+/** 拉全量诊断行（后端无 q 参数）：按页循环到取满 total，带安全上限防死循环。 */
+async function fetchAllReviewPages(): Promise<ReviewRow[]> {
+  const size = 200;
+  const all: ReviewRow[] = [];
+  for (let page = 0; page < 50; page += 1) {
+    const q = new URLSearchParams({ page: String(page), size: String(size) });
+    const data = await api.request<{ items: ReviewRow[]; total: number }>(
+      AdminEndpoints.growthSkuReviewList(q)
+    );
+    const items = data.items || [];
+    all.push(...items);
+    if (!items.length || all.length >= (Number(data.total) || 0)) break;
+  }
+  return all;
+}
+
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / 刷新 / 导出 全部内建
 const crud = useCrudTable<ReviewRow>({
   rowKey: (r) => r.skuId,
   fetchPage: async (params) => {
-    const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    const data = await api.request<{ items: ReviewRow[]; total: number }>(
-      AdminEndpoints.growthSkuReviewList(q)
-    );
-    const raw = data.items || [];
-    const items = filterByKeyword(raw);
-    // 关键词仅前端本页过滤：有剔除时 total=过滤后长度，避免空表仍「共 N 条」（同 lessons #208）
-    const total = items.length === raw.length ? Number(data.total) || 0 : items.length;
-    return { items, total };
+    // 🔴 后端 /sku-review 无 q 参数：原实现只过滤当前页 ⇒ 其它页的命中项永久不可达，
+    // 且 total 会变成「本页过滤后条数」。改为拉全量 → 过滤 → 按页切片。
+    const all = await fetchAllReviewPages();
+    const filtered = filterByKeyword(all);
+    const start = params.page * params.size;
+    return { items: filtered.slice(start, start + params.size), total: filtered.length };
   }
 });
 

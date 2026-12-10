@@ -620,6 +620,8 @@ async function onSendSms() {
 }
 
 async function onSubmitReset() {
+  // 同 onSubmit：回车可能同时触发 keyup 与表单 submit，在途早退防双提交
+  if (resetSubmitting.value) return;
   resetErr.value = '';
   const target = resetPhone.value.trim();
   if (!/^1\d{10}$/.test(target)) {
@@ -710,6 +712,9 @@ async function finishLogin(normalizedPhone: string) {
 }
 
 async function onSubmit() {
+  // 🔴 验证码框同时绑了 @keyup.enter 与表单 submit ⇒ 回车会双提交；
+  // 图形验证码是一次性的（getAndDelete），第二次必 400 并污染错误提示。在途直接早退。
+  if (loading.value) return;
   const normalizedPhone = phone.value.trim();
   if (!/^1\d{10}$/.test(normalizedPhone)) {
     err.value = '请输入正确的11位手机号';
@@ -757,6 +762,7 @@ function backToPassword() {
 }
 
 async function onSubmitTwoFactor() {
+  if (loading.value) return;
   const code = twoFactorCode.value.trim();
   if (!code) {
     err.value = usingRecovery.value ? '请输入后备码' : '请输入动态码';

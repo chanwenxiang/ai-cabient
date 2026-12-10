@@ -559,6 +559,8 @@
               <el-select v-model="form.status" style="width: 100%">
                 <el-option label="上架" value="ACTIVE" />
                 <el-option label="下架" value="INACTIVE" />
+                <!-- 禁售（DISABLED）此前不在下拉里：编辑禁售商品会被折成「上架」并静默保存 -->
+                <el-option label="禁售" value="DISABLED" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -773,7 +775,8 @@ const csvOptions: CrudCsvOptions = {
       const spec = toEnglishSpecUnit((row['规格'] || row.spec || '').trim());
       const priceCents = yuanToCents(row['售价'] || row.priceYuan);
       if (priceCents == null || priceCents < 0) continue;
-      const status = skuStatusByLabel[row['商品状态'] || row.status] || 'ACTIVE';
+      // 状态列缺失/无法识别时：更新保留原状态、新建才落 ACTIVE —— 不再把「禁售/停用」静默改写
+      const statusFromCsv = skuStatusCodeFromCsv(row['商品状态'] || row.status);
       const costRaw = row['成本'] ?? row.purchaseCostYuan;
       const purchaseCostCents =
         costRaw != null && String(costRaw).trim() !== ''
@@ -803,7 +806,7 @@ const csvOptions: CrudCsvOptions = {
         category: normalizeCategoryToCode(row['类目'] || row.category) || undefined,
         operationScope: normalizeScopeToCode(row['归属'] || row.operationScope) || undefined,
         purchaseCostCents,
-        status,
+        status: statusFromCsv ?? existing?.status ?? 'ACTIVE',
         visionEnabled: existing?.visionEnabled ?? true,
         minChargeConfidence: existing?.minChargeConfidence,
         detectionMinConfidence: existing?.detectionMinConfidence,
@@ -1097,14 +1100,22 @@ async function batchDelist() {
   }
 }
 
-const skuStatusByLabel: Record<string, string> = {
-  上架: 'ACTIVE',
-  下架: 'INACTIVE',
-  停用: 'DISABLED',
-  ACTIVE: 'ACTIVE',
-  INACTIVE: 'INACTIVE',
-  DISABLED: 'DISABLED'
-};
+/**
+ * 商品状态「CSV 标签/码 → 码」。
+ *
+ * 🔴 必须从字典反推：导出写的是字典标签（在售/停用/禁售），旧硬编码表把「停用」映到 DISABLED
+ * 且完全不认识「禁售」⇒ 导出再导入会把禁售商品改回在售、停用商品改成禁售（数据被静默改写）。
+ * 无法识别时返回 undefined，由调用方决定「更新保留原状态 / 新建落 ACTIVE」。
+ */
+function skuStatusCodeFromCsv(raw?: string): string | undefined {
+  const v = (raw || '').trim();
+  if (!v) return undefined;
+  consumeDictRuntimeEpoch();
+  for (const o of dictOptions('sku_status')) {
+    if (o.label === v || o.value.toUpperCase() === v.toUpperCase()) return o.value;
+  }
+  return undefined;
+}
 
 /** 商品管理「将邑挂接」状态列 + 行内解挂：一次拉全量生效挂接 join 到行（后端 /jiangyi/links）。 */
 interface ActiveJiangyiLink {
@@ -1284,7 +1295,8 @@ function openEdit(row?: SkuCatalog) {
       row.maxPriceCents == null ? undefined : centsToYuanNumber(row.maxPriceCents);
     form.category = normalizeCategoryToCode(row.category);
     form.weightGrams = row.weightGrams;
-    form.status = row.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    // 原值回填：DISABLED（禁售）此前会被折成 ACTIVE，编辑保存即把禁售商品重新上架
+    form.status = row.status ?? 'ACTIVE';
     form.imageUrl = row.imageUrl || '';
     form.description = row.description || '';
     form.visionEnabled = row.visionEnabled ?? true;

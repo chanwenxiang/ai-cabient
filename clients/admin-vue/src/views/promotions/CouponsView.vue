@@ -566,8 +566,52 @@ const CSV_HEADERS = [
   '有效天数',
   '总量限制',
   '描述',
-  '状态'
+  '状态',
+  // 🔴 范围三列必须随 CSV 走：导入此前不带 scope，券一律静默变「全平台通用」
+  '可用范围',
+  '适用商户',
+  '适用设备'
 ];
+
+/** 范围标签 ↔ 码（与表单 SCOPE_TYPE_OPTIONS 同源，避免 CSV 里出现英文码）。 */
+const scopeCodeByLabel: Record<string, string> = Object.fromEntries(
+  SCOPE_TYPE_OPTIONS.flatMap(
+    (o) =>
+      [
+        [o.label, o.value],
+        [o.value, o.value]
+      ] as [string, string][]
+  )
+);
+function scopeLabelOf(code?: string | null) {
+  return SCOPE_TYPE_OPTIONS.find((o) => o.value === (code || 'ALL'))?.label ?? '全平台通用';
+}
+
+/**
+ * 解析 CSV 的范围三列。返回 null = 该行不可导入（范围无法识别，或声明「指定商户」却没填商户）。
+ *
+ * 🔴 不可识别时**拒绝该行**，绝不静默降级为全平台——那正是本次要堵的资损向缺口。
+ * 范围列整列为空（老模板）才按后端口径「空白 = ALL」处理。
+ */
+function parseScopeFromCsv(
+  row: Record<string, string>
+): { scopeType: string; scopeMerchantId: string | null; scopeDeviceIds: string[] } | null {
+  const raw = (row['可用范围'] || '').trim();
+  const merchantId = (row['适用商户'] || '').trim();
+  const deviceIds = (row['适用设备'] || '')
+    .split(/[;；,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!raw) return { scopeType: 'ALL', scopeMerchantId: null, scopeDeviceIds: [] };
+  const code = scopeCodeByLabel[raw] ?? scopeCodeByLabel[raw.toUpperCase()];
+  if (!code) return null;
+  if (code === 'MERCHANT' && !merchantId) return null;
+  return {
+    scopeType: code,
+    scopeMerchantId: code === 'MERCHANT' ? merchantId : null,
+    scopeDeviceIds: code === 'DEVICE' ? deviceIds : []
+  };
+}
 
 // 导出/下载模板/导入并入 CrudTable 内建工具条（选中优先导出、文件命名走共享 csvFileName）
 const csvOptions: CrudCsvOptions = {
@@ -585,7 +629,10 @@ const csvOptions: CrudCsvOptions = {
       row.validityDays,
       row.maxIssueCount || 0,
       row.description || '',
-      displayLabel('enable_status', row.status, '未知状态')
+      displayLabel('enable_status', row.status, '未知状态'),
+      scopeLabelOf(row.scopeType),
+      row.scopeMerchantId || '',
+      (row.scopeDeviceIds || []).join(';')
     ]),
   templateSample: [
     '示例优惠券',
@@ -596,13 +643,23 @@ const csvOptions: CrudCsvOptions = {
     '30',
     '100',
     '示例描述',
-    displayLabel('enable_status', 'INACTIVE')
+    displayLabel('enable_status', 'INACTIVE'),
+    '全平台通用',
+    '',
+    ''
   ],
   onImportRows: async (rows) => {
     let ok = 0;
+    const rejected: string[] = [];
     for (const row of rows) {
       const name = row['名称'] || row.couponName;
       if (!name?.trim()) continue;
+      const scope = parseScopeFromCsv(row);
+      if (!scope) {
+        // 范围不可识别/缺商户：拒绝该行，绝不静默降级成全平台券
+        rejected.push(name.trim());
+        continue;
+      }
       const created = await api.request<OpenApiCouponDefinitionDto>(
         AdminEndpoints.couponDefinitions,
         'POST',
@@ -614,7 +671,10 @@ const csvOptions: CrudCsvOptions = {
           discountPercent: Number(row['折扣百分比'] || row.discountPercent) || 90,
           validityDays: Number(row['有效天数'] || row.validityDays) || 30,
           maxIssueCount: Number(row['总量限制'] || row.maxIssueCount) || 0,
-          description: row['描述'] || row.description || ''
+          description: row['描述'] || row.description || '',
+          scopeType: scope.scopeType,
+          scopeMerchantId: scope.scopeMerchantId,
+          scopeDeviceIds: scope.scopeDeviceIds
         }
       );
       const statusRaw = (row['状态'] || row.status || '').trim();
@@ -631,6 +691,12 @@ const csvOptions: CrudCsvOptions = {
     }
     await crud.load();
     await loadActiveCoupons();
+    if (rejected.length) {
+      throw new Error(
+        `已导入 ${ok} 条；另有 ${rejected.length} 条未导入（可用范围无法识别，或选了「指定商户」却没填适用商户）：` +
+          `${rejected.slice(0, 5).join('、')}${rejected.length > 5 ? ' 等' : ''}`
+      );
+    }
     return ok;
   }
 };

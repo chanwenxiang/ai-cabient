@@ -26,7 +26,7 @@
       </div>
     </template>
 
-    <el-tabs v-model="tab">
+    <el-tabs v-model="tab" v-stable-tabs>
       <!-- 月租账单 -->
       <el-tab-pane label="月租账单" name="bills">
         <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="billsCrud.search()">
@@ -637,10 +637,23 @@ async function submitDeduct() {
     ElMessage.warning('请填写扣款金额与依据');
     return;
   }
+  // 🔴 押金扣款直接减少应退商户的押金负债，此前无确认面也看不到扣后余额；
+  // 与同页 settle/markPaid/voidBill 三个资金动作的确认口径对齐
+  const amountCents = yuanToCents(deductForm.yuan) ?? 0;
+  const balanceCents = Number(target.balanceCents ?? 0);
+  try {
+    await ElMessageBox.confirm(
+      `设备 ${target.deviceId}｜本次扣款 ${yuan(amountCents)}｜扣后押金余额 ${yuan(Math.max(0, balanceCents - amountCents))}。确认登记？`,
+      '确认押金扣款',
+      { type: 'warning', confirmButtonText: '确认扣款', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
   submitting.value = true;
   try {
     await api.request(AdminEndpoints.rentalDepositDeduct(target.depositId), 'POST', {
-      amountCents: yuanToCents(deductForm.yuan) ?? 0,
+      amountCents,
       reason: deductForm.reason.trim()
     });
     ElMessage.success('扣款已登记');

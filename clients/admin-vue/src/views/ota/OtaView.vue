@@ -521,7 +521,9 @@ const form = reactive({
 });
 
 /** 拉取设备升级进度（不分页：后端固定返回最近 N 条，按最近上报倒序）。 */
+let progressSeq = 0;
 async function loadProgress() {
+  const seq = ++progressSeq;
   progressLoading.value = true;
   try {
     const q = new URLSearchParams();
@@ -530,12 +532,16 @@ async function loadProgress() {
       AdminEndpoints.otaReports(q.size ? q : undefined),
       'GET'
     );
+    if (seq !== progressSeq) return; // 连续切状态筛选：过期响应不得覆盖
     progressItems.value = Array.isArray(data) ? data : [];
   } catch (e) {
+    if (seq !== progressSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '加载升级进度失败');
   } finally {
-    progressHydrated.value = true;
-    progressLoading.value = false;
+    if (seq === progressSeq) {
+      progressHydrated.value = true;
+      progressLoading.value = false;
+    }
   }
 }
 

@@ -402,7 +402,7 @@
               <el-button
                 v-if="selected.deviceId && canAccessPath('/exceptions')"
                 size="small"
-                @click="goExceptions(selected.deviceId)"
+                @click="goExceptions()"
                 >异常中心</el-button
               >
               <el-button
@@ -750,7 +750,8 @@ const crud = useCrudTable<DisputeTicketDto>({
     // 关键词若是工单号（雪花）被当成 sessionId 会空；回退按 ticketId 拉详情
     if (!(data.items || []).length && keyword.value.trim()) {
       const fallback = await tryLoadTicketByNumericKeyword(keyword.value.trim());
-      if (fallback) return { items: [fallback], total: 1 };
+      // 🔴 兜底行此前绕过状态/分类/复核码筛选：状态筛 OPEN 时也能列出已结案工单，total 也与筛选集不符
+      if (fallback && matchesDisputeFilters(fallback)) return { items: [fallback], total: 1 };
     }
     return data;
   },
@@ -880,9 +881,16 @@ function onDetailClosed() {
   draftLines.value = [];
 }
 
+/** 录像加载代际：开单时列表行不带 videoPreviewUrl，必有一次异步详情请求，无守卫会串单。 */
+let videoLoadSeq = 0;
+
 async function loadEmbedVideo(sessionId?: string, force = false, previewUrl?: string | null) {
   if (!sessionId) return;
   if (embedVideoUrl.value && !force) return;
+  // 🔴 竞态：A 单的详情响应晚于「已切到 B 单」到达时，会把 A 的录像写进 B 的工作台
+  //（放行判据还要看 videoReviewed ⇒ 运营可能对着错的录像核对）。落地前校验代际与工单号。
+  const seq = ++videoLoadSeq;
+  const ticketId = selected.value?.ticketId;
   videoLoading.value = true;
   try {
     clearEmbedVideo();
@@ -895,11 +903,9 @@ async function loadEmbedVideo(sessionId?: string, force = false, previewUrl?: st
       return;
     }
     // 列表行无签发地址（收尾D）：按单拉详情拿现签地址
-    if (selected.value?.ticketId) {
-      const detail = await api.request<DisputeTicketDto>(
-        AdminEndpoints.dispute(selected.value.ticketId),
-        'GET'
-      );
+    if (ticketId) {
+      const detail = await api.request<DisputeTicketDto>(AdminEndpoints.dispute(ticketId), 'GET');
+      if (seq !== videoLoadSeq || selected.value?.ticketId !== ticketId) return;
       const url = (detail.videoPreviewUrl || '').trim();
       if (url) {
         embedVideoUrl.value = url;
@@ -908,10 +914,14 @@ async function loadEmbedVideo(sessionId?: string, force = false, previewUrl?: st
     }
     throw new Error('该会话没有可播录像地址');
   } catch (e) {
+    if (seq !== videoLoadSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '录像加载失败');
   } finally {
-    videoAttempted.value = true;
-    videoLoading.value = false;
+    // 过期请求不得复位 loading/attempted：那两个标志已归最新一次调用所有
+    if (seq === videoLoadSeq) {
+      videoAttempted.value = true;
+      videoLoading.value = false;
+    }
   }
 }
 
@@ -1042,7 +1052,7 @@ function onRowAction({ key, row }: { key: string; row: DisputeTicketDto }) {
   if (key === 'detail') openDetail(row);
   if (key === 'video') playVideo(row.sessionId, row.videoPreviewUrl, row.ticketId);
   if (key === 'cabinetVideo') cabinetVideoDialog.value?.open({ sessionId: row.sessionId });
-  if (key === 'exception') goExceptions(row.deviceId);
+  if (key === 'exception') goExceptions();
   if (key === 'order') goOrders(row.deviceId, row.orderId);
   if (key === 'mapping') goVisionMapping(row);
   if (key === 'close') void closeTicket(row);
@@ -1141,10 +1151,12 @@ function goOrders(device?: string, orderId?: string) {
   if (device) query.deviceId = device;
   goPath('/orders', query);
 }
-function goExceptions(device?: string) {
-  const query: Record<string, string> = { status: 'OPEN' };
-  if (device) query.deviceId = device;
-  goPath('/exceptions', query);
+/**
+ * 🔴 异常中心既不读 deviceId（applyRouteQuery 只认 status/severity/overdue/archived），
+ * 后端 list 也没有该参数 ⇒ 原先带上只是「假筛选」，运营以为已按设备过滤。去掉该参数。
+ */
+function goExceptions() {
+  goPath('/exceptions', { status: 'OPEN' });
 }
 
 function openDetail(row: DisputeTicketDto) {
@@ -1385,6 +1397,23 @@ function onCategoryTab(name: string | number) {
 
 function onReviewCodeTab() {
   search();
+}
+
+/** 兜底单条是否落在当前筛选内（状态 / 分类 / 复核码），与 buildDisputeListQuery 同口径。 */
+function matchesDisputeFilters(row: DisputeTicketDto): boolean {
+  if (status.value && String(row.status || '') !== status.value) return false;
+  if (categoryTab.value && categoryTab.value !== 'ALL' && row.category !== categoryTab.value) {
+    return false;
+  }
+  if (
+    categoryTab.value === 'RECOGNITION' &&
+    reviewCodeTab.value &&
+    reviewCodeTab.value !== 'ALL' &&
+    String(row.reviewCode || '') !== reviewCodeTab.value
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function appendDisputeListReviewCode(q: URLSearchParams) {

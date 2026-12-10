@@ -17,7 +17,7 @@
       </div>
     </template>
 
-    <el-tabs v-model="tab">
+    <el-tabs v-model="tab" v-stable-tabs>
       <el-tab-pane label="组织树" name="org">
         <div class="org-toolbar">
           <el-button
@@ -677,7 +677,7 @@
         <el-button
           type="primary"
           :loading="saving"
-          :disabled="!rentShareSumOk"
+          :disabled="!rentShareSumOk || rentSplitLoading"
           @click="saveRentSplit"
           >保存分账</el-button
         >
@@ -808,17 +808,31 @@ const crud = useCrudTable<SiteContractDto>({
   errorMessage: '合同加载失败',
   autoLoad: false,
   fetchPage: async (params) => {
-    const q = new URLSearchParams({
-      page: String(params.page),
-      size: String(params.size)
-    });
+    // 🔴 后端 /site-contracts 没有 keyword 参数：原实现只过滤当前页 20 条 ⇒ 其它页的合同搜不到、
+    // 分页器还显示未过滤总数（翻页即空表）。改为拉全量 → 过滤 → 按页切片（同 RoleManageView）。
+    const all = await fetchAllContractPages();
+    const filtered = filterContractRows(all);
+    const start = params.page * params.size;
+    return { items: filtered.slice(start, start + params.size), total: filtered.length };
+  }
+});
+
+/** 拉全量合同（后端无关键词参数）：按页循环到取满 total，带安全上限防死循环。 */
+async function fetchAllContractPages(): Promise<SiteContractDto[]> {
+  const size = 200;
+  const all: SiteContractDto[] = [];
+  for (let page = 0; page < 50; page += 1) {
+    const q = new URLSearchParams({ page: String(page), size: String(size) });
     const data = await api.request<{ items: SiteContractDto[]; total: number }>(
       AdminEndpoints.siteContractsList(q),
       'GET'
     );
-    return { items: filterContractRows(data.items || []), total: Number(data.total) || 0 };
+    const items = data.items || [];
+    all.push(...items);
+    if (!items.length || all.length >= (Number(data.total) || 0)) break;
   }
-});
+  return all;
+}
 
 /** 原关键词本地过滤（柜机 / 设备ID / 场地 / 场地主），保持同一匹配字段 */
 function filterContractRows(rows: SiteContractDto[]): SiteContractDto[] {
@@ -912,6 +926,8 @@ const assignDeviceIds = ref<string[]>([]);
 const contractVisible = ref(false);
 const rentSplitVisible = ref(false);
 const rentSplitContractId = ref<number | null>(null);
+/** 分账规则加载中：期间禁用保存，防止把上一份合同的规则写进当前合同 */
+const rentSplitLoading = ref(false);
 const rentSplitSiteName = ref('');
 const generateVisible = ref(false);
 const rentPayVisible = ref(false);
@@ -1079,8 +1095,22 @@ async function batchDeleteContracts() {
     targets.map((row) => api.request(AdminEndpoints.siteContract(row.contractId), 'DELETE'))
   );
   contractBatchLoading.value = false;
-  const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量删除完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  // 🔴 部分失败此前只报条数、原因全丢（运营无法判断是权限、并发还是数据约束）
+  const failures = results.flatMap((r, i) =>
+    r.status === 'rejected'
+      ? [`${targets[i].contractId}：${r.reason instanceof Error ? r.reason.message : '删除失败'}`]
+      : []
+  );
+  const ok = results.length - failures.length;
+  if (failures.length) {
+    ElMessage.warning(
+      `批量删除完成：成功 ${ok}，失败 ${failures.length}（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
+    ElMessage.success(`批量删除完成：成功 ${ok}`);
+  }
   await loadAll();
 }
 
@@ -1258,6 +1288,10 @@ async function removeContract(row: SiteContractDto) {
 async function openRentSplit(row: SiteContractDto) {
   rentSplitContractId.value = row.contractId;
   rentSplitSiteName.value = row.siteName;
+  // 🔴 先清空再拉：加载失败/未返回时弹窗里不能留着上一份合同的规则，
+  // 否则「保存分账」会把旧合同的份额写进当前合同（合计 100% 就能通过唯一校验）
+  rentRules.value = [];
+  rentSplitLoading.value = true;
   rentSplitVisible.value = true;
   try {
     const rules = await api.request<
@@ -1289,12 +1323,16 @@ async function openRentSplit(row: SiteContractDto) {
       ];
     }
   } catch (e) {
+    rentRules.value = [];
     ElMessage.error(e instanceof Error ? e.message : '加载分账失败');
+  } finally {
+    rentSplitLoading.value = false;
   }
 }
 
 async function saveRentSplit() {
   if (rentSplitContractId.value == null) return;
+  if (rentSplitLoading.value) return;
   if (!rentShareSumOk.value) {
     ElMessage.warning(`份额合计 ${rentShareSumPct.value.toFixed(2)}%，须等于 100%`);
     return;

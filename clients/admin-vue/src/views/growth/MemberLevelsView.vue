@@ -208,11 +208,11 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="会员折扣(%)">
+            <el-form-item label="会员折扣减免(%)">
               <el-input-number
                 v-model="form.priceDiscountPct"
                 :min="0"
-                :max="100"
+                :max="90"
                 :precision="2"
                 :step="1"
                 style="width: 100%"

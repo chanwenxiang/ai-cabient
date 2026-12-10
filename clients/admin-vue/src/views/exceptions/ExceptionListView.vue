@@ -170,7 +170,7 @@
                   type="button"
                   class="link-cell mono cell-ellipsis"
                   :title="String(row.orderId)"
-                  @click="goOrders(row.deviceId)"
+                  @click="goOrders(row.deviceId, row.orderId)"
                 >
                   {{ displayBizNo(row.orderId) }}
                 </button>
@@ -423,7 +423,7 @@
                       v-if="detail.exception.orderId"
                       type="button"
                       class="link-cell mono"
-                      @click="goOrders(detail.exception.deviceId)"
+                      @click="goOrders(detail.exception.deviceId, detail.exception.orderId)"
                     >
                       {{ detail.exception.orderId }}
                     </button>
@@ -543,8 +543,10 @@
               <el-button v-if="canRetry(detail.exception)" type="warning" @click="retryException"
                 >重试识别/结算</el-button
               >
+              <!-- 🔴 后端 cancel-session 只要求 ops:exception:handle（外层 canHandle 已保证），
+                   原先额外要 ops:session:cancel ⇒ 只有异常处理权的运营看不到这个入口 -->
               <el-button
-                v-if="detail.exception.sessionId && auth.hasPerm('ops:session:cancel')"
+                v-if="detail.exception.sessionId && canHandle"
                 type="danger"
                 @click="cancelSession"
                 >取消会话并释放设备</el-button
@@ -1048,9 +1050,11 @@ function goSessions(device?: string, sessionId?: string) {
   if (sessionId) query.sessionId = sessionId;
   goPath('/sessions', query);
 }
-function goOrders(device?: string) {
+function goOrders(device?: string, orderId?: string) {
   const query: Record<string, string> = {};
   if (device) query.deviceId = device;
+  // 🔴 同会话页：带上 orderId 才能直接定位到那一单
+  if (orderId) query.orderId = orderId;
   goPath('/orders', query);
 }
 function goDisputes(sessionId?: string) {

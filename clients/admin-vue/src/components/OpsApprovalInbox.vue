@@ -217,10 +217,11 @@ async function onOpen() {
 
 /** 将面板内未读待办/消息批量标记已读。 */
 async function markVisibleAsRead() {
-  const jobs: Promise<void>[] = [];
+  const taskJobs: Promise<void>[] = [];
+  const messageJobs: Promise<void>[] = [];
   for (const task of tasks.value) {
     if (task.readAt) continue;
-    jobs.push(
+    taskJobs.push(
       (async () => {
         try {
           await api.request(AdminEndpoints.approvalsTaskRead(task.taskId), 'POST');
@@ -233,7 +234,7 @@ async function markVisibleAsRead() {
   }
   for (const msg of messages.value) {
     if (msg.read) continue;
-    jobs.push(
+    messageJobs.push(
       (async () => {
         try {
           await api.request(AdminEndpoints.approvalsMessageRead(msg.id), 'POST');
@@ -244,9 +245,12 @@ async function markVisibleAsRead() {
       })()
     );
   }
-  if (!jobs.length) return;
-  await Promise.all(jobs);
-  unreadMessageCount.value = 0;
+  if (!taskJobs.length && !messageJobs.length) return;
+  const results = await Promise.allSettled([...taskJobs, ...messageJobs]);
+  const messageOk = results.slice(taskJobs.length).filter((r) => r.status === 'fulfilled').length;
+  // 🔴 面板只拉 15 条：原实现无条件清零 ⇒ 未读超过 15 条时剩余未读在下次轮询前不可见、角标却显示 0。
+  // 改为按「本次成功标已读的消息条数」扣减。
+  unreadMessageCount.value = Math.max(0, unreadMessageCount.value - messageOk);
 }
 
 function approvalBizLabel(bizType?: string) {

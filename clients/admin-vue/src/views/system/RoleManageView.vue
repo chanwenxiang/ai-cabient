@@ -385,19 +385,32 @@ const csvOptions: CrudCsvOptions = {
     ]),
   onImportRows: async (rows) => {
     let ok = 0;
+    const failures: string[] = [];
     for (const row of rows) {
       const roleKey = (row['权限字符'] || row.roleKey || '').trim();
       const roleName = (row['角色名称'] || row.roleName || '').trim();
       if (!roleKey || !roleName) continue;
-      await api.request(AdminEndpoints.rbacRoles, 'POST', {
-        roleKey,
-        roleName,
-        remark: (row['备注'] || row.remark || '').trim(),
-        status: statusByLabel[row['状态'] || row.status] || 'ACTIVE'
-      });
-      ok++;
+      // 🔴 逐行隔离：原实现第 3 行失败就整批抛错 ⇒ 前 2 行已写库却不报、列表也不刷新
+      try {
+        await api.request(AdminEndpoints.rbacRoles, 'POST', {
+          roleKey,
+          roleName,
+          remark: (row['备注'] || row.remark || '').trim(),
+          status: statusByLabel[row['状态'] || row.status] || 'ACTIVE'
+        });
+        ok++;
+      } catch (e) {
+        failures.push(`${roleKey}：${e instanceof Error ? e.message : '导入失败'}`);
+      }
     }
     await crud.load(); // load 内部会清空勾选（原 clearSelection + loadRoles）
+    if (failures.length) {
+      ElMessage.warning(
+        `已导入 ${ok} 条；${failures.length} 条失败（${failures.slice(0, 3).join('；')}${
+          failures.length > 3 ? ' 等' : ''
+        }）`
+      );
+    }
     return ok;
   }
 };

@@ -64,7 +64,7 @@
       </div>
     </div>
 
-    <el-tabs v-model="tab" @tab-change="onTab">
+    <el-tabs v-model="tab" v-stable-tabs @tab-change="onTab">
       <el-tab-pane label="商户钱包" name="wallets">
         <el-form
           inline
@@ -202,6 +202,17 @@
           title="调账资金在发起时已实时入账；审批为事后留痕——驳回请同时人工评估余额冲回。"
           class="adjust-note"
         />
+        <el-alert
+          v-if="adjustLoadFailed"
+          type="error"
+          show-icon
+          :closable="false"
+          title="调账审批待办加载失败：当前空表不代表「没有待审批」"
+        >
+          <template #default>
+            <el-button size="small" @click="loadAdjustTasks">重试</el-button>
+          </template>
+        </el-alert>
         <el-table :data="adjustTasks" v-loading="adjustLoading" size="default">
           <el-table-column prop="instanceId" label="实例" width="180" />
           <el-table-column prop="title" label="标题" min-width="220" />
@@ -1024,6 +1035,8 @@ interface AdjustTaskRow {
 
 const adjustTasks = ref<AdjustTaskRow[]>([]);
 const adjustLoading = ref(false);
+/** 🔴 失败态：此前静默吞成空表，运营会读成「没有待审批」 */
+const adjustLoadFailed = ref(false);
 
 async function loadAdjustTasks() {
   adjustLoading.value = true;
@@ -1036,8 +1049,11 @@ async function loadAdjustTasks() {
     adjustTasks.value = (inbox.pendingTasks || []).filter(
       (t) => t.bizType === 'MERCHANT_WALLET_ADJUST' && t.status === 'PENDING'
     );
-  } catch {
+    adjustLoadFailed.value = false;
+  } catch (e) {
     adjustTasks.value = [];
+    adjustLoadFailed.value = true;
+    ElMessage.error(e instanceof Error ? e.message : '调账审批待办加载失败，请重试');
   } finally {
     adjustLoading.value = false;
   }

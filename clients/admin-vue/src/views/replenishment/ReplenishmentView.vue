@@ -79,7 +79,7 @@
       <HelpTip :content="tabDescription" aria-label="当前页用途说明" />
     </div>
 
-    <el-tabs v-model="tab" @tab-change="onTabChange">
+    <el-tabs v-model="tab" v-stable-tabs @tab-change="onTabChange">
       <el-tab-pane label="补货路线" name="routes">
         <div class="table-scroll">
           <div class="table-scroll-inner">
@@ -366,7 +366,7 @@
       </el-tab-pane>
 
       <el-tab-pane label="履约记录" name="fulfillment">
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="page = 1">
+        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="searchFulfillment">
           <el-form-item label="状态">
             <el-select
               v-model="fulfillmentStatus"
@@ -385,14 +385,16 @@
           </el-form-item>
           <el-form-item> </el-form-item>
           <el-form-item label="关键词">
-            <el-checkbox v-model="fulfillmentUnassignedOnly" @change="page = 1">
-              仅含待分配行{{ unassignedHintCount ? ` (${unassignedHintCount})` : '' }}
+            <el-checkbox v-model="fulfillmentUnassignedOnly" @change="searchFulfillment">
+              仅含待分配行
             </el-checkbox>
             <el-input
               v-model="fulfillmentKeyword"
               clearable
               placeholder="设备 / 任务"
               style="width: 160px"
+              @keyup.enter="searchFulfillment"
+              @clear="searchFulfillment"
             />
           </el-form-item>
         </el-form>
@@ -806,7 +808,6 @@ const expiryAlerts = ref<Row[]>([]);
 
 const plannedCount = computed(() => summary.value.plannedRouteCount);
 const pendingTaskCount = computed(() => summary.value.pendingTaskCount);
-const fulfillmentTasksBase = computed(() => fulfillmentTasksList.value);
 
 const {
   tableRef: fulfillmentTableRef,
@@ -814,8 +815,7 @@ const {
   onSelectionChange: onFulfillmentSelectionChange,
   pickSelected: pickFulfillment,
   exportButtonLabel: fulfillmentExportLabel,
-  clearSelection: clearFulfillmentSelection,
-  filterByKeyword: filterFulfillmentByKeyword
+  clearSelection: clearFulfillmentSelection
 } = useAdminListTable<Row>((r) => r.taskId);
 
 const fulfilledCount = computed(() => summary.value.fulfilledTaskCount);
@@ -835,7 +835,7 @@ const tabTotal = computed(() => {
   return 0;
 });
 
-const pagedFulfillment = computed(() => sortTasksById(fulfillmentTasks.value));
+const pagedFulfillment = computed(() => sortTasksById(fulfillmentTasksList.value));
 
 watch([focusDeviceId, fulfillmentStatus], () => {
   page.value = 1;
@@ -846,7 +846,7 @@ watch([focusDeviceId, fulfillmentStatus], () => {
 
 // ── 主列表状态机统一交给 CrudTable（分页 / 多选 / 升降序 / 竞态 / 空态 内建）────────────
 // 首查依赖 onMounted 应用路由查询参数（tab / deviceId / plan），故全部 autoLoad:false，由 loadTab 显式首查。
-// 履约记录 tab 的关键词与「仅待分配」是拉取后逐键客户端过滤，CrudTable 无此数据钩子，该 tab 保持原 el-table。
+// 履约记录 tab 仍是原 el-table（关键词 / 「仅待分配」由后端过滤后下发，total 即过滤后的行数）。
 function replenishmentPageQuery(
   params: { page: number; size: number },
   extra?: Record<string, string>
@@ -937,7 +937,7 @@ const { onExport: exportFulfillment } = useListCsv({
     '完成时间'
   ],
   toRows: () =>
-    pickFulfillment(fulfillmentTasks.value).map((row) => [
+    pickFulfillment(fulfillmentTasksList.value).map((row) => [
       row.taskId,
       row.deviceId || '',
       deviceName(row.deviceId, row.deviceName),
@@ -1098,6 +1098,8 @@ async function loadFulfillment() {
   const extra: Record<string, string> = {};
   if (focusDeviceId.value.trim()) extra.deviceId = focusDeviceId.value.trim();
   if (fulfillmentStatus.value) extra.status = fulfillmentStatus.value;
+  if (fulfillmentKeyword.value.trim()) extra.keyword = fulfillmentKeyword.value.trim();
+  if (fulfillmentUnassignedOnly.value) extra.unassignedOnly = 'true';
   try {
     const data = await api.request<{ items: Row[]; total: number }>(
       AdminEndpoints.replenishmentFulfillmentTasks(replenishmentListParams(extra)),
@@ -1234,24 +1236,17 @@ function goStockHealthFromPlan() {
 }
 
 const fulfillmentUnassignedOnly = ref(false);
-const unassignedHintCount = computed(
-  () => fulfillmentTasksBase.value.filter((t) => (t.unassignedRestockLines ?? 0) > 0).length
-);
 
-const fulfillmentTasks = computed(() => {
-  let rows = fulfillmentTasksBase.value;
-  if (fulfillmentUnassignedOnly.value) {
-    rows = rows.filter((t) => (t.unassignedRestockLines ?? 0) > 0);
+/**
+ * 履约记录 tab 的关键词 /「仅含待分配行」走**服务端筛选**（keyword / unassignedOnly 下发），
+ * total 即过滤后的行数，翻页不会落到空表。
+ */
+function searchFulfillment() {
+  page.value = 1;
+  if (tab.value === 'fulfillment') {
+    void loadTab('fulfillment', true);
   }
-  return filterFulfillmentByKeyword(rows, (row, kw) => {
-    const taskMatch = String(row.taskId ?? '').includes(kw);
-    const deviceIdMatch = String(row.deviceId ?? '')
-      .toLowerCase()
-      .includes(kw);
-    const deviceNameMatch = deviceName(row.deviceId, row.deviceName).toLowerCase().includes(kw);
-    return taskMatch || deviceIdMatch || deviceNameMatch;
-  });
-});
+}
 
 function clearDeviceFocus() {
   focusDeviceId.value = '';
@@ -1448,6 +1443,9 @@ watch(
 onMounted(async () => {
   applyRouteQuery();
   void loadAssignees();
+  // 🔴 设备参照此前只在「规划弹窗」里拉，常规进页 devices 为空 ⇒ deviceOnline 恒 false，
+  // 「补货开门」恒不可用且所有设备显示离线。进页先拉一次（内部已有「已加载则跳过」守卫）
+  void loadDeviceRefs();
   await loadTab(tab.value, true);
   await maybeAutoPlanFromQuery();
   syncRouteQuery();
