@@ -230,6 +230,13 @@ public class RefundResumeService {
                         .eq(PaymentOperation::getOperationType, "REFUND")
                         .eq(PaymentOperation::getStatus, "COMPLETED")
                         .isNotNull(PaymentOperation::getRefundContextJson)
+                        // 2026-12-09 复审 #17：DONE 过滤必须下推到 SQL。原先只在 Java 侧 continue，
+                        // 而查询是「升序 + LIMIT」——累计满 limit 条 DONE 后槽位被永占，真正待补跑的
+                        // 行再也捞不出来（下游续跑静默失效且无告警）。
+                        // 必须走 jsonb 的 ->>：该列是 JSONB（V511），PG 没有 jsonb ~~ 运算符，
+                        // 写 NOT LIKE 运行期直接报 operator does not exist；即便补 ::text，
+                        // jsonb 文本输出冒号后带空格（{"downstreamStatus": "DONE"}），字面量 LIKE 也永不命中。
+                        .apply("refund_context_json ->> 'downstreamStatus' IS DISTINCT FROM 'DONE'")
                         .orderByAsc(PaymentOperation::getCreatedAt)
                         .last("LIMIT " + Math.max(1, Math.min(limit, 100))));
         int resumed = 0;

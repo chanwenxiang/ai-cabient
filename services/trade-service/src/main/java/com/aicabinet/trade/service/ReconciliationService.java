@@ -43,6 +43,14 @@ public class ReconciliationService {
     private final AdminAuditService auditService;
     private final ChannelFeeLedgerService channelFeeLedgerService;
 
+    /**
+     * 2026-12-10 复审 #6：对账差异的运营异常台账（可选注入）。
+     *
+     * <p>用 setter 注入而非构造器参数：本类构造器被多处测试直接 {@code new}，
+     * 加参数会波及全部测试桩；未注入时 MISMATCH 仍只走告警 + metrics（与修复前一致，不会炸）。
+     */
+    private OpsExceptionService opsExceptionService;
+
     /** 费率差异告警的绝对阈值（bps）：实结费率与配置费率差超过 1% 即提示复核。 */
     static final long FEE_RATE_ALERT_ABS_BPS = 100;
     /** 费率差异告警的相对阈值：超过配置费率的 25%（低费率下绝对 100bps 过钝的补充）。 */
@@ -62,6 +70,12 @@ public class ReconciliationService {
         this.systemConfigService = systemConfigService;
         this.auditService = auditService;
         this.channelFeeLedgerService = channelFeeLedgerService;
+    }
+
+    /** 2026-12-10 复审 #6：可选注入（未装配时 MISMATCH 只告警，行为与修复前一致）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
+        this.opsExceptionService = opsExceptionService;
     }
 
     @Transactional(readOnly = true)
@@ -122,6 +136,13 @@ public class ReconciliationService {
     @Transactional
     public PaymentReconciliationDto runDaily(Long operatorId, LocalDate date, String channel) {
         String ch = channel != null ? channel.toUpperCase() : CabinetConstants.PAY_CHANNEL_WECHAT;
+        // 2026-12-10 复审 #23：先拿事务级 advisory lock（随本事务提交/回滚释放），再走分布式锁 + 明细重写。
+        // 分布式锁的解锁点早于事务提交，那段窗口里第二个执行体的 deleteByReconId 看不到未提交明细，
+        // 会把同一份对账导入两遍。数据库这把锁的释放点 = 事务边界，窗口消失。
+        // 用 try 版本：拿不到立刻 409，与分布式锁同款快速失败。阻塞版会让「立即对账」一直挂到网关超时。
+        if (!Boolean.TRUE.equals(reconRepository.tryLockDailyRecon(date.toString(), ch))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "对账任务处理中，请稍后重试");
+        }
         return runWithDailyLock(date, ch, () -> {
             boolean rebuilt = false;
             var existing = reconRepository.findByReconDateAndChannel(date, ch);
@@ -153,12 +174,95 @@ public class ReconciliationService {
         try {
             return action.get();
         } catch (ResponseStatusException e) {
+            // 2026-12-10 复审 #24：失败必须留痕 —— 否则对账页只显示「成功的那些天」，
+            // 运营看不出某天根本没对过。
+            registerFailedRunAfterTx(date, channel, e.getMessage());
             throw e;
         } catch (Exception e) {
+            registerFailedRunAfterTx(date, channel, e.getMessage());
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
             support.distributedLockService().unlock(dailyReconciliationLockKey(date, channel));
         }
+    }
+
+    /**
+     * 失败留痕必须等外层事务结束再写。
+     *
+     * <p>外层事务可能已 INSERT 了本 {@code (date, channel)} 的 recon 行但尚未提交（唯一索引
+     * {@code idx_recon_date_channel}）；此时独立事务读不到它、又会去插同一键，于是阻塞在
+     * 外层未提交的索引项上，而外层正挂起等它返回 ⇒ 死锁，PG 杀掉一方后留痕静默失败。
+     * afterCompletion 时外层已回滚、唯一键已释放，写入才安全。
+     */
+    private void registerFailedRunAfterTx(LocalDate date, String channel, String message) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            self.recordFailedRun(date, channel, message);
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        self.recordFailedRun(date, channel, message);
+                    }
+                });
+    }
+
+    /**
+     * 2026-12-10 复审 #24：失败落一行 {@code FAILED}（独立事务）。
+     *
+     * <p>原实现失败时整个事务回滚，对账页上「那天」直接消失；而 {@code FAILED} 虽然写在
+     * V493 的 CHECK 白名单里，全仓却没有任何写入点 —— 差异不可见是资金核查里最贵的缺陷。
+     *
+     * <p>两条路径：当天还没有行 ⇒ 插入一行 {@code FAILED} + 错误摘要；已有行（重跑失败）⇒
+     * <b>不动</b>原状态与金额（保留处置痕迹），只记审计。
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void recordFailedRun(LocalDate date, String channel, String message) {
+        try {
+            var existing = reconRepository.findByReconDateAndChannel(date, channel);
+            if (existing.isPresent()) {
+                auditService.appendLog(null, "RECONCILIATION_RUN_FAILED", "PAYMENT_RECONCILIATION",
+                        String.valueOf(existing.get().getReconId()),
+                        "date=" + date + ",channel=" + channel + ",existingStatus="
+                                + existing.get().getStatus() + ",error=" + brief(message));
+                // 主行状态与金额刻意不动（保留处置痕迹），但必须告警：否则运营页仍显示旧的
+                // MATCHED，重跑失败只有翻审计日志才看得见。
+                alertDispatcher.trySend("RECON_FAILED", "对账重跑失败",
+                        "date=" + date + " channel=" + channel + " existingStatus="
+                                + existing.get().getStatus() + " error=" + brief(message), Map.of());
+                return;
+            }
+            PaymentReconciliation row = new PaymentReconciliation();
+            row.setReconDate(date);
+            row.setChannel(channel);
+            row.setStatus("FAILED");
+            row.setMatchedCount(0);
+            row.setUnmatchedCount(0);
+            row.setDiffCents(0L);
+            Map<String, Object> detail = new HashMap<>();
+            detail.put("error", brief(message));
+            detail.put("failedAt", Instant.now().toString());
+            try {
+                row.setDetail(support.objectMapper().writeValueAsString(detail));
+            } catch (Exception ignore) {
+                row.setDetail("{\"error\":\"(detail 序列化失败)\"}");
+            }
+            reconRepository.save(row);
+            alertDispatcher.trySend("RECON_FAILED", "对账任务失败",
+                    "date=" + date + " channel=" + channel + " error=" + brief(message), Map.of());
+        } catch (Exception e) {
+            // 留痕本身失败不得掩盖原始异常，只告警
+            log.error("record failed reconciliation row error date={} channel={}", date, channel, e);
+        }
+    }
+
+    private static String brief(String message) {
+        if (message == null || message.isBlank()) {
+            return "(no message)";
+        }
+        String s = message.trim();
+        return s.length() <= 300 ? s : s.substring(0, 300) + "…";
     }
 
     private PaymentReconciliation doReconcile(LocalDate date, String channel, PaymentReconciliation existing) {
@@ -253,6 +357,24 @@ public class ReconciliationService {
                                     + "，请到运营后台对账页查看明细");
                 } catch (Exception alertEx) {
                     log.warn("recon mismatch alert failed", alertEx);
+                }
+            }
+            // 2026-12-10 复审 #6：差异落运营异常台账。此前只有告警 + metric，运营端没有处置入口，
+            // 而重跑会原地覆盖 diff ⇒「当天差多少、谁查过」库里查不到。dedup 键 = recon:date:channel，
+            // 已存在 OPEN 卡时复用（不重复建）；detail 带两侧总额与未匹配数，人工处置后可 resolve/archive。
+            if (opsExceptionService != null) {
+                try {
+                    opsExceptionService.report("RECON_MISMATCH", "HIGH",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                            "recon:" + date + ":" + channel,
+                            "对账差异待处置（" + date + " " + channel + "）",
+                            "diffCents=" + recon.getDiffCents()
+                                    + "; platformTotal=" + platformTotal
+                                    + "; ledgerTotal=" + ledgerTotal
+                                    + "; unmatched=" + unmatched
+                                    + "; ledgerOnly=" + ledgerOnlyOrderIds.size());
+                } catch (Exception exCard) {
+                    log.warn("recon mismatch exception card failed", exCard);
                 }
             }
         }

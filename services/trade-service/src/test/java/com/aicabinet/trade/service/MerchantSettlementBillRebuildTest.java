@@ -102,8 +102,12 @@ class MerchantSettlementBillRebuildTest {
         assertEquals(1700, m1.getGrossCents());
         assertEquals(170, m1.getPlatformCents());
         assertEquals(1530, m1.getMerchantCents());
-        assertEquals(900, m1.getSettledCents());       // 仅 SUCCESS
-        assertEquals(630, m1.getPendingCents());       // LEDGER_ONLY + WECHAT_FAILED
+        // 2026-12-09 复审 #7：结算口径改用 RevenueSplitStatuses.MERCHANT_CREDITED
+        // （SUCCESS + SETTLED + LEDGER_ONLY）——钱已进可提现钱包的都算「已结算」。
+        assertEquals(1350, m1.getSettledCents());      // SUCCESS 900 + LEDGER_ONLY 450
+        // 失败态（WECHAT_FAILED/FAILED）既不进已结算也不进待结算，只进失败笔数：
+        // 既进「待结算」又进「失败笔数」会让待结算虚高，且这笔钱永不到账。
+        assertEquals(0, m1.getPendingCents());         // WECHAT_FAILED 180 不计入待结算
         assertEquals(1, m1.getFailedCount());          // 只数 WECHAT_FAILED/FAILED
         assertEquals("SB202609-M1", m1.getBillNo());   // 确定性单号
         assertEquals(COMPUTED, m1.getComputedAt());
@@ -126,6 +130,110 @@ class MerchantSettlementBillRebuildTest {
     }
 
     // —— 主流程 ——
+
+    // —— #4 跨月补结（2026-12-10）——
+
+    private static MerchantSettlementBill confirmedBill(String merchantId, YearMonth month,
+                                                        int orderCount, long gross, long merchant, long settled) {
+        MerchantSettlementBill bill = new MerchantSettlementBill();
+        bill.setMerchantId(merchantId);
+        bill.setPeriodMonth(month.atDay(1));
+        bill.setBillNo(MerchantSettlementBillService.buildBillNo(month, merchantId));
+        bill.setStatus("CONFIRMED");
+        bill.setOrderCount(orderCount);
+        bill.setGrossCents(gross);
+        bill.setMerchantCents(merchant);
+        bill.setSettledCents(settled);
+        bill.setComputedAt(COMPUTED);
+        return bill;
+    }
+
+    /** 修复前窗口写死「上月+本月」：−2 月滑出后，迟到落账再不会被吸收。 */
+    @Test
+    void rebuildWindowMonths_returnsCurrentPlusUnconfirmedHistory() {
+        YearMonth current = YearMonth.now(ZONE);
+        when(billRepository.existsUnconfirmedByPeriod(current.minusMonths(1).atDay(1))).thenReturn(true);
+        when(billRepository.existsUnconfirmedByPeriod(current.minusMonths(2).atDay(1))).thenReturn(true);
+
+        List<YearMonth> months = service.rebuildWindowMonths(3);
+
+        assertEquals(List.of(current, current.minusMonths(1), current.minusMonths(2)), months);
+    }
+
+    /** 已全确认的月份跳过但继续往前找；额外月份数受配置上限约束（本例 N=2 ⇒ −4 月不进窗口）。 */
+    @Test
+    void rebuildWindowMonths_skipsFullyConfirmedMonthAndCapsAtConfiguredExtra() {
+        YearMonth current = YearMonth.now(ZONE);
+        when(billRepository.existsUnconfirmedByPeriod(current.minusMonths(2).atDay(1))).thenReturn(true);
+        when(billRepository.existsUnconfirmedByPeriod(current.minusMonths(3).atDay(1))).thenReturn(true);
+        when(billRepository.existsUnconfirmedByPeriod(current.minusMonths(4).atDay(1))).thenReturn(true);
+
+        List<YearMonth> months = service.rebuildWindowMonths(2);
+
+        assertEquals(List.of(current, current.minusMonths(2), current.minusMonths(3)), months);
+    }
+
+    /** 已确认账期出现迟到分账（源头多一笔）⇒ 只读重算比对不一致，落 HIGH 异常卡点，不改原行。 */
+    @Test
+    void detectConfirmedBillDrift_confirmedBillDiffersFromRecomputed_reportsOpsException() {
+        YearMonth current = YearMonth.now(ZONE);
+        OpsExceptionService ops = org.mockito.Mockito.mock(OpsExceptionService.class);
+        service.setOpsExceptionService(ops);
+        when(billRepository.listConfirmedByPeriod(current.atDay(1))).thenReturn(List.of(
+                confirmedBill("M1", current, 1, 1000, 900, 900)));
+        when(splitRepository.findByOrderCreatedAtBetween(any(), any())).thenReturn(List.of(
+                split("M1", "SUCCESS", 1000, 100, 900),
+                split("M1", "SUCCESS", 500, 50, 450)));
+
+        assertEquals(1, service.detectConfirmedBillDrift(0));
+
+        verify(ops).report(org.mockito.ArgumentMatchers.eq("SETTLEMENT_LATE_SPLIT"),
+                org.mockito.ArgumentMatchers.eq("HIGH"), any(),
+                org.mockito.ArgumentMatchers.eq("settle:M1:" + current.atDay(1)),
+                org.mockito.ArgumentMatchers.contains("迟到分账"),
+                org.mockito.ArgumentMatchers.contains("调整单"));
+        verify(billRepository, never()).upsertSnapshot(any());
+    }
+
+    /**
+     * 关键回归：全确认的历史月**不在**重建窗口内（窗口跳过错它们），但必须进漂移检测。
+     * 实现初期复用 `rebuildWindowMonths` ⇒ 全确认月全部被跳过 ⇒ 检测形同虚设，此例钉住这个坑。
+     */
+    @Test
+    void detectConfirmedBillDrift_fullyConfirmedHistoryMonth_isStillChecked() {
+        YearMonth current = YearMonth.now(ZONE);
+        YearMonth previous = current.minusMonths(1);
+        OpsExceptionService ops = org.mockito.Mockito.mock(OpsExceptionService.class);
+        service.setOpsExceptionService(ops);
+        when(billRepository.listConfirmedByPeriod(current.atDay(1))).thenReturn(List.of());
+        when(billRepository.listConfirmedByPeriod(previous.atDay(1))).thenReturn(List.of(
+                confirmedBill("M2", previous, 1, 1000, 900, 900)));
+        when(splitRepository.findByOrderCreatedAtBetween(any(), any())).thenReturn(List.of(
+                split("M2", "SUCCESS", 1000, 100, 900),
+                split("M2", "LEDGER_ONLY", 500, 50, 450)));
+
+        assertEquals(1, service.detectConfirmedBillDrift(3));
+
+        verify(ops).report(org.mockito.ArgumentMatchers.eq("SETTLEMENT_LATE_SPLIT"),
+                org.mockito.ArgumentMatchers.eq("HIGH"), any(),
+                org.mockito.ArgumentMatchers.eq("settle:M2:" + previous.atDay(1)), any(), any());
+    }
+
+    /** 重算与已确认账单一致 ⇒ 不上报（避免每日刷卡）。 */
+    @Test
+    void detectConfirmedBillDrift_whenRecomputedMatches_noReport() {
+        YearMonth current = YearMonth.now(ZONE);
+        OpsExceptionService ops = org.mockito.Mockito.mock(OpsExceptionService.class);
+        service.setOpsExceptionService(ops);
+        when(billRepository.listConfirmedByPeriod(current.atDay(1))).thenReturn(List.of(
+                confirmedBill("M1", current, 1, 1000, 900, 900)));
+        when(splitRepository.findByOrderCreatedAtBetween(any(), any())).thenReturn(List.of(
+                split("M1", "SUCCESS", 1000, 100, 900)));
+
+        assertEquals(0, service.detectConfirmedBillDrift(0));
+
+        verify(ops, never()).report(any(), any(), any(), any(), any(), any());
+    }
 
     /** MA-287：rebuildMonth 按订单 created_at 窗口取分账（SQL JOIN）⇒ 测试直接给分账集合。 */
     private void givenSplitsInMonth(OrderRevenueSplit... splits) {

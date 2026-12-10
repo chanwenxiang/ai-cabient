@@ -37,10 +37,17 @@ public class WeChatFundBillService {
         WeChatPayV3Client.HttpResult result = client.getWithStatus(path);
         JsonNode response = result.body();
         String code = response.path("code").asText("");
-        if (result.status() == 404 || NOT_READY_CODES.contains(code)) {
+        if (NOT_READY_CODES.contains(code)) {
             log.info("wechat operating-account fund bill not ready date={} status={} code={}",
                     date, result.status(), code);
             return WeChatFundBillCsvParser.parse("", date);
+        }
+        // 2026-12-10 复审 #20：404 与「当日没有账单」不是一回事 —— 它通常是网关/路由/权限错配。
+        // 原实现把 404 并入未就绪 ⇒ 上层按空账单跳过余额核对且任务仍记 SUCCESS，
+        // 账实核查可以被永久静默跳过（fail-closed 原则：宁可任务红，不可假绿）。
+        if (result.status() == 404) {
+            throw new IllegalStateException("微信运营账户资金账单接口 404（网关/路由错配），不可当作空账单：date="
+                    + date + " code=" + code);
         }
         if (!result.is2xx()) {
             throw new IllegalStateException("微信运营账户资金账单查询失败：status=" + result.status()
@@ -49,8 +56,10 @@ public class WeChatFundBillService {
         }
         String downloadUrl = response.path("download_url").asText(null);
         if (downloadUrl == null || downloadUrl.isBlank()) {
-            log.info("wechat operating-account fund bill unavailable date={} (no download_url)", date);
-            return WeChatFundBillCsvParser.parse("", date);
+            // 2026-12-10 复审 #20：有账单却缺 download_url 属「响应形态异常」，不是「未就绪」
+            // （未就绪已由上面的 NOT_READY_CODES 覆盖）⇒ fail-closed，不再静默当空账单跳过余额核对。
+            throw new IllegalStateException("微信运营账户资金账单缺 download_url（响应形态异常）：date=" + date
+                    + " status=" + result.status());
         }
         byte[] data = client.download(downloadUrl,
                 response.path("hash_type").asText(null), response.path("hash_value").asText(null));

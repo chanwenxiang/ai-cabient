@@ -28,6 +28,16 @@ public class OrderRevenueSplit {
 
     private long merchantCents;
 
+    /**
+     * 本行生成/重算时生效的平台抽成费率（bps，10000 = 100%）。
+     *
+     * <p>2026-12-10 复审 #3 方案 A：退款/改单重算必须用「本行当时用的费率」，
+     * 而不是当前系统配置 —— 否则历史低费率订单退款会被按今天的费率回溯抽成。
+     * 迁移 {@code V560} 已用存量 {@code gross_cents}/{@code platform_cents} 反推回填。
+     * {@code null} = 迁移前的未知行，重算时回落当前配置并把结果写回本列。
+     */
+    private Integer rateBps;
+
     /** 已因提现冻结延迟、尚未从商户钱包冲回的分账金额（分）。 */
     private long walletReversalPendingCents;
 

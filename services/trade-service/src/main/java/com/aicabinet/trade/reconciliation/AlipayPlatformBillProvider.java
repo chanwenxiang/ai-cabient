@@ -40,6 +40,14 @@ public class AlipayPlatformBillProvider implements PlatformBillProvider {
                     "Alipay platform bill unavailable: configure ALIPAY_* or set RECON_MOCK_ENABLED=true. "
                             + "Empty bill download is disabled to avoid silent MISMATCH.");
         }
+// #25（2026-12-10）：与微信侧 WeChatPlatformBillProvider:50-54 对齐的 T+1 前置。
+        // 支付宝对账单同样次日才生成；当天查询会被网关当成参数错误/空下载地址，
+        // 运营「立即对账」选当天时看到的是误导性报错。这里拦成可读提示。
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        if (!date.isBefore(today)) {
+            throw new IllegalStateException("支付宝账单需次日生成：请选择 " + today.minusDays(1)
+                    + " 及更早的日期（当天账单次日可下载）");
+        }
         JsonNode response = openApiClient.execute(
                 "alipay.data.dataservice.bill.downloadurl.query",
                 Map.of("bill_type", "trade", "bill_date", date.toString())

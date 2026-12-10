@@ -974,9 +974,18 @@ public class SystemConfigService {
         }
     }
 
-    @Transactional
+    /**
+     * 2026-12-09 复审 #3：这里原先是 {@code @Transactional} + {@code ensureDefaults()} ——
+     * 一个只读 GET 会在用户打开「系统配置」页时把 {@code platform_commission_rate_bps}
+     * 的默认值 1000（10%）写进库，于是全平台费率从「未配置」静默变成 10%，
+     * {@code merchant.platform_rate_bps} 的商户特批从此失效。
+     *
+     * <p>默认值落库只应发生在写入口或迁移里，不在只读路径。本次改为纯读：
+     * 未配置即返回 {@code 哨兵 < 0}，费率按 {@code RevenueSplitService.resolvePlatformRateBps}
+     * 回落商户列（这与 2026-12-07 拍板前的行为一致）。
+     */
+    @Transactional(readOnly = true)
     public List<SystemConfigDto> listAll() {
-        ensureDefaults();
         List<SystemConfigDto> out = new ArrayList<>();
         for (SystemConfig config : repository.findAll()) {
             out.add(toDto(config));

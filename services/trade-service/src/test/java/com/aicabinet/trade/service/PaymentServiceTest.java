@@ -278,7 +278,7 @@ class PaymentServiceTest {
         assertTrue(debitKeyCaptor.getValue().startsWith("RECHARGE-REFUND:R010:7000:"), debitKeyCaptor.getValue());
         // 赠送 20 同时作废（否则用户可以「退款拿现金 + 留赠送」）
         verify(balanceLedgerService).change(10001L, -2000, "RECHARGE_BONUS_REVOKE", "R010",
-                "recharge-bonus-revoke:R010", "退款作废充值赠送");
+                "recharge-bonus-revoke:R010:A1", "退款作废充值赠送");
         assertEquals(7000, order.getRefundedCents(), "refunded_cents 记真实退回额，不是订单额");
     }
 
@@ -349,6 +349,112 @@ class PaymentServiceTest {
                 "两次部分退款的余额扣款幂等键必须不同，否则第二次去重不扣款、渠道照退");
         assertTrue(keys.get(0).startsWith("RECHARGE-REFUND:R-SEQ:10000:"), keys.get(0));
         assertTrue(keys.get(1).startsWith("RECHARGE-REFUND:R-SEQ:7000:"), keys.get(1));
+    }
+
+    /**
+     * #5 钉（2026-12-10）：回补后再退，幂等键**逐字相同** ⇒ 第二次不再扣款。
+     *
+     * <p>链路：首次 debit 扣 100 → 渠道未受理（`NOT_FOUND` 分支，PaymentService:789）→
+     * {@code compensateRechargeRefundDebit} 按固定键 {@code recharge-refund-compensate:R-COMP} 回补，
+     * 余额复原、{@code refunded_cents} 不变、首次的 DEBIT 流水仍在 → 运营再点退款：余额与
+     * {@code fullRefundNo}（{@code "RF-FULL-" + orderId}）都没变 ⇒
+     * {@code rechargeRefundDebitIdempotencyKey} 生成同一个键 ⇒
+     * {@code BalanceLedgerService.doChangeTracked:109} 的 {@code findByIdempotencyKey} 命中既有流水、
+     * 直接返回**不再扣款**。</p>
+     *
+     * <p>渠道侧不由本地测试决定，但微信官方文档已明确：{@code out_refund_no}「同一退款单号多次请求
+     * 只退一笔」，且「一笔退款失败后重新提交，请不要更换退款单号，请使用原商户退款单号」
+     * （申请退款接口文档 pay.weixin.qq.com/doc/global/v3/zh/4012354681）。首次未受理时渠道侧没有
+     * 该单号记录，同号重提会被**正常受理** ⇒ 钱退给用户而钱包未扣，资损成立。
+     * 故本条应从「待联调」升级为「已知资损路径，修法是回补成对抵消」。</p>
+     */
+    @Test
+    void debitForRechargeRefund_afterCompensate_nextRoundUsesNewKey() {
+        RechargeOrder order = paidOrder("R-COMP", 10001L, 10000);
+        UserAccount account = new UserAccount();
+        account.setUserId(10001L);
+        account.setBalanceCents(10000);
+
+        when(rechargeOrderRepository.findByIdForUpdate("R-COMP")).thenReturn(Optional.of(order));
+        when(userAccountRepository.findByIdForUpdate(10001L)).thenReturn(Optional.of(account));
+        when(balanceLedgerService.change(any(), anyInt(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new PaymentOperation());
+
+        paymentService.debitForRechargeRefund("R-COMP", "first");
+        // 渠道未受理：余额复原、refunded_cents 不变、首轮 DEBIT 流水保留
+        paymentService.compensateRechargeRefundDebit("R-COMP", 10000, 0, "channel not accepted");
+        // 首轮扣款行已落库（真库由 payment_operation 唯一键保证）⇒ 轮次 1 用尽。
+        // #5 修正（2026-12-10）：轮次改由**扣款键**推导 —— 回补键已改为绑定 op，不再带 A{n}。
+        when(paymentOperationRepository.findByIdempotencyKey(
+                "RECHARGE-REFUND:R-COMP:10000:RF-FULL-R-COMP:A1:DEBIT"))
+                .thenReturn(Optional.of(new PaymentOperation()));
+        paymentService.debitForRechargeRefund("R-COMP", "second");
+
+        var keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService, times(2)).change(eq(10001L), eq(-10000), eq("RECHARGE_REFUND"),
+                eq("R-COMP"), keys.capture(), anyString());
+        var all = keys.getAllValues();
+        assertEquals(2, all.size());
+        assertTrue(all.get(0).endsWith(":A1:DEBIT"), all.get(0));
+        assertTrue(all.get(1).endsWith(":A2:DEBIT"), all.get(1));
+        assertNotEquals(all.get(0), all.get(1),
+                "第二次退款必须换新键：复用会被幂等去重（钱包不扣）而渠道照退，即真实资损");
+    }
+
+    /**
+     * P1 回归钉（2026-12-10，外部审查指出的 #5 回归）：同一笔退款操作被**重复推进**时，
+     * 回补幂等键必须逐字相同，否则第二次回补写新键、余额被重复补一次。
+     *
+     * <p>重复推进是真实可达的：{@code confirmRechargeChannelRefund} 对 {@code REFUND_FAILED}
+     * 不做一次性守卫（CAS 只在 {@code REFUND_PROCESSING} 时生效），而
+     * {@code WeChatRefundReconciler} 的扫描臂（{@code handleRefundNotFound} 第 195 行）明确包含
+     * {@code REFUND_FAILED}，每日对账每轮都会再进一次；无 {@code refund_context_json} 的老流水
+     * 连 localStatus CAS 这层幂等都没有。</p>
+     *
+     * <p>修前：回补键带 {@code A{attempt}}（attempt = 第一个尚无回补记录的轮次）⇒ 重复推进时
+     * attempt 必然前进 ⇒ 每次都写新键 ⇒ {@code doChangeTracked} 幂等不命中 ⇒ 重复入账。改前的
+     * 固定键靠「同键即空操作」天然挡住这类重复，这层保护被 #5 的轮次化拿掉了。</p>
+     */
+    @Test
+    void compensateRechargeRefundDebit_sameOpRetried_reusesKey_andNeverDoubleCredits() {
+        RechargeOrder order = paidOrder("R-IDEM", 10001L, 10000);
+        when(rechargeOrderRepository.findByIdForUpdate("R-IDEM")).thenReturn(Optional.of(order));
+        when(balanceLedgerService.change(any(), anyInt(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new PaymentOperation());
+
+        paymentService.compensateRechargeRefundDebit("R-IDEM", 10000, 200, "first", "op:OP-1");
+        paymentService.compensateRechargeRefundDebit("R-IDEM", 10000, 200, "retry", "op:OP-1");
+
+        var mainKeys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService, times(2)).change(eq(10001L), eq(10000),
+                eq("RECHARGE_REFUND_COMPENSATE"), eq("R-IDEM"), mainKeys.capture(), anyString());
+        var bonusKeys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService, times(2)).change(eq(10001L), eq(200),
+                eq("RECHARGE_BONUS_RESTORE"), eq("R-IDEM"), bonusKeys.capture(), anyString());
+
+        assertEquals(mainKeys.getAllValues().get(0), mainKeys.getAllValues().get(1),
+                "同一 op 重复推进必须复用同一回补键：换键会被 doChangeTracked 当作新流水，余额重复补");
+        assertEquals(bonusKeys.getAllValues().get(0), bonusKeys.getAllValues().get(1),
+                "赠送回补同理：换键会重复返还赠送，等于凭空发钱");
+        assertEquals("recharge-refund-compensate:R-IDEM:op:OP-1", mainKeys.getValue());
+    }
+
+    /** 不同 op（真正的新一轮退款）必须换键，否则第二轮失败后不回补 —— #5 的原始目标不能回退。 */
+    @Test
+    void compensateRechargeRefundDebit_differentOps_produceDifferentKeys() {
+        RechargeOrder order = paidOrder("R-IDEM2", 10001L, 10000);
+        when(rechargeOrderRepository.findByIdForUpdate("R-IDEM2")).thenReturn(Optional.of(order));
+        when(balanceLedgerService.change(any(), anyInt(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new PaymentOperation());
+
+        paymentService.compensateRechargeRefundDebit("R-IDEM2", 10000, 0, "first", "op:OP-A");
+        paymentService.compensateRechargeRefundDebit("R-IDEM2", 10000, 0, "second", "op:OP-B");
+
+        var keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(balanceLedgerService, times(2)).change(eq(10001L), eq(10000),
+                eq("RECHARGE_REFUND_COMPENSATE"), eq("R-IDEM2"), keys.capture(), anyString());
+        assertNotEquals(keys.getAllValues().get(0), keys.getAllValues().get(1),
+                "不同退款操作必须各自回补：同键会让第二轮回补被幂等吞掉（扣了不补）");
     }
 
     /** 已退满（面额 = 已退）⇒ 直接拒绝，不得再发渠道退款。 */

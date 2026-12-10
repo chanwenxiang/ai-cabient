@@ -68,6 +68,22 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .eq(MerchantWithdrawRequest::getStatus, "PAYING"));
     }
 
+    /**
+     * 2026-12-09 复审 #12：渠道落库（条件 UPDATE、幂等）。
+     *
+     * <p>原实现只在内存对象上 {@code setPayChannel}，{@code finalizeIfPaying} 不写该列，
+     * 于是「这单实际走了 MOCK 还是真实转账」在库里答不出来（对账/审计只能翻 payout_message 猜）。
+     * 单独一个方法而不是给 finalizeIfPaying 加参数：后者会波及全部打款测试桩。
+     */
+    default int markPayChannel(long requestId, String payChannel) {
+        if (payChannel == null) {
+            return 0;
+        }
+        return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
+                .set(MerchantWithdrawRequest::getPayChannel, payChannel)
+                .eq(MerchantWithdrawRequest::getRequestId, requestId));
+    }
+
     /** 渠道已建单、等待用户确认：保持 PAYING，但显式清除自动重试登记。 */
     default int markAwaitingUserConfirm(long requestId, Instant now, String channel,
                                         String payoutRef, String payoutMessage) {
@@ -226,10 +242,18 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
         return selectList(q.orderByAsc(MerchantWithdrawRequest::getPaidAt));
     }
 
-    /** 到期且明确因备付不足失败的微信提现单（重试次数未达上限）；每轮最多 100 单，避免长任务。 */
+/**
+     * 到期且明确因备付不足失败的提现单（重试次数未达上限）；每轮最多 100 单，避免长任务。
+     *
+     * <p>🔴 2026-12-10 #14：通道过滤从硬编码 {@code WECHAT} 放开为 {@code WECHAT/ALIPAY}。
+     * 原实现只扫微信单，而 {@code PlatformFundService.gatePayout} 对**所有通道**都会在余额不足时
+     * 拦截并登记 {@code last_payout_block_reason} ⇒ 支付宝单被拦后既不被重试捞起、也不会被
+     * {@link #findFundingRetryExhausted} 收尾：停在 APPROVED/FAILED + 冻结，无终态、无自动解冻。
+     * 只放开到已有出款通道（{@code AlipayPayoutChannel} 已存在），不放开未知值以免反复抛错。</p>
+     */
     default List<MerchantWithdrawRequest> findFundingRetryCandidates(Instant now, int maxRetries) {
         return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
-                .eq(MerchantWithdrawRequest::getPayChannel, "WECHAT")
+                .in(MerchantWithdrawRequest::getPayChannel, "WECHAT", "ALIPAY")
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
                 .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
                 .lt(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)
@@ -238,10 +262,10 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .last("LIMIT 100"));
     }
 
-    /** 备付重试已达上限的单（转人工收尾用，WA-034）；每轮最多 50 单。 */
+/** 备付重试已达上限的单（转人工收尾用，WA-034）；每轮最多 50 单。通道口径同 {@link #findFundingRetryCandidates}（#14：含 ALIPAY）。 */
     default List<MerchantWithdrawRequest> findFundingRetryExhausted(int maxRetries) {
         return selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
-                .eq(MerchantWithdrawRequest::getPayChannel, "WECHAT")
+                .in(MerchantWithdrawRequest::getPayChannel, "WECHAT", "ALIPAY")
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
                 .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
                 .ge(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)

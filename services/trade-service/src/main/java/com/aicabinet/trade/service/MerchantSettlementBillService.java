@@ -66,6 +66,20 @@ public class MerchantSettlementBillService {
      */
     private final LockHeartbeat rebuildLockHeartbeat;
 
+    /**
+     * #4（2026-12-10）：已确认账期的迟到分账要用异常卡点暴露。**可选 setter 注入**，不改 6 参构造器
+     * —— 资金域铁律：改既有签名会连带打挂全部测试桩（批次二踩过）。
+     */
+    private OpsExceptionService opsExceptionService;
+
+    /** 可选注入（#4）：未装配时漂移只记 WARN，不影响重建主流程。 */
+    public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
+        this.opsExceptionService = opsExceptionService;
+    }
+
+    /** 窗口向前探测的最大月份数，防止历史脏数据把每日重建拖成全量扫。 */
+    static final int MAX_REBUILD_WINDOW_MONTHS = 12;
+
     public MerchantSettlementBillService(OrderRevenueSplitMapper splitRepository,
                                          MerchantSettlementBillMapper billRepository,
                                          DistributedLockService distributedLockService,
@@ -272,6 +286,119 @@ public class MerchantSettlementBillService {
     }
 
     /**
+     * #4（2026-12-10）：重建窗口 = 本月 + 最近 {@code extraMonths} 个「仍存在未确认账单」的账期。
+     *
+     * <p>原调度写死「上月 + 本月」：某账期一旦滑出窗口就不再重算，而该月可能还有 PENDING 账单
+     * —— 之后迟到落账的 split（延迟插入，或 PENDING_SETTLE→MERCHANT_CREDITED 的状态变更）
+     * 永远吸收不进去，{@code settled_cents} 停旧值、{@code pending_cents} 永久虚高。
+     * 改判据为「该月还有未确认单就继续重算」，不按自然月硬砍。</p>
+     *
+     * <p>全 CONFIRMED 的月份跳过（重建对它本就 0 行、无副作用），但**继续往前找**更早的未确认月；
+     * 最多探测 {@link #MAX_REBUILD_WINDOW_MONTHS} 个月，避免脏数据把任务拖成全量扫。</p>
+     */
+    public List<YearMonth> rebuildWindowMonths(int extraMonths) {
+        YearMonth current = YearMonth.now(ZONE);
+        List<YearMonth> months = new ArrayList<>();
+        months.add(current);
+        int remaining = Math.max(0, extraMonths);
+        for (int i = 1; i <= MAX_REBUILD_WINDOW_MONTHS && remaining > 0; i++) {
+            YearMonth candidate = current.minusMonths(i);
+            if (!billRepository.existsUnconfirmedByPeriod(candidate.atDay(1))) {
+                continue;
+            }
+            months.add(candidate);
+            remaining--;
+        }
+        return months;
+    }
+
+    /**
+     * #4（2026-12-10）：已确认账期的迟到分账检测。
+     *
+     * <p>CONFIRMED 账单金额被冻结（{@code upsertSnapshot} 的 {@code WHERE status <> 'CONFIRMED'}），
+     * 重建不会刷新它。若该月之后仍有分账落账/状态变更，账单与源头就会永久分叉 —— 钱在分账与钱包层
+     * 是对的，账单口径是错的。这里对窗口内已确认账期做一次**只读重算**并与库中账单比对，
+     * 差异落 {@code ops_exception}（type=SETTLEMENT_LATE_SPLIT，dedup=settle:商户:账期），
+     * 由运营按既有「月结调整单」通道补差，**绝不改动已确认行**（F5 冻结语义）。</p>
+     *
+     * <p>为什么不用 split 的更新时间做判据：{@code order_revenue_split} 没有 {@code updated_at}
+     * 列（建表 V15 只有 created_at，后续 V17/V34/V203 也未加），只有 {@code created_at} 可用，
+     * 那只能覆盖「延迟插入」而漏掉「状态迟到变更」。重算对比两种都覆盖。</p>
+     *
+     * @return 上报的 (商户, 账期) 差异数
+     */
+    public int detectConfirmedBillDrift(int extraMonths) {
+        int reported = 0;
+        // 🔴 不能复用 rebuildWindowMonths：那个窗口刻意**排除**全确认月（重建它们无意义），
+        // 而全确认月恰恰是本检测的唯一对象 —— 复用会让检测形同虚设（此坑在实现时踩过）。
+        YearMonth current = YearMonth.now(ZONE);
+        int span = Math.min(Math.max(0, extraMonths) + 1, MAX_REBUILD_WINDOW_MONTHS);
+        for (int offset = 0; offset < span; offset++) {
+            YearMonth month = current.minusMonths(offset);
+            List<MerchantSettlementBill> confirmed = billRepository.listConfirmedByPeriod(month.atDay(1));
+            if (confirmed.isEmpty()) {
+                continue;
+            }
+            Instant from = month.atDay(1).atStartOfDay(ZONE).toInstant();
+            Instant to = month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
+            List<OrderRevenueSplit> splits = splitRepository.findByOrderCreatedAtBetween(from, to);
+            Map<String, MerchantSettlementBill> expected = new LinkedHashMap<>();
+            for (MerchantSettlementBill row : buildRows(month, splits, Instant.now())) {
+                expected.put(row.getMerchantId(), row);
+            }
+            for (MerchantSettlementBill bill : confirmed) {
+                MerchantSettlementBill recomputed = expected.get(bill.getMerchantId());
+                if (!drifted(bill, recomputed)) {
+                    continue;
+                }
+                reported++;
+                log.warn("settlement bill drift after CONFIRMED merchant={} period={} billMerchant={} recomputed={}",
+                        bill.getMerchantId(), bill.getPeriodMonth(), bill.getMerchantCents(),
+                        recomputed == null ? "none" : recomputed.getMerchantCents());
+                reportDrift(bill, recomputed);
+            }
+        }
+        if (reported > 0) {
+            log.warn("settlement bill drift detected count={} windowExtra={}", reported, extraMonths);
+        }
+        return reported;
+    }
+
+    private static boolean drifted(MerchantSettlementBill bill, MerchantSettlementBill recomputed) {
+        if (recomputed == null) {
+            // 该月已无任何有效 split（全额冲正）：账单还挂着金额，属漂移
+            return bill.getOrderCount() != 0 || bill.getGrossCents() != 0 || bill.getMerchantCents() != 0;
+        }
+        return bill.getOrderCount() != recomputed.getOrderCount()
+                || bill.getGrossCents() != recomputed.getGrossCents()
+                || bill.getMerchantCents() != recomputed.getMerchantCents()
+                || bill.getSettledCents() != recomputed.getSettledCents();
+    }
+
+    private void reportDrift(MerchantSettlementBill bill, MerchantSettlementBill recomputed) {
+        if (opsExceptionService == null) {
+            return;
+        }
+        String scope = "settle:" + bill.getMerchantId() + ":" + bill.getPeriodMonth();
+        String detail = "merchant=" + bill.getMerchantId() + " period=" + bill.getPeriodMonth()
+                + " 账单[笔数=" + bill.getOrderCount() + " 毛额=" + bill.getGrossCents()
+                + " 商户=" + bill.getMerchantCents() + " 已结算=" + bill.getSettledCents() + "]"
+                + " 重算[" + (recomputed == null ? "无有效分账"
+                        : "笔数=" + recomputed.getOrderCount() + " 毛额=" + recomputed.getGrossCents()
+                                + " 商户=" + recomputed.getMerchantCents()
+                                + " 已结算=" + recomputed.getSettledCents()) + "]"
+                + "；金额以已确认账单为准，差额须走月结调整单（勿改原行）";
+        try {
+            opsExceptionService.report("SETTLEMENT_LATE_SPLIT", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                    scope, "已确认月结单与源头重算不一致（迟到分账）", detail);
+        } catch (Exception e) {
+            log.warn("ops exception report failed for settlement bill drift merchant={} period={}",
+                    bill.getMerchantId(), bill.getPeriodMonth(), e);
+        }
+    }
+
+    /**
      * 纯函数：把账期月窗口内的 split 按商户聚合为结算单行（未持久化）。
      * 口径见类注释；包级可见供纯逻辑单测直接钉住。
      */
@@ -290,12 +417,21 @@ public class MerchantSettlementBillService {
             a[1] += s.getGrossCents();
             a[2] += s.getPlatformCents();
             a[3] += s.getMerchantCents();
-            if ("SUCCESS".equalsIgnoreCase(s.getStatus())) {
+            // 2026-12-09 复审 #7：原实现只认字面量 "SUCCESS"，而全仓没有任何地方写入 SUCCESS
+            //（微信 FINISHED 映射为 WECHAT_SUBMITTED，零抽成走 LEDGER_ONLY），
+            // 于是 settled_cents 结构性恒 0：资金日账单说「已入账」、月结单说「已结算 0」。
+            // 改用 RevenueSplitStatuses.MERCHANT_CREDITED（SUCCESS/SETTLED/LEDGER_ONLY，口径单源）。
+            String splitStatus = s.getStatus() == null ? ""
+                    : s.getStatus().toUpperCase(java.util.Locale.ROOT);
+            if (com.aicabinet.trade.domain.RevenueSplitStatuses.MERCHANT_CREDITED.contains(splitStatus)) {
                 a[4] += s.getMerchantCents();
-            } else {
+            } else if (com.aicabinet.trade.domain.RevenueSplitStatuses.PENDING_SETTLE.contains(splitStatus)) {
+                // 失败态既不进已结算也不进待结算，只进失败笔数 —— 与 OrderRevenueSplitMapper.xml
+                // 的 c5/c6/c7 同口径。原先失败金额混进待结算：同一笔钱既显示「待结算」又计入
+                // 「失败笔数」，待结算虚高且这笔钱永不到账。gross/platform/merchant 仍是发生额口径。
                 a[5] += s.getMerchantCents();
             }
-            if ("WECHAT_FAILED".equalsIgnoreCase(s.getStatus()) || "FAILED".equalsIgnoreCase(s.getStatus())) {
+            if (com.aicabinet.trade.domain.RevenueSplitStatuses.FAILED_SETTLE.contains(splitStatus)) {
                 a[6]++;
             }
         }

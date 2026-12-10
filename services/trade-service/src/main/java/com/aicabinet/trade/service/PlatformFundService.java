@@ -64,6 +64,14 @@ public class PlatformFundService {
 
     public static final String FLOW_REF_MERCHANT_WITHDRAW = "MERCHANT_WITHDRAW";
 
+    /**
+     * 2026-12-09 复审 #15：线长提现打款的流水归类。
+     *
+     * <p>必须与商户侧分开——两侧 {@code requestId} 各自独立自增，混用会撞
+     * {@code platform_fund_flow(ref_type, ref_id)} 唯一键，后到的那笔被当成重复而不入账。
+     */
+    public static final String FLOW_REF_LINE_WITHDRAW = "LINE_WITHDRAW";
+
     private final PlatformFundAccountMapper accountMapper;
     private final PlatformFundFlowMapper flowMapper;
     private final MerchantWithdrawRequestMapper withdrawMapper;
@@ -74,6 +82,19 @@ public class PlatformFundService {
     private final ScheduledTaskService taskService;
     private final PlatformFundFlowService flowService;
     private final PlatformFundService self;
+
+    /**
+     * 2026-12-09 复审 #15：线长提现的打款同样从渠道账户扣钱，在途口径不含线长侧就是少算。
+     *
+     * <p>用可选注入而非构造器参数：本类构造器被多处测试直接 {@code new}，加参数会波及全部测试桩；
+     * 未注入时退回「只算商户侧」的旧口径（不误算，只是少算），与修复前行为一致。
+     */
+    private com.aicabinet.trade.mapper.LineWithdrawRequestMapper lineWithdrawMapper;
+
+    @Autowired(required = false)
+    public void setLineWithdrawMapper(com.aicabinet.trade.mapper.LineWithdrawRequestMapper lineWithdrawMapper) {
+        this.lineWithdrawMapper = lineWithdrawMapper;
+    }
 
     @Autowired
     public PlatformFundService(PlatformFundAccountMapper accountMapper,
@@ -230,7 +251,7 @@ public class PlatformFundService {
                     java.util.Map.of());
             return Optional.empty();
         }
-        long pending = withdrawMapper.sumNetPendingByChannel(ch, excludeRequestId);
+        long pending = pendingNetByChannel(ch, excludeRequestId);
         long available = account.getBalanceCents() - pending;
         if (available >= netCents) {
             return Optional.empty();
@@ -282,6 +303,55 @@ public class PlatformFundService {
         }
         recordFlow(account, PlatformFundFlow.TYPE_PAYOUT, -netCents,
                 FLOW_REF_MERCHANT_WITHDRAW, refId, null, "商户提现打款");
+    }
+
+    /** 2026-12-09 复审 #15：带流水归类的打款登记（线长侧用 {@link #FLOW_REF_LINE_WITHDRAW}）。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordPayout(String channel, long netCents, String refId, String refType, String summary) {
+        PlatformFundAccount account = findAccount(channel).orElse(null);
+        if (account == null) {
+            log.warn("platform fund account missing for payout, flow not recorded: channel={}, requestId={}",
+                    channel, refId);
+            return;
+        }
+        if (flowMapper.countByRefTypeAndRefId(refType, refId) > 0) {
+            return;
+        }
+        recordFlow(account, PlatformFundFlow.TYPE_PAYOUT, -netCents, refType, refId, null, summary);
+    }
+
+    /**
+     * 2026-12-09 复审 #15：线长提现打款成功后登记流出。
+     *
+     * <p>与商户侧同款静默语义：台账写失败只告警由人工补录，绝不把已成功的打款改成失败。
+     */
+    public void recordLinePayoutQuietly(String channel, long netCents, long requestId) {
+        String refId = String.valueOf(requestId);
+        try {
+            self.recordPayout(channel, netCents, refId, FLOW_REF_LINE_WITHDRAW, "线长提现打款");
+        } catch (DuplicateKeyException e) {
+            if (flowMapper.countByRefTypeAndRefId(FLOW_REF_LINE_WITHDRAW, refId) > 0) {
+                log.info("platform fund line payout flow already recorded: channel={}, requestId={}",
+                        channel, requestId);
+                return;
+            }
+            log.error("platform fund line payout flow duplicate key without existing ref: channel={}, requestId={}",
+                    channel, requestId, e);
+        } catch (Exception e) {
+            log.error("platform fund line payout flow failed: channel={}, requestId={}", channel, requestId, e);
+            alertDispatcher.trySend(ALERT_SHORT, "平台资金池流水登记失败（线长提现）",
+                    "打款成功但台账写入失败：channel=" + channel + " requestId=" + requestId
+                            + "，请人工核对补录；异常=" + e.getMessage(), java.util.Map.of());
+        }
+    }
+
+    /** 在途待付（商户侧 + 线长侧）；线长侧未注入时退回商户侧口径。 */
+    private long pendingNetByChannel(String channel, Long excludeRequestId) {
+        long pending = withdrawMapper.sumNetPendingByChannel(channel, excludeRequestId);
+        if (lineWithdrawMapper != null) {
+            pending += lineWithdrawMapper.sumNetPendingByChannel(channel, null);
+        }
+        return pending;
     }
 
     // ── 每日任务：备付计划 + 归集核对 ─────────────────────────────────────
@@ -337,7 +407,7 @@ public class PlatformFundService {
             if (!"ACTIVE".equals(account.getStatus())) {
                 continue;
             }
-            long pending = withdrawMapper.sumNetPendingByChannel(canonicalChannel(account.getChannel()), null);
+            long pending = pendingNetByChannel(canonicalChannel(account.getChannel()), null);
             long need = pending + bufferCents;
             if (account.getBalanceCents() < need) {
                 alertDispatcher.trySend(ALERT_PLAN, "备付金缺口",

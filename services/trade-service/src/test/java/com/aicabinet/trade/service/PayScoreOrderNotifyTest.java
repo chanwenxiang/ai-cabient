@@ -89,7 +89,8 @@ class PayScoreOrderNotifyTest {
         CabinetOrder o = order("PENDING");
         when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
         when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
-        when(cabinetOrderMapper.updateById(o)).thenReturn(1);
+when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
         // R21-2：DONE 回调补插 CHARGE 后必须冻结毛额 paidAmountCents（否则部分退款会双倍扣减净 GMV）。
         // chargedCompletedCents 是 PaymentOperationMapper default 方法，mock 下默认返回 0，
@@ -102,12 +103,14 @@ class PayScoreOrderNotifyTest {
                 .put("transaction_id", "WX-TF-1");
         service.handleOrderNotify(event);
 
-        ArgumentCaptor<CabinetOrder> cap = ArgumentCaptor.forClass(CabinetOrder.class);
-        verify(cabinetOrderMapper).updateById(cap.capture());
-        assertEquals("PAID", cap.getValue().getStatus());
-        assertEquals("WX-TF-1", cap.getValue().getPayTradeNo());
+ArgumentCaptor<String> tradeNoCap = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Integer> paidCap = ArgumentCaptor.forClass(Integer.class);
+        verify(cabinetOrderMapper).markPaidFromPayScore(eq(o.getOrderId()), tradeNoCap.capture(),
+                paidCap.capture(), any());
+        assertEquals("WX-TF-1", tradeNoCap.getValue());
         // R21-2：毛额已冻结（原先留在 0，部分退款会按 totalAmount 回落再减 refunded 双倍扣减）
-        assertEquals(350, cap.getValue().getPaidAmountCents());
+        assertEquals(350, paidCap.getValue());
+        assertEquals("PAID", o.getStatus(), "条件更新成功后实体同步状态");
         ArgumentCaptor<com.aicabinet.trade.domain.PaymentOperation> opCap =
                 ArgumentCaptor.forClass(com.aicabinet.trade.domain.PaymentOperation.class);
         verify(paymentOperationMapper).insert(opCap.capture());
@@ -132,8 +135,9 @@ class PayScoreOrderNotifyTest {
         PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
         CabinetOrder o = order("PENDING");
         when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
-        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
-        when(cabinetOrderMapper.updateById(o)).thenReturn(1);
+when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
 
         var event = new ObjectMapper().createObjectNode()
@@ -204,7 +208,8 @@ class PayScoreOrderNotifyTest {
                 .put("transaction_id", "WX-TF-9");
         service.handleOrderNotify(event);
 
-        verify(cabinetOrderMapper, never()).updateById(any(CabinetOrder.class));
+verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any());
         verify(paymentOperationMapper, never()).insert(any(com.aicabinet.trade.domain.PaymentOperation.class));
         verify(opsExceptionService).report(eq("PAYSCORE_DONE_ON_TERMINAL_ORDER"), eq("HIGH"), any(), any(), any());
         assertEquals("REFUNDED", o.getStatus());
@@ -305,8 +310,9 @@ class PayScoreOrderNotifyTest {
         CabinetOrder o = order("PENDING");
         when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
         when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
-        when(payScoreOrderMapper.update(any(), any())).thenReturn(0, 1);
-        when(cabinetOrderMapper.updateById(o)).thenReturn(1);
+when(payScoreOrderMapper.update(any(), any())).thenReturn(0, 1);
+        when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
         PayScoreOrder fresh = po("EXPIRED", "1792659779535535992400");
         fresh.setActualAmountCents(350);
         when(payScoreOrderMapper.selectById(any())).thenReturn(fresh);
@@ -348,8 +354,10 @@ class PayScoreOrderNotifyTest {
         CabinetOrder o = order("PENDING");
         when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
         when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
-        when(payScoreOrderMapper.update(any(), any())).thenReturn(1);
-        when(cabinetOrderMapper.updateById(o)).thenReturn(0);
+when(payScoreOrderMapper.update(any(), any())).thenReturn(1);
+        // 条件 UPDATE 影响 0 行 + 重读仍是 PENDING ⇒ 必须抛错让控制器归还 nonce（不能被当成幂等）
+        when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(0);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
         var event = new ObjectMapper().createObjectNode()
                 .put("out_order_no", "1792659000000000000001")
@@ -378,8 +386,9 @@ class PayScoreOrderNotifyTest {
 
         assertThrows(IllegalStateException.class, () -> service.handleOrderNotify(event));
 
-        verify(payScoreOrderMapper, org.mockito.Mockito.times(3)).update(any(), any());
-        verify(cabinetOrderMapper, never()).updateById(any());
+verify(payScoreOrderMapper, org.mockito.Mockito.times(3)).update(any(), any());
+        verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any());
         verify(paymentOperationMapper, never()).insert(any());
     }
 
@@ -406,7 +415,8 @@ class PayScoreOrderNotifyTest {
                 .put("out_order_no", "PSU-NOBODY")
                 .put("state", "DONE");
         service.handleOrderNotify(event);
-        verify(cabinetOrderMapper, never()).updateById(any(CabinetOrder.class));
+verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any());
         verify(paymentOperationMapper, never()).insert(any(com.aicabinet.trade.domain.PaymentOperation.class));
     }
 
@@ -416,6 +426,59 @@ class PayScoreOrderNotifyTest {
         var permEvent = new ObjectMapper().createObjectNode().put("authorization_code", "y");
         assertTrue(PayScoreOrderNotifyService.isOrderEvent(orderEvent));
         assertFalse(PayScoreOrderNotifyService.isOrderEvent(permEvent));
+    }
+
+    /**
+     * #18 修（2026-12-10）：{@code DISPUTED} 已并入终态白名单 —— 争议中的单收到迟到 DONE
+     * 不再被改写成 PAID（修复前会，且 {@code DisputeService} 依赖「非 REFUNDED」的去重判据
+     * 随之失效、同一笔可再退一次）。现在只落 HIGH 痕迹交人工核对。
+     */
+    @Test
+    void doneEvent_onDisputedOrder_isTreatedAsTerminalAndReported() {
+        PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
+        CabinetOrder o = order("DISPUTED");
+        when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+
+        var event = new ObjectMapper().createObjectNode()
+                .put("out_order_no", "1792659000000000000001")
+                .put("state", "DONE")
+                .put("transaction_id", "WX-TF-D");
+        service.handleOrderNotify(event);
+
+        verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any());
+        verify(opsExceptionService).report(eq("PAYSCORE_DONE_ON_TERMINAL_ORDER"), eq("HIGH"), any(), any(), any());
+        assertEquals("DISPUTED", o.getStatus(), "争议单不得被回调推进为 PAID");
+    }
+
+    /**
+     * #18 修（2026-12-10）：回写只动 {@code status / pay_trade_no / paid_amount_cents} 三列
+     * （条件 UPDATE），不再整行 {@code updateById}。{@code refunded_cents} 由退款链路并发维护，
+     * 实体上读到的值既不会被写回、也不会被覆盖 —— 这是 payment_operation 的 REFUND 行
+     * 能与订单列对得上的前提（修复前整行覆盖会把并发退款刚落库的值抹回旧值）。
+     */
+    @Test
+    void doneEvent_onlyTouchesPaidColumns_refundedCentsUntouched() {
+        PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
+        CabinetOrder o = order("PENDING");
+        o.setRefundedCents(500);
+        when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
+        when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(350);
+
+        var event = new ObjectMapper().createObjectNode()
+                .put("out_order_no", "1792659000000000000001")
+                .put("state", "DONE")
+                .put("transaction_id", "WX-TF-C");
+        service.handleOrderNotify(event);
+
+        verify(cabinetOrderMapper).markPaidFromPayScore(eq(o.getOrderId()), eq("WX-TF-C"), eq(350), any());
+        verify(cabinetOrderMapper, never()).updateById(any(CabinetOrder.class));
+        assertEquals(500, o.getRefundedCents(), "回写路径不碰 refunded_cents（不再整行覆盖）");
     }
 
     private static void assertFalse(boolean b) {

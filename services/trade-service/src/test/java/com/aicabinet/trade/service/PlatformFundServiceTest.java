@@ -85,13 +85,32 @@ class PlatformFundServiceTest {
 
     // ── gatePayout ────────────────────────────────────────────────────────
 
-    @Test
+@Test
     void gatePayout_noAccount_softStartAlertAndAllow() {
         when(accountMapper.findByChannel("WECHAT")).thenReturn(Optional.empty());
 
         assertThat(service.gatePayout("WECHAT", 1_000L, 9L)).isEmpty();
         verify(alertDispatcher).trySend(eq(PlatformFundService.ALERT_SHORT),
                 eq("平台资金池台账未登记（不影响放行）"), contains("未登记"), any());
+    }
+
+    /**
+     * #14 结案钉（2026-12-10）：{@code platform_fund_account} 在全部迁移里**没有任何 INSERT 种子**
+     * （V341 只建表；`insert into platform_fund_account` 全仓 0 处）⇒ 默认 ALIPAY 未登记台账，
+     * gatePayout 走软启动「未登记不拦截」，因此「ALIPAY 单被备付拦截后永久悬挂」的前提**默认不成立**。
+     *
+     * <p>但它仍是有条件的真问题：一旦运营在运营台登记了 ALIPAY 账户，就会进入拦截分支 ——
+     * 而 {@code MerchantWithdrawRequestMapper.findFundingRetryCandidates:248} 硬编码
+     * {@code payChannel = "WECHAT"}，那时 ALIPAY 单无人捞起、无终态、无自动解冻。所以修法
+     * （去掉通道字面量）不变，严重度取决于是否登记过该账户。</p>
+     */
+    @Test
+    void gatePayout_alipayNotRegistered_softStartAllows() {
+        when(accountMapper.findByChannel("ALIPAY")).thenReturn(Optional.empty());
+
+        assertThat(service.gatePayout("ALIPAY", 1_000L, 9L)).isEmpty();
+        verify(alertDispatcher).trySend(eq(PlatformFundService.ALERT_SHORT),
+                eq("平台资金池台账未登记（不影响放行）"), contains("ALIPAY"), any());
     }
 
     @Test

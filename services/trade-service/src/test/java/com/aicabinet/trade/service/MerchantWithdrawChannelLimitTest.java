@@ -209,7 +209,8 @@ class MerchantWithdrawChannelLimitTest {
     void payeeDailyAtLimit_passes() {
         registerWechatWithLimits(wechatDefaults());
         // 1800 + 200 = 2000 = 限额上限。判定是严格大于才拒（>），故恰好用满必须放行。
-        when(withdrawMapper.sumAmountByPayeeSince(eq(9L), any())).thenReturn(180_000L);
+        // 2026-12-09 复审 #2：额度聚合改走 payoutAccountService（跨商户+线长两侧），桩同步迁移
+        when(payoutAccountService.sumPaidAmountByAccountSince(eq(9L), any())).thenReturn(180_000L);
         assertDoesNotThrow(() -> service.persistWithdrawApplication(
                 merchant(), 20_000L, "R-3", null));
     }
@@ -218,7 +219,7 @@ class MerchantWithdrawChannelLimitTest {
     @DisplayName("单收款人当日已用满 ¥2000，再提应被拒")
     void payeeDailyExceeded_rejected() {
         registerWechatWithLimits(wechatDefaults());
-        when(withdrawMapper.sumAmountByPayeeSince(eq(9L), any())).thenReturn(200_000L);
+        when(payoutAccountService.sumPaidAmountByAccountSince(eq(9L), any())).thenReturn(200_000L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.persistWithdrawApplication(merchant(), 20_000L, "R-4", null));
         assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
@@ -230,7 +231,7 @@ class MerchantWithdrawChannelLimitTest {
     void multipleSmallWithdraws_accumulateForPayeeDaily() {
         registerWechatWithLimits(wechatDefaults());
         // 单笔 180 元三笔 = 540 元，远低于单笔 200，但收款人当日已被别处用掉 1900
-        when(withdrawMapper.sumAmountByPayeeSince(eq(9L), any())).thenReturn(1_900_000L);
+        when(payoutAccountService.sumPaidAmountByAccountSince(eq(9L), any())).thenReturn(1_900_000L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.persistWithdrawApplication(merchant(), 18_000L, "R-5", null));
         assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
@@ -242,7 +243,7 @@ class MerchantWithdrawChannelLimitTest {
     @DisplayName("通道当日总额已用 ¥49900，再提 ¥200 应被拒（差 100 元到 5 万）")
     void channelDailyTotalNearCap_rejected() {
         registerWechatWithLimits(wechatDefaults());
-        when(withdrawMapper.sumAmountByChannelSince(eq(CabinetConstants.PAY_CHANNEL_WECHAT), any()))
+        when(payoutAccountService.sumPaidAmountByChannelSince(eq(CabinetConstants.PAY_CHANNEL_WECHAT), any()))
                 .thenReturn(4_990_000L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.persistWithdrawApplication(merchant(), 20_000L, "R-6", null));
@@ -254,7 +255,7 @@ class MerchantWithdrawChannelLimitTest {
     @DisplayName("通道当日总额未用完时不应被拦（跨商户共享池，别的商户已用 0）")
     void channelDailyTotalUnderCap_passes() {
         registerWechatWithLimits(wechatDefaults());
-        when(withdrawMapper.sumAmountByChannelSince(eq(CabinetConstants.PAY_CHANNEL_WECHAT), any()))
+        when(payoutAccountService.sumPaidAmountByChannelSince(eq(CabinetConstants.PAY_CHANNEL_WECHAT), any()))
                 .thenReturn(0L);
         assertDoesNotThrow(() -> service.persistWithdrawApplication(
                 merchant(), 20_000L, "R-7", null));

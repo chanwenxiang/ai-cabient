@@ -293,9 +293,13 @@ public class SettlementPartialRefundService {
 
         // CB-045 拍板：比例摊口径——oldSubtotal=当次退款前商品原价合计（递推式比例摊下
         // originalAmountCents 已是上次剩余值，直接取行合计自洽，不依赖该字段历史正确性）
-        int oldSubtotal = order.getLines().stream().mapToInt(CabinetOrderLine::getLineAmountCents).sum();
-        List<CabinetOrderLine> remaining = SettlementPartialRefundMath.buildRemainingLines(
-                SettlementPartialRefundMath.mergeLinesBySku(order.getLines()), partition.refundQtyBySku());
+// 🔴 2026-12-10 #10：基数统一取**去重合并后**的行集合（与预估侧 `:479` 同源，铁律 51）。
+        // merge 返回副本、不再污染 order.getLines()；未去重求和与合并求和数值相同（合并本身不丢金额），
+        // 但只有校验/建剩余行/求和共用同一个集合，口径才真正自洽。
+        Map<String, CabinetOrderLine> bySku = SettlementPartialRefundMath.mergeLinesBySku(order.getLines());
+        int oldSubtotal = bySku.values().stream().mapToInt(CabinetOrderLine::getLineAmountCents).sum();
+        List<CabinetOrderLine> remaining =
+                SettlementPartialRefundMath.buildRemainingLines(bySku, partition.refundQtyBySku());
         order.setLines(remaining);
         int newSubtotal = remaining.stream().mapToInt(CabinetOrderLine::getLineAmountCents).sum();
         orderSupport.applyProportionalRefundPayable(order, oldSubtotal, newSubtotal);

@@ -61,6 +61,11 @@ class ReconciliationServiceTest {
                 .thenReturn(0L);
         org.mockito.Mockito.lenient().when(paymentOperationRepository.findRechargeRefundOrderIdsBetween(any(), any(), any()))
                 .thenReturn(List.of());
+        // 2026-12-10 复审 #23：advisory xact lock 改 try 版本（拿不到立刻 409），未桩时 mock 返回 null
+        // 会被判成「已被别的事务持有」⇒ 所有 runDaily 用例 409。
+        org.mockito.Mockito.lenient().when(reconRepository.tryLockDailyRecon(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
     }
 
     @Test

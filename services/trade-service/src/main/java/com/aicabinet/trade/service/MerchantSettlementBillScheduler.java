@@ -3,10 +3,12 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.support.ScheduleZones;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.YearMonth;
+import java.util.List;
 
 /**
  * 商户月度结算单重建调度（CB-020 ②）。
@@ -28,8 +30,17 @@ public class MerchantSettlementBillScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(MerchantSettlementBillScheduler.class);
 
-    private final MerchantSettlementBillService settlementBillService;
+private final MerchantSettlementBillService settlementBillService;
     private final ScheduledTaskService taskService;
+
+    /**
+     * #4（2026-12-10）：本月之外还要向前重算的未确认账期数，默认 3。
+     *
+     * <p>成本随 N 线性上涨（每月一次整月聚合 + 逐商户 upsert），跨月补缴/退款冲正的延迟
+     * 实际集中在 1–2 个月，3 够用。</p>
+     */
+    @Value("${aicabinet.settlement-bill.rebuild-window-months:3}")
+    private int rebuildWindowMonths = 3;
 
     public MerchantSettlementBillScheduler(MerchantSettlementBillService settlementBillService,
                                            ScheduledTaskService taskService) {
@@ -48,12 +59,20 @@ public class MerchantSettlementBillScheduler {
         boolean failed = false;
         String summary = "结算单重建未执行";
         try {
-            YearMonth current = YearMonth.now(ScheduleZones.ZONE);
-            YearMonth previous = current.minusMonths(1);
-            int merchants = settlementBillService.rebuildMonth(previous)
-                    + settlementBillService.rebuildMonth(current);
-            summary = "结算单重建 " + previous + " / " + current + " 共 " + merchants + " 商户";
-            log.info("scheduled settlement bill rebuild completed: {}", summary);
+YearMonth current = YearMonth.now(ScheduleZones.ZONE);
+            // #4（2026-12-10）：窗口不再写死「上月+本月」——按「本月 + 最近 N 个仍有未确认账单的账期」
+            // 逐月重算。滑出窗口的月份若还有 PENDING 单，迟到落账的分账行就永远吸收不进来。
+            List<YearMonth> months = settlementBillService.rebuildWindowMonths(rebuildWindowMonths);
+            int merchants = 0;
+            for (YearMonth month : months) {
+                merchants += settlementBillService.rebuildMonth(month);
+            }
+            // 已确认账期冻结、重建不覆盖 → 用只读重算比对暴露迟到分账，落 ops_exception 由运营走调整单
+            int drift = settlementBillService.detectConfirmedBillDrift(rebuildWindowMonths);
+            summary = "结算单重建 " + months + " 共 " + merchants + " 商户；已确认账期迟到分账差异 "
+                    + drift + " 单";
+            log.info("scheduled settlement bill rebuild completed: {} window-months={}",
+                    summary, rebuildWindowMonths);
         } catch (Exception e) {
             failed = true;
             taskService.finish(SETTLEMENT_BILL, "FAILED", e.getMessage(), start);

@@ -33,9 +33,15 @@ public class PayScoreOrderNotifyService {
 
     private static final Logger log = LoggerFactory.getLogger(PayScoreOrderNotifyService.class);
 
-    /** R20-8：订单终态——收到迟到 DONE 不得回写成 PAID。 */
+/**
+     * R20-8：订单终态——收到迟到 DONE 不得回写成 PAID。
+     *
+     * <p>#18（2026-12-10）：白名单并入 {@code DISPUTED}。争议中的单被迟到 DONE 改写成 PAID 后，
+     * {@code DisputeService} 依赖「非 REFUNDED」的去重判据随即失效，同一笔可再退一次；
+     * 争议态本身也说明金额事实未定，必须人工处置而不是由回调单向推进。</p>
+     */
     private static final java.util.Set<String> TERMINAL_ORDER_STATUS =
-            java.util.Set.of("REFUNDED", "PARTIAL_REFUNDED", "CANCELLED");
+            java.util.Set.of("REFUNDED", "PARTIAL_REFUNDED", "CANCELLED", "DISPUTED");
 
     /**
      * R20-P2-5：**非终态**的欠款类事件。DONE（扣款成功）之后收到这些一律忽略——
@@ -222,9 +228,7 @@ public class PayScoreOrderNotifyService {
             op.setReason("微信支付分扣款到账（回调）");
             paymentOperationMapper.insert(op);
         }
-        order.setStatus("PAID");
-        order.setPayTradeNo(tradeNo);
-        // R21-2（支付分回调审计）：结算收口时该单还是 USER_PAYING（微信尚未扣款），
+// R21-2（支付分回调审计）：结算收口时该单还是 USER_PAYING（微信尚未扣款），
         // finalizePaidSettlement.freezePaidAmount 那时没有 COMPLETED 的 CHARGE 流水，
         // paidAmountCents 留在 0。现在 CHARGE 流水已补插（上方 COMPLETED），必须在这里
         // 冻结毛额，否则日后部分退款时 CommissionBaseCalc.grossCents 因 paidAmountCents==0
@@ -232,15 +236,30 @@ public class PayScoreOrderNotifyService {
         // 直接内联 OrderPaymentService.freezePaidAmount 的等价逻辑：本类不能依赖
         // OrderPaymentService（后者依赖 PayScoreService，会成环），chargedCompletedCents
         // 走已注入的 paymentOperationMapper default 方法，口径与 V384 回填逐字一致。
-        int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId());
-        if (grossCents > order.getPaidAmountCents()) {
-            order.setPaidAmountCents(grossCents);
-        }
-        if (cabinetOrderMapper.updateById(order) == 0) {
+int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId());
+        int frozenPaidCents = Math.max(order.getPaidAmountCents(), grossCents);
+        // #18（2026-12-10）：这里原来是 updateById(order) **整行覆盖**。order 是回调入口
+        // selectById 读出的快照，refunded_cents / total_amount_cents 等由别的链路并发维护 ——
+        // 整行回写会把并发退款刚落库的 refunded_cents 抹回旧值，payment_operation 的 REFUND 行
+        // 与订单列永久分叉（之后按错误基数算下次可退额）。改为只动三列的条件 UPDATE。
+        int moved = cabinetOrderMapper.markPaidFromPayScore(
+                order.getOrderId(), tradeNo, frozenPaidCents, java.time.Instant.now());
+        if (moved == 0) {
+            CabinetOrder fresh = cabinetOrderMapper.selectById(order.getOrderId());
+            if (fresh != null && "PAID".equals(fresh.getStatus())) {
+                // 并发投递已把订单推进为 PAID（业务分支由那次投递执行），本次幂等退出
+                log.info("wechat payscore order already PAID by concurrent delivery order={}",
+                        order.getOrderId());
+                return;
+            }
             // CAS 已把支付分订单推到 DONE；订单却没更新成功时整笔事务必须回滚，
             // 不能确认通知已处理并吞掉 nonce，否则渠道重投也补不齐本地实收状态。
-            throw new IllegalStateException("wechat payscore order PAID update failed: " + order.getOrderId());
+            throw new IllegalStateException("wechat payscore order PAID update failed: " + order.getOrderId()
+                    + " currentStatus=" + (fresh == null ? "null" : fresh.getStatus()));
         }
+        order.setStatus("PAID");
+        order.setPayTradeNo(tradeNo);
+        order.setPaidAmountCents(frozenPaidCents);
         // R20-2（2026-11-13）：分账/商户钱包入账的**实收确认点**就是这里。结算时该单是
         // PENDING（微信异步扣款，钱还没进来），RevenueSplitService 只建分账行不入账；
         // 现在订单已 PAID ⇒ 重进 recordSplit 走「已存在」支补入账（creditIfAbsent 以

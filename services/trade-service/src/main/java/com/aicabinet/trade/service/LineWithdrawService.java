@@ -80,6 +80,18 @@ public class LineWithdrawService {
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final LineWithdrawService self;
 
+    /**
+     * 2026-12-09 复审 #15：线长打款的流出也要登记平台资金池（与商户侧 CB-033 同构）。
+     *
+     * <p>可选注入而不是构造器参数：本类构造器被多处测试直接 {@code new}，加参数会波及全部测试桩。
+     */
+    private PlatformFundService platformFundService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPlatformFundService(PlatformFundService platformFundService) {
+        this.platformFundService = platformFundService;
+    }
+
     private static final String BIZ_LINE_WITHDRAW = "LINE_WITHDRAW";
     public LineWithdrawService(LineWithdrawRequestMapper withdrawMapper,
                                LineManagerMapper managerMapper,
@@ -445,13 +457,24 @@ public class LineWithdrawService {
     public LineWithdrawRequestDto executePayout(long requestId) {
         LineWithdrawRequest paying = self.markPaying(requestId);
         LineManager manager = lineManagerService.requireManager(paying.getManagerId());
-        PayoutAccount account = resolveSnapshotAccount(paying);
+        PayoutAccount account;
+        try {
+            account = resolveSnapshotAccount(paying);
+        } catch (RuntimeException e) {
+            // 2026-12-09 复审 #16：与商户侧同构——前置解析失败必须收敛为标准失败落账，
+            // 不能让异常逃逸把单据留在 PAYING（无合法出口，只能改库释放冻结）。
+            log.error("line withdraw pre-payout resolve failed requestId={}", requestId, e);
+            self.finalizeFromChannel(requestId, false, paying.getPayChannel(), null,
+                    "收款账户信息不可用（解密/快照异常），已解冻，请重新绑定收款账户");
+            return toDto(requireRequest(requestId));
+        }
         // 2026-12-02 口径变更（原 V308 设计「停用不影响历史单，照常打款」，用户拍板改为打款前拦截）：
         // 申请后、审批等待期间账户被停用 ⇒ 不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注），
         // 线长重新申请时可另选账户。此时已 markPaying（条件 UPDATE 独占出款权），finalizeFromChannel
         // 的 finalizeIfPaying 必命中 ⇒ 无重复解冻风险。
         if (account != null && !account.isActive()) {
-            self.finalizeFromChannel(requestId, false, null, null,
+            // 2026-12-09 复审 #12：保留申请时的渠道快照，不要用 null 把 pay_channel 擦成空。
+            self.finalizeFromChannel(requestId, false, paying.getPayChannel(), null,
                     "收款账户已停用，已解冻，请重新申请提现");
             return toDto(requireRequest(requestId));
         }
@@ -518,8 +541,17 @@ public class LineWithdrawService {
 
     @Transactional
     public LineWithdrawRequestDto finalizePayout(long requestId, LineWithdrawPayoutService.PayoutResult result) {
-        self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
+        boolean finalized = self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
                 result.payoutRef(), result.message(), result.channelRejected());
+        // 2026-12-09 复审 #15：打款成功后登记平台资金池流出（与商户侧 CB-033 同构）。
+        // 放在终态落库之后：台账坏了绝不能否认已发生的打款事实（记流水用的是静默版本）。
+        if (finalized && result.success() && platformFundService != null) {
+            LineWithdrawRequest current = requireRequest(requestId);
+            long fee = current.getFeeCents() == null ? 0L : current.getFeeCents();
+            long amount = current.getAmountCents() == null ? 0L : current.getAmountCents();
+            platformFundService.recordLinePayoutQuietly(result.payChannel(),
+                    Math.max(0L, amount - fee), requestId);
+        }
         return toDto(requireRequest(requestId));
     }
 
@@ -721,7 +753,9 @@ public class LineWithdrawService {
         }
         Instant start = LocalDate.now(ZONE).atStartOfDay(ZONE).toInstant();
         long used = withdrawMapper.sumAmountByManagerSince(managerId, start);
-        if (used + amountCents > policy.lineDailyLimitCents()) {
+        // 2026-12-09 复审 #13：0 = 不限制（WithdrawPolicyResolver:24 口径），与商户侧同款守卫
+        long dailyLimit = policy.lineDailyLimitCents();
+        if (dailyLimit > 0 && used + amountCents > dailyLimit) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "超过单日提现限额");
         }
         validateChannelLimits(payeeAccount, amountCents, start);

@@ -233,31 +233,42 @@ public class MerchantFinanceService {
      * 范围口径同结算（BIZ 功能包内的商户），只读最近 200 条。
      */
     @Transactional(readOnly = true)
-    public List<com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto> listFeeLedgers(
+    public com.aicabinet.common.dto.PageResult<com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto> listFeeLedgers(
             Long userId, String status, String feeType) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
-            return List.of();
+            return new com.aicabinet.common.dto.PageResult<>(List.of(), 1, 200, 0);
         }
-        return feeLedgerRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
-                        .<com.aicabinet.trade.domain.MerchantFeeLedger>lambdaQuery()
-                        .in(com.aicabinet.trade.domain.MerchantFeeLedger::getMerchantId, merchantIds)
-                        .eq(status != null && !status.isBlank(),
-                                com.aicabinet.trade.domain.MerchantFeeLedger::getStatus, status)
-                        .eq(feeType != null && !feeType.isBlank(),
-                                com.aicabinet.trade.domain.MerchantFeeLedger::getFeeType, feeType)
-                        .orderByDesc(com.aicabinet.trade.domain.MerchantFeeLedger::getFeeDate)
-                        .orderByDesc(com.aicabinet.trade.domain.MerchantFeeLedger::getLedgerId)
-                        .last("limit 200"))
+        // 2026-12-09 复审 #29：原先只返回 List（硬截断 200 条，前端只能靠 length>=200 猜是否截断）。
+        // 现在带 total：前端可显示「共 N 条 / 仅显示最近 200 条」，恰好 200 条时也不误报。
+        long total = feeLedgerRepository.selectCount(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<com.aicabinet.trade.domain.MerchantFeeLedger>lambdaQuery()
+                .in(com.aicabinet.trade.domain.MerchantFeeLedger::getMerchantId, merchantIds)
+                .eq(status != null && !status.isBlank(),
+                        com.aicabinet.trade.domain.MerchantFeeLedger::getStatus, status)
+                .eq(feeType != null && !feeType.isBlank(),
+                        com.aicabinet.trade.domain.MerchantFeeLedger::getFeeType, feeType));
+        List<com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto> items = feeLedgerRepository.selectList(
+                        com.baomidou.mybatisplus.core.toolkit.Wrappers
+                                .<com.aicabinet.trade.domain.MerchantFeeLedger>lambdaQuery()
+                                .in(com.aicabinet.trade.domain.MerchantFeeLedger::getMerchantId, merchantIds)
+                                .eq(status != null && !status.isBlank(),
+                                        com.aicabinet.trade.domain.MerchantFeeLedger::getStatus, status)
+                                .eq(feeType != null && !feeType.isBlank(),
+                                        com.aicabinet.trade.domain.MerchantFeeLedger::getFeeType, feeType)
+                                .orderByDesc(com.aicabinet.trade.domain.MerchantFeeLedger::getFeeDate)
+                                .orderByDesc(com.aicabinet.trade.domain.MerchantFeeLedger::getLedgerId)
+                                .last("limit 200"))
                 .stream()
                 .map(l -> new com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto(
                         l.getLedgerId(), l.getFeeDate(), l.getFeeType(),
                         l.getAmountCents() == null ? 0L : l.getAmountCents(),
                         l.getStatus(), l.getSettledAt(), l.getRemark()))
                 .toList();
+        return new com.aicabinet.common.dto.PageResult<>(items, 1, 200, total);
     }
 
     /**
@@ -265,37 +276,52 @@ public class MerchantFinanceService {
      * 金额对不上时无从核对。只暴露商户可理解字段，不含运营账号。
      */
     @Transactional(readOnly = true)
-    public List<com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto> listSettlementAdjustments(
+    public com.aicabinet.common.dto.PageResult<com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto> listSettlementAdjustments(
             Long userId, String fromMonth, String toMonth) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
-            return List.of();
+            return new com.aicabinet.common.dto.PageResult<>(List.of(), 1, 200, 0);
         }
         java.time.LocalDate from = parseMonthOrNull(fromMonth);
         java.time.LocalDate to = parseMonthOrNull(toMonth);
-        return settlementBillAdjustmentRepository.selectList(
-                        com.baomidou.mybatisplus.core.toolkit.Wrappers
-                                .<com.aicabinet.trade.domain.MerchantSettlementBillAdjustment>lambdaQuery()
-                                .in(com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getMerchantId,
-                                        merchantIds)
-                                .ge(from != null,
-                                        com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getPeriodMonth,
-                                        from)
-                                .le(to != null,
-                                        com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getPeriodMonth,
-                                        to)
-                                .orderByDesc(
-                                        com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getCreatedAt)
-                                .last("limit 200"))
-                .stream()
-                .map(a -> new com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto(
-                        a.getAdjustmentNo(), a.getBillNo(), a.getPeriodMonth(), a.getSourceType(),
-                        a.getMerchantDeltaCents(), a.getReason(), a.getStatus(),
-                        a.getCreatedAt(), a.getReviewedAt(), a.getReviewRemark()))
-                .toList();
+        // 2026-12-09 复审 #29：同费用明细——返回 total，前端才能区分「恰好 200 条」与「被截断」。
+        long total = settlementBillAdjustmentRepository.selectCount(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers
+                        .<com.aicabinet.trade.domain.MerchantSettlementBillAdjustment>lambdaQuery()
+                        .in(com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getMerchantId,
+                                merchantIds)
+                        .ge(from != null,
+                                com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getPeriodMonth,
+                                from)
+                        .le(to != null,
+                                com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getPeriodMonth,
+                                to));
+        List<com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto> items =
+                settlementBillAdjustmentRepository.selectList(
+                                com.baomidou.mybatisplus.core.toolkit.Wrappers
+                                        .<com.aicabinet.trade.domain.MerchantSettlementBillAdjustment>lambdaQuery()
+                                        .in(com.aicabinet.trade.domain.MerchantSettlementBillAdjustment::getMerchantId,
+                                                merchantIds)
+                                        .ge(from != null,
+                                                com.aicabinet.trade.domain.MerchantSettlementBillAdjustment
+                                                        ::getPeriodMonth, from)
+                                        .le(to != null,
+                                                com.aicabinet.trade.domain.MerchantSettlementBillAdjustment
+                                                        ::getPeriodMonth, to)
+                                        .orderByDesc(
+                                                com.aicabinet.trade.domain.MerchantSettlementBillAdjustment
+                                                        ::getCreatedAt)
+                                        .last("limit 200"))
+                        .stream()
+                        .map(a -> new com.aicabinet.trade.api.dto.MerchantSettlementAdjustmentItemDto(
+                                a.getAdjustmentNo(), a.getBillNo(), a.getPeriodMonth(), a.getSourceType(),
+                                a.getMerchantDeltaCents(), a.getReason(), a.getStatus(),
+                                a.getCreatedAt(), a.getReviewedAt(), a.getReviewRemark()))
+                        .toList();
+        return new com.aicabinet.common.dto.PageResult<>(items, 1, 200, total);
     }
 
     /** 月份入参容错：接受 yyyy-MM 或 yyyy-MM-dd，非法返回 null（= 不过滤）。 */

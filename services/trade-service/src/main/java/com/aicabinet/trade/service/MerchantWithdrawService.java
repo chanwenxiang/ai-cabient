@@ -723,7 +723,18 @@ public class MerchantWithdrawService {
             }
         }
         MerchantWithdrawRequest paying = self.markPaying(requestId);
-        PayoutAccount account = resolveSnapshotAccount(paying);
+        PayoutAccount account;
+        try {
+            account = resolveSnapshotAccount(paying);
+        } catch (RuntimeException e) {
+            // 2026-12-09 复审 #16：解密失败 / 快照账户缺失属于「确定未出款」的前置阶段异常。
+            // 原实现让它逃逸为 500，单据停在 PAYING（已提交），而 cancelFailed 只认 FAILED，
+            // 于是只能改库释放冻结。这里收敛为标准失败落账（FAILED + 解冻 + 备注）。
+            log.error("merchant withdraw pre-payout resolve failed requestId={}", requestId, e);
+            self.finalizeFromChannel(requestId, false, null,
+                    "收款账户信息不可用（解密/快照异常），已解冻，请重新绑定收款账户");
+            return toDto(requireRequest(requestId));
+        }
         // 2026-12-02 口径变更（原 V308 设计「停用不影响历史单，照常打款」，用户拍板改为打款前拦截，
         // 与线长链同构）：停用账户不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注）。
         if (account != null && !account.isActive()) {
@@ -972,6 +983,11 @@ public class MerchantWithdrawService {
             request.setLastPayoutBlockReason(null);
             int finalized = withdrawMapper.finalizeIfPaying(requestId, "PAID", now,
                     result.payoutRef(), trim(result.message()));
+            if (finalized > 0) {
+                // 2026-12-09 复审 #12：渠道列单独补写（条件 UPDATE、幂等）。
+                // 不把 payChannel 塞进 finalizeIfPaying 签名——那样会波及全部打款测试桩。
+                withdrawMapper.markPayChannel(requestId, result.payChannel());
+            }
             if (finalized == 0) {
                 log.info("sync payout finalize lost race: requestId={}, target=PAID", requestId);
                 return toDto(requireRequest(requestId));
@@ -1400,7 +1416,11 @@ public class MerchantWithdrawService {
         }
         Instant start = LocalDate.now(ZONE).atStartOfDay(ZONE).toInstant();
         long used = withdrawMapper.sumAmountByMerchantSince(merchantId, start);
-        if (used + amountCents > policy.merchantDailyLimitCents()) {
+        // 2026-12-09 复审 #13：0 = 不限制（WithdrawPolicyResolver:24 口径）。
+        // 缺 > 0 守卫时，运营按提示把日限额填 0 反而会把该侧提现全部禁掉；
+        // 单笔上限有同款守卫，日限额此前漏了。
+        long dailyLimit = policy.merchantDailyLimitCents();
+        if (dailyLimit > 0 && used + amountCents > dailyLimit) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "超过单日提现限额");
         }
         validateChannelLimits(payeeAccount, amountCents, start);
@@ -1443,7 +1463,9 @@ public class MerchantWithdrawService {
                             + " 元（渠道额度限制，超出请分次提现或改用其它通道）");
         }
         if (limits.hasPerPayeeDailyLimit() && payeeAccount.getAccountId() != null) {
-            long payeeUsed = withdrawMapper.sumAmountByPayeeSince(payeeAccount.getAccountId(), dayStart);
+            // 2026-12-09 复审 #2：单收款人单日额度必须跨主体（商户单 + 线长单），
+            // 同一 openid 既收货款又收佣金时，只查商户表会各算一半、超额被渠道拒。
+            long payeeUsed = payoutAccountService.sumPaidAmountByAccountSince(payeeAccount.getAccountId(), dayStart);
             if (payeeUsed + amountCents > limits.perPayeeDailyCents()) {
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         "该收款账户今日已提现 " + yuan(payeeUsed) + " 元，"
@@ -1452,7 +1474,9 @@ public class MerchantWithdrawService {
             }
         }
         if (limits.hasDailyTotalLimit()) {
-            long channelUsed = withdrawMapper.sumAmountByChannelSince(payeeAccount.getChannel(), dayStart);
+            // 2026-12-09 复审 #1：必须走联合方法（商户单 + 线长单）。
+            // 微信 ¥5 万/日 限的是整个商户号共享池，只查商户表等于把池子算小一半。
+            long channelUsed = payoutAccountService.sumPaidAmountByChannelSince(payeeAccount.getChannel(), dayStart);
             if (channelUsed + amountCents > limits.dailyTotalCents()) {
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         channel.channel() + " 今日额度已用尽（已用 " + yuan(channelUsed) + " 元 / 上限 "

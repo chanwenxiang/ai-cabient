@@ -222,7 +222,10 @@ public class RevenueSplitService {
         // （冻结毛额−refunded）。此前用 totalAmountCents：金额退不改写 total ⇒ 部分退后
         // 分账不冲减（原 1000 退 700 仍按 1000 拆分）；按行退又会把冻结值再减一遍 total。
         long gross = CommissionBaseCalc.netCents(order);
-        long platform = gross * resolvePlatformRateBps(merchant) / 10_000L;
+        // 2026-12-10 复审 #3 方案 A：算的时候就把本次用的费率记下来，落到 rate_bps。
+        // 「配置优先」不变（新行仍按当前配置算），但之后退款/改单一律只认本行费率。
+        int rateBps = resolvePlatformRateBps(merchant);
+        long platform = gross * rateBps / 10_000L;
         long merchantShare = gross - platform;
 
         OrderRevenueSplit split = new OrderRevenueSplit();
@@ -233,6 +236,8 @@ public class RevenueSplitService {
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
+        // 2026-12-10 复审 #3 方案 A：本行费率快照（退款/改单/补结重算的唯一依据）
+        split.setRateBps(rateBps);
         split.setSettleAfter(LocalDate.now().plusDays(1));
         split.setSettlementBatchNo(BizIds.nextNumeric());
         if (platform <= 0 || merchant.getWechatReceiverId() == null || merchant.getWechatReceiverId().isBlank()) {
@@ -467,7 +472,8 @@ public class RevenueSplitService {
             log.warn("skip split resync (partial refund): merchant missing or inactive {}", split.getMerchantId());
             return;
         }
-        int rateBps = resolvePlatformRateBps(merchant);
+        // 2026-12-10 复审 #3 方案 A：重算用**本行快照费率**，不读当前配置。
+        int rateBps = split.getRateBps() != null ? split.getRateBps() : resolvePlatformRateBps(merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -490,6 +496,8 @@ public class RevenueSplitService {
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
+        // 2026-12-10 复审 #3 方案 A：把本次实际用的费率写回本行（迁移前的 null 行在此固定下来）
+        split.setRateBps(rateBps);
         if (gross <= 0) {
             split.setStatus(VOIDED);
             split.setFailureReason("全额退款后分账作废");
@@ -520,7 +528,8 @@ public class RevenueSplitService {
             log.warn("skip split resync (increase): merchant missing or inactive {}", split.getMerchantId());
             return;
         }
-        int rateBps = resolvePlatformRateBps(merchant);
+        // 2026-12-10 复审 #3 方案 A：同部分退款路径——只认本行快照费率。
+        int rateBps = split.getRateBps() != null ? split.getRateBps() : resolvePlatformRateBps(merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -537,6 +546,8 @@ public class RevenueSplitService {
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
+        // 2026-12-10 复审 #3 方案 A：费率快照随重算一起固化
+        split.setRateBps(rateBps);
         split.setFailureReason("改单增额后分账金额已重算，需人工补分账");
         splitRepository.save(split);
         profitSharingAlertService.sendManualSupplementRequired(split, oldMerchantCents, merchantShare);
@@ -786,7 +797,9 @@ public class RevenueSplitService {
             log.warn("skip split resync (local): merchant missing or inactive {}", split.getMerchantId());
             return;
         }
-        int rateBps = resolvePlatformRateBps(merchant);
+        // 2026-12-10 复审 #3 方案 A：三条重算路径（部分退款 / 改单增额 / 本地重算）统一只认
+        // 本行快照 rate_bps；null 仅在迁移前未回填的行上出现，回落当前配置并随即写回。
+        int rateBps = split.getRateBps() != null ? split.getRateBps() : resolvePlatformRateBps(merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -810,6 +823,8 @@ public class RevenueSplitService {
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
+        // 2026-12-10 复审 #3 方案 A：费率快照随重算一起固化（迁移前 null 行在此定型）
+        split.setRateBps(rateBps);
         if (gross <= 0) {
             split.setStatus(VOIDED);
         } else if (convertedToLedgerOnly) {

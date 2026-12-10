@@ -41,11 +41,15 @@
            CAST(COALESCE(SUM(s.gross_cents), 0) AS bigint) AS c2,
            CAST(COALESCE(SUM(s.platform_cents), 0) AS bigint) AS c3,
            CAST(COALESCE(SUM(s.merchant_cents), 0) AS bigint) AS c4,
-           CAST(COALESCE(SUM(CASE WHEN s.status = 'SUCCESS' THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c5,
-           <!-- 审计 §14#102：c6「待结算金额」显式排除冲正态 VOIDED/REVERSED（原 <> 'SUCCESS'
-                会把全额退款冲正的 486 分混进待结算，与 c7 失败笔数互验不上）；
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('SUCCESS', 'SETTLED', 'LEDGER_ONLY') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c5,
+           <!-- 审计 §14#102 + 2026-12-09 复审 #8：#c6「待结算金额」改正向枚举
+                PENDING_SETTLE = PENDING / ACCRUED / WECHAT_SUBMITTED / SUBMITTED，
+                与 com.aicabinet.trade.domain.RevenueSplitStatuses.PENDING_SETTLE 同源。
+                原负向写法（<> 'SUCCESS' 且 NOT IN (VOIDED, REVERSED)）会把 WECHAT_FAILED / FAILED
+                的金额也算进待结算 —— 同一笔钱既进「待结算金额」又进 c7「失败笔数」，
+                待结算虚高且这笔钱永不到账。
                 gross/platform/merchant 全量列保持发生额口径，金额不清零（MA-487）。 -->
-           CAST(COALESCE(SUM(CASE WHEN s.status &lt;&gt; 'SUCCESS' AND s.status NOT IN ('VOIDED', 'REVERSED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c6,
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('PENDING', 'ACCRUED', 'WECHAT_SUBMITTED', 'SUBMITTED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c6,
            CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c7
     FROM order_revenue_split s
     WHERE s.merchant_id IN
@@ -65,9 +69,10 @@
            CAST(COALESCE(SUM(s.gross_cents), 0) AS bigint) AS c5,
            CAST(COALESCE(SUM(s.platform_cents), 0) AS bigint) AS c6,
            CAST(COALESCE(SUM(s.merchant_cents), 0) AS bigint) AS c7,
-           CAST(COALESCE(SUM(CASE WHEN s.status = 'SUCCESS' THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c8,
-           <!-- 审计 §14#102：c9 同 c6（§selectAggregateDailyByMerchants 注释），排除 VOIDED/REVERSED。 -->
-           CAST(COALESCE(SUM(CASE WHEN s.status &lt;&gt; 'SUCCESS' AND s.status NOT IN ('VOIDED', 'REVERSED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c9,
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('SUCCESS', 'SETTLED', 'LEDGER_ONLY') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c8,
+           <!-- 审计 §14#102 + 2026-12-09 复审 #8：c9 同 c6（§selectAggregateDailyByMerchants 注释），
+                改正向枚举 PENDING_SETTLE，失败态不再混入待结算。 -->
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('PENDING', 'ACCRUED', 'WECHAT_SUBMITTED', 'SUBMITTED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c9,
            CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c10,
            <!-- CB-098 展示口径：VOIDED/REVERSED 计数——全冲正批次应展示「已冲正」而非 SETTLED
                 （2026-12-08 真机退款验收发现：已退款 ¥3 单的批次仍显示 SETTLED，误导商户）。 -->

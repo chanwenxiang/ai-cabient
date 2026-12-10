@@ -58,11 +58,33 @@ public interface MerchantSettlementBillMapper extends BaseTradeMapper<MerchantSe
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        return selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+return selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
                 .in(MerchantSettlementBill::getMerchantId, merchantIds)
                 .ge(MerchantSettlementBill::getPeriodMonth, fromMonthIncl)
                 .lt(MerchantSettlementBill::getPeriodMonth, toMonthExcl)
                 .orderByDesc(MerchantSettlementBill::getPeriodMonth)
+                .orderByAsc(MerchantSettlementBill::getMerchantId));
+    }
+
+    /**
+     * 该账期是否还有未确认（{@code PENDING}）账单（#4，2026-12-10）。
+     *
+     * <p>重建窗口不再写死「上月+本月」：只要某历史账期还有未确认单，它就仍需每日重算
+     * —— 否则该月滑出窗口后，迟到落账的 split（延迟插入或 PENDING→MERCHANT_CREDITED 的状态变更）
+     * 再也不会被吸收，{@code settled_cents} 永久停在旧值、{@code pending_cents} 永久虚高。</p>
+     */
+    default boolean existsUnconfirmedByPeriod(LocalDate periodMonth) {
+        Long pending = selectCount(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getPeriodMonth, periodMonth)
+                .ne(MerchantSettlementBill::getStatus, "CONFIRMED"));
+        return pending != null && pending > 0;
+    }
+
+    /** 该账期已确认（{@code CONFIRMED}）的账单；重建不覆盖它们，只用于迟到分账漂移检测（#4）。 */
+    default List<MerchantSettlementBill> listConfirmedByPeriod(LocalDate periodMonth) {
+        return selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getPeriodMonth, periodMonth)
+                .eq(MerchantSettlementBill::getStatus, "CONFIRMED")
                 .orderByAsc(MerchantSettlementBill::getMerchantId));
     }
 }

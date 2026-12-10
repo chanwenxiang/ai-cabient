@@ -39,7 +39,7 @@ public final class AlipayBillCsvParser {
         if (data.length >= 2 && data[0] == 'P' && data[1] == 'K') {
             return parseZip(data, billDate);
         }
-        return parseCsv(new String(data, StandardCharsets.UTF_8), billDate);
+        return parseCsvBytes(data, billDate);
     }
 
     static List<PlatformBillLine> parseZip(byte[] zipBytes, LocalDate billDate) {
@@ -55,8 +55,8 @@ public final class AlipayBillCsvParser {
                 String name = entry.getName() == null ? "" : entry.getName().replace('\\', '/');
                 if (!name.contains("..") && !name.startsWith("/") && !entry.isDirectory()
                         && name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
-                    byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
-                    all.addAll(parseCsv(new String(csvBytes, StandardCharsets.UTF_8), billDate));
+byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
+                    all.addAll(parseCsvBytes(csvBytes, billDate));
                 }
             }
         } catch (IllegalStateException e) {
@@ -82,25 +82,78 @@ public final class AlipayBillCsvParser {
         return out.toByteArray();
     }
 
+/** 支付宝对账单常见编码：新版 UTF-8，历史文件 GBK（中文表头在 UTF-8 下不可读）。 */
+    private static final java.nio.charset.Charset GBK = java.nio.charset.Charset.forName("GBK");
+
     public static List<PlatformBillLine> parseCsv(String csv, LocalDate billDate) {
+        return parseCsv(csv, billDate, "UTF-8");
+    }
+
+    static List<PlatformBillLine> parseCsv(String csv, LocalDate billDate, String encoding) {
         String[] lines = csv.replace("\uFEFF", "").split("\n");
         CsvHeader header = locateHeader(lines);
         if (header == null) {
+            // 表头认不出：整份账单会被当成空账单，与「当天无流水」不可区分（#25 假绿根因）
+            log.warn("alipay bill header not found encoding={} lines={}", encoding, lines.length);
             return new ArrayList<>();
         }
         ZoneId zone = ZONE;
         List<PlatformBillLine> result = new ArrayList<>();
+        int dataRows = 0;
+        int skipped = 0;
+        int failed = 0;
         for (int i = header.headerIdx() + 1; i < lines.length; i++) {
             String line = lines[i].trim();
             if (line.isEmpty() || line.startsWith("#")) {
                 continue;
             }
-            PlatformBillLine parsed = parseDataLine(line, header, billDate, zone);
-            if (parsed != null) {
-                result.add(parsed);
+            dataRows++;
+            try {
+                PlatformBillLine parsed = parseDataLine(line, header, billDate, i + 1);
+                if (parsed == null) {
+                    skipped++;
+                } else {
+                    result.add(parsed);
+                }
+            } catch (RuntimeException e) {
+                failed++;
+                log.warn("skip alipay bill line #{}: {}", i + 1, e.toString());
             }
         }
+        if (failed > 0) {
+            log.warn("alipay bill parse finished with failures encoding={} date={} rows={} parsed={} skipped={} failed={}",
+                    encoding, billDate, dataRows, result.size(), skipped, failed);
+        } else {
+            log.info("alipay bill parsed encoding={} date={} rows={} parsed={} skipped={}",
+                    encoding, billDate, dataRows, result.size(), skipped);
+        }
         return result;
+    }
+
+    /**
+     * #25（2026-12-10）：按 UTF-8 解析，表头认不出时回退 GBK。
+     *
+     * <p>只有「UTF-8 下连表头都找不到」才回退——正常 UTF-8 账单（含零交易日）不会二次解析。
+     * 两种编码都认不出表头时记 WARN（账单格式变更/文件损坏），不冒充空账单继续对账。</p>
+     */
+    private static List<PlatformBillLine> parseCsvBytes(byte[] data, LocalDate billDate) {
+        String utf8Csv = new String(data, StandardCharsets.UTF_8);
+        List<PlatformBillLine> utf8Lines = parseCsv(utf8Csv, billDate, "UTF-8");
+        if (!utf8Lines.isEmpty() || hasHeader(utf8Csv)) {
+            return utf8Lines;
+        }
+        String gbkCsv = new String(data, GBK);
+        if (!hasHeader(gbkCsv)) {
+            log.warn("alipay bill header unrecognized in UTF-8 and GBK date={} bytes={}", billDate, data.length);
+            return utf8Lines;
+        }
+        List<PlatformBillLine> gbkLines = parseCsv(gbkCsv, billDate, "GBK");
+        log.warn("alipay bill decoded as GBK date={} lines={}", billDate, gbkLines.size());
+        return gbkLines;
+    }
+
+    private static boolean hasHeader(String csv) {
+        return locateHeader(csv.replace("\uFEFF", "").split("\n")) != null;
     }
 
     private static CsvHeader locateHeader(String[] lines) {
@@ -143,32 +196,28 @@ public final class AlipayBillCsvParser {
         return new CsvHeader(headerIdx, platformCol, merchantCol, amountCol, finishCol);
     }
 
-    private static PlatformBillLine parseDataLine(String line, CsvHeader header, LocalDate billDate, ZoneId zone) {
+private static PlatformBillLine parseDataLine(String line, CsvHeader header, LocalDate billDate, int lineNo) {
         String[] cols = line.split(",", -1);
         if (cols.length <= header.merchantCol()) {
+            throw new IllegalArgumentException("列数不足：cols=" + cols.length + " merchantCol="
+                    + header.merchantCol() + " lineNo=" + lineNo);
+        }
+        String merchantOrderNo = cols[header.merchantCol()].trim();
+        if (merchantOrderNo.isEmpty()) {
             return null;
         }
-        try {
-            String merchantOrderNo = cols[header.merchantCol()].trim();
-            if (merchantOrderNo.isEmpty()) {
-                return null;
-            }
-            String platformTradeNo = header.platformCol() >= 0 && cols.length > header.platformCol()
-                    ? cols[header.platformCol()].trim()
-                    : merchantOrderNo;
-            long amountCents = parseYuan(header.amountCol() >= 0 && cols.length > header.amountCol()
-                    ? cols[header.amountCol()].trim()
-                    : "0");
-            Instant tradeTime = resolveTradeTime(cols, header.finishCol(), billDate, zone);
-            // CB-020③：支付宝账单手续费列未映射（表头动态），置 null 走估算兜底；接入时在此补列位
-            return new PlatformBillLine(
-                    platformTradeNo, merchantOrderNo, amountCents, tradeTime, "ALIPAY", null,
-                    PlatformBillLine.jsonRawDetail(line)
-            );
-        } catch (Exception e) {
-            log.debug("skip alipay bill line: {}", line);
-            return null;
-        }
+        String platformTradeNo = header.platformCol() >= 0 && cols.length > header.platformCol()
+                ? cols[header.platformCol()].trim()
+                : merchantOrderNo;
+        long amountCents = parseYuan(header.amountCol() >= 0 && cols.length > header.amountCol()
+                ? cols[header.amountCol()].trim()
+                : "0");
+        Instant tradeTime = resolveTradeTime(cols, header.finishCol(), billDate, ZONE);
+        // CB-020③：支付宝账单手续费列未映射（表头动态），置 null 走估算兜底；接入时在此补列位
+        return new PlatformBillLine(
+                platformTradeNo, merchantOrderNo, amountCents, tradeTime, "ALIPAY", null,
+                PlatformBillLine.jsonRawDetail(line)
+        );
     }
 
     private static Instant resolveTradeTime(String[] cols, int finishCol, LocalDate billDate, ZoneId zone) {

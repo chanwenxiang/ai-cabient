@@ -29,6 +29,34 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     int backfillPaymentOperationIdIfAbsent(@Param("orderId") String orderId, @Param("operationId") String operationId);
 
     /**
+     * 支付分 DONE 回调把订单推进为已支付（#18，2026-12-10）。
+     *
+     * <p>🔴 只动三列：{@code status / pay_trade_no / paid_amount_cents}。原来是
+     * {@code updateById(order)} 整行覆盖 —— 实体是回调入口 {@code selectById} 读出的快照，
+     * {@code refunded_cents}、{@code total_amount_cents} 等由其它链路并发维护，整行回写会把
+     * 并发退款刚落库的 {@code refunded_cents} 抹回旧值，{@code payment_operation} 的 REFUND 行
+     * 与订单列永久分叉（之后按错误基数算下次可退额）。
+     *
+     * <p>条件 {@code status NOT IN ('PAID', 终态...)}：已支付/终态一律不覆盖，0 行由调用方重读判定
+     * （并发投递已推进 ⇒ 幂等退出；否则抛错回滚让渠道重投）。{@code GREATEST} 保证毛额只增不减。</p>
+     *
+     * @return 1=本次推进成功；0=状态已 PAID 或已进终态（调用方必须重读确认）
+     */
+    @Update("""
+        UPDATE cabinet_order
+        SET status = 'PAID',
+            pay_trade_no = #{tradeNo},
+            paid_amount_cents = GREATEST(COALESCE(paid_amount_cents, 0), #{paidAmountCents}),
+            updated_at = #{updatedAt}
+        WHERE order_id = #{orderId}
+          AND status NOT IN ('PAID', 'REFUNDED', 'PARTIAL_REFUNDED', 'CANCELLED', 'DISPUTED')
+        """)
+    int markPaidFromPayScore(@Param("orderId") String orderId,
+                             @Param("tradeNo") String tradeNo,
+                             @Param("paidAmountCents") int paidAmountCents,
+                             @Param("updatedAt") Instant updatedAt);
+
+    /**
      * MA-067：显式把订单的券字段摘干净。MP 的 {@code updateById} **跳过 null 字段**，
      * 所以 {@code order.setCouponId(null) + save()} 对**已 insert 过**的订单根本落不到库
      * （2026-11-02 活栈实测：扣款失败转 PENDING 的单仍挂着 coupon_id，而那张券在

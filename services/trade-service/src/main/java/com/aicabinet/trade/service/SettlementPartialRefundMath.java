@@ -46,19 +46,52 @@ public final class SettlementPartialRefundMath {
         return copy;
     }
 
+/**
+     * 按 SKU 合并在同一 SKU 上的多行（同一订单可能因货道/批次不同产出两行）。
+     *
+     * <p>🔴 2026-12-10 #10：返回的合并行必须是**副本**。原实现直接把入参 list 里的对象
+     * {@code setQuantity/setLineAmountCents}（merge lambda 的 {@code a} 就是首个源行），于是
+     * {@code order.getLines()} 被就地污染 —— 之后任何对源列表的求和都会把首个同 SKU 行算成
+     * 合并后的总量、后续行照原样，合计偏大（同 SKU 两行 100/200 求和成 500 而非 300）。
+     * 写侧 {@code SettlementPartialRefundService} 的 oldSubtotal 曾只因为「求和早于 merge」
+     * 而侥幸正确，任何顺序调整即静默错。</p>
+     *
+     * <p>合并时同步累加 {@code activityDiscountCents}：行级活动留档必须跟着数量走，
+     * {@link #buildRemainingLines} 的缩放基数就是合并后的行，漏累加会让剩余行留档偏小。</p>
+     */
     public static Map<String, CabinetOrderLine> mergeLinesBySku(List<CabinetOrderLine> lines) {
         Map<String, CabinetOrderLine> bySku = new LinkedHashMap<>();
         for (CabinetOrderLine line : lines) {
             if (line.getSkuId() == null) {
                 continue;
             }
-            bySku.merge(line.getSkuId(), line, (a, b) -> {
-                a.setQuantity(a.getQuantity() + b.getQuantity());
-                a.setLineAmountCents(a.getLineAmountCents() + b.getLineAmountCents());
-                return a;
-            });
+            bySku.merge(line.getSkuId(), copyLine(line), SettlementPartialRefundMath::mergeInto);
         }
         return bySku;
+    }
+
+    private static CabinetOrderLine mergeInto(CabinetOrderLine a, CabinetOrderLine b) {
+        a.setQuantity(a.getQuantity() + b.getQuantity());
+        a.setLineAmountCents(a.getLineAmountCents() + b.getLineAmountCents());
+        a.setActivityDiscountCents(a.getActivityDiscountCents() + b.getActivityDiscountCents());
+        return a;
+    }
+
+    /** 行级浅拷贝：合并与预估都不得改写持久化实体上挂着的对象。 */
+    static CabinetOrderLine copyLine(CabinetOrderLine line) {
+        CabinetOrderLine l = new CabinetOrderLine();
+        l.setSkuId(line.getSkuId());
+        l.setSkuName(line.getSkuName());
+        l.setQuantity(line.getQuantity());
+        l.setUnitPriceCents(line.getUnitPriceCents());
+        l.setLineAmountCents(line.getLineAmountCents());
+        l.setBatchNo(line.getBatchNo());
+        l.setSlotId(line.getSlotId());
+        l.setUnitCostCents(line.getUnitCostCents());
+        l.setConfidence(line.getConfidence());
+        l.setActivityId(line.getActivityId());
+        l.setActivityDiscountCents(line.getActivityDiscountCents());
+        return l;
     }
 
     public static Map<String, Integer> validatePartialRefundQuantities(

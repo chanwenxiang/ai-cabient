@@ -41,7 +41,9 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
         return update(null, Wrappers.<LineWithdrawRequest>lambdaUpdate()
                 .set(LineWithdrawRequest::getStatus, toStatus)
                 .set(LineWithdrawRequest::getUpdatedAt, now)
-                .set(LineWithdrawRequest::getPayChannel, payChannel)
+                // 2026-12-09 复审 #12：只在拿到渠道时覆盖。原实现无条件 set，
+                // 失败分支传 null 会把申请时快照的渠道擦掉，运营台与按渠道统计出现空值。
+                .set(payChannel != null, LineWithdrawRequest::getPayChannel, payChannel)
                 .set(LineWithdrawRequest::getPayoutRef, payoutRef)
                 .set(LineWithdrawRequest::getPayoutMessage, payoutMessage)
                 .set("PAID".equals(toStatus), LineWithdrawRequest::getPaidAt, now)
@@ -129,6 +131,32 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
             if (row.getAmountCents() != null) {
                 sum += row.getAmountCents();
             }
+        }
+        return sum;
+    }
+
+    /**
+     * 2026-12-09 复审 #15：线长侧「已过审未付清」在途净额（分）。
+     *
+     * <p>口径必须与 {@link MerchantWithdrawRequestMapper#sumNetPendingByChannel} 完全一致
+     * （仅 APPROVED + PAYING；净额 = 金额 − 手续费）。否则平台资金池的「在途待付」会只算商户侧，
+     * 线长出款在渠道里扣了钱、台账却不知道 ⇒ 备付校验放行、渠道 NOT_ENOUGH。
+     */
+    default long sumNetPendingByChannel(String channel, Long excludeRequestId) {
+        if (channel == null) {
+            return 0L;
+        }
+        List<LineWithdrawRequest> rows = selectList(Wrappers.<LineWithdrawRequest>lambdaQuery()
+                .eq(LineWithdrawRequest::getPayChannel, channel)
+                .in(LineWithdrawRequest::getStatus, "APPROVED", "PAYING")
+                .ne(excludeRequestId != null, LineWithdrawRequest::getRequestId, excludeRequestId));
+        long sum = 0L;
+        for (LineWithdrawRequest row : rows) {
+            if (row.getAmountCents() == null) {
+                continue;
+            }
+            long fee = row.getFeeCents() == null ? 0L : row.getFeeCents();
+            sum += Math.max(0L, row.getAmountCents() - fee);
         }
         return sum;
     }

@@ -782,11 +782,14 @@ public class PaymentService {
                         return toDto(rechargeOrderRepository.findById(orderId).orElse(debit.order()));
                     }
                     if (probe == SliceRefundProbe.NOT_FOUND) {
-                        recordRechargeRefundOperation(debit.order(), debit.refundCents(), PayChannels.WECHAT,
+                        PaymentOperation refundOp = recordRechargeRefundOperation(debit.order(), debit.refundCents(),
+                                PayChannels.WECHAT,
                                 rechargeRefundIdempotencyKey(orderId, debit.refundCents(), context.outRefundNo()),
                                 context.outRefundNo(), reason, "REFUND_FAILED",
                                 RefundResumeService.rechargeContextJson(context));
-                        self.compensateRechargeRefundDebit(orderId, debit.refundCents(), debit.bonusRevokedCents(), reason);
+                        // 与查单器同一 opRef 口径：本 op 稍后被扫到再走一次 confirm 时键相同 ⇒ 不重复回补。
+                        self.compensateRechargeRefundDebit(orderId, debit.refundCents(), debit.bonusRevokedCents(),
+                                reason, "op:" + refundOp.getOperationId());
                         throw e;
                     }
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -1062,7 +1065,9 @@ public class PaymentService {
             if (success) {
                 finalizeChannelPartialRefund(order.getOrderId(), current.getAmountCents());
             } else if (compensateLocalDebit) {
-                compensateRechargeRefundDebit(order.getOrderId(), current.getAmountCents(), 0, nextReason);
+                // 老流水（无 refund_context_json）没有任何「已回补」标记，只能靠 opRef 保证重复推进幂等。
+                compensateRechargeRefundDebit(order.getOrderId(), current.getAmountCents(), 0, nextReason,
+                        "op:" + current.getOperationId());
             }
             return true;
         }
@@ -1078,7 +1083,7 @@ public class PaymentService {
                 markRechargeRefundClosed(order.getOrderId());
             }
         } else if (compensateLocalDebit) {
-            applyRechargeRefundCompensation(order, context);
+            applyRechargeRefundCompensation(order, context, current);
         }
         RefundResumeService.RechargeRefundContext updated = RefundResumeService.withRechargeLocalStatus(
                 context, nextLocalStatus);
@@ -1090,9 +1095,13 @@ public class PaymentService {
     }
 
     private void applyRechargeRefundCompensation(RechargeOrder order,
-                                                 RefundResumeService.RechargeRefundContext context) {
+                                                 RefundResumeService.RechargeRefundContext context,
+                                                 PaymentOperation current) {
+        // opRef 与「无 context 老流水」分支同一口径：绑定本 op，重复推进不再重复回补。
+        // localStatus CAS 已能挡住本路径的重复，这里用 opRef 是双保险 —— 也覆盖
+        // refundRecharge 已先补一次、随后查单器再走本路径的「跨入口重复」。
         compensateRechargeRefundDebit(order.getOrderId(), context.amountCents(),
-                context.bonusRevokedCents(), context.reason());
+                context.bonusRevokedCents(), context.reason(), "op:" + current.getOperationId());
     }
 
     /** 切片/整单下游收尾后标 DONE；CAS 失败保留 CHANNEL_* 供下一轮查单补跑。 */
@@ -1248,7 +1257,54 @@ public class PaymentService {
      * {@code MockPlatformBillProvider.rechargeOrderIdFromIdempotency} 解析回订单号（对账不断链）。
      */
     static String rechargeRefundDebitIdempotencyKey(String orderId, int refundCents, String refundNo) {
-        return "RECHARGE-REFUND:" + orderId + ":" + refundCents + ":" + refundNo + ":DEBIT";
+        return rechargeRefundDebitIdempotencyKey(orderId, refundCents, refundNo, 1);
+    }
+
+    /**
+     * #5（2026-12-10）：退款轮次化 —— 键里带 {@code A{attempt}}。
+     *
+     * <p>原实现「同单 + 同额 + 同单号」在反复退款时逐字撞键：首次扣款 → 渠道未受理
+     * （{@code NOT_FOUND} 分支）→ 回补余额但**不动 refunded_cents** → 运营再点退款，键与首次相同 ⇒
+     * {@code BalanceLedgerService.doChangeTracked} 幂等命中、**不再扣款**。若渠道此次受理
+     * （首次未受理时渠道侧没有该退款单号，同号重提会被正常受理）则钱退给用户而钱包未扣，真实资损。
+     *
+     * <p>轮次由「已落库的**扣款**键」推导（{@link #nextRechargeRefundAttempt}）：扣款是轮次消费的
+     * 真实记录，且一定发生在渠道调用之前；回补键不承担推导职责（见
+     * {@link #compensateRechargeRefundDebit(String, int, int, String, String)} 的幂等说明）。
+     * 一次「扣款 → 失败 → 回补」消耗一个轮次，下一次退款自然换新键。</p>
+     */
+    static String rechargeRefundDebitIdempotencyKey(String orderId, int refundCents, String refundNo, int attempt) {
+        return "RECHARGE-REFUND:" + orderId + ":" + refundCents + ":" + refundNo
+                + ":A" + Math.max(1, attempt) + ":DEBIT";
+    }
+
+    /**
+     * 回补键：绑定触发它的那次退款操作（{@code opRef}），而不是「已回补计数」。
+     * {@code opRef} 为空时退化为每单一次（兼容无操作标识的调用方，等价 #5 之前的固定键）。
+     */
+    static String rechargeRefundCompensateKey(String orderId, String opRef) {
+        String suffix = opRef == null || opRef.isBlank() ? "" : ":" + opRef;
+        return "recharge-refund-compensate:" + orderId + suffix;
+    }
+
+    /** 单笔充值单退款次数上限（与渠道「同一订单最多 50 次退款」一致）。 */
+    private static final int MAX_RECHARGE_REFUND_ATTEMPTS = 50;
+
+    /**
+     * 该单下一次退款轮次：第一个「尚无扣款记录」的轮次。
+     *
+     * <p>查**扣款**键而不是回补键 —— 回补键改为绑定 op 后不再带 {@code A{n}}，继续用它推导会让每轮
+     * 都返回 1、扣款键逐字撞车，#5 原本修掉的「渠道退了钱、钱包没扣」立刻回归。扣款键含本次退款额与
+     * 退款单号，同额多轮与不同额多轮都能正确推进。同一单退款已由 recharge 锁串行。</p>
+     */
+    int nextRechargeRefundAttempt(String orderId, int refundCents, String refundNo) {
+        for (int attempt = 1; attempt <= MAX_RECHARGE_REFUND_ATTEMPTS; attempt++) {
+            if (paymentOperationRepository.findByIdempotencyKey(
+                    rechargeRefundDebitIdempotencyKey(orderId, refundCents, refundNo, attempt)).isEmpty()) {
+                return attempt;
+            }
+        }
+        return MAX_RECHARGE_REFUND_ATTEMPTS;
     }
 
     /**
@@ -1357,7 +1413,8 @@ public class PaymentService {
         return reason != null && !reason.isBlank() ? reason : "充值退款";
     }
 
-    private void recordRechargeRefundOperation(RechargeOrder order, int refundCents, String channel,
+    /** @return 本条充值退款流水（新建或按幂等键复用），供调用方用 op 身份保证回补幂等。 */
+    private PaymentOperation recordRechargeRefundOperation(RechargeOrder order, int refundCents, String channel,
                                              String idempotencyKey, String gatewayTradeNo, String reason,
                                              String status, String refundContextJson) {
         // CONCURRENCY: 充值单分布式锁串行；既有 PROCESSING 走条件 UPDATE，新增按幂等键唯一约束。
@@ -1370,7 +1427,7 @@ public class PaymentService {
                 paymentOperationRepository.finishProcessingRefund(
                         op.getOperationId(), op.getReason(), nextReason, status);
             }
-            return;
+            return op;
         }
         PaymentOperation op = new PaymentOperation();
         op.setOperationId(BizIds.nextNumeric());
@@ -1393,6 +1450,7 @@ public class PaymentService {
         // 该行永远 JOIN 不上，退款同步告警对本单静默失明。
         op.setReason(rechargeRefundReasonWithOrderId(base, order.getOrderId(), 128));
         paymentOperationRepository.save(op);
+        return op;
     }
 
     /**
@@ -1536,15 +1594,20 @@ public class PaymentService {
         // 余额侧与渠道侧是**两行不同事实**（余额扣减 / 渠道退款单），故尾部加 :DEBIT 区分——
         // 否则 recordRechargeRefundOperation 会按幂等键复用余额行，丢掉 gateway_trade_no
         // 与「reason 尾部 #orderId」的查单契约（R22-1），退款单将无法被查单器推进。
+        // #5：扣款 / 赠送冲销 / 失败回补三处共用同一轮次 —— 只给主扣款键加轮次而赠送键固定的话，
+// 第二次退款的赠送冲销会命中首轮键不生效 ⇒ 赠送留在余额里，R19-2 的「赠送不得折现」被绕过。
+        int refundAttempt = nextRechargeRefundAttempt(order.getOrderId(), refundCents, fullRefundNo(order));
         balanceLedgerService.change(order.getUserId(), -refundCents,
                 "RECHARGE_REFUND", order.getOrderId(),
-                rechargeRefundDebitIdempotencyKey(order.getOrderId(), refundCents, fullRefundNo(order)),
+                rechargeRefundDebitIdempotencyKey(order.getOrderId(), refundCents, fullRefundNo(order),
+                        refundAttempt),
                 reason == null || reason.isBlank() ? "充值退款" : reason);
         if (bonusRemaining > 0) {
             // 独立流水 + 独立幂等键：赠送冲销与退款扣款可分别审计，也避免与主退款幂等键串味
             balanceLedgerService.change(order.getUserId(), -bonusRemaining,
                     "RECHARGE_BONUS_REVOKE", order.getOrderId(),
-                    "recharge-bonus-revoke:" + order.getOrderId(), "退款作废充值赠送");
+                    "recharge-bonus-revoke:" + order.getOrderId() + ":A" + refundAttempt,
+                    "退款作废充值赠送");
         }
         return new RechargeRefundDebit(order, refundCents, bonusRemaining);
     }
@@ -1568,24 +1631,47 @@ public class PaymentService {
         rechargeOrderRepository.save(order);
     }
 
+    /** 兼容入口：无操作标识时退化为「每单一次」（等价 #5 之前的固定键语义，天然幂等）。 */
     @Transactional
     public void compensateRechargeRefundDebit(String orderId, int refundCents, int bonusRevokedCents, String reason) {
+        compensateRechargeRefundDebit(orderId, refundCents, bonusRevokedCents, reason, null);
+    }
+
+    /**
+     * 回补余额（渠道未受理 / 渠道失败）。
+     *
+     * <p><b>幂等键必须绑定触发它的那次退款操作（{@code opRef}），不能绑定「已回补计数」。</b>
+     * 原 #5 用 {@code A{attempt}}（attempt = 第一个尚无回补记录的轮次）看似成对，实则**不幂等**：
+     * 同一笔退款操作被重复推进时（{@code [refund:NOT_FOUND]} / {@code REFUND_FAILED} 都留在
+     * 微信查单扫描集内，每轮对账都会再进 {@code confirmRechargeChannelRefund}），
+     * attempt 会跳到下一个空位 ⇒ 新键 ⇒ {@code doChangeTracked} 幂等不命中 ⇒
+     * <b>余额被重复补一次</b>。改前固定键靠「同键即空操作」挡住这类重复调用，这层保护被拿掉了。</p>
+     *
+     * <p>现在：同一 op 无论被推进多少轮，键恒定；不同 op（真正的新一轮退款）键不同，
+     * 仍然各自回补 —— 既保住 #5 的「多轮退款都要回补」，又恢复重复调用的幂等。</p>
+     */
+    @Transactional
+    public void compensateRechargeRefundDebit(String orderId, int refundCents, int bonusRevokedCents,
+                                              String reason, String opRef) {
         RechargeOrder order = rechargeOrderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null || !"PAID".equals(order.getStatus())) {
             return;
         }
+        String suffix = opRef == null || opRef.isBlank() ? "" : ":" + opRef;
         balanceLedgerService.change(order.getUserId(), refundCents,
                 "RECHARGE_REFUND_COMPENSATE", order.getOrderId(),
-                "recharge-refund-compensate:" + order.getOrderId(),
+                rechargeRefundCompensateKey(order.getOrderId(), opRef),
                 reason == null || reason.isBlank() ? "充值退款渠道失败回补" : ("回补:" + reason));
         if (bonusRevokedCents > 0) {
-            // 赠送也一并回补：否则渠道失败后用户白丢赠送，与「退款未发生」不一致
+            // 赠送也一并回补：否则渠道失败后用户白丢赠送，与「退款未发生」不一致。
+            // 键与主回补共用同一 opRef：一个 op 只返还一次赠送，不同 op 不会串味。
             balanceLedgerService.change(order.getUserId(), bonusRevokedCents,
                     "RECHARGE_BONUS_RESTORE", order.getOrderId(),
-                    "recharge-bonus-restore:" + order.getOrderId(), "退款渠道失败回补赠送");
+                    "recharge-bonus-restore:" + order.getOrderId() + suffix,
+                    "退款渠道失败回补赠送");
         }
-        log.warn("recharge refund compensated after channel failure orderId={} refund={} bonus={}",
-                orderId, refundCents, bonusRevokedCents);
+        log.warn("recharge refund compensated after channel failure orderId={} refund={} bonus={} opRef={}",
+                orderId, refundCents, bonusRevokedCents, opRef);
     }
 
     /** 复用既有运营告警分发（钉钉/企微/Webhook）；失败仅记日志不影响主流程。 */

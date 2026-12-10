@@ -43,8 +43,14 @@ class ReconciliationConcurrencyTest {
         ReconciliationServiceSupport support = new ReconciliationServiceSupport(
                 billLineRepository, paymentOperationRepository, rechargeRepository,
                 billProviderRegistry, new ObjectMapper(), cabinetMetrics, distributedLockService);
-        service = new ReconciliationService(reconRepository, support, null, null, null, auditService, null);
+service = new ReconciliationService(reconRepository, support, null, null, null, auditService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        // 复审 #23（批次四）后 runDaily 的第一步是事务级 advisory lock（tryLockDailyRecon）；
+        // 纯单测里默认可拿到。不 stub 时 mock 返回 null ⇒ 被判「对账任务处理中」直接 409，
+        // 与本类要验的分布式锁语义无关（本类两个用例都被这一层挡在门外）。
+        org.mockito.Mockito.lenient().when(reconRepository.tryLockDailyRecon(
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
     }
 
     @Test

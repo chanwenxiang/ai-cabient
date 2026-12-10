@@ -50,6 +50,49 @@ class AlipayBillCsvParserTest {
         assertEquals(500, lines.get(0).amountCents());
     }
 
+    /**
+     * #25 修（2026-12-10）：GBK 账单在 UTF-8 下连表头都认不出，现在回退 GBK 解码后正常解析。
+     * 修复前这里返回空列表 —— 与「当天无流水」不可区分，对账侧看不到任何行还报 MATCHED。
+     */
+    @Test
+    void parseDownloadedBytes_gbkEncodedBill_decodesViaGbkFallback() {
+        String csv = "支付宝交易号,商户订单号,商家实收（元）,完成时间\n"
+                + "2024011522001234567890,ORD-GBK-1,3.50,2024-01-15 10:00:01\n";
+        byte[] gbk = csv.getBytes(java.nio.charset.Charset.forName("GBK"));
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(gbk, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size(), "GBK 账单须回退 GBK 后解析出 1 行");
+        assertEquals("ORD-GBK-1", lines.get(0).merchantOrderNo());
+        assertEquals(350, lines.get(0).amountCents());
+    }
+
+    /** #25 修：两种编码都认不出表头时仍返回空（由 WARN 留痕），不得抛错影响对账主流程。 */
+    @Test
+    void parseDownloadedBytes_unrecognizedHeader_returnsEmpty() {
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(
+                "garbage,header\n1,2\n".getBytes(StandardCharsets.UTF_8), LocalDate.of(2024, 1, 15));
+
+        assertTrue(lines.isEmpty());
+    }
+
+    /** #25 修：单行金额非法只跳过该行并计入汇总，不影响同账单其它行（原实现 debug 静默吞）。 */
+    @Test
+    void parseCsv_badAmountLine_isSkippedOthersIntact() {
+        String csv = """
+                支付宝交易号,商户订单号,商家实收（元）,完成时间
+                2024011522001,ORD-OK-1,3.50,2024-01-15 10:00:01
+                2024011522002,ORD-BAD,not-a-number,2024-01-15 10:00:02
+                2024011522003,ORD-OK-2,1.00,2024-01-15 10:00:03
+                """;
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(2, lines.size());
+        assertEquals("ORD-OK-1", lines.get(0).merchantOrderNo());
+        assertEquals("ORD-OK-2", lines.get(1).merchantOrderNo());
+    }
+
     private static byte[] zipSingleCsv(String name, byte[] content) throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(baos)) {

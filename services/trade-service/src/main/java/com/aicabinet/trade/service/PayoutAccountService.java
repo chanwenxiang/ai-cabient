@@ -231,11 +231,14 @@ public class PayoutAccountService {
      * 线长账户与商户账户指向同一人），只查单侧就会漏算 ⇒ 绕过限额。
      * 故这里<b>按账户</b>聚合而非按主体。
      *
-     * <p>口径与 {@code MerchantWithdrawRequestMapper.sumAmountByPayeeSince} 一致
-     * （非终态集合 + {@code createdAt} 当日），改一处必须同时改另一处。
+     * <p>口径与两张表的 {@code sumAmountByPayeeSince} 一致（非终态集合 + {@code createdAt} 当日），
+     * 改一处必须同时改另外两处。
      */
     public long sumPaidAmountByAccountSince(long accountId, Instant since) {
-        return withdrawMapper.sumAmountByPayeeSince(accountId, since);
+        // 2026-12-09 复审 #2：原实现只查商户表，与上面「跨商户与线长两侧」的契约自相矛盾；
+        // 线长侧的同名聚合当时全仓零调用，等于契约写了两侧、实际只算一侧。
+        return withdrawMapper.sumAmountByPayeeSince(accountId, since)
+                + lineWithdrawMapper.sumAmountByPayeeSince(accountId, since);
     }
 
     /**
