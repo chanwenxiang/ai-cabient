@@ -35,6 +35,13 @@
       />
 
       <view v-else>
+        <!-- 2026-12-09 复审 P2：服务端 listFeeLedgers 硬截断 200 条（.last("limit 200")），
+             不说明就是静默截断——商户会把「最近 200 条」当成全部费用。 -->
+        <!-- 2026-12-09 复审 #29：两个 tab 都以「后端 total > 已返回条数」判定截断，文案带总数 -->
+        <text v-if="truncated" class="meta"
+          >共 {{ totalCount }} 条，仅显示最近
+          {{ FEE_LIMIT }} 条（按时间倒序）；更早记录请在运营后台导出</text
+        >
         <!-- 费用明细 -->
         <template v-if="tab === 'fee'">
           <view v-for="row in fees" :key="'fee-' + row.ledgerId" class="card item">
@@ -88,8 +95,9 @@ import { hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 
-type FeeRow = Awaited<ReturnType<typeof merchantApi.settlementFeeLedgers>>[number];
-type AdjustRow = Awaited<ReturnType<typeof merchantApi.settlementAdjustments>>[number];
+// 2026-12-09 复审 #29：后端改为 PageResult（items + total），行类型要从 items 取。
+type FeeRow = Awaited<ReturnType<typeof merchantApi.settlementFeeLedgers>>['items'][number];
+type AdjustRow = Awaited<ReturnType<typeof merchantApi.settlementAdjustments>>['items'][number];
 
 const { me } = useMerchantMe();
 const tabs = [
@@ -102,15 +110,24 @@ const feeFilters = [
   { value: 'SETTLED', label: '已结清' }
 ];
 
+/** 与后端 MerchantFinanceService.listFeeLedgers 的 `.last("limit 200")` 同源口径 */
+const FEE_LIMIT = 200;
+
 const tab = ref<'fee' | 'adjust'>('fee');
 const feeStatus = ref('');
 const loading = ref(true);
 const error = ref('');
 const fees = ref<FeeRow[]>([]);
 const adjustments = ref<AdjustRow[]>([]);
+const feeTotal = ref(0);
+const adjustTotal = ref(0);
 const rows = computed<Array<FeeRow | AdjustRow>>(() =>
   tab.value === 'fee' ? fees.value : adjustments.value
 );
+// 2026-12-09 复审 #29：用后端 total 判定是否截断——原先靠 length >= 200 猜，
+// 恰好 200 条时会误报「更早记录请导出」。
+const totalCount = computed(() => (tab.value === 'fee' ? feeTotal.value : adjustTotal.value));
+const truncated = computed(() => totalCount.value > rows.value.length);
 
 const money = (cents?: number) => fmtMoney(Number(cents || 0));
 const signedMoney = (cents?: number) => {
@@ -146,11 +163,15 @@ async function load() {
   error.value = '';
   try {
     if (tab.value === 'fee') {
-      fees.value = await merchantApi.settlementFeeLedgers(
+      const res = await merchantApi.settlementFeeLedgers(
         feeStatus.value ? { status: feeStatus.value } : undefined
       );
+      fees.value = res.items;
+      feeTotal.value = Number(res.total || res.items.length);
     } else {
-      adjustments.value = await merchantApi.settlementAdjustments();
+      const res = await merchantApi.settlementAdjustments();
+      adjustments.value = res.items;
+      adjustTotal.value = Number(res.total || res.items.length);
     }
   } catch (e) {
     error.value = isRetriableMpTransportError(e)

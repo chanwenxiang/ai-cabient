@@ -154,18 +154,6 @@
       ]
     },
     {
-      "root": "pages/password-change",
-      "pages": [
-        {
-          "path": "password-change",
-          "style": {
-            "navigationBarTitleText": "修改密码",
-            "navigationStyle": "custom"
-          }
-        }
-      ]
-    },
-    {
       "root": "pages/purchase",
       "pages": [
         {

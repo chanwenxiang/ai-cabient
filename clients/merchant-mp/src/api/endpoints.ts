@@ -193,8 +193,7 @@ export const MerchantEndpoints = {
   /** 将邑绑定判定（开门柜判据：盘点/补货/柜机详情共用）；旧采集模式进出/学习进度端点已退场 */
   jiangyiGatherStatus: (id: string) =>
     `${API_PREFIX}/merchant/devices/${encodeURIComponent(id)}/jiangyi/gather/status`,
-  /** CB-050 扩展：商户自助改密（须已登录，携带当前密码） */
-  merchantPasswordChange: `${API_PREFIX}/merchant/password-change`,
+
   /** 盘点开门（2026-10-28）：先扫码选中柜机再发起；仅开门柜；关门即完成不结算 */
   deviceStocktakeDoor: (id: string) =>
     `${API_PREFIX}/merchant/devices/${encodeURIComponent(id)}/stocktake-door`,

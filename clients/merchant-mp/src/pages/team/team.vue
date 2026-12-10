@@ -297,7 +297,7 @@ async function onInvite() {
     showError('密码至少 6 位');
     return;
   }
-  // 上限对齐 password-change.vue（6-64 位，2026-10-23 第四轮审计）：
+  // 上限 6-64 位（与运营后台账号管理改密口径一致；2026-10-23 第四轮审计）：
   // 此前本页无上限，超长密码直撞后端才报错
   if (password.length > 64) {
     showError('密码最多 64 位');
@@ -349,7 +349,7 @@ async function onResetPassword() {
     showError('密码至少 6 位');
     return;
   }
-  // 上限对齐 password-change.vue（6-64 位，2026-10-23 第四轮审计）
+  // 上限与运营后台账号管理改密口径一致（6-64 位，2026-10-23 第四轮审计）
   if (pwd.length > 64) {
     showError('密码最多 64 位');
     return;

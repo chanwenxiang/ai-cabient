@@ -600,9 +600,7 @@ export const merchantApi = {
     ),
   /** CB-050 扩展：可切换组织列表（绑定商户 + 下级树） */
   orgs: () => request<import('@aicabinet/shared-types').MerchantOrgDto[]>(MerchantEndpoints.orgs),
-  /** CB-050 扩展：自助改密（携带当前密码） */
-  changePassword: (oldPassword: string, newPassword: string) =>
-    request(MerchantEndpoints.merchantPasswordChange, 'POST', { oldPassword, newPassword }),
+
   /** CB-050：柜机详情 KPI 汇总（今日销售额/今日订单量/本月销售额） */
   deviceSalesSummary: (id: string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantDeviceSalesSummaryDto>(
@@ -1133,8 +1131,8 @@ export const merchantApi = {
     request<void>(MerchantEndpoints.notificationRead(id), 'POST'),
   /** 费用明细（租金/流量费逐条，只读最近 200 条）。 */
   settlementFeeLedgers: (params?: { status?: string; feeType?: string }) =>
-    request<
-      {
+    request<{
+      items: {
         ledgerId?: number;
         feeDate?: string;
         feeType?: string;
@@ -1142,12 +1140,16 @@ export const merchantApi = {
         status?: string;
         settledAt?: string;
         remark?: string;
-      }[]
-    >(withQuery(MerchantEndpoints.settlementFeeLedgers(), params || {})),
+      }[];
+      // 2026-12-09 复审 #29：后端改为 PageResult，带 total 才能准确判断「是否被截断」。
+      total: number;
+      page?: number;
+      size?: number;
+    }>(withQuery(MerchantEndpoints.settlementFeeLedgers(), params || {})),
   /** 月结调整记录（只读，商户可核对结算金额变动原因）。 */
   settlementAdjustments: (params?: { fromMonth?: string; toMonth?: string }) =>
-    request<
-      {
+    request<{
+      items: {
         adjustmentNo?: string;
         billNo?: string;
         periodMonth?: string;
@@ -1158,8 +1160,11 @@ export const merchantApi = {
         createdAt?: string;
         reviewedAt?: string;
         reviewRemark?: string;
-      }[]
-    >(withQuery(MerchantEndpoints.settlementAdjustments(), params || {})),
+      }[];
+      total: number;
+      page?: number;
+      size?: number;
+    }>(withQuery(MerchantEndpoints.settlementAdjustments(), params || {})),
   satelliteWarehouse: () =>
     request<{
       warehouseId: string;
