@@ -36,13 +36,21 @@ export interface PayChannelOption {
  * 前端再定一套「够不够」的规则只会与服务端漂移。所以余额永远在列表里，
  * 真的不够时由服务端返回「余额不足」，用户再改选。
  */
-export function payChannelOptions(acc: AccountDto | null | undefined): PayChannelOption[] {
+export type PayChannelPlatform = 'weixin' | 'alipay' | 'other';
+
+export function payChannelOptions(
+  acc: AccountDto | null | undefined,
+  platform: PayChannelPlatform = 'other'
+): PayChannelOption[] {
   if (!acc) return [];
   const opts: PayChannelOption[] = [
     { key: 'BALANCE', label: `账户余额 · ${fmtMoney(availableCents(acc))}` }
   ];
   if (acc.payscoreEnabled) opts.push({ key: 'WECHAT', label: '微信免密' });
-  if (acc.alipayAgreementEnabled) opts.push({ key: 'ALIPAY', label: '支付宝免密' });
+  // 微信小程序里没有支付宝渠道（开通入口已裁，2026-12-09 F5）：给出「扣不动款」的选项是最差体验。
+  if (acc.alipayAgreementEnabled && platform !== 'weixin') {
+    opts.push({ key: 'ALIPAY', label: '支付宝免密' });
+  }
   return opts;
 }
 

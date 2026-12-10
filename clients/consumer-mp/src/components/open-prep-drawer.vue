@@ -23,6 +23,8 @@
 
       <view v-if="!payReady" class="drawer-body">
         <text class="drawer-desc">{{ payDesc }}</text>
+        <!-- 微信端没有支付宝渠道（2026-12-09 F5）：整块渠道选择器不出现，直接按微信支付分/余额走。 -->
+        <!-- #ifndef MP-WEIXIN -->
         <view v-if="!entryChannel" class="channel-pick">
           <text class="field-label">本次扫码渠道</text>
           <view class="channel-chips">
@@ -44,6 +46,7 @@
             >
           </view>
         </view>
+        <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
         <view v-if="showWechatSign" class="btn-slot">
           <app-button
@@ -54,6 +57,7 @@
           />
         </view>
         <!-- #endif -->
+        <!-- #ifndef MP-WEIXIN -->
         <view v-if="showAlipaySign" class="btn-slot">
           <app-button
             variant="alipay"
@@ -63,6 +67,7 @@
             @click="onSignAlipay"
           />
         </view>
+        <!-- #endif -->
         <view class="fallback-block">
           <text class="fallback-title">或使用余额开门</text>
           <view class="balance-row">
@@ -257,12 +262,19 @@ const balanceInsufficient = computed(() => {
   if (!account.value || payReady.value) return false;
   return availableCents(account.value) < preauthCents.value;
 });
+// 微信端已裁掉支付宝渠道（2026-12-09 F5）：这里再兜一层，杜绝任何来源的 ALIPAY 走到支付宝文案。
+let isMpWeixin = false;
+// #ifdef MP-WEIXIN
+isMpWeixin = true;
+// #endif
+
 const payDesc = computed(() => {
   const c = entryChannel.value;
   // 🔴 微信支付分品牌规范（CB-067 /《微信支付分合作品牌线上应用规范》）：微信侧文案不得出现
   // 「免确认」「无需每次确认」等表述（易被判定为对授权机制的误导）；统一走「先享后付」系口径。
   if (c === 'WECHAT') return '推荐开通微信支付分：先享后付，关门后自动按实际取货金额扣款。';
-  if (c === 'ALIPAY') return '推荐开通支付宝先享后付：关门后自动按实际取货金额扣款。';
+  if (c === 'ALIPAY' && !isMpWeixin)
+    return '推荐开通支付宝先享后付：关门后自动按实际取货金额扣款。';
   return '请开通对应渠道的先享后付；可用余额满足预授权也可临时开门。';
 });
 const showWechatSign = computed(

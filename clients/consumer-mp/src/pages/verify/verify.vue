@@ -34,7 +34,7 @@
         <!-- #ifndef MP-ALIPAY -->
         <text class="card-desc"
           >开通后扫码即开门，关门后自动按实际取货金额扣款。微信支付分需通过微信侧评估后方可使用；
-          支付宝先享后付需芝麻信用分达标；可用余额 ≥ ¥{{ needYuan }} 也可临时开门。</text
+          可用余额 ≥ ¥{{ needYuan }} 也可临时开门。</text
         >
         <!-- #endif -->
         <view class="status-row">
@@ -59,10 +59,13 @@
           <text class="status-val">{{ wechatReady ? '已开通' : '未开通' }}</text>
         </view>
         <!-- #endif -->
+        <!-- 支付宝免密只在支付宝端展示（2026-12-09 F5：微信端删掉支付宝入口） -->
+        <!-- #ifndef MP-WEIXIN -->
         <view class="status-row">
           <text class="status-label">支付宝免密</text>
           <text class="status-val">{{ alipayReady ? '已开通' : '未开通' }}</text>
         </view>
+        <!-- #endif -->
         <!--
           🔴 从「我的」页未开通 chip 跳转过来时（?channel=WECHAT/ALIPAY），高亮对应按钮。
           成因取证（2026-10-08）：后端 24h 日志零签约请求 —— 用户到了开通页却没按
@@ -82,6 +85,7 @@
           >
         </view>
         <!-- #endif -->
+        <!-- #ifndef MP-WEIXIN -->
         <view class="btn-slot" :class="{ 'sign-pulse': pendingChannel === 'ALIPAY' }">
           <app-button
             variant="alipay"
@@ -93,11 +97,12 @@
             >↑ 点这里开通支付宝免密</text
           >
         </view>
+        <!-- #endif -->
         <view role="button" class="link app-link-chevron" @click="goRecharge"
           >余额不足？去充值</view
         >
         <text v-if="devTools" class="hint"
-          ><!-- #ifdef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转支付宝签约。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信/支付宝签约。<!-- #endif --></text
+          ><!-- #ifdef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转支付宝签约。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信签约。<!-- #endif --></text
         >
         <text v-if="err" class="err">{{ err }}</text>
       </view>
@@ -112,9 +117,11 @@
           不得拼成一句文案；文字/比例/颜色不可改，logo 用官方 PDF 切图（不可重绘）。
           支付宝入口不展示本标语（品牌体系不同）。
         -->
+        <!-- #ifndef MP-ALIPAY -->
         <view v-if="showPayScoreSlogan" class="done-score-slogan">
           <pay-score-tag variant="slogan" biz="先取后付" />
         </view>
+        <!-- #endif -->
         <view class="done-meta">
           <text>支付方式由扫码入口决定</text>
           <text>可用余额 {{ balanceYuan }}</text>

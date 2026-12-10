@@ -13,7 +13,8 @@ import {
   payReadyHint,
   preauthYuanLabel,
   resolveClientPreauthCents,
-  resolveEntryChannel
+  resolveEntryChannel,
+  resolveEntryChannelForUi
 } from './account';
 
 /** AccountDto 的三个金额字段是必填；over 覆写，传 undefined 可测「字段缺失」回落分支 */
@@ -58,6 +59,17 @@ describe('resolveEntryChannel', () => {
     expect(resolveEntryChannel(null)).toBe(detectRuntimeEntryChannel());
     expect(resolveEntryChannel('')).toBe(detectRuntimeEntryChannel());
     expect(resolveEntryChannel('unionpay')).toBe(detectRuntimeEntryChannel());
+  });
+
+  it('🔴 微信端（platform=weixin）扫码带来的 ALIPAY 归一为 WECHAT —— 本端没有支付宝入口', () => {
+    expect(resolveEntryChannelForUi('ALIPAY', 'weixin')).toBe('WECHAT');
+    expect(resolveEntryChannelForUi('alipay', 'weixin')).toBe('WECHAT');
+  });
+
+  it('非微信端保持原样；WECHAT 扫码渠道不受平台收口影响', () => {
+    expect(resolveEntryChannelForUi('ALIPAY', 'other')).toBe('ALIPAY');
+    expect(resolveEntryChannelForUi('WECHAT', 'weixin')).toBe('WECHAT');
+    expect(resolveEntryChannelForUi('WECHAT', 'other')).toBe('WECHAT');
   });
 });
 

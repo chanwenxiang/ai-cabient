@@ -60,6 +60,8 @@ describe('deleteConsumerAccount 失败路径（409 守卫）', () => {
     H.mpRequest.mockReset();
   });
 
+  // timeout：本用例经 `vi.resetModules()` 重载整个 consumer-api（大模块），
+  // 全量并行跑时装载开销会被放大（2026-12-09 复审实测 5s 默认值下 2/2 超时，单跑 489ms）。
   it('409 守卫拒绝 ⇒ 抛服务端文案且本地会话保留（不得静默登出）', async () => {
     const mod = await importModule();
     H.mpRequest.mockRejectedValueOnce(
@@ -70,7 +72,7 @@ describe('deleteConsumerAccount 失败路径（409 守卫）', () => {
     await expect(mod.deleteConsumerAccount()).rejects.toThrow('账户余额未清零');
     expect(storage[TOKEN_KEY]).toBe('tok-abc');
     expect(storage['consumer_user_id']).toBe(20);
-  });
+  }, 15000);
 
   it('成功 ⇒ 会话清理（登出语义不变）', async () => {
     const mod = await importModule();

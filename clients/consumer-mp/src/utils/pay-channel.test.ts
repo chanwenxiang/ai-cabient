@@ -49,6 +49,14 @@ describe('payChannelOptions（可选渠道列表）', () => {
     expect(opts.map((o) => o.key)).toEqual(['BALANCE', 'ALIPAY']);
   });
 
+  it('🔴 微信小程序（platform=weixin）不得出现支付宝渠道 —— 本端既无开通入口也无扣款能力', () => {
+    const opts = payChannelOptions(
+      account({ payscoreEnabled: true, alipayAgreementEnabled: true }),
+      'weixin'
+    );
+    expect(opts.map((o) => o.key)).toEqual(['BALANCE', 'WECHAT']);
+  });
+
   it('两者都开通 ⇒ 三个渠道，且顺序固定为 余额 → 微信 → 支付宝', () => {
     const opts = payChannelOptions(
       account({

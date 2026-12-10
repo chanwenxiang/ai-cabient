@@ -42,6 +42,23 @@ export function resolveEntryChannel(scanChannel?: string | null): EntryChannel |
   return normalizeEntryChannel(scanChannel) || detectRuntimeEntryChannel();
 }
 
+/**
+ * UI 用入口渠道：在 `resolveEntryChannel` 之上按**平台**收口（2026-12-09 F5）。
+ *
+ * 微信小程序内不存在支付宝渠道（签约按钮、渠道选择器、结算渠道列表均已裁），
+ * 扫码带来的 ALIPAY 归一为 WECHAT —— 否则用户会落到「一个可点按钮都没有」的死胡同。
+ *
+ * 🔴 platform 由调用方按编译期常量传（`isMpWeixin ? 'weixin' : 'other'`）：
+ * 保持纯函数，node 单测才能覆盖两端行为（`#ifdef` 在 vitest 里只是注释，不能用）。
+ */
+export function resolveEntryChannelForUi(
+  scanChannel?: string | null,
+  platform: 'weixin' | 'other' = 'other'
+): EntryChannel | null {
+  const resolved = resolveEntryChannel(scanChannel);
+  return platform === 'weixin' && resolved === 'ALIPAY' ? 'WECHAT' : resolved;
+}
+
 export function channelLabel(channel?: string | null): string {
   const c = normalizeEntryChannel(channel);
   if (c === 'WECHAT') return '微信';

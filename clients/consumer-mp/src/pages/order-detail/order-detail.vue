@@ -101,10 +101,12 @@
             🔴 只在 WECHAT 渠道展示——支付宝侧品牌体系不同（芝麻先享/信用代扣），
             不得套用微信支付分 logo（评审会判「支付渠道标识错用」）。
           -->
+          <!-- #ifndef MP-ALIPAY -->
           <view v-if="showPayScoreTag" class="info-row">
             <text class="info-label">免密方式</text>
             <pay-score-tag variant="label" biz="先取后付" />
           </view>
+          <!-- #endif -->
           <view v-if="order?.payTradeNo || order?.paymentOperationId" class="info-row"
             ><text class="info-label">流水号</text
             ><text class="info-value mono">{{
@@ -860,7 +862,14 @@ const showPayScoreTag = computed(() => order.value?.payChannel === 'WECHAT');
  * 结算页可选的支付方式（F6）。规则在 `@/utils/pay-channel`（纯函数，有单测）——
  * 就绪判据与后端 `PayScoreService.isChannelUsable` 同源，前端不另立一套。
  */
-const payChannelOptions = computed(() => buildPayChannelOptions(account.value));
+// 微信小程序内不存在支付宝渠道（2026-12-09 F5）：选择列表按平台过滤。
+let isMpWeixin = false;
+// #ifdef MP-WEIXIN
+isMpWeixin = true;
+// #endif
+const payChannelOptions = computed(() =>
+  buildPayChannelOptions(account.value, isMpWeixin ? 'weixin' : 'other')
+);
 
 function formatTime(t?: string) {
   return formatDateTimeMinute(t, '暂无');

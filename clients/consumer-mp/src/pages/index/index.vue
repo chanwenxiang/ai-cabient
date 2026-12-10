@@ -187,12 +187,14 @@
                 未就绪时挂标签等于虚假承诺（用户开通失败即投诉，CB-012 同行投诉形态）。
                 素材为官方 PDF 切图，logo 不可重绘/改色/拉伸。
               -->
+              <!-- #ifndef MP-ALIPAY -->
               <pay-score-tag
                 v-if="showPayScoreTag"
                 class="product-score-tag"
                 variant="label"
                 biz="先取后付"
               />
+              <!-- #endif -->
               <!-- 2026-10-22 用户拍板：金额放加号旁；浏览态无步进器时价格居中（真机反馈） -->
               <view
                 class="product-footer"
@@ -541,7 +543,7 @@ import {
 import {
   isPayReady,
   parsePreauthCents,
-  resolveEntryChannel,
+  resolveEntryChannelForUi,
   type EntryChannel
 } from '@/utils/account';
 import { absoluteImageUrl, productGlyph, productThumb } from '@/utils/product-thumb';
@@ -898,6 +900,9 @@ let isMpWeixin = false;
 isMpWeixin = true;
 // #endif
 
+/** 入口渠道收口用的平台口径（见 utils/account 的 resolveEntryChannelForUi） */
+const uiPlatform: 'weixin' | 'other' = isMpWeixin ? 'weixin' : 'other';
+
 /**
  * 商品图大图预览（2026-10-14 审计补齐：争议/补货凭证早有 previewImage，卖的商品反而没有）。
  * 入口：① 商品格**长按**缩略图（长按后 tap 不触发，不会误加购）；② 详情弹层点大图。
@@ -1178,7 +1183,7 @@ onLoad(async (opts) => {
     }
   }
   if (launch.channel) {
-    entryChannel.value = resolveEntryChannel(launch.channel);
+    entryChannel.value = resolveEntryChannelForUi(launch.channel, uiPlatform);
   }
   if (launch.deviceId) {
     if (launch.autoOpen || !isH5.value) {
@@ -1203,7 +1208,7 @@ async function resumeReopenDeviceFlow(): Promise<boolean> {
   const ch = uni.getStorageSync('reopen_entry_channel');
   if (ch) {
     uni.removeStorageSync('reopen_entry_channel');
-    entryChannel.value = resolveEntryChannel(ch);
+    entryChannel.value = resolveEntryChannelForUi(ch, uiPlatform);
   }
   await startShoppingFlow(reopen, ch || undefined);
   return true;
@@ -1544,7 +1549,7 @@ function beginCabinetEntry(cabinetId: string, scanChannel?: string | null): bool
     showError('柜机编号无效');
     return false;
   }
-  const resolved = resolveEntryChannel(scanChannel) || entryChannel.value;
+  const resolved = resolveEntryChannelForUi(scanChannel, uiPlatform) || entryChannel.value;
   if (resolved) entryChannel.value = resolved;
   return true;
 }
