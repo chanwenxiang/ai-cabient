@@ -55,7 +55,10 @@ function patch(p, from, to) {
   if (from instanceof RegExp) {
     if (!from.test(s)) throw new Error(`注入点未找到: ${p}: ${String(from)}`);
     // 回调形态下 `$&` 不会被 replace 展开 ⇒ 显式用命中片段替换占位符
-    writeFileSync(p, s.replace(from, (hit) => to.replace(/\$&/g, hit)));
+    writeFileSync(
+      p,
+      s.replace(from, (hit) => to.replace(/\$&/g, hit))
+    );
     return;
   }
   if (!s.includes(from)) throw new Error(`注入点未找到: ${p}: ${from.slice(0, 60)}`);
