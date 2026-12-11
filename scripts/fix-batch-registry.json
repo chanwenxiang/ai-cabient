@@ -3,6 +3,110 @@
   "coverageCutoff": "9c30038b",
   "batches": [
     {
+      "commit": "bb7ba55f",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 13,
+      "items": [
+        {
+          "id": "MA-589 tx-remote-call 门禁两处失效判据改结构性 + 基线棘轮/扫描面 + 真夹具",
+          "files": [
+            "scripts/check-tx-remote-call.mjs",
+            "scripts/check-tx-remote-call.test.mjs",
+            "scripts/tx-remote-call-baseline.json"
+          ]
+        },
+        {
+          "id": "MA-590 batch-query 门禁 toMap 折行漏判 + 扫描面塌陷假绿",
+          "files": [
+            "scripts/check-java-batch-query-safety.mjs",
+            "scripts/check-java-batch-query-safety.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-591 LineManagerService 二要素 vendor 核验移出事务（摘除渠道豁免）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerService.java",
+            "scripts/tx-boundary-channel-call-baseline.json"
+          ]
+        },
+        {
+          "id": "MA-592 8 个门禁夹具由 wiring 空壳改真断言 + 门禁 import 守卫",
+          "files": [
+            "scripts/check-tx-remote-call.test.mjs",
+            "scripts/check-java-batch-query-safety.test.mjs",
+            "scripts/check-java-n-plus-one.test.mjs",
+            "scripts/check-device-cache-hint.test.mjs",
+            "scripts/check-dispute-video-gate.test.mjs",
+            "scripts/check-bulk-edit-script-safety.test.mjs",
+            "scripts/check-dto-rate-nullable.test.mjs",
+            "scripts/check-frontend-backend-perm-alignment.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-593 dispute-video-gate 注释里的 gate 不再算过闸（masked 切片）",
+          "files": [
+            "scripts/check-dispute-video-gate.mjs",
+            "scripts/check-dispute-video-gate.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-594 n-plus-one 删除死判据 iterator + 抽纯函数 scanSource + main 守卫",
+          "files": [
+            "scripts/check-java-n-plus-one.mjs",
+            "scripts/check-java-n-plus-one.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-595 placement-event-queue flushing 卡死回归 + 补发失败保序",
+          "files": [
+            "clients/consumer-mp/src/utils/placement-event-queue.ts",
+            "clients/consumer-mp/src/utils/placement-event-queue.test.ts"
+          ]
+        },
+        {
+          "id": "MA-596 OpsExceptionService 去重命中已有卡只升不降（severity/title/detail/SLA）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsExceptionConcurrencyTest.java"
+          ]
+        },
+        {
+          "id": "MA-597 persistIdentityVerified 事务内行锁重读用户 + 换绑校验",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerService.java"
+          ]
+        },
+        {
+          "id": "MA-598 结算重建调度摘要不再把口径回填写成迟到分账",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillScheduler.java"
+          ]
+        },
+        {
+          "id": "MA-599 tx 门禁补 throws 子句 / 带参 getter 漏报 / HTTP 零参 getter 误报",
+          "files": [
+            "scripts/check-tx-remote-call.mjs",
+            "scripts/check-tx-remote-call.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-600 dto-rate 门禁补扫描面下限（MIN_DTO_FILES）",
+          "files": [
+            "scripts/check-dto-rate-nullable.mjs",
+            "scripts/check-dto-rate-nullable.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-601 feature-flags 刷新失败有旧值回旧值（充值入口不闪断）",
+          "files": [
+            "clients/consumer-mp/src/utils/feature-flags.ts",
+            "clients/consumer-mp/src/utils/feature-flags.test.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "58e2252f",
       "report": "docs/AUDIT_STRUCTURAL_BACKLOG_2026-11-12.md",
       "totalItems": 1,
