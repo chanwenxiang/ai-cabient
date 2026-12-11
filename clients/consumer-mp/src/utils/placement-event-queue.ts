@@ -42,7 +42,8 @@ export const DEFAULT_MAX_PENDING = 20;
 export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
   const pending: V[] = [];
   const max = deps.maxSize && deps.maxSize > 0 ? deps.maxSize : DEFAULT_MAX_PENDING;
-  let flushing = false;
+  /** 进行中的补发（用于「等补发完再发当前事件」的排序保证）。 */
+  let flushing: Promise<number> | null = null;
 
   function sendNow(item: V) {
     deps.send(item).catch((err) => deps.onSendError?.(item, err));
@@ -51,30 +52,34 @@ export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
   /**
    * 按入队顺序补发：成功一条出队一条；失败即停并保留剩余。
    *
-   * 未登录 / 已有 flush 在跑：不发（后者防「登录成功后多个入口同时 flush」重复上报）。
+   * 未登录：不发（返回 0）。已有 flush 在跑：直接返回**同一个 Promise** —— 调用方
+   * （尤其 report 里「先补发再发当前事件」）必须能等到这次补发真正结束。
    */
-  async function flushQueue(): Promise<number> {
-    if (flushing || !deps.isLoggedIn()) return 0;
-    flushing = true;
-    let sent = 0;
-    try {
-      while (pending.length) {
-        const item = pending[0];
-        try {
-          await deps.send(item);
-          pending.shift();
-          sent += 1;
-        } catch (err) {
-          // 保留队首：弱网/限流导致的失败不该把事件丢掉 —— 下次登录/续期（applyTokenSession）
-          // 触发的 flush，或下一次已登录的 report（见下）会再试。
-          deps.onSendError?.(item, err);
-          break;
+  function flushQueue(): Promise<number> {
+    if (flushing) return flushing;
+    if (!deps.isLoggedIn()) return Promise.resolve(0);
+    flushing = (async () => {
+      let sent = 0;
+      try {
+        while (pending.length) {
+          const item = pending[0];
+          try {
+            await deps.send(item);
+            pending.shift();
+            sent += 1;
+          } catch (err) {
+            // 保留队首：弱网/限流导致的失败不该把事件丢掉 —— 下次登录/续期（applyTokenSession）
+            // 触发的 flush，或下一次已登录的 report（见下）会再试。
+            deps.onSendError?.(item, err);
+            break;
+          }
         }
+      } finally {
+        flushing = null;
       }
-    } finally {
-      flushing = false;
-    }
-    return sent;
+      return sent;
+    })();
+    return flushing;
   }
 
   return {
@@ -82,8 +87,15 @@ export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
       if (deps.isLoggedIn()) {
         // 🔴 2026-12-10 审查 §14 P3：原先注释写「下次 report 再试」，但已登录时 report 只直发当前
         // 事件、不重放 pending ⇒ 上一次补发失败的事件会一直滞留到下次登录/续期（可能数小时）。
-        // 有积压时先触发一次补发（flushQueue 自带 flushing 互斥与失败即停，不会重发）。
-        if (pending.length) void flushQueue();
+        // 有积压时先触发一次补发（flushQueue 自带互斥与失败即停，不会重发）。
+        //
+        // 2026-12-11 审阅 P2：原写法 `void flushQueue(); sendNow(item);` 因为 flushQueue 在
+        // 首个 await 处让出，**只有队首**保证先发，pending[1..] 会被当前事件抢跑（注释却写
+        // 「按入队顺序补发」）。改为等补发（含进行中的那次）真正结束后再发当前事件。
+        if (pending.length || flushing) {
+          void flushQueue().then(() => sendNow(item));
+          return;
+        }
         sendNow(item);
         return;
       }

@@ -126,11 +126,15 @@ export function secureRandomToken(byteLen = 8): string {
   }
   const pooled = takeFromPool(byteLen);
   if (pooled) return toHex(pooled);
-  // 兜底：池未就绪（平台 API 缺失 / 冷启动首拍）。同毫秒内靠自增序号区分。
+  // 兜底：池未就绪（平台 API 缺失 / 冷启动首拍）。原实现仅 Date.now + 自增序号 ⇒
+  // 同毫秒内可预测（2026-12-11 审阅 P3：幂等键可被猜到）。这里再混入 Math.random；
+  // 只求「不可跨请求预测 + 不碰撞」，**不宣称密码学强度**（平台 CSPRNG 不可用时做不到），
+  // 池就绪后下一次调用即恢复 getRandomValues。
   fallbackSeq = (fallbackSeq + 1) >>> 0;
   const t = Date.now();
   for (let i = 0; i < byteLen; i++) {
-    buf[i] = (t + fallbackSeq * (i + 1) * 31) & 0xff;
+    const rnd = Math.floor(Math.random() * 256);
+    buf[i] = (t + fallbackSeq * (i + 1) * 31 + rnd) & 0xff;
   }
   return toHex(buf);
 }

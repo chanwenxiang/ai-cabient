@@ -14,6 +14,18 @@ import { consumerApi } from './consumer-api';
 let cache: Record<string, string> | null = null;
 let inflight: Promise<Record<string, string>> | null = null;
 /**
+ * 2026-12-11 审阅 P2：缓存原本是**进程内永不失效**（`if (cache) return cache`），而这份
+ * 配置里含资金字段（`rechargeMaxCents` / `balanceRefundMax*` / `wechatRechargeEnabled` /
+ * `*PayLive`）——运营止血（关微信充值）或调限额后，已热缓存的用户不重启小程序就一直用旧值
+ * 展示并发起支付。现加 TTL：过期后下一次读取会重新拉取；失败仍按原口径 fail-closed 回空表。
+ *
+ * 支付相关页面（充值/结果页）用 `loadConsumerFlags({ force: true })` 主动刷新，
+ * 但 10s 内重复调用直接吃缓存，避免 onShow/下拉反复打接口。
+ */
+const CACHE_TTL_MS = 5 * 60_000;
+const FORCE_MIN_INTERVAL_MS = 10_000;
+let fetchedAt = 0;
+/**
  * 2026-10-23 审计残留修复：原先失败也 `cache = {}` 永久钉死 ⇒ 首次拉取赶上网络抖动，
  * 整个进程生命周期的开关全关、再无重试。现失败只记负缓存时间戳：
  * TTL 窗口内直接回空表（fail-closed 不变、不刷接口），窗口过后允许重试。
@@ -25,15 +37,23 @@ function enabled(raw: unknown): boolean {
   return raw === true || raw === 'true' || raw === '1';
 }
 
-/** 拉取并缓存公开配置（成功后进程内一次）。失败时不入正缓存，仅 30s 负缓存窗口内免重试。 */
-export async function loadConsumerFlags(): Promise<Record<string, string>> {
-  if (cache) return cache;
-  if (lastFailureAt && Date.now() - lastFailureAt < FAILURE_RETRY_MS) return {};
+/** 拉取并缓存公开配置（TTL 内命中；`force` 供支付页强制刷新，10s 内仍复用）。失败不入正缓存，仅 30s 负缓存窗口内免重试。 */
+export async function loadConsumerFlags(opts?: {
+  force?: boolean;
+}): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cache) {
+    const age = now - fetchedAt;
+    const fresh = opts?.force ? age < FORCE_MIN_INTERVAL_MS : age < CACHE_TTL_MS;
+    if (fresh) return cache;
+  }
+  if (lastFailureAt && now - lastFailureAt < FAILURE_RETRY_MS) return {};
   if (inflight) return inflight;
   inflight = consumerApi
     .consumerPublicConfig()
     .then((cfg) => {
       cache = cfg || {};
+      fetchedAt = Date.now();
       return cache;
     })
     .catch(() => {
@@ -58,6 +78,7 @@ export async function loadConsumerFlags(): Promise<Record<string, string>> {
 export function seedConsumerFlags(cfg: Record<string, string> | null | undefined): void {
   if (!cfg) return;
   cache = cfg;
+  fetchedAt = Date.now();
 }
 
 /**

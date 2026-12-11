@@ -33,6 +33,38 @@ if (names.length === 0) {
 }
 
 /**
+ * 展开嵌套子链 → 叶子门禁列表（有序）。
+ *
+ * 2026-12-11：`check:audit-gates` 曾是一条 8733 字符的单行命令，超过 Windows cmd 的
+ * 8191 上限 ⇒ 本机 `pnpm check:audit-gates` 直接「命令太长」。现拆成
+ * `part1`/`part2` 两段子链，聚合链只引用两段。执行器必须递归展开，否则会把
+ * `pnpm check:audit-gates:part1` 当成叶子丢给 shell（本机 pnpm 坏 ⇒ 全红）。
+ */
+function expand(seed) {
+  const leaves = [];
+  const seen = new Set();
+  const visit = (name) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const cmd = pkg.scripts?.[name];
+    if (!cmd) {
+      leaves.push({ name, cmd: null });
+      return;
+    }
+    const inner = [...cmd.matchAll(/pnpm\s+(?:run\s+)?([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
+    if (inner.length > 0 && /^\s*pnpm\s/.test(cmd)) {
+      inner.forEach(visit);
+      return;
+    }
+    leaves.push({ name, cmd });
+  };
+  seed.forEach(visit);
+  return leaves;
+}
+
+const gates = expand(names);
+
+/**
  * 异步执行一条门禁命令。
  *
  * 🔴 走共用的异步 spawn（`scripts/lib/async-spawn.mjs`）：WorkBuddy 环境下
@@ -48,8 +80,7 @@ function runCommand(cmd, cwd) {
 }
 
 let failed = 0;
-for (const name of names) {
-  const cmd = pkg.scripts[name];
+for (const { name, cmd } of gates) {
   if (!cmd) {
     console.log(`✗ ${name} —— package.json 未定义（CI 会在此 ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL）`);
     failed++;

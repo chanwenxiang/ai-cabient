@@ -39,6 +39,42 @@ describe('扩展功能开关读取器', () => {
     expect(m.wxAdUnitId()).toBe('');
   });
 
+  it('TTL 内命中缓存不发请求；过期后重新拉取（资金字段不能永久用旧值）', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
+    consumerPublicConfig.mockResolvedValue({ rechargeMaxCents: '1000' });
+    const m = await fresh();
+
+    await m.loadConsumerFlags();
+    await m.loadConsumerFlags();
+    expect(consumerPublicConfig).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date('2026-12-11T00:06:00Z')); // 超过 5 分钟 TTL
+    consumerPublicConfig.mockResolvedValue({ rechargeMaxCents: '2000' });
+    const cfg = await m.loadConsumerFlags();
+    expect(consumerPublicConfig).toHaveBeenCalledTimes(2);
+    expect(cfg.rechargeMaxCents).toBe('2000');
+    vi.useRealTimers();
+  });
+
+  it('force 立即刷新，但 10s 内重复 force 仍吃缓存（支付页 onShow 不打爆接口）', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
+    consumerPublicConfig.mockResolvedValue({ wechatRechargeEnabled: 'true' });
+    const m = await fresh();
+
+    await m.loadConsumerFlags({ force: true });
+    await m.loadConsumerFlags({ force: true });
+    expect(consumerPublicConfig).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(new Date('2026-12-11T00:00:11Z'));
+    consumerPublicConfig.mockResolvedValue({ wechatRechargeEnabled: 'false' });
+    const cfg = await m.loadConsumerFlags({ force: true });
+    expect(consumerPublicConfig).toHaveBeenCalledTimes(2);
+    expect(cfg.wechatRechargeEnabled).toBe('false');
+    vi.useRealTimers();
+  });
+
   it('seed 后按值判定：true / "true" / "1" 为开，其余（含 "false" / 空串 / 任意串）为关', async () => {
     const on = await fresh();
     on.seedConsumerFlags({

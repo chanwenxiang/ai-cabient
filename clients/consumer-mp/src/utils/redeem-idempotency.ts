@@ -83,6 +83,31 @@ function trackKey(itemId: string) {
 }
 
 /**
+ * 命中已有键时把该项补进索引（**不做孤儿清扫**）。
+ *
+ * 2026-12-11 审阅 P3：原实现命中即 return、不维护索引；而 `sweepOrphans` 会删掉「不在索引里」
+ * 的键。一旦索引写失败/部分丢失，一个仍在途的意图键会在**别的兑换项**新建键时被清扫掉
+ * ⇒ 用户重试拿到新键 ⇒ 服务端幂等失效 ⇒ 重复扣积分发券（资损）。
+ * 这里只追加、不清扫：索引读失败时也绝不会把其他在途键当孤儿删掉。
+ */
+function ensureIndexed(itemId: string) {
+  const index = readIndex();
+  if (index.includes(itemId)) return;
+  const next = [...index, itemId];
+  while (next.length > REDEEM_INDEX_MAX) {
+    const evicted = next.shift();
+    if (evicted) {
+      try {
+        uni.removeStorageSync(storageKey(evicted));
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  writeIndex(next);
+}
+
+/**
  * 取该兑换项**当前意图**的幂等键：已有则复用，没有（或长度不合法）则新建并落盘。
  * 同一意图的多次调用返回同一个键。
  */
@@ -90,7 +115,11 @@ export function ensureRedeemIdempotencyKey(itemId: number | string): string {
   const id = String(itemId);
   try {
     const saved = uni.getStorageSync(storageKey(id));
-    if (typeof saved === 'string' && saved.length >= 8 && saved.length <= 32) return saved;
+    if (typeof saved === 'string' && saved.length >= 8 && saved.length <= 32) {
+      // 命中也补写索引：避免索引缺失时被 sweepOrphans 当孤儿删掉（见 ensureIndexed 注释）
+      ensureIndexed(id);
+      return saved;
+    }
   } catch {
     /* 读失败按新建处理 */
   }

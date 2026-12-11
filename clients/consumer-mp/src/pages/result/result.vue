@@ -501,9 +501,10 @@ const showSubscribeEntry = computed(
 );
 
 async function loadSubscribeTemplateId() {
-  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 进程内缓存（命中即零请求；失败回空表 ⇒ 无模板，
+  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 共享缓存（命中即零请求；失败回空表 ⇒ 无模板，
   // 订阅是增益功能、不阻断结果页主流程）
-  const cfg = await loadConsumerFlags();
+  // 2026-12-11 审阅 P2：本页与充值页同属资金面，取新鲜值（force 自带 10s 节流）
+  const cfg = await loadConsumerFlags({ force: true });
   subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
   subscribeAcked.value = readSubscribeAck(subscribeTmplId.value);
 }

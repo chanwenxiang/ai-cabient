@@ -31,9 +31,9 @@ describe('result.vue · §22 修复', () => {
     expect(script).toContain("from '@/utils/secure-id'");
   });
 
-  it('订阅模板 id 走 loadConsumerFlags() 缓存', () => {
+  it('订阅模板 id 走 loadConsumerFlags() 且与充值页同取新鲜值', () => {
     expect(script).toContain("import { loadConsumerFlags } from '@/utils/feature-flags'");
-    expect(script).toContain('await loadConsumerFlags()');
+    expect(script).toContain('await loadConsumerFlags({ force: true })');
     expect(script).not.toContain('consumerApi.consumerPublicConfig(');
   });
 });

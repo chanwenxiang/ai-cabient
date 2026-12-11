@@ -43,9 +43,10 @@ describe('recharge.vue · §22 修复', () => {
     expect(script).toContain('async function loadConfig(seq = pageSeq)');
   });
 
-  it('公开配置走 loadConsumerFlags() 缓存，不再直打 consumerPublicConfig()', () => {
+  it('公开配置走 loadConsumerFlags() 且支付页强制取新鲜值，不再直打 consumerPublicConfig()', () => {
     expect(script).toContain("import { loadConsumerFlags } from '@/utils/feature-flags'");
-    expect(script).toContain('await loadConsumerFlags()');
+    // 2026-12-11 审阅 P2：资金字段（限额/payLive/开关）不能吃进程级旧缓存 ⇒ 本页必须 force
+    expect(script).toContain('await loadConsumerFlags({ force: true })');
     expect(script).not.toContain('consumerApi.consumerPublicConfig(');
   });
 });

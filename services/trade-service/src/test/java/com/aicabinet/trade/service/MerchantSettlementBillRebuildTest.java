@@ -196,6 +196,29 @@ class MerchantSettlementBillRebuildTest {
     }
 
     /**
+     * 只有「已结算」列不同 ⇒ 口径回填（旧快照 settled=0，现口径把 LEDGER_ONLY 算已入账），
+     * 必须报 LOW + 「无需月结调整单」，不能误导运营做一笔并不存在的调账。
+     */
+    @Test
+    void detectConfirmedBillDrift_settledOnlyDifference_reportsLowBackfillNotAdjustment() {
+        YearMonth current = YearMonth.now(ZONE);
+        OpsExceptionService ops = org.mockito.Mockito.mock(OpsExceptionService.class);
+        service.setOpsExceptionService(ops);
+        when(billRepository.listConfirmedByPeriod(current.atDay(1))).thenReturn(List.of(
+                confirmedBill("M1", current, 1, 1000, 900, 0)));
+        when(splitRepository.findByOrderCreatedAtBetween(any(), any())).thenReturn(List.of(
+                split("M1", "LEDGER_ONLY", 1000, 100, 900)));
+
+        assertEquals(1, service.detectConfirmedBillDrift(0));
+
+        verify(ops).report(org.mockito.ArgumentMatchers.eq("SETTLEMENT_LATE_SPLIT"),
+                org.mockito.ArgumentMatchers.eq("LOW"), any(),
+                org.mockito.ArgumentMatchers.eq("settle:M1:" + current.atDay(1)),
+                org.mockito.ArgumentMatchers.contains("口径回填"),
+                org.mockito.ArgumentMatchers.contains("无需月结调整单"));
+    }
+
+    /**
      * 关键回归：全确认的历史月**不在**重建窗口内（窗口跳过错它们），但必须进漂移检测。
      * 实现初期复用 `rebuildWindowMonths` ⇒ 全确认月全部被跳过 ⇒ 检测形同虚设，此例钉住这个坑。
      */

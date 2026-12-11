@@ -95,6 +95,19 @@ describe('redeem-idempotency', () => {
     expect(storage['points_redeem_request:999']).toBeUndefined();
   });
 
+  it('命中已存键会补写索引：索引丢失后新建别的键也不会把它当孤儿删掉', async () => {
+    const mod = await loadModule();
+    const key7 = mod.ensureRedeemIdempotencyKey(7);
+    // 模拟索引写失败 / 部分丢失（键仍在，索引没了）
+    delete storage['points_redeem_request__index'];
+
+    expect(mod.ensureRedeemIdempotencyKey(7)).toBe(key7); // 命中即自愈索引
+    expect(storage['points_redeem_request__index']).toEqual(['7']);
+
+    mod.ensureRedeemIdempotencyKey(8); // 新建键会触发孤儿清扫
+    expect(storage['points_redeem_request:7']).toBe(key7);
+  });
+
   it('存量键长度不合法 ⇒ 重新生成（不让服务端 400 卡死兑换）', async () => {
     storage['points_redeem_request:7'] = 'short';
     const mod = await loadModule();

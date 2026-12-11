@@ -533,9 +533,11 @@ function resolveRefundMinCents(raw: string | undefined): number | null {
 }
 
 async function loadConfig(seq = pageSeq) {
-  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 进程内缓存（命中即零请求；失败回空表 ⇒
+  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 共享缓存（命中即零请求；失败回空表 ⇒
   // 各字段回落默认，fail-closed 与原 catch 分支同口径）
-  const cfg = await loadConsumerFlags();
+  // 2026-12-11 审阅 P2：本页读的是资金口径（限额/开关/payLive），必须**每次进入都取新鲜值**
+  // ——运营止血（关微信充值）或调限额后不重启小程序也要生效。force 自带 10s 节流。
+  const cfg = await loadConsumerFlags({ force: true });
   if (seq !== pageSeq) return;
   mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
   rechargeMaxCents.value = resolveLimitCents(cfg?.rechargeMaxCents, 500_000);

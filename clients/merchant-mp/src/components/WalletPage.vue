@@ -300,6 +300,12 @@ const overview = ref<Overview | null>(null);
 const payoutPending = computed(() =>
   isWithdrawPayoutPending((overview.value?.recentWithdraws || []) as { status?: string | null }[])
 );
+/**
+ * overview 只回最近 N 条提现单（后端 `MerchantWithdrawService` 硬编码 10）。
+ * 「列表里没有在途单」≠「没有在途单」——被挤出窗口的未终态单看不见。
+ * 清幂等键时必须区分「看全了」与「可能被截断」（见 load() 的三分支）。
+ */
+const RECENT_WITHDRAW_LIMIT = 10;
 // CB-035：待结算 = 已入账但未到 T+1 可提现日的钱，与后端提现闸门同口径（仅商户钱包返回；线长佣金无此概念）
 const pendingSettle = computed(() => {
   const o = overview.value;
@@ -560,10 +566,21 @@ async function load() {
     // 键必须清：后端对同 requestNo 只回放旧单（FAILED 也回放成「已提交」），不清就会让下一次
     // 真实提交被静默吞掉。放在成功路径里——load() 失败时不能清（那时 overview 是旧快照，
     // 「没有在途单」不可信，留着键让重试走幂等回放才安全）。
+    // 🔴 残留窗口（2026-12-11 审阅）：overview 只回最近 10 条，在途单被挤出窗口时
+    // payoutPending 会误判为 false。三分支：
+    //   ① 列表里命中本键（且此时无在途）⇒ 该单已终态 ⇒ 清；
+    //   ② 列表不满 10 条 ⇒ 已经看全，确实没有本键 ⇒ 清；
+    //   ③ 列表满 10 条且没命中 ⇒ 可能被挤出 ⇒ **保留键**，宁可让服务端回放旧单，
+    //      也不能赌一个新键造成第二笔提现。
     if (!payoutPending.value) {
-      withdrawPendingNotice.value = '';
-      pendingRequestNo = '';
-      pendingWithdrawCents = 0;
+      const recent = (overview.value?.recentWithdraws || []) as { requestNo?: string | null }[];
+      const matched = !!pendingRequestNo && recent.some((w) => w.requestNo === pendingRequestNo);
+      const seenAll = recent.length < RECENT_WITHDRAW_LIMIT;
+      if (matched || seenAll) {
+        withdrawPendingNotice.value = '';
+        pendingRequestNo = '';
+        pendingWithdrawCents = 0;
+      }
     }
   } catch (e) {
     if (seq !== loadSeq) return;

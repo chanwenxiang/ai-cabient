@@ -179,8 +179,12 @@ function main() {
   const problems = [];
 
   // ── 规则 1：聚合链引用的脚本必须存在 ───────────────────────────────────────
+  // 2026-12-11：聚合链已从「241 步单行」拆成 part1/part2 两段（单行 8733 字符超过
+  // Windows cmd 8191 上限，本机 pnpm 直接「命令太长」⇒ 本机无法验证聚合链）。
+  // 因此聚合链本身只剩 2 个引用；「没被拆空/没被重写成无引用」由下限 2 + 规则 4 的
+  // 可达性闭包共同保证（叶子门禁仍必须全部可达）。
   const refs = [...aggregate.matchAll(/pnpm\s+([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
-  if (refs.length < 5) {
+  if (refs.length < 2) {
     fail(`从 ${AGGREGATE} 只解析出 ${refs.length} 个 pnpm 引用，锚点可能已被重写`);
   }
   const undefinedRefs = refs.filter((name) => !scripts[name]);
@@ -275,7 +279,9 @@ function main() {
   // 只要在它之前插入任何一行就会悄悄过期并指向无关内容（实测已漂到 147 行之外），
   // 那是「信号在骗读者」，比没有锚点更坏。
   const LOCAL_ONLY = new Map([
-    // pnpm 包装器在本机坏（corepack 路径丢失），本地只能用这个 runner 逐脚本跑。
+    // 2026-12-11 更正：本机跑不了聚合链的真因是**单行命令 8733 字符 > Windows cmd
+    // 8191 上限**（「命令太长」），不是 corepack 路径问题；corepack 只影响 pnpm 装/启。
+    // 聚合链已拆成 part1/part2，本地 entry 仍用这个 runner（它递归展开子链逐条跑）。
     [
       'check:audit-gates:local',
       {

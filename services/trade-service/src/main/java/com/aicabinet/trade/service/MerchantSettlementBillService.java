@@ -352,10 +352,15 @@ public class MerchantSettlementBillService {
                     continue;
                 }
                 reported++;
-                log.warn("settlement bill drift after CONFIRMED merchant={} period={} billMerchant={} recomputed={}",
+                // 只有「已结算」列不同 ≠ 迟到分账：旧账单快照按旧判据（只认 SUCCESS）生成，
+                // 而现口径把 LEDGER_ONLY/SETTLED 也算已入账（MA-580 同批口径修正）⇒ 存量确认单
+                // 首跑必然出现 settled 0→正的差异。这不是源头多出的钱，不能按「差额走月结调整单」
+                // 让运营做一笔并不存在的调账（2026-12-11 审阅 P1）。
+                boolean settledOnly = !amountsDiffer(bill, recomputed);
+                log.warn("settlement bill drift after CONFIRMED merchant={} period={} billMerchant={} recomputed={} settledOnly={}",
                         bill.getMerchantId(), bill.getPeriodMonth(), bill.getMerchantCents(),
-                        recomputed == null ? "none" : recomputed.getMerchantCents());
-                reportDrift(bill, recomputed);
+                        recomputed == null ? "none" : recomputed.getMerchantCents(), settledOnly);
+                reportDrift(bill, recomputed, settledOnly);
             }
         }
         if (reported > 0) {
@@ -375,7 +380,17 @@ public class MerchantSettlementBillService {
                 || bill.getSettledCents() != recomputed.getSettledCents();
     }
 
-    private void reportDrift(MerchantSettlementBill bill, MerchantSettlementBill recomputed) {
+    /** 发生额（笔数/毛额/商户额）是否不同；只差 settled 时属口径回填，不是迟到分账。 */
+    private static boolean amountsDiffer(MerchantSettlementBill bill, MerchantSettlementBill recomputed) {
+        if (recomputed == null) {
+            return true;
+        }
+        return bill.getOrderCount() != recomputed.getOrderCount()
+                || bill.getGrossCents() != recomputed.getGrossCents()
+                || bill.getMerchantCents() != recomputed.getMerchantCents();
+    }
+
+    private void reportDrift(MerchantSettlementBill bill, MerchantSettlementBill recomputed, boolean settledOnly) {
         if (opsExceptionService == null) {
             return;
         }
@@ -386,12 +401,22 @@ public class MerchantSettlementBillService {
                 + " 重算[" + (recomputed == null ? "无有效分账"
                         : "笔数=" + recomputed.getOrderCount() + " 毛额=" + recomputed.getGrossCents()
                                 + " 商户=" + recomputed.getMerchantCents()
-                                + " 已结算=" + recomputed.getSettledCents()) + "]"
-                + "；金额以已确认账单为准，差额须走月结调整单（勿改原行）";
+                                + " 已结算=" + recomputed.getSettledCents()) + "]";
+        // 口径回填 vs 真·迟到分账：两者的处置动作完全不同，必须分开报（severity + 文案）。
+        // 复用 SETTLEMENT_LATE_SPLIT 类型是为了不动 ops 异常类型字典与运营既有筛选口径
+        //（新增类型要走 check:exception-type-dict），用 severity=LOW + 标题/详情区分。
+        String title = settledOnly
+                ? "已确认账单的已结算金额与现口径不一致（口径回填，非迟到分账）"
+                : "已确认月结单与源头重算不一致（迟到分账）";
+        detail += settledOnly
+                ? "；仅「已结算」列不同：旧账单快照按旧判据（只认 SUCCESS）生成，现口径含"
+                        + " LEDGER_ONLY/SETTLED，属口径回填，无需月结调整单；发生额未变，"
+                        + "如需精确可重算 settled 快照（勿改原行）"
+                : "；金额以已确认账单为准，差额须走月结调整单（勿改原行）";
         try {
-            opsExceptionService.report("SETTLEMENT_LATE_SPLIT", "HIGH",
+            opsExceptionService.report("SETTLEMENT_LATE_SPLIT", settledOnly ? "LOW" : "HIGH",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
-                    scope, "已确认月结单与源头重算不一致（迟到分账）", detail);
+                    scope, title, detail);
         } catch (Exception e) {
             log.warn("ops exception report failed for settlement bill drift merchant={} period={}",
                     bill.getMerchantId(), bill.getPeriodMonth(), e);

@@ -166,8 +166,11 @@ describe('失败与并发', () => {
     q.report(sample({ activityId: 5 }));
     gate.loggedIn = true;
 
+    // 2026-12-11：并发 flush 复用**同一个 Promise**（report 需要等它结束再发当前事件），
+    // 所以两次都拿到本轮补发条数；关键判据仍是「只发一次」。
     const [a, b] = await Promise.all([q.flush(), q.flush()]);
-    expect(a + b).toBe(1);
+    expect(a).toBe(1);
+    expect(b).toBe(1);
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
@@ -269,6 +272,27 @@ describe('补发失败后的重试入口（2026-12-10 §14 P3）', () => {
 
     expect(sent).toContain(1);
     expect(sent).toContain(2);
+    expect(q.pendingCount()).toBe(0);
+  });
+
+  it('有积压时当前事件必须排在全部补发之后（2026-12-11 审阅 P2）', async () => {
+    let loggedIn = false;
+    const sent: number[] = [];
+    const q = createSendQueue<{ id: number }>({
+      isLoggedIn: () => loggedIn,
+      send: async (item) => {
+        sent.push(item.id);
+      },
+      keyOf: (item) => String(item.id)
+    });
+
+    q.report({ id: 1 });
+    q.report({ id: 2 });
+    loggedIn = true;
+    q.report({ id: 3 }); // 有积压 ⇒ 先补发 1、2，再发 3
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([1, 2, 3]);
     expect(q.pendingCount()).toBe(0);
   });
 
