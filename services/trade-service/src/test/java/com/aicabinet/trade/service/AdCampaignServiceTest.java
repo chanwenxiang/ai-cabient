@@ -91,7 +91,8 @@ class AdCampaignServiceTest {
         asset.setStorageUri("minio://bucket/ad/a.png");
         asset.setDurationSeconds(10);
         asset.setStatus("ACTIVE");
-        when(assetRepository.findById(100L)).thenReturn(Optional.of(asset));
+        // N+1 修复后素材走批量预取（findAllById），单条 findById 不再被调用
+        when(assetRepository.findAllById(List.of(100L))).thenReturn(List.of(asset));
 
         ScreenContentDto out = service.screenContent("CAB-001");
 
@@ -100,6 +101,8 @@ class AdCampaignServiceTest {
         assertEquals("可乐广告", out.items().get(0).title());
         assertEquals("minio://bucket/ad/a.png", out.items().get(0).storageUri());
         assertEquals("/api/v2/media/ad-assets/100", out.items().get(0).playUrl());
+        // 锁 N+1 回归：同一计划的素材只批量取一次（逐条 findById 会随条目数放大查询）
+        verify(assetRepository, times(1)).findAllById(List.of(100L));
     }
 
     @Test
@@ -121,7 +124,7 @@ class AdCampaignServiceTest {
         asset.setAssetType("IMAGE");
         asset.setStorageUri("minio://bucket/ad/b.png");
         asset.setStatus("ACTIVE");
-        when(assetRepository.findById(101L)).thenReturn(Optional.of(asset));
+        when(assetRepository.findAllById(List.of(101L))).thenReturn(List.of(asset));
 
         assertEquals(1, service.screenContent("CAB-001").items().size());
         // 未选中的设备不命中该投放
@@ -320,7 +323,7 @@ class AdCampaignServiceTest {
 
     @Test
     void upsert_rejectsUnknownChannel() {
-        when(assetRepository.findById(100L)).thenReturn(Optional.of(activeImage(100L)));
+        when(assetRepository.findAllById(List.of(100L))).thenReturn(List.of(activeImage(100L)));
         var request = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
                 "x", "ALL", "TV", null, null, null, List.of(100L), null);
 
@@ -341,7 +344,7 @@ class AdCampaignServiceTest {
         item.setAssetId(700L);
         item.setSortOrder(0);
         when(itemRepository.findByCampaignId(7L)).thenReturn(List.of(item));
-        when(assetRepository.findById(700L)).thenReturn(Optional.of(activeImage(700L)));
+        when(assetRepository.findAllById(List.of(700L))).thenReturn(List.of(activeImage(700L)));
 
         var banners = service.listMiniProgramBanners(5, null);
 
@@ -363,7 +366,7 @@ class AdCampaignServiceTest {
         item.setAssetId(600L);
         item.setSortOrder(0);
         when(itemRepository.findByCampaignId(6L)).thenReturn(List.of(item));
-        when(assetRepository.findById(600L)).thenReturn(Optional.of(activeImage(600L)));
+        when(assetRepository.findAllById(List.of(600L))).thenReturn(List.of(activeImage(600L)));
 
         // 无柜码上下文（落地页）→ SPECIFIC 不出
         assertEquals(0, service.listMiniProgramBanners(5, null).size());
