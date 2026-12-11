@@ -86,6 +86,15 @@ uni-page-body {
   --brand-tint: #ccfbf1;
   --brand-mist: #ccfbf1;
 
+  /* —— 2026-12-10：与 theme.css 同步补齐（消费端收编的 6 个令牌，商户端未使用，仅满足
+     check-mp-css-token-fallback 的「theme ⊆ page 块」判据）—— */
+  --text-secondary: #6b7280;
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --border-color: #eef2f6;
+  --text-danger: #d4380d;
+  --text-success: #389e0d;
+
   /* —— 语义色 + 间距阶（theme.css Phase 1 同步兜底）—— */
   --color-pos: #16a34a;
   --color-neg: #b91c1c;

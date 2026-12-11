@@ -26,7 +26,7 @@ fs.mkdirSync(probeDir, { recursive: true });
 const probe = path.join(probeDir, '__label_gate_probe__.vue');
 
 let checks = 0;
-async function runCase(fileContent, expectExit) {
+async function runCase(fileContent, _expectExit) {
   fs.writeFileSync(probe, fileContent, 'utf8');
   const r = await runAsync(process.execPath, [script], { cwd: ROOT, encoding: 'utf8' });
   checks++;

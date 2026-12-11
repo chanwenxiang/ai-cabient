@@ -4,6 +4,8 @@ import com.aicabinet.common.dto.MerchantSkuPricingDto;
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.DeviceSkuInventoryId;
+import com.aicabinet.trade.domain.DeviceSkuPrice;
+import com.aicabinet.trade.domain.DeviceSkuPriceId;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.AdminAuditLogMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -117,5 +119,25 @@ class MerchantSkuPricingSellableQtyTest {
         List<MerchantSkuPricingDto> rows = service.listPricing(9L, DEV);
         assertEquals(4, qtyOf(rows, SKU_LEDGERED));
         assertEquals(5, qtyOf(rows, SKU_BOOK_ONLY));
+    }
+
+    @Test
+    void disabledOverrideMustNotAffectListEffectivePrice() {
+        // MA-523：列表「现价」必须与保存响应同源走 resolveUnitPriceCents——enabled=false 的
+        // 覆盖价不得计入（旧口径 override != null ? override.priceCents : sku.priceCents 会显示 9999，
+        // 保存后响应回 350 出现跳变）。覆盖价配置本身仍展示在 overridePriceCents 列。
+        DeviceSkuPrice disabled = new DeviceSkuPrice();
+        disabled.setId(new DeviceSkuPriceId(DEV, SKU_BOOK_ONLY));
+        disabled.setPriceCents(9999);
+        disabled.setEnabled(false);
+        when(priceRepository.findByIdDeviceIdIn(any())).thenReturn(List.of(disabled));
+
+        List<MerchantSkuPricingDto> rows = service.listPricing(9L, DEV);
+        MerchantSkuPricingDto row = rows.stream()
+                .filter(r -> SKU_BOOK_ONLY.equals(r.skuId()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(350, row.effectivePriceCents(), "disabled 覆盖价不得计入现价（应回基准价 350）");
+        assertEquals(9999, row.overridePriceCents(), "覆盖价配置仍应在 overridePriceCents 列展示");
     }
 }

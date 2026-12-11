@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class OpsAnalyticsQueryServiceTest {
 
@@ -35,7 +36,8 @@ class OpsAnalyticsQueryServiceTest {
         assertEquals(2, points.size());
         assertEquals(0.8, points.get(0).recognitionRate(), 1e-9);
         assertEquals(0.2, points.get(0).disputeRate(), 1e-9);
-        assertEquals(1.0, points.get(1).recognitionRate(), 1e-9);
-        assertEquals(0.0, points.get(1).disputeRate(), 1e-9);
+        // 零数据日（completed=0, disputed=0）→ rate 为 null，前端渲染为占位符
+        assertNull(points.get(1).recognitionRate());
+        assertNull(points.get(1).disputeRate());
     }
 }

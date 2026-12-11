@@ -32,7 +32,7 @@ html,
 body,
 #app {
   font-family: var(--app-font);
-  font-size: var(--app-font-size-root, 14px);
+  font-size: var(--app-font-size-root);
 }
 
 /* 微信小程序 page 节点标准：height 100% 供 tabBar 页 flex 一屏布局 */
@@ -46,6 +46,14 @@ uni-page-body {
   --brand-wx: #07c160;
   --brand-soft: #f0fdfa;
   --brand-mist: #ccfbf1;
+
+  /* —— 2026-12-10：与 theme.css 同步补齐（消费端收编的 6 个真令牌，原为未声明 + 生效兜底）—— */
+  --text-secondary: #6b7280;
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --border-color: #eef2f6;
+  --text-danger: #d4380d;
+  --text-success: #389e0d;
 
   /* —— 语义色 + 间距阶（theme.css Phase 1 同步兜底）—— */
   --color-pos: #16a34a;
@@ -90,11 +98,11 @@ uni-page-body {
   --color-primary-deep: var(--brand-deep);
   --color-primary-soft: var(--brand-soft);
   --color-link: var(--brand);
-  --color-danger: var(--danger, #b91c1c);
+  --color-danger: var(--danger);
   --color-link-secondary: #576b95;
-  --color-text-primary: var(--text-primary, #14201b);
-  --color-text-secondary: var(--text-muted, #64748b);
-  --color-text-muted: var(--text-subtle, #94a3b8);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-muted);
+  --color-text-muted: var(--text-subtle);
   --color-bg-page: var(--page-bg);
   --page-bg: #ededed;
   --page-gutter: 24rpx;
@@ -274,7 +282,7 @@ input {
   height: 88rpx;
   font-size: 28rpx;
   line-height: 1.4;
-  padding: 0 var(--page-gutter, var(--gap-md));
+  padding: 0 var(--page-gutter);
 }
 
 /*
@@ -328,7 +336,7 @@ input {
 
 .page-body {
   /* 2026-10-28：补顶部留白——此前仅有左右 gutter，内容直接贴住导航栏/筛选区（与 .page 的 24rpx 对齐） */
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  padding: var(--gap-md) var(--page-gutter) 0;
   box-sizing: border-box;
 }
 
@@ -354,7 +362,7 @@ input {
 .app-btn--outline {
   background: #fff !important;
   color: var(--brand);
-  border: 1rpx solid var(--color-border, #e5e5e5) !important;
+  border: 1rpx solid var(--color-border) !important;
 }
 
 .btn-block,

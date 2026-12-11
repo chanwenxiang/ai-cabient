@@ -27,7 +27,7 @@
  *   node scripts/jiangyi-outbound-inventory.mjs            # 对账（CI/聚合链）
  *   node scripts/jiangyi-outbound-inventory.mjs --report   # 只看现算清单，不判退出码（建/改登记册时用）
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync as _statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 

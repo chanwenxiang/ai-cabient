@@ -50,7 +50,11 @@ const BASELINES = {
   //  商户端盘点记录页红字横条改共享 error-state 等，mp hex6 205→200（HEAD 实测），显式下调。
   admin: { hex6: 188, hex3: 19, hex8: 1, rgba: 143 },
   // 2026-12-09：订单筛选 chip 未选中底色加深（#f1f5f9 白卡可见）实测 200，显式锁回。
-  mp: { hex6: 199, hex3: 8, hex8: 0, rgba: 158 }
+  // 2026-12-10 重冻结（E-R3-5 双向锁要求的显式锁回）：HEAD a752df8d 与当前工作区实测
+  // mp hex6 199→195、hex3 8→7（`node scripts/check-ui-barehex-ratchet.mjs --print`，
+  // mp 106 文件 / admin 140 文件）。属「存量已减少但未锁进基线」，非新增裸色；
+  // 本轮消费者小程序 P2/P3 修复未新增也未减少裸色（逐文件对比 HEAD 计数差为 0）。
+  mp: { hex6: 195, hex3: 7, hex8: 0, rgba: 158 }
 };
 
 const ADMIN_GLOBS = [

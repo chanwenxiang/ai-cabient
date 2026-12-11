@@ -16,7 +16,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 微信免确认收款授权入口（MA-407，消费者端）。
  *
  * <p>前端流程：用户点「开通免密收款」→ 调本接口拿 {@code packageInfo} →
- * 用微信 JSAPI（wx.openBusinessView）拉起授权页 → 用户点同意 → 授权长期生效。
+ * 用微信 JSAPI {@code wx.requestMerchantTransfer}（小程序端；H5 无此能力）拉起授权页 →
+ * 用户点同意 → 授权长期生效。
+ *
+ * <p>2026-12-10 §21/§24：本注释原先写的是 {@code wx.openBusinessView}，属旧口径，
+ * 与消费者端实际调用（{@code wx.requestMerchantTransfer}，mchId / appId / package 三参）不符，已更正。
  *
  * <p>🔴 openid 从登录态反查，不接受前端传参（防串号）。
  */

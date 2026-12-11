@@ -79,10 +79,14 @@
 
       <view v-if="ticket.evidence?.length" class="card">
         <text class="section-title">申诉附图</text>
-        <view class="evidence-row">
+        <!-- 🔴 2026-12-10 审查 P3：本地路径未就绪时 evidenceSrc 返回 ''，原先仍渲染
+             role="button" 的空 <image>（点击静默无反应）；现只渲染已就绪的图，未就绪给占位文案。
+             key 改用 evidenceKey（fileId 缺失时回退 url，避免重复 key）。 -->
+        <text v-if="!visibleEvidence.length" class="section-sub">图片加载中…</text>
+        <view v-else class="evidence-row">
           <image
-            v-for="img in ticket.evidence"
-            :key="img.fileId"
+            v-for="img in visibleEvidence"
+            :key="evidenceKey(img)"
             class="evidence-img"
             :src="evidenceSrc(img)"
             mode="aspectFill"
@@ -151,6 +155,7 @@ import { showError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import { consumerApi, isConsumerLoggedIn, requireConsumerAuth } from '@/utils/consumer-api';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import {
   consumerDisputeReviewCopy,
   consumerDisputeStatusLabel,
@@ -187,6 +192,14 @@ const errorHint = computed(() => {
 const ticket = ref<DisputeTicketDto | null>(null);
 const sessionId = ref('');
 const ticketId = ref('');
+/**
+ * 本次进入已确定「这张单取不到」（缺参数 / 未登录 / 404 且列表回退也找不到）。
+ *
+ * 🔴 2026-12-10 审查 P3：轮询的 `shouldContinue` 原先只看 status，`ticket` 为 null 时
+ * status 为空 ⇒ 被判成「未终态」继续轮询到 300s 上限，且每拍 detail 失败后还会回退
+ * `listMyDisputes()` ⇒ 约 37 拍 × 2 请求的无效流量。确定不可恢复时直接停表。
+ */
+const unresolvable = ref(false);
 // 2026-10-27 用户拍板：客服电话不写死，consumer.service_phone 配置下发；未配置不渲染入口
 const servicePhone = ref('');
 // 2026-12-09：邮箱入口已按用户拍板移除。
@@ -300,6 +313,7 @@ useAutoRefresh({
   intervalMs: 8000,
   load: reload,
   shouldContinue: () => {
+    if (unresolvable.value) return false;
     const s = String(ticket.value?.status || '').toUpperCase();
     return s !== 'RESOLVED' && s !== 'CLOSED';
   },
@@ -360,7 +374,9 @@ async function bootstrap() {
 
 async function loadServicePhone() {
   try {
-    const cfg = await consumerApi.consumerPublicConfig();
+    // 🔴 2026-12-10 审查 P3：原先每次 onShow 直打 consumerPublicConfig()；
+    // 改走 flags 缓存（模块级缓存 + 失败重试窗口），与其它页同口径。
+    const cfg = await loadConsumerFlags();
     if (cfg?.servicePhone) servicePhone.value = cfg.servicePhone;
   } catch {
     /* keep default */
@@ -368,21 +384,23 @@ async function loadServicePhone() {
 }
 
 function applyFoundTicket(found: DisputeTicketDto) {
+  unresolvable.value = false;
   ticket.value = found;
   sessionId.value = found.sessionId || sessionId.value;
   ticketId.value = found.ticketId || ticketId.value;
   void hydrateEvidencePreviews();
-  void loadOrderDiscount(found.orderId);
-  if (shouldShowConsumerRefundChannel(found)) {
-    void loadRefundChannel(found.orderId);
-  } else {
-    refundChannelText.value = '';
-  }
+  // 🔴 2026-12-10 审查 P3：原先 loadOrderDiscount 与 loadRefundChannel 对同一 orderId
+  // 各发一次 getOrder（每拍轮询多一倍订单请求）⇒ 合并成一次拉取后分发给两个展示口径。
+  void loadOrderContext(found);
 }
 
-async function loadOrderDiscount(orderId?: string) {
+/** 一次 getOrder 同时喂「优惠拆解」与「退款渠道」两个口径（原先是两次请求）。 */
+async function loadOrderContext(found: DisputeTicketDto) {
   orderDiscount.value = {};
+  refundChannelText.value = '';
+  const orderId = found.orderId;
   if (!orderId) return;
+  const showChannel = shouldShowConsumerRefundChannel(found);
   try {
     const order = await consumerApi.getOrder(orderId);
     orderDiscount.value = {
@@ -391,8 +409,13 @@ async function loadOrderDiscount(orderId?: string) {
       couponDiscountCents:
         order?.couponDiscountCents == null ? undefined : Number(order.couponDiscountCents)
     };
+    if (showChannel) {
+      const ch = displayLabel('pay_channel', order?.payChannel, '');
+      refundChannelText.value = ch ? `原路退回 · ${ch}` : '原支付渠道 / 账户余额';
+    }
   } catch {
     orderDiscount.value = {};
+    if (showChannel) refundChannelText.value = '原支付渠道 / 账户余额';
   }
 }
 
@@ -413,6 +436,8 @@ function abortReload(message: string, kind?: 'param' | 'auth') {
   loading.value = false;
   missingParam.value = kind === 'param';
   needLogin.value = kind === 'auth';
+  // 缺参数 / 未登录都不可靠重试恢复（重试读的还是同一个空参数 / 还是未登录）⇒ 停表
+  unresolvable.value = true;
 }
 
 function canReloadDispute(): boolean {
@@ -449,6 +474,8 @@ async function reload() {
       const found = findTicketInList(list);
       if (!found) {
         ticket.value = null;
+        // detail 404 + 列表里也没有 ⇒ 这张单取不到，继续轮询只会重复打同样的两个请求
+        unresolvable.value = true;
         error.value = e instanceof Error ? e.message : '未找到该审核单，可能已归档或尚未生成';
         return;
       }
@@ -470,6 +497,11 @@ function evidenceSrc(img: FileAttachmentDto) {
   const key = evidenceKey(img);
   return (key && evidenceLocalSrc.value[key]) || '';
 }
+
+/** 本地临时路径已就绪的附图（未就绪的不渲染，避免空 src 的可点图片）。 */
+const visibleEvidence = computed(() =>
+  (ticket.value?.evidence || []).filter((img) => !!evidenceSrc(img))
+);
 
 async function hydrateEvidencePreviews() {
   const list = ticket.value?.evidence || [];
@@ -496,18 +528,6 @@ function fmtLine(line: OrderLineDto) {
 
 function idDisplay(id?: string) {
   return displayBizNo(id, '暂无');
-}
-
-async function loadRefundChannel(orderId?: string) {
-  refundChannelText.value = '';
-  if (!orderId) return;
-  try {
-    const order = await consumerApi.getOrder(orderId);
-    const ch = displayLabel('pay_channel', order?.payChannel, '');
-    refundChannelText.value = ch ? `原路退回 · ${ch}` : '原支付渠道 / 账户余额';
-  } catch {
-    refundChannelText.value = '原支付渠道 / 账户余额';
-  }
 }
 
 function formatTime(v?: string) {
@@ -537,7 +557,7 @@ function contactOps() {
 function previewEvidence(img: FileAttachmentDto) {
   const src = evidenceSrc(img);
   if (!src) return;
-  const list = (ticket.value?.evidence || []).map((e) => evidenceSrc(e)).filter(Boolean);
+  const list = visibleEvidence.value.map((e) => evidenceSrc(e)).filter(Boolean);
   uni.previewImage({ urls: list.length ? list : [src], current: src });
 }
 </script>
@@ -545,7 +565,7 @@ function previewEvidence(img: FileAttachmentDto) {
 <style scoped>
 .page-root {
   min-height: 100vh;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   padding-bottom: 48rpx;
 }
 .state {
@@ -553,16 +573,16 @@ function previewEvidence(img: FileAttachmentDto) {
   text-align: center;
 }
 .meta {
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
 }
 .status-header {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-md) var(--page-gutter) 0;
   padding: 30rpx;
   border-radius: var(--radius-card);
-  background: linear-gradient(135deg, var(--brand-soft, #e8f5e9), var(--white));
+  background: linear-gradient(135deg, var(--brand-soft), var(--white));
   box-sizing: border-box;
 }
 .status-header.tone-wait {
@@ -572,7 +592,7 @@ function previewEvidence(img: FileAttachmentDto) {
   background: linear-gradient(135deg, #f9f1eb, var(--white));
 }
 .status-header.tone-success {
-  background: linear-gradient(135deg, var(--brand-soft, #e8f5e9), var(--white));
+  background: linear-gradient(135deg, var(--brand-soft), var(--white));
 }
 .status-icon {
   width: 64rpx;
@@ -588,7 +608,7 @@ function previewEvidence(img: FileAttachmentDto) {
   flex-shrink: 0;
 }
 .status-header.tone-warn .status-icon {
-  background: linear-gradient(135deg, var(--warning, #b45309), var(--warning, #f59e0b));
+  background: linear-gradient(135deg, var(--warning), var(--warning));
 }
 .status-copy {
   flex: 1;
@@ -604,15 +624,15 @@ function previewEvidence(img: FileAttachmentDto) {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .card {
-  margin: 20rpx var(--page-gutter, var(--gap-md)) 0;
+  margin: 20rpx var(--page-gutter) 0;
   padding: 28rpx;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card);
   box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
 }
@@ -626,7 +646,7 @@ function previewEvidence(img: FileAttachmentDto) {
   height: 16rpx;
   border-radius: 50%;
   margin-top: 10rpx;
-  background: var(--text-subtle, #cbd5e1);
+  background: var(--text-subtle);
   flex-shrink: 0;
 }
 .tl-dot.done {
@@ -649,7 +669,7 @@ function previewEvidence(img: FileAttachmentDto) {
   display: block;
   font-size: var(--font-size-body);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .tl-time,
 .tl-detail {
@@ -667,7 +687,7 @@ function previewEvidence(img: FileAttachmentDto) {
   display: block;
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--text-primary, #1e293b);
+  color: var(--text-primary);
   margin-bottom: 12rpx;
 }
 .section-sub {
@@ -685,12 +705,12 @@ function previewEvidence(img: FileAttachmentDto) {
   width: 160rpx;
   height: 160rpx;
   border-radius: var(--radius-control);
-  background: var(--color-border-subtle, #f1f5f9);
+  background: var(--color-border-subtle);
 }
 .reason {
   display: block;
   font-size: var(--font-size-body);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   line-height: 1.4;
   margin-bottom: var(--gap-sm);
   white-space: nowrap;
@@ -716,7 +736,7 @@ function previewEvidence(img: FileAttachmentDto) {
   font-family: var(--app-font);
   font-weight: 400;
   letter-spacing: 0;
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
   text-align: right;
   white-space: nowrap;
   overflow: hidden;
@@ -726,10 +746,10 @@ function previewEvidence(img: FileAttachmentDto) {
   display: flex;
   justify-content: space-between;
   padding: 14rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .line-name {
-  color: var(--text-primary, #1e293b);
+  color: var(--text-primary);
   font-size: var(--font-size-md);
 }
 .line-amt {
@@ -766,7 +786,7 @@ function previewEvidence(img: FileAttachmentDto) {
   color: var(--text-muted);
 }
 .actions {
-  padding: 28rpx var(--page-gutter, var(--gap-md)) var(--gap-xs);
+  padding: 28rpx var(--page-gutter) var(--gap-xs);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -792,8 +812,8 @@ function previewEvidence(img: FileAttachmentDto) {
   border: none;
 }
 .btn-ghost {
-  background: var(--card-bg, #ffffff);
-  color: var(--text-muted, #334155);
+  background: var(--card-bg);
+  color: var(--text-muted);
   border: 1rpx solid var(--color-border);
 }
 .btn-hover {

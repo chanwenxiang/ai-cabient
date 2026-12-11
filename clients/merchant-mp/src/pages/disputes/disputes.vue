@@ -56,9 +56,7 @@
               >已退 {{ fmtMoney(item.refundedAmountCents) }}</text
             >
           </view>
-          <view v-if="item.lastMessage" class="card-msg"
-            ><text>{{ sanitizeNotifyTitle(item.lastMessage) }}</text></view
-          >
+          <!-- MA-568：后端 MerchantDisputeSummaryDto 无 lastMessage 字段，此行恒不渲染（死 UI），已移除 -->
           <view class="card-foot">
             <text class="card-id">工单 {{ fullId(item.ticketId) }}</text>
             <view
@@ -74,7 +72,9 @@
         <view v-if="hasMore" class="load-more" role="button" @click="loadMore">
           {{ loadingMore ? UI_COPY.loading : `加载更多（已显示 ${list.length}/${listTotal}）` }}
         </view>
-        <text v-else-if="listTruncated" class="trunc-hint">共 {{ listTotal }} 条，已全部加载</text>
+        <text v-else-if="listTruncated" class="trunc-hint"
+          >共 {{ listTotal }} 条，已加载 {{ list.length }} 条</text
+        >
       </view>
 
       <!-- 争议详情底部抽屉：替代 uni.showModal 长文本，小屏可滚动 -->
@@ -217,6 +217,7 @@
               object-fit="contain"
               :enable-progress-gesture="false"
               :show-center-play-btn="true"
+              @error="onVideoError"
             />
           </view>
         </scroll-view>
@@ -466,6 +467,11 @@ const listTruncated = computed(
   () => listTotal.value > 0 && list.value.length > 0 && listTotal.value > list.value.length
 );
 
+/** MA-567：预签名过期（将邑 TTL 900s）后 video 黑屏——原先无 @error 无提示，只能关抽屉重开。 */
+function onVideoError() {
+  showError('录像地址已过期，请关闭抽屉后重新打开');
+}
+
 onLoad((opt) => {
   const q = (opt || {}) as Record<string, string | undefined>;
   pendingTicketId.value = String(q.ticketId || '').trim();
@@ -489,6 +495,11 @@ useAutoRefresh({
 
 function switchTab(key: string) {
   activeTab.value = key;
+  // MA-555：切 Tab 先作废旧列表——否则请求在途/失败时旧 Tab 的行会顶着新 Tab 标题显示
+  // （商户会把待审工单当成已结案），error-state 也被 !list.length 挡掉永不显示。
+  list.value = [];
+  listTotal.value = 0;
+  loading.value = true;
   load();
 }
 

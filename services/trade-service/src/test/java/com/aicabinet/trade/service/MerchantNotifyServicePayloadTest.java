@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -57,6 +58,25 @@ class MerchantNotifyServicePayloadTest {
                 notifyLogRepository, weChatMiniAppClient, weChatMiniAppProperties,
                 channelSwitch, distributedLockService, null);
         ReflectionTestUtils.setField(service, "self", service);
+    }
+
+    @Test
+    void persistWxOpenId_duplicateOpenId_returnsConflictInsteadOf500() {
+        // CB-100：wx_merchant_open_id 有 DB 唯一索引 uk_user_wx_merchant_open_id，同一 openid 绑第二个账号时
+        // 整行 update 撞唯一键 ⇒ 旧实现抛裸 DuplicateKeyException → 500（2026-12-09 12:04 生产日志实锤）。
+        // 必须转成可自助诊断的 409。
+        Long userId = 900L;
+        UserInfo user = new UserInfo();
+        user.setUserId(userId);
+        when(userInfoRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(userInfoRepository.save(any(UserInfo.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_user_wx_merchant_open_id"));
+
+        org.springframework.web.server.ResponseStatusException ex = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.persistWxOpenId(userId, "obNQlxtPQml5010G4IF4O6lR6a00"));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
     }
 
     @Test

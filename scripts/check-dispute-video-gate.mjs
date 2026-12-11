@@ -17,8 +17,19 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-dispute-video-gate]';
 
-const DISPUTE_FILE = join(root, 'services', 'trade-service', 'src', 'main', 'java',
-  'com', 'aicabinet', 'trade', 'service', 'DisputeService.java');
+const DISPUTE_FILE = join(
+  root,
+  'services',
+  'trade-service',
+  'src',
+  'main',
+  'java',
+  'com',
+  'aicabinet',
+  'trade',
+  'service',
+  'DisputeService.java'
+);
 
 const REQUIRED_GATE = 'validateVideoReviewGate';
 
@@ -36,7 +47,8 @@ function findMethodBodies(content) {
 
   // 只抓 prepareResolve 前缀的 public 方法（入口层）
   // private 的 resolve/doResolve 是内部分发，不需要直接过 gate
-  const METHOD_SIG_RE = /^\s*public\s+(?:static\s+)?(?:void|[A-Za-z0-9_<>\[\],\s]+)\s+(prepareResolve\w+)\s*\(/gm;
+  const METHOD_SIG_RE =
+    /^\s*public\s+(?:static\s+)?(?:void|[A-Za-z0-9_<>\[\],\s]+)\s+(prepareResolve\w+)\s*\(/gm;
   for (const m of masked.matchAll(METHOD_SIG_RE)) {
     const name = m[1];
     const methodStart = m.index;
@@ -52,7 +64,10 @@ function findMethodBodies(content) {
       if (masked[i] === '{') depth++;
       else if (masked[i] === '}') {
         depth--;
-        if (depth === 0) { braceEnd = i; break; }
+        if (depth === 0) {
+          braceEnd = i;
+          break;
+        }
       }
       i++;
     }
@@ -84,7 +99,7 @@ function checkDisputeService(filePath) {
       failures.push({
         method: m.name,
         line: m.bodyLineStart,
-        msg: `方法体内未调用 ${REQUIRED_GATE} — resolve 必须过视频 review gate`,
+        msg: `方法体内未调用 ${REQUIRED_GATE} — resolve 必须过视频 review gate`
       });
     }
   }
@@ -128,9 +143,10 @@ function selfTest() {
         '    // 直接 resolve，跳过视频 gate',
         '    doResolveTicket(session, req);',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      1, 'prepareResolveTicket 未调 validateVideoReviewGate → FAIL',
+      1,
+      'prepareResolveTicket 未调 validateVideoReviewGate → FAIL'
     ],
     [
       'DisputeServiceGood.java',
@@ -144,13 +160,15 @@ function selfTest() {
         '    validateVideoReviewGate(session, req);',
         '    doResolveAsMerchant(session, req);',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      0, '两个 resolve 方法都调了 validateVideoReviewGate → PASS',
-    ],
+      0,
+      '两个 resolve 方法都调了 validateVideoReviewGate → PASS'
+    ]
   ];
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
   for (const [path, content, expectFailures, desc] of fixtures) {
     const f = join(tmpDir, path);
     writeFileSync(f, content);
@@ -161,12 +179,15 @@ function selfTest() {
       pass++;
     } else {
       console.error(`  ✗ ${path}: ${desc} — expected ${expectFailures} failures, got ${got}`);
-      if (result.failures) for (const fr of result.failures) console.error(`    → ${fr.method}: ${fr.msg}`);
+      if (result.failures)
+        for (const fr of result.failures) console.error(`    → ${fr.method}: ${fr.msg}`);
       fail++;
     }
   }
 
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

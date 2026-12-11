@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { AccountDto } from '@aicabinet/shared-types';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
@@ -120,5 +121,39 @@ describe('shouldAskPayChannel（要不要先问用户）', () => {
 
   it('账号未取到（空列表）+ 开关开 ⇒ 不弹（fail-closed，退回直接补缴）', () => {
     expect(shouldAskPayChannel(true, [])).toBe(false);
+  });
+});
+
+/**
+ * 2026-12-10 §17 观察 / §19 修复：微信免密就绪判据比后端少一环，**且这是有意的**。
+ *
+ * 后端 `PayScoreService.isChannelUsable:97-101` 还要求 `payscoreContractId` 非空非空白，
+ * 而 `AccountDto` 不带协议号（`AccountService:95` 只透传 `user.isPayscoreEnabled()`）——
+ * 前端拿不到。两端口径一致**依赖写入路径成对**（签约 / 签约申请 / 回调激活 / 回调关闭 / 自助解约
+ * 同时写 flag 与协议号）。
+ *
+ * 这里用源码契约钉住两件事：① 代码只读 flag、绝不读协议号字段；② 注释必须写明该前提，
+ * 不得再回到「含协议号非空」那种与 DTO 不符的表述。
+ */
+const source = readFileSync(new URL('./pay-channel.ts', import.meta.url), 'utf8');
+/** 剥掉块注释与行注释，只留代码（注释里会提到后端字段名，不能算进判据）。 */
+const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+describe('pay-channel · 微信免密判据的前提（§17 观察）', () => {
+  it('代码只读 flag，不读任何协议号字段', () => {
+    expect(code).toContain('acc.payscoreEnabled');
+    expect(code).toContain('acc.alipayAgreementEnabled');
+    expect(code).not.toMatch(/\.(payscoreContractId|contractId|agreementId|alipayAgreementId)\b/);
+  });
+
+  it('注释必须写明「写入路径成对」前提，且不得再声称「含协议号非空」', () => {
+    expect(source).toContain('写入路径成对');
+    expect(source).toContain('AccountDto');
+    expect(source).not.toContain('（含协议号非空）');
+  });
+
+  it('flag=true 即给出微信渠道（协议号是否为空由后端 412 兜底，前端无法预判）', () => {
+    const opts = payChannelOptions(account({ payscoreEnabled: true }), 'alipay');
+    expect(opts.map((o) => o.key)).toEqual(['BALANCE', 'WECHAT']);
   });
 });

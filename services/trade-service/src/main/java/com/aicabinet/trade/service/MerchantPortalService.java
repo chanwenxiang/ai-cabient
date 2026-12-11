@@ -443,9 +443,23 @@ public class MerchantPortalService {
         if (allowed == null || allowed.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该商户未开通对应功能包");
         }
-        List<Merchant> merchants = merchantRepository.findAll().stream()
-                .filter(m -> allowed.contains(m.getMerchantId()))
-                .toList();
+        // MA-R3-4：带 merchantId = 只改这一个商户（多商户账号不再一次覆盖全部绑定商户的联系方式）；
+        // 不带 = 兼容旧行为（改全部）。前端「编辑资料」一律带 merchantId。
+        String targetId = request.merchantId() == null ? null : request.merchantId().trim();
+        List<Merchant> merchants;
+        if (targetId != null && !targetId.isEmpty()) {
+            if (!allowed.contains(targetId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该商户");
+            }
+            merchants = merchantRepository.findByIdForUpdate(targetId).map(List::of).orElseGet(List::of);
+            if (merchants.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "商户不存在");
+            }
+        } else {
+            merchants = merchantRepository.findAll().stream()
+                    .filter(m -> allowed.contains(m.getMerchantId()))
+                    .toList();
+        }
         for (Merchant m : merchants) {
             Merchant locked = merchantRepository.findByIdForUpdate(m.getMerchantId()).orElse(m);
             if (request.contactPhone() != null) {
@@ -469,7 +483,8 @@ public class MerchantPortalService {
             }
         }
         auditService.appendLog(userId, "MERCHANT_PROFILE_UPDATE", "MERCHANT",
-                String.join(",", allowed), "profile updated");
+                targetId != null && !targetId.isEmpty() ? targetId : String.join(",", allowed),
+                "profile updated");
         Map<String, Long> deviceCounts = deviceRepository.findByMerchantIdIn(allowed).stream()
                 .collect(Collectors.groupingBy(DeviceInfo::getMerchantId, Collectors.counting()));
         return merchants.stream()

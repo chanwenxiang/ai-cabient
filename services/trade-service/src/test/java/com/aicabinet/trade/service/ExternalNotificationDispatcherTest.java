@@ -543,6 +543,8 @@ class ExternalNotificationDispatcherTest {
     void dispatch_shouldPushSmsWhenEnabledAndPhoneBound() {
         ExternalNotificationDispatcher dispatcher = dispatcher(false, true);
         when(userInfoRepository.findById(100L)).thenReturn(Optional.of(user(null, "13800138000")));
+        // CB-102：短信只在模板**明确登记了 SMS 渠道**时才发
+        when(templateRepository.findByCode("order_paid")).thenReturn(Optional.of(smsTemplate()));
 
         dispatcher.dispatch(message());
 
@@ -550,6 +552,31 @@ class ExternalNotificationDispatcherTest {
         ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
         verify(logRepository).save(captor.capture());
         assertEquals("SMS", captor.getValue().getChannel());
+    }
+
+    /**
+     * CB-102：模板查不到（停用/缺失/未登记）⇒ **不发短信**。
+     *
+     * <p>原实现对 {@code template == null} fail-open 返回 true，任何通知类型都会去尝试发短信——
+     * 2026-12-08 {@code order_paid} 那 4 条 SMS FAILED 就是这么来的。短信只用于催缴与登录/换绑验证码。</p>
+     */
+    @Test
+    void dispatch_shouldNotPushSmsWhenTemplateMissing() {
+        ExternalNotificationDispatcher dispatcher = dispatcher(false, true);
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(user(null, "13800138000")));
+        when(templateRepository.findByCode("order_paid")).thenReturn(Optional.empty());
+
+        dispatcher.dispatch(message());
+
+        verify(smsSender, never()).sendMessage(anyString(), anyString());
+    }
+
+    /** 登记了 SMS 渠道、但没有阿里云 CODE ⇒ 走 webhook 文本兜底（与既有断言一致）。 */
+    private com.aicabinet.trade.domain.NotificationTemplate smsTemplate() {
+        com.aicabinet.trade.domain.NotificationTemplate t = new com.aicabinet.trade.domain.NotificationTemplate();
+        t.setTemplateCode("order_paid");
+        t.setChannels("IN_APP,WECHAT_SUBSCRIBE,SMS");
+        return t;
     }
 
     @Test

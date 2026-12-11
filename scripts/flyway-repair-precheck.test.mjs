@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const TAG = '[check-flyway-repair-needed.test]';
+const _TAG = '[check-flyway-repair-needed.test]';
 let pass = 0;
 let fail = 0;
 

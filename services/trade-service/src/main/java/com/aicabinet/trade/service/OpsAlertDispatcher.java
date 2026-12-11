@@ -78,11 +78,9 @@ public class OpsAlertDispatcher {
     private final SystemConfigService systemConfigService;
     private final RestClient restClient;
     private final SmtpAlertMailer smtpAlertMailer;
-    private final com.aicabinet.trade.sms.AliyunSmsSender aliyunSmsSender;
 
     public OpsAlertDispatcher(SystemConfigService systemConfigService, RestClient.Builder restClientBuilder,
-                              SmtpAlertMailer smtpAlertMailer,
-                              com.aicabinet.trade.sms.AliyunSmsSender aliyunSmsSender) {
+                              SmtpAlertMailer smtpAlertMailer) {
         this.systemConfigService = systemConfigService;
         // S1（2026-11-12）：Boot 注入的 RestClient.Builder 默认不带读超时（＝无限等待），
         // 告警从支付回调/定时任务线程发出，机器人半死不活会把发送线程永久占住、
@@ -92,7 +90,6 @@ public class OpsAlertDispatcher {
                         OutboundHttp.CONNECT_ALERT_MS, OutboundHttp.READ_ALERT_MS))
                 .build();
         this.smtpAlertMailer = smtpAlertMailer;
-        this.aliyunSmsSender = aliyunSmsSender;
     }
 
     /**
@@ -284,30 +281,6 @@ public class OpsAlertDispatcher {
     }
 
     /**
-     * P0 升级短信级：直连阿里云模板渲染（须先在运营台配 ops.alert.escalation_sms_aliyun_template）。
-     * <p>模板变量约定 title(事项,20字内——阿里云事项类型硬上限，发送侧自动截断)/time(时间)。
-     * 未配置模板 CODE 或阿里云未配齐 ⇒ 返回 false 回退 webhook 网关，电话级照常兜底。</p>
-     */
-    private boolean escalateSmsViaAliyun(String phoneNumber, String title) {
-        String templateCode = systemConfigService.getValue(
-                SystemConfigService.OPS_ALERT_ESCALATION_SMS_ALIYUN_TEMPLATE, "");
-        if (templateCode == null || templateCode.isBlank() || !aliyunSmsSender.isConfigured()) {
-            return false;
-        }
-        String clippedTitle = title == null ? "" : (title.length() <= 20 ? title : title.substring(0, 20));
-        String time = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                .format(java.time.LocalDateTime.now());
-        try {
-            aliyunSmsSender.sendMessage(phoneNumber, templateCode.trim(),
-                    java.util.Map.of("title", clippedTitle, "time", time));
-            return true;
-        } catch (Exception e) {
-            log.warn("ops alert escalation aliyun sms failed: {}", e.toString());
-            return false;
-        }
-    }
-
-    /**
      * 单渠道投递（含重试）：被平台接受返回 true；被业务码拒绝、或重试耗尽仍失败返回 false（不抛出）。
      *
      * <p>本方法是**全部渠道日志的唯一出口** —— 若 {@code post()} 与 {@code tryPost()} 各写一份，
@@ -335,11 +308,12 @@ public class OpsAlertDispatcher {
     // ------------------------------------------------------------------
 
     /**
-     * 升级链两级渠道名。**刻意不放进 {@link #CHANNELS}**：那四条是"群机器人"，
+     * 升级链渠道名。**刻意不放进 {@link #CHANNELS}**：那四条是"群机器人"，
      * 升级打的是"个人"，两者在配置面、试发面、失败语义上都不该混在一起。
+     *
+     * <p>CB-102（2026-12-11 用户拍板）：<b>短信级已删</b>——短信只用于催缴与登录/换绑验证码。
+     * 升级链只剩电话一级：聊天渠道全没送达时直接打电话叫当班人。</p>
      */
-    static final String ESCALATION_SMS = "SMS";
-
     static final String ESCALATION_PHONE = "PHONE";
 
     /** 一次升级的结局。只用于日志与测试断言，**不改变** {@code send/trySend} 的返回值语义。 */
@@ -352,14 +326,16 @@ public class OpsAlertDispatcher {
         NOT_P0,
         /** 此刻解析不出值班人 ⇒ **fail-closed 不升级**（不猜收件人）。 */
         NO_ONCALL,
-        SMS_SENT,
         PHONE_SENT,
-        /** 两级都失败（未配置或投递被业务码拒绝）。 */
+        /** 电话级失败（未配置或投递被业务码拒绝）。 */
         FAILED
     }
 
     /**
-     * P0 升级：聊天渠道**一条都没送达**时，把告警按值班表打给当班人（先短信，短信不成再电话）。
+     * P0 升级：聊天渠道**一条都没送达**时，把告警按值班表打电话给当班人。
+     *
+     * <p>CB-102（2026-12-11 用户拍板）：原「先短信、短信不成再电话」两级已收成一级——
+     * 短信只用于催缴与登录/换绑验证码。</p>
      *
      * <p>包级可见是为了让同包测试直接断言结局矩阵；生产调用方（{@code send/trySend}）
      * 刻意**不消费返回值** —— 升级失败同样不得影响主流程。</p>
@@ -384,24 +360,13 @@ public class OpsAlertDispatcher {
             return EscalationOutcome.NO_ONCALL;
         }
         Object payload = escalationPayload(type, title, message, onCall);
-        // 2026-10-20：短信级新增「阿里云直连」分支——模板 CODE 配了就走阿里云（无需自建短信网关）；
-        // 未配/失败仍回退 escalation_sms_webhook 网关，电话级不受影响
-        if (escalateSmsViaAliyun(onCall.phone(), title)) {
-            log.warn("ops alert escalated to SMS (aliyun direct) type={} onCall={}", type, onCall.name());
-            return EscalationOutcome.SMS_SENT;
-        }
-        if (escalateTo(ESCALATION_SMS, SystemConfigService.OPS_ALERT_ESCALATION_SMS_WEBHOOK,
-                type, payload)) {
-            log.warn("ops alert escalated to SMS type={} onCall={}", type, onCall.name());
-            return EscalationOutcome.SMS_SENT;
-        }
         if (escalateTo(ESCALATION_PHONE, SystemConfigService.OPS_ALERT_ESCALATION_PHONE_WEBHOOK,
                 type, payload)) {
-            log.error("ops alert escalated to PHONE type={} onCall={} (SMS level did not deliver)",
-                    type, onCall.name());
+            log.error("ops alert escalated to PHONE type={} onCall={}", type, onCall.name());
             return EscalationOutcome.PHONE_SENT;
         }
-        log.error("ops alert escalation FAILED on both levels type={} onCall={}", type, onCall.name());
+        log.error("ops alert escalation FAILED (phone level not delivered) type={} onCall={}",
+                type, onCall.name());
         return EscalationOutcome.FAILED;
     }
 
@@ -616,7 +581,7 @@ public class OpsAlertDispatcher {
             // 升级链两级：网关契约同样以响应体 `code == 0` 表示受理。**必须判业务码** ——
             // 短信/外呼网关在「余额不足、号码黑名单、模板未报备」这类业务拒绝时常常仍回 HTTP 200，
             // 只看状态码会把「一条短信都没发出去」记成「已升级」。
-            case ESCALATION_SMS, ESCALATION_PHONE -> "code";
+            case ESCALATION_PHONE -> "code";
             default -> null;  // 通用 Webhook 无返回体契约，不做判定
         };
         if (statusField == null || body == null || body.isBlank()) {

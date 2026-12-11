@@ -2,7 +2,7 @@
   min-height: 100%;
   box-sizing: border-box;
   padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
 }
 .profile-cell {
   display: flex;
@@ -17,7 +17,7 @@
   width: 128rpx;
   height: 128rpx;
   border-radius: 50%;
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -67,7 +67,7 @@
   white-space: nowrap;
 }
 .tag.ok {
-  background: var(--brand-soft, #f0fdfa);
+  background: var(--brand-soft);
   color: var(--brand);
 }
 .tag.warn {
@@ -91,7 +91,7 @@
   margin-right: var(--gap-xs);
 }
 .setup-banner {
-  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-sm) var(--page-gutter) 0;
   padding: var(--gap-md) 28rpx;
   border-radius: 16rpx;
   background: #ffffff;
@@ -138,13 +138,13 @@
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #223029);
+  color: var(--text-primary);
 }
 .pay-pref-hint {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
   line-height: 1.45;
 }
 .pay-pref-unsign-row {
@@ -153,11 +153,11 @@
   justify-content: space-between;
   margin-top: var(--gap-sm);
   padding-top: 14rpx;
-  border-top: 1rpx solid var(--color-border-subtle, #edf1ef);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .pay-pref-unsign {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
   text-decoration: underline;
 }
 .pay-pref-unsign.busy {
@@ -165,7 +165,7 @@
 }
 .pay-pref-unsign-hint {
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 
 .quick-grid {
@@ -191,7 +191,7 @@
 }
 .quick-label {
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   font-weight: 500;
 }
 
@@ -217,14 +217,14 @@
   /* 2026-10-21 拆卡后仍保留 24rpx 间距：独立白卡 + 明显间隔，彻底解决「贴着」 */
   margin-top: var(--gap-md);
   padding-bottom: var(--gap-xs);
-  border-radius: var(--radius-panel, 24rpx);
+  border-radius: var(--radius-panel);
 }
 .menu-cell {
   background: #ffffff;
   margin-bottom: 0;
   padding: 22rpx var(--gap-lg);
   border: none;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
   border-radius: 0;
   box-shadow: none;
   display: flex;
@@ -238,7 +238,7 @@
 }
 .menu-cell.highlight {
   border: none;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
   background: #ffffff;
 }
 .menu-cell.disabled {
@@ -260,7 +260,7 @@
 .menu-title {
   font-size: var(--font-size-md);
   font-weight: 500;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   display: block;
   line-height: 1.3;
 }
@@ -272,7 +272,7 @@
   line-height: 1.3;
 }
 .menu-arrow {
-  color: var(--text-subtle, #cbd5e1);
+  color: var(--text-subtle);
   flex-shrink: 0;
   width: 0.55em;
   height: 0.55em;
@@ -281,7 +281,7 @@
 }
 .menu-badge {
   font-size: var(--font-size-sm);
-  color: var(--danger, #991b1b);
+  color: var(--danger);
   background: #f9eded;
   padding: 4rpx 12rpx;
   border-radius: var(--radius-pill);

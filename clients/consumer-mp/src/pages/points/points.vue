@@ -123,7 +123,15 @@ onShow(async () => {
   await load();
 });
 
+/**
+ * 2026-12-10 §18 观察 / §19 修复：`onShow` 快速连击/切页会并发两拍，旧响应可能覆盖新结果，
+ * 旧请求的 `finally` 还会提前关掉新请求的 `loading`（与 §9 第 4 项、§10 第 5 项同族）。
+ * 补代际守卫：迟到的旧响应整拍丢弃，loading 只由最新一代收口。
+ */
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   if (!summary.value) loading.value = true;
   loadError.value = '';
   try {
@@ -131,13 +139,15 @@ async function load() {
       consumerApi.memberPoints(),
       consumerApi.memberPointsLog(100)
     ]);
+    if (seq !== loadSeq) return;
     summary.value = s;
     logs.value = list;
   } catch (e) {
+    if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
     showError(loadError.value);
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -166,17 +176,17 @@ function goRedeem() {
 .page-root {
   min-height: 100%;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .loading {
   padding: 120rpx 0;
   text-align: center;
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
 }
 .summary {
   display: flex;
@@ -184,7 +194,7 @@ function goRedeem() {
   gap: 20rpx;
   padding: var(--gap-lg);
   border-radius: var(--radius-card);
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
   background: #ffffff;
   border: none;
   box-shadow: none;
@@ -217,14 +227,14 @@ function goRedeem() {
   display: block;
   margin-top: 12rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
   text-align: center;
 }
 .summary-meta {
   min-width: 210rpx;
   padding: 18rpx 20rpx;
   border-radius: 18rpx;
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
 }
 .meta-row {
   display: flex;
@@ -232,13 +242,13 @@ function goRedeem() {
   gap: 12rpx;
   padding: 6rpx 0;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
 }
 .meta-label {
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .meta-value.warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 
 /*
@@ -249,30 +259,30 @@ function goRedeem() {
  */
 .summary-note {
   margin-top: var(--gap-sm);
-  padding: 20rpx var(--page-gutter, var(--gap-md));
+  padding: 20rpx var(--page-gutter);
   border-radius: 18rpx;
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
 }
 .summary-note-title {
   display: block;
   font-size: var(--font-size-sm);
   font-weight: 600;
-  color: var(--text-muted, #5b6b62);
+  color: var(--text-muted);
 }
 .summary-note-text {
   display: block;
   margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #7b8a81);
+  color: var(--text-muted);
   line-height: 1.6;
   /* 说明句允许折行，但不允许截断：折行后仍须能读完整句 */
   word-break: break-all;
 }
 .card {
   margin: var(--gap-md) 0 0;
-  padding: 28rpx var(--page-gutter, var(--gap-md));
+  padding: 28rpx var(--page-gutter);
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -286,7 +296,7 @@ function goRedeem() {
 .card-title {
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 .card-link {
   font-size: var(--font-size-caption);
@@ -297,7 +307,7 @@ function goRedeem() {
   justify-content: space-between;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f0f2f1);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .log-row:last-child {
   border-bottom: none;
@@ -305,19 +315,19 @@ function goRedeem() {
 .log-title {
   display: block;
   font-size: var(--font-size-body);
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .log-time {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 .log-expire {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-xs);
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .log-points {
   font-size: var(--font-size-lg);
@@ -334,6 +344,6 @@ function goRedeem() {
   margin-top: var(--gap-sm);
   text-align: center;
   font-size: var(--font-size-xs);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 </style>

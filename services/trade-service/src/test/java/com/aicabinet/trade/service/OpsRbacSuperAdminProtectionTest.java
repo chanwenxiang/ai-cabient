@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.domain.OpsRole;
 import com.aicabinet.trade.domain.OpsUserRole;
 import com.aicabinet.trade.mapper.OpsRoleMapper;
+import com.aicabinet.trade.mapper.OpsUserMerchantMapper;
 import com.aicabinet.trade.mapper.OpsUserRoleMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,8 @@ class OpsRbacSuperAdminProtectionTest {
 
     private OpsRoleMapper roleRepository;
     private OpsUserRoleMapper userRoleRepository;
+    private OpsUserMerchantMapper userMerchantRepository;
+    private MerchantScopeService merchantScopeService;
     private OpsRbacService service;
     private Method replaceUserRoles;
 
@@ -59,10 +62,15 @@ class OpsRbacSuperAdminProtectionTest {
     void setUp() throws Exception {
         roleRepository = mock(OpsRoleMapper.class);
         userRoleRepository = mock(OpsUserRoleMapper.class);
-        // 只塞本判据用得到的三个依赖，其余传 null：构造器仅赋值，不会 NPE。
+        userMerchantRepository = mock(OpsUserMerchantMapper.class);
+        merchantScopeService = mock(MerchantScopeService.class);
+        // 只塞本判据用得到的依赖，其余传 null：构造器仅赋值，不会 NPE。
         // （public 入口 assignRoles 才需要那 17 个，本类不走那条链。）
+        // CB-101：userMerchantRepository / merchantScopeService 不能为 null ——
+        // replaceUserRoles 授予 ADMIN 时要查目标是否已绑商户、是否已配收窄的货柜范围。
         service = new OpsRbacService(
-                roleRepository, null, null, userRoleRepository, null, null, null, null,
+                roleRepository, null, null, userRoleRepository, userMerchantRepository, null, null,
+                merchantScopeService,
                 null, null, null, null, null, null, null, null, null,
                 mock(AdminAuditService.class), null, null);
         replaceUserRoles = OpsRbacService.class.getDeclaredMethod(
@@ -74,6 +82,9 @@ class OpsRbacSuperAdminProtectionTest {
         when(roleRepository.findById(ROLE_NORMAL_ID)).thenReturn(Optional.of(role(ROLE_NORMAL_ID, NORMAL)));
         // 默认没有任何绑定，避免 mock 返回 null 导致 NPE
         when(userRoleRepository.findByIdUserId(anyLong())).thenReturn(List.of());
+        // CB-101：默认目标账号没有商户绑定、没有收窄的货柜范围（授予 ADMIN 的前置条件）
+        when(userMerchantRepository.findByIdUserId(anyLong())).thenReturn(List.of());
+        when(merchantScopeService.hasNarrowingDeviceScope(anyLong())).thenReturn(false);
     }
 
     private static OpsRole role(Long roleId, String roleKey) {

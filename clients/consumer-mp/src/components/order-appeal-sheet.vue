@@ -178,7 +178,7 @@ function onReasonInput(e: unknown) {
   max-height: 90vh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-sizing: border-box;
 }
 .order-appeal-panel.surface-order-detail {
@@ -201,7 +201,7 @@ function onReasonInput(e: unknown) {
 }
 .order-appeal-sub {
   display: block;
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   line-height: 1.5;
 }
 .order-appeal-sub.surface-order-detail {
@@ -248,7 +248,7 @@ function onReasonInput(e: unknown) {
   margin-bottom: 0;
 }
 .reason-clear {
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   font-size: var(--font-size-caption);
   padding: 4rpx 12rpx;
 }
@@ -261,12 +261,12 @@ function onReasonInput(e: unknown) {
 }
 .order-appeal-input.surface-order-detail {
   min-height: 140rpx;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   margin-bottom: var(--gap-sm);
 }
 .order-appeal-input.surface-result {
   min-height: 180rpx;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border: 1rpx solid var(--color-border-subtle);
   margin-bottom: 20rpx;
 }
@@ -280,7 +280,7 @@ function onReasonInput(e: unknown) {
   margin-bottom: 12rpx;
 }
 .surface-result .evidence-label {
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin-bottom: 10rpx;
 }
 .evidence-row {
@@ -381,7 +381,7 @@ function onReasonInput(e: unknown) {
 .order-appeal-cancel {
   display: block;
   text-align: center;
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   font-size: var(--font-size-md);
 }
 .order-appeal-cancel.surface-order-detail {

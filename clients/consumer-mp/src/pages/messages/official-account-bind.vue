@@ -11,30 +11,52 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { onLoad } from '@dcloudio/uni-app';
+import { onLoad, onUnload } from '@dcloudio/uni-app';
 import { API_BASE_URL } from '@/config/api';
-import { consumerApi } from '@/utils/consumer-api';
 import { isOfficialBindCallbackUrl } from '@/utils/notify';
+// 2026-12-10 审查 §9 P3：本页入口（消息中心卡片 + onOfficialBind）都有 isMpWeixin 门控，
+// 支付宝端不可达；但原先无条件 import 并调用微信服务号状态接口，调用会被打进支付宝包
+// （与 P3-1 同类）。这里连 import 一起用条件编译裁掉，支付宝端不再带该调用。
+// #ifdef MP-WEIXIN
+import { consumerApi } from '@/utils/consumer-api';
+// #endif
 
 // 2026-12-09：与商户端同——回调成功后 web-view 回退会重载一次性票据的 bridge 页
 // 看到「链接失效」。加载回调页时查权威状态，已绑定则自动返回。
 let autoReturned = false;
+/**
+ * 2026-12-10 §18 观察 / §19 修复：自动返回的定时器必须随页面卸载清掉 ——
+ * 否则 500ms 内用户手动返回后，定时器仍会再 `navigateBack()` 一次（多弹一页）。
+ */
+let backTimer: ReturnType<typeof setTimeout> | null = null;
 function onWebviewLoad(e: { detail?: { src?: string } }) {
   const src = String(e?.detail?.src || '');
   if (autoReturned || !isOfficialBindCallbackUrl(src)) return;
+  // #ifdef MP-WEIXIN
   void consumerApi
     .wechatOfficialStatus()
     .then((st) => {
       if (st?.bound && !autoReturned) {
         autoReturned = true;
         uni.showToast({ title: '服务号通知已绑定', icon: 'success' });
-        setTimeout(() => uni.navigateBack(), 500);
+        backTimer = setTimeout(() => {
+          backTimer = null;
+          uni.navigateBack();
+        }, 500);
       }
     })
     .catch(() => {
       /* 状态查询失败不打扰 */
     });
+  // #endif
 }
+
+onUnload(() => {
+  if (backTimer !== null) {
+    clearTimeout(backTimer);
+    backTimer = null;
+  }
+});
 
 const url = ref('');
 

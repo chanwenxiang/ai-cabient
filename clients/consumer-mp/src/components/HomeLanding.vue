@@ -314,7 +314,7 @@ export default {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--brand-deep, #115e59);
+  background: var(--brand-deep);
 }
 /* #ifdef MP-ALIPAY */
 /* 支付宝端撑满兜底：page 高度不参与百分比链（购物页青底实锤），且实测
@@ -418,14 +418,14 @@ export default {
   width: 20rpx;
   height: 20rpx;
   border-radius: 50%;
-  background: var(--white, #ffffff);
+  background: var(--white);
 }
 .landing-mine-body {
   width: 40rpx;
   height: 20rpx;
   margin-top: 6rpx;
   border-radius: 20rpx 20rpx 0 0;
-  background: var(--white, #ffffff);
+  background: var(--white);
 }
 .landing-head {
   flex-shrink: 0;
@@ -438,7 +438,7 @@ export default {
   /* 落地页主标题：真机反馈偏小，从 --font-size-h2(40rpx) 提到 52rpx */
   font-size: 52rpx;
   font-weight: 700;
-  color: var(--white, #ffffff);
+  color: var(--white);
   display: block;
   letter-spacing: 1rpx;
   line-height: 1.25;
@@ -459,7 +459,7 @@ export default {
 }
 /* 支付宝端底部品牌标语：白字、与微信支付分标语同位置同调性（深色照片底） */
 .zhima-slogan {
-  color: var(--white, #ffffff);
+  color: var(--white);
   font-size: 24rpx;
   line-height: 34rpx;
   text-align: center;
@@ -648,7 +648,7 @@ export default {
 .scan-cta-title {
   font-size: 34rpx;
   font-weight: 600;
-  color: var(--white, #ffffff);
+  color: var(--white);
   line-height: 1.2;
   letter-spacing: 2rpx;
 }
@@ -683,7 +683,7 @@ export default {
   min-height: 88rpx;
   box-sizing: border-box;
   margin: 12rpx auto 0;
-  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
+  padding: var(--gap-xs) var(--page-gutter);
   border-radius: var(--radius-pill);
   background: rgba(17, 94, 89, 0.55);
   border: 1rpx solid rgba(255, 255, 255, 0.32);
@@ -718,10 +718,10 @@ export default {
 }
 /* 图标按错误类别区分色相：余额=警示橙；找不到柜机=中性灰；其余=危险红（默认） */
 .landing-error.kind-balance .error-icon {
-  background: var(--warning, #f59e0b);
+  background: var(--warning);
 }
 .landing-error.kind-device_not_found .error-icon {
-  background: var(--text-muted, #64748b);
+  background: var(--text-muted);
 }
 .error-icon {
   display: flex;
@@ -773,7 +773,7 @@ export default {
 }
 .error-action.primary {
   color: var(--white);
-  background: var(--brand, #0d9488);
+  background: var(--brand);
 }
 .error-close {
   display: flex;
@@ -795,7 +795,7 @@ export default {
   align-items: center;
   gap: 10rpx;
   margin: 0 auto var(--gap-md);
-  padding: 12rpx var(--page-gutter, var(--gap-md));
+  padding: 12rpx var(--page-gutter);
   border-radius: var(--radius-pill);
   background: rgba(4, 31, 26, 0.62);
   border: 1rpx solid rgba(255, 255, 255, 0.22);
@@ -805,10 +805,10 @@ export default {
   width: 12rpx;
   height: 12rpx;
   border-radius: 50%;
-  background: var(--warning, #f59e0b);
+  background: var(--warning);
 }
 .offline-text {
-  color: var(--white, #ffffff);
+  color: var(--white);
   font-size: var(--font-size-sm);
 }
 .landing-mask {
@@ -841,9 +841,9 @@ export default {
   max-width: 520rpx;
   margin-left: auto;
   margin-right: auto;
-  padding: 28rpx var(--page-gutter, var(--gap-md)) var(--gap-md);
+  padding: 28rpx var(--page-gutter) var(--gap-md);
   border-radius: var(--radius-card);
-  background: var(--brand-deep, #115e59);
+  background: var(--brand-deep);
   border: 1rpx solid rgba(255, 255, 255, 0.16);
   box-sizing: border-box;
   display: flex;
@@ -878,10 +878,10 @@ export default {
   width: 100%;
   height: 88rpx;
   margin-bottom: 20rpx;
-  padding: 0 var(--page-gutter, var(--gap-md));
+  padding: 0 var(--page-gutter);
   box-sizing: border-box;
   border-radius: var(--radius-control);
-  background: var(--brand-ink, #043f32);
+  background: var(--brand-ink, #0f3f3c);
   border: 1rpx solid rgba(255, 255, 255, 0.18);
   font-size: var(--font-size-md);
   color: var(--white);
@@ -918,11 +918,11 @@ export default {
   line-height: 1.2;
   text-align: center;
   box-sizing: border-box;
-  background: var(--brand-ink, #043f32);
+  background: var(--brand-ink, #0f3f3c);
 }
 .landing-sheet-btn.primary {
   border-color: transparent;
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   font-weight: 600;
 }
 .landing-sheet-cancel-wrap {

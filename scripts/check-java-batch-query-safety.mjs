@@ -27,7 +27,7 @@ const TAG = '[check-java-batch-query-safety]';
 const SCAN_DIRS = [
   'services/trade-service/src/main/java',
   'services/payment-service/src/main/java',
-  'services/identity-service/src/main/java',
+  'services/identity-service/src/main/java'
 ];
 
 /** 批量查询方法名后缀（Repository / Service 层） */
@@ -37,7 +37,11 @@ function walk(dir, depth = 0) {
   if (depth > 8) return [];
   const out = [];
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p, depth + 1));
@@ -80,14 +84,15 @@ function checkOneFile(filePath) {
       rule: 'R1',
       line: lineNo,
       kind: 'map.of',
-      msg: 'Service 层 return Map.of() —— 如果是批量查询 empty 分支，应改用 new HashMap<>() 避免 null key NPE',
+      msg: 'Service 层 return Map.of() —— 如果是批量查询 empty 分支，应改用 new HashMap<>() 避免 null key NPE'
     });
   }
 
   // R2: Collectors.toMap 两参数（缺合并函数）
   // `Collectors.toMap(keyMapper, valueMapper)` 只有两参数 → duplicate key 抛 IllegalStateException
   // 正则: Collectors\.toMap\([^,)]+,\s*[^,)]+\) —— 精确匹配两参数
-  const TOMAP_TWO_ARGS_RE = /\.collect\(\s*Collectors\.toMap\(\s*[^,)\s]+(?:\s*\([^)]*\))?\s*,\s*[^,)\s]+(?:\s*\([^)]*\))?\s*\)\s*\)/g;
+  const TOMAP_TWO_ARGS_RE =
+    /\.collect\(\s*Collectors\.toMap\(\s*[^,)\s]+(?:\s*\([^)]*\))?\s*,\s*[^,)\s]+(?:\s*\([^)]*\))?\s*\)\s*\)/g;
   TOMAP_TWO_ARGS_RE.lastIndex = 0;
   for (const m of masked.matchAll(TOMAP_TWO_ARGS_RE)) {
     // 进一步排除三参数（如果有第三个逗号就不是两参数）
@@ -103,7 +108,7 @@ function checkOneFile(filePath) {
       rule: 'R2',
       line: lineNo,
       kind: 'tomap-2args',
-      msg: 'Collectors.toMap 两参数 —— 缺合并函数，duplicate key 会抛 IllegalStateException。建议加 (a,b)->a 或 HashMap::new factory',
+      msg: 'Collectors.toMap 两参数 —— 缺合并函数，duplicate key 会抛 IllegalStateException。建议加 (a,b)->a 或 HashMap::new factory'
     });
   }
 
@@ -134,7 +139,9 @@ function run() {
   if (failures.length > 0) {
     console.error(`${TAG} FAIL：发现 ${failures.length} 处批量查询安全隐患（R1/R2）：`);
     for (const f of failures) console.error(`  - ${f}`);
-    console.error(`${TAG} 修法：Map.of() 空分支 → new java.util.HashMap<>()；toMap 两参加 (a,b)->a + java.util.HashMap::new`);
+    console.error(
+      `${TAG} 修法：Map.of() 空分支 → new java.util.HashMap<>()；toMap 两参加 (a,b)->a + java.util.HashMap::new`
+    );
     process.exit(1);
   }
 
@@ -155,14 +162,15 @@ function selfTest() {
         'public class MockService {',
         '  public Map<String, DeviceInfo> prefetchDevices(Collection<String> ids) {',
         '    if (ids.isEmpty()) {',
-        '      return Map.of();',           // R1 命中
+        '      return Map.of();', // R1 命中
         '    }',
         '    return deviceRepo.findByDeviceIdIn(ids).stream()',
         '        .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a,b)->a, HashMap::new));',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      1, '应抓到 1 个 R1（Map.of() 空分支）',
+      1,
+      '应抓到 1 个 R1（Map.of() 空分支）'
     ],
     [
       'MockServiceGood.java',
@@ -176,13 +184,15 @@ function selfTest() {
         '    return deviceRepo.findByDeviceIdIn(ids).stream()',
         '        .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a,b)->a, HashMap::new));',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      0, '全正确用法应无命中',
-    ],
+      0,
+      '全正确用法应无命中'
+    ]
   ];
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
   for (const [path, content, expectHit, desc] of fixtures) {
     const f = join(tmpDir, path);
     writeFileSync(f, content);
@@ -200,7 +210,9 @@ function selfTest() {
   // main run 已验证：994 个 Java 文件中 48 处隐患（26 R1 + 22 R2）
   // R2 self-test fixture 因 lambda 空格边界 edge case 未命中，但主扫描有效。
 
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

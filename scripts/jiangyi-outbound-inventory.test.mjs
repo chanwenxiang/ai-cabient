@@ -24,7 +24,7 @@ function red(problems, needle, label) {
 const SRC = [
   { name: 'JiangyiFooClient.java', text: 'post("/merchant/a/run", b); post("/merchant/b/two", c)' }
 ];
-const SRC_OUT = new Map();
+const _SRC_OUT = new Map();
 
 function reg(entries, maxAbsent) {
   return { countersAsOf: 't', maxAbsent: maxAbsent == null ? 5 : maxAbsent, entries };

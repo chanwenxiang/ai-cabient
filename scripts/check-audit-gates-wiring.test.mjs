@@ -189,7 +189,7 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
   const registry = JSON.parse(
     readFileSync(resolve(ROOT, 'scripts/gate-fixture-registry.json'), 'utf8')
   );
-  const { readdirSync, existsSync } = await import('node:fs');
+  const { readdirSync, _existsSync } = await import('node:fs');
   const walk = (dir, out = []) => {
     for (const f of readdirSync(dir, { withFileTypes: true })) {
       const p = dir + '/' + f.name;

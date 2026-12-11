@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -90,8 +91,9 @@ class OpsWorkbenchQueryServiceTest {
         assertEquals(0, stats.orderToday());
         assertEquals(0, stats.revenueTodayCents());
         assertEquals(0, stats.disputeOpen());
-        assertEquals(1.0, stats.doorSuccessRate24h(), 1e-9);
-        assertEquals(1.0, stats.recognitionAutoRate24h(), 1e-9);
+        // 空设备范围 → 24h 无任何开门尝试/会话，rate 为 null 而非伪 1.0/0.0
+        assertNull(stats.doorSuccessRate24h());
+        assertNull(stats.recognitionAutoRate24h());
     }
 
     @Test

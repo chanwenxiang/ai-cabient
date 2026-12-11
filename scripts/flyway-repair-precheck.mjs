@@ -17,7 +17,13 @@
  *   FLYWAY_REPAIR_DB_USER / FLYWAY_REPAIR_DB_PASS
  *   node scripts/check-flyway-repair-needed.mjs
  */
-import { existsSync, readFileSync, statSync, readdirSync, mkdirSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync as _readFileSync,
+  statSync,
+  readdirSync,
+  mkdirSync
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';

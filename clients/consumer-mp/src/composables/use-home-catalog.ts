@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import type { DeviceProduct } from '@aicabinet/shared-types';
 
 /**
@@ -41,6 +41,18 @@ export function useHomeCatalog(products: Ref<DeviceProduct[]>) {
     searchKeyword.value = '';
     activeCategory.value = '';
   }
+
+  /**
+   * 2026-12-10 §17 观察：商品刷新后 `activeCategory` 可能指向**已不存在的分类** ——
+   * 成功分支不重置筛选（失败/换柜/取消开门/开门失败分支都调了 `resetCatalogFilter`），
+   * chip 行按 `productCategories` 渲染 ⇒ 该分类的 chip 消失、激活态不可见，但过滤仍生效，
+   * 用户看到空列表（空态卡带「查看全部商品」可恢复）。这里在分类集合变化后清掉悬空选中。
+   */
+  watch(productCategories, (cats) => {
+    if (activeCategory.value && !cats.includes(activeCategory.value)) {
+      activeCategory.value = '';
+    }
+  });
 
   function clearSearchKeyword() {
     searchKeyword.value = '';

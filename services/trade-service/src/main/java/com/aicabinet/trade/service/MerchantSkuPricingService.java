@@ -10,7 +10,7 @@ import com.aicabinet.trade.support.MerchantPortalGuard;
 import com.aicabinet.trade.support.OptimisticLocking;
 import com.aicabinet.trade.support.SkuOnShelf;
 import com.aicabinet.trade.support.SkuPriceBounds;
-import org.springframework.data.domain.PageRequest;
+import com.aicabinet.trade.support.TimeWindows;
 import org.springframework.http.HttpStatus;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -118,6 +118,16 @@ public class MerchantSkuPricingService {
     @Transactional(readOnly = true)
     public int resolveUnitPriceCents(String deviceId, SkuCatalog sku, PricingPromoPolicy policy,
                                      int hour, java.time.LocalDate today) {
+        return resolveUnitPriceCents(deviceId, sku, policy, hour, today, null);
+    }
+
+    /**
+     * MA-523：允许传入已批量加载的覆盖价（listPricing 场景已用 findByIdDeviceIdIn 一次取全），
+     * 避免逐行再查 findByDeviceIdAndSkuId 造成冗余 N+1。{@code preloadedOverride} 为 null 时
+     * 回退查库，供单 SKU 的保存/取价路径复用同一份口径（列表「现价」必须与保存响应一致）。
+     */
+    private int resolveUnitPriceCents(String deviceId, SkuCatalog sku, PricingPromoPolicy policy,
+                                      int hour, java.time.LocalDate today, DeviceSkuPrice preloadedOverride) {
         if (sku == null) {
             return 0;
         }
@@ -126,10 +136,10 @@ public class MerchantSkuPricingService {
             return applyTimeWindowDiscount(sku.getPriceCents(), discountFor(policy, hour));
         }
         // enabled=false 的覆盖价仅保存不参与取价（V350，CB-037 语义 C：预设价择机生效）。
-        int base = priceRepository.findByDeviceIdAndSkuId(deviceId, sku.getSkuId())
-                .filter(DeviceSkuPrice::isEnabled)
-                .map(DeviceSkuPrice::getPriceCents)
-                .orElse(sku.getPriceCents());
+        DeviceSkuPrice override = preloadedOverride != null
+                ? preloadedOverride
+                : priceRepository.findByDeviceIdAndSkuId(deviceId, sku.getSkuId()).orElse(null);
+        int base = (override != null && override.isEnabled()) ? override.getPriceCents() : sku.getPriceCents();
         boolean nearExpiry = inventoryLotService.peekFefoPrimarySellableLot(deviceId, sku.getSkuId())
                 .map(lot -> InventoryLotService.isNearExpiryByDate(
                         lot.getExpiryDate(),
@@ -226,9 +236,11 @@ public class MerchantSkuPricingService {
                 .collect(Collectors.groupingBy(p -> p.getId().getDeviceId(),
                         Collectors.toMap(p -> p.getId().getSkuId(), p -> p, (a, b) -> a, java.util.HashMap::new)));
 
+        // MA-523：列表「现价」与保存响应共用同一份促销策略快照，保证口径一致（否则保存后跳变）。
+        PricingPromoPolicy policy = loadPromoPolicy();
         List<MerchantSkuPricingDto> rows = new ArrayList<>();
         for (String devId : deviceIds) {
-            rows.addAll(buildPricingRowsForDevice(devId, deviceNames, overrideByDevice));
+            rows.addAll(buildPricingRowsForDevice(devId, deviceNames, overrideByDevice, policy));
         }
         rows.sort(Comparator
                 .comparing(MerchantSkuPricingDto::deviceId)
@@ -239,7 +251,8 @@ public class MerchantSkuPricingService {
     private List<MerchantSkuPricingDto> buildPricingRowsForDevice(
             String deviceId,
             Map<String, String> deviceNames,
-            Map<String, Map<String, DeviceSkuPrice>> overrideByDevice) {
+            Map<String, Map<String, DeviceSkuPrice>> overrideByDevice,
+            PricingPromoPolicy policy) {
         List<DeviceSkuInventory> invRows = inventoryRepository.findByIdDeviceId(deviceId);
         Set<String> skuIds = invRows.stream().map(r -> r.getId().getSkuId()).collect(Collectors.toSet());
         if (skuIds.isEmpty()) {
@@ -250,6 +263,14 @@ public class MerchantSkuPricingService {
                 .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
         Map<String, Integer> qtyBySku = resolveSellableQtyBySku(deviceId, invRows, skuIds);
         Map<String, DeviceSkuPrice> overrides = overrideByDevice.getOrDefault(deviceId, Map.of());
+        // MA-523：列表「现价」必须与保存响应同源走 resolveUnitPriceCents——过滤 enabled=false
+        // 的覆盖价、并计入临期/时段/清仓折扣；旧口径只取 override?.priceCents:sku.priceCents，
+        // 保存后前端用响应覆盖行会出现价格跳变、刷新又回弹（CB-037 差异化定价口径）。
+        // 传入已批量加载的 override，避免每行再查一次 findByDeviceIdAndSkuId。
+        int hour = java.time.LocalTime.now().getHour();
+        // MA-523 / S4②：业务日走 TimeWindows 单源（Asia/Shanghai），禁止裸 LocalDate.now()
+        // 新增时区敏感调用——否则 check-bare-localdate 棘轮基线 1 被顶到 2。
+        java.time.LocalDate today = TimeWindows.now();
         List<MerchantSkuPricingDto> rows = new ArrayList<>();
         for (String skuId : skuIds) {
             SkuCatalog sku = skuMap.get(skuId);
@@ -257,7 +278,7 @@ public class MerchantSkuPricingService {
                 continue;
             }
             DeviceSkuPrice override = overrides.get(skuId);
-            int effective = override != null ? override.getPriceCents() : sku.getPriceCents();
+            int effective = resolveUnitPriceCents(deviceId, sku, policy, hour, today, override);
             rows.add(new MerchantSkuPricingDto(
                     deviceId,
                     deviceNames.getOrDefault(deviceId, deviceId),
@@ -394,7 +415,12 @@ public class MerchantSkuPricingService {
             merchantFeaturePackService.requireDevicePack(
                     userId, requestedDeviceId, MerchantFeaturePacks.BIZ);
         }
-        return auditLogRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, 200)).stream()
+        // MA-530：过滤条件下推 SQL（action + 目标柜机集），不再「全局取 200 条再内存过滤」——
+        // 否则大商户/大平台下本商户的调价记录被全局最新 200 条挤掉，出现「暂无记录」假空。
+        Set<String> scopeDeviceIds = requestedDeviceId != null
+                ? Set.of(requestedDeviceId)
+                : allowedDeviceIds;
+        return auditLogRepository.findPriceHistoryByDevices(MERCHANT_SKU_PRICE, scopeDeviceIds, 200).stream()
                 .filter(l -> MERCHANT_SKU_PRICE.equals(l.getAction()))
                 .filter(l -> priceHistoryTargetMatches(
                         l.getTargetId(), requestedDeviceId, requestedSkuId, allowedDeviceIds))

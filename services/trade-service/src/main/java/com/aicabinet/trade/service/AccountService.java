@@ -271,10 +271,74 @@ public class AccountService {
         if (!"ACTIVE".equalsIgnoreCase(user.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅正常账号支持绑定服务号通知");
         }
+        requireOfficialOpenIdAvailable(user, appId, openId);
         user.setWxOfficialOpenId(openId);
         user.setWxOfficialAppId(appId);
         user.setWxOfficialBoundAt(Instant.now());
         userInfoRepository.save(user);
+    }
+
+    /**
+     * CB-100：同一 appid 下，一个 openid 只能绑到一个<b>同端</b>（同 {@code account_type}）账号。
+     *
+     * <p><b>为什么必须拦</b>：日报等通知按「操作员账号」fan-out，幂等键是
+     * {@code (user_id × 商户 × 日期)}、<b>不含 openid</b> ⇒ 同一个微信号绑到同商户的两个操作员账号时，
+     * 该微信每天会收到两条一模一样的「账单结算成功通知」（2026-12-11 生产实锤：
+     * {@code 100000007} 与 {@code 100000008} 共用 openid，notification_log 两行 SENT）。
+     * {@code wx_open_id} / {@code wx_merchant_open_id} 都有 DB 唯一索引兜底，唯独
+     * {@code wx_official_open_id} 没有任何约束，只能在应用层拦。</p>
+     *
+     * <p><b>为什么按端而不是全局唯一（有意不同）</b>：同一个人同时是消费者与商户操作员是合法场景
+     * （生产 {@code user 1} 与 {@code 100000007} 共用 openid）——日报只 fan-out 商户操作员，
+     * 跨端不会双发；做成全局唯一会误伤这种正常用户。</p>
+     *
+     * <p>商户小程序 openid 不走本方法：{@code uk_user_wx_merchant_open_id} 已有 DB 唯一索引，
+     * 冲突由 {@link MerchantNotifyService#persistWxOpenId} 兜成业务错误。</p>
+     */
+    private void requireOfficialOpenIdAvailable(UserInfo user, String appId, String openId) {
+        if (openId == null || openId.isBlank()) {
+            return;
+        }
+        java.util.List<UserInfo> others = userInfoRepository.selectList(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<UserInfo>lambdaQuery()
+                        .eq(UserInfo::getWxOfficialOpenId, openId)
+                        .eq(UserInfo::getWxOfficialAppId, appId)
+                        .ne(UserInfo::getUserId, user.getUserId()));
+        String audience = resolveAudience(user);
+        for (UserInfo other : others) {
+            if (other == null || !audience.equals(resolveAudience(other))) {
+                continue;
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该微信已绑定到另一个" + audienceLabel(audience) + "账号（" + maskPhone(other.getPhoneNumber())
+                            + "），请先在原账号解绑后再绑定");
+        }
+    }
+
+    /**
+     * account_type 为空的历史数据回退 userId 号段（与 {@code UserInfoMapper.findOperatorsOrderByUserIdDesc} 同口径）。
+     */
+    private static String resolveAudience(UserInfo user) {
+        String type = user == null ? null : user.getAccountType();
+        if (type != null && !type.isBlank()) {
+            return type.trim().toUpperCase(java.util.Locale.ROOT);
+        }
+        return user != null && user.getUserId() != null
+                && user.getUserId() >= CabinetConstants.OPERATOR_USER_ID_START
+                ? CabinetConstants.ACCOUNT_TYPE_OPERATOR
+                : CabinetConstants.ACCOUNT_TYPE_CONSUMER;
+    }
+
+    private static String audienceLabel(String audience) {
+        return CabinetConstants.ACCOUNT_TYPE_OPERATOR.equals(audience) ? "商户" : "消费者";
+    }
+
+    private static String maskPhone(String phone) {
+        String p = phone == null ? "" : phone.trim();
+        if (p.length() >= 7) {
+            return p.substring(0, 3) + "****" + p.substring(p.length() - 4);
+        }
+        return p.isEmpty() ? "其他" : p;
     }
 
     @Transactional(readOnly = true)

@@ -78,7 +78,11 @@ async function load() {
     const all = await consumerApi.marketingBanners(props.deviceId || undefined);
     if (seq !== loadSeq) return;
     slides.value = (all || []).filter((b) => !!b.imageUrl);
-    slides.value.forEach((b) => report(b, 'IMPRESSION'));
+    // 2026-12-10 §18 观察 / §19 修复：原先对**全部** slides 上报 IMPRESSION，未展示的素材也计曝光
+    // （与 device-ad-banner「只报当前张 + onChange 补报」口径不一致；服务端 60s 窗口只挡重复、
+    // 不挡「首次就多报」）。改为只报首张，其余由 @change 补报。
+    const first = slides.value[0];
+    if (first) report(first, 'IMPRESSION');
   } catch {
     if (seq !== loadSeq) return;
     slides.value = []; // 营销位失败必须静默，不得打扰首页

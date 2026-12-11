@@ -45,9 +45,8 @@ function resolvedConsumerDetail(
   if (billed > 0) {
     return `已结案：最终扣款 ${fmtMoney(billed)}`;
   }
-  if (refunded > 0) {
-    return `已结案：已退款 ${fmtMoney(refunded)}`;
-  }
+  // 2026-12-10 §17 观察：原先这里还有一支 `if (refunded > 0)`，已被上面两支
+  // （refunded>0 && billed<=0 / refunded>0 && billed>0）全覆盖 ⇒ 不可达死代码，已删。
   const reason = stripVendorTail(localizeDisputeReason(ticket.reason));
   if (reason && !/暂未扣款|审核完成后会生成账单/i.test(reason)) {
     return reason;
@@ -153,7 +152,12 @@ export function shouldShowConsumerRefundChannel(
 
 function sumLineAmountCents(lines?: Array<{ lineAmountCents?: number | null }> | null): number {
   if (!lines?.length) return 0;
-  return lines.reduce((sum, line) => sum + Math.max(0, Number(line.lineAmountCents ?? 0)), 0);
+  return lines.reduce((sum, line) => {
+    const cents = Number(line.lineAmountCents ?? 0);
+    // 2026-12-10 §17 观察：非数字值得 NaN，而 Math.max(0, NaN) 仍是 NaN 并污染整条求和 ⇒
+    // 文案退化成「识别参考 —，实扣 ¥x（差额 —）」。非有限值按 0 计（DTO 类型是 number，现网不触发）。
+    return sum + (Number.isFinite(cents) ? Math.max(0, cents) : 0);
+  }, 0);
 }
 
 /**

@@ -3,7 +3,7 @@
  * check-jiangyi-autobind-verified-hint.mjs 的负向用例（真树绿 + 逐分支注入红 + 还原 md5 一致）。
  *   node scripts/check-jiangyi-autobind-verified-hint.test.mjs
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync as _writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
   serviceProblems,

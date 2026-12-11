@@ -4,7 +4,7 @@
  *
  *   node scripts/check-admin-banner-ratchet.test.mjs
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync as _existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASELINE, bannerRatchetProblem, countAlerts } from './check-admin-banner-ratchet.mjs';

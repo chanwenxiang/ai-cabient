@@ -4,7 +4,13 @@
  *
  *   node scripts/check-tz-pinned.test.mjs
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync as _readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateTzPin, findJvmDockerfiles, walkDockerfiles } from './check-tz-pinned.mjs';

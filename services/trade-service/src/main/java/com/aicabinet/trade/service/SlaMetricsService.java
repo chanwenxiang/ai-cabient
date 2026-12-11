@@ -194,7 +194,9 @@ public class SlaMetricsService {
     public SlaRealtimeDto realtimeMetrics(Long operatorId) {
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
-            return new SlaRealtimeDto(0.0, 0, 0, 0, 0, 0, 0.0);
+            // 设备范围为空 → 24h 无任何开门尝试，doorSuccessRate 返回 null 而非硬编码 0.0；
+            // 前端以 null 渲染为占位符「—」，避免零数据日被误读为 0% 成功率。
+            return new SlaRealtimeDto(null, 0, 0.0, 0, 0, 0, 0.0);
         }
         List<DeviceInfo> devices = scopedDevices == null
                 ? null
@@ -219,8 +221,8 @@ public class SlaMetricsService {
             avg = nz(sessionRepository.avgDoorOpenMsCreatedAfterForDevices(since24h, scopedDevices));
         }
 
-        // OBS-011：无开门尝试时返回 0，避免 0/0 被展示成 100%
-        double doorRate = attempts > 0 ? (double) success / attempts : 0.0;
+        // OBS-011：无开门尝试时返回 null，避免 0/0 被展示成 100% 或硬凑 0%
+        Double doorRate = attempts > 0 ? (double) success / attempts : null;
 
         long online;
         long totalDevices;

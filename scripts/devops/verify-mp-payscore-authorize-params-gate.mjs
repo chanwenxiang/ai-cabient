@@ -144,6 +144,27 @@ try {
     fail(`还原后门禁仍判红（判据不可逆或沙箱被污染）：\n${after.out}`);
   }
   console.log(`${TAG} 还原态：门禁恢复绿 ✔`);
+
+  // ── 5b. 锚点带左括号后的假阳性守卫（c174777b 判据改动的负向夹具） ──
+  // 字符串字面量里的 openBusinessView 不是调用。旧锚点（只匹配 token）会把它其后最近的 `{`
+  // 当成参数对象而误判红（实测 authorization-auth-guard.test.ts 被误判）；c174777b 把锚点
+  // 收紧为 /openBusinessView\s*\(/ 后必须跳过它。探针特意在字面量后放一个 `{`（`() => {`），
+  // 让旧锚点必然误判、新锚点必须放行 ⇒ 注入后门禁必须仍绿。
+  const fpOriginal = readFileSync(target, 'utf8');
+  const fpInjected =
+    fpOriginal +
+    '\n// false-positive probe：字面量 openBusinessView + 其后 { —— 旧锚点误判红 / 新锚点须跳过\n' +
+    "expect(src).toContain('wx.openBusinessView'); const probe = () => { return 1; };\n";
+  if (fpInjected === fpOriginal) fail('假阳性探针注入失败（文件为空？）');
+  writeFileSync(target, fpInjected, 'utf8');
+  const fpDuring = runGate(sandbox);
+  if (fpDuring.code !== 0) {
+    fail(
+      `字符串字面量里的 openBusinessView 被误判红（锚点未带左括号，假阳性回归）：\n${fpDuring.out}`
+    );
+  }
+  console.log(`${TAG} 假阳性守卫：字符串字面量 openBusinessView 不判红 ✔`);
+  writeFileSync(target, fpOriginal, 'utf8');
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }

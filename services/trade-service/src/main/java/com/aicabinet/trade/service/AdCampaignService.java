@@ -28,6 +28,9 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 广告/多媒体投放计划：DRAFT/RUNNING/STOPPED 生命周期，设备屏按当前生效计划拉取轮播内容。
@@ -131,9 +134,15 @@ public class AdCampaignService {
         }
         String linkUrl = request.linkUrl() == null || request.linkUrl().isBlank()
                 ? null : request.linkUrl().trim();
-        for (Long assetId : request.assetIds()) {
-            assetRepository.findById(assetId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "素材不存在: " + assetId));
+        List<Long> assetIds = request.assetIds();
+        if (assetIds != null && !assetIds.isEmpty()) {
+            Set<Long> existingAssetIds = assetRepository.findAllById(assetIds).stream()
+                    .map(MediaAsset::getAssetId).collect(Collectors.toSet());
+            for (Long assetId : assetIds) {
+                if (!existingAssetIds.contains(assetId)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "素材不存在: " + assetId);
+                }
+            }
         }
 
         AdCampaign campaign;
@@ -242,9 +251,13 @@ public class AdCampaignService {
                     .noneMatch(d -> d.getDeviceId().equalsIgnoreCase(deviceId))) {
                 continue;
             }
+            List<AdCampaignItem> campaignItems = itemRepository.findByCampaignId(campaign.getCampaignId());
+            Map<Long, MediaAsset> assetMap = assetRepository.findAllById(
+                    campaignItems.stream().map(AdCampaignItem::getAssetId).toList()).stream()
+                    .collect(Collectors.toMap(MediaAsset::getAssetId, a -> a, (a, b) -> a));
             List<ScreenContentItemDto> items = new ArrayList<>();
-            for (AdCampaignItem item : itemRepository.findByCampaignId(campaign.getCampaignId())) {
-                MediaAsset asset = assetRepository.findById(item.getAssetId()).orElse(null);
+            for (AdCampaignItem item : campaignItems) {
+                MediaAsset asset = assetMap.get(item.getAssetId());
                 if (asset == null || !"ACTIVE".equals(asset.getStatus())) {
                     continue;
                 }
@@ -291,8 +304,12 @@ public class AdCampaignService {
                     continue;
                 }
             }
-            for (AdCampaignItem item : itemRepository.findByCampaignId(campaign.getCampaignId())) {
-                MediaAsset asset = assetRepository.findById(item.getAssetId()).orElse(null);
+            List<AdCampaignItem> mpItems = itemRepository.findByCampaignId(campaign.getCampaignId());
+            Map<Long, MediaAsset> mpAssetMap = assetRepository.findAllById(
+                    mpItems.stream().map(AdCampaignItem::getAssetId).toList()).stream()
+                    .collect(Collectors.toMap(MediaAsset::getAssetId, a -> a, (a, b) -> a));
+            for (AdCampaignItem item : mpItems) {
+                MediaAsset asset = mpAssetMap.get(item.getAssetId());
                 if (asset == null || !"ACTIVE".equals(asset.getStatus())
                         || !"IMAGE".equals(asset.getAssetType())) {
                     continue;

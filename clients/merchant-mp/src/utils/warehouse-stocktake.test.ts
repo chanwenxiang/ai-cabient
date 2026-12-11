@@ -12,13 +12,15 @@ import {
   stocktakeLineStatusLabel,
   stocktakeModeLabel,
   stocktakeStatusLabel,
+  submitDiffReason,
   STOCKTAKE_STATUS_TABS
 } from './warehouse-stocktake';
 
 describe('diffReasonOptionsFor', () => {
-  it('盘亏行只出盘亏类 + 其他', () => {
+  it('盘亏行只出盘亏类 + 其他（前置「未分类」可清空已选原因）', () => {
     const options = diffReasonOptionsFor(-3);
     expect(options.map((o) => o.value)).toEqual([
+      '',
       'NORMAL_SHRINKAGE',
       'MISENTRY',
       'HANDLING_DAMAGE',
@@ -30,6 +32,7 @@ describe('diffReasonOptionsFor', () => {
   it('盘盈行只出盘盈类 + 其他（方向填反在 UI 不可选，服务端 400 兜底）', () => {
     const options = diffReasonOptionsFor(2);
     expect(options.map((o) => o.value)).toEqual([
+      '',
       'MISENTRY_GAIN',
       'UNRECORDED_RETURN',
       'SKU_MIXUP',
@@ -37,8 +40,8 @@ describe('diffReasonOptionsFor', () => {
     ]);
   });
 
-  it('差异为 0（一致）也给出盘盈侧集合（不可达路径兜底）', () => {
-    expect(diffReasonOptionsFor(0).length).toBe(4);
+  it('差异为 0（一致）也给出盘盈侧集合 + 未分类（不可达路径兜底）', () => {
+    expect(diffReasonOptionsFor(0).length).toBe(5);
   });
 });
 
@@ -150,9 +153,10 @@ describe('isLineEditable', () => {
 });
 
 describe('blindReasonOptions', () => {
-  it('盲盘给全量选项（盘亏类+盘盈类+其他），不按账面方向泄露', () => {
+  it('盲盘给全量选项（未分类+盘亏类+盘盈类+其他），不按账面方向泄露', () => {
     const options = blindReasonOptions();
     expect(options.map((o) => o.value)).toEqual([
+      '',
       'NORMAL_SHRINKAGE',
       'MISENTRY',
       'HANDLING_DAMAGE',
@@ -168,6 +172,24 @@ describe('blindReasonOptions', () => {
     const blind = new Set(blindReasonOptions().map((o) => o.value));
     for (const o of diffReasonOptionsFor(-1)) expect(blind.has(o.value)).toBe(true);
     for (const o of diffReasonOptionsFor(1)) expect(blind.has(o.value)).toBe(true);
+  });
+});
+
+describe('submitDiffReason（MA-517：diff 归零不传原因，防 400 卡死整单）', () => {
+  it('差异为 0 时丢弃原因（含残留旧值），避免 matchesDirection(0, reason) 抛 400', () => {
+    expect(submitDiffReason(0, 'NORMAL_SHRINKAGE')).toBeUndefined();
+    expect(submitDiffReason(0, '')).toBeUndefined();
+    expect(submitDiffReason(0, null)).toBeUndefined();
+  });
+
+  it('差异为 null（未录入）时也不传原因', () => {
+    expect(submitDiffReason(null, 'NORMAL_SHRINKAGE')).toBeUndefined();
+  });
+
+  it('差异非 0 时原样透传，空串归 undefined', () => {
+    expect(submitDiffReason(-2, 'NORMAL_SHRINKAGE')).toBe('NORMAL_SHRINKAGE');
+    expect(submitDiffReason(3, '  ')).toBeUndefined();
+    expect(submitDiffReason(-1, null)).toBeUndefined();
   });
 });
 

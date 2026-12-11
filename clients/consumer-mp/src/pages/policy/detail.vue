@@ -267,11 +267,19 @@ const sections = computed(
 const navTitle = computed(
   () => remotePolicies.value.get(type.value)?.title || TITLES[type.value] || TITLES.agreement
 );
+/**
+ * 内置副本的版本元信息（远端 `/public/policies` 不可用时的兜底）。
+ *
+ * 🔴 2026-12-10 审查 P3：原先直接展示硬编码的「更新日期：2026-08-08 · 版本 V1.2」，
+ * 与线上版本不一致时会让人以为这就是线上版本（备案敏感页）。改为标注「内置副本」，
+ * 并把元信息收敛到本常量 —— 同步脚本 `.tmp/sync-policy-legal.mjs` 必须一并更新它。
+ */
+const BUILTIN_POLICY_META = { version: 'V1.2', updatedAt: '2026-08-08' } as const;
+
 const metaText = computed(() => {
   const remote = remotePolicies.value.get(type.value);
-  const updated = remote?.updatedAt || '2026-08-08';
-  const version = remote?.version || 'V1.2';
-  return `更新日期：${updated} · 版本 ${version}`;
+  if (remote) return `更新日期：${remote.updatedAt} · 版本 ${remote.version}`;
+  return `内置副本 · 更新日期：${BUILTIN_POLICY_META.updatedAt} · 版本 ${BUILTIN_POLICY_META.version}`;
 });
 
 async function loadRemotePolicies() {
@@ -323,14 +331,14 @@ onLoad((query) => {
   min-height: 100%;
   padding: 0;
   box-sizing: border-box;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .policy-card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card);
   padding: var(--gap-lg) 28rpx;
   box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);

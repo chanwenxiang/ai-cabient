@@ -9,11 +9,11 @@
 .search-input {
   flex: 1;
   height: 64rpx;
-  padding: 0 var(--page-gutter, var(--gap-md));
+  padding: 0 var(--page-gutter);
   border-radius: 8rpx;
   background: var(--surface-muted);
   border: none;
-  font-size: var(--font-size-sm, 13px);
+  font-size: var(--font-size-sm);
   color: var(--text-primary);
 }
 
@@ -22,7 +22,7 @@
 }
 
 .search-clear {
-  font-size: var(--font-size-sm, 13px);
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
   padding: 4px;
 }
@@ -54,7 +54,7 @@
 .state-wrap {
   flex: 1;
   /* 与订单卡片 margin 左右 24rpx 对齐，避免空态按钮比列表更窄 */
-  padding: 48rpx var(--page-gutter, var(--gap-md)) var(--gap-lg);
+  padding: 48rpx var(--page-gutter) var(--gap-lg);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -69,7 +69,7 @@
   padding: var(--gap-md);
 }
 .state-wrap.compact {
-  padding: var(--gap-lg) var(--page-gutter, var(--gap-md));
+  padding: var(--gap-lg) var(--page-gutter);
 }
 /*
  * 块级按钮槽：.state-wrap 虽是 flex column 但**没有 gap**，两个 app-button 会零间距贴死
@@ -111,7 +111,7 @@
   letter-spacing: 1rpx;
 }
 .review-section {
-  padding: var(--gap-xs) var(--page-gutter, var(--gap-md)) 0;
+  padding: var(--gap-xs) var(--page-gutter) 0;
 }
 .review-card {
   display: flex;
@@ -209,7 +209,7 @@
   max-width: 100%;
   box-sizing: border-box;
   background: var(--card-bg);
-  padding: var(--gap-xs) var(--page-gutter, var(--gap-md)) 12rpx;
+  padding: var(--gap-xs) var(--page-gutter) 12rpx;
 }
 .filter-aux {
   display: flex;
@@ -240,7 +240,7 @@
   box-sizing: border-box;
 }
 .order-card {
-  margin: 0 var(--page-gutter, var(--gap-md)) var(--gap-sm);
+  margin: 0 var(--page-gutter) var(--gap-sm);
   padding: 26rpx 28rpx;
   border-radius: 16rpx;
   background: var(--card-bg);
@@ -321,7 +321,7 @@
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
-  font-size: var(--font-size-md, 28rpx);
+  font-size: var(--font-size-md);
   font-weight: 700;
 }
 .order-copy {
@@ -427,6 +427,24 @@
 .order-hint.refund {
   color: var(--color-warning);
 }
+/*
+ * 🔴 2026-12-10 P2：待支付单「去支付」。
+ * 视觉跟其余提示一样是小字，热区按触控棘轮口径扩到 88rpx（显式 min-width/min-height
+ * + 伪元素纵向负 inset，与 .aux-link 同族做法）；颜色走既有令牌，不新增裸色。
+ */
+.pay-cta {
+  position: relative;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  font-size: var(--font-size-caption);
+  color: var(--color-link-secondary);
+  font-weight: 600;
+}
+.pay-cta::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
+}
 .load-more {
   padding: 20rpx 0 var(--gap-xs);
   text-align: center;
@@ -438,7 +456,7 @@
 }
 .list-foot {
   /* 原生 tabBar 不占页面视口，不需要为它预留 160rpx；与同为标签页的「我的」同一口径 */
-  padding: 28rpx var(--page-gutter, var(--gap-md)) calc(var(--gap-md) + env(safe-area-inset-bottom));
+  padding: 28rpx var(--page-gutter) calc(var(--gap-md) + env(safe-area-inset-bottom));
   text-align: center;
 }
 .foot-link {
@@ -455,10 +473,10 @@
 }
 .foot-link {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #5f6b66);
+  color: var(--text-muted);
   line-height: 1.4;
   /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉（首页同款） */
-  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
+  padding: var(--gap-xs) var(--page-gutter);
 }
 .foot-link:active {
   opacity: 0.6;

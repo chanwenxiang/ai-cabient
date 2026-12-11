@@ -11,6 +11,20 @@
         hint="运营发布的维护、活动与规则通知会出现在这里"
       />
       <view v-else class="wx-cells">
+        <!-- MA-575：有旧数据时刷新失败不再静默——error-state 被 !list.length 挡掉，给非阻塞提示 -->
+        <view
+          v-if="error"
+          style="
+            margin: var(--gap-xs) 0;
+            padding: 12rpx var(--gap-sm);
+            border-radius: 8rpx;
+            background: var(--warning-soft, #fff7ed);
+            color: var(--color-warning, var(--warning, #b45309));
+            font-size: 24rpx;
+          "
+        >
+          刷新失败，当前显示的是上次数据
+        </view>
         <view
           v-for="item in list"
           role="button"

@@ -26,7 +26,7 @@ function assert(cond, message) {
 // 3) 真实仓面：门禁本体绿（自带 main 守卫，spawn 全量）
 {
   const { runAsync } = await import('./lib/async-spawn.mjs');
-  const { join, dirname, resolve } = await import('node:path');
+  const { _join, dirname, resolve } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
   const r = await runAsync(process.execPath, [
     resolve(dirname(fileURLToPath(import.meta.url)), 'check-open-timeout-contract.mjs')

@@ -241,3 +241,48 @@ describe('设备推广位打点队列（ad-play）', () => {
     expect(q.pendingCount()).toBe(0);
   });
 });
+
+describe('补发失败后的重试入口（2026-12-10 §14 P3）', () => {
+  it('已登录的 report 在有积压时先触发一次补发（不再滞留到下次登录/续期）', async () => {
+    let loggedIn = false;
+    let fail = true;
+    const sent: number[] = [];
+    const q = createSendQueue<{ id: number }>({
+      isLoggedIn: () => loggedIn,
+      send: async (item) => {
+        if (fail) throw new Error('429');
+        sent.push(item.id);
+      },
+      keyOf: (item) => String(item.id)
+    });
+
+    q.report({ id: 1 });
+    expect(q.pendingCount()).toBe(1);
+
+    loggedIn = true;
+    await expect(q.flush()).resolves.toBe(0); // 补发失败：保留队首
+    expect(q.pendingCount()).toBe(1);
+
+    fail = false;
+    q.report({ id: 2 }); // 已登录 + 有积压 ⇒ 触发补发 + 直发当前事件
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sent).toContain(1);
+    expect(sent).toContain(2);
+    expect(q.pendingCount()).toBe(0);
+  });
+
+  it('无积压时 report 不触发补发（不引入额外请求）', () => {
+    const send = vi.fn(async () => undefined);
+    const q = createSendQueue<{ id: number }>({
+      isLoggedIn: () => true,
+      send,
+      keyOf: (item) => String(item.id)
+    });
+
+    q.report({ id: 1 });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(q.pendingCount()).toBe(0);
+  });
+});

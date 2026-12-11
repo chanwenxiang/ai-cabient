@@ -143,8 +143,10 @@ import { fetchCaptcha } from '@/utils/merchant-api';
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
   usePrivacyConsentModal();
 
-onShow(() => {
-  refreshPrivacyGate();
+onShow(async () => {
+  // MA-559：mp 端 refreshPrivacyGate 是异步的，必须等它落定再判——否则 showPrivacy 仍是
+  // 初值 false，未同意隐私即 switchTab 进首页（且 mp 端 request 层不拦，同意前已发请求）。
+  await refreshPrivacyGate();
   // 登录页是 pages.json 入口页：冷启动必经这里。已有登录态（含「token 过期但在
   // 7 天宽限内可静默续期」）直接进工作台，请求层会自动续期——否则用户每次重启
   // 都面对登录框重新输密码（2026-10-27 实测：刷新链本身 200 成功，用户却被留在本页）。

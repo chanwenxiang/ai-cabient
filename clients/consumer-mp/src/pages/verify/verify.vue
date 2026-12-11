@@ -85,7 +85,15 @@
           >
         </view>
         <!-- #endif -->
-        <!-- #ifndef MP-WEIXIN -->
+        <!--
+          2026-12-10 用户确认：**芝麻先享（支付宝免密）尚未开通**。
+          支付宝小程序端因此不暴露签约按钮：
+            · 后端在支付宝 OpenAPI 未配置时直接抛「支付宝代扣未启用」⇒ 按钮点下去只得一句生硬错误；
+            · 即使将来配置了，MP 端也没有提交 `signFormHtml` 的路径（只有 H5 分支能提交，见 onSignAlipay）。
+          ⇒ MP-ALIPAY 只给一行如实说明 + 引导充值；H5 保留原按钮（开发/演示用）。
+          ⚠️ 芝麻先享开通后，MP 端需补一个 web-view 承载签约表单的入口 —— 上线前必须处理。
+        -->
+        <!-- #ifdef H5 -->
         <view class="btn-slot" :class="{ 'sign-pulse': pendingChannel === 'ALIPAY' }">
           <app-button
             variant="alipay"
@@ -98,11 +106,16 @@
           >
         </view>
         <!-- #endif -->
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="hint" :class="{ 'sign-pulse-hint': pendingChannel === 'ALIPAY' }"
+          >支付宝免密（芝麻先享）暂未开通，可先充值余额，用余额预授权开门。</text
+        >
+        <!-- #endif -->
         <view role="button" class="link app-link-chevron" @click="goRecharge"
           >余额不足？去充值</view
         >
         <text v-if="devTools" class="hint"
-          ><!-- #ifdef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转支付宝签约。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信签约。<!-- #endif --></text
+          ><!-- #ifdef MP-ALIPAY -->体验环境：支付宝代扣（芝麻先享）未配置，签约不可用。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信签约。<!-- #endif --></text
         >
         <text v-if="err" class="err">{{ err }}</text>
       </view>
@@ -138,7 +151,7 @@ import { showSuccess, showConfirm } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import type { AccountDto } from '@aicabinet/shared-types';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
-import { softFallback } from '@/utils/soft-fallback';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import {
   availableCents,
@@ -215,10 +228,9 @@ onShow(async () => {
     return;
   }
   try {
-    const [acc, cfg] = await Promise.all([
-      consumerApi.account(),
-      softFallback(consumerApi.consumerPublicConfig(), null, '公开配置')
-    ]);
+    // 🔴 2026-12-10 审查 §14 P3：原先每次 onShow 直打 consumerPublicConfig()；
+    // 改走 flags 进程内缓存（命中即零请求），与其它页同口径。取不到 ⇒ 预授权走默认档。
+    const [acc, cfg] = await Promise.all([consumerApi.account(), loadConsumerFlags()]);
     account.value = acc;
     // 目标渠道其实已开通（例如用户签完约返回本页）⇒ 引导提示立即失效
     if (pendingChannel.value === 'WECHAT' && acc.payscoreEnabled) pendingChannel.value = '';
@@ -302,9 +314,11 @@ async function onSignAlipay() {
         globalThis.location.href = url;
         return;
       }
+      // 2026-12-10 用户确认芝麻先享尚未开通：MP 端不暴露签约按钮（见模板注释），
+      // 本分支只是后端万一返回 pending 时的兜底，文案与「未开通」的事实一致。
       await showConfirm({
-        title: '支付宝免密暂未开放',
-        content: '支付宝免密代扣正在接入中，暂未开放签约。当前可先充值余额，用余额预授权开门。',
+        title: '支付宝免密暂未开通',
+        content: '支付宝免密（芝麻先享）尚未开通，暂无法签约。可先充值余额，用余额预授权开门。',
         showCancel: false
       });
       account.value = await consumerApi.account();
@@ -335,13 +349,13 @@ function goShop() {
 <style scoped>
 .page-root {
   min-height: 100%;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   padding: 0;
   box-sizing: border-box;
 }
 .page-body {
   /* 2026-10-23 三页侧距统一走 --page-gutter token（help/member/verify 口径一致） */
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .hero {
@@ -355,7 +369,7 @@ function goShop() {
 }
 .hero-sub {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin-top: var(--gap-xs);
   display: block;
 }
@@ -366,8 +380,8 @@ function goShop() {
   margin: 0 0 20rpx;
   padding: var(--gap-md) 22rpx;
   border-radius: var(--radius-card);
-  background: var(--page-bg, #ededed);
-  border: 1rpx solid var(--color-border-subtle, #edf1ef);
+  background: var(--page-bg);
+  border: 1rpx solid var(--color-border-subtle);
 }
 .step {
   display: flex;
@@ -380,7 +394,7 @@ function goShop() {
   height: 56rpx;
   border-radius: 50%;
   background: var(--card-border);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   font-size: var(--font-size-md);
   display: flex;
   align-items: center;
@@ -394,7 +408,7 @@ function goShop() {
 }
 .step-label {
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
 }
 .step.active .step-label,
 .step.done .step-label {
@@ -411,7 +425,7 @@ function goShop() {
   background: var(--brand);
 }
 .card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card);
   padding: var(--gap-lg);
   margin: 0;
@@ -452,7 +466,7 @@ function goShop() {
   text-align: center;
   font-size: var(--font-size-caption);
   font-weight: 600;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .card-title {
   font-size: var(--font-size-xl);
@@ -462,7 +476,7 @@ function goShop() {
 }
 .card-desc {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin: 12rpx 0 28rpx;
   display: block;
   line-height: 1.5;
@@ -470,7 +484,7 @@ function goShop() {
 .field-label {
   display: block;
   font-size: var(--font-size-body);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   margin-bottom: 12rpx;
   margin-top: var(--gap-xs);
 }
@@ -479,10 +493,10 @@ function goShop() {
   min-height: 88rpx;
   height: 88rpx;
   line-height: 1.4;
-  background: var(--page-bg, #ededed);
-  border: 1rpx solid var(--card-border, #e8eeeb);
+  background: var(--page-bg);
+  border: 1rpx solid var(--card-border);
   border-radius: var(--radius-panel);
-  padding: 0 var(--page-gutter, var(--gap-md));
+  padding: 0 var(--page-gutter);
   margin-bottom: var(--gap-sm);
   font-size: var(--font-size-lg);
   color: var(--color-text-primary);
@@ -508,7 +522,7 @@ function goShop() {
 }
 .status-label {
   font-size: var(--font-size-md);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
 }
 .status-val {
   font-size: var(--font-size-md);
@@ -554,7 +568,7 @@ function goShop() {
 }
 .done-desc {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin: 12rpx 0 var(--gap-sm);
   display: block;
 }

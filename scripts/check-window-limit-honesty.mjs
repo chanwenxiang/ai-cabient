@@ -60,7 +60,7 @@ export function aggregate(sites, keyFn) {
  * @param {number} maxTbd
  * @param {Set<string>} tbdFiles TBD 文件集合（棘轮按条目算）
  */
-export function evaluateSection(actualMap, entries, kind, maxTbd, tbdFiles) {
+export function evaluateSection(actualMap, entries, kind, maxTbd, _tbdFiles) {
   const problems = [];
   const regMap = new Map(
     entries.map((e) => [`${e.file}|${kind === 'limit' ? e.limit : e.unit}`, e])

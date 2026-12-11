@@ -328,6 +328,10 @@ async function load() {
     if (!order.value) {
       order.value = null;
       error.value = e instanceof Error ? e.message : '加载失败';
+    } else {
+      // MA-569：已有 order 时刷新失败不能静默——退款金额/状态是后端异步推进的，
+      // 用户会误以为「数据没变就是没退款」。
+      showError('刷新失败，当前显示的是上次数据');
     }
   } finally {
     detailInFlight = false;

@@ -163,8 +163,8 @@ public class OpsWorkbenchQueryService {
         long disputed24h = sessionRepository.countByDeviceIdInAndStateAndUpdatedAtAfter(
                 scopedDevices, SessionState.DISPUTED, since24h);
         long closed24h = completed24h + disputed24h;
-        double recognitionAutoRate = closed24h > 0 ? (double) completed24h / closed24h : 1.0;
-        double disputeRate = closed24h > 0 ? (double) disputed24h / closed24h : 0.0;
+        Double recognitionAutoRate = closed24h > 0 ? (double) completed24h / closed24h : null;
+        Double disputeRate = closed24h > 0 ? (double) disputed24h / closed24h : null;
         var slaRealtime = slaMetricsService.realtimeMetrics(operatorId);
         long sessionActive = sessionRepository.countByDeviceIdInAndStateIn(scopedDevices, ACTIVE_STATES);
         long deviceOccupied = countOccupiedDevices(scopedDevices);
@@ -525,8 +525,8 @@ public class OpsWorkbenchQueryService {
         long completed24h = sessionRepository.countByStateAndUpdatedAtAfter(SessionState.COMPLETED, since24h);
         long disputed24h = sessionRepository.countByStateAndUpdatedAtAfter(SessionState.DISPUTED, since24h);
         long closed24h = completed24h + disputed24h;
-        double recognitionAutoRate = closed24h > 0 ? (double) completed24h / closed24h : 1.0;
-        double disputeRate = closed24h > 0 ? (double) disputed24h / closed24h : 0.0;
+        Double recognitionAutoRate = closed24h > 0 ? (double) completed24h / closed24h : null;
+        Double disputeRate = closed24h > 0 ? (double) disputed24h / closed24h : null;
         var slaRealtime = slaMetricsService.realtimeMetrics(operatorId);
         long sessionActive = sessionRepository.countByStateIn(ACTIVE_STATES);
         long deviceOccupied = countOccupiedDevices(null);
@@ -563,7 +563,9 @@ public class OpsWorkbenchQueryService {
     }
 
     private static AdminStatsDto emptyStats() {
-        return new AdminStatsDto(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0, 0.0, 1.0, 0, 0, 0, 0, 0);
+        // 设备范围为空时 24h 无任何会话/开门尝试，rate 返回 null 而非伪 1.0/0.0；
+        // 前端以 null 渲染为占位符「—」，避免零数据日被虚报成 100% 识别率或 0% 开门成功率。
+        return new AdminStatsDto(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, null, 0, 0, 0, 0, 0);
     }
 
     // 包内可见：供同包测试直接验证「占柜」口径（与 isRestockingNow 同源），不必走整条 getWorkbench

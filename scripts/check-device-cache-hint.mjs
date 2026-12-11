@@ -26,7 +26,7 @@ const HOT_REPOS = [
   'DeviceInfo',
   'DeviceCatalog',
   'ReplenishmentRoute',
-  'MinioVideo',
+  'MinioVideo'
   // 注意：Warehouse / WarehouseSkuStock 是高频写入领域（采购、出库、月结），
   // 数据一致性优先级远高于读缓存，缓存命不中也没意义 → 不进 HOT_REPOS
 ];
@@ -37,7 +37,11 @@ function walk(dir, depth = 0) {
   if (depth > 8) return [];
   const out = [];
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p, depth + 1));
@@ -92,7 +96,9 @@ function run() {
     // 按 count 降序
     hints.sort((a, b) => b.count - a.count);
     for (const h of hints) {
-      console.warn(`  ${h.rel}: ${h.repo}Repository 调用 ${h.count} 次（阈值 ${PER_SERVICE_THRESHOLD}）`);
+      console.warn(
+        `  ${h.rel}: ${h.repo}Repository 调用 ${h.count} 次（阈值 ${PER_SERVICE_THRESHOLD}）`
+      );
     }
     console.warn(`${TAG} 本门禁为 HINT 级别，不阻断 CI`);
   } else {
@@ -119,9 +125,10 @@ function selfTest() {
         '  public void m3() { deviceInfoRepository.findById("c"); }',
         '  public void m4() { deviceInfoRepository.findById("d"); }',
         '  public void m5() { deviceInfoRepository.findById("e"); }',
-        '}',
+        '}'
       ].join('\n'),
-      1, '同一个 repo 调用 >= 阈值应提示',
+      1,
+      '同一个 repo 调用 >= 阈值应提示'
     ],
     [
       'ColdService.java',
@@ -129,13 +136,15 @@ function selfTest() {
         'public class ColdService {',
         '  DeviceInfoRepository deviceInfoRepository;',
         '  public void m1() { deviceInfoRepository.findById("a"); }',
-        '}',
+        '}'
       ].join('\n'),
-      0, '低于阈值不提示',
-    ],
+      0,
+      '低于阈值不提示'
+    ]
   ];
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
   for (const [path, content, expectHints, desc] of fixtures) {
     const f = join(tmpDir, path);
     writeFileSync(f, content);
@@ -145,12 +154,16 @@ function selfTest() {
       console.log(`  ✓ ${path}: ${desc}`);
       pass++;
     } else {
-      console.error(`  ✗ ${path}: ${desc} — expected ${expectHints} hints, got ${hotCount} (calls: ${JSON.stringify(repoCalls)})`);
+      console.error(
+        `  ✗ ${path}: ${desc} — expected ${expectHints} hints, got ${hotCount} (calls: ${JSON.stringify(repoCalls)})`
+      );
       fail++;
     }
   }
 
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

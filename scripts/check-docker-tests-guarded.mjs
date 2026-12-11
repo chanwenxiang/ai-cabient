@@ -449,7 +449,7 @@ const GUARDED = new Map([
         '钉临期下钻的服务端 deviceId 过滤 —— PullOffTaskMapper.searchPage 的 ' +
         '.eq(dev != null, …) 生成的 WHERE 在单测里（mock mapper）从未被数据库执行过；' +
         '本 IT 断 records 与 total 同步收窄（旧前端 filter 让 total 仍是全量 ⇒「显示 N 条/共 M 条」不符）、' +
-'null 与空白 deviceId 保持全量、status/created_at 倒序不受影响、服务层翻页落在过滤集内'
+        'null 与空白 deviceId 保持全量、status/created_at 倒序不受影响、服务层翻页落在过滤集内'
     }
   ],
   [

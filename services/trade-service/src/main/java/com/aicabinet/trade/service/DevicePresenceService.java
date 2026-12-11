@@ -263,7 +263,13 @@ public class DevicePresenceService {
                 DeviceInfo device = deviceRepository.findByIdForUpdate(candidate.getDeviceId()).orElse(null);
                 if (device == null || !"OFFLINE".equalsIgnoreCase(device.getOnlineStatus())
                         || device.getUpdatedAt() == null || !device.getUpdatedAt().isBefore(cutoff)
-                        || (device.getOnlineSince() == null && device.getLastHeartbeatAt() == null)) {
+                        // MA-535：与 MA-534 同根因——将邑柜走 WS 通道无 MQTT 心跳，ws-offline 会写
+                        // last_offline_at 但 online_since 被清成 null ⇒ 单看「onlineSince/心跳皆空」
+                        // 会把将邑柜误判为从未在线的幽灵设备而跳过补报，运维侧看不到离线告警。
+                        // 判据收紧为「在线证据三字段皆空才跳过」：只跳过从未有过任何在线证据的幽灵设备
+                        // （markDeviceOffline / setWsPresence 离线都会写 last_offline_at），有离线证据=曾经在线，纳入补报。
+                        || (device.getOnlineSince() == null && device.getLastHeartbeatAt() == null
+                                && device.getLastOfflineAt() == null)) {
                     return false;
                 }
                 String detail = device.getLastHeartbeatAt() == null
@@ -302,8 +308,12 @@ public class DevicePresenceService {
                 if (d == null || d.salesLockedEnabled()) {
                     return false;
                 }
-                if (d.getLastHeartbeatAt() == null) {
-                    log.debug("skip auto-lock never-heartbeated device={}", d.getDeviceId());
+                // MA-534：只跳过「从未有过任何在线证据」的设备（V263 初衷：防刚注册未联调的
+                // 幽灵设备被误锁）。判据从单看 last_heartbeat_at 收紧为心跳/WS 离线证据皆空：
+                // 将邑柜走 WS 通道无 MQTT 心跳，但 ws-offline 会写 last_offline_at，属「曾经在线」，
+                // 应纳入离线超时停售；否则将邑柜离线永不锁机、上线也无从触发自动复机。
+                if (d.getLastHeartbeatAt() == null && d.getLastOfflineAt() == null) {
+                    log.debug("skip auto-lock never-online device={}", d.getDeviceId());
                     return false;
                 }
                 if (graceCutoff != null

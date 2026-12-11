@@ -15,7 +15,7 @@
  *      GATE_ROOT=<sandbox> node scripts/check-charge-idem-session-scoped.mjs
  */
 import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative as _relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = process.env.GATE_ROOT
@@ -62,7 +62,7 @@ export function maskComments(src) {
   return out.join('');
 }
 
-function walk(dir, out = []) {
+function _walk(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const n of readdirSync(dir)) {
     const p = join(dir, n);

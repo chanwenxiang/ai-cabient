@@ -49,7 +49,12 @@ export function planTokenSessionApply(
   const nowMs = opts.nowMs ?? Date.now();
   const expiresAtMs = nowMs + expiresInSeconds * 1000;
   const userId = data.userId ? String(data.userId) : undefined;
-  const serverBootEpoch = data.serverBootEpoch != null ? Number(data.serverBootEpoch) : undefined;
+  // 2026-12-10 §17 观察：非数字串会让 Number() 得 NaN，而 `!= null` 对 NaN 判真 ⇒
+  // consumer-api 会把 NaN 写进 `consumer_server_boot`，哨兵失效后「服务重启清会话」保护被绕过。
+  // 非有限值一律按「没给」处理（不落盘，saved 保持旧值）。
+  const bootEpoch = Number(data.serverBootEpoch);
+  const serverBootEpoch =
+    data.serverBootEpoch != null && Number.isFinite(bootEpoch) ? bootEpoch : undefined;
   const preferCookie = opts.isH5 && (Boolean(data.cookieEnabled) || opts.alreadyCookieAuth);
   if (preferCookie) {
     return { mode: 'cookie', userId, expiresAtMs, serverBootEpoch };

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /** `check-status-write-cas.mjs` 的负向夹具（MA-396）。 */
-import assert from 'node:assert/strict';
 import { stripComments, methodSites, suspectSites } from './check-status-write-cas.mjs';
 
 const TAG = '[check-status-write-cas.test]';

@@ -158,27 +158,22 @@ if (!escalateBody) {
 const deliveryErrorBody = methodBody(dispatcher, /static String deliveryError\(/);
 if (!deliveryErrorBody) {
   problems.push('找不到 deliveryError —— 结构可能已变，E4 失去判别力');
-} else if (!/case\s+ESCALATION_SMS,\s*ESCALATION_PHONE\s*->\s*"code"/.test(deliveryErrorBody)) {
+} else if (!/case\s+ESCALATION_PHONE\s*->\s*"code"/.test(deliveryErrorBody)) {
   problems.push(
-    'deliveryError 未为 SMS/PHONE 声明看 `code` 业务码 ⇒ 网关回 HTTP 200 + 业务码非 0（余额不足/黑名单）会被当成"已送达"，升级链自认为成功、值班人从没收到'
+    'deliveryError 未为 PHONE 声明看 `code` 业务码 ⇒ 网关回 HTTP 200 + 业务码非 0（余额不足/黑名单）会被当成"已送达"，升级链自认为成功、值班人从没收到'
   );
 }
 
 // ---------- E5 渠道绑定配置键 + 无硬编码地址 ----------
-const smsCall =
-  /escalateTo\(\s*ESCALATION_SMS\s*,\s*SystemConfigService\.OPS_ALERT_ESCALATION_SMS_WEBHOOK\s*,/;
+// CB-102（2026-12-11 用户拍板）：**短信级已删** —— 短信只用于催缴与登录/换绑验证码，
+// 升级链只剩电话一级。故 E4/E5 只钉 PHONE，不再要求 SMS 那一级（原判据会恒红）。
 const phoneCall =
   /escalateTo\(\s*ESCALATION_PHONE\s*,\s*SystemConfigService\.OPS_ALERT_ESCALATION_PHONE_WEBHOOK\s*,/;
 if (!escalateBody) {
   // 已在 E3 报过
 } else {
-  if (!smsCall.test(escalateBody)) {
-    problems.push(
-      '一级升级未绑定 OPS_ALERT_ESCALATION_SMS_WEBHOOK ⇒ 短信地址来源不明（可能写死或复用了聊天渠道）'
-    );
-  }
   if (!phoneCall.test(escalateBody)) {
-    problems.push('二级升级未绑定 OPS_ALERT_ESCALATION_PHONE_WEBHOOK ⇒ 电话地址来源不明');
+    problems.push('升级链未绑定 OPS_ALERT_ESCALATION_PHONE_WEBHOOK ⇒ 电话地址来源不明');
   }
 }
 if (/(["'])https?:\/\/[^"']*\1/.test(dispatcher)) {
@@ -286,6 +281,7 @@ if (problems.length) {
 
 console.log(
   `${TAG} OK: send/trySend 两条路径均触发升级；总开关 seed=FALSE 且读取兜底 false；` +
-    '无值班人时 fail-closed 不猜收件人；SMS/PHONE 判业务码 code；两级渠道绑定各自配置键且无硬编码地址；' +
+    '无值班人时 fail-closed 不猜收件人；PHONE 判业务码 code；电话级绑定自己的配置键且无硬编码地址' +
+    '（CB-102：短信级已删，升级链只剩电话一级）；' +
     `默认白名单类型全部可在源码中找到出处；升级键保持在 ${ALERT_KEY_PREFIX} 命名空间且未被豁免`
 );

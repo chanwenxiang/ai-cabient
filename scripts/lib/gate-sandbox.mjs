@@ -7,14 +7,7 @@
  * 🔴 门禁自身已加 GATE_ROOT 覆写（2026-11-13 couplingDebt 批）：`process.env.GATE_ROOT`
  * 存在时 ROOT=沙箱，否则默认仓根——生产路径行为不变。
  */
-import {
-  mkdtempSync,
-  mkdirSync,
-  copyFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync
-} from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';

@@ -12,7 +12,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import WalletPage from '@/components/WalletPage.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
@@ -42,12 +42,19 @@ onShow(async () => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
+  const hadView = canView.value;
   if (!me.value || !meFromServer.value) {
     try {
       await refresh();
     } catch {
       seedMerchantMeDisplayCache(me);
     }
+  }
+  // MA-542：本次 onShow 里 canView 由 false 变 true（组件此刻才挂载）⇒ 页面 onShow 已过、
+  // 组件 onPageShow 不触发，显式补一次 reload；否则冷启动直达钱包页会一直空白（仅下拉能救）。
+  if (!hadView && canView.value) {
+    await nextTick();
+    await walletRef.value?.reload();
   }
 });
 

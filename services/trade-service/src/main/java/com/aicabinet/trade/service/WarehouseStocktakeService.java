@@ -238,10 +238,14 @@ public class WarehouseStocktakeService {
         //   方向填反时统计会把「货多了」算成「货少了」，报表上很难发现。
         String diffReason = trimToNull(request.diffReason());
         if (!StocktakeDiffReason.matchesDirection(line.getDiffQty(), diffReason)) {
+            // MA-517：diff=0 时不得在文案里回显「盘盈/盘亏」与具体差值——盲盘下会泄露账面=实盘，
+            // 且 0 被说成「盘盈」本身就是错的。
+            String hint = line.getDiffQty() == 0
+                    ? "无差异的行不应填写差异原因"
+                    : "diffQty=" + line.getDiffQty() + " 表示"
+                            + (line.getDiffQty() < 0 ? "盘亏" : "盘盈") + "，但分类是 " + diffReason;
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "盘点差异原因与差异方向不匹配（diffQty=" + line.getDiffQty()
-                            + " 表示" + (line.getDiffQty() < 0 ? "盘亏" : "盘盈")
-                            + "，但分类是 " + diffReason + "）");
+                    "盘点差异原因与差异方向不匹配（" + hint + "）");
         }
         line.setDiffReason(diffReason);
         lineRepository.save(line);

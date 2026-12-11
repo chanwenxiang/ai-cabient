@@ -81,7 +81,7 @@ onLoad((query) => {
 .page {
   min-height: 100%;
   padding: 0 0 64rpx;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-sizing: border-box;
 }
 .state {
@@ -89,7 +89,7 @@ onLoad((query) => {
   flex-direction: column;
   align-items: center;
   gap: var(--gap-sm);
-  padding: 80rpx var(--page-gutter, var(--gap-md));
+  padding: 80rpx var(--page-gutter);
   color: var(--text-muted);
   font-size: var(--font-size-md);
 }
@@ -103,15 +103,15 @@ onLoad((query) => {
   text-align: center;
 }
 .retry {
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   color: var(--white);
   border: none;
 }
 .article {
-  margin: 20rpx var(--page-gutter, var(--gap-md)) 0;
-  background: var(--card-bg, #ffffff);
+  margin: 20rpx var(--page-gutter) 0;
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
-  padding: 28rpx var(--page-gutter, var(--gap-md));
+  padding: 28rpx var(--page-gutter);
 }
 .meta {
   display: flex;
@@ -131,7 +131,7 @@ onLoad((query) => {
   background: var(--brand-soft);
 }
 .tag.high {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   background: #f5e7dd;
 }
 .tag.urgent {
@@ -146,7 +146,7 @@ onLoad((query) => {
   display: block;
   font-size: var(--font-size-h2);
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   line-height: 1.35;
   margin-bottom: var(--gap-sm);
 }
@@ -155,7 +155,7 @@ onLoad((query) => {
   display: block;
   margin-bottom: 12rpx;
   font-size: var(--font-size-caption);
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .scope {
   color: var(--text-muted);
@@ -165,7 +165,7 @@ onLoad((query) => {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: var(--font-size-lg);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   line-height: 1.75;
 }
 </style>

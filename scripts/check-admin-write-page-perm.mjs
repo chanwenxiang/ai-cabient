@@ -43,7 +43,7 @@
  *   node scripts/check-admin-write-page-perm.mjs --self-test  # 真实文件注入，证明能红
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { join, dirname, relative as _relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-admin-write-page-perm]';

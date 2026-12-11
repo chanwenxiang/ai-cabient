@@ -119,4 +119,55 @@ describe('useSessionPoll', () => {
     expect(onTick).toHaveBeenCalledTimes(1);
     expect(onRefreshOk).toHaveBeenCalledTimes(1);
   });
+
+  // ── 2026-12-10 消费者端审查 F2（P1）：并发刷新不得打死轮询循环 ──────────────
+
+  it('F2：循环那一拍被并发刷新占用时，循环继续（不再永久停摆）', async () => {
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((r) => (releaseRefresh = r));
+    const onTick = vi
+      .fn()
+      .mockResolvedValue(undefined)
+      .mockImplementationOnce(() => Promise.resolve()) // 首发 tick：立即成功 → 循环启动
+      .mockImplementationOnce(() => refreshGate); // 手动刷新那一拍：挂在途
+    const { poll } = setup(onTick);
+    poll.startPoll();
+    await vi.advanceTimersByTimeAsync(0); // 首发 tick 落定，循环进入 sleep(pollMs)
+    const refreshing = poll.refreshSessionNow(); // 用户点「刷新状态」→ 该拍在途
+    await vi.advanceTimersByTimeAsync(1000); // 循环定时器到点：这一拍被 in-flight 跳过
+    const callsAfterSkip = onTick.mock.calls.length;
+    releaseRefresh();
+    await refreshing;
+    await vi.advanceTimersByTimeAsync(3000);
+    // 旧实现：循环在「被跳过」那一拍直接 return 且无人重启 ⇒ 之后一拍都没有（关门永不识别）
+    expect(onTick.mock.calls.length).toBeGreaterThan(callsAfterSkip + 1);
+    poll.stopPoll();
+  });
+
+  it('F2：被 in-flight 去重跳过时不弹「状态已更新」（旧实现假绿）', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const onTick = vi.fn().mockImplementation(() => gate);
+    const { poll, onRefreshOk } = setup(onTick);
+    poll.startPoll(); // tick 在途
+    const refreshing = poll.refreshSessionNow(); // 跳过：既没拉数据也没失败
+    release();
+    await refreshing;
+    expect(onRefreshOk).not.toHaveBeenCalled();
+    poll.stopPoll();
+  });
+
+  it('F2：连续 startPoll 只保留一个循环（代数互斥，不叠发）', async () => {
+    const onTick = vi.fn().mockResolvedValue(undefined);
+    const { poll } = setup(onTick);
+    poll.startPoll();
+    poll.startPoll(); // 首发 tick 仍在途时再 start
+    await vi.runOnlyPendingTimersAsync();
+    const afterStart = onTick.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3000);
+    // 单循环 3s 约 3 拍；双循环会到 6 拍左右
+    expect(onTick.mock.calls.length - afterStart).toBeGreaterThanOrEqual(2);
+    expect(onTick.mock.calls.length - afterStart).toBeLessThanOrEqual(4);
+    poll.stopPoll();
+  });
 });

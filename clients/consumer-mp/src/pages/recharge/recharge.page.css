@@ -1,6 +1,6 @@
 .page-root {
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   min-height: 100%;
   box-sizing: border-box;
 }
@@ -29,9 +29,16 @@
   display: block;
   font-variant-numeric: tabular-nums;
 }
+/* 2026-12-10 §22 轻微：冻结额另起一行（与余额页同口径），只在非 0 时渲染 */
+.bal-frozen {
+  display: block;
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
 .refund-entry {
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--color-border-subtle, #edf1ef);
+  background: var(--card-bg);
+  border: 1rpx solid var(--color-border-subtle);
   border-radius: var(--radius-panel);
   padding: var(--gap-md);
   margin-bottom: 28rpx;
@@ -40,13 +47,13 @@
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #223029);
+  color: var(--text-primary);
 }
 .refund-hint {
   display: block;
   margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
   line-height: 1.5;
 }
 .refund-row {
@@ -60,7 +67,7 @@
   min-height: 72rpx;
   height: 72rpx;
   padding: 0 20rpx;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border: 1rpx solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   font-size: var(--font-size-md);
@@ -71,8 +78,8 @@
   min-width: 180rpx;
   min-height: 88rpx;
   height: 88rpx;
-  padding: 0 var(--page-gutter, var(--gap-md));
-  background: var(--card-bg, #ffffff);
+  padding: 0 var(--page-gutter);
+  background: var(--card-bg);
   color: var(--brand);
   border: 2rpx solid var(--brand);
   border-radius: var(--radius-card);
@@ -105,7 +112,7 @@
 .refund-amt {
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #223029);
+  color: var(--text-primary);
   margin-right: 12rpx;
 }
 .refund-meta {
@@ -118,7 +125,7 @@
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-xs);
-  color: var(--warning, #b45309);
+  color: var(--warning);
   max-width: 420rpx;
 }
 .refund-right {
@@ -142,7 +149,7 @@
   margin-bottom: 30rpx;
 }
 .amount-card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: 30rpx 20rpx;
   text-align: center;
@@ -164,9 +171,9 @@
   display: block;
 }
 .custom-row {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card);
-  padding: 20rpx var(--page-gutter, var(--gap-md));
+  padding: 20rpx var(--page-gutter);
   margin-bottom: 20rpx;
   display: flex;
   align-items: center;
@@ -186,7 +193,7 @@
    * 消费端 App.vue 把 --page-bg 定为 #ffffff，与 .custom-row 的 --card-bg 同色 ⇒ 白底白框看不见；
    * 故改用 --surface-muted 作填充，描边取品牌色低透明度（与 App.vue 的 .filter-chip 同一口径）。
    */
-  background: var(--surface-muted, #f4f7f5);
+  background: var(--surface-muted);
   border: 1rpx solid rgba(13, 148, 136, 0.18);
   border-radius: var(--radius-control);
   padding: var(--gap-sm) 20rpx;
@@ -279,7 +286,7 @@
   min-height: 80rpx;
   height: 80rpx;
   line-height: 1.2;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   color: var(--color-link-secondary);
   border-radius: var(--radius-pill);
   font-size: var(--font-size-md);
@@ -296,13 +303,13 @@
 }
 .channel-hint {
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   text-align: center;
   margin-bottom: var(--gap-md);
   line-height: 1.5;
 }
 .recharge-list {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: var(--gap-md);
 }
@@ -323,7 +330,7 @@
 }
 .empty {
   text-align: center;
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   padding: 40rpx;
   font-size: var(--font-size-body);
 }
@@ -362,7 +369,7 @@
 }
 .record-time {
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
 }
 .record-right {
   display: flex;
@@ -385,13 +392,13 @@
   background: #f0fff4;
 }
 .record-status.PENDING {
-  color: var(--accent-orange, #c2410c);
+  color: var(--accent-orange);
   background: #fff8e8;
 }
 .record-status.FAILED,
 .record-status.REFUNDED,
 .record-status.CANCELLED {
-  color: var(--danger, #991b1b);
+  color: var(--danger);
   background: #fff0ee;
 }
 .cancel-link {
@@ -401,7 +408,7 @@
 .note {
   text-align: center;
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   margin-top: var(--gap-md);
   padding-bottom: 40rpx;
 }
@@ -409,7 +416,7 @@
 .list-caption {
   text-align: center;
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   margin-top: var(--gap-sm);
   padding-bottom: var(--gap-md);
 }

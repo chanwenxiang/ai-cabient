@@ -43,20 +43,27 @@ export function resolveEntryChannel(scanChannel?: string | null): EntryChannel |
 }
 
 /**
- * UI 用入口渠道：在 `resolveEntryChannel` 之上按**平台**收口（2026-12-09 F5）。
+ * UI 用入口渠道：在 `resolveEntryChannel` 之上按**平台**收口（2026-12-09 F5 / 2026-12-10 F3）。
  *
- * 微信小程序内不存在支付宝渠道（签约按钮、渠道选择器、结算渠道列表均已裁），
- * 扫码带来的 ALIPAY 归一为 WECHAT —— 否则用户会落到「一个可点按钮都没有」的死胡同。
+ * - 微信小程序内不存在支付宝渠道（签约按钮、渠道选择器、结算渠道列表均已裁），
+ *   扫码带来的 ALIPAY 归一为 WECHAT —— 否则用户会落到「一个可点按钮都没有」的死胡同。
+ * - **支付宝小程序对称收口**（2026-12-10 F3）：本端不存在微信支付分（`showWechatSign` 被
+ *   `#ifndef MP-ALIPAY` 裁掉、`showAlipaySign` 又因 `entryChannel !== 'ALIPAY'` 为假），
+ *   扫到带 `channel=WECHAT` 的码 / `weixin://` 链接时原样透传会出现：
+ *   上送后端渠道错、抽屉里一个签约按钮都没有、`payReadyHint` 露出「微信支付分」字样
+ *   （违反本项目自己的跨端品牌口径）。故支付宝端把 WECHAT 归一为 ALIPAY。
  *
- * 🔴 platform 由调用方按编译期常量传（`isMpWeixin ? 'weixin' : 'other'`）：
- * 保持纯函数，node 单测才能覆盖两端行为（`#ifdef` 在 vitest 里只是注释，不能用）。
+ * 🔴 platform 由调用方按编译期常量传（微信端 `weixin` / 支付宝端 `alipay` / H5 等 `other`）：
+ * 保持纯函数，node 单测才能覆盖各端行为（`#ifdef` 在 vitest 里只是注释，不能用）。
  */
 export function resolveEntryChannelForUi(
   scanChannel?: string | null,
-  platform: 'weixin' | 'other' = 'other'
+  platform: 'weixin' | 'alipay' | 'other' = 'other'
 ): EntryChannel | null {
   const resolved = resolveEntryChannel(scanChannel);
-  return platform === 'weixin' && resolved === 'ALIPAY' ? 'WECHAT' : resolved;
+  if (platform === 'weixin' && resolved === 'ALIPAY') return 'WECHAT';
+  if (platform === 'alipay' && resolved === 'WECHAT') return 'ALIPAY';
+  return resolved;
 }
 
 export function channelLabel(channel?: string | null): string {

@@ -71,6 +71,19 @@ describe('resolveEntryChannel', () => {
     expect(resolveEntryChannelForUi('WECHAT', 'weixin')).toBe('WECHAT');
     expect(resolveEntryChannelForUi('WECHAT', 'other')).toBe('WECHAT');
   });
+
+  it('🔴 支付宝端（platform=alipay）扫码带来的 WECHAT 归一为 ALIPAY —— 本端没有微信支付分（2026-12-10 F3）', () => {
+    expect(resolveEntryChannelForUi('WECHAT', 'alipay')).toBe('ALIPAY');
+    expect(resolveEntryChannelForUi('wechat', 'alipay')).toBe('ALIPAY');
+    expect(resolveEntryChannelForUi('ALIPAY', 'alipay')).toBe('ALIPAY');
+  });
+
+  it('两端归一互不越界：微信端不产生 ALIPAY、支付宝端不产生 WECHAT', () => {
+    for (const scan of ['WECHAT', 'ALIPAY', 'wechat', 'alipay', null, '', 'unionpay']) {
+      expect(resolveEntryChannelForUi(scan, 'weixin')).not.toBe('ALIPAY');
+      expect(resolveEntryChannelForUi(scan, 'alipay')).not.toBe('WECHAT');
+    }
+  });
 });
 
 describe('channelLabel', () => {

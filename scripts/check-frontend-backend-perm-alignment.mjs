@@ -26,7 +26,11 @@ function walk(dir, depth = 0) {
   if (depth > 8) return [];
   const out = [];
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p, depth + 1));
@@ -122,17 +126,24 @@ function run() {
   const backendOnlyMerchant = backendOnly.filter((p) => p.startsWith('merchant:'));
 
   if (backendOnlyMerchant.length > 0) {
-    console.log(`${TAG} INFO：merchant:* 权限码 ${backendOnlyMerchant.length} 个，merchant-mp 用路由守卫（非 v-hasPermi），跳过`);
+    console.log(
+      `${TAG} INFO：merchant:* 权限码 ${backendOnlyMerchant.length} 个，merchant-mp 用路由守卫（非 v-hasPermi），跳过`
+    );
   }
 
   if (backendOnlyWorthy.length > 0) {
-    console.warn(`${TAG} WARN：后端有 ${backendOnlyWorthy.length} 个非 merchant:* 权限码前端未用到（可能是 Service 内部校验）：`);
+    console.warn(
+      `${TAG} WARN：后端有 ${backendOnlyWorthy.length} 个非 merchant:* 权限码前端未用到（可能是 Service 内部校验）：`
+    );
     for (const p of backendOnlyWorthy.slice(0, 15)) console.warn(`  - ${p}`);
-    if (backendOnlyWorthy.length > 15) console.warn(`  ... 还有 ${backendOnlyWorthy.length - 15} 个`);
+    if (backendOnlyWorthy.length > 15)
+      console.warn(`  ... 还有 ${backendOnlyWorthy.length - 15} 个`);
   }
 
   if (frontendOnly.length > 0) {
-    console.error(`${TAG} FAIL：前端有 ${frontendOnly.length} 个权限码后端未声明（按钮亮了但会 403）：`);
+    console.error(
+      `${TAG} FAIL：前端有 ${frontendOnly.length} 个权限码后端未声明（按钮亮了但会 403）：`
+    );
     for (const p of frontendOnly) console.error(`  - ${p}`);
     process.exit(1);
   }
@@ -153,23 +164,29 @@ function selfTest() {
   // 后端有 ops:a:view, ops:b:edit, ops:c:delete
   // 前端用 ops:a:view, ops:b:edit, ops:d:create（d 后端没声明 → FAIL）
   const backendFile = join(tmpDir, 'MockController.java');
-  writeFileSync(backendFile, [
-    'public class MockController {',
-    '  @RequiresPermissions("ops:a:view")',
-    '  public void a() {}',
-    '  @RequiresPermissions({"ops:b:edit", "ops:c:delete"})',
-    '  public void b() {}',
-    '}',
-  ].join('\n'));
+  writeFileSync(
+    backendFile,
+    [
+      'public class MockController {',
+      '  @RequiresPermissions("ops:a:view")',
+      '  public void a() {}',
+      '  @RequiresPermissions({"ops:b:edit", "ops:c:delete"})',
+      '  public void b() {}',
+      '}'
+    ].join('\n')
+  );
 
   const frontendFile = join(tmpDir, 'MockView.vue');
-  writeFileSync(frontendFile, [
-    '<template>',
-    '  <button v-hasPermi="[\'ops:a:view\']">A</button>',
-    '  <button v-hasPermi="[\'ops:b:edit\']">B</button>',
-    '  <button v-hasPermi="[\'ops:d:create\']">D</button>',
-    '</template>',
-  ].join('\n'));
+  writeFileSync(
+    frontendFile,
+    [
+      '<template>',
+      '  <button v-hasPermi="[\'ops:a:view\']">A</button>',
+      '  <button v-hasPermi="[\'ops:b:edit\']">B</button>',
+      '  <button v-hasPermi="[\'ops:d:create\']">D</button>',
+      '</template>'
+    ].join('\n')
+  );
 
   const beContent = readFileSync(backendFile, 'utf-8');
   const feContent = readFileSync(frontendFile, 'utf-8');
@@ -180,13 +197,16 @@ function selfTest() {
   const beOnly = [...bePerms].filter((p) => !fePerms.has(p));
   const feOnly = [...fePerms].filter((p) => !bePerms.has(p));
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
 
   if (feOnly.length === 1 && feOnly[0] === 'ops:d:create') {
     console.log('  ✓ 前端独有权限 ops:d:create 被正确检测');
     pass++;
   } else {
-    console.error(`  ✗ 前端独有权限检测失败 — expected ['ops:d:create'], got [${feOnly.join(', ')}]`);
+    console.error(
+      `  ✗ 前端独有权限检测失败 — expected ['ops:d:create'], got [${feOnly.join(', ')}]`
+    );
     fail++;
   }
 
@@ -194,11 +214,15 @@ function selfTest() {
     console.log('  ✓ 后端独有权限 ops:c:delete 被正确检测');
     pass++;
   } else {
-    console.error(`  ✗ 后端独有权限检测失败 — expected ['ops:c:delete'], got [${beOnly.join(', ')}]`);
+    console.error(
+      `  ✗ 后端独有权限检测失败 — expected ['ops:c:delete'], got [${beOnly.join(', ')}]`
+    );
     fail++;
   }
 
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

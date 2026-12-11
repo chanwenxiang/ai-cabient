@@ -71,13 +71,6 @@
       "description": "最小样本量：窗口内回执行数低于该值本轮不判定（1 条失败＝100% 的噪音告警会把人训练成忽略告警）"
     },
     {
-      "key": "ops.alert.escalation_sms_aliyun_template",
-      "group": "运营告警",
-      "type": "TEXT",
-      "default": "",
-      "description": "P0 升级短信级：直连阿里云的模板 CODE（留空=不启用，回退 escalation_sms_webhook 网关）。模板变量须为 title(事项,20字内)/time(时间)"
-    },
-    {
       "key": "ops.alert.email.enabled",
       "group": "运营告警",
       "type": "BOOLEAN",
@@ -587,14 +580,7 @@
       "group": "运营告警",
       "type": "TEXT",
       "default": "",
-      "description": "告警升级二级：电话外呼网关 Webhook URL（留空跳过；短信失败后才会走到这里）"
-    },
-    {
-      "key": "ops.alert.escalation_sms_webhook",
-      "group": "运营告警",
-      "type": "TEXT",
-      "default": "",
-      "description": "告警升级一级：短信网关 Webhook URL（留空跳过；载荷 phoneNumber/message）"
+      "description": "告警升级：电话外呼网关 Webhook URL（留空跳过升级；载荷 phoneNumber/message）"
     },
     {
       "key": "ops.alert.escalation_types",

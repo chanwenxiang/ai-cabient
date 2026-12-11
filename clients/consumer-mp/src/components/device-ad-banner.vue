@@ -100,6 +100,15 @@ const items = ref<ScreenContentItemDto[]>([]);
 const currentIndex = ref(0);
 const completeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const impressed = new Set<number>();
+/**
+ * 已上报 COMPLETE 的素材（2026-12-10 §18 观察 / §19 修复）。
+ *
+ * 🔴 为什么必须有：定时器触发后 `completeTimers.delete(assetId)` 即失忆，而 `onSwiperChange`
+ * 与 `handleAdPageShow` 都会为当前素材重挂表 ⇒ 同一素材可多次上报 COMPLETE。服务端
+ * `AdPlayEventDeduplicator` 窗口只有 60s，60s 外的重复照单全收 ⇒ 完播率/ROI 虚高
+ * （服务端注释自陈 `ad_play_event` 是 ROI 唯一数据来源）。
+ */
+const completed = new Set<number>();
 
 /** 本槽位当前该渲染哪一种来源（规则与判据都在 `@/utils/promo-slot`）。 */
 const promoSource = computed(() =>
@@ -159,6 +168,7 @@ async function load() {
     items.value = Array.isArray(data?.items) ? data.items : [];
     currentIndex.value = 0;
     impressed.clear();
+    completed.clear();
     clearCompleteTimers();
     if (items.value.length) {
       void reportImpression(items.value[0]);
@@ -186,6 +196,7 @@ function reset() {
   items.value = [];
   currentIndex.value = 0;
   impressed.clear();
+  completed.clear();
   clearCompleteTimers();
 }
 
@@ -194,11 +205,27 @@ function clearCompleteTimers() {
   completeTimers.clear();
 }
 
+/**
+ * 清掉「除 keepAssetId 之外」的挂起完播表（2026-12-10 §18 观察 / §19 修复）。
+ *
+ * 手动提前滑走时，上一张的定时器原本照常触发 ⇒ 未看满时长也计完播。
+ * 切走即放弃：只保留当前展示那一张的表。
+ */
+function clearCompleteTimersExcept(keepAssetId?: number) {
+  for (const [assetId, t] of completeTimers) {
+    if (assetId === keepAssetId) continue;
+    clearTimeout(t);
+    completeTimers.delete(assetId);
+  }
+}
+
 function onSwiperChange(e: { detail?: { current?: number } }) {
   const idx = Number(e?.detail?.current ?? 0);
   currentIndex.value = Number.isFinite(idx) ? idx : 0;
   const item = items.value[currentIndex.value];
   if (!item) return;
+  // 切走即放弃上一张的挂起完播表（未看满时长不计完播）
+  clearCompleteTimersExcept(item.assetId);
   void reportImpression(item);
   scheduleComplete(item);
 }
@@ -220,9 +247,12 @@ async function reportImpression(item: ScreenContentItemDto) {
 function scheduleComplete(item: ScreenContentItemDto) {
   if (!campaignId.value || !item?.assetId) return;
   if (completeTimers.has(item.assetId)) return;
+  // 已上报过 COMPLETE 的素材不再重挂表（回前台 / 来回滑动都不重复计完播）
+  if (completed.has(item.assetId)) return;
   const waitMs = Math.min(30_000, Math.max(1_500, (item.durationSeconds || 8) * 1000));
   const timer = setTimeout(() => {
     completeTimers.delete(item.assetId);
+    completed.add(item.assetId);
     void consumerApi
       .reportAdPlay(props.deviceId, {
         campaignId: campaignId.value!,
@@ -282,7 +312,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ad-banner {
-  margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
+  margin: 12rpx var(--page-gutter) 0;
   border-radius: var(--radius-panel);
   overflow: hidden;
   background: var(--color-border-subtle);
@@ -307,7 +337,7 @@ onBeforeUnmount(() => {
 }
 .ad-fallback-title {
   font-size: var(--font-size-md);
-  color: var(--text-muted, #4b5563);
+  color: var(--text-muted);
 }
 .ad-caption {
   display: block;

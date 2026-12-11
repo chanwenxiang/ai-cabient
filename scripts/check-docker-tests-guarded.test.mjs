@@ -228,4 +228,25 @@ for (const [pathSuffix, whyKeyword] of [
   assert(entry[2].includes(whyKeyword), `${name} 的 why 必须点名 ${whyKeyword} 这条真库证据判据`);
 }
 
+// 2026-12-11：多行 why 的解析健壮性（Prettier 重排了 PullOffTaskDeviceFilterSqlIT 的续行缩进）。
+// 该条目 why 跨 5 行 `+` 续行；断言提取器在格式化后仍能拿到完整内容（防多行续行提取失效
+// ——「登记了但 why 被截断成空话」是本夹具 thinWhy 之外的另一种清单腐烂形态）。
+const pullOff = entries.find(([, rel]) => rel.endsWith('PullOffTaskDeviceFilterSqlIT.java'));
+assert(
+  !!pullOff,
+  'PullOffTaskDeviceFilterSqlIT 必须在 GUARDED 里登记（临期下钻 deviceId 过滤的真库证据）'
+);
+assert(
+  /job:\s*'integration'/.test(pullOff[2]),
+  'PullOffTaskDeviceFilterSqlIT 是 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /deviceId/.test(pullOff[2]) &&
+    /PullOffTaskMapper/.test(pullOff[2]) &&
+    /records/.test(pullOff[2]) &&
+    /total/.test(pullOff[2]),
+  'PullOffTaskDeviceFilterSqlIT 的多行 why 必须完整含 deviceId 过滤 / PullOffTaskMapper / ' +
+    'records 与 total 同步收窄三条证据（多行 `+` 续行被 Prettier 重排后提取器仍须拿到完整内容）'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

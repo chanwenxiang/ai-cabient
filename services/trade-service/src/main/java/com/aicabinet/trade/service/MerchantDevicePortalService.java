@@ -449,7 +449,7 @@ public class MerchantDevicePortalService {
                     .append(csv(r.routeCode())).append(',')
                     .append(csv(r.address())).append(',')
                     .append(r.salesLocked()).append(',')
-                    .append(csv(r.salesLockReason())).append(',')
+                    .append(csv(DeviceSalesLockService.displayLockReason(r.salesLockReason()))).append(',')
                     .append(r.currentTempC() == null ? "" : r.currentTempC()).append(',')
                     .append(csv(r.firmwareVersion())).append(',')
                     .append(r.orderTotal()).append(',')

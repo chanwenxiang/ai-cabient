@@ -44,6 +44,14 @@ export interface SessionPollOptions {
   onRefreshOk?: () => void;
 }
 
+/**
+ * 单拍结果三态（2026-12-10 F2）：
+ * - `ran`：本拍真正执行（成功或可恢复失败）——循环继续；
+ * - `skipped`：被 in-flight 去重跳过（并发的手动刷新 / 上一拍未归）——**循环必须继续**，但调用方不得当成功；
+ * - `stopped`：无会话 / 时长封顶 / 鉴权失效——循环退出。
+ */
+export type TickOutcome = 'ran' | 'skipped' | 'stopped';
+
 export function useSessionPoll(options: SessionPollOptions) {
   const pollError = ref('');
   const pollRefreshing = ref(false);
@@ -56,6 +64,13 @@ export function useSessionPoll(options: SessionPollOptions) {
   let pollFailStreak = 0;
   /** 调度循环存活标记：stopPoll 置 false 后循环自然退出（2026-10-20 接口层审计改为退避调度）。 */
   let pollLoopActive = false;
+  /**
+   * 调度代数：每次 startPoll 自增。循环与「立即拉一次」的续循环判定都要比对**自己那一代**，
+   * 否则「旧循环还在等一拍 in-flight tick、新 startPoll 又被判成可续循环」会叠出双循环。
+   * 2026-12-10 F2：旧实现靠「被 in-flight 跳过就返回 false」来规避双循环，
+   * 代价是并发刷新把循环整个打死（见 tickPoll 注释）。
+   */
+  let pollGeneration = 0;
 
   function stopPoll() {
     pollLoopActive = false;
@@ -83,16 +98,20 @@ export function useSessionPoll(options: SessionPollOptions) {
    * 退避调度：连续失败时按 2^n 递增间隔（上限 30s），成功即回原频率。
    * 弱网/鉴权失效场景不再以固定频率硬打（接口层审计 高-4）。
    */
-  async function scheduleLoop() {
-    while (pollLoopActive) {
+  async function scheduleLoop(generation: number) {
+    while (pollLoopActive && generation === pollGeneration) {
       const delay =
         pollFailStreak > 0
           ? Math.min(options.pollMs * 2 ** Math.min(pollFailStreak, 4), 30_000)
           : options.pollMs;
       await sleepMs(delay);
-      if (!pollLoopActive) return;
-      const ran = await tickPoll();
-      if (!ran || !pollLoopActive) return;
+      if (!pollLoopActive || generation !== pollGeneration) return;
+      const outcome = await tickPoll();
+      // 'stopped' = 无会话 / 封顶 / 鉴权失效：循环必须退出。
+      // 'skipped' = 另一拍在途（如用户点了「刷新状态」）：**循环必须继续**——
+      // 2026-12-10 F2：旧实现把 skipped 当成「不再续循环」，且没有任何人重启，
+      // 于是手动刷新与在途 tick 并发一次，轮询就永久停摆（关门永不识别、不弹账单）。
+      if (outcome === 'stopped' || !pollLoopActive || generation !== pollGeneration) return;
     }
   }
 
@@ -104,30 +123,41 @@ export function useSessionPoll(options: SessionPollOptions) {
     pollFailStreak = 0;
     pollStartedAt = Date.now();
     // 立即拉一次，避免弱网下再等一个 interval 才知道状态；
-    // 仅当本次 tick 真正执行（未被 in-flight 去重跳过）才启动退避循环，防双循环叠发
+    // 续循环由代数（pollGeneration）而非「本拍是否执行」判定：双循环由代数互斥，
+    // 被 in-flight 跳过时仍然要把循环拉起来（旧实现靠 false 规避双循环，代价是轮询打死）。
     pollLoopActive = true;
-    void tickPoll().then((ran) => {
-      if (ran && pollLoopActive) void scheduleLoop();
+    const generation = ++pollGeneration;
+    void tickPoll().then((outcome) => {
+      if (outcome !== 'stopped' && pollLoopActive && generation === pollGeneration) {
+        void scheduleLoop(generation);
+      }
     });
   }
 
-  /** 单次会话轮询：防并发堆积；连续失败升级弱网文案；C2 总时长到期停表转订单页。
-   *  返回是否真正执行（被 in-flight 去重跳过/已停表时返回 false，调用方据此决定是否续循环）。 */
-  async function tickPoll(): Promise<boolean> {
+  /**
+   * 单次会话轮询：防并发堆积；连续失败升级弱网文案；C2 总时长到期停表转订单页。
+   *
+   * 返回值三态（2026-12-10 F2）：
+   * - `ran`：本拍真正执行（成功或可恢复失败）⇒ 循环继续；
+   * - `skipped`：被 in-flight 去重跳过（并发的手动刷新/上一拍未归）⇒ **循环继续**，但调用方不得把它当成功；
+   * - `stopped`：无会话 / 时长封顶 / 鉴权失效 ⇒ 循环退出。
+   */
+  async function tickPoll(): Promise<TickOutcome> {
     const sessionId = options.getSessionId();
-    if (!sessionId || pollInFlight) return false;
+    if (!sessionId) return 'stopped';
+    if (pollInFlight) return 'skipped';
     if (pollStartedAt > 0 && pollDurationExceeded(pollStartedAt)) {
       pollCappedSessionId = sessionId;
       stopPoll();
       options.onCapped();
-      return false;
+      return 'stopped';
     }
     pollInFlight = true;
     try {
       await options.onTick();
       pollFailStreak = 0;
       pollError.value = '';
-      return true;
+      return 'ran';
     } catch (e) {
       pollFailStreak += 1;
       // 登录态已失效（401 且刷新失败）⇒ 停表：再打只会持续 401 空转
@@ -135,7 +165,7 @@ export function useSessionPoll(options: SessionPollOptions) {
       if (isMpAuthFailure(e)) {
         stopPoll();
         pollError.value = '登录已失效，请重新进入开门流程';
-        return false;
+        return 'stopped';
       }
       pollError.value = pollErrorMessage(
         pollFailStreak,
@@ -143,18 +173,22 @@ export function useSessionPoll(options: SessionPollOptions) {
         formatError(e),
         options.failWarnAt
       );
-      return true;
+      return 'ran';
     } finally {
       pollInFlight = false;
     }
   }
 
+  /**
+   * 手动刷新。**只在真正跑了一拍且无错误时**才报「状态已更新」——
+   * 被 in-flight 去重跳过时既没拉数据也没失败，旧实现照样弹成功 toast（假绿）。
+   */
   async function refreshSessionNow() {
     if (!options.getSessionId() || pollRefreshing.value) return;
     pollRefreshing.value = true;
     try {
-      await tickPoll();
-      if (!pollError.value) {
+      const outcome = await tickPoll();
+      if (outcome === 'ran' && !pollError.value) {
         options.onRefreshOk?.();
       }
     } finally {

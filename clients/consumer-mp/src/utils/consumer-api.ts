@@ -1109,13 +1109,18 @@ export const consumerApi = {
     request<import('@aicabinet/shared-types').OpenApiPointsRedeemItemDto[]>(
       ConsumerEndpoints.memberRedeemItems
     ),
-  redeemPoints: (itemId: number) =>
+  /**
+   * 积分兑换（2026-12-10 审查 P2：补幂等凭据）。
+   *
+   * `idempotencyKey` 可空 —— 不传即老口径（服务端按非幂等路径处理）。
+   * 传了则同一意图的重试由服务端去重（复用 `user_coupon.source_ref` 幂等发券口径），
+   * 不会重复扣积分 / 重复发券。键由 `utils/redeem-idempotency` 按兑换项落盘复用。
+   */
+  redeemPoints: (itemId: number, idempotencyKey?: string) =>
     request<import('@aicabinet/shared-types').OpenApiCouponDto>(
       ConsumerEndpoints.memberRedeem,
       'POST',
-      {
-        itemId
-      }
+      idempotencyKey ? { itemId, idempotencyKey } : { itemId }
     ),
   notifications: (limit = 50) =>
     request<import('@aicabinet/shared-types').OpenApiNotificationDto[]>(

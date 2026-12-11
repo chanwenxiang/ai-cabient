@@ -14,7 +14,12 @@
  * 用法：node scripts/check-inventory-sku-ledger.mjs [--self-test]
  *      GATE_ROOT=<sandbox> node scripts/check-inventory-sku-ledger.mjs
  */
-import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  statSync as _statSync,
+  readdirSync as _readdirSync
+} from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 

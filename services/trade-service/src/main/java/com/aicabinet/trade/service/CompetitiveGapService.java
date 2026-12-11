@@ -136,6 +136,13 @@ public class CompetitiveGapService {
 
     private OpsUserDeviceScopeDto doAssignUserDeviceScope(Long operatorId, Long userId, OpsUserDeviceScopeDto body) {
         String mode = normalizeScopeMode(body.scopeMode());
+        // CB-101：超管账号会**整段忽略**货柜范围（MerchantScopeService.intersectDeviceCabinetScope
+        // 对 admin 直接返回原集合），配了也是无效脏数据 —— 与商户绑定同一口径：
+        // 收窄模式（DEVICE_IDS / ROUTE）一律拒绝；ALL 放行，那是默认/清理动作。
+        if (!"ALL".equals(mode) && merchantScopeService.isGlobalScope(userId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "超级管理员账号已是全局范围，货柜范围会被忽略，不能配置：若确需数据视角，请先摘掉超级管理员角色，或改用非超管账号");
+        }
         // G2-12 ⑥L3/L4 实测修复：勾选必须在「该账号商户范围（绑定+下级闭包）名下柜机」内——
         // 否则与商户范围静默交集为 0（运营无感知）；幽灵号则撞 ops_user_device_scope_device_id_fkey 成 500。
         // 校验先于任何写入（本方法在 runWithDeviceScopeLock 的事务里，失败即整体回滚）。

@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+
+/**
+ * 积分兑换客户端幂等键（2026-12-10 审查 P2）。
+ *
+ * 要守住的三件事：
+ *  1. 同一兑换项的**同一意图**多次取键 ⇒ 同一个键（重试不换键，否则去重失效）；
+ *  2. 兑换成功后清键 ⇒ 下一次兑换是新意图（新键）；
+ *  3. 存储有界：键索引超上限按最早写入淘汰，且首次访问扫掉历史孤儿键。
+ */
+type StorageMap = Record<string, unknown>;
+
+function installUniMock(storage: StorageMap) {
+  (globalThis as Record<string, unknown>).uni = {
+    getStorageSync: (key: string) => storage[key],
+    setStorageSync: (key: string, value: unknown) => {
+      storage[key] = value;
+    },
+    removeStorageSync: (key: string) => {
+      delete storage[key];
+    },
+    getStorageInfoSync: () => ({ keys: Object.keys(storage) })
+  };
+  return storage;
+}
+
+async function loadModule() {
+  return import('./redeem-idempotency');
+}
+
+describe('redeem-idempotency', () => {
+  let storage: StorageMap;
+
+  beforeEach(() => {
+    storage = installUniMock({});
+  });
+
+  it('同一意图多次取键返回同一个键（重试不换键）', async () => {
+    const mod = await loadModule();
+    const first = mod.ensureRedeemIdempotencyKey(7);
+    const second = mod.ensureRedeemIdempotencyKey(7);
+
+    expect(second).toBe(first);
+    expect(first.length).toBeGreaterThanOrEqual(8);
+    expect(first.length).toBeLessThanOrEqual(32);
+  });
+
+  it('不同兑换项各持一个键', async () => {
+    const mod = await loadModule();
+    const a = mod.ensureRedeemIdempotencyKey(7);
+    const b = mod.ensureRedeemIdempotencyKey(8);
+
+    expect(a).not.toBe(b);
+    expect(storage['points_redeem_request:7']).toBe(a);
+    expect(storage['points_redeem_request:8']).toBe(b);
+  });
+
+  it('兑换成功后清键 ⇒ 下一次是新意图（新键）', async () => {
+    const mod = await loadModule();
+    const first = mod.ensureRedeemIdempotencyKey(7);
+    mod.clearRedeemIdempotencyKey(7);
+
+    expect(storage['points_redeem_request:7']).toBeUndefined();
+    const second = mod.ensureRedeemIdempotencyKey(7);
+    expect(second).not.toBe(first);
+  });
+
+  it('清键后索引同步摘除（不留孤儿索引项）', async () => {
+    const mod = await loadModule();
+    mod.ensureRedeemIdempotencyKey(7);
+    mod.ensureRedeemIdempotencyKey(8);
+    mod.clearRedeemIdempotencyKey(7);
+
+    expect(storage['points_redeem_request__index']).toEqual(['8']);
+  });
+
+  it('索引超上限按最早写入淘汰，并删掉被淘汰的键', async () => {
+    const mod = await loadModule();
+    for (let i = 1; i <= 22; i += 1) mod.ensureRedeemIdempotencyKey(i);
+
+    const index = storage['points_redeem_request__index'] as string[];
+    expect(index.length).toBe(20);
+    expect(index[0]).toBe('3');
+    expect(storage['points_redeem_request:1']).toBeUndefined();
+    expect(storage['points_redeem_request:2']).toBeUndefined();
+    expect(storage['points_redeem_request:22']).toBeDefined();
+  });
+
+  it('首次访问扫掉历史孤儿键（不在索引里的旧键）', async () => {
+    storage['points_redeem_request:999'] = 'orphan-key-1234567890';
+    const mod = await loadModule();
+
+    mod.ensureRedeemIdempotencyKey(7);
+
+    expect(storage['points_redeem_request:999']).toBeUndefined();
+  });
+
+  it('存量键长度不合法 ⇒ 重新生成（不让服务端 400 卡死兑换）', async () => {
+    storage['points_redeem_request:7'] = 'short';
+    const mod = await loadModule();
+
+    const key = mod.ensureRedeemIdempotencyKey(7);
+
+    expect(key).not.toBe('short');
+    expect(key.length).toBeGreaterThanOrEqual(8);
+  });
+});

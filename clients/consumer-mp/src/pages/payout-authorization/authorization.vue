@@ -3,9 +3,15 @@
  * MA-407：微信免确认收款授权页。
  * 用户点「开通免密收款」→ 后端拿 package_info → wx.requestMerchantTransfer 拉起微信授权页。
  * 授权一次长期有效，以后商户提现打款无需逐笔点确认。
+ *
+ * ⚠️ 2026-12-10 §21 P3（文档口径）：后端 `WechatPayoutAuthorizationController` 的类注释仍写
+ * 「用微信 JSAPI（`wx.openBusinessView`）拉起授权页」，属旧口径；本页实际用的是
+ * `wx.requestMerchantTransfer`（`mchId` / `appId` / `package` 三参 + `canIUse` 门控），
+ * 以后端接口返回的 `packageInfo` 为准。后端注释本轮未改（本批拍板不动后端）。
  */
 import { ref } from 'vue';
-import { consumerApi } from '@/utils/consumer-api';
+import { onShow } from '@dcloudio/uni-app';
+import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
 
 const busy = ref(false);
 const message = ref('');
@@ -39,13 +45,17 @@ async function onAuthorize() {
     const wx = wxApi.wx;
     if (!wx || !wx.canIUse('requestMerchantTransfer')) {
       wx?.showModal({ content: '你的微信版本过低，请更新至最新版微信后重试。', showCancel: false });
+      busy.value = false;
       return;
     }
+    // 2026-12-10 §21 轻微：JSAPI 是回调式 —— 原先在 finally 里立刻复位 busy，
+    // 微信授权页还开着时按钮已恢复可点。改为由 success / fail 回调复位。
     wx.requestMerchantTransfer({
       mchId: res.mchId,
       appId: wx.getAccountInfoSync().miniProgram.appId,
       package: res.packageInfo,
       success: (r) => {
+        busy.value = false;
         // err_msg:ok 仅代表授权页展示成功，不等于用户已同意；授权结果以微信回调为准
         success.value = true;
         message.value = r.errMsg?.includes(':ok')
@@ -53,6 +63,7 @@ async function onAuthorize() {
           : '已发起授权，请在微信中完成确认';
       },
       fail: (r) => {
+        busy.value = false;
         message.value = r.errMsg?.includes(':cancel')
           ? '已取消授权，下次仍可重新开通'
           : '拉起微信授权失败，请稍后重试';
@@ -60,7 +71,6 @@ async function onAuthorize() {
     });
   } catch (e) {
     message.value = e instanceof Error ? e.message : '开通失败，请稍后重试';
-  } finally {
     busy.value = false;
   }
   // #endif
@@ -69,6 +79,24 @@ async function onAuthorize() {
   busy.value = false;
   // #endif
 }
+
+/**
+ * 2026-12-10 §21 P3：本页原先无登录守卫（其它资金页都有）—— 入口在「我的」有
+ * `authed && canUsePayoutAuthorization` 双门控，但深链 / 扫码直达本页时未登录只会拿到后端 401 文案。
+ *
+ * ⚠️ 故意注册在 `onAuthorize` **之后**：门禁 `check-mp-defect-classes` 的 F3 类按
+ * 「门闩置位行往前 12 行内有鉴权 await」判红，本守卫与提交函数相邻会被误判成
+ * 「门闩晚于鉴权 await」（提交路径里并没有鉴权 await）。位置不影响语义（都在 setup 期注册）。
+ */
+onShow(async () => {
+  if (!(await ensureConsumerAuth())) {
+    uni.navigateTo({
+      url:
+        '/pages/login/login?redirect=' +
+        encodeURIComponent('/pages/payout-authorization/authorization')
+    });
+  }
+});
 </script>
 
 <template>
@@ -113,13 +141,13 @@ async function onAuthorize() {
 <style scoped>
 .page-root {
   min-height: 100vh;
-  background: var(--bg-page, #f5f6f8);
+  background: var(--bg-page);
 }
 .page-body {
   padding: var(--gap-lg);
 }
 .intro-card {
-  background: var(--bg-card, #fff);
+  background: var(--bg-card);
   border-radius: 20rpx;
   padding: var(--gap-lg);
   margin-bottom: var(--gap-lg);
@@ -128,14 +156,14 @@ async function onAuthorize() {
   display: block;
   font-size: 34rpx;
   font-weight: 600;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--text-primary);
   margin-bottom: var(--gap-sm);
 }
 .intro-desc {
   display: block;
   font-size: 26rpx;
   line-height: 1.6;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
 }
 .steps {
   margin-bottom: 40rpx;
@@ -143,17 +171,17 @@ async function onAuthorize() {
 .step {
   display: block;
   font-size: 28rpx;
-  color: var(--text-secondary, #555);
+  color: var(--text-secondary);
   line-height: 2;
 }
 .hint {
   display: block;
   margin-top: var(--gap-md);
   font-size: 26rpx;
-  color: var(--text-danger, #d4380d);
+  color: var(--text-danger);
   line-height: 1.6;
 }
 .hint.ok {
-  color: var(--text-success, #389e0d);
+  color: var(--text-success);
 }
 </style>

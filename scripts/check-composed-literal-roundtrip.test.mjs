@@ -24,7 +24,7 @@ const REGISTRY = JSON.parse(
 {
   const { readdirSync } = await import('node:fs');
   const { join, relative } = await import('node:path');
-  const files = readdirSync(
+  const _files = readdirSync(
     join(ROOT, 'services/trade-service/src/main/java/com/aicabinet/trade'),
     {
       recursive: true

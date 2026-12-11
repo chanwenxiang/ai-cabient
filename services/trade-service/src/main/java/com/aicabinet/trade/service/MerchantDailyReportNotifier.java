@@ -44,6 +44,11 @@ import java.util.Map;
  * 过滤**：那是「柜机异常告警」的权限门，日报是商户自己店铺的销售额，能进这个商户的
  * 账号就该能看自己的钱（有意与 {@link MerchantNotifyService} 的告警口径不同）。
  *
+ * <p><b>CB-102（2026-12-11 用户拍板）：日报只走服务号</b>——商户小程序订阅渠道（{@code miniReady}）
+ * <b>暂不启用</b>：生产 {@code WECHAT_MERCHANT_DAILY_REPORT_TEMPLATE} 为空 ⇒ 未配模板即跳过。
+ * 代价是「绑了商户小程序但没绑服务号」的操作员（如 100000008）微信上收不到日报、只落站内信。
+ * 代码保留不删：将来若要启用，配上模板 ID + 操作员在小程序内点一次授权即可。</p>
+ *
  * <p>🔴 失败不抛出：微信侧 {@code errcode != 0} 时客户端只记 WARN，本类再把「零成功」
  * 冒泡给调用方计数，由调度器写进运营台执行记录——日报发不出去必须有人看得见。
  */
@@ -194,11 +199,18 @@ public class MerchantDailyReportNotifier {
                 resolveMerchantName(report.merchantId()));
         String templateId = reportProperties.resolveTemplateId();
         String page = reportProperties.resolvePage();
+        // CB-100：按「渠道 × openid」去重——同一商户同一天同一自然人只发一条。
+        // 两个操作员账号共用一个服务号 openid 时，sentToday（user_id × 商户 × 日期）拦不住，
+        // 该微信会收到两条一模一样的「账单结算成功通知」（2026-12-11 生产实锤）。
+        // 本轮绑定操作员与「当天已成功投递的收件人」都在循环外预载，循环内不再逐条查库。
+        Map<Long, UserInfo> users = loadUsers(userIds);
+        java.util.Set<String> delivered = deliveredRecipients(report);
         int sent = 0;
         int failed = 0;
         int skipped = 0;
         int noOpenId = 0;
         int alreadySent = 0;
+        int deduped = 0;
         for (Long userId : userIds) {
             if (userId == null) {
                 continue;
@@ -207,25 +219,34 @@ public class MerchantDailyReportNotifier {
                 alreadySent++;
                 continue;
             }
-            UserInfo user = userInfoRepository.findById(userId).orElse(null);
-            String clientMsgId = "merchant-daily-report:" + report.merchantId() + ":" + userId + ":" + report.bizId();
-            boolean ok;
-            String channel;
-            if (officialReady && user != null
+            UserInfo user = users.get(userId);
+            boolean officialOk = officialReady && user != null
                     && user.getWxOfficialOpenId() != null && !user.getWxOfficialOpenId().isBlank()
-                    && officialAccountProperties.appId().equals(user.getWxOfficialAppId())) {
+                    && officialAccountProperties.appId().equals(user.getWxOfficialAppId());
+            boolean miniOk = miniReady && user != null
+                    && user.getWxMerchantOpenId() != null && !user.getWxMerchantOpenId().isBlank();
+            if (!officialOk && !miniOk) {
+                noOpenId++;
+                continue;
+            }
+            String channel = officialOk ? OFFICIAL_CHANNEL : CHANNEL;
+            String openId = officialOk ? user.getWxOfficialOpenId() : user.getWxMerchantOpenId();
+            if (delivered.contains(recipientKey(channel, openId))) {
+                deduped++;
+                continue;
+            }
+            // CB-100：幂等键带 openid、不带 user_id——让微信侧「同一个 openid + client_msg_id 只发一条、
+            // 10 分钟有效」的防重入窗口也按自然人生效（官方口径见 docs/COMPETITOR_BENCHMARK.md CB-100）。
+            String clientMsgId = "merchant-daily-report:" + report.merchantId() + ":" + openId
+                    + ":" + report.bizId();
+            boolean ok;
+            if (officialOk) {
                 ok = weChatOfficialAccountClient.sendTemplateMessage(
                         user.getWxOfficialOpenId(), officialFields, clientMsgId,
                         MiniAppTarget.MERCHANT, reportProperties.resolvePage());
-                channel = OFFICIAL_CHANNEL;
-            } else if (miniReady && user != null
-                    && user.getWxMerchantOpenId() != null && !user.getWxMerchantOpenId().isBlank()) {
+            } else {
                 ok = weChatMiniAppClient.sendSubscribeMessage(
                         user.getWxMerchantOpenId(), templateId, page, fields, MiniAppTarget.MERCHANT);
-                channel = CHANNEL;
-            } else {
-                noOpenId++;
-                continue;
             }
             if (!ok) {
                 saveLog(userId, report, channel, clientMsgId, "FAILED");
@@ -233,6 +254,7 @@ public class MerchantDailyReportNotifier {
                 continue;
             }
             saveLog(userId, report, channel, clientMsgId, "SENT");
+            delivered.add(recipientKey(channel, openId));
             sent++;
         }
         if (sent == 0 && noOpenId > 0) {
@@ -243,11 +265,16 @@ public class MerchantDailyReportNotifier {
             log.debug("merchant daily report deduped: {} operator(s) already notified merchant={} bizId={}",
                     alreadySent, report.merchantId(), report.bizId());
         }
+        if (deduped > 0) {
+            log.info("merchant daily report deduped by openid: {} operator(s) share an already notified openid "
+                            + "merchant={} bizId={}",
+                    deduped, report.merchantId(), report.bizId());
+        }
         if (failed > 0) {
             log.warn("merchant daily report delivery failed: {} operator(s) merchant={} bizId={}",
                     failed, report.merchantId(), report.bizId());
         }
-        return new DeliveryResult(sent, failed, alreadySent + noOpenId);
+        return new DeliveryResult(sent, failed, alreadySent + noOpenId + deduped);
     }
 
     /**
@@ -360,6 +387,75 @@ public class MerchantDailyReportNotifier {
 
     /** WA-027b：补跑目标=当日该 (商户,操作员) 对的日报 FAILED 且该对无 SENT 行。 */
     public record OperatorReportTarget(String merchantId, Long userId) {
+    }
+
+    /**
+     * CB-100：当天该商户已成功投递的收件人键（渠道 × openid）。
+     *
+     * <p>两个来源都要覆盖：① 07:30 主跑已发过的账号；② 09:40 补跑时「别的账号已发过、而当前补跑目标
+     * 与它共用同一 openid」——补跑把操作员集合收窄到一个人，{@link #sentToday} 只看本账号，
+     * 只有这里的库内种子能拦住同 openid 的另一个账号。</p>
+     *
+     * <p>键按渠道分开：服务号 openid 与商户小程序 openid 属于不同 id 空间，不能互相比较
+     * （跨空间比对会把两个无关的人当成同一人）。</p>
+     */
+    private java.util.Set<String> deliveredRecipients(MerchantDailyReport report) {
+        List<NotificationLog> sentRows = notificationLogRepository.selectList(
+                Wrappers.<NotificationLog>lambdaQuery()
+                        .eq(NotificationLog::getTemplateCode, TEMPLATE_CODE)
+                        .in(NotificationLog::getChannel, List.of(CHANNEL, OFFICIAL_CHANNEL))
+                        .eq(NotificationLog::getAudience, AUDIENCE)
+                        .eq(NotificationLog::getMerchantId, report.merchantId())
+                        .eq(NotificationLog::getBizType, BIZ_TYPE)
+                        .eq(NotificationLog::getBizId, report.bizId())
+                        .eq(NotificationLog::getStatus, "SENT"));
+        java.util.List<Long> sentUserIds = sentRows.stream()
+                .map(NotificationLog::getUserId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (UserInfo sent : loadUsers(sentUserIds).values()) {
+            addRecipientKeys(keys, sent);
+        }
+        return keys;
+    }
+
+    /** 把一个账号两条渠道的 openid 都登记成收件人键（任一渠道当天发过即视为该自然人已收到）。 */
+    private static void addRecipientKeys(java.util.Set<String> keys, UserInfo user) {
+        if (user == null) {
+            return;
+        }
+        if (user.getWxOfficialOpenId() != null && !user.getWxOfficialOpenId().isBlank()) {
+            keys.add(recipientKey(OFFICIAL_CHANNEL, user.getWxOfficialOpenId()));
+        }
+        if (user.getWxMerchantOpenId() != null && !user.getWxMerchantOpenId().isBlank()) {
+            keys.add(recipientKey(CHANNEL, user.getWxMerchantOpenId()));
+        }
+    }
+
+    private static String recipientKey(String channel, String openId) {
+        return channel + "#" + openId;
+    }
+
+    /**
+     * CB-100：批量预载操作员，替代循环内逐条 {@code findById} 的 N+1。
+     *
+     * <p>空集合返回可变空 Map（不用 {@code Map.of()}），调用方 {@code get} 不会 NPE；
+     * {@code toMap} 必须带合并函数与 {@code HashMap::new} 工厂（同 check:java-batch-query-safety 口径）。</p>
+     */
+    private Map<Long, UserInfo> loadUsers(java.util.Collection<Long> userIds) {
+        java.util.List<Long> distinct = userIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (distinct.isEmpty()) {
+            return new java.util.HashMap<>();
+        }
+        return userInfoRepository.findByUserIdIn(distinct).stream()
+                .filter(u -> u != null && u.getUserId() != null)
+                .collect(java.util.stream.Collectors.toMap(
+                        UserInfo::getUserId, u -> u, (a, b) -> a, java.util.HashMap::new));
     }
 
     private void saveLog(Long userId, MerchantDailyReport report, String channel, String clientMsgId,

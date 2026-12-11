@@ -113,10 +113,7 @@ export function frontendProblems(source) {
     problems.push('前端 localizeConsumerDisputeReason 未剥离设备原文');
   }
   const resolvedBody = extractFunctionBody(src, 'resolvedConsumerDetail');
-  if (
-    !resolvedBody ||
-    !/stripVendorTail\s*\(\s*localizeDisputeReason\s*\(/.test(resolvedBody)
-  ) {
+  if (!resolvedBody || !/stripVendorTail\s*\(\s*localizeDisputeReason\s*\(/.test(resolvedBody)) {
     problems.push('前端结案详情 reason 未剥离设备原文');
   }
   return problems;

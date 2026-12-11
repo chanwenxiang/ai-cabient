@@ -26,6 +26,8 @@ export const GAIN_REASONS: DiffReasonOption[] = [
 ];
 
 const OTHER_REASON: DiffReasonOption = { value: 'OTHER', label: '其他' };
+// MA-517：显式「未分类」选项，让已选中的原因可以被清空（旧选项集无此项 ⇒ 选中后无法取消）。
+const CLEAR_REASON: DiffReasonOption = { value: '', label: '未分类' };
 
 const ALL_REASON_LABELS: Record<string, string> = Object.fromEntries(
   [...LOSS_REASONS, ...GAIN_REASONS, OTHER_REASON].map((o) => [o.value, o.label])
@@ -36,7 +38,9 @@ const ALL_REASON_LABELS: Record<string, string> = Object.fromEntries(
  * 不选 = 未分类（与后端语义一致：null 是要治理的问题，不强制）。
  */
 export function diffReasonOptionsFor(diffQty: number): DiffReasonOption[] {
-  return diffQty < 0 ? [...LOSS_REASONS, OTHER_REASON] : [...GAIN_REASONS, OTHER_REASON];
+  return diffQty < 0
+    ? [CLEAR_REASON, ...LOSS_REASONS, OTHER_REASON]
+    : [CLEAR_REASON, ...GAIN_REASONS, OTHER_REASON];
 }
 
 /**
@@ -46,7 +50,7 @@ export function diffReasonOptionsFor(diffQty: number): DiffReasonOption[] {
  * 时由服务端 400 拦截（方向锁定兜底仍在）。
  */
 export function blindReasonOptions(): DiffReasonOption[] {
-  return [...LOSS_REASONS, ...GAIN_REASONS, OTHER_REASON];
+  return [CLEAR_REASON, ...LOSS_REASONS, ...GAIN_REASONS, OTHER_REASON];
 }
 
 export function diffReasonLabel(reason: string | null | undefined): string {
@@ -57,6 +61,22 @@ export function diffReasonLabel(reason: string | null | undefined): string {
 export function diffDirectionLabel(diffQty: number | null | undefined): string {
   if (diffQty == null || diffQty === 0) return '一致';
   return diffQty < 0 ? '盘亏' : '盘盈';
+}
+
+/**
+ * MA-517：提交行时决定是否携带差异原因。
+ * 差异归零（实盘==账面）时不传原因——原因控件在 diff=0 时已隐藏，但用户此前选中的
+ * 旧值可能残留在 row.diffReason；若仍发出，服务端 matchesDirection(0, reason) 判 false
+ * 抛 400，使该行存不了、persistUnsavedLines 连带卡死整单过账，盲盘下该 400 文案还会
+ * 泄露「差异为 0」。差异非 0 时原样透传（空串仍归 undefined，由 buildUpdateLineBody 归一）。
+ */
+export function submitDiffReason(
+  diffQty: number | null,
+  reason: string | null | undefined
+): string | undefined {
+  if (diffQty == null || diffQty === 0) return undefined;
+  const trimmed = (reason ?? '').trim();
+  return trimmed || undefined;
 }
 
 /**

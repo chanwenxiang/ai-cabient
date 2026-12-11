@@ -130,7 +130,6 @@
     "check-no-inline-dict-display.mjs",
     "check-no-inline-money-math.mjs",
     "check-ops-alert-channels.mjs",
-    "check-ops-alert-escalation.mjs",
     "check-payment-net-types-single-source.mjs",
     "check-preflight-wiring.mjs",
     "check-ps1-bom.mjs",

@@ -58,7 +58,7 @@ assert(matchPair('{ a { b } }', 0) === 10, '花括号配平定位');
 assert(matchPair('{ a', 0) === -1, '不配对返回 -1');
 
 // ── 门禁本体 --self-test（自检含判据自证）必须绿：异步 execFile（铁律 43） ──
-const selfTest = await runAsync(
+const _selfTest = await runAsync(
   process.execPath,
   [
     resolve(dirname(fileURLToPath(import.meta.url)), 'check-kafka-consumer-safety.mjs'),

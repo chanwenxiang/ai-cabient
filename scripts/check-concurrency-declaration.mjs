@@ -43,8 +43,7 @@ const VERSION_RE = /version\s*=\s*version\s*\+\s*1|version\s*=|CAS|乐观锁/i;
 // 体内 requireOrderForUpdate 行锁）却被判「无并发策略证据」。白名单每加一个 service 就漏一个，
 // 改用模式匹配根治。已验证零误匹配：`unlock` / `getLockStatus` 无 `runWith` 前缀不会被命中；
 // 仓内 `ForUpdate` 全是真锁调用，无 `checkForUpdate` 类同名非锁方法。
-const LOCK_RE =
-  /tryLock|distributedLock|lockKey|runWith\w*Lock|ForUpdate|显式锁|加锁/i;
+const LOCK_RE = /tryLock|distributedLock|lockKey|runWith\w*Lock|ForUpdate|显式锁|加锁/i;
 
 /**
  * 方法签名行检测。

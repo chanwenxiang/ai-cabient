@@ -8,7 +8,14 @@
         提交走与 C 端同源的 /api/v2/account/verify，写的是当前登录用户的 user.verified；
         姓名 + 完整证件号只发权威库二要素核验，本地不落证件号。
       -->
-      <view v-if="verified" class="card done-card">
+      <view v-if="opsAccount" class="card">
+        <text class="card-title">无需实名认证</text>
+        <text class="card-desc"
+          >当前为运营/团队子账号，不参与商户提现打款，实名由商户主账号办理。如需提现请使用商户主账号登录。</text
+        >
+      </view>
+
+      <view v-else-if="verified" class="card done-card">
         <text class="done-icon">✓</text>
         <text class="done-title">已完成实名</text>
         <text class="done-desc">提现打款资质已就绪</text>
@@ -48,21 +55,34 @@
 import { onLoad } from '@dcloudio/uni-app';
 import { ref } from 'vue';
 import { showSuccess } from '@/utils/notify';
-import { merchantApi, handleUnauthorized, isMerchantLoggedIn } from '@/utils/merchant-api';
+import {
+  merchantApi,
+  handleUnauthorized,
+  isMerchantLoggedIn,
+  getMerchantUserId
+} from '@/utils/merchant-api';
 
 const verified = ref(false);
 const realName = ref('');
 const idCard = ref('');
 const submitting = ref(false);
 const err = ref('');
+// MA-533：运营/团队子账号（userId ≥ 1 亿，与后端 CabinetConstants.OPERATOR_USER_ID_START 对齐）
+// 走实名接口必然 400「请求参数无效」——隐藏表单给明确说明，不发注定失败的请求。
+const OPERATOR_USER_ID_START = 100_000_000;
+const opsAccount = ref(false);
 
 onLoad(async () => {
   if (!isMerchantLoggedIn()) {
     handleUnauthorized();
     return;
   }
+  const uid = getMerchantUserId();
+  if (uid != null && uid >= OPERATOR_USER_ID_START) {
+    opsAccount.value = true;
+    return;
+  }
   try {
-    // 运营号段（userId >= 1 亿）走此接口会 400：他们不参与商户提现，软失败即可。
     const account = await merchantApi.account();
     verified.value = !!account?.verified;
   } catch (e) {

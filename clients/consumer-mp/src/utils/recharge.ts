@@ -203,7 +203,17 @@ export async function runWeChatRecharge(
  * （微信 JSAPI 形状）——原样搬过来必定 `-100` 参数错误，且报错文案是英文平台串。
  * 因此单独封装，且 resultCode 按支付宝官方码表翻译成中文。
  */
-export function invokeAlipayTradePay(tradeNo: string): Promise<void> {
+/**
+ * `my.tradePay` 的结果分类。
+ *
+ * 🔴 2026-12-10 P2：8000（处理中）/ 6002（网络异常）**不是失败**——支付宝官方码表里这两种
+ * 都表示「订单可能已付款，结果待确认」。原实现把它们与 6001（用户取消）一起 reject，
+ * 调用方随即 `forgetPendingRecharge` 清掉 pending 并抛错 ⇒ 用户丢了「支付成功但到账慢」
+ * 的自动恢复兜底（之后进页不再自动轮询，只能自己想起来去刷新余额）。
+ */
+export type AlipayTradePayOutcome = 'paid' | 'pending' | 'cancelled' | 'failed';
+
+export function invokeAlipayTradePay(tradeNo: string): Promise<AlipayTradePayOutcome> {
   return new Promise((resolve, reject) => {
     const myApi = getRuntimeApi('my') as
       | {
@@ -224,18 +234,24 @@ export function invokeAlipayTradePay(tradeNo: string): Promise<void> {
       success(res) {
         const code = String(res?.resultCode || '');
         if (code === '9000') {
-          resolve();
+          resolve('paid');
           return;
         }
-        // 6001=用户取消；8000/6002=处理中/网络异常（订单可能已付款，交由轮询兜底，但这里按未完成报错）
         if (code === '6001') {
-          reject(new Error('已取消支付'));
+          resolve('cancelled');
           return;
         }
-        reject(new Error('支付未完成'));
+        // 8000=处理中、6002=网络异常：结果未知 ⇒ 必须保留 pending 走轮询兜底
+        if (code === '8000' || code === '6002') {
+          resolve('pending');
+          return;
+        }
+        resolve('failed');
       },
+      // API 调用本身失败（客户端异常/网络）：按未完成处理，不保留 pending
+      //（与 2026-11-10 审计 P1-7「不留脏 pending」同口径）。
       fail() {
-        reject(new Error('支付未完成'));
+        resolve('failed');
       }
     });
   });
@@ -246,10 +262,25 @@ export function invokeAlipayTradePay(tradeNo: string): Promise<void> {
  * 与 H5 分支的区别只有「怎么拉起收银台」：这里服务端必须收到 payScene=MINI_APP，
  * 否则会返回 wap 表单（小程序里表单会被支付宝客户端拦掉）。
  */
+/**
+ * 支付宝充值结果。
+ *
+ * 🔴 2026-12-10 F4：`settled` 才是调用方该关心的语义——MP-ALIPAY 下 live 分支是
+ * `my.tradePay` **拉起收银台并轮询到 PAID 之后**才返回，即钱已到账；
+ * 旧调用方按「H5 跳收银台、到账靠异步通知」处理（提示“已跳转支付宝”并直接 return），
+ * 导致抽屉/我的/充值页余额与记录都不刷新，用户会以为没充上而重复充值。
+ */
+export type AlipayRechargeResult = {
+  orderId: string;
+  mode: 'mock' | 'live';
+  /** 返回时是否已确认到账（false = 仅跳转外部收银台，到账靠异步通知）。 */
+  settled: boolean;
+};
+
 async function runAlipayMiniRecharge(
   amountCents: number,
   idempotencyKey: string
-): Promise<{ orderId: string; mode: 'mock' | 'live' }> {
+): Promise<AlipayRechargeResult> {
   const prepay = await consumerApi.createRechargePrepay(
     'ALIPAY',
     amountCents,
@@ -262,32 +293,31 @@ async function runAlipayMiniRecharge(
   }
   if (rawMode === 'mock') {
     await consumerApi.confirmMockRecharge(prepay.orderId);
-    return { orderId: prepay.orderId, mode: 'mock' };
+    return { orderId: prepay.orderId, mode: 'mock', settled: true };
   }
   const tradeNo = prepay.alipayPay?.tradeNo;
   if (!tradeNo) {
     throw new Error('未获取到支付宝交易号，请稍后重试');
   }
   savePendingRechargeOrder(prepay.orderId);
-  try {
-    await invokeAlipayTradePay(tradeNo);
-  } catch (e) {
-    // 用户取消/支付失败：这一笔不会自动到账，先清 pending（保留会让每次进页白等一轮轮询）
+  const outcome = await invokeAlipayTradePay(tradeNo);
+  if (outcome === 'cancelled' || outcome === 'failed') {
+    // 用户取消/明确失败：这一笔不会自动到账，先清 pending（保留会让每次进页白等一轮轮询）
     forgetPendingRecharge(prepay.orderId);
-    throw e;
+    throw new Error(outcome === 'cancelled' ? '已取消支付' : '支付未完成');
   }
+  // 🔴 2026-12-10 P2：paid 与 pending（8000/6002）都走轮询兜底；pending 时轮询超时
+  // 会抛错且 **不清 pending**，下次进页由 resumePendingRechargeIfAny 接着确认。
   await pollRechargePaid(prepay.orderId, 20, 1500);
   forgetPendingRecharge(prepay.orderId);
-  return { orderId: prepay.orderId, mode: 'live' };
+  // 到这一步已经轮询到 PAID ⇒ settled=true（见 AlipayRechargeResult 注释）
+  return { orderId: prepay.orderId, mode: 'live', settled: true };
 }
 
 export async function runAlipayRecharge(
   amountCents: number,
   idempotencyKey: string
-): Promise<{
-  orderId: string;
-  mode: 'mock' | 'live';
-}> {
+): Promise<AlipayRechargeResult> {
   // #ifdef MP-ALIPAY
   return runAlipayMiniRecharge(amountCents, idempotencyKey);
   // #endif

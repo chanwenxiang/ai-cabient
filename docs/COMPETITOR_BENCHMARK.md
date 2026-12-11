@@ -2804,6 +2804,7 @@
      - **不跟组织**：工作台 KPI/待办摘要（读数逐字相同：`在线柜机 0/4`、`退款单 14`，页头已标注「全部组织合计」）、首页页头商户名（恒列全部绑定商户）、补货效率（账号级 per-user 聚合）、公告（无组织归属）、税号页（独立选择器，见结论⑤）。
      - 结论改为：**概览 KPI 保持全树 + 文案写明「全部组织合计」是可接受的**（有赞总部数据视窗同理）；但**待办/补货任务是操作入口，不能停在另一组织**——切到 B 后在「补货任务」看到 A 的柜并据此开门补货，是实体后果，不是文案问题。故推荐分两步：①明细列表（待办、补货任务）跟组织、计数与列表同源（复用本次 `scopedDevices` 的教训）；②概览与页头标注「全部组织合计」。两档取舍与工作量另附，待拍板后再动码。
   5. **观察项（不在本次修）**：税号页有独立的 `taxMerchantId` 选择器（`tax.vue:100-121`），与「当前组织」互不联动。同 App 两套商户选择器会让用户以为改一处等于改全部；是否统一（联动或明确标注「仅本页」）需拍板，单独处理，避免和口径修复混成一批。
+  6. **2026-12-11 补充（MA-R3-4，采纳「按商户单独提交」）**：多商户账号的「编辑资料」（联系电话/告警联系人）原实现 `PATCH /profile` 遍历 `allowed` 全集写同一组值，而弹层只回填 `merchants[0]` ⇒ 保存会静默覆盖其它商户各自的告警联系人（我方一手：`MerchantPortalService.doUpdateProfile` vs `mine.vue` `openProfileEdit`）。改为**带 `merchantId` 只改一个商户**（不带 = 兼容旧行为），前端弹层内用选择器选商户、保存只写所选商户。依据：思迅「门店数据权限」/ 有赞「各网点之间不能互相查看」/ 美团「多店切换」——同行的多门店数据按门店独立，不做跨店统一覆盖。**本条不新增对照主体**，沿用 CB-079 既有 4 家（友宝UBOX/嗨便利/思迅/美团）。
 
 ### CB-080 【新】下架 SKU **不**自动清柜×商品台账行——下架是运营动作、出柜是实物动作，两者不级联；残留死账由 admin 端「可见可清」收口
 
@@ -3361,3 +3362,164 @@
   - 后端源码：`MerchantDeviceIncidentNotifyService` 仅 DEVICE_OFFLINE/SALES_LOCKED 接了 `notifyIncident` 推送；其余 5 类只有偏好行、无发送点。
 - **我们的结论**：**采纳「按事件性质分流 + 不盲目多开订阅模板」**。①不为 5 类各开订阅模板（额度机制下弹窗勾选负担重、每类仍一次一条）；②**争议待审**→服务号通道（但生产 `DISPUTE_TEMPLATE_ID` 现用于消费者争议**结果**通知，商户待审需新增商户向模板/复用日报卡片，实施时核实）；③**识别/故障异常**→并入现有「设备异常通知」模板；④**低库存/临期下架**→并入日报的站内信文案（微信模板字段固定塞不下，卡片仍只发金额/订单/客单价）；⑤**补货任务**→靠小程序作业待办入口，不做推送；⑥所有开关按真实通道收敛，消除「开关是摆设」；⑦两端都加解绑入口（避免 openId 唯一约束锁死换号——2026-12-09 真机撞 `uk_user_wx_merchant_open_id` 实锤）。**有意不同**：不照搬「每类一个订阅模板」的直觉方案，理由=额度机制约束。
 - **落地**：商户端通知页重构 + 后端 wx-unbind/official-unbind 端点 + 争议接服务号 + 日报汇总栏。
+
+### CB-099 【新】柜机离线超时自动停售 + 恢复在线自动复机：判据看「最后在线证据」而非单看 MQTT 心跳——WS 通道柜机（将邑）不得漏锁
+
+> 触发：MA-534 缺口——生产唯一真实柜机 EG858564255060（将邑 AI_CABINET_V1）关机离线后未被「离线超时自动停售」锁住。
+> 根因：`DevicePresenceService.autoLockLongOfflineDevices` 以 `last_heartbeat_at == null` 作为跳过锁机判据（V263 防
+> 幽灵设备误锁），但将邑柜走 WS 在线通道（`/internal/v1/jiangyi/devices/{id}/ws-online` → `setWsPresence`）、不上报
+> MQTT 心跳，`last_heartbeat_at` 恒 null ⇒ 永远被跳过 ⇒ 离线永不停售、上线也无从触发 `DeviceStableOnlineAutoUnlockService`
+> 的自动复机。判据收紧为「心跳/WS 离线证据皆空才跳过」：将邑柜 ws-offline 会写 `last_offline_at`，属曾经在线，纳入停售。
+
+- **竞品做法 / 行业口径**：
+  - **联网售货柜行业惯例**（⚪ 公开资料无逐条规格，属行业确定性共识）：柜机与云端/支付通道失联后，为避免消费者
+    「付款成功但开门/识别失败拿不到货」的资损与客诉，运营系统会**自动停售该设备**（置不可售），设备恢复在线并
+    稳定一段时间后**自动复机**或转人工确认复机。与 CB-052（欠费处置：补足自动复机）同构——都是「时间判据触发 +
+    条件满足自动恢复」。
+  - **将邑 V16 协议**（⭕ 我方一手接入文档，CB-022 已录）：设备端开门/识别依赖商户云端可达，设备离线时开门链路
+    不可用 ⇒ 离线柜机必须停售，否则收款后无法履约。将邑柜在线态走 WS（`jiangyi_device.last_ws_online_at`），不产生 MQTT 心跳。
+  - **我方既有设计**：`docs/DEVICE_AUTO_UNLOCK_AND_KPI.md` 已记录「稳定在线自动解锁」机制；生产系统参数
+    `device.offline.auto_unlock_enabled=true`、`device.offline.auto_unlock_stable_minutes=5`（dev 为 false，运营已在生产显式开启）。
+- **对照主体**：将邑智能 ｜ 人人取 ｜ 映翰通
+- **证据**：
+  - 我方一手源码：`DevicePresenceService.autoLockLongOfflineDevices`（判据）、`DeviceStableOnlineAutoUnlockService.safeToUnlock`
+    （复机）、`JiangyiInternalController.setWsPresence`（WS 在线通道）、V263 迁移（never-heartbeat 跳过的由来）
+  - 我方一手设计：`docs/DEVICE_AUTO_UNLOCK_AND_KPI.md`
+  - 生产实查（2026-12-10）：`system_config` 中 `device.offline.auto_unlock_enabled=true`；真实柜机 EG858564255060
+    `last_heartbeat_at` 为空、`last_offline_at` 非空、`sales_locked=false`（复现缺口）
+  - 同行公开资料：
+    - 人人取帮助中心「运维指标上报场景」：开门柜上报「网络在线离线状态」，后台按在线/离线做设备管理 —— https://mrdoc.renrenqu.com/project-20/doc-503/
+    - 人人取帮助中心「后台停机」：售货机停用后置不可售、出维护遮罩，需现场断电重启恢复售卖 —— https://mrdoc.renrenqu.com/project-1/doc-37/
+    - 将邑智能官网（端侧视觉套件 + SaaS 云端运营管理平台，设备在线态走 WS 不上报 MQTT 心跳）：http://www.hunanjysmart.com/
+- **取证日期**：2026-12-10
+- **我们的结论**：
+  1. **采纳「判据看最后在线证据」**：`autoLockLongOfflineDevices` 跳过条件从单看 `last_heartbeat_at` 收紧为
+     `last_heartbeat_at == null && last_offline_at == null`——只跳过从未有过任何在线证据的幽灵设备（V263 初衷保留），
+     将邑柜（有 WS 离线记录）纳入离线超时停售。
+  2. **复机侧无需改**：将邑柜锁机时上报标题「离线超时自动停售」的 `DEVICE_FAULT`，`safeToUnlock` 的
+     `isOfflineAutoLockTitle` 可匹配，上线稳定 5 分钟（生产已配）且无未结算会话/未完结工单即自动复机。
+  3. **关联缺口（本次同步修，MA-535）**：`reportPersistentOfflineDevices` 同类判据
+     `(onlineSince == null && lastHeartbeatAt == null)` 导致将邑柜离线不报 `DEVICE_OFFLINE` 告警、运维侧不可见——
+     判据同步收紧为 `onlineSince/lastHeartbeatAt/lastOfflineAt` 三字段皆空才跳过（有离线证据=曾经在线，纳入补报）。
+     与停售链路独立，不影响自动复机；`OpsExceptionService.doReport` 按 `type+deviceId` 去重，不会告警风暴。
+  4. **验收**：等其他会话修复统一部署后，用真实柜机实测 关机离线≥10min→自动停售+生成 `DEVICE_OFFLINE` 告警→开机稳定≥5min→自动复机+告警自动结案 全链路。
+
+### CB-100 【新】微信通知按「自然人（openid）」而非「平台账号」去重；同一端一个 openid 只能绑一个账号
+
+> 触发：生产实查（2026-12-11）商户「审核测试商户」的服务号每天发**两条**「账单结算成功通知」——同一个微信号
+> （openid `ozTX83…HB6M`）被绑到了两个操作员账号（`100000007` / `100000008`），而日报按「操作员账号」逐个 fan-out，
+> 幂等键是 `(user_id × merchant_id × 日期)`、**不含 openid** ⇒ 两个账号各发一条、互不抑制。
+> 根因同源：`wx_merchant_open_id` / `wx_open_id` 都有 DB 唯一约束，唯独 `wx_official_open_id` 没有任何约束。
+
+- **竞品做法**：
+  - **微信官方（服务号模板消息）**：接收者参数 `touser` 就是「接收者（用户）的 openid」；防重入 `client_msg_id` 的语义是
+    「对于同一个 openid + client_msg_id, 只发送一条消息, 10 分钟有效, 超过 10 分钟不保证效果」——渠道侧的去重维度是
+    **openid**、不是平台自己的账号 id；且窗口只有 **10 分钟**，跨天的日报去重必须平台自己做。
+  - **微信官方（开放平台 UnionID 机制）**：openid 是「微信用户对于**一个应用**（小程序/公众号/服务号等）的身份标记，
+    同一个微信用户对不同应用有不同的 openid」，unionid 才是跨应用的用户唯一标识。⇒ 一个 openid 在一个 appid 内对应
+    唯一自然人；把同一 openid 绑到多个账号 = 把一个自然人复制成多个，「按人投递」的前提就破了。
+  - **微信官方（小程序订阅消息）**：须用户主动授权；全局错误码 43101 = 「用户拒绝接受消息，如果用户之前曾经订阅过，
+    则表示用户取消了订阅关系」——订阅消息本身就是「按人、按授权」投递的。
+  - **支付宝官方**（同构范式）：「openid 是用户在应用中的身份标识，同一用户在不同应用中的 openid 各不相同，
+    如需实现跨应用身份识别，请查看 unionid 数据互通」——与微信同构，说明「openid = 用户×应用」是行业通行身份模型。
+  - **飞书官方**（跨行业幂等范式）：发消息接口的 `uuid` 用于请求去重，相同 uuid 的请求 **1 小时内**最多成功发送一条——
+    与微信一样是**短窗口**幂等，长周期（跨天）去重只能平台自建。
+  - **开门柜同行（友宝 UBOX / 丰e足食 / 人人取）**：**未查到公开的 openid 绑定唯一性或「通知按自然人去重」规格**——
+    官网 / 帮助中心 / 招股书只公开「微信支付商户号绑定子商户」「申请微信服务号」「运营公众号查看销售数据」等配置流程，
+    未公开账号与 openid 的绑定基数约束。本条结论因此以官方一手源为准，同行仅作「已查、无公开规格」的留痕。
+- **对照主体**：友宝 UBOX ｜ 丰e足食 ｜ 人人取 ｜ 微信官方 ｜ 支付宝
+- **证据**：
+  - 微信服务号模板消息接口（`touser`=openid；`client_msg_id`「同一个 openid + client_msg_id 只发送一条, 10 分钟有效」）—— https://developers.weixin.qq.com/doc/service/api/notify/template/api_sendtemplatemessage.html
+  - 微信开放平台 UnionID 机制（openid = 用户×应用的身份标记，跨应用不同）—— https://developers.weixin.qq.com/doc/oplatform/open/intro.html
+  - 微信小程序订阅消息接口 —— https://developers.weixin.qq.com/miniprogram/dev/server/API/mp-message-management/subscribe-message/api_sendmessage.html
+  - 微信全局错误码 43101（用户拒绝接受消息 / 已取消订阅关系）—— https://developers.weixin.qq.com/doc/oplatform/developers/errCode/
+  - 支付宝 openid 开发配置升级（openid 是用户在应用中的身份标识，不同应用各不相同）—— https://opendocs.alipay.com/common/0ai4nj
+  - 飞书发送消息 `uuid` 去重（同 uuid 1 小时内最多成功一条）—— https://open.feishu.cn/document/server-docs/im-v1/message/create
+  - 同行已查、无该规格（留痕）：友宝帮助中心 https://www.uboxol.com/help/hotline.html ｜ 人人取智能货柜帮助中心 https://mrdoc.renrenqu.com/project-20/
+- **取证日期**：2026-12-11
+- **我们的结论**：
+  1. **采纳「发送侧按 openid 去重」**：日报等「按操作员 fan-out」的链路，在既有 `(user_id × 商户 × 日期)` 幂等之外，
+     额外按 `(渠道 × openid)` 去重——同一商户同一天同一 openid 只发一条，其余账号记为去重跳过。
+     去重范围**限定在 商户 × 日期 内**：同一人若是两个不同商户的操作员，各商户日报仍各发一条（跨商户不抑制）。
+  2. **采纳「绑定侧同端唯一」**：同一 appid 下，一个 openid 只能绑到一个**同端**（同 `account_type`）账号；
+     已绑则拒绝并提示先去原账号解绑。**有意不同**：不做全局唯一——同一个人同时是消费者与商户操作员
+     （生产 `user 1` 与 `100000007` 共用同一 openid）是合法场景，日报只 fan-out 商户操作员，跨端不构成双发。
+  3. **渠道短窗口幂等只作辅助**：把 openid 编进 `client_msg_id`，让微信侧 10 分钟窗口也能挡同自然人重复；
+     但 07:30 主跑与 09:40 补跑相隔 2 小时以上、超出窗口，仍以第 1 条的平台侧去重为准。
+  4. **商户小程序 openid 不加新约束**：已有 DB 唯一索引 `uk_user_wx_merchant_open_id`，只需把唯一键冲突从 500 改为业务错误。
+  5. **不做 DB 唯一索引兜底**（本次）：服务号侧用应用层校验即可——绑定是用户主动 OAuth 流程、并发极低，
+     且第 1 条的发送侧去重已兜住「漏网」场景；若后续出现并发绑定再补 `(openid, app_id, account_type)` 部分唯一索引。
+
+### CB-101 【新】全局范围账号（超管）不允许再绑定商户范围：写路径双向拦截
+
+> 触发：生产实查（2026-12-11）账号 `100000006`（cwx）同时持有 `admin` 角色与 `ops_user_merchant` 绑定行
+> （商户 `203734920585`）：运营台**能绑上去**（写路径 `ensureOperatorAccount` 只校验 userId 号段、不看角色），
+> 但商户端登录直接 403「超管请用运营后台」**显示未绑定**（读路径 `MerchantPortalGuard` 对 admin 一票否决）。
+> 且 `MerchantScopeService.allowedMerchantIds` 对 admin 直接返回**全部商户** ⇒ 那行绑定对数据范围完全无效，
+> 还会让日报 / 提现通知按绑定行 fan-out 给超管。
+> 同口径延伸（用户 2026-12-11 拍板一并拦）：`intersectDeviceCabinetScope` 对 admin **整段跳过**货柜范围、
+> `assignableDeviceCandidates` 对 admin 返回 null（全部柜机可勾）⇒ 给超管配货柜范围同样是无效脏数据。
+
+- **竞品做法**：
+  - **人人取**：组织机构 + 角色 + 售货机范围三层正交——「添加成员」时在指定组织下创建并做「角色分配」；
+    「设置用户管理的售货机」明确写「对于超级管理员的账号，要手工修改为『所属组织下全部售货机』」——
+    即超管的范围是**显式的「全部」**，而不是「再绑一份范围」。
+  - **嗨便利**：SaaS 平台把「组织管理——管理高达 8 级组织结构定义、角色分配、权限设置」作为独立模块，
+    组织（数据范围）与角色（权限）分开治理。
+  - **阿里云 RAM**（跨行业，⭕ 官方）：授权范围只有两档、**二选一**——「账号级别：权限在当前阿里云账号内全部资源生效」
+    与「资源组级别：权限仅在指定资源组内生效」；高风险系统策略（如 `AdministratorAccess`）会被打上警告标记并提示谨慎授予。
+    ⇒ 行业通行的 IAM 模型里，「全局」与「限定范围」是**互斥档位**，不是叠加关系。
+- **对照主体**：人人取 ｜ 嗨便利 ｜ 阿里云
+- **证据**：
+  - 人人取「【新】创建用户」：超管账号要手工改为「所属组织下全部售货机」—— https://mrdoc.renrenqu.com/project-1/doc-597/
+  - 人人取「创建组织和成员」：组织下添加成员 + 角色分配 + 设备范围 —— https://mrdoc.renrenqu.com/project-12/doc-656/
+  - 人人取「层级组织架构调整」：用户数据权限按组织机构分配的售货机范围 —— https://mrdoc.renrenqu.com/project-1/doc-595/
+  - 嗨便利 SaaS 平台（组织管理：8 级组织结构、角色分配、权限设置）—— https://www.hibianli.cn/SaaS.html
+  - 阿里云 RAM 授权范围（账号级别 vs 资源组级别，二选一）—— https://www.alibabacloud.com/help/en/ram/policy-models
+  - 阿里云 RAM 为用户授权（账号级别 / 资源组级别；高风险系统策略打警告标记）—— https://help.aliyun.com/zh/ram/user-guide/grant-permissions-to-the-ram-user
+- **取证日期**：2026-12-11
+- **我们的结论**：
+  1. **采纳「全局与范围互斥」**：`admin` 账号是全局范围——`allowedMerchantIds` 已直接返回全部商户，
+     `intersectDeviceCabinetScope` 又整段跳过货柜范围 ⇒ **两个维度**（商户范围、货柜范围）对 admin 都是无效配置，
+     既制造「绑了但进不去」的假象，又让日报 / 提现按绑定行 fan-out 给超管 ⇒ **写路径必须拒绝**。
+  2. **采纳「双向拦截」**：配范围时拦 admin；授 admin 角色时拦已配范围的账号（商户绑定 + 收窄的货柜范围）。
+     只拦一边，运营从另一个方向仍能造出同样的脏数据（存量脏行也必须有清理入口）。
+  3. **空集合 / ALL 放行**：解绑商户（空集合）与货柜范围改回「全部」（`mode=ALL`）都是清理动作，
+     必须能通过界面完成，否则存量脏数据清不掉。
+  4. **有意不同**：人人取的超管还要手工设为「组织下全部售货机」，我们的 admin 是纯全局、
+     无需也不允许再配范围——模型更简单，但必须靠第 1、2 条守住，否则就是脏数据。
+  5. **存量（2026-12-11 实查）**：商户绑定脏行 1 条已清；货柜范围三张表（`ops_user_device_scope_pref` /
+     `ops_user_device_scope` / `ops_user_route_scope`）**均为 0 行**，无需清理。
+
+### CB-102 【新】短信只用于催缴与登录/换绑验证码；运营告警升级链删掉短信级、保留电话级
+
+> 触发：盘点通知渠道时发现短信有 3 个用途（登录/换绑验证码、催缴、运营告警升级），用户 2026-12-11 拍板
+> 「短信只用来催缴或者登录」。另实锤一个与该口径相悖的隐患：`smsChannelConfigured` 对「模板查不到」
+> **fail-open 返回 true** ⇒ 模板一旦不在 `status='ACTIVE'` 里，**任何**通知类型都会去尝试发短信
+> （2026-12-08 `order_paid` 那 4 条 SMS FAILED 即此成因，当时 webhook 未配才没真发出去）。
+
+- **竞品做法**：
+  - **友宝 UBOX / 丰e足食**：**未查到公开的告警升级渠道规格**——官网 / 帮助中心 / 招股书均无「P0 告警先短信后电话」
+    这类升级链描述（已查，仅有客服热线与公司介绍）。
+  - **阿里云云监控**（跨行业，⭕ 官方）：告警通知对象把「联系人」与「自定义 Webhook」**拆成两个通知对象**分别管理
+    （钉钉/飞书/企微/Slack 等自定义 Webhook 升级后拆分为联系人 + Webhook），即渠道是**可配置的通知对象**、
+    不是写死的固定链路；用户按需组合。
+  - **口径冲突（并列写出，不作决策依据）**：行业自媒体《基于阿里云可观测产品构建企业级告警体系的通用路径与最佳实践》
+    给出相反建议——「核心告警，一定要推送短信」。该来源为自媒体（⚪ 旁证），且是通用运维建议、不针对
+    「已有电话兜底 + 链路从未启用」的场景，故不作为本决策依据。
+- **对照主体**：友宝 UBOX ｜ 丰e足食 ｜ 阿里云
+- **证据**：
+  - 阿里云云监控 2.0 公告（联系人与自定义 Webhook 拆分为两个通知对象，渠道可配置）—— https://www.alibabacloud.com/zh/notice/detail?_p_lc=1&id=2269
+  - 掘金《基于阿里云可观测产品构建企业级告警体系的通用路径与最佳实践》（口径冲突：建议核心告警推短信）—— https://juejin.cn/post/7487913431668457513
+  - 同行已查、无该规格（留痕）：友宝帮助中心 https://www.uboxol.com/help/hotline.html ｜ 丰e足食官方微博 https://weibo.com/u/6543810735
+- **取证日期**：2026-12-11
+- **我们的结论**：
+  1. **采纳「短信只用于催缴 + 登录/换绑验证码」**：运营告警升级链**删掉短信级**（含阿里云直连分支与
+     `escalation_sms_webhook` / `escalation_sms_aliyun_template` 两个配置键），**保留电话级**——
+     聊天渠道全没送达时直接打电话叫当班人。
+  2. **承担理由**：该升级链**从未启用**（生产实查 `escalation_enabled=false`、两个 webhook 空、值班表空、
+     阿里云模板空），删除零现网影响；短信有成本且对值班人是骚扰，而「半夜叫醒」电话比短信可靠。
+  3. **采纳「`smsChannelConfigured` 改 fail-closed」**：模板查不到 ⇒ 不发短信。不改这条，第 1 条的口径守不住。
+  4. **有意不同**：不采纳自媒体的「核心告警必推短信」——理由见第 2 条（已有电话兜底 + 链路未启用 + 成本/骚扰）。
+  5. **门禁同步**：`check-ops-alert-escalation` 的 E4/E5 改为只钉 `PHONE`（业务决策变更，门禁判据跟着改，
+     不是绕过门禁）；`OpsAlertDispatcherEscalationTest` 的结局矩阵同步去掉 `SMS_SENT`。

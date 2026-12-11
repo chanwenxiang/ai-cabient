@@ -29,10 +29,10 @@ const REPLACE_CALL_RE = /\.(?:replace|replaceAll)\s*\(/g;
 
 /** 多文件遍历特征 —— 真正批量修代码的脚本必然循环多个文件路径 */
 const MULTI_FILE_HINTS = [
-  /glob\s*\(|fast-glob|globby/,          // glob 库
+  /glob\s*\(|fast-glob|globby/, // glob 库
   /readdirSync|readdir\s*\(|fs\.readdir/, // 目录遍历
   /\.map\s*\(\s*.*join\(|files\s*\.forEach/, // 对文件列表 forEach
-  /for\s*\(.*of\s+\w*Files|for\s*\(.*in\s+\w*Files/, // for...of 遍历文件
+  /for\s*\(.*of\s+\w*Files|for\s*\(.*in\s+\w*Files/ // for...of 遍历文件
 ];
 
 const IMPORT_GUARD_HINTS = [
@@ -42,21 +42,30 @@ const IMPORT_GUARD_HINTS = [
   /\bguardImport\b/,
   /\bIMPORT_LINE\b/,
   /import\s*\).*continue|continue.*import/,
-  /\bstartsWith\s*\([^)]*['"]import/,
+  /\bstartsWith\s*\([^)]*['"]import/
 ];
 
 function _walk(dir, depth = 0) {
   if (depth > 8) return [];
   const out = [];
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) out.push(..._walk(p, depth + 1));
-    else if (/\.(mjs|cjs|js)$/.test(e.name) && !e.name.endsWith('.test.mjs') && !e.name.endsWith('.test.js')) {
+    else if (
+      /\.(mjs|cjs|js)$/.test(e.name) &&
+      !e.name.endsWith('.test.mjs') &&
+      !e.name.endsWith('.test.js')
+    ) {
       // 只检查名字暗示"修代码/打补丁/迁移"的脚本 —— 这些才会重演 lint 事故
       const lname = e.name.toLowerCase();
-      const isDangerousScript = /(fix|patch|migrate|bulk[-_]?edit|batch[-_]?edit|transform|inject[-_]env)/.test(lname);
+      const isDangerousScript =
+        /(fix|patch|migrate|bulk[-_]?edit|batch[-_]?edit|transform|inject[-_]env)/.test(lname);
       if (isDangerousScript) out.push(p);
     }
   }
@@ -72,7 +81,9 @@ function checkOneFile(filePath) {
   //  1. 读文件    2. replace/正则替换    3. 写文件    4. 遍历多文件
   //  5. 目标文件是 JS/TS 源码（CSS/JSON/Vue 无 import 概念，replace 它们不会搞砸 import）
   const hasFileRead = /readFileSync|readFile\(|fs\.readFile/.test(content);
-  const hasFileWrite = /writeFileSync|writeFile\(|fs\.writeFile|fs\.promises\.writeFile/.test(content);
+  const hasFileWrite = /writeFileSync|writeFile\(|fs\.writeFile|fs\.promises\.writeFile/.test(
+    content
+  );
   REPLACE_CALL_RE.lastIndex = 0;
   const replaceLines = new Set();
   for (const m of content.matchAll(REPLACE_CALL_RE)) {
@@ -82,11 +93,15 @@ function checkOneFile(filePath) {
   const hasMultiFile = MULTI_FILE_HINTS.some((re) => re.test(content));
 
   // 关键：脚本目标是 JS/TS 源码（有 import 概念），不是 CSS/JSON/Vue
-  const targetsJsSource = /\.m?js['"]|\.mjs['"]|\.ts['"]|\.jsx['"]|\.tsx['"]/i.test(content)
-    && !/\.css['"]|\.json['"]|\.vue['"]|\.scss['"]/.test(content.replace(/\.m?js['"]|\.mjs['"]|\.ts['"]|\.jsx['"]|\.tsx['"]/gi, ''));
+  const targetsJsSource =
+    /\.m?js['"]|\.mjs['"]|\.ts['"]|\.jsx['"]|\.tsx['"]/i.test(content) &&
+    !/\.css['"]|\.json['"]|\.vue['"]|\.scss['"]/.test(
+      content.replace(/\.m?js['"]|\.mjs['"]|\.ts['"]|\.jsx['"]|\.tsx['"]/gi, '')
+    );
 
   // 不满足五条件 → 不是危险脚本 → 不关心
-  if (!hasFileRead || !hasFileWrite || replaceLines.size === 0 || !hasMultiFile || !targetsJsSource) return hits;
+  if (!hasFileRead || !hasFileWrite || replaceLines.size === 0 || !hasMultiFile || !targetsJsSource)
+    return hits;
 
   // 检查有没有 skip import 的守卫
   const hasImportGuard = IMPORT_GUARD_HINTS.some((re) => re.test(content));
@@ -118,12 +133,16 @@ function run() {
     }
   }
 
-  console.log(`${TAG} 扫描 ${totalScripts} 个 .mjs/.cjs/.js 脚本（四条件：read+replace+write+遍历多文件）`);
+  console.log(
+    `${TAG} 扫描 ${totalScripts} 个 .mjs/.cjs/.js 脚本（四条件：read+replace+write+遍历多文件）`
+  );
 
   if (failures.length > 0) {
     console.error(`${TAG} FAIL：发现 ${failures.length} 处批量修代码脚本缺 import 守卫：`);
     for (const f of failures) console.error(`  - ${f}`);
-    console.error(`${TAG} 修法：在 replace 前加 if (lines[i].startsWith('import ')) continue; 守卫`);
+    console.error(
+      `${TAG} 修法：在 replace 前加 if (lines[i].startsWith('import ')) continue; 守卫`
+    );
     process.exit(1);
   }
 
@@ -149,9 +168,10 @@ function selfTest() {
         '    c = c.replace(/statSync/g, "_statSync");',
         '    writeFileSync(dir + "/" + file, c);',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      1, '批量 replace + read + write + 遍历多 JS 文件，但没 skip import 行，应被抓',
+      1,
+      '批量 replace + read + write + 遍历多 JS 文件，但没 skip import 行，应被抓'
     ],
     [
       'GoodScript.mjs',
@@ -168,13 +188,15 @@ function selfTest() {
         '    }',
         '    writeFileSync(dir + "/" + file, lines.join("\\n"));',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      0, '有 import 守卫应无命中',
-    ],
+      0,
+      '有 import 守卫应无命中'
+    ]
   ];
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
   for (const [path, content, expectHit, desc] of fixtures) {
     const f = join(tmpDir, path);
     writeFileSync(f, content);
@@ -189,7 +211,9 @@ function selfTest() {
     }
   }
 
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

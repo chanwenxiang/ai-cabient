@@ -55,7 +55,7 @@ class OpsAlertDispatcherTest {
 
     @BeforeEach
     void setUp() {
-        dispatcher = spy(new OpsAlertDispatcher(systemConfigService, RestClient.builder(), org.mockito.Mockito.mock(SmtpAlertMailer.class), org.mockito.Mockito.mock(com.aicabinet.trade.sms.AliyunSmsSender.class)));
+        dispatcher = spy(new OpsAlertDispatcher(systemConfigService, RestClient.builder(), org.mockito.Mockito.mock(SmtpAlertMailer.class)));
         doReturn(ACCEPTED_BODY).when(dispatcher).postJson(anyString(), any());
     }
 
@@ -499,8 +499,7 @@ class OpsAlertDispatcherTest {
     void email_shouldUseChineseTitleAndRenderExtraReadably() {
         SmtpAlertMailer mailer = org.mockito.Mockito.mock(SmtpAlertMailer.class);
         OpsAlertDispatcher d = new OpsAlertDispatcher(
-                systemConfigService, RestClient.builder(), mailer,
-                org.mockito.Mockito.mock(com.aicabinet.trade.sms.AliyunSmsSender.class));
+                systemConfigService, RestClient.builder(), mailer);
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))
                 .thenReturn("true");
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, ""))

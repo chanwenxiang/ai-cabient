@@ -114,7 +114,7 @@
           >
           <text class="level-rate">积分倍率 ¥1 = {{ lv.pointsRate }} 分</text>
           <text v-if="Number(lv.priceDiscountPct || 0) > 0" class="level-rate"
-            >会员折扣 {{ lv.priceDiscountPct }}%</text
+            >会员价立减 {{ lv.priceDiscountPct }}%</text
           >
         </view>
         <text v-if="lv.levelCode === profile?.levelCode" class="level-badge">当前</text>
@@ -163,7 +163,9 @@ const benefits = computed(() => {
     rows.push({
       mark: 'coupons',
       title: '会员价折扣',
-      desc: `结算享 ${discount}% 会员折扣（以商品与活动规则为准）`
+      // 2026-12-10 §21 P3：后端 priceDiscountPct 语义是「5 → 95 折」（applyMemberPriceDiscount:
+      // factor = 1 - pct/100，写侧钳 0-90），原文案「会员折扣 5%」易被读成「打 5 折」⇒ 改「立减」。
+      desc: `结算立减 ${discount}%（以商品与活动规则为准）`
     });
   }
   if (levelsConfigured.value && !profile.value?.nextLevelName) {
@@ -197,25 +199,45 @@ onShow(async () => {
   await load();
 });
 
+/** 2026-12-10 §21 P3：`onShow` 与 error-state 重试可并发 —— 补代际守卫：迟到的旧响应整拍丢弃。 */
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   loadError.value = '';
   try {
-    const [p, count, coupons] = await Promise.all([
-      consumerApi.memberProfile(),
-      consumerApi.couponCount(),
-      softFallback(consumerApi.myCoupons(), [], '优惠券')
-    ]);
+    /**
+     * 🔴 2026-12-10 审查 §7 P3：原先为了算「7 天内到期」这一个数，与档案同批**全量**拉
+     * `myCoupons()`（含已用、已过期），券多时就是整库拉取。
+     *
+     * 改为两步：
+     * 1. 先并行取档案 + 可用券数（`couponCount` 已是「未使用且未过期」口径）；
+     * 2. 可用券数为 0 ⇒ **不再发**券列表请求（到期数直接为 0）；
+     *    > 0 ⇒ 只拉 `UNUSED`（服务端按状态过滤并剔除已过期，见 CouponService#listUserCoupons），
+     *    不再拉已用/已过期的那部分。
+     *
+     * 残留：可用券很多时仍是「全部未使用券」一次拉回（接口无分页/无「即将到期数」口径），
+     * 根治需后端补一个到期数接口 —— 见 docs/CONSUMER_MP_REVIEW_2026-12-10.md 台账。
+     */
+    const [p, count] = await Promise.all([consumerApi.memberProfile(), consumerApi.couponCount()]);
+    if (seq !== loadSeq) return;
     profile.value = p;
     couponCount.value = Number(count) || 0;
-    const now = Date.now();
-    const soon = 7 * 24 * 60 * 60 * 1000;
-    expireSoonCoupons.value = (coupons || []).filter((c) => {
-      if (String(c.status || '').toUpperCase() !== 'UNUSED') return false;
-      if (!c.expireAt) return false;
-      const t = new Date(c.expireAt).getTime();
-      return Number.isFinite(t) && t > now && t - now <= soon;
-    }).length;
+    expireSoonCoupons.value = 0;
+    if (couponCount.value > 0) {
+      const coupons = await softFallback(consumerApi.myCoupons('UNUSED'), [], '优惠券');
+      if (seq !== loadSeq) return;
+      const now = Date.now();
+      const soon = 7 * 24 * 60 * 60 * 1000;
+      expireSoonCoupons.value = (coupons || []).filter((c) => {
+        if (String(c.status || '').toUpperCase() !== 'UNUSED') return false;
+        if (!c.expireAt) return false;
+        const t = new Date(c.expireAt).getTime();
+        return Number.isFinite(t) && t > now && t - now <= soon;
+      }).length;
+    }
   } catch (e) {
+    if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
     showError(loadError.value);
   }
@@ -249,21 +271,21 @@ function goMessages() {
   min-height: 100%;
   padding: 0 0 calc(48rpx + env(safe-area-inset-bottom));
   /* 2026-10-23 全局样式统一（用户拍板以开通支付页为准）：白底直铺 */
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .hero {
   position: relative;
   overflow: hidden;
-  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-md) var(--page-gutter) 0;
   padding: 36rpx var(--gap-lg) 28rpx;
   border-radius: 16rpx;
-  color: var(--text-primary, #14201b);
-  background: var(--card-bg, #ffffff);
+  color: var(--text-primary);
+  background: var(--card-bg);
   border: none;
   box-shadow: none;
 }
 .hero.lv-silver {
-  background: linear-gradient(135deg, var(--color-border-subtle, #f1f5f9), var(--white));
+  background: linear-gradient(135deg, var(--color-border-subtle), var(--white));
   border-color: var(--color-border);
 }
 .hero.lv-gold {
@@ -284,7 +306,7 @@ function goMessages() {
   display: block;
   font-size: var(--font-size-xs);
   letter-spacing: 2rpx;
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .hero-level {
   display: block;
@@ -294,10 +316,10 @@ function goMessages() {
   color: var(--brand);
 }
 .hero.lv-silver .hero-level {
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
 }
 .hero.lv-gold .hero-level {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .hero.lv-platinum .hero-level {
   color: #4338ca;
@@ -306,11 +328,11 @@ function goMessages() {
   min-width: 140rpx;
   padding: var(--gap-sm) 22rpx;
   border-radius: var(--radius-card);
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
   text-align: center;
 }
 .hero.lv-silver .spent-chip {
-  background: var(--color-border-subtle, #f1f5f9);
+  background: var(--color-border-subtle);
 }
 .hero.lv-gold .spent-chip {
   background: #f5e7dd;
@@ -323,13 +345,13 @@ function goMessages() {
   font-size: var(--font-size-display-sm);
   font-weight: 800;
   line-height: 1;
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
 }
 .spent-unit {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .progress-block {
   margin-top: 28rpx;
@@ -337,7 +359,7 @@ function goMessages() {
 .progress-track {
   height: 10rpx;
   border-radius: var(--radius-pill);
-  background: var(--brand-soft, #d1fae5);
+  background: var(--brand-soft);
   overflow: hidden;
 }
 .hero.lv-silver .progress-track {
@@ -358,7 +380,7 @@ function goMessages() {
   background: var(--text-muted);
 }
 .hero.lv-gold .progress-fill {
-  background: var(--warning, #d97706);
+  background: var(--warning);
 }
 .hero.lv-platinum .progress-fill {
   background: #4f46e5;
@@ -377,10 +399,10 @@ function goMessages() {
   margin-top: 20rpx;
   padding: var(--gap-sm) 22rpx;
   border-radius: 18rpx;
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
 }
 .hero.lv-silver .points-chip {
-  background: var(--color-border-subtle, #f1f5f9);
+  background: var(--color-border-subtle);
 }
 .hero.lv-gold .points-chip {
   background: #f5e7dd;
@@ -399,7 +421,7 @@ function goMessages() {
   color: var(--text-muted);
 }
 .hero-meta-item.warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   font-weight: 600;
 }
 .points-left {
@@ -409,7 +431,7 @@ function goMessages() {
 }
 .points-label {
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .points-value {
   font-size: var(--font-size-display-sm);
@@ -426,12 +448,12 @@ function goMessages() {
   grid-template-columns: repeat(4, 1fr);
   gap: 12rpx;
   /* 2026-10-14 用户反馈「左右边距太挤」：宫格此前贴屏，与 hero 卡 24rpx 对齐 */
-  margin: 22rpx var(--page-gutter, var(--gap-md)) 0;
+  margin: 22rpx var(--page-gutter) 0;
 }
 .quick {
   padding: 22rpx 10rpx;
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   text-align: center;
   box-shadow: none;
 }
@@ -443,7 +465,7 @@ function goMessages() {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-panel);
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
   font-size: var(--font-size-body);
   font-weight: 700;
   color: var(--brand);
@@ -453,34 +475,34 @@ function goMessages() {
   margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   font-weight: 650;
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .quick-desc {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-xs);
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
 }
 
 .section {
   /* 2026-10-14 用户反馈「左右边距太挤」：权益/等级区块此前全幅贴屏，统一 24rpx */
-  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
-  padding: 28rpx var(--page-gutter, var(--gap-md));
+  margin: var(--gap-md) var(--page-gutter) 0;
+  padding: 28rpx var(--page-gutter);
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-shadow: none;
 }
 .section-title {
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 
 .benefit-row {
   display: flex;
   gap: 18rpx;
   padding: 18rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f0f2f1);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .benefit-row:last-child {
   border-bottom: 0;
@@ -490,7 +512,7 @@ function goMessages() {
   height: 56rpx;
   flex-shrink: 0;
   border-radius: var(--radius-panel);
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -502,13 +524,13 @@ function goMessages() {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 650;
-  color: var(--text-primary, #223029);
+  color: var(--text-primary);
 }
 .benefit-desc {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 
 .level-row {
@@ -518,23 +540,23 @@ function goMessages() {
   padding: 20rpx 18rpx;
   margin-top: 12rpx;
   border-radius: var(--radius-panel);
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
 }
 .level-row.on {
   background: var(--brand-soft);
-  border: 1rpx solid var(--brand-mist, #a7f3d0);
+  border: 1rpx solid var(--brand-mist);
 }
 .level-name {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 650;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 .level-range {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .level-rate {
   display: block;

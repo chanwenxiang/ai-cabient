@@ -585,11 +585,17 @@ public class ExternalNotificationDispatcher {
 
     /**
      * M09：按模板 channels（逗号分隔 IN_APP/WECHAT_SUBSCRIBE/SMS）判断短信渠道是否启用。
-     * 模板缺失/无模板上下文时保持既有直发行为。
+     *
+     * <p>CB-102（2026-12-11 用户拍板）：短信只用于**催缴**与**登录/换绑验证码** ⇒ 这里改成
+     * <b>fail-closed</b>——模板查不到（被停用/缺失/未登记）就<b>不发</b>短信。
+     * 原实现对 {@code template == null} 返回 {@code true}（fail-open，注释写「保持既有直发行为」），
+     * 后果是模板一旦不在 {@code status='ACTIVE'} 里，<b>任何</b>通知类型都会去尝试发短信：
+     * 2026-12-08 {@code order_paid} 那 4 条 SMS FAILED 就是这么来的（当时 webhook 未配才没真发出去）。
+     * 不改这条，「短信只用于催缴」这个口径就守不住。</p>
      */
     private boolean smsChannelConfigured(NotificationTemplate template) {
         if (template == null) {
-            return true;
+            return false;
         }
         String raw = template.getChannels() != null && !template.getChannels().isBlank()
                 ? template.getChannels()

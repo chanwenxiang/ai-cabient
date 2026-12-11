@@ -68,6 +68,10 @@
             >
           </view>
         </view>
+        <!-- 2026-12-10 §24：后端列表查询已加有界上限，达到上限时必须明示截断（缺陷类门禁 G「静默截断」口径） -->
+        <text v-if="list.length >= COUPON_LIST_CAP" class="list-caption"
+          >仅显示最近 {{ COUPON_LIST_CAP }} 张优惠券</text
+        >
       </view>
     </view>
   </view>
@@ -97,9 +101,12 @@ const activeTab = ref('');
 const loading = ref(false);
 const loadError = ref('');
 const list = ref<CouponDto[]>([]);
+/**
+ * 与后端 `CouponService.LIST_MAX` 对齐（2026-12-10 §24）：后端列表查询已加有界上限，
+ * 达到上限时必须明示截断，避免用户以为看到的是全量。
+ */
+const COUPON_LIST_CAP = 200;
 const preferredId = ref<number | null>(null);
-/** 消息中心深链：进入后高亮优先券 */
-const fromMsg = ref(false);
 
 onLoad((opts) => {
   const q = (opts || {}) as Record<string, string | undefined>;
@@ -109,7 +116,8 @@ onLoad((opts) => {
   if (tab === 'UNUSED' || tab === 'USED' || tab === 'EXPIRED') {
     activeTab.value = tab;
   }
-  fromMsg.value = q.fromMsg === '1' || q.fromMsg === 'true';
+  // 2026-12-10 §21 轻微：原先还读 fromMsg 写进 ref，但模板零引用（深链高亮实际靠
+  // preferredId + displayList 置顶）⇒ 死状态已删，消息中心的 &fromMsg=1 也一并去掉。
 });
 
 const emptyTitle = computed(() => {
@@ -152,9 +160,6 @@ onShow(async () => {
     return;
   }
   await load();
-  if (fromMsg.value && preferredId.value) {
-    fromMsg.value = false;
-  }
 });
 watch(activeTab, () => load());
 
@@ -227,21 +232,21 @@ function pickForNextOpen(c: CouponDto) {
 <style scoped>
 .page-root {
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   min-height: 100%;
 }
 .page-body {
-  padding: var(--gap-sm) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .loading {
   text-align: center;
-  padding: 80rpx var(--page-gutter, var(--gap-md));
-  color: var(--text-muted, #64748b);
+  padding: 80rpx var(--page-gutter);
+  color: var(--text-muted);
 }
 .coupon-card {
   display: flex;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: 16rpx;
   margin-bottom: var(--gap-sm);
   overflow: hidden;
@@ -249,7 +254,7 @@ function pickForNextOpen(c: CouponDto) {
   box-shadow: none;
 }
 .coupon-card.preferred {
-  box-shadow: inset 0 0 0 2rpx var(--brand, #0d9488);
+  box-shadow: inset 0 0 0 2rpx var(--brand);
 }
 .coupon-card.expired,
 .coupon-card.used {
@@ -330,7 +335,7 @@ function pickForNextOpen(c: CouponDto) {
   min-height: 48rpx;
   border-radius: var(--radius-pill);
   background: var(--brand-soft);
-  border: 1rpx solid var(--brand-mist, #a7f3d0);
+  border: 1rpx solid var(--brand-mist);
 }
 
 .coupon-pick::after {
@@ -351,12 +356,21 @@ function pickForNextOpen(c: CouponDto) {
   line-height: 1.4;
 }
 .coupon-status-badge.used {
-  background: var(--brand-soft, #e8f5e9);
-  color: var(--brand-deep, #065f46);
+  background: var(--brand-soft);
+  color: var(--brand-deep);
 }
 .coupon-status-badge.expired {
   background: var(--color-border-subtle);
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
+}
+
+/* 2026-12-10 §24：列表有界截断提示（与积分明细/消息中心同口径） */
+.list-caption {
+  display: block;
+  padding: 20rpx 0 var(--gap-xs);
+  text-align: center;
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
 }
 
 /* 旧 WebView 不支持 flex gap：第二个空态按钮的间距兜底 */

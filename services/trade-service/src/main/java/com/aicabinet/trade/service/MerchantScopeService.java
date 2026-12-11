@@ -307,6 +307,22 @@ public class MerchantScopeService {
         return allowed.isEmpty() ? Collections.emptyList() : allowed;
     }
 
+    /**
+     * CB-101：该账号是否配置了<b>收窄</b>的货柜范围（{@code scope_mode} 非 ALL）。
+     *
+     * <p>判据与 {@link #intersectDeviceCabinetScope} 同源：mode 为 null / 空 / ALL 时不收窄；
+     * 其余（DEVICE_IDS / ROUTE / 历史 PARTIAL）才收窄。admin 账号会<b>整段跳过</b>货柜范围
+     * （{@code hasAdminRole} 直接返回原集合）⇒ 给 admin 配收窄范围是无效脏数据，
+     * 授 admin 之前也必须先把它清回「全部」。</p>
+     */
+    @Transactional(readOnly = true)
+    public boolean hasNarrowingDeviceScope(Long operatorId) {
+        String mode = deviceScopePrefMapper.findById(operatorId)
+                .map(OpsUserDeviceScopePref::getScopeMode)
+                .orElse("ALL");
+        return mode != null && !mode.isBlank() && !"ALL".equalsIgnoreCase(mode);
+    }
+
     private boolean hasAdminRole(Long operatorId) {
         return userRoleRepository.findByIdUserId(operatorId).stream()
                 .anyMatch(ur -> roleRepository.findById(ur.getId().getRoleId())

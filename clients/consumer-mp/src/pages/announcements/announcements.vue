@@ -94,11 +94,11 @@ onShow(() => {
 .page {
   min-height: 100%;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .state {
@@ -106,7 +106,7 @@ onShow(() => {
   flex-direction: column;
   align-items: center;
   gap: var(--gap-sm);
-  padding: 80rpx var(--page-gutter, var(--gap-md));
+  padding: 80rpx var(--page-gutter);
   color: var(--text-muted);
   font-size: var(--font-size-md);
 }
@@ -126,7 +126,7 @@ onShow(() => {
   gap: var(--gap-sm);
 }
 .card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: 16rpx;
   padding: 28rpx 28rpx var(--gap-md);
   box-shadow: none;
@@ -153,7 +153,7 @@ onShow(() => {
   background: var(--brand-soft);
 }
 .tag.high {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   background: #f5e7dd;
 }
 .tag.urgent {
@@ -177,7 +177,7 @@ onShow(() => {
   display: block;
   font-size: var(--font-size-xl);
   font-weight: 650;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   line-height: 1.4;
 }
 .preview {
@@ -191,6 +191,6 @@ onShow(() => {
   display: block;
   margin-top: 10rpx;
   font-size: var(--font-size-sm);
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 </style>

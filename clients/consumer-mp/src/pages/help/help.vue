@@ -147,13 +147,16 @@
 <script setup lang="ts">
 import { onShow } from '@dcloudio/uni-app';
 import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
-import { ref } from 'vue';
-import { consumerApi } from '@/utils/consumer-api';
+import { computed, ref } from 'vue';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import { showError } from '@/utils/notify';
 
 // 2026-10-27 用户拍板：客服电话不写死——从 consumer.service_phone 配置下发，未配置=整行不渲染
 const supportPhoneDisplay = ref('');
 const supportPhoneDial = ref('');
+// 2026-12-10 审查 P3：支付宝支付商户是否已正式配置（consumerPublicConfig.alipayPayLive）。
+// FAQ 文案需随它变，详见下方「余额怎么充值？」。
+const alipayPayLive = ref(false);
 // 2026-12-09：邮箱入口已按用户拍板移除，supportEmail 不再读取。
 const openIdx = ref<number | null>(0);
 
@@ -170,7 +173,9 @@ let isMpAlipay = false;
 isMpAlipay = true;
 // #endif
 
-const faqs = [
+// 2026-12-10 审查 P3：原为常量数组，FAQ 文案在模块求值时就定死；
+// 改成 computed，配置（alipayPayLive）到手后答案能跟着变。
+const faqs = computed(() => [
   {
     q: '怎么开门购物？',
     a: '扫描柜门二维码，开通免密支付（或余额充足）后即可开门。取完商品关上门，系统自动识别并扣款。'
@@ -187,9 +192,15 @@ const faqs = [
   },
   {
     q: '余额怎么充值？',
+    // 2026-12-10 审查 P3：原文案写死「支付宝小程序暂未开通在线充值」/「支付宝小程序内可选择支付宝充值」，
+    // 与后端 alipayPayLive 实际状态脱钩 —— 商户一旦正式配置就是错话术；按配置分支。
     a: isMpAlipay
-      ? '支付宝小程序暂未开通在线充值，请联系现场运营或使用账户余额。'
-      : '在「我的」或「账户充值」选择微信充值；支付宝小程序内可选择支付宝充值。'
+      ? alipayPayLive.value
+        ? '在「我的」或「账户充值」选择支付宝充值。'
+        : '支付宝小程序暂未开通在线充值，请联系现场运营或使用账户余额。'
+      : alipayPayLive.value
+        ? '在「我的」或「账户充值」选择微信充值；支付宝小程序内可选择支付宝充值。'
+        : '在「我的」或「账户充值」选择微信充值。'
   },
   {
     q: '柜机打不开或关不上怎么办？',
@@ -207,16 +218,19 @@ const faqs = [
     q: '附近没有柜机怎么办？',
     a: '可直接扫描柜门上的二维码开门购物；如遇到离线或停售的柜，请换一台在线可开门的柜。'
   }
-];
+]);
 
 onShow(async () => {
   try {
-    const cfg = await consumerApi.consumerPublicConfig();
+    // 🔴 2026-12-10 审查 P3：原先每次 onShow 直打 consumerPublicConfig()；
+    // 改走 flags 进程内缓存（模块级缓存 + 失败重试窗口），与其它页同口径。
+    const cfg = await loadConsumerFlags();
     const phone = String(cfg?.servicePhone || cfg?.['consumer.service_phone'] || '').trim();
     if (phone) {
       supportPhoneDisplay.value = phone;
       supportPhoneDial.value = phone.replaceAll(/[^\d+]/g, '');
     }
+    alipayPayLive.value = cfg?.alipayPayLive === 'true';
   } catch {
     /* keep defaults */
   }
@@ -257,7 +271,7 @@ function goOrders() {
 .page-outer {
   min-height: 100%;
   /* 2026-10-23 全局样式统一（用户拍板以开通支付页为准）：白底直铺，弃灰底白卡对比 */
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .page {
   min-height: 100%;
@@ -266,7 +280,7 @@ function goOrders() {
   background: transparent;
 }
 .card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: 16rpx;
   padding: var(--gap-md);
   margin: 0 0 var(--gap-sm);
@@ -279,7 +293,7 @@ function goOrders() {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
   margin-bottom: var(--gap-xs);
 }
 .support-row {
@@ -287,7 +301,7 @@ function goOrders() {
   align-items: center;
   gap: var(--gap-sm);
   padding: 22rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f3f4f6);
+  border-bottom: 1rpx solid var(--color-border-subtle);
   box-sizing: border-box;
   width: 100%;
 }
@@ -326,8 +340,8 @@ function goOrders() {
   width: 64rpx;
   height: 64rpx;
   border-radius: 50%;
-  background: var(--brand-soft, #f0fdfa);
-  color: var(--brand, #0d9488);
+  background: var(--brand-soft);
+  color: var(--brand);
   position: relative;
   box-sizing: border-box;
 }
@@ -374,7 +388,7 @@ function goOrders() {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -383,14 +397,14 @@ function goOrders() {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .support-action {
   flex: 0 0 auto;
-  color: var(--color-link, var(--brand, #0d9488));
+  color: var(--color-link);
   font-size: var(--font-size-body);
   font-weight: 600;
   text-align: right;
@@ -401,7 +415,7 @@ function goOrders() {
 }
 .faq-item {
   padding: 20rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f3f4f6);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .faq-item:last-child {
   border-bottom: none;
@@ -418,7 +432,7 @@ function goOrders() {
   flex: 1 1 0;
   min-width: 0;
   font-size: var(--font-size-md);
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -429,7 +443,7 @@ function goOrders() {
   flex: 0 0 28rpx;
   width: 28rpx;
   height: 28rpx;
-  background-color: var(--color-link, var(--brand, #0d9488));
+  background-color: var(--color-link);
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   -webkit-mask-repeat: no-repeat;
@@ -449,7 +463,7 @@ function goOrders() {
   display: block;
   margin-top: 14rpx;
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   line-height: 1.6;
 }
 /* 账单疑问提示卡（2026-12-05 UI 审查）：原为米黄底 + 橙字的硬编码配色，游离在品牌色体系之外；

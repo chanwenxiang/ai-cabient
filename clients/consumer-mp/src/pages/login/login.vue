@@ -275,7 +275,6 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consent-modal.vue';
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
 import {
-  consumerApi,
   consumerPasswordLogin,
   consumerSmsLogin,
   consumerWxH5Login,
@@ -285,6 +284,7 @@ import {
   isConsumerLoggedIn,
   sendSmsCode
 } from '@/utils/consumer-api';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import { eventInputValue, readDomFieldValue, readDomPassword } from '@/utils/form-bind';
 import { isDevBuild, showDevTools } from '@/utils/runtime-flags';
 import loginBgUrl from '@/static/bg-cooler.jpg';
@@ -475,7 +475,8 @@ function isAllowedWechatOauthUrl(raw: string): boolean {
 async function tryH5WechatOauth(): Promise<boolean> {
   // #ifdef H5
   try {
-    const cfg = await consumerApi.consumerPublicConfig();
+    // 2026-12-10 §22 P3：公开配置改走 loadConsumerFlags() 进程内缓存（命中即零请求）
+    const cfg = await loadConsumerFlags();
     const oauthUrl = String(cfg?.wechatH5OauthUrl || '').trim();
     // 域名白名单（2026-10-23 第五轮审计，对齐 recharge.ts isAllowedAlipayAction 口径）：
     // 该 URL 来自管理端公开配置，配置被篡改时不得把用户带去任意站点
@@ -662,24 +663,22 @@ function validateLoginCredentials(): boolean {
   return true;
 }
 
-async function bindWeixinIfPossible(phoneNum: string) {
-  try {
-    const wxCode = await new Promise<string>((resolve, reject) => {
-      uni.login({
-        provider: 'weixin',
-        success: (r) => (r.code ? resolve(r.code) : reject()),
-        fail: reject
-      });
-    });
-    // AU-145（批次 10）：只传 code 走 openid 绑定——旧形态把明文手机号放请求体，
-    // 生产必被后端拒绝（批次 2 AU-136 同源收口）且被 catch 吞 ⇒ 微信绑定永远静默缺失。
-    // 手机号绑定后续走 one-click phoneCode 服务端换取（consumerWxLogin 第三参）。
-    await consumerWxLogin(wxCode);
-  } catch {
-    /* 非微信环境或绑定失败时仍可用手机号会话 */
-  }
-}
-
+/**
+ * 🔴 2026-12-10 消费者端审查 F1（P0）：**手机号登录后禁止再发一次微信登录请求**。
+ *
+ * 原实现（`bindWeixinIfPossible`）在短信/密码登录成功后用 `uni.login` 取 code 再调
+ * `consumerWxLogin(wxCode)`——**不带 phoneCode / phoneNumber**。后端
+ * `AuthService.loginOrCreateByOpenId(openId, null)` 在无手机号时的语义是：
+ * openid 已存在 ⇒ 返回**该 openid 账号**的 token；不存在 ⇒ `createWxConsumer` **新建游客号**。
+ * 客户端 `applyTokenSession` 随即覆盖 `consumer_token` / `consumer_user_id`，
+ * 于是「用有余额、有订单的手机号账号登录」的用户被静默切到另一个账号（游客号或他人 openid 账号），
+ * 余额/订单/券在界面上消失，且异常被 `catch {}` 吞掉，用户与客服都看不到任何提示。
+ *
+ * 绑定 openid 必须由服务端可信手机号驱动（`phoneCode` → `bindAuthorizedPhone`），
+ * 客户端只带 code 做不到「绑定」，只会「切号」。故整段删除：
+ * 微信侧的一键登录仍走 `onWxPhoneLogin`（带 `phoneCode`），手机号与 openid 的关联由那条路径完成。
+ * 回归由 `src/pages/login/login-phone-login.test.ts` 钉住。
+ */
 async function performPhoneLogin(phoneNum: string) {
   if (mode.value === 'password') {
     try {
@@ -700,7 +699,6 @@ async function performPhoneLogin(phoneNum: string) {
   } else {
     await consumerSmsLogin(phoneNum, code.value.trim());
   }
-  await bindWeixinIfPossible(phoneNum);
   finishLogin();
 }
 

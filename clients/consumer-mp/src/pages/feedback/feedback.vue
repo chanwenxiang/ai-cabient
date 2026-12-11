@@ -175,23 +175,36 @@ async function onMineTab() {
   await loadHistory();
 }
 
+/**
+ * 2026-12-10 §18 观察 / §19 修复：`onMineTab` / `onShow` / 提交后三处都会触发本函数，
+ * 快速切页时旧响应可覆盖新列表、旧请求的 `finally` 还会提前关掉新请求的 `historyLoading`
+ * （与 §9 第 4 项、§10 第 5 项同族）。补代际守卫：迟到的旧响应整拍丢弃，loading 只由最新一代收口。
+ */
+let historySeq = 0;
+
 async function loadHistory() {
+  const seq = ++historySeq;
   historyLoading.value = true;
   historyError.value = '';
   try {
     if (!(await ensureConsumerAuth())) {
-      uni.navigateTo({
-        url:
-          '/pages/login/login?redirect=' + encodeURIComponent('/pages/feedback/feedback?tab=mine')
-      });
+      if (seq === historySeq) {
+        uni.navigateTo({
+          url:
+            '/pages/login/login?redirect=' + encodeURIComponent('/pages/feedback/feedback?tab=mine')
+        });
+      }
       return;
     }
-    history.value = (await consumerApi.listMyFeedback()) || [];
+    const list = (await consumerApi.listMyFeedback()) || [];
+    if (seq !== historySeq) return;
+    history.value = list;
   } catch (e) {
+    if (seq !== historySeq) return;
     history.value = [];
     historyError.value = e instanceof Error ? e.message : '加载失败';
   } finally {
-    historyLoading.value = false;
+    if (seq === historySeq) historyLoading.value = false;
   }
 }
 
@@ -239,12 +252,12 @@ async function onSubmit() {
 <style scoped>
 .page {
   min-height: 100%;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   padding: 0;
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .tabs {
@@ -255,8 +268,8 @@ async function onSubmit() {
 .tab {
   padding: 12rpx 28rpx;
   border-radius: var(--radius-pill);
-  background: var(--card-bg, #ffffff);
-  color: var(--text-muted, #666);
+  background: var(--card-bg);
+  color: var(--text-muted);
   font-size: var(--font-size-body);
 }
 .tab.active {
@@ -275,12 +288,12 @@ async function onSubmit() {
 }
 .hero-sub {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin-top: var(--gap-xs);
   display: block;
 }
 .card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card);
   padding: var(--gap-lg);
   margin: 0 0 var(--gap-sm);
@@ -290,15 +303,15 @@ async function onSubmit() {
 }
 .field-label {
   font-size: var(--font-size-body);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   display: block;
   margin-bottom: 12rpx;
   margin-top: var(--gap-xs);
 }
 .input {
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border-radius: var(--radius-control);
-  padding: 22rpx var(--page-gutter, var(--gap-md));
+  padding: 22rpx var(--page-gutter);
   font-size: var(--font-size-lg);
   margin-bottom: var(--gap-sm);
 }
@@ -309,23 +322,23 @@ async function onSubmit() {
   margin-bottom: 20rpx;
 }
 .issue-chip {
-  padding: 14rpx var(--page-gutter, var(--gap-md));
+  padding: 14rpx var(--page-gutter);
   border-radius: var(--radius-card);
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   font-size: var(--font-size-body);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
 }
 .issue-chip.active {
-  background: var(--brand-soft, #e8f8ef);
+  background: var(--brand-soft);
   color: var(--brand);
   font-weight: 600;
 }
 .textarea {
   width: 100%;
   min-height: 180rpx;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border-radius: var(--radius-control);
-  padding: 20rpx var(--page-gutter, var(--gap-md));
+  padding: 20rpx var(--page-gutter);
   font-size: var(--font-size-md);
   box-sizing: border-box;
   margin-bottom: var(--gap-xs);
@@ -355,8 +368,8 @@ async function onSubmit() {
   flex-direction: column;
   align-items: center;
   gap: var(--gap-sm);
-  padding: 64rpx var(--page-gutter, var(--gap-md));
-  color: var(--text-subtle, #888);
+  padding: 64rpx var(--page-gutter);
+  color: var(--text-subtle);
   font-size: var(--font-size-md);
 }
 .app-btn {
@@ -392,20 +405,20 @@ async function onSubmit() {
 }
 .history-status.ok {
   color: var(--brand);
-  background: var(--brand-soft, #d1fae5);
+  background: var(--brand-soft);
 }
 .history-status.pending {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   background: #f5e7dd;
 }
 .history-status.muted {
-  color: var(--text-muted, #475569);
-  background: var(--color-border-subtle, #f1f5f9);
+  color: var(--text-muted);
+  background: var(--color-border-subtle);
 }
 .history-content {
   display: block;
   font-size: var(--font-size-md);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   line-height: 1.55;
 }
 .history-device {
@@ -424,7 +437,7 @@ async function onSubmit() {
   margin-top: var(--gap-sm);
   padding: 20rpx;
   border-radius: var(--radius-panel);
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
 }
 .reply-label {
   display: block;
@@ -436,7 +449,7 @@ async function onSubmit() {
 .reply-body {
   display: block;
   font-size: var(--font-size-body);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   line-height: 1.55;
 }
 .reply-time {

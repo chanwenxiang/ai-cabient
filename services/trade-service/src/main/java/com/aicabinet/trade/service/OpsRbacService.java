@@ -651,6 +651,17 @@ public class OpsRbacService {
         if (assigningAdmin && !actorIsAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CANNOT_ASSIGN_ADMIN_ROLE);
         }
+        // CB-101：反方向同样要拦——已绑商户的账号不能直接授予超管，否则立刻变成
+        // 「绑了但商户端进不去」的脏状态（读路径对 admin 一票否决），运营只能靠猜。
+        if (assigningAdmin && !userMerchantRepository.findByIdUserId(userId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该账号已绑定商户，不能直接授予超级管理员（超管为全局范围，商户绑定会被忽略）：请先解除商户绑定");
+        }
+        // CB-101：货柜范围同理——admin 会整段跳过货柜范围，授 admin 前必须先清回「全部」。
+        if (assigningAdmin && merchantScopeService.hasNarrowingDeviceScope(userId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该账号已配置货柜范围，不能直接授予超级管理员（超管会忽略货柜范围）：请先把货柜范围改回「全部」");
+        }
         boolean platformReplenisher = resolved.stream()
                 .anyMatch(r -> ROLE_KEY_REPLENISHER.equals(r.getRoleKey()));
         boolean merchantReplenisher = resolved.stream()
@@ -704,6 +715,17 @@ public class OpsRbacService {
 
     private OpsUserMerchantsDto doAssignMerchants(Long operatorId, Long userId, List<String> merchantIds) {
         ensureOperatorAccount(userId);
+        // CB-101：全局范围（admin）账号不能再绑商户范围——写路径拦截。
+        // 读路径 MerchantPortalGuard 对 admin 一票否决（403「超管请用运营后台」），
+        // 且 allowedMerchantIds 对 admin 直接返回全部商户 ⇒ 绑定行对 admin 是无效脏数据，
+        // 还会让日报/提现通知按绑定行 fan-out 给超管（2026-12-11 生产实锤 100000006）。
+        // 空集合放行：那是解绑/清理动作，存量脏数据必须能通过界面清掉。
+        boolean wantsBinding = merchantIds != null
+                && merchantIds.stream().anyMatch(id -> id != null && !id.isBlank());
+        if (wantsBinding && userHasRoleKey(userId, ADMIN)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "超级管理员账号已是全局范围，不能再绑定商户：若确需数据视角，请先摘掉超级管理员角色，或改用非超管账号");
+        }
         Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
         // G2-11 ⑨：before 必须在 delete 之前取——本表是「整删整插」，删完就再也问不出原范围
         List<String> before = userMerchantRepository.findByIdUserId(userId).stream()

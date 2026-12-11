@@ -91,15 +91,15 @@ import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import ErrorState from '@aicabinet/shared-uni/components/error-state.vue';
 import ListSkeleton from '@aicabinet/shared-uni/components/list-skeleton.vue';
-import { hasPerm, merchantApi } from '@/utils/merchant-api';
-import { useMerchantMe } from '@/composables/useMerchantMe';
+import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
+import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 
 // 2026-12-09 复审 #29：后端改为 PageResult（items + total），行类型要从 items 取。
 type FeeRow = Awaited<ReturnType<typeof merchantApi.settlementFeeLedgers>>['items'][number];
 type AdjustRow = Awaited<ReturnType<typeof merchantApi.settlementAdjustments>>['items'][number];
 
-const { me } = useMerchantMe();
+const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const tabs = [
   { key: 'fee', label: '费用明细' },
   { key: 'adjust', label: '调整记录' }
@@ -154,6 +154,21 @@ function setFeeStatus(value: string) {
 }
 
 async function load() {
+  // MA-525：冷启动 me 为 null，先 refreshMe 再判权限——否则 hasPerm(null) 恒假，
+  // 首次进入会误报「无结算查看权限」（与 settlements.vue 同源范式）。
+  let permUnknown = false;
+  try {
+    await refreshMe();
+  } catch {
+    if (!isMerchantLoggedIn()) return;
+    permUnknown = !meFromServer.value;
+    seedMerchantMeDisplayCache(me);
+  }
+  if (permUnknown) {
+    error.value = '网络异常，暂时无法确认结算权限，请重试';
+    loading.value = false;
+    return;
+  }
   if (!hasPerm(me.value, 'merchant:settlements:view')) {
     error.value = '当前账号无结算查看权限';
     loading.value = false;
@@ -174,6 +189,14 @@ async function load() {
       adjustTotal.value = Number(res.total || res.items.length);
     }
   } catch (e) {
+    // MA-525：失败时清空当前 tab 旧数据，避免错误态下仍展示上一次的明细/汇总
+    if (tab.value === 'fee') {
+      fees.value = [];
+      feeTotal.value = 0;
+    } else {
+      adjustments.value = [];
+      adjustTotal.value = 0;
+    }
     error.value = isRetriableMpTransportError(e)
       ? '网络异常，请稍后重试'
       : e instanceof Error

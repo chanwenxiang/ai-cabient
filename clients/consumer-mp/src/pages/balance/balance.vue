@@ -7,6 +7,7 @@
           <text class="summary-label">可用余额</text>
           <text class="summary-value">{{ balanceYuan }}</text>
           <text v-if="frozenYuan !== '¥0.00'" class="summary-sub">冻结 {{ frozenYuan }}</text>
+          <text v-if="accountLoadFailed" class="summary-sub warn">余额刷新失败，请下拉重试</text>
         </view>
         <text class="summary-link app-link-chevron">去充值</text>
       </view>
@@ -73,6 +74,12 @@ const transactions = ref<BalanceTransactionDto[]>([]);
 const loadError = ref('');
 const page = ref(0);
 const hasMore = ref(false);
+/** 账户请求在途（2026-12-10 §21 P3）：纳入 `canRefresh`，避免轮询 tick 与在途的 `refreshAll` 叠请求 */
+const accountLoading = ref(false);
+/** 账户取不到（2026-12-10 §21 P3）：原先只静默显示「--」，用户不知道余额没刷新 */
+const accountLoadFailed = ref(false);
+/** 账户请求的代际计数：迟到的旧响应不得覆盖新余额（列表侧已有 `txSeq`，账户侧原先没有） */
+let accountSeq = 0;
 
 async function refreshAll() {
   await loadAccount();
@@ -99,7 +106,7 @@ useAutoRefresh({
   intervalMs: 8000,
   load: refreshAll,
   maxDurationMs: 60_000,
-  canRefresh: () => !loading.value && page.value === 0
+  canRefresh: () => !loading.value && !accountLoading.value && page.value === 0
 });
 
 onPullDownRefresh(() => refreshAll().finally(() => uni.stopPullDownRefresh()));
@@ -110,26 +117,51 @@ onReachBottom(() => {
 });
 
 async function loadAccount() {
+  const seq = ++accountSeq;
+  accountLoading.value = true;
   try {
-    account.value = await consumerApi.account();
-    balanceYuan.value = fmtMoney(availableCents(account.value));
-    const frozen = Number(account.value?.frozenCents ?? 0);
+    const acc = await consumerApi.account();
+    if (seq !== accountSeq) return;
+    account.value = acc;
+    balanceYuan.value = fmtMoney(availableCents(acc));
+    const frozen = Number(acc?.frozenCents ?? 0);
     frozenYuan.value = fmtMoney(Number.isFinite(frozen) ? frozen : 0);
+    accountLoadFailed.value = false;
   } catch {
+    if (seq !== accountSeq) return;
     balanceYuan.value = '--';
     frozenYuan.value = '¥0.00';
+    // 2026-12-10 §21 P3：失败不再静默 —— 余额区给一行提示（不用 toast，避免 8s 轮询刷屏）
+    accountLoadFailed.value = true;
+  } finally {
+    if (seq === accountSeq) accountLoading.value = false;
   }
 }
 
+/**
+ * 流水请求的代际计数。
+ *
+ * 🔴 2026-12-10 审查 §7 P3：原先入口是**无条件** `if (loading.value) return`，
+ * 于是「翻页在途时 onShow 的 reset」被整条丢弃：列表停在旧数据，且此时 `page !== 0`
+ * 自动轮询又被 `canRefresh` 关掉 ⇒ 用户只能手动下拉才看得到新流水。
+ *
+ * 现改为：reset（onShow / 下拉 / 轮询）**可以抢占**在途的追加请求，迟到的旧响应按代际丢弃；
+ * 只有「追加（翻页）」才继续受 loading 闩约束（避免触底连发两页）。
+ */
+let txSeq = 0;
+
 function loadTransactions(reset = true): Promise<void> {
-  if (loading.value) return Promise.resolve();
   if (!reset && !hasMore.value) return Promise.resolve();
+  if (!reset && loading.value) return Promise.resolve();
+  const seq = ++txSeq;
   loading.value = true;
   if (reset) loadError.value = '';
   const nextPage = reset ? 0 : page.value + 1;
   return consumerApi
     .balanceTransactions(nextPage, PAGE_SIZE)
     .then((data) => {
+      // 已被更新的请求（onShow / 下拉 的 reset）取代 ⇒ 整拍丢弃，不改列表也不改页码
+      if (seq !== txSeq) return;
       const items = data.items || [];
       const total = Number(data.total ?? items.length);
       if (reset) {
@@ -146,6 +178,7 @@ function loadTransactions(reset = true): Promise<void> {
         transactions.value.length < Math.max(total, transactions.value.length);
     })
     .catch((e) => {
+      if (seq !== txSeq) return;
       // 初次加载（reset）失败时页面渲染持久 error-state，同一错误不重复弹 toast；
       // 翻页/下拉追加失败无 error-state，才需要 toast（2026-10-23 审计 B2）。
       const msg = e instanceof Error ? e.message : '加载失败';
@@ -153,7 +186,8 @@ function loadTransactions(reset = true): Promise<void> {
       else showError(msg);
     })
     .finally(() => {
-      loading.value = false;
+      // 迟到的旧请求不得把新请求的 loading 提前关掉
+      if (seq === txSeq) loading.value = false;
     });
 }
 
@@ -209,11 +243,11 @@ function goRecharge() {
 .page-root {
   min-height: 100%;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .summary {
@@ -253,7 +287,10 @@ function goRecharge() {
   display: block;
   margin-top: 10rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
+}
+.summary-sub.warn {
+  color: var(--warning);
 }
 .summary-link {
   flex-shrink: 0;
@@ -263,9 +300,9 @@ function goRecharge() {
 }
 .card {
   margin: 0;
-  padding: 28rpx var(--page-gutter, var(--gap-md));
+  padding: 28rpx var(--page-gutter);
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -277,31 +314,31 @@ function goRecharge() {
 .card-title {
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 .empty {
   padding: 48rpx 0 var(--gap-lg);
   text-align: center;
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
   font-size: var(--font-size-body);
 }
 .empty-title {
   display: block;
   font-size: var(--font-size-body);
-  color: var(--text-muted, #4b5563);
+  color: var(--text-muted);
 }
 .empty-hint {
   display: block;
   margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 .log-row {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   padding: 22rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f0f2f1);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .log-row:last-child {
   border-bottom: none;
@@ -314,7 +351,7 @@ function goRecharge() {
 .log-title {
   display: block;
   font-size: var(--font-size-md);
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .log-time,
 .log-meta {
@@ -322,13 +359,13 @@ function goRecharge() {
   word-break: break-all;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 .log-amount {
   font-size: var(--font-size-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .log-amount.income {
   /* 收入/退款入账用正向色；支出保持上面的中性深色，两者按符号区分（2026-12-05 UI 审查） */

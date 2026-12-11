@@ -97,7 +97,6 @@ withDefaults(
     sessionActive: boolean;
     canReopen: boolean;
     opening: boolean;
-    pollRefreshing: boolean;
     cartBadgeText: string;
     shoppingCartLabel: string;
     shoppingCartAmount: string;
@@ -111,11 +110,11 @@ withDefaults(
 );
 
 // R5-C3b：模板走 $emit，此赋值仅保留类型推导（沿袭形态，无运行时消费）
+// 2026-12-10 §22：原先还声明了 `refresh` / `needHelp` 两个 emit，但模板从不 emit
+// （§3 拍板「不恢复 live 求助/刷新入口」），首页却仍绑着 @refresh / @need-help ⇒ 死绑定，已一并删除。
 const _emit = defineEmits<{
   openCart: [];
   clearCart: [];
-  refresh: [];
-  needHelp: [];
   reopen: [];
 }>();
 </script>

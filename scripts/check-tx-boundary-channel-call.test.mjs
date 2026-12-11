@@ -8,7 +8,7 @@
  * 同时验证注释/字符串遮蔽、字段类型识别、能力探测豁免这些解析细节。
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync as _existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 

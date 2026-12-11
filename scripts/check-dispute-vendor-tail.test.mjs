@@ -77,10 +77,7 @@ const padded = frontend.replace(
   `// ${'x'.repeat(1500)}\n  const reason = stripVendorTail(localizeDisputeReason(ticket.reason));`
 );
 assert(padded !== frontend, '注入锚点找不到（padding）');
-assert(
-  frontendProblems(padded).length === 0,
-  '函数体加长不得误报——旧 600 字符窗口判据在此会红'
-);
+assert(frontendProblems(padded).length === 0, '函数体加长不得误报——旧 600 字符窗口判据在此会红');
 
 // ③ extractFunctionBody 边界：命中 / 未命中 / 不跨函数
 const resolvedBody = extractFunctionBody(frontend, 'resolvedConsumerDetail');

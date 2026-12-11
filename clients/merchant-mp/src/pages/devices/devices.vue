@@ -54,6 +54,20 @@
       @retry="load"
     />
     <view v-else>
+      <!-- MA-575：有旧数据时刷新失败不再静默——error-state 被 !devices.length 挡掉，给非阻塞提示 -->
+      <view
+        v-if="error"
+        style="
+          margin: var(--gap-xs) 0;
+          padding: 12rpx var(--gap-sm);
+          border-radius: 8rpx;
+          background: var(--warning-soft, #fff7ed);
+          color: var(--color-warning, var(--warning, #b45309));
+          font-size: 24rpx;
+        "
+      >
+        刷新失败，当前显示的是上次数据
+      </view>
       <view
         v-for="d in visibleDevices"
         :key="d.deviceId"
@@ -186,9 +200,8 @@ filtersStyle = { top: `${readNavMetrics().total}px` };
 // #endif
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 /** 今日营业额仅报表可见角色展示（店长/财务；店员/补货员不展示，权限口径 2026-09-30 与运营确认） */
-const canSeeRevenue = computed(() =>
-  (me.value?.permissions || []).includes('merchant:reports:view')
-);
+// MA-574：统一走 hasPerm（支持 merchant:reports:* 通配），原 includes 精确匹配会让通配授权角色不显示
+const canSeeRevenue = computed(() => hasPerm(me.value, 'merchant:reports:view'));
 const revenueCentsByDevice = ref<Record<string, number>>({});
 const canListDevices = computed(() => hasPerm(me.value, 'merchant:devices:list'));
 const canReplenishment = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));

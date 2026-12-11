@@ -3,6 +3,7 @@ package com.aicabinet.trade.mapper;
 import com.aicabinet.trade.domain.AdminAuditLog;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.springframework.data.domain.Page;
@@ -40,6 +41,40 @@ public interface AdminAuditLogMapper extends BaseTradeMapper<AdminAuditLog> {
 
     default List<AdminAuditLog> findByTargetTypeAndTargetIdOrderByCreatedAtAsc(String targetType, String targetId) {
     return selectList(Wrappers.<AdminAuditLog>lambdaQuery().eq(AdminAuditLog::getTargetType, targetType).eq(AdminAuditLog::getTargetId, targetId).orderByAsc(AdminAuditLog::getCreatedAt));
+    }
+
+    /**
+     * MA-530：调价历史按 action + 目标柜机集合下推 SQL，避免「全局取 N 条再内存过滤」造成大商户假空。
+     * targetId 形如 {@code deviceId:skuId}，故按 {@code deviceId:} 前缀匹配（冒号保证柜机边界，
+     * {@code "CAB-001:"} 不会命中 {@code "CAB-0011:..."}）。deviceIds 为空/全空白时返回空列表（fail-closed）。
+     * 柜机号是受控编码（不含 LIKE 元字符 % / _），前缀匹配安全。
+     */
+    default List<AdminAuditLog> findPriceHistoryByDevices(
+            String action, Collection<String> deviceIds, int limit) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> prefixes = deviceIds.stream()
+                .filter(d -> d != null && !d.isBlank())
+                .map(d -> d + ":")
+                .toList();
+        if (prefixes.isEmpty()) {
+            return List.of();
+        }
+        var q = Wrappers.<AdminAuditLog>lambdaQuery().eq(AdminAuditLog::getAction, action);
+        q.and(w -> {
+            boolean first = true;
+            for (String prefix : prefixes) {
+                if (!first) {
+                    w.or();
+                }
+                w.likeRight(AdminAuditLog::getTargetId, prefix);
+                first = false;
+            }
+        });
+        q.orderByDesc(AdminAuditLog::getCreatedAt);
+        q.last("LIMIT " + limit);
+        return selectList(q);
     }
 
     default long countByActionAndCreatedAtBetween(String action, Instant start, Instant end) {

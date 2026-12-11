@@ -251,6 +251,43 @@ class DevicePresenceServiceTest {
     }
 
     @Test
+    void markStaleReportsPersistentOfflineForWsOnlyDeviceWithLastOfflineEvidence() {
+        // MA-535：将邑柜走 WS 通道无 MQTT 心跳（last_heartbeat_at 恒 null），ws-offline 会写
+        // last_offline_at 但 online_since 被清成 null。判据收紧后「有离线证据」= 曾经在线，
+        // 持续离线超阈值应补报 DEVICE_OFFLINE，运维侧可见（此前被判据跳过，永不告警）。
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        when(tasks.tryBegin(eq("device-presence"), eq(600L))).thenReturn(true);
+        when(devices.findByOnlineStatusAndUpdatedAtBefore(eq("ONLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of());
+
+        DeviceInfo jiangyi = new DeviceInfo();
+        jiangyi.setDeviceId("CAB-JIANGYI-WS-ALERT");
+        jiangyi.setOnlineStatus("OFFLINE");
+        // 将邑柜：online_since 被 ws-offline 清成 null、无 MQTT 心跳，但有 last_offline_at
+        jiangyi.setUpdatedAt(Instant.now().minusSeconds(300));
+        jiangyi.setLastOfflineAt(Instant.now().minusSeconds(300));
+        when(devices.findOfflineUpdatedBefore(any(Instant.class))).thenReturn(java.util.List.of(jiangyi));
+        when(devices.findByIdForUpdate("CAB-JIANGYI-WS-ALERT")).thenReturn(Optional.of(jiangyi));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, tasks, incident);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.markStaleDevicesOffline();
+
+        verify(exceptions).report(eq("DEVICE_OFFLINE"), eq("CRITICAL"), any(), eq("设备离线"),
+                org.mockito.ArgumentMatchers.contains("WS 心跳"));
+        verify(incident).notifyDeviceOffline(eq("CAB-JIANGYI-WS-ALERT"),
+                org.mockito.ArgumentMatchers.contains("WS 心跳"));
+    }
+
+    @Test
     void markStaleSkipsNeverConnectedOfflineDevice() {
         DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
         DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
@@ -436,6 +473,47 @@ class DevicePresenceServiceTest {
         org.junit.jupiter.api.Assertions.assertFalse(neverHb.salesLockedEnabled());
         org.mockito.Mockito.verify(audit, org.mockito.Mockito.never())
                 .appendLog(eq(0L), eq("DEVICE_AUTO_LOCK_OFFLINE"), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void markStaleAutoLocksWsOnlyOfflineDeviceWithLastOfflineEvidence() {
+        // MA-534：将邑柜走 WS 通道、无 MQTT 心跳（last_heartbeat_at 恒 null），但 ws-offline
+        // 会写 last_offline_at。判据收紧后，「有离线证据」= 曾经在线，应纳入离线超时停售，
+        // 不再因 last_heartbeat_at 为空被跳过——否则将邑柜离线永不锁机、上线无从自动复机。
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        when(tasks.tryBegin(eq("device-presence"), eq(600L))).thenReturn(true);
+        when(systemConfig.getInt(SystemConfigService.DEVICE_OFFLINE_AUTO_LOCK_MINUTES, 10)).thenReturn(10);
+        when(systemConfig.getInt(SystemConfigService.DEVICE_OFFLINE_MANUAL_UNLOCK_GRACE_MINUTES, 45))
+                .thenReturn(45);
+        when(devices.findByOnlineStatusAndUpdatedAtBefore(eq("ONLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of());
+
+        DeviceInfo jiangyi = new DeviceInfo();
+        jiangyi.setDeviceId("CAB-JIANGYI-WS");
+        jiangyi.setOnlineStatus("OFFLINE");
+        jiangyi.setSalesLocked(false);
+        jiangyi.setLastHeartbeatAt(null);
+        jiangyi.setLastOfflineAt(Instant.now().minusSeconds(3600));
+        jiangyi.setUpdatedAt(Instant.now().minusSeconds(3600));
+        when(devices.findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(eq("OFFLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of(jiangyi));
+        when(devices.findByIdForUpdate("CAB-JIANGYI-WS")).thenReturn(Optional.of(jiangyi));
+        when(devices.save(any(DeviceInfo.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, tasks, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.markStaleDevicesOffline();
+
+        assertTrue(jiangyi.salesLockedEnabled());
+        assertTrue(jiangyi.getSalesLockReason() != null && jiangyi.getSalesLockReason().contains("离线超时"));
+        verify(audit).appendLog(eq(0L), eq("DEVICE_AUTO_LOCK_OFFLINE"), eq("DEVICE"), eq("CAB-JIANGYI-WS"), anyString());
     }
 
     /**

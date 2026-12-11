@@ -19,7 +19,6 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -98,8 +98,8 @@ class MerchantDailyReportNotifierTest {
         OpsUserMerchantMapper bindRepo = mock(OpsUserMerchantMapper.class);
         when(bindRepo.findActiveByMerchantId(MERCHANT_ID)).thenReturn(List.of(bind(101L), bind(102L)));
         UserInfoMapper userRepo = mock(UserInfoMapper.class);
-        when(userRepo.findById(101L)).thenReturn(Optional.of(operator(101L, "openid-101")));
-        when(userRepo.findById(102L)).thenReturn(Optional.of(operator(102L, "")));
+        when(userRepo.findByUserIdIn(any())).thenReturn(List.of(
+                operator(101L, "openid-101"), operator(102L, "")));
         MerchantMapper merchantRepo = mock(MerchantMapper.class);
         Merchant merchant = new Merchant();
         merchant.setMerchantId(MERCHANT_ID);
@@ -124,7 +124,7 @@ class MerchantDailyReportNotifierTest {
         Fixture f = fixture(configured(), true, 0L);
         UserInfo consumerOnly = operator(101L, null);
         consumerOnly.setWxOpenId("consumer-openid");
-        when(f.userRepo.findById(101L)).thenReturn(Optional.of(consumerOnly));
+        when(f.userRepo().findByUserIdIn(any())).thenReturn(List.of(consumerOnly, operator(102L, "")));
 
         MerchantDailyReportNotifier.DeliveryResult result = f.notifier.send(new MerchantDailyReportNotifier.MerchantDailyReport(
                 MERCHANT_ID, "2026-11-26", "2026-11-26", 0, 0));
@@ -182,7 +182,7 @@ class MerchantDailyReportNotifierTest {
         UserInfo u = operator(101L, "mini-openid");
         u.setWxOfficialOpenId("official-openid");
         u.setWxOfficialAppId("gh_official");
-        when(f.userRepo().findById(101L)).thenReturn(Optional.of(u));
+        when(f.userRepo().findByUserIdIn(any())).thenReturn(List.of(u, operator(102L, "")));
         when(f.officialClient().sendTemplateMessage(anyString(), anyMap(), anyString(),
                 eq(MiniAppTarget.MERCHANT), anyString())).thenReturn(true);
 
@@ -258,7 +258,7 @@ class MerchantDailyReportNotifierTest {
     void sendToOperator_deliversOnlyToTheGivenOperator() {
         // WA-027b：补跑只发指定操作员——A(101) 已收到不得被重发，B(102) 失败单独补。
         Fixture f = fixture(configured(), true, 0L);
-        when(f.userRepo().findById(102L)).thenReturn(Optional.of(operator(102L, "openid-102")));
+        when(f.userRepo().findByUserIdIn(List.of(102L))).thenReturn(List.of(operator(102L, "openid-102")));
 
         MerchantDailyReportNotifier.DeliveryResult result = f.notifier().sendToOperator(report(), 102L);
 
@@ -302,7 +302,7 @@ class MerchantDailyReportNotifierTest {
         user.setWxOfficialOpenId("official-openid");
         user.setWxOfficialAppId("gh_official");
         UserInfoMapper userRepo = mock(UserInfoMapper.class);
-        when(userRepo.findById(101L)).thenReturn(Optional.of(user));
+        when(userRepo.findByUserIdIn(any())).thenReturn(List.of(user));
         WeChatMiniAppClient client = mock(WeChatMiniAppClient.class);
         WeChatOfficialAccountClient officialClient = mock(WeChatOfficialAccountClient.class);
         when(officialClient.sendTemplateMessage(anyString(), anyMap(), anyString(),
@@ -329,13 +329,17 @@ class MerchantDailyReportNotifierTest {
         assertEquals(1, f.notifier().send(report()).sent());
 
         verify(f.officialClient()).sendTemplateMessage(eq("official-openid"), anyMap(),
-                eq("merchant-daily-report:" + MERCHANT_ID + ":101:" + BIZ_ID), eq(MiniAppTarget.MERCHANT),
+                eq("merchant-daily-report:" + MERCHANT_ID + ":official-openid:" + BIZ_ID),
+                eq(MiniAppTarget.MERCHANT),
                 eq("pages/home/home"));
         verify(f.client(), never()).sendSubscribeMessage(anyString(), anyString(), anyString(), any(), any());
         ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
         verify(f.logRepo()).insert(log.capture());
         assertEquals("WECHAT_OFFICIAL", log.getValue().getChannel());
-        assertEquals("merchant-daily-report:" + MERCHANT_ID + ":101:" + BIZ_ID, log.getValue().getClientMsgId());
+        // CB-100：幂等键带 openid、不带 user_id——微信侧「同一个 openid + client_msg_id 只发一条」
+        // 才能按自然人生效。
+        assertEquals("merchant-daily-report:" + MERCHANT_ID + ":official-openid:" + BIZ_ID,
+                log.getValue().getClientMsgId());
     }
 
     @Test
@@ -359,5 +363,50 @@ class MerchantDailyReportNotifierTest {
                 MERCHANT_ID, BIZ_ID, "p", 190_123L, 293).avgCents());
         assertEquals(0L, new MerchantDailyReportNotifier.MerchantDailyReport(
                 MERCHANT_ID, BIZ_ID, "p", 0L, 0).avgCents(), "0 笔不得除零");
+    }
+
+    @Test
+    void twoOperatorAccountsSharingOneOpenId_sendOnlyOnce() {
+        // CB-100：同一个微信号绑到同商户的两个操作员账号（2026-12-11 生产实锤 100000007/100000008）
+        // ⇒ 旧幂等键（user_id × 商户 × 日期）拦不住，同一人会收到两条「账单结算成功通知」。
+        Fixture f = fixture(configured(), true, 0L);
+        when(f.userRepo().findByUserIdIn(any())).thenReturn(List.of(
+                operator(101L, "openid-shared"), operator(102L, "openid-shared")));
+
+        MerchantDailyReportNotifier.DeliveryResult result = f.notifier().send(report());
+
+        assertEquals(1, result.sent(), "同 openid 只发一条");
+        assertEquals(1, result.skipped(), "第二个账号按 openid 去重跳过");
+        verify(f.client(), times(1)).sendSubscribeMessage(anyString(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void retryForOperatorSharingOpenIdWithAlreadySent_isSkipped() {
+        // CB-100：09:40 补跑把操作员集合收窄到一个人，sentToday 只看本账号；
+        // 与当天已 SENT 的另一个账号共用 openid 时，必须靠 deliveredRecipients 的库内种子拦住。
+        Fixture f = fixture(configured(), true, 0L);
+        when(f.userRepo().findByUserIdIn(List.of(102L))).thenReturn(List.of(operator(102L, "openid-shared")));
+        when(f.userRepo().findByUserIdIn(List.of(101L))).thenReturn(List.of(operator(101L, "openid-shared")));
+        when(f.logRepo().selectList(any())).thenReturn(List.of(sentRow(101L)));
+
+        MerchantDailyReportNotifier.DeliveryResult result = f.notifier().sendToOperator(report(), 102L);
+
+        assertEquals(0, result.sent());
+        assertEquals(1, result.skipped());
+        verify(f.client(), never()).sendSubscribeMessage(anyString(), anyString(), anyString(), any(), any());
+    }
+
+    /** 主跑留下的成功日志行（deliveredRecipients 靠它反查当天已投递的 openid）。 */
+    private NotificationLog sentRow(long userId) {
+        NotificationLog row = new NotificationLog();
+        row.setTemplateCode("merchant_settlement");
+        row.setChannel("WECHAT_SUBSCRIBE");
+        row.setAudience("MERCHANT");
+        row.setUserId(userId);
+        row.setMerchantId(MERCHANT_ID);
+        row.setBizType("DAILY_INCOME");
+        row.setBizId(BIZ_ID);
+        row.setStatus("SENT");
+        return row;
     }
 }

@@ -466,9 +466,10 @@ function goDeviceStocktake() {
   uni.navigateTo({ url: '/pages/device-stocktake/device-stocktake' });
 }
 
-onShow(() => {
+onShow(async () => {
   refreshPrivacyGate();
-  void load();
+  await load();
+  // MA-573：等 load() 拿到真实权限后再同步开关——冷启动 me 未就绪时直接调会被 canReplenishment 门掉
   void syncUseStockingList();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));

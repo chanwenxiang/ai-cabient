@@ -135,7 +135,7 @@ const REGISTRY = JSON.parse(
 {
   const reg = JSON.parse(JSON.stringify(REGISTRY));
   reg.maxTbd = reg.maxTbd - 1;
-  const all = [
+  const _all = [
     ...reg.limitEntries.map((e) => ({ file: e.file, limit: e.limit })),
     ...reg.windowEntries.map((e) => ({ file: e.file, unit: e.unit }))
   ];

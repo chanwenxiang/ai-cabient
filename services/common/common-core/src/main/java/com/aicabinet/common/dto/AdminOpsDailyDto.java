@@ -4,6 +4,6 @@ public record AdminOpsDailyDto(
         String date,
         long completedSessions,
         long disputedSessions,
-        double recognitionRate,
-        double disputeRate
+        Double recognitionRate,
+        Double disputeRate
 ) {}

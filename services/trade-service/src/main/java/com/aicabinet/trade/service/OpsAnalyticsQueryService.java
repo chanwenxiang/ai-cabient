@@ -157,8 +157,10 @@ public class OpsAnalyticsQueryService {
                     long completed = e.getValue()[0];
                     long disputed = e.getValue()[1];
                     long total = completed + disputed;
-                    double recognitionRate = total > 0 ? (double) completed / total : 1.0;
-                    double disputeRate = total > 0 ? (double) disputed / total : 0.0;
+                    // 零数据日 rate 返回 null，前端渲染为占位符「—」；
+                    // 避免 total=0 时被虚报成 100% 识别率 / 0% 争议率。
+                    Double recognitionRate = total > 0 ? (double) completed / total : null;
+                    Double disputeRate = total > 0 ? (double) disputed / total : null;
                     return new AdminOpsDailyDto(
                             e.getKey().toString(), completed, disputed, recognitionRate, disputeRate);
                 })

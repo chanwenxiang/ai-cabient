@@ -28,11 +28,12 @@ const TAG = '[check-dto-rate-nullable]';
 const SCAN_DIRS = [
   'services/trade-service/src/main/java',
   'services/payment-service/src/main/java',
-  'services/identity-service/src/main/java',
+  'services/identity-service/src/main/java'
 ];
 
 /** rate/ratio 家族 — 字段名后缀（大小写敏感，避免误抓 rateLimit 等） */
-const RATE_SUFFIX_RE = '(Rate|Ratio|SuccessRate|FailRate|RecognitionRate|DisputeRate|CompletionRate|ConversionRate|OnlineRate|ReuseRate)\\w*';
+const RATE_SUFFIX_RE =
+  '(Rate|Ratio|SuccessRate|FailRate|RecognitionRate|DisputeRate|CompletionRate|ConversionRate|OnlineRate|ReuseRate)\\w*';
 
 /**
  * 字段声明正则：访问修饰符 + 可选修饰 + 类型 + 变量名 + 分号
@@ -54,7 +55,11 @@ function walk(dir, depth = 0) {
   if (depth > 8) return [];
   const out = [];
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p, depth + 1));
@@ -140,9 +145,10 @@ function selfTest() {
         '  public double doorSuccessRate24h;',
         '  private Double recognitionRate;',
         '  public double weightKg;',
-        '}',
+        '}'
       ].join('\n'),
-      1, 'double doorSuccessRate24h 应被抓',
+      1,
+      'double doorSuccessRate24h 应被抓'
     ],
     [
       'MockGoodDto.java',
@@ -151,9 +157,10 @@ function selfTest() {
         'public class MockGoodDto {',
         '  public Double disputeRate;',
         '  public BigDecimal conversionRate;',
-        '}',
+        '}'
       ].join('\n'),
-      0, '全 Double 应无命中',
+      0,
+      '全 Double 应无命中'
     ],
     [
       'MockMethodBody.java',
@@ -165,9 +172,10 @@ function selfTest() {
         '    double localRate = 0.0;',
         '  }',
         '  public double myRate() { return 0.0; }',
-        '}',
+        '}'
       ].join('\n'),
-      0, '局部变量和方法返回类型应被排除',
+      0,
+      '局部变量和方法返回类型应被排除'
     ],
     [
       'MockComment.java',
@@ -176,13 +184,15 @@ function selfTest() {
         'public class MockComment {',
         '  // 示例：public double successRate;  <- 注释里的代码不应被抓',
         '  public Double actualRate;',
-        '}',
+        '}'
       ].join('\n'),
-      0, '注释里的示例代码不应命中',
-    ],
+      0,
+      '注释里的示例代码不应命中'
+    ]
   ];
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
   for (const [path, content, expectHit, desc] of fixtures) {
     const f = join(tmpDir, path);
     writeFileSync(f, content);
@@ -199,7 +209,9 @@ function selfTest() {
   }
 
   // 清理
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

@@ -154,7 +154,7 @@ const totalAmountCents = computed(() =>
   width: 100%;
   min-height: 88rpx;
   max-height: 72vh;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card) 28rpx 0 0;
   padding: 4rpx 28rpx calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
@@ -183,7 +183,7 @@ const totalAmountCents = computed(() =>
   display: block;
   font-size: var(--font-size-h3);
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .sheet-sub {
   display: block;
@@ -203,7 +203,7 @@ const totalAmountCents = computed(() =>
 .sheet-empty-title {
   display: block;
   font-size: var(--font-size-md);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   font-weight: 600;
 }
 .sheet-empty-hint {
@@ -218,14 +218,14 @@ const totalAmountCents = computed(() =>
   align-items: center;
   gap: var(--gap-sm);
   padding: 18rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .sheet-thumb {
   width: 88rpx;
   height: 88rpx;
   flex-shrink: 0;
-  border-radius: var(--radius-control, 12rpx);
-  background: var(--brand-soft, #f0fdfa);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -249,7 +249,7 @@ const totalAmountCents = computed(() =>
 }
 .sheet-name {
   font-size: var(--font-size-md);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -270,7 +270,7 @@ const totalAmountCents = computed(() =>
 .sheet-foot {
   padding-top: var(--gap-sm);
   margin-top: 4rpx;
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .sheet-sum {
   display: flex;
@@ -286,11 +286,11 @@ const totalAmountCents = computed(() =>
   justify-content: space-between;
   gap: var(--gap-sm);
   padding: 10rpx 0;
-  border-top: 1rpx solid var(--border-color, #eef2f6);
+  border-top: 1rpx solid var(--border-color);
 }
 .sheet-pay-label {
   font-size: var(--font-size-sm);
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   flex-shrink: 0;
 }
 .sheet-pay-value {
@@ -301,13 +301,13 @@ const totalAmountCents = computed(() =>
 }
 .sheet-pay-text {
   font-size: var(--font-size-sm);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   text-align: right;
 }
 .sheet-sum-label {
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .sheet-sum-amt {
   font-size: var(--font-size-h3);

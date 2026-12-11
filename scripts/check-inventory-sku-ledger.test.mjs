@@ -24,7 +24,7 @@ mkdirSync(DIR, { recursive: true });
 const INV = 'InventoryService.java';
 const LOT = 'InventoryLotService.java';
 const OPS = 'InventoryOpsService.java';
-const REL = (name) => `services/trade-service/src/main/java/com/aicabinet/trade/service/${name}`;
+const _REL = (name) => `services/trade-service/src/main/java/com/aicabinet/trade/service/${name}`;
 
 const goodInv = `class InventoryService {
   private Map<String,String> doDeductForOrder(String deviceId, List<RecognizedItem> items, String refId) {

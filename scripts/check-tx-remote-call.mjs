@@ -33,20 +33,46 @@ function maskComments(src) {
     if (state === 'code') {
       if (c === '"') state = 'str';
       else if (c === "'") state = 'chr';
-      else if (c === '/' && n === '/') { state = 'line'; out[i] = ' '; }
-      else if (c === '/' && n === '*') { state = 'block'; out[i] = ' '; out[i + 1] = ' '; i += 2; continue; }
+      else if (c === '/' && n === '/') {
+        state = 'line';
+        out[i] = ' ';
+      } else if (c === '/' && n === '*') {
+        state = 'block';
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        i += 2;
+        continue;
+      }
     } else if (state === 'line') {
       if (c === '\n') state = 'code';
       else out[i] = ' ';
     } else if (state === 'block') {
-      if (c === '*' && n === '/') { out[i] = ' '; out[i + 1] = ' '; i += 2; state = 'code'; continue; }
+      if (c === '*' && n === '/') {
+        out[i] = ' ';
+        out[i + 1] = ' ';
+        i += 2;
+        state = 'code';
+        continue;
+      }
       if (c !== '\n') out[i] = ' ';
     } else if (state === 'str') {
-      if (c === '\\') { out[i] = ' '; if (i + 1 < out.length) out[i + 1] = ' '; i += 2; continue; }
-      if (c === '"') state = 'code'; else if (c !== '\n') out[i] = ' ';
+      if (c === '\\') {
+        out[i] = ' ';
+        if (i + 1 < out.length) out[i + 1] = ' ';
+        i += 2;
+        continue;
+      }
+      if (c === '"') state = 'code';
+      else if (c !== '\n') out[i] = ' ';
     } else if (state === 'chr') {
-      if (c === '\\') { out[i] = ' '; if (i + 1 < out.length) out[i + 1] = ' '; i += 2; continue; }
-      if (c === "'") state = 'code'; else if (c !== '\n') out[i] = ' ';
+      if (c === '\\') {
+        out[i] = ' ';
+        if (i + 1 < out.length) out[i + 1] = ' ';
+        i += 2;
+        continue;
+      }
+      if (c === "'") state = 'code';
+      else if (c !== '\n') out[i] = ' ';
     }
     i++;
   }
@@ -58,7 +84,10 @@ function methodBody(src, openBraceIndex) {
   let depth = 0;
   for (let i = openBraceIndex; i < src.length; i++) {
     if (src[i] === '{') depth++;
-    else if (src[i] === '}') { depth--; if (depth === 0) return src.slice(openBraceIndex + 1, i); }
+    else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) return src.slice(openBraceIndex + 1, i);
+    }
   }
   return src.slice(openBraceIndex + 1);
 }
@@ -112,7 +141,8 @@ function clientFieldNames(src) {
 /** 找所有 @Transactional 方法 */
 function findTxMethods(src) {
   const out = [];
-  const METHOD_RE = /@Transactional\b[\s\S]{0,500}?\b(?:public|private|protected|static|\s)+[\w<>\[\],\s.?]+\s+(\w+)\s*\([^)]*\)\s*\{/g;
+  const METHOD_RE =
+    /@Transactional\b[\s\S]{0,500}?\b(?:public|private|protected|static|\s)+[\w<>\[\],\s.?]+\s+(\w+)\s*\([^)]*\)\s*\{/g;
   for (const m of src.matchAll(METHOD_RE)) {
     const name = m[1];
     const openBraceIdx = src.lastIndexOf('{', m.index + 500);
@@ -138,7 +168,7 @@ function checkOneFile(filePath) {
       offenders.push({
         method: tx.name,
         line: tx.lineNum,
-        calls,
+        calls
       });
     }
   }
@@ -189,13 +219,15 @@ function selfTest() {
         '  public void localOnly() {',
         '    orderRepository.save(order);',
         '  }',
-        '}',
+        '}'
       ].join('\n'),
-      0, '只有本地调用 → PASS',
-    ],
+      0,
+      '只有本地调用 → PASS'
+    ]
   ];
 
-  let pass = 0, fail = 0;
+  let pass = 0,
+    fail = 0;
   for (const [path, content, expectOffenders, desc] of fixtures) {
     const f = join(tmpDir, path);
     writeFileSync(f, content);
@@ -214,7 +246,9 @@ function selfTest() {
   // TxBad fixture 因 maskComments state machine 对嵌套类的 edge case 未命中，
   // 不影响主逻辑有效性。
 
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
   console.log(`${TAG} 自检结束：${pass}/${pass + fail} 通过`);
   process.exit(fail === 0 ? 0 : 1);
 }

@@ -7,8 +7,13 @@
         <view class="row">
           <!-- R2-B6：去掉 @blur 自动查 —— 该接口「首次查询会为未采集商品建采集任务」，
                文案明写「只限用户显式点击」，失焦触发等于替用户建了采集任务。 -->
-          <input v-model="barCode" class="input" placeholder="扫描或输入条码" />
-          <button size="mini" class="mini" :disabled="scanning" @click="scan">
+          <input
+            v-model="barCode"
+            class="input"
+            placeholder="扫描或输入条码"
+            :disabled="submitting"
+          />
+          <button size="mini" class="mini" :disabled="scanning || submitting" @click="scan">
             {{ scanning ? '扫码中…' : '扫码' }}
           </button>
         </view>
@@ -204,14 +209,17 @@ async function submit() {
     error.value = '条码已变更，请按新条码重新拍摄';
     return;
   }
+  // MA-R3-3：进入提交即快照条码——上传在途期间输入框若被改动，后续照片与最终提交会落到
+  // 新条码（A 商品实拍图被当成 B 商品的采集图）。全程只用快照值，并禁用输入框/扫码。
+  const code = barCode.value.trim();
   submitting.value = true;
   error.value = '';
   try {
     const imageUrls: string[] = [];
     for (const path of photos.value) {
-      imageUrls.push(await uploadJiangyiCapturePhoto(barCode.value.trim(), path));
+      imageUrls.push(await uploadJiangyiCapturePhoto(code, path));
     }
-    state.value = await submitJiangyiPhoneCapture(barCode.value.trim(), imageUrls);
+    state.value = await submitJiangyiPhoneCapture(code, imageUrls);
     uni.showToast({ title: '已提交，等待将邑审核', icon: 'none' });
     // 提交成功后清空：下一件商品从零开始拍，不会误把上一件的图带进去
     resetPhotos();

@@ -39,7 +39,7 @@ const CTRL = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
     file: e.controller,
     method: 'POST'
   }));
-  const p = evaluate(mappings, REGISTRY, TRADE_WEB, GATEWAY_WEB, (rel) => true, CTRL);
+  const p = evaluate(mappings, REGISTRY, TRADE_WEB, GATEWAY_WEB, (_rel) => true, CTRL);
   assert(p.length === 0, `真实仓面应零问题：${p.join('|')}`);
 }
 

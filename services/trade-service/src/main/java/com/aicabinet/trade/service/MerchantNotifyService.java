@@ -144,7 +144,16 @@ public class MerchantNotifyService {
                         org.springframework.http.HttpStatus.NOT_FOUND, "用户不存在"));
         user.setWxMerchantOpenId(openId);
         user.setWxMerchantAppId(weChatMiniAppProperties.resolveAppId(MiniAppTarget.MERCHANT));
-        userInfoRepository.save(user);
+        try {
+            userInfoRepository.save(user);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // CB-100：wx_merchant_open_id 有 DB 唯一索引 uk_user_wx_merchant_open_id，同一 openid 绑第二个
+            // 账号时整行 update 撞唯一键 ⇒ 裸 500（2026-12-09 12:04 生产日志实锤，堆栈落在本方法 save）。
+            // 这里转成可自助诊断的业务错误；本方法 @Transactional，抛出去即回滚，不会写脏。
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "该微信已绑定到另一个商户账号，请先在原账号解绑后再绑定");
+        }
     }
 
     @Transactional

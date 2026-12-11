@@ -11,12 +11,25 @@ import { consumerApi, isConsumerLoggedIn } from '@/utils/consumer-api';
 
 /** pages.json tabBar 顺序：0=首页(购物) 1=订单 2=我的 */
 const MINE_TAB_INDEX = 2;
-let refreshing = false;
+let inflight: Promise<number> | null = null;
 
-/** @returns 未读数（未登录/请求失败返回 0） */
-export async function refreshMineTabBadge(): Promise<number> {
-  if (refreshing) return 0;
-  refreshing = true;
+/**
+ * @returns 未读数（未登录/请求失败返回 0）
+ *
+ * 🔴 2026-12-10 审查 §14 P3：原先并发调用直接 `return 0`（`refreshing` 闩），
+ * 而 `mine.vue` 用返回值渲染消息中心未读数 ⇒ 首页 onShow 刚发起刷新、用户立刻切到「我的」时，
+ * 第二次调用命中闩直接拿到 0，页面未读数显示 0 / 角标消失，而 tabBar 红点由在途那次点亮
+ * ⇒ 两处口径不一致。现改为**复用在途 Promise**：并发调用方拿到同一个结果。
+ */
+export function refreshMineTabBadge(): Promise<number> {
+  if (inflight) return inflight;
+  inflight = runRefresh().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+async function runRefresh(): Promise<number> {
   try {
     if (!isConsumerLoggedIn()) {
       uni.hideTabBarRedDot({ index: MINE_TAB_INDEX });
@@ -38,7 +51,5 @@ export async function refreshMineTabBadge(): Promise<number> {
       /* ignore */
     }
     return 0;
-  } finally {
-    refreshing = false;
   }
 }

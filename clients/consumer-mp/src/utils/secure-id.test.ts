@@ -31,4 +31,55 @@ describe('secureRandomToken', () => {
     const fallbackTokens = new Set(Array.from({ length: 50 }, () => secureRandomToken()));
     expect(fallbackTokens.size).toBe(50);
   });
+
+  // ── 2026-12-10 P3：小程序端平台 CSPRNG 池（微信 wx.getRandomValues / 支付宝 my.getSecureRandom）──
+  // 两端 API 都是异步回调，而 secureRandomToken 是同步的 ⇒ 模块加载预取一段池。
+  // 判据用「已知字节模式」钉死：取到池里的字节 = 平台熵，而不是时间戳兜底。
+
+  it('微信端：wx.getRandomValues 的熵预取进池后同步可用（不再落时间戳兜底）', async () => {
+    vi.resetModules();
+    vi.stubGlobal('crypto', undefined);
+    let calls = 0;
+    vi.stubGlobal('wx', {
+      getRandomValues: (options: {
+        length: number;
+        success?: (res: { randomValues: ArrayBuffer }) => void;
+      }) => {
+        calls += 1;
+        options.success?.({ randomValues: new Uint8Array(options.length).fill(0xab).buffer });
+      }
+    });
+    const mod = await import('./secure-id');
+    await new Promise((resolve) => setTimeout(resolve, 0)); // 等模块加载时的预取落池
+    expect(mod.secureRandomToken(4)).toBe('abababab');
+    expect(calls).toBeGreaterThan(0);
+  });
+
+  it('支付宝端：my.getSecureRandom 的熵同样进池（无 wx 时优先它）', async () => {
+    vi.resetModules();
+    vi.stubGlobal('crypto', undefined);
+    vi.stubGlobal('wx', undefined);
+    vi.stubGlobal('my', {
+      getSecureRandom: (options: {
+        length: number;
+        success?: (res: { data: number[] }) => void;
+      }) => {
+        options.success?.({ data: new Array(options.length).fill(0xcd) });
+      }
+    });
+    const mod = await import('./secure-id');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mod.secureRandomToken(2)).toBe('cdcd');
+  });
+
+  it('平台随机接口失败（fail 回调）⇒ 仍走时间戳兜底，不抛错不阻塞', async () => {
+    vi.resetModules();
+    vi.stubGlobal('crypto', undefined);
+    vi.stubGlobal('wx', {
+      getRandomValues: (options: { fail?: () => void }) => options.fail?.()
+    });
+    const mod = await import('./secure-id');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mod.secureRandomToken(8)).toMatch(/^[0-9a-f]{16}$/);
+  });
 });

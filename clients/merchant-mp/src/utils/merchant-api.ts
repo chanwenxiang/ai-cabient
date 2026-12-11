@@ -60,6 +60,14 @@ export function getToken() {
   return uni.getStorageSync(TOKEN_KEY) || '';
 }
 
+/** 当前登录商户的 userId（登录时落 storage）；未登录/解析失败返回 null。 */
+export function getMerchantUserId(): number | null {
+  const raw = uni.getStorageSync(USER_KEY);
+  if (raw === '' || raw == null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** 登录页路径（去 query / 前后斜杠后比对）。 */
 export function isMerchantLoginPath(url: string): boolean {
   const path = String(url || '')
@@ -506,9 +514,37 @@ function cacheDisputeEvidence(key: string, local: string) {
   }
 }
 
+function isAbsoluteHttpUrl(url: string): boolean {
+  return url.startsWith('http://') || url.startsWith('https://');
+}
+
+/** 预签名 URL 自带鉴权：不加 Bearer（避免与对象存储签名冲突），直接下载。 */
+function downloadPlainFile(url: string, timeoutMs = 60_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    uni.downloadFile({
+      url,
+      timeout: timeoutMs,
+      success(res) {
+        if (res.statusCode >= 200 && res.statusCode < 300 && res.tempFilePath) {
+          resolve(res.tempFilePath);
+          return;
+        }
+        reject(new Error(`下载失败 (${res.statusCode})`));
+      },
+      fail() {
+        reject(new Error('下载失败'));
+      }
+    });
+  });
+}
+
 /**
- * 争议证据图：带鉴权下载到本地临时路径（image 标签无法携带 Bearer）。
+ * 争议证据图：下载到本地临时路径（image 标签无法携带 Bearer）。
  * 失败/无 url 返回 ''，由展示层回退占位——不把 token 拼进 URL（防泄露，对齐 C 端 dispute-evidence）。
+ *
+ * MA-R3-1：MinIO 部署下后端 `toMerchantEvidenceDto` 下发的是**绝对预签名 URL**（自带鉴权），
+ * 不能再拼 API 基址（否则变成 `https://api…/https://minio…` 必失败、证据图静默空白）；
+ * 只有本地 file:// 存储才回落相对路径，需拼基址并带 Bearer。
  */
 export async function downloadDisputeEvidence(img: {
   fileId?: number;
@@ -520,7 +556,9 @@ export async function downloadDisputeEvidence(img: {
   const cached = disputeEvidenceLocalCache.get(cacheKey);
   if (cached) return cached;
   try {
-    const local = await downloadAuthedFile(merchantAbsUrl(url));
+    const local = isAbsoluteHttpUrl(url)
+      ? await downloadPlainFile(url)
+      : await downloadAuthedFile(merchantAbsUrl(url));
     cacheDisputeEvidence(cacheKey, local);
     return local;
   } catch {

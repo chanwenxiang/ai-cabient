@@ -140,7 +140,7 @@ function realIndex() {
   const index = realIndex();
   const problems = [];
   for (const line of REGISTRY.stateLines) problems.push(...evaluateStateLine(line, index));
-  const domainFiles = REGISTRY.stateLines.map((l) => l.host);
+  const _domainFiles = REGISTRY.stateLines.map((l) => l.host);
   // 宿主扫描需要全量 domain 文件——用真实 walk 同款（与门禁 main 一致）
   const walk = (dir, out = []) => {
     for (const name of readdirSync(dir)) {

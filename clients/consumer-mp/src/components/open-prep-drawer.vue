@@ -57,7 +57,12 @@
           />
         </view>
         <!-- #endif -->
-        <!-- #ifndef MP-WEIXIN -->
+        <!--
+          2026-12-10 §22 P3：签约按钮从 `#ifndef MP-WEIXIN`（支付宝端 + H5）收窄为 `#ifdef H5`
+          （仅开发/演示用）—— 与 §15 verify.vue 同口径：芝麻先享尚未开通，支付宝端不暴露一个
+          点了只会报错的入口，改为由 payDesc 给一行如实说明。
+        -->
+        <!-- #ifdef H5 -->
         <view v-if="showAlipaySign" class="btn-slot">
           <app-button
             variant="alipay"
@@ -137,11 +142,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { showSuccess, showConfirm } from '@/utils/notify';
 import type { AccountDto } from '@aicabinet/shared-types';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { consumerApi } from '@/utils/consumer-api';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import {
   availableCents,
   isPayReady,
@@ -213,31 +219,39 @@ watch(
  * 父页无 Suspense 时 H5 会告警并偶发整页主区空白（BUG-006）。
  */
 onMounted(async () => {
-  try {
-    const cfg = await consumerApi.consumerPublicConfig();
-    mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
-    alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
-    alipayPayLive.value = cfg?.alipayPayLive === 'true';
-    wechatPayLive.value = cfg?.wechatPayLive === 'true';
-    wechatRechargeEnabled.value = resolveWechatRechargeVisible({
-      wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
-      wechatPayLive: cfg?.wechatPayLive
-    });
-    payScoreSignEnabled.value = cfg?.payScoreSignEnabled === 'true';
-    configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
-  } catch {
-    mockRechargeEnabled.value = false;
-    alipayRechargeEnabled.value = false;
-    alipayPayLive.value = false;
-    wechatRechargeEnabled.value = false;
-    wechatPayLive.value = false;
-    payScoreSignEnabled.value = false;
-  }
+  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 进程内缓存（命中即零请求；失败回空表 ⇒
+  // 各开关 fail-closed，与原 catch 分支同口径）
+  const cfg = await loadConsumerFlags();
+  mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
+  alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
+  alipayPayLive.value = cfg?.alipayPayLive === 'true';
+  wechatPayLive.value = cfg?.wechatPayLive === 'true';
+  wechatRechargeEnabled.value = resolveWechatRechargeVisible({
+    wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
+    wechatPayLive: cfg?.wechatPayLive
+  });
+  payScoreSignEnabled.value = cfg?.payScoreSignEnabled === 'true';
+  configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
 });
 
-const entryChannel = computed(
-  () => normalizeEntryChannel(props.entryChannel) || pickedChannel.value
-);
+/**
+ * 抽屉内生效的入口渠道。
+ *
+ * 🔴 2026-12-10 F3：支付宝端**不再优先信任 props**——本端没有微信支付分，
+ * 若外部传进 WECHAT（如扫码带的 `channel=WECHAT`），原实现会得到：
+ * `showWechatSign` 被 `#ifndef MP-ALIPAY` 裁掉、`showAlipaySign` 又因渠道不是 ALIPAY 为假
+ * ⇒ 抽屉里一个签约按钮都没有，`payReadyHint` 还露出「微信支付分」字样。
+ * 首页已用 `resolveEntryChannelForUi` 收口，这里是第二道保险（与 `pickedChannel` 的
+ * `#ifdef MP-ALIPAY` 强制值同源）。
+ */
+const entryChannel = computed(() => {
+  // #ifdef MP-ALIPAY
+  return 'ALIPAY' as EntryChannel;
+  // #endif
+  // #ifndef MP-ALIPAY
+  return normalizeEntryChannel(props.entryChannel) || pickedChannel.value;
+  // #endif
+});
 const preauthCents = computed(() =>
   resolveClientPreauthCents({
     devicePreauthCents: props.devicePreauthCents,
@@ -267,14 +281,23 @@ let isMpWeixin = false;
 // #ifdef MP-WEIXIN
 isMpWeixin = true;
 // #endif
+/** 2026-12-10 §22 P3：支付宝端不暴露签约入口（与 §15 verify.vue 同口径），文案如实说明。 */
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
 
 const payDesc = computed(() => {
   const c = entryChannel.value;
   // 🔴 微信支付分品牌规范（CB-067 /《微信支付分合作品牌线上应用规范》）：微信侧文案不得出现
   // 「免确认」「无需每次确认」等表述（易被判定为对授权机制的误导）；统一走「先享后付」系口径。
   if (c === 'WECHAT') return '推荐开通微信支付分：先享后付，关门后自动按实际取货金额扣款。';
-  if (c === 'ALIPAY' && !isMpWeixin)
-    return '推荐开通支付宝先享后付：关门后自动按实际取货金额扣款。';
+  if (c === 'ALIPAY' && !isMpWeixin) {
+    // 支付宝端签约入口已收窄（§22 P3 / §15）：不再「推荐开通」，如实说明
+    return isMpAlipay
+      ? '支付宝免密（芝麻先享）暂未开通；可先充值余额，用余额预授权开门。'
+      : '推荐开通支付宝先享后付：关门后自动按实际取货金额扣款。';
+  }
   return '请开通对应渠道的先享后付；可用余额满足预授权也可临时开门。';
 });
 const showWechatSign = computed(
@@ -301,6 +324,51 @@ watch(
   { immediate: true }
 );
 
+/**
+ * 重新拉账户（失败保留上一次结果：不能把抽屉打回「未就绪」）。
+ *
+ * 🔴 2026-12-10 P2：开通微信支付分后抽屉不刷新 —— 原实现在 `openBusinessView` 之后
+ * **立刻**拉一次 account，而授权页此时还没确认，拉到的必然是「未开通」的旧态；
+ * 抽屉停在未就绪 ⇒ 用户以为没开通会重复点。首页 onShow 会再刷一次（prepAccount → props），
+ * 这里再补一段短轮询兜底服务端状态延迟。
+ */
+async function refreshAccount() {
+  try {
+    account.value = await consumerApi.account();
+  } catch {
+    /* keep last */
+  }
+}
+
+const PAY_SCORE_POLL_ATTEMPTS = 6;
+const PAY_SCORE_POLL_INTERVAL_MS = 1500;
+/**
+ * 短轮询的取消令牌（2026-12-10 §21 轻微）：原先 `waitPayScoreSettled()` 以 `void` 触发，
+ * 抽屉关闭 / 卸载后仍会继续轮询最多 9s 并调 `account()`。卸载时递增令牌即可让在途循环自行退出。
+ */
+let payScorePollToken = 0;
+
+function delay(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/** 授权页确认后短轮询，直到免密就绪 / 次数用尽 / 抽屉卸载（不阻塞按钮，busy 已在 finally 释放）。 */
+async function waitPayScoreSettled() {
+  const token = ++payScorePollToken;
+  for (let i = 0; i < PAY_SCORE_POLL_ATTEMPTS; i++) {
+    await delay(PAY_SCORE_POLL_INTERVAL_MS);
+    if (token !== payScorePollToken) return;
+    await refreshAccount();
+    if (token !== payScorePollToken) return;
+    if (payReady.value || account.value?.payscoreEnabled) return;
+  }
+}
+
+onBeforeUnmount(() => {
+  // 抽屉卸载（首页 v-if 关闭）⇒ 取消在途的支付分短轮询
+  payScorePollToken += 1;
+});
+
 async function onSignPayScore() {
   if (busy.value) return;
   if (!pickedChannel.value && !props.entryChannel) pickedChannel.value = 'WECHAT';
@@ -323,6 +391,7 @@ async function onSignPayScore() {
         },
         success: () => {
           showSuccess('已发起授权，确认后自动生效');
+          void waitPayScoreSettled();
         },
         fail: (e: unknown) => {
           const msg =
@@ -335,8 +404,10 @@ async function onSignPayScore() {
       // #endif
       // #ifndef MP-WEIXIN
       err.value = '微信免密需在微信小程序内开通';
-      // #endif
       account.value = await consumerApi.account();
+      // #endif
+      // 🔴 微信端不在这里立刻拉 account（授权页未确认，拉到的必然是旧态）——改由
+      // `waitPayScoreSettled()` 短轮询 + 首页 onShow 刷新收口。
       return;
     }
     account.value = await consumerApi.account();
@@ -401,14 +472,16 @@ async function onAlipayRecharge() {
   err.value = '';
   try {
     const key = `prep-alipay-${Date.now()}-${secureRandomToken(6)}`;
-    const { mode } = await runAlipayRecharge(quickRechargeCents.value, key);
-    if (mode === 'live') {
-      // live 跳收银台是正常流程（到账靠异步通知），非错误
+    const { mode, settled } = await runAlipayRecharge(quickRechargeCents.value, key);
+    if (!settled) {
+      // 仅跳转外部收银台（到账靠异步通知）时走这里：MP-ALIPAY 当前不会命中
       showSuccess('已跳转支付宝，完成支付后自动到账');
       return;
     }
+    // 🔴 2026-12-10 F4：MP 内 live 已经 tradePay + 轮询到 PAID ⇒ 必须刷新账户，
+    // 否则抽屉余额不变、payReady 仍 false，用户会以为没充上而**重复充值**。
     account.value = await consumerApi.account();
-    showSuccess('充值成功');
+    showSuccess(mode === 'live' ? '充值成功' : '余额已到账');
   } catch (error) {
     err.value = error instanceof Error ? error.message : '充值失败';
   } finally {
@@ -467,7 +540,7 @@ function onCancel() {
   width: 100%;
   max-width: 520px;
   margin: 0 auto;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card) 30rpx 0 0;
   padding: 18rpx var(--gap-lg) calc(34rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
@@ -479,20 +552,20 @@ function onCancel() {
 .drawer-handle {
   width: 64rpx;
   height: 8rpx;
-  background: var(--text-subtle, #cbd5e1);
+  background: var(--text-subtle);
   border-radius: 4rpx;
   margin: 0 auto var(--gap-md);
 }
 .drawer-title {
   font-size: var(--font-size-display-sm);
   font-weight: 700;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
   display: block;
   text-align: center;
 }
 .drawer-sub {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   display: block;
   text-align: center;
   margin-top: var(--gap-xs);
@@ -510,17 +583,17 @@ function onCancel() {
   align-items: center;
   gap: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
 }
 .prep-step.done {
-  color: var(--brand-wx, #07c160);
+  color: var(--brand-wx);
 }
 .prep-dot {
   width: 48rpx;
   height: 48rpx;
   border-radius: 50%;
   background: var(--card-border);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
   display: flex;
   align-items: center;
@@ -531,7 +604,7 @@ function onCancel() {
 .prep-step.done .prep-dot {
   background: linear-gradient(135deg, var(--brand), var(--brand));
   color: var(--white);
-  box-shadow: 0 0 0 6rpx var(--brand-soft, #d1fae5);
+  box-shadow: 0 0 0 6rpx var(--brand-soft);
 }
 .prep-line {
   width: 80rpx;
@@ -540,7 +613,7 @@ function onCancel() {
   margin: 0 12rpx 20rpx;
 }
 .prep-line.done {
-  background: var(--brand-wx, #07c160);
+  background: var(--brand-wx);
 }
 .drawer-body {
   margin-top: var(--gap-xs);
@@ -554,21 +627,21 @@ function onCancel() {
 }
 .field-label {
   font-size: var(--font-size-body);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   display: block;
   margin-bottom: var(--gap-xs);
 }
 .input {
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border: 1rpx solid var(--color-border-subtle);
   border-radius: 17rpx;
-  padding: 22rpx var(--page-gutter, var(--gap-md));
+  padding: 22rpx var(--page-gutter);
   margin-bottom: 20rpx;
   font-size: var(--font-size-lg);
 }
 .drawer-desc {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   line-height: 1.5;
   display: block;
   margin-bottom: 20rpx;
@@ -578,7 +651,7 @@ function onCancel() {
   justify-content: space-between;
   padding: var(--gap-sm) 0 var(--gap-md);
   font-size: var(--font-size-md);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
 }
 .balance-val {
   color: var(--color-text-primary);
@@ -621,7 +694,7 @@ function onCancel() {
   padding: 20rpx;
   border-radius: var(--radius-control);
   background: var(--warning-soft);
-  color: var(--warning, #92400e);
+  color: var(--warning);
   font-size: var(--font-size-body);
   line-height: 1.5;
 }
@@ -679,7 +752,7 @@ function onCancel() {
 .cancel-link {
   display: block;
   text-align: center;
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   font-size: var(--font-size-md);
   margin-top: var(--gap-md);
   padding: 12rpx 0;

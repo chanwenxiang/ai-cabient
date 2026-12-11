@@ -2,7 +2,6 @@
  * openapi-surface.mjs 负向自测（MA-392）。
  * 断言三档判定与关键反例；preflight 每次推送前先跑本文件再消费判定结果。
  */
-import assert from 'node:assert/strict';
 import { analyzeOpenApiSurfaceRisk } from './openapi-surface.mjs';
 
 const TAG = 'openapi-surface.test';
@@ -11,7 +10,7 @@ function ok(cond, msg) {
 }
 
 const ROOT = '/repo';
-function fakeRootRead(pathToFile) {
+function fakeRootRead(_pathToFile) {
   const store = {
     [ROOT + '/services/trade-service/src/main/java/com/aicabinet/trade/service/AutoBindSvc.java']:
       'public record DeviceNote(String deviceId, Integer classId) {}\n',

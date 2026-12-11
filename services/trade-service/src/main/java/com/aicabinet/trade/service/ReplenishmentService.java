@@ -404,17 +404,14 @@ public class ReplenishmentService {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         var result = taskRepository.searchPage(deviceIds, status, keyword, unassignedOnly, p, s);
-        Map<Long, ReplenishmentRoute> routeById = new HashMap<>();
-        for (ReplenishmentTask task : result.getRecords()) {
-            Long routeId = task.getRouteId();
-            if (routeId != null && !routeById.containsKey(routeId)) {
-                routeRepository.findById(routeId).ifPresent(r -> routeById.put(routeId, r));
-            }
-        }
+        // N+1 优化（2026-12-10）：整页一次性 prefetch device + route，原先两层逐行查
+        Map<String, DeviceInfo> deviceMap = prefetchDevices(result.getRecords());
+        Map<Long, ReplenishmentRoute> routeMap = prefetchRoutes(result.getRecords());
         // 徽章计数整页只聚合一次：原先写在逐行 map 里，同一条聚合 SQL 会按页行数重复跑
         Map<Long, Integer> unassignedByTask = unassignedRestockByTask(result.getRecords());
         List<ReplenishmentFulfillmentTaskDto> items = result.getRecords().stream()
-                .map(task -> toFulfillmentTaskDto(task, routeById.get(task.getRouteId()), unassignedByTask))
+                .map(task -> toFulfillmentTaskDto(task,
+                        routeMap.get(task.getRouteId()), unassignedByTask, deviceMap, routeMap))
                 .toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
@@ -1694,8 +1691,12 @@ public class ReplenishmentService {
     @Transactional(readOnly = true)
 
     public List<ReplenishmentTaskDto> myTasks(Long assigneeUserId) {
-        return taskRepository.findByAssigneeUserIdAndStatusIn(assigneeUserId, List.of(STATUS_PENDING, STATUS_IN_PROGRESS)).stream()
-                .map(this::toTaskDto)
+        List<ReplenishmentTask> tasks = taskRepository.findByAssigneeUserIdAndStatusIn(
+                assigneeUserId, List.of(STATUS_PENDING, STATUS_IN_PROGRESS));
+        Map<String, DeviceInfo> deviceMap = prefetchDevices(tasks);
+        Map<Long, ReplenishmentRoute> routeMap = prefetchRoutes(tasks);
+        return tasks.stream()
+                .map(t -> toTaskDto(t, deviceMap, routeMap))
                 .toList();
     }
 
@@ -1994,10 +1995,12 @@ public class ReplenishmentService {
 
     private ReplenishmentRouteDto toRouteDto(ReplenishmentRoute route) {
 
-        List<ReplenishmentTaskDto> tasks = taskRepository.findByRouteId(route.getRouteId()).stream()
-
-                .map(this::toTaskDto)
-
+        List<ReplenishmentTask> rawTasks = taskRepository.findByRouteId(route.getRouteId());
+        // N+1 优化：route 已入参，直接建单条 routeMap；device 批量 prefetch。
+        Map<String, DeviceInfo> deviceMap = prefetchDevices(rawTasks);
+        Map<Long, ReplenishmentRoute> routeMap = Map.of(route.getRouteId(), route);
+        List<ReplenishmentTaskDto> tasks = rawTasks.stream()
+                .map(t -> toTaskDto(t, deviceMap, routeMap))
                 .toList();
 
         List<RouteWaypointDto> waypoints = List.of();
@@ -2081,26 +2084,27 @@ public class ReplenishmentService {
         return toTaskDto(task);
     }
 
-    private ReplenishmentTaskDto toTaskDto(ReplenishmentTask t) {
+    /**
+     * N+1 优化（2026-12-10）：toTaskDto / resolveCheckInDistanceM 原逐行查 device + route。
+     * 批量场景（myTasks / toRouteDto / 履约分页）先一次性 prefetch 到 Map，再传进来。
+     * 单 task 调用（getTaskDto / 各完成/取消返回）委托此方法内部自动 batch。
+     */
+    private ReplenishmentTaskDto toTaskDto(ReplenishmentTask t,
+                                           Map<String, DeviceInfo> deviceMap,
+                                           Map<Long, ReplenishmentRoute> routeMap) {
         String deviceName = null;
         Boolean deviceHasCoords = null;
-        if (t.getDeviceId() != null) {
-            DeviceInfo device = deviceRepository.findById(t.getDeviceId()).orElse(null);
-            if (device != null) {
-                deviceName = device.getDeviceName();
-                // 与签到闸同一个判据（DeviceLocationSupport）—— 客户端据此前置禁用签到，
-                // 避免「到柜前才吃 400」；两处若各写各的 null 判断就会漂移。
-                deviceHasCoords = DeviceLocationSupport.hasCoords(device);
-            }
+        DeviceInfo device = t.getDeviceId() != null ? deviceMap.get(t.getDeviceId()) : null;
+        if (device != null) {
+            deviceName = device.getDeviceName();
+            deviceHasCoords = DeviceLocationSupport.hasCoords(device);
         }
-        ReplenishmentRoute route = t.getRouteId() == null
-                ? null
-                : routeRepository.findById(t.getRouteId()).orElse(null);
+        ReplenishmentRoute route = t.getRouteId() == null ? null : routeMap.get(t.getRouteId());
         return new ReplenishmentTaskDto(
                 t.getTaskId(), t.getRouteId(), t.getDeviceId(), t.getAssigneeUserId(),
                 t.getStatus(), t.getNotes(), t.getCompletedAt(),
                 t.getCheckInAt(), t.getCheckInLat(), t.getCheckInLng(),
-                resolveCheckInDistanceM(t),
+                resolveCheckInDistanceM(t, device),
                 t.getOutboundId(), t.getCreatedAt(),
                 deviceName,
                 route != null ? route.getRouteName() : null,
@@ -2111,9 +2115,49 @@ public class ReplenishmentService {
         );
     }
 
+    /** 单 task 便捷入口：内部自行 prefetch 所需 device/route 后转发到 batch 版本。 */
+    private ReplenishmentTaskDto toTaskDto(ReplenishmentTask t) {
+        Map<String, DeviceInfo> deviceMap = new HashMap<>();
+        Map<Long, ReplenishmentRoute> routeMap = new HashMap<>();
+        if (t.getDeviceId() != null) {
+            deviceRepository.findById(t.getDeviceId()).ifPresent(d -> deviceMap.put(t.getDeviceId(), d));
+        }
+        if (t.getRouteId() != null) {
+            routeRepository.findById(t.getRouteId()).ifPresent(r -> routeMap.put(t.getRouteId(), r));
+        }
+        return toTaskDto(t, deviceMap, routeMap);
+    }
+
+    /**
+     * 批量 prefetch device：从 tasks 收集所有 device_id，一次性查回。
+     * 返回 Map<device_id, DeviceInfo>；device 缺席的 key 不进 Map（toTaskDto 里 get() 为 null）。
+     */
+    private Map<String, DeviceInfo> prefetchDevices(java.util.Collection<ReplenishmentTask> tasks) {
+        Set<String> ids = new java.util.HashSet<>();
+        for (ReplenishmentTask t : tasks) {
+            if (t.getDeviceId() != null) ids.add(t.getDeviceId());
+        }
+        if (ids.isEmpty()) return new java.util.HashMap<>();
+        return deviceRepository.findByDeviceIdIn(ids).stream()
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, java.util.HashMap::new));
+    }
+
+    /** 批量 prefetch route：一次性查回后按 routeId 建 Map。 */
+    private Map<Long, ReplenishmentRoute> prefetchRoutes(java.util.Collection<ReplenishmentTask> tasks) {
+        Set<Long> ids = new java.util.HashSet<>();
+        for (ReplenishmentTask t : tasks) {
+            if (t.getRouteId() != null) ids.add(t.getRouteId());
+        }
+        if (ids.isEmpty()) return new java.util.HashMap<>();
+        return routeRepository.findByRouteIdInOrderByRouteIdAsc(new java.util.ArrayList<>(ids)).stream()
+                .collect(Collectors.toMap(ReplenishmentRoute::getRouteId, r -> r, (a, b) -> a, java.util.HashMap::new));
+    }
+
     private ReplenishmentFulfillmentTaskDto toFulfillmentTaskDto(
-            ReplenishmentTask task, ReplenishmentRoute route, Map<Long, Integer> unassignedByTask) {
-        ReplenishmentTaskDto base = toTaskDto(task);
+            ReplenishmentTask task, ReplenishmentRoute route, Map<Long, Integer> unassignedByTask,
+            Map<String, DeviceInfo> deviceMap, Map<Long, ReplenishmentRoute> routeMap) {
+        // N+1 优化：直接用 batch 版本的 toTaskDto，不再单参内部逐行查 device/route
+        ReplenishmentTaskDto base = toTaskDto(task, deviceMap, routeMap);
         String routeName = route != null ? route.getRouteName() : null;
         Long assignee;
         if (base.assigneeUserId() != null) {
@@ -2143,15 +2187,23 @@ public class ReplenishmentService {
         );
     }
 
-    private Double resolveCheckInDistanceM(ReplenishmentTask t) {
-        if (t.getCheckInLat() == null || t.getCheckInLng() == null || t.getDeviceId() == null) {
-            return null;
-        }
-        DeviceInfo device = deviceRepository.findById(t.getDeviceId()).orElse(null);
-        if (device == null || device.getLatitude() == null || device.getLongitude() == null) {
+    /**
+     * 取签到坐标与设备的距离米。设备从 Map 传入（N+1 优化，避免逐行查 device）。
+     * 单 task 调用仍可用下方无参版本，内部自行查 device。
+     */
+    private Double resolveCheckInDistanceM(ReplenishmentTask t, DeviceInfo device) {
+        if (t.getCheckInLat() == null || t.getCheckInLng() == null
+                || device == null || device.getLatitude() == null || device.getLongitude() == null) {
             return null;
         }
         return haversineMeters(device.getLatitude(), device.getLongitude(), t.getCheckInLat(), t.getCheckInLng());
+    }
+
+    /** 单 task 便捷入口：内部查 device 后转发。 */
+    private Double resolveCheckInDistanceM(ReplenishmentTask t) {
+        if (t.getDeviceId() == null) return null;
+        DeviceInfo device = deviceRepository.findById(t.getDeviceId()).orElse(null);
+        return resolveCheckInDistanceM(t, device);
     }
 
 

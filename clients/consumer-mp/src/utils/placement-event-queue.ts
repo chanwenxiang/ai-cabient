@@ -31,7 +31,7 @@ export interface SendQueueDeps<V> {
 export interface SendQueue<V> {
   /** 有登录态直接发；没有就入队等补发。永不抛错、永不阻塞调用方。 */
   report: (item: V) => void;
-  /** 登录成功后调用：按入队顺序补发，成功一条出队一条；失败即停并保留剩余。 */
+  /** 登录成功后调用（已登录的 report 有积压时也会触发）：按入队顺序补发，成功一条出队一条；失败即停并保留剩余。 */
   flush: () => Promise<number>;
   pendingCount: () => number;
   clear: () => void;
@@ -48,9 +48,42 @@ export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
     deps.send(item).catch((err) => deps.onSendError?.(item, err));
   }
 
+  /**
+   * 按入队顺序补发：成功一条出队一条；失败即停并保留剩余。
+   *
+   * 未登录 / 已有 flush 在跑：不发（后者防「登录成功后多个入口同时 flush」重复上报）。
+   */
+  async function flushQueue(): Promise<number> {
+    if (flushing || !deps.isLoggedIn()) return 0;
+    flushing = true;
+    let sent = 0;
+    try {
+      while (pending.length) {
+        const item = pending[0];
+        try {
+          await deps.send(item);
+          pending.shift();
+          sent += 1;
+        } catch (err) {
+          // 保留队首：弱网/限流导致的失败不该把事件丢掉 —— 下次登录/续期（applyTokenSession）
+          // 触发的 flush，或下一次已登录的 report（见下）会再试。
+          deps.onSendError?.(item, err);
+          break;
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+    return sent;
+  }
+
   return {
     report(item) {
       if (deps.isLoggedIn()) {
+        // 🔴 2026-12-10 审查 §14 P3：原先注释写「下次 report 再试」，但已登录时 report 只直发当前
+        // 事件、不重放 pending ⇒ 上一次补发失败的事件会一直滞留到下次登录/续期（可能数小时）。
+        // 有积压时先触发一次补发（flushQueue 自带 flushing 互斥与失败即停，不会重发）。
+        if (pending.length) void flushQueue();
         sendNow(item);
         return;
       }
@@ -61,29 +94,7 @@ export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
       while (pending.length > max) pending.shift();
     },
 
-    async flush() {
-      // 未登录 / 已有 flush 在跑：不发。后者防「登录成功后多个入口同时 flush」重复上报。
-      if (flushing || !deps.isLoggedIn()) return 0;
-      flushing = true;
-      let sent = 0;
-      try {
-        while (pending.length) {
-          const item = pending[0];
-          try {
-            await deps.send(item);
-            pending.shift();
-            sent += 1;
-          } catch (err) {
-            // 保留队首：弱网/限流导致的失败不该把事件丢掉，下次登录或下次 report 再试
-            deps.onSendError?.(item, err);
-            break;
-          }
-        }
-      } finally {
-        flushing = false;
-      }
-      return sent;
-    },
+    flush: flushQueue,
 
     pendingCount: () => pending.length,
 

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { consumerDisputeReviewCopy } from './dispute-copy';
+import { consumerDisputeReviewCopy, disputeAmountDiffNote } from './dispute-copy';
 
 /**
  * Phase 2.1（2026-11-03）C 端降噪钉测：后端 reason 会拼「｜设备原文：…」运维尾巴，
@@ -62,5 +63,69 @@ describe('consumerDisputeReviewCopy 设备原文剥离', () => {
     expect(copy.detail).not.toContain('classesVersion');
     expect(copy.detail).not.toContain('verifiedVersion');
     expect(copy.detail).toContain('识别超时');
+  });
+});
+
+/**
+ * 2026-12-10 §17 观察 / §19 修复：
+ * ① `resolvedConsumerDetail` 的第三支 `if (refunded > 0)` 不可达（前两支已全覆盖），已删；
+ * ② `sumLineAmountCents` 遇非数字 `lineAmountCents` 得 `NaN`（`Math.max(0, NaN)` 仍是 NaN），
+ *    会污染整条求和并让文案退化成「识别参考 —」——非有限值按 0 计。
+ */
+const source = readFileSync(new URL('./dispute-copy.ts', import.meta.url), 'utf8');
+
+describe('dispute-copy · 已结案文案与金额求和（§17 观察）', () => {
+  it('不可达的「已结案：已退款」分支已删', () => {
+    expect(source).not.toContain('已结案：已退款');
+  });
+
+  it('已结案三分支语义不变（免单退款 / 扣款+退款 / 纯扣款）', () => {
+    const base = {
+      reason: '',
+      status: 'RESOLVED',
+      consumerReviewTitle: null,
+      consumerReviewDetail: null
+    };
+    expect(
+      consumerDisputeReviewCopy({
+        ...base,
+        billedAmountCents: 0,
+        refundedAmountCents: 500
+      } as never).detail
+    ).toBe('已结案：已免单退款 ¥5.00');
+    expect(
+      consumerDisputeReviewCopy({
+        ...base,
+        billedAmountCents: 300,
+        refundedAmountCents: 100
+      } as never).detail
+    ).toBe('已结案：扣款 ¥3.00，已退 ¥1.00');
+    expect(
+      consumerDisputeReviewCopy({
+        ...base,
+        billedAmountCents: 300,
+        refundedAmountCents: 0
+      } as never).detail
+    ).toBe('已结案：最终扣款 ¥3.00');
+  });
+
+  it('🔴 suggestedItems 全是非数字金额 ⇒ 归零（不出「识别参考 —」的退化文案）', () => {
+    const note = disputeAmountDiffNote({
+      claimedAmountCents: 0,
+      billedAmountCents: 0,
+      suggestedItems: [{ lineAmountCents: 'abc' }, { lineAmountCents: null }]
+    } as never);
+    expect(note).toBe('');
+  });
+
+  it('🔴 混合合法与非数字金额 ⇒ 只累加合法值，不出现 NaN / 占位符', () => {
+    const note = disputeAmountDiffNote({
+      claimedAmountCents: 0,
+      billedAmountCents: 0,
+      suggestedItems: [{ lineAmountCents: 'abc' }, { lineAmountCents: 100 }]
+    } as never);
+    expect(note).toContain('¥1.00');
+    expect(note).not.toContain('NaN');
+    expect(note).not.toContain('—');
   });
 });

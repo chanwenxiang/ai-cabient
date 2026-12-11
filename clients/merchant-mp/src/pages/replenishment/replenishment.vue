@@ -85,6 +85,22 @@
         @change="changeStatus"
       />
 
+      <!-- MA-547：已有任务时刷新失败不能静默——error-state 被 !allTasks.length 挡掉，
+           轮询每 10s 静默重试，用户无法区分「没有新任务」和「请求挂了」。 -->
+      <view
+        v-if="loadError && allTasks.length"
+        style="
+          margin: var(--gap-xs) 0;
+          padding: 12rpx var(--gap-sm);
+          border-radius: 8rpx;
+          background: var(--warning-soft, #fff7ed);
+          color: var(--color-warning, var(--warning, #b45309));
+          font-size: 24rpx;
+        "
+      >
+        <text>刷新失败，当前显示的是上次数据</text>
+      </view>
+
       <list-skeleton v-if="loading && !allTasks.length" :rows="4" label="补货任务" />
       <error-state
         v-else-if="loadError && !allTasks.length"
@@ -498,7 +514,8 @@ watch(
         doorCabinetByDevice.value[key] = !!s.bound;
       })
       .catch(() => {
-        doorCabinetByDevice.value[key] = false;
+        // MA-553：查询失败（404/超时/500）一律不写缓存——写 false 会把该柜本次会话永久
+        // 当成货道柜，台账封顶与收敛全部失效（加得进去、点提交才 400）。下次选中该柜重查。
       });
   },
   { immediate: true }

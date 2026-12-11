@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+/**
+ * `check-mp-css-dead-fallback.mjs` 的负向用例（防恒真 / 恒假）。
+ *
+ *   node scripts/check-mp-css-dead-fallback.test.mjs
+ */
+import {
+  BASELINES,
+  classifyUsages,
+  collectUsages,
+  evaluateCounts,
+  pageBlockDecls,
+  parseDecls,
+  styleSegments,
+  themeDecls
+} from './check-mp-css-dead-fallback.mjs';
+
+const TAG = '[check-mp-css-dead-fallback.test]';
+let checks = 0;
+function assert(cond, message) {
+  checks++;
+  if (!cond) throw new Error(`${TAG} 断言失败：${message}`);
+}
+
+// 1) themeDecls 只认 :root 块（块外声明不算全局令牌）
+{
+  const css = ':root {\n  --a: #111;\n}\n.dark {\n  --b: #222;\n}';
+  const t = themeDecls(css);
+  assert(t.has('--a') && t.get('--a') === '#111', ':root 内的令牌应解析出来');
+  assert(!t.has('--b'), ':root 块外的声明不算全局令牌');
+  assert(themeDecls('no root here').size === 0, '无 :root 必须返回空表（防恒真）');
+}
+
+// 2) pageBlockDecls：无 page 选择器必须返回空表；花括号配平
+{
+  assert(pageBlockDecls('no page selector here').size === 0, '无 page 块必须返回空表（防恒真）');
+  const app = 'x\npage,\nuni-page-body {\n  --a: #fff;\n  .nested { --b: #000; }\n}\n';
+  const p = pageBlockDecls(app);
+  assert(p.has('--a') && p.has('--b'), 'page 块内（含嵌套块）声明都应解析');
+}
+
+// 3) styleSegments：.vue 只取 <style> 块 —— 脚本里的同名字符串不算样式用法
+{
+  const vue = [
+    '<script setup>',
+    "const s = 'var(--x, #fff)';",
+    '</script>',
+    '<style scoped>',
+    '.a { color: var(--y, #000); }',
+    '</style>'
+  ].join('\n');
+  const segs = styleSegments('a.vue', vue);
+  assert(segs.length === 1, '应只切出 1 个 style 块');
+  const tokens = collectUsages(segs[0].text).map((u) => u.token);
+  assert(tokens.includes('--y') && !tokens.includes('--x'), '脚本里的 var() 不得被算作样式用法');
+  assert(styleSegments('a.css', '.a{color:var(--z)}').length === 1, '.css 整文件算一个片段');
+}
+
+// 4) collectUsages：括号配平 + 嵌套兜底 + 无兜底
+{
+  const us = collectUsages('.a{color:var(--a, var(--b, #fff));background:var(--c)}');
+  assert(us.length === 2, '应解析出 2 处 var()');
+  assert(us[0].token === '--a' && us[0].fallback === 'var(--b, #fff)', '嵌套兜底应完整保留');
+  assert(us[1].token === '--c' && us[1].fallback === null, '无兜底应记为 null');
+}
+
+// 5) classifyUsages：三条判据的方向
+{
+  const theme = parseDecls('--t: #111;');
+  const page = parseDecls('--p: #222;');
+  const anywhere = new Set(['--local']);
+  const r = classifyUsages({
+    usages: [
+      { token: '--t', fallback: '#999' }, // R1 死兜底
+      { token: '--t', fallback: null }, // 干净
+      { token: '--p', fallback: '#222' }, // R2 对齐 ⇒ 干净
+      { token: '--p', fallback: '#333' }, // R2 未对齐
+      { token: '--local', fallback: '#444' }, // 组件局部声明 ⇒ 不算未声明
+      { token: '--nope', fallback: '#555' }, // R3 未声明
+      { token: '--nope2', fallback: null } // R3 未声明（无兜底也算）
+    ],
+    theme,
+    page,
+    anywhere
+  });
+  assert(r.dead.length === 1 && r.dead[0].token === '--t', 'theme 令牌带兜底必须判死兜底');
+  assert(
+    r.misaligned.length === 1 && r.misaligned[0].token === '--p',
+    'page-only 兜底不等于声明值必须判未对齐'
+  );
+  assert(r.undeclared.length === 2, '未声明令牌必须判出（含无兜底形态）');
+  assert(!r.undeclared.some((u) => u.token === '--local'), '组件局部声明的令牌不算未声明');
+}
+
+// 6) 判据方向（防恒假）：端到端跑一遍「有死兜底」必须判红、「干净」必须不判红
+{
+  const theme = parseDecls('--t: #111;');
+  const page = parseDecls('--p: #222;');
+  const anywhere = new Set(['--t', '--p']);
+  const dirty = '.a{color:var(--t, #999)}';
+  const clean = '.a{color:var(--t);background:var(--p, #222)}';
+  const d = classifyUsages({ usages: collectUsages(dirty), theme, page, anywhere });
+  assert(d.dead.length === 1, '有死兜底的样本必须判红');
+  const c = classifyUsages({ usages: collectUsages(clean), theme, page, anywhere });
+  assert(c.dead.length + c.misaligned.length + c.undeclared.length === 0, '干净样本不得误报');
+}
+
+// 7) evaluateCounts：棘轮双向（超基线红、低于基线也红、等于绿）
+{
+  assert(
+    evaluateCounts(
+      { dead: 1, misaligned: 0, undeclared: 0 },
+      { dead: 0, misaligned: 0, undeclared: 0 }
+    ).length === 1,
+    '超基线必须红'
+  );
+  assert(
+    evaluateCounts(
+      { dead: 0, misaligned: 0, undeclared: 0 },
+      { dead: 5, misaligned: 0, undeclared: 0 }
+    ).length === 1,
+    '低于基线必须红（改进须显式锁回）'
+  );
+  assert(
+    evaluateCounts(
+      { dead: 5, misaligned: 0, undeclared: 0 },
+      { dead: 5, misaligned: 0, undeclared: 0 }
+    ).length === 0,
+    '等于基线必须绿'
+  );
+}
+
+// 8) 基线自身：consumer-mp 必须零容忍（防止有人把存量塞进基线）
+{
+  assert(
+    BASELINES['consumer-mp'].dead === 0 &&
+      BASELINES['consumer-mp'].misaligned === 0 &&
+      BASELINES['consumer-mp'].undeclared === 0,
+    'consumer-mp 基线必须全 0（零容忍）'
+  );
+}
+
+console.log(`${TAG} ${checks} 项断言通过`);

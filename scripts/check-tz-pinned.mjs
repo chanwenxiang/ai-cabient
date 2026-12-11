@@ -47,7 +47,7 @@ export function findJvmDockerfiles(files, readFn = (rel) => readFileSync(join(RO
  * @param {{rel:string, javaLine:string, src:string}} f
  * @param {{file:string, why:string}[]} allowlist
  */
-export function evaluateTzPin(f, allowlist) {
+export function evaluateTzPin(f, _allowlist) {
   const problems = [];
   const userTz = f.javaLine.match(/-Duser\.timezone=([A-Za-z0-9_/+.-]+)/);
   const envTz = f.src.match(/^ENV\s+TZ=([A-Za-z0-9_/+.-]+)\s*$/m);

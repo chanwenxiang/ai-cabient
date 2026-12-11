@@ -93,6 +93,18 @@ public class DeviceSalesLockService {
     }
 
     /**
+     * MA-528：报表/导出展示用锁因 —— 历史内部标识 {@code merchant-portal} 归一为「商户停售」，
+     * 其余原样返回（null 保持 null，交调用方决定空态）。判据单源，避免各报表各写一份。
+     */
+    public static String displayLockReason(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        String trimmed = reason.trim();
+        return LEGACY_MERCHANT_LOCK_REASON.equals(trimmed) ? MERCHANT_LOCK_REASON : trimmed;
+    }
+
+    /**
      * MA-515：商户端锁机/解锁专用入口 —— 只允许操作「商户自己发起的停售」。
      * <p>闸门在设备营业锁分布式锁内、以 {@code findByIdForUpdate} 复读库态执行，与其它锁态写入方
      * （运维 / 策略 / 欠租 / 欠费 / 维修，同一个 {@code device:sales-lock:*} 键）互斥，无 TOCTOU 窗口。

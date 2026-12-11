@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import { useHomeCatalog } from './use-home-catalog';
 import type { DeviceProduct } from '@aicabinet/shared-types';
 
@@ -66,5 +66,36 @@ describe('useHomeCatalog', () => {
     resetCatalogFilter();
     expect(searchKeyword.value).toBe('');
     expect(activeCategory.value).toBe('');
+  });
+
+  /**
+   * 2026-12-10 §17 观察 / §19 修复：商品刷新后 `activeCategory` 可能指向已不存在的分类
+   * （chip 不再渲染、激活态不可见，但过滤仍生效 ⇒ 用户看到空列表）。
+   */
+  it('🔴 商品刷新后分类消失 ⇒ 悬空的 activeCategory 被清掉', async () => {
+    const products = ref([product('A', '可乐', '饮料'), product('B', '薯片', '零食')]);
+    const { activeCategory, filteredProducts, productCategories } = useHomeCatalog(products);
+
+    activeCategory.value = '零食';
+    expect(filteredProducts.value.map((p) => p.skuId)).toEqual(['B']);
+
+    products.value = [product('A', '可乐', '饮料')];
+    await nextTick();
+
+    expect(productCategories.value).toEqual(['饮料']);
+    expect(activeCategory.value).toBe('');
+    expect(filteredProducts.value.map((p) => p.skuId)).toEqual(['A']);
+  });
+
+  it('商品刷新后分类仍在 ⇒ 选中态保留（不被误清）', async () => {
+    const products = ref([product('A', '可乐', '饮料'), product('B', '薯片', '零食')]);
+    const { activeCategory, filteredProducts } = useHomeCatalog(products);
+
+    activeCategory.value = '零食';
+    products.value = [product('B', '薯片', '零食'), product('C', '巧克力', '零食')];
+    await nextTick();
+
+    expect(activeCategory.value).toBe('零食');
+    expect(filteredProducts.value.map((p) => p.skuId)).toEqual(['B', 'C']);
   });
 });

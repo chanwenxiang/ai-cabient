@@ -159,4 +159,18 @@ class MerchantSalesLockGateTest {
         assertFalse(DeviceSalesLockService.isMerchantOwnedLockReason("欠费 12.00 元，逾期 90 天"));
         assertFalse(DeviceSalesLockService.isMerchantOwnedLockReason("营业锁机"));
     }
+
+    @Test
+    void 报表展示锁因_历史merchant_portal归一为商户停售() {
+        // MA-528：报表/导出不得把内部标识 merchant-portal 外泄到锁因列
+        assertEquals(DeviceSalesLockService.MERCHANT_LOCK_REASON,
+                DeviceSalesLockService.displayLockReason(DeviceSalesLockService.LEGACY_MERCHANT_LOCK_REASON));
+        assertEquals(DeviceSalesLockService.MERCHANT_LOCK_REASON,
+                DeviceSalesLockService.displayLockReason(" merchant-portal "));
+        // 新锁因与平台锁因原样返回；null 保持 null（空态交调用方）
+        assertEquals("商户停售", DeviceSalesLockService.displayLockReason("商户停售"));
+        assertEquals("欠租锁柜：2026-11 起租金未结清",
+                DeviceSalesLockService.displayLockReason("欠租锁柜：2026-11 起租金未结清"));
+        assertEquals(null, DeviceSalesLockService.displayLockReason(null));
+    }
 }

@@ -201,4 +201,46 @@ class CompetitiveGapServiceDeviceScopeValidationTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertTrue(ex.getReason().contains("R-9"), ex.getReason());
     }
+
+    /** CB-101：超管会整段忽略货柜范围 ⇒ 收窄模式一律 409，且不得有任何写入。 */
+    @Test
+    void adminTarget_narrowingDeviceScope_rejectedWith409() {
+        when(merchantScopeService.isGlobalScope(TARGET)).thenReturn(true);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assignUserDeviceScope(OPERATOR, TARGET,
+                        new OpsUserDeviceScopeDto(TARGET, "DEVICE_IDS", List.of("EG-A"), List.of())));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(deviceScopeMapper, never()).insert(any());
+        verify(deviceScopeMapper, never()).deleteByUserId(anyLong());
+        verify(routeScopeMapper, never()).deleteByUserId(anyLong());
+        verify(auditService, never()).appendLog(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    /** CB-101：线路模式同样是收窄，同样要拒。 */
+    @Test
+    void adminTarget_routeMode_rejectedWith409() {
+        when(merchantScopeService.isGlobalScope(TARGET)).thenReturn(true);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assignUserDeviceScope(OPERATOR, TARGET,
+                        new OpsUserDeviceScopeDto(TARGET, "ROUTE", List.of(), List.of("R-1"))));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(routeScopeMapper, never()).insert(any());
+    }
+
+    /**
+     * CB-101：ALL 是默认/清理动作，必须放行——否则存量脏数据没有清理入口
+     * （与商户绑定「空集合放行」同口径）。本用例不 stub isGlobalScope：mode=ALL 时不查它。
+     */
+    @Test
+    void adminTarget_allMode_allowedSoScopeCanBeCleared() {
+        service.assignUserDeviceScope(OPERATOR, TARGET,
+                new OpsUserDeviceScopeDto(TARGET, "ALL", List.of(), List.of()));
+
+        verify(auditService).appendLog(OPERATOR, "OPS_USER_DEVICE_SCOPE", "USER", String.valueOf(TARGET),
+                "mode=ALL");
+    }
 }

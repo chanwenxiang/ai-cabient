@@ -344,7 +344,10 @@ function isReceiveLineBatchEdited(line: OrderLine): boolean {
   );
 }
 
-function hydrateReceiveLines(rows: OrderLine[] | undefined): OrderLine[] {
+function hydrateReceiveLines(
+  rows: OrderLine[] | undefined,
+  prevByKey?: Map<string, OrderLine>
+): OrderLine[] {
   const batch = defaultSatelliteReceiveBatch();
   const expiry = defaultSatelliteReceiveExpiry();
   return (rows || []).map((line) => {
@@ -357,8 +360,26 @@ function hydrateReceiveLines(rows: OrderLine[] | undefined): OrderLine[] {
       alreadyReceived: Math.max(0, Number(line.receivedQty) || 0),
       receivedQty: Math.max(line.orderedQty, Number(line.receivedQty) || 0)
     };
+    const key = receiveLineKey(hydrated);
+    const prev = prevByKey?.get(key);
+    const prevOrig = receiveLineOriginals.get(key);
+    if (prev && prevOrig) {
+      // MA-550：刷新/切页签保留用户已改字段；原快照不动（否则下次刷新丢失「已改」判据）
+      if (String(prev.batchNo || '') !== prevOrig.batchNo) hydrated.batchNo = prev.batchNo;
+      if (String(prev.expiryDate || '') !== prevOrig.expiryDate) {
+        hydrated.expiryDate = prev.expiryDate;
+      }
+      const def = Math.max(Number(hydrated.orderedQty) || 0, Number(hydrated.alreadyReceived) || 0);
+      if (Number(prev.receivedQty) !== def) {
+        hydrated.receivedQty = Math.max(
+          Number(hydrated.alreadyReceived) || 0,
+          Number(prev.receivedQty) || 0
+        );
+      }
+      return hydrated;
+    }
     // 快照「用户可编辑字段」的初始值：之后凡与快照不同即视为已修正，提交时保留
-    receiveLineOriginals.set(receiveLineKey(hydrated), {
+    receiveLineOriginals.set(key, {
       batchNo: String(hydrated.batchNo || ''),
       expiryDate: String(hydrated.expiryDate || '')
     });
@@ -383,15 +404,20 @@ async function loadCreate() {
     warehouseName.value = wh.warehouseName || wh.warehouseId || '';
     suppliers.value = sup || [];
     if (supplierIndex.value >= suppliers.value.length) supplierIndex.value = 0;
-    skuLines.value = (skus || []).map((sku) => ({
-      skuId: sku.skuId,
-      skuName: sku.skuName,
-      unitCostCents: sku.unitCostCents,
-      basePriceCents: sku.basePriceCents || 0,
-      imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
-      selected: false,
-      qty: 0
-    }));
+    // MA-550：刷新保留用户已选/已填数量（否则下拉/切页签即丢失，合计归零）
+    const prev = new Map(skuLines.value.map((l) => [l.skuId, l]));
+    skuLines.value = (skus || []).map((sku) => {
+      const old = prev.get(sku.skuId);
+      return {
+        skuId: sku.skuId,
+        skuName: sku.skuName,
+        unitCostCents: sku.unitCostCents,
+        basePriceCents: sku.basePriceCents || 0,
+        imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
+        selected: old ? old.selected : false,
+        qty: old ? old.qty : 0
+      };
+    });
   } catch (e) {
     if (seq !== createSeq) return;
     pageError.value = requestActionErrorMessage(e, '加载失败');
@@ -416,9 +442,14 @@ async function loadOrders() {
     }
     const rows = await merchantApi.satellitePurchaseOrders();
     if (seq !== listSeq) return;
+    // MA-550：刷新前按行键快照在途编辑，hydrate 时保留（否则实收数/批次/效期被重置）
+    const prevByKey = new Map<string, OrderLine>();
+    for (const o of orders.value) {
+      for (const l of o.lines || []) prevByKey.set(receiveLineKey(l), l);
+    }
     orders.value = rows.map((row) => ({
       ...row,
-      lines: hydrateReceiveLines(row.lines)
+      lines: hydrateReceiveLines(row.lines, prevByKey)
     }));
   } catch (e) {
     if (seq !== listSeq) return;
@@ -529,7 +560,11 @@ async function submit() {
     // R4-D2：业务失败（内容冲突/驳回等，非传输类）清键 —— 保留会让下一次不同内容的
     // 提交被旧单回放吞掉；传输未知保留（首提是否落库未知，重试回放同一意图）。
     if (!isRetriableMpTransportError(e)) submitRequestNo.value = '';
-    showError(requestActionErrorMessage(e, '提交失败'));
+    // MA-565：非传输失败可能是「上一次超时提交其实已建单 + 这次改量触发内容冲突」——
+    // 提示先到单据页核对，避免清键后盲目重提建出第二张单。
+    showError(
+      `${requestActionErrorMessage(e, '提交失败')}；若此前有提交超时，请先到「单据」核对是否已生成，勿直接重提`
+    );
   } finally {
     submitting.value = false;
   }

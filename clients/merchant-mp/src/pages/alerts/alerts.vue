@@ -109,7 +109,7 @@ import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
-import { hasPerm, merchantApi, softFallback, isMerchantLoggedIn } from '@/utils/merchant-api';
+import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import { getPreferredDeviceId } from '@/utils/preferred-device';
@@ -124,7 +124,7 @@ import {
   todoBadgeCount,
   type TodoKpiKey
 } from '@/utils/todo-list';
-import { sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
+import { formatDateTimeShort, sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
 import { getCustomNavPlaceStyle } from '@aicabinet/shared-uni/status-bar';
 
 const navPlaceStyle = getCustomNavPlaceStyle();
@@ -206,8 +206,8 @@ function dueText(dueAt?: string) {
   if (!dueAt) return '';
   const d = new Date(dueAt);
   if (Number.isNaN(d.getTime())) return `时限 ${dueAt}`;
-  const p = (n: number) => String(n).padStart(2, '0');
-  const label = `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  // MA-566：统一东八区口径（与其它页 formatDateTimeShort 一致），不用设备本地时区
+  const label = formatDateTimeShort(dueAt);
   return isOverdue(dueAt) ? `已超时 · ${label}` : `截止 ${label}`;
 }
 
@@ -304,30 +304,38 @@ async function load() {
   // 已有列表时静默刷新，避免 Tab 切换时整页先缩成「加载中」再撑开（先小后大）
   if (!items.value.length) loading.value = true;
   error.value = '';
+  // MA-554：轮询路径必须静默（auto-refresh 契约）——原 softFallback 未传 silent，弱网停在待办页
+  // 每 10s 弹错误 toast；改为静默 src，并统计是否四源全失败（全失败不能落假空态抹角标）。
+  let anyOk = false;
+  const src = async <T,>(p: Promise<T>, fb: T): Promise<T> => {
+    try {
+      const v = await p;
+      anyOk = true;
+      return v;
+    } catch {
+      return fb;
+    }
+  };
   try {
     const [wb, exceptionPage, expiryRows, deviceRows] = await Promise.all([
-      softFallback(
-        merchantApi.workbench(),
-        {
-          offlineDevices: 0,
-          openDisputes: 0,
-          lowStockItems: 0,
-          expiryAlerts: 0,
-          actionItems: [] as {
-            type: string;
-            title: string;
-            detail?: string;
-            deviceId?: string;
-            ticketId?: string;
-            exceptionId?: string;
-          }[]
-        },
-        '工作台'
-      ),
-      softFallback(merchantApi.openExceptions(100), { items: [], total: 0 }, '异常列表'),
-      softFallback(merchantApi.expiryAlerts(), [], '效期告警'),
+      src(merchantApi.workbench(), {
+        offlineDevices: 0,
+        openDisputes: 0,
+        lowStockItems: 0,
+        expiryAlerts: 0,
+        actionItems: [] as {
+          type: string;
+          title: string;
+          detail?: string;
+          deviceId?: string;
+          ticketId?: string;
+          exceptionId?: string;
+        }[]
+      }),
+      src(merchantApi.openExceptions(100), { items: [], total: 0 }),
+      src(merchantApi.expiryAlerts(), []),
       // F1-UX：柜名映射——待办卡与筛选 chips 显示柜机名称而非 12 位编码
-      softFallback(merchantApi.devices(), [], '柜机列表')
+      src(merchantApi.devices(), [])
     ]);
     const nameMap: Record<string, string> = {};
     for (const d of deviceRows || []) {
@@ -335,6 +343,11 @@ async function load() {
     }
     // R11-M-N4：赋值必须在 seq 判定之后——旧响应晚到会把柜名映射回写旧值
     if (seq !== loadSeq) return;
+    // MA-554：四源全失败 ⇒ 保留旧 items、置 error、不调 setAlertsTabBadge（否则对外宣称「没有待办」）
+    if (!anyOk) {
+      error.value = '待办数据加载失败，请检查网络后重试';
+      return;
+    }
     deviceNames.value = nameMap;
     const deduped = mergeTodoItems({
       exceptions: exceptionPage.items || [],
@@ -383,7 +396,12 @@ function handleItem(item: {
       }
       return;
     }
-    uni.navigateTo({ url: '/pages/disputes/disputes' });
+    // MA-570：透传 ticketId 深链到该工单（原丢参 → 落到默认列表，目标工单可能在第 2 页后）
+    uni.navigateTo({
+      url: item.ticketId
+        ? `/pages/disputes/disputes?ticketId=${encodeURIComponent(item.ticketId)}`
+        : '/pages/disputes/disputes'
+    });
     return;
   }
   if (type.startsWith('RECOGNITION')) {

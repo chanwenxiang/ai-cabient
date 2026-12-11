@@ -21,7 +21,10 @@ export interface SessionBill {
 
 export function resolveSessionBill(source: SessionBillSource): SessionBill {
   const raw = source?.totalAmountCents;
-  const parsed = raw == null || raw === '' ? Number.NaN : Number(raw);
+  // 2026-12-10 审查 §14 P3：纯空白串（'   '）原先会被 Number() 解析成 0 ⇒ 被当成「真实 0 元」，
+  // 与本模块「未知 ≠ 0 元」的契约相反；现与空串一并判未知。
+  const blank = typeof raw === 'string' && raw.trim() === '';
+  const parsed = raw == null || blank ? Number.NaN : Number(raw);
   return {
     totalCents: Number.isFinite(parsed) ? parsed : null,
     status: source?.status ?? null
