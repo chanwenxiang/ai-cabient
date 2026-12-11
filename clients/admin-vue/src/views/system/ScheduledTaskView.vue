@@ -435,6 +435,7 @@ async function onToggle(row: ScheduledTaskRow, enabled: boolean) {
       enabled ? '启用定时任务' : '停用定时任务',
       {
         type: 'warning',
+        // eslint-disable-next-line local/no-hardcoded-status-label -- button verb, not status label
         confirmButtonText: enabled ? '启用' : '停用',
         cancelButtonText: '取消'
       }

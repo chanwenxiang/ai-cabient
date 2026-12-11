@@ -134,7 +134,7 @@ const props = defineProps<{
 const {
   rows,
   loading,
-  hydrated,
+  hydrated: _hydrated,
   saving,
   canEdit,
   load,

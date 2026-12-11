@@ -693,6 +693,8 @@ export declare const DICT: {
         readonly FAILED: "失败";
         readonly PARTIAL_FAILED: "部分失败";
         readonly COMPLETED: "已完成";
+        readonly VOIDED: "已冲正";
+        readonly PARTIAL_VOIDED: "部分冲正";
     };
     /** 商户月度结算单状态（V330，CB-020），与 settlement_batch_status 是两套枚举 */
     readonly merchant_settlement_bill_status: {

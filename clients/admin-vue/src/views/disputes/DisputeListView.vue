@@ -1296,7 +1296,11 @@ async function submitDisputeResolve(
       items:
         resolutionType === 'ADJUST' || resolutionType === 'CONFIRM'
           ? draftConfirmItems.value
-          : undefined
+          : undefined,
+      // C 方案录像闸：前端已在 validateResolveVideoReview 拦截按钮点击；
+      // 后端 validateVideoReviewGate 做二次校验防绕过。
+      videoReviewed: videoReviewed.value,
+      noVideoAck: noVideoAck.value
     })
   );
   applyResolvedTicket(result);

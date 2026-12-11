@@ -257,7 +257,7 @@ export function formatMpRequestError(
         '（当前请求：' +
         path +
         '）';
-      // eslint-disable-next-line no-console
+
       console.warn('[mp-request] ' + fullHint);
       return '请求失败：网络不通或域名未放行，详见控制台';
     }

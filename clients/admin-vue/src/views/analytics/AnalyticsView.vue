@@ -71,7 +71,11 @@
             <div class="stat-label">24h 开门成功率</div>
             <div class="stat-value">
               {{
-                kpiReady ? `${((stats.doorSuccessRate24h || 0) * 100).toFixed(1)}%` : kpiFallback
+                kpiReady
+                  ? stats.doorSuccessRate24h != null
+                    ? `${(stats.doorSuccessRate24h * 100).toFixed(1)}%`
+                    : '—'
+                  : kpiFallback
               }}
             </div>
             <div class="stat-hint">
@@ -95,7 +99,9 @@
             <div class="stat-value">
               {{
                 kpiReady
-                  ? `${((stats.recognitionAutoRate24h || 0) * 100).toFixed(1)}%`
+                  ? stats.recognitionAutoRate24h != null
+                    ? `${(stats.recognitionAutoRate24h * 100).toFixed(1)}%`
+                    : '—'
                   : kpiFallback
               }}
             </div>
@@ -340,7 +346,13 @@
               <span v-else class="muted">{{ stats.disputeOpen || 0 }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="24h 争议率">
-              {{ kpiReady ? `${((stats.disputeRate24h || 0) * 100).toFixed(1)}%` : kpiFallback }}
+              {{
+                kpiReady
+                  ? stats.disputeRate24h != null
+                    ? `${(stats.disputeRate24h * 100).toFixed(1)}%`
+                    : '—'
+                  : kpiFallback
+              }}
             </el-descriptions-item>
             <el-descriptions-item label="今日毛利率">
               <template v-if="!listHydrated">暂无</template>
@@ -384,9 +396,9 @@ interface AdminStats {
   orderToday?: number;
   revenueTotalCents?: number;
   orderTotal?: number;
-  doorSuccessRate24h?: number;
-  recognitionAutoRate24h?: number;
-  disputeRate24h?: number;
+  doorSuccessRate24h?: number | null;
+  recognitionAutoRate24h?: number | null;
+  disputeRate24h?: number | null;
   disputeOpen?: number;
   deviceOnline?: number;
   deviceTotal?: number;
@@ -399,8 +411,8 @@ interface DailyStat {
 }
 interface OpsDaily {
   date: string;
-  recognitionRate: number;
-  disputeRate: number;
+  recognitionRate: number | null;
+  disputeRate: number | null;
 }
 interface FinanceStats {
   grossMarginRateToday?: number;
@@ -522,10 +534,16 @@ const opsOption = computed<EChartsOption | null>(() => {
     series: [
       {
         name: '自动识别率',
-        values: opsTrend.value.map((d) => d.recognitionRate * 100),
+        values: opsTrend.value.map((d) =>
+          d.recognitionRate != null ? d.recognitionRate * 100 : null
+        ),
         color: '#2dd4bf'
       },
-      { name: '争议率', values: opsTrend.value.map((d) => d.disputeRate * 100), color: '#fbbf24' }
+      {
+        name: '争议率',
+        values: opsTrend.value.map((d) => (d.disputeRate != null ? d.disputeRate * 100 : null)),
+        color: '#fbbf24'
+      }
     ],
     kind: opsKind.value,
     formatY: (v) => formatPct(v / 100),

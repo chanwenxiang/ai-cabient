@@ -165,3 +165,14 @@ export function discountZheText(bps: unknown): string {
  * 不要再把本地实现写回来（两份实现对同一输入必须给同一答案）。
  */
 export { yuanToCents } from '@aicabinet/shared-uni/format';
+
+/**
+ * 锁机原因展示（MA-528）：商户端停售新锁因已是「商户停售」，历史行仍是内部标识
+ * `merchant-portal` —— 报表/导出统一归一，避免内部标识外泄到报表锁因列。
+ * 判据单源（与后端 DeviceSalesLockService.displayLockReason 对齐）。
+ */
+export function salesLockReasonText(reason: unknown): string {
+  const s = typeof reason === 'string' ? reason.trim() : '';
+  if (!s) return '';
+  return s === 'merchant-portal' ? '商户停售' : s;
+}

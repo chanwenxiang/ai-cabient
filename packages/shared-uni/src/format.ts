@@ -80,6 +80,21 @@ export function formatDateTimeShort(value?: DateInput, fallback: string = EMPTY.
   return `${p.month}/${p.day} ${p.hour}:${p.minute}`;
 }
 
+/**
+ * 纯日期：MM/DD。对 `yyyy-MM-dd` 这类无时分的 LocalDate 输入按字面取月日，
+ * 不叠加时区偏移——否则 `new Date('2026-12-09')` 被当 UTC 解析后 +8h，会显示成「12/09 08:00」。
+ * 用于结算批次「计划入账日」等只有日期语义的字段（MA-526）。带时分的时间戳仍走东八区墙钟取月日。
+ */
+export function formatDateShort(value?: DateInput, fallback: string = EMPTY.date): string {
+  const raw = String(value ?? '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (m) return `${m[2]}/${m[3]}`;
+  const date = parseDate(value ?? null);
+  if (!date) return value != null && value !== '' ? String(value) : fallback;
+  const p = shanghaiClock(date);
+  return `${p.month}/${p.day}`;
+}
+
 /** 东八区当天 00:00 的时间戳，用于「今天」筛选 */
 export function startOfTodayShanghaiMs(now: Date = new Date()): number {
   const p = shanghaiClock(now);

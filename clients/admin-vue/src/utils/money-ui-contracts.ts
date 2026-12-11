@@ -43,16 +43,24 @@ export function buildDisputeResolveBody<TItem>(input: {
   resolutionType: DisputeResolutionType;
   restoreInventory?: boolean;
   items?: TItem[];
+  /** C 方案录像闸：有录像会话必须 true */
+  videoReviewed?: boolean;
+  /** C 方案录像闸：无录像会话必须 true（运营确认无录像仍结案） */
+  noVideoAck?: boolean;
 }): {
   resolutionType: DisputeResolutionType;
   restoreInventory?: boolean;
   items: TItem[];
+  videoReviewed?: boolean;
+  noVideoAck?: boolean;
 } {
   const needsItems = input.resolutionType === 'ADJUST' || input.resolutionType === 'CONFIRM';
   return {
     resolutionType: input.resolutionType,
     restoreInventory: input.restoreInventory,
-    items: needsItems ? (input.items ?? []) : []
+    items: needsItems ? (input.items ?? []) : [],
+    videoReviewed: input.videoReviewed,
+    noVideoAck: input.noVideoAck
   };
 }
 

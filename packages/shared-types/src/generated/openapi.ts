@@ -16860,6 +16860,7 @@ export interface components {
             contactPhone?: string;
             alertContactName?: string;
             alertContactPhone?: string;
+            merchantId?: string;
         };
         ApiResponseListMerchantDto: {
             /** Format: int32 */

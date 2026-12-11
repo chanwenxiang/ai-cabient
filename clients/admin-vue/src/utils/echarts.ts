@@ -76,7 +76,8 @@ const DARK_PALETTE: ChartPalette = {
 
 export interface EChartSeries {
   name: string;
-  values: number[];
+  /** 稀疏数组：null 表示该 x 点无数据（ECharts 折线会断开）。 */
+  values: (number | null)[];
   color: string;
   /** 单系列覆盖整体 kind（用于柱+线组合图） */
   kind?: ChartKind;

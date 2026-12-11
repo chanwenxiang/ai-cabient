@@ -148,6 +148,15 @@
   --color-border: var(--card-border);
   --color-border-subtle: #f3f4f6;
   --color-link-secondary: #576b95;
+
+  /* —— 2026-12-10：消费端曾用「未声明令牌 + 生效兜底字面量」的 6 个名字，收编为真令牌。
+     值取自原兜底字面量（--text-secondary 统一为 #6b7280），收编后其兜底即成死兜底并已删除。 —— */
+  --text-secondary: #6b7280;
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --border-color: #eef2f6;
+  --text-danger: #d4380d;
+  --text-success: #389e0d;
 }
 
 /*

@@ -100,13 +100,13 @@
             >
             <el-button
               v-if="canImportMaster"
-              v-hasPermi="['ops:warehouse:import']"
+              v-hasPermi="['ops:warehouse:edit', 'ops:warehouse:import', 'ops:replenishment:edit']"
               @click="onDownloadImportTemplate"
               >导入模板</el-button
             >
             <el-button
               v-if="canImportMaster"
-              v-hasPermi="['ops:warehouse:import']"
+              v-hasPermi="['ops:warehouse:edit', 'ops:warehouse:import', 'ops:replenishment:edit']"
               :loading="importing"
               @click="triggerImport"
               >导入</el-button
@@ -1643,7 +1643,7 @@ const {
   purchaseFieldErrors,
   receiveForm,
   returnForm,
-  returnSources,
+  returnSources: _returnSources,
   managedPurchaseWarehouses,
   clearPurchaseLineError,
   patchPurchaseOrderRow,
@@ -1760,7 +1760,7 @@ const {
   loadFromBins,
   saveTransfer,
   shipTransfer,
-  receiveTransfer,
+  receiveTransfer: _receiveTransfer,
   cancelTransfer
 } = useWarehouseTransfers({
   saving,

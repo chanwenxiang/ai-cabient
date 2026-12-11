@@ -738,7 +738,10 @@ import { useAuthStore } from '@/stores/auth';
 import { csvFileName } from '@/utils/csv';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { dictLabel, dictOptions, dictTagType, displayLabel } from '@aicabinet/shared-dict';
-import { formatDateTime, formatReplenRequestProduct } from '@aicabinet/shared-uni/format';
+import {
+  formatDateTime,
+  formatReplenRequestProduct as _formatReplenRequestProduct
+} from '@aicabinet/shared-uni/format';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 多 tab 动态行，字段随业务表变化
@@ -1156,7 +1159,7 @@ async function loadTab(name: string, force = false) {
 const reloadCurrentTab = () => loadTab(tab.value, true);
 
 /** 缝合补货动线：从任务直接跳到仓库·出库单 tab（出库单列表按时间排序，单号在首屏可查） */
-function goWarehouseOutbound(outboundId: string | number) {
+function goWarehouseOutbound(_outboundId: string | number) {
   // 出库单属「领货与调拨」子页；旧入口 /warehouse 只剩 router redirect（侧栏已下线）
   void router.push({ path: '/warehouse/fulfillment', query: { tab: 'outbounds' } });
 }
@@ -1381,7 +1384,7 @@ function formatTaskNotesBrief(notes?: string) {
   return parts.length ? parts.join(' · ') : '暂无';
 }
 
-function lineTypeLabel(type?: string) {
+function _lineTypeLabel(type?: string) {
   const code = String(type || 'RESTOCK').toUpperCase();
   return displayLabel('restock_line_type', code, '未知');
 }

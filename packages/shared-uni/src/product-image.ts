@@ -25,6 +25,10 @@ function appendOssProcess(url: string, opts: ThumbOptions): string {
     .split(':')[0];
   if (!isOssHost(host)) return url;
   if (/[?&]x-oss-process=/i.test(url)) return url;
+  // 🔴 2026-12-10 审查 P3：宽高都没有时**不能拼参数** —— 会产出
+  // `x-oss-process=image/resize,m_lfit,`（尾逗号、无尺寸），OSS 判非法（400）⇒ 裂图。
+  // 当前所有调用点都传了宽度，但共享实现不该把坑留给下一个调用者。
+  if (!opts.width && !opts.height) return url;
   const w = opts.width ? `w_${opts.width}` : '';
   const h = opts.height ? `,h_${opts.height}` : '';
   const m = opts.mode ?? (opts.height ? 'fill' : 'lfit');

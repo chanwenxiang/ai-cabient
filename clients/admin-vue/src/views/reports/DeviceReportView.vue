@@ -283,7 +283,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanText, yuanTextZero, centsToYuanNumber } from '@/utils/display';
+import { yuanText, yuanTextZero, centsToYuanNumber, salesLockReasonText } from '@/utils/display';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { View } from '@element-plus/icons-vue';
@@ -523,7 +523,7 @@ const csvOptions: CrudCsvOptions = {
       row.routeCode || '',
       row.address || '',
       row.salesLocked ? '是' : '否',
-      row.salesLocked ? row.salesLockReason || '' : '',
+      row.salesLocked ? salesLockReasonText(row.salesLockReason) : '',
       row.currentTempC == null ? '' : `${row.currentTempC}°C`,
       row.firmwareVersion || '',
       row.orderTotal,

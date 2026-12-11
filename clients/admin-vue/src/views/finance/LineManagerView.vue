@@ -1567,7 +1567,7 @@ async function disablePayoutAccount(row: PayoutAccountRow) {
 }
 
 /** 主按钮只放全员可用的只读操作，编辑类操作收进「更多」并按权限过滤 */
-function managerRowActions(row: Manager): TableAction[] {
+function managerRowActions(_row: Manager): TableAction[] {
   const actions: TableAction[] = [
     { key: 'ledgers', label: '流水', icon: View, type: 'primary' },
     { key: 'kpi', label: '业绩', icon: TrendCharts }

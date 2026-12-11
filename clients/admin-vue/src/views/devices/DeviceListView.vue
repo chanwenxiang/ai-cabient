@@ -297,8 +297,8 @@
               <span
                 v-if="row.salesLocked && row.salesLockReason"
                 class="cell-ellipsis"
-                :title="row.salesLockReason"
-                >{{ row.salesLockReason }}</span
+                :title="salesLockReasonText(row.salesLockReason)"
+                >{{ salesLockReasonText(row.salesLockReason) }}</span
               >
               <span v-else class="muted">—</span>
             </template>
@@ -590,6 +590,7 @@ import type {
 } from '@aicabinet/shared-types';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { salesLockReasonText } from '@/utils/display';
 
 type BoardTab = 'ALL' | 'ONLINE' | 'OFFLINE' | 'CAN_BUY' | 'ON_SALE' | 'LOCKED';
 
@@ -815,7 +816,7 @@ const csvOptions: CrudCsvOptions = {
       dictLabel('online_status', row.onlineStatus),
       row.salesLocked ? '已锁机' : '未锁机',
       row.salesLocked ? '不可买' : row.onlineStatus === 'ONLINE' ? '可购买' : '离线不可买',
-      row.salesLocked ? row.salesLockReason || '' : '',
+      row.salesLocked ? salesLockReasonText(row.salesLockReason) : '',
       row.currentTempC != null ? `${row.currentTempC}` : '',
       row.firmwareVersion || '',
       lifecycleLabel(row.lifecycleStatus),

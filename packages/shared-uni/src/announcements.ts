@@ -18,27 +18,34 @@ export function useAnnouncementsList(
   const error = ref('');
   const list = ref<AnnouncementDto[]>([]);
   const readMap = ref<Record<string, number>>({});
+  /**
+   * 🔴 2026-12-10 审查 P3：代际守卫（consumer-mp / merchant-mp 共用）。
+   * 原先无守卫：onShow 触发的多次 load 并发时，旧响应可以覆盖新列表。
+   */
+  let loadSeq = 0;
 
   function unread(id?: number) {
     return id != null && readMap.value[String(id)] == null;
   }
 
   async function load() {
+    const seq = ++loadSeq;
     // 已有列表时静默刷新，避免返回/切页时整页先缩成「加载中」再撑开
     if (!list.value.length) loading.value = true;
     error.value = '';
     try {
-      list.value = (await fetchList()) || [];
+      const next = (await fetchList()) || [];
+      if (seq !== loadSeq) return;
+      list.value = next;
       readMap.value = announcementReadMap();
     } catch (e) {
-      if (!list.value.length) {
-        list.value = [];
-        error.value = e instanceof Error ? e.message : '加载失败';
-      } else {
-        error.value = '';
-      }
+      if (seq !== loadSeq) return;
+      // MA-575：有列表时刷新失败也要保留 error（原先显式清空 → 零提示），由消费页决定展示；旧列表保留不丢
+      error.value = e instanceof Error ? e.message : '加载失败';
+      if (!list.value.length) list.value = [];
     } finally {
-      loading.value = false;
+      // 迟到的旧请求不得把新请求的 loading 提前关掉
+      if (seq === loadSeq) loading.value = false;
     }
   }
 
