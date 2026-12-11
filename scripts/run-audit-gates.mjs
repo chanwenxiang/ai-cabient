@@ -2,7 +2,8 @@
 /**
  * 本机等价执行聚合门禁链：`pnpm check:audit-gates` 的逃生通道。
  *
- * 为什么需要它：本机 `pnpm` 包装器（corepack shim）指向不存在的路径，跑不了；
+ * 为什么需要它：本机 `pnpm` 历史上不可用（corepack shim 路径丢失）；
+ * 且聚合链本身曾是一条超 Windows cmd 上限（8191）的单行命令，经 shell 直接跑必失败。
  * 于是历史上一直是「逐个 `node scripts/xxx.mjs` 手动跑」。那样**看不出聚合链本身是断的** ——
  * 实测曾发生：新门禁写进了 `check:audit-gates`，却忘了在 package.json 定义它自己的 script，
  * 本机逐个跑全绿，CI 却在 `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL` 处直接红，
@@ -120,5 +121,7 @@ for (const { name, cmd } of gates) {
   }
 }
 
-console.log(`\n[run-audit-gates] 聚合链 ${names.length} 个门禁，失败 ${failed} 个`);
+console.log(
+  `\n[run-audit-gates] 聚合链 ${names.length} 段子链、展开后 ${gates.length} 个门禁，失败 ${failed} 个`
+);
 process.exit(failed === 0 ? 0 : 1);
