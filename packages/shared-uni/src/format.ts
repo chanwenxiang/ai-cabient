@@ -102,6 +102,18 @@ export function startOfTodayShanghaiMs(now: Date = new Date()): number {
 }
 
 /**
+ * 东八区日历日键 `YYYY-MM-DD`，与 {@link formatDateTimeMinute} 等展示函数同源口径。
+ * 按设备本地时区取日键会让「跨午夜」的消息分到前一天（显示 12-11、分组却是 12-10），
+ * 需要按日分组的地方一律用这里，不要自己调 `getFullYear/getDate`。无法解析返回空串。
+ */
+export function shanghaiDateKey(value?: DateInput): string {
+  const date = parseDate(value ?? null);
+  if (!date) return '';
+  const p = shanghaiClock(date);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/**
  * 金额分 → 展示文本，**返回值自带 `¥`**（`-¥5.00` 表示负额）。
  * 🔴 因此模板里不要再写 `¥{{ fmtMoney(x) }}` —— 那会渲染成 `¥¥5.00`，
  * 负数更会变 `¥-¥5.00`。要「纯数字元」（输入框预填、列头已带「(元)」）用 {@link centsToYuanDigits}。

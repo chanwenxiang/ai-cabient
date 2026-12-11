@@ -2,8 +2,12 @@
 import { computed, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import { showError, showSuccess } from '@/utils/notify';
-import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
-import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
+import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
+import {
+  isMerchantMeFromServer,
+  seedMerchantMeDisplayCache,
+  useMerchantMe
+} from '@/composables/useMerchantMe';
 
 type OpsConfig = import('@aicabinet/shared-types').OpenApiMerchantOpsConfigDto;
 
@@ -25,6 +29,18 @@ const merchantIndex = computed(() =>
     merchantOptions.value.findIndex((m) => m.merchantId === merchantId.value)
   )
 );
+
+// MA-576：GET 只过控制器粗门 merchant:replenishment:view，PUT 还在服务层校验
+// merchant:replenishment:request（MerchantPortalService#saveMyOpsConfig）。此前前端只凭
+// cfg 是否加载成功就放开开关与保存——角色拆分后只看不改的账号能拨动开关、点保存才 403。
+const canConfigure = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
+// 弱网/me 不可知 ≠ 没有权限：两种文案必须分开，别把「暂时确认不了」报成「无权限」
+const configureBlockedText = computed(() => {
+  if (canConfigure.value) return '';
+  return isMerchantMeFromServer()
+    ? '当前账号无补货配置修改权限，仅可查看'
+    : '网络异常，暂时无法确认修改权限，请稍后重试';
+});
 
 onShow(async () => {
   await load();
@@ -117,13 +133,16 @@ function onMerchantChange(e: unknown) {
 }
 
 function onFlagChange(key: 'photoReplenish' | 'photoStocktake' | 'useStockingList', e: unknown) {
-  if (!cfg.value) return;
+  // MA-577：保存在途时拨动只改本地 cfg，save() 成功后 cfg=saved 会把它静默回滚，
+  // 用户以为改了其实没生效；无细门权限时拨动同样只会得到 PUT 403。两者都直接忽略。
+  if (!cfg.value || saving.value || !canConfigure.value) return;
   const on = !!(e as { detail?: { value?: boolean } }).detail?.value;
   cfg.value = { ...cfg.value, [key]: on };
 }
 
 function onReplenishInputTypeChange(e: unknown) {
-  if (!cfg.value) return;
+  // MA-577：同 onFlagChange 的在途/权限守卫
+  if (!cfg.value || saving.value || !canConfigure.value) return;
   // 🔴 不能写在模板内联箭头函数里：模板表达式不支持 TS `as` 断言（vue-tsc 报
   // TS1109 Expression expected），断言必须放 script（同 onFlagChange 的写法）。
   const val = !!(e as { detail?: { value?: boolean } }).detail?.value;
@@ -131,7 +150,12 @@ function onReplenishInputTypeChange(e: unknown) {
 }
 
 async function save() {
-  if (!cfg.value) return;
+  if (!cfg.value || saving.value) return;
+  // MA-576：无细门权限直接给明确文案，不发注定 403 的 PUT
+  if (!canConfigure.value) {
+    showError(configureBlockedText.value || '无补货配置修改权限');
+    return;
+  }
   saving.value = true;
   const requestedMerchantId = merchantId.value;
   try {
@@ -188,6 +212,7 @@ async function save() {
           </view>
           <switch
             :checked="cfg.photoReplenish"
+            :disabled="saving || !canConfigure"
             color="var(--brand)"
             @change="(e) => onFlagChange('photoReplenish', e)"
           />
@@ -199,6 +224,7 @@ async function save() {
           </view>
           <switch
             :checked="cfg.photoStocktake"
+            :disabled="saving || !canConfigure"
             color="var(--brand)"
             @change="(e) => onFlagChange('photoStocktake', e)"
           />
@@ -210,6 +236,7 @@ async function save() {
           </view>
           <switch
             :checked="cfg.useStockingList"
+            :disabled="saving || !canConfigure"
             color="var(--brand)"
             @change="(e) => onFlagChange('useStockingList', e)"
           />
@@ -221,12 +248,21 @@ async function save() {
           </view>
           <switch
             :checked="cfg.replenishInputType === 'AFTER_QTY'"
+            :disabled="saving || !canConfigure"
             color="var(--brand)"
             @change="onReplenishInputTypeChange"
           />
         </view>
+        <text v-if="configureBlockedText" class="perm-hint">{{ configureBlockedText }}</text>
         <view class="actions">
-          <app-button variant="primary" block :loading="saving" label="保存" @click="save" />
+          <app-button
+            variant="primary"
+            block
+            :loading="saving"
+            :disabled="!canConfigure"
+            label="保存"
+            @click="save"
+          />
         </view>
       </view>
     </view>

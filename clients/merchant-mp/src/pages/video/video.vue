@@ -40,7 +40,7 @@
         <view class="tips">
           <text v-if="metaLine" class="meta">{{ metaLine }}</text>
           <text v-if="failedCount > 0" class="meta warn"
-            >另有 {{ failedCount }} 片录像生成或上传失败</text
+            >另有 {{ failedCount }} 片录像{{ failedReasonSuffix }}</text
           >
         </view>
       </template>
@@ -81,6 +81,18 @@ const clips = ref<OrderVideoClip[]>([]);
 const activeClip = ref(0);
 /** 生成/上传失败的片数：如实告知，不静默当「没有这段」 */
 const failedCount = ref(0);
+/**
+ * 失败片的原因。后端 reason 本身已是用户文案（「该片生成或上传失败」/「播放地址签发失败」），
+ * 原先前端按 failedCount 写死「生成或上传失败」，签发失败也被说成生成失败（MA-578）。
+ */
+const failedReasons = ref<string[]>([]);
+/** 失败原因后缀：去掉后端文案的「该片」前缀好拼「另有 N 片录像…」；无 reason 时兜底 */
+const failedReasonSuffix = computed(() => {
+  if (failedReasons.value.length) {
+    return failedReasons.value.map((r) => r.replace(/^该片/, '')).join('、');
+  }
+  return failedCount.value > 0 ? '不可播放' : '';
+});
 
 const isTaskMode = computed(() => !!taskId.value);
 const pageTitle = computed(() => (isTaskMode.value ? '补货录像' : '购物视频'));
@@ -108,6 +120,7 @@ async function loadPlaylist() {
   clips.value = [];
   activeClip.value = 0;
   failedCount.value = 0;
+  failedReasons.value = [];
   const url = isTaskMode.value
     ? MerchantEndpoints.replenishmentTaskVideos(taskId.value)
     : MerchantEndpoints.orderVideos(orderId.value);
@@ -117,16 +130,22 @@ async function loadPlaylist() {
     const playlist = await request<OrderVideoPlaylist>(url, 'GET');
     if (playlist?.source === 'JIANGYI') {
       const playable = pickPlayableClips(playlist);
-      failedCount.value = (playlist.clips ?? []).filter((c) => !c.playable).length;
+      const failed = (playlist.clips ?? []).filter((c) => !c.playable);
+      failedCount.value = failed.length;
+      failedReasons.value = Array.from(
+        new Set(failed.map((c) => String(c.reason ?? '').trim()).filter(Boolean))
+      );
       if (!playable.length) {
         errorView.value = {
           title: isTaskMode.value ? '暂无补货录像' : '暂无购物视频',
-          // 台账一条没回 ≠ 有片但坏：前者只是柜机还没回传（实测十几分钟），别写成「上传失败」骗商户报障
-          desc: isTaskMode.value
-            ? failedCount.value > 0
-              ? '本次补货录像该片生成或上传失败，可稍后重试或联系运营核对。'
-              : '柜机还没回传本次补货录像，一般十几分钟后才有，请稍后再刷新。'
-            : '本单录像该片生成或上传失败，可稍后重试或联系运营核对。',
+          // 台账一条没回 ≠ 有片但坏：前者只是柜机还没回传（实测十几分钟），别写成「上传失败」骗商户报障；
+          // 有坏片时必须按后端 reason 说明（签发失败与生成失败是两回事）
+          desc:
+            failedCount.value > 0
+              ? `${isTaskMode.value ? '本次补货录像' : '本单录像'}${failedReasonSuffix.value}，可稍后重试或联系运营核对。`
+              : isTaskMode.value
+                ? '柜机还没回传本次补货录像，一般十几分钟后才有，请稍后再刷新。'
+                : '柜机还没回传本单录像，一般十几分钟后才有，请稍后再刷新。',
           showCopy: false
         };
         return;

@@ -93,6 +93,13 @@
   margin-top: 12rpx;
   width: 100%;
 }
+.perm-hint {
+  display: block;
+  margin-top: var(--gap-sm);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  color: var(--text-subtle);
+}
 .empty {
   text-align: center;
   padding: 40rpx var(--gap-xs);

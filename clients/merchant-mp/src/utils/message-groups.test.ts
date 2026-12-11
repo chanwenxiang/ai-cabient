@@ -41,13 +41,23 @@ describe('messageDayLabel · 日期标签', () => {
   it('空日期键没有标签（页面不渲染分组标题）', () => {
     expect(messageDayLabel('', NOW)).toBe('');
   });
+
+  it('「今天/昨天」按东八区判定：UTC 设备下北京 00:30 已算新的一天', () => {
+    const shanghaiMidnight = new Date('2026-12-10T16:30:00.000Z'); // 北京 12-11 00:30
+    expect(messageDayLabel('2026-12-11', shanghaiMidnight)).toBe('今天');
+    expect(messageDayLabel('2026-12-10', shanghaiMidnight)).toBe('昨天');
+    expect(messageDayLabel('2026-11-30', shanghaiMidnight)).toBe('11月30日');
+  });
 });
 
-describe('messageDayKey · 本地日期键', () => {
-  it('按本地时区取日历日', () => {
-    const local = new Date('2026-12-05T04:00:00.000Z');
-    const want = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}`;
-    expect(messageDayKey('2026-12-05T04:00:00.000Z')).toBe(want);
+describe('messageDayKey · 东八区日期键', () => {
+  it('按东八区取日历日，不随设备时区漂移', () => {
+    // 04:00Z = 北京 12:00，两种口径同日
+    expect(messageDayKey('2026-12-05T04:00:00.000Z')).toBe('2026-12-05');
+    // 16:30Z = 北京次日 00:30：设备在 UTC 时区时本地日仍是 12-10，
+    // 而展示层 formatDateTimeMinute 已显示 12-11 —— 分组必须与展示同口径（MA-579）
+    expect(messageDayKey('2026-12-10T16:30:00.000Z')).toBe('2026-12-11');
+    expect(messageDayKey('2026-12-10T15:59:59.000Z')).toBe('2026-12-10');
   });
 
   it('缺失或无法解析的时间归入未知分组', () => {

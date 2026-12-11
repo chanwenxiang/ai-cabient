@@ -1,4 +1,5 @@
 import type { OpenApiNotificationDto } from '@aicabinet/shared-types';
+import { shanghaiDateKey } from '@aicabinet/shared-uni/format';
 
 /**
  * 消息中心「按日聚合」（MA-511 ③）。
@@ -42,13 +43,15 @@ export interface BuildMessageDayGroupsOptions {
 export const MAX_MESSAGE_BODIES = 3;
 
 const UNKNOWN_DAY_KEY = '';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
+/**
+ * 日键必须与展示层同源东八区（formatDateTimeMinute 用的就是东八区墙钟）。
+ * 曾按设备本地时区取 `getFullYear/getDate`：设备在 UTC 时，北京 00:30 的消息
+ * 展示为「次日 00:30」，却分在前一天的分组里（MA-579）。
+ */
 function dayKeyOfDate(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return shanghaiDateKey(d);
 }
 
 /** ISO 时间串 → 本地日期键；缺失或无法解析返回空串 */
@@ -62,11 +65,11 @@ export function messageDayLabel(dayKey: string, now: Date): string {
   if (!dayKey) return '';
   const [y, m, d] = dayKey.split('-').map(Number);
   if (!y || !m || !d) return '';
-  if (dayKey === dayKeyOfDate(now)) return '今天';
-  if (dayKey === dayKeyOfDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) {
-    return '昨天';
-  }
-  return y === now.getFullYear() ? `${m}月${d}日` : `${y}年${m}月${d}日`;
+  const nowKey = dayKeyOfDate(now);
+  if (dayKey === nowKey) return '今天';
+  // 中国无夏令时：减 24h 即东八区「昨天」；不能用本地 Date 构造（会带回设备时区口径）
+  if (dayKey === dayKeyOfDate(new Date(now.getTime() - DAY_MS))) return '昨天';
+  return y === Number(nowKey.slice(0, 4)) ? `${m}月${d}日` : `${y}年${m}月${d}日`;
 }
 
 function mergeKey(m: OpenApiNotificationDto): string {
