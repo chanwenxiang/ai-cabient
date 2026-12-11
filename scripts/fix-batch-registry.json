@@ -3,6 +3,20 @@
   "coverageCutoff": "9c30038b",
   "batches": [
     {
+      "commit": "5243d05b",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-606 deploy-prod.sh 自托管 runner 未注入 HOME 时兜底（修 CI Deploy 步骤 unbound variable）",
+          "files": [
+            "scripts/deploy-prod.sh"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "bb7ba55f",
       "report": "docs/module-audit/ISSUES.md",
       "totalItems": 13,
