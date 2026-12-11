@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+/**
+ * `check-admin-bundle-budget.mjs` 的负向夹具（S8③：判据改动必须同批给可执行用例）。
+ *
+ * 直接调门禁导出的 `evaluateBundles`，不读真实产物目录（门禁尾部有 main 守卫）。
+ * 覆盖：单项超限、总量超限、必需 chunk 缺失、单页路由超限、全绿。
+ *
+ *   node scripts/check-admin-bundle-budget.test.mjs
+ */
+import { evaluateBundles } from './check-admin-bundle-budget.mjs';
+
+const TAG = '[check-admin-bundle-budget.test]';
+let checks = 0;
+function assert(cond, message) {
+  checks++;
+  if (!cond) throw new Error(`${TAG} 断言失败：${message}`);
+}
+
+const BUDGETS = {
+  uiVendorKb: 1200,
+  indexKb: 138,
+  leafletKb: 220,
+  echartsVendorKb: 600,
+  routeKb: 150,
+  totalJsKb: 3540
+};
+const entry = (name, kb) => ({ name, kb });
+
+// 1) 全绿：都在额度内
+{
+  const { violations } = evaluateBundles(
+    [entry('ui-vendor-a.js', 1000), entry('index-a.js', 100), entry('WarehouseView-a.js', 140)],
+    BUDGETS
+  );
+  assert(violations.length === 0, `全绿场景不应违规：${violations.join('|')}`);
+}
+
+// 2) 入口超限 ⇒ 红（本批收口的核心判据）
+{
+  const { violations } = evaluateBundles(
+    [entry('ui-vendor-a.js', 1000), entry('index-a.js', 139)],
+    BUDGETS
+  );
+  assert(
+    violations.some((v) => v.startsWith('index index-a.js') && v.includes('> 138KB')),
+    `入口超限应判红：${violations.join('|')}`
+  );
+}
+
+// 3) 总量超限 ⇒ 红（即使每个单项都在额度内）
+{
+  const routes = Array.from({ length: 20 }, (_, i) => entry(`Route${i}-a.js`, 149.9));
+  const { violations } = evaluateBundles([entry('ui-vendor-a.js', 1200), ...routes], BUDGETS);
+  assert(
+    violations.some((v) => v.startsWith('total JS') && v.includes('> 3540KB')),
+    `总量超限应判红：${violations.join('|')}`
+  );
+  assert(
+    !violations.some((v) => v.startsWith('route ')),
+    `单项未超限不应误报路由：${violations.join('|')}`
+  );
+}
+
+// 4) 必需 chunk 缺失 ⇒ 红（产物目录塌陷不能静默绿）
+{
+  const { violations } = evaluateBundles([entry('WarehouseView-a.js', 10)], BUDGETS);
+  assert(
+    violations.some((v) => v === 'missing ui-vendor chunk') &&
+      violations.some((v) => v === 'missing index chunk'),
+    `缺失必需 chunk 应判红：${violations.join('|')}`
+  );
+}
+
+// 5) 单页路由超限 ⇒ 红（含 largest route 提示行）
+{
+  const { violations, lines } = evaluateBundles(
+    [entry('ui-vendor-a.js', 1000), entry('index-a.js', 100), entry('HugeView-a.js', 151)],
+    BUDGETS
+  );
+  assert(
+    violations.some((v) => v.startsWith('route HugeView-a.js') && v.includes('> 150KB')),
+    `路由超限应判红：${violations.join('|')}`
+  );
+  assert(
+    lines.some((l) => l.includes('OVER largest route HugeView-a.js')),
+    `超限路由不得打 OK：${lines.join('|')}`
+  );
+}
+
+console.log(`${TAG} OK：${checks} 条断言通过`);

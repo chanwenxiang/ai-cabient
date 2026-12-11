@@ -102,89 +102,112 @@ function fail(msg) {
   process.exit(1);
 }
 
-const files = readdirSync(assetsDir)
-  .filter((f) => f.endsWith('.js'))
-  .map((f) => {
-    const size = statSync(join(assetsDir, f)).size;
-    return { name: f, bytes: size, kb: kb(size) };
-  })
-  .sort((a, b) => b.bytes - a.bytes);
+/**
+ * 纯判定：已收集的 chunk 尺寸 → 违规清单 + 日志行。
+ * 抽出纯函数是为了夹具（`check-admin-bundle-budget.test.mjs`）能直接构造成员/超限场景，
+ * 不必依赖真实产物目录（S8③：判据改动必须能同批给可执行用例）。
+ *
+ * @param {{name:string, kb:number}[]} files 已按体积降序的 chunk
+ * @param {{uiVendorKb:number, indexKb:number, leafletKb:number, echartsVendorKb:number, routeKb:number, totalJsKb:number}} budgets
+ * @returns {{violations:string[], totalKb:number, biggestRoute:object|null, lines:string[]}}
+ */
+export function evaluateBundles(files, budgets) {
+  const violations = [];
+  const lines = [];
+  const byPrefix = (prefix) => files.filter((f) => f.name.startsWith(prefix));
+  const uiVendor = byPrefix('ui-vendor-');
+  const index = byPrefix('index-');
+  const leaflet = byPrefix('leaflet-');
+  const echartsVendor = byPrefix('echarts-vendor-');
+  const routes = files.filter(
+    (f) =>
+      !f.name.startsWith('ui-vendor-') &&
+      !f.name.startsWith('index-') &&
+      !f.name.startsWith('leaflet-') &&
+      !f.name.startsWith('echarts-vendor-')
+  );
+  const totalKb = files.reduce((s, f) => s + f.kb, 0);
 
-if (!files.length) fail(`no js in ${assetsDir}`);
-
-const uiVendor = files.filter((f) => f.name.startsWith('ui-vendor-'));
-const index = files.filter((f) => f.name.startsWith('index-'));
-const leaflet = files.filter((f) => f.name.startsWith('leaflet-'));
-const echartsVendor = files.filter((f) => f.name.startsWith('echarts-vendor-'));
-const routes = files.filter(
-  (f) =>
-    !f.name.startsWith('ui-vendor-') &&
-    !f.name.startsWith('index-') &&
-    !f.name.startsWith('leaflet-') &&
-    !f.name.startsWith('echarts-vendor-')
-);
-
-const totalKb = files.reduce((s, f) => s + f.kb, 0);
-const violations = [];
-
-function checkNamed(label, list, maxKb, required = true) {
-  if (!list.length) {
-    if (required) violations.push(`missing ${label} chunk`);
-    return;
-  }
-  for (const f of list) {
-    if (f.kb > maxKb) {
-      violations.push(`${label} ${f.name} = ${f.kb.toFixed(1)}KB > ${maxKb}KB`);
-    } else {
-      console.log(`  OK ${label} ${f.name} ${f.kb.toFixed(1)}KB (≤${maxKb})`);
+  function checkNamed(label, list, maxKb, required = true) {
+    if (!list.length) {
+      if (required) violations.push(`missing ${label} chunk`);
+      return;
+    }
+    for (const f of list) {
+      if (f.kb > maxKb) {
+        violations.push(`${label} ${f.name} = ${f.kb.toFixed(1)}KB > ${maxKb}KB`);
+      } else {
+        lines.push(`  OK ${label} ${f.name} ${f.kb.toFixed(1)}KB (≤${maxKb})`);
+      }
     }
   }
-}
 
-checkNamed('ui-vendor', uiVendor, BUDGET.uiVendorKb);
-checkNamed('index', index, BUDGET.indexKb);
-checkNamed('leaflet', leaflet, BUDGET.leafletKb, false);
-checkNamed('echarts-vendor', echartsVendor, BUDGET.echartsVendorKb, false);
+  checkNamed('ui-vendor', uiVendor, budgets.uiVendorKb);
+  checkNamed('index', index, budgets.indexKb);
+  checkNamed('leaflet', leaflet, budgets.leafletKb, false);
+  checkNamed('echarts-vendor', echartsVendor, budgets.echartsVendorKb, false);
 
-for (const f of routes) {
-  if (f.kb > BUDGET.routeKb) {
-    violations.push(`route ${f.name} = ${f.kb.toFixed(1)}KB > ${BUDGET.routeKb}KB`);
+  for (const f of routes) {
+    if (f.kb > budgets.routeKb) {
+      violations.push(`route ${f.name} = ${f.kb.toFixed(1)}KB > ${budgets.routeKb}KB`);
+    }
   }
+  const biggestRoute = routes[0];
+  if (biggestRoute) {
+    // 别无条件打 OK —— 超标时也打 OK 就是把判据的结论说谎（本条曾长期掩盖 EChart 513KB 违规）。
+    const over = biggestRoute.kb > budgets.routeKb;
+    lines.push(
+      `  ${over ? 'OVER' : 'OK'} largest route ${biggestRoute.name} ${biggestRoute.kb.toFixed(1)}KB (budget ≤${budgets.routeKb})`
+    );
+  }
+
+  if (totalKb > budgets.totalJsKb) {
+    violations.push(`total JS ${totalKb.toFixed(1)}KB > ${budgets.totalJsKb}KB`);
+  } else {
+    lines.push(`  OK total JS ${totalKb.toFixed(1)}KB (≤${budgets.totalJsKb})`);
+  }
+  return { violations, totalKb, biggestRoute, lines };
 }
-const biggestRoute = routes[0];
-if (biggestRoute) {
-  // 别无条件打 OK —— 超标时也打 OK 就是把判据的结论说谎（本条曾长期掩盖 EChart 513KB 违规）。
-  const over = biggestRoute.kb > BUDGET.routeKb;
-  console.log(
-    `  ${over ? 'OVER' : 'OK'} largest route ${biggestRoute.name} ${biggestRoute.kb.toFixed(1)}KB (budget ≤${BUDGET.routeKb})`
+
+function run() {
+  const files = readdirSync(assetsDir)
+    .filter((f) => f.endsWith('.js'))
+    .map((f) => {
+      const size = statSync(join(assetsDir, f)).size;
+      return { name: f, bytes: size, kb: kb(size) };
+    })
+    .sort((a, b) => b.bytes - a.bytes);
+
+  if (!files.length) fail(`no js in ${assetsDir}`);
+
+  const { violations, totalKb, lines } = evaluateBundles(files, BUDGET);
+  for (const line of lines) console.log(line);
+
+  mkdirSync(join(root, 'target'), { recursive: true });
+  writeFileSync(
+    join(root, 'target', 'admin-bundle-budget.json'),
+    JSON.stringify(
+      {
+        budgets: BUDGET,
+        totalJsKb: Number(totalKb.toFixed(2)),
+        top: files.slice(0, 15).map((f) => ({ name: f.name, kb: Number(f.kb.toFixed(2)) })),
+        violations
+      },
+      null,
+      2
+    )
   );
+
+  if (violations.length) {
+    console.error('[check-admin-bundle] FAILED:');
+    for (const v of violations) console.error(`  - ${v}`);
+    process.exit(1);
+  }
+
+  console.log('[check-admin-bundle] OK');
 }
 
-if (totalKb > BUDGET.totalJsKb) {
-  violations.push(`total JS ${totalKb.toFixed(1)}KB > ${BUDGET.totalJsKb}KB`);
-} else {
-  console.log(`  OK total JS ${totalKb.toFixed(1)}KB (≤${BUDGET.totalJsKb})`);
+// 仅在直接执行时跑主链：被夹具 import 时不得读真实产物目录
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run();
 }
-
-mkdirSync(join(root, 'target'), { recursive: true });
-writeFileSync(
-  join(root, 'target', 'admin-bundle-budget.json'),
-  JSON.stringify(
-    {
-      budgets: BUDGET,
-      totalJsKb: Number(totalKb.toFixed(2)),
-      top: files.slice(0, 15).map((f) => ({ name: f.name, kb: Number(f.kb.toFixed(2)) })),
-      violations
-    },
-    null,
-    2
-  )
-);
-
-if (violations.length) {
-  console.error('[check-admin-bundle] FAILED:');
-  for (const v of violations) console.error(`  - ${v}`);
-  process.exit(1);
-}
-
-console.log('[check-admin-bundle] OK');
