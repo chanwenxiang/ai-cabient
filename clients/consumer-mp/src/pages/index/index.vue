@@ -144,8 +144,8 @@
             :key="p.skuId"
             class="product-cell"
             :class="{ selected: (selected[p.skuId] || 0) > 0 }"
-            role="button"
-            :aria-label="`选择 ${p.skuName}`"
+            :role="productCellInteractive ? 'button' : undefined"
+            :aria-label="productCellInteractive ? `选择 ${p.skuName}` : undefined"
             :data-sku-id="p.skuId"
             @click="onProductCellTap"
           >
@@ -282,7 +282,6 @@
         :session-active="sessionActive"
         :can-reopen="canReopen"
         :opening="opening"
-        :poll-refreshing="pollRefreshing"
         :cart-badge-text="cartBadgeText"
         :shopping-cart-label="shoppingCartLabel"
         :shopping-cart-amount="shoppingCartAmount"
@@ -293,8 +292,6 @@
         :state-tone="stateTone"
         @open-cart="openCartSheet"
         @clear-cart="clearSelectedCart"
-        @refresh="refreshSessionNow"
-        @need-help="onLiveNeedHelp"
         @reopen="reopenShop"
       />
     </view>
@@ -484,7 +481,7 @@ import {
 } from '@/utils/consumer-api';
 import { parseCabinetScan, parseLaunchOptions } from '@aicabinet/shared-uni/qrcode';
 import { applyTabBarSkin } from '@/utils/tabbar-skin';
-import { safeMakePhoneCall, safeScanCode } from '@aicabinet/shared-uni/safe-uni-call';
+import { safeScanCodeWithReason, scanCodeErrorMessage } from '@aicabinet/shared-uni/safe-uni-call';
 import {
   getBelowCapsulePadPx,
   getCapsuleRightGutterPx,
@@ -537,8 +534,8 @@ import { resolveMockEnabled } from '@/utils/runtime-flags';
 import {
   adBannerEnabled,
   couponEntryEnabled,
-  productDetailEnabled,
-  seedConsumerFlags
+  loadConsumerFlags,
+  productDetailEnabled
 } from '@/utils/feature-flags';
 import {
   isPayReady,
@@ -551,7 +548,7 @@ import { isSafeCampaignPath, openCampaignPath } from '@/utils/campaign-path';
 import { consumerDisputeReviewCopy } from '@/utils/dispute-copy';
 import { resolveSessionBill } from '@/utils/session-bill';
 import { refreshMineTabBadge } from '@/utils/tab-badge';
-import { createPopupSeenStore } from '@/utils/popup-seen';
+import { createPopupSeenStore, todayKey } from '@/utils/popup-seen';
 import {
   delay,
   showBillToast,
@@ -562,7 +559,8 @@ import {
   requestOrderSubscribe,
   showSubscribeFeedback,
   readSubscribeAck,
-  markSubscribeAck
+  markSubscribeAck,
+  showLongError
 } from '@/utils/notify';
 import { useHomeCatalog } from '@/composables/use-home-catalog';
 import { useSessionPoll } from '@/composables/use-session-poll';
@@ -729,8 +727,6 @@ function clearReviewSession() {
 
 const reviewTicket = ref<DisputeTicketDto | null>(null);
 const reviewCopy = computed(() => consumerDisputeReviewCopy(reviewTicket.value));
-// 2026-10-27 用户拍板：客服电话不写死，consumer.service_phone 配置下发（未配置=文案不提电话）
-const servicePhone = ref('');
 const subscribeTmplId = ref('');
 /**
  * 首页券包入口（扩展功能 `consumer.coupon_entry.enabled`）。
@@ -764,11 +760,7 @@ const popupSeen = createPopupSeenStore(POPUP_SEEN_PREFIX);
 
 let popupChecked = false;
 
-/** 本地日期键（不补零）；与 utils/popup-seen 内部写入的口径一致 */
-function todayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-}
+// MA-579：日期键统一由 utils/popup-seen 的 todayKey 提供（东八区，且与写入侧同一份实现）
 
 async function maybeShowBeforeOpenPopup() {
   if (popupChecked || !showLanding.value || showPrivacy.value) return;
@@ -900,8 +892,22 @@ let isMpWeixin = false;
 isMpWeixin = true;
 // #endif
 
-/** 入口渠道收口用的平台口径（见 utils/account 的 resolveEntryChannelForUi） */
-const uiPlatform: 'weixin' | 'other' = isMpWeixin ? 'weixin' : 'other';
+/** 仅支付宝小程序：入口渠道收口用（2026-12-10 F3：本端无微信支付分，WECHAT 需归一为 ALIPAY）。 */
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+
+/**
+ * 入口渠道收口用的平台口径（见 utils/account 的 resolveEntryChannelForUi）。
+ * 🔴 必须按编译期常量分三档：微信端把 ALIPAY→WECHAT，支付宝端把 WECHAT→ALIPAY，
+ * H5 等 `other` 保持原样（两端小程序各自没有对方渠道的签约/扣款能力）。
+ */
+const uiPlatform: 'weixin' | 'alipay' | 'other' = isMpWeixin
+  ? 'weixin'
+  : isMpAlipay
+    ? 'alipay'
+    : 'other';
 
 /**
  * 商品图大图预览（2026-10-14 审计补齐：争议/补货凭证早有 previewImage，卖的商品反而没有）。
@@ -1248,6 +1254,8 @@ onShow(async () => {
   if (isConsumerLoggedIn()) {
     // tabBar「我的」未读角标：进首页即同步（mine 页 onShow 还会再刷）
     void refreshMineTabBadge();
+    // 🔴 2026-12-10 P2：从微信支付分授权页返回时抽屉必须重拉账户（见 refreshPrepAccount）
+    if (showPrepDrawer.value) void refreshPrepAccount();
     await onAuthenticatedShow();
   }
   if (seq !== showSeq) return;
@@ -1368,6 +1376,12 @@ function applyDeviceAvailability(
 function markOpenFailed(cabinetId: string) {
   scanned.value = false;
   deviceId.value = '';
+  // 🔴 2026-12-10 P3：回到落地页时把上一台柜机的目录清掉——否则下一次开门若商品接口失败，
+  // 购物页会先渲染出**上一台柜机**的价目（applyProductsResult 失败分支已清，但设备状态/名称仍残留）。
+  deviceName.value = '';
+  deviceStatusText.value = '';
+  products.value = [];
+  resetCatalogFilter();
   lastFailedDeviceId.value = cabinetId;
   lastFailedChannel.value = entryChannel.value;
 }
@@ -1699,52 +1713,20 @@ function goMine() {
   uni.switchTab({ url: '/pages/mine/mine' });
 }
 
-async function contactOps() {
-  await showConfirm({
-    title: '联系运营',
-    content: `请联系客服 ${servicePhone.value}，并提供审核编号：` + reviewSessionId.value,
-    showCancel: false,
-    confirmText: '我知道了'
-  });
-}
-
-/** live 模式：硬件关门驱动结算；提供刷新与客服兜底，避免卡在「请关门」。 */
-async function onLiveNeedHelp() {
-  const refresh = await showConfirm({
-    title: '关门后未出账单？',
-    content: `请确认柜门已关好。点「刷新状态」查看结算进度；仍无结果可联系客服 ${servicePhone.value}，或到「订单」页查看。`,
-    confirmText: '刷新状态',
-    cancelText: '联系客服'
-  });
-  if (refresh) {
-    await refreshSessionNow();
-    return;
-  }
-  const phone = String(servicePhone.value || '').replace(/[^\d+]/g, '');
-  if (!phone) {
-    showError('暂无客服电话，请到帮助页查看');
-    return;
-  }
-  if (!safeMakePhoneCall(phone)) {
-    showError(`请拨打 ${servicePhone.value}`);
-  }
-}
-
+/**
+ * 2026-12-10 §22 P3：原先这里还有 `_contactOps` 与 `onLiveNeedHelp` 两个函数 ——
+ * 后者只挂在 HomeCartBar 的 `@need-help` 上，而该组件从不 emit（§3 拍板「不恢复 live 求助/刷新入口」），
+ * 前者零调用方 ⇒ 均为死代码，已连同 `servicePhone` ref 与 `safeMakePhoneCall` 导入一并删除。
+ */
 async function loadConsumerConfig() {
-  try {
-    const cfg = await consumerApi.consumerPublicConfig();
-    // 顺手把公开配置喂给扩展功能开关缓存，免得为了读开关再发一次同样的请求。
-    seedConsumerFlags(cfg);
-    const phone = cfg?.servicePhone || cfg?.['consumer.service_phone'];
-    if (phone) servicePhone.value = phone;
-    subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
-    mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
-    couponEntryVisible.value = couponEntryEnabled();
-    detailVisible.value = productDetailEnabled();
-    adBannerVisible.value = adBannerEnabled();
-  } catch {
-    /* 使用默认客服电话 */
-  }
+  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 进程内缓存（命中即零请求；失败回空表 ⇒
+  // 开关全关 fail-closed；缓存由 loadConsumerFlags 自己填，不再需要 seedConsumerFlags）
+  const cfg = await loadConsumerFlags();
+  subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
+  mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
+  couponEntryVisible.value = couponEntryEnabled();
+  detailVisible.value = productDetailEnabled();
+  adBannerVisible.value = adBannerEnabled();
 }
 
 async function refreshReviewState() {
@@ -1803,8 +1785,12 @@ function ensureCanOpenDoor(): Promise<boolean> {
       //   旧条件 `acc.verified && payReady(acc)` 会让「未实名但免密就绪」的用户
       //   掉进开通抽屉死局——抽屉内部只判 payReady ⇒ ✓ 态藏掉全部按钮且不自动关闭
       //   （2026-10-20 真机实证：✓ 圆圈被当成按钮点，毫无反应）。
-      if (acc.operator || payReady(acc)) return true;
+      // 🔴 2026-12-10 P2：prepAccount 必须**无条件**赋值。原实现只在「未就绪」分支赋值，
+      // 已开通免密的用户直接 return ⇒ 商品页的支付分标签（showPayScoreTag）与购物车
+      // 支付方式文案（cartPayChannelText）永远拿到 null，退回「账户余额」，
+      // 用户看不到自己已开通的先享后付。
       prepAccount.value = acc;
+      if (acc.operator || payReady(acc)) return true;
       showPrepDrawer.value = true;
       return new Promise<boolean>((resolve) => {
         prepResolve = resolve;
@@ -1814,6 +1800,21 @@ function ensureCanOpenDoor(): Promise<boolean> {
       showError(formatError(e) || '账户信息加载失败');
       return false;
     });
+}
+
+/**
+ * 抽屉可见时重拉账户（失败保留上一次结果：不能把抽屉打回「未就绪」）。
+ *
+ * 🔴 2026-12-10 P2：用户从微信支付分授权页（`wx.openBusinessView`）返回时页面 onShow 触发，
+ * 此时必须重拉 —— 抽屉自己只在拉起授权页后短轮询，页面侧再刷一次作双保险；
+ * prepAccount 变更会经 props 同步进抽屉。
+ */
+async function refreshPrepAccount() {
+  try {
+    prepAccount.value = await consumerApi.account();
+  } catch {
+    /* keep last */
+  }
 }
 
 function onPrepDone(channel?: EntryChannel | null) {
@@ -1829,17 +1830,54 @@ function onPrepCancel() {
   prepResolve = null;
 }
 
+/**
+ * 相机权限被拒时给一条能自救的路径（去设置页开权限 / 改手动输入），
+ * 而不是只弹一句「扫码失败」。
+ *
+ * 🔴 2026-12-10 P2：原实现用 `safeScanCode()`，它把 cancel / denied / failed / unsupported
+ * 全部压成 `null` ⇒ 相机权限被拒与用户主动取消长得一模一样，用户无从下手。
+ * 口径与 `showSubscribeRejectGuide` 同族：有 `uni.openSetting` 才弹「去设置」。
+ */
+async function guideCameraPermission() {
+  if (typeof uni.openSetting !== 'function') {
+    showError(scanCodeErrorMessage({ result: null, status: 'denied' }));
+    showManual.value = true;
+    return;
+  }
+  const go = await showConfirm({
+    title: '需要相机权限',
+    content: '扫码开门需要使用相机，请在小程序设置中允许后重试。',
+    confirmText: '去设置',
+    cancelText: '手动输入'
+  });
+  if (!go) {
+    showManual.value = true;
+    return;
+  }
+  try {
+    uni.openSetting({ fail: () => showError('打开设置失败，请手动输入柜机编号') });
+  } catch {
+    showError('打开设置失败，请手动输入柜机编号');
+    showManual.value = true;
+  }
+}
+
 async function onScan() {
   requestOpenSubscribe();
-  // C9：H5 无扫码实现，降级手动输入
-  const raw = (await safeScanCode())?.trim() || '';
+  // C9：H5 无扫码实现，降级手动输入；其余平台必须保留失败原因（取消 / 拒权 / 失败 / 不支持）
+  const outcome = await safeScanCodeWithReason();
+  const raw = outcome.result?.trim() || '';
   if (!raw) {
-    if (isH5.value) {
+    if (isH5.value || outcome.status === 'unsupported') {
       showManual.value = true;
-      showError('浏览器请手动输入柜机编号');
+      showError(isH5.value ? '浏览器请手动输入柜机编号' : scanCodeErrorMessage(outcome));
       return;
     }
-    showError('扫码取消或失败，请重试或手动输入柜机编号');
+    if (outcome.status === 'denied') {
+      await guideCameraPermission();
+      return;
+    }
+    showError(scanCodeErrorMessage(outcome));
     return;
   }
   const parsed = parseCabinetScan(raw);
@@ -2024,6 +2062,18 @@ async function showDeviceCatalog(id: string) {
     uni.setStorageSync('last_device_id', cabinetId);
     uni.setStorageSync('last_device_name', deviceName.value);
   } catch (e) {
+    // 🔴 2026-12-10 P3：失败必须**回退落地页**。原实现只 toast 报错，
+    // 但此时 scanned/deviceId 已置位 ⇒ 页面停在购物页空态，且 30s 设备轮询继续打这台柜机。
+    // 会话进行中不回退（那属于另一条链路，由轮询 / 错误卡收口）。
+    if (!sessionActive.value && !opening.value && !enteringFlow.value) {
+      scanned.value = false;
+      deviceId.value = '';
+      deviceName.value = '';
+      deviceStatusText.value = '';
+      products.value = [];
+      resetCatalogFilter();
+      stopDevicePoll();
+    }
     showError(formatError(e));
   } finally {
     productsLoading.value = false;
@@ -2072,8 +2122,10 @@ async function cancelOpening() {
 }
 
 function goReport() {
+  // 2026-12-10 §22 轻微：柜号为空时不再带空的 deviceId= 参数
+  const id = deviceId.value || '';
   uni.navigateTo({
-    url: `/pages/report/report?deviceId=${encodeURIComponent(deviceId.value || '')}`
+    url: id ? `/pages/report/report?deviceId=${encodeURIComponent(id)}` : '/pages/report/report'
   });
 }
 
@@ -2142,8 +2194,20 @@ function canAddProduct(p: DeviceProduct) {
   return selectedQty(p) < stockOf(p);
 }
 
+/**
+ * 商品卡是否可点（2026-12-10 P3）。
+ *
+ * 🔴 只有 **mock 演示态**才有步进器：live 态点选不改变任何可见状态（步进器被
+ * `mockEnabled` 藏掉、底部购物车走 liveCart），原先商品卡仍带 `role="button"` 与
+ * 「选择 X」读屏名 ⇒ 用户与读屏都被告知「可点」，点了却毫无反馈。
+ * 现按可点性收口：不可点时不给 role/aria-label，加购也直接短路（不留隐形状态）。
+ */
+const productCellInteractive = computed(
+  () => sessionActive.value && state.value === 'SHOPPING' && mockEnabled.value
+);
+
 function addProduct(p: DeviceProduct) {
-  if (!sessionActive.value) return;
+  if (!productCellInteractive.value) return;
   const max = stockOf(p);
   const cur = selected.value[p.skuId] || 0;
   if (max <= 0) {
@@ -2158,6 +2222,7 @@ function addProduct(p: DeviceProduct) {
 }
 
 function removeProduct(p: DeviceProduct) {
+  if (!productCellInteractive.value) return;
   const next = Math.max(0, (selected.value[p.skuId] || 0) - 1);
   selected.value = { ...selected.value, [p.skuId]: next };
 }
@@ -2317,7 +2382,7 @@ async function closeDoorDemo() {
     startPoll();
     showSuccess('已关门，结算中…');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '关门失败，请重试');
+    showLongError(e, '关门失败，请重试');
   } finally {
     closingDoor.value = false;
   }
@@ -2373,6 +2438,11 @@ async function finishSession(sessionState: string, sid: string) {
       // R4-C2：带上订单状态 —— 待补缴单不报「已扣款」
       showBillToast(totalCents, pendingOrderStatus);
       await delay(1200);
+      // 2026-12-10 §22 轻微：1.2s 内用户可能已离开本页（去订单 / 我的）—— 那时不该再把当前页
+      // 替换成结果页；只在仍停在首页时跳转。
+      const pages = getCurrentPages();
+      const cur = pages[pages.length - 1] as { route?: string } | undefined;
+      if (cur?.route && !cur.route.includes('pages/index/index')) return;
       uni.redirectTo({ url: `/pages/result/result?sessionId=${encodeURIComponent(sid)}` });
       return;
     }
@@ -2581,11 +2651,11 @@ function stopDevicePoll() {
   overflow: hidden;
   /* 2026-12-08 用户反馈「背景太白」+ 竞品对标（CB-018）：品牌浅色衬底，
      商品卡白底自背景浮出；is-landing 态由下方规则覆盖为深色。 */
-  background: var(--brand-soft, #f0fdfa);
+  background: var(--brand-soft);
   position: relative;
 }
 .page-root.is-landing {
-  background: var(--brand-deep, #115e59);
+  background: var(--brand-deep);
 }
 .landing-host {
   flex: 1;
@@ -2616,7 +2686,7 @@ function stopDevicePoll() {
   flex-shrink: 0;
   /* 2026-10-22：直接用品牌青绿——--nav-bar-bg 是其他页 AppNavBar 的提亮白底，
      借用过来会把这里的白字顶栏衬成白底白字（真机截图实锤「顶部没内容」） */
-  background: var(--brand, #0d9488);
+  background: var(--brand);
 }
 .shop-nav-row {
   position: relative;
@@ -2640,7 +2710,7 @@ function stopDevicePoll() {
 }
 .shop-nav-status {
   font-size: 20rpx;
-  color: var(--white, #fff);
+  color: var(--white);
   opacity: 0.78;
   line-height: 1.15;
   overflow: hidden;
@@ -2653,7 +2723,7 @@ function stopDevicePoll() {
   max-width: 100%;
   font-size: 30rpx;
   font-weight: 600;
-  color: var(--white, #fff);
+  color: var(--white);
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2661,11 +2731,11 @@ function stopDevicePoll() {
   text-align: center;
 }
 .shopping-banner {
-  margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
-  padding: 22rpx var(--page-gutter, var(--gap-md));
-  border-radius: var(--radius-card, 24rpx);
-  background: linear-gradient(135deg, var(--brand-soft, #f0fdfa), var(--brand-soft, #f0fdfa));
-  border: 1rpx solid var(--brand-mist, #ccfbf1);
+  margin: 12rpx var(--page-gutter) 0;
+  padding: 22rpx var(--page-gutter);
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, var(--brand-soft), var(--brand-soft));
+  border: 1rpx solid var(--brand-mist);
 }
 .shopping-banner.wait {
   background: #f9f1eb;
@@ -2675,17 +2745,17 @@ function stopDevicePoll() {
   display: block;
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--brand-deep, #115e59);
+  color: var(--brand-deep);
   text-align: center;
 }
 .shopping-banner.wait .shopping-banner-title {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .shopping-banner-sub {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-caption);
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   line-height: 1.4;
   text-align: center;
 }
@@ -2697,14 +2767,14 @@ function stopDevicePoll() {
   padding: 18rpx 20rpx;
   background: #f9f1eb;
   border: 1rpx solid #eacfba;
-  border-radius: var(--radius-control, 12rpx);
+  border-radius: var(--radius-control);
   font-size: var(--font-size-caption);
-  color: var(--warning, #b45309);
+  color: var(--warning);
   line-height: 1.4;
 }
 
 .catalog-tools {
-  padding: 0 var(--page-gutter, var(--gap-md)) 4rpx;
+  padding: 0 var(--page-gutter) 4rpx;
 }
 .search-box {
   position: relative;
@@ -2713,7 +2783,7 @@ function stopDevicePoll() {
   height: 64rpx;
   padding: 0 28rpx;
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border: 1rpx solid var(--color-border);
   box-shadow: 0 4rpx 16rpx rgba(13, 148, 136, 0.06);
 }
@@ -2729,7 +2799,7 @@ function stopDevicePoll() {
   border: none;
   padding: 0;
   font-size: var(--font-size-body);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .search-placeholder {
   color: var(--text-subtle);
@@ -2765,8 +2835,8 @@ function stopDevicePoll() {
   padding: 0 22rpx;
   margin-right: 12rpx;
   border-radius: var(--radius-card);
-  background: var(--color-border-subtle, #f1f5f9);
-  color: var(--text-muted, #475569);
+  background: var(--color-border-subtle);
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
   font-weight: 600;
   flex-shrink: 0;
@@ -2774,18 +2844,11 @@ function stopDevicePoll() {
   position: relative;
 }
 
+/* 2026-12-10 §22 轻微：原先这里连着声明了两份等价的 ::after（后者覆盖前者），已去重 */
 .category-chip::after {
   content: '';
   position: absolute;
   inset: -18rpx 0;
-}
-.category-chip::after {
-  content: '';
-  position: absolute;
-  top: -18rpx;
-  bottom: -18rpx;
-  left: 0;
-  right: 0;
 }
 .category-chip.active {
   background: var(--brand);
@@ -2813,7 +2876,7 @@ function stopDevicePoll() {
 }
 .catalog-empty .empty-link {
   font-size: var(--font-size-body);
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-weight: 650;
 }
 
@@ -2829,21 +2892,21 @@ function stopDevicePoll() {
   align-items: center;
   justify-content: center;
   gap: 4rpx;
-  padding: 10rpx var(--page-gutter, var(--gap-md)) 12rpx;
+  padding: 10rpx var(--page-gutter) 12rpx;
 }
 .support-link {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #5f6b66);
+  color: var(--text-muted);
   line-height: 1.4;
   /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉 */
-  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
+  padding: var(--gap-xs) var(--page-gutter);
 }
 .support-link:active {
   opacity: 0.6;
 }
 .support-sep {
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #9aa5a0);
+  color: var(--text-subtle);
 }
 
 .product-grid {
@@ -2870,7 +2933,7 @@ function stopDevicePoll() {
 .product-cell-inner {
   flex: 1;
   min-width: 0;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-control);
   padding: 12rpx 12rpx 14rpx;
   box-sizing: border-box;
@@ -2925,7 +2988,7 @@ function stopDevicePoll() {
   height: 64rpx;
   border-radius: var(--radius-panel);
   background: rgba(255, 255, 255, 0.72);
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-size: var(--font-size-md);
   font-weight: 800;
   line-height: 64rpx;
@@ -2939,7 +3002,7 @@ function stopDevicePoll() {
   height: 32rpx;
   padding: 0 var(--gap-xs);
   border-radius: var(--radius-panel);
-  background: var(--brand-wx, #048746);
+  background: var(--brand-wx);
   color: var(--white);
   font-size: var(--font-size-xs);
   font-weight: 700;
@@ -2962,7 +3025,7 @@ function stopDevicePoll() {
 }
 .product-spec {
   font-size: var(--font-size-xs);
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   line-height: 1.2;
   margin-top: 2rpx;
   text-align: center;
@@ -2983,7 +3046,7 @@ function stopDevicePoll() {
 }
 .product-price {
   font-size: var(--font-size-body);
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-weight: 700;
 }
 /*
@@ -3007,8 +3070,8 @@ function stopDevicePoll() {
   margin: 6rpx auto 0;
   padding: 2rpx 14rpx;
   border-radius: 999rpx;
-  background: var(--color-border-subtle, #f1f5f9);
-  color: var(--text-muted, #475569);
+  background: var(--color-border-subtle);
+  color: var(--text-muted);
   font-size: 20rpx;
   line-height: 1.6;
   /* 热区扩展：视觉不变，触控 ≥88rpx */
@@ -3025,8 +3088,8 @@ function stopDevicePoll() {
   justify-content: center;
   height: 320rpx;
   margin: var(--gap-sm) 0;
-  border-radius: var(--radius-card, 12rpx);
-  background: var(--page-bg, #ededed);
+  border-radius: var(--radius-card);
+  background: var(--page-bg);
   overflow: hidden;
 }
 .detail-img {
@@ -3053,8 +3116,8 @@ function stopDevicePoll() {
   width: 100%;
   max-width: 560rpx;
   padding: 28rpx var(--gap-md) var(--gap-md);
-  border-radius: var(--radius-card, 24rpx);
-  background: var(--brand-deep, #115e59);
+  border-radius: var(--radius-card);
+  background: var(--brand-deep);
   border: 1rpx solid var(--on-deep-border-soft);
   box-sizing: border-box;
 }
@@ -3062,7 +3125,7 @@ function stopDevicePoll() {
   display: block;
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--white, #ffffff);
+  color: var(--white);
   text-align: center;
 }
 /*
@@ -3082,8 +3145,8 @@ function stopDevicePoll() {
   min-width: 0;
   padding: 18rpx var(--gap-sm);
   border-radius: var(--radius-pill);
-  background: var(--brand-ink, #043f32);
-  color: var(--white, #ffffff);
+  background: var(--brand-ink, #0f3f3c);
+  color: var(--white);
   font-size: var(--font-size-body);
   line-height: 1.2;
   text-align: center;
@@ -3096,8 +3159,8 @@ function stopDevicePoll() {
   padding: 18rpx var(--gap-sm);
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--brand, #0d9488);
-  color: var(--white, #ffffff);
+  background: var(--brand);
+  color: var(--white);
   font-size: var(--font-size-body);
   line-height: 1.2;
   text-align: center;
@@ -3107,7 +3170,7 @@ function stopDevicePoll() {
 }
 .detail-mark {
   font-size: 96rpx;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted);
 }
 .detail-row {
   display: flex;
@@ -3118,7 +3181,7 @@ function stopDevicePoll() {
   color: var(--on-deep-text-78);
 }
 .detail-v {
-  color: var(--white, #ffffff);
+  color: var(--white);
 }
 .detail-desc {
   display: block;
@@ -3158,9 +3221,9 @@ function stopDevicePoll() {
   border: 1.5rpx solid var(--text-subtle);
 }
 .stepper-btn.plus {
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   color: var(--white);
-  border: 1rpx solid var(--brand, #0d9488);
+  border: 1rpx solid var(--brand);
 }
 .stepper-btn.plus.disabled {
   opacity: 0.35;
@@ -3188,7 +3251,7 @@ function stopDevicePoll() {
 }
 .settlement-review-card.tone-success {
   border-color: var(--brand-mist);
-  background: linear-gradient(135deg, var(--brand-soft, #f0fdfa), var(--brand-soft, #f0fdfa));
+  background: linear-gradient(135deg, var(--brand-soft), var(--brand-soft));
 }
 .settlement-review-card.tone-wait {
   border-color: #eacfba;
@@ -3206,15 +3269,15 @@ function stopDevicePoll() {
   justify-content: center;
   border-radius: 50%;
   color: var(--white);
-  background: var(--accent-orange, #c2410c);
+  background: var(--accent-orange);
   font-weight: 800;
   font-size: var(--font-size-caption);
 }
 .review-icon.tone-wait {
-  background: var(--brand, #0d9488);
+  background: var(--brand);
 }
 .review-icon.tone-success {
-  background: var(--brand, #0d9488);
+  background: var(--brand);
 }
 .review-icon.tone-warn {
   background: var(--color-danger);
@@ -3228,7 +3291,7 @@ function stopDevicePoll() {
   display: block;
 }
 .review-title {
-  color: var(--accent-orange, #9a3412);
+  color: var(--accent-orange);
   font-size: var(--font-size-body);
   font-weight: 750;
 }
@@ -3246,7 +3309,7 @@ function stopDevicePoll() {
   margin-top: 15rpx;
 }
 .review-link {
-  color: var(--accent-orange, #c2410c);
+  color: var(--accent-orange);
   font-size: var(--font-size-caption);
   font-weight: 600;
   line-height: 1.3;
@@ -3259,7 +3322,7 @@ function stopDevicePoll() {
   inset: -18rpx -12rpx;
 }
 .review-link.primary {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .review-link.subtle {
   color: var(--text-subtle);
@@ -3271,11 +3334,7 @@ function stopDevicePoll() {
   z-index: 100;
   /* 2026-11-09 用户真机反馈「开门失败弹窗白底」：旧 wait/error 用 *-soft 近白底，
      改与落地页同系深色底，色调靠 spinner/文案accent 区分 */
-  background: radial-gradient(
-    circle at 50% 35%,
-    var(--brand-deep, #115e59),
-    var(--brand-ink, #043f32) 75%
-  );
+  background: radial-gradient(circle at 50% 35%, var(--brand-deep), var(--brand-ink, #0f3f3c) 75%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3284,7 +3343,7 @@ function stopDevicePoll() {
   box-sizing: border-box;
 }
 .flow-overlay.wait .flow-spinner {
-  border-top-color: var(--warning, #f59e0b);
+  border-top-color: var(--warning);
 }
 .flow-overlay.error .flow-spinner {
   border-top-color: #f87171;
@@ -3316,7 +3375,7 @@ function stopDevicePoll() {
 .flow-title {
   font-size: var(--font-size-h1);
   font-weight: 700;
-  color: var(--white, #ffffff);
+  color: var(--white);
   text-align: center;
 }
 .flow-hint {
@@ -3350,7 +3409,7 @@ function stopDevicePoll() {
   line-height: 1.2;
   border-radius: var(--radius-card);
   background: var(--on-deep-fill);
-  color: var(--white, #ffffff);
+  color: var(--white);
   font-size: var(--font-size-body);
   display: flex;
   align-items: center;
@@ -3382,7 +3441,7 @@ function stopDevicePoll() {
 }
 .product-activity-tag {
   padding: 2rpx 10rpx;
-  border-radius: var(--radius-pill, 999rpx);
+  border-radius: var(--radius-pill);
   background: #fef3c7;
   color: #b45309;
   font-size: var(--font-size-xs);
@@ -3391,7 +3450,7 @@ function stopDevicePoll() {
 }
 .product-origin-price {
   font-size: var(--font-size-xs);
-  color: var(--text-subtle, #9ca3af);
+  color: var(--text-subtle);
   text-decoration: line-through;
   white-space: nowrap;
 }
@@ -3412,9 +3471,9 @@ function stopDevicePoll() {
   position: relative;
   width: 100%;
   max-width: 640rpx;
-  border-radius: var(--radius-card, 24rpx);
+  border-radius: var(--radius-card);
   overflow: hidden;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .promo-popup-img {
   display: block;

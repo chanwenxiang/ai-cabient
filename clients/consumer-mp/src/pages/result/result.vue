@@ -142,6 +142,15 @@
       </view>
 
       <view class="footer-actions">
+        <!-- 🔴 2026-12-10 P2：待支付单在本页给主按钮「去支付」（原先只有返回本柜/查看订单/帮助，
+             而 toast 已提示「待支付 ¥x」⇒ 用户找不到付款入口）。补缴口径与订单详情页同源。 -->
+        <app-button
+          v-if="canPayNow"
+          :loading="paying"
+          :disabled="paying"
+          :label="paying ? '支付中…' : '去支付'"
+          @click="onPayNow"
+        />
         <app-button label="返回本柜" @click="continueShop" />
         <app-button variant="ghost" label="查看订单" @click="goOrders" />
         <!-- 账单通知订阅（2026-10-24 审计留置②收口）：requestSubscribeMessage 必须在
@@ -247,6 +256,8 @@ import {
 import { computed, ref } from 'vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, type MarketingPopup } from '@/utils/consumer-api';
+import { loadConsumerFlags } from '@/utils/feature-flags';
+import { secureRandomToken } from '@/utils/secure-id';
 import { absoluteImageUrl } from '@/utils/product-thumb';
 import { isSafeCampaignPath, openCampaignPath } from '@/utils/campaign-path';
 import { fmtMoney, formatDateTimeMinute, orderStatusLabel } from '@aicabinet/shared-uni/format';
@@ -271,7 +282,7 @@ import {
   validateAppealForm
 } from '@/utils/order-appeal';
 import { consumerAppealErrorMessage } from '@/utils/dispute-copy';
-import { createPopupSeenStore } from '@/utils/popup-seen';
+import { createPopupSeenStore, todayKey } from '@/utils/popup-seen';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import {
   pickAndUploadEvidence,
@@ -280,6 +291,7 @@ import {
   type LocalEvidence
 } from '@/utils/dispute-evidence';
 import OrderAppealSheet from '@/components/order-appeal-sheet.vue';
+import { useOrderPay } from '@/composables/use-order-pay';
 
 const loading = ref(true);
 const error = ref('');
@@ -313,10 +325,7 @@ const POPUP_SEEN_PREFIX = 'promoPopupAfterCloseSeen:';
 const popupSeen = createPopupSeenStore(POPUP_SEEN_PREFIX);
 let popupChecked = false;
 
-function todayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-}
+// MA-579：日期键统一由 utils/popup-seen 的 todayKey 提供（东八区，且与写入侧同一份实现）
 
 async function maybeShowAfterClosePopup(device?: string) {
   if (popupChecked) return;
@@ -410,6 +419,18 @@ const canRefundNow = computed(() =>
   })
 );
 
+/**
+ * 待支付单可补缴（PENDING = 结算单待支付，UNPAID = 另一类应付单；与订单详情页同判据）。
+ */
+const { paying, payNow } = useOrderPay();
+const canPayNow = computed(() => {
+  const s = String(order.value?.status || '').toUpperCase();
+  return (s === 'PENDING' || s === 'UNPAID') && !!order.value?.orderId;
+});
+function onPayNow() {
+  void payNow(String(order.value?.orderId || ''), { onPaid: () => refreshQuietly() });
+}
+
 const payChannelText = computed(() => {
   const ch = String(order.value?.payChannel || '').toUpperCase();
   if (!ch) return '';
@@ -480,14 +501,11 @@ const showSubscribeEntry = computed(
 );
 
 async function loadSubscribeTemplateId() {
-  try {
-    const cfg = await consumerApi.consumerPublicConfig();
-    // 拉取失败按无模板处理——订阅是增益功能，不阻断结果页主流程
-    subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
-    subscribeAcked.value = readSubscribeAck(subscribeTmplId.value);
-  } catch {
-    subscribeTmplId.value = '';
-  }
+  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 进程内缓存（命中即零请求；失败回空表 ⇒ 无模板，
+  // 订阅是增益功能、不阻断结果页主流程）
+  const cfg = await loadConsumerFlags();
+  subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
+  subscribeAcked.value = readSubscribeAck(subscribeTmplId.value);
 }
 
 async function onSubscribeBill() {
@@ -544,7 +562,8 @@ useAutoRefresh({
   load: refreshQuietly,
   shouldContinue: () => !isOrderTerminal(order.value?.status),
   maxDurationMs: 180_000,
-  canRefresh: () => !showDispute.value && !disputeLoading.value && !refundLoading.value
+  canRefresh: () =>
+    !showDispute.value && !disputeLoading.value && !refundLoading.value && !paying.value
 });
 
 onPullDownRefresh(() => {
@@ -629,8 +648,16 @@ async function loadBySession(sid: string) {
         // 别把「稍等一下」渲染成「加载失败」让用户去手动刷新。
         recognizing.value = true;
       }
-    } catch {
-      recognizing.value = true;
+    } catch (e) {
+      // 2026-12-10 §22 P3：原先把所有错误都当「识别中」⇒ 500 / 401 时页面长期停在「账单生成中」，
+      // 轮询 180s 封顶后仍无错误态。后端「订单还没生成」是 404（ORDER_NOT_FOUND，见
+      // SettlementOrderSupport.getOrderBySession），只有它才算识别中，其余必须落错误态。
+      if ((e as { status?: number } | null)?.status === 404) {
+        recognizing.value = true;
+      } else {
+        errorUnrecoverable.value = false;
+        error.value = e instanceof Error ? e.message : '加载失败';
+      }
     }
   } catch (e) {
     // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 会话不存在，重试必然再 404
@@ -784,6 +811,23 @@ async function submitDispute() {
   }
 }
 
+/**
+ * 全额退款的客户端幂等键（`clientRefundId`）。
+ *
+ * 2026-12-10 §22 P3：原先不带键，与订单详情页按行退款的幂等键口径不一致 ——
+ * 「响应丢失 → 用户看到失败 → 再点一次」缺客户端幂等保护（服务端状态守卫兜底，但口径不统一）。
+ * 语义与订单详情页一致：同一订单的同一次退款意图复用同一个键（重试=同一意图），成功才清。
+ */
+const refundClientId = ref('');
+const refundClientIdOrder = ref('');
+function ensureRefundClientId(oid: string) {
+  if (!refundClientId.value || refundClientIdOrder.value !== oid) {
+    refundClientId.value = `${oid}-${Date.now()}-${secureRandomToken(6)}`;
+    refundClientIdOrder.value = oid;
+  }
+  return refundClientId.value;
+}
+
 async function submitRefund() {
   const oid = order.value?.orderId;
   const reason = disputeReason.value.trim();
@@ -815,13 +859,17 @@ async function submitRefund() {
       buildOrderRefundBody({
         reason,
         evidenceFileIds: evidenceFileIds(evidence.value),
-        restoreInventory
+        restoreInventory,
+        clientRefundId: ensureRefundClientId(oid)
       })
     );
     // 🔴 2026-11-10 审计 P1-8：原实现只置本地标记不拉快照 ⇒ 页面显示「已退款」，
     // 但 refundedCents/refundedAt 还是退款前的值：模板「退款」行不出现、「实付」仍是原额。
     // 本页自动刷新只对非终态继续跑，退款后不会再自己更新，必须在这里回读一次。
     await refreshQuietly();
+    // 退款成功 ⇒ 清幂等键：下一次退款是新意图
+    refundClientId.value = '';
+    refundClientIdOrder.value = '';
     refundDone.value = true;
     disputeFiled.value = true;
     showDispute.value = false;
@@ -864,17 +912,17 @@ function goHelp() {
 <style scoped>
 .page-root {
   min-height: 100%;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-sizing: border-box;
 }
 .status-header {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  margin: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-md) var(--page-gutter) 0;
   padding: 30rpx;
   border-radius: var(--radius-card);
-  background: linear-gradient(135deg, var(--brand-soft, #e8f5e9), var(--white));
+  background: linear-gradient(135deg, var(--brand-soft), var(--white));
   box-sizing: border-box;
 }
 .status-header.tone-warn {
@@ -887,7 +935,7 @@ function goHelp() {
   background: linear-gradient(135deg, var(--warning-soft), var(--white));
 }
 .status-header.tone-muted {
-  background: linear-gradient(135deg, var(--color-border-subtle, #f1f5f9), var(--white));
+  background: linear-gradient(135deg, var(--color-border-subtle), var(--white));
 }
 .status-icon {
   width: 64rpx;
@@ -903,7 +951,7 @@ function goHelp() {
   flex-shrink: 0;
 }
 .status-header.tone-warn .status-icon {
-  background: linear-gradient(135deg, var(--accent-orange, #c2410c), var(--warning, #f59e0b));
+  background: linear-gradient(135deg, var(--accent-orange), var(--warning));
 }
 .status-header.tone-refund .status-icon {
   background: linear-gradient(135deg, var(--info), var(--info));
@@ -926,17 +974,17 @@ function goHelp() {
 }
 .status-detail {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   display: block;
   margin-top: 4rpx;
 }
 .amount-card {
   text-align: center;
-  margin: 20rpx var(--page-gutter, var(--gap-md)) 18rpx;
+  margin: 20rpx var(--page-gutter) 18rpx;
   padding: 34rpx;
   border-radius: var(--radius-card);
   box-shadow: none;
-  border: 1rpx solid var(--color-border-subtle, #edf1ef);
+  border: 1rpx solid var(--color-border-subtle);
 }
 .amount-label {
   font-size: var(--font-size-caption);
@@ -960,7 +1008,7 @@ function goHelp() {
 }
 .zero-hint {
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   display: block;
   margin-top: 12rpx;
 }
@@ -974,7 +1022,7 @@ function goHelp() {
 .balance-caption {
   display: block;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
 }
 .balance-number {
   display: block;
@@ -983,7 +1031,7 @@ function goHelp() {
   color: var(--text-muted);
 }
 .balance-number.strong {
-  color: var(--brand-wx, #07c160);
+  color: var(--brand-wx);
   font-weight: 700;
 }
 .balance-arrow {
@@ -1010,7 +1058,7 @@ function goHelp() {
   align-items: flex-start;
   gap: var(--gap-sm);
   padding: 18rpx 0;
-  border-bottom: 1px solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 .line-main {
   flex: 1;
@@ -1018,7 +1066,7 @@ function goHelp() {
 }
 .line-name {
   display: block;
-  color: var(--text-primary, #1e293b);
+  color: var(--text-primary);
   font-weight: 600;
 }
 .line-meta,
@@ -1026,7 +1074,7 @@ function goHelp() {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .line-amt {
   /* 商品行金额是支出不是入账：中性深色，与订单详情商品行同口径（CB-095） */
@@ -1042,24 +1090,24 @@ function goHelp() {
   justify-content: space-between;
   gap: var(--gap-sm);
   padding: 12rpx 0;
-  border-bottom: 1px solid var(--page-bg, #ededed);
+  border-bottom: 1px solid var(--page-bg);
 }
 .info-row:last-child {
   border-bottom: none;
 }
 .info-label {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 .info-value {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   text-align: right;
   word-break: break-all;
 }
 .info-value.warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 /* 回到用户手里的钱是正向金额，与订单详情页同口径（CB-095） */
 .info-value.pos {
@@ -1068,7 +1116,7 @@ function goHelp() {
 }
 .empty-lines {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
 }
 .sum-row {
   display: flex;
@@ -1077,7 +1125,7 @@ function goHelp() {
   margin-top: var(--gap-xs);
 }
 .sum-row.discount .sum-value {
-  color: var(--warning, #d97706);
+  color: var(--warning);
   font-weight: 600;
 }
 .sum-row.points .sum-value {
@@ -1090,7 +1138,7 @@ function goHelp() {
 }
 .sum-value {
   font-size: var(--font-size-md);
-  color: var(--text-primary, #1e293b);
+  color: var(--text-primary);
   font-weight: 600;
 }
 .coupon-hint {
@@ -1100,7 +1148,7 @@ function goHelp() {
   color: var(--warning);
 }
 .footer-actions {
-  padding: 20rpx var(--page-gutter, var(--gap-md)) 38rpx;
+  padding: 20rpx var(--page-gutter) 38rpx;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1126,7 +1174,7 @@ function goHelp() {
   color: var(--color-danger);
 }
 .secondary-dot {
-  color: var(--text-subtle, #cbd5e1);
+  color: var(--text-subtle);
   font-size: var(--font-size-body);
 }
 .action-btn {
@@ -1155,7 +1203,7 @@ function goHelp() {
   min-height: 88rpx;
   height: 88rpx;
   line-height: 1.2;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   color: var(--text-muted);
   border: 1rpx solid var(--color-border-subtle);
   border-radius: var(--radius-pill);
@@ -1171,12 +1219,12 @@ function goHelp() {
   border: none;
 }
 .ghost-btn.warn {
-  color: var(--warning, #92400e);
+  color: var(--warning);
   border: 1rpx solid var(--warning-soft);
   background: #f9f1eb;
 }
 .ghost-btn.subtle {
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   font-size: var(--font-size-md);
 }
 .refund-btn {
@@ -1206,7 +1254,7 @@ function goHelp() {
 .dispute-done {
   text-align: center;
   font-size: var(--font-size-body);
-  color: var(--brand-wx, #07c160);
+  color: var(--brand-wx);
   padding: var(--gap-xs) 0;
 }
 .btn-hover {
@@ -1227,7 +1275,7 @@ function goHelp() {
   display: block;
   font-size: 56rpx;
   line-height: 1;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   opacity: 0.55;
 }
 .pending-title {
@@ -1235,14 +1283,14 @@ function goHelp() {
   margin-top: 20rpx;
   font-size: var(--font-size-lg);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .pending-detail {
   display: block;
   margin-top: 12rpx;
   font-size: var(--font-size-sm);
   line-height: 1.5;
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
 }
 /*
  * 块级按钮槽：小程序自定义组件默认 inline 级，而 .app-btn--block 宽 100%
@@ -1270,9 +1318,9 @@ function goHelp() {
   position: relative;
   width: 100%;
   max-width: 640rpx;
-  border-radius: var(--radius-card, 24rpx);
+  border-radius: var(--radius-card);
   overflow: hidden;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .promo-popup-img {
   display: block;

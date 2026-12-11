@@ -69,8 +69,9 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { showError, showSuccess, showConfirm } from '@/utils/notify';
+import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
 import { onShow } from '@dcloudio/uni-app';
+import { clearRedeemIdempotencyKey, ensureRedeemIdempotencyKey } from '@/utils/redeem-idempotency';
 import { centsToYuanDigits } from '@aicabinet/shared-uni/format';
 import {
   consumerApi,
@@ -95,18 +96,27 @@ onShow(async () => {
   await load();
 });
 
+/**
+ * 2026-12-10 §21 P3：`onShow` 与兑换成功后的 `await load()` 可并发 —— 补代际守卫：
+ * 迟到的旧响应整拍丢弃，`loading` 只由最新一代收口（与 §18 points.vue 同族修法）。
+ */
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   if (!items.value.length) loading.value = true;
   loadError.value = '';
   try {
     const [s, list] = await Promise.all([consumerApi.memberPoints(), consumerApi.redeemItems()]);
+    if (seq !== loadSeq) return;
     summary.value = s;
     items.value = list;
   } catch (e) {
+    if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
     showError(loadError.value);
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -135,7 +145,8 @@ async function redeem(item: PointsRedeemItemDto) {
   // itemId 是兑换的必需主键；缺失时直接拒绝，避免打到 /points/redeem/undefined
   if (!item.itemId) return;
   if ((item.availableStock ?? 0) <= 0) {
-    showSuccess('已兑完');
+    // 2026-12-10 §21 轻微：原先用 showSuccess（成功态图标）表达「已兑完」，语义不符 ⇒ 改中性提示
+    uni.showToast({ title: '已兑完', icon: 'none' });
     return;
   }
   if ((summary.value?.availablePoints ?? 0) < (item.pointsCost ?? 0)) {
@@ -150,12 +161,16 @@ async function redeem(item: PointsRedeemItemDto) {
   if (!confirmed) return;
 
   redeeming.value = item.itemId;
+  // 2026-12-10 审查 P2：同一意图复用同一个幂等键（响应丢失后用户再点一次不会重复扣分/发券）。
+  const idempotencyKey = ensureRedeemIdempotencyKey(item.itemId);
   try {
-    await consumerApi.redeemPoints(item.itemId);
+    await consumerApi.redeemPoints(item.itemId, idempotencyKey);
+    // 兑换成功 ⇒ 清键：同一兑换项的下一次兑换是新意图。
+    clearRedeemIdempotencyKey(item.itemId);
     showSuccess('兑换成功，已放入我的券');
     await load();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '兑换失败');
+    showLongError(e, '兑换失败');
   } finally {
     redeeming.value = null;
   }
@@ -170,11 +185,11 @@ function goPoints() {
 .page-root {
   min-height: 100%;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .balance-bar {
@@ -185,7 +200,7 @@ function goPoints() {
   gap: var(--gap-xs);
   padding: 26rpx 28rpx;
   border-radius: var(--radius-card);
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
   background: #ffffff;
   border: none;
   text-align: center;
@@ -211,7 +226,7 @@ function goPoints() {
 .loading {
   padding: 120rpx 0;
   text-align: center;
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
 }
 .item-card {
   display: flex;
@@ -221,7 +236,7 @@ function goPoints() {
   margin-top: 20rpx;
   padding: var(--gap-md);
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .item-main {
   display: flex;
@@ -237,20 +252,20 @@ function goPoints() {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-card);
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
   font-size: var(--font-size-h1);
 }
 .item-title {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .item-subtitle {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
 }
 .item-coupon {
   display: block;
@@ -273,7 +288,7 @@ function goPoints() {
 .item-cost {
   font-size: var(--font-size-body);
   font-weight: 700;
-  color: var(--warning, #d97706);
+  color: var(--warning);
 }
 .redeem-btn {
   position: relative;

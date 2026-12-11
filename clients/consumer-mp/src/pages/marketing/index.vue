@@ -122,7 +122,7 @@ const alipayRootStyle = ref('');
 const alipayRootSys = uni.getSystemInfoSync();
 alipayRootStyle.value = `height:${alipayRootSys.windowHeight}px`;
 // #endif
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onShareAppMessage, onShareTimeline, onLoad, onShow } from '@dcloudio/uni-app';
 import {
   consumerApi,
@@ -193,9 +193,17 @@ const couponEntrySub = computed(() =>
     : '登录后查看可用优惠券 · 结算时自动选用最优券'
 );
 
+/**
+ * 🔴 2026-12-10 审查 P3：代际守卫。
+ * 原先 `onShow(() => load())` 无守卫：快速切页时旧响应可以覆盖新结果（活动/横幅错位），
+ * 与 coupons / orders / messages 的口径不一致。声明必须先于 onShow 注册（TDZ 同科）。
+ */
+let loadSeq = 0;
+
 onShow(() => load());
 
 async function load() {
+  const seq = ++loadSeq;
   if (!campaigns.value.length && !banners.value.length) loading.value = true;
   loadError.value = '';
   authed.value = isConsumerLoggedIn();
@@ -204,6 +212,7 @@ async function load() {
       consumerApi.marketingBanners(),
       consumerApi.marketingCampaigns()
     ]);
+    if (seq !== loadSeq) return;
     banners.value = b?.length
       ? b
       : [
@@ -222,22 +231,27 @@ async function load() {
     campaigns.value = (c || []).filter((x) => String(x.type || '').toUpperCase() !== 'POINTS');
     if (authed.value) {
       try {
-        couponCount.value = Number(await consumerApi.couponCount()) || 0;
+        const count = Number(await consumerApi.couponCount()) || 0;
+        if (seq !== loadSeq) return;
+        couponCount.value = count;
       } catch {
+        if (seq !== loadSeq) return;
         couponCount.value = 0;
       }
     } else {
       couponCount.value = 0;
     }
   } catch (e) {
+    if (seq !== loadSeq) return;
     if (!campaigns.value.length) {
       banners.value = [];
       campaigns.value = [];
       loadError.value = e instanceof Error ? e.message : '加载失败';
     }
-    showError(e instanceof Error ? e.message : '加载失败');
+    showLongError(e, '加载失败');
   } finally {
-    loading.value = false;
+    // 迟到的旧请求不得把新请求的 loading 提前关掉
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -329,7 +343,7 @@ function remainText(end?: string) {
   height: 100%;
   min-height: 100%;
   padding: 0;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-sizing: border-box;
   overflow: hidden;
   display: flex;
@@ -362,7 +376,7 @@ function remainText(end?: string) {
 }
 .page-body {
   /* 唯一水平边距：banner / 入口卡 / 底部操作同宽（勿用 CSS 变量，旧基础库可能整段 padding 失效） */
-  padding: 20rpx var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: 20rpx var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   width: 100%;
 }
@@ -416,7 +430,7 @@ function remainText(end?: string) {
   bottom: 24rpx;
 }
 .banner-card.tone-amber {
-  background: linear-gradient(135deg, var(--warning, #92400e), var(--warning, #f59e0b));
+  background: linear-gradient(135deg, var(--warning), var(--warning));
 }
 .banner-card.tone-sky {
   background: linear-gradient(135deg, #0c4a6e, var(--info));
@@ -468,10 +482,10 @@ function remainText(end?: string) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 28rpx var(--page-gutter, var(--gap-md));
+  padding: 28rpx var(--page-gutter);
   margin: 0 0 var(--gap-sm);
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
   box-sizing: border-box;
   width: 100%;
@@ -479,22 +493,22 @@ function remainText(end?: string) {
 }
 .entry.mint {
   background: linear-gradient(90deg, var(--white), var(--brand-soft));
-  border: 1rpx solid var(--brand-soft, #d1fae5);
+  border: 1rpx solid var(--brand-soft);
 }
 .entry-title {
   display: block;
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 .entry-sub {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
 }
 .entry-arrow {
-  color: var(--text-subtle, #cbd5e1);
+  color: var(--text-subtle);
   flex-shrink: 0;
   width: 0.55em;
   height: 0.55em;
@@ -505,13 +519,13 @@ function remainText(end?: string) {
   margin: 18rpx 0 14rpx;
   font-size: var(--font-size-lg);
   font-weight: 750;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 .campaign {
-  padding: 26rpx var(--page-gutter, var(--gap-md));
+  padding: 26rpx var(--page-gutter);
   margin-bottom: var(--gap-sm);
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
 }
 .campaign-badge {
@@ -521,11 +535,11 @@ function remainText(end?: string) {
   padding: 6rpx 14rpx;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
-  color: var(--brand-deep, #065f46);
-  background: var(--brand-soft, #d1fae5);
+  color: var(--brand-deep);
+  background: var(--brand-soft);
 }
 .campaign-badge.tone-amber {
-  color: var(--warning, #92400e);
+  color: var(--warning);
   background: #f5e7dd;
 }
 .campaign-badge.tone-sky {
@@ -541,13 +555,13 @@ function remainText(end?: string) {
   margin-top: 14rpx;
   font-size: var(--font-size-xl);
   font-weight: 750;
-  color: var(--text-primary, #1b3027);
+  color: var(--text-primary);
 }
 .campaign-desc {
   display: block;
   margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #849087);
+  color: var(--text-muted);
   line-height: 1.5;
 }
 .campaign-foot {
@@ -569,7 +583,7 @@ function remainText(end?: string) {
 }
 .campaign-remain {
   font-size: var(--font-size-xs);
-  color: var(--warning, #b45309);
+  color: var(--warning);
   font-weight: 600;
 }
 .campaign-cta {
@@ -583,7 +597,7 @@ function remainText(end?: string) {
 .empty {
   text-align: center;
   padding: 60rpx 0;
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
 }
 .market-empty {
   width: 100%;

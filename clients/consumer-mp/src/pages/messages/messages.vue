@@ -9,8 +9,9 @@
          （ConsumerNotificationController /read-all），只是本页按 2026-10-08 决定不再调用——
          API client 层「有后端无调用方」不算死代码（2026-10-23 曾误删后恢复）。
       ⚠️ 保留 messages 页自身的未读筛选（app-underline-tabs）与订阅提醒入口 —— 那是消息中心的
-      主体功能，不属于「通知按钮」。`unread` ref 也必须保留（未读筛选 / 单条已读后递减 / 卡片样式
-      共 8 处引用），只删按钮不删计数。
+      主体功能，不属于「通知按钮」。
+      ⚠️ 2026-12-10 §22 P3：`unread` ref 已删（只写不读，角标由 `filterCountSuffix` 从 `list` 计算），
+      连同 `notificationUnreadCount()` 请求一起去掉 —— 每次进页少一次无人消费的请求。
     -->
     <app-nav-bar title="消息中心" />
     <app-underline-tabs layout="scroll" :items="msgTabItems" :value="filter" @change="onMsgTab" />
@@ -133,7 +134,8 @@ import {
   requestOrderSubscribe,
   readSubscribeAck,
   markSubscribeAck,
-  showSubscribeFeedbackWithGuide
+  showSubscribeFeedbackWithGuide,
+  showLongError
 } from '@/utils/notify';
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import {
@@ -143,6 +145,7 @@ import {
   type NotifyPrefDto
 } from '@/utils/consumer-api';
 import { softFallback } from '@/utils/soft-fallback';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import {
   displayBizNo,
   formatDateTimeMinute,
@@ -152,7 +155,6 @@ import {
 
 const loading = ref(false);
 const list = ref<NotificationDto[]>([]);
-const unread = ref(0);
 const prefs = ref<NotifyPrefDto[]>([]);
 const subscribeEnabled = ref(false);
 const subscribeTemplateId = ref('');
@@ -273,18 +275,29 @@ async function load() {
   const seq = ++loadSeq;
   if (!list.value.length) loading.value = true;
   loadError.value = '';
+  /**
+   * 🔴 2026-12-10 P3：服务号状态**只在微信端拉**。
+   * 支付宝端没有服务号载体（卡片已被 `isMpWeixin &&` 藏掉），原先照样打一次
+   * `/member/notifications/official-account/status`，而本页是 `Promise.all` ——
+   * 这一个请求失败会把整页消息中心拉成加载失败。声明一次 + 条件编译内赋值（vue-tsc 会因双声明报 TS2451）。
+   */
+  let officialPromise: ReturnType<typeof consumerApi.wechatOfficialStatus> | Promise<null> =
+    Promise.resolve(null);
+  // #ifdef MP-WEIXIN
+  officialPromise = consumerApi.wechatOfficialStatus();
+  // #endif
   try {
-    const [rows, count, prefList, cfg, pending, official] = await Promise.all([
+    const [rows, prefList, cfg, pending, official] = await Promise.all([
       consumerApi.notifications(100),
-      consumerApi.notificationUnreadCount(),
       consumerApi.notifyPrefs(),
-      consumerApi.consumerPublicConfig(),
+      // 2026-12-10 §22 P3：公开配置改走 loadConsumerFlags() 进程内缓存（命中即零请求；
+      // 失败回空表 ⇒ 订阅横幅/服务号卡片按 fail-closed 不渲染，不会把整页拉成加载失败）
+      loadConsumerFlags(),
       softFallback(consumerApi.pendingOrderCount(), { count: 0 }, '待支付数'),
-      consumerApi.wechatOfficialStatus()
+      officialPromise
     ]);
     if (seq !== loadSeq) return;
     list.value = rows;
-    unread.value = Number(count?.count || 0);
     prefs.value = prefList;
     subscribeEnabled.value = cfg?.wechatSubscribeEnabled === 'true';
     subscribeTemplateId.value = String(cfg?.wechatSubscribeTemplateId || '');
@@ -297,7 +310,8 @@ async function load() {
     loadError.value = e instanceof Error ? e.message : '加载失败';
     showError(loadError.value);
   } finally {
-    loading.value = false;
+    // 2026-12-10 §22 P3：迟到的旧响应不得提前关掉新请求的 loading（与 §12 marketing/index 同口径）
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -356,7 +370,7 @@ async function onOfficialUnbind() {
     officialBound.value = false;
     showSuccess('已解除服务号绑定');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '解绑失败');
+    showLongError(e, '解绑失败');
   } finally {
     officialBusy.value = false;
   }
@@ -378,7 +392,7 @@ async function onOfficialBind() {
       url: '/pages/messages/official-account-bind?url=' + encodeURIComponent(openUrl)
     });
   } catch (e) {
-    showError(e instanceof Error ? e.message : '服务号绑定失败');
+    showLongError(e, '服务号绑定失败');
   } finally {
     officialBusy.value = false;
   }
@@ -395,7 +409,7 @@ async function onPrefChange(p: NotifyPrefDto, ev: { detail?: { value?: boolean }
     await consumerApi.updateNotifyPref(p.category, enabled);
   } catch (e) {
     p.enabled = prev;
-    showError(e instanceof Error ? e.message : '设置失败');
+    showLongError(e, '设置失败');
   }
 }
 
@@ -404,7 +418,6 @@ async function onOpen(m: NotificationDto) {
     try {
       await consumerApi.markNotificationRead(m.id);
       m.read = true;
-      unread.value = Math.max(0, unread.value - 1);
     } catch {
       /* 忽略已读失败 */
     }
@@ -441,9 +454,8 @@ function goByBiz(m: NotificationDto) {
       }
       break;
     case 'RECHARGE':
-      uni.navigateTo({
-        url: id ? `/pages/recharge/recharge?orderId=${id}` : '/pages/recharge/recharge'
-      });
+      // 2026-12-10 §22 P3：原先带 ?orderId=，但充值页无 onLoad、不消费该参数 ⇒ 去掉无效参数
+      uni.navigateTo({ url: '/pages/recharge/recharge' });
       break;
     case 'COUPON':
       // C-P2-8：后端 COUPON 消息 bizId=已持有的 user_coupon.couponId（如 coupon_expiring），
@@ -451,7 +463,7 @@ function goByBiz(m: NotificationDto) {
       if (/^\d+$/.test(rawId)) {
         uni.setStorageSync('preferred_coupon_id', Number(rawId));
         showSuccess('已选中该券，下次开门优先使用');
-        uni.navigateTo({ url: '/pages/coupons/coupons?tab=UNUSED&fromMsg=1' });
+        uni.navigateTo({ url: '/pages/coupons/coupons?tab=UNUSED' });
       } else {
         uni.navigateTo({ url: '/pages/coupons/coupons' });
       }
@@ -467,9 +479,8 @@ function goByBiz(m: NotificationDto) {
     case 'RECALL':
     case 'CAMPAIGN':
     case 'MARKETING':
-      uni.navigateTo({
-        url: id ? `/pages/marketing/index?campaignId=${id}` : '/pages/marketing/index'
-      });
+      // 2026-12-10 §22 P3：原先带 ?campaignId=，但营销页 onLoad 只开分享菜单、不消费该参数 ⇒ 去掉
+      uni.navigateTo({ url: '/pages/marketing/index' });
       break;
     case 'ANNOUNCEMENT':
       uni.navigateTo({
@@ -502,7 +513,7 @@ function formatTime(t?: string) {
 .page-root {
   min-height: 100%;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   box-sizing: border-box;
 }
 .page-body {
@@ -512,7 +523,7 @@ function formatTime(t?: string) {
 .loading {
   padding: 120rpx var(--gap-lg);
   text-align: center;
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
 }
 .msg-list {
   background: #ffffff;
@@ -522,7 +533,7 @@ function formatTime(t?: string) {
   padding: 20rpx 0 var(--gap-xs);
   text-align: center;
   font-size: var(--font-size-xs);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 .msg-card {
   margin: 0;
@@ -558,7 +569,7 @@ function formatTime(t?: string) {
 .msg-title {
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -566,19 +577,19 @@ function formatTime(t?: string) {
 .msg-time {
   flex-shrink: 0;
   font-size: var(--font-size-xs);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 .msg-body {
   display: block;
   margin-top: 10rpx;
   font-size: var(--font-size-caption);
   line-height: 1.55;
-  color: var(--text-muted, #4b5563);
+  color: var(--text-muted);
 }
 .msg-biz {
   margin-top: 10rpx;
   font-size: var(--font-size-xs);
-  color: var(--text-muted, #8a968e);
+  color: var(--text-muted);
 }
 .card {
   margin-top: var(--gap-sm);
@@ -590,27 +601,27 @@ function formatTime(t?: string) {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .card-hint {
   display: block;
   margin-top: 4rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #9aa4a0);
+  color: var(--text-subtle);
 }
 .pref-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 18rpx 0 6rpx;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f0f2f1);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .pref-row:last-child {
   border-bottom: none;
 }
 .pref-label {
   font-size: var(--font-size-body);
-  color: var(--text-primary, #1f2a24);
+  color: var(--text-primary);
 }
 .official-row {
   display: flex;
@@ -693,17 +704,17 @@ function formatTime(t?: string) {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--accent-orange, #9a3412);
+  color: var(--accent-orange);
 }
 .todo-sub {
   display: block;
   margin-top: 6rpx;
   font-size: var(--font-size-sm);
-  color: var(--accent-orange, #c2410c);
+  color: var(--accent-orange);
 }
 .todo-go {
   font-size: var(--font-size-body);
-  color: var(--accent-orange, #c2410c);
+  color: var(--accent-orange);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -715,7 +726,7 @@ function formatTime(t?: string) {
   display: block;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--text-primary, #14201b);
+  color: var(--text-primary);
 }
 .subscribe-sub {
   display: block;

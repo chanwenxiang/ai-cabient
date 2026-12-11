@@ -13,7 +13,21 @@
  * 被淘汰的活动会再弹一次——相对「storage 无限增长」，这是可接受的代价
  * （同一活动每日一次只是防骚扰，不是业务约束）。
  */
+import { shanghaiDateKey } from '@aicabinet/shared-uni/format';
+
 const MAX_ACTIVITIES = 50;
+
+/**
+ * 东八区「今天」键（`Y-M-D` 不补零，与历史存储格式逐字一致）。
+ *
+ * MA-579：原实现取设备本地时区，而弹窗判定/展示走东八区 ⇒ 设备时区非 +8 时
+ * 跨午夜会「昨天已看过」被判成今天（或反之）。补零与否必须与历史键保持一致，
+ * 否则升级后所有老用户当天会再弹一次。
+ */
+export function todayKey(now: Date = new Date()): string {
+  const [y, m, d] = shanghaiDateKey(now).split('-').map(Number);
+  return `${y}-${m}-${d}`;
+}
 
 export interface PopupSeenStore {
   /** 该活动「今天已看过」的日期键；没看过返回空串 */
@@ -92,8 +106,7 @@ export function createPopupSeenStore(legacyPrefix: string): PopupSeenStore {
       return ensureMigrated()[String(activityId)] || '';
     },
     markSeen(activityId: number): void {
-      const d = new Date();
-      const today = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      const today = todayKey();
       const map = ensureMigrated();
       map[String(activityId)] = today;
       const kept: SeenMap = {};

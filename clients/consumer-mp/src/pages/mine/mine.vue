@@ -330,7 +330,7 @@
 
 <script setup lang="ts">
 import { onShow } from '@dcloudio/uni-app';
-import { showError, showSuccess, showConfirm } from '@/utils/notify';
+import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import type { AccountDto } from '@aicabinet/shared-types';
 import {
@@ -343,6 +343,7 @@ import {
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { menuIcon } from '@/utils/menu-icon';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import {
   availableCents,
   canUsePayoutAuthorization as canAccessPayoutAuthorization,
@@ -409,12 +410,28 @@ const maskedPhone = computed(() => {
   const p = String(account.value.phoneNumber || '');
   return /^\d{11}$/.test(p) ? `${p.slice(0, 3)}****${p.slice(7)}` : '';
 });
+/**
+ * 微信建档账号的副标题。
+ *
+ * 🔴 2026-12-10 P3：支付宝端一律不写渠道名（账号可能是微信建档后迁移过来的，
+ * 写「微信登录」是品牌泄漏，写「支付宝登录」又与事实不符）⇒ 用中性文案。
+ *
+ * 🔴 2026-12-10 续（产物级收口）：原先写成 `isMpAlipay ? 中性 : 微信` 的运行时三元，
+ * 微信字面量仍会打进**支付宝包**（死分支，运行时不会渲染，但包里留着竞品字样）。
+ * 改为条件编译赋值：支付宝产物里连字面量都不存在。
+ * 用「赋值」而不是「两个 return」——后者会给 vue-tsc 造出不可达代码告警。
+ */
+let wechatUserSub = '已登录 · 可扫码开门';
+// #ifndef MP-ALIPAY
+wechatUserSub = '微信登录 · 可扫码开门';
+// #endif
+
 const profileSub = computed(() => {
   if (!authed.value) return '登录后可查看订单与余额';
   if (accountLoading.value) return '登录确认中…';
   if (!account.value) return '账户暂不可用';
   if (maskedPhone.value) return maskedPhone.value;
-  if (account.value.wechatUser) return '微信登录 · 可扫码开门';
+  if (account.value.wechatUser) return wechatUserSub;
   return '已登录';
 });
 const nicknameBusy = ref(false);
@@ -473,13 +490,18 @@ async function onEditNickname() {
   nickname = String(res.content || '').trim();
   // #endif
   if (!confirmed || !nickname) return;
+  // 2026-12-10 §22 轻微：长度与后端 AccountService.updateNickname 同判据（1-20），超长直接拦
+  if (nickname.length > 20) {
+    showError('昵称需为 1-20 个字符');
+    return;
+  }
   nicknameBusy.value = true;
   try {
     await consumerApi.updateNickname(nickname);
     account.value = await consumerApi.account();
     showSuccess('昵称已更新');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '昵称保存失败');
+    showLongError(e, '昵称保存失败');
   } finally {
     nicknameBusy.value = false;
   }
@@ -520,7 +542,7 @@ async function onUnsignPayContract() {
     syncBalanceDisplay(account.value);
     showSuccess(wasReady ? '免密支付已关闭' : '当前没有已开通的免密支付');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '关闭失败，请稍后重试');
+    showLongError(e, '关闭失败，请稍后重试');
   } finally {
     payBusy.value = false;
   }
@@ -534,43 +556,47 @@ function syncBalanceDisplay(acc: AccountDto | null) {
   balanceYuan.value = fmtMoney(availableCents(acc));
 }
 
+/** 2026-12-10 §22 P3：onShow 链的代际守卫 —— 并发 onShow 时旧链的响应不得覆盖新链的账户。 */
+let showSeq = 0;
+
 onShow(async () => {
+  const seq = ++showSeq;
   uni.showTabBar({ animation: false });
   // tabBar 皮肤是持久设置（首页落地页会换成深绿），切到本页必须显式套回浅色
   applyTabBarSkin(false);
   accountLoading.value = true;
   try {
     await ensureConsumerAuth();
+    if (seq !== showSeq) return;
     authed.value = isConsumerLoggedIn();
     // tabBar「我的」未读角标：登录态下同步消息未读数（0/未登录清除）
     void refreshMineTabBadge().then((n) => {
-      unreadCount.value = n;
+      if (seq === showSeq) unreadCount.value = n;
     });
-    try {
-      const cfg = await consumerApi.consumerPublicConfig();
-      mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
-      alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
-      wechatPayLive.value = cfg?.wechatPayLive === 'true';
-      wechatRechargeEnabled.value = resolveWechatRechargeVisible({
-        wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
-        wechatPayLive: cfg?.wechatPayLive
-      });
-      configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
-    } catch {
-      mockRechargeEnabled.value = false;
-      alipayRechargeEnabled.value = false;
-      wechatRechargeEnabled.value = false;
-      wechatPayLive.value = false;
-    }
+    // 2026-12-10 §22 P3：公开配置改走 loadConsumerFlags() 进程内缓存（命中即零请求；
+    // 失败回空表 ⇒ 各开关 fail-closed，与原 catch 分支同口径）
+    const cfg = await loadConsumerFlags();
+    if (seq !== showSeq) return;
+    mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
+    alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
+    wechatPayLive.value = cfg?.wechatPayLive === 'true';
+    wechatRechargeEnabled.value = resolveWechatRechargeVisible({
+      wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
+      wechatPayLive: cfg?.wechatPayLive
+    });
+    configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
     if (!authed.value) {
       syncBalanceDisplay(null);
       account.value = null;
       return;
     }
     try {
-      account.value = await consumerApi.account();
-      syncBalanceDisplay(account.value);
+      const acc = await consumerApi.account();
+      if (seq !== showSeq) return;
+      account.value = acc;
+      syncBalanceDisplay(acc);
     } catch (e) {
+      if (seq !== showSeq) return;
       syncBalanceDisplay(null);
       account.value = null;
       authed.value = isConsumerLoggedIn();
@@ -578,19 +604,21 @@ onShow(async () => {
         showError('登录已失效，请重新登录');
         return;
       }
-      showError(e instanceof Error ? e.message : '账户加载失败');
+      showLongError(e, '账户加载失败');
     }
     const resumed = await resumePendingRechargeIfAny();
-    if (resumed) {
+    if (resumed && seq === showSeq) {
       try {
-        account.value = await consumerApi.account();
-        syncBalanceDisplay(account.value);
+        const acc = await consumerApi.account();
+        if (seq !== showSeq) return;
+        account.value = acc;
+        syncBalanceDisplay(acc);
       } catch {
         /* keep previous snapshot */
       }
     }
   } finally {
-    accountLoading.value = false;
+    if (seq === showSeq) accountLoading.value = false;
   }
 });
 
@@ -610,7 +638,7 @@ async function onWeChatRecharge() {
     await refreshAccount();
     showSuccess('充值成功');
   } catch (error) {
-    showError(error instanceof Error ? error.message : '充值失败');
+    showLongError(error, '充值失败');
   } finally {
     rechargeLoading.value = false;
   }
@@ -624,16 +652,17 @@ async function onAlipayRecharge() {
   rechargeLoading.value = true;
   try {
     const key = mineRechargeIdempotencyKey('alipay');
-    const { mode } = await runAlipayRecharge(MINE_DEV_RECHARGE_CENTS, key);
-    if (mode === 'live') {
-      // 正常流程提示（跳转支付宝收银台），非错误——不用 showError 的红色样式
+    const { mode, settled } = await runAlipayRecharge(MINE_DEV_RECHARGE_CENTS, key);
+    if (!settled) {
+      // 仅跳转外部收银台（到账靠异步通知）时走这里：MP-ALIPAY 当前不会命中
       uni.showToast({ title: '请在支付宝完成支付', icon: 'none' });
       return;
     }
+    // 🔴 2026-12-10 F4：MP 内 live 已轮询到 PAID ⇒ 必须刷新余额（旧实现直接 return，余额不更新）
     await refreshAccount();
-    showSuccess('充值成功');
+    showSuccess(mode === 'live' ? '充值成功' : '余额已到账');
   } catch (error) {
-    showError(error instanceof Error ? error.message : '充值失败');
+    showLongError(error, '充值失败');
   } finally {
     rechargeLoading.value = false;
   }
@@ -651,15 +680,15 @@ async function onMockRecharge() {
     await refreshAccount();
     showSuccess('余额已到账');
   } catch (error) {
-    showError(error instanceof Error ? error.message : '充值失败');
+    showLongError(error, '充值失败');
   } finally {
     rechargeLoading.value = false;
   }
 }
 
-function goVerify(channel?: 'WECHAT' | 'ALIPAY') {
-  const query = channel ? `?channel=${channel}` : '';
-  uni.navigateTo({ url: '/pages/verify/verify' + query });
+function goVerify() {
+  // 2026-12-10 §22 轻微：原先的 channel 形参无任何调用方传值（死参数）⇒ 去掉
+  uni.navigateTo({ url: '/pages/verify/verify' });
 }
 
 function goLogin() {
@@ -750,6 +779,8 @@ async function onLogout() {
   authed.value = false;
   account.value = null;
   balanceYuan.value = '--';
+  // 2026-12-10 §22 轻微：退出后消息中心行的未读数也要清（原先留到下次 onShow 才刷新）
+  unreadCount.value = 0;
   showSuccess('已退出');
 }
 
@@ -773,7 +804,7 @@ async function onDeleteAccount() {
     showSuccess('账户已注销');
   } catch (e) {
     // 409 守卫文案（余额未清/协议未解除/退款进行中）由服务端 message 直出
-    showError(e instanceof Error ? e.message : '注销失败，请稍后重试');
+    showLongError(e, '注销失败，请稍后重试');
   }
 }
 </script>

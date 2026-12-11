@@ -3,8 +3,10 @@
     <app-nav-bar title="余额充值" />
     <view class="page-body">
       <view class="balance-card">
-        <text class="bal-label">当前余额</text>
+        <!-- 2026-12-10 §22 轻微：口径与余额页 / 抽屉 / 我的页统一为「可用余额」，冻结额另起一行 -->
+        <text class="bal-label">可用余额</text>
         <text class="bal-amount">{{ balanceYuan }}</text>
+        <text v-if="frozenYuan !== '¥0.00'" class="bal-frozen">冻结 {{ frozenYuan }}</text>
       </view>
 
       <view class="amount-grid">
@@ -227,7 +229,7 @@
         <text v-if="refundError" class="custom-error">{{ refundError }}</text>
         <text v-if="refundLimitHint" class="refund-hint">{{ refundLimitHint }}</text>
         <view v-if="refundRequests.length" class="refund-list">
-          <view v-for="r in refundRequests" :key="r.requestId" class="refund-item">
+          <view v-for="r in visibleRefundRequests" :key="r.requestId" class="refund-item">
             <view>
               <text class="refund-amt">{{ fmtMoney(r.amountCents) }}</text>
               <text class="refund-meta"
@@ -246,6 +248,9 @@
             </view>
           </view>
         </view>
+        <text v-if="refundRequests.length >= REFUND_LIST_CAP" class="list-caption"
+          >仅显示最近 {{ REFUND_LIST_CAP }} 条退余额申请</text
+        >
       </view>
 
       <view v-if="devTools" class="note">体验充值不会产生真实扣款。</view>
@@ -276,9 +281,11 @@ import {
   yuanToCents
 } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { loadConsumerFlags } from '@/utils/feature-flags';
 import type { RechargeOrderDto, BalanceRefundRequestDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { buildBalanceRefundBody } from '@/utils/money-ui-contracts';
+import { availableCents } from '@/utils/account';
 import {
   resolveMockEnabled,
   resolveSandboxRecharge,
@@ -288,15 +295,17 @@ import {
 
 const devTools = showDevTools();
 
+// 2026-12-10 §22 轻微：原先每项还带一个从未使用的 text 字段（死字段）⇒ 去掉
 const amounts = [
-  { value: 1000, text: '10' },
-  { value: 2000, text: '20' },
-  { value: 5000, text: '50' },
-  { value: 10000, text: '100' },
-  { value: 20000, text: '200' }
+  { value: 1000 },
+  { value: 2000 },
+  { value: 5000 },
+  { value: 10000 },
+  { value: 20000 }
 ];
 
 const balanceYuan = ref('0.00');
+const frozenYuan = ref('¥0.00');
 const selectedAmountCents = ref(2000);
 const customAmountYuan = ref('');
 const customAmountError = ref('');
@@ -324,6 +333,9 @@ watch(refundAmountCents, () => {
   refundIdemKey.value = secureRandomToken();
 });
 const refundRequests = ref<BalanceRefundRequestDto[]>([]);
+/** 2026-12-10 §22 轻微：接口无分页，前端只展示最近 50 条并明示（与券列表同做法） */
+const REFUND_LIST_CAP = 50;
+const visibleRefundRequests = computed(() => refundRequests.value.slice(0, REFUND_LIST_CAP));
 // 上限由后端下发；0/非法值由后端回落默认，前端使用同一正数上限口径。
 const rechargeMaxCents = ref(500_000);
 const refundMaxCents = ref(500_000);
@@ -338,7 +350,14 @@ const visibleRecords = computed(() =>
   records.value.filter((r) => r.status !== 'CANCELLED').slice(0, 20)
 );
 
+/**
+ * 2026-12-10 §22 P3：`onShow` 链的代际守卫 —— 反复切页时旧链的响应不得覆盖新链的结果，
+ * `recordsLoading` 也只由最新一代收口。
+ */
+let pageSeq = 0;
+
 onShow(async () => {
+  const seq = ++pageSeq;
   // 登录守卫（2026-10-23 审计 B1）：此前丢弃 ensureConsumerAuth 返回值，
   // 主动退出过的用户进本页余额显示「--」、点支付才 401；若 loadConfig 也失败
   // 会误显「暂未开通在线充值」——把「未登录」报成「渠道未开通」。
@@ -348,11 +367,12 @@ onShow(async () => {
     });
     return;
   }
-  await loadConfig();
-  await Promise.all([loadBalance(), loadRecords(), loadRefundRequests()]);
+  await loadConfig(seq);
+  if (seq !== pageSeq) return;
+  await Promise.all([loadBalance(seq), loadRecords(seq), loadRefundRequests(seq)]);
   const paid = await resumePendingRechargeIfAny();
-  if (paid) {
-    await Promise.all([loadBalance(), loadRecords()]);
+  if (paid && seq === pageSeq) {
+    await Promise.all([loadBalance(seq), loadRecords(seq)]);
   }
 });
 
@@ -413,10 +433,13 @@ function onRefundYuan(e: unknown) {
   refundAmountCents.value = normalized;
 }
 
-async function loadRefundRequests() {
+async function loadRefundRequests(seq = pageSeq) {
   try {
-    refundRequests.value = (await consumerApi.listBalanceRefunds()) || [];
+    const list = (await consumerApi.listBalanceRefunds()) || [];
+    if (seq !== pageSeq) return;
+    refundRequests.value = list;
   } catch {
+    if (seq !== pageSeq) return;
     refundRequests.value = [];
   }
 }
@@ -509,64 +532,62 @@ function resolveRefundMinCents(raw: string | undefined): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-async function loadConfig() {
-  try {
-    const cfg = await consumerApi.consumerPublicConfig();
-    mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
-    rechargeMaxCents.value = resolveLimitCents(cfg?.rechargeMaxCents, 500_000);
-    refundMaxCents.value = resolveLimitCents(cfg?.balanceRefundMaxCents, 500_000);
-    refundMinCents.value = resolveRefundMinCents(cfg?.balanceRefundMinCents);
-    alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
-    wechatPayLive.value = cfg?.wechatPayLive === 'true';
-    alipayPayLive.value = cfg?.alipayPayLive === 'true';
-    // #ifndef MP-ALIPAY
-    alipayRechargeEnabled.value = false;
-    alipayPayLive.value = false;
-    // #endif
-    paymentModeHint.value = cfg?.paymentModeHint || '';
-    subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
-    wechatRechargeEnabled.value = resolveWechatRechargeVisible({
-      wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
-      wechatPayLive: cfg?.wechatPayLive
-    });
-    // #ifdef MP-ALIPAY
-    // R21-支付宝：对称清零微信变量（对齐上方 #ifndef MP-ALIPAY 清支付宝变量的写法）。
-    // 支付宝端微信支付按钮已被 #ifndef MP-ALIPAY 编掉，wechatPayLive 留着只会污染
-    // 「暂未开通在线充值」提示的跨端判断（!wechatPayLive 恒 false ⇒ 有金额却无按钮）。
-    wechatPayLive.value = false;
-    wechatRechargeEnabled.value = false;
-    // #endif
-  } catch {
-    mockEnabled.value = false;
-    rechargeMaxCents.value = 500_000;
-    refundMaxCents.value = 500_000;
-    refundMinCents.value = null;
-    alipayRechargeEnabled.value = false;
-    wechatRechargeEnabled.value = false;
-    wechatPayLive.value = false;
-    alipayPayLive.value = false;
-    paymentModeHint.value = '';
-  }
+async function loadConfig(seq = pageSeq) {
+  // 2026-12-10 §22 P3：改走 loadConsumerFlags() 进程内缓存（命中即零请求；失败回空表 ⇒
+  // 各字段回落默认，fail-closed 与原 catch 分支同口径）
+  const cfg = await loadConsumerFlags();
+  if (seq !== pageSeq) return;
+  mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
+  rechargeMaxCents.value = resolveLimitCents(cfg?.rechargeMaxCents, 500_000);
+  refundMaxCents.value = resolveLimitCents(cfg?.balanceRefundMaxCents, 500_000);
+  refundMinCents.value = resolveRefundMinCents(cfg?.balanceRefundMinCents);
+  alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
+  wechatPayLive.value = cfg?.wechatPayLive === 'true';
+  alipayPayLive.value = cfg?.alipayPayLive === 'true';
+  // #ifndef MP-ALIPAY
+  alipayRechargeEnabled.value = false;
+  alipayPayLive.value = false;
+  // #endif
+  paymentModeHint.value = cfg?.paymentModeHint || '';
+  subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
+  wechatRechargeEnabled.value = resolveWechatRechargeVisible({
+    wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
+    wechatPayLive: cfg?.wechatPayLive
+  });
+  // #ifdef MP-ALIPAY
+  // R21-支付宝：对称清零微信变量（对齐上方 #ifndef MP-ALIPAY 清支付宝变量的写法）。
+  // 支付宝端微信支付按钮已被 #ifndef MP-ALIPAY 编掉，wechatPayLive 留着只会污染
+  // 「暂未开通在线充值」提示的跨端判断（!wechatPayLive 恒 false ⇒ 有金额却无按钮）。
+  wechatPayLive.value = false;
+  wechatRechargeEnabled.value = false;
+  // #endif
 }
 
-async function loadBalance() {
+async function loadBalance(seq = pageSeq) {
   try {
     const acc = await consumerApi.account();
-    balanceYuan.value = fmtMoney(acc.balanceCents ?? 0);
+    if (seq !== pageSeq) return;
+    // 2026-12-10 §22 轻微：口径与余额页 / 抽屉 / 我的页统一 —— 可用余额（不含冻结）
+    balanceYuan.value = fmtMoney(availableCents(acc));
+    frozenYuan.value = fmtMoney(Math.max(0, acc?.frozenCents || 0));
   } catch {
+    if (seq !== pageSeq) return;
     balanceYuan.value = '--';
+    frozenYuan.value = '¥0.00';
   }
 }
 
-async function loadRecords() {
+async function loadRecords(seq = pageSeq) {
   recordsLoading.value = true;
   try {
     const data = await consumerApi.listRecharges(0, 20);
+    if (seq !== pageSeq) return;
     records.value = data?.items ?? [];
   } catch {
+    if (seq !== pageSeq) return;
     records.value = [];
   } finally {
-    recordsLoading.value = false;
+    if (seq === pageSeq) recordsLoading.value = false;
   }
 }
 
@@ -597,31 +618,77 @@ async function cancelOne(orderId: string) {
     showSuccess('已取消');
     await loadRecords();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '取消失败');
+    showLongError(e, '取消失败');
   } finally {
     cancelling.value = false;
   }
 }
 
+/**
+ * 「清理待支付」的分页扫描（2026-12-10 §24）。
+ *
+ * 原先只看首屏 20 条（`listRecharges(0, 20)`）⇒ 「清理 N 笔」的 N 可能少于实际，排在后面的
+ * 待支付单永远清不掉。`recharges(page, size)` 本身已分页，这里按页扫全量 PENDING，
+ * 上限 10 页 × 20 条 = 200 条；触顶时由调用方在确认文案里明示。
+ */
+const PENDING_SCAN_PAGE_SIZE = 20;
+const PENDING_SCAN_MAX_PAGES = 10;
+
+async function loadAllPendingOrders(): Promise<{ items: RechargeOrderDto[]; truncated: boolean }> {
+  const items: RechargeOrderDto[] = [];
+  let truncated = false;
+  for (let p = 0; p < PENDING_SCAN_MAX_PAGES; p++) {
+    const data = await consumerApi.listRecharges(p, PENDING_SCAN_PAGE_SIZE);
+    const rows = data?.items ?? [];
+    items.push(...rows.filter((r) => r.status === 'PENDING'));
+    if (rows.length < PENDING_SCAN_PAGE_SIZE) break;
+    const total = Number(data?.total ?? 0);
+    if (total > 0 && (p + 1) * PENDING_SCAN_PAGE_SIZE >= total) break;
+    if (p === PENDING_SCAN_MAX_PAGES - 1) truncated = true;
+  }
+  return { items, truncated };
+}
+
 async function cancelPendings() {
   if (cancelling.value || !pendingCount.value) return;
-  const confirmed = await showConfirm({
-    title: '清理待支付',
-    content: `将取消 ${pendingCount.value} 笔未完成的充值单`
-  });
-  if (!confirmed) return;
   cancelling.value = true;
   try {
-    const pendings = records.value.filter((r) => r.status === 'PENDING');
+    // 先拉全量 PENDING 再确认：确认文案里的 N 才是真实数量（原先用首屏条数）
+    const { items: pendings, truncated } = await loadAllPendingOrders();
+    if (!pendings.length) {
+      await loadRecords();
+      showSuccess('没有待支付的充值单');
+      return;
+    }
+    const confirmed = await showConfirm({
+      title: '清理待支付',
+      content: `将取消 ${pendings.length} 笔未完成的充值单${
+        truncated ? '（仅处理最近 200 条记录内的待支付单）' : ''
+      }`
+    });
+    if (!confirmed) return;
+    // 2026-12-10 §22 P3：原先逐笔失败被吞掉、最后无条件弹「已清理」⇒ 部分失败时给假成功。
+    // 现统计成败并如实提示（失败带单号，便于用户单独重试）。
+    const failed: string[] = [];
     for (const r of pendings) {
       try {
         await consumerApi.cancelRecharge(r.orderId);
       } catch {
-        /* 单笔失败继续 */
+        failed.push(displayBizNo(r.orderId));
       }
     }
-    showSuccess('已清理');
     await loadRecords();
+    if (!failed.length) {
+      showSuccess(`已清理 ${pendings.length} 笔待支付`);
+      return;
+    }
+    const ok = pendings.length - failed.length;
+    showLongError(
+      `已清理 ${ok} 笔，${failed.length} 笔失败（${failed.slice(0, 3).join('、')}${
+        failed.length > 3 ? ' 等' : ''
+      }），可稍后重试`,
+      '清理待支付'
+    );
   } finally {
     cancelling.value = false;
   }
@@ -642,7 +709,7 @@ async function onRecharge() {
     await loadBalance();
     await loadRecords();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '充值失败');
+    showLongError(e, '充值失败');
   } finally {
     loading.value = false;
   }
@@ -677,17 +744,18 @@ async function onAlipayRecharge() {
   loading.value = true;
   try {
     const key = `alipay-recharge-${Date.now()}-${secureRandomToken(6)}`;
-    const { mode } = await runAlipayRecharge(selectedAmountCents.value, key);
-    if (mode === 'live') {
-      // live 跳收银台是正常流程（到账靠异步通知），不是错误——中性提示即可
+    const { mode, settled } = await runAlipayRecharge(selectedAmountCents.value, key);
+    if (!settled) {
+      // 仅跳转外部收银台（到账靠异步通知）时走这里：MP-ALIPAY 当前不会命中
       showSuccess('已跳转支付宝，完成支付后自动到账');
       return;
     }
-    showSuccess('支付宝模拟充值成功');
+    // 🔴 2026-12-10 F4：MP 内 live 已轮询到 PAID ⇒ 刷新余额与记录（旧实现直接 return）
+    showSuccess(mode === 'live' ? '支付宝充值成功' : '支付宝模拟充值成功');
     await loadBalance();
     await loadRecords();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '支付宝下单失败');
+    showLongError(e, '支付宝下单失败');
   } finally {
     loading.value = false;
   }

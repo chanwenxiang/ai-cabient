@@ -1,7 +1,7 @@
 import { safeChooseImageWithReason } from '@aicabinet/shared-uni/safe-uni-call';
 import { BoundedFifoCache } from '@/utils/bounded-fifo-cache';
 import { consumerApi, getConsumerToken } from '@/utils/consumer-api';
-import { showError } from '@/utils/notify';
+import { showError, showLongError } from '@/utils/notify';
 import { API_BASE_URL } from '@/config/api';
 import type { FileAttachmentDto } from '@aicabinet/shared-types';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
@@ -57,7 +57,7 @@ export async function pickAndUploadEvidence(
       try {
         await assertLocalImageSize(path);
       } catch (e) {
-        showError(e instanceof Error ? e.message : '图片过大');
+        showLongError(e, '图片过大');
         continue;
       }
       const placeholder: LocalEvidence = { localPath: path, uploading: true };
@@ -74,7 +74,7 @@ export async function pickAndUploadEvidence(
         const idx = next.lastIndexOf(placeholder);
         if (idx >= 0) next.splice(idx, 1);
         notify();
-        showError(e instanceof Error ? e.message : '图片上传失败');
+        showLongError(e, '图片上传失败');
       }
     }
     return next;

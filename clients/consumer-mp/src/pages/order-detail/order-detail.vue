@@ -341,7 +341,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { absoluteImageUrl } from '@aicabinet/shared-uni/product-image';
-import { showError, showSuccess, showConfirm } from '@/utils/notify';
+import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi } from '@/utils/consumer-api';
@@ -356,7 +356,7 @@ import { queryGet } from '@aicabinet/shared-uni/query';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
 import type { AccountDto, OrderDetailDto } from '@aicabinet/shared-types';
-import { payChannelSelectEnabled, seedConsumerFlags } from '@/utils/feature-flags';
+import { loadConsumerFlags, payChannelSelectEnabled } from '@/utils/feature-flags';
 import {
   payChannelOptions as buildPayChannelOptions,
   shouldAskPayChannel
@@ -462,8 +462,67 @@ const refundLoading = ref(false);
 const partialClientRefundId = ref('');
 let partialRefundSequence = 0;
 
+/**
+ * 按行退款的客户端幂等键（`clientRefundId`）落盘。
+ *
+ * 🔴 2026-12-10 P3：原先是「一个订单一个 storage 键」，只在退款**成功**时清 ——
+ * 用户开了按行退款面板又放弃（绝大多数），键就永久留着，单量越多键越多。
+ * 现改为「有界索引」：只保留最近 {@link PARTIAL_REFUND_INDEX_MAX} 个订单的键，
+ * 超出按最早写入淘汰；首次访问顺手把历史遗留的孤儿键扫掉（与 utils/popup-seen 同族做法）。
+ * 语义不变：同一订单的同一次按行退款意图仍复用同一个键（重试=同一意图，服务端按幂等去重）。
+ */
+const PARTIAL_REFUND_KEY_PREFIX = 'partial_refund_request:';
+const PARTIAL_REFUND_INDEX_KEY = 'partial_refund_request__index';
+const PARTIAL_REFUND_INDEX_MAX = 20;
+let partialRefundIndexSwept = false;
+
 function partialRefundStorageKey(orderId: string) {
-  return `partial_refund_request:${orderId}`;
+  return `${PARTIAL_REFUND_KEY_PREFIX}${orderId}`;
+}
+
+function readPartialRefundIndex(): string[] {
+  try {
+    const raw = uni.getStorageSync(PARTIAL_REFUND_INDEX_KEY);
+    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && !!v) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePartialRefundIndex(list: string[]) {
+  try {
+    uni.setStorageSync(PARTIAL_REFUND_INDEX_KEY, list);
+  } catch {
+    /* 索引写失败不影响主流程：最坏是键不被淘汰 */
+  }
+}
+
+/** 首次访问扫掉「不在索引里」的遗留键（只跑一次，读路径也要跑——否则老键永远没人清）。 */
+function sweepPartialRefundOrphans(index: string[]) {
+  if (partialRefundIndexSwept) return;
+  partialRefundIndexSwept = true;
+  try {
+    const keys = (uni.getStorageInfoSync?.()?.keys || []) as string[];
+    const keep = new Set(index);
+    for (const key of keys) {
+      if (!key.startsWith(PARTIAL_REFUND_KEY_PREFIX)) continue;
+      const orderId = key.slice(PARTIAL_REFUND_KEY_PREFIX.length);
+      if (!keep.has(orderId)) uni.removeStorageSync(key);
+    }
+  } catch {
+    /* 读不到存储信息就跳过：只影响清理，不影响幂等语义 */
+  }
+}
+
+function trackPartialRefundKey(orderId: string) {
+  const index = readPartialRefundIndex();
+  sweepPartialRefundOrphans(index);
+  const next = [...index.filter((id) => id !== orderId), orderId];
+  while (next.length > PARTIAL_REFUND_INDEX_MAX) {
+    const evicted = next.shift();
+    if (evicted) uni.removeStorageSync(partialRefundStorageKey(evicted));
+  }
+  writePartialRefundIndex(next);
 }
 
 function ensurePartialRefundId(orderId: string) {
@@ -472,11 +531,13 @@ function ensurePartialRefundId(orderId: string) {
   if (typeof saved === 'string' && saved) return saved;
   const created = `${orderId}-${Date.now()}-${++partialRefundSequence}`;
   uni.setStorageSync(key, created);
+  trackPartialRefundKey(orderId);
   return created;
 }
 
 function clearPartialRefundId(orderId: string) {
   uni.removeStorageSync(partialRefundStorageKey(orderId));
+  writePartialRefundIndex(readPartialRefundIndex().filter((id) => id !== orderId));
 }
 
 const paying = ref(false);
@@ -497,7 +558,6 @@ const invoiceEmail = ref('');
 const selectedCategory = ref('USER_APPEAL');
 const selectedChip = ref<DisputeReasonChip | null>(null);
 const evidence = ref<LocalEvidence[]>([]);
-// 2026-10-27：客服电话不写死，consumer.service_phone 配置下发；未配置整行不渲染
 
 /** 合并 onLoad/onShow 同刻并发，避免首屏打两次订单详情 */
 let bootstrapPromise: Promise<void> | null = null;
@@ -559,7 +619,7 @@ async function bootstrap(opt?: Record<string, string | undefined>) {
   }
   bootstrapTarget = nextId;
   bootstrapPromise = (async () => {
-    void loadSupportPhone();
+    void loadPublicFlags();
     await reload();
   })().finally(() => {
     if (bootstrapTarget === nextId) {
@@ -599,7 +659,14 @@ onUnmounted(() => {
 useAutoRefresh({
   intervalMs: 3000,
   load: reload,
-  shouldContinue: () => !isOrderTerminal(order.value?.status),
+  shouldContinue: () => {
+    // 🔴 2026-12-10 审查 §14 P3：订单 404 / 缺 orderId 时 `order` 恒为 null，而
+    // `isOrderTerminal(undefined)` 按设计返回 false（「无订单/缺状态一律视为未终态」）
+    // ⇒ 每 3s 空转到 180s 上限（约 60 次必然 404 的请求）。确定取不到时直接停表
+    // （与 dispute/detail 的 `unresolvable` 同款）。初次加载中 `loadNotFound` 仍为 false，轮询不受影响。
+    if (loadNotFound.value) return false;
+    return !isOrderTerminal(order.value?.status);
+  },
   maxDurationMs: 180_000,
   canRefresh: () =>
     !showDispute.value &&
@@ -613,11 +680,17 @@ useAutoRefresh({
 
 onPullDownRefresh(() => reload().finally(() => uni.stopPullDownRefresh()));
 
-async function loadSupportPhone() {
+/**
+ * 公开配置 → 支付渠道选择开关（F6）。
+ *
+ * 🔴 2026-12-10 审查 §14 P3：原函数名 `loadSupportPhone`（客服电话行 12-09 已删，名字与注释都过期），
+ * 且每次 bootstrap（onLoad / onShow / hashchange）都直打 `consumerPublicConfig()`。
+ * 现改走 `loadConsumerFlags()` 进程内缓存（命中即零请求，失败 30s 负缓存窗口内不重试），
+ * 与其它页同口径；不再需要 `seedConsumerFlags`（缓存由 loadConsumerFlags 自己填）。
+ */
+async function loadPublicFlags() {
   try {
-    const cfg = await consumerApi.consumerPublicConfig();
-    // 顺手把已取到的公开配置喂给开关缓存，避免为了读开关再发一次同样的请求
-    seedConsumerFlags(cfg);
+    await loadConsumerFlags();
     payChannelSelectOn.value = payChannelSelectEnabled();
     if (payChannelSelectOn.value) {
       await loadPayChannels();
@@ -766,7 +839,7 @@ async function submitInvoice() {
     showInvoice.value = false;
     showSuccess('开票申请已提交');
   } catch (e: unknown) {
-    showError(e instanceof Error ? e.message : '提交失败');
+    showLongError(e, '提交失败');
   } finally {
     invoiceLoading.value = false;
   }
@@ -923,7 +996,7 @@ async function submitPay(channel: string | null) {
     showSuccess('支付成功');
     await reload();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '支付失败');
+    showLongError(e, '支付失败');
   } finally {
     paying.value = false;
   }
@@ -1121,7 +1194,7 @@ function goHelp() {
 <style scoped>
 .page-root {
   padding: 0;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   /* 用 100% 贴齐 page 高度；100vh 在桌面手机框内会撑出多余内滚动条 */
   min-height: 100%;
   box-sizing: border-box;
@@ -1134,25 +1207,25 @@ function goHelp() {
 .error {
   text-align: center;
   padding: 80rpx 0;
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   font-size: var(--font-size-md);
 }
 .empty-lines {
   font-size: var(--font-size-body);
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   padding: 12rpx 0;
 }
 .status-bar {
   display: flex;
   align-items: center;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: 30rpx;
   margin-bottom: 20rpx;
 }
 .status-bar.status-paid,
 .status-bar.status-completed {
-  background: linear-gradient(135deg, var(--brand-soft, #e8f5e9), var(--white));
+  background: linear-gradient(135deg, var(--brand-soft), var(--white));
 }
 .status-bar.status-refunded {
   background: linear-gradient(135deg, var(--warning-soft), var(--white));
@@ -1181,12 +1254,12 @@ function goHelp() {
 }
 .status-detail {
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
   margin-top: 4rpx;
   display: block;
 }
 .section {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: var(--gap-md);
   margin-bottom: 20rpx;
@@ -1210,7 +1283,7 @@ function goHelp() {
   width: 80rpx;
   height: 80rpx;
   border-radius: var(--radius-control);
-  background: var(--brand-soft, #f0fdf4);
+  background: var(--brand-soft);
   flex-shrink: 0;
 }
 /* 演示 SKU 本地图已下线（2026-10-24）：无图商品用首字占位 */
@@ -1218,8 +1291,8 @@ function goHelp() {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand, #0d9488);
-  font-size: var(--font-size-md, 28rpx);
+  color: var(--brand);
+  font-size: var(--font-size-md);
   font-weight: 700;
 }
 .item-info {
@@ -1232,7 +1305,7 @@ function goHelp() {
 }
 .item-qty {
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #999);
+  color: var(--text-subtle);
   margin-left: 12rpx;
 }
 .item-unit {
@@ -1297,7 +1370,7 @@ function goHelp() {
 .info-label {
   flex-shrink: 0;
   font-size: var(--font-size-body);
-  color: var(--text-muted, #666);
+  color: var(--text-muted);
 }
 .info-value {
   font-size: var(--font-size-body);
@@ -1355,7 +1428,7 @@ function goHelp() {
   border: 2rpx solid var(--brand);
   color: var(--brand);
   border-radius: var(--radius-pill);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   font-size: var(--font-size-md);
   font-weight: 600;
 }
@@ -1399,7 +1472,7 @@ function goHelp() {
   max-height: 90vh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-card) 24rpx 0 0;
   padding: var(--gap-lg) 28rpx calc(var(--gap-lg) + env(safe-area-inset-bottom));
   box-sizing: border-box;
@@ -1411,7 +1484,7 @@ function goHelp() {
 }
 .dispute-sub {
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   display: block;
   margin: 12rpx 0 20rpx;
   line-height: 1.5;
@@ -1419,7 +1492,7 @@ function goHelp() {
 .field-label {
   display: block;
   font-size: var(--font-size-caption);
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin: 0 0 var(--gap-xs);
 }
 .chip-row {
@@ -1444,7 +1517,7 @@ function goHelp() {
 .dispute-input {
   width: 100%;
   min-height: 140rpx;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border-radius: var(--radius-control);
   padding: 20rpx;
   box-sizing: border-box;
@@ -1497,7 +1570,7 @@ function goHelp() {
 .dispute-cancel {
   display: block;
   text-align: center;
-  color: var(--text-subtle, #888);
+  color: var(--text-subtle);
   margin-top: 20rpx;
   font-size: var(--font-size-md);
   padding: var(--gap-xs);

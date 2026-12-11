@@ -236,8 +236,20 @@
                   >已退 {{ fmtMoney(refundCents(o)) }}</text
                 >
               </view>
+              <!-- 🔴 2026-12-10 P2：待支付单在卡片上给「去支付」（原先只有「查看详情」）。
+                   整卡仍可点进详情；补缴口径与订单详情页同源（useOrderPay）。 -->
               <text
-                v-if="o.status === 'REFUNDED' || o.status === 'PARTIAL_REFUNDED' || o.refundedAt"
+                v-if="isPayable(o)"
+                role="button"
+                aria-label="去支付"
+                class="pay-cta"
+                @click.stop="onPayOrder(o)"
+                >{{ payingOrderId === o.orderId ? '支付中…' : '去支付' }}</text
+              >
+              <text
+                v-else-if="
+                  o.status === 'REFUNDED' || o.status === 'PARTIAL_REFUNDED' || o.refundedAt
+                "
                 class="order-hint refund app-link-chevron"
                 >{{
                   displayLabel(
@@ -256,9 +268,7 @@
             v-if="!visibleOrders.length && !issueDisputeEntries.length"
             compact
             title="当前筛选暂无订单"
-            :hint="
-              hideZeroOrders ? '可关闭「隐藏零元单」或切换时间/状态再试' : '可切换时间或状态再试'
-            "
+            :hint="emptyHint"
           />
           <view v-if="loadingMore" class="load-more">{{ UI_COPY.loading }}</view>
           <view
@@ -287,7 +297,7 @@
 <script setup lang="ts">
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 /**
  * 支付宝端撑满：page 高度不参与百分比链，组件/页面 scoped acss 的
@@ -313,7 +323,8 @@ import {
 import { cleanLineSummary, firstProductName, thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { showDisputeResolvedToast, showError } from '@/utils/notify';
+import { showDisputeResolvedToast, showLongError } from '@/utils/notify';
+import { useOrderPay } from '@/composables/use-order-pay';
 import { consumerDisputeReviewCopy } from '@/utils/dispute-copy';
 import { applyTabBarSkin } from '@/utils/tabbar-skin';
 import type { DisputeTicketDto, OrderSummary } from '@aicabinet/shared-types';
@@ -402,6 +413,76 @@ const visibleOrders = computed(() =>
   )
 );
 
+/**
+ * 🔴 2026-12-10 P2：筛选命中为空时自动续页。
+ *
+ * 原实现 `visibleOrders` 只在**已加载页**（首屏 20 条 + 手动上拉）里过滤 ⇒ 消息中心
+ * 「待支付」深链把 filter 切到 pending 时，只要待支付单不在前 20 条里，用户看到的就是
+ * 「当前筛选暂无订单」（假空），而 toast 明明刚提示过「待支付 ¥x」。
+ * 这里在「命中为空且还有下一页」时自动续页，直到命中 / 没有更多 / 达到上限。
+ *
+ * 上限（{@link FILTER_AUTO_PAGES_MAX}）防一次性把整库拉完；到上限仍未命中时
+ * 空态文案改为说明「已自动翻页仍未命中」（{@link emptyHint}）。
+ * 副作用（与手动上拉同口径）：翻过页后 `pageIndex > 0`，10s 自动跟进轮询会停，
+ * 需下拉刷新。
+ */
+const FILTER_AUTO_PAGES_MAX = 10;
+let autoPaging = false;
+let autoPagedPages = 0;
+const filterAutoCapped = ref(false);
+
+async function ensureFilteredMatchesLoaded() {
+  if (autoPaging || !authed.value || loading.value || loadingMore.value) return;
+  if (visibleOrders.value.length > 0 || !hasMore.value) return;
+  if (autoPagedPages >= FILTER_AUTO_PAGES_MAX) {
+    filterAutoCapped.value = true;
+    return;
+  }
+  autoPaging = true;
+  try {
+    while (
+      visibleOrders.value.length === 0 &&
+      hasMore.value &&
+      !loadingMore.value &&
+      autoPagedPages < FILTER_AUTO_PAGES_MAX
+    ) {
+      autoPagedPages += 1;
+      const before = orders.value.length;
+      await loadMore();
+      if (!hasMore.value) break;
+      // 翻页被并发 load()/loadMore 打断（seq 守卫丢弃了本页）：不空转
+      if (orders.value.length === before && !loadingMore.value) break;
+    }
+    filterAutoCapped.value =
+      visibleOrders.value.length === 0 && hasMore.value && autoPagedPages >= FILTER_AUTO_PAGES_MAX;
+  } finally {
+    autoPaging = false;
+  }
+}
+
+const emptyHint = computed(() => {
+  if (filterAutoCapped.value) {
+    return `已自动翻到第 ${FILTER_AUTO_PAGES_MAX} 页仍未命中，可下拉刷新或切换时间/状态再试`;
+  }
+  return hideZeroOrders.value ? '可关闭「隐藏零元单」或切换时间/状态再试' : '可切换时间或状态再试';
+});
+
+// 筛选条件变了就重新计上限并立即续页；加载/翻页结束后再判一次（深链切 filter 后首屏才到）。
+watch(
+  () => [filter.value, timeRange.value, hideZeroOrders.value, searchKeyword.value].join('|'),
+  () => {
+    autoPagedPages = 0;
+    filterAutoCapped.value = false;
+    void ensureFilteredMatchesLoaded();
+  }
+);
+watch(
+  () => [loading.value, loadingMore.value, hasMore.value, orders.value.length].join('|'),
+  () => {
+    void ensureFilteredMatchesLoaded();
+  }
+);
+
 function readHideZeroPreference(): boolean {
   try {
     const raw = uni.getStorageSync(HIDE_ZERO_STORAGE_KEY);
@@ -457,6 +538,26 @@ function matchesTimeRange(createdAt: string | undefined, range: TimeRange) {
   if (range === '7d') return ts >= now - 7 * 24 * 60 * 60 * 1000;
   if (range === '30d') return ts >= now - 30 * 24 * 60 * 60 * 1000;
   return true;
+}
+
+/**
+ * 待支付单可补缴（PENDING = 结算单待支付，UNPAID = 另一类应付单；与订单详情页同判据）。
+ * PROCESSING 不给按钮：订单详情页也不给（后端未到可补缴态）。
+ */
+function isPayable(order: OrderSummary) {
+  return order.status === 'PENDING' || order.status === 'UNPAID';
+}
+
+const { paying: payingOrder, payNow: payOrderNow } = useOrderPay();
+/** 2026-12-10 §22 轻微：正在补缴的那一张单（原先只看全局 payingOrder，多张待支付单会全部显示「支付中…」） */
+const payingOrderId = ref('');
+
+function onPayOrder(order: OrderSummary) {
+  if (!order.orderId || payingOrder.value) return;
+  payingOrderId.value = order.orderId;
+  void payOrderNow(order.orderId, { onPaid: () => load() }).finally(() => {
+    if (payingOrderId.value === order.orderId) payingOrderId.value = '';
+  });
 }
 
 function matchesFilter(order: OrderSummary, value: OrderStatusFilter) {
@@ -587,6 +688,9 @@ async function onAuth() {
 async function load() {
   if (!orders.value.length && !disputes.value.length) loading.value = true;
   error.value = '';
+  // 列表重置 ⇒ 自动续页计数也要归零（否则上一次筛选用完的上限会把本次钉死）
+  autoPagedPages = 0;
+  filterAutoCapped.value = false;
   pageIndex.value = 0;
   hasMore.value = false;
   ordersTotal.value = 0;
@@ -596,7 +700,15 @@ async function load() {
   // boot-epoch 探测（服务重启清会话）保留在节流窗口内不丢失。
   if (Date.now() - lastAuthBootstrapAt > AUTH_BOOTSTRAP_INTERVAL_MS) {
     lastAuthBootstrapAt = Date.now();
-    await ensureConsumerAuth();
+    // 2026-12-10 §22 P3：鉴权 await 原在 try 之外 ⇒ 该调用抛错时 loading / booting 永不复位（卡骨架屏）
+    try {
+      await ensureConsumerAuth();
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '加载失败';
+      loading.value = false;
+      booting.value = false;
+      return;
+    }
   }
   authed.value = isConsumerLoggedIn();
   if (!authed.value) {
@@ -664,7 +776,7 @@ async function loadMore() {
     hasMore.value = orders.value.length < total && items.length >= PAGE_SIZE;
   } catch (e) {
     if (seq !== loadSeq) return;
-    showError(e instanceof Error ? e.message : '加载失败');
+    showLongError(e, '加载失败');
   } finally {
     if (seq === loadSeq) loadingMore.value = false;
   }
