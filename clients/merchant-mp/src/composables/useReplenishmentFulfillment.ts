@@ -480,7 +480,7 @@ export function useReplenishmentFulfillment(opts: {
     try {
       await finalizeCompletedTask(taskId);
     } catch (error) {
-      showError(error instanceof Error ? error.message : '完成失败');
+      showLongError(error, '完成失败');
     } finally {
       opts.submitting.value = false;
     }

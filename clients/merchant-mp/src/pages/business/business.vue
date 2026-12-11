@@ -190,7 +190,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
-import { showError } from '@/utils/notify';
+import { showError, showLongError } from '@/utils/notify';
 import HelpTip from '@aicabinet/shared-uni/components/help-tip.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
@@ -298,7 +298,7 @@ function onExport() {
       showSuccess('导出成功');
     })
     .catch((e) => {
-      showError(e instanceof Error ? e.message : '导出失败');
+      showLongError(e, '导出失败');
     })
     .finally(() => {
       exporting.value = false;
@@ -335,6 +335,30 @@ const settlement = ref<MerchantSettlementOverview>({
   settledMonthCents: 0,
   failedSplitCount: 0
 });
+/** MA-540：切周期/货柜时作废旧数据用的空态（否则请求失败会回落上一口径渲染在新标签下）。 */
+function emptyAnalytics(): MerchantAnalyticsOverview {
+  return {
+    days: 30,
+    revenueCents: 0,
+    cogsCents: 0,
+    grossMarginCents: 0,
+    writeOffCostCents: 0,
+    topSkus: [],
+    orderCount: 0,
+    avgOrderValueCents: 0,
+    itemQtySold: 0,
+    avgUnitPriceCents: 0,
+    prevRevenueCents: 0,
+    prevGrossMarginCents: 0,
+    revenueChangePct: null,
+    marginChangePct: null,
+    stockoutSkuCount: 0,
+    stockoutLossEstimateCents: 0
+  };
+}
+function emptySettlement(): MerchantSettlementOverview {
+  return { pendingAmountCents: 0, pendingSplitCount: 0, settledMonthCents: 0, failedSplitCount: 0 };
+}
 const aiInsight = ref<MerchantAiInsight | null>(null);
 const expirySummary = ref<MerchantExpirySummary | null>(null);
 const deviceReports = ref<OpenApiMerchantDeviceReportDto[]>([]);
@@ -381,6 +405,9 @@ function onCabinetPick(e: { detail?: { value?: string | number } }) {
   const next = cabinetOptions.value[i]?.id || '';
   if (!next || next === selectedDeviceId.value) return;
   selectedDeviceId.value = next;
+  // MA-540：切货柜同样作废旧数据，避免上一货柜口径渲染在新货柜名下。
+  analytics.value = emptyAnalytics();
+  settlement.value = emptySettlement();
   void load(true);
 }
 
@@ -426,12 +453,16 @@ async function load(soft = false) {
   try {
     const reports = await softFallback(
       merchantApi.deviceReports(),
-      [] as OpenApiMerchantDeviceReportDto[],
+      null as OpenApiMerchantDeviceReportDto[] | null,
       '货柜列表'
     );
     if (isStaleBusinessLoad(seq, loadSeq)) return;
-    deviceReports.value = reports || [];
-    pickDefaultCabinet();
+    // MA-544：列表失败（null）时保留原 deviceReports 与 selectedDeviceId——否则 pickDefaultCabinet
+    // 会把已选货柜清成 ''，口径从单柜静默变全店。
+    if (reports !== null) {
+      deviceReports.value = reports;
+      pickDefaultCabinet();
+    }
     const deviceId = selectedDeviceId.value || undefined;
     const [a, s, ai, ex] = await Promise.all([
       softFallback(merchantApi.analytics(days.value, deviceId), null, '经营分析'),
@@ -465,6 +496,10 @@ async function load(soft = false) {
 function changeDays(value: number) {
   if (days.value === value) return;
   days.value = value;
+  // MA-540：切周期即作废旧数据——否则请求失败时 coalesceBusinessBundle 回落 prevAnalytics，
+  // 把上一周期的营收毛利渲染在新标签下。
+  analytics.value = emptyAnalytics();
+  settlement.value = emptySettlement();
   void load(true);
 }
 

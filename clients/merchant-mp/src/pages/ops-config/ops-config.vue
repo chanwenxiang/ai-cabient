@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import {
   isMerchantMeFromServer,
@@ -169,7 +169,7 @@ async function save() {
     cfg.value = saved;
     showSuccess('已保存');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '保存失败');
+    showLongError(e, '保存失败');
   } finally {
     saving.value = false;
   }

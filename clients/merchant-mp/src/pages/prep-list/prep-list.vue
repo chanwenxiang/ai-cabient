@@ -60,8 +60,10 @@
               <view class="group-copy">
                 <text class="group-name">{{ group.deviceName }}</text>
                 <text class="group-meta"
-                  >待补 {{ group.items.length }} 种 · 确认 {{ groupUnits(group)
-                  }}{{ groupUnit(group) }}</text
+                  >待补 {{ group.items.length }} 种 · 确认
+                  {{
+                    groupMultiUnit(group) ? '多单位' : groupUnits(group) + groupUnit(group)
+                  }}</text
                 >
               </view>
             </view>
@@ -69,13 +71,15 @@
             <view class="group-totals">
               <view class="total-cell">
                 <text class="total-label">当前库存合计</text>
-                <text class="total-val">{{ groupCurrentTotal(group) }}{{ groupUnit(group) }}</text>
+                <text class="total-val">{{
+                  groupMultiUnit(group) ? '多单位' : groupCurrentTotal(group) + groupUnit(group)
+                }}</text>
               </view>
               <view class="total-cell">
                 <text class="total-label">配送后库存合计</text>
-                <text class="total-val is-after"
-                  >{{ groupAfterTotal(group) }}{{ groupUnit(group) }}</text
-                >
+                <text class="total-val is-after">{{
+                  groupMultiUnit(group) ? '多单位' : groupAfterTotal(group) + groupUnit(group)
+                }}</text>
               </view>
             </view>
             <view v-for="item in group.items" :key="item.skuId" class="line-row">
@@ -119,7 +123,9 @@
             :label="submitLabel"
             @click="submit"
           />
-          <text v-if="!canRequest" class="err">当前账号无补货发起权限，仅可查看</text>
+          <text v-if="!canRequest" class="err">{{
+            permUnknown ? '网络异常，暂时无法确认权限，请重试' : '当前账号无补货发起权限，仅可查看'
+          }}</text>
         </block>
         <view v-else class="card">
           <empty-state
@@ -217,7 +223,7 @@ import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
-import { useMerchantMe } from '@/composables/useMerchantMe';
+import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
   decidePrepResubmitWithRefresh,
@@ -262,7 +268,9 @@ interface PrepGroupView {
   }[];
 }
 
-const { me } = useMerchantMe();
+const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
+// MA-548：refreshMe 失败是「权限不可知」——不能误报「无补货权限」
+const permUnknown = ref(false);
 const tab = ref<'pending' | 'generated'>('pending');
 const keyword = ref('');
 const generatedSort = ref<'desc' | 'asc'>('desc');
@@ -313,10 +321,19 @@ const submitLabel = computed(() =>
   submitting.value ? '生成中…' : `确认生成（${submittableCount.value} 台柜）`
 );
 
-onShow(() => {
+onShow(async () => {
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
+  }
+  // MA-548：先 refreshMe 再判权限——冷启动 me 为 null 时 hasPerm 恒 false，会误报「无补货权限」
+  try {
+    await refreshMe();
+    permUnknown.value = false;
+  } catch {
+    if (!isMerchantLoggedIn()) return;
+    seedMerchantMeDisplayCache(me);
+    permUnknown.value = !meFromServer.value;
   }
   void loadAll();
 });
@@ -334,7 +351,7 @@ async function loadPreview() {
     pendingGroups.value = toView(rows || []);
   } catch (e) {
     pendingGroups.value = [];
-    showError(e instanceof Error ? e.message : '备货单加载失败');
+    showLongError(e, '备货单加载失败');
   } finally {
     previewLoading.value = false;
   }
@@ -345,23 +362,34 @@ async function loadGenerated() {
     generatedGroups.value = (await merchantApi.replenishmentPrepList()) || [];
   } catch (e) {
     generatedGroups.value = [];
-    showError(e instanceof Error ? e.message : '备货单加载失败');
+    showLongError(e, '备货单加载失败');
   } finally {
     generatedLoading.value = false;
   }
 }
 
 function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
+  // MA-549：保留上一轮用户调的确认量与勾选（否则 onShow/下拉/切回即回落建议量并重新全勾，
+  // 用户没察觉直接确认 ⇒ 按建议量建任务 + 扣分仓库存）。
+  const prevQty = new Map<string, number>();
+  const prevChecked = new Map<string, boolean>();
+  for (const g of pendingGroups.value) {
+    prevChecked.set(g.deviceId, g.checked);
+    for (const it of g.items) prevQty.set(`${g.deviceId}|${it.skuId}`, it.qty);
+  }
   return (
     rows
       .map((group) => {
+        const deviceId = String(group.deviceId);
         const all = (group.items ?? []).map((item) => {
           const suggestQty = Number(item.suggestQty) || 0;
+          const skuId = String(item.skuId);
+          const had = prevQty.get(`${deviceId}|${skuId}`);
           return {
-            skuId: String(item.skuId),
+            skuId,
             skuName: String(item.skuName || item.skuId),
             unit: String(item.unit || '支'),
-            qty: suggestQty,
+            qty: had == null ? suggestQty : Math.max(0, Math.min(had, suggestQty)),
             suggestQty,
             currentQty: Number(item.currentQty) || 0,
             capacity: Number(item.capacity) || 0,
@@ -369,13 +397,14 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
           };
         });
         const items = all.filter((item) => item.suggestQty > 0);
+        const hadChecked = prevChecked.get(deviceId);
         return {
-          deviceId: String(group.deviceId),
+          deviceId,
           deviceName: String(group.deviceName || group.deviceId),
           lastTaskStatus: group.lastTaskStatus ?? null,
           currentTotal: all.reduce((sum, item) => sum + item.currentQty, 0),
           inTransitTotal: all.reduce((sum, item) => sum + item.inTransitQty, 0),
-          checked: items.length > 0,
+          checked: hadChecked == null ? items.length > 0 : hadChecked,
           items
         };
       })
@@ -409,6 +438,10 @@ function groupAfterTotal(group: PrepGroupView): number {
 
 function groupUnit(group: PrepGroupView): string {
   return group.items[0]?.unit || '支';
+}
+/** MA-564：同柜多单位时不能直接相加（20 支 + 17 瓶会显示成 37 支）——模板据此显示「多单位」 */
+function groupMultiUnit(group: PrepGroupView): boolean {
+  return new Set(group.items.map((i) => i.unit)).size > 1;
 }
 
 function toggleGroup(group: PrepGroupView) {

@@ -64,7 +64,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError } from '@/utils/notify';
+import { showError, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { merchantApi, hasPerm } from '@/utils/merchant-api';
 import { useMerchantMe, isMerchantMeFromServer } from '@/composables/useMerchantMe';
@@ -83,10 +83,11 @@ const { me, refresh: refreshMe } = useMerchantMe();
 const loading = ref(false);
 const loadError = ref('');
 const list = ref<OpenApiNotificationDto[]>([]);
-type MsgFilter =
-  'all' | 'unread' | 'REPLENISHMENT' | 'DISPUTE' | 'ORDER' | 'SETTLEMENT' | 'WALLET' | 'OTHER';
-const filter = ref<MsgFilter>('all');
-const filters: Array<{ key: MsgFilter; label: string }> = [
+// MA-581：筛选值的唯一真源是 filters——类型由它派生，结构上不可能再出现「类型里有、tab 上没有」
+// 的死筛选值（2026-12-09 下线「争议」tab 后遗留的 DISPUTE 就是这种形态）。
+// 🔴 DISPUTE 通知本身仍在：「全部」里的行靠 bizTypeLabel 标「争议」、点击走
+// NOTIFICATION_NAVIGATORS 跳争议页、且被「其他」的排除表挡住——那三处是活代码，勿一并删。
+const filters = [
   { key: 'all', label: '全部' },
   { key: 'unread', label: '未读' },
   { key: 'REPLENISHMENT', label: '补货' },
@@ -96,12 +97,13 @@ const filters: Array<{ key: MsgFilter; label: string }> = [
   { key: 'SETTLEMENT', label: '结算' },
   { key: 'WALLET', label: '钱包' },
   { key: 'OTHER', label: '其他' }
-];
+] as const;
+type MsgFilter = (typeof filters)[number]['key'];
+const filter = ref<MsgFilter>('all');
 
 function matchBizFilter(m: OpenApiNotificationDto, key: MsgFilter) {
   const t = String(m.bizType || '').toUpperCase();
   if (key === 'REPLENISHMENT') return t === 'REPLENISHMENT';
-  if (key === 'DISPUTE') return t === 'DISPUTE';
   if (key === 'ORDER') return t === 'ORDER';
   if (key === 'SETTLEMENT') return t === 'SETTLEMENT' || t === 'SPLIT' || t === 'DAILY_INCOME';
   if (key === 'WALLET') return t === 'WALLET' || t === 'WITHDRAW' || t === 'FEE_REMINDER';
@@ -207,7 +209,9 @@ async function load() {
   } catch (e) {
     if (seq !== listSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    showError(loadError.value);
+    // MA-580：后端的业务长文案（50 字级）走 showError 会被共享 toast 截成 19 字，
+    // 商户只看到半句；showLongError 在 >20 字时改用 modal 展示全文。
+    showLongError(e, '加载失败');
   } finally {
     if (seq === listSeq) loading.value = false;
   }

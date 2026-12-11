@@ -17,7 +17,7 @@
  */
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { computed, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { absoluteImageUrl } from '@/composables/useReplenishmentDisplay';
@@ -62,6 +62,9 @@ const doorResult = ref<DoorStocktakeLineResult[] | null>(null);
 
 const evidenceUrl = ref('');
 const uploadingEvidence = ref(false);
+// MA-519：柜型判定失败原因——区分「无权限(403)」「网络异常」与「真实非将邑柜(bound=false)」，
+// 避免把 403 降级渲染成「柜型不支持」误导商户。null=判定正常（含 bound=false 的真非开门柜）。
+const gatherError = ref<'forbidden' | 'network' | null>(null);
 
 const canStocktake = computed(() => hasPerm(me.value, 'merchant:slots:edit'));
 
@@ -126,7 +129,8 @@ onPullDownRefresh(() => {
     uni.stopPullDownRefresh();
     return;
   }
-  void loadDevice(false, true).finally(() => uni.stopPullDownRefresh());
+  // MA-518：下拉刷新保住用户已拍凭证（keepEvidence），否则刷新即丢、提交撞 400「拍照必填」。
+  void loadDevice(false, true, true).finally(() => uni.stopPullDownRefresh());
 });
 
 // AU-138：弃用页内正则（EG 改版前旧口径，剥前缀+贪婪抓数字段），改走 shared-uni 权威解析
@@ -149,17 +153,19 @@ async function scanDevice() {
  * @param keepResult 重载时保住「本次调账结果」——提交成功后要刷新台账，
  *   旧实现无条件清空 doorResult，结果框永远来不及显示（死代码）。
  */
-async function loadDevice(autoOpen = false, keepResult = false) {
+async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = false) {
   if (!deviceId.value) return;
   const seq = ++deviceLoadSeq;
   const requestedDeviceId = deviceId.value;
   // 每处 await 后赋值/报错前都必须双判（seq + 设备号），否则旧柜响应回写新柜
   const stale = () => seq !== deviceLoadSeq || requestedDeviceId !== deviceId.value;
   loading.value = true;
+  gatherError.value = null;
   if (!keepResult) doorResult.value = null;
-  // R2-B4：凭证是「本次盘点」的证据，换柜/重盘必须清 —— 全仓只有上传成功一处赋值，
+  // R2-B4：凭证是「本次盘点」的证据，换柜/重盘/提交成功后必须清 —— 全仓只有上传成功一处赋值，
   // 否则上一柜（或上一次盘点）的照片会静默满足「必须拍照」（后端只判 URL 非空）。
-  evidenceUrl.value = '';
+  // MA-518：下拉刷新（keepEvidence）保住用户已拍凭证，否则刷新即丢、提交撞 400「拍照必填」。
+  if (!keepEvidence) evidenceUrl.value = '';
   try {
     // 判柜型：将邑绑定柜=开门柜（与柜机详情页同判据 jiangyiBound）
     let bound = false;
@@ -168,14 +174,16 @@ async function loadDevice(autoOpen = false, keepResult = false) {
       bound = !!st?.bound;
     } catch (e) {
       if (stale()) return;
-      // R11-M-N10：「查询不到」≠「不支持」——后端读面对未绑定恒 200+bound:false，
-      // 抛错=无权限(403)或网络类失败。403 降级按弹簧柜流程走（原口径）；网络类
-      // 失败如实提示可重试，不落 bound=false 终态、不清 goods（重试无需重新扫码）
-      if ((e as { status?: number })?.status !== 403) {
-        showError('网络异常，暂时无法确认柜型，请重试');
-        return;
-      }
-      bound = false;
+      // MA-519：后端读面对未绑定恒 200+bound:false；抛错只会是无权限(403)或网络类失败。
+      // 403 如实报「无权限」，不再降级成 bound=false（否则渲染成「柜型不支持」误导商户）；
+      // 网络类失败提示可重试。两者都不落 bound、不清 goods，重试无需重新扫码。
+      const status = (e as { status?: number })?.status;
+      gatherError.value = status === 403 ? 'forbidden' : 'network';
+      // MA-580：403 带的是服务端驳回文案（50 字级会被 toast 截成 19 字）⇒ 走 showLongError；
+      // 网络类失败是本地固定短文案，仍用 toast
+      if (status === 403) showLongError(e, '权限不足');
+      else showError('网络异常，暂时无法确认柜型，请重试');
+      return;
     }
     if (stale()) return;
     isDoorCabinet.value = bound;
@@ -210,7 +218,7 @@ async function loadDevice(autoOpen = false, keepResult = false) {
       void executeOpenDoor();
     }
   } catch (e) {
-    if (!stale()) showError(e instanceof Error ? e.message : '加载柜机信息失败');
+    if (!stale()) showLongError(e, '加载柜机信息失败');
   } finally {
     if (seq === deviceLoadSeq) loading.value = false;
   }
@@ -225,7 +233,7 @@ async function executeOpenDoor() {
     await merchantApi.openStocktakeDoor(deviceId.value);
     uni.showToast({ title: '门已开，请清点商品', icon: 'none' });
   } catch (e) {
-    showError(e instanceof Error ? e.message : '盘点开门失败');
+    showLongError(e, '盘点开门失败');
   } finally {
     opening.value = false;
   }
@@ -270,7 +278,7 @@ async function uploadEvidence(path: string) {
     evidenceUrl.value = att.url || '';
     showSuccess('凭证已上传');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '凭证上传失败');
+    showLongError(e, '凭证上传失败');
   }
 }
 
@@ -380,7 +388,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
     // keepResult=true：否则这里把刚拿到的调账结果清空，商户永远看不到本次改了哪几项
     await loadDevice(false, true);
   } catch (e) {
-    showError(e instanceof Error ? e.message : '盘点提交失败');
+    showLongError(e, '盘点提交失败');
   } finally {
     submittingDoor.value = false;
   }
@@ -440,9 +448,13 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
               }}</text>
               <text class="cabinet-state" :class="isDoorCabinet ? 'is-ok' : 'is-warn'">
                 {{
-                  isDoorCabinet
-                    ? '开门柜 · 按商品盘点'
-                    : '不支持在线盘点 · 仅将邑开门柜可按商品盘点'
+                  gatherError === 'forbidden'
+                    ? '无权限查看该柜机，请联系管理员'
+                    : gatherError === 'network'
+                      ? '网络异常，暂时无法确认柜型，请重试'
+                      : isDoorCabinet
+                        ? '开门柜 · 按商品盘点'
+                        : '不支持在线盘点 · 仅将邑开门柜可按商品盘点'
                 }}
               </text>
             </view>

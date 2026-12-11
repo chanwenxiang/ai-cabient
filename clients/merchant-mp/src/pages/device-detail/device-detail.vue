@@ -328,7 +328,7 @@
 
 <script setup lang="ts">
 import { onLoad } from '@dcloudio/uni-app';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import { dictLabel } from '@aicabinet/shared-dict';
 import { merchantApi, hasPerm, softFallback, isMerchantLoggedIn } from '@/utils/merchant-api';
@@ -672,8 +672,11 @@ async function sendCmd(command: 'LOCK' | 'UNLOCK' | 'REBOOT') {
     });
     showSuccess(res.message || '指令已下发');
     await loadDetail();
+    // MA-529：loadDetail 失败只写 error.value（不 throw），且已有数据时 error-state
+    // （error && !deviceName）不渲染 ⇒ 页面静默保留旧锁机态，易诱发重复下发。显式提示。
+    if (error.value) showError('指令已下发，但状态未刷新，请稍后重试');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '指令下发失败');
+    showLongError(e, '指令下发失败');
   } finally {
     cmdBusy.value = false;
   }
@@ -786,8 +789,10 @@ async function saveSettings() {
     await merchantApi.updateDeviceSettings(deviceId.value, body);
     showSuccess('已保存');
     await loadDetail();
+    // MA-529：同 sendCmd —— 刷新失败被静默吞掉时提示，避免误以为未保存而重复提交。
+    if (error.value) showError('已保存，但页面状态未刷新，请稍后重试');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '保存失败');
+    showLongError(e, '保存失败');
   } finally {
     saving.value = false;
   }

@@ -154,14 +154,15 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { showError } from '@/utils/notify';
+import { showError, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app';
 import { getOrgFilter } from '@/utils/org-filter';
 import {
   emptyDisplay,
   formatDateTimeShort,
   orderStatusLabel,
-  fmtMoney
+  fmtMoney,
+  shanghaiDateKey
 } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
@@ -191,14 +192,13 @@ async function exportOrders() {
     // deviceId 一个筛选参数——状态/时间/关键词筛选不进导出，后端扩展前属已知口径差异。
     const url = `${merchantApi.exportOrdersUrl(filterDeviceId.value || undefined)}`;
     const file = await downloadAuthedFile(url);
-    const d = new Date();
-    const p = (n: number) => String(n).padStart(2, '0');
+    // MA-579：导出文件名里的日期取东八区（与列表展示同源）
     await openExportedFile(
       file,
-      `merchant-orders-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.csv`
+      `merchant-orders-${shanghaiDateKey(new Date()).replace(/-/g, '')}.csv`
     );
   } catch (e) {
-    showError(e instanceof Error ? e.message : '导出失败');
+    showLongError(e, '导出失败');
   } finally {
     exporting.value = false;
   }
@@ -237,6 +237,7 @@ const statusOptions = [
   { value: '', label: '全部' },
   { value: 'PAID', label: displayLabel('order_status', 'PAID') },
   { value: 'REFUNDED', label: displayLabel('order_status', 'REFUNDED') },
+  { value: 'PARTIAL_REFUNDED', label: displayLabel('order_status', 'PARTIAL_REFUNDED') },
   { value: 'DISPUTED', label: displayLabel('order_status', 'DISPUTED') },
   { value: 'CANCELLED', label: displayLabel('order_status', 'CANCELLED') }
 ];
@@ -257,17 +258,15 @@ const deviceLabel = computed(() => {
 });
 
 function dateStr(offsetDays: number) {
-  const d = new Date();
-  d.setDate(d.getDate() - offsetDays);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  // MA-579：东八区日键（中国无夏令时，-N 天即 -N×24h），不再用本地 setDate 取日
+  return shanghaiDateKey(new Date(Date.now() - offsetDays * 86400000));
 }
 
 function shouldExcludeZero() {
   if (showZeroOrders.value) return false;
-  if (status.value === 'REFUNDED') return false;
+  // 退款类 Tab 不过滤零额单：全额退款单总额可能为 0，部分退款单退款额>0 本就不为零，
+  // 统一放行避免切到退款 Tab 后漏单（MA-527）。
+  if (status.value === 'REFUNDED' || status.value === 'PARTIAL_REFUNDED') return false;
   return true;
 }
 
@@ -492,7 +491,7 @@ async function loadMore() {
     hasMore.value = list.value.length < total && items.length >= PAGE_SIZE;
   } catch (e) {
     if (seq !== loadSeq) return;
-    showError(e instanceof Error ? e.message : '加载失败');
+    showLongError(e, '加载失败');
   } finally {
     if (seq === loadSeq) loadingMore.value = false;
   }

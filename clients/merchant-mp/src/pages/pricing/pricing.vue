@@ -117,7 +117,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onShow } from '@dcloudio/uni-app';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import AppSheet from '@/components/AppSheet.vue';
@@ -206,7 +206,7 @@ async function openHistory() {
     history.value = (await merchantApi.pricingHistory(selectedDeviceId.value || undefined)) || [];
   } catch (e) {
     history.value = [];
-    showError(e instanceof Error ? e.message : '加载历史失败');
+    showLongError(e, '加载历史失败');
   } finally {
     historyLoading.value = false;
   }
@@ -363,7 +363,9 @@ async function savePrice(p: MerchantSkuPricing) {
     draft.value[key] = prev;
     const err = e as { status?: number; message?: string };
     const isConflict = err?.status === 409;
-    showError(isConflict ? '他人已修改，请刷新' : e instanceof Error ? e.message : '保存失败');
+    // MA-580：409 冲突是固定短文案（toast 即可）；其余走服务端消息，长度不可控 ⇒ showLongError
+    if (isConflict) showError('他人已修改，请刷新');
+    else showLongError(e, '保存失败');
     if (isConflict) {
       void load(false);
     }

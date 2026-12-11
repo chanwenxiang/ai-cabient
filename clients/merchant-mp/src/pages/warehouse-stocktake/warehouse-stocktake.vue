@@ -60,12 +60,10 @@
                  数字没撒谎，撒谎的是状态语义 ⇒ 未录入时不报差异。 -->
             <view class="st-facts">
               <text class="chip">{{ stocktakeModeLabel(st.mode) }}</text>
-              <!-- R9-B7：盲盘进行中与 DRAFT 同口径遮总量，防「保存行前后对比」反推账面 -->
-              <text
-                class="chip"
-                :class="st.mode === 'BLIND' && st.status === 'IN_PROGRESS' ? 'chip-muted' : ''"
-              >
-                账面 {{ st.mode === 'BLIND' && st.status === 'IN_PROGRESS' ? '隐' : st.bookQty }}
+              <!-- MA-521：盲盘未终结（DRAFT/IN_PROGRESS 等）一律遮总量，与详情 isBlindActive 对齐，
+                   防「保存行前后对比」反推账面 -->
+              <text class="chip" :class="listBookMasked(st) ? 'chip-muted' : ''">
+                账面 {{ listBookMasked(st) ? '隐' : st.bookQty }}
               </text>
               <text v-if="st.status === 'DRAFT'" class="chip chip-muted">实盘 未录入</text>
               <template v-else-if="st.mode === 'BLIND' && st.status === 'IN_PROGRESS'">
@@ -339,7 +337,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
@@ -364,6 +362,7 @@ import {
   stocktakeLineStatusLabel,
   stocktakeModeLabel,
   stocktakeStatusLabel,
+  submitDiffReason,
   STOCKTAKE_STATUS_TABS
 } from '@/utils/warehouse-stocktake';
 
@@ -436,13 +435,21 @@ function rowDraftKey(row: EditRow): string {
   return `${row.countedInput}|${row.notesInput}|${row.diffReason}`;
 }
 
-const isDone = computed(() => {
-  const s = detail.value?.status;
+/** 终态：已完成/已调整/已取消。盲盘遮蔽口径以此为准（列表与详情共用，防口径漂移）。 */
+function isTerminalStocktakeStatus(s: string | undefined) {
   return s === 'COMPLETED' || s === 'ADJUSTED' || s === 'CANCELLED';
-});
+}
+
+const isDone = computed(() => isTerminalStocktakeStatus(detail.value?.status));
 
 /** 盲盘录入中：不显示盘盈/盘亏方向、原因选项给全量（不泄露账面方向）。 */
 const isBlindActive = computed(() => detail.value?.mode === 'BLIND' && !isDone.value);
+
+/** MA-521：列表账面遮蔽与详情 isBlindActive 对齐——盲盘且未终结（DRAFT/IN_PROGRESS 等）一律遮总量，
+ *  防「保存行前后对比」反推账面。旧实现只遮 IN_PROGRESS，盲盘 DRAFT 单泄露账面总量。 */
+function listBookMasked(st: { mode?: string; status?: string }) {
+  return st.mode === 'BLIND' && !isTerminalStocktakeStatus(st.status);
+}
 
 const tabLabel = computed(() => statusTabs.find((t) => t.key === statusTab.value)?.label || '全部');
 
@@ -490,7 +497,7 @@ onPullDownRefresh(() => {
   // 分仓未解析成功时，下拉即重试解析（否则下拉成了无反馈的空动作）
   const reload =
     mode.value === 'detail'
-      ? loadDetail()
+      ? reloadDetailPreservingDrafts()
       : mode.value === 'list'
         ? warehouseGate.value.enabled
           ? loadList()
@@ -596,7 +603,7 @@ async function loadMoreStocktakes() {
     listHasMore.value = stocktakes.value.length < listTotal.value;
   } catch (e) {
     if (seq !== listSeq) return;
-    showError(e instanceof Error ? e.message : '加载更多失败');
+    showLongError(e, '加载更多失败');
   } finally {
     if (seq === listSeq) listLoadingMore.value = false;
   }
@@ -616,7 +623,7 @@ async function submitCreate() {
     mode.value = 'detail';
     await loadDetail();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '创建盘点单失败');
+    showLongError(e, '创建盘点单失败');
   } finally {
     creating.value = false;
   }
@@ -663,6 +670,16 @@ async function loadDetail() {
     if (seq !== detailSeq) return;
     detailError.value = e instanceof Error ? e.message : '盘点单加载失败';
   }
+}
+
+/**
+ * MA-520：下拉刷新详情前先落未保存的实盘草稿——loadDetail 会重建 editRows/rowBaseline，
+ * 直接刷新会把现场录入的实盘数/备注/原因冲掉（与 saveLine 2026-10-14 修复同源问题）。
+ * 持久化失败则放弃本次刷新、保留草稿，用户修正后可重试。
+ */
+async function reloadDetailPreservingDrafts() {
+  if (!(await persistUnsavedLines())) return;
+  await loadDetail();
 }
 
 // ── 行编辑 ──
@@ -746,7 +763,11 @@ async function persistUnsavedLines(): Promise<boolean> {
   for (const row of changed) {
     const sentKey = rowDraftKey(row); // R6-F2：await 前快照
     const counted = isRowBlank(row) ? null : Number(row.countedInput); // R3-B-R3-6
-    const built = buildUpdateLineBody(counted, row.notesInput, row.diffReason);
+    const built = buildUpdateLineBody(
+      counted,
+      row.notesInput,
+      submitDiffReason(rowDiff(row), row.diffReason)
+    );
     if (!built.ok) {
       showError(built.error);
       return false;
@@ -761,8 +782,10 @@ async function persistUnsavedLines(): Promise<boolean> {
       rowBaseline.set(row.lineId, sentKey);
     } catch (e) {
       // R5-B6：点名到行，否则多行场景无从定位
-      showError(
-        `${row.skuName || row.skuId}：${e instanceof Error ? e.message : '保存实盘失败，请先处理后再过账'}`
+      // MA-580：行名 + 服务端消息可能 50 字级（toast 只留 19 字），走 showLongError 全文展示
+      showLongError(
+        `${row.skuName || row.skuId}：${e instanceof Error ? e.message : '保存实盘失败，请先处理后再过账'}`,
+        '保存实盘失败，请先处理后再过账'
       );
       return false;
     }
@@ -818,7 +841,7 @@ async function saveLine(row: EditRow) {
     rowBaseline.set(row.lineId, sentKey);
     showSuccess('已保存');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '保存失败');
+    showLongError(e, '保存失败');
   } finally {
     row.saving = false;
   }
@@ -830,16 +853,25 @@ async function loadPhotos(seq = detailSeq) {
     const list = await merchantApi.warehouseStocktakeEvidenceList(detailId.value);
     if (seq !== detailSeq) return;
     const views: PhotoView[] = [];
+    let failed = 0;
     for (const att of list || []) {
-      const localPath = await merchantApi.downloadStocktakeEvidence(
-        detailId.value,
-        Number(att.fileId)
-      );
-      if (seq !== detailSeq) return;
-      if (localPath) views.push({ fileId: Number(att.fileId), localPath });
+      try {
+        const localPath = await merchantApi.downloadStocktakeEvidence(
+          detailId.value,
+          Number(att.fileId)
+        );
+        if (seq !== detailSeq) return;
+        if (localPath) views.push({ fileId: Number(att.fileId), localPath });
+      } catch {
+        // MA-522：单张失败只跳过这一张、保留已成功项——旧实现整循环一个 try/catch，
+        // 任一张失败即 photos=[] 清空全部且无提示，计数显示 0/N 诱导重复上传撞后端 5 张上限。
+        if (seq !== detailSeq) return;
+        failed++;
+      }
     }
     if (seq !== detailSeq) return;
     photos.value = views;
+    if (failed > 0) showError(`部分照片加载失败（${failed} 张），可下拉刷新重试`);
   } catch {
     if (seq !== detailSeq) return;
     photos.value = [];
@@ -878,16 +910,20 @@ async function uploadPhoto(path: string) {
     showSuccess('照片已上传');
     await loadPhotos();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '照片上传失败');
+    showLongError(e, '照片上传失败');
   }
 }
 
 // ── 动作 ──
-function confirmThen(action: () => Promise<void>, title: string, confirmText: string) {
+function confirmThen(
+  action: () => Promise<void>,
+  title: string,
+  content: string,
+  confirmText: string
+) {
   uni.showModal({
     title,
-    content:
-      title === '完成并过账' ? '差异将直接调整分仓库存（不可逆）。确认？' : '确认执行该操作？',
+    content,
     confirmText,
     cancelText: '取消',
     success: (res) => {
@@ -906,13 +942,14 @@ function doComplete() {
         showSuccess('盘点已完成');
         await loadDetail();
       } catch (e) {
-        showError(e instanceof Error ? e.message : '完成失败');
+        showLongError(e, '完成失败');
       } finally {
         acting.value = false;
       }
     },
-    '仅完成',
-    '确认完成'
+    '提交待复核',
+    '提交后本单不可再修改，须由运营在后台复盘调整。确认提交？',
+    '确认提交'
   );
 }
 
@@ -925,12 +962,13 @@ function doCancel() {
         showSuccess('已取消');
         await loadDetail();
       } catch (e) {
-        showError(e instanceof Error ? e.message : '取消失败');
+        showLongError(e, '取消失败');
       } finally {
         acting.value = false;
       }
     },
     '取消盘点',
+    '确认执行该操作？',
     '确认取消'
   );
 }

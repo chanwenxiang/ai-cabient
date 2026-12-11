@@ -2,7 +2,7 @@
  * 经营分析展示纯函数（debt-tracker M6b）。
  * 禁止依赖 uni / merchantApi；税档保存在 pages/tax，销售报表已并入 pages/business。
  */
-import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { fmtMoney, shanghaiDateKey, shanghaiParts } from '@aicabinet/shared-uni/format';
 
 export function businessNum(v?: number | null): number {
   const n = Number(v);
@@ -85,8 +85,10 @@ export function formatInsightTime(iso?: string | null): string {
   // 非法 ISO 兜底（第四轮审计）：后端若下发异常 generatedAt，
   // 旧代码会直出 "NaN-NaN NaN:NaN"
   if (!Number.isFinite(d.getTime())) return '';
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  // MA-579：原实现用本地 getMonth/getHours，与共享 formatDateTime* 的东八区口径不同源
+  const p = shanghaiParts(d);
+  if (!p) return '';
+  return `${Number(p.month)}-${p.day} ${p.hour}:${p.minute}`;
 }
 
 const PERFORMANCE_LABELS: Record<string, string> = {
@@ -108,11 +110,9 @@ export function reportDateRange(
   now: Date = new Date()
 ): { fromDate: string; toDate: string } {
   const to = new Date(now.getTime());
-  const from = new Date(now.getTime());
-  from.setDate(to.getDate() - (Math.max(1, days) - 1));
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  return { fromDate: fmt(from), toDate: fmt(to) };
+  // MA-579：区间日键统一东八区（含今天共 days 天 ⇔ 往前 days-1 天）
+  const from = new Date(now.getTime() - (Math.max(1, days) - 1) * 86400000);
+  return { fromDate: shanghaiDateKey(from), toDate: shanghaiDateKey(to) };
 }
 
 /** 经营分析顶栏：把 YYYY-MM-DD 区间显示成「9月28日–10月4日」。 */

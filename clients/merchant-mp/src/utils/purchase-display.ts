@@ -1,3 +1,5 @@
+import { shanghaiDateKey } from '@aicabinet/shared-uni/format';
+
 export function satellitePurchaseStatusLabel(status: string): string {
   const key = String(status || '')
     .trim()
@@ -28,19 +30,13 @@ export function canReceiveSatellitePurchase(status: string): boolean {
 }
 
 export function defaultSatelliteReceiveBatch(now = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}${m}${d}`;
+  // MA-579：批次号日期取东八区（设备非 +8 时区时本地日会差一天）
+  return shanghaiDateKey(now).replace(/-/g, '');
 }
 
 export function defaultSatelliteReceiveExpiry(now = new Date()): string {
-  const dt = new Date(now.getTime());
-  dt.setDate(dt.getDate() + 90);
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  // 中国无夏令时：+90 天等价于 +90×24h
+  return shanghaiDateKey(new Date(now.getTime() + 90 * 86400000));
 }
 
 export function canConfirmSatelliteReceive(

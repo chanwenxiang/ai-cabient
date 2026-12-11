@@ -150,7 +150,7 @@
             <text v-if="b.settleAfter || b.settledAt" class="ledger-time">{{
               b.settledAt
                 ? `入账 ${formatBatchTime(b.settledAt)}`
-                : `计划 ${formatBatchTime(b.settleAfter)}`
+                : `计划 ${formatDateShort(b.settleAfter)}`
             }}</text>
           </view>
           <empty-state
@@ -215,11 +215,17 @@
 
 <script setup lang="ts">
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { fmtMoney, formatDateTimeShort } from '@aicabinet/shared-uni/format';
+import {
+  fmtMoney,
+  formatDateTimeShort,
+  formatDateShort,
+  shanghaiDateKey,
+  shanghaiParts
+} from '@aicabinet/shared-uni/format';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import {
   hasPerm,
@@ -241,11 +247,10 @@ const canViewSettlements = computed(() => hasPerm(me.value, 'merchant:settlement
 const canExport = computed(() => hasPerm(me.value, 'merchant:settlements:export'));
 const exporting = ref(false);
 
-function localDateISO(d: Date) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+// MA-579：原实现取设备本地时区，与列表/导出展示的东八区口径不同源；顺带更名
+// （旧名 localDateISO 会让人以为「本地」是期望行为）
+function dateISO(d: Date) {
+  return shanghaiDateKey(d);
 }
 
 function batchStatusLabel(status?: string) {
@@ -296,13 +301,15 @@ const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'] as const;
 function dayTitle(iso?: string) {
   const ms = settlementDayMs(String(iso || ''));
   if (!Number.isFinite(ms)) return iso || '';
-  const d = new Date(ms);
-  const week = WEEKDAY[d.getDay()] ?? '';
-  const thisYear = new Date().getFullYear();
+  // MA-579：年月日与星期都取东八区（原先 getDay/getMonth 用设备本地时区，跨午夜会错一天/错星期）
+  const p = shanghaiParts(new Date(ms));
+  if (!p) return iso || '';
+  const week = WEEKDAY[p.weekday] ?? '';
+  const thisYear = shanghaiParts(new Date())?.year ?? '';
   const prefix =
-    d.getFullYear() === thisYear
-      ? `${d.getMonth() + 1}月${d.getDate()}日`
-      : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+    p.year === thisYear
+      ? `${Number(p.month)}月${Number(p.day)}日`
+      : `${p.year}年${Number(p.month)}月${Number(p.day)}日`;
   return week ? `${prefix} 周${week}` : prefix;
 }
 
@@ -313,13 +320,15 @@ function dayAvgOrder(d: MerchantDailySettlement) {
 }
 
 function monthStartISO(d = new Date()) {
-  return localDateISO(new Date(d.getFullYear(), d.getMonth(), 1));
+  // MA-579：本月 1 号按东八区取，不用本地 Date(y, m, 1) 构造
+  const p = shanghaiParts(d);
+  return p ? `${p.year}-${p.month}-01` : '';
 }
 
-const today = localDateISO(new Date());
+const today = dateISO(new Date());
 // R2-B12：「近 7 天」= 今天 + 往前 6 天（后端日期区间含当天）。原 `-7 天` 实际是 8 个自然日，
 // 与订单页 `dateStr(6)` 差一天。
-const sevenDaysAgo = localDateISO(new Date(Date.now() - 6 * 86400000));
+const sevenDaysAgo = dateISO(new Date(Date.now() - 6 * 86400000));
 
 const startDate = ref(sevenDaysAgo);
 const endDate = ref(today);
@@ -381,9 +390,9 @@ function onEndDate(e: unknown) {
 }
 
 function applyRangePreset(kind: '7d' | 'month') {
-  endDate.value = localDateISO(new Date());
+  endDate.value = dateISO(new Date());
   startDate.value =
-    kind === 'month' ? monthStartISO() : localDateISO(new Date(Date.now() - 6 * 86400000));
+    kind === 'month' ? monthStartISO() : dateISO(new Date(Date.now() - 6 * 86400000));
   void load();
 }
 
@@ -402,9 +411,9 @@ function onRangeTab(key: string) {
 }
 
 const rangePreset = computed(() => {
-  const todayIso = localDateISO(new Date());
+  const todayIso = dateISO(new Date());
   if (endDate.value !== todayIso) return '';
-  if (startDate.value === localDateISO(new Date(Date.now() - 6 * 86400000))) return '7d';
+  if (startDate.value === dateISO(new Date(Date.now() - 6 * 86400000))) return '7d';
   if (startDate.value === monthStartISO()) return 'month';
   return '';
 });
@@ -440,6 +449,8 @@ function applySettlementResponses(
   billsRes: PromiseSettledResult<MerchantSettlementBillDto[]>
 ) {
   if (daysRes.status === 'rejected') {
+    // MA-524：日汇总失败时清空旧区间数据，避免错误态下仍展示上一次的区间/汇总
+    daily.value = [];
     throw daysRes.reason instanceof Error ? daysRes.reason : new Error('结算数据加载失败');
   }
 
@@ -537,7 +548,7 @@ function onExport() {
       showSuccess('导出成功');
     })
     .catch((e) => {
-      showError(e instanceof Error ? e.message : '导出失败');
+      showLongError(e, '导出失败');
     })
     .finally(() => {
       exporting.value = false;

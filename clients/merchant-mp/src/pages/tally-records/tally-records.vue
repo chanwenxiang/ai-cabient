@@ -5,7 +5,7 @@
  */
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { ref } from 'vue';
-import { showError } from '@/utils/notify';
+import { showError, showLongError } from '@/utils/notify';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
@@ -139,7 +139,7 @@ async function loadMore() {
     }
   } catch (e) {
     if (seq !== loadMoreSeq) return;
-    showError(e instanceof Error ? e.message : '加载更多失败');
+    showLongError(e, '加载更多失败');
   } finally {
     if (seq === loadMoreSeq) loadingMore.value = false;
   }
@@ -176,8 +176,20 @@ function switchMode(m: 'restock' | 'stocktake') {
 // MA-130：本地 map 只认 `PUT_ON`——那是这一页发明的键，后端全仓 0 处写入，
 // 实际写的是 RESTOCK（上架）/ PULL_OFF（下架）⇒ 配货 Tab 每行 chip 裸显 "RESTOCK"。
 // 改走 shared-dict 单源（restock_line_type / replenishment_task_status，V171 已种）。
+/**
+ * MA-546：下架判定对齐后端三值（isPullOffType：PULL_OFF | REMOVE | PULL）——
+ * 历史别名 REMOVE/PULL 不在字典里（V418 只删字典项未改数据），只认 PULL_OFF 会把它们当上架。
+ */
+function isPullOff(t: string): boolean {
+  const code = String(t || '')
+    .trim()
+    .toUpperCase();
+  return code === 'PULL_OFF' || code === 'REMOVE' || code === 'PULL';
+}
+
 function lineTypeLabel(t: string): string {
-  return displayLabel('restock_line_type', t, '未知类型');
+  // 历史下架别名统一按 PULL_OFF 的字典标签展示，避免「未知类型」
+  return displayLabel('restock_line_type', isPullOff(t) ? 'PULL_OFF' : t, '未知类型');
 }
 
 function taskStatusLabel(s: string): string {
@@ -209,7 +221,9 @@ function goBack() {
       <template v-else>
         <view class="card head-card">
           <text class="title">{{ deviceName || `柜机 ${deviceId}` }}</text>
-          <text class="meta">近 30 天记录 · 实时同步自平台台账</text>
+          <text class="meta"
+            >{{ mode === 'stocktake' ? '近 14 天记录' : '近 30 天记录' }} · 实时同步自平台台账</text
+          >
         </view>
 
         <view class="mode-tabs">
@@ -245,12 +259,12 @@ function goBack() {
                同任务同 SKU 的两行撞 key，「加载更多」增量渲染时错行。 -->
           <view v-for="r in restockRows" :key="r.lineId" class="card record-card">
             <view class="record-head">
-              <text class="record-tag" :class="r.lineType === 'PULL_OFF' ? 'off' : 'on'">
+              <text class="record-tag" :class="isPullOff(r.lineType) ? 'off' : 'on'">
                 {{ lineTypeLabel(r.lineType) }}
               </text>
               <text class="record-title">{{ r.skuName }}</text>
-              <text class="record-qty" :class="r.lineType === 'PULL_OFF' ? 'off' : 'on'">
-                {{ r.lineType === 'PULL_OFF' ? '-' : '+' }}{{ r.quantity ?? 0 }}
+              <text class="record-qty" :class="isPullOff(r.lineType) ? 'off' : 'on'">
+                {{ isPullOff(r.lineType) ? '-' : '+' }}{{ r.quantity ?? 0 }}
               </text>
             </view>
             <text class="meta">

@@ -5954,6 +5954,67 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "2e13e25b",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "MA-515 商户停售/恢复售卖加归属闸（UNLOCK 禁售/欠租/平台锁一律 409 + 前端按标记置灰）",
+          "files": [
+            "clients/merchant-mp/src/pages/device-detail/device-detail.vue",
+            "services/common/common-core/src/main/java/com/aicabinet/common/dto/MerchantDeviceSettingsDto.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceSalesLockService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/AdminDeviceOpsService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantSalesLockGateTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/AdminDeviceOpsMerchantLockRoutingTest.java",
+            "packages/shared-types/src/generated/openapi.ts",
+            "docs/module-audit/ISSUES.md"
+          ]
+        },
+        {
+          "id": "MA-516 柜机盘点凭证配额只计未引用（上限 20 + 盘点事件 detail 落引用 + 上传加分布式锁）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FileAttachmentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FileAttachmentDeviceStocktakeQuotaTest.java",
+            "docs/module-audit/ISSUES.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "5209e46b",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 4,
+      "items": [
+        {
+          "id": "MA-576 补货配置保存对齐后端细门 merchant:replenishment:request（模板禁用 + 脚本守卫）",
+          "files": [
+            "clients/merchant-mp/src/pages/ops-config/ops-config.vue",
+            "clients/merchant-mp/src/pages/ops-config/ops-config.page.css",
+            "docs/module-audit/ISSUES.md"
+          ]
+        },
+        {
+          "id": "MA-577 保存在途拨动开关被 cfg=saved 静默回滚（saving 守卫 + 模板 :disabled）",
+          "files": ["clients/merchant-mp/src/pages/ops-config/ops-config.vue"]
+        },
+        {
+          "id": "MA-578 录像失败文案丢弃后端 reason（按 reason 拼接 + 零片不误报失败）",
+          "files": ["clients/merchant-mp/src/pages/video/video.vue"]
+        },
+        {
+          "id": "MA-579 消息日分组与「今天/昨天」改东八区（新增 shanghaiDateKey）",
+          "files": [
+            "clients/merchant-mp/src/utils/message-groups.ts",
+            "clients/merchant-mp/src/utils/message-groups.test.ts",
+            "packages/shared-uni/src/format.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [

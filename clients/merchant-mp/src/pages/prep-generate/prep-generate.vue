@@ -25,20 +25,23 @@
             <text class="group-name">{{ group.deviceName }}</text>
             <text class="group-meta"
               >{{ group.deviceId }} · 待补 {{ groupLineCount(group) }}/{{ group.items.length }} 种 ·
-              合计 {{ groupUnits(group) }}{{ groupUnit(group) }}</text
+              合计
+              {{ groupMultiUnit(group) ? '多单位' : groupUnits(group) + groupUnit(group) }}</text
             >
           </view>
         </view>
         <view class="group-totals">
           <view class="total-cell">
             <text class="total-label">当前库存合计</text>
-            <text class="total-val">{{ groupCurrentTotal(group) }}{{ groupUnit(group) }}</text>
+            <text class="total-val">{{
+              groupMultiUnit(group) ? '多单位' : groupCurrentTotal(group) + groupUnit(group)
+            }}</text>
           </view>
           <view class="total-cell">
             <text class="total-label">配送后库存合计</text>
-            <text class="total-val is-after"
-              >{{ groupAfterTotal(group) }}{{ groupUnit(group) }}</text
-            >
+            <text class="total-val is-after">{{
+              groupMultiUnit(group) ? '多单位' : groupAfterTotal(group) + groupUnit(group)
+            }}</text>
           </view>
         </view>
         <view v-for="item in group.items" :key="item.skuId" class="line-row">
@@ -87,9 +90,9 @@
         :label="submitLabel"
         @click="submit"
       />
-      <text v-if="visibleGroups.length && !canRequest" class="err"
-        >当前账号无补货发起权限，仅可查看预览</text
-      >
+      <text v-if="visibleGroups.length && !canRequest" class="err">{{
+        permUnknown ? '网络异常，暂时无法确认权限，请重试' : '当前账号无补货发起权限，仅可查看预览'
+      }}</text>
     </view>
   </view>
 </template>
@@ -110,7 +113,7 @@ import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
-import { useMerchantMe } from '@/composables/useMerchantMe';
+import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
   decidePrepResubmitWithRefresh,
@@ -149,7 +152,9 @@ interface PrepGroupView {
   }[];
 }
 
-const { me } = useMerchantMe();
+const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
+// MA-548：refreshMe 失败是「权限不可知」——不能误报「无补货权限」
+const permUnknown = ref(false);
 const loading = ref(false);
 const submitting = ref(false);
 /**
@@ -179,10 +184,19 @@ const submitLabel = computed(() =>
   submitting.value ? '生成中…' : `确认生成（${submittableCount.value} 台柜）`
 );
 
-onLoad(() => {
+onLoad(async () => {
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
+  }
+  // MA-548：先 refreshMe 再判权限——冷启动 me 为 null 时 hasPerm 恒 false，会误报「无补货权限」
+  try {
+    await refreshMe();
+    permUnknown.value = false;
+  } catch {
+    if (!isMerchantLoggedIn()) return;
+    seedMerchantMeDisplayCache(me);
+    permUnknown.value = !meFromServer.value;
   }
   void loadPreview();
 });
@@ -240,6 +254,10 @@ function setQty(item: PrepGroupView['items'][number], next: number) {
 function groupUnit(group: PrepGroupView): string {
   return group.items[0]?.unit || '支';
 }
+/** MA-564：同柜多单位时不能直接相加（20 支 + 17 瓶会显示成 37 支）——模板据此显示「多单位」 */
+function groupMultiUnit(group: PrepGroupView): boolean {
+  return new Set(group.items.map((i) => i.unit)).size > 1;
+}
 
 function groupUnits(group: PrepGroupView): number {
   return group.items.reduce((sum, item) => sum + item.qty, 0);
@@ -267,7 +285,7 @@ async function loadPreview() {
     groups.value = toView(rows || []);
   } catch (e) {
     groups.value = [];
-    showError(e instanceof Error ? e.message : '预览加载失败');
+    showLongError(e, '预览加载失败');
   } finally {
     loading.value = false;
   }

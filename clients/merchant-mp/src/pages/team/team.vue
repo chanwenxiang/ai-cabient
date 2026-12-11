@@ -42,7 +42,9 @@
               <text class="status-tag" :class="{ off: u.status === 'INACTIVE' }">{{
                 teamStatusLabel(u.status)
               }}</text>
-              <text v-if="u.status === 'INACTIVE'" class="inactive">点击可重新启用</text>
+              <text v-if="u.status === 'INACTIVE' && canManage" class="inactive"
+                >点击可重新启用</text
+              >
             </view>
           </view>
           <text v-if="u.self" class="self-tag">我</text>
@@ -147,7 +149,14 @@
             </button>
           </view>
 
-          <view v-if="canDisable && manageUser && !manageUser.self" class="section">
+          <view
+            v-if="
+              manageUser &&
+              !manageUser.self &&
+              (manageUser.status !== 'INACTIVE' ? canDisable : canEdit)
+            "
+            class="section"
+          >
             <button
               v-if="manageUser.status !== 'INACTIVE'"
               class="btn danger block"
@@ -170,7 +179,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import AppSheet from '@/components/AppSheet.vue';
@@ -242,7 +251,12 @@ function openInvite() {
 }
 
 function openManage(u: MerchantUserDto) {
-  if (u.self || !canManage.value) return;
+  if (u.self) return;
+  if (!canManage.value) {
+    // MA-572：无管理权限点成员行给明确提示（原静默 return，用户点了没反应）
+    showError('无成员管理权限');
+    return;
+  }
   manageUser.value = u;
   manageRoleKey.value = u.roleKey || 'merchant_staff';
   resetPassword.value = '';
@@ -321,7 +335,7 @@ async function onInvite() {
     inviteVisible.value = false;
     await load();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '邀请失败');
+    showLongError(e, '邀请失败');
   } finally {
     saving.value = false;
   }
@@ -336,7 +350,7 @@ async function onSaveRole() {
     manageVisible.value = false;
     await load();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '更新失败');
+    showLongError(e, '更新失败');
   } finally {
     saving.value = false;
   }
@@ -360,7 +374,7 @@ async function onResetPassword() {
     showSuccess('密码已重置');
     resetPassword.value = '';
   } catch (e) {
-    showError(e instanceof Error ? e.message : '重置失败');
+    showLongError(e, '重置失败');
   } finally {
     saving.value = false;
   }
@@ -375,7 +389,7 @@ async function onDisable() {
     manageVisible.value = false;
     await load();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '停用失败');
+    showLongError(e, '停用失败');
   } finally {
     saving.value = false;
   }
@@ -390,7 +404,7 @@ async function onEnable() {
     manageVisible.value = false;
     await load();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '启用失败');
+    showLongError(e, '启用失败');
   } finally {
     saving.value = false;
   }

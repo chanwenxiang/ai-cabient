@@ -202,7 +202,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 // 🔴 组件里必须用 onPageShow：小程序端 uni 运行时把组件的 pageLifetimes.show 映射成
 // onPageShow，组件级的 onShow 永远不会被调用（页面级 onShow 只对页面实例生效）。
 import { onPageShow } from '@dcloudio/uni-app';
@@ -504,7 +504,7 @@ async function openConfirmPage(w: { requestId?: number | string }) {
     showError('请在微信中打开商户端完成确认收款');
     // #endif
   } catch (e) {
-    showError(e instanceof Error ? e.message : '获取确认信息失败');
+    showLongError(e, '获取确认信息失败');
     void load();
   } finally {
     confirmingId.value = null;
@@ -590,6 +590,14 @@ let pendingRequestNo = '';
 let pendingWithdrawCents = 0;
 
 async function submitWithdraw() {
+  // MA-543：权限判定前先确保 me 已就绪——线长钱包页不刷新 me，冷启动/弱网 me 为 null 时
+  // hasPerm(null) 恒 false，有权限的线长被误拒「没有提现权限」。不可知时不放行。
+  try {
+    await refreshMerchantMe();
+  } catch {
+    showError('网络异常，暂时无法确认提现权限，请重试');
+    return;
+  }
   // P2：权限前置裁剪——无权用户提交前提示，而非点击后才吃后端 403
   const requiredPerm =
     props.role === 'merchant' ? 'merchant:wallet:apply' : 'merchant:line-wallet:withdraw';

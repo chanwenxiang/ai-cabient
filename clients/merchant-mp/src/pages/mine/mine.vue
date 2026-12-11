@@ -29,6 +29,15 @@
     >
       <text class="dialog-title">编辑资料</text>
       <text class="hint">维护联系电话与告警联系人，用于异常通知与现场联系</text>
+      <picker
+        v-if="profileMerchants.length > 1"
+        mode="selector"
+        :range="profileMerchantLabels"
+        :value="profileMerchantIndex"
+        @change="onProfileMerchantPick"
+      >
+        <text class="hint">商户：{{ profileMerchantLabel }}（点击切换）</text>
+      </picker>
       <input
         class="input"
         type="number"
@@ -265,7 +274,7 @@ import {
   isMerchantLoggedIn,
   logoutMerchantSession
 } from '@/utils/merchant-api';
-import { showError, showSuccess, showConfirm } from '@/utils/notify';
+import { showSuccess, showConfirm, showLongError } from '@/utils/notify';
 import {
   canAccessNav,
   useMerchantMe,
@@ -281,7 +290,7 @@ import {
   MERCHANT_TEAM_NAV,
   type MerchantNavItem
 } from '@/config/merchant-nav';
-import { formatMerchantNames } from '@/utils/merchant-display';
+import { formatMerchantNames, merchantBindingState } from '@/utils/merchant-display';
 import { loadMerchantFlags, merchantServicePhone } from '@/utils/merchant-config';
 import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import { menuIcon } from '@/utils/menu-icon';
@@ -295,6 +304,47 @@ const canEditProfile = computed(() => hasPerm(me.value, 'merchant:profile:edit')
 const profileEditVisible = ref(false);
 const profileSaving = ref(false);
 const profileForm = ref<OpenApiUpdateMerchantProfileRequest>({});
+/**
+ * MA-R3-4：联系方式按商户单独维护——后端带 merchantId 时只改这一个商户。
+ * 多商户账号在弹层内选商户，保存只写所选商户，不再静默覆盖全部绑定商户的告警联系人。
+ */
+const profileMerchants = computed(() => me.value?.merchants || []);
+const profileMerchantId = ref('');
+const profileMerchantLabels = computed(() =>
+  profileMerchants.value.map((m) => m.merchantName || m.merchantId)
+);
+const profileMerchantIndex = computed(() =>
+  Math.max(
+    0,
+    profileMerchants.value.findIndex((m) => m.merchantId === profileMerchantId.value)
+  )
+);
+const profileMerchantLabel = computed(
+  () =>
+    profileMerchants.value.find((m) => m.merchantId === profileMerchantId.value)?.merchantName ||
+    profileMerchantId.value ||
+    '—'
+);
+
+function loadProfileForm(merchantId: string) {
+  const current = profileMerchants.value.find((m) => m.merchantId === merchantId);
+  profileForm.value = {
+    contactPhone: current?.contactPhone || '',
+    alertContactName: current?.alertContactName || '',
+    alertContactPhone: current?.alertContactPhone || ''
+  };
+}
+
+function selectProfileMerchant(merchantId: string) {
+  if (merchantId === profileMerchantId.value) return;
+  profileMerchantId.value = merchantId;
+  loadProfileForm(merchantId);
+}
+
+function onProfileMerchantPick(e: { detail?: { value?: number } }) {
+  const m = profileMerchants.value[Number(e.detail?.value ?? 0)];
+  if (m) selectProfileMerchant(m.merchantId);
+}
 const avatarText = computed(() => (meName.value || '商').slice(0, 1));
 const profileSub = computed(() => {
   const bits = [merchantNames.value, phone.value].filter((s) => String(s || '').trim());
@@ -319,14 +369,11 @@ function goNav(item: MerchantNavItem) {
 
 function openProfileEdit() {
   // 回填现有值（2026-10-23 审计 M4）：此前每次打开都是全空输入框，像「被清空了」。
-  // updateProfile 对该账号全部绑定商户生效，后端 /me 的 MerchantDto 三字段均已返回
-  // （alertContactName/alertContactPhone 由 toMerchantDto 透出），取第一个商户作现状展示。
-  const current = me.value?.merchants?.[0];
-  profileForm.value = {
-    contactPhone: current?.contactPhone || '',
-    alertContactName: current?.alertContactName || '',
-    alertContactPhone: current?.alertContactPhone || ''
-  };
+  // MA-R3-4：默认选中「当前组织」，否则第一个商户；保存只写所选商户。
+  const list = profileMerchants.value;
+  const preferred = list.find((m) => m.merchantId === currentOrgId.value)?.merchantId;
+  profileMerchantId.value = preferred || list[0]?.merchantId || '';
+  loadProfileForm(profileMerchantId.value);
   profileEditVisible.value = true;
 }
 
@@ -345,13 +392,15 @@ async function saveProfileEdit() {
       // 不能再用 || undefined 把空串吞成「不修改」——用户清空保存会静默无效果。
       contactPhone: profileForm.value.contactPhone ?? undefined,
       alertContactName: profileForm.value.alertContactName ?? undefined,
-      alertContactPhone: profileForm.value.alertContactPhone ?? undefined
+      alertContactPhone: profileForm.value.alertContactPhone ?? undefined,
+      // MA-R3-4：只写所选商户，不覆盖其它绑定商户
+      merchantId: profileMerchantId.value || undefined
     });
     showSuccess('已保存');
     profileEditVisible.value = false;
     await refreshMe();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '保存失败');
+    showLongError(e, '保存失败');
   } finally {
     profileSaving.value = false;
   }
@@ -441,19 +490,27 @@ onShow(async () => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
+  let meOk = true;
   try {
     await refreshMe();
   } catch {
     if (!isMerchantLoggedIn()) return;
     seedMerchantMeDisplayCache(me);
+    meOk = false;
   }
   seedMerchantMeDisplayCache(me);
-  const profile = me.value || ({} as MerchantMe);
-  meName.value = profile.displayName || profile.phoneNumber || '商户';
-  merchantNames.value = formatMerchantNames(profile.merchants, '未绑定');
-  phone.value = profile.phoneNumber || '';
+  const profile = me.value;
+  // MA-558：refreshMe 失败是「不可知」——不能把空商户名说成「未绑定」（merchantBindingState
+  // 的 unknown 态就是为此），也不能因 merchants 为空就清掉用户已保存的组织过滤。
+  const binding = merchantBindingState(profile);
+  meName.value = profile?.displayName || profile?.phoneNumber || '商户';
+  merchantNames.value =
+    binding === 'unknown'
+      ? '网络异常，暂时无法确认商户'
+      : formatMerchantNames(profile?.merchants, '未绑定');
+  phone.value = profile?.phoneNumber || '';
   loadSupportContacts();
-  loadOrgContext();
+  if (meOk) loadOrgContext();
 });
 
 async function onLogout() {

@@ -114,6 +114,20 @@ export function shanghaiDateKey(value?: DateInput): string {
 }
 
 /**
+ * 东八区墙钟分量（month/day/hour/minute 已补零；weekday 0=周日）。
+ * 需要自定义格式（如「M月D日 周X」、导出文件名）时用这里，不要自己调
+ * `getFullYear/getMonth/getDate/getDay`——那取的是设备本地时区，跨午夜会与展示分叉（MA-579）。
+ * 无法解析返回 null。
+ */
+export function shanghaiParts(value?: DateInput) {
+  const date = parseDate(value ?? null);
+  if (!date) return null;
+  const p = shanghaiClock(date);
+  const weekday = new Date(date.getTime() + 8 * 60 * 60 * 1000).getUTCDay();
+  return { ...p, weekday };
+}
+
+/**
  * 金额分 → 展示文本，**返回值自带 `¥`**（`-¥5.00` 表示负额）。
  * 🔴 因此模板里不要再写 `¥{{ fmtMoney(x) }}` —— 那会渲染成 `¥¥5.00`，
  * 负数更会变 `¥-¥5.00`。要「纯数字元」（输入框预填、列头已带「(元)」）用 {@link centsToYuanDigits}。

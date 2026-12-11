@@ -150,6 +150,8 @@ const deviceLabels = computed(() =>
 const draftLoading = ref(false);
 let draftSeq = 0;
 const draftLines = ref<DraftLine[]>([]);
+// MA-552：草稿归属的柜机——同柜刷新才保留已改 qty/勾选，换柜则重置（新柜=新草稿）
+const draftDeviceId = ref('');
 const notes = ref('');
 const submitting = ref(false);
 // V401 幂等键：同一提交意图一次一键；传输类错误保留键重放，成功/业务失败清空。
@@ -202,8 +204,8 @@ async function bootstrap(preferDeviceId?: string) {
   try {
     devices.value = (await merchantApi.devices()) || [];
   } catch (e) {
-    showError(e instanceof Error ? e.message : '柜机加载失败');
-    devices.value = [];
+    showLongError(e, '柜机加载失败');
+    // MA-552：列表失败保留旧 devices——清空会让 loadDraft 落到「该柜机暂无在架商品」假空态并丢草稿
   }
   const prefer = preferDeviceId || keepDeviceId || preferredId.value;
   deviceIndex.value = pickDefaultDeviceIndex(devices.value, prefer);
@@ -238,11 +240,26 @@ async function loadDraft() {
       )
     ]);
     if (seq !== draftSeq) return;
-    draftLines.value = buildDraftLines(buildSuggestMap(suggest), onShelfInventoryRows(detail));
+    const onShelf = onShelfInventoryRows(detail);
+    if (onShelf === null) {
+      // MA-551：deviceDetail 读失败 ⇒ 不能退回「孤儿建议」（会把已下架/演示 SKU 全勾预填，
+      // 一键提交即为不在架商品建任务 + 扣分仓库存）。保留旧草稿 + 显式报错，让用户重试。
+      showError('在架商品读取失败，请重试');
+      return;
+    }
+    // MA-552：同柜刷新保留用户已改的 qty/勾选（否则下拉/切回即回落建议量并重新全勾）；
+    // 换柜则重置，不带上一个柜的编辑。
+    const sameDevice = draftDeviceId.value === deviceId;
+    draftDeviceId.value = deviceId;
+    const prev = sameDevice ? new Map(draftLines.value.map((l) => [l.skuId, l])) : new Map();
+    draftLines.value = buildDraftLines(buildSuggestMap(suggest), onShelf).map((line) => {
+      const old = prev.get(line.skuId);
+      return old ? { ...line, qty: old.qty, selected: old.selected } : line;
+    });
   } catch (e) {
     if (seq !== draftSeq) return;
     draftLines.value = [];
-    showError(e instanceof Error ? e.message : '建议加载失败');
+    showLongError(e, '建议加载失败');
   } finally {
     if (seq === draftSeq) draftLoading.value = false;
   }

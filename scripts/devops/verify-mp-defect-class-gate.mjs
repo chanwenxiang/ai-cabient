@@ -49,6 +49,15 @@ function md5(p) {
 
 function patch(p, from, to) {
   const s = readFileSync(p, 'utf8');
+  // 正则锚点：用于「内容会随重构增删」的行（例如 import 具名列表）。
+  // 逐字锚点在 MA-580 批改加 showLongError 后失配，整个负向验证直接中断（聚合链实测）。
+  // 回调里用 () => 保证 `$&`/`$1` 按字面量输出，避免被 replace 的替换语义吃掉。
+  if (from instanceof RegExp) {
+    if (!from.test(s)) throw new Error(`注入点未找到: ${p}: ${String(from)}`);
+    // 回调形态下 `$&` 不会被 replace 展开 ⇒ 显式用命中片段替换占位符
+    writeFileSync(p, s.replace(from, (hit) => to.replace(/\$&/g, hit)));
+    return;
+  }
   if (!s.includes(from)) throw new Error(`注入点未找到: ${p}: ${from.slice(0, 60)}`);
   writeFileSync(p, s.replace(from, to));
 }
@@ -174,10 +183,10 @@ const INJECT = {
   },
   J: {
     file: 'clients/merchant-mp/src/pages/tax/tax.vue',
-    from: "import { showConfirm, showError, showSuccess } from '@/utils/notify';",
-    to:
-      "import { probeDeadSymbol } from '@/utils/notify';\n" +
-      "import { showConfirm, showError, showSuccess } from '@/utils/notify';",
+    // 锚点用正则：具名导入列表会随正常重构增删（MA-580 就加过 showLongError），
+    // 逐字锚点一失配整个负向验证中断。`$&` 由 patch 的回调原样保留，等价于「在原行前插一行」。
+    from: /^import \{[^}]*\} from '@\/utils\/notify';$/m,
+    to: "import { probeDeadSymbol } from '@/utils/notify';\n$&",
     expect: 'tax.vue'
   },
   K: {

@@ -1,6 +1,6 @@
 import type { ComputedRef, Ref } from 'vue';
 import { safeScanCode } from '@aicabinet/shared-uni/safe-uni-call';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { merchantApi } from '@/utils/merchant-api';
 import { scanCabinetDeviceId } from '@/utils/scan-cabinet';
 import { promptText } from '@/utils/text-prompt';
@@ -51,7 +51,7 @@ export function useReplenishmentScan(opts: {
       await merchantApi.assertReplenishmentDeviceAccess(id);
       return true;
     } catch (e) {
-      showError(e instanceof Error ? e.message : '柜机不在您的管辖范围', 3200);
+      showLongError(e, '柜机不在您的管辖范围', 3200);
       return false;
     }
   }

@@ -3,7 +3,7 @@ import {
   safeChooseImageWithReason,
   chooseImageErrorMessage
 } from '@aicabinet/shared-uni/safe-uni-call';
-import { showError } from '@/utils/notify';
+import { showError, showLongError } from '@/utils/notify';
 import { merchantApi, softFallback } from '@/utils/merchant-api';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 import {
@@ -229,7 +229,7 @@ export function useReplenishmentDetail(opts: {
         })()
       ]);
     } catch (error) {
-      if (seq === openTaskSeq) showError(error instanceof Error ? error.message : '明细加载失败');
+      if (seq === openTaskSeq) showLongError(error, '明细加载失败');
     } finally {
       if (seq === openTaskSeq) opts.detailLoading.value = false;
     }
@@ -282,7 +282,7 @@ export function useReplenishmentDetail(opts: {
             opts.evidenceItems.value.length
           );
         } catch (e) {
-          showError(e instanceof Error ? e.message : '上传失败');
+          showLongError(e, '上传失败');
           break;
         }
       }

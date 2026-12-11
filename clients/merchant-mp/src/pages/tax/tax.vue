@@ -85,7 +85,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
-import { showConfirm, showError, showSuccess } from '@/utils/notify';
+import { showConfirm, showError, showSuccess, showLongError } from '@/utils/notify';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import {
@@ -171,6 +171,8 @@ async function loadTaxProfile() {
     // 失败分支也要重置基线：否则空表单与初始 '' 不等，dirty 永真，
     // 之后 onShow 再也不重拉，失败态会被钉死在本页。
     captureTaxBaseline();
+    // MA-531：失败不能静默清空——否则用户误判「无税号」而重填覆盖。
+    showError('税号档案加载失败，请稍后重试');
   }
 }
 
@@ -224,19 +226,33 @@ async function saveTax() {
     // 保存成功=服务端已认可当前表单，重置基线避免残留 dirty 拦之后的重拉
     captureTaxBaseline();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '保存失败');
+    showLongError(e, '保存失败');
   } finally {
     taxSaving.value = false;
   }
 }
 
 onShow(async () => {
-  if (!(await ensureLogin())) return;
+  // F3：门闩前置到 ensureLogin 握手前——否则登录握手窗口内保存按钮未置灰、可二次提交；
+  // 鉴权失败 / dirty 早返回分支必须复位，否则按钮永久置灰。
+  taxLoading.value = true;
+  if (!(await ensureLogin())) {
+    taxLoading.value = false;
+    return;
+  }
   if (!taxMerchantId.value) taxMerchantId.value = merchantOptions.value[0]?.id || '';
   // 有未保存编辑时不重拉（2026-10-23 第四轮审计）：切后台回前台不该冲掉用户输入；
   // 表单干净时才重拉，保证他人/他端修改能同步进来。切商户走 onMerchantPick 显式重拉。
-  if (taxDirty.value) return;
-  await loadTaxProfile();
+  if (taxDirty.value) {
+    taxLoading.value = false;
+    return;
+  }
+  // MA-531：重拉也走 taxLoading 门闩——否则保存可在重拉在途时发出（把旧/空表单写回）。
+  try {
+    await loadTaxProfile();
+  } finally {
+    taxLoading.value = false;
+  }
 });
 </script>
 

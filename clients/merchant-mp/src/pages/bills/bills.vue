@@ -54,7 +54,9 @@
             <!-- MA-299（拍板）：流量费是商户级日扣费用（merchant_fee_ledger 无 device 维度），
                  按柜机筛选时该项不按销售额分摊，显示「商户级」而非误导性的 0。 -->
             <text class="kpi-value">{{
-              deviceIndex > 0 ? '商户级' : money(bill.dataFeeCents)
+              deviceIndex > 0 && bill.dataFeeBasis === 'MERCHANT'
+                ? '商户级'
+                : money(bill.dataFeeCents)
             }}</text>
           </view>
           <view class="kpi-cell kpi-profit">
@@ -135,7 +137,7 @@
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { computed, ref } from 'vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
-import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { fmtMoney, shanghaiDateKey } from '@aicabinet/shared-uni/format';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
@@ -146,7 +148,8 @@ const canView = computed(() => hasPerm(me.value, 'merchant:settlements:view'));
 
 function currentMonth() {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  // MA-579：月份键与展示同源东八区（设备非 +8 时区时本地 getMonth 会跨月错位）
+  return shanghaiDateKey(d).slice(0, 7);
 }
 
 const month = ref(currentMonth());
@@ -191,7 +194,7 @@ async function loadDevices() {
       (d): d is typeof d & { deviceId: string } => !!d.deviceId
     );
   } catch {
-    devices.value = [];
+    // MA-563：列表失败保留旧 devices——清空会让已选单柜下标越界回落「全部设备」，口径静默变化
   }
   // 设备列表晚于账单到达时，当前选中的"单台"下标可能越界，回落全部设备
   if (deviceIndex.value > devices.value.length) {
@@ -226,6 +229,10 @@ async function load() {
     return;
   }
   if (!canView.value) {
+    // MA-563：无权限分支也要复位 loading 并清空 bill——否则在途 load 的 finally 因 seq 跳过，
+    // loading 永久 true，错误条下面一直转「加载中」
+    loading.value = false;
+    bill.value = null;
     loadError.value = '没有查看账单的权限';
     return;
   }

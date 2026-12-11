@@ -130,6 +130,8 @@ const officialBound = ref(false);
 const officialBusy = ref(false);
 const wxBound = ref(false);
 const enabledTypes = ref<string[]>([]);
+// MA-R3-2：后端订阅是全量替换，偏好未成功加载时禁止提交（否则 [] = 关停全部告警）
+const prefsLoaded = ref(false);
 const alertTypeOptions = MERCHANT_ALERT_TYPES;
 const runtimeSubscribeTmplId = ref('');
 const subscribeReady = computed(() => hasSubscribeTemplates(subscribeTmplIds()));
@@ -201,7 +203,7 @@ async function onUnbindWx() {
     enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
     showSuccess('已解除小程序绑定');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '解绑失败');
+    showLongError(e, '解绑失败');
   } finally {
     notifyBusy.value = false;
   }
@@ -222,7 +224,7 @@ async function onUnbindOfficial() {
     officialBound.value = false;
     showSuccess('已解除服务号绑定');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '解绑失败');
+    showLongError(e, '解绑失败');
   } finally {
     officialBusy.value = false;
   }
@@ -244,13 +246,19 @@ async function onOfficialBind() {
       url: '/pages/notify/official-account-bind?url=' + encodeURIComponent(openUrl)
     });
   } catch (e) {
-    showError(e instanceof Error ? e.message : '服务号绑定失败');
+    showLongError(e, '服务号绑定失败');
   } finally {
     officialBusy.value = false;
   }
 }
 
 async function onSaveSubscribe() {
+  // MA-R3-2：后端是全量替换（既有偏好统一关闭，再按本次勾选重建）。偏好未成功加载时提交 []
+  // 会静默关停商户全部告警订阅 ⇒ 未加载成功一律不提交。
+  if (!prefsLoaded.value) {
+    showError('提醒偏好尚未加载成功，请退出本页重新进入后再保存');
+    return;
+  }
   notifyBusy.value = true;
   let subscribe: SubscribeRequestResult | null = null;
   try {
@@ -290,17 +298,23 @@ onShow(async () => {
   }
   await loadMerchantFlags({ refresh: true });
   runtimeSubscribeTmplId.value = merchantSubscribeTemplateId();
-  try {
-    const [prefs, official] = await Promise.all([
-      merchantApi.notifyPrefs(),
-      merchantApi.notifyOfficialAccountStatus()
-    ]);
-    wxBound.value = !!prefs.wxBound;
-    enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
-    officialConfigured.value = !!official?.configured;
-    officialBound.value = !!official?.bound;
-  } catch {
-    /* ignore — page still usable */
+  // MA-R3-2：两接口分别落地——任一失败不连累另一个（原先 Promise.all 一失败就整块丢弃，
+  // 偏好停在 []，此时点「保存」会把 [] 当「关闭全部提醒」提交）。
+  const [prefsRes, officialRes] = await Promise.allSettled([
+    merchantApi.notifyPrefs(),
+    merchantApi.notifyOfficialAccountStatus()
+  ]);
+  if (prefsRes.status === 'fulfilled') {
+    wxBound.value = !!prefsRes.value.wxBound;
+    enabledTypes.value = [...(prefsRes.value.enabledAlertTypes || [])];
+    prefsLoaded.value = true;
+  } else {
+    prefsLoaded.value = false;
+    showError('提醒偏好加载失败，请退出本页重新进入后再保存');
+  }
+  if (officialRes.status === 'fulfilled') {
+    officialConfigured.value = !!officialRes.value?.configured;
+    officialBound.value = !!officialRes.value?.bound;
   }
 });
 </script>

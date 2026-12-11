@@ -3,7 +3,7 @@
  * 从 home.vue 抽出 KPI/待办/补货预览/扫码与跳转，页面只保留模板与样式。
  */
 import { computed, ref, type Ref } from 'vue';
-import { showError } from '@/utils/notify';
+import { showLongError } from '@/utils/notify';
 import { hasPerm, isMerchantLoggedIn, merchantApi, softFallback } from '@/utils/merchant-api';
 import { OPEN_EXCEPTIONS_HOME_MAX_PAGES } from '@/utils/exception-pages';
 import {
@@ -56,7 +56,9 @@ function softErr<T>(
   return promise.catch((e) => {
     // 接口层审计（2026-10-20）H4：轮询路径必须静默（auto-refresh 契约），否则弱网下
     // 每 15s 弹一次 toast 互相覆盖。silent 时仅回退值，错误交由页面 error 态承载。
-    if (!opts?.silent) showError((e instanceof Error ? e.message : label).slice(0, 40));
+    // MA-580：原写法 `.slice(0, 40)` 先截 40 字再交给 toast，而 toast 又只留 19 字；
+    // 服务端业务驳回理由属长文案，统一走 showLongError（≤20 字仍 toast、更长用 modal 全文）。
+    if (!opts?.silent) showLongError(e, label);
     return fallback;
   });
 }
@@ -91,7 +93,12 @@ export function useHomeWorkbench() {
    * 无权限时接口 403 → softErr 回 {} → 五卡渲染全 0，点「待审核争议」又被争议页守卫弹回 ——
    * 「看得见点不进」（2026-10-09 真机验收发现）。卡片可见性必须与数据源权限对齐。
    */
-  const canPortalOverview = computed(() => hasPerm(me.value, 'merchant:portal:access'));
+  // MA-556：卡片四个数（待审核争议/退款单/库存偏低/临期提醒）实际来自 /merchant/workbench
+  // （要求 merchant:alerts:view），可见性必须同时要求 alerts:view——否则有 portal:access
+  // 无 alerts:view 的角色（如客服）卡片可见却恒为 0，点进去又能看到真实待审争议（同屏矛盾）。
+  const canPortalOverview = computed(
+    () => hasPerm(me.value, 'merchant:portal:access') && canAlerts.value
+  );
 
   const loading = ref(true);
   const taskPreviewLoading = ref(false);
@@ -207,7 +214,7 @@ export function useHomeWorkbench() {
       try {
         await merchantApi.assertReplenishmentDeviceAccess(deviceId);
       } catch (e) {
-        showError(e instanceof Error ? e.message : '柜机不在您的管辖范围');
+        showLongError(e, '柜机不在您的管辖范围');
         return;
       }
       uni.navigateTo({
@@ -248,10 +255,13 @@ export function useHomeWorkbench() {
       const profile = await refreshMe();
       if (seq !== loadSeq) return null;
       return profile;
-    } catch {
+    } catch (e) {
       if (!isMerchantLoggedIn()) return null;
       seedMerchantMeDisplayCache(me);
       if (seq !== loadSeq) return null;
+      // MA-557：非静默首屏拉取失败必须让 load() 置 error——返回去权缓存会让所有 canXxx=false、
+      // 卡片全消失，页面只剩页头且无错误态（用户分不清「没权限」和「网断了」）。
+      if (!silent) throw e instanceof Error ? e : new Error('加载失败');
       return me.value;
     }
   }

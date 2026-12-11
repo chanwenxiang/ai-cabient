@@ -49,7 +49,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError } from '@/utils/notify';
+import { showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
@@ -67,7 +67,7 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 const PAGE_SIZE = 20;
 const FOCUS_SCAN_MAX_PAGES = 10;
 
-const { me, refresh: refreshMe } = useMerchantMe();
+const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const loading = ref(true);
 const loadingMore = ref(false);
 const error = ref('');
@@ -262,11 +262,31 @@ async function load(reset: boolean) {
     pageIndex.value = 0;
     hasMore.value = false;
     listTotal.value = 0;
-    if (!list.value.length) loading.value = true;
+    // MA-561：reset（切 Tab/清定位）时作废旧列表并置 loading——否则旧 Tab 的行会顶着
+    // 新 Tab 标题显示，且 loading=false 不出骨架屏，资金页易被当成真实数据。
+    list.value = [];
+    loading.value = true;
   }
   error.value = '';
+  // MA-562：refreshMe 失败但服务端态已知（meFromServer）时继续用既有权限发请求，不整页清空报错；
+  // 只有权限真不可知才写 error（对照 bills/business 用 meFromServer 区分）。
+  let meOk = true;
   try {
     await refreshMe();
+  } catch {
+    if (!isMerchantLoggedIn()) return;
+    seedMerchantMeDisplayCache(me);
+    meOk = false;
+  }
+  if (seq !== loadSeq) return;
+  if (!meOk && !meFromServer.value) {
+    loading.value = false;
+    error.value = '网络异常，暂时无法确认权限，请重试';
+    list.value = [];
+    hasMore.value = false;
+    return;
+  }
+  try {
     if (!hasPerm(me.value, 'merchant:splits:list')) {
       if (seq !== loadSeq) return;
       error.value = '无分账明细权限';
@@ -322,7 +342,7 @@ async function loadMore() {
       (listTotal.value <= 0 || list.value.length < listTotal.value);
   } catch (e) {
     if (seq !== loadSeq) return;
-    showError(e instanceof Error ? e.message : '加载失败');
+    showLongError(e, '加载失败');
   } finally {
     if (seq === loadSeq) loadingMore.value = false;
   }

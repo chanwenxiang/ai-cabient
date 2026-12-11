@@ -703,6 +703,31 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-11（商户端 R3 收口 + 三条小程序门禁：写页权限 / 长文案 toast / 本地时区日键）
+
+- ✅ **MA-576 补货配置权限细门**：后端 `saveMyOpsConfig` 要 `merchant:replenishment:request`（控制器只有 `view` 粗门），前端原先零权限表达。现 4 个开关+保存按钮按 `hasPerm` 禁用，脚本层加守卫；「无权限」与「弱网不可知」分文案。
+- ✅ **MA-577/578/579 同批修**：保存在途拨动被 `cfg=saved` 回滚（加 `saving` 守卫）；录像失败文案改取后端 `reason`（区分「生成或上传失败」/「播放地址签发失败」）；消息日分组由本地时区改东八区。
+- 🔴 **时区口径统一是跨端大类**：除消息分组外还修了 8 文件 43 处（导出文件名、结算批次标题/星期、报表区间、要货批次号、活动弹窗「今天已看过」）——`shared-uni/format` 新增 `shanghaiDateKey` 与 `shanghaiParts`（含 weekday），两棵 mp 树不再允许 `getFullYear/getMonth/getDate/getDay/getHours/getMinutes`。
+- ✅ **MA-580 长文案 toast（两端 65 处）**：merchant 43 处 + consumer 22 处 `showError(<err>.message …)` 改 `showLongError`（≤20 字仍 toast、>20 字 modal 全文）；`check:mp-error-toast-truncation` 覆盖两棵 mp 树，并抓出商户端批改漏网的 2 处（嵌套三元 / 模板串拼接）。
+- ✅ **MA-581 死筛选值用类型根治**：`type MsgFilter = (typeof filters)[number]['key']`（`filters as const`）——类型里不可能再有 tab 上不存在的筛选值；DISPUTE 的标签/跳转/`其他` 排除表三处是活代码，**不删**。
+- ✅ **新门禁三条（均带 `--self-test` 真实文件注入 + 接入聚合链）**：`check:mp-write-page-perm`（调写 API ⇒ 整页需权限表达；按 `merchant-api` 函数→method 建表，自助写 6 函数有后端注解依据）、`check:mp-error-toast-truncation`（`showError` 首参含 `.message` 即红）、`check:mp-local-date-parts`（两棵 mp 树禁本地日历分量）。
+- ⚠️ **未建门禁的两条**：MA-577（全仓 `<switch>` 仅 5 个，样本太少近乎自证绿）、MA-578（需理解「后端 reason 是否被展示」，无稳定语法特征）——靠 review。
+
+### 2026-12-11（通知渠道口径收口：CB-100 openid 去重 / CB-101 超管不绑范围 / CB-102 短信只用于催缴与登录）
+
+- 🔴 **「账单结算成功通知发两条」根因＝同一微信号绑到同商户的两个操作员账号**（生产实查：`100000007` 与 `100000008` 共用服务号 openid `ozTX83…HB6M`）。日报按「操作员账号」fan-out，幂等键是 `(user_id × 商户 × 日期)`、**不含 openid** ⇒ 两个账号各发一条、互不抑制；而 `wx_open_id` / `wx_merchant_open_id` 都有 DB 唯一索引，唯独 `wx_official_open_id` **没有任何约束**。已解绑 `100000008` 的服务号绑定（生产数据）。
+- ✅ **CB-100 发送侧按 openid 去重**：`MerchantDailyReportNotifier.deliver` 在既有 `(user_id × 商户 × 日期)` 幂等之外，额外按 `(渠道 × openid)` 去重，范围限定在商户×日期内（跨商户仍各发一条）；`clientMsgId` 从带 `user_id` 改成带 `openid`，让微信侧「同一个 openid + client_msg_id 只发一条、10 分钟有效」也按自然人生效。顺带把循环内逐条 `findById` 改成批量预载，**消掉这处 N+1**（白名单对应行已删）。官方锚点：微信服务号模板消息 `touser`=openid + `client_msg_id` 语义、开放平台 UnionID 机制、支付宝 openid 同构、飞书 `uuid` 1 小时去重。
+- ✅ **CB-100 绑定侧同端唯一**：`AccountService.bindWxOfficialOpenId` 校验同 appid 下同一 openid 只能绑到一个**同端**（同 `account_type`，空值回退 userId 号段）账号，命中 409 + 掩码手机号提示。**有意不做全局唯一**——同一人同时是消费者与商户操作员（生产 `user 1` 与 `100000007` 共用 openid）是合法场景。`MerchantNotifyService.persistWxOpenId` 撞 `uk_user_wx_merchant_open_id` 从裸 500 改 409。
+- 🔴 **「管理员能绑商户但登录显示未绑定」＝写路径放行、读路径按 admin 角色一票否决**：`doAssignMerchants` 只校验 userId 号段不看角色；`MerchantPortalGuard.requireAccess` 第一步 `isGlobalScope` 直接 403；`allowedMerchantIds` 对 admin 直接返回全部商户 ⇒ 那行绑定对超管**完全无效**，还会让日报/提现按绑定行 fan-out 给超管。生产脏行 `100000006 → 203734920585` 已删。
+- ✅ **CB-101 双向拦截（含货柜范围）**：绑商户时拦超管、授超管时拦已绑商户的账号；货柜范围同口径——`CompetitiveGapService.doAssignUserDeviceScope` 拦超管配收窄范围（`DEVICE_IDS`/`ROUTE`）、`mode=ALL` 放行；授超管时拦已配收窄货柜范围的账号（新增 `MerchantScopeService.hasNarrowingDeviceScope`，与 `intersectDeviceCabinetScope` 同判据）。**空集合 / ALL 放行**——解绑与清理动作必须能走界面。
+- ✅ **CB-102 短信只用于催缴与登录/换绑验证码**：运营告警升级链**删掉短信级**（含阿里云直连分支与 `escalation_sms_webhook` / `escalation_sms_aliyun_template` 两个配置键），**保留电话级**——聊天渠道全没送达时直接打电话叫当班人。生产实查该升级链**从未启用**（`escalation_enabled=false`、两个 webhook 空、值班表空、阿里云模板空），删除零现网影响。门禁 `check-ops-alert-escalation` 的 E4/E5 同步改为只钉 `PHONE`（业务决策变更，门禁判据跟着改，不是绕过）。
+- 🔴 **`smsChannelConfigured` 的 fail-open 是「短信只用于催缴」的口径漏洞**：原实现对 `template == null` 返回 `true`（注释写「保持既有直发行为」），而 `findByCode` 只认 `status='ACTIVE'` ⇒ 模板一旦停用/缺失，**任何**通知类型都会去尝试发短信（2026-12-08 `order_paid` 那 4 条 SMS FAILED 即此成因，当时 webhook 未配才没真发出去）。已改 **fail-closed**。
+- ✅ **日报只走服务号**：商户小程序订阅渠道（`miniReady`）**暂不启用**——生产 `WECHAT_MERCHANT_DAILY_REPORT_TEMPLATE` 为空（用户确认 `jnbozDE3…` 是**设备异常通知**模板 `WECHAT_MERCHANT_SUBSCRIBE_TEMPLATE`，非日报模板）。代价是「绑了商户小程序但没绑服务号」的操作员（如 `100000008`）微信上收不到日报、只落站内信。代码保留不删，将来配模板 ID + 操作员在小程序内点一次授权即可启用。
+- ✅ **通知渠道实测（跑的是部署版本 `b7896337`，本批修复尚未部署）**：outbox 注入 7 条，服务号 6 个模板（消费成功/退款/充值/提现成功/提现失败/售后）+ 小程序订阅消息**全部 SENT**（微信 errcode=0），用户微信实收已确认；未误发短信（两个模板都无 SMS 渠道）。`SENT` 只代表渠道已受理，`notification_log` 无投递回执字段。
+- ✅ **支付宝消息现状＝零能力**：`services` 下 grep `alipay.open.app｜templatemsg｜templateMessage｜subscribeMessage` 为空；支付宝端真机反馈不支持订阅消息（`notify.ts` 全 skipped 直接静默）。`AlipayMiniProperties`（`aicabinet.alipay.mp`）只管小程序内支付。按 `docs/ALIPAY_MINI_APP_LAUNCH.md` 的结论「订阅消息排在放量之后」，本次不做。
+- ⚠️ **两个待决项**：① `scripts/.java-n-plus-one-allowlist.txt` **从未纳入 git**（43 条棘轮豁免，本地生成物），而 CI `ci.yml` 跑 `pnpm check:audit-gates`（链尾含 `check:java-n-plus-one`）⇒ 新克隆 / CI 上该门禁必红；② 另一个并行会话的 `AdCampaignService.java` 未提交半成品（`findById`→`findAllById`，其单测仍 stub `findById`）造成全量单测 4 例失败，与本批无关、未动。
+- 🔴 **本批全部代码改动未提交、未部署**；生产只动两处数据（删 admin 脏绑定 1 行、删 2 个废弃告警短信配置键），均已确认。
+
 ### 2026-12-06（四端 UI 审查修复批：小程序两端 MA-502～512 + 防回潮门禁）
 
 - ✅ **接手批收口（见下方同日条目）**：MA-512 已销号 fixed（按行退款预估端点 + 前端接入，`63f726de`）；MA-511 的 2/3/4/6 已收口，5/7 为不采纳 / 有意不同；① 间距栅格两端已落地——mp 983 处迁 `--gap-*`、admin 856 处迁 `--space-*`，裸阶值归零，`check:ui-spacing-ratchet` 基线 0/0 ⇒ MA-501～512 全部 fixed。另修 `check-admin-artifact-pairing` 持久自证缓存未入库导致 CI 红的问题——**本地用 `ADMIN_PAIR_PROVE_INERT=1` 自证后必须把 `scripts/.admin-pairing-inert-ok.json` 一并提交**，否则 CI 默认模式读不到缓存。
