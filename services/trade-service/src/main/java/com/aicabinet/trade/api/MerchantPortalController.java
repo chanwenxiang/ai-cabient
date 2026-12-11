@@ -273,11 +273,13 @@ public class MerchantPortalController {
     /**
      * CB-050 扩展：商户端自助改密（须携带当前密码；新密码 6-64 位且不得与旧密码相同）。
      *
-     * <p>2026-12-11 现状：商户端 `password-change` 页面与前端端点注册已于 5c4b1f61 下线
-     * （商户改密改走管理员在团队页重置），本接口**保留未删**——删它会改变对外 API 面
-     * （需重生成 shared-types/openapi 并确认无外部调用方），且自助改密能力后续可能从
-     * 设置页或 H5 恢复。恢复入口前，任何界面不得宣称「可自助改密」；若确认永久下线，
-     * 须同批删本端点并重生成类型（ISSUES MA-582 决策项）。
+     * <p>🔴 2026-12-11 **已拍板永久下线**（产品口径：改密只在运营后台由管理员重置，见团队页
+     * `resetTeamUserPassword`）。前端页面/端点注册已于 5c4b1f61 删除，**不得恢复入口**。
+     *
+     * <p>本端点暂保留：删它会改变对外 API 面，必须同批重建 trade 镜像并重生成
+     * `packages/shared-types/src/generated/openapi.ts`（否则 openapi 漂移门禁判红）。
+     * 删除动作随下一次后端构建批次执行，届时同步删本方法、`MerchantPasswordChangeRequest`
+     * 与生成的 path（ISSUES MA-582）。
      */
     @PostMapping("/password-change")
     public ApiResponse<Void> passwordChange(
