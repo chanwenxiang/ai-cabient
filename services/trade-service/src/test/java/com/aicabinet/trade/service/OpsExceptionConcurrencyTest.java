@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.domain.OpsException;
 import com.aicabinet.trade.mapper.OpsExceptionMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -70,5 +72,60 @@ class OpsExceptionConcurrencyTest {
                 () -> service.report("OPEN_TIMEOUT", "HIGH", refs, "title", "detail"));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void report_whenExistingLowCard_andIncomingHigh_upgradesSeverityAndTitle() {
+        String scope = "settle:M-1:2026-11";
+        String dedup = "SETTLEMENT_LATE_SPLIT:" + scope;
+        when(distributedLockService.tryLock(
+                OpsExceptionService.exceptionDedupLockKey(dedup), 60L, 5L))
+                .thenReturn(true);
+        OpsException existing = new OpsException();
+        existing.setExceptionId("EX-LOW");
+        existing.setExceptionType("SETTLEMENT_LATE_SPLIT");
+        existing.setSeverity("LOW");
+        existing.setStatus("OPEN");
+        existing.setDedupKey(dedup);
+        existing.setTitle("口径回填，非迟到分账");
+        existing.setDetail("only-settled-diff");
+        when(repository.findFirstByDedupKeyAndStatusIn(dedup, List.of("OPEN", "PROCESSING")))
+                .thenReturn(Optional.of(existing));
+        when(repository.save(existing)).thenReturn(existing);
+
+        var refs = new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null);
+        service.report("SETTLEMENT_LATE_SPLIT", "HIGH", refs, scope,
+                "已确认月结单与源头重算不一致（迟到分账）", "amounts-diff");
+
+        // 同 dedup 的新上报严重度更高 ⇒ 必须就地升级，不能让旧 LOW 卡挡住 HIGH 的处置要求
+        assertEquals("HIGH", existing.getSeverity());
+        assertEquals("已确认月结单与源头重算不一致（迟到分账）", existing.getTitle());
+        assertEquals("amounts-diff", existing.getDetail());
+        verify(distributedLockService).unlock(OpsExceptionService.exceptionDedupLockKey(dedup));
+    }
+
+    @Test
+    void report_whenExistingHighCard_andIncomingLow_keepsExistingCard() {
+        String scope = "settle:M-2:2026-11";
+        String dedup = "SETTLEMENT_LATE_SPLIT:" + scope;
+        when(distributedLockService.tryLock(
+                OpsExceptionService.exceptionDedupLockKey(dedup), 60L, 5L))
+                .thenReturn(true);
+        OpsException existing = new OpsException();
+        existing.setExceptionId("EX-HIGH");
+        existing.setExceptionType("SETTLEMENT_LATE_SPLIT");
+        existing.setSeverity("HIGH");
+        existing.setStatus("OPEN");
+        existing.setDedupKey(dedup);
+        existing.setTitle("迟到分账");
+        when(repository.findFirstByDedupKeyAndStatusIn(dedup, List.of("OPEN", "PROCESSING")))
+                .thenReturn(Optional.of(existing));
+
+        var refs = new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null);
+        service.report("SETTLEMENT_LATE_SPLIT", "LOW", refs, scope, "口径回填", "only-settled-diff");
+
+        // 降级不应覆盖已开的 HIGH 卡（避免把真问题降噪掉）
+        assertEquals("HIGH", existing.getSeverity());
+        assertEquals("迟到分账", existing.getTitle());
     }
 }

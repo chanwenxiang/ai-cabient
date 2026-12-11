@@ -296,6 +296,55 @@ describe('补发失败后的重试入口（2026-12-10 §14 P3）', () => {
     expect(q.pendingCount()).toBe(0);
   });
 
+  it('补发首条失败时当前事件排到队尾，不插到未发事件前面', async () => {
+    let loggedIn = false;
+    let fail = true;
+    const sent: number[] = [];
+    const q = createSendQueue<{ id: number }>({
+      isLoggedIn: () => loggedIn,
+      send: async (item) => {
+        if (fail) throw new Error('429');
+        sent.push(item.id);
+      },
+      keyOf: (item) => String(item.id)
+    });
+
+    q.report({ id: 1 });
+    q.report({ id: 2 }); // 游客态积压
+    loggedIn = true;
+    q.report({ id: 3 }); // 补发在队首失败 ⇒ 3 只能入队，不能抢在 1/2 前发送
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([]);
+    expect(q.pendingCount()).toBe(3);
+
+    fail = false;
+    await expect(q.flush()).resolves.toBe(3);
+    expect(sent).toEqual([1, 2, 3]);
+  });
+
+  it('空队列 flush 之后仍能继续补发（flushing 不得卡在已完成的 Promise 上）', async () => {
+    let loggedIn = true;
+    const sent: number[] = [];
+    const q = createSendQueue<{ id: number }>({
+      isLoggedIn: () => loggedIn,
+      send: async (item) => {
+        sent.push(item.id);
+      },
+      keyOf: (item) => String(item.id)
+    });
+
+    // 空队列 flush：任务同步完成，回归点是这里不能把 flushing 永久钉住
+    await expect(q.flush()).resolves.toBe(0);
+
+    loggedIn = false;
+    q.report({ id: 1 }); // 游客态积压
+    loggedIn = true;
+    await expect(q.flush()).resolves.toBe(1);
+    expect(sent).toEqual([1]);
+    expect(q.pendingCount()).toBe(0);
+  });
+
   it('无积压时 report 不触发补发（不引入额外请求）', () => {
     const send = vi.fn(async () => undefined);
     const q = createSendQueue<{ id: number }>({

@@ -57,6 +57,31 @@ describe('扩展功能开关读取器', () => {
     vi.useRealTimers();
   });
 
+  it('🔴 刷新失败时有旧值回旧值：一次网络抖动不得把已下发的资金配置打成空表', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
+    try {
+      consumerPublicConfig.mockResolvedValue({
+        wechatRechargeEnabled: 'true',
+        rechargeMaxCents: '1000'
+      });
+      const m = await fresh();
+      await m.loadConsumerFlags();
+
+      vi.setSystemTime(new Date('2026-12-11T00:06:00Z')); // 超过 5 分钟 TTL
+      consumerPublicConfig.mockRejectedValue(new Error('network down'));
+      const cfg = await m.loadConsumerFlags({ force: true });
+      expect(cfg.wechatRechargeEnabled).toBe('true');
+      expect(cfg.rechargeMaxCents).toBe('1000');
+
+      // 30s 负缓存窗口内也不得回空表：仍给上一版配置（资金闸门在服务端）
+      const again = await m.loadConsumerFlags();
+      expect(again.rechargeMaxCents).toBe('1000');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('force 立即刷新，但 10s 内重复 force 仍吃缓存（支付页 onShow 不打爆接口）', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));

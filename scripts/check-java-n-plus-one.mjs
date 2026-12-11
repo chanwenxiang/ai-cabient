@@ -31,12 +31,14 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'target', '.tmp', 'te
 
 /** 单条查询调用特征（方法名） */
 const SINGLE_QUERY_RE = /\.(findById|findOne|getById|selectById)\s*\(/g;
-/** 循环/逐条处理入口特征 */
+/** 循环/逐条处理入口特征
+ *  🔴 2026-12-11 审阅：原第 4 条 `iterator().` 的「块」只覆盖空参数 `()`，块内永远不可能命中，
+ *  属**死判据**（看起来覆盖了迭代器循环，实际 0 命中）。已删除，避免虚假覆盖率。
+ */
 const LOOP_OPENERS = [
   { re: /\bfor\s*\(/g, kind: 'for' },
   { re: /\.forEach\s*\(/g, kind: 'forEach' },
-  { re: /\.stream\s*\(\s*\)\s*\.(?:map|flatMap|filter|peek|forEach)\s*\(/g, kind: 'stream' },
-  { re: /\.iterator\s*\(\s*\)\s*\./g, kind: 'iterator' }
+  { re: /\.stream\s*\(\s*\)\s*\.(?:map|flatMap|filter|peek|forEach)\s*\(/g, kind: 'stream' }
 ];
 
 function fail(msg) {
@@ -187,8 +189,31 @@ function rel(p) {
   return p.slice(ROOT.length + 1).replace(/\\/g, '/');
 }
 
+/**
+ * 单源扫描（纯函数，供主链 / self-test / `.test.mjs` 夹具共用）。
+ * 命中项带 1-based 行号（行号按**原始源码**算，注释剥离不改变长度与换行）。
+ */
+export function scanSource(raw) {
+  const src = stripCommentsAndStrings(raw);
+  const blocks = findLoopBlocks(src);
+  if (blocks.length === 0) return [];
+  const hits = [];
+  SINGLE_QUERY_RE.lastIndex = 0;
+  let m;
+  while ((m = SINGLE_QUERY_RE.exec(src)) !== null) {
+    const qpos = m.index;
+    if (!blocks.some((b) => qpos >= b.start && qpos < b.end)) continue;
+    hits.push({
+      line: raw.slice(0, qpos).split('\n').length,
+      method: m[1],
+      code: raw.split('\n')[raw.slice(0, qpos).split('\n').length - 1].trim().slice(0, 120)
+    });
+  }
+  return hits;
+}
+
 /** 主扫描 */
-function scan(dryRun = false) {
+function scan() {
   const allowlist = loadAllowlist();
   const files = [];
   for (const root of SCAN_ROOTS) {
@@ -201,23 +226,10 @@ function scan(dryRun = false) {
   const hits = [];
   for (const file of javaFiles) {
     const raw = readFileSync(file, 'utf8');
-    const src = stripCommentsAndStrings(raw);
-    const blocks = findLoopBlocks(src);
-    if (blocks.length === 0) continue;
-    // 找所有单条查询调用
-    SINGLE_QUERY_RE.lastIndex = 0;
-    let m;
-    while ((m = SINGLE_QUERY_RE.exec(src)) !== null) {
-      const qpos = m.index;
-      const inBlock = blocks.some((b) => qpos >= b.start && qpos < b.end);
-      if (!inBlock) continue;
-      // 算行号（1-based）
-      const line = raw.slice(0, qpos).split('\n').length;
-      const key = `${rel(file)}:${line}`;
+    for (const h of scanSource(raw)) {
+      const key = `${rel(file)}:${h.line}`;
       if (allowlist.has(key)) continue;
-      // 取上下文行
-      const codeLine = raw.split('\n')[line - 1].trim();
-      hits.push({ file: rel(file), line, method: m[1], code: codeLine.slice(0, 120) });
+      hits.push({ file: rel(file), line: h.line, method: h.method, code: h.code });
     }
   }
   return hits;
@@ -261,14 +273,7 @@ function selfTest() {
   let pass = 0,
     fail_ = 0;
   for (const c of cases) {
-    const src = stripCommentsAndStrings(c.src);
-    const blocks = findLoopBlocks(src);
-    let count = 0;
-    SINGLE_QUERY_RE.lastIndex = 0;
-    let m;
-    while ((m = SINGLE_QUERY_RE.exec(src)) !== null) {
-      if (blocks.some((b) => m.index >= b.start && m.index < b.end)) count++;
-    }
+    const count = scanSource(c.src).length;
     if (count === c.expect) {
       pass++;
       console.log(`  ok  ${c.name}`);
@@ -288,7 +293,7 @@ function main() {
     return;
   }
   const dryRun = args.includes('--dry-run');
-  const hits = scan(dryRun);
+  const hits = scan();
   if (hits.length === 0) {
     console.log(`${TAG} OK: 0 hits`);
     return;
@@ -304,4 +309,7 @@ function main() {
   if (!dryRun) process.exit(1);
 }
 
-main();
+// 仅在直接执行时跑主链：被夹具 import 时不得顺手扫全树
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

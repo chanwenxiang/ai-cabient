@@ -99,13 +99,30 @@ function checkOneFile(filePath) {
   return hits;
 }
 
+/**
+ * 扫描面下限：2026-12-11 实测 trade-service 命中 209 个 DTO 文件（另两个服务目录尚未建）。
+ * 低于该值说明遍历/目录改名/权限出了问题，必须判红 ——「0 文件 0 违规 = OK」是假绿
+ *（与 check-java-batch-query-safety 的 MIN_JAVA_FILES 同口径）。
+ */
+const MIN_DTO_FILES = 150;
+
+export function scanFloorError(total) {
+  return total < MIN_DTO_FILES
+    ? `只扫到 ${total} 个 DTO 文件（<${MIN_DTO_FILES}）——扫描面塌了（目录改名/权限/遍历失败），门禁不能算数`
+    : null;
+}
+
 function run() {
   let total = 0;
   const failures = [];
 
   for (const scanDir of SCAN_DIRS) {
     const dirPath = join(root, scanDir);
-    if (!existsSync(dirPath)) continue;
+    if (!existsSync(dirPath)) {
+      // 目录缺失必须留痕：静默 continue 会让扫描面塌陷变成假绿
+      console.log(`${TAG} 目录不存在，跳过：${scanDir}`);
+      continue;
+    }
 
     const allFiles = walk(dirPath).filter(isDtoPath);
     for (const f of allFiles) {
@@ -119,6 +136,12 @@ function run() {
   }
 
   console.log(`${TAG} 扫描 ${total} 个 DTO 文件`);
+
+  const floorError = scanFloorError(total);
+  if (floorError) {
+    console.error(`${TAG} FAIL：${floorError}`);
+    process.exit(1);
+  }
 
   if (failures.length > 0) {
     console.error(`${TAG} FAIL：发现 ${failures.length} 处不可空 rate 字段：`);
@@ -216,10 +239,13 @@ function selfTest() {
   process.exit(fail === 0 ? 0 : 1);
 }
 
-if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
-  selfTest();
-} else {
-  run();
+// 仅在直接执行时跑主链：被夹具 import 时不得顺手扫全树
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
+    selfTest();
+  } else {
+    run();
+  }
 }
 
-export { run as checkDtoRateNullable };
+export { run as checkDtoRateNullable, checkOneFile };

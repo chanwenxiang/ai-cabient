@@ -58,28 +58,40 @@ export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
   function flushQueue(): Promise<number> {
     if (flushing) return flushing;
     if (!deps.isLoggedIn()) return Promise.resolve(0);
-    flushing = (async () => {
+    const task = (async () => {
       let sent = 0;
-      try {
-        while (pending.length) {
-          const item = pending[0];
-          try {
-            await deps.send(item);
-            pending.shift();
-            sent += 1;
-          } catch (err) {
-            // 保留队首：弱网/限流导致的失败不该把事件丢掉 —— 下次登录/续期（applyTokenSession）
-            // 触发的 flush，或下一次已登录的 report（见下）会再试。
-            deps.onSendError?.(item, err);
-            break;
-          }
+      while (pending.length) {
+        const item = pending[0];
+        try {
+          await deps.send(item);
+          pending.shift();
+          sent += 1;
+        } catch (err) {
+          // 保留队首：弱网/限流导致的失败不该把事件丢掉 —— 下次登录/续期（applyTokenSession）
+          // 触发的 flush，或下一次已登录的 report（见下）会再试。
+          deps.onSendError?.(item, err);
+          break;
         }
-      } finally {
-        flushing = null;
       }
       return sent;
     })();
-    return flushing;
+    flushing = task;
+    // 🔴 清空必须挂在赋值**之后**：空队列时 task 同步跑完，若把 `flushing = null` 写在
+    // task 体内的 finally，会先于 `flushing = task` 执行 ⇒ flushing 永远停在已完成的
+    // Promise 上，此后所有补发都被当成「进行中」直接返回旧 Promise（2026-12-11 回归）。
+    const clear = () => {
+      if (flushing === task) flushing = null;
+    };
+    task.then(clear, clear);
+    return task;
+  }
+
+  /** 入队（游客态暂存 / 补发失败时把当前事件排到队尾保序）：同键去重 + 上限丢最旧。 */
+  function enqueue(item: V) {
+    const key = deps.keyOf(item);
+    if (pending.some((p) => deps.keyOf(p) === key)) return;
+    pending.push(item);
+    while (pending.length > max) pending.shift();
   }
 
   return {
@@ -91,19 +103,22 @@ export function createSendQueue<V>(deps: SendQueueDeps<V>): SendQueue<V> {
         //
         // 2026-12-11 审阅 P2：原写法 `void flushQueue(); sendNow(item);` 因为 flushQueue 在
         // 首个 await 处让出，**只有队首**保证先发，pending[1..] 会被当前事件抢跑（注释却写
-        // 「按入队顺序补发」）。改为等补发（含进行中的那次）真正结束后再发当前事件。
+        // 「按入队顺序补发」）。改为等补发真正结束后再发当前事件；
+        // 若补发因队首失败提前结束，当前事件必须继续排队，不能插到未发事件前面。
         if (pending.length || flushing) {
-          void flushQueue().then(() => sendNow(item));
+          void flushQueue().then(() => {
+            if (pending.length) {
+              enqueue(item);
+              return;
+            }
+            sendNow(item);
+          });
           return;
         }
         sendNow(item);
         return;
       }
-      const key = deps.keyOf(item);
-      // 同一事件重复上报（banner 滑回来、组件重渲染）不必占两个槽位
-      if (pending.some((p) => deps.keyOf(p) === key)) return;
-      pending.push(item);
-      while (pending.length > max) pending.shift();
+      enqueue(item);
     },
 
     flush: flushQueue,

@@ -168,10 +168,13 @@ function selfTest() {
   process.exit(fail === 0 ? 0 : 1);
 }
 
-if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
-  selfTest();
-} else {
-  run();
+// 仅在直接执行时跑主链：被夹具 import 时不得顺手扫全树
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
+    selfTest();
+  } else {
+    run();
+  }
 }
 
-export { run as checkDeviceCacheHint };
+export { run as checkDeviceCacheHint, checkOneService, PER_SERVICE_THRESHOLD };

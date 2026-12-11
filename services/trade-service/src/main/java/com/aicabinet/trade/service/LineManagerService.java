@@ -299,7 +299,6 @@ public class LineManagerService {
      * `identity_verified_at`——此后 LINE_MANAGER 对私收款账户的户名一致性校验以它为基准。
      * 🔴 证件号**不入库**（V321 隐私拍板）：只用于本次 vendor 调用，日志/审计均不落。
      */
-    @Transactional
     public LineManagerDto identityVerify(Long operatorId, long managerId, String realName, String idCard) {
         permissionService.requirePermission(operatorId, PERM_OPS_LINE_MANAGER_EDIT);
         LineManager manager = requireManager(managerId);
@@ -314,19 +313,42 @@ public class LineManagerService {
         if (realName == null || realName.isBlank() || idCard == null || idCard.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "姓名与身份证号必填");
         }
+        // 🔴 vendor 二要素核验必须在事务外（F3 红线：外部事实不可回滚）。原实现整方法
+        // @Transactional + 事务内调 vendor：核验成功而本地落库失败会留下「vendor 已核验、
+        // 本地 verified 仍为 false」的不可回滚裂缝，且事务期间一直占着数据库连接等外部 HTTP。
         IdentityVerifyClient.VerifyOutcome outcome =
                 identityVerifyClient.verify(realName.trim(), idCard.trim());
         if (!outcome.verified()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "身份核验未通过，请核对姓名与身份证号");
         }
-        user.setName(realName.trim());
+        return self.persistIdentityVerified(operatorId, managerId, realName.trim(), outcome);
+    }
+
+    /**
+     * 核验通过后的本地落库（短事务）：vendor 调用已在 {@link #identityVerify} 事务外完成。
+     *
+     * <p>🔴 事务内必须**重读**用户与线长：vendor HTTP 期间可能有并发的资料/换绑改动，
+     * 拿事务外读到的 `UserInfo` 快照整行 updateById 会把窗口内的新值写回旧值（2026-12-11 审阅）。
+     * 重读用 {@code findByIdForUpdate} 加行锁，同时校验线长未被换绑到别的用户。</p>
+     */
+    @Transactional
+    public LineManagerDto persistIdentityVerified(Long operatorId, long managerId, String realName,
+                                                  IdentityVerifyClient.VerifyOutcome outcome) {
+        LineManager manager = requireManager(managerId);
+        if (manager.getUserId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该线长未绑定商户小程序用户，请先在「新建/编辑线长」填写用户编号并保存");
+        }
+        UserInfo user = userInfoMapper.findByIdForUpdate(manager.getUserId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "绑定的用户不存在"));
+        user.setName(realName);
         user.setVerified(true);
         userInfoMapper.updateById(user);
         manager.setIdentityVerifiedAt(Instant.now());
         managerMapper.updateById(manager);
         auditService.appendLog(operatorId, "LINE_MANAGER_IDENTITY_VERIFY", "LINE_MANAGER",
                 String.valueOf(managerId),
-                "realName=" + realName.trim() + ",user=" + manager.getUserId()
+                "realName=" + realName + ",user=" + manager.getUserId()
                         + (outcome.mock() ? "（mock 环境运营核验）" : "（二要素 vendor 核验通过）"));
         return toDto(manager);
     }

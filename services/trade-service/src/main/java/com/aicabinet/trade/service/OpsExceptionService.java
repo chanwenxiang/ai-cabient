@@ -110,7 +110,9 @@ public class OpsExceptionService {
                 : first(request.refs().sessionId(), request.refs().orderId(),
                         request.refs().deviceId(), String.valueOf(request.refs().userId()));
         String dedup = request.type() + ":" + scope;
-        return runWithDedupLock(dedup, () -> repository.findFirstByDedupKeyAndStatusIn(dedup, OPEN).map(this::toDto).orElseGet(() -> {
+        return runWithDedupLock(dedup, () -> repository.findFirstByDedupKeyAndStatusIn(dedup, OPEN)
+                .map(existing -> upgradeIfSeverityRaised(existing, request))
+                .orElseGet(() -> {
             OpsException item = new OpsException();
             item.setExceptionId(BizIds.nextNumeric());
             item.setExceptionType(request.type());
@@ -126,6 +128,39 @@ public class OpsExceptionService {
             item.setSlaDueAt(slaDueFor(request.severity(), Instant.now()));
             return toDto(repository.save(item));
         }));
+    }
+
+    /**
+     * 去重命中已有未关闭卡点时：若本次上报的严重度**升级**（如结算漂移先记「口径回填 LOW」、
+     * 后续同账期真的出现迟到分账 HIGH），必须就地升级 severity/标题/详情/SLA —— 否则旧卡
+     * 一直顶着 LOW 文案，运营永远看不到更高一级的处置要求（MA-587 分级失效）。
+     * 同级或更低直接复用旧卡，避免周期性上报刷屏。
+     */
+    private OpsExceptionDto upgradeIfSeverityRaised(OpsException existing, ExceptionReport request) {
+        String incoming = normalizeSeverity(request.severity());
+        if (severityRank(incoming) <= severityRank(existing.getSeverity())) {
+            return toDto(existing);
+        }
+        existing.setSeverity(incoming);
+        existing.setTitle(request.title());
+        existing.setDetail(trim(request.detail()));
+        existing.setSlaDueAt(slaDueFor(incoming, Instant.now()));
+        return toDto(repository.save(existing));
+    }
+
+    private static String normalizeSeverity(String severity) {
+        return severity == null || severity.isBlank() ? "" : severity.trim().toUpperCase();
+    }
+
+    /** 严重度排序：CRITICAL(4) > HIGH(3) > MEDIUM(2) > LOW(1) > 未知(0)。 */
+    private static int severityRank(String severity) {
+        return switch (normalizeSeverity(severity)) {
+            case "CRITICAL" -> 4;
+            case "HIGH" -> 3;
+            case "MEDIUM" -> 2;
+            case "LOW" -> 1;
+            default -> 0;
+        };
     }
 
     @Transactional(readOnly = true)

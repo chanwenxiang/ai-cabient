@@ -21,6 +21,11 @@ let inflight: Promise<Record<string, string>> | null = null;
  *
  * 支付相关页面（充值/结果页）用 `loadConsumerFlags({ force: true })` 主动刷新，
  * 但 10s 内重复调用直接吃缓存，避免 onShow/下拉反复打接口。
+ *
+ * 🔴 刷新失败时**有旧值回旧值**（2026-12-11 审阅）：TTL 过期后赶上一次网络抖动就回空表，
+ * 会让充值页把微信/支付宝入口整体隐藏（展示闪断）。资金字段的真正闸门在服务端
+ * （限额/开关会再校验），UI 短暂显示上一版配置不会放行非法支付；只有从没成功拿到过配置
+ * 时才回空表，维持 fail-closed。
  */
 const CACHE_TTL_MS = 5 * 60_000;
 const FORCE_MIN_INTERVAL_MS = 10_000;
@@ -47,7 +52,7 @@ export async function loadConsumerFlags(opts?: {
     const fresh = opts?.force ? age < FORCE_MIN_INTERVAL_MS : age < CACHE_TTL_MS;
     if (fresh) return cache;
   }
-  if (lastFailureAt && now - lastFailureAt < FAILURE_RETRY_MS) return {};
+  if (lastFailureAt && now - lastFailureAt < FAILURE_RETRY_MS) return cache ?? {};
   if (inflight) return inflight;
   inflight = consumerApi
     .consumerPublicConfig()
@@ -58,7 +63,8 @@ export async function loadConsumerFlags(opts?: {
     })
     .catch(() => {
       lastFailureAt = Date.now();
-      return {} as Record<string, string>;
+      // 有旧值就回旧值（仅展示；资金闸门在服务端），没有任何成功配置时才回空表
+      return cache ?? ({} as Record<string, string>);
     })
     .finally(() => {
       inflight = null;

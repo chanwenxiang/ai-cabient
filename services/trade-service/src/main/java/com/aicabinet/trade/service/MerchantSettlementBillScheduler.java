@@ -68,9 +68,11 @@ YearMonth current = YearMonth.now(ScheduleZones.ZONE);
                 merchants += settlementBillService.rebuildMonth(month);
             }
             // 已确认账期冻结、重建不覆盖 → 用只读重算比对暴露迟到分账，落 ops_exception 由运营走调整单
+            // 🔴 计数含「口径回填 LOW」与「真迟到分账 HIGH」两类（2026-12-11 审阅）：摘要不能统一写成
+            // 「迟到分账差异」，否则运营按摘要去调账，正是 MA-587 要消除的误导。分级以异常台 severity 为准。
             int drift = settlementBillService.detectConfirmedBillDrift(rebuildWindowMonths);
-            summary = "结算单重建 " + months + " 共 " + merchants + " 商户；已确认账期迟到分账差异 "
-                    + drift + " 单";
+            summary = "结算单重建 " + months + " 共 " + merchants + " 商户；已确认账期差异 "
+                    + drift + " 单（含口径回填，按异常台 severity 分级处理）";
             log.info("scheduled settlement bill rebuild completed: {} window-months={}",
                     summary, rebuildWindowMonths);
         } catch (Exception e) {

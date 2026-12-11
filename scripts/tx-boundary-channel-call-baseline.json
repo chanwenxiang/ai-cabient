@@ -10,10 +10,6 @@
       "reason": "流量主结算拉取：同上，只读外部结算单；sett_status 2/3/5 才落库，HTTP 与事务不构成资金不可逆动作。"
     },
     {
-      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerService.java#identityVerify",
-      "reason": "实名核验调用第三方：本地只记核验结果；外部核验不可回滚，回滚本地记录最多导致重复核验（有幂等），无资损。"
-    },
-    {
       "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreService.java#openServiceOrderForShopping",
       "reason": "F3b-2 刚把建单挪到冻结判据之前（本次会话是否真有支付分单）。仍是事务内 HTTP，外部建单成功而本地回滚会留微信侧孤儿单；排期在 F3b 拆段时把 HTTP 挪到 prepare 提交之后。"
     },

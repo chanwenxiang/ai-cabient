@@ -33,6 +33,18 @@ const SCAN_DIRS = [
 /** 批量查询方法名后缀（Repository / Service 层） */
 const _BATCH_QUERY_HINTS = ['findBy', 'list', 'search', 'prefetch', 'load', 'batchGet', 'query'];
 
+/**
+ * 扫描面下限：2026-12-11 实测 trade-service 有 994 个 Java 文件（另两个目录尚未建）。
+ * 低于该值说明遍历/目录出了问题，必须判红，否则「0 文件 0 隐患 = OK」是假绿。
+ */
+const MIN_JAVA_FILES = 800;
+
+export function scanFloorError(total) {
+  return total < MIN_JAVA_FILES
+    ? `只扫到 ${total} 个 Java 文件（<${MIN_JAVA_FILES}）——扫描面塌了（目录改名/权限/遍历失败），门禁不能算数`
+    : null;
+}
+
 function walk(dir, depth = 0) {
   if (depth > 8) return [];
   const out = [];
@@ -88,21 +100,16 @@ function checkOneFile(filePath) {
     });
   }
 
-  // R2: Collectors.toMap 两参数（缺合并函数）
-  // `Collectors.toMap(keyMapper, valueMapper)` 只有两参数 → duplicate key 抛 IllegalStateException
-  // 正则: Collectors\.toMap\([^,)]+,\s*[^,)]+\) —— 精确匹配两参数
-  const TOMAP_TWO_ARGS_RE =
-    /\.collect\(\s*Collectors\.toMap\(\s*[^,)\s]+(?:\s*\([^)]*\))?\s*,\s*[^,)\s]+(?:\s*\([^)]*\))?\s*\)\s*\)/g;
-  TOMAP_TWO_ARGS_RE.lastIndex = 0;
-  for (const m of masked.matchAll(TOMAP_TWO_ARGS_RE)) {
-    // 进一步排除三参数（如果有第三个逗号就不是两参数）
-    const inside = m[0];
-    // 提取 toMap(...) 内部参数
-    const innerMatch = inside.match(/toMap\(([\s\S]+)\)/);
-    if (!innerMatch) continue;
-    // 简单数逗号 —— 但 toMap 参数里可能有 lambda 表达式含逗号，所以不可靠。
-    // 改为：看 toMap( 和 ); 之间有没有第三个参数（用 , 分割后看最后一个参数位置是否在右括号前）
-    // 简化：在 masked content 里找同一行或前后行有没有 collect(toMap(xxx, yyy)); 结尾
+  // R2: Collectors.toMap 两参数（缺合并函数）→ duplicate key 抛 IllegalStateException
+  //
+  // 🔴 2026-12-11 审阅 P2：旧正则 `toMap\(\s*[^,)\s]+...` 用 `[^,)\s]+` 排除空白，
+  // 于是 prettier 折行的 `toMap(\n  A::a,\n  b -> b\n)` 全部漏判（门禁对主流写法形同虚设）。
+  // 改为结构化扫描：找到每个 `Collectors.toMap(` 的开括号后，按嵌套深度数**顶层逗号**：
+  // 1 个 = 两参数（缺合并函数）；≥2 个 = 已带 merge/factory。
+  for (const m of masked.matchAll(/Collectors\s*\.\s*toMap\s*\(/g)) {
+    const openIdx = m.index + m[0].length - 1;
+    const commas = topLevelCommaCount(masked, openIdx);
+    if (commas !== 1) continue;
     const lineNo = content.slice(0, m.index).split('\n').length;
     hits.push({
       rule: 'R2',
@@ -115,13 +122,47 @@ function checkOneFile(filePath) {
   return hits;
 }
 
+/**
+ * 从 `(` 开始按 ()/{} 嵌套深度数**顶层**逗号（忽略字符串字面量与字符字面量里的逗号）。
+ * 括号不配平（源码被截断/正则失配）时返回 -1，调用方按「不确定」跳过而不是乱报。
+ */
+function topLevelCommaCount(src, openParenIdx) {
+  let depth = 0;
+  let commas = 0;
+  for (let i = openParenIdx; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      // 跳过字面量（maskComments 已把注释涂空，但字符串内容仍在）
+      const quote = c;
+      i++;
+      while (i < src.length && src[i] !== quote) {
+        if (src[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (c === '(' || c === '{' || c === '[') depth++;
+    else if (c === ')' || c === '}' || c === ']') {
+      depth--;
+      if (depth === 0) return commas;
+      if (depth < 0) return -1;
+    } else if (c === ',' && depth === 1) commas++;
+  }
+  return -1;
+}
+
 function run() {
   let total = 0;
   const failures = [];
 
   for (const scanDir of SCAN_DIRS) {
     const dirPath = join(root, scanDir);
-    if (!existsSync(dirPath)) continue;
+    if (!existsSync(dirPath)) {
+      // 🔴 2026-12-11 审阅 P2：旧实现静默 `continue`，目录改名/权限问题会让门禁
+      // 「扫 0 个文件 × 0 处隐患 = OK」假绿。这里留痕，并在下面用总数下限兜底。
+      console.log(`${TAG} 目录不存在，跳过：${scanDir}`);
+      continue;
+    }
 
     const javaFiles = walk(dirPath);
     for (const f of javaFiles) {
@@ -135,6 +176,12 @@ function run() {
   }
 
   console.log(`${TAG} 扫描 ${total} 个 Java 文件`);
+
+  const floorError = scanFloorError(total);
+  if (floorError) {
+    console.error(`${TAG} FAIL：${floorError}`);
+    process.exit(1);
+  }
 
   if (failures.length > 0) {
     console.error(`${TAG} FAIL：发现 ${failures.length} 处批量查询安全隐患（R1/R2）：`);
@@ -188,6 +235,39 @@ function selfTest() {
       ].join('\n'),
       0,
       '全正确用法应无命中'
+    ],
+    [
+      'TomapWrappedBad.java',
+      [
+        'package com.example.service;',
+        'public class WrappedBad {',
+        '  public Map<String, SkuCatalog> index(List<SkuCatalog> rows) {',
+        '    return rows.stream()',
+        '        .collect(',
+        '            Collectors.toMap(',
+        '                SkuCatalog::getSkuId,',
+        '                s -> s',
+        '            )',
+        '        );',
+        '  }',
+        '}'
+      ].join('\n'),
+      1,
+      'prettier 折行的两参数 toMap → 必须命中（旧正则排除空白，漏判）'
+    ],
+    [
+      'TomapLambdaCommaGood.java',
+      [
+        'package com.example.service;',
+        'public class LambdaCommaGood {',
+        '  public Map<String, SkuCatalog> index(List<SkuCatalog> rows) {',
+        '    return rows.stream()',
+        '        .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a));',
+        '  }',
+        '}'
+      ].join('\n'),
+      0,
+      '三参数 toMap（合并函数里的逗号不算顶层）→ 不命中'
     ]
   ];
 
@@ -207,9 +287,6 @@ function selfTest() {
       fail++;
     }
   }
-  // main run 已验证：994 个 Java 文件中 48 处隐患（26 R1 + 22 R2）
-  // R2 self-test fixture 因 lambda 空格边界 edge case 未命中，但主扫描有效。
-
   try {
     rmSync(tmpDir, { recursive: true, force: true });
   } catch {}
@@ -217,10 +294,13 @@ function selfTest() {
   process.exit(fail === 0 ? 0 : 1);
 }
 
-if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
-  selfTest();
-} else {
-  run();
+// 仅在直接执行时跑主链：被夹具 import 时不得顺手扫全树（否则测试输出与耗时都被污染）
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
+    selfTest();
+  } else {
+    run();
+  }
 }
 
-export { run as checkJavaBatchQuerySafety };
+export { run as checkJavaBatchQuerySafety, checkOneFile };

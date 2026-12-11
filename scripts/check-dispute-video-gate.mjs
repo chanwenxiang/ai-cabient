@@ -76,7 +76,10 @@ function findMethodBodies(content) {
 
     const bodyStart = braceStart;
     const bodyEnd = braceEnd + 1;
-    const body = content.slice(bodyStart, bodyEnd);
+    // 🔴 必须取 mask 后的方法体：原实现用 `content.slice`（含注释）⇒ 只要注释里写了
+    // `validateVideoReviewGate` 就算过闸，注释即豁免（2026-12-11 审阅）。mask 用等长空格占位，
+    // 切片下标与原文一致。
+    const body = masked.slice(bodyStart, bodyEnd);
     const bodyLineStart = content.slice(0, methodStart).split('\n').length;
 
     out.push({ name, body, bodyLineStart });
@@ -192,10 +195,13 @@ function selfTest() {
   process.exit(fail === 0 ? 0 : 1);
 }
 
-if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
-  selfTest();
-} else {
-  run();
+// 仅在直接执行时跑主链：被夹具 import 时不得顺手扫全树
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--self-test') || process.argv.includes('--selftest')) {
+    selfTest();
+  } else {
+    run();
+  }
 }
 
-export { run as checkDisputeVideoGate };
+export { run as checkDisputeVideoGate, checkDisputeService, REQUIRED_GATE };
