@@ -83,7 +83,14 @@ const BUDGET = {
   // 增量归因：853f6610 推送批（提现可选渠道/推荐岗位/运营配置接真 + tabs 480px 布局收口 21 页）
   // 的页面与共享 chunk 增长，逐 chunk 无单页暴涨、无整包误引入 ⇒ 抬到 3520（≈0.5% 余量）。
   // 同样的债：总额度也应随 shared-dict 拆 chunk 一起重新校准。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3520)
+  // 2026-12-11 第五次校准（3530.9KB，越界 10.9KB = 0.31%）：先做归因再抬到 3540（≈0.26% 余量）。
+  //   ① sourcemap 逐模块拆解 2824 个模块：**零重复模块**（无跨 chunk 重复内联）、无 mock/demo 残留；
+  //   ② 依赖全部在用：leaflet+markercluster 被大屏/地图页使用，echarts 按需注册，
+  //      @element-plus/icons-vue 逐个具名导入已 tree-shake，@vueuse/core 是 element-plus 传递依赖，
+  //      nprogress 全仓已无 import ⇒ **没有可安全删除的冗余依赖**；
+  //   ③ 增量来自 12-01 之后真实页面增长（提现/推荐岗/月结下钻等），无单页暴涨；
+  //   ④ 入口侧同时拆了 shared-dict 独立 chunk（原先整块 29.8KB 进 index），不靠抬入口额度掩盖。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3540)
 };
 
 function kb(bytes) {

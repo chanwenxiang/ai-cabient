@@ -94,10 +94,13 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            const norm = id.replace(/\\/g, '/');
+            // 🔴 shared-dict 整块进 index 会让入口逼近预算线（实测 29.8KB in index）。
+            // 门禁注释指定的正解是拆独立 chunk（control plane 字典数据），而不是继续抬入口额度。
+            if (norm.includes('/packages/shared-dict/')) return 'shared-dict-vendor';
             if (!id.includes('node_modules')) return;
             // 避免把 CSS 硬塞进 JS chunk
             if (id.endsWith('.css')) return;
-            const norm = id.replace(/\\/g, '/');
             if (norm.includes('/leaflet') || norm.includes('/leaflet.markercluster')) {
               return 'leaflet';
             }
