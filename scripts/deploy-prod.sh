@@ -34,8 +34,12 @@ PROD_USER_EXPLICIT="${PROD_USER:-}"
 PROD_HOST="${PROD_HOST:-${DEPLOY_HOST:-120.25.246.179}}"
 PROD_USER="${PROD_USER:-${DEPLOY_USER:-root}}"
 PROD_DIR="${PROD_DIR:-/data/apps/ai-cabinet}"
-PROD_SSH_KEY="${PROD_SSH_KEY:-$HOME/.ssh/aicabinet-prod.pem}"
-PROD_SSH_KEY="${PROD_SSH_KEY/#\~/$HOME}"   # Actions 场景传 ~ 开头路径，变量内不会自动展开
+# 🔴 自托管 runner 的 job 环境可能**不带 HOME**（systemd 服务未注入），`set -u` 下 $HOME 会直接
+# 报 `unbound variable`（2026-12-11 CI 实测：line 38）。用 passwd 兜底，再退 /root。
+HOME_DIR="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
+HOME_DIR="${HOME_DIR:-/root}"
+PROD_SSH_KEY="${PROD_SSH_KEY:-$HOME_DIR/.ssh/aicabinet-prod.pem}"
+PROD_SSH_KEY="${PROD_SSH_KEY/#\~/$HOME_DIR}"   # Actions 场景传 ~ 开头路径，变量内不会自动展开
 PROD_PORT="${PROD_PORT:-22}"
 TRADE_REPLICAS="${TRADE_REPLICAS:-2}"
 DEVICE_REPLICAS="${DEVICE_REPLICAS:-2}"
