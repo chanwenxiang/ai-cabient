@@ -5999,11 +5999,15 @@
         },
         {
           "id": "MA-577 保存在途拨动开关被 cfg=saved 静默回滚（saving 守卫 + 模板 :disabled）",
-          "files": ["clients/merchant-mp/src/pages/ops-config/ops-config.vue"]
+          "files": [
+            "clients/merchant-mp/src/pages/ops-config/ops-config.vue"
+          ]
         },
         {
           "id": "MA-578 录像失败文案丢弃后端 reason（按 reason 拼接 + 零片不误报失败）",
-          "files": ["clients/merchant-mp/src/pages/video/video.vue"]
+          "files": [
+            "clients/merchant-mp/src/pages/video/video.vue"
+          ]
         },
         {
           "id": "MA-579 消息日分组与「今天/昨天」改东八区（新增 shanghaiDateKey）",
@@ -6011,6 +6015,75 @@
             "clients/merchant-mp/src/utils/message-groups.ts",
             "clients/merchant-mp/src/utils/message-groups.test.ts",
             "packages/shared-uni/src/format.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "1008215c",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 3,
+      "items": [
+        {
+          "id": "MA-579 同族 8 文件 43 处时区取日统一（导出文件名/结算批次标题与星期/报表区间/要货批次号）",
+          "files": [
+            "packages/shared-uni/src/format.ts",
+            "clients/merchant-mp/src/pages/bills/bills.vue",
+            "clients/merchant-mp/src/pages/orders/orders.vue",
+            "clients/merchant-mp/src/pages/settlements/settlements.vue",
+            "clients/merchant-mp/src/utils/business-display.ts",
+            "clients/merchant-mp/src/utils/purchase-display.ts"
+          ]
+        },
+        {
+          "id": "MA-580 merchant-mp 43 处 showError(<err>.message) 改 showLongError",
+          "files": [
+            "clients/merchant-mp/src/pages/messages/messages.vue",
+            "clients/merchant-mp/src/pages/pricing/pricing.vue",
+            "clients/merchant-mp/src/pages/device-stocktake/device-stocktake.vue",
+            "clients/merchant-mp/src/pages/warehouse-stocktake/warehouse-stocktake.vue",
+            "clients/merchant-mp/src/composables/useHomeWorkbench.ts",
+            "clients/merchant-mp/src/pages/team/team.vue",
+            "clients/merchant-mp/src/pages/notify/notify.vue"
+          ]
+        },
+        {
+          "id": "MA-581 MsgFilter 由 filters as const 派生（消灭无 tab 的死筛选值）",
+          "files": [
+            "clients/merchant-mp/src/pages/messages/messages.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "edcaf2df",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "MA-580 consumer-mp 22 处 showError(<err>.message) 改 showLongError（含测试 mock 同步）",
+          "files": [
+            "clients/consumer-mp/src/composables/use-order-pay.ts",
+            "clients/consumer-mp/src/composables/use-order-pay.test.ts",
+            "clients/consumer-mp/src/pages/marketing/index.vue",
+            "clients/consumer-mp/src/pages/messages/messages.vue",
+            "clients/consumer-mp/src/pages/mine/mine.vue",
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/pages/orders/orders.vue",
+            "clients/consumer-mp/src/pages/points/redeem.vue",
+            "clients/consumer-mp/src/pages/recharge/recharge.vue",
+            "clients/consumer-mp/src/utils/dispute-evidence.ts",
+            "clients/consumer-mp/src/utils/dispute-evidence.test.ts"
+          ]
+        },
+        {
+          "id": "MA-579 同族 活动弹窗 todayKey 收口东八区（index/result 去重）",
+          "files": [
+            "clients/consumer-mp/src/utils/popup-seen.ts",
+            "clients/consumer-mp/src/pages/index/index.vue",
+            "clients/consumer-mp/src/pages/result/result.vue"
           ]
         }
       ],
