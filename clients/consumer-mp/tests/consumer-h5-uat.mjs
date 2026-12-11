@@ -1572,7 +1572,9 @@ async function main() {
     await gotoPath(page, '/pages/recharge/recharge');
     await page.waitForTimeout(1200);
     text = await bodyText(page);
-    const rechargePage = text.includes('当前余额');
+    // 2026-12-11：充值页口径已统一为「可用余额」（recharge.vue:7，与余额页/抽屉/我的页同源），
+    // 旧断言仍写「当前余额」⇒ 口径漂移后 CI 恒红（实测 TC-RCH-001 FAIL，页面本身已加载）。
+    const rechargePage = text.includes('可用余额');
     const e18 = await shot(page, '18-recharge');
     record(
       'TC-RCH-001',
