@@ -133,7 +133,10 @@ function selfTest() {
     [
       'appendOssProcess 不再下采样（删 image/resize）',
       P.impl,
-      (s) => s.replace('image/resize,m_', 'image/original,m_'),
+      // 🔴 锚点必须指向**实现行**而不是注释：2026-12-10 源码注释里先出现了
+      // `x-oss-process=image/resize,m_lfit,`，旧锚点 `image/resize,m_` 命中的是注释
+      //（maskComments 后等于没变异）⇒ 自测恒报「变异未被咬住」，CI build job 红。
+      (s) => s.replace('const process = `image/resize,m_', 'const process = `image/original,m_'),
       'image/resize'
     ],
     [
