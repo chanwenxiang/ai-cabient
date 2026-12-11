@@ -6088,6 +6088,74 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "866e3d89",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 8,
+      "items": [
+        {
+          "id": "MA-587 结算漂移区分口径回填与真迟到分账（仅 settled 差异 → LOW）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantSettlementBillRebuildTest.java",
+            "docs/module-audit/ISSUES.md"
+          ]
+        },
+        {
+          "id": "MA-588 聚合链拆分 part1/part2 + 执行器递归展开（Windows 8191 上限）",
+          "files": [
+            "package.json",
+            "scripts/run-audit-gates.mjs",
+            "scripts/check-audit-gates-wiring.mjs"
+          ]
+        },
+        {
+          "id": "MA-514 残留：提现幂等键三分支清理（满 10 条且未命中时保留）",
+          "files": [
+            "clients/merchant-mp/src/components/WalletPage.vue"
+          ]
+        },
+        {
+          "id": "MA-582 决策留痕：改密端点保留现状写入控制器注释 + 台账决策项",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java",
+            "docs/module-audit/ISSUES.md"
+          ]
+        },
+        {
+          "id": "MA-583 公开配置 TTL + 支付页强制刷新（资金字段新鲜度）",
+          "files": [
+            "clients/consumer-mp/src/utils/feature-flags.ts",
+            "clients/consumer-mp/src/utils/feature-flags.test.ts",
+            "clients/consumer-mp/src/pages/recharge/recharge.vue",
+            "clients/consumer-mp/src/pages/result/result.vue",
+            "clients/consumer-mp/src/pages/recharge/recharge-cancel-pendings.test.ts",
+            "clients/consumer-mp/src/pages/result/result-session-and-refund.test.ts"
+          ]
+        },
+        {
+          "id": "MA-584 放置事件严格保序（补发完成后再发当前事件）",
+          "files": [
+            "clients/consumer-mp/src/utils/placement-event-queue.ts",
+            "clients/consumer-mp/src/utils/placement-event-queue.test.ts"
+          ]
+        },
+        {
+          "id": "MA-585 兑换幂等键命中时自愈索引（防孤儿清扫误删）",
+          "files": [
+            "clients/consumer-mp/src/utils/redeem-idempotency.ts",
+            "clients/consumer-mp/src/utils/redeem-idempotency.test.ts"
+          ]
+        },
+        {
+          "id": "MA-586 随机串兜底补熵（非密码学强度，池就绪即恢复 CSPRNG）",
+          "files": [
+            "clients/consumer-mp/src/utils/secure-id.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
