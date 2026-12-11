@@ -127,6 +127,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.gate.outputs.target_sha }}
+          # 🔴 复用工作区与 .git：默认 clean:true 每次都把上一轮浅包（实测 247MB / 7881 对象）
+          # 清掉，跨境重拉 2–20 分钟且易撞 HTTP/2 framing 错误（2026-12-11 连续两次 Checkout 失败）。
+          # 部署用 `git archive HEAD` 打包上传，不吃工作区脏文件，故复用是安全的。
+          clean: false
 
       - name: Announce
         run: |
