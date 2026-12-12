@@ -6563,6 +6563,23 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "9ac8cd15",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-640 外部导入流水列表补仓范围闸（flows 下传 operatorId + 范围下推 / 范围外 403）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsExternalImportController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/api/OpsExternalImportControllerTest.java",
+            "scripts/openapi-regen-exemptions.json"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
