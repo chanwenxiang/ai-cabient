@@ -38,5 +38,9 @@
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsMerchantFeeLedgerController.java": {
     "endpoint": "/rerun-daily-fees",
     "reason": "MA-623：台账 list 只追加 HttpServletRequest 以把 operatorId 下传做商户范围下推；请求体/路径/返回类型均未变（映射签名与基线逐条相等），spec 不含这类服务端形参"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsExternalImportController.java": {
+    "endpoint": "/external-import/flows",
+    "reason": "MA-640：flows 只追加 HttpServletRequest 以把 operatorId 下传做仓范围下推；请求体/路径/返回类型均未变（映射签名与基线逐条相等），spec 不含这类服务端形参"
   }
 }

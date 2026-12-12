@@ -559,6 +559,28 @@ public class ExternalChannelImportService {
                 .stream().map(this::toFlowDto).toList();
     }
 
+    /**
+     * 渠道流水（按仓集合下推）。{@code warehouseIds=null} = 不限；空集 = 零范围，直接空列表不查库。
+     *
+     * <p>MA-640（2026-12-12）：域受限账号的「全部仓库」按范围下推，判据与
+     * {@code OpsWarehouseAdminService#pushdownWarehouseIds} 同源，不另写第二套范围逻辑。
+     */
+    @Transactional(readOnly = true)
+    public List<ExternalChannelFlowDto> listFlowsInScope(String periodLabel,
+                                                         java.util.Collection<String> warehouseIds,
+                                                         String opType) {
+        if (warehouseIds != null && warehouseIds.isEmpty()) {
+            return List.of();
+        }
+        return flowMapper.selectList(Wrappers.<ExternalChannelFlow>lambdaQuery()
+                        .eq(periodLabel != null && !periodLabel.isBlank(),
+                                ExternalChannelFlow::getPeriodLabel, periodLabel)
+                        .in(warehouseIds != null, ExternalChannelFlow::getWarehouseId, warehouseIds)
+                        .eq(opType != null && !opType.isBlank(), ExternalChannelFlow::getOpType, opType)
+                        .orderByDesc(ExternalChannelFlow::getFlowId))
+                .stream().map(this::toFlowDto).toList();
+    }
+
     // ── 组装 ────────────────────────────────────────────────────────────────────────────────
 
     private ExternalImportTemplateDto toTemplateDto(ExternalImportTemplate t) {

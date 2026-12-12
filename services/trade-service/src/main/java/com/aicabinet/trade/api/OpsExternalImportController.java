@@ -12,6 +12,7 @@ import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.ExternalChannelImportService;
+import com.aicabinet.trade.service.OpsWarehouseAdminService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -40,11 +41,15 @@ public class OpsExternalImportController {
 
     private final ExternalChannelImportService importService;
     private final AdminAuditService auditService;
+    /** 仓范围单一真源（MA-640：外部导入流水列表原先不下传 operatorId，域受限账号可看全平台流水）。 */
+    private final OpsWarehouseAdminService warehouseAdminService;
 
     public OpsExternalImportController(ExternalChannelImportService importService,
-                                       AdminAuditService auditService) {
+                                       AdminAuditService auditService,
+                                       OpsWarehouseAdminService warehouseAdminService) {
         this.importService = importService;
         this.auditService = auditService;
+        this.warehouseAdminService = warehouseAdminService;
     }
 
     // ── 模板与向导 ───────────────────────────────────────────────────────────────────────────
@@ -117,8 +122,22 @@ public class OpsExternalImportController {
     public ApiResponse<List<ExternalChannelFlowDto>> flows(
             @RequestParam(value = "periodLabel", required = false) String periodLabel,
             @RequestParam(value = "warehouseId", required = false) String warehouseId,
-            @RequestParam(value = "opType", required = false) String opType) {
-        return ApiResponse.ok(importService.listFlows(periodLabel, warehouseId, opType));
+            @RequestParam(value = "opType", required = false) String opType,
+            HttpServletRequest request) {
+        // MA-640（2026-12-12，check-scope-gate-coverage 扫出）：本端点原先只按 warehouseId 过滤、
+        // 不下传 operatorId ⇒ 域受限账号不传仓号就能看全平台渠道流水。口径与月结单列表一致：
+        // 全局账号不限；范围账号「全部仓库」= 我管的全部仓（范围下推），指名范围外的仓 403。
+        Long operatorId = operatorId(request);
+        String wh = warehouseId == null ? "" : warehouseId.trim();
+        java.util.Collection<String> scope = warehouseAdminService.pushdownWarehouseIds(operatorId);
+        if (scope == null) {
+            return ApiResponse.ok(importService.listFlows(periodLabel, wh.isEmpty() ? null : wh, opType));
+        }
+        if (!wh.isEmpty()) {
+            warehouseAdminService.requireWarehouseInScope(operatorId, wh);
+            return ApiResponse.ok(importService.listFlows(periodLabel, wh, opType));
+        }
+        return ApiResponse.ok(importService.listFlowsInScope(periodLabel, scope, opType));
     }
 
     // ── 外部商品库与映射治理 ─────────────────────────────────────────────────────────────────
