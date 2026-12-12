@@ -21,9 +21,19 @@ scrape_configs:
 
   - job_name: device-service
     metrics_path: /actuator/prometheus
+    # 🔴 2026-12-12：原为 static_configs 单目标（device-service:8081）——双副本只解析到其中一个，
+    # 副本挂掉 up==0 永不出现 ⇒ ServiceDown 漏报。改与 trade-service 同款逐 IP 抓取。
+    dns_sd_configs:
+      - names: ["device-service"]
+        type: A
+        port: 8081
+
+  # 柜机 WS 唯一入口（单实例）：挂掉 = 全量柜机失联，此前既无抓取也无告警（2026-12-12 审查补）
+  - job_name: jiangyi-gateway
+    metrics_path: /actuator/prometheus
     static_configs:
       - targets:
-          - device-service:8081
+          - jiangyi-gateway:8083
 
   # MinIO 对象存储指标（含各桶容量与对象数）
   - job_name: minio

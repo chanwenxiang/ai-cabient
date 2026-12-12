@@ -37,6 +37,15 @@ STATE_FILE="${STATE_FILE:-}"
 STALE_HOURS="${STALE_HOURS:-30}"
 ALERTED=0
 
+# 2026-12-12：/etc/cron.d 那条备份任务没有 source 备份 env（root crontab 那条有）
+# ⇒ BACKUP_ALERT_CMD 为空、失败只写日志无人知晓；7 天 retention 清空后就是「零备份」。
+# 这里只从 env 文件取告警钩子，不覆盖本脚本其它变量（cron 显式传参优先）。
+if [ -z "${BACKUP_ALERT_CMD:-}" ] && [ -r /etc/aicabinet-backup.env ]; then
+  BACKUP_ALERT_CMD="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?BACKUP_ALERT_CMD=//p' /etc/aicabinet-backup.env \
+    | tail -n1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")"
+  export BACKUP_ALERT_CMD
+fi
+
 # 告警出口：默认只写 stderr（cron 有 MAILTO 时会邮件）；配了钩子就交给平台。
 # 钩子失败**不**改变备份结论——监控链路不通不应掩盖「备份本身成没成」。
 alert() {
