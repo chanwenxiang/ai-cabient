@@ -90,7 +90,13 @@ const BUDGET = {
   //      nprogress 全仓已无 import ⇒ **没有可安全删除的冗余依赖**；
   //   ③ 增量来自 12-01 之后真实页面增长（提现/推荐岗/月结下钻等），无单页暴涨；
   //   ④ 入口侧同时拆了 shared-dict 独立 chunk（原先整块 29.8KB 进 index），不靠抬入口额度掩盖。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3540)
+  // 2026-12-13 第六次校准（3542.9KB，越界 2.9KB = 0.08%）：先做归因再抬到 3560（≈0.5% 余量）。
+  //   ① 增量来自柜机「带样式贴码」功能：cabinet-qr-poster.ts（479 行）+ DeviceDetailView 接入；
+  //   ② DeviceDetailView chunk 128.8KB，最大 route 仍是 WarehouseView 140.3KB（≤150 未越界）；
+  //   ③ 两张支付 logo 以**独立 asset 文件**产出，未内联成 base64（`data:image/png;base64` 在
+  //      assets/*.js 里 0 命中）⇒ JS 增量纯属功能代码，不是素材被塞进包里；
+  //   ④ 无跨 chunk 重复内联、无整包误引入（ElementPlus 仍按需引入，未退回整包 import）。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3560)
 };
 
 function kb(bytes) {

@@ -22,7 +22,8 @@ const BUDGETS = {
   leafletKb: 220,
   echartsVendorKb: 600,
   routeKb: 150,
-  totalJsKb: 3540
+  // 与门禁默认额度同步（2026-12-13 第六次校准：3540 → 3560，见门禁内归因注释）
+  totalJsKb: 3560
 };
 const entry = (name, kb) => ({ name, kb });
 
@@ -52,7 +53,7 @@ const entry = (name, kb) => ({ name, kb });
   const routes = Array.from({ length: 20 }, (_, i) => entry(`Route${i}-a.js`, 149.9));
   const { violations } = evaluateBundles([entry('ui-vendor-a.js', 1200), ...routes], BUDGETS);
   assert(
-    violations.some((v) => v.startsWith('total JS') && v.includes('> 3540KB')),
+    violations.some((v) => v.startsWith('total JS') && v.includes('> 3560KB')),
     `总量超限应判红：${violations.join('|')}`
   );
   assert(
