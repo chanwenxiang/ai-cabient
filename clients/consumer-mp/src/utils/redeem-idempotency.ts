@@ -67,8 +67,10 @@ function sweepOrphans(index: string[]) {
 function trackKey(itemId: string) {
   const index = readIndex();
   const next = [...index.filter((id) => id !== itemId), itemId];
-  // 先把本次项放进 keep 再清扫：刚写入的键不能被当孤儿删掉
-  sweepOrphans(next);
+  // 先把本次项放进 keep 再清扫：刚写入的键不能被当孤儿删掉。
+  // 🔴 2026-12-12：索引读不到/为空时**不清扫**——readIndex() 读失败返回 []，
+  // 此时清扫会把全部在途键当孤儿删掉 ⇒ 用户重试换新键 ⇒ 服务端幂等失效（重复扣积分发券）。
+  if (index.length > 0) sweepOrphans(next);
   while (next.length > REDEEM_INDEX_MAX) {
     const evicted = next.shift();
     if (evicted) {

@@ -1100,7 +1100,9 @@ export const AdminEndpoints = {
     `${API_PREFIX}/ops/feedback/${encodeURIComponent(String(feedbackId))}/reply`,
 
   // 审计 P2-14 漏网收口（原为视图/Store 内裸字面量）
-  opsBranding: `${API_PREFIX}/public/ops-branding`
+  opsBranding: `${API_PREFIX}/public/ops-branding`,
+  /** 消费者端公开配置（匿名可读）：含 consumer.service_phone，带样式贴码取客服电话用 */
+  publicConsumerConfig: `${API_PREFIX}/public/consumer-config`
 } as const;
 
 /** 门禁扫描用：这些字面量不得再出现在 views/composables（endpoints.ts 除外）。 */

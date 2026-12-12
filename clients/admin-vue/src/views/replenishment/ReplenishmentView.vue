@@ -614,7 +614,7 @@
               />
               <el-table-column label="原因" min-width="160" class-name="col-text">
                 <template #default="{ row }">{{
-                  displayLabel('pull_off_reason', row.reason, '临期')
+                  displayLabel('pull_off_reason', row.reason, '—')
                 }}</template>
               </el-table-column>
               <el-table-column
@@ -626,7 +626,7 @@
               >
                 <template #default="{ row }">
                   <el-tag size="small" type="warning">{{
-                    displayLabel('exception_status', row.status, '待处理')
+                    displayLabel('exception_status', row.status, '—')
                   }}</el-tag>
                 </template>
               </el-table-column>
@@ -958,6 +958,7 @@ const { onExport: exportFulfillment } = useListCsv({
 const { onExport: exportExpiry } = useListCsv({
   filePrefix: '临期下架',
   headers: ['任务', '设备', 'SKU', '批次', '批次ID', '数量', '原因', '状态', '创建时间'],
+  // 导出与表格同一函数同一兜底：原先状态列落裸码、原因列空值谎报「临期」，两处口径对不上。
   toRows: () =>
     crudExpiry
       .pickSelected(crudExpiry.items)
@@ -968,8 +969,8 @@ const { onExport: exportExpiry } = useListCsv({
         row.batchNo || '',
         row.lotId || '',
         row.quantity,
-        displayLabel('pull_off_reason', row.reason, '临期'),
-        row.status || '',
+        displayLabel('pull_off_reason', row.reason, '—'),
+        displayLabel('exception_status', row.status, '—'),
         formatDateTime(row.createdAt)
       ])
 });

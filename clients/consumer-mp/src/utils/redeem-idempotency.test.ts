@@ -86,13 +86,32 @@ describe('redeem-idempotency', () => {
     expect(storage['points_redeem_request:22']).toBeDefined();
   });
 
-  it('首次访问扫掉历史孤儿键（不在索引里的旧键）', async () => {
+  it('索引存在时扫掉历史孤儿键（不在索引里的旧键）', async () => {
+    storage['points_redeem_request__index'] = ['1'];
+    storage['points_redeem_request:1'] = 'kept-key-1234567890';
     storage['points_redeem_request:999'] = 'orphan-key-1234567890';
     const mod = await loadModule();
 
     mod.ensureRedeemIdempotencyKey(7);
 
     expect(storage['points_redeem_request:999']).toBeUndefined();
+    expect(storage['points_redeem_request:1']).toBe('kept-key-1234567890');
+  });
+
+  /**
+   * 2026-12-12：索引丢失/读失败时**不得清扫**。
+   *
+   * <p>{@code readIndex()} 读失败返回 {@code []}，此时按空索引清扫会把**全部在途键**当孤儿删掉
+   * ⇒ 用户重试换新键 ⇒ 服务端幂等失效（重复扣积分发券）。
+   */
+  it('索引丢失时不清扫：在途键不会被别的兑换项新建键删掉', async () => {
+    storage['points_redeem_request:7'] = 'inflight-key-1234567890';
+    // 索引写失败/丢失：键还在，索引没了
+    const mod = await loadModule();
+
+    mod.ensureRedeemIdempotencyKey(8);
+
+    expect(storage['points_redeem_request:7']).toBe('inflight-key-1234567890');
   });
 
   it('命中已存键会补写索引：索引丢失后新建别的键也不会把它当孤儿删掉', async () => {

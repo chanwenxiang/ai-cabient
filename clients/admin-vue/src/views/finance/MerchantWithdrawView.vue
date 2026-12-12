@@ -1330,12 +1330,27 @@ function openWithdraw(row: WalletRow) {
   withdrawVisible.value = true;
 }
 
+// 2026-12-12：代提现必须带幂等键 requestNo——后端按 requestNo 回放去重，不传则每次新生成，
+// 「提交超时（结果未知）后再点一次」会产生第二笔真实提现。商户端同一接口始终带键。
+// 键按金额绑定：金额变了必须换键（否则后端回放旧单、金额对不上）；成功后清键。
+let withdrawRequestNo = '';
+let withdrawRequestNoAmount = 0;
+
+/** 纯数字（毫秒 + 6 位随机），与商户端 buildWalletWithdrawRequestNo 同口径；后端 @Size(max=64)。 */
+function buildWithdrawRequestNo(): string {
+  return `${Date.now()}${String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')}`;
+}
+
 async function submitWithdraw() {
   if (!withdrawTarget.value) return;
   const amountCents = yuanToCents(withdrawForm.value.amount);
   if (amountCents == null || amountCents <= 0) {
     ElMessage.warning('请输入大于 0 的提现金额');
     return;
+  }
+  if (!withdrawRequestNo || withdrawRequestNoAmount !== amountCents) {
+    withdrawRequestNo = buildWithdrawRequestNo();
+    withdrawRequestNoAmount = amountCents;
   }
   try {
     await ElMessageBox.confirm(
@@ -1351,9 +1366,11 @@ async function submitWithdraw() {
     await api.request(
       AdminEndpoints.merchantWalletWithdraw(withdrawTarget.value.merchantId),
       'POST',
-      { amountCents }
+      { amountCents, requestNo: withdrawRequestNo }
     );
     ElMessage.success('已提交提现');
+    withdrawRequestNo = '';
+    withdrawRequestNoAmount = 0;
     withdrawVisible.value = false;
     tab.value = 'withdraws';
     await wdCrud.load();

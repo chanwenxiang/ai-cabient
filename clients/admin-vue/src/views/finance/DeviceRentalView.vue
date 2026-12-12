@@ -309,7 +309,7 @@
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            <el-tag :type="row.eventType === 'REFUND' ? 'success' : 'warning'" size="small">
+            <el-tag :type="eventTagType(row.eventType)" size="small">
               {{ eventLabel(row.eventType) }}
             </el-tag>
           </template>
@@ -379,6 +379,10 @@ interface RentalDeposit {
   /** ONLINE=线上（押金已在商户余额里扣过）/ OFFLINE=线下收缴登记 */
   chargeMode?: string;
   contractYears?: number;
+  /** DC-29：未满期且余额退完时是否从商户余额倒扣安装费（可挂负）；默认关 */
+  installFeeClawbackEnabled?: boolean;
+  /** 期满奖励（分）：满 contractYears 撤机时发 */
+  expireRewardCents?: number;
 }
 
 interface DepositEvent {
@@ -666,14 +670,57 @@ async function submitDeduct() {
   }
 }
 
+/** Asia/Shanghai 日历日（YYYY-MM-DD）：与后端 ScheduleZones.ZONE 同口径。 */
+function shanghaiDate(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(d);
+}
+
+/**
+ * 合同是否满 contractYears（与 DeviceRentalService#contractExpired 同式：
+ * createdAt 缺失 / contractYears<=0 一律按未满期；满期 = 登记日 + 年数 ≤ 今天）。
+ */
+function isContractExpired(createdAt: string | undefined, contractYears: number): boolean {
+  if (!createdAt || contractYears <= 0) return false;
+  const created = new Date(createdAt);
+  if (Number.isNaN(created.getTime())) return false;
+  const [y, m, d] = shanghaiDate(created).split('-').map(Number);
+  const expire = new Date(Date.UTC(y + contractYears, m - 1, d)).toISOString().slice(0, 10);
+  return expire <= shanghaiDate(new Date());
+}
+
 async function settle(row: RentalDeposit) {
   const refund = Math.max(0, Number(row.balanceCents ?? 0));
   const online = (row.chargeMode ?? 'ONLINE') === 'ONLINE';
-  // 与 DeviceRentalService#settle 同口径：只有线上押金扣撤机安装费，且扣额不超过余额
-  const fee = online ? Math.min(Math.max(0, Number(row.installFeeDeductCents ?? 0)), refund) : 0;
-  const detail = online
-    ? `押金余额 ${yuan(refund)}，${fee > 0 ? `扣撤机安装费 ${yuan(fee)}，` : '不收撤机安装费，'}实退 ${yuan(refund - fee)} 退入商户余额`
-    : `线下收缴押金：台账记全额退还 ${yuan(refund)}，系统不动钱——须确认已线下退还（撤机安装费线下另收）`;
+  // 2026-12-12：确认框必须与 DeviceRentalService#settle 同式，否则运营按错数记账：
+  // ① 满期一律免安装费（后端 contractExpired ? 0 : min(安装费, 余额)）；
+  // ② 余额已退完且未满期且开了倒扣 ⇒ 后端会从商户余额**另扣**安装费（可挂负），旧文案写「不收」。
+  const installFee = Math.max(0, Number(row.installFeeDeductCents ?? 0));
+  const contractYears = row.contractYears == null ? 5 : Number(row.contractYears);
+  const contractExpired = isContractExpired(row.createdAt, contractYears);
+  const clawback = row.installFeeClawbackEnabled === true;
+  const reward = Math.max(0, Number(row.expireRewardCents ?? 0));
+  let detail: string;
+  if (!online) {
+    detail = `线下收缴押金：台账记全额退还 ${yuan(refund)}，系统不动钱——须确认已线下退还（撤机安装费线下另收）`;
+  } else if (contractExpired) {
+    detail =
+      `合同已满 ${contractYears} 年：免收撤机安装费，实退 ${yuan(refund)} 退入商户余额` +
+      (reward > 0 ? `；另发期满奖励 ${yuan(reward)}` : '');
+  } else if (refund > 0) {
+    const fee = Math.min(installFee, refund);
+    detail =
+      `押金余额 ${yuan(refund)}，` +
+      (fee > 0
+        ? `扣撤机安装费 ${yuan(fee)}，实退 ${yuan(refund - fee)} 退入商户余额`
+        : '不收撤机安装费，实退全额退入商户余额') +
+      `（未满 ${contractYears} 年）`;
+  } else if (clawback && installFee > 0) {
+    detail =
+      `押金余额已退完且未满 ${contractYears} 年：将从商户余额**另扣**撤机安装费 ${yuan(installFee)}` +
+      `（可挂负，商户余额不足即欠款）`;
+  } else {
+    detail = `押金余额 ${yuan(refund)}，不收撤机安装费，实退 ${yuan(refund)} 退入商户余额`;
+  }
   try {
     await ElMessageBox.confirm(`设备 ${row.deviceId} ${detail}。确认结算？`, '结算返还', {
       type: 'warning'
@@ -711,14 +758,23 @@ const eventsCrud = useCrudTable<DepositEvent>({
   errorMessage: '流水加载失败，请重试'
 });
 
+// 词表对齐后端 DeviceRentalDeposit.EVENT_*（CHARGE/DEDUCT/RETURN）——原先写的 REGISTER/REFUND
+// 后端从不落库，流水里只剩裸码。
 const EVENT_LABELS: Record<string, string> = {
-  REGISTER: '登记',
+  CHARGE: '收取',
   DEDUCT: '扣款',
-  REFUND: '返还'
+  RETURN: '返还'
 };
 
 function eventLabel(t: string) {
   return EVENT_LABELS[t] || t;
+}
+
+function eventTagType(t: string) {
+  if (t === 'CHARGE') return 'warning';
+  if (t === 'DEDUCT') return 'danger';
+  if (t === 'RETURN') return 'success';
+  return 'info';
 }
 
 async function openEvents(row: RentalDeposit) {

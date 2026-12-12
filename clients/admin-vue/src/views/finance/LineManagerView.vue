@@ -1733,6 +1733,28 @@ async function savePromo() {
   }
 }
 
+// 2026-12-12：代提现必须带幂等键 requestNo（后端按 requestNo 回放去重）。
+// 本页是 prompt 流程（每次点都重新输入金额），故按「线长 + 金额」缓存键：
+// 结果未知（超时/网络错误）时 10 分钟内重试复用同键，成功后清键——避免「再点一次」变成第二笔真实提现。
+const proxyWithdrawKeys = new Map<string, { no: string; at: number }>();
+const PROXY_WITHDRAW_KEY_TTL_MS = 10 * 60 * 1000;
+
+/** 纯数字（毫秒 + 6 位随机），与商户端 buildWalletWithdrawRequestNo 同口径；后端 @Size(max=64)。 */
+function buildWithdrawRequestNo(): string {
+  return `${Date.now()}${String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')}`;
+}
+
+function proxyWithdrawRequestNo(managerId: string | number, amountCents: number): string {
+  const key = `${managerId}:${amountCents}`;
+  const cached = proxyWithdrawKeys.get(key);
+  if (cached && Date.now() - cached.at < PROXY_WITHDRAW_KEY_TTL_MS) {
+    return cached.no;
+  }
+  const no = buildWithdrawRequestNo();
+  proxyWithdrawKeys.set(key, { no, at: Date.now() });
+  return no;
+}
+
 async function proxyWithdraw(row: Manager) {
   try {
     const { value } = await ElMessageBox.prompt('代发起提现金额（元）', '代提现', {
@@ -1750,8 +1772,10 @@ async function proxyWithdraw(row: Manager) {
       { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' }
     );
     await api.request(AdminEndpoints.lineManagerWithdraw(row.managerId), 'POST', {
-      amountCents
+      amountCents,
+      requestNo: proxyWithdrawRequestNo(row.managerId, amountCents)
     });
+    proxyWithdrawKeys.delete(`${row.managerId}:${amountCents}`);
     ElMessage.success('已提交提现');
     tab.value = 'withdraws';
     wStatus.value = '';

@@ -371,9 +371,16 @@
                 type="primary"
                 size="small"
                 :disabled="!qrPreviewUrl"
+                :loading="qrPosterDownloading"
+                @click="downloadStyledQr"
+                >下载带样式贴码</el-button
+              >
+              <el-button
+                size="small"
+                :disabled="!qrPreviewUrl"
                 :loading="qrDownloading"
                 @click="downloadQr"
-                >下载柜门码</el-button
+                >下载纯二维码</el-button
               >
             </div>
           </div>
@@ -402,6 +409,10 @@
               <li>微信扫码直达小程序；未登记「扫普通链接二维码打开小程序」时会多一步确认。</li>
               <li>支付宝扫码进入引导页——消费者 H5 尚未部署，当前提示改用微信扫码。</li>
               <li>打印后贴于柜门显眼位置；一码两用，不要另贴微信小程序码（支付宝扫不出来）。</li>
+              <li>
+                「下载带样式贴码」＝同一张码加流程说明与支付标识；客服电话取参数配置
+                consumer.service_phone，未配置则不印。
+              </li>
             </ul>
           </div>
         </div>
@@ -790,6 +801,11 @@ import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { errorMessage } from '@/utils/error-message';
 import { softFallback } from '@/utils/soft-fallback';
+import {
+  canvasToPngBlob,
+  loadImageFromBlob,
+  renderCabinetQrPoster
+} from '@/utils/cabinet-qr-poster';
 import { dictLabel, displayLabel } from '@aicabinet/shared-dict';
 import { api, authFetch, downloadAuthFile } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -1072,6 +1088,7 @@ const qrPreviewUrl = ref('');
 const qrLoading = ref(true);
 const qrHydrated = ref(false);
 const qrDownloading = ref(false);
+const qrPosterDownloading = ref(false);
 let qrObjectUrl: string | null = null;
 
 // ===== 图1 对照（叮当小柜，2026-10-15）：卡片墙 / 单柜上限 / 缺货阈值 / 排序 / 重置价格 =====
@@ -1379,6 +1396,50 @@ async function downloadQr() {
     ElMessage.error(errorMessage(e, '下载失败'));
   } finally {
     qrDownloading.value = false;
+  }
+}
+
+/**
+ * 带样式贴码：同一张普通链接二维码（deviceQrPng，与预览/纯码下载同源）+ Canvas 合成的
+ * 流程说明、设备编号与支付标识，导出可直接打印的 PNG。
+ *
+ * 客服电话**不写死**：读公开配置 `consumer.service_phone`；未配置或读取失败都不印这一行，
+ * 并明确提示操作员（避免印出过期号码，也避免静默吞掉配置读取失败）。
+ */
+async function downloadStyledQr() {
+  qrPosterDownloading.value = true;
+  try {
+    const res = await authFetch(
+      `${(import.meta.env.VITE_API_BASE || '').replace(/\/$/, '') || globalThis.location.origin}${AdminEndpoints.deviceQrPng(deviceId)}`
+    );
+    if (!res.ok) throw new Error(`二维码生成失败（HTTP ${res.status}）`);
+    const qrImage = await loadImageFromBlob(await res.blob());
+
+    let servicePhone = '';
+    try {
+      const cfg = await api.request<Record<string, string>>(
+        AdminEndpoints.publicConsumerConfig,
+        'GET'
+      );
+      servicePhone = String(cfg?.servicePhone ?? cfg?.['consumer.service_phone'] ?? '').trim();
+      if (!servicePhone) {
+        ElMessage.warning('未配置客服电话（consumer.service_phone），本次贴码不印客服电话');
+      }
+    } catch {
+      ElMessage.warning('客服电话配置读取失败，本次贴码不印客服电话');
+    }
+
+    const canvas = renderCabinetQrPoster({ deviceId, qrImage, servicePhone });
+    const url = URL.createObjectURL(await canvasToPngBlob(canvas));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${deviceId}-qr-poster.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '生成带样式贴码失败'));
+  } finally {
+    qrPosterDownloading.value = false;
   }
 }
 

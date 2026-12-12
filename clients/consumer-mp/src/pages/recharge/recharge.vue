@@ -377,18 +377,11 @@ onShow(async () => {
 });
 
 function refundStatusLabel(status?: string) {
-  switch (String(status || '').toUpperCase()) {
-    case 'PENDING_REVIEW':
-      return '待审核';
-    case 'REFUNDED':
-      return '已退款';
-    case 'REJECTED':
-      return '已驳回';
-    case 'FAILED':
-      return '失败';
-    default:
-      return status ? '处理中' : '暂无';
-  }
+  // MA-146 同款：兜底不能写「处理中」——未知/空状态会被洗成看似正常的进度。
+  // 状态文案统一走字典（含 PROCESSING / PARTIAL）；字典外的大写枚举码 displayLabel 回落
+  // 「未知」，本页再收成中性占位「—」，不露出裸码也不伪造进度。
+  const label = displayLabel('balance_refund_status', String(status || '').toUpperCase(), '—');
+  return label === '未知' ? '—' : label;
 }
 
 function formatRefundTime(v?: string) {

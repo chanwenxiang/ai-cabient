@@ -423,7 +423,9 @@ function buildFinanceKpiTiles(
       hint: loadingHint
     },
     {
-      label: '今日订单',
+      // 后端 orderToday 已与营收同源（只计可计状态：已付/已完成/部分退款），叫「订单」会被
+      // 当成「今天创建的全部单」，与订单列表对不上 ⇒ 标注为成交单。
+      label: '今日成交单',
       value: ready ? String(stats.value.orderToday || 0) : '…',
       accent: 'accent-orders',
       path: canOrders ? '/orders' : undefined,

@@ -404,7 +404,11 @@ const crud = useCrudTable<Row>({
     );
     const all = Array.isArray(data) ? data : (data.items ?? []);
     const filtered = all.filter(matchesFilters);
-    return { items: filtered, total: filtered.length };
+    // 后端整表返回（无 page/size 参数）⇒ 前端必须按页切片，否则分页器撒谎、翻页无效，
+    // 且下面「本页差异 / 本页匹配」实为全量（2026-12-12 第二轮审查）。
+    // 与 SettlementPayeesView / MerchantFeeLedgerView / MachinePayeeBillsView 同口径（page 为 0 起）。
+    const start = Math.max(0, params.page * params.size);
+    return { items: filtered.slice(start, start + params.size), total: filtered.length };
   }
 });
 

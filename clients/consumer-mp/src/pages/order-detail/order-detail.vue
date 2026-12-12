@@ -514,10 +514,31 @@ function sweepPartialRefundOrphans(index: string[]) {
   }
 }
 
+/**
+ * 命中已有键时把该订单补进索引（**不做孤儿清扫**）。
+ *
+ * 🔴 2026-12-12：索引写失败/部分丢失时，一个仍在途的意图键会在**别的订单**新建键时被清扫掉
+ * ⇒ 用户重试拿到新键 ⇒ 服务端按 clientRefundId 去重失效 ⇒ 重复退款（资损）。
+ * 与 utils/redeem-idempotency.ts 的 ensureIndexed 同款修法。
+ */
+function ensurePartialRefundIndexed(orderId: string) {
+  const index = readPartialRefundIndex();
+  if (index.includes(orderId)) return;
+  const next = [...index, orderId];
+  while (next.length > PARTIAL_REFUND_INDEX_MAX) {
+    const evicted = next.shift();
+    if (evicted) uni.removeStorageSync(partialRefundStorageKey(evicted));
+  }
+  writePartialRefundIndex(next);
+}
+
 function trackPartialRefundKey(orderId: string) {
   const index = readPartialRefundIndex();
-  sweepPartialRefundOrphans(index);
   const next = [...index.filter((id) => id !== orderId), orderId];
+  // 🔴 2026-12-12：keep 必须是**已含本次新增项**的索引——否则刚写进 storage 的键会被当孤儿删掉
+  //（首次实现踩过：先写键再按旧索引清扫 ⇒ 第二次取键拿不到同一个键，幂等失效）。
+  // 索引读不到/为空时一律不清扫：空索引不代表「没有在途键」，只代表索引丢了。
+  if (index.length > 0) sweepPartialRefundOrphans(next);
   while (next.length > PARTIAL_REFUND_INDEX_MAX) {
     const evicted = next.shift();
     if (evicted) uni.removeStorageSync(partialRefundStorageKey(evicted));
@@ -528,7 +549,11 @@ function trackPartialRefundKey(orderId: string) {
 function ensurePartialRefundId(orderId: string) {
   const key = partialRefundStorageKey(orderId);
   const saved = uni.getStorageSync(key);
-  if (typeof saved === 'string' && saved) return saved;
+  if (typeof saved === 'string' && saved) {
+    // 命中也补索引：避免索引缺失时被后续清扫当孤儿删掉
+    ensurePartialRefundIndexed(orderId);
+    return saved;
+  }
   const created = `${orderId}-${Date.now()}-${++partialRefundSequence}`;
   uni.setStorageSync(key, created);
   trackPartialRefundKey(orderId);
