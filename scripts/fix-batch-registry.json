@@ -6274,6 +6274,295 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "d63a59ce6791",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 28,
+      "items": [
+        {
+          "id": "MA-616 商户经营日报 client_msg_id 超 varchar(64) 致每日 07:30 必失败 + 补跑假绿",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyReportNotifier.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDailyReportNotifierTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifySchedulerTest.java",
+            "scripts/check-merchant-daily-report.mjs",
+            "scripts/check-merchant-daily-report.test.mjs"
+          ]
+        },
+        {
+          "id": "MA-617 微信退款渠道终态 CLOSED 收口 + 未知终态不再假装推进",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatRefundReconciler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WeChatRefundReconcilerTest.java"
+          ]
+        },
+        {
+          "id": "MA-618 REFUND_INITIATED 超时只读告警（refund-retry 保持停用）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/RefundRetryScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/RefundRetrySchedulerTest.java"
+          ]
+        },
+        {
+          "id": "MA-619 支付宝自动对账 + 解析器退款行/引号切分 + 对账明细唯一键纳入退款单号（V563）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ReconciliationScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/AlipayBillCsvParser.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/PlatformBillLine.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/PaymentPlatformBillLine.java",
+            "services/trade-service/src/main/resources/db/migration/V563__platform_bill_line_refund_no.sql",
+            "services/trade-service/src/test/java/com/aicabinet/trade/reconciliation/AlipayBillCsvParserTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/integration/PaymentPlatformBillLineRefundUniqueSqlIT.java"
+          ]
+        },
+        {
+          "id": "MA-620 微信账单 trade_time 真正解析交易时间列",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/WeChatBillCsvParser.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/reconciliation/WeChatBillCsvParserTest.java"
+          ]
+        },
+        {
+          "id": "MA-621 仓库月结单端点范围闸 + list 范围下推",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsWarehouseController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsWarehouseAdminService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/api/OpsWarehouseControllerTest.java"
+          ]
+        },
+        {
+          "id": "MA-622 月结单生成人 + approve 换人校验（V564）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseMonthlyCloseSheetService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseMonthlyCloseSheet.java",
+            "services/trade-service/src/main/resources/db/migration/V564__warehouse_monthly_close_generated_by.sql",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseMonthlyCloseSheetServiceTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WarehouseMonthlyCloseSheetConcurrencyIT.java"
+          ]
+        },
+        {
+          "id": "MA-623 商户费用台账 list 按商户范围下推",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFeeLedgerService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsMerchantFeeLedgerController.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantFeeLedgerServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-624 风控导出改「导出码 + 列表码」双码",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsCsvExportService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsCsvExportServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-625 库存流水唯一索引语义修正（V565）",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V565__warehouse_movement_idempotency_index_fix.sql"
+          ]
+        },
+        {
+          "id": "MA-626 盘点明细 NULL bin 防重（V566）",
+          "files": [
+            "services/trade-service/src/main/resources/db/migration/V566__stocktake_line_null_bin_unique.sql"
+          ]
+        },
+        {
+          "id": "MA-627 积分过期/券临期提醒整批回滚但台账记 SUCCESS",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PointsExpiryPartialTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/CouponExpiryReminderSchedulerTest.java"
+          ]
+        },
+        {
+          "id": "MA-628 compensation_task PROCESSING 超时回收 + 死信告警",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/CompensationTaskScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CompensationTaskMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/CompensationTaskSchedulerTest.java"
+          ]
+        },
+        {
+          "id": "MA-629 分账冲回欠账重放游标轮转",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SplitReversalReplayScheduler.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SplitReversalReplaySchedulerTest.java"
+          ]
+        },
+        {
+          "id": "MA-630 开门指令先登记后发布",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandService.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttCommandPublisher.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-631 ACK 判死阈值对齐 70s 地板",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandTracker.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandTrackerTest.java"
+          ]
+        },
+        {
+          "id": "MA-632 jiangyi WS 心跳复核通过后补登记",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/ws/DeviceWebSocketHandler.java"
+          ]
+        },
+        {
+          "id": "MA-639① 平台资金池「已 PAID 无 PAYOUT 流水」只读巡检",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PlatformFundServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-639③ 商户提现渠道日额度平台级短锁",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/MerchantWithdrawChannelLimitTest.java"
+          ]
+        },
+        {
+          "id": "MA-639④ SingleInstanceGuard Javadoc 订正（行为不动）",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/config/SingleInstanceGuard.java"
+          ]
+        },
+        {
+          "id": "MA-639⑤ 设备可控字符串白名单 + forwardWindows 过期清理",
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/util/SafeKeyParts.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttEventListener.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/DoorEventDeduplicator.java",
+            "services/device-service/src/main/java/com/aicabinet/device/metrics/DeviceMqttMetrics.java",
+            "services/device-service/src/test/java/com/aicabinet/device/mqtt/MqttEventListenerDoorTest.java",
+            "services/device-service/src/test/java/com/aicabinet/device/mqtt/DoorEventDeduplicatorTest.java"
+          ]
+        },
+        {
+          "id": "MA-639⑥ 审批流 replaceNodes 落库归一 1..n",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalWorkflowService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ApprovalNodeUpsertTest.java"
+          ]
+        },
+        {
+          "id": "MA-639⑦ 仓库盘点凭证 DTO url 指向盘点端点",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FileAttachmentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FileAttachmentOperatorReadTest.java"
+          ]
+        },
+        {
+          "id": "MA-639⑪ 财务「今日订单」改与营收同源计数",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/FinanceReportServiceTest.java"
+          ]
+        },
+        {
+          "id": "第一轮复审：线长提现查单收口补登平台资金池流出",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/LineWithdrawService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/LineWithdrawTimeoutSweepTest.java"
+          ]
+        },
+        {
+          "id": "第一轮复审：充值退款第二轮回补被幂等键吞（渠道流水键带轮次）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PaymentServiceTest.java"
+          ]
+        },
+        {
+          "id": "第一轮复审：设备离线停售/告警 SQL 与 Java 同源",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DeviceInfoMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/integration/DevicePresenceAutoLockSqlIT.java"
+          ]
+        },
+        {
+          "id": "第一轮复审：部署链 fail-closed（DEPLOY_EXPECTED_SHA / jiangyi 先停后起 / 清源码包）",
+          "files": [
+            "scripts/deploy-prod.sh",
+            ".github/workflows/deploy-prod.yml"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "a362b0727857",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 9,
+      "items": [
+        {
+          "id": "MA-633 对账页按页切片（分页器撒谎、「本页差异」实为全量）",
+          "files": [
+            "clients/admin-vue/src/views/reconciliation/ReconciliationView.vue"
+          ]
+        },
+        {
+          "id": "MA-634 设备租赁结算确认框与后端同式（满期免安装费 / 余额退完另扣）",
+          "files": [
+            "clients/admin-vue/src/views/finance/DeviceRentalView.vue"
+          ]
+        },
+        {
+          "id": "MA-635 运营台两处代提现带 requestNo 幂等键",
+          "files": [
+            "clients/admin-vue/src/views/finance/MerchantWithdrawView.vue",
+            "clients/admin-vue/src/views/finance/LineManagerView.vue"
+          ]
+        },
+        {
+          "id": "MA-639⑨ 押金流水译名对齐后端真实常量",
+          "files": [
+            "clients/admin-vue/src/views/finance/DeviceRentalView.vue"
+          ]
+        },
+        {
+          "id": "MA-639⑩ 临期下架导出与表格同源、兜底改「—」",
+          "files": [
+            "clients/admin-vue/src/views/replenishment/ReplenishmentView.vue"
+          ]
+        },
+        {
+          "id": "MA-639⑪ 财务卡片文案改「今日成交单」",
+          "files": [
+            "clients/admin-vue/src/views/finance/FinanceView.vue"
+          ]
+        },
+        {
+          "id": "MA-639⑧ 消费端充值页退余额状态改走 displayLabel（去掉「处理中」兜底）",
+          "files": [
+            "clients/consumer-mp/src/pages/recharge/recharge.vue",
+            "clients/consumer-mp/src/pages/recharge/recharge-refund-status-label.test.ts"
+          ]
+        },
+        {
+          "id": "第一轮复审：消费端按行退款幂等键被自身清扫删除",
+          "files": [
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/utils/redeem-idempotency.ts",
+            "clients/consumer-mp/src/utils/redeem-idempotency.test.ts"
+          ]
+        },
+        {
+          "id": "商户端待办类型快照补 4 个新异常类型（与后端字典一一对应）",
+          "files": [
+            "clients/merchant-mp/src/utils/todo-list.test.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
