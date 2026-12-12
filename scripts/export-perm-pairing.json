@@ -1,0 +1,56 @@
+{
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java::exportRiskEvents": {
+    "listCodes": ["ops:risk:list"],
+    "why": "MA-624 已修：注解 @RequiresPermissions(value={ops:risk:export, ops:risk:list}, logical=AND)，service 层 OpsCsvExportService#exportRiskEventsCsv 再各 requirePermission 一次——单授导出码过不了。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java::exportBlacklist": {
+    "listCodes": ["ops:risk:blacklist"],
+    "why": "MA-624 已修：注解 {ops:risk:export, ops:risk:blacklist} AND，service 层 OpsCsvExportService#exportBlacklistCsv 再各查一次。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsGapFeaturesController.java::salesReportsExport": {
+    "listCodes": ["ops:sales-report:list"],
+    "why": "该导出端点本身就挂在列表码 ops:sales-report:list 上（与 /sales-reports 列表同码，没有独立导出码），不存在「单授导出码绕过列表码」的口子。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsWarehouseController.java::exportCloseSheet": {
+    "listCodes": ["ops:warehouse:list"],
+    "why": "按 closeId 导单张月结单，注解即列表码 ops:warehouse:list（无独立导出码），且方法体 requireCloseSheetInScope 过仓范围闸。"
+  },
+  "exemptions": {
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/AdminDashboardController.java::exportSessions": {
+      "why": "存量（MA-624 同族）：注解只有 ops:session:export，OpsSessionOrderQueryService#exportSessionsCsv 也只查该码，而列表端点 /sessions 用 ops:session:list。本轮只加门禁不改业务代码，登记放行；补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/AdminDashboardController.java::exportOrders": {
+      "why": "存量（MA-624 同族）：注解只有 ops:order:export，OpsSessionOrderQueryService#exportOrdersCsv 也只查该码，而列表端点 /orders 用 ops:order:list。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantAdminController.java::exportRevenueSplits": {
+      "why": "存量（MA-624 同族）：注解只有 ops:merchant:export，MerchantService#exportSplitsCsv 也只查该码（列表端点 /revenue-splits 用 ops:merchant:split）。数据范围另有 allowedMerchantIds/requireMerchantAccess 兜底，但权限码未配对。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportSettlements": {
+      "why": "存量（MA-624 同族）：注解只有 merchant:settlements:export，MerchantFinanceService#exportSettlementsCsv 也只查该码（列表端点用 merchant:settlements:view）。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportOrders": {
+      "why": "存量（MA-624 同族）：注解只有 merchant:reports:export，MerchantFinanceService#exportOrdersCsv 也只查该码（订单列表用 merchant:orders:list）。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportSplits": {
+      "why": "存量（MA-624 同族）：注解只有 merchant:reports:export，MerchantFinanceService#exportSplitsCsv 也只查该码（分账列表用 merchant:splits:list）。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportDeviceReports": {
+      "why": "存量（MA-624 同族）：注解只有 merchant:reports:export，MerchantDevicePortalService#exportDeviceReportsCsv 也只查该码。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::salesReportsExport": {
+      "why": "配对在 service 层完成：MerchantAnalyticsService#salesReports → requireAnalytics 另查 merchant:analytics:view（与注解的 merchant:reports:export 形成 AND）。本门禁只收集 controller 注解与本文件私有方法里的 requirePermission，看不到 service 层，故登记放行。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsGapFeaturesController.java::exportDailyBills": {
+      "why": "存量（MA-624 同族）：注解只有 ops:fund:export，FundBillService#exportDailyBillsCsv 用 requireAnyPermission(ops:fund:export, ops:fund:list, ops:finance:view)（OR 语义）——单授导出码即可导出。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsGapFeaturesController.java::exportStockHealth": {
+      "why": "存量（MA-624 同族）：注解只有 ops:stock-health:export，DeviceAssetService#stockHealth 用 requireAnyPermission(ops:stock-health:list, ops:stock-health:export, ops:device:list, ops:replenishment:list)（OR 语义）。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsReplenishmentController.java::exportReplenishmentRoutes": {
+      "why": "存量（MA-624 同族）：注解只有 ops:replenishment:export，OpsCsvExportService#exportReplenishmentRoutesCsv 也只查该码（补货列表用 ops:replenishment:list）。补成双码后必须删除本条。"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsWarehouseController.java::exportWarehouse": {
+      "why": "存量（MA-624 同族）：注解只有 ops:warehouse:export，OpsCsvExportService#exportWarehouseCsv 查导出码、仓库类 tab 另走 requireWarehouseRead（requireAnyPermission(ops:warehouse:list, ops:replenishment:list)，OR 语义）——单授导出码仍可导。补成双码后必须删除本条。"
+    }
+  }
+}

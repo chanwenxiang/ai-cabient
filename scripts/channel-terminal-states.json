@@ -1,0 +1,29 @@
+{
+  "note": "check-channel-terminal-coverage 登记表：只登记**确实核实过终态全集**的渠道查单/对账状态分支。拿不准的不登记（宁可少覆盖，不要逼出假红）。terminals=该字段的渠道终态全集（缺任一即红）；nonTerminals=在途态（只提示是否显式跳过，不判红）。",
+  "cases": [
+    {
+      "channel": "WECHAT_REFUND",
+      "field": "status",
+      "terminals": ["SUCCESS", "CLOSED", "ABNORMAL"],
+      "nonTerminals": ["PROCESSING"],
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatRefundReconciler.java",
+      "why": "微信退款查单（queryRefund）status 终态全集；CLOSED 曾漏收口落进兜底 else ⇒ 退款永久悬挂还计数「查单推进 1 笔」（MA-617）。渠道 404 的 NOT_FOUND 走独立 handleRefundNotFound，不是 status 字段取值，故不在本 case 里。"
+    },
+    {
+      "channel": "WECHAT_REFUND_PROBE",
+      "field": "status",
+      "terminals": ["SUCCESS", "CLOSED", "ABNORMAL"],
+      "nonTerminals": ["PROCESSING"],
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PaymentService.java",
+      "why": "余额退款切片异常后的查单四态（probeChannelRefundAccepted → SliceRefundProbe）：SUCCESS⇒ACCEPTED、PROCESSING⇒在途、ABNORMAL/CLOSED⇒NOT_FOUND 可安全冲回。与 WeChatRefundReconciler 同源渠道字段，防止切片路径再次漏掉 CLOSED。"
+    },
+    {
+      "channel": "ALIPAY_TRADE_QUERY",
+      "field": "trade_status",
+      "terminals": ["TRADE_SUCCESS", "TRADE_FINISHED", "TRADE_CLOSED"],
+      "nonTerminals": ["WAIT_BUYER_PAY"],
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
+      "why": "支付宝 native 查单（queryAlipayNative）trade_status 终态全集：TRADE_SUCCESS/TRADE_FINISHED⇒成功、TRADE_CLOSED⇒失败；WAIT_BUYER_PAY 是在途态。"
+    }
+  ]
+}

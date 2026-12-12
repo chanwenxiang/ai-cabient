@@ -1,0 +1,18 @@
+{
+  "backup": {
+    "minio-proxy": {
+      "why": "nginx 反向代理（infra/gateway/minio-proxy.conf），不是 MinIO 本体：它唯一的 volumes 是只读 bind 挂载的 nginx 配置（已入 git），没有任何自有状态；真正的对象数据在 minio 服务，已由 scripts/backup-auxiliary.sh 的 MinIO 桶镜像覆盖。本条只是因为服务名里带 minio 才被有状态判据命中。"
+    }
+  },
+  "scrape": {
+    "gateway": {
+      "why": "nginx 入口网关（infra/gateway/nginx*.conf），没有 Spring actuator，不存在 /actuator/prometheus 端点，Prometheus 无从抓取；其上游后端 trade-service / device-service / jiangyi-gateway 均已在 prometheus.compose.yml 里各自建 job 抓取。"
+    },
+    "trade-lb": {
+      "why": "HAProxy 负载均衡（infra/gateway/trade-lb.cfg），不是 Spring 后端，无 actuator 指标端点；它只负责把流量分给 trade-service 副本，而 trade-service 已用 dns_sd_configs 逐 IP 抓取（副本挂掉会真实出现 up==0）。"
+    },
+    "device-simulator": {
+      "why": "edge/device-simulator 联调模拟器，只出现在 full.yml / sim-eg.yml（本地演示与真机联调栈），生产部署链（base+apps+production）不部署；它是边缘侧 Node/脚本容器，无 actuator 指标端点。"
+    }
+  }
+}

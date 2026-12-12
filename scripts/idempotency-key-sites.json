@@ -1,0 +1,25 @@
+{
+  "sites": [
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyReportNotifier.java",
+      "identifier": "clientMsgId",
+      "allowed": ["buildClientMsgId("],
+      "why": "notification_log.client_msg_id 是 varchar(64)。旧实现明文拼成 merchant-daily-report:<12位商户号>:<28位openid>:<日期> = 74 字符 ⇒ 每日 07:30 日报必失败且零告警（MA-616）。只允许 buildClientMsgId（mdr:<日期>:<sha256 前 32 位>，恒 47 字符）。"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationService.java",
+      "identifier": "clientMsgId",
+      "allowed": [
+        "NotificationDispatchOutboxService.idempotencyKey(",
+        "refundClientMsgId("
+      ],
+      "why": "同列 varchar(64)。两条构造腿都是 SHA-256 十六进制定长（32 位）：idempotencyKey 回落哈希、refundClientMsgId 取前 16 字节；另一分支 requestedClientMsgId 与 draft.clientMsgId() 是透传，其长度由调用方保证。改成明文拼接即重演 MA-616。"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalNotificationDispatcher.java",
+      "identifier": "clientMsgId",
+      "allowed": ["resolveClientMsgId("],
+      "why": "同列 varchar(64)。resolveClientMsgId 回落 SHA-256 前 16 字节（32 位十六进制）；msg.clientMsgId() 是同名取值访问（透传）。改成明文拼接即重演 MA-616。"
+    }
+  ]
+}
