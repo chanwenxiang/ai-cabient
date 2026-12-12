@@ -108,6 +108,27 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/DevicePresenceAutoLockSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；2026-12-12 真 PG 实证「离线停售/离线补报的候选 SQL 与 Java 判据同源」——' +
+        'DevicePresenceServiceTest 把 mapper mock 掉了，抓不到 SQL 谓词仍要求 last_heartbeat_at IS NOT NULL ' +
+        '导致 WS-only 将邑柜永不进候选（生产 EG858564255060 离线 2 天仍 sales_locked=false）；' +
+        '本 IT 断 WS-only 柜入选、幽灵柜/刚离线/已锁柜不入选'
+    }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/PaymentPlatformBillLineRefundUniqueSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；2026-12-12 真 PG 实证「同一笔交易当日退款」可共存——' +
+        '微信退款行的微信订单号沿用原支付单号，V561 的 (recon_id, platform_trade_no) 会让支付行与退款行撞键、' +
+        '整日对账回滚且重跑必再失败；V563 把 platform_refund_no 纳入唯一键后支付行+多笔退款行可共存，真重复仍被拦'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/PlatformFundPayoutIdempotencySqlIT.java',
     {
       job: 'integration',

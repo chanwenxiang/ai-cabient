@@ -78,7 +78,10 @@ public class OpsRiskController {
             Integer maxDisputesPer7Days
     ) {}
 
-    @RequiresPermissions("ops:risk:export")
+    // 2026-12-12 第二轮审查：导出是列表的超集，注解与服务层同口径要求「导出码 + 列表码」双码
+    //（否则单授导出码的角色放得进切面、过不了服务层 = 幽灵权限，check:permission-matrix 判红）。
+    @RequiresPermissions(value = {"ops:risk:export", "ops:risk:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/risk/events/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportRiskEvents(HttpServletRequest request) {
         byte[] csv = csvExportService.exportRiskEventsCsv(operatorId(request));
@@ -94,7 +97,8 @@ public class OpsRiskController {
         return ApiResponse.ok(riskAdminService.listBlacklist(operatorId(request)));
     }
 
-    @RequiresPermissions("ops:risk:export")
+    @RequiresPermissions(value = {"ops:risk:export", "ops:risk:blacklist"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/risk/blacklist/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportBlacklist(HttpServletRequest request) {
         byte[] csv = csvExportService.exportBlacklistCsv(operatorId(request));

@@ -106,6 +106,29 @@ public class MerchantDailyIncomeNotifyScheduler {
         this.dailyReportNotifier = dailyReportNotifier;
     }
 
+    /**
+     * 2026-12-12：日报失败必须告警（此前只写运营台执行记录，07:30 失败一整天没人知道）。
+     * 可选注入，不动构造器签名（本类被多处测试直接 new）。
+     */
+    private OpsAlertDispatcher opsAlertDispatcher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOpsAlertDispatcher(OpsAlertDispatcher opsAlertDispatcher) {
+        this.opsAlertDispatcher = opsAlertDispatcher;
+    }
+
+    private void alertReportFailure(String taskKey, String summary) {
+        if (opsAlertDispatcher == null) {
+            return;
+        }
+        try {
+            opsAlertDispatcher.send("MERCHANT_DAILY_REPORT_FAILED", "商户经营日报微信推送失败",
+                    taskKey + "：" + summary);
+        } catch (Exception e) {
+            log.warn("merchant daily report alert failed: {}", e.toString());
+        }
+    }
+
     @Scheduled(
             cron = "${aicabinet.daily-income-notify.scheduled-cron:0 20 0 * * *}",
             zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
@@ -180,6 +203,9 @@ public class MerchantDailyIncomeNotifyScheduler {
             log.error("scheduled merchant daily report failed", e);
         } finally {
             taskService.finish(REPORT_PROCESS, failed ? "FAILED" : "SUCCESS", summary, start);
+            if (failed) {
+                alertReportFailure(REPORT_PROCESS, summary);
+            }
         }
     }
 
@@ -204,9 +230,17 @@ public class MerchantDailyIncomeNotifyScheduler {
         MerchantDailyReportNotifier.DeliveryResult result = MerchantDailyReportNotifier.DeliveryResult.EMPTY;
         for (Map.Entry<String, DailySales> e : salesByMerchant.entrySet()) {
             taskService.ensureLeaseHeld();
-            result = result.plus(dailyReportNotifier.send(
-                    new MerchantDailyReportNotifier.MerchantDailyReport(
-                            e.getKey(), bizId, period, e.getValue().salesCents(), e.getValue().orderCount())));
+            try {
+                result = result.plus(dailyReportNotifier.send(
+                        new MerchantDailyReportNotifier.MerchantDailyReport(
+                                e.getKey(), bizId, period, e.getValue().salesCents(), e.getValue().orderCount())));
+            } catch (Exception ex) {
+                // 🔴 单商户异常不阻断其余商户（2026-12-12 生产实锤：落库超长把整批日报打断，
+                // 第一个商户之后的所有商户一条都没收到）。整户异常按 1 个失败计（人数未知），
+                // 目的只是让任务判失败 + 告警，真实人数以日志为准。
+                log.error("merchant daily report aborted merchant={}", e.getKey(), ex);
+                result = result.plus(new MerchantDailyReportNotifier.DeliveryResult(0, 1, 0));
+            }
         }
         return result;
     }
@@ -232,7 +266,7 @@ public class MerchantDailyIncomeNotifyScheduler {
             MerchantDailyReportNotifier.DeliveryResult outcome = retryFailedWechatReports(yesterday);
             summary = "昨日(" + yesterday + ")经营日报补跑微信送达 " + outcome.sent() + " 人"
                     + "，失败 " + outcome.failed() + " 人，跳过 " + outcome.skipped() + " 人"
-                    + "（仅重推当日主跑失败的操作员，(商户,操作员) 对级去重）";
+                    + "（只重推当日尚未送达的操作员，(商户,操作员) 对级去重）";
             failed = outcome.failed() > 0;
             log.info("scheduled merchant daily report retry completed: {}", summary);
         } catch (Exception e) {
@@ -241,6 +275,9 @@ public class MerchantDailyIncomeNotifyScheduler {
             log.error("scheduled merchant daily report retry failed", e);
         } finally {
             taskService.finish(REPORT_RETRY_PROCESS, failed ? "FAILED" : "SUCCESS", summary, start);
+            if (failed) {
+                alertReportFailure(REPORT_RETRY_PROCESS, summary);
+            }
         }
     }
 
@@ -249,31 +286,53 @@ public class MerchantDailyIncomeNotifyScheduler {
      * 且该对无 SENT」的配对按同一口径重发一轮，且只发该操作员一人——旧商户级判据
      * （任一操作员 SENT 就排除整户）会让「A 已收到、B 失败」的商户整轮跳过，B 永不补发。
      * 数据取数与 {@link #sendWechatReportsOnly} 同源（{@link #aggregateSales}；零成交按 0 补），
-     * 配对集合来自通知日志反查（只扫失败者，不做全量重扫），结果由 notifier 落 FAILED/SENT。
+     * 结果由 notifier 落 FAILED/SENT。
+     *
+     * <p>🔴 2026-12-12 补判据：目标集合 = 「FAILED 反查」∪「该发的商户里当日无 SENT 行的操作员」。
+     * 只靠 FAILED 行反查时，**主跑没跑到 / 写日志本身失败**的漏发在库里一行痕迹都没有，
+     * 补跑会报「送达 0 / 失败 0 / 跳过 0」假装无事（当日生产实锤）。补判据后仍是幂等的：
+     * 主跑全员成功 ⇒ 无 SENT 缺口 ⇒ 目标为空。
      *
      * @return 补跑配对的投递人数汇总
      */
     MerchantDailyReportNotifier.DeliveryResult retryFailedWechatReports(LocalDate yesterday) {
         String bizId = yesterday.format(ISO_FMT);
-        List<MerchantDailyReportNotifier.OperatorReportTarget> retryTargets = dailyReportNotifier.operatorsWithFailedReports(bizId);
-        if (retryTargets.isEmpty()) {
-            return MerchantDailyReportNotifier.DeliveryResult.EMPTY;
-        }
         Instant from = yesterday.atStartOfDay(ScheduleZones.ZONE).toInstant();
         Instant to = yesterday.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
         List<OrderRevenueSplit> splits = splitRepository.selectList(Wrappers.<OrderRevenueSplit>lambdaQuery()
                 .ge(OrderRevenueSplit::getCreatedAt, from)
                 .lt(OrderRevenueSplit::getCreatedAt, to));
-        Map<String, DailySales> salesByMerchant = aggregateSales(splits);
+        // 与主跑同一份商户集合（含名下有在运营柜的零成交商户），零成交按 0 元补报。
+        Map<String, DailySales> salesByMerchant = mergeDeviceMerchants(aggregateSales(splits));
+        java.util.LinkedHashMap<String, MerchantDailyReportNotifier.OperatorReportTarget> targets =
+                new java.util.LinkedHashMap<>();
+        for (MerchantDailyReportNotifier.OperatorReportTarget t
+                : dailyReportNotifier.operatorsWithFailedReports(bizId)) {
+            targets.put(t.merchantId() + "#" + t.userId(), t);
+        }
+        for (MerchantDailyReportNotifier.OperatorReportTarget t
+                : dailyReportNotifier.operatorsMissingReports(bizId, salesByMerchant.keySet())) {
+            targets.putIfAbsent(t.merchantId() + "#" + t.userId(), t);
+        }
+        if (targets.isEmpty()) {
+            return MerchantDailyReportNotifier.DeliveryResult.EMPTY;
+        }
         String period = yesterday.format(PERIOD_FMT);
         MerchantDailyReportNotifier.DeliveryResult result = MerchantDailyReportNotifier.DeliveryResult.EMPTY;
-        for (MerchantDailyReportNotifier.OperatorReportTarget target : retryTargets) {
+        for (MerchantDailyReportNotifier.OperatorReportTarget target : targets.values()) {
             taskService.ensureLeaseHeld();
             DailySales sales = salesByMerchant.getOrDefault(target.merchantId(), new DailySales(0L, 0));
-            result = result.plus(dailyReportNotifier.sendToOperator(
-                    new MerchantDailyReportNotifier.MerchantDailyReport(
-                            target.merchantId(), bizId, period, sales.salesCents(), sales.orderCount()),
-                    target.userId()));
+            try {
+                result = result.plus(dailyReportNotifier.sendToOperator(
+                        new MerchantDailyReportNotifier.MerchantDailyReport(
+                                target.merchantId(), bizId, period, sales.salesCents(), sales.orderCount()),
+                        target.userId()));
+            } catch (Exception ex) {
+                // 单目标异常不阻断其余补跑目标（与主跑同一口径：整户异常按 1 个失败计，只为判失败 + 告警）。
+                log.error("merchant daily report retry aborted merchant={} user={}",
+                        target.merchantId(), target.userId(), ex);
+                result = result.plus(new MerchantDailyReportNotifier.DeliveryResult(0, 1, 0));
+            }
         }
         return result;
     }

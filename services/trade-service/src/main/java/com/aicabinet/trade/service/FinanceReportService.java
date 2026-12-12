@@ -74,9 +74,12 @@ public class FinanceReportService {
         long writeOffQty = deviceIds == null
                 ? writeOffRepository.sumQuantitySince(startOfDay)
                 : writeOffRepository.sumQuantityByDeviceIdsSince(deviceIds, startOfDay);
+        // 客单价分母必须与分子（净额营收）同源：原先按 createdAt 无状态过滤计数，PENDING/CANCELLED/
+        // FAILED/全额退款单都进了分母 ⇒ 客单价系统性偏低。改走 countCountable（状态集同为
+        // CommissionBaseCalc.COUNTABLE_STATUSES，时间窗与 sumNetRevenue 同式 >= startOfDay）。
         long orderToday = deviceIds == null
-                ? orderRepository.countByCreatedAtAfter(startOfDay)
-                : orderRepository.countByDeviceIdInAndCreatedAtAfter(deviceIds, startOfDay);
+                ? orderRepository.countCountable(null, startOfDay, null, statuses)
+                : orderRepository.countCountable(deviceIds, startOfDay, null, statuses);
         long revenueTotal = deviceIds == null
                 ? orderRepository.sumNetRevenue(null, null, null, statuses)
                 : orderRepository.sumNetRevenue(deviceIds, null, null, statuses);

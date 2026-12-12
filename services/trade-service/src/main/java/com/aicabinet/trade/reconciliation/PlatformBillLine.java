@@ -16,9 +16,24 @@ public record PlatformBillLine(
         Instant tradeTime,
         String tradeType,
         Long feeCents,
-        String rawDetail
+        String rawDetail,
+        /**
+         * 渠道退款单号（微信账单「微信退款单号」列）；非退款行为 {@code null}。
+         *
+         * <p>2026-12-12：唯一键 {@code (recon_id, platform_trade_no)} 会撞「同一笔交易当日退款」——
+         * 微信退款行的「微信订单号」沿用<b>原支付单号</b>（生产账单实证：11-24 支付行与 11-27
+         * 退款行同号），支付行与退款行同号 ⇒ 整个对账事务回滚且重跑必再失败。退款单号是账单
+         * 自带的天然区分维度（多笔部分退款也各不相同），故纳入唯一键。
+         */
+        String platformRefundNo
 ) {
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** 兼容 7 参构造（历史调用点/测试）：非退款行没有退款单号。 */
+    public PlatformBillLine(String platformTradeNo, String merchantOrderNo, long amountCents,
+                            Instant tradeTime, String tradeType, Long feeCents, String rawDetail) {
+        this(platformTradeNo, merchantOrderNo, amountCents, tradeTime, tradeType, feeCents, rawDetail, null);
+    }
 
     public static String jsonRawDetail(String rawLine) {
         return JSON.valueToTree(rawLine).toString();

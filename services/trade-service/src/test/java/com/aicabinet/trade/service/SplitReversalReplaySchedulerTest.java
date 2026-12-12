@@ -47,13 +47,15 @@ class SplitReversalReplaySchedulerTest {
     @Mock private OrderRevenueSplitMapper splitRepository;
     @Mock private MerchantWalletService merchantWalletService;
     @Mock private ScheduledTaskService taskService;
+    @Mock private OpsExceptionService opsExceptionService;
     @Mock private SplitReversalReplayScheduler self;
 
     private SplitReversalReplayScheduler scheduler;
 
     @BeforeEach
     void setUp() {
-        scheduler = new SplitReversalReplayScheduler(splitRepository, merchantWalletService, taskService, self);
+        scheduler = new SplitReversalReplayScheduler(
+                splitRepository, merchantWalletService, taskService, opsExceptionService, self);
     }
 
     private OrderRevenueSplit split(String splitId, String merchantId, long pending) {
@@ -161,5 +163,45 @@ class SplitReversalReplaySchedulerTest {
         verify(self).replayOne(eq("S-2"), anyString());
         verify(taskService).finish(eq(SplitReversalReplayScheduler.TASK_KEY), eq("FAILED"),
                 org.mockito.ArgumentMatchers.contains("行失败=1"), anyLong());
+    }
+
+    /**
+     * 2026-12-12 回归钉：前 50 行全是 FROZEN 时，第 51 行之后仍能被扫到。
+     *
+     * <p>旧实现每轮都「按 split_id 升序取前 50」，冻结行欠账原样保留、永远占着结果集前部，
+     * split_id 更大的欠账永久挂账而任务仍记 SUCCESS。轮转游标必须让第二轮从上一轮末尾之后续扫。</p>
+     */
+    @Test
+    void frozenHeadRows_doNotStarveRowsBehindCursor() {
+        when(taskService.tryBegin(eq(SplitReversalReplayScheduler.TASK_KEY), anyLong())).thenReturn(true);
+        List<OrderRevenueSplit> head = new java.util.ArrayList<>();
+        for (int i = 1; i <= 50; i++) {
+            head.add(split(String.format("S-%03d", i), "M-" + i, 100));
+        }
+        OrderRevenueSplit tail = split("S-051", "M-51", 100);
+        when(splitRepository.selectList(any())).thenReturn(head, List.of(tail));
+        when(self.replayOne(anyString(), anyString())).thenReturn("FROZEN");
+
+        scheduler.replayDeferredReversals();
+        scheduler.replayDeferredReversals();
+
+        verify(self).replayOne(eq("S-051"), anyString());
+    }
+
+    /** 同一 split 连续 3 轮仍 FROZEN ⇒ 单独告警（计数归零，不每轮刷屏）。 */
+    @Test
+    void frozenStreak_reportsOnceThresholdReached() {
+        when(taskService.tryBegin(eq(SplitReversalReplayScheduler.TASK_KEY), anyLong())).thenReturn(true);
+        OrderRevenueSplit row = split("S-7", "M-1", 250);
+        when(splitRepository.selectList(any())).thenReturn(List.of(row));
+        when(self.replayOne(eq("S-7"), anyString())).thenReturn("FROZEN");
+
+        scheduler.replayDeferredReversals();
+        scheduler.replayDeferredReversals();
+        verify(opsExceptionService, never()).report(anyString(), anyString(), any(), anyString(), anyString());
+        scheduler.replayDeferredReversals();
+
+        verify(opsExceptionService).report(eq("SPLIT_REVERSAL_REPLAY_FROZEN_STUCK"), eq("HIGH"),
+                any(), anyString(), anyString());
     }
 }

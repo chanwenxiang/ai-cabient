@@ -59,9 +59,9 @@ const WRITE_METHOD = `    public void updateStock(String deviceId) {
 
 // 5) 写方法有乐观锁 version → 绿
 {
-  const content = `class X {\n    public void updateStock(String deviceId) {\n        int rows = inventoryMapper.updateById(entity); // version = version + 1\n    }\n}`;
+  const content = `class X {\n    public void updateStock(String deviceId) {\n        int version = entity.getVersion() + 1;\n        entity.setVersion(version);\n        int rows = inventoryMapper.updateById(entity);\n    }\n}`;
   const r = judge([{ file: 'X.java', content, changedRanges: [{ start: 2, end: 4 }] }]);
-  check('乐观锁 version=绿', r.problems.length === 0, r.problems.join('|'));
+  check('乐观锁 version（代码证据）=绿', r.problems.length === 0, r.problems.join('|'));
 }
 
 // 6) 非写方法（无领域词）→ 不检查，绿
@@ -215,6 +215,41 @@ const WRITE_METHOD = `    public void updateStock(String deviceId) {
     { file: 'X.java', content: onlyUnlock, changedRanges: [{ start: 2, end: 5 }] }
   ]);
   check('只 unlock 不算加锁=红', r4.problems.length === 1, r4.problems.join('|'));
+}
+
+// 13) 2026-12-12：裸 ForUpdate / 注释里的锁词不得算证据（LOCK_RE 收紧为调用形态 + 剥注释）
+{
+  // 负例：注释里提了一句 ForUpdate，方法体没有任何锁
+  const commentOnly = `class X {\n    public void updateStock(String deviceId) {\n        // 之前用 findByIdForUpdate，这次改成普通查询\n        inventoryMapper.save(lot);\n    }\n}`;
+  const r1 = judge([
+    { file: 'X.java', content: commentOnly, changedRanges: [{ start: 2, end: 5 }] }
+  ]);
+  check('注释里的 ForUpdate 不算锁证据=红', r1.problems.length === 1, r1.problems.join('|'));
+
+  // 负例：同名字段 setter（不是锁调用）
+  const fieldLike = `class X {\n    public void updateStock(String deviceId) {\n        row.setForUpdateTime(Instant.now());\n        inventoryMapper.save(lot);\n    }\n}`;
+  const r2 = judge([{ file: 'X.java', content: fieldLike, changedRanges: [{ start: 2, end: 5 }] }]);
+  check('同名字段 setForUpdateTime 不算锁证据=红', r2.problems.length === 1, r2.problems.join('|'));
+
+  // 正例：方法体内 SQL 字符串的 FOR UPDATE 仍算证据（字符串字面量不剥）
+  const sqlLock = `class X {\n    public void updateStock(String deviceId) {\n        jdbc.queryForObject("SELECT * FROM warehouse_lot WHERE lot_id = ? FOR UPDATE", mapper, id);\n        inventoryMapper.save(lot);\n    }\n}`;
+  const r3 = judge([{ file: 'X.java', content: sqlLock, changedRanges: [{ start: 2, end: 5 }] }]);
+  check(
+    '方法体内 SQL 的 FOR UPDATE 仍算锁证据=绿',
+    r3.problems.length === 0,
+    r3.problems.join('|')
+  );
+
+  // 负例：只有注释声明策略（version = version + 1）不算证据——声明必须走 CONCURRENCY 锚点
+  const commentVersion = `class X {\n    public void updateStock(String deviceId) {\n        int rows = inventoryMapper.updateById(entity); // version = version + 1\n    }\n}`;
+  const r4 = judge([
+    { file: 'X.java', content: commentVersion, changedRanges: [{ start: 2, end: 4 }] }
+  ]);
+  check(
+    '注释里的 version 声明不算证据=红（须走 CONCURRENCY 锚点）',
+    r4.problems.length === 1,
+    r4.problems.join('|')
+  );
 }
 
 console.log(`\n[check-concurrency-declaration.test] ${pass} 通过 / ${fail} 失败`);

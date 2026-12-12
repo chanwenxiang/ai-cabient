@@ -22,7 +22,8 @@ import java.util.UUID;
  * 本组件用 Redis SETNX 注册一个「单实例上线锁」：</p>
  * <ul>
  *   <li>启动时（{@code ApplicationReadyEvent} 之前由 {@link ProductionStartupValidator}
- *       调用 {@link #acquire()}）抢锁——抢不到 ⇒ 已有兄弟实例在跑，fail-loud 拒绝启动；</li>
+ *       调用 {@link #acquire()}）抢锁——抢不到 ⇒ 已有兄弟实例在跑，fail-loud 拒绝启动；
+ *       Redis 不可达同样 fail-loud（Redis 是启动硬依赖，见 {@link #acquire()}）；</li>
  *   <li>抢到后由 {@link #renew()} 定时续租（{@code TTL / 3} 间隔），进程活着锁不丢；</li>
  *   <li>{@link PreDestroy} 时用「owner 比对删除」释放——只删自己持的锁，不误删他人。</li>
  * </ul>
@@ -55,8 +56,16 @@ public class SingleInstanceGuard {
     }
 
     /**
-     * 抢单实例锁。未开启 / Redis 不可达时不阻断（dev 或配置错误场景），返回 true；
-     * 抢不到（已有兄弟实例）抛 {@link IllegalStateException}，由启动校验链 fail-loud。
+     * 抢单实例锁。
+     *
+     * <p>🔴 Redis 是<b>启动硬依赖</b>：本方法不吞 Redis 异常——抢锁时 Redis 不可达
+     * （如 {@code RedisConnectionFailureException}）会直接向上抛、启动失败，容器
+     * {@code restart: unless-stopped} 下表现为反复重启。这是<b>刻意</b>的：单实例锁宁可起不来，
+     * 也不能在拿不到锁的情况下放行（WS 会话登记是 JVM 内存，两个实例并存 = 开门/下发静默失败）。
+     * 与之相对，运行期 {@link #renew()} / {@link #release()} 失败只记 warn、不中断进程。</p>
+     *
+     * <p>不阻断（返回 true）只有两条路径：守卫被显式关闭、未注入 Redis 模板（本地/测试）。
+     * 抢不到（已有兄弟实例）抛 {@link IllegalStateException}，由启动校验链 fail-loud。</p>
      */
     public boolean acquire() {
         if (!enabled) {

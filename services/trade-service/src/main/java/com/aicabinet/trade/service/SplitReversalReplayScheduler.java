@@ -15,6 +15,9 @@ import java.time.format.DateTimeFormatter;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 分账冲回欠账重放（2026-12-02，外部审查 P2 修复；同日二审 P0 修正）。
@@ -42,19 +45,35 @@ public class SplitReversalReplayScheduler {
     static final String TASK_KEY = "split-reversal-replay";
     private static final int BATCH_LIMIT = 50;
     private static final DateTimeFormatter ROUND_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    /**
+     * 同一 split 连续撞提现冻结的告警阈值（2026-12-12）：本任务每 30 分钟一轮，
+     * 连续 3 轮（≈1.5 小时）冻结仍未释放就不再是「等一等」，必须人工介入。
+     */
+    private static final int FROZEN_STREAK_ALERT_THRESHOLD = 3;
 
     private final OrderRevenueSplitMapper splitRepository;
     private final MerchantWalletService merchantWalletService;
     private final ScheduledTaskService taskService;
+    private final OpsExceptionService opsExceptionService;
     private final SplitReversalReplayScheduler self;
+    /**
+     * 轮转游标：上一轮扫到的最后一个 split_id。旧实现固定「按 split_id 升序取前 50」，
+     * 撞冻结的行（FROZEN，欠账原样保留、下轮再试）永远占着结果集前部，累计 ≥50 行后
+     * split_id 更大的欠账每轮都扫不到、永久挂账而任务仍记 SUCCESS。
+     */
+    private final AtomicReference<String> rotationCursor = new AtomicReference<>();
+    /** 连续 FROZEN 计数（进程内；持久化需加列，见交付说明）。 */
+    private final Map<String, Integer> frozenStreaks = new ConcurrentHashMap<>();
 
     public SplitReversalReplayScheduler(OrderRevenueSplitMapper splitRepository,
                                         MerchantWalletService merchantWalletService,
                                         ScheduledTaskService taskService,
+                                        OpsExceptionService opsExceptionService,
                                         @Lazy SplitReversalReplayScheduler self) {
         this.splitRepository = splitRepository;
         this.merchantWalletService = merchantWalletService;
         this.taskService = taskService;
+        this.opsExceptionService = opsExceptionService;
         // @Transactional 需经代理调用（同类自调用不走代理），项目惯例：@Lazy 注入自身代理
         this.self = self;
     }
@@ -66,11 +85,7 @@ public class SplitReversalReplayScheduler {
             return;
         }
         try {
-            List<OrderRevenueSplit> pendingSplits = splitRepository.selectList(
-                    Wrappers.<OrderRevenueSplit>lambdaQuery()
-                            .gt(OrderRevenueSplit::getWalletReversalPendingCents, 0)
-                            .orderByAsc(OrderRevenueSplit::getSplitId)
-                            .last("LIMIT " + BATCH_LIMIT));
+            List<OrderRevenueSplit> pendingSplits = scanRotating();
             if (pendingSplits.isEmpty()) {
                 taskService.finish(TASK_KEY, "SUCCESS", "无待冲回欠账", startNanos);
                 return;
@@ -86,8 +101,13 @@ public class SplitReversalReplayScheduler {
                     String outcome = self.replayOne(scan.getSplitId(), roundStamp);
                     if ("REPLAYED".equals(outcome)) {
                         replayed++;
+                        frozenStreaks.remove(scan.getSplitId());
                     } else if ("FROZEN".equals(outcome)) {
                         stillFrozen++;
+                        alertIfFrozenTooLong(scan);
+                    } else {
+                        // SKIP：欠账已被并发方清零，不再计入冻结 streak
+                        frozenStreaks.remove(scan.getSplitId());
                     }
                 } catch (Exception e) {
                     failed++;
@@ -105,6 +125,57 @@ public class SplitReversalReplayScheduler {
             log.error("分账冲回欠账重放轮次失败", e);
             taskService.finish(TASK_KEY, "FAILED", e.getMessage(), startNanos);
         }
+    }
+
+    /**
+     * 轮转取数（2026-12-12）：按「上一轮扫到的最后一个 split_id 之后」续扫，扫到队尾再回绕到队首。
+     *
+     * <p>旧实现每轮都从最小的 split_id 取前 50 行，而撞提现冻结的行 FROZEN 不动账、欠账原样保留、
+     * 下轮再试 —— 于是它们永远占着结果集前部；累计 ≥50 行冻结欠账后，split_id 更大的欠账本轮与
+     * 后续每轮都扫不到，永久挂账且任务仍记 SUCCESS。轮转保证每个欠账行在 ⌈N/50⌉+1 轮内必被扫到；
+     * 同一行被重复尝试是安全的（{@link #replayOne} 锁行 + 幂等守卫，欠账清零即 SKIP）。</p>
+     */
+    private List<OrderRevenueSplit> scanRotating() {
+        String cursor = rotationCursor.get();
+        List<OrderRevenueSplit> rows = queryPendingAfter(cursor);
+        if (rows.isEmpty() && cursor != null) {
+            // 游标已到队尾：回绕到队首，前排冻结行下轮才会再试
+            rotationCursor.set(null);
+            rows = queryPendingAfter(null);
+        }
+        if (!rows.isEmpty()) {
+            rotationCursor.set(rows.get(rows.size() - 1).getSplitId());
+        }
+        return rows;
+    }
+
+    private List<OrderRevenueSplit> queryPendingAfter(String afterSplitId) {
+        return splitRepository.selectList(
+                Wrappers.<OrderRevenueSplit>lambdaQuery()
+                        .gt(OrderRevenueSplit::getWalletReversalPendingCents, 0)
+                        .gt(afterSplitId != null, OrderRevenueSplit::getSplitId, afterSplitId)
+                        .orderByAsc(OrderRevenueSplit::getSplitId)
+                        .last("LIMIT " + BATCH_LIMIT));
+    }
+
+    /** 同一 split 连续 FROZEN 达阈值即单独告警（告警后计数归零，避免每轮刷屏）。 */
+    private void alertIfFrozenTooLong(OrderRevenueSplit scan) {
+        int streak = frozenStreaks.merge(scan.getSplitId(), 1, Integer::sum);
+        if (streak < FROZEN_STREAK_ALERT_THRESHOLD) {
+            return;
+        }
+        frozenStreaks.put(scan.getSplitId(), 0);
+        log.error("分账冲回欠账连续撞提现冻结 splitId={} order={} merchant={} pending={} 连续={} 轮",
+                scan.getSplitId(), scan.getOrderId(), scan.getMerchantId(),
+                scan.getWalletReversalPendingCents(), streak);
+        opsExceptionService.report("SPLIT_REVERSAL_REPLAY_FROZEN_STUCK", "HIGH",
+                new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                        scan.getDeviceId(), null, scan.getOrderId(), null),
+                "分账冲回欠账连续撞提现冻结",
+                "splitId=" + scan.getSplitId() + " orderId=" + scan.getOrderId()
+                        + " merchantId=" + scan.getMerchantId()
+                        + " 待冲回(分)=" + scan.getWalletReversalPendingCents()
+                        + " 已连续 " + streak + " 轮撞提现冻结，需人工核查冻结是否长期未释放");
     }
 
     /**

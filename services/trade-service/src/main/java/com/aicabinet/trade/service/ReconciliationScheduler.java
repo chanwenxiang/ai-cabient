@@ -1,9 +1,11 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.config.AlipayProperties;
 import com.aicabinet.trade.config.ReconciliationProperties;
 import com.aicabinet.trade.support.ScheduleZones;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -43,6 +45,19 @@ public class ReconciliationScheduler {
         this.platformFundBillReconciler = platformFundBillReconciler;
     }
 
+    /**
+     * 支付宝可用性判据（可选注入）。
+     *
+     * <p>走 setter 而非构造参数：本类构造器被现有单测直接 {@code new}，加参数会波及测试桩
+     * （同 {@code ReconciliationService#setOpsExceptionService} 的理由）。</p>
+     */
+    private AlipayProperties alipayProperties;
+
+    @Autowired(required = false)
+    public void setAlipayProperties(AlipayProperties alipayProperties) {
+        this.alipayProperties = alipayProperties;
+    }
+
     // 2026-11-23 实证：01:30 拉「昨天」的微信 tradebill 会 500（账单次日 9 点后才生成）。
     // 主跑改 10:30；14:30 再跑一次作为失败重试（runDaily 按 (date,channel) 幂等，重跑只更新主行）。
     @Scheduled(
@@ -65,8 +80,8 @@ public class ReconciliationScheduler {
             taskService.finish(RECONCILIATION, "SKIPPED", summary, start);
             return;
         }
+        LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
         try {
-            LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
             var dto = reconciliationService.runDaily(null, yesterday, "WECHAT");
             summary = "对账 " + yesterday + " 完成，匹配 " + dto.matchedCount()
                     + " 笔，未匹配 " + dto.unmatchedCount() + " 笔，状态 " + dto.status();
@@ -77,6 +92,28 @@ public class ReconciliationScheduler {
             failed = true;
             summary = "对账失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             log.error("scheduled reconciliation failed", e);
+        }
+        // 支付宝独立 try/catch：微信那条已先跑完并各自落库，支付宝失败不得回滚或跳过微信侧后续步骤；
+        // 失败只写进 summary + 置整体 failed，未配置/未启用则跳过（不抛异常把任务打成 FAILED）。
+        try {
+            if (properties.mockEnabled()) {
+                // 2026-12-12 用户拍板加门：mock 模式下 MockPlatformBillProvider 对**任意渠道**都返回
+                // 聚合 mock 账单，跑 ALIPAY 会产出假差异污染对账台账。
+                summary += "；支付宝对账跳过：reconciliation mock 模式（mock-enabled=true）";
+                log.warn("scheduled alipay reconciliation skipped: reconciliation mock enabled");
+            } else if (!alipayReconAvailable()) {
+                summary += "；支付宝对账跳过：渠道未启用或证书/密钥未配置（aicabinet.alipay.* 不完整）";
+                log.warn("scheduled alipay reconciliation skipped: alipay not configured");
+            } else {
+                var alipayDto = reconciliationService.runDaily(null, yesterday, "ALIPAY");
+                summary += "；支付宝对账 " + yesterday + " 完成，匹配 " + alipayDto.matchedCount()
+                        + " 笔，未匹配 " + alipayDto.unmatchedCount() + " 笔，状态 " + alipayDto.status();
+            }
+        } catch (Exception e) {
+            failed = true;
+            summary += "；支付宝对账失败："
+                    + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            log.error("scheduled alipay reconciliation failed", e);
         }
         try {
             int advanced = weChatRefundReconciler.advanceProcessingRefunds();
@@ -89,6 +126,14 @@ public class ReconciliationScheduler {
             log.error("scheduled refund advancement failed", e);
         }
         taskService.finish(RECONCILIATION, failed ? "FAILED" : "SUCCESS", summary, start);
+    }
+
+    /**
+     * 支付宝是否可跑日级对账：与 {@code AlipayPlatformBillProvider} 同款判据
+     * （未配置时 provider 会抛 IllegalStateException，这里前置拦成「跳过 + 写明」，不把任务打成 FAILED）。
+     */
+    private boolean alipayReconAvailable() {
+        return alipayProperties != null && alipayProperties.isConfigured();
     }
 
     /**

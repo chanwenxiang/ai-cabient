@@ -165,6 +165,24 @@ class DeviceCommandTrackerTest {
         }
     }
 
+    /**
+     * P3：commandId 是设备可控串且会被原样拼进 Redis key（未知 commandId 的 ACK 也会 HSET+EXPIRE），
+     * 不合白名单的 ACK 必须丢弃且不碰 Redis。
+     */
+    @Test
+    void recordAck_unsafeCommandId_droppedWithoutTouchingRedis() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), redis, null, false);
+        try {
+            assertFalse(tracker.recordAck("c".repeat(65), true, "CAB-001"), "超长 commandId 应被丢弃");
+            assertFalse(tracker.recordAck("cmd:bad/../x", true, "CAB-001"), "含非法字符应被丢弃");
+            org.mockito.Mockito.verifyNoInteractions(redis);
+        } finally {
+            tracker.stop();
+        }
+    }
+
     /** H54：无 sessionId 的命令（SET_TARGET_TEMP 等）超时不回调 trade。 */
     @Test
     void nonSessionCommandTimeout_doesNotNotifyTrade() throws Exception {

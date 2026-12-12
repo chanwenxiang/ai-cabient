@@ -1444,6 +1444,10 @@ public class MerchantWithdrawService {
      * <p>⚠️ 三维度都基于 {@code createdAt 当日 + 非终态单}统计，与
      * {@link com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper} 内各查询口径一致；
      * 打款失败置 FAILED 会<b>释放额度</b>（商户可重新申请），与商户维度日限额口径一致。
+     *
+     * <p>🔴 <b>「单通道当日总额」维度必须加平台级短锁</b>：单商户钱包锁串行不了两个商户，
+     * 两个商户并发申请时都读到旧额度各自放行 ⇒ 合计可超渠道日额度（渠道拒单 → PAYING→FAILED→解冻）。
+     * 锁 key = 渠道+日期，持有到申请落库事务提交/回滚之后才释放（见 {@link #assertChannelDailyTotalUnderLock}）。
      */
     private void validateChannelLimits(PayoutAccount payeeAccount, long amountCents, Instant dayStart) {
         if (payeeAccount == null || payeeAccount.getChannel() == null) {
@@ -1476,12 +1480,8 @@ public class MerchantWithdrawService {
         if (limits.hasDailyTotalLimit()) {
             // 2026-12-09 复审 #1：必须走联合方法（商户单 + 线长单）。
             // 微信 ¥5 万/日 限的是整个商户号共享池，只查商户表等于把池子算小一半。
-            long channelUsed = payoutAccountService.sumPaidAmountByChannelSince(payeeAccount.getChannel(), dayStart);
-            if (channelUsed + amountCents > limits.dailyTotalCents()) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
-                        channel.channel() + " 今日额度已用尽（已用 " + yuan(channelUsed) + " 元 / 上限 "
-                                + yuan(limits.dailyTotalCents()) + " 元），请明日再试或改用其它通道");
-            }
+            assertChannelDailyTotalUnderLock(channel, payeeAccount.getChannel(), amountCents, dayStart,
+                    limits);
         }
     }
 
@@ -1726,6 +1726,52 @@ public class MerchantWithdrawService {
 
     static String merchantWalletLockKey(String merchantId) {
         return "merchant:wallet:" + merchantId;
+    }
+
+    /**
+     * 单通道当日总额校验（跨商户共享池）：读额度与落单之间持有平台级「渠道+日期」短锁。
+     *
+     * <p>🔴 锁顺序：商户钱包锁（外，{@link #runWithMerchantWalletLock}）→ 渠道日锁（内）；
+     * 本锁内不再取其它分布式锁，故不会反序死锁。解锁挂 {@code afterCompletion}（R21-3 同款，
+     * 对齐 {@code InventoryService.runWithDeviceLock}）⇒ 锁的持有区间 ⊇ 申请落库事务区间，
+     * 否则后一个商户会在「已解锁、未提交」窗口里读到旧额度；无事务（直调）时本方法返回前释放。</p>
+     */
+    private void assertChannelDailyTotalUnderLock(PayoutChannel channel, String payChannel, long amountCents,
+                                                 Instant dayStart, PayoutChannelLimits limits) {
+        String key = channelDayLockKey(payChannel, dayStart);
+        // 租约 30s（申请落库事务远小于此，实例宕机可自愈）；最多等 2s，拿不到就 409 让商户稍后重试。
+        if (!distributedLockService.tryLock(key, 30, 2)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "渠道额度校验繁忙，请稍后重试");
+        }
+        boolean deferred = false;
+        try {
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCompletion(int status) {
+                                distributedLockService.unlock(key);
+                            }
+                        });
+                deferred = true;
+            }
+            long channelUsed = payoutAccountService.sumPaidAmountByChannelSince(payChannel, dayStart);
+            if (channelUsed + amountCents > limits.dailyTotalCents()) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                        channel.channel() + " 今日额度已用尽（已用 " + yuan(channelUsed) + " 元 / 上限 "
+                                + yuan(limits.dailyTotalCents()) + " 元），请明日再试或改用其它通道");
+            }
+        } finally {
+            if (!deferred) {
+                distributedLockService.unlock(key);
+            }
+        }
+    }
+
+    /** 渠道日锁 key：渠道 + 统计日（跨商户共享；日期与额度统计口径 dayStart 同源）。 */
+    static String channelDayLockKey(String channel, Instant dayStart) {
+        return "withdraw:channel-day:" + channel.trim().toUpperCase(Locale.ROOT) + ":"
+                + DateTimeFormatter.BASIC_ISO_DATE.format(LocalDate.ofInstant(dayStart, ZONE));
     }
 
     private <T> T runWithMerchantWalletLock(String merchantId, java.util.function.Supplier<T> action) {

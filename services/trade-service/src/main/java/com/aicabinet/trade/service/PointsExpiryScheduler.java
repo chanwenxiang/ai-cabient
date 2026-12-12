@@ -51,8 +51,18 @@ public class PointsExpiryScheduler {
         this.taskService = taskService;
     }
 
+    /**
+     * R19-9 同族（2026-12-12）：**故意不加方法级 {@code @Transactional}**。
+     *
+     * <p>旧实现 scan 带事务、remind 也带事务（经 self 代理 REQUIRED 加入同一事务），而
+     * {@code notificationService.notifyConsumer} 内部的 {@code persistInAppLog} 也是 REQUIRED：
+     * 单条通知落库抛错就把共享事务标成 rollback-only，remind 的 catch 又把它吞掉，
+     * {@code finish(SUCCESS)} 以 REQUIRES_NEW 先提交 ⇒ 外层提交再抛 UnexpectedRollbackException：
+     * 整批提醒标记与积分过期结转一次性回滚，运营台却记 SUCCESS，每 6 小时重演。
+     * 现在 scan/remind 都不开事务：每条通知落库自成短事务，单条失败只影响单条。
+     * {@link #expire()} 仍保留自己的事务（{@code findByIdForUpdate} 行锁不能丢）。
+     */
     @Scheduled(cron = "0 5 0,6,12,18 * * *", zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
-    @Transactional
     public void scan() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(POINTS_EXPIRY, 600)) {
@@ -78,8 +88,13 @@ public class PointsExpiryScheduler {
         }
     }
 
-    /** 到期前 remindDays 提醒一次，返回提醒的用户数。 */
-    @Transactional
+    /**
+     * 到期前 remindDays 提醒一次，返回提醒的用户数。
+     *
+     * <p>刻意不带事务（同 {@link #scan()} 的成因）：本方法若开事务，单条通知落库失败就会把
+     * 整批标成 rollback-only，catch 吞掉后提交处抛 UnexpectedRollbackException ⇒ 整批提醒标记回滚。
+     * 不开事务时每条通知落库、每行 remindedAt 各自提交，单条失败只影响单条。
+     */
     public int remind(int remindDays) {
         Instant now = Instant.now();
         Instant end = now.plus(remindDays, ChronoUnit.DAYS);

@@ -134,6 +134,13 @@ public class WarehouseMonthlyCloseSheetService {
         if (!WarehouseMonthlyCloseSheet.STATUS_DRAFT.equals(sheet.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该月结单已审批，不可重复审批");
         }
+        // 🔴 V564（与盘点 P1-29/V549 同口径）：审批必须换人——否则同一账号可走完
+        //   生成→改数→审批→索赔全程，差异金额定案后不可逆，事后没有第二人痕迹可查。
+        //   存量单 generated_by 为 NULL（历史未留痕）⇒ 放行：拒绝反而把老单永远卡在 DRAFT。
+        if (sheet.getGeneratedBy() != null && sheet.getGeneratedBy().equals(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "月结单审批需第二人复核：本单由你生成，不能由你审批（差异金额定案后不可逆）");
+        }
         sheet.setStatus(WarehouseMonthlyCloseSheet.STATUS_APPROVED);
         sheet.setApprovedBy(operatorId);
         sheet.setApprovedByName(operatorDisplayName(operatorId));
@@ -410,10 +417,37 @@ public class WarehouseMonthlyCloseSheetService {
         return new com.aicabinet.common.dto.PageResult<>(items, page, size, p.getTotal());
     }
 
+    /**
+     * 分页列表（按仓集合下推）。{@code warehouseIds=null} = 不限；空集 = 零范围，直接空页不查库。
+     *
+     * <p>2026-12-12：域受限账号的「全部仓库」按范围下推（与 listWarehousesPage 同源），
+     * 不再用「空仓号即 403」——财务/补货员本来就要看自己管的全部仓。
+     */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheetsInScope(
+            java.util.Collection<String> warehouseIds, int page, int size) {
+        if (warehouseIds != null && warehouseIds.isEmpty()) {
+            return new com.aicabinet.common.dto.PageResult<>(List.of(), page, size, 0L);
+        }
+        Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
+                new Page<>(Math.max(page, 0) + 1L, Math.min(Math.max(size, 1), 100)),
+                Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
+                        .in(warehouseIds != null, WarehouseMonthlyCloseSheet::getWarehouseId, warehouseIds)
+                        .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId));
+        List<WarehouseCloseSheetDto> items = p.getRecords().stream().map(s -> toDto(s, false)).toList();
+        return new com.aicabinet.common.dto.PageResult<>(items, page, size, p.getTotal());
+    }
+
     /** 单据详情（含行）。 */
     @Transactional(readOnly = true)
     public WarehouseCloseSheetDto getSheet(Long closeId) {
         return toDto(requireSheet(closeId), true);
+    }
+
+    /** 按单号取归属仓号（Controller 范围闸用；不载行，越权单据 404）。 */
+    @Transactional(readOnly = true)
+    public String sheetWarehouseId(Long closeId) {
+        return requireSheet(closeId).getWarehouseId();
     }
 
     /**
@@ -463,12 +497,17 @@ public class WarehouseMonthlyCloseSheetService {
     // ── 组装 ─────────────────────────────────────────────────────────────────
 
     private WarehouseCloseSheetDto insertSheet(Long operatorId, WarehouseMonthlyCloseDto computed) {
+        // CONCURRENCY: 调用方 generateSheet 已按 (仓库, 月份) 取事务级 advisory lock（lockWarehouseMonth），
+        // doGenerateSheet 再 findByWarehouseMonthForUpdate 复核旧单；本方法只在该临界区内 INSERT 新单。
         WarehouseMonthlyCloseSheet sheet = new WarehouseMonthlyCloseSheet();
         sheet.setWarehouseId(computed.warehouseId());
         sheet.setYearMonth(computed.yearMonth());
         sheet.setStatus(WarehouseMonthlyCloseSheet.STATUS_DRAFT);
         sheet.setOpeningSource(computed.openingSource() == null
                 ? WarehouseMonthlyCloseSheet.OPENING_BOOK : computed.openingSource());
+        // V564：生成人留痕（审批换人校验的判据来源；自动任务 operatorId=0 显示名走「系统」）
+        sheet.setGeneratedBy(operatorId);
+        sheet.setGeneratedByName(operatorDisplayName(operatorId));
         sheetMapper.insert(sheet);
 
         int lossQty = 0;

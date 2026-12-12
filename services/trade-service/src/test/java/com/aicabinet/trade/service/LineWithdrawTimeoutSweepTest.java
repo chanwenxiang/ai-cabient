@@ -149,6 +149,69 @@ class LineWithdrawTimeoutSweepTest {
         verify(lineWalletService, never()).releaseFrozen(anyLong(), anyLong(), anyString(), anyString(), anyString());
     }
 
+    /**
+     * 2026-12-12 回归：查单收口落 PAID 必须登记平台资金池流出。
+     * 早前登记只在 finalizePayout（立即打款入口），而查单收口直调 finalizeFromChannel ⇒ 漏记
+     * （单据 PAID、钱包已扣、platform_fund_flow 无行 ⇒ 备付虚高且恒等式查不出）。
+     */
+    @Test
+    void failStalePayingWithdraws_alipayQuerySuccess_recordsPlatformFundPayout() {
+        PlatformFundService platformFundService = mock(PlatformFundService.class);
+        service.setPlatformFundService(platformFundService);
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenReturn(Optional.of(
+                new PayoutChannel.BillState("SUCCESS", true, false, "ALIPAY-ORDER-57", "到账")));
+
+        assertEquals(1, service.failStalePayingWithdraws());
+
+        verify(platformFundService, org.mockito.Mockito.times(1))
+                .recordLinePayoutQuietly(eq("ALIPAY"), eq(10_000L), eq(57L));
+    }
+
+    /** 失败收口不得登记资金池流出（只有真出款才记）。 */
+    @Test
+    void failStalePayingWithdraws_alipayQueryFailed_doesNotRecordPlatformFundPayout() {
+        PlatformFundService platformFundService = mock(PlatformFundService.class);
+        service.setPlatformFundService(platformFundService);
+        LineWithdrawRequest stale = alipayPaying();
+        PayoutChannel channel = mock(PayoutChannel.class);
+        when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(List.of(stale));
+        when(withdrawMapper.findById(57L)).thenReturn(Optional.of(stale));
+        when(payoutChannelRegistry.find("ALIPAY")).thenReturn(Optional.of(channel));
+        when(channel.queryBill("LW:57")).thenReturn(Optional.of(
+                new PayoutChannel.BillState("FAIL", false, true, "ALIPAY-ORDER-57", "FAIL")));
+
+        assertEquals(1, service.failStalePayingWithdraws());
+
+        verify(platformFundService, never())
+                .recordLinePayoutQuietly(anyString(), anyLong(), anyLong());
+    }
+
+    /** 立即打款入口登记且只登记一次（登记已下沉到终态汇聚点，不得双记）。 */
+    @Test
+    void finalizePayout_success_recordsPlatformFundPayoutOnce() {
+        PlatformFundService platformFundService = mock(PlatformFundService.class);
+        service.setPlatformFundService(platformFundService);
+        LineWithdrawRequest request = new LineWithdrawRequest();
+        request.setRequestId(59L);
+        request.setManagerId(8L);
+        request.setAmountCents(10_000L);
+        request.setFeeCents(100L);
+        request.setStatus("PAYING");
+        when(withdrawMapper.findById(59L)).thenReturn(Optional.of(request));
+
+        service.finalizePayout(59L,
+                new LineWithdrawPayoutService.PayoutResult(true, "WECHAT", "WX-59", "到账"));
+
+        // 净额 = 金额 − 手续费
+        verify(platformFundService, org.mockito.Mockito.times(1))
+                .recordLinePayoutQuietly(eq("WECHAT"), eq(9_900L), eq(59L));
+    }
+
     @Test
     void failStalePayingWithdraws_alipayQueryFailed_releasesOnce() {
         LineWithdrawRequest stale = alipayPaying();

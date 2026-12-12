@@ -136,8 +136,34 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
             if (!authorize(session, identifier, false)) {
                 return;
             }
+            registerIfMissing(session, identifier);
             handleAuthorizedTextMessage(session, message, identifier);
         }
+    }
+
+    /**
+     * 补登记（2026-12-12）：建连时若 trade 不可用，{@code authorize} 的「依赖不可用」分支按 P1-13
+     * 保持连接、返回 false ⇒ {@code afterConnectionEstablished} 直接 return，**连接保留但不登记**。
+     * 此后心跳复核通过也不补登记 ⇒ 网关 {@code isOnline} 恒 false、开门恒 503，而 trade 侧已显示在线，
+     * 设备有 PONG 无重连动机，可长期卡住。这里在心跳复核通过后补登记 + 上报在线。
+     */
+    private void registerIfMissing(WebSocketSession session, String identifier) {
+        if (session.equals(sessions.get(identifier))) {
+            return;
+        }
+        WebSocketSession prev = sessions.put(identifier, session);
+        if (prev != null && prev.isOpen() && !prev.getId().equals(session.getId())) {
+            log.info("jiangyi ws late register replacing stale session identifier={} prevSession={}",
+                    identifier, prev.getId());
+            try {
+                prev.close(CloseStatus.POLICY_VIOLATION);
+            } catch (IOException e) {
+                log.debug("jiangyi ws stale session close failed identifier={}", identifier, e);
+            }
+        }
+        log.info("jiangyi ws late registered identifier={} session={} onlineDevices={}",
+                identifier, session.getId(), sessions.size());
+        reportOnline(identifier, attrDeviceId(session));
     }
 
     private void handleAuthorizedTextMessage(WebSocketSession session, TextMessage message,

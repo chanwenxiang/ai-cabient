@@ -227,4 +227,45 @@ class WeChatRefundReconcilerTest {
         verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_ABNORMAL_LEGACY_LOCAL_REVIEW"), anyString(),
                 eq("opId=OP-1 outRefundNo=12345678901234567890 存量本地已退，须人工核对券/分账/订单冲正"));
     }
+
+    @Test
+    void processingThenClosed_marksFailedAndAlerts() {
+        // 2026-12-12：CLOSED（退款单已关闭，钱没退）此前落兜底 else，只改 reason、永不落终态、
+        // 每分钟重扫还计数「查单推进 1 笔」⇒ 退款永久悬挂且看起来在推进。
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("ORDER-1", op.getGatewayTradeNo()))
+                .thenReturn(new ObjectMapper().valueToTree(Map.of("status", "CLOSED")));
+        when(paymentOperationMapper.finishProcessingRefund(
+                op.getOperationId(), op.getReason(), "退款 [refund:CLOSED]", "REFUND_FAILED"))
+                .thenReturn(1);
+
+        assertEquals(1, reconciler.advanceProcessingRefunds());
+
+        verify(orderPaymentService, never()).confirmProcessingOrderRefund(any());
+        verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_CLOSED"), anyString(),
+                eq("opId=OP-1 outRefundNo=12345678901234567890 渠道已关闭该退款单，不会再退； 本地未记已退"));
+    }
+
+    @Test
+    void unhandledChannelStatus_doesNotFakeProgressAndReportsException() {
+        // 未覆盖组合：不得再「每分钟假装推进」，只报去重异常卡点，绝不动资金状态。
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        op.setReason("退款 [refund:CLOSED]");   // 已标记过 ⇒ nextReason 不变 ⇒ 不写库、不计数
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("ORDER-1", op.getGatewayTradeNo()))
+                .thenReturn(new ObjectMapper().valueToTree(Map.of("status", "WEIRD_NEW_STATUS")));
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                reconciler, "opsExceptionService", opsExceptionService);
+
+        assertEquals(0, reconciler.advanceProcessingRefunds());
+
+        verify(paymentOperationMapper, never()).updateById(any());
+        verify(paymentOperationMapper, never()).finishProcessingRefund(anyString(), anyString(), anyString(), anyString());
+        verify(opsAlertDispatcher, never()).send(anyString(), anyString(), anyString());
+        verify(opsExceptionService).report(eq("WECHAT_REFUND_CHANNEL_STATUS_UNHANDLED"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("OP-1"), anyString(), anyString());
+    }
 }

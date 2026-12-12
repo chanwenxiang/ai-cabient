@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -13,6 +14,15 @@ import java.io.ByteArrayOutputStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AlipayBillCsvParserTest {
+
+    /**
+     * 支付宝交易账单（业务明细）官方表头 25 列——含「退款批次号/请求号」（退款行的区分维度）。
+     * 解析器按表头名映射列位，不依赖固定列序。
+     */
+    private static final String OFFICIAL_HEADER =
+            "支付宝交易号,商户订单号,业务类型,商品名称,创建时间,完成时间,门店编号,门店名称,操作员,终端号,对方账户,"
+                    + "订单金额（元）,商家实收（元）,支付宝红包（元）,集分宝（元）,支付宝优惠（元）,商家优惠（元）,"
+                    + "券核销金额（元）,券名称,商家红包消费金额（元）,卡消费金额（元）,退款批次号/请求号,服务费（元）,分润（元）,备注";
 
     @Test
     void parseCsv_extractsAlipayTradeLines() throws Exception {
@@ -101,5 +111,95 @@ class AlipayBillCsvParserTest {
             zos.closeEntry();
         }
         return baos.toByteArray();
+    }
+
+    /**
+     * 退款行：填 {@code platformRefundNo}（支付宝「退款批次号/请求号」），金额符号为负；
+     * 支付行退款单号必须为 null（唯一键 (recon_id, platform_trade_no, COALESCE(refund_no,'')) 的区分维度）。
+     */
+    @Test
+    void parseCsv_refundLine_carriesRefundNoAndNegativeAmount() {
+        String[] pay = new String[25];
+        Arrays.fill(pay, "");
+        pay[0] = "2024011522001234567890";
+        pay[1] = "ORD-ALIPAY-1";
+        pay[2] = "交易";
+        pay[3] = "汽水";
+        pay[4] = "2024-01-15 10:00:00";
+        pay[5] = "2024-01-15 10:00:01";
+        pay[11] = "3.50";
+        pay[12] = "3.50";
+
+        String[] refund = new String[25];
+        Arrays.fill(refund, "");
+        // 退款行沿用原支付单号（撞键根因），靠退款单号区分
+        refund[0] = "2024011522001234567890";
+        refund[1] = "ORD-ALIPAY-1";
+        refund[2] = "退款";
+        refund[3] = "汽水";
+        refund[4] = "2024-01-15 12:00:00";
+        refund[5] = "2024-01-15 12:00:01";
+        refund[11] = "2.00";
+        refund[12] = "2.00";
+        refund[21] = "R202401150001";
+
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", pay) + "\n" + String.join(",", refund);
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(2, lines.size());
+        assertEquals(350, lines.get(0).amountCents());
+        assertNull(lines.get(0).platformRefundNo(), "支付行不得带退款单号");
+        assertEquals(-200, lines.get(1).amountCents());
+        assertEquals("R202401150001", lines.get(1).platformRefundNo());
+    }
+
+    /** 自由文本（商品名称/备注）含逗号且带引号：金额列仍须读对（朴素切分会读错列 ⇒ 假差异/假平账）。 */
+    @Test
+    void parseCsv_quotedFreeTextWithComma_keepsAmountColumn() {
+        String[] row = new String[25];
+        Arrays.fill(row, "");
+        row[0] = "2024011522001234567890";
+        row[1] = "ORD-ALIPAY-QUOTED";
+        row[2] = "交易";
+        row[3] = "\"汽水,大瓶\"";
+        row[4] = "2024-01-15 10:00:00";
+        row[5] = "2024-01-15 10:00:01";
+        row[11] = "3.50";
+        row[12] = "3.50";
+        row[24] = "\"备注,含逗号\"";
+
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", row);
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals("ORD-ALIPAY-QUOTED", lines.get(0).merchantOrderNo());
+        assertEquals(350, lines.get(0).amountCents());
+    }
+
+    /** 列数与表头不符（自由文本逗号未加引号）：整行 WARN + 计数，不产出错位金额，同账单其它行不受影响。 */
+    @Test
+    void parseCsv_columnCountMismatch_skipsRowWithoutMisalignedAmount() {
+        String[] good = new String[25];
+        Arrays.fill(good, "");
+        good[0] = "2024011522001234567890";
+        good[1] = "ORD-ALIPAY-OK";
+        good[2] = "交易";
+        good[3] = "汽水";
+        good[4] = "2024-01-15 10:00:00";
+        good[5] = "2024-01-15 10:00:01";
+        good[11] = "3.50";
+        good[12] = "3.50";
+        String goodRow = String.join(",", good);
+        String badRow = goodRow.replace("ORD-ALIPAY-OK", "ORD-ALIPAY-BAD").replace("汽水", "汽水,大瓶");
+
+        String csv = OFFICIAL_HEADER + "\n" + goodRow + "\n" + badRow;
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size(), "列数不符的行必须整行丢弃，不得产出错位金额");
+        assertEquals("ORD-ALIPAY-OK", lines.get(0).merchantOrderNo());
+        assertEquals(350, lines.get(0).amountCents());
     }
 }

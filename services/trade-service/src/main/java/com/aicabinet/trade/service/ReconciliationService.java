@@ -322,6 +322,7 @@ public class ReconciliationService {
             entity.setReconId(recon.getReconId());
             entity.setChannel(channel);
             entity.setPlatformTradeNo(line.platformTradeNo());
+            entity.setPlatformRefundNo(line.platformRefundNo());
             entity.setMerchantOrderNo(line.merchantOrderNo());
             entity.setAmountCents(line.amountCents());
             entity.setFeeCents(line.feeCents());

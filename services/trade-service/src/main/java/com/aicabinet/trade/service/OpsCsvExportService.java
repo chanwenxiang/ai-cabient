@@ -47,9 +47,14 @@ public class OpsCsvExportService {
      *
      * <p>R23X C43 同族：导出面此前压根不看范围——域受限账号一次拿走**全平台** 5000 条事件，
      * 比列表泄漏更严重（不翻页、不计数、直接落盘）。导出口的范围判据必须与列表同源。
+     *
+     * <p>审计 2026-12 §11（权限缺陷 #4）：导出此前只查 {@code ops:risk:export}——单授导出码
+     * （没有列表码）的角色可绕过 {@code ops:risk:list} 导出全平台事件。导出是列表的超集，
+     * 两个码必须同时具备（PermissionService 无 requireAll，故两次 requirePermission）。
      */
     public byte[] exportRiskEventsCsv(Long operatorId) {
         permissionService.requirePermission(operatorId, "ops:risk:export");
+        permissionService.requirePermission(operatorId, "ops:risk:list");
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(operatorId, null);
         var page = riskEventRepository.findAllByOrderByCreatedAtDesc(
                 deviceIds, PageRequest.of(0, 5000));
@@ -66,8 +71,10 @@ public class OpsCsvExportService {
         return bytes(sb);
     }
 
+    /** 黑名单导出：同 {@link #exportRiskEventsCsv}——导出码 + 列表码（{@code ops:risk:blacklist}）二者必须同时具备。 */
     public byte[] exportBlacklistCsv(Long operatorId) {
         permissionService.requirePermission(operatorId, "ops:risk:export");
+        permissionService.requirePermission(operatorId, "ops:risk:blacklist");
         StringBuilder sb = new StringBuilder("userId,reason,source,expiresAt,createdAt\n");
         for (UserBlacklist b : blacklistRepository.findAll()) {
             sb.append(b.getUserId()).append(',')

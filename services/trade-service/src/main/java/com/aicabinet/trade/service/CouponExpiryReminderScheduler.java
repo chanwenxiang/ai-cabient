@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -33,7 +32,7 @@ public class CouponExpiryReminderScheduler {
     private final UserCouponMapper couponRepository;
     private final CouponDefinitionMapper definitionRepository;
     private final NotificationService notificationService;
-        /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
+        /** 经 Spring 代理调用本类方法（remind 已刻意不带事务，保留注入以免改动构造签名）。 */
     private final CouponExpiryReminderScheduler self;
     private final ScheduledTaskService taskService;
 
@@ -49,8 +48,15 @@ public class CouponExpiryReminderScheduler {
         this.taskService = taskService;
     }
 
+    /**
+     * R19-9 同族（2026-12-12）：**故意不加方法级 {@code @Transactional}**。
+     *
+     * <p>旧实现 scan/remind 都带事务，而 {@code notifyConsumer} 内部的 {@code persistInAppLog}
+     * 是 REQUIRED：单条通知落库抛错即把共享事务标 rollback-only，remind 的 catch 吞掉后
+     * {@code finish(SUCCESS)} 以 REQUIRES_NEW 先提交，外层提交再抛 UnexpectedRollbackException
+     * ⇒ 整批提醒标记回滚而运营台记 SUCCESS。现在两处都不开事务，单条失败只影响单条。
+     */
     @Scheduled(cron = "0 5 0,6,12,18 * * *", zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
-    @Transactional
     public void scan() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(COUPON_EXPIRY_REMIND, 600)) {
@@ -75,7 +81,7 @@ public class CouponExpiryReminderScheduler {
         }
     }
 
-    @Transactional
+    /** 刻意不带事务（成因同 {@link #scan()}）：单条通知落库失败不得把整批提醒标记拖进回滚。 */
     public int remind(int remindDays) {
         Instant now = Instant.now();
         Instant end = now.plus(remindDays, ChronoUnit.DAYS);

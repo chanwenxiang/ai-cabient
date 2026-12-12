@@ -188,6 +188,24 @@ class WarehouseMonthlyCloseSheetServiceTest {
             verify(sheetMapper).deleteById(7L);
             verify(sheetMapper).insert(any());
         }
+
+        /** V564：生成人留痕——approve 的「换人」判据只能来自这一列。 */
+        @Test
+        void shouldRecordGeneratorOnInsert() {
+            when(closeCalculator.closeSheet("WH-1", "2026-10")).thenReturn(computed("2026-10"));
+            when(sheetMapper.insert(any())).thenReturn(1);
+            com.aicabinet.trade.domain.UserInfo generator = new com.aicabinet.trade.domain.UserInfo();
+            generator.setName("财务小李");
+            when(userInfoMapper.findById(1L)).thenReturn(Optional.of(generator));
+
+            service.generateSheet(1L, "WH-1", "2026-10");
+
+            ArgumentCaptor<WarehouseMonthlyCloseSheet> captor =
+                    ArgumentCaptor.forClass(WarehouseMonthlyCloseSheet.class);
+            verify(sheetMapper).insert(captor.capture());
+            assertEquals(1L, captor.getValue().getGeneratedBy().longValue());
+            assertEquals("财务小李", captor.getValue().getGeneratedByName());
+        }
     }
 
     @Nested
@@ -218,6 +236,48 @@ class WarehouseMonthlyCloseSheetServiceTest {
             ResponseStatusException e = assertThrows(ResponseStatusException.class,
                     () -> service.approve(1L, 11L));
             assertEquals(409, e.getStatusCode().value());
+        }
+
+        /** V564：自生成自审批必须被挡（否则同一账号可走完 生成→改数→审批→索赔）。 */
+        @Test
+        void shouldRejectApproveByGenerator() {
+            WarehouseMonthlyCloseSheet draft = draftSheet(11L);
+            draft.setGeneratedBy(1L);
+            when(sheetMapper.selectById(11L)).thenReturn(draft);
+
+            ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                    () -> service.approve(1L, 11L));
+            assertEquals(403, e.getStatusCode().value(), "审批必须换人（差异金额定案后不可逆）");
+            verify(sheetMapper, never()).updateById(any());
+        }
+
+        /** 换人审批照常放行。 */
+        @Test
+        void shouldAllowApproveBySecondPerson() {
+            WarehouseMonthlyCloseSheet draft = draftSheet(11L);
+            draft.setGeneratedBy(2L);
+            when(sheetMapper.selectById(11L)).thenReturn(draft);
+            com.aicabinet.trade.domain.UserInfo approver = new com.aicabinet.trade.domain.UserInfo();
+            approver.setName("仓库主管");
+            when(userInfoMapper.findById(1L)).thenReturn(Optional.of(approver));
+
+            WarehouseCloseSheetDto dto = service.approve(1L, 11L);
+
+            assertEquals(WarehouseMonthlyCloseSheet.STATUS_APPROVED, dto.status());
+        }
+
+        /** 存量单 generated_by 为 NULL（历史未留痕）⇒ 放行，与盘点 P1-29/V549 同口径。 */
+        @Test
+        void shouldAllowApproveWhenGeneratedByNull() {
+            WarehouseMonthlyCloseSheet draft = draftSheet(11L);
+            draft.setGeneratedBy(null);
+            when(sheetMapper.selectById(11L)).thenReturn(draft);
+            when(userInfoMapper.findById(1L)).thenReturn(Optional.empty());
+
+            WarehouseCloseSheetDto dto = service.approve(1L, 11L);
+
+            assertEquals(WarehouseMonthlyCloseSheet.STATUS_APPROVED, dto.status(),
+                    "老单拒绝会把历史单永远卡在 DRAFT");
         }
     }
 

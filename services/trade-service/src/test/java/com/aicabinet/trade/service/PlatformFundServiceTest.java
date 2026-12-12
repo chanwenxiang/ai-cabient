@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.domain.MerchantWithdrawRequest;
 import com.aicabinet.trade.domain.PlatformFundAccount;
 import com.aicabinet.trade.domain.PlatformFundFlow;
 import com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper;
@@ -400,5 +401,53 @@ class PlatformFundServiceTest {
         // 差异 0.5 元 < 容差 10 元 ⇒ 不告警
         verify(alertDispatcher, never()).trySend(eq(PlatformFundService.ALERT_RECON), anyString(), anyString(), any());
         assertThat(summary).contains("归集核对平");
+    }
+
+    // ── 漏记巡检：已 PAID 但无 PAYOUT 流水（只读，只报卡点）─────────────────
+
+    private MerchantWithdrawRequest paidWithoutFlow(long requestId) {
+        MerchantWithdrawRequest request = new MerchantWithdrawRequest();
+        request.setRequestId(requestId);
+        request.setMerchantId("M-1");
+        request.setPayChannel("WECHAT");
+        request.setAmountCents(100L);
+        request.setStatus("PAID");
+        request.setPaidAt(Instant.parse("2026-10-11T20:10:00Z"));
+        return request;
+    }
+
+    @Test
+    void dailyCheck_paidWithoutPayoutFlow_reportsHighExceptionAndTouchesNothing() {
+        OpsExceptionService opsExceptionService = mock(OpsExceptionService.class);
+        service.setOpsExceptionService(opsExceptionService);
+        when(accountMapper.selectList(null)).thenReturn(List.of());
+        when(withdrawMapper.findByStatusAndPaidAtBetween(eq("PAID"), any(Instant.class), any(Instant.class)))
+                .thenReturn(List.of(paidWithoutFlow(2L)));
+        when(flowMapper.countByRefTypeAndRefId(PlatformFundService.FLOW_REF_MERCHANT_WITHDRAW, "2")).thenReturn(0L);
+
+        String summary = service.runDailyCheck();
+
+        verify(opsExceptionService).report(eq(PlatformFundService.EXCEPTION_PAYOUT_FLOW_MISSING), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), eq("2"),
+                anyString(), contains("platform_fund_flow"));
+        assertThat(summary).contains("无 PAYOUT 流水");
+        // 🔴 只读：绝不补录流水、绝不改余额
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+    }
+
+    @Test
+    void dailyCheck_paidWithPayoutFlow_reportsNothing() {
+        OpsExceptionService opsExceptionService = mock(OpsExceptionService.class);
+        service.setOpsExceptionService(opsExceptionService);
+        when(accountMapper.selectList(null)).thenReturn(List.of());
+        when(withdrawMapper.findByStatusAndPaidAtBetween(eq("PAID"), any(Instant.class), any(Instant.class)))
+                .thenReturn(List.of(paidWithoutFlow(2L)));
+        when(flowMapper.countByRefTypeAndRefId(PlatformFundService.FLOW_REF_MERCHANT_WITHDRAW, "2")).thenReturn(1L);
+
+        service.runDailyCheck();
+
+        verify(opsExceptionService, never()).report(anyString(), anyString(),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), anyString(), anyString(), anyString());
     }
 }

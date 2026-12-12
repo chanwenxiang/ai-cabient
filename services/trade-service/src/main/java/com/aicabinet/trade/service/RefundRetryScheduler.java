@@ -56,7 +56,7 @@ public class RefundRetryScheduler {
         run(REFUND_QUERY, () -> {
             int advanced = weChatRefundReconciler.advanceProcessingRefunds();
             int resumed = refundResumeService == null ? 0 : refundResumeService.resumePendingCompletedRefunds(20);
-            return new Counts(0, advanced, resumed, 0);
+            return new Counts(0, advanced, resumed, 0, alertStaleInitiated());
         });
     }
 
@@ -66,7 +66,7 @@ public class RefundRetryScheduler {
         if (!taskService.tryBegin(REFUND_RETRY, 600)) {
             return;
         }
-        run(REFUND_RETRY, () -> new Counts(closeStaleInitiated(), 0, 0, exhaustOverdue()));
+        run(REFUND_RETRY, () -> new Counts(closeStaleInitiated(), 0, 0, exhaustOverdue(), 0));
     }
 
     private void run(String taskKey, Supplier<Counts> action) {
@@ -76,11 +76,12 @@ public class RefundRetryScheduler {
         try {
             Counts counts = action.get();
             if (counts.closed() <= 0 && counts.advanced() <= 0
-                    && counts.resumed() <= 0 && counts.exhausted() <= 0) {
+                    && counts.resumed() <= 0 && counts.exhausted() <= 0 && counts.alerted() <= 0) {
                 return;
             }
             summary = "退款闭环 重发 " + counts.closed() + " 笔，查单推进 " + counts.advanced()
-                    + " 笔，下游补跑 " + counts.resumed() + " 笔，耗尽转人工 " + counts.exhausted() + " 笔";
+                    + " 笔，下游补跑 " + counts.resumed() + " 笔，耗尽转人工 " + counts.exhausted()
+                    + " 笔，超时未收口告警 " + counts.alerted() + " 笔";
             log.info("refund task={} closed={} advanced={} resumed={} exhausted={}", taskKey,
                     counts.closed(), counts.advanced(), counts.resumed(), counts.exhausted());
         } catch (Exception e) {
@@ -161,5 +162,53 @@ public class RefundRetryScheduler {
         }
     }
 
-    private record Counts(int closed, int advanced, int resumed, int exhausted) {}
+    /** 可选注入：超时未收口的退款痕迹走 ops_exception 去重告警（OPEN 期间不重发）。 */
+    private OpsExceptionService opsExceptionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
+        this.opsExceptionService = opsExceptionService;
+    }
+
+    /**
+     * 只读巡检：{@code REFUND_INITIATED} 超 30 分钟仍无终态 ⇒ 报异常卡点。
+     *
+     * <p>🔴 2026-12-12 审查：{@code refund-retry} 任务按 DC-29（V376）默认停用，而 {@code refund-query}
+     * 的扫描集不含 {@code REFUND_INITIATED} ⇒ 渠道退款超时/进程崩溃留下的痕迹**既不重发也不告警**，
+     * 永久悬挂。这里只补「有人看得见」这一半：**不改任何资金状态、不重发渠道退款**，
+     * 也不把痕迹置失败（置失败仍由 refund-retry 的 exhaustOverdue 负责，需运营台显式开启）。
+     */
+    private int alertStaleInitiated() {
+        Instant deadline = Instant.now().minusSeconds(EXHAUST_AFTER_MINUTES * 60);
+        List<PaymentOperation> stale = paymentOperationMapper.selectList(
+                Wrappers.<PaymentOperation>lambdaQuery()
+                        .eq(PaymentOperation::getStatus, "REFUND_INITIATED")
+                        .lt(PaymentOperation::getCreatedAt, deadline)
+                        .orderByAsc(PaymentOperation::getCreatedAt)
+                        .last("LIMIT 50"));
+        int alerted = 0;
+        for (PaymentOperation trace : stale) {
+            try {
+                if (opsExceptionService == null) {
+                    log.error("refund initiated trace unresolved opId={} orderId={} channel={}",
+                            trace.getOperationId(), trace.getOrderId(), trace.getChannel());
+                    continue;
+                }
+                opsExceptionService.report("REFUND_INITIATED_UNRESOLVED", "HIGH",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                null, null, trace.getOrderId(), trace.getUserId()),
+                        trace.getOperationId(),
+                        "退款痕迹超 30 分钟无终态",
+                        "opId=" + trace.getOperationId() + " 订单=" + trace.getOrderId()
+                                + " 渠道=" + trace.getChannel() + " 金额(分)=" + trace.getAmountCents()
+                                + "；refund-retry 任务默认停用（DC-29），该退款既未重发也未转人工，请人工核对渠道结果");
+                alerted++;
+            } catch (Exception e) {
+                log.warn("refund initiated alert failed opId={}: {}", trace.getOperationId(), e.toString());
+            }
+        }
+        return alerted;
+    }
+
+    private record Counts(int closed, int advanced, int resumed, int exhausted, int alerted) {}
 }

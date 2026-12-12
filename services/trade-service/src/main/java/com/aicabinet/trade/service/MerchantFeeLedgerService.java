@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 商户费用台账查询/结清（V355，架构门禁：Controller 禁直调 Mapper，2026-10-14 下沉）。
@@ -33,13 +34,32 @@ public class MerchantFeeLedgerService {
         this.merchantScopeService = merchantScopeService;
     }
 
-    /** 台账列表（按商户/状态/费用类型过滤）。 */
-    public List<MerchantFeeLedger> list(String merchantId, String status, String feeType) {
-        return feeLedgerMapper.selectList(Wrappers.<MerchantFeeLedger>lambdaQuery()
-                .eq(merchantId != null && !merchantId.isBlank(), MerchantFeeLedger::getMerchantId, merchantId)
+    /**
+     * 台账列表（按商户/状态/费用类型过滤）。
+     *
+     * <p>审计 2026-12 §11（权限缺陷 #3）：此前 list 不收 operatorId、也不做商户范围下推——
+     * 任何持 {@code ops:merchant-withdraw:list} 的域受限账号不传 merchantId 就能读到**全平台**
+     * 商户的费用台账（金额/状态/备注）。判据与 {@link #settle} 同源：
+     * 指名商户走 {@code requireMerchantAccess}（越权即 403，不静默返回空表——空表会让运营
+     * 以为该商户没有费用）；不指名则全局账号不过滤、域受限账号按 allowedMerchantIds 下推。
+     */
+    public List<MerchantFeeLedger> list(Long operatorId, String merchantId, String status, String feeType) {
+        String mid = merchantId == null || merchantId.isBlank() ? null : merchantId.trim();
+        var wrapper = Wrappers.<MerchantFeeLedger>lambdaQuery()
+                .eq(mid != null, MerchantFeeLedger::getMerchantId, mid)
                 .eq(status != null && !status.isBlank(), MerchantFeeLedger::getStatus, status)
                 .eq(feeType != null && !feeType.isBlank(), MerchantFeeLedger::getFeeType, feeType)
-                .orderByDesc(MerchantFeeLedger::getLedgerId));
+                .orderByDesc(MerchantFeeLedger::getLedgerId);
+        if (mid != null) {
+            merchantScopeService.requireMerchantAccess(operatorId, mid);
+        } else if (!merchantScopeService.isGlobalScope(operatorId)) {
+            Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
+            if (allowed.isEmpty()) {
+                return List.of();
+            }
+            wrapper.in(MerchantFeeLedger::getMerchantId, allowed);
+        }
+        return feeLedgerMapper.selectList(wrapper);
     }
 
     /**

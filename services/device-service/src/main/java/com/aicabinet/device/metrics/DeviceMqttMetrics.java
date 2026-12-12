@@ -27,6 +27,8 @@ public class DeviceMqttMetrics {
     private final Counter commandAckUnknown;
     /** §04#20：超过报文大小上限被直接 ACK 丢弃的条数。 */
     private final Counter messagesOversized;
+    /** 键片段（commandId/sessionId/doorState/eventSeq）不合白名单被丢弃的条数（防 64KiB 报文撑爆键空间）。 */
+    private final Counter messagesInvalidKey;
 
     public DeviceMqttMetrics(MeterRegistry registry) {
         this.mqttMessagesIn = registry.counter("device.mqtt.messages.in");
@@ -44,6 +46,7 @@ public class DeviceMqttMetrics {
         this.commandAckTimeout = registry.counter(DEVICE_COMMAND, RESULT, "ack_timeout");
         this.commandAckUnknown = registry.counter(DEVICE_COMMAND, RESULT, "ack_unknown");
         this.messagesOversized = registry.counter("device.mqtt.message", RESULT, "oversized");
+        this.messagesInvalidKey = registry.counter("device.mqtt.message", RESULT, "invalid_key");
     }
 
     public void recordMessageIn() { mqttMessagesIn.increment(); }
@@ -61,4 +64,5 @@ public class DeviceMqttMetrics {
     public void recordCommandAckTimeout() { commandAckTimeout.increment(); }
     public void recordCommandAckUnknown() { commandAckUnknown.increment(); }
     public void recordMessageOversized() { messagesOversized.increment(); }
+    public void recordMessageInvalidKey() { messagesInvalidKey.increment(); }
 }

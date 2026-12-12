@@ -457,6 +457,44 @@ class PaymentServiceTest {
                 "不同退款操作必须各自回补：同键会让第二轮回补被幂等吞掉（扣了不补）");
     }
 
+    /**
+     * 2026-12-12 回归钉：第二轮退款必须拿到<b>独立</b>的渠道流水 op（键带 {@code :A2}）。
+     *
+     * <p>修前：op 键不含轮次 ⇒ 第二轮复用首轮 op ⇒ 回补键（绑 op）与首轮逐字相同
+     * ⇒ {@code doChangeTracked} 幂等命中、不回补 ⇒ 用户被扣两笔只补一笔（真实资损）。
+     */
+    @Test
+    void rechargeRefundIdempotencyKey_round2_getsItsOwnOpKey() {
+        String round1 = PaymentService.rechargeRefundIdempotencyKey("R-OP", 10000, "RF-FULL-R-OP", 1);
+        String round2 = PaymentService.rechargeRefundIdempotencyKey("R-OP", 10000, "RF-FULL-R-OP", 2);
+
+        assertEquals("RECHARGE-REFUND:R-OP:10000:RF-FULL-R-OP", round1,
+                "轮次 1 必须保持旧键形：存量流水与对账侧 rechargeOrderIdFromIdempotency 解析不受影响");
+        assertEquals("RECHARGE-REFUND:R-OP:10000:RF-FULL-R-OP:A2", round2);
+        assertNotEquals(round1, round2, "第二轮换新 op 键 ⇒ 独立 op ⇒ 回补键不同 ⇒ 第二轮才补得回来");
+    }
+
+    /** 2026-12-12：扣款结果必须带回本轮轮次，调用方据此给渠道流水键按轮隔离。 */
+    @Test
+    void debitForRechargeRefund_exposesAttemptForPerRoundOpKey() {
+        RechargeOrder order = paidOrder("R-ATT", 10001L, 10000);
+        UserAccount account = new UserAccount();
+        account.setUserId(10001L);
+        account.setBalanceCents(10000);
+
+        when(rechargeOrderRepository.findByIdForUpdate("R-ATT")).thenReturn(Optional.of(order));
+        when(userAccountRepository.findByIdForUpdate(10001L)).thenReturn(Optional.of(account));
+        when(balanceLedgerService.change(any(), anyInt(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new PaymentOperation());
+
+        assertEquals(1, paymentService.debitForRechargeRefund("R-ATT", "first").attempt());
+        // 首轮扣款行已落库 ⇒ 轮次 1 用尽
+        when(paymentOperationRepository.findByIdempotencyKey(
+                "RECHARGE-REFUND:R-ATT:10000:RF-FULL-R-ATT:A1:DEBIT"))
+                .thenReturn(Optional.of(new PaymentOperation()));
+        assertEquals(2, paymentService.debitForRechargeRefund("R-ATT", "second").attempt());
+    }
+
     /** 已退满（面额 = 已退）⇒ 直接拒绝，不得再发渠道退款。 */
     @Test
     void refundRecharge_alreadyFullyRefunded_rejects() {

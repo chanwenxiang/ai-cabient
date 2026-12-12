@@ -268,10 +268,12 @@ if (!prove && err) {
     /* 无缓存 = 无豁免 */
   }
 }
+let rebuildRan = false;
 const verdict = await resolvePairing({
   err: inertCacheOk ? null : err,
   prove,
   rebuild: async () => {
+    rebuildRan = true;
     console.log(
       '[check-admin-artifact-pairing] 豁免请求：重跑 build-admin.mjs 以证明产物字节不变…'
     );
@@ -295,23 +297,43 @@ if (verdict.red) {
 }
 // INERT 自证通过 ⇒ 把「head + 范围」写入持久缓存（提交入库）：默认模式（无 INERT env）
 // 下后续 run 对同一 head 直接复用结论，不必每次都重建产物。
-if (prove) {
+// 🔴 2026-12-12：只有**真跑过重建**（rebuildRan）才允许写——修前 `if (prove)` 无条件写：
+// err 为空（范围里已带产物 / 根本没有 admin 输入）或缓存已豁免时根本没跑 rebuild，
+// 却把「rebuild verified byte-identical」这个**没做过的结论**写进已跟踪入库的文件，
+// 默认模式读它即可免检放行；且 verifiedAt 每次都变，CI 每跑一次就把仓库改脏。
+// 另：结论（inputs 的 blob sha）没变就不重写，避免无谓 dirty。
+if (prove && rebuildRan) {
   const fs = await import('node:fs');
   const inputs = files.filter((f) => ADMIN_INPUT_PATTERNS.some((re) => re.test(f)));
   const inputShas = {};
   for (const f of inputs) inputShas[f] = await blobSha(f);
-  fs.writeFileSync(
-    INERT_CACHE_FILE,
-    JSON.stringify(
-      {
-        verifiedAt: new Date().toISOString(),
-        inputs: inputShas,
-        note: 'PROVE_INERT rebuild verified byte-identical'
-      },
-      null,
-      2
-    ) + '\n'
-  );
+  let prevInputs = null;
+  try {
+    const prev = JSON.parse(fs.readFileSync(INERT_CACHE_FILE, 'utf8'));
+    prevInputs = prev && prev.inputs ? prev.inputs : null;
+  } catch {
+    /* 无缓存 = 首次写 */
+  }
+  const unchanged =
+    prevInputs &&
+    Object.keys(prevInputs).length === Object.keys(inputShas).length &&
+    Object.keys(inputShas).every((k) => prevInputs[k] === inputShas[k]);
+  if (!unchanged) {
+    fs.writeFileSync(
+      INERT_CACHE_FILE,
+      JSON.stringify(
+        {
+          verifiedAt: new Date().toISOString(),
+          inputs: inputShas,
+          note: 'PROVE_INERT rebuild verified byte-identical',
+          // 取证来源：CI 恒开豁免通道 vs 人工自证，审计时能分清这份结论是谁写的
+          source: process.env.CI ? 'ci' : 'local'
+        },
+        null,
+        2
+      ) + '\n'
+    );
+  }
 }
 const touchedInputs = files.filter((f) => ADMIN_INPUT_PATTERNS.some((re) => re.test(f))).length;
 const touchedArtifacts = files.filter((f) => f.startsWith(ARTIFACT_PREFIX)).length;

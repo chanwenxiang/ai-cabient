@@ -102,14 +102,24 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
         int dataRows = 0;
         int skipped = 0;
         int failed = 0;
+        int columnMismatch = 0;
         for (int i = header.headerIdx() + 1; i < lines.length; i++) {
             String line = lines[i].trim();
             if (line.isEmpty() || line.startsWith("#")) {
                 continue;
             }
             dataRows++;
+            String[] cols = splitCsvLine(line);
+            if (cols.length != header.columnCount()) {
+                // 列数与表头不符 ⇒ 列位已不可信，继续解析只会产出错位金额（假差异/假平账）：
+                // 整行 WARN + 计数，不产出明细行。
+                columnMismatch++;
+                log.warn("skip alipay bill line (column count mismatch): billDate={}, lineNo={}, cols={}, headerCols={}, line={}",
+                        billDate, i + 1, cols.length, header.columnCount(), line);
+                continue;
+            }
             try {
-                PlatformBillLine parsed = parseDataLine(line, header, billDate, i + 1);
+                PlatformBillLine parsed = parseDataLine(line, cols, header, billDate, i + 1);
                 if (parsed == null) {
                     skipped++;
                 } else {
@@ -120,9 +130,9 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
                 log.warn("skip alipay bill line #{}: {}", i + 1, e.toString());
             }
         }
-        if (failed > 0) {
-            log.warn("alipay bill parse finished with failures encoding={} date={} rows={} parsed={} skipped={} failed={}",
-                    encoding, billDate, dataRows, result.size(), skipped, failed);
+        if (failed > 0 || columnMismatch > 0) {
+            log.warn("alipay bill parse finished with failures encoding={} date={} rows={} parsed={} skipped={} failed={} columnMismatch={}",
+                    encoding, billDate, dataRows, result.size(), skipped, failed, columnMismatch);
         } else {
             log.info("alipay bill parsed encoding={} date={} rows={} parsed={} skipped={}",
                     encoding, billDate, dataRows, result.size(), skipped);
@@ -175,7 +185,9 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
         int merchantCol = -1;
         int amountCol = -1;
         int finishCol = -1;
-        String[] headers = line.split(",");
+        int bizTypeCol = -1;
+        int refundNoCol = -1;
+        String[] headers = splitCsvLine(line);
         for (int c = 0; c < headers.length; c++) {
             String h = headers[c].trim();
             if (h.contains("支付宝交易号")) {
@@ -188,36 +200,101 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
                 amountCol = c;
             } else if (h.contains("完成时间")) {
                 finishCol = c;
+            } else if (h.contains("业务类型")) {
+                bizTypeCol = c;
+            } else if (h.contains("退款批次号") || h.contains("退款请求号")) {
+                refundNoCol = c;
             }
         }
         if (merchantCol < 0) {
             return null;
         }
-        return new CsvHeader(headerIdx, platformCol, merchantCol, amountCol, finishCol);
+        return new CsvHeader(headerIdx, platformCol, merchantCol, amountCol, finishCol,
+                bizTypeCol, refundNoCol, headers.length);
     }
 
-private static PlatformBillLine parseDataLine(String line, CsvHeader header, LocalDate billDate, int lineNo) {
-        String[] cols = line.split(",", -1);
-        if (cols.length <= header.merchantCol()) {
-            throw new IllegalArgumentException("列数不足：cols=" + cols.length + " merchantCol="
-                    + header.merchantCol() + " lineNo=" + lineNo);
-        }
+private static PlatformBillLine parseDataLine(String line, String[] cols, CsvHeader header,
+                                              LocalDate billDate, int lineNo) {
         String merchantOrderNo = cols[header.merchantCol()].trim();
         if (merchantOrderNo.isEmpty()) {
             return null;
         }
-        String platformTradeNo = header.platformCol() >= 0 && cols.length > header.platformCol()
+        String platformTradeNo = header.platformCol() >= 0
                 ? cols[header.platformCol()].trim()
                 : merchantOrderNo;
-        long amountCents = parseYuan(header.amountCol() >= 0 && cols.length > header.amountCol()
-                ? cols[header.amountCol()].trim()
-                : "0");
+        long amountCents = parseYuan(header.amountCol() >= 0 ? cols[header.amountCol()].trim() : "0");
         Instant tradeTime = resolveTradeTime(cols, header.finishCol(), billDate, ZONE);
+        // 退款行：账单自带的负号或「业务类型」退款标识任一命中即判退款，金额统一归负（现金流出）。
+        boolean refund = isRefundRow(cols, header, amountCents);
+        if (refund) {
+            amountCents = -Math.abs(amountCents);
+        }
+        String platformRefundNo = parseRefundNo(cols, header, refund);
+        if (refund && platformRefundNo == null) {
+            // 与微信同口径：退款单号是 (recon_id, platform_trade_no, COALESCE(refund_no,'')) 唯一键的区分维度，
+            // 缺失时同笔交易当日退款会撞键整日回滚，必须可见而不是静默。
+            log.warn("alipay refund line without refund no: billDate={}, lineNo={}, platformTradeNo={}, line={}",
+                    billDate, lineNo, platformTradeNo, line);
+        }
         // CB-020③：支付宝账单手续费列未映射（表头动态），置 null 走估算兜底；接入时在此补列位
         return new PlatformBillLine(
                 platformTradeNo, merchantOrderNo, amountCents, tradeTime, "ALIPAY", null,
-                PlatformBillLine.jsonRawDetail(line)
+                PlatformBillLine.jsonRawDetail(line), platformRefundNo
         );
+    }
+
+    /** 退款行判据：金额已是负数，或「业务类型」列含「退款」。 */
+    private static boolean isRefundRow(String[] cols, CsvHeader header, long amountCents) {
+        if (amountCents < 0) {
+            return true;
+        }
+        return header.bizTypeCol() >= 0 && cols[header.bizTypeCol()].contains("退款");
+    }
+
+    /** 退款单号（支付宝「退款批次号/请求号」列）；非退款行归一为 null，与微信口径一致。 */
+    private static String parseRefundNo(String[] cols, CsvHeader header, boolean refund) {
+        if (!refund || header.refundNoCol() < 0) {
+            return null;
+        }
+        String value = cols[header.refundNoCol()].trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    /**
+     * 引号感知切分（RFC4180：字段以引号开头时其内逗号不分隔、{@code ""} 为转义引号）。
+     *
+     * <p>金额列在商品名称/备注等自由文本之后，朴素逗号切分会让含逗号的自由文本把
+     * 金额读错列（假差异/假平账）。自写而非引依赖，保留末尾空列（对齐旧实现）。
+     * 引号只在<b>字段开头</b>才当分隔符——字段中间出现的孤立引号按字面处理，避免把后续列整段吞掉。</p>
+     */
+    private static String[] splitCsvLine(String line) {
+        List<String> values = new ArrayList<>();
+        StringBuilder value = new StringBuilder();
+        boolean quoted = false;
+        boolean fieldStart = true;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"' && fieldStart && !quoted) {
+                quoted = true;
+                fieldStart = false;
+            } else if (ch == '"' && quoted) {
+                if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    value.append('"');
+                    i++;
+                } else {
+                    quoted = false;
+                }
+            } else if (ch == ',' && !quoted) {
+                values.add(value.toString());
+                value.setLength(0);
+                fieldStart = true;
+            } else {
+                value.append(ch);
+                fieldStart = false;
+            }
+        }
+        values.add(value.toString());
+        return values.toArray(new String[0]);
     }
 
     private static Instant resolveTradeTime(String[] cols, int finishCol, LocalDate billDate, ZoneId zone) {
@@ -229,7 +306,8 @@ private static PlatformBillLine parseDataLine(String line, CsvHeader header, Loc
         return tradeTime;
     }
 
-    private record CsvHeader(int headerIdx, int platformCol, int merchantCol, int amountCol, int finishCol) {}
+    private record CsvHeader(int headerIdx, int platformCol, int merchantCol, int amountCol, int finishCol,
+                             int bizTypeCol, int refundNoCol, int columnCount) {}
 
     private static long parseYuan(String yuan) {
         if (yuan == null || yuan.isBlank()) {

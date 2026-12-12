@@ -10,6 +10,8 @@ import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.mapper.OrderSplitReturnLegMapper;
 import com.aicabinet.trade.payment.WeChatProfitSharingService;
 import java.lang.reflect.Method;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -251,6 +253,81 @@ class CompensationTaskSchedulerTest {
                 "processTask 又带上了 @Transactional —— P2-93 回归：内层那些「短事务」会按 REQUIRED "
                         + "加入外层事务，微信查单/提交回退 HTTP 就被包进 DB 事务（持连接跨 HTTP 超时，"
                         + "且已成功的 applyReturnOutcome 会被回滚）。修法见方法上的 javadoc。");
+    }
+
+    /**
+     * 2026-12-12 回归钉：PROCESSING 超阈值 → 被回收回 PENDING（本轮即可重跑）。
+     *
+     * <p>领取后崩溃会让任务永久停在 PROCESSING，findExecutableTasks 只扫 PENDING ⇒ 分账回退永不完成。</p>
+     */
+    @Test
+    void processCompensationTasks_staleProcessing_isRequeuedToPending() {
+        when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
+        CompensationTask stale = pendingReturnTask(11L);
+        stale.setStatus("PROCESSING");
+        stale.setExecutedAt(Instant.now().minus(30, ChronoUnit.MINUTES));
+        when(taskRepository.findStaleProcessing(any())).thenReturn(List.of(stale));
+        when(taskRepository.findExecutableTasks(any())).thenReturn(List.of());
+        when(taskRepository.requeueStaleProcessing(anyLong(), any(), any(), anyString())).thenReturn(1);
+
+        scheduler.processCompensationTasks();
+
+        verify(taskRepository).requeueStaleProcessing(eq(99L), any(), any(), anyString());
+        verify(taskRepository, never()).deadLetterStaleProcessing(anyLong(), any(), any(), anyString());
+    }
+
+    /** 未超阈值（扫描结果为空）⇒ 一条都不动，不得把正在跑的任务抢回来。 */
+    @Test
+    void processCompensationTasks_noStaleRows_reclaimsNothing() {
+        when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
+        when(taskRepository.findStaleProcessing(any())).thenReturn(List.of());
+        when(taskRepository.findExecutableTasks(any())).thenReturn(List.of());
+
+        scheduler.processCompensationTasks();
+
+        verify(taskRepository, never()).requeueStaleProcessing(anyLong(), any(), any(), anyString());
+        verify(taskRepository, never()).deadLetterStaleProcessing(anyLong(), any(), any(), anyString());
+    }
+
+    /** 回收次数用尽 ⇒ 转死信 FAILED + 告警，避免同一条任务无限重放。 */
+    @Test
+    void processCompensationTasks_staleProcessingOverRetryCap_goesDeadLetterWithAlert() {
+        when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
+        CompensationTask stale = pendingReturnTask(11L);
+        stale.setStatus("PROCESSING");
+        stale.setRetryCount(4);
+        stale.setExecutedAt(Instant.now().minus(30, ChronoUnit.MINUTES));
+        OrderSplitReturnLeg leg = openLeg(11L, "PSR-X");
+        OrderRevenueSplit split = pendingSplit();
+        when(taskRepository.findStaleProcessing(any())).thenReturn(List.of(stale));
+        when(taskRepository.findExecutableTasks(any())).thenReturn(List.of());
+        when(taskRepository.deadLetterStaleProcessing(anyLong(), any(), any(), anyString())).thenReturn(1);
+        when(legRepository.selectById(11L)).thenReturn(leg);
+        when(splitRepository.selectById("SPLIT-X")).thenReturn(split);
+        when(legRepository.findOpenBySplitId("SPLIT-X")).thenReturn(List.of(leg));
+
+        scheduler.processCompensationTasks();
+
+        verify(taskRepository).deadLetterStaleProcessing(eq(99L), any(), any(), anyString());
+        verify(taskRepository, never()).requeueStaleProcessing(anyLong(), any(), any(), anyString());
+        verify(profitSharingReturnAlertService).sendCompensationExhausted(eq(stale), eq(split), eq(List.of(leg)));
+    }
+
+    /**
+     * 回收必须是条件 UPDATE（仍是 PROCESSING **且** 领取时刻早于阈值），领取必须写领取时刻。
+     *
+     * <p>表里没有 updated_at 列，回收判据只能落在 claimIfPending 写入的 executed_at 上；
+     * 少了任一谓词就会与正在跑的另一实例打架（把别人的终态复活）。</p>
+     */
+    @Test
+    void staleRecoveryMapper_mustStayConditional() throws Exception {
+        String src = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/com/aicabinet/trade/mapper/CompensationTaskMapper.java"));
+        assertTrue(src.contains(".eq(CompensationTask::getStatus, \"PROCESSING\")")
+                        && src.contains(".lt(CompensationTask::getExecutedAt, claimedBefore)"),
+                "悬挂回收必须同时带 status='PROCESSING' 与 executed_at < 阈值 两个谓词");
+        assertTrue(src.contains(".set(CompensationTask::getExecutedAt, Instant.now())"),
+                "claimIfPending 必须写领取时刻，否则崩溃留下的 PROCESSING 行无法判超时");
     }
 
     private static CompensationTask pendingReturnTask(long legId) {

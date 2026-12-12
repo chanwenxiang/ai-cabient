@@ -53,10 +53,13 @@ public class OpsMerchantFeeLedgerController {
     @Operation(summary = "台账列表（按商户/状态/费用类型过滤）")
     @GetMapping
     @RequiresPermissions("ops:merchant-withdraw:list")
-    public ApiResponse<List<MerchantFeeLedger>> list(@RequestParam(required = false) String merchantId,
+    public ApiResponse<List<MerchantFeeLedger>> list(HttpServletRequest request,
+                                                     @RequestParam(required = false) String merchantId,
                                                      @RequestParam(required = false) String status,
                                                      @RequestParam(required = false) String feeType) {
-        return ApiResponse.ok(feeLedgerService.list(merchantId, status, feeType));
+        // 审计 2026-12 §11（权限缺陷 #3）：operatorId 必须下传——列表此前不判商户范围，
+        // 域受限账号不传 merchantId 就能看全平台商户的费用台账。
+        return ApiResponse.ok(feeLedgerService.list(operatorId(request), merchantId, status, feeType));
     }
 
     @Operation(summary = "标记结清（线下收款后；幂等：已结清直接返回）")

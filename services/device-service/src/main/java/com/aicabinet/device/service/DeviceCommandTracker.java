@@ -1,5 +1,7 @@
 package com.aicabinet.device.service;
 import com.aicabinet.common.constants.CabinetConstants;
+import com.aicabinet.common.constants.SessionTimeouts;
+import com.aicabinet.device.util.SafeKeyParts;
 
 import com.aicabinet.device.client.TradeServiceClient;
 import com.aicabinet.device.metrics.DeviceMqttMetrics;
@@ -40,7 +42,8 @@ public class DeviceCommandTracker {
     private static final String OPEN_DOOR_ACK_TIMEOUT_REASON = "开门指令确认超时";
 
     private static final Logger log = LoggerFactory.getLogger(DeviceCommandTracker.class);
-    private static final long ACK_TIMEOUT_MS = 15_000L;
+    /** ACK 判死阈值（ms）。默认 = SessionTimeouts 地板 70s，见 resolveAckTimeoutMs。 */
+    private final long ackTimeoutMs;
     private static final int MAX_RECENT_COMMANDS = 500;
     /**
      * 过期扫描的分批参数（P3-r19-30）。
@@ -162,16 +165,45 @@ public class DeviceCommandTracker {
     @Autowired
     public DeviceCommandTracker(DeviceMqttMetrics metrics, StringRedisTemplate redis,
                                 TradeServiceClient tradeServiceClient, Environment environment) {
-        this(metrics, redis, tradeServiceClient, !isStrictProfile(environment));
+        this(metrics, redis, tradeServiceClient, !isStrictProfile(environment),
+                resolveAckTimeoutMs(environment));
     }
 
     DeviceCommandTracker(DeviceMqttMetrics metrics, StringRedisTemplate redis,
                          TradeServiceClient tradeServiceClient, boolean localFallbackAllowed) {
+        this(metrics, redis, tradeServiceClient, localFallbackAllowed,
+                SessionTimeouts.WATCHDOG_OPEN_TIMEOUT_MS_FLOOR);
+    }
+
+    DeviceCommandTracker(DeviceMqttMetrics metrics, StringRedisTemplate redis,
+                         TradeServiceClient tradeServiceClient, boolean localFallbackAllowed,
+                         long ackTimeoutMs) {
         this.metrics = metrics;
         this.redis = redis;
         this.tradeServiceClient = tradeServiceClient;
         this.localFallbackAllowed = localFallbackAllowed;
+        this.ackTimeoutMs = ackTimeoutMs;
         executor.scheduleWithFixedDelay(this::expireCommands, 5, 5, TimeUnit.SECONDS);
+    }
+
+    /**
+     * ACK 判死阈值解析 + 地板断言。
+     *
+     * <p>🔴 2026-12-12：原硬编码 15s 早于 trade 的 60s 会话过期窗口 45s，且超时走
+     * {@code openDoorFailed} ⇒ 会话置 FAILED（兜账 v2 只救 CANCELLED）⇒ 弱网真开门被误杀成资损。
+     * 现与将邑 watchdog 同口径：默认取 {@link SessionTimeouts#WATCHDOG_OPEN_TIMEOUT_MS_FLOOR}（70s），
+     * 可由 {@code aicabinet.device.ack-timeout-ms} 覆盖；低于地板在构造期直接失败（启动失败优于静默资损）。
+     */
+    private static long resolveAckTimeoutMs(Environment environment) {
+        long configured = environment.getProperty("aicabinet.device.ack-timeout-ms", Long.class,
+                SessionTimeouts.WATCHDOG_OPEN_TIMEOUT_MS_FLOOR);
+        if (configured < SessionTimeouts.WATCHDOG_OPEN_TIMEOUT_MS_FLOOR) {
+            throw new IllegalStateException("aicabinet.device.ack-timeout-ms=" + configured
+                    + " 低于地板 " + SessionTimeouts.WATCHDOG_OPEN_TIMEOUT_MS_FLOOR + "ms：会先于 trade 的 "
+                    + SessionTimeouts.TRADE_OPENING_EXPIRE_SECONDS
+                    + "s 会话过期处置生效，弱网真开门会被误判 FAILED（兜账只救 CANCELLED）");
+        }
+        return configured;
     }
 
     private static boolean isStrictProfile(Environment environment) {
@@ -216,6 +248,13 @@ public class DeviceCommandTracker {
      * 与命令登记的 deviceId 不一致时 warn + 忽略（返回 false），命令保持 PENDING。
      */
     public boolean recordAck(String commandId, boolean success, String expectedDeviceId) {
+        // commandId 是设备可控串，会被原样拼进 Redis key；未知 commandId 的 ACK 也会 HSET+EXPIRE
+        // （见 ACK_STATE_SCRIPT 的 `if not status` 分支）⇒ 不合白名单的 ACK 一律不落 Redis。
+        if (!SafeKeyParts.isSafe(commandId)) {
+            log.warn("device ACK dropped: unsafe commandId len={}",
+                    commandId == null ? -1 : commandId.length());
+            return false;
+        }
         if (redis == null && !localFallbackAllowed) {
             throw new IllegalStateException("redis command store not configured");
         }
@@ -348,7 +387,7 @@ public class DeviceCommandTracker {
         while (it.hasNext()) {
             Map.Entry<String, PendingCommand> entry = it.next();
             PendingCommand command = entry.getValue();
-            if (now - command.createdAtMs() >= ACK_TIMEOUT_MS) {
+            if (now - command.createdAtMs() >= ackTimeoutMs) {
                 it.remove();
                 expirePendingCommand(entry.getKey(), command, now);
             }
@@ -482,7 +521,7 @@ public class DeviceCommandTracker {
     /** 包级可见：供 `DeviceCommandTrackerTest` 直接驱动一轮扫描（调度间隔 5s 不适合做单测）。 */
     void expireCommandsRedis() {
         long now = Instant.now().toEpochMilli();
-        long cutoff = now - ACK_TIMEOUT_MS;
+        long cutoff = now - ackTimeoutMs;
         // P3-r19-30（2026-11-12）：原来 rangeByScore 不带 limit，一次把**全部**到期成员拉成
         // Set<String>。正常运行到期命令很少（ACK 超时是异常路径），但 Redis 里出现积压时
         // 这个调用会变成「一次性 N 条 + N 次 ZREM + N 次 HGETALL」的同步阻塞，全压在这条

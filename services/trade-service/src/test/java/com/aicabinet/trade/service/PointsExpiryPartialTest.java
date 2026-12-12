@@ -105,4 +105,91 @@ class PointsExpiryPartialTest {
         assertEquals(100, earn.getExpiredPoints(), "只补扣剩余 40，累计到面额 100");
         assertEquals(460, member.getAvailablePoints());
     }
+
+    /**
+     * 2026-12-12 回归钉：单条通知落库抛异常时，其余成员照常处理（不再整批回滚）。
+     *
+     * <p>旧形态：scan/remind 带事务 ⇒ persistInAppLog 抛错把共享事务标 rollback-only ⇒
+     * catch 吞掉 ⇒ finish(SUCCESS) 先提交 ⇒ 外层提交抛 UnexpectedRollbackException，
+     * 整批提醒标记与过期结转全回滚而运营台记 SUCCESS。</p>
+     */
+    @Test
+    void remind_singleNotificationFailure_otherMembersStillProcessed() {
+        Instant future = Instant.now().plus(3, ChronoUnit.DAYS);
+        MemberPointsLog first = earn(100, future);
+        first.setMemberId(1L);
+        MemberPointsLog second = earn(50, future);
+        second.setMemberId(2L);
+        when(pointsLogRepository.findEarnExpiringBetween(any(), any())).thenReturn(List.of(first, second));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(memberOf(1L, 10001L)));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(memberOf(2L, 10002L)));
+        org.mockito.Mockito.doThrow(new IllegalStateException("通知落库失败"))
+                .when(notificationService)
+                .notifyConsumer(org.mockito.ArgumentMatchers.eq(10001L),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString());
+
+        int reminded = scheduler.remind(7);
+
+        assertEquals(2, reminded, "单条通知失败不得让其余成员被跳过");
+        assertNotNull(second.getRemindedAt(), "另一成员必须照常标记已提醒");
+    }
+
+    /** scan 层：单条通知失败后任务仍正常收尾（不是整批回滚后的假 SUCCESS）。 */
+    @Test
+    void scan_singleNotificationFailure_finishesWithoutWholeBatchRollback() {
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "self", scheduler);
+        when(taskService.tryBegin(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        Instant future = Instant.now().plus(3, ChronoUnit.DAYS);
+        MemberPointsLog first = earn(100, future);
+        first.setMemberId(1L);
+        MemberPointsLog second = earn(50, future);
+        second.setMemberId(2L);
+        when(pointsLogRepository.findEarnExpiringBetween(any(), any())).thenReturn(List.of(first, second));
+        when(pointsLogRepository.findEarnExpiredBefore(any())).thenReturn(List.of());
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(memberOf(1L, 10001L)));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(memberOf(2L, 10002L)));
+        org.mockito.Mockito.doThrow(new IllegalStateException("通知落库失败"))
+                .when(notificationService)
+                .notifyConsumer(org.mockito.ArgumentMatchers.eq(10001L),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString());
+
+        scheduler.scan();
+
+        assertNotNull(second.getRemindedAt(), "另一成员必须照常标记已提醒");
+        org.mockito.Mockito.verify(taskService).finish(
+                org.mockito.ArgumentMatchers.eq("points-expiry"),
+                org.mockito.ArgumentMatchers.eq("SUCCESS"),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    /** scan/remind 不得再带事务（否则单条失败即整批 rollback-only）；expire 必须保留（行锁）。 */
+    @Test
+    void scanAndRemind_mustNotCarryTransactionalAnnotation() throws Exception {
+        assertNull(PointsExpiryScheduler.class.getMethod("scan")
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
+                "scan 又带上了 @Transactional —— 整批回滚 + 台账 SUCCESS 的回归");
+        assertNull(PointsExpiryScheduler.class.getMethod("remind", int.class)
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
+                "remind 又带上了 @Transactional —— 单条通知失败会把整批标 rollback-only");
+        assertNotNull(PointsExpiryScheduler.class.getMethod("expire")
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
+                "expire 必须保留事务：findByIdForUpdate 行锁不能丢");
+    }
+
+    private static Member memberOf(long memberId, long userId) {
+        Member m = new Member();
+        m.setMemberId(memberId);
+        m.setUserId(userId);
+        m.setAvailablePoints(0);
+        m.setExpiredPoints(0);
+        return m;
+    }
 }

@@ -536,23 +536,20 @@ public class ApprovalWorkflowService {
 
         List<NodePlan> plans = new ArrayList<>();
         Set<Long> keepIds = new HashSet<>();
-        Set<Integer> usedSeq = new HashSet<>();
-        int autoSeq = 1;
+        // 落库序号一律归一为 1..n（顺序沿用入参 seq 升序；API 契约不变，客户端仍可传任意 seq）。
+        // completeApproved 用「currentNodeSeq + 1」找下一节点：序号有洞（如 [1,3]）时首节点通过即
+        // 找不到下一节点 ⇒ 整单直接 APPROVED，后续复核节点永不建任务（双签资金流被跳过）。
+        int normalizedSeq = 0;
         for (ApprovalNodeDto dto : sorted) {
             validateNodeDto(dto);
-            int seq = dto.seq() == null ? autoSeq : dto.seq();
-            while (usedSeq.contains(seq) || seq <= 0) {
-                seq = Math.max(seq + 1, 1);
-            }
-            usedSeq.add(seq);
-            autoSeq = Math.max(autoSeq, seq) + 1;
+            normalizedSeq += 1;
 
             ApprovalNode existing = dto.nodeId() == null ? null : existingById.get(dto.nodeId());
             if (existing != null) {
                 keepIds.add(existing.getNodeId());
-                plans.add(NodePlan.update(existing, dto, seq));
+                plans.add(NodePlan.update(existing, dto, normalizedSeq));
             } else {
-                plans.add(NodePlan.insert(dto, seq));
+                plans.add(NodePlan.insert(dto, normalizedSeq));
             }
         }
 

@@ -23,8 +23,14 @@ public class DeviceCommandService {
 
     public String openDoor(String deviceId, String sessionId, Long userId, boolean operatorMode) {
         assertDeviceRegistered(deviceId);
-        String commandId = mqttPublisher.publishOpenDoor(deviceId, sessionId, userId, operatorMode);
+        // 🔴 2026-12-12：先登记后发布。旧序（先发 MQTT、后写 Redis）在 prod 严格模式下
+        // Redis 抖动会让 recordPublished 抛 500，trade 侧重试 3 次各发一条 OPEN_DOOR，
+        // 随后会话被置 FAILED（兜账只救 CANCELLED）⇒ 门已开、货已取、无结算。
+        // 现在登记失败即拒绝下发：没有可追踪的命令就不开门。
+        // 残留：登记成功但发布失败时，该命令会在 ACK 阈值后回调一次 openDoorFailed（trade 侧幂等）。
+        String commandId = MqttCommandPublisher.newCommandId();
         commandTracker.recordPublished(commandId, deviceId, sessionId);
+        mqttPublisher.publishOpenDoor(commandId, deviceId, sessionId, userId, operatorMode);
         return commandId;
     }
 

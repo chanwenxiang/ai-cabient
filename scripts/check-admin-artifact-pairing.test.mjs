@@ -128,6 +128,21 @@ check('ciBefore 空白 trim', () => {
     src.includes('err: inertCacheOk ? null : err'),
     '传给 resolvePairing 的 err 必须保留错误文案（err && !inertCacheOk 会把报错吞成布尔 true）'
   );
+  // 2026-12-12：缓存写入必须以「真跑过重建」为前提——修前 `if (prove)` 无条件写，
+  // err 为空/缓存已豁免时根本没跑 rebuild，却把「rebuild verified byte-identical」
+  // 这个没做过的结论写进已跟踪入库的文件（默认模式读它即可免检放行）。
+  ok(
+    src.includes('let rebuildRan = false') && src.includes('rebuildRan = true'),
+    '必须用 rebuildRan 标记「真跑过重建」'
+  );
+  ok(
+    src.includes('if (prove && rebuildRan)'),
+    '写缓存必须同时要求 prove 与 rebuildRan（修前 `if (prove)` 在 err 为空时也写「已验证」）'
+  );
+  ok(
+    src.includes('const unchanged =') && src.includes('if (!unchanged)'),
+    '结论（inputs blob sha）没变不得重写缓存——verifiedAt 每次都变会把已跟踪文件改脏'
+  );
   checks++;
 }
 console.log(`${TAG} OK：${checks} 项断言全过（范围基点三态：fail / skip / ok-empty / proceed）`);

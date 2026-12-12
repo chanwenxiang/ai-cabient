@@ -250,8 +250,11 @@ public class OpsWarehouseAdminService {
      * 空集 = 零范围（deny-by-default，什么都不给看）；非空 = 限定仓集合。
      *
      * <p>🔴 不物化「不限」为全量仓号集合：新仓不会隐身，也省几千占位符（同 pushdownDeviceIds 的理由）。
+     *
+     * <p>2026-12-12：对月结单列表开放（同源判据唯一真源）——域受限账号的「全部仓库」= 我管的全部仓库
+     * （范围下推），不是全平台；指名仓号仍必须在范围内。
      */
-    private Collection<String> pushdownWarehouseIds(Long operatorId) {
+    public Collection<String> pushdownWarehouseIds(Long operatorId) {
         if (merchantScopeService.isGlobalScope(operatorId)) {
             return null;
         }
@@ -266,8 +269,11 @@ public class OpsWarehouseAdminService {
      * 指名仓号的读/写必须落在数据范围内：范围外或未指名（空白仓号会走
      * {@code WarehouseService.resolveWarehouseId} 的默认仓回退，回退到哪个仓无法预判）
      * 一律 403 fail-closed，不静默裁剪——空结果是「这仓没数据」，403 是「这仓不归你」。
+     *
+     * <p>公开给 Controller 复用：月结单端点（{@code /warehouse/close-sheets/**}）不经过本服务，
+     * 先按 closeId 取归属仓号再过这一道闸，不另写第二套范围逻辑。
      */
-    private void requireWarehouseInScope(Long operatorId, String warehouseId) {
+    public void requireWarehouseInScope(Long operatorId, String warehouseId) {
         Collection<String> scope = pushdownWarehouseIds(operatorId);
         if (scope == null) {
             return;

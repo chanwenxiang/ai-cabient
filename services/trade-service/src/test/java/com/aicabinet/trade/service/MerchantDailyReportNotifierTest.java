@@ -328,8 +328,10 @@ class MerchantDailyReportNotifierTest {
 
         assertEquals(1, f.notifier().send(report()).sent());
 
+        String expectedClientMsgId = MerchantDailyReportNotifier.buildClientMsgId(
+                MERCHANT_ID, "WECHAT_OFFICIAL", "official-openid", BIZ_ID);
         verify(f.officialClient()).sendTemplateMessage(eq("official-openid"), anyMap(),
-                eq("merchant-daily-report:" + MERCHANT_ID + ":official-openid:" + BIZ_ID),
+                eq(expectedClientMsgId),
                 eq(MiniAppTarget.MERCHANT),
                 eq("pages/home/home"));
         verify(f.client(), never()).sendSubscribeMessage(anyString(), anyString(), anyString(), any(), any());
@@ -337,9 +339,57 @@ class MerchantDailyReportNotifierTest {
         verify(f.logRepo()).insert(log.capture());
         assertEquals("WECHAT_OFFICIAL", log.getValue().getChannel());
         // CB-100：幂等键带 openid、不带 user_id——微信侧「同一个 openid + client_msg_id 只发一条」
-        // 才能按自然人生效。
-        assertEquals("merchant-daily-report:" + MERCHANT_ID + ":official-openid:" + BIZ_ID,
-                log.getValue().getClientMsgId());
+        // 才能按自然人生效；长度收口见 CLIENT_MSG_ID_MAX（明文拼接会超 varchar(64)）。
+        assertEquals(expectedClientMsgId, log.getValue().getClientMsgId());
+    }
+
+    @Test
+    void clientMsgIdStaysWithinColumnLimitAndStaysStable() {
+        // 2026-12-12 生产实锤：明文拼接「merchant-daily-report:12位商户号:28位openid:日期」= 74 字符，
+        // 超 notification_log.client_msg_id varchar(64) ⇒ 微信已发出后写日志整条失败并打断整批。
+        String merchantId = "203734920585";
+        String openId = "o8-9t3Vd9J9Dg8sV2jLksKO34teo1234";
+        String id = MerchantDailyReportNotifier.buildClientMsgId(
+                merchantId, "WECHAT_OFFICIAL", openId, "2026-12-11");
+
+        assertTrue(id.length() <= MerchantDailyReportNotifier.CLIENT_MSG_ID_MAX,
+                "幂等键必须 ≤64，实际 " + id.length());
+        assertEquals(id, MerchantDailyReportNotifier.buildClientMsgId(
+                        merchantId, "WECHAT_OFFICIAL", openId, "2026-12-11"),
+                "同输入必须稳定（微信侧防重入靠它）");
+        org.junit.jupiter.api.Assertions.assertNotEquals(id, MerchantDailyReportNotifier.buildClientMsgId(
+                merchantId, "WECHAT_OFFICIAL", openId + "x", "2026-12-11"), "不同收件人必须不同键");
+        org.junit.jupiter.api.Assertions.assertNotEquals(id, MerchantDailyReportNotifier.buildClientMsgId(
+                merchantId, "WECHAT_SUBSCRIBE", openId, "2026-12-11"), "两条渠道 openid 空间不同，键不能撞");
+    }
+
+    @Test
+    void logWriteFailureDoesNotAbortOtherOperators() {
+        // 2026-12-12 生产实锤的另一半：单条落库异常曾把整个商户/整批日报打断。
+        Fixture f = fixture(configured(), true, 0L);
+        when(f.userRepo().findByUserIdIn(any())).thenReturn(List.of(
+                operator(101L, "openid-101"), operator(102L, "openid-102")));
+        org.mockito.Mockito.doThrow(new IllegalStateException("value too long for type character varying(64)"))
+                .doReturn(1).when(f.logRepo()).insert(any(NotificationLog.class));
+
+        MerchantDailyReportNotifier.DeliveryResult result = f.notifier().send(report());
+
+        assertEquals(1, result.sent(), "第二个操作员必须照发");
+        assertEquals(1, result.failed(), "落库失败的那条计失败（补跑可重来）");
+        verify(f.client(), times(2)).sendSubscribeMessage(anyString(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void operatorsMissingReports_coversPairsWithoutAnyLogRow() {
+        // 补跑判据不能只靠 FAILED 行反查：写日志本身失败时库里一行痕迹都没有。
+        Fixture f = fixture(configured(), true, 0L);
+        when(f.logRepo().selectList(any())).thenReturn(List.of(sentRow(101L)));
+
+        var targets = f.notifier().operatorsMissingReports(BIZ_ID, List.of(MERCHANT_ID));
+
+        assertEquals(1, targets.size(), "101 当日已 SENT ⇒ 不补；102 无任何行 ⇒ 必须补");
+        assertEquals(102L, targets.get(0).userId());
+        assertEquals(MERCHANT_ID, targets.get(0).merchantId());
     }
 
     @Test

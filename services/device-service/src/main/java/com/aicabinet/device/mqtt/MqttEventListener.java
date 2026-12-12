@@ -4,6 +4,7 @@ import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.dto.DoorEventRequest;
 import com.aicabinet.common.enums.DoorState;
 import com.aicabinet.common.mqtt.MqttTopics;
+import com.aicabinet.device.util.SafeKeyParts;
 import com.aicabinet.device.client.TradeServiceClient;
 import com.aicabinet.device.config.MqttProperties;
 import com.aicabinet.device.metrics.DeviceMqttMetrics;
@@ -292,10 +293,18 @@ public class MqttEventListener implements MqttCallbackExtended {
     private void handleAck(String topic, JsonNode node) {
         metrics.recordAck();
         String commandId = node.path("commandId").asText("");
-        if (!commandId.isBlank()) {
-            commandTracker.recordAck(commandId, node.path("success").asBoolean(false),
-                    extractDeviceId(topic));
+        if (commandId.isBlank()) {
+            return;
         }
+        // commandId 会被 tracker 原样拼进 Redis key（命令 hash TTL 1h）：不合法即丢弃并计数，
+        // 不抛异常（抛出会打断 Paho 订阅循环），消息仍由调用方 ACK。
+        if (!SafeKeyParts.isSafe(commandId)) {
+            metrics.recordMessageInvalidKey();
+            log.warn("device ACK dropped: unsafe commandId len={} topic={}", commandId.length(), topic);
+            return;
+        }
+        commandTracker.recordAck(commandId, node.path("success").asBoolean(false),
+                extractDeviceId(topic));
         log.debug("device ACK commandId={} success={}",
                 commandId, node.path("success").asBoolean(false));
     }
@@ -429,6 +438,17 @@ public class MqttEventListener implements MqttCallbackExtended {
         String eventSeq = textOrNull(node, "eventSeq");
         if (eventSeq == null) {
             eventSeq = textOrNull(node, "event_seq");
+        }
+        // sessionId/doorState/eventSeq 都会被原样拼进 Redis 去重键与本地限流窗口键：不合白名单即
+        // 丢弃并计数（不抛异常，避免打断 Paho 订阅循环；消息在此直接 ACK，重投也只会再次不合规）。
+        if (!SafeKeyParts.isSafe(sessionId) || !SafeKeyParts.isSafe(doorStateStr)
+                || (eventSeq != null && !SafeKeyParts.isSafe(eventSeq))) {
+            metrics.recordMessageInvalidKey();
+            log.warn("door event dropped: unsafe key part sessionLen={} stateLen={} seqLen={} topic={}",
+                    sessionId.length(), doorStateStr.length(),
+                    eventSeq == null ? -1 : eventSeq.length(), topic);
+            acknowledgeMessage(topic, message);
+            return;
         }
         String fingerprint = eventSeq != null
                 ? "seq:" + eventSeq

@@ -541,17 +541,10 @@ public class LineWithdrawService {
 
     @Transactional
     public LineWithdrawRequestDto finalizePayout(long requestId, LineWithdrawPayoutService.PayoutResult result) {
-        boolean finalized = self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
+        // 2026-12-12：资金池登记已下沉到 finalizeFromChannel（终态汇聚点）。
+        // 放在这里会漏掉「超时查单收口」那条入口（单据 PAID、钱包已扣、资金池不记 ⇒ 备付虚高）。
+        self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
                 result.payoutRef(), result.message(), result.channelRejected());
-        // 2026-12-09 复审 #15：打款成功后登记平台资金池流出（与商户侧 CB-033 同构）。
-        // 放在终态落库之后：台账坏了绝不能否认已发生的打款事实（记流水用的是静默版本）。
-        if (finalized && result.success() && platformFundService != null) {
-            LineWithdrawRequest current = requireRequest(requestId);
-            long fee = current.getFeeCents() == null ? 0L : current.getFeeCents();
-            long amount = current.getAmountCents() == null ? 0L : current.getAmountCents();
-            platformFundService.recordLinePayoutQuietly(result.payChannel(),
-                    Math.max(0L, amount - fee), requestId);
-        }
         return toDto(requireRequest(requestId));
     }
 
@@ -601,6 +594,16 @@ public class LineWithdrawService {
                 success ? "LINE_WITHDRAW_PAYOUT_CONFIRMED" : "LINE_WITHDRAW_PAYOUT_CHANNEL_FAILED",
                 BIZ_LINE_WITHDRAW, String.valueOf(requestId),
                 "渠道终态=" + status + "；渠道单号=" + ref + "；" + note);
+        if (success && platformFundService != null) {
+            // 2026-12-09 复审 #15：打款成功后登记平台资金池流出（与商户侧 CB-033 同构）。
+            // 🔴 必须落在**终态汇聚点**：立即打款 / 渠道回调 / 超时查单三条入口都经这里，
+            // 早前放在 finalizePayout 漏掉了「查单收口」（单据 PAID、钱包已扣、资金池不记 ⇒ 备付虚高，
+            // 且 balance vs Σflow 恒等式查不出来）。
+            // 台账坏了绝不能否认已发生的打款事实：记流水走静默版本，按 refType+refId 幂等。
+            long amount = request.getAmountCents() == null ? 0L : request.getAmountCents();
+            platformFundService.recordLinePayoutQuietly(payChannel,
+                    Math.max(0L, amount - feeCents), requestId);
+        }
         return true;
     }
 

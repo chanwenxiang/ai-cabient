@@ -39,11 +39,72 @@ const VERSION_RE = /version\s*=\s*version\s*\+\s*1|version\s*=|CAS|乐观锁/i;
 // 🔴 2026-12-10：旧白名单硬编码 `runWithLock` / `runWithDeviceLotLock` 两个方法名，漏掉了
 // 仓内 25+ 个同族包装（runWithBalanceLock / runWithUserAccountLock / runWithTransferLock …）
 // 与全仓标准悲观锁原语 `findByIdForUpdate`（60+ 个 mapper 的 SELECT ... FOR UPDATE）。
-// 实测：WarehouseTransferService#doReceive 有**双层锁**（外层 runWithTransferLock 分布式锁 +
-// 体内 requireOrderForUpdate 行锁）却被判「无并发策略证据」。白名单每加一个 service 就漏一个，
-// 改用模式匹配根治。已验证零误匹配：`unlock` / `getLockStatus` 无 `runWith` 前缀不会被命中；
-// 仓内 `ForUpdate` 全是真锁调用，无 `checkForUpdate` 类同名非锁方法。
-const LOCK_RE = /tryLock|distributedLock|lockKey|runWith\w*Lock|ForUpdate|显式锁|加锁/i;
+// 🔴 2026-12-12：裸 `ForUpdate`（`i` 标志、不剥注释）会把「注释里提了一句」「同名字段
+// getForUpdateTime」都当成锁证据 ⇒ 资金/库存写方法假绿。收紧为**调用形态** + 注解 SQL 的
+// `FOR UPDATE`，并对方法体先剥注释（judge 里 body 已 mask）。
+const LOCK_RE =
+  /tryLock\s*\(|distributedLock\s*\(|runWith\w*Lock\s*\(|\w*ForUpdate\s*\(|FOR\s+UPDATE\b|lockKey\s*\(/;
+
+/**
+ * 剥 Java 注释（等长空格，保行号/列偏移），字符串字面量原样保留
+ * —— 注解 SQL 里的 `FOR UPDATE` 是真证据，不能一起抹掉。
+ */
+export function maskJavaComments(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (c === '/' && next === '/') {
+      while (i < n && src[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < n) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    if (c === '"' && src.slice(i, i + 3) === '"""') {
+      // 文本块：原样保留到闭合 """
+      const close = src.indexOf('"""', i + 3);
+      const end = close < 0 ? n : close + 3;
+      out += src.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const quote = c;
+      out += c;
+      i += 1;
+      while (i < n) {
+        if (src[i] === '\\') {
+          out += src[i] + (src[i + 1] ?? '');
+          i += 2;
+          continue;
+        }
+        out += src[i];
+        i += 1;
+        if (src[i - 1] === quote) break;
+      }
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
 
 /**
  * 方法签名行检测。
@@ -167,13 +228,17 @@ export function judge(files) {
       if (start < 0) continue; // 变更在类级/字段级，非方法
       const nextIdx = methodStarts.indexOf(start) + 1;
       const end = nextIdx < methodStarts.length ? methodStarts[nextIdx] : lines.length;
-      const body = lines.slice(start, end).join('\n');
+      const rawBody = lines.slice(start, end).join('\n');
+      // 🔴 2026-12-12：证据判据必须跑在**剥注释**的方法体上——注释里的「ForUpdate」「加锁」
+      // 「原子」不是并发策略证据（会让资金/库存写方法假绿）。CONCURRENCY 锚点本身是注释，
+      // 故单独对原文判定。
+      const body = maskJavaComments(rawBody);
       // 写路径判定：领域词 + 写操作
       if (!DOMAIN_RE.test(body) || !WRITE_RE.test(body)) continue;
       checked += 1;
       // 三策略或锚点
       if (
-        ANCHOR_RE.test(body) ||
+        ANCHOR_RE.test(rawBody) ||
         COND_UPDATE_RE.test(body) ||
         VERSION_RE.test(body) ||
         LOCK_RE.test(body)

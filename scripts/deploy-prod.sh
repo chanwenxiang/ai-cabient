@@ -153,6 +153,15 @@ if [ -n "$DIRTY" ]; then
 fi
 SHA="$(git rev-parse HEAD)"
 SHA_SHORT="$(git rev-parse --short HEAD)"
+# 2026-12-12：CI 复用工作区（clean:false）后，checkout 若没把 HEAD 推到目标提交，
+# `git archive HEAD` 会静默打包**上一个** SHA 并把它记进 .last-deployed-sha。
+# 调用方显式传 DEPLOY_EXPECTED_SHA 时这里 fail-closed 断言二者一致（CI 传 gate 的 target_sha）。
+EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
+if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "$SHA" ]; then
+  echo "❌ HEAD ($SHA) 与期望部署的提交 ($EXPECTED_SHA) 不一致：checkout 没有推进到目标提交。"
+  echo "   拒绝部署——否则会把上一个 SHA 静默发到生产并记进 .last-deployed-sha。"
+  exit 1
+fi
 echo "✅ 工作区干净，部署 HEAD = $SHA_SHORT ($SHA)"
 
 echo "── [0b/7] 部署互斥（服务器哨兵，§09#51） ──"
@@ -345,6 +354,16 @@ export IMAGE_TAG="$SHA"
 "${C[@]}" build trade-service device-service jiangyi-gateway 2>&1 | tail -5
 "${C[@]}" up -d --no-deps --force-recreate --scale "trade-service=$TRADE_REPLICAS" trade-service 2>&1 | tail -3
 "${C[@]}" up -d --no-deps --force-recreate --scale "device-service=$DEVICE_REPLICAS" device-service 2>&1 | tail -3
+# 2026-12-12：jiangyi-gateway 是**单实例**——Redis 单实例锁（TTL=30s / 续租 10s）+ 设备 WS 会话是
+# JVM 本地态。直接 force-recreate 会让新容器在旧实例还没释放锁时启动 ⇒ 新实例 fail-loud 拒绝启动
+# 并崩一次（2026-12-11 部署实测 RestartCount=1，设备 WS 连接随之掉线）。
+# 先停、等旧容器真正退出，再等锁 TTL 过期，才起新实例。
+"${C[@]}" stop jiangyi-gateway 2>&1 | tail -2
+for i in $(seq 1 40); do
+  [ -z "$("${C[@]}" ps -q jiangyi-gateway)" ] && break
+  sleep 1
+done
+sleep 35
 "${C[@]}" up -d --no-deps --force-recreate --scale "jiangyi-gateway=$JIANGYI_REPLICAS" jiangyi-gateway 2>&1 | tail -3
 "${C[@]}" up -d --no-deps --force-recreate trade-lb 2>&1 | tail -3
 
@@ -518,9 +537,15 @@ set -euo pipefail
 DIR="$1"; SHA="$2"
 rm -rf "$DIR.prev-deploy" "$DIR/.deploy-rollback-arm"
 printf '%s\n' "$SHA" > "$DIR/.last-deployed-sha"
-echo "✅ 回滚快照已清理，.last-deployed-sha = ${SHA:0:12}"
+# 2026-12-12：清服务器源码归档——/data/apps 曾积到 15 个 prod-src-*.tar.gz 共 2.5G（脚本从不删）。
+# 归档只是上传载体：回滚走 $DIR.prev-deploy 快照，同 SHA 重部署会重新上传，删掉不影响任何路径。
+rm -f /data/apps/prod-src-*.tar.gz
+echo "✅ 回滚快照已清理，.last-deployed-sha = ${SHA:0:12}；服务器源码归档已清"
 FINALIZE
-echo "✅ 生产已部署 $SHA_SHORT；服务器归档与 .tmp 本地归档可手动清理"
+# 本地 .tmp 归档同样只在本轮用一次：成功即删，避免自托管 runner 工作区（clean:false 后不再被清）
+# 每部署一次涨 ~270MB。
+rm -f "$TARBALL" 2>/dev/null || true
+echo "✅ 生产已部署 $SHA_SHORT；本地 .tmp 归档与服务器归档均已清理"
 # 🔴 MA-318（2026-11-17）：旧文案写「git checkout <旧SHA> && 重新跑本脚本」是**错的**，
 # 照做会在 §[4/7] 的 flyway-drift-check 直接红（库里已应用的新迁移在旧树里不存在，
 # 报「applied not resolved locally」），而且本仓没有任何 down 迁移可回退 schema。

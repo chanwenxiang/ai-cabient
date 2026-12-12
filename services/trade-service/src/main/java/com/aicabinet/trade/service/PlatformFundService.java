@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.domain.MerchantWithdrawRequest;
 import com.aicabinet.trade.domain.PlatformFundAccount;
 import com.aicabinet.trade.domain.PlatformFundFlow;
 import com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper;
@@ -21,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -72,6 +74,12 @@ public class PlatformFundService {
      */
     public static final String FLOW_REF_LINE_WITHDRAW = "LINE_WITHDRAW";
 
+    /** 2026-12-12 P3：已 PAID 但平台资金池无对应 PAYOUT 流水的异常卡点类型。 */
+    static final String EXCEPTION_PAYOUT_FLOW_MISSING = "PLATFORM_FUND_PAYOUT_FLOW_MISSING";
+
+    /** 漏记巡检回看窗口（只扫近期已打款单，避免全表扫；超窗的历史漏记需人工触发一次）。 */
+    private static final Duration PAYOUT_FLOW_LOOKBACK = Duration.ofDays(30);
+
     private final PlatformFundAccountMapper accountMapper;
     private final PlatformFundFlowMapper flowMapper;
     private final MerchantWithdrawRequestMapper withdrawMapper;
@@ -94,6 +102,19 @@ public class PlatformFundService {
     @Autowired(required = false)
     public void setLineWithdrawMapper(com.aicabinet.trade.mapper.LineWithdrawRequestMapper lineWithdrawMapper) {
         this.lineWithdrawMapper = lineWithdrawMapper;
+    }
+
+    /**
+     * 2026-12-12 P3：漏记巡检要报异常卡点。
+     *
+     * <p>用可选注入而非构造器参数：本类构造器被多处测试直接 {@code new}，加参数会波及全部测试桩；
+     * 未注入时巡检整段跳过（只读，不改台账）。</p>
+     */
+    private OpsExceptionService opsExceptionService;
+
+    @Autowired(required = false)
+    public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
+        this.opsExceptionService = opsExceptionService;
     }
 
     @Autowired
@@ -359,7 +380,8 @@ public class PlatformFundService {
     /**
      * 平台资金日检（platform-fund-daily，每日 08:10）：
      * ① 各渠道「余额 vs 在途待付+buffer」缺口告警（替代旧系统「公司每天存钱」的人肉记忆）；
-     * ② 归集核对：本月 Σ平台分成 vs Σ归集登记，差异超容差告警。
+     * ② 归集核对：本月 Σ平台分成 vs Σ归集登记，差异超容差告警；
+     * ③ 漏记巡检：已 PAID 但平台资金池无对应 PAYOUT 流水 ⇒ 报 HIGH 异常卡点（只读，不补录不改余额）。
      *
      * @return 人读摘要（运营台任务历史可见）
      */
@@ -448,7 +470,55 @@ public class PlatformFundService {
             summary.append(" 本月平台分成 ").append(yuan(monthPlatform))
                     .append(" 元尚未登记归集（提醒）");
         }
+
+        // ③ 漏记巡检：已 PAID 但平台资金池无对应 PAYOUT 流水（只读，只报异常卡点）
+        int missingPayout = reportMissingPayoutFlows(now);
+        if (missingPayout > 0) {
+            summary.append(" 已打款但无 PAYOUT 流水 ").append(missingPayout).append(" 笔（已报异常卡点）");
+        }
         return summary.toString();
+    }
+
+    /**
+     * 巡检「提现单已 PAID 但 {@code platform_fund_flow} 无对应 PAYOUT 流水」的漏记。
+     *
+     * <p>🔴 <b>只读 + 只报卡点，绝不自动补录流水、绝不改余额</b>：漏记的流出已被每日对账的
+     * {@code TYPE_ADJUST} 吸收、与人工调账同型不可区分，自动补录会把台账改出第二笔差异。
+     * 去重键用提现单号（{@code ops_exception} 的 order/session/device/user 列有外键，不能借位）。</p>
+     *
+     * @return 命中漏记的单数
+     */
+    private int reportMissingPayoutFlows(Instant now) {
+        if (opsExceptionService == null) {
+            return 0;
+        }
+        List<MerchantWithdrawRequest> paid =
+                withdrawMapper.findByStatusAndPaidAtBetween("PAID", now.minus(PAYOUT_FLOW_LOOKBACK), now);
+        int missing = 0;
+        for (MerchantWithdrawRequest request : paid) {
+            taskService.ensureLeaseHeld();
+            if (request.getRequestId() == null) {
+                continue;
+            }
+            String refId = String.valueOf(request.getRequestId());
+            if (flowMapper.countByRefTypeAndRefId(FLOW_REF_MERCHANT_WITHDRAW, refId) > 0) {
+                continue;
+            }
+            missing++;
+            opsExceptionService.report(
+                    EXCEPTION_PAYOUT_FLOW_MISSING,
+                    "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                    refId,
+                    "提现已打款但平台资金池无 PAYOUT 流水",
+                    "提现单 " + refId + "（商户 " + request.getMerchantId() + "，渠道 "
+                            + request.getPayChannel() + "，金额 "
+                            + yuan(request.getAmountCents() == null ? 0L : request.getAmountCents())
+                            + " 元，paidAt=" + request.getPaidAt()
+                            + "）已 PAID，但 platform_fund_flow 无 ref_type=" + FLOW_REF_MERCHANT_WITHDRAW
+                            + " 的 PAYOUT 流水；请人工核对后决定是否补录（本巡检不改台账）");
+        }
+        return missing;
     }
 
     private static String yuan(long cents) {

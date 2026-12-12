@@ -3,7 +3,9 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.ApprovalNodeDto;
 import com.aicabinet.common.dto.UpsertApprovalDefinitionRequest;
 import com.aicabinet.trade.domain.ApprovalDefinition;
+import com.aicabinet.trade.domain.ApprovalInstance;
 import com.aicabinet.trade.domain.ApprovalNode;
+import com.aicabinet.trade.domain.ApprovalTask;
 import com.aicabinet.trade.mapper.ApprovalDefinitionMapper;
 import com.aicabinet.trade.mapper.ApprovalInstanceMapper;
 import com.aicabinet.trade.mapper.ApprovalNodeMapper;
@@ -138,6 +140,81 @@ class ApprovalNodeUpsertTest {
         assertEquals("新建", inserted.getNodeName());
         assertEquals("ROLE", inserted.getAssigneeType());
         assertTrue(inserted.getNodeId() == null || inserted.getNodeId() != 11L);
+    }
+
+    /**
+     * P3：入参 seq=[1,3]（直调 API 才可达，管理台保存前会 reseq）落库必须归一为 [1,2]——
+     * completeApproved 用「currentNodeSeq + 1」找下一节点，序号有洞时首节点通过即整单 APPROVED，
+     * 财务复核节点永不建任务。
+     */
+    @Test
+    void updateDefinition_nonContiguousSeq_normalizedToContiguous() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("MERCHANT_WITHDRAW");
+        def.setDefName("提现审批");
+        def.setEnabled(true);
+
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of());
+
+        UpsertApprovalDefinitionRequest req = new UpsertApprovalDefinitionRequest(
+                "提现审批",
+                true,
+                null,
+                List.of(
+                        new ApprovalNodeDto(null, 1, "运营审核", "PERM", "ops:approval:list", "ANY"),
+                        new ApprovalNodeDto(null, 3, "财务复核", "PERM", "ops:approval:config", "ANY")));
+
+        service.updateDefinition(1L, 9L, req);
+
+        ArgumentCaptor<ApprovalNode> insertCaptor = ArgumentCaptor.forClass(ApprovalNode.class);
+        verify(nodeRepository, times(2)).insert(insertCaptor.capture());
+        List<ApprovalNode> inserted = insertCaptor.getAllValues();
+        assertEquals(1, inserted.get(0).getSeq());
+        assertEquals("运营审核", inserted.get(0).getNodeName());
+        assertEquals(2, inserted.get(1).getSeq(), "seq=3 必须归一为 2（1..n 连续）");
+        assertEquals("财务复核", inserted.get(1).getNodeName());
+    }
+
+    /** P3 配套：归一后首节点通过必须推进到第二节点，而不是找不到 seq+1 就整单 APPROVED。 */
+    @Test
+    void completeApproved_firstNodeAdvancesToSecondNode() {
+        ApprovalInstance instance = new ApprovalInstance();
+        instance.setInstanceId(10L);
+        instance.setDefId(9L);
+        instance.setBizType("MERCHANT_WITHDRAW");
+        instance.setBizId("77");
+        instance.setStatus("PENDING");
+        instance.setCurrentNodeSeq(1);
+
+        when(instanceRepository.findPendingByBizTypeAndBizId("MERCHANT_WITHDRAW", "77"))
+                .thenReturn(java.util.Optional.of(instance));
+        when(instanceRepository.findByIdForUpdate(10L)).thenReturn(java.util.Optional.of(instance));
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(
+                node(null, 9L, 1, "运营审核", "PERM", "ops:approval:list"),
+                node(null, 9L, 2, "财务复核", "PERM", "ops:approval:config")));
+
+        ApprovalTask mine = new ApprovalTask();
+        mine.setTaskId(1L);
+        mine.setInstanceId(10L);
+        mine.setNodeSeq(1);
+        mine.setNodeName("运营审核");
+        mine.setAssigneeUserId(11L);
+        mine.setStatus("PENDING");
+        when(taskRepository.findByInstanceIdAndNodeSeq(10L, 1)).thenReturn(List.of(mine));
+        when(permissionRepository.findUserIdsByPermCode("ops:approval:config")).thenReturn(List.of(22L));
+        when(instanceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.completeApproved(11L, "MERCHANT_WITHDRAW", "77", "ok");
+
+        assertEquals("PENDING", instance.getStatus(), "还有下一节点时不得整单完结");
+        assertEquals(2, instance.getCurrentNodeSeq(), "必须推进到第二节点");
+        ArgumentCaptor<ApprovalTask> saved = ArgumentCaptor.forClass(ApprovalTask.class);
+        verify(taskRepository, times(2)).save(saved.capture());
+        ApprovalTask next = saved.getAllValues().get(1);
+        assertEquals(2, next.getNodeSeq());
+        assertEquals(22L, next.getAssigneeUserId());
     }
 
     private static ApprovalNode node(Long id, Long defId, int seq, String name, String type, String value) {

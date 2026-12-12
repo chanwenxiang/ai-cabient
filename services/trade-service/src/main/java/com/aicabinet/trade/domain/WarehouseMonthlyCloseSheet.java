@@ -48,6 +48,10 @@ public class WarehouseMonthlyCloseSheet {
     private String approvedByName;
     private Instant approvedAt;
 
+    /** V564 生成人（生成/重生成时写入；审批必须 ≠ 生成人，存量行为 NULL）。 */
+    private Long generatedBy;
+    private String generatedByName;
+
     private String remark;
     private Instant createdAt;
     private Instant updatedAt;
@@ -78,6 +82,10 @@ public class WarehouseMonthlyCloseSheet {
     public void setApprovedByName(String approvedByName) { this.approvedByName = approvedByName; }
     public Instant getApprovedAt() { return approvedAt; }
     public void setApprovedAt(Instant approvedAt) { this.approvedAt = approvedAt; }
+    public Long getGeneratedBy() { return generatedBy; }
+    public void setGeneratedBy(Long generatedBy) { this.generatedBy = generatedBy; }
+    public String getGeneratedByName() { return generatedByName; }
+    public void setGeneratedByName(String generatedByName) { this.generatedByName = generatedByName; }
     public String getRemark() { return remark; }
     public void setRemark(String remark) { this.remark = remark; }
     public Instant getCreatedAt() { return createdAt; }

@@ -25,6 +25,13 @@
       "why": "巡检单批小批（同上内部消费，非用户面）"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CompensationTaskMapper.java",
+      "limit": "200",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "2026-12-12 PROCESSING 悬挂回收扫描（findStaleProcessing）：CompensationTaskScheduler 每 30s 内部批消费，每轮最多回收 200 条，非用户列表"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/InventoryMovementMapper.java",
       "limit": "200",
       "count": 1,

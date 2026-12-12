@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 
@@ -63,6 +65,41 @@ class WeChatBillCsvParserTest {
         assertEquals(1, lines.size());
         assertEquals(-200L, lines.get(0).amountCents());
         assertEquals(0L, lines.get(0).feeCents());
+    }
+
+    /**
+     * 2026-12-12 回归钉：退款行必须带「微信退款单号」。
+     *
+     * <p>退款行的「微信订单号」沿用<b>原支付单号</b>（生产账单实证），同一笔交易当日退款会与支付行
+     * 撞 {@code (recon_id, platform_trade_no)} 唯一键 ⇒ 整日对账回滚且重跑必再失败。
+     * 退款单号是账单自带的区分维度，写入侧必须落库。
+     */
+    @Test
+    void parse_official27Cols_refundLineCarriesRefundNo() {
+        String csv = OFFICIAL_HEADER + "\n"
+                + "`2024-01-15 11:00:00,`wxappid,`1900000001,`1900000002,`"
+                + ",`4200005678,`ORD-REFUND,`oX-abc,`JSAPI,`REFUND,`ICBC_CREDIT,`CNY,`0.00,`0.00"
+                + ",`4200005678-REF,`ORD-REFUND,`2.00,`0.00,`FULL,`SUCCESS,`测试商品,`{},`0.00,`0.60%,`2.00,`2.00,`";
+
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals("4200005678", lines.get(0).platformTradeNo(), "退款行沿用原支付单号（撞键的根因）");
+        assertEquals("4200005678-REF", lines.get(0).platformRefundNo());
+    }
+
+    /** 支付行的「微信退款单号」列是占位 0 ⇒ 必须归一为 null（不能进唯一键当区分维度）。 */
+    @Test
+    void parse_official27Cols_paymentLineHasNoRefundNo() {
+        String csv = OFFICIAL_HEADER + "\n"
+                + "`2024-01-15 10:00:00,`wxappid,`1900000001,`1900000002,`"
+                + ",`4200001234,`ORD-001,`oX-abc,`JSAPI,`SUCCESS,`ICBC_CREDIT,`CNY,`3.50,`0.00"
+                + ",`0,`0,`0.00,`0.00,`,`,`测试商品,`{},`1.20,`0.60%,`3.50,`0.00,`";
+
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertNull(lines.get(0).platformRefundNo());
     }
 
     @Test
@@ -159,6 +196,84 @@ class WeChatBillCsvParserTest {
 
         assertEquals(1, lines.size());
         assertEquals("ORD-AFTER-SHORT", lines.get(0).merchantOrderNo());
+        assertEquals(200, lines.get(0).amountCents());
+    }
+
+    /** 交易时间必须取首列真实时间（线上实证：落库全是账单日 00:00，明细页无法定位）。 */
+    @Test
+    void parse_official27Cols_tradeTimeFromFirstColumn() {
+        String csv = OFFICIAL_HEADER + "\n"
+                + "`2024-01-15 17:18:56,`wxappid,`1900000001,`1900000002,`"
+                + ",`4200001234,`ORD-001,`oX-abc,`JSAPI,`SUCCESS,`ICBC_CREDIT,`CNY,`3.50,`0.00"
+                + ",`0,`0,`0.00,`0.00,`,`,`测试商品,`{},`1.20,`0.60%,`3.50,`0.00,`";
+
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals(LocalDateTime.of(2024, 1, 15, 17, 18, 56)
+                        .atZone(ZoneId.of("Asia/Shanghai")).toInstant(),
+                lines.get(0).tradeTime());
+    }
+
+    /** 非法交易时间：回落账单日零点（不丢行），失败由 WARN 留痕。 */
+    @Test
+    void parse_invalidTradeTime_fallsBackToBillDateStart() {
+        String[] cols = new String[25];
+        Arrays.fill(cols, "");
+        cols[0] = "not-a-time";
+        cols[5] = "4200001234";
+        cols[6] = "ORD-BADTIME";
+        cols[12] = "3.50";
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", cols);
+
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals(LocalDate.of(2024, 1, 15).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant(),
+                lines.get(0).tradeTime());
+    }
+
+    /**
+     * 自由文本（商品名称，0 基第 20 列）含逗号且带引号时，金额（第 12 列）与手续费（第 22 列）
+     * 仍须读对——朴素逗号切分会把手续费列读错位（recordDailyFee 落错手续费、费率异常误报）。
+     */
+    @Test
+    void parse_quotedFreeTextWithComma_keepsAmountAndFeeColumns() {
+        String csv = OFFICIAL_HEADER + "\n"
+                + "`2024-01-15 10:00:00,`wxappid,`1900000001,`1900000002,`"
+                + ",`4200001234,`ORD-QUOTED,`oX-abc,`JSAPI,`SUCCESS,`ICBC_CREDIT,`CNY,`3.50,`0.00"
+                + ",`0,`0,`0.00,`0.00,`,`,`\"汽水,大瓶\",`{},`1.20,`0.60%,`3.50,`0.00,`";
+
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals(350, lines.get(0).amountCents());
+        assertEquals(120L, lines.get(0).feeCents());
+    }
+
+    /**
+     * 列数不符（退款行缺「退款金额」列）：整行跳过并计数，**不得**抛出越界异常把整份账单解析带崩，
+     * 也不得把错位列位当成金额读进来。
+     */
+    @Test
+    void parse_refundRowMissingAmountColumn_isSkippedWithoutMisalignedAmount() {
+        String[] shortRefund = new String[13];
+        Arrays.fill(shortRefund, "");
+        shortRefund[5] = "4200005678";
+        shortRefund[6] = "ORD-REFUND-SHORT";
+        shortRefund[9] = "REFUND";
+        shortRefund[12] = "0.00";
+        String[] good = new String[25];
+        Arrays.fill(good, "");
+        good[5] = "4200001234";
+        good[6] = "ORD-AFTER";
+        good[12] = "2.00";
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", shortRefund) + "\n" + String.join(",", good);
+
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals("ORD-AFTER", lines.get(0).merchantOrderNo());
         assertEquals(200, lines.get(0).amountCents());
     }
 }

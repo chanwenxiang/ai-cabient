@@ -117,6 +117,23 @@ class DoorEventDeduplicatorTest {
         assertTrue(deduplicator.tryAcquireForwardSlot("S", null));
     }
 
+    /**
+     * P3：窗口键过期后必须被清掉——原实现只 {@code computeIfAbsent} 插入、从不 remove，
+     * 设备每换一个新 sessionId 就永久多一个键（本地堆缓慢泄漏）。
+     */
+    @Test
+    void forwardWindows_staleKeysEvicted() {
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator();
+        for (int i = 0; i < 40; i++) {
+            assertTrue(deduplicator.tryAcquireForwardSlot("S-EVICT-" + i, "OPEN"));
+        }
+
+        assertEquals(0, deduplicator.evictStaleForwardWindows(System.currentTimeMillis()),
+                "未过期的窗口不得被清（否则限流形同虚设）");
+        assertEquals(40, deduplicator.evictStaleForwardWindows(System.currentTimeMillis() + 60_001),
+                "窗口内名额全部过期后键必须被清掉");
+    }
+
     /** §04#18：in-flight 抢占是原子的——在途期间同事件的第二份投递必须抢不到。 */
     @Test
     void tryClaimForward_isExclusiveWhileInFlight() {

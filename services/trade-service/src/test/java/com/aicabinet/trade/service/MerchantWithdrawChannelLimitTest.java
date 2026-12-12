@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -25,17 +26,24 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -94,7 +102,7 @@ class MerchantWithdrawChannelLimitTest {
         lenient().when(payoutAccountService.resolveForApply(any(), any(), any()))
                 .thenReturn(wechatAccount);
         lenient().when(distributedLockService.tryLock(anyString(), org.mockito.ArgumentMatchers.anyLong(),
-                org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
         // 出款权改用条件 UPDATE 抢占（claimForPayout），default 方法不被 Mockito 委托 ⇒ 未 stub 恒 0
         lenient().when(withdrawMapper.claimForPayout(anyLong(), anyString(), any())).thenReturn(1);
         lenient().when(merchantWalletService.ensureAccount("M-1")).thenReturn(wallet(10_000_000L));
@@ -334,6 +342,85 @@ class MerchantWithdrawChannelLimitTest {
         m.setMerchantId("M-1");
         m.setMerchantName("商户1");
         return m;
+    }
+
+    private Merchant merchant2() {
+        Merchant m = new Merchant();
+        m.setMerchantId("M-2");
+        m.setMerchantName("商户2");
+        return m;
+    }
+
+    private static MerchantWalletAccount walletOf(String merchantId, long balance) {
+        MerchantWalletAccount a = new MerchantWalletAccount();
+        a.setMerchantId(merchantId);
+        a.setBalanceCents(balance);
+        a.setFrozenCents(0L);
+        return a;
+    }
+
+    // ==================== 跨商户并发（渠道日锁）====================
+
+    /**
+     * 🔴 负向对照：单商户钱包锁串行不了两个商户。若「单通道当日总额」维度不加平台级锁，
+     * 第二个商户会读到旧额度 0 各自放行 ⇒ 合计超渠道日额度（渠道拒单 → PAYING→FAILED→解冻）。
+     *
+     * <p>本例用「两次调用」模拟：商户 1 落单后共享池累计随之增加，商户 2 必须看到这个占用；
+     * 同时钉住「读额度必须在渠道日锁内」与「锁 key 是平台级（不含商户）」。</p>
+     */
+    @Test
+    @DisplayName("🔴 跨商户并发：第二个商户必须看到第一个已占用的渠道日额度，且读额度在平台级渠道日锁内")
+    void secondMerchant_seesFirstOccupiedChannelQuota() {
+        // 渠道只设「单通道当日总额 ¥600」（单笔/单收款人不限），避开本类既有的单笔/收款人用例
+        registerWechatWithLimits(new PayoutChannelLimits(0L, 0L, 60_000L));
+        // 模拟共享池：商户 1 落单提交后，渠道当日累计随之增加（商户 2 读到的就是这个值）
+        java.util.concurrent.atomic.AtomicLong channelUsed = new java.util.concurrent.atomic.AtomicLong();
+        when(payoutAccountService.sumPaidAmountByChannelSince(eq(CabinetConstants.PAY_CHANNEL_WECHAT), any()))
+                .thenAnswer(inv -> channelUsed.get());
+        when(withdrawMapper.insert(any(MerchantWithdrawRequest.class))).thenAnswer(inv -> {
+            MerchantWithdrawRequest r = inv.getArgument(0);
+            r.setRequestId(channelUsed.get() == 0L ? 1L : 2L);
+            channelUsed.addAndGet(r.getAmountCents());
+            return 1;
+        });
+        when(merchantWalletService.ensureAccount("M-2")).thenReturn(walletOf("M-2", 10_000_000L));
+
+        // 商户 1 提 ¥400：0 + 400 ≤ 600 ⇒ 放行，落单后渠道当日累计 = ¥400
+        assertDoesNotThrow(() -> service.persistWithdrawApplication(merchant(), 40_000L, "R-C1", null));
+        assertEquals(40_000L, channelUsed.get());
+
+        // 商户 2 再提 ¥400：若仍读到旧值 0 会被放行（合计 ¥800 超 ¥600）⇒ 必须被拒
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.persistWithdrawApplication(merchant2(), 40_000L, "R-C2", null));
+        assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
+        assertTrue(e.getMessage().contains("额度"), "文案应说明是通道当日总额: " + e.getMessage());
+
+        // 两次读额度都必须在平台级「渠道+日期」锁内（key 不含商户），读完释放
+        Instant dayStart = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+                .atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
+        String expectedKey = MerchantWithdrawService.channelDayLockKey(CabinetConstants.PAY_CHANNEL_WECHAT, dayStart);
+        assertFalse(expectedKey.contains("M-1"), "渠道日锁必须是平台级（不含商户）: " + expectedKey);
+        InOrder inOrder = inOrder(distributedLockService, payoutAccountService);
+        inOrder.verify(distributedLockService).tryLock(eq(expectedKey), eq(30L), eq(2L));
+        inOrder.verify(payoutAccountService)
+                .sumPaidAmountByChannelSince(eq(CabinetConstants.PAY_CHANNEL_WECHAT), any());
+        verify(distributedLockService, times(2)).tryLock(eq(expectedKey), eq(30L), eq(2L));
+        verify(distributedLockService, times(2)).unlock(expectedKey);
+    }
+
+    /** 渠道日锁拿不到（另一商户正在校验）⇒ 409 让商户稍后重试，绝不裸奔放行。 */
+    @Test
+    @DisplayName("渠道日锁被占用时应 409 拒绝，而不是读到旧额度放行")
+    void channelDayLockBusy_rejectedWithConflict() {
+        registerWechatWithLimits(wechatDefaults());
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(false);
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.persistWithdrawApplication(merchant(), 20_000L, "R-BUSY", null));
+        assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+        // 拿不到锁 ⇒ 一次额度都不许读（读了就可能读到旧值）
+        verify(payoutAccountService, never())
+                .sumPaidAmountByChannelSince(anyString(), any());
     }
 
 }

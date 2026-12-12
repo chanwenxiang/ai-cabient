@@ -411,6 +411,10 @@ public class OpsWarehouseController {
     }
 
     // --- 仓库月结单（V327，E7；两步法 CB-017：生成草稿→审批锁单→逐行处置）---
+    // 🔴 范围闸：本段端点直连 WarehouseMonthlyCloseSheetService，不经 OpsWarehouseAdminService，
+    //   此前只判权限码不判仓库范围——持 ops:warehouse:list/edit 的域受限账号可读全平台月结单
+    //   （含 18 列财务 xlsx）、并对他人仓的月结单 approve/改行/CLAIM 索赔。
+    //   统一复用 warehouseAdminService.requireWarehouseInScope（仓范围判据的唯一真源）。
 
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/warehouse/close-sheets/generate")
@@ -418,6 +422,7 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @RequestBody GenerateCloseSheetRequest body) {
         Long operatorId = operatorId(request);
+        warehouseAdminService.requireWarehouseInScope(operatorId, body.warehouseId());
         var sheet = monthlyCloseSheetService.generateSheet(operatorId, body.warehouseId(), body.yearMonth());
         auditService.appendLog(operatorId, "CLOSE_SHEET_GENERATE", BIZ_WAREHOUSE_CLOSE_SHEET,
                 String.valueOf(sheet == null ? null : sheet.closeId()), "仓库=" + body.warehouseId() + " 月=" + body.yearMonth());
@@ -427,16 +432,32 @@ public class OpsWarehouseController {
     @RequiresPermissions("ops:warehouse:list")
     @GetMapping("/warehouse/close-sheets")
     public ApiResponse<PageResult<com.aicabinet.common.dto.WarehouseCloseSheetDto>> closeSheets(
+            HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(monthlyCloseSheetService.listSheets(warehouseId, page, size));
+        Long operatorId = operatorId(request);
+        // 2026-12-12：范围账号的「全部仓库」= 我管的全部仓库（范围下推，Mapper IN），不是全平台；
+        // 指名仓号仍必须在范围内（越权 403，判据仍是 requireWarehouseInScope 单一真源）。
+        // 旧口径「空仓号即 403」会让财务/补货员在页面上什么都看不到，与业务不符。
+        String wh = warehouseId == null ? "" : warehouseId.trim();
+        java.util.Collection<String> scope = warehouseAdminService.pushdownWarehouseIds(operatorId);
+        if (scope == null) {
+            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh.isEmpty() ? null : wh, page, size));
+        }
+        if (!wh.isEmpty()) {
+            warehouseAdminService.requireWarehouseInScope(operatorId, wh);
+            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh, page, size));
+        }
+        return ApiResponse.ok(monthlyCloseSheetService.listSheetsInScope(scope, page, size));
     }
 
     @RequiresPermissions("ops:warehouse:list")
     @GetMapping("/warehouse/close-sheets/{closeId}")
     public ApiResponse<com.aicabinet.common.dto.WarehouseCloseSheetDto> closeSheetDetail(
+            HttpServletRequest request,
             @PathVariable Long closeId) {
+        requireCloseSheetInScope(operatorId(request), closeId);
         return ApiResponse.ok(monthlyCloseSheetService.getSheet(closeId));
     }
 
@@ -446,6 +467,7 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @PathVariable Long closeId) {
         Long operatorId = operatorId(request);
+        requireCloseSheetInScope(operatorId, closeId);
         var sheet = monthlyCloseSheetService.approve(operatorId, closeId);
         auditService.appendLog(operatorId, "CLOSE_SHEET_APPROVE", BIZ_WAREHOUSE_CLOSE_SHEET,
                 String.valueOf(closeId), "审批锁单 状态=" + (sheet == null ? "无返回" : sheet.status()));
@@ -461,6 +483,7 @@ public class OpsWarehouseController {
             @PathVariable Long lineId,
             @RequestBody DisposeLineRequest body) {
         Long operatorId = operatorId(request);
+        requireCloseSheetInScope(operatorId, closeId);
         var sheet = monthlyCloseSheetService.disposeLine(
                 operatorId, closeId, lineId, body.disposition(),
                 body.responsibleParty(), body.claimNo());
@@ -479,6 +502,7 @@ public class OpsWarehouseController {
             @PathVariable Long lineId,
             @RequestBody UpdateCloseLineRequest body) {
         Long operatorId = operatorId(request);
+        requireCloseSheetInScope(operatorId, closeId);
         var sheet = monthlyCloseSheetService.updateLine(
                 operatorId, closeId, lineId,
                 body.countedQty(), body.rockLossQty(), body.feeDeductQty(), body.lineRemark());
@@ -491,7 +515,8 @@ public class OpsWarehouseController {
     /** 财务 18 列导出（V348）：对齐财务现行 Excel（xlsx，金额=元）。 */
     @RequiresPermissions("ops:warehouse:list")
     @GetMapping("/warehouse/close-sheets/{closeId}/export")
-    public ResponseEntity<byte[]> exportCloseSheet(@PathVariable Long closeId) {
+    public ResponseEntity<byte[]> exportCloseSheet(HttpServletRequest request, @PathVariable Long closeId) {
+        requireCloseSheetInScope(operatorId(request), closeId);
         byte[] xlsx = monthlyCloseSheetService.exportXlsx(closeId);
         String filename = "monthly-close-" + closeId + ".xlsx";
         return ResponseEntity.ok()
@@ -505,8 +530,19 @@ public class OpsWarehouseController {
     /** 重算漂移核对：审批后底层数据是否又变动（不一致前端亮红）。 */
     @RequiresPermissions("ops:warehouse:list")
     @GetMapping("/warehouse/close-sheets/{closeId}/drift")
-    public ApiResponse<java.util.Map<String, Object>> closeSheetDrift(@PathVariable Long closeId) {
+    public ApiResponse<java.util.Map<String, Object>> closeSheetDrift(
+            HttpServletRequest request, @PathVariable Long closeId) {
+        requireCloseSheetInScope(operatorId(request), closeId);
         return ApiResponse.ok(monthlyCloseSheetService.recalcDrift(closeId));
+    }
+
+    /**
+     * 月结单按 closeId 定位的读/写：先取单据归属仓，再过仓库范围闸
+     * （越权即 403，不泄露单据内容；单据不存在由 sheetWarehouseId 抛 404）。
+     */
+    private void requireCloseSheetInScope(Long operatorId, Long closeId) {
+        warehouseAdminService.requireWarehouseInScope(
+                operatorId, monthlyCloseSheetService.sheetWarehouseId(closeId));
     }
 
     public record GenerateCloseSheetRequest(String warehouseId, String yearMonth) {}

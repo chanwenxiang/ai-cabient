@@ -98,8 +98,12 @@ class RefundRetrySchedulerTest {
 
         verify(weChatRefundReconciler).advanceProcessingRefunds();
         verify(refundResumeService).resumePendingCompletedRefunds(20);
-        verify(paymentOperationMapper, never()).selectList(any());
+        // 2026-12-12：查单任务新增「REFUND_INITIATED 超时只读告警」——只读扫描（selectList），
+        // 绝不重发渠道、绝不改状态（重发/置失败仍由默认停用的 refund-retry 负责）。
         verify(orderPaymentService, never()).retryFromInitiatedTrace(any());
+        verify(orderPaymentService, never()).markRefundFailed(any(), anyString());
+        verify(paymentOperationMapper, never()).updateById(any());
+        verify(paymentOperationMapper, never()).touchIfInitiated(anyString(), any());
         verify(taskService).finish(eq(RefundRetryScheduler.REFUND_QUERY), eq("SUCCESS"), anyString(), anyLong());
     }
 
@@ -110,7 +114,29 @@ class RefundRetrySchedulerTest {
         scheduler.runQuery();
 
         verify(taskService).finish(eq(RefundRetryScheduler.REFUND_QUERY), eq("SUCCESS"), anyString(), anyLong());
-        verify(paymentOperationMapper, never()).selectList(any());
+        verify(orderPaymentService, never()).retryFromInitiatedTrace(any());
+        verify(paymentOperationMapper, never()).updateById(any());
+    }
+
+    @Test
+    void runQuery_alertsStaleInitiatedWithoutTouchingState() {
+        // refund-retry 默认停用（DC-29）⇒ 超 30 分钟仍 REFUND_INITIATED 的痕迹必须有人看得见，
+        // 但只读：不动资金状态、不重发渠道、不置失败。
+        PaymentOperation t = trace("O-STALE-1");
+        when(taskService.tryBegin(RefundRetryScheduler.REFUND_QUERY, 600)).thenReturn(true);
+        when(paymentOperationMapper.selectList(any())).thenReturn(List.of(t));
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        ReflectionTestUtils.setField(scheduler, "opsExceptionService", opsExceptionService);
+
+        scheduler.runQuery();
+
+        verify(opsExceptionService).report(eq("REFUND_INITIATED_UNRESOLVED"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq(t.getOperationId()), anyString(), anyString());
+        verify(orderPaymentService, never()).retryFromInitiatedTrace(any());
+        verify(orderPaymentService, never()).markRefundFailed(any(), anyString());
+        verify(paymentOperationMapper, never()).updateById(any());
+        verify(paymentOperationMapper, never()).touchIfInitiated(anyString(), any());
     }
 
     @Test

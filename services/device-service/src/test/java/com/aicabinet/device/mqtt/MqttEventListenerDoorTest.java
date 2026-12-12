@@ -314,4 +314,94 @@ class MqttEventListenerDoorTest {
 
         verify(spyListener, never()).acknowledgeMessage(anyString(), any(MqttMessage.class));
     }
+
+    /**
+     * P3：畸形 sessionId（超长 / 含非法字符）必须整条丢弃——不碰 Redis 去重键、不建本地限流窗口键。
+     * 单条报文上限 64KiB，若原样拼键，一条报文就能造出 64KiB 的 Redis key 并让窗口 Map 持续增长。
+     */
+    @Test
+    void unsafeSessionId_dropped_withoutRedisKeyOrForwardWindow() throws Exception {
+        StringRedisTemplate plainRedis = org.mockito.Mockito.mock(StringRedisTemplate.class);
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator(plainRedis);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        MqttEventListener spyListener = spy(newListener(deduplicator, registry));
+
+        String oversized = """
+                {"type":"%s","sessionId":"%s","deviceId":"CAB-001","doorState":"CLOSED","eventSeq":"1"}
+                """.formatted(CabinetConstants.MQTT_EVENT_TYPE_DOOR, "x".repeat(65));
+        String illegalChars = """
+                {"type":"%s","sessionId":"S:bad/../x","deviceId":"CAB-001","doorState":"CLOSED","eventSeq":"1"}
+                """.formatted(CabinetConstants.MQTT_EVENT_TYPE_DOOR);
+
+        spyListener.messageArrived("cabinet/CAB-001/evt", mqtt(oversized));
+        spyListener.messageArrived("cabinet/CAB-001/evt", mqtt(illegalChars));
+
+        verify(tradeServiceClient, never()).notifyDoorEvent(any(DoorEventRequest.class));
+        org.mockito.Mockito.verifyNoInteractions(plainRedis);
+        assertTrue(forwardWindowKeys(deduplicator).isEmpty(), "畸形报文不得建限流窗口键");
+        assertEquals(2.0, counter(registry, "device.mqtt.message", "invalid_key"));
+        verify(spyListener, times(2)).acknowledgeMessage(anyString(), any(MqttMessage.class));
+    }
+
+    /** P3：doorState / eventSeq 同样进 Redis 去重键与窗口键，畸形值必须在拼键之前丢弃。 */
+    @Test
+    void unsafeDoorStateOrEventSeq_dropped_withoutRedisKeyOrForwardWindow() throws Exception {
+        StringRedisTemplate plainRedis = org.mockito.Mockito.mock(StringRedisTemplate.class);
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator(plainRedis);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        MqttEventListener spyListener = spy(newListener(deduplicator, registry));
+
+        String badState = """
+                {"type":"%s","sessionId":"S-P3-STATE","deviceId":"CAB-001","doorState":"CLOSED:evil"}
+                """.formatted(CabinetConstants.MQTT_EVENT_TYPE_DOOR);
+        String badSeq = """
+                {"type":"%s","sessionId":"S-P3-SEQ","deviceId":"CAB-001","doorState":"CLOSED","eventSeq":"%s"}
+                """.formatted(CabinetConstants.MQTT_EVENT_TYPE_DOOR, "y".repeat(65));
+
+        spyListener.messageArrived("cabinet/CAB-001/evt", mqtt(badState));
+        spyListener.messageArrived("cabinet/CAB-001/evt", mqtt(badSeq));
+
+        verify(tradeServiceClient, never()).notifyDoorEvent(any(DoorEventRequest.class));
+        org.mockito.Mockito.verifyNoInteractions(plainRedis);
+        assertTrue(forwardWindowKeys(deduplicator).isEmpty(), "畸形报文不得建限流窗口键");
+        assertEquals(2.0, counter(registry, "device.mqtt.message", "invalid_key"));
+    }
+
+    /** 白名单边界：恰好 64 字符的 sessionId 照常转发（判据不能误杀合法值）。 */
+    @Test
+    void boundarySafeSessionId_stillForwarded() throws Exception {
+        String payload = """
+                {"type":"%s","sessionId":"%s","deviceId":"CAB-001","doorState":"CLOSED","eventSeq":"1"}
+                """.formatted(CabinetConstants.MQTT_EVENT_TYPE_DOOR, "s".repeat(64));
+
+        listener.messageArrived("cabinet/CAB-001/evt", mqtt(payload));
+
+        verify(tradeServiceClient, times(1)).notifyDoorEvent(any(DoorEventRequest.class));
+        assertEquals(1.0, counter(meterRegistry, "device.mqtt.door", "forwarded"));
+    }
+
+    /** P3：畸形 commandId 的 ACK 必须丢弃，不进 tracker（tracker 会把它原样拼进 Redis key）。 */
+    @Test
+    void unsafeCommandId_ackDropped_notRecordedInTracker() {
+        String oversized = """
+                {"type":"ACK","commandId":"%s","success":true}
+                """.formatted("c".repeat(65));
+        String illegalChars = """
+                {"type":"ACK","commandId":"cmd:bad/../x","success":true}
+                """;
+
+        listener.messageArrived("cabinet/CAB-007/evt", mqtt(oversized));
+        listener.messageArrived("cabinet/CAB-007/evt", mqtt(illegalChars));
+
+        verify(commandTracker, never()).recordAck(anyString(),
+                org.mockito.ArgumentMatchers.anyBoolean(), anyString());
+        assertEquals(2.0, counter(meterRegistry, "device.mqtt.message", "invalid_key"));
+    }
+
+    /** 反射读出限流窗口键表：断言「畸形报文没有留下任何键」（该表原先只插不删）。 */
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, ?> forwardWindowKeys(DoorEventDeduplicator deduplicator) {
+        return (java.util.Map<String, ?>) org.springframework.test.util.ReflectionTestUtils
+                .getField(deduplicator, "forwardWindows");
+    }
 }

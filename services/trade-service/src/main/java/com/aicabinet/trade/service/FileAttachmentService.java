@@ -863,12 +863,12 @@ public class FileAttachmentService {
 
     /**
      * H24：运营经通用附件读取入口（requireReadable）可见的附件类别白名单。
-     * 仅限运营职责必需的争议与补货证据（含关联争议/补货申请的待归属附件）；
+     * 仅限运营职责必需的争议、补货与仓库盘点证据（含关联争议/补货申请的待归属附件）；
      * 商品图 / 头像 / Logo 各有专属访问路径，不经此口放行。
      * 宁窄勿宽：仓库出现新 refType 时默认不可读，需显式加入。
      */
     private static final Set<String> OPERATOR_READABLE_REF_TYPES = Set.of(
-            REF_PENDING, REF_DISPUTE, REF_REPLENISHMENT);
+            REF_PENDING, REF_DISPUTE, REF_REPLENISHMENT, REF_STOCKTAKE);
 
     @Transactional(readOnly = true)
     public FileAttachment requireReadable(Long requesterId, Long fileId, boolean operator) {
@@ -930,6 +930,9 @@ public class FileAttachmentService {
         String url;
         if (REF_REPLENISHMENT.equals(row.getRefType())) {
             url = "/api/v2/merchant/replenishment/tasks/" + row.getRefId() + "/evidence/" + row.getFileId();
+        } else if (REF_STOCKTAKE.equals(row.getRefType())) {
+            // 仓库盘点凭证（refId=stocktakeId）：此前落 else 变成争议凭证端点，点开即 404/403
+            url = "/api/v2/merchant/warehouse/stocktakes/" + row.getRefId() + "/evidence/" + row.getFileId();
         } else if (REF_DEVICE_STOCKTAKE.equals(row.getRefType())) {
             url = "/api/v2/merchant/devices/" + row.getRefId() + "/stocktake-evidence/" + row.getFileId();
         } else if (REF_SKU_IMAGE.equals(row.getRefType())) {

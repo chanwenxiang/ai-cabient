@@ -101,25 +101,9 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/AlipayBillCsvParser.java",
-      "sep": ",",
-      "kind": "reader",
-      "count": 1,
-      "classification": "external",
-      "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/AlipayBillCsvParser.java",
       "sep": "\\n",
       "kind": "reader",
       "count": 2,
-      "classification": "external",
-      "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/WeChatBillCsvParser.java",
-      "sep": ",",
-      "kind": "reader",
-      "count": 1,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
     },
@@ -250,6 +234,14 @@
       "count": 1,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyReportNotifier.java",
+      "sep": "|",
+      "kind": "writer",
+      "count": 1,
+      "classification": "external",
+      "why": "2026-12-12 client_msg_id 长度收口：仅用于生成稳定哈希输入（sha256(商户|渠道|openid|日期)），结果发往微信；仓内无该分隔符解析读侧，无写读往返"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantNotifyService.java",

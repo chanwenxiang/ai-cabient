@@ -23,6 +23,12 @@ public class PaymentPlatformBillLine {
 
     private String platformTradeNo;
 
+    /**
+     * 2026-12-12：渠道退款单号（微信「微信退款单号」）；非退款行为 null。
+     * 唯一键用它区分「同笔交易当日退款」——退款行的 platform_trade_no 沿用原支付单号。
+     */
+    private String platformRefundNo;
+
     private String merchantOrderNo;
 
     private long amountCents;

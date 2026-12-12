@@ -771,20 +771,21 @@ public class PaymentService {
             String status;
             try {
                 status = PayChannels.ALIPAY.equalsIgnoreCase(debit.order().getChannel())
-                        ? refundAlipay(debit.order(), debit.refundCents(), reason, context)
-                        : refundWeChat(debit.order(), debit.refundCents(), reason, context);
+                        ? refundAlipay(debit.order(), debit.refundCents(), reason, context, debit.attempt())
+                        : refundWeChat(debit.order(), debit.refundCents(), reason, context, debit.attempt());
             } catch (RuntimeException e) {
                 if (PayChannels.WECHAT.equalsIgnoreCase(debit.order().getChannel())) {
                     SliceRefundProbe probe = probeChannelRefundAccepted(orderId, context.outRefundNo());
                     if (probe == SliceRefundProbe.ACCEPTED) {
-                        self.finalizeChannelPartialRefund(orderId, debit.refundCents(), context.outRefundNo());
+                        self.finalizeChannelPartialRefund(orderId, debit.refundCents(), context.outRefundNo(), debit.attempt());
                         self.markRechargeRefundClosed(orderId);
                         return toDto(rechargeOrderRepository.findById(orderId).orElse(debit.order()));
                     }
                     if (probe == SliceRefundProbe.NOT_FOUND) {
                         PaymentOperation refundOp = recordRechargeRefundOperation(debit.order(), debit.refundCents(),
                                 PayChannels.WECHAT,
-                                rechargeRefundIdempotencyKey(orderId, debit.refundCents(), context.outRefundNo()),
+                                rechargeRefundIdempotencyKey(orderId, debit.refundCents(), context.outRefundNo(),
+                                        debit.attempt()),
                                 context.outRefundNo(), reason, "REFUND_FAILED",
                                 RefundResumeService.rechargeContextJson(context));
                         // 与查单器同一 opRef 口径：本 op 稍后被扫到再走一次 confirm 时键相同 ⇒ 不重复回补。
@@ -868,14 +869,14 @@ public class PaymentService {
     }
 
     private String refundWeChat(RechargeOrder order, int refundCents, String reason,
-                                RefundResumeService.RechargeRefundContext context) {
+                                RefundResumeService.RechargeRefundContext context, int attempt) {
         // 全文/部分共用稳定单号：重试同号，渠道按单号去重（R19-2 起可能只退剩余本金）
-        return refundWeChatPartial(order, refundCents, reason, fullRefundNo(order), context);
+        return refundWeChatPartial(order, refundCents, reason, fullRefundNo(order), context, attempt);
     }
 
     private String refundAlipay(RechargeOrder order, int refundCents, String reason,
-                                RefundResumeService.RechargeRefundContext context) {
-        return refundAlipayPartial(order, refundCents, reason, fullRefundNo(order), context);
+                                RefundResumeService.RechargeRefundContext context, int attempt) {
+        return refundAlipayPartial(order, refundCents, reason, fullRefundNo(order), context, attempt);
     }
 
     /** 全额退款单号：由不可变订单号派生 ⇒ 重试同号、渠道可去重；局部退款必须传入按切片持久化的号。 */
@@ -900,8 +901,8 @@ public class PaymentService {
             RefundResumeService.RechargeRefundContext context = RefundResumeService.rechargeContext(
                     orderId, outRefundNo, refundCents, 0, false, reason);
             String status = PayChannels.ALIPAY.equalsIgnoreCase(prep.channel())
-                    ? refundAlipayPartial(prep.order(), refundCents, reason, prep.refundNo(), context)
-                    : refundWeChatPartial(prep.order(), refundCents, reason, prep.refundNo(), context);
+                    ? refundAlipayPartial(prep.order(), refundCents, reason, prep.refundNo(), context, 1)
+                    : refundWeChatPartial(prep.order(), refundCents, reason, prep.refundNo(), context, 1);
             if ("SUCCESS".equalsIgnoreCase(status)) {
                 self.finalizeChannelPartialRefund(orderId, refundCents, prep.refundNo());
             }
@@ -1013,7 +1014,13 @@ public class PaymentService {
 
     @Transactional
     public void finalizeChannelPartialRefund(String orderId, int refundCents, String outRefundNo) {
-        String key = rechargeRefundIdempotencyKey(orderId, refundCents, requireStableRefundNo(outRefundNo));
+        finalizeChannelPartialRefund(orderId, refundCents, outRefundNo, 1);
+    }
+
+    /** 2026-12-12：按退款轮次定位本轮渠道流水（轮次 ≥2 的 op 键带 {@code :A{n}}，见键构造注释）。 */
+    @Transactional
+    public void finalizeChannelPartialRefund(String orderId, int refundCents, String outRefundNo, int attempt) {
+        String key = rechargeRefundIdempotencyKey(orderId, refundCents, requireStableRefundNo(outRefundNo), attempt);
         paymentOperationRepository.findByIdempotencyKeyForUpdate(key).ifPresent(op -> {
             String nextReason = op.getReason() == null ? "充值退款 [refund:SUCCESS]"
                     : op.getReason().replace("[refund:PENDING]", "[refund:SUCCESS]")
@@ -1173,9 +1180,9 @@ public class PaymentService {
     }
 
     private String refundWeChatPartial(RechargeOrder order, int refundCents, String reason, String outRefundNo,
-                                       RefundResumeService.RechargeRefundContext context) {
+                                       RefundResumeService.RechargeRefundContext context, int attempt) {
         String refundNo = requireStableRefundNo(outRefundNo);
-        String idemKey = rechargeRefundIdempotencyKey(order.getOrderId(), refundCents, refundNo);
+        String idemKey = rechargeRefundIdempotencyKey(order.getOrderId(), refundCents, refundNo, attempt);
         if (weChatPayProperties.isConfigured()) {
             ensureRechargeGatewayTradeNo(order);
             if (order.getWxTransactionId() == null || order.getWxTransactionId().isBlank()) {
@@ -1211,9 +1218,9 @@ public class PaymentService {
     }
 
     private String refundAlipayPartial(RechargeOrder order, int refundCents, String reason, String outRefundNo,
-                                       RefundResumeService.RechargeRefundContext context) {
+                                       RefundResumeService.RechargeRefundContext context, int attempt) {
         String refundNo = requireStableRefundNo(outRefundNo);
-        String idemKey = rechargeRefundIdempotencyKey(order.getOrderId(), refundCents, refundNo);
+        String idemKey = rechargeRefundIdempotencyKey(order.getOrderId(), refundCents, refundNo, attempt);
         if (alipayPayClient.isConfigured()) {
             ensureRechargeGatewayTradeNo(order);
             if (order.getAlipayTradeNo() == null || order.getAlipayTradeNo().isBlank()) {
@@ -1234,8 +1241,25 @@ public class PaymentService {
         }
     }
 
-    private static String rechargeRefundIdempotencyKey(String orderId, int refundCents, String refundNo) {
-        return "RECHARGE-REFUND:" + orderId + ":" + refundCents + ":" + refundNo;
+    static String rechargeRefundIdempotencyKey(String orderId, int refundCents, String refundNo) {
+        return rechargeRefundIdempotencyKey(orderId, refundCents, refundNo, 1);
+    }
+
+    /**
+     * 2026-12-12：渠道退款流水键**带退款轮次**（attempt &gt; 1 时追加 {@code :A{n}}）。
+     *
+     * <p>起因：回补键绑定 op（见 {@link #compensateRechargeRefundDebit}），而同一单第二轮退款
+     * 复用首轮 op（键不含轮次）⇒ 第二轮扣款（A2）渠道再次未受理时，回补键与首轮逐字相同
+     * ⇒ 幂等命中、不回补 ⇒ 用户被扣两笔只补一笔（真实资损）。
+     *
+     * <p>轮次 1 保持旧键形（存量流水、{@code MockPlatformBillProvider.rechargeOrderIdFromIdempotency}
+     * 解析都不受影响）；轮次 ≥2 每轮一条独立 op ⇒ 各自的 context 与回补身份独立，
+     * 查单器重复推进**同一 op** 仍然幂等（这正是回补键绑 op 的前提）。
+     */
+    static String rechargeRefundIdempotencyKey(String orderId, int refundCents, String refundNo,
+                                               int attempt) {
+        String base = "RECHARGE-REFUND:" + orderId + ":" + refundCents + ":" + refundNo;
+        return attempt <= 1 ? base : base + ":A" + attempt;
     }
 
     /**
@@ -1544,7 +1568,8 @@ public class PaymentService {
     }
 
     /** 退款扣款准备：渠道应退本金、本次作废的赠送额（两者都已从余额扣掉）。 */
-    public record RechargeRefundDebit(RechargeOrder order, int refundCents, int bonusRevokedCents) {}
+    /** 2026-12-12：带本轮退款轮次，供渠道流水键与回补身份按轮隔离（见 {@code rechargeRefundIdempotencyKey}）。 */
+    public record RechargeRefundDebit(RechargeOrder order, int refundCents, int bonusRevokedCents, int attempt) {}
 
     /**
      * 短事务：校验余额并扣款，状态仍为 PAID（渠道退款成功后再标 REFUNDED）。
@@ -1609,7 +1634,7 @@ public class PaymentService {
                     "recharge-bonus-revoke:" + order.getOrderId() + ":A" + refundAttempt,
                     "退款作废充值赠送");
         }
-        return new RechargeRefundDebit(order, refundCents, bonusRemaining);
+        return new RechargeRefundDebit(order, refundCents, bonusRemaining, refundAttempt);
     }
 
     /** 该充值单已发放的赠送额（分）：查 {@code RECHARGE_BONUS} 流水的幂等键；未发放为 0。 */

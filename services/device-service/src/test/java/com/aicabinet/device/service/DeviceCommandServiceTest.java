@@ -11,10 +11,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -43,15 +47,33 @@ class DeviceCommandServiceTest {
 
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
         verify(mqttPublisher, never()).publishOpenDoor(anyString(), anyString(), anyLong(), anyBoolean());
+        verify(mqttPublisher, never()).publishOpenDoor(anyString(), anyString(), anyString(), anyLong(), anyBoolean());
         verify(commandTracker, never()).recordPublished(anyString(), anyString(), anyString());
     }
 
     @Test
-    void openDoor_registeredDevice_publishes() {
+    void openDoor_registeredDevice_recordsBeforePublish() {
         when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
-        when(mqttPublisher.publishOpenDoor("CAB-001", "S-1", 7L, false)).thenReturn("cmd-1");
+        when(mqttPublisher.publishOpenDoor(anyString(), eq("CAB-001"), eq("S-1"), eq(7L), eq(false)))
+                .thenAnswer(inv -> inv.getArgument(0));
 
-        assertEquals("cmd-1", service.openDoor("CAB-001", "S-1", 7L, false));
-        verify(commandTracker).recordPublished("cmd-1", "CAB-001", "S-1");
+        String commandId = service.openDoor("CAB-001", "S-1", 7L, false);
+
+        assertNotNull(commandId);
+        // 2026-12-12：先登记后发布——没有可追踪的命令就不开门（否则 Redis 抖动会让 trade 重试 3 次各发一条）。
+        org.mockito.InOrder order = inOrder(commandTracker, mqttPublisher);
+        order.verify(commandTracker).recordPublished(commandId, "CAB-001", "S-1");
+        order.verify(mqttPublisher).publishOpenDoor(commandId, "CAB-001", "S-1", 7L, false);
+    }
+
+    @Test
+    void openDoor_recordFailure_doesNotPublish() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        doThrow(new IllegalStateException("redis command publish unavailable"))
+                .when(commandTracker).recordPublished(anyString(), anyString(), anyString());
+
+        assertThrows(IllegalStateException.class, () -> service.openDoor("CAB-001", "S-1", 7L, false));
+
+        verify(mqttPublisher, never()).publishOpenDoor(anyString(), anyString(), anyString(), anyLong(), anyBoolean());
     }
 }

@@ -148,4 +148,7 @@ jobs:
       - name: Deploy
         env:
           PROD_SSH_KEY: ~/.ssh/prod_key.pem
+          # 2026-12-12：脚本用它 fail-closed 断言 HEAD == 目标提交（clean:false 复用工作区后，
+          # checkout 没推进 HEAD 时 `git archive HEAD` 会静默打包上一个 SHA）。
+          DEPLOY_EXPECTED_SHA: ${{ needs.gate.outputs.target_sha }}
         run: bash scripts/deploy-prod.sh

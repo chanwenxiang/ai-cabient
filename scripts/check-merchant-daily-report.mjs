@@ -277,9 +277,16 @@ export function merchantDailyReportProblems({ notifier, scheduler, placeholders 
   //   还有一轮有界补发。补跑必须按「(商户,操作员) 对存在 FAILED 且该对无 SENT」筛选目标
   //   （不能全量重扫/重发；商户级判据会让 A 已收到的商户把 B 的失败永久吞掉），且必须走
   //   dailyReportNotifier.sendToOperator（幂等/失败可见性/开关语义收口在一处，另起炉灶必失控）。
+  //   🔴 2026-12-12 追加：只靠 FAILED 行反查不够——主跑没跑到 / 写日志本身失败时库里一行痕迹
+  //   都没有，补跑会报「送达 0 / 失败 0 / 跳过 0」假绿；必须叠加 operatorsMissingReports。
   if (!/operatorsWithFailedReports\s*\(/.test(n)) {
     problems.push(
       '日报发出端没有 operatorsWithFailedReports：当日补跑无法筛选「FAILED 且无 SENT」的 (商户,操作员) 对'
+    );
+  }
+  if (!/operatorsMissingReports\s*\(/.test(n)) {
+    problems.push(
+      '日报发出端没有 operatorsMissingReports：主跑没跑到/写日志失败时库里无痕迹，补跑会假绿（2026-12-12 生产实锤）'
     );
   }
   const retryBody = methodBody(s, 'DeliveryResult retryFailedWechatReports');
@@ -289,12 +296,31 @@ export function merchantDailyReportProblems({ notifier, scheduler, placeholders 
     if (!/operatorsWithFailedReports\s*\(/.test(retryBody)) {
       problems.push('当日补跑没有按 operatorsWithFailedReports 筛选目标：会全量重扫/重发');
     }
+    if (!/operatorsMissingReports\s*\(/.test(retryBody)) {
+      problems.push(
+        '当日补跑没有叠加 operatorsMissingReports：漏发且无 FAILED 行时补跑报 0/0/0 假绿（2026-12-12 生产实锤）'
+      );
+    }
     if (!/dailyReportNotifier\s*\.\s*sendToOperator\s*\(/.test(retryBody)) {
       problems.push('当日补跑绕过了 dailyReportNotifier.sendToOperator：幂等与失败可见性语义失控');
     }
   }
   if (!/retryYesterdayReport\s*\(/.test(s)) {
     problems.push('调度器没有当日补跑调度入口 retryYesterdayReport');
+  }
+
+  // K client_msg_id 长度收口（2026-12-12 生产实锤）：notification_log.client_msg_id 是 varchar(64)，
+  //   明文拼接「merchant-daily-report:12位商户号:28位openid:日期」= 74 字符 ⇒ 微信已发出后
+  //   写日志整条 INSERT 失败并打断整批。必须走 buildClientMsgId（日期 + 稳定哈希）。
+  if (!/buildClientMsgId\s*\(/.test(n)) {
+    problems.push(
+      '日报发出端没有 buildClientMsgId：client_msg_id 长度不受控，超 varchar(64) 即写日志失败并打断整批'
+    );
+  }
+  if (/clientMsgId\s*=\s*"merchant-daily-report:/.test(n)) {
+    problems.push(
+      'client_msg_id 仍是明文拼接「merchant-daily-report:商户:openid:日期」：12 位商户号 + 28 位 openid = 74 字符 > varchar(64)'
+    );
   }
 
   return problems;

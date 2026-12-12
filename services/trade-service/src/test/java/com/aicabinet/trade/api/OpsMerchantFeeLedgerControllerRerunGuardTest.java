@@ -132,4 +132,19 @@ class OpsMerchantFeeLedgerControllerRerunGuardTest {
         verify(scheduler).rerunDailyFees(today().minusDays(1));
         verify(scheduler).rerunDailyFees(LocalDate.parse(edge));
     }
+
+    /** 审计 2026-12 §11（权限缺陷 #3）：列表此前不传 operatorId，服务层拿不到人就没法判商户范围。 */
+    @Test
+    @DisplayName("台账列表：operatorId 必须下传给服务层")
+    void list_passesOperatorIdThrough() {
+        var request = mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(request.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(77L);
+        MerchantFeeLedgerService feeLedgerService = mock(MerchantFeeLedgerService.class);
+        var scoped = new OpsMerchantFeeLedgerController(feeLedgerService,
+                mock(com.aicabinet.trade.service.AdminAuditService.class), scheduler, merchantScopeService);
+
+        scoped.list(request, "M-1", "PENDING", "REN");
+
+        verify(feeLedgerService).list(77L, "M-1", "PENDING", "REN");
+    }
 }

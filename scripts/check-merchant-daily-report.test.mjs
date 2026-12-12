@@ -189,10 +189,30 @@ inject({ scheduler: noRetry }, '注入⑯删补跑入口', '补跑');
 
 // ⑰ 当日补跑绕过 operatorsWithFailedReports 筛选 —— 全量重扫/重发
 const retryNoFilter = real.scheduler.replace(
-  'List<MerchantDailyReportNotifier.OperatorReportTarget> retryTargets = dailyReportNotifier.operatorsWithFailedReports(bizId);',
-  'List<MerchantDailyReportNotifier.OperatorReportTarget> retryTargets = java.util.List.of(new MerchantDailyReportNotifier.OperatorReportTarget("M-1", 101L));'
+  'dailyReportNotifier.operatorsWithFailedReports(bizId)',
+  'java.util.List.of(new MerchantDailyReportNotifier.OperatorReportTarget("M-1", 101L))'
 );
 assert(retryNoFilter !== real.scheduler, '注入⑰锚点 operatorsWithFailedReports 找不到');
 inject({ scheduler: retryNoFilter }, '注入⑰补跑无筛选', '筛选');
+
+// ⑱ 补跑退回「只靠 FAILED 行反查」—— 主跑没跑到 / 写日志本身失败时库里无痕迹，补跑报 0/0/0 假绿
+const retryNoMissing = real.scheduler.replace(
+  'dailyReportNotifier.operatorsMissingReports(bizId, salesByMerchant.keySet())',
+  'java.util.List.<MerchantDailyReportNotifier.OperatorReportTarget>of()'
+);
+assert(retryNoMissing !== real.scheduler, '注入⑱锚点 operatorsMissingReports 找不到');
+inject(
+  { scheduler: retryNoMissing },
+  '注入⑱补跑丢掉无 SENT 判据',
+  '没有叠加 operatorsMissingReports'
+);
+
+// ⑲ client_msg_id 退回明文拼接 —— 12 位商户号 + 28 位 openid = 74 字符 > varchar(64)
+const plainClientMsgId = real.notifier.replace(
+  'String clientMsgId = buildClientMsgId(report.merchantId(), channel, openId, report.bizId());',
+  'String clientMsgId = "merchant-daily-report:" + report.merchantId() + ":" + openId + ":" + report.bizId();'
+);
+assert(plainClientMsgId !== real.notifier, '注入⑲锚点 buildClientMsgId 找不到');
+inject({ notifier: plainClientMsgId }, '注入⑲client_msg_id 明文拼接', 'varchar(64)');
 
 console.log(`${TAG} OK：${checks} 项断言全过（真树绿 / CRLF 绿 / 双渠道注入红 / 注释不误判）`);

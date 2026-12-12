@@ -17,6 +17,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +34,17 @@ public class CompensationTaskScheduler {
     private static final Logger log = LoggerFactory.getLogger(CompensationTaskScheduler.class);
 
     static final int PROFIT_SHARING_RETURN_MAX_RETRIES = 5;
+
+    /**
+     * PROCESSING 悬挂回收阈值（2026-12-12）。
+     *
+     * <p>依据：一条任务内只有两次微信 HTTP（{@code refreshPendingReturn} 查单 +
+     * {@code retryFailedReturnLegs} 提交回退），单次远小于 10 分钟；本调度每 30 秒一轮、
+     * 执行守卫租约 600 秒，超过 10 分钟仍停在 PROCESSING 只可能是领取后进程崩溃 / OOM / DB 异常。
+     * 阈值同时充当「不与正在跑的另一实例打架」的护栏：领取时 {@code claimIfPending} 已写
+     * {@code executed_at}，10 分钟内的行不会被回收。
+     */
+    static final long STALE_PROCESSING_MINUTES = 10;
 
     private final CompensationTaskMapper taskRepository;
     private final ScheduledTaskService taskService;
@@ -69,6 +81,9 @@ public class CompensationTaskScheduler {
             return;
         }
         try {
+            // 2026-12-12：先回收悬挂 PROCESSING，再扫可执行任务——回收把行改回 PENDING，
+            // 本轮就能被 findExecutableTasks 选中重跑。
+            recoverStaleProcessingTasks();
             List<CompensationTask> tasks = taskRepository.findExecutableTasks(Instant.now());
             log.info("Found {} compensation tasks to process", tasks.size());
 
@@ -268,5 +283,64 @@ public class CompensationTaskScheduler {
         } catch (Exception e) {
             log.error("Failed to process compensation task: {}", task.getTaskId(), e);
         }
+    }
+
+    /**
+     * 回收悬挂 PROCESSING（2026-12-12）：领取后崩溃会让任务永久停在这一态，
+     * {@code findExecutableTasks} 只扫 PENDING ⇒ 分账回退永不完成、无死信、无告警。
+     * 回收全部走条件 UPDATE（仍是 PROCESSING 且领取时刻早于阈值），0 行即整条放弃，
+     * 不会与正在跑的另一实例打架；单条失败只影响单条。
+     */
+    private void recoverStaleProcessingTasks() {
+        Instant cutoff = Instant.now().minus(STALE_PROCESSING_MINUTES, ChronoUnit.MINUTES);
+        List<CompensationTask> stale = taskRepository.findStaleProcessing(cutoff);
+        for (CompensationTask task : stale) {
+            taskService.ensureLeaseHeld();
+            try {
+                reclaimStaleTask(task, cutoff);
+            } catch (Exception e) {
+                log.error("Failed to reclaim stale compensation task: {}", task.getTaskId(), e);
+            }
+        }
+    }
+
+    private void reclaimStaleTask(CompensationTask task, Instant cutoff) {
+        int attempt = Math.max(0, task.getRetryCount()) + 1;
+        if (attempt >= PROFIT_SHARING_RETURN_MAX_RETRIES) {
+            // 回收次数已用尽：转死信并告警，避免同一条任务无限重放
+            String result = "stale PROCESSING recovered; max retries exceeded (" + attempt + ")";
+            if (taskRepository.deadLetterStaleProcessing(task.getTaskId(), cutoff, Instant.now(), result) <= 0) {
+                log.info("compensation task no longer stale PROCESSING, skip dead letter taskId={}", task.getTaskId());
+                return;
+            }
+            task.setStatus(CabinetConstants.ORDER_STATUS_FAILED);
+            task.setResult(result);
+            task.setRetryCount(attempt);
+            log.error("compensation task stale PROCESSING exhausted taskId={} attempts={}", task.getTaskId(), attempt);
+            alertStaleExhausted(task);
+            return;
+        }
+        String result = "stale PROCESSING recovered; retry=" + attempt + "/" + PROFIT_SHARING_RETURN_MAX_RETRIES;
+        if (taskRepository.requeueStaleProcessing(task.getTaskId(), cutoff, Instant.now(), result) <= 0) {
+            log.info("compensation task no longer stale PROCESSING, skip requeue taskId={}", task.getTaskId());
+            return;
+        }
+        task.setStatus("PENDING");
+        task.setResult(result);
+        task.setRetryCount(attempt);
+        log.warn("compensation task stale PROCESSING reclaimed taskId={} attempt={}", task.getTaskId(), attempt);
+    }
+
+    /** 死信告警与重试耗尽同一出口（金额按腿聚合）；单条查询留在独立方法里，不在回收循环块内。 */
+    private void alertStaleExhausted(CompensationTask task) {
+        OrderSplitReturnLeg leg = resolveLeg(task);
+        String splitId = leg != null ? leg.getSplitId() : task.getTxId();
+        OrderRevenueSplit split = splitId == null ? null : splitRepository.selectById(splitId);
+        if (split == null) {
+            log.error("compensation task stale PROCESSING exhausted but split not found taskId={} splitId={}",
+                    task.getTaskId(), splitId);
+            return;
+        }
+        profitSharingReturnAlertService.sendCompensationExhausted(task, split, legRepository.findOpenBySplitId(splitId));
     }
 }

@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -16,6 +17,8 @@ public final class WeChatBillCsvParser {
 
     private static final Logger log = LoggerFactory.getLogger(WeChatBillCsvParser.class);
     private static final DateTimeFormatter BILL_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
+    /** 微信账单首列「交易时间」格式（官方 27 列 ALL 型，0 基第 0 列）。 */
+    private static final DateTimeFormatter TRADE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private WeChatBillCsvParser() {}
@@ -29,9 +32,9 @@ public final class WeChatBillCsvParser {
             if (line.isEmpty() || line.startsWith("总交易单数")) {
                 break;
             }
-            String[] cols = line.replace("`", "").split(",");
+            String[] cols = splitCsvLine(line.replace("`", ""));
             if (cols.length >= 13) {
-                Instant tradeTime = billDate.atStartOfDay(ZONE).toInstant();
+                Instant tradeTime = parseTradeTime(cols[0], billDate, i + 1);
                 long amountCents;
                 boolean refund = "REFUND".equalsIgnoreCase(cols[9].trim());
                 int amountColumn = refund ? 16 : 12;
@@ -50,7 +53,7 @@ public final class WeChatBillCsvParser {
                     skipped++;
                     log.warn(
                             "skip wechat bill line (amount parse failed): billDate={}, lineNo={}, amountCol={}, reason={}, line={}",
-                            billDate, i + 1, cols[amountColumn], e.toString(), line);
+                            billDate, i + 1, amountCell(cols, amountColumn), e.toString(), line);
                     continue;
                 }
                 try {
@@ -58,7 +61,8 @@ public final class WeChatBillCsvParser {
                     String platformTradeNo = cols[5].trim();
                     result.add(new PlatformBillLine(
                             platformTradeNo, merchantOrderNo, amountCents, tradeTime, "WECHAT",
-                            parseFeeCents(cols), PlatformBillLine.jsonRawDetail(line)
+                            parseFeeCents(cols), PlatformBillLine.jsonRawDetail(line),
+                            parseRefundNo(cols, refund)
                     ));
                 } catch (RuntimeException e) {
                     // 非金额异常同样不得静默：旧式 catch(Exception) + log.debug 把整行吞掉且生产不输出
@@ -80,6 +84,81 @@ public final class WeChatBillCsvParser {
                     billDate, result.size(), skipped);
         }
         return result;
+    }
+
+    /**
+     * 交易时间取首列「交易时间」（Asia/Shanghai）；解析失败回落账单日零点并 WARN。
+     *
+     * <p>回落而不丢行：时间只是明细展示维度，金额对账不依赖它；静默恒为账单日零点会让对账明细页
+     * 全天同一时刻（线上实证 4 行全是账单日 00:00），所以失败必须留痕。</p>
+     */
+    private static Instant parseTradeTime(String value, LocalDate billDate, int lineNo) {
+        try {
+            return LocalDateTime.parse(value.trim(), TRADE_TIME).atZone(ZONE).toInstant();
+        } catch (RuntimeException e) {
+            log.warn("wechat bill line trade time unparsable, fallback to bill date start: "
+                            + "billDate={}, lineNo={}, value={}, reason={}",
+                    billDate, lineNo, value, e.toString());
+            return billDate.atStartOfDay(ZONE).toInstant();
+        }
+    }
+
+    /** 金额列可能整列缺失（列数不符）：日志参数不得越界抛错而把整份账单解析带崩。 */
+    private static String amountCell(String[] cols, int index) {
+        return index < cols.length ? cols[index] : "(missing column " + index + ")";
+    }
+
+    /**
+     * 引号感知切分（RFC4180：字段以引号开头时其内逗号不分隔、{@code ""} 为转义引号）。
+     *
+     * <p>商品名称/商户数据包等自由文本列在金额、手续费列之前，朴素逗号切分会让含逗号的自由文本
+     * 把手续费列读错位（{@code channelFeeLedgerService.recordDailyFee} 落错手续费、费率异常误报）。
+     * 自写而非引依赖；反引号前缀沿用旧实现先整体剥除。引号只在<b>字段开头</b>才当分隔符——
+     * 字段中间出现的孤立引号（如 12" 显示器）按字面处理，避免把后续列整段吞掉。</p>
+     */
+    private static String[] splitCsvLine(String line) {
+        List<String> values = new ArrayList<>();
+        StringBuilder value = new StringBuilder();
+        boolean quoted = false;
+        boolean fieldStart = true;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"' && fieldStart && !quoted) {
+                quoted = true;
+                fieldStart = false;
+            } else if (ch == '"' && quoted) {
+                if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    value.append('"');
+                    i++;
+                } else {
+                    quoted = false;
+                }
+            } else if (ch == ',' && !quoted) {
+                values.add(value.toString());
+                value.setLength(0);
+                fieldStart = true;
+            } else {
+                value.append(ch);
+                fieldStart = false;
+            }
+        }
+        values.add(value.toString());
+        return values.toArray(new String[0]);
+    }
+
+    /**
+     * 微信退款单号（官方 27 列 ALL 型账单 0 基第 14 列）。
+     *
+     * <p>2026-12-12：退款行的「微信订单号」（第 5 列）沿用<b>原支付单号</b>（生产账单实证），
+     * 同一笔交易当日退款会与支付行撞 {@code (recon_id, platform_trade_no)} 唯一键 ⇒ 整日对账回滚。
+     * 退款单号是账单自带的区分维度；非退款行该列是占位 {@code 0} ⇒ 归一为 null。
+     */
+    private static String parseRefundNo(String[] cols, boolean refund) {
+        if (!refund || cols.length <= 14) {
+            return null;
+        }
+        String value = cols[14].trim();
+        return value.isEmpty() || "0".equals(value) ? null : value;
     }
 
     /**

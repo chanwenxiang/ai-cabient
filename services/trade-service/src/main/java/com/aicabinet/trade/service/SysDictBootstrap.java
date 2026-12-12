@@ -499,7 +499,12 @@ public class SysDictBootstrap implements ApplicationRunner {
                 // 2026-12-10 复审：#6 对账差异落运营台账写 RECON_MISMATCH（此前该串只在 ops_alert_type 分类里，
                 // 异常台渲染不出）；#4 已确认账期迟到分账检测写 SETTLEMENT_LATE_SPLIT。标签取 report 站点 title 原文。
                 "RECON_MISMATCH", "对账差异待处置",
-                "SETTLEMENT_LATE_SPLIT", "已确认月结单与源头重算不一致（迟到分账）")));
+                "SETTLEMENT_LATE_SPLIT", "已确认月结单与源头重算不一致（迟到分账）",
+                // 2026-12-12 第二轮审查：退款链路「没人收口」的三类新卡点（标签取 report 站点 title 原文）
+                "REFUND_INITIATED_UNRESOLVED", "退款痕迹超 30 分钟无终态",
+                "WECHAT_REFUND_CHANNEL_STATUS_UNHANDLED", "微信退款渠道状态未自动收口",
+                "SPLIT_REVERSAL_REPLAY_FROZEN_STUCK", "分账冲回欠账连续冻结未推进",
+                "PLATFORM_FUND_PAYOUT_FLOW_MISSING", "提现已打款但资金池无出款流水")));
         map.put("device_fault_code", t("设备故障码", m(
                 "OFFLINE_TIMEOUT", "离线超时", "TEMP_ABNORMAL", "温度异常",
                 "DOOR_STUCK", "门锁异常", "CAMERA_FAULT", "摄像头故障",

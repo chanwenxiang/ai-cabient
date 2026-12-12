@@ -131,6 +131,29 @@ class FileAttachmentOperatorReadTest {
     }
 
     @Test
+    void operator_canReadStocktakeEvidence() {
+        FileAttachment stocktake = row(FileAttachmentService.REF_STOCKTAKE, CONSUMER_ID);
+        when(fileAttachmentMapper.selectById(9L)).thenReturn(stocktake);
+
+        assertSame(stocktake, service.requireReadable(CONSUMER_ID, 9L, true));
+    }
+
+    /**
+     * 仓库盘点凭证（refType=STOCKTAKE）的 url 必须指向盘点端点——原先没有分支落 else，
+     * url 变成争议凭证端点，商户点开即 404/403。
+     */
+    @Test
+    void toDto_stocktakeEvidence_pointsToStocktakeEndpoint() {
+        FileAttachment stocktake = new FileAttachment();
+        stocktake.setFileId(77L);
+        stocktake.setRefType(FileAttachmentService.REF_STOCKTAKE);
+        stocktake.setRefId("123");
+
+        assertEquals("/api/v2/merchant/warehouse/stocktakes/123/evidence/77",
+                service.toDto(stocktake).url());
+    }
+
+    @Test
     void operator_cannotReadSkuImageViaGenericEntry() {
         when(fileAttachmentMapper.selectById(9L)).thenReturn(row(FileAttachmentService.REF_SKU_IMAGE, CONSUMER_ID));
 

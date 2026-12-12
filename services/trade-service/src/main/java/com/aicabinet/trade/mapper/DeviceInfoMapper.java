@@ -64,11 +64,17 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
 
     default List<DeviceInfo> findOfflineUpdatedBefore(java.time.Instant cutoff, int limit) {
         int lim = Math.max(1, Math.min(limit, 500));
-        // 仅补报「曾上线过」（WS online_since 或 MQTT last_heartbeat_at 非空）的离线柜；未装机新柜不误报
+        // 仅补报「曾上线过」的离线柜；未装机新柜不误报。
+        // 🔴 2026-12-12（MA-535 同源收口）：判据必须与 DevicePresenceService.reportPersistentOfflineDevices
+        // **逐字同源**——服务端已放宽为「在线证据三字段皆空才跳过」，这里却只认 online_since/心跳，
+        // 把「走 WS 通道、无 MQTT 心跳、ws-offline 清了 online_since 但写了 last_offline_at」的将邑柜
+        // 挡在候选之外 ⇒ 运维侧永远看不到离线告警（生产 EG858564255060 12-09 离线即无 DEVICE_OFFLINE）。
         return selectList(Wrappers.<DeviceInfo>lambdaQuery()
                 .eq(DeviceInfo::getOnlineStatus, "OFFLINE")
                 .lt(DeviceInfo::getUpdatedAt, cutoff)
-                .and(w -> w.isNotNull(DeviceInfo::getOnlineSince).or().isNotNull(DeviceInfo::getLastHeartbeatAt))
+                .and(w -> w.isNotNull(DeviceInfo::getOnlineSince)
+                        .or().isNotNull(DeviceInfo::getLastHeartbeatAt)
+                        .or().isNotNull(DeviceInfo::getLastOfflineAt))
                 .orderByAsc(DeviceInfo::getUpdatedAt)
                 .last("LIMIT " + lim));
     }
@@ -81,13 +87,20 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
     default List<DeviceInfo> findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(
             String onlineStatus, java.time.Instant cutoff, int limit) {
         int lim = Math.max(1, Math.min(limit, 500));
-        // 仅锁「曾心跳上线过」的离线柜；新建未联网柜 last_heartbeat_at 为空，不参与自动停售（BUG-004）
+        // 🔴 2026-12-12（MA-534 同源收口）：判据必须与 DevicePresenceService.autoLockLongOfflineDevices
+        // **逐字同源**。服务端已放宽为「心跳与 WS 离线证据皆空才跳过」，这里却仍要求 last_heartbeat_at 非空
+        // ⇒ 将邑柜（走 WS、无 MQTT 心跳）永远进不了候选集 ⇒ 离线超时永不自动停售
+        //（生产实测：EG858564255060 离线 2 天仍 sales_locked=false，device-presence 每分钟「自动锁机 0 台」）。
+        // 新建未联网的幽灵柜两列皆空，仍被排除（V263/BUG-004 初衷保留）。
         return selectList(Wrappers.<DeviceInfo>lambdaQuery()
                 .eq(DeviceInfo::getOnlineStatus, onlineStatus)
                 .and(w -> w.isNull(DeviceInfo::getSalesLocked).or().eq(DeviceInfo::getSalesLocked, false))
-                .isNotNull(DeviceInfo::getLastHeartbeatAt)
-                .lt(DeviceInfo::getLastHeartbeatAt, cutoff)
-                .orderByAsc(DeviceInfo::getLastHeartbeatAt)
+                .and(w -> w.isNotNull(DeviceInfo::getLastHeartbeatAt)
+                        .lt(DeviceInfo::getLastHeartbeatAt, cutoff)
+                        .or(ow -> ow.isNull(DeviceInfo::getLastHeartbeatAt)
+                                .isNotNull(DeviceInfo::getLastOfflineAt)
+                                .lt(DeviceInfo::getLastOfflineAt, cutoff)))
+                .orderByAsc(DeviceInfo::getUpdatedAt)
                 .last("LIMIT " + lim));
     }
 

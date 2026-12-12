@@ -51,6 +51,8 @@ import java.util.Map;
  *
  * <p>🔴 失败不抛出：微信侧 {@code errcode != 0} 时客户端只记 WARN，本类再把「零成功」
  * 冒泡给调用方计数，由调度器写进运营台执行记录——日报发不出去必须有人看得见。
+ * 单操作员的任何异常（含写日志落库失败）同样就地吞掉并计失败，**不再打断其余操作员与其余商户**
+ * （2026-12-12 生产实锤：client_msg_id 超 varchar(64) 曾让整批日报只发到第一个商户）。
  */
 @Component
 public class MerchantDailyReportNotifier {
@@ -62,6 +64,33 @@ public class MerchantDailyReportNotifier {
     static final String OFFICIAL_CHANNEL = "WECHAT_OFFICIAL";
     static final String BIZ_TYPE = "DAILY_INCOME";
     static final String AUDIENCE = "MERCHANT";
+
+    /**
+     * {@code notification_log.client_msg_id} 列宽（varchar(64)）。
+     *
+     * <p>🔴 2026-12-12 生产实锤：旧键 {@code "merchant-daily-report:" + 商户 + ":" + openid + ":" + 日期}
+     * 在「12 位商户号 + 28 位服务号 openid」下是 74 字符 ⇒ 微信已发出后写日志整条 INSERT 失败
+     * （{@code value too long for type character varying(64)}），且异常打断整个商户循环。
+     * 键改「日期 + 稳定哈希」后恒 ≤64，仍满足微信侧「同一 openid + client_msg_id 只发一条」的防重入语义。
+     */
+    static final int CLIENT_MSG_ID_MAX = 64;
+
+    /** 幂等键：{@code mdr:<日期>:<sha256(商户|渠道|openid|日期) 前 32 位>}，恒 47 字符。 */
+    static String buildClientMsgId(String merchantId, String channel, String openId, String bizId) {
+        String seed = String.join("|", String.valueOf(merchantId), String.valueOf(channel),
+                String.valueOf(openId), String.valueOf(bizId));
+        String id = "mdr:" + bizId + ":" + sha256Hex(seed).substring(0, 32);
+        return id.length() <= CLIENT_MSG_ID_MAX ? id : id.substring(0, CLIENT_MSG_ID_MAX);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
 
     private final OpsUserMerchantMapper userMerchantRepository;
     private final UserInfoMapper userInfoRepository;
@@ -215,47 +244,54 @@ public class MerchantDailyReportNotifier {
             if (userId == null) {
                 continue;
             }
-            if (sentToday(userId, report.merchantId(), report.bizId())) {
-                alreadySent++;
-                continue;
-            }
-            UserInfo user = users.get(userId);
-            boolean officialOk = officialReady && user != null
-                    && user.getWxOfficialOpenId() != null && !user.getWxOfficialOpenId().isBlank()
-                    && officialAccountProperties.appId().equals(user.getWxOfficialAppId());
-            boolean miniOk = miniReady && user != null
-                    && user.getWxMerchantOpenId() != null && !user.getWxMerchantOpenId().isBlank();
-            if (!officialOk && !miniOk) {
-                noOpenId++;
-                continue;
-            }
-            String channel = officialOk ? OFFICIAL_CHANNEL : CHANNEL;
-            String openId = officialOk ? user.getWxOfficialOpenId() : user.getWxMerchantOpenId();
-            if (delivered.contains(recipientKey(channel, openId))) {
-                deduped++;
-                continue;
-            }
-            // CB-100：幂等键带 openid、不带 user_id——让微信侧「同一个 openid + client_msg_id 只发一条、
-            // 10 分钟有效」的防重入窗口也按自然人生效（官方口径见 docs/COMPETITOR_BENCHMARK.md CB-100）。
-            String clientMsgId = "merchant-daily-report:" + report.merchantId() + ":" + openId
-                    + ":" + report.bizId();
-            boolean ok;
-            if (officialOk) {
-                ok = weChatOfficialAccountClient.sendTemplateMessage(
-                        user.getWxOfficialOpenId(), officialFields, clientMsgId,
-                        MiniAppTarget.MERCHANT, reportProperties.resolvePage());
-            } else {
-                ok = weChatMiniAppClient.sendSubscribeMessage(
-                        user.getWxMerchantOpenId(), templateId, page, fields, MiniAppTarget.MERCHANT);
-            }
-            if (!ok) {
-                saveLog(userId, report, channel, clientMsgId, "FAILED");
+            // 单操作员异常不阻断其余操作员/其余商户（2026-12-12 生产实锤：写日志失败曾把整批日报打断）。
+            // 代价：微信已发出但日志没写成的这一条会被计为失败，补跑可能重发一次——比整批收不到可接受。
+            try {
+                if (sentToday(userId, report.merchantId(), report.bizId())) {
+                    alreadySent++;
+                    continue;
+                }
+                UserInfo user = users.get(userId);
+                boolean officialOk = officialReady && user != null
+                        && user.getWxOfficialOpenId() != null && !user.getWxOfficialOpenId().isBlank()
+                        && officialAccountProperties.appId().equals(user.getWxOfficialAppId());
+                boolean miniOk = miniReady && user != null
+                        && user.getWxMerchantOpenId() != null && !user.getWxMerchantOpenId().isBlank();
+                if (!officialOk && !miniOk) {
+                    noOpenId++;
+                    continue;
+                }
+                String channel = officialOk ? OFFICIAL_CHANNEL : CHANNEL;
+                String openId = officialOk ? user.getWxOfficialOpenId() : user.getWxMerchantOpenId();
+                if (delivered.contains(recipientKey(channel, openId))) {
+                    deduped++;
+                    continue;
+                }
+                // CB-100：幂等键带 openid、不带 user_id——让微信侧「同一个 openid + client_msg_id 只发一条、
+                // 10 分钟有效」的防重入窗口也按自然人生效（官方口径见 docs/COMPETITOR_BENCHMARK.md CB-100）。
+                // 长度收口见 CLIENT_MSG_ID_MAX：明文拼接会超 varchar(64)。
+                String clientMsgId = buildClientMsgId(report.merchantId(), channel, openId, report.bizId());
+                boolean ok;
+                if (officialOk) {
+                    ok = weChatOfficialAccountClient.sendTemplateMessage(
+                            user.getWxOfficialOpenId(), officialFields, clientMsgId,
+                            MiniAppTarget.MERCHANT, reportProperties.resolvePage());
+                } else {
+                    ok = weChatMiniAppClient.sendSubscribeMessage(
+                            user.getWxMerchantOpenId(), templateId, page, fields, MiniAppTarget.MERCHANT);
+                }
+                if (!ok) {
+                    saveLog(userId, report, channel, clientMsgId, "FAILED");
+                    failed++;
+                    continue;
+                }
+                saveLog(userId, report, channel, clientMsgId, "SENT");
+                delivered.add(recipientKey(channel, openId));
+                sent++;
+            } catch (Exception ex) {
+                log.error("merchant daily report operator failed merchant={} user={}", report.merchantId(), userId, ex);
                 failed++;
-                continue;
             }
-            saveLog(userId, report, channel, clientMsgId, "SENT");
-            delivered.add(recipientKey(channel, openId));
-            sent++;
         }
         if (sent == 0 && noOpenId > 0) {
             log.info("merchant daily report not delivered: {} bound operator(s) without wx openid merchant={}",
@@ -387,6 +423,60 @@ public class MerchantDailyReportNotifier {
 
     /** WA-027b：补跑目标=当日该 (商户,操作员) 对的日报 FAILED 且该对无 SENT 行。 */
     public record OperatorReportTarget(String merchantId, Long userId) {
+    }
+
+    /**
+     * 补跑目标（无日志行版）：这些商户下**当日没有任何 SENT 行**的绑定操作员。
+     *
+     * <p>🔴 为什么不能只靠 {@link #operatorsWithFailedReports}：它是「从 FAILED 日志行反查」的，
+     * 而 2026-12-12 的故障恰恰是**写日志本身失败**——一行都没落库 ⇒ 反查结果为空 ⇒
+     * 09:40 补跑报「送达 0 / 失败 0 / 跳过 0」，看起来像「没事可补」。凡是「主跑没跑到 /
+     * 落库失败 / 异常中断」的漏发，补跑必须按「谁还没收到」判定，而不是按「谁留下了失败痕迹」。
+     *
+     * <p>口径与主跑同源：操作员集合走 {@code findActiveByMerchantId}（ACTIVE 且未删除），
+     * 已送达判定走 {@code SENT} 行；幂等安全——主跑全员成功时本方法返回空，补跑不会重发。
+     *
+     * @param merchantIds 主跑本该覆盖的商户（与主跑同一份 salesByMerchant 键集）
+     */
+    public List<OperatorReportTarget> operatorsMissingReports(String bizId,
+                                                              java.util.Collection<String> merchantIds) {
+        if (bizId == null || merchantIds == null || merchantIds.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<String> sentPairs = new java.util.HashSet<>();
+        for (NotificationLog row : notificationLogRepository.selectList(
+                Wrappers.<NotificationLog>lambdaQuery()
+                        .eq(NotificationLog::getTemplateCode, TEMPLATE_CODE)
+                        .in(NotificationLog::getChannel, List.of(CHANNEL, OFFICIAL_CHANNEL))
+                        .eq(NotificationLog::getAudience, AUDIENCE)
+                        .eq(NotificationLog::getBizType, BIZ_TYPE)
+                        .eq(NotificationLog::getBizId, bizId)
+                        .eq(NotificationLog::getStatus, "SENT"))) {
+            if (row.getMerchantId() != null && row.getUserId() != null) {
+                sentPairs.add(row.getMerchantId() + "#" + row.getUserId());
+            }
+        }
+        List<OperatorReportTarget> targets = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (String merchantId : merchantIds) {
+            if (merchantId == null || merchantId.isBlank()) {
+                continue;
+            }
+            for (OpsUserMerchant bind : userMerchantRepository.findActiveByMerchantId(merchantId)) {
+                Long userId = bind == null ? null : bind.getUserId();
+                if (userId == null) {
+                    continue;
+                }
+                String pair = merchantId + "#" + userId;
+                if (!seen.add(pair)) {
+                    continue;
+                }
+                if (!sentPairs.contains(pair)) {
+                    targets.add(new OperatorReportTarget(merchantId, userId));
+                }
+            }
+        }
+        return targets;
     }
 
     /**

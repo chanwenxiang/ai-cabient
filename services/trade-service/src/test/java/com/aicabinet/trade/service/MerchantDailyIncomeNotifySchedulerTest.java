@@ -760,6 +760,34 @@ class MerchantDailyIncomeNotifySchedulerTest {
         assertEquals(0L, captured.get().avgCents());
     }
 
+    @Test
+    void oneMerchantAbortingDoesNotStopTheRestOfTheBatch() {
+        // 2026-12-12 生产实锤：第一个商户落库超长抛异常 ⇒ 其后所有商户一条日报都没收到。
+        var splitRepo = mock(com.aicabinet.trade.mapper.OrderRevenueSplitMapper.class);
+        when(splitRepo.selectList(any())).thenReturn(List.of(
+                split("M1", "ACCRUED", 10_000L), split("M2", "ACCRUED", 20_000L)));
+        var dailyReport = mock(com.aicabinet.trade.service.MerchantDailyReportNotifier.class);
+        when(dailyReport.send(any()))
+                .thenThrow(new IllegalStateException("value too long for type character varying(64)"))
+                .thenReturn(new com.aicabinet.trade.service.MerchantDailyReportNotifier.DeliveryResult(1, 0, 0));
+        var svc = new MerchantDailyIncomeNotifyScheduler(
+                mock(com.aicabinet.trade.mapper.MerchantMapper.class), splitRepo,
+                mock(com.aicabinet.trade.service.NotificationService.class),
+                mock(com.aicabinet.trade.mapper.NotificationLogMapper.class),
+                mock(com.aicabinet.trade.service.ScheduledTaskService.class),
+                mock(com.aicabinet.trade.mapper.DeviceInfoMapper.class),
+                mock(com.aicabinet.trade.mapper.MerchantFeeLedgerMapper.class),
+                mock(com.aicabinet.trade.service.MerchantWalletService.class), configWithLockDays("7"),
+                mock(com.aicabinet.trade.service.DeviceSalesLockService.class),
+                walletArrearsService(), dailyReport);
+
+        var result = svc.sendWechatReportsOnly(java.time.LocalDate.of(2026, 10, 15));
+
+        assertEquals(1, result.sent(), "第二个商户必须照发");
+        assertEquals(1, result.failed(), "整户异常必须计失败，任务才会判 FAILED 并告警");
+        verify(dailyReport, times(2)).send(any());
+    }
+
     private MerchantDailyIncomeNotifyScheduler schedulerWith(
             com.aicabinet.trade.mapper.OrderRevenueSplitMapper splitRepo,
             com.aicabinet.trade.mapper.MerchantFeeLedgerMapper feeLedger,

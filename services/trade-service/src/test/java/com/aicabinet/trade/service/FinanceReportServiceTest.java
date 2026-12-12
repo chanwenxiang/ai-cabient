@@ -38,7 +38,9 @@ class FinanceReportServiceTest {
                 .thenReturn(600L, 6_000L);
         when(writeOffs.sumCostCentsByDeviceIdsSince(any(), any())).thenReturn(50L);
         when(writeOffs.sumQuantityByDeviceIdsSince(any(), any())).thenReturn(1L);
-        when(orders.countByDeviceIdInAndCreatedAtAfter(any(), any())).thenReturn(4L);
+        // 客单价分母与营收同源（可计状态计数），不再用无状态过滤的 createdAt 计数。
+        when(orders.countCountable(eq(devices), any(), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(4L);
         when(orders.sumNetRevenue(eq(devices), eq(null), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
                 .thenReturn(10_000L);
 
@@ -50,6 +52,34 @@ class FinanceReportServiceTest {
         assertEquals(0.4, result.grossMarginRateToday(), 0.0001);
         verify(orders, never()).sumTotalAmountSince(any(Instant.class));
         verify(orders, never()).sumTotalAmountByDeviceIdInSince(any(), any());
+        verify(orders, never()).countByDeviceIdInAndCreatedAtAfter(any(), any());
+    }
+
+    /**
+     * 🔴 今日订单数（客单价分母）必须与营收同源：按 {@code COUNTABLE_STATUSES} 计数，
+     * PENDING/CANCELLED/FAILED/全额退款单一律不计入——旧口径按 createdAt 无状态过滤，
+     * 未收到钱的单也进分母 ⇒ 客单价系统性偏低。
+     */
+    @Test
+    void stats_orderTodayCountsOnlyCountableStatuses() {
+        CabinetOrderMapper orders = mock(CabinetOrderMapper.class);
+        CabinetOrderLineMapper lines = mock(CabinetOrderLineMapper.class);
+        InventoryWriteOffMapper writeOffs = mock(InventoryWriteOffMapper.class);
+        MerchantScopeService scope = mock(MerchantScopeService.class);
+        FundBillService fundBill = mock(FundBillService.class);
+        // 全平台分支：显式桩 null（Mockito 对集合返回类型默认给空集合，不是 null ⇒ 会走范围分支）
+        when(scope.allowedDeviceIds(9L)).thenReturn(null);
+        when(orders.sumNetRevenue(eq(null), any(), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(1_000L);
+        when(orders.countCountable(eq(null), any(), eq(null), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(2L);
+
+        FinanceStatsDto result = new FinanceReportService(orders, lines, writeOffs, scope, fundBill, null).stats(9L);
+
+        assertEquals(2L, result.orderToday());
+        assertEquals(500L, result.averageOrderValueTodayCents());
+        verify(orders, never()).countByCreatedAtAfter(any());
+        verify(orders, never()).countByDeviceIdInAndCreatedAtAfter(any(), any());
     }
 
     @Test

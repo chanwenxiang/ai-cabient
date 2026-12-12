@@ -55,6 +55,8 @@ class WarehouseMonthlyCloseSheetConcurrencyIT {
 
     private static final String WH = "WH-MONTHLY-CONCURRENCY";
     private static final String MONTH = "2026-10";
+    /** V564：审批必须 ≠ 生成人（生成走系统 operatorId=0），审批方用另一个账号。 */
+    private static final long APPROVER_ID = 10001L;
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private WarehouseMonthlyCloseSheetService service;
@@ -108,7 +110,7 @@ class WarehouseMonthlyCloseSheetConcurrencyIT {
         try {
             Future<?> approve = executor.submit(() -> {
                 start.await();
-                service.approve(0L, closeId);
+                service.approve(APPROVER_ID, closeId);
                 return null;
             });
             Future<Boolean> edit = executor.submit(() -> {
@@ -144,7 +146,7 @@ class WarehouseMonthlyCloseSheetConcurrencyIT {
             Future<Boolean> approved = executor.submit(() -> {
                 start.await();
                 try {
-                    service.approve(0L, closeId);
+                    service.approve(APPROVER_ID, closeId);
                     return true;
                 } catch (ResponseStatusException e) {
                     assertTrue(e.getStatusCode().value() == 404 || e.getStatusCode().value() == 409);

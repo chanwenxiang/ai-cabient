@@ -11,7 +11,7 @@
 # 生成方式：node scripts/check-java-n-plus-one.mjs --dry-run
 #
 # === 基线 44 处（历史遗留，含真 N+1 与误报，未逐一甄别） ===
-services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java:92
+services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java:98
 services/trade-service/src/main/java/com/aicabinet/trade/service/DemoDataService.java:225
 services/trade-service/src/main/java/com/aicabinet/trade/service/DemoDataService.java:389
 services/trade-service/src/main/java/com/aicabinet/trade/service/DepartmentService.java:138
@@ -23,8 +23,8 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannel
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:581
 services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiRestockService.java:98
 services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java:100
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:322
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:495
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:381
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:554
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:159
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:277
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
@@ -42,7 +42,7 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1039
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1074
 services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java:174
-services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:91
+services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:106
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:317
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:945
 services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1801

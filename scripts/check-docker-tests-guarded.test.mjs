@@ -249,4 +249,40 @@ assert(
     'records 与 total 同步收窄三条证据（多行 `+` 续行被 Prettier 重排后提取器仍须拿到完整内容）'
 );
 
+// 2026-12-12：对账明细唯一键必须容忍「同一笔交易当日退款」的真库实证（V563）。
+// 同批给 GUARDED 加了这条，夹具必须钉住：登记在册 + job=integration + why 点名撞键判据。
+const refundUnique = entries.find(([, rel]) =>
+  rel.endsWith('PaymentPlatformBillLineRefundUniqueSqlIT.java')
+);
+assert(
+  !!refundUnique,
+  'PaymentPlatformBillLineRefundUniqueSqlIT 必须在 GUARDED 里登记（@Testcontainers 类缺 Docker 时跑 0 用例，' +
+    '只有清单能证明它由 integration 守）'
+);
+assert(
+  /job:\s*'integration'/.test(refundUnique[2]),
+  'PaymentPlatformBillLineRefundUniqueSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /platform_refund_no/.test(refundUnique[2]) && /V561/.test(refundUnique[2]),
+  'why 必须点名 platform_refund_no 与 V561 撞键这条真库判据——否则 why 会退化成「加了个 IT」这类空话登记'
+);
+
+// 2026-12-12：离线停售/离线补报候选 SQL 与 Java 判据同源的真库实证（MA-534/MA-535）。
+// 单测把 mapper mock 掉了，只有这条 IT 能钉住「SQL 谓词漏 WS-only 将邑柜」。
+const presence = entries.find(([, rel]) => rel.endsWith('DevicePresenceAutoLockSqlIT.java'));
+assert(
+  !!presence,
+  'DevicePresenceAutoLockSqlIT 必须在 GUARDED 里登记（@Testcontainers 类缺 Docker 时跑 0 用例，' +
+    '只有清单能证明它由 integration 守）'
+);
+assert(
+  /job:\s*'integration'/.test(presence[2]),
+  'DevicePresenceAutoLockSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /last_heartbeat_at/.test(presence[2]) && /mapper/.test(presence[2]),
+  'why 必须点名 last_heartbeat_at 谓词与「单测 mock 掉 mapper」这条真库判据——否则 why 会退化成空话登记'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

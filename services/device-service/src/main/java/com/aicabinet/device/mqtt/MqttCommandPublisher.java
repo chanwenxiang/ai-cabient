@@ -65,10 +65,20 @@ public class MqttCommandPublisher {
         }
     }
 
+    /** 指令号生成与发布拆开：调用方要先登记命令状态（Redis）再发布，避免「门已开、命令不可追踪」。 */
+    public static String newCommandId() {
+        return UUID.randomUUID().toString();
+    }
+
     public String publishOpenDoor(String deviceId, String sessionId, Long userId, boolean operatorMode) {
+        return publishOpenDoor(newCommandId(), deviceId, sessionId, userId, operatorMode);
+    }
+
+    /** 用调用方给定的 commandId 发布（先登记后发布的场景；见 DeviceCommandService.openDoor）。 */
+    public String publishOpenDoor(String commandId, String deviceId, String sessionId, Long userId,
+                                  boolean operatorMode) {
         try {
             ensureConnected();
-            String commandId = UUID.randomUUID().toString();
             Map<String, Object> payload = new java.util.LinkedHashMap<>();
             payload.put(COMMANDID, commandId);
             payload.put("type", CabinetConstants.MQTT_CMD_OPEN_DOOR);

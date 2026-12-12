@@ -96,6 +96,8 @@ public class DoorEventDeduplicator {
     // 正常开关门翻转远低于此（≥0.5 次/秒持续 1 分钟必为异常/伪造），宽松阈值不误伤。
     // 本地内存窗口（实例级）；多实例部署各自限 N，可接受（N 已远高于合法频率）。
     private static final int RATE_LIMIT_PER_WINDOW = 30;
+    /** 窗口键条数超过该值即触发一次过期清理（与 recent / claimLocal 的「按阈值清理」同款）。 */
+    private static final int FORWARD_WINDOWS_EVICT_THRESHOLD = 1024;
 
     private final ConcurrentHashMap<String, ArrayDeque<Long>> forwardWindows = new ConcurrentHashMap<>();
 
@@ -108,6 +110,9 @@ public class DoorEventDeduplicator {
             return true;
         }
         long now = System.currentTimeMillis();
+        if (forwardWindows.size() > FORWARD_WINDOWS_EVICT_THRESHOLD) {
+            evictStaleForwardWindows(now);
+        }
         ArrayDeque<Long> window = forwardWindows.computeIfAbsent(
                 sessionId + ":" + doorState, k -> new ArrayDeque<>());
         synchronized (window) {
@@ -120,6 +125,32 @@ public class DoorEventDeduplicator {
             window.addLast(now);
             return true;
         }
+    }
+
+    /**
+     * 清掉窗口内名额已全部过期的键：这张表原先只 {@code computeIfAbsent} 插入、从不 remove，
+     * 设备每换一个新 sessionId 就永久多一个键（本地堆缓慢泄漏）。
+     *
+     * <p>包级可见且带 {@code now} 参数：供同包测试用「未来的 now」驱动淘汰，无需真等 60s。
+     *
+     * @return 被清掉的键数
+     */
+    int evictStaleForwardWindows(long now) {
+        int evicted = 0;
+        Iterator<Map.Entry<String, ArrayDeque<Long>>> it = forwardWindows.entrySet().iterator();
+        while (it.hasNext()) {
+            ArrayDeque<Long> window = it.next().getValue();
+            synchronized (window) {
+                while (!window.isEmpty() && now - window.peekFirst() > TTL_MS) {
+                    window.pollFirst();
+                }
+                if (window.isEmpty()) {
+                    it.remove();
+                    evicted++;
+                }
+            }
+        }
+        return evicted;
     }
 
     private boolean localSeen(String key) {
