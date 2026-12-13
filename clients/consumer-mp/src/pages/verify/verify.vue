@@ -16,7 +16,9 @@
         ③ 多一步表单 = 一道流失点（用户原话：顾客购买要实名肯定不愿意，流失客源）。
         ⚠️ **商家侧实名保留**（WithdrawEligibilityService，提现合规）——两者不要混为一谈。
       -->
-      <view class="steps">
+      <!-- 2026-12-13 CB-103 布局批：已完成态不再显示步骤条（单步「开通免密支付」已打勾，
+           与下方成功卡的大对勾 + 「可以开门购物了」重复，且把主信息压到第二屏）。 -->
+      <view v-if="!payReady" class="steps">
         <view class="step" :class="{ done: payReady, active: !payReady }">
           <view class="step-dot">{{ payReady ? '✓' : '1' }}</view>
           <text class="step-label">开通免密支付</text>

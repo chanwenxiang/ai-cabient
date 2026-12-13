@@ -118,10 +118,10 @@
   gap: 14rpx;
   padding: 18rpx 20rpx;
   margin-bottom: 12rpx;
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   background: var(--card-bg);
   border: 1rpx solid var(--color-border-subtle);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .review-card.tone-wait {
   background: var(--card-bg);
@@ -242,10 +242,10 @@
 .order-card {
   margin: 0 var(--page-gutter) var(--gap-sm);
   padding: 26rpx 28rpx;
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   background: var(--card-bg);
   border: none;
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .order-top {
   display: flex;

@@ -65,7 +65,10 @@ const BASELINES = {
   // 2026-12-13（CB-103 布局批）：消息中心删 .wx-cell-hover 的 #ececec、经营分析三处
   // #f9f1eb + #eacfba、税号/微信提醒的 #334155 与 #f1f5f9、订单详情状态条三处裸色
   // 收口到语义令牌后实测 hex6 136→126（hex3/hex8/rgba 持平），显式锁回。
-  mp: { hex6: 126, hex3: 6, hex8: 0, rgba: 148 }
+  // 2026-12-13（CB-103 消费者端度量批）：消费者端余额/积分摘要卡与充值余额卡的 #ffffff、
+  // 我的页 setup-banner 的 #ffffff 改 var(--card-bg)，余额/争议详情两处页级阴影 rgba 删除
+  // （改走 --shadow-card）后实测 hex6 126→122、rgba 148→146，显式锁回。
+  mp: { hex6: 122, hex3: 6, hex8: 0, rgba: 146 }
 };
 
 const ADMIN_GLOBS = [

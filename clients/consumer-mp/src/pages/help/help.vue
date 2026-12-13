@@ -279,16 +279,7 @@ function goOrders() {
   box-sizing: border-box;
   background: transparent;
 }
-.card {
-  background: var(--card-bg);
-  border-radius: 16rpx;
-  padding: var(--gap-md);
-  margin: 0 0 var(--gap-sm);
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  box-shadow: none;
-}
+/* 2026-12-13 CB-103：页级 .card 覆写已删（背景/圆角/内边距/阴影全部走 App.vue 全局 .card + 令牌） */
 .card-title {
   display: block;
   font-size: var(--font-size-md);

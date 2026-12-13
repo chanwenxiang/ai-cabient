@@ -634,7 +634,6 @@ function previewEvidence(img: FileAttachmentDto) {
   padding: 28rpx;
   background: var(--card-bg);
   border-radius: var(--radius-card);
-  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
 }
 .tl-row {
   display: flex;

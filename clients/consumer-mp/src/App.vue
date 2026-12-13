@@ -104,12 +104,13 @@ uni-page-body {
   --color-text-secondary: var(--text-muted);
   --color-text-muted: var(--text-subtle);
   --color-bg-page: var(--page-bg);
-  --page-bg: #ededed;
+  --page-bg: #f5f6f8;
   --page-gutter: 24rpx;
   --spacing-sm: 12rpx;
   --spacing-md: 16rpx;
   --spacing-lg: 24rpx;
-  --shadow-card: none;
+  /* 2026-12-13 CB-103 消费者端批：与商家端同口径（原为 none，卡片全靠灰底区分、没有层次） */
+  --shadow-card: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
   --radius-btn: 16rpx;
   --font-size-xs: 20rpx;
   --font-size-sm: 22rpx;
@@ -125,9 +126,9 @@ uni-page-body {
   --font-size-display: 48rpx;
   --text-muted: #64748b;
   --text-subtle: #94a3b8;
-  /* 小程序圆角用 rpx，对齐共享 4 档 token */
+  /* 小程序圆角用 rpx，对齐共享 4 档 token；2026-12-13 CB-103 与商家端同口径卡片 24rpx */
   --radius-pill: 999rpx;
-  --radius-card: 16rpx;
+  --radius-card: 24rpx;
   --radius-panel: 16rpx;
   --radius-control: 16rpx;
   --radius-tag: 8rpx;
@@ -292,13 +293,14 @@ input {
 .card {
   background: var(--white);
   border-radius: var(--radius-card);
-  padding: var(--gap-md);
+  padding: var(--gap-lg);
   margin: 0 0 var(--gap-sm);
   width: auto;
   max-width: 100%;
   box-sizing: border-box;
   border: none;
-  box-shadow: none;
+  /* 2026-12-13 CB-103：改走令牌（原先写死 none，页面各自再覆写一套阴影 ⇒ 同一张卡三套深度） */
+  box-shadow: var(--shadow-card);
 }
 
 .wx-cells {

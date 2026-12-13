@@ -142,26 +142,32 @@
       </view>
 
       <view class="footer-actions">
-        <!-- 🔴 2026-12-10 P2：待支付单在本页给主按钮「去支付」（原先只有返回本柜/查看订单/帮助，
-             而 toast 已提示「待支付 ¥x」⇒ 用户找不到付款入口）。补缴口径与订单详情页同源。 -->
-        <app-button
-          v-if="canPayNow"
-          :loading="paying"
-          :disabled="paying"
-          :label="paying ? '支付中…' : '去支付'"
-          @click="onPayNow"
-        />
-        <app-button label="返回本柜" @click="continueShop" />
-        <app-button variant="ghost" label="查看订单" @click="goOrders" />
-        <!-- 账单通知订阅（2026-10-24 审计留置②收口）：requestSubscribeMessage 必须在
-             用户点击上下文中调用才稳定弹窗，故从 index.vue 关门结算异步链迁到这里 -->
-        <app-button
-          v-if="showSubscribeEntry"
-          variant="ghost"
-          :label="subscribing ? '订阅中…' : '订阅账单通知'"
-          :disabled="subscribing"
-          @click="onSubscribeBill"
-        />
+        <!-- 2026-12-13 CB-103 布局批：主行动（去支付 / 返回本柜）通栏；两个次要入口并排，
+             改前三个整宽按钮竖排，占掉近半屏。 -->
+        <view class="footer-main">
+          <!-- 🔴 2026-12-10 P2：待支付单在本页给主按钮「去支付」（原先只有返回本柜/查看订单/帮助，
+               而 toast 已提示「待支付 ¥x」⇒ 用户找不到付款入口）。补缴口径与订单详情页同源。 -->
+          <app-button
+            v-if="canPayNow"
+            :loading="paying"
+            :disabled="paying"
+            :label="paying ? '支付中…' : '去支付'"
+            @click="onPayNow"
+          />
+          <app-button label="返回本柜" @click="continueShop" />
+        </view>
+        <view class="footer-sub">
+          <app-button variant="ghost" label="查看订单" @click="goOrders" />
+          <!-- 账单通知订阅（2026-10-24 审计留置②收口）：requestSubscribeMessage 必须在
+               用户点击上下文中调用才稳定弹窗，故从 index.vue 关门结算异步链迁到这里 -->
+          <app-button
+            v-if="showSubscribeEntry"
+            variant="ghost"
+            :label="subscribing ? '订阅中…' : '订阅账单通知'"
+            :disabled="subscribing"
+            @click="onSubscribeBill"
+          />
+        </view>
 
         <view v-if="sessionId && !disputeFiled && !refundDone" class="secondary-actions">
           <text role="button" class="secondary-link warn" @click="openDispute">账单有问题</text>
@@ -1154,6 +1160,21 @@ function goHelp() {
   flex-direction: column;
   align-items: stretch;
   gap: var(--gap-sm);
+}
+.footer-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+/* 两个次要入口并排；只剩一个时 flex:1 仍通栏，与改前一致 */
+.footer-sub {
+  display: flex;
+  gap: var(--gap-sm);
+}
+.footer-sub .app-btn {
+  flex: 1 1 0;
+  /* min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽） */
+  min-width: 88rpx;
 }
 .secondary-actions {
   display: flex;

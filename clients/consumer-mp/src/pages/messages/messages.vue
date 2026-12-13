@@ -28,28 +28,28 @@
       </view>
 
       <view v-if="isMpWeixin && officialConfigured" class="card official-card">
-        <view class="official-row">
-          <view class="official-copy">
-            <text class="subscribe-title">服务号通知</text>
-            <text class="subscribe-sub"
-              >订单、充值、退款与售后提醒统一发送到微信服务号，点击消息可回到消费者小程序。</text
-            >
-            <text class="official-status">{{ officialBound ? '已绑定' : '未绑定' }}</text>
-          </view>
-          <view class="official-actions">
-            <button class="official-btn" :disabled="officialBusy" @click="onOfficialBind">
-              {{ officialBusy ? '请求中…' : officialBound ? '重新绑定' : '去绑定' }}
-            </button>
-            <!-- 2026-12-09 CB-085：解绑入口（同商户端） -->
-            <button
-              v-if="officialBound"
-              class="official-btn official-btn--ghost"
-              :disabled="officialBusy"
-              @click="onOfficialUnbind"
-            >
-              解除绑定
-            </button>
-          </view>
+        <!-- 2026-12-13 CB-103 布局批：改「标题行 + 全文说明 + 底部双按钮并排」
+             （改前左文案 + 右竖排按钮，文案被挤成参差换行；与商家端微信提醒同构）。 -->
+        <view class="official-head">
+          <text class="subscribe-title">服务号通知</text>
+          <text class="official-status">{{ officialBound ? '已绑定' : '未绑定' }}</text>
+        </view>
+        <text class="subscribe-sub"
+          >订单、充值、退款与售后提醒统一发送到微信服务号，点击消息可回到消费者小程序。</text
+        >
+        <view class="official-actions">
+          <button class="official-btn" :disabled="officialBusy" @click="onOfficialBind">
+            {{ officialBusy ? '请求中…' : officialBound ? '重新绑定' : '去绑定' }}
+          </button>
+          <!-- 2026-12-09 CB-085：解绑入口（同商户端） -->
+          <button
+            v-if="officialBound"
+            class="official-btn official-btn--ghost"
+            :disabled="officialBusy"
+            @click="onOfficialUnbind"
+          >
+            解除绑定
+          </button>
         </view>
       </view>
       <!-- #endif -->
@@ -623,28 +623,24 @@ function formatTime(t?: string) {
   font-size: var(--font-size-body);
   color: var(--text-primary);
 }
-.official-row {
+.official-head {
   display: flex;
   align-items: center;
-  gap: 20rpx;
-}
-.official-copy {
-  flex: 1;
-  min-width: 0;
+  justify-content: space-between;
+  gap: var(--gap-sm);
 }
 .official-status {
-  display: block;
-  margin-top: var(--gap-xs);
+  flex-shrink: 0;
   font-size: var(--font-size-sm);
   color: var(--brand);
 }
 .official-btn {
-  flex-shrink: 0;
+  flex: 1 1 0;
   min-width: 176rpx;
   min-height: 88rpx;
   margin: 0;
   padding: 0 var(--gap-md);
-  border-radius: 16rpx;
+  border-radius: var(--radius-control);
   font-size: var(--font-size-caption);
   line-height: 1.2;
   color: var(--white);
@@ -660,9 +656,8 @@ function formatTime(t?: string) {
 /* 2026-12-09 CB-085：服务号绑定/解绑按钮竖排 */
 .official-actions {
   display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  flex-shrink: 0;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
 }
 .official-btn--ghost {
   position: relative;

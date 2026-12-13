@@ -257,7 +257,7 @@ function goRecharge() {
   gap: 20rpx;
   padding: var(--gap-lg);
   border-radius: var(--radius-card);
-  background: #ffffff;
+  background: var(--card-bg);
   border: none;
   width: 100%;
   max-width: 100%;
@@ -267,6 +267,8 @@ function goRecharge() {
 .summary-main {
   flex: 1;
   min-width: 0;
+  /* 2026-12-13 用户要求：数字 + 标签块一律居中（与积分/充值/会员页同口径） */
+  text-align: center;
 }
 .summary-label {
   display: block;
@@ -306,7 +308,6 @@ function goRecharge() {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
 }
 .card-head {
   margin-bottom: var(--gap-xs);

@@ -9,12 +9,13 @@
   box-sizing: border-box;
 }
 .balance-card {
-  background: #ffffff;
+  background: var(--card-bg);
   border: none;
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   padding: 40rpx;
   text-align: center;
   margin-bottom: 30rpx;
+  box-shadow: var(--shadow-card);
 }
 .bal-label {
   color: var(--text-muted);

@@ -3,12 +3,13 @@
  *
  * 用法：node scripts/render-mp-assets.mjs
  * 依赖：系统 Chrome（Playwright channel=chrome）；产物为 PNG，覆盖：
- *   clients/consumer-mp/src/static/tab/*.png（含暗色变体的基础色，*-darkbg 为独立提交资产不在此生成）
+ *   clients/consumer-mp/src/static/tab/*.png（含 landing 深底变体 *-darkbg*，配色同 utils/tabbar-skin.ts）
  *   clients/merchant-mp/src/static/tab/*.png
  *   clients/{consumer,merchant}-mp/src/static/menu/*.png
- * 🔴 清单按端拆分（TAB_ICONS_BY_APP / MENU_ICONS_BY_APP）：只生成各端实际引用的图标。
+ * 🔴 清单按端拆分（SOLID_TAB_BY_APP / SOLID_MENU_BY_APP）：只生成各端实际引用的图标。
  *   2026-10-24 收敛为「在盘＝被引用」差集——此前单表写两端，谁重跑脚本谁复活 35 个 dead 图标。
  *   两端 pages.json / menuIcon('x') 调用方变更时须同步改这里，改完跑 P 类门禁核对。
+ * 🔴 2026-12-13（CB-103 消费者端批）：两端统一面形 A（用户拍板「不要线性套图」），线性清单已留空。
  * 商品演示图（static/sku/*.jpg 及管理端 public/sku-demo）已于 2026-10-24 下线，不再同步；
  *   注意管理端 public/sku-demo 仍被 DemoDataService 种子 URL 引用，属后台跨端引用，别删。
  */
@@ -133,9 +134,10 @@ const MENU_ICON_COLORS = {
 };
 
 /**
- * 面形（实心）图标集 —— 商家端专用。
+ * 面形（实心）图标集 —— 两端共用。
  * 2026-12-13（CB-103 图标批）：用户拍板「不要线性套图，看起来不像上线用的」⇒ 选 A「实心 + 镂空细节」。
- * 消费者端仍走上面的线性套图，本次不动（三端不一起改，见 CB-103 结论）。
+ * 2026-12-13（同日消费者端批）：用户要求两个消费者小程序「也进行改造优化」并选「也换成面形 A」，
+ * ⇒ 消费者端 22 个菜单图标 + 3 个 tab 两态（含 landing 深底变体）一并改面形，线性清单留空。
  *
  * 字段：
  *   fill      主体面形（可含多个子路径；多子路径允许重叠 ⇒ 用 nonzero 合并）
@@ -228,6 +230,68 @@ const SOLID_ICONS = {
     fill: 'M4 6h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7.5A1.5 1.5 0 0 1 4 6Z',
     white: '<circle cx="16.6" cy="12.5" r="1.6"/>'
   },
+  // —— 消费者端菜单图标（2026-12-13 CB-103 消费者端批：用户拍板与商家端统一面形 A）——
+  agreement: {
+    fill: 'M7 2.5h7.1L19.5 8v12.5a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5v-16A1.5 1.5 0 0 1 7 2.5Z',
+    hole: 'M8 11.6h8v1.6H8Z M8 15.2h5.5v1.6H8Z'
+  },
+  alipay: {
+    fill: 'M13.6 2 4.6 13.6h5.5L8.7 22 19.4 9.9h-5.6Z'
+  },
+  balance: {
+    fill: 'M12 2.6a9.4 9.4 0 1 1 0 18.8 9.4 9.4 0 0 1 0-18.8Z',
+    line: '<path d="M8.8 7.6 12 11.4l3.2-3.8M12 11.4V17M9.4 12.4h5.2M9.4 14.8h5.2"/>'
+  },
+  coupons: {
+    fill: 'M4.5 5.5h15A1.5 1.5 0 0 1 21 7v2.4a2.6 2.6 0 0 0 0 5.2V17a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17v-2.4a2.6 2.6 0 0 0 0-5.2V7a1.5 1.5 0 0 1 1.5-1.5Z',
+    hole: 'M11.2 8.2h1.6v7.6h-1.6Z'
+  },
+  feedback: {
+    fill: 'M12 3.4c4.7 0 8.5 3.2 8.5 7.2s-3.8 7.2-8.5 7.2c-.9 0-1.8-.1-2.6-.3l-4 2.6.8-3.9c-1.3-1.4-2.2-3.4-2.2-5.6 0-4 3.8-7.2 8.5-7.2Z',
+    line: '<path d="M8.6 10h6.8M8.6 13.2h4.4"/>'
+  },
+  gift: {
+    fill:
+      'M3.5 8.4h17v3.4h-17Z M5 11.8h14v8.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20Z ' +
+      'M8.2 3.2a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z M15.8 3.2a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z',
+    line: '<path d="M12 8.8v12.2"/>'
+  },
+  hot: {
+    fill: 'M12.4 2.6c.5 2.7 3 4.2 4.4 6.6 1.5 2.5 1.1 5.7-.8 7.9a6.4 6.4 0 0 1-9.6 0c-1.9-2.2-2.3-5.4-.8-7.9.4 1.3 1.1 2.2 2 2.7-.3-3 .6-6.3 4.8-9.3Z'
+  },
+  logout: {
+    fill: 'M9.6 2.8H5.6a1.8 1.8 0 0 0-1.8 1.8v14.8a1.8 1.8 0 0 0 1.8 1.8h4v-2.2H6V5h3.6Z M12.6 7.3l3.9 3.9-3.9 3.9v-2.6H9.4V9.9h3.2Z'
+  },
+  mock: {
+    fill: 'M12 2.6a9.4 9.4 0 1 1 0 18.8 9.4 9.4 0 0 1 0-18.8Z',
+    white: '<path d="M9.8 7.6 16.2 12l-6.4 4.4Z"/>'
+  },
+  phone: {
+    fill: 'M7.5 2h9A1.5 1.5 0 0 1 18 3.5v17a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20.5v-17A1.5 1.5 0 0 1 7.5 2Z',
+    hole: 'M10.4 17.4h3.2v1.5h-3.2Z'
+  },
+  privacy: {
+    fill: 'M12 2.6 19.6 5.5v6.1c0 4.4-3.1 8-7.6 9.8-4.5-1.8-7.6-5.4-7.6-9.8V5.5Z',
+    line: '<path d="m8.7 12 2.5 2.5 4.3-5"/>'
+  },
+  recharge: {
+    fill: 'M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5Z',
+    line: '<path d="M12 8.8v6.4M8.8 12h6.4"/>'
+  },
+  refund: {
+    fill: 'M12 2.6a9.4 9.4 0 1 1 0 18.8 9.4 9.4 0 0 1 0-18.8Z',
+    line: '<path d="M8.4 9.6 6.6 11.4l1.8 1.8M6.8 11.4h6a2.8 2.8 0 0 1 0 5.6h-2"/>'
+  },
+  repair: {
+    fill: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.8-2.8Z'
+  },
+  shopping: {
+    fill: 'M2.5 3.5h2.6l.9 3.2h14.4l-1.7 7.4a1.2 1.2 0 0 1-1.17.93H7.6a1.2 1.2 0 0 1-1.17-.93L4.3 5.1H2.5Z M9 17a1.7 1.7 0 1 1 0 3.4A1.7 1.7 0 0 1 9 17Z M16.6 17a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Z'
+  },
+  wechat: {
+    fill: 'M12 3.8c4.5 0 8.2 3 8.2 6.7s-3.7 6.7-8.2 6.7c-.8 0-1.6-.1-2.4-.3L5.8 19.6l.7-3.3c-1.6-1.3-2.5-3.4-2.5-5.8 0-3.7 3.6-6.7 8-6.7Z',
+    white: '<circle cx="9.4" cy="10.3" r="1.2"/><circle cx="14.6" cy="10.3" r="1.2"/>'
+  },
   // 常驻柜星标（从字符「★」并入本套图）：未选=浅灰实心，选中=琥珀实心
   star: {
     fill: 'M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z'
@@ -240,18 +304,27 @@ const SOLID_ICONS = {
 /** 面形图标特殊配色（缺省品牌青） */
 const SOLID_ICON_COLORS = {
   star: '#cbd5e1',
-  'star-on': '#f59e0b'
+  'star-on': '#f59e0b',
+  logout: '#ef4444'
 };
 
-/** tab 面形图标两态配色：与 pages.json tabBar 的 color / selectedColor 同源 */
-const SOLID_TAB_COLORS = { normal: '#64748b', active: TEAL };
+/** tab 面形图标两态配色：与各端 pages.json tabBar 的 color / selectedColor 同源 */
+const SOLID_TAB_COLORS_BY_APP = {
+  'clients/merchant-mp': { normal: '#64748b', active: TEAL },
+  'clients/consumer-mp': { normal: '#86a89a', active: TEAL }
+};
 
-/** 商家端面形 tab 图标（微信 tabBar 建议 81px） */
+/** 消费者端深色落地页皮肤（utils/tabbar-skin.ts 的 landing）：未选中提亮灰绿、选中纯白 */
+const SOLID_TAB_DARKBG_COLORS = { normal: '#9cbfb6', active: '#ffffff' };
+
+/** 面形 tab 图标（微信 tabBar 建议 81px）；consumer 额外生成 -darkbg 变体 */
 const SOLID_TAB_BY_APP = {
-  'clients/merchant-mp': ['home', 'devices', 'alerts', 'mine']
+  'clients/merchant-mp': ['home', 'devices', 'alerts', 'mine'],
+  'clients/consumer-mp': ['home', 'orders', 'mine']
 };
+const SOLID_TAB_DARKBG_APPS = ['clients/consumer-mp'];
 
-/** 商家端面形菜单图标 */
+/** 面形菜单图标（merchant 20 + consumer 22） */
 const SOLID_MENU_BY_APP = {
   'clients/merchant-mp/src/static/menu': [
     'billing',
@@ -274,17 +347,7 @@ const SOLID_MENU_BY_APP = {
     'wallet',
     'star',
     'star-on'
-  ]
-};
-
-// tab 图标按端拆分（对齐 2026-10-24 清理后的在盘集：consumer 已下线 devices/alerts tab；
-// merchant 已改面形套图，见 SOLID_TAB_BY_APP；ICONS 仍作字形全集，缺字形时 fail-closed 报错）。
-const TAB_ICONS_BY_APP = {
-  'clients/consumer-mp': ['home', 'orders', 'mine']
-};
-
-// 线性菜单图标按端拆分（consumer 22；merchant 已改面形套图，见 SOLID_MENU_BY_APP）。
-const MENU_ICONS_BY_APP = {
+  ],
   'clients/consumer-mp/src/static/menu': [
     'agreement',
     'alipay',
@@ -310,6 +373,13 @@ const MENU_ICONS_BY_APP = {
     'wechat'
   ]
 };
+
+// tab 图标按端拆分（对齐 2026-10-24 清理后的在盘集）。两端都已改面形套图（见 SOLID_TAB_BY_APP），
+// 线性清单留空；ICONS 仍作字形全集，缺字形时 fail-closed 报错。
+const TAB_ICONS_BY_APP = {};
+
+// 线性菜单图标按端拆分：两端都已改面形套图（见 SOLID_MENU_BY_APP），线性清单留空。
+const MENU_ICONS_BY_APP = {};
 
 const MENU_ICON_TEMPLATE = (
   path,
@@ -364,9 +434,11 @@ async function main() {
         await renderSvgToPng(menuPage, MENU_ICON_TEMPLATE(d, color), file, 96);
       }
     }
-    // 商家端面形图标（tab + 菜单；2026-12-13 CB-103 用户拍板「实心 + 镂空细节」）
+    // 面形图标（tab + 菜单；2026-12-13 CB-103 用户拍板「实心 + 镂空细节」，两端统一）
     const solidTabPage = await browser.newPage({ viewport: { width: 96, height: 96 } });
     for (const [appDir, names] of Object.entries(SOLID_TAB_BY_APP)) {
+      const colors = SOLID_TAB_COLORS_BY_APP[appDir] || SOLID_TAB_COLORS_BY_APP['clients/merchant-mp'];
+      const withDarkbg = SOLID_TAB_DARKBG_APPS.includes(appDir);
       for (const name of names) {
         const g = SOLID_ICONS[name];
         if (!g) {
@@ -381,10 +453,26 @@ async function main() {
           const file = path.join(root, `${appDir}/src/static/tab/${name}${suffix}.png`);
           await renderSvgToPng(
             solidTabPage,
-            SOLID_ICON_TEMPLATE(g, active ? SOLID_TAB_COLORS.active : SOLID_TAB_COLORS.normal, 81),
+            SOLID_ICON_TEMPLATE(g, active ? colors.active : colors.normal, 81),
             file,
             81
           );
+          if (withDarkbg) {
+            const darkFile = path.join(
+              root,
+              `${appDir}/src/static/tab/${name}-darkbg${suffix}.png`
+            );
+            await renderSvgToPng(
+              solidTabPage,
+              SOLID_ICON_TEMPLATE(
+                g,
+                active ? SOLID_TAB_DARKBG_COLORS.active : SOLID_TAB_DARKBG_COLORS.normal,
+                81
+              ),
+              darkFile,
+              81
+            );
+          }
         }
       }
     }
@@ -405,7 +493,7 @@ async function main() {
     await menuPage.close();
     await solidTabPage.close();
 
-    console.log('render-mp-assets ok（线性套图 + 商家端面形套图已渲染）');
+    console.log('render-mp-assets ok（两端面形套图已渲染）');
   } finally {
     await browser.close();
   }

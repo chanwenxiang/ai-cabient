@@ -247,11 +247,11 @@ function pickForNextOpen(c: CouponDto) {
 .coupon-card {
   display: flex;
   background: var(--card-bg);
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   margin-bottom: var(--gap-sm);
   overflow: hidden;
   border: none;
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .coupon-card.preferred {
   box-shadow: inset 0 0 0 2rpx var(--brand);

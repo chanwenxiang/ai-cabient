@@ -353,9 +353,9 @@
   "globalStyle": {
     "navigationBarTextStyle": "white",
     "navigationBarBackgroundColor": "#0d9488",
-    "backgroundColor": "#ededed",
+    "backgroundColor": "#f5f6f8",
     "backgroundColorTop": "#0d9488",
-    "backgroundColorBottom": "#ededed",
+    "backgroundColorBottom": "#f5f6f8",
     "backgroundTextStyle": "light"
   },
   "easycom": {

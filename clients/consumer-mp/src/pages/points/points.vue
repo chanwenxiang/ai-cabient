@@ -195,9 +195,9 @@ function goRedeem() {
   padding: var(--gap-lg);
   border-radius: var(--radius-card);
   color: var(--text-primary);
-  background: #ffffff;
+  background: var(--card-bg);
   border: none;
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;

@@ -93,8 +93,8 @@
 .setup-banner {
   margin: var(--gap-sm) var(--page-gutter) 0;
   padding: var(--gap-md) 28rpx;
-  border-radius: 16rpx;
-  background: #ffffff;
+  border-radius: var(--radius-card);
+  background: var(--card-bg);
   display: flex;
   align-items: center;
   justify-content: space-between;

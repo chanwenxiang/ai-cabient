@@ -159,43 +159,49 @@
         </view>
 
         <view class="actions">
-          <app-button v-if="order?.deviceId" label="再去本柜购物" @click="reopenCabinet" />
-          <!-- 后端结算单待支付是 PENDING（SettlementOrderFinalizeService），UNPAID 为另一类应付单；两类都允许去支付 -->
-          <app-button
-            v-if="order?.status === 'PENDING' || order?.status === 'UNPAID'"
-            :disabled="paying"
-            :loading="paying"
-            :label="paying ? '支付中…' : '去支付'"
-            @click="payNow"
-          />
-          <app-button
-            v-if="canRefund"
-            variant="danger-outline"
-            :disabled="refundLoading || disputeLoading"
-            :label="refundDone ? displayLabel('order_status', 'REFUNDED') : '立即退款'"
-            @click="openRefund"
-          />
-          <app-button
-            v-if="canDispute"
-            variant="outline"
-            :disabled="disputeLoading || refundLoading"
-            :label="
-              disputeFiled
-                ? '申诉已提交'
-                : autoRefundEnabled
-                  ? '提交账单申诉'
-                  : '申请退款 / 账单申诉'
-            "
-            @click="openDispute"
-          />
-          <app-button
-            v-if="canInvoice"
-            variant="outline"
-            :disabled="invoiceLoading || invoiceDone"
-            :label="invoiceDone ? '已申请开票' : '申请开票'"
-            @click="openInvoice"
-          />
-          <app-button variant="outline" label="帮助与客服" @click="goHelp" />
+          <!-- 2026-12-13 CB-103 布局批：主行动通栏一行；退款 / 申诉 / 开票三个次要入口两列并排；
+               帮助与客服降级为文字入口（改前 6 个整宽按钮竖排，占掉近半屏且主次不分）。 -->
+          <view class="actions-main">
+            <app-button v-if="order?.deviceId" label="再去本柜购物" @click="reopenCabinet" />
+            <!-- 后端结算单待支付是 PENDING（SettlementOrderFinalizeService），UNPAID 为另一类应付单；两类都允许去支付 -->
+            <app-button
+              v-if="order?.status === 'PENDING' || order?.status === 'UNPAID'"
+              :disabled="paying"
+              :loading="paying"
+              :label="paying ? '支付中…' : '去支付'"
+              @click="payNow"
+            />
+          </view>
+          <view class="actions-sub">
+            <app-button
+              v-if="canRefund"
+              variant="danger-outline"
+              :disabled="refundLoading || disputeLoading"
+              :label="refundDone ? displayLabel('order_status', 'REFUNDED') : '立即退款'"
+              @click="openRefund"
+            />
+            <app-button
+              v-if="canDispute"
+              variant="outline"
+              :disabled="disputeLoading || refundLoading"
+              :label="
+                disputeFiled
+                  ? '申诉已提交'
+                  : autoRefundEnabled
+                    ? '提交账单申诉'
+                    : '申请退款 / 账单申诉'
+              "
+              @click="openDispute"
+            />
+            <app-button
+              v-if="canInvoice"
+              variant="outline"
+              :disabled="invoiceLoading || invoiceDone"
+              :label="invoiceDone ? '已申请开票' : '申请开票'"
+              @click="openInvoice"
+            />
+          </view>
+          <app-button variant="text" label="帮助与客服" @click="goHelp" />
         </view>
 
         <!-- 2026-12-09 用户拍板：已有「帮助与客服」按钮直达客服页，底部这两行客服链接是冗余入口，删除。 -->
@@ -1422,15 +1428,18 @@ function goHelp() {
 .actions {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
   gap: 20rpx;
   padding: 10rpx 0;
 }
-/* 纵向操作区：通栏等宽，避免「立即退款」等比「再去本柜购物」短一截 */
-.actions .app-btn,
-.actions .btn-outline,
-.actions .btn-refund,
-.actions .app-btn {
+.actions-main {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+}
+/* 主行动通栏等宽，避免「立即退款」等比「再去本柜购物」短一截 */
+.actions-main .app-btn,
+.actions-main .btn-outline,
+.actions-main .btn-refund {
   width: 100% !important;
   max-width: none !important;
   min-width: 0 !important;
@@ -1440,6 +1449,22 @@ function goHelp() {
   justify-content: center;
   padding-left: 36rpx;
   padding-right: 36rpx;
+}
+/* 次要入口两列并排：退款 / 申诉 / 开票互斥性弱，并排后首屏只占两行而不是四行 */
+.actions-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20rpx;
+}
+.actions-sub .app-btn {
+  flex: 1 1 calc(50% - 10rpx);
+  /* min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽） */
+  min-width: 88rpx;
+  max-width: none;
+  margin: 0;
+  justify-content: center;
+  padding-left: 20rpx;
+  padding-right: 20rpx;
 }
 .btn-outline {
   width: 100%;

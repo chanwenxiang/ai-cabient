@@ -278,11 +278,11 @@ function goMessages() {
   overflow: hidden;
   margin: var(--gap-md) var(--page-gutter) 0;
   padding: 36rpx var(--gap-lg) 28rpx;
-  border-radius: 16rpx;
+  border-radius: var(--radius-card);
   color: var(--text-primary);
   background: var(--card-bg);
   border: none;
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .hero.lv-silver {
   background: linear-gradient(135deg, var(--color-border-subtle), var(--white));
@@ -445,7 +445,8 @@ function goMessages() {
 
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* 2026-12-13 CB-103 布局批：6 个入口改 3 列 × 2 行（改前 4 列 ⇒ 第二行只剩 2 个，参差留白） */
+  grid-template-columns: repeat(3, 1fr);
   gap: 12rpx;
   /* 2026-10-14 用户反馈「左右边距太挤」：宫格此前贴屏，与 hero 卡 24rpx 对齐 */
   margin: 22rpx var(--page-gutter) 0;
@@ -455,7 +456,7 @@ function goMessages() {
   border-radius: var(--radius-card);
   background: var(--card-bg);
   text-align: center;
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .quick-mark {
   display: inline-flex;
@@ -490,7 +491,7 @@ function goMessages() {
   padding: 28rpx var(--page-gutter);
   border-radius: var(--radius-card);
   background: var(--card-bg);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .section-title {
   font-size: var(--font-size-lg);

@@ -125,12 +125,7 @@ onShow(() => {
   flex-direction: column;
   gap: var(--gap-sm);
 }
-.card {
-  background: var(--card-bg);
-  border-radius: 16rpx;
-  padding: 28rpx 28rpx var(--gap-md);
-  box-shadow: none;
-}
+/* 2026-12-13 CB-103：页级 .card 覆写已删（背景/圆角/内边距/阴影全部走 App.vue 全局 .card + 令牌） */
 .card-hover {
   opacity: 0.92;
 }
