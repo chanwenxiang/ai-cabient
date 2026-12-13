@@ -112,7 +112,6 @@
     "check-demo-video-format.mjs",
     "check-device-code-input.mjs",
     "check-edge-cloud-mqtt-contract.mjs",
-    "check-exception-type-dict.mjs",
     "check-jiangyi-ui-copy-and-fixtures.mjs",
     "check-mapper-xml-binding.mjs",
     "check-merchant-endpoints.mjs",

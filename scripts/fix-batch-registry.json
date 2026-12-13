@@ -6580,6 +6580,29 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "f6eb6bab",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-641 exception_type 超 varchar(32) 致 platform-fund-daily 每日失败（三个类型改短 + 字典门禁补长度判据与首份夹具）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatRefundReconciler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SplitReversalReplayScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SysDictBootstrap.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SplitReversalReplaySchedulerTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/WeChatRefundReconcilerTest.java",
+            "clients/merchant-mp/src/utils/todo-list.test.ts",
+            "scripts/check-exception-type-dict.mjs",
+            "scripts/check-exception-type-dict.test.mjs",
+            "package.json"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
