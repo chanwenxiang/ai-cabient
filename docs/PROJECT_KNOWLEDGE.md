@@ -703,6 +703,11 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-14（消费者支付宝端 CB-103 构建验证补记）
+
+- ✅ **支付宝端（第三个小程序）构建验证**：按改版后 HEAD 重建 `clients/consumer-mp` 的 `build:mp-alipay`（release），内联 `check-mp-release-bundle` 通过（release 标记 + 真 appid `2021007118617439` + 产物内无回环基址）；`check:alipay-mp-wiring`（19 条断言 + 登录 / 支付 / 落地页 / 构建注入 / 扫码传参）、`check:alipay-mp-leak`（`verify-alipay-mp-leak` 4 条负向 + 基线绿 + 主入口严格档；产物 36 个 `.axml` + `app.json` 零竞品字样泄漏）全绿；`check:mp-release-bundle` 复核三端产物（consumer 微信 / consumer 支付宝 / merchant 微信）均为 release 包、`dist/build/` 无残留旧包。
+- ⚠️ **支付宝端视觉未核对**：本机无支付宝开发者工具，只做构建验证，**未截图、未真机预览** —— 本条只证明「产物合法 + 无跨平台品牌泄漏」，不证明视觉与微信端一致。台账见 CB-103 结论 8。
+
 ### 2026-12-13（商家端改版 CB-103：度量统一 / 面形图标 / 首页重排 / 逐页布局批）
 
 - ✅ **度量统一**：商家端圆角收口四档（卡片 24 / 面板 16 / 控件 16 / 标签 8）且只在 `App.vue` page 块声明一次，删净 20 处页级 `.card` 覆写；bills 整页 px→令牌。

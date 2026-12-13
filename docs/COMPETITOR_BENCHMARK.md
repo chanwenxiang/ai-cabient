@@ -3622,3 +3622,12 @@
        依据同结论 2（每页一个重点）+ 微信「不同页面尽量使用一致的控件和交互方式」。
      门禁实测并已显式锁回基线：mp hex6 126→122、rgba 148→146；消费者端死兜底仍 0/0/0（零容忍）；
      触控不可验保持 259（两列按钮的 min-width 写 88rpx/176rpx 而非 0，保证判据可证热区）。
+     - **支付宝端构建验证（2026-12-14 补）**：按改版后 HEAD 重建 `clients/consumer-mp` 的
+       `build:mp-alipay`（release），内联 `check-mp-release-bundle` 通过（release 标记 + 真 appid
+       `2021007118617439` + 产物内无回环基址）；`check:alipay-mp-wiring`（19 条断言 + 登录 / 支付 /
+       落地页 / 构建注入 / 扫码传参）、`check:alipay-mp-leak`（`verify-alipay-mp-leak` 4 条负向 +
+       基线绿 + 主入口严格档；产物 36 个 `.axml` + `app.json` 零竞品字样泄漏）全绿；
+       `check:mp-release-bundle` 复核三端产物（consumer 微信 / consumer 支付宝 / merchant 微信）
+       均为 release 包、`dist/build/` 无残留旧包。
+       ⚠️ 局限：本机无支付宝开发者工具，**支付宝端未截图、未真机预览** —— 本条只证明「产物合法 +
+       无跨平台品牌泄漏」，不证明视觉与微信端一致。
