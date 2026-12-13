@@ -19,63 +19,48 @@
         <text v-if="orgNote" class="sub sub--org">{{ orgNote }}</text>
       </view>
 
-      <view v-if="canPortalOverview" class="card ops-overview">
-        <view class="ov-item" role="button" @click="onDisputeTap">
-          <text class="ov-num warn">{{ openDisputeCount }}</text>
-          <text class="ov-label">待审核争议</text>
-        </view>
-        <view class="ov-item">
-          <text class="ov-num">{{ refundOrders }}</text>
-          <text class="ov-label">退款单</text>
-        </view>
-        <view class="ov-item">
-          <text class="ov-num">{{ lowStockCount }}</text>
-          <text class="ov-label">库存偏低</text>
-        </view>
-        <view class="ov-item">
-          <text class="ov-num">{{ expiryCount }}</text>
-          <text class="ov-label">临期提醒</text>
-        </view>
-      </view>
-
       <!--
-        经营概览前置（对标竞品首页信息架构）：
-        竞品（友宝/丰e足食等）商户端首页第一屏即为「今日营收」，而本页原先把该卡片排在
-        页尾第 8 位，需滚动 2-3 屏才能看到 —— 商户打开 App 最想看的数字反而最难找到。
-        柱图已删：7 日里大多为 0、只剩一根柱，占位大且看不出趋势；数字 KPI 仍保留。
-        无财务权限时回落到「柜机概况」，不会出现空白区块。
+        首页信息架构（2026-12-13 CB-103 重排）：主数字 → 主行动 → 次级指标 → 快捷入口 → 列表 → 公告。
+        改前是 8 张同权重白卡平铺（概览 4 格 / 今日概况 / 扫码 / 6 宫格 / 备货单 / 今日补货 / 待办 / 公告），
+        商户打开第一眼找不到「今天卖了多少钱」。现在：
+          ① hero 卡只放一个主数字（今日营收，56rpx），其余三项降为次级指标；
+          ② 扫码到柜（主行动）紧跟其后，不再被概览四格压到第三屏；
+          ③ 待审核争议/退款单/库存偏低/临期提醒降级为「待关注」条，数字回到 20px。
+        无财务权限时 hero 回落为「柜机概况」（离线/停售），不出现空白区块。
       -->
-      <view v-if="canFinanceKpi || canDevices" class="card section-card">
-        <text class="section">{{ canFinanceKpi ? '今日概况' : '柜机概况' }}</text>
-        <view class="kpi-mini">
-          <view v-if="canFinanceKpi">
-            <text class="kpi-label">今日营收</text>
-            <text class="kpi-value">{{ revenueToday }}</text>
-          </view>
-          <view v-if="canFinanceKpi && stats?.ordersToday != null">
-            <text class="kpi-label">今日订单</text>
-            <text class="kpi-value">{{ stats.ordersToday }}</text>
-          </view>
-          <view v-if="canFinanceKpi">
-            <text class="kpi-label">在线柜机</text>
-            <text class="kpi-value">{{ onlineText }}</text>
-          </view>
-          <view v-if="canFinanceKpi && canBusiness">
-            <text class="kpi-label">近{{ analyticsDays }}天销量</text>
-            <text class="kpi-value">{{ salesQty7d }}</text>
-          </view>
-          <template v-if="!canFinanceKpi">
-            <!-- F1-UX：补货员无 finance 权限时概况卡补离线/停售，避免大卡空旷 -->
-            <view>
-              <text class="kpi-label">离线柜机</text>
-              <text class="kpi-value">{{ offlineCount }}</text>
+      <view v-if="canFinanceKpi || canDevices" class="card">
+        <template v-if="canFinanceKpi">
+          <text class="hero-kicker">今日营收</text>
+          <text class="hero-amount">{{ revenueToday }}</text>
+          <view class="hero-stats">
+            <view v-if="stats?.ordersToday != null" class="hero-stat">
+              <text class="hero-stat-v">{{ stats.ordersToday }}</text>
+              <text class="hero-stat-l">今日订单</text>
             </view>
-            <view>
-              <text class="kpi-label">停售柜机</text>
-              <text class="kpi-value">{{ lockedCount }}</text>
+            <view class="hero-stat">
+              <text class="hero-stat-v">{{ onlineText }}</text>
+              <text class="hero-stat-l">在线柜机</text>
             </view>
-          </template>
-        </view>
+            <view v-if="canBusiness" class="hero-stat">
+              <text class="hero-stat-v">{{ salesQty7d }}</text>
+              <text class="hero-stat-l">近{{ analyticsDays }}天销量</text>
+            </view>
+          </view>
+        </template>
+        <template v-else>
+          <!-- F1-UX：补货员无 finance 权限时概况卡补离线/停售，避免大卡空旷 -->
+          <text class="hero-kicker">柜机概况</text>
+          <view class="hero-stats">
+            <view class="hero-stat">
+              <text class="hero-stat-v">{{ offlineCount }}</text>
+              <text class="hero-stat-l">离线柜机</text>
+            </view>
+            <view class="hero-stat">
+              <text class="hero-stat-v">{{ lockedCount }}</text>
+              <text class="hero-stat-l">停售柜机</text>
+            </view>
+          </view>
+        </template>
       </view>
 
       <!-- 竞品式主路径：扫码到柜 → 补货/查看（无补货权限时不展示，避免财务误操作） -->
@@ -94,6 +79,26 @@
         >
           扫码
         </button>
+      </view>
+
+      <!-- 次级指标：待关注（争议可点，按权限分流；其余三项只读） -->
+      <view v-if="canPortalOverview" class="card ops-overview">
+        <view class="ov-item" role="button" @click="onDisputeTap">
+          <text class="ov-num warn">{{ openDisputeCount }}</text>
+          <text class="ov-label">待审核争议</text>
+        </view>
+        <view class="ov-item">
+          <text class="ov-num">{{ refundOrders }}</text>
+          <text class="ov-label">退款单</text>
+        </view>
+        <view class="ov-item">
+          <text class="ov-num">{{ lowStockCount }}</text>
+          <text class="ov-label">库存偏低</text>
+        </view>
+        <view class="ov-item">
+          <text class="ov-num">{{ expiryCount }}</text>
+          <text class="ov-label">临期提醒</text>
+        </view>
       </view>
 
       <view
@@ -492,17 +497,15 @@ useAutoRefresh({
 
 <style scoped>
 .page {
-  /* 头图与顶部遮罩共用的渐变绘制高度：两者取同一个值，渐变才能逐像素对齐 */
+  /* 顶栏遮罩的渐变绘制高度（2026-12-13 起只有遮罩用，问候语不再画渐变） */
   --dash-grad-h: 180px;
   min-height: 100%;
   padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   background: var(--page-bg);
 }
 /*
- * 头图在文档流里，滚动后会整体滚走，正文便穿进状态栏与胶囊区（2026-12-05 UI 审查 P0 实测：
- * 审查那张「首屏遮挡」图其实是页面滚了 378px 之后的画面，真首屏无遮挡）。
- * 遮罩与头图共用同一段渐变和同一个渐变尺寸：首屏时与头图上部重合，滚动后留在顶部，
- * 看起来就是「头图的顶部留在屏幕上」。层级低于弹层、高于正文；胶囊在原生层，永远最上。
+ * 顶栏遮罩（2026-12-13 起只剩它画绿色区）：滚动后正文会穿进状态栏与胶囊区，
+ * 由它固定盖住顶部。层级低于弹层、高于正文；胶囊在原生层，永远最上。
  */
 .dash-top-guard {
   position: fixed;
@@ -521,38 +524,35 @@ useAutoRefresh({
   display: none;
 }
 /* #endif */
+/*
+ * 问候语（2026-12-13 用户反馈）：改前与顶栏遮罩共用同一段品牌渐变，绿色区从状态栏
+ * 一路拉到第一张卡片上方，顶部显得很长。现在问候语透明底落在页面灰底上、深色字，
+ * 绿色只留给顶栏。
+ */
 .dash-header {
-  background: linear-gradient(165deg, var(--brand-deep) 0%, var(--brand) 55%, var(--brand) 100%);
-  background-size: 100% var(--dash-grad-h);
-  background-repeat: no-repeat;
-  background-color: var(--brand);
-  padding: 12rpx var(--page-gutter, var(--gap-md)) 28rpx;
-  color: var(--white);
-  border-radius: 0;
-  margin: 0;
+  padding: 12rpx var(--page-gutter) var(--gap-xs);
+  color: var(--text-primary);
   box-sizing: border-box;
 }
-/* 微信 <text> 不继承父级 color，问候/统计必须显式白色 */
+/* 微信 <text> 不继承父级 color，问候/统计必须显式上色 */
 .hello {
   font-size: var(--font-size-xl);
   font-weight: 700;
   display: block;
-  color: var(--white);
+  color: var(--text-primary);
 }
 .sub {
   font-size: var(--font-size-sm);
-  opacity: 0.85;
   display: block;
   margin-top: 4rpx;
-  color: var(--white);
+  color: var(--text-muted);
 }
 .sub--unbound {
-  opacity: 1;
-  color: var(--warning-soft);
+  color: var(--warning);
 }
 .sub--org {
-  font-size: var(--font-size-xs, 22rpx);
-  opacity: 0.72;
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
 }
 
 .scan-card {
@@ -665,13 +665,8 @@ useAutoRefresh({
 
 .card {
   margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
-  padding: var(--gap-lg);
   width: auto;
   max-width: none;
-  background: var(--card-bg);
-  border-radius: var(--radius-card);
-  border: none;
-  box-shadow: none;
   box-sizing: border-box;
 }
 .home-notice {
@@ -962,29 +957,48 @@ useAutoRefresh({
   line-height: 1.3;
 }
 
-.kpi-mini {
-  display: flex;
-  gap: 12rpx;
-  margin: var(--gap-sm) 0 20rpx;
-}
-.kpi-mini > view {
-  flex: 1;
-  text-align: center;
-}
-.kpi-label {
+/* —— hero 主数字（CB-103 首页重排）：一页只留一个 56rpx 主数字，其余三项降为次级指标 —— */
+/* 2026-12-13 用户要求：主数字与下面三格指标一律「数字居中压在标签上方」，不再左对齐。 */
+.hero-kicker {
   display: block;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   text-align: center;
 }
-.kpi-value {
+.hero-amount {
   display: block;
-  margin-top: 6rpx;
+  margin: var(--gap-xs) 0 var(--gap-md);
+  /* 与经营分析/结算对账页主数字同字号同字重（跨页一致，MA-509 中性深色口径） */
+  font-size: 56rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.hero-stats {
+  display: flex;
+  gap: var(--gap-sm);
+  padding-top: var(--gap-sm);
+  border-top: 1rpx solid var(--color-border-subtle);
+}
+.hero-stat {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+.hero-stat-v {
+  display: block;
   font-size: 20px;
   font-weight: 800;
   color: var(--text-primary);
-  text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.hero-stat-l {
+  display: block;
+  margin-top: 4rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 .err {
   color: var(--color-danger);
@@ -1007,10 +1021,4 @@ useAutoRefresh({
   flex-shrink: 0;
 }
 
-/* —— 统一卡片度量（与 shared-uni/theme.css 的 ui-card 同口径；只动圆角/阴影，
-     不动 padding：避免影响各卡片内部的既有排版） —— */
-.card {
-  border-radius: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
-}
 </style>

@@ -529,18 +529,21 @@ useAutoRefresh({
   background: var(--card-bg, #ffffff);
 }
 .kpi-grid {
+  /* 2026-12-13 CB-103 打磨：四卡从 2×2 改一行四列——原来占掉首屏约 1/3，
+     第一条待办被挤到首屏外；标签本来就只有两个字（审核/故障/库存/临期），一行放得下。 */
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12rpx;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--gap-xs);
   margin: 12rpx var(--page-gutter, var(--gap-md)) var(--gap-md);
 }
 .kpi-card {
   border-radius: var(--radius-panel);
-  padding: 22rpx var(--gap-sm);
+  padding: var(--gap-sm) var(--gap-xs);
   text-align: center;
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--color-border);
-  box-shadow: 0 4rpx 14rpx rgba(13, 148, 136, 0.04);
+  background: var(--card-bg);
+  box-shadow: var(--shadow-card);
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .kpi-card-hover {
   opacity: 0.88;
@@ -686,14 +689,14 @@ useAutoRefresh({
   border: none;
 }
 
-/* KPI 字号层级：数字 48rpx/700、标签 24rpx 灰（四卡配色语义见上方 .kpi-card.dispute 等四条） */
+/* KPI 字号层级：数字 40rpx/700、标签 22rpx 灰（四卡配色语义见上方 .kpi-card.dispute 等四条） */
 .kpi-card .n {
-  font-size: 48rpx;
+  font-size: 40rpx;
   font-weight: 700;
   line-height: 1.1;
 }
 .kpi-card .l {
-  font-size: 24rpx;
-  color: #64748b;
+  font-size: 22rpx;
+  color: var(--text-muted);
 }
 </style>

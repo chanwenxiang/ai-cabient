@@ -126,7 +126,7 @@
   min-height: 96rpx;
   padding: 0 28rpx;
   border-radius: var(--radius-btn, 16rpx);
-  background: #f7f7f7;
+  background: var(--surface-muted);
   color: var(--brand);
   font-size: var(--font-size-md);
   font-weight: 500;
@@ -141,8 +141,8 @@
   padding: 28rpx var(--page-gutter, var(--gap-md));
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
-  border: 1rpx solid rgba(13, 148, 136, 0.1);
-  box-shadow: 0 8rpx 24rpx rgba(13, 148, 136, 0.06);
+  border: 1rpx solid var(--color-border);
+  box-shadow: var(--shadow-card);
   text-align: center;
 }
 .idle-title {
@@ -167,7 +167,7 @@
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   border: 1rpx solid var(--warning-soft);
-  box-shadow: 0 8rpx 30rpx rgba(180, 83, 9, 0.08);
+  box-shadow: var(--shadow-card);
 }
 .patrol-head,
 .patrol-row {
@@ -203,7 +203,7 @@
 .patrol-count {
   padding: 6rpx 14rpx;
   border-radius: var(--radius-pill);
-  background: #f9f1eb;
+  background: var(--warning-soft);
   color: var(--warning, #b45309);
   font-size: var(--font-size-sm);
   font-weight: 700;
@@ -211,12 +211,12 @@
 .patrol-row {
   margin-top: 18rpx;
   padding: 18rpx 20rpx;
-  border-radius: 18rpx;
-  background: #f9f1eb;
+  border-radius: var(--radius-panel);
+  background: var(--warning-soft);
   cursor: pointer;
 }
 .patrol-row-hover {
-  background: #f5e7dd;
+  background: var(--warning-soft);
 }
 .patrol-name {
   flex: 1;
@@ -235,7 +235,7 @@
 .patrol-badge {
   padding: 6rpx 12rpx;
   border-radius: var(--radius-pill);
-  background: #f5e7dd;
+  background: var(--warning-soft);
   color: var(--warning, #b45309);
   font-size: var(--font-size-xs);
   font-weight: 700;
@@ -256,7 +256,7 @@
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   border: 1rpx solid var(--color-border);
-  box-shadow: 0 8rpx 30rpx rgba(13, 148, 136, 0.08);
+  box-shadow: var(--shadow-card);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -306,7 +306,7 @@
 }
 .task-chip {
   padding: 6rpx 14rpx;
-  border-radius: 8rpx;
+  border-radius: var(--radius-tag);
   background: var(--page-tint, #f0fdfa);
   color: var(--text-muted, #334155);
   font-size: var(--font-size-xs, 20rpx);
@@ -418,11 +418,11 @@
 }
 .status.pending {
   color: var(--warning, #92400e);
-  background: #f5e7dd;
+  background: var(--warning-soft);
 }
 .status.in_progress {
   color: var(--brand-deep, #115e59);
-  background: #ddeceb;
+  background: var(--brand-soft);
 }
 .status.completed {
   color: var(--brand-deep, #166534);
@@ -430,7 +430,7 @@
 }
 .status.cancelled {
   color: var(--text-muted, #64748b);
-  background: #eceef1;
+  background: var(--color-border-subtle);
 }
 .task-meta {
   margin-top: var(--gap-sm);
@@ -466,7 +466,7 @@
 .secondary-btn {
   margin-top: 22rpx;
   border: 0;
-  border-radius: 18rpx;
+  border-radius: var(--radius-panel);
   font-size: var(--font-size-md);
   font-weight: 700;
   min-height: 88rpx;

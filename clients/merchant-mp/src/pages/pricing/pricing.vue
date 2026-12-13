@@ -534,7 +534,7 @@ async function savePrice(p: MerchantSkuPricing) {
   margin-top: 10rpx;
   height: 64rpx;
   padding: 0 var(--gap-sm);
-  border-radius: 999rpx;
+  border-radius: var(--radius-pill);
   background: var(--page-bg, #ededed);
   border: 1rpx solid var(--color-border);
   box-sizing: border-box;

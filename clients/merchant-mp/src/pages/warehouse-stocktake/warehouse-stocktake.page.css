@@ -47,7 +47,7 @@
   line-height: 88rpx;
   padding: 0 var(--gap-md);
   margin-top: 12rpx;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--surface-muted, #f4f7f5);
   font-size: var(--font-size-body);
   box-sizing: border-box;
@@ -63,7 +63,7 @@
 .wh-mark {
   width: 88rpx;
   height: 88rpx;
-  border-radius: 24rpx;
+  border-radius: var(--radius-card);
   flex-shrink: 0;
   background: var(--brand-mist, #ccfbf1);
   display: flex;
@@ -148,7 +148,7 @@
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   background: var(--surface-muted, #f4f7f5);
-  border-radius: 8rpx;
+  border-radius: var(--radius-tag);
   padding: 4rpx 12rpx;
   line-height: 1.4;
 }
@@ -189,7 +189,7 @@
   font-size: var(--font-size-xs);
   font-weight: 700;
   padding: 4rpx 14rpx;
-  border-radius: var(--radius-tag, 8px);
+  border-radius: var(--radius-tag);
   line-height: 1.4;
 }
 .badge.is-warn {
@@ -280,7 +280,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--surface-muted, #f4f7f5);
   color: var(--text-muted);
   font-size: var(--font-size-body);
@@ -302,13 +302,13 @@
 .progress-bar {
   flex: 1;
   height: 8rpx;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-muted, #f4f7f5);
   overflow: hidden;
 }
 .progress-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--brand, #0d9488);
 }
 .progress-txt {
@@ -375,7 +375,7 @@
   height: 88rpx;
   min-height: 88rpx;
   padding: 0 20rpx;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--surface-muted, #f4f7f5);
   font-size: var(--font-size-body);
   font-weight: 600;
@@ -391,7 +391,7 @@
   min-height: 88rpx;
   padding: 0 var(--gap-sm);
   box-sizing: border-box;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--warning-soft, #fff7ed);
   color: var(--warning, #b45309);
   font-size: var(--font-size-sm);
@@ -408,7 +408,7 @@
   justify-content: center;
   padding: 0 var(--gap-md);
   box-sizing: border-box;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--brand, #0d9488);
   color: var(--white, #fff);
   font-size: var(--font-size-sm);
@@ -428,7 +428,7 @@
   min-height: 72rpx;
   padding: 0 20rpx;
   margin-top: 12rpx;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--surface-muted, #f4f7f5);
   font-size: var(--font-size-sm);
   box-sizing: border-box;
@@ -452,7 +452,7 @@
 .photo {
   width: 160rpx;
   height: 160rpx;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   background: var(--surface-muted, #f4f7f5);
 }
 .photo-add {
@@ -461,7 +461,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   border: 2rpx dashed var(--brand, #0d9488);
   background: var(--brand-soft, #f0fdfa);
   box-sizing: border-box;

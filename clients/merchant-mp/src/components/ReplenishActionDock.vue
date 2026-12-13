@@ -60,7 +60,7 @@ defineEmits<{
 .complete-banner {
   margin-top: var(--gap-xs);
   padding: 18rpx var(--gap-sm);
-  border-radius: 18rpx;
+  border-radius: var(--radius-panel);
   color: var(--brand-deep, #166534);
   background: var(--brand-soft, #dcfce7);
   text-align: center;

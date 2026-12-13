@@ -127,19 +127,163 @@ const MENU_ICONS = {
   prep: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9z"/><path d="M8 11h8M8 15h5"/>'
 };
 
-/** 需要特殊配色的图标（如退出登录用警示红） */
+/** 需要特殊配色的线性图标（如退出登录用警示红） */
 const MENU_ICON_COLORS = {
   logout: '#ef4444'
 };
 
-// tab 图标按端拆分（对齐 2026-10-24 清理后的在盘集：consumer 已下线 devices/alerts tab，
-// merchant 已下线 orders tab；ICONS 仍作字形全集，缺字形时 fail-closed 报错）。
-const TAB_ICONS_BY_APP = {
-  'clients/consumer-mp': ['home', 'orders', 'mine'],
-  'clients/merchant-mp': ['home', 'mine', 'devices', 'alerts']
+/**
+ * 面形（实心）图标集 —— 商家端专用。
+ * 2026-12-13（CB-103 图标批）：用户拍板「不要线性套图，看起来不像上线用的」⇒ 选 A「实心 + 镂空细节」。
+ * 消费者端仍走上面的线性套图，本次不动（三端不一起改，见 CB-103 结论）。
+ *
+ * 字段：
+ *   fill      主体面形（可含多个子路径；多子路径允许重叠 ⇒ 用 nonzero 合并）
+ *   hole      镂空细节：与 fill 拼成同一条 path 后用 evenodd 挖穿（背景透出，不依赖底色）。
+ *             🔴 只用于「fill 是单一、不自交轮廓」的图标；多子路径重叠的图标写 hole 会被挖出假空洞
+ *   white     主体内部的白色实心细节
+ *   line      主体内部的白色描边细节
+ *   selfLine  主体之间、与图标同色的连接线
+ */
+const SOLID_ICONS = {
+  // —— tab ——
+  home: {
+    fill: 'M12 3.4 3.2 10.6a1 1 0 0 0-.3.7V20a1 1 0 0 0 1 1h5.3v-5.6h5.6V21h5.3a1 1 0 0 0 1-1v-8.7a1 1 0 0 0-.3-.7Z'
+  },
+  devices: {
+    fill: 'M4.5 3h15a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-15A1.5 1.5 0 0 1 4.5 3Z',
+    hole: 'M6.2 6.2h4.9v11.6H6.2Z M12.9 6.2h4.9v11.6h-4.9Z'
+  },
+  alerts: {
+    fill: 'M12 3a6 6 0 0 1 6 6v3.6l1.5 2.3a1 1 0 0 1-.84 1.55H5.34a1 1 0 0 1-.84-1.55L6 12.6V9a6 6 0 0 1 6-6Z M9.9 18.2h4.2a2.1 2.1 0 0 1-4.2 0Z'
+  },
+  mine: {
+    fill: 'M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z M4.5 20.5a7.5 7.5 0 0 1 15 0Z'
+  },
+  // —— 菜单 / 快捷项 ——
+  billing: {
+    fill: 'M4 5h16a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 4 5Z',
+    hole: 'M2.5 9h19v2.2h-19Z M6 14.4h3.4v1.6H6Z'
+  },
+  business: {
+    fill: 'M5 20.5v-7a1.2 1.2 0 0 1 1.2-1.2h1.1A1.2 1.2 0 0 1 8.5 13.5v7Z M10.4 20.5V5.7A1.2 1.2 0 0 1 11.6 4.5h.8a1.2 1.2 0 0 1 1.2 1.2v14.8Z M15.8 20.5v-9.3a1.2 1.2 0 0 1 1.2-1.2h1.1a1.2 1.2 0 0 1 1.2 1.2v9.3Z'
+  },
+  cabinet: {
+    fill: 'M4.5 3h15a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5v-15A1.5 1.5 0 0 1 4.5 3Z',
+    hole: 'M6.2 6.2h4.9v11.6H6.2Z M12.9 6.2h4.9v11.6h-4.9Z'
+  },
+  'check-circle': {
+    fill: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Z',
+    line: '<path d="m8.4 12.2 2.6 2.6 4.6-5.2"/>'
+  },
+  disputes: {
+    fill: 'M12 3l7 2.8v5.4c0 4.3-3 7.5-7 9.3-4-1.8-7-5-7-9.3V5.8Z',
+    hole: 'M11 7.8h2v6.2h-2Z M11 15.6h2v2h-2Z'
+  },
+  help: {
+    fill: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Z',
+    line: '<path d="M9.6 9.6a2.5 2.5 0 0 1 5 .2c0 1.7-2.6 2-2.6 3.5"/><path d="M12 16.9h.01"/>'
+  },
+  'line-wallet': {
+    fill: 'M4 6h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7.5A1.5 1.5 0 0 1 4 6Z',
+    white: '<circle cx="15.2" cy="12.5" r="1.3"/><circle cx="18.6" cy="12.5" r="1.3"/>'
+  },
+  member: {
+    fill: 'M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z M4.5 20.5a7.5 7.5 0 0 1 15 0Z'
+  },
+  notice: {
+    fill: 'M12 3a6 6 0 0 1 6 6v3.6l1.5 2.3a1 1 0 0 1-.84 1.55H5.34a1 1 0 0 1-.84-1.55L6 12.6V9a6 6 0 0 1 6-6Z M9.9 18.2h4.2a2.1 2.1 0 0 1-4.2 0Z'
+  },
+  orders: {
+    fill: 'M6 3h12a1.5 1.5 0 0 1 1.5 1.5V21l-2.25-1.5L15 21l-3-1.5L9 21l-2.25-1.5L4.5 21V4.5A1.5 1.5 0 0 1 6 3Z',
+    hole: 'M8 8h8v1.6H8Z M8 12h8v1.6H8Z'
+  },
+  pending: {
+    fill: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Z',
+    line: '<path d="M12 7.2V12l3.2 2"/>'
+  },
+  prep: {
+    fill: 'M6.5 4.5h2.2V3.8A1.3 1.3 0 0 1 10 2.5h4a1.3 1.3 0 0 1 1.3 1.3v.7h2.2A1.5 1.5 0 0 1 19 6v14a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V6a1.5 1.5 0 0 1 1.5-1.5Z',
+    hole: 'M8.5 10h7v1.6h-7Z M8.5 13.6h7v1.6h-7Z M8.5 17.2h4.5v1.6H8.5Z'
+  },
+  pricing: {
+    fill: 'M11.6 3H5.5A2.5 2.5 0 0 0 3 5.5v6.1a2.5 2.5 0 0 0 .73 1.77l7.6 7.6a2.5 2.5 0 0 0 3.54 0l6.1-6.1a2.5 2.5 0 0 0 0-3.54l-7.6-7.6A2.5 2.5 0 0 0 11.6 3Z',
+    hole: 'M8 7.2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z'
+  },
+  replenish: {
+    fill: 'M12 2.8 20.5 7.4v9.2L12 21.2 3.5 16.6V7.4Z',
+    line: '<path d="M3.5 7.4 12 12l8.5-4.6M12 12v9.2"/>'
+  },
+  settlements: {
+    fill: 'M12 4.5c4.4 0 8 1.6 8 3.5S16.4 11.5 12 11.5 4 9.9 4 8s3.6-3.5 8-3.5Z M4 10.6v3c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5v-3c0 1.9-3.6 3.5-8 3.5s-8-1.6-8-3.5Z M4 15.6v3c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5v-3c0 1.9-3.6 3.5-8 3.5s-8-1.6-8-3.5Z'
+  },
+  splits: {
+    fill: 'M6 4.5a3.2 3.2 0 1 1 0 6.4 3.2 3.2 0 0 1 0-6.4Z M18 4.5a3.2 3.2 0 1 1 0 6.4 3.2 3.2 0 0 1 0-6.4Z M12 13.8a3.2 3.2 0 1 1 0 6.4 3.2 3.2 0 0 1 0-6.4Z',
+    selfLine: '<path d="M8.2 9.8 10.8 14M15.8 9.8 13.2 14"/>'
+  },
+  team: {
+    fill: 'M9 4a3.6 3.6 0 1 1 0 7.2 3.6 3.6 0 0 1 0-7.2Z M2.5 20.2a6.5 6.5 0 0 1 13 0Z M17.8 6a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z M14.6 20.2a4.6 4.6 0 0 1 9.2 0Z'
+  },
+  wallet: {
+    fill: 'M4 6h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7.5A1.5 1.5 0 0 1 4 6Z',
+    white: '<circle cx="16.6" cy="12.5" r="1.6"/>'
+  },
+  // 常驻柜星标（从字符「★」并入本套图）：未选=浅灰实心，选中=琥珀实心
+  star: {
+    fill: 'M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z'
+  },
+  'star-on': {
+    fill: 'M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z'
+  }
 };
 
-// 菜单图标按端拆分（对齐清理后在盘集：consumer 22 / merchant 17，交集不再隐含「两端共用」）。
+/** 面形图标特殊配色（缺省品牌青） */
+const SOLID_ICON_COLORS = {
+  star: '#cbd5e1',
+  'star-on': '#f59e0b'
+};
+
+/** tab 面形图标两态配色：与 pages.json tabBar 的 color / selectedColor 同源 */
+const SOLID_TAB_COLORS = { normal: '#64748b', active: TEAL };
+
+/** 商家端面形 tab 图标（微信 tabBar 建议 81px） */
+const SOLID_TAB_BY_APP = {
+  'clients/merchant-mp': ['home', 'devices', 'alerts', 'mine']
+};
+
+/** 商家端面形菜单图标 */
+const SOLID_MENU_BY_APP = {
+  'clients/merchant-mp/src/static/menu': [
+    'billing',
+    'business',
+    'cabinet',
+    'check-circle',
+    'disputes',
+    'help',
+    'line-wallet',
+    'member',
+    'notice',
+    'orders',
+    'pending',
+    'prep',
+    'pricing',
+    'replenish',
+    'settlements',
+    'splits',
+    'team',
+    'wallet',
+    'star',
+    'star-on'
+  ]
+};
+
+// tab 图标按端拆分（对齐 2026-10-24 清理后的在盘集：consumer 已下线 devices/alerts tab；
+// merchant 已改面形套图，见 SOLID_TAB_BY_APP；ICONS 仍作字形全集，缺字形时 fail-closed 报错）。
+const TAB_ICONS_BY_APP = {
+  'clients/consumer-mp': ['home', 'orders', 'mine']
+};
+
+// 线性菜单图标按端拆分（consumer 22；merchant 已改面形套图，见 SOLID_MENU_BY_APP）。
 const MENU_ICONS_BY_APP = {
   'clients/consumer-mp/src/static/menu': [
     'agreement',
@@ -164,26 +308,6 @@ const MENU_ICONS_BY_APP = {
     'repair',
     'shopping',
     'wechat'
-  ],
-  'clients/merchant-mp/src/static/menu': [
-    'billing',
-    'business',
-    'cabinet',
-    'check-circle',
-    'disputes',
-    'help',
-    'line-wallet',
-    'member',
-    'notice',
-    'orders',
-    'pending',
-    'prep',
-    'pricing',
-    'replenish',
-    'settlements',
-    'splits',
-    'team',
-    'wallet'
   ]
 };
 
@@ -192,6 +316,16 @@ const MENU_ICON_TEMPLATE = (
   color
 ) => `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24">
   <g transform="translate(2.4,2.4) scale(0.8)" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</g>
+</svg>`;
+
+/** 面形图标模板：24 网格缩到 0.86（实心图标视觉更重，留白比线性套图少一档）。 */
+const SOLID_ICON_TEMPLATE = (g, color, size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24">
+  <g transform="translate(1.7,1.7) scale(0.86)">
+    ${g.selfLine ? `<g fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round">${g.selfLine}</g>` : ''}
+    <path d="${g.hole ? `${g.fill} ${g.hole}` : g.fill}" fill="${color}" fill-rule="${g.hole ? 'evenodd' : 'nonzero'}"/>
+    ${g.white ? `<g fill="#ffffff">${g.white}</g>` : ''}
+    ${g.line ? `<g fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${g.line}</g>` : ''}
+  </g>
 </svg>`;
 
 async function main() {
@@ -230,10 +364,48 @@ async function main() {
         await renderSvgToPng(menuPage, MENU_ICON_TEMPLATE(d, color), file, 96);
       }
     }
+    // 商家端面形图标（tab + 菜单；2026-12-13 CB-103 用户拍板「实心 + 镂空细节」）
+    const solidTabPage = await browser.newPage({ viewport: { width: 96, height: 96 } });
+    for (const [appDir, names] of Object.entries(SOLID_TAB_BY_APP)) {
+      for (const name of names) {
+        const g = SOLID_ICONS[name];
+        if (!g) {
+          throw new Error(
+            `render-mp-assets: SOLID_TAB_BY_APP 引用了 SOLID_ICONS 里不存在的字形「${name}」`
+          );
+        }
+        for (const [suffix, active] of [
+          ['', false],
+          ['-active', true]
+        ]) {
+          const file = path.join(root, `${appDir}/src/static/tab/${name}${suffix}.png`);
+          await renderSvgToPng(
+            solidTabPage,
+            SOLID_ICON_TEMPLATE(g, active ? SOLID_TAB_COLORS.active : SOLID_TAB_COLORS.normal, 81),
+            file,
+            81
+          );
+        }
+      }
+    }
+    for (const [rel, names] of Object.entries(SOLID_MENU_BY_APP)) {
+      for (const name of names) {
+        const g = SOLID_ICONS[name];
+        if (!g) {
+          throw new Error(
+            `render-mp-assets: SOLID_MENU_BY_APP 引用了 SOLID_ICONS 里不存在的字形「${name}」`
+          );
+        }
+        const color = SOLID_ICON_COLORS[name] || TEAL;
+        const file = path.join(root, `${rel}/${name}.png`);
+        await renderSvgToPng(menuPage, SOLID_ICON_TEMPLATE(g, color, 96), file, 96);
+      }
+    }
     await tabPage.close();
     await menuPage.close();
+    await solidTabPage.close();
 
-    console.log('render-mp-assets ok（tab 图标已渲染）');
+    console.log('render-mp-assets ok（线性套图 + 商家端面形套图已渲染）');
   } finally {
     await browser.close();
   }

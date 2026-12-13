@@ -17,7 +17,7 @@
           style="
             margin: var(--gap-xs) 0;
             padding: 12rpx var(--gap-sm);
-            border-radius: 8rpx;
+            border-radius: var(--radius-tag);
             background: var(--warning-soft, #fff7ed);
             color: var(--color-warning, var(--warning, #b45309));
             font-size: 24rpx;
@@ -95,11 +95,7 @@ onPullDownRefresh(async () => {
   box-sizing: border-box;
 }
 .card {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-card);
-  padding: 28rpx;
   margin-bottom: 0;
-  box-shadow: none;
 }
 .state {
   display: flex;

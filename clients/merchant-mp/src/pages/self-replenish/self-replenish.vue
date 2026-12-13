@@ -4,9 +4,14 @@
     <view class="page-body">
       <view class="panel">
         <view class="card">
-          <text class="label">目标柜机</text>
           <picker :range="deviceLabels" :value="deviceIndex" @change="onDevicePick">
-            <view class="picker">{{ deviceLabels[deviceIndex] || '请选择柜机' }}</view>
+            <view class="pick-row">
+              <text class="label label--inline">目标柜机</text>
+              <view class="pick-val">
+                <text class="pick-name">{{ deviceLabels[deviceIndex] || '请选择柜机' }}</text>
+                <view class="app-icon app-icon--chevron is-down" aria-hidden="true" />
+              </view>
+            </view>
           </picker>
           <text v-if="preferredId && selectedDeviceId === preferredId" class="hint"
             >当前为常驻柜</text

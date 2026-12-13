@@ -21,17 +21,20 @@
         :title="emptyTitle"
         hint="补货、结算到账会出现在这里。争议和库存请去「待办」。"
       />
-      <view v-else class="wx-cells">
-        <!-- 按日聚合（MA-511 ③）：日期分组标题；同一天指向同一业务对象的同名通知并成一行（正文逐条保留） -->
+      <view v-else class="msg-days">
+        <!-- 按日聚合（MA-511 ③）：每天一张卡，日期在卡头；同一天指向同一业务对象的同名通知并成一行（正文逐条保留） -->
         <view v-for="g in dayGroups" :key="g.dayKey || 'unknown'" class="msg-day">
-          <text v-if="g.dayLabel" class="msg-day-head">{{ g.dayLabel }}</text>
+          <view v-if="g.dayLabel" class="msg-day-head">
+            <text class="msg-day-label">{{ g.dayLabel }}</text>
+            <text class="msg-day-count">{{ g.rows.length }} 条</text>
+          </view>
           <view
             v-for="row in g.rows"
             :key="row.key"
             role="button"
-            class="wx-cell"
+            class="msg-row"
             :class="{ unread: row.unread }"
-            hover-class="wx-cell-hover"
+            hover-class="msg-row-hover"
             @click="onOpenRow(row)"
           >
             <view class="msg-head">
@@ -45,9 +48,9 @@
               </view>
               <text class="msg-time">{{ formatTime(row.lead.createdAt) }}</text>
             </view>
-            <text v-for="(body, i) in row.bodies" :key="i" class="msg-body">{{ body }}</text>
-            <text v-if="row.hiddenBodies > 0" class="msg-body msg-more"
-              >另有 {{ row.hiddenBodies }} 条内容不同的通知</text
+            <view v-for="(body, i) in visibleBodies(row)" :key="i" class="msg-body">{{ body }}</view>
+            <view v-if="hiddenBodyCount(row) > 0" class="msg-more"
+              >另有 {{ hiddenBodyCount(row) }} 条内容不同的通知</view
             >
             <view v-if="row.lead.bizId" class="msg-biz"
               >关联单号：{{ displayBizNo(row.lead.bizId) }}</view
@@ -72,9 +75,9 @@ import type { OpenApiNotificationDto } from '@aicabinet/shared-types';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import {
   displayBizNo,
-  formatDateTimeMinute,
   rewriteBizNosInText,
-  sanitizeNotifyTitle
+  sanitizeNotifyTitle,
+  shanghaiParts
 } from '@aicabinet/shared-uni/format';
 import { buildMessageDayGroups, type MessageRow } from '@/utils/message-groups';
 
@@ -330,8 +333,25 @@ async function onOpenRow(row: MessageRow) {
   navigateForNotification(String(lead.bizType || '').toUpperCase(), id);
 }
 
+/**
+ * 列表行只给正文留两行：聚合行最多展示 2 条互不相同的正文（各截 2 行），
+ * 其余折成「另有 N 条内容不同的通知」——原文案在聚合行里逐条铺开时，
+ * 一条日结通知就能占掉半个屏幕，把「今天有哪些事」挤成一段小字墙。
+ */
+const MAX_VISIBLE_BODIES = 2;
+
+function visibleBodies(row: MessageRow) {
+  return row.bodies.slice(0, MAX_VISIBLE_BODIES);
+}
+
+function hiddenBodyCount(row: MessageRow) {
+  return Math.max(0, row.bodies.length - MAX_VISIBLE_BODIES) + row.hiddenBodies;
+}
+
 function formatTime(t?: string) {
-  return formatDateTimeMinute(t, '暂无');
+  // 日期已由卡头的「今天 / 昨天 / M月D日」给出，行内只留时分，避免与卡头重复占位
+  const p = shanghaiParts(t);
+  return p ? `${p.hour}:${p.minute}` : '暂无';
 }
 </script>
 
@@ -339,7 +359,7 @@ function formatTime(t?: string) {
 .page-root {
   min-height: 100%;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   box-sizing: border-box;
 }
 .list-cap {
@@ -350,30 +370,46 @@ function formatTime(t?: string) {
   font-size: var(--font-size-caption);
 }
 .page-body {
-  padding-left: 0;
-  padding-right: 0;
-  padding-top: 0;
-  padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
+  padding: var(--gap-sm) var(--page-gutter) calc(var(--gap-md) + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
-.wx-cell-hover {
-  background: #ececec !important;
+/*
+ * 按日聚合（MA-511 ③）：每天一张卡（圆角/阴影/间距走全端卡片度量），卡头给日期，
+ * 行间用发丝线分隔。改前是「通栏白底 + 灰色日期条 + 通栏行」，与全端卡片语言不一致，
+ * 且一条日结通知的正文能占掉半屏。
+ */
+.msg-day {
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  margin-bottom: var(--gap-sm);
+  overflow: hidden;
 }
-.wx-cell.unread {
-  border-left: none;
-}
-.loading {
-  padding: 120rpx 0;
-  text-align: center;
-  color: var(--text-muted, #8a968e);
-}
-/* 2026-10-23 死 CSS 清理：.empty/.empty-title/.empty-hint（空态走 EmptyState 组件）、
-   .msg-card（模板只用 wx-cell）——均与模板零匹配后删除 */
-/* 按日聚合（MA-511 ③）：日期分组标题。.wx-cells 整体是白底，标题条用页面底色区分 */
 .msg-day-head {
-  display: block;
-  padding: var(--gap-sm) var(--gap-lg) var(--gap-xs);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--gap-sm) var(--gap-lg) 0;
+}
+.msg-day-label {
   font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.msg-day-count {
+  font-size: var(--font-size-xs);
   color: var(--text-subtle);
+}
+.msg-row {
+  width: 100%;
+  min-height: 88rpx;
+  padding: var(--gap-sm) var(--gap-lg) var(--gap-md);
+  box-sizing: border-box;
+}
+.msg-row + .msg-row {
+  border-top: 1rpx solid var(--color-border-subtle);
+}
+.msg-row-hover {
   background: var(--page-bg);
 }
 .msg-count {
@@ -385,10 +421,9 @@ function formatTime(t?: string) {
   font-size: var(--font-size-xs);
 }
 .msg-more {
+  margin-top: 6rpx;
+  font-size: var(--font-size-sm);
   color: var(--text-subtle);
-}
-.msg-body + .msg-body {
-  margin-top: 4rpx;
 }
 .msg-head {
   display: flex;
@@ -414,7 +449,7 @@ function formatTime(t?: string) {
 .msg-title {
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -424,9 +459,13 @@ function formatTime(t?: string) {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
+/* 正文最多两行：超长业务文案（日结日报等）截断，点开行即跳到对应单据看全文 */
 .msg-body {
-  display: block;
-  margin-top: 10rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   line-height: 1.5;

@@ -46,7 +46,7 @@ defineEmits<{
 .cabinet-card {
   margin: 0 0 20rpx;
   padding: 20rpx 22rpx;
-  border-radius: 18rpx;
+  border-radius: var(--radius-panel);
   background: var(--brand-soft, #f0fdf4);
   border: 1rpx solid var(--brand-mist, #99f6e4);
 }

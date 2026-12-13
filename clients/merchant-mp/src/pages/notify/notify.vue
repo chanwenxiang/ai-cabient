@@ -10,7 +10,7 @@
       </view>
 
       <view class="card">
-        <view class="status-row">
+        <view class="row">
           <text class="field-label">小程序微信绑定</text>
           <text class="status-val">{{ bindLabel }}</text>
         </view>
@@ -18,52 +18,58 @@
           >仅用于柜机离线、停售等设备异常提醒（微信订阅消息）；日报与提现结果走服务号，与此无关。</text
         >
         <view v-if="isMpWeixin && subscribeReady" class="actions bind-actions">
-          <app-button
-            variant="soft"
-            block
-            :loading="notifyBusy"
-            :label="wxBound ? '重新绑定' : '开启提醒'"
-            @click="onBindWx"
-          />
+          <view class="bind-action">
+            <app-button
+              variant="soft"
+              block
+              :loading="notifyBusy"
+              :label="wxBound ? '重新绑定' : '开启提醒'"
+              @click="onBindWx"
+            />
+          </view>
           <!-- 2026-12-09 CB-085：解绑入口（openId 唯一约束会锁死换号，必须可自助解绑） -->
-          <app-button
-            v-if="wxBound"
-            variant="outline"
-            block
-            :loading="notifyBusy"
-            label="解除绑定"
-            @click="onUnbindWx"
-          />
+          <view v-if="wxBound" class="bind-action">
+            <app-button
+              variant="outline"
+              block
+              :loading="notifyBusy"
+              label="解除绑定"
+              @click="onUnbindWx"
+            />
+          </view>
         </view>
         <text v-else-if="!isMpWeixin" class="hint">仅微信小程序可开启推送</text>
         <text v-else-if="!subscribeReady" class="hint">未配置订阅模板，暂不能推送</text>
       </view>
 
+      <!-- 服务号卡：改前是「左侧文案 + 右侧竖排按钮」的左右结构，长文案被按钮挤成参差换行；
+           改为与上面同构的「标题行 + 全文说明 + 标签 + 底部双按钮」。 -->
       <view v-if="isMpWeixin && officialConfigured" class="card official-card">
-        <view class="official-row">
-          <view class="official-copy">
-            <text class="field-label">服务号通知</text>
-            <text class="official-desc"
-              >经营日报（含低库存/临期汇总）、提现成功与失败、争议结果发送到服务号，点击可回小程序。</text
-            >
-            <view class="official-types">
-              <text>经营日报</text>
-              <text>提现结果</text>
-            </view>
-            <text class="official-status">{{
-              officialBound ? '已绑定 · 日报/提现已开启' : '未绑定'
-            }}</text>
-          </view>
-          <view class="official-actions">
+        <view class="row">
+          <text class="field-label">服务号通知</text>
+          <text class="status-val">{{ officialBound ? '已绑定' : '未绑定' }}</text>
+        </view>
+        <text class="section-desc"
+          >经营日报（含低库存/临期汇总）、提现成功与失败、争议结果发送到服务号，点击可回小程序。</text
+        >
+        <view class="official-types">
+          <text>经营日报</text>
+          <text>提现结果</text>
+        </view>
+        <view class="actions bind-actions">
+          <view class="bind-action">
             <app-button
               variant="soft"
+              block
               :loading="officialBusy"
               :label="officialBound ? '重新绑定' : '去绑定'"
               @click="onOfficialBind"
             />
+          </view>
+          <view v-if="officialBound" class="bind-action">
             <app-button
-              v-if="officialBound"
               variant="outline"
+              block
               :loading="officialBusy"
               label="解除绑定"
               @click="onUnbindOfficial"

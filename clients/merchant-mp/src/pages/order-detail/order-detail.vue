@@ -120,15 +120,17 @@
           >
         </view>
 
+        <!-- 主按钮独占一行，两个次要入口并排（改前三个整宽按钮上下堆叠，占掉近半屏） -->
         <view class="actions">
           <app-button v-if="order.deviceId" label="查看柜机" @click="goDevice" />
-          <app-button
-            v-if="canShowVideo"
-            variant="outline"
-            label="查看购物视频"
-            @click="playVideo"
-          />
-          <app-button variant="outline" label="相关争议" @click="goDisputes" />
+          <view class="actions-row">
+            <view v-if="canShowVideo" class="actions-cell">
+              <app-button variant="outline" block label="查看购物视频" @click="playVideo" />
+            </view>
+            <view class="actions-cell">
+              <app-button variant="outline" block label="相关争议" @click="goDisputes" />
+            </view>
+          </view>
         </view>
       </view>
     </view>
@@ -421,48 +423,52 @@ function playVideo() {
 </script>
 
 <style scoped>
+/*
+ * 2026-12-13（CB-103 布局批）：
+ *   ① 页面底色从纯白改 --page-bg，区块从「白底 + 1rpx 描边」改成全端统一的
+ *      卡片度量（--radius-card + --shadow-card），改前白底上画白框像线框稿；
+ *   ② 状态条按状态取语义色底，去掉三处裸色描边；
+ *   ③ 底部三个整宽按钮改「主按钮一行 + 两个次要入口并排」；
+ *   ④ 删死 CSS（.app-btn/.btn-outline：前者是共享组件根类，页面 scoped 永不命中；
+ *      后者模板已改用 app-button variant="outline"）。
+ */
 .page-root {
   min-height: 100vh;
-  background: var(--card-bg, #ffffff);
+  background: var(--page-bg);
   padding: 0;
 
   box-sizing: border-box;
 }
 .loading {
   text-align: center;
-  padding: 80rpx var(--page-gutter, var(--gap-md));
+  padding: 80rpx var(--page-gutter);
   color: var(--text-muted);
   font-size: var(--font-size-md);
 }
 .status-bar {
   background: linear-gradient(135deg, var(--brand-soft), var(--white));
-  color: var(--text-primary, #14201b);
-  border-radius: var(--radius-panel);
-  padding: 28rpx var(--page-gutter, var(--gap-md));
-  margin-bottom: 20rpx;
-  border: 1rpx solid var(--brand-soft, #d1fae5);
+  color: var(--text-primary);
+  border-radius: var(--radius-card);
+  padding: 28rpx var(--page-gutter);
+  margin-bottom: var(--gap-sm);
   text-align: center;
 }
 .status-bar.s-disputed {
-  /* 静态色值：WXSS 不支持 color-mix，保留该声明会把属性重置为初始值（真机实测 background 变透明） */
-  background: linear-gradient(135deg, #f9f1eb, var(--white));
-  border-color: #eacfba;
+  background: linear-gradient(135deg, var(--danger-soft), var(--white));
 }
 .status-bar.s-refunded,
 .status-bar.s-partial_refunded {
   background: linear-gradient(135deg, var(--info-soft), var(--white));
-  border-color: #bfdbfe;
 }
 .status-bar.s-pending,
 .status-bar.s-processing {
   background: linear-gradient(135deg, var(--warning-soft), var(--white));
-  border-color: var(--warning-soft);
 }
 .status-title {
   display: block;
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .status-amt {
   display: block;
@@ -474,17 +480,18 @@ function playVideo() {
   font-variant-numeric: tabular-nums;
 }
 .section {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-panel);
-  padding: var(--gap-md);
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  padding: var(--gap-lg);
   margin-bottom: var(--gap-sm);
-  border: 1rpx solid var(--color-border);
+  box-sizing: border-box;
 }
 .section-title {
   display: block;
   font-size: var(--font-size-body);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   margin-bottom: var(--gap-sm);
 }
 .line {
@@ -554,7 +561,7 @@ function playVideo() {
   justify-content: space-between;
   margin-top: 12rpx;
   padding-top: 12rpx;
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
   font-size: var(--font-size-body);
   color: var(--text-muted);
 }
@@ -564,7 +571,7 @@ function playVideo() {
   font-variant-numeric: tabular-nums;
 }
 .sum-row.strong {
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   font-weight: 700;
   font-size: var(--font-size-lg);
 }
@@ -580,7 +587,7 @@ function playVideo() {
   flex-shrink: 0;
 }
 .val {
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   text-align: right;
   word-break: break-all;
   font-size: var(--font-size-body);
@@ -597,34 +604,16 @@ function playVideo() {
   gap: var(--gap-sm);
   margin-top: var(--gap-xs);
 }
-.app-btn,
-.btn-outline {
-  width: 100%;
+.actions-row {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  min-height: 88rpx;
-  line-height: 1.2;
-  padding: 0 var(--gap-lg);
-  margin: 0;
+  gap: var(--gap-sm);
 }
-.btn-outline {
-  background: var(--card-bg, #ffffff);
-  color: var(--brand);
-  border: 2rpx solid var(--brand);
-  min-height: 80rpx;
-}
-.app-btn::after,
-.btn-outline::after {
-  border: none;
+.actions-cell {
+  flex: 1;
+  min-width: 0;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

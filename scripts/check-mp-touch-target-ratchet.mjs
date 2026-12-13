@@ -76,7 +76,11 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 首页同款一行小字辅助链接（用户拍板），pill 形态的两个不可验项随 DOM 删除消失。
 // 265→263（2026-12-09）：d62a685d 订单详情删冗余客服双行入口 + 操作按钮区解耦客服配置——
 // 「客服电话: xxx」行与「在线客服」按钮两个不可验项随 DOM 删除消失（门禁实测 263）。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 261;
+// 261→260（2026-12-13 CB-103 图标批）：商家端柜机列表星标从字符「★」换成 <image> 后，
+// 原 `.star`（靠字号撑宽、无显式尺寸）不再被算作可点类 —— 该不可验项随 DOM 变化消失。显式下调。
+// 260→259（2026-12-13 CB-103 布局批）：消息中心行从全局 .wx-cell（只有 padding）换成
+// 本页 .msg-row 并补 `width:100% + min-height:88rpx`（两轴可证）⇒ 该不可验项出档。显式下调。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 259;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：

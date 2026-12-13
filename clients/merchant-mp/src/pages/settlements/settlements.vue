@@ -88,7 +88,7 @@
           @click="goSettlementDetail('adjust')"
         >
           <text>月结调整记录</text>
-          <text class="detail-chevron">›</text>
+          <view class="detail-chevron app-icon app-icon--chevron" aria-hidden="true" />
         </view>
       </view>
 
@@ -672,11 +672,14 @@ function onExport() {
 .kpi-cell {
   flex: 1;
   min-width: 0;
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--color-border);
-  border-radius: var(--radius-tag);
+  /* 2026-12-13 CB-103 打磨：原为「白底 + 描边」小卡，与外层阴影卡是两套语言；
+     改为卡内浅底块（与首页 hero 次级指标同口径），不再描边。 */
+  background: var(--surface-muted);
+  border-radius: var(--radius-panel);
   padding: 14rpx 12rpx;
   box-sizing: border-box;
+  /* 2026-12-13 用户要求：全端「数字 + 标签」指标块一律居中 */
+  text-align: center;
 }
 .kpi-label {
   display: block;

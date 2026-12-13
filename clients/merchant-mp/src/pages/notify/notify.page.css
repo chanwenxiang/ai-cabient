@@ -1,3 +1,11 @@
+/*
+ * 微信提醒设置页样式。
+ * 2026-12-13（CB-103 布局批）：
+ *   ① 两张绑定卡统一成「标题行 + 全文说明 + 底部双按钮」结构——改前服务号卡是
+ *      「左文案 + 右竖排按钮」，长文案被按钮挤成参差换行；小程序卡是卡内再套浅底面板；
+ *   ② 绑定/解绑两个按钮横排等宽（改前上下两行整宽按钮，占掉一屏）；
+ *   ③ 删重复的 .field-label 声明（后者带裸色 #334155），统一走令牌。
+ */
 .page {
   padding: 0;
   width: 100%;
@@ -10,13 +18,13 @@
   width: 100%;
 }
 .intro {
-  margin: 0 0 var(--gap-sm);
+  margin: 0 0 var(--gap-md);
 }
 .intro-title {
   display: block;
   font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--brand-deep, var(--brand));
+  color: var(--text-primary);
 }
 .intro-desc {
   display: block;
@@ -27,70 +35,25 @@
 }
 .card {
   margin: 0 0 var(--gap-sm);
-  padding: var(--gap-md);
   width: 100%;
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-panel, 18rpx);
   box-sizing: border-box;
 }
-.status-row {
+.row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--gap-sm);
-  padding: var(--gap-sm) 20rpx;
-  border-radius: var(--radius-control);
-  background: var(--brand-soft);
-  box-sizing: border-box;
-  width: 100%;
 }
 .field-label {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
   font-weight: 600;
 }
 .status-val {
   min-width: 0;
   text-align: right;
-  color: var(--brand-deep, var(--brand));
-  font-size: var(--font-size-md);
-  font-weight: 700;
-}
-.bind-actions {
-  margin-top: var(--gap-sm);
-}
-.actions {
-  margin-top: 20rpx;
-  width: 100%;
-}
-.hint {
-  display: block;
-  margin-top: var(--gap-sm);
-  text-align: center;
-  color: var(--text-subtle);
-  font-size: var(--font-size-sm);
-}
-.official-row {
-  display: flex;
-  align-items: center;
-  gap: 20rpx;
-}
-.official-copy {
-  flex: 1;
-  min-width: 0;
-}
-.official-desc {
-  display: block;
-  margin-top: var(--gap-xs);
-  font-size: var(--font-size-sm);
-  line-height: 1.55;
   color: var(--text-muted);
-}
-.official-status {
-  display: block;
-  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
-  color: var(--brand);
 }
 .section-desc {
   display: block;
@@ -98,6 +61,28 @@
   font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--text-muted);
+}
+.actions {
+  margin-top: var(--gap-md);
+  width: 100%;
+}
+/* 🔴 flex-direction 必须显式写 row：全局 App.vue 的 `.actions` 是 column，
+   同元素挂 .actions + .bind-actions 时，页面规则只覆盖 display，方向仍继承全局的 column。 */
+.bind-actions {
+  display: flex;
+  flex-direction: row;
+  gap: var(--gap-sm);
+}
+.bind-action {
+  flex: 1;
+  min-width: 0;
+}
+.hint {
+  display: block;
+  margin-top: var(--gap-sm);
+  text-align: center;
+  color: var(--text-subtle);
+  font-size: var(--font-size-sm);
 }
 .official-types {
   display: flex;
@@ -107,9 +92,9 @@
 }
 .official-types text {
   padding: 6rpx var(--gap-sm);
-  border-radius: 999rpx;
+  border-radius: var(--radius-pill);
   background: var(--brand-soft);
-  color: var(--brand-deep, var(--brand));
+  color: var(--brand-deep);
   font-size: var(--font-size-sm);
   font-weight: 600;
 }
@@ -124,20 +109,4 @@
   gap: var(--gap-sm);
   font-size: var(--font-size-body);
   color: var(--text-muted);
-}
-
-/* 分组标题可读性（同「我的」页口径：22→26rpx、600、#334155） */
-.field-label {
-  font-size: 26rpx;
-  font-weight: 600;
-  color: #334155;
-}
-
-/* 2026-12-09 CB-085：服务号卡两个按钮横排（绑定/解绑），与文字区分离 */
-.official-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  align-items: stretch;
-  flex-shrink: 0;
 }

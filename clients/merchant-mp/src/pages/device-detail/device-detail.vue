@@ -79,7 +79,12 @@
               :aria-label="isPreferred ? '取消常驻柜' : '设为常驻柜'"
               @click="togglePreferred"
             >
-              <text class="pref-star" :class="{ on: isPreferred }">★</text>
+              <image
+                class="pref-star"
+                :src="menuIcon(isPreferred ? 'star-on' : 'star')"
+                mode="aspectFit"
+                aria-hidden="true"
+              />
               <text>{{ isPreferred ? '常驻柜（点击取消）' : '设为常驻柜' }}</text>
             </view>
             <app-button
@@ -344,6 +349,7 @@ import { resolveMerchantIdForDevice } from '@/utils/device-settings';
 import { UI_COPY, onlineLabel } from '@aicabinet/shared-uni/ui-copy';
 import { centsToYuanDigits, formatDateTime } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
+import { menuIcon } from '@/utils/menu-icon';
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue';
 import { useAppConfirmDialog } from '@/composables/useAppConfirmDialog';
 import type {
@@ -834,7 +840,7 @@ async function saveSettings() {
 .velocity-data .rop {
   color: var(--warning, #b45309);
   font-weight: 700;
-  background: #f9f1eb;
+  background: var(--warning-soft);
   padding: 2rpx 10rpx;
   border-radius: var(--radius-pill);
 }
@@ -858,7 +864,7 @@ async function saveSettings() {
 .device-thumb {
   width: 132rpx;
   height: 132rpx;
-  border-radius: 16rpx;
+  border-radius: var(--radius-control);
   background: var(--brand-soft);
   flex-shrink: 0;
 }
@@ -926,7 +932,7 @@ async function saveSettings() {
   margin-top: 12rpx;
   padding: 12rpx var(--gap-sm);
   border-radius: var(--radius-control);
-  background: #f5e7dd;
+  background: var(--warning-soft);
   color: var(--warning, #92400e);
   font-size: var(--font-size-caption);
   line-height: 1.4;
@@ -984,11 +990,9 @@ async function saveSettings() {
   color: var(--brand);
 }
 .pref-star {
-  color: var(--text-subtle, #cbd5e1);
-  font-size: var(--font-size-xl);
-}
-.pref-star.on {
-  color: var(--warning, #f59e0b);
+  width: 36rpx;
+  height: 36rpx;
+  flex-shrink: 0;
 }
 /* 表单输入统一（88rpx + --radius-control + #f1f5f9），与 purchase/tax/team 等页一致 */
 .input {
@@ -998,9 +1002,9 @@ async function saveSettings() {
   min-height: 88rpx;
   line-height: 88rpx;
   box-sizing: border-box;
-  background: #f1f5f9;
+  background: var(--color-border-subtle);
   border: 1rpx solid var(--color-border);
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   padding: 0 var(--gap-md);
   margin: 0;
   font-size: var(--font-size-md);
@@ -1016,7 +1020,7 @@ async function saveSettings() {
   font-size: var(--font-size-sm);
   margin-top: 6rpx;
   border: 1px solid var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   padding: 0 6px;
   color: var(--text-primary, #0f172a);
 }
@@ -1032,7 +1036,7 @@ async function saveSettings() {
   align-items: center;
   gap: 20rpx;
   border: 1px solid var(--card-border, #e2e8f0);
-  border-radius: 12rpx;
+  border-radius: var(--radius-panel);
   padding: var(--gap-sm);
   background: var(--white, #ffffff);
   box-sizing: border-box;
@@ -1040,9 +1044,9 @@ async function saveSettings() {
 .goods-img {
   width: 96rpx;
   height: 96rpx;
-  border-radius: 8rpx;
+  border-radius: var(--radius-tag);
   flex-shrink: 0;
-  background: var(--bg-secondary, #f1f5f9);
+  background: var(--color-border-subtle);
 }
 .goods-img-fallback {
   display: flex;
@@ -1070,16 +1074,16 @@ async function saveSettings() {
   flex-shrink: 0;
   font-size: var(--font-size-xs, 22rpx);
   padding: 2rpx 10rpx;
-  border-radius: 6rpx;
+  border-radius: var(--radius-tag);
   line-height: 1.4;
 }
 .goods-badge-oos {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 .goods-badge-low {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 .goods-name {
   font-size: var(--font-size-body, 28rpx);
@@ -1144,25 +1148,23 @@ async function saveSettings() {
 }
 .action-grid {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-sm);
+  gap: var(--gap-xs);
   margin-top: 12rpx;
 }
+/* 四个入口一行排开（改前 2×2 大按钮，一屏被四个按钮占掉大半）。
+   🔴 背景原先写 var(--color-fill, #f7f8fa)——该令牌全仓未声明，实际生效的是字面量，
+   已收口到 --page-bg。 */
 .action-cell {
-  flex: 1 1 40%;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 88rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1rpx solid var(--color-border, #ebeef5);
-  border-radius: 12rpx;
-  background: var(--color-fill, #f7f8fa);
-  font-size: 28rpx;
+  border: 1rpx solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--page-bg);
+  font-size: var(--font-size-sm);
 }
 
-/* —— 统一卡片度量（与 shared-uni/theme.css 的 ui-card 同口径；只动圆角/阴影） —— */
-.card {
-  border-radius: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
-}
 </style>

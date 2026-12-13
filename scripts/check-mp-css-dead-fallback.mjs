@@ -36,7 +36,24 @@ const PRINT_ONLY = process.argv.includes('--print');
  */
 export const BASELINES = {
   'consumer-mp': { dead: 0, misaligned: 0, undeclared: 0 },
-  'merchant-mp': { dead: 625, misaligned: 3, undeclared: 12 }
+  // 2026-12-13（CB-103 商家端度量统一批）：删各页 .card 覆写 + 裸圆角/px 收敛后实测
+  // dead 625→564、undeclared 12→10（bills 页的 --line-light 等未声明令牌改用 --color-border-subtle），
+  // misaligned 仍 3。属「存量已减少」，显式锁回新实测值。
+  // 2026-12-13（CB-103 图标批）：星标/角标/箭头从字符图标换成套图与 app-icon 后，
+  // 随之删掉的 `var(--text-subtle, …)` / `var(--warning, …)` / `var(--brand-soft, …)` 死兜底 5 处
+  // ⇒ dead 564→559，再次显式锁回。
+  // 2026-12-13（CB-103 打磨批）：订单状态标签 / 告警四卡 / 结算三格收口到语义令牌，
+  // 去掉 7 处 `var(--token, #hex)` 死兜底 ⇒ dead 559→552。
+  // 2026-12-13（CB-103 布局批）：消息中心按日卡化、经营分析 hero/商品行重排、税号/补货配置/
+  // 微信提醒/临时补货/采购入库的选择器改键值行时，重写或删掉的样式块带走了 71 处死兜底
+  // ⇒ dead 552→481；柜机详情两处未声明令牌（--color-fill / --bg-secondary）改用已声明令牌
+  // ⇒ undeclared 10→9。属「存量已减少」，显式锁回新实测值。
+  // 2026-12-13（CB-103 首页顶栏批）：问候语去掉品牌渐变改透明底 + 深色字时，
+  // 随之删掉 `var(--page-gutter, var(--gap-md))` / `var(--font-size-xs, 22rpx)` 两处死兜底
+  // ⇒ dead 481→479，再次显式锁回。
+  // 2026-12-13（CB-103 数字居中批）：钱包余额卡改居中时顺手清掉该卡的 8 处死兜底
+  // ⇒ dead 479→471，再次显式锁回。
+  'merchant-mp': { dead: 471, misaligned: 3, undeclared: 9 }
 };
 
 export function parseDecls(text) {

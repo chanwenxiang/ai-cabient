@@ -548,9 +548,9 @@ async function onLogout() {
   min-height: 88rpx;
   line-height: 88rpx;
   box-sizing: border-box;
-  background: #f1f5f9;
+  background: var(--color-border-subtle);
   border: 1rpx solid var(--color-border);
-  border-radius: var(--radius-control, 12px);
+  border-radius: var(--radius-control);
   padding: 0 var(--gap-md);
   margin-bottom: var(--gap-sm);
   font-size: var(--font-size-md);
@@ -566,7 +566,7 @@ async function onLogout() {
   background: var(--brand, #0d9488);
   color: var(--white);
   border: none;
-  border-radius: 16rpx;
+  border-radius: var(--radius-btn);
   font-size: var(--font-size-md);
   min-height: 88rpx; /* 官方最小触控高度（44pt） */
   line-height: 1.2;
@@ -592,7 +592,7 @@ async function onLogout() {
   gap: var(--gap-md);
   margin: 0 0 var(--gap-sm);
   padding: var(--gap-lg) var(--gap-lg) 36rpx;
-  background: #ffffff;
+  background: var(--card-bg);
   box-sizing: border-box;
 }
 .avatar {
@@ -606,7 +606,7 @@ async function onLogout() {
   flex-shrink: 0;
 }
 .avatar-text {
-  color: #ffffff;
+  color: var(--white);
   font-size: 48rpx;
   font-weight: 600;
   line-height: 1;
@@ -618,7 +618,7 @@ async function onLogout() {
 .hello {
   font-size: 34rpx;
   font-weight: 600;
-  color: #181818;
+  color: var(--text-primary);
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -627,7 +627,7 @@ async function onLogout() {
 }
 .sub {
   font-size: 26rpx;
-  color: #888888;
+  color: var(--text-muted);
   display: block;
   margin-top: var(--gap-xs);
   overflow: hidden;
@@ -690,7 +690,7 @@ async function onLogout() {
 .menu-cell.highlight {
   border-color: transparent;
   border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
-  background: #f8fffc;
+  background: var(--brand-soft);
 }
 .menu-icon {
   width: 40rpx;
@@ -732,7 +732,7 @@ async function onLogout() {
   min-width: 88rpx;
   min-height: 88rpx;
   position: relative;
-  background: #fffafa;
+  background: var(--danger-soft);
 }
 .danger-cell::after {
   content: '';
@@ -740,7 +740,7 @@ async function onLogout() {
   inset: -2rpx 0;
 }
 .danger-cell .menu-icon {
-  background: #f9eded;
+  background: var(--danger-soft);
 }
 /* CB-050 扩展：切换组织面板 */
 .org-list {
@@ -755,11 +755,11 @@ async function onLogout() {
   justify-content: space-between;
   padding: 20rpx var(--page-gutter, var(--gap-md));
   border: 1rpx solid var(--color-border, #ebeef5);
-  border-radius: 12rpx;
+  border-radius: var(--radius-control);
 }
 .org-cell.current {
   border-color: var(--color-primary, #0f766e);
-  background: rgba(15, 118, 110, 0.06);
+  background: var(--brand-soft);
 }
 .org-name {
   font-size: 28rpx;
@@ -779,6 +779,6 @@ async function onLogout() {
 .section-label {
   font-size: 26rpx;
   font-weight: 600;
-  color: #334155;
+  color: var(--text-primary);
 }
 </style>

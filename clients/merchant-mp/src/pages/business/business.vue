@@ -8,7 +8,7 @@
       @change="onPeriodTab"
     />
     <view class="page-body">
-      <view v-if="cabinetPickerLabels.length" class="period-card">
+      <view v-if="cabinetPickerLabels.length" class="card period-card">
         <picker
           v-if="cabinetPickerLabels.length"
           mode="selector"
@@ -18,7 +18,10 @@
         >
           <view class="cabinet-pick">
             <text class="cabinet-pick-label">当前货柜</text>
-            <text class="cabinet-pick-name">{{ selectedCabinetName }}</text>
+            <view class="cabinet-pick-val">
+              <text class="cabinet-pick-name">{{ selectedCabinetName }}</text>
+              <view class="cabinet-pick-chevron app-icon app-icon--chevron" aria-hidden="true" />
+            </view>
           </view>
         </picker>
       </view>
@@ -29,24 +32,38 @@
         @retry="() => load()"
       />
       <template v-else>
-        <view class="summary-card">
+        <view class="card">
+          <!--
+            主数字是毛利（不是营收）：改前卡面只写「近30天」，商户看到 ¥9.50 无从判断口径，
+            要靠下面那行「营收 − 成本」反推。改成「近 N 天毛利」+ 左对齐 + 四格指标，
+            主数字与口径同处一屏第一眼。
+          -->
           <view class="hero">
-            <text class="hero-kicker">近{{ days }}天</text>
+            <text class="hero-kicker">近{{ days }}天毛利</text>
             <text class="hero-range">{{ periodRangeLabel }}</text>
             <text class="hero-amount">{{ money(analytics.grossMarginCents) }}</text>
-            <view class="hero-eq">
-              <text>营收 {{ money(analytics.revenueCents) }}</text>
-              <text class="hero-eq-op">−</text>
-              <text>成本 {{ money(analytics.cogsCents) }}</text>
-            </view>
-            <view class="hero-meta">
-              <view class="kpi-label-row">
-                <text>毛利率 {{ marginRate }}</text>
-                <help-tip label="毛利口径说明" @tap="explainMargin" />
+            <view class="hero-metrics">
+              <view class="hero-metric">
+                <text class="hero-metric-l">营收</text>
+                <text class="hero-metric-v">{{ money(analytics.revenueCents) }}</text>
               </view>
-              <text
-                >成交 {{ analytics.orderCount || 0 }} 单 · {{ analytics.itemQtySold || 0 }} 件</text
-              >
+              <view class="hero-metric">
+                <text class="hero-metric-l">成本</text>
+                <text class="hero-metric-v">{{ money(analytics.cogsCents) }}</text>
+              </view>
+              <view class="hero-metric">
+                <view class="kpi-label-row">
+                  <text class="hero-metric-l">毛利率</text>
+                  <help-tip label="毛利口径说明" @tap="explainMargin" />
+                </view>
+                <text class="hero-metric-v">{{ marginRate }}</text>
+              </view>
+              <view class="hero-metric">
+                <text class="hero-metric-l">成交</text>
+                <text class="hero-metric-v"
+                  >{{ analytics.orderCount || 0 }} 单 · {{ analytics.itemQtySold || 0 }} 件</text
+                >
+              </view>
             </view>
             <view class="hero-meta">
               <!-- MA-034：两个数的分子本来就不同（客单取实付合计、件均取行原价），
@@ -87,10 +104,23 @@
           </view>
         </view>
         <view class="card">
-          <view class="section-head"
-            ><text class="section-title">商品经营表现</text
-            ><text class="section-sub">本柜全部成交 · 按销售额</text></view
-          >
+          <!-- 导出是低频动作：改前是卡片底部的整行实心主按钮，和「看数据」抢主次；改为标题行右侧文字按钮 -->
+          <view class="sku-head">
+            <view class="sku-head-main">
+              <text class="section-title">商品经营表现</text>
+              <text class="section-sub">本柜全部成交 · 按销售额</text>
+            </view>
+            <app-button
+              v-if="canExport"
+              variant="text"
+              size="sm"
+              :block="false"
+              label="导出报表"
+              :loading="exporting"
+              :disabled="exporting"
+              @click="onExport"
+            />
+          </view>
           <!-- 2026-12-09：销售报表并入本页——构成图（≥2 项才出图，高度按条数自适应） -->
           <view v-if="chartsEnabled && chartRowCount >= 2" class="chart-block">
             <view class="chart-metrics">
@@ -120,17 +150,6 @@
             </view>
           </view>
           <empty-state v-if="!analytics.topSkus?.length" compact title="本柜该区间暂无成交记录" />
-          <!-- 2026-12-09：原「销售报表」页的导出能力并入本页 -->
-          <view v-if="canExport" class="actions">
-            <app-button
-              variant="primary"
-              block
-              label="导出报表"
-              :loading="exporting"
-              :disabled="exporting"
-              @click="onExport"
-            />
-          </view>
         </view>
         <view v-if="insightRows.length" class="card">
           <view class="section-head">

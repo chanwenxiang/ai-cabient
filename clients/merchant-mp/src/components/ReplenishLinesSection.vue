@@ -233,7 +233,7 @@ function recapSecondary(line: Line) {
   margin-bottom: 14rpx;
   padding: 20rpx;
   border: 1rpx solid var(--color-border);
-  border-radius: 18rpx;
+  border-radius: var(--radius-panel);
 }
 .line-row {
   display: flex;
@@ -337,7 +337,7 @@ function recapSecondary(line: Line) {
 }
 .fact {
   padding: 6rpx 12rpx;
-  border-radius: 8rpx;
+  border-radius: var(--radius-tag);
   background: var(--page-tint, #f0fdfa);
   color: var(--text-muted, #334155);
   font-size: var(--font-size-xs, 20rpx);

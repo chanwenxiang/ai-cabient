@@ -138,12 +138,6 @@ async function onSubmit() {
   padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
-.card {
-  background: var(--card-bg);
-  border-radius: var(--radius-card);
-  padding: var(--gap-lg);
-  border: 1rpx solid var(--card-border);
-}
 .card-title {
   font-size: var(--font-size-xl);
   font-weight: 600;

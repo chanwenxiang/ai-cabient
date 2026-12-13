@@ -761,42 +761,47 @@ defineExpose({ reload: load });
 .summary-card,
 .action-card,
 .section {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--card-radius, 22rpx);
+  background: var(--card-bg);
+  border-radius: var(--card-radius);
   padding: 28rpx;
   margin-bottom: 20rpx;
-  border: 1rpx solid var(--card-border, var(--color-border));
+  border: 1rpx solid var(--card-border);
+}
+/* 2026-12-13 用户要求：余额主数字居中（改前是「可用余额」在左、金额在右的一行） */
+.summary-card {
+  text-align: center;
 }
 .role-tag {
   font-size: var(--font-size-sm);
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-weight: 600;
 }
 .name {
   display: block;
   margin-top: var(--gap-xs);
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
 }
 .bal-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+  display: block;
   margin-top: var(--gap-md);
 }
 .bal-label {
-  color: var(--text-muted, #64748b);
+  display: block;
+  color: var(--text-muted);
 }
 .bal-value {
+  display: block;
   font-size: var(--font-size-display);
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .bal-sub {
   display: flex;
+  justify-content: center;
   gap: var(--gap-md);
   margin-top: 12rpx;
-  color: var(--text-subtle, #94a3b8);
+  color: var(--text-subtle);
   font-size: var(--font-size-sm);
 }
 .amount-field {

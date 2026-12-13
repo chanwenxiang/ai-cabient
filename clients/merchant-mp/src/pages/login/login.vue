@@ -16,7 +16,6 @@
         <text class="brand">AI开门柜</text>
         <text class="tagline">补货与运营</text>
         <view class="badge">
-          <text class="badge-icon">◆</text>
           <text class="badge-text">扫码到柜 · 补货上架 · 经营对账</text>
         </view>
       </view>
@@ -469,10 +468,6 @@ async function finishLoginFlow() {
   padding: var(--gap-xs) 18rpx;
   border-radius: var(--radius-pill);
   background: rgba(13, 148, 136, 0.18);
-}
-.badge-icon {
-  color: var(--brand-soft, #99f6e4);
-  font-size: var(--font-size-sm);
 }
 .badge-text {
   color: var(--text-subtle, #cbd5e1);

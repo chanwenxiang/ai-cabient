@@ -312,9 +312,6 @@ function goBack() {
   padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
 }
 .card {
-  background: #fff;
-  border-radius: 16rpx;
-  padding: var(--gap-md);
   margin-bottom: var(--gap-md);
 }
 .load-more {
@@ -336,7 +333,7 @@ function goBack() {
 }
 .meta {
   font-size: 24rpx;
-  color: #909399;
+  color: var(--text-subtle);
 }
 .mode-tabs {
   display: flex;
@@ -347,11 +344,11 @@ function goBack() {
   flex: 1;
   text-align: center;
   padding: var(--gap-sm) 0;
-  border-radius: 12rpx;
+  border-radius: var(--radius-control);
   background: #fff;
   font-size: 28rpx;
-  color: #606266;
-  border: 1rpx solid #ebeef5;
+  color: var(--text-muted);
+  border: 1rpx solid var(--color-border);
 }
 .mode-tab.active {
   background: var(--color-primary, #0f766e);
@@ -372,17 +369,17 @@ function goBack() {
 .record-tag {
   font-size: 22rpx;
   padding: 4rpx 12rpx;
-  border-radius: 8rpx;
-  background: #ecfdf5;
-  color: #047857;
+  border-radius: var(--radius-tag);
+  background: var(--success-soft);
+  color: var(--success);
 }
 .record-tag.off {
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 .record-tag.st {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--info-soft);
+  color: var(--info);
 }
 .record-title {
   font-size: 28rpx;
@@ -396,9 +393,9 @@ function goBack() {
   font-variant-numeric: tabular-nums;
 }
 .record-qty.on {
-  color: #047857;
+  color: var(--success);
 }
 .record-qty.off {
-  color: #b91c1c;
+  color: var(--danger);
 }
 </style>

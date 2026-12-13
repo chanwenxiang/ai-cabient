@@ -1,186 +1,67 @@
-/* 扩展功能：经营分析图表（仅 merchant.charts.enabled=true 时渲染） */
-.chart-block {
-  margin-top: var(--gap-sm);
-  padding: var(--gap-sm) 20rpx;
-  border-radius: 12rpx;
-  background: var(--card-bg, #ffffff);
-}
-
-.chart-title {
-  display: block;
-  font-size: var(--font-size-sm, 26rpx);
-  color: var(--text-secondary, #6b7280);
-  margin-bottom: 12rpx;
-}
-
-/* O5：指标切换（营收/毛利/销量/订单），视觉与页面既有 report-dim 保持一致 */
-.chart-metrics {
-  display: flex;
-  gap: 12rpx;
-  margin-bottom: 12rpx;
-}
-
-.chart-metric {
-  padding: 6rpx 18rpx;
-  border-radius: var(--radius-card);
-  background: var(--color-border-subtle, #f1f5f9);
-  color: var(--text-muted, #475569);
-  font-size: var(--font-size-xs, 24rpx);
-}
-
-.chart-metric.active {
-  background: var(--brand);
-  color: var(--white);
-}
-
 /*
- * O5：ECharts 画布的尺寸**不在这里定义**。
- * 组件根节点属于 `uni-echarts` 自己的作用域，本页 scoped 规则匹配不到它（编译产物为
- * `.chart.data-v-<本页>`，而节点上是 `data-v-<组件>`）。故尺寸写在模板的 `custom-style` 上
- * （见 `<uni-echarts custom-style="...">`），这里不再保留同名空规则以免误导。
+ * 经营分析页样式。
+ * 2026-12-13（CB-103 布局批）：
+ *   ① 主数字卡左对齐 + 四格指标（改前是居中三行文字，层级靠居中撑，读起来像手工拼的）；
+ *   ② 货柜选择器从「卡片里再套一块浅底面板」收成卡内一行 + 箭头；
+ *   ③ 商品行改「左文右数」单行结构（改前金额单独占一行）；
+ *   ④ 导出从卡片底部整行实心主按钮降级为标题行右侧文字按钮；
+ *   ⑤ 临期/缺货/分账异常三处裸色 #f9f1eb / #eacfba 收口到 --warning-soft；
+ *   ⑥ 删掉已并入本页的旧「销售报表」页残留样式（report-row / report-dim / chart-metric /
+ *      btn-outline）与税号页残留（tax-form 等）、旧货柜宫格（cabinet-cell 等）——模板零匹配的死 CSS。
  */
-
-.insight-text {
-  display: block;
-  margin-top: var(--gap-xs);
-  font-size: var(--font-size-body);
-  line-height: 1.6;
-  color: var(--text-muted, #334155);
-}
-.insight-sku {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--gap-xs);
-  margin-top: 12rpx;
-  padding: var(--gap-sm) var(--gap-xs) var(--gap-sm) 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
-  box-sizing: border-box;
-}
-.insight-sku:last-child {
-  border-bottom: none;
-}
-.insight-sku .meta {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding-right: var(--gap-xs);
-  font-size: var(--font-size-sm);
-  line-height: 1.5;
-  color: var(--text-muted);
-}
-.expiry-grid {
-  display: flex;
-  gap: 12rpx;
-  margin-top: 12rpx;
-}
-.expiry-cell {
-  flex: 1;
-  padding: 14rpx;
-  border-radius: var(--radius-control);
-  background: #f9f1eb;
-}
-.expiry-n,
-.expiry-l {
-  display: block;
-}
-.expiry-n {
-  font-size: var(--font-size-lg);
-  font-weight: 800;
-  color: var(--warning, #b45309);
-}
-.expiry-l {
-  margin-top: 4rpx;
-  font-size: var(--font-size-sm);
-  color: var(--warning, #92400e);
-}
-.report-row {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12rpx;
-  padding: var(--gap-sm) var(--gap-xs) var(--gap-sm) 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
-  box-sizing: border-box;
-}
-.report-row:last-child {
-  border-bottom: none;
-}
-.report-main {
-  flex: 1;
-  min-width: 0;
-}
-.report-data {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  padding-right: var(--gap-xs);
-  box-sizing: border-box;
-}
 
 .page {
   padding: 0;
-  padding-bottom: var(--gap-md);
 }
-.period-card {
-  margin: 12rpx var(--gap-lg) 0;
-  padding: var(--gap-sm) 20rpx 12rpx;
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--brand-mist);
-  border-radius: var(--radius-panel);
+.page-body {
+  padding: var(--gap-sm) 0 calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
-.range-chips {
-  display: none;
+.card {
+  margin: 0 var(--page-gutter) var(--gap-sm);
+  box-sizing: border-box;
 }
-.aux-link {
-  padding: var(--gap-xs) 12rpx var(--gap-xs) 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted, #475569);
-}
-.aux-link.active {
-  color: var(--brand);
-  font-weight: 600;
+
+/* —— 货柜选择器：卡内一行，右侧箭头表明可点 —— */
+.period-card {
+  padding: var(--gap-sm) var(--gap-lg);
 }
 .cabinet-pick {
-  margin-top: var(--gap-sm);
-  padding: var(--gap-sm) 20rpx;
-  border-radius: var(--radius-control);
-  background: var(--brand-soft);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--gap-sm);
-  box-sizing: border-box;
 }
 .cabinet-pick-label {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
   flex-shrink: 0;
 }
+.cabinet-pick-val {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-width: 0;
+}
 .cabinet-pick-name {
-  color: var(--brand-deep, var(--brand));
+  color: var(--text-primary);
   font-size: var(--font-size-md);
-  font-weight: 700;
+  font-weight: 600;
   min-width: 0;
   text-align: right;
 }
-.summary-card {
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--brand-mist);
-  border-radius: var(--radius-panel);
-  padding: 28rpx 36rpx var(--gap-md) 28rpx;
-  margin: 12rpx var(--gap-lg);
-  box-sizing: border-box;
+.cabinet-pick-chevron {
+  color: var(--text-subtle);
+  font-size: var(--font-size-md);
 }
+
+/* —— 主数字卡 —— */
+/* 2026-12-13 用户要求：主数字与四格指标一律居中（改前本批改成了左对齐，现按全端口径回中） */
 .hero {
   text-align: center;
   padding-bottom: var(--gap-md);
   margin-bottom: 20rpx;
-  border-bottom: 1rpx solid var(--brand-mist);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .hero-kicker {
   display: block;
@@ -200,20 +81,38 @@
   font-size: 56rpx;
   font-weight: 700;
   line-height: 1.2;
-  margin: 6rpx 0 10rpx;
+  margin: 6rpx 0 var(--gap-sm);
   font-variant-numeric: tabular-nums;
 }
-.hero-eq {
+.hero-metrics {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
   gap: var(--gap-xs);
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
 }
-.hero-eq-op {
-  color: var(--text-subtle);
+.hero-metric {
+  flex: 1 1 45%;
+  min-width: 0;
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--page-bg);
+  box-sizing: border-box;
+  text-align: center;
+}
+.hero-metric .kpi-label-row {
+  justify-content: center;
+}
+.hero-metric-l {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.hero-metric-v {
+  display: block;
+  margin-top: 4rpx;
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .hero-meta {
   display: flex;
@@ -232,6 +131,8 @@
   color: var(--color-danger);
   font-weight: 600;
 }
+
+/* —— 全店结算两格 —— */
 .kpi-grid {
   display: flex;
   gap: 12rpx;
@@ -271,81 +172,22 @@
 .kpi-value.danger {
   color: var(--color-danger);
 }
-.cabinet-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12rpx;
-  margin-top: var(--gap-sm);
-}
-.cabinet-cell {
-  flex: 1 1 240rpx;
-  min-width: 0;
-  padding: 14rpx var(--gap-sm);
-  border-radius: var(--radius-tag);
-  background: var(--page-bg, #ededed);
-  box-sizing: border-box;
-}
-.cabinet-name,
-.cabinet-stat,
-.cabinet-money {
-  display: block;
-}
-.cabinet-name {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.cabinet-stat {
-  margin-top: 4rpx;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-.cabinet-money {
-  margin-top: 4rpx;
-  font-size: var(--font-size-md);
-  font-weight: 700;
-  color: var(--brand-deep, var(--brand));
-}
 .warn-strip {
   margin-top: var(--gap-sm);
   padding: 12rpx 14rpx;
   border-radius: var(--radius-tag);
-  background: #f9f1eb;
-  color: var(--warning, #92400e);
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: var(--font-size-sm);
 }
-.report-dims {
-  display: flex;
-  gap: 12rpx;
-  margin-bottom: var(--gap-sm);
-}
-.report-dim {
-  padding: var(--gap-xs) 20rpx;
-  border-radius: var(--radius-card);
-  background: var(--color-border-subtle, #f1f5f9);
-  color: var(--text-muted, #475569);
-  font-size: var(--font-size-sm);
-}
-.report-dim.active {
-  background: var(--brand);
-  color: var(--white);
-}
-.state {
-  margin: var(--gap-md);
-  padding: 80rpx var(--page-gutter, var(--gap-md));
-  text-align: center;
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-card);
-  color: var(--text-muted);
-}
+
+/* —— 区块标题 —— */
 .section-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
   gap: var(--gap-sm);
   margin-bottom: 10rpx;
-  padding-right: var(--gap-xs);
-  box-sizing: border-box;
 }
 .section-title {
   font-size: var(--font-size-lg);
@@ -355,35 +197,63 @@
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
-.tax-form {
+.title-with-help {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+}
+.sku-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-xs);
+}
+.sku-head-main {
+  min-width: 0;
+}
+.sku-head .section-sub {
+  display: block;
+  margin-top: 4rpx;
+}
+
+/* —— 构成图 + 指标切换（仅 merchant.charts.enabled=true 时渲染）—— */
+.chart-block {
+  margin: var(--gap-xs) 0;
+  padding: var(--gap-sm) 0;
+  box-sizing: border-box;
+}
+.chart-metrics {
+  display: flex;
   gap: 12rpx;
+  margin-bottom: 12rpx;
 }
-.tax-input {
-  background: var(--page-bg, #ededed);
-  border: 1rpx solid var(--color-border);
-  border-radius: var(--radius-control);
-  padding: var(--gap-sm) 20rpx;
-  font-size: var(--font-size-body);
+/* 视觉小、热区够（触控棘轮口径） */
+.aux-link {
+  position: relative;
+  padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
-.tax-save {
-  margin-top: var(--gap-xs);
-  background: var(--brand);
-  color: var(--white);
-  border-radius: var(--radius-control);
-  font-size: var(--font-size-body);
+.aux-link::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
 }
-.tax-save::after {
-  border: none;
+.aux-link.active {
+  color: var(--brand);
+  font-weight: 600;
 }
+
+/* —— 商品行：左文右数 —— */
 .sku-row {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10rpx;
-  padding: 22rpx var(--gap-xs) 22rpx 0;
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) 0;
+  border-top: 1rpx solid var(--color-border-subtle);
   box-sizing: border-box;
 }
 .sku-main {
@@ -394,9 +264,7 @@
   display: block;
   font-size: var(--font-size-md);
   font-weight: 600;
-  padding-right: var(--gap-xs);
   word-break: break-word;
-  box-sizing: border-box;
 }
 .sku-rec {
   display: block;
@@ -404,126 +272,98 @@
   color: var(--brand);
   margin-top: 5rpx;
   line-height: 1.5;
-  padding-right: var(--gap-xs);
-  box-sizing: border-box;
 }
 .sku-data {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: var(--gap-sm);
-  padding-right: var(--gap-xs);
+  flex-shrink: 0;
+  text-align: right;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
-  box-sizing: border-box;
 }
 .sku-money {
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   font-size: var(--font-size-body);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.empty {
+
+/* —— AI 经营洞察 —— */
+.insight-sku {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-xs);
+  margin-top: 12rpx;
+  padding: var(--gap-sm) 0;
+  border-bottom: 1rpx solid var(--color-border-subtle);
+  box-sizing: border-box;
+}
+.insight-sku:last-child {
+  border-bottom: none;
+}
+.insight-sku .meta {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+/* —— 临期摘要 —— */
+.expiry-grid {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+.expiry-cell {
+  flex: 1;
+  padding: 14rpx;
+  border-radius: var(--radius-control);
+  background: var(--warning-soft);
   text-align: center;
-  padding: 40rpx;
-  color: var(--text-subtle);
 }
+.expiry-n,
+.expiry-l {
+  display: block;
+}
+.expiry-n {
+  font-size: var(--font-size-lg);
+  font-weight: 800;
+  color: var(--warning);
+}
+.expiry-l {
+  margin-top: 4rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+/* —— 分账异常提示卡 —— */
 .risk-card {
-  margin: 12rpx var(--gap-lg);
-  padding: var(--gap-md) 36rpx var(--gap-md) var(--page-gutter, var(--gap-md));
-  border-radius: 18rpx;
-  background: #f9f1eb;
-  border: 1rpx solid #eacfba;
+  margin: 0 var(--page-gutter) var(--gap-sm);
+  padding: var(--gap-md) var(--gap-lg);
+  border-radius: var(--radius-card);
+  background: var(--warning-soft);
+  box-sizing: border-box;
 }
 .risk-title {
   display: block;
-  color: var(--accent-orange, #c2410c);
+  color: var(--accent-orange);
   font-weight: 700;
 }
 .risk-desc {
   display: block;
-  color: var(--accent-orange, #9a3412);
+  color: var(--accent-orange);
   font-size: var(--font-size-sm);
   margin-top: 6rpx;
 }
-.actions {
-  padding: 12rpx var(--gap-lg) var(--gap-md);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-}
-.btn-outline {
-  width: 100%;
-  min-height: 80rpx;
-  height: 80rpx;
-  line-height: 1.2;
-  border: 2rpx solid var(--brand);
-  color: var(--brand);
-  border-radius: var(--radius-pill);
-  background: var(--card-bg, #ffffff);
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  text-align: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  margin: 0;
-}
-.btn-outline::after {
-  border: none;
-}
-.card {
-  margin: 12rpx var(--gap-lg);
-  padding: var(--gap-md) 36rpx 28rpx 28rpx;
-  background: var(--card-bg, #ffffff);
-  border-radius: 18rpx;
-  box-sizing: border-box;
-}
-.page-body {
-  padding: 0 0 calc(48rpx + env(safe-area-inset-bottom));
-  box-sizing: border-box;
-}
-.report-main .meta,
-.insight-sku .meta {
-  display: block;
-  line-height: 1.5;
-  word-break: break-word;
-}
-.title-with-help {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  min-width: 0;
-}
 
-/* ── 销售报表并入（2026-12-09）：构成图 + 指标切换 + 导出 ─────────────────── */
-.aux-link {
-  position: relative;
-  padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted, #475569);
-}
-/* 视觉小、热区够（触控棘轮口径） */
-.aux-link::after {
-  content: '';
-  position: absolute;
-  inset: -28rpx 0;
-}
-.aux-link.active {
-  color: var(--brand);
-  font-weight: 600;
-}
-.chart-block {
-  margin-top: var(--gap-xs);
-  margin-bottom: var(--gap-xs);
-  padding: var(--gap-sm) 0;
-  box-sizing: border-box;
-}
-.chart-metrics {
-  display: flex;
-  gap: 12rpx;
-  margin-bottom: 12rpx;
-}
-.actions {
-  margin-top: var(--gap-md);
+/* —— 加载态 —— */
+.state {
+  margin: var(--gap-md);
+  padding: 80rpx var(--page-gutter);
+  text-align: center;
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  color: var(--text-muted);
 }

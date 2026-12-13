@@ -61,7 +61,10 @@
               >
                 <view class="filter-picker"
                   >{{ deviceLabel
-                  }}<text class="filter-picker-caret" aria-hidden="true">▾</text></view
+                  }}<view
+                    class="filter-picker-caret app-icon app-icon--chevron is-down"
+                    aria-hidden="true"
+                  /></view
                 >
               </picker>
             </view>
@@ -658,7 +661,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   box-sizing: border-box;
   background: var(--surface-subtle, #fbfdfd);
   border: 1rpx solid var(--border-subtle, #e2e8f0);
-  border-radius: 36rpx;
+  border-radius: var(--radius-control);
   padding: 0 28rpx;
   font-size: var(--font-size-body);
 }
@@ -739,8 +742,9 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   flex-shrink: 0;
 }
 .filter-picker-caret {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-subtle);
+  margin-left: var(--gap-xs);
 }
 .filter-reset {
   /* 重置已移到搜索框行尾：与 input 同排（行高 88rpx），热区四周扩都不会撞别的可点目标 */
@@ -764,11 +768,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   color: var(--text-subtle);
 }
 .card {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--card-radius, 22rpx);
-  padding: var(--gap-md);
   margin: 0 0 var(--gap-sm);
-  border: 1rpx solid var(--card-border, var(--color-border));
 }
 .card-header {
   display: flex;
@@ -796,8 +796,10 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   min-width: 108rpx;
   text-align: center;
   font-size: var(--font-size-sm);
-  color: var(--warning, #92400e);
-  background: #f5e7dd;
+  /* 2026-12-13 CB-103 打磨：四个状态色原先混着裸色（#f5e7dd / #1e40af / #dbeafe）与令牌，
+     收口到语义令牌：待处理=警示、已支付=品牌、已退款=信息蓝、争议=橙、终态失败=中性灰。 */
+  color: var(--warning);
+  background: var(--warning-soft);
   padding: 4rpx 12rpx;
   border-radius: var(--radius-pill);
   box-sizing: border-box;
@@ -805,21 +807,21 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 }
 .card-status.PAID,
 .card-status.COMPLETED {
-  color: var(--brand-deep, #166534);
-  background: var(--brand-soft, #dcfce7);
+  color: var(--brand-deep);
+  background: var(--brand-soft);
 }
 .card-status.REFUNDED,
 .card-status.PARTIAL_REFUNDED {
-  color: #1e40af;
-  background: #dbeafe;
+  color: var(--info);
+  background: var(--info-soft);
 }
 .card-status.DISPUTED {
-  color: var(--accent-orange, #9a3412);
+  color: var(--accent-orange);
   background: var(--warning-soft);
 }
 .card-status.CANCELLED,
 .card-status.FAILED {
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
   background: var(--color-border);
 }
 .card-main {

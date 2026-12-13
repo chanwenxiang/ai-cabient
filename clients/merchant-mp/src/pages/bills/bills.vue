@@ -85,7 +85,7 @@
             @click="goSettlementDetail('fee')"
           >
             <text>费用明细（租金 / 流量费逐条）</text>
-            <text class="bill-note-chevron">›</text>
+            <view class="bill-note-chevron app-icon app-icon--chevron" aria-hidden="true" />
           </view>
         </view>
       </view>
@@ -270,91 +270,96 @@ onPullDownRefresh(async () => {
 <style scoped>
 .page-root {
   min-height: 100vh;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
 }
 .page-body {
-  padding: 12px 12px 32px;
+  padding: var(--gap-md) var(--gap-md) var(--gap-lg);
 }
 .filter-card {
   display: flex;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: var(--gap-xs);
+  margin-bottom: var(--gap-sm);
 }
 .filter-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: var(--card-bg, #ffffff);
-  border-radius: 10px;
-  padding: 10px 14px;
-  font-size: 14px;
+  gap: var(--gap-xs);
+  background: var(--card-bg);
+  border-radius: var(--radius-control);
+  padding: var(--gap-xs) var(--gap-sm);
+  font-size: var(--font-size-md);
 }
 .filter-label {
-  color: var(--text-muted, #8a8f99);
+  color: var(--text-muted);
 }
 .filter-value {
   font-weight: 600;
-  color: var(--text-primary, #1f2329);
+  color: var(--text-primary);
 }
 .banner-err {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: #fdecec;
-  color: var(--danger, #b91c1c);
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 13px;
-  margin-bottom: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: var(--radius-control);
+  padding: var(--gap-xs) var(--gap-sm);
+  font-size: var(--font-size-body);
+  margin-bottom: var(--gap-sm);
 }
 .banner-retry {
   font-weight: 600;
 }
 .bill-summary {
-  background: var(--card-bg, #ffffff);
-  border-radius: 12px;
-  padding: 14px;
-  margin-bottom: 12px;
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  padding: var(--gap-md);
+  margin-bottom: var(--gap-sm);
 }
 .bill-hero {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line-light, #f0f1f4);
+  gap: var(--gap-xs);
+  padding-bottom: var(--gap-xs);
+  border-bottom: 1rpx solid var(--color-border-subtle);
+  /* 2026-12-13 用户要求：主数字与指标块一律居中（与首页/经营分析/结算对账同口径） */
+  text-align: center;
 }
 .hero-kicker {
-  font-size: 12px;
-  color: var(--text-muted, #8a8f99);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 .hero-amount {
-  font-size: 26px;
+  font-size: var(--font-size-display);
   font-weight: 700;
-  color: var(--text-primary, #1f2329);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .hero-sub {
-  font-size: 12px;
-  color: var(--text-muted, #8a8f99);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  padding-top: 10px;
+  gap: var(--gap-xs);
+  padding-top: var(--gap-xs);
 }
+/* 2026-12-13 用户要求：全端「数字 + 标签」指标块一律居中（与首页主数字/三格指标同口径） */
 .kpi-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--gap-xs);
+  text-align: center;
 }
 .kpi-label {
-  font-size: 12px;
-  color: var(--text-muted, #8a8f99);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 .kpi-value {
-  font-size: 15px;
+  font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #1f2329);
+  color: var(--text-primary);
   /* 金额排版：等宽数字（ui-style-guide 硬规则） */
   font-variant-numeric: tabular-nums;
 }
@@ -363,39 +368,39 @@ onPullDownRefresh(async () => {
   color: var(--color-neg);
 }
 .bill-note {
-  margin-top: 10px;
-  font-size: 11px;
-  color: var(--text-subtle, #b0b5bd);
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
 }
 .section {
-  margin-top: 4px;
+  margin-top: var(--gap-xs);
 }
 .section-title {
-  font-size: 14px;
+  font-size: var(--font-size-md);
   font-weight: 600;
-  margin: 8px 2px;
-  color: var(--text-primary, #1f2329);
+  margin: var(--gap-xs) 4rpx;
+  color: var(--text-primary);
 }
 .day-card {
-  background: var(--card-bg, #ffffff);
-  border-radius: 12px;
-  padding: 12px 14px;
-  margin-bottom: 10px;
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  padding: var(--gap-sm) var(--gap-md);
+  margin-bottom: var(--gap-sm);
 }
 .day-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-light, #f0f1f4);
+  padding-bottom: var(--gap-xs);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .day-date {
   font-weight: 600;
-  font-size: 14px;
-  color: var(--text-primary, #1f2329);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
 }
 .day-profit {
-  font-size: 13px;
+  font-size: var(--font-size-body);
   font-weight: 600;
   /* 与上方利润额 KPI 同口径：零/正值中性深色，只有负数（亏损）标红（2026-12-05 UI 审查） */
   color: var(--text-primary);
@@ -407,29 +412,30 @@ onPullDownRefresh(async () => {
 .day-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding-top: 8px;
+  gap: var(--gap-xs);
+  padding-top: var(--gap-xs);
 }
 .day-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--gap-xs);
+  text-align: center;
 }
 .day-label {
-  font-size: 11px;
-  color: var(--text-muted, #8a8f99);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
 }
 .day-value {
-  font-size: 13px;
+  font-size: var(--font-size-body);
   font-weight: 600;
-  color: var(--text-primary, #1f2329);
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 .muted.center {
   text-align: center;
-  color: var(--text-muted, #8a8f99);
-  padding: 24px 0;
-  font-size: 13px;
+  color: var(--text-muted);
+  padding: var(--gap-lg) 0;
+  font-size: var(--font-size-body);
 }
 
 .bill-note-sub {

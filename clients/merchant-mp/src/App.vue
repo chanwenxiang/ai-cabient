@@ -112,14 +112,14 @@ uni-page-body {
   --color-text-secondary: var(--text-muted, #64748b);
   --color-text-muted: var(--text-subtle, #94a3b8);
   --color-bg-page: var(--page-bg);
-  --page-tint: #ededed;
-  --page-bg: #ededed;
+  --page-tint: #f5f6f8;
+  --page-bg: #f5f6f8;
   --nav-bar-bg: #0d9488;
   --page-gutter: 24rpx;
   --spacing-sm: 12rpx;
   --spacing-md: 16rpx;
   --spacing-lg: 24rpx;
-  --shadow-card: none;
+  --shadow-card: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
   --font-size-xs: 20rpx;
   --font-size-sm: 22rpx;
   --font-size-caption: 24rpx;
@@ -134,15 +134,17 @@ uni-page-body {
   --font-size-display: 48rpx;
   --text-muted: #888888;
   --text-subtle: #b2b2b2;
-  /* WeUI：分组 8px、控件 8px；胶囊只留给红点 */
+  /* 圆角四档（2026-12-13 CB-103 收口）：卡片 24 / 面板 16 / 控件 16 / 标签 8，胶囊只留给红点与 chip。
+     🔴 此前本块写 16rpx，而全局 .card 与首页/柜机详情各自硬写 24rpx、经营分析写 18rpx ——
+     同一张卡片在四套圆角之间漂移，这就是「手画感」的度量来源。现在四档只在这一处声明。 */
   --radius-pill: 999rpx;
   --radius-btn: 16rpx;
-  --radius-card: 16rpx;
+  --radius-card: 24rpx;
   --radius-panel: 16rpx;
   --radius-control: 16rpx;
   --radius-tag: 8rpx;
   --card-radius: var(--radius-card);
-  --card-border: rgba(0, 0, 0, 0.1);
+  --card-border: #e2e8f0;
   /*
    * 🔴 令牌兜底（2026-10-24 补齐）：theme.css 把全部令牌声明在 `:root` 上，
    * 但 **WXSS 只支持 element / #id / .class / ::after / ::before + `page`**——
@@ -329,13 +331,13 @@ input {
  */
 .card {
   background: var(--color-bg-card, #fff);
-  border-radius: var(--radius-card, 16rpx);
+  border-radius: var(--radius-card);
   padding: var(--gap-lg);
   margin: 0 0 var(--gap-sm);
   width: auto;
   max-width: 100%;
   box-sizing: border-box;
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   border: none;
 }
 
@@ -750,12 +752,19 @@ input {
 }
 /* #endif */
 
-/* 全局基底：卡片/分区标题（页面自有 padding/背景仍优先，这里只统一几何与字重） */
-.card {
-  border-radius: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
-}
+/* 全局基底：分区标题字重（卡片几何已收口到上方唯一的 .card 规则，别再在这里开第二份） */
 .section {
   font-weight: 600;
+}
+
+/*
+ * 顶栏返回箭头（2026-12-13 CB-103 打磨批）：共享组件 app-nav-bar 把 `.app-nav-arrow`
+ * 写死成 #0f172a（深色）——那是给**白底顶栏**准备的，而商家端顶栏是品牌绿（--nav-bar-bg），
+ * 深色箭头压绿底对比度只有 3.4:1，看起来像没做完。
+ * 组件是 styleIsolation: 'apply-shared'，页面样式能覆盖它；这里只改商家端，不动共享组件
+ * （消费者端顶栏是白底，深色箭头是对的）。
+ */
+.app-nav-arrow {
+  color: #ffffff;
 }
 </style>

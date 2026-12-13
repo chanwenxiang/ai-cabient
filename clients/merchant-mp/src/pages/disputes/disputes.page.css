@@ -22,11 +22,7 @@
   margin-bottom: 20rpx;
 }
 .card {
-  background: var(--card-bg);
-  border-radius: var(--radius-panel);
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) 20rpx;
   margin-bottom: var(--gap-sm);
-  border: none;
   -webkit-tap-highlight-color: transparent;
 }
 .card-hover,

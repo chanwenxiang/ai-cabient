@@ -188,13 +188,16 @@ async function save() {
       <view v-if="loading && !cfg" class="card empty">正在加载配置…</view>
       <error-state v-else-if="loadError && !cfg" :title="loadError" @retry="load" />
       <view v-else-if="cfg" class="card">
-        <view v-if="merchantOptions.length > 1" class="status-row">
+        <view v-if="merchantOptions.length > 1" class="row">
           <text class="field-label">当前商户</text>
           <picker :value="merchantIndex" :range="merchantNames" @change="onMerchantChange">
-            <text class="status-val picker-val">{{ merchantName || '未命名商户' }} ▾</text>
+            <view class="status-val picker-val">
+              <text>{{ merchantName || '未命名商户' }}</text>
+              <view class="app-icon app-icon--chevron is-down" aria-hidden="true" />
+            </view>
           </picker>
         </view>
-        <view v-else class="status-row">
+        <view v-else class="row">
           <text class="field-label">当前商户</text>
           <text class="status-val">{{ merchantName || '未命名商户' }}</text>
         </view>

@@ -8,15 +8,21 @@
           <error-state :message="pageError" retry-label="重试" @retry="loadCreate" />
         </view>
         <view v-else class="card">
-          <text class="label">收货仓</text>
-          <text class="warehouse">{{ warehouseName || '加载中…' }}</text>
+          <!-- 收货仓（只读）+ 供应商（可选）合成一张「采购信息」卡，两行键值；
+               改前各占一张卡、每张卡里又是「标签在上 + 灰底框在下」，两只选择器吃掉一屏。 -->
+          <view class="ctx-row">
+            <text class="label label--inline">收货仓</text>
+            <text class="ctx-val">{{ warehouseName || '加载中…' }}</text>
+          </view>
           <text class="hint">只进您负责的分仓</text>
-        </view>
-
-        <view class="card">
-          <text class="label">供应商</text>
           <picker :range="supplierLabels" :value="supplierIndex" @change="onSupplierPick">
-            <view class="picker">{{ supplierLabels[supplierIndex] || '请选择供应商' }}</view>
+            <view class="ctx-row ctx-row--pick">
+              <text class="label label--inline">供应商</text>
+              <view class="ctx-pick">
+                <text class="ctx-val">{{ supplierLabels[supplierIndex] || '请选择供应商' }}</text>
+                <view class="app-icon app-icon--chevron is-down" aria-hidden="true" />
+              </view>
+            </view>
           </picker>
         </view>
 

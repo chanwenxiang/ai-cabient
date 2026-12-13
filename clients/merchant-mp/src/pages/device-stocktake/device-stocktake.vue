@@ -610,7 +610,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .scan-mark {
   width: 104rpx;
   height: 104rpx;
-  border-radius: 28rpx;
+  border-radius: var(--radius-card);
   /* 纯 --brand-soft 在白色卡片上几乎看不出块形，用更深一档的 mist 才有「入口」的分量 */
   background: var(--brand-mist, #ccfbf1);
   display: flex;
@@ -643,7 +643,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .cabinet-thumb {
   width: 88rpx;
   height: 88rpx;
-  border-radius: 20rpx;
+  border-radius: var(--radius-panel);
   flex-shrink: 0;
   background: var(--surface-muted, #f4f7f5);
 }
@@ -698,7 +698,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   flex-direction: column;
   gap: 12rpx;
   padding: 20rpx;
-  border-radius: 24rpx;
+  border-radius: var(--radius-card);
   background: var(--card-bg, #fff);
   box-shadow: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
 }
@@ -747,7 +747,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .goods-img {
   width: 80rpx;
   height: 80rpx;
-  border-radius: 18rpx;
+  border-radius: var(--radius-panel);
   flex-shrink: 0;
   background: var(--surface-muted, #f4f7f5);
 }
@@ -787,7 +787,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   font-size: var(--font-size-xs, 22rpx);
   font-weight: 700;
   padding: 2rpx 10rpx;
-  border-radius: 8rpx;
+  border-radius: var(--radius-tag);
 }
 .delta.is-up {
   color: var(--brand, #0d9488);
@@ -812,7 +812,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   align-items: center;
   flex-shrink: 0;
   padding: 4rpx;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-pill);
   background: var(--brand-soft, #f0fdfa);
 }
 .step-btn {
@@ -852,7 +852,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   gap: 10rpx;
   margin: var(--gap-sm) 0 var(--gap-xs);
   padding: 20rpx;
-  border-radius: 18rpx;
+  border-radius: var(--radius-panel);
   background: var(--brand-soft, #f0fdfa);
 }
 .result-head {

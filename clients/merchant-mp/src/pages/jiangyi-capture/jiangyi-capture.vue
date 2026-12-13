@@ -16,9 +16,15 @@
           <button size="mini" class="mini" :disabled="scanning || submitting" @click="scan">
             {{ scanning ? '扫码中…' : '扫码' }}
           </button>
-        </view>
-        <view class="row">
-          <button size="mini" class="mini" :disabled="!barCode" @click="loadState">查状态</button>
+          <!-- 查状态与扫码同排（改前独占一行、贴左孤零零一个按钮） -->
+          <button
+            size="mini"
+            class="mini mini-ghost"
+            :disabled="!barCode"
+            @click="loadState"
+          >
+            查状态
+          </button>
         </view>
         <view v-if="state" class="meta">
           <text>当前状态：{{ stateLabel }}</text>
@@ -37,8 +43,10 @@
           <text class="rule">· 商品直立居中、尽量占满画面（正放/倒置都要竖直摆）</text>
           <text class="rule">· 镜头与商品同高、正面平视，不要俯拍或仰拍</text>
           <text class="rule">· 背景统一干净（同一张白纸/纯色墙面，不要桌面杂物、键盘、包装）</text>
-          <text class="rule">· 光线均匀、避免阴影与强反光</text>
-          <text class="rule">· 避免强反光、遮挡和模糊；一张图只拍一个商品</text>
+          <!-- 改前「光线均匀、避免阴影与强反光」与「避免强反光、遮挡和模糊」两条重复提强反光，合并成一条 -->
+          <text class="rule"
+            >· 光线均匀，避免阴影、强反光、遮挡和模糊；一张图只拍一个商品</text
+          >
           <text class="rule">· 必须实物现场拍摄，不能用网图或商品宣传图</text>
         </view>
         <text class="label">按顺序拍摄 {{ policy.shotCount }} 张</text>
@@ -236,86 +244,95 @@ async function submit() {
   padding: var(--gap-md);
 }
 .card {
-  background: #ffffff;
-  border-radius: 16rpx;
-  padding: var(--gap-md);
   margin-bottom: var(--gap-md);
 }
 .label {
   display: block;
   font-size: 28rpx;
-  color: #333333;
+  color: var(--text-primary);
   margin-bottom: var(--gap-sm);
 }
 .rules {
   margin-bottom: var(--gap-md);
-  padding: var(--gap-sm) 20rpx;
+  padding: var(--gap-sm) var(--gap-md);
   background: var(--color-primary-soft);
-  border-radius: 8rpx;
+  border-radius: var(--radius-control);
 }
 .rule {
   display: block;
   font-size: 24rpx;
-  line-height: 36rpx;
+  line-height: 34rpx;
   color: var(--color-text-secondary);
 }
 .row {
   display: flex;
   align-items: center;
-  gap: var(--gap-sm);
+  gap: var(--gap-xs);
   margin-bottom: var(--gap-sm);
 }
 .input {
   flex: 1;
-  border: 1rpx solid #dddddd;
-  border-radius: 8rpx;
+  min-width: 0;
+  border: 1rpx solid var(--color-border);
+  border-radius: var(--radius-control);
   padding: 12rpx var(--gap-sm);
   font-size: 28rpx;
   /* 2026-12-08 支付宝原生 input 怪癖统一显式化（index 搜索框白带同因）：
      原生层默认白底 + 默认高度会溢出容器，无显式声明的 input 一律补齐。 */
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   min-height: 88rpx;
   box-sizing: border-box;
 }
 /* 热区按三端统一判据钉死（check:mp-touch-target-ratchet：短边 88rpx，两边都要能算出来） */
 .mini {
   margin: 0;
-  min-width: 168rpx;
+  min-width: 136rpx;
   height: 88rpx;
   min-height: 88rpx;
   line-height: 88rpx;
   box-sizing: border-box;
   padding: 0 20rpx;
   font-size: 26rpx;
+  border-radius: var(--radius-btn);
+  background: var(--color-primary-soft);
+  color: var(--brand-deep);
+}
+.mini-ghost {
+  min-width: 136rpx;
+  height: 88rpx;
+  min-height: 88rpx;
+  background: var(--card-bg);
+  color: var(--text-muted);
+  border: 1rpx solid var(--color-border);
 }
 .meta {
   display: flex;
   flex-direction: column;
   gap: var(--gap-xs);
   font-size: 26rpx;
-  color: #555555;
+  color: var(--text-muted);
 }
 .shot {
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
   padding: var(--gap-sm) 0;
-  border-bottom: 1rpx solid #f0f0f0;
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .shot-hint {
   flex: 1;
   font-size: 26rpx;
-  color: #333333;
+  color: var(--text-primary);
 }
 .shot-empty {
   font-size: 24rpx;
-  color: #999999;
+  color: var(--text-subtle);
 }
 .thumb {
   width: 96rpx;
   height: 96rpx;
-  border-radius: 8rpx;
-  background: #f5f5f5;
+  border-radius: var(--radius-tag);
+  background: var(--surface-muted);
 }
 .submit {
   margin-top: var(--gap-md);
@@ -324,18 +341,20 @@ async function submit() {
   min-height: 88rpx;
   line-height: 88rpx;
   box-sizing: border-box;
-  background: #07c160;
-  color: #ffffff;
+  /* 主行动点用品牌青（改前是微信绿 --brand-wx，与全端主色不一致） */
+  background: var(--brand);
+  color: var(--white);
   font-size: 30rpx;
+  border-radius: var(--radius-btn);
 }
 .tip {
   display: block;
   margin-top: var(--gap-sm);
   font-size: 24rpx;
-  color: #999999;
+  color: var(--text-subtle);
 }
 .err {
-  color: #d93026;
+  color: var(--danger);
   font-size: 26rpx;
 }
 </style>

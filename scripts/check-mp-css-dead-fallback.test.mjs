@@ -140,4 +140,23 @@ function assert(cond, message) {
   );
 }
 
+// 9) merchant-mp 基线是「存量冻结、只减不增」：三项必须是非负整数，且改动基线时
+//    必须同批更新本断言（判据类改动必须同批动负向夹具 —— S8③）。
+//    2026-12-13 CB-103 商家端度量统一批：dead 625→564、undeclared 12→10、misaligned 仍 3。
+//    2026-12-13 CB-103 布局批：dead 552→481、undeclared 10→9、misaligned 仍 3。
+//    2026-12-13 CB-103 首页顶栏批：dead 481→479（问候语去渐变时删掉两处死兜底）。
+//    2026-12-13 CB-103 数字居中批：dead 479→471（钱包余额卡居中时清掉 8 处死兜底）。
+{
+  const m = BASELINES['merchant-mp'];
+  assert(m, 'merchant-mp 基线必须存在');
+  for (const key of ['dead', 'misaligned', 'undeclared']) {
+    assert(Number.isInteger(m[key]) && m[key] >= 0, `merchant-mp.${key} 必须是非负整数`);
+  }
+  assert(
+    m.dead === 471 && m.misaligned === 3 && m.undeclared === 9,
+    `merchant-mp 基线应与门禁内冻结值一致（当前 ${JSON.stringify(m)}）；` +
+      '改进后请同批更新门禁 BASELINES 与本断言'
+  );
+}
+
 console.log(`${TAG} ${checks} 项断言通过`);

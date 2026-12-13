@@ -378,11 +378,8 @@ async function loadMore() {
   padding: 4rpx var(--gap-xs);
 }
 .card {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-card);
-  padding: 28rpx;
   margin-bottom: var(--gap-sm);
-  box-shadow: 0 8rpx 24rpx rgba(13, 148, 136, 0.06);
+  /* 焦点态靠 border-color 表达（见 .card.item.focus），故保留透明描边占位 */
   border: 2rpx solid transparent;
 }
 .card.item.focus {

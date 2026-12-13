@@ -127,12 +127,6 @@
   color: var(--text-primary, #0f172a);
   box-sizing: border-box;
 }
-.card {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-control);
-  padding: 22rpx;
-  border: 1rpx solid var(--color-border);
-}
 .group-head {
   /* MA-162：真机 343×38，只差高度；同 prep-generate。 */
   position: relative;
@@ -325,7 +319,7 @@
 /* 对齐 ui-search：88rpx 高、20rpx 圆角、浅灰底（原 64/8/白，和柜机列表不一致） */
 .filter-input {
   height: 88rpx;
-  border-radius: 20rpx;
+  border-radius: var(--radius-control);
   background: #f1f5f9;
   padding: 0 28rpx;
 }

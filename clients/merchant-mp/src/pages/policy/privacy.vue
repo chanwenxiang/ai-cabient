@@ -34,12 +34,6 @@
 .page-body {
   padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
 }
-.card {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--card-radius, 22rpx);
-  padding: 28rpx;
-  border: 1rpx solid var(--card-border, var(--color-border));
-}
 .updated {
   display: block;
   font-size: var(--font-size-sm);

@@ -60,7 +60,7 @@
         style="
           margin: var(--gap-xs) 0;
           padding: 12rpx var(--gap-sm);
-          border-radius: 8rpx;
+          border-radius: var(--radius-tag);
           background: var(--warning-soft, #fff7ed);
           color: var(--color-warning, var(--warning, #b45309));
           font-size: 24rpx;
@@ -90,14 +90,19 @@
             <view class="device-info">
               <view class="name-row">
                 <text class="name">{{ d.deviceName || d.deviceId }}</text>
-                <text
+                <view
                   class="star"
                   role="button"
                   :aria-label="preferredId === d.deviceId ? '取消常驻柜' : '设为常驻柜'"
-                  :class="{ on: preferredId === d.deviceId }"
                   @click.stop="togglePreferred(d.deviceId)"
-                  >★</text
                 >
+                  <image
+                    class="star-icon"
+                    :src="menuIcon(preferredId === d.deviceId ? 'star-on' : 'star')"
+                    mode="aspectFit"
+                    aria-hidden="true"
+                  />
+                </view>
                 <!-- 2026-11-10 重排：状态标签从右侧独立竖列并进名称行。原来那条竖列白占 96rpx，
                      正文和「导航」都被挤在卡片中间；并进来后正文可用整卡宽度，导航才能真贴右边。 -->
                 <view class="device-tags">
@@ -190,6 +195,7 @@ import { confirmOpenDeviceNavigation } from '@/utils/open-device-navigation';
 import type { MerchantDeviceInfo } from '@aicabinet/shared-types';
 import { UI_COPY, onlineLabel } from '@aicabinet/shared-uni/ui-copy';
 import { getCustomNavPlaceStyle, readNavMetrics } from '@aicabinet/shared-uni/status-bar';
+import { menuIcon } from '@/utils/menu-icon';
 
 const navPlaceStyle = getCustomNavPlaceStyle();
 /** 筛选栏吸顶时贴在固定顶栏下方：偏移量取顶栏实际高度（与顶栏组件同源，见 readNavMetrics）。
@@ -504,7 +510,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   width: 64rpx;
   height: 6rpx;
   margin-left: -var(--gap-lg);
-  border-radius: 6rpx;
+  border-radius: var(--radius-tag);
   background: var(--brand, #0d9488);
 }
 .tool-item.is-busy {
@@ -554,7 +560,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   display: inline-block;
   min-width: 0;
   padding: 4rpx 14rpx;
-  border-radius: 8rpx;
+  border-radius: var(--radius-tag);
   font-size: 22rpx;
   font-weight: 700;
   line-height: 1.4;
@@ -589,22 +595,20 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   justify-content: flex-start;
   min-width: 96rpx;
   min-height: 40rpx;
-  color: var(--text-subtle, #cbd5e1);
-  /* 2026-10-28：星星放名称旁，字号收敛 + 垂直居中（name-row 已 align-items:center） */
-  font-size: 32rpx;
-  line-height: 1;
   padding: 0;
   position: relative;
   z-index: 1;
   flex-shrink: 0;
 }
+/* 2026-12-13（CB-103）：星标从字符「★」换成统一线性套图（未选=中性灰、选中=琥珀实心） */
+.star-icon {
+  width: 36rpx;
+  height: 36rpx;
+}
 .star::after {
   content: '';
   position: absolute;
   inset: -28rpx 0;
-}
-.star.on {
-  color: var(--warning, #f59e0b);
 }
 .nav-link {
   /* MA-162：真机 38×16。同 aux-link 配方：min-width/min-height 让判据可证 + 纵向 inset。 */
@@ -656,7 +660,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   box-sizing: border-box;
   background: #f1f5f9;
   border: none;
-  border-radius: 20rpx;
+  border-radius: var(--radius-control);
   padding: 0 28rpx;
   font-size: var(--font-size-body);
 }
@@ -781,7 +785,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .stat-chip {
   display: inline-block;
   padding: 4rpx 14rpx;
-  border-radius: 999rpx;
+  border-radius: var(--radius-pill);
   font-size: var(--font-size-xs, 20rpx);
   line-height: 1.5;
   color: var(--text-muted, #64748b);

@@ -79,10 +79,8 @@ onLoad((query) => {
   box-sizing: border-box;
 }
 .card {
-  background: var(--card-bg, #ffffff);
-  border-radius: var(--radius-card);
-  padding: var(--gap-lg) 28rpx;
-  box-shadow: 0 8rpx 24rpx rgba(13, 148, 136, 0.06);
+  /* 外观（底色/圆角/阴影/内边距）统一走 App.vue 的全局 .card，本页不再覆写 */
+  margin-bottom: 0;
 }
 .state {
   display: flex;

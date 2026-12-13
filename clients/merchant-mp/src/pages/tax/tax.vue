@@ -19,10 +19,13 @@
         >
           <view class="merchant-pick">
             <text class="field-label">开票商户</text>
-            <text class="merchant-name">{{ currentMerchantName }}</text>
+            <view class="merchant-pick-val">
+              <text class="merchant-name">{{ currentMerchantName }}</text>
+              <view class="app-icon app-icon--chevron is-down" aria-hidden="true" />
+            </view>
           </view>
         </picker>
-        <view v-else class="merchant-pick static">
+        <view v-else class="merchant-pick">
           <text class="field-label">开票商户</text>
           <text class="merchant-name">{{ currentMerchantName }}</text>
         </view>
