@@ -280,7 +280,7 @@ public class WeChatRefundReconciler {
             return;
         }
         try {
-            opsExceptionService.report("WECHAT_REFUND_CHANNEL_STATUS_UNHANDLED", "HIGH",
+            opsExceptionService.report("WECHAT_REFUND_STATUS_UNHANDLED", "HIGH",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(
                             null, null, op.getOrderId(), op.getUserId()),
                     op.getOperationId(),

@@ -431,9 +431,9 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'RECON_MISMATCH',
     'SETTLEMENT_LATE_SPLIT',
     'REFUND_INITIATED_UNRESOLVED',
-    'WECHAT_REFUND_CHANNEL_STATUS_UNHANDLED',
-    'SPLIT_REVERSAL_REPLAY_FROZEN_STUCK',
-    'PLATFORM_FUND_PAYOUT_FLOW_MISSING'
+    'WECHAT_REFUND_STATUS_UNHANDLED',
+    'SPLIT_REVERSAL_FROZEN_STUCK',
+    'PLATFORM_FUND_PAYOUT_MISSING'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>

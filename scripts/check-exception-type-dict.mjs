@@ -15,8 +15,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = process.env.EXCEPTION_DICT_ROOT
+  ? path.resolve(process.env.EXCEPTION_DICT_ROOT)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const errors = [];
+
+/** ops_exception.exception_type 的列宽（varchar(32)）。 */
+const EXCEPTION_TYPE_MAX = 32;
 
 function fail(msg) {
   errors.push(msg);
@@ -165,6 +170,20 @@ if (dynamicSites.length > 0) {
 }
 
 const dictOnlyTypes = [...dictValues].filter((v) => !reportSites.some((s) => s.type === v));
+
+// 🔴 2026-12-13（MA-641）：`ops_exception.exception_type` 是 varchar(32)。超长类型会让
+// opsExceptionService.report 的 INSERT 直接抛「value too long for type character varying(32)」，
+// 任务整条 FAILED——platform-fund-daily 曾因 PLATFORM_FUND_PAYOUT_FLOW_MISSING(33) 每日失败，
+// 而本门禁原先只看「在不在字典里」，看不见列宽。字典值与 report 站点两侧都要卡长度。
+for (const type of new Set([...dictValues, ...reportSites.map((s) => s.type)])) {
+  if (type.length > EXCEPTION_TYPE_MAX) {
+    fail(
+      `exception_type 超长（${type.length} > ${EXCEPTION_TYPE_MAX}，ops_exception.exception_type varchar(32)）：${type}` +
+        ` ⇒ report() 的 INSERT 会抛 value too long、任务整条失败`
+    );
+  }
+}
+
 if (errors.length) {
   console.error('check-exception-type-dict: FAIL');
   for (const e of errors) console.error(`  ✗ ${e}`);

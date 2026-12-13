@@ -264,7 +264,7 @@ class WeChatRefundReconcilerTest {
         verify(paymentOperationMapper, never()).updateById(any());
         verify(paymentOperationMapper, never()).finishProcessingRefund(anyString(), anyString(), anyString(), anyString());
         verify(opsAlertDispatcher, never()).send(anyString(), anyString(), anyString());
-        verify(opsExceptionService).report(eq("WECHAT_REFUND_CHANNEL_STATUS_UNHANDLED"), eq("HIGH"),
+        verify(opsExceptionService).report(eq("WECHAT_REFUND_STATUS_UNHANDLED"), eq("HIGH"),
                 any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
                 eq("OP-1"), anyString(), anyString());
     }

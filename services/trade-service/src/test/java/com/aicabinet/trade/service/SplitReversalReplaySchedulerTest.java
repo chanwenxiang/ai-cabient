@@ -201,7 +201,7 @@ class SplitReversalReplaySchedulerTest {
         verify(opsExceptionService, never()).report(anyString(), anyString(), any(), anyString(), anyString());
         scheduler.replayDeferredReversals();
 
-        verify(opsExceptionService).report(eq("SPLIT_REVERSAL_REPLAY_FROZEN_STUCK"), eq("HIGH"),
+        verify(opsExceptionService).report(eq("SPLIT_REVERSAL_FROZEN_STUCK"), eq("HIGH"),
                 any(), anyString(), anyString());
     }
 }

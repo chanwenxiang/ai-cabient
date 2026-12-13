@@ -75,7 +75,7 @@ public class PlatformFundService {
     public static final String FLOW_REF_LINE_WITHDRAW = "LINE_WITHDRAW";
 
     /** 2026-12-12 P3：已 PAID 但平台资金池无对应 PAYOUT 流水的异常卡点类型。 */
-    static final String EXCEPTION_PAYOUT_FLOW_MISSING = "PLATFORM_FUND_PAYOUT_FLOW_MISSING";
+    static final String EXCEPTION_PAYOUT_FLOW_MISSING = "PLATFORM_FUND_PAYOUT_MISSING";
 
     /** 漏记巡检回看窗口（只扫近期已打款单，避免全表扫；超窗的历史漏记需人工触发一次）。 */
     private static final Duration PAYOUT_FLOW_LOOKBACK = Duration.ofDays(30);

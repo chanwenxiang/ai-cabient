@@ -211,7 +211,7 @@
     "check:mp-payscore-gate-negative": "node scripts/devops/verify-mp-payscore-authorize-params-gate.mjs",
     "check:mp-payscore-copywriting": "node scripts/check-mp-payscore-copywriting.mjs",
     "check:mp-payscore-copywriting-negative": "node scripts/devops/verify-mp-payscore-copywriting-gate.mjs",
-    "check:exception-type-dict": "node scripts/check-exception-type-dict.mjs",
+    "check:exception-type-dict": "node scripts/check-exception-type-dict.test.mjs && node scripts/check-exception-type-dict.mjs",
     "check:todo-type-coverage": "node scripts/check-todo-type-coverage.test.mjs && node scripts/check-todo-type-coverage.mjs",
     "check:open-timeout-contract": "node scripts/check-open-timeout-contract.test.mjs && node scripts/check-open-timeout-contract.mjs",
     "check:outbound-client-factory": "node scripts/check-outbound-client-factory.test.mjs && node scripts/check-outbound-client-factory.mjs",

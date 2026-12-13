@@ -168,7 +168,7 @@ public class SplitReversalReplayScheduler {
         log.error("分账冲回欠账连续撞提现冻结 splitId={} order={} merchant={} pending={} 连续={} 轮",
                 scan.getSplitId(), scan.getOrderId(), scan.getMerchantId(),
                 scan.getWalletReversalPendingCents(), streak);
-        opsExceptionService.report("SPLIT_REVERSAL_REPLAY_FROZEN_STUCK", "HIGH",
+        opsExceptionService.report("SPLIT_REVERSAL_FROZEN_STUCK", "HIGH",
                 new OpsExceptionService.ExceptionReport.ExceptionRefs(
                         scan.getDeviceId(), null, scan.getOrderId(), null),
                 "分账冲回欠账连续撞提现冻结",
