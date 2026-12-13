@@ -389,7 +389,11 @@ const MENU_ICON_TEMPLATE = (
 </svg>`;
 
 /** 面形图标模板：24 网格缩到 0.86（实心图标视觉更重，留白比线性套图少一档）。 */
-const SOLID_ICON_TEMPLATE = (g, color, size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24">
+const SOLID_ICON_TEMPLATE = (
+  g,
+  color,
+  size
+) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24">
   <g transform="translate(1.7,1.7) scale(0.86)">
     ${g.selfLine ? `<g fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round">${g.selfLine}</g>` : ''}
     <path d="${g.hole ? `${g.fill} ${g.hole}` : g.fill}" fill="${color}" fill-rule="${g.hole ? 'evenodd' : 'nonzero'}"/>
@@ -437,7 +441,8 @@ async function main() {
     // 面形图标（tab + 菜单；2026-12-13 CB-103 用户拍板「实心 + 镂空细节」，两端统一）
     const solidTabPage = await browser.newPage({ viewport: { width: 96, height: 96 } });
     for (const [appDir, names] of Object.entries(SOLID_TAB_BY_APP)) {
-      const colors = SOLID_TAB_COLORS_BY_APP[appDir] || SOLID_TAB_COLORS_BY_APP['clients/merchant-mp'];
+      const colors =
+        SOLID_TAB_COLORS_BY_APP[appDir] || SOLID_TAB_COLORS_BY_APP['clients/merchant-mp'];
       const withDarkbg = SOLID_TAB_DARKBG_APPS.includes(appDir);
       for (const name of names) {
         const g = SOLID_ICONS[name];

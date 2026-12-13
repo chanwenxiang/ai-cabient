@@ -64,8 +64,7 @@
                   }}<view
                     class="filter-picker-caret app-icon app-icon--chevron is-down"
                     aria-hidden="true"
-                  /></view
-                >
+                /></view>
               </picker>
             </view>
             <input

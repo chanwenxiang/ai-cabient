@@ -1020,5 +1020,4 @@ useAutoRefresh({
   font-weight: 600;
   flex-shrink: 0;
 }
-
 </style>

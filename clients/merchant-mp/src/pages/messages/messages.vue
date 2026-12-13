@@ -48,7 +48,9 @@
               </view>
               <text class="msg-time">{{ formatTime(row.lead.createdAt) }}</text>
             </view>
-            <view v-for="(body, i) in visibleBodies(row)" :key="i" class="msg-body">{{ body }}</view>
+            <view v-for="(body, i) in visibleBodies(row)" :key="i" class="msg-body">{{
+              body
+            }}</view>
             <view v-if="hiddenBodyCount(row) > 0" class="msg-more"
               >另有 {{ hiddenBodyCount(row) }} 条内容不同的通知</view
             >

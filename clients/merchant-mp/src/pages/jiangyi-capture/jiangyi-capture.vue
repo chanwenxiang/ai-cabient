@@ -17,12 +17,7 @@
             {{ scanning ? '扫码中…' : '扫码' }}
           </button>
           <!-- 查状态与扫码同排（改前独占一行、贴左孤零零一个按钮） -->
-          <button
-            size="mini"
-            class="mini mini-ghost"
-            :disabled="!barCode"
-            @click="loadState"
-          >
+          <button size="mini" class="mini mini-ghost" :disabled="!barCode" @click="loadState">
             查状态
           </button>
         </view>
@@ -44,9 +39,7 @@
           <text class="rule">· 镜头与商品同高、正面平视，不要俯拍或仰拍</text>
           <text class="rule">· 背景统一干净（同一张白纸/纯色墙面，不要桌面杂物、键盘、包装）</text>
           <!-- 改前「光线均匀、避免阴影与强反光」与「避免强反光、遮挡和模糊」两条重复提强反光，合并成一条 -->
-          <text class="rule"
-            >· 光线均匀，避免阴影、强反光、遮挡和模糊；一张图只拍一个商品</text
-          >
+          <text class="rule">· 光线均匀，避免阴影、强反光、遮挡和模糊；一张图只拍一个商品</text>
           <text class="rule">· 必须实物现场拍摄，不能用网图或商品宣传图</text>
         </view>
         <text class="label">按顺序拍摄 {{ policy.shotCount }} 张</text>
