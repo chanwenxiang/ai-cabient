@@ -84,7 +84,9 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 整块后，该高亮态类不再出现在模板里 ⇒ 该不可验项随之消失。显式下调。
 // 258→254（2026-12-14 用户「协议页面也要改」）：协议页删掉「相关条款」整块（4 个切换胶囊 + 帮助中心
 // 文字链，共 5 个可点 text；其中 1 个原本就带 min-width 可验）⇒ 不可验项净减 4。显式下调。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 254;
+// 254→251（2026-12-14 用户「两个页签要占一行」）：意见反馈页自绘 2 个胶囊页签改 app-underline-tabs
+// （等分格 + 显式 88rpx 高，两轴可证）⇒ 这 2 个不可验项出档，另 1 项随旧样式一并消失。显式下调。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 251;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：

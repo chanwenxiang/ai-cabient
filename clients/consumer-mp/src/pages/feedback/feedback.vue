@@ -1,20 +1,10 @@
 <template>
   <view class="page">
     <app-nav-bar title="意见反馈" />
+    <!-- 2026-12-14 用户拍板：页签改与「我的订单」同款（等分占满一行 + 选中态浅青胶囊），
+         原先两个自绘胶囊挤在左侧、右边半行空白。放 page-body 之外 ⇒ 与订单页一样通栏贴边。 -->
+    <app-underline-tabs layout="equal" :items="tabItems" :value="tab" @change="onTabChange" />
     <view class="page-body">
-      <view class="tabs">
-        <text
-          role="button"
-          class="tab"
-          :class="{ active: tab === 'submit' }"
-          @click="tab = 'submit'"
-          >提交反馈</text
-        >
-        <text role="button" class="tab" :class="{ active: tab === 'mine' }" @click="onMineTab"
-          >我的反馈</text
-        >
-      </view>
-
       <view v-if="tab === 'submit'">
         <view class="hero">
           <text class="hero-title">意见反馈</text>
@@ -120,6 +110,10 @@ import type { UserFeedbackDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const tab = ref<'submit' | 'mine'>('submit');
+const tabItems = [
+  { key: 'submit', label: '提交反馈' },
+  { key: 'mine', label: '我的反馈' }
+];
 const feedbackType = ref('SUGGESTION');
 const content = ref('');
 const contactInfo = ref('');
@@ -173,6 +167,15 @@ function formatTime(t?: string) {
 async function onMineTab() {
   tab.value = 'mine';
   await loadHistory();
+}
+
+/** 页签切换（app-underline-tabs 只发 key）：进「我的反馈」要顺带拉列表 */
+function onTabChange(key: string) {
+  if (key === 'mine') {
+    void onMineTab();
+    return;
+  }
+  tab.value = 'submit';
 }
 
 /**
@@ -259,23 +262,6 @@ async function onSubmit() {
 .page-body {
   padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-}
-.tabs {
-  display: flex;
-  gap: 12rpx;
-  margin-bottom: var(--gap-sm);
-}
-.tab {
-  padding: 12rpx 28rpx;
-  border-radius: var(--radius-pill);
-  background: var(--card-bg);
-  color: var(--text-muted);
-  font-size: var(--font-size-body);
-}
-.tab.active {
-  background: var(--brand);
-  color: var(--white);
-  font-weight: 650;
 }
 .hero {
   padding: var(--gap-xs) var(--gap-xs) var(--gap-md);
