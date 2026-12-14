@@ -548,6 +548,8 @@ useAutoRefresh({
   text-align: center;
   background: var(--card-bg);
   box-shadow: var(--shadow-card);
+  /* 2026-12-14 热区可证：四卡 flex 均分，宽度不是字面量 ⇒ 补 min-width 让判据可算 */
+  min-width: 88rpx;
   min-height: 88rpx;
   box-sizing: border-box;
 }
@@ -601,6 +603,9 @@ useAutoRefresh({
   margin-top: var(--gap-sm);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  /* 2026-12-14 热区可证（整卡可点，实际高度由内容撑开） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .alert-card:first-child {
   margin-top: 0;

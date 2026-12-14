@@ -568,6 +568,8 @@ async function onLogout() {
   border-radius: var(--radius-btn);
   font-size: var(--font-size-md);
   min-height: 88rpx; /* 官方最小触控高度（44pt） */
+  /* 2026-12-14 热区可证：等分按钮宽度来自 flex ⇒ 补 min-width */
+  min-width: 88rpx;
   line-height: 1.2;
   display: flex;
   align-items: center;
@@ -593,6 +595,9 @@ async function onLogout() {
   padding: var(--gap-lg) var(--gap-lg) 36rpx;
   background: var(--card-bg);
   box-sizing: border-box;
+  /* 2026-12-14 热区可证（整块可点，实际高度远超 88rpx） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .avatar {
   width: 128rpx;
@@ -750,6 +755,10 @@ async function onLogout() {
   padding: 20rpx var(--page-gutter, var(--gap-md));
   border: 1rpx solid var(--color-border, #ebeef5);
   border-radius: var(--radius-control);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .org-cell.current {
   border-color: var(--color-primary, #0f766e);

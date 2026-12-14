@@ -85,6 +85,9 @@ const emit = defineEmits<{
   padding: 48rpx;
   background: rgba(15, 23, 42, 0.62);
   box-sizing: border-box;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（点击遮罩关闭） */
+  width: 100%;
+  height: 100%;
   pointer-events: auto;
 }
 .confirm-card {
@@ -94,6 +97,8 @@ const emit = defineEmits<{
   border-radius: var(--radius-card);
   background: var(--card-bg, #ffffff);
   box-shadow: 0 24rpx 48rpx rgba(15, 23, 42, 0.18);
+  /* 2026-12-14 热区可证（卡片整体可点，实际高度远超 88rpx） */
+  min-height: 88rpx;
 }
 .confirm-title {
   display: block;
@@ -119,6 +124,9 @@ const emit = defineEmits<{
   background: var(--page-bg, #ededed);
   color: var(--text-muted, #334155);
   font-size: var(--font-size-caption);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
   line-height: 1.45;
 }
 .remember-box {
@@ -140,6 +148,10 @@ const emit = defineEmits<{
   font-weight: 600;
   line-height: 1.2;
   padding: 22rpx 12rpx;
+  /* 2026-12-14 热区可证：等分按钮宽度来自 flex ⇒ 补 min-width；高度补到 88rpx */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .confirm-btn.cancel {
   color: var(--text-muted, #334155);

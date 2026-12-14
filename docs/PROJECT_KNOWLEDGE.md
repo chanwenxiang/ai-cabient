@@ -40,7 +40,7 @@
 | admin-vue 业务视图 | **85** `.vue` | `src/views`（2026-11-17 实测） |
 | consumer-mp / merchant-mp | 独立 uni-app | 分包 + `preloadRule`；H5 `:3002` / `:3001` |
 | shared packages | types / api / dict / rbac / uni | 改 API 后 `pnpm gen:api-types` |
-| 踩坑总册条目 | **580 行 / 最大编号 540**（编号不连续，2026-12-14 实测） | `docs/engineering/lessons-learned.md` |
+| 踩坑总册条目 | **581 行 / 最大编号 541**（编号不连续，2026-12-14 实测） | `docs/engineering/lessons-learned.md` |
 | 竞品对照台账 | **18 条 / 96 行含 URL** | `docs/COMPETITOR_BENCHMARK.md`；门禁 `check:competitor-benchmark` |
 | 审计门禁 | `pnpm check:audit-gates` | 新建脚本须进 `ci.yml` |
 | 将邑开门柜接入 | `services/jiangyi-gateway` **:8083**（全栈 Docker `127.0.0.1:18084`） | 模式一外采套件，CB-022；方案+现状速查 `docs/JIANGYI_GATEWAY_DESIGN.md`；`JIANGYI_JWT_SECRET` 未配置则 fail-closed 503 |
@@ -704,6 +704,8 @@ gross − member − activity − coupon = total      （部分退款单例外�
 ## 12. Changelog（按日追加，新条目在上）
 
 ### 2026-12-14（三端样式收口：商户端反馈批 + 错误态留白 + 消费者端产物补齐）
+
+- ✅ **触控热区棘轮判据升级「按元素」+ 首批补热区（用户「按处理顺序去修」）**：旧判据把同一模板标签上的 class 拆成多个可点候选，`kpi-card.dispute` 的 `.dispute`、`:class="categoryFilter"` 的变量名、共享装饰类 `.app-link-chevron` 自身不写尺寸就被记成「不可验」——251 条里 89 条是这类假阳性，逐类补尺寸等于给修饰类写垃圾样式。现改为 `collectClickableElements` + `mergeElementSize`（每轴取最小可算值、伪元素热区取最大，动态前缀 `app-btn--*` 参与合并），`--selftest` 补 4 条元素级夹具（修饰类不写尺寸不算不可验 / 修饰类真写小仍判红 / 整组无尺寸仍不可验 / 动态前缀）。实测 251→162；首批补商户端（工作台 / 柜机 / 待办 / 我的 / 订单 / 争议 / 公告 / 确认弹窗 / 半屏面板）显式两轴与伪元素热区 ⇒ 162→134，基线同批锁回，真·小热区仍 0。剩余 134 条按端分批继续（消费者端约 70 条、商户端组件与业务页约 50 条）。
 
 - ✅ **三端体验优化批（用户「好的按照你的推荐优化吧」）**：①`app-underline-tabs` 计数徽章由统一告警红改「中性灰底 + `--text-muted`」，并新增 `badgeTone: 'alert'` 语义——只有商户消息中心「未读」保留红（三端共用组件，改一处全端生效；柜机页原「全部 1 / 离线 1 / 停售 1」三个红点不再像告警）。②工作台「待关注」四格全部可点：退款单深链 `orders?status=REFUNDED`（后端 `refundOrders` 口径就是 REFUNDED）、库存偏低/临期提醒经一次性 storage 交接切「待办」并预选类别（新 `utils/alerts-kpi-handoff.ts`，alerts `onShow` 读后即删，避免下次切 Tab 被旧筛选困住）。③柜机页首屏压条：原「操作条 + 页签 + 搜索」三层改两层，扫码（实心品牌）/ 补货任务（描边）并入搜索行、各 88rpx 热区；实测首卡 top 252→194（省 58px），且滑动时随 `.filters` 吸顶常驻。④门禁锁回：merchant 死兜底 470→469（`.toolbar` 整块删除带走 1 处），`check-mp-css-dead-fallback` 与其 `.test` 同批更新。实测：点「库存偏低」→ 待办「库存」卡选中且列表只剩库存类待办；点「退款单」→ 订单页落在「已退款」页签。
 - ✅ **商户端反馈批（用户逐条拍板）**：①首页问候语去掉「深灰顶栏下的浅色块」方案，改「顶栏同色 → 品牌浅青 → 页面灰底」渐隐带（`--brand` → `--brand-mist` → `--brand-soft` → `--page-bg`），首页错误态套 `headerPadStyle` 避开状态栏/胶囊；②「我的」补货任务去掉高亮、统一白底；③消息中心日结（`DAILY_INCOME`）聚合行由 2~4 行近似长句收成一行摘要「销售额 ¥x · n 单 · 净入账 ¥y」（抽不到字段退回逐条正文，不改后端文案）；④「经营日报」点击由旧设计「跳钱包」改「跳账单按日明细并定位」（`?month=YYYY-MM&day=YYYY-MM-DD` → `#day-*` 描边 + `pageScrollTo`，只定位一次）。

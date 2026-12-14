@@ -370,3 +370,10 @@
   padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
+
+/* 2026-12-14 热区可证：本页可点列表行 / 加载更多用全局类，补显式两轴让判据可算 */
+.wx-cell,
+.load-more {
+  min-width: 88rpx;
+  min-height: 88rpx;
+}

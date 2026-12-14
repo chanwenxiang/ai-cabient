@@ -594,6 +594,11 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 </script>
 
 <style scoped>
+/* 2026-12-14：本页可点列表行用的是全局 .wx-cell（这里补显式热区，让门禁能证明整行可点） */
+.wx-cell {
+  min-width: 88rpx;
+  min-height: 88rpx;
+}
 .card-meta-row {
   margin-top: var(--gap-xs);
 }
@@ -869,6 +874,10 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   font-size: var(--font-size-caption);
   font-weight: 600;
   padding: 20rpx 0 var(--gap-xs);
+  /* 2026-12-14 热区可证：整行可点，补齐两轴显式尺寸 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .page-body {
   padding: 0 0 calc(48rpx + env(safe-area-inset-bottom));

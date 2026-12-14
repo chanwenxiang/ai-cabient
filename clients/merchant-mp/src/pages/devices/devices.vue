@@ -552,6 +552,9 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   gap: 0;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  /* 2026-12-14 热区可证：整卡可点，显式两轴（实际高度由内容撑开） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .device-card-hover {
   background: var(--page-bg, #ededed) !important;
@@ -692,7 +695,20 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   color: var(--brand, #0d9488);
 }
 .pref-clear {
+  /* 2026-12-14 热区可证：小字「清除」，纵向用伪元素扩到 88rpx */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  box-sizing: border-box;
   color: var(--text-muted);
+}
+.pref-clear::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
 }
 .empty {
   text-align: center;

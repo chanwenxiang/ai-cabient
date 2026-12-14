@@ -2,8 +2,12 @@
  * 触控热区棘轮门禁（mp 两端，微信规范热区约 7–9mm ⇒ 项目口径 88rpx）。
  *
  * 为什么静态：运行时量尺寸要微信开发者工具实例（9420/9421），pre-push 与 CI 都不该依赖它。
- * 判据：模板里可点 ⇒ 该类在 CSS 里的「可证热区」短边必须 ≥ 88rpx。
+ * 判据：模板里可点 ⇒ 该**元素**在 CSS 里的「可证热区」短边必须 ≥ 88rpx。
  *   可证热区 = 显式 width/min-width（或 width:100%）+ 显式 height/min-height + 伪元素负 inset 的按边扩展。
+ *   🔴 2026-12-14 判据从「按类」升级为「按元素」：同一标签上的 class 是叠加的，
+ *      `.kpi-card.dispute` 的 `.dispute`、`:class="categoryFilter"` 的变量名、`.app-link-chevron`
+ *      这类共享装饰类自身不写尺寸，逐类判会各记一条假「不可验」（首扫 251 里 89 条是这类）。
+ *      `mergeElementSize` 按元素合并：每轴取最小可算值（修饰类真写小仍判红）、热区扩展取最大。
  *   🔴 2026-11-06 MA-157 收口第四处盲区：**样式只在 `<style scoped src="./x.page.css">` 或 @import 里**
  *      的页面（17 个）此前整页不进判据——`collectCssFor` 现在按引用者目录展开外置样式链，
  *      自检覆盖「src 指向 40rpx ⇒ undersized / 88rpx ⇒ 合规 / @import 链同抓 / 缺文件不崩」。
@@ -86,7 +90,14 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 文字链，共 5 个可点 text；其中 1 个原本就带 min-width 可验）⇒ 不可验项净减 4。显式下调。
 // 254→251（2026-12-14 用户「两个页签要占一行」）：意见反馈页自绘 2 个胶囊页签改 app-underline-tabs
 // （等分格 + 显式 88rpx 高，两轴可证）⇒ 这 2 个不可验项出档，另 1 项随旧样式一并消失。显式下调。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 251;
+// 251→162（2026-12-14 判据升级为「按元素」）：旧判据把一个标签上的 class 拆成多个可点候选，
+// 修饰类（`.kpi-card.dispute` 的 `.dispute`）、`:class="categoryFilter"` 这类变量名、
+// 共享装饰类（`.app-link-chevron`）自身不写尺寸就被记成「不可验」⇒ 89 条是假阳性。
+// 现在按元素合并全部 class 的尺寸（每轴取最小、热区扩展取最大）后再判，实测 162。
+// 首批补热区（2026-12-14，商户端）：工作台 / 柜机 / 待办 / 我的 / 订单 / 争议 / 公告 / 确认弹窗 / 半屏面板
+// 补显式两轴或伪元素扩展 ⇒ 162→134。显式锁回。
+// 🔴 这是「判据更准」不是变松：修饰类真把元素写小（`.base` 88 + `.sm` 40）仍判 undersized（见 --selftest）。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 134;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：
@@ -315,6 +326,63 @@ export function collectClickableClasses(tpl) {
 }
 
 /**
+ * 模板里**每个可点元素**的 class 列表（2026-12-14 判据升级，见文件头）。
+ * 与 `collectClickableClasses` 的区别：不摊平，保留「同标签 → 同一组 class」的归属。
+ */
+export function collectClickableElements(tpl) {
+  const out = [];
+  const tagRe = /<(view|text|button|image|a|label|checkbox|switch|picker|navigator)[^>]*>/gi;
+  let m;
+  while ((m = tagRe.exec(tpl))) {
+    const tag = m[0];
+    if (!/@click|@tap|role\s*=\s*"button"/.test(tag)) continue;
+    const attrs = [...tag.matchAll(/\s:?class\s*=\s*"([^"]*)"/g)].map((x) => x[1]);
+    if (!attrs.length) continue;
+    const classes = [];
+    for (const raw of attrs) {
+      for (const c of raw.split(/[\s`'"${}]+/)) {
+        if (/^[A-Za-z][\w-]*-+$/.test(c)) classes.push(`${c}*`);
+        else if (/^[A-Za-z][\w-]*$/.test(c)) classes.push(c);
+      }
+    }
+    if (classes.length) out.push(classes);
+  }
+  return out;
+}
+
+/**
+ * 元素级热区：同一标签上的 class 是**叠加**的（`.kpi-card.dispute` 的尺寸由 `.kpi-card` 给），
+ * 逐类判会把修饰类/变量名/共享装饰类全记成「不可验」。
+ * 合并规则：每个轴取「最小可算值」（修饰类真把元素写小照样判红），热区扩展取最大。
+ * `前缀*` 是动态类（`app-btn--${size}`）⇒ 展开成该前缀下所有 CSS 类一起合并。
+ */
+export function mergeElementSize(sizes, classes, prefixes = []) {
+  let width;
+  let height;
+  let fullWidth = false;
+  let hitV = 0;
+  let hitH = 0;
+  const apply = (s) => {
+    const w = s.width ?? s.minWidth;
+    if (typeof w === 'number') width = width === undefined ? w : Math.min(width, w);
+    const h = s.height ?? s.minHeight;
+    if (typeof h === 'number') height = height === undefined ? h : Math.min(height, h);
+    if (s.fullWidth) fullWidth = true;
+    hitV = Math.max(hitV, s.hitV || 0);
+    hitH = Math.max(hitH, s.hitH || 0);
+  };
+  for (const cls of classes) {
+    if (cls.endsWith('*')) {
+      const p = cls.slice(0, -1);
+      for (const [name, s] of sizes) if (name.startsWith(p)) apply(s);
+      continue;
+    }
+    apply(effectiveSize(sizes, cls));
+  }
+  return { width, height, fullWidth, hitV, hitH };
+}
+
+/**
  * 判据分三档（MA-159：旧版要求「显式宽且显式高」，否则直接 return false ⇒
  * `.aux-link`（padding 撑开，无量可算）与 `.app-btn--sm`（有高无宽）**恒放行**）：
  *  - 'undersized'   ：任一可证的边 < 88rpx ⇒ 确定的小热区。
@@ -457,6 +525,39 @@ function selfTest() {
     if (!ok) bad++;
     console.log(`  [${ok ? 'ok' : 'BAD'}] ${c.why} ⇒ ${got}`);
   }
+  // 2026-12-14 元素级合并：同一个标签上的 class 是叠加的，逐类判会把修饰类/变量名记成假「不可验」
+  const elCases = [
+    {
+      css: '.card{min-width:88rpx;min-height:88rpx}\n.link{color:red}',
+      classes: ['card', 'link'],
+      want: null,
+      why: '修饰类自身没尺寸，尺寸由同标签的 .card 给 ⇒ 不该记不可验'
+    },
+    {
+      css: '.chip{min-width:88rpx;min-height:88rpx}\n.sm{height:40rpx}',
+      classes: ['chip', 'sm'],
+      want: 'undersized',
+      why: '修饰类真把元素写小仍判红（每轴取最小可算值）'
+    },
+    {
+      css: '.row{padding:12rpx}',
+      classes: ['row', 'active'],
+      want: 'unverifiable',
+      why: '整组 class 都没有显式尺寸时仍算不可验（不因合并而放行）'
+    },
+    {
+      css: '.app-btn{min-width:88rpx;min-height:88rpx}\n.app-btn--sm{height:72rpx}',
+      classes: ['app-btn--*'],
+      want: 'undersized',
+      why: '动态前缀（app-btn--${size}）展开后照样参与合并判定'
+    }
+  ];
+  for (const c of elCases) {
+    const got = violationKind(mergeElementSize(parseClassSizes(c.css), c.classes));
+    const ok = got === c.want;
+    if (!ok) bad++;
+    console.log(`  [${ok ? 'ok' : 'BAD'}] 元素级 ${c.why} ⇒ ${got}`);
+  }
   // inset 简写按边展开（MA-159 第二个缺陷：旧版只取首值 ⇒ -28rpx 0 被当成四向 28）
   const insetCases = [
     { v: '-28rpx 0', want: [56, 0], why: '两值：纵向 28×2、横向 0' },
@@ -535,27 +636,21 @@ function main() {
   const undersized = new Map();
   const unverifiable = new Map();
   for (const f of files) {
+    // 2026-12-14：判据按「元素」而不是「类」——.css 文件没有模板，直接跳过
+    if (/\.css$/.test(f)) continue;
     const text = readFileSync(f, 'utf8');
-    const cssText = /\.css$/.test(f) ? text : collectCssFor(f, text);
+    const cssText = collectCssFor(f, text);
     if (!cssText.trim()) continue;
     const sizes = parseClassSizes(cssText);
-    const clickables = /\.css$/.test(f) ? new Set() : collectClickableClasses(text);
     const rel = relative(ROOT, f).replaceAll('\\', '/');
-    // 动态前缀（`app-btn--${size}`）⇒ 该前缀下的每个 CSS 类都按可点算
-    const prefixes = [...clickables].filter((k) => k.endsWith('*')).map((k) => k.slice(0, -1));
-    const candidates = new Set([
-      ...[...clickables].filter((k) => !k.endsWith('*')),
-      ...[...sizes.keys()].filter((c) => prefixes.some((p) => c.startsWith(p)))
-    ]);
-    for (const cls of candidates) {
-      // 🔴 旧版这里是 `if (size && isViolation(size))`：类在别处定义、或只有 padding 时
-      // `sizes.get(cls)` 是 undefined ⇒ 直接跳过 = 第三种「静默放行」。改成空对象照样判。
-      const size = effectiveSize(sizes, cls);
+    for (const classes of collectClickableElements(text)) {
+      const size = mergeElementSize(sizes, classes);
       const kind = violationKind(size);
       if (!kind) continue;
-      if (EXEMPT.some((e) => e.file === rel && e.class === cls)) continue;
-      const row = { file: rel, class: cls, ...size };
-      (kind === 'undersized' ? undersized : unverifiable).set(`${rel}#${cls}`, row);
+      if (EXEMPT.some((e) => e.file === rel && classes.includes(e.class))) continue;
+      const label = classes.join('.');
+      const row = { file: rel, class: label, ...size };
+      (kind === 'undersized' ? undersized : unverifiable).set(`${rel}#${label}`, row);
     }
   }
   const uRows = [...undersized.values()].sort((a, b) => a.file.localeCompare(b.file));

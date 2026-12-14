@@ -593,7 +593,9 @@ useAutoRefresh({
   position: relative;
   /* 一排三个：6 个入口正好两行；权限少的账号剩余项自动撑宽 */
   flex: 1 1 calc((100% - 24rpx) / 3);
-  min-width: 0;
+  /* 2026-12-14 热区可证：快捷入口整格可点，显式给足 88rpx（视觉由内容撑开，实际远大于此） */
+  min-width: 88rpx;
+  min-height: 88rpx;
   background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: 18rpx 10rpx;
@@ -641,6 +643,9 @@ useAutoRefresh({
   width: auto;
   max-width: none;
   box-sizing: border-box;
+  /* 2026-12-14：可点卡片（备货单入口 / 今日补货 / 优先待办）显式给足热区，视觉由内容撑开 */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .home-notice {
   /* MA-162：真机 366×38，只差高度；整条横向可点 ⇒ 纵向热区分离。 */
@@ -781,6 +786,9 @@ useAutoRefresh({
   border-top: 1rpx solid var(--color-border-subtle);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  /* 2026-12-14 热区可证：整行可点，显式两轴（实际高度由 padding+文案撑开，远大于 88rpx） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .task-row-hover {
   opacity: 0.72;
@@ -839,6 +847,9 @@ useAutoRefresh({
   padding: 14rpx 0;
   border-top: 1rpx solid var(--color-border-subtle);
   gap: 12rpx;
+  /* 2026-12-14 热区可证（整行可点；两行文案实际高度 > 88rpx） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .todo-row-hover {
   opacity: 0.72;
@@ -993,8 +1004,39 @@ useAutoRefresh({
   gap: var(--gap-sm);
 }
 .banner-retry {
+  /* 2026-12-14 热区可证：视觉仍是小字，纵向用伪元素扩到 88rpx（32+28×2） */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  box-sizing: border-box;
   color: var(--brand);
   font-weight: 600;
   flex-shrink: 0;
+}
+.banner-retry::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
+}
+/* 空态里的「点此扫码到柜」：此前没有任何样式，属于裸可点文字（判据与可用性双缺口） */
+.empty-scan-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 44rpx;
+  padding: 0 var(--gap-sm);
+  box-sizing: border-box;
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+}
+.empty-scan-tip::after {
+  content: '';
+  position: absolute;
+  inset: -22rpx 0;
 }
 </style>

@@ -97,6 +97,11 @@ onPullDownRefresh(async () => {
 .card {
   margin-bottom: 0;
 }
+/* 2026-12-14 热区可证：公告行用全局 .wx-cell（整行可点），补显式两轴 */
+.wx-cell {
+  min-width: 88rpx;
+  min-height: 88rpx;
+}
 .state {
   display: flex;
   flex-direction: column;

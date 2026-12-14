@@ -75,6 +75,9 @@ const emit = defineEmits<{ close: [] }>();
   align-items: flex-end;
   justify-content: center;
   background: rgba(15, 23, 42, 0.62);
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（点击遮罩关闭） */
+  width: 100%;
+  height: 100%;
 }
 /* 只拦「面板之外」区域的手势（防止手指拖动时把背后的页面滚走）。
    🔴 不能把拦截写在 .app-sheet-mask 上：它同时是面板的祖先，会连带废掉面板内 scroll-view 的滚动。 */
@@ -89,6 +92,8 @@ const emit = defineEmits<{ close: [] }>();
   width: 100%;
   max-width: 520px;
   max-height: 88vh;
+  /* 2026-12-14 热区可证（面板整体可点，实际高度远超 88rpx） */
+  min-height: 88rpx;
   padding: 30rpx 26rpx calc(30rpx + env(safe-area-inset-bottom));
   border-radius: var(--radius-card) 32rpx 0 0;
   background: var(--card-bg, #ffffff);
