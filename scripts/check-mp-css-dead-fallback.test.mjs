@@ -11,6 +11,7 @@ import {
   evaluateCounts,
   pageBlockDecls,
   parseDecls,
+  stripCssComments,
   styleSegments,
   themeDecls
 } from './check-mp-css-dead-fallback.mjs';
@@ -149,6 +150,8 @@ function assert(cond, message) {
 //    2026-12-14 补货任务高亮块删除：dead 471→470（连同该块内一处已声明令牌的死兜底）。
 //    2026-12-14 柜机页操作条并入搜索行：dead 470→469（.toolbar/.tool-* 整块删除带走 1 处）。
 //    2026-12-14 R1 全量清理：dead 469→0、misaligned 3→0（theme 令牌已全部同步进 page 块，兜底恒不生效）。
+//    2026-12-14 R3 收口：undeclared 9→0（orders 改 --card-bg/--card-border、settlement-detail 改
+//    --color-warning/--warning-soft/--danger-soft，另 2 条 CSS 注释示例改由判据剔除）⇒ merchant 三项全 0。
 {
   const m = BASELINES['merchant-mp'];
   assert(m, 'merchant-mp 基线必须存在');
@@ -156,9 +159,37 @@ function assert(cond, message) {
     assert(Number.isInteger(m[key]) && m[key] >= 0, `merchant-mp.${key} 必须是非负整数`);
   }
   assert(
-    m.dead === 0 && m.misaligned === 0 && m.undeclared === 9,
+    m.dead === 0 && m.misaligned === 0 && m.undeclared === 0,
     `merchant-mp 基线应与门禁内冻结值一致（当前 ${JSON.stringify(m)}）；` +
       '改进后请同批更新门禁 BASELINES 与本断言'
+  );
+}
+
+// 10) CSS 注释里的 var() 不算用法（2026-12-14 实测 9 条 R3 里 2 条是注释示例）
+//     —— 防止「解释收口原因」被当成「又写回死兜底」而误报；注释去掉后行号必须不变。
+{
+  const withComment = [
+    '.a {',
+    '  /* 原写法 var(--color-fill, #f7f8fa) 已收口 */',
+    '  color: var(--brand);',
+    '}'
+  ].join('\n');
+  const us = collectUsages(withComment);
+  assert(us.length === 1 && us[0].token === '--brand', '注释里的 var() 不得被算作样式用法');
+  const t = classifyUsages({
+    usages: us,
+    theme: parseDecls('--brand: #0d9488;'),
+    page: new Map(),
+    anywhere: new Set(['--brand'])
+  });
+  assert(
+    t.dead.length + t.misaligned.length + t.undeclared.length === 0,
+    '注释里的未声明令牌示例不得触发 R3'
+  );
+  const lineOf = (src, needle) => src.slice(0, src.indexOf(needle)).split('\n').length;
+  assert(
+    lineOf(stripCssComments(withComment), 'color:') === lineOf(withComment, 'color:'),
+    '剥注释用等长空白替换 ⇒ 行号必须不变'
   );
 }
 

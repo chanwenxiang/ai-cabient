@@ -55,12 +55,12 @@
   background: var(--brand-soft);
 }
 .tag.pending {
-  color: var(--color-warn, #b45309);
-  background: var(--color-warn-soft, #fef3c7);
+  color: var(--color-warning);
+  background: var(--warning-soft);
 }
 .tag.rejected {
   color: var(--color-neg);
-  background: var(--color-neg-soft, #fee2e2);
+  background: var(--danger-soft);
 }
 .time {
   font-size: var(--font-size-xs);

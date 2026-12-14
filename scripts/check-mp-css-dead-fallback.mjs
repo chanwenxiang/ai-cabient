@@ -59,8 +59,14 @@ export const BASELINES = {
   // `.toolbar` / `.tool-*` 整块删除时带走 1 处死兜底（`.quick-act` 新增的几处与之相抵）⇒ dead 470→469。
   // 2026-12-14（用户「按处理顺序去修」第 2 项）：R1 全量清理——theme :root 令牌已逐字补进两端
   // App.vue page 块（实测 merchant「theme 独有」令牌 = 0），兜底恒不生效 ⇒ 469 处全部改成
-  // `var(--token)`；R2 未对齐 3 处按 page 块值对齐 ⇒ dead 0、misaligned 0（undeclared 仍 9，待人工换令牌）。
-  'merchant-mp': { dead: 0, misaligned: 0, undeclared: 9 }
+  // `var(--token)`；R2 未对齐 3 处按 page 块值对齐 ⇒ dead 0、misaligned 0（undeclared 仍 9，见下条）。
+  // R3 未声明令牌 9→0（2026-12-14）：①orders.vue 的 `--surface-subtle/--border-subtle`（全仓未声明、
+  // 兜底生效）改用 `--card-bg`/`--card-border`（后者同值 #e2e8f0）；②settlement-detail 的
+  // `--color-warn/--color-warn-soft/--color-neg-soft` 改用既有 `--color-warning/--warning-soft/
+  // --danger-soft`（与同族 settlements.vue 一致）；③另 2 条是 CSS 注释里的示例写法被旧解析器
+  // 当成真实用法（App.vue 的 `var(--x)`、device-detail 的 `var(--color-fill, #f7f8fa)`），
+  // 现由 `stripCssComments` 剔除（等长空白替换、行号不变）。显式锁到 0。
+  'merchant-mp': { dead: 0, misaligned: 0, undeclared: 0 }
 };
 
 export function parseDecls(text) {
@@ -117,9 +123,19 @@ export function styleSegments(file, src) {
   return segs;
 }
 
+/**
+ * 去掉 CSS 注释（用等长空白替换，保留换行 ⇒ 行号不变）。
+ * 🔴 2026-12-14：注释里常引用「原写法 var(--color-fill, #f7f8fa)」来解释收口原因，
+ * 旧实现把它当真实用法 ⇒ 未声明令牌假阳性（实测 9 条里 2 条是注释示例）。
+ */
+export function stripCssComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+}
+
 /** 逐个解析 `var(...)`（括号配平，支持嵌套兜底），返回 { token, fallback, index }。 */
 export function collectUsages(seg) {
   const out = [];
+  seg = stripCssComments(seg);
   let i = 0;
   while (i < seg.length) {
     const at = seg.indexOf('var(', i);

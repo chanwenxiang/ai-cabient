@@ -666,8 +666,8 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   min-width: 0;
   height: 76rpx;
   box-sizing: border-box;
-  background: var(--surface-subtle, #fbfdfd);
-  border: 1rpx solid var(--border-subtle, #e2e8f0);
+  background: var(--card-bg);
+  border: 1rpx solid var(--card-border);
   border-radius: var(--radius-control);
   padding: 0 28rpx;
   font-size: var(--font-size-body);
@@ -744,8 +744,8 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
-  background: var(--surface-subtle, #fbfdfd);
-  border: 1rpx solid var(--border-subtle, #e2e8f0);
+  background: var(--card-bg);
+  border: 1rpx solid var(--card-border);
   flex-shrink: 0;
 }
 .filter-picker-caret {
