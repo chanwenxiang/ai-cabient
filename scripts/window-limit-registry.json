@@ -4,6 +4,13 @@
   "maxTbd": 0,
   "limitEntries": [
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/NotificationDispatchOutboxMapper.java",
+      "limit": "200",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "DEAD 兜底扫描（findDeadSince）：只取「15 分钟内新转 DEAD」的行交运营异常卡点消费，非用户列表；上限 200 只是单轮防爆量，窗口本身由 updated_at 收窄"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DataChangeLogMapper.java",
       "limit": "200",
       "count": 1,
