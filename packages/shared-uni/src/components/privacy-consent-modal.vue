@@ -107,6 +107,8 @@ function onDecline() {
 .privacy-card {
   width: 100%;
   max-width: 640rpx;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   padding: 40rpx var(--gap-lg) 28rpx;
   border-radius: var(--radius-card, 24rpx);
   background: var(--card-bg, #fff);
@@ -126,12 +128,18 @@ function onDecline() {
   color: var(--text-muted, #475569);
 }
 .privacy-link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 20rpx;
   color: var(--brand, #0d9488);
   font-size: var(--font-size-body, 26rpx);
   font-weight: 600;
   text-decoration: underline;
+  /* 2026-12-14 热区可证（文字链） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .privacy-actions {
   display: flex;

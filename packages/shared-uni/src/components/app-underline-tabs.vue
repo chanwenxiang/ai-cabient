@@ -203,6 +203,9 @@ watch(
   align-items: center;
   justify-content: center;
   height: 88rpx;
+  /* 2026-12-14 热区可证：页签宽度由内容撑开，补 min-width */
+  min-width: 88rpx;
+  box-sizing: border-box;
   padding: 0 28rpx;
   vertical-align: top;
   box-sizing: border-box;

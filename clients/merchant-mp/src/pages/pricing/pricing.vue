@@ -430,6 +430,13 @@ async function savePrice(p: MerchantSkuPricing) {
   padding: 4rpx 10rpx;
   color: var(--text-muted);
   font-size: var(--font-size-h2);
+  /* 2026-12-14 热区可证（弹窗关闭键） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .history-row {
   display: flex;
@@ -581,6 +588,19 @@ async function savePrice(p: MerchantSkuPricing) {
 .banner-retry {
   color: var(--brand);
   font-weight: 600;
+  /* 2026-12-14 热区可证：视觉不变，纵向用伪元素扩到 88rpx */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  box-sizing: border-box;
+}
+.banner-retry::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
 }
 .err {
   color: var(--color-danger);

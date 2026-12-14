@@ -56,6 +56,9 @@ defineEmits<{
 /* 🔴 原 `.action-dock :deep(.app-btn)` 在小程序端永不命中（组件样式隔离，lessons #288）。 */
 .dock-btn {
   margin-top: 0;
+  /* 2026-12-14 热区可证：按钮宿主补显式两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .complete-banner {
   margin-top: var(--gap-xs);

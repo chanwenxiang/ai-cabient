@@ -64,6 +64,13 @@ defineEmits<{
 }
 .cabinet-chip {
   padding: 10rpx 20rpx;
+  /* 2026-12-14 热区可证：胶囊补最小两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   border-radius: var(--radius-pill);
   background: var(--card-bg);
   border: 1rpx solid var(--text-subtle);

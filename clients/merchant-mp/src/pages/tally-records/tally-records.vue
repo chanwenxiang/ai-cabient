@@ -321,6 +321,10 @@ function goBack() {
   font-size: var(--font-size-caption);
   font-weight: 600;
   padding: 12rpx 0 var(--gap-xs);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .head-card {
   display: flex;
@@ -344,6 +348,10 @@ function goBack() {
   flex: 1;
   text-align: center;
   padding: var(--gap-sm) 0;
+  /* 2026-12-14 热区可证：等分切换补最小两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   border-radius: var(--radius-control);
   background: #fff;
   font-size: 28rpx;

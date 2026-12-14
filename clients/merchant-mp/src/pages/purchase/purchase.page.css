@@ -76,6 +76,10 @@
   gap: 14rpx;
   padding: var(--gap-sm) 0;
   border-top: 1rpx solid var(--color-border-subtle);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .line-row:first-of-type {
   border-top: none;
@@ -116,6 +120,9 @@
   display: flex;
   align-items: center;
   gap: var(--gap-xs);
+  /* 2026-12-14 热区可证（数量控件整体） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .qty-btn {
   position: relative;

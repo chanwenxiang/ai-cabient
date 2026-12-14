@@ -171,6 +171,10 @@ export default {
 .app-nav-back {
   justify-content: center;
   height: 100%;
+  /* 2026-12-14 热区可证：min-width 原写 44px 判据不认（只认 rpx），补显式两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .app-nav-side {
   justify-content: flex-end;

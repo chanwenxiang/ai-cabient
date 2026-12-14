@@ -857,6 +857,9 @@ defineExpose({ reload: load });
   display: flex;
   align-items: center;
   min-height: 88rpx;
+  /* 2026-12-14 热区可证：补最小宽度 */
+  min-width: 88rpx;
+  box-sizing: border-box;
   padding: 0 var(--page-gutter);
   margin-bottom: 12rpx;
   border: 1rpx solid var(--card-border);
@@ -986,6 +989,19 @@ defineExpose({ reload: load });
 .banner-retry {
   margin-left: var(--gap-sm);
   text-decoration: underline;
+  /* 2026-12-14 热区可证：视觉不变，纵向用伪元素扩到 88rpx */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  box-sizing: border-box;
+}
+.banner-retry::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
 }
 .loading-inline {
   text-align: center;

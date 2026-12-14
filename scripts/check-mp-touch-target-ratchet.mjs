@@ -101,8 +101,11 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 132→44（2026-12-14 用户「继续清消费者端」）：消费者端全部可点目标补齐显式两轴 / 伪元素热区
 // （首页 / 我的 / 登录 / 订单 / 订单详情 / 结果 / 充值 / 帮助 / 余额 / 会员 / 营销 / 消息 / 积分 /
 //  实名 / 报修 / 反馈 / 争议 / 公告 + 首页目录/抽屉/申诉弹层等组件）⇒ 消费者端 0 条。
-// 剩余 44 = 商户端组件与业务页 + shared-uni 5 处，下一批清。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 44;
+// 44→0（2026-12-14 用户「然后继续清」）：商户端组件与业务页（备货/钱包/账单/结算/拆账/盘点/团队/
+// 视频/设备详情/定价/采购/补货/巡检/登录等）+ shared-uni（错误态/隐私弹窗/页签/导航返回）补齐
+// 显式两轴或伪元素热区；最后 4 条是 app-button 宿主类（.login-submit/.app-btn-flex）与整行
+// role=button（.line-row）及带 ::after 的 chip（.aux-link）⇒ 全端不可验清零。显式锁到 0。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 0;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：

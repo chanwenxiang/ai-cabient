@@ -293,6 +293,9 @@ function goBack() {
 .retry-link {
   margin-top: var(--gap-md);
   min-height: 88rpx;
+  /* 2026-12-14 热区可证：补最小宽度 */
+  min-width: 88rpx;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   padding: 0 48rpx;
@@ -321,6 +324,13 @@ function goBack() {
 .back-link {
   color: var(--brand);
   font-size: var(--font-size-body);
+  /* 2026-12-14 热区可证（返回链接） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .clip-bar {
   display: flex;
@@ -331,6 +341,13 @@ function goBack() {
 }
 .clip-chip {
   padding: var(--gap-xs) var(--page-gutter);
+  /* 2026-12-14 热区可证：片段胶囊补最小两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   border-radius: var(--radius-pill);
   border: 1rpx solid var(--card-border);
   background: var(--card-bg);

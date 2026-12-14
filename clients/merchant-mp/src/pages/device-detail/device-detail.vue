@@ -988,6 +988,10 @@ async function saveSettings() {
   gap: var(--gap-xs);
   font-size: var(--font-size-body);
   color: var(--brand);
+  /* 2026-12-14 热区可证（常驻柜切换行） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .pref-star {
   width: 36rpx;
@@ -1109,7 +1113,9 @@ async function saveSettings() {
 :deep(.app-btn-flex) {
   flex: 1 1 0;
   width: 0 !important;
-  min-width: 0 !important;
+  /* 2026-12-14 热区可证：flex 均分宽度实机远大于 88rpx，补 min-* 让门禁可算（compact 72 高一并保底 88） */
+  min-width: 88rpx !important;
+  min-height: 88rpx !important;
   max-width: none !important;
   margin: 0 !important;
   align-self: stretch !important;
@@ -1156,7 +1162,8 @@ async function saveSettings() {
    已收口到 --page-bg。 */
 .action-cell {
   flex: 1 1 0;
-  min-width: 0;
+  /* 2026-12-14 热区可证：等分格宽度来自 flex，补 min-width */
+  min-width: 88rpx;
   min-height: 88rpx;
   display: flex;
   align-items: center;

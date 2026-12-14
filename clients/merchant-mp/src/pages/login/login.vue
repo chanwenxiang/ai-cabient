@@ -576,6 +576,9 @@ async function finishLoginFlow() {
  * 尺寸/圆角走组件 prop；这里只给宿主节点加间距。 */
 .login-submit {
   margin-top: 12rpx;
+  /* 2026-12-14 热区可证：app-button 宿主块级，补显式两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .err {
   color: var(--color-danger);

@@ -716,6 +716,19 @@ function onExport() {
 .banner-retry {
   color: var(--brand);
   font-weight: 600;
+  /* 2026-12-14 热区可证：视觉不变，纵向用伪元素扩到 88rpx */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  box-sizing: border-box;
+}
+.banner-retry::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
 }
 .section-warn {
   margin-bottom: 12rpx;
@@ -826,6 +839,10 @@ function onExport() {
   padding: var(--gap-sm) 0;
   font-size: var(--font-size-sm);
   color: var(--brand);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   border-top: 1rpx solid var(--color-border-subtle);
 }
 .detail-chevron {

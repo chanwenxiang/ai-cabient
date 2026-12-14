@@ -389,6 +389,19 @@ async function scrollToFocusDay() {
 }
 .banner-retry {
   font-weight: 600;
+  /* 2026-12-14 热区可证：视觉不变，纵向用伪元素扩到 88rpx */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 32rpx;
+  box-sizing: border-box;
+}
+.banner-retry::after {
+  content: '';
+  position: absolute;
+  inset: -28rpx 0;
 }
 .bill-summary {
   background: var(--card-bg);
@@ -546,6 +559,10 @@ async function scrollToFocusDay() {
   justify-content: space-between;
   margin-top: var(--gap-xs);
   padding: var(--gap-xs) 0;
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   font-size: var(--font-size-sm);
   color: var(--brand);
 }

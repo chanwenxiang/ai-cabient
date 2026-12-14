@@ -218,6 +218,9 @@
   gap: var(--gap-sm);
   padding: var(--gap-sm) 0;
   border-top: 1rpx solid var(--color-border-subtle);
+  /* 2026-12-14 热区可证：整行可点（role=button），补显式两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .line-copy {
   flex: 1;

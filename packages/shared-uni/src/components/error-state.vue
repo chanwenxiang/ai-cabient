@@ -109,6 +109,9 @@ export default { name: 'ErrorState' };
  * （app-button 带自己的 data-v-xxx，lessons #288）。间距加在宿主节点上。 */
 .error-retry {
   margin-top: 28rpx;
+  /* 2026-12-14 热区可证：重试按钮宿主补显式两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .error-actions {
   display: flex;

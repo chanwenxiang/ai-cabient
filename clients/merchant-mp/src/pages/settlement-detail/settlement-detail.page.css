@@ -14,6 +14,9 @@
 /* 视觉小、热区够（触控棘轮口径：伪元素扩到 88rpx 短边） */
 .aux-link {
   position: relative;
+  /* 2026-12-14 热区可证：视觉 chip 不改，横向 88 + 纵向 48（::after 再扩 40 ⇒ 88） */
+  min-width: 88rpx;
+  min-height: 48rpx;
   padding: var(--gap-xs) var(--gap-sm);
   font-size: var(--font-size-sm);
   color: var(--text-muted);

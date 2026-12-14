@@ -175,6 +175,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 18rpx;
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 /* 卡头左侧文案块：约束宽度防长文案把右侧徽标挤成竖排换行 */
 .patrol-head {
@@ -250,6 +254,10 @@
 .task-card {
   position: relative;
   overflow: hidden;
+  /* 2026-12-14 热区可证（整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   /* 间距统一由 app-underline-tabs 的 margin-bottom 承担（2026-10-28 全局修复） */
   margin: 0 var(--page-gutter) 18rpx;
   padding: 26rpx;
@@ -367,6 +375,10 @@
   border-radius: var(--radius-panel);
   background: var(--page-bg);
   border: 1rpx solid var(--color-border);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .skip-loc-copy {
   min-width: 0;
@@ -596,6 +608,13 @@
   color: var(--text-muted);
   font-size: var(--font-size-h1);
   line-height: 1;
+  /* 2026-12-14 热区可证（关闭键） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .door-tip {
   display: block;

@@ -16,6 +16,9 @@
   background: var(--brand);
   border-radius: var(--radius-panel);
   box-sizing: border-box;
+  /* 2026-12-14 热区可证（整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .invite-plus {
   width: 64rpx;
@@ -62,6 +65,9 @@
 .card {
   margin-bottom: var(--gap-sm);
   box-sizing: border-box;
+  /* 2026-12-14 热区可证（成员卡整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .card.inactive {
   opacity: 0.86;
@@ -202,6 +208,13 @@
   background: var(--color-border-subtle);
   color: var(--text-muted);
   font-size: var(--font-size-body);
+  /* 2026-12-14 热区可证：角色胶囊补最小两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
 }
 .role-chip.active {
   background: var(--brand-mist);
