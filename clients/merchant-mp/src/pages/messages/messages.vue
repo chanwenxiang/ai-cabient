@@ -23,7 +23,7 @@
       />
       <view v-else class="msg-days">
         <!-- 按日聚合（MA-511 ③）：每天一张卡，日期在卡头；同一天指向同一业务对象的同名通知并成一行（正文逐条保留） -->
-        <view v-for="g in dayGroups" :key="g.dayKey || 'unknown'" class="msg-day">
+        <view v-for="g in dayGroupsView" :key="g.dayKey || 'unknown'" class="msg-day">
           <view v-if="g.dayLabel" class="msg-day-head">
             <text class="msg-day-label">{{ g.dayLabel }}</text>
             <text class="msg-day-count">{{ g.rows.length }} 条</text>
@@ -48,15 +48,26 @@
               </view>
               <text class="msg-time">{{ formatTime(row.lead.createdAt) }}</text>
             </view>
-            <view v-for="(body, i) in visibleBodies(row)" :key="i" class="msg-body">{{
-              body
-            }}</view>
-            <view v-if="hiddenBodyCount(row) > 0" class="msg-more"
-              >另有 {{ hiddenBodyCount(row) }} 条内容不同的通知</view
-            >
-            <view v-if="row.lead.bizId" class="msg-biz"
-              >关联单号：{{ displayBizNo(row.lead.bizId) }}</view
-            >
+            <!--
+              日结（DAILY_INCOME）正文是固定长句「…销售额 0.00 元、0 笔订单、客单价 0.00 元；费用 0.00 元，净入账 0.00 元。」，
+              聚合行会铺出 2~4 行近似文字（2026-12-14 用户反馈「太挤」）⇒ 收成一行短摘要。
+              抽不到（老通知没有「净入账」段、或被改写过的正文）时退回下面的逐条正文，不改后端文案。
+            -->
+            <view v-if="row.dailyText" class="msg-daily">
+              <text class="msg-daily-item">{{ row.dailyText }}</text>
+            </view>
+            <template v-else>
+              <view v-for="(body, i) in visibleBodies(row)" :key="i" class="msg-body">{{
+                body
+              }}</view>
+              <view v-if="hiddenBodyCount(row) > 0" class="msg-more"
+                >另有 {{ hiddenBodyCount(row) }} 条内容不同的通知</view
+              >
+              <!-- 日结的 bizId 就是日期键（2026-12-13），与卡头日期重复，故日结行不展示「关联单号」 -->
+              <view v-if="row.lead.bizId" class="msg-biz"
+                >关联单号：{{ displayBizNo(row.lead.bizId) }}</view
+              >
+            </template>
           </view>
         </view>
         <text v-if="listTruncated" class="list-cap"
@@ -139,6 +150,52 @@ const dayGroups = computed(() =>
   buildMessageDayGroups(visibleList.value, {
     bodyOf: (m) => rewriteBizNosInText(m.body)
   })
+);
+
+type DailyFigures = { sales: string; orders: string; net: string };
+
+/**
+ * 日结通知（DAILY_INCOME）的正文是后端固定模板，但**同一天可能有两版**：
+ *   ①「2026年12月13日 销售额 0.00 元、0 笔订单、客单价 0.00 元」
+ *   ② 上面那句 + 「；费用 0.00 元，净入账 0.00 元。」
+ * ⇒ 只要抽到「销售额」就按日结处理，订单/净入账缺哪项就少显示哪项（不要因为缺一段就整行退回长文）。
+ */
+function parseDaily(m: OpenApiNotificationDto): DailyFigures | null {
+  if (String(m.bizType || '').toUpperCase() !== 'DAILY_INCOME') return null;
+  const text = String(m.body || '');
+  const sales = /销售额\s*([\d.,]+)\s*元/.exec(text)?.[1];
+  if (!sales) return null;
+  return {
+    sales: `¥${sales}`,
+    orders: /(\d+)\s*笔订单/.exec(text)?.[1] ?? '',
+    net: (() => {
+      const n = /净入账\s*([\d.,]+)\s*元/.exec(text)?.[1];
+      return n ? `¥${n}` : '';
+    })()
+  };
+}
+
+/** 聚合行里挑信息最全的一条（优先带净入账的那版），拼成一行短摘要 */
+function dailyTextOf(row: MessageRow): string | null {
+  const parsed = row.items.map(parseDaily).filter((x): x is DailyFigures => !!x);
+  if (!parsed.length) return null;
+  const best = parsed.find((p) => p.net) || parsed[0];
+  const parts = [`销售额 ${best.sales}`];
+  if (best.orders) parts.push(`${best.orders} 单`);
+  if (best.net) parts.push(`净入账 ${best.net}`);
+  return parts.join(' · ');
+}
+
+type RowView = MessageRow & { dailyText: string | null };
+type DayGroupView = { dayKey: string; dayLabel: string; rows: RowView[] };
+
+/** 展示用：在聚合结果上挂日结摘要（不改 utils/message-groups 的纯聚合职责） */
+const dayGroupsView = computed<DayGroupView[]>(() =>
+  dayGroups.value.map((g) => ({
+    dayKey: g.dayKey,
+    dayLabel: g.dayLabel,
+    rows: g.rows.map((r) => ({ ...r, dailyText: dailyTextOf(r) }))
+  }))
 );
 
 const unreadCount = computed(() => list.value.filter((m) => !m.read).length);
@@ -295,6 +352,19 @@ async function navigateWallet(_id: string) {
   uni.navigateTo({ url: '/pages/wallet/wallet' });
 }
 
+/**
+ * 日结收入（MerchantDailyIncomeNotifyScheduler）→ 账单页「按日明细」并定位到该日。
+ * bizId 就是日结日期键，实测有两种形态：`2026-12-13`（当前）与 `20261213`（历史）⇒ 两种都认。
+ * 改前指向钱包：钱包只有余额流水，看不到通知里的销售额/订单/客单价/净入账，
+ * 用户 2026-12-14 报「点经营日报跳到钱包，显示不对」。
+ */
+function navigateDailyIncome(id: string) {
+  const raw = String(id || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw) || /^(\d{4})(\d{2})(\d{2})$/.exec(raw);
+  const query = m ? `?month=${m[1]}-${m[2]}&day=${m[1]}-${m[2]}-${m[3]}` : '';
+  uni.navigateTo({ url: `/pages/bills/bills${query}` });
+}
+
 function navigateAlerts(_id: string) {
   uni.switchTab({ url: '/pages/alerts/alerts' });
 }
@@ -311,9 +381,10 @@ const NOTIFICATION_NAVIGATORS: Record<string, (id: string) => void> = {
   ORDER: navigateOrder,
   SETTLEMENT: navigateSettlement,
   SPLIT: navigateSettlement,
-  // 2026-10-20：日结收入/欠费催缴（MerchantDailyIncomeNotifyScheduler）接入消息中心——
-  // 两者都指向钱包页：日结看收入明细、催缴去处理欠费；无权限时 navigateWallet 有兜底提示
-  DAILY_INCOME: navigateWallet,
+  // 2026-10-20：日结收入/欠费催缴（MerchantDailyIncomeNotifyScheduler）接入消息中心。
+  // 2026-12-14 修正：日结改跳「账单 → 按日明细」并定位当日（钱包只有余额流水，看不到日报字段）；
+  // 欠费催缴（FEE_REMINDER）仍去钱包——那里才是补缴入口。
+  DAILY_INCOME: navigateDailyIncome,
   FEE_REMINDER: navigateWallet,
   WALLET: navigateWallet,
   WITHDRAW: navigateWallet,
@@ -476,5 +547,15 @@ function formatTime(t?: string) {
   margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
+}
+/* 日结摘要：一行短字段，替代原来 2~4 行的近似长句 */
+.msg-daily {
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.msg-daily-item {
+  font-variant-numeric: tabular-nums;
 }
 </style>

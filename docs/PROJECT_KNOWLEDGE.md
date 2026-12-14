@@ -40,7 +40,7 @@
 | admin-vue 业务视图 | **85** `.vue` | `src/views`（2026-11-17 实测） |
 | consumer-mp / merchant-mp | 独立 uni-app | 分包 + `preloadRule`；H5 `:3002` / `:3001` |
 | shared packages | types / api / dict / rbac / uni | 改 API 后 `pnpm gen:api-types` |
-| 踩坑总册条目 | **472 行 / 最大编号 402**（编号不连续，2026-11-27 实测） | `docs/engineering/lessons-learned.md` |
+| 踩坑总册条目 | **576 行 / 最大编号 536**（编号不连续，2026-12-14 实测） | `docs/engineering/lessons-learned.md` |
 | 竞品对照台账 | **18 条 / 96 行含 URL** | `docs/COMPETITOR_BENCHMARK.md`；门禁 `check:competitor-benchmark` |
 | 审计门禁 | `pnpm check:audit-gates` | 新建脚本须进 `ci.yml` |
 | 将邑开门柜接入 | `services/jiangyi-gateway` **:8083**（全栈 Docker `127.0.0.1:18084`） | 模式一外采套件，CB-022；方案+现状速查 `docs/JIANGYI_GATEWAY_DESIGN.md`；`JIANGYI_JWT_SECRET` 未配置则 fail-closed 503 |
@@ -702,6 +702,16 @@ gross − member − activity − coupon = total      （部分退款单例外�
 ---
 
 ## 12. Changelog（按日追加，新条目在上）
+
+### 2026-12-14（三端样式收口：商户端反馈批 + 错误态留白 + 消费者端产物补齐）
+
+- ✅ **商户端反馈批（用户逐条拍板）**：①首页问候语去掉「深灰顶栏下的浅色块」方案，改「顶栏同色 → 品牌浅青 → 页面灰底」渐隐带（`--brand` → `--brand-mist` → `--brand-soft` → `--page-bg`），首页错误态套 `headerPadStyle` 避开状态栏/胶囊；②「我的」补货任务去掉高亮、统一白底；③消息中心日结（`DAILY_INCOME`）聚合行由 2~4 行近似长句收成一行摘要「销售额 ¥x · n 单 · 净入账 ¥y」（抽不到字段退回逐条正文，不改后端文案）；④「经营日报」点击由旧设计「跳钱包」改「跳账单按日明细并定位」（`?month=YYYY-MM&day=YYYY-MM-DD` → `#day-*` 描边 + `pageScrollTo`，只定位一次）。
+- ✅ **账单页顺序与筛选**：按日明细改**最近日期在前**（接口升序，展示层倒排，不原地 sort 以免污染接口缓存对象）；「月份 / 设备」两个 picker 各 `flex:1 1 0` + `min-width:0` 平分一行，设备名过长省略号截断。
+- ✅ **零销售额日深链**：后端只返回「有交易」的日子，`DAILY_INCOME` 却常常正是零元日 ⇒ 进去既无卡可滚也无卡可描边。现按日明细上方明说「YYYY-MM-DD 无交易明细（该日销售额为 0）」。
+- ✅ **`error-state` 组件根因修复（三端共用）**：横向 padding 原为 0，满宽「重试」按钮顶到屏幕两边，首页/待办/柜机错误态被用户判为「样式不对」；改 `padding: 48rpx var(--page-gutter) var(--gap-md)`，compact 分支同步，调用方不必再自己包一层。
+- ✅ **消费者端次要入口两列**：订单详情 / 账单结果的次要按钮改页面级包裹层（`.action-cell` / `.footer-cell`）承接 flex——组件根节点吃不到页面样式（lessons #288）；微信端奇数末项 `flex-grow:0` + auto margin 居中，支付宝端实测三格 179/179/180 居中。
+- ✅ **门禁与产物**：mp 死兜底 471→470、触控不可验 259→258（脚本基线与 `.test` 断言同批锁回）；全量 **248 门禁 0 失败**；三端 release 重建并各自过 `check-mp-release-bundle`（merchant mp-weixin / consumer mp-weixin / consumer mp-alipay）。
+- ⚠️ **商家端错误态未做真实页复拍**：需人为制造请求失败才能触发，本次只做组件级实测（`.error-state` 宽 358、left=16），页面级留待下次联调。
 
 ### 2026-12-14（消费者支付宝端 CB-103 构建验证补记）
 

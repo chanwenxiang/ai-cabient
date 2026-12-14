@@ -112,7 +112,6 @@
         role="button"
         :key="item.key"
         class="menu-cell"
-        :class="{ highlight: item.key === 'replenishment' }"
         @click="goNav(item)"
       >
         <image class="menu-icon" :src="menuIcon(item.icon)" mode="aspectFit" />
@@ -686,11 +685,6 @@ async function onLogout() {
 }
 .menu-cell:last-child {
   border-bottom: none;
-}
-.menu-cell.highlight {
-  border-color: transparent;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
-  background: var(--brand-soft);
 }
 .menu-icon {
   width: 40rpx;

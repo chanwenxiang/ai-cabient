@@ -69,10 +69,13 @@ export default { name: 'ErrorState' };
   max-width: 100%;
   box-sizing: border-box;
   text-align: center;
-  padding: 48rpx 0 var(--gap-md);
+  /* 2026-12-14：左右留出页面安全边距。改前横向 padding 是 0（整块满幅），而「重试」是满宽按钮
+     ⇒ 在把 error-state 直接挂在页面根下的页面（首页/待办/柜机）上，按钮会顶到屏幕两边，
+     看起来像没写完的样式。组件内自带边距后，各处调用都不必再自己包一层。 */
+  padding: 48rpx var(--page-gutter) var(--gap-md);
 }
 .error-state.compact {
-  padding: 28rpx 0 var(--gap-sm);
+  padding: 28rpx var(--page-gutter) var(--gap-sm);
 }
 .error-icon {
   width: 88rpx;

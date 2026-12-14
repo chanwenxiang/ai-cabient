@@ -3,7 +3,11 @@
     <view v-if="loading && !meName" class="card"
       ><text>{{ UI_COPY.loading }}</text></view
     >
-    <error-state v-else-if="error && !meName" :title="error" @retry="load" />
+    <!-- 错误态也要避开状态栏与胶囊：成功分支由 .dash-header 的 padding-top 顶开，
+         错误分支走的是这个包裹层（2026-12-14 用户反馈「错误页贴着状态栏、样式不对」）。 -->
+    <view v-else-if="error && !meName" :style="headerPadStyle">
+      <error-state :title="error" @retry="load" />
+    </view>
     <view v-else>
       <!-- 顶部固定遮罩：头图随页面滚走后，状态栏与胶囊区仍由头图的渐变盖住，正文不再穿进刘海/胶囊 -->
       <view class="dash-top-guard" :style="topGuardStyle" aria-hidden="true" />
@@ -526,12 +530,27 @@ useAutoRefresh({
 /* #endif */
 /*
  * 问候语（2026-12-13 用户反馈）：改前与顶栏遮罩共用同一段品牌渐变，绿色区从状态栏
- * 一路拉到第一张卡片上方，顶部显得很长。现在问候语透明底落在页面灰底上、深色字，
+ * 一路拉到第一张卡片上方，顶部显得很长。现在问候语落在页面灰底上、深色字，
  * 绿色只留给顶栏。
+ *
+ * 2026-12-14 用户追加反馈：顶栏是深绿/深灰，直接从「深色顶栏」跳到「浅灰页面」有硬边，
+ * 中间像断了一截白底。⇒ 给问候语区加一条**同色系渐隐带**（brand-mist → brand-soft → page-bg）：
+ *   · 顶部那半步与顶栏同属品牌色系，边界不再是深浅硬切；
+ *   · 只占问候语自身高度（约 100rpx），不把绿色顶栏拉长，仍是用户要的「顶部别太长」；
+ *   · 文字仍是深色字——浅青底（#ccfbf1）与深色字对比充足，不用白字，避免重演 12-13 的观感问题。
  */
 .dash-header {
-  padding: 12rpx var(--page-gutter) var(--gap-xs);
+  padding: var(--gap-md) var(--page-gutter) 18rpx;
   color: var(--text-primary);
+  /* 起点用顶栏同色（--brand）⇒ 与上方绿色遮罩无缝衔接；随后快速过渡到品牌浅青、再到页面灰底。
+     文字落在 20% 之后的浅色段，深色字对比充足。 */
+  background: linear-gradient(
+    180deg,
+    var(--brand) 0%,
+    var(--brand-mist) 20%,
+    var(--brand-soft) 60%,
+    var(--page-bg) 100%
+  );
   box-sizing: border-box;
 }
 /* 微信 <text> 不继承父级 color，问候/统计必须显式上色 */

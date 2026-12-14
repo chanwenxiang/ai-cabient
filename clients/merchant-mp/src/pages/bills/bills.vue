@@ -98,7 +98,21 @@
         <view class="section-title">
           <text>按日明细</text>
         </view>
-        <view v-for="day in bill.days" :key="day.day" class="day-card">
+        <!--
+          深链指向的那天可能不在明细里：后端只返回「有交易」的日子，零销售额（如刚过零点还没出单）
+          当天就没有这一行，此时既无卡可滚也无卡可描边。2026-12-14 实测点「经营日报」就落在这里，
+          不给提示会像「又跳错了」⇒ 明说这一天的明细为空。
+        -->
+        <view v-if="focusDayMiss" class="day-focus-miss"
+          >{{ focusDay }} 无交易明细（该日销售额为 0，账单只列有交易的日子）</view
+        >
+        <view
+          v-for="day in bill.days"
+          :key="day.day"
+          :id="'day-' + day.day"
+          class="day-card"
+          :class="{ 'day-card--focus': day.day === focusDay }"
+        >
           <view class="day-head">
             <text class="day-date">{{ day.day }}</text>
             <text class="day-profit" :class="{ neg: day.profitCents < 0 }">
@@ -134,7 +148,7 @@
 </template>
 
 <script setup lang="ts">
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
+import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { computed, ref } from 'vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { fmtMoney, shanghaiDateKey } from '@aicabinet/shared-uni/format';
@@ -162,6 +176,20 @@ const deviceLabels = computed(() => [
 const bill = ref<MerchantMonthlyBill | null>(null);
 const loading = ref(false);
 const loadError = ref('');
+/**
+ * 深链定位（2026-12-14）：消息中心「经营日报」的 bizId 是日期键，跳本页时带
+ * `?month=YYYY-MM&day=YYYY-MM-DD`，进来直接切到那一个月并滚到那一天。
+ * 只定位一次（scrolledFor），避免每次 onShow 重新跳把用户手滑的位置拽回去。
+ */
+const focusDay = ref('');
+let scrolledFor = '';
+/** 深链指向的这天没有明细行（后端只返回有交易的日子）⇒ 列表里给一句说明，别让人以为跳错了 */
+const focusDayMiss = computed(
+  () =>
+    !!focusDay.value &&
+    !!bill.value?.days?.length &&
+    !bill.value.days.some((d) => d.day === focusDay.value)
+);
 
 /** 金额展示（分→元）；非法值回落 0.00 避免模板 NaN */
 function money(cents?: number | null) {
@@ -243,7 +271,13 @@ async function load() {
       deviceIndex.value > 0 ? devices.value[deviceIndex.value - 1]?.deviceId : undefined;
     const data = await merchantApi.monthlyBill(month.value, deviceId);
     if (seq !== loadSeq) return;
-    bill.value = data;
+    // 2026-12-14 用户要求：按日明细最近的一天排最前（后端按升序返回，展示层倒排）。
+    // 不原地 sort——data 可能来自接口缓存对象，改它的数组会污染缓存。
+    bill.value = {
+      ...data,
+      days: [...(data.days || [])].sort((a, b) => String(b.day).localeCompare(String(a.day)))
+    };
+    void scrollToFocusDay();
   } catch (err) {
     if (seq !== loadSeq) return;
     loadError.value = err instanceof Error ? err.message : '账单加载失败';
@@ -251,6 +285,14 @@ async function load() {
     if (seq === loadSeq) loading.value = false;
   }
 }
+
+onLoad((opts) => {
+  const monthParam = String(opts?.month || '').trim();
+  const dayParam = String(opts?.day || '').trim();
+  // 只接受严格格式，脏参数一律忽略（不把用户带到「不存在的月份」）
+  if (/^\d{4}-\d{2}$/.test(monthParam)) month.value = monthParam;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dayParam)) focusDay.value = dayParam;
+});
 
 onShow(() => {
   void load();
@@ -265,6 +307,28 @@ onPullDownRefresh(async () => {
     uni.stopPullDownRefresh();
   }
 });
+
+/**
+ * 滚动到深链指定的那一天（只做一次）。用 selectorQuery 取相对视口的位置再换算 scrollTop，
+ * 比 `pageScrollTo({ selector })` 在各端更稳（支付宝端不支持 selector 形式）。
+ */
+async function scrollToFocusDay() {
+  const day = focusDay.value;
+  if (!day || scrolledFor === day) return;
+  if (!bill.value?.days?.some((d) => d.day === day)) return;
+  scrolledFor = day;
+  await new Promise((r) => setTimeout(r, 120));
+  uni
+    .createSelectorQuery()
+    .select(`#day-${day}`)
+    .boundingClientRect((rect) => {
+      const top = (rect as { top?: number } | null)?.top;
+      if (top == null) return;
+      // 顶部有筛选卡与汇总块：留一点余量，别把目标卡顶到状态栏下面
+      uni.pageScrollTo({ scrollTop: Math.max(0, top - 24), duration: 260 });
+    })
+    .exec();
+}
 </script>
 
 <style scoped>
@@ -280,6 +344,13 @@ onPullDownRefresh(async () => {
   gap: var(--gap-xs);
   margin-bottom: var(--gap-sm);
 }
+/* 2026-12-14 用户要求：月份与设备两个筛选平分一行。
+   picker 是页面模板里的内建标签（非子组件），页面 scoped 样式够得到；
+   min-width: 0 让长设备名能收缩，不会把另一半挤没。 */
+.filter-card > picker {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .filter-chip {
   display: flex;
   align-items: center;
@@ -288,13 +359,22 @@ onPullDownRefresh(async () => {
   border-radius: var(--radius-control);
   padding: var(--gap-xs) var(--gap-sm);
   font-size: var(--font-size-md);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
 }
 .filter-label {
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 .filter-value {
+  flex: 1 1 auto;
+  min-width: 0;
   font-weight: 600;
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .banner-err {
   display: flex;
@@ -386,6 +466,20 @@ onPullDownRefresh(async () => {
   border-radius: var(--radius-card);
   padding: var(--gap-sm) var(--gap-md);
   margin-bottom: var(--gap-sm);
+}
+/* 从「消息中心 → 经营日报」带 ?day= 进来时，定位到的那一天描一圈品牌色，便于一眼找到 */
+.day-card--focus {
+  box-shadow: 0 0 0 3rpx var(--brand-mist);
+}
+/* 目标日没有明细行时的说明（见模板注释）：与日期卡同宽，弱化为提示语气 */
+.day-focus-miss {
+  margin-bottom: var(--gap-sm);
+  padding: var(--gap-xs) var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--brand-soft);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
 }
 .day-head {
   display: flex;

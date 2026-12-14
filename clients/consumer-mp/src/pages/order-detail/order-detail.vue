@@ -173,33 +173,41 @@
             />
           </view>
           <view class="actions-sub">
-            <app-button
-              v-if="canRefund"
-              variant="danger-outline"
-              :disabled="refundLoading || disputeLoading"
-              :label="refundDone ? displayLabel('order_status', 'REFUNDED') : '立即退款'"
-              @click="openRefund"
-            />
-            <app-button
-              v-if="canDispute"
-              variant="outline"
-              :disabled="disputeLoading || refundLoading"
-              :label="
-                disputeFiled
-                  ? '申诉已提交'
-                  : autoRefundEnabled
-                    ? '提交账单申诉'
-                    : '申请退款 / 账单申诉'
-              "
-              @click="openDispute"
-            />
-            <app-button
-              v-if="canInvoice"
-              variant="outline"
-              :disabled="invoiceLoading || invoiceDone"
-              :label="invoiceDone ? '已申请开票' : '申请开票'"
-              @click="openInvoice"
-            />
+            <!-- 🔴 2026-12-14 CB-103 支付宝端修正：每个次要入口包一层页面级 .action-cell。
+                 页面作用域样式够不到子组件根节点（app-button 只带自己的 data-v 作用域 id，见
+                 shared-uni/app-button.vue 注释与 lessons #288），原先写在子组件根节点上的两列规则
+                 在支付宝端静默失效（实测三个按钮退回整宽竖排）。包裹层是页面元素，两端都带页面
+                 作用域 id；按钮自身默认满宽，撑满格子。 -->
+            <view v-if="canRefund" class="action-cell">
+              <app-button
+                variant="danger-outline"
+                :disabled="refundLoading || disputeLoading"
+                :label="refundDone ? displayLabel('order_status', 'REFUNDED') : '立即退款'"
+                @click="openRefund"
+              />
+            </view>
+            <view v-if="canDispute" class="action-cell">
+              <app-button
+                variant="outline"
+                :disabled="disputeLoading || refundLoading"
+                :label="
+                  disputeFiled
+                    ? '申诉已提交'
+                    : autoRefundEnabled
+                      ? '提交账单申诉'
+                      : '申请退款 / 账单申诉'
+                "
+                @click="openDispute"
+              />
+            </view>
+            <view v-if="canInvoice" class="action-cell">
+              <app-button
+                variant="outline"
+                :disabled="invoiceLoading || invoiceDone"
+                :label="invoiceDone ? '已申请开票' : '申请开票'"
+                @click="openInvoice"
+              />
+            </view>
           </view>
           <app-button variant="text" label="帮助与客服" @click="goHelp" />
         </view>
@@ -1456,15 +1464,22 @@ function goHelp() {
   flex-wrap: wrap;
   gap: 20rpx;
 }
-.actions-sub .app-btn {
+/* 🔴 2026-12-14 CB-103 支付宝端修正：两列规则写在页面级包裹层 .action-cell 上，不再写
+   `.actions-sub .app-btn` —— 页面作用域样式够不到子组件根节点（app-button 只带自己的 data-v
+   作用域 id），支付宝端那条规则静默失效（实测三个按钮退回整宽竖排）。
+   包裹层是页面元素，两端都带页面作用域 id；按钮自身默认满宽，撑满格子。
+   min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽）。 */
+.action-cell {
   flex: 1 1 calc(50% - 10rpx);
-  /* min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽） */
   min-width: 88rpx;
-  max-width: none;
-  margin: 0;
-  justify-content: center;
-  padding-left: 20rpx;
-  padding-right: 20rpx;
+  display: flex;
+}
+/* 奇数个次要入口时最后一行只有一格（例如只有「申请开票」）：默认 flex-grow 会把它拉成
+   与主按钮等宽（层级过高），这里停掉伸展并居中，保持次要权重。 */
+.action-cell:last-child:nth-child(odd) {
+  flex-grow: 0;
+  margin-left: auto;
+  margin-right: auto;
 }
 .btn-outline {
   width: 100%;

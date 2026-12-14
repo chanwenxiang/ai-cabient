@@ -53,7 +53,9 @@ export const BASELINES = {
   // ⇒ dead 481→479，再次显式锁回。
   // 2026-12-13（CB-103 数字居中批）：钱包余额卡改居中时顺手清掉该卡的 8 处死兜底
   // ⇒ dead 479→471，再次显式锁回。
-  'merchant-mp': { dead: 471, misaligned: 3, undeclared: 9 }
+  // 2026-12-14（用户反馈「补货任务底色不同」）：「我的 → 现场作业」删掉 `.menu-cell.highlight`
+  // 整块（连同 `var(--color-border-subtle, #f1f5f9)` 这处已声明令牌的死兜底）⇒ dead 471→470。
+  'merchant-mp': { dead: 470, misaligned: 3, undeclared: 9 }
 };
 
 export function parseDecls(text) {

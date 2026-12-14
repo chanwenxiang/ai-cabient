@@ -157,16 +157,21 @@
           <app-button label="返回本柜" @click="continueShop" />
         </view>
         <view class="footer-sub">
-          <app-button variant="ghost" label="查看订单" @click="goOrders" />
+          <!-- 🔴 2026-12-14 CB-103 支付宝端修正：同订单详情，次要入口包一层页面级 .footer-cell
+               （页面作用域样式够不到 app-button 根节点，支付宝端原先的并排规则静默失效）。 -->
+          <view class="footer-cell">
+            <app-button variant="ghost" label="查看订单" @click="goOrders" />
+          </view>
           <!-- 账单通知订阅（2026-10-24 审计留置②收口）：requestSubscribeMessage 必须在
                用户点击上下文中调用才稳定弹窗，故从 index.vue 关门结算异步链迁到这里 -->
-          <app-button
-            v-if="showSubscribeEntry"
-            variant="ghost"
-            :label="subscribing ? '订阅中…' : '订阅账单通知'"
-            :disabled="subscribing"
-            @click="onSubscribeBill"
-          />
+          <view v-if="showSubscribeEntry" class="footer-cell">
+            <app-button
+              variant="ghost"
+              :label="subscribing ? '订阅中…' : '订阅账单通知'"
+              :disabled="subscribing"
+              @click="onSubscribeBill"
+            />
+          </view>
         </view>
 
         <view v-if="sessionId && !disputeFiled && !refundDone" class="secondary-actions">
@@ -1171,10 +1176,13 @@ function goHelp() {
   display: flex;
   gap: var(--gap-sm);
 }
-.footer-sub .app-btn {
+/* 🔴 2026-12-14 CB-103 支付宝端修正：并排规则写在页面级包裹层 .footer-cell 上
+   （`.footer-sub .app-btn` 够不到子组件根节点，支付宝端静默失效）；
+   min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽）。 */
+.footer-cell {
   flex: 1 1 0;
-  /* min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽） */
   min-width: 88rpx;
+  display: flex;
 }
 .secondary-actions {
   display: flex;

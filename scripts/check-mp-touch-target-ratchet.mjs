@@ -80,7 +80,9 @@ const TOUCH_BASELINE_DEFAULT = 0;
 // 原 `.star`（靠字号撑宽、无显式尺寸）不再被算作可点类 —— 该不可验项随 DOM 变化消失。显式下调。
 // 260→259（2026-12-13 CB-103 布局批）：消息中心行从全局 .wx-cell（只有 padding）换成
 // 本页 .msg-row 并补 `width:100% + min-height:88rpx`（两轴可证）⇒ 该不可验项出档。显式下调。
-const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 259;
+// 259→258（2026-12-14 用户反馈「补货任务底色不同」）：「我的 → 现场作业」删掉 `.menu-cell.highlight`
+// 整块后，该高亮态类不再出现在模板里 ⇒ 该不可验项随之消失。显式下调。
+const TOUCH_UNVERIFIABLE_BASELINE_DEFAULT = 258;
 
 /**
  * E-R3-4：基线环境变量收紧。旧写法 `Number(env || 默认)` 有两个洞：
