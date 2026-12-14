@@ -86,6 +86,44 @@ class SessionExpireRecognizingTest {
                 .thenReturn(List.of(sessions));
     }
 
+    /**
+     * AP-02 同族（2026-12-08 detectUnpaidBeforeCharge 已改读 hold 表）：FAILED 会话的 preauth
+     * 快照可能被旧副本整行覆盖成 0/NONE，而 consumer_preauth_hold 仍是 FROZEN。只按快照过滤
+     * 会把这些会话漏掉 ⇒ 冻结资金悬挂，而这里是它唯一的自动出口。
+     */
+    @Test
+    void releaseStaleFailedSessionHolds_picksUpSessionWhoseSnapshotLostFrozenState() {
+        ShoppingSession s = new ShoppingSession();
+        s.setSessionId("S-F1");
+        s.setUserId(10001L);
+        s.setState(SessionState.FAILED);
+        s.setPreauthStatus("NONE"); // 快照已被旧副本覆盖（AP-02 现场）
+        s.setUpdatedAt(Instant.now().minus(Duration.ofHours(2)));
+        stubBatch(s);
+        when(consumerPreauthService.frozenHoldCents("S-F1")).thenReturn(300);
+
+        expireService.releaseStaleFailedSessionHolds();
+
+        verify(consumerPreauthService).releaseIfFrozen(s);
+    }
+
+    /** 反向对照：快照非 FROZEN 且 hold 表也没有冻结额 ⇒ 不得白白走一遍释放链。 */
+    @Test
+    void releaseStaleFailedSessionHolds_skipsSessionWithNoFrozenHoldAnywhere() {
+        ShoppingSession s = new ShoppingSession();
+        s.setSessionId("S-F2");
+        s.setUserId(10001L);
+        s.setState(SessionState.FAILED);
+        s.setPreauthStatus("NONE");
+        s.setUpdatedAt(Instant.now().minus(Duration.ofHours(2)));
+        stubBatch(s);
+        when(consumerPreauthService.frozenHoldCents("S-F2")).thenReturn(0);
+
+        expireService.releaseStaleFailedSessionHolds();
+
+        verify(consumerPreauthService, never()).releaseIfFrozen(any());
+    }
+
     /** C08：升级前抢 session:life 分布式锁并 findByIdForUpdate 行锁重查后再迁移。 */
     @Test
     void expireRecognizing_upgradesUnderSessionLifeLockAndRowLock() {

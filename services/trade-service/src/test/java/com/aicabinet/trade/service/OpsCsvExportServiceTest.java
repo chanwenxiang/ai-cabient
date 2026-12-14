@@ -42,6 +42,7 @@ class OpsCsvExportServiceTest {
     @Mock private WarehouseService warehouseService;
     @Mock private ProcurementService procurementService;
     @Mock private MerchantScopeService merchantScopeService;
+    @Mock private OpsWarehouseAdminService warehouseAdminService;
 
     private OpsCsvExportService service;
 
@@ -49,7 +50,7 @@ class OpsCsvExportServiceTest {
     void setUp() {
         service = new OpsCsvExportService(permissionService, riskEventRepository, blacklistRepository,
                 replenishmentService, merchantReplenishmentService, warehouseService, procurementService,
-                merchantScopeService);
+                merchantScopeService, warehouseAdminService);
     }
 
     @Test
@@ -99,5 +100,66 @@ class OpsCsvExportServiceTest {
         assertTrue(service.exportBlacklistCsv(OPERATOR).length > 0);
         verify(permissionService).requirePermission(OPERATOR, "ops:risk:export");
         verify(permissionService).requirePermission(OPERATOR, "ops:risk:blacklist");
+    }
+
+    // ── 仓域导出：范围判据必须与列表同源（OpsWarehouseAdminService），不得直读 WarehouseService ──
+
+    @Test
+    @DisplayName("仓档案导出：必须走范围下推的 listWarehouses，不得直读 warehouseService")
+    void exportWarehousesCsv_routesThroughScopedAdminService() {
+        when(warehouseAdminService.listWarehouses(OPERATOR)).thenReturn(List.of());
+
+        assertTrue(service.exportWarehouseCsv(OPERATOR, "warehouses", null, null).length > 0);
+
+        verify(warehouseAdminService).listWarehouses(OPERATOR);
+        verifyNoInteractions(warehouseService);
+    }
+
+    @Test
+    @DisplayName("库存导出：必须走范围闸后的 warehouseInventory，不得直读 warehouseService")
+    void exportInventoryCsv_routesThroughScopedAdminService() {
+        when(warehouseAdminService.warehouseInventory(OPERATOR, "WH-1")).thenReturn(List.of());
+
+        assertTrue(service.exportWarehouseCsv(OPERATOR, "inventory", "WH-1", null).length > 0);
+
+        verify(warehouseAdminService).warehouseInventory(OPERATOR, "WH-1");
+        verifyNoInteractions(warehouseService);
+    }
+
+    @Test
+    @DisplayName("库存流水导出：必须走范围闸后的 warehouseMovements，不得直读 warehouseService")
+    void exportMovementsCsv_routesThroughScopedAdminService() {
+        when(warehouseAdminService.warehouseMovements(OPERATOR, "WH-1")).thenReturn(List.of());
+
+        assertTrue(service.exportWarehouseCsv(OPERATOR, "movements", "WH-1", null).length > 0);
+
+        verify(warehouseAdminService).warehouseMovements(OPERATOR, "WH-1");
+        verifyNoInteractions(warehouseService);
+    }
+
+    @Test
+    @DisplayName("出库单导出：范围外仓 ⇒ 403，且一条出库单都不读")
+    void exportOutboundsCsv_outOfScopeWarehouse_isRejected() {
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权限"))
+                .when(warehouseAdminService).requireWarehouseInScope(OPERATOR, "WH-OTHER");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.exportWarehouseCsv(OPERATOR, "outbounds", "WH-OTHER", null));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(warehouseService);
+    }
+
+    @Test
+    @DisplayName("出库单导出：空白仓号（原先会被后端兜底成默认仓）同样必须 403")
+    void exportOutboundsCsv_blankWarehouseId_isRejected() {
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权限"))
+                .when(warehouseAdminService).requireWarehouseInScope(OPERATOR, "");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.exportWarehouseCsv(OPERATOR, "outbounds", "", null));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(warehouseService);
     }
 }

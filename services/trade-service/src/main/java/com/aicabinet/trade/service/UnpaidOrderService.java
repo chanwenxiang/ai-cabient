@@ -75,6 +75,13 @@ public class UnpaidOrderService {
     private final com.aicabinet.trade.mapper.PayScoreOrderMapper payScoreOrderMapper;
     private final UnpaidDunningService unpaidDunningService;
     private final TransactionTemplate requiresNewTx;
+    /**
+     * 超时关单扫集的轮转游标（MA-629 同型）：挂账欠款单不关单、永久保持 PENDING，
+     * 固定「最旧 500 条」会被它们占满 ⇒ 更新的超期单永远扫不到。判据与
+     * {@code SplitReversalReplayScheduler#scanRotating} 一致：按 order_id 轮转 + 队尾回绕。
+     */
+    private final java.util.concurrent.atomic.AtomicReference<String> cancelRotationCursor =
+            new java.util.concurrent.atomic.AtomicReference<>();
 
     public UnpaidOrderService(CabinetOrderMapper orderRepository,
                               CabinetOrderLineMapper orderLineRepository,
@@ -327,7 +334,7 @@ public class UnpaidOrderService {
             return 0;
         }
         Instant cutoff = Instant.now().minus(hours, ChronoUnit.HOURS);
-        List<CabinetOrder> expired = orderRepository.findByStatusAndCreatedAtBefore(STATUS_PENDING, cutoff, 500);
+        List<CabinetOrder> expired = scanCancelCandidatesRotating(cutoff);
         boolean autoBlacklist = systemConfigService.getBoolean(SystemConfigService.UNPAID_AUTO_BLACKLIST, false);
         int n = 0;
         for (CabinetOrder order : expired) {
@@ -369,13 +376,18 @@ public class UnpaidOrderService {
         int throttleMinutes = Math.max(1, Math.min(43_200,
                 systemConfigService.getInt(SystemConfigService.UNPAID_SMS_THROTTLE_MINUTES, 720)));
         Instant maxAge = Instant.now().minus(windowMinutes + throttleMinutes, ChronoUnit.MINUTES);
-        List<CabinetOrder> candidates = orderRepository.findByStatusAndCreatedAtBefore(
-                STATUS_PENDING, Instant.now(), 200);
         // 用户拍板（2026-12-07）：短信只发**一条**（12h 窗口内），24h 起转「人工电话催收待办」
         // （电话由运营打，系统不自动拨号；且设金额门槛，避免 ¥3 欠款倒贴电话成本）。
-        Instant smsDeadline = Instant.now().minus(windowMinutes + 60, ChronoUnit.MINUTES);
         int callAfterMinutes = Math.max(60, Math.min(43_200,
                 systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)));
+        // 🔴 取单窗口必须下推到 SQL：只有 [最老可动作时点, since) 内的单本轮才有动作
+        // （短信 [12h,13h)、电话待办 [24h,25h)）。更早的挂账欠款单（2026-12-07 起不自动关单、
+        // 永久保持 PENDING）本轮无事可做，却会一直占住「最旧 200 条」的前排 ⇒ 窗口内真正该催的
+        // 新单永远扫不到，短信与电话待办全失效，而任务仍记 SUCCESS（MA-629 同型根因）。
+        Instant oldest = Instant.now().minus(callAfterMinutes + 60L, ChronoUnit.MINUTES);
+        List<CabinetOrder> candidates = orderRepository.findByStatusAndCreatedAtBetween(
+                STATUS_PENDING, oldest, since, 200);
+        Instant smsDeadline = Instant.now().minus(windowMinutes + 60, ChronoUnit.MINUTES);
         long callMinCents = Math.max(0,
                 systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
         Instant callWindowStart = Instant.now().minus(callAfterMinutes, ChronoUnit.MINUTES);
@@ -557,6 +569,29 @@ public class UnpaidOrderService {
                             + "请核对微信侧订单状态后人工取消/补关联，勿直接改本地单");
         }
         return stale.size();
+    }
+
+    /**
+     * 超时关单候选：按 order_id 轮转取数，队尾回绕。
+     *
+     * <p>为什么不能固定取「最旧 500 条」：欠款单（已取货且未收款）自 2026-12-07 起转挂账、
+     * 不自动关单，永久保持 PENDING；它们会一直占住结果集前部，累计到 500 条后
+     * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
+     */
+    private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {
+        String cursor = cancelRotationCursor.get();
+        List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
+                STATUS_PENDING, cutoff, cursor, 500);
+        if (rows.isEmpty() && cursor != null) {
+            // 游标已到队尾：回绕队首，前排挂账单下轮才会再被扫到
+            cancelRotationCursor.set(null);
+            rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
+                    STATUS_PENDING, cutoff, null, 500);
+        }
+        if (!rows.isEmpty()) {
+            cancelRotationCursor.set(rows.get(rows.size() - 1).getOrderId());
+        }
+        return rows;
     }
 
     private boolean cancelSingleExpiredOrder(CabinetOrder order, int hours, boolean autoBlacklist) {

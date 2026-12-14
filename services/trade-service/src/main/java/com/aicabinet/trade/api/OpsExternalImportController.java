@@ -102,13 +102,16 @@ public class OpsExternalImportController {
             @RequestParam(value = "channelCode", required = false) String channelCode,
             @RequestParam(value = "periodLabel", required = false) String periodLabel,
             @RequestParam(value = "page", defaultValue = "0") int page,
-            @RequestParam(value = "size", defaultValue = "20") int size) {
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            HttpServletRequest request) {
+        requireGlobalWarehouseScope(operatorId(request));
         return ApiResponse.ok(importService.listBatches(channelCode, periodLabel, page, size));
     }
 
     @RequiresPermissions("ops:warehouse:list")
     @GetMapping("/external-import/batches/{batchId}")
-    public ApiResponse<ExternalImportBatchDto> batch(@PathVariable Long batchId) {
+    public ApiResponse<ExternalImportBatchDto> batch(@PathVariable Long batchId, HttpServletRequest request) {
+        requireGlobalWarehouseScope(operatorId(request));
         return ApiResponse.ok(importService.getBatch(batchId));
     }
 
@@ -116,6 +119,7 @@ public class OpsExternalImportController {
             logical = RequiresPermissions.Logical.OR)
     @DeleteMapping("/external-import/batches/{batchId}")
     public ApiResponse<Void> deleteBatch(@PathVariable Long batchId, HttpServletRequest request) {
+        requireGlobalWarehouseScope(operatorId(request));
         importService.deleteBatch(operatorId(request), batchId);
         return ApiResponse.ok(null);
     }
@@ -152,7 +156,9 @@ public class OpsExternalImportController {
             @RequestParam(value = "mapped", required = false) Boolean mapped,
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "page", defaultValue = "0") int page,
-            @RequestParam(value = "size", defaultValue = "20") int size) {
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            HttpServletRequest request) {
+        requireGlobalWarehouseScope(operatorId(request));
         return ApiResponse.ok(importService.listProducts(channelCode, mapped, keyword, page, size));
     }
 
@@ -162,6 +168,7 @@ public class OpsExternalImportController {
     public ApiResponse<ExternalProductDto> bindMapping(@PathVariable Long externalProductId,
                                                        @RequestBody ExternalMappingBindRequest body,
                                                        HttpServletRequest request) {
+        requireGlobalWarehouseScope(operatorId(request));
         return ApiResponse.ok(importService.bindMapping(operatorId(request), externalProductId,
                 body.skuId(), body.note()));
     }
@@ -171,6 +178,7 @@ public class OpsExternalImportController {
     @DeleteMapping("/external-products/{externalProductId}/mapping")
     public ApiResponse<ExternalProductDto> unbindMapping(@PathVariable Long externalProductId,
                                                          HttpServletRequest request) {
+        requireGlobalWarehouseScope(operatorId(request));
         return ApiResponse.ok(importService.unbindMapping(operatorId(request), externalProductId));
     }
 

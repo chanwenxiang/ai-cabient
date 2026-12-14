@@ -10,6 +10,7 @@ import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.util.BizIds;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -313,8 +314,21 @@ public class SettlementOrderFinalizeService {
                     fresh.getOrderId(), fresh.getStatus());
             return;
         }
-        fresh.setStatus("PENDING");
-        orderRepository.save(fresh);
+        // 🔴 终态降级必须 CAS（纪律 6）：上面的读-判-写挡不住「读完 PAID、写入前并发补缴已把单
+        // 推进成 COMPLETED」的 TOCTOU 窗口，裸 updateById 会把已收口的单覆盖回 PENDING。
+        // 只在仍是 PAID 时改，0 行 = 已被并发推进，本方法放弃（不重试、不覆盖）。
+        // 用 UpdateWrapper（列名字符串）而非 LambdaUpdateWrapper：后者要 MyBatis-Plus 的 lambda
+        // 缓存，纯单测（mapper 被 mock、实体未注册）会抛「can not find lambda cache」。
+        int rows = orderRepository.update(null, new UpdateWrapper<CabinetOrder>()
+                .set("status", "PENDING")
+                .set("updated_at", Instant.now())
+                .eq("order_id", fresh.getOrderId())
+                .eq("status", "PAID"));
+        if (rows == 0) {
+            log.info("charge hard failed but order left PAID concurrently, keep as-is order={}",
+                    fresh.getOrderId());
+            return;
+        }
         // 内存对象同步（调用方可能继续用 order 组装响应）
         order.setStatus("PENDING");
         riskControlService.onUnpaidOrderCreated(fresh.getUserId(), fresh.getDeviceId(),

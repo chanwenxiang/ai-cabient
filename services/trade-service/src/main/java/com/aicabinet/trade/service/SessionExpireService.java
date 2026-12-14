@@ -167,7 +167,11 @@ public class SessionExpireService {
             Instant cutoff = Instant.now().minus(1, ChronoUnit.HOURS);
             var stale = repository.findByStateInAndUpdatedAtBefore(
                     List.of(SessionState.FAILED), cutoff, 500).stream()
-                    .filter(s -> "FROZEN".equalsIgnoreCase(s.getPreauthStatus()))
+                    // 🔴 AP-02 同族：preauth 快照可能被旧副本整行覆盖成 0/NONE，而 consumer_preauth_hold
+                    // 仍是 FROZEN（detectUnpaidBeforeCharge 已改读 hold 表，2026-12-08）。只按快照过滤
+                    // 会把这些会话漏掉 ⇒ 冻结资金悬挂，而这里是它唯一的自动出口。
+                    .filter(s -> "FROZEN".equalsIgnoreCase(s.getPreauthStatus())
+                            || consumerPreauthService.frozenHoldCents(s.getSessionId()) > 0)
                     .toList();
             int released = 0;
             for (ShoppingSession s : stale) {

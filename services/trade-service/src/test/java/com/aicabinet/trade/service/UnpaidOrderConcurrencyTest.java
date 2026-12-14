@@ -34,9 +34,12 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -102,6 +105,62 @@ class UnpaidOrderConcurrencyTest {
                 eq("PAYSCORE_ORDER_UNLINKED"), eq("HIGH"),
                 any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
                 contains("支付分单"), contains("S-UNLINKED"));
+    }
+
+    /**
+     * 催缴扫集必须按「可动作时间窗口」下推取数，不能再取「最旧 200 条」：
+     * 挂账欠款单（2026-12-07 起不自动关单、永久 PENDING）会占满前排，窗口内真正该催的新单
+     * 永远扫不到，而任务仍记 SUCCESS。
+     */
+    @Test
+    void autoRemind_scansActionableWindow_notOldestOverall() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_THROTTLE_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        when(orderRepository.findByStatusAndCreatedAtBetween(eq("PENDING"), any(), any(), eq(200)))
+                .thenReturn(List.of());
+
+        assertEquals(0, service.autoRemindUnpaidOrders());
+
+        ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
+        ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(orderRepository).findByStatusAndCreatedAtBetween(eq("PENDING"), from.capture(), to.capture(), eq(200));
+        // 默认配置下窗口 = [now-25h, now-12h)：短信 [12h,13h) 与电话待办 [24h,25h) 都落在这 13 小时内。
+        // 两端各取一次 Instant.now()，亚分钟抖动会让 toMinutes() 落在 779~780。
+        long spanMinutes = java.time.Duration.between(from.getValue(), to.getValue()).toMinutes();
+        assertTrue(spanMinutes >= 13 * 60 - 1 && spanMinutes <= 13 * 60,
+                "取单窗口应是最老可动作时点到现在-12h（13h），实际 " + spanMinutes + " 分钟");
+        // 旧口径（最旧 200 条、无下界）必须彻底不再使用
+        verify(orderRepository, never()).findByStatusAndCreatedAtBefore(anyString(), any(), anyInt());
+    }
+
+    /**
+     * 超时关单扫集必须轮转：队尾回绕后重新从队首取，保证挂账单占满前排时后面的超期单仍能被扫到。
+     */
+    @Test
+    void autoCancel_rotatesCursor_andWrapsAroundOnTail() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48)).thenReturn(48);
+        when(systemConfigService.getBoolean(anyString(), anyBoolean())).thenReturn(false);
+        CabinetOrder oldest = new CabinetOrder();
+        oldest.setOrderId("O-1");
+        oldest.setStatus("PENDING");
+        oldest.setCreatedAt(java.time.Instant.now().minus(72, java.time.temporal.ChronoUnit.HOURS));
+        // 第一轮（游标为空）扫到 O-1；第二轮回绕时队首再查一次返回空
+        when(orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500)))
+                .thenReturn(List.of(oldest), List.of());
+        when(orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), eq("O-1"), eq(500)))
+                .thenReturn(List.of());
+
+        service.autoCancelExpired();
+        verify(orderRepository).findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500));
+
+        service.autoCancelExpired();
+        // 第二轮先按游标查（空）⇒ 回绕再从队首查
+        verify(orderRepository).findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), eq("O-1"), eq(500));
+        verify(orderRepository, times(2))
+                .findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500));
+        verify(orderRepository, never()).findByStatusAndCreatedAtBefore(anyString(), any(), anyInt());
     }
 
     @Test

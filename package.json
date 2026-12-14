@@ -255,7 +255,7 @@
     "check:ui-barehex-ratchet": "node scripts/check-ui-barehex-ratchet.mjs",
     "check:admin-banner-ratchet": "node scripts/check-admin-banner-ratchet.test.mjs && node scripts/check-admin-banner-ratchet.mjs",
     "check:admin-header-help": "node scripts/check-admin-header-help.test.mjs && node scripts/check-admin-header-help.mjs",
-    "check:mp-touch-target-ratchet": "node scripts/check-mp-touch-target-ratchet.mjs",
+    "check:mp-touch-target-ratchet": "node scripts/check-mp-touch-target-ratchet.mjs --selftest && node scripts/check-mp-touch-target-ratchet.mjs",
     "check:shopping-action-bar": "node scripts/check-shopping-action-bar.test.mjs && node scripts/check-shopping-action-bar.mjs",
     "check:readonly-tx-write-call": "node scripts/check-readonly-tx-write-call.test.mjs && node scripts/check-readonly-tx-write-call.mjs",
     "check:subscribe-banner": "node scripts/check-subscribe-banner.test.mjs && node scripts/check-subscribe-banner.mjs",

@@ -2,18 +2,22 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -59,21 +63,42 @@ class SettlementOrderChargeFailureDowngradeTest {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "渠道拒付");
     }
 
-    /** 🔴 主判据：PAID 且扣款硬失败 ⇒ 必须回退 PENDING。 */
+    /** 🔴 主判据：PAID 且扣款硬失败 ⇒ 必须回退 PENDING，且回退必须是 CAS（WHERE 带 status）。 */
     @Test
     void paidOrder_hardChargeFailure_isDowngradedToPending() {
         CabinetOrder inMemory = order("PAID");
         CabinetOrder fresh = order("PAID");
         when(orderRepository.findById("O-P122")).thenReturn(Optional.of(fresh));
-        
+        when(orderRepository.update(any(), any())).thenReturn(1);
 
         service.downgradePaidAfterChargeFailure(inMemory, cause());
 
-        assertEquals("PENDING", fresh.getStatus(), "数据库实体必须回退 PENDING（P1-22）");
         assertEquals("PENDING", inMemory.getStatus(), "内存对象也要同步，调用方可能用它组响应");
-        // save 是 BaseTradeMapper 的 default 方法，Mockito 对 interface default 不记录调用 ⇒
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Wrapper<CabinetOrder>> cap = ArgumentCaptor.forClass(Wrapper.class);
+        verify(orderRepository).update(isNull(), cap.capture());
+        assertTrue(cap.getValue().getSqlSegment().contains("status"),
+                "降级必须是 CAS：WHERE 必须带 status 条件，实际=" + cap.getValue().getSqlSegment());
         verify(riskControlService).onUnpaidOrderCreated(
                 eq(10001L), eq("DEV-1"), eq("O-P122"), eq("CHARGE_HARD_FAILED"), eq(1500L));
+    }
+
+    /**
+     * 🔴 二轮反假绿：读到 PAID、但写入时已被并发补缴推进（CAS 0 行）⇒ 必须放弃，
+     * 不得覆盖、不得报风控。旧实现是「读-判-写 + updateById 全字段覆盖」，这个窗口挡不住。
+     */
+    @Test
+    void paidOrder_concurrentAdvance_casZeroRows_isLeftAlone() {
+        CabinetOrder inMemory = order("PAID");
+        CabinetOrder fresh = order("PAID");
+        when(orderRepository.findById("O-P122")).thenReturn(Optional.of(fresh));
+        when(orderRepository.update(any(), any())).thenReturn(0);
+
+        service.downgradePaidAfterChargeFailure(inMemory, cause());
+
+        assertEquals("PAID", inMemory.getStatus(), "CAS 0 行 = 已被并发推进，不得回退");
+        verify(riskControlService, never()).onUnpaidOrderCreated(
+                anyLong(), anyString(), anyString(), anyString(), anyLong());
     }
 
     /**
@@ -91,7 +116,7 @@ class SettlementOrderChargeFailureDowngradeTest {
         service.downgradePaidAfterChargeFailure(inMemory, cause());
 
         assertEquals("COMPLETED", fresh.getStatus(), "已收款的订单绝不能被回退（P1-22）");
-        // 同上：default 方法不可 verify，改由「状态未变 + 无风险事件」判据兜
+        verify(orderRepository, never()).update(any(), any());
         verify(riskControlService, never()).onUnpaidOrderCreated(
                 anyLong(), anyString(), anyString(), anyString(), anyLong());
     }

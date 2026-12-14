@@ -307,6 +307,42 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
                 .last("LIMIT " + lim));
     }
 
+    /**
+     * 时间窗口下推：只取 {@code [fromInclusive, toExclusive)} 内创建的单。
+     *
+     * <p>为什么不能只写「created_at &lt; 截止」再内存过滤：2026-12-07 起欠款单挂账不关单
+     * （保持 PENDING 以保留补缴入口），它们会永久占住「最旧 N 条」的前排；累计到 N 条后
+     * 窗口内真正该动作的新单每轮都扫不到，任务仍记 SUCCESS（MA-629 同型根因）。
+     */
+    default List<CabinetOrder> findByStatusAndCreatedAtBetween(
+            String status, Instant fromInclusive, Instant toExclusive, int limit) {
+        int lim = Math.max(1, Math.min(limit, 1000));
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .eq(CabinetOrder::getStatus, status)
+                .ge(CabinetOrder::getCreatedAt, fromInclusive)
+                .lt(CabinetOrder::getCreatedAt, toExclusive)
+                .orderByAsc(CabinetOrder::getCreatedAt)
+                .last("LIMIT " + lim));
+    }
+
+    /**
+     * 轮转游标扫集：按 order_id 升序取「游标之后」的 limit 条。
+     *
+     * <p>同 {@link #findByStatusAndCreatedAtBetween} 的根因，但用于无法用时间窗口收窄的扫集
+     * （超时关单要看到全部超期单）：按 order_id 轮转 + 队尾回绕，保证每条单都能被扫到，
+     * 判据与 {@code SplitReversalReplayScheduler#scanRotating} 一致。
+     */
+    default List<CabinetOrder> findByStatusAndCreatedAtBeforeAfterOrderId(
+            String status, Instant cutoff, String afterOrderId, int limit) {
+        int lim = Math.max(1, Math.min(limit, 1000));
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .eq(CabinetOrder::getStatus, status)
+                .lt(CabinetOrder::getCreatedAt, cutoff)
+                .gt(afterOrderId != null && !afterOrderId.isBlank(), CabinetOrder::getOrderId, afterOrderId)
+                .orderByAsc(CabinetOrder::getOrderId)
+                .last("LIMIT " + lim));
+    }
+
     default long countByStatusAndCreatedAtBefore(String status, Instant cutoff) {
         Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()
                 .eq(CabinetOrder::getStatus, status)

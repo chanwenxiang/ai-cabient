@@ -67,6 +67,8 @@ public class ExternalChannelImportService {
     private final AdminAuditService auditService;
     private final ExternalChannelFileParser fileParser;
     private final ObjectMapper objectMapper;
+    /** 仓范围单一真源：commit 按文件解析出的仓号写流水，必须逐仓过闸（MA-640 同族漏改）。 */
+    private final OpsWarehouseAdminService warehouseAdminService;
 
     public ExternalChannelImportService(ExternalImportTemplateMapper templateMapper,
                                         ExternalProductMapper productMapper,
@@ -78,7 +80,8 @@ public class ExternalChannelImportService {
                                         WarehouseMapper warehouseMapper,
                                         AdminAuditService auditService,
                                         ExternalChannelFileParser fileParser,
-                                        ObjectMapper objectMapper) {
+                                        ObjectMapper objectMapper,
+                                        OpsWarehouseAdminService warehouseAdminService) {
         this.templateMapper = templateMapper;
         this.productMapper = productMapper;
         this.mappingMapper = mappingMapper;
@@ -90,6 +93,7 @@ public class ExternalChannelImportService {
         this.auditService = auditService;
         this.fileParser = fileParser;
         this.objectMapper = objectMapper;
+        this.warehouseAdminService = warehouseAdminService;
     }
 
     // ── 模板 ────────────────────────────────────────────────────────────────────────────────
@@ -404,6 +408,13 @@ public class ExternalChannelImportService {
                         minDate(a.min(), row.happenedAt()), maxDate(a.max(), row.happenedAt()),
                         a.lines() + 1, a.person()));
             }
+        }
+
+        // 🔴 写侧范围闸（MA-640 同族）：仓号来自**文件内容**（人员归仓），不是请求参数，
+        // 所以 Controller 的注解与 check-scope-gate-coverage 都看不见它。必须在写流水之前
+        // 逐仓过一遍——域受限账号提交含范围外仓的批次 ⇒ 403，一条流水都不写。
+        for (Agg a : aggs.values()) {
+            warehouseAdminService.requireWarehouseInScope(operatorId, a.warehouseId());
         }
 
         String summary = "渠道导入：" + template.getChannelName() + " " + batch.getPeriodLabel()

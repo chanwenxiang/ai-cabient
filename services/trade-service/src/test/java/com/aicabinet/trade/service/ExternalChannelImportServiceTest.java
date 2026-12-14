@@ -55,6 +55,7 @@ class ExternalChannelImportServiceTest {
     private UserInfoMapper userInfoMapper;
     private WarehouseMapper warehouseMapper;
     private AdminAuditService auditService;
+    private OpsWarehouseAdminService warehouseAdminService;
     private ExternalChannelImportService service;
 
     private static final String COLUMN_MAP =
@@ -71,9 +72,11 @@ class ExternalChannelImportServiceTest {
         userInfoMapper = Mockito.mock(UserInfoMapper.class);
         warehouseMapper = Mockito.mock(WarehouseMapper.class);
         auditService = Mockito.mock(AdminAuditService.class);
+        warehouseAdminService = Mockito.mock(OpsWarehouseAdminService.class);
         service = new ExternalChannelImportService(templateMapper, productMapper, mappingMapper,
                 batchMapper, flowMapper, skuCatalogMapper, userInfoMapper, warehouseMapper,
-                auditService, new ExternalChannelFileParser(new ObjectMapper()), new ObjectMapper());
+                auditService, new ExternalChannelFileParser(new ObjectMapper()), new ObjectMapper(),
+                warehouseAdminService);
     }
 
     private ExternalImportTemplate template() {
@@ -213,6 +216,30 @@ class ExternalChannelImportServiceTest {
         assertEquals(java.time.LocalDate.of(2026, 9, 20), skuA.getHappenedMax());
         verify(auditService).appendLog(eq(1L), eq("EXTERNAL_IMPORT_COMMIT"),
                 eq("EXTERNAL_IMPORT_BATCH"), eq("77"), anyString());
+    }
+
+    @Test
+    void commitRejectedWhenWarehouseOutOfScope() {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        ExternalImportBatch batch = parsedBatch();
+        when(batchMapper.findByIdForUpdate(77L)).thenReturn(Optional.of(batch));
+        when(productMapper.selectOne(any()))
+                .thenReturn(existingProduct(11L, "P100"), existingProduct(12L, "P200"),
+                        existingProduct(11L, "P100"));
+        when(mappingMapper.selectOne(any()))
+                .thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"), mapping(11L, "SKU-A"));
+        when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
+        when(warehouseMapper.findActiveByManagerUserId(9L))
+                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        // 仓号来自文件内容（人员归仓），域受限账号的 WH-1 不在范围内 ⇒ 写侧范围闸必须拦下
+        Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权限"))
+                .when(warehouseAdminService).requireWarehouseInScope(1L, "WH-1");
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.commit(1L, 77L, new ExternalImportCommitRequest(Map.of())));
+
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+        verify(flowMapper, never()).insert(any(ExternalChannelFlow.class));
     }
 
     @Test

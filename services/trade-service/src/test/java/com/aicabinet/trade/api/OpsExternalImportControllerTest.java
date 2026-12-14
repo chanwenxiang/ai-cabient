@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -90,5 +91,89 @@ class OpsExternalImportControllerTest {
 
         verify(importService).listFlows("2026-11", null, null);
         verify(importService, never()).listFlowsInScope(any(), any(), any());
+    }
+
+    // ── MA-640 同族：flows 之外的跨仓全局面，域受限账号一律 403（deny-by-default）──────────
+
+    @Test
+    void batches_scopedOperator_isRejected() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
+        when(warehouseAdminService.pushdownWarehouseIds(9L)).thenReturn(Set.of("WH-MINE"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.batches(null, null, 0, 20, request));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(importService);
+    }
+
+    @Test
+    void batchDetail_scopedOperator_isRejected() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
+        when(warehouseAdminService.pushdownWarehouseIds(9L)).thenReturn(Set.of("WH-MINE"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.batch(77L, request));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(importService);
+    }
+
+    @Test
+    void products_scopedOperator_isRejected() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
+        when(warehouseAdminService.pushdownWarehouseIds(9L)).thenReturn(Set.of("WH-MINE"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.products(null, null, null, 0, 20, request));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(importService);
+    }
+
+    @Test
+    void deleteBatch_scopedOperator_isRejected() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
+        when(warehouseAdminService.pushdownWarehouseIds(9L)).thenReturn(Set.of("WH-MINE"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.deleteBatch(77L, request));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(importService);
+    }
+
+    @Test
+    void bindMapping_scopedOperator_isRejected() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
+        when(warehouseAdminService.pushdownWarehouseIds(9L)).thenReturn(Set.of("WH-MINE"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.bindMapping(11L, null, request));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(importService);
+    }
+
+    @Test
+    void unbindMapping_scopedOperator_isRejected() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
+        when(warehouseAdminService.pushdownWarehouseIds(9L)).thenReturn(Set.of("WH-MINE"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.unbindMapping(11L, request));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(importService);
+    }
+
+    @Test
+    void batches_globalOperator_isAllowed() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(1L);
+        when(warehouseAdminService.pushdownWarehouseIds(1L)).thenReturn(null);
+
+        controller.batches(null, null, 0, 20, request);
+
+        verify(importService).listBatches(null, null, 0, 20);
     }
 }
