@@ -3,6 +3,21 @@
   "coverageCutoff": "9c30038b",
   "batches": [
     {
+      "commit": "e600c86d",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "首页问候语渐隐带整段被顶部固定遮罩盖住（深绿→浅灰仍硬切）",
+          "files": [
+            "clients/merchant-mp/src/pages/home/home.vue",
+            "docs/PROJECT_KNOWLEDGE.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "f93cbbb3",
       "report": "docs/PROJECT_KNOWLEDGE.md",
       "totalItems": 1,
