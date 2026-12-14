@@ -3,6 +3,23 @@
   "coverageCutoff": "9c30038b",
   "batches": [
     {
+      "commit": "f93cbbb3",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "消费者端次要入口两列按钮未撑满格子（包裹层 display:flex 让 app-button 宿主按内容收缩，内部 width:100% 失效）",
+          "files": [
+            "clients/consumer-mp/src/pages/order-detail/order-detail.vue",
+            "clients/consumer-mp/src/pages/result/result.vue",
+            "docs/PROJECT_KNOWLEDGE.md",
+            "docs/engineering/lessons-learned.md"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "5243d05b",
       "report": "docs/module-audit/ISSUES.md",
       "totalItems": 1,
