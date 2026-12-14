@@ -190,6 +190,46 @@
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
+.recent-block {
+  margin-top: var(--gap-sm);
+}
+.recent-title {
+  display: block;
+  margin-bottom: var(--gap-xs);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) 0;
+  border-top: 1rpx solid var(--color-border-subtle);
+  /* 2026-12-14 热区可证：整行可点 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
+}
+.recent-row:first-of-type {
+  border-top: none;
+}
+.recent-copy {
+  flex: 1;
+  min-width: 0;
+}
+.recent-name {
+  display: block;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.recent-meta {
+  display: block;
+  margin-top: 4rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
 .group-go {
   flex-shrink: 0;
   font-size: var(--font-size-body);

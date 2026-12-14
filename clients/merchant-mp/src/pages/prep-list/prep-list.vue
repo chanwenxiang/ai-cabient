@@ -220,9 +220,43 @@
           </view>
           <view v-if="!visibleGeneratedGroups.length" class="card">
             <empty-state
-              :title="generatedGroups.length ? '没有匹配的柜机' : '暂无待备货商品'"
-              :hint="generatedGroups.length ? '换个名称或编码试试' : '切到「待确认」生成备货任务'"
+              :title="
+                generatedGroups.length
+                  ? '没有匹配的柜机'
+                  : recentTasks.length
+                    ? '暂无进行中的备货任务'
+                    : '暂无备货记录'
+              "
+              :hint="
+                generatedGroups.length
+                  ? '换个名称或编码试试'
+                  : recentTasks.length
+                    ? '已完成的备货任务见下方「最近备货记录」'
+                    : '切到「待确认」生成备货任务'
+              "
             />
+          </view>
+          <!-- 2026-12-14 用户「生成了在哪看」：任务完成后就不再是「进行中」，
+               只列进行中会让人以为没生成。这里补一段含已完成/已取消的最近记录。 -->
+          <view v-if="recentTasks.length" class="card recent-block">
+            <text class="recent-title">最近备货记录（含已完成）</text>
+            <view
+              v-for="t in recentTasks"
+              :key="t.taskId"
+              class="recent-row"
+              role="button"
+              :aria-label="`${t.deviceName || t.deviceId} ${taskStatusLabel(t.status)} 查看任务`"
+              @click="goReplenishment(t.deviceId || '')"
+            >
+              <view class="recent-copy">
+                <text class="recent-name">{{ t.deviceName || t.deviceId }}</text>
+                <text class="recent-meta"
+                  >{{ taskStatusLabel(t.status) }} ·
+                  {{ formatDateTimeShort(t.createdAt || t.completedAt, '') }}</text
+                >
+              </view>
+              <text class="group-go app-link-chevron">查看</text>
+            </view>
           </view>
         </block>
       </block>
@@ -264,7 +298,8 @@ import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import type {
   OpenApiMerchantPrepGroupDto,
-  OpenApiMerchantPrepPreviewGroupDto
+  OpenApiMerchantPrepPreviewGroupDto,
+  OpenApiReplenishmentTaskDto
 } from '@aicabinet/shared-types';
 
 /** 待确认页内视图行：勾选态 + 确认量；合计按全柜在架商品算（已满行的库存也要计入） */
@@ -326,6 +361,8 @@ const prepRequestNos = new Map<string, string>();
 const prepSuccessFingerprints = new Map<string, string>();
 const pendingGroups = ref<PrepGroupView[]>([]);
 const generatedGroups = ref<OpenApiMerchantPrepGroupDto[]>([]);
+/** 最近备货任务（含已完成/已取消）：任务完成后不在「进行中」组里，靠它兜住「生成了在哪看」 */
+const recentTasks = ref<OpenApiReplenishmentTaskDto[]>([]);
 
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
 /** 筛选只作用于下方列表与提交范围；tab 上的柜数仍是全集 */
@@ -382,7 +419,31 @@ onShow(async () => {
 onPullDownRefresh(() => loadAll().finally(() => uni.stopPullDownRefresh()));
 
 async function loadAll() {
-  await Promise.all([loadPreview(), loadGenerated(), loadSkuImages()]);
+  await Promise.all([loadPreview(), loadGenerated(), loadSkuImages(), loadRecentTasks()]);
+}
+
+/** 最近备货记录：任务列表接口含已完成/已取消（最多取 6 条，按生成时间倒序） */
+async function loadRecentTasks() {
+  try {
+    const rows = (await merchantApi.replenishmentTasks()) || [];
+    const ts = (t: OpenApiReplenishmentTaskDto) => {
+      const ms = new Date(t.createdAt || t.completedAt || 0).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    recentTasks.value = rows
+      .slice()
+      .sort((a, b) => ts(b) - ts(a))
+      .slice(0, 6);
+  } catch {
+    recentTasks.value = [];
+  }
+}
+
+function taskStatusLabel(status?: string) {
+  if (status === 'COMPLETED') return '已完成';
+  if (status === 'CANCELLED') return '已取消';
+  if (status === 'IN_PROGRESS') return '进行中';
+  return '待开始';
 }
 
 /**

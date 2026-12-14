@@ -1,0 +1,233 @@
+package com.aicabinet.trade.service;
+
+import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
+import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
+import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
+import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
+import com.aicabinet.common.dto.MerchantPrepPreviewItemDto;
+import com.aicabinet.common.dto.ReplenishmentTaskDto;
+import com.aicabinet.trade.domain.DeviceInfo;
+import com.aicabinet.trade.domain.PrepOrder;
+import com.aicabinet.trade.domain.PrepOrderItem;
+import com.aicabinet.trade.mapper.DeviceInfoMapper;
+import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
+import com.aicabinet.trade.mapper.PrepOrderItemMapper;
+import com.aicabinet.trade.mapper.PrepOrderMapper;
+import com.aicabinet.trade.mapper.SkuCatalogMapper;
+import com.aicabinet.trade.support.MerchantPortalGuard;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class MerchantPrepOrderServiceTest {
+
+    @Mock PermissionService permissionService;
+    @Mock MerchantPortalGuard merchantPortalGuard;
+    @Mock MerchantScopeService merchantScopeService;
+    @Mock MerchantFeaturePackService merchantFeaturePackService;
+    @Mock PrepOrderMapper prepOrderMapper;
+    @Mock PrepOrderItemMapper prepOrderItemMapper;
+    @Mock DeviceInfoMapper deviceRepository;
+    @Mock SkuCatalogMapper skuCatalogMapper;
+    @Mock DeviceSkuInventoryMapper inventoryRepository;
+    @Mock MerchantReplenishmentService merchantReplenishmentService;
+    @Mock AdminAuditService auditService;
+
+    private MerchantPrepOrderService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new MerchantPrepOrderService(
+                permissionService, merchantPortalGuard, merchantScopeService, merchantFeaturePackService,
+                prepOrderMapper, prepOrderItemMapper, deviceRepository, skuCatalogMapper,
+                inventoryRepository, merchantReplenishmentService, auditService);
+    }
+
+    private DeviceInfo device(String id) {
+        DeviceInfo d = new DeviceInfo();
+        d.setDeviceId(id);
+        d.setDeviceName("将邑测试机");
+        d.setMerchantId("M-1");
+        return d;
+    }
+
+    @Test
+    void generate_whenNoDraft_insertsOrderAndItemsFromPreview() {
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(prepOrderMapper.selectList(any())).thenReturn(List.of());
+        when(merchantReplenishmentService.prepPreview(9L, true)).thenReturn(List.of(
+                new MerchantPrepPreviewGroupDto("EG-1", "将邑测试机", null, List.of(
+                        new MerchantPrepPreviewItemDto("100013", "雪碧", null, "罐", 24, 2, 4, 0, 3)))));
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+        org.mockito.Mockito.doAnswer(inv -> {
+            PrepOrder o = inv.getArgument(0);
+            o.setPrepOrderId(77L);
+            return 1;
+        }).when(prepOrderMapper).insert(any(PrepOrder.class));
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of());
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+
+        MerchantPrepOrderDetailDto out = service.generate(9L, "EG-1");
+
+        assertEquals(77L, out.prepOrderId());
+        assertEquals(PrepOrder.STATUS_DRAFT, out.status());
+        assertEquals("EG-1", out.deviceId());
+        verify(prepOrderItemMapper, times(1)).insert(any(PrepOrderItem.class));
+        verify(auditService).appendLog(eq(9L), eq("MERCHANT_PREP_ORDER_GENERATE"), anyString(),
+                eq("77"), anyString());
+    }
+
+    @Test
+    void generate_whenDraftExists_returnsExistingWithoutInserting() {
+        PrepOrder existing = new PrepOrder();
+        existing.setPrepOrderId(88L);
+        existing.setDeviceId("EG-1");
+        existing.setStatus(PrepOrder.STATUS_DRAFT);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(prepOrderMapper.selectList(any())).thenReturn(List.of(existing));
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+
+        MerchantPrepOrderDetailDto out = service.generate(9L, "EG-1");
+
+        assertEquals(88L, out.prepOrderId());
+        verify(prepOrderMapper, never()).insert(any(PrepOrder.class));
+        verify(merchantReplenishmentService, never()).prepPreview(any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void save_isFullReplacement_removesUnlistedAndClampsQty() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_DRAFT);
+        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        PrepOrderItem a = new PrepOrderItem();
+        a.setItemId(1L);
+        a.setPrepOrderId(77L);
+        a.setSkuId("100013");
+        a.setConfirmQty(3);
+        PrepOrderItem b = new PrepOrderItem();
+        b.setItemId(2L);
+        b.setPrepOrderId(77L);
+        b.setSkuId("100014");
+        b.setConfirmQty(2);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of(a, b));
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of());
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+
+        MerchantPrepOrderDetailDto out = service.save(9L, 77L, new MerchantPrepOrderSaveRequest(List.of(
+                new MerchantPrepOrderItemUpdate("100013", 1200, true))));
+
+        assertEquals(1000, a.getConfirmQty(), "确认值按上限钳到 1000，不能把 1200 原样落库");
+        assertEquals(true, a.isChecked());
+        verify(prepOrderItemMapper).updateById(a);
+        verify(prepOrderItemMapper).deleteById(2L);
+        assertEquals(77L, out.prepOrderId());
+    }
+
+    @Test
+    void save_whenLocked_rejects() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_LOCKED);
+        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.save(9L, 77L, new MerchantPrepOrderSaveRequest(List.of())));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void lock_createsReplenishmentTaskAndMarksLocked() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_DRAFT);
+        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        PrepOrderItem a = new PrepOrderItem();
+        a.setItemId(1L);
+        a.setPrepOrderId(77L);
+        a.setSkuId("100013");
+        a.setConfirmQty(3);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of(a));
+        when(merchantReplenishmentService.selfInitiateTask(eq(9L), any())).thenReturn(
+                new ReplenishmentTaskDto(9L, null, "EG-1", null, "PENDING", null,
+                        null, null, null, null, null, 5L, null, null, null, null, null, null, null));
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+        when(prepOrderMapper.update(any(), any(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class)))
+                .thenReturn(1);
+
+        MerchantPrepOrderDetailDto out = service.lock(9L, 77L);
+
+        assertEquals(PrepOrder.STATUS_LOCKED, out.status());
+        assertEquals(9L, out.taskId());
+        assertEquals(5L, out.outboundId());
+        verify(prepOrderMapper).update(any(),
+                any(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class));
+        verify(auditService).appendLog(eq(9L), eq("MERCHANT_PREP_ORDER_LOCK"), anyString(),
+                eq("77"), anyString());
+    }
+
+    @Test
+    void lock_whenAlreadyLocked_isIdempotent() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_LOCKED);
+        order.setTaskId(9L);
+        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+
+        service.lock(9L, 77L);
+
+        verify(merchantReplenishmentService, never()).selfInitiateTask(any(), any());
+        verify(prepOrderMapper, never()).updateById(any(PrepOrder.class));
+    }
+
+    @Test
+    void cancel_whenLocked_cancelsTaskThenMarksCancelled() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_LOCKED);
+        order.setTaskId(9L);
+        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(merchantReplenishmentService.cancelEmptyTask(9L, 9L)).thenReturn(
+                new ReplenishmentTaskDto(9L, null, "EG-1", null, "CANCELLED", null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null));
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+        when(prepOrderMapper.update(any(), any(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class)))
+                .thenReturn(1);
+
+        MerchantPrepOrderDetailDto out = service.cancel(9L, 77L);
+
+        assertEquals(PrepOrder.STATUS_CANCELLED, out.status());
+        verify(merchantReplenishmentService).cancelEmptyTask(9L, 9L);
+    }
+}

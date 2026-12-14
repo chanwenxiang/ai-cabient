@@ -11910,6 +11910,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/prep-orders/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["generatePrepOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/prep-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPrepOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/prep-orders/{prepOrderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPrepOrderDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/prep-orders/{prepOrderId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["savePrepOrderItems"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/prep-orders/{prepOrderId}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lockPrepOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/prep-orders/{prepOrderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelPrepOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -21803,6 +21899,101 @@ export interface components {
             size?: number;
             /** Format: int64 */
             total?: number;
+        };
+        MerchantPrepOrderDto: {
+            /** Format: int64 */
+            prepOrderId?: number;
+            deviceId?: string;
+            deviceName?: string;
+            status?: string;
+            /** Format: date-time */
+            generatedAt?: string;
+            /** Format: date-time */
+            lockedAt?: string;
+            /** Format: date-time */
+            cancelledAt?: string;
+            /** Format: int64 */
+            taskId?: number;
+            /** Format: int64 */
+            outboundId?: number;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: int32 */
+            suggestUnits?: number;
+            /** Format: int32 */
+            confirmUnits?: number;
+        };
+        MerchantPrepOrderItemDto: {
+            /** Format: int64 */
+            itemId?: number;
+            skuId?: string;
+            skuName?: string;
+            imageUrl?: string;
+            barcode?: string;
+            spec?: string;
+            unit?: string;
+            /** Format: int32 */
+            packQty?: number;
+            /** Format: int32 */
+            currentQty?: number;
+            /** Format: int32 */
+            lastRestockQty?: number;
+            /** Format: int32 */
+            capacity?: number;
+            /** Format: int32 */
+            suggestQty?: number;
+            /** Format: int32 */
+            confirmQty?: number;
+            checked?: boolean;
+        };
+        MerchantPrepOrderDetailDto: {
+            /** Format: int64 */
+            prepOrderId?: number;
+            deviceId?: string;
+            deviceName?: string;
+            deviceAddress?: string;
+            status?: string;
+            /** Format: date-time */
+            generatedAt?: string;
+            /** Format: date-time */
+            lockedAt?: string;
+            /** Format: date-time */
+            cancelledAt?: string;
+            /** Format: int64 */
+            taskId?: number;
+            /** Format: int64 */
+            outboundId?: number;
+            remark?: string;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: int32 */
+            suggestUnits?: number;
+            /** Format: int32 */
+            confirmUnits?: number;
+            /** Format: int32 */
+            uncheckedCount?: number;
+            items?: components["schemas"]["MerchantPrepOrderItemDto"][];
+        };
+        MerchantPrepOrderItemUpdate: {
+            skuId?: string;
+            /** Format: int32 */
+            confirmQty?: number;
+            checked?: boolean;
+        };
+        MerchantPrepOrderSaveRequest: {
+            items?: components["schemas"]["MerchantPrepOrderItemUpdate"][];
+        };
+        ApiResponseMerchantPrepOrderDetailDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantPrepOrderDetailDto"];
+        };
+        ApiResponseListMerchantPrepOrderDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantPrepOrderDto"][];
         };
     };
     responses: never;
@@ -41346,6 +41537,142 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
+    generatePrepOrder: {
+        parameters: {
+            query: {
+                deviceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
+                };
+            };
+        };
+    };
+    listPrepOrders: {
+        parameters: {
+            query?: {
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListMerchantPrepOrderDto"];
+                };
+            };
+        };
+    };
+    getPrepOrderDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prepOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
+                };
+            };
+        };
+    };
+    savePrepOrderItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prepOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantPrepOrderSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
+                };
+            };
+        };
+    };
+    lockPrepOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prepOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
+                };
+            };
+        };
+    };
+    cancelPrepOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prepOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
                 };
             };
         };

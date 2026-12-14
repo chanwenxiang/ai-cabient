@@ -194,6 +194,12 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/MachinePayeeBillService.java#voidBill": {
       "why": "§10#71 voidBill：findByIdForUpdateRaw 行锁内读改写（锁内互斥已保证无并发窗口），SETTLED 拒绝 + VOID 幂等在锁内判断；CAS 化收益低，登记为安全形态"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPrepOrderService.java#lock": {
+      "why": "库存/状态纪律 6：lock 用 UpdateWrapper 条件写（WHERE prep_order_id=? AND status=DRAFT），0 行=并发已锁定，幂等返回现状；不再 updateById 整行覆盖"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPrepOrderService.java#cancel": {
+      "why": "库存/状态纪律 6：cancel 用 UpdateWrapper 条件写（WHERE status IN DRAFT,LOCKED），0 行=并发已撤销，幂等返回；取消任务先于 CAS，clientRequestNo 保幂等"
     }
   }
 }
