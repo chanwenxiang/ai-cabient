@@ -1176,13 +1176,12 @@ function goHelp() {
   display: flex;
   gap: var(--gap-sm);
 }
-/* 🔴 2026-12-14 CB-103 支付宝端修正：并排规则写在页面级包裹层 .footer-cell 上
-   （`.footer-sub .app-btn` 够不到子组件根节点，支付宝端静默失效）；
-   min-width 写 88rpx 而非 0：触控棘轮要可证热区（判据只认显式 rpx / 满宽）。 */
+/* 🔴 2026-12-14 二次修正（同订单详情）：包裹层不能 display:flex —— 加了之后 app-button
+   宿主成 flex item、按内容收缩，宿主内 `.app-btn--block { width:100% }` 只剩内容宽度，
+   两列看起来宽窄不一。去掉后宿主块级撑满格子（写法同 notify 的 .bind-action）。 */
 .footer-cell {
   flex: 1 1 0;
   min-width: 88rpx;
-  display: flex;
 }
 .secondary-actions {
   display: flex;

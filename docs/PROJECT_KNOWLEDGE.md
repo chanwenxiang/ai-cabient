@@ -709,7 +709,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ **账单页顺序与筛选**：按日明细改**最近日期在前**（接口升序，展示层倒排，不原地 sort 以免污染接口缓存对象）；「月份 / 设备」两个 picker 各 `flex:1 1 0` + `min-width:0` 平分一行，设备名过长省略号截断。
 - ✅ **零销售额日深链**：后端只返回「有交易」的日子，`DAILY_INCOME` 却常常正是零元日 ⇒ 进去既无卡可滚也无卡可描边。现按日明细上方明说「YYYY-MM-DD 无交易明细（该日销售额为 0）」。
 - ✅ **`error-state` 组件根因修复（三端共用）**：横向 padding 原为 0，满宽「重试」按钮顶到屏幕两边，首页/待办/柜机错误态被用户判为「样式不对」；改 `padding: 48rpx var(--page-gutter) var(--gap-md)`，compact 分支同步，调用方不必再自己包一层。
-- ✅ **消费者端次要入口两列**：订单详情 / 账单结果的次要按钮改页面级包裹层（`.action-cell` / `.footer-cell`）承接 flex——组件根节点吃不到页面样式（lessons #288）；微信端奇数末项 `flex-grow:0` + auto margin 居中，支付宝端实测三格 179/179/180 居中。
+- ✅ **消费者端次要入口两列（含二次修正）**：订单详情 / 账单结果的次要按钮改页面级包裹层（`.action-cell` / `.footer-cell`）承接 flex——组件根节点吃不到页面样式（lessons #288）。**首版给包裹层写了 `display:flex`，反而让 app-button 宿主按内容收缩，三格 180 而按钮只有 105/139/105（用户回「还是没修」）；去掉 display:flex 后实测按钮 180/180/180 等宽、第三格居中**，账单结果两格 179/179（lessons #537）。
 - ✅ **门禁与产物**：mp 死兜底 471→470、触控不可验 259→258（脚本基线与 `.test` 断言同批锁回）；全量 **248 门禁 0 失败**；三端 release 重建并各自过 `check-mp-release-bundle`（merchant mp-weixin / consumer mp-weixin / consumer mp-alipay）。
 - ⚠️ **商家端错误态未做真实页复拍**：需人为制造请求失败才能触发，本次只做组件级实测（`.error-state` 宽 358、left=16），页面级留待下次联调。
 
