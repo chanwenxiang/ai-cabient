@@ -150,6 +150,9 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/RiskAutoDispositionService.java#tryAutoAckWarn": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderFinalizeService.java#downgradePaidAfterChargeFailure": {
+      "why": "2026-12-14 MA-646：落库写已是条件 CAS（UPDATE ... SET status='PENDING' WHERE order_id=? AND status='PAID'，0 行即放弃），本门禁类级启发式只看 setStatus/update 共现、看不见 WHERE 谓词；方法内剩下的 setStatus 是**内存对象**同步（调用方可能继续用它组装响应），不是落库写"
+    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementPayeeService.java#update": {
       "why": "2026-11-29 新增：@Transactional 内 findByIdForUpdate 锁内重写档案状态，账户启停随同事务提交"
     },
