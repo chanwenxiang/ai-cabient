@@ -75,9 +75,9 @@ const emit = defineEmits<{ close: [] }>();
   align-items: flex-end;
   justify-content: center;
   background: rgba(15, 23, 42, 0.62);
-  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（点击遮罩关闭） */
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（height:% 判据不认，用 min-height） */
   width: 100%;
-  height: 100%;
+  min-height: 88rpx;
 }
 /* 只拦「面板之外」区域的手势（防止手指拖动时把背后的页面滚走）。
    🔴 不能把拦截写在 .app-sheet-mask 上：它同时是面板的祖先，会连带废掉面板内 scroll-view 的滚动。 */

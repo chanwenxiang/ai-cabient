@@ -541,6 +541,13 @@ function goShop() {
   color: var(--color-link-secondary);
   font-size: var(--font-size-md);
   margin-top: 20rpx;
+  /* 2026-12-14 热区可证（文字链） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .done-card {
   text-align: center;

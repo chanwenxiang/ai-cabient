@@ -200,6 +200,10 @@ function goPoints() {
   gap: var(--gap-xs);
   padding: 26rpx 28rpx;
   border-radius: var(--radius-card);
+  /* 2026-12-14 热区可证（积分余额条可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   color: var(--text-primary);
   background: #ffffff;
   border: none;

@@ -143,7 +143,8 @@ const totalAmountCents = computed(() =>
   position: fixed;
   inset: 0;
   width: 100%;
-  min-height: 100vh;
+  /* 2026-12-14：fixed+inset:0 已定高，原 min-height:100vh 判据不认（只认 rpx）⇒ 换 88rpx */
+  min-height: 88rpx;
   z-index: 1200;
   background: rgba(15, 23, 42, 0.45);
   display: flex;

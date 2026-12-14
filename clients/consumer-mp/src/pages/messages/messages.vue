@@ -541,6 +541,10 @@ function formatTime(t?: string) {
   border-radius: 0;
   background: #ffffff;
   box-shadow: none;
+  /* 2026-12-14 热区可证（整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .msg-card.unread {
   border-left: 6rpx solid var(--brand);

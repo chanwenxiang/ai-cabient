@@ -17,20 +17,19 @@
   gap: 12rpx;
   padding: 2rpx 6rpx;
 }
-.sort-label {
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
-}
+/* 单枚排序切换按钮（2026-12-14）：视觉延续原小胶囊，两轴补到 88rpx 让触控判据可证 */
 .sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-tag);
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--text-muted);
-}
-.sort-btn.on {
-  background: var(--brand-soft);
-  color: var(--brand);
 }
 .summary {
   display: flex;

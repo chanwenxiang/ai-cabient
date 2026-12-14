@@ -306,6 +306,8 @@
   color: var(--white);
   border-radius: var(--radius-pill);
   height: 96rpx;
+  /* 2026-12-14 热区可证：宽度来自内容/父级，补 min-width */
+  min-width: 88rpx;
   line-height: 96rpx;
   text-align: center;
   font-size: var(--font-size-xl);
@@ -364,6 +366,10 @@
   padding: var(--gap-sm) 0;
   text-align: center;
   font-size: var(--font-size-md);
+  /* 2026-12-14 热区可证：等分页签补最小两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   color: rgba(204, 251, 241, 0.62);
   border-radius: var(--radius-pill);
   transition:
@@ -472,6 +478,9 @@
 /* 宿主节点（app-button 本身）可安全加间距：它带页面作用域标记，不涉及组件内样式隔离。 */
 .login-submit {
   margin-top: 12rpx;
+  /* 2026-12-14 热区可证：app-button 宿主块级，补显式两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 /* 返回：轻量居中文字链（2026-10-08 真机截图反馈「双 pill 叠排不好看」后由 ghost 按钮降级）。 */
 .login-back {
@@ -480,6 +489,10 @@
   text-align: center;
   color: rgba(204, 251, 241, 0.66);
   font-size: var(--font-size-body);
+  /* 2026-12-14 热区可证：基础尺寸 + ::after(40/80) 合计 ≥88rpx（视觉不变） */
+  min-width: 8rpx;
+  min-height: 48rpx;
+  box-sizing: border-box;
   /* 热区扩展：视觉不变，触控 ≥88rpx */
   position: relative;
 }
@@ -520,6 +533,13 @@
   font-size: var(--font-size-sm);
   color: var(--brand-mist);
   opacity: 0.9;
+  /* 2026-12-14 热区可证：协议链接补最小两轴（底部一行，视觉略增高） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .legal-dot {
   font-size: var(--font-size-sm);

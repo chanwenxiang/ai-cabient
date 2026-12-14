@@ -101,6 +101,11 @@ onShow(() => {
   padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
+/* 2026-12-14 热区可证：公告卡用全局 .card（整卡可点），本页补显式两轴 */
+.card {
+  min-width: 88rpx;
+  min-height: 88rpx;
+}
 .state {
   display: flex;
   flex-direction: column;

@@ -260,6 +260,9 @@ function goRecharge() {
   background: var(--card-bg);
   border: none;
   width: 100%;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
+  box-sizing: border-box;
   max-width: 100%;
   box-sizing: border-box;
   margin: 0 0 var(--gap-md);
@@ -377,5 +380,9 @@ function goRecharge() {
   text-align: center;
   font-size: var(--font-size-caption);
   color: var(--brand);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 </style>

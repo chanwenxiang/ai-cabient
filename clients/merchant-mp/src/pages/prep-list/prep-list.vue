@@ -140,22 +140,17 @@
         <view v-if="generatedLoading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
         <block v-else>
           <view v-if="generatedGroups.length" class="sort-bar">
-            <text class="sort-label">生成时间</text>
+            <!-- 2026-12-14 用户拍板：两枚「最新在前 / 最早在前」合成一枚，点按切换 -->
             <view
               role="button"
-              aria-label="最新在前"
+              :aria-label="
+                generatedSort === 'desc'
+                  ? '当前最新在前，点按改为最早在前'
+                  : '当前最早在前，点按改为最新在前'
+              "
               class="sort-btn"
-              :class="{ on: generatedSort === 'desc' }"
-              @click="generatedSort = 'desc'"
-              >最新在前</view
-            >
-            <view
-              role="button"
-              aria-label="最早在前"
-              class="sort-btn"
-              :class="{ on: generatedSort === 'asc' }"
-              @click="generatedSort = 'asc'"
-              >最早在前</view
+              @click="toggleGeneratedSort"
+              >排序：{{ generatedSort === 'desc' ? '最新在前' : '最早在前' }} ⇅</view
             >
           </view>
           <view v-for="group in visibleGeneratedGroups" :key="group.deviceId" class="card">
@@ -274,6 +269,11 @@ const permUnknown = ref(false);
 const tab = ref<'pending' | 'generated'>('pending');
 const keyword = ref('');
 const generatedSort = ref<'desc' | 'asc'>('desc');
+
+/** 2026-12-14：排序两枚小按钮合成一枚 ⇅ 切换（desc ⇄ asc） */
+function toggleGeneratedSort() {
+  generatedSort.value = generatedSort.value === 'desc' ? 'asc' : 'desc';
+}
 
 const previewLoading = ref(true);
 const generatedLoading = ref(true);

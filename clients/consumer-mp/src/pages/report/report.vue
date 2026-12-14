@@ -291,6 +291,12 @@ function onSubmit() {
 .issue-chip {
   flex: 1 1 calc(25% - 6rpx);
   min-width: 88rpx;
+  /* 2026-12-14 热区可证：四等分类型胶囊补最小高度 */
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   text-align: center;
   padding: 14rpx 0;
   border-radius: var(--radius-card);
@@ -349,6 +355,10 @@ function onSubmit() {
   font-size: var(--font-size-caption);
   color: var(--brand);
   font-weight: 600;
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .btn-hover {
   opacity: 0.85;

@@ -664,6 +664,9 @@ export default {
   display: inline-block;
   /* 2026-12-09 触控棘轮：可点元素须有显式热区（原先靠 padding 撑、判据量不出） */
   min-height: 88rpx;
+  /* 2026-12-14 热区可证：补 min-width */
+  min-width: 88rpx;
+  box-sizing: border-box;
   line-height: 88rpx;
   margin: 0 auto;
   text-align: center;
@@ -765,6 +768,9 @@ export default {
   align-items: center;
   justify-content: center;
   min-height: 88rpx;
+  /* 2026-12-14 热区可证：宽度来自内容 + padding，补 min-width */
+  min-width: 88rpx;
+  box-sizing: border-box;
   padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   color: var(--white);
@@ -816,6 +822,8 @@ export default {
   inset: 0;
   width: 100%;
   height: 100%;
+  /* 2026-12-14 热区可证：height:% 判据不认，补 min-height */
+  min-height: 88rpx;
   z-index: 8;
   display: flex;
   align-items: flex-end;
@@ -834,6 +842,8 @@ export default {
   align-items: center;
   width: 100%;
   height: 100%;
+  /* 2026-12-14 热区可证：height:% 判据不认，补 min-height */
+  min-height: 88rpx;
 }
 .landing-sheet {
   width: 100%;

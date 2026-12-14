@@ -1195,6 +1195,13 @@ function goHelp() {
   font-size: var(--font-size-body);
   color: var(--text-muted);
   padding: var(--gap-xs);
+  /* 2026-12-14 热区可证：底部分支链接补最小两轴 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .secondary-link.warn {
   color: var(--warning);
@@ -1342,11 +1349,16 @@ function goHelp() {
   background: rgba(17, 24, 39, 0.55);
   padding: 60rpx 48rpx;
   box-sizing: border-box;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴 */
+  width: 100%;
+  min-height: 88rpx;
 }
 .promo-popup-card {
   position: relative;
   width: 100%;
   max-width: 640rpx;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--card-bg);
@@ -1354,6 +1366,8 @@ function goHelp() {
 .promo-popup-img {
   display: block;
   width: 100%;
+  /* 2026-12-14 热区可证（图片高度由宽高比撑开，补下限） */
+  min-height: 88rpx;
 }
 .promo-popup-close {
   position: absolute;

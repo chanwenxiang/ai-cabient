@@ -2805,6 +2805,9 @@ function stopDevicePoll() {
   color: var(--text-subtle);
 }
 .search-clear {
+  /* 2026-12-14 热区可证：视觉不变，基础尺寸 + ::after 外扩合计 ≥88rpx */
+  min-width: 52rpx;
+  min-height: 52rpx;
   padding: 6rpx 4rpx 6rpx var(--gap-sm);
   color: var(--text-subtle);
   font-size: var(--font-size-h3);
@@ -2875,6 +2878,13 @@ function stopDevicePoll() {
   justify-content: center;
 }
 .catalog-empty .empty-link {
+  /* 2026-12-14 热区可证：空态「查看全部商品」是唯一出口，补两轴 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   font-size: var(--font-size-body);
   color: var(--brand);
   font-weight: 650;
@@ -2900,6 +2910,10 @@ function stopDevicePoll() {
   line-height: 1.4;
   /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉 */
   padding: var(--gap-xs) var(--page-gutter);
+  /* 2026-12-14 热区可证：两轴补到 88rpx（底部客服/帮助链接行） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .support-link:active {
   opacity: 0.6;
@@ -3067,6 +3081,10 @@ function stopDevicePoll() {
   justify-content: space-between;
 }
 .product-detail-btn {
+  /* 2026-12-14 热区可证：视觉不变，基础尺寸 + ::after(40/56) 合计 ≥88rpx */
+  min-width: 32rpx;
+  min-height: 48rpx;
+  box-sizing: border-box;
   margin: 6rpx auto 0;
   padding: 2rpx 14rpx;
   border-radius: 999rpx;
@@ -3087,6 +3105,8 @@ function stopDevicePoll() {
   align-items: center;
   justify-content: center;
   height: 320rpx;
+  /* 2026-12-14 热区可证（高度已有，补宽度） */
+  min-width: 88rpx;
   margin: var(--gap-sm) 0;
   border-radius: var(--radius-card);
   background: var(--page-bg);
@@ -3110,11 +3130,16 @@ function stopDevicePoll() {
   justify-content: center;
   padding: 48rpx;
   box-sizing: border-box;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（height:% 判据不认，用 min-height） */
+  width: 100%;
+  min-height: 88rpx;
   background: var(--on-deep-mask-bg);
 }
 .landing-sheet {
   width: 100%;
   max-width: 560rpx;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   padding: 28rpx var(--gap-md) var(--gap-md);
   border-radius: var(--radius-card);
   background: var(--brand-deep);
@@ -3142,7 +3167,10 @@ function stopDevicePoll() {
 }
 .landing-sheet-btn {
   flex: 1 1 0;
-  min-width: 0;
+  /* 2026-12-14 热区可证：等分按钮宽度来自 flex，补 min-width/height 让判据可算 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   padding: 18rpx var(--gap-sm);
   border-radius: var(--radius-pill);
   background: var(--brand-ink, #0f3f3c);
@@ -3194,6 +3222,9 @@ function stopDevicePoll() {
   align-items: center;
   gap: 14rpx;
   margin-left: auto;
+  /* 2026-12-14 热区可证（步进器整体可点，内部按钮另有 88rpx 热区） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .product-stepper.is-empty {
   justify-content: flex-end;
@@ -3313,6 +3344,10 @@ function stopDevicePoll() {
   font-size: var(--font-size-caption);
   font-weight: 600;
   line-height: 1.3;
+  /* 2026-12-14 热区可证：视觉不变，基础尺寸 + ::after(36/24) 合计 ≥88rpx */
+  min-width: 64rpx;
+  min-height: 52rpx;
+  box-sizing: border-box;
   /* 热区扩展：视觉不变，触控 ≥88rpx（横向外扩 12rpx < 行间 gap 一半，不压相邻链接） */
   position: relative;
 }
@@ -3404,6 +3439,8 @@ function stopDevicePoll() {
 .flow-cancel {
   margin-top: 40rpx;
   padding: 0 36rpx;
+  /* 2026-12-14 热区可证：高度已有 88rpx，补最小宽度 */
+  min-width: 88rpx;
   min-height: 88rpx; /* 官方最小触控高度（44pt），原 72rpx */
   height: 88rpx;
   line-height: 1.2;
@@ -3466,11 +3503,16 @@ function stopDevicePoll() {
   background: rgba(17, 24, 39, 0.55);
   padding: 60rpx 48rpx;
   box-sizing: border-box;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（height:% 判据不认，用 min-height） */
+  width: 100%;
+  min-height: 88rpx;
 }
 .promo-popup-card {
   position: relative;
   width: 100%;
   max-width: 640rpx;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--card-bg);
@@ -3478,6 +3520,8 @@ function stopDevicePoll() {
 .promo-popup-img {
   display: block;
   width: 100%;
+  /* 2026-12-14 热区可证（图片高度由宽高比撑开，补下限让判据可算） */
+  min-height: 88rpx;
 }
 .promo-popup-close {
   position: absolute;

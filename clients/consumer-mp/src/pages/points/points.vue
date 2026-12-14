@@ -301,6 +301,13 @@ function goRedeem() {
 .card-link {
   font-size: var(--font-size-caption);
   color: var(--brand);
+  /* 2026-12-14 热区可证（卡内文字链） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .log-row {
   display: flex;

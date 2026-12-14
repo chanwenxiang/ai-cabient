@@ -390,6 +390,8 @@ function remainText(end?: string) {
 .banner-card {
   width: 100%;
   height: 100%;
+  /* 2026-12-14 热区可证：height:% 判据不认，补 min-height */
+  min-height: 88rpx;
   margin: 0;
   padding: 36rpx 28rpx;
   border-radius: var(--radius-card);
@@ -488,6 +490,9 @@ function remainText(end?: string) {
   background: var(--card-bg);
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
   box-sizing: border-box;
+  /* 2026-12-14 热区可证（整条可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
   width: 100%;
   max-width: 100%;
 }
@@ -527,6 +532,10 @@ function remainText(end?: string) {
   border-radius: var(--radius-card);
   background: var(--card-bg);
   box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.04);
+  /* 2026-12-14 热区可证（整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .campaign-badge {
   display: inline-flex;

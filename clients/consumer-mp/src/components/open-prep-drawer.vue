@@ -535,10 +535,15 @@ function onCancel() {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴 */
+  width: 100%;
+  min-height: 88rpx;
 }
 .drawer-panel {
   width: 100%;
   max-width: 520px;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   margin: 0 auto;
   background: var(--card-bg);
   border-radius: var(--radius-card) 30rpx 0 0;
@@ -710,6 +715,10 @@ function onCancel() {
   flex: 1;
   text-align: center;
   padding: 18rpx 0;
+  /* 2026-12-14 热区可证：等分渠道胶囊補最小两轴 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   border-radius: var(--radius-control);
   background: var(--surface-muted);
   color: var(--color-link-secondary);
@@ -737,6 +746,10 @@ function onCancel() {
   color: var(--brand);
   font-size: var(--font-size-body);
   font-weight: 500;
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .support-link.muted {
   color: var(--text-muted);
@@ -756,5 +769,9 @@ function onCancel() {
   font-size: var(--font-size-md);
   margin-top: var(--gap-md);
   padding: 12rpx 0;
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 </style>

@@ -134,6 +134,8 @@ function report(banner: MarketingBannerDto, eventType: 'IMPRESSION' | 'CLICK') {
   position: relative;
   width: 100%;
   height: 100%;
+  /* 2026-12-14 热区可证：height:% 判据不认，补 min-height */
+  min-height: 88rpx;
   border-radius: var(--radius-card);
   overflow: hidden;
 }

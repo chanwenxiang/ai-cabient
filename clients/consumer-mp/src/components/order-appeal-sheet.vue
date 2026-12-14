@@ -168,6 +168,9 @@ function onReasonInput(e: unknown) {
   background: rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: flex-end;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴 */
+  width: 100%;
+  min-height: 88rpx;
 }
 .order-appeal-mask.surface-order-detail {
   z-index: 100;
@@ -177,6 +180,8 @@ function onReasonInput(e: unknown) {
 }
 .order-appeal-panel {
   width: 100%;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   max-height: 90vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -225,6 +230,11 @@ function onReasonInput(e: unknown) {
 .reason-chip {
   flex: 1 1 calc(50% - 4rpx);
   min-width: 88rpx;
+  /* 2026-12-14 热区可证：胶囊实际高度 ~50rpx，补到 88rpx（两列布局不受影响） */
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   /* 🔴 必须 border-box：默认 content-box 时 basis 不含 1rpx 边框，两格实测 179×2+8 > 362
      ⇒ 每行只放得下一个，再被 flex-grow 拉成整行（2026-12-14 实测 6 个胶囊各 362 宽） */
   box-sizing: border-box;
@@ -263,6 +273,13 @@ function onReasonInput(e: unknown) {
   color: var(--text-subtle);
   font-size: var(--font-size-caption);
   padding: 4rpx 12rpx;
+  /* 2026-12-14 热区可证（清除按钮） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .order-appeal-input {
   width: 100%;
@@ -395,6 +412,10 @@ function onReasonInput(e: unknown) {
   text-align: center;
   color: var(--text-subtle);
   font-size: var(--font-size-md);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .order-appeal-cancel.surface-order-detail {
   margin-top: 20rpx;

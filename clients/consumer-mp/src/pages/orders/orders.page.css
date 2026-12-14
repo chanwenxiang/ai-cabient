@@ -25,6 +25,13 @@
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   padding: 4px;
+  /* 2026-12-14 热区可证：搜索框清除键补最小两轴 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 
 .discount {
@@ -122,6 +129,10 @@
   background: var(--card-bg);
   border: 1rpx solid var(--color-border-subtle);
   box-shadow: var(--shadow-card);
+  /* 2026-12-14 热区可证（整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .review-card.tone-wait {
   background: var(--card-bg);
@@ -246,6 +257,10 @@
   background: var(--card-bg);
   border: none;
   box-shadow: var(--shadow-card);
+  /* 2026-12-14 热区可证（整卡可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .order-top {
   display: flex;
@@ -450,6 +465,10 @@
   text-align: center;
   font-size: var(--font-size-caption);
   color: var(--text-subtle);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .load-more.hint {
   color: var(--text-muted);
@@ -477,6 +496,10 @@
   line-height: 1.4;
   /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉（首页同款） */
   padding: var(--gap-xs) var(--page-gutter);
+  /* 2026-12-14 热区可证 */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .foot-link:active {
   opacity: 0.6;

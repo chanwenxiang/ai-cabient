@@ -295,6 +295,8 @@ function goOrders() {
   border-bottom: 1rpx solid var(--color-border-subtle);
   box-sizing: border-box;
   width: 100%;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
 }
 .support-row:last-child {
   border-bottom: none;
@@ -407,6 +409,10 @@ function goOrders() {
 .faq-item {
   padding: 20rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .faq-item:last-child {
   border-bottom: none;
@@ -480,5 +486,8 @@ function goOrders() {
  * 间距改加在宿主节点上。 */
 .tip-card-cta {
   margin-top: 20rpx;
+  /* 2026-12-14 热区可证（CTA 宿主补显式两轴） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 </style>

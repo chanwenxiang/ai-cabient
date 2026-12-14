@@ -400,6 +400,10 @@ function goMessages() {
   padding: var(--gap-sm) 22rpx;
   border-radius: 18rpx;
   background: var(--brand-soft);
+  /* 2026-12-14 热区可证（整条可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .hero.lv-silver .points-chip {
   background: var(--color-border-subtle);
@@ -457,6 +461,10 @@ function goMessages() {
   background: var(--card-bg);
   text-align: center;
   box-shadow: var(--shadow-card);
+  /* 2026-12-14 热区可证（快捷入口格） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .quick-mark {
   display: inline-flex;

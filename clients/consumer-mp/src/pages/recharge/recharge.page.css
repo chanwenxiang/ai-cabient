@@ -155,6 +155,10 @@
   padding: 30rpx 20rpx;
   text-align: center;
   border: 2rpx solid var(--card-border);
+  /* 2026-12-14 热区可证（金额卡整块可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .amount-card.selected {
   border-color: var(--brand);
@@ -222,6 +226,9 @@
  */
 .mock-recharge {
   opacity: 0.82;
+  /* 2026-12-14 热区可证（模拟充值按钮） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 /*
  * 「返回我的」上移后成为按钮组第一个（2026-10-08），
@@ -328,6 +335,13 @@
 .cleanup {
   font-size: var(--font-size-caption);
   color: var(--color-link-secondary);
+  /* 2026-12-14 热区可证（文字链） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .empty {
   text-align: center;
@@ -405,6 +419,13 @@
 .cancel-link {
   font-size: var(--font-size-sm);
   color: var(--color-link-secondary);
+  /* 2026-12-14 热区可证（文字链） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .note {
   text-align: center;

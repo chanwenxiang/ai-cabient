@@ -824,6 +824,9 @@ function previewEvidence(img: FileAttachmentDto) {
   align-items: center;
   justify-content: center;
   min-height: 88rpx;
+  /* 2026-12-14 热区可证：补最小宽度 */
+  min-width: 88rpx;
+  box-sizing: border-box;
   padding: 12rpx 0 var(--gap-xs);
   font-size: var(--font-size-body);
   color: var(--color-link);

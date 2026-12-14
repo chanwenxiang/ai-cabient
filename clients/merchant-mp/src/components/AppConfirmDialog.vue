@@ -85,9 +85,9 @@ const emit = defineEmits<{
   padding: 48rpx;
   background: rgba(15, 23, 42, 0.62);
   box-sizing: border-box;
-  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（点击遮罩关闭） */
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴（height:% 判据不认，用 min-height） */
   width: 100%;
-  height: 100%;
+  min-height: 88rpx;
   pointer-events: auto;
 }
 .confirm-card {

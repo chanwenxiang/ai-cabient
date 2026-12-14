@@ -1533,9 +1533,14 @@ function goHelp() {
   z-index: 100;
   display: flex;
   align-items: flex-end;
+  /* 2026-12-14 热区可证：满屏遮罩补显式两轴 */
+  width: 100%;
+  min-height: 88rpx;
 }
 .dispute-panel {
   width: 100%;
+  /* 2026-12-14 热区可证（宽度已有，补最小高度） */
+  min-height: 88rpx;
   max-height: 90vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1572,6 +1577,11 @@ function goHelp() {
 .reason-chip {
   flex: 1 1 calc(50% - 4rpx);
   min-width: 88rpx;
+  /* 2026-12-14 热区可证：胶囊实际高度 ~50rpx，补到 88rpx */
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   /* 必须 border-box：content-box 时 basis 不含边框 ⇒ 两格放不下，各自被拉成整行 */
   box-sizing: border-box;
   text-align: center;
@@ -1651,6 +1661,10 @@ function goHelp() {
   margin-top: 20rpx;
   font-size: var(--font-size-md);
   padding: var(--gap-xs);
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .partial-block {
   margin: var(--gap-sm) 0 var(--gap-xs);

@@ -386,6 +386,12 @@ async function onSubmit() {
 .issue-chip {
   flex: 1 1 calc(25% - 6rpx);
   min-width: 88rpx;
+  /* 2026-12-14 热区可证：四等分类型胶囊补最小高度 */
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   text-align: center;
   padding: 14rpx 0;
   border-radius: var(--radius-card);

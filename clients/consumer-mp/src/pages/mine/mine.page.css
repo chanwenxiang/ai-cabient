@@ -12,6 +12,9 @@
   padding: var(--gap-lg);
   background: #ffffff;
   box-sizing: border-box;
+  /* 2026-12-14 热区可证（整块可点，实际高度远超 88rpx） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .avatar {
   width: 128rpx;
@@ -76,6 +79,10 @@
 }
 .wallet-row {
   margin-top: 0;
+  /* 2026-12-14 热区可证（整行可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .wallet-amt {
   flex-shrink: 0;
@@ -98,6 +105,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* 2026-12-14 热区可证（整条可点） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .setup-title {
   font-size: var(--font-size-md);
@@ -159,6 +170,19 @@
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   text-decoration: underline;
+  /* 2026-12-14 热区可证：小字链接视觉不变，纵向用伪元素扩到 88rpx */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 44rpx;
+  box-sizing: border-box;
+}
+.pay-pref-unsign::after {
+  content: '';
+  position: absolute;
+  inset: -22rpx 0;
 }
 .pay-pref-unsign.busy {
   opacity: 0.5;
@@ -182,6 +206,8 @@
   align-items: center;
   justify-content: center;
   min-height: 88rpx;
+  /* 2026-12-14 热区可证：宽度来自 flex，补 min-width */
+  min-width: 88rpx;
   box-sizing: border-box;
   gap: 6rpx;
 }
@@ -227,6 +253,10 @@
   border-bottom: 1rpx solid var(--color-border-subtle);
   border-radius: 0;
   box-shadow: none;
+  /* 2026-12-14 热区可证（整行可点；高度已由 padding+内容撑开） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
