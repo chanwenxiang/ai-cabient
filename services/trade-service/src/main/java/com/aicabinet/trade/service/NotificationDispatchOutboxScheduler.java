@@ -1,9 +1,17 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.NotificationDispatchMessage;
+import com.aicabinet.trade.domain.NotificationDispatchOutbox;
+import com.aicabinet.trade.mapper.NotificationDispatchOutboxMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 @Service
 public class NotificationDispatchOutboxScheduler {
@@ -11,13 +19,31 @@ public class NotificationDispatchOutboxScheduler {
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatchOutboxScheduler.class);
     private static final String TASK_KEY = "notification-outbox-retry";
 
+    /**
+     * DEAD 兜底的报告窗口（分钟）：只把「刚刚死亡」的行报成运营待办。
+     *
+     * <p>为什么用时间窗口而不是「已报过」标记列：DEAD 是终态、只由 {@code markDead} 写入一次
+     * 且同时刷新 {@code updated_at}，所以「15 分钟内新死」= 本批新事件；运营关掉待办后不会被
+     * 下一轮重新点火。若将来需要严格的「一行一次」，应加 {@code dead_alerted_at} 列（要迁移）。
+     */
+    private static final int DEAD_ALERT_WINDOW_MINUTES = 15;
+
     private final NotificationDispatchOutboxService outboxService;
     private final ScheduledTaskService taskService;
+    private final NotificationDispatchOutboxMapper outboxRepository;
+    private final ObjectMapper objectMapper;
+    private final OpsExceptionService opsExceptionService;
 
     public NotificationDispatchOutboxScheduler(NotificationDispatchOutboxService outboxService,
-                                               ScheduledTaskService taskService) {
+                                               ScheduledTaskService taskService,
+                                               NotificationDispatchOutboxMapper outboxRepository,
+                                               ObjectMapper objectMapper,
+                                               OpsExceptionService opsExceptionService) {
         this.outboxService = outboxService;
         this.taskService = taskService;
+        this.outboxRepository = outboxRepository;
+        this.objectMapper = objectMapper;
+        this.opsExceptionService = opsExceptionService;
     }
 
     @Scheduled(fixedDelayString = "${aicabinet.notify.outbox-retry-delay-ms:60000}")
@@ -31,6 +57,10 @@ public class NotificationDispatchOutboxScheduler {
         try {
             int sent = outboxService.dispatchDue();
             summary = sent == 0 ? "通知重试队列无待办" : "通知重试队列发送 " + sent + " 条";
+            int deadReported = reportNewlyDead();
+            if (deadReported > 0) {
+                summary = summary + "；DEAD 转运营待办 " + deadReported + " 条";
+            }
         } catch (Exception e) {
             failed = true;
             taskService.finish(TASK_KEY, "FAILED", e.getMessage(), start);
@@ -39,6 +69,68 @@ public class NotificationDispatchOutboxScheduler {
             if (!failed) {
                 taskService.finish(TASK_KEY, "SUCCESS", summary, start);
             }
+        }
+    }
+
+    /**
+     * DEAD 兜底（2026-12-14）：重试到上限的通知此前只 {@code log.error} 一行就沉底——
+     * 既没有站内兜底，也没有运营待办/告警，账面上"处理过了"。
+     *
+     * <p>生产实证（outbox id=25）：支付宝新号没有手机号 ⇒ 短信渠道必然不可达 ⇒ 9 次重试后
+     * DEAD，一笔 ¥3 催缴静默失败、无人知道。这不是偶发：只要用户无手机号就会重现，
+     * 而按"两端都要上线"的口径这类用户只会变多。
+     *
+     * <p>这里把「刚转 DEAD」的行落成运营异常卡点（{@code ops_exception}，异常台可见、带 SLA），
+     * 让催收/客服有人工入口。重复上报由 {@code OpsExceptionService} 按
+     * {@code type:dedupScope} 的 OPEN 卡去重；本方法自身异常只记日志，不影响调度任务的成败判定。
+     *
+     * @return 本次新报出的条数
+     */
+    private int reportNewlyDead() {
+        int reported = 0;
+        List<NotificationDispatchOutbox> dead;
+        try {
+            Instant since = Instant.now().minus(DEAD_ALERT_WINDOW_MINUTES, ChronoUnit.MINUTES);
+            dead = outboxRepository.findDeadSince(since);
+        } catch (Exception e) {
+            log.warn("notification outbox DEAD sweep query failed", e);
+            return 0;
+        }
+        for (NotificationDispatchOutbox row : dead) {
+            try {
+                NotificationDispatchMessage message = readMessage(row);
+                // 🔴 refs 只带 userId：ops_exception 的 order_id/session_id/device_id 都有真实
+                // 外键，而 payload 的 bizId 在不同模板下可能是提现单/争议单等非本表主键，
+                // 直接借位会 FK 违例（V215/V217）。订单号放 detail 文本里够运营定位。
+                Long userId = message == null ? null : message.userId();
+                String template = message == null ? "(payload 不可解析)" : message.templateCode();
+                String biz = message == null ? "-" : message.bizType() + "/" + message.bizId();
+                opsExceptionService.report(
+                        "NOTIFICATION_DEAD",
+                        "HIGH",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, userId),
+                        "notification-outbox:" + row.getId(),
+                        "通知重试达上限转 DEAD（用户未收到）",
+                        "outbox id=" + row.getId() + " 模板=" + template + " 业务=" + biz
+                                + " 重试=" + row.getRetryCount() + " 次"
+                                + "；最后错误=" + row.getLastError()
+                                + "。外部渠道已不可达（常见：用户无手机号 / 未授权订阅消息），"
+                                + "本条内容用户**完全没收到**，请从运营台人工联系用户处置；"
+                                + "勿直接改行状态掩盖（重放前先确认渠道已可用）");
+                reported++;
+            } catch (Exception e) {
+                log.warn("notification outbox DEAD report failed id={}", row.getId(), e);
+            }
+        }
+        return reported;
+    }
+
+    private NotificationDispatchMessage readMessage(NotificationDispatchOutbox row) {
+        try {
+            return objectMapper.readValue(row.getPayloadJson(), NotificationDispatchMessage.class);
+        } catch (Exception e) {
+            log.warn("notification outbox payload unparsable id={}", row.getId(), e);
+            return null;
         }
     }
 }

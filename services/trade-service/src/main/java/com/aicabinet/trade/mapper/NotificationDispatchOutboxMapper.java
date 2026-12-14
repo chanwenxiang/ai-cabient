@@ -35,6 +35,21 @@ public interface NotificationDispatchOutboxMapper {
     @Select("SELECT * FROM notification_dispatch_outbox WHERE idempotency_key = #{key}")
     NotificationDispatchOutbox findByKey(@Param("key") String key);
 
+    /**
+     * DEAD 兜底扫描（2026-12-14）：取「最近死亡」的行交给运营待办。
+     *
+     * <p>{@code markDead} 写 DEAD 时同时刷新 {@code updated_at}，故「updated_at &gt;= since」
+     * 等价于「本窗口内新死的」。用显式 SQL 而非 LambdaQueryWrapper：后者要 MyBatis-Plus 的
+     * lambda 缓存，纯单测（mapper 被 mock、实体未注册）会抛「can not find lambda cache」。
+     */
+    @Select("""
+            SELECT * FROM notification_dispatch_outbox
+            WHERE status = 'DEAD' AND updated_at >= #{since}
+            ORDER BY updated_at DESC, id
+            LIMIT 200
+            """)
+    List<NotificationDispatchOutbox> findDeadSince(@Param("since") Instant since);
+
     @Update("""
             UPDATE notification_dispatch_outbox
             SET status = 'SENT', sent_at = NOW(), updated_at = NOW(), last_error = NULL
