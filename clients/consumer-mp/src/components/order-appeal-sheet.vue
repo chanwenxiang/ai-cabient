@@ -11,14 +11,16 @@
       <text class="order-appeal-title" :class="surfaceClass">{{ title }}</text>
       <text class="order-appeal-sub" :class="surfaceClass">{{ subtitle }}</text>
       <view class="chip-row">
-        <text
+        <!-- 2026-12-14：胶囊必须用 view 而非 text —— 实测小程序里 flex-basis 对 text 不生效，
+             6 个胶囊会各占整行（text 保持 inline 语义，不参与 flex 尺寸计算）。 -->
+        <view
           v-for="chip in reasonChips"
           role="button"
           :key="chip.label"
           class="reason-chip"
           :class="{ on: selectedLabel === chip.label }"
           @click="emit('pick-chip', chip)"
-          >{{ chip.label }}</text
+          >{{ chip.label }}</view
         >
       </view>
       <!-- 清空按钮：申诉态与「立即退款」态共用本组件，两形态都可见；仅清说明+选中，不动证据图 -->
@@ -216,16 +218,26 @@ function onReasonInput(e: unknown) {
 .chip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx;
+  /* 2026-12-14 用户「筛选胶囊也等分」：与订单详情同口径，快捷原因两列等分 */
+  gap: var(--gap-xs);
   margin-bottom: var(--gap-sm);
 }
 .reason-chip {
-  padding: 10rpx 18rpx;
+  flex: 1 1 calc(50% - 4rpx);
+  min-width: 88rpx;
+  /* 🔴 必须 border-box：默认 content-box 时 basis 不含 1rpx 边框，两格实测 179×2+8 > 362
+     ⇒ 每行只放得下一个，再被 flex-grow 拉成整行（2026-12-14 实测 6 个胶囊各 362 宽） */
+  box-sizing: border-box;
+  text-align: center;
+  padding: 10rpx 0;
   border-radius: var(--radius-pill);
   background: var(--color-border-subtle);
   color: var(--text-primary);
   font-size: var(--font-size-caption);
   border: 1rpx solid transparent;
+}
+.reason-chip:last-child:nth-child(2n + 1) {
+  flex-grow: 0;
 }
 .reason-chip.on {
   background: #f9eded;

@@ -329,14 +329,15 @@
             仅对本单生效。选「账户余额」先花掉余额；选免密则按所选渠道扣款，若该渠道未开通会提示重新选择。
           </text>
           <view class="chip-row">
-            <text
+            <!-- 同申诉弹层：胶囊用 view，text 在小程序里不吃 flex-basis，会各占整行 -->
+            <view
               v-for="opt in payChannelOptions"
               role="button"
               :key="opt.key"
               class="reason-chip"
               :class="{ busy: paying }"
               @click="submitPay(opt.key)"
-              >{{ opt.label }}</text
+              >{{ opt.label }}</view
             >
           </view>
           <text
@@ -1564,16 +1565,26 @@ function goHelp() {
 .chip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx;
+  /* 2026-12-14 用户「筛选胶囊也等分」：快捷原因改两列等分，不再按文字长短参差 */
+  gap: var(--gap-xs);
   margin-bottom: var(--gap-sm);
 }
 .reason-chip {
-  padding: 10rpx 18rpx;
+  flex: 1 1 calc(50% - 4rpx);
+  min-width: 88rpx;
+  /* 必须 border-box：content-box 时 basis 不含边框 ⇒ 两格放不下，各自被拉成整行 */
+  box-sizing: border-box;
+  text-align: center;
+  padding: 10rpx 0;
   border-radius: var(--radius-pill);
   background: var(--color-border-subtle);
   color: var(--text-primary);
   font-size: var(--font-size-caption);
   border: 1rpx solid transparent;
+}
+/* 奇数个时最后一个不拉伸，保持半宽 */
+.reason-chip:last-child:nth-child(2n + 1) {
+  flex-grow: 0;
 }
 .reason-chip.on {
   background: #f9eded;
