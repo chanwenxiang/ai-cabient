@@ -6704,6 +6704,49 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "22a7b03f",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-649 支付宝账单认不出表头/空体静默当空账单（解析改 fail-closed + 反假绿用例）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/reconciliation/AlipayBillCsvParser.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/reconciliation/AlipayBillCsvParserTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "7f3286be",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 2,
+      "items": [
+        {
+          "id": "MA-650 热区批次 4 处视觉回归（本体补 88rpx 撑高布局 / border-box 吃 padding）",
+          "files": [
+            "clients/consumer-mp/src/pages/orders/orders.page.css",
+            "clients/consumer-mp/src/pages/index/index.vue",
+            "clients/consumer-mp/src/components/order-appeal-sheet.vue",
+            "clients/consumer-mp/src/pages/dispute/detail.vue",
+            "clients/consumer-mp/src/components/HomeLanding.vue"
+          ]
+        },
+        {
+          "id": "MA-651 页面作用域样式打在 app-button 宿主上在支付宝端静默失效（改页面级包裹层）",
+          "files": [
+            "clients/consumer-mp/src/pages/help/help.vue",
+            "clients/consumer-mp/src/pages/login/login.vue",
+            "clients/consumer-mp/src/pages/login/login.page.css",
+            "clients/consumer-mp/src/pages/recharge/recharge.vue",
+            "clients/consumer-mp/src/pages/recharge/recharge.page.css"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
