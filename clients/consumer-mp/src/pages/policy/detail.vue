@@ -8,24 +8,6 @@
           <text class="section-title">{{ section.title }}</text>
           <text v-for="(p, i) in section.paragraphs" :key="i" class="section-p">{{ p }}</text>
         </view>
-        <view class="related">
-          <text class="related-title">相关条款</text>
-          <view class="related-row">
-            <text
-              v-for="link in relatedLinks"
-              role="button"
-              :key="link.type"
-              class="related-link"
-              :class="{ on: type === link.type }"
-              @click="switchType(link.type)"
-              >{{ link.label }}</text
-            >
-          </view>
-          <text class="related-hint">如有疑问可前往帮助中心联系客服</text>
-          <text role="button" class="related-link help app-link-chevron" @click="goHelp"
-            >帮助中心</text
-          >
-        </view>
       </view>
     </view>
   </view>
@@ -302,24 +284,6 @@ async function loadRemotePolicies() {
   }
 }
 
-const relatedLinks: Array<{ type: PolicyType; label: string }> = [
-  { type: 'agreement', label: '用户协议' },
-  { type: 'privacy', label: '隐私政策' },
-  { type: 'refund', label: '退款规则' },
-  { type: 'billing', label: '账单说明' }
-];
-
-function switchType(next: PolicyType) {
-  if (next === type.value) return;
-  routeType.value = next;
-  // 标题由 <app-nav-bar :title="navTitle"> 驱动（本页 navigationStyle:custom，
-  // 原生标题栏不存在，setNavigationBarTitle 是 no-op——2026-10-23 第五轮审计删除）
-}
-
-function goHelp() {
-  uni.navigateTo({ url: '/pages/help/help' });
-}
-
 onLoad((query) => {
   routeType.value = String(query?.type || 'agreement');
   void loadRemotePolicies();
@@ -367,46 +331,5 @@ onLoad((query) => {
   color: var(--text-muted);
   line-height: 1.7;
   margin-bottom: 10rpx;
-}
-.related {
-  margin-top: 12rpx;
-  padding-top: var(--gap-md);
-  border-top: 1rpx solid var(--color-border-subtle);
-}
-.related-title {
-  display: block;
-  font-size: var(--font-size-body);
-  font-weight: 650;
-  color: var(--color-text-primary);
-  margin-bottom: 12rpx;
-}
-.related-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12rpx;
-}
-.related-link {
-  font-size: var(--font-size-caption);
-  color: var(--brand);
-  padding: var(--gap-xs) var(--gap-sm);
-  border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-}
-.related-link.on {
-  background: var(--brand);
-  color: var(--white);
-  font-weight: 650;
-}
-.related-link.help {
-  display: inline-block;
-  margin-top: var(--gap-sm);
-  background: transparent;
-  padding: 0;
-}
-.related-hint {
-  display: block;
-  margin-top: var(--gap-sm);
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
 }
 </style>
