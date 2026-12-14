@@ -188,7 +188,7 @@
             </view>
             <view v-if="canDispute" class="action-cell">
               <app-button
-                variant="outline"
+                variant="ghost"
                 :disabled="disputeLoading || refundLoading"
                 :label="
                   disputeFiled
@@ -202,7 +202,7 @@
             </view>
             <view v-if="canInvoice" class="action-cell">
               <app-button
-                variant="outline"
+                variant="ghost"
                 :disabled="invoiceLoading || invoiceDone"
                 :label="invoiceDone ? '已申请开票' : '申请开票'"
                 @click="openInvoice"
