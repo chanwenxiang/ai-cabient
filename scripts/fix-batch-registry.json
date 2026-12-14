@@ -3,6 +3,58 @@
   "coverageCutoff": "9c30038b",
   "batches": [
     {
+      "commit": "8a1646fa",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 6,
+      "items": [
+        {
+          "id": "MA-642 运营 CSV 导出仓域 4 个 tab 未过仓范围闸（主类改走 OpsWarehouseAdminService 单一真源，本批补测试）",
+          "files": [
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/OpsCsvExportServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-643 外部导入 6 个跨仓入口无范围闸 + commit 写侧不过闸",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsExternalImportController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/api/OpsExternalImportControllerTest.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ExternalChannelImportServiceTest.java"
+          ]
+        },
+        {
+          "id": "MA-644 催缴扫集固定最旧 200 条 ⇒ 挂账欠款占满前排后新欠款永不催收且任务记 SUCCESS",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/UnpaidOrderService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/UnpaidOrderConcurrencyTest.java"
+          ]
+        },
+        {
+          "id": "MA-645 超时关单扫集固定最旧 500 条（与 MA-644 同族同根因，改游标轮转）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/UnpaidOrderService.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/CabinetOrderMapper.java"
+          ]
+        },
+        {
+          "id": "MA-646 终态降级 PAID→PENDING 非 CAS（改条件 UPDATE，0 行即放弃）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderFinalizeService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SettlementOrderChargeFailureDowngradeTest.java"
+          ]
+        },
+        {
+          "id": "MA-647 FAILED 会话预授权清扫仅按快照过滤 ⇒ hold 表冻结漏扫（读侧同族对齐）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SessionExpireService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SessionExpireRecognizingTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "e600c86d",
       "report": "docs/PROJECT_KNOWLEDGE.md",
       "totalItems": 1,

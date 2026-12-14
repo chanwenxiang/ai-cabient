@@ -190,7 +190,7 @@
 | §10 结算与账单域（第四轮补审）#72 | — | 平台资金恒等式（balance = Σflow） 无任何巡检 ；balance 允许为负，只有缺口告警 | PlatformFundService.java:313-378；DataConsistencyService 无此项 | fixed | 新增 PLATFORM_FUND_IDENTITY 巡检，仅巡检不自动修 |
 | §10 结算与账单域（第四轮补审）#73 | — | 费用台账「标记已收」无行锁/无范围校验； rerun-daily-fees 会全平台实扣 | MerchantFeeLedgerService.java:42-66；OpsMerchantFeeLedgerController.java:67-90 | fixed | 结清改状态 CAS + 商户范围校验；rerun 两道闸 |
 | §11 仓库与补货域（第五轮补审）#78 | — | 盘点差异无金额、不进报损台账，与报损链路口径分裂（同一物理事实两条口径） | WarehouseStocktakeService.java:336 vs InventoryOpsService.java:113 | fixed | 盘亏落报损台账方案 A/B 写入方案文档（待业务拍板） |
-| §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | fixed | V552 idempotency_key + 部分唯一索引（应用层防重待接入） |
+| §11 仓库与补货域（第五轮补审）#80 | — | warehouse_movement 无幂等键，三个原语重放即重复记账（巡检仍自洽） | WarehouseService.java:292/356/423/1754 | fixed | V552 idempotency_key + 部分唯一索引；🔴 **V565 已删旧业务组合索引 uk_wh_movement_ref_business，新索引只对非空键生效而应用层尚未写键 ⇒ 当前重放防重为零（弱于 V552 之前）**，生产实测 5 行该列全 NULL；接入「写键 + 查重早退/ON CONFLICT」批次必须单独排期，勿按 fixed 当作已解决 |
 | §11 仓库与补货域（第五轮补审）#82 | — | 整仓盘点单事务遍历全仓、每行取 Redis 锁，锁序与发运相反 → 死锁窗口 | WarehouseStocktakeService.java:315；WarehouseService.java:1965 | fixed | 盘点锁序方案文档 docs/plans/stocktake-lock-order.md（两步走） |
 | §12 前端资金类按钮（第五轮补审）#86 | — | 平台资金池「充值/归集/调整」提交即入账， 全文件无 ElMessageBox ；调整允许 0 且负向无上限 | PlatformFundView.vue:333/110（min -9999999） | fixed | 充值/归集/调整加确认（账户·金额·变动后余额·依据） |
 | §12 前端资金类按钮（第五轮补审）#87 | — | 全额退款确认框不显示退款金额（只有「全部金额」四个字）；按行退款显示件数也不显示金额 | OrderListView.vue:1227-1229、1376-1377 | fixed | 全额退款确认带金额；按行退款加预估金额 |
