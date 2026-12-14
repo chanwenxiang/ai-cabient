@@ -38,7 +38,8 @@
         <view class="card">
           <view class="list-head">
             <text class="list-title">补货商品（{{ rows.length }}）</text>
-            <text v-if="editable" class="list-tip">改确认值后点「保存」</text>
+            <text v-if="editable" role="button" class="list-add" @click="openAdd()">添加商品</text>
+            <text v-else class="list-tip">改确认值后点「保存」</text>
           </view>
           <view v-for="row in rows" :key="row.skuId" class="line-row">
             <image
@@ -96,6 +97,9 @@
                 >
               </view>
               <text v-else class="qty-val">确认 {{ row.confirmQty }}{{ row.unit }}</text>
+              <text v-if="editable" role="button" class="remove-link" @click="removeRow(row)"
+                >移除</text
+              >
             </view>
           </view>
         </view>
@@ -119,6 +123,52 @@
           >当前账号无补货发起权限，仅可查看</text
         >
       </block>
+
+      <!-- 添加商品（CB-104 对齐竞品）：本柜可售 SKU 里选，未保存前只在前端 rows 里 -->
+      <view v-if="showAdd" class="add-mask" @click="showAdd = false" />
+      <view v-if="showAdd" class="add-panel">
+        <view class="add-head">
+          <text class="add-title">添加商品</text>
+          <text role="button" class="add-close" @click="showAdd = false">关闭</text>
+        </view>
+        <input
+          v-model="addKeyword"
+          class="add-search"
+          type="text"
+          placeholder="商品名称 / 条形码"
+          aria-label="按商品名称或条形码搜索"
+        />
+        <view
+          v-for="c in addCandidates"
+          :key="c.skuId"
+          class="add-row"
+          role="button"
+          :aria-label="`添加 ${c.skuName}`"
+          @click="addRow(c)"
+        >
+          <image
+            v-if="c.imageUrl"
+            class="sku-thumb"
+            :src="thumbUrl(c.imageUrl, 200)"
+            mode="aspectFill"
+            lazy-load
+          />
+          <view v-else class="sku-thumb sku-thumb--fallback">
+            <text class="sku-thumb-text">{{ (c.skuName || c.skuId || '?').slice(0, 1) }}</text>
+          </view>
+          <view class="line-copy">
+            <text class="sku-name">{{ c.skuName }}</text>
+            <text v-if="c.barcode" class="sku-meta">条形码 {{ c.barcode }}</text>
+          </view>
+          <text class="add-pick">添加</text>
+        </view>
+        <view v-if="addLoading" class="empty-inline">正在加载可添加的商品…</view>
+        <view v-else-if="addError" class="empty-inline">
+          <text>{{ addError }}</text>
+          <text role="button" class="add-retry" @click="openAdd(true)">重试</text>
+        </view>
+        <view v-else-if="!addCandidates.length" class="empty-inline">没有可添加的商品</view>
+      </view>
     </view>
   </view>
 </template>
@@ -139,7 +189,10 @@ import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { isMerchantLoggedIn, hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { showLongError, showSuccess } from '@/utils/notify';
-import type { OpenApiMerchantPrepOrderDetailDto } from '@aicabinet/shared-types';
+import type {
+  MerchantSkuPricing,
+  OpenApiMerchantPrepOrderDetailDto
+} from '@aicabinet/shared-types';
 
 /** 页内行：把接口的 optional 字段归一成必填，模板里不必到处非空断言 */
 interface PrepRow {
@@ -179,6 +232,69 @@ const cancelling = ref(false);
 const detail = ref<OpenApiMerchantPrepOrderDetailDto | null>(null);
 const rows = ref<PrepRow[]>([]);
 let prepOrderId = '';
+
+/** 添加商品（CB-104）：候选 = 本柜可售 SKU（定价接口），排除已在明细里的 */
+const showAdd = ref(false);
+const addKeyword = ref('');
+const addPool = ref<MerchantSkuPricing[]>([]);
+const addLoading = ref(false);
+const addError = ref('');
+const addCandidates = computed(() => {
+  const inRows = new Set(rows.value.map((r) => r.skuId));
+  const kw = addKeyword.value.trim().toLowerCase();
+  return addPool.value.filter(
+    (s) =>
+      !inRows.has(s.skuId) &&
+      (!kw ||
+        String(s.skuName || '')
+          .toLowerCase()
+          .includes(kw) ||
+        String(s.barcode || '')
+          .toLowerCase()
+          .includes(kw))
+  );
+});
+
+/**
+ * 候选来自定价接口（本柜已配过且在架的 SKU），失败必须显式提示——
+ * 静默吞掉会让「加载失败」和「本柜没有其他可加的商品」长得一模一样。
+ */
+async function openAdd(force = false) {
+  showAdd.value = true;
+  if (addPool.value.length && !force) return;
+  addLoading.value = true;
+  addError.value = '';
+  try {
+    addPool.value = (await merchantApi.pricing(detail.value?.deviceId || undefined)) || [];
+  } catch {
+    addPool.value = [];
+    addError.value = '商品加载失败，请重试';
+  } finally {
+    addLoading.value = false;
+  }
+}
+
+/** 新增行只带 skuId/确认值；库存/容量/单位由后端保存时从台账与目录补齐并回填 */
+function addRow(s: MerchantSkuPricing) {
+  rows.value.push({
+    skuId: String(s.skuId),
+    skuName: String(s.skuName || s.skuId),
+    imageUrl: String(s.imageUrl || ''),
+    barcode: String(s.barcode || ''),
+    unit: '件',
+    currentQty: 0,
+    lastRestockQty: null,
+    capacity: 0,
+    suggestQty: 0,
+    confirmQty: 1,
+    checked: false
+  });
+  showAdd.value = false;
+}
+
+function removeRow(row: PrepRow) {
+  rows.value = rows.value.filter((r) => r.skuId !== row.skuId);
+}
 
 /** MA-576：写操作必须整页有权限表达——无补货发起权限时只读，按钮不出现 */
 const { me, refresh: refreshMe } = useMerchantMe();
@@ -542,5 +658,97 @@ function cancelOrder() {
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
+}
+.list-add {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--brand);
+}
+.remove-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+}
+.add-mask {
+  position: fixed;
+  inset: 0;
+  background: var(--mask-bg);
+  z-index: 20;
+  width: 100%;
+  min-height: 88rpx;
+}
+.add-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--card-bg);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  padding: var(--gap-md) var(--page-gutter) calc(var(--gap-lg) + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  min-height: 88rpx;
+}
+.add-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.add-title {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.add-close {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  font-size: var(--font-size-body);
+  color: var(--text-muted);
+}
+.add-search {
+  margin: var(--gap-xs) 0;
+  height: 88rpx;
+  box-sizing: border-box;
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-control);
+  border: 1rpx solid var(--color-border-subtle);
+  background: var(--page-bg);
+  font-size: var(--font-size-body);
+}
+.add-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) 0;
+  border-top: 1rpx solid var(--color-border-subtle);
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
+}
+.add-pick {
+  flex-shrink: 0;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--brand);
+}
+.add-retry {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--brand);
 }
 </style>

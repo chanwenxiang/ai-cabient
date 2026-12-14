@@ -7,8 +7,10 @@ import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewItemDto;
 import com.aicabinet.common.dto.ReplenishmentTaskDto;
 import com.aicabinet.trade.domain.DeviceInfo;
+import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.PrepOrder;
 import com.aicabinet.trade.domain.PrepOrderItem;
+import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.PrepOrderItemMapper;
@@ -18,6 +20,7 @@ import com.aicabinet.trade.support.MerchantPortalGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -26,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -142,6 +146,48 @@ class MerchantPrepOrderServiceTest {
         verify(prepOrderItemMapper).updateById(a);
         verify(prepOrderItemMapper).deleteById(2L);
         assertEquals(77L, out.prepOrderId());
+    }
+
+    @Test
+    void save_whenNewSkuListed_insertsSnapshotFromCatalogAndLedger() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_DRAFT);
+        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+        DeviceSkuInventory inv = new DeviceSkuInventory();
+        inv.setDeviceId("EG-1");
+        inv.setSkuId("100015");
+        inv.setQuantity(2);
+        inv.setCapacity(6);
+        inv.setLastRestockQty(4);
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of(inv));
+        SkuCatalog catalog = new SkuCatalog();
+        catalog.setSkuId("100015");
+        catalog.setSkuName("可乐");
+        catalog.setUnit("罐");
+        catalog.setPackQty(24);
+        when(skuCatalogMapper.selectById("100015")).thenReturn(catalog);
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+
+        service.save(9L, 77L, new MerchantPrepOrderSaveRequest(List.of(
+                new MerchantPrepOrderItemUpdate("100015", 5, false))));
+
+        ArgumentCaptor<PrepOrderItem> captor = ArgumentCaptor.forClass(PrepOrderItem.class);
+        verify(prepOrderItemMapper).insert(captor.capture());
+        PrepOrderItem inserted = captor.getValue();
+        assertEquals("100015", inserted.getSkuId());
+        assertEquals(77L, inserted.getPrepOrderId().longValue());
+        assertEquals(2, inserted.getCurrentQty(), "当前库存取柜机台账");
+        assertEquals(6, inserted.getCapacity(), "容量取柜机台账");
+        assertEquals(Integer.valueOf(4), inserted.getLastRestockQty(), "上次配货后取柜机台账");
+        assertEquals(0, inserted.getSuggestQty(), "手工加的行没有算法建议值");
+        assertEquals("罐", inserted.getUnit(), "单位取商品目录");
+        assertEquals(24, inserted.getPackQty(), "箱规取商品目录");
+        assertEquals(5, inserted.getConfirmQty(), "确认值按前端提交落库");
+        assertFalse(inserted.isChecked());
     }
 
     @Test
