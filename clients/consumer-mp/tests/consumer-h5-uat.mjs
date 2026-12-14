@@ -424,6 +424,28 @@ async function fillByTestId(page, testId, value) {
   return (await input.inputValue()) === value;
 }
 
+/**
+ * 通过容器类名定位输入框。
+ * 2026-12-14：柜机编号字段的 placeholder 会随「是否已带入最近柜机」变化，
+ * 不能当稳定锚点（check:uat-selectors 会判「源码里不存在」）⇒ 用容器类定位。
+ */
+async function fillByClassInput(page, selector, value) {
+  const input = page.locator(`${selector} input`).first();
+  if ((await input.count()) === 0) return false;
+  const wrap = page.locator(selector).first();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if ((await input.inputValue()) === value) return true;
+    await wrap.click().catch(() => input.click());
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(120);
+    await page.keyboard.type(value, { delay: 45 });
+    await page.waitForTimeout(500);
+    if ((await input.inputValue()) === value) return true;
+  }
+  return false;
+}
+
 /** 真实键盘输入 textarea（uni-app H5 渲染为 uni-textarea 包装） */
 async function fillTextarea(page, value) {
   const ta = page.locator('uni-textarea textarea, textarea').first();
@@ -1496,9 +1518,9 @@ async function main() {
     await fillTextarea(page, '这是一条自动化测试建议内容');
     await fillPlaceholder(page, '手机号或微信，方便回访', '<img src=x onerror=alert(1)>');
     // 真值来源 clients/consumer-mp/src/pages/feedback/feedback.vue（"柜机编号（选填）"字段）
-    // 旧值 '例如 CAB-001' 是 admin 端 SkuVisionEnrollView 的 placeholder，抄错了 →
-    // 这一步一直静默空转（选填字段，不报错，也就没人发现 XSS 载荷从未进过编号框）。
-    await fillPlaceholder(page, '请输入柜机编号（选填）', DEVICE_ID);
+    // 2026-12-14：该字段加了「扫码 + 最近柜机自动带入」，placeholder 会随是否已带入变化
+    // ⇒ 不能再拿 placeholder 当锚点（门禁 check:uat-selectors 会判「源码里不存在」），改用容器类名。
+    await fillByClassInput(page, '.device-input', DEVICE_ID);
     await clickByText(page, '提交反馈', { exact: true });
     await page.waitForTimeout(2500);
     text = await bodyText(page);
@@ -1548,9 +1570,8 @@ async function main() {
     );
 
     // 真值来源 clients/consumer-mp/src/pages/report/report.vue
-    // 旧值 '例如 CAB-001' 取自 admin 端 SkuVisionEnrollView 的 placeholder（抄错）→
-    // 该输入框永远填不进值，TC-RPT-002 结构上不可能 PASS，却常年占基线额度。
-    await fillPlaceholder(page, '请输入柜机编号', DEVICE_ID);
+    // 2026-12-14：placeholder 改为随「是否已带入最近柜机」变化，改用容器类名定位。
+    await fillByClassInput(page, '.device-input', DEVICE_ID);
     await clickByText(page, '提交报修');
     await page.waitForTimeout(2500);
     text = await bodyText(page);
