@@ -128,14 +128,6 @@ import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
-import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
-import {
-  decidePrepResubmitWithRefresh,
-  nextPrepRequestNo,
-  prepSubmitFingerprint,
-  takePrepRequestNo,
-  type PrepSubmitOutcome
-} from '@/utils/self-replenish-submit';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
 import type { OpenApiMerchantPrepPreviewGroupDto } from '@aicabinet/shared-types';
 
@@ -173,18 +165,6 @@ const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const permUnknown = ref(false);
 const loading = ref(false);
 const submitting = ref(false);
-/**
- * 逐柜幂等键（V401）——必须活在页面级：建在 submit() 里会随调用返回即销毁，
- * 部分失败重提时已成功的柜会换新键，后端查重失效 ⇒ 重复建任务 + 重复扣分仓库存。
- * 存续语义见 `nextPrepRequestNo`（成功/传输未知保留，业务失败清）。
- */
-const prepRequestNos = new Map<string, string>();
-/**
- * 上次**成功**提交的明细指纹（P0-3 残留，2026-11-10）：后端按 key 回放不核对明细，
- * 改量后重提若复用旧键会把旧任务当结果返回、改量被静默吞掉；换新键又会重复建任务。
- * 故指纹不同 ⇒ 显式拦截并指引去「补货任务」页改量。仅成功时写入（传输未知不写）。
- */
-const prepSuccessFingerprints = new Map<string, string>();
 const groups = ref<PrepGroupView[]>([]);
 const keyword = ref('');
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
@@ -336,18 +316,9 @@ function toggleGroup(group: PrepGroupView) {
 }
 
 /**
- * 提交时实时复查本柜最近任务状态（现成预览接口已带 lastTaskStatus，无需新 API）。
- * 只在「快照判拦」分支被调用，纠正「预览后、提交前被取消」的竞态；失败由调用方 fail-closed。
- */
-async function refreshLastTaskStatus(deviceId: string): Promise<string | null> {
-  const rows = await merchantApi.replenishmentPrepPreview(true);
-  const row = (rows || []).find((r) => String(r.deviceId) === deviceId);
-  return row?.lastTaskStatus ?? null;
-}
-
-/**
- * 逐柜确认建任务（顺序提交；单柜失败不中断其余柜）。
- * 幂等：每柜一次一键（V401 契约）——键存页面级，成功/传输未知都保留，重试复用同键幂等返回原任务。
+ * 一键生成备货单（CB-104 迁移）：批量备货页与备货单页同一模型——只落 DRAFT 备货单，
+ * **不直接建补货任务**；商户进详情改量/核对后「锁定备货单」才生成任务与出库。
+ * 同柜已有 DRAFT 时后端幂等返回原单，重复点不会覆盖已改确认值。
  */
 async function submit() {
   if (submitting.value) return;
@@ -357,65 +328,19 @@ async function submit() {
     return;
   }
   submitting.value = true;
-  const okTasks: string[] = [];
+  const okDevices: string[] = [];
   const failures: string[] = [];
   for (const group of targets) {
-    // 下调到 0 的行不建任务行（整柜全 0 的柜已在上面剔除）
-    const lines = group.items
-      .filter((item) => item.qty > 0)
-      .map((item) => ({ skuId: item.skuId, qty: item.qty }));
-    // P0-3 / R2-B1：该柜已成功建任务且本次改量 ⇒ 按「那张任务还活着没有」分流：
-    //   进行中/状态未知 ⇒ 拦下，让用户去任务页改量（复用旧键会静默回放旧数量）；
-    //   已取消/已完成   ⇒ 旧键作废、按新意图真提一次（否则提示去改量，而任务页里没有可改的任务）
-    const fingerprint = prepSubmitFingerprint(lines);
-    const verdict = await decidePrepResubmitWithRefresh(
-      {
-        prevFingerprint: prepSuccessFingerprints.get(group.deviceId),
-        fingerprint,
-        lastTaskStatus: group.lastTaskStatus
-      },
-      group.deviceId,
-      refreshLastTaskStatus
-    );
-    if (verdict === 'block_changed_with_active_task') {
-      failures.push(
-        `${group.deviceName}：该柜任务状态暂时无法确认（可能仍在进行中），本次改量未提交；请稍后重试，或到「补货任务」页确认`
-      );
-      continue;
-    }
-    if (verdict === 'renew_after_ended_task') {
-      // 旧键指向已结束的任务：继续用会被后端回放成「已生成」旧任务（COMPLETED），
-      // 或直接 409（CANCELLED）——两种都是假结果。作废后 takePrepRequestNo 会生成新键。
-      prepRequestNos.delete(group.deviceId);
-      prepSuccessFingerprints.delete(group.deviceId);
-    }
-    // 每柜独立幂等键（存在页面级 store）：设备间互不重放；同柜重复提交=同一意图
-    const clientRequestNo = takePrepRequestNo(prepRequestNos, group.deviceId);
-    let outcome: PrepSubmitOutcome = 'business_error';
     try {
-      const body = {
-        deviceId: group.deviceId,
-        lines,
-        clientRequestNo
-      };
-      const task = await merchantApi.selfInitiateReplenishment(body);
-      outcome = 'success';
-      prepSuccessFingerprints.set(group.deviceId, fingerprint);
-      okTasks.push(`${group.deviceName}（任务 ${task.taskId}）`);
+      await merchantApi.generatePrepOrder(group.deviceId);
+      okDevices.push(group.deviceName);
     } catch (e) {
-      if (isRetriableMpTransportError(e)) outcome = 'transport_error';
-      failures.push(`${group.deviceName}：${e instanceof Error ? e.message : '提交失败'}`);
-    } finally {
-      // 成功也保留：部分失败时用户会重提，已成功的柜必须复用同键由后端回放，否则重复建任务
-      if (!nextPrepRequestNo(clientRequestNo, outcome)) {
-        prepRequestNos.delete(group.deviceId);
-        prepSuccessFingerprints.delete(group.deviceId);
-      }
+      failures.push(`${group.deviceName}：${e instanceof Error ? e.message : '生成失败'}`);
     }
   }
   submitting.value = false;
-  if (okTasks.length && !failures.length) {
-    showSuccess(`已生成 ${okTasks.length} 台柜的备货任务`);
+  if (okDevices.length && !failures.length) {
+    showSuccess(`已生成 ${okDevices.length} 台柜的备货单`);
     // 2026-12-14 用户「生成了在哪看」：回到备货单页时直接落在「已生成」页签，
     // 否则停留「待确认」（该柜已消失）会让人以为没生成。一次性交接，读后即删。
     try {
@@ -429,9 +354,9 @@ async function submit() {
     );
     return;
   }
-  if (okTasks.length) {
+  if (okDevices.length) {
     showLongError(
-      `已生成：${okTasks.join('、')}。失败：${failures.join('；')}`,
+      `已生成：${okDevices.join('、')}。失败：${failures.join('；')}`,
       '部分柜机生成失败'
     );
     return;
