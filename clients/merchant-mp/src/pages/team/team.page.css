@@ -12,9 +12,9 @@
   align-items: center;
   gap: 20rpx;
   margin-bottom: 20rpx;
-  padding: 22rpx var(--page-gutter, var(--gap-md)) 22rpx 20rpx;
+  padding: 22rpx var(--page-gutter) 22rpx 20rpx;
   background: var(--brand);
-  border-radius: var(--radius-panel, 18rpx);
+  border-radius: var(--radius-panel);
   box-sizing: border-box;
 }
 .invite-plus {
@@ -105,7 +105,7 @@
   min-width: 0;
   font-size: var(--font-size-md);
   font-weight: 700;
-  color: var(--brand-deep, var(--brand));
+  color: var(--brand-deep);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -134,11 +134,11 @@
 .status-tag {
   /* 正常态（启用中）不该抢眼：10 行绿色粗体是噪音；只有停用才需要警示色 */
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   font-weight: 400;
 }
 .status-tag.off {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   font-weight: 600;
 }
 .inactive {
@@ -180,13 +180,13 @@
   min-height: 80rpx;
   line-height: 80rpx;
   box-sizing: border-box;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-control);
   padding: 0 20rpx;
   margin-bottom: var(--gap-sm);
   font-size: var(--font-size-md);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .role-row {
   display: flex;
@@ -197,9 +197,9 @@
   flex-wrap: wrap;
 }
 .role-chip {
-  padding: 12rpx var(--page-gutter, var(--gap-md));
+  padding: 12rpx var(--page-gutter);
   border-radius: var(--radius-pill);
-  background: var(--color-border-subtle, #f1f5f9);
+  background: var(--color-border-subtle);
   color: var(--text-muted);
   font-size: var(--font-size-body);
 }
@@ -219,7 +219,7 @@
   display: block;
   font-size: var(--font-size-body);
   font-weight: 650;
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   margin-bottom: 12rpx;
 }
 .btn {
@@ -243,8 +243,8 @@
   flex: none;
 }
 .btn.ghost {
-  background: var(--color-border-subtle, #f1f5f9);
-  color: var(--text-muted, #475569);
+  background: var(--color-border-subtle);
+  color: var(--text-muted);
 }
 .btn.danger {
   background: var(--color-danger);

@@ -126,7 +126,7 @@ onPullDownRefresh(async () => {
   font-weight: 600;
 }
 .tag.high {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   background: #f5e7dd;
 }
 .tag.urgent {

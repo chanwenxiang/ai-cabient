@@ -584,19 +584,19 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 
 <style scoped>
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
 }
 /* 吸底条占位：否则最后一行商品被压在提交条下面 */
 .page-body-dock {
   padding-bottom: calc(200rpx + env(safe-area-inset-bottom));
 }
 .meta {
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
 .err {
-  color: var(--danger, #b91c1c);
-  font-size: var(--font-size-md, 28rpx);
+  color: var(--danger);
+  font-size: var(--font-size-md);
 }
 
 /* —— ① 扫码入口 / 柜机身份 —— */
@@ -612,7 +612,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   height: 104rpx;
   border-radius: var(--radius-card);
   /* 纯 --brand-soft 在白色卡片上几乎看不出块形，用更深一档的 mist 才有「入口」的分量 */
-  background: var(--brand-mist, #ccfbf1);
+  background: var(--brand-mist);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -621,16 +621,16 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .scan-mark-txt {
   font-size: 44rpx;
   font-weight: 700;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .scan-title {
-  font-size: var(--font-size-lg, 32rpx);
+  font-size: var(--font-size-lg);
   font-weight: 650;
-  color: var(--color-text-primary, #0f172a);
+  color: var(--color-text-primary);
 }
 .scan-hint {
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
   text-align: center;
   line-height: 1.5;
   margin-bottom: 12rpx;
@@ -645,7 +645,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   height: 88rpx;
   border-radius: var(--radius-panel);
   flex-shrink: 0;
-  background: var(--surface-muted, #f4f7f5);
+  background: var(--surface-muted);
 }
 .cabinet-id {
   flex: 1;
@@ -662,27 +662,27 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .cabinet-name {
   flex: 1;
   min-width: 0;
-  font-size: var(--font-size-lg, 32rpx);
+  font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--color-text-primary, #0f172a);
+  color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cabinet-code {
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
 .cabinet-state {
-  font-size: var(--font-size-sm, 24rpx);
+  font-size: var(--font-size-sm);
   font-weight: 600;
   line-height: 1.45;
 }
 .cabinet-state.is-ok {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .cabinet-state.is-warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 
 /* —— ② 开门 / 凭证 并排 —— */
@@ -699,24 +699,24 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   gap: 12rpx;
   padding: 20rpx;
   border-radius: var(--radius-card);
-  background: var(--card-bg, #fff);
+  background: var(--card-bg);
   box-shadow: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
 }
 /* 凭证已拍：左侧一道品牌色细边，扫一眼就知道「这步做完了」 */
 .op-tile.is-done {
   box-shadow:
-    inset 3rpx 0 0 var(--brand, #0d9488),
+    inset 3rpx 0 0 var(--brand),
     0 2rpx 12rpx rgba(15, 23, 42, 0.04);
 }
 .op-label {
-  font-size: var(--font-size-sm, 24rpx);
+  font-size: var(--font-size-sm);
   font-weight: 650;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 .op-hint {
   display: block;
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
   line-height: 1.5;
   padding: 0 4rpx;
   margin-bottom: 20rpx;
@@ -731,15 +731,15 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   margin-bottom: 4rpx;
 }
 .list-stat {
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
 .goods-row {
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
   padding: 18rpx 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f3f4f6);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .goods-row:last-child {
   border-bottom: none;
@@ -749,14 +749,14 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   height: 80rpx;
   border-radius: var(--radius-panel);
   flex-shrink: 0;
-  background: var(--surface-muted, #f4f7f5);
+  background: var(--surface-muted);
 }
 .goods-img-fallback {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--brand-soft, #f0fdfa);
-  color: var(--brand, #0d9488);
+  background: var(--brand-soft);
+  color: var(--brand);
   font-size: 36rpx;
   font-weight: 600;
 }
@@ -768,9 +768,9 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   gap: 6rpx;
 }
 .goods-name {
-  font-size: var(--font-size-md, 28rpx);
+  font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--color-text-primary, #0f172a);
+  color: var(--color-text-primary);
   line-height: 1.35;
 }
 .goods-facts {
@@ -780,30 +780,30 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   flex-wrap: wrap;
 }
 .book {
-  font-size: var(--font-size-xs, 22rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
 }
 .delta {
-  font-size: var(--font-size-xs, 22rpx);
+  font-size: var(--font-size-xs);
   font-weight: 700;
   padding: 2rpx 10rpx;
   border-radius: var(--radius-tag);
 }
 .delta.is-up {
-  color: var(--brand, #0d9488);
-  background: var(--brand-soft, #f0fdfa);
+  color: var(--brand);
+  background: var(--brand-soft);
 }
 .delta.is-down {
-  color: var(--warning, #b45309);
-  background: var(--warning-soft, #fff7ed);
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 .delta.is-same {
-  color: var(--color-text-muted, #94a3b8);
-  background: var(--surface-muted, #f4f7f5);
+  color: var(--color-text-muted);
+  background: var(--surface-muted);
 }
 .delta.is-blank {
-  color: var(--warning, #b45309);
-  background: var(--warning-soft, #fff7ed);
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 /* 数量步进：视觉 56rpx，热区靠 ::after 撑到 92rpx（门禁口径 88rpx，同 ReplenishLinesSection） */
@@ -813,7 +813,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   flex-shrink: 0;
   padding: 4rpx;
   border-radius: var(--radius-pill);
-  background: var(--brand-soft, #f0fdfa);
+  background: var(--brand-soft);
 }
 .step-btn {
   position: relative;
@@ -822,9 +822,9 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   line-height: 56rpx;
   text-align: center;
   border-radius: 50%;
-  background: var(--card-bg, #fff);
-  color: var(--brand, #0d9488);
-  font-size: var(--font-size-lg, 32rpx);
+  background: var(--card-bg);
+  color: var(--brand);
+  font-size: var(--font-size-lg);
   font-weight: 700;
 }
 .step-btn::after {
@@ -833,16 +833,16 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   inset: -18rpx;
 }
 .step-btn-hover {
-  background: var(--brand-mist, #ccfbf1);
+  background: var(--brand-mist);
 }
 .step-input {
   width: 88rpx;
   height: 56rpx;
   min-height: 56rpx;
   text-align: center;
-  font-size: var(--font-size-lg, 32rpx);
+  font-size: var(--font-size-lg);
   font-weight: 700;
-  color: var(--color-text-primary, #0f172a);
+  color: var(--color-text-primary);
 }
 
 /* —— 本次调账结果 —— */
@@ -853,7 +853,7 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   margin: var(--gap-sm) 0 var(--gap-xs);
   padding: 20rpx;
   border-radius: var(--radius-panel);
-  background: var(--brand-soft, #f0fdfa);
+  background: var(--brand-soft);
 }
 .result-head {
   display: flex;
@@ -861,13 +861,13 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   justify-content: space-between;
 }
 .result-title {
-  font-size: var(--font-size-body, 26rpx);
+  font-size: var(--font-size-body);
   font-weight: 700;
-  color: var(--brand-deep, #115e59);
+  color: var(--brand-deep);
 }
 .result-count {
-  font-size: var(--font-size-xs, 22rpx);
-  color: var(--brand-deep, #115e59);
+  font-size: var(--font-size-xs);
+  color: var(--brand-deep);
 }
 .result-row {
   display: flex;
@@ -877,27 +877,27 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
 .result-name {
   flex: 1;
   min-width: 0;
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-primary, #0f172a);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .result-flow {
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
 .result-delta {
-  font-size: var(--font-size-sm, 24rpx);
+  font-size: var(--font-size-sm);
   font-weight: 700;
   min-width: 56rpx;
   text-align: right;
 }
 .result-delta.is-up {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .result-delta.is-down {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 
 /* —— ④ 吸底提交条 —— */
@@ -910,10 +910,9 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   display: flex;
   align-items: center;
   gap: 20rpx;
-  padding: var(--gap-sm) var(--page-gutter, var(--gap-md))
-    calc(var(--gap-sm) + env(safe-area-inset-bottom));
-  background: var(--card-bg, #fff);
-  border-top: 1rpx solid var(--color-border-subtle, #f3f4f6);
+  padding: var(--gap-sm) var(--page-gutter) calc(var(--gap-sm) + env(safe-area-inset-bottom));
+  background: var(--card-bg);
+  border-top: 1rpx solid var(--color-border-subtle);
   box-shadow: 0 -4rpx 20rpx rgba(15, 23, 42, 0.06);
 }
 .dock-stat {
@@ -923,14 +922,14 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
   align-items: baseline;
 }
 .dock-num {
-  font-size: var(--font-size-h3, 40rpx);
+  font-size: var(--font-size-h3);
   font-weight: 700;
-  color: var(--warning, #b45309);
+  color: var(--warning);
   line-height: 1;
 }
 .dock-label {
-  font-size: var(--font-size-sm, 24rpx);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
 }
 .dock-btn {
   flex: 0 0 auto;

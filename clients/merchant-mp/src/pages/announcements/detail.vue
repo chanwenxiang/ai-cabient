@@ -103,7 +103,7 @@ onLoad((query) => {
   font-weight: 600;
 }
 .tag.high {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   background: #f5e7dd;
 }
 .tag.urgent {
@@ -127,12 +127,11 @@ onLoad((query) => {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: var(--font-size-lg);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   line-height: 1.75;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md))
-    calc(var(--gap-md) + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

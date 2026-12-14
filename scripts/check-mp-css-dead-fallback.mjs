@@ -57,7 +57,10 @@ export const BASELINES = {
   // 整块（连同 `var(--color-border-subtle, #f1f5f9)` 这处已声明令牌的死兜底）⇒ dead 471→470。
   // 2026-12-14（首屏压条批）：柜机页把「扫码到柜 / 补货任务」独立操作条并入搜索行，
   // `.toolbar` / `.tool-*` 整块删除时带走 1 处死兜底（`.quick-act` 新增的几处与之相抵）⇒ dead 470→469。
-  'merchant-mp': { dead: 469, misaligned: 3, undeclared: 9 }
+  // 2026-12-14（用户「按处理顺序去修」第 2 项）：R1 全量清理——theme :root 令牌已逐字补进两端
+  // App.vue page 块（实测 merchant「theme 独有」令牌 = 0），兜底恒不生效 ⇒ 469 处全部改成
+  // `var(--token)`；R2 未对齐 3 处按 page 块值对齐 ⇒ dead 0、misaligned 0（undeclared 仍 9，待人工换令牌）。
+  'merchant-mp': { dead: 0, misaligned: 0, undeclared: 9 }
 };
 
 export function parseDecls(text) {

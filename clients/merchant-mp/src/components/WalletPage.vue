@@ -828,7 +828,7 @@ defineExpose({ reload: load });
   border: none;
   background: transparent;
   font-size: var(--font-size-xl);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   line-height: normal;
 }
 .amount-field :deep(uni-input),
@@ -840,7 +840,7 @@ defineExpose({ reload: load });
   min-height: 108rpx !important;
   line-height: normal !important;
   font-size: var(--font-size-xl) !important;
-  color: var(--text-primary, #0f172a) !important;
+  color: var(--text-primary) !important;
 }
 .amount-ph {
   color: var(--text-subtle);
@@ -874,19 +874,19 @@ defineExpose({ reload: load });
 }
 .picker {
   margin-bottom: var(--gap-sm);
-  padding: 20rpx var(--page-gutter, var(--gap-md));
-  background: var(--page-bg, #ededed);
+  padding: 20rpx var(--page-gutter);
+  background: var(--page-bg);
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-panel);
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .tip {
   display: block;
   margin-top: 12rpx;
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #94a3b8);
+  color: var(--text-subtle);
   line-height: 1.45;
 }
 .section-title {
@@ -896,7 +896,7 @@ defineExpose({ reload: load });
 }
 .row-item {
   padding: var(--gap-sm) 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .row-main {
   display: flex;
@@ -906,7 +906,7 @@ defineExpose({ reload: load });
 }
 .row-sub {
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #94a3b8);
+  color: var(--text-subtle);
   margin-top: 4rpx;
   display: block;
   /* 长回执/备注不撑破行布局，与其他列表页 ellipsis 口径一致 */
@@ -929,9 +929,9 @@ defineExpose({ reload: load });
   box-sizing: border-box;
   margin-top: 14rpx;
   padding: 14rpx 20rpx;
-  border: 1rpx solid var(--brand, #0d9488);
+  border: 1rpx solid var(--brand);
   border-radius: var(--radius-control);
-  background: var(--brand, #0d9488);
+  background: var(--brand);
 }
 .confirm-btn {
   flex-shrink: 0;
@@ -946,7 +946,7 @@ defineExpose({ reload: load });
   text-align: center;
 }
 .status {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-weight: 500;
 }
 .credit {
@@ -967,9 +967,9 @@ defineExpose({ reload: load });
 }
 /* MA-514：202 在途提示——不是错误，用中性提示条（不红、不诱导重试） */
 .banner-info {
-  background: var(--warning-soft, #fff7ed);
-  border: 1rpx solid var(--color-border, #e2e8f0);
-  color: var(--text-primary, #0f172a);
+  background: var(--warning-soft);
+  border: 1rpx solid var(--color-border);
+  color: var(--text-primary);
   padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-control);
   margin-bottom: var(--gap-sm);
@@ -980,7 +980,7 @@ defineExpose({ reload: load });
   display: block;
   margin-top: 12rpx;
   font-size: var(--font-size-sm);
-  color: var(--color-warning, #b45309);
+  color: var(--color-warning);
   line-height: 1.4;
 }
 .banner-retry {
@@ -989,11 +989,11 @@ defineExpose({ reload: load });
 }
 .loading-inline {
   text-align: center;
-  color: var(--text-subtle, #94a3b8);
+  color: var(--text-subtle);
   padding: 40rpx;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 </style>

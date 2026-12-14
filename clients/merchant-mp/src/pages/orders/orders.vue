@@ -609,7 +609,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 }
 .card-refund {
   font-size: var(--font-size-sm);
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .card-amount-col {
   display: flex;
@@ -633,19 +633,19 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 /* .empty 已删（模板零匹配，空态走 error-state 组件） */
 .loading {
   text-align: center;
-  padding: 80rpx var(--page-gutter, var(--gap-md));
-  color: var(--text-muted, #64748b);
+  padding: 80rpx var(--page-gutter);
+  color: var(--text-muted);
   font-size: var(--font-size-md);
 }
 .loading.inline {
-  padding: 40rpx var(--page-gutter, var(--gap-md));
+  padding: 40rpx var(--page-gutter);
 }
 /* 2026-10-23 死 CSS 清理：.compact-empty/.err/.card-hover/.card-thumb/.card-time
    均与模板零匹配（错误态走 error-state 组件、hover 用 wx-cell-hover、时间并入 card-meta） */
 .filter-panel {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: 0;
-  padding: 20rpx var(--page-gutter, var(--gap-md)) 14rpx;
+  padding: 20rpx var(--page-gutter) 14rpx;
   margin: 0;
   border: none;
   border-bottom: 1rpx solid rgba(0, 0, 0, 0.08);
@@ -695,9 +695,9 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   min-height: 32rpx;
   text-align: center;
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
   flex-shrink: 0;
-  border-radius: var(--radius-pill, 999rpx);
+  border-radius: var(--radius-pill);
   /* 2026-12-09 三改：二改的 --surface-muted(#f4f7f5) 在白卡上几乎不可见（真机仍像纯文字），
      加深一档到 #f1f5f9——分段胶囊：未选中浅灰、选中浅绿。 */
   background: #f1f5f9;
@@ -712,7 +712,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   color: var(--brand);
   font-weight: 600;
   background: var(--brand-soft);
-  border-color: var(--brand-mist, #99f6e4);
+  border-color: var(--brand-mist);
 }
 /* 导出：低频动作降级为 aux 行末链接（原整宽 outline 按钮 + 说明行吃掉约 140rpx 首屏高度）。
    ⚠️ 门禁按类逐个算热区：尺寸写在 .aux-link 上救不了 .aux-export 本身，必须重复声明，
@@ -721,7 +721,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   margin-left: auto;
   min-width: 88rpx;
   min-height: 32rpx;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-weight: 600;
 }
 .aux-export::after {
@@ -741,9 +741,9 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   align-items: center;
   gap: 6rpx;
   padding: var(--gap-xs) 20rpx;
-  border-radius: var(--radius-pill, 999rpx);
+  border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   background: var(--surface-subtle, #fbfdfd);
   border: 1rpx solid var(--border-subtle, #e2e8f0);
   flex-shrink: 0;
@@ -845,7 +845,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   display: block;
   font-size: var(--font-size-body);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -853,7 +853,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 .card-amount {
   font-size: var(--font-size-display-sm);
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   flex-shrink: 0;
 }
 .card-meta {
@@ -870,7 +870,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
 .load-more {
   display: block;
   text-align: center;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-size: var(--font-size-caption);
   font-weight: 600;
   padding: 20rpx 0 var(--gap-xs);

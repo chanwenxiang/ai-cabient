@@ -75,7 +75,7 @@ html,
 body,
 #app {
   font-family: var(--app-font);
-  font-size: var(--app-font-size-root, 14px);
+  font-size: var(--app-font-size-root);
 }
 
 page,
@@ -106,11 +106,11 @@ uni-page-body {
   --color-primary-deep: var(--brand-deep);
   --color-primary-soft: var(--brand-soft);
   --color-link: var(--brand);
-  --color-danger: var(--danger, #b91c1c);
+  --color-danger: var(--danger);
   --color-link-secondary: #576b95;
-  --color-text-primary: var(--text-primary, #0f172a);
-  --color-text-secondary: var(--text-muted, #64748b);
-  --color-text-muted: var(--text-subtle, #94a3b8);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-muted);
+  --color-text-muted: var(--text-subtle);
   --color-bg-page: var(--page-bg);
   --page-tint: #f5f6f8;
   --page-bg: #f5f6f8;
@@ -150,7 +150,7 @@ uni-page-body {
    * 但 **WXSS 只支持 element / #id / .class / ::after / ::before + `page`**——
    * `:root` 在小程序端**不命中**，⇒ theme.css 的 :root 令牌在小程序端整体失效。
    * 若 page 上也不声明，引用它的 `var(--x)` 会**整条声明失效**：
-   *   · `color: var(--white)`        → 回落继承 page 的 `var(--text-primary, #0f172a)`
+   *   · `color: var(--white)`        → 回落继承 page 的 `var(--text-primary)`
    *                                    ⇒ 青绿底按钮变「深板岩底深字」（登录页「登录」按钮）
    *   · `background: linear-gradient(135deg, var(--brand-wx), …)` → 整条失效 ⇒ 按钮全透明
    * 以上两条正是 2026-10-24 用户报「商户端按钮字体都看不了」的**真因**（截图实证）。
@@ -222,7 +222,7 @@ uni-page-body {
   background: var(--page-bg);
   font-family: var(--app-font);
   font-size: 28rpx;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   overflow-x: hidden;
   box-sizing: border-box;
 }
@@ -259,8 +259,8 @@ uni-page-body {
   border-radius: var(--radius-pill);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--card-border, #e2e8f0);
+  background: var(--card-bg);
+  border: 1rpx solid var(--card-border);
   white-space: nowrap;
 }
 .filter-chip.active {
@@ -274,7 +274,7 @@ uni-page-body {
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin-bottom: var(--section-gap, 20rpx);
+  margin-bottom: var(--section-gap);
 }
 
 .info-row {
@@ -292,13 +292,13 @@ uni-page-body {
 }
 .info-row .val,
 .info-value {
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   text-align: right;
   word-break: break-all;
 }
 
 .banner-err {
-  color: var(--danger, #b91c1c);
+  color: var(--danger);
   font-size: 26rpx;
 }
 
@@ -330,7 +330,7 @@ input {
  * .card 只留纵向间距，避免「page-body 已有 padding + card 四边 gutter」双缩进。
  */
 .card {
-  background: var(--color-bg-card, #fff);
+  background: var(--color-bg-card);
   border-radius: var(--radius-card);
   padding: var(--gap-lg);
   margin: 0 0 var(--gap-sm);
@@ -376,7 +376,7 @@ input {
 
 .page-body {
   /* 2026-10-28：补顶部留白——此前仅有左右 gutter，内容直接贴住导航栏/筛选区（与 .page 的 24rpx 对齐） */
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) 0;
+  padding: var(--gap-md) var(--page-gutter) 0;
   box-sizing: border-box;
 }
 
@@ -400,7 +400,7 @@ input {
 .app-btn--outline {
   background: #fff !important;
   color: var(--brand);
-  border: 1rpx solid var(--color-border, #e5e5e5) !important;
+  border: 1rpx solid var(--color-border) !important;
 }
 
 .btn-block,
@@ -475,7 +475,7 @@ input {
 }
 
 .meta {
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
 }
 .slot-grid {

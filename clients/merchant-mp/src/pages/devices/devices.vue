@@ -492,7 +492,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   padding: 0;
   padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   min-height: 100%;
-  background: var(--page-tint, #f0fdfa);
+  background: var(--page-tint);
   box-sizing: border-box;
 }
 .nav-place {
@@ -515,18 +515,18 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   padding: 0 var(--gap-sm);
   border-radius: var(--radius-control);
   box-sizing: border-box;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   /* 搜索行底色与卡片同白 ⇒ 次操作靠描边定形，否则看起来只是一段灰字 */
   border: 1rpx solid var(--color-border-subtle);
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   font-size: 26rpx;
   line-height: 1.2;
 }
 /* 主操作仍是实心品牌色（原独立操作条里它是页面唯一主按钮，压条后不能降级成文字） */
 .quick-act.is-primary {
   color: var(--white);
-  background: var(--brand, #0d9488);
-  border-color: var(--brand, #0d9488);
+  background: var(--brand);
+  border-color: var(--brand);
   font-weight: 600;
 }
 .quick-act.is-busy {
@@ -539,8 +539,8 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 /* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
 .devices-page > .card,
 .devices-page .device-card {
-  margin-left: var(--page-gutter, var(--gap-md));
-  margin-right: var(--page-gutter, var(--gap-md));
+  margin-left: var(--page-gutter);
+  margin-right: var(--page-gutter);
   width: auto;
   max-width: none;
   box-sizing: border-box;
@@ -557,7 +557,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   min-height: 88rpx;
 }
 .device-card-hover {
-  background: var(--page-bg, #ededed) !important;
+  background: var(--page-bg) !important;
   opacity: 0.96;
 }
 .device-main {
@@ -590,20 +590,20 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .tag-lock {
   /* 只改配色，尺寸跟基础 .tag：同排的 在线/离线/补货中 都是基础档，
      单独把停售放大到 112/30rpx 没有任何依据（4c231022 顺带带进来的） */
-  color: var(--warning, #b45309);
-  background: var(--warning-soft, #fff7ed);
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 .tag-warn {
-  color: var(--warning, #b45309);
-  background: var(--warning-soft, #fff7ed);
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 .tag-on {
-  color: var(--brand, #0d9488);
-  background: var(--brand-soft, #f0fdfa);
+  color: var(--brand);
+  background: var(--brand-soft);
 }
 .tag-off {
-  color: var(--text-muted, #64748b);
-  background: var(--page-tint, #f0fdfa);
+  color: var(--text-muted);
+  background: var(--page-tint);
 }
 .star {
   /* MA-162：真机 13×16。给星星一个真实占位的 96rpx 槽位（字形靠左 ⇒ 视觉不位移），
@@ -645,7 +645,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   padding: 0;
   font-size: 26rpx;
   font-weight: 600;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   line-height: 1.2;
 }
 /* 🔴 热区扩量挂在 before 伪元素，不能挂 after：G08 箭头的 class app-link-chevron
@@ -669,8 +669,8 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   top: 0;
   z-index: 5;
   isolation: isolate;
-  background: var(--page-bg, #ededed);
-  padding: var(--gap-sm) var(--page-gutter, var(--gap-md)) 12rpx;
+  background: var(--page-bg);
+  padding: var(--gap-sm) var(--page-gutter) 12rpx;
 }
 .search {
   /* 对齐 ui-search：高 88rpx、20rpx 圆角、浅灰底（原来 72rpx/8rpx/白底，显得单薄） */
@@ -692,7 +692,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   display: flex;
   justify-content: space-between;
   font-size: var(--font-size-sm);
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .pref-clear {
   /* 2026-12-14 热区可证：小字「清除」，纵向用伪元素扩到 88rpx */
@@ -747,14 +747,14 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   width: 16rpx;
   height: 16rpx;
   border-radius: 50%;
-  border: 2rpx solid var(--card-bg, #ffffff);
+  border: 2rpx solid var(--card-bg);
 }
 .online-dot.on {
-  background: var(--success, #16a34a);
+  background: var(--success);
   box-shadow: 0 0 8rpx rgba(22, 163, 74, 0.5);
 }
 .online-dot.off {
-  background: var(--text-subtle, #cbd5e1);
+  background: var(--text-subtle);
 }
 /* 每个 meta 独占一行：小程序 <text> 默认 inline，缺 display 会与相邻 text 连排
    （真机实测「…入库 · 8°C固件 1.0.0」连成一句；.meta.addr 的 max-width 对 inline 亦无效） */
@@ -801,10 +801,10 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   font-size: 32rpx;
   font-weight: 700;
   line-height: 1.2;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .meta.stock-warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 /* 卡片状态/经营指标 chips 行（2026-10-25 排版优化）：flex wrap 逐项成胶囊，
    规避历史「inline 拼接连句」的换行坑（lessons：.meta.addr 注释） */
@@ -829,10 +829,10 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   display: inline-block;
   padding: 4rpx 14rpx;
   border-radius: var(--radius-pill);
-  font-size: var(--font-size-xs, 20rpx);
+  font-size: var(--font-size-xs);
   line-height: 1.5;
-  color: var(--text-muted, #64748b);
-  background: var(--page-tint, #f0fdfa);
+  color: var(--text-muted);
+  background: var(--page-tint);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -840,7 +840,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   box-sizing: border-box;
 }
 .stat-chip-warn {
-  color: var(--warning, #b45309);
-  background: var(--warning-soft, #fff7ed);
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 </style>

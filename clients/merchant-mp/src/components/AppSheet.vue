@@ -96,7 +96,7 @@ const emit = defineEmits<{ close: [] }>();
   min-height: 88rpx;
   padding: 30rpx 26rpx calc(30rpx + env(safe-area-inset-bottom));
   border-radius: var(--radius-card) 32rpx 0 0;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   overflow-y: auto;
   overscroll-behavior: contain;
   box-sizing: border-box;
@@ -120,6 +120,6 @@ const emit = defineEmits<{ close: [] }>();
   height: 8rpx;
   margin: 0 auto var(--gap-sm);
   border-radius: 4rpx;
-  background: var(--text-subtle, #cbd5e1);
+  background: var(--text-subtle);
 }
 </style>

@@ -559,11 +559,11 @@ function onExport() {
 <style scoped>
 .page-root {
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   min-height: 100vh;
 }
 .period-card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: var(--gap-sm) 20rpx 18rpx;
   margin-bottom: 20rpx;
@@ -586,7 +586,7 @@ function onExport() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-control);
 }
@@ -626,7 +626,7 @@ function onExport() {
   font-weight: 600;
 }
 .summary-card {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border: none;
   border-radius: var(--radius-panel);
   padding: 28rpx 30rpx var(--gap-md);
@@ -726,7 +726,7 @@ function onExport() {
   font-size: var(--font-size-sm);
 }
 .section {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border-radius: var(--radius-panel);
   padding: var(--gap-md);
   margin-bottom: 20rpx;
@@ -814,7 +814,7 @@ function onExport() {
   align-items: stretch;
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 
@@ -826,7 +826,7 @@ function onExport() {
   padding: var(--gap-sm) 0;
   font-size: var(--font-size-sm);
   color: var(--brand);
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .detail-chevron {
   font-size: var(--font-size-lg);

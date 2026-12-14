@@ -434,7 +434,7 @@ async function finishLoginFlow() {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: calc(var(--gap-md) + env(safe-area-inset-top)) var(--page-gutter, var(--gap-md))
+  padding: calc(var(--gap-md) + env(safe-area-inset-top)) var(--page-gutter)
     calc(var(--gap-md) + env(safe-area-inset-bottom));
   overflow-x: hidden;
   overflow-y: auto;
@@ -451,7 +451,7 @@ async function finishLoginFlow() {
   font-size: var(--font-size-h1);
   font-weight: 800;
   display: block;
-  color: var(--page-tint, #f0fdfa);
+  color: var(--page-tint);
   letter-spacing: 2rpx;
 }
 .tagline {
@@ -470,7 +470,7 @@ async function finishLoginFlow() {
   background: rgba(13, 148, 136, 0.18);
 }
 .badge-text {
-  color: var(--text-subtle, #cbd5e1);
+  color: var(--text-subtle);
   font-size: var(--font-size-sm);
 }
 .login-spacer {
@@ -502,7 +502,7 @@ async function finishLoginFlow() {
   font-weight: 700;
   display: block;
   margin-bottom: 6rpx;
-  color: var(--page-tint, #f0fdfa);
+  color: var(--page-tint);
   text-align: center;
 }
 .subtitle {
@@ -519,7 +519,7 @@ async function finishLoginFlow() {
 .field-label {
   display: block;
   font-size: var(--font-size-caption);
-  color: var(--brand-tint, var(--brand-mist));
+  color: var(--brand-tint, #ccfbf1);
   font-weight: 500;
   margin-bottom: var(--gap-xs);
 }
@@ -531,9 +531,9 @@ async function finishLoginFlow() {
   background: rgba(8, 24, 30, 0.42);
   border: 2rpx solid rgba(148, 210, 198, 0.3);
   border-radius: var(--radius-control);
-  padding: 0 var(--page-gutter, var(--gap-md));
+  padding: 0 var(--page-gutter);
   font-size: var(--font-size-md);
-  color: var(--page-tint, #f0fdfa);
+  color: var(--page-tint);
   line-height: 76rpx;
   backdrop-filter: none;
 }

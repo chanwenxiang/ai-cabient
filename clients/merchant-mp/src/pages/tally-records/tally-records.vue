@@ -309,7 +309,7 @@ function goBack() {
 
 <style scoped>
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
 }
 .card {
   margin-bottom: var(--gap-md);
@@ -317,7 +317,7 @@ function goBack() {
 .load-more {
   display: block;
   text-align: center;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-size: var(--font-size-caption);
   font-weight: 600;
   padding: 12rpx 0 var(--gap-xs);
@@ -351,9 +351,9 @@ function goBack() {
   border: 1rpx solid var(--color-border);
 }
 .mode-tab.active {
-  background: var(--color-primary, #0f766e);
+  background: var(--color-primary);
   color: #fff;
-  border-color: var(--color-primary, #0f766e);
+  border-color: var(--color-primary);
   font-weight: 600;
 }
 .record-card {

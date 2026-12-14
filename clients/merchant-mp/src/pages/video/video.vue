@@ -257,7 +257,7 @@ function goBack() {
   box-sizing: border-box;
 }
 .page-body {
-  padding: var(--spacing-lg, var(--gap-md)) var(--page-gutter, var(--gap-md)) 48rpx;
+  padding: var(--spacing-lg) var(--page-gutter) 48rpx;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -268,14 +268,14 @@ function goBack() {
   width: 100%;
   /* 首帧前兜底 16:9；真实高度由 onVideoMeta 按片源宽高比覆盖 */
   height: 52vw;
-  background: var(--text-primary, #0f172a);
+  background: var(--text-primary);
   border-radius: var(--radius-control);
 }
 .state {
   margin-top: 24vh;
   text-align: center;
   /* 令牌兜底：小程序端 WXSS 不认 :root，令牌未注入时不能变成黑色不可读（P2-2） */
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
 }
 .state-title {
   display: block;
@@ -302,7 +302,7 @@ function goBack() {
   font-size: var(--font-size-body);
 }
 .meta {
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
 .meta.warn {
@@ -330,12 +330,12 @@ function goBack() {
   margin-top: var(--gap-md);
 }
 .clip-chip {
-  padding: var(--gap-xs) var(--page-gutter, var(--gap-md));
-  border-radius: var(--radius-pill, 999rpx);
-  border: 1rpx solid var(--card-border, #e2e8f0);
+  padding: var(--gap-xs) var(--page-gutter);
+  border-radius: var(--radius-pill);
+  border: 1rpx solid var(--card-border);
   background: var(--card-bg);
   /* 令牌兜底：WXSS 不认 :root，令牌未注入时不能变成黑色不可读（P2-2 第三处） */
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
 }
 .clip-chip--active {

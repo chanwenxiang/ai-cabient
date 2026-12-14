@@ -127,7 +127,7 @@ const emptyTip = computed(() => {
   font-weight: 700;
 }
 .line-count.warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .evidence-row {
   display: flex;
@@ -163,7 +163,7 @@ const emptyTip = computed(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border: 2rpx dashed var(--brand-mist, #99f6e4);
+  border: 2rpx dashed var(--brand-mist);
   color: var(--brand);
   gap: 4rpx;
   box-sizing: border-box;
@@ -182,8 +182,8 @@ const emptyTip = computed(() => {
   height: auto;
   padding: var(--gap-md) 20rpx;
   box-sizing: border-box;
-  border: 2rpx dashed var(--text-subtle, #cbd5e1);
-  background: var(--page-bg, #ededed);
+  border: 2rpx dashed var(--text-subtle);
+  background: var(--page-bg);
   border-radius: var(--radius-panel);
   display: flex;
   flex-direction: column;
@@ -195,7 +195,7 @@ const emptyTip = computed(() => {
 .evidence-empty-title {
   font-size: var(--font-size-body);
   font-weight: 650;
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
 }
 .evidence-empty-tip {
   font-size: var(--font-size-sm);

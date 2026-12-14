@@ -95,21 +95,21 @@ const emit = defineEmits<{
   max-width: 620rpx;
   padding: 36rpx var(--gap-lg) 28rpx;
   border-radius: var(--radius-card);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   box-shadow: 0 24rpx 48rpx rgba(15, 23, 42, 0.18);
   /* 2026-12-14 热区可证（卡片整体可点，实际高度远超 88rpx） */
   min-height: 88rpx;
 }
 .confirm-title {
   display: block;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   font-size: var(--font-size-xl);
   font-weight: 700;
 }
 .confirm-body {
   display: block;
   margin-top: var(--gap-sm);
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
   font-size: var(--font-size-body);
   line-height: 1.55;
   white-space: pre-wrap;
@@ -121,8 +121,8 @@ const emit = defineEmits<{
   margin-top: 20rpx;
   padding: var(--gap-sm) 14rpx;
   border-radius: var(--radius-control);
-  background: var(--page-bg, #ededed);
-  color: var(--text-muted, #334155);
+  background: var(--page-bg);
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
   /* 2026-12-14 热区可证（整行可点） */
   min-width: 88rpx;
@@ -154,8 +154,8 @@ const emit = defineEmits<{
   box-sizing: border-box;
 }
 .confirm-btn.cancel {
-  color: var(--text-muted, #334155);
-  background: var(--color-border-subtle, #f1f5f9);
+  color: var(--text-muted);
+  background: var(--color-border-subtle);
 }
 .confirm-btn.ok {
   color: var(--white);

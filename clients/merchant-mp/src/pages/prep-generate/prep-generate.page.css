@@ -1,23 +1,23 @@
 .page {
   min-height: 100vh;
   padding: 0;
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
 }
 .page-body {
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 .filter-input {
   height: 76rpx;
   padding: 0 22rpx;
   border-radius: var(--radius-control);
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   border: 1rpx solid var(--color-border);
   font-size: var(--font-size-md);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   box-sizing: border-box;
 }
 .group-head {
@@ -39,7 +39,7 @@
   width: 36rpx;
   height: 36rpx;
   border-radius: var(--radius-tag);
-  border: 2rpx solid var(--text-subtle, #cbd5e1);
+  border: 2rpx solid var(--text-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -59,7 +59,7 @@
   display: block;
   font-size: var(--font-size-md);
   font-weight: 650;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -89,17 +89,17 @@
 .total-val {
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .total-val.is-after {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .line-row {
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
   padding: var(--gap-sm) 0;
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .line-copy {
   flex: 1;
@@ -109,7 +109,7 @@
   display: block;
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .sku-suggest {
   display: block;
@@ -160,7 +160,7 @@
   text-align: center;
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--brand, #0d9488);
+  color: var(--brand);
 }
 .empty-card {
   padding: 48rpx 22rpx;
@@ -176,7 +176,7 @@
   display: block;
   margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
-  color: var(--text-subtle, #cbd5e1);
+  color: var(--text-subtle);
 }
 .empty-inline {
   padding: 40rpx 0;

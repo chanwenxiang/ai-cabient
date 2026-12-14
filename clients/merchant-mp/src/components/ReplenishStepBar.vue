@@ -59,7 +59,7 @@ function stepClass(step: number) {
   left: 12%;
   right: 12%;
   height: 2rpx;
-  background: var(--brand-mist, #99f6e4);
+  background: var(--brand-mist);
   pointer-events: none;
 }
 .step-row.four .step {
@@ -87,16 +87,16 @@ function stepClass(step: number) {
   font-size: var(--font-size-caption);
   font-weight: 700;
   color: var(--text-muted);
-  background: var(--page-bg, #ededed);
-  box-shadow: 0 0 0 8rpx var(--card-bg, #ffffff);
+  background: var(--page-bg);
+  box-shadow: 0 0 0 8rpx var(--card-bg);
 }
 .step.active .step-num {
   color: #fff;
   background: var(--brand);
 }
 .step.done .step-num {
-  color: var(--brand-deep, #115e59);
-  background: var(--brand-soft, #f0fdfa);
+  color: var(--brand-deep);
+  background: var(--brand-soft);
 }
 .step-label {
   font-size: var(--font-size-sm);

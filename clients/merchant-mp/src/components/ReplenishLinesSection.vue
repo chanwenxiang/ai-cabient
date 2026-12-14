@@ -299,8 +299,8 @@ function recapSecondary(line: Line) {
   line-height: 52rpx;
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--brand-soft, #f0fdfa);
-  color: var(--brand, #0d9488);
+  background: var(--brand-soft);
+  color: var(--brand);
   font-size: var(--font-size-caption);
   font-weight: 600;
 }
@@ -323,7 +323,7 @@ function recapSecondary(line: Line) {
   line-height: 56rpx;
   text-align: center;
   border-radius: 50%;
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
   color: var(--brand);
   font-size: var(--font-size-lg);
   font-weight: 700;
@@ -338,15 +338,15 @@ function recapSecondary(line: Line) {
 .fact {
   padding: 6rpx 12rpx;
   border-radius: var(--radius-tag);
-  background: var(--page-tint, #f0fdfa);
-  color: var(--text-muted, #334155);
-  font-size: var(--font-size-xs, 20rpx);
+  background: var(--page-tint);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
   font-weight: 600;
   line-height: 1.3;
 }
 .fact.accent {
-  color: var(--brand, #0d9488);
-  background: var(--brand-soft, #f0fdfa);
+  color: var(--brand);
+  background: var(--brand-soft);
 }
 .line-recap {
   display: flex;
@@ -355,17 +355,17 @@ function recapSecondary(line: Line) {
   gap: 6rpx;
   margin-top: 12rpx;
   padding-top: 12rpx;
-  border-top: 1rpx solid var(--color-border-subtle, #e2e8f0);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .recap-line {
-  color: var(--text-muted, #334155);
+  color: var(--text-muted);
   font-size: var(--font-size-sm);
   line-height: 1.45;
   text-align: center;
 }
 .recap-line.muted {
-  color: var(--text-subtle, #94a3b8);
-  font-size: var(--font-size-xs, 20rpx);
+  color: var(--text-subtle);
+  font-size: var(--font-size-xs);
 }
 .empty.small {
   padding: var(--gap-md) 0;

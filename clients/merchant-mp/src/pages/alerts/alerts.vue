@@ -525,14 +525,14 @@ useAutoRefresh({
   min-height: 100%;
   padding: 0 0 calc(var(--gap-md) + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  background: var(--page-tint, #f0fdfa);
+  background: var(--page-tint);
 }
 .nav-place {
   width: 100%;
 }
 
 .device-tab-bar {
-  background: var(--card-bg, #ffffff);
+  background: var(--card-bg);
 }
 .kpi-grid {
   /* 2026-12-13 CB-103 打磨：四卡从 2×2 改一行四列——原来占掉首屏约 1/3，
@@ -540,7 +540,7 @@ useAutoRefresh({
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: var(--gap-xs);
-  margin: 12rpx var(--page-gutter, var(--gap-md)) var(--gap-md);
+  margin: 12rpx var(--page-gutter) var(--gap-md);
 }
 .kpi-card {
   border-radius: var(--radius-panel);
@@ -555,15 +555,15 @@ useAutoRefresh({
 }
 .kpi-card-hover {
   opacity: 0.88;
-  background: var(--page-bg, #ededed) !important;
+  background: var(--page-bg) !important;
 }
 .kpi-card.active {
-  border-color: var(--brand, #0d9488);
-  box-shadow: 0 0 0 2rpx var(--brand-mist, #99f6e4);
-  background: var(--brand-soft, #f0fdfa);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2rpx var(--brand-mist);
+  background: var(--brand-soft);
 }
 .kpi-card .n {
-  color: var(--brand-deep, #115e59);
+  color: var(--brand-deep);
 }
 /* 四块统计色语义（2026-12-05 UI 审查统一）：待审核=品牌色（正常流程待办）、
    故障=红（异常才用红）、库存=橙（warning）、临期=中性灰（有提醒无异常） */
@@ -574,7 +574,7 @@ useAutoRefresh({
   color: var(--color-neg);
 }
 .kpi-card.stock .n {
-  color: var(--warning, #d97706);
+  color: var(--warning);
 }
 .kpi-card.expiry .n {
   color: var(--text-muted);
@@ -593,8 +593,8 @@ useAutoRefresh({
 /* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
 .alerts-page > .card,
 .alerts-page .alert-card {
-  margin-left: var(--page-gutter, var(--gap-md));
-  margin-right: var(--page-gutter, var(--gap-md));
+  margin-left: var(--page-gutter);
+  margin-right: var(--page-gutter);
   width: auto;
   max-width: none;
   box-sizing: border-box;
@@ -611,7 +611,7 @@ useAutoRefresh({
   margin-top: 0;
 }
 .alert-card-hover {
-  background: var(--page-bg, #ededed) !important;
+  background: var(--page-bg) !important;
   opacity: 0.96;
 }
 .tag {
@@ -627,15 +627,15 @@ useAutoRefresh({
 }
 .tag.offline {
   background: var(--color-border);
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
 }
 .tag.stock {
   background: var(--warning-soft);
-  color: var(--warning, #d97706);
+  color: var(--warning);
 }
 .tag.expiry {
-  background: var(--brand-mist, #a7f3d0);
-  color: var(--brand, #0d9488);
+  background: var(--brand-mist);
+  color: var(--brand);
 }
 .tag.default {
   background: var(--color-border);
@@ -662,10 +662,10 @@ useAutoRefresh({
   font-weight: 600;
 }
 .meta.sev {
-  color: var(--warning, #b45309);
+  color: var(--warning);
 }
 .action {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   font-size: var(--font-size-caption);
   display: block;
   margin-top: 12rpx;
@@ -686,7 +686,7 @@ useAutoRefresh({
   min-height: 88rpx;
   line-height: 1.2;
   border-radius: var(--radius-card);
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   color: var(--white);
   border: 0;
   font-size: var(--font-size-body);

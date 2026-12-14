@@ -367,7 +367,7 @@ const negativeCases = [
     'merchantAlerts',
     (s) =>
       s.replace(
-        /(\.kpi-card\.stock \.n \{[^}]*?)color: var\(--warning, #d97706\);/,
+        /(\.kpi-card\.stock \.n \{[^}]*?)color: var\(--warning\);/,
         '$1color: var(--color-neg);'
       )
   ],

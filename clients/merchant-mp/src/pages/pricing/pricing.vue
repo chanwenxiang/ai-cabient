@@ -437,7 +437,7 @@ async function savePrice(p: MerchantSkuPricing) {
   justify-content: space-between;
   gap: var(--gap-sm);
   padding: var(--gap-sm) 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .history-row:last-child {
   border-bottom: none;
@@ -454,7 +454,7 @@ async function savePrice(p: MerchantSkuPricing) {
   display: block;
   font-size: var(--font-size-body);
   font-weight: 650;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .history-detail {
   display: block;
@@ -476,12 +476,12 @@ async function savePrice(p: MerchantSkuPricing) {
   max-height: 48px;
 }
 .warn {
-  color: var(--warning, #d97706);
+  color: var(--warning);
   display: block;
   margin-top: var(--gap-xs);
 }
 .tip {
-  color: var(--brand, #0d9488);
+  color: var(--brand);
   display: block;
   margin-top: var(--gap-xs);
 }
@@ -535,7 +535,7 @@ async function savePrice(p: MerchantSkuPricing) {
   height: 64rpx;
   padding: 0 var(--gap-sm);
   border-radius: var(--radius-pill);
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
   border: 1rpx solid var(--color-border);
   box-sizing: border-box;
 }
@@ -558,7 +558,7 @@ async function savePrice(p: MerchantSkuPricing) {
   text-align: right;
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .price-hint {
   display: block;
@@ -586,7 +586,7 @@ async function savePrice(p: MerchantSkuPricing) {
   color: var(--color-danger);
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 /* 调价历史弹层（AppSheet bodyScroll=false）：列表滚动区，flex 列内占满剩余高度可滚动 */

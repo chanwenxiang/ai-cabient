@@ -47,8 +47,8 @@ defineEmits<{
   margin: 0 0 20rpx;
   padding: 20rpx 22rpx;
   border-radius: var(--radius-panel);
-  background: var(--brand-soft, #f0fdf4);
-  border: 1rpx solid var(--brand-mist, #99f6e4);
+  background: var(--brand-soft);
+  border: 1rpx solid var(--brand-mist);
 }
 .cabinet-addr {
   display: block;
@@ -65,9 +65,9 @@ defineEmits<{
 .cabinet-chip {
   padding: 10rpx 20rpx;
   border-radius: var(--radius-pill);
-  background: var(--card-bg, #ffffff);
-  border: 1rpx solid var(--text-subtle, #cbd5e1);
-  color: var(--text-muted, #334155);
+  background: var(--card-bg);
+  border: 1rpx solid var(--text-subtle);
+  color: var(--text-muted);
   font-size: var(--font-size-sm);
   font-weight: 600;
 }

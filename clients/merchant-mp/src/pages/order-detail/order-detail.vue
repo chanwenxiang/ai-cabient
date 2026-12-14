@@ -512,8 +512,8 @@ function playVideo() {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand, #0d9488);
-  font-size: var(--font-size-md, 28rpx);
+  color: var(--brand);
+  font-size: var(--font-size-md);
   font-weight: 700;
 }
 .line-main {

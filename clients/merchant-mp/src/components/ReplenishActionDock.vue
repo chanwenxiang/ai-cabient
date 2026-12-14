@@ -47,8 +47,8 @@ defineEmits<{
   z-index: 1;
   margin-top: 22rpx;
   padding: var(--gap-sm) 0 calc(var(--gap-xs) + env(safe-area-inset-bottom));
-  background: var(--color-bg-card, #fff);
-  border-top: 1rpx solid var(--color-border, #e2e8f0);
+  background: var(--color-bg-card);
+  border-top: 1rpx solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
@@ -61,8 +61,8 @@ defineEmits<{
   margin-top: var(--gap-xs);
   padding: 18rpx var(--gap-sm);
   border-radius: var(--radius-panel);
-  color: var(--brand-deep, #166534);
-  background: var(--brand-soft, #dcfce7);
+  color: var(--brand-deep);
+  background: var(--brand-soft);
   text-align: center;
   font-size: var(--font-size-sm);
   font-weight: 650;

@@ -529,7 +529,7 @@ useAutoRefresh({
    原先自绘的 .dash-top-guard 遮罩 / .dash-spacer 占位块随问候语一起删除。 */
 
 .scan-card {
-  margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
+  margin: 12rpx var(--page-gutter) 0;
   position: relative;
   z-index: 2;
   background: var(--card-bg);
@@ -539,7 +539,7 @@ useAutoRefresh({
   align-items: center;
   gap: 12rpx;
   box-shadow: 0 6rpx 16rpx rgba(13, 148, 136, 0.08);
-  border: 1rpx solid var(--brand-tint, var(--brand-mist));
+  border: 1rpx solid var(--brand-tint, #ccfbf1);
 }
 .scan-copy {
   flex: 1;
@@ -587,7 +587,7 @@ useAutoRefresh({
   display: flex;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin: 14rpx var(--page-gutter, var(--gap-md)) 0;
+  margin: 14rpx var(--page-gutter) 0;
 }
 .quick-item {
   position: relative;
@@ -639,7 +639,7 @@ useAutoRefresh({
 }
 
 .card {
-  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-sm) var(--page-gutter) 0;
   width: auto;
   max-width: none;
   box-sizing: border-box;
@@ -652,7 +652,7 @@ useAutoRefresh({
   position: relative;
   min-width: 88rpx;
   min-height: 72rpx;
-  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 12rpx;
+  margin: var(--gap-sm) var(--page-gutter) 12rpx;
   padding: 18rpx 20rpx;
   display: flex;
   align-items: center;
@@ -820,7 +820,7 @@ useAutoRefresh({
   margin-left: 10rpx;
   padding: 2rpx 10rpx;
   border-radius: var(--radius-tag);
-  background: var(--brand-tint, var(--brand-mist));
+  background: var(--brand-tint, #ccfbf1);
   color: var(--brand);
   font-size: var(--font-size-xs);
   font-weight: 700;
@@ -893,10 +893,10 @@ useAutoRefresh({
 
 .ops-overview {
   display: flex;
-  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-sm) var(--page-gutter) 0;
   padding: 28rpx var(--gap-sm) var(--gap-md);
   background: var(--card-bg);
-  border-radius: var(--radius-panel, 24rpx);
+  border-radius: var(--radius-panel);
   width: auto;
   box-sizing: border-box;
 }
@@ -992,7 +992,7 @@ useAutoRefresh({
   color: var(--color-danger);
 }
 .banner-err {
-  margin: var(--gap-sm) var(--page-gutter, var(--gap-md)) 0;
+  margin: var(--gap-sm) var(--page-gutter) 0;
   padding: 18rpx 22rpx;
   border-radius: var(--radius-panel);
   background: var(--danger-soft);

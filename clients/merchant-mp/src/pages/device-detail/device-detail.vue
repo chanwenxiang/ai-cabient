@@ -812,7 +812,7 @@ async function saveSettings() {
   justify-content: space-between;
   gap: var(--gap-sm);
   padding: var(--gap-sm) 0;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
 }
 .velocity-row:last-child {
   border-bottom: none;
@@ -838,7 +838,7 @@ async function saveSettings() {
   color: var(--text-muted);
 }
 .velocity-data .rop {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   font-weight: 700;
   background: var(--warning-soft);
   padding: 2rpx 10rpx;
@@ -847,7 +847,7 @@ async function saveSettings() {
 
 /* CB-077：故障记录。摄像头类标红 + 提示行，间距放卡片自身（铁律 39）。 */
 .velocity-main .sku-name.fault-critical {
-  color: var(--danger, #dc2626);
+  color: var(--danger);
 }
 .fault-hint {
   margin-top: 12rpx;
@@ -901,7 +901,7 @@ async function saveSettings() {
 }
 .info-val {
   font-size: var(--font-size-sm);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .head-actions {
   display: flex;
@@ -933,7 +933,7 @@ async function saveSettings() {
   padding: 12rpx var(--gap-sm);
   border-radius: var(--radius-control);
   background: var(--warning-soft);
-  color: var(--warning, #92400e);
+  color: var(--warning);
   font-size: var(--font-size-caption);
   line-height: 1.4;
 }
@@ -942,7 +942,7 @@ async function saveSettings() {
 }
 .meta-line.stock-warn,
 .meta.stock-warn {
-  color: var(--warning, #b45309);
+  color: var(--warning);
   font-weight: 600;
 }
 .section {
@@ -953,7 +953,7 @@ async function saveSettings() {
 .capture-tip {
   display: block;
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
   line-height: 1.5;
   margin-bottom: 12rpx;
 }
@@ -972,7 +972,7 @@ async function saveSettings() {
 .field-label {
   display: block;
   font-size: var(--font-size-caption);
-  color: var(--text-muted, #475569);
+  color: var(--text-muted);
   margin-bottom: 6rpx;
   font-weight: 550;
 }
@@ -1008,7 +1008,7 @@ async function saveSettings() {
   padding: 0 var(--gap-md);
   margin: 0;
   font-size: var(--font-size-md);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .input-sm {
   display: block;
@@ -1022,7 +1022,7 @@ async function saveSettings() {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-tag);
   padding: 0 6px;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 /* 在架商品行式列表（2026-10-28）：每商品独占一行 + 商品图；只服务开门柜分支 */
 .goods-list {
@@ -1035,10 +1035,10 @@ async function saveSettings() {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  border: 1px solid var(--card-border, #e2e8f0);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-panel);
   padding: var(--gap-sm);
-  background: var(--white, #ffffff);
+  background: var(--white);
   box-sizing: border-box;
 }
 .goods-img {
@@ -1055,7 +1055,7 @@ async function saveSettings() {
 }
 .goods-img-fallback-text {
   font-size: 40rpx;
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
 }
 .goods-info {
   display: flex;
@@ -1072,7 +1072,7 @@ async function saveSettings() {
 }
 .goods-badge {
   flex-shrink: 0;
-  font-size: var(--font-size-xs, 22rpx);
+  font-size: var(--font-size-xs);
   padding: 2rpx 10rpx;
   border-radius: var(--radius-tag);
   line-height: 1.4;
@@ -1086,8 +1086,8 @@ async function saveSettings() {
   color: var(--warning);
 }
 .goods-name {
-  font-size: var(--font-size-body, 28rpx);
-  color: var(--text-primary, #0f172a);
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
   line-height: 1.3;
   min-width: 0;
   overflow: hidden;
@@ -1122,7 +1122,7 @@ async function saveSettings() {
   color: var(--color-danger);
 }
 .page-body {
-  padding: var(--gap-md) var(--page-gutter, var(--gap-md)) calc(48rpx + env(safe-area-inset-bottom));
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 /* CB-050：KPI 条与快捷操作宫格 */
@@ -1144,7 +1144,7 @@ async function saveSettings() {
 }
 .kpi-label {
   font-size: 22rpx;
-  color: var(--color-text-secondary, #909399);
+  color: var(--color-text-secondary);
 }
 .action-grid {
   display: flex;

@@ -75,7 +75,7 @@
   align-items: center;
   gap: 14rpx;
   padding: var(--gap-sm) 0;
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .line-row:first-of-type {
   border-top: none;
@@ -84,7 +84,7 @@
   width: 36rpx;
   height: 36rpx;
   border-radius: var(--radius-tag);
-  border: 2rpx solid var(--text-subtle, #cbd5e1);
+  border: 2rpx solid var(--text-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -104,7 +104,7 @@
   display: block;
   font-size: var(--font-size-md);
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .sku-meta {
   display: block;
@@ -170,7 +170,7 @@
   gap: 10rpx;
   margin-top: 6rpx;
   padding-top: 12rpx;
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .line-item {
   display: block;
@@ -282,7 +282,7 @@ textarea,
   justify-content: space-between;
   margin-top: var(--gap-sm);
   padding-top: var(--gap-sm);
-  border-top: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 .total-label {
   font-size: var(--font-size-sm);
@@ -291,5 +291,5 @@ textarea,
 .total-amount {
   font-size: var(--font-size-xl);
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }

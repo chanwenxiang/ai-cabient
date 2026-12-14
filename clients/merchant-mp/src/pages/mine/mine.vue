@@ -531,7 +531,7 @@ async function onLogout() {
   display: block;
   font-size: var(--font-size-xl);
   font-weight: 700;
-  color: var(--brand-deep, #115e59);
+  color: var(--brand-deep);
 }
 .hint {
   display: block;
@@ -553,7 +553,7 @@ async function onLogout() {
   padding: 0 var(--gap-md);
   margin-bottom: var(--gap-sm);
   font-size: var(--font-size-md);
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
 }
 .dialog-actions {
   display: flex;
@@ -562,7 +562,7 @@ async function onLogout() {
 }
 .btn {
   flex: 1;
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   color: var(--white);
   border: none;
   border-radius: var(--radius-btn);
@@ -578,14 +578,14 @@ async function onLogout() {
   box-sizing: border-box;
 }
 .btn.ghost {
-  background: var(--color-border-subtle, #f1f5f9);
-  color: var(--text-muted, #475569);
+  background: var(--color-border-subtle);
+  color: var(--text-muted);
 }
 
 .page {
   min-height: 100%;
   padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
-  background: var(--page-bg, #ededed);
+  background: var(--page-bg);
 }
 .profile-cell {
   display: flex;
@@ -603,7 +603,7 @@ async function onLogout() {
   width: 128rpx;
   height: 128rpx;
   border-radius: 50%;
-  background: var(--brand, #0d9488);
+  background: var(--brand);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -659,8 +659,8 @@ async function onLogout() {
    *    只剩相邻两张 menu-list 贴在一起。
    * 两条路径都会产生「两张卡片黏成一块」，所以间距放在**卡片**上而不是标签上。
    */
-  margin: 0 var(--page-gutter, var(--gap-md)) var(--gap-sm);
-  background: var(--card-bg, #ffffff);
+  margin: 0 var(--page-gutter) var(--gap-sm);
+  background: var(--card-bg);
   border-radius: var(--radius-control);
   overflow: hidden;
 }
@@ -676,7 +676,7 @@ async function onLogout() {
   align-items: center;
   gap: 14rpx;
   border: none;
-  border-bottom: 1rpx solid var(--color-border-subtle, #f1f5f9);
+  border-bottom: 1rpx solid var(--color-border-subtle);
   box-shadow: none;
   min-height: 88rpx;
   box-sizing: border-box;
@@ -704,7 +704,7 @@ async function onLogout() {
   font-size: var(--font-size-md);
   font-weight: 500;
   display: block;
-  color: var(--text-primary, #0f172a);
+  color: var(--text-primary);
   line-height: 1.3;
 }
 .menu-desc {
@@ -715,7 +715,7 @@ async function onLogout() {
   line-height: 1.3;
 }
 .menu-arrow {
-  color: var(--text-subtle, #cbd5e1);
+  color: var(--text-subtle);
   flex-shrink: 0;
   width: 0.55em;
   height: 0.55em;
@@ -752,8 +752,8 @@ async function onLogout() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20rpx var(--page-gutter, var(--gap-md));
-  border: 1rpx solid var(--color-border, #ebeef5);
+  padding: 20rpx var(--page-gutter);
+  border: 1rpx solid var(--color-border);
   border-radius: var(--radius-control);
   /* 2026-12-14 热区可证（整行可点） */
   min-width: 88rpx;
@@ -761,7 +761,7 @@ async function onLogout() {
   box-sizing: border-box;
 }
 .org-cell.current {
-  border-color: var(--color-primary, #0f766e);
+  border-color: var(--color-primary);
   background: var(--brand-soft);
 }
 .org-name {
@@ -769,7 +769,7 @@ async function onLogout() {
 }
 .org-current {
   font-size: 24rpx;
-  color: var(--color-primary, #0f766e);
+  color: var(--color-primary);
   font-weight: 600;
 }
 /* 切换组织弹层（AppSheet bodyScroll=false）：组织列表滚动区，flex 列内占满剩余高度可滚动 */
