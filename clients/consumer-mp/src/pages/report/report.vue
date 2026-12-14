@@ -8,16 +8,6 @@
       </view>
 
       <view class="card">
-        <text class="field-label">柜机编号</text>
-        <input
-          class="input"
-          :value="deviceId"
-          placeholder="请输入柜机编号"
-          type="text"
-          :adjust-position="true"
-          @input="onDeviceInput"
-        />
-
         <text class="field-label">问题类型</text>
         <view class="issue-grid">
           <view
@@ -50,17 +40,31 @@
           placeholder="方便运营回访，默认用登录手机号"
           @input="contactPhone = eventInputValue($event)"
         />
-      </view>
 
-      <view class="tip-card">
-        <text class="tip-title">处理说明</text>
-        <text class="tip-body"
-          >提交后运营通常在营业时间内跟进；紧急情况可拨打帮助中心客服热线。</text
+        <!-- 2026-12-14 用户拍板「以意见反馈为准」：字段顺序与提交按钮位置对齐反馈页，
+             柜机编号（必填）收到最后，并保留自动带入 + 扫码识别，不必手输 20 位编号 -->
+        <text class="field-label">柜机编号</text>
+        <view class="device-pick">
+          <input
+            class="input device-input"
+            :value="deviceId"
+            :placeholder="deviceHint"
+            type="text"
+            :adjust-position="true"
+            @input="onDeviceInput"
+          />
+          <view
+            class="device-scan"
+            role="button"
+            aria-label="扫码识别柜机编号"
+            @click="onScanDevice"
+            >扫码</view
+          >
+        </view>
+        <text v-if="deviceId && deviceId === recentDeviceId" class="device-note"
+          >已自动带入最近使用的柜机，扫柜门上的码可更换</text
         >
-        <text role="button" class="tip-link app-link-chevron" @click="goHelp">查看帮助中心</text>
-      </view>
 
-      <view class="submit-bar">
         <app-button
           aria-label="提交报修"
           :loading="submitting"
@@ -70,19 +74,34 @@
         />
         <text v-if="err" class="err">{{ err }}</text>
       </view>
+
+      <view class="tip-card">
+        <text class="tip-title">处理说明</text>
+        <text class="tip-body"
+          >提交后运营通常在营业时间内跟进；紧急情况可拨打帮助中心客服热线。</text
+        >
+        <text role="button" class="tip-link app-link-chevron" @click="goHelp">查看帮助中心</text>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { onLoad } from '@dcloudio/uni-app';
-import { showSuccess } from '@/utils/notify';
+import { showError, showSuccess } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import { dictOptions } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
 import { eventInputValue, readDomFieldValue } from '@/utils/form-bind';
+import { safeScanCodeWithReason, scanCodeErrorMessage } from '@aicabinet/shared-uni/safe-uni-call';
+import { parseCabinetScan } from '@aicabinet/shared-uni/qrcode';
 
 const deviceId = ref('');
+/** 最近使用的柜机（扫码/开门流程写入），用于自动带入与提示 */
+const recentDeviceId = ref('');
+const deviceHint = computed(() =>
+  deviceId.value ? '可修改，或点「扫码」重扫' : '扫码识别，或手动输入'
+);
 const issueType = ref('DOOR_OPEN');
 const description = ref('');
 const contactPhone = ref('');
@@ -94,9 +113,27 @@ const issueOptions = computed(() => dictOptions('device_fault_issue'));
 
 onLoad((opts) => {
   const fromQuery = (opts?.deviceId as string) || '';
-  const fromStorage = uni.getStorageSync('last_device_id') || '';
+  const fromStorage = String(uni.getStorageSync('last_device_id') || '');
+  recentDeviceId.value = fromStorage;
   deviceId.value = fromQuery || fromStorage || '';
 });
+
+/** 扫码识别柜机编号（与首页开门扫码同一条链路），失败按取消/拒权/非柜机码分别提示 */
+async function onScanDevice() {
+  const outcome = await safeScanCodeWithReason();
+  const raw = String(outcome.result || '').trim();
+  if (!raw) {
+    showError(scanCodeErrorMessage(outcome));
+    return;
+  }
+  const parsed = parseCabinetScan(raw);
+  if (!parsed.deviceId) {
+    showError('无法识别柜机二维码，请对准柜门上的专用码，或手动输入柜机编号');
+    return;
+  }
+  deviceId.value = parsed.deviceId;
+  showSuccess('已识别柜机编号');
+}
 
 function onDeviceInput(e: unknown) {
   deviceId.value = eventInputValue(e);
@@ -108,7 +145,7 @@ function goHelp() {
 
 function onSubmit() {
   let id = deviceId.value.trim().toUpperCase();
-  if (!id) id = readDomFieldValue('input').toUpperCase();
+  if (!id) id = readDomFieldValue('input', '.device-input').toUpperCase();
   deviceId.value = id;
   if (!id) {
     err.value = '请输入柜机编号';
@@ -208,22 +245,62 @@ function onSubmit() {
   font-family: var(--app-font);
   font-weight: 500;
   color: var(--text-primary);
-  text-align: center;
   box-sizing: border-box;
   margin-bottom: var(--gap-sm);
+}
+/* 柜机编号：输入框 + 扫码按钮一行（按钮 88rpx 见方，满足热区阈值） */
+.device-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin-bottom: var(--gap-xs);
+}
+.device-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  margin-bottom: 0;
+}
+.device-scan {
+  flex-shrink: 0;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+.device-note {
+  display: block;
+  margin-bottom: var(--gap-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
 }
 .issue-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx;
+  /* 2026-12-14 用户拍板：筛选胶囊等分——与意见反馈同口径，4 个类型各占 1/4 */
+  gap: var(--gap-xs);
   margin-bottom: 20rpx;
 }
 .issue-chip {
-  padding: 14rpx var(--page-gutter);
+  flex: 1 1 calc(25% - 6rpx);
+  min-width: 88rpx;
+  text-align: center;
+  padding: 14rpx 0;
   border-radius: var(--radius-card);
   background: var(--page-bg);
   font-size: var(--font-size-body);
   color: var(--text-muted);
+}
+/* 最后一行只剩一个时不要被 flex-grow 拉成整行（实测 5 项时「其他」撑满 334） */
+.issue-chip:last-child:nth-child(4n + 1) {
+  flex-grow: 0;
 }
 .issue-chip.active {
   background: var(--brand-soft);
@@ -272,18 +349,6 @@ function onSubmit() {
   font-size: var(--font-size-caption);
   color: var(--brand);
   font-weight: 600;
-}
-.submit-bar {
-  margin-top: var(--gap-md);
-  padding: 0 4rpx;
-  position: relative;
-  z-index: 2;
-}
-.app-btn-text {
-  color: var(--white);
-  font-size: var(--font-size-xl);
-  font-weight: 600;
-  pointer-events: none;
 }
 .btn-hover {
   opacity: 0.85;

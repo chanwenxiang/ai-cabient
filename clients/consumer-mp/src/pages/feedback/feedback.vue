@@ -45,13 +45,27 @@
           />
 
           <text class="field-label">柜机编号（选填）</text>
-          <input
-            class="input"
-            :value="deviceId"
-            placeholder="请输入柜机编号（选填）"
-            type="text"
-            @input="deviceId = eventInputValue($event)"
-          />
+          <!-- 2026-12-14 用户「总不能让消费者全部手输」：进页已自动带入最近使用的柜机（见 onLoad），
+               还留着扫码入口，改柜机只需扫柜门上的专用码，不必背编号。 -->
+          <view class="device-pick">
+            <input
+              class="input device-input"
+              :value="deviceId"
+              :placeholder="deviceHint"
+              type="text"
+              @input="deviceId = eventInputValue($event)"
+            />
+            <view
+              class="device-scan"
+              role="button"
+              aria-label="扫码识别柜机编号"
+              @click="onScanDevice"
+              >扫码</view
+            >
+          </view>
+          <text v-if="deviceId && deviceId === recentDeviceId" class="device-note"
+            >已自动带入最近使用的柜机，扫柜门上的码可更换</text
+          >
 
           <app-button
             :loading="submitting"
@@ -100,14 +114,16 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { showSuccess } from '@/utils/notify';
-import { ref } from 'vue';
+import { showError, showSuccess } from '@/utils/notify';
+import { ref, computed } from 'vue';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
 import { eventInputValue, readDomFieldValue, readDomTextarea } from '@/utils/form-bind';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import type { UserFeedbackDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { safeScanCodeWithReason, scanCodeErrorMessage } from '@aicabinet/shared-uni/safe-uni-call';
+import { parseCabinetScan } from '@aicabinet/shared-uni/qrcode';
 
 const tab = ref<'submit' | 'mine'>('submit');
 const tabItems = [
@@ -118,6 +134,11 @@ const feedbackType = ref('SUGGESTION');
 const content = ref('');
 const contactInfo = ref('');
 const deviceId = ref('');
+/** 最近使用的柜机（storage 里由扫码/开门流程写入），用于自动带入与「已带入」提示 */
+const recentDeviceId = ref('');
+const deviceHint = computed(() =>
+  deviceId.value ? '可修改，或点「扫码」重扫' : '扫码识别，或手动输入'
+);
 const submitting = ref(false);
 const err = ref('');
 const historyLoading = ref(false);
@@ -133,7 +154,8 @@ const contactPlaceholder = isMpAlipay ? '手机号或支付宝账号，方便回
 
 onLoad((opts) => {
   const fromQuery = (opts?.deviceId as string) || '';
-  const fromStorage = uni.getStorageSync('last_device_id') || '';
+  const fromStorage = String(uni.getStorageSync('last_device_id') || '');
+  recentDeviceId.value = fromStorage;
   deviceId.value = fromQuery || fromStorage || '';
   if (String(opts?.tab || '') === 'mine') {
     tab.value = 'mine';
@@ -209,6 +231,27 @@ async function loadHistory() {
   } finally {
     if (seq === historySeq) historyLoading.value = false;
   }
+}
+
+/**
+ * 扫码识别柜机编号（2026-12-14）：消费者不该背 20 位编号。
+ * 与首页开门扫码同一条链路（safeScanCodeWithReason + parseCabinetScan），
+ * 失败按「取消 / 拒权 / 不支持 / 非柜机码」分别给文案，仍可手动输入兜底。
+ */
+async function onScanDevice() {
+  const outcome = await safeScanCodeWithReason();
+  const raw = String(outcome.result || '').trim();
+  if (!raw) {
+    showError(scanCodeErrorMessage(outcome));
+    return;
+  }
+  const parsed = parseCabinetScan(raw);
+  if (!parsed.deviceId) {
+    showError('无法识别柜机二维码，请对准柜门上的专用码，或手动输入柜机编号');
+    return;
+  }
+  deviceId.value = parsed.deviceId;
+  showSuccess('已识别柜机编号');
 }
 
 async function onSubmit() {
@@ -301,14 +344,50 @@ async function onSubmit() {
   font-size: var(--font-size-lg);
   margin-bottom: var(--gap-sm);
 }
+/* 柜机编号：输入框 + 扫码按钮一行（按钮 88rpx 见方，满足热区阈值） */
+.device-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin-bottom: var(--gap-xs);
+}
+.device-input {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.device-scan {
+  flex-shrink: 0;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+.device-note {
+  display: block;
+  margin-bottom: var(--gap-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
 .issue-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx;
+  /* 2026-12-14 用户拍板：筛选胶囊也等分——4 个类型各占 1/4，不再按文字长短挤在左侧 */
+  gap: var(--gap-xs);
   margin-bottom: 20rpx;
 }
 .issue-chip {
-  padding: 14rpx var(--page-gutter);
+  flex: 1 1 calc(25% - 6rpx);
+  min-width: 88rpx;
+  text-align: center;
+  padding: 14rpx 0;
   border-radius: var(--radius-card);
   background: var(--page-bg);
   font-size: var(--font-size-body);
@@ -318,6 +397,10 @@ async function onSubmit() {
   background: var(--brand-soft);
   color: var(--brand);
   font-weight: 600;
+}
+/* 最后一行只剩一个时不要被 flex-grow 拉成整行（同故障报修页） */
+.issue-chip:last-child:nth-child(4n + 1) {
+  flex-grow: 0;
 }
 .textarea {
   width: 100%;

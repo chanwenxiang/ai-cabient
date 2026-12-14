@@ -17,21 +17,27 @@ function readInputValue(el: Element | null): string {
   return '';
 }
 
-/** 仅 H5：从原生 input/textarea 读取当前值（提交前兜底）。 */
-export function readDomFieldValue(kind: 'input' | 'textarea' | 'password' = 'input'): string {
+/**
+ * 仅 H5：从原生 input/textarea 读取当前值（提交前兜底）。
+ * @param scope 可选的容器选择器：页面上有多个 input 时必须限定，否则取到的是第一个 input
+ *              （2026-12-14 报修页把「柜机编号」移到最后后，原先的「取第一个 input」会读到联系电话）
+ */
+export function readDomFieldValue(
+  kind: 'input' | 'textarea' | 'password' = 'input',
+  scope = ''
+): string {
   // #ifdef H5
   if (typeof document === 'undefined') return '';
+  const root = scope ? document.querySelector(scope) : null;
+  const pick = (sel: string): Element | null =>
+    root ? root.querySelector(sel) : document.querySelector(sel);
   if (kind === 'textarea') {
-    return readInputValue(document.querySelector('textarea'));
+    return readInputValue(pick('textarea'));
   }
   if (kind === 'password') {
-    return readInputValue(document.querySelector('input[type="password"]'));
+    return readInputValue(pick('input[type="password"]'));
   }
-  return readInputValue(
-    document.querySelector('.uni-input-input') ||
-      document.querySelector('uni-input input') ||
-      document.querySelector('input')
-  );
+  return readInputValue(pick('.uni-input-input') || pick('uni-input input') || pick('input'));
   // #endif
   // #ifndef H5
   return '';
