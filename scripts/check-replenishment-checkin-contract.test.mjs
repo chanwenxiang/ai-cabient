@@ -53,6 +53,25 @@ try {
   writeFileSync(svcFile, src);
   await expectRed('check-replenishment-checkin-contract.mjs', sb.root, '黑名单写法');
   checks++;
+
+  // 2026-12-14 CB-104：prep-list 已迁移到「生成=DRAFT 备货单、锁定才建任务」；
+  // 若页面又直接调 selfInitiateReplenishment（绕过锁定），必须红。
+  const sb2 = createSandbox();
+  sb2.copyByFilenames(GATE_INPUTS);
+  const prepFile = findCopied(sb2.root, 'prep-list.vue');
+  const prepSrc = readFileSync(prepFile, 'utf8');
+  const prepAnchor = 'async function submit() {';
+  if (!prepSrc.includes(prepAnchor)) throw new Error('锚点缺失：prep-list submit（快照过期）');
+  writeFileSync(
+    prepFile,
+    prepSrc.replace(prepAnchor, `${prepAnchor}\n  void merchantApi.selfInitiateReplenishment({});`)
+  );
+  await expectRed(
+    'check-replenishment-checkin-contract.mjs',
+    sb2.root,
+    'selfInitiateReplenishment'
+  );
+  checks++;
 } finally {
   /* 沙箱留给系统清理 */
 }

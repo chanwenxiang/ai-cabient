@@ -951,6 +951,43 @@ export const merchantApi = {
         ? `${MerchantEndpoints.replenishmentPrepPreview}?includeZero=true`
         : MerchantEndpoints.replenishmentPrepPreview
     ),
+  /** 备货单列表（CB-104）：status=DRAFT 待锁定 / LOCKED 已锁定 */
+  prepOrders: (status?: string) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDto[]>(
+      status ? MerchantEndpoints.prepOrdersByStatus(status) : MerchantEndpoints.prepOrders
+    ),
+  /** 一键生成（按柜）：同柜已有 DRAFT 时幂等返回原单 */
+  generatePrepOrder: (deviceId: string) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
+      MerchantEndpoints.prepOrderGenerate(deviceId),
+      'POST'
+    ),
+  prepOrderDetail: (id: number | string) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
+      MerchantEndpoints.prepOrder(id)
+    ),
+  /** 保存（全量）：改确认值 / 加品 / 批量移除 */
+  savePrepOrderItems: (
+    id: number | string,
+    body: import('@aicabinet/shared-types').OpenApiMerchantPrepOrderSaveRequest
+  ) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
+      MerchantEndpoints.prepOrderItems(id),
+      'PUT',
+      body
+    ),
+  /** 锁定：建补货任务与出库（后端幂等，重复锁定回放同一任务） */
+  lockPrepOrder: (id: number | string) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
+      MerchantEndpoints.prepOrderLock(id),
+      'POST'
+    ),
+  /** 撤销：DRAFT 直接作废；LOCKED 先取消未开始的补货任务 */
+  cancelPrepOrder: (id: number | string) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
+      MerchantEndpoints.prepOrderCancel(id),
+      'POST'
+    ),
   /** 扫码柜机归属校验：须在当前账号 FIELD 管辖范围 */
   assertReplenishmentDeviceAccess: (deviceId: string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantReplenishmentDeviceAccessDto>(

@@ -254,7 +254,9 @@ const INJECT = {
     expect: 'index.vue'
   },
   R: {
-    file: 'clients/merchant-mp/src/pages/prep-list/prep-list.vue',
+    // 2026-12-14 CB-104：prep-list 已迁到「备货单 DRAFT → 锁定才建任务」，不再持有前端幂等键容器；
+    // 剩余宿主是 prep-generate（批量备货，仍直接建任务）⇒ 夹具锚点随之迁移。
+    file: 'clients/merchant-mp/src/pages/prep-generate/prep-generate.vue',
     from: 'async function submit() {',
     to:
       '// 负向验证探针（R）：幂等键容器建在提交函数体内\n' +
@@ -263,7 +265,7 @@ const INJECT = {
       '  void probeRequestNos;\n' +
       '}\n' +
       'async function submit() {',
-    expect: 'prep-list.vue'
+    expect: 'prep-generate.vue'
   },
   S: {
     file: 'clients/consumer-mp/src/pages/index/index.vue',

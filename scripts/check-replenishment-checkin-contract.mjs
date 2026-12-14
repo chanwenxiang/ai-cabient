@@ -679,11 +679,22 @@ if (prepPreviewBodies.length === 0) {
   );
 }
 // E-R3-2：前端锚点检查前先剥注释（等长空格保行号）——「删真实调用、留注释示例」不能判绿。
-// R4-B-新4：两个消费页（prep-generate / prep-list）各自都要「调用包装函数且 400 字符窗口含
-// lastTaskStatus」，只锚一页时另一页的调用点被删会静默假绿。
+// 2026-12-14 CB-104 新模型分叉：
+// - 已迁移页（出现 generatePrepOrder）= 生成只落 DRAFT、锁定才建任务 ⇒ 断言「不得直接
+//   selfInitiateReplenishment」（旧「改量重提判据」在新模型里由后端固定幂等键 + DRAFT 可改量取代）。
+// - 未迁移页（prep-generate 批量备货）仍沿用旧断言（decide + lastTaskStatus）。
 for (const PREP_PAGE_FILE of PREP_PAGE_FILES) {
   const pageName = PREP_PAGE_FILE.replaceAll('\\', '/').split('/').slice(-2).join('/');
   const prepPageSrc = maskFrontendComments(read(PREP_PAGE_FILE));
+  if (prepPageSrc.includes('generatePrepOrder(')) {
+    if (prepPageSrc.includes('selfInitiateReplenishment(')) {
+      problems.push(
+        `${pageName} 仍直接调用 selfInitiateReplenishment —— CB-104 要求「生成=备货单 DRAFT、` +
+          '锁定才建补货任务」，绕过锁定会重新出现「备货变补货/无法改量撤销」'
+      );
+    }
+    continue;
+  }
   // 2026-11-10：改量重提判据重度重构（shouldBlockPrepResubmit 移入 self-replenish-submit.ts，
   // 页面改调包装 decidePrepResubmitWithRefresh(...) 并传 lastTaskStatus，再由它内部调
   // shouldBlockPrepResubmit + 实时复查纠正竞态）。门禁锚点对新调用点，并保留两条不变量：

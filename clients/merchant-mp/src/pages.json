@@ -425,6 +425,18 @@
       ]
     },
     {
+      "root": "pages/prep-order-detail",
+      "pages": [
+        {
+          "path": "prep-order-detail",
+          "style": {
+            "navigationBarTitleText": "备货单详情",
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/jiangyi-capture",
       "pages": [
         {

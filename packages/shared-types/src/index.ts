@@ -237,6 +237,26 @@ export type OpenApiMerchantDeviceSalesSummaryDto =
 export type OpenApiDeviceDetailDto =
   import('./generated/openapi').components['schemas']['DeviceDetailDto'];
 
+/** 商户备货单列表行（`GET /api/v2/merchant/prep-orders`，CB-104） */
+export type OpenApiMerchantPrepOrderDto =
+  import('./generated/openapi').components['schemas']['MerchantPrepOrderDto'];
+
+/** 商户备货单详情（`GET /api/v2/merchant/prep-orders/{id}`，CB-104） */
+export type OpenApiMerchantPrepOrderDetailDto =
+  import('./generated/openapi').components['schemas']['MerchantPrepOrderDetailDto'];
+
+/** 商户备货单明细行（CB-104：图/条码/当前库存/上次配货后/容量/建议/确认/核对） */
+export type OpenApiMerchantPrepOrderItemDto =
+  import('./generated/openapi').components['schemas']['MerchantPrepOrderItemDto'];
+
+/** 备货单保存请求（全量替换，CB-104） */
+export type OpenApiMerchantPrepOrderSaveRequest =
+  import('./generated/openapi').components['schemas']['MerchantPrepOrderSaveRequest'];
+
+/** 备货单保存单行（skuId + 确认值 + 核对标记，CB-104） */
+export type OpenApiMerchantPrepOrderItemUpdate =
+  import('./generated/openapi').components['schemas']['MerchantPrepOrderItemUpdate'];
+
 /** 设备控制指令结果（`POST .../devices/{id}/commands`，CB-050 商户端白名单 LOCK/UNLOCK/REBOOT） */
 export type OpenApiDeviceOpsCommandResultDto =
   import('./generated/openapi').components['schemas']['DeviceOpsCommandResultDto'];

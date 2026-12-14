@@ -190,6 +190,59 @@
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
+/* 备货单卡片（CB-104）：单据头 + 操作行 */
+.prep-order-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.po-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  min-width: 88rpx;
+  min-height: 88rpx;
+}
+.po-copy {
+  flex: 1;
+  min-width: 0;
+}
+.po-status {
+  flex-shrink: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1;
+  padding: var(--gap-xs) var(--gap-sm);
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+}
+.po-status.draft {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.po-status.locked {
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.po-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-md);
+  padding-top: var(--gap-xs);
+  border-top: 1rpx solid var(--color-border-subtle);
+}
+.po-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--brand);
+}
+.po-link.danger {
+  color: var(--color-danger);
+}
 .recent-block {
   margin-top: var(--gap-sm);
 }

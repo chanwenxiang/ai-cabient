@@ -148,8 +148,50 @@
         </view>
       </block>
 
-      <!-- ── 已生成：进行中补货任务的领货清单（事后反推） ──────────────── -->
+      <!-- ── 已生成：备货单（CB-104，可改量/核对，锁定才生成补货任务）+ 最近补货任务 ── -->
       <block v-else>
+        <!-- 备货单列表：DRAFT 待锁定可编辑，LOCKED 已锁定可去补货/撤销 -->
+        <view v-for="o in prepOrders" :key="o.prepOrderId" class="card prep-order-card">
+          <view
+            class="po-head"
+            role="button"
+            :aria-label="`${o.deviceName} 备货单 查看`"
+            @click="goPrepOrderDetail(o)"
+          >
+            <view class="po-copy">
+              <text class="group-name">{{ o.deviceName }}</text>
+              <text class="group-meta"
+                >{{ o.deviceId }} · {{ o.itemCount }} 种 · 确认 {{ o.confirmUnits }}</text
+              >
+              <text class="group-time"
+                >生成于 {{ formatDateTimeShort(o.generatedAt || '', '') }}</text
+              >
+            </view>
+            <text class="po-status" :class="o.status === 'LOCKED' ? 'locked' : 'draft'">{{
+              prepOrderStatusLabel(o.status)
+            }}</text>
+          </view>
+          <view class="po-actions">
+            <text role="button" class="po-link" @click="goPrepOrderDetail(o)">{{
+              o.status === 'DRAFT' ? '编辑数量' : '查看明细'
+            }}</text>
+            <text
+              v-if="o.status === 'DRAFT'"
+              role="button"
+              class="po-link danger"
+              @click="cancelPrepOrder(o)"
+              >撤销</text
+            >
+            <text
+              v-else-if="o.taskId"
+              role="button"
+              class="po-link"
+              @click="goReplenishment(o.deviceId || '')"
+              >去补货</text
+            >
+          </view>
+        </view>
+
         <view v-if="generatedLoading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
         <block v-else>
           <view v-if="generatedGroups.length" class="sort-bar">
@@ -282,14 +324,6 @@ import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
-import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
-import {
-  decidePrepResubmitWithRefresh,
-  nextPrepRequestNo,
-  prepSubmitFingerprint,
-  takePrepRequestNo,
-  type PrepSubmitOutcome
-} from '@/utils/self-replenish-submit';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
 import { sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
@@ -298,6 +332,7 @@ import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import type {
   OpenApiMerchantPrepGroupDto,
+  OpenApiMerchantPrepOrderDto,
   OpenApiMerchantPrepPreviewGroupDto,
   OpenApiReplenishmentTaskDto
 } from '@aicabinet/shared-types';
@@ -345,20 +380,8 @@ function toggleGeneratedSort() {
 const previewLoading = ref(true);
 const generatedLoading = ref(true);
 const submitting = ref(false);
-/**
- * 逐柜幂等键（V401）——必须活在页面级：本页部分失败后 `loadPreview()` 会把已成功的柜
- * 重新勾上（`checked: items.length > 0`），用户直接再点提交时若换了新键，
- * 后端 `clientRequestNo` 查重失效 ⇒ 重复建任务 + 重复扣分仓库存。
- * 存续语义见 `nextPrepRequestNo`（成功/传输未知保留，业务失败清）。
- */
-const prepRequestNos = new Map<string, string>();
-/**
- * 上次**成功**提交的明细指纹（P0-3 残留，2026-11-10）：后端按 key 回放不核对明细，
- * 改量后重提若复用旧键会把旧任务当结果返回、改量被静默吞掉；换新键又会重复建任务。
- * 故指纹不同 ⇒ 显式拦截并指引去「补货任务」页改量。仅成功时写入（传输未知不写）。
- * 本页部分失败后 loadPreview 会把已成功柜重新勾上，是该拦截的实际触发入口。
- */
-const prepSuccessFingerprints = new Map<string, string>();
+/** 备货单（CB-104）：DRAFT 待锁定 / LOCKED 已锁定；「已生成」以它为主视图 */
+const prepOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
 const pendingGroups = ref<PrepGroupView[]>([]);
 const generatedGroups = ref<OpenApiMerchantPrepGroupDto[]>([]);
 /** 最近备货任务（含已完成/已取消）：任务完成后不在「进行中」组里，靠它兜住「生成了在哪看」 */
@@ -387,7 +410,7 @@ const submittableCount = computed(
   () => visiblePendingGroups.value.filter((g) => g.checked && groupLineCount(g) > 0).length
 );
 const submitLabel = computed(() =>
-  submitting.value ? '生成中…' : `确认生成（${submittableCount.value} 台柜）`
+  submitting.value ? '生成中…' : `生成备货单（${submittableCount.value} 台柜）`
 );
 
 onShow(async () => {
@@ -419,7 +442,49 @@ onShow(async () => {
 onPullDownRefresh(() => loadAll().finally(() => uni.stopPullDownRefresh()));
 
 async function loadAll() {
-  await Promise.all([loadPreview(), loadGenerated(), loadSkuImages(), loadRecentTasks()]);
+  await Promise.all([
+    loadPreview(),
+    loadGenerated(),
+    loadSkuImages(),
+    loadRecentTasks(),
+    loadPrepOrders()
+  ]);
+}
+
+/** 备货单列表（CB-104）：待锁定 + 已锁定，新的在上 */
+async function loadPrepOrders() {
+  try {
+    prepOrders.value = (await merchantApi.prepOrders()) || [];
+  } catch {
+    prepOrders.value = [];
+  }
+}
+
+function prepOrderStatusLabel(status?: string) {
+  if (status === 'LOCKED') return '已锁定';
+  if (status === 'CANCELLED') return '已撤销';
+  return '待锁定';
+}
+
+function goPrepOrderDetail(order: OpenApiMerchantPrepOrderDto) {
+  uni.navigateTo({ url: `/pages/prep-order-detail/prep-order-detail?id=${order.prepOrderId}` });
+}
+
+function cancelPrepOrder(order: OpenApiMerchantPrepOrderDto) {
+  uni.showModal({
+    title: '撤销备货单',
+    content: `确定撤销「${order.deviceName || order.deviceId}」这张备货单？`,
+    success: async (res) => {
+      if (!res.confirm) return;
+      try {
+        await merchantApi.cancelPrepOrder(order.prepOrderId || '');
+        showSuccess('已撤销');
+        await Promise.all([loadPrepOrders(), loadPreview()]);
+      } catch (e) {
+        showLongError(e, '撤销失败');
+      }
+    }
+  });
 }
 
 /** 最近备货记录：任务列表接口含已完成/已取消（最多取 6 条，按生成时间倒序） */
@@ -590,18 +655,9 @@ function goPrepGenerate() {
 }
 
 /**
- * 提交时实时复查本柜最近任务状态（现成预览接口已带 lastTaskStatus，无需新 API）。
- * 只在「快照判拦」分支被调用，纠正「预览后、提交前被取消」的竞态；失败由调用方 fail-closed。
- */
-async function refreshLastTaskStatus(deviceId: string): Promise<string | null> {
-  const rows = await merchantApi.replenishmentPrepPreview(true);
-  const row = (rows || []).find((r) => String(r.deviceId) === deviceId);
-  return row?.lastTaskStatus ?? null;
-}
-
-/**
- * 逐柜确认建任务（顺序提交；单柜失败不中断其余柜）。
- * 幂等：每柜一次一键（V401 契约）——键存页面级，成功/传输未知都保留，重试复用同键幂等返回原任务。
+ * 一键生成备货单（CB-104，2026-12-14 用户拍板）：只落 DRAFT 备货单，**不建任务**；
+ * 商户进详情改量/核对后「锁定备货单」才生成补货任务与出库（同竞品）。
+ * 同柜已有 DRAFT 时后端幂等返回原单，重复点「一键生成」不会覆盖已改的确认值。
  */
 async function submit() {
   if (submitting.value) return;
@@ -611,76 +667,29 @@ async function submit() {
     return;
   }
   submitting.value = true;
-  const okTasks: string[] = [];
+  const okDevices: string[] = [];
   const failures: string[] = [];
   for (const group of targets) {
-    // 下调到 0 的行不建任务行（整柜全 0 的柜已在上面剔除）
-    const lines = group.items
-      .filter((item) => item.qty > 0)
-      .map((item) => ({ skuId: item.skuId, qty: item.qty }));
-    // P0-3 / R2-B1：该柜已成功建任务且本次改量 ⇒ 按「那张任务还活着没有」分流：
-    //   进行中/状态未知 ⇒ 拦下，让用户去任务页改量（复用旧键会静默回放旧数量）；
-    //   已取消/已完成   ⇒ 旧键作废、按新意图真提一次（否则提示去改量，而任务页里没有可改的任务）
-    const fingerprint = prepSubmitFingerprint(lines);
-    const verdict = await decidePrepResubmitWithRefresh(
-      {
-        prevFingerprint: prepSuccessFingerprints.get(group.deviceId),
-        fingerprint,
-        lastTaskStatus: group.lastTaskStatus
-      },
-      group.deviceId,
-      refreshLastTaskStatus
-    );
-    if (verdict === 'block_changed_with_active_task') {
-      failures.push(
-        `${group.deviceName}：该柜任务状态暂时无法确认（可能仍在进行中），本次改量未提交；请稍后重试，或到「补货任务」页确认`
-      );
-      continue;
-    }
-    if (verdict === 'renew_after_ended_task') {
-      // 旧键指向已结束的任务：继续用会被后端回放成「已生成」旧任务（COMPLETED），
-      // 或直接 409（CANCELLED）——两种都是假结果。作废后 takePrepRequestNo 会生成新键。
-      prepRequestNos.delete(group.deviceId);
-      prepSuccessFingerprints.delete(group.deviceId);
-    }
-    // 每柜独立幂等键（存在页面级 store）：设备间互不重放；同柜重复提交=同一意图
-    const clientRequestNo = takePrepRequestNo(prepRequestNos, group.deviceId);
-    let outcome: PrepSubmitOutcome = 'business_error';
     try {
-      const body = {
-        deviceId: group.deviceId,
-        lines,
-        clientRequestNo
-      };
-      const task = await merchantApi.selfInitiateReplenishment(body);
-      outcome = 'success';
-      prepSuccessFingerprints.set(group.deviceId, fingerprint);
-      okTasks.push(`${group.deviceName}（任务 ${task.taskId}）`);
+      await merchantApi.generatePrepOrder(group.deviceId);
+      okDevices.push(group.deviceName);
     } catch (e) {
-      if (isRetriableMpTransportError(e)) outcome = 'transport_error';
-      failures.push(`${group.deviceName}：${e instanceof Error ? e.message : '提交失败'}`);
-    } finally {
-      // 成功也保留：本页部分失败会把已成功柜重新勾上，重提必须复用同键由后端回放
-      if (!nextPrepRequestNo(clientRequestNo, outcome)) {
-        prepRequestNos.delete(group.deviceId);
-        prepSuccessFingerprints.delete(group.deviceId);
-      }
+      failures.push(`${group.deviceName}：${e instanceof Error ? e.message : '生成失败'}`);
     }
   }
   submitting.value = false;
-  if (okTasks.length && !failures.length) {
-    showSuccess(`已生成 ${okTasks.length} 台柜的备货任务`);
+  if (okDevices.length && !failures.length) {
+    showSuccess(`已生成 ${okDevices.length} 台柜的备货单`);
     tab.value = 'generated';
-    await loadGenerated();
+    await Promise.all([loadPrepOrders(), loadPreview()]);
     return;
   }
-  if (okTasks.length) {
+  if (okDevices.length) {
     showLongError(
-      `已生成：${okTasks.join('、')}。失败：${failures.join('；')}`,
+      `已生成：${okDevices.join('、')}。失败：${failures.join('；')}`,
       '部分柜机生成失败'
     );
-    await loadPreview();
-    await loadGenerated();
+    await Promise.all([loadPrepOrders(), loadPreview()]);
     return;
   }
   showLongError(failures.join('；') || '生成失败，请稍后重试', '生成失败');
