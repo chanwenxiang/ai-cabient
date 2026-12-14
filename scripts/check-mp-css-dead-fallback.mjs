@@ -55,7 +55,9 @@ export const BASELINES = {
   // ⇒ dead 479→471，再次显式锁回。
   // 2026-12-14（用户反馈「补货任务底色不同」）：「我的 → 现场作业」删掉 `.menu-cell.highlight`
   // 整块（连同 `var(--color-border-subtle, #f1f5f9)` 这处已声明令牌的死兜底）⇒ dead 471→470。
-  'merchant-mp': { dead: 470, misaligned: 3, undeclared: 9 }
+  // 2026-12-14（首屏压条批）：柜机页把「扫码到柜 / 补货任务」独立操作条并入搜索行，
+  // `.toolbar` / `.tool-*` 整块删除时带走 1 处死兜底（`.quick-act` 新增的几处与之相抵）⇒ dead 470→469。
+  'merchant-mp': { dead: 469, misaligned: 3, undeclared: 9 }
 };
 
 export function parseDecls(text) {

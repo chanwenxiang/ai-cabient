@@ -238,21 +238,15 @@ export function findUiReviewViolations(sources, trace) {
     '柜机页 filtersStyle 只能声明一次（条件编译对 vue-tsc 不可见，两段各声明一次必红）'
   );
   const merchantHome = src('merchantHome');
+  /**
+   * 2026-12-14：工作台顶部由「自绘 .dash-top-guard 遮罩」改为共用 app-nav-bar（title=工作台）。
+   * 契约内核不变——滚动后正文不得穿进状态栏/胶囊区：fixed + 等高占位 + 不透明底色由
+   * app-nav-bar 统一承担（其 fixed/z-index/min-height 断言见上）。这里只锁「工作台必须挂这个组件」。
+   */
   need(
-    merchantHome.includes('class="dash-top-guard" :style="topGuardStyle"'),
+    merchantHome.includes('<app-nav-bar title="工作台" hide-back home-url="/pages/home/home" />'),
     'MA-502',
-    '商户工作台必须有 .dash-top-guard 顶部遮罩（滚动时盖住穿到顶栏下方的头图）'
-  );
-  const guardRule = ruleBody(merchantHome, '.dash-top-guard');
-  need(
-    guardRule && /position:\s*fixed;/.test(guardRule) && /z-index:\s*20;/.test(guardRule),
-    'MA-502',
-    '.dash-top-guard 必须 position: fixed; z-index: 20'
-  );
-  need(
-    inBlock('merchantHome', /#ifdef H5/, /\.dash-top-guard\s*\{[^}]*display:\s*none;/),
-    'MA-502',
-    '.dash-top-guard 在 H5 端（#ifdef H5）必须 display: none'
+    '商户工作台顶部必须挂 app-nav-bar（title=工作台 + hide-back），不得再裸奔（无顶栏时正文会穿进状态栏/胶囊区）'
   );
 
   // ---------- MA-505 支付宝端不叠两个返回键（原生导航栏 + 自绘返回键）----------

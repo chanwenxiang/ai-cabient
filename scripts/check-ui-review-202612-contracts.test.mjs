@@ -117,18 +117,7 @@ const negativeCases = [
   [
     'MA-502',
     'merchantHome',
-    (s) => s.replace('class="dash-top-guard" :style="topGuardStyle"', 'class="dash-top-guard"')
-  ],
-  [
-    'MA-502',
-    'merchantHome',
-    (s) => s.replace(/(\.dash-top-guard \{\s*)position: fixed;/, '$1position: absolute;')
-  ],
-  [
-    'MA-502',
-    'merchantHome',
-    (s) =>
-      s.replace(/(#ifdef H5 \*\/\s*\.dash-top-guard \{[^}]*?)display: none;/, '$1display: block;')
+    (s) => s.replace('<app-nav-bar title="工作台" hide-back home-url="/pages/home/home" />', '')
   ],
   // ---------- MA-505 支付宝双返回键 ----------
   ['MA-505', 'navBar', (s) => s.replace('nativeBack = true;', 'nativeBack = false;')],

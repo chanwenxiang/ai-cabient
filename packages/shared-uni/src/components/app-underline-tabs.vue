@@ -19,7 +19,12 @@
         @click="onPick(item.key)"
       >
         <text class="wx-tab-label">{{ item.label }}</text>
-        <text v-if="item.badge" class="wx-tab-badge">{{ item.badge }}</text>
+        <text
+          v-if="item.badge"
+          class="wx-tab-badge"
+          :class="{ 'is-alert': item.badgeTone === 'alert' }"
+          >{{ item.badge }}</text
+        >
         <view class="wx-tab-ink" />
       </view>
     </scroll-view>
@@ -38,7 +43,12 @@
       @click="onPick(item.key)"
     >
       <text class="wx-tab-label">{{ item.label }}</text>
-      <text v-if="item.badge" class="wx-tab-badge">{{ item.badge }}</text>
+      <text
+        v-if="item.badge"
+        class="wx-tab-badge"
+        :class="{ 'is-alert': item.badgeTone === 'alert' }"
+        >{{ item.badge }}</text
+      >
       <view class="wx-tab-ink" />
     </view>
   </view>
@@ -51,6 +61,12 @@ export type UnderlineTabItem = {
   key: string;
   label: string;
   badge?: string | number;
+  /**
+   * 计数语义（2026-12-14）：默认中性——数量是「有几条」，不是告警。
+   * 原先统一红底白字，柜机页「全部 1 / 离线 1 / 停售 1」看着像三条告警。
+   * 只有「未读 / 待处理」这类真告警才传 alert。
+   */
+  badgeTone?: 'normal' | 'alert';
   /** 屏幕阅读器用的全称。页签为了排进等分格会收短 label，无障碍名不该跟着丢字。 */
   ariaLabel?: string;
 };
@@ -221,12 +237,18 @@ watch(
   height: 28rpx;
   padding: 0 var(--gap-xs);
   border-radius: 28rpx;
-  background: var(--danger, #b91c1c);
-  color: #fff;
+  /* 2026-12-14：默认中性灰底（数量），不再一律用告警红 */
+  background: var(--page-bg, #f5f6f8);
+  color: var(--text-muted, #64748b);
   font-size: 20rpx;
   line-height: 28rpx;
   text-align: center;
   flex-shrink: 0;
+}
+/* 真告警（未读 / 待处理）才用红底白字 */
+.wx-tab-badge.is-alert {
+  background: var(--danger, #b91c1c);
+  color: #fff;
 }
 .wx-tab-ink {
   position: absolute;

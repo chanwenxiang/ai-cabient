@@ -208,7 +208,9 @@ const filterTabs = computed(() =>
   filters.map((f) => ({
     key: f.key,
     label: f.label,
-    badge: f.key === 'unread' && unreadCount.value > 0 ? unreadBadge.value : undefined
+    badge: f.key === 'unread' && unreadCount.value > 0 ? unreadBadge.value : undefined,
+    // 未读是真告警：保留红底；其余页签计数走中性色（2026-12-14）
+    badgeTone: (f.key === 'unread' ? 'alert' : 'normal') as 'alert' | 'normal'
   }))
 );
 

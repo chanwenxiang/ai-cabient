@@ -3,28 +3,9 @@
     <view class="nav-place" :style="navPlaceStyle">
       <app-nav-bar title="柜机" home-url="/pages/home/home" />
     </view>
-    <view class="toolbar">
-      <view
-        class="tool-item is-primary"
-        role="button"
-        aria-label="扫码到柜"
-        hover-class="tool-item-hover"
-        :class="{ 'is-busy': scanning }"
-        @click="onScan"
-      >
-        <text class="tool-label">{{ scanning ? '扫码中…' : '扫码到柜' }}</text>
-      </view>
-      <view
-        v-if="canReplenishment"
-        class="tool-item"
-        role="button"
-        aria-label="补货任务"
-        hover-class="tool-item-hover"
-        @click="goReplenishment"
-      >
-        <text class="tool-label">补货任务</text>
-      </view>
-    </view>
+    <!-- 2026-12-14：首屏原先是「操作条 + 页签 + 搜索」三层（约 180px），一屏只剩一张卡。
+         现把「扫码到柜 / 补货任务」并进搜索行：搜索框 flex:1，两个 88rpx 热区按钮贴右，
+         少一整条白条，且滑动时（.filters 吸顶）两个主操作仍然常驻。 -->
     <app-underline-tabs
       layout="auto"
       :items="deviceStatusTabs"
@@ -32,13 +13,35 @@
       @change="setDeviceFilter"
     />
     <view class="filters" :style="filtersStyle">
-      <input
-        v-model="keyword"
-        class="search"
-        confirm-type="search"
-        aria-label="搜索柜机名称或编号"
-        placeholder="搜索柜机名称或编号…"
-      />
+      <view class="filter-row">
+        <input
+          v-model="keyword"
+          class="search"
+          confirm-type="search"
+          aria-label="搜索柜机名称或编号"
+          placeholder="搜索柜机名称或编号…"
+        />
+        <view
+          class="quick-act is-primary"
+          :class="{ 'is-busy': scanning }"
+          role="button"
+          aria-label="扫码到柜"
+          hover-class="quick-act-hover"
+          @click="onScan"
+        >
+          <text class="quick-act-label">{{ scanning ? '扫码中' : '扫码' }}</text>
+        </view>
+        <view
+          v-if="canReplenishment"
+          class="quick-act"
+          role="button"
+          aria-label="补货任务"
+          hover-class="quick-act-hover"
+          @click="goReplenishment"
+        >
+          <text class="quick-act-label">补货任务</text>
+        </view>
+      </view>
       <view v-if="preferredId" class="pref-hint">
         <text>常驻：{{ preferredLabel }}</text>
         <text role="button" aria-label="清除常驻柜" class="pref-clear" @click="clearPreferred"
@@ -117,40 +120,46 @@
                 </view>
               </view>
               <!-- 2026-11-10：编号（deviceId）不在卡片展示——点进详情即可见，列表卡片不重复。
-                   2026-10-28：今日收入上移到名称下方醒目处（原在 chips 行之后的最底行） -->
-              <text v-if="canSeeRevenue" class="meta revenue"
-                >今日收入 {{ fmtMoney(revenueCentsByDevice[d.deviceId ?? ''] || 0) }}</text
-              >
+                   2026-10-28：今日收入上移到名称下方醒目处（原在 chips 行之后的最底行）
+                   2026-12-14：标签与金额拆两档（label 弱化、金额加大），先看到钱再看单位；
+                   地址降为 --text-muted，与时间戳弱化行拉开层次。 -->
+              <view v-if="canSeeRevenue" class="rev-row">
+                <text class="rev-label">今日收入</text>
+                <text class="rev-num">{{
+                  fmtMoney(revenueCentsByDevice[d.deviceId ?? ''] || 0)
+                }}</text>
+              </view>
               <text v-if="d.address" class="meta addr">{{ d.address }}</text>
               <!-- 状态/经营指标合并为可换行 chips 行：此前三条竖排 meta 让卡片又高又散（2026-10-25 排版优化）。
                    2026-11-10：停售原因长句与固件版本不再展示——右上已有「停售」标签，原因属详情页信息，
-                   卡片只留商户决策要看的内容；导航与这一行同排，底部不再另起一行，卡片不留空白。 -->
-              <view class="stat-line">
+                   卡片只留商户决策要看的内容。
+                   2026-12-14：导航从 chips 行挪到最底「时间 + 导航」行——chips 不再被 96rpx 的导航
+                   抢宽度（四枚 chip 会被挤成两行），底行也不再只剩一个孤零零的「导航」。 -->
+              <view
+                v-if="
+                  d.routeCode ||
+                  lifecycleText(d.lifecycleStatus) ||
+                  d.currentTempC != null ||
+                  stockSummary(d) ||
+                  cardMetricList(d).length
+                "
+                class="stat-row"
+              >
+                <text v-if="d.routeCode" class="stat-chip">线路 {{ d.routeCode }}</text>
+                <text v-if="lifecycleText(d.lifecycleStatus)" class="stat-chip">{{
+                  lifecycleText(d.lifecycleStatus)
+                }}</text>
+                <text v-if="d.currentTempC != null" class="stat-chip">{{ d.currentTempC }}°C</text>
+                <text v-if="stockSummary(d)" class="stat-chip stat-chip-warn">{{
+                  stockSummary(d)
+                }}</text>
+                <!-- CB-050 扩展：柜机卡片指标（填充率），逐条一个 chip；时间类见下方 meta-time -->
+                <text v-for="m in cardMetricList(d)" :key="m" class="stat-chip">{{ m }}</text>
+              </view>
+              <view v-if="cardTimeMeta(d) || hasGeo(d)" class="card-foot">
+                <text v-if="cardTimeMeta(d)" class="meta meta-time">{{ cardTimeMeta(d) }}</text>
                 <view
-                  v-if="
-                    d.routeCode ||
-                    lifecycleText(d.lifecycleStatus) ||
-                    d.currentTempC != null ||
-                    stockSummary(d) ||
-                    cardMetricList(d).length
-                  "
-                  class="stat-row"
-                >
-                  <text v-if="d.routeCode" class="stat-chip">线路 {{ d.routeCode }}</text>
-                  <text v-if="lifecycleText(d.lifecycleStatus)" class="stat-chip">{{
-                    lifecycleText(d.lifecycleStatus)
-                  }}</text>
-                  <text v-if="d.currentTempC != null" class="stat-chip"
-                    >{{ d.currentTempC }}°C</text
-                  >
-                  <text v-if="stockSummary(d)" class="stat-chip stat-chip-warn">{{
-                    stockSummary(d)
-                  }}</text>
-                  <!-- CB-050 扩展：柜机卡片指标（填充率/最近核对/最近补货），逐条一个 chip -->
-                  <text v-for="m in cardMetricList(d)" :key="m" class="stat-chip">{{ m }}</text>
-                </view>
-                <view
-                  v-if="d.latitude != null && d.longitude != null"
+                  v-if="hasGeo(d)"
                   class="nav-link app-link-chevron"
                   role="button"
                   aria-label="导航"
@@ -367,6 +376,11 @@ function goDetail(id?: string) {
   uni.navigateTo({ url: `/pages/device-detail/device-detail?id=${encodeURIComponent(id)}` });
 }
 
+/** 有经纬度才给「导航」入口：缺坐标时底行整块不渲染，避免右侧留白 */
+function hasGeo(d: { latitude?: number | null; longitude?: number | null }): boolean {
+  return d.latitude != null && d.longitude != null;
+}
+
 function openNav(d: MerchantDeviceInfo) {
   void confirmOpenDeviceNavigation({
     latitude: d.latitude,
@@ -419,21 +433,23 @@ function lifecycleText(status?: string) {
 }
 
 /**
- * CB-050 扩展：柜机卡片指标行（填充率/最近核对库存/最近补货，字段来自 MerchantDeviceDto）。
- * 2026-11-10：原来把它们用「·」拼成一个长胶囊，导航并进同一行后该胶囊被挤成省略号
- * （真机实测「最近补货 10/30 15:52」→「最近补货 10/30 1…」）。改为逐条独立 chip，
- * 各自可换行，信息不再被截断。
+ * 柜机卡片指标（2026-12-14 二次整理）：
+ *   · 填充率属「当前经营状态」⇒ 仍用 chip，与线路/盘点/温度/库存同排；
+ *   · 最近核对 / 最近补货是**时间戳**，当 chip 会和状态标签混为一谈，且把 chips 行挤成两行
+ *     ⇒ 收到地址下面一行弱化文字（cardTimeMeta），卡片信息层级更清楚。
  */
-function cardMetricList(d: {
-  fillRatePct?: number | null;
-  lastCheckAt?: string | null;
-  lastRestockAt?: string | null;
-}): string[] {
+function cardMetricList(d: { fillRatePct?: number | null }): string[] {
   const parts: string[] = [];
   if (d.fillRatePct != null) parts.push(`填充率 ${d.fillRatePct}%`);
+  return parts;
+}
+
+/** 时间类指标：最近核对 · 最近补货（弱化小字，与状态 chips 区分） */
+function cardTimeMeta(d: { lastCheckAt?: string | null; lastRestockAt?: string | null }): string {
+  const parts: string[] = [];
   if (d.lastCheckAt) parts.push(`最近核对 ${formatDateTimeShort(d.lastCheckAt)}`);
   if (d.lastRestockAt) parts.push(`最近补货 ${formatDateTimeShort(d.lastRestockAt)}`);
-  return parts;
+  return parts.join(' · ');
 }
 
 function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: number | null }) {
@@ -454,6 +470,22 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 2026-12-14：地址是次要信息，降到小字；颜色用 muted 而时间戳用 subtle，
+     两者上下相邻时才有前后层次（原先同色同档，看着像一坨灰字）。 */
+  margin-top: 2rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+/* 时间类指标（最近核对/最近补货）：最弱一层，单行省略；与「导航」同处卡片底行 */
+.meta.meta-time {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
 }
 
 .devices-page {
@@ -466,58 +498,42 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .nav-place {
   width: 100%;
 }
-/* 昨晚终态：白底文字操作条（主操作品牌色+底线，次操作灰字），不是渐变胶囊 */
-.toolbar {
+/* 搜索行（2026-12-14）：搜索框 + 扫码/补货两个 88rpx 热区按钮同排，替代原独立操作条 */
+.filter-row {
   display: flex;
-  align-items: stretch;
-  background: var(--card-bg, #ffffff);
-  padding: 0 var(--gap-xs);
-  border-bottom: 1rpx solid var(--color-border-subtle, #e2e8f0);
+  align-items: center;
+  gap: var(--gap-xs);
 }
-.tool-item {
-  flex: 1 1 0;
-  /* MA-162：真机 191×38，只差高度。横向相邻是同排其它 tool-item ⇒ 只纵向扩。 */
-  min-width: 88rpx;
-  min-height: 72rpx;
+.quick-act {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 22rpx 12rpx 18rpx;
-  position: relative;
-}
-/* R4-B-新7：热区扩量挂 ::before（同 .nav-link 配方）—— 挂 ::after 会与
-   is-primary 的下划线规则合并，把下划线甩到条目上方且热区失效。 */
-.tool-item::before {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
-.tool-label {
-  font-size: 30rpx;
-  font-weight: 500;
+  /* 两轴都显式给足 88rpx，热区判据可证（check:mp-touch-target-ratchet） */
+  min-width: 88rpx;
+  min-height: 88rpx;
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-control);
+  box-sizing: border-box;
+  background: var(--card-bg, #ffffff);
+  /* 搜索行底色与卡片同白 ⇒ 次操作靠描边定形，否则看起来只是一段灰字 */
+  border: 1rpx solid var(--color-border-subtle);
   color: var(--text-muted, #64748b);
+  font-size: 26rpx;
   line-height: 1.2;
 }
-.tool-item.is-primary .tool-label {
-  color: var(--brand, #0d9488);
-  font-weight: 700;
-}
-.tool-item.is-primary::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: 64rpx;
-  height: 6rpx;
-  margin-left: -var(--gap-lg);
-  border-radius: var(--radius-tag);
+/* 主操作仍是实心品牌色（原独立操作条里它是页面唯一主按钮，压条后不能降级成文字） */
+.quick-act.is-primary {
+  color: var(--white);
   background: var(--brand, #0d9488);
+  border-color: var(--brand, #0d9488);
+  font-weight: 600;
 }
-.tool-item.is-busy {
+.quick-act.is-busy {
   opacity: 0.55;
   pointer-events: none;
 }
-.tool-item-hover {
+.quick-act-hover {
   opacity: 0.72;
 }
 /* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
@@ -612,11 +628,10 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 }
 .nav-link {
   /* MA-162：真机 38×16。同 aux-link 配方：min-width/min-height 让判据可证 + 纵向 inset。 */
-  /* 2026-11-10：导航改为与 chips 行同排（.stat-line 的末项，贴该行右下角），
-     不再绝对定位——底栏/占位都不需要，卡片高度不再为导航多留一行。
+  /* 2026-12-14：导航改为卡片底行（.card-foot）的右项，与「最近核对/补货」同行，不绝对定位。
      relative 是给热区伪元素当定位基准，别删（删了 ::before 会相对外层容器扩，吞掉相邻点击）。 */
   position: relative;
-  align-self: flex-end;
+  align-self: center;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
@@ -656,6 +671,8 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 }
 .search {
   /* 对齐 ui-search：高 88rpx、20rpx 圆角、浅灰底（原来 72rpx/8rpx/白底，显得单薄） */
+  flex: 1;
+  min-width: 0;
   height: 88rpx;
   box-sizing: border-box;
   background: #f1f5f9;
@@ -683,6 +700,8 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 }
 .device-left {
   display: flex;
+  /* 2026-12-14：缩略图垂直居中（用户「这个柜机图片居中」）——两侧高度差由 align-items
+     居中吸收，不再顶到名称行。 */
   align-items: center;
   gap: var(--gap-sm);
   flex: 1;
@@ -693,16 +712,16 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   min-width: 0;
 }
 .device-thumb {
-  width: 88rpx;
-  height: 88rpx;
+  width: 96rpx;
+  height: 96rpx;
   border-radius: var(--radius-control);
   background: var(--brand-soft);
   flex-shrink: 0;
 }
 .thumb-wrap {
   position: relative;
-  width: 88rpx;
-  height: 88rpx;
+  width: 96rpx;
+  height: 96rpx;
   flex-shrink: 0;
 }
 .online-dot {
@@ -751,35 +770,43 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .name-row .device-tags {
   margin-left: auto;
 }
-.meta.revenue {
-  /* 2026-10-28：今日收入上移到名称下方醒目处，品牌色 + 加粗强调 */
-  color: var(--brand, #0d9488);
-  font-weight: 700;
+/* 2026-12-14：营收拆成「弱化标签 + 加大金额」两档，金额是卡片里唯一的大数字 */
+.rev-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-xs);
   margin-top: 6rpx;
+}
+.rev-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.rev-num {
+  font-size: 32rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--brand, #0d9488);
 }
 .meta.stock-warn {
   color: var(--warning, #b45309);
 }
 /* 卡片状态/经营指标 chips 行（2026-10-25 排版优化）：flex wrap 逐项成胶囊，
    规避历史「inline 拼接连句」的换行坑（lessons：.meta.addr 注释） */
-/* 2026-11-10：chips 行与「导航」同排的最后一行——chips 占左侧自动换行，导航贴该行右下角。
-   导航不进底栏、不绝对定位，卡片高度不再为它单独留一行（用户否定的正是底部大片空白）。 */
-.stat-line {
-  display: flex;
-  align-items: flex-end;
-  gap: 12rpx;
-  margin-top: var(--gap-xs);
-}
 .stat-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-xs) 12rpx;
-  /* 与 .nav-link 抢宽度：可压缩，否则长 chips 会把导航顶出卡片 */
-  flex: 1;
-  min-width: 0;
-  margin-top: 0;
+  margin-top: var(--gap-sm);
   max-width: 100%;
+}
+/* 底行：时间戳（左弱化）+ 导航（右）。2026-12-14 起导航不再与 chips 同行——
+   它有 96rpx 最小宽，四枚 chip 时会把 chips 挤成两行。 */
+.card-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin-top: var(--gap-xs);
 }
 /* 停售原因长句 2026-11-10 起不在卡片展示（理由见模板注释），样式随之删除 */
 .stat-chip {

@@ -362,6 +362,9 @@ function lineSummaryText(item: OpenApiOrderReadModelMerchant) {
 onLoad((opts) => {
   const id = opts?.deviceId ? String(opts.deviceId) : '';
   if (id) filterDeviceId.value = decodeURIComponent(id);
+  // 2026-12-14：工作台「退款单」深链带 status（口径与后端 refundOrders=REFUNDED 一致）
+  const st = opts?.status ? String(opts.status) : '';
+  if (st && statusOptions.some((s) => s.value === st)) status.value = st;
 });
 
 onShow(() => {

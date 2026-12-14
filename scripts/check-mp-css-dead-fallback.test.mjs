@@ -147,6 +147,7 @@ function assert(cond, message) {
 //    2026-12-13 CB-103 首页顶栏批：dead 481→479（问候语去渐变时删掉两处死兜底）。
 //    2026-12-13 CB-103 数字居中批：dead 479→471（钱包余额卡居中时清掉 8 处死兜底）。
 //    2026-12-14 补货任务高亮块删除：dead 471→470（连同该块内一处已声明令牌的死兜底）。
+//    2026-12-14 柜机页操作条并入搜索行：dead 470→469（.toolbar/.tool-* 整块删除带走 1 处）。
 {
   const m = BASELINES['merchant-mp'];
   assert(m, 'merchant-mp 基线必须存在');
@@ -154,7 +155,7 @@ function assert(cond, message) {
     assert(Number.isInteger(m[key]) && m[key] >= 0, `merchant-mp.${key} 必须是非负整数`);
   }
   assert(
-    m.dead === 470 && m.misaligned === 3 && m.undeclared === 9,
+    m.dead === 469 && m.misaligned === 3 && m.undeclared === 9,
     `merchant-mp 基线应与门禁内冻结值一致（当前 ${JSON.stringify(m)}）；` +
       '改进后请同批更新门禁 BASELINES 与本断言'
   );

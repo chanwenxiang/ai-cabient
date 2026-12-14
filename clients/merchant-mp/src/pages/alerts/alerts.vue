@@ -117,6 +117,7 @@ import { getOrgFilter } from '@/utils/org-filter';
 import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
 import { promptText } from '@/utils/text-prompt';
 import { setAlertsTabBadge } from '@/utils/todo-badge';
+import { consumeAlertsKpiHandoff } from '@/utils/alerts-kpi-handoff';
 import {
   countTodoCategories,
   matchTodoKpiCategory,
@@ -493,7 +494,12 @@ async function resolveInventory(item: { exceptionId?: string; deviceId?: string 
   }
 }
 
-onShow(load);
+onShow(() => {
+  // 2026-12-14：工作台「库存偏低 / 临期提醒」经 storage 交接预选类别（读后即删，不污染下次切 Tab）
+  const kpi = consumeAlertsKpiHandoff();
+  if (kpi) categoryFilter.value = kpi;
+  load();
+});
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 
 /**

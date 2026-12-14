@@ -1,32 +1,23 @@
 <template>
   <view class="page">
+    <!-- 2026-12-14 用户要求「加上工作台吧在顶部」：顶部补回标题。
+         2026-12-13 曾按「底栏已有工作台，不重复标题」去掉，问候语删除后顶部整块空白，
+         只剩胶囊和状态栏，用户看不出这是哪个页面。与「我的」同款（hide-back + 品牌绿顶栏）。 -->
+    <app-nav-bar title="工作台" hide-back home-url="/pages/home/home" />
     <view v-if="loading && !meName" class="card"
       ><text>{{ UI_COPY.loading }}</text></view
     >
-    <!-- 错误态也要避开状态栏与胶囊：成功分支由 .dash-header 的 padding-top 顶开，
-         错误分支走的是这个包裹层（2026-12-14 用户反馈「错误页贴着状态栏、样式不对」）。 -->
-    <view v-else-if="error && !meName" :style="headerPadStyle">
+    <!-- 错误态：顶栏已由 app-nav-bar 占位，正文直接跟在下面，不再自己补状态栏 padding -->
+    <view v-else-if="error && !meName">
       <error-state :title="error" @retry="load" />
     </view>
     <view v-else>
-      <!-- 顶部固定遮罩：头图随页面滚走后，状态栏与胶囊区仍由头图的渐变盖住，正文不再穿进刘海/胶囊 -->
-      <view class="dash-top-guard" :style="topGuardStyle" aria-hidden="true" />
       <view v-if="error" class="banner-err"
         ><text>{{ error }}</text
         ><text role="button" aria-label="重试" class="banner-retry" @click="load()"
           >重试</text
         ></view
       >
-      <!-- 🔴 2026-12-14 二次修正：渐变带必须从「胶囊下沿」开始画。
-           原先靠 .dash-header 的 padding-top 顶开状态栏，而渐变是从盒子顶（y=0，藏在固定遮罩下）
-           算起的 ⇒ 前 60% 全被 .dash-top-guard 盖住，屏幕上只剩最后一段浅色，看着「没改」。
-           改成：用与遮罩等高的占位块占住胶囊区，渐变元素本身从占位块下方开始。 -->
-      <view class="dash-spacer" :style="topGuardStyle" aria-hidden="true" />
-      <view class="dash-header">
-        <text class="hello">你好，{{ meName }}</text>
-        <text class="sub" :class="{ 'sub--unbound': isMerchantUnbound }">{{ headerSubLine }}</text>
-        <text v-if="orgNote" class="sub sub--org">{{ orgNote }}</text>
-      </view>
 
       <!--
         首页信息架构（2026-12-13 CB-103 重排）：主数字 → 主行动 → 次级指标 → 快捷入口 → 列表 → 公告。
@@ -91,20 +82,46 @@
       </view>
 
       <!-- 次级指标：待关注（争议可点，按权限分流；其余三项只读） -->
+      <!-- 2026-12-14：四格都做可点（原先只有「待审核争议」挂了 role/@click，另外三格点了没反应，
+           而它们各自都有对应列表）。退款单带状态深链；库存偏低/临期提醒落到「待办」并预选类别。 -->
       <view v-if="canPortalOverview" class="card ops-overview">
-        <view class="ov-item" role="button" @click="onDisputeTap">
+        <view
+          class="ov-item"
+          role="button"
+          aria-label="待审核争议"
+          hover-class="ov-item-hover"
+          @click="onDisputeTap"
+        >
           <text class="ov-num warn">{{ openDisputeCount }}</text>
           <text class="ov-label">待审核争议</text>
         </view>
-        <view class="ov-item">
+        <view
+          class="ov-item"
+          role="button"
+          aria-label="退款单"
+          hover-class="ov-item-hover"
+          @click="goRefundOrders"
+        >
           <text class="ov-num">{{ refundOrders }}</text>
           <text class="ov-label">退款单</text>
         </view>
-        <view class="ov-item">
+        <view
+          class="ov-item"
+          role="button"
+          aria-label="库存偏低"
+          hover-class="ov-item-hover"
+          @click="goAlertsKpi('stock')"
+        >
           <text class="ov-num">{{ lowStockCount }}</text>
           <text class="ov-label">库存偏低</text>
         </view>
-        <view class="ov-item">
+        <view
+          class="ov-item"
+          role="button"
+          aria-label="临期提醒"
+          hover-class="ov-item-hover"
+          @click="goAlertsKpi('expiry')"
+        >
           <text class="ov-num">{{ expiryCount }}</text>
           <text class="ov-label">临期提醒</text>
         </view>
@@ -334,24 +351,14 @@ import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consen
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
 import { UI_COPY, loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
-import { getBelowCapsulePadPx } from '@aicabinet/shared-uni/status-bar';
 import { menuIcon } from '@/utils/menu-icon';
+import { writeAlertsKpiHandoff } from '@/utils/alerts-kpi-handoff';
 import { hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useHomeWorkbench } from '@/composables/useHomeWorkbench';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
   usePrivacyConsentModal();
-
-/** Tab 页底栏已有「工作台」：去掉重复标题，只留状态栏占位 */
-const headerPadStyle = {
-  paddingTop: getBelowCapsulePadPx(8) + 'px'
-};
-
-/** 顶部遮罩高度 = 胶囊下沿。头图留白 = 胶囊下沿 + 8，问候语在遮罩之下，首屏不会被盖住 */
-const topGuardStyle = {
-  height: getBelowCapsulePadPx(0) + 'px'
-};
 
 const {
   preferredId,
@@ -378,10 +385,7 @@ const {
   prepList,
   latestAnnouncement,
   onlineText,
-  isMerchantUnbound,
   canPortalOverview,
-  headerSubLine,
-  orgNote,
   homeEmptyTitle,
   homeEmptyHint,
   canReplenishment,
@@ -466,6 +470,17 @@ function onDisputeTap() {
   uni.switchTab({ url: '/pages/devices/devices' });
 }
 
+/** 退款单：带状态深链到订单列表（后端 refundOrders 口径就是 status=REFUNDED） */
+function goRefundOrders() {
+  uni.navigateTo({ url: '/pages/orders/orders?status=REFUNDED' });
+}
+
+/** 库存偏低 / 临期提醒：切「待办」Tab 并预选类别（switchTab 不能带参 ⇒ storage 一次性交接） */
+function goAlertsKpi(kpi: 'stock' | 'expiry') {
+  writeAlertsKpiHandoff(kpi);
+  goTab('/pages/alerts/alerts');
+}
+
 /**
  * 「备货单」≠「补货任务」：备货是出发前照单领货，补货任务是到柜后的开门/上架操作。
  * 2026-10-30 起备货清单明细独立成页（/pages/prep-list），首页只留入口 —— 见
@@ -506,81 +521,12 @@ useAutoRefresh({
 
 <style scoped>
 .page {
-  /* 顶栏遮罩的渐变绘制高度（2026-12-13 起只有遮罩用，问候语不再画渐变） */
-  --dash-grad-h: 180px;
   min-height: 100%;
   padding-bottom: calc(var(--gap-md) + env(safe-area-inset-bottom));
   background: var(--page-bg);
 }
-/*
- * 顶栏遮罩（2026-12-13 起只剩它画绿色区）：滚动后正文会穿进状态栏与胶囊区，
- * 由它固定盖住顶部。层级低于弹层、高于正文；胶囊在原生层，永远最上。
- */
-.dash-top-guard {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  background: linear-gradient(165deg, var(--brand-deep) 0%, var(--brand) 55%, var(--brand) 100%);
-  background-size: 100% var(--dash-grad-h);
-  background-repeat: no-repeat;
-  background-color: var(--brand);
-}
-/* #ifdef H5 */
-.dash-top-guard {
-  /* H5 桌面端「手机框」模式下 fixed 会相对浏览器窗口定位，与顶栏组件口径一致：H5 不启用 */
-  display: none;
-}
-/* #endif */
-/*
- * 问候语（2026-12-13 用户反馈）：改前与顶栏遮罩共用同一段品牌渐变，绿色区从状态栏
- * 一路拉到第一张卡片上方，顶部显得很长。现在问候语落在页面灰底上、深色字，
- * 绿色只留给顶栏。
- *
- * 2026-12-14 用户追加反馈：顶栏是深绿/深灰，直接从「深色顶栏」跳到「浅灰页面」有硬边，
- * 中间像断了一截白底。⇒ 给问候语区加一条**同色系渐隐带**（brand-mist → brand-soft → page-bg）：
- *   · 顶部那半步与顶栏同属品牌色系，边界不再是深浅硬切；
- *   · 只占问候语自身高度（约 100rpx），不把绿色顶栏拉长，仍是用户要的「顶部别太长」；
- *   · 文字仍是深色字——浅青底（#ccfbf1）与深色字对比充足，不用白字，避免重演 12-13 的观感问题。
- */
-.dash-spacer {
-  width: 100%;
-}
-.dash-header {
-  padding: var(--gap-md) var(--page-gutter) 18rpx;
-  color: var(--text-primary);
-  /* 起点用顶栏同色（--brand）⇒ 与上方绿色遮罩无缝衔接；随后快速过渡到品牌浅青、再到页面灰底。
-     文字落在 20% 之后的浅色段，深色字对比充足。 */
-  background: linear-gradient(
-    180deg,
-    var(--brand) 0%,
-    var(--brand-mist) 20%,
-    var(--brand-soft) 60%,
-    var(--page-bg) 100%
-  );
-  box-sizing: border-box;
-}
-/* 微信 <text> 不继承父级 color，问候/统计必须显式上色 */
-.hello {
-  font-size: var(--font-size-xl);
-  font-weight: 700;
-  display: block;
-  color: var(--text-primary);
-}
-.sub {
-  font-size: var(--font-size-sm);
-  display: block;
-  margin-top: 4rpx;
-  color: var(--text-muted);
-}
-.sub--unbound {
-  color: var(--warning);
-}
-.sub--org {
-  font-size: var(--font-size-xs);
-  color: var(--text-subtle);
-}
+/* 2026-12-14：顶部改由 app-nav-bar 承担（固定 + 等高占位 + 品牌绿底 + 居中标题），
+   原先自绘的 .dash-top-guard 遮罩 / .dash-spacer 占位块随问候语一起删除。 */
 
 .scan-card {
   margin: 12rpx var(--page-gutter, var(--gap-md)) 0;
@@ -982,6 +928,10 @@ useAutoRefresh({
   color: var(--text-subtle);
   text-align: center;
   line-height: 1.3;
+}
+/* 2026-12-14：四格都可点后补按下反馈（原先只有争议格可点，没有 hover 态） */
+.ov-item-hover {
+  opacity: 0.6;
 }
 
 /* —— hero 主数字（CB-103 首页重排）：一页只留一个 56rpx 主数字，其余三项降为次级指标 —— */
