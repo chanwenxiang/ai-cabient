@@ -17,7 +17,12 @@
           >重试</text
         ></view
       >
-      <view class="dash-header" :style="headerPadStyle">
+      <!-- 🔴 2026-12-14 二次修正：渐变带必须从「胶囊下沿」开始画。
+           原先靠 .dash-header 的 padding-top 顶开状态栏，而渐变是从盒子顶（y=0，藏在固定遮罩下）
+           算起的 ⇒ 前 60% 全被 .dash-top-guard 盖住，屏幕上只剩最后一段浅色，看着「没改」。
+           改成：用与遮罩等高的占位块占住胶囊区，渐变元素本身从占位块下方开始。 -->
+      <view class="dash-spacer" :style="topGuardStyle" aria-hidden="true" />
+      <view class="dash-header">
         <text class="hello">你好，{{ meName }}</text>
         <text class="sub" :class="{ 'sub--unbound': isMerchantUnbound }">{{ headerSubLine }}</text>
         <text v-if="orgNote" class="sub sub--org">{{ orgNote }}</text>
@@ -539,6 +544,9 @@ useAutoRefresh({
  *   · 只占问候语自身高度（约 100rpx），不把绿色顶栏拉长，仍是用户要的「顶部别太长」；
  *   · 文字仍是深色字——浅青底（#ccfbf1）与深色字对比充足，不用白字，避免重演 12-13 的观感问题。
  */
+.dash-spacer {
+  width: 100%;
+}
 .dash-header {
   padding: var(--gap-md) var(--page-gutter) 18rpx;
   color: var(--text-primary);
