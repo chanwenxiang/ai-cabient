@@ -51,7 +51,7 @@ class AlipayBillCsvParserTest {
                 支付宝交易号,商户订单号,业务类型,商品名称,创建时间,完成时间,门店编号,门店名称,操作员,终端号,对方账户,订单金额（元）,商家实收（元）
                 202401152200999,ORD-ZIP-1,交易,苹果,2024-01-15 11:00:00,2024-01-15 11:00:02,,,,,,5.00,5.00
                 """;
-        byte[] zip = zipSingleCsv("bill.csv", csv.getBytes(StandardCharsets.UTF_8));
+        byte[] zip = zipSingleEntry("bill.csv", csv.getBytes(StandardCharsets.UTF_8));
 
         List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(zip, LocalDate.of(2024, 1, 15));
 
@@ -77,13 +77,63 @@ class AlipayBillCsvParserTest {
         assertEquals(350, lines.get(0).amountCents());
     }
 
-    /** #25 修：两种编码都认不出表头时仍返回空（由 WARN 留痕），不得抛错影响对账主流程。 */
+    /**
+     * #25 修（2026-12-15 改 fail-closed）：两种编码都认不出表头 ⇒ 抛错，绝不返回空列表。
+     *
+     * <p>原实现（2026-12-10）只记 WARN 返回空，把「账单没读懂」伪装成「当天无流水」——
+     * 对账侧落 {@code EMPTY}、调度任务 SUCCESS，运营端无从发现。此处钉死不再回退。</p>
+     */
     @Test
-    void parseDownloadedBytes_unrecognizedHeader_returnsEmpty() {
-        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(
-                "garbage,header\n1,2\n".getBytes(StandardCharsets.UTF_8), LocalDate.of(2024, 1, 15));
+    void parseDownloadedBytes_unrecognizedHeader_throws() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(
+                        "garbage,header\n1,2\n".getBytes(StandardCharsets.UTF_8), LocalDate.of(2024, 1, 15)));
 
-        assertTrue(lines.isEmpty());
+        assertTrue(ex.getMessage().contains("header"), "异常须说明表头认不出，实际=" + ex.getMessage());
+    }
+
+    /** 空响应体（下载失败/网关返回空）与「当天无流水」不可区分 ⇒ 必须 fail-closed。 */
+    @Test
+    void parseDownloadedBytes_emptyBody_throws() {
+        assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(new byte[0], LocalDate.of(2024, 1, 15)));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(null, LocalDate.of(2024, 1, 15)));
+    }
+
+    /** 下载到的是错误响应体（JSON）而不是账单 ⇒ 抛错，且消息带响应体摘要便于诊断。 */
+    @Test
+    void parseDownloadedBytes_jsonErrorBody_throwsWithPreview() {
+        String body = "{\"code\":\"ACQ.BILL_NOT_EXIST\",\"msg\":\"账单不存在\"}";
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(
+                        body.getBytes(StandardCharsets.UTF_8), LocalDate.of(2024, 1, 15)));
+
+        assertTrue(ex.getMessage().contains("ACQ.BILL_NOT_EXIST"), "异常须带响应体摘要，实际=" + ex.getMessage());
+    }
+
+    /** 压缩包里一个 CSV 都没有 ⇒ 下载到的不是账单，抛错（不得当空账单）。 */
+    @Test
+    void parseDownloadedBytes_zipWithoutCsv_throws() throws Exception {
+        byte[] zip = zipSingleEntry("readme.txt", "not a bill".getBytes(StandardCharsets.UTF_8));
+
+        assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(zip, LocalDate.of(2024, 1, 15)));
+    }
+
+    /**
+     * 🔴 反假绿边界：表头认得出、只是没有数据行 = 合法零交易日，仍返回空列表（不算失败）。
+     *
+     * <p>fail-closed 只针对「读不懂」，不能把真零交易日的对账打成 FAILED。</p>
+     */
+    @Test
+    void parseCsv_headerOnlyZeroRows_returnsEmpty() {
+        String csv = OFFICIAL_HEADER + "\n";
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+
+        assertTrue(lines.isEmpty(), "表头在、零数据行 = 当天无交易，不得抛错");
     }
 
     /** #25 修：单行金额非法只跳过该行并计入汇总，不影响同账单其它行（原实现 debug 静默吞）。 */
@@ -103,7 +153,7 @@ class AlipayBillCsvParserTest {
         assertEquals("ORD-OK-2", lines.get(1).merchantOrderNo());
     }
 
-    private static byte[] zipSingleCsv(String name, byte[] content) throws Exception {
+    private static byte[] zipSingleEntry(String name, byte[] content) throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(baos)) {
             zos.putNextEntry(new ZipEntry(name));
