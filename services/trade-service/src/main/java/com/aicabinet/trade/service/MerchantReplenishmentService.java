@@ -159,6 +159,7 @@ public class MerchantReplenishmentService {
                         return new MerchantPrepPreviewItemDto(
                                 s.skuId(),
                                 catalog == null ? s.skuId() : catalog.getSkuName(),
+                                catalog == null ? null : catalog.getImageUrl(),
                                 catalog == null ? "支" : catalog.getUnit(),
                                 catalog == null ? 1 : Math.max(1, catalog.getPackQty()),
                                 s.currentQty(),

@@ -45,6 +45,19 @@
           </view>
         </view>
         <view v-for="item in group.items" :key="item.skuId" class="line-row">
+          <!-- 2026-12-14 用户「有商品的地方都要有商品图」：备货行补商品图，无图用名称首字兜底 -->
+          <image
+            v-if="imgOf(item.imageUrl, item.skuId)"
+            class="sku-thumb"
+            :src="thumbUrl(imgOf(item.imageUrl, item.skuId), 200)"
+            mode="aspectFill"
+            lazy-load
+          />
+          <view v-else class="sku-thumb sku-thumb--fallback">
+            <text class="sku-thumb-text">{{
+              (item.skuName || item.skuId || '?').slice(0, 1)
+            }}</text>
+          </view>
           <view class="line-copy">
             <text class="sku-name">{{ item.skuName }}</text>
             <text class="sku-suggest"
@@ -113,6 +126,7 @@ import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
+import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
@@ -138,6 +152,8 @@ interface PrepGroupView {
   items: {
     skuId: string;
     skuName: string;
+    /** 商品图（sku_catalog.image_url，可能为空 ⇒ 模板用名称首字兜底） */
+    imageUrl: string;
     unit: string;
     /** 确认量（支）——提交 body 的 qty 取它；默认=建议量，可下调 */
     qty: number;
@@ -199,6 +215,7 @@ onLoad(async () => {
     permUnknown.value = !meFromServer.value;
   }
   void loadPreview();
+  void loadSkuImages();
 });
 
 onPullDownRefresh(() => loadPreview().finally(() => uni.stopPullDownRefresh()));
@@ -223,6 +240,7 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
       return {
         skuId: String(item.skuId),
         skuName: String(item.skuName || item.skuId),
+        imageUrl: String(item.imageUrl || ''),
         unit,
         qty: suggestQty,
         suggestQty,
@@ -289,6 +307,28 @@ async function loadPreview() {
   } finally {
     loading.value = false;
   }
+}
+
+/**
+ * 2026-12-14 用户「要后台的商品图」：备货接口的 imageUrl 要等后端新版本部署，
+ * 这里先用商户定价接口（本来就带 imageUrl）建 skuId→图 映射兜底，部署后接口直出优先。
+ */
+const skuImageMap = ref<Record<string, string>>({});
+async function loadSkuImages() {
+  try {
+    const rows = (await merchantApi.pricing()) || [];
+    const map: Record<string, string> = {};
+    for (const s of rows) {
+      const id = String(s?.skuId || '');
+      if (id && s.imageUrl) map[id] = String(s.imageUrl);
+    }
+    skuImageMap.value = map;
+  } catch {
+    /* 无定价权限/网络失败：保持首字兜底 */
+  }
+}
+function imgOf(dtoImage: string | undefined, skuId?: string) {
+  return dtoImage || (skuId ? skuImageMap.value[skuId] : '') || '';
 }
 
 function toggleGroup(group: PrepGroupView) {
@@ -376,6 +416,13 @@ async function submit() {
   submitting.value = false;
   if (okTasks.length && !failures.length) {
     showSuccess(`已生成 ${okTasks.length} 台柜的备货任务`);
+    // 2026-12-14 用户「生成了在哪看」：回到备货单页时直接落在「已生成」页签，
+    // 否则停留「待确认」（该柜已消失）会让人以为没生成。一次性交接，读后即删。
+    try {
+      uni.setStorageSync('prep_list_focus_tab', 'generated');
+    } catch {
+      /* 存储失败不影响跳转 */
+    }
     setTimeout(
       () => uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/home' }) }),
       900

@@ -13,7 +13,9 @@ import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.ExternalChannelImportService;
 import com.aicabinet.trade.service.OpsWarehouseAdminService;
+import com.aicabinet.trade.support.ApiMessages;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.util.List;
@@ -173,5 +176,20 @@ public class OpsExternalImportController {
 
     private static Long operatorId(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+    }
+
+    /**
+     * 跨仓全局面：域受限账号一律 403（deny-by-default，同
+     * {@code OpsWarehouseAdminService#cleanupStaleWarehouseOutbounds} 口径）。
+     *
+     * <p>为什么不按仓过滤：{@code external_import_batch} 没有 warehouse_id 列，仓号要到
+     * commit 时才由「人员归仓」解析出来，PARSED 批次根本没法判归属；外部商品库是渠道级
+     * 主数据（跨商户），映射治理也是平台级动作。MA-640 只给 {@code flows} 补了闸，
+     * 这几个同族入口一并收口。
+     */
+    private void requireGlobalWarehouseScope(Long operatorId) {
+        if (warehouseAdminService.pushdownWarehouseIds(operatorId) != null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
+        }
     }
 }

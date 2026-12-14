@@ -526,4 +526,37 @@ class MerchantInventoryPortalServiceTest {
         assertEquals(3, unitsBySku.get("100014"), "重复任务 3+3 必须钳到容量4−可售1=3");
         assertEquals(3, unitsBySku.get("100015"), "没有容量台账行 ⇒ 保持任务线数量，不被误钳");
     }
+
+    @Test
+    void prepList_taskWithoutOutboundStillVisibleUnderGenerated() {
+        // 2026-12-14 用户「确认生成了，但已生成没有」：分仓无可用库存时
+        // tryCreateOutboundFromLines 返回 null，任务照建但 outboundId 为空。
+        // 旧实现把这类任务整个过滤掉 ⇒ 商户以为没生成；现在必须出组（明细为空）。
+        when(merchantFeaturePackService.allowedDeviceIdsForPack(9L, MerchantFeaturePacks.FIELD))
+                .thenReturn(null);
+        com.aicabinet.trade.domain.ReplenishmentTask task =
+                new com.aicabinet.trade.domain.ReplenishmentTask();
+        task.setTaskId(90L);
+        task.setDeviceId("EG-1");
+        task.setOutboundId(null);
+        task.setStatus("PENDING");
+        task.setCreatedAt(java.time.Instant.parse("2026-12-14T02:00:00Z"));
+        when(replenishmentTaskRepository.findByStatusIn(java.util.List.of("PENDING", "IN_PROGRESS")))
+                .thenReturn(java.util.List.of(task));
+        com.aicabinet.trade.domain.DeviceInfo device = new com.aicabinet.trade.domain.DeviceInfo();
+        device.setDeviceId("EG-1");
+        device.setDeviceName("将邑测试机");
+        when(deviceRepository.selectBatchIds(java.util.Set.of("EG-1")))
+                .thenReturn(java.util.List.of(device));
+
+        java.util.List<com.aicabinet.common.dto.MerchantPrepGroupDto> out =
+                service.replenishmentPrepList(9L);
+
+        assertEquals(1, out.size(), "无出库单的任务仍须出现在「已生成」");
+        assertEquals(1, out.get(0).taskCount());
+        assertEquals(java.time.Instant.parse("2026-12-14T02:00:00Z"), out.get(0).lastTaskAt());
+        assertEquals(0, out.get(0).items().size(), "没有出库行 ⇒ 明细为空，不得凭空造商品行");
+        org.mockito.Mockito.verify(skuCatalogMapper, org.mockito.Mockito.never())
+                .selectList(org.mockito.ArgumentMatchers.any());
+    }
 }

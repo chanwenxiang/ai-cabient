@@ -7,6 +7,8 @@ package com.aicabinet.common.dto;
 public record MerchantPrepItemDto(
         String skuId,
         String skuName,
+        /** SKU 商品图（sku_catalog.image_url，相对路径）；无图由前端用名称首字兜底 */
+        String imageUrl,
         /** SKU 最小单位（支/罐…），来自 sku_catalog.unit */
         String unit,
         int packQty,

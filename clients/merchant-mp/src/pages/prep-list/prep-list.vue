@@ -83,6 +83,19 @@
               </view>
             </view>
             <view v-for="item in group.items" :key="item.skuId" class="line-row">
+              <!-- 2026-12-14 用户「有商品的地方都要有商品图」：备货行补商品图，无图用名称首字兜底 -->
+              <image
+                v-if="imgOf(item.imageUrl, item.skuId)"
+                class="sku-thumb"
+                :src="thumbUrl(imgOf(item.imageUrl, item.skuId), 200)"
+                mode="aspectFill"
+                lazy-load
+              />
+              <view v-else class="sku-thumb sku-thumb--fallback">
+                <text class="sku-thumb-text">{{
+                  (item.skuName || item.skuId || '?').slice(0, 1)
+                }}</text>
+              </view>
               <view class="line-copy">
                 <text class="sku-name">{{ item.skuName }}</text>
                 <text class="sku-suggest"
@@ -179,6 +192,18 @@
               :aria-label="`备货 ${row.skuName} ${prepPackText(row)}`"
               @click="goReplenishment(group.deviceId || '')"
             >
+              <image
+                v-if="imgOf(row.imageUrl, row.skuId)"
+                class="sku-thumb"
+                :src="thumbUrl(imgOf(row.imageUrl, row.skuId), 200)"
+                mode="aspectFill"
+                lazy-load
+              />
+              <view v-else class="sku-thumb sku-thumb--fallback">
+                <text class="sku-thumb-text">{{
+                  (row.skuName || row.skuId || '?').slice(0, 1)
+                }}</text>
+              </view>
               <view class="line-copy">
                 <text class="sku-name">{{ row.skuName }}</text>
                 <text class="sku-meta">
@@ -188,6 +213,10 @@
               </view>
               <text class="qty-val">备 {{ prepPackText(row) }}</text>
             </view>
+            <!-- 2026-12-14：分仓无可用库存时任务照建但无出库单/明细行，不能只剩一个空卡片 -->
+            <text v-if="!(group.items || []).length" class="group-empty"
+              >该任务未生成出库单（分仓无可用库存），点上方「去补货」查看任务</text
+            >
           </view>
           <view v-if="!visibleGeneratedGroups.length" class="card">
             <empty-state
@@ -231,6 +260,7 @@ import { matchDeviceKeyword } from '@/utils/prep-filter';
 import { sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { prepPackText } from '@/utils/prep-pack';
+import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import type {
   OpenApiMerchantPrepGroupDto,
@@ -252,6 +282,8 @@ interface PrepGroupView {
   items: {
     skuId: string;
     skuName: string;
+    /** 商品图（sku_catalog.image_url，可能为空 ⇒ 模板用名称首字兜底） */
+    imageUrl: string;
     unit: string;
     /** 确认量：默认=建议量，可下调 */
     qty: number;
@@ -326,6 +358,15 @@ onShow(async () => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
+  // 2026-12-14「生成了在哪看」：批量备货成功返回时落在「已生成」，一次性交接读后即删
+  try {
+    if (uni.getStorageSync('prep_list_focus_tab') === 'generated') {
+      tab.value = 'generated';
+    }
+    uni.removeStorageSync('prep_list_focus_tab');
+  } catch {
+    /* ignore */
+  }
   // MA-548：先 refreshMe 再判权限——冷启动 me 为 null 时 hasPerm 恒 false，会误报「无补货权限」
   try {
     await refreshMe();
@@ -341,7 +382,30 @@ onShow(async () => {
 onPullDownRefresh(() => loadAll().finally(() => uni.stopPullDownRefresh()));
 
 async function loadAll() {
-  await Promise.all([loadPreview(), loadGenerated()]);
+  await Promise.all([loadPreview(), loadGenerated(), loadSkuImages()]);
+}
+
+/**
+ * 2026-12-14 用户「要后台的商品图」：备货接口的 imageUrl 要等后端新版本部署，
+ * 这里先用商户定价接口（本来就带 imageUrl）建 skuId→图 映射兜底，部署后接口直出优先。
+ * 图只是增强：失败静默，行内回落到名称首字。
+ */
+const skuImageMap = ref<Record<string, string>>({});
+async function loadSkuImages() {
+  try {
+    const rows = (await merchantApi.pricing()) || [];
+    const map: Record<string, string> = {};
+    for (const s of rows) {
+      const id = String(s?.skuId || '');
+      if (id && s.imageUrl) map[id] = String(s.imageUrl);
+    }
+    skuImageMap.value = map;
+  } catch {
+    /* 无定价权限/网络失败：保持首字兜底 */
+  }
+}
+function imgOf(dtoImage: string | undefined, skuId?: string) {
+  return dtoImage || (skuId ? skuImageMap.value[skuId] : '') || '';
 }
 
 async function loadPreview() {
@@ -388,6 +452,7 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
           return {
             skuId,
             skuName: String(item.skuName || item.skuId),
+            imageUrl: String(item.imageUrl || ''),
             unit: String(item.unit || '支'),
             qty: had == null ? suggestQty : Math.max(0, Math.min(had, suggestQty)),
             suggestQty,

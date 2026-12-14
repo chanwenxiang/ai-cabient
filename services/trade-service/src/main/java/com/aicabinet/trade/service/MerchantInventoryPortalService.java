@@ -335,7 +335,6 @@ public class MerchantInventoryPortalService {
         List<ReplenishmentTask> tasks = replenishmentTaskRepository
                 .findByStatusIn(List.of("PENDING", "IN_PROGRESS")).stream()
                 .filter(t -> inDeviceScope(allowed, t.getDeviceId()))
-                .filter(t -> t.getOutboundId() != null)
                 .toList();
         // deviceId -> skuId -> 需备数量（支）
         Map<String, Map<String, Integer>> unitsByDeviceSku = new java.util.LinkedHashMap<>();
@@ -345,6 +344,19 @@ public class MerchantInventoryPortalService {
         // deviceId + '\u0000' + skuId -> 该柜出库单挂的分仓集合（同仓多任务不重复计库存）
         Map<String, Set<String>> warehousesByDeviceSku = new java.util.LinkedHashMap<>();
         for (ReplenishmentTask task : tasks) {
+            // 2026-12-14 用户「确认生成了，但已生成没有」：分仓无可用库存时
+            // tryCreateOutboundFromLines 返回 null，任务照建但没有出库单。旧实现按
+            // outboundId != null 过滤 ⇒ 这类任务在「已生成」里彻底消失。
+            // 现在先登记任务与时间（组头仍显示「N 个补货任务」），再尝试取出库行补明细。
+            taskIdsByDevice.computeIfAbsent(task.getDeviceId(), k -> new java.util.LinkedHashSet<>())
+                    .add(task.getTaskId());
+            if (task.getCreatedAt() != null) {
+                lastTaskAtByDevice.merge(task.getDeviceId(), task.getCreatedAt(),
+                        (a, b) -> a.isAfter(b) ? a : b);
+            }
+            if (task.getOutboundId() == null) {
+                continue;
+            }
             com.aicabinet.trade.domain.WarehouseOutbound outbound =
                     outboundRepository.selectById(task.getOutboundId());
             if (outbound == null) {
@@ -360,41 +372,37 @@ public class MerchantInventoryPortalService {
                 unitsByDeviceSku
                         .computeIfAbsent(task.getDeviceId(), k -> new java.util.LinkedHashMap<>())
                         .merge(line.getSkuId(), line.getQuantity(), Integer::sum);
-                taskIdsByDevice.computeIfAbsent(task.getDeviceId(), k -> new java.util.LinkedHashSet<>())
-                        .add(task.getTaskId());
-                if (task.getCreatedAt() != null) {
-                    lastTaskAtByDevice.merge(task.getDeviceId(), task.getCreatedAt(),
-                            (a, b) -> a.isAfter(b) ? a : b);
-                }
                 warehousesByDeviceSku
                         .computeIfAbsent(task.getDeviceId() + '\u0000' + line.getSkuId(),
                                 k -> new java.util.HashSet<>())
                         .add(outbound.getWarehouseId());
             }
         }
-        if (unitsByDeviceSku.isEmpty()) {
+        if (taskIdsByDevice.isEmpty()) {
             return List.of();
         }
         Set<String> skuIds = unitsByDeviceSku.values().stream()
                 .flatMap(m -> m.keySet().stream())
                 .collect(Collectors.toSet());
-        Map<String, com.aicabinet.trade.domain.SkuCatalog> catalogBySku =
-                skuCatalogMapper.selectList(
+        Map<String, com.aicabinet.trade.domain.SkuCatalog> catalogBySku = skuIds.isEmpty()
+                ? new java.util.HashMap<>()
+                : skuCatalogMapper.selectList(
                                 com.baomidou.mybatisplus.core.toolkit.Wrappers
                                         .<com.aicabinet.trade.domain.SkuCatalog>lambdaQuery()
                                         .in(com.aicabinet.trade.domain.SkuCatalog::getSkuId, skuIds))
                         .stream()
                         .collect(Collectors.toMap(com.aicabinet.trade.domain.SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
-        Map<String, DeviceInfo> deviceById = deviceRepository.selectBatchIds(unitsByDeviceSku.keySet())
+        Map<String, DeviceInfo> deviceById = deviceRepository.selectBatchIds(taskIdsByDevice.keySet())
                 .stream()
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, java.util.HashMap::new));
-        Map<String, Map<String, Integer>> capByDeviceSku = loadPrepCapUnits(unitsByDeviceSku.keySet());
+        Map<String, Map<String, Integer>> capByDeviceSku = loadPrepCapUnits(taskIdsByDevice.keySet());
         List<MerchantPrepGroupDto> out = new java.util.ArrayList<>();
-        for (Map.Entry<String, Map<String, Integer>> deviceEntry : unitsByDeviceSku.entrySet()) {
+        for (Map.Entry<String, Set<Long>> deviceEntry : taskIdsByDevice.entrySet()) {
             String deviceId = deviceEntry.getKey();
+            Map<String, Integer> skuUnits = unitsByDeviceSku.getOrDefault(deviceId, java.util.Map.of());
             DeviceInfo device = deviceById.get(deviceId);
             List<MerchantPrepItemDto> items = new java.util.ArrayList<>();
-            for (Map.Entry<String, Integer> skuEntry : deviceEntry.getValue().entrySet()) {
+            for (Map.Entry<String, Integer> skuEntry : skuUnits.entrySet()) {
                 String skuId = skuEntry.getKey();
                 // 任务线相加可能超过柜内容量（2026-10-30 实测：同柜同 SKU 两条进行中任务各 3，
                 // 相加备 6，而容量只有 4）。备货量按「还能放进柜多少」钳制，放不下的不领。
@@ -419,6 +427,7 @@ public class MerchantInventoryPortalService {
                 items.add(new MerchantPrepItemDto(
                         skuId,
                         catalog == null ? skuId : catalog.getSkuName(),
+                        catalog == null ? null : catalog.getImageUrl(),
                         catalog == null ? "支" : catalog.getUnit(),
                         packQty,
                         totalUnits,

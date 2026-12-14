@@ -23,6 +23,8 @@ public class OpsCsvExportService {
     private final WarehouseService warehouseService;
     private final ProcurementService procurementService;
     private final MerchantScopeService merchantScopeService;
+    /** 仓范围单一真源：导出与列表必须同源，域受限账号不得靠导出绕过范围闸。 */
+    private final OpsWarehouseAdminService warehouseAdminService;
 
     public OpsCsvExportService(PermissionService permissionService,
                                RiskEventMapper riskEventRepository,
@@ -31,7 +33,8 @@ public class OpsCsvExportService {
                                MerchantReplenishmentService merchantReplenishmentService,
                                WarehouseService warehouseService,
                                ProcurementService procurementService,
-                               MerchantScopeService merchantScopeService) {
+                               MerchantScopeService merchantScopeService,
+                               OpsWarehouseAdminService warehouseAdminService) {
         this.permissionService = permissionService;
         this.riskEventRepository = riskEventRepository;
         this.blacklistRepository = blacklistRepository;
@@ -40,6 +43,7 @@ public class OpsCsvExportService {
         this.warehouseService = warehouseService;
         this.procurementService = procurementService;
         this.merchantScopeService = merchantScopeService;
+        this.warehouseAdminService = warehouseAdminService;
     }
 
     /**
@@ -125,7 +129,9 @@ public class OpsCsvExportService {
     private byte[] exportWarehousesCsv(Long operatorId) {
         requireWarehouseRead(operatorId);
         StringBuilder sb = new StringBuilder("warehouseId,warehouseName,address,status,createdAt\n");
-        for (WarehouseDto w : warehouseService.listWarehouses()) {
+        // 范围判据与列表同源（OpsWarehouseAdminService.listWarehouses 内做范围下推）。
+        // 原先直读 warehouseService.listWarehouses() 不下推范围 ⇒ 域受限账号一次导出全平台仓档案。
+        for (WarehouseDto w : warehouseAdminService.listWarehouses(operatorId)) {
             sb.append(csv(w.warehouseId())).append(',')
                     .append(csv(w.warehouseName())).append(',')
                     .append(csv(w.address())).append(',')
@@ -177,7 +183,9 @@ public class OpsCsvExportService {
     private byte[] exportWarehouseInventoryCsv(Long operatorId, String warehouseId) {
         requireWarehouseRead(operatorId);
         StringBuilder sb = new StringBuilder("inventoryId,warehouseId,skuId,batchNo,quantity,expiryDate\n");
-        for (WarehouseInventoryDto i : warehouseService.listInventory(warehouseId)) {
+        // 范围闸在 warehouseInventory 内：指名范围外仓、或空白仓号（会被后端兜底成默认仓）一律 403，
+        // 不再出现「运营拿到另一个仓的全量文件」。
+        for (WarehouseInventoryDto i : warehouseAdminService.warehouseInventory(operatorId, warehouseId)) {
             sb.append(i.inventoryId()).append(',')
                     .append(csv(i.warehouseId())).append(',')
                     .append(csv(i.skuId())).append(',')
@@ -190,6 +198,8 @@ public class OpsCsvExportService {
 
     private byte[] exportWarehouseOutboundsCsv(Long operatorId, String warehouseId, String status) {
         requireWarehouseRead(operatorId);
+        // 出库单没有「按仓集合」的读方法（列表侧同样要求指名范围内仓号），故显式过范围闸再读。
+        warehouseAdminService.requireWarehouseInScope(operatorId, warehouseId);
         StringBuilder sb = new StringBuilder("outboundId,warehouseId,routeId,status,assigneeUserId,createdAt,shippedAt\n");
         for (WarehouseOutboundDto o : warehouseService.listOutbounds(warehouseId, status)) {
             sb.append(o.outboundId()).append(',')
@@ -207,7 +217,8 @@ public class OpsCsvExportService {
         requireWarehouseRead(operatorId);
         StringBuilder sb = new StringBuilder(
                 "\uFEFFmovementId,warehouseId,skuId,batchNo,movementType,deltaQty,refType,refId,operatorId,createdAt\n");
-        for (WarehouseMovementDto m : warehouseService.listMovements(warehouseId)) {
+        // 范围闸在 warehouseMovements 内（同 warehouseInventory 口径）。
+        for (WarehouseMovementDto m : warehouseAdminService.warehouseMovements(operatorId, warehouseId)) {
             sb.append(m.movementId()).append(',')
                     .append(csv(m.warehouseId())).append(',')
                     .append(csv(m.skuId())).append(',')

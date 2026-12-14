@@ -11,6 +11,8 @@ package com.aicabinet.common.dto;
 public record MerchantPrepPreviewItemDto(
         String skuId,
         String skuName,
+        /** SKU 商品图（sku_catalog.image_url，相对路径）；无图由前端用名称首字兜底 */
+        String imageUrl,
         String unit,
         int packQty,
         int currentQty,

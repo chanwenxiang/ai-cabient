@@ -20899,6 +20899,7 @@ export interface components {
         MerchantPrepPreviewItemDto: {
             skuId?: string;
             skuName?: string;
+            imageUrl?: string;
             unit?: string;
             /** Format: int32 */
             packQty?: number;
@@ -20929,6 +20930,7 @@ export interface components {
         MerchantPrepItemDto: {
             skuId?: string;
             skuName?: string;
+            imageUrl?: string;
             unit?: string;
             /** Format: int32 */
             packQty?: number;

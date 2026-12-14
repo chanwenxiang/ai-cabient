@@ -182,6 +182,14 @@
   font-size: var(--font-size-caption);
   color: var(--text-subtle);
 }
+.group-empty {
+  display: block;
+  margin-top: var(--gap-xs);
+  padding-top: var(--gap-xs);
+  border-top: 1rpx solid var(--color-border-subtle);
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
 .group-go {
   flex-shrink: 0;
   font-size: var(--font-size-body);
@@ -225,6 +233,24 @@
 .line-copy {
   flex: 1;
   min-width: 0;
+}
+/* 2026-12-14 商品图：与自补货/采购列表同规格（88rpx 方图，缺图名称首字兜底） */
+.sku-thumb {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  flex-shrink: 0;
+}
+.sku-thumb--fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sku-thumb-text {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--brand);
 }
 .sku-name {
   display: block;
