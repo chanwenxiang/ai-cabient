@@ -78,9 +78,8 @@
         ⚠️ 生产构建下本按钮**不渲染**（`isDevBuild=false` ⇒ `devTools=false`），
            不是漏删入口 —— 见 packages/shared-uni/src/runtime-flags.ts:10-16。
       -->
-      <view v-if="devTools && mockEnabled" class="btn-slot">
+      <view v-if="devTools && mockEnabled" class="btn-slot mock-recharge">
         <app-button
-          class="mock-recharge"
           :disabled="!selectedAmountCents || loading"
           :loading="loading"
           :label="

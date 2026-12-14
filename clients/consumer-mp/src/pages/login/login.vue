@@ -224,16 +224,17 @@
             </view>
           </template>
 
-          <app-button
-            class="login-submit"
-            data-testid="login-submit"
-            size="md"
-            shape="pill"
-            :loading="loading && !wxMode"
-            :disabled="loading"
-            :label="loading && !wxMode ? '验证中…' : '验证并继续'"
-            @click="onLogin"
-          />
+          <view class="login-submit">
+            <app-button
+              data-testid="login-submit"
+              size="md"
+              shape="pill"
+              :loading="loading && !wxMode"
+              :disabled="loading"
+              :label="loading && !wxMode ? '验证中…' : '验证并继续'"
+              @click="onLogin"
+            />
+          </view>
           <text v-if="isDev && demoHint" class="dev-hint">{{ demoHint }}</text>
         </view>
 

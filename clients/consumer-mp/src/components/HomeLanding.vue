@@ -770,7 +770,11 @@ export default {
   min-height: 88rpx;
   /* 2026-12-14 热区可证：宽度来自内容 + padding，补 min-width */
   min-width: 88rpx;
-  box-sizing: border-box;
+  /*
+   * 🔴 2026-12-15 回归修正：不要加 box-sizing:border-box——本胶囊有 gap-xs 的纵向内边距，
+   * border-box 会让 min-height 把内边距算进去，按钮从 104rpx 缩到 88rpx（视觉变矮）。
+   * content-box 下 min-height 仍可证（88rpx），实际高度 104rpx，热区只大不小。
+   */
   padding: var(--gap-xs) 20rpx;
   border-radius: var(--radius-pill);
   color: var(--white);

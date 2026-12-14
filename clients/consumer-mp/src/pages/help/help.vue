@@ -132,13 +132,14 @@
           >可在「订单详情」或购物结果页提交申诉。审核通过后会退回余额或原支付渠道，通常 24
           小时内处理。</text
         >
-        <app-button
-          class="tip-card-cta"
-          variant="outline"
-          label="查看我的订单"
-          aria-label="查看我的订单"
-          @click="goOrders"
-        />
+        <view class="tip-card-cta">
+          <app-button
+            variant="outline"
+            label="查看我的订单"
+            aria-label="查看我的订单"
+            @click="goOrders"
+          />
+        </view>
       </view>
     </view>
   </view>
@@ -483,11 +484,11 @@ function goOrders() {
   line-height: 1.55;
 }
 /* 🔴 原 `.tip-card :deep(.app-btn)` 在小程序端永不命中（组件样式隔离，lessons #288）。
- * 间距改加在宿主节点上。 */
+ * 🔴 2026-12-15：间距也不能直接加在 <app-button> 宿主上——支付宝端页面作用域样式够不到子组件
+ * 根节点（同 order-detail.vue .action-cell 的实测结论），margin-top 会静默失效、按钮贴住上方正文。
+ * 改用页面级包裹层：包裹层是页面元素，两端都带页面作用域 id；按钮自身默认满宽，撑满包裹层，
+ * 热区由 app-button 自己的 .app-btn（88rpx）保证。 */
 .tip-card-cta {
   margin-top: 20rpx;
-  /* 2026-12-14 热区可证（CTA 宿主补显式两轴） */
-  min-width: 88rpx;
-  min-height: 88rpx;
 }
 </style>

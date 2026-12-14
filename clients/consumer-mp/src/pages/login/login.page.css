@@ -475,12 +475,12 @@
  * ⇒ 改按钮外观请用组件 prop：`size`（sm/md/lg）、`shape`（pill/panel）、`variant`。
  * 本页两个按钮已在 login.vue 里显式传 `size="md" shape="pill"`。
  */
-/* 宿主节点（app-button 本身）可安全加间距：它带页面作用域标记，不涉及组件内样式隔离。 */
+/* 宿主节点（app-button 本身）在**微信端**可加间距，但支付宝端不行（2026-12-15 订正）：
+ * 页面作用域样式够不到子组件根节点，margin-top 在支付宝端静默失效、按钮贴住上方输入框。
+ * ⇒ 间距改加在页面级包裹层上（两端都带页面作用域 id）；按钮自身默认满宽，撑满包裹层，
+ * 热区由 app-button 自己的 .app-btn（88rpx）保证。 */
 .login-submit {
   margin-top: 12rpx;
-  /* 2026-12-14 热区可证：app-button 宿主块级，补显式两轴 */
-  min-width: 88rpx;
-  min-height: 88rpx;
 }
 /* 返回：轻量居中文字链（2026-10-08 真机截图反馈「双 pill 叠排不好看」后由 ghost 按钮降级）。 */
 .login-back {

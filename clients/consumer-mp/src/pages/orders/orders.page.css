@@ -25,13 +25,23 @@
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   padding: 4px;
-  /* 2026-12-14 热区可证：搜索框清除键补最小两轴 */
+  /*
+   * 热区/视觉分离（2026-12-15 回归修正，与首页 index.vue 的 .search-clear 同口径）：
+   * 本体保持小尺寸——整行高度仍由 64rpx 的搜索框决定，触控区由 ::after 外扩到 ≥88rpx。
+   * 上一版直接给本体补 min-height:88rpx，把搜索行从 64rpx 撑到 88rpx、清除键也变宽。
+   */
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 88rpx;
-  min-height: 88rpx;
+  min-width: 52rpx;
+  min-height: 52rpx;
   box-sizing: border-box;
+  position: relative;
+}
+.search-clear::after {
+  content: '';
+  position: absolute;
+  inset: -18rpx -18rpx;
 }
 
 .discount {

@@ -3222,9 +3222,17 @@ function stopDevicePoll() {
   align-items: center;
   gap: 14rpx;
   margin-left: auto;
-  /* 2026-12-14 热区可证（步进器整体可点，内部按钮另有 88rpx 热区） */
+  /*
+   * 热区/视觉分离（2026-12-15 回归修正）：本容器是**点击吸收器**（@click.stop="noop"，
+   * 防止冒泡到商品卡触发加购），本体必须保持 44rpx——卡片行高由 .product-footer 的 48rpx 决定，
+   * 上一版直接补 min-height:88rpx 把每个商品卡撑高 40rpx。
+   * 触控盒用 min-height:88rpx + 上下各 -22rpx 外边距撑到 88rpx，占位仍是 44rpx。
+   * 🔴 不用 ::after：容器的 ::after 在 DOM 末尾、绘制在内部 +/- 按钮之上，会盖住按钮热区。
+   */
   min-width: 88rpx;
   min-height: 88rpx;
+  margin-top: -22rpx;
+  margin-bottom: -22rpx;
 }
 .product-stepper.is-empty {
   justify-content: flex-end;

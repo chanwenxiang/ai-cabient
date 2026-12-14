@@ -826,7 +826,11 @@ function previewEvidence(img: FileAttachmentDto) {
   min-height: 88rpx;
   /* 2026-12-14 热区可证：补最小宽度 */
   min-width: 88rpx;
-  box-sizing: border-box;
+  /*
+   * 🔴 2026-12-15 回归修正：不要加 box-sizing:border-box——本行有 12rpx + gap-xs 的纵向内边距，
+   * border-box 会让 min-height 把内边距算进去，整行从 108rpx 缩到 88rpx（视觉变挤）。
+   * content-box 下 min-height 仍可证（88rpx），实际高度 108rpx，热区只大不小。
+   */
   padding: 12rpx 0 var(--gap-xs);
   font-size: var(--font-size-body);
   color: var(--color-link);
