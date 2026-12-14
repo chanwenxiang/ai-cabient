@@ -3,6 +3,23 @@
   "coverageCutoff": "9c30038b",
   "batches": [
     {
+      "commit": "7f7663d9",
+      "report": "docs/module-audit/ISSUES.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "MA-648 通知重试转 DEAD 时只 log.error 就沉底（补运营待办 + 字典 + 失败隔离）",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationDispatchOutboxScheduler.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/mapper/NotificationDispatchOutboxMapper.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SysDictBootstrap.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/NotificationDispatchOutboxDeadAlertTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "8a1646fa",
       "report": "docs/module-audit/ISSUES.md",
       "totalItems": 6,
