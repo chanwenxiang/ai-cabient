@@ -7678,6 +7678,10 @@
     {
       "commit": "e4cc7c99",
       "why": "并行会话提交 8362af78 引入的门禁红修复：备货单汇总页 nowText() 直接用 getFullYear/getHours/getMinutes 取**设备本地时区**日历分量，手机时区非东八区时打印时间戳与展示层不同源，check:mp-local-date-parts 判红。改走 shared-uni 的 formatDateTimeMinute()（同为 YYYY-MM-DD HH:mm、东八区墙钟）。单文件、零业务口径变更，不挂审计条目号，故入白名单带理由（与 cd2dc6e9 同型）；验证：check:mp-local-date-parts 转绿（185 文件 0 命中）、merchant-mp vue-tsc 0 错误、prettier 绿"
+    },
+    {
+      "commit": "f2fdda41",
+      "why": "并行会话提交 8362af78 引入的 CI build 红修复：新加的 MerchantPrepOrderSummaryDto 撞 TradeArchitectureTest#legacyOrderSummaryDtosMustNotExist（禁止 com.aicabinet.common.dto 下任何以 OrderSummaryDto 结尾的类），4208 例里 1 例失败。改名为 MerchantPrepSummaryDto / MerchantPrepSummaryItemDto（旧名文件删除），不放宽门禁判据；openapi 类型用真实服务抓 spec 后重生成（diff 仅 6 行纯改名）。属实测门禁红、不挂审计条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / e4cc7c99 同型）；验证：TradeArchitectureTest 6 例 + MerchantPrepOrderServiceTest 12 例绿、merchant-mp vue-tsc 0 错误"
     }
   ]
 }
