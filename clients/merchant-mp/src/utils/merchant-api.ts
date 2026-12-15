@@ -990,7 +990,7 @@ export const merchantApi = {
     ),
   /** 跨单按商品汇总（CB-104「汇总」）：全部未撤销单按 SKU 合并 */
   prepOrderSummary: () =>
-    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderSummaryDto>(
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepSummaryDto>(
       MerchantEndpoints.prepOrderSummary
     ),
   /** 扫码柜机归属校验：须在当前账号 FIELD 管辖范围 */

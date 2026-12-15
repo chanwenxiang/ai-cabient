@@ -5,8 +5,8 @@ import com.aicabinet.common.dto.MerchantPrepOrderDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
-import com.aicabinet.common.dto.MerchantPrepOrderSummaryDto;
-import com.aicabinet.common.dto.MerchantPrepOrderSummaryItemDto;
+import com.aicabinet.common.dto.MerchantPrepSummaryDto;
+import com.aicabinet.common.dto.MerchantPrepSummaryItemDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewItemDto;
 import com.aicabinet.common.dto.MerchantSelfReplenishLine;
@@ -225,14 +225,14 @@ public class MerchantPrepOrderService {
      * 避免「柜多单多」时的 N+1。
      */
     @Transactional(readOnly = true)
-    public MerchantPrepOrderSummaryDto summary(Long userId) {
+    public MerchantPrepSummaryDto summary(Long userId) {
         permissionService.requirePermission(userId, PERM_VIEW);
         merchantPortalGuard.requireAccess(userId);
         // 与 list() 同口径：范围下推到 SQL。原实现「取全局最新 200 条再内存过滤」在多商户共用时
         // 会把范围账号自己的单挤出窗口（跨 DRAFT+LOCKED 两状态，挤占更严重），页面汇总为空。
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(userId, null);
         if (deviceIds != null && deviceIds.isEmpty()) {
-            return new MerchantPrepOrderSummaryDto(0, 0, 0, 0, 0, List.of());
+            return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of());
         }
         List<PrepOrder> orders = prepOrderMapper.selectList(
                 Wrappers.<PrepOrder>lambdaQuery()
@@ -242,7 +242,7 @@ public class MerchantPrepOrderService {
                         .orderByDesc(PrepOrder::getGeneratedAt)
                         .last("limit 200"));
         if (orders.isEmpty()) {
-            return new MerchantPrepOrderSummaryDto(0, 0, 0, 0, 0, List.of());
+            return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of());
         }
         Map<String, DeviceInfo> devices = deviceRepository
                 .selectBatchIds(orders.stream().map(PrepOrder::getDeviceId).collect(Collectors.toSet()))
@@ -284,13 +284,13 @@ public class MerchantPrepOrderService {
             }
         }
 
-        List<MerchantPrepOrderSummaryItemDto> rows = new ArrayList<>();
+        List<MerchantPrepSummaryItemDto> rows = new ArrayList<>();
         for (Map.Entry<String, int[]> entry : totals.entrySet()) {
             String skuId = entry.getKey();
             int[] total = entry.getValue();
             PrepOrderItem sample = sampleBySku.get(skuId);
             SkuCatalog catalog = catalogBySku.get(skuId);
-            rows.add(new MerchantPrepOrderSummaryItemDto(
+            rows.add(new MerchantPrepSummaryItemDto(
                     skuId,
                     catalog == null ? skuId : catalog.getSkuName(),
                     catalog == null ? null : catalog.getImageUrl(),
@@ -303,9 +303,9 @@ public class MerchantPrepOrderService {
                     total[2],
                     deviceNamesBySku.get(skuId).stream().sorted().toList()));
         }
-        rows.sort(Comparator.comparing(MerchantPrepOrderSummaryItemDto::skuName));
+        rows.sort(Comparator.comparing(MerchantPrepSummaryItemDto::skuName));
         int deviceCount = (int) orders.stream().map(PrepOrder::getDeviceId).distinct().count();
-        return new MerchantPrepOrderSummaryDto(
+        return new MerchantPrepSummaryDto(
                 orders.size(), deviceCount, rows.size(), suggestUnits, confirmUnits, rows);
     }
 

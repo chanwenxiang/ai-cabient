@@ -4,8 +4,8 @@ import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
 import com.aicabinet.common.dto.MerchantPrepOrderDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
-import com.aicabinet.common.dto.MerchantPrepOrderSummaryDto;
-import com.aicabinet.common.dto.MerchantPrepOrderSummaryItemDto;
+import com.aicabinet.common.dto.MerchantPrepSummaryDto;
+import com.aicabinet.common.dto.MerchantPrepSummaryItemDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewItemDto;
 import com.aicabinet.common.dto.ReplenishmentTaskDto;
@@ -360,7 +360,7 @@ class MerchantPrepOrderServiceTest {
         cola.setSkuName("可乐");
         when(skuCatalogMapper.selectList(any())).thenReturn(List.of(sprite, cola));
 
-        MerchantPrepOrderSummaryDto out = service.summary(9L);
+        MerchantPrepSummaryDto out = service.summary(9L);
 
         assertEquals(2, out.orderCount());
         assertEquals(2, out.deviceCount(), "两张单分属两台柜");
@@ -369,7 +369,7 @@ class MerchantPrepOrderServiceTest {
         assertEquals(11, out.confirmUnits());
         assertEquals("100014", out.items().get(0).skuId(), "行按商品名称排序，可乐在前");
         assertEquals(5, out.items().get(0).confirmQty());
-        MerchantPrepOrderSummaryItemDto merged = out.items().get(1);
+        MerchantPrepSummaryItemDto merged = out.items().get(1);
         assertEquals("100013", merged.skuId());
         assertEquals("雪碧", merged.skuName());
         assertEquals(4, merged.suggestQty(), "跨单建议量相加");
@@ -388,7 +388,7 @@ class MerchantPrepOrderServiceTest {
         when(merchantScopeService.pushdownDeviceIds(eq(9L), any())).thenReturn(null);
         when(prepOrderMapper.selectList(any())).thenReturn(List.of());
 
-        MerchantPrepOrderSummaryDto out = service.summary(9L);
+        MerchantPrepSummaryDto out = service.summary(9L);
 
         assertEquals(0, out.orderCount());
         assertEquals(0, out.skuCount());

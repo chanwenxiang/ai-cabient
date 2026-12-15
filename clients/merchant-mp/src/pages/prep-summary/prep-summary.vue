@@ -95,7 +95,7 @@ import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { showLongError, showSuccess } from '@/utils/notify';
-import type { OpenApiMerchantPrepOrderSummaryDto } from '@aicabinet/shared-types';
+import type { OpenApiMerchantPrepSummaryDto } from '@aicabinet/shared-types';
 
 interface SummaryRow {
   skuId: string;
@@ -110,7 +110,7 @@ interface SummaryRow {
 const loading = ref(true);
 const exporting = ref(false);
 const error = ref('');
-const summary = ref<OpenApiMerchantPrepOrderSummaryDto | null>(null);
+const summary = ref<OpenApiMerchantPrepSummaryDto | null>(null);
 const rows = computed<SummaryRow[]>(() =>
   (summary.value?.items || []).map((r) => ({
     skuId: String(r.skuId || ''),

@@ -250,12 +250,12 @@ export type OpenApiMerchantPrepOrderItemDto =
   import('./generated/openapi').components['schemas']['MerchantPrepOrderItemDto'];
 
 /** 备货单跨单汇总（CB-104「汇总」：全部未撤销单按 SKU 合并，含单数/柜数/种数/合计） */
-export type OpenApiMerchantPrepOrderSummaryDto =
-  import('./generated/openapi').components['schemas']['MerchantPrepOrderSummaryDto'];
+export type OpenApiMerchantPrepSummaryDto =
+  import('./generated/openapi').components['schemas']['MerchantPrepSummaryDto'];
 
 /** 备货汇总行（CB-104：合计确认量 + 涉及单数 + 涉及柜机） */
-export type OpenApiMerchantPrepOrderSummaryItemDto =
-  import('./generated/openapi').components['schemas']['MerchantPrepOrderSummaryItemDto'];
+export type OpenApiMerchantPrepSummaryItemDto =
+  import('./generated/openapi').components['schemas']['MerchantPrepSummaryItemDto'];
 
 /** 备货单保存请求（全量替换，CB-104） */
 export type OpenApiMerchantPrepOrderSaveRequest =

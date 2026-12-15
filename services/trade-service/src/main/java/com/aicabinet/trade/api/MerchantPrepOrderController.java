@@ -4,7 +4,7 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
 import com.aicabinet.common.dto.MerchantPrepOrderDto;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
-import com.aicabinet.common.dto.MerchantPrepOrderSummaryDto;
+import com.aicabinet.common.dto.MerchantPrepSummaryDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.MerchantPrepOrderService;
@@ -59,7 +59,7 @@ public class MerchantPrepOrderController {
      */
     @RequiresPermissions("merchant:replenishment:view")
     @GetMapping("/summary")
-    public ApiResponse<MerchantPrepOrderSummaryDto> summarizePrepOrders(HttpServletRequest request) {
+    public ApiResponse<MerchantPrepSummaryDto> summarizePrepOrders(HttpServletRequest request) {
         return ApiResponse.ok(prepOrderService.summary(userId(request)));
     }
 
