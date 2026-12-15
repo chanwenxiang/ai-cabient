@@ -6751,6 +6751,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "cd2dc6e9",
+      "why": "备货单（CB-104）模拟器实测发现的两处缺陷，用户「先修剩余缺陷」：①明细为空时保存/锁定会落成空 DRAFT，占住「同柜唯一 DRAFT」导致再点生成只会幂等拿回空单 → save/lock 入口加 assertRowsNotEmpty 拦截并走 showLongError modal 全文；②列表 .po-status 只有 locked/draft 两态，已撤销单据落到待锁定橙色 → 补 .po-status.cancelled。两处均为实测发现、不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
       "commit": "34bf959b",
       "why": "预发服务器（非生产）柜机通电验证时发现的运维缺陷：merchant-daily-report-retry 在 WA-027 只被加进超期看护名单（SPRING_RESIDENT_TASK_KEYS）却从未注册 descriptor，看护遇到「名单有、注册表无」直接判 NOT_REGISTERED 并 return（该步在阈值判断之前）⇒ 其 ScheduleZones 26h 阈值运行期无效、每轮恒报超期、SCHEDULED_TASK_STALE:GLOBAL 自 2026-11-30 起永不结案，真停摆告警被永久噪音掩盖；修复为补 register 并给 check-scheduled-task-watched 新增 R4（看护面→注册面）判据 + 4 组 self-test，负向验证用真实缺陷（未修代码即精确报红、补后转绿）。不属任何审计报告批次，无法按条目→文件与 totalItems 对账，故入白名单带理由"
     },

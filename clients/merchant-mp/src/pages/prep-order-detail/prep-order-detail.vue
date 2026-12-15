@@ -38,7 +38,12 @@
         <view class="card">
           <view class="list-head">
             <text class="list-title">补货商品（{{ rows.length }}）</text>
-            <text v-if="editable" role="button" class="list-add" @click="openAdd()">添加商品</text>
+            <view v-if="editable" class="list-actions">
+              <text role="button" class="list-add" @click="openAdd()">添加商品</text>
+              <text v-if="rows.length" role="button" class="remove-link" @click="openBatch()"
+                >批量移除</text
+              >
+            </view>
             <text v-else class="list-tip">改确认值后点「保存」</text>
           </view>
           <view v-for="row in rows" :key="row.skuId" class="line-row">
@@ -107,7 +112,15 @@
         <block v-if="editable">
           <app-button :loading="saving" label="保存备货单" @click="save" />
           <app-button :loading="locking" label="锁定备货单（生成补货任务）" @click="lock" />
-          <text class="foot-tip">锁定后数量进入补货任务与出库，不能再改；要撤回请先撤销。</text>
+          <app-button
+            variant="ghost"
+            :loading="cancelling"
+            label="撤销备货单"
+            @click="cancelOrder"
+          />
+          <text class="foot-tip"
+            >锁定后数量进入补货任务与出库，不能再改；这张单不备了可直接撤销。</text
+          >
         </block>
         <block v-else-if="detail.status === 'LOCKED'">
           <app-button label="去补货任务" @click="goTask" />
@@ -119,17 +132,21 @@
             @click="cancelOrder"
           />
         </block>
+        <text v-else-if="detail.status === 'CANCELLED'" class="foot-tip"
+          >这张备货单已撤销，不能再编辑</text
+        >
         <text v-else-if="detail.status === 'DRAFT' && !canRequest" class="foot-tip"
           >当前账号无补货发起权限，仅可查看</text
         >
       </block>
 
-      <!-- 添加商品（CB-104 对齐竞品）：本柜可售 SKU 里选，未保存前只在前端 rows 里 -->
-      <view v-if="showAdd" class="add-mask" @click="showAdd = false" />
-      <view v-if="showAdd" class="add-panel">
-        <view class="add-head">
-          <text class="add-title">添加商品</text>
-          <text role="button" class="add-close" @click="showAdd = false">关闭</text>
+      <!-- 添加商品：本柜可售 SKU 里选，未保存前只在前端 rows 里（弹层走共用 AppSheet） -->
+      <AppSheet :visible="showAdd" aria-label="添加商品" @close="showAdd = false">
+        <view class="dialog-head">
+          <text class="dialog-title">添加商品</text>
+          <text class="dialog-close" role="button" aria-label="关闭" @click="showAdd = false"
+            >×</text
+          >
         </view>
         <input
           v-model="addKeyword"
@@ -138,6 +155,12 @@
           placeholder="商品名称 / 条形码"
           aria-label="按商品名称或条形码搜索"
         />
+        <view v-if="addLoading" class="empty-inline">正在加载可添加的商品…</view>
+        <view v-else-if="addError" class="empty-inline">
+          <text>{{ addError }}</text>
+          <text role="button" class="add-retry" @click="openAdd(true)">重试</text>
+        </view>
+        <view v-else-if="!addCandidates.length" class="empty-inline">没有可添加的商品</view>
         <view
           v-for="c in addCandidates"
           :key="c.skuId"
@@ -162,13 +185,69 @@
           </view>
           <text class="add-pick">添加</text>
         </view>
-        <view v-if="addLoading" class="empty-inline">正在加载可添加的商品…</view>
-        <view v-else-if="addError" class="empty-inline">
-          <text>{{ addError }}</text>
-          <text role="button" class="add-retry" @click="openAdd(true)">重试</text>
+      </AppSheet>
+
+      <!-- 批量移除：整行勾选，底部操作栏常驻（AppSheet flex 模式 + scroll-view） -->
+      <AppSheet
+        :visible="showBatch"
+        :body-scroll="false"
+        fill-height
+        aria-label="批量移除"
+        @close="showBatch = false"
+      >
+        <view class="dialog-head">
+          <text class="dialog-title">批量移除</text>
+          <text class="dialog-close" role="button" aria-label="关闭" @click="showBatch = false"
+            >×</text
+          >
         </view>
-        <view v-else-if="!addCandidates.length" class="empty-inline">没有可添加的商品</view>
-      </view>
+        <view class="batch-all">
+          <text class="batch-count">已选 {{ batchPicked.length }} / {{ rows.length }} 种</text>
+          <text role="button" class="list-add" @click="togglePickAll()">{{
+            allPicked ? '取消全选' : '全选'
+          }}</text>
+        </view>
+        <scroll-view scroll-y class="sheet-scroll">
+          <view
+            v-for="row in rows"
+            :key="row.skuId"
+            class="add-row"
+            role="button"
+            :aria-label="`选择 ${row.skuName}`"
+            @click="togglePick(row.skuId)"
+          >
+            <view class="check-box" :class="{ on: isPicked(row.skuId) }">{{
+              isPicked(row.skuId) ? '✓' : ''
+            }}</view>
+            <image
+              v-if="row.imageUrl"
+              class="sku-thumb"
+              :src="thumbUrl(row.imageUrl, 200)"
+              mode="aspectFill"
+              lazy-load
+            />
+            <view v-else class="sku-thumb sku-thumb--fallback">
+              <text class="sku-thumb-text">{{
+                (row.skuName || row.skuId || '?').slice(0, 1)
+              }}</text>
+            </view>
+            <view class="line-copy">
+              <text class="sku-name">{{ row.skuName }}</text>
+              <text class="sku-meta"
+                >确认 {{ row.confirmQty }}{{ row.unit }} · 当前库存 {{ row.currentQty }}</text
+              >
+            </view>
+          </view>
+        </scroll-view>
+        <view class="batch-actions">
+          <app-button
+            :disabled="!batchPicked.length"
+            :label="`移除所选（${batchPicked.length}）`"
+            @click="removePicked"
+          />
+          <app-button variant="ghost" label="取消" @click="showBatch = false" />
+        </view>
+      </AppSheet>
     </view>
   </view>
 </template>
@@ -183,6 +262,7 @@ import { onLoad } from '@dcloudio/uni-app';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
+import AppSheet from '@/components/AppSheet.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
@@ -296,6 +376,44 @@ function removeRow(row: PrepRow) {
   rows.value = rows.value.filter((r) => r.skuId !== row.skuId);
 }
 
+/** 批量移除：整行勾选 + 底部操作栏常驻；只改前端 rows，点「保存备货单」才落库 */
+const showBatch = ref(false);
+const batchPicked = ref<string[]>([]);
+const allPicked = computed(
+  () => rows.value.length > 0 && batchPicked.value.length === rows.value.length
+);
+
+function isPicked(skuId: string) {
+  return batchPicked.value.includes(skuId);
+}
+
+function openBatch() {
+  batchPicked.value = [];
+  showBatch.value = true;
+}
+
+function togglePick(skuId: string) {
+  const i = batchPicked.value.indexOf(skuId);
+  if (i >= 0) {
+    batchPicked.value.splice(i, 1);
+  } else {
+    batchPicked.value.push(skuId);
+  }
+}
+
+function togglePickAll() {
+  batchPicked.value = allPicked.value ? [] : rows.value.map((r) => r.skuId);
+}
+
+function removePicked() {
+  if (!batchPicked.value.length) return;
+  const picked = new Set(batchPicked.value);
+  rows.value = rows.value.filter((r) => !picked.has(r.skuId));
+  batchPicked.value = [];
+  showBatch.value = false;
+  showSuccess(`已移除 ${picked.size} 种，点「保存备货单」生效`);
+}
+
 /** MA-576：写操作必须整页有权限表达——无补货发起权限时只读，按钮不出现 */
 const { me, refresh: refreshMe } = useMerchantMe();
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
@@ -369,8 +487,19 @@ function toggleChecked(row: PrepRow) {
   row.checked = !row.checked;
 }
 
+/**
+ * 明细为空不允许保存/锁定：空 DRAFT 会占住「同柜唯一 DRAFT」，
+ * 再点「生成备货单」只会幂等拿回这张空单，必须先撤销才能重生成。
+ */
+function assertRowsNotEmpty(): boolean {
+  if (rows.value.length) return true;
+  showLongError('至少保留一种商品；这张单不备了请点「撤销备货单」', '请至少保留一种商品');
+  return false;
+}
+
 async function save() {
   if (!detail.value || saving.value) return;
+  if (!assertRowsNotEmpty()) return;
   saving.value = true;
   try {
     detail.value = await merchantApi.savePrepOrderItems(prepOrderId, {
@@ -391,6 +520,7 @@ async function save() {
 
 async function lock() {
   if (!detail.value || locking.value) return;
+  if (!assertRowsNotEmpty()) return;
   locking.value = true;
   try {
     // 先保存再锁：锁定后后端不再接受改量，避免「改了没存」被丢
@@ -422,7 +552,10 @@ function cancelOrder() {
   if (!detail.value || cancelling.value) return;
   uni.showModal({
     title: '撤销备货单',
-    content: '撤销后这张备货单作废；已开始的补货任务不能撤销。',
+    content:
+      detail.value?.status === 'LOCKED'
+        ? '撤销后这张备货单作废；已开始的补货任务不能撤销。'
+        : '撤销后这张备货单作废，不能再恢复。',
     success: async (res) => {
       if (!res.confirm) return;
       cancelling.value = true;
@@ -676,45 +809,50 @@ function cancelOrder() {
   font-size: var(--font-size-sm);
   color: var(--color-danger);
 }
-.add-mask {
-  position: fixed;
-  inset: 0;
-  background: var(--mask-bg);
-  z-index: 20;
-  width: 100%;
-  min-height: 88rpx;
-}
-.add-panel {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 21;
-  max-height: 70vh;
-  overflow-y: auto;
-  background: var(--card-bg);
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
-  padding: var(--gap-md) var(--page-gutter) calc(var(--gap-lg) + env(safe-area-inset-bottom));
-  box-sizing: border-box;
-  min-height: 88rpx;
-}
-.add-head {
+.dialog-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: var(--gap-sm);
 }
-.add-title {
-  font-size: var(--font-size-lg);
+.dialog-title {
+  font-size: var(--font-size-xl);
   font-weight: 700;
-  color: var(--text-primary);
+  color: var(--brand-deep);
 }
-.add-close {
+.dialog-close {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-width: 88rpx;
   min-height: 88rpx;
-  font-size: var(--font-size-body);
   color: var(--text-muted);
+  font-size: var(--font-size-h2);
+}
+.list-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.batch-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--gap-xs);
+}
+.batch-count {
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
+.sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.batch-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  margin-top: var(--gap-sm);
 }
 .add-search {
   margin: var(--gap-xs) 0;
