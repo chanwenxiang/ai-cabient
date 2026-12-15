@@ -83,6 +83,7 @@
                 }}</view>
                 <text class="check-text">{{ row.checked ? '已核对' : '未核对' }}</text>
               </view>
+              <!-- 数量输入（2026-12-15 用户「把移除去掉」：行内移除按钮取消，移除统一走顶部「批量移除」） -->
               <view v-if="editable" class="qty-input-wrap">
                 <input
                   :key="`${row.skuId}-${row.confirmQty}`"
@@ -96,9 +97,6 @@
                 <text class="qty-unit">{{ row.unit }}</text>
               </view>
               <text v-else class="qty-val">确认 {{ row.confirmQty }}{{ row.unit }}</text>
-              <text v-if="editable" role="button" class="act-btn danger" @click="removeRow(row)"
-                >移除</text
-              >
             </view>
           </view>
         </view>
@@ -364,10 +362,6 @@ function addRow(s: MerchantSkuPricing) {
     checked: false
   });
   showAdd.value = false;
-}
-
-function removeRow(row: PrepRow) {
-  rows.value = rows.value.filter((r) => r.skuId !== row.skuId);
 }
 
 /** 批量移除：整行勾选 + 底部操作栏常驻；只改前端 rows，点「保存备货单」才落库 */
