@@ -487,6 +487,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "UNPAID_CANCEL_NET_BLOCKED", "待支付净入账阻断取消", "SCHEDULED_TASK_STALE", "定时任务停摆",
                 // 2026-12-07 催付三段式：48h 关单守卫改挂账（不关单）+ 24h 起待电话催收（客服跟进）
                 "UNPAID_DEBT_HOLD", "欠款挂账不关单", "UNPAID_CALL_REQUIRED", "待电话催收",
+                // 2026-12-15（V572 标记列 + 第六轮复核）：催缴动作失败（通道异常/建卡失败）升级成卡，
+                // 否则这些单滑出 1 小时动作窗口后永久漏催而无人知晓
+                "UNPAID_DUNNING_ACTION_FAILED", "催缴动作失败",
                 "SCHEDULING_POOL_CAPACITY_RISK", "调度并发超连接池上限", "XXL_JOB_WIRING_BROKEN", "XXL-JOB 执行器接线异常",
                 "SPLIT_EXCEPTION", "分账待跟进", "VISION_ANOMALY", "视觉异常告警",
                 // C 档短信到达率巡检（SmsDeliveryProbeScheduler#alert），标签取告警标题原文
@@ -507,6 +510,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "REFUND_INITIATED_UNRESOLVED", "退款痕迹超 30 分钟无终态",
                 "WECHAT_REFUND_STATUS_UNHANDLED", "微信退款渠道状态未自动收口",
                 "SPLIT_REVERSAL_FROZEN_STUCK", "分账冲回欠账连续冻结未推进",
+                // 2026-12-15 审查：清扫任务逐会话隔离后新增的两类卡点（标签取 report 站点 title 原文）
+                "SWEEP_PREAUTH_RELEASE_FAILED", "清扫后预授权释放失败",
+                "NOTIFICATION_NO_CARRIER", "外部通知无载体已丢弃",
                 "PLATFORM_FUND_PAYOUT_MISSING", "提现已打款但资金池无出款流水")));
         map.put("device_fault_code", t("设备故障码", m(
                 "OFFLINE_TIMEOUT", "离线超时", "TEMP_ABNORMAL", "温度异常",

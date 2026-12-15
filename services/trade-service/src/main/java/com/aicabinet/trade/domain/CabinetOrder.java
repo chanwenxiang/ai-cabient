@@ -92,6 +92,12 @@ public class CabinetOrder {
     @TableField(fill = FieldFill.INSERT)
     private Instant createdAt;
 
+    /** 催缴短信档已处理时刻（V572）：通知链路走通才写；NULL=未处理，失败不写以便下一轮重试。 */
+    private Instant dunSmsAt;
+
+    /** 人工电话催收待办已创建时刻（V572）：建卡成功才写；NULL=未处理。 */
+    private Instant callTodoAt;
+
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private Instant updatedAt;
 

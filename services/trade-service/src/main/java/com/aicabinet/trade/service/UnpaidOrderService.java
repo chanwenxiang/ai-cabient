@@ -365,6 +365,10 @@ public class UnpaidOrderService {
      * <p>所以这里的取单窗口 = {@code [now - 关单阈值, now)} 之前**已存在**的 PENDING 单，
      * 且逐笔由 {@code UnpaidDunningService} 做 24h 节流。
      *
+     * <p>🔴 V572 起「是否处理过」由**落库标记**决定（不再靠进程内游标）：扫集条件带
+     * {@code dun_sms_at / call_todo_at IS NULL}，动作成功才 CAS 打标，失败不打标 ⇒
+     * 下一轮随窗口重扫重试（至少一次）；重启、多实例、窗口被重扫都不会重复处理。
+     *
      * @return 本次实际发出短信的笔数
      */
     public int autoRemindUnpaidOrders() {
@@ -390,61 +394,63 @@ public class UnpaidOrderService {
         long callMinCents = Math.max(0,
                 systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
         int sent = 0;
+        int callFailures = 0;
         // 电话档先跑（更老的欠款先出待办）：(now-(callAfter+60m), now-callAfter]
-        BandScanResult callScan = scanActionBand("CALL", callWindowEnd, callWindowStart, "电话催收");
-        if (callScan != null) {
-            int failures = 0;
-            for (CabinetOrder order : callScan.rows()) {
-                // 免密（微信支付分）订单：渠道会自行重试扣款并催收 ⇒ 我方不再催，避免重复骚扰
-                if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
-                    continue;
-                }
-                long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
-                // 2026-12-07 用户拍板：不设金额门槛——只要有欠款就出待办，打不打电话由客服判断。
-                // 仍保留 unpaidCents > 0 的前置：0 元单没有可催的钱，不该占用客服队列。
-                if (unpaidCents <= 0 || unpaidCents < callMinCents) {
-                    continue;
-                }
-                try {
-                    opsExceptionService.report(
-                            "UNPAID_CALL_REQUIRED",
-                            "MEDIUM",
-                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                                    null, null, order.getOrderId(), order.getUserId()),
-                            "欠款超 " + (callAfterMinutes / 60) + " 小时，转人工电话催收",
-                            "订单 " + order.getOrderId() + " 未收 " + unpaidCents + " 分（阈值 "
-                                    + callMinCents + "），短信已发过；请运营电话联系用户，"
-                                    + "已付款后限制自动解除，长期不付按挂账核销处理");
-                } catch (Exception ex) {
-                    // 🔴 失败必须计入 failures（第五轮复核）：游标只在整档**无失败**时推进，
-                    // 否则「进到切片但没建出待办」的单本档永不再扫（at-most-once）。
-                    failures++;
-                    log.warn("unpaid call task failed order={}", order.getOrderId(), ex);
-                }
+        for (CabinetOrder order : scanUnmarkedBand(callWindowEnd, callWindowStart, "电话催收", false)) {
+            // 免密（微信支付分）订单：渠道会自行重试扣款并催收 ⇒ 我方不再催，避免重复骚扰
+            if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
+                continue;
             }
-            advanceDunningBand("CALL", callScan, failures, callWindowStart, "电话催收");
+            long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
+            // 2026-12-07 用户拍板：不设金额门槛——只要有欠款就出待办，打不打电话由客服判断。
+            // 仍保留 unpaidCents > 0 的前置：0 元单没有可催的钱，不该占用客服队列。
+            if (unpaidCents <= 0 || unpaidCents < callMinCents) {
+                continue;
+            }
+            try {
+                opsExceptionService.report(
+                        "UNPAID_CALL_REQUIRED",
+                        "MEDIUM",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                null, null, order.getOrderId(), order.getUserId()),
+                        "欠款超 " + (callAfterMinutes / 60) + " 小时，转人工电话催收",
+                        "订单 " + order.getOrderId() + " 未收 " + unpaidCents + " 分（阈值 "
+                                + callMinCents + "），短信已发过；请运营电话联系用户，"
+                                + "已付款后限制自动解除，长期不付按挂账核销处理");
+                // 🔴 建卡成功才打标（V572）：失败不打标 ⇒ 下一轮随窗口重扫重试（至少一次）
+                orderRepository.markCallTodoCreated(order.getOrderId(), Instant.now());
+            } catch (Exception ex) {
+                callFailures++;
+                log.warn("unpaid call task failed order={}", order.getOrderId(), ex);
+            }
         }
+        reportDunningFailures("CALL", callFailures);
         // 短信档：[now-(delay+60m), now-delay) 内只发一条
-        BandScanResult smsScan = scanActionBand("SMS", smsDeadline, since, "短信催缴");
-        if (smsScan != null) {
-            int failures = 0;
-            for (CabinetOrder order : smsScan.rows()) {
-                if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
-                    continue;
-                }
-                try {
-                    // force=false：走 24h 节流，避免同一用户被反复短信轰炸（CB-004 法律红线）
-                    if (unpaidDunningService.remindBySms(order, false).smsSent()) {
-                        sent++;
-                    }
-                } catch (Exception ex) {
-                    // 单笔失败不能中断整批：其余用户仍需被催到；但失败要留给下一轮重试
-                    failures++;
-                    log.warn("auto dunning failed order={}", order.getOrderId(), ex);
-                }
+        int smsFailures = 0;
+        for (CabinetOrder order : scanUnmarkedBand(smsDeadline, since, "短信催缴", true)) {
+            if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
+                continue;
             }
-            advanceDunningBand("SMS", smsScan, failures, since, "短信催缴");
+            try {
+                // force=false：走 24h 节流，避免同一用户被反复短信轰炸（CB-004 法律红线）
+                UnpaidDunningService.DunningResult result = unpaidDunningService.remindBySms(order, false);
+                if (result != null && result.smsSent()) {
+                    sent++;
+                }
+                // 🔴 只有通知链路真的走通才打标（V572）；无手机号 / 24h 节流 / 通道失败一律不打标
+                // ⇒ 下一轮随窗口重扫重试（至少一次）
+                if (dunningHandled(result)) {
+                    orderRepository.markSmsDunned(order.getOrderId(), Instant.now());
+                } else if (result != null && "FAILED".equals(result.channel())) {
+                    smsFailures++;
+                }
+            } catch (Exception ex) {
+                // 单笔失败不能中断整批：其余用户仍需被催到；失败单不打标，下一轮重试
+                smsFailures++;
+                log.warn("auto dunning failed order={}", order.getOrderId(), ex);
+            }
         }
+        reportDunningFailures("SMS", smsFailures);
         if (sent > 0) {
             log.info("auto dunning sent count={} windowMinutes={}", sent, windowMinutes);
         }
@@ -582,134 +588,94 @@ public class UnpaidOrderService {
     }
 
     /**
-     * 超时关单候选：按 order_id 轮转取数，队尾回绕。
-     *
-     * <p>为什么不能固定取「最旧 500 条」：欠款单（已取货且未收款）自 2026-12-07 起转挂账、
-     * 不自动关单，永久保持 PENDING；它们会一直占住结果集前部，累计到 500 条后
-     * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
-     */
-    /**
-     * 单档续扫状态（进程内，每档一条）：
-     * <ul>
-     *   <li>{@code coveredUntil}：该档**已完整处理到**的时间上界（不含）；</li>
-     *   <li>{@code resumeAfterOrderId}：上一轮触及单轮上限时，{@code coveredUntil} 这个时刻内
-     *       已处理到的 order_id（正常完整扫完时为 null）。</li>
-     * </ul>
-     *
-     * <p>2026-12-15 第四轮复核（用户指出的死逻辑）：原实现把「时间增量」与「位置续扫」塞进同一个
-     * {@code lastDunningRun = now}，而两档带整体都在 12h/24h 之前 ⇒ {@code last.isBefore(to)} 恒为
-     * false，增量恒等于「不增量」，每轮仍整带全扫 4 次；配上 {@code BAND_MAX_ROWS} 触顶即 break
-     * 且起点不回退，第 2001 张以后**永久扫不到**（确定性的「尾部饿死」）。
-     * 现在两档各记一条时间游标：完整扫完 ⇒ 推进到 {@code to}；触顶 ⇒ 只推进到最后一条已处理的单
-     * （时间 + order_id 双点续扫），下一轮从断点继续，既不多发也不漏。
-     *
-     * <p>🔴 第五轮复核：**推进时机在处理之后**（{@link #advanceDunningBand}），扫集本身只读游标。
-     * 若在取数时就推进，「进到切片但实际没发出去」的单（短信通道超时、建待办失败）本档永不再扫，
-     * 催缴从「至少一次」退化成「至多一次」——漏发没有任何兜底，重复却有 12h/24h 节流与 OPEN 去重。
-     */
-    private record BandScanState(Instant coveredUntil, String resumeAfterOrderId) {}
-
-    private final java.util.Map<String, BandScanState> dunningBandStates =
-            new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** 一次扫集的结果（只读，不带游标推进）。 */
-    private record BandScanResult(List<CabinetOrder> rows, boolean capped, CabinetOrder lastRow) {}
-
-    /**
-     * 窄带扫集：按 order_id 分页把 {@code [from, to)} 内这一档的单全部取回。
+     * 窄带扫集（V572 标记列版）：按 order_id 分页把 {@code [from, to)} 内**尚未处理**的单取回。
      *
      * <p>为什么不跨轮轮转：这一档就是「一小时的量」，本身有限；分页循环保证不会因为单点上限
      * 把尾部单漏掉（那正是上一版轮转 + 大窗口的失败模式）。order_id 作游标只是为了翻页稳定。
      *
-     * <p>增量与续扫靠同一条时间游标（{@link BandScanState}）：起点抬到「上一轮已覆盖到的时刻」，
-     * 带内同一张单只处理一次（调度 15 分钟 × 带宽 1 小时 ⇒ 旧实现每张单被处理 4 次：短信空转、
-     * 电话待办被运营关掉后又被重开）。触顶时只把游标推进到最后一条已处理的单，位置游标记住它的
-     * order_id，下一轮从断点续扫——不再出现「前 2000 张反复扫、后面永远轮不到」。
-     *
-     * <p>🔴 **本方法不改游标**：是否推进由 {@link #advanceDunningBand} 在处理循环之后决定，
-     * 这样处理失败的单下一轮还能被重扫。
-     *
-     * @return {@code null} = 整带已被上一轮覆盖（补跑 / 时钟回拨 / 同毫秒重入），本轮无事可做
+     * <p>🔴 「是否处理过」不再由进程内游标承担（第四/五轮复核的两次返工都是它）：
+     * 查询条件带 {@code dun_sms_at / call_todo_at IS NULL}，动作成功才由
+     * {@code markSmsDunned / markCallTodoCreated} CAS 打标 ⇒ 重启、多实例、窗口被重扫都不会重复；
+     * 动作失败不打标 ⇒ 下一轮随窗口重扫重试（至少一次）。单轮上限只用来控内存：未处理的单
+     * 下一轮仍排在前面（已打标的已被查询排除），**不会饿死**。
      */
-    private BandScanResult scanActionBand(
-            String bandKey, Instant from, Instant to, String bandLabel) {
-        BandScanState prev = dunningBandStates.get(bandKey);
-        if (prev != null && !prev.coveredUntil().isBefore(to)) {
-            return null;
-        }
-        Instant scanFrom = from;
-        String after = null;
-        if (prev != null && prev.coveredUntil().isAfter(from)) {
-            scanFrom = prev.coveredUntil();
-            after = prev.resumeAfterOrderId();
-        } else if (prev != null && prev.resumeAfterOrderId() != null) {
-            // 上一轮触顶的剩余单已滑出本档动作窗口（积压超过「4 轮 × 上限」的处理能力）：
-            // 这段确实漏催了，必须留痕，不能像旧实现那样只写「下一轮继续」
-            log.warn("催缴窄带 {} 上一轮剩余单已滑出动作窗口（断点 {} 早于窗口起点 {}），本档存在漏催",
-                    bandLabel, prev.coveredUntil(), from);
-        }
+    private List<CabinetOrder> scanUnmarkedBand(
+            Instant from, Instant to, String bandLabel, boolean smsBand) {
         List<CabinetOrder> out = new ArrayList<>();
-        CabinetOrder lastRow = null;
-        boolean capped = false;
+        String cursor = null;
         while (true) {
-            List<CabinetOrder> page = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                    STATUS_PENDING, scanFrom, to, after, BAND_PAGE_SIZE);
+            List<CabinetOrder> page = smsBand
+                    ? orderRepository.findPendingForSmsDunning(from, to, cursor, BAND_PAGE_SIZE)
+                    : orderRepository.findPendingForCallTodo(from, to, cursor, BAND_PAGE_SIZE);
             if (page.isEmpty()) {
                 break;
             }
             out.addAll(page);
-            lastRow = page.get(page.size() - 1);
-            after = lastRow.getOrderId();
+            cursor = page.get(page.size() - 1).getOrderId();
             if (page.size() < BAND_PAGE_SIZE) {
                 break;
             }
             if (out.size() >= BAND_MAX_ROWS) {
-                capped = true;
+                // 这一轮没取完，但已打标的单下一轮会被查询排除，剩余单自然排到前面
+                log.warn("催缴窄带 {} 本轮取满上限 {} 张，未处理的剩余单下一轮继续（已打标的不会再出现）",
+                        bandLabel, BAND_MAX_ROWS);
                 break;
             }
         }
         if (!out.isEmpty()) {
             log.info("催缴窄带 {} 取单 {} 张", bandLabel, out.size());
         }
-        return new BandScanResult(out, capped, lastRow);
+        return out;
     }
 
     /**
-     * 处理循环**之后**才推进游标（第五轮复核）：整档无失败才认为「已覆盖」，否则失败单下一轮重扫。
+     * 催缴动作是否真的走通（决定能否打标）。
      *
-     * <p>三档语义：
-     * <ul>
-     *   <li>有失败且未触顶 ⇒ **不推进**，下一轮从原断点重扫（至少一次；重复由 12h/24h 短信节流与
-     *       待办 OPEN 去重兜住，漏发无兜底 ⇒ 宁可重试不能漏）；</li>
-     *   <li>触顶 ⇒ 推进到最后一条已处理的单（时间 + order_id），否则尾部永远到不了；此时若也有失败，
-     *       失败单不再重试，WARN 明说；</li>
-     *   <li>整档干净跑完 ⇒ 推进到 {@code to}。</li>
-     * </ul>
+     * <p>{@code remindBySms} 不抛异常：只有 {@code SMS}（真发短信）与 {@code IN_APP}（短信通道关闭
+     * 但站内信已落）算已处理；{@code NONE}（无手机号 / 24h 节流）与 {@code FAILED}（通道异常）
+     * 一律**不打标** ⇒ 下一轮随窗口重试。
      */
-    private void advanceDunningBand(String bandKey, BandScanResult scan, int failures,
-                                    Instant to, String bandLabel) {
-        if (scan.capped() && scan.lastRow() != null) {
-            // order_id = 13 位毫秒时间戳 + 9 位随机 ⇒ 「同一毫秒内按 order_id 续、之后按时间续」成立
-            dunningBandStates.put(
-                    bandKey, new BandScanState(scan.lastRow().getCreatedAt(), scan.lastRow().getOrderId()));
-            if (failures > 0) {
-                log.warn("催缴窄带 {} 触及单轮上限 {} 张且有 {} 单处理失败：剩余单下一轮从 order={} 续扫，"
-                                + "本切片内的失败单不再重试（漏催留痕）",
-                        bandLabel, BAND_MAX_ROWS, failures, scan.lastRow().getOrderId());
-            } else {
-                log.warn("催缴窄带 {} 触及单轮上限 {} 张，剩余单下一轮从 order={} 续扫（已取部分不会重复）",
-                        bandLabel, BAND_MAX_ROWS, scan.lastRow().getOrderId());
-            }
-            return;
+    private static boolean dunningHandled(UnpaidDunningService.DunningResult result) {
+        if (result == null) {
+            return false;
         }
-        if (failures > 0) {
-            log.warn("催缴窄带 {} 有 {} 单处理失败，游标不推进：下一轮从原断点重扫"
-                    + "（重复由短信节流与待办去重兜底）", bandLabel, failures);
-            return;
-        }
-        dunningBandStates.put(bandKey, new BandScanState(to, null));
+        String channel = result.channel();
+        return "SMS".equals(channel) || "IN_APP".equals(channel);
     }
 
+    /**
+     * 催缴动作失败升级成运营卡（第六轮复核）：失败单靠「不打标」会在带内自动重试，但动作带只有
+     * 1 小时——短信通道整体故障一小时，这些单滑出窗口后就永久漏催。日志没人看，必须有卡。
+     *
+     * <p>走 {@code dedupScope} 重载（无订单外键，避免借位触发 FK 违例）；同档 OPEN 期间不刷屏。
+     */
+    private void reportDunningFailures(String bandScope, int failures) {
+        if (failures <= 0) {
+            return;
+        }
+        try {
+            opsExceptionService.report(
+                    "UNPAID_DUNNING_ACTION_FAILED",
+                    "MEDIUM",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                    bandScope,
+                    "催缴动作失败 " + failures + " 单（" + bandScope + " 档）",
+                    "本轮 " + bandScope + " 档有 " + failures + " 单催缴动作失败（短信通道异常 / 建待办失败）。"
+                            + "失败单未打标、带内会自动重试；但动作带只有 1 小时，通道持续故障时这些单滑出窗口"
+                            + "即永久漏催。请先排查通知渠道，再对漏催用户人工补触达。");
+        } catch (Exception ex) {
+            // 兜底卡本身失败不能反过来打断催缴主流程
+            log.warn("report dunning failure card failed band={}", bandScope, ex);
+        }
+    }
+
+    /**
+     * 超时关单候选：按 order_id 轮转取数，队尾回绕。
+     *
+     * <p>为什么不能固定取「最旧 500 条」：欠款单（已取货且未收款）自 2026-12-07 起转挂账、
+     * 不自动关单，永久保持 PENDING；它们会一直占住结果集前部，累计到 500 条后
+     * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
+     */
     private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {
         String cursor = cancelRotationCursor.get();
         List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(

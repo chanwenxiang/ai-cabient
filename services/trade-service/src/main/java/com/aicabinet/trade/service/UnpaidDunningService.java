@@ -229,7 +229,9 @@ public class UnpaidDunningService {
                             : "催缴短信通道未开启（NOTIFY_SMS_ENABLED=false）：仅落站内信，未真正发短信");
         } catch (Exception ex) {
             log.warn("dunning notify failed userId={} orderId={}", userId, order.getOrderId(), ex);
-            return new DunningResult(false, "NONE", "催缴发送失败，已记日志");
+            // 🔴 通道失败必须与「无手机号 / 24h 节流」区分开（V572）：调用方据此决定
+            // 「不打标 ⇒ 下一轮重试」并升级运营卡；原先都回 NONE，失败会被当成正常跳过而永久漏催。
+            return new DunningResult(false, "FAILED", "催缴发送失败，已记日志");
         }
     }
 

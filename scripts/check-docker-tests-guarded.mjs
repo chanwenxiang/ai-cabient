@@ -87,6 +87,13 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/DunningMarkerSqlIT.java',
+    {
+      job: 'integration',
+      why: 'V572 催缴标记列真库实证（2026-12-15 第六轮复核）：failsafe 跑（*IT.java）；真 PG 钉「打标后被 IS NULL 过滤 / 重复打标返回 0（多实例幂等）/ 两档互不干扰 / 窗口左闭右开且只认 PENDING」——这些语义在单测里是 mock mapper，从未被数据库执行过'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/MerchantBillRefundDaySqlIT.java',
     {
       job: 'integration',

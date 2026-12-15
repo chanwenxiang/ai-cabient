@@ -313,7 +313,7 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
      * <p>用于无法用时间窗口收窄的扫集（超时关单要看到全部超期单）：按 order_id 轮转 + 队尾回绕，
      * 保证每条单都能被扫到，判据与 {@code SplitReversalReplayScheduler#scanRotating} 一致。
      * 催缴两档窗口不要用它——窗口本身有界时，跨轮轮转反而会漏掉窄带（见
-     * {@link #findByStatusAndCreatedAtBetweenAfterOrderId}）。
+     * {@link #findPendingForSmsDunning}）。
      */
     default List<CabinetOrder> findByStatusAndCreatedAtBeforeAfterOrderId(
             String status, Instant cutoff, String afterOrderId, int limit) {
@@ -327,24 +327,68 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     /**
-     * 窗口内分页扫集（催缴两档动作窗口用）：时间窗口 + order_id 游标。
+     * 催缴短信档扫集（V572）：窗口内**尚未处理过**的 PENDING 单，按 order_id 分页。
      *
      * <p>为什么时间条件必须下推到 SQL：2026-12-07 起欠款单挂账不关单（保持 PENDING 保留补缴入口），
      * 会永久占住「最旧 N 条」的前排；累计到 N 条后窗口内真正该动作的新单每轮都扫不到，
      * 任务仍记 SUCCESS（MA-629/644/645 同型根因）。窗口再收窄到「一小时的量」后，
      * 窗口本身有界，按 order_id 分页即可取全，不需要跨轮轮转。
+     *
+     * <p>🔴 {@code dun_sms_at IS NULL} 是幂等底座：动作成功后由 {@link #markSmsDunned} CAS 打标，
+     * 已处理的单下一轮不再出现——重启、多实例、窗口被重扫都不会重复处理，也不需要进程内游标。
+     * 索引走 V460 的 {@code (status, created_at)}，标记列只是残差过滤。
      */
-    default List<CabinetOrder> findByStatusAndCreatedAtBetweenAfterOrderId(
-            String status, Instant fromInclusive, Instant toExclusive, String afterOrderId, int limit) {
+    default List<CabinetOrder> findPendingForSmsDunning(
+            Instant fromInclusive, Instant toExclusive, String afterOrderId, int limit) {
         int lim = Math.max(1, Math.min(limit, 1000));
         return selectList(Wrappers.<CabinetOrder>lambdaQuery()
-                .eq(CabinetOrder::getStatus, status)
+                .eq(CabinetOrder::getStatus, "PENDING")
                 .ge(CabinetOrder::getCreatedAt, fromInclusive)
                 .lt(CabinetOrder::getCreatedAt, toExclusive)
+                .isNull(CabinetOrder::getDunSmsAt)
                 .gt(afterOrderId != null && !afterOrderId.isBlank(), CabinetOrder::getOrderId, afterOrderId)
                 .orderByAsc(CabinetOrder::getOrderId)
                 .last("LIMIT " + lim));
     }
+
+    /** 催缴电话待办档扫集（V572）：窗口内 {@code call_todo_at IS NULL} 的 PENDING 单，按 order_id 分页。 */
+    default List<CabinetOrder> findPendingForCallTodo(
+            Instant fromInclusive, Instant toExclusive, String afterOrderId, int limit) {
+        int lim = Math.max(1, Math.min(limit, 1000));
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .eq(CabinetOrder::getStatus, "PENDING")
+                .ge(CabinetOrder::getCreatedAt, fromInclusive)
+                .lt(CabinetOrder::getCreatedAt, toExclusive)
+                .isNull(CabinetOrder::getCallTodoAt)
+                .gt(afterOrderId != null && !afterOrderId.isBlank(), CabinetOrder::getOrderId, afterOrderId)
+                .orderByAsc(CabinetOrder::getOrderId)
+                .last("LIMIT " + lim));
+    }
+
+    /**
+     * 催缴短信档打标（V572）：只在该单尚未打标时写，0 行 = 别的实例已处理（幂等）。
+     *
+     * <p>🔴 不动 {@code status / updated_at}：催缴动作不是订单状态变更，刷新 {@code updated_at}
+     * 会把「最近更新时间」语义带偏（订单/会话列表按它排序）。
+     *
+     * @return 1=本次打标成功；0=已被其它实例打标（调用方无需重试）
+     */
+    @Update("""
+        UPDATE cabinet_order
+        SET dun_sms_at = #{at}
+        WHERE order_id = #{orderId}
+          AND dun_sms_at IS NULL
+        """)
+    int markSmsDunned(@Param("orderId") String orderId, @Param("at") Instant at);
+
+    /** 催缴电话待办档打标（V572）：只在该单尚未打标时写，0 行 = 别的实例已处理（幂等）。 */
+    @Update("""
+        UPDATE cabinet_order
+        SET call_todo_at = #{at}
+        WHERE order_id = #{orderId}
+          AND call_todo_at IS NULL
+        """)
+    int markCallTodoCreated(@Param("orderId") String orderId, @Param("at") Instant at);
 
     default long countByStatusAndCreatedAtBefore(String status, Instant cutoff) {
         Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()

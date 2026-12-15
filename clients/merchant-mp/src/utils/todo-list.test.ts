@@ -417,6 +417,7 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'UNPAID_CANCEL_NET_BLOCKED',
     'UNPAID_DEBT_HOLD',
     'UNPAID_CALL_REQUIRED',
+    'UNPAID_DUNNING_ACTION_FAILED',
     'SCHEDULED_TASK_STALE',
     'SCHEDULING_POOL_CAPACITY_RISK',
     'XXL_JOB_WIRING_BROKEN',
@@ -434,7 +435,9 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'WECHAT_REFUND_STATUS_UNHANDLED',
     'SPLIT_REVERSAL_FROZEN_STUCK',
     'PLATFORM_FUND_PAYOUT_MISSING',
-    'NOTIFICATION_DEAD'
+    'NOTIFICATION_DEAD',
+    'SWEEP_PREAUTH_RELEASE_FAILED',
+    'NOTIFICATION_NO_CARRIER'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>

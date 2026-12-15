@@ -108,131 +108,49 @@ class UnpaidOrderConcurrencyTest {
     }
 
     /**
-     * 催缴扫集必须按「可动作时间窗口」下推取数，不能再取「最旧 200 条」：
-     * 挂账欠款单（2026-12-07 起不自动关单、永久 PENDING）会占满前排，窗口内真正该催的新单
-     * 永远扫不到，而任务仍记 SUCCESS。
-     */
-    /**
      * 催缴两档动作窗口必须各自下推取数（2026-12-15 第二轮审查）：
      * 上一版「13 小时大窗口 + 每 15 分钟轮 200 条」在窗口内 PENDING 超过 800 张时会随机漏催，
-     * 而两条判据都只认 1 小时窄带 ⇒ 现在拆成两档、每档窗口正好 1 小时、分页取全。
+     * 而两条判据都只认 1 小时窄带 ⇒ 现在拆成两档、每档窗口正好 1 小时、按 order_id 分页取全。
+     *
+     * <p>V572 起两档各走自己的标记列查询（{@code call_todo_at / dun_sms_at IS NULL}），
+     * 「是否处理过」由落库标记决定，不再靠进程内游标。
      */
     @Test
-    void autoRemind_scansActionableWindow_notOldestOverall() {
+    void autoRemind_scansActionableWindow_perBandMarkerQuery() {
         when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
-        // 两档各取一次；首轮游标为 null，取回空页即结束
-        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), any(), any(), isNull(), eq(200)))
-                .thenReturn(List.of());
+        when(orderRepository.findPendingForCallTodo(any(), any(), isNull(), eq(200))).thenReturn(List.of());
+        when(orderRepository.findPendingForSmsDunning(any(), any(), isNull(), eq(200))).thenReturn(List.of());
 
         assertEquals(0, service.autoRemindUnpaidOrders());
 
-        ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
-        ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
-        verify(orderRepository, times(2)).findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
+        ArgumentCaptor<java.time.Instant> callFrom = ArgumentCaptor.forClass(java.time.Instant.class);
+        ArgumentCaptor<java.time.Instant> callTo = ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(orderRepository).findPendingForCallTodo(
+                callFrom.capture(), callTo.capture(), isNull(), eq(200));
+        ArgumentCaptor<java.time.Instant> smsFrom = ArgumentCaptor.forClass(java.time.Instant.class);
+        ArgumentCaptor<java.time.Instant> smsTo = ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(orderRepository).findPendingForSmsDunning(
+                smsFrom.capture(), smsTo.capture(), isNull(), eq(200));
         for (int i = 0; i < 2; i++) {
-            long spanMinutes = java.time.Duration
-                    .between(from.getAllValues().get(i), to.getAllValues().get(i)).toMinutes();
+            java.time.Instant from = i == 0 ? callFrom.getValue() : smsFrom.getValue();
+            java.time.Instant to = i == 0 ? callTo.getValue() : smsTo.getValue();
+            long spanMinutes = java.time.Duration.between(from, to).toMinutes();
             // 两端各取一次 Instant.now()，亚分钟抖动会让 toMinutes() 落在 59~60
             assertTrue(spanMinutes >= 59 && spanMinutes <= 60,
                     "每档动作窗口必须是 1 小时窄带，实际 " + spanMinutes + " 分钟");
         }
-        // 旧口径（最旧 200 条、无时间下界）必须彻底不再使用
+        // 旧口径（最旧 N 条、无时间下界）必须彻底不再使用
         verify(orderRepository, never()).findByStatusAndCreatedAtBefore(anyString(), any(), anyInt());
     }
 
     /**
-     * 🔴 2026-12-15 第四轮复核（用户指出）：增量游标必须是「该带上一次覆盖到的时刻」。
-     *
-     * <p>原实现存「本次运行时刻」= now，而两档带整体都在 12h/24h 之前 ⇒ {@code last.isBefore(to)}
-     * 恒为 false，增量恒等于「不增量」：每 15 分钟把 1 小时的带整段重扫一遍（同一张单被处理 4 次）。
-     * 这里钉住：第二轮每档的起点必须等于第一轮该档的 {@code to}。</p>
+     * 🔴 V572：只有通知链路真的走通（SMS / IN_APP）才打标；通道失败（channel=FAILED）不打标
+     * ⇒ 下一轮随窗口重扫重试，并且必须升级成运营卡（否则这些单滑出 1 小时窗口后永久漏催）。
      */
     @Test
-    void autoRemind_secondRunResumesFromCoveredUntil() {
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
-        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), any(), any(), isNull(), eq(200))).thenReturn(List.of());
-
-        service.autoRemindUnpaidOrders();
-        // Instant.now() 在 Windows 是毫秒粒度：两轮落在同一毫秒时 `to` 未前移，会命中
-        // 「整带已覆盖」的幂等早退（正确行为），这里显式隔开以保证第二轮真的推进
-        try {
-            Thread.sleep(5L);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        service.autoRemindUnpaidOrders();
-
-        ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
-        ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
-        verify(orderRepository, times(4)).findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
-        // 调用顺序：电话档、短信档；第 3/4 次是第二轮
-        for (int band = 0; band < 2; band++) {
-            assertEquals(to.getAllValues().get(band), from.getAllValues().get(band + 2),
-                    "第 2 轮该档必须从上一轮覆盖到的时刻续扫，不能整带重扫");
-        }
-    }
-
-    /**
-     * 🔴 触顶不是「静默截断」：{@code BAND_MAX_ROWS} 命中后只把游标推进到最后一条已处理的单
-     * （时间 + order_id 双点），下一轮从断点续扫——否则前 2000 张每轮反复取、第 2001 张永久扫不到。
-     */
-    @Test
-    void autoRemind_whenBandCapReached_resumesFromLastProcessedOrder() {
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
-        // 免密单直接 continue，避免 2000 行都走一遍待办上报（本用例只关心游标）
-        com.aicabinet.trade.domain.PayScoreOrder payScore = new com.aicabinet.trade.domain.PayScoreOrder();
-        when(payScoreOrderMapper.findByOrderId(any())).thenReturn(List.of(payScore));
-        // 单页铺满一个小时的带（17.7s 一单）⇒ 触顶时断点远在窗口起点之后，第二轮必然续扫
-        java.time.Instant base = java.time.Instant.now().minus(25, java.time.temporal.ChronoUnit.HOURS);
-        List<CabinetOrder> page = new java.util.ArrayList<>();
-        for (int i = 0; i < 200; i++) {
-            CabinetOrder o = new CabinetOrder();
-            java.time.Instant createdAt = base.plusSeconds(17L * i);
-            o.setOrderId(createdAt.toEpochMilli() + "000000001");
-            o.setStatus("PENDING");
-            o.setCreatedAt(createdAt);
-            o.setTotalAmountCents(5000);
-            page.add(o);
-        }
-        // 只喂电话档（to 距今 ≥20h）；短信档返回空页
-        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), any(), any(), any(), eq(200)))
-                .thenAnswer(inv -> {
-                    java.time.Instant to = inv.getArgument(2);
-                    long ageHours = java.time.Duration.between(to, java.time.Instant.now()).toHours();
-                    return ageHours >= 20 ? page : List.of();
-                });
-
-        service.autoRemindUnpaidOrders();
-        // 第二轮：起点必须落在上一轮最后处理的那张单上（不是整带 from），并带 order_id 断点
-        service.autoRemindUnpaidOrders();
-
-        CabinetOrder last = page.get(page.size() - 1);
-        // 第二轮若再次触顶，会连发 10 页同一个断点查询，故只断言「存在」这样一次续扫
-        verify(orderRepository, org.mockito.Mockito.atLeastOnce())
-                .findByStatusAndCreatedAtBetweenAfterOrderId(
-                        eq("PENDING"), eq(last.getCreatedAt()), any(), eq(last.getOrderId()), eq(200));
-    }
-
-    /**
-     * 🔴 第五轮复核：游标推进必须在**处理之后**——「进到切片但没发出去」的单要能下一轮重扫。
-     *
-     * <p>在取数时就推进游标会把催缴从「至少一次」退化成「至多一次」：短信通道超时一次、
-     * 建待办失败一次，这条单就永久漏催，而日志里只有一条 warn。重复有 12h/24h 节流与待办
-     * OPEN 去重兜着，漏发没有任何兜底 ⇒ 这里钉住「有失败就不推进，下一轮整切片重扫」。
-     */
-    @Test
-    void autoRemind_whenOrderProcessingFails_cursorNotAdvanced_soNextRoundRetries() {
+    void autoRemind_smsBand_marksOnlyHandledOrders_andReportsFailureCard() {
         when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
@@ -249,29 +167,84 @@ class UnpaidOrderConcurrencyTest {
             o.setTotalAmountCents(5000);
             page.add(o);
         }
+        CabinetOrder failed = page.get(2);
         // 只喂短信档（to 距今 12h）；电话档返回空页
-        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), any(), any(), any(), eq(200)))
+        when(orderRepository.findPendingForSmsDunning(any(), any(), any(), eq(200)))
                 .thenAnswer(inv -> {
-                    java.time.Instant to = inv.getArgument(2);
+                    java.time.Instant to = inv.getArgument(1);
                     long ageHours = java.time.Duration.between(to, java.time.Instant.now()).toHours();
                     return ageHours < 20 ? page : List.of();
                 });
-        when(unpaidDunningService.remindBySms(any(), eq(false)))
-                .thenThrow(new IllegalStateException("channel timeout"));
+        when(orderRepository.findPendingForCallTodo(any(), any(), any(), eq(200))).thenReturn(List.of());
+        when(unpaidDunningService.remindBySms(any(), eq(false))).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            return failed.getOrderId().equals(o.getOrderId())
+                    ? new UnpaidDunningService.DunningResult(false, "FAILED", "催缴发送失败，已记日志")
+                    : new UnpaidDunningService.DunningResult(true, "SMS", "催缴短信已发送");
+        });
+
+        assertEquals(2, service.autoRemindUnpaidOrders());
+
+        verify(orderRepository, times(2)).markSmsDunned(anyString(), any());
+        verify(orderRepository, never()).markSmsDunned(eq(failed.getOrderId()), any());
+        // 失败必须升级成运营卡（dedupScope 重载：无订单外键，同档 OPEN 期间不刷屏）
+        verify(opsExceptionService).report(
+                eq("UNPAID_DUNNING_ACTION_FAILED"), eq("MEDIUM"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("SMS"), anyString(), anyString());
+    }
+
+    /**
+     * 🔴 V572：电话档建卡成功才打标；建卡抛错不打标（下一轮重试）并升级运营卡。
+     */
+    @Test
+    void autoRemind_callBand_marksOnSuccessOnly_andReportsFailureCard() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        java.time.Instant base = java.time.Instant.now()
+                .minus(24, java.time.temporal.ChronoUnit.HOURS)
+                .minus(30, java.time.temporal.ChronoUnit.MINUTES);
+        List<CabinetOrder> page = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            CabinetOrder o = new CabinetOrder();
+            java.time.Instant createdAt = base.plus(i, java.time.temporal.ChronoUnit.MINUTES);
+            o.setOrderId(createdAt.toEpochMilli() + "00000000" + i);
+            o.setStatus("PENDING");
+            o.setCreatedAt(createdAt);
+            o.setTotalAmountCents(5000);
+            o.setUserId(10001L);
+            page.add(o);
+        }
+        CabinetOrder ok = page.get(0);
+        CabinetOrder bad = page.get(1);
+        // 只喂电话档（to 距今 24h）；短信档返回空页
+        when(orderRepository.findPendingForCallTodo(any(), any(), any(), eq(200)))
+                .thenAnswer(inv -> {
+                    java.time.Instant to = inv.getArgument(1);
+                    long ageHours = java.time.Duration.between(to, java.time.Instant.now()).toHours();
+                    return ageHours >= 20 ? page : List.of();
+                });
+        when(orderRepository.findPendingForSmsDunning(any(), any(), any(), eq(200))).thenReturn(List.of());
+        when(opsExceptionService.report(
+                eq("UNPAID_CALL_REQUIRED"), eq("MEDIUM"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    OpsExceptionService.ExceptionReport.ExceptionRefs refs = inv.getArgument(2);
+                    if (bad.getOrderId().equals(refs.orderId())) {
+                        throw new IllegalStateException("ops exception table down");
+                    }
+                    return null;
+                });
 
         service.autoRemindUnpaidOrders();
-        service.autoRemindUnpaidOrders();
 
-        ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
-        ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
-        verify(orderRepository, times(4)).findByStatusAndCreatedAtBetweenAfterOrderId(
-                eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
-        // 调用顺序：电话档、短信档；第 4 次是第二轮的短信档
-        assertTrue(from.getAllValues().get(3).isBefore(to.getAllValues().get(1)),
-                "有失败时游标不能推进：第二轮必须整切片重扫，否则失败单永久漏催");
-        // 3 单 × 2 轮 = 6 次：失败单确实被重试了
-        verify(unpaidDunningService, times(6)).remindBySms(any(), eq(false));
+        verify(orderRepository).markCallTodoCreated(eq(ok.getOrderId()), any());
+        verify(orderRepository, never()).markCallTodoCreated(eq(bad.getOrderId()), any());
+        verify(opsExceptionService).report(
+                eq("UNPAID_DUNNING_ACTION_FAILED"), eq("MEDIUM"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("CALL"), anyString(), anyString());
     }
 
     /**

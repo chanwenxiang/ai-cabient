@@ -703,6 +703,26 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（第七轮落地：催缴幂等改落库标记列 V572，失败升级运营卡）
+
+- ✅ **V572 标记列**：`cabinet_order` 加 `dun_sms_at / call_todo_at`（可空 TIMESTAMPTZ，不建索引——V460 的
+  `(status, created_at)` 已收窄带内扫描，标记列只是残差过滤；真要补部分索引另起 CONCURRENTLY 迁移）。
+  催缴两档查询改为 `created_at in band AND 标记 IS NULL`，动作成功才 CAS 打标（`WHERE 标记 IS NULL`，
+  0 行=别的实例已打，幂等），失败不打标 ⇒ 下一轮随窗口重扫重试（至少一次）。
+- ✅ **进程内游标整套删除**：`BandScanState / dunningBandStates / BandScanResult / advanceDunningBand`
+  与 `findByStatusAndCreatedAtBetweenAfterOrderId` 全部退役；`order_id` 只用于单轮内翻页，
+  **不再依赖「order_id 与 created_at 同序」**（第六轮遗留第 5 条随之消失）。重启、多实例、窗口被重扫都不重复。
+- ✅ **失败可观测（第六轮提的「小口子」）**：`remindBySms` 通道失败由 `channel=NONE` 改回 `FAILED`
+  （原先与「无手机号 / 24h 节流」同形，失败会被当成正常跳过）；两档各自的失败数 >0 时升级运营卡
+  `UNPAID_DUNNING_ACTION_FAILED`（走 `dedupScope` 重载，无订单外键、同档 OPEN 期间不刷屏），
+  否则这些单滑出 1 小时动作窗口后永久漏催而无人知晓。类型已登记 `SysDictBootstrap` + merchant-mp 待办快照。
+- 🧪 **测试**：单测 3 例（两档各走自己的标记列查询且窗口 1 小时 / 短信档只给走通的发打标 + 失败开卡 /
+  电话档建卡成功才打标 + 失败开卡），`UnpaidOrderConcurrencyTest` 17 例 + `UnpaidDunningServiceTest` 14 例绿；
+  新增真库 IT `DunningMarkerSqlIT`（已登记 `check-docker-tests-guarded`）钉「打标后被 IS NULL 过滤 /
+  重复打标返回 0 / 两档互不干扰 / 窗口左闭右开且只认 PENDING」——这些语义单测里是 mock mapper，从未被数据库执行过。
+- 📌 **仍未做（技术债）**：DEAD 兜底 15 分钟窗口无标记列；对账两处 P3（微信 `STATEMENT_CREATING`、支付宝
+  `looksLikeMarkup`）；`generate()` 写事务内跑全量 `prepPreview`、`save()` 新增行循环单查；超时关单游标仍是进程内 `AtomicReference`。
+
 ### 2026-12-15（第四轮复核：催缴增量游标是死逻辑 → 拆成「时间增量 + 位置续扫」两段）
 
 - 🔴 **用户复核点实锤**：`scanActionBand` 原判据 `last != null && last.isAfter(from) && last.isBefore(to)` 里 `last`
