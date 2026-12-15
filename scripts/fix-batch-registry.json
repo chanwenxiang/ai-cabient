@@ -7670,6 +7670,10 @@
     {
       "commit": "63cc7742",
       "why": "代码审查修复（code-review-report-plugin 报告 review-6b351691-f38c-4e7e-8133-00c39eedac4f，范围 2a5e2e09→654ba402，7 条发现中按用户口径修 6 条）：①生成撞部分唯一索引改 ON CONFLICT DO NOTHING（PG 唯一键冲突会把事务打成 aborted，原 catch 后回读必然失败）；②保存/锁定/撤销改先锁单据行再读状态与明细；③列表范围下推到 SQL；④备货单列表与最近记录加载失败改为可见报错；⑤两个生成页去掉不参与提交的确认量步进器。属实测缺陷、不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 同型）；验证：MerchantPrepOrderServiceTest 10 例绿（含新增的并发回读与范围空集两例）、触控棘轮门禁 0/0 绿、prettier 绿"
+    },
+    {
+      "commit": "e4cc7c99",
+      "why": "并行会话提交 8362af78 引入的门禁红修复：备货单汇总页 nowText() 直接用 getFullYear/getHours/getMinutes 取**设备本地时区**日历分量，手机时区非东八区时打印时间戳与展示层不同源，check:mp-local-date-parts 判红。改走 shared-uni 的 formatDateTimeMinute()（同为 YYYY-MM-DD HH:mm、东八区墙钟）。单文件、零业务口径变更，不挂审计条目号，故入白名单带理由（与 cd2dc6e9 同型）；验证：check:mp-local-date-parts 转绿（185 文件 0 命中）、merchant-mp vue-tsc 0 错误、prettier 绿"
     }
   ]
 }
