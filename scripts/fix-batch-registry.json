@@ -6751,6 +6751,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "c997f62b",
+      "why": "备货单（CB-104）联调实测发现的两处缺陷，用户「还有排序也没部署吗」追问后定位：①「已生成」主视图是备货单卡片，但排序开关与搜索框只作用于下方补货任务组——只有备货单时点排序毫无反应、搜索筛不掉卡片（真机实测 5 张卡 desc/asc 与搜索结果均正确）；②汇总页加载失败文案「…请重试」与紧邻的「重试」链接渲染成「请重试重试」，且叠加的 showLongError 会把「参数格式错误: prepOrderId」这类服务端内部串弹给用户。两处均为实测发现、不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
       "commit": "cd2dc6e9",
       "why": "备货单（CB-104）模拟器实测发现的两处缺陷，用户「先修剩余缺陷」：①明细为空时保存/锁定会落成空 DRAFT，占住「同柜唯一 DRAFT」导致再点生成只会幂等拿回空单 → save/lock 入口加 assertRowsNotEmpty 拦截并走 showLongError modal 全文；②列表 .po-status 只有 locked/draft 两态，已撤销单据落到待锁定橙色 → 补 .po-status.cancelled。两处均为实测发现、不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     },
