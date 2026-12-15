@@ -291,18 +291,27 @@ function goBack() {
   line-height: 1.5;
 }
 .retry-link {
+  position: relative;
   margin-top: var(--gap-md);
-  min-height: 88rpx;
+  height: 64rpx;
+  min-height: 64rpx;
   /* 2026-12-14 热区可证：补最小宽度 */
   min-width: 88rpx;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  padding: 0 48rpx;
-  border-radius: var(--radius-control);
+  padding: 0 var(--gap-lg);
+  border-radius: var(--radius-pill);
   border: 1rpx solid var(--brand);
+  background: var(--card-bg);
   color: var(--brand);
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.retry-link::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .meta {
   color: var(--text-muted);
@@ -320,17 +329,31 @@ function goBack() {
 }
 .back-row {
   margin-top: 28rpx;
+  display: flex;
+  justify-content: center;
 }
+/* 2026-12-15 统一：返回/重试这类操作从纯文字链改成描边小按钮（视觉 64rpx，热区靠 ::after 到 88rpx） */
 .back-link {
-  color: var(--brand);
-  font-size: var(--font-size-body);
-  /* 2026-12-14 热区可证（返回链接） */
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 88rpx;
-  min-height: 88rpx;
+  height: 64rpx;
+  min-height: 64rpx;
+  padding: 0 var(--gap-lg);
   box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  border: 1rpx solid var(--brand);
+  background: var(--card-bg);
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.back-link::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .clip-bar {
   display: flex;
@@ -339,11 +362,14 @@ function goBack() {
   gap: var(--gap-sm);
   margin-top: var(--gap-md);
 }
+/* 2026-12-15 统一：片段胶囊等宽平分，视觉 64rpx（原 88rpx 偏笨重且宽度参差） */
 .clip-chip {
-  padding: var(--gap-xs) var(--page-gutter);
-  /* 2026-12-14 热区可证：片段胶囊补最小两轴 */
+  position: relative;
+  flex: 1 1 0;
+  padding: 0 var(--gap-sm);
   min-width: 88rpx;
-  min-height: 88rpx;
+  height: 64rpx;
+  min-height: 64rpx;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -354,6 +380,11 @@ function goBack() {
   /* 令牌兜底：WXSS 不认 :root，令牌未注入时不能变成黑色不可读（P2-2 第三处） */
   color: var(--text-muted);
   font-size: var(--font-size-caption);
+}
+.clip-chip::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .clip-chip--active {
   color: var(--brand);

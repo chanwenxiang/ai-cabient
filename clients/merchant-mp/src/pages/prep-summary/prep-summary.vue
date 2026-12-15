@@ -27,8 +27,8 @@
               <text class="kpi-val">{{ summary?.skuCount }}</text>
             </view>
             <view class="kpi">
-              <text class="kpi-label">确认合计</text>
-              <text class="kpi-val is-brand">{{ summary?.confirmUnits }}</text>
+              <text class="kpi-label">{{ multiUnit ? '确认合计·多单位' : '确认合计' }}</text>
+              <text class="kpi-val is-brand">{{ summary?.confirmUnits }}{{ unitSuffix }}</text>
             </view>
           </view>
         </view>
@@ -148,12 +148,16 @@ async function load() {
 
 // ── 清单图片 ────────────────────────────────────────────────────────────────
 
-/** 单页最多行数：canvas 高度有上限，行数多时拆多张图分别保存 */
-const PAGE_ROWS = 18;
-const CANVAS_W = 375;
-const HEAD_H = 118;
-const ROW_H = 62;
-const FOOT_H = 48;
+/**
+ * 小票风格（用户 2026-12-15 拍板）：窄长竖版、标题居中、虚线分隔、数量右对齐，
+ * 适合转发给仓管或直接打印。
+ */
+const PAGE_ROWS = 16;
+const CANVAS_W = 320;
+const PAD = 20;
+const HEAD_H = 152;
+const ROW_H = 56;
+const FOOT_H = 76;
 
 function canvasHeight(rowCount: number) {
   return HEAD_H + Math.max(1, rowCount) * ROW_H + FOOT_H;
@@ -182,70 +186,107 @@ function truncate(ctx: any, text: string, maxWidth: number) {
   return out + '…';
 }
 
+/** 汇总口径的单位：单一单位直接带出，多单位交给文案说「多单位」（不能把支/瓶混成一个数） */
+const unitList = computed(() => {
+  const set: string[] = [];
+  for (const r of rows.value) {
+    const u = String(r.unit || '').trim();
+    if (u && !set.includes(u)) set.push(u);
+  }
+  return set;
+});
+const singleUnit = computed(() => (unitList.value.length === 1 ? unitList.value[0] : ''));
+/** 合计后缀：单单位「3支」；无单位/多单位只留数字（多单位另给提示） */
+const unitSuffix = computed(() => (singleUnit.value ? singleUnit.value : ''));
+const multiUnit = computed(() => unitList.value.length > 1);
+
+function dashedLine(ctx: any, y: number, W: number) {
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.moveTo(PAD, y);
+  ctx.lineTo(W - PAD, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: number) {
   const W = CANVAS_W;
   const H = canvasHeight(pageRows.length);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, H);
 
+  // 票头：居中标题 + 两行小字 + 虚线
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText('备货汇总清单', 16, 34);
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText('备货汇总清单', W / 2, 32);
 
   ctx.fillStyle = '#64748b';
-  ctx.font = '12px sans-serif';
+  ctx.font = '11px sans-serif';
   const s = summary.value;
+  const unitText = singleUnit.value ? singleUnit.value : multiUnit.value ? '多单位' : '';
   ctx.fillText(
-    `${s?.orderCount || 0} 张单 · ${s?.deviceCount || 0} 台柜 · ${s?.skuCount || 0} 种商品 · 确认合计 ${s?.confirmUnits || 0}`,
-    16,
-    56
+    `${s?.orderCount || 0} 张单 · ${s?.deviceCount || 0} 台柜 · ${s?.skuCount || 0} 种商品`,
+    W / 2,
+    52
   );
-  ctx.fillText(`生成时间 ${nowText()}`, 16, 74);
-
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.moveTo(16, 90);
-  ctx.lineTo(W - 16, 90);
-  ctx.stroke();
-
-  ctx.fillStyle = '#64748b';
-  ctx.font = '12px sans-serif';
-  ctx.fillText('商品', 16, 110);
-  ctx.textAlign = 'right';
-  ctx.fillText('确认量', W - 16, 110);
+  ctx.fillText(`确认合计 ${s?.confirmUnits || 0}${unitText ? ` ${unitText}` : ''}`, W / 2, 68);
+  ctx.fillText(`生成时间 ${nowText()}`, W / 2, 84);
   ctx.textAlign = 'left';
 
-  let y = HEAD_H;
+  dashedLine(ctx, 96, W);
+
+  // 表头
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '11px sans-serif';
+  ctx.fillText('商品', PAD, 114);
+  ctx.textAlign = 'right';
+  ctx.fillText('数量', W - PAD, 114);
+  ctx.textAlign = 'left';
+  dashedLine(ctx, 122, W);
+
+  let y = HEAD_H - 14;
   for (const row of pageRows) {
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText(truncate(ctx, row.skuName, W - 110), 16, y + 22);
+    ctx.font = 'bold 13px sans-serif';
+    const qtyText = `${row.confirmQty}${row.unit}`;
+    ctx.fillText(truncate(ctx, row.skuName, W - PAD * 2 - 52), PAD, y + 18);
 
     ctx.fillStyle = '#64748b';
-    ctx.font = '11px sans-serif';
-    const sub = [row.barcode ? `条形码 ${row.barcode}` : '', row.deviceNames.join('、')]
+    ctx.font = '10px sans-serif';
+    const sub = [row.barcode ? row.barcode : '', row.deviceNames.join('、')]
       .filter(Boolean)
       .join(' · ');
-    ctx.fillText(truncate(ctx, sub, W - 110), 16, y + 42);
+    ctx.fillText(truncate(ctx, sub, W - PAD * 2 - 52), PAD, y + 34);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 18px sans-serif';
+    ctx.font = 'bold 15px sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${row.confirmQty}${row.unit}`, W - 16, y + 32);
+    ctx.fillText(qtyText, W - PAD, y + 24);
     ctx.textAlign = 'left';
 
-    ctx.strokeStyle = '#f1f5f9';
-    ctx.beginPath();
-    ctx.moveTo(16, y + ROW_H - 8);
-    ctx.lineTo(W - 16, y + ROW_H - 8);
-    ctx.stroke();
     y += ROW_H;
   }
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '11px sans-serif';
+  dashedLine(ctx, y + 8, W);
+
+  // 票尾：合计（全部单，不随分页变化）+ 页码
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('合计', PAD, y + 32);
+  ctx.textAlign = 'right';
+  ctx.fillText(`${s?.confirmUnits || 0}${unitText ? ` ${unitText}` : ''}`, W - PAD, y + 32);
   ctx.textAlign = 'center';
-  ctx.fillText(`第 ${pageNo} / ${pageTotal} 页`, W / 2, H - 18);
+  if (multiUnit.value) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('含多种计量单位，明细见上行', W / 2, y + 50);
+  }
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '10px sans-serif';
+  ctx.fillText(`第 ${pageNo} / ${pageTotal} 页`, W / 2, H - 16);
   ctx.textAlign = 'left';
 }
 

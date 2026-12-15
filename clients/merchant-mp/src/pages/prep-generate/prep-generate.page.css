@@ -141,45 +141,6 @@
   font-size: var(--font-size-xs);
   color: var(--text-subtle);
 }
-.stepper {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  flex-shrink: 0;
-}
-.step-btn {
-  position: relative;
-  width: 60rpx;
-  height: 60rpx;
-  border-radius: 50%;
-  border: 1rpx solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-lg);
-  color: var(--brand);
-  line-height: 1;
-}
-/* 热区/视觉分离：视觉 60rpx + 四向外扩 16rpx ⇒ 两轴 92rpx（56 会卡 88 边界，真机舍入实测 45.6px 不达标）。
-   `.stepper` gap 10rpx + `.qty-val` min-width 92rpx ⇒ 两个按钮的扩展区相距甚远；
-   行间由 `.line-row` 的 16rpx 上下 padding 撑出 32rpx 空档，与相邻行扩展恰好相接不重叠。 */
-.step-btn::after {
-  content: '';
-  position: absolute;
-  inset: -16rpx;
-}
-.step-btn.is-off {
-  opacity: 0.35;
-  color: var(--text-subtle);
-}
-.qty-val {
-  flex-shrink: 0;
-  min-width: 92rpx;
-  text-align: center;
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  color: var(--brand);
-}
 .empty-card {
   padding: 48rpx 22rpx;
   text-align: center;

@@ -265,21 +265,63 @@
 .po-actions {
   display: flex;
   align-items: center;
-  gap: var(--gap-md);
-  padding-top: var(--gap-xs);
+  gap: var(--gap-sm);
+  padding-top: var(--gap-sm);
   border-top: 1rpx solid var(--color-border-subtle);
 }
-.po-link {
+/* 2026-12-15 用户「编辑数量和撤销的按钮样式也有问题」：原先是无边框文字链。
+   统一为描边小按钮（与补货页 .cabinet-chip 同套）：视觉 64rpx，热区 ::after 纵向扩到 88rpx。 */
+.po-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-width: 88rpx;
-  min-height: 88rpx;
-  font-size: var(--font-size-body);
-  font-weight: 600;
+  height: 64rpx;
+  min-height: 64rpx;
+  padding: 0 var(--gap-sm);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  border: 1rpx solid var(--brand);
   color: var(--brand);
+  background: var(--card-bg);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
-.po-link.danger {
+.po-btn::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
+}
+.po-btn.danger {
+  border-color: var(--color-danger);
   color: var(--color-danger);
+}
+.po-btn.danger::after {
+  inset: -12rpx 0;
+}
+/* 待确认页：已生成待锁定单的柜给「编辑数量」入口 */
+.group-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--gap-xs);
+}
+/* 待确认页：全部柜都已生成单时不再显示「生成备货单（0 台柜）」 */
+.pending-hint {
+  display: block;
+  padding: var(--gap-sm) 0;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
+/* 已生成单的柜不再可勾选：勾选框转成灰态标记 */
+.check.is-generated {
+  background: var(--page-tint);
+  border-color: var(--color-border);
+  color: var(--text-subtle);
+}
+.group-meta.is-generated {
+  color: var(--brand);
 }
 .recent-block {
   margin-top: var(--gap-sm);
@@ -412,39 +454,6 @@
   font-size: var(--font-size-md);
   font-weight: 600;
   color: var(--brand);
-}
-.stepper {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  flex-shrink: 0;
-}
-.step-btn {
-  position: relative;
-  width: 60rpx;
-  height: 60rpx;
-  border-radius: 50%;
-  border: 1rpx solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-lg);
-  color: var(--brand);
-  line-height: 1;
-}
-/* 热区/视觉分离：视觉 60rpx + 四向外扩 16rpx ⇒ 两轴 92rpx（56 会卡 88 边界，真机舍入实测 45.6px 不达标）。 */
-.step-btn::after {
-  content: '';
-  position: absolute;
-  inset: -16rpx;
-}
-.step-btn.is-off {
-  opacity: 0.35;
-  color: var(--text-subtle);
-}
-.stepper .qty-val {
-  min-width: 92rpx;
-  text-align: center;
 }
 .err {
   display: block;

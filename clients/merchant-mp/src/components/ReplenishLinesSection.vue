@@ -34,22 +34,17 @@
           <text v-if="line.skuId" class="device-code">{{ line.skuId }}</text>
         </view>
         <view v-if="isLineEditable(line)" class="qty-actions">
+          <!-- 直接输入（用户 2026-12-15：步进器一个个加太麻烦）；上限仍由 adjustQty 的 room 封顶 -->
           <view class="qty-stepper">
-            <text
-              class="qty-btn"
-              role="button"
-              aria-label="减少数量"
-              @click="$emit('adjust-qty', line, -1)"
-              >−</text
-            >
-            <text class="qty">{{ displayLineQty(line) }}</text>
-            <text
-              class="qty-btn"
-              role="button"
-              aria-label="增加数量"
-              @click="$emit('adjust-qty', line, 1)"
-              >+</text
-            >
+            <input
+              :key="`${skuKey(line)}-${line.quantity}`"
+              class="qty-input"
+              type="number"
+              :value="String(line.quantity)"
+              :aria-label="`${displayName(line)} 数量`"
+              @blur="emitQtyInput(line, $event)"
+              @confirm="emitQtyInput(line, $event)"
+            />
           </view>
           <button
             class="scan-line"
@@ -117,10 +112,18 @@ function displayLineQty(line: Line): string {
   return String(qty);
 }
 
-defineEmits<{
+const emit = defineEmits<{
   'adjust-qty': [line: Line, delta: number];
+  /** 直接输入的目标数量：由页面按 room/台账封顶后再落值 */
+  'set-qty': [line: Line, value: number];
   'scan-product': [line: Line];
 }>();
+
+/** 输入框失焦/回车：取整数交给页面钳制（I1）。空值/非法值回落到当前数量，不写入 0。 */
+function emitQtyInput(line: Line, e: any) {
+  const raw = Number(e?.detail?.value);
+  emit('set-qty', line, Number.isFinite(raw) ? raw : Number(line.quantity) || 0);
+}
 
 const loadingText = computed(() => loadingLabel('明细'));
 
@@ -282,6 +285,21 @@ function recapSecondary(line: Line) {
   padding: 4rpx var(--gap-xs);
   border-radius: var(--radius-pill);
   background: var(--brand-soft);
+  /* 热区可证：输入框本体 88rpx，容器给显式宽度 */
+  min-width: 120rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
+}
+.qty-input {
+  width: 104rpx;
+  height: 60rpx;
+  min-height: 60rpx;
+  box-sizing: border-box;
+  text-align: center;
+  color: var(--brand);
+  font-size: var(--font-size-lg);
+  font-weight: 800;
+  background: transparent;
 }
 .qty-actions {
   display: flex;

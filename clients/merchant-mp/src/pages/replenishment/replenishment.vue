@@ -372,6 +372,7 @@
             :input-mode="replenishInputType"
             :inventory-caps="inventoryCaps"
             @adjust-qty="adjustQty"
+            @set-qty="setLineQty"
             @scan-product="scanProduct"
           />
         </scroll-view>
@@ -667,7 +668,7 @@ function openTaskVideos() {
   uni.navigateTo({ url: `/pages/video/video?${query}` });
 }
 
-const { checkIn, openDoor, adjustQty, confirmLines, completeTask, cancelTask } =
+const { checkIn, openDoor, adjustQty, setLineQty, confirmLines, completeTask, cancelTask } =
   useReplenishmentFulfillment({
     selected,
     lines,

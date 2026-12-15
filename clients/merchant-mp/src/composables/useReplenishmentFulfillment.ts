@@ -334,6 +334,22 @@ export function useReplenishmentFulfillment(opts: {
     else decreaseLineQty(line, delta);
   }
 
+  /**
+   * 直接输入的目标数量（用户 2026-12-15：步进器一个个加太麻烦）。
+   * 复用 increaseLineQty 的封顶逻辑：超 room 时它自己会提示「台账已满/最多 N」并钳住，
+   * 这里只负责把「目标值 − 当前值」换算成增量，避免另写一套上限口径。
+   */
+  function setLineQty(line: Line, value: number) {
+    if (!canAdjustLineQty(line)) return;
+    const raw = Number(value);
+    // 非法输入（空串/非数字）不落值：否则会被 `|| 0` 静默改成 0，等于替用户清空该行
+    if (!Number.isFinite(raw)) return;
+    const cur = Number(line.quantity) || 0;
+    const target = Math.max(0, Math.round(raw));
+    if (target === cur) return;
+    adjustQty(line, target - cur);
+  }
+
   function buildConfirmLinePayload(line: Line) {
     return {
       skuId: line.skuId,
@@ -526,6 +542,7 @@ export function useReplenishmentFulfillment(opts: {
     openDoor,
     canAdjustLineQty,
     adjustQty,
+    setLineQty,
     confirmLines,
     completeTask,
     cancelTask

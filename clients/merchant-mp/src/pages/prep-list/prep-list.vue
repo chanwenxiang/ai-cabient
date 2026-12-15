@@ -53,13 +53,27 @@
         <view v-if="previewLoading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
         <block v-else-if="visiblePendingGroups.length">
           <view v-for="group in visiblePendingGroups" :key="group.deviceId" class="card">
-            <view class="group-head" role="button" @click="toggleGroup(group)">
-              <view class="check" :class="{ on: group.checked }">{{
+            <view
+              class="group-head"
+              role="button"
+              :aria-label="
+                draftOrderOf(group.deviceId)
+                  ? `${group.deviceName} 已生成备货单 去编辑数量`
+                  : `${group.deviceName} 勾选`
+              "
+              @click="onPendingHeadTap(group)"
+            >
+              <!-- 已生成待锁定单的柜不再可勾选（重复点生成会幂等拿回原单），改给「已生成」标记 -->
+              <view v-if="draftOrderOf(group.deviceId)" class="check is-generated">✓</view>
+              <view v-else class="check" :class="{ on: group.checked }">{{
                 group.checked ? '✓' : ''
               }}</view>
               <view class="group-copy">
                 <text class="group-name">{{ group.deviceName }}</text>
-                <text class="group-meta"
+                <text v-if="draftOrderOf(group.deviceId)" class="group-meta is-generated"
+                  >已生成备货单 · 待锁定 · 点此改数量</text
+                >
+                <text v-else class="group-meta"
                   >待补 {{ group.items.length }} 种 · 确认
                   {{
                     groupMultiUnit(group) ? '多单位' : groupUnits(group) + groupUnit(group)
@@ -81,6 +95,16 @@
                   groupMultiUnit(group) ? '多单位' : groupAfterTotal(group) + groupUnit(group)
                 }}</text>
               </view>
+            </view>
+            <!-- 已有待锁定单：给「编辑数量」直达入口（待确认页本身不承载改量，生成接口只收柜机号） -->
+            <view v-if="draftOrderOf(group.deviceId)" class="group-actions">
+              <text
+                role="button"
+                class="po-btn"
+                :aria-label="`编辑 ${group.deviceName} 备货单数量`"
+                @click="goPrepOrderDetail(draftOrderOf(group.deviceId)!)"
+                >编辑数量</text
+              >
             </view>
             <view v-for="item in group.items" :key="item.skuId" class="line-row">
               <!-- 2026-12-14 用户「有商品的地方都要有商品图」：备货行补商品图，无图用名称首字兜底 -->
@@ -113,11 +137,15 @@
           </view>
 
           <app-button
+            v-if="pendingToGenerateCount"
             :disabled="submitting || !submittableCount || !canRequest"
             :loading="submitting"
             :label="submitLabel"
             @click="submit"
           />
+          <text v-else class="pending-hint"
+            >当前筛选下的柜机都已生成备货单，去「已生成」页签改数量或锁定</text
+          >
           <text v-if="!canRequest" class="err">{{
             permUnknown ? '网络异常，暂时无法确认权限，请重试' : '当前账号无补货发起权限，仅可查看'
           }}</text>
@@ -183,20 +211,20 @@
             >
           </view>
           <view class="po-actions">
-            <text role="button" class="po-link" @click="goPrepOrderDetail(o)">{{
+            <text role="button" class="po-btn" @click="goPrepOrderDetail(o)">{{
               o.status === 'DRAFT' ? '编辑数量' : '查看明细'
             }}</text>
             <text
               v-if="o.status === 'DRAFT'"
               role="button"
-              class="po-link danger"
+              class="po-btn danger"
               @click="cancelPrepOrder(o)"
               >撤销</text
             >
             <text
               v-else-if="o.status === 'LOCKED' && o.taskId"
               role="button"
-              class="po-link"
+              class="po-btn"
               @click="goReplenishment(o.deviceId || '', o.taskId)"
               >去补货</text
             >
@@ -399,10 +427,39 @@ const generatedGroups = ref<OpenApiMerchantPrepGroupDto[]>([]);
 const recentTasks = ref<OpenApiReplenishmentTaskDto[]>([]);
 
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
+/**
+ * 「待确认」与「已生成」的互斥（用户 2026-12-15「生成了还显示待确认1」）：
+ * 某柜已有待锁定（DRAFT）备货单时，它不该再算「待备货」——改量在详情页做，
+ * 这里只留一个「编辑数量」入口，避免重复生成。
+ */
+const draftOrderByDevice = computed(() => {
+  const map: Record<string, OpenApiMerchantPrepOrderDto> = {};
+  for (const o of prepOrders.value) {
+    if (o.status === 'DRAFT' && o.deviceId) map[o.deviceId] = o;
+  }
+  return map;
+});
+function draftOrderOf(deviceId?: string | null) {
+  return deviceId ? draftOrderByDevice.value[deviceId] : undefined;
+}
+/** 待确认柜卡头部：已生成单的柜直接进详情改量，否则切换勾选 */
+function onPendingHeadTap(group: PrepGroupView) {
+  const draft = draftOrderOf(group.deviceId);
+  if (draft) {
+    goPrepOrderDetail(draft);
+    return;
+  }
+  toggleGroup(group);
+}
 /** 筛选只作用于下方列表与提交范围；tab 上的柜数仍是全集 */
 const visiblePendingGroups = computed(() =>
   pendingGroups.value.filter((g) => matchDeviceKeyword(keyword.value, g))
 );
+/** 真正还需要生成备货单的柜（排除已有待锁定单的柜） */
+const pendingToGenerateGroups = computed(() =>
+  visiblePendingGroups.value.filter((g) => !draftOrderOf(g.deviceId))
+);
+const pendingToGenerateCount = computed(() => pendingToGenerateGroups.value.length);
 /** 已生成按本柜最近一张任务的创建时间排序（正/倒序可切），同时间按编码兜底 */
 const sortedGeneratedGroups = computed(() =>
   sortByGeneratedTime(generatedGroups.value, generatedSort.value)
@@ -450,14 +507,14 @@ const generatedEmptyHint = computed(() =>
       : '切到「待确认」生成备货单'
 );
 const pendingSkuCount = computed(() =>
-  visiblePendingGroups.value.reduce((sum, g) => sum + g.items.length, 0)
+  pendingToGenerateGroups.value.reduce((sum, g) => sum + g.items.length, 0)
 );
-/** 有待补商品的柜数（全满的柜不计） */
+/** 有待补商品的柜数（全满的柜不计；已有待锁定单的柜也不算） */
 const pendingCabinetCount = computed(
-  () => pendingGroups.value.filter((g) => groupLineCount(g) > 0).length
+  () => pendingGroups.value.filter((g) => groupLineCount(g) > 0 && !draftOrderOf(g.deviceId)).length
 );
 const submittableCount = computed(
-  () => visiblePendingGroups.value.filter((g) => g.checked && groupLineCount(g) > 0).length
+  () => pendingToGenerateGroups.value.filter((g) => g.checked && groupLineCount(g) > 0).length
 );
 const submitLabel = computed(() =>
   submitting.value ? '生成中…' : `生成备货单（${submittableCount.value} 台柜）`

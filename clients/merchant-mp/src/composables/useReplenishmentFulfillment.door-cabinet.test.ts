@@ -119,6 +119,26 @@ describe('useReplenishmentFulfillment 开门柜口径', () => {
     expect(linesRef.value[0].quantity).toBe(2);
   });
 
+  it('直接输入（setLineQty）与步进器共用同一封顶口径：目标 9 被 room 钳成 5', () => {
+    const { svc, linesRef } = make(
+      true,
+      [line()],
+      { 'SKU-COLA': { quantity: 5, capacity: 20 } },
+      { 'SKU-COLA': serverRoom() }
+    );
+    svc.setLineQty(linesRef.value[0], 9);
+    expect(linesRef.value[0].quantity).toBe(5);
+    // 目标 0 走减量分支，落到 0（取消该行由提交时校验）
+    svc.setLineQty(linesRef.value[0], 0);
+    expect(linesRef.value[0].quantity).toBe(0);
+  });
+
+  it('直接输入非法值（NaN）不写入，保持原数量', () => {
+    const { svc, linesRef } = make(true, [line()]);
+    svc.setLineQty(linesRef.value[0], Number('abc'));
+    expect(linesRef.value[0].quantity).toBe(2);
+  });
+
   it('后端下发 room 优先：台账口径 15、后端 5 ⇒ 只让补 5（D28-A5 少扣一层才 400 的根因）', () => {
     const { svc, linesRef } = make(
       true,

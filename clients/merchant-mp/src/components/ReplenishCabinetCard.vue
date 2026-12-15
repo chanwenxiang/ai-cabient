@@ -62,21 +62,30 @@ defineEmits<{
   gap: 12rpx;
   margin-top: var(--gap-sm);
 }
+/* 2026-12-15 用户「补货页面按钮也有问题」：三枚胶囊宽度参差、88rpx 视觉过高。
+   统一为等宽小按钮：一行平分（flex:1）、视觉 64rpx，热区靠 ::after 纵向扩到 88rpx。 */
 .cabinet-chip {
-  padding: 10rpx 20rpx;
-  /* 2026-12-14 热区可证：胶囊补最小两轴 */
+  position: relative;
+  flex: 1 1 0;
+  padding: 0 var(--gap-sm);
   min-width: 88rpx;
-  min-height: 88rpx;
+  height: 64rpx;
+  min-height: 64rpx;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
   border-radius: var(--radius-pill);
   background: var(--card-bg);
-  border: 1rpx solid var(--text-subtle);
+  border: 1rpx solid var(--color-border);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
   font-weight: 600;
+}
+.cabinet-chip::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .cabinet-chip.primary {
   background: var(--brand-soft);

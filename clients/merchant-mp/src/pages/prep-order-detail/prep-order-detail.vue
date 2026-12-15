@@ -83,23 +83,17 @@
                 }}</view>
                 <text class="check-text">{{ row.checked ? '已核对' : '未核对' }}</text>
               </view>
-              <view v-if="editable" class="stepper">
-                <view
-                  role="button"
-                  class="step-btn"
-                  :class="{ 'is-off': row.confirmQty <= 0 }"
-                  aria-label="减少确认量"
-                  @click="setQty(row, row.confirmQty - 1)"
-                  >−</view
-                >
-                <text class="qty-val">{{ row.confirmQty }}{{ row.unit }}</text>
-                <view
-                  role="button"
-                  class="step-btn"
-                  aria-label="增加确认量"
-                  @click="setQty(row, row.confirmQty + 1)"
-                  >+</view
-                >
+              <view v-if="editable" class="qty-input-wrap">
+                <input
+                  :key="`${row.skuId}-${row.confirmQty}`"
+                  class="qty-input"
+                  type="number"
+                  :value="String(row.confirmQty)"
+                  :aria-label="`${row.skuName} 确认数量`"
+                  @blur="onQtyInput(row, $event)"
+                  @confirm="onQtyInput(row, $event)"
+                />
+                <text class="qty-unit">{{ row.unit }}</text>
               </view>
               <text v-else class="qty-val">确认 {{ row.confirmQty }}{{ row.unit }}</text>
               <text v-if="editable" role="button" class="remove-link" @click="removeRow(row)"
@@ -268,7 +262,7 @@ import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { isMerchantLoggedIn, hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
-import { showLongError, showSuccess } from '@/utils/notify';
+import { showError, showLongError, showSuccess } from '@/utils/notify';
 import type {
   MerchantSkuPricing,
   OpenApiMerchantPrepOrderDetailDto
@@ -478,8 +472,30 @@ function fmt(v?: string) {
   return v ? formatDateTimeShort(v, '') : '—';
 }
 
-function setQty(row: PrepRow, next: number) {
-  row.confirmQty = Math.max(0, Math.min(1000, Math.round(next) || 0));
+/** 与后端 MAX_CONFIRM_QTY 同值：容量/建议都没配时的兜底上限 */
+const MAX_CONFIRM_QTY = 1000;
+
+/**
+ * 确认量上限：柜内容量（放不进柜就别填）；量/容量都没配的（手工加的行）才兜底 1000。
+ * 与「批量备货」页「上限=补满」同口径——改前这里只钳 0..1000，能填出 28 件这种放不进的数。
+ */
+function rowMaxQty(row: PrepRow): number {
+  if (row.capacity > 0) return Math.min(row.capacity, MAX_CONFIRM_QTY);
+  if (row.suggestQty > 0) return Math.min(row.suggestQty, MAX_CONFIRM_QTY);
+  return MAX_CONFIRM_QTY;
+}
+
+/** 直接输入：失焦/回车时取整并钳到上限，超限给「放不进柜」的明确提示 */
+function onQtyInput(row: PrepRow, e: any) {
+  const raw = Number(e?.detail?.value);
+  if (!Number.isFinite(raw)) {
+    row.confirmQty = Math.max(0, row.confirmQty);
+    return;
+  }
+  const max = rowMaxQty(row);
+  const next = Math.max(0, Math.min(max, Math.round(raw)));
+  if (raw > max) showError(`最多 ${max}${row.unit}（放不进柜）`);
+  row.confirmQty = next;
 }
 
 function toggleChecked(row: PrepRow) {
@@ -755,24 +771,30 @@ function cancelOrder() {
   font-size: var(--font-size-xs);
   color: var(--text-subtle);
 }
-.stepper {
+/* 直接输入（用户 2026-12-15：步进器一个个加太麻烦）：输入框 + 单位，两轴补到 88rpx */
+.qty-input-wrap {
   display: inline-flex;
   align-items: center;
-  gap: var(--gap-xs);
+  gap: 4rpx;
 }
-.step-btn {
-  width: 88rpx;
+.qty-input {
+  width: 128rpx;
   height: 88rpx;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-lg);
-  color: var(--brand);
-  background: var(--brand-soft);
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
+  padding: 0 var(--gap-xs);
+  text-align: center;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  border: 1rpx solid var(--color-border-subtle);
+  background: var(--page-bg);
 }
-.step-btn.is-off {
-  opacity: 0.35;
+.qty-unit {
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
 }
 .qty-val {
   min-width: 96rpx;
