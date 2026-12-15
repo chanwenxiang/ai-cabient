@@ -183,7 +183,7 @@
               v-else-if="o.status === 'LOCKED' && o.taskId"
               role="button"
               class="po-link"
-              @click="goReplenishment(o.deviceId || '')"
+              @click="goReplenishment(o.deviceId || '', o.taskId)"
               >去补货</text
             >
           </view>
@@ -270,7 +270,7 @@
               class="recent-row"
               role="button"
               :aria-label="`${t.deviceName || t.deviceId} ${taskStatusLabel(t.status)} 查看任务`"
-              @click="goReplenishment(t.deviceId || '')"
+              @click="goReplenishment(t.deviceId || '', t.taskId)"
             >
               <view class="recent-copy">
                 <text class="recent-name">{{ t.deviceName || t.deviceId }}</text>
@@ -662,9 +662,12 @@ function taskTimeText(group: OpenApiMerchantPrepGroupDto): string {
   return taskTimeMs(group) ? formatDateTimeShort(group.lastTaskAt, '') : '';
 }
 
-function goReplenishment(deviceId: string) {
+function goReplenishment(deviceId: string, taskId?: number | null) {
+  // 带 taskId 时补货任务页会直接展开该任务详情（useReplenishmentDetail 的深链）；
+  // 不带时按柜过滤列表（任务组入口是多任务，没有单一目标）。
+  const id = typeof taskId === 'number' && taskId > 0 ? `&taskId=${taskId}` : '';
   uni.navigateTo({
-    url: `/pages/replenishment/replenishment?deviceId=${encodeURIComponent(deviceId)}`
+    url: `/pages/replenishment/replenishment?deviceId=${encodeURIComponent(deviceId)}${id}`
   });
 }
 
