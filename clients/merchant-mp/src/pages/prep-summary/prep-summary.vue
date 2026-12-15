@@ -4,8 +4,7 @@
     <view class="page-body">
       <view v-if="loading" class="empty-inline">{{ loadingLabel('备货汇总') }}</view>
       <view v-else-if="error" class="card">
-        <text class="err">{{ error }}</text>
-        <text role="button" class="retry-hit" @click="load">重试</text>
+        <error-state title="备货汇总加载失败" hint="点下方按钮重试" @retry="load" />
       </view>
       <view v-else-if="!rows.length" class="card">
         <empty-state title="没有可汇总的备货单" hint="生成备货单后，这里按商品合并成拣货清单" />
@@ -91,6 +90,7 @@ import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
+import ErrorState from '@aicabinet/shared-uni/components/error-state.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
@@ -136,10 +136,11 @@ async function load() {
   error.value = '';
   try {
     summary.value = await merchantApi.prepOrderSummary();
-  } catch (e) {
+  } catch {
+    // 页内 error-state 已给可见错误与重试入口；不再叠一层 toast/modal
+    // （叠上去会把「参数格式错误: prepOrderId」这类服务端内部串直给用户）。
     summary.value = null;
-    error.value = '备货汇总加载失败，请重试';
-    showLongError(e, '备货汇总加载失败');
+    error.value = 'load-failed';
   } finally {
     loading.value = false;
   }
@@ -340,18 +341,6 @@ async function exportImages() {
 .meta {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
-}
-.err {
-  font-size: var(--font-size-body);
-  color: var(--color-danger);
-}
-.retry-hit {
-  margin-top: var(--gap-xs);
-  color: var(--color-warning);
-  display: inline-block;
-  min-width: 88rpx;
-  min-height: 88rpx;
-  line-height: 88rpx;
 }
 .kpi-row {
   display: flex;

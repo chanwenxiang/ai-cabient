@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { sortByGeneratedTime, taskTimeMs } from './prep-order';
+import {
+  prepOrderGeneratedMs,
+  sortByGeneratedAt,
+  sortByGeneratedTime,
+  taskTimeMs
+} from './prep-order';
 
 const A = { deviceId: 'EG-A', lastTaskAt: '2026-10-30T01:00:00Z' };
 const B = { deviceId: 'EG-B', lastTaskAt: '2026-10-29T01:00:00Z' };
@@ -44,5 +49,47 @@ describe('sortByGeneratedTime', () => {
     const input = [B, A];
     sortByGeneratedTime(input, 'desc');
     expect(input.map((g) => g.deviceId)).toEqual(['EG-B', 'EG-A']);
+  });
+});
+
+describe('sortByGeneratedAt（备货单卡片，按单据生成时间）', () => {
+  const older = { deviceId: 'EG-A', generatedAt: '2026-12-15T06:58:00Z' };
+  const newer = { deviceId: 'EG-A', generatedAt: '2026-12-15T07:04:00Z' };
+  const middle = { deviceId: 'EG-B', generatedAt: '2026-12-15T07:00:00Z' };
+
+  it('倒序=最新在前、正序=最早在前（同柜多张单也按单据时间分列）', () => {
+    expect(sortByGeneratedAt([older, middle, newer], 'desc').map(prepOrderGeneratedMs)).toEqual([
+      prepOrderGeneratedMs(newer),
+      prepOrderGeneratedMs(middle),
+      prepOrderGeneratedMs(older)
+    ]);
+    expect(sortByGeneratedAt([newer, middle, older], 'asc').map(prepOrderGeneratedMs)).toEqual([
+      prepOrderGeneratedMs(older),
+      prepOrderGeneratedMs(middle),
+      prepOrderGeneratedMs(newer)
+    ]);
+  });
+
+  it('时间相同按柜机编码兜底；两个方向都稳定', () => {
+    const same = [
+      { deviceId: 'EG-Z', generatedAt: '2026-12-15T07:00:00Z' },
+      { deviceId: 'EG-Y', generatedAt: '2026-12-15T07:00:00Z' }
+    ];
+    expect(sortByGeneratedAt(same, 'desc').map((o) => o.deviceId)).toEqual(['EG-Y', 'EG-Z']);
+    expect(sortByGeneratedAt(same, 'asc').map((o) => o.deviceId)).toEqual(['EG-Y', 'EG-Z']);
+  });
+
+  it('没带时间按 0 处理，不抛异常', () => {
+    expect(prepOrderGeneratedMs({ deviceId: 'EG-X' })).toBe(0);
+    expect(prepOrderGeneratedMs({ deviceId: 'EG-X', generatedAt: '不是时间' })).toBe(0);
+    expect(
+      sortByGeneratedAt([{ deviceId: 'EG-X' }, middle], 'desc').map((o) => o.deviceId)
+    ).toEqual(['EG-B', 'EG-X']);
+  });
+
+  it('不修改传入数组', () => {
+    const input = [older, newer];
+    sortByGeneratedAt(input, 'desc');
+    expect(input).toEqual([older, newer]);
   });
 });

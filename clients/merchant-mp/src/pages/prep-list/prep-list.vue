@@ -144,7 +144,7 @@
           >
         </view>
         <!-- 备货单列表：DRAFT 待锁定可编辑，LOCKED 已锁定可去补货/撤销 -->
-        <view v-for="o in prepOrders" :key="o.prepOrderId" class="card prep-order-card">
+        <view v-for="o in visiblePrepOrders" :key="o.prepOrderId" class="card prep-order-card">
           <view
             class="po-head"
             role="button"
@@ -191,7 +191,7 @@
 
         <view v-if="generatedLoading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
         <block v-else>
-          <view v-if="generatedGroups.length" class="sort-bar">
+          <view v-if="sortableCount > 1" class="sort-bar">
             <!-- 2026-12-14 用户拍板：两枚「最新在前 / 最早在前」合成一枚，点按切换 -->
             <view
               role="button"
@@ -257,23 +257,8 @@
               >该任务未生成出库单（分仓无可用库存），点上方「去补货」查看任务</text
             >
           </view>
-          <view v-if="!visibleGeneratedGroups.length" class="card">
-            <empty-state
-              :title="
-                generatedGroups.length
-                  ? '没有匹配的柜机'
-                  : recentTasks.length
-                    ? '暂无进行中的备货任务'
-                    : '暂无备货记录'
-              "
-              :hint="
-                generatedGroups.length
-                  ? '换个名称或编码试试'
-                  : recentTasks.length
-                    ? '已完成的备货任务见下方「最近备货记录」'
-                    : '切到「待确认」生成备货任务'
-              "
-            />
+          <view v-if="generatedEmptyTitle" class="card">
+            <empty-state :title="generatedEmptyTitle" :hint="generatedEmptyHint" />
           </view>
           <!-- 2026-12-14 用户「生成了在哪看」：任务完成后就不再是「进行中」，
                只列进行中会让人以为没生成。这里补一段含已完成/已取消的最近记录。 -->
@@ -322,7 +307,7 @@ import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
-import { sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
+import { sortByGeneratedAt, sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { prepPackText } from '@/utils/prep-pack';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
@@ -395,6 +380,35 @@ const sortedGeneratedGroups = computed(() =>
 );
 const visibleGeneratedGroups = computed(() =>
   sortedGeneratedGroups.value.filter((g) => matchDeviceKeyword(keyword.value, g))
+);
+/**
+ * 备货单卡片（「已生成」主视图）同样受搜索与排序约束：
+ * 改前它们既不进关键字过滤、也不进排序开关，点「排序」在只有备货单时毫无反应。
+ */
+const visiblePrepOrders = computed(() =>
+  sortByGeneratedAt(
+    prepOrders.value.filter((o) => matchDeviceKeyword(keyword.value, o)),
+    generatedSort.value
+  )
+);
+/** 排序条：只要页签里有两个以上可排的卡片就出现（备货单与任务组共用同一个开关） */
+const sortableCount = computed(
+  () => visiblePrepOrders.value.length + visibleGeneratedGroups.value.length
+);
+const generatedEmptyTitle = computed(() => {
+  if (sortableCount.value) return '';
+  if (keyword.value.trim() && (prepOrders.value.length || generatedGroups.value.length)) {
+    return '没有匹配的柜机';
+  }
+  if (generatedGroups.value.length || recentTasks.value.length) return '暂无进行中的备货任务';
+  return '暂无备货记录';
+});
+const generatedEmptyHint = computed(() =>
+  generatedEmptyTitle.value === '没有匹配的柜机'
+    ? '换个名称或编码试试'
+    : recentTasks.value.length
+      ? '已完成的备货任务见下方「最近备货记录」'
+      : '切到「待确认」生成备货单'
 );
 const pendingSkuCount = computed(() =>
   visiblePendingGroups.value.reduce((sum, g) => sum + g.items.length, 0)
@@ -470,7 +484,6 @@ function prepOrderStatusLabel(status?: string) {
 const hasActivePrepOrders = computed(() =>
   (prepOrders.value || []).some((o) => o.status !== 'CANCELLED')
 );
-
 function goPrepSummary() {
   uni.navigateTo({ url: '/pages/prep-summary/prep-summary' });
 }
