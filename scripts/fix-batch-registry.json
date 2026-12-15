@@ -7742,6 +7742,10 @@
     {
       "commit": "35f10532",
       "why": "第六轮复核后按用户拍板落地：催缴「是否处理过」从进程内游标搬到 cabinet_order.dun_sms_at / call_todo_at（V572），游标只用于单轮内翻页；remindBySms 通道失败改回 channel=FAILED 并升级运营卡 UNPAID_DUNNING_ACTION_FAILED。属实测缺陷 + 架构纠偏，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / c97eccda 同型）；验证：UnpaidOrderConcurrencyTest 17 例 + UnpaidDunningServiceTest 14 例绿，真库 IT DunningMarkerSqlIT 3 例绿（已登记 check-docker-tests-guarded），check:migration-safety / migration-mysql-isms / docker-tests-guarded / exception-type-dict / todo-type-coverage / competitor-benchmark / ledger-evidence（本批文档零命中）绿，merchant-mp 41 文件 317 例绿"
+    },
+    {
+      "commit": "471c9bd2",
+      "why": "用户批准收口的技术债 5 项（按推荐一次做完）：①对账两处 P3——支付宝阿 markup 只认实测极简无账单页（网关 502 等 HTML/XML 仍 fail-closed）、微信交易账单 STATEMENT_CREATING 纳入「平台未提供账单」口径；②DEAD 兜底去 15 分钟窗口，V573 dead_alerted_at 标记列（上报成功 CAS 打标、失败下轮重试、历史 DEAD 回填已提醒）；③generate 写事务内改单柜预览 prepPreviewForDevice + save 新增行批量查目录去 N+1（顺带把 prepPreview 循环内 deviceRepository.findById 移出循环并同步 N+1 豁免行）；④V574 cabinet_order.cancel_attempt_at 持久化轮转替掉欠款单超时关单进程内 AtomicReference 游标（PaymentService 充值超时取消属并行会话在改文件，未动）。属工程可靠性/实测缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 35f10532 同型）；验证：对账/DEAD/备货/轮转相关单测全绿（含 132 例），真库 IT CancelRotationSqlIT 1 例 + DunningMarkerSqlIT 3 例绿（已登记 check-docker-tests-guarded），check:migration-safety / migration-mysql-isms / migration-unconditional-delete / window-limit-honesty / docker-tests-guarded / java-n-plus-one / competitor-benchmark / line-endings 绿"
     }
   ]
 }
