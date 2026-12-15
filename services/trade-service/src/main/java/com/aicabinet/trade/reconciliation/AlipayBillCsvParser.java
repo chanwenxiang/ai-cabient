@@ -50,7 +50,28 @@ public final class AlipayBillCsvParser {
         if (data.length >= 2 && data[0] == 'P' && data[1] == 'K') {
             return parseZip(data, billDate);
         }
+        // 2026-12-15：HTML/XML 错误页 = 平台没给账单（零交易日/账单未生成），与「账单格式坏了」分开。
+        // 实测支付宝无账单时返回 25 字节 `<h1>Error</h1> <p>`；若按解析失败处理，零支付宝交易的
+        // 日子会天天落 FAILED + 告警（每天 2 封），真问题被噪音埋掉。
+        String text = new String(data, StandardCharsets.UTF_8);
+        if (looksLikeMarkup(text)) {
+            throw new PlatformBillNotProvidedException(
+                    "alipay bill download is markup (platform returned no bill) for date=" + billDate
+                            + " bytes=" + data.length, preview(text));
+        }
         return parseCsvBytes(data, billDate);
+    }
+
+    /** 下载到的内容是否像 HTML/XML（错误页、网关提示页），而不是账单 CSV。 */
+    private static boolean looksLikeMarkup(String text) {
+        if (text == null) {
+            return false;
+        }
+        String t = text.trim().toLowerCase(Locale.ROOT);
+        if (t.isEmpty()) {
+            return false;
+        }
+        return t.startsWith("<") || t.contains("<html") || t.contains("<h1") || t.contains("<?xml");
     }
 
     static List<PlatformBillLine> parseZip(byte[] zipBytes, LocalDate billDate) {

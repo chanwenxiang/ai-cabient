@@ -129,6 +129,77 @@ class ReconciliationServiceTest {
         verify(cabinetMetrics, never()).recordReconciliationMismatch();
     }
 
+    /**
+     * 2026-12-15：平台「未提供账单」（支付宝零交易日返回 HTML 错误页）不是故障。
+     *
+     * <p>台账侧也为空 ⇒ 落 {@code EMPTY}、不告警、metric 不点；detail 里留 {@code platformBillMissing}
+     * 与原始摘要，运营仍能看出「当天没拿到账单」。</p>
+     */
+    @Test
+    void runDaily_platformBillNotProvidedAndLedgerEmpty_marksEmptyWithoutAlert() throws Exception {
+        LocalDate date = LocalDate.of(2024, 6, 4);
+        when(reconRepository.findByReconDateAndChannel(date, "ALIPAY")).thenReturn(Optional.empty());
+        when(paymentOperationRepository.sumNetCashflowBetween(any(), any(), eq("ALIPAY"))).thenReturn(0L);
+        when(rechargeRepository.sumPaidAmountBetween(any(), any(), any())).thenReturn(0L);
+        when(paymentOperationRepository.findDistinctCabinetOrderIdsBetween(any(), any(), eq("ALIPAY")))
+                .thenReturn(List.of());
+        when(rechargeRepository.findPaidOrderIdsBetween(any(), any(), any())).thenReturn(List.of());
+        when(billProviderRegistry.fetchBill("ALIPAY", date)).thenThrow(
+                new com.aicabinet.trade.reconciliation.PlatformBillNotProvidedException(
+                        "alipay bill download is markup", "<h1>Error</h1> <p>"));
+        // ALIPAY 走渠道手续费台账；未桩时 mock 返回 null，detail 构建期会 NPE 被 catch 吞掉
+        when(channelFeeLedgerService.recordDailyFee(any(), any(), any(), anyLong()))
+                .thenReturn(new ChannelFeeLedgerService.FeePosting(0L, "NONE"));
+        java.util.List<String> details = new java.util.ArrayList<>();
+        when(reconRepository.save(any())).thenAnswer(inv -> {
+            var r = inv.getArgument(0, com.aicabinet.trade.domain.PaymentReconciliation.class);
+            if (r.getReconId() == null) r.setReconId(7L);
+            if (r.getDetail() != null) details.add(r.getDetail());
+            return r;
+        });
+
+        var result = service.runDaily(100000001L, date, "ALIPAY");
+
+        assertEquals("EMPTY", result.status(), "平台没给账单 + 台账也空 = 零交易日，不是失败");
+        assertEquals(0, result.platformTotal());
+        verify(cabinetMetrics, never()).recordReconciliationMismatch();
+        String detail = details.isEmpty() ? "" : details.get(details.size() - 1);
+        assertTrue(detail.contains("\"platformBillMissing\":true"), "detail 须标注平台未提供账单：" + detail);
+        assertTrue(detail.contains("h1"), "detail 须保留原始摘要便于回溯：" + detail);
+    }
+
+    /**
+     * 2026-12-15：平台没给账单但**台账侧有交易** ⇒ 不能当平账，必须落 MISMATCH 并告警。
+     *
+     * <p>这是「平台说无账单、我们却收了钱」的真问题（下载失败 / 账单未生成 / 渠道漏单）。</p>
+     */
+    @Test
+    void runDaily_platformBillNotProvidedButLedgerHasOrders_marksMismatch() {
+        LocalDate date = LocalDate.of(2024, 6, 5);
+        when(reconRepository.findByReconDateAndChannel(date, "ALIPAY")).thenReturn(Optional.empty());
+        when(paymentOperationRepository.sumNetCashflowBetween(any(), any(), eq("ALIPAY"))).thenReturn(500L);
+        when(rechargeRepository.sumPaidAmountBetween(any(), any(), any())).thenReturn(0L);
+        when(paymentOperationRepository.findDistinctCabinetOrderIdsBetween(any(), any(), eq("ALIPAY")))
+                .thenReturn(List.of("ORD-ALIPAY-1"));
+        when(rechargeRepository.findPaidOrderIdsBetween(any(), any(), any())).thenReturn(List.of());
+        when(billProviderRegistry.fetchBill("ALIPAY", date)).thenThrow(
+                new com.aicabinet.trade.reconciliation.PlatformBillNotProvidedException(
+                        "alipay bill download is markup", "<h1>Error</h1> <p>"));
+        when(channelFeeLedgerService.recordDailyFee(any(), any(), any(), anyLong()))
+                .thenReturn(new ChannelFeeLedgerService.FeePosting(0L, "NONE"));
+        when(reconRepository.save(any())).thenAnswer(inv -> {
+            var r = inv.getArgument(0, com.aicabinet.trade.domain.PaymentReconciliation.class);
+            if (r.getReconId() == null) r.setReconId(8L);
+            return r;
+        });
+
+        var result = service.runDaily(100000001L, date, "ALIPAY");
+
+        assertEquals("MISMATCH", result.status(), "台账有交易却没账单 ⇒ 必须显性判差异");
+        assertEquals(-500L, result.diffCents());
+        verify(cabinetMetrics).recordReconciliationMismatch();
+    }
+
     /// P3-待定②（口径 C，拍板材料 docs/PENDING_DECISIONS_5_2026-11-13.md）：重跑原地更新——
     /// reconId/createdAt 承接旧行（audit 处置痕迹不脱链），不物理删除主行，仅明细行清后重写。
     @Test

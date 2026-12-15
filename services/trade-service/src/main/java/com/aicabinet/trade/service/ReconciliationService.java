@@ -8,6 +8,7 @@ import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.trade.domain.PaymentPlatformBillLine;
 import com.aicabinet.trade.domain.PaymentReconciliation;
 import com.aicabinet.trade.reconciliation.PlatformBillLine;
+import com.aicabinet.trade.reconciliation.PlatformBillNotProvidedException;
 import com.aicabinet.trade.service.support.ReconciliationServiceSupport;
 import com.aicabinet.trade.mapper.PaymentReconciliationMapper;
 import com.aicabinet.trade.support.ApiMessages;
@@ -270,7 +271,22 @@ public class ReconciliationService {
         Instant end = date.plusDays(1).atStartOfDay(ZONE).toInstant();
 
         long ledgerTotal = sumLedger(start, end, channel);
-        List<PlatformBillLine> platformLines = support.billProviderRegistry().fetchBill(channel, date);
+        // 2026-12-15：平台「未提供账单」（零交易日/账单未生成）与「解析失败」分开处理。
+        // 支付宝对无账单不给明确信号，而是给一个下载地址、内容却是 HTML 错误页（实测 25 字节
+        // `<h1>Error</h1> <p>`）。若当解析失败，零支付宝交易的日子会天天落 FAILED + 每天 2 封告警，
+        // 真问题被噪音埋掉；若当空账单静默过，又回到 MA-649 的假绿。
+        // ⇒ 平台没给账单时按「平台侧无数据」继续算：台账也空 ⇒ EMPTY 不告警；台账有交易 ⇒
+        // 自然算出差额落 MISMATCH 并告警（这才是真问题）。原始摘要落 detail 可回溯。
+        List<PlatformBillLine> platformLines;
+        String platformBillMissingPreview = null;
+        try {
+            platformLines = support.billProviderRegistry().fetchBill(channel, date);
+        } catch (PlatformBillNotProvidedException e) {
+            platformLines = List.of();
+            platformBillMissingPreview = e.preview();
+            log.warn("reconciliation platform bill not provided date={} channel={} reason={} preview={}",
+                    date, channel, e.getMessage(), e.preview());
+        }
         long platformTotal = platformLines.stream().mapToLong(PlatformBillLine::amountCents).sum();
         // CB-020③：实结手续费聚合。feeProvided=false（通道不提供，如 Mock/支付宝未映射）⇒ 存 null
         // 与 0 区分——上层 FundBillService 据此走估算兜底而非误显示「实结 0 元」。
@@ -398,6 +414,11 @@ public class ReconciliationService {
             detail.put("channelFeeLedgerCents", feePosting.amountCents());
             detail.put("channelFeeLedgerSource", feePosting.source());
             detail.put("cashNetCents", platformTotal - feePosting.amountCents());
+            // 2026-12-15：平台未提供账单的留证（零交易日不告警，但运营要能看出当天没拿到账单）
+            detail.put("platformBillMissing", platformBillMissingPreview != null);
+            if (platformBillMissingPreview != null) {
+                detail.put("platformBillMissingPreview", brief(platformBillMissingPreview));
+            }
             detail.put("reviewAction", categories.isEmpty()
                     ? "NONE"
                     : "FILTER_DETAIL_AND_RERUN_AFTER_GATEWAY_OR_LEDGER_FIX");

@@ -123,6 +123,35 @@ class AlipayBillCsvParserTest {
     }
 
     /**
+     * 2026-12-15：HTML 错误页 = 平台没给账单（零交易日），要能与「账单格式坏了」区分开。
+     *
+     * <p>生产实测：支付宝无账单时返回 25 字节 {@code <h1>Error</h1> <p>}。若按解析失败处理，
+     * 零支付宝交易的日子会天天落 FAILED + 每天 2 封告警；若当空账单静默过，又回到假绿。
+     * ⇒ 单独抛 {@link PlatformBillNotProvidedException}，由对账服务按「平台侧无数据」处理。</p>
+     */
+    @Test
+    void parseDownloadedBytes_htmlErrorPage_throwsNotProvided() {
+        byte[] body = "<h1>Error</h1> <p>".getBytes(StandardCharsets.UTF_8);
+
+        PlatformBillNotProvidedException ex = assertThrows(PlatformBillNotProvidedException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(body, LocalDate.of(2024, 1, 15)));
+
+        assertTrue(ex.preview().contains("Error"), "须保留原始摘要便于回溯，实际=" + ex.preview());
+        assertTrue(ex instanceof IllegalStateException, "仍属 fail-closed，既有契约断言不变");
+    }
+
+    /** 普通 CSV 认不出表头（格式变更/损坏）仍是解析失败，不能算「平台未提供账单」。 */
+    @Test
+    void parseDownloadedBytes_plainCsvNoHeader_staysParseFailure() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(
+                        "garbage,header\n1,2\n".getBytes(StandardCharsets.UTF_8), LocalDate.of(2024, 1, 15)));
+
+        assertFalse(ex instanceof PlatformBillNotProvidedException,
+                "普通 CSV 读不懂 = 格式问题，不能被当成零交易日放过");
+    }
+
+    /**
      * 🔴 反假绿边界：表头认得出、只是没有数据行 = 合法零交易日，仍返回空列表（不算失败）。
      *
      * <p>fail-closed 只针对「读不懂」，不能把真零交易日的对账打成 FAILED。</p>
