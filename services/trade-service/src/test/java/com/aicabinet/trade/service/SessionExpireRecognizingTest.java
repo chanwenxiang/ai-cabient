@@ -100,7 +100,8 @@ class SessionExpireRecognizingTest {
         s.setPreauthStatus("NONE"); // 快照已被旧副本覆盖（AP-02 现场）
         s.setUpdatedAt(Instant.now().minus(Duration.ofHours(2)));
         stubBatch(s);
-        when(consumerPreauthService.frozenHoldCents("S-F1")).thenReturn(300);
+        // 2026-12-15（审查 P2）：冻结集合改为一次 IN 批量取（原先逐条 frozenHoldCents ⇒ N+1）
+        when(consumerPreauthService.frozenHoldSessionIds(anyList())).thenReturn(java.util.Set.of("S-F1"));
 
         expireService.releaseStaleFailedSessionHolds();
 
@@ -117,7 +118,7 @@ class SessionExpireRecognizingTest {
         s.setPreauthStatus("NONE");
         s.setUpdatedAt(Instant.now().minus(Duration.ofHours(2)));
         stubBatch(s);
-        when(consumerPreauthService.frozenHoldCents("S-F2")).thenReturn(0);
+        when(consumerPreauthService.frozenHoldSessionIds(anyList())).thenReturn(java.util.Set.of());
 
         expireService.releaseStaleFailedSessionHolds();
 

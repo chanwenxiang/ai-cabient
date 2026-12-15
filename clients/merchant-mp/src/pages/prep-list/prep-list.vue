@@ -265,6 +265,35 @@
           <view v-if="generatedEmptyTitle" class="card">
             <empty-state :title="generatedEmptyTitle" :hint="generatedEmptyHint" />
           </view>
+          <!-- 已备货单默认收起（V568 终态）：它们已退出汇总/拣货清单，只在需要回看时展开 -->
+          <view v-if="completedPrepOrders.length" class="card cancelled-block">
+            <view
+              role="button"
+              class="cancelled-head"
+              :aria-label="showCompleted ? '收起已备货备货单' : '展开已备货备货单'"
+              @click="showCompleted = !showCompleted"
+            >
+              <text class="cancelled-title">已备货（{{ completedPrepOrders.length }}）</text>
+              <text class="cancelled-toggle">{{ showCompleted ? '收起' : '展开' }}</text>
+            </view>
+            <view
+              v-for="o in showCompleted ? completedPrepOrders : []"
+              :key="o.prepOrderId"
+              class="recent-row"
+              role="button"
+              :aria-label="`${o.deviceName} 已备货备货单 查看明细`"
+              @click="goPrepOrderDetail(o)"
+            >
+              <view class="recent-copy">
+                <text class="recent-name">{{ o.deviceName }}</text>
+                <text class="recent-meta"
+                  >{{ o.deviceId }} · {{ o.itemCount }} 种 · 确认 {{ o.confirmUnits }} ·
+                  {{ formatDateTimeShort(o.generatedAt || '', '') }}</text
+                >
+              </view>
+              <text class="group-go app-link-chevron">查看</text>
+            </view>
+          </view>
           <!-- 已撤销单默认收起：主视图只留待锁定/已锁定；撤销后想回看明细仍能展开 -->
           <view v-if="cancelledPrepOrders.length" class="card cancelled-block">
             <view
@@ -396,8 +425,11 @@ function toggleGeneratedSort() {
 const previewLoading = ref(true);
 const generatedLoading = ref(true);
 const submitting = ref(false);
-/** 备货单（CB-104）：DRAFT 待锁定 / LOCKED 已锁定；「已生成」以它为主视图 */
+/** 备货单（CB-104）：DRAFT 待锁定 / LOCKED 已锁定（任务未完成）；「已生成」以它为主视图 */
 const prepOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
+/** 历史单分状态单取：混在一次「不带 status」的查询里会被其它状态挤出 200 条窗口 */
+const cancelledOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
+const completedOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
 const pendingGroups = ref<PrepGroupView[]>([]);
 const generatedGroups = ref<OpenApiMerchantPrepGroupDto[]>([]);
 /** 最近备货任务（含已完成/已取消）：任务完成后不在「进行中」组里，靠它兜住「生成了在哪看」 */
@@ -442,11 +474,22 @@ const visibleGeneratedGroups = computed(() =>
  * 🔴 「已生成」只列待锁定/已锁定：已撤销的单不再属于「已生成」，
  * 混在主列表里会让人以为还有效（用户 2026-12-15「已生成还显示已撤销的吗？」）。
  * 撤销记录仍可在底部「已撤销（N）」折叠区回看明细。
+ *
+ * 🔴 2026-12-15 审查 P1（V568）：补货任务完成后单据收口为 COMPLETED（已备货），
+ * 它既不在主列表也不能再撤销——否则汇总/拣货清单会把历史备完的量永久累加。
+ * 已备货单在底部「已备货（N）」折叠区回看，与「已撤销」同款。
  */
-const activePrepOrders = computed(() => prepOrders.value.filter((o) => o.status !== 'CANCELLED'));
+const activePrepOrders = computed(() =>
+  prepOrders.value.filter((o) => o.status === 'DRAFT' || o.status === 'LOCKED')
+);
+const completedPrepOrders = computed(() =>
+  completedOrders.value
+    .filter((o) => matchDeviceKeyword(keyword.value, o))
+    .sort((a, b) => (b.prepOrderId || 0) - (a.prepOrderId || 0))
+);
 const cancelledPrepOrders = computed(() =>
-  prepOrders.value
-    .filter((o) => o.status === 'CANCELLED' && matchDeviceKeyword(keyword.value, o))
+  cancelledOrders.value
+    .filter((o) => matchDeviceKeyword(keyword.value, o))
     .sort((a, b) => (b.prepOrderId || 0) - (a.prepOrderId || 0))
 );
 const visiblePrepOrders = computed(() =>
@@ -540,19 +583,36 @@ async function loadAll() {
   ]);
 }
 
-/** 备货单列表（CB-104）：待锁定 + 已锁定，新的在上 */
+/**
+ * 备货单列表（CB-104）：按状态分别取，新的在上。
+ *
+ * <p>2026-12-15：原先一次不带 status 的查询把四种状态混进同一个 200 条窗口，
+ * 撤销/已备货的历史单堆积会把较早的 DRAFT/LOCKED 挤出窗口（页面上看起来单据丢了）。
+ * 四次并行小查询各自封顶 200，互不挤占。</p>
+ */
 async function loadPrepOrders() {
   try {
-    prepOrders.value = (await merchantApi.prepOrders()) || [];
+    const [draft, locked, cancelled, completed] = await Promise.all([
+      merchantApi.prepOrders('DRAFT'),
+      merchantApi.prepOrders('LOCKED'),
+      merchantApi.prepOrders('CANCELLED'),
+      merchantApi.prepOrders('COMPLETED')
+    ]);
+    prepOrders.value = [...(draft || []), ...(locked || [])];
+    cancelledOrders.value = cancelled || [];
+    completedOrders.value = completed || [];
   } catch (e) {
     // 🔴 2026-12-15 审查修复：失败不能静默置空——否则「加载失败」与「没有备货单」在
     // 「已生成」页签上长得一模一样（备货单锁定后会产生出库，商户会以为单据丢了）。
     prepOrders.value = [];
+    cancelledOrders.value = [];
+    completedOrders.value = [];
     showLongError(e, '备货单列表加载失败');
   }
 }
 
 function prepOrderStatusLabel(status?: string) {
+  if (status === 'COMPLETED') return '已备货';
   if (status === 'LOCKED') return '已锁定';
   if (status === 'CANCELLED') return '已撤销';
   return '待锁定';
@@ -562,6 +622,8 @@ function prepOrderStatusLabel(status?: string) {
 const hasActivePrepOrders = computed(() => activePrepOrders.value.length > 0);
 /** 已撤销折叠区默认收起 */
 const showCancelled = ref(false);
+/** 已备货折叠区默认收起（与已撤销同款） */
+const showCompleted = ref(false);
 function goPrepSummary() {
   uni.navigateTo({ url: '/pages/prep-summary/prep-summary' });
 }

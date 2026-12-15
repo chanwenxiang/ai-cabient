@@ -29,6 +29,7 @@ import com.aicabinet.trade.domain.ReplenishmentTaskLine;
 import com.aicabinet.trade.domain.WarehouseOutboundLine;
 
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
+import com.aicabinet.trade.mapper.PrepOrderMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 
@@ -132,6 +133,15 @@ public class ReplenishmentService {
     private final DistributedLockService distributedLockService;
     private final SystemConfigService systemConfigService;
     private final SkuCatalogMapper skuCatalogMapper;
+
+    /**
+     * CB-104 收口（V568，2026-12-15 审查 P1）：补货任务完成 ⇒ 关联备货单 LOCKED → COMPLETED。
+     *
+     * <p>用可选字段注入而不是加构造参数：本类有 14 个单测用 {@code new ReplenishmentService(...)}
+     * 手工构造，加参数要同批改 14 处；而该依赖只在「完成」这一步用到，缺了也不能阻断任务完成。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PrepOrderMapper prepOrderMapper;
 
     /**
      * 将邑「补货后库存同步」专用单线程执行器（R2-B7）。
@@ -1074,7 +1084,32 @@ public class ReplenishmentService {
             receiveOutboundHandover(task, operatorId, appliedRestockQty, preservePhysical);
         }
         task = taskRepository.save(task);
-        return finishCompletedTaskSideEffects(task, taskId);
+        return finishCompletedTaskSideEffects(task, taskId, operatorId);
+    }
+
+    /**
+     * CB-104 收口（V568）：把「锁定后建的补货任务」完成状态回写到备货单。
+     *
+     * <p>只从 LOCKED 出发、只按 task_id 命中当前这张单（CAS），重复完成/并发完成都是幂等的。
+     * 任务没有关联备货单（旧链路 selfInitiateTask 直接建的）时 0 行，属正常。
+     */
+    private void markPrepOrderCompleted(Long taskId, Long operatorId) {
+        if (prepOrderMapper == null || taskId == null) {
+            return;
+        }
+        try {
+            int rows = prepOrderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<com.aicabinet.trade.domain.PrepOrder>()
+                    .eq("task_id", taskId)
+                    .eq("status", com.aicabinet.trade.domain.PrepOrder.STATUS_LOCKED)
+                    .set("status", com.aicabinet.trade.domain.PrepOrder.STATUS_COMPLETED)
+                    .set("completed_by", operatorId)
+                    .set("completed_at", Instant.now()));
+            if (rows > 0) {
+                log.info("prep order completed by task taskId={} operatorId={} rows={}", taskId, operatorId, rows);
+            }
+        } catch (Exception e) {
+            log.warn("prep order complete write-back failed taskId={}: {}", taskId, e.getMessage());
+        }
     }
 
     /** 幂等重入：已完成后补签收在途并关闭会话。 */
@@ -1085,7 +1120,7 @@ public class ReplenishmentService {
                 && inTransitService.hasOpenForDevice(task.getOutboundId(), task.getDeviceId())) {
             receiveCatchUpHandover(task, operatorId, taskId, hasRealRestockGravitySnapshot(task));
         }
-        return finishCompletedTaskSideEffects(task, taskId);
+        return finishCompletedTaskSideEffects(task, taskId, operatorId);
     }
 
     /**
@@ -1279,7 +1314,11 @@ public class ReplenishmentService {
     @org.springframework.context.annotation.Lazy
     private JiangyiRestockService jiangyiRestockService;
 
-    private ReplenishmentTaskDto finishCompletedTaskSideEffects(ReplenishmentTask task, Long taskId) {
+    private ReplenishmentTaskDto finishCompletedTaskSideEffects(ReplenishmentTask task, Long taskId,
+                                                               Long operatorId) {
+        // CB-104 收口（V568）：任务完成 ⇒ 关联备货单 COMPLETED，不再进汇总/拣货清单。
+        // 放在任务落定之后、其它副作用之前：失败只 WARN，不能让「任务已完成」被误判成失败。
+        markPrepOrderCompleted(taskId, operatorId);
         completeRouteIfReady(task.getRouteId());
         // 完成补货后关闭仍占用柜机的补货开门会话，避免挡消费者
         if (sessionService != null) {

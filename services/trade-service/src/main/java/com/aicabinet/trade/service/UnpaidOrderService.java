@@ -83,6 +83,10 @@ public class UnpaidOrderService {
     private final java.util.concurrent.atomic.AtomicReference<String> cancelRotationCursor =
             new java.util.concurrent.atomic.AtomicReference<>();
 
+    /** 催缴扫集轮转游标（与超时关单同判据：窗口内按 order_id 轮转 + 队尾回绕） */
+    private final java.util.concurrent.atomic.AtomicReference<String> dunningRotationCursor =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
     public UnpaidOrderService(CabinetOrderMapper orderRepository,
                               CabinetOrderLineMapper orderLineRepository,
                               UserInfoMapper userInfoRepository,
@@ -370,12 +374,8 @@ public class UnpaidOrderService {
         int windowMinutes = Math.max(1, Math.min(43_200,
                 systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)));
         Instant since = Instant.now().minus(windowMinutes, ChronoUnit.MINUTES);
-        // 2026-12-07 用户拍板：短信只发**两条**（12h 首条、24h 第二条），之后不再打扰，
-        // 交由超时关单/后续处置。上限算法：超过 delay+throttle（默认 24h）即不再催。
-        // 竞品口径（CB-003）：美智微是「每天一条」到欠款结清；我们 48h 关单，两条足够且更克制。
-        int throttleMinutes = Math.max(1, Math.min(43_200,
-                systemConfigService.getInt(SystemConfigService.UNPAID_SMS_THROTTLE_MINUTES, 720)));
-        Instant maxAge = Instant.now().minus(windowMinutes + throttleMinutes, ChronoUnit.MINUTES);
+        // 2026-12-15 审查清理：unpaid.sms.throttle 的本地读取已随「窗口下推 + order_id 轮转」失效，
+        // 死变量一并删除（配置项本身保留，UnpaidDunningService 仍有自己的节流判据）。
         // 用户拍板（2026-12-07）：短信只发**一条**（12h 窗口内），24h 起转「人工电话催收待办」
         // （电话由运营打，系统不自动拨号；且设金额门槛，避免 ¥3 欠款倒贴电话成本）。
         int callAfterMinutes = Math.max(60, Math.min(43_200,
@@ -385,8 +385,7 @@ public class UnpaidOrderService {
         // 永久保持 PENDING）本轮无事可做，却会一直占住「最旧 200 条」的前排 ⇒ 窗口内真正该催的
         // 新单永远扫不到，短信与电话待办全失效，而任务仍记 SUCCESS（MA-629 同型根因）。
         Instant oldest = Instant.now().minus(callAfterMinutes + 60L, ChronoUnit.MINUTES);
-        List<CabinetOrder> candidates = orderRepository.findByStatusAndCreatedAtBetween(
-                STATUS_PENDING, oldest, since, 200);
+        List<CabinetOrder> candidates = scanDunningCandidatesRotating(oldest, since);
         Instant smsDeadline = Instant.now().minus(windowMinutes + 60, ChronoUnit.MINUTES);
         long callMinCents = Math.max(0,
                 systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
@@ -578,8 +577,30 @@ public class UnpaidOrderService {
      * 不自动关单，永久保持 PENDING；它们会一直占住结果集前部，累计到 500 条后
      * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
      */
-    private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {
-        String cursor = cancelRotationCursor.get();
+    /**
+     * 催缴候选：窗口内按 order_id 轮转取数，队尾回绕（判据与超时关单/分账冲回轮转一致）。
+     *
+     * <p>固定「窗口内最旧 200 条」的问题：窗口里的挂账单（已催满两条、或还不到下一档阈值）
+     * 本轮无事可做，却每轮都排在前 200 里 ⇒ 窗口末端真正该催的新单永远扫不到，
+     * 而调度任务仍记 SUCCESS（MA-644/645 同型）。
+     */
+    private List<CabinetOrder> scanDunningCandidatesRotating(Instant oldest, Instant since) {
+        String cursor = dunningRotationCursor.get();
+        List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                STATUS_PENDING, oldest, since, cursor, 200);
+        if (rows.isEmpty() && cursor != null) {
+            // 游标已到队尾：回绕队首
+            dunningRotationCursor.set(null);
+            rows = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                    STATUS_PENDING, oldest, since, null, 200);
+        }
+        if (!rows.isEmpty()) {
+            dunningRotationCursor.set(rows.get(rows.size() - 1).getOrderId());
+        }
+        return rows;
+    }
+
+    private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {        String cursor = cancelRotationCursor.get();
         List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
                 STATUS_PENDING, cutoff, cursor, 500);
         if (rows.isEmpty() && cursor != null) {

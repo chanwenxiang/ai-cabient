@@ -124,6 +124,9 @@
             @click="cancelOrder"
           />
         </block>
+        <text v-else-if="detail.status === 'COMPLETED'" class="foot-tip"
+          >这张备货单已备货完成（补货任务已结束），不能再编辑或撤销</text
+        >
         <text v-else-if="detail.status === 'CANCELLED'" class="foot-tip"
           >这张备货单已撤销，不能再编辑</text
         >
@@ -419,17 +422,18 @@ const confirmTotal = computed(() =>
 );
 const statusLabel = computed(() => {
   const s = detail.value?.status;
+  if (s === 'COMPLETED') return '已备货';
   if (s === 'LOCKED') return '已锁定';
   if (s === 'CANCELLED') return '已撤销';
   return '待锁定';
 });
-const statusClass = computed(() =>
-  detail.value?.status === 'LOCKED'
-    ? 'locked'
-    : detail.value?.status === 'CANCELLED'
-      ? 'cancelled'
-      : 'draft'
-);
+const statusClass = computed(() => {
+  const s = detail.value?.status;
+  if (s === 'COMPLETED') return 'completed';
+  if (s === 'LOCKED') return 'locked';
+  if (s === 'CANCELLED') return 'cancelled';
+  return 'draft';
+});
 
 onLoad(async (query) => {
   if (!isMerchantLoggedIn()) {
@@ -629,6 +633,11 @@ function cancelOrder() {
 .status-chip.cancelled {
   color: var(--text-subtle);
   background: var(--page-bg);
+}
+/* 已备货完成（V568 终态）：用成功色区分「锁定未备完」 */
+.status-chip.completed {
+  color: var(--success);
+  background: var(--success-soft);
 }
 .meta {
   font-size: var(--font-size-sm);

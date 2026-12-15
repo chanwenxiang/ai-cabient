@@ -165,13 +165,18 @@ public class SessionExpireService {
         int releaseFailed = 0;
         try {
             Instant cutoff = Instant.now().minus(1, ChronoUnit.HOURS);
-            var stale = repository.findByStateInAndUpdatedAtBefore(
-                    List.of(SessionState.FAILED), cutoff, 500).stream()
-                    // 🔴 AP-02 同族：preauth 快照可能被旧副本整行覆盖成 0/NONE，而 consumer_preauth_hold
-                    // 仍是 FROZEN（detectUnpaidBeforeCharge 已改读 hold 表，2026-12-08）。只按快照过滤
-                    // 会把这些会话漏掉 ⇒ 冻结资金悬挂，而这里是它唯一的自动出口。
+            var candidates = repository.findByStateInAndUpdatedAtBefore(
+                    List.of(SessionState.FAILED), cutoff, 500);
+            // 🔴 AP-02 同族：preauth 快照可能被旧副本整行覆盖成 0/NONE，而 consumer_preauth_hold
+            // 仍是 FROZEN（detectUnpaidBeforeCharge 已改读 hold 表，2026-12-08）。只按快照过滤
+            // 会把这些会话漏掉 ⇒ 冻结资金悬挂，而这里是它唯一的自动出口。
+            // 2026-12-15 审查修复（P2）：冻结集合一次 IN 批量取，原先在 stream 里逐条
+            // frozenHoldCents 会发最多 500 次单查。
+            var frozenSessionIds = consumerPreauthService.frozenHoldSessionIds(
+                    candidates.stream().map(ShoppingSession::getSessionId).toList());
+            var stale = candidates.stream()
                     .filter(s -> "FROZEN".equalsIgnoreCase(s.getPreauthStatus())
-                            || consumerPreauthService.frozenHoldCents(s.getSessionId()) > 0)
+                            || frozenSessionIds.contains(s.getSessionId()))
                     .toList();
             int released = 0;
             for (ShoppingSession s : stale) {

@@ -45,8 +45,8 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNo
 services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:106
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:317
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:945
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1801
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2062
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1840
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2101
 services/trade-service/src/main/java/com/aicabinet/trade/service/RoutePlanningService.java:253
 services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java:279
 services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:120

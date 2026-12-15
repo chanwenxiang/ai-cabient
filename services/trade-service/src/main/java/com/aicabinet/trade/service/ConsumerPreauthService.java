@@ -19,6 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 消费者开门预授权：余额路径在开门时冻结额度，结算时冲抵/释放剩余，取消时释放。
@@ -168,6 +171,26 @@ public class ConsumerPreauthService {
                 .map(ConsumerPreauthHold::getHoldCents)
                 .map(c -> Math.max(0, c))
                 .orElse(0);
+    }
+
+    /**
+     * 批量取「仍冻结」的会话集合（2026-12-15 审查 P2：SessionExpire 的 FAILED 会话清扫最多 500 条，
+     * 原先在 stream 里逐条 {@link #frozenHoldCents(String)} ⇒ 每 5 分钟一轮 500 次单查）。
+     *
+     * <p>口径与单条版一致：以 {@code consumer_preauth_hold} 为准，不看可能被旧副本覆盖的会话快照。
+     */
+    public Set<String> frozenHoldSessionIds(Collection<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return Set.of();
+        }
+        return holdRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                        .<ConsumerPreauthHold>lambdaQuery()
+                        .in(ConsumerPreauthHold::getSessionId, sessionIds)
+                        .eq(ConsumerPreauthHold::getStatus, STATUS_FROZEN))
+                .stream()
+                .filter(h -> STATUS_FROZEN.equalsIgnoreCase(blankToNone(h.getStatus())))
+                .map(ConsumerPreauthHold::getSessionId)
+                .collect(Collectors.toSet());
     }
 
     private void doFreezeForOpen(String sessionId) {

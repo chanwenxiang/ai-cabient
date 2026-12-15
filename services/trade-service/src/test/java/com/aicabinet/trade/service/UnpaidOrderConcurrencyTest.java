@@ -115,17 +115,19 @@ class UnpaidOrderConcurrencyTest {
     @Test
     void autoRemind_scansActionableWindow_notOldestOverall() {
         when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_THROTTLE_MINUTES, 720)).thenReturn(720);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
-        when(orderRepository.findByStatusAndCreatedAtBetween(eq("PENDING"), any(), any(), eq(200)))
+        // 2026-12-15（审查 P2）：窗口内改为 order_id 轮转取数，首轮游标为 null
+        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), any(), any(), isNull(), eq(200)))
                 .thenReturn(List.of());
 
         assertEquals(0, service.autoRemindUnpaidOrders());
 
         ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
         ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
-        verify(orderRepository).findByStatusAndCreatedAtBetween(eq("PENDING"), from.capture(), to.capture(), eq(200));
+        verify(orderRepository).findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
         // 默认配置下窗口 = [now-25h, now-12h)：短信 [12h,13h) 与电话待办 [24h,25h) 都落在这 13 小时内。
         // 两端各取一次 Instant.now()，亚分钟抖动会让 toMinutes() 落在 779~780。
         long spanMinutes = java.time.Duration.between(from.getValue(), to.getValue()).toMinutes();

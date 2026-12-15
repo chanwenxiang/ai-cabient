@@ -344,11 +344,24 @@ public class MerchantPrepOrderService {
         Map<String, DeviceSkuInventory> invBySku = inventoryRepository.findByIdDeviceId(order.getDeviceId())
                 .stream()
                 .collect(Collectors.toMap(DeviceSkuInventory::getSkuId, i -> i, (a, b) -> a));
+        // 🔴 2026-12-15 审查修复（P2-3）：save 是全量语义，空 items = 把明细删光。空单会占住
+        // uk_prep_order_device_draft（同柜唯一 DRAFT），再点「生成备货单」只会幂等拿回这张空单，
+        // 商户只能撤销重来。前端 assertRowsNotEmpty 只拦界面，接口仍可直调 ⇒ 后端同样拒绝。
+        if (incoming.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "至少保留一种商品；这张单不备了请撤销备货单");
+        }
         for (Map.Entry<String, MerchantPrepOrderItemUpdate> e : incoming.entrySet()) {
             String skuId = e.getKey();
             MerchantPrepOrderItemUpdate u = e.getValue();
             PrepOrderItem item = existing.get(skuId);
             if (item == null) {
+                // 🔴 2026-12-15 审查修复（P2-2）：新增行必须属于该柜机的在售商品（台账白名单）。
+                // 原先只校验「SKU 在商品目录里」，接口直调可把任意目录商品塞进单 → 锁定 → 出库上柜。
+                if (!invBySku.containsKey(skuId)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "商品 " + skuId + " 不在该柜机的在售商品里");
+                }
                 item = newItem(order.getDeviceId(), skuId, invBySku.get(skuId));
                 item.setPrepOrderId(prepOrderId);
                 item.setConfirmQty(clampQty(u.confirmQty() == null ? 1 : u.confirmQty()));
@@ -382,6 +395,9 @@ public class MerchantPrepOrderService {
         PrepOrder order = requireOrderForUpdate(userId, prepOrderId);
         if (PrepOrder.STATUS_LOCKED.equals(order.getStatus())) {
             return toDetail(order);
+        }
+        if (PrepOrder.STATUS_COMPLETED.equals(order.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "备货单已备货完成，不能再锁定");
         }
         if (PrepOrder.STATUS_CANCELLED.equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "备货单已撤销，不能锁定");
@@ -440,6 +456,10 @@ public class MerchantPrepOrderService {
         PrepOrder order = requireOrderForUpdate(userId, prepOrderId);
         if (PrepOrder.STATUS_CANCELLED.equals(order.getStatus())) {
             return toDetail(order);
+        }
+        // 已备货完成不可撤销（V568）：任务与库存都已落定，撤销只会让账面对不上；历史单保留可查
+        if (PrepOrder.STATUS_COMPLETED.equals(order.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "备货单已备货完成，不能撤销");
         }
         if (PrepOrder.STATUS_LOCKED.equals(order.getStatus()) && order.getTaskId() != null) {
             merchantReplenishmentService.cancelEmptyTask(userId, order.getTaskId());
@@ -510,6 +530,9 @@ public class MerchantPrepOrderService {
         if (PrepOrder.STATUS_LOCKED.equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "备货单已锁定，改量请到补货任务页调整");
+        }
+        if (PrepOrder.STATUS_COMPLETED.equals(order.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "备货单已备货完成，不能再改");
         }
         if (PrepOrder.STATUS_CANCELLED.equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "备货单已撤销");

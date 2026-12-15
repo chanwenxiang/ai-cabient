@@ -224,6 +224,42 @@ class MerchantPrepOrderServiceTest {
     }
 
     @Test
+    void save_whenItemsEmpty_rejects() {
+        // P2-3：全量语义下空 items = 删光明细；空 DRAFT 会占住「同柜唯一 DRAFT」
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_DRAFT);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.save(9L, 77L, new MerchantPrepOrderSaveRequest(List.of())));
+        assertEquals(400, ex.getStatusCode().value());
+        verify(prepOrderItemMapper, never()).deleteById(any(java.io.Serializable.class));
+    }
+
+    @Test
+    void save_whenNewSkuNotInDeviceInventory_rejects() {
+        // P2-2：新增行必须在柜机台账（在售）里，不能凭商品目录塞任意 SKU
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_DRAFT);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.save(9L, 77L, new MerchantPrepOrderSaveRequest(List.of(
+                        new MerchantPrepOrderItemUpdate("999999", 1, false)))));
+        assertEquals(400, ex.getStatusCode().value());
+        verify(prepOrderItemMapper, never()).insert(any());
+    }
+
+    @Test
     void save_whenLocked_rejects() {
         PrepOrder order = new PrepOrder();
         order.setPrepOrderId(77L);
@@ -308,6 +344,57 @@ class MerchantPrepOrderServiceTest {
 
         assertEquals(PrepOrder.STATUS_CANCELLED, out.status());
         verify(merchantReplenishmentService).cancelEmptyTask(9L, 9L);
+    }
+
+    @Test
+    void cancel_whenCompleted_conflictsAndDoesNotTouchTask() {
+        // V568 终态：已备货完成的单不能撤销（任务与库存已落定），也不能再去 cancelEmptyTask
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(78L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_COMPLETED);
+        order.setTaskId(9L);
+        when(prepOrderMapper.findByIdForUpdate(78L)).thenReturn(java.util.Optional.of(order));
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+
+        ResponseStatusException ex1 =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.cancel(9L, 78L));
+        assertEquals(409, ex1.getStatusCode().value());
+        verify(merchantReplenishmentService, never()).cancelEmptyTask(any(), any());
+        verify(prepOrderMapper, never()).update(any(), any(
+                com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class));
+    }
+
+    @Test
+    void lock_whenCompleted_conflicts() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(79L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_COMPLETED);
+        when(prepOrderMapper.findByIdForUpdate(79L)).thenReturn(java.util.Optional.of(order));
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+
+        ResponseStatusException ex =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.lock(9L, 79L));
+        assertEquals(409, ex.getStatusCode().value());
+        verify(merchantReplenishmentService, never()).selfInitiateTask(any(), any());
+    }
+
+    @Test
+    void save_whenCompleted_conflicts() {
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(80L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_COMPLETED);
+        when(prepOrderMapper.findByIdForUpdate(80L)).thenReturn(java.util.Optional.of(order));
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+
+        ResponseStatusException ex =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.save(9L, 80L, new MerchantPrepOrderSaveRequest(List.of())));
+        assertEquals(409, ex.getStatusCode().value());
     }
 
     @Test

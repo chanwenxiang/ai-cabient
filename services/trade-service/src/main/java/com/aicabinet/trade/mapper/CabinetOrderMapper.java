@@ -313,6 +313,10 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
      * <p>为什么不能只写「created_at &lt; 截止」再内存过滤：2026-12-07 起欠款单挂账不关单
      * （保持 PENDING 以保留补缴入口），它们会永久占住「最旧 N 条」的前排；累计到 N 条后
      * 窗口内真正该动作的新单每轮都扫不到，任务仍记 SUCCESS（MA-629 同型根因）。
+     *
+     * <p>2026-12-15（审查 P2）：窗口内仍然固定取最旧 N 条会重现同一形状，催缴改用
+     * {@link #findByStatusAndCreatedAtBetweenAfterOrderId} 轮转；本方法当前无调用方，
+     * 保留给「窗口内一次性看全量」的场景（调用方必须先确认窗口内单量 &lt; limit）。
      */
     default List<CabinetOrder> findByStatusAndCreatedAtBetween(
             String status, Instant fromInclusive, Instant toExclusive, int limit) {
@@ -343,8 +347,28 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
                 .last("LIMIT " + lim));
     }
 
-    default long countByStatusAndCreatedAtBefore(String status, Instant cutoff) {
-        Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()
+    /**
+     * 窗口内轮转扫集（催缴短信/电话待办用）：时间窗口 + order_id 游标。
+     *
+     * <p>为什么需要它：催缴只对 {@code [now-(callAfter+60m), now-smsDelay)} 这个有限窗口内的单
+     * 有动作，而窗口内的挂账单（已催满两条后不再打扰）会一直留在结果集里。原先「窗口内按
+     * created_at 升序取最旧 200 条」在欠款单量超过 200/窗口时，同一批最旧单每轮被重复扫、
+     * 窗口末端的新单永远扫不到（MA-644/645 同一根因）。按 order_id 轮转 + 队尾回绕可保证
+     * 窗口内每张单在 ⌈N/200⌉+1 轮内必被扫到。
+     */
+    default List<CabinetOrder> findByStatusAndCreatedAtBetweenAfterOrderId(
+            String status, Instant fromInclusive, Instant toExclusive, String afterOrderId, int limit) {
+        int lim = Math.max(1, Math.min(limit, 1000));
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .eq(CabinetOrder::getStatus, status)
+                .ge(CabinetOrder::getCreatedAt, fromInclusive)
+                .lt(CabinetOrder::getCreatedAt, toExclusive)
+                .gt(afterOrderId != null && !afterOrderId.isBlank(), CabinetOrder::getOrderId, afterOrderId)
+                .orderByAsc(CabinetOrder::getOrderId)
+                .last("LIMIT " + lim));
+    }
+
+    default long countByStatusAndCreatedAtBefore(String status, Instant cutoff) {        Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()
                 .eq(CabinetOrder::getStatus, status)
                 .lt(CabinetOrder::getCreatedAt, cutoff));
         return c == null ? 0 : c;
