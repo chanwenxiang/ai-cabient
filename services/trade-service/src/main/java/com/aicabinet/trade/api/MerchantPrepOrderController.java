@@ -47,7 +47,7 @@ public class MerchantPrepOrderController {
     /** 列表：status 为空返回全部；前端「待确认」用 DRAFT、「已生成」用 LOCKED */
     @RequiresPermissions("merchant:replenishment:view")
     @GetMapping
-    public ApiResponse<List<MerchantPrepOrderDto>> listPrepOrders(
+    public ApiResponse<com.aicabinet.common.dto.MerchantPrepOrderListDto> listPrepOrders(
             HttpServletRequest request,
             @RequestParam(name = "status", required = false) String status) {
         return ApiResponse.ok(prepOrderService.list(userId(request), status));

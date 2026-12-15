@@ -21171,11 +21171,11 @@ export interface components {
             /** Format: date-time */
             changedAt?: string;
         };
-        ApiResponseListMerchantPrepOrderDto: {
+        ApiResponseMerchantPrepOrderListDto: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["MerchantPrepOrderDto"][];
+            data?: components["schemas"]["MerchantPrepOrderListDto"];
         };
         MerchantPrepOrderDto: {
             /** Format: int64 */
@@ -21200,6 +21200,12 @@ export interface components {
             /** Format: int32 */
             confirmUnits?: number;
         };
+        MerchantPrepOrderListDto: {
+            items?: components["schemas"]["MerchantPrepOrderDto"][];
+            /** Format: int32 */
+            total?: number;
+            truncated?: boolean;
+        };
         ApiResponseMerchantPrepSummaryDto: {
             /** Format: int32 */
             code?: number;
@@ -21218,6 +21224,7 @@ export interface components {
             /** Format: int32 */
             confirmUnits?: number;
             items?: components["schemas"]["MerchantPrepSummaryItemDto"][];
+            truncated?: boolean;
         };
         MerchantPrepSummaryItemDto: {
             skuId?: string;
@@ -39899,7 +39906,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListMerchantPrepOrderDto"];
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderListDto"];
                 };
             };
         };

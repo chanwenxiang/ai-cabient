@@ -241,6 +241,13 @@ export type OpenApiDeviceDetailDto =
 export type OpenApiMerchantPrepOrderDto =
   import('./generated/openapi').components['schemas']['MerchantPrepOrderDto'];
 
+/**
+ * 商户备货单列表信封（CB-104，2026-12-15 审查 P2-1）：items 单页最多 200 张，
+ * total 是范围全量、truncated 说明窗口是否被截断。
+ */
+export type OpenApiMerchantPrepOrderListDto =
+  import('./generated/openapi').components['schemas']['MerchantPrepOrderListDto'];
+
 /** 商户备货单详情（`GET /api/v2/merchant/prep-orders/{id}`，CB-104） */
 export type OpenApiMerchantPrepOrderDetailDto =
   import('./generated/openapi').components['schemas']['MerchantPrepOrderDetailDto'];

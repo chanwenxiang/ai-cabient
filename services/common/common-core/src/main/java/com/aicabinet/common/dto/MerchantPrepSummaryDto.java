@@ -19,5 +19,7 @@ public record MerchantPrepSummaryDto(
         int skuCount,
         int suggestUnits,
         int confirmUnits,
-        List<MerchantPrepSummaryItemDto> items
+        List<MerchantPrepSummaryItemDto> items,
+        /** 是否被单次窗口截断：true 表示上面的合计只是前 N 张单的，页面必须提示「还有更多」。 */
+        boolean truncated
 ) {}

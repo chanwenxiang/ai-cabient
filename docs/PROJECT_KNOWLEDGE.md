@@ -703,6 +703,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（审查 P2-1：备货单列表/汇总窗口不再静默截断，接口回 total + truncated）
+
+- ✅ **契约改形状（含 OpenAPI 重生成）**：`GET /api/v2/merchant/prep-orders` 从裸数组 `MerchantPrepOrderDto[]` 改为 `MerchantPrepOrderListDto{items,total,truncated}`（`total` 用独立 `selectCount`，不受窗口影响；列表取 `limit 201` 判截断后裁回 200）。`GET .../prep-orders/summary` 的 `MerchantPrepSummaryDto` 末位加 `truncated`。原实现把「最近 200 张」当全集，页面既不知道被截断、汇总的合计还会**少算**。前端 `merchantApi.prepOrders` 改取信封，`prep-list` 四状态任一时提示「超过单页 200 张，只显示最近的部分」，`prep-summary` 用警示色写明「合计与清单只统计了最近的部分（会比实际少）」。
+- ✅ **单测**：`MerchantPrepOrderServiceTest` 补两例（201 张 → `items=200 / total=201 / truncated=true`；汇总 201 张 → `orderCount=200` 且 `truncated=true`），现 20 例全绿。
+- ✅ **OpenAPI 重生成按配方实跑**：`mvn -pl services/trade-service -am package -DskipTests` → 起 jar（dev PG 15433 / Redis 6379 `devredis`，端口 18089 避开共享容器）→ 抓 `/v3/api-docs` → `OPENAPI_FILE=.tmp/live-openapi.json pnpm gen:api-types`；`git diff` 只有预期 3 处（`ApiResponseListMerchantPrepOrderDto` → `ApiResponseMerchantPrepOrderListDto`、新增 `MerchantPrepOrderListDto`、`MerchantPrepSummaryDto.truncated`），无他人形状混入。`check:openapi-regen-required` / `check:openapi-types`（结构档）绿。
+- 🔴 **门禁抓到的两处真问题（都在提交前修掉）**：①`check:mp-css-dead-fallback` 判红新增的 `var(--color-warning, var(--warning, #b45309))`——令牌已全局声明时兜底恒不生效，改为裸 `var(--color-warning)`；②`check:java-n-plus-one` 命中 `ScheduledTaskStaleMonitor:281`，是 `b6acd065` 往同一文件插两行后**豁免行号漂移**（279→281，lessons #550 同型复现），同步更新白名单；③`check:composed-literal-roundtrip` 要求锁定校验里 `String.join("、", offShelf)` 进登记表（`DISPLAY_ONLY`，报错回显无解析读侧）。
+- ✅ **验证**：trade-service `MerchantPrepOrderServiceTest` 20/20；merchant-mp `type-check` 绿 + 41 文件 317 例全绿；prettier 全绿；聚合链 part1 唯二红为并行会话未跟踪的 `docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md`（`check:ledger-evidence`）与随后 `git add` 即消的 `check:untracked-sources`，part2 全绿。**后端未部署**，页面截断提示与 `total` 需部署 trade-service 后在模拟器实测。
+
 ### 2026-12-15（近两日提交审查落地：备货单终态 P1 + 静默截断/校验缺口/扫集轮转 P2 第一批）
 
 - ✅ **P1 备货单补终态（V568）**：原状态机只有 DRAFT/LOCKED/CANCELLED，补货任务完成后单据既撤不掉（`cancel()` 走 `cancelEmptyTask`，对 COMPLETED 任务 409）也关不掉，而 `summary()` 只认「未撤销」⇒ 拣货清单把历史备完的量永久累加（备 10 支再备 10 支 = 清单 20 支）。现按「锁定才建任务」的对偶补齐：`ReplenishmentService.finishCompletedTaskSideEffects` 里按 `task_id` CAS 回写 `COMPLETED`（只从 LOCKED 出发，失败只 WARN 不阻断完成，重入完成会再试），`cancel/lock/save` 对 COMPLETED 一律 409；汇总口径不变（DRAFT+LOCKED 天然只剩未备完）。前端「已生成」加「已备货（N）」折叠区与状态 chip（成功色），详情页给出「已备货完成，不能再编辑或撤销」。**存量**：迁移内按 `replenishment_task.status='COMPLETED'` 回填，未关联/未完成的 LOCKED 保持原状。踩坑见 lessons #550（门禁豁免是行号粒度）。

@@ -951,9 +951,9 @@ export const merchantApi = {
         ? `${MerchantEndpoints.replenishmentPrepPreview}?includeZero=true`
         : MerchantEndpoints.replenishmentPrepPreview
     ),
-  /** 备货单列表（CB-104）：status=DRAFT 待锁定 / LOCKED 已锁定 */
+  /** 备货单列表（CB-104）：status=DRAFT 待锁定 / LOCKED 已锁定；返回信封带 total/truncated */
   prepOrders: (status?: string) =>
-    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDto[]>(
+    request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderListDto>(
       status ? MerchantEndpoints.prepOrdersByStatus(status) : MerchantEndpoints.prepOrders
     ),
   /** 一键生成（按柜）：同柜已有 DRAFT 时幂等返回原单 */

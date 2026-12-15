@@ -13,6 +13,10 @@
         <view class="card head-card">
           <text class="head-title">跨单按商品汇总</text>
           <text class="meta">未撤销的备货单（含待锁定与已锁定）</text>
+          <!-- 🔴 2026-12-15 审查 P2-1：汇总被 200 张窗口截断时合计是**少算的**，必须讲明白 -->
+          <text v-if="summary?.truncated" class="meta meta-warn"
+            >备货单超过单页 200 张，上面的合计与下方清单只统计了最近的部分（会比实际少）</text
+          >
           <view class="kpi-row">
             <view class="kpi">
               <text class="kpi-label">备货单</text>
@@ -382,6 +386,10 @@ async function exportImages() {
 .meta {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
+}
+/* 截断提示：合计少算属于必须看见的信息，用警示色区别于普通说明 */
+.meta-warn {
+  color: var(--color-warning);
 }
 .kpi-row {
   display: flex;

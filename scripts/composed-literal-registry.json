@@ -252,6 +252,14 @@
       "why": "仅展示文案：微信订阅消息模板参数（thing2），sha256 去重不解析，全仓无空格 split 读侧"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPrepOrderService.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "仅展示文案：锁定前拦「已下架商品」时 String.join(\"、\", offShelf) 拼 400 报错回显，全仓无「、」解析读侧，无写读往返"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPortalService.java",
       "sep": ",",
       "kind": "writer",

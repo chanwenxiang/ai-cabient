@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
 import com.aicabinet.common.dto.MerchantPrepOrderDto;
+import com.aicabinet.common.dto.MerchantPrepOrderListDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
@@ -56,6 +57,8 @@ public class MerchantPrepOrderService {
     /** 锁定生成任务时的幂等键前缀：同一张备货单重复点锁定只回放同一任务 */
     private static final String LOCK_REQUEST_PREFIX = "PREPORDER-";
     private static final int MAX_CONFIRM_QTY = 1000;
+    /** 列表/汇总单次窗口：超出即 truncated=true（2026-12-15 审查 P2-1，不再静默截断）。 */
+    private static final int LIST_WINDOW = 200;
 
     private final PermissionService permissionService;
     private final MerchantPortalGuard merchantPortalGuard;
@@ -169,7 +172,7 @@ public class MerchantPrepOrderService {
 
     /** 列表：status 为空时返回全部（前端用 DRAFT / LOCKED 分两个页签） */
     @Transactional(readOnly = true)
-    public List<MerchantPrepOrderDto> list(Long userId, String status) {
+    public MerchantPrepOrderListDto list(Long userId, String status) {
         permissionService.requirePermission(userId, PERM_VIEW);
         merchantPortalGuard.requireAccess(userId);
         // 🔴 2026-12-15 审查修复：范围必须下推到 SQL。原先「先取全局最新 200 条再在内存里按
@@ -178,17 +181,27 @@ public class MerchantPrepOrderService {
         // （同时避免生成 IN () 空列表语法）。
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(userId, null);
         if (deviceIds != null && deviceIds.isEmpty()) {
-            return List.of();
+            return new MerchantPrepOrderListDto(List.of(), 0, false);
         }
         String st = status == null ? "" : status.trim().toUpperCase();
+        // 2026-12-15 审查 P2-1：窗口诚实性进契约 —— total 单独 count（不受窗口影响），
+        // 取 limit+1 条判断是否被截断，truncated 交给页面显式提示。
+        long total = prepOrderMapper.selectCount(
+                Wrappers.<PrepOrder>lambdaQuery()
+                        .eq(!st.isEmpty(), PrepOrder::getStatus, st)
+                        .in(deviceIds != null, PrepOrder::getDeviceId, deviceIds));
         List<PrepOrder> orders = prepOrderMapper.selectList(
                 Wrappers.<PrepOrder>lambdaQuery()
                         .eq(!st.isEmpty(), PrepOrder::getStatus, st)
                         .in(deviceIds != null, PrepOrder::getDeviceId, deviceIds)
                         .orderByDesc(PrepOrder::getGeneratedAt)
-                        .last("limit 200"));
+                        .last("limit " + (LIST_WINDOW + 1)));
+        boolean truncated = orders.size() > LIST_WINDOW;
+        if (truncated) {
+            orders = orders.subList(0, LIST_WINDOW);
+        }
         if (orders.isEmpty()) {
-            return List.of();
+            return new MerchantPrepOrderListDto(List.of(), (int) Math.min(total, Integer.MAX_VALUE), false);
         }
         Map<String, DeviceInfo> devices = deviceRepository
                 .selectBatchIds(orders.stream().map(PrepOrder::getDeviceId).collect(Collectors.toSet()))
@@ -196,7 +209,7 @@ public class MerchantPrepOrderService {
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a));
         Map<Long, List<PrepOrderItem>> itemsByOrder = loadItems(
                 orders.stream().map(PrepOrder::getPrepOrderId).collect(Collectors.toSet()));
-        return orders.stream()
+        List<MerchantPrepOrderDto> items = orders.stream()
                 .map(o -> new MerchantPrepOrderDto(
                         o.getPrepOrderId(),
                         o.getDeviceId(),
@@ -215,6 +228,7 @@ public class MerchantPrepOrderService {
                         itemsByOrder.getOrDefault(o.getPrepOrderId(), List.of()).stream()
                                 .mapToInt(PrepOrderItem::getConfirmQty).sum()))
                 .toList();
+        return new MerchantPrepOrderListDto(items, (int) Math.min(total, Integer.MAX_VALUE), truncated);
     }
 
     /**
@@ -232,7 +246,7 @@ public class MerchantPrepOrderService {
         // 会把范围账号自己的单挤出窗口（跨 DRAFT+LOCKED 两状态，挤占更严重），页面汇总为空。
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(userId, null);
         if (deviceIds != null && deviceIds.isEmpty()) {
-            return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of());
+            return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of(), false);
         }
         List<PrepOrder> orders = prepOrderMapper.selectList(
                 Wrappers.<PrepOrder>lambdaQuery()
@@ -240,9 +254,14 @@ public class MerchantPrepOrderService {
                                 List.of(PrepOrder.STATUS_DRAFT, PrepOrder.STATUS_LOCKED))
                         .in(deviceIds != null, PrepOrder::getDeviceId, deviceIds)
                         .orderByDesc(PrepOrder::getGeneratedAt)
-                        .last("limit 200"));
+                        .last("limit " + (LIST_WINDOW + 1)));
+        // 2026-12-15 审查 P2-1：汇总一旦被窗口截断，页面上的合计就是**少算的**，必须显式告知。
+        boolean truncated = orders.size() > LIST_WINDOW;
+        if (truncated) {
+            orders = orders.subList(0, LIST_WINDOW);
+        }
         if (orders.isEmpty()) {
-            return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of());
+            return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of(), false);
         }
         Map<String, DeviceInfo> devices = deviceRepository
                 .selectBatchIds(orders.stream().map(PrepOrder::getDeviceId).collect(Collectors.toSet()))
@@ -306,7 +325,7 @@ public class MerchantPrepOrderService {
         rows.sort(Comparator.comparing(MerchantPrepSummaryItemDto::skuName));
         int deviceCount = (int) orders.stream().map(PrepOrder::getDeviceId).distinct().count();
         return new MerchantPrepSummaryDto(
-                orders.size(), deviceCount, rows.size(), suggestUnits, confirmUnits, rows);
+                orders.size(), deviceCount, rows.size(), suggestUnits, confirmUnits, rows, truncated);
     }
 
     @Transactional(readOnly = true)

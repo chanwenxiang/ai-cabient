@@ -526,9 +526,55 @@ class MerchantPrepOrderServiceTest {
     void list_whenScopeHasNoDevices_returnsEmptyWithoutQuerying() {
         when(merchantScopeService.pushdownDeviceIds(9L, null)).thenReturn(List.of());
 
-        List<MerchantPrepOrderDto> out = service.list(9L, null);
+        com.aicabinet.common.dto.MerchantPrepOrderListDto out = service.list(9L, null);
 
-        assertEquals(0, out.size());
+        assertEquals(0, out.items().size());
+        assertEquals(0, out.total());
+        assertFalse(out.truncated());
         verify(prepOrderMapper, never()).selectList(any());
+    }
+
+    /**
+     * 🔴 2026-12-15 审查 P2-1：窗口截断必须「说实话」。
+     *
+     * <p>口径：total 走独立 count（不受窗口影响），列表取 limit+1 条判截断，返回时裁回窗口大小。
+     * 原实现直接把 limit 200 的结果当全集，页面无从知道还有多少张单没显示。</p>
+     */
+    @Test
+    void list_whenMoreThanWindow_reportsTotalAndTruncated() {
+        when(merchantScopeService.pushdownDeviceIds(9L, null)).thenReturn(null);
+        when(prepOrderMapper.selectCount(any())).thenReturn(201L);
+        when(prepOrderMapper.selectList(any())).thenReturn(orders(201));
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+
+        com.aicabinet.common.dto.MerchantPrepOrderListDto out = service.list(9L, null);
+
+        assertEquals(200, out.items().size(), "窗口内最多 200 张");
+        assertEquals(201, out.total(), "total 是范围全量，不能被窗口截断");
+        assertEquals(true, out.truncated());
+    }
+
+    @Test
+    void summary_whenMoreThanWindow_marksTruncated() {
+        when(merchantScopeService.pushdownDeviceIds(9L, null)).thenReturn(null);
+        when(prepOrderMapper.selectList(any())).thenReturn(orders(201));
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+
+        MerchantPrepSummaryDto out = service.summary(9L);
+
+        assertEquals(200, out.orderCount(), "汇总只统计窗口内的单");
+        assertEquals(true, out.truncated(), "合计少算必须显式告知页面");
+    }
+
+    private List<PrepOrder> orders(int n) {
+        List<PrepOrder> out = new java.util.ArrayList<>();
+        for (int i = 1; i <= n; i++) {
+            PrepOrder o = new PrepOrder();
+            o.setPrepOrderId((long) i);
+            o.setDeviceId("EG-1");
+            o.setStatus(PrepOrder.STATUS_DRAFT);
+            out.add(o);
+        }
+        return out;
     }
 }

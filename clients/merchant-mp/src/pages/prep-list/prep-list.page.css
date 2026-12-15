@@ -29,6 +29,13 @@
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
+/* 窗口截断提示（P2-1）：接口单页 200 张，超出部分页面看不到，必须显式说明 */
+.window-tip {
+  display: block;
+  padding: 2rpx 6rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
 /* 已撤销折叠区：默认收起，只留一行标题（撤销后仍能回看，又不占主视图） */
 .cancelled-head {
   display: flex;

@@ -48,7 +48,7 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementServ
 services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1840
 services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2101
 services/trade-service/src/main/java/com/aicabinet/trade/service/RoutePlanningService.java:253
-services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java:279
+services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java:281
 services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:120
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:162
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:233

@@ -162,6 +162,10 @@
             >排序：{{ generatedSort === 'desc' ? '最新在前' : '最早在前' }} ⇅</view
           >
         </view>
+        <!-- 🔴 2026-12-15 审查 P2-1：接口单次窗口 200 张，超出部分不返回——必须显式告知，不能静默少单 -->
+        <text v-if="prepOrdersTruncated" class="window-tip"
+          >备货单超过单页 200 张，此处只显示最近的部分（更早的单请在后台查询）</text
+        >
         <!-- 备货单列表：DRAFT 待锁定可编辑，LOCKED 已锁定可去补货/撤销 -->
         <view v-for="o in visiblePrepOrders" :key="o.prepOrderId" class="card prep-order-card">
           <view
@@ -430,6 +434,8 @@ const prepOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
 /** 历史单分状态单取：混在一次「不带 status」的查询里会被其它状态挤出 200 条窗口 */
 const cancelledOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
 const completedOrders = ref<OpenApiMerchantPrepOrderDto[]>([]);
+/** 任一状态查询被 200 张窗口截断（接口 total/truncated）：页面要显式提示，不能当作「就这么多」 */
+const prepOrdersTruncated = ref(false);
 const pendingGroups = ref<PrepGroupView[]>([]);
 const generatedGroups = ref<OpenApiMerchantPrepGroupDto[]>([]);
 /** 最近备货任务（含已完成/已取消）：任务完成后不在「进行中」组里，靠它兜住「生成了在哪看」 */
@@ -598,15 +604,19 @@ async function loadPrepOrders() {
       merchantApi.prepOrders('CANCELLED'),
       merchantApi.prepOrders('COMPLETED')
     ]);
-    prepOrders.value = [...(draft || []), ...(locked || [])];
-    cancelledOrders.value = cancelled || [];
-    completedOrders.value = completed || [];
+    prepOrders.value = [...(draft?.items || []), ...(locked?.items || [])];
+    cancelledOrders.value = cancelled?.items || [];
+    completedOrders.value = completed?.items || [];
+    prepOrdersTruncated.value = Boolean(
+      draft?.truncated || locked?.truncated || cancelled?.truncated || completed?.truncated
+    );
   } catch (e) {
     // 🔴 2026-12-15 审查修复：失败不能静默置空——否则「加载失败」与「没有备货单」在
     // 「已生成」页签上长得一模一样（备货单锁定后会产生出库，商户会以为单据丢了）。
     prepOrders.value = [];
     cancelledOrders.value = [];
     completedOrders.value = [];
+    prepOrdersTruncated.value = false;
     showLongError(e, '备货单列表加载失败');
   }
 }
