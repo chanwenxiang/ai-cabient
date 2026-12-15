@@ -7734,6 +7734,10 @@
     {
       "commit": "36d614bf",
       "why": "第四轮复核修复（用户指出增量游标是死逻辑）：催缴 scanActionBand 的 lastDunningRun 存「本次运行时刻」而判据是 last.isBefore(to)，两档带整体在 12h/24h 之前 ⇒ 恒为 false、增量恒等于不增量，且与 BAND_MAX_ROWS 叠加后第 2001 张永久扫不到。改为每档一条 BandScanState(coveredUntil, resumeAfterOrderId)：完整扫完推进到 to，触顶只推进到最后一条已处理单的 (created_at, order_id) 并从断点续扫，断点滑出窗口则 WARN 明说漏催。属实测缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / 76cd2726 同型）；验证：UnpaidOrderConcurrencyTest 17 例绿（含两例新增：第二轮起点 == 上一轮 to、触顶断点续扫）、UnpaidDunningServiceTest 14 例 + RiskControlServiceUnpaidTest 6 例绿、check:java-n-plus-one 与 check:window-limit-honesty 绿"
+    },
+    {
+      "commit": "c97eccda",
+      "why": "第五轮复核修复（用户指出游标推进时机把催缴从「至少一次」改成「至多一次」）：游标在 scanActionBand 取数时就 put，而处理在调用方且单笔失败只 log.warn ⇒ 进到切片但没发出去的单（短信通道超时、建待办失败）本档永不再扫。改为扫集只读游标 + advanceDunningBand 在处理循环之后推进：无失败且未触顶才 coveredUntil=to；有失败且未触顶则不推进、下一轮整切片重扫；触顶仍推进到断点（否则尾部永远到不了），此时若有失败则 WARN 明说不重试。属实测缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / 36d614bf 同型）；验证：UnpaidOrderConcurrencyTest 18 例绿（新增「失败 ⇒ 游标不推进 + 3 单被重试 6 次」），check:window-limit-honesty 绿"
     }
   ]
 }
