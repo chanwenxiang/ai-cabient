@@ -115,12 +115,10 @@ public class MerchantPrepOrderService {
             return toDetail(existing);
         }
 
-        List<MerchantPrepPreviewGroupDto> preview =
-                merchantReplenishmentService.prepPreview(userId, true);
-        MerchantPrepPreviewGroupDto group = preview.stream()
-                .filter(g -> id.equals(g.deviceId()))
-                .findFirst()
-                .orElse(null);
+        // 2026-12-15 技术债：只在写事务里算目标柜（原实现调全量 prepPreview(userId,true)
+        // 遍历该商户所有 FIELD 柜机，每柜再查一次商品目录）。单柜结果与全量里筛出该柜完全一致。
+        MerchantPrepPreviewGroupDto group =
+                merchantReplenishmentService.prepPreviewForDevice(userId, id, true);
         List<MerchantPrepPreviewItemDto> rows = group == null || group.items() == null
                 ? List.of()
                 : group.items().stream()
@@ -370,6 +368,15 @@ public class MerchantPrepOrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "至少保留一种商品；这张单不备了请撤销备货单");
         }
+        // 2026-12-15 技术债：新增行原先在循环里逐条 skuCatalogMapper.selectById（N+1）；
+        // 改为先批量查一遍目录（空集合不查），循环内只做内存组装。
+        Set<String> newSkuIds = incoming.keySet().stream()
+                .filter(skuId -> !existing.containsKey(skuId))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<String, SkuCatalog> newCatalogBySku = newSkuIds.isEmpty()
+                ? new HashMap<>()
+                : skuCatalogMapper.selectBatchIds(newSkuIds).stream()
+                        .collect(Collectors.toMap(SkuCatalog::getSkuId, c -> c, (a, b) -> a, HashMap::new));
         for (Map.Entry<String, MerchantPrepOrderItemUpdate> e : incoming.entrySet()) {
             String skuId = e.getKey();
             MerchantPrepOrderItemUpdate u = e.getValue();
@@ -381,7 +388,7 @@ public class MerchantPrepOrderService {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "商品 " + skuId + " 不在该柜机的在售商品里");
                 }
-                item = newItem(order.getDeviceId(), skuId, invBySku.get(skuId));
+                item = newItem(skuId, invBySku.get(skuId), newCatalogBySku.get(skuId));
                 item.setPrepOrderId(prepOrderId);
                 item.setConfirmQty(clampQty(u.confirmQty() == null ? 1 : u.confirmQty()));
                 item.setChecked(Boolean.TRUE.equals(u.checked()));
@@ -579,8 +586,7 @@ public class MerchantPrepOrderService {
         merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.FIELD);
     }
 
-    private PrepOrderItem newItem(String deviceId, String skuId, DeviceSkuInventory inv) {
-        SkuCatalog catalog = skuCatalogMapper.selectById(skuId);
+    private PrepOrderItem newItem(String skuId, DeviceSkuInventory inv, SkuCatalog catalog) {
         PrepOrderItem item = new PrepOrderItem();
         item.setSkuId(skuId);
         item.setCurrentQty(inv == null ? 0 : inv.getQuantity());

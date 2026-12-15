@@ -138,47 +138,85 @@ public class MerchantReplenishmentService {
             } catch (ResponseStatusException ex) {
                 continue;
             }
-            if (!includeZero) {
-                suggestions = suggestions.stream()
-                        .filter(s -> s.suggestQty() > 0)
-                        .toList();
+            MerchantPrepPreviewGroupDto group =
+                    buildPreviewGroup(deviceId, suggestions, includeZero, latestTaskStatus.get(deviceId));
+            if (group != null) {
+                out.add(group);
             }
-            if (suggestions.isEmpty()) {
-                continue;
-            }
-            Map<String, SkuCatalog> catalogBySku = skuCatalogRepository.selectList(
-                    com.baomidou.mybatisplus.core.toolkit.Wrappers
-                            .<SkuCatalog>lambdaQuery()
-                            .in(SkuCatalog::getSkuId,
-                                    suggestions.stream().map(ReplenishmentSuggestDto::skuId).toList()))
-                    .stream()
-                    .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
-            List<MerchantPrepPreviewItemDto> items = suggestions.stream()
-                    .map(s -> {
-                        SkuCatalog catalog = catalogBySku.get(s.skuId());
-                        return new MerchantPrepPreviewItemDto(
-                                s.skuId(),
-                                catalog == null ? s.skuId() : catalog.getSkuName(),
-                                catalog == null ? null : catalog.getImageUrl(),
-                                catalog == null ? "支" : catalog.getUnit(),
-                                catalog == null ? 1 : Math.max(1, catalog.getPackQty()),
-                                s.currentQty(),
-                                s.capacity(),
-                                s.inTransitQty(),
-                                s.suggestQty());
-                    })
-                    .sorted(Comparator.comparingInt(MerchantPrepPreviewItemDto::suggestQty).reversed()
-                            .thenComparing(MerchantPrepPreviewItemDto::skuId))
-                    .toList();
-            DeviceInfo device = deviceRepository.findById(deviceId).orElse(null);
-            out.add(new MerchantPrepPreviewGroupDto(
-                    deviceId,
-                    device == null ? deviceId : device.getDeviceName(),
-                    latestTaskStatus.get(deviceId),
-                    items));
         }
         out.sort(Comparator.comparing(MerchantPrepPreviewGroupDto::deviceId));
         return out;
+    }
+
+    /**
+     * 单柜预览（2026-12-15 技术债）：{@code MerchantPrepOrderService.generate} 写事务里只需要
+     * 目标柜的建议量，原实现调全量 {@link #prepPreview(Long, boolean)} 会把该商户全部 FIELD
+     * 柜机逐个算一遍（每柜再查一次商品目录），既拉长写事务又做无用功。
+     *
+     * @return 该柜预览；柜内无必需行时返回 null
+     */
+    @Transactional(readOnly = true)
+    public MerchantPrepPreviewGroupDto prepPreviewForDevice(Long userId, String deviceId, boolean includeZero) {
+        permissionService.requirePermission(userId, MERCHANT_REPLENISHMENT_VIEW);
+        merchantPortalGuard.requireAccess(userId);
+        String id = deviceId == null ? "" : deviceId.trim();
+        if (id.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备 ID 不能为空");
+        }
+        merchantFeaturePackService.requireDevicePack(userId, id, MerchantFeaturePacks.FIELD);
+        List<ReplenishmentSuggestDto> suggestions;
+        try {
+            suggestions = warehouseService.prepRowsForDevice(id);
+        } catch (ResponseStatusException ex) {
+            return null;
+        }
+        // 订单生成不消费「最近任务状态」，不再多查一次任务表
+        return buildPreviewGroup(id, suggestions, includeZero, null);
+    }
+
+    private MerchantPrepPreviewGroupDto buildPreviewGroup(String deviceId,
+                                                          List<ReplenishmentSuggestDto> suggestionsRaw,
+                                                          boolean includeZero,
+                                                          String lastTaskStatus) {
+        List<ReplenishmentSuggestDto> suggestions = suggestionsRaw;
+        if (!includeZero) {
+            suggestions = suggestions.stream()
+                    .filter(s -> s.suggestQty() > 0)
+                    .toList();
+        }
+        if (suggestions.isEmpty()) {
+            return null;
+        }
+        Map<String, SkuCatalog> catalogBySku = skuCatalogRepository.selectList(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers
+                        .<SkuCatalog>lambdaQuery()
+                        .in(SkuCatalog::getSkuId,
+                                suggestions.stream().map(ReplenishmentSuggestDto::skuId).toList()))
+                .stream()
+                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
+        List<MerchantPrepPreviewItemDto> items = suggestions.stream()
+                .map(s -> {
+                    SkuCatalog catalog = catalogBySku.get(s.skuId());
+                    return new MerchantPrepPreviewItemDto(
+                            s.skuId(),
+                            catalog == null ? s.skuId() : catalog.getSkuName(),
+                            catalog == null ? null : catalog.getImageUrl(),
+                            catalog == null ? "支" : catalog.getUnit(),
+                            catalog == null ? 1 : Math.max(1, catalog.getPackQty()),
+                            s.currentQty(),
+                            s.capacity(),
+                            s.inTransitQty(),
+                            s.suggestQty());
+                })
+                .sorted(Comparator.comparingInt(MerchantPrepPreviewItemDto::suggestQty).reversed()
+                        .thenComparing(MerchantPrepPreviewItemDto::skuId))
+                .toList();
+        DeviceInfo device = deviceRepository.findById(deviceId).orElse(null);
+        return new MerchantPrepPreviewGroupDto(
+                deviceId,
+                device == null ? deviceId : device.getDeviceName(),
+                lastTaskStatus,
+                items);
     }
 
     /** 补货员今日运营执行情况：分配给本人的任务完成统计（对标友智慧「运营执行情况」）。 */

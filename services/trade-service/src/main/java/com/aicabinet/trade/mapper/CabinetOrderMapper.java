@@ -308,22 +308,35 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     /**
-     * 轮转游标扫集：按 order_id 升序取「游标之后」的 limit 条。
+     * 超时关单扫集（V574）：从超期 PENDING 单中按持久化轮转顺序取一批。
      *
-     * <p>用于无法用时间窗口收窄的扫集（超时关单要看到全部超期单）：按 order_id 轮转 + 队尾回绕，
-     * 保证每条单都能被扫到，判据与 {@code SplitReversalReplayScheduler#scanRotating} 一致。
-     * 催缴两档窗口不要用它——窗口本身有界时，跨轮轮转反而会漏掉窄带（见
-     * {@link #findPendingForSmsDunning}）。
+     * <p>为什么不能固定取「最旧 N 条」：欠款单自 2026-12-07 起挂账不关单、永久 PENDING，
+     * 会占满结果集前排；累计到 500 条后更新的超期单每轮都扫不到，任务仍记 SUCCESS（MA-629 同型）。
+     * 为什么不用进程内游标：重启即回到队首，队头仍被挂账单/失败单占满时要重扫很久才轮到。
+     * 现按 {@code COALESCE(cancel_attempt_at, created_at)} 升序：从未尝试的按创建时间最旧优先，
+     * 尝试过的行（每轮取批后批量写 {@code cancel_attempt_at=now}）排到队尾按上次尝试时刻轮转
+     * ⇒ 进度落库、重启/多实例共享、无队首饿死。
      */
-    default List<CabinetOrder> findByStatusAndCreatedAtBeforeAfterOrderId(
-            String status, Instant cutoff, String afterOrderId, int limit) {
+    default List<CabinetOrder> findExpiredPendingForCancel(Instant cutoff, int limit) {
         int lim = Math.max(1, Math.min(limit, 1000));
         return selectList(Wrappers.<CabinetOrder>lambdaQuery()
-                .eq(CabinetOrder::getStatus, status)
+                .eq(CabinetOrder::getStatus, "PENDING")
                 .lt(CabinetOrder::getCreatedAt, cutoff)
-                .gt(afterOrderId != null && !afterOrderId.isBlank(), CabinetOrder::getOrderId, afterOrderId)
-                .orderByAsc(CabinetOrder::getOrderId)
-                .last("LIMIT " + lim));
+                .last("ORDER BY COALESCE(cancel_attempt_at, created_at) ASC, order_id ASC LIMIT " + lim));
+    }
+
+    /**
+     * 记录本轮已尝试的超时关单候选（V574）：只碰 {@code cancel_attempt_at}，不动 status/updated_at。
+     * 空集合直接返回 0（避免生成非法 {@code IN ()}）。
+     */
+    default int markCancelAttemptBatch(Collection<String> orderIds, Instant at) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return 0;
+        }
+        return update(null, Wrappers.<CabinetOrder>lambdaUpdate()
+                .in(CabinetOrder::getOrderId, orderIds)
+                .eq(CabinetOrder::getStatus, "PENDING")
+                .set(CabinetOrder::getCancelAttemptAt, at));
     }
 
     /**

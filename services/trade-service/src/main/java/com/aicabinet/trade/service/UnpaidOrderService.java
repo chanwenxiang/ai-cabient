@@ -78,13 +78,6 @@ public class UnpaidOrderService {
     private final com.aicabinet.trade.mapper.PayScoreOrderMapper payScoreOrderMapper;
     private final UnpaidDunningService unpaidDunningService;
     private final TransactionTemplate requiresNewTx;
-    /**
-     * 超时关单扫集的轮转游标（MA-629 同型）：挂账欠款单不关单、永久保持 PENDING，
-     * 固定「最旧 500 条」会被它们占满 ⇒ 更新的超期单永远扫不到。判据与
-     * {@code SplitReversalReplayScheduler#scanRotating} 一致：按 order_id 轮转 + 队尾回绕。
-     */
-    private final java.util.concurrent.atomic.AtomicReference<String> cancelRotationCursor =
-            new java.util.concurrent.atomic.AtomicReference<>();
 
     public UnpaidOrderService(CabinetOrderMapper orderRepository,
                               CabinetOrderLineMapper orderLineRepository,
@@ -337,7 +330,7 @@ public class UnpaidOrderService {
             return 0;
         }
         Instant cutoff = Instant.now().minus(hours, ChronoUnit.HOURS);
-        List<CabinetOrder> expired = scanCancelCandidatesRotating(cutoff);
+        List<CabinetOrder> expired = scanCancelCandidates(cutoff);
         boolean autoBlacklist = systemConfigService.getBoolean(SystemConfigService.UNPAID_AUTO_BLACKLIST, false);
         int n = 0;
         for (CabinetOrder order : expired) {
@@ -670,24 +663,21 @@ public class UnpaidOrderService {
     }
 
     /**
-     * 超时关单候选：按 order_id 轮转取数，队尾回绕。
+     * 超时关单候选（V574）：持久化轮转，不再用进程内游标。
      *
      * <p>为什么不能固定取「最旧 500 条」：欠款单（已取货且未收款）自 2026-12-07 起转挂账、
      * 不自动关单，永久保持 PENDING；它们会一直占住结果集前部，累计到 500 条后
      * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
+     * 为什么不用进程内 {@code AtomicReference} 游标：重启后回到队首，队头仍被占满时要重扫很久
+     * 才轮到。现由落库的 {@code cancel_attempt_at} 承载轮转进度：扫集按
+     * {@code COALESCE(cancel_attempt_at, created_at)} 升序，取批后立刻把本批写成本次尝试时刻
+     * （失败/挂账单因此排到队尾，下一轮轮转回来；成功单状态变 CANCELLED 自然退出）。
      */
-    private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {
-        String cursor = cancelRotationCursor.get();
-        List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
-                STATUS_PENDING, cutoff, cursor, 500);
-        if (rows.isEmpty() && cursor != null) {
-            // 游标已到队尾：回绕队首，前排挂账单下轮才会再被扫到
-            cancelRotationCursor.set(null);
-            rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
-                    STATUS_PENDING, cutoff, null, 500);
-        }
+    private List<CabinetOrder> scanCancelCandidates(Instant cutoff) {
+        List<CabinetOrder> rows = orderRepository.findExpiredPendingForCancel(cutoff, 500);
         if (!rows.isEmpty()) {
-            cancelRotationCursor.set(rows.get(rows.size() - 1).getOrderId());
+            orderRepository.markCancelAttemptBatch(
+                    rows.stream().map(CabinetOrder::getOrderId).toList(), Instant.now());
         }
         return rows;
     }

@@ -129,6 +129,11 @@
   `cabinet_order.dun_sms_at / call_todo_at`：查询带 `IS NULL`、动作成功才 CAS 打标（`WHERE 标记 IS NULL`）、
   失败不打标 ⇒ 至少一次；重启 / 多实例 / 窗口被重扫都不重复。带只有 1 小时，失败单滑出窗口前
   升级运营卡 `UNPAID_DUNNING_ACTION_FAILED`，避免「日志没人看 ⇒ 换个地方静默」。
+- 🔴 **2026-12-15（技术债收口，非竞品证据）**：对账「平台未提供账单」口径收紧——支付宝只认实测的
+  25 字节极简无账单页（≤128B 且去标签正文 == Error），网关 502/认证失败等 HTML/XML 仍 fail-closed；
+  微信交易账单 `STATEMENT_CREATING`（账单生成中）纳入同一「平台未提供账单」口径，与零交易日
+  `NO_STATEMENT_EXIST` 和普通错误分开。DEAD 兜底（V573 `dead_alerted_at`）与超时关单轮转（V574
+  `cancel_attempt_at`）同属工程可靠性决策，竞品无对应公开做法。
 
 ### CB-004 追缴升级路径：先催 → 降信用分 → 设备/平台级拉黑（不是全平台）
 

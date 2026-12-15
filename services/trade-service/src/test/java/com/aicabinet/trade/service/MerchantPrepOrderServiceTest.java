@@ -79,9 +79,10 @@ class MerchantPrepOrderServiceTest {
     void generate_whenNoDraft_insertsOrderAndItemsFromPreview() {
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         when(prepOrderMapper.selectList(any())).thenReturn(List.of());
-        when(merchantReplenishmentService.prepPreview(9L, true)).thenReturn(List.of(
+        // 2026-12-15 技术债：generate 只取单柜预览，不得再跑全量 prepPreview
+        when(merchantReplenishmentService.prepPreviewForDevice(9L, "EG-1", true)).thenReturn(
                 new MerchantPrepPreviewGroupDto("EG-1", "将邑测试机", null, List.of(
-                        new MerchantPrepPreviewItemDto("100013", "雪碧", null, "罐", 24, 2, 4, 0, 3)))));
+                        new MerchantPrepPreviewItemDto("100013", "雪碧", null, "罐", 24, 2, 4, 0, 3))));
         when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
         org.mockito.Mockito.doAnswer(inv -> {
             PrepOrder o = inv.getArgument(0);
@@ -99,6 +100,7 @@ class MerchantPrepOrderServiceTest {
         verify(prepOrderItemMapper, times(1)).insert(any(PrepOrderItem.class));
         verify(auditService).appendLog(eq(9L), eq("MERCHANT_PREP_ORDER_GENERATE"), anyString(),
                 eq("77"), anyString());
+        verify(merchantReplenishmentService, never()).prepPreview(any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test
@@ -117,6 +119,7 @@ class MerchantPrepOrderServiceTest {
         assertEquals(88L, out.prepOrderId());
         verify(prepOrderMapper, never()).insertDraftIfAbsent(any(PrepOrder.class));
         verify(merchantReplenishmentService, never()).prepPreview(any(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(merchantReplenishmentService, never()).prepPreviewForDevice(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     /**
@@ -135,9 +138,9 @@ class MerchantPrepOrderServiceTest {
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         // 第一次查不到待锁定单据；插入被并发方抢先（返回 0）；回读拿到对方落的那张
         when(prepOrderMapper.selectList(any())).thenReturn(List.of(), List.of(raced));
-        when(merchantReplenishmentService.prepPreview(9L, true)).thenReturn(List.of(
+        when(merchantReplenishmentService.prepPreviewForDevice(9L, "EG-1", true)).thenReturn(
                 new MerchantPrepPreviewGroupDto("EG-1", "将邑测试机", null, List.of(
-                        new MerchantPrepPreviewItemDto("100013", "雪碧", null, "罐", 24, 2, 4, 0, 3)))));
+                        new MerchantPrepPreviewItemDto("100013", "雪碧", null, "罐", 24, 2, 4, 0, 3))));
         when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
         when(prepOrderMapper.insertDraftIfAbsent(any(PrepOrder.class))).thenReturn(0);
         when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
@@ -202,12 +205,15 @@ class MerchantPrepOrderServiceTest {
         catalog.setSkuName("可乐");
         catalog.setUnit("罐");
         catalog.setPackQty(24);
-        when(skuCatalogMapper.selectById("100015")).thenReturn(catalog);
+        // 2026-12-15 技术债：新增行目录走一次批量查询，不再循环单查
+        when(skuCatalogMapper.selectBatchIds(any())).thenReturn(List.of(catalog));
         when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
 
         service.save(9L, 77L, new MerchantPrepOrderSaveRequest(List.of(
                 new MerchantPrepOrderItemUpdate("100015", 5, false))));
 
+        verify(skuCatalogMapper, times(1)).selectBatchIds(any());
+        verify(skuCatalogMapper, never()).selectById(any());
         ArgumentCaptor<PrepOrderItem> captor = ArgumentCaptor.forClass(PrepOrderItem.class);
         verify(prepOrderItemMapper).insert(captor.capture());
         PrepOrderItem inserted = captor.getValue();

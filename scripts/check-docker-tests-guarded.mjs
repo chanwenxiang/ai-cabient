@@ -94,6 +94,13 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/CancelRotationSqlIT.java',
+    {
+      job: 'integration',
+      why: 'V574 欠款单超时关单持久化轮转真库实证（2026-12-15 技术债）：failsafe 跑（*IT.java）；真 PG 钉「未尝试按 created_at 最旧优先 / 打标后按 COALESCE(cancel_attempt_at, created_at) 排到队尾 / 打标不刷新 updated_at」——单测里 mapper 被 mock，排序与批量更新 SQL 从未被数据库执行'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/MerchantBillRefundDaySqlIT.java',
     {
       job: 'integration',

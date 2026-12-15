@@ -32,4 +32,7 @@ public class NotificationDispatchOutbox {
     private Instant updatedAt;
 
     private Instant sentAt;
+
+    /** DEAD 上报运营卡的时刻（V573）：上报成功才 CAS 写；NULL=尚未提醒。 */
+    private Instant deadAlertedAt;
 }

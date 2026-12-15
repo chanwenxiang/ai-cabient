@@ -36,19 +36,33 @@ public interface NotificationDispatchOutboxMapper {
     NotificationDispatchOutbox findByKey(@Param("key") String key);
 
     /**
-     * DEAD 兜底扫描（2026-12-14）：取「最近死亡」的行交给运营待办。
+     * DEAD 兜底扫描（V573）：取「尚未上报运营卡」的 DEAD 行交给运营待办。
      *
-     * <p>{@code markDead} 写 DEAD 时同时刷新 {@code updated_at}，故「updated_at &gt;= since」
-     * 等价于「本窗口内新死的」。用显式 SQL 而非 LambdaQueryWrapper：后者要 MyBatis-Plus 的
+     * <p>替换原「15 分钟内新死」时间窗口（{@code findDeadSince}）：窗口依赖调度按点跑，
+     * 一轮被阻塞/重启超过 15 分钟就会永久漏报；改成 {@code dead_alerted_at IS NULL} 后
+     * 是否提醒由持久化标记决定，上报成功才 CAS 打标（见 {@link #markDeadAlerted}），
+     * 失败不打标 ⇒ 下一轮重扫重试。用显式 SQL 而非 LambdaQueryWrapper：后者要 MyBatis-Plus 的
      * lambda 缓存，纯单测（mapper 被 mock、实体未注册）会抛「can not find lambda cache」。
      */
     @Select("""
             SELECT * FROM notification_dispatch_outbox
-            WHERE status = 'DEAD' AND updated_at >= #{since}
-            ORDER BY updated_at DESC, id
+            WHERE status = 'DEAD' AND dead_alerted_at IS NULL
+            ORDER BY id
             LIMIT 200
             """)
-    List<NotificationDispatchOutbox> findDeadSince(@Param("since") Instant since);
+    List<NotificationDispatchOutbox> findUnalertedDead();
+
+    /**
+     * DEAD 已上报打标（V573）：只在该行尚未打标时写，0 行 = 别的实例已打标（幂等）。
+     *
+     * <p>不动 {@code status / updated_at}：这是运维提醒元数据，不是投递状态变更。
+     */
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET dead_alerted_at = NOW()
+            WHERE id = #{id} AND dead_alerted_at IS NULL
+            """)
+    int markDeadAlerted(@Param("id") Long id);
 
     @Update("""
             UPDATE notification_dispatch_outbox

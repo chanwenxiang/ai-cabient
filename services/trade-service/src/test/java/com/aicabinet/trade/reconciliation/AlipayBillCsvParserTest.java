@@ -140,6 +140,20 @@ class AlipayBillCsvParserTest {
         assertTrue(ex instanceof IllegalStateException, "仍属 fail-closed，既有契约断言不变");
     }
 
+    /** 网关错误页（HTML 但不是平台无账单极简页）必须 fail-closed，不能被当成零交易日。 */
+    @Test
+    void parseDownloadedBytes_gatewayErrorPage_staysParseFailure() {
+        byte[] body = ("<html><head><title>502 Bad Gateway</title></head>"
+                + "<body><h1>502 Bad Gateway</h1><p>nginx/1.24.0</p></body></html>")
+                .getBytes(StandardCharsets.UTF_8);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(body, LocalDate.of(2024, 1, 15)));
+
+        assertFalse(ex instanceof PlatformBillNotProvidedException,
+                "网关错误页不是平台无账单，必须 fail-closed 让对账落 FAILED");
+    }
+
     /** 普通 CSV 认不出表头（格式变更/损坏）仍是解析失败，不能算「平台未提供账单」。 */
     @Test
     void parseDownloadedBytes_plainCsvNoHeader_staysParseFailure() {

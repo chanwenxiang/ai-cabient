@@ -73,7 +73,7 @@ class NotificationDispatchOutboxDeadAlertTest {
     void deadRow_isReportedAsOpsException() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(0);
-        when(outboxRepository.findDeadSince(any(Instant.class)))
+        when(outboxRepository.findUnalertedDead())
                 .thenReturn(List.of(deadRow(25L, 20L, "unpaid_order_dunning", "ORDER",
                         "1796702067410215761351")));
 
@@ -93,6 +93,8 @@ class NotificationDispatchOutboxDeadAlertTest {
                 anyString(), detail.capture());
         assertTrue(detail.getValue().contains("1796702067410215761351"),
                 "订单号要进 detail，运营才能定位到具体欠款单");
+        // V573：上报成功才 CAS 打标，下一轮不再重复处理
+        verify(outboxRepository).markDeadAlerted(25L);
     }
 
     /** 任务摘要要让看板看得见「转了几条」，否则 DEAD 依然对运营不可见。 */
@@ -101,7 +103,7 @@ class NotificationDispatchOutboxDeadAlertTest {
     void deadReported_isReflectedInTaskSummary() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(0);
-        when(outboxRepository.findDeadSince(any(Instant.class)))
+        when(outboxRepository.findUnalertedDead())
                 .thenReturn(List.of(deadRow(25L, 20L, "unpaid_order_dunning", "ORDER", "O-1")));
 
         scheduler.retry();
@@ -118,7 +120,7 @@ class NotificationDispatchOutboxDeadAlertTest {
     void noNewlyDead_reportsNothing() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(0);
-        when(outboxRepository.findDeadSince(any(Instant.class))).thenReturn(List.of());
+        when(outboxRepository.findUnalertedDead()).thenReturn(List.of());
 
         scheduler.retry();
 
@@ -137,7 +139,7 @@ class NotificationDispatchOutboxDeadAlertTest {
         broken.setStatus("DEAD");
         broken.setRetryCount(9);
         broken.setPayloadJson("{not-json");
-        when(outboxRepository.findDeadSince(any(Instant.class))).thenReturn(List.of(broken));
+        when(outboxRepository.findUnalertedDead()).thenReturn(List.of(broken));
 
         scheduler.retry();
 
@@ -155,7 +157,7 @@ class NotificationDispatchOutboxDeadAlertTest {
     void reportFailure_isIsolatedPerRow() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(0);
-        when(outboxRepository.findDeadSince(any(Instant.class)))
+        when(outboxRepository.findUnalertedDead())
                 .thenReturn(List.of(
                         deadRow(25L, 20L, "unpaid_order_dunning", "ORDER", "O-1"),
                         deadRow(26L, 21L, "refund_success", "REFUND", "O-2")));
@@ -167,8 +169,30 @@ class NotificationDispatchOutboxDeadAlertTest {
 
         verify(opsExceptionService).report(anyString(), anyString(), any(), eq("notification-outbox:26"),
                 anyString(), anyString());
+        // V573：失败单不打标 ⇒ 下一轮重扫重试（至少一次）；成功单打标
+        verify(outboxRepository, never()).markDeadAlerted(25L);
+        verify(outboxRepository).markDeadAlerted(26L);
         // 上报失败只是漏一条待办，不应把整个调度任务判 FAILED（否则看板又变成另一种假红）
         verify(taskService).finish(eq(TASK_KEY), eq("SUCCESS"), anyString(), anyLong());
+    }
+
+    /** V573：上报成功但 CAS 打标本身异常（DB 抖动）时，不应把已报出的条数回滚或让任务判 FAILED。 */
+    @Test
+    @DisplayName("打标失败 ⇒ 仍记已报条数，任务保持 SUCCESS（下轮重报由 OPEN 卡去重）")
+    void markAlertedFailure_keepsTaskSuccessAndReportedCount() {
+        when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
+        when(outboxService.dispatchDue()).thenReturn(0);
+        when(outboxRepository.findUnalertedDead())
+                .thenReturn(List.of(deadRow(25L, 20L, "unpaid_order_dunning", "ORDER", "O-1")));
+        doThrow(new IllegalStateException("db down")).when(outboxRepository).markDeadAlerted(25L);
+
+        scheduler.retry();
+
+        verify(opsExceptionService).report(eq("NOTIFICATION_DEAD"), eq("HIGH"), any(),
+                eq("notification-outbox:25"), anyString(), anyString());
+        ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
+        verify(taskService).finish(eq(TASK_KEY), eq("SUCCESS"), summary.capture(), anyLong());
+        assertTrue(summary.getValue().contains("DEAD 转运营待办 1 条"), "摘要实际=" + summary.getValue());
     }
 
     /** 扫描查询本身失败：任务仍按「无待办」成功收口，但不能静默——留 WARN 且不抛。 */
@@ -177,7 +201,7 @@ class NotificationDispatchOutboxDeadAlertTest {
     void sweepQueryFailure_doesNotFailTask() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(3);
-        when(outboxRepository.findDeadSince(any(Instant.class)))
+        when(outboxRepository.findUnalertedDead())
                 .thenThrow(new IllegalStateException("connection reset"));
 
         scheduler.retry();
@@ -195,7 +219,7 @@ class NotificationDispatchOutboxDeadAlertTest {
     void repeatedScan_usesSameDedupScope() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(0);
-        when(outboxRepository.findDeadSince(any(Instant.class)))
+        when(outboxRepository.findUnalertedDead())
                 .thenReturn(List.of(deadRow(25L, 20L, "unpaid_order_dunning", "ORDER", "O-1")));
 
         scheduler.retry();

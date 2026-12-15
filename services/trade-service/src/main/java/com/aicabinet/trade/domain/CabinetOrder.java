@@ -98,6 +98,9 @@ public class CabinetOrder {
     /** 人工电话催收待办已创建时刻（V572）：建卡成功才写；NULL=未处理。 */
     private Instant callTodoAt;
 
+    /** 超时关单扫集的轮转尝试时刻（V574）：每轮取批后批量写；NULL=尚未尝试。 */
+    private Instant cancelAttemptAt;
+
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private Instant updatedAt;
 

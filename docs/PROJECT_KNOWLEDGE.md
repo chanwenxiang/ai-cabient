@@ -703,6 +703,34 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（技术债收口：对账两处 P3 + DEAD 兜底标记列 V573 + 备货预览/N+1 + 超时关单持久化轮转 V574）
+
+- ✅ **对账两处 P3**：`AlipayBillCsvParser` 只把实测的极简无账单页（≤128 字节且去标签正文 == Error）判
+  `PlatformBillNotProvidedException`，网关 502 / 认证失败等 HTML/XML 改回普通 `IllegalStateException`
+  fail-closed（原先一律当「平台未提供账单」会假绿）；`WeChatPlatformBillProvider` 把交易账单
+  `STATEMENT_CREATING`（生成中，非零交易日）纳入同一「平台未提供账单」口径，避免生成中落假红 FAILED。
+  两侧补反向单测。
+- ✅ **V573 DEAD 兜底标记列**：`notification_dispatch_outbox` 加 `dead_alerted_at`；
+  `findDeadSince`（15 分钟窗口）退役为 `findUnalertedDead`（`status='DEAD' AND dead_alerted_at IS NULL`），
+  运营卡上报成功才 CAS `markDeadAlerted`（0 行=别的实例已打标），上报失败不打标 ⇒ 下一轮重试；
+  迁移回填历史 DEAD 行为已提醒（延续 12-14「历史 DEAD 不补卡」决策）。`window-limit-registry` why 同步。
+- ✅ **备货生成预览与 N+1**：`MerchantReplenishmentService.prepPreviewForDevice(userId, deviceId, includeZero)`
+  供 `MerchantPrepOrderService.generate` 在写事务内只算目标柜（不再全量 `prepPreview(userId,true)` 遍历全部
+  FIELD 柜机）；`save()` 新增行先一次 `selectBatchIds` 批量查商品目录，循环内不再逐条 `selectById`。
+  顺带把 `prepPreview` 循环里的 `deviceRepository.findById` 移出循环（`buildPreviewGroup`），
+  N+1 豁免行更新为 `MerchantReplenishmentService.java:520`（原两行 173/482 收敛）。
+- ✅ **V574 超时关单持久化轮转**：`cabinet_order` 加 `cancel_attempt_at`，欠款单超时关单扫集改用
+  `findExpiredPendingForCancel`（`ORDER BY COALESCE(cancel_attempt_at, created_at) ASC, order_id ASC LIMIT 500`）
+  + 取批后 `markCancelAttemptBatch` 批量写尝试时刻（只动本列，不改 status/updated_at），删掉进程内
+  `AtomicReference cancelRotationCursor`：未尝试按 created_at 最旧优先，挂账/失败单排到队尾按上次尝试时刻轮转，
+  重启/多实例共享进度。注：`PaymentService` 充值超时取消的轮转游标属并行会话在改文件，本批未动。
+- 🧪 **测试**：`AlipayBillCsvParserTest` / `PlatformBillProviderContractTest` / `NotificationDispatchOutboxDeadAlertTest`
+  补用例；`MerchantPrepOrderServiceTest` 断言只走单柜预览与批量目录查询；`UnpaidOrderConcurrencyTest` 改持久化
+  轮转断言；新增真库 IT `CancelRotationSqlIT`（已登记 `check-docker-tests-guarded`）钉「未尝试按 created_at
+  最旧优先 / 打标后按 COALESCE 排到队尾 / 打标不刷新 updated_at」。
+- 📌 **技术债状态**：上批列的 5 项（DEAD 标记列、对账两处 P3、generate 全量预览、save N+1、超时关单进程内游标）
+  本批已关闭；`PaymentService` 充值超时取消的游标改造随并行会话另行收口。
+
 ### 2026-12-15（第七轮落地：催缴幂等改落库标记列 V572，失败升级运营卡）
 
 - ✅ **V572 标记列**：`cabinet_order` 加 `dun_sms_at / call_todo_at`（可空 TIMESTAMPTZ，不建索引——V460 的

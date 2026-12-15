@@ -9,8 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @Service
@@ -18,15 +16,6 @@ public class NotificationDispatchOutboxScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatchOutboxScheduler.class);
     private static final String TASK_KEY = "notification-outbox-retry";
-
-    /**
-     * DEAD 兜底的报告窗口（分钟）：只把「刚刚死亡」的行报成运营待办。
-     *
-     * <p>为什么用时间窗口而不是「已报过」标记列：DEAD 是终态、只由 {@code markDead} 写入一次
-     * 且同时刷新 {@code updated_at}，所以「15 分钟内新死」= 本批新事件；运营关掉待办后不会被
-     * 下一轮重新点火。若将来需要严格的「一行一次」，应加 {@code dead_alerted_at} 列（要迁移）。
-     */
-    private static final int DEAD_ALERT_WINDOW_MINUTES = 15;
 
     private final NotificationDispatchOutboxService outboxService;
     private final ScheduledTaskService taskService;
@@ -80,8 +69,10 @@ public class NotificationDispatchOutboxScheduler {
      * DEAD，一笔 ¥3 催缴静默失败、无人知道。这不是偶发：只要用户无手机号就会重现，
      * 而按"两端都要上线"的口径这类用户只会变多。
      *
-     * <p>这里把「刚转 DEAD」的行落成运营异常卡点（{@code ops_exception}，异常台可见、带 SLA），
-     * 让催收/客服有人工入口。重复上报由 {@code OpsExceptionService} 按
+     * <p>这里把尚未提醒过的 DEAD 行落成运营异常卡点（{@code ops_exception}，异常台可见、带 SLA），
+     * 让催收/客服有人工入口。是否已提醒由持久化标记 {@code dead_alerted_at} 决定（V573）：
+     * 上报成功才 CAS 打标，失败不打标 ⇒ 下一轮重试（至少一次）；原先的 15 分钟时间窗口在调度
+     * 被阻塞或重启跨过窗口时会永久漏报。重复上报由 {@code OpsExceptionService} 按
      * {@code type:dedupScope} 的 OPEN 卡去重；本方法自身异常只记日志，不影响调度任务的成败判定。
      *
      * @return 本次新报出的条数
@@ -90,8 +81,7 @@ public class NotificationDispatchOutboxScheduler {
         int reported = 0;
         List<NotificationDispatchOutbox> dead;
         try {
-            Instant since = Instant.now().minus(DEAD_ALERT_WINDOW_MINUTES, ChronoUnit.MINUTES);
-            dead = outboxRepository.findDeadSince(since);
+            dead = outboxRepository.findUnalertedDead();
         } catch (Exception e) {
             log.warn("notification outbox DEAD sweep query failed", e);
             return 0;
@@ -117,6 +107,13 @@ public class NotificationDispatchOutboxScheduler {
                                 + "。外部渠道已不可达（常见：用户无手机号 / 未授权订阅消息），"
                                 + "本条内容用户**完全没收到**，请从运营台人工联系用户处置；"
                                 + "勿直接改行状态掩盖（重放前先确认渠道已可用）");
+                // 上报成功才打标（V573）：失败不打标 ⇒ 下一轮重扫重试（至少一次）；打标本身失败
+                // 只记日志，下一轮重报会被 ops_exception 的 OPEN 卡去重兜住
+                try {
+                    outboxRepository.markDeadAlerted(row.getId());
+                } catch (Exception markEx) {
+                    log.warn("notification outbox DEAD mark alerted failed id={}", row.getId(), markEx);
+                }
                 reported++;
             } catch (Exception e) {
                 log.warn("notification outbox DEAD report failed id={}", row.getId(), e);

@@ -113,6 +113,22 @@ class PlatformBillProviderContractTest {
         assertEquals(List.of(), provider.fetchDailyBill(DAY));
     }
 
+    /** STATEMENT_CREATING（账单生成中）不是零交易日：纳入「平台未提供账单」口径，不落假红 FAILED。 */
+    @Test
+    @DisplayName("契约④b WECHAT：STATEMENT_CREATING（账单生成中）⇒ PlatformBillNotProvidedException")
+    void wechatStatementCreating_throwsPlatformBillNotProvided() throws Exception {
+        WeChatPayV3Client client = mock(WeChatPayV3Client.class);
+        when(client.getWithStatus(anyString())).thenReturn(new WeChatPayV3Client.HttpResult(400,
+                MAPPER.readTree("{\"code\":\"STATEMENT_CREATING\",\"message\":\"请求的账单正在生成中\"}")));
+        WeChatPlatformBillProvider provider =
+                new WeChatPlatformBillProvider(configuredWeChat(), RECON, client);
+
+        PlatformBillNotProvidedException ex = assertThrows(PlatformBillNotProvidedException.class,
+                () -> provider.fetchDailyBill(DAY));
+
+        assertTrue(ex.getMessage().contains("STATEMENT_CREATING"));
+    }
+
     // ── 契约⑤：其它 4xx/5xx 必须 fail-closed，且异常消息带微信错误码（可诊断）。──
 
     @Test

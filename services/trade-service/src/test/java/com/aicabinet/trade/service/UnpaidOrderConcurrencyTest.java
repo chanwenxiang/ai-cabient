@@ -248,30 +248,26 @@ class UnpaidOrderConcurrencyTest {
     }
 
     /**
-     * 超时关单扫集必须轮转：队尾回绕后重新从队首取，保证挂账单占满前排时后面的超期单仍能被扫到。
+     * 2026-12-15 技术债（V574）：超时关单扫集靠落库的 cancel_attempt_at 持久化轮转
+     * （服务端不再持有进程内 AtomicReference 游标）——每轮取批后必须把本批打上尝试时刻，
+     * 否则挂账单/失败单会永久占住队头，后面的超期单扫不到。
      */
     @Test
-    void autoCancel_rotatesCursor_andWrapsAroundOnTail() {
+    void autoCancel_marksAttemptBatchForPersistentRotation() {
         when(systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48)).thenReturn(48);
         when(systemConfigService.getBoolean(anyString(), anyBoolean())).thenReturn(false);
         CabinetOrder oldest = new CabinetOrder();
         oldest.setOrderId("O-1");
         oldest.setStatus("PENDING");
         oldest.setCreatedAt(java.time.Instant.now().minus(72, java.time.temporal.ChronoUnit.HOURS));
-        // 第一轮（游标为空）扫到 O-1；第二轮回绕时队首再查一次返回空
-        when(orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500)))
-                .thenReturn(List.of(oldest), List.of());
-        when(orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), eq("O-1"), eq(500)))
-                .thenReturn(List.of());
+        when(orderRepository.findExpiredPendingForCancel(any(), eq(500)))
+                .thenReturn(List.of(oldest));
 
         service.autoCancelExpired();
-        verify(orderRepository).findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500));
-
         service.autoCancelExpired();
-        // 第二轮先按游标查（空）⇒ 回绕再从队首查
-        verify(orderRepository).findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), eq("O-1"), eq(500));
-        verify(orderRepository, times(2))
-                .findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500));
+
+        verify(orderRepository, times(2)).findExpiredPendingForCancel(any(), eq(500));
+        verify(orderRepository, times(2)).markCancelAttemptBatch(eq(List.of("O-1")), any());
         verify(orderRepository, never()).findByStatusAndCreatedAtBefore(anyString(), any(), anyInt());
     }
 

@@ -50,16 +50,43 @@ public final class AlipayBillCsvParser {
         if (data.length >= 2 && data[0] == 'P' && data[1] == 'K') {
             return parseZip(data, billDate);
         }
-        // 2026-12-15：HTML/XML 错误页 = 平台没给账单（零交易日/账单未生成），与「账单格式坏了」分开。
+        // 2026-12-15：平台没给账单（零交易日/账单未生成）与「账单格式坏了 / 网关错误页」分开。
         // 实测支付宝无账单时返回 25 字节 `<h1>Error</h1> <p>`；若按解析失败处理，零支付宝交易的
         // 日子会天天落 FAILED + 告警（每天 2 封），真问题被噪音埋掉。
+        // 🔴 2026-12-15 技术债收口：原实现把所有 HTML/XML 都判成「平台未提供账单」，
+        // 网关 502/认证失败等错误页也会被当成零交易日 EMPTY 静默放过（假绿）。现只认
+        // 支付宝实测的极简无账单页（短小 + 去标签后正文就是 Error）；其它 HTML/XML 仍 fail-closed。
         String text = new String(data, StandardCharsets.UTF_8);
-        if (looksLikeMarkup(text)) {
+        if (looksLikeAlipayNoBillPage(text, data.length)) {
             throw new PlatformBillNotProvidedException(
-                    "alipay bill download is markup (platform returned no bill) for date=" + billDate
+                    "alipay bill download is platform no-bill page for date=" + billDate
                             + " bytes=" + data.length, preview(text));
         }
+        if (looksLikeMarkup(text)) {
+            throw new IllegalStateException("alipay bill download is markup (gateway error page / not a bill): date="
+                    + billDate + " bytes=" + data.length + " preview=" + preview(text));
+        }
         return parseCsvBytes(data, billDate);
+    }
+
+    /** 支付宝「当日无账单」实测响应：25 字节极简页，去标签后正文只有 Error。 */
+    private static final int MAX_NO_BILL_PAGE_BYTES = 128;
+
+    /**
+     * 是否支付宝「平台未提供账单」的极简页。
+     *
+     * <p>判据刻意收紧（只看字节上限 + 可见正文 == error）：网关/代理错误页（502 Bad Gateway、
+     * nginx、认证失败页等）同样是 HTML，但内容更长或正文不是 Error，必须落回
+     * {@link IllegalStateException} 由对账服务记 FAILED 并告警，不能被当成零交易日。</p>
+     */
+    private static boolean looksLikeAlipayNoBillPage(String text, int byteLength) {
+        if (!looksLikeMarkup(text) || byteLength > MAX_NO_BILL_PAGE_BYTES) {
+            return false;
+        }
+        String visible = text.replaceAll("<[^>]*>", " ")
+                .replace("&nbsp;", " ")
+                .trim();
+        return visible.equalsIgnoreCase("error");
     }
 
     /** 下载到的内容是否像 HTML/XML（错误页、网关提示页），而不是账单 CSV。 */

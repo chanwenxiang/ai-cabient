@@ -63,6 +63,17 @@ public class WeChatPlatformBillProvider implements PlatformBillProvider {
             log.info("wechat v3 trade bill no statement date={} status={}", date, result.status());
             return List.of();
         }
+        // 🔴 2026-12-15 技术债收口：STATEMENT_CREATING = 账单还在生成（不是零交易日），
+        // 与支付宝「平台未提供账单」同口径 —— 抛 PlatformBillNotProvidedException 让
+        // ReconciliationService 按「平台侧无数据」处理（台账也空 ⇒ EMPTY 不告警；台账有交易
+        // ⇒ 自然算出差额落 MISMATCH 并告警），不再当普通非 2xx 落 FAILED 发假红。
+        if ("STATEMENT_CREATING".equals(code)) {
+            log.info("wechat v3 trade bill creating date={} status={} code={}", date, result.status(), code);
+            throw new PlatformBillNotProvidedException(
+                    "wechat v3 trade bill creating (platform bill not provided yet): status=" + result.status()
+                            + " code=" + code + " message=" + resp.path("message").asText(""),
+                    resp.toString());
+        }
         if (!result.is2xx()) {
             throw new IllegalStateException("wechat v3 bill unavailable: status=" + result.status()
                     + " code=" + code + " message=" + resp.path("message").asText(""));
