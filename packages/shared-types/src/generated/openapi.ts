@@ -10677,6 +10677,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/prep-orders/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["summarizePrepOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/orgs": {
         parameters: {
             query?: never;
@@ -21183,6 +21199,42 @@ export interface components {
             suggestUnits?: number;
             /** Format: int32 */
             confirmUnits?: number;
+        };
+        ApiResponseMerchantPrepOrderSummaryDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantPrepOrderSummaryDto"];
+        };
+        MerchantPrepOrderSummaryDto: {
+            /** Format: int32 */
+            orderCount?: number;
+            /** Format: int32 */
+            deviceCount?: number;
+            /** Format: int32 */
+            skuCount?: number;
+            /** Format: int32 */
+            suggestUnits?: number;
+            /** Format: int32 */
+            confirmUnits?: number;
+            items?: components["schemas"]["MerchantPrepOrderSummaryItemDto"][];
+        };
+        MerchantPrepOrderSummaryItemDto: {
+            skuId?: string;
+            skuName?: string;
+            imageUrl?: string;
+            barcode?: string;
+            spec?: string;
+            unit?: string;
+            /** Format: int32 */
+            packQty?: number;
+            /** Format: int32 */
+            suggestQty?: number;
+            /** Format: int32 */
+            confirmQty?: number;
+            /** Format: int32 */
+            orderCount?: number;
+            deviceNames?: string[];
         };
         ApiResponseListMerchantOrgDto: {
             /** Format: int32 */
@@ -39870,6 +39922,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
+                };
+            };
+        };
+    };
+    summarizePrepOrders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantPrepOrderSummaryDto"];
                 };
             };
         };

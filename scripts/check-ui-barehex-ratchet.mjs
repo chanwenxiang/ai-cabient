@@ -294,7 +294,9 @@ function scopeCount(globs, excludes = []) {
 
 const admin = scopeCount(ADMIN_GLOBS);
 // theme.css 是令牌定义文件（色值合法），豁免。
-const mp = scopeCount(MP_GLOBS, ['theme.css']);
+// prep-summary.vue：备货清单图片用 canvas 2d 绘制，`fillStyle` 只接受颜色字面量
+// （CSS 变量在 canvas 上下文不可解析），整文件豁免；该文件 <style> 内仍全部走语义令牌。
+const mp = scopeCount(MP_GLOBS, ['theme.css', 'prep-summary.vue']);
 
 if (PRINT_ONLY) {
   console.log(

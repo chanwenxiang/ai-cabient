@@ -4,6 +4,7 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
 import com.aicabinet.common.dto.MerchantPrepOrderDto;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
+import com.aicabinet.common.dto.MerchantPrepOrderSummaryDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.MerchantPrepOrderService;
@@ -50,6 +51,16 @@ public class MerchantPrepOrderController {
             HttpServletRequest request,
             @RequestParam(name = "status", required = false) String status) {
         return ApiResponse.ok(prepOrderService.list(userId(request), status));
+    }
+
+    /**
+     * 跨单按商品汇总（CB-104「汇总」）：数据范围内全部未撤销单按 SKU 合并，供拣货与清单图片。
+     * 路径用字面量 `/summary`（精确匹配优先于 `/{prepOrderId}`），不会撞上按 id 取详情。
+     */
+    @RequiresPermissions("merchant:replenishment:view")
+    @GetMapping("/summary")
+    public ApiResponse<MerchantPrepOrderSummaryDto> summarizePrepOrders(HttpServletRequest request) {
+        return ApiResponse.ok(prepOrderService.summary(userId(request)));
     }
 
     @RequiresPermissions("merchant:replenishment:view")

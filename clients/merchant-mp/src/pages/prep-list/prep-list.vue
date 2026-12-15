@@ -150,6 +150,17 @@
 
       <!-- ── 已生成：备货单（CB-104，可改量/核对，锁定才生成补货任务）+ 最近补货任务 ── -->
       <block v-else>
+        <!-- 跨单按商品汇总 + 清单图片（CB-104「汇总 / 打印」）：只汇总未撤销的单 -->
+        <view v-if="hasActivePrepOrders" class="summary-bar">
+          <text class="summary-tip">按商品合并全部未撤销备货单</text>
+          <text
+            role="button"
+            class="tool-link"
+            aria-label="备货汇总与清单图片"
+            @click="goPrepSummary"
+            >汇总 / 清单图片</text
+          >
+        </view>
         <!-- 备货单列表：DRAFT 待锁定可编辑，LOCKED 已锁定可去补货/撤销 -->
         <view v-for="o in prepOrders" :key="o.prepOrderId" class="card prep-order-card">
           <view
@@ -468,6 +479,15 @@ function prepOrderStatusLabel(status?: string) {
   if (status === 'LOCKED') return '已锁定';
   if (status === 'CANCELLED') return '已撤销';
   return '待锁定';
+}
+
+/** 汇总入口：有未撤销的备货单才出现（撤销干净了就没有可汇总的） */
+const hasActivePrepOrders = computed(() =>
+  (prepOrders.value || []).some((o) => o.status !== 'CANCELLED')
+);
+
+function goPrepSummary() {
+  uni.navigateTo({ url: '/pages/prep-summary/prep-summary' });
 }
 
 function goPrepOrderDetail(order: OpenApiMerchantPrepOrderDto) {

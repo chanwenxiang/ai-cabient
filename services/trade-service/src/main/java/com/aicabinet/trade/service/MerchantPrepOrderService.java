@@ -5,6 +5,8 @@ import com.aicabinet.common.dto.MerchantPrepOrderDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
+import com.aicabinet.common.dto.MerchantPrepOrderSummaryDto;
+import com.aicabinet.common.dto.MerchantPrepOrderSummaryItemDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewItemDto;
 import com.aicabinet.common.dto.MerchantSelfReplenishLine;
@@ -206,6 +208,94 @@ public class MerchantPrepOrderService {
                         itemsByOrder.getOrDefault(o.getPrepOrderId(), List.of()).stream()
                                 .mapToInt(PrepOrderItem::getConfirmQty).sum()))
                 .toList();
+    }
+
+    /**
+     * 跨单按商品汇总（CB-104「汇总」，2026-12-15 用户拍板）：数据范围内全部未撤销（DRAFT + LOCKED）
+     * 备货单的明细按 skuId 合并——同一商品在多台柜 / 多张单上的确认量相加，供一次拣货跑多柜。
+     *
+     * <p>口径与 {@link #list} 完全一致（同范围闸、同 limit、同批量取数），不在循环里回查，
+     * 避免「柜多单多」时的 N+1。
+     */
+    @Transactional(readOnly = true)
+    public MerchantPrepOrderSummaryDto summary(Long userId) {
+        permissionService.requirePermission(userId, PERM_VIEW);
+        merchantPortalGuard.requireAccess(userId);
+        List<PrepOrder> orders = prepOrderMapper.selectList(
+                        Wrappers.<PrepOrder>lambdaQuery()
+                                .in(PrepOrder::getStatus,
+                                        List.of(PrepOrder.STATUS_DRAFT, PrepOrder.STATUS_LOCKED))
+                                .orderByDesc(PrepOrder::getGeneratedAt)
+                                .last("limit 200"))
+                .stream()
+                .filter(o -> merchantScopeService.canAccessDevice(userId, o.getDeviceId()))
+                .toList();
+        if (orders.isEmpty()) {
+            return new MerchantPrepOrderSummaryDto(0, 0, 0, 0, 0, List.of());
+        }
+        Map<String, DeviceInfo> devices = deviceRepository
+                .selectBatchIds(orders.stream().map(PrepOrder::getDeviceId).collect(Collectors.toSet()))
+                .stream()
+                .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, HashMap::new));
+        Map<Long, List<PrepOrderItem>> itemsByOrder = loadItems(
+                orders.stream().map(PrepOrder::getPrepOrderId).collect(Collectors.toSet()));
+        Set<String> skuIds = itemsByOrder.values().stream()
+                .flatMap(List::stream)
+                .map(PrepOrderItem::getSkuId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<String, SkuCatalog> catalogBySku = skuIds.isEmpty()
+                ? new HashMap<>()
+                : skuCatalogMapper.selectList(
+                                Wrappers.<SkuCatalog>lambdaQuery().in(SkuCatalog::getSkuId, skuIds))
+                        .stream()
+                        .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, HashMap::new));
+
+        // [建议合计, 确认合计, 涉及单数]
+        Map<String, int[]> totals = new LinkedHashMap<>();
+        Map<String, Set<String>> deviceNamesBySku = new LinkedHashMap<>();
+        Map<String, PrepOrderItem> sampleBySku = new LinkedHashMap<>();
+        int suggestUnits = 0;
+        int confirmUnits = 0;
+        for (PrepOrder order : orders) {
+            String deviceName = devices.containsKey(order.getDeviceId())
+                    ? devices.get(order.getDeviceId()).getDeviceName()
+                    : order.getDeviceId();
+            for (PrepOrderItem item : itemsByOrder.getOrDefault(order.getPrepOrderId(), List.of())) {
+                int[] total = totals.computeIfAbsent(item.getSkuId(), k -> new int[3]);
+                total[0] += item.getSuggestQty();
+                total[1] += item.getConfirmQty();
+                total[2] += 1;
+                deviceNamesBySku.computeIfAbsent(item.getSkuId(), k -> new LinkedHashSet<>())
+                        .add(deviceName);
+                sampleBySku.putIfAbsent(item.getSkuId(), item);
+                suggestUnits += item.getSuggestQty();
+                confirmUnits += item.getConfirmQty();
+            }
+        }
+
+        List<MerchantPrepOrderSummaryItemDto> rows = new ArrayList<>();
+        for (Map.Entry<String, int[]> entry : totals.entrySet()) {
+            String skuId = entry.getKey();
+            int[] total = entry.getValue();
+            PrepOrderItem sample = sampleBySku.get(skuId);
+            SkuCatalog catalog = catalogBySku.get(skuId);
+            rows.add(new MerchantPrepOrderSummaryItemDto(
+                    skuId,
+                    catalog == null ? skuId : catalog.getSkuName(),
+                    catalog == null ? null : catalog.getImageUrl(),
+                    catalog == null ? null : catalog.getBarcode(),
+                    catalog == null ? null : catalog.getSpec(),
+                    sample.getUnit() == null ? (catalog == null ? "件" : catalog.getUnit()) : sample.getUnit(),
+                    Math.max(1, sample.getPackQty()),
+                    total[0],
+                    total[1],
+                    total[2],
+                    deviceNamesBySku.get(skuId).stream().sorted().toList()));
+        }
+        rows.sort(Comparator.comparing(MerchantPrepOrderSummaryItemDto::skuName));
+        int deviceCount = (int) orders.stream().map(PrepOrder::getDeviceId).distinct().count();
+        return new MerchantPrepOrderSummaryDto(
+                orders.size(), deviceCount, rows.size(), suggestUnits, confirmUnits, rows);
     }
 
     @Transactional(readOnly = true)

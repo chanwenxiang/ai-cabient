@@ -3,6 +3,8 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
+import com.aicabinet.common.dto.MerchantPrepOrderSummaryDto;
+import com.aicabinet.common.dto.MerchantPrepOrderSummaryItemDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
 import com.aicabinet.common.dto.MerchantPrepPreviewItemDto;
 import com.aicabinet.common.dto.ReplenishmentTaskDto;
@@ -275,5 +277,89 @@ class MerchantPrepOrderServiceTest {
 
         assertEquals(PrepOrder.STATUS_CANCELLED, out.status());
         verify(merchantReplenishmentService).cancelEmptyTask(9L, 9L);
+    }
+
+    @Test
+    void summary_mergesSameSkuAcrossOrdersAndCountsDevices() {
+        PrepOrder a = new PrepOrder();
+        a.setPrepOrderId(1L);
+        a.setDeviceId("EG-1");
+        a.setStatus(PrepOrder.STATUS_DRAFT);
+        PrepOrder b = new PrepOrder();
+        b.setPrepOrderId(2L);
+        b.setDeviceId("EG-2");
+        b.setStatus(PrepOrder.STATUS_LOCKED);
+        when(prepOrderMapper.selectList(any())).thenReturn(List.of(a, b));
+        when(merchantScopeService.canAccessDevice(eq(9L), anyString())).thenReturn(true);
+        DeviceInfo second = new DeviceInfo();
+        second.setDeviceId("EG-2");
+        second.setDeviceName("二号机");
+        when(deviceRepository.selectBatchIds(any())).thenReturn(List.of(device("EG-1"), second));
+
+        PrepOrderItem i1 = new PrepOrderItem();
+        i1.setItemId(11L);
+        i1.setPrepOrderId(1L);
+        i1.setSkuId("100013");
+        i1.setSuggestQty(3);
+        i1.setConfirmQty(2);
+        i1.setUnit("罐");
+        i1.setPackQty(24);
+        PrepOrderItem i2 = new PrepOrderItem();
+        i2.setItemId(12L);
+        i2.setPrepOrderId(2L);
+        i2.setSkuId("100013");
+        i2.setSuggestQty(1);
+        i2.setConfirmQty(4);
+        i2.setUnit("罐");
+        i2.setPackQty(24);
+        PrepOrderItem i3 = new PrepOrderItem();
+        i3.setItemId(13L);
+        i3.setPrepOrderId(2L);
+        i3.setSkuId("100014");
+        i3.setSuggestQty(5);
+        i3.setConfirmQty(5);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of(i1, i2, i3));
+
+        SkuCatalog sprite = new SkuCatalog();
+        sprite.setSkuId("100013");
+        sprite.setSkuName("雪碧");
+        sprite.setBarcode("6928804010145");
+        SkuCatalog cola = new SkuCatalog();
+        cola.setSkuId("100014");
+        cola.setSkuName("可乐");
+        when(skuCatalogMapper.selectList(any())).thenReturn(List.of(sprite, cola));
+
+        MerchantPrepOrderSummaryDto out = service.summary(9L);
+
+        assertEquals(2, out.orderCount());
+        assertEquals(2, out.deviceCount(), "两张单分属两台柜");
+        assertEquals(2, out.skuCount());
+        assertEquals(9, out.suggestUnits());
+        assertEquals(11, out.confirmUnits());
+        assertEquals("100014", out.items().get(0).skuId(), "行按商品名称排序，可乐在前");
+        assertEquals(5, out.items().get(0).confirmQty());
+        MerchantPrepOrderSummaryItemDto merged = out.items().get(1);
+        assertEquals("100013", merged.skuId());
+        assertEquals("雪碧", merged.skuName());
+        assertEquals(4, merged.suggestQty(), "跨单建议量相加");
+        assertEquals(6, merged.confirmQty(), "跨单确认量相加");
+        assertEquals(2, merged.orderCount(), "同一 SKU 出现在两张单");
+        assertEquals(List.of("二号机", "将邑测试机"), merged.deviceNames(), "柜机去重后按名称排序");
+        assertEquals("罐", merged.unit());
+        assertEquals(24, merged.packQty());
+        assertEquals("6928804010145", merged.barcode());
+    }
+
+    @Test
+    void summary_whenNoOrders_returnsZerosWithoutQueryingItems() {
+        when(prepOrderMapper.selectList(any())).thenReturn(List.of());
+
+        MerchantPrepOrderSummaryDto out = service.summary(9L);
+
+        assertEquals(0, out.orderCount());
+        assertEquals(0, out.skuCount());
+        assertEquals(0, out.items().size());
+        verify(prepOrderItemMapper, never()).selectList(any());
+        verify(skuCatalogMapper, never()).selectList(any());
     }
 }

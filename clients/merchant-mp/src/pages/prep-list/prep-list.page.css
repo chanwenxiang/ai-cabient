@@ -17,6 +17,18 @@
   gap: 12rpx;
   padding: 2rpx 6rpx;
 }
+/* 汇总入口条（CB-104）：左侧说明 + 右侧链接，复用 .tool-link 的热区 */
+.summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-xs);
+  padding: 2rpx 6rpx;
+}
+.summary-tip {
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
 /* 单枚排序切换按钮（2026-12-14）：视觉延续原小胶囊，两轴补到 88rpx 让触控判据可证 */
 .sort-btn {
   display: inline-flex;
