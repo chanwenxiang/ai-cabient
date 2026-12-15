@@ -371,7 +371,6 @@
             :is-pull-off-type="isPullOffType"
             :input-mode="replenishInputType"
             :inventory-caps="inventoryCaps"
-            @adjust-qty="adjustQty"
             @set-qty="setLineQty"
             @scan-product="scanProduct"
           />

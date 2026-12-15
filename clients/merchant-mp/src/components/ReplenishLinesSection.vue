@@ -113,7 +113,6 @@ function displayLineQty(line: Line): string {
 }
 
 const emit = defineEmits<{
-  'adjust-qty': [line: Line, delta: number];
   /** 直接输入的目标数量：由页面按 room/台账封顶后再落值 */
   'set-qty': [line: Line, value: number];
   'scan-product': [line: Line];
