@@ -62,8 +62,7 @@
             <text class="sku-name">{{ item.skuName }}</text>
             <text class="sku-suggest"
               >建议 {{ item.suggestQty }}{{ item.unit
-              }}<text v-if="item.suggestQty === 0"> · 已满</text
-              ><text v-else-if="item.qty !== item.suggestQty"> · 已下调</text></text
+              }}<text v-if="item.suggestQty === 0"> · 已满</text></text
             >
             <text class="sku-stock"
               >当前库存 {{ item.currentQty }}{{ item.unit }} · 容量
@@ -73,26 +72,11 @@
               ></text
             >
           </view>
-          <!-- 确认量可下调不可上调：上限就是「补满」，再多放不进柜 -->
-          <view class="stepper">
-            <view
-              role="button"
-              class="step-btn"
-              :class="{ 'is-off': item.qty <= 0 }"
-              aria-label="减少确认量"
-              @click="setQty(item, item.qty - 1)"
-              >−</view
-            >
-            <text class="qty-val">{{ item.qtyText }}</text>
-            <view
-              role="button"
-              class="step-btn"
-              :class="{ 'is-off': item.qty >= item.suggestQty }"
-              aria-label="增加确认量"
-              @click="setQty(item, item.qty + 1)"
-              >+</view
-            >
-          </view>
+          <!--
+            2026-12-15 审查修复：生成只落待锁定单据，确认量在备货单详情页改。
+            原先这里的步进器与「已下调」提示不参与提交（生成接口只收柜机号），商户下调的值被
+            静默丢弃 ⇒ 去掉无效控件，改量统一到详情页。
+          -->
         </view>
       </view>
 
@@ -153,7 +137,6 @@ interface PrepGroupView {
     suggestQty: number;
     /** 件装数：把「支」换算成「X 件 + Y 支」展示（CB-061） */
     packQty: number;
-    qtyText: string;
     currentQty: number;
     capacity: number;
     inTransitQty: number;
@@ -172,12 +155,12 @@ const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:requ
 const visibleGroups = computed(() =>
   groups.value.filter((g) => matchDeviceKeyword(keyword.value, g))
 );
-/** 勾选且确认量不全为 0 的柜——只有这些会真正建任务（筛选出来的才算数） */
+/** 勾选且建议量不全为 0 的柜——只有这些会生成备货单（筛选出来的才算数） */
 const submittableCount = computed(
   () => visibleGroups.value.filter((g) => g.checked && groupLineCount(g) > 0).length
 );
 const submitLabel = computed(() =>
-  submitting.value ? '生成中…' : `确认生成（${submittableCount.value} 台柜）`
+  submitting.value ? '生成中…' : `生成备货单（${submittableCount.value} 台柜）`
 );
 
 onLoad(async () => {
@@ -200,17 +183,6 @@ onLoad(async () => {
 
 onPullDownRefresh(() => loadPreview().finally(() => uni.stopPullDownRefresh()));
 
-/** 件装换算：「X 件 + Y 支」，整件或拆零为 0 时省略对应段（与首页 prepPackText 同规则） */
-function packText(qty: number, packQty: number, unit: string): string {
-  const pack = Math.max(1, packQty || 1);
-  const cases = Math.floor(qty / pack);
-  const remain = qty % pack;
-  const parts: string[] = [];
-  if (cases > 0) parts.push(`${cases} 件`);
-  if (remain > 0) parts.push(`${remain} ${unit}`);
-  return parts.length ? parts.join(' + ') : `0 ${unit}`;
-}
-
 function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
   return rows.map((group) => {
     const items = (group.items ?? []).map((item) => {
@@ -225,7 +197,6 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
         qty: suggestQty,
         suggestQty,
         packQty,
-        qtyText: packText(suggestQty, packQty, unit),
         currentQty: Number(item.currentQty) || 0,
         capacity: Number(item.capacity) || 0,
         inTransitQty: Number(item.inTransitQty) || 0
@@ -242,13 +213,7 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
   });
 }
 
-/** 确认量钳在 [0, 建议量]：建议量就是「补满」，再多放不进柜 */
-function setQty(item: PrepGroupView['items'][number], next: number) {
-  const clamped = Math.max(0, Math.min(Math.round(next) || 0, item.suggestQty));
-  item.qty = clamped;
-  item.qtyText = packText(clamped, item.packQty, item.unit);
-}
-
+/** 确认量钳在 [0, 建议量]：建议量就是「补满」，再多放不进柜 —— 生成页不再提供下调，改量在详情页 */
 function groupUnit(group: PrepGroupView): string {
   return group.items[0]?.unit || '支';
 }

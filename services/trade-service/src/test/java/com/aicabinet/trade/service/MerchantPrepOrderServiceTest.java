@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.MerchantPrepOrderDetailDto;
+import com.aicabinet.common.dto.MerchantPrepOrderDto;
 import com.aicabinet.common.dto.MerchantPrepOrderItemUpdate;
 import com.aicabinet.common.dto.MerchantPrepOrderSaveRequest;
 import com.aicabinet.common.dto.MerchantPrepPreviewGroupDto;
@@ -84,7 +85,7 @@ class MerchantPrepOrderServiceTest {
             PrepOrder o = inv.getArgument(0);
             o.setPrepOrderId(77L);
             return 1;
-        }).when(prepOrderMapper).insert(any(PrepOrder.class));
+        }).when(prepOrderMapper).insertDraftIfAbsent(any(PrepOrder.class));
         when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of());
         when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
 
@@ -112,8 +113,38 @@ class MerchantPrepOrderServiceTest {
         MerchantPrepOrderDetailDto out = service.generate(9L, "EG-1");
 
         assertEquals(88L, out.prepOrderId());
-        verify(prepOrderMapper, never()).insert(any(PrepOrder.class));
+        verify(prepOrderMapper, never()).insertDraftIfAbsent(any(PrepOrder.class));
         verify(merchantReplenishmentService, never()).prepPreview(any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    /**
+     * 🔴 2026-12-15 审查修复：并发「一键生成」撞部分唯一索引时，写入走 ON CONFLICT DO NOTHING
+     * （返回 0、不抛异常），随后在同一事务里回读并发方落下的那张。
+     *
+     * <p>原实现是普通 insert + catch DuplicateKeyException 后回读——PostgreSQL 里唯一键冲突会把
+     * 当前事务打成 aborted（25P02），同事务内随后的查询必然失败，商户看到的是服务端错误。</p>
+     */
+    @Test
+    void generate_whenInsertSkippedByConflict_returnsRacedDraft() {
+        PrepOrder raced = new PrepOrder();
+        raced.setPrepOrderId(88L);
+        raced.setDeviceId("EG-1");
+        raced.setStatus(PrepOrder.STATUS_DRAFT);
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        // 第一次查不到待锁定单据；插入被并发方抢先（返回 0）；回读拿到对方落的那张
+        when(prepOrderMapper.selectList(any())).thenReturn(List.of(), List.of(raced));
+        when(merchantReplenishmentService.prepPreview(9L, true)).thenReturn(List.of(
+                new MerchantPrepPreviewGroupDto("EG-1", "将邑测试机", null, List.of(
+                        new MerchantPrepPreviewItemDto("100013", "雪碧", null, "罐", 24, 2, 4, 0, 3)))));
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
+        when(prepOrderMapper.insertDraftIfAbsent(any(PrepOrder.class))).thenReturn(0);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
+
+        MerchantPrepOrderDetailDto out = service.generate(9L, "EG-1");
+
+        assertEquals(88L, out.prepOrderId());
+        verify(prepOrderItemMapper, never()).insert(any(PrepOrderItem.class));
+        verify(auditService, never()).appendLog(any(), anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -122,7 +153,7 @@ class MerchantPrepOrderServiceTest {
         order.setPrepOrderId(77L);
         order.setDeviceId("EG-1");
         order.setStatus(PrepOrder.STATUS_DRAFT);
-        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         PrepOrderItem a = new PrepOrderItem();
         a.setItemId(1L);
@@ -154,7 +185,7 @@ class MerchantPrepOrderServiceTest {
         order.setPrepOrderId(77L);
         order.setDeviceId("EG-1");
         order.setStatus(PrepOrder.STATUS_DRAFT);
-        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
         DeviceSkuInventory inv = new DeviceSkuInventory();
@@ -196,7 +227,7 @@ class MerchantPrepOrderServiceTest {
         order.setPrepOrderId(77L);
         order.setDeviceId("EG-1");
         order.setStatus(PrepOrder.STATUS_LOCKED);
-        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
@@ -210,7 +241,7 @@ class MerchantPrepOrderServiceTest {
         order.setPrepOrderId(77L);
         order.setDeviceId("EG-1");
         order.setStatus(PrepOrder.STATUS_DRAFT);
-        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         PrepOrderItem a = new PrepOrderItem();
         a.setItemId(1L);
@@ -243,7 +274,7 @@ class MerchantPrepOrderServiceTest {
         order.setDeviceId("EG-1");
         order.setStatus(PrepOrder.STATUS_LOCKED);
         order.setTaskId(9L);
-        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
         when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device("EG-1")));
@@ -261,7 +292,7 @@ class MerchantPrepOrderServiceTest {
         order.setDeviceId("EG-1");
         order.setStatus(PrepOrder.STATUS_LOCKED);
         order.setTaskId(9L);
-        when(prepOrderMapper.selectById(77L)).thenReturn(order);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
         when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
         when(merchantReplenishmentService.cancelEmptyTask(9L, 9L)).thenReturn(
                 new ReplenishmentTaskDto(9L, null, "EG-1", null, "CANCELLED", null,
@@ -275,5 +306,21 @@ class MerchantPrepOrderServiceTest {
 
         assertEquals(PrepOrder.STATUS_CANCELLED, out.status());
         verify(merchantReplenishmentService).cancelEmptyTask(9L, 9L);
+    }
+
+    /**
+     * 🔴 2026-12-15 审查修复：列表范围必须下推到查询。
+     *
+     * <p>原实现「先取全局最新 200 条再在内存里按可访问柜机过滤」，多商户共用时范围账号自己的
+     * 备货单会被其他商户的单挤出窗口、整页显示为空。范围内一台柜机都没有时直接空结果。</p>
+     */
+    @Test
+    void list_whenScopeHasNoDevices_returnsEmptyWithoutQuerying() {
+        when(merchantScopeService.pushdownDeviceIds(9L, null)).thenReturn(List.of());
+
+        List<MerchantPrepOrderDto> out = service.list(9L, null);
+
+        assertEquals(0, out.size());
+        verify(prepOrderMapper, never()).selectList(any());
     }
 }

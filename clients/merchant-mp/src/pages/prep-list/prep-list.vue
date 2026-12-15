@@ -98,35 +98,17 @@
               </view>
               <view class="line-copy">
                 <text class="sku-name">{{ item.skuName }}</text>
-                <text class="sku-suggest"
-                  >建议 {{ item.suggestQty }}{{ item.unit
-                  }}<text v-if="item.qty !== item.suggestQty"> · 已下调</text></text
-                >
+                <text class="sku-suggest">建议 {{ item.suggestQty }}{{ item.unit }}</text>
                 <text class="sku-stock"
                   >当前库存 {{ item.currentQty }}{{ item.unit }} · 容量
                   {{ item.capacity > 0 ? `${item.capacity}${item.unit}` : '未设' }}</text
                 >
               </view>
-              <!-- 确认量可下调不可上调：上限就是「补满」，再多放不进柜 -->
-              <view class="stepper">
-                <view
-                  role="button"
-                  class="step-btn"
-                  :class="{ 'is-off': item.qty <= 0 }"
-                  aria-label="减少确认量"
-                  @click="setQty(item, item.qty - 1)"
-                  >−</view
-                >
-                <text class="qty-val">{{ item.qty }}{{ item.unit }}</text>
-                <view
-                  role="button"
-                  class="step-btn"
-                  :class="{ 'is-off': item.qty >= item.suggestQty }"
-                  aria-label="增加确认量"
-                  @click="setQty(item, item.qty + 1)"
-                  >+</view
-                >
-              </view>
+              <!--
+                2026-12-15 审查修复：生成只落待锁定单据，确认量在备货单详情页改。
+                原先这里的步进器与「已下调」提示不参与提交（生成接口只收柜机号），商户下调的值
+                被静默丢弃 ⇒ 去掉无效控件，改量统一到详情页（生成后点「编辑数量」）。
+              -->
             </view>
           </view>
 
@@ -459,8 +441,11 @@ async function loadAll() {
 async function loadPrepOrders() {
   try {
     prepOrders.value = (await merchantApi.prepOrders()) || [];
-  } catch {
+  } catch (e) {
+    // 🔴 2026-12-15 审查修复：失败不能静默置空——否则「加载失败」与「没有备货单」在
+    // 「已生成」页签上长得一模一样（备货单锁定后会产生出库，商户会以为单据丢了）。
     prepOrders.value = [];
+    showLongError(e, '备货单列表加载失败');
   }
 }
 
@@ -503,8 +488,10 @@ async function loadRecentTasks() {
       .slice()
       .sort((a, b) => ts(b) - ts(a))
       .slice(0, 6);
-  } catch {
+  } catch (e) {
+    // 🔴 2026-12-15 审查修复：同上，失败必须可见，不能与「暂无备货记录」空态同形。
     recentTasks.value = [];
+    showLongError(e, '最近补货记录加载失败');
   }
 }
 
@@ -606,11 +593,6 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
       // 全柜已满的柜在备货单里没有可备的行，不展示
       .filter((group) => group.items.length > 0)
   );
-}
-
-/** 确认量钳在 [0, 建议量]：建议量就是「补满」，再多放不进柜 */
-function setQty(item: PrepGroupView['items'][number], next: number) {
-  item.qty = Math.max(0, Math.min(Math.round(next) || 0, item.suggestQty));
 }
 
 /** 勾选的柜机里至少有一件确认量 > 0 才能提交 */
