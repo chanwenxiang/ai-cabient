@@ -7702,6 +7702,10 @@
     {
       "commit": "0e89f2f0",
       "why": "部署后实测修复（MA-653）：MA-649 fail-closed 上线首日暴露「支付宝零交易日返回 HTML 错误页 ⇒ 对账 FAILED + 每天 2 封假红告警」。已在 docs/module-audit/ISSUES.md 按单条登记 MA-653（含生产证据：scheduled_task FAILED、docker logs 栈、cabinet_order 全 BALANCE、payment_reconciliation 支付宝仅 3 天 EMPTY），不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由（与 969894db / 24ff90e2 同型）；验证：对账相关 57 例绿（含 4 例新增：HTML⇒NotProvided、普通 CSV 仍解析失败、平台未提供+台账空⇒EMPTY 不告警且 detail 留痕、平台未提供+台账有单⇒MISMATCH 告警）"
+    },
+    {
+      "commit": "e6401451",
+      "why": "并行会话提交 1f50d965 引入的门禁红修复：补货数量从步进器改直接输入后，ReplenishLinesSection 仍声明 'adjust-qty' 但组件内零 emit 调用 ⇒ check:mp-dead-emits 判红；replenishment.vue 还留着 @adjust-qty 假绑定。两处一并删除（2 行），adjustQty 仍在 composable 解构与 expose 中。零业务口径变更、不挂审计条目号，故入白名单带理由（与 cd2dc6e9 / e4cc7c99 / f2fdda41 同型）；验证：check:mp-dead-emits 绿、两文件 ESLint 0 error"
     }
   ]
 }
