@@ -23,8 +23,29 @@ public final class WeChatBillCsvParser {
 
     private WeChatBillCsvParser() {}
 
+    /**
+     * 解析微信交易账单 CSV。
+     *
+     * <p>🔴 2026-12-15 fail-closed（与 {@code AlipayBillCsvParser} 同口径）：空内容、认不出表头
+     * 一律抛 {@link IllegalStateException}。它们与「当天真的没有流水」在下游完全不可区分——
+     * 空列表会被 {@code ReconciliationService} 落 {@code EMPTY}、调度任务记 {@code SUCCESS}，
+     * 运营端无从分辨「账单没读懂」与「真零交易日」。零交易日的正路是 provider 的
+     * {@code NO_STATEMENT_EXIST} 分支（微信明确回「无账单」），不靠解析层猜。</p>
+     *
+     * <p>「表头认得出 + 零数据行」仍是合法空账单（照常返回空列表）。</p>
+     */
     public static List<PlatformBillLine> parse(String csv, LocalDate billDate) {
-        String[] lines = csv.split("\n");
+        if (csv == null || csv.isBlank()) {
+            throw new IllegalStateException("wechat bill csv is empty for date=" + billDate
+                    + " — 空内容与「当天无流水」不可区分，拒绝冒充空账单");
+        }
+        String[] lines = csv.replace("\uFEFF", "").split("\n");
+        if (!hasHeader(lines)) {
+            log.warn("wechat bill header not recognized date={} lines={}", billDate, lines.length);
+            throw new IllegalStateException("wechat bill header not recognized date=" + billDate
+                    + " lines=" + lines.length + " preview=" + preview(csv)
+                    + " — 认不出表头与「当天无流水」不可区分，拒绝冒充空账单");
+        }
         List<PlatformBillLine> result = new ArrayList<>();
         int skipped = 0;
         for (int i = 1; i < lines.length; i++) {
@@ -84,6 +105,34 @@ public final class WeChatBillCsvParser {
                     billDate, result.size(), skipped);
         }
         return result;
+    }
+
+    /**
+     * 表头识别：官方 27 列 ALL 型表头含「交易时间」与「微信订单号／商户订单号」。
+     *
+     * <p>只认首个非空行（表头必是第一行）；允许前导空行，避免下载文件带空行时误判。
+     * 判据刻意宽松到「关键字命中」而非全列比对——列序偶有增减（如 25 列的 {@code SUCCESS} 型），
+     * 金额列位仍按 0 基固定，收窄成全列比对会让合法账单被拒。</p>
+     */
+    private static boolean hasHeader(String[] lines) {
+        for (String raw : lines) {
+            String line = raw == null ? "" : raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            return line.contains("交易时间")
+                    && (line.contains("微信订单号") || line.contains("商户订单号"));
+        }
+        return false;
+    }
+
+    /** 异常消息里的内容摘要：压成单行、截断，便于运营从日志/FAILED 行看出下载到的到底是什么。 */
+    private static String preview(String csv) {
+        if (csv == null) {
+            return "(null)";
+        }
+        String flat = csv.replaceAll("\\s+", " ").trim();
+        return flat.length() <= 200 ? flat : flat.substring(0, 200) + "…";
     }
 
     /**

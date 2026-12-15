@@ -276,4 +276,41 @@ class WeChatBillCsvParserTest {
         assertEquals("ORD-AFTER", lines.get(0).merchantOrderNo());
         assertEquals(200, lines.get(0).amountCents());
     }
+
+    /**
+     * 🔴 2026-12-15 fail-closed（与支付宝同口径）：空内容不再返回空列表。
+     *
+     * <p>空列表会被对账侧落 {@code EMPTY}、调度任务记 {@code SUCCESS}，与「当天真的没有流水」
+     * 完全不可区分；零交易日的正路是 provider 的 {@code NO_STATEMENT_EXIST} 分支。</p>
+     */
+    @Test
+    void parse_emptyContent_throws() {
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse("", LocalDate.of(2024, 1, 15)));
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse("   \n  ", LocalDate.of(2024, 1, 15)));
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(null, LocalDate.of(2024, 1, 15)));
+    }
+
+    /** 认不出表头（下载到错误页/别的文件/格式变更）⇒ 抛错，且消息带内容摘要便于诊断。 */
+    @Test
+    void parse_unrecognizedHeader_throwsWithPreview() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(
+                        "<html><body>502 Bad Gateway</body></html>\n1,2,3\n",
+                        LocalDate.of(2024, 1, 15)));
+
+        assertTrue(ex.getMessage().contains("502 Bad Gateway"),
+                "异常须带内容摘要，实际=" + ex.getMessage());
+    }
+
+    /** 🔴 反假绿边界：表头认得出、只是没有数据行 = 合法零交易日，仍返回空列表（不抛错）。 */
+    @Test
+    void parse_headerOnlyZeroRows_returnsEmpty() {
+        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(
+                OFFICIAL_HEADER + "\n", LocalDate.of(2024, 1, 15));
+
+        assertTrue(lines.isEmpty(), "表头在、零数据行 = 当天无交易，不得抛错");
+    }
 }
