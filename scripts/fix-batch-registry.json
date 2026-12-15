@@ -7682,6 +7682,10 @@
     {
       "commit": "f2fdda41",
       "why": "并行会话提交 8362af78 引入的 CI build 红修复：新加的 MerchantPrepOrderSummaryDto 撞 TradeArchitectureTest#legacyOrderSummaryDtosMustNotExist（禁止 com.aicabinet.common.dto 下任何以 OrderSummaryDto 结尾的类），4208 例里 1 例失败。改名为 MerchantPrepSummaryDto / MerchantPrepSummaryItemDto（旧名文件删除），不放宽门禁判据；openapi 类型用真实服务抓 spec 后重生成（diff 仅 6 行纯改名）。属实测门禁红、不挂审计条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / e4cc7c99 同型）；验证：TradeArchitectureTest 6 例 + MerchantPrepOrderServiceTest 12 例绿、merchant-mp vue-tsc 0 错误"
+    },
+    {
+      "commit": "24ff90e2",
+      "why": "MA-649 同族修复（微信侧账单解析 fail-closed），已在 docs/module-audit/ISSUES.md 按单条登记 MA-652（含证据/定性/口径一致性说明），不属任何审计报告批次，无法按「条目→文件 + totalItems」对账，故入白名单带理由（与 969894db 同型）；验证：WeChatBillCsvParserTest 17 例 + PlatformBillProviderContractTest 8 例绿、check:wechat-bill-skip-visibility 绿、check:ledger-evidence 绿"
     }
   ]
 }
