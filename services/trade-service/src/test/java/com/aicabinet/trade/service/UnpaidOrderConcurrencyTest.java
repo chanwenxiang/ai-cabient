@@ -225,10 +225,61 @@ class UnpaidOrderConcurrencyTest {
     }
 
     /**
+     * 🔴 第五轮复核：游标推进必须在**处理之后**——「进到切片但没发出去」的单要能下一轮重扫。
+     *
+     * <p>在取数时就推进游标会把催缴从「至少一次」退化成「至多一次」：短信通道超时一次、
+     * 建待办失败一次，这条单就永久漏催，而日志里只有一条 warn。重复有 12h/24h 节流与待办
+     * OPEN 去重兜着，漏发没有任何兜底 ⇒ 这里钉住「有失败就不推进，下一轮整切片重扫」。
+     */
+    @Test
+    void autoRemind_whenOrderProcessingFails_cursorNotAdvanced_soNextRoundRetries() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        java.time.Instant base = java.time.Instant.now()
+                .minus(12, java.time.temporal.ChronoUnit.HOURS)
+                .minus(30, java.time.temporal.ChronoUnit.MINUTES);
+        List<CabinetOrder> page = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            CabinetOrder o = new CabinetOrder();
+            java.time.Instant createdAt = base.plus(i, java.time.temporal.ChronoUnit.MINUTES);
+            o.setOrderId(createdAt.toEpochMilli() + "00000000" + i);
+            o.setStatus("PENDING");
+            o.setCreatedAt(createdAt);
+            o.setTotalAmountCents(5000);
+            page.add(o);
+        }
+        // 只喂短信档（to 距今 12h）；电话档返回空页
+        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), any(), any(), any(), eq(200)))
+                .thenAnswer(inv -> {
+                    java.time.Instant to = inv.getArgument(2);
+                    long ageHours = java.time.Duration.between(to, java.time.Instant.now()).toHours();
+                    return ageHours < 20 ? page : List.of();
+                });
+        when(unpaidDunningService.remindBySms(any(), eq(false)))
+                .thenThrow(new IllegalStateException("channel timeout"));
+
+        service.autoRemindUnpaidOrders();
+        service.autoRemindUnpaidOrders();
+
+        ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
+        ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(orderRepository, times(4)).findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
+        // 调用顺序：电话档、短信档；第 4 次是第二轮的短信档
+        assertTrue(from.getAllValues().get(3).isBefore(to.getAllValues().get(1)),
+                "有失败时游标不能推进：第二轮必须整切片重扫，否则失败单永久漏催");
+        // 3 单 × 2 轮 = 6 次：失败单确实被重试了
+        verify(unpaidDunningService, times(6)).remindBySms(any(), eq(false));
+    }
+
+    /**
      * 超时关单扫集必须轮转：队尾回绕后重新从队首取，保证挂账单占满前排时后面的超期单仍能被扫到。
      */
     @Test
-    void autoCancel_rotatesCursor_andWrapsAroundOnTail() {        when(systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48)).thenReturn(48);
+    void autoCancel_rotatesCursor_andWrapsAroundOnTail() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48)).thenReturn(48);
         when(systemConfigService.getBoolean(anyString(), anyBoolean())).thenReturn(false);
         CabinetOrder oldest = new CabinetOrder();
         oldest.setOrderId("O-1");
