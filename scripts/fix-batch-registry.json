@@ -7738,6 +7738,10 @@
     {
       "commit": "c97eccda",
       "why": "第五轮复核修复（用户指出游标推进时机把催缴从「至少一次」改成「至多一次」）：游标在 scanActionBand 取数时就 put，而处理在调用方且单笔失败只 log.warn ⇒ 进到切片但没发出去的单（短信通道超时、建待办失败）本档永不再扫。改为扫集只读游标 + advanceDunningBand 在处理循环之后推进：无失败且未触顶才 coveredUntil=to；有失败且未触顶则不推进、下一轮整切片重扫；触顶仍推进到断点（否则尾部永远到不了），此时若有失败则 WARN 明说不重试。属实测缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / 36d614bf 同型）；验证：UnpaidOrderConcurrencyTest 18 例绿（新增「失败 ⇒ 游标不推进 + 3 单被重试 6 次」），check:window-limit-honesty 绿"
+    },
+    {
+      "commit": "35f10532",
+      "why": "第六轮复核后按用户拍板落地：催缴「是否处理过」从进程内游标搬到 cabinet_order.dun_sms_at / call_todo_at（V572），游标只用于单轮内翻页；remindBySms 通道失败改回 channel=FAILED 并升级运营卡 UNPAID_DUNNING_ACTION_FAILED。属实测缺陷 + 架构纠偏，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 / c97eccda 同型）；验证：UnpaidOrderConcurrencyTest 17 例 + UnpaidDunningServiceTest 14 例绿，真库 IT DunningMarkerSqlIT 3 例绿（已登记 check-docker-tests-guarded），check:migration-safety / migration-mysql-isms / docker-tests-guarded / exception-type-dict / todo-type-coverage / competitor-benchmark / ledger-evidence（本批文档零命中）绿，merchant-mp 41 文件 317 例绿"
     }
   ]
 }
