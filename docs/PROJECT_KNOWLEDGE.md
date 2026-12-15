@@ -722,6 +722,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ **「批量备货」页旧逻辑迁移**：`prep-generate.vue` 提交改为逐柜 `generatePrepOrder`，删掉 `prepRequestNos` / `decidePrepResubmitWithRefresh` / `isRetriableMpTransportError` / `refreshLastTaskStatus`；`check-replenishment-checkin-contract` 分叉（已迁移页断言「不得调用 selfInitiateReplenishment」）。
 - ✅ **添加商品 / 移除（用户「按照你的推荐」）**：详情页新增「添加商品」弹层（按名称/条码搜索、候选排除已在明细里的行）与行内「移除」；保存走后端全量替换，新 skuId 由 `newItem` 从商品目录补单位/箱规、从柜机台账补当前库存/容量/上次配货后（无台账记 0）。补单测 `save_whenNewSkuListed_insertsSnapshotFromCatalogAndLedger`（8 项全绿）。**加载失败不再静默**：`openAdd` 失败显式提示「商品加载失败，请重试」并给重试入口——原来 catch 吞掉会让「加载失败」与「本柜没有其他可加的商品」长得一模一样。
 - 📌 **候选范围口径（用户拍板）**：仅「本柜已配过且在架的 SKU」（定价接口 = `device_sku_inventory` ∩ 在架目录）；本柜从未配过的新品加不进来——锁定/出库链路已实测，放宽需先查证无台账 SKU 的出库行为。
+- ✅ **弹层改走共用 `AppSheet` + 新增「批量移除」（用户「不用按照竞品的做法，要符合我们的代码的做法」）**：①上一版自绘的 `.add-mask/.add-panel/.add-head/.add-title/.add-close` 整套删除，「添加商品」改用商户端共用 `AppSheet`（`.dialog-head` / `.dialog-title` / `.dialog-close(×)`，与 `pricing`/`team`/`disputes`/`mine` 同型）。②「批量移除」入口放在「补货商品」卡片头，与「添加商品」并排（`.list-actions`），不照竞品塞进底部按钮区；弹层用 `AppSheet :body-scroll="false" fill-height` + `scroll-view.sheet-scroll` + 底部常驻 `app-button`（「移除所选（N）」/ 取消），行内勾选复用 `.check-box`，头部「已选 N / M 种」+「全选/取消全选」。③只改前端 `rows`，点「保存备货单」才落库（与行内「移除」同口径，误操作不落库）。**模拟器实测**：批量弹层渲染、勾选、移除后 rows 1→0，未保存不影响后端数据；添加弹层标题/关闭/搜索/候选行正常。
 - ⚠️ **未实测**：生产账号只有 1 台柜 1 个 SKU，「添加后保存」链路无法用生产数据实测（用户选择「不动生产数据」），仅单测覆盖；撤销走 `uni.showModal` 系统弹窗，自动化点不到确认。验证时生成并锁定了 1 张备货单（EG858564255060）+ 1 个「待开始」补货任务，留在账号里可手动撤销。
 
 ### 2026-12-14（三端样式收口：商户端反馈批 + 错误态留白 + 消费者端产物补齐）
