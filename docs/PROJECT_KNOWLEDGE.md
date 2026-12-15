@@ -703,6 +703,15 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（近两日提交审查落地：备货单终态 P1 + 静默截断/校验缺口/扫集轮转 P2 第一批）
+
+- ✅ **P1 备货单补终态（V568）**：原状态机只有 DRAFT/LOCKED/CANCELLED，补货任务完成后单据既撤不掉（`cancel()` 走 `cancelEmptyTask`，对 COMPLETED 任务 409）也关不掉，而 `summary()` 只认「未撤销」⇒ 拣货清单把历史备完的量永久累加（备 10 支再备 10 支 = 清单 20 支）。现按「锁定才建任务」的对偶补齐：`ReplenishmentService.finishCompletedTaskSideEffects` 里按 `task_id` CAS 回写 `COMPLETED`（只从 LOCKED 出发，失败只 WARN 不阻断完成，重入完成会再试），`cancel/lock/save` 对 COMPLETED 一律 409；汇总口径不变（DRAFT+LOCKED 天然只剩未备完）。前端「已生成」加「已备货（N）」折叠区与状态 chip（成功色），详情页给出「已备货完成，不能再编辑或撤销」。**存量**：迁移内按 `replenishment_task.status='COMPLETED'` 回填，未关联/未完成的 LOCKED 保持原状。踩坑见 lessons #550（门禁豁免是行号粒度）。
+- ✅ **P2-2/3 save 后端校验**：新增行必须在柜机台账（在售）里（原先只查商品目录存在 ⇒ 接口直调可把任意 SKU 塞进单→锁定→出库上柜）；`items` 为空直接 400（空 DRAFT 会占住 `uk_prep_order_device_draft`，再点生成只幂等拿回空单）。补 3 例单测（COMPLETED 的 cancel/lock/save + 空明细 + 非在售 SKU）。
+- ✅ **P2-5/6 扫集与批量查询**：催缴扫集从「窗口内固定最旧 200 条」改为 `order_id` 轮转 + 队尾回绕（新 mapper `findByStatusAndCreatedAtBetweenAfterOrderId`，判据同超时关单/分账冲回），死变量 `maxAge`/`throttleMinutes` 一并删除；`SessionExpireService` 的 FAILED 会话清扫改一次 `IN` 批量取冻结集合（`ConsumerPreauthService.frozenHoldSessionIds`），原先最多 500 次单查。
+- ✅ **列表按状态分别取**：`prep-list` 原先一次不带 status 的查询把四种状态混进同一个 200 条窗口，撤销/已备货单堆积会把较早的 DRAFT/LOCKED 挤出窗口（看起来单据丢了）；现 DRAFT/LOCKED/CANCELLED/COMPLETED 四次并行小查询各自封顶。
+- 📌 **未做（下一批）**：`list/summary` 的 `limit 200` 仍是静默截断（要加 `total/truncated` ⇒ 改接口形状 + 重生成 OpenAPI 类型）、`prep_order` 真库 IT、DEAD 兜底标记列。审查报告 `NOTIFICATION_DEAD` 15 分钟窗口属已留痕的取舍（代码注释写明），暂不改。
+- ✅ **验证**：`MerchantPrepOrderServiceTest` 13 例 + `UnpaidOrderConcurrencyTest` / `SessionExpireRecognizingTest` / `ConsumerPreauthServiceTest` / 补货任务两例全绿；merchant-mp `type-check` + 317 例绿；`check-window-limit-honesty` / `check-java-n-plus-one`（豁免行号同步）/ `check-java-batch-query-safety` / `check-status-cas` / `check-migration-safety` / `check-migration-unconditional-delete` 全绿。**后端未部署**，终态回写需部署后在模拟器实测「锁定 → 完成任务 → 单据变已备货、汇总不再计入」。
+
 ### 2026-12-15（备货/补货操作按钮统一描边小按钮 + 数量改直接输入 + 待确认页互斥）
 
 - ✅ **待确认页与已生成页互斥（用户「生成后还显示待确认 1、改数量得切到已生成页签」）**：同柜已有 DRAFT 时该柜不再可勾选（勾选框换 ✓ + `已生成备货单 · 待锁定 · 点此改数量`），卡内给「编辑数量」直达详情；`pendingToGenerateGroups`（排除已有 DRAFT 的柜）成为计数、可提交数与生成按钮的唯一口径，筛选内全部已生成时按钮换成 `.pending-hint` 提示，不再出现「生成备货单（0 台柜）」。**模拟器实测两态**：有 DRAFT 时 `appBtns=[]` + 提示文案 + `编辑数量` 61×33；撤销后恢复 `生成备货单（1 台柜）`。
