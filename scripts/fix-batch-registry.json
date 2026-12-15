@@ -7666,6 +7666,10 @@
     {
       "commit": "a03a55164cf6",
       "why": "门禁基建修复：prod-env-secrets / backup-offsite 两条门禁是 bash 脚本，Windows 上 bash 解析到 C:\\windows\\system32\\bash.exe（WSL 的 bash），而本机 WSL 2.6.2 唯一发行版是 docker-desktop（Docker Desktop 内部精简发行版，没有 /bin/bash）⇒ execvpe(/bin/bash) failed、门禁恒红，与脚本本身无关。新增 scripts/run-bash.mjs 跨平台包装（按 AICABINET_BASH 环境变量 → Windows 下从 where git 反推 Git for Windows 根目录取 bin/bash.exe → 兜底 PATH 里的 bash；不硬编码本机路径，Linux/macOS/CI 行为不变）+ package.json 两条命令改走包装。零业务代码、非业务审计条目，与 706dff7d / 2e80d406 同型；验证：两条门禁转绿（prod-env-secrets 基线绿+8 类红场景命中 / backup-offsite 2 绿+3 红预期负向用例）、script-table-set / doc-commands 绿、run-bash.mjs 未被 audit-gates-wiring 判为缺接线、ESLint 0 问题"
+    },
+    {
+      "commit": "63cc7742",
+      "why": "代码审查修复（code-review-report-plugin 报告 review-6b351691-f38c-4e7e-8133-00c39eedac4f，范围 2a5e2e09→654ba402，7 条发现中按用户口径修 6 条）：①生成撞部分唯一索引改 ON CONFLICT DO NOTHING（PG 唯一键冲突会把事务打成 aborted，原 catch 后回读必然失败）；②保存/锁定/撤销改先锁单据行再读状态与明细；③列表范围下推到 SQL；④备货单列表与最近记录加载失败改为可见报错；⑤两个生成页去掉不参与提交的确认量步进器。属实测缺陷、不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 同型）；验证：MerchantPrepOrderServiceTest 10 例绿（含新增的并发回读与范围空集两例）、触控棘轮门禁 0/0 绿、prettier 绿"
     }
   ]
 }
