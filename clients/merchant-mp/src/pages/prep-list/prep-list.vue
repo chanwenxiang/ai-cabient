@@ -143,6 +143,20 @@
             >汇总 / 清单图片</text
           >
         </view>
+        <!-- 排序条放在列表最上：它同时作用于备货单卡片与补货任务组，放卡片下面会让人以为只管任务 -->
+        <view v-if="sortableCount > 1" class="sort-bar">
+          <view
+            role="button"
+            :aria-label="
+              generatedSort === 'desc'
+                ? '当前最新在前，点按改为最早在前'
+                : '当前最早在前，点按改为最新在前'
+            "
+            class="sort-btn"
+            @click="toggleGeneratedSort"
+            >排序：{{ generatedSort === 'desc' ? '最新在前' : '最早在前' }} ⇅</view
+          >
+        </view>
         <!-- 备货单列表：DRAFT 待锁定可编辑，LOCKED 已锁定可去补货/撤销 -->
         <view v-for="o in visiblePrepOrders" :key="o.prepOrderId" class="card prep-order-card">
           <view
@@ -191,20 +205,6 @@
 
         <view v-if="generatedLoading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
         <block v-else>
-          <view v-if="sortableCount > 1" class="sort-bar">
-            <!-- 2026-12-14 用户拍板：两枚「最新在前 / 最早在前」合成一枚，点按切换 -->
-            <view
-              role="button"
-              :aria-label="
-                generatedSort === 'desc'
-                  ? '当前最新在前，点按改为最早在前'
-                  : '当前最早在前，点按改为最新在前'
-              "
-              class="sort-btn"
-              @click="toggleGeneratedSort"
-              >排序：{{ generatedSort === 'desc' ? '最新在前' : '最早在前' }} ⇅</view
-            >
-          </view>
           <view v-for="group in visibleGeneratedGroups" :key="group.deviceId" class="card">
             <view
               class="group-head"
@@ -259,6 +259,35 @@
           </view>
           <view v-if="generatedEmptyTitle" class="card">
             <empty-state :title="generatedEmptyTitle" :hint="generatedEmptyHint" />
+          </view>
+          <!-- 已撤销单默认收起：主视图只留待锁定/已锁定；撤销后想回看明细仍能展开 -->
+          <view v-if="cancelledPrepOrders.length" class="card cancelled-block">
+            <view
+              role="button"
+              class="cancelled-head"
+              :aria-label="showCancelled ? '收起已撤销备货单' : '展开已撤销备货单'"
+              @click="showCancelled = !showCancelled"
+            >
+              <text class="cancelled-title">已撤销（{{ cancelledPrepOrders.length }}）</text>
+              <text class="cancelled-toggle">{{ showCancelled ? '收起' : '展开' }}</text>
+            </view>
+            <view
+              v-for="o in showCancelled ? cancelledPrepOrders : []"
+              :key="o.prepOrderId"
+              class="recent-row"
+              role="button"
+              :aria-label="`${o.deviceName} 已撤销备货单 查看明细`"
+              @click="goPrepOrderDetail(o)"
+            >
+              <view class="recent-copy">
+                <text class="recent-name">{{ o.deviceName }}</text>
+                <text class="recent-meta"
+                  >{{ o.deviceId }} · {{ o.itemCount }} 种 · 确认 {{ o.confirmUnits }} ·
+                  {{ formatDateTimeShort(o.generatedAt || '', '') }}</text
+                >
+              </view>
+              <text class="group-go app-link-chevron">查看</text>
+            </view>
           </view>
           <!-- 2026-12-14 用户「生成了在哪看」：任务完成后就不再是「进行中」，
                只列进行中会让人以为没生成。这里补一段含已完成/已取消的最近记录。 -->
@@ -384,10 +413,20 @@ const visibleGeneratedGroups = computed(() =>
 /**
  * 备货单卡片（「已生成」主视图）同样受搜索与排序约束：
  * 改前它们既不进关键字过滤、也不进排序开关，点「排序」在只有备货单时毫无反应。
+ *
+ * 🔴 「已生成」只列待锁定/已锁定：已撤销的单不再属于「已生成」，
+ * 混在主列表里会让人以为还有效（用户 2026-12-15「已生成还显示已撤销的吗？」）。
+ * 撤销记录仍可在底部「已撤销（N）」折叠区回看明细。
  */
+const activePrepOrders = computed(() => prepOrders.value.filter((o) => o.status !== 'CANCELLED'));
+const cancelledPrepOrders = computed(() =>
+  prepOrders.value
+    .filter((o) => o.status === 'CANCELLED' && matchDeviceKeyword(keyword.value, o))
+    .sort((a, b) => (b.prepOrderId || 0) - (a.prepOrderId || 0))
+);
 const visiblePrepOrders = computed(() =>
   sortByGeneratedAt(
-    prepOrders.value.filter((o) => matchDeviceKeyword(keyword.value, o)),
+    activePrepOrders.value.filter((o) => matchDeviceKeyword(keyword.value, o)),
     generatedSort.value
   )
 );
@@ -397,7 +436,7 @@ const sortableCount = computed(
 );
 const generatedEmptyTitle = computed(() => {
   if (sortableCount.value) return '';
-  if (keyword.value.trim() && (prepOrders.value.length || generatedGroups.value.length)) {
+  if (keyword.value.trim() && (activePrepOrders.value.length || generatedGroups.value.length)) {
     return '没有匹配的柜机';
   }
   if (generatedGroups.value.length || recentTasks.value.length) return '暂无进行中的备货任务';
@@ -481,9 +520,9 @@ function prepOrderStatusLabel(status?: string) {
 }
 
 /** 汇总入口：有未撤销的备货单才出现（撤销干净了就没有可汇总的） */
-const hasActivePrepOrders = computed(() =>
-  (prepOrders.value || []).some((o) => o.status !== 'CANCELLED')
-);
+const hasActivePrepOrders = computed(() => activePrepOrders.value.length > 0);
+/** 已撤销折叠区默认收起 */
+const showCancelled = ref(false);
 function goPrepSummary() {
   uni.navigateTo({ url: '/pages/prep-summary/prep-summary' });
 }

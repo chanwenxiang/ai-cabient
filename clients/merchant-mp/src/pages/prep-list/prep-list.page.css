@@ -29,6 +29,27 @@
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
+/* 已撤销折叠区：默认收起，只留一行标题（撤销后仍能回看，又不占主视图） */
+.cancelled-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 88rpx;
+}
+.cancelled-title {
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
+.cancelled-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  justify-content: flex-end;
+  font-size: var(--font-size-sm);
+  color: var(--brand);
+}
 /* 单枚排序切换按钮（2026-12-14）：视觉延续原小胶囊，两轴补到 88rpx 让触控判据可证 */
 .sort-btn {
   display: inline-flex;
