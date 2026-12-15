@@ -6751,6 +6751,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "39f1afd3",
+      "why": "第三轮复核（.dumate 同文件「第三轮复核」）指出两处噪音与两处登记缺口：①同一 1 小时窄带被 15 分钟调度重扫 4 次——短信有节流只是空转，电话待办的 ops 卡去重只对 OPEN 生效，运营在带内关卡后会被重复开卡；改为用 lastDunningRun 做增量取数（重启回落整带，下游节流/去重兜底）；②scanActionBand 无界分页，活动日一小时订单量突增会把整带读进内存；加单轮 2000 张上限 + 触顶 WARN（起点不回退）。另补两处会让 CI 变红、本地预检因并行会话未跟踪文档挡着没跑到的登记：V570 补 scheduled_task 种子行，PrepOrderSqlIT 补进 check-docker-tests-guarded 的 GUARDED 清单。属审查报告驱动的修复，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
       "commit": "b6acd065",
       "why": "第一轮修复后的第二轮复核（.dumate/代码审查-2026-12-15-近两日提交.md「第二轮复核」）指出：上一版催缴「13 小时大窗口 + 每 15 分钟轮 200 条」与两条 1 小时动作窄带对不上，窗口内 PENDING 超 800 张会随机漏催而任务仍记 SUCCESS。本轮：①催缴拆成短信/电话两档、窗口各自下推 SQL 并按 order_id 分页取全（超时关单保留轮转）；②V569 补 prep_order(task_id) 部分索引（回写与回填都是 WHERE task_id=?，表永不清理）；③新增 PrepOrderCompletionSweeper 每 10 分钟补偿收口「任务已完成但单据仍 LOCKED」，同批登记注册表/看护面/调度时区；④锁定前按柜机台账校验确认量>0 的行（下架商品不能借旧 DRAFT 出库）；⑤两处大括号粘行格式残留。属审查报告驱动的修复，报告不按「条目→文件 + totalItems」对账，故入白名单带理由"
     },
