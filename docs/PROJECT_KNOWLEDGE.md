@@ -703,6 +703,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（备货/补货操作按钮统一描边小按钮 + 数量改直接输入 + 待确认页互斥）
+
+- ✅ **待确认页与已生成页互斥（用户「生成后还显示待确认 1、改数量得切到已生成页签」）**：同柜已有 DRAFT 时该柜不再可勾选（勾选框换 ✓ + `已生成备货单 · 待锁定 · 点此改数量`），卡内给「编辑数量」直达详情；`pendingToGenerateGroups`（排除已有 DRAFT 的柜）成为计数、可提交数与生成按钮的唯一口径，筛选内全部已生成时按钮换成 `.pending-hint` 提示，不再出现「生成备货单（0 台柜）」。**模拟器实测两态**：有 DRAFT 时 `appBtns=[]` + 提示文案 + `编辑数量` 61×33；撤销后恢复 `生成备货单（1 台柜）`。
+- ✅ **按钮形态统一「等宽平分 + 描边小按钮」（用户拍板）**：备货单卡片操作（编辑数量/撤销/去补货）改 `.po-btn`（视觉 64rpx、`::after inset:-12rpx 0` 补到 88rpx 热区，危险态描边红）；补货详情柜机胶囊（复制编号/导航/扫码核对）与录像页段胶囊改 `flex:1 1 0` 等宽 + 描边；录像页「返回补货任务」/重试由纯文字链改描边小按钮。实测 `cabinetChips` 168×33 等宽、`clipChips` 96×33、`.back-link` 99×33。踩坑沿用记录：视觉 64rpx 必须同时保留 `min-width:88rpx` 的两轴可证，否则 `check-mp-touch-target-ratchet` 判红。
+- ✅ **步进器 → 直接输入（备货相关 3 处）**：备货单详情确认量、补货任务行数量改 `<input type="number">`；上限＝容量（未设容量用建议量，都无则 1000），超限即钳并提示「最多 N 单位（放不进柜）」；补货侧新增 `setLineQty` 与步进器共用 `room` 封顶（非法输入一律 return，不落 0），补 2 条单测（目标 9→room 5、NaN 不写入）。**采购/盘点/自助补货三处步进器按用户选择未动**。附带删除 `prep-list`/`prep-generate` 里随步进器废弃的死 CSS。
+- ✅ **验证**：`merchant-mp` 41 文件 317 例全绿；`type-check` 绿；`check-mp-touch-target-ratchet` / `check-ui-spacing-ratchet` / `check-ui-barehex-ratchet` / `check-mp-css-dead-fallback` / `check-mp-defect-classes` / `check-fix-batch-coverage` 全绿。汇总清单小票版式（标题/KPI 行/虚线/表头「商品·数量」/合计/页码）实测出图正常，`readFile` 取回 PNG 肉眼核对无重叠截断。
+- 📌 **遗留（用户侧数据处理）**：备货单明细单位取 `sku_catalog.unit` 快照，实测仍为「件」——需在后台「商品管理 → skus」把该商品单位改成「支」，且已生成的单是快照，要撤销重生成才生效。
+
 ### 2026-12-15（支付宝账单 fail-closed + 消费者端热区回归与支付宝端作用域样式，MA-649~651）
 
 - ✅ **支付宝账单不再把「读不懂」当「当天无流水」（MA-649，P2）**：解析层四处静默返回空列表——空响应体直接 `List.of()`、UTF-8 与 GBK 都认不出表头只 WARN、压缩包里没有 CSV 也返回空。空列表在下游与真零交易日完全不可区分（`ReconciliationService` 落 `EMPTY`、调度任务记 `SUCCESS`、运营台字典显示「无交易」），生产 12-02~12-13 连续 12 天微信+支付宝全 `EMPTY`（订单侧全是 `pay_channel=BALANCE`，结果碰巧对），无从判断是哪种。现一律抛 `IllegalStateException`（消息带响应体摘要），由既有 `registerFailedRunAfterTx` 落 `FAILED` 行 + `RECON_FAILED` 告警；**「表头认得出 + 零数据行」仍按合法零交易日返回空列表**（反假绿边界用例钉住），GBK 回退与逐行跳过语义不变。被钉错的 `parseDownloadedBytes_unrecognizedHeader_returnsEmpty` 改 `_throws`。踩坑见 lessons #547。
