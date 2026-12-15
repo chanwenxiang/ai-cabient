@@ -80,6 +80,13 @@ function testSources() {
 // value = { job: 'build' | 'integration', why: 人话依据 }
 const GUARDED = new Map([
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/PrepOrderSqlIT.java',
+    {
+      job: 'integration',
+      why: 'CB-104 真库实证（2026-12-15 第二轮审查 P2-4）：failsafe 跑（*IT.java）；真 PG 钉「insertDraftIfAbsent 的 RETURNING + useGeneratedKeys 必须回填主键 / 撞部分唯一索引返回 0 且事务不 abort 25P02 / 明细读写 / 终态回写幂等」'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/MerchantBillRefundDaySqlIT.java',
     {
       job: 'integration',
