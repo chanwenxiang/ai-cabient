@@ -703,6 +703,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（支付宝账单 fail-closed + 消费者端热区回归与支付宝端作用域样式，MA-649~651）
+
+- ✅ **支付宝账单不再把「读不懂」当「当天无流水」（MA-649，P2）**：解析层四处静默返回空列表——空响应体直接 `List.of()`、UTF-8 与 GBK 都认不出表头只 WARN、压缩包里没有 CSV 也返回空。空列表在下游与真零交易日完全不可区分（`ReconciliationService` 落 `EMPTY`、调度任务记 `SUCCESS`、运营台字典显示「无交易」），生产 12-02~12-13 连续 12 天微信+支付宝全 `EMPTY`（订单侧全是 `pay_channel=BALANCE`，结果碰巧对），无从判断是哪种。现一律抛 `IllegalStateException`（消息带响应体摘要），由既有 `registerFailedRunAfterTx` 落 `FAILED` 行 + `RECON_FAILED` 告警；**「表头认得出 + 零数据行」仍按合法零交易日返回空列表**（反假绿边界用例钉住），GBK 回退与逐行跳过语义不变。被钉错的 `parseDownloadedBytes_unrecognizedHeader_returnsEmpty` 改 `_throws`。踩坑见 lessons #547。
+- ✅ **热区批次 4 处视觉回归改「热区/视觉分离」（MA-650）**：2026-12-14 热区批次（`dfabaa4d`）为让门禁可证，直接给本体补 `min-height/min-width:88rpx` 并给带 padding 的元素加 `box-sizing:border-box` ⇒ 订单搜索行 64→88rpx、商品卡每张 +40rpx、申诉弹层 6 枚胶囊约 +114rpx、争议联系行与首页错误按钮反而从 108/104 缩到 88rpx。现订单 `.search-clear` 与申诉 `.reason-chip` 走 52rpx + `::after` 外扩，首页 `.product-stepper` 走 `min-height:88rpx` + 上下负 margin（占位仍 44rpx），两处 `border-box` 摘掉。踩坑见 lessons #548（容器 `::after` 会盖住内部按钮；多行胶囊只能向下扩）。
+- ✅ **3 处页面作用域样式改页面级包裹层（MA-651）**：`tip-card-cta` / `login-submit` / `mock-recharge` 原先打在 `<app-button>` 宿主上，支付宝端静默失效——两个 `margin-top` 丢失、`mock-recharge` 的 `opacity` 降级丢失（dev 下「体验充值」与真充值按钮同形）。改落页面级 `<view>` 包裹层（同 `order-detail.vue` `.action-cell` 先例），页面级 `min-*` 随之删除（热区由组件自己的 `.app-btn` 88rpx 保证）。踩坑见 lessons #549。
+- ✅ **验证**：`AlipayBillCsvParserTest` 12 例 + `PlatformBillProviderContractTest` 8 例全绿；`check:mp-touch-target-ratchet` 0/0 绿（逐元素核算：52+36=88 / 88 负 margin / 88 content-box）+ `--selftest` 绿。**未部署**；微信侧 `WeChatBillCsvParser.parse` 对空体/垃圾体仍返回空（只 WARN），本轮未改、留作后续。
+
 ### 2026-12-15（范围闸补漏 + 欠款扫集窗口/轮转 + 终态 CAS + DEAD 通知兜底，MA-642~648）
 
 - ✅ **运营导出与外部导入补仓范围闸（MA-642/643，P1 越权）**：①导出 4 个仓域 tab（仓档案/库存/出库/流水）此前只查权限码、直读 `WarehouseService`，而列表侧每个入口都过 `requireWarehouseInScope` ⇒ 域受限账号导 CSV 即拿全平台数据。现改走 `OpsWarehouseAdminService` 范围单一真源；出库单显式过闸（空白仓号原先会被后端兜底成默认仓，也 403）。②外部导入只有 `flows` 有闸（MA-640），`batches/批次详情/删除/外部商品/映射绑定/解绑` 6 个跨仓入口全裸；`commit` 按文件解析出的 warehouseId 直接写流水。批次表无 `warehouse_id` 列（仓号要到 commit 才由人员归仓解析），无法按仓过滤 ⇒ 跨仓全局面对域受限账号 **deny-by-default 403**；`commit` 在写流水前逐仓过闸。新增 13 例反假绿用例。

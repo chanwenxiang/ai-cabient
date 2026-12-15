@@ -32,9 +32,20 @@ public final class AlipayBillCsvParser {
 
     private AlipayBillCsvParser() {}
 
+    /**
+     * 解析下载到的账单字节（zip 或裸 CSV）。
+     *
+     * <p>🔴 2026-12-15 fail-closed：空响应体、压缩包里没有 CSV、两种编码都认不出表头，
+     * 一律抛 {@link IllegalStateException}——它们与「当天真的没有流水」在下游
+     * （{@code ReconciliationService} 落 {@code EMPTY} + 调度任务 SUCCESS）完全不可区分，
+     * 静默返回空列表等于把「账单没读懂」伪装成「核对通过」。显性失败会由
+     * {@code runDaily} 落 {@code FAILED} 行并告警，运营看得见。
+     * 「表头认得出但零数据行」仍然是合法空账单（当天无交易），照常返回空列表。</p>
+     */
     public static List<PlatformBillLine> parseDownloadedBytes(byte[] data, LocalDate billDate) {
         if (data == null || data.length == 0) {
-            return List.of();
+            throw new IllegalStateException("alipay bill download is empty for date=" + billDate
+                    + " — 空响应体与「当天无流水」不可区分，拒绝冒充空账单");
         }
         if (data.length >= 2 && data[0] == 'P' && data[1] == 'K') {
             return parseZip(data, billDate);
@@ -44,6 +55,7 @@ public final class AlipayBillCsvParser {
 
     static List<PlatformBillLine> parseZip(byte[] zipBytes, LocalDate billDate) {
         List<PlatformBillLine> all = new ArrayList<>();
+        int csvEntries = 0;
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
             ZipEntry entry;
             int entryCount = 0;
@@ -55,7 +67,8 @@ public final class AlipayBillCsvParser {
                 String name = entry.getName() == null ? "" : entry.getName().replace('\\', '/');
                 if (!name.contains("..") && !name.startsWith("/") && !entry.isDirectory()
                         && name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
-byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
+                    csvEntries++;
+                    byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
                     all.addAll(parseCsvBytes(csvBytes, billDate));
                 }
             }
@@ -63,6 +76,11 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
             throw e;
         } catch (Exception e) {
             throw new IllegalStateException("failed to unzip alipay bill", e);
+        }
+        if (csvEntries == 0) {
+            // 压缩包里一个 CSV 都没有 ⇒ 下载到的不是账单（错误页/别的文件），不是「当天无流水」。
+            throw new IllegalStateException("alipay bill zip has no csv entry for date=" + billDate
+                    + " — 压缩包内没有账单明细文件，拒绝冒充空账单");
         }
         return all;
     }
@@ -89,13 +107,22 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
         return parseCsv(csv, billDate, "UTF-8");
     }
 
+    /**
+     * 解析账单 CSV 文本。
+     *
+     * <p>🔴 表头认不出时抛 {@link IllegalStateException}（2026-12-15 起）：认不出表头说明
+     * 这份文件不是账单（格式变更/损坏/错误响应体），继续当空账单会让对账落 {@code EMPTY}。
+     * 「表头认得出、只是没有数据行」才是合法的零交易日。</p>
+     */
     static List<PlatformBillLine> parseCsv(String csv, LocalDate billDate, String encoding) {
         String[] lines = csv.replace("\uFEFF", "").split("\n");
         CsvHeader header = locateHeader(lines);
         if (header == null) {
             // 表头认不出：整份账单会被当成空账单，与「当天无流水」不可区分（#25 假绿根因）
             log.warn("alipay bill header not found encoding={} lines={}", encoding, lines.length);
-            return new ArrayList<>();
+            throw new IllegalStateException("alipay bill header not recognized (encoding=" + encoding
+                    + ", lines=" + lines.length + ", preview=" + preview(csv) + ")"
+                    + " — 认不出表头与「当天无流水」不可区分，拒绝冒充空账单");
         }
         ZoneId zone = ZONE;
         List<PlatformBillLine> result = new ArrayList<>();
@@ -144,22 +171,34 @@ byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
      * #25（2026-12-10）：按 UTF-8 解析，表头认不出时回退 GBK。
      *
      * <p>只有「UTF-8 下连表头都找不到」才回退——正常 UTF-8 账单（含零交易日）不会二次解析。
-     * 两种编码都认不出表头时记 WARN（账单格式变更/文件损坏），不冒充空账单继续对账。</p>
+     * 🔴 两种编码都认不出表头时抛错（2026-12-15 起，原实现记 WARN 后返回空列表）：
+     * 账单格式变更/文件损坏/下载到错误响应体时，空列表会被对账侧当成「当天无流水」落
+     * {@code EMPTY}，与真零交易日完全不可区分。</p>
      */
     private static List<PlatformBillLine> parseCsvBytes(byte[] data, LocalDate billDate) {
         String utf8Csv = new String(data, StandardCharsets.UTF_8);
-        List<PlatformBillLine> utf8Lines = parseCsv(utf8Csv, billDate, "UTF-8");
-        if (!utf8Lines.isEmpty() || hasHeader(utf8Csv)) {
-            return utf8Lines;
+        if (hasHeader(utf8Csv)) {
+            return parseCsv(utf8Csv, billDate, "UTF-8");
         }
         String gbkCsv = new String(data, GBK);
         if (!hasHeader(gbkCsv)) {
             log.warn("alipay bill header unrecognized in UTF-8 and GBK date={} bytes={}", billDate, data.length);
-            return utf8Lines;
+            throw new IllegalStateException("alipay bill header unrecognized in UTF-8 and GBK date=" + billDate
+                    + " bytes=" + data.length + " preview=" + preview(utf8Csv)
+                    + " — 认不出表头与「当天无流水」不可区分，拒绝冒充空账单");
         }
         List<PlatformBillLine> gbkLines = parseCsv(gbkCsv, billDate, "GBK");
         log.warn("alipay bill decoded as GBK date={} lines={}", billDate, gbkLines.size());
         return gbkLines;
+    }
+
+    /** 异常消息里的响应体摘要：压成单行、截断，便于运营从日志/FAILED 行看出下载到的到底是什么。 */
+    private static String preview(String csv) {
+        if (csv == null) {
+            return "(null)";
+        }
+        String flat = csv.replaceAll("\\s+", " ").trim();
+        return flat.length() <= 200 ? flat : flat.substring(0, 200) + "…";
     }
 
     private static boolean hasHeader(String csv) {

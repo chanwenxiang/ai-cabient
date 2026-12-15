@@ -25,7 +25,6 @@ import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.support.MerchantPortalGuard;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -135,13 +134,15 @@ public class MerchantPrepOrderService {
         order.setStatus(PrepOrder.STATUS_DRAFT);
         order.setGeneratedBy(userId);
         order.setGeneratedAt(Instant.now());
-        try {
-            prepOrderMapper.insert(order);
-        } catch (DuplicateKeyException e) {
-            // 并发「一键生成」撞 uk_prep_order_device_draft：回读已落的那张
+        // 🔴 2026-12-15 审查修复：冲突即静默跳过（ON CONFLICT DO NOTHING），不抛异常。
+        // PostgreSQL 里唯一键冲突会把当前事务打成 aborted（25P02），同一事务内随后的查询必然失败，
+        // 所以原实现「catch DuplicateKeyException 后回读已落的那张」在并发下永远走不通（商户看到服务端错误）。
+        int inserted = prepOrderMapper.insertDraftIfAbsent(order);
+        if (inserted == 0 || order.getPrepOrderId() == null) {
+            // 并发「一键生成」撞 uk_prep_order_device_draft：另一请求已落单，回读它（事务仍可查询）
             PrepOrder raced = findDraft(id);
             if (raced == null) {
-                throw e;
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "备货单正在生成，请稍后重试");
             }
             return toDetail(raced);
         }
@@ -171,15 +172,21 @@ public class MerchantPrepOrderService {
     public List<MerchantPrepOrderDto> list(Long userId, String status) {
         permissionService.requirePermission(userId, PERM_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // 🔴 2026-12-15 审查修复：范围必须下推到 SQL。原先「先取全局最新 200 条再在内存里按
+        // 可访问柜机过滤」，多商户共用时范围账号自己的备货单会被其他商户的单挤出 200 条窗口、
+        // 整页显示为空且无任何截断提示。null=全局账号不限；空集=范围内没有柜机，直接空结果
+        // （同时避免生成 IN () 空列表语法）。
+        java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(userId, null);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return List.of();
+        }
         String st = status == null ? "" : status.trim().toUpperCase();
         List<PrepOrder> orders = prepOrderMapper.selectList(
-                        Wrappers.<PrepOrder>lambdaQuery()
-                                .eq(!st.isEmpty(), PrepOrder::getStatus, st)
-                                .orderByDesc(PrepOrder::getGeneratedAt)
-                                .last("limit 200"))
-                .stream()
-                .filter(o -> merchantScopeService.canAccessDevice(userId, o.getDeviceId()))
-                .toList();
+                Wrappers.<PrepOrder>lambdaQuery()
+                        .eq(!st.isEmpty(), PrepOrder::getStatus, st)
+                        .in(deviceIds != null, PrepOrder::getDeviceId, deviceIds)
+                        .orderByDesc(PrepOrder::getGeneratedAt)
+                        .last("limit 200"));
         if (orders.isEmpty()) {
             return List.of();
         }
@@ -221,15 +228,19 @@ public class MerchantPrepOrderService {
     public MerchantPrepOrderSummaryDto summary(Long userId) {
         permissionService.requirePermission(userId, PERM_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // 与 list() 同口径：范围下推到 SQL。原实现「取全局最新 200 条再内存过滤」在多商户共用时
+        // 会把范围账号自己的单挤出窗口（跨 DRAFT+LOCKED 两状态，挤占更严重），页面汇总为空。
+        java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(userId, null);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return new MerchantPrepOrderSummaryDto(0, 0, 0, 0, 0, List.of());
+        }
         List<PrepOrder> orders = prepOrderMapper.selectList(
-                        Wrappers.<PrepOrder>lambdaQuery()
-                                .in(PrepOrder::getStatus,
-                                        List.of(PrepOrder.STATUS_DRAFT, PrepOrder.STATUS_LOCKED))
-                                .orderByDesc(PrepOrder::getGeneratedAt)
-                                .last("limit 200"))
-                .stream()
-                .filter(o -> merchantScopeService.canAccessDevice(userId, o.getDeviceId()))
-                .toList();
+                Wrappers.<PrepOrder>lambdaQuery()
+                        .in(PrepOrder::getStatus,
+                                List.of(PrepOrder.STATUS_DRAFT, PrepOrder.STATUS_LOCKED))
+                        .in(deviceIds != null, PrepOrder::getDeviceId, deviceIds)
+                        .orderByDesc(PrepOrder::getGeneratedAt)
+                        .last("limit 200"));
         if (orders.isEmpty()) {
             return new MerchantPrepOrderSummaryDto(0, 0, 0, 0, 0, List.of());
         }
@@ -313,7 +324,7 @@ public class MerchantPrepOrderService {
     public MerchantPrepOrderDetailDto save(Long userId, Long prepOrderId, MerchantPrepOrderSaveRequest req) {
         permissionService.requirePermission(userId, PERM_REQUEST);
         merchantPortalGuard.requireAccess(userId);
-        PrepOrder order = requireOrder(userId, prepOrderId);
+        PrepOrder order = requireOrderForUpdate(userId, prepOrderId);
         requireDraft(order);
 
         Map<String, PrepOrderItem> existing = loadItems(Set.of(prepOrderId))
@@ -368,7 +379,7 @@ public class MerchantPrepOrderService {
     public MerchantPrepOrderDetailDto lock(Long userId, Long prepOrderId) {
         permissionService.requirePermission(userId, PERM_REQUEST);
         merchantPortalGuard.requireAccess(userId);
-        PrepOrder order = requireOrder(userId, prepOrderId);
+        PrepOrder order = requireOrderForUpdate(userId, prepOrderId);
         if (PrepOrder.STATUS_LOCKED.equals(order.getStatus())) {
             return toDetail(order);
         }
@@ -426,7 +437,7 @@ public class MerchantPrepOrderService {
     public MerchantPrepOrderDetailDto cancel(Long userId, Long prepOrderId) {
         permissionService.requirePermission(userId, PERM_REQUEST);
         merchantPortalGuard.requireAccess(userId);
-        PrepOrder order = requireOrder(userId, prepOrderId);
+        PrepOrder order = requireOrderForUpdate(userId, prepOrderId);
         if (PrepOrder.STATUS_CANCELLED.equals(order.getStatus())) {
             return toDetail(order);
         }
@@ -465,6 +476,27 @@ public class MerchantPrepOrderService {
 
     private PrepOrder requireOrder(Long userId, Long prepOrderId) {
         PrepOrder order = prepOrderId == null ? null : prepOrderMapper.selectById(prepOrderId);
+        if (order == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "备货单不存在");
+        }
+        if (!merchantScopeService.canAccessDevice(userId, order.getDeviceId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "备货单不在你的数据范围内");
+        }
+        return order;
+    }
+
+    /**
+     * 写路径（保存 / 锁定 / 撤销）专用：先锁住单据行再读状态与明细。
+     *
+     * <p>🔴 2026-12-15 审查修复：原先三处都只做普通读，与并发的保存/锁定之间没有互斥——
+     * 保存只对读到的快照判「是否待锁定」，随后对明细的增删改不带状态条件；锁定则先读明细、
+     * 建补货任务与出库，最后才条件更新状态。于是「锁定后明细仍可被在途保存改写」「锁定按保存
+     * 提交前的旧明细建任务」两个窗口都存在。锁行后同一张单据的写操作串行化，状态判断与明细
+     * 写入落在同一个临界区里。</p>
+     */
+    private PrepOrder requireOrderForUpdate(Long userId, Long prepOrderId) {
+        PrepOrder order = prepOrderId == null ? null
+                : prepOrderMapper.findByIdForUpdate(prepOrderId).orElse(null);
         if (order == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "备货单不存在");
         }

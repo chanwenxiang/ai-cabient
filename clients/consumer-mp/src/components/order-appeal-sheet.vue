@@ -230,14 +230,20 @@ function onReasonInput(e: unknown) {
 .reason-chip {
   flex: 1 1 calc(50% - 4rpx);
   min-width: 88rpx;
-  /* 2026-12-14 热区可证：胶囊实际高度 ~50rpx，补到 88rpx（两列布局不受影响） */
-  min-height: 88rpx;
+  /*
+   * 热区/视觉分离（2026-12-15 回归修正）：胶囊视觉高度回到批次前（~52rpx），
+   * 触控区由 ::after 向下外扩到 ≥88rpx——上一版直接 min-height:88rpx，6 枚三行把面板撑高约 114rpx。
+   * 🔴 只向下扩：下排胶囊在 DOM 之后、绘制在上，向上扩会盖住上一排的可见区造成误触；
+   * 向下扩时重叠区正好落在下排自己的可见区里，由后绘制的下排接管，点不到上排。
+   */
+  min-height: 52rpx;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   /* 🔴 必须 border-box：默认 content-box 时 basis 不含 1rpx 边框，两格实测 179×2+8 > 362
      ⇒ 每行只放得下一个，再被 flex-grow 拉成整行（2026-12-14 实测 6 个胶囊各 362 宽） */
   box-sizing: border-box;
+  position: relative;
   text-align: center;
   padding: 10rpx 0;
   border-radius: var(--radius-pill);
@@ -245,6 +251,11 @@ function onReasonInput(e: unknown) {
   color: var(--text-primary);
   font-size: var(--font-size-caption);
   border: 1rpx solid transparent;
+}
+.reason-chip::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -36rpx 0;
 }
 .reason-chip:last-child:nth-child(2n + 1) {
   flex-grow: 0;
@@ -280,6 +291,11 @@ function onReasonInput(e: unknown) {
   min-width: 88rpx;
   min-height: 88rpx;
   box-sizing: border-box;
+  /*
+   * 🔴 2026-12-15：必须定位。本按钮紧贴最后一行胶囊，它正上方约 20rpx 落在胶囊 ::after
+   * （绝对定位）的热区里；静态定位的盒子绘制在所有定位元素之下，顶部会被吞掉点不中。
+   */
+  position: relative;
 }
 .order-appeal-input {
   width: 100%;
