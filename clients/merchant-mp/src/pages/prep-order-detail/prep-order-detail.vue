@@ -487,8 +487,19 @@ function toggleChecked(row: PrepRow) {
   row.checked = !row.checked;
 }
 
+/**
+ * 明细为空不允许保存/锁定：空 DRAFT 会占住「同柜唯一 DRAFT」，
+ * 再点「生成备货单」只会幂等拿回这张空单，必须先撤销才能重生成。
+ */
+function assertRowsNotEmpty(): boolean {
+  if (rows.value.length) return true;
+  showLongError('至少保留一种商品；这张单不备了请点「撤销备货单」', '请至少保留一种商品');
+  return false;
+}
+
 async function save() {
   if (!detail.value || saving.value) return;
+  if (!assertRowsNotEmpty()) return;
   saving.value = true;
   try {
     detail.value = await merchantApi.savePrepOrderItems(prepOrderId, {
@@ -509,6 +520,7 @@ async function save() {
 
 async function lock() {
   if (!detail.value || locking.value) return;
+  if (!assertRowsNotEmpty()) return;
   locking.value = true;
   try {
     // 先保存再锁：锁定后后端不再接受改量，避免「改了没存」被丢

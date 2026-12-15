@@ -224,6 +224,11 @@
   color: var(--brand);
   background: var(--brand-soft);
 }
+/* 已撤销：与详情页 .status-chip.cancelled 同款（灰字 + 页面底），别再落进待锁定的橙色 */
+.po-status.cancelled {
+  color: var(--text-subtle);
+  background: var(--page-bg);
+}
 .po-actions {
   display: flex;
   align-items: center;

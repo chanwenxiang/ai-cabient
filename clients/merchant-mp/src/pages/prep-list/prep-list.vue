@@ -167,9 +167,13 @@
                 >生成于 {{ formatDateTimeShort(o.generatedAt || '', '') }}</text
               >
             </view>
-            <text class="po-status" :class="o.status === 'LOCKED' ? 'locked' : 'draft'">{{
-              prepOrderStatusLabel(o.status)
-            }}</text>
+            <text
+              class="po-status"
+              :class="
+                o.status === 'LOCKED' ? 'locked' : o.status === 'CANCELLED' ? 'cancelled' : 'draft'
+              "
+              >{{ prepOrderStatusLabel(o.status) }}</text
+            >
           </view>
           <view class="po-actions">
             <text role="button" class="po-link" @click="goPrepOrderDetail(o)">{{
