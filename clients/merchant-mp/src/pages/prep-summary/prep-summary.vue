@@ -92,6 +92,7 @@ import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
+import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { showLongError, showSuccess } from '@/utils/notify';
 import type { OpenApiMerchantPrepOrderSummaryDto } from '@aicabinet/shared-types';
@@ -248,9 +249,9 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
 }
 
 function nowText() {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  // 打印时间戳必须与展示层同源（东八区）：直接取 getFullYear/getHours 是**设备本地时区**，
+  // 手机时区不是东八区时会打出错时间（check:mp-local-date-parts 判据）。
+  return formatDateTimeMinute(new Date());
 }
 
 function saveToAlbum(filePath: string): Promise<void> {
