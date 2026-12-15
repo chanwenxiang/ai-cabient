@@ -112,7 +112,15 @@
         <block v-if="editable">
           <app-button :loading="saving" label="保存备货单" @click="save" />
           <app-button :loading="locking" label="锁定备货单（生成补货任务）" @click="lock" />
-          <text class="foot-tip">锁定后数量进入补货任务与出库，不能再改；要撤回请先撤销。</text>
+          <app-button
+            variant="ghost"
+            :loading="cancelling"
+            label="撤销备货单"
+            @click="cancelOrder"
+          />
+          <text class="foot-tip"
+            >锁定后数量进入补货任务与出库，不能再改；这张单不备了可直接撤销。</text
+          >
         </block>
         <block v-else-if="detail.status === 'LOCKED'">
           <app-button label="去补货任务" @click="goTask" />
@@ -124,6 +132,9 @@
             @click="cancelOrder"
           />
         </block>
+        <text v-else-if="detail.status === 'CANCELLED'" class="foot-tip"
+          >这张备货单已撤销，不能再编辑</text
+        >
         <text v-else-if="detail.status === 'DRAFT' && !canRequest" class="foot-tip"
           >当前账号无补货发起权限，仅可查看</text
         >
@@ -529,7 +540,10 @@ function cancelOrder() {
   if (!detail.value || cancelling.value) return;
   uni.showModal({
     title: '撤销备货单',
-    content: '撤销后这张备货单作废；已开始的补货任务不能撤销。',
+    content:
+      detail.value?.status === 'LOCKED'
+        ? '撤销后这张备货单作废；已开始的补货任务不能撤销。'
+        : '撤销后这张备货单作废，不能再恢复。',
     success: async (res) => {
       if (!res.confirm) return;
       cancelling.value = true;

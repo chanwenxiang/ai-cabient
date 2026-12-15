@@ -183,7 +183,7 @@
               >撤销</text
             >
             <text
-              v-else-if="o.taskId"
+              v-else-if="o.status === 'LOCKED' && o.taskId"
               role="button"
               class="po-link"
               @click="goReplenishment(o.deviceId || '')"
