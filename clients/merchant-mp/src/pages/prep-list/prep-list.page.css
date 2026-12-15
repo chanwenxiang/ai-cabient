@@ -50,19 +50,28 @@
   font-size: var(--font-size-sm);
   color: var(--brand);
 }
-/* 单枚排序切换按钮（2026-12-14）：视觉延续原小胶囊，两轴补到 88rpx 让触控判据可证 */
+/* 单枚排序切换按钮（2026-12-15 统一成描边小按钮：视觉 64rpx，::after 补到 88rpx 热区） */
 .sort-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 88rpx;
-  min-height: 88rpx;
+  height: 64rpx;
+  min-height: 64rpx;
+  padding: 0 var(--gap-sm);
   box-sizing: border-box;
-  padding: var(--gap-xs) 20rpx;
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-pill);
+  border: 1rpx solid var(--color-border);
+  background: var(--card-bg);
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--text-muted);
+}
+.sort-btn::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .summary {
   display: flex;
@@ -96,16 +105,20 @@
   gap: 10rpx;
   flex-shrink: 0;
 }
+/* 2026-12-15 统一：「批量备货」「汇总 / 清单图片」由纯文字链改描边小按钮 */
 .tool-link {
-  /* MA-162：真机实测 44×14（< 88rpx=45.76px）。`.summary-tools` 是 flex 列容器且只有一个子元素，
-     纵向扩展不会盖到别的可点元素。min-width 取 96rpx 而非 88：88rpx 在真机被取整成 45.0px，
-     仍差 0.76px（与步进器同一个亚像素坑）。 */
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 96rpx;
-  min-height: 48rpx;
+  min-width: 88rpx;
+  height: 64rpx;
+  min-height: 64rpx;
+  padding: 0 var(--gap-sm);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  border: 1rpx solid var(--brand);
+  background: var(--card-bg);
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--brand);
@@ -113,7 +126,7 @@
 .tool-link::after {
   content: '';
   position: absolute;
-  inset: -22rpx 0;
+  inset: -12rpx 0;
 }
 .tab::after {
   content: '';

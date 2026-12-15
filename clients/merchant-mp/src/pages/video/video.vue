@@ -45,9 +45,9 @@
         </view>
       </template>
       <view v-if="canRetry" class="back-row">
-        <view role="button" class="back-link app-link-chevron" @click="goBack">{{
-          backLabel
-        }}</view>
+        <!-- 2026-12-15：改成描边小按钮后不能再挂 .app-link-chevron——它的 ::after（尾箭头）
+             会与 .back-link::after（热区外扩）合并成一条偏到左上角的黑边。 -->
+        <view role="button" class="back-link" @click="goBack">{{ backLabel }}</view>
       </view>
     </view>
   </view>

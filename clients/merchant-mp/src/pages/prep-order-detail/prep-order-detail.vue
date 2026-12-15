@@ -39,8 +39,8 @@
           <view class="list-head">
             <text class="list-title">补货商品（{{ rows.length }}）</text>
             <view v-if="editable" class="list-actions">
-              <text role="button" class="list-add" @click="openAdd()">添加商品</text>
-              <text v-if="rows.length" role="button" class="remove-link" @click="openBatch()"
+              <text role="button" class="act-btn" @click="openAdd()">添加商品</text>
+              <text v-if="rows.length" role="button" class="act-btn danger" @click="openBatch()"
                 >批量移除</text
               >
             </view>
@@ -96,7 +96,7 @@
                 <text class="qty-unit">{{ row.unit }}</text>
               </view>
               <text v-else class="qty-val">确认 {{ row.confirmQty }}{{ row.unit }}</text>
-              <text v-if="editable" role="button" class="remove-link" @click="removeRow(row)"
+              <text v-if="editable" role="button" class="act-btn danger" @click="removeRow(row)"
                 >移除</text
               >
             </view>
@@ -152,7 +152,7 @@
         <view v-if="addLoading" class="empty-inline">正在加载可添加的商品…</view>
         <view v-else-if="addError" class="empty-inline">
           <text>{{ addError }}</text>
-          <text role="button" class="add-retry" @click="openAdd(true)">重试</text>
+          <text role="button" class="act-btn" @click="openAdd(true)">重试</text>
         </view>
         <view v-else-if="!addCandidates.length" class="empty-inline">没有可添加的商品</view>
         <view
@@ -177,7 +177,7 @@
             <text class="sku-name">{{ c.skuName }}</text>
             <text v-if="c.barcode" class="sku-meta">条形码 {{ c.barcode }}</text>
           </view>
-          <text class="add-pick">添加</text>
+          <text class="add-pick act-btn">添加</text>
         </view>
       </AppSheet>
 
@@ -197,7 +197,7 @@
         </view>
         <view class="batch-all">
           <text class="batch-count">已选 {{ batchPicked.length }} / {{ rows.length }} 种</text>
-          <text role="button" class="list-add" @click="togglePickAll()">{{
+          <text role="button" class="act-btn" @click="togglePickAll()">{{
             allPicked ? '取消全选' : '全选'
           }}</text>
         </view>
@@ -814,21 +814,32 @@ function cancelOrder() {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
-.list-add {
+/* 2026-12-15 统一：本页原先的 5 处「纯文字操作」（添加商品/批量移除/移除/重试/全选）
+   改描边小按钮，视觉 64rpx + ::after 外扩到 88rpx 热区，与备货单列表的 .po-btn 同款。 */
+.act-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-width: 88rpx;
-  min-height: 88rpx;
-  font-size: var(--font-size-body);
-  font-weight: 600;
+  height: 64rpx;
+  min-height: 64rpx;
+  padding: 0 var(--gap-sm);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  border: 1rpx solid var(--brand);
+  background: var(--card-bg);
   color: var(--brand);
-}
-.remove-link {
-  display: inline-flex;
-  align-items: center;
-  min-width: 88rpx;
-  min-height: 88rpx;
   font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.act-btn::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
+}
+.act-btn.danger {
+  border-color: var(--color-danger);
   color: var(--color-danger);
 }
 .dialog-head {
@@ -897,18 +908,7 @@ function cancelOrder() {
   box-sizing: border-box;
 }
 .add-pick {
+  /* 弹层候选行右侧的「添加」：形态走 .act-btn，这里只保留行内不压缩 */
   flex-shrink: 0;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--brand);
-}
-.add-retry {
-  display: inline-flex;
-  align-items: center;
-  min-width: 88rpx;
-  min-height: 88rpx;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--brand);
 }
 </style>

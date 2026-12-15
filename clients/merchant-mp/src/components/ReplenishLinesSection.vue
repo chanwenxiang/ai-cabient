@@ -46,6 +46,7 @@
               @confirm="emitQtyInput(line, $event)"
             />
           </view>
+          <text v-if="afterQtyText(line)" class="qty-after">{{ afterQtyText(line) }}</text>
           <button
             class="scan-line"
             :disabled="scanning"
@@ -97,19 +98,16 @@ const props = defineProps<{
   inventoryCaps?: Record<string, { quantity: number; capacity: number }>;
 }>();
 
-function displayLineQty(line: Line): string {
-  const qty = Number(line.quantity ?? 0);
-  if (
-    props.inputMode === 'AFTER_QTY' &&
-    !props.pullOff &&
-    !callFn(props.isPullOffType, false, line.lineType)
-  ) {
-    const cap = props.inventoryCaps?.[String(line.skuId || '')];
-    if (cap) {
-      return `补后 ${cap.quantity + qty}`;
-    }
-  }
-  return String(qty);
+/**
+ * 补后数量提示（运营台把补货输入方式配成 AFTER_QTY 时才显示）：
+ * 输入框里仍是「本次补充数量」（提交口径不变），补后合计只作核对提示。
+ */
+function afterQtyText(line: Line): string {
+  if (props.inputMode !== 'AFTER_QTY' || props.pullOff) return '';
+  if (callFn(props.isPullOffType, false, line.lineType)) return '';
+  const cap = props.inventoryCaps?.[String(line.skuId || '')];
+  if (!cap) return '';
+  return `补后 ${cap.quantity + (Number(line.quantity) || 0)}`;
 }
 
 const emit = defineEmits<{
@@ -305,6 +303,11 @@ function recapSecondary(line: Line) {
   align-items: center;
   gap: 12rpx;
   flex-shrink: 0;
+}
+/* AFTER_QTY 核对提示：只报补后合计，不参与提交 */
+.qty-after {
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
 }
 .scan-line {
   position: relative;
