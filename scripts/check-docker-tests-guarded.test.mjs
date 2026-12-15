@@ -285,4 +285,21 @@ assert(
   'why 必须点名 last_heartbeat_at 谓词与「单测 mock 掉 mapper」这条真库判据——否则 why 会退化成空话登记'
 );
 
+// 2026-12-15：V574 欠款单超时关单持久化轮转真库实证。同批给 GUARDED 加了这条，夹具必须钉住：
+// 登记在册 + job=integration + why 点名「COALESCE 排序 / cancel_attempt_at」真库判据。
+const cancelRotation = entries.find(([, rel]) => rel.endsWith('CancelRotationSqlIT.java'));
+assert(
+  !!cancelRotation,
+  'CancelRotationSqlIT 必须在 GUARDED 里登记（@Testcontainers 类缺 Docker 时跑 0 用例，' +
+    '只有清单能证明它由 integration 守）'
+);
+assert(
+  /job:\s*'integration'/.test(cancelRotation[2]),
+  'CancelRotationSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /cancel_attempt_at/.test(cancelRotation[2]) && /COALESCE/.test(cancelRotation[2]),
+  'why 必须点名 cancel_attempt_at 与 COALESCE 轮转排序这条 mock 单测抓不到的真库判据'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);
