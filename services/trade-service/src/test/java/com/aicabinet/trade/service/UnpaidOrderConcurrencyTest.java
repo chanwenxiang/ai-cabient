@@ -112,12 +112,17 @@ class UnpaidOrderConcurrencyTest {
      * 挂账欠款单（2026-12-07 起不自动关单、永久 PENDING）会占满前排，窗口内真正该催的新单
      * 永远扫不到，而任务仍记 SUCCESS。
      */
+    /**
+     * 催缴两档动作窗口必须各自下推取数（2026-12-15 第二轮审查）：
+     * 上一版「13 小时大窗口 + 每 15 分钟轮 200 条」在窗口内 PENDING 超过 800 张时会随机漏催，
+     * 而两条判据都只认 1 小时窄带 ⇒ 现在拆成两档、每档窗口正好 1 小时、分页取全。
+     */
     @Test
     void autoRemind_scansActionableWindow_notOldestOverall() {
         when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
         when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
-        // 2026-12-15（审查 P2）：窗口内改为 order_id 轮转取数，首轮游标为 null
+        // 两档各取一次；首轮游标为 null，取回空页即结束
         when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
                 eq("PENDING"), any(), any(), isNull(), eq(200)))
                 .thenReturn(List.of());
@@ -126,14 +131,16 @@ class UnpaidOrderConcurrencyTest {
 
         ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
         ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
-        verify(orderRepository).findByStatusAndCreatedAtBetweenAfterOrderId(
+        verify(orderRepository, times(2)).findByStatusAndCreatedAtBetweenAfterOrderId(
                 eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
-        // 默认配置下窗口 = [now-25h, now-12h)：短信 [12h,13h) 与电话待办 [24h,25h) 都落在这 13 小时内。
-        // 两端各取一次 Instant.now()，亚分钟抖动会让 toMinutes() 落在 779~780。
-        long spanMinutes = java.time.Duration.between(from.getValue(), to.getValue()).toMinutes();
-        assertTrue(spanMinutes >= 13 * 60 - 1 && spanMinutes <= 13 * 60,
-                "取单窗口应是最老可动作时点到现在-12h（13h），实际 " + spanMinutes + " 分钟");
-        // 旧口径（最旧 200 条、无下界）必须彻底不再使用
+        for (int i = 0; i < 2; i++) {
+            long spanMinutes = java.time.Duration
+                    .between(from.getAllValues().get(i), to.getAllValues().get(i)).toMinutes();
+            // 两端各取一次 Instant.now()，亚分钟抖动会让 toMinutes() 落在 59~60
+            assertTrue(spanMinutes >= 59 && spanMinutes <= 60,
+                    "每档动作窗口必须是 1 小时窄带，实际 " + spanMinutes + " 分钟");
+        }
+        // 旧口径（最旧 200 条、无时间下界）必须彻底不再使用
         verify(orderRepository, never()).findByStatusAndCreatedAtBefore(anyString(), any(), anyInt());
     }
 

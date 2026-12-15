@@ -308,33 +308,12 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     /**
-     * 时间窗口下推：只取 {@code [fromInclusive, toExclusive)} 内创建的单。
-     *
-     * <p>为什么不能只写「created_at &lt; 截止」再内存过滤：2026-12-07 起欠款单挂账不关单
-     * （保持 PENDING 以保留补缴入口），它们会永久占住「最旧 N 条」的前排；累计到 N 条后
-     * 窗口内真正该动作的新单每轮都扫不到，任务仍记 SUCCESS（MA-629 同型根因）。
-     *
-     * <p>2026-12-15（审查 P2）：窗口内仍然固定取最旧 N 条会重现同一形状，催缴改用
-     * {@link #findByStatusAndCreatedAtBetweenAfterOrderId} 轮转；本方法当前无调用方，
-     * 保留给「窗口内一次性看全量」的场景（调用方必须先确认窗口内单量 &lt; limit）。
-     */
-    default List<CabinetOrder> findByStatusAndCreatedAtBetween(
-            String status, Instant fromInclusive, Instant toExclusive, int limit) {
-        int lim = Math.max(1, Math.min(limit, 1000));
-        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
-                .eq(CabinetOrder::getStatus, status)
-                .ge(CabinetOrder::getCreatedAt, fromInclusive)
-                .lt(CabinetOrder::getCreatedAt, toExclusive)
-                .orderByAsc(CabinetOrder::getCreatedAt)
-                .last("LIMIT " + lim));
-    }
-
-    /**
      * 轮转游标扫集：按 order_id 升序取「游标之后」的 limit 条。
      *
-     * <p>同 {@link #findByStatusAndCreatedAtBetween} 的根因，但用于无法用时间窗口收窄的扫集
-     * （超时关单要看到全部超期单）：按 order_id 轮转 + 队尾回绕，保证每条单都能被扫到，
-     * 判据与 {@code SplitReversalReplayScheduler#scanRotating} 一致。
+     * <p>用于无法用时间窗口收窄的扫集（超时关单要看到全部超期单）：按 order_id 轮转 + 队尾回绕，
+     * 保证每条单都能被扫到，判据与 {@code SplitReversalReplayScheduler#scanRotating} 一致。
+     * 催缴两档窗口不要用它——窗口本身有界时，跨轮轮转反而会漏掉窄带（见
+     * {@link #findByStatusAndCreatedAtBetweenAfterOrderId}）。
      */
     default List<CabinetOrder> findByStatusAndCreatedAtBeforeAfterOrderId(
             String status, Instant cutoff, String afterOrderId, int limit) {
@@ -348,13 +327,12 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     /**
-     * 窗口内轮转扫集（催缴短信/电话待办用）：时间窗口 + order_id 游标。
+     * 窗口内分页扫集（催缴两档动作窗口用）：时间窗口 + order_id 游标。
      *
-     * <p>为什么需要它：催缴只对 {@code [now-(callAfter+60m), now-smsDelay)} 这个有限窗口内的单
-     * 有动作，而窗口内的挂账单（已催满两条后不再打扰）会一直留在结果集里。原先「窗口内按
-     * created_at 升序取最旧 200 条」在欠款单量超过 200/窗口时，同一批最旧单每轮被重复扫、
-     * 窗口末端的新单永远扫不到（MA-644/645 同一根因）。按 order_id 轮转 + 队尾回绕可保证
-     * 窗口内每张单在 ⌈N/200⌉+1 轮内必被扫到。
+     * <p>为什么时间条件必须下推到 SQL：2026-12-07 起欠款单挂账不关单（保持 PENDING 保留补缴入口），
+     * 会永久占住「最旧 N 条」的前排；累计到 N 条后窗口内真正该动作的新单每轮都扫不到，
+     * 任务仍记 SUCCESS（MA-629/644/645 同型根因）。窗口再收窄到「一小时的量」后，
+     * 窗口本身有界，按 order_id 分页即可取全，不需要跨轮轮转。
      */
     default List<CabinetOrder> findByStatusAndCreatedAtBetweenAfterOrderId(
             String status, Instant fromInclusive, Instant toExclusive, String afterOrderId, int limit) {
@@ -368,7 +346,8 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
                 .last("LIMIT " + lim));
     }
 
-    default long countByStatusAndCreatedAtBefore(String status, Instant cutoff) {        Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()
+    default long countByStatusAndCreatedAtBefore(String status, Instant cutoff) {
+        Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()
                 .eq(CabinetOrder::getStatus, status)
                 .lt(CabinetOrder::getCreatedAt, cutoff));
         return c == null ? 0 : c;

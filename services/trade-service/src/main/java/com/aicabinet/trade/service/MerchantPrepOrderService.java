@@ -410,6 +410,20 @@ public class MerchantPrepOrderService {
         if (lines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "确认数量全为 0，无法锁定备货单");
         }
+        // 🔴 2026-12-15 第二轮审查（P2-2 补全）：save 只校验**新增行**是否在柜机台账，
+        // 商品从柜机下架后旧 DRAFT 里已存在的那一行仍能锁定 → 生成出库并上柜。锁定前按同一份
+        // 台账再过一遍（只校验确认量 > 0 的行），把下架商品挡在出库之前。
+        Set<String> onShelf = inventoryRepository.findByIdDeviceId(order.getDeviceId()).stream()
+                .map(DeviceSkuInventory::getSkuId)
+                .collect(Collectors.toSet());
+        List<String> offShelf = items.stream()
+                .filter(i -> i.getConfirmQty() > 0 && !onShelf.contains(i.getSkuId()))
+                .map(PrepOrderItem::getSkuId)
+                .toList();
+        if (!offShelf.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "这些商品已从柜机下架，请先在详情里移除后再锁定：" + String.join("、", offShelf));
+        }
         ReplenishmentTaskDto task = merchantReplenishmentService.selfInitiateTask(
                 userId,
                 new MerchantSelfReplenishRequest(

@@ -83,10 +83,6 @@ public class UnpaidOrderService {
     private final java.util.concurrent.atomic.AtomicReference<String> cancelRotationCursor =
             new java.util.concurrent.atomic.AtomicReference<>();
 
-    /** 催缴扫集轮转游标（与超时关单同判据：窗口内按 order_id 轮转 + 队尾回绕） */
-    private final java.util.concurrent.atomic.AtomicReference<String> dunningRotationCursor =
-            new java.util.concurrent.atomic.AtomicReference<>();
-
     public UnpaidOrderService(CabinetOrderMapper orderRepository,
                               CabinetOrderLineMapper orderLineRepository,
                               UserInfoMapper userInfoRepository,
@@ -380,48 +376,46 @@ public class UnpaidOrderService {
         // （电话由运营打，系统不自动拨号；且设金额门槛，避免 ¥3 欠款倒贴电话成本）。
         int callAfterMinutes = Math.max(60, Math.min(43_200,
                 systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)));
-        // 🔴 取单窗口必须下推到 SQL：只有 [最老可动作时点, since) 内的单本轮才有动作
-        // （短信 [12h,13h)、电话待办 [24h,25h)）。更早的挂账欠款单（2026-12-07 起不自动关单、
-        // 永久保持 PENDING）本轮无事可做，却会一直占住「最旧 200 条」的前排 ⇒ 窗口内真正该催的
-        // 新单永远扫不到，短信与电话待办全失效，而任务仍记 SUCCESS（MA-629 同型根因）。
-        Instant oldest = Instant.now().minus(callAfterMinutes + 60L, ChronoUnit.MINUTES);
-        List<CabinetOrder> candidates = scanDunningCandidatesRotating(oldest, since);
+        // 🔴 2026-12-15 第二轮审查修复：两档动作窗口各自**下推到 SQL**，不再用「13 小时大窗口 +
+        // order_id 轮转」。上一版每 15 分钟轮 200 条 = 800 条/小时扫描能力，而两条判据都只认
+        // 1 小时窄带（短信 [12h,13h)、电话 (24h,25h]）：窗口内 PENDING 一旦超过 800 张，某张单
+        // 可能在它整段可动作时间里都没被翻到 ⇒ 永久漏催，任务仍记 SUCCESS（比原来的「尾部饿死」
+        // 更糟：变成随机漏）。窄带自身体量就是「一小时的量」，不需要轮转也不会饿死。
         Instant smsDeadline = Instant.now().minus(windowMinutes + 60, ChronoUnit.MINUTES);
-        long callMinCents = Math.max(0,
-                systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
         Instant callWindowStart = Instant.now().minus(callAfterMinutes, ChronoUnit.MINUTES);
         Instant callWindowEnd = Instant.now().minus(callAfterMinutes + 60L, ChronoUnit.MINUTES);
+        long callMinCents = Math.max(0,
+                systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
         int sent = 0;
-        for (CabinetOrder order : candidates) {
-            if (order.getCreatedAt() == null || order.getCreatedAt().isAfter(since)) {
-                continue;
-            }
-            // 免密（微信支付分）订单：渠道会自行重试扣款并催收 ⇒ 我方不再发短信，避免重复骚扰
+        // 电话档先跑（更老的欠款先出待办）：(now-(callAfter+60m), now-callAfter]
+        for (CabinetOrder order : scanActionBand(callWindowEnd, callWindowStart, "电话催收")) {
+            // 免密（微信支付分）订单：渠道会自行重试扣款并催收 ⇒ 我方不再催，避免重复骚扰
             if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
                 continue;
             }
             long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
-            // 24h 起：出「人工电话催收」待办（每单只出一次），金额达门槛才提示
-            // 2026-12-07 用户拍板：**不设金额门槛**——只要有欠款就出待办，打不打电话由客服判断。
+            // 2026-12-07 用户拍板：不设金额门槛——只要有欠款就出待办，打不打电话由客服判断。
             // 仍保留 unpaidCents > 0 的前置：0 元单没有可催的钱，不该占用客服队列。
-            if (!order.getCreatedAt().isAfter(callWindowStart) && order.getCreatedAt().isAfter(callWindowEnd)
-                    && unpaidCents > 0 && unpaidCents >= callMinCents) {
-                try {
-                    opsExceptionService.report(
-                            "UNPAID_CALL_REQUIRED",
-                            "MEDIUM",
-                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                                    null, null, order.getOrderId(), order.getUserId()),
-                            "欠款超 " + (callAfterMinutes / 60) + " 小时，转人工电话催收",
-                            "订单 " + order.getOrderId() + " 未收 " + unpaidCents + " 分（阈值 "
-                                    + callMinCents + "），短信已发过；请运营电话联系用户，"
-                                    + "已付款后限制自动解除，长期不付按挂账核销处理");
-                } catch (Exception ex) {
-                    log.warn("unpaid call task failed order={}", order.getOrderId(), ex);
-                }
+            if (unpaidCents <= 0 || unpaidCents < callMinCents) {
+                continue;
             }
-            // 短信只在 [12h, 13h) 窗口内发一条；之后不再重复发
-            if (order.getCreatedAt().isBefore(smsDeadline)) {
+            try {
+                opsExceptionService.report(
+                        "UNPAID_CALL_REQUIRED",
+                        "MEDIUM",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                null, null, order.getOrderId(), order.getUserId()),
+                        "欠款超 " + (callAfterMinutes / 60) + " 小时，转人工电话催收",
+                        "订单 " + order.getOrderId() + " 未收 " + unpaidCents + " 分（阈值 "
+                                + callMinCents + "），短信已发过；请运营电话联系用户，"
+                                + "已付款后限制自动解除，长期不付按挂账核销处理");
+            } catch (Exception ex) {
+                log.warn("unpaid call task failed order={}", order.getOrderId(), ex);
+            }
+        }
+        // 短信档：[now-(delay+60m), now-delay) 内只发一条
+        for (CabinetOrder order : scanActionBand(smsDeadline, since, "短信催缴")) {
+            if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
                 continue;
             }
             try {
@@ -578,29 +572,35 @@ public class UnpaidOrderService {
      * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
      */
     /**
-     * 催缴候选：窗口内按 order_id 轮转取数，队尾回绕（判据与超时关单/分账冲回轮转一致）。
+     * 窄带扫集：按 order_id 分页把 {@code [from, to)} 内这一档的单全部取回。
      *
-     * <p>固定「窗口内最旧 200 条」的问题：窗口里的挂账单（已催满两条、或还不到下一档阈值）
-     * 本轮无事可做，却每轮都排在前 200 里 ⇒ 窗口末端真正该催的新单永远扫不到，
-     * 而调度任务仍记 SUCCESS（MA-644/645 同型）。
+     * <p>为什么不设上限也不轮转：这一档就是「一小时的量」，本身有限；分页循环保证不会因为
+     * 单点上限把尾部单漏掉（那正是上一版轮转 + 大窗口的失败模式）。order_id 作游标只是为了
+     * 翻页稳定，不承担「跨轮轮转」的语义。
      */
-    private List<CabinetOrder> scanDunningCandidatesRotating(Instant oldest, Instant since) {
-        String cursor = dunningRotationCursor.get();
-        List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                STATUS_PENDING, oldest, since, cursor, 200);
-        if (rows.isEmpty() && cursor != null) {
-            // 游标已到队尾：回绕队首
-            dunningRotationCursor.set(null);
-            rows = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                    STATUS_PENDING, oldest, since, null, 200);
+    private List<CabinetOrder> scanActionBand(Instant from, Instant to, String bandLabel) {
+        List<CabinetOrder> out = new ArrayList<>();
+        String cursor = null;
+        while (true) {
+            List<CabinetOrder> page = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                    STATUS_PENDING, from, to, cursor, 200);
+            if (page.isEmpty()) {
+                break;
+            }
+            out.addAll(page);
+            cursor = page.get(page.size() - 1).getOrderId();
+            if (page.size() < 200) {
+                break;
+            }
         }
-        if (!rows.isEmpty()) {
-            dunningRotationCursor.set(rows.get(rows.size() - 1).getOrderId());
+        if (!out.isEmpty()) {
+            log.info("催缴窄带 {} 取单 {} 张", bandLabel, out.size());
         }
-        return rows;
+        return out;
     }
 
-    private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {        String cursor = cancelRotationCursor.get();
+    private List<CabinetOrder> scanCancelCandidatesRotating(Instant cutoff) {
+        String cursor = cancelRotationCursor.get();
         List<CabinetOrder> rows = orderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
                 STATUS_PENDING, cutoff, cursor, 500);
         if (rows.isEmpty() && cursor != null) {

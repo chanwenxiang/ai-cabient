@@ -287,6 +287,12 @@ class MerchantPrepOrderServiceTest {
         a.setSkuId("100013");
         a.setConfirmQty(3);
         when(prepOrderItemMapper.selectList(any())).thenReturn(List.of(a));
+        DeviceSkuInventory shelf = new DeviceSkuInventory();
+        shelf.setDeviceId("EG-1");
+        shelf.setSkuId("100013");
+        shelf.setQuantity(1);
+        shelf.setCapacity(9);
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of(shelf));
         when(merchantReplenishmentService.selfInitiateTask(eq(9L), any())).thenReturn(
                 new ReplenishmentTaskDto(9L, null, "EG-1", null, "PENDING", null,
                         null, null, null, null, null, 5L, null, null, null, null, null, null, null));
@@ -303,6 +309,32 @@ class MerchantPrepOrderServiceTest {
                 any(com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper.class));
         verify(auditService).appendLog(eq(9L), eq("MERCHANT_PREP_ORDER_LOCK"), anyString(),
                 eq("77"), anyString());
+    }
+
+    @Test
+    void lock_whenConfirmedSkuOffShelf_rejects() {
+        // 第二轮审查补全：下架商品不能靠旧 DRAFT 锁定出库
+        PrepOrder order = new PrepOrder();
+        order.setPrepOrderId(77L);
+        order.setDeviceId("EG-1");
+        order.setStatus(PrepOrder.STATUS_DRAFT);
+        when(prepOrderMapper.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(order));
+        when(merchantScopeService.canAccessDevice(9L, "EG-1")).thenReturn(true);
+        PrepOrderItem offShelfItem = new PrepOrderItem();
+        offShelfItem.setItemId(1L);
+        offShelfItem.setPrepOrderId(77L);
+        offShelfItem.setSkuId("100099");
+        offShelfItem.setConfirmQty(2);
+        when(prepOrderItemMapper.selectList(any())).thenReturn(List.of(offShelfItem));
+        DeviceSkuInventory other = new DeviceSkuInventory();
+        other.setDeviceId("EG-1");
+        other.setSkuId("100013");
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of(other));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.lock(9L, 77L));
+        assertEquals(400, ex.getStatusCode().value());
+        verify(merchantReplenishmentService, never()).selfInitiateTask(any(), any());
     }
 
     @Test

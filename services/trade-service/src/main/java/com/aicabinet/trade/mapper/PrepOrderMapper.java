@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.Optional;
 
@@ -42,4 +43,25 @@ public interface PrepOrderMapper extends BaseTradeMapper<PrepOrder> {
             """)
     @Options(useGeneratedKeys = true, keyProperty = "prepOrderId", keyColumn = "prep_order_id")
     int insertDraftIfAbsent(PrepOrder order);
+
+    /**
+     * 终态补偿（V568/V569，2026-12-15 第二轮审查）：把「关联补货任务已完成但单据仍 LOCKED」的单
+     * 一次性收口为 COMPLETED。
+     *
+     * <p>为什么需要它：完成链路里的回写失败只 WARN（不能让「任务已完成」判成失败），事务照样提交，
+     * 于是单据停在 LOCKED 继续进汇总/拣货清单。这里用一条 UPDATE…FROM 兜底，不做逐单回查。
+     * 走了 {@code idx_prep_order_task} 部分索引（V569）。
+     *
+     * @return 本次补偿收口的行数（0 = 没有漂移）
+     */
+    @Update("""
+            UPDATE prep_order o
+               SET status = 'COMPLETED',
+                   completed_at = COALESCE(t.completed_at, now())
+              FROM replenishment_task t
+             WHERE o.task_id = t.task_id
+               AND t.status = 'COMPLETED'
+               AND o.status = 'LOCKED'
+            """)
+    int markCompletedByFinishedTasks();
 }

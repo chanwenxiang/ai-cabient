@@ -76,7 +76,9 @@ public class ScheduledTaskStaleMonitor {
                     // （ScheduleZones:129 = 10 分钟）、也真的在跑，却**不在这张表也不在 XXL KEYS** ⇒
                     // 看护扫不到它。它是「渠道已扣款、本地仍 PENDING」的唯一自动收口点，停跑等于
                     // 资金差异无人收敛且零告警。漏登记形态与上面几个不同：不是没建，是**建好了没进名单**。
-                    "charge-pending-reconcile");
+                    "charge-pending-reconcile",
+                    // CB-104 终态补偿：停跑 = 回写失败的单永久留在 LOCKED 并重复进拣货清单
+                    "prep-order-completion-sweep");
 
     static java.util.List<String> watchedKeys() {
         java.util.List<String> keys = new ArrayList<>(XxlJobManagedTasks.KEYS);

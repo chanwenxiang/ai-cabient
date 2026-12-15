@@ -89,7 +89,8 @@ public class ScheduledTaskRegistry {
                                  ScheduledTaskStaleMonitor scheduledTaskStaleMonitor,
                                  JiangyiProductStatePollScheduler jiangyiProductStatePollScheduler,
                                  ChargePendingReconciler chargePendingReconciler,
-                                 NotificationDispatchOutboxScheduler notificationDispatchOutboxScheduler) {
+                                 NotificationDispatchOutboxScheduler notificationDispatchOutboxScheduler,
+         PrepOrderCompletionSweeper prepOrderCompletionSweeper) {
         register("device-presence", "设备离线巡检", "DEVICE", V_60, 600,
                 devicePresenceService::markStaleDevicesOffline);
         register("session-opening-expire", "开门超时会话清理", TRADE, V_30, 600,
@@ -147,6 +148,10 @@ public class ScheduledTaskRegistry {
                 refundRetryScheduler::runRetry);
         register("notification-outbox-retry", "通知外发重试队列", SYSTEM, V_60, 300,
                 notificationDispatchOutboxScheduler::retry);
+        // CB-104 终态补偿：完成链路回写失败时单据会停在 LOCKED 继续进汇总/拣货清单，
+        // 这里每 10 分钟按同一判据兜底收口（WA-027：新建任务必须同时进看护面与注册面）
+        register("prep-order-completion-sweep", "备货单终态补偿", TRADE, "每 10 分钟", 300,
+                prepOrderCompletionSweeper::sweep);
         // B1-B2：CHARGE_PENDING 对账（分钟级，Spring 常驻不进 XXL，同 refund-retry）
         register("charge-pending-reconcile", "扣款回执对账", FINANCE, "每 2 分钟", 300,
                 chargePendingReconciler::run);
