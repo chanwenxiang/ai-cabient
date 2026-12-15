@@ -145,11 +145,90 @@ class UnpaidOrderConcurrencyTest {
     }
 
     /**
+     * 🔴 2026-12-15 第四轮复核（用户指出）：增量游标必须是「该带上一次覆盖到的时刻」。
+     *
+     * <p>原实现存「本次运行时刻」= now，而两档带整体都在 12h/24h 之前 ⇒ {@code last.isBefore(to)}
+     * 恒为 false，增量恒等于「不增量」：每 15 分钟把 1 小时的带整段重扫一遍（同一张单被处理 4 次）。
+     * 这里钉住：第二轮每档的起点必须等于第一轮该档的 {@code to}。</p>
+     */
+    @Test
+    void autoRemind_secondRunResumesFromCoveredUntil() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), any(), any(), isNull(), eq(200))).thenReturn(List.of());
+
+        service.autoRemindUnpaidOrders();
+        // Instant.now() 在 Windows 是毫秒粒度：两轮落在同一毫秒时 `to` 未前移，会命中
+        // 「整带已覆盖」的幂等早退（正确行为），这里显式隔开以保证第二轮真的推进
+        try {
+            Thread.sleep(5L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        service.autoRemindUnpaidOrders();
+
+        ArgumentCaptor<java.time.Instant> from = ArgumentCaptor.forClass(java.time.Instant.class);
+        ArgumentCaptor<java.time.Instant> to = ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(orderRepository, times(4)).findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), from.capture(), to.capture(), isNull(), eq(200));
+        // 调用顺序：电话档、短信档；第 3/4 次是第二轮
+        for (int band = 0; band < 2; band++) {
+            assertEquals(to.getAllValues().get(band), from.getAllValues().get(band + 2),
+                    "第 2 轮该档必须从上一轮覆盖到的时刻续扫，不能整带重扫");
+        }
+    }
+
+    /**
+     * 🔴 触顶不是「静默截断」：{@code BAND_MAX_ROWS} 命中后只把游标推进到最后一条已处理的单
+     * （时间 + order_id 双点），下一轮从断点续扫——否则前 2000 张每轮反复取、第 2001 张永久扫不到。
+     */
+    @Test
+    void autoRemind_whenBandCapReached_resumesFromLastProcessedOrder() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        // 免密单直接 continue，避免 2000 行都走一遍待办上报（本用例只关心游标）
+        com.aicabinet.trade.domain.PayScoreOrder payScore = new com.aicabinet.trade.domain.PayScoreOrder();
+        when(payScoreOrderMapper.findByOrderId(any())).thenReturn(List.of(payScore));
+        // 单页铺满一个小时的带（17.7s 一单）⇒ 触顶时断点远在窗口起点之后，第二轮必然续扫
+        java.time.Instant base = java.time.Instant.now().minus(25, java.time.temporal.ChronoUnit.HOURS);
+        List<CabinetOrder> page = new java.util.ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            CabinetOrder o = new CabinetOrder();
+            java.time.Instant createdAt = base.plusSeconds(17L * i);
+            o.setOrderId(createdAt.toEpochMilli() + "000000001");
+            o.setStatus("PENDING");
+            o.setCreatedAt(createdAt);
+            o.setTotalAmountCents(5000);
+            page.add(o);
+        }
+        // 只喂电话档（to 距今 ≥20h）；短信档返回空页
+        when(orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
+                eq("PENDING"), any(), any(), any(), eq(200)))
+                .thenAnswer(inv -> {
+                    java.time.Instant to = inv.getArgument(2);
+                    long ageHours = java.time.Duration.between(to, java.time.Instant.now()).toHours();
+                    return ageHours >= 20 ? page : List.of();
+                });
+
+        service.autoRemindUnpaidOrders();
+        // 第二轮：起点必须落在上一轮最后处理的那张单上（不是整带 from），并带 order_id 断点
+        service.autoRemindUnpaidOrders();
+
+        CabinetOrder last = page.get(page.size() - 1);
+        // 第二轮若再次触顶，会连发 10 页同一个断点查询，故只断言「存在」这样一次续扫
+        verify(orderRepository, org.mockito.Mockito.atLeastOnce())
+                .findByStatusAndCreatedAtBetweenAfterOrderId(
+                        eq("PENDING"), eq(last.getCreatedAt()), any(), eq(last.getOrderId()), eq(200));
+    }
+
+    /**
      * 超时关单扫集必须轮转：队尾回绕后重新从队首取，保证挂账单占满前排时后面的超期单仍能被扫到。
      */
     @Test
-    void autoCancel_rotatesCursor_andWrapsAroundOnTail() {
-        when(systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48)).thenReturn(48);
+    void autoCancel_rotatesCursor_andWrapsAroundOnTail() {        when(systemConfigService.getInt(SystemConfigService.UNPAID_AUTO_CANCEL_HOURS, 48)).thenReturn(48);
         when(systemConfigService.getBoolean(anyString(), anyBoolean())).thenReturn(false);
         CabinetOrder oldest = new CabinetOrder();
         oldest.setOrderId("O-1");

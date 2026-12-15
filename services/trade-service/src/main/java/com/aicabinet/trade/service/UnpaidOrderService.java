@@ -391,7 +391,7 @@ public class UnpaidOrderService {
                 systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000));
         int sent = 0;
         // 电话档先跑（更老的欠款先出待办）：(now-(callAfter+60m), now-callAfter]
-        for (CabinetOrder order : scanActionBand(callWindowEnd, callWindowStart, "电话催收")) {
+        for (CabinetOrder order : scanActionBand("CALL", callWindowEnd, callWindowStart, "电话催收")) {
             // 免密（微信支付分）订单：渠道会自行重试扣款并催收 ⇒ 我方不再催，避免重复骚扰
             if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
                 continue;
@@ -417,7 +417,7 @@ public class UnpaidOrderService {
             }
         }
         // 短信档：[now-(delay+60m), now-delay) 内只发一条
-        for (CabinetOrder order : scanActionBand(smsDeadline, since, "短信催缴")) {
+        for (CabinetOrder order : scanActionBand("SMS", smsDeadline, since, "短信催缴")) {
             if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
                 continue;
             }
@@ -434,8 +434,6 @@ public class UnpaidOrderService {
         if (sent > 0) {
             log.info("auto dunning sent count={} windowMinutes={}", sent, windowMinutes);
         }
-        // 增量游标：下一轮从本次运行时刻起取，避免同一张单在它的 1 小时带里被重复处理 4 次
-        lastDunningRun.set(Instant.now());
         return sent;
     }
 
@@ -577,15 +575,24 @@ public class UnpaidOrderService {
      * 更新的超期单每轮都扫不到，而任务仍记 SUCCESS（与催缴扫集同一根因）。
      */
     /**
-     * 上一次催缴扫描成功时刻（进程内）：让两档窄带**增量**取数。
+     * 单档续扫状态（进程内，每档一条）：
+     * <ul>
+     *   <li>{@code coveredUntil}：该档**已完整处理到**的时间上界（不含）；</li>
+     *   <li>{@code resumeAfterOrderId}：上一轮触及单轮上限时，{@code coveredUntil} 这个时刻内
+     *       已处理到的 order_id（正常完整扫完时为 null）。</li>
+     * </ul>
      *
-     * <p>2026-12-15 第三轮复核：带宽 1 小时、调度 15 分钟 ⇒ 同一张单会在它的带里被处理 4 次。
-     * 短信有用户级节流兜住只是空转；电话待办的 ops 异常卡去重只对 OPEN 生效，运营在带内关掉卡
-     * 之后后面几轮会把同一张单再开一遍。用「上次成功运行时刻」把起点抬起来即可。
-     * 进程重启后为 null ⇒ 回落到整带（下游仍有节流/去重兜底，不重复动钱）。
+     * <p>2026-12-15 第四轮复核（用户指出的死逻辑）：原实现把「时间增量」与「位置续扫」塞进同一个
+     * {@code lastDunningRun = now}，而两档带整体都在 12h/24h 之前 ⇒ {@code last.isBefore(to)} 恒为
+     * false，增量恒等于「不增量」，每轮仍整带全扫 4 次；配上 {@code BAND_MAX_ROWS} 触顶即 break
+     * 且起点不回退，第 2001 张以后**永久扫不到**（确定性的「尾部饿死」）。
+     * 现在两档各记一条时间游标：完整扫完 ⇒ 推进到 {@code to}；触顶 ⇒ 只推进到最后一条已处理的单
+     * （时间 + order_id 双点续扫），下一轮从断点继续，既不多发也不漏。
      */
-    private final java.util.concurrent.atomic.AtomicReference<Instant> lastDunningRun =
-            new java.util.concurrent.atomic.AtomicReference<>();
+    private record BandScanState(Instant coveredUntil, String resumeAfterOrderId) {}
+
+    private final java.util.Map<String, BandScanState> dunningBandStates =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * 窄带扫集：按 order_id 分页把 {@code [from, to)} 内这一档的单全部取回。
@@ -593,30 +600,57 @@ public class UnpaidOrderService {
      * <p>为什么不跨轮轮转：这一档就是「一小时的量」，本身有限；分页循环保证不会因为单点上限
      * 把尾部单漏掉（那正是上一版轮转 + 大窗口的失败模式）。order_id 作游标只是为了翻页稳定。
      *
-     * <p>仍然保留单轮上限：活动日一小时订单量突增时不能无界读进内存。触顶时 WARN 并把起点留给
-     * 下一轮（{@code lastDunningRun} 不回退），避免「静默截断」。
+     * <p>增量与续扫靠同一条时间游标（{@link BandScanState}）：起点抬到「上一轮已覆盖到的时刻」，
+     * 带内同一张单只处理一次（调度 15 分钟 × 带宽 1 小时 ⇒ 旧实现每张单被处理 4 次：短信空转、
+     * 电话待办被运营关掉后又被重开）。触顶时只把游标推进到最后一条已处理的单，位置游标记住它的
+     * order_id，下一轮从断点续扫——不再出现「前 2000 张反复扫、后面永远轮不到」。
      */
-    private List<CabinetOrder> scanActionBand(Instant from, Instant to, String bandLabel) {
-        Instant last = lastDunningRun.get();
-        Instant effectiveFrom = last != null && last.isAfter(from) && last.isBefore(to) ? last : from;
+    private List<CabinetOrder> scanActionBand(
+            String bandKey, Instant from, Instant to, String bandLabel) {
+        BandScanState prev = dunningBandStates.get(bandKey);
+        if (prev != null && !prev.coveredUntil().isBefore(to)) {
+            // 整带已覆盖（补跑 / 时钟回拨 / 同一分钟内重入）：本轮无事可做
+            return List.of();
+        }
+        Instant scanFrom = from;
+        String after = null;
+        if (prev != null && prev.coveredUntil().isAfter(from)) {
+            scanFrom = prev.coveredUntil();
+            after = prev.resumeAfterOrderId();
+        } else if (prev != null && prev.resumeAfterOrderId() != null) {
+            // 上一轮触顶的剩余单已滑出本档动作窗口（积压超过「4 轮 × 上限」的处理能力）：
+            // 这段确实漏催了，必须留痕，不能像旧实现那样只写「下一轮继续」
+            log.warn("催缴窄带 {} 上一轮剩余单已滑出动作窗口（断点 {} 早于窗口起点 {}），本档存在漏催",
+                    bandLabel, prev.coveredUntil(), from);
+        }
         List<CabinetOrder> out = new ArrayList<>();
-        String cursor = null;
+        CabinetOrder lastRow = null;
+        boolean capped = false;
         while (true) {
             List<CabinetOrder> page = orderRepository.findByStatusAndCreatedAtBetweenAfterOrderId(
-                    STATUS_PENDING, effectiveFrom, to, cursor, BAND_PAGE_SIZE);
+                    STATUS_PENDING, scanFrom, to, after, BAND_PAGE_SIZE);
             if (page.isEmpty()) {
                 break;
             }
             out.addAll(page);
-            cursor = page.get(page.size() - 1).getOrderId();
+            lastRow = page.get(page.size() - 1);
+            after = lastRow.getOrderId();
             if (page.size() < BAND_PAGE_SIZE) {
                 break;
             }
             if (out.size() >= BAND_MAX_ROWS) {
-                log.warn("催缴窄带 {} 触及单轮上限 {} 张，剩余单下一轮继续（已取部分不会重复）",
-                        bandLabel, BAND_MAX_ROWS);
+                capped = true;
                 break;
             }
+        }
+        if (capped && lastRow != null) {
+            // order_id = 13 位毫秒时间戳 + 9 位随机 ⇒ 「同一毫秒内按 order_id 续、之后按时间续」成立
+            dunningBandStates.put(
+                    bandKey, new BandScanState(lastRow.getCreatedAt(), lastRow.getOrderId()));
+            log.warn("催缴窄带 {} 触及单轮上限 {} 张，剩余单下一轮从 order={} 续扫（已取部分不会重复）",
+                    bandLabel, BAND_MAX_ROWS, lastRow.getOrderId());
+        } else {
+            dunningBandStates.put(bandKey, new BandScanState(to, null));
         }
         if (!out.isEmpty()) {
             log.info("催缴窄带 {} 取单 {} 张", bandLabel, out.size());

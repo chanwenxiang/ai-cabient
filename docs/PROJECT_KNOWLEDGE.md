@@ -703,6 +703,26 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-15（第四轮复核：催缴增量游标是死逻辑 → 拆成「时间增量 + 位置续扫」两段）
+
+- 🔴 **用户复核点实锤**：`scanActionBand` 原判据 `last != null && last.isAfter(from) && last.isBefore(to)` 里 `last`
+  存的是**本次运行时刻**（`lastDunningRun.set(Instant.now())`），而两档带整体都在 12h/24h 之前 ⇒
+  `last.isBefore(to)` **恒为 false**，增量恒等于「不增量」：每 15 分钟把 1 小时的带整段重扫一遍（同一张单
+  被处理 4 次）。更糟的是它与 `BAND_MAX_ROWS=2000` 叠加：触顶 `break` 而起点不回退 ⇒ 带内第 2001 张
+  以后**永久扫不到**（确定性的「尾部饿死」），而 WARN 文案还写着「剩余单下一轮继续（已取部分不会重复）」。
+- ✅ **改法（按用户建议）**：删掉 `lastDunningRun`，改成每档一条 `BandScanState(coveredUntil, resumeAfterOrderId)`
+  ——①**时间增量**：`scanFrom = max(from, coveredUntil)`，完整扫完 ⇒ `coveredUntil = to`（下一轮只扫新滑入的
+  切片，同一张单在带内只处理一次）；②**位置续扫**：触顶时只推进到最后一条已处理的单（`createdAt` + `order_id`，
+  `order_id` = 13 位毫秒时间戳 + 9 位随机 ⇒ 同毫秒按 order_id 续、之后按时间续成立），下一轮从断点继续；
+  ③若断点已滑出本档窗口（积压超过「4 轮 × 上限」的处理能力）则 **WARN 明说漏催**，不再用乐观文案盖住。
+  `to` 未前移（同毫秒重入 / 补跑）时直接空集返回，天然幂等。
+- 🧪 **测试**：`UnpaidOrderConcurrencyTest` 补两例——第二轮每档起点必须等于第一轮该档 `to`（钉死「增量真的生效」，
+  原实现必红）；触顶后第二轮必须以「最后一条已处理单的 `createdAt` + `order_id`」为断点续扫。17 例全绿。
+  ⚠️ 用例里 `Thread.sleep(5)` 有据：`Instant.now()` 在 Windows 是**毫秒粒度**，两轮同毫秒会让 `to` 不前移而命中
+  「整带已覆盖」早退（正确行为），不隔开就是 flaky。
+- 📌 **仍未做**：彻底幂等要靠标记列（`cabinet_order.dun_sms_at / call_todo_at` 或明细表），游标只在进程内，
+  重启后回落整带（短信有用户级节流、电话卡可能被重开）；DEAD 兜底 15 分钟窗口；summary 之外的 P3 四项。
+
 ### 2026-12-15（审查 P2-1：备货单列表/汇总窗口不再静默截断，接口回 total + truncated）
 
 - ✅ **契约改形状（含 OpenAPI 重生成）**：`GET /api/v2/merchant/prep-orders` 从裸数组 `MerchantPrepOrderDto[]` 改为 `MerchantPrepOrderListDto{items,total,truncated}`（`total` 用独立 `selectCount`，不受窗口影响；列表取 `limit 201` 判截断后裁回 200）。`GET .../prep-orders/summary` 的 `MerchantPrepSummaryDto` 末位加 `truncated`。原实现把「最近 200 张」当全集，页面既不知道被截断、汇总的合计还会**少算**。前端 `merchantApi.prepOrders` 改取信封，`prep-list` 四状态任一时提示「超过单页 200 张，只显示最近的部分」，`prep-summary` 用警示色写明「合计与清单只统计了最近的部分（会比实际少）」。
