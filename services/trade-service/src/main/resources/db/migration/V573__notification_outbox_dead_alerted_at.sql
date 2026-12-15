@@ -1,4 +1,4 @@
--- MIGRATION_KIND: schema（notification_dispatch_outbox 加 DEAD 上报标记列；不建索引）
+-- MIGRATION_KIND: backfill（notification_dispatch_outbox 加 DEAD 上报标记列 + 历史 DEAD 行回填已提醒；不建索引）
 -- MIGRATION_REVIEWED: yes（2026-12-15 技术债收口：DEAD 兜底从「15 分钟窗口」改为落库标记）
 -- LOCK_RISK: low（ADD COLUMN 无默认值 = 只改目录元数据，不重写表、不取长锁；本迁移**不建索引**——
 --   DEAD 行本就极少，按 status='DEAD' AND dead_alerted_at IS NULL 扫全表成本可忽略）
