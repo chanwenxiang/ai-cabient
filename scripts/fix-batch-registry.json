@@ -6751,6 +6751,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "b6acd065",
+      "why": "第一轮修复后的第二轮复核（.dumate/代码审查-2026-12-15-近两日提交.md「第二轮复核」）指出：上一版催缴「13 小时大窗口 + 每 15 分钟轮 200 条」与两条 1 小时动作窄带对不上，窗口内 PENDING 超 800 张会随机漏催而任务仍记 SUCCESS。本轮：①催缴拆成短信/电话两档、窗口各自下推 SQL 并按 order_id 分页取全（超时关单保留轮转）；②V569 补 prep_order(task_id) 部分索引（回写与回填都是 WHERE task_id=?，表永不清理）；③新增 PrepOrderCompletionSweeper 每 10 分钟补偿收口「任务已完成但单据仍 LOCKED」，同批登记注册表/看护面/调度时区；④锁定前按柜机台账校验确认量>0 的行（下架商品不能借旧 DRAFT 出库）；⑤两处大括号粘行格式残留。属审查报告驱动的修复，报告不按「条目→文件 + totalItems」对账，故入白名单带理由"
+    },
+    {
       "commit": "7376049e",
       "why": "近两日提交代码审查（审查报告在 .dumate/代码审查-2026-12-15-近两日提交.md）落地：P1 备货单无终态——补货任务完成后单据既撤不掉（cancelEmptyTask 对 COMPLETED 任务 409）也关不掉，而汇总只认「未撤销」⇒ 拣货清单永久累加历史备完量。修法：V568 加 COMPLETED + completed_by/completed_at 并按任务状态回填存量；ReplenishmentService 完成任务后按 task_id CAS 回写；cancel/lock/save 对 COMPLETED 一律 409；前端加「已备货」折叠区与只读提示。P2 第一批：save 校验新增行必须在柜机台账、空明细 400；催缴扫集改 order_id 轮转 + 删死变量；SessionExpire 冻结集合改一次 IN 批量（原最多 500 次单查）；prep-list 四状态分别取以避免共享 200 条窗口。属审查报告驱动的修复，报告不是审计批次台账、无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     },
