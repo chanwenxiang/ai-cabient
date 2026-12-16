@@ -1,0 +1,131 @@
+-- W1 A2/A4/A5/A7（点位线路人员 / 柜机部署 / 商品货道 / 首批采购入库）测试造数记录
+-- 执行日期：2026-12-16；环境：服务器测试环境 https://cabinet.easygovm.com
+-- 证据目录：output/testing/2026-12-16-W1-A2A4A5A7/
+-- 执行方式：
+--   1) 业务造数走运营后台 API（超管 / 测试采购 / 商户主账号），后台截图用可见浏览器 Playwright；
+--      小程序截图用微信开发者工具 mp-weixin + miniprogram-automator（9420 商户端 / 9421 消费端），不用 H5。
+--   2) 因消费端账号注册无可用密码注册 API，消费端测试账号按测试计划 §6.2 用一次性 SQL 创建（见下 3）。
+--   3) 测试数据统一前缀 TEST-2026-12-；密码仅交付沟通告知，不写入仓库。
+--
+-- 1) 通过 API 创建/变更的数据（API 已写 admin_audit_log 的业务动作）：
+--    [A4-01/A4-02]
+--    - 设备 A：device_id=EG957944851994，device_name=TEST-2026-12-柜机A，device_type=AI_CABINET_V1，
+--              scene_type=OFFICE，lifecycle_status=DEPLOYED，merchant_id=657779817718，
+--              home_warehouse_id=658046461518，route_code=TEST-2026-12-R1，
+--              latitude=22.5431，longitude=114.0579，address=TEST-2026-12-深圳市南山区科技园点位A。
+--              创建时无商户 → INBOUND；PATCH 坐标/仓库后 lifecycle BIND 绑定二号商户 → DEPLOYED。
+--    - 设备 B（A2 线路范围对照）：device_id=EG682299800467，device_name=TEST-2026-12-柜机B，
+--              merchant_id=657779817718，home_warehouse_id=658046461518，route_code=TEST-2026-12-R2，
+--              lifecycle_status=DEPLOYED。
+--    - 生命周期事件：device_lifecycle_event（设备A 新建 INBOUND + BIND:INBOUND->DEPLOYED）。
+--    [A2-01]
+--    - 点位组织节点：node_id=1，name=TEST-2026-12-科技园点位，node_type=BRANCH，enabled=true；
+--              ops_device_org(node_id=1, device_id=EG957944851994)。
+--    - 场地合同：contract_id=1，device_id=EG957944851994，site_name=TEST-2026-12-科技园点位场地，
+--              address=TEST-2026-12-深圳市南山区科技园，landlord_name=测试业主，
+--              landlord_phone=19900000010，start_date=2026-12-01，end_date=2027-11-30，
+--              monthly_fee_cents=300000，status=ACTIVE。
+--    [A2-02/A2-03]
+--    - 线长账号：user_id=100000015，手机号 19900000007，姓名 TEST-2026-12-线长，
+--              角色 role_id=10(merchant_store_manager)，绑定商户 657779817718。
+--    - 线长档案：manager_id=1，manager_name=TEST-2026-12-线长，phone=19900000007，
+--              user_id=100000015，org_name=TEST-2026-12-科技园线路组，commission_rate_bps=100，ACTIVE。
+--    - 线路：route_id=2，route_name=TEST-2026-12-东线，manager_id=1，status=ACTIVE。
+--    - 线路成员：member_id=2(route 2, user 100000015, MANAGER, GMV, 100, 0, ACTIVE)；
+--              member_id=3(route 2, user 100000016, STAFF, GMV, 50, 0, ACTIVE)。
+--    - 线长绑柜：line_device(manager_id=1, device_id=EG957944851994, ACTIVE)。
+--    - 数据范围：user 100000015 scopeMode=ROUTE，routeCodes=[TEST-2026-12-R1]；
+--              user 100000016 scopeMode=DEVICE_IDS，deviceIds=[EG957944851994]。
+--    - 补货员账号：user_id=100000016，手机号 19900000008，姓名 TEST-2026-12-补货员，
+--              角色 role_id=11(merchant_replenisher)，绑定商户 657779817718。
+--    [A4-03]
+--    - 设备 A 参数：deposit_cents=500，data_fee_cents=3000，refund_policy=AUTO_REFUND；
+--              device_policy 关闭锁定类标记；
+--              device_temp_plan(plan_id=1, device_id=EG957944851994, enabled=true)，
+--              entries=[(start_minute=0,target_temp_c=6),(start_minute=600,target_temp_c=8)]；
+--              apply 后 device_info.target_temp_c=8（按当前分钟落在 600 之后）。
+--    [A5]
+--    - SKU：sku_id=100010，sku_name=TEST-2026-12-测试气泡水，barcode=6901234567892，spec=330ml，
+--              unit=瓶，price_cents=399，purchase_cost_cents=150，image_url=/api/v2/media/sku-images/1
+--              （经 POST /ops/admin/skus/image 上传真实 WEBP 图片，按 sha256 去重复用既有 SKU_IMAGE fileId=1），
+--              status=ACTIVE，storage_type=AMBIENT，shelf_life_days=180；
+--              sku_scene_limit(sku_id=100010, scene_type=OFFICE, max_qty=10)。
+--              备注：sku_catalog 无税率列（查询 tax 列=0），商品税率未建模，A5-01 税率项 N/A。
+--    - 柜×SKU 库存：device_sku_inventory(EG957944851994, 100010, quantity=6, capacity=8, low_threshold=2)。
+--    - 点位覆盖价：device_sku_price(EG957944851994, 100010, price_cents=350, enabled=true)；
+--              基准价 399，effective=350。
+--    - 上下架验证：PUT /skus/100010 status ACTIVE→INACTIVE→ACTIVE（audit SKU_UPDATE 两条）。
+--    [A7]
+--    - 采购单：purchase_order_id=6，ref_no=TEST-2026-12-PO-A7，supplier_id=712029563046，
+--              warehouse_id=658046461518，status=RECEIVED；created 时 PENDING_APPROVAL，
+--              采购审核节点1后仍 PENDING_APPROVAL，财务审核节点2后 CREATED。
+--    - 采购单行：line_id=6，sku_id=100010，batch_no=TEST-2026-12-A7B1，production_date=2026-12-10，
+--              expiry_date=2027-12-10，ordered_qty=5，received_qty=5，unit_cost_cents=150，returned_qty=0，pack_qty=1；
+--              金额 = 5 × 150 = 750 分。
+--    - 审批实例：instance_id=13（PURCHASE_ORDER/6，APPROVED）；
+--              task_id=20（节点1 采购申请 / assignee 100000010 / APPROVED）、
+--              task_id=21（节点2 财务审批 / 100000006 / APPROVED）、
+--              task_id=22（节点2 财务审批 / 100000011 / SKIPPED）。
+--    - 分两次收货（商户分仓负责人 100000014 走 /merchant/satellite-purchase/orders/6/receive）：
+--              第一次实收 3/要货 5 → PARTIAL_RECEIVED；第二次累计 5 → RECEIVED。
+--    - 入库：warehouse_inventory.inventory_id=10（658046461518/100010/TEST-2026-12-A7B1 qty=5）；
+--              warehouse_movement movement_id=7（PURCHASE_RECEIVE +3）、movement_id=8（+2），
+--              ref_type=PURCHASE_ORDER，ref_id=6，operator=100000014；
+--              purchase_receive_allocation allocation_id=3（received_qty=3）、4（received_qty=2）。
+--    - 应付：supplier_payable.payable_id=3（supplier 712029563046/PO6/amount 750/paid 750/PAID/due 2026-12-31）；
+--              supplier_payable_entry entry_id=3(RECEIVE 450)、4(RECEIVE 300)；
+--              supplier_payment.payment_id=1（amount 750，payee_id=1，payee_account_id=1，
+--              voucher_no=TEST-2026-12-PAY-A7-01，idempotency_key=TEST-2026-12-A7-PAY-1，operator 100000006）。
+--    - 异常退货（均未产生 purchase_return，0 行）：
+--              已付款 PO6 退货 → 409「该采购单已有付款，不能直接退货」；
+--              未付款 PO5 超量退货 qty=999 → 400「return qty exceeds returnable for sku=100009 returnable=2」，
+--              PO5 库存/应付/allocation 全部回滚不变（inventory 9 qty=2，payable 2 400/0 UNPAID，allocation 2 received=2 returned=0）。
+--
+-- 2) 一次性 SQL（仅消费端测试账号；API 无密码注册入口）：
+--    INSERT INTO user_info (user_id, phone_number, name, account_type, verified, status, password_hash)
+--    SELECT nextval('operator_user_id_seq'), '19900000009', 'TEST-2026-12-消费者', 'CONSUMER', true, 'ACTIVE', password_hash
+--    FROM user_info WHERE user_id = 100000014
+--    RETURNING user_id;   -- 实得 user_id=100000017
+--    INSERT INTO user_account (user_id, balance_cents, frozen_cents) VALUES (100000017, 0, 0);
+--    （密码哈希沿用测试账号统一密码 Test@123456，仅交付沟通告知，不写入仓库）
+--
+-- 3) A4-04 阻塞说明：
+--    - 实体测试机 EG858564255060 仍为 OFFLINE（last_offline_at=2026-12-09 10:02:43 UTC，无 last_heartbeat_at）；
+--      新建测试柜机 A/B 无物理硬件同样 OFFLINE。
+--    - DeviceServiceClient 对将邑绑定柜的运维远程开门（operatorMode=true）返回 501「将邑柜不支持运维开门」。
+--    - 因此 A4-04 本轮记 BLOCKED：需用户开机验证真机在线，并确认远程开门口径（自研柜/模拟器或补货/消费开门链路）。
+--
+-- 4) 清理 SQL（测试收尾时按 FK 顺序执行；含审计/审批引用时优先停用而非硬删）：
+--    DELETE FROM supplier_payment WHERE payable_id = 3;
+--    DELETE FROM supplier_payable_entry WHERE payable_id = 3;
+--    DELETE FROM supplier_payable WHERE payable_id = 3;
+--    DELETE FROM approval_task WHERE instance_id IN (SELECT instance_id FROM approval_instance WHERE biz_type='PURCHASE_ORDER' AND biz_id='6');
+--    DELETE FROM approval_instance WHERE biz_type='PURCHASE_ORDER' AND biz_id='6';
+--    DELETE FROM purchase_receive_allocation WHERE purchase_order_id = 6;
+--    DELETE FROM purchase_order_line WHERE purchase_order_id = 6;
+--    DELETE FROM purchase_order WHERE purchase_order_id = 6;
+--    DELETE FROM warehouse_movement WHERE warehouse_id = '658046461518' AND sku_id = '100010';
+--    DELETE FROM warehouse_inventory WHERE warehouse_id = '658046461518' AND sku_id = '100010';
+--    DELETE FROM device_sku_price WHERE device_id = 'EG957944851994' AND sku_id = '100010';
+--    DELETE FROM device_sku_inventory WHERE device_id = 'EG957944851994' AND sku_id = '100010';
+--    DELETE FROM device_temp_plan_entry WHERE plan_id IN (SELECT plan_id FROM device_temp_plan WHERE device_id = 'EG957944851994');
+--    DELETE FROM device_temp_plan WHERE device_id = 'EG957944851994';
+--    DELETE FROM sku_scene_limit WHERE sku_id = '100010';
+--    DELETE FROM sku_catalog WHERE sku_id = '100010';
+--    DELETE FROM site_contract WHERE contract_id = 1;
+--    DELETE FROM ops_device_org WHERE device_id IN ('EG957944851994','EG682299800467');
+--    DELETE FROM ops_org_node WHERE node_id = 1;
+--    DELETE FROM line_device WHERE manager_id = 1;
+--    DELETE FROM line_route_member WHERE route_id = 2;
+--    DELETE FROM line_route WHERE route_id = 2;
+--    DELETE FROM line_manager WHERE manager_id = 1;
+--    DELETE FROM ops_user_route_scope WHERE user_id IN (100000015,100000016);
+--    DELETE FROM ops_user_device_scope WHERE user_id IN (100000015,100000016);
+--    DELETE FROM ops_user_device_scope_pref WHERE user_id IN (100000015,100000016);
+--    DELETE FROM ops_user_merchant WHERE user_id IN (100000015,100000016);
+--    DELETE FROM ops_user_role WHERE user_id IN (100000015,100000016);
+--    UPDATE user_info SET status='INACTIVE', updated_at=now() WHERE user_id IN (100000015,100000016,100000017);
+--    DELETE FROM user_account WHERE user_id = 100000017;
+--    DELETE FROM device_lifecycle_event WHERE device_id IN ('EG957944851994','EG682299800467');
+--    DELETE FROM device_info WHERE device_id IN ('EG957944851994','EG682299800467');
+--    注：清理前先核对 admin_audit_log / 审批实例 / 库存流水引用；最终以「TEST-2026-12 前缀活跃行 = 0」验证。

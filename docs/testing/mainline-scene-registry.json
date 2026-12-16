@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-16T05:28:54.911Z"
+    "statusUpdatedAt": "2026-12-16T06:26:57.068Z"
   },
   "scenes": [
     {
@@ -114,9 +114,14 @@
       "title": "新建点位/场地合同",
       "section": "A2 点位、线路与人员",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-01-admin-org-tree.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-01-admin-site-contracts.png"
+      ],
+      "crossEnd": "API PUT /org/nodes 新建点位节点 nodeId=1 TEST-2026-12-科技园点位（BRANCH），PUT /org/nodes/1/devices 返回 deviceIds 含 EG957944851994；PUT /site-contracts/EG957944851994 新建合同 contractId=1（TEST-2026-12-科技园点位场地、月费 300000 分、2026-12-01~2027-11-30、ACTIVE）；GET /org/tree 与 /site-contracts 列表均可见；DB ops_org_node/ops_device_org/site_contract 与 API 一致；可见浏览器后台「组织与点位」页显示新点位与场地合同行。",
       "issueRef": null,
       "reason": null
     },
@@ -125,9 +130,17 @@
       "title": "新建线路 → 绑柜机 → 分配线长",
       "section": "A2 点位、线路与人员",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-02-admin-line-routes.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-02-admin-line-managers.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-02-admin-operators.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-linemgr-A2-02-devices.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A4-02-devices.png"
+      ],
+      "crossEnd": "新建线长账号 100000015（手机 19900000007，商户店长角色，绑定商户 657779817718）+ line_manager managerId=1；新建线路 routeId=2 TEST-2026-12-东线（managerId=1）+ 成员 MANAGER(user 100000015) + line_device(manager 1, EG957944851994) 绑柜 + device.route_code=TEST-2026-12-R1；用户货柜范围 scopeMode=ROUTE、routeCodes=[TEST-2026-12-R1]；线长登录商户小程序（mp-weixin）柜机页仅显示 TEST-2026-12-柜机A 1 台（不见柜机B），对照主商户小程序可见 A/B 两台；后台线路与线长页截图显示线路 2/线长 1 及绑柜；越权访问运营 /devices 返回 403。",
       "issueRef": null,
       "reason": null
     },
@@ -136,9 +149,15 @@
       "title": "绑定补货员",
       "section": "A2 点位、线路与人员",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-02-admin-line-routes.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-replenisher-A2-03-devices.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A4-02-devices.png"
+      ],
+      "crossEnd": "新建补货员账号 100000016（手机 19900000008，平台补货员角色，绑定商户 657779817718）；line_route_member(route 2, user 100000016, role=STAFF) 加入线路；用户货柜范围 scopeMode=DEVICE_IDS、deviceIds=[EG957944851994]；补货员登录商户小程序（mp-weixin）柜机页仅显示 TEST-2026-12-柜机A 1 台（不见柜机B），对照主商户可见 2 台；/merchant/replenishment/tasks 与 shortage-summary 返回 200；DB ops_user_device_scope_pref/ops_user_device_scope 与 API 一致。",
       "issueRef": null,
       "reason": null
     },
@@ -181,9 +200,14 @@
       "title": "柜机资产登记",
       "section": "A4 柜机部署",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-01-admin-devices.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-01-admin-device-detail.png"
+      ],
+      "crossEnd": "API POST /ops/admin/devices 新建资产 deviceId=EG957944851994（TEST-2026-12-柜机A、AI_CABINET_V1、scene OFFICE、初始 lifecycle INBOUND），并写入 lifecycle 事件 DEPLOYED 前 INBOUND；GET /devices/{id} 详情字段完整（编号/场景/型号/仓库/坐标/商户/地址/状态），GET lifecycle-events 可查；DB device_info/device_lifecycle_event 与 API 一致；可见浏览器后台设备列表与设备详情页显示该柜机及完整基础信息。",
       "issueRef": null,
       "reason": null
     },
@@ -192,9 +216,15 @@
       "title": "绑定商户/仓库/线路/点位",
       "section": "A4 柜机部署",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-01-admin-device-detail.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A2-01-admin-org-tree.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A4-02-devices.png"
+      ],
+      "crossEnd": "PATCH /devices/EG957944851994 写入坐标 22.5431,114.0579、地址点位A、homeWarehouseId=658046461518；POST lifecycle BIND 商户 657779817718 → lifecycleStatus=DEPLOYED；设备归属点位节点 1（ops_device_org），路线 route_code=TEST-2026-12-R1；DB device_info 商户/仓库/路线/点位地址一致；商户小程序（mp-weixin）柜机页显示 TEST-2026-12-柜机A（二号商户/分仓/线路 R1/点位A）与柜机B。",
       "issueRef": null,
       "reason": null
     },
@@ -203,9 +233,13 @@
       "title": "押金/支付/温度参数",
       "section": "A4 柜机部署",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-01-admin-device-detail.png"
+      ],
+      "crossEnd": "PATCH 设备参数 depositCents=500、dataFeeCents=3000、refundPolicy=AUTO_REFUND 落库；GET /devices/{id}/status 预授权 preauthCents 从全局配置 10 变为 500（设备押金优先级），超额 depositCents=1000001 被 400 拒绝；PUT /devices/{id}/temp-plan enabled=true 两条（0 分钟→6°C、600 分钟→8°C）落库 device_temp_plan/device_temp_plan_entry，apply 后 device_info.target_temp_c=8；越界温度 50°C 被 400 拒绝；PUT/GET policy 回读一致；后台设备详情页可见当前设备信息。",
       "issueRef": null,
       "reason": null
     },
@@ -214,20 +248,27 @@
       "title": "设备上线",
       "section": "A4 柜机部署",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt"
+      ],
       "crossEnd": "",
       "issueRef": null,
-      "reason": null
+      "reason": "实体测试机 EG858564255060 仍 OFFLINE（last_offline_at=2026-12-09 10:02:43 UTC，无心跳）；新建测试柜机 A/B 无物理硬件同样 OFFLINE；且将邑柜协议不支持运维远程开门（DeviceServiceClient 对将邑 operatorMode 返回 501「将邑柜不支持运维开门」）。需用户开机验证真机在线，并确认远程开门口径（自研柜/device-simulator 或改走补货/消费开门）。"
     },
     {
       "id": "A5-01",
       "title": "新建 SKU（名称/条码/规格/单位/价格/图片/税率）",
       "section": "A5 商品与货道",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/a5-image-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A5-01-admin-skus.png"
+      ],
+      "crossEnd": "API POST /skus 新建 skuId=100010 TEST-2026-12-测试气泡水（条码 6901234567892、规格 330ml、单位 瓶、价格 399 分、采购成本 150 分、场景限额 OFFICE=10）；图片经 POST /skus/image 上传真实 WEBP 返回 /api/v2/media/sku-images/1 并回写；GET /skus 列表可见；重复条码新建返回 409「条码已存在，请勿重复录入」；DB sku_catalog/sku_scene_limit 落库，audit SKU_CREATE；后台商品管理页截图显示商品行。备注：sku_catalog 无税率字段（tax 列查询=0），商品税率未建模（N/A）。",
       "issueRef": null,
       "reason": null
     },
@@ -236,9 +277,16 @@
       "title": "上架/下架",
       "section": "A5 商品与货道",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-consumer-A5-02-active.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-consumer-A5-02-inactive.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-consumer-A5-02-restored.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A5-01-admin-skus.png"
+      ],
+      "crossEnd": "GET /devices/EG957944851994/products 在 SKU ACTIVE 时返回 100010（¥3.50/瓶）；PUT /skus/100010 status=INACTIVE 后商品接口不再返回该 SKU；恢复 ACTIVE 后重新返回；消费端微信小程序（mp-weixin）上架态本柜价目显示 TEST-2026-12-测试气泡水 330ml ¥3.50/瓶，下架态显示「本柜暂无上架商品」，恢复上架后商品卡回归；DB 状态与 audit SKU_UPDATE（ACTIVE->INACTIVE->ACTIVE）一致。",
       "issueRef": null,
       "reason": null
     },
@@ -247,9 +295,13 @@
       "title": "货道绑定 SKU",
       "section": "A5 商品与货道",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-01-admin-device-detail.png"
+      ],
+      "crossEnd": "PUT /devices/EG957944851994/sku-inventory 绑定 SKU100010 quantity=6、capacity=8、lowThreshold=2；DB device_sku_inventory 落库 6/8/2（version=0）；GET /devices/{id}/pricing 返回 sellableQty=6、basePriceCents=399、imageUrl 与 SKU 一致；消费端商品接口 quantity=6；货道模型已退场，按柜×SKU 库存（capacity 即容量）验证，后台设备详情与 DB 一致。",
       "issueRef": null,
       "reason": null
     },
@@ -258,9 +310,15 @@
       "title": "点位定价",
       "section": "A5 商品与货道",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/a5-image-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A5-04-pricing.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-consumer-A5-05-product.png"
+      ],
+      "crossEnd": "PUT /devices/EG957944851994/pricing/100010（expectedVersion=0）设覆盖价 350 分并启用；后台 GET pricing 返回 base399/override350/effective350；商户端 /merchant/pricing/skus 与微信商户小程序「点位定价」页显示 TEST-2026-12-测试气泡水/柜机A/基准¥3.99/¥3.50；消费端商品接口 priceCents=350 且微信消费小程序本柜价目显示 ¥3.50/瓶；DB device_sku_price(350, enabled=true) 与 audit OPS_SKU_PRICE 一致。",
       "issueRef": null,
       "reason": null
     },
@@ -269,9 +327,15 @@
       "title": "跨端商品一致性",
       "section": "A5 商品与货道",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/a5-image-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A5-01-admin-skus.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A5-04-pricing.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-consumer-A5-05-product.png"
+      ],
+      "crossEnd": "三端逐字段一致：名称 TEST-2026-12-测试气泡水；规格 330ml；单位 瓶；价格 effective 350 分（基准 399、点位覆盖 350）；图片 URL /api/v2/media/sku-images/1（真实上传 WEBP 资产，返回同 URL）；后台商品管理页、微信商户小程序点位定价页、微信消费小程序本柜价目页三端截图显示一致，消费端真实渲染图片。",
       "issueRef": null,
       "reason": null
     },
@@ -331,9 +395,14 @@
       "title": "采购单",
       "section": "A7 首批采购入库",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/a7-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A7-01-admin-purchase-orders.png"
+      ],
+      "crossEnd": "POST /purchase-orders 新建 purchaseOrderId=6（refNo=TEST-2026-12-PO-A7、供应商 712029563046、仓库 658046461518、行 lineId=6 SKU100010 要货 5 单价 150 分）→ status=PENDING_APPROVAL，金额=5×150=750 分；DB purchase_order 6 与 purchase_order_line 6 落库；audit PURCHASE_ORDER_CREATE；后台采购单页可见单据行；商户小程序单据页在收货后显示采购单 6。",
       "issueRef": null,
       "reason": null
     },
@@ -342,9 +411,14 @@
       "title": "审批",
       "section": "A7 首批采购入库",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/main-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/a7-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A7-01-admin-purchase-orders.png"
+      ],
+      "crossEnd": "有审批定义：采购账号 100000010 审节点1（采购申请）→ HTTP200，PO 仍 PENDING_APPROVAL；超管 100000006 审节点2（财务审批）→ 状态 CREATED；DB approval_instance id=13（PURCHASE_ORDER/6，APPROVED）；approval_task 20（采购申请/100000010/APPROVED）、21（财务审批/100000006/APPROVED）、22（财务审批/100000011/SKIPPED）；admin_audit_log PURCHASE_ORDER_APPROVE「审批节点通过」+「审批通过」留痕。",
       "issueRef": null,
       "reason": null
     },
@@ -353,9 +427,14 @@
       "title": "收货（实收/批次/效期）",
       "section": "A7 首批采购入库",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/a7-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A7-03-purchase-orders.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A7-01-admin-purchase-orders.png"
+      ],
+      "crossEnd": "分仓负责人商户账号 100000014 走商户端分仓收货入口分两次收货：第一次实收 3（<要货 5）→ PARTIAL_RECEIVED、行 receivedQty=3；第二次累计 5 → RECEIVED、receivedQty=5；DB purchase_order_line 6 batch TEST-2026-12-A7B1 生产 2026-12-10 效期 2027-12-10；purchase_receive_allocation id3(received=3)/id4(received=2)；微信商户小程序单据页显示「采购单 6 已收货 100010·采购 5·已收 5」；后台采购单页已收货。注：运营后台 /purchase-orders/{id}/receive 要求当前账号为分仓负责人（超管调用 403），故走商户端分仓收货入口，与 A3-02 同口径。",
       "issueRef": null,
       "reason": null
     },
@@ -364,9 +443,13 @@
       "title": "入库",
       "section": "A7 首批采购入库",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/a7-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/mp-merchant-A7-03-purchase-orders.png"
+      ],
+      "crossEnd": "DB 入库账实一致：warehouse_inventory id=10（658046461518/100010/TEST-2026-12-A7B1/生产 2026-12-10/效期 2027-12-10/qty=5）；warehouse_movement id7(+3)、id8(+2)，movement_type=PURCHASE_RECEIVE，ref_type=PURCHASE_ORDER ref_id=6，operator=100000014；purchase_receive_allocation id3(3)+id4(2)=5 与库存增量 5 一致；接口 /warehouse/inventory 与 /warehouse/movements 查询 200 且行数据与 DB 对应。",
       "issueRef": null,
       "reason": null
     },
@@ -375,9 +458,13 @@
       "title": "应付/付款",
       "section": "A7 首批采购入库",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/a7-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A7-05-admin-payables.png"
+      ],
+      "crossEnd": "收货自动生成应付：第一次收货后 supplier_payable id=3 amount=450，第二次后累加至 750（entry id3 RECEIVE 450 + id4 RECEIVE 300）；POST /suppliers/payables/3/pay {amount 750, payeeId 1, payeeAccountId 1, voucherNo TEST-2026-12-PAY-A7-01, idempotencyKey TEST-2026-12-A7-PAY-1} → paid=750、balance=0、PAID；同幂等键重放返回同一结果且 payments 仍 1 条；同键不同金额返回 409；DB supplier_payment id=1（750）、supplier_payable_entry 2 条、audit SUPPLIER_PAYABLE_PAY；后台应付账款页显示 PO6 ¥7.50/已付 ¥7.50/未付 ¥0.00/已付。",
       "issueRef": null,
       "reason": null
     },
@@ -386,9 +473,13 @@
       "title": "采购退货",
       "section": "A7 首批采购入库",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A2A4A5A7/a7-api-steps.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A7-06-admin-purchase-returns.png"
+      ],
+      "crossEnd": "已付款 PO6 发起采购退货 → 409「该采购单已有付款，不能直接退货；请先走供应商退款或人工资金处理」，DB purchase_return 仍 0 行、库存 5 与应付 PAID 不变；未付款 PO5 超量退货（quantity=999 > 可退 2）→ 400「return qty exceeds returnable for sku=100009 returnable=2」，全回滚：purchase_return=0、PO5 allocation id2 received=2 returned=0、warehouse_inventory id9 qty=2、supplier_payable id2 400/paid0 UNPAID 均不变；后台采购退货页显示暂无采购退货。",
       "issueRef": null,
       "reason": null
     },
