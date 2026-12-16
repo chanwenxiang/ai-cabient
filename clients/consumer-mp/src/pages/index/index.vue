@@ -399,7 +399,9 @@
           </view>
           <view class="detail-row">
             <text class="detail-k">在柜</text>
-            <text class="detail-v">{{ stockOf(detailProduct) }} 件</text>
+            <text class="detail-v"
+              >{{ stockOf(detailProduct) }} {{ productUnit(detailProduct) }}</text
+            >
           </view>
         </view>
         <text v-if="detailProduct.description" class="detail-desc">{{
@@ -1090,7 +1092,7 @@ const catalogNotice = computed(() => {
   }
   // 浏览态绿 banner 副标题已是「上一单已结束，再买请再次开门」，橙色提示不再复读
   // （2026-10-22 真机截图实锤同屏两行一字不差），改为展示价目口径这条有用信息。
-  return '价目即结算价，按实际取走件数计费';
+  return '价目即结算价，按实际取走数量计费';
 });
 
 const cartBarHint = computed(() => {
@@ -1347,9 +1349,13 @@ function showThumb(p: DeviceProduct) {
  * 价目即结算价 ⇒ 卡片按「¥3.50/罐」渲染：unit 取商品档案计价单位，
  * 缺省「件」（与后端 `SkuCatalog.unit` 默认值一致，不能留空成「¥3.50/」）。
  */
+/** 商品计价单位：优先商品档案 unit（瓶/罐/件…），缺省「件」 */
+function productUnit(p: DeviceProduct) {
+  return (p.unit || '').trim() || '件';
+}
+
 function productPriceLabel(p: DeviceProduct) {
-  const unit = (p.unit || '').trim() || '件';
-  return `${fmtMoney(effectivePriceCents(p))}/${unit}`;
+  return `${fmtMoney(effectivePriceCents(p))}/${productUnit(p)}`;
 }
 
 /** CB-082：活动价（分）；无活动或活动价不低于原价时按原价。 */
@@ -2285,6 +2291,7 @@ const selectedLines = computed<LiveCartSheetLine[]>(() => {
       skuId,
       skuName: p.skuName,
       quantity: qty,
+      unit: productUnit(p),
       unitPriceCents: effectivePriceCents(p),
       lineAmountCents: effectivePriceCents(p) * qty,
       imageUrl: productThumb(p),
@@ -2309,8 +2316,13 @@ const cartBadgeText = computed(() => {
   if (qty > 99) return '99+';
   return String(qty);
 });
+/** 购物车单位：全是同单位商品用该单位（罐），混单位退回「件商品」 */
+const shoppingCartUnit = computed(() => {
+  const units = new Set(shoppingCartLines.value.map((line) => (line.unit || '').trim() || '件'));
+  return units.size === 1 ? ([...units][0] ?? '件') : '件商品';
+});
 const shoppingCartLabel = computed(() =>
-  shoppingCartQty.value > 0 ? `已选 ${shoppingCartQty.value} 件` : '查看清单'
+  shoppingCartQty.value > 0 ? `已选 ${shoppingCartQty.value} ${shoppingCartUnit.value}` : '查看清单'
 );
 
 function openCartSheet() {
@@ -2340,6 +2352,7 @@ async function refreshLiveCart() {
           skuId,
           skuName: it.skuName,
           quantity: Number(it.quantity ?? 0),
+          unit: p ? productUnit(p) : '件',
           unitPriceCents: Number(it.unitPriceCents ?? 0),
           lineAmountCents: Number(it.lineAmountCents ?? 0),
           imageUrl: p ? productThumb(p) : '',

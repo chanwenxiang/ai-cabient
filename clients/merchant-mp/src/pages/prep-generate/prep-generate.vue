@@ -61,7 +61,7 @@
           <view class="line-copy">
             <text class="sku-name">{{ item.skuName }}</text>
             <text class="sku-suggest"
-              >建议 {{ item.suggestQty }}{{ item.unit
+              >建议 {{ prepQtyText(item.suggestQty, item.packQty, item.unit)
               }}<text v-if="item.suggestQty === 0"> · 已满</text></text
             >
             <text class="sku-stock"
@@ -113,6 +113,7 @@ import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
+import { prepQtyText } from '@/utils/prep-pack';
 import { getOrgFilter } from '@/utils/org-filter';
 import { keepRowsInOrg, orgDeviceScope } from '@/utils/org-scope';
 import type { OpenApiMerchantPrepPreviewGroupDto } from '@aicabinet/shared-types';

@@ -493,14 +493,23 @@ public class WarehouseService {
         if (skuIds.isEmpty()) {
             return rows;
         }
-        Set<String> onShelf = skuCatalogRepository.selectList(
-                        com.baomidou.mybatisplus.core.toolkit.Wrappers.<SkuCatalog>lambdaQuery()
-                                .in(SkuCatalog::getSkuId, skuIds))
-                .stream()
-                .filter(SkuOnShelf::isOnShelf)
-                .map(SkuCatalog::getSkuId)
-                .collect(Collectors.toSet());
-        return rows.stream().filter(r -> onShelf.contains(r.skuId())).toList();
+        Set<String> onShelf = new java.util.HashSet<>();
+        Map<String, String> unitBySku = new HashMap<>();
+        for (SkuCatalog sku : skuCatalogRepository.selectList(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<SkuCatalog>lambdaQuery()
+                        .in(SkuCatalog::getSkuId, skuIds))) {
+            if (sku == null || sku.getSkuId() == null || !SkuOnShelf.isOnShelf(sku)) {
+                continue;
+            }
+            onShelf.add(sku.getSkuId());
+            if (sku.getUnit() != null && !sku.getUnit().isBlank()) {
+                unitBySku.put(sku.getSkuId(), sku.getUnit().trim());
+            }
+        }
+        return rows.stream()
+                .filter(r -> onShelf.contains(r.skuId()))
+                .map(r -> r.withUnit(unitBySku.get(r.skuId())))
+                .toList();
     }
 
     /**

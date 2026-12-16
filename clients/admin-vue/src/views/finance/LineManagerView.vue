@@ -104,6 +104,7 @@
             v-loading="managersLoading"
             stripe
             border
+            row-key="managerId"
             class="report-table"
             empty-text=" "
             :default-sort="idDefaultSort"
@@ -112,6 +113,13 @@
             <template #empty
               ><el-empty v-if="managersHydrated && !managersLoading" description="暂无线长"
             /></template>
+            <el-table-column
+              type="selection"
+              width="48"
+              align="center"
+              class-name="col-status"
+              label-class-name="col-status"
+            />
             <el-table-column
               prop="managerId"
               label="经理编号"
@@ -528,10 +536,24 @@
           >
           <el-button size="small" @click="loadPromoTasks">刷新</el-button>
         </div>
-        <el-table v-loading="promoLoading" :data="promoTasks" stripe border empty-text=" ">
+        <el-table
+          v-loading="promoLoading"
+          :data="promoTasks"
+          stripe
+          border
+          row-key="taskId"
+          empty-text=" "
+        >
           <template #empty>
             <el-empty v-if="promoHydrated && !promoLoading" description="暂无地推任务" />
           </template>
+          <el-table-column
+            type="selection"
+            width="48"
+            align="center"
+            class-name="col-status"
+            label-class-name="col-status"
+          />
           <el-table-column prop="taskId" label="编号" width="70" />
           <el-table-column prop="managerId" label="线长ID" width="90" />
           <el-table-column prop="title" label="任务" min-width="140" />

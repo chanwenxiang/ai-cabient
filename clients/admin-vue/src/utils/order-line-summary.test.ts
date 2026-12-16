@@ -26,6 +26,10 @@ describe('parseGoodsLines', () => {
       { title: 'A', qty: '1', slot: 'A1' },
       { title: 'B', qty: '1', slot: 'A2' }
     ]);
+    expect(parseGoodsLines('A x1 ·货道A1、B x1 ·货道A2 等3件商品')).toEqual([
+      { title: 'A', qty: '1', slot: 'A1' },
+      { title: 'B', qty: '1', slot: 'A2' }
+    ]);
   });
 });
 

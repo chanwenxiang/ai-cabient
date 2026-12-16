@@ -61,8 +61,15 @@
               <text class="sku-meta">{{ row.deviceNames.join('、') }}</text>
             </view>
             <view class="line-qty">
-              <text class="qty-val">{{ row.confirmQty }}</text>
-              <text class="qty-unit">{{ row.unit }}</text>
+              <view class="qty-main">
+                <text class="qty-val">{{ row.confirmQty }}</text>
+                <text class="qty-unit">{{ row.unit }}</text>
+              </view>
+              <text
+                v-if="prepPackUnitsText(row.confirmQty, row.packQty, row.unit)"
+                class="qty-pack"
+                >{{ prepPackUnitsText(row.confirmQty, row.packQty, row.unit) }}</text
+              >
             </view>
           </view>
         </view>
@@ -98,6 +105,7 @@ import ErrorState from '@aicabinet/shared-uni/components/error-state.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
+import { prepPackUnitsText } from '@/utils/prep-pack';
 import { getOrgFilter } from '@/utils/org-filter';
 import { showLongError, showSuccess } from '@/utils/notify';
 import type { OpenApiMerchantPrepSummaryDto } from '@aicabinet/shared-types';
@@ -108,6 +116,8 @@ interface SummaryRow {
   imageUrl: string;
   barcode: string;
   unit: string;
+  /** 件装数（CB-061）：1 件 = packQty 个单位 */
+  packQty: number;
   confirmQty: number;
   deviceNames: string[];
 }
@@ -123,6 +133,7 @@ const rows = computed<SummaryRow[]>(() =>
     imageUrl: String(r.imageUrl || ''),
     barcode: String(r.barcode || ''),
     unit: String(r.unit || '件'),
+    packQty: Math.trunc(Number(r.packQty)) > 0 ? Math.trunc(Number(r.packQty)) : 1,
     confirmQty: Number(r.confirmQty) || 0,
     deviceNames: (r.deviceNames || []).map((d) => String(d))
   }))
@@ -270,7 +281,13 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 15px sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(qtyText, W - PAD, y + 24);
+    const conv = prepPackUnitsText(row.confirmQty, row.packQty, row.unit);
+    ctx.fillText(qtyText, W - PAD, conv ? y + 20 : y + 24);
+    if (conv) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(conv, W - PAD, y + 36);
+    }
     ctx.textAlign = 'left';
 
     y += ROW_H;
@@ -480,8 +497,19 @@ async function exportImages() {
 .line-qty {
   flex-shrink: 0;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2rpx;
+}
+.qty-main {
+  display: flex;
   align-items: baseline;
   gap: 4rpx;
+}
+.qty-pack {
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
+  white-space: nowrap;
 }
 .qty-val {
   font-size: var(--font-size-xl);

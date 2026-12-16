@@ -105,7 +105,9 @@
               </view>
               <view class="line-copy">
                 <text class="sku-name">{{ item.skuName }}</text>
-                <text class="sku-suggest">建议 {{ item.suggestQty }}{{ item.unit }}</text>
+                <text class="sku-suggest"
+                  >建议 {{ prepQtyText(item.suggestQty, item.packQty, item.unit) }}</text
+                >
                 <text class="sku-stock"
                   >当前库存 {{ item.currentQty }}{{ item.unit }} · 容量
                   {{ item.capacity > 0 ? `${item.capacity}${item.unit}` : '未设' }}</text
@@ -138,19 +140,22 @@
       <!-- ── 已生成：备货单（CB-104，可改量/核对，锁定才生成补货任务）+ 最近补货任务 ── -->
       <block v-else>
         <!-- 跨单按商品汇总 + 清单图片（CB-104「汇总 / 打印」）：只汇总未撤销的单 -->
-        <view v-if="hasActivePrepOrders" class="summary-bar">
+        <view v-if="hasActivePrepOrders" class="summary-tip-row">
           <text class="summary-tip">按商品合并全部未撤销备货单</text>
+        </view>
+        <!-- 2026-12-16 用户「这俩个一行平分显示」：汇总/清单图片 与 排序 两枚按钮同行等宽；
+             排序同时作用于备货单卡片与补货任务组，放列表最上避免误以为只管任务 -->
+        <view v-if="hasActivePrepOrders || sortableCount > 1" class="prep-toolbar">
           <text
+            v-if="hasActivePrepOrders"
             role="button"
             class="tool-link"
             aria-label="备货汇总与清单图片"
             @click="goPrepSummary"
             >汇总 / 清单图片</text
           >
-        </view>
-        <!-- 排序条放在列表最上：它同时作用于备货单卡片与补货任务组，放卡片下面会让人以为只管任务 -->
-        <view v-if="sortableCount > 1" class="sort-bar">
           <view
+            v-if="sortableCount > 1"
             role="button"
             :aria-label="
               generatedSort === 'desc'
@@ -378,7 +383,7 @@ import { keepRowsInOrg, orgDeviceScope } from '@/utils/org-scope';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
 import { sortByGeneratedAt, sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
-import { prepPackText } from '@/utils/prep-pack';
+import { prepPackText, prepQtyText } from '@/utils/prep-pack';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import type {
@@ -406,6 +411,8 @@ interface PrepGroupView {
     /** 商品图（sku_catalog.image_url，可能为空 ⇒ 模板用名称首字兜底） */
     imageUrl: string;
     unit: string;
+    /** 件装数（CB-061）：1 件 = packQty 个单位，用于换算展示 */
+    packQty: number;
     /** 确认量：默认=建议量，可下调 */
     qty: number;
     /** 建议量 = 上限 − 当前库存 − 已领未上柜，同时也是上调上限 */
@@ -790,6 +797,7 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
             skuName: String(item.skuName || item.skuId),
             imageUrl: String(item.imageUrl || ''),
             unit: String(item.unit || '支'),
+            packQty: Math.trunc(Number(item.packQty)) > 0 ? Math.trunc(Number(item.packQty)) : 1,
             qty: had == null ? suggestQty : Math.max(0, Math.min(had, suggestQty)),
             suggestQty,
             currentQty: Number(item.currentQty) || 0,

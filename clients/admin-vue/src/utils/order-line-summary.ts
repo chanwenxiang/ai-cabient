@@ -1,11 +1,11 @@
 /**
- * 解析订单列表 lineSummary（后端形如：名称 x数量 ·货道A1 @批次、… 等N件）。
+ * 解析订单列表 lineSummary（后端形如：名称 x数量 ·货道A1 @批次、… 等N件商品）。
  * 列表「商品 / 货道」分列展示，避免货道黏在商品名上。
  */
 
 export type ParsedGoodsLine = { title: string; qty: string; slot: string };
 
-const EXTRA_SUFFIX_RE = /等\d{1,4}(?:种|件)\s*$/;
+const EXTRA_SUFFIX_RE = /等\d{1,4}(?:种|件)(?:商品)?\s*$/;
 const SLOT_RE = /\s*·货道([A-Za-z0-9_-]+)\s*/;
 
 export function parseGoodsLines(summary: string | null | undefined): ParsedGoodsLine[] {

@@ -372,7 +372,8 @@ const runForm = reactive({ date: '', channel: 'WECHAT' });
  */
 function matchesFilters(row: Row): boolean {
   if (statusFilter.value) {
-    if (String(row.status || '').toUpperCase() !== statusFilter.value.toUpperCase()) return false;
+    if (String(row.status || '').toUpperCase() !== String(statusFilter.value ?? '').toUpperCase())
+      return false;
   }
   const kw = keyword.value.trim().toLowerCase();
   if (!kw) return true;

@@ -146,10 +146,11 @@
   inset: -16rpx;
 }
 .qty-val {
-  min-width: 40rpx;
+  min-width: 64rpx;
   text-align: center;
   font-size: var(--font-size-md);
   font-weight: 600;
+  white-space: nowrap;
 }
 .req-card {
   display: flex;

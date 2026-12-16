@@ -61,9 +61,14 @@
                 formatSkuNameWithSpec(line.skuName, line.spec, line.skuId)
               }}</text>
               <text class="sku-meta">
-                {{ line.skuId }} · 库存 {{ line.currentQty }}/{{ line.capacity }}
-                <text v-if="line.suggestQty > 0"> · 建议 {{ line.suggestQty }}</text>
-                <text v-if="line.soldQty7d > 0"> · 近7日销 {{ line.soldQty7d }}</text>
+                {{ line.skuId }} · 库存 {{ line.currentQty }}/{{ line.capacity
+                }}{{ line.unit ? ` ${line.unit}` : '' }}
+                <text v-if="line.suggestQty > 0">
+                  · 建议 {{ line.suggestQty }}{{ line.unit ? ` ${line.unit}` : '' }}</text
+                >
+                <text v-if="line.soldQty7d > 0">
+                  · 近7日销 {{ line.soldQty7d }}{{ line.unit ? ` ${line.unit}` : '' }}</text
+                >
               </text>
               <text v-if="suggestReasonLabel(line.suggestReason)" class="sku-reason">{{
                 suggestReasonLabel(line.suggestReason)

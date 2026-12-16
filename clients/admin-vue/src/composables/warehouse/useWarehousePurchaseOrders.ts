@@ -123,6 +123,13 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
   });
   const returnSources = ref<WarehousePurchaseRow[]>([]);
 
+  /** CB-061：采购按「件」下单，收货按 packQty 换算成库存单位；取不到目录时按 1 兜底 */
+  function packQtyOf(skuId: unknown): number {
+    const sku = deps.skus.value.find((s) => String(s.skuId) === String(skuId ?? ''));
+    const p = Number(sku?.packQty);
+    return Number.isFinite(p) && p > 0 ? Math.trunc(p) : 1;
+  }
+
   function newLine() {
     return {
       skuId: deps.skus.value[0]?.skuId || '',
@@ -228,18 +235,22 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       lines: rows
         .map((r: WarehousePurchaseRow) => {
           const qty = Number(r.suggestQty);
+          if (!Number.isFinite(qty) || qty <= 0) return null;
+          // CB-061：采购建议按最小单位（支/罐）算，采购单按「件」下单——向上取整到整件，
+          // 否则 30 罐会按 30 件下单、收货再 ×24 放大。
+          const packQty = packQtyOf(r.skuId);
           return {
             skuId: r.skuId,
             batchNo: '',
             productionDate: localDate(),
             expiryDate: '',
             // 建议量为 0/空时不静默改成 1：过滤掉无效行
-            orderedQty: Number.isFinite(qty) && qty > 0 ? qty : 0,
+            orderedQty: Math.ceil(qty / packQty),
             receivedQty: 0,
             unitCostYuan: 1
           };
         })
-        .filter((line) => line.orderedQty > 0)
+        .filter((line): line is NonNullable<typeof line> => !!line)
     });
     if (!purchaseForm.lines.length) {
       return ElMessage.warning('采购建议数量均为 0，无法生成采购单');
@@ -297,7 +308,8 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
           expiryDate: l.expiryDate,
           orderedQty: l.orderedQty,
           receivedQty: 0,
-          unitCostCents: yuanToCents(l.unitCostYuan) ?? 0
+          unitCostCents: yuanToCents(l.unitCostYuan) ?? 0,
+          packQty: packQtyOf(l.skuId)
         }))
       };
       await api.request(AdminEndpoints.purchaseOrders, 'POST', body);

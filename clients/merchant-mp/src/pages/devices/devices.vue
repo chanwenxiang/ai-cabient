@@ -502,7 +502,7 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 .filter-row {
   display: flex;
   align-items: center;
-  gap: var(--gap-xs);
+  gap: 12rpx;
 }
 .quick-act {
   flex: 0 0 auto;
@@ -512,29 +512,31 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
   /* 两轴都显式给足 88rpx，热区判据可证（check:mp-touch-target-ratchet） */
   min-width: 88rpx;
   min-height: 88rpx;
-  padding: 0 var(--gap-sm);
-  border-radius: var(--radius-control);
+  height: 88rpx;
+  padding: 0 26rpx;
+  /* 胶囊形与输入框区分；品牌浅底 + 同色系文字，避免白底灰框像第二个输入框 */
+  border-radius: var(--radius-pill);
   box-sizing: border-box;
-  background: var(--card-bg);
-  /* 搜索行底色与卡片同白 ⇒ 次操作靠描边定形，否则看起来只是一段灰字 */
-  border: 1rpx solid var(--color-border-subtle);
-  color: var(--text-muted);
+  background: var(--brand-soft);
+  border: 1rpx solid var(--brand-tint);
+  color: var(--brand-deep);
   font-size: 26rpx;
+  font-weight: 600;
   line-height: 1.2;
+  white-space: nowrap;
 }
 /* 主操作仍是实心品牌色（原独立操作条里它是页面唯一主按钮，压条后不能降级成文字） */
 .quick-act.is-primary {
   color: var(--white);
   background: var(--brand);
   border-color: var(--brand);
-  font-weight: 600;
 }
 .quick-act.is-busy {
   opacity: 0.55;
   pointer-events: none;
 }
 .quick-act-hover {
-  opacity: 0.72;
+  opacity: 0.85;
 }
 /* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
 .devices-page > .card,

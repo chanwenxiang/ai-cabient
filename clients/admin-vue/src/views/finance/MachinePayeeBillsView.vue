@@ -468,7 +468,7 @@ function emptyConfig(deviceId: string): MachinePositionConfig {
 
 let configLoadSeq = 0;
 async function loadConfig(): Promise<void> {
-  const deviceId = configDeviceId.value.trim();
+  const deviceId = (configDeviceId.value ?? '').trim();
   if (!deviceId) {
     ElMessage.warning('请输入柜机 deviceId');
     return;

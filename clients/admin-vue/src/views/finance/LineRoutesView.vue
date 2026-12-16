@@ -20,6 +20,7 @@
           <CrudTable
             :table="routesCrud"
             row-key="id"
+            selectable
             sort-field-label="线路编号"
             :actions="routeActions"
             actions-test-id="line-route"
@@ -39,7 +40,9 @@
             </template>
             <el-table-column prop="id" label="线路编号" width="90" />
             <el-table-column prop="routeName" label="线路名称" min-width="140" />
-            <el-table-column prop="managerId" label="线长（负责人编号）" width="180" />
+            <el-table-column label="线长姓名" width="180">
+              <template #default="{ row }">{{ managerName(row.managerId) }}</template>
+            </el-table-column>
             <el-table-column prop="remark" label="备注" min-width="140" />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
@@ -54,7 +57,12 @@
         <!-- 岗位月合计 -->
         <el-tab-pane label="月合计（财务对账）" name="monthly">
           <h4>线长销售提成（线路柜销售额合计）</h4>
-          <CrudTable :table="summaryManagersCrud" row-key="managerId" :show-refresh="false">
+          <CrudTable
+            :table="summaryManagersCrud"
+            row-key="managerId"
+            selectable
+            :show-refresh="false"
+          >
             <template #toolbar>
               <el-date-picker
                 v-model="summaryMonth"
@@ -88,7 +96,12 @@
             </el-table-column>
           </CrudTable>
           <h4>补货员佣金（按实际补货留痕）</h4>
-          <CrudTable :table="summaryStaffsCrud" row-key="staffUserId" :show-refresh="false">
+          <CrudTable
+            :table="summaryStaffsCrud"
+            row-key="staffUserId"
+            selectable
+            :show-refresh="false"
+          >
             <el-table-column prop="staffUserId" label="补货员编号" width="140" />
             <el-table-column prop="restockQty" label="补货件数" width="120" />
             <el-table-column label="佣金（元）" class-name="col-money" label-class-name="col-money">
@@ -110,6 +123,7 @@
           <CrudTable
             :table="walletsCrud"
             row-key="staffUserId"
+            selectable
             sort-field-label="补货员"
             :actions="walletActions"
             actions-test-id="staff-wallet"
@@ -322,6 +336,10 @@ interface LineRoute {
   remark: string | null;
   status: string;
 }
+interface LineManagerOption {
+  managerId: number;
+  managerName?: string;
+}
 interface RouteMember {
   id: number;
   userId: number;
@@ -359,6 +377,31 @@ interface StaffSummary {
 const activeTab = ref('routes');
 const chiefRaw = ref<string | null>(null);
 const chiefList = ref<string[]>([]);
+const managerNames = ref<Record<string, string>>({});
+
+/** 线路列表只回传 managerId，线长姓名从线长档案映射（无权限/失败时回退显示编号） */
+async function loadManagerNames(): Promise<void> {
+  try {
+    const res = await api.request<{ items: LineManagerOption[]; total: number }>(
+      AdminEndpoints.lineManagersList(new URLSearchParams({ page: '0', size: '100' })),
+      'GET'
+    );
+    const map: Record<string, string> = {};
+    for (const item of res.items || []) {
+      if (item.managerId != null && item.managerName) {
+        map[String(item.managerId)] = item.managerName;
+      }
+    }
+    managerNames.value = map;
+  } catch (e) {
+    reportSoftFail(e, '线长姓名');
+  }
+}
+
+function managerName(managerId?: number | string): string {
+  if (managerId == null || managerId === '') return '—';
+  return managerNames.value[String(managerId)] || String(managerId);
+}
 
 const routeDialogVisible = ref(false);
 const routeForm = ref({ id: 0, routeName: '', managerId: 1, remark: '' });
@@ -759,6 +802,7 @@ async function openLedger(row: Wallet): Promise<void> {
 
 onMounted(() => {
   void loadChief();
+  void loadManagerNames();
 });
 </script>
 

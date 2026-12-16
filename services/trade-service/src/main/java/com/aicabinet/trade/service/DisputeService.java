@@ -1619,7 +1619,12 @@ public class DisputeService {
                             qty,
                             unit,
                             unit * qty,
-                            line.batchNo());
+                            line.batchNo(),
+                            line.slotId(),
+                            line.imageUrl(),
+                            sku != null && sku.getUnit() != null && !sku.getUnit().isBlank()
+                                    ? sku.getUnit().trim()
+                                    : line.unit());
                 })
                 .toList();
     }

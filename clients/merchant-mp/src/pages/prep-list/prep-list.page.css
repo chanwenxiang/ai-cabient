@@ -10,24 +10,26 @@
   padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
-.sort-bar {
+/* 汇总说明一行（CB-104）：说明文字单独一行，按钮在下方 .prep-toolbar 同行等宽 */
+.summary-tip-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12rpx;
-  padding: 2rpx 6rpx;
-}
-/* 汇总入口条（CB-104）：左侧说明 + 右侧链接，复用 .tool-link 的热区 */
-.summary-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-xs);
   padding: 2rpx 6rpx;
 }
 .summary-tip {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
+}
+/* 2026-12-16 用户「这俩个一行平分显示」：汇总/清单图片 + 排序 两枚按钮同行、等宽平分 */
+.prep-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding: 2rpx 6rpx;
+}
+.prep-toolbar .tool-link,
+.prep-toolbar .sort-btn {
+  flex: 1 1 0;
 }
 /* 窗口截断提示（P2-1）：接口单页 200 张，超出部分页面看不到，必须显式说明 */
 .window-tip {

@@ -473,7 +473,7 @@ const crud = useCrudTable<Ticket>({
       size: String(params.size)
     });
     if (status.value) q.set('status', status.value);
-    if (deviceId.value.trim()) q.set('deviceId', deviceId.value.trim());
+    if ((deviceId.value ?? '').trim()) q.set('deviceId', (deviceId.value ?? '').trim());
     if (priority.value) q.set('priority', priority.value);
     if (faultType.value) q.set('faultType', faultType.value);
     return api.request<{ items: Ticket[]; total: number }>(

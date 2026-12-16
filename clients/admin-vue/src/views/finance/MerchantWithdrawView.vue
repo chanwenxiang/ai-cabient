@@ -1091,12 +1091,12 @@ function reload() {
   else if (tab.value === 'adjust') void loadAdjustTasks();
   else if (tab.value === 'fee') {
     void loadMerchants();
-    if (feeMerchantId.value.trim()) void loadFeePolicy();
+    if ((feeMerchantId.value ?? '').trim()) void loadFeePolicy();
   } else void walletsCrud.load();
 }
 
 async function loadFeePolicy() {
-  const merchantId = feeMerchantId.value.trim();
+  const merchantId = (feeMerchantId.value ?? '').trim();
   if (!merchantId) {
     ElMessage.warning('请输入商户编号');
     return;
@@ -1129,7 +1129,7 @@ async function loadFeePolicy() {
 }
 
 async function saveFeeOverride() {
-  const merchantId = feeMerchantId.value.trim();
+  const merchantId = (feeMerchantId.value ?? '').trim();
   if (!merchantId) {
     ElMessage.warning('请输入商户编号');
     return;
@@ -1157,7 +1157,7 @@ async function saveFeeOverride() {
 }
 
 async function clearFeeOverride() {
-  const merchantId = feeMerchantId.value.trim();
+  const merchantId = (feeMerchantId.value ?? '').trim();
   if (!merchantId) return;
   if (feeLoadedMerchantId.value !== merchantId) {
     ElMessage.warning('当前费率面板与商户编号不一致，请先点「查询」读取该商户费率再操作');

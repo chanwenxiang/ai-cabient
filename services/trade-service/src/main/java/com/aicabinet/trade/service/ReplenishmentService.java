@@ -251,8 +251,12 @@ public class ReplenishmentService {
 
         Map<String, Map<String, Integer>> sellableByDevice = new java.util.HashMap<>();
         Map<String, java.util.Set<String>> lotSkusByDevice = new java.util.HashMap<>();
+        Map<String, String> unitBySku = loadUnitBySku(rows.stream()
+                .map(inv -> inv.getId() == null ? null : inv.getId().getSkuId())
+                .filter(s -> s != null && !s.isBlank())
+                .collect(Collectors.toSet()));
         List<DeviceInventoryDto> dtos = rows.stream()
-                .map(inv -> toInventoryDto(inv, sellableByDevice, lotSkusByDevice))
+                .map(inv -> toInventoryDto(inv, sellableByDevice, lotSkusByDevice, unitBySku))
                 .toList();
         if (lowStockOnly) {
             // 低库存/缺货面只收在架 SKU（2026-10-30 拍板）：下架行可能仍压着账面，
@@ -2007,12 +2011,35 @@ public class ReplenishmentService {
 
 
     private DeviceInventoryDto toInventoryDto(DeviceSkuInventory inv) {
-        return toInventoryDto(inv, new java.util.HashMap<>(), new java.util.HashMap<>());
+        String skuId = inv.getId() == null ? null : inv.getId().getSkuId();
+        return toInventoryDto(inv, new java.util.HashMap<>(), new java.util.HashMap<>(),
+                loadUnitBySku(skuId == null || skuId.isBlank() ? java.util.Set.of() : java.util.Set.of(skuId)));
+    }
+
+    /** 读面补单位（sku_catalog.unit）：查询失败回空表——单位只影响展示后缀，不能把库存读面打挂。 */
+    private Map<String, String> loadUnitBySku(java.util.Collection<String> skuIds) {
+        Map<String, String> units = new java.util.HashMap<>();
+        if (skuCatalogMapper == null || skuIds == null || skuIds.isEmpty()) {
+            return units;
+        }
+        try {
+            for (com.aicabinet.trade.domain.SkuCatalog sku : skuCatalogMapper.selectList(
+                    Wrappers.<com.aicabinet.trade.domain.SkuCatalog>lambdaQuery()
+                            .in(com.aicabinet.trade.domain.SkuCatalog::getSkuId, skuIds))) {
+                if (sku != null && sku.getSkuId() != null && sku.getUnit() != null && !sku.getUnit().isBlank()) {
+                    units.put(sku.getSkuId(), sku.getUnit().trim());
+                }
+            }
+        } catch (RuntimeException e) {
+            return units;
+        }
+        return units;
     }
 
     private DeviceInventoryDto toInventoryDto(DeviceSkuInventory inv,
                                               Map<String, Map<String, Integer>> sellableByDevice,
-                                              Map<String, java.util.Set<String>> lotSkusByDevice) {
+                                              Map<String, java.util.Set<String>> lotSkusByDevice,
+                                              Map<String, String> unitBySku) {
         String deviceId = inv.getId().getDeviceId();
         String skuId = inv.getId().getSkuId();
         // 与 DeviceSlotService.toInventoryDto / MerchantInventoryPortalService 同一条口径：
@@ -2026,7 +2053,8 @@ public class ReplenishmentService {
         return new DeviceInventoryDto(
                 deviceId, skuId,
                 qty, inv.getCapacity(), inv.getLowThreshold(), inv.getUpdatedAt(),
-                inv.getVersion(), inv.getLastRestockQty()
+                inv.getVersion(), inv.getLastRestockQty(), null, null,
+                unitBySku == null ? null : unitBySku.get(skuId)
         );
     }
 

@@ -169,10 +169,10 @@
                     <span v-if="g.qty" class="goods-qty">×{{ g.qty }}</span>
                   </div>
                   <div v-if="disp.extraKinds != null" class="goods-meta">
-                    等 {{ disp.extraKinds }} 种 · 共 {{ disp.total }} 件
+                    等 {{ disp.extraKinds }} 种 · 共 {{ disp.total }} 件商品
                   </div>
                   <div v-else-if="disp.total > 1 || disp.lines.length > 1" class="goods-meta">
-                    共 {{ disp.total }} 件
+                    共 {{ disp.total }} 件商品
                   </div>
                 </template>
                 <span v-else class="muted">暂无</span>
@@ -639,19 +639,25 @@
             <el-table-column
               prop="quantity"
               label="数量"
-              width="70"
+              width="80"
               align="center"
               class-name="col-status"
               label-class-name="col-status"
-            />
+            >
+              <template #default="{ row }"
+                >{{ row.quantity }}{{ row.unit ? ` ${row.unit}` : '' }}</template
+              >
+            </el-table-column>
             <el-table-column
               label="单价"
-              width="90"
+              width="100"
               align="center"
               class-name="col-money"
               label-class-name="col-money"
             >
-              <template #default="{ row }"> ¥{{ money(row.unitPriceCents || 0) }} </template>
+              <template #default="{ row }"
+                >¥{{ money(row.unitPriceCents || 0) }}{{ row.unit ? `/${row.unit}` : '' }}
+              </template>
             </el-table-column>
             <el-table-column
               label="小计"
@@ -812,7 +818,7 @@ const UNPAID_OVERDUE_MS = 30 * 60 * 1000;
 function goodsDisplay(row: OrderSummary) {
   const summary = row.lineSummary || '';
   const lines = parseGoodsLines(summary);
-  const extraMatch = /等(\d{1,4})(?:种|件)\s*$/.exec(summary);
+  const extraMatch = /等(\d{1,4})(?:种|件)(?:商品)?\s*$/.exec(summary);
   return {
     lines,
     extraKinds: extraMatch ? Number(extraMatch[1]) : null,

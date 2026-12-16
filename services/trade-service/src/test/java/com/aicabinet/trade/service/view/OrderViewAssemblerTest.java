@@ -72,7 +72,7 @@ class OrderViewAssemblerTest {
 
         assertEquals(950, model.originalAmountCents());
         assertEquals(4, model.lineCount());
-        assertEquals("牛奶 x1 ·货道1、面包 x2 @B1 等3件", model.lineSummary());
+        assertEquals("牛奶 x1 ·货道1、面包 x2 @B1 等3件商品", model.lineSummary());
         assertEquals("柜A", model.deviceName());
         assertNull(model.lines());
     }

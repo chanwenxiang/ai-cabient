@@ -214,7 +214,10 @@ function realPrefix(names: string[]): string {
  *
  * @param adcodes 外部权威值（`v-model` 绑定的 `codes`，调用方显式传入以建立响应式依赖）
  */
-function selection(adcodes: string[]): { names: string[]; adcodes: string[] } {
+function selection(adcodes: string[] | null | undefined): { names: string[]; adcodes: string[] } {
+  // el-cascader clearable 点清除会把 v-model 设成 undefined（Element Plus default valueOnClear），
+  // 这里必须归一为空数组，否则下面 adcodes.length 直接抛错
+  const list = adcodes ?? [];
   const node = cascaderRef.value?.getCheckedNodes?.(true)?.[0];
   const labels = (node?.pathLabels ?? []).filter(Boolean);
   const values = ((node?.pathValues ?? []) as string[]).filter(Boolean);
@@ -226,20 +229,20 @@ function selection(adcodes: string[]): { names: string[]; adcodes: string[] } {
    * 旧代码只看「两个长度相等」，会把残缺路径当成完整选择返回，
    * 于是 `sel.adcodes[1]`（市级）拿到 undefined（见 `resolve` 的守卫注释）。
    */
-  const sameAsCodes = values.length === adcodes.length && values.every((v, i) => v === adcodes[i]);
+  const sameAsCodes = values.length === list.length && values.every((v, i) => v === list[i]);
   if (sameAsCodes && labels.length === values.length && labels.length) {
     return { names: labels, adcodes: values };
   }
   // 回退：以 adcode 为准，名称按 options 树查（回填 hydrate 时我们已把 children 补进树里）
   const names: string[] = [];
   let level = options.value;
-  for (const code of adcodes.filter(Boolean)) {
+  for (const code of list.filter(Boolean)) {
     const hit = level.find((n) => n.adcode === code);
     if (!hit) break;
     names.push(hit.name);
     level = hit.children || [];
   }
-  return { names, adcodes };
+  return { names, adcodes: list };
 }
 
 const composed = computed(() => {

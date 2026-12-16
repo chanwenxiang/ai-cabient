@@ -16,6 +16,8 @@ export type ReplenishDraftLine = {
   imageUrl?: string;
   /** 规格（如 250ml）；后端已拼进 skuName 时可为空 */
   spec?: string;
+  /** 商品单位（sku_catalog.unit，如 罐/瓶/件） */
+  unit?: string;
   currentQty: number;
   capacity: number;
   suggestQty: number;
@@ -77,6 +79,7 @@ export function appendOrphanSuggestions(
     bySku.set(skuId, {
       skuId,
       skuName: skuId,
+      unit: sug.unit ? String(sug.unit) : undefined,
       currentQty: Number(sug.currentQty) || 0,
       capacity: Number(sug.capacity) || 0,
       suggestQty,
@@ -106,6 +109,7 @@ export function mergeInventoryDraftLine(
     // 旧后端/空名时退回编号，不阻塞补货
     skuName: String(row.skuName || skuId),
     imageUrl: row.imageUrl ? String(row.imageUrl) : undefined,
+    unit: row.unit ? String(row.unit) : undefined,
     currentQty,
     capacity,
     suggestQty,

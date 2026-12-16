@@ -202,7 +202,7 @@
                   <text class="order-summary">{{ orderSummaryText(o) }}</text>
                   <view class="order-tags">
                     <text v-if="Number(o.lineCount ?? 0) > 0" class="order-tag"
-                      >{{ o.lineCount }} 件</text
+                      >{{ o.lineCount }} 件商品</text
                     >
                     <text class="order-tag">{{ payChannelText(o.payChannel) }}</text>
                     <!-- 后端 couponDiscountCents 为 primitive int（无券恒 0），必须 > 0 才算有券 -->

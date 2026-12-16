@@ -1277,6 +1277,10 @@ export const merchantApi = {
         unitCostCents: number;
         basePriceCents?: number;
         imageUrl?: string;
+        /** 计量单位（件/支/罐…） */
+        unit?: string;
+        /** 件装数（CB-061）：每件的单位数，1=无箱规 */
+        packQty?: number;
       }[]
     >(MerchantEndpoints.satellitePurchaseSkus),
   satellitePurchaseOrders: () =>
@@ -1295,6 +1299,7 @@ export const merchantApi = {
           skuId: string;
           orderedQty: number;
           receivedQty?: number;
+          packQty?: number;
           batchNo?: string;
           expiryDate?: string;
         }[];
@@ -1309,7 +1314,13 @@ export const merchantApi = {
      */
     refNo?: string;
     notes?: string;
-    lines: { skuId: string; orderedQty: number; unitCostCents: number }[];
+    lines: {
+      skuId: string;
+      orderedQty: number;
+      unitCostCents: number;
+      /** 件装数快照（CB-061）：后端收货按 件×packQty 换算库存单位 */
+      packQty?: number;
+    }[];
   }) =>
     request<{ purchaseOrderId: number; status: string; warehouseId: string }>(
       MerchantEndpoints.satellitePurchaseOrders,

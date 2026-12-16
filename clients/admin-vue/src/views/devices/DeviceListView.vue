@@ -757,7 +757,7 @@ async function fetchPage(params: CrudPageParams) {
   if (keyword.value.trim()) q.set('q', keyword.value.trim());
   if (lifecycleFilter.value) q.set('lifecycleStatus', lifecycleFilter.value);
   if (coopFilter.value) q.set('coopMode', coopFilter.value);
-  if (routeFilter.value.trim()) q.set('routeCode', routeFilter.value.trim());
+  if ((routeFilter.value ?? '').trim()) q.set('routeCode', (routeFilter.value ?? '').trim());
   const filters = boardQuery(boardTab.value);
   if (filters.online) q.set('online', filters.online);
   if (filters.salesLocked) q.set('salesLocked', filters.salesLocked);
@@ -1058,7 +1058,7 @@ function syncRouteQuery() {
   if (keyword.value.trim()) query.keyword = keyword.value.trim();
   if (lifecycleFilter.value) query.lifecycleStatus = lifecycleFilter.value;
   if (coopFilter.value) query.coopMode = coopFilter.value;
-  if (routeFilter.value.trim()) query.routeCode = routeFilter.value.trim();
+  if ((routeFilter.value ?? '').trim()) query.routeCode = (routeFilter.value ?? '').trim();
   const filters = boardQuery(boardTab.value);
   if (filters.online) query.online = filters.online;
   if (filters.salesLocked) query.salesLocked = filters.salesLocked;
@@ -1083,7 +1083,8 @@ async function refreshBoardCounts() {
           // 🔴 计数必须与列表同筛选：此前只带 q，看板数字与分页器 total 两套口径
           if (lifecycleFilter.value) q.set('lifecycleStatus', lifecycleFilter.value);
           if (coopFilter.value) q.set('coopMode', coopFilter.value);
-          if (routeFilter.value.trim()) q.set('routeCode', routeFilter.value.trim());
+          if ((routeFilter.value ?? '').trim())
+            q.set('routeCode', (routeFilter.value ?? '').trim());
           if (spec.online) q.set('online', spec.online);
           if (spec.salesLocked) q.set('salesLocked', spec.salesLocked);
           const data = await api.request<OpenApiPageResultAdminDeviceDto>(
@@ -1106,7 +1107,8 @@ async function refreshBoardCounts() {
           if (keyword.value.trim()) q.set('q', keyword.value.trim());
           if (lifecycleFilter.value) q.set('lifecycleStatus', lifecycleFilter.value);
           if (coopFilter.value) q.set('coopMode', coopFilter.value);
-          if (routeFilter.value.trim()) q.set('routeCode', routeFilter.value.trim());
+          if ((routeFilter.value ?? '').trim())
+            q.set('routeCode', (routeFilter.value ?? '').trim());
           const data = await api.request<OpenApiPageResultAdminDeviceDto>(
             AdminEndpoints.devicesList(q),
             'GET'

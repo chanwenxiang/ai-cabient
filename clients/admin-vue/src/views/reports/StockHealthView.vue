@@ -543,7 +543,7 @@ function dimTag(dim?: string): 'danger' | 'warning' | 'info' {
 function queryString(includePage = false, pageNo?: number, sizeNo?: number) {
   const q = new URLSearchParams();
   q.set('dimension', dimension.value || 'ALL');
-  if (deviceId.value.trim()) q.set('deviceId', deviceId.value.trim());
+  if ((deviceId.value ?? '').trim()) q.set('deviceId', (deviceId.value ?? '').trim());
   if (merchantId.value.trim()) q.set('merchantId', merchantId.value.trim());
   if (routeCode.value.trim()) q.set('routeCode', routeCode.value.trim());
   if (lifecycleStatus.value && lifecycleStatus.value !== 'ALL') {

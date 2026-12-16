@@ -162,6 +162,16 @@
             <template #default="{ row }">{{ row.unit || '件' }}</template>
           </el-table-column>
           <el-table-column
+            prop="packQty"
+            label="件装数"
+            width="84"
+            align="center"
+            class-name="col-status"
+            label-class-name="col-status"
+          >
+            <template #default="{ row }">{{ packQtyCell(row) }}</template>
+          </el-table-column>
+          <el-table-column
             prop="operationScope"
             label="归属"
             width="76"
@@ -339,11 +349,9 @@
           <el-col :span="14">
             <el-form-item>
               <template #label
-                >件装数<HelpTip
-                  content="填写每件的支数（如 1 箱=24 瓶则填 24）。采购下单/收货以「件」为单位，库存/销售以「支」为单位，成本自动折算为每支；默认 1 表示无箱规。"
-                  aria-label="件装数说明"
+                >件装数<HelpTip :content="packQtyHelp" aria-label="件装数说明"
               /></template>
-              <!-- CB-061：采购按件、库存/销售按支，成本按支折；默认 1 表示无箱规 -->
+              <!-- CB-061：采购按件、库存/销售按单位，成本按单位折；默认 1 表示无箱规 -->
               <el-input-number
                 v-model="form.packQty"
                 :min="1"
@@ -351,6 +359,9 @@
                 :step="1"
                 style="width: 100%"
               />
+              <div class="field-hint">
+                1 件 = {{ form.packQty > 0 ? form.packQty : 1 }} {{ packUnitLabel }}
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -932,12 +943,26 @@ const form = reactive({
   sceneLimits: [] as Array<{ sceneType: string; maxQty: number | undefined }>
 });
 
+/** 件装数帮助文案跟当前单位走（改前写死「支/瓶」，饮料设「罐」时会误导） */
+const packUnitLabel = computed(() => String(form.unit || '').trim() || '件');
+const packQtyHelp = computed(
+  () =>
+    `填写每件的${packUnitLabel.value}数（如 1 箱 = 24 ${packUnitLabel.value}则填 24）。采购下单/收货以「件」为单位，库存/销售以「${packUnitLabel.value}」为单位，成本自动折算为每${packUnitLabel.value}；默认 1 表示无箱规。`
+);
+function packQtyCell(row: { packQty?: number; unit?: string }) {
+  const p = Number(row.packQty) || 1;
+  return p > 1 ? `${p} ${row.unit || '件'}/件` : '—';
+}
+
 function addSceneLimitRow() {
   form.sceneLimits.push({ sceneType: '', maxQty: undefined });
 }
 
 const skuEmptyText = computed(() => {
-  const filtered = keyword.value.trim() || categoryFilter.value.trim() || scopeFilter.value.trim();
+  const filtered =
+    (keyword.value ?? '').trim() ||
+    (categoryFilter.value ?? '').trim() ||
+    (scopeFilter.value ?? '').trim();
   if (saleTab.value === 'ACTIVE') {
     if (filtered) return '在售列表无匹配商品，可清空筛选或切换到「所有商品」';
     return '暂无在售商品，可切换到「所有商品」查看已下架项';
@@ -1374,7 +1399,7 @@ async function lookupBarcode() {
       form.skuName = moveLeadingSpecToEnd(res.name);
       filled.push('名称');
     }
-    if (!form.brand.trim() && res.brand) {
+    if (!(form.brand ?? '').trim() && res.brand) {
       form.brand = res.brand;
       filled.push('品牌');
     }
@@ -1482,7 +1507,7 @@ async function saveEdit() {
       barcode: barcode,
       // R4-E5：可清空字段必须显式携带空串 —— `|| undefined` 会被 JSON.stringify 丢键，
       // 后端「请求里出现过的字段才清列」判据永不可达，「清除主图」照样物理删文件。
-      brand: form.brand.trim(),
+      brand: (form.brand ?? '').trim(),
       spec: toEnglishSpecUnit(form.spec.trim()) || undefined,
       unit: form.unit.trim() || '件',
       packQty: form.packQty > 0 ? form.packQty : 1,
@@ -1540,8 +1565,8 @@ async function saveEdit() {
 function syncRouteQuery() {
   const query: Record<string, string> = {};
   if (keyword.value.trim()) query.keyword = keyword.value.trim();
-  if (categoryFilter.value.trim()) query.category = categoryFilter.value.trim();
-  if (scopeFilter.value.trim()) query.scope = scopeFilter.value.trim();
+  if ((categoryFilter.value ?? '').trim()) query.category = (categoryFilter.value ?? '').trim();
+  if ((scopeFilter.value ?? '').trim()) query.scope = (scopeFilter.value ?? '').trim();
   if (saleTab.value && saleTab.value !== 'ACTIVE') query.sale = saleTab.value;
   router.replace({ query });
 }
@@ -1566,9 +1591,9 @@ function skuQueryParams(page: number, size: number, sortDir?: string) {
     size: String(size)
   });
   if (sortDir) q.set('sortDir', sortDir);
-  const kw = keyword.value.trim();
+  const kw = (keyword.value ?? '').trim();
   if (kw) q.set('q', kw);
-  const cat = categoryFilter.value.trim();
+  const cat = (categoryFilter.value ?? '').trim();
   if (cat) {
     q.set('category', cat);
     // 历史行存类目标签、新行存字典键值：同时带上另一个值，后端按 IN 命中两边
@@ -1577,7 +1602,7 @@ function skuQueryParams(page: number, size: number, sortDir?: string) {
     const alt = byValue ? byValue.label : byLabel ? byLabel.value : '';
     if (alt && alt !== cat) q.set('categoryLabel', alt);
   }
-  if (scopeFilter.value.trim()) q.set('operationScope', scopeFilter.value.trim());
+  if ((scopeFilter.value ?? '').trim()) q.set('operationScope', (scopeFilter.value ?? '').trim());
   if (saleTab.value === 'ACTIVE') q.set('status', 'ACTIVE');
   else q.set('status', 'ALL');
   return q;

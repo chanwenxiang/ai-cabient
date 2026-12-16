@@ -6,11 +6,15 @@ import com.aicabinet.trade.client.JiangyiRestockClient;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCreateCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductState;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCategory;
+import com.aicabinet.trade.domain.JiangyiClassMapping;
+import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.domain.JiangyiSkuJiangyiLink;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.dto.JiangyiGatherDtos.GatherPendingProduct;
 import com.aicabinet.trade.dto.JiangyiGatherDtos.JiangyiStdSku;
 import com.aicabinet.trade.dto.JiangyiGatherDtos.LearnableProduct;
+import com.aicabinet.trade.mapper.JiangyiClassMappingMapper;
+import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.junit.jupiter.api.Test;
@@ -21,7 +25,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -51,10 +57,13 @@ class SkuJiangyiLinkServiceTest {
     @Mock private JiangyiGatherClient jiangyiGatherClient;
     @Mock private JiangyiRestockClient jiangyiRestockClient;
     @Mock private AdminAuditService auditService;
+    @Mock private JiangyiDeviceMapper deviceMapper;
+    @Mock private JiangyiClassMappingMapper mappingMapper;
 
     private SkuJiangyiLinkService service() {
         return new SkuJiangyiLinkService(linkMapper, skuCatalogMapper, jiangyiGatherClient,
-                jiangyiRestockClient, "https://public.example.com", auditService);
+                jiangyiRestockClient, "https://public.example.com", auditService,
+                deviceMapper, mappingMapper);
     }
 
     private SkuCatalog sku(String barcode) {
@@ -346,6 +355,42 @@ class SkuJiangyiLinkServiceTest {
         assertEquals(404, e.getStatusCode().value());
         assertTrue(e.getReason().contains("没有 textName"));
         verify(linkMapper, never()).updateById(any(JiangyiSkuJiangyiLink.class));
+    }
+
+    @Test
+    void search_marksWhetherTextNameIsInBoundDeviceModel() {
+        when(jiangyiGatherClient.stdSkuList("可乐", null)).thenReturn(List.of(
+                new JiangyiStdSku(1033L, "可口可乐经典美味普通听装330ml", "6954767410388", "330ml",
+                        "可口可乐", "bottle", null, null, "manual", "kkkl_jdmw_pttz_330ml"),
+                new JiangyiStdSku(1843L, "可口可乐摩登罐肉食动物装330ml", "6928804014570", "330ml",
+                        "可口可乐", "bottle", null, null, "manual", "kkkl_mdg_rsdwz_330ml"),
+                new JiangyiStdSku(9999L, "无识别名商品", null, "330ml",
+                        "可口可乐", "bottle", null, null, "manual", null),
+                new JiangyiStdSku(8888L, "负哨兵行商品", null, "330ml",
+                        "可口可乐", "bottle", null, null, "manual", "kkkl_parked_textname")));
+        when(linkMapper.listBoundProductIds(anyList())).thenReturn(List.of());
+
+        JiangyiDevice device = new JiangyiDevice();
+        device.setDeviceId("EG1");
+        when(deviceMapper.listBound()).thenReturn(List.of(device));
+        JiangyiClassMapping inModel = new JiangyiClassMapping();
+        inModel.setClassId(26);
+        inModel.setTextName("kkkl_jdmw_pttz_330ml");
+        JiangyiClassMapping parked = new JiangyiClassMapping();
+        parked.setClassId(-7);
+        parked.setTextName("kkkl_parked_textname");
+        when(mappingMapper.listByDevice("EG1")).thenReturn(List.of(inModel, parked));
+
+        SkuJiangyiLinkService.StdSkuSearchResult result =
+                service().searchJiangyiProducts("可乐", null, null, false);
+
+        Map<Long, SkuJiangyiLinkService.StdSkuView> byId = result.items().stream()
+                .collect(Collectors.toMap(
+                        SkuJiangyiLinkService.StdSkuView::id, v -> v));
+        assertTrue(byId.get(1033L).inDeviceModel(), "识别名在模型类目里 ⇒ 标在模型");
+        assertFalse(byId.get(1843L).inDeviceModel(), "识别名不在模型里 ⇒ 标不在模型");
+        assertFalse(byId.get(9999L).inDeviceModel(), "无识别名 ⇒ 不在模型");
+        assertFalse(byId.get(8888L).inDeviceModel(), "负哨兵行（class_id<0）不算在模型");
     }
 
     @Test

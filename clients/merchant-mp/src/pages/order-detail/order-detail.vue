@@ -159,6 +159,7 @@ type OrderLine = {
   skuId?: string;
   skuName?: string;
   quantity?: number;
+  unit?: string;
   unitPriceCents?: number;
   lineAmountCents?: number;
   batchNo?: string;
@@ -377,7 +378,7 @@ function money(cents?: number) {
 }
 
 function lineMeta(line: OrderLine) {
-  const parts: string[] = [`x${line.quantity ?? 0}`];
+  const parts: string[] = [`x${line.quantity ?? 0}${line.unit ? ` ${line.unit}` : ''}`];
   if (line.slotId) parts.push(`货道 ${line.slotId}`);
   return parts.join(' · ');
 }

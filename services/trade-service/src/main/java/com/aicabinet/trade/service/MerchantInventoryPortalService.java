@@ -6,6 +6,7 @@ import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.ReplenishmentRoute;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.ReplenishmentTaskLine;
+import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.PullOffTaskMapper;
@@ -26,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -144,12 +146,27 @@ public class MerchantInventoryPortalService {
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         // 「低库存」面只收在架 SKU（2026-10-30 拍板）：下架行可能仍压账面、清零后会被读成缺货。
         // 全量台账列表（lowStockOnly=false）刻意不过滤——见本方法 javadoc，别顺手对齐。
-        Set<String> onShelf = lowStockOnly
-                ? onShelfSkuIds(rows.stream()
-                        .map(i -> i.getId().getSkuId())
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet()))
-                : Set.of();
+        Set<String> skuIdsForCatalog = rows.stream()
+                .map(i -> i.getId().getSkuId())
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<String> onShelf = new HashSet<>();
+        Map<String, String> unitBySku = new HashMap<>();
+        if (!skuIdsForCatalog.isEmpty()) {
+            for (SkuCatalog sku : skuCatalogMapper.selectList(
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<SkuCatalog>lambdaQuery()
+                            .in(SkuCatalog::getSkuId, skuIdsForCatalog))) {
+                if (sku == null || sku.getSkuId() == null) {
+                    continue;
+                }
+                if (SkuOnShelf.isOnShelf(sku)) {
+                    onShelf.add(sku.getSkuId());
+                }
+                if (sku.getUnit() != null && !sku.getUnit().isBlank()) {
+                    unitBySku.put(sku.getSkuId(), sku.getUnit().trim());
+                }
+            }
+        }
         return rows.stream()
                 .filter(i -> inDeviceScope(allowed, i.getId().getDeviceId()))
                 .map(i -> {
@@ -163,9 +180,11 @@ public class MerchantInventoryPortalService {
                             ? sellableByDevice.computeIfAbsent(dev, inventoryLotService::sellableQtyBySku)
                             : null;
                     int qty = SkuStockLevel.sellableQty(i, lotSkus, sellableBySku);
+                    String skuId = i.getId().getSkuId();
                     return new DeviceInventoryDto(
-                            dev, i.getId().getSkuId(), qty, i.getCapacity(), i.getLowThreshold(),
-                            i.getUpdatedAt(), i.getVersion(), i.getLastRestockQty());
+                            dev, skuId, qty, i.getCapacity(), i.getLowThreshold(),
+                            i.getUpdatedAt(), i.getVersion(), i.getLastRestockQty(),
+                            null, null, unitBySku.get(skuId));
                 })
                 // 「低库存」筛选含缺货（CB-076：0 < 可售 ≤ 阈值 才叫低库存，缺货单独一档但同属需补货），且只收在架 SKU
                 .filter(d -> !lowStockOnly

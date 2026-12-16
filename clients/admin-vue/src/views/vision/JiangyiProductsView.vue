@@ -16,16 +16,16 @@ import {
 interface ProductState {
   barCode?: string;
   state?: string;
+  // 厂商表外状态时后端保留原始码，UI 用它显示「未知状态（原始值）」
+  rawState?: string;
   productId?: number | string;
   name?: string;
   nextAction?: string;
   rejectCause?: string;
-  jiangyiState?: string;
-  jiangyiProductId?: string;
-  jiangyiName?: string;
 }
 interface Category {
-  categoryId: number;
+  // §7.19 /admin/jiangyi/product-categories 回包字段是 id，不是 categoryId
+  id: number;
   name: string;
 }
 interface Policy {
@@ -264,19 +264,12 @@ onMounted(async () => {
             <el-descriptions-item label="条码">{{
               state.barCode || queryBarCode
             }}</el-descriptions-item>
-            <el-descriptions-item label="名称">{{
-              state.jiangyiName || state.name || '—'
-            }}</el-descriptions-item>
+            <el-descriptions-item label="名称">{{ state.name || '—' }}</el-descriptions-item>
             <el-descriptions-item label="厂商商品 ID">{{
-              state.jiangyiProductId || state.productId || '—'
+              state.productId || '—'
             }}</el-descriptions-item>
             <el-descriptions-item label="状态">
-              <el-tag>{{
-                jiangyiStateText(state.jiangyiState || state.state) ||
-                state.jiangyiState ||
-                state.state ||
-                '—'
-              }}</el-tag>
+              <el-tag>{{ jiangyiStateText(state.rawState || state.state) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="下一步">{{
               jiangyiNextActionText(state.nextAction)
@@ -325,12 +318,7 @@ onMounted(async () => {
             <el-form-item label="品牌"><el-input v-model="createForm.brandName" /></el-form-item>
             <el-form-item label="类目">
               <el-select v-model="createForm.categoryId" placeholder="选择类目" clearable>
-                <el-option
-                  v-for="c in categories"
-                  :key="c.categoryId"
-                  :label="c.name"
-                  :value="c.categoryId"
-                />
+                <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
               </el-select>
             </el-form-item>
             <el-form-item label="形态">

@@ -446,6 +446,7 @@
             :loading="isTabLoading('suggestions')"
             :hydrated="hydratedTabs.has('suggestions')"
             :rows="pagedSuggestions"
+            :skus="skus"
             :sku-name="skuName"
             :suggestion-reason-text="suggestionReasonText"
             @selection-change="onSelectionChange"

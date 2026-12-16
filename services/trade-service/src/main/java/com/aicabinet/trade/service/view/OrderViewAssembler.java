@@ -79,7 +79,9 @@ public class OrderViewAssembler {
         Map<String, String> images = preloadedImages != null
                 ? preloadedImages
                 : loadSkuImages(safeLines);
-        List<OrderLineDto> lineDtos = includeLines ? toLineDtos(safeLines, images) : null;
+        List<OrderLineDto> lineDtos = includeLines
+                ? toLineDtos(safeLines, images, loadSkuUnits(safeLines))
+                : null;
         return new OrderReadModel(
                 order.getOrderId(),
                 order.getSessionId(),
@@ -168,7 +170,7 @@ public class OrderViewAssembler {
     }
 
     /**
-     * 商品摘要：名称 x数量 ·货道 ·批次；超过 2 行追加「等N件」。
+     * 商品摘要：名称 x数量 ·货道 ·批次；超过 2 行追加「等N件商品」。
      * 三端统一口径（原 admin「等N种」已收敛到此）。
      */
     public static String buildLineSummary(List<CabinetOrderLine> lines) {
@@ -193,7 +195,7 @@ public class OrderViewAssembler {
                 .reduce((a, b) -> a + "、" + b)
                 .orElse("");
         if (lines.size() > 2) {
-            return preview + " 等" + lines.size() + "件";
+            return preview + " 等" + lines.size() + "件商品";
         }
         return preview;
     }
@@ -241,6 +243,46 @@ public class OrderViewAssembler {
         return images;
     }
 
+    /**
+     * 批量取商品计价单位（sku_catalog.unit，如 罐/瓶/件）；无 mapper 或查询失败回空表，
+     * 与商品图同口径：单位缺失只影响展示后缀，不能把订单读面打挂。
+     */
+    private Map<String, String> loadSkuUnits(List<CabinetOrderLine> lines) {
+        if (skuCatalogMapper == null || lines == null || lines.isEmpty()) {
+            return new HashMap<>();
+        }
+        List<String> ids = lines.stream()
+                .map(CabinetOrderLine::getSkuId)
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return new HashMap<>();
+        }
+        Map<String, String> units = new HashMap<>();
+        try {
+            for (SkuCatalog sku : skuCatalogMapper.selectBatchIds(ids)) {
+                if (sku != null && sku.getSkuId() != null && sku.getUnit() != null
+                        && !sku.getUnit().isBlank()) {
+                    units.put(sku.getSkuId().trim(), sku.getUnit().trim());
+                }
+            }
+        } catch (RuntimeException e) {
+            return new HashMap<>();
+        }
+        return units;
+    }
+
+    private static String unitFor(Map<String, String> units, String skuId) {
+        if (units.isEmpty() || skuId == null) {
+            return null;
+        }
+        String unit = units.get(skuId.trim());
+        return unit == null || unit.isEmpty() ? null : unit;
+    }
+
     /** 列表封面图：第一条有图的商品行，与「商品」列同序。 */
     private static String coverImageUrl(List<CabinetOrderLine> lines, Map<String, String> images) {
         for (CabinetOrderLine line : lines) {
@@ -260,12 +302,13 @@ public class OrderViewAssembler {
         return url == null || url.isEmpty() ? null : url;
     }
 
-    private static List<OrderLineDto> toLineDtos(List<CabinetOrderLine> lines, Map<String, String> images) {
+    private static List<OrderLineDto> toLineDtos(List<CabinetOrderLine> lines, Map<String, String> images,
+                                                 Map<String, String> units) {
         return lines.stream()
                 .map(l -> new OrderLineDto(
                         l.getSkuId(), l.getSkuName(), l.getQuantity(),
                         l.getUnitPriceCents(), l.getLineAmountCents(), l.getBatchNo(), l.getSlotId(),
-                        imageFor(images, l.getSkuId())))
+                        imageFor(images, l.getSkuId()), unitFor(units, l.getSkuId())))
                 .toList();
     }
 

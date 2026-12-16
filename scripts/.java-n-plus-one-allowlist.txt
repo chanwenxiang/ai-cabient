@@ -28,7 +28,7 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIn
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:159
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:280
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:361
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:380
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:173
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:520
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSelfServiceGate.java:33
@@ -45,12 +45,12 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNo
 services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:106
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:317
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:945
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1840
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2101
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1844
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2129
 services/trade-service/src/main/java/com/aicabinet/trade/service/RoutePlanningService.java:253
 services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java:283
 services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:120
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:162
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:233
-services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:1833
-services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:2130
+services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:1842
+services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:2139

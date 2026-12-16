@@ -53,7 +53,8 @@
             <view class="item-info">
               <text class="item-name">{{ item.skuName || item.skuId || '商品' }}</text>
               <text class="item-qty"
-                >x{{ item.quantity }}{{ item.batchNo ? ` · 批次 ${item.batchNo}` : '' }}</text
+                >x{{ item.quantity }}{{ item.unit ? ` ${item.unit}` : ''
+                }}{{ item.batchNo ? ` · 批次 ${item.batchNo}` : '' }}</text
               >
               <text v-if="item.unitPriceCents != null" class="item-unit"
                 >单价 {{ fmtMoney(item.unitPriceCents) }}</text
@@ -940,7 +941,7 @@ function onPartialQty(row: OrderRefundRow, e: unknown) {
     return;
   }
   if (!/^\d+$/.test(raw)) {
-    showError('请输入有效退款件数');
+    showError('请输入有效退款数量');
     row.qty = 0;
     return;
   }

@@ -27,7 +27,8 @@
           <view class="sheet-row-copy">
             <text class="sheet-name">{{ line.skuName || line.skuId }}</text>
             <text class="sheet-meta"
-              >{{ fmtMoney(line.unitPriceCents) }} × {{ line.quantity }}</text
+              >{{ fmtMoney(line.unitPriceCents) }}/{{ lineUnit(line) }} × {{ line.quantity
+              }}{{ lineUnit(line) }}</text
             >
           </view>
           <text class="sheet-line-amt">{{ fmtMoney(line.lineAmountCents) }}</text>
@@ -36,7 +37,7 @@
 
       <view v-if="items.length" class="sheet-foot">
         <view class="sheet-sum">
-          <text class="sheet-sum-label">合计 {{ totalQty }} 件</text>
+          <text class="sheet-sum-label">合计 {{ totalQty }} {{ totalUnit }}</text>
           <text class="sheet-sum-amt">{{ fmtMoney(totalAmountCents) }}</text>
         </view>
         <!--
@@ -101,6 +102,8 @@ export type LiveCartSheetLine = {
   skuId: string;
   skuName?: string;
   quantity: number;
+  /** 商品计价单位（瓶/罐/件…），缺省「件」 */
+  unit?: string;
   unitPriceCents: number;
   lineAmountCents: number;
   imageUrl?: string;
@@ -127,12 +130,20 @@ const title = computed(() => (props.mockMode ? '本次取货' : '本次取走预
 const subtitle = computed(() =>
   props.mockMode
     ? '模拟演示：关门后按端侧识别结算（购物车仅为演示预览）'
-    : '识别结果实时更新；放回柜内后件数会减少'
+    : '识别结果实时更新；放回柜内后数量会减少'
 );
 const emptyHint = computed(() =>
   props.mockMode ? '在价目上点「+」后，明细会出现在这里' : '请从柜内取货；识别到后会显示在这里'
 );
+function lineUnit(line: LiveCartSheetLine) {
+  return (line.unit || '').trim() || '件';
+}
 const totalQty = computed(() => props.items.reduce((sum, line) => sum + line.quantity, 0));
+/** 合计单位：全是同单位商品用该单位（罐），混单位退回「件商品」 */
+const totalUnit = computed(() => {
+  const units = new Set(props.items.map((line) => lineUnit(line)));
+  return units.size === 1 ? ([...units][0] ?? '件') : '件商品';
+});
 const totalAmountCents = computed(() =>
   props.items.reduce((sum, line) => sum + line.lineAmountCents, 0)
 );

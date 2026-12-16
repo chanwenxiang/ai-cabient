@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
+import { centsToYuanFixed } from '@/utils/display';
 
 // R3-A20：弹窗内挂接/解挂/删除成功后通知父页刷新「将邑挂接」状态列 ——
 // 原先父页只靠列表 items 变化的 watch 拉全量，弹窗路径的状态列永远停留旧值。
@@ -43,6 +44,8 @@ interface StdSkuView {
   mismatchReasons: string[];
   /** 识别类目名（柜机模型 classes.txt 行原文）。空 = 没训练进模型，挂了也识别不到。 */
   textName: string | null;
+  /** 该识别名是否落在当前已绑定柜机的模型类目里（后端同判据）；旧 jar 无此字段时为 null。 */
+  inDeviceModel?: boolean | null;
 }
 
 interface StdSkuSearchResult {
@@ -228,6 +231,8 @@ function open(row: {
   spec?: string | null;
   brand?: string | null;
   imageUrl?: string | null;
+  priceCents?: number | null;
+  purchaseCostCents?: number | null;
 }) {
   skuId.value = row.skuId;
   skuBarcode.value = row.barcode || '';
@@ -247,8 +252,15 @@ function open(row: {
   pendingName.value = '';
   // 上一次挂接的柜机结果不能带到下一个商品
   autoBind.value = null;
-  // 换 SKU 必须整表重置：分类/规格/品牌/价格沿用上一个商品会写错将邑档案
+  // 换 SKU 必须整表重置：分类/识别形态沿用上一个商品会写错将邑档案
   createForm.value = emptyCreateForm();
+  // 建档表单尽量按我方 SKU 预填，运营只核改不重输（条码/名称另从 skuBarcode/skuName 提交）。
+  // 规格/品牌留空时后端分别兜底「标准」「通用」；售价必填且 >0，取我方现价。
+  createForm.value.specs = row.spec || '';
+  createForm.value.brandName = (row.brand || '').trim();
+  createForm.value.salePrice = row.priceCents != null ? centsToYuanFixed(row.priceCents) : '';
+  createForm.value.purchasePrice =
+    row.purchaseCostCents != null ? centsToYuanFixed(row.purchaseCostCents) : '';
   // 主图默认取我方商品图（将邑侧必填；后端也会按 SKU 主图兜底，这里预填可核对/可改）
   createForm.value.mainImg = row.imageUrl || '';
   visible.value = true;
@@ -333,7 +345,9 @@ async function search() {
       matchLevel: item.matchLevel ?? 'UNKNOWN',
       mismatchReasons: item.mismatchReasons ?? [],
       // 旧 jar 不带该字段；没有就按「无识别名」显示，不要伪造成有
-      textName: item.textName ?? null
+      textName: item.textName ?? null,
+      // 旧 jar 不判定模型归属 -> 保持 null（不显示标签），不能伪造成「不在模型」
+      inDeviceModel: typeof item.inDeviceModel === 'boolean' ? item.inDeviceModel : null
     }));
     scored.value = !Array.isArray(response);
     searchTotal.value = Array.isArray(response)
@@ -682,6 +696,9 @@ defineExpose({ open });
 
       <div class="jy-link-section">
         <div class="jy-link-label">搜索将邑商品库挂接</div>
+        <div class="jy-link-hint">
+          「在模型里」只表示该识别名已训练进当前柜机模型、挂接能生效，不代表同款——请始终以条码/实物包装为准先判断同款，再看它是否在模型里。
+        </div>
         <div class="jy-link-row">
           <el-input
             v-model="searchKeyword"
@@ -752,7 +769,27 @@ defineExpose({ open });
             <div class="jy-link-card-line">{{ item.name }}</div>
             <div class="jy-link-card-sub">
               条码：{{ item.barCode || '—' }}｜规格：{{ item.specs || '—' }}｜识别名：
-              <span v-if="item.textName" class="jy-link-mono">{{ item.textName }}</span>
+              <template v-if="item.textName">
+                <span class="jy-link-mono">{{ item.textName }}</span>
+                <el-tag
+                  v-if="item.inDeviceModel === true"
+                  size="small"
+                  type="success"
+                  class="jy-model-tag"
+                  title="该识别名在已绑定柜机的当前模型里，挂接可自动生效"
+                >
+                  在模型里
+                </el-tag>
+                <el-tag
+                  v-else-if="item.inDeviceModel === false"
+                  size="small"
+                  type="danger"
+                  class="jy-model-tag"
+                  title="该识别名不在已绑定柜机的当前模型里，挂接后柜机不会生效"
+                >
+                  不在模型
+                </el-tag>
+              </template>
               <span v-else class="jy-link-card-note-miss">无（未训练进模型，挂了也认不出）</span>
             </div>
             <div v-if="item.mismatchReasons.length" class="jy-link-card-warn">
@@ -774,27 +811,39 @@ defineExpose({ open });
       </div>
 
       <div class="jy-link-section">
-        <div class="jy-link-label">或：将我方商品新增到将邑商品库</div>
+        <div class="jy-link-label">将邑库里搜不到？新建档并挂接</div>
+        <div class="jy-link-hint">
+          与上方「搜索将邑商品库挂接」是两条路径：上面是挂接厂商已有商品，这里是先在将邑建档、再自动挂接。
+          同一 SKU
+          已有挂接时请先解挂，避免两条生效挂接。条码、名称、规格、品牌、价格、主图已按我方商品
+          预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
+        </div>
         <el-form label-width="auto">
           <el-row :gutter="16">
             <el-col :span="12">
               <el-form-item label="规格">
-                <el-input v-model="createForm.specs" placeholder="不填按「标准」提交" />
+                <el-input
+                  v-model="createForm.specs"
+                  placeholder="留空将按「标准」提交（已按我方商品预填）"
+                />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="品牌">
-                <el-input v-model="createForm.brandName" placeholder="不填按「通用」提交" />
+                <el-input
+                  v-model="createForm.brandName"
+                  placeholder="留空将按「通用」提交（已按我方商品预填）"
+                />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="进货价(元)">
-                <el-input v-model="createForm.purchasePrice" placeholder="如 1.50" />
+                <el-input v-model="createForm.purchasePrice" placeholder="选填，如 1.50" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="售价(元)">
-                <el-input v-model="createForm.salePrice" placeholder="如 3.00" />
+                <el-input v-model="createForm.salePrice" placeholder="必填，且须大于 0" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -820,7 +869,7 @@ defineExpose({ open });
                   placeholder="将邑分类编号"
                   style="width: 100%"
                 />
-                <div class="jy-link-hint">将邑侧商品归类，不影响端侧识别</div>
+                <div class="jy-link-hint">必选：将邑侧商品归类，不影响端侧识别</div>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -838,7 +887,7 @@ defineExpose({ open });
                   <el-option label="蛋类" value="egg" />
                 </el-select>
                 <div class="jy-link-hint">
-                  用于将邑侧商品归类，不影响端侧识别。将邑仅支持这五种，无「罐装」——罐装饮品请选「瓶装」
+                  必选；用于将邑侧商品归类，不影响端侧识别。将邑仅支持这五种，无「罐装」——罐装饮品请选「瓶装」
                 </div>
               </el-form-item>
             </el-col>
@@ -857,13 +906,15 @@ defineExpose({ open });
                     alt="主图预览"
                   />
                 </div>
-                <div class="jy-link-hint">将邑要求必填；留空时后端自动回退我方商品主图</div>
+                <div class="jy-link-hint">
+                  将邑要求必填；已预填我方商品主图，留空时后端也会回退我方商品主图
+                </div>
               </el-form-item>
             </el-col>
           </el-row>
         </el-form>
         <el-button type="primary" :loading="creating" @click="createInJiangyi"
-          >新增到将邑商品库</el-button
+          >在将邑建档并挂接</el-button
         >
       </div>
     </div>
@@ -909,7 +960,28 @@ defineExpose({ open });
             {{ sourceMeta(confirmItem.barCodeSource, confirmItem.barCode).label }}
           </el-tag>
         </div>
+        <div class="jy-compare-row">
+          识别名：
+          <template v-if="confirmItem.textName">
+            <span class="jy-link-mono">{{ confirmItem.textName }}</span>
+            <el-tag v-if="confirmItem.inDeviceModel === true" size="small" type="success">
+              在模型里
+            </el-tag>
+            <el-tag v-else-if="confirmItem.inDeviceModel === false" size="small" type="danger">
+              不在模型
+            </el-tag>
+          </template>
+          <span v-else class="jy-link-card-note-miss">无（未训练进模型，挂了也认不出）</span>
+        </div>
       </div>
+    </div>
+    <div
+      v-if="confirmItem && confirmItem.textName && confirmItem.inDeviceModel === false"
+      class="jy-link-card-warn jy-link-model-warn"
+    >
+      识别名
+      {{ confirmItem.textName }}
+      不在柜机当前模型里，挂接后柜机映射不会生效——请改挂标「在模型里」的同款条目，或让厂商重新训练模型
     </div>
     <el-alert
       v-if="needsManualConfirm"
@@ -1088,6 +1160,13 @@ defineExpose({ open });
 /* 无识别名是「挂了也不生效」的硬信息，不能混在灰字里 */
 .jy-link-card-note-miss {
   color: var(--el-color-danger);
+}
+.jy-model-tag {
+  margin-left: 6px;
+}
+.jy-link-model-warn {
+  margin-bottom: var(--space-2);
+  line-height: 1.5;
 }
 .jy-link-card-actions {
   flex-shrink: 0;

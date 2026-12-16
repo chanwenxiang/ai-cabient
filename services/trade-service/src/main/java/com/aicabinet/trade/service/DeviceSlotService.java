@@ -115,12 +115,16 @@ public class DeviceSlotService {
                                 Wrappers.<SkuCatalog>lambdaQuery().in(SkuCatalog::getSkuId, inventorySkuIds));
         Map<String, String> skuNameById = new java.util.HashMap<>();
         Map<String, String> skuImageById = new java.util.HashMap<>();
+        Map<String, String> skuUnitById = new java.util.HashMap<>();
         for (SkuCatalog s : catalogRows) {
             if (s.getSkuName() != null) {
                 skuNameById.putIfAbsent(s.getSkuId(), s.getSkuName());
             }
             if (s.getImageUrl() != null) {
                 skuImageById.putIfAbsent(s.getSkuId(), s.getImageUrl());
+            }
+            if (s.getUnit() != null && !s.getUnit().isBlank()) {
+                skuUnitById.putIfAbsent(s.getSkuId(), s.getUnit().trim());
             }
         }
         Set<String> activeSkuIds = catalogRows.stream()
@@ -130,7 +134,8 @@ public class DeviceSlotService {
         List<DeviceInventoryDto> skuInventory = inventoryRows.stream()
                 .filter(inv -> activeSkuIds.contains(inv.getSkuId()))
                 .map(inv -> toInventoryDto(inv, sellableBySku, lotLedgerSkus,
-                        skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId())))
+                        skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId()),
+                        skuUnitById.get(inv.getSkuId())))
                 .toList();
         // CB-080（2026-10-31 拍板）：下架**不**自动清柜×商品台账行（货可能还在柜里，清了重新上架
         // 会账面凭空 0 ⇒ 过量补货；竞品口径下架只收敛补货面、库存真相靠盘点纠偏）。残留行此前
@@ -138,7 +143,8 @@ public class DeviceSlotService {
         List<DeviceInventoryDto> delistedInventory = inventoryRows.stream()
                 .filter(inv -> !activeSkuIds.contains(inv.getSkuId()))
                 .map(inv -> toInventoryDto(inv, sellableBySku, lotLedgerSkus,
-                        skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId())))
+                        skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId()),
+                        skuUnitById.get(inv.getSkuId())))
                 .toList();
         // 「最近会话」语义=当前进行中的会话，没有则回落最近一次（含已完结），
         // 否则详情页在有历史会话时也显示「无」（2026-09-30 用户实测反馈）。
@@ -621,7 +627,8 @@ public class DeviceSlotService {
     }
 
     private DeviceInventoryDto toInventoryDto(DeviceSkuInventory inv, Map<String, Integer> sellableBySku,
-                                              Set<String> lotLedgerSkus, String skuName, String imageUrl) {
+                                              Set<String> lotLedgerSkus, String skuName, String imageUrl,
+                                              String unit) {
         String deviceId = inv.getId().getDeviceId();
         String skuId = inv.getId().getSkuId();
         // 数量源唯一出处（CB-076）：已建账的 SKU 以账本为准（含卖光/过期=0），未建账回落账面，
@@ -639,7 +646,8 @@ public class DeviceSlotService {
                 inv.getVersion(),
                 inv.getLastRestockQty(),
                 skuName,
-                imageUrl
+                imageUrl,
+                unit
         );
     }
 

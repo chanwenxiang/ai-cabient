@@ -16,3 +16,33 @@ export function prepPackText(row: {
   if (remain > 0) parts.push(`${remain} ${unit}`);
   return parts.length ? parts.join(' + ') : `0 ${unit}`;
 }
+
+/**
+ * 按「数量 + 件装数」换算件装文案（CB-061）：
+ * packQty<=1（无箱规）或数量未达 1 件时返回空串——由调用方只显示原数量，
+ * 避免每行都挂「0 件」噪音。prepQtyText 会拼成「30罐（1 件 + 6 罐）」。
+ */
+export function prepPackUnitsText(
+  units: number | null | undefined,
+  packQty: number | null | undefined,
+  unit?: string | null
+): string {
+  const qty = Math.max(0, Math.trunc(Number(units) || 0));
+  const pack = Math.trunc(Number(packQty) || 0);
+  if (pack <= 1 || qty < pack) return '';
+  const cases = Math.floor(qty / pack);
+  const remain = qty % pack;
+  return prepPackText({ cases, remainUnits: remain, unit });
+}
+
+/** 数量展示：有整件换算时附在括号里（`30罐（1 件 + 6 罐）`），否则只显示 `30罐` */
+export function prepQtyText(
+  units: number | null | undefined,
+  packQty: number | null | undefined,
+  unit?: string | null
+): string {
+  const u = String(unit || '支');
+  const qty = Math.max(0, Math.trunc(Number(units) || 0));
+  const conv = prepPackUnitsText(qty, packQty, u);
+  return conv ? `${qty}${u}（${conv}）` : `${qty}${u}`;
+}

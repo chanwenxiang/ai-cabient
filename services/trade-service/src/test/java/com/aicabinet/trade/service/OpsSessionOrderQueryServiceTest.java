@@ -67,7 +67,7 @@ class OpsSessionOrderQueryServiceTest {
         CabinetOrderLine b = line("B", "面包", 2, "B1");
         CabinetOrderLine c = line("C", "水", 1, null);
         assertEquals("", OpsSessionOrderQueryService.buildAdminLineSummary(List.of()));
-        assertEquals("牛奶 x1、面包 x2 @B1 等3件",
+        assertEquals("牛奶 x1、面包 x2 @B1 等3件商品",
                 OpsSessionOrderQueryService.buildAdminLineSummary(List.of(a, b, c)));
     }
 

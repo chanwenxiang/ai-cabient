@@ -17,7 +17,9 @@ public record DeviceInventoryDto(
          * 无货道可注解名称，缺了只能退回 SKU 编号（2026-10-27 用户反馈）。 */
         String skuName,
         /** 商品图（读面注解；写接口忽略）。柜机详情「在架商品」列表展示，缺图前端兜底。 */
-        String imageUrl
+        String imageUrl,
+        /** 商品计价单位（sku_catalog.unit，读面注解；写接口忽略）。 */
+        String unit
 ) {
     public DeviceInventoryDto(
             String deviceId,
@@ -26,7 +28,7 @@ public record DeviceInventoryDto(
             int capacity,
             int lowThreshold,
             Instant updatedAt) {
-        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, 0L, null, null);
+        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, 0L, null, null, null, null);
     }
 
     public DeviceInventoryDto(
@@ -37,10 +39,10 @@ public record DeviceInventoryDto(
             int lowThreshold,
             Instant updatedAt,
             long inventoryVersion) {
-        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, null, null);
+        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, null, null, null, null);
     }
 
-    /** 不带商品名的兼容构造（读面需要名字时用 10 参全参构造）。 */
+    /** 不带商品名的兼容构造（读面需要名字时用 11 参全参构造）。 */
     public DeviceInventoryDto(
             String deviceId,
             String skuId,
@@ -50,10 +52,11 @@ public record DeviceInventoryDto(
             Instant updatedAt,
             long inventoryVersion,
             Integer lastRestockQty) {
-        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, lastRestockQty, null, null);
+        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, lastRestockQty,
+                null, null, null);
     }
 
-    /** 带商品名、不带图的兼容构造（读面需要图时用 10 参全参构造）。 */
+    /** 带商品名、不带图的兼容构造（读面需要图时用 11 参全参构造）。 */
     public DeviceInventoryDto(
             String deviceId,
             String skuId,
@@ -64,6 +67,23 @@ public record DeviceInventoryDto(
             long inventoryVersion,
             Integer lastRestockQty,
             String skuName) {
-        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, lastRestockQty, skuName, null);
+        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, lastRestockQty,
+                skuName, null, null);
+    }
+
+    /** 带商品名与图、不带单位的兼容构造。 */
+    public DeviceInventoryDto(
+            String deviceId,
+            String skuId,
+            int quantity,
+            int capacity,
+            int lowThreshold,
+            Instant updatedAt,
+            long inventoryVersion,
+            Integer lastRestockQty,
+            String skuName,
+            String imageUrl) {
+        this(deviceId, skuId, quantity, capacity, lowThreshold, updatedAt, inventoryVersion, lastRestockQty,
+                skuName, imageUrl, null);
     }
 }

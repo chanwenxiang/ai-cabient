@@ -61,10 +61,13 @@
                   · 售价 {{ money(line.basePriceCents) }}</text
                 ></text
               >
+              <text v-if="line.packQty > 1" class="sku-meta"
+                >1 件 = {{ line.packQty }}{{ line.unit }}</text
+              >
             </view>
             <view role="button" class="qty-box" @click.stop>
               <text role="button" class="qty-btn" @click="adjustQty(line, -1)">−</text>
-              <text class="qty-val">{{ line.qty }}</text>
+              <text class="qty-val">{{ line.qty }}件</text>
               <text role="button" class="qty-btn" @click="adjustQty(line, 1)">+</text>
             </view>
           </view>
@@ -112,8 +115,9 @@
             >
               <view class="recv-line-head">
                 <text class="line-item"
-                  >{{ line.skuId }} · 采购 {{ line.orderedQty
-                  }}{{ line.alreadyReceived ? ` · 已收 ${line.alreadyReceived}` : '' }}</text
+                  >{{ line.skuId }} · 采购 {{ line.orderedQty }} 件{{
+                    line.packQty && line.packQty > 1 ? `（1 件 = ${line.packQty}）` : ''
+                  }}{{ line.alreadyReceived ? ` · 已收 ${line.alreadyReceived} 件` : '' }}</text
                 >
                 <view
                   v-if="canReceiveSatellitePurchase(order.status)"
@@ -122,7 +126,7 @@
                   @click.stop
                 >
                   <text role="button" class="qty-btn" @click="adjustReceivedQty(line, -1)">−</text>
-                  <text class="qty-val">{{ line.receivedQty ?? line.orderedQty }}</text>
+                  <text class="qty-val">{{ line.receivedQty ?? line.orderedQty }}件</text>
                   <text role="button" class="qty-btn" @click="adjustReceivedQty(line, 1)">+</text>
                 </view>
               </view>
@@ -244,6 +248,10 @@ type SkuLine = {
   unitCostCents: number;
   basePriceCents?: number;
   imageUrl?: string;
+  /** 最小计量单位（罐/瓶…） */
+  unit: string;
+  /** 件装数（CB-061）：1 件 = packQty 个单位；采购数量按「件」下单 */
+  packQty: number;
   selected: boolean;
   qty: number;
 };
@@ -258,6 +266,8 @@ type OrderLine = {
   skuId: string;
   orderedQty: number;
   receivedQty?: number;
+  /** 件装数快照：采购数按「件」，收货入库按 件×packQty 换算 */
+  packQty?: number;
   /** 服务端累计已收数（hydrate 时快照；后端对 ≤该值的目标静默无操作）。 */
   alreadyReceived?: number;
   batchNo?: string;
@@ -420,6 +430,8 @@ async function loadCreate() {
         unitCostCents: sku.unitCostCents,
         basePriceCents: sku.basePriceCents || 0,
         imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
+        unit: String(sku.unit || '件').trim() || '件',
+        packQty: Math.trunc(Number(sku.packQty)) > 0 ? Math.trunc(Number(sku.packQty)) : 1,
         selected: old ? old.selected : false,
         qty: old ? old.qty : 0
       };
@@ -542,7 +554,9 @@ async function submit() {
     .map((line) => ({
       skuId: line.skuId,
       orderedQty: line.qty,
-      unitCostCents: line.unitCostCents
+      unitCostCents: line.unitCostCents,
+      // CB-061：采购单行按「件」下单，携带件装数快照供收货时换算库存单位
+      packQty: line.packQty
     }));
   submitting.value = true;
   try {

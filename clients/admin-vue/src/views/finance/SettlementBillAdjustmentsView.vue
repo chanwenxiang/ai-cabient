@@ -111,7 +111,7 @@ function ensureCandidates() {
   if (!candidatesLoaded.value) void searchCandidates();
 }
 
-function onBillChange(value: string) {
+function onBillChange(value?: string) {
   if (value) void load();
   else summary.value = null;
 }
@@ -119,12 +119,12 @@ function onBillChange(value: string) {
 /** 月结单切换序号：快速切换时旧响应不得覆盖新单（否则表头是 B 单、金额与调整行是 A 单） */
 let loadSeqNo = 0;
 async function load() {
-  if (!billNo.value.trim()) return ElMessage.warning('请选择月结单号');
+  if (!(billNo.value ?? '').trim()) return ElMessage.warning('请选择月结单号');
   const seq = ++loadSeqNo;
   loading.value = true;
   try {
     const data = await api.request<Summary>(
-      AdminEndpoints.settlementBillAdjustments(billNo.value.trim()),
+      AdminEndpoints.settlementBillAdjustments((billNo.value ?? '').trim()),
       'GET'
     );
     if (seq !== loadSeqNo) return;
@@ -175,7 +175,7 @@ async function save() {
   // 数字填错方向（正负）或错位（多打一个 0）只有看到金额才能拦住
   try {
     await ElMessageBox.confirm(
-      `月结单 ${billNo.value.trim()}｜来源 ${form.sourceId.trim()}\n` +
+      `月结单 ${(billNo.value ?? '').trim()}｜来源 ${form.sourceId.trim()}\n` +
         `毛额调整 ${centsToYuanDigits(grossDeltaCents)} 元｜平台调整 ${centsToYuanDigits(platformDeltaCents)} 元｜商户调整 ${centsToYuanDigits(merchantDeltaCents)} 元。` +
         `提交后进入审批流程，未审批前不改动净额。`,
       '提交调整单确认',
@@ -186,17 +186,21 @@ async function save() {
   }
   saving.value = true;
   try {
-    await api.request(AdminEndpoints.settlementBillAdjustments(billNo.value.trim()), 'POST', {
-      billNo: billNo.value.trim(),
-      idempotencyKey: requestKey,
-      sourceType: form.sourceType,
-      sourceId: form.sourceId.trim(),
-      grossDeltaCents,
-      platformDeltaCents,
-      merchantDeltaCents,
-      reason: form.reason.trim(),
-      remark: form.remark.trim() || null
-    });
+    await api.request(
+      AdminEndpoints.settlementBillAdjustments((billNo.value ?? '').trim()),
+      'POST',
+      {
+        billNo: (billNo.value ?? '').trim(),
+        idempotencyKey: requestKey,
+        sourceType: form.sourceType,
+        sourceId: form.sourceId.trim(),
+        grossDeltaCents,
+        platformDeltaCents,
+        merchantDeltaCents,
+        reason: form.reason.trim(),
+        remark: form.remark.trim() || null
+      }
+    );
     dialog.value = false;
     ElMessage.success('调整单已创建，等待审批');
     await load();
@@ -227,7 +231,7 @@ async function review(row: Adjustment, approve: boolean) {
       }
     );
     await api.request(
-      AdminEndpoints.settlementBillAdjustmentReview(billNo.value.trim(), row.adjustmentId),
+      AdminEndpoints.settlementBillAdjustmentReview((billNo.value ?? '').trim(), row.adjustmentId),
       'POST',
       { approve, remark: value.trim() }
     );

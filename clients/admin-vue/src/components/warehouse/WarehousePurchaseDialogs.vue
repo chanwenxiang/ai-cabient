@@ -95,9 +95,10 @@
           <div class="line-field">
             <span>数量（件）</span
             ><el-input-number v-model="line.orderedQty" :min="1" controls-position="right" />
+            <small v-if="packHint(line.skuId)" class="form-hint">{{ packHint(line.skuId) }}</small>
           </div>
           <div class="line-field">
-            <span>单价（元）</span
+            <span>单价（元/件）</span
             ><el-input-number
               v-model="line.unitCostYuan"
               :min="0.01"
@@ -480,6 +481,14 @@ function onProductionDateChange(line: {
   const d = new Date(line.productionDate);
   d.setDate(d.getDate() + days);
   line.expiryDate = d.toISOString().slice(0, 10);
+}
+
+/** CB-061：采购数量按「件」，件装数>1 时提示这一件等于多少最小单位 */
+function packHint(skuId?: string) {
+  const sku = props.skus.find((s) => String(s.skuId) === String(skuId || ''));
+  const p = Number(sku?.packQty);
+  if (!Number.isFinite(p) || p <= 1) return '';
+  return `1 件 = ${p} ${String(sku?.unit || '').trim() || '件'}`;
 }
 
 /**

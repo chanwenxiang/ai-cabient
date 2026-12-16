@@ -1,15 +1,25 @@
 <script setup lang="ts">
+import { packQtyText } from '@/utils/pack-qty';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 
 export type WarehouseSuggestionRow = AdminDynamicRow;
 
-defineProps<{
+const props = defineProps<{
   loading: boolean;
   hydrated: boolean;
   rows: WarehouseSuggestionRow[];
+  skus: WarehouseSuggestionRow[];
   skuName: (skuId?: string) => string;
   suggestionReasonText: (reason: string) => string;
 }>();
+
+/** 建议量按最小单位（支/罐）算；带出单位并按件装数换算，如 `30 罐（1 件 + 6 罐）` */
+function suggestionQtyText(row: WarehouseSuggestionRow) {
+  const sku = props.skus.find((s) => String(s.skuId) === String(row.skuId || ''));
+  const unit = String(sku?.unit || '').trim() || '件';
+  const packQty = Number(sku?.packQty) || 1;
+  return packQtyText(Number(row.suggestQty) || 0, packQty, unit);
+}
 
 const emit = defineEmits<{
   'selection-change': [rows: WarehouseSuggestionRow[]];
@@ -130,7 +140,7 @@ const emit = defineEmits<{
           label-class-name="col-text"
         >
           <template #default="{ row }">
-            <span class="cell-id">{{ row.suggestQty }}</span>
+            <span class="cell-id">{{ suggestionQtyText(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column

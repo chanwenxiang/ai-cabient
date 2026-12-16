@@ -235,7 +235,7 @@ const crud = useCrudTable<Row>({
 /** 关键词 / 类型过滤（原 computed filtered 逻辑原样搬移） */
 function filterRows(list: Row[]): Row[] {
   const q = keyword.value.trim().toLowerCase();
-  const type = typeFilter.value.trim();
+  const type = (typeFilter.value ?? '').trim();
   return list.filter((row) => {
     if (type && row.checkType !== type) return false;
     if (!q) return true;
@@ -352,7 +352,8 @@ function fixPreview(row: Row): string {
 }
 
 const emptyText = computed(() => {
-  if (keyword.value.trim() || typeFilter.value.trim()) return '无匹配未通过记录，可清空筛选';
+  if (keyword.value.trim() || (typeFilter.value ?? '').trim())
+    return '无匹配未通过记录，可清空筛选';
   if (!canRun.value) return '当前无未通过记录';
   return '当前无未通过记录，点击「立即巡检」可再跑一轮';
 });

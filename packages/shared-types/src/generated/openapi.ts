@@ -13115,6 +13115,7 @@ export interface components {
             lastRestockQty?: number;
             skuName?: string;
             imageUrl?: string;
+            unit?: string;
         };
         ApiResponseDeviceInventoryDto: {
             /** Format: int32 */
@@ -14184,6 +14185,7 @@ export interface components {
             batchNo?: string;
             slotId?: string;
             imageUrl?: string;
+            unit?: string;
         };
         OrderReadModel_Consumer: {
             orderId?: string;
@@ -14456,6 +14458,7 @@ export interface components {
             batchNo?: string;
             slotId?: string;
             imageUrl?: string;
+            unit?: string;
         };
         CloseDisputeRequest: {
             note?: string;
@@ -19296,6 +19299,7 @@ export interface components {
             matchLevel?: string;
             mismatchReasons?: string[];
             textName?: string;
+            inDeviceModel?: boolean;
         };
         ApiResponseListJiangyiCategory: {
             /** Format: int32 */
@@ -21233,6 +21237,7 @@ export interface components {
             /** Format: int32 */
             ropPoint?: number;
             suggestReason?: string;
+            unit?: string;
         };
         ApiResponseListMerchantShortageSummaryDto: {
             /** Format: int32 */

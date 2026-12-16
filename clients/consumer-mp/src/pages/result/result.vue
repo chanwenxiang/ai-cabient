@@ -75,7 +75,10 @@
         <view v-if="order.lines?.length">
           <view v-for="(line, i) in order.lines" :key="i" class="line">
             <view class="line-main">
-              <text class="line-name">{{ line.skuName || line.skuId }} × {{ line.quantity }}</text>
+              <text class="line-name"
+                >{{ line.skuName || line.skuId }} × {{ line.quantity
+                }}{{ line.unit ? ` ${line.unit}` : '' }}</text
+              >
               <text v-if="lineMeta(line)" class="line-meta">{{ lineMeta(line) }}</text>
               <text v-if="line.unitPriceCents != null" class="line-unit"
                 >单价 {{ fmtMoney(line.unitPriceCents) }}</text

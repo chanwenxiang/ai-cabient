@@ -423,7 +423,9 @@
 
     <DeviceFaultOrderCard :device-id="deviceId" />
 
-    <el-tabs v-model="tab" v-stable-tabs class="detail-tabs">
+    <!-- 不用 v-stable-tabs：本页各 tab 高度差极大（在售/资产/将邑对接），锁历史最大高度会让
+         短的「远程运维」tab 下方露出大段空白（2026-12-16 用户截图）。让高度跟随当前 tab。 -->
+    <el-tabs v-model="tab" class="detail-tabs">
       <el-tab-pane label="在售商品" name="slots">
         <el-card class="page-card slots-pane-card" shadow="never">
           <div class="slot-toolbar">
@@ -531,10 +533,20 @@
               </div>
               <div class="sku-card-fields">
                 <div>
-                  <label>当前库存:</label><strong>{{ card.quantity }}</strong>
+                  <label>当前库存:</label
+                  ><strong>{{ card.quantity }}{{ card.unit ? ` ${card.unit}` : '' }}</strong>
                 </div>
-                <div><label>上次配送后库存:</label>{{ card.lastRestockQty ?? '--' }}</div>
-                <div><label>商品容量:</label>{{ card.capacity }}</div>
+                <div>
+                  <label>上次配送后库存:</label
+                  >{{
+                    card.lastRestockQty != null
+                      ? `${card.lastRestockQty}${card.unit ? ` ${card.unit}` : ''}`
+                      : '--'
+                  }}
+                </div>
+                <div>
+                  <label>商品容量:</label>{{ card.capacity }}{{ card.unit ? ` ${card.unit}` : '' }}
+                </div>
                 <div><label>规格:</label>{{ card.spec || '--' }}</div>
                 <div><label>品牌:</label>{{ card.brand || '--' }}</div>
                 <div><label>商品ID:</label>{{ card.skuId }}</div>
@@ -570,7 +582,9 @@
             <div v-for="row in delistedCards" :key="row.skuId" class="delisted-residual-row">
               <span class="delisted-residual-name">{{ row.skuName }}</span>
               <span class="muted"
-                >商品ID {{ row.skuId }} · 账面 {{ row.quantity }} · 容量 {{ row.capacity }}</span
+                >商品ID {{ row.skuId }} · 账面 {{ row.quantity
+                }}{{ row.unit ? ` ${row.unit}` : '' }} · 容量 {{ row.capacity
+                }}{{ row.unit ? ` ${row.unit}` : '' }}</span
               >
               <el-button
                 v-hasPermi="['ops:device:edit']"
@@ -614,8 +628,11 @@
               <el-form-item label="当前库存">
                 <el-input-number v-model="invForm.quantity" :min="0" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="商品容量">
+              <el-form-item label="商品容量" :error="invCapacityError">
                 <el-input-number v-model="invForm.capacity" :min="0" style="width: 100%" />
+                <div v-if="invLimitHint && !invCapacityError" class="scene-limit-hint">
+                  {{ invLimitHint }}
+                </div>
               </el-form-item>
               <el-form-item label="低库存阈值">
                 <el-input-number v-model="invForm.lowThreshold" :min="0" style="width: 100%" />
@@ -831,6 +848,7 @@ import { useDeviceRemoteOps } from '@/composables/device/useDeviceRemoteOps';
 import { useDeviceTempEnv } from '@/composables/device/useDeviceTempEnv';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { useAuthStore } from '@/stores/auth';
+import { capacitySceneLimitError, sceneLimitHint } from '@/utils/device-scene-limit';
 import type { SkuCatalog } from '@aicabinet/shared-types';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
@@ -898,6 +916,8 @@ interface DeviceInventoryRow {
   updatedAt?: string;
   /** 上次配送后库存快照（补货完成后写入；null/缺省=无补货记录） */
   lastRestockQty?: number | null;
+  /** 商品单位（sku_catalog.unit，如 罐/瓶/件） */
+  unit?: string;
 }
 
 interface DeviceDetail {
@@ -1158,6 +1178,8 @@ interface SkuCard {
   brand: string;
   spec: string;
   barcode: string;
+  /** 商品单位（sku_catalog.unit，如 罐/瓶/件） */
+  unit: string;
   quantity: number;
   capacity: number;
   lowThreshold: number;
@@ -1183,6 +1205,7 @@ const skuCards = computed<SkuCard[]>(() =>
         brand: sku?.brand || '',
         spec: sku?.spec || '',
         barcode: sku?.barcode || '',
+        unit: sku?.unit || inv.unit || '',
         quantity: inv.quantity,
         capacity: inv.capacity,
         lowThreshold: inv.lowThreshold,
@@ -1201,6 +1224,24 @@ const invDialogVisible = ref(false);
 const invMode = ref<'create' | 'edit'>('create');
 const invSaving = ref(false);
 const invForm = reactive({ skuId: '', quantity: 0, capacity: 0, lowThreshold: 2 });
+
+/** 当前选中商品的场景限额提示与实时校验（口径同后端 assertCapacityWithinSceneLimit） */
+const invSelectedSku = computed(() => skus.value.find((k) => k.skuId === invForm.skuId) || null);
+const invSceneLabel = computed(() => {
+  const scene = String(device.value?.sceneType || '').trim();
+  return scene ? dictLabel('device_scene_type', scene) || scene : '';
+});
+const invLimitHint = computed(() =>
+  sceneLimitHint(invSelectedSku.value, device.value?.sceneType, invSceneLabel.value)
+);
+const invCapacityError = computed(() =>
+  capacitySceneLimitError({
+    capacity: invForm.capacity,
+    sceneType: device.value?.sceneType,
+    sceneLabel: invSceneLabel.value,
+    sku: invSelectedSku.value
+  })
+);
 
 // 上架候选=未在架的在售商品；已下架（status≠ACTIVE）的 SKU 不允许上架到柜机，
 // 与后端设备详情过滤口径一致（2026-10-22：商品管理下架后不应再出现在上架弹窗）
@@ -1235,6 +1276,10 @@ async function submitInventory() {
     ElMessage.warning('请选择要上架的商品');
     return;
   }
+  if (invCapacityError.value) {
+    ElMessage.warning(invCapacityError.value);
+    return;
+  }
   invSaving.value = true;
   try {
     await api.request(AdminEndpoints.deviceSkuInventoryPut(deviceId), 'PUT', {
@@ -1260,6 +1305,7 @@ const delistedCards = computed(() =>
     return {
       skuId: inv.skuId,
       skuName: sku?.skuName || inv.skuId,
+      unit: sku?.unit || inv.unit || '',
       quantity: inv.quantity,
       capacity: inv.capacity,
       updatedAt: inv.updatedAt
@@ -2155,5 +2201,12 @@ onActivated(() => {
 /* el-button 相邻默认 margin-left:12px 会与 flex gap 叠加，归零用 gap 控距 */
 .sku-card-actions .el-button + .el-button {
   margin-left: 0;
+}
+/* 上架/编辑库存弹窗：商品容量场景限额提示 */
+.scene-limit-hint {
+  margin-top: var(--space-1);
+  font-size: var(--admin-font-size-sm);
+  line-height: 1.4;
+  color: var(--el-text-color-secondary);
 }
 </style>

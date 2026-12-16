@@ -1247,6 +1247,8 @@ export interface OrderLineDto {
   slotId?: string;
   /** 商品图（sku_catalog.image_url，相对路径）；无图时前端用首字占位 */
   imageUrl?: string;
+  /** 商品单位（sku_catalog.unit，如 罐/瓶/件） */
+  unit?: string;
 }
 
 export interface OrderDetailDto {

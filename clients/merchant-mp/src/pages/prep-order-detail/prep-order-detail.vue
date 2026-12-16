@@ -63,13 +63,15 @@
               <text class="sku-name">{{ row.skuName }}</text>
               <text v-if="row.barcode" class="sku-meta">条形码 {{ row.barcode }}</text>
               <text class="sku-meta"
-                >当前库存 {{ row.currentQty
+                >当前库存 {{ row.currentQty }}{{ row.unit
                 }}<text v-if="row.lastRestockQty != null">
-                  · 上次配货后 {{ row.lastRestockQty }}</text
+                  · 上次配货后 {{ row.lastRestockQty }}{{ row.unit }}</text
                 >
-                · 容量 {{ row.capacity > 0 ? row.capacity : '未设' }}</text
+                · 容量 {{ row.capacity > 0 ? row.capacity + row.unit : '未设' }}</text
               >
-              <text class="sku-suggest">建议 {{ row.suggestQty }}{{ row.unit }}</text>
+              <text class="sku-suggest"
+                >建议 {{ prepQtyText(row.suggestQty, row.packQty, row.unit) }}</text
+              >
             </view>
             <view class="line-actions">
               <view
@@ -96,7 +98,9 @@
                 />
                 <text class="qty-unit">{{ row.unit }}</text>
               </view>
-              <text v-else class="qty-val">确认 {{ row.confirmQty }}{{ row.unit }}</text>
+              <text v-else class="qty-val"
+                >确认 {{ prepQtyText(row.confirmQty, row.packQty, row.unit) }}</text
+              >
             </view>
           </view>
         </view>
@@ -229,7 +233,8 @@
             <view class="line-copy">
               <text class="sku-name">{{ row.skuName }}</text>
               <text class="sku-meta"
-                >确认 {{ row.confirmQty }}{{ row.unit }} · 当前库存 {{ row.currentQty }}</text
+                >确认 {{ row.confirmQty }}{{ row.unit }} · 当前库存 {{ row.currentQty
+                }}{{ row.unit }}</text
               >
             </view>
           </view>
@@ -264,6 +269,7 @@ import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { isMerchantLoggedIn, hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { showError, showLongError, showSuccess } from '@/utils/notify';
+import { prepQtyText } from '@/utils/prep-pack';
 import type {
   MerchantSkuPricing,
   OpenApiMerchantPrepOrderDetailDto
@@ -276,6 +282,8 @@ interface PrepRow {
   imageUrl: string;
   barcode: string;
   unit: string;
+  /** 件装数（CB-061）：1 件 = packQty 个单位 */
+  packQty: number;
   currentQty: number;
   lastRestockQty: number | null;
   capacity: number;
@@ -291,6 +299,7 @@ function toRows(d: OpenApiMerchantPrepOrderDetailDto | null): PrepRow[] {
     imageUrl: String(r.imageUrl || ''),
     barcode: String(r.barcode || ''),
     unit: String(r.unit || '件'),
+    packQty: Math.trunc(Number(r.packQty)) > 0 ? Math.trunc(Number(r.packQty)) : 1,
     currentQty: Number(r.currentQty) || 0,
     lastRestockQty: r.lastRestockQty ?? null,
     capacity: Number(r.capacity) || 0,
@@ -357,6 +366,8 @@ function addRow(s: MerchantSkuPricing) {
     imageUrl: String(s.imageUrl || ''),
     barcode: String(s.barcode || ''),
     unit: '件',
+    // 新增行先按无箱规展示；保存后后端按目录回填 unit/packQty（toRows 重建）
+    packQty: 1,
     currentQty: 0,
     lastRestockQty: null,
     capacity: 0,

@@ -266,7 +266,10 @@
                     >低库存</text
                   >
                 </view>
-                <text class="meta">库存 {{ s.quantity }}/{{ s.capacity || '未设上限' }}</text>
+                <text class="meta"
+                  >库存 {{ s.quantity }}/{{ s.capacity || '未设上限'
+                  }}{{ s.unit ? ` ${s.unit}` : '' }}</text
+                >
               </view>
             </view>
             <text v-if="!ledgerGoods.length" class="meta">暂无在架商品</text>
@@ -439,6 +442,7 @@ type LedgerGood = {
   capacity?: number;
   lowThreshold?: number;
   imageUrl?: string | null;
+  unit?: string | null;
 };
 const ledgerGoods = ref<LedgerGood[]>([]);
 /**

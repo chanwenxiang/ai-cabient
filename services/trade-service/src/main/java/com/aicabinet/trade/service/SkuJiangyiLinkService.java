@@ -2,6 +2,8 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.client.JiangyiGatherClient;
 import com.aicabinet.trade.client.JiangyiRestockClient;
+import com.aicabinet.trade.domain.JiangyiClassMapping;
+import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.domain.JiangyiSkuJiangyiLink;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.dto.JiangyiGatherDtos.GatherPendingProduct;
@@ -11,6 +13,8 @@ import com.aicabinet.trade.dto.JiangyiGatherDtos.LearnableProduct;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCreateCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductState;
 import com.aicabinet.trade.util.YuanFen;
+import com.aicabinet.trade.mapper.JiangyiClassMappingMapper;
+import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.slf4j.Logger;
@@ -79,6 +83,8 @@ public class SkuJiangyiLinkService {
     private final SkuCatalogMapper skuCatalogMapper;
     private final JiangyiGatherClient jiangyiGatherClient;
     private final JiangyiRestockClient jiangyiRestockClient;
+    private final JiangyiDeviceMapper deviceMapper;
+    private final JiangyiClassMappingMapper mappingMapper;
     private final String publicBaseUrl;
     private final AdminAuditService auditService;
 
@@ -87,11 +93,15 @@ public class SkuJiangyiLinkService {
                                  JiangyiGatherClient jiangyiGatherClient,
                                  JiangyiRestockClient jiangyiRestockClient,
                                  @Value("${JIANGYI_PUBLIC_BASE_URL:}") String publicBaseUrl,
-                                 AdminAuditService auditService) {
+                                 AdminAuditService auditService,
+                                 JiangyiDeviceMapper deviceMapper,
+                                 JiangyiClassMappingMapper mappingMapper) {
         this.linkMapper = linkMapper;
         this.skuCatalogMapper = skuCatalogMapper;
         this.jiangyiGatherClient = jiangyiGatherClient;
         this.jiangyiRestockClient = jiangyiRestockClient;
+        this.deviceMapper = deviceMapper;
+        this.mappingMapper = mappingMapper;
         this.publicBaseUrl = publicBaseUrl;
         this.auditService = auditService;
     }
@@ -138,15 +148,39 @@ public class SkuJiangyiLinkService {
         List<String> bound = linkMapper.listBoundProductIds(
                 skus.stream().map(s -> String.valueOf(s.id())).toList());
         Set<String> boundSet = new HashSet<>(bound);
+        Set<String> modelTextNames = boundDeviceModelTextNames();
         List<Ranked> ranked = skus.stream()
                 .map(s -> new Ranked(s, evaluate(s, sku), boundSet.contains(String.valueOf(s.id()))))
                 .sorted(RESULT_ORDER)
                 .toList();
         List<StdSkuView> items = ranked.stream()
                 .filter(r -> includeAll || r.match().mismatchReasons().isEmpty())
-                .map(Ranked::toView)
+                .map(r -> r.toView(modelTextNames))
                 .toList();
         return new StdSkuSearchResult(items, ranked.size(), ranked.size() - items.size());
+    }
+
+    /**
+     * 当前已绑定柜机模型里训练过的识别名集合，供搜索结果标「是否在模型里」。
+     *
+     * <p>🔴 判据与 {@link JiangyiMappingAutoBindService} 挂接时完全一致：只认
+     * {@code class_id >= 0} 的行（负哨兵是复核重算腾位用的失效行），按 textName 等值比对。
+     * 不另写一套宽松匹配，否则会出现「列表显示在模型里、点挂接却挂不上」。</p>
+     */
+    private Set<String> boundDeviceModelTextNames() {
+        Set<String> names = new HashSet<>();
+        for (JiangyiDevice device : deviceMapper.listBound()) {
+            for (JiangyiClassMapping row : mappingMapper.listByDevice(device.getDeviceId())) {
+                if (row.getClassId() == null || row.getClassId() < 0) {
+                    continue;
+                }
+                String textName = trimToNull(row.getTextName());
+                if (textName != null) {
+                    names.add(textName);
+                }
+            }
+        }
+        return names;
     }
 
     /**
@@ -575,10 +609,13 @@ public class SkuJiangyiLinkService {
     private record Match(String level, int rank, List<String> mismatchReasons) {}
 
     private record Ranked(JiangyiStdSku sku, Match match, boolean linked) {
-        StdSkuView toView() {
+        StdSkuView toView(Set<String> modelTextNames) {
+            String textName = trimToNull(sku.textName());
+            boolean inDeviceModel = textName != null && modelTextNames.contains(textName);
             return new StdSkuView(sku.id(), sku.name(), sku.barCode(), sku.specs(), sku.brandName(),
                     sku.category(), sku.mainImg(), sku.stdSkuCode(), linked,
-                    sku.barCodeSource(), match.level(), match.mismatchReasons(), sku.textName());
+                    sku.barCodeSource(), match.level(), match.mismatchReasons(), textName,
+                    inDeviceModel);
         }
     }
 
@@ -592,7 +629,9 @@ public class SkuJiangyiLinkService {
                              String barCodeSource, String matchLevel, List<String> mismatchReasons,
                              // 识别类目名（模型 classes.txt 行的原文）：挂接后靠它把 SKU 对到柜机编号。
                             // 空 = 这条厂商商品没训练进模型，挂了也识别不了——必须让运营当场看见。
-                             String textName) {}
+                             String textName,
+                             // 该识别名是否落在当前已绑定柜机的模型类目里（与自动挂接同判据）。
+                             boolean inDeviceModel) {}
 
     /** items=当前返回项；total=将邑原始条数；hidden=被隐藏的明显不符条数（includeAll 时 0）。 */
     public record StdSkuSearchResult(List<StdSkuView> items, int total, int hidden) {}
