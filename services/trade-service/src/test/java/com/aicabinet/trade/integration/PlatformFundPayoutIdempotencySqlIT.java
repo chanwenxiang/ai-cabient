@@ -41,6 +41,7 @@ import static org.awaitility.Awaitility.await;
 class PlatformFundPayoutIdempotencySqlIT {
 
     private static final String CHANNEL = "微信";
+    private static final String SECOND_CHANNEL = "支付宝";
     private static final String REF_TYPE = "MERCHANT_WITHDRAW";
     private static final String REF_PREFIX = "IT-FUND-";
 
@@ -85,6 +86,13 @@ class PlatformFundPayoutIdempotencySqlIT {
                 ON CONFLICT (channel) DO UPDATE
                 SET balance_cents = 10000, status = 'ACTIVE', updated_at = now()
                 """, CHANNEL);
+        jdbc.update("""
+                INSERT INTO platform_fund_account
+                    (channel, account_name, balance_cents, status, created_at, updated_at)
+                VALUES (?, '隔离测试资金账户2', 10000, 'ACTIVE', now(), now())
+                ON CONFLICT (channel) DO UPDATE
+                SET balance_cents = 10000, status = 'ACTIVE', updated_at = now()
+                """, SECOND_CHANNEL);
     }
 
     @Test
@@ -126,6 +134,98 @@ class PlatformFundPayoutIdempotencySqlIT {
                 () -> fundService.recharge(accountId(), 200L, 1L, "改额重提", REF_PREFIX + "MANUAL-CONFLICT"));
         assertEquals(1, countFlows(PlatformFundFlow.TYPE_RECHARGE));
         assertEquals(10100, balanceCents());
+    }
+
+    /** 对照：同账户并发但 key 不同时两笔都必须成功（确认账户行锁不会误吞合法新记账）。 */
+    @Test
+    @DisplayName("同账户并发不同键：两笔都成功")
+    void concurrentDifferentKeysOnSameAccount_bothSucceed() throws Exception {
+        long accountId = accountId();
+        List<String> outcomes = runConcurrently(
+                () -> fundService.recharge(accountId, 100L, 1L, "并发充值A", REF_PREFIX + "RACE-SAME-A"),
+                () -> fundService.recharge(accountId, 200L, 1L, "并发充值B", REF_PREFIX + "RACE-SAME-B"));
+
+        // 两笔使用不同键——先确认不同键并发时两笔都成功，避免把「锁串行」误判为幂等
+        assertEquals(List.of("OK", "OK"), outcomes);
+        assertEquals(2, countFlows(PlatformFundFlow.TYPE_RECHARGE));
+        assertEquals(10300, balanceCents());
+    }
+
+    @Test
+    @DisplayName("同账户并发同键异额：后到者 409 而非静默 200")
+    void concurrentSameKeyDifferentAmountOnSameAccount_secondConflicts() throws Exception {
+        long accountId = accountId();
+        String key = REF_PREFIX + "RACE-CONFLICT";
+        List<String> outcomes = runConcurrently(
+                () -> fundService.recharge(accountId, 100L, 1L, "并发充值A", key),
+                () -> fundService.recharge(accountId, 200L, 1L, "并发充值B", key));
+
+        assertEquals(1, outcomes.stream().filter("OK"::equals).count(), "outcomes=" + outcomes);
+        assertEquals(1, outcomes.stream().filter(o -> o.startsWith("409:")).count(), "outcomes=" + outcomes);
+        assertEquals(1, countFlows(PlatformFundFlow.TYPE_RECHARGE));
+        long balance = balanceCents();
+        assertTrue(balance == 10100 || balance == 10200, "balance=" + balance);
+    }
+
+    /**
+     * 2026-12-16 审查 P2-2：不同账户并发同键撞 uq_platform_fund_manual_ref。
+     * 旧实现抛 DuplicateKeyException → 泛化 409；修复后返回指向 requestNo 的具体 409，
+     * 且失败方的 adjustBalance 随事务回滚，余额保持不变。
+     */
+    @Test
+    @DisplayName("不同账户并发同键：一笔成功、一笔具体 409，失败方余额回滚")
+    void concurrentSameKeyOnDifferentAccounts_specificConflictAndRollback() throws Exception {
+        long firstId = accountId();
+        long secondId = jdbc.queryForObject(
+                "SELECT account_id FROM platform_fund_account WHERE channel = ?", Long.class, SECOND_CHANNEL);
+        String key = REF_PREFIX + "RACE-ACCT";
+        List<String> outcomes = runConcurrently(
+                () -> fundService.recharge(firstId, 100L, 1L, "账户1充值", key),
+                () -> fundService.recharge(secondId, 100L, 1L, "账户2充值", key));
+
+        assertEquals(1, outcomes.stream().filter("OK"::equals).count(), "outcomes=" + outcomes);
+        assertEquals(1, outcomes.stream().filter(o -> o.startsWith("409:") && o.contains("requestNo")).count(),
+                "outcomes=" + outcomes);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM platform_fund_flow WHERE ref_type = ? AND ref_id = ?",
+                Integer.class, PlatformFundService.FLOW_REF_OPS_MANUAL, key));
+
+        long firstBalance = balanceOf(CHANNEL);
+        long secondBalance = balanceOf(SECOND_CHANNEL);
+        assertEquals(20100, firstBalance + secondBalance);
+        assertTrue((firstBalance == 10100 && secondBalance == 10000)
+                        || (firstBalance == 10000 && secondBalance == 10100),
+                "first=" + firstBalance + ", second=" + secondBalance);
+    }
+
+    /** 两线程对齐起跑，收集每个线程结果：成功记 OK，ResponseStatusException 记 409:<reason>。 */
+    private List<String> runConcurrently(Runnable first, Runnable second) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<String>> futures = new ArrayList<>();
+        try {
+            for (Runnable action : List.of(first, second)) {
+                futures.add(executor.submit(() -> {
+                    assertTrue(start.await(10, TimeUnit.SECONDS));
+                    try {
+                        action.run();
+                        return "OK";
+                    } catch (org.springframework.web.server.ResponseStatusException e) {
+                        return e.getStatusCode().value() + ":" + e.getReason();
+                    }
+                }));
+            }
+            start.countDown();
+            List<String> outcomes = new ArrayList<>();
+            for (Future<String> future : futures) {
+                outcomes.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return outcomes;
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
     }
 
     @Test
@@ -211,8 +311,12 @@ class PlatformFundPayoutIdempotencySqlIT {
     }
 
     private long balanceCents() {
+        return balanceOf(CHANNEL);
+    }
+
+    private long balanceOf(String channel) {
         return jdbc.queryForObject("SELECT balance_cents FROM platform_fund_account WHERE channel = ?",
-                Long.class, CHANNEL);
+                Long.class, channel);
     }
 
     private int countFlows(String flowType) {

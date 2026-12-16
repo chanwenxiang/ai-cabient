@@ -254,20 +254,45 @@ public class PlatformFundService {
         // 回放判定先于记账：命中同键即不落第二笔流水。
         var replay = flowMapper.findByRefTypeAndRefId(FLOW_REF_OPS_MANUAL, no);
         if (replay.isPresent()) {
-            PlatformFundFlow existing = replay.get();
-            // 2026-12-15 审查 P3：唯一键只有 (ref_type, ref_id)，不含账户/动作；
-            // 同键换账户、换动作或改金额都不是重放，必须 409，不能静默当回放吞掉。
-            boolean sameIntent = Long.valueOf(accountId).equals(existing.getAccountId())
-                    && flowType.equals(existing.getFlowType())
-                    && existing.getAmountCents() == amountCents;
-            if (!sameIntent) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "该 requestNo 已用于另一笔资金登记（账户/动作/金额不一致），请重新发起并更换 requestNo");
-            }
-            return accountMapper.findById(accountId).orElse(account);
+            return replayManual(accountId, flowType, amountCents, replay.get(), account);
         }
-        recordFlow(account, flowType, amountCents, FLOW_REF_OPS_MANUAL, no, operatorId, remark);
+        boolean recorded;
+        try {
+            recorded = recordFlow(account, flowType, amountCents, FLOW_REF_OPS_MANUAL, no, operatorId, remark);
+        } catch (DuplicateKeyException e) {
+            // 2026-12-16 审查 P2-2：不同账户并发用同一 requestNo 时锁的是不同账户行，
+            // 两笔都能通过查重，后到者在 INSERT 撞 V578 partial unique index。
+            // 此时 PG 事务已进入 aborted 态，不能在同一事务里再查库；直接抛具体 409，
+            // 由外层事务回滚撤销本笔 adjustBalance。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该 requestNo 正被另一笔资金登记占用（并发冲突），请更换 requestNo 后重试");
+        }
+        if (!recorded) {
+            // 2026-12-16 审查 P2-1：同账户并发同键时，后到者在账户行锁释放后
+            // 由 recordOnce 发现流水已存在并返回 false——不能静默 200 当作已记账，
+            // 必须回读现存流水做 sameIntent 判定（同参回放 / 异参 409）。
+            PlatformFundFlow existing = flowMapper.findByRefTypeAndRefId(FLOW_REF_OPS_MANUAL, no)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                            "该 requestNo 幂等状态冲突，请更换 requestNo 后重试"));
+            return replayManual(accountId, flowType, amountCents, existing, account);
+        }
         return accountMapper.findById(accountId).orElse(account);
+    }
+
+    /**
+     * 2026-12-15 审查 P3：唯一键只有 (ref_type, ref_id)，不含账户/动作；
+     * 同键换账户、换动作或改金额都不是重放，必须 409，不能静默当回放吞掉。
+     */
+    private PlatformFundAccount replayManual(long accountId, String flowType, long amountCents,
+                                             PlatformFundFlow existing, PlatformFundAccount fallback) {
+        boolean sameIntent = Long.valueOf(accountId).equals(existing.getAccountId())
+                && flowType.equals(existing.getFlowType())
+                && existing.getAmountCents() == amountCents;
+        if (!sameIntent) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该 requestNo 已用于另一笔资金登记（账户/动作/金额不一致），请重新发起并更换 requestNo");
+        }
+        return accountMapper.findById(accountId).orElse(fallback);
     }
 
     /**

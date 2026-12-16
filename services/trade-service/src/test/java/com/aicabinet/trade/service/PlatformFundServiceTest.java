@@ -333,6 +333,74 @@ class PlatformFundServiceTest {
         verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
     }
 
+    /**
+     * 2026-12-16 审查 P2-1：同账户并发同键时，后到者通过预检后在 recordOnce 拿到 false。
+     * 旧实现丢弃返回值直接 200 ⇒ 调用方以为已记账、实际未落流水（同参重放场景）。
+     * 修复后须回读现存流水按 sameIntent 判定并返回最新账户余额。
+     */
+    @Test
+    void recharge_recordOnceReturnsFalse_sameIntentReplaysWithoutSecondFlow() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_500L)));
+        when(flowMapper.countByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-RACE-SAME"))
+                .thenReturn(1L);
+        PlatformFundFlow existing = new PlatformFundFlow();
+        existing.setAccountId(1L);
+        existing.setFlowType(PlatformFundFlow.TYPE_RECHARGE);
+        existing.setAmountCents(2_500L);
+        when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-RACE-SAME"))
+                .thenReturn(Optional.empty(), Optional.of(existing));
+
+        PlatformFundAccount after = service.recharge(1L, 2_500L, 77L, "财务充值", "REQ-RACE-SAME");
+
+        assertThat(after.getBalanceCents()).isEqualTo(3_500L);
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+    }
+
+    /** P2-1 异参分支：并发后到者 recordOnce=false 且现存流水金额不同 ⇒ 必须 409，不能静默 200。 */
+    @Test
+    void recharge_recordOnceReturnsFalse_differentAmount_conflicts409() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_500L)));
+        when(flowMapper.countByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-RACE-DIFF"))
+                .thenReturn(1L);
+        PlatformFundFlow existing = new PlatformFundFlow();
+        existing.setAccountId(1L);
+        existing.setFlowType(PlatformFundFlow.TYPE_RECHARGE);
+        existing.setAmountCents(2_500L);
+        when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-RACE-DIFF"))
+                .thenReturn(Optional.empty(), Optional.of(existing));
+
+        var ex = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> service.recharge(1L, 9_900L, 77L, "改额重提", "REQ-RACE-DIFF"),
+                org.springframework.web.server.ResponseStatusException.class);
+        assertThat(ex).isNotNull();
+        assertThat(ex.getStatusCode().value()).isEqualTo(409);
+        assertThat(ex.getReason()).contains("requestNo");
+
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+    }
+
+    /**
+     * 2026-12-16 审查 P2-2：不同账户并发同键会撞 uq_platform_fund_manual_ref，
+     * 旧实现落到 GlobalExceptionHandler 泛化 409「数据校验未通过」。
+     * 修复后必须给出指向 requestNo 的具体 409 文案。
+     */
+    @Test
+    void recharge_duplicateKeyOnInsert_conflictsWithSpecific409() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(1_000L)));
+        when(accountMapper.adjustBalance(1L, 2_500L)).thenReturn(true);
+        doThrow(new DuplicateKeyException("uq_platform_fund_manual_ref"))
+                .when(flowMapper).insert(any(PlatformFundFlow.class));
+
+        var ex = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> service.recharge(1L, 2_500L, 77L, "并发充值", "REQ-DUP"),
+                org.springframework.web.server.ResponseStatusException.class);
+        assertThat(ex).isNotNull();
+        assertThat(ex.getStatusCode().value()).isEqualTo(409);
+        assertThat(ex.getReason()).contains("requestNo").contains("并发");
+    }
+
     @Test
     void sweep_takesPositiveAmountAsOutflow() {
         PlatformFundAccount account = wechatAccount(10_000L);
