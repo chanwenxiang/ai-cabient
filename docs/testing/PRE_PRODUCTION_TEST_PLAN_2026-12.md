@@ -11,12 +11,12 @@
 
 | 项 | 内容 |
 |----|------|
-| 文档版本 | **v1.0-final（冻结放行基线）**：后续变更走 v1.1，只修订既有条款、不再新增章节；新增场景统一进 §21 未纳入项 |
+| 文档版本 | **v1.0.1（冻结放行基线）**：在 v1.0-final 冻结基线基础上纳入冻结后第十五轮收口（N-002 / CB-106 线长投放口径）与 N-004 对象存储凭证专项测试用例（§D7-04~D7-07）；后续变更走 v1.1，只修订既有条款、不再新增章节；新增场景统一进 §21 未纳入项 |
 | 维护人 | 测试负责人 |
 | 评审人 | 产品 / 后端 / 前端 / 小程序 / 运维 / DBA / 安全 |
 | 适用范围 | 运营后台、后端全部接口、微信消费端、微信商户端、支付宝消费端 |
 | 不在范围 | 支付宝壳小程序（仅静态页，做一次文案/页面抽查）、H5（只作辅助排查，不作验收面） |
-| 变更记录 | v4 初版；v5 第一轮评审修正 SQL/OpenAPI/费率/库存/将邑/漏项/命令纪律；v6 第二轮评审修正将邑断链、deleteBatchNoNew、消费者流水、paid_amount、漏项端点、DemoData、OTA、XXL 单点、计数；v7 第三轮收口：门禁进 §14.2 前置、P0 计数 11、paid/refunded 基线、端点计数 81；v8 第四轮收口：§1.2 与 §12 对齐；v9 第五轮收口：1000 VU 改「记录拐点/环境天花板」，补结算闭环重跑风控约束；v10 第六轮收口：Controller 118、盘点主线、仅回滚应用、RTO/RPO、开关台账、生产配置基线、渠道净额/券并发/价格快照/押金/通知送达/隐私、两态门槛、容量模型；v11 第七轮收口：压测脚本硬编码前置；v12 第八轮收口：URL 约 904 级、非 REST（WS/Actuator/MQTT）、分层执行；v13 第九轮收口：ACT-C2 改空对象基线 + 非空即重评；v14 第十轮收口：B13–B17/§12.8/§12.9 归属、支付策略组合矩阵、P0 压测前置、开关三列、B18–B23、C8/C9、R16–R18、D-Day 运行手册；v15 第十一轮收口：单实体柜 + device-simulator 策略；v16 第十二轮收口：B21/B23 能力态 N/A、B22 真实入口、B15 并发断言、§5.4 四条基线、阶段/工作流语义、xxljob-handlers.json、soak；v17 第十三轮收口：B19 证据分层、§12.4 三条等式、§18.2 阈值表、soak 链路、基线快照落盘；v18 第十四轮收口：ISSUES 复核手段与复核表、§18.1 补 XXL-JOB/Redis 备份与恢复验证、§12.4 券等式改累计发放口径、P0 补将邑联调窗口、§12.2 补供应链扫描；v1.0-final 冻结：部署 SHA 取证方式、§18.2 与 §18.5 对齐、恢复演练脱敏隔离、拆出放行门禁清单、新增 §21 未纳入项；v19 第十五轮收口：N-002 平台券成本台账落地，B23 补商户范围/自营与非自营/线长不支持（N/A）测试口径与台账断言 |
+| 变更记录 | v4 初版；v5 第一轮评审修正 SQL/OpenAPI/费率/库存/将邑/漏项/命令纪律；v6 第二轮评审修正将邑断链、deleteBatchNoNew、消费者流水、paid_amount、漏项端点、DemoData、OTA、XXL 单点、计数；v7 第三轮收口：门禁进 §14.2 前置、P0 计数 11、paid/refunded 基线、端点计数 81；v8 第四轮收口：§1.2 与 §12 对齐；v9 第五轮收口：1000 VU 改「记录拐点/环境天花板」，补结算闭环重跑风控约束；v10 第六轮收口：Controller 118、盘点主线、仅回滚应用、RTO/RPO、开关台账、生产配置基线、渠道净额/券并发/价格快照/押金/通知送达/隐私、两态门槛、容量模型；v11 第七轮收口：压测脚本硬编码前置；v12 第八轮收口：URL 约 904 级、非 REST（WS/Actuator/MQTT）、分层执行；v13 第九轮收口：ACT-C2 改空对象基线 + 非空即重评；v14 第十轮收口：B13–B17/§12.8/§12.9 归属、支付策略组合矩阵、P0 压测前置、开关三列、B18–B23、C8/C9、R16–R18、D-Day 运行手册；v15 第十一轮收口：单实体柜 + device-simulator 策略；v16 第十二轮收口：B21/B23 能力态 N/A、B22 真实入口、B15 并发断言、§5.4 四条基线、阶段/工作流语义、xxljob-handlers.json、soak；v17 第十三轮收口：B19 证据分层、§12.4 三条等式、§18.2 阈值表、soak 链路、基线快照落盘；v18 第十四轮收口：ISSUES 复核手段与复核表、§18.1 补 XXL-JOB/Redis 备份与恢复验证、§12.4 券等式改累计发放口径、P0 补将邑联调窗口、§12.2 补供应链扫描；v1.0-final 冻结：部署 SHA 取证方式、§18.2 与 §18.5 对齐、恢复演练脱敏隔离、拆出放行门禁清单、新增 §21 未纳入项；v1.0.1（冻结后第十五轮收口 + 2026-12-16 勘误）：N-002 平台券成本台账落地，B23 补商户范围/自营与非自营测试口径与台账断言；CB-106 线长投放范围由 N/A 改为 `LINE_MANAGER` 必测口径，并补入 §B15 功能用例与 §15.1 执行流程归属；§21 补登 N-004 并补入 §D7-04~D7-07 对象存储凭证专项用例与 §15.1 执行归属 |
 
 **给其他 AI 评审时，请按 §19 的评审问题清单逐条给意见**；有分歧的地方直接引用章节号，例如"§12.3 性能阈值缺失"。
 
@@ -517,6 +517,10 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 - 券 + 活动 + 会员叠加互斥：会员价与活动价取优不叠加；禁券活动不叠券。
 - 退款后券回退/作废、跨商户券可用性。
 - 积分兑换并发扣减不超扣。
+- **CB-106 线长投放范围（券 + 活动，必测）**：
+  - 后台配置：券/活动「指定线长」多选提交、回显；停用线长回显但禁选；空集合/非法 ID 返回 400；切换范围时清空不适用旧字段；活动仅三种 SKU 定价类型可选线长；选项接口 `GET /api/v2/coupons/definitions/line-managers`、`GET /api/v2/ops/promotions/line-managers` 只返回精简字段（不暴露手机号/佣金/钱包）。
+  - 运行时生效：仅所选线长当前 `line_device=ACTIVE` 绑定且 `line_manager=ACTIVE` 的柜机可用券/命中活动；换绑/解绑/停用线长后下一单立即生效、重新启用恢复；不保存柜机快照；活动展示位（banner/弹窗）与定价候选同口径过滤，范围外柜机不可见/不可用。
+  - 归属不受影响：线长跨商户不改变设备的 `coop_mode`/`merchant_id`，分账、月结与平台券成本台账仍按设备归属；台账金额断言见 §B23。
 
 ### B16 押金 / 预授权 / 月退 / 装机抵扣
 
@@ -567,12 +571,12 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
   - `GET /external-import/flows`
 - 断言：模板校验、失败行报告、部分成功幂等；重复 `commit` 返回同一批次或明确拒绝；导入后价格/单位/条码/图片抽查。
 
-### B23 券成本归属 / 平台券成本台账（N-002，2026-12-15 已落地，待实测）
+### B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）
 
 - **口径**：平台券只投自营柜机（由 `device_info.coop_mode=SELF` 判定；投放范围复用既有券/活动范围，不加「仅自营」校验字段）；自营用券订单的分账/月结继续按券后实付，现有 `CommissionBaseCalc` / `RevenueSplitService` / 钱包 / 微信分账 / 月结**不变**；平台把券抵扣额记入 `platform_coupon_cost_ledger`（平台券成本/营销费用）；非自营券/活动由商户承担，不入平台台账；历史订单不回溯。
 - **投放范围：商户 vs 线长都要有测试数据，但断言不同**：
   - **商户范围（支持，必测）**：券 `scope_type=MERCHANT + scopeMerchantId`；活动 `device_scope=MERCHANT + ruleConfig.merchantIds`。用商户主账号/商户下柜机验证：范围内生效、范围外券不可用/活动不生效；商户内自营+非自营混合柜机时，只有自营订单入台账。
-  - **线长范围（CB-106，2026-12-16 已支持，必测）**：券 `scope_type=LINE_MANAGER + scopeManagerIds`（多选）；活动 `device_scope=LINE_MANAGER + ruleConfig.lineManagerIds`（多选，仅三种 SKU 定价活动开放）。运行时按柜机当前 `line_device=ACTIVE` 绑定反查，且要求对应 `line_manager=ACTIVE`；换绑/解绑/停用线长后下一单立即生效，不保存柜机快照。验证：所选线长当前绑定柜机可用、其他线长柜机不可用、停用线长立即不生效、重新启用恢复、编辑回显上次所选（停用线长标记并阻止新选）、空线长集合保存 400；线长跨商户不影响设备自身商户归属、分账与台账归属（仍按 `coop_mode/merchant_id`）。
+  - **线长范围（CB-106，2026-12-16 已支持，必测）**：券 `scope_type=LINE_MANAGER + scopeManagerIds`（多选）；活动 `device_scope=LINE_MANAGER + ruleConfig.lineManagerIds`（多选，仅三种 SKU 定价活动开放）。运行时按柜机当前 `line_device=ACTIVE` 绑定反查，且要求对应 `line_manager=ACTIVE`；换绑/解绑/停用线长后下一单立即生效，不保存柜机快照。验证：所选线长当前绑定柜机可用、其他线长柜机不可用、停用线长立即不生效、重新启用恢复、编辑回显上次所选（停用线长标记并阻止新选）、空线长集合保存 400；线长跨商户不影响设备自身商户归属、分账与台账归属（仍按 `coop_mode/merchant_id`）。配置与运行时功能用例见 §B15，执行归属见 §15.1。
   - **测试数据**：至少 2 个商户（商户 A 名下自营+非自营混合柜机；商户 B 作范围外对照）+ 2 个线长（线长 L1 绑定 1 台测试柜机、线长 L2 绑定另一台作范围外对照；含 1 个停用线长用于边界验证，并明确该线长账号可登录、只看自己线路）。
 - **台账断言**：
   - 实收入口（普通结算 / 支付分到账 / 欠缴补缴 / 净额覆盖）各造 1 单自营用券：台账一行一单（重复回调/补缴幂等不双记），金额=订单券抵扣；PENDING 支付分未到账不入账。
@@ -688,6 +692,10 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 | D7-01 | 异常单视频上传 | OSS `jiangyi-video/` 出对象 |
 | D7-02 | 预签名读 | 争议详情 `videoPreviewUrl` 可播 |
 | D7-03 | 视频缺失 | 明确空态，不 404 崩页 |
+| D7-04 | 预签名作用域越界（N-004） | 商户 A/运营账号请求商户 B 或其它柜机订单视频的 `play-url`/`videoPreviewUrl` → 403，不返回签名 URL（`JiangyiOrderVideoService.playUrls`/`listByOrderRedacted` 的 `requireDeviceAccess` 生效）；确认 trade 没有把任意 `ref` 透传给网关 presign 的公开入口 |
+| D7-05 | 路径穿越与 ref 解析边界（N-004） | `ref` 含 `..`、前导 `/`、绝对路径、URL 编码 `%2e%2e`、跨前缀 `other-dir/`、本桶其它前缀、畸形 URL → `INVALID`/`UNRESOLVABLE` fail-closed 且不发起签名；别家域名 → `EXTERNAL` 原样返回但不签名；`POST /internal/v1/jiangyi/oss/presign-get` 缺/错 `X-Internal-Api-Key` → 401/403，外部经网关访问 `/internal/**` → 403 |
+| D7-06 | 预签名有效期（N-004） | TTL 配置越界被夹在 60–3600s，响应 `expiration` 与 URL `Expires` 一致；等待过期后访问签名 URL 返回 403；不输出可长期复用的链接 |
+| D7-07 | 上传凭证与 fail-closed（N-004） | 缺 `JIANGYI_OSS_*` 配置：`getTempUploadToken`/`getTempToken` 返回 `status:500`、`presign-get` 返回 `ok=false,external=false,reason=UNAVAILABLE`（不给半可用凭证/URL）；两上传端点无设备 Bearer JWT → 401；请求 body 传别家 `bucketName`/`dirName` 不被采纳（仍签发设备自身 `dirName/{deviceId}/`）；非法 deviceId 拒绝签发 |
 
 ### D8 异常 / 负向 / 厂商边界
 
@@ -1113,6 +1121,8 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 | B13 柜机盘点 | W1 + W3 | 首铺完成 |
 | B14 价格快照 | W2 | 订单数据 |
 | B15 券并发 | W2 | 券/活动数据 |
+| B15 CB-106 线长范围券/活动 | W2 + W3（台账归属 W4） | 线长 L1/L2/停用线长 + 柜机 ACTIVE 绑定 + 券/活动数据（造数见 §B23） |
+| D7-04~D7-07 OSS 凭证专项（N-004） | W7 + W8 | 将邑测试设备 + 两商户/两柜机视频数据 + OSS 已配置/未配置两态 |
 | B16 押金/月退 | W4 | 商户/柜机 |
 | B17 通知送达 | W3 | 订单/退款 |
 | B18–B23 高频场景 | W2 + W4 | 订单/退款/库存数据 |
@@ -1386,6 +1396,7 @@ output/testing/<runId>/
 | N-001 | B21 效期批次自动停售/报废未实现（只有 `expiryAlertJob` 预警） | 评审 | 已落地（2026-12-15，A 方案：自动停售既有 + 新增 `expiry-auto-writeoff` 默认停用自动报废过账 + `PULL_OFF_TASK_OVERDUE`/`EXPIRY_UNTRACKED_SKU` 告警；迁移 V575） | 待部署实测启用一轮后升 v1.1 纳入 B21 |
 | N-002 | B23 券成本归属无字段/规则（`CouponDefinition` 无承担方） | 评审 | 已落地（2026-12-15，A 案：不加承担方字段、不改分账/月结；新增 `platform_coupon_cost_ledger` 平台券成本台账 V576，仅自营柜机用券订单入账 + 退款/改单同步 + 营销报表接口；历史单不回溯） | 待部署实测后关闭；详见 `NOT_INCLUDED_FIX_PLANS.md` N-002 |
 | N-003 | 单笔退款挂账台账 | 评审 | 已落地（2026-12-15，A 方案：复用 `ops_exception`，新增 `REFUND_FAILED_MANUAL`） | 待部署实测后关闭；B19 断言按「单笔定位 `payment_operation` + 对账汇总 `payment_reconciliation`」不变 |
+| N-004 | 对象存储凭证专项未进正文：预签名 GET / 临时上传凭证端点未覆盖三个通用 C1–C5 测不出的风险——**作用域**（`OssPresignController.presignGet` 只判 ref 可解析、不判归属）、**路径穿越**（`resolveRef`）、**预签名有效期**；涉及 `POST /internal/v1/jiangyi/oss/presign-get`、`POST /jiangyi/api/aliYunOss/getTempUploadToken`、`POST /jiangyi/api/aliYunOss/getTempToken` | 评审（第十轮，2026-12-16 复核确认） | 已补测试（2026-12-16 修订，§D7-04~D7-07） | 已补入 §D7-04~D7-07 并归属 W7 + W8：作用域越界/跨租户读取、路径穿越与 ref 解析边界、预签名 TTL/过期失效、无配置 fail-closed；前提已核对：`/jiangyi/api/aliYunOss/**` 不在 `GatewayWebConfig` 免鉴权排除列表，`/internal/**` 走 `internalApiAuthInterceptor`（非裸奔，故按专项测试登记而非放行阻塞） |
 
 **变更规则**：本版为冻结基线。后续修订只允许修改既有条款并在变更记录留痕；新增章节或新增场景必须先进本表，再走 v1.1。
 

@@ -102,8 +102,29 @@ for (const file of existing) {
     console.error(`[inject-alipay-mp-env] mini.project.json 不是合法 JSON：${file}`);
     process.exit(1);
   }
-  const before = String(project.appid || '');
+  const before = String(project.appid || project.app_id || '');
+  const projectName = String(project.projectname || project.projectName || '').trim();
+  // 输出合法的 format 2 配置：uni 默认生成的是 format 1 结构（无 format / compileType），
+  // 支付宝开发者工具打开后会自动迁移为 format 2，并把 appid/projectname 挪进 unknownConfig；
+  // 而 3.10.15 的项目类型识别读取顶层 compileType/comileType（mini 分支拼写为 comileType），
+  // 缺少时项目页在 metadata.projectDetail 上抛 TypeError（Cannot read properties of undefined (reading 'category')）。
+  const legacyCompile = {
+    component2: project.component2 !== false,
+    enableNodeModuleBabelTransform: project.enableNodeModuleBabelTransform !== false
+  };
+  delete project.component2;
+  delete project.enableAppxNg;
+  delete project.enableNodeModuleBabelTransform;
+  project.format = 2;
+  project.compileType = 'mini';
+  project.comileType = 'mini';
+  project.compileOptions = { ...legacyCompile, ...(project.compileOptions || {}) };
   project.appid = appId;
+  project.app_id = appId;
+  if (projectName) {
+    project.projectname = projectName;
+    project.projectName = projectName;
+  }
   writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`, 'utf8');
   console.log(`[inject-alipay-mp-env] ${file}: appid ${before || '(空)'} -> ${appId}`);
 }
