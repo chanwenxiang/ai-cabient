@@ -1,0 +1,30 @@
+-- W1 A0（平台组织与权限）测试造数/环境修复记录
+-- 执行日期：2026-12-16；环境：服务器测试环境 aicabinet@ai-cabinet-postgres-1
+-- 业务侧创建均走运营后台 API（admin cwx token），本文件仅记录前置环境修复与清理 SQL。
+--
+-- 1) 前置环境修复（已执行）：
+--    operator_user_id_seq 落后于存量 user_id（last_value=100000008，库内 max(user_id)=100000012，
+--    其中 100000010~100000012 为 P0 一次性 SQL 造数绕过序列）→ 首次 POST /rbac/operators 409
+--    （分配 id=100000009 撞既有用户主键）。将序列对齐到 max(user_id) 后重试成功（新 id=100000013）。
+--      SELECT setval('operator_user_id_seq',
+--                    GREATEST((SELECT COALESCE(max(user_id), 100000000) FROM user_info), 100000000),
+--                    true);
+--
+-- 2) A0-01 通过 API 创建的数据（未直接 SQL 插入，API 已写 admin_audit_log）：
+--    - 部门：dept_id=5，dept_key=TEST_2026_12_A0，dept_name=TEST-2026-12-A0部门，parent=1
+--    - 角色：role_id=14，role_key=test_a0_role，role_name=TEST-2026-12-A0角色
+--            权限 5 项：ops(1)、ops:dashboard:view(10)、ops:nav:overview(400)、ops:sku:list(51)、ops:nav:device(470)
+--    - 账号：user_id=100000013，手机号 19900000005，姓名 TEST-2026-12-A0操作员，主部门 dept_id=5
+--            商户数据范围：203734920585
+--    密码仅交付沟通告知，不写入仓库。
+--
+-- 3) 清理 SQL（测试收尾时执行；账号含审计引用时改为停用，勿硬删）：
+--    DELETE FROM ops_user_merchant WHERE user_id = 100000013;
+--    DELETE FROM ops_user_role WHERE user_id = 100000013;
+--    DELETE FROM ops_user_department WHERE user_id = 100000013;
+--    UPDATE user_info SET status = 'INACTIVE', updated_at = now() WHERE user_id = 100000013;
+--    DELETE FROM ops_role_permission WHERE role_id = 14;
+--    UPDATE ops_role SET status = 'INACTIVE' WHERE role_id = 14;
+--    UPDATE ops_department SET status = 'INACTIVE', is_deleted = true WHERE dept_id = 5;
+--    注：ops_role / ops_department / user_info 若被审计或业务引用，优先停用而非物理删除，
+--        清理前先核对 admin_audit_log 引用；最终以「前缀查询 = 0 活跃行」验证。

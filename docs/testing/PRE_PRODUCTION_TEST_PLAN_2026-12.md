@@ -171,7 +171,7 @@
 
 | 角色 | 账号 | 用途 | 限制 |
 |------|------|------|------|
-| 运营超管 | `15156276077`（user_id `100000006`，昵称 cwx；role `admin`；部门 `FINANCE`（主）+`MANAGER`；`AICABINET_OPS_ADMIN_PHONE` 同号） | 组织/商户/仓库/线路/柜机/商品/权限 | 仅测试租户；密码/验证码不落文档，向运维取 |
+| 运营超管 | `15156276077`（user_id `100000006`，昵称 cwx；role `admin`；部门 `FINANCE`（主）+`MANAGER`；`AICABINET_OPS_ADMIN_PHONE` 同号） | 组织/商户/仓库/线路/柜机/商品/权限 | 仅测试租户；2026-12-16 用户提供可登录密码（不落文档），API 登录验证通过 |
 | 运营采购 | `19900000002`（user_id `100000010`，名称「TEST-2026-12-采购」；角色 `test_buyer`（role_id 13，10 项权限：`ops:procurement:list/edit`、`ops:warehouse:list/edit`、`ops:sku:list`、`ops:approval:list` 等最小集）；主部门 `PROCUREMENT`(3)） | 采购/审批/收货 | 仅测试租户；2026-12-16 一次性 SQL 造数（[seed](seeds/2026-12-16-p0-accounts-lines.sql)），密码不落文档 |
 | 运营财务 | `19900000003`（user_id `100000011`，名称「TEST-2026-12-财务」；角色 `finance`(4)；主部门 `FINANCE`(2)） | 结算/对账/提现审核 | 只读优先；2026-12-16 一次性 SQL 造数（[seed](seeds/2026-12-16-p0-accounts-lines.sql)），密码不落文档 |
 | 商户主账号 | `13900008888`（user_id `100000007`，审核测试商户；角色 `merchant`(商户管理员)+`merchant_store_manager`；绑定商户 `203734920585` 审核测试商户） | 商户端补货/定价/财务/提现 | 测试商户（唯一商户；`platform_rate_bps=60`、`allow_merchant_pricing_edit=true`） |
@@ -1064,7 +1064,7 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 
 ### 14.2 机器校验（P0 前置）
 
-> 2026-12-16 落地状态：`scripts/testing/` 四个脚本（`collect-api-endpoints.mjs`、`collect-mp-pages.mjs`、`run-api-sweep.mjs`、`verify-test-evidence.mjs`）与 `scripts/check-jiangyi-gather-chain.mjs`（含 `.test.mjs`，已接入 `check:audit-gates`）均已创建；`verify-test-evidence.mjs --self-test` 五方向通过，门禁负向注入可红/还原可绿。登记表已生成：端点 **916 URL**（trade 843 / jiangyi-gateway 69 / device-service 4）、页面 **63 页**（消费 24 / 商户 39）、主线场景 **121 条**、非 REST **15 条**、XXL `@XxlJob` **41 个** + seed 40 条 + 托管任务 40 个。**执行证据尚未产生，登记表全为 UNPROCESSED，放行校验当前仍为红**（`verify-test-evidence.mjs` 实测 1115 条缺口）。
+> 2026-12-16 落地状态：`scripts/testing/` 四个脚本（`collect-api-endpoints.mjs`、`collect-mp-pages.mjs`、`run-api-sweep.mjs`、`verify-test-evidence.mjs`）与 `scripts/check-jiangyi-gather-chain.mjs`（含 `.test.mjs`，已接入 `check:audit-gates`）均已创建；`verify-test-evidence.mjs --self-test` 五方向通过，门禁负向注入可红/还原可绿。登记表已生成：端点 **916 URL**（trade 843 / jiangyi-gateway 69 / device-service 4）、页面 **63 页**（消费 24 / 商户 39）、主线场景 **121 条**、非 REST **15 条**、XXL `@XxlJob` **41 个** + seed 40 条 + 托管任务 40 个。**2026-12-16 W1 开始执行**：A0-01 PASS、A0-03 PASS、A0-02 部分完成（采购/财务已测、线长/补货员待小程序环境）记 BLOCKED；证据在 `output/testing/2026-12-16-W1-A0/`，其余条目仍 UNPROCESSED，放行校验仍为红（`verify-test-evidence.mjs` 仍有未处置条目）。
 
 必须先完成：
 
@@ -1179,7 +1179,7 @@ P0 阶段必须逐条复核：源码是否已提交、是否已部署到测试�
 
 - **MA-654（P0，已 fixed 2026-12-15）**：将邑学习完成回调断链已随旧学习链 §12B.8 退场一并清理（网关 `GatherNotifyController` / `TradeInternalClient` 转发 / 白名单 / 登记残留已删）；当前 `services/` 零命中 `gather-finish-notify`。D5-02 按当前代码改为「旧端点 404 + 无残链 + 门禁绿」回归。
 - **`deleteBatchNoNew` 假绿**：已由静态门禁 `check:jiangyi-gather-chain`（2026-12-16 创建并接入 `check:audit-gates`）证明 `services/` 零调用点、登记册保持 absent、`gather-finish-notify` 不得悬空。
-- **将邑真机联调暂不可测（2026-12-16 实测）**：测试服务器唯一实体将邑测试机 `EG858564255060`（identifier `CQYB10720`）`last_ws_online_at=2026-12-09 18:00(+08)`，当前 `OFFLINE` 且被「离线超时自动停售」锁定；服务器侧配置齐全（prod profile、`JIANGYI_PUBLIC_BASE_URL=https://cabinet.easygovm.com`、domainConfig 自钉 pinned、JWT secret 已配、`auth_enabled=t`），`jiangyi:day1-check` 3 条路由门全过（domainConfig 200 / catch-all 401 / WS 401）。**远端无法给物理柜上电**，真机/厂商配合项（D1-04、D2、D3、D6 真机、D7 真机、D8 厂商向）暂记 **BLOCKED（暂时不能测试）**；可自测部分用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` 覆盖，待真机恢复在线后再补测。
+- **将邑真机当前离线（用户说明：测试时再开机）**：测试服务器唯一实体将邑测试机 `EG858564255060`（identifier `CQYB10720`）`last_ws_online_at=2026-12-09 18:00(+08)`，当前 `OFFLINE` 且被「离线超时自动停售」锁定；服务器侧配置齐全（prod profile、`JIANGYI_PUBLIC_BASE_URL=https://cabinet.easygovm.com`、domainConfig 自钉 pinned、JWT secret 已配、`auth_enabled=t`），`jiangyi:day1-check` 3 条路由门全过（domainConfig 200 / catch-all 401 / WS 401）。**2026-12-16 用户确认：设备是测试前关闭、测试时会开机**，因此真机/厂商配合项（D1-04、D2、D3、D6 真机、D7 真机、D8 厂商向）在真机开机窗口内补测；写路径/并发/压测仍优先用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` 覆盖。
 - **MA-655（P1，2026-12-16 P0 三连验证实测发现，open）**：多实例 trade-service（当前 2 实例）+ `SystemConfigService` 本地 30s 配置缓存，写接口只失效本实例；改配置/回滚后窗口期内另一实例返回旧值（实测 `consumer.coupon_entry.enabled` 回滚后 6 次公开配置读回 `true,false,true,false,true,false`，35s 后才全回 `false`）。已登记 `docs/module-audit/ISSUES.md`，**处置建议：列为放行前修复项，改为写后跨实例失效（Redis 发布/订阅或共享缓存/版本号）并补回归测试与门禁判据**；修复部署前按阻塞项处理。
 - **`DemoDataBootstrap`**：测试环境若 mock=true，启动会写回演示数据；清理前先关 mock 或把重启复核纳入清理。（当前服务器 `AICABINET_MOCK_ENABLED=false`）
 - **XXL-JOB 调度库单点**：`infra/docker-compose.xxljob.yml` 用独立 `mysql:8.0` 存调度数据，资金任务全依赖；宿主重启后必须验证调度中心回来（见 §3 R15）。

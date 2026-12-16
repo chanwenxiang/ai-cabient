@@ -3,7 +3,8 @@
     "generatedAt": "2026-12-16T03:44:06.417Z",
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
-    "totalScenes": 121
+    "totalScenes": 121,
+    "statusUpdatedAt": "2026-12-16T04:52:02.035Z"
   },
   "scenes": [
     {
@@ -11,9 +12,17 @@
       "title": "新建部门/角色/操作员，分配权限与数据范围",
       "section": "A0 平台组织与权限",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A0/01-setup.json",
+        "output/testing/2026-12-16-W1-A0/02-permission-nav-probes.json",
+        "output/testing/2026-12-16-W1-A0/A0-01-admin-operators.png",
+        "output/testing/2026-12-16-W1-A0/A0-01-admin-roles.png",
+        "output/testing/2026-12-16-W1-A0/A0-01-admin-departments.png",
+        "output/testing/2026-12-16-W1-A0/A0-01-a0op-dashboard.png",
+        "output/testing/2026-12-16-W1-A0/A0-01-a0op-skus.png"
+      ],
+      "crossEnd": "API: 创建部门5/角色14/账号100000013并授5项权限+商户范围203734920585；新账号登录 /rbac/me 权限仅5项授权码，/skus=200，/orders、/rbac/operators、/system-configs、/finance/stats、/suppliers 均403；UI: 侧栏仅显示概览(运营工作台/运营大屏)+设备商品(商品管理/识别入驻/将邑商品)；超管后台运营账号/角色/部门页可见新记录",
       "issueRef": null,
       "reason": null
     },
@@ -22,20 +31,30 @@
       "title": "采购/财务/线长/补货员角色分配",
       "section": "A0 平台组织与权限",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A0/02-permission-nav-probes.json",
+        "output/testing/2026-12-16-W1-A0/A0-01-admin-operators.png",
+        "output/testing/2026-12-16-W1-A0/A0-02-buyer-procurement.png",
+        "output/testing/2026-12-16-W1-A0/A0-02-finance-finance.png"
+      ],
       "crossEnd": "",
       "issueRef": null,
-      "reason": null
+      "reason": "部分完成：采购(19900000002,10项权限)与财务(19900000003,45项权限)后台登录/菜单/越权已实测（采购 /suppliers=200、/orders=403；财务 /finance/stats=200、/orders=403；UI 侧栏与对应页面见截图）；线长/补货员为商户小程序侧角色（100000008=merchant_store_manager+merchant_replenisher），缺小程序登录凭据与自动化环境，待补测后判定"
     },
     {
       "id": "A0-03",
       "title": "错误角色访问受限页",
       "section": "A0 平台组织与权限",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A0/02-permission-nav-probes.json",
+        "output/testing/2026-12-16-W1-A0/A0-03-a0op-forbidden-operators.png",
+        "output/testing/2026-12-16-W1-A0/A0-03-buyer-forbidden-orders.png",
+        "output/testing/2026-12-16-W1-A0/A0-03-finance-forbidden-orders.png"
+      ],
+      "crossEnd": "API 越权探测全部 403 且不泄漏数据：/orders、/rbac/operators、/system-configs 对 a0op/buyer/finance 三账号均 403；/finance/stats 对 a0op/buyer 403、finance 200；/suppliers 对 a0op 403、buyer/finance 200；UI 三账号直链越权均跳 forbidden 页且侧栏不显示无权菜单",
       "issueRef": null,
       "reason": null
     },
