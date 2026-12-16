@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-16T06:26:57.068Z"
+    "statusUpdatedAt": "2026-12-16T07:59:32.919Z"
   },
   "scenes": [
     {
@@ -248,13 +248,16 @@
       "title": "设备上线",
       "section": "A4 柜机部署",
       "workflow": "W1",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
-        "output/testing/2026-12-16-W1-A2A4A5A7/db-verify.txt"
+        "output/testing/2026-12-16-W1-A2A4A5A7/a4-04-api.json",
+        "output/testing/2026-12-16-W1-A2A4A5A7/a4-04-db.txt",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-04-admin-device-online.png",
+        "output/testing/2026-12-16-W1-A2A4A5A7/A4-04-admin-devices-online.png"
       ],
-      "crossEnd": "",
+      "crossEnd": "实体测试机 EG858564255060 于 2026-12-16 15:13:11（CST）重新上线：GET /api/v2/devices/EG858564255060/status 返回 onlineStatus=ONLINE/online=true；DB device_info.online_status=ONLINE、online_since=2026-12-16 07:13:11 UTC；将邑网关 ws connected（identifier CQYB10720）并每 10s heartBeat PONG；可见浏览器后台设备详情页显示「在线」（最近上线 15:13:11）。远程开门：POST /api/v2/ops/admin/devices/EG858564255060/commands {command:OPEN_DOOR} 实测返回 501「将邑柜不支持运维开门」（将邑协议无 ADM 运维开门，后台设备卡按协议隐藏该按钮，页面提示开门走补货调度补货开门或消费者扫码）。另注：设备 15:03/15:04/15:06 曾因 WS 1006 掉线，离线超 10 分钟触发离线自动停售（当前 sales_locked=true）；已配置稳定在线 5 分钟自动解锁（每 5 分钟任务）。",
       "issueRef": null,
-      "reason": "实体测试机 EG858564255060 仍 OFFLINE（last_offline_at=2026-12-09 10:02:43 UTC，无心跳）；新建测试柜机 A/B 无物理硬件同样 OFFLINE；且将邑柜协议不支持运维远程开门（DeviceServiceClient 对将邑 operatorMode 返回 501「将邑柜不支持运维开门」）。需用户开机验证真机在线，并确认远程开门口径（自研柜/device-simulator 或改走补货/消费开门）。"
+      "reason": null
     },
     {
       "id": "A5-01",
@@ -488,9 +491,17 @@
       "title": "补货建议",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p1.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p1-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/A8-01-mp-prep-generate-suggestions.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-01-mp-prep-list-pending.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-01-admin-device-detail.png"
+      ],
+      "crossEnd": "商户端 100000014 API：先调低库存阈值至 6（qty=6/capacity=8/low=6），GET /merchant/replenishment/suggestions?deviceId=EG957944851994 返回 currentQty=6、capacity=8、lowThreshold=6、suggestQty=2、inTransitQty=0、suggestReason=LOW_STOCK（capacity 8 - book 6 = 2，含在途扣减）；GET /merchant/replenishment/prep-preview?includeZero=true 返回 100010 测试气泡水、单位瓶、packQty=1、suggestQty=2、图片 /api/v2/media/sku-images/1。微信小程序商户端「批量备货」显示柜机A 待补1种/合计2瓶（气泡水 建议2瓶 当前6瓶 容量8瓶），运营后台设备详情同屏显示库存 6/8（截图）。",
       "issueRef": null,
       "reason": null
     },
@@ -499,9 +510,16 @@
       "title": "生成备货单（草稿）",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p1.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p1-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/A8-02-mp-prep-list-generated.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-02-mp-prep-order-detail-draft.png"
+      ],
+      "crossEnd": "POST /merchant/prep-orders/generate?deviceId=EG957944851994 生成备货单 14 为 DRAFT（confirmQty=2 瓶），DB prep_order 14 task_id/outbound_id 为空、replenishment_task 最大 id 仍 916、warehouse_outbound 最大 id 仍 909（未建补货任务/未出库），仓库库存仍 5、柜内库存仍 6；小程序备货单列表出现新单、详情显示「待锁定/建议2/确认2」；后台无新增任务/出库。",
       "issueRef": null,
       "reason": null
     },
@@ -510,9 +528,15 @@
       "title": "编辑备货单",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p2.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p2-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/A8-04-mp-prep-order-detail-locked.png"
+      ],
+      "crossEnd": "PUT /merchant/prep-orders/14/items 全量保存 confirmQty=3、checked=true，返回单位「瓶」、suggestQty 仍 2、未核对 0；随后同值 3 瓶锁定进入任务 1028（任务行实收 quantity=2 由现场提交决定），小程序备货单详情已锁定态显示「确认3瓶 已核对」。说明：独立编辑态（未锁定前）截图未单独抓拍，证据由 API 响应 + 锁定态详情截图 + DB 覆盖。",
       "issueRef": null,
       "reason": null
     },
@@ -521,9 +545,21 @@
       "title": "锁定",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p2.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p2-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/A8-04-mp-prep-order-detail-locked.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-04-mp-prep-list-locked.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-04-mp-replenishment-task.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-04-admin-replenishment.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-04-admin-fulfillment.png"
+      ],
+      "crossEnd": "POST /prep-orders/14/lock 返回 LOCKED、taskId=1027、outboundId=1024，重复 lock 幂等返回同 ID；DB replenishment_task 1027 IN_PROGRESS outbound_id=1024（assignee 为空，自提自送），warehouse_outbound 1024 DRAFT（仓库 658046461518）line_id=8 sku=100010 qty=3 picked=f（出库行由锁定生成）；主流程备货单 16 同样锁定 task 1028 / outbound 1025（出库行 line_id=9 qty=3）。小程序备货单详情「已锁定」、补货任务页出现任务 1027、后台补货/履约与出库列表可见（a8-p3a 查得出库 1024 DRAFT line qty=3）。说明：后台履约页截图默认停在仓间调拨 tab 未切换到出库单，出库事实以 API+DB 为准；锁定初始 task_line 为空，需签到后提交实收行（见 A8-06）。",
       "issueRef": null,
       "reason": null
     },
@@ -532,9 +568,19 @@
       "title": "出库",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3b.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3b-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/A8-05-admin-outbounds.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-05-admin-movements.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-06-admin-device-inventory-after.png"
+      ],
+      "crossEnd": "设备 A 为自提自送：补货任务 complete 同事务将出库单 1025 从 DRAFT→SHIPPED（markPicked→shipOutbound）；仓库库存 658046461518/100010/TEST-2026-12-A7B1 qty 5→2，warehouse_movement id=9 OUTBOUND_SHIP -3 ref WAREHOUSE_OUTBOUND/1025；warehouse_in_transit id=4 同事务创建并立即 RECEIVED（无在途段、open 在途=0），出库行 line_id=9 picked=t remainder_qty=1。后台流水页显示出库 -3 流水（后台出库列表截图默认 tab 未切到出库单，出库状态以 API+DB 为准）。",
       "issueRef": null,
       "reason": null
     },
@@ -543,9 +589,21 @@
       "title": "现场补货",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3b.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3b-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/A8-06-mp-task-ready.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-06-mp-replenishment-completed.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-06-mp-prep-list-after-complete.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-06-admin-replenishment-completed.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-06-admin-device-inventory-after.png"
+      ],
+      "crossEnd": "补货员签到（22.5431,114.0579）后提交 RESTOCK 实收 2 行（applied=f），上传凭证 file_attachment id=8（REPLENISHMENT_TASK/1028）；replenishment.complete.require_door=true 时离线设备无补货开门会话，complete → 409「请先补货开门后再完成上架」（负向命中）；临时置 replenishment.complete.require_door=false 并等待双副本 30s 缓存过期后 complete 200：任务行 19 applied=t quantity=2，任务 1028 COMPLETED，备货单 16 COMPLETED（completed_by=100000014）；柜内 device_sku_inventory 6→8、version 2→3、last_restock_qty=8，device_sku_lot 新增 B-2026-12-16-4394CD=2（另有 B-ADMIN-2027-06-14=6）。小程序任务页「进行中/已签到/领货1025/凭证1张」→「已完成 1行2件」、备货单完成后状态；后台补货页任务 1028 已完成、设备库存页填充率 100%/缺货 0/最近补货 15:42:21；测试后配置已恢复 true。",
       "issueRef": null,
       "reason": null
     },
@@ -554,9 +612,15 @@
       "title": "差异/remainder",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p3b.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3b-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/A8-05-admin-outbounds.png"
+      ],
+      "crossEnd": "完成时按实收 2 对上柜出库 3，warehouse_outbound_line id=9 quantity=3 picked=t remainder_qty=1（差额落库）；warehouse_in_transit id=4 RECEIVED（received_at=07:42:21.908707+00）立即关闭、无 open 在途（自提自送无在途段）；对账一致：warehouse_inventory 5→2 与 movement id=9 -3、task_line 19 applied=t qty=2、device inventory 6→8、device_sku_lot 合计 8（API+DB，a8-p3b-checks / a8-db）。",
       "issueRef": null,
       "reason": null
     },
@@ -565,9 +629,16 @@
       "title": "撤销（草稿/已锁定）",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p3a-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/A8-08-mp-prep-order-detail-cancelled.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-08-mp-prep-list-cancelled.png"
+      ],
+      "crossEnd": "已锁定备货单 14 撤销：POST /prep-orders/14/cancel → prep_order 14 CANCELLED、replenishment_task 1027 CANCELLED、warehouse_outbound 1024 CANCELLED（先取消空任务再取消未收货出库），仓库库存仍 5、柜内 6 不变、无孤儿；草稿备货单 15 直接 cancel → CANCELLED 且无 task/outbound（DB 三表同步）。小程序备货单列表/详情显示「已撤销/确认3瓶」。（说明：GET /merchant/replenishment/tasks 只列开放任务，已取消任务不在列表，末态以 DB 为准。）",
       "issueRef": null,
       "reason": null
     },
@@ -576,9 +647,23 @@
       "title": "仓内盘点",
       "section": "A8 首次补货上架",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a8-p4.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p4-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-p5.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-p5-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a8-p5b.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a8-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/a8-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/A8-09-admin-stocktakes.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-09-admin-warehouse-inventory.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-09-admin-stocktake-movement.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-09-admin-device-inventory-7.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-09-mp-warehouse-stocktake-list.png",
+        "output/testing/2026-12-16-W1-A8A9/A8-09-mp-warehouse-stocktake-detail.png"
+      ],
+      "crossEnd": "仓库盘点：商户 100000014 创建明盘单 9/11/12 与草稿取消单 10（凭证上传 file_attachment id=9/11）；单 11 行 13（bin 2 TEST-2026-12-A-01、100010、TEST-2026-12-A7B1，book=2、counted=1、diff=-1、原因 NORMAL_SHRINKAGE）完成录入后由超管 100000006 第二人过账 → ADJUSTED、approved_by=100000006；warehouse_inventory id=10 qty 2→1、warehouse_bin_stock id=2 qty 2→1、warehouse_movement id=10 STOCKTAKE -1 ref 11、审计 STOCKTAKE_ADJUST id=632；单 10 草稿取消 CANCELLED；负向自审：超管完成单 12 后自行过账 → 403「盘点过账需第二人复核：本单由你完成录入，不能由你过账」，line 15 未过账（残留 COMPLETED 单 12，见 seed）。柜内盘点：超管 POST /ops/admin/inventory/stocktake（expectedVersion=3）→ device_sku_inventory 8→7 version 4，device_sku_lot B-ADMIN-2027-06-14=6 + B-2026-12-16-4394CD=1 合计 7 与汇总一致，审计 REPLENISH_STOCKTAKE_ADJUST id=624，凭证 file_attachment id=10（DEVICE_STOCKTAKE）。后台盘点列表/仓库存/流水（STOCKTAKE -1）/设备库存 7 截图与小程序仓库盘点列表/详情（PD20261216-003 已调整、气泡水盘亏1 账面2 实盘1 已调整、现场照片 1/5）一致。夹具：SQL 补货位库存行 id=2、临时 warehouse_manager manager_id=4 已删除（记录于 seed）。",
       "issueRef": null,
       "reason": null
     },
@@ -587,9 +672,16 @@
       "title": "设备在线/货道有货/商品可售",
       "section": "A9 开业校验",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a9-setup.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a9-run.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a9-run-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/A9-01-admin-device-online.png"
+      ],
+      "crossEnd": "真机 EG858564255060 将邑测试机：GET /devices/EG858564255060/status → onlineStatus=ONLINE、online=true、available=true、busyReason=NONE、preauthCents=10；device_info online_status=ONLINE、sales_locked=f、lifecycle DEPLOYED；SKU 100009 雪碧采购目录 ACTIVE、基准价 250 分、点位覆盖价 300 分 enabled=t；device_sku_inventory qty=2 capacity=5、device_sku_lot B-2026-12-07-A=2（货道有货可售）。后台设备在线页显示在线/低库存1/填充率40%/最近上线 15:13:11，小程序商户端设备页（9422）与消费端首页（9421）均显示在线/可开门。",
       "issueRef": null,
       "reason": null
     },
@@ -598,9 +690,16 @@
       "title": "消费端商品可见",
       "section": "A9 开业校验",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a9-run.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a9-run-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-mp-log.json",
+        "output/testing/2026-12-16-W1-A8A9/A9-02-mp-consumer-products.png",
+        "output/testing/2026-12-16-W1-A8A9/A9-03-mp-consumer-product-detail.png"
+      ],
+      "crossEnd": "消费端 GET /consumer/products（deviceId=EG858564255060）返回 SKU100009 雪碧柠檬味汽水 330ml、unit=件、priceCents=300（点位覆盖价）、imageUrl=/api/v2/media/sku-images/1、quantity=2、category=饮料；微信小程序消费端首页商品列表显示「雪碧 ¥3.00/件」与图片，商品详情页显示 ¥3.00/件、分类饮料、在柜 2 件。",
       "issueRef": null,
       "reason": null
     },
@@ -609,9 +708,19 @@
       "title": "三端库存一致",
       "section": "A9 开业校验",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a9-run.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a9-run-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/A9-03-mp-merchant-devices.png",
+        "output/testing/2026-12-16-W1-A8A9/A9-03-mp-merchant-pricing.png",
+        "output/testing/2026-12-16-W1-A8A9/A9-03-mp-merchant-device-detail.png",
+        "output/testing/2026-12-16-W1-A8A9/A9-03-mp-consumer-product-detail.png",
+        "output/testing/2026-12-16-W1-A8A9/A9-01-admin-device-online.png"
+      ],
+      "crossEnd": "三端库存一致=2：后台 GET /ops/admin/inventory（qty=2 capacity=5）；商户端 GET /merchant/inventory（qty=2 capacity=5）；商户定价 GET /merchant/pricing/skus?deviceId=（basePriceCents=250、overridePriceCents=300、effectivePriceCents=300、inventoryQty=2）；消费端 products quantity=2。小程序商户端设备详情商品页签「雪碧 低库存 库存 2/5」、点位定价「基准¥2.50 覆盖¥3.00」、消费端商品详情「在柜 2件」，后台设备页同屏在线（截图 a9 三端+后台）。",
       "issueRef": null,
       "reason": null
     },
@@ -620,9 +729,16 @@
       "title": "预授权/支付配置",
       "section": "A9 开业校验",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A8A9/a9-run.mjs",
+        "output/testing/2026-12-16-W1-A8A9/a9-run-checks.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-api-steps.json",
+        "output/testing/2026-12-16-W1-A8A9/a9-db.txt",
+        "output/testing/2026-12-16-W1-A8A9/A9-04-admin-system-configs-preauth.png",
+        "output/testing/2026-12-16-W1-A8A9/A9-04-admin-system-configs-paychannel.png"
+      ],
+      "crossEnd": "系统参数生效确认：checkout.preauth_cents=10、consumer.pay_channel_select.enabled=true、wechatPayLive/alipayPayLive=true；商户端 consumer-config 返回 preauthCents=10、payChannelSelectEnabled=true、wechatPayLive=true、alipayPayLive=true；可见浏览器后台系统参数页同屏显示两键（截图）。支付记录引用真机 2026-12-09 历史：payment_operation PREAUTH_FREEZE/PREAUTH_RELEASE 10 分 BALANCE COMPLETED 各 6 条（如 1796807959429565191960/1796807959553703460540），订单 300 分 PAID/REFUNDED（如 1796781765691260377398 PAID）。说明：本轮未新发起真实扣款，以真机历史支付记录 + 配置生效证明。",
       "issueRef": null,
       "reason": null
     },

@@ -89,11 +89,16 @@
 --    INSERT INTO user_account (user_id, balance_cents, frozen_cents) VALUES (100000017, 0, 0);
 --    （密码哈希沿用测试账号统一密码 Test@123456，仅交付沟通告知，不写入仓库）
 --
--- 3) A4-04 阻塞说明：
---    - 实体测试机 EG858564255060 仍为 OFFLINE（last_offline_at=2026-12-09 10:02:43 UTC，无 last_heartbeat_at）；
---      新建测试柜机 A/B 无物理硬件同样 OFFLINE。
---    - DeviceServiceClient 对将邑绑定柜的运维远程开门（operatorMode=true）返回 501「将邑柜不支持运维开门」。
---    - 因此 A4-04 本轮记 BLOCKED：需用户开机验证真机在线，并确认远程开门口径（自研柜/模拟器或补货/消费开门链路）。
+-- 3) A4-04 设备上线补测（用户开机后）：
+--    - 2026-12-16 15:13:11 CST 实体测试机 EG858564255060 重新上线：
+--      GET /api/v2/devices/EG858564255060/status → onlineStatus=ONLINE；DB device_info.online_status=ONLINE，
+--      online_since=2026-12-16 07:13:11 UTC；将邑网关 ws connected + 每 10s heartBeat PONG；
+--      可见浏览器后台设备详情显示「在线」（证据 A4-04-admin-device-online.png / a4-04-api.json / a4-04-db.txt）。
+--    - 远程开门：POST /api/v2/ops/admin/devices/EG858564255060/commands {command:OPEN_DOOR} 返回 501
+--      「将邑柜不支持运维开门」（将邑协议无 ADM 运维开门；后台设备卡按协议隐藏该按钮，提示走补货开门/消费者扫码）。
+--    - 设备 15:03–15:06 曾两次 WS 1006 异常掉线，离线超 10 分钟触发离线自动停售（sales_locked=true）；
+--      受 token 限频（同 SN 每 10 分钟 2 次）影响，掉线后约 10 分钟才能重领 token 重连；
+--      稳定在线 5 分钟后由 device-auto-unlock 每 5 分钟任务自动解锁（配置 auto_unlock_enabled=true/5 分钟）。
 --
 -- 4) 清理 SQL（测试收尾时按 FK 顺序执行；含审计/审批引用时优先停用而非硬删）：
 --    DELETE FROM supplier_payment WHERE payable_id = 3;

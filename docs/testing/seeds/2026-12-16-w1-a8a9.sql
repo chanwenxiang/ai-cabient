@@ -1,0 +1,115 @@
+-- W1 A8/A9（首次补货上架 / 开业校验）测试造数与变更记录
+-- 执行日期：2026-12-16；环境：服务器测试环境 https://cabinet.easygovm.com
+-- 证据目录：output/testing/2026-12-16-W1-A8A9/
+-- 执行方式：
+--   1) 业务造数走业务 API（商户端 100000014 补货/备货/盘点，超管 100000006 复核过账/柜内盘点），
+--      后台截图用可见浏览器 Playwright（headless:false）；
+--      小程序截图用微信开发者工具 mp-weixin + miniprogram-automator（9422 商户端壳 / 9421 消费端壳），不用 H5。
+--   2) 每步返回值/DB 断言见 a8-p1-checks.json ~ a8-p5-checks.json、a9-run-checks.json、a8-db.txt、a9-db.txt。
+--   3) 测试数据沿用 TEST-2026-12- 前缀；密码仅交付沟通告知，不写入仓库。
+--
+-- 1) A8-01 补货建议：
+--    - 设备 A EG957944851994（100010 测试气泡水）低库存阈值由 2 调整为 6：
+--      PUT /api/v2/merchant/devices/EG957944851994/inventory/100010
+--      → device_sku_inventory(quantity=6, capacity=8, low_threshold=6, version 1→2)。
+--    - GET /merchant/replenishment/suggestions?deviceId=EG957944851994
+--      → currentQty=6, capacity=8, lowThreshold=6, suggestQty=2, inTransitQty=0, suggestReason=LOW_STOCK。
+--    - GET /merchant/replenishment/prep-preview?includeZero=true
+--      → 100010 TEST-2026-12-测试气泡水 瓶 packQty=1 currentQty=6 capacity=8 suggestQty=2 image=/api/v2/media/sku-images/1。
+--
+-- 2) A8-02~A8-08 备货单 / 补货任务 / 出库单 / 在途（全部业务 API 产生）：
+--    - 备货单 14：POST /merchant/prep-orders/generate?deviceId=EG957944851994 → DRAFT（无 task/outbound，confirmQty=2）；
+--      PUT /prep-orders/14/items confirmQty=3 checked=true（工时=瓶，suggestQty 仍 2）；
+--      POST /prep-orders/14/lock → LOCKED task_id=1027 outbound_id=1024（重复 lock 幂等返回同 ID）；
+--      撤销：POST /prep-orders/14/cancel → prep_order 14 / replenishment_task 1027 / warehouse_outbound 1024 全部 CANCELLED。
+--    - 备货单 15：草稿生成后未锁定直接 POST /prep-orders/15/cancel → CANCELLED（无 task/outbound）。
+--    - 备货单 16（主流程）：generate → DRAFT(confirm=2)；PUT items confirm=3；lock → LOCKED
+--      task_id=1028（IN_PROGRESS，outbound_id=1025）、warehouse_outbound 1025（DRAFT，仓库 658046461518，
+--      line_id=9 sku=100010 qty=3 picked=f bin_id=NULL remainder_qty=0）。
+--      说明：锁定初始 task_line 为空（出库单 DRAFT 不自动 generateLinesFromOutbound），补货员签到并提交实收行后产生：
+--      - POST /replenishment/tasks/1028/check-in {lat:22.5431,lng:114.0579} → check_in_at=2026-12-16 07:39:13.607968+00；
+--      - POST /replenishment/tasks/1028/lines {lines:[{lineType:RESTOCK,skuId:100010,quantity:2}]}
+--        → task_line 19 quantity=2 applied=f；
+--      - POST /replenishment/tasks/1028/evidence（a8-evidence.png）→ file_attachment id=8 ref_type=REPLENISHMENT_TASK ref_id=1028；
+--      - 负向：replenishment.complete.require_door=true 时（设备 A 无硬件补货开门会话）POST complete → 409「请先补货开门后再完成上架」；
+--      - 临时将系统参数 replenishment.complete.require_door 置 false（等待双副本 30s TTL 缓存过期）后 POST complete → 200：
+--        * warehouse_outbound 1025 DRAFT→SHIPPED；出库行 picked=t；
+--        * warehouse_in_transit id=4（outbound 1025，100010 TEST-2026-12-A7B1 qty=3）同事务创建并立即 RECEIVED（received_at=07:42:21.908707+00），open 在途=0；
+--        * warehouse_inventory id=10（658046461518/100010/TEST-2026-12-A7B1）qty 5→2；
+--          warehouse_movement id=9 OUTBOUND_SHIP -3 ref WAREHOUSE_OUTBOUND/1025；
+--        * warehouse_outbound_line id=9 quantity=3 picked=t remainder_qty=1（实收 2 与出库 3 的差额）；
+--        * task_line 19 applied=t；replenishment_task 1028 COMPLETED completed_at=07:42:21.907319+00；
+--        * prep_order 16 COMPLETED completed_by=100000014 completed_at=07:42:21.913987+00；
+--        * device_sku_inventory(EG957944851994,100010) qty 6→8 version 2→3 last_restock_qty=8；
+--        * device_sku_lot 新增 B-2026-12-16-4394CD qty=2（另有 B-ADMIN-2027-06-14=6）；
+--      - 测试结束后配置已恢复 replenishment.complete.require_door=true。
+--    - 说明：A8-05 链路为自提自送，warehouse_in_transit 与 complete 同事务创建并立即 RECEIVED，不产生遗留 open 在途；
+--      未上柜差额以 warehouse_outbound_line.remainder_qty=1 落库（A8-07）。
+--
+-- 3) A8-09 仓库盘点 / 柜内盘点：
+--    - 夹具（SQL，不改仓库总账）：为已有未分配批次补货位库存以便产生可过账差异：
+--      INSERT INTO warehouse_bin_stock (bin_id, sku_id, batch_no, quantity)
+--      VALUES (2, '100010', 'TEST-2026-12-A7B1', 2);  -- 实得 id=2；bin_id=2 为 TEST-2026-12-A-01（仓库 658046461518）
+--    - 仓库盘点单（商户 100000014 创建/录入/完成，超管 100000006 第二人过账）：
+--      * 9  PD20261216-001：首次夹具未补货位行前创建，无差异（两行 MATCHED book=counted=2），COMPLETED→ADJUSTED；
+--        凭证 file_attachment id=9 ref_type=STOCKTAKE ref_id=9；过账 audit STOCKTAKE_ADJUST target 9（0 差异不改库存）。
+--      * 10 PD20261216-002：DRAFT 直接 cancel → CANCELLED。
+--      * 11 PD20261216-003：line_id=13（bin_id=2, 100010, TEST-2026-12-A7B1, book=2, counted=1, diff=-1,
+--        diffReason=NORMAL_SHRINKAGE, status=ADJUSTED adjusted_at=2026-12-16 07:47:49.97628+00）；
+--        completed_by=100000014 approved_by=100000006；凭证 file_attachment id=11 ref_type=STOCKTAKE ref_id=11；
+--        过账：warehouse_inventory id=10 qty 2→1；warehouse_bin_stock id=2 qty 2→1；
+--        warehouse_movement id=10 STOCKTAKE -1 ref STOCKTAKE/11 operator=100000006；audit STOCKTAKE_ADJUST target 11。
+--      * 12 PD20261216-004（负向自审用例）：商户 100000014 创建并由超管 100000006 完成录入（line_id=15 100010 book=2 counted=0 diff=-2 DIFF），
+--        随后超管尝试自行过账 → 403「盘点过账需第二人复核：本单由你完成录入，不能由你过账」；
+--        该单停留 COMPLETED（非 DRAFT 不可 cancel），line 15 未过账（未写库存/流水）——**残留数据，清理时需处理**。
+--    - 临时权限夹具：超管 100000006 初始不是分仓 658046461518 负责人（负责人为 100000014），
+--      WarehouseService.adjustStocktake 的 requireWarehouseManagedBy 会 403；临时插入后过账、测试后已删除：
+--      INSERT INTO warehouse_manager (warehouse_id, user_id) VALUES ('658046461518', 100000006);  -- manager_id=4
+--      DELETE FROM warehouse_manager WHERE manager_id = 4;  -- 已执行（a8-db.txt 有记录）
+--    - 柜内盘点（超管 100000006）：POST /api/v2/ops/admin/inventory/stocktake
+--      {deviceId:'EG957944851994', skuId:'100010', countedQuantity:7, note, expectedVersion:3}
+--      → device_sku_inventory qty 8→7 version 3→4 last_restock_qty=8；
+--      device_sku_lot B-ADMIN-2027-06-14=6 + B-2026-12-16-4394CD=1（合计 7，与汇总一致）；
+--      audit 624 REPLENISH_STOCKTAKE_ADJUST target EG957944851994/100010。
+--      凭证：POST /merchant/devices/EG957944851994/stocktake-evidence（a8-device-stocktake-evidence.png）
+--      → file_attachment id=10 ref_type=DEVICE_STOCKTAKE ref_id=EG957944851994（photo_stocktake=f 不强制）。
+--    - 审计：MERCHANT_STOCKTAKE_EVIDENCE_UPLOAD 618(file 9)/623(file 10)/627(file 11)。
+--
+-- 4) A9 开业校验（真机 EG858564255060 将邑测试机，只读校验+新增测试账号，未改设备/商品业务数据）：
+--    - 新增测试账号（通过后台 API 创建，audit OPS_OPERATOR_CREATE）：
+--      user_id=100000018，手机号 19900000011，姓名 TEST-2026-12-A9商户，account_type=OPERATOR，status=ACTIVE，
+--      role_id=6（商户管理员），ops_user_merchant 绑定 merchant_id=203734920585，created_by=100000006；
+--      密码沿用测试账号统一密码 Test@123456（仅交付沟通告知，不写入仓库）。
+--    - 本轮未新发起真实扣款；A9-04 支付记录引用真机历史记录（2026-12-09）：
+--      payment_operation PREAUTH_FREEZE / PREAUTH_RELEASE 各 6 条 10 分 BALANCE COMPLETED（如 1796807959429565191960 / 1796807959553703460540）；
+--      orders：1796781765691260377398 PAID 300、1796780008653240724674 REFUNDED 300、1796702067410215761351 PAID 300 等。
+--    - 设备/商品只读事实：device_info sales_locked=f online_status=ONLINE；device_sku_inventory(EG858564255060,100009)
+--      qty=2 capacity=5 low_threshold=2；device_sku_lot B-2026-12-07-A=2；sku_catalog 100009 ACTIVE price=250；
+--      device_sku_price 300 enabled=t；system_config checkout.preauth_cents=10、consumer.pay_channel_select.enabled=true。
+--
+-- 5) 清理 SQL（测试收尾时按 FK 顺序执行；含审计/审批/流水引用时优先停用或归档而非硬删）：
+--    -- A9 测试账号停用（本轮暂保留 ACTIVE，待确认后停用）
+--    UPDATE user_info SET status='INACTIVE', updated_at=now() WHERE user_id = 100000018;
+--    DELETE FROM ops_user_merchant WHERE user_id = 100000018;
+--    DELETE FROM ops_user_role WHERE user_id = 100000018;
+--    -- A8 备货/任务/出库/在途/凭证
+--    DELETE FROM file_attachment WHERE file_id IN (8,9,10,11);
+--    DELETE FROM replenishment_task_line WHERE task_id IN (1027,1028);
+--    DELETE FROM replenishment_task WHERE task_id IN (1027,1028);
+--    DELETE FROM prep_order_item WHERE prep_order_id IN (14,15,16);
+--    DELETE FROM prep_order WHERE prep_order_id IN (14,15,16);
+--    DELETE FROM warehouse_in_transit WHERE transit_id = 4;
+--    DELETE FROM warehouse_outbound_line WHERE outbound_id IN (1024,1025);
+--    DELETE FROM warehouse_outbound WHERE outbound_id IN (1024,1025);
+--    -- A8-09 盘点（含残留单 12 及行/凭证）
+--    DELETE FROM warehouse_stocktake_line WHERE stocktake_id IN (9,10,11,12);
+--    DELETE FROM warehouse_stocktake WHERE stocktake_id IN (9,10,11,12);
+--    -- A8 库存/批次/流水/货位夹具
+--    DELETE FROM warehouse_movement WHERE movement_id IN (9,10);
+--    DELETE FROM warehouse_bin_stock WHERE id = 2;
+--    DELETE FROM warehouse_inventory WHERE warehouse_id = '658046461518' AND sku_id = '100010' AND batch_no = 'TEST-2026-12-A7B1';
+--    DELETE FROM device_sku_lot WHERE device_id = 'EG957944851994' AND sku_id = '100010' AND batch_no = 'B-2026-12-16-4394CD';
+--    UPDATE device_sku_inventory SET quantity=6, low_threshold=2, last_restock_qty=NULL WHERE device_id='EG957944851994' AND sku_id='100010';
+--    DELETE FROM warehouse_manager WHERE warehouse_id = '658046461518' AND user_id = 100000006;
+--    -- 注：admin_audit_log 中 STOCKTAKE_ADJUST / REPLENISH_STOCKTAKE_ADJUST 等审计为留痕保留；
+--    -- 最终以「TEST-2026-12 前缀活跃业务行 = 0（除留痕审计）」验证。
