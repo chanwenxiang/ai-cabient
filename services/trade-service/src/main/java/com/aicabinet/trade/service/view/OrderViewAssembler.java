@@ -76,11 +76,18 @@ public class OrderViewAssembler {
         String tradeNo = (payTradeNo != null && !payTradeNo.isBlank())
                 ? payTradeNo
                 : blankToNull(order.getPayTradeNo());
-        Map<String, String> images = preloadedImages != null
-                ? preloadedImages
-                : loadSkuImages(safeLines);
+        Map<String, String> images;
+        Map<String, String> units;
+        if (preloadedImages != null) {
+            images = preloadedImages;
+            units = includeLines ? loadSkuUnits(safeLines) : Map.of();
+        } else {
+            images = new HashMap<>();
+            units = new HashMap<>();
+            loadSkuMeta(safeLines, images, includeLines ? units : null);
+        }
         List<OrderLineDto> lineDtos = includeLines
-                ? toLineDtos(safeLines, images, loadSkuUnits(safeLines))
+                ? toLineDtos(safeLines, images, units)
                 : null;
         return new OrderReadModel(
                 order.getOrderId(),
@@ -212,12 +219,16 @@ public class OrderViewAssembler {
     }
 
     /**
-     * 批量取商品图（sku_catalog.image_url，相对路径由前端 absoluteImageUrl 补域名）。
-     * 无 mapper（单测直接 new）或查询失败一律回空表——订单读面不能因配图缺失而失败。
+     * 批量取商品图 + 单位（sku_catalog 的 image_url / unit，一次查询同时填充）。
+     * 无 mapper（单测直接 new）或查询失败一律回空表——订单读面不能因配图/单位缺失而失败。
+     *
+     * @param units 传 null 表示本次不需要单位（列表摘要不输出明细行），只填 images
      */
-    private Map<String, String> loadSkuImages(List<CabinetOrderLine> lines) {
+    private void loadSkuMeta(List<CabinetOrderLine> lines,
+                             Map<String, String> images,
+                             Map<String, String> units) {
         if (skuCatalogMapper == null || lines == null || lines.isEmpty()) {
-            return new java.util.HashMap<>();
+            return;
         }
         List<String> ids = lines.stream()
                 .map(CabinetOrderLine::getSkuId)
@@ -227,20 +238,27 @@ public class OrderViewAssembler {
                 .distinct()
                 .toList();
         if (ids.isEmpty()) {
-            return new java.util.HashMap<>();
+            return;
         }
-        Map<String, String> images = new HashMap<>();
         try {
             for (SkuCatalog sku : skuCatalogMapper.selectBatchIds(ids)) {
-                if (sku != null && sku.getSkuId() != null && sku.getImageUrl() != null
-                        && !sku.getImageUrl().isBlank()) {
-                    images.put(sku.getSkuId().trim(), sku.getImageUrl().trim());
+                if (sku == null || sku.getSkuId() == null) {
+                    continue;
+                }
+                String id = sku.getSkuId().trim();
+                if (sku.getImageUrl() != null && !sku.getImageUrl().isBlank()) {
+                    images.put(id, sku.getImageUrl().trim());
+                }
+                if (units != null && sku.getUnit() != null && !sku.getUnit().isBlank()) {
+                    units.put(id, sku.getUnit().trim());
                 }
             }
         } catch (RuntimeException e) {
-            return new java.util.HashMap<>();
+            images.clear();
+            if (units != null) {
+                units.clear();
+            }
         }
-        return images;
     }
 
     /**

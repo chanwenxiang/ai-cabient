@@ -15,6 +15,10 @@ import {
 
 interface ProductState {
   barCode?: string;
+  /** 接口返回 JiangyiSkuJiangyiLink 实体：状态/名称/厂商ID 字段名为 jiangyi*（旧值保留兼容） */
+  jiangyiState?: string;
+  jiangyiProductId?: number | string;
+  jiangyiName?: string;
   state?: string;
   // 厂商表外状态时后端保留原始码，UI 用它显示「未知状态（原始值）」
   rawState?: string;
@@ -264,12 +268,18 @@ onMounted(async () => {
             <el-descriptions-item label="条码">{{
               state.barCode || queryBarCode
             }}</el-descriptions-item>
-            <el-descriptions-item label="名称">{{ state.name || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="名称">{{
+              state.jiangyiName || state.name || '—'
+            }}</el-descriptions-item>
             <el-descriptions-item label="厂商商品 ID">{{
-              state.productId || '—'
+              state.jiangyiProductId || state.productId || '—'
             }}</el-descriptions-item>
             <el-descriptions-item label="状态">
-              <el-tag>{{ jiangyiStateText(state.rawState || state.state) }}</el-tag>
+              <el-tag>{{
+                jiangyiStateText(state.jiangyiState || state.rawState || state.state) ||
+                state.jiangyiState ||
+                '—'
+              }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="下一步">{{
               jiangyiNextActionText(state.nextAction)

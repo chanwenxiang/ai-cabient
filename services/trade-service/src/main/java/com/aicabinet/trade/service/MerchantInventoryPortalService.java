@@ -155,6 +155,8 @@ public class MerchantInventoryPortalService {
         if (!skuIdsForCatalog.isEmpty()) {
             for (SkuCatalog sku : skuCatalogMapper.selectList(
                     com.baomidou.mybatisplus.core.toolkit.Wrappers.<SkuCatalog>lambdaQuery()
+                            // 只取判在架与补单位要的三列：全量台账最多 2000 行，避免把整张 SKU 档案拉回来
+                            .select(SkuCatalog::getSkuId, SkuCatalog::getStatus, SkuCatalog::getUnit)
                             .in(SkuCatalog::getSkuId, skuIdsForCatalog))) {
                 if (sku == null || sku.getSkuId() == null) {
                     continue;

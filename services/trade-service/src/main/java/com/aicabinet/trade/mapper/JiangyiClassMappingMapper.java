@@ -32,6 +32,16 @@ public interface JiangyiClassMappingMapper extends BaseTradeMapper<JiangyiClassM
                 .orderByAsc(JiangyiClassMapping::getClassId));
     }
 
+    /** 多设备批量映射（将邑商品搜索标「是否在模型里」用，避免逐设备 N+1 查询）。 */
+    default List<JiangyiClassMapping> listByDevices(java.util.Collection<String> deviceIds) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<JiangyiClassMapping>lambdaQuery()
+                .in(JiangyiClassMapping::getDeviceId, deviceIds)
+                .orderByAsc(JiangyiClassMapping::getClassId));
+    }
+
     /**
      * 全租户 ACTIVE 映射（商品学习库：「这个识别类别被哪几台柜子上架了」）。
      * <p>class_id ≥ 0 排除复核重算腾位用的负哨兵行——那些是已失效的挂接，不是覆盖。</p>

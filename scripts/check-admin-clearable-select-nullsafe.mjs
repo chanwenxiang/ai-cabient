@@ -52,8 +52,8 @@ export function findViolations(source) {
   while ((m = tagRe.exec(source))) {
     const tag = m[0];
     if (!/\bclearable\b/.test(tag)) continue;
-    const vm = tag.match(/\bv-model(?::[\w-]+)?\s*=\s*"([^"]+)"/);
-    if (vm) models.add(vm[1].trim());
+    const vm = tag.match(/\bv-model(?::[\w-]+)?\s*=\s*(?:"([^"]+)"|'([^']+)')/);
+    if (vm) models.add((vm[1] ?? vm[2]).trim());
   }
   const hits = [];
   const lines = source.split(/\r?\n/);
@@ -116,6 +116,11 @@ function selfTest() {
       why: '只在被测切片外出现的干扰文本不计',
       src: `<template><el-select v-model="other" clearable /></template>\n<script setup>\nconst s = field.trim();\n</script>`,
       want: 0
+    },
+    {
+      why: '单引号 v-model 的 clearable select 同样要抓',
+      src: `<template><el-select v-model='scopeFilter' clearable /></template>\n<script setup>\nscopeFilter.value.trim();\n</script>`,
+      want: 1
     }
   ];
   let bad = 0;

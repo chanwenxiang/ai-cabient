@@ -379,7 +379,7 @@ class SkuJiangyiLinkServiceTest {
         JiangyiClassMapping parked = new JiangyiClassMapping();
         parked.setClassId(-7);
         parked.setTextName("kkkl_parked_textname");
-        when(mappingMapper.listByDevice("EG1")).thenReturn(List.of(inModel, parked));
+        when(mappingMapper.listByDevices(List.of("EG1"))).thenReturn(List.of(inModel, parked));
 
         SkuJiangyiLinkService.StdSkuSearchResult result =
                 service().searchJiangyiProducts("可乐", null, null, false);

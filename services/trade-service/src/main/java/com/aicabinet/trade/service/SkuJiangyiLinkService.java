@@ -148,7 +148,7 @@ public class SkuJiangyiLinkService {
         List<String> bound = linkMapper.listBoundProductIds(
                 skus.stream().map(s -> String.valueOf(s.id())).toList());
         Set<String> boundSet = new HashSet<>(bound);
-        Set<String> modelTextNames = boundDeviceModelTextNames();
+        Set<String> modelTextNames = skus.isEmpty() ? Set.of() : boundDeviceModelTextNames();
         List<Ranked> ranked = skus.stream()
                 .map(s -> new Ranked(s, evaluate(s, sku), boundSet.contains(String.valueOf(s.id()))))
                 .sorted(RESULT_ORDER)
@@ -168,16 +168,22 @@ public class SkuJiangyiLinkService {
      * 不另写一套宽松匹配，否则会出现「列表显示在模型里、点挂接却挂不上」。</p>
      */
     private Set<String> boundDeviceModelTextNames() {
+        List<String> deviceIds = deviceMapper.listBound().stream()
+                .map(JiangyiDevice::getDeviceId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (deviceIds.isEmpty()) {
+            return new HashSet<>();
+        }
         Set<String> names = new HashSet<>();
-        for (JiangyiDevice device : deviceMapper.listBound()) {
-            for (JiangyiClassMapping row : mappingMapper.listByDevice(device.getDeviceId())) {
-                if (row.getClassId() == null || row.getClassId() < 0) {
-                    continue;
-                }
-                String textName = trimToNull(row.getTextName());
-                if (textName != null) {
-                    names.add(textName);
-                }
+        for (JiangyiClassMapping row : mappingMapper.listByDevices(deviceIds)) {
+            if (row.getClassId() == null || row.getClassId() < 0) {
+                continue;
+            }
+            String textName = trimToNull(row.getTextName());
+            if (textName != null) {
+                names.add(textName);
             }
         }
         return names;

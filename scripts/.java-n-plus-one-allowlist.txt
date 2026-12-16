@@ -28,7 +28,7 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIn
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:159
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:280
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:380
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:382
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:173
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:520
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSelfServiceGate.java:33

@@ -382,15 +382,22 @@ const managerNames = ref<Record<string, string>>({});
 /** 线路列表只回传 managerId，线长姓名从线长档案映射（无权限/失败时回退显示编号） */
 async function loadManagerNames(): Promise<void> {
   try {
-    const res = await api.request<{ items: LineManagerOption[]; total: number }>(
-      AdminEndpoints.lineManagersList(new URLSearchParams({ page: '0', size: '100' })),
-      'GET'
-    );
     const map: Record<string, string> = {};
-    for (const item of res.items || []) {
-      if (item.managerId != null && item.managerName) {
-        map[String(item.managerId)] = item.managerName;
+    const size = 100; // 后端单页上限 100，线长超过一页时分页取全
+    for (let page = 0; page < 20; page++) {
+      const res = await api.request<{ items: LineManagerOption[]; total: number }>(
+        AdminEndpoints.lineManagersList(
+          new URLSearchParams({ page: String(page), size: String(size) })
+        ),
+        'GET'
+      );
+      const items = res.items || [];
+      for (const item of items) {
+        if (item.managerId != null && item.managerName) {
+          map[String(item.managerId)] = item.managerName;
+        }
       }
+      if (items.length < size || (res.total != null && (page + 1) * size >= res.total)) break;
     }
     managerNames.value = map;
   } catch (e) {
@@ -593,6 +600,7 @@ async function saveRoute(): Promise<void> {
     ElMessage.success('已保存');
     routeDialogVisible.value = false;
     await routesCrud.load();
+    void loadManagerNames();
   } catch (e) {
     ElMessage.error(errorMessage(e, '保存失败，请重试'));
   }
