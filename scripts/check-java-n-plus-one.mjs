@@ -41,11 +41,6 @@ const LOOP_OPENERS = [
   { re: /\.stream\s*\(\s*\)\s*\.(?:map|flatMap|filter|peek|forEach)\s*\(/g, kind: 'stream' }
 ];
 
-function fail(msg) {
-  console.error(`${TAG} FAIL: ${msg}`);
-  process.exit(1);
-}
-
 function walk(dir, out = []) {
   let entries;
   try {

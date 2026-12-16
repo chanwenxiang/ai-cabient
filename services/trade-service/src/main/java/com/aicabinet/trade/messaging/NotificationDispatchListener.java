@@ -195,7 +195,7 @@ public class NotificationDispatchListener {
         }
     }
 
-    private Long eval(String lua, String key, String... values) {
+    private Long eval(String lua, String key, Object... values) {
         return redisson.getScript(StringCodec.INSTANCE).eval(
                 RScript.Mode.READ_WRITE, lua, RScript.ReturnType.INTEGER, List.of(key), values);
     }

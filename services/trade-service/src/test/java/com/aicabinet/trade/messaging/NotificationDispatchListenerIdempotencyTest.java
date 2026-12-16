@@ -46,7 +46,8 @@ class NotificationDispatchListenerIdempotencyTest {
 
     private void scriptReturns(Long... results) {
         when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.INTEGER),
-                anyList(), any(Object[].class))).thenReturn(results[0], Arrays.copyOfRange(results, 1, results.length));
+                anyList(), any(Object[].class))).thenReturn(results[0],
+                        (Long[]) Arrays.copyOfRange(results, 1, results.length));
     }
 
     @Test

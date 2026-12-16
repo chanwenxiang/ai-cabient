@@ -32,7 +32,6 @@ function slice(src, sig, len = 2600) {
   const at = src.indexOf(sig);
   return at < 0 ? '' : src.slice(Math.max(0, at - 300), at + len);
 }
-const hasReqNew = (chunk) => /REQUIRES_NEW/.test(chunk);
 /** 注释里的 `@Transactional` 只是说明文字，必须遮蔽后再判注解（等长空格保行号）。 */
 function maskComments(src) {
   return src

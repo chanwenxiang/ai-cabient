@@ -101,7 +101,6 @@ const KEYWORDS = new Set([
 ]);
 
 const unquote = (s) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s);
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** 跳过单引号字符串（'' 为转义），返回闭引号下标。 */
 function skipString(src, i) {

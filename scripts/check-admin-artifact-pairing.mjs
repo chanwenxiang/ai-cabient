@@ -257,10 +257,6 @@ if (!prove && err) {
   try {
     const cached = JSON.parse((await import('node:fs')).readFileSync(INERT_CACHE_FILE, 'utf8'));
     const inputs = files.filter((f) => ADMIN_INPUT_PATTERNS.some((re) => re.test(f)));
-    inertCacheOk =
-      inputs.length > 0 &&
-      inputs.every(async (f) => false) === false &&
-      inputs.every((f) => cached.inputs && cached.inputs[f]);
     // sha 逐个比对（同步拉取会破坏 async 流程，用 await Promise.all）
     const shas = await Promise.all(inputs.map((f) => blobSha(f)));
     inertCacheOk = inputs.every((f, i) => cached.inputs && cached.inputs[f] === shas[i]);

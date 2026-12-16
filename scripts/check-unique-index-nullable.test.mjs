@@ -146,6 +146,19 @@ const evidence = buildColumnEvidence([{ name: 'V1__demo.sql', sql: demoTable }])
   );
 }
 
+{
+  const idx = parseUniqueIndexes(
+    'CREATE UNIQUE INDEX ux_one_nullable ON t_demo (ref_id);',
+    'V7__one_nullable.sql'
+  );
+  const r = judge(idx, evidence);
+  check(
+    '红：单列可空唯一索引也逐条点名',
+    r.problems.length === 1 && /t_demo\.ref_id/.test(r.problems[0]),
+    r.problems.join(' | ')
+  );
+}
+
 // ── ② 真实树：V565/V566 必须绿；V552/V556 必须红 ───────────────────────────
 const allFiles = readdirSync(MIGRATION_DIR)
   .filter((f) => VERSIONED.test(f))

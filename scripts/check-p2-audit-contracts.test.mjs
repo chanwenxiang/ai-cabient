@@ -88,6 +88,13 @@ assert(
   '静默忽略必须报'
 );
 
+// ── A2 空输入与带前缀赋值不误报 ──
+assert(checkWithdrawProxyCalls('').length === 0, '空源码不得误报');
+assert(
+  checkWithdrawProxyCalls('boolean x = self.finalizeFromChannel(a, b);').length === 0,
+  '含 self. 前缀（即使赋值形态）不得报'
+);
+
 // ── 门禁本体可执行且 self-test 过 ──
 // 🔴 必须异步 execFile：WorkBuddy 环境下 spawnSync 一律 EBUSY（铁律 43），改用 lib/async-spawn
 const selfTest = await runAsync(

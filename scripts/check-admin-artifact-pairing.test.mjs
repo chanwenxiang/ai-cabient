@@ -143,6 +143,11 @@ check('ciBefore 空白 trim', () => {
     src.includes('const unchanged =') && src.includes('if (!unchanged)'),
     '结论（inputs blob sha）没变不得重写缓存——verifiedAt 每次都变会把已跟踪文件改脏'
   );
+  // 2026-12-16 ESLint 告警清理：删掉重复/失效的 inertCacheOk 赋值，只允许 sha 比对这一处
+  ok(
+    (src.match(/^\s*inertCacheOk\s*=/gm) || []).length === 1,
+    'inertCacheOk 只允许一处赋值（禁止保留 async 谓词或重复赋值）'
+  );
   checks++;
 }
 console.log(`${TAG} OK：${checks} 项断言全过（范围基点三态：fail / skip / ok-empty / proceed）`);

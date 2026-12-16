@@ -97,6 +97,17 @@ const INJECTS = [
     expect: '服务号'
   },
   {
+    name: 'axml 模板泄漏「不做支付宝」历史死文案',
+    inject: () => {
+      writeFileSync(
+        join(SANDBOX, 'pages', 'p3', 'p3.axml'),
+        `<text>当前版本不做支付宝</text>\n`,
+        'utf8'
+      );
+    },
+    expect: '不做支付宝'
+  },
+  {
     name: 'app.json 标题泄漏竞品字样',
     inject: () => {
       writeFileSync(

@@ -55,7 +55,7 @@ class WeChatOfficialBindingTicketStoreTest {
     @Test
     void consumeRequiresMatchingBrowserNonceAndIsOneTime() {
         stubScript("100|gh_test|" + Instant.now().plusSeconds(300).toEpochMilli()
-                + "|" + nonceHash("browser-nonce"), null);
+                + "|" + nonceHash("browser-nonce"), (String) null);
         WeChatOfficialBindingTicketStore store = new WeChatOfficialBindingTicketStore(redisson);
 
         Optional<WeChatOfficialBindingTicketStore.Issued> accepted = store.consume("ticket", "browser-nonce");
@@ -78,7 +78,7 @@ class WeChatOfficialBindingTicketStoreTest {
     @Test
     void confirmTokenBindsBridgeCsrfHashAndConsumesAtomically() {
         doReturn(bucket).when(redisson).getBucket(anyString(), eq(StringCodec.INSTANCE));
-        stubScript("raw-ticket|" + nonceHash("csrf-1"), null);
+        stubScript("raw-ticket|" + nonceHash("csrf-1"), (String) null);
         WeChatOfficialBindingTicketStore store = new WeChatOfficialBindingTicketStore(redisson);
 
         String token = store.issueConfirmToken("raw-ticket", "csrf-1");
@@ -95,7 +95,7 @@ class WeChatOfficialBindingTicketStoreTest {
     void consumeTicketAtomicallyDeletesAndParsesOriginalTicket() {
         doReturn(script).when(redisson).getScript(StringCodec.INSTANCE);
         when(script.eval(eq(RScript.Mode.READ_WRITE), anyString(), eq(RScript.ReturnType.VALUE), anyList()))
-                .thenReturn("100|gh_test|" + Instant.now().plusSeconds(300).toEpochMilli() + "|h", null);
+                .thenReturn("100|gh_test|" + Instant.now().plusSeconds(300).toEpochMilli() + "|h", (String) null);
         WeChatOfficialBindingTicketStore store = new WeChatOfficialBindingTicketStore(redisson);
 
         Optional<WeChatOfficialBindingTicketStore.Issued> first = store.consumeTicket("old-ticket");

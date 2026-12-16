@@ -108,4 +108,15 @@ assert.ok(
   'R6 未判红'
 );
 
-console.log('[check-settlement-split.test] OK：7 项断言全过（R1/R2/R4/R5/R6 负向）');
+const orchNoReq = base[P + 'SettlementSettleOrchestrator.java'].replace(
+  '@Transactional(propagation = Propagation.REQUIRES_NEW)\n    RecognitionPlan decideRecognition',
+  'RecognitionPlan decideRecognition'
+);
+assert.ok(
+  gate
+    .evaluate(read({ [P + 'SettlementSettleOrchestrator.java']: orchNoReq }))
+    .some((e) => e.includes('R3')),
+  'R3 decideRecognition 缺 REQUIRES_NEW 未判红'
+);
+
+console.log('[check-settlement-split.test] OK：8 项断言全过（R1/R2/R3/R4/R5/R6 负向）');

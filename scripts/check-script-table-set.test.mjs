@@ -183,5 +183,19 @@ function check(name, cond, detail = '') {
   );
 }
 
+// 12) 硬引用红因标注 DML 上下文（清理冗余参数后仍保留引用类型标签）
+{
+  const migs = [
+    { file: 'V1__a.sql', version: '1', created: ['a'], dropped: ['a'], hard: [], soft: [] },
+    { file: 'V2__use.sql', version: '2', created: [], dropped: [], hard: ['a'], soft: [] }
+  ];
+  const r = judge(migs, [], new Set(), []);
+  check(
+    '硬引用红因标注 DML 上下文',
+    r.problems.some((p) => p.includes('DML') && p.includes('V2__use.sql')),
+    r.problems.join('|')
+  );
+}
+
 console.log(`\n[check-script-table-set.test] ${pass} 通过 / ${fail} 失败`);
 if (fail > 0) process.exit(1);

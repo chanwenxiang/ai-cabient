@@ -63,4 +63,14 @@ function assert(cond, message) {
   assert(v[0].line === 3, `行号应定位到违规行：实际 ${v[0].line}`);
 }
 
+// 7) allowlist 只对登记文件生效；CRLF 换行下行号仍按 \n 计数准确
+{
+  const src = `<select>\r\n  SELECT to_char(o.created_at, 'YYYY-MM-DD')\r\n</select>`;
+  const v = evaluateXml(src, 'a.xml', [{ file: 'b.xml', why: '只针对 b.xml' }]);
+  assert(
+    v.length === 1 && v[0].line === 2,
+    `异文件豁免不得误放行，且 CRLF 下行号应为 2：${JSON.stringify(v)}`
+  );
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

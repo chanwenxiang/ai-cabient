@@ -106,7 +106,7 @@ export function judge(migrations, cleanupScripts, liveSet, registryTables) {
     const aliveBefore = [...state.entries()].filter(([, v]) => v === 'alive').map(([k]) => k);
     const valid = new Set([...aliveBefore, ...m.created]);
 
-    const checkRef = (name, ctx, soft) => {
+    const checkRef = (name, ctx) => {
       if (valid.has(name)) return;
       const ack = m.content ? m.content.match(ACK_RE) : null;
       if (ack) {
@@ -126,11 +126,11 @@ export function judge(migrations, cleanupScripts, liveSet, registryTables) {
       }
     };
 
-    for (const name of m.hard) checkRef(name, 'DML', false);
+    for (const name of m.hard) checkRef(name, 'DML');
     for (const name of m.soft) {
       // 软引用只查「已 DROP 复用」；未知/存活不罚
       if (valid.has(name)) continue;
-      if (state.get(name) === 'dead' || droppedAll.has(name)) checkRef(name, 'FROM/JOIN', true);
+      if (state.get(name) === 'dead' || droppedAll.has(name)) checkRef(name, 'FROM/JOIN');
     }
 
     // 本文件事件定终态：DROP 覆盖同文件 CREATE（保守，DROP TABLE 后表不存在）

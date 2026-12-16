@@ -32,7 +32,7 @@
  *   node scripts/check-ledger-status-liveness.mjs            # 判据
  *   node scripts/check-ledger-status-liveness.mjs --report   # 只量统计与命中，不改退出码
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 

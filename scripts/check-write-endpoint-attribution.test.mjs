@@ -191,6 +191,10 @@ assert(
   '失败路径类的整个方法体直接不算'
 );
 
+// B7) 空输入与空方法体：清理死缓存/死函数后入口行为不变
+assert(deriveFailurePathClasses(new Map(), new Map()).size === 0, '空类表不派生出失败路径类');
+assert(hasBusinessAuditCall('') === false, '空方法体不算业务归因');
+
 // B5) AdminAuditService.appendLog 定义到达 = 归因（2026-11-14 修复的正向用例）
 assert(
   reachable('AdminAuditService', 'appendLog', 1, new Set()) === true,

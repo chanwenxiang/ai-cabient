@@ -364,7 +364,7 @@ export function collectClickableElements(tpl) {
  * 合并规则：每个轴取「最小可算值」（修饰类真把元素写小照样判红），热区扩展取最大。
  * `前缀*` 是动态类（`app-btn--${size}`）⇒ 展开成该前缀下所有 CSS 类一起合并。
  */
-export function mergeElementSize(sizes, classes, prefixes = []) {
+export function mergeElementSize(sizes, classes) {
   let width;
   let height;
   let fullWidth = false;

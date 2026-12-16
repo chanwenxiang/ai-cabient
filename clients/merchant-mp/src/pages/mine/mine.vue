@@ -279,7 +279,7 @@ import {
   useMerchantMe,
   seedMerchantMeDisplayCache
 } from '@/composables/useMerchantMe';
-import type { MerchantMe, OpenApiUpdateMerchantProfileRequest } from '@aicabinet/shared-types';
+import type { OpenApiUpdateMerchantProfileRequest } from '@aicabinet/shared-types';
 import {
   MERCHANT_BIZ_NAV,
   MERCHANT_DOCS_NAV,

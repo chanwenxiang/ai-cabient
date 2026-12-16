@@ -30,7 +30,6 @@ const EXPECTED_ZONE = 'Asia/Shanghai';
 export function evaluateXml(src, rel, allowlist) {
   const allowed = allowlist.some((e) => e.file === rel);
   const violations = [];
-  const lines = src.split(/\r?\n/);
   const funcRe = /(to_char|date_trunc)\s*\(/g;
   const atTzRe = /at time zone\s+'([^']+)'/i;
   for (const m of src.matchAll(funcRe)) {

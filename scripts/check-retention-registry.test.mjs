@@ -185,4 +185,15 @@ const SCHED = readFileSync(
   assert(s.dropped.includes('a'), `dropped 应含 a`);
 }
 
+// 9) S5 点名资金表未登记 ⇒ 专门红因（与泛化「活表未登记」分开）
+{
+  const state = { live: ['wallet_ledger'], dropped: [] };
+  const reg = { tables: [], maxTbd: 0 };
+  const r = evaluate(state, reg, SCHED, ['wallet_ledger']);
+  assert(
+    r.problems.some((p) => p.includes('S5 点名资金表未登记')),
+    `S5 点名的资金表未登记须专门判红：${r.problems.join('|')}`
+  );
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

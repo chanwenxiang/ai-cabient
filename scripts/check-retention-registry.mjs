@@ -61,7 +61,6 @@ export function extractTables(sql) {
 export function evaluate(migrationState, registry, schedulerSrc, fundsNamed) {
   const problems = [];
   const regMap = new Map((registry.tables || []).map((e) => [e.table, e]));
-  const liveSet = new Set(migrationState.live);
 
   // ① 完备性：新表不登记即红
   for (const t of migrationState.live) {

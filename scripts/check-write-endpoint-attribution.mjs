@@ -126,7 +126,6 @@ export function deriveFailurePathClasses(byClassLike, rawOfLike) {
 
 const FAILURE_PATH_AUDIT_CLASSES = deriveFailurePathClasses(byClass, rawOf);
 
-const bodyCache = new Map();
 const bodiesCache = new Map();
 const fieldsCache = new Map();
 const returnTypesCache = new Map();
@@ -180,28 +179,10 @@ export function declNameOf(line) {
   return m ? m[1] : null;
 }
 
-function findMethod(lines, methodName) {
-  for (let i = 0; i < lines.length; i++) if (declNameOf(lines[i]) === methodName) return i;
-  return -1;
-}
-
 function srcLinesOf(clsName) {
   const f = byClass.get(clsName);
   if (!f) return null;
   return maskJava(rawOf.get(f)).split('\n');
-}
-
-function bodyOf(clsName, methodName) {
-  const key = clsName + '.' + methodName;
-  if (bodyCache.has(key)) return bodyCache.get(key);
-  let body = null;
-  const lines = srcLinesOf(clsName);
-  if (lines) {
-    const mi = findMethod(lines, methodName);
-    if (mi >= 0) body = extractMethod(lines, mi).body;
-  }
-  bodyCache.set(key, body);
-  return body;
 }
 
 function fieldsOf(clsName) {

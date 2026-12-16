@@ -100,4 +100,8 @@ assert(
   '登记数超过 maxEntries 必须红（双向棘轮）'
 );
 
+// 9) 仅「未接」不构成状态冲突（R1 只抓同键同时出现正反状态）
+const onlyNeg = { [D]: '| §14 | ❌ 未接 `/jiangyi/api/order/only-negative` |' };
+assert(probs(onlyNeg).length === 0, `仅未接状态不得误报冲突：${probs(onlyNeg)}`);
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

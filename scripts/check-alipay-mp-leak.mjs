@@ -33,7 +33,7 @@
  *
  * 负向验证：scripts/devops/verify-alipay-mp-leak.mjs（三态：基线绿→注入红→还原绿+md5）。
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
