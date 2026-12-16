@@ -1953,6 +1953,7 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 | MA-511 | P3 | fixed（2026-12-06：7 小项全部定性，① 两端裸阶值归零） | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 采纳 ①/2/3/4/6；不采纳 5；有意不同 7。① mp 983 处迁 `--gap-*`、admin 856 处迁 `--space-*`，裸阶值两端归零，`check:ui-spacing-ratchet` 基线 0/0 钉住 |
 | MA-512 | P3 | fixed（2026-12-06：源码 + 本地实跑 + 门禁绿） | trade 退款读模型 + consumer 退款确认弹窗 | 按行退款的确认弹窗无法显示预估金额：服务端只有按比例摊分的内部计算，没有对外预估接口 | `RefundPolicyService.estimatePartialRefundCents` | 新增只读预估端点 `POST /api/v2/orders/{orderId}/refund/estimate`，前端按行分支取服务端预估；失败降级不写金额 |
 | MA-654 | P0 | fixed（2026-12-15：旧学习链已随 §12B.8 整链退场，网关残留已清） | jiangyi-gateway → trade `/internal/v1/jiangyi/gather-finish-notify` | 复核结论：不是漏接。2026-11-09 §12B.8 已删除 trade 旧学习链（`JiangyiGatherService`、票据写入/采集锁、internal 端点），但网关 `GatherNotifyController` + `TradeInternalClient.gatherFinishNotify` + 免鉴权白名单 + 回调/写入登记残留未删。已删除上述残留并同步登记表 | 评审反馈 / 2026-12-15 复核 | §12B.8 |
+| MA-655 | P1 | open（2026-12-16 P0 三连验证实测发现，待修/放行评估） | trade `SystemConfigService`（多实例部署：trade-service ×2 + trade-lb） | 配置缓存 `configCache` 是单 JVM 本地 Map（TTL 30s），`upsert/delete` 只 `remove(key)` 处理写入的那一个实例；另一实例最长 30s 返回旧值 ⇒ 改开关/资金阈值/回滚后窗口期内多实例行为不一致。实测：`consumer.coupon_entry.enabled` true→false 后连续 6 次 `GET /api/v2/public/consumer-config` 返回 `true,false,true,false,true,false`，35s 后 8/8 回 `false`；`checkout.preauth_cents` 同窗口也可能读到旧值 | P0 开关三连验证 / 2026-12-16 | `SystemConfigService.java:689-754,1043,1064`；证据 `output/testing/P0-2026-12-16-switch-verify/06-coupon-cache-staleness.json`；建议改 Redis 共享失效/版本号或取消本地缓存 |
 
 ### MA-502 明细
 

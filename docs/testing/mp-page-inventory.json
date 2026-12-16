@@ -1,0 +1,518 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-16T03:43:13.051Z",
+    "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
+    "source": "clients/*-mp/src/pages.json（pages + subPackages）",
+    "totalPages": 63,
+    "byPlatform": {
+      "consumer-mp": 24,
+      "merchant-mp": 39
+    }
+  },
+  "entries": [
+    {
+      "platform": "consumer-mp",
+      "path": "pages/index/index",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/orders/orders",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/mine/mine",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/login/login",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/verify/verify",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/result/result",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/order-detail/order-detail",
+      "kind": "subPackage:pages/order-detail",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/dispute/detail",
+      "kind": "subPackage:pages/dispute",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/recharge/recharge",
+      "kind": "subPackage:pages/recharge",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/balance/balance",
+      "kind": "subPackage:pages/balance",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/payout-authorization/authorization",
+      "kind": "subPackage:pages/payout-authorization",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/marketing/index",
+      "kind": "subPackage:pages/marketing",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/member/index",
+      "kind": "subPackage:pages/member",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/points/points",
+      "kind": "subPackage:pages/points",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/points/redeem",
+      "kind": "subPackage:pages/points",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/coupons/coupons",
+      "kind": "subPackage:pages/coupons",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/messages/messages",
+      "kind": "subPackage:pages/messages",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/messages/official-account-bind",
+      "kind": "subPackage:pages/messages",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/announcements/announcements",
+      "kind": "subPackage:pages/announcements",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/announcements/detail",
+      "kind": "subPackage:pages/announcements",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/help/help",
+      "kind": "subPackage:pages/help",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/policy/detail",
+      "kind": "subPackage:pages/policy",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/report/report",
+      "kind": "subPackage:pages/report",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "consumer-mp",
+      "path": "pages/feedback/feedback",
+      "kind": "subPackage:pages/feedback",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/login/login",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/home/home",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/devices/devices",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/alerts/alerts",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/mine/mine",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/realname/realname",
+      "kind": "main",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/device-detail/device-detail",
+      "kind": "subPackage:pages/device-detail",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/pricing/pricing",
+      "kind": "subPackage:pages/pricing",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/replenishment/replenishment",
+      "kind": "subPackage:pages/replenishment",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/ops-config/ops-config",
+      "kind": "subPackage:pages/ops-config",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/self-replenish/self-replenish",
+      "kind": "subPackage:pages/self-replenish",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/warehouse-stocktake/warehouse-stocktake",
+      "kind": "subPackage:pages/warehouse-stocktake",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/device-stocktake/device-stocktake",
+      "kind": "subPackage:pages/device-stocktake",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/tally-records/tally-records",
+      "kind": "subPackage:pages/tally-records",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/purchase/purchase",
+      "kind": "subPackage:pages/purchase",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/business/business",
+      "kind": "subPackage:pages/business",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/tax/tax",
+      "kind": "subPackage:pages/tax",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/notify/notify",
+      "kind": "subPackage:pages/notify",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/notify/official-account-bind",
+      "kind": "subPackage:pages/notify",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/settlements/settlements",
+      "kind": "subPackage:pages/settlements",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/settlement-detail/settlement-detail",
+      "kind": "subPackage:pages/settlement-detail",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/bills/bills",
+      "kind": "subPackage:pages/bills",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/disputes/disputes",
+      "kind": "subPackage:pages/disputes",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/orders/orders",
+      "kind": "subPackage:pages/orders",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/order-detail/order-detail",
+      "kind": "subPackage:pages/order-detail",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/video/video",
+      "kind": "subPackage:pages/video",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/messages/messages",
+      "kind": "subPackage:pages/messages",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/announcements/announcements",
+      "kind": "subPackage:pages/announcements",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/announcements/detail",
+      "kind": "subPackage:pages/announcements",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/team/team",
+      "kind": "subPackage:pages/team",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/splits/splits",
+      "kind": "subPackage:pages/splits",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/wallet/wallet",
+      "kind": "subPackage:pages/wallet",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/line-wallet/line-wallet",
+      "kind": "subPackage:pages/line-wallet",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/policy/privacy",
+      "kind": "subPackage:pages/policy",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/prep-generate/prep-generate",
+      "kind": "subPackage:pages/prep-generate",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/prep-list/prep-list",
+      "kind": "subPackage:pages/prep-list",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/prep-order-detail/prep-order-detail",
+      "kind": "subPackage:pages/prep-order-detail",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/prep-summary/prep-summary",
+      "kind": "subPackage:pages/prep-summary",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    },
+    {
+      "platform": "merchant-mp",
+      "path": "pages/jiangyi-capture/jiangyi-capture",
+      "kind": "subPackage:pages/jiangyi-capture",
+      "status": "UNPROCESSED",
+      "screenshot": null,
+      "note": null
+    }
+  ]
+}

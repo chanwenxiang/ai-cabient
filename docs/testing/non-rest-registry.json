@@ -1,0 +1,175 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-16T03:44:06.420Z",
+    "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
+    "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §11.3",
+    "totalEntries": 15
+  },
+  "entries": [
+    {
+      "id": "WS-C1",
+      "area": "WebSocket",
+      "root": "/websocket/device/{identifier}?token=",
+      "title": "合法 token 握手成功；缺失/非法 token 拒绝",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "WS-C2",
+      "area": "WebSocket",
+      "root": "/websocket/device/{identifier}?token=",
+      "title": "未知 identifier 拒绝；跨设备 token 不能复用",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "WS-C3",
+      "area": "WebSocket",
+      "root": "/websocket/device/{identifier}?token=",
+      "title": "心跳/PONG、90s 空闲超时、断线重连",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "WS-C4",
+      "area": "WebSocket",
+      "root": "/websocket/device/{identifier}?token=",
+      "title": "重复消息/乱序/超大帧；不重复结算",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "WS-C5",
+      "area": "WebSocket",
+      "root": "/websocket/device/{identifier}?token=",
+      "title": "网关 /websocket/ 转发与直连 gateway 行为一致",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "ACT-C1",
+      "area": "Actuator",
+      "root": "/actuator/{health,info,prometheus,...}",
+      "title": "/actuator/health 200（探针可用）",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "ACT-C2",
+      "area": "Actuator",
+      "root": "/actuator/{health,info,prometheus,...}",
+      "title": "/actuator/info 200 且当前基线为空对象 {}（非空必须逐字段核对并暂停放行）",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "ACT-C3",
+      "area": "Actuator",
+      "root": "/actuator/{health,info,prometheus,...}",
+      "title": "/actuator/prometheus 经网关必须 403（即使后端暴露）",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "ACT-C4",
+      "area": "Actuator",
+      "root": "/actuator/{health,info,prometheus,...}",
+      "title": "/actuator/env、/actuator/beans、/actuator/heapdump 等必须 403/404",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "ACT-C5",
+      "area": "Actuator",
+      "root": "/actuator/{health,info,prometheus,...}",
+      "title": "直连后端端口验证 actuator 不裸奔；生产安全组/防火墙不应开放",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "MQTT-C1",
+      "area": "MQTT",
+      "root": "mqtt://<broker>:<port>（device-service MQTT 桥）",
+      "title": "设备连接/鉴权；共享账号拒绝",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "MQTT-C2",
+      "area": "MQTT",
+      "root": "mqtt://<broker>:<port>（device-service MQTT 桥）",
+      "title": "门事件/心跳/告警 topic 契约；字段与 edge-cloud 对齐",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "MQTT-C3",
+      "area": "MQTT",
+      "root": "mqtt://<broker>:<port>（device-service MQTT 桥）",
+      "title": "QoS/重复消息去重；离线队列上限；DLT",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "MQTT-C4",
+      "area": "MQTT",
+      "root": "mqtt://<broker>:<port>（device-service MQTT 桥）",
+      "title": "回调线程零阻塞出站 HTTP；队列满留未 ACK 等重投",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    },
+    {
+      "id": "MQTT-C5",
+      "area": "MQTT",
+      "root": "mqtt://<broker>:<port>（device-service MQTT 桥）",
+      "title": "断线重连、设备离线/恢复、命令超时",
+      "status": "UNPROCESSED",
+      "assertion": null,
+      "evidence": [],
+      "issueRef": null,
+      "reason": null
+    }
+  ]
+}

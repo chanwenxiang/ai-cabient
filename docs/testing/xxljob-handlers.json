@@ -1,0 +1,869 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-16T03:44:48.655Z",
+    "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
+    "source": "@XxlJob 注解 + infra/xxl-job/seed_aicabinet_jobs.sql + ScheduleZones.XXL_CRON_BY_TASK",
+    "namedHandlerCount": 41,
+    "seedJobCount": 40,
+    "managedTaskCount": 40,
+    "handlersNotRegisteredInSeed": [
+      "runScheduledTask"
+    ],
+    "seedHandlersWithoutCode": [],
+    "managedTasksWithoutCron": []
+  },
+  "handlers": [
+    {
+      "jobName": "compensationProcessJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "compensationProcessJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0/30 * * * * ?"
+    },
+    {
+      "jobName": "couponExpireJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "couponExpireJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0 2 * * ?"
+    },
+    {
+      "jobName": "couponExpiryRemindJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "couponExpiryRemindJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 5 0,6,12,18 * * ?"
+    },
+    {
+      "jobName": "dataConsistencyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "dataConsistencyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/5 * * * ?"
+    },
+    {
+      "jobName": "depositMonthlyRefundJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "depositMonthlyRefundJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 30 1 1 * ?"
+    },
+    {
+      "jobName": "deviceAvailabilityKpiDailyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "deviceAvailabilityKpiDailyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 10 1 * * ?"
+    },
+    {
+      "jobName": "devicePresenceOfflineJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "devicePresenceOfflineJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "deviceRentalDailyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "deviceRentalDailyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 20 8 * * ?"
+    },
+    {
+      "jobName": "deviceStableOnlineAutoUnlockJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "deviceStableOnlineAutoUnlockJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/5 * * * ?"
+    },
+    {
+      "jobName": "disputeAutoWaiveJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "disputeAutoWaiveJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/15 * * * ?"
+    },
+    {
+      "jobName": "disputeSlaJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "disputeSlaJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/15 * * * ?"
+    },
+    {
+      "jobName": "expiryAlertJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "expiryAlertJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0 * * * ?"
+    },
+    {
+      "jobName": "financeMarginJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "financeMarginJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 5 0 * * ?"
+    },
+    {
+      "jobName": "growthLogArchiveJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "growthLogArchiveJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0 3 * * ?"
+    },
+    {
+      "jobName": "jiangyiProductStatePollJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "jiangyiProductStatePollJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "lineCommissionJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "lineCommissionJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 20 0 * * ?"
+    },
+    {
+      "jobName": "machinePayeeBillJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "machinePayeeBillJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 10 1 1 * ?"
+    },
+    {
+      "jobName": "merchantDailyIncomeNotifyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "merchantDailyIncomeNotifyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 20 0 * * ?"
+    },
+    {
+      "jobName": "merchantDailyReportJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "merchantDailyReportJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 30 7 * * ?"
+    },
+    {
+      "jobName": "merchantNotifyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "merchantNotifyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/15 * * * ?"
+    },
+    {
+      "jobName": "opsExceptionScannerJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "opsExceptionScannerJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0/30 * * * * ?"
+    },
+    {
+      "jobName": "opsFeeBillMonthlyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "opsFeeBillMonthlyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 30 1 1 * ?"
+    },
+    {
+      "jobName": "platformFundDailyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "platformFundDailyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 10 8 * * ?"
+    },
+    {
+      "jobName": "pointsExpiryJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "pointsExpiryJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 5 0,6,12,18 * * ?"
+    },
+    {
+      "jobName": "profitSharingRetryJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "profitSharingRetryJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/15 * * * ?"
+    },
+    {
+      "jobName": "rechargeCancelJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "rechargeCancelJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/5 * * * ?"
+    },
+    {
+      "jobName": "reconciliationJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "reconciliationJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 30 10,14 * * ?"
+    },
+    {
+      "jobName": "replenishmentTimeoutJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "replenishmentTimeoutJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "riskAutoDispositionJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "riskAutoDispositionJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/15 * * * ?"
+    },
+    {
+      "jobName": "runScheduledTask",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "runScheduledTask",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": false,
+      "seedCron": null
+    },
+    {
+      "jobName": "sessionDoorOpenExpireJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "sessionDoorOpenExpireJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "sessionOpeningExpireJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "sessionOpeningExpireJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0/30 * * * * ?"
+    },
+    {
+      "jobName": "sessionRecognizingExpireJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "sessionRecognizingExpireJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "sessionRestockExpireJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "sessionRestockExpireJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "skuReviewDailyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "skuReviewDailyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0 4 * * ?"
+    },
+    {
+      "jobName": "slaSnapshotJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "slaSnapshotJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 5 0 * * ?"
+    },
+    {
+      "jobName": "tempPlanApplyJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "tempPlanApplyJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/1 * * * ?"
+    },
+    {
+      "jobName": "unpaidCancelJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "unpaidCancelJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/15 * * * ?"
+    },
+    {
+      "jobName": "warehouseMonthlyCloseJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "warehouseMonthlyCloseJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 10 2 * * ?"
+    },
+    {
+      "jobName": "withdrawFundingRetryJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "withdrawFundingRetryJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 20 * * * ?"
+    },
+    {
+      "jobName": "withdrawPayingTimeoutJob",
+      "className": "ScheduledTaskXxlJobHandler",
+      "methodName": "withdrawPayingTimeoutJob",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskXxlJobHandler.java",
+      "registeredInSeed": true,
+      "seedCron": "0 0/10 * * * ?"
+    }
+  ],
+  "seedJobs": [
+    {
+      "id": 101,
+      "desc": "未付订单自动取消",
+      "cron": "0 0/15 * * * ?",
+      "handler": "unpaidCancelJob"
+    },
+    {
+      "id": 102,
+      "desc": "充值单自动取消",
+      "cron": "0 0/5 * * * ?",
+      "handler": "rechargeCancelJob"
+    },
+    {
+      "id": 103,
+      "desc": "分账重试",
+      "cron": "0 0/15 * * * ?",
+      "handler": "profitSharingRetryJob"
+    },
+    {
+      "id": 104,
+      "desc": "每日对账",
+      "cron": "0 30 10,14 * * ?",
+      "handler": "reconciliationJob"
+    },
+    {
+      "id": 105,
+      "desc": "线长佣金入账",
+      "cron": "0 20 0 * * ?",
+      "handler": "lineCommissionJob"
+    },
+    {
+      "id": 106,
+      "desc": "财务保证金固化",
+      "cron": "0 5 0 * * ?",
+      "handler": "financeMarginJob"
+    },
+    {
+      "id": 107,
+      "desc": "数据一致性巡检",
+      "cron": "0 0/5 * * * ?",
+      "handler": "dataConsistencyJob"
+    },
+    {
+      "id": 108,
+      "desc": "优惠券过期处理",
+      "cron": "0 0 2 * * ?",
+      "handler": "couponExpireJob"
+    },
+    {
+      "id": 109,
+      "desc": "积分过期管理",
+      "cron": "0 5 0,6,12,18 * * ?",
+      "handler": "pointsExpiryJob"
+    },
+    {
+      "id": 110,
+      "desc": "稳定在线自动解锁",
+      "cron": "0 0/5 * * * ?",
+      "handler": "deviceStableOnlineAutoUnlockJob"
+    },
+    {
+      "id": 111,
+      "desc": "设备可用性 KPI 日快照",
+      "cron": "0 10 1 * * ?",
+      "handler": "deviceAvailabilityKpiDailyJob"
+    },
+    {
+      "id": 112,
+      "desc": "开门超时会话清理",
+      "cron": "0/30 * * * * ?",
+      "handler": "sessionOpeningExpireJob"
+    },
+    {
+      "id": 113,
+      "desc": "补货会话超时清理",
+      "cron": "0 0/1 * * * ?",
+      "handler": "sessionRestockExpireJob"
+    },
+    {
+      "id": 114,
+      "desc": "消费者开门超时清理",
+      "cron": "0 0/1 * * * ?",
+      "handler": "sessionDoorOpenExpireJob"
+    },
+    {
+      "id": 115,
+      "desc": "识别结算超时升级",
+      "cron": "0 0/1 * * * ?",
+      "handler": "sessionRecognizingExpireJob"
+    },
+    {
+      "id": 116,
+      "desc": "设备离线巡检",
+      "cron": "0 0/1 * * * ?",
+      "handler": "devicePresenceOfflineJob"
+    },
+    {
+      "id": 118,
+      "desc": "温控计划下发",
+      "cron": "0 0/1 * * * ?",
+      "handler": "tempPlanApplyJob"
+    },
+    {
+      "id": 119,
+      "desc": "周期费用月结出账",
+      "cron": "0 30 1 1 * ?",
+      "handler": "opsFeeBillMonthlyJob"
+    },
+    {
+      "id": 120,
+      "desc": "优惠券临期提醒",
+      "cron": "0 5 0,6,12,18 * * ?",
+      "handler": "couponExpiryRemindJob"
+    },
+    {
+      "id": 121,
+      "desc": "选品诊断每日刷新",
+      "cron": "0 0 4 * * ?",
+      "handler": "skuReviewDailyJob"
+    },
+    {
+      "id": 122,
+      "desc": "异常卡点扫描",
+      "cron": "0/30 * * * * ?",
+      "handler": "opsExceptionScannerJob"
+    },
+    {
+      "id": 123,
+      "desc": "补偿任务处理",
+      "cron": "0/30 * * * * ?",
+      "handler": "compensationProcessJob"
+    },
+    {
+      "id": 125,
+      "desc": "商户工作台通知",
+      "cron": "0 0/15 * * * ?",
+      "handler": "merchantNotifyJob"
+    },
+    {
+      "id": 126,
+      "desc": "争议 SLA 巡检",
+      "cron": "0 0/15 * * * ?",
+      "handler": "disputeSlaJob"
+    },
+    {
+      "id": 127,
+      "desc": "补货超时收口",
+      "cron": "0 0/1 * * * ?",
+      "handler": "replenishmentTimeoutJob"
+    },
+    {
+      "id": 128,
+      "desc": "库存临期预警",
+      "cron": "0 0 * * * ?",
+      "handler": "expiryAlertJob"
+    },
+    {
+      "id": 129,
+      "desc": "增长日志归档",
+      "cron": "0 0 3 * * ?",
+      "handler": "growthLogArchiveJob"
+    },
+    {
+      "id": 130,
+      "desc": "SLA 日快照",
+      "cron": "0 5 0 * * ?",
+      "handler": "slaSnapshotJob"
+    },
+    {
+      "id": 131,
+      "desc": "风控事件自动处置",
+      "cron": "0 0/15 * * * ?",
+      "handler": "riskAutoDispositionJob"
+    },
+    {
+      "id": 132,
+      "desc": "提现打款超时兜底",
+      "cron": "0 0/10 * * * ?",
+      "handler": "withdrawPayingTimeoutJob"
+    },
+    {
+      "id": 133,
+      "desc": "平台资金日检",
+      "cron": "0 10 8 * * ?",
+      "handler": "platformFundDailyJob"
+    },
+    {
+      "id": 134,
+      "desc": "租赁账单日检",
+      "cron": "0 20 8 * * ?",
+      "handler": "deviceRentalDailyJob"
+    },
+    {
+      "id": 135,
+      "desc": "仓库月结草稿生成",
+      "cron": "0 10 2 * * ?",
+      "handler": "warehouseMonthlyCloseJob"
+    },
+    {
+      "id": 140,
+      "desc": "商户日结通知（T+1）",
+      "cron": "0 20 0 * * ?",
+      "handler": "merchantDailyIncomeNotifyJob"
+    },
+    {
+      "id": 141,
+      "desc": "机器账单出账（付场地方）",
+      "cron": "0 10 1 1 * ?",
+      "handler": "machinePayeeBillJob"
+    },
+    {
+      "id": 142,
+      "desc": "押金按月退还（对齐老系统）",
+      "cron": "0 30 1 1 * ?",
+      "handler": "depositMonthlyRefundJob"
+    },
+    {
+      "id": 143,
+      "desc": "争议超时自动免单",
+      "cron": "0 0/15 * * * ?",
+      "handler": "disputeAutoWaiveJob"
+    },
+    {
+      "id": 144,
+      "desc": "将邑商品状态轮询",
+      "cron": "0 0/1 * * * ?",
+      "handler": "jiangyiProductStatePollJob"
+    },
+    {
+      "id": 145,
+      "desc": "商户经营日报（微信）",
+      "cron": "0 30 7 * * ?",
+      "handler": "merchantDailyReportJob"
+    },
+    {
+      "id": 146,
+      "desc": "提现备付恢复重试",
+      "cron": "0 20 * * * ?",
+      "handler": "withdrawFundingRetryJob"
+    }
+  ],
+  "managedTasks": [
+    {
+      "taskKey": "unpaid-cancel",
+      "cron": "0 0/15 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "recharge-cancel",
+      "cron": "0 0/5 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "session-opening-expire",
+      "cron": "0/30 * * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "session-restock-expire",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "session-door-open-expire",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "session-recognizing-expire",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "device-presence",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "device-auto-unlock",
+      "cron": "0 0/5 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "temp-plan",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "profit-sharing-retry",
+      "cron": "0 0/15 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "reconciliation",
+      "cron": "0 30 10,14 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "line-commission",
+      "cron": "0 20 0 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "finance-margin",
+      "cron": "0 5 0 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "ops-fee-bill-monthly",
+      "cron": "0 30 1 1 * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "withdraw-paying-timeout",
+      "cron": "0 0/10 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "withdraw-funding-retry",
+      "cron": "0 20 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "platform-fund-daily",
+      "cron": "0 10 8 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "device-rental-daily",
+      "cron": "0 20 8 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "warehouse-monthly-close",
+      "cron": "0 10 2 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "merchant-daily-income-notify",
+      "cron": "0 20 0 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "merchant-daily-report",
+      "cron": "0 30 7 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "machine-payee-bill",
+      "cron": "0 10 1 1 * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "deposit-monthly-refund",
+      "cron": "0 30 1 1 * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "coupon-expire",
+      "cron": "0 0 2 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "coupon-expiry-remind",
+      "cron": "0 5 0,6,12,18 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "points-expiry",
+      "cron": "0 5 0,6,12,18 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "sku-review-daily",
+      "cron": "0 0 4 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "data-consistency",
+      "cron": "0 0/5 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "ops-exception-scanner",
+      "cron": "0/30 * * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "compensation-process",
+      "cron": "0/30 * * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "merchant-notify",
+      "cron": "0 0/15 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "dispute-sla",
+      "cron": "0 0/15 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "dispute-auto-waive",
+      "cron": "0 0/15 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "replenishment-timeout",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "jiangyi-product-state-poll",
+      "cron": "0 0/1 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "expiry-alert",
+      "cron": "0 0 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "growth-log-archive",
+      "cron": "0 0 3 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "sla-snapshot",
+      "cron": "0 5 0 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "kpi-snapshot",
+      "cron": "0 10 1 * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    },
+    {
+      "taskKey": "risk-auto-disposition",
+      "cron": "0 0/15 * * * ?",
+      "hasCron": true,
+      "namedHandler": "runScheduledTask",
+      "registeredInSeed": false
+    }
+  ]
+}

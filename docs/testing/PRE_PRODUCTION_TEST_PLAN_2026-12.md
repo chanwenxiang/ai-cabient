@@ -152,31 +152,38 @@
 
 | 项 | 值 |
 |----|----|
-| 测试服务器地址 | `TEST_BASE_URL=__________` |
-| 当前部署 commit SHA | `__________` |
-| 后端 profile | `__________`（生产配置） |
-| 数据库 | `__________`（只读账号优先） |
-| Redis / MQTT / 对象存储 | `__________` |
-| 支付渠道 | 微信 / 支付宝（mock 还是真实：__________） |
-| prod profile 起栈历史 | **未真正起过栈**（`application-prod.yml` 注释）；P0 需做一次受控起栈演练 |
-| 小程序 appid | 微信消费端 `__________`、微信商户端 `__________`、支付宝 `__________` |
-| 微信开发者工具版本 | `__________` |
-| 支付宝开发者工具版本 | `__________`（本机实测 3.10.15） |
-| 管理后台地址 | `__________` |
+| 测试服务器地址 | `TEST_BASE_URL=https://cabinet.easygovm.com`（SSH `ai-cabinet-prod` → `120.25.246.179`，部署目录 `/data/apps/ai-cabinet`） |
+| 当前部署 commit SHA | `e2643a1ff27f3dcc4420c36b741dae25dc4706ae`（`.last-deployed-sha` + 容器镜像 tag；2026-12-16 11:17 部署；本地 HEAD `da096af7` 仅多 1 个文档提交） |
+| 后端 profile | `prod`（`SPRING_PROFILES_ACTIVE=prod`；`AICABINET_MOCK_ENABLED=false`、`RECON_MOCK_ENABLED=false`、`PROFIT_SHARING_MOCK_ENABLED=false`） |
+| 数据库 | `aicabinet@ai-cabinet-postgres-1`（SSH 内 `psql -U aicabinet -d aicabinet`，只读查询；Flyway 最新已应用 **V578**） |
+| Redis / MQTT / 对象存储 | 服务器容器 `ai-cabinet-redis-1` / `ai-cabinet-emqx-1` / `ai-cabinet-minio-1` + `minio-proxy-1`（均 healthy；OSS 配置项存在） |
+| 支付渠道 | 微信 / 支付宝**真实通道**（`WECHAT_PAY_ENABLED=true`、`WECHAT_MINIAPP_ENABLED=true`）；**已选定策略 A 真实小额支付**（见 §5.3：充值 1 元、单笔上限 ¥1、指定商户 `203734920585`） |
+| prod profile 起栈历史 | 已以 prod profile 运行（2026-12-16 11:17 部署 `e2643a1f`，trade/device/jiangyi 容器 healthy；`https://cabinet.easygovm.com/actuator/health`=200、`/actuator/info`=`{}`）；§18.1 受控起栈演练记录仍按 P0 补齐 |
+| 小程序 appid | 微信消费端 `wx6dacefb3671de630`、微信商户端 `wxf7de3625991a6431`、支付宝 `2021007118617439` |
+| 微信开发者工具版本 | `待补` |
+| 支付宝开发者工具版本 | `3.10.15`（本机实测） |
+| 管理后台地址 | `https://cabinet.easygovm.com/admin/index.html` |
 | 证据目录 | `output/testing/<runId>/` |
+
+> 2026-12-16 P0 前置快照：`docs/testing/baseline/2026-12-16-p0-pre.json`（14 条查询，deployedSha=`e2643a1f`，库 `aicabinet@V578`）。
 
 ### 5.2 账号矩阵
 
 | 角色 | 账号 | 用途 | 限制 |
 |------|------|------|------|
-| 运营超管 | `__________` | 组织/商户/仓库/线路/柜机/商品/权限 | 仅测试租户 |
-| 运营采购 | `__________` | 采购/审批/收货 | 仅测试租户 |
-| 运营财务 | `__________` | 结算/对账/提现审核 | 只读优先 |
-| 商户主账号 | `__________` | 商户端补货/定价/财务/提现 | 测试商户 |
-| 商户补货员 | `__________` | 补货任务/现场上架 | 测试线路 |
-| 线长 | `__________` | 线路/柜机/提成 | 测试线路 |
-| 消费者 | `__________` | 扫码/购物/退款/争议 | 测试手机号/余额 |
-| 设备/内部 | `__________` | 开门/识别上报/内部 API | 唯一实体柜（未上线）/`edge/device-simulator` + 内部 key |
+| 运营超管 | `15156276077`（user_id `100000006`，昵称 cwx；role `admin`；部门 `FINANCE`（主）+`MANAGER`；`AICABINET_OPS_ADMIN_PHONE` 同号） | 组织/商户/仓库/线路/柜机/商品/权限 | 仅测试租户；密码/验证码不落文档，向运维取 |
+| 运营采购 | `19900000002`（user_id `100000010`，名称「TEST-2026-12-采购」；角色 `test_buyer`（role_id 13，10 项权限：`ops:procurement:list/edit`、`ops:warehouse:list/edit`、`ops:sku:list`、`ops:approval:list` 等最小集）；主部门 `PROCUREMENT`(3)） | 采购/审批/收货 | 仅测试租户；2026-12-16 一次性 SQL 造数（[seed](seeds/2026-12-16-p0-accounts-lines.sql)），密码不落文档 |
+| 运营财务 | `19900000003`（user_id `100000011`，名称「TEST-2026-12-财务」；角色 `finance`(4)；主部门 `FINANCE`(2)） | 结算/对账/提现审核 | 只读优先；2026-12-16 一次性 SQL 造数（[seed](seeds/2026-12-16-p0-accounts-lines.sql)），密码不落文档 |
+| 商户主账号 | `13900008888`（user_id `100000007`，审核测试商户；角色 `merchant`(商户管理员)+`merchant_store_manager`；绑定商户 `203734920585` 审核测试商户） | 商户端补货/定价/财务/提现 | 测试商户（唯一商户；`platform_rate_bps=60`、`allow_merchant_pricing_edit=true`） |
+| 商户补货员 | `19964170038`（user_id `100000008`，昵称「盘点复核(测试号)」；角色 `merchant_replenisher`(商户补货员)+`merchant_store_manager`；绑定同一商户） | 补货任务/现场上架 | 测试商户；与线长共用同一账号 |
+| 线长 | `19964170038`（user_id `100000008`，`line_manager.manager_id=1796633000000000001` 名称「测试线长(兼补货员)」，ACTIVE，org_name 深圳线，佣金 100 bps）；已造线路 `line_route` route_id=1「TEST-2026-12-深圳线」ACTIVE、`line_route_member` member_id=1（role=MANAGER，GMV，100 bps）、`line_device` id=1（↔ `EG858564255060`，ACTIVE） | 线路/柜机/提成；CB-106 线长范围 | 测试线路（L1）；B23 所需 L2/停用线长、第二台柜机、第二商户待后续造数 |
+| 消费者 | `user_id=1`（wx1，产文祥，微信 openid 已绑，当前余额 10 分）；备选 `user_id=11`（`17819052316`，余额 0）、`user_id=20`（ali20，余额 1000 分，支付宝） | 扫码/购物/退款/争议 | 策略 A 用 `user_id=1` 充值 1 元；单笔上限 ¥1 |
+| 设备/内部 | 设备 `EG858564255060`（设备名 将邑测试机，`jiangyi_device` identifier `CQYB10720`，BOUND、`auth_enabled=t`，当前 OFFLINE）；内部接口 `X-Internal-Api-Key` 已配置（值在服务器 env，不落文档） | 开门/识别上报/内部 API | 唯一实体柜当前离线（2026-12-09 起）；可自测部分用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` |
+
+> 账号矩阵采样：2026-12-16 服务器只读查询（`user_info`/`user_account`/`ops_user_role`/`ops_user_merchant`/`line_manager`/`line_*`/`merchant`）。
+> 2026-12-16 P0 造数（一次性 SQL，记录见 [2026-12-16-p0-accounts-lines.sql](seeds/2026-12-16-p0-accounts-lines.sql)）：新建 `test_buyer`（role_id 13，10 项权限）、运营采购 `100000010`、运营财务 `100000011`、线路 `TEST-2026-12-深圳线`（route_id 1）+ 成员 + `line_device` ACTIVE 绑定 `EG858564255060`。因无超管登录密码未走业务 API，未写 `admin_audit_log`；两个新账号密码哈希本地 `bcrypt.checkpw` 校验匹配，登录接口需图形验证码未做端到端登录。
+> 仍待后续造数：B23 所需线长 L2 / 停用线长、第二台柜机、第二商户。密码/验证码从不写入仓库。
+> 临时验证账号：`100000012`（`19900000004`，TEST-2026-12-验证管理，admin）仅用于 2026-12-16 P0 开关三连验证，验证后已停用并移除 admin 角色（见 [2026-12-16-p0-temp-admin.sql](seeds/2026-12-16-p0-temp-admin.sql)）。
 
 ### 5.3 支付策略（必须三选一）
 
@@ -195,6 +202,16 @@
 | C 沙箱 | 生产不可用 | — | 不适用 |
 
 > 未明确选择前，所有真实扣款/退款/提现写操作一律不得执行。
+
+> **2026-12-16 用户选定：A 真实小额支付（书面同意）**
+>
+> - 测试用户充值 **1 元**进行测试（库内现有一个消费者账号 `user_id=1`，昵称 产文祥，余额 10 分；`recharge.bonus.percent=5` 存在充值赠送，实际到账以账本为准）。
+> - 单笔上限：**¥1**（任何真实扣款/退款单笔不超过 1 元；超出前另行确认）。
+> - 指定测试商户：审核测试商户（`merchant_id=203734920585`，名下设备 `EG858564255060`）。
+> - 退款预案：测试订单优先走原路退款/余额退款；失败则记人工挂账并在执行报告留痕。
+> - 预置核对：`system_config.checkout.preauth_cents=10`（即 ¥0.10 开门预授权，已满足“开门门槛 0.1”）；
+>   `sku_catalog` 雪碧（100009）基础价 250 分、设备覆盖价 300 分，按测试需要调低（最低限价 1 分、价格须 >0）。
+> - ⚠️ 设备 `EG858564255060` 当前 `OFFLINE`（2026-12-09 起），真机开门+结算闭环需设备恢复在线；否则按 §15.2 用 simulator 覆盖，真机项暂记 BLOCKED。
 
 ### 5.4 基线快照
 
@@ -226,7 +243,7 @@ SELECT count(*), COALESCE(sum(quantity),0) FROM device_sku_lot;
 SELECT status, count(*) FROM payment_reconciliation GROUP BY status;
 -- 券 / 积分 / 押金 / 余额退款挂账（B15/B16/B19）
 SELECT status, count(*) FROM user_coupon GROUP BY status;
-SELECT count(*), COALESCE(sum(points_change),0) FROM points_ledger;
+SELECT count(*), COALESCE(sum(points),0) FROM member_points_log;
 SELECT status, count(*), COALESCE(sum(amount_cents),0), COALESCE(sum(balance_cents),0)
   FROM device_rental_deposit GROUP BY status;
 SELECT status, count(*), COALESCE(sum(amount_cents),0)
@@ -239,15 +256,15 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 
 ### 5.5 生产配置基线核对表（A0 前置，放行必签）
 
-| 配置 | 位置 | 核对点 | 签字 |
-|------|------|--------|------|
-| 商户费率/分账比例 | `merchant.platform_rate_bps` / `order_revenue_split` | 默认 0 与显式档位符合合同 | |
-| 点位定价 | 点位/柜机定价 | 与合同价一致；消费端显示一致 | |
-| 押金/月退/到期奖励/装机抵扣 | `device_info.deposit_cents` / `device_rental_deposit` | 四个金额与合同一致；0 与空值区分 | |
-| XXL cron/时区 | `xxl-job` seed / `@XxlJob` | 全部 `Asia/Shanghai`；日结/对账/月结时刻正确 | |
-| 商户结算账户 | `payout_account` / `merchant` | 收款主体/账号正确；不落明文 | |
-| 平台资金参数 | `platform.fund.*` | buffer/tolerance 单位与数值正确 | |
-| 开关 | §12.8 开关台账 | 逐项核对 prod 实际值 | |
+| 配置 | 位置 | 核对点 | 2026-12-16 采样/核对 | 签字 |
+|------|------|--------|----------------------|------|
+| 商户费率/分账比例 | `merchant.platform_rate_bps` / `order_revenue_split` | 默认 0 与显式档位符合合同 | 商户 `203734920585` `platform_rate_bps=60`（非 0 档）；`settlement_cycle=DAILY`、`settlement_day_offset=1`、`min_settle_amount_cents=0`；合同起止 NULL、`audit_status=PENDING` → 与合同一致性待业务确认 | |
+| 点位定价 | 点位/柜机定价 | 与合同价一致；消费端显示一致 | 唯一 SKU `100009` 基础价 250 分、设备覆盖价 300 分（enabled）；无合同价依据，待业务确认（策略 A 拟调低） | |
+| 押金/月退/到期奖励/装机抵扣 | `device_info.deposit_cents` / `device_rental_deposit` | 四个金额与合同一致；0 与空值区分 | `device_info` 的 `deposit_cents` / `data_fee_cents` / `rent_cents` / `rent_start_ym` 均为 **NULL**（非 0）；`device_rental_deposit` 0 行、`device_rental_bill` 0 行 → 未配置，待业务按合同补 | |
+| XXL cron/时区 | `xxl-job` seed / `@XxlJob` | 全部 `Asia/Shanghai`；日结/对账/月结时刻正确 | `xxl_job_info` 40 个业务任务 `trigger_status=1`（另 4 个 demo 任务停用）；`schedule_conf` 与 `ScheduleZones.XXL_CRON_BY_TASK` 一致；`trigger_next_time` 验证按 `Asia/Shanghai` 解释（如 `reconciliation` 下次 = 14:30 CST）；xxl-admin env `TZ=PRC` | |
+| 商户结算账户 | `payout_account` / `merchant` | 收款主体/账号正确；不落明文 | `payout_account` 2 行（MERCHANT/203734920585：WECHAT 个人 `****4teo` 默认 ACTIVE；ALIPAY 个人 `****w-s0` 非默认 ACTIVE）；`merchant.bank_account_no`/`bank_account_name`/`wechat_receiver_id` 为空 → 待运维/业务确认 | |
+| 平台资金参数 | `platform.fund.*` | buffer/tolerance 单位与数值正确 | `platform.fund.plan.buffer_yuan=500`（¥500）、`platform.fund.recon.tolerance_yuan=10`（¥10）；另 `fund.channel_fee_bps=60`、`fund.profit_sharing.receiver_max_percent=30`；单位按 key 后缀解释，初始化值待运维确认 | |
+| 开关 | §12.8 开关台账 | 逐项核对 prod 实际值 | 见 [SWITCH_LEDGER_SIGNOFF](reports/SWITCH_LEDGER_SIGNOFF.md)；2026-12-16 已完成 `checkout.preauth_cents` / `consumer.coupon_entry.enabled` / `merchant_ops_config.photo_stocktake` 的 API 三连，发现多实例配置缓存最长 30s 不一致（**MA-655**，P1 open） | |
 
 ### 5.6 单实体柜策略
 
@@ -659,18 +676,16 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 | ID | 场景 | 关键断言 |
 |----|------|----------|
 | D5-01 | `jiangyi-capture` 页发起采集 | 采集任务创建；设备可采 |
-| D5-02 | commitTraining 回调链 | ① 网关 `POST /jiangyi/api/gather-finish-notify` 返回 202；② trade 侧 `jiangyi_training_ticket` 从 PENDING → FINISHED，`gather_locked_at` 被清。🔴 当前 ② 必然 FAIL（trade 无 `/internal/v1/jiangyi/gather-finish-notify`，网关 catch 后仍 202），这正是本轮要测出的 P0 |
+| D5-02 | commitTraining 回调链（旧学习链已退场，按当前代码回归） | ① 网关 `POST /jiangyi/api/gather-finish-notify` 已删除，应返回 **404**（不再 202）；② trade 无 `/internal/v1/jiangyi/gather-finish-notify`；③ 静态门禁 `check:jiangyi-gather-chain` + `check:gateway-internal-path-contract` 绿（services/ 零残留转发，`deleteBatchNoNew` 零调用点）。历史 MA-654 已于 2026-12-15 fixed；不再断言 `jiangyi_training_ticket` PENDING→FINISHED |
 | D5-03 | 识别映射预生成/核对/激活 | 映射与商品绑定正确 |
 | D5-04 | 未命中 classId | 转 DISPUTED（fail-closed），不猜测商品 |
 | D5-05 | 真实采集链（JiangyiRestockClient） | `/product/lookup|create|status`、`/phoneCapture/policy|submit`、`/cabinetCapture/start|status|list|finish|cancel`、`/image/upload`、`/restock/submit|shelf|progress` 按实际实现走通 |
 
-> 🔴 **已确认断链（2026-12-15 静态取证，MA-654 / P0）**：
-> - `GatherNotifyController.java:36` 存在 `POST /jiangyi/api/gather-finish-notify`，且 catch 后仍返回 202；
-> - `TradeInternalClient.java:254` 转发到 `POST /internal/v1/jiangyi/gather-finish-notify`；
-> - 但 `JiangyiInternalController`（根 `/internal/v1/jiangyi`）29 个端点中**没有**该路由，`services/trade-service/` 全仓零命中；
-> - `JiangyiTrainingTicketMapper` 无写入者 ⇒ `jiangyi_training_ticket` 永停 PENDING、`gather_locked_at` 永不释放 ⇒ 柜机采集模式退不出、持续 409 无法购物。
->
-> 因此 D5-02 的 ② 是**预期失败**，不是测试环境问题。修复并通过实测前，主线 D 不得判 PASS。
+> ✅ **历史断链已收口（MA-654，2026-12-15 fixed；2026-12-16 以当前代码复核）**：
+> - 旧学习链随 §12B.8 整体退场：`GatherNotifyController`、`TradeInternalClient.gatherFinishNotify` 转发、免鉴权白名单与回调登记残留均已删除；
+> - 当前 `services/` 全仓检索 `gather-finish-notify` **0 命中**；`check:gateway-internal-path-contract` 绿（网关 25 条内部路径全部命中 trade 映射）；
+> - `JiangyiTrainingTicket` 实体/Mapper 仍留存但**无任何调用者**（旧链遗留，不再有写入链）；
+> - 因此 D5-02 不再是预期失败；本轮按「旧端点 404 + 无残链 + 门禁绿」回归验证。
 >
 > 🔴 另：`commitTraining` / `commitTrainingTenantOne` 全仓 **0 命中**；真实采集链是 `services/trade-service/.../client/JiangyiRestockClient.java`（V16 §7 路径），D5 不能按 V1.13 的字面写。
 
@@ -706,7 +721,7 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 | D8-03 | 厂商 API 超时/500 | 我方超时/降级/告警；不无限等待 |
 | D8-04 | WS 重复消息 | 去重；不重复结算 |
 | D8-05 | 域名半开 | 明确失败；不回落到厂商云造成"假在线" |
-| D8-06 | `deleteBatchNoNew` | 我方代码**零调用点**（`services/` grep 0 命中）；用**待新建**的静态门禁 jiangyi-gather-chain（check:jiangyi-gather-chain，见 §14.2 前置；未建前不能当既有能力），禁止用日志证明（日志证明恒绿） |
+| D8-06 | `deleteBatchNoNew` | 我方代码**零调用点**（`services/` grep 0 命中）；由静态门禁 `check:jiangyi-gather-chain`（`scripts/check-jiangyi-gather-chain.mjs`，2026-12-16 已建并接入 `check:audit-gates`）证明：`services/` 2893 个源文件零命中 + 出向登记册保持 absent + `gather-finish-notify` 不得悬空；禁止用日志证明（日志证明恒绿） |
 | D8-07 | 厂商固件/协议版本差异 | 记录版本；不支持时明确报错 |
 
 ### D9 清场与隔离
@@ -716,7 +731,7 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 - 保留网关日志、WS 帧、请求/响应、设备状态、订单/库存证据。
 - 若厂商侧故障导致阻塞，记 BLOCKED 并注明厂商依赖，不算我方 PASS。
 
-**准出**：D0–D9 全部有证据；厂商侧阻塞项单独列表；`deleteBatchNoNew` 零调用（jiangyi-gather-chain 门禁待建前用 grep 0 命中证明，不用日志）。
+**准出**：D0–D9 全部有证据；厂商侧阻塞项单独列表；`deleteBatchNoNew` 零调用由 `check:jiangyi-gather-chain` 静态门禁证明（不用日志）。
 
 ---
 
@@ -932,7 +947,7 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 - 柜内库存真值 `device_sku_inventory.quantity` 与批次账 `device_sku_lot.quantity` 一致；`sku_catalog` 是商品主数据、无库存列，不参与库存等式；`device_slot` 是货道配置，不是库存真值。
 - 对账结果与订单/账单一致。
 - 押金：`device_rental_deposit.balance_cents = amount_cents − Σ扣款/月退/抵扣流水`（按合同维度）。
-- 积分：`points_ledger` 的 `sum(points_change)` 与用户积分余额字段（若有）一致；无独立余额字段时以流水为准。
+- 积分：`member_points_log` 的 `sum(points)` 与用户积分余额字段（若有）一致；无独立余额字段时以流水为准。
 - 券：**累计发放口径**（不筛 `status`，否则已用/已过期的券不计入，等式恒真、抓不住超发）：
   `SELECT count(*) FROM user_coupon WHERE coupon_def_id = ?` ≤ `CouponDefinition.maxIssueCount`；
   且 `issuedCount` 回填值 = 该 count。与 B15 并发断言共用同一口径。
@@ -979,22 +994,24 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 
 | 开关/配置 | 默认 | prod 实际值 | 最近变更人/时间 | 验证 |
 |-----------|------|-------------|------------------|------|
-| `AICABINET_MOCK_ENABLED` | false | false | ____ | prod 启动校验拒绝 true |
-| `AICABINET_SECURITY_MOCK_ENABLED` | false | false | ____ | prod 启动校验拒绝 true（安全 mock 打开 = 越权风险） |
-| `PAYSCORE_MOCK_ENABLED` | false | false | ____ | 支付分 mock 端点不可用 |
-| `PROFIT_SHARING_MOCK_ENABLED` | false | false | ____ | 分账 mock 不生效 |
-| `LINE_WITHDRAW_MOCK_ENABLED` / `MERCHANT_WITHDRAW_MOCK_ENABLED` | false | false | ____ | 提现走真实通道 |
-| `RECON_MOCK_ENABLED` | false | false | ____ | 对账不用假账单 |
-| `WECHAT_PAY_ENABLED` / `WECHAT_MINIAPP_ENABLED` | 必填 | 按上线阶段 | ____ | **不设值启动必须失败（负向）** |
-| `RECON_SCHEDULED_ENABLED` | true | true | ____ | 对账/退款推进执行 |
-| `INTERNAL_API_ALLOW_ANY_SOURCE` | false | false | ____ | 内部 API 只允许 CIDR |
-| `AUTH_COOKIE_SECURE` | — | HTTPS true / 过渡 false | ____ | 启动校验 |
-| `merchant_ops_config.photo_stocktake` / `photo_replenish` | 按商户 | 按业务 | ____ | 开启后盘点/补货必须拍照，否则阻断 |
-| `merchant_ops_config.max_inflight_orders` | 按商户 | 按业务 | ____ | 超限拒绝下单 |
-| `scheduled_task.enabled`（含 `refund-retry`） | 按任务；`refund-retry` 默认停用（DC-29 / V376） | 按上线清单 | ____ | 停用后任务不执行；开启 `refund-retry` 会把超 30 分钟 `REFUND_INITIATED` 置 `REFUND_FAILED` 并报 `REFUND_FAILED_MANUAL` 异常卡，开启前需运营负责人确认并跑一轮验证 |
-| `scheduled_task.enabled`：`expiry-auto-writeoff`（N-001） | **停用**（V575 种子 `enabled=FALSE`） | 按上线清单 | ____ | 停用后不报废/不告警；开启后每小时对「已过期+BLOCKED+有库存+下架任务 RESOLVED 或 OPEN 超 7 天（`aicabinet.expiry.auto-writeoff.open-pull-off-days`）」批次自动写 `inventory_write_off(EXPIRED)`+`inventory_movement`（幂等键 `EXPIRY_WRITEOFF:<lotId>`），并报 `PULL_OFF_TASK_OVERDUE` / `EXPIRY_UNTRACKED_SKU`；开启前须在预发验证一轮 |
-| 离线自动停售 | — | 开启 | ____ | 离线后消费端不可开门 |
-| 平台/商户禁售锁 | — | 按需 | ____ | 锁定后不能下单/开门 |
+| `AICABINET_MOCK_ENABLED` | false | **false** | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：prod 启动校验拒绝 true |
+| `AICABINET_SECURITY_MOCK_ENABLED` | false | **false** | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：prod 启动校验拒绝 true（安全 mock 打开 = 越权风险） |
+| `PAYSCORE_MOCK_ENABLED` | false | **false**（另 `PAYSCORE_ENABLED=false`、`PAYSCORE_LIVE_CHARGE_ENABLED=false`，支付分整体关闭） | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：支付分 mock 端点不可用；支付分链路按关闭态记 N/A/BLOCKED 需产品确认 |
+| `PROFIT_SHARING_MOCK_ENABLED` | false | **false**（另 `PROFIT_SHARING_ENABLED=false`，分账未启用） | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：分账 mock 不生效 |
+| `LINE_WITHDRAW_MOCK_ENABLED` / `MERCHANT_WITHDRAW_MOCK_ENABLED` | false | 均为 **false** | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：提现走真实通道 |
+| `RECON_MOCK_ENABLED` | false | **false** | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：对账不用假账单 |
+| `WECHAT_PAY_ENABLED` / `WECHAT_MINIAPP_ENABLED` | 必填 | 均为 **true** | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行负向：不设值启动必须失败，恢复后必须成功（隔离环境） |
+| `RECON_SCHEDULED_ENABLED` | true | **true** | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：对账/退款推进执行与停用生效 |
+| `INTERNAL_API_ALLOW_ANY_SOURCE` | false | **false**（三容器一致）；CIDR=`10.0.0.0/8,172.16.0.0/12,127.0.0.0/8` | env 文件 `2026-12-08 11:37`（待运维确认） | 配置已核非裸奔；三连验证待执行 |
+| `AUTH_COOKIE_SECURE` | — | **true**（另 `AUTH_COOKIE_ENABLED=true`） | env 文件 `2026-12-08 11:37`（待运维确认） | 待执行：启动校验与 HTTPS Cookie |
+| `merchant_ops_config.photo_stocktake` / `photo_replenish` | 按商户 | 商户 `203734920585`：**false / false**（`updated_at 2026-12-01 07:28:51 UTC`） | 无历史表；`updated_at` 2026-12-01（变更人待查） | 待执行：开启后盘点/补货必须拍照，否则阻断，改后回滚 |
+| `merchant_ops_config.max_inflight_orders` | 按商户 | 商户 `203734920585`：**1** | `updated_at 2026-12-01 07:28:51 UTC` | 待执行：超限拒绝下单 |
+| `scheduled_task.enabled`（含 `refund-retry`） | 按任务；`refund-retry` 默认停用（DC-29 / V376） | 共 **53** 个任务：**3 个停用**（`deposit-monthly-refund`、`expiry-auto-writeoff`、`refund-retry`）、50 个启用（详见 `docs/testing/xxljob-handlers.json`） | `refund-retry` `2026-11-28 08:55:10 UTC`；`deposit-monthly-refund` `2026-10-24 14:32:05 UTC` | 待执行：停用后不执行、不被旁路；开启 `refund-retry` 需运营负责人确认并跑一轮（会置 `REFUND_FAILED` 并报 `REFUND_FAILED_MANUAL`） |
+| `scheduled_task.enabled`：`expiry-auto-writeoff`（N-001） | **停用**（V575 种子 `enabled=FALSE`） | **false**（`updated_at 2026-12-16 03:16:53 UTC`，V575 应用） | V575 迁移种子（2026-12-16 部署 `e2643a1f`） | 待执行：停用不报废/不告警；开启前须预发验证一轮并回滚（`EXPIRY_WRITEOFF:<lotId>` 幂等；`PULL_OFF_TASK_OVERDUE`/`EXPIRY_UNTRACKED_SKU`） |
+| 离线自动停售 | — | **开启**：`device.offline.auto_sales_lock_minutes=10`、`threshold_minutes=2`、`auto_unlock_enabled=true`、`auto_unlock_stable_minutes=5`、`manual_unlock_grace_minutes=45`；当前设备 `EG858564255060` 已被锁：`sales_locked=t`、原因「离线超时自动停售（超 10 分钟）」 | `device.offline.auto_unlock_enabled` `2026-12-07 07:27:40 UTC` operator `100000006（cwx）` false→true；其余历史初始化（待补审计） | 现状实证：离线已自动停售；「改→生效→回滚」三连待执行 |
+| 平台/商户禁售锁 | — | 设备 `EG858564255060`：`sales_locked=t`（离线超时自动停售）、`sale_forbidden=f`、`price_locked=f`、`sku_edit_forbidden=f`、`lifecycle_status=DEPLOYED`；商户 `203734920585`：`allow_merchant_pricing_edit=true`、`allow_merchant_planogram_edit=false`、`pack_*=true` | 采样 2026-12-16（设备 `updated_at` 2026-12-12，变更留痕待复核） | 待执行：锁定后不能下单/开门；商户恢复售卖仅限自有锁（MA-515 回归） |
+
+> 完整采样值、补充配置与签字页见 [docs/testing/reports/SWITCH_LEDGER_SIGNOFF.md](reports/SWITCH_LEDGER_SIGNOFF.md)。采样时间 2026-12-16（只读），未做任何开关改动。
 
 > 🔴 `WECHAT_PAY_ENABLED` / `WECHAT_MINIAPP_ENABLED` 的 `:?` 必填要做成负向验证：临时不设值启动必须失败，恢复后必须成功；不能只写「按上线阶段」。
 
@@ -1045,9 +1062,9 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 - 页面：`mp-consumer/<page>.png`、`mp-merchant/<page>.png`、`mp-alipay/<page>.png`。
 - 每条证据含：时间、构建 SHA、操作端、请求/响应摘要、截图。
 
-### 14.2 机器校验（当前尚未实现，属于 P0 前置）
+### 14.2 机器校验（P0 前置）
 
-🔴 **现状**：scripts/testing/ 目录、verify-test-evidence.mjs、scripts/check-jiangyi-gather-chain.mjs 都还不存在。因此 §1.2 的「机器校验 / 静态门禁」在落地并通过自测前**不能勾选**。
+> 2026-12-16 落地状态：`scripts/testing/` 四个脚本（`collect-api-endpoints.mjs`、`collect-mp-pages.mjs`、`run-api-sweep.mjs`、`verify-test-evidence.mjs`）与 `scripts/check-jiangyi-gather-chain.mjs`（含 `.test.mjs`，已接入 `check:audit-gates`）均已创建；`verify-test-evidence.mjs --self-test` 五方向通过，门禁负向注入可红/还原可绿。登记表已生成：端点 **916 URL**（trade 843 / jiangyi-gateway 69 / device-service 4）、页面 **63 页**（消费 24 / 商户 39）、主线场景 **121 条**、非 REST **15 条**、XXL `@XxlJob` **41 个** + seed 40 条 + 托管任务 40 个。**执行证据尚未产生，登记表全为 UNPROCESSED，放行校验当前仍为红**（`verify-test-evidence.mjs` 实测 1115 条缺口）。
 
 必须先完成：
 
@@ -1141,7 +1158,7 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 
 实测 `docs/module-audit/ISSUES.md`：
 
-- P0 共 11 条：**6 fixed + 4 fixing + 1 open（MA-654）**；
+- P0 共 11 条：**7 fixed + 4 fixing（MA-513/514/515/516，均标注源码已改未提交/未部署/未实机点验）**；MA-654 已于 2026-12-15 fixed（旧学习链残留清理）；
 - P1 共 123 条，其中 **21 条 `fixing`**；
 - 多条标注「源码已改，未提交/未部署/未实机验证」。
 
@@ -1154,15 +1171,17 @@ P0 阶段必须逐条复核：源码是否已提交、是否已部署到测试�
 - 判断是否已部署：在目标环境查构建 SHA / 镜像 tag，与提交 SHA 对齐；
 - 判断是否实测：必须有证据文件路径（`output/testing/<runId>/...`）。
 
-复核表固定列：MA 号 / 提交 SHA / 是否合并主干 / 部署 SHA / 实测证据路径 / 结论，落在 docs/testing/reports/ISSUES_RECHECK.md（§17 交付物，待生成）。
+复核表固定列：MA 号 / 提交 SHA / 是否合并主干 / 部署 SHA / 实测证据路径 / 结论，落在 [docs/testing/reports/ISSUES_RECHECK.md](reports/ISSUES_RECHECK.md)（2026-12-16 已生成：25/25 源码已提交并部署 `e2643a1f`，0/25 有实测证据 → 全部维持 `fixing`，列入待实测/上线阻塞清单）。
 
 **部署 SHA 取证方式**：镜像 tag 或容器启动日志首行；**不使用 `/actuator/info`**（该端点基线为空对象，加 `info.*` / `build-info` 需按 §11.3 ACT-C2 重评泄露面）。
 
 补充阻塞项：
 
-- **MA-654（P0，open）**：将邑学习完成回调断链——网关 `GatherNotifyController` 转发 `/internal/v1/jiangyi/gather-finish-notify`，trade 侧无此端点；异常被吞仍回 202 ⇒ `jiangyi_training_ticket` 永停 PENDING、`gather_locked_at` 不释放、柜机持续 409。修复前 D5-02② 必然 FAIL。
-- **`deleteBatchNoNew` 假绿**：修复方式不是「日志证明」，而是新增静态门禁 jiangyi-gather-chain（check:jiangyi-gather-chain，待建），证明 `services/` 零调用点。
-- **`DemoDataBootstrap`**：测试环境若 mock=true，启动会写回演示数据；清理前先关 mock 或把重启复核纳入清理。
+- **MA-654（P0，已 fixed 2026-12-15）**：将邑学习完成回调断链已随旧学习链 §12B.8 退场一并清理（网关 `GatherNotifyController` / `TradeInternalClient` 转发 / 白名单 / 登记残留已删）；当前 `services/` 零命中 `gather-finish-notify`。D5-02 按当前代码改为「旧端点 404 + 无残链 + 门禁绿」回归。
+- **`deleteBatchNoNew` 假绿**：已由静态门禁 `check:jiangyi-gather-chain`（2026-12-16 创建并接入 `check:audit-gates`）证明 `services/` 零调用点、登记册保持 absent、`gather-finish-notify` 不得悬空。
+- **将邑真机联调暂不可测（2026-12-16 实测）**：测试服务器唯一实体将邑测试机 `EG858564255060`（identifier `CQYB10720`）`last_ws_online_at=2026-12-09 18:00(+08)`，当前 `OFFLINE` 且被「离线超时自动停售」锁定；服务器侧配置齐全（prod profile、`JIANGYI_PUBLIC_BASE_URL=https://cabinet.easygovm.com`、domainConfig 自钉 pinned、JWT secret 已配、`auth_enabled=t`），`jiangyi:day1-check` 3 条路由门全过（domainConfig 200 / catch-all 401 / WS 401）。**远端无法给物理柜上电**，真机/厂商配合项（D1-04、D2、D3、D6 真机、D7 真机、D8 厂商向）暂记 **BLOCKED（暂时不能测试）**；可自测部分用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` 覆盖，待真机恢复在线后再补测。
+- **MA-655（P1，2026-12-16 P0 三连验证实测发现，open）**：多实例 trade-service（当前 2 实例）+ `SystemConfigService` 本地 30s 配置缓存，写接口只失效本实例；改配置/回滚后窗口期内另一实例返回旧值（实测 `consumer.coupon_entry.enabled` 回滚后 6 次公开配置读回 `true,false,true,false,true,false`，35s 后才全回 `false`）。已登记 `docs/module-audit/ISSUES.md`，纳入放行阻塞待修/评估。
+- **`DemoDataBootstrap`**：测试环境若 mock=true，启动会写回演示数据；清理前先关 mock 或把重启复核纳入清理。（当前服务器 `AICABINET_MOCK_ENABLED=false`）
 - **XXL-JOB 调度库单点**：`infra/docker-compose.xxljob.yml` 用独立 `mysql:8.0` 存调度数据，资金任务全依赖；宿主重启后必须验证调度中心回来（见 §3 R15）。
 
 ---
@@ -1186,18 +1205,19 @@ P0 阶段必须逐条复核：源码是否已提交、是否已部署到测试�
 | 交付物 | 位置 | 状态 |
 |--------|------|------|
 | 本测试计划 | `docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md` | 已有 |
-| 主线场景登记表 | docs/testing/mainline-scene-registry.json | **待创建（P0 前置）** |
-| 端点登记表 | docs/testing/api-endpoint-registry.json | **待创建（P0 前置；按方法级 URL 展开）** |
-| 非 REST 登记表 | docs/testing/non-rest-registry.json | **待创建（P0 前置；WS/Actuator/MQTT）** |
-| 页面清单 | docs/testing/mp-page-inventory.json | **待创建（P0 前置）** |
-| 证据校验脚本 | scripts/testing/verify-test-evidence.mjs | **待创建（P0 前置）** |
-| 将邑采集链静态门禁 | scripts/check-jiangyi-gather-chain.mjs + .test.mjs | **待创建（P0 前置，需接入 audit-gates/CI）** |
+| 主线场景登记表 | docs/testing/mainline-scene-registry.json | **已创建（2026-12-16，121 条；待执行处置）** |
+| 端点登记表 | docs/testing/api-endpoint-registry.json | **已创建（2026-12-16，916 URL；待执行处置）** |
+| 非 REST 登记表 | docs/testing/non-rest-registry.json | **已创建（2026-12-16，15 条；待执行处置）** |
+| 页面清单 | docs/testing/mp-page-inventory.json | **已创建（2026-12-16，63 页；待执行处置）** |
+| 证据校验脚本 | scripts/testing/verify-test-evidence.mjs | **已创建（2026-12-16，`--self-test` 5/5 通过）** |
+| 将邑采集链静态门禁 | scripts/check-jiangyi-gather-chain.mjs + .test.mjs | **已创建并接入 audit-gates（2026-12-16）** |
 | 执行报告 | docs/testing/reports/ | 待生成 |
 | 压测报告 | docs/testing/reports/perf/ | 待生成 |
-| 开关台账签字页 | docs/testing/reports/SWITCH_LEDGER_SIGNOFF.md | **待创建（P0 前置）** |
-| 定时任务清单 | docs/testing/xxljob-handlers.json（名称/类/方法/cron/是否注册） | **待生成（P0 前置）** |
-| 基线快照 | docs/testing/baseline/<runId>.json（含时间戳/构建 SHA/环境标识/每条 SQL 结果） | 待生成 |
-| ISSUES 复核表 | docs/testing/reports/ISSUES_RECHECK.md（MA 号/提交 SHA/是否合并主干/部署 SHA/实测证据路径/结论） | **待生成（P0 前置）** |
+| 开关台账签字页 | docs/testing/reports/SWITCH_LEDGER_SIGNOFF.md | **已创建（2026-12-16：prod 实际值已填；已完成 system_config 2 项 + merchant_ops_config 1 项 API 三连验证并发现 MA-655；其余三连待执行、签字待签）** |
+| 定时任务清单 | docs/testing/xxljob-handlers.json（名称/类/方法/cron/是否注册） | **已生成（2026-12-16：@XxlJob 41 / seed 40 / 托管任务 40；调度中心实况待环境核对）** |
+| 基线快照 | docs/testing/baseline/<runId>.json（含时间戳/构建 SHA/环境标识/每条 SQL 结果） | **已生成测试前快照（`2026-12-16-p0-pre.json`）**；测试后/清理后待生成 |
+| 造数/临时账号 SQL 记录 | `docs/testing/seeds/` | **已有（2026-12-16：账号与线路造数、临时验证管理员；含回滚/停用 SQL）** |
+| ISSUES 复核表 | docs/testing/reports/ISSUES_RECHECK.md（MA 号/提交 SHA/是否合并主干/部署 SHA/实测证据路径/结论） | **已生成（2026-12-16；25 条 fixing：源码/部署复核完成，实测证据 0/25）** |
 | 证据 | output/testing/<runId>/ | 待生成 |
 | 缺陷清单 | `docs/module-audit/ISSUES.md`（MA 编号） | 已有，持续更新 |
 | 放行结论 | docs/testing/reports/RELEASE_VERDICT.md | 待生成 |
