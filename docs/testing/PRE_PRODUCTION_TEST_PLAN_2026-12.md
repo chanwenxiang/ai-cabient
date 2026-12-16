@@ -1180,7 +1180,7 @@ P0 阶段必须逐条复核：源码是否已提交、是否已部署到测试�
 - **MA-654（P0，已 fixed 2026-12-15）**：将邑学习完成回调断链已随旧学习链 §12B.8 退场一并清理（网关 `GatherNotifyController` / `TradeInternalClient` 转发 / 白名单 / 登记残留已删）；当前 `services/` 零命中 `gather-finish-notify`。D5-02 按当前代码改为「旧端点 404 + 无残链 + 门禁绿」回归。
 - **`deleteBatchNoNew` 假绿**：已由静态门禁 `check:jiangyi-gather-chain`（2026-12-16 创建并接入 `check:audit-gates`）证明 `services/` 零调用点、登记册保持 absent、`gather-finish-notify` 不得悬空。
 - **将邑真机联调暂不可测（2026-12-16 实测）**：测试服务器唯一实体将邑测试机 `EG858564255060`（identifier `CQYB10720`）`last_ws_online_at=2026-12-09 18:00(+08)`，当前 `OFFLINE` 且被「离线超时自动停售」锁定；服务器侧配置齐全（prod profile、`JIANGYI_PUBLIC_BASE_URL=https://cabinet.easygovm.com`、domainConfig 自钉 pinned、JWT secret 已配、`auth_enabled=t`），`jiangyi:day1-check` 3 条路由门全过（domainConfig 200 / catch-all 401 / WS 401）。**远端无法给物理柜上电**，真机/厂商配合项（D1-04、D2、D3、D6 真机、D7 真机、D8 厂商向）暂记 **BLOCKED（暂时不能测试）**；可自测部分用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` 覆盖，待真机恢复在线后再补测。
-- **MA-655（P1，2026-12-16 P0 三连验证实测发现，open）**：多实例 trade-service（当前 2 实例）+ `SystemConfigService` 本地 30s 配置缓存，写接口只失效本实例；改配置/回滚后窗口期内另一实例返回旧值（实测 `consumer.coupon_entry.enabled` 回滚后 6 次公开配置读回 `true,false,true,false,true,false`，35s 后才全回 `false`）。已登记 `docs/module-audit/ISSUES.md`，纳入放行阻塞待修/评估。
+- **MA-655（P1，2026-12-16 P0 三连验证实测发现，open）**：多实例 trade-service（当前 2 实例）+ `SystemConfigService` 本地 30s 配置缓存，写接口只失效本实例；改配置/回滚后窗口期内另一实例返回旧值（实测 `consumer.coupon_entry.enabled` 回滚后 6 次公开配置读回 `true,false,true,false,true,false`，35s 后才全回 `false`）。已登记 `docs/module-audit/ISSUES.md`，**处置建议：列为放行前修复项，改为写后跨实例失效（Redis 发布/订阅或共享缓存/版本号）并补回归测试与门禁判据**；修复部署前按阻塞项处理。
 - **`DemoDataBootstrap`**：测试环境若 mock=true，启动会写回演示数据；清理前先关 mock 或把重启复核纳入清理。（当前服务器 `AICABINET_MOCK_ENABLED=false`）
 - **XXL-JOB 调度库单点**：`infra/docker-compose.xxljob.yml` 用独立 `mysql:8.0` 存调度数据，资金任务全依赖；宿主重启后必须验证调度中心回来（见 §3 R15）。
 
@@ -1249,13 +1249,13 @@ P0 阶段必须逐条复核：源码是否已提交、是否已部署到测试�
 
 | 指标 | 触发阈值 | 持续时间 | 动作 |
 |------|----------|----------|------|
-| 支付成功率 | < `__%` | 5 分钟 | 触发 §18.3 回滚评估 |
-| 5xx 错误率 | > `__%` | 5 分钟 | 同上 |
-| 设备在线率 | < `__%` | 10 分钟 | 同上 |
-| 接口 P95 | > `__ms` | 10 分钟 | 降级/限流 |
-| 队列积压 | > `__` 条 | 10 分钟 | 告警 + 扩容 |
+| 支付成功率 | < 98% | 5 分钟 | 触发 §18.3 回滚评估 |
+| 5xx 错误率 | > 1% | 5 分钟 | 同上 |
+| 设备在线率 | < 95% | 10 分钟 | 同上 |
+| 接口 P95 | > 800ms | 10 分钟 | 降级/限流 |
+| 队列积压 | > 500 条 | 10 分钟 | 告警 + 扩容 |
 
-> 阈值未锁定时，§18.3 的「支付失败率异常」等表述不成立，必须先补数值。
+> 阈值已于 2026-12-16 按建议值锁定（用户确认；P95 与 §8 压测口径 `P95_MAX=800` 一致）。运维负责人放行前在签字页/§5.5 补签确认。阈值未锁定前 §18.3 的「支付失败率异常」等表述不成立。
 
 ### 18.3 回滚
 
