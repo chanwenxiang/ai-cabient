@@ -127,7 +127,8 @@ export function checkWiring(sources) {
     'alipayClient',
     'landing',
     'qrcode',
-    'indexPage'
+    'indexPage',
+    'entryOptions'
   ]) {
     if (typeof sources[rel] !== 'string') missing.push(rel);
   }
@@ -219,9 +220,13 @@ export function checkWiring(sources) {
     fail("qrcode.ts 的 qrCode 分支未兜底 channel 'ALIPAY'：entryChannel 记账会落空");
   }
 
-  // 8) 支付宝码值不进页面 onLoad，必须用启动参数兜底
+  // 8) 支付宝码值不进页面 onLoad，必须用启动参数兜底（可内联，也可经 entry-options 工具读取）
   const indexPage = maskComments(sources.indexPage);
-  if (!indexPage.includes('getLaunchOptionsSync')) {
+  const entryOptions = maskComments(sources.entryOptions || '');
+  const hasLaunchFallback =
+    indexPage.includes('getLaunchOptionsSync') ||
+    (indexPage.includes('readEntryOptions') && entryOptions.includes('getLaunchOptionsSync'));
+  if (!hasLaunchFallback) {
     fail(
       'index.vue 未用 getLaunchOptionsSync 兜底：支付宝「关联普通链接二维码」的码值只在 App 启动参数里，页面 onLoad 拿不到'
     );
@@ -252,7 +257,8 @@ function main() {
       'services/trade-service/src/main/java/com/aicabinet/trade/api/CabinetOpenLandingController.java'
     ),
     qrcode: readSource('packages/shared-uni/src/qrcode.ts'),
-    indexPage: readSource(`${consumer}/src/pages/index/index.vue`)
+    indexPage: readSource(`${consumer}/src/pages/index/index.vue`),
+    entryOptions: readSource(`${consumer}/src/utils/entry-options.ts`)
   });
 
   if (failures.length > 0) {

@@ -52,7 +52,8 @@ class SettlementWaiveInventoryTest {
         SettlementWaiveRefundService waiveRefundService = new SettlementWaiveRefundService(
                 sessionRepository, orderRepository, null,
                 orderPaymentService, inventoryService, revenueSplitService,
-                distributedLockService, couponService, null);
+                distributedLockService, couponService,
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(waiveRefundService, "self", waiveRefundService);
         org.springframework.test.util.ReflectionTestUtils.setField(waiveRefundService, "notificationService", notificationService);
         settlementService = new SettlementService(

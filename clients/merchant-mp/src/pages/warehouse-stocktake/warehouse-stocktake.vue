@@ -822,7 +822,15 @@ async function saveLine(row: EditRow) {
   // 双击会并发两个 PUT 重复写台账。入口守卫 + 按钮 .saving 态。
   if (row.saving) return;
   const counted = isRowBlank(row) ? null : Number(row.countedInput); // R3-B-R3-6：' ' 也是未录入
-  const built = buildUpdateLineBody(counted, row.notesInput, row.diffReason);
+  // 2026-12-15 审查 P1-5：必须走 submitDiffReason —— 明盘先选「正常损耗」再把实盘改回账面时，
+  // 原因控件随 diff=0 隐藏但 row.diffReason 旧值还在；直接透传会被服务端 matchesDirection(0, 原因)
+  // 判 400，该行存不了、persistUnsavedLines 连带卡死整单过账（盲盘下该文案还会泄露「差异为 0」）。
+  // 与 persistUnsavedLines 同口径。
+  const built = buildUpdateLineBody(
+    counted,
+    row.notesInput,
+    submitDiffReason(rowDiff(row), row.diffReason)
+  );
   if (!built.ok) {
     showError(built.error);
     return;

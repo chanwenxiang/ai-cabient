@@ -46,7 +46,8 @@ class SettlementOrderChargeFailureDowngradeTest {
         riskControlService = mock(RiskControlService.class);
         service = new SettlementOrderFinalizeService(
                 null, orderRepository, null, null, null, null, null, null, null, null,
-                null, null, null, null, riskControlService, org.mockito.Mockito.mock(ConsumerPreauthService.class), null);
+                null, null, null, null, riskControlService, org.mockito.Mockito.mock(ConsumerPreauthService.class),
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
     }
 
     private static CabinetOrder order(String status) {

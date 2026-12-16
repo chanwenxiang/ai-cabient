@@ -65,7 +65,7 @@ public class MerchantWalletController {
             @PathVariable String merchantId,
             @Valid @RequestBody WalletAdjustRequest body) {
         return ApiResponse.ok(merchantWithdrawService.adjust(
-                operator(request), merchantId, body.amountCents(), body.remark()));
+                operator(request), merchantId, body.amountCents(), body.remark(), body.requestNo()));
     }
 
     @RequiresPermissions("ops:merchant-withdraw:adjust")

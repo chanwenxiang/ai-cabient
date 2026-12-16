@@ -60,6 +60,8 @@ public class PayScoreOrderNotifyService {
     private final RevenueSplitService revenueSplitService;
     private final MemberService memberService;
     private final NotificationService notificationService;
+    /** N-002：实收确认点落平台券成本台账（支付分异步扣款到账后）。 */
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
 
     public PayScoreOrderNotifyService(PayScoreOrderMapper payScoreOrderMapper,
                                       CabinetOrderMapper cabinetOrderMapper,
@@ -68,7 +70,8 @@ public class PayScoreOrderNotifyService {
                                       OpsExceptionService opsExceptionService,
                                       RevenueSplitService revenueSplitService,
                                       MemberService memberService,
-                                      NotificationService notificationService) {
+                                      NotificationService notificationService,
+                                      PlatformCouponCostLedgerService platformCouponCostLedgerService) {
         this.payScoreOrderMapper = payScoreOrderMapper;
         this.cabinetOrderMapper = cabinetOrderMapper;
         this.paymentOperationMapper = paymentOperationMapper;
@@ -77,6 +80,7 @@ public class PayScoreOrderNotifyService {
         this.revenueSplitService = revenueSplitService;
         this.memberService = memberService;
         this.notificationService = notificationService;
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
     }
 
     /** 是否订单事件（区别于授权事件）：带 out_order_no。 */
@@ -266,6 +270,10 @@ int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId()
         // splitId 为幂等键，重复回调无害）。刻意**不**包 try：资金动作失败要让本回调事务
         // 整体回滚、订单退回未实收、微信按策略重试——吞掉就留下「钱到了、商户没入账」。
         revenueSplitService.recordSplit(order);
+        // N-002：实收确认点落平台券成本台账（结算时 PENDING 已跳过，此刻 PAID 才记）。
+        // CONCURRENCY: 支付分状态迁移已做条件 CAS；台账按 order_id 唯一 ON CONFLICT DO NOTHING，
+        // 重复/并发投递不会双记，也不覆盖已同步的退款成本。
+        platformCouponCostLedgerService.recordOnCollected(order);
         // R20-2：结算时对未实收单刻意推迟的两件善后（会员消费统计/返积分、order_paid 通知）
         // 在实收确认这里补做。金额仍按订单总额而非本次实收额，与补缴路径
         // （UnpaidOrderService.collect 传 totalAmountCents）逐字同口径——本批改的是**时点**，

@@ -104,4 +104,33 @@
     GROUP BY l.slot_id
     ]]>
   </select>
+
+  <!--
+    N-001：过期自动报废候选（CB-091 同款稳定游标）。
+    候选 = 已过期 + BLOCKED + quantity > 0，且没有「未超时」的 OPEN 下架任务：
+      · 无 OPEN 行（下架任务已 RESOLVED）⇒ 可自动报废；
+      · OPEN 行 created_at <= openCutoff（超 N 天）⇒ 视为人工未处理，可自动报废。
+    status 大小写归一（同本文件既有 UPPER 约定）；keyset 游标避免 OFFSET 跳行。
+  -->
+  <select id="selectExpiredBlockedForAutoWriteOff"
+          resultType="com.aicabinet.trade.domain.DeviceSkuLot">
+    <![CDATA[
+    SELECT l.* FROM device_sku_lot l
+    WHERE UPPER(l.status) = 'BLOCKED'
+      AND l.quantity > 0
+      AND l.expiry_date < #{today}
+      AND NOT EXISTS (
+          SELECT 1 FROM pull_off_task p
+          WHERE p.lot_id = l.lot_id
+            AND p.status = 'OPEN'
+            AND p.created_at > #{openCutoff}
+      )
+    ]]>
+    <if test="afterExpiryDate != null">
+      AND (l.expiry_date &gt; #{afterExpiryDate}
+        OR (l.expiry_date = #{afterExpiryDate} AND l.lot_id &gt; #{afterLotId}))
+    </if>
+    ORDER BY l.expiry_date ASC, l.lot_id ASC
+    LIMIT #{limit}
+  </select>
 </mapper>

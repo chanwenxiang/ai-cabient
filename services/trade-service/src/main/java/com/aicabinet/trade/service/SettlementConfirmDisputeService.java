@@ -45,6 +45,8 @@ public class SettlementConfirmDisputeService {
     private final OpsAlertDispatcher alertDispatcher;
     private final OpsExceptionService opsExceptionService;
     private final CouponService couponService;
+    /** N-002：争议改单重算券抵扣后同步平台券成本台账。 */
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
     private final SettlementConfirmDisputeService self;
 
     public SettlementConfirmDisputeService(ShoppingSessionMapper sessionRepository,
@@ -58,6 +60,7 @@ public class SettlementConfirmDisputeService {
                                            @Lazy SettlementService settlement,
                                            SettlementOrderSupport orderSupport,
                                            CouponService couponService,
+                                           PlatformCouponCostLedgerService platformCouponCostLedgerService,
                                            @Lazy SettlementConfirmDisputeService self) {
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
@@ -70,6 +73,7 @@ public class SettlementConfirmDisputeService {
         this.alertDispatcher = alertDispatcher;
         this.opsExceptionService = opsExceptionService;
         this.couponService = couponService;
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
         this.self = self;
     }
 
@@ -319,6 +323,8 @@ public class SettlementConfirmDisputeService {
             revenueSplitService.adjustSplitAfterOrderChange(order, prep.originalPayable());
         }
         orderRepository.save(order);
+        // N-002：改单后券抵扣已按门槛重算（或清零返还），同步平台券成本台账。
+        platformCouponCostLedgerService.syncCostForOrder(order);
         orderSupport.replaceOrderLines(order);
         log.info("dispute confirm finalize order={} original={} final={} delta={}",
                 order.getOrderId(), prep.originalPayable(), prep.finalTotal(), prep.paymentDelta());

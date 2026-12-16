@@ -42,6 +42,14 @@ public class SessionExpireService {
     private final DistributedLockService distributedLockService;
     private final ScheduledTaskService taskService;
     private final SessionService sessionService;
+    /**
+     * 经 Spring 代理调用本类的逐会话事务方法（2026-12-15 审查 P1-3）。
+     *
+     * <p>清扫循环**不再**带方法级 {@code @Transactional}：共享一个物理事务时，任一会话抛错
+     * 就把整批（前面已成功的会话）一起回滚，且失败行永远占队头。逐会话事务体必须经代理进入
+     * 才生效，自调用不走代理。
+     */
+    private final SessionExpireService self;
 
     public SessionExpireService(ShoppingSessionMapper repository,
                                 CabinetOrderMapper orderRepository,
@@ -52,7 +60,8 @@ public class SessionExpireService {
                                 ConsumerPreauthService consumerPreauthService,
                                 DistributedLockService distributedLockService,
                                 ScheduledTaskService taskService,
-                                @Lazy SessionService sessionService) {
+                                @Lazy SessionService sessionService,
+                                @Lazy SessionExpireService self) {
         this.repository = repository;
         this.orderRepository = orderRepository;
         this.sessionExpireProperties = sessionExpireProperties != null
@@ -65,11 +74,36 @@ public class SessionExpireService {
         this.distributedLockService = distributedLockService;
         this.taskService = taskService;
         this.sessionService = sessionService;
+        this.self = self != null ? self : this;
+    }
+
+    /**
+     * 逐会话事务**提交之后**释放预授权冻结（2026-12-15 审查 P1-3）。
+     *
+     * <p>为什么必须挪出来：{@code ConsumerPreauthService.releaseIfFrozen} 是 {@code REQUIRED}
+     * {@code @Transactional}，在逐会话事务里调用时抛错会把该事务标成 rollback-only —— catch 之后
+     * 提交仍炸 {@code UnexpectedRollbackException}，状态迁移被一起回滚，该会话永远占队头。
+     * 挪到提交后，释放走自己的独立事务（无外层事务可污染），失败只留 error + 异常卡点，
+     * 不影响已提交的状态迁移。与本类 {@code releaseStaleFailedSessionHolds} 的 R19-9 口径一致。
+     */
+    private void releasePreauthAfterCommit(ShoppingSession session) {
+        try {
+            consumerPreauthService.releaseIfFrozen(session);
+        } catch (Exception e) {
+            log.error("清扫后释放预授权失败 sessionId={}", session.getSessionId(), e);
+            opsExceptionService.report(
+                    "SWEEP_PREAUTH_RELEASE_FAILED",
+                    "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            session.getDeviceId(), session.getSessionId(),
+                            session.getOrderId(), session.getUserId()),
+                    "清扫后预授权释放失败",
+                    "会话状态已按超时推进，但预授权冻结释放失败，资金可能悬挂，请人工核查");
+        }
     }
 
     /** 开门指令已下发但设备未响应时，自动释放会话与设备占用。 */
     @Scheduled(fixedRate = 30_000, initialDelay = 40000)
-    @Transactional
     public void expireStaleOpeningSessions() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(SESSION_OPENING_EXPIRE, 600)) {
@@ -77,18 +111,29 @@ public class SessionExpireService {
         }
         boolean failed = false;
         String summary = "本次无超时开门会话";
+        int failures = 0;
         try {
             Instant cutoff = Instant.now().minus(sessionExpireProperties.openingSeconds(), ChronoUnit.SECONDS);
             var stale = repository.findByStateInAndCreatedAtBefore(
                     List.of(SessionState.OPENING, SessionState.CREATED), cutoff, 500);
             int cancelled = 0;
             for (ShoppingSession s : stale) {
-                if (expireOneStaleOpeningSession(s.getSessionId(), cutoff)) {
-                    cancelled++;
+                // 2026-12-15 审查 P1-3：逐会话独立事务 + 逐条 catch —— 单会话失败不得回滚整批。
+                try {
+                    if (self.expireOneStaleOpeningSession(s.getSessionId(), cutoff)) {
+                        cancelled++;
+                        releasePreauthAfterCommit(s);
+                    }
+                } catch (Exception one) {
+                    failures++;
+                    log.error("expire opening failed {}", SessionLogContext.of(s), one);
                 }
             }
             if (cancelled > 0) {
                 summary = "取消超时开门会话 " + cancelled + " 个";
+            }
+            if (failures > 0) {
+                summary = (cancelled > 0 ? summary : "本次取消超时开门会话 0 个") + ", failures=" + failures;
             }
         } catch (Exception e) {
             failed = true;
@@ -96,14 +141,15 @@ public class SessionExpireService {
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(SESSION_OPENING_EXPIRE, ScheduledTaskService.RESULT_SUCCESS, summary, start);
+                taskService.finish(SESSION_OPENING_EXPIRE,
+                        failures > 0 ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
     }
 
     /** 补货会话长时间停在购物态：超时清理，避免挡消费者开门。 */
     @Scheduled(fixedRate = 60_000, initialDelay = 45000)
-    @Transactional
     public void expireStaleRestockShoppingSessions() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(SESSION_RESTOCK_EXPIRE, 600)) {
@@ -111,6 +157,7 @@ public class SessionExpireService {
         }
         boolean failed = false;
         String summary = "本次无超时补货会话";
+        int failures = 0;
         try {
             Instant cutoff = Instant.now().minus(sessionExpireProperties.restockShoppingMinutes(), ChronoUnit.MINUTES);
             var stale = repository.findByStateInAndUpdatedAtBefore(
@@ -120,12 +167,21 @@ public class SessionExpireService {
                     .toList();
             int closed = 0;
             for (ShoppingSession s : stale) {
-                if (expireOneStaleRestockSession(s.getSessionId(), cutoff)) {
-                    closed++;
+                // 2026-12-15 审查 P1-3：逐会话独立事务 + 逐条 catch —— 单会话失败不得回滚整批。
+                try {
+                    if (self.expireOneStaleRestockSession(s.getSessionId(), cutoff)) {
+                        closed++;
+                    }
+                } catch (Exception one) {
+                    failures++;
+                    log.error("expire restock failed {}", SessionLogContext.of(s), one);
                 }
             }
             if (closed > 0) {
                 summary = "关闭超时补货会话 " + closed + " 个";
+            }
+            if (failures > 0) {
+                summary = (closed > 0 ? summary : "本次关闭超时补货会话 0 个") + ", failures=" + failures;
             }
         } catch (Exception e) {
             failed = true;
@@ -133,7 +189,9 @@ public class SessionExpireService {
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(SESSION_RESTOCK_EXPIRE, ScheduledTaskService.RESULT_SUCCESS, summary, start);
+                taskService.finish(SESSION_RESTOCK_EXPIRE,
+                        failures > 0 ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
     }
@@ -222,7 +280,6 @@ public class SessionExpireService {
      * 消费者购物态开门超时：自动关会话并释放设备占用（与 DOOR_OPEN_TOO_LONG 告警阈值对齐）。
      */
     @Scheduled(fixedRate = 60_000, initialDelay = 50000)
-    @Transactional
     public void expireStaleConsumerShoppingSessions() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(SESSION_DOOR_OPEN_EXPIRE, 600)) {
@@ -230,6 +287,7 @@ public class SessionExpireService {
         }
         boolean failed = false;
         String summary = "本次无开门超时购物会话";
+        int failures = 0;
         try {
             Instant cutoff = Instant.now().minus(sessionExpireProperties.consumerDoorOpenMinutes(), ChronoUnit.MINUTES);
             int closed = 0;
@@ -238,12 +296,22 @@ public class SessionExpireService {
                 if (DeviceValidationService.isNonConsumerSession(s)) {
                     continue;
                 }
-                if (expireOneStaleConsumerShoppingSession(s.getSessionId(), cutoff)) {
-                    closed++;
+                // 2026-12-15 审查 P1-3：逐会话独立事务 + 逐条 catch —— 单会话失败不得回滚整批。
+                try {
+                    if (self.expireOneStaleConsumerShoppingSession(s.getSessionId(), cutoff)) {
+                        closed++;
+                        releasePreauthAfterCommit(s);
+                    }
+                } catch (Exception one) {
+                    failures++;
+                    log.error("expire consumer shopping failed {}", SessionLogContext.of(s), one);
                 }
             }
             if (closed > 0) {
                 summary = "关闭开门超时购物会话 " + closed + " 个";
+            }
+            if (failures > 0) {
+                summary = (closed > 0 ? summary : "本次关闭开门超时购物会话 0 个") + ", failures=" + failures;
             }
         } catch (Exception e) {
             failed = true;
@@ -251,14 +319,15 @@ public class SessionExpireService {
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(SESSION_DOOR_OPEN_EXPIRE, ScheduledTaskService.RESULT_SUCCESS, summary, start);
+                taskService.finish(SESSION_DOOR_OPEN_EXPIRE,
+                        failures > 0 ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
     }
 
     /** 识别/结算长时间无结果：转争议，避免占柜机与前端一直卡在「识别中」。 */
     @Scheduled(fixedRate = 60_000, initialDelay = 55000)
-    @Transactional
     public void expireStaleRecognizingSessions() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(SESSION_RECOGNIZING_EXPIRE, 600)) {
@@ -274,8 +343,13 @@ public class SessionExpireService {
                     List.of(SessionState.RECOGNIZING, SessionState.WAITING_UPLOAD, SessionState.SETTLING),
                     cutoff, 500)) {
                 try {
-                    if (upgradeStaleRecognizingSession(s, cutoff)) {
+                    // 2026-12-15 审查 P1-3：逐会话体必须经 self 代理拿独立事务。
+                    // 原先虽有 per-session catch，但方法级事务已把共享物理事务标成 rollback-only，
+                    // catch 救不回 —— 提交时仍抛 UnexpectedRollbackException，整批回滚。
+                    if (self.upgradeStaleRecognizingSession(s, cutoff)) {
                         upgraded++;
+                        // 提交后释放预授权（补货会话无冻结，releaseIfFrozen 内部判 FROZEN 才动，空转）。
+                        releasePreauthAfterCommit(s);
                     }
                 } catch (Exception sessionEx) {
                     // M14：单会话失败不再吞掉，计入 failures 并反映到任务状态
@@ -304,8 +378,12 @@ public class SessionExpireService {
     /**
      * 识别超时升级：与会话清理路径一致——先抢 session:life 分布式锁 + findByIdForUpdate 行锁重查，
      * 再做状态迁移；抢锁失败跳过本会话（下轮重扫），行锁内重查后不满足超时条件同样跳过（C08）。
+     *
+     * <p>2026-12-15 审查 P1-3：**逐会话独立事务**（必须经 {@code self.} 代理进入）。行锁
+     * {@code findByIdForUpdate} 需要事务才锁得住，且单个会话失败不得回滚同批其它会话。
      */
-    private boolean upgradeStaleRecognizingSession(ShoppingSession session, Instant cutoff) {
+    @Transactional
+    boolean upgradeStaleRecognizingSession(ShoppingSession session, Instant cutoff) {
         if (!distributedLockService.tryLock(SessionService.sessionLifeLockKey(session.getSessionId()), 30, 0)) {
             log.debug("expire recognizing skipped busy session={}", session.getSessionId());
             return false;
@@ -342,12 +420,9 @@ public class SessionExpireService {
 
     private void upgradeConsumerRecognizingTimeout(ShoppingSession session) {
         SessionState from = session.getState();
-        // C09：升级前释放预授权冻结；失败只记 error 并告警，不阻断状态迁移
-        try {
-            consumerPreauthService.releaseIfFrozen(session);
-        } catch (Exception e) {
-            log.error("识别超时释放预授权失败 sessionId={}", session.getSessionId(), e);
-        }
+        // C09：预授权冻结在**本事务提交后**由调用方释放（releasePreauthAfterCommit）。
+        // 放在本事务里 catch 不住 —— releaseIfFrozen 是 REQUIRED，抛错即把本会话事务标成
+        // rollback-only，catch 之后提交仍炸 UnexpectedRollbackException，状态迁移被一起回滚。
         CabinetOrder order = orderRepository.findBySessionId(session.getSessionId()).orElse(null);
         if (order != null) {
             session.setOrderId(order.getOrderId());
@@ -405,8 +480,14 @@ public class SessionExpireService {
     /**
      * 超时开门会话：加会话锁 + 行锁后再取消，避免与并发结算/关门竞态误杀。
      * 抢锁失败则跳过本轮，下一趟调度再试。
+     *
+     * <p>2026-12-15 审查 P1-3：**逐会话独立事务**（必须经 {@code self.} 代理进入）。
+     * {@code releaseIfFrozen} 抛 409/412 时只回滚本会话，不再连累整批；
+     * 释放失败也不阻断取消（否则该会话永远占队头、柜机永久被占），改记 error + 报异常留痕，
+     * 与识别超时/开门超时路径（C09）同口径。
      */
-    private boolean expireOneStaleOpeningSession(String sessionId, Instant cutoff) {
+    @Transactional
+    boolean expireOneStaleOpeningSession(String sessionId, Instant cutoff) {
         if (!distributedLockService.tryLock(SessionService.sessionLifeLockKey(sessionId), 30, 0)) {
             log.debug("expire opening skipped busy session={}", sessionId);
             return false;
@@ -422,7 +503,9 @@ public class SessionExpireService {
             if (locked.getCreatedAt() != null && locked.getCreatedAt().isAfter(cutoff)) {
                 return false;
             }
-            consumerPreauthService.releaseIfFrozen(locked);
+            // 预授权释放**不在本事务内**做：releaseIfFrozen 是 REQUIRED @Transactional，在本事务里
+            // 抛错会把本会话事务标成 rollback-only（catch 救不回），会话取消被一起回滚 ⇒ 该会话
+            // 永远占队头。改为提交后由调用方释放（见 releasePreauthAfterCommit）。
             // 2026-11-12 用户意图明确：判杀语义=「设备异常，取消开门并提示用户」。此前不写
             // failReason（DB 实证为空），前端只能展示笼统的「会话已取消」，设备异常被掩盖。
             locked.setFailReason("设备响应超时，本次开门已取消");
@@ -441,7 +524,9 @@ public class SessionExpireService {
         }
     }
 
-    private boolean expireOneStaleRestockSession(String sessionId, Instant cutoff) {
+    /** 2026-12-15 审查 P1-3：逐会话独立事务（必须经 {@code self.} 代理进入）。 */
+    @Transactional
+    boolean expireOneStaleRestockSession(String sessionId, Instant cutoff) {
         if (!distributedLockService.tryLock(SessionService.sessionLifeLockKey(sessionId), 30, 0)) {
             log.debug("expire restock skipped busy session={}", sessionId);
             return false;
@@ -483,8 +568,11 @@ public class SessionExpireService {
      * 消费者购物开门超时：加会话锁 + 行锁后转人工审核（F2 免单旁路修复）。
      * 对齐识别超时路径（C09）：释放预授权冻结 → 转 DISPUTED → 开超时争议单——
      * 避免取货后拖住门不开即免单；货品核验后由人工裁定补扣或放行。
+     *
+     * <p>2026-12-15 审查 P1-3：**逐会话独立事务**（必须经 {@code self.} 代理进入）。
      */
-    private boolean expireOneStaleConsumerShoppingSession(String sessionId, Instant cutoff) {
+    @Transactional
+    boolean expireOneStaleConsumerShoppingSession(String sessionId, Instant cutoff) {
         if (!distributedLockService.tryLock(SessionService.sessionLifeLockKey(sessionId), 30, 0)) {
             log.debug("expire consumer shopping skipped busy session={}", sessionId);
             return false;
@@ -503,12 +591,9 @@ public class SessionExpireService {
             if (locked.getOpenTime() != null && locked.getOpenTime().isAfter(cutoff)) {
                 return false;
             }
-            // C09 同款：升级前释放预授权冻结；失败只记 error，不阻断状态迁移
-            try {
-                consumerPreauthService.releaseIfFrozen(locked);
-            } catch (Exception e) {
-                log.error("开门超时释放预授权失败 sessionId={}", locked.getSessionId(), e);
-            }
+            // C09 同款：预授权冻结在**本事务提交后**由调用方释放（releasePreauthAfterCommit）。
+            // 放在本事务里 catch 不住 —— releaseIfFrozen 是 REQUIRED，抛错即把本会话事务标成
+            // rollback-only，状态迁移被一起回滚，该会话永远占队头。
             locked.setFailReason("开门超时自动关闭（超过" + sessionExpireProperties.consumerDoorOpenMinutes() + "分钟未关门），已转人工审核");
             if (locked.getCloseTime() == null) {
                 locked.setCloseTime(Instant.now());

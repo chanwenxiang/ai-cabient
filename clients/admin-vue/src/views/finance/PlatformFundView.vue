@@ -378,7 +378,20 @@ function openAmount(row: FundAccount, kind: AmountKind) {
   amountKind.value = kind;
   amountForm.yuan = 0;
   amountForm.remark = '';
+  amountRequestNo = '';
+  amountRequestNoCents = 0;
   amountVisible.value = true;
+}
+
+// 2026-12-15 审查 P1-1：充值/归集/调账必须带幂等键 requestNo——后端原先 refType/refId 恒传 null，
+// 查重分支整段被跳过，网关 5xx / 浏览器超时后运营原样重试就是第二笔真实记账（两笔在审计里都合法）。
+// 键按「账户 + 动作 + 金额」绑定：金额或动作变了必须换键（否则后端回放旧流水、金额对不上会 409）；
+// 成功后清键。纯数字（毫秒 + 6 位随机），与钱包/线长调账同口径；后端上限 64 字符。
+let amountRequestNo = '';
+let amountRequestNoCents = 0;
+
+function buildAmountRequestNo(): string {
+  return `${Date.now()}${String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')}`;
 }
 
 /**
@@ -442,6 +455,10 @@ async function submitAmount() {
     return;
   }
   if (!(await confirmAmount(target, cents))) return;
+  if (!amountRequestNo || amountRequestNoCents !== cents) {
+    amountRequestNo = buildAmountRequestNo();
+    amountRequestNoCents = cents;
+  }
   submitting.value = true;
   try {
     const url =
@@ -453,9 +470,12 @@ async function submitAmount() {
     // 调整支持负数（Math.round 保留符号）；充值/归集由 min 保证为正
     await api.request(url, 'POST', {
       amountCents: cents,
-      remark: amountForm.remark.trim() || null
+      remark: amountForm.remark.trim() || null,
+      requestNo: amountRequestNo
     });
     ElMessage.success('已登记');
+    amountRequestNo = '';
+    amountRequestNoCents = 0;
     amountVisible.value = false;
     await accountCrud.load();
   } catch (e) {

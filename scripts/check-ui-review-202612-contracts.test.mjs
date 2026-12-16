@@ -225,7 +225,11 @@ const negativeCases = [
     (s) => s.replace('refundAmountCents: order.value?.totalAmountCents,', 'refundAmountCents: 0,')
   ],
   // ---------- MA-506 错误态 ----------
-  ['MA-506', 'orderDetail', (s) => s.replace(':show-retry="!loadNotFound"', ':show-retry="true"')],
+  [
+    'MA-506',
+    'orderDetail',
+    (s) => s.replace(':show-retry="!loadNotFound && !needsLogin"', ':show-retry="true"')
+  ],
   ['MA-506', 'orderDetail', (s) => s.replace('<error-state', '<view class="err"><error-state')],
   [
     'MA-506',
@@ -233,7 +237,11 @@ const negativeCases = [
     (s) => s.replace(':show-retry="!missingParam"', ':show-retry="true"')
   ],
   ['MA-506', 'disputeDetail', (s) => s.replace('<error-state', '<view class="err"><error-state')],
-  ['MA-506', 'result', (s) => s.replace(':show-retry="!errorUnrecoverable"', ':show-retry="true"')],
+  [
+    'MA-506',
+    'result',
+    (s) => s.replace(':show-retry="!errorUnrecoverable && !needsLogin"', ':show-retry="true"')
+  ],
   ['MA-506', 'result', (s) => s.replace('<error-state', '<view class="err"><error-state')],
   ['MA-506', 'accountBind', (s) => s.replace(/:show-retry="false"\s*\/>/, ':show-retry="true" />')],
   [

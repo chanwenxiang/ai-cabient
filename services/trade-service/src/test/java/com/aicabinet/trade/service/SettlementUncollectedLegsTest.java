@@ -67,7 +67,9 @@ class SettlementUncollectedLegsTest {
                 sessionRepository, orderRepository, orderLineRepository, deviceValidationService,
                 inventoryService, orderPaymentService, userValidationService, couponService, memberService,
                 revenueSplitService, notificationService, displaySnapshotHelper,
-                orderSupport, opsExceptionService, riskControlService, org.mockito.Mockito.mock(ConsumerPreauthService.class), null);
+                orderSupport, opsExceptionService, riskControlService,
+                org.mockito.Mockito.mock(ConsumerPreauthService.class),
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
 
         doAnswer(inv -> {

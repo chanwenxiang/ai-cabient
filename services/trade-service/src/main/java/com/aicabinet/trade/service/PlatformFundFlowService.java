@@ -16,6 +16,14 @@ public class PlatformFundFlowService {
 
     public static final String FUND_BILL_REF = "WECHAT_FUND_BILL";
 
+    /**
+     * 运营台手动资金动作（充值 / 归集 / 调账）的 refType。
+     *
+     * <p>与 {@link PlatformFundService#FLOW_REF_OPS_MANUAL} 逐字一致（跨类引用会引入循环依赖，
+     * 故各自声明并由 V578 迁移注释钉住同一字面量）。
+     */
+    public static final String OPS_MANUAL_REF = "OPS_MANUAL";
+
     private final PlatformFundAccountMapper accountMapper;
     private final PlatformFundFlowMapper flowMapper;
 
@@ -36,6 +44,11 @@ public class PlatformFundFlowService {
                 return false;
             }
             if (FUND_BILL_REF.equals(refType) && flowMapper.countByRefTypeAndRefId(refType, refId) > 0) {
+                return false;
+            }
+            // 2026-12-15 审查 P1-1：运营台手动资金动作（充值/归集/调账）此前 refId 恒为 null，
+            // 查重分支被整段跳过 ⇒ 超时重试即第二笔真实记账。V578 给本 refType 建了 partial unique。
+            if (OPS_MANUAL_REF.equals(refType) && flowMapper.countByRefTypeAndRefId(refType, refId) > 0) {
                 return false;
             }
         }

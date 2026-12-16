@@ -77,6 +77,26 @@ public class LineWalletService {
         engine.debit(DOMAIN, key(managerId), amountCents, entryType, refType, refId, remark);
     }
 
+    /**
+     * 幂等扣款（可用余额校验）：相同 refType+refId 已存在流水则跳过。
+     * @return true 表示本次新扣款，false 表示已存在跳过
+     */
+    @Transactional
+    public boolean debitIfAbsent(long managerId, long amountCents, String entryType,
+                                 String refType, String refId, String remark) {
+        return engine.debitIfAbsent(DOMAIN, key(managerId), amountCents, entryType, refType, refId, remark);
+    }
+
+    /**
+     * 按 (refType, refId) 读已落流水（幂等回放的金额核对用，无则空）。
+     *
+     * <p>2026-12-15 审查 P1-1：线长调账需区分「同键同额＝重放」与「同键异额＝409」。
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<WalletLedger> findLedgerByRef(long managerId, String refType, String refId) {
+        return engine.findLedgerByRef(DOMAIN, key(managerId), refType, refId);
+    }
+
     @Transactional
     public void freezeForWithdraw(long managerId, long amountCents,
                                   String refType, String refId, String remark) {

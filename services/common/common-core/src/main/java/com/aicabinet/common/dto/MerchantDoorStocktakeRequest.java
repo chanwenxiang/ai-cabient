@@ -20,10 +20,22 @@ public record MerchantDoorStocktakeRequest(
         Double latitude,
         Double longitude
 ) {
-    /** 单商品实盘行。countedQuantity = 柜里数到的总数（覆盖式，非增量）。 */
+    /**
+     * 单商品实盘行。countedQuantity = 柜里数到的总数（覆盖式，非增量）。
+     *
+     * <p>expectedQuantity = 商户**看到台账那一刻**的账面数（乐观并发快照，2026-12-15 审查 P2）。
+     * 服务端在批次锁内发现库内当前值已不等于它（盘点期间发生了销售扣减/补货等）就整单 409，
+     * 让商户重新核对——否则「实盘绝对值覆盖」会把期间那笔销售直接抹掉。
+     * 为空表示旧版客户端不带快照，跳过该校验（兼容存量小程序）。
+     */
     public record StocktakeLine(
             @NotBlank String skuId,
-            @Min(0) int countedQuantity
+            @Min(0) int countedQuantity,
+            @Min(0) Integer expectedQuantity
     ) {
+        /** 兼容不带快照的旧客户端与既有调用点。 */
+        public StocktakeLine(String skuId, int countedQuantity) {
+            this(skuId, countedQuantity, null);
+        }
     }
 }

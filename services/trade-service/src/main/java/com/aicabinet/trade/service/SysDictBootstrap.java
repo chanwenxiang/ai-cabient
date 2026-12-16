@@ -509,6 +509,11 @@ public class SysDictBootstrap implements ApplicationRunner {
                 // 2026-12-12 第二轮审查：退款链路「没人收口」的三类新卡点（标签取 report 站点 title 原文）
                 "REFUND_INITIATED_UNRESOLVED", "退款痕迹超 30 分钟无终态",
                 "WECHAT_REFUND_STATUS_UNHANDLED", "微信退款渠道状态未自动收口",
+                // 2026-12-15 N-003：渠道退款落 REFUND_FAILED 终态的单笔挂账（复用 ops_exception，标签取 report 站点 title 原文）
+                "REFUND_FAILED_MANUAL", "渠道退款失败待人工处置",
+                // 2026-12-15 N-001：过期批次自动报废配套告警（OPEN 下架任务超时 / 无批次账本效期提示，标签取 report 站点 title 原文）
+                "PULL_OFF_TASK_OVERDUE", "下架任务超期未处理",
+                "EXPIRY_UNTRACKED_SKU", "有货 SKU 无批次账本（效期不可控）",
                 "SPLIT_REVERSAL_FROZEN_STUCK", "分账冲回欠账连续冻结未推进",
                 // 2026-12-15 审查：清扫任务逐会话隔离后新增的两类卡点（标签取 report 站点 title 原文）
                 "SWEEP_PREAUTH_RELEASE_FAILED", "清扫后预授权释放失败",

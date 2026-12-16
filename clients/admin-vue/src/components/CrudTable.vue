@@ -313,7 +313,7 @@ import {
 import PagePager from '@/components/PagePager.vue';
 import TableActions, { type TableAction } from '@/components/TableActions.vue';
 import AutoRefreshToggle from '@/components/AutoRefreshToggle.vue';
-import { useListCsv } from '@/composables/useListCsv';
+import { useListCsv, type CsvImportResult } from '@/composables/useListCsv';
 import { useAuthStore } from '@/stores/auth';
 import { ADMIN_LIST_PAGE_SIZES } from '@/utils/admin-list-pager';
 import { readUiPref, readUiPrefList, writeUiPref } from '@/utils/ui-prefs';
@@ -344,7 +344,7 @@ export interface CrudCsvOptions {
   filePrefix: string;
   headers: string[];
   toRows: (rows: any[]) => Array<Array<unknown>>;
-  onImportRows?: (rows: Record<string, string>[]) => Promise<number>;
+  onImportRows?: (rows: Record<string, string>[]) => Promise<number | CsvImportResult>;
   /** 内置导出按钮的权限码；缺省不拦截 */
   exportPerm?: string | string[];
   /** 内置导入按钮的权限码；缺省不拦截 */

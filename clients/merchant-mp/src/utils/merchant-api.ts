@@ -6,6 +6,7 @@ import { loadRuntimeDict as sharedLoadRuntimeDict } from '@aicabinet/shared-uni/
 import { localizeApiMessage } from '@aicabinet/shared-uni/format';
 import { withQuery } from '@aicabinet/shared-uni/query';
 import { clearPreferredDeviceId } from '@/utils/preferred-device';
+import { setOrgFilter } from '@/utils/org-filter';
 import {
   mpRequest,
   createMpApiError,
@@ -124,6 +125,14 @@ export function clearSession() {
   // （补货员共用手机场景：常驻柜筛选、任务门态、争议证据下载缓存）。
   try {
     clearPreferredDeviceId();
+  } catch {
+    /* ignore */
+  }
+  // 2026-12-15 审查 P1-4：组织筛选（merchant_org_filter）此前**没**跟着清 —— 共用手机换账号后，
+  // 柜机/订单/告警/补货任务仍按上一账号的组织收窄，新账号看到的全是空列表，现场判「坏了」。
+  // mine 页虽有「所选组织不在可见树里就清空」的兜底，但它要进过 mine 页才生效，挡不住首屏。
+  try {
+    setOrgFilter('');
   } catch {
     /* ignore */
   }
@@ -988,10 +997,10 @@ export const merchantApi = {
       MerchantEndpoints.prepOrderCancel(id),
       'POST'
     ),
-  /** 跨单按商品汇总（CB-104「汇总」）：全部未撤销单按 SKU 合并 */
-  prepOrderSummary: () =>
+  /** 跨单按商品汇总（CB-104「汇总」）：全部未撤销单按 SKU 合并；merchantId 非空时按所选组织收窄 */
+  prepOrderSummary: (merchantId?: string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantPrepSummaryDto>(
-      MerchantEndpoints.prepOrderSummary
+      MerchantEndpoints.prepOrderSummary(merchantId)
     ),
   /** 扫码柜机归属校验：须在当前账号 FIELD 管辖范围 */
   assertReplenishmentDeviceAccess: (deviceId: string) =>

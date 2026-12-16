@@ -244,7 +244,7 @@ class MerchantDevicePortalServiceTest {
         org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
                 .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -260,13 +260,14 @@ class MerchantDevicePortalServiceTest {
             return null;
         }).when(inventoryLotService).stocktakeAdjust(org.mockito.ArgumentMatchers.eq("EG-DOOR"),
                 org.mockito.ArgumentMatchers.eq("SKU-1"), org.mockito.ArgumentMatchers.eq(7),
-                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyString());
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq(4));
         when(inventoryRepository.findById(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(java.util.Optional.of(beforeRow));
 
         com.aicabinet.common.dto.MerchantDoorStocktakeResult result = service.submitDoorStocktake(
                 1L, "EG-DOOR", new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
-                        List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 7)),
+                        List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 7, 4)),
                         "https://evidence/a.jpg", null, null));
 
         assertEquals(1, result.lines().size());
@@ -281,6 +282,26 @@ class MerchantDevicePortalServiceTest {
         org.mockito.Mockito.verify(merchantOpsPolicyService).requirePhotoEvidence(
                 org.mockito.ArgumentMatchers.eq("EG-DOOR"), org.mockito.ArgumentMatchers.eq(true),
                 org.mockito.ArgumentMatchers.eq("https://evidence/a.jpg"));
+    }
+
+    /**
+     * 2026-12-15 审查 P2：乐观并发快照必须原样下传到批次调账（锁内比对在 InventoryLotService）。
+     * 这里钉「不丢参」；快照不符时的 409 由 InventoryLotServiceTest 覆盖。
+     */
+    @Test
+    void submitDoorStocktake_passesExpectedQuantitySnapshotThrough() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.deviceUsesLotLedger("EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.sellableQuantity("EG-DOOR", "SKU-1")).thenReturn(4);
+
+        service.submitDoorStocktake(1L, "EG-DOOR", new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 2, 4)),
+                null, null, null));
+
+        org.mockito.Mockito.verify(inventoryLotService).stocktakeAdjust(
+                org.mockito.ArgumentMatchers.eq("EG-DOOR"), org.mockito.ArgumentMatchers.eq("SKU-1"),
+                org.mockito.ArgumentMatchers.eq(2), org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(4));
     }
 
     // ── 柜机卡片「补货中」判据（2026-11-06）：出库明细生成即置的 IN_PROGRESS 不算正在补货 ──

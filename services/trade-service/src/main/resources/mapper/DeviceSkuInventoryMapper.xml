@@ -122,4 +122,24 @@
       #{id}
     </foreach>
   </select>
+
+  <!--
+    N-001 配套：有货且配了保质期，但该柜该 SKU 没有批次账本行（效期不可控，仅提示不自动停售）。
+    判据按「柜 + SKU」（同 effectiveSellableQty 的 SKU 级口径），避免把同柜其它已建账 SKU 牵连进来。
+  -->
+  <select id="selectUntrackedShelfLifeInventory" resultType="java.util.LinkedHashMap">
+    <![CDATA[
+    SELECT i.device_id, i.sku_id, i.quantity, c.shelf_life_days
+    FROM device_sku_inventory i
+    INNER JOIN sku_catalog c ON c.sku_id = i.sku_id
+    WHERE i.quantity > 0
+      AND c.shelf_life_days IS NOT NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM device_sku_lot l
+          WHERE l.device_id = i.device_id AND l.sku_id = i.sku_id
+      )
+    ORDER BY i.device_id, i.sku_id
+    LIMIT #{limit}
+    ]]>
+  </select>
 </mapper>

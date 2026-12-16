@@ -206,24 +206,30 @@ public class MerchantNotifyService {
     }
 
     /** 无外层长事务：逐用户通知内部分离微信发送与短事务落库。 */
-    public int dispatchWorkbenchAlerts() {
+    public DispatchResult dispatchWorkbenchAlerts() {
         List<Long> userIds = subscribePrefRepository.findAll().stream()
                 .filter(MerchantSubscribePref::isEnabled)
                 .map(p -> p.getId().getUserId())
                 .distinct()
                 .toList();
         int sent = 0;
+        int failed = 0;
         for (Long userId : userIds) {
             try {
                 if (self.maybeNotifyUser(userId)) {
                     sent++;
                 }
             } catch (Exception ex) {
+                // 2026-12-15 审查 P3：逐用户失败必须计数回传，任务不能再记 SUCCESS
+                failed++;
                 log.warn("merchant notify failed user={}", userId, ex);
             }
         }
-        return sent;
+        return new DispatchResult(sent, failed);
     }
+
+    /** 本轮推送结果：sent=已推送用户数；failed=推送失败用户数（下一轮会重试）。 */
+    public record DispatchResult(int sent, int failed) {}
 
     /** 订阅消息发送在事务外；成功后再短事务写通知日志。 */
     public boolean maybeNotifyUser(Long userId) {

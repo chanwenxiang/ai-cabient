@@ -58,6 +58,10 @@ public class CouponDefinition {
     @TableField(typeHandler = VarcharArrayTypeHandler.class)
     private String[] scopeDeviceIds;
 
+    /** CB-106：{@code scopeType=LINE_MANAGER} 时生效的线长 ID 集合。 */
+    @TableField(typeHandler = com.aicabinet.trade.config.LongArrayTypeHandler.class)
+    private Long[] scopeManagerIds;
+
     private String status = "ACTIVE";
 
     private String description;

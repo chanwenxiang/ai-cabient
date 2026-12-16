@@ -78,7 +78,9 @@ public class ScheduledTaskStaleMonitor {
                     // 资金差异无人收敛且零告警。漏登记形态与上面几个不同：不是没建，是**建好了没进名单**。
                     "charge-pending-reconcile",
                     // CB-104 终态补偿：停跑 = 回写失败的单永久留在 LOCKED 并重复进拣货清单
-                    "prep-order-completion-sweep");
+                    "prep-order-completion-sweep",
+                    // N-001：过期批次自动报废 + 超期下架告警（默认停用；开启后停跑须可见）
+                    "expiry-auto-writeoff");
 
     static java.util.List<String> watchedKeys() {
         java.util.List<String> keys = new ArrayList<>(XxlJobManagedTasks.KEYS);

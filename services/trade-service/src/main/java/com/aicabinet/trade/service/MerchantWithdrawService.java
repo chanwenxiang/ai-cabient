@@ -111,6 +111,8 @@ public class MerchantWithdrawService {
 
     private static final String BIZ_MERCHANT_WITHDRAW = "MERCHANT_WITHDRAW";
     private static final String BIZ_WALLET_ADJUST = "MERCHANT_WALLET_ADJUST";
+    /** 调账流水的 refType（与提现生命周期 WITHDRAW 区分；uk_wallet_ledger_ref 对本类型生效）。 */
+    private static final String ADJUST_REF_TYPE = "OPS_ADJUST";
     public MerchantWithdrawService(MerchantWithdrawRequestMapper withdrawMapper,
                                    MerchantMapper merchantMapper,
                                    MerchantWalletService merchantWalletService,
@@ -215,34 +217,75 @@ public class MerchantWithdrawService {
      * {@code runWithMerchantWalletLock} 在事务内取锁，解锁发生在提交前 ⇒ 并发方拿到锁读到
      * 未提交的调账流水。修法对齐 {@link #cancelFailed}（AU-007 ①）同款：锁最外层，
      * 事务体经 {@code self} 代理进 {@link #adjustLocked}。
+     *
+     * <p>2026-12-15 审查 P1-1：新增必填幂等键 {@code requestNo}（CB-089）。原先每次调账都
+     * {@code BizIds.nextNumeric()} 生成新流水号，网关 5xx / 浏览器超时后运营原样重试就是第二笔
+     * 真实记账，且两笔在审计里都合法。键由前端每次打开调账弹窗生成、重试复用。
      */
-    public MerchantWalletAccountDto adjust(Long operatorId, String merchantId, long amountCents, String remark) {
+    public MerchantWalletAccountDto adjust(Long operatorId, String merchantId, long amountCents, String remark,
+                                          String requestNo) {
         permissionService.requirePermission(operatorId, "ops:merchant-withdraw:adjust");
         merchantScopeService.requireMerchantAccess(operatorId, merchantId);
         requireMerchant(merchantId);
         if (amountCents == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调账金额不能为 0");
         }
-        return runWithMerchantWalletLock(merchantId, () -> self.adjustLocked(operatorId, merchantId, amountCents, remark));
+        String no = requireAdjustRequestNo(requestNo);
+        return runWithMerchantWalletLock(merchantId,
+                () -> self.adjustLocked(operatorId, merchantId, amountCents, remark, no));
     }
 
-    /** §04#1：调账事务体。只在持有钱包锁后进入；必须经 {@code self.} 调用才走代理。 */
+    /**
+     * 调账幂等键校验：必填、不截断（CB-089）。截断会让两个不同意图撞成同一个键 ⇒ 第二笔被
+     * 当成重放静默吞掉，比不幂等更坏。
+     */
+    private static String requireAdjustRequestNo(String requestNo) {
+        String no = requestNo == null ? "" : requestNo.trim();
+        if (no.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "缺少调账幂等键 requestNo（重试须复用同一键）");
+        }
+        if (no.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "requestNo 过长（最多 64 字符）");
+        }
+        return no;
+    }
+
+    /**
+     * §04#1：调账事务体。只在持有钱包锁后进入；必须经 {@code self.} 调用才走代理。
+     *
+     * <p>幂等口径（CB-089）：同键同商户同金额 ⇒ 回放（不重复记账、不重复起审批）；同键但金额
+     * 不同 ⇒ 409（让运营换键，不静默吞）。回放判定走钱包流水的 (refType, refId) 查重，
+     * DB 侧由 {@code uk_wallet_ledger_ref}（V388，ref_type<>'WITHDRAW'）兜并发。
+     */
     @Transactional
-    public MerchantWalletAccountDto adjustLocked(Long operatorId, String merchantId, long amountCents, String remark) {
-        String refId = BizIds.nextNumeric();
+    public MerchantWalletAccountDto adjustLocked(Long operatorId, String merchantId, long amountCents, String remark,
+                                                String requestNo) {
         String note = remark == null || remark.isBlank() ? "运营调账" : remark.trim();
-        if (amountCents > 0) {
-            merchantWalletService.credit(merchantId, amountCents, "ADJUST", "OPS_ADJUST", refId, note);
-        } else {
-            merchantWalletService.debit(merchantId, -amountCents, "ADJUST", "OPS_ADJUST", refId, note);
+        // 回放判定先于记账：命中同键即不落第二笔流水。
+        var replay = merchantWalletService.findLedgerByRef(merchantId, ADJUST_REF_TYPE, requestNo);
+        if (replay.isPresent()) {
+            long hit = value(replay.get().getAmountCents());
+            if (hit != amountCents) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该 requestNo 已用于另一笔调账（金额不同），请重新发起并更换 requestNo");
+            }
+            return toAccountDto(requireMerchant(merchantId));
+        }
+        boolean applied = amountCents > 0
+                ? merchantWalletService.creditIfAbsent(merchantId, amountCents, "ADJUST", ADJUST_REF_TYPE, requestNo, note)
+                : merchantWalletService.debitIfAbsent(merchantId, -amountCents, "ADJUST", ADJUST_REF_TYPE, requestNo, note);
+        if (!applied) {
+            // 并发同键：另一方刚落下流水。金额已在上面查重分支核对过，这里按回放处理。
+            return toAccountDto(requireMerchant(merchantId));
         }
         auditService.appendLog(operatorId, BIZ_WALLET_ADJUST, "MERCHANT_WALLET", merchantId,
-                "金额(分)=" + amountCents + "；备注=" + note);
+                "金额(分)=" + amountCents + "；备注=" + note + "；requestNo=" + requestNo);
         if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
             Merchant merchant = requireMerchant(merchantId);
             approvalWorkflowService.start(
                     BIZ_WALLET_ADJUST,
-                    refId,
+                    requestNo,
                     operatorId,
                     "商户调账 " + merchant.getMerchantName() + " ¥"
                             + yuan(amountCents));

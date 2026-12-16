@@ -151,7 +151,7 @@ JIANGYI_TOKEN_TTL_SECONDS=604800
 JIANGYI_TENANT_ID=<将邑租户号>
 JIANGYI_SECRET=<将邑租户密钥>
 JIANGYI_API_BASE_URL=https://lingshouapi.hunanjysmart.com
-# 回调公网基址（finishNotifyUrl=<base>/jiangyi/api/gather-finish-notify，须公网可达）
+# 将邑公网基址（域名自钉 domainConfig/* 与主图绝对地址使用，须公网可达）
 JIANGYI_PUBLIC_BASE_URL=https://ops.your-domain.com
 
 # 购物视频 OSS STS 直传（CB-024；AK / RoleArn 只从宿主注入，留空=fail-closed）

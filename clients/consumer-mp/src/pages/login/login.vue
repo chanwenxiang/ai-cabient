@@ -451,10 +451,16 @@ function finishLogin() {
   }
 }
 
+/**
+ * 「返回」一律回首页，**不再 navigateBack**（2026-12-15 审查 P1-7）。
+ *
+ * <p>原实现 navigateBack 回到上一页；而余额/卡券/订单/充值等十余个页面在 onShow 里
+ * 「未登录就 navigateTo 登录页」，于是「返回 → 上一页 onShow → 再跳登录页」无限循环，
+ * 用户被锁死在登录页（只能登录或杀掉小程序）。这些页面在未登录时本来就无内容可看，
+ * 回首页是唯一走得通的动作。
+ */
 function goBack() {
-  uni.navigateBack({
-    fail: () => uni.switchTab({ url: '/pages/index/index' })
-  });
+  uni.switchTab({ url: '/pages/index/index' });
 }
 
 function goPolicy(kind: 'agreement' | 'privacy' | 'refund') {

@@ -233,6 +233,8 @@ public class MerchantDevicePortalService {
     @Transactional
     public MerchantDoorStocktakeResult submitDoorStocktake(Long userId, String deviceId,
                                                            MerchantDoorStocktakeRequest request) {
+        // CONCURRENCY: 逐行盘点调账走 inventoryLotService.stocktakeAdjust（设备批次锁 + expectedQuantity CAS，
+        // 冲突 409 整单回滚），事件与流水按 refId 同事务落库。
         permissionService.requirePermission(userId, "merchant:slots:edit");
         merchantPortalGuard.requireAccess(userId);
         merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.FIELD);
@@ -270,7 +272,8 @@ public class MerchantDevicePortalService {
             int beforeQty = lotLedger
                     ? inventoryLotService.sellableQuantity(deviceId, line.skuId())
                     : before.getOrDefault(line.skuId(), 0);
-            inventoryLotService.stocktakeAdjust(deviceId, line.skuId(), line.countedQuantity(), userId, refId);
+            inventoryLotService.stocktakeAdjust(deviceId, line.skuId(), line.countedQuantity(), userId, refId,
+                    line.expectedQuantity());
             int afterQty = lotLedger
                     ? inventoryLotService.sellableQuantity(deviceId, line.skuId())
                     : inventoryRepository

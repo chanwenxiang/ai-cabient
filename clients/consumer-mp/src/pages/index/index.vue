@@ -480,6 +480,7 @@ import {
   type MarketingPopup
 } from '@/utils/consumer-api';
 import { parseCabinetScan, parseLaunchOptions } from '@aicabinet/shared-uni/qrcode';
+import { entrySignature, readEntryOptions, type EntryOptionsApi } from '@/utils/entry-options';
 import { applyTabBarSkin } from '@/utils/tabbar-skin';
 import { safeScanCodeWithReason, scanCodeErrorMessage } from '@aicabinet/shared-uni/safe-uni-call';
 import {
@@ -1147,6 +1148,45 @@ const cartPayChannelText = computed(() => {
   return '账户余额';
 });
 
+function readEntryOptionsCompat() {
+  return readEntryOptions(uni as unknown as EntryOptionsApi);
+}
+
+async function applyExternalLaunch(launch: ReturnType<typeof parseLaunchOptions>) {
+  if (launch.channel) {
+    entryChannel.value = resolveEntryChannelForUi(launch.channel, uiPlatform);
+  }
+  if (!launch.deviceId) return;
+  if (launch.autoOpen || !isH5.value) {
+    // 微信主路径：柜号深链直接进购物流；H5 无 autoOpen 时仍可手输确认
+    await startShoppingFlow(launch.deviceId, launch.channel);
+  } else {
+    deviceInput.value = launch.deviceId;
+    showManual.value = true;
+  }
+}
+
+/** 最近一次已处理的外部进入签名（防 onShow 重复触发同一入口；冷启动由 onLoad 初始化）。 */
+let lastEntrySignature = '';
+
+/**
+ * 热启动扫码（2026-12-15 审查 P3）：小程序在后台时再扫柜门码不会重新 onLoad，
+ * 只有 onShow；这里读 `getEnterOptionsSync` 的本次入口 query，签名变化才处理，
+ * 避免每次切回前台都重放同一入口。
+ */
+async function applyEnterOptionsIfChanged(): Promise<boolean> {
+  const entry = readEntryOptionsCompat();
+  const sig = entrySignature(entry);
+  if (!sig || sig === lastEntrySignature) return false;
+  lastEntrySignature = sig;
+  const query = entry.query;
+  if (!query || typeof query !== 'object') return false;
+  const launch = parseLaunchOptions(query as Record<string, string>);
+  if (!launch.deviceId) return false;
+  await applyExternalLaunch(launch);
+  return true;
+}
+
 onLoad(async (opts) => {
   // 断网监听：落地页提示 + 开门拦截都依赖 netOffline（onUnload 摘除）
   startNetworkWatch();
@@ -1158,18 +1198,16 @@ onLoad(async (opts) => {
     uni.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'], fail: () => {} });
   }
   refreshLandingPad();
+  const initialEntry = readEntryOptionsCompat();
+  lastEntrySignature = entrySignature(initialEntry);
   let launch = parseLaunchOptions((opts || {}) as Record<string, string>);
   // 支付宝「关联普通链接二维码」的码值只进 App 启动参数，**页面 onLoad 拿不到**
   // （微信的 q 会透传到页面 query，支付宝不会）⇒ 不用启动参数兜底就会「扫进来停在首页」。
   if (!launch.deviceId) {
-    try {
-      const launchQuery = (uni.getLaunchOptionsSync?.() || {}).query;
-      if (launchQuery && typeof launchQuery === 'object') {
-        const fromLaunch = parseLaunchOptions(launchQuery as Record<string, string>);
-        if (fromLaunch.deviceId) launch = fromLaunch;
-      }
-    } catch {
-      /* 低版本基础库无此 API：按未带参处理，用户仍可手输柜机号 */
+    const entryQuery = initialEntry.query;
+    if (entryQuery && typeof entryQuery === 'object') {
+      const fromEntry = parseLaunchOptions(entryQuery as Record<string, string>);
+      if (fromEntry.deviceId) launch = fromEntry;
     }
   }
   // H5：兼容 ?deviceId= / hash 查询（柜门二维码 deep link）
@@ -1188,18 +1226,7 @@ onLoad(async (opts) => {
       /* ignore */
     }
   }
-  if (launch.channel) {
-    entryChannel.value = resolveEntryChannelForUi(launch.channel, uiPlatform);
-  }
-  if (launch.deviceId) {
-    if (launch.autoOpen || !isH5.value) {
-      // 微信主路径：柜号深链直接进购物流；H5 无 autoOpen 时仍可手输确认
-      await startShoppingFlow(launch.deviceId, launch.channel);
-    } else {
-      deviceInput.value = launch.deviceId;
-      showManual.value = true;
-    }
-  }
+  await applyExternalLaunch(launch);
 });
 
 onReady(() => {
@@ -1250,6 +1277,9 @@ onShow(async () => {
   if (seq !== showSeq) return;
   void maybeShowBeforeOpenPopup();
   await ensureConsumerAuth();
+  if (seq !== showSeq) return;
+  // 热启动再扫柜门码：onLoad 不会重跑，由本次进入参数变化触发开门流程。
+  await applyEnterOptionsIfChanged();
   if (seq !== showSeq) return;
   if (isConsumerLoggedIn()) {
     // tabBar「我的」未读角标：进首页即同步（mine 页 onShow 还会再刷）

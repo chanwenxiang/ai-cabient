@@ -98,6 +98,7 @@ import ErrorState from '@aicabinet/shared-uni/components/error-state.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
+import { getOrgFilter } from '@/utils/org-filter';
 import { showLongError, showSuccess } from '@/utils/notify';
 import type { OpenApiMerchantPrepSummaryDto } from '@aicabinet/shared-types';
 
@@ -139,7 +140,8 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    summary.value = await merchantApi.prepOrderSummary();
+    // 2026-12-15 审查 P2：汇总按所选组织收窄（服务端聚合，前端无法自行重算）
+    summary.value = await merchantApi.prepOrderSummary(getOrgFilter() || undefined);
   } catch {
     // 页内 error-state 已给可见错误与重试入口；不再叠一层 toast/modal
     // （叠上去会把「参数格式错误: prepOrderId」这类服务端内部串直给用户）。

@@ -373,6 +373,8 @@ import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
+import { getOrgFilter } from '@/utils/org-filter';
+import { keepRowsInOrg, orgDeviceScope } from '@/utils/org-scope';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
 import { sortByGeneratedAt, sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
@@ -580,6 +582,9 @@ onShow(async () => {
 onPullDownRefresh(() => loadAll().finally(() => uni.stopPullDownRefresh()));
 
 async function loadAll() {
+  // 2026-12-15 审查 P2：本页原先不受「切换组织」约束，与柜机/订单/待办口径分叉
+  // （切到某组织后那些页只剩该组织的柜，这里却仍列全树）。先取设备表算 scope，再并行取数。
+  await loadOrgScope();
   await Promise.all([
     loadPreview(),
     loadGenerated(),
@@ -587,6 +592,18 @@ async function loadAll() {
     loadRecentTasks(),
     loadPrepOrders()
   ]);
+}
+
+/** 所选组织下的柜机集合；null=不收窄（未选组织，或设备表拉取失败时 fail-open）。 */
+const orgScope = ref<Set<string> | null>(null);
+async function loadOrgScope() {
+  try {
+    const deviceRows = (await merchantApi.devices()) || [];
+    orgScope.value = orgDeviceScope(getOrgFilter(), deviceRows);
+  } catch {
+    // 设备表拉不到时宁可多显示，也不要把备货单整页静默清空（与待办页同口径）
+    orgScope.value = null;
+  }
 }
 
 /**
@@ -604,9 +621,21 @@ async function loadPrepOrders() {
       merchantApi.prepOrders('CANCELLED'),
       merchantApi.prepOrders('COMPLETED')
     ]);
-    prepOrders.value = [...(draft?.items || []), ...(locked?.items || [])];
-    cancelledOrders.value = cancelled?.items || [];
-    completedOrders.value = completed?.items || [];
+    prepOrders.value = keepRowsInOrg(
+      [...(draft?.items || []), ...(locked?.items || [])],
+      orgScope.value,
+      (o) => o.deviceId
+    );
+    cancelledOrders.value = keepRowsInOrg(
+      cancelled?.items || [],
+      orgScope.value,
+      (o) => o.deviceId
+    );
+    completedOrders.value = keepRowsInOrg(
+      completed?.items || [],
+      orgScope.value,
+      (o) => o.deviceId
+    );
     prepOrdersTruncated.value = Boolean(
       draft?.truncated || locked?.truncated || cancelled?.truncated || completed?.truncated
     );
@@ -667,8 +696,7 @@ async function loadRecentTasks() {
       const ms = new Date(t.createdAt || t.completedAt || 0).getTime();
       return Number.isFinite(ms) ? ms : 0;
     };
-    recentTasks.value = rows
-      .slice()
+    recentTasks.value = keepRowsInOrg(rows, orgScope.value, (t) => t.deviceId)
       .sort((a, b) => ts(b) - ts(a))
       .slice(0, 6);
   } catch (e) {
@@ -712,7 +740,11 @@ async function loadPreview() {
   try {
     // 取全量（includeZero=true）再在页内分流：列表只留缺口行，柜级合计要把已满 SKU 也算进去
     const rows = await merchantApi.replenishmentPrepPreview(true);
-    pendingGroups.value = toView(rows || []);
+    pendingGroups.value = toView(
+      keepRowsInOrg(rows || [], orgScope.value, (g) =>
+        g.deviceId ? String(g.deviceId) : undefined
+      )
+    );
   } catch (e) {
     pendingGroups.value = [];
     showLongError(e, '备货单加载失败');
@@ -723,7 +755,11 @@ async function loadPreview() {
 
 async function loadGenerated() {
   try {
-    generatedGroups.value = (await merchantApi.replenishmentPrepList()) || [];
+    generatedGroups.value = keepRowsInOrg(
+      (await merchantApi.replenishmentPrepList()) || [],
+      orgScope.value,
+      (g) => g.deviceId
+    );
   } catch (e) {
     generatedGroups.value = [];
     showLongError(e, '备货单加载失败');

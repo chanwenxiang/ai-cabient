@@ -61,6 +61,7 @@ class OrderPaymentRefundRetryTraceTest {
     @Mock com.aicabinet.trade.mapper.ShoppingSessionMapper sessionRepository;
     @Mock MemberService memberService;
     @Mock NotificationService notificationService;
+    @Mock OpsExceptionService opsExceptionService;
 
     private OrderPaymentService service;
 
@@ -89,6 +90,7 @@ class OrderPaymentRefundRetryTraceTest {
                 null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "notificationService", notificationService);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "opsExceptionService", opsExceptionService);
     }
 
     private CabinetOrder order(String orderId) {
@@ -251,6 +253,30 @@ class OrderPaymentRefundRetryTraceTest {
         verify(paymentOperationRepository, never()).save(any(PaymentOperation.class));
         verify(opsAlertDispatcher).sendAfterCommit(eq("REFUND_RETRY_EXHAUSTED"), eq("渠道退款重试耗尽"),
                 contains("O-RT-5"));
+        // N-003：置 REFUND_FAILED 即复用 ops_exception 挂账，dedup 锚定 operationId，detail 带对账指引
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(opsExceptionService).report(eq("REFUND_FAILED_MANUAL"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), eq("OP-rk5"),
+                eq("渠道退款失败待人工处置"), detail.capture());
+        assertTrue(detail.getValue().contains("opId=OP-rk5"));
+        assertTrue(detail.getValue().contains("orderId=O-RT-5"));
+        assertTrue(detail.getValue().contains("channel=WECHAT"));
+        assertTrue(detail.getValue().contains("amountCents=800"));
+        assertTrue(detail.getValue().contains("payment_reconciliation"));
+        assertTrue(detail.getValue().contains("超 30 分钟无终态"));
+    }
+
+    @Test
+    void markRefundFailed_conditionalUpdateMiss_doesNotReportException() {
+        // N-003 幂等：条件更新没抢到（已被别的实例置终态 / 重复调用）⇒ 不得再报一次挂账
+        when(paymentOperationRepository.failIfInitiated(anyString(), any())).thenReturn(0);
+        PaymentOperation t = trace("O-RT-6", "rk6", "WECHAT");
+
+        service.markRefundFailed(t, "超 30 分钟无终态");
+
+        verify(opsExceptionService, never()).report(anyString(), anyString(), any(),
+                anyString(), anyString(), anyString());
+        verify(opsAlertDispatcher, never()).sendAfterCommit(anyString(), anyString(), anyString());
     }
 
     /**
@@ -277,6 +303,98 @@ class OrderPaymentRefundRetryTraceTest {
         assertEquals("REFUND", saved.getValue().getOperationType());
         assertEquals(0, o.getRefundedCents(), "已退金额不得累加——钱没退成功");
         verify(cabinetOrderRepository, never()).updateById(any());
+        // N-003：新建 REFUND_FAILED 痕迹时同步挂账（dedup 锚定新建的 operationId）
+        ArgumentCaptor<String> dedup = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(opsExceptionService).report(eq("REFUND_FAILED_MANUAL"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), dedup.capture(),
+                eq("渠道退款失败待人工处置"), detail.capture());
+        assertEquals(saved.getValue().getOperationId(), dedup.getValue());
+        assertTrue(detail.getValue().contains("orderId=O-AB-1"));
+        assertTrue(detail.getValue().contains("channel=WECHAT"));
+        assertTrue(detail.getValue().contains("渠道状态=ABNORMAL"));
+        assertTrue(detail.getValue().contains("payment_reconciliation"));
+    }
+
+    @Test
+    void finalize_abnormalStatus_repeatCall_doesNotReportAgain() {
+        // N-003 幂等：ABNORMAL 痕迹键已存在 ⇒ 重复调用不新建痕迹、不再报挂账
+        CabinetOrder o = order("O-AB-2");
+        PaymentOperation failed = new PaymentOperation();
+        failed.setOperationId("OP-AB-2");
+        failed.setStatus("REFUND_FAILED");
+        when(cabinetOrderRepository.findByIdForUpdate("O-AB-2")).thenReturn(Optional.of(o));
+        when(paymentOperationRepository.findByIdempotencyKey("rk-ab2")).thenReturn(Optional.empty());
+        when(paymentOperationRepository.findByIdempotencyKey("rk-ab2:ABNORMAL"))
+                .thenReturn(Optional.of(failed));
+        OrderPaymentService.OrderRefundPrep prep = new OrderPaymentService.OrderRefundPrep(
+                "O-AB-2", 10001L, 800, 800, "退款", "rk-ab2", "WECHAT", "PT-O-AB-2", 800, false, true);
+
+        assertFalse(service.finalizeLiveOrderRefund(prep, "ABNORMAL"));
+
+        verify(paymentOperationRepository, never()).save(any(PaymentOperation.class));
+        verify(opsExceptionService, never()).report(anyString(), anyString(), any(),
+                anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void finalize_processingPendingThenAbnormal_reportsRefundFailedManualOnce() {
+        // N-003：PROCESSING 痕迹推进到 ABNORMAL 时，条件更新得手才挂账（一次）
+        CabinetOrder o = order("O-PA-1");
+        PaymentOperation pending = new PaymentOperation();
+        pending.setOperationId("OP-PA-1");
+        pending.setOrderId("O-PA-1");
+        pending.setUserId(10001L);
+        pending.setOperationType("REFUND");
+        pending.setAmountCents(800);
+        pending.setChannel("WECHAT");
+        pending.setStatus("REFUND_PROCESSING");
+        pending.setIdempotencyKey("rk-pa-1");
+        pending.setGatewayTradeNo("00123456780098765432");
+        pending.setReason("退款 [refund:PROCESSING]");
+        when(cabinetOrderRepository.findByIdForUpdate("O-PA-1")).thenReturn(Optional.of(o));
+        when(paymentOperationRepository.findByIdempotencyKey("rk-pa-1")).thenReturn(Optional.of(pending));
+        when(paymentOperationRepository.finishProcessingRefund(
+                "OP-PA-1", "退款 [refund:PROCESSING]", "退款 [refund:ABNORMAL]", "REFUND_FAILED"))
+                .thenReturn(1);
+        OrderPaymentService.OrderRefundPrep prep = new OrderPaymentService.OrderRefundPrep(
+                "O-PA-1", 10001L, 800, 800, "退款", "rk-pa-1", "WECHAT", "PT-O-PA-1", 800, false, true);
+
+        assertFalse(service.finalizeLiveOrderRefund(prep, "ABNORMAL"));
+
+        verify(opsExceptionService).report(eq("REFUND_FAILED_MANUAL"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), eq("OP-PA-1"),
+                eq("渠道退款失败待人工处置"), contains("payment_reconciliation"));
+        assertEquals(0, o.getRefundedCents());
+    }
+
+    @Test
+    void finalize_processingPendingThenAbnormal_conditionalUpdateMiss_doesNotReport() {
+        // N-003 幂等：条件更新返回 0（已被别的实例推进）⇒ 不报挂账，避免重复建卡
+        CabinetOrder o = order("O-PA-2");
+        PaymentOperation pending = new PaymentOperation();
+        pending.setOperationId("OP-PA-2");
+        pending.setOrderId("O-PA-2");
+        pending.setUserId(10001L);
+        pending.setOperationType("REFUND");
+        pending.setAmountCents(800);
+        pending.setChannel("WECHAT");
+        pending.setStatus("REFUND_PROCESSING");
+        pending.setIdempotencyKey("rk-pa-2");
+        pending.setGatewayTradeNo("00123456780098765432");
+        pending.setReason("退款 [refund:PROCESSING]");
+        when(cabinetOrderRepository.findByIdForUpdate("O-PA-2")).thenReturn(Optional.of(o));
+        when(paymentOperationRepository.findByIdempotencyKey("rk-pa-2")).thenReturn(Optional.of(pending));
+        when(paymentOperationRepository.finishProcessingRefund(
+                "OP-PA-2", "退款 [refund:PROCESSING]", "退款 [refund:ABNORMAL]", "REFUND_FAILED"))
+                .thenReturn(0);
+        OrderPaymentService.OrderRefundPrep prep = new OrderPaymentService.OrderRefundPrep(
+                "O-PA-2", 10001L, 800, 800, "退款", "rk-pa-2", "WECHAT", "PT-O-PA-2", 800, false, true);
+
+        assertFalse(service.finalizeLiveOrderRefund(prep, "ABNORMAL"));
+
+        verify(opsExceptionService, never()).report(anyString(), anyString(), any(),
+                anyString(), anyString(), anyString());
     }
 
     @Test

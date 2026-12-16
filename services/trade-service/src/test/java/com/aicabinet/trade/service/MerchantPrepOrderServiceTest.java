@@ -34,6 +34,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -485,7 +486,7 @@ class MerchantPrepOrderServiceTest {
         cola.setSkuName("可乐");
         when(skuCatalogMapper.selectList(any())).thenReturn(List.of(sprite, cola));
 
-        MerchantPrepSummaryDto out = service.summary(9L);
+        MerchantPrepSummaryDto out = service.summary(9L, null);
 
         assertEquals(2, out.orderCount());
         assertEquals(2, out.deviceCount(), "两张单分属两台柜");
@@ -513,13 +514,47 @@ class MerchantPrepOrderServiceTest {
         when(merchantScopeService.pushdownDeviceIds(eq(9L), any())).thenReturn(null);
         when(prepOrderMapper.selectList(any())).thenReturn(List.of());
 
-        MerchantPrepSummaryDto out = service.summary(9L);
+        MerchantPrepSummaryDto out = service.summary(9L, null);
 
         assertEquals(0, out.orderCount());
         assertEquals(0, out.skuCount());
         assertEquals(0, out.items().size());
         verify(prepOrderItemMapper, never()).selectList(any());
         verify(skuCatalogMapper, never()).selectList(any());
+    }
+
+    /**
+     * 2026-12-15 审查 P2：带 merchantId 时按所选组织收窄（汇总只有柜名、没有柜号，
+     * 前端无法自行重算）。越权组织必须 403，而不是静默返回空汇总。
+     */
+    @Test
+    void summary_withMerchantId_narrowsToOrgDevices() {
+        when(merchantScopeService.pushdownDeviceIds(eq(9L), any())).thenReturn(null);
+        when(deviceRepository.findByMerchantIdIn(List.of("M-2"))).thenReturn(List.of(device("EG-2")));
+        when(prepOrderMapper.selectList(any())).thenReturn(List.of());
+
+        service.summary(9L, "M-2");
+
+        verify(merchantScopeService).requireMerchantAccess(9L, "M-2");
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<PrepOrder>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(prepOrderMapper).selectList(captor.capture());
+        String sql = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>)
+                captor.getValue()).getSqlSegment();
+        assertTrue(sql.contains("device_id"), "组织收窄必须下推到 SQL：实际=" + sql);
+    }
+
+    @Test
+    void summary_withForeignMerchantId_forbidden() {
+        when(merchantScopeService.pushdownDeviceIds(eq(9L), any())).thenReturn(null);
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问该商户"))
+                .when(merchantScopeService).requireMerchantAccess(9L, "M-OTHER");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.summary(9L, "M-OTHER"));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(prepOrderMapper, never()).selectList(any());
     }
 
     /**
@@ -566,7 +601,7 @@ class MerchantPrepOrderServiceTest {
         when(prepOrderMapper.selectList(any())).thenReturn(orders(201));
         when(prepOrderItemMapper.selectList(any())).thenReturn(List.of());
 
-        MerchantPrepSummaryDto out = service.summary(9L);
+        MerchantPrepSummaryDto out = service.summary(9L, null);
 
         assertEquals(200, out.orderCount(), "汇总只统计窗口内的单");
         assertEquals(true, out.truncated(), "合计少算必须显式告知页面");

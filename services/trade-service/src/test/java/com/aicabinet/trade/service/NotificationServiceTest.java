@@ -45,11 +45,16 @@ class NotificationServiceTest {
     @Mock private AdminAuditService auditService;
 
     private NotificationService service() {
+        return service(null);
+    }
+
+    private NotificationService service(OpsExceptionService opsExceptionService) {
         when(distributedLockService.tryLock(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.eq(60L), org.mockito.ArgumentMatchers.eq(5L)))
                 .thenReturn(true);
         NotificationService svc = new NotificationService(templateRepository, logRepository,
-                notifyPrefService, outboxService, distributedLockService, auditService, null);
+                notifyPrefService, outboxService, distributedLockService, auditService,
+                opsExceptionService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "self", svc);
         return svc;
     }
@@ -176,6 +181,53 @@ class NotificationServiceTest {
                 Map.of("orderId", "O1", "amount", "12"), "ORDER", "O1");
 
         verify(outboxService).dispatchDirect(any(NotificationDispatchMessage.class));
+    }
+
+    /**
+     * 2026-12-15 审查 P2：入队 + 直发 + 补救入队全失败且查不到落库行 ⇒ 通知已丢，
+     * 必须报异常卡点（原先只留一行 error，DEAD 兜底因没有 outbox 行而覆盖不到）。
+     */
+    @Test
+    void send_noDurableCarrier_reportsOpsException() {
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        NotificationService service = service(opsExceptionService);
+        when(templateRepository.findByCode("order_paid"))
+                .thenReturn(Optional.of(template("IN_APP,WECHAT_SUBSCRIBE", "ORDER")));
+        when(notifyPrefService.isEnabled(100L, "ORDER")).thenReturn(true);
+        org.mockito.Mockito.doThrow(new IllegalStateException("outbox down"))
+                .when(outboxService).enqueue(any());
+        when(outboxService.dispatchDirect(any())).thenReturn(false);
+        when(outboxService.hasOutbox(anyString())).thenReturn(false);
+
+        service.notifyConsumer(100L, "order_paid",
+                Map.of("orderId", "O1", "amount", "12"), "ORDER", "O1");
+
+        verify(opsExceptionService).report(eq("NOTIFICATION_NO_CARRIER"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                anyString(), anyString(), anyString());
+        verify(outboxService, never()).dispatchByKey(any());
+    }
+
+    /** 异常卡点自身写不进去（DB 真挂）时不得把业务调用带崩，只留 error。 */
+    @Test
+    void send_noDurableCarrier_reportFailure_doesNotThrow() {
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        NotificationService service = service(opsExceptionService);
+        when(templateRepository.findByCode("order_paid"))
+                .thenReturn(Optional.of(template("IN_APP,WECHAT_SUBSCRIBE", "ORDER")));
+        when(notifyPrefService.isEnabled(100L, "ORDER")).thenReturn(true);
+        org.mockito.Mockito.doThrow(new IllegalStateException("outbox down"))
+                .when(outboxService).enqueue(any());
+        when(outboxService.dispatchDirect(any())).thenReturn(false);
+        when(outboxService.hasOutbox(anyString())).thenReturn(false);
+        org.mockito.Mockito.doThrow(new IllegalStateException("db down"))
+                .when(opsExceptionService).report(anyString(), anyString(),
+                        any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                        anyString(), anyString(), anyString());
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                service.notifyConsumer(100L, "order_paid",
+                        Map.of("orderId", "O1", "amount", "12"), "ORDER", "O1"));
     }
 
     @Test

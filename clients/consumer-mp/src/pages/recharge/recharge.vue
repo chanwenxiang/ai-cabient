@@ -149,9 +149,9 @@
       <view class="recharge-list">
         <view class="section-head">
           <text class="section-title">充值记录</text>
-          <text v-if="pendingCount" role="button" class="cleanup" @click="cancelPendings"
-            >清理 {{ pendingCount }} 笔待支付</text
-          >
+          <text v-if="showPendingCleanup" role="button" class="cleanup" @click="cancelPendings">{{
+            pendingCount ? `清理 ${pendingCount} 笔待支付` : '清理待支付'
+          }}</text>
         </view>
         <view v-if="recordsLoading" class="empty">{{ UI_COPY.loading }}</view>
         <empty-state
@@ -344,9 +344,17 @@ const refundLimitHint = computed(() => {
   return `单次申请 ${fmtMoney(min)}–${fmtMoney(refundMaxCents.value)}`;
 });
 
+/**
+ * 2026-12-15 审查 P2：入口不能只按首屏 20 条统计——待支付单排在 20 条之外时
+ * 「清理 N 笔待支付」会整条消失（cancelPendings 自己明明能全量扫出来）。
+ * 首屏满页即视为「后面可能还有」，入口照常出现；真实数量由点开后的全量扫描确认。
+ */
+const RECORDS_PAGE_SIZE = 20;
 const pendingCount = computed(() => records.value.filter((r) => r.status === 'PENDING').length);
+const mayHaveMorePendings = computed(() => records.value.length >= RECORDS_PAGE_SIZE);
+const showPendingCleanup = computed(() => pendingCount.value > 0 || mayHaveMorePendings.value);
 const visibleRecords = computed(() =>
-  records.value.filter((r) => r.status !== 'CANCELLED').slice(0, 20)
+  records.value.filter((r) => r.status !== 'CANCELLED').slice(0, RECORDS_PAGE_SIZE)
 );
 
 /**
@@ -644,7 +652,7 @@ async function loadAllPendingOrders(): Promise<{ items: RechargeOrderDto[]; trun
 }
 
 async function cancelPendings() {
-  if (cancelling.value || !pendingCount.value) return;
+  if (cancelling.value || !showPendingCleanup.value) return;
   cancelling.value = true;
   try {
     // 先拉全量 PENDING 再确认：确认文案里的 N 才是真实数量（原先用首屏条数）

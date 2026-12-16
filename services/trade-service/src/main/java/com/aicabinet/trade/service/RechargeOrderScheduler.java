@@ -28,20 +28,29 @@ public class RechargeOrderScheduler {
             return;
         }
         boolean failed = false;
+        boolean partial = false;
         String summary = "本次无超时充值单";
         try {
-            int n = paymentService.autoCancelExpiredPending();
+            PaymentService.AutoCancelResult result = paymentService.autoCancelExpiredPending();
+            int n = result.cancelled();
             summary = n <= 0 ? "本次无超时充值单" : "取消超时充值单 " + n + " 笔";
+            if (result.failed() > 0) {
+                // 2026-12-15 审查 P2：有单处理失败 ⇒ 仍有超期单挂着，任务不能记 SUCCESS
+                partial = true;
+                summary = summary + "，失败 " + result.failed() + " 笔（仍 PENDING，下轮轮转重扫）";
+            }
             if (n > 0) {
                 log.info("recharge auto-cancel finished count={}", n);
             }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(RECHARGE_CANCEL, "FAILED", e.getMessage(), start);
+            taskService.finish(RECHARGE_CANCEL, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             log.warn("recharge auto-cancel failed", e);
         } finally {
             if (!failed) {
-                taskService.finish(RECHARGE_CANCEL, "SUCCESS", summary, start);
+                taskService.finish(RECHARGE_CANCEL,
+                        partial ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
     }

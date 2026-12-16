@@ -36,7 +36,8 @@ class SettlementSessionSettleConcurrencyTest {
     void setUp() {
         waiveRefundService = new SettlementWaiveRefundService(
                 sessionRepository, orderRepository, null,
-                null, null, null, distributedLockService, null, null);
+                null, null, null, distributedLockService, null,
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(waiveRefundService, "self", waiveRefundService);
         settlementService = new SettlementService(
                 sessionRepository, orderRepository,

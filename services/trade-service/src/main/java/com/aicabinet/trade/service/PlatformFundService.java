@@ -74,6 +74,14 @@ public class PlatformFundService {
      */
     public static final String FLOW_REF_LINE_WITHDRAW = "LINE_WITHDRAW";
 
+    /**
+     * 运营台手动资金动作（充值 / 归集 / 调账）的流水 refType。
+     *
+     * <p>2026-12-15 审查 P1-1：与 PAYOUT / WECHAT_FUND_BILL 一样需要 DB 级幂等，V578 给本
+     * refType 建了 partial unique index（只对本 refType 生效，其余 flowType 不受影响）。
+     */
+    public static final String FLOW_REF_OPS_MANUAL = "OPS_MANUAL";
+
     /** 2026-12-12 P3：已 PAID 但平台资金池无对应 PAYOUT 流水的异常卡点类型。 */
     static final String EXCEPTION_PAYOUT_FLOW_MISSING = "PLATFORM_FUND_PAYOUT_MISSING";
 
@@ -187,7 +195,8 @@ public class PlatformFundService {
      * 既绕过 {@link #adjust} 的「必须填原因」闸，又让台账按充值口径解释一笔出账。
      */
     @Transactional
-    public PlatformFundAccount recharge(long accountId, long amountCents, Long operatorId, String remark) {
+    public PlatformFundAccount recharge(long accountId, long amountCents, Long operatorId, String remark,
+                                        String requestNo) {
         if (amountCents <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "充值金额必须大于 0（负数请走人工调整并填原因）");
         }
@@ -195,24 +204,26 @@ public class PlatformFundService {
         // 三个入口只有充值能写 9e18，备付门禁（gatePayout 读 balance）随即可被写成天文数字而恒放行。
         com.aicabinet.trade.support.MoneyLimits.requirePositiveWithin(
                 "充值金额", amountCents, com.aicabinet.trade.support.MoneyLimits.MAX_PLATFORM_FLOW_CENTS);
-        return manualFlow(accountId, PlatformFundFlow.TYPE_RECHARGE, amountCents, operatorId, remark);
+        return manualFlow(accountId, PlatformFundFlow.TYPE_RECHARGE, amountCents, operatorId, remark, requestNo);
     }
 
     /** 归集登记（渠道账户 → 公司对公账户，出账填正数由本方法取负）。 */
     @Transactional
-    public PlatformFundAccount sweep(long accountId, long amountCents, Long operatorId, String remark) {
+    public PlatformFundAccount sweep(long accountId, long amountCents, Long operatorId, String remark,
+                                     String requestNo) {
         if (amountCents <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "归集金额必须大于 0");
         }
         // R19-6：归集原无上限，可与 adjust 一起把台账写成天文数字
         com.aicabinet.trade.support.MoneyLimits.requirePositiveWithin(
                 "归集金额", amountCents, com.aicabinet.trade.support.MoneyLimits.MAX_PLATFORM_FLOW_CENTS);
-        return manualFlow(accountId, PlatformFundFlow.TYPE_SWEEP, -amountCents, operatorId, remark);
+        return manualFlow(accountId, PlatformFundFlow.TYPE_SWEEP, -amountCents, operatorId, remark, requestNo);
     }
 
     /** 人工调整（纠正渠道侧不可见动作：分账冻结/退款回退等造成的台账偏差，带符号）。 */
     @Transactional
-    public PlatformFundAccount adjust(long accountId, long deltaCents, Long operatorId, String remark) {
+    public PlatformFundAccount adjust(long accountId, long deltaCents, Long operatorId, String remark,
+                                      String requestNo) {
         if (deltaCents == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整金额不能为 0");
         }
@@ -222,17 +233,57 @@ public class PlatformFundService {
         // R19-6：平台资金池调账原先 long 无界（可写 9e18）
         com.aicabinet.trade.support.MoneyLimits.requireWithin(
                 "平台资金池调账", deltaCents, com.aicabinet.trade.support.MoneyLimits.MAX_PLATFORM_FLOW_CENTS);
-        return manualFlow(accountId, PlatformFundFlow.TYPE_ADJUST, deltaCents, operatorId, remark);
+        return manualFlow(accountId, PlatformFundFlow.TYPE_ADJUST, deltaCents, operatorId, remark, requestNo);
     }
 
+    /**
+     * 运营台手动资金动作（充值 / 归集 / 调账）统一入口。
+     *
+     * <p>2026-12-15 审查 P1-1：原先 refType/refId 恒传 null，{@code recordOnce} 的查重分支被整段
+     * 跳过 ⇒ 网关 5xx / 浏览器超时后运营原样重试就是第二笔真实记账，且两笔在审计里都合法。
+     * 现按 CB-089 落 (refType=OPS_MANUAL, refId=requestNo)：同键同额回放、异额 409；
+     * DB 侧由 V578 的 partial unique index 兜并发。
+     */
     private PlatformFundAccount manualFlow(long accountId, String flowType, long amountCents,
-                                           Long operatorId, String remark) {
+                                           Long operatorId, String remark, String requestNo) {
         PlatformFundAccount account = requireAccount(accountId);
         if (amountCents == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "金额不能为 0");
         }
-        recordFlow(account, flowType, amountCents, null, null, operatorId, remark);
+        String no = requireManualRequestNo(requestNo);
+        // 回放判定先于记账：命中同键即不落第二笔流水。
+        var replay = flowMapper.findByRefTypeAndRefId(FLOW_REF_OPS_MANUAL, no);
+        if (replay.isPresent()) {
+            PlatformFundFlow existing = replay.get();
+            // 2026-12-15 审查 P3：唯一键只有 (ref_type, ref_id)，不含账户/动作；
+            // 同键换账户、换动作或改金额都不是重放，必须 409，不能静默当回放吞掉。
+            boolean sameIntent = Long.valueOf(accountId).equals(existing.getAccountId())
+                    && flowType.equals(existing.getFlowType())
+                    && existing.getAmountCents() == amountCents;
+            if (!sameIntent) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该 requestNo 已用于另一笔资金登记（账户/动作/金额不一致），请重新发起并更换 requestNo");
+            }
+            return accountMapper.findById(accountId).orElse(account);
+        }
+        recordFlow(account, flowType, amountCents, FLOW_REF_OPS_MANUAL, no, operatorId, remark);
         return accountMapper.findById(accountId).orElse(account);
+    }
+
+    /**
+     * 手动资金动作幂等键校验：必填、不截断（CB-089）。截断会让两个不同意图撞成同一个键 ⇒
+     * 第二笔被当成重放静默吞掉，比不幂等更坏。
+     */
+    private static String requireManualRequestNo(String requestNo) {
+        String no = requestNo == null ? "" : requestNo.trim();
+        if (no.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "缺少幂等键 requestNo（重试须复用同一键）");
+        }
+        if (no.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "requestNo 过长（最多 64 字符）");
+        }
+        return no;
     }
 
     private PlatformFundAccount requireAccount(long accountId) {

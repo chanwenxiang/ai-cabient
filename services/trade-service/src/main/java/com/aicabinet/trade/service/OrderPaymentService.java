@@ -96,6 +96,10 @@ public class OrderPaymentService {
     @Autowired
     private NotificationService notificationService;
 
+    /** N-003：渠道退款失败单笔挂账（复用 ops_exception，不新建表）；可选注入，不动 20 参构造器与既有测试夹具。 */
+    @Autowired(required = false)
+    private OpsExceptionService opsExceptionService;
+
     public OrderPaymentService(UserInfoMapper userInfoRepository,
                                PayScoreService payScoreService,
                                WeChatPayClient weChatPayClient,
@@ -1444,8 +1448,13 @@ public class OrderPaymentService {
             PaymentOperation pending = existing.get();
             String nextReason = reasonOrDefault(prep.reason()) + " [refund:" + channelRefundStatus + "]";
             if (isAbnormalRefundStatus(channelRefundStatus)) {
-                paymentOperationRepository.finishProcessingRefund(
+                int changed = paymentOperationRepository.finishProcessingRefund(
                         pending.getOperationId(), pending.getReason(), nextReason, "REFUND_FAILED");
+                if (changed > 0) {
+                    // N-003：仅在实际写入 REFUND_FAILED 的这一拍挂账一次（条件 UPDATE 得手 ⇒ 不重复报）
+                    RefundFailedManualReport.report(opsExceptionService, pending, channelRefundStatus,
+                            "渠道退款返回 " + channelRefundStatus + "，本地未记已退");
+                }
                 return false;
             }
             if ("PROCESSING".equalsIgnoreCase(channelRefundStatus)) {
@@ -1653,6 +1662,9 @@ public class OrderPaymentService {
             op.setReason(TextTruncate.safeTruncate(
                     "渠道退款异常 ABNORMAL，需人工核对：" + reasonOrDefault(prep.reason()), 128));
             paymentOperationRepository.save(op);
+            // N-003：新建 REFUND_FAILED 痕迹才挂账（幂等键已存在时是重复调用，不再报）
+            RefundFailedManualReport.report(opsExceptionService, op, "ABNORMAL",
+                    "渠道退款返回 ABNORMAL，本地未记已退");
         }
         log.error("channel refund ABNORMAL, refund NOT recorded order={} channel={} amount={}",
                 prep.orderId(), prep.channel(), prep.channelRefundCents());
@@ -1995,6 +2007,8 @@ public class OrderPaymentService {
             log.info("refund trace no longer INITIATED, skip fail opId={}", trace.getOperationId());
             return;
         }
+        // N-003：置 REFUND_FAILED 成功即挂账（单笔台账），重复调用被上面的条件更新挡在门外、不重复报
+        RefundFailedManualReport.report(opsExceptionService, trace, null, cause);
         // §04#3（2026-12-06）：删掉死代码段——原先 findById + setStatus 后无 save，
         // 状态落库全靠上面的 failIfInitiated 条件更新；这段只改了内存对象，却让读者
         // 误以为这里有第二次 CAS 保护。告警文案用入参 trace 即可（字段与库中终态一致）。

@@ -44,6 +44,8 @@ public class SettlementPartialRefundService {
     private final RevenueSplitService revenueSplitService;
     private final CouponService couponService;
     private final SettlementOrderSupport orderSupport;
+    /** N-002：部分退按比例摊缩减券抵扣后同步平台券成本台账。 */
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
     private final SettlementPartialRefundService self;
 
     public SettlementPartialRefundService(CabinetOrderMapper orderRepository,
@@ -52,6 +54,7 @@ public class SettlementPartialRefundService {
                                           RevenueSplitService revenueSplitService,
                                           CouponService couponService,
                                           SettlementOrderSupport orderSupport,
+                                          PlatformCouponCostLedgerService platformCouponCostLedgerService,
                                           @Lazy SettlementPartialRefundService self) {
         this.orderRepository = orderRepository;
         this.orderPaymentService = orderPaymentService;
@@ -59,6 +62,7 @@ public class SettlementPartialRefundService {
         this.revenueSplitService = revenueSplitService;
         this.couponService = couponService;
         this.orderSupport = orderSupport;
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
         this.self = self;
     }
 
@@ -313,6 +317,8 @@ public class SettlementPartialRefundService {
         // refundOrder 累加过本次退款，再读会双倍。finalizer 的单调兜底语义不变。
         int priorRefunded = Math.max(0, priorRefundedBeforeChannel);
         orderRepository.save(order);
+        // N-002：券抵扣已按比例摊缩减（或全额退归零），同步平台券成本台账剩余成本；历史单无行跳过。
+        platformCouponCostLedgerService.syncCostForOrder(order);
         orderSupport.replaceOrderLines(order);
         // 与 prepare 同事务打标：重试时据此判定「行已扣过」，避免同参数重复退款
         orderPaymentService.markPartialRefundPrepared(

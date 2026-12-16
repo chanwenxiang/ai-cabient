@@ -50,6 +50,8 @@ public class SettlementWaiveRefundService {
     private final LockHeartbeat settleLockHeartbeat;
 
     private final CouponService couponService;
+    /** N-002：全额退清券后同步平台券成本台账（无台账行的历史单自动跳过）。 */
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
     private final SettlementWaiveRefundService self;
 
     public SettlementWaiveRefundService(ShoppingSessionMapper sessionRepository,
@@ -60,6 +62,7 @@ public class SettlementWaiveRefundService {
                                         RevenueSplitService revenueSplitService,
                                         DistributedLockService distributedLockService,
                                         CouponService couponService,
+                                        PlatformCouponCostLedgerService platformCouponCostLedgerService,
                                         @Lazy SettlementWaiveRefundService self) {
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
@@ -69,6 +72,7 @@ public class SettlementWaiveRefundService {
         this.revenueSplitService = revenueSplitService;
         this.distributedLockService = distributedLockService;
         this.couponService = couponService;
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
         this.settleLockHeartbeat = new LockHeartbeat(distributedLockService, 60, 20,
                 "session-settle-waive-lock-heartbeat");
         this.self = self;
@@ -164,6 +168,8 @@ public class SettlementWaiveRefundService {
         // 它清 couponId / 把抵扣归零，save 之后只改内存不会落库。
         couponService.settleAfterFullRefund(order);
         orderRepository.save(order);
+        // N-002：全额退已清券并归零抵扣，同步平台券成本台账（剩余成本归零、已冲回=原始）。
+        platformCouponCostLedgerService.syncCostForOrder(order);
         revenueSplitService.voidSplitOnFullRefund(order.getOrderId());
         log.info("争议免单退款完成 order={} refund={} channel={} restoreInventory={}",
                 order.getOrderId(), prep.refundCents(), order.getPayChannel(), prep.restoreInventory());

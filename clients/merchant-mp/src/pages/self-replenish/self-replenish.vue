@@ -130,8 +130,10 @@ import {
   applyToggleDraftLine,
   buildSelfReplenishBody,
   canStartSelfReplenish,
+  decidePrepResubmitWithRefresh,
   newSelfReplenishRequestNo,
   nextRequestNoAfterSubmit,
+  prepSubmitFingerprint,
   requestActionErrorMessage,
   selectedReplenishLines
 } from '@/utils/self-replenish-submit';
@@ -161,6 +163,9 @@ const notes = ref('');
 const submitting = ref(false);
 // V401 幂等键：同一提交意图一次一键；传输类错误保留键重放，成功/业务失败清空。
 let clientRequestNo = '';
+// 2026-12-15 审查 P1-6：该键对应的明细指纹。超时保留键后若用户改了量再提，后端只校验设备
+// 不核对明细（MerchantReplenishmentService 回放分支直接返回原任务）⇒ 旧任务被回放、新数量静默丢失。
+let clientRequestNoFingerprint = '';
 
 const selectedCount = computed(
   () => draftLines.value.filter((l) => l.selected && l.qty > 0).length
@@ -292,9 +297,33 @@ async function submit() {
     return;
   }
   const deviceId = selectedDeviceId.value;
+  const fingerprint = prepSubmitFingerprint(lines);
+  // 2026-12-15 审查 P1-6：保留键 + 改了明细 = 上次结果未知且本次是新意图。
+  // 直接复用旧键 ⇒ 后端回放旧任务、新数量被静默吞掉；直接换新键 ⇒ 上次若其实已建任务，
+  // 就是重复建任务 + 重复扣分仓库存。按任务现状裁决：还在进行中就拦下让用户去任务页核对，
+  // 已结束（或压根没建出来）才放行。
+  if (clientRequestNo && clientRequestNoFingerprint && clientRequestNoFingerprint !== fingerprint) {
+    const verdict = await decidePrepResubmitWithRefresh(
+      { prevFingerprint: clientRequestNoFingerprint, fingerprint, lastTaskStatus: null },
+      deviceId,
+      latestTaskStatusForDevice
+    );
+    if (verdict === 'block_changed_with_active_task') {
+      showLongError(
+        '上次提交结果未知，且本次改了补货数量：请先到「补货任务」核对是否已生成任务，' +
+          '确认后再回来重新提交（避免新数量被旧任务覆盖）',
+        '请先核对补货任务'
+      );
+      return;
+    }
+    if (verdict === 'renew_after_ended_task') {
+      clientRequestNo = '';
+    }
+  }
   // V401 幂等契约：同一提交意图一次一键；传输类错误（超时）后保留键重试 ⇒ 服务端幂等返回原任务，
   // 不再重复出库；成功/业务失败清空 ⇒ 下次提交是新意图。对齐提现 requestNo 模式（2026-10-20）。
   if (!clientRequestNo) clientRequestNo = newSelfReplenishRequestNo();
+  clientRequestNoFingerprint = fingerprint;
   submitting.value = true;
   let outcome: 'success' | 'business_error' | 'transport_error' = 'business_error';
   try {
@@ -320,8 +349,23 @@ async function submit() {
     );
   } finally {
     clientRequestNo = nextRequestNoAfterSubmit(clientRequestNo, outcome);
+    if (!clientRequestNo) clientRequestNoFingerprint = '';
     submitting.value = false;
   }
+}
+
+/**
+ * 该柜最近一张补货任务的状态（无则 null）。仅用于「保留键 + 改了量」的罕见分支裁决，
+ * 失败按 fail-closed 处理（decidePrepResubmitWithRefresh 内部会维持拦截）。
+ */
+async function latestTaskStatusForDevice(deviceId: string): Promise<string | null> {
+  const tasks = await merchantApi.replenishmentTasks();
+  const mine = (tasks || []).filter((t) => String(t.deviceId || '') === String(deviceId || ''));
+  if (!mine.length) return null;
+  const newest = mine.reduce((a, b) =>
+    String(b.createdAt || '') > String(a.createdAt || '') ? b : a
+  );
+  return newest.status ?? null;
 }
 </script>
 

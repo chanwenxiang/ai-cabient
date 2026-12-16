@@ -236,7 +236,7 @@ class PlatformFundServiceTest {
         when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_500L)));
         when(accountMapper.adjustBalance(1L, 2_500L)).thenReturn(true);
 
-        PlatformFundAccount after = service.recharge(1L, 2_500L, 77L, "财务充值");
+        PlatformFundAccount after = service.recharge(1L, 2_500L, 77L, "财务充值", "REQ-1");
 
         assertThat(after.getBalanceCents()).isEqualTo(3_500L);
         verify(accountMapper).adjustBalance(1L, 2_500L);
@@ -244,6 +244,93 @@ class PlatformFundServiceTest {
         verify(flowMapper).insert(captor.capture());
         assertThat(captor.getValue().getFlowType()).isEqualTo(PlatformFundFlow.TYPE_RECHARGE);
         assertThat(captor.getValue().getOperatorId()).isEqualTo(77L);
+        assertThat(captor.getValue().getRefType()).isEqualTo(PlatformFundService.FLOW_REF_OPS_MANUAL);
+        assertThat(captor.getValue().getRefId()).isEqualTo("REQ-1");
+    }
+
+    /**
+     * 2026-12-15 审查 P1-1（二轮重入）：同键同额重试必须回放，不得落第二笔流水。
+     * 原实现 refType/refId 恒传 null、查重分支整段被跳过 ⇒ 超时重试即第二笔真实记账。
+     */
+    @Test
+    void recharge_sameRequestNo_replaysWithoutSecondFlow() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_500L)));
+        PlatformFundFlow existing = new PlatformFundFlow();
+        existing.setAccountId(1L);
+        existing.setFlowType(PlatformFundFlow.TYPE_RECHARGE);
+        existing.setAmountCents(2_500L);
+        when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-REPLAY"))
+                .thenReturn(Optional.of(existing));
+
+        service.recharge(1L, 2_500L, 77L, "财务充值", "REQ-REPLAY");
+
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+    }
+
+    /** 同键异额必须 409（CB-089），不得静默回放旧金额。 */
+    @Test
+    void recharge_sameRequestNoDifferentAmount_conflicts() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_500L)));
+        PlatformFundFlow existing = new PlatformFundFlow();
+        existing.setAccountId(1L);
+        existing.setFlowType(PlatformFundFlow.TYPE_RECHARGE);
+        existing.setAmountCents(2_500L);
+        when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-CONFLICT"))
+                .thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.recharge(1L, 9_900L, 77L, "改额重提", "REQ-CONFLICT"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("requestNo");
+
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+    }
+
+    /** 同键换动作/换账户且金额相同：不是重放，也必须 409（不能静默吞掉）。 */
+    @Test
+    void sameRequestNoDifferentActionOrAccount_conflicts() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_500L)));
+        PlatformFundFlow existing = new PlatformFundFlow();
+        existing.setAccountId(1L);
+        existing.setFlowType(PlatformFundFlow.TYPE_RECHARGE);
+        existing.setAmountCents(2_500L);
+        when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-ACTION"))
+                .thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.adjust(1L, 2_500L, 77L, "同键换动作", "REQ-ACTION"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("requestNo");
+
+        PlatformFundFlow otherAccount = new PlatformFundFlow();
+        otherAccount.setAccountId(2L);
+        otherAccount.setFlowType(PlatformFundFlow.TYPE_RECHARGE);
+        otherAccount.setAmountCents(2_500L);
+        when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-ACCOUNT"))
+                .thenReturn(Optional.of(otherAccount));
+
+        assertThatThrownBy(() -> service.recharge(1L, 2_500L, 77L, "同键换账户", "REQ-ACCOUNT"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("requestNo");
+
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+    }
+
+    /** 幂等键必填（CB-089：键必填、不截断）。缺键不得退化成「每次新记账」。 */
+    @Test
+    void recharge_missingRequestNo_rejected() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(1_000L)));
+
+        assertThatThrownBy(() -> service.recharge(1L, 100L, 77L, "无键", null))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("requestNo");
+        assertThatThrownBy(() -> service.recharge(1L, 100L, 77L, "空键", "  "))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("requestNo");
+
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
     }
 
     @Test
@@ -252,14 +339,14 @@ class PlatformFundServiceTest {
         when(accountMapper.findById(1L)).thenReturn(Optional.of(account));
         when(accountMapper.adjustBalance(1L, -4_000L)).thenReturn(true);
 
-        service.sweep(1L, 4_000L, 77L, "归集到对公");
+        service.sweep(1L, 4_000L, 77L, "归集到对公", "REQ-SWEEP");
 
         verify(accountMapper).adjustBalance(1L, -4_000L);
     }
 
     @Test
     void adjust_withoutReason_rejected() {
-        assertThatThrownBy(() -> service.adjust(1L, 100L, 77L, " "))
+        assertThatThrownBy(() -> service.adjust(1L, 100L, 77L, " ", "REQ-ADJ"))
                 .hasMessageContaining("原因");
     }
 
@@ -269,15 +356,15 @@ class PlatformFundServiceTest {
      */
     @Test
     void recharge_nonPositive_rejected400_andTouchesNothing() {
-        assertThatThrownBy(() -> service.recharge(1L, -500L, 77L, "伪装成充值的出账"))
+        assertThatThrownBy(() -> service.recharge(1L, -500L, 77L, "伪装成充值的出账", "REQ-NEG"))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .hasMessageContaining("充值金额必须大于 0");
         // 控制器缺 amountCents 时是按 0L 传进来的 ⇒ 同一道闸必须接住，别当成「另一回事」
-        assertThatThrownBy(() -> service.recharge(1L, 0L, 77L, "零元充值"))
+        assertThatThrownBy(() -> service.recharge(1L, 0L, 77L, "零元充值", "REQ-ZERO"))
                 .hasMessageContaining("充值金额必须大于 0");
 
         var ex = org.assertj.core.api.Assertions.catchThrowableOfType(
-                () -> service.recharge(1L, -1L, 77L, "x"),
+                () -> service.recharge(1L, -1L, 77L, "x", "REQ-NEG2"),
                 org.springframework.web.server.ResponseStatusException.class);
         assertThat(ex.getStatusCode().value())
                 .isEqualTo(400);   // 码不许漂成 500/422：前端据此提示「去人工调整」

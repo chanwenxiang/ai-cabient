@@ -10,12 +10,23 @@ export type CsvExportScope = {
   selected?: boolean;
 };
 
+/**
+ * 逐行导入的结果（2026-12-15 审查 P2）：原先只能回「成功 N 条」，
+ * 中途失败时前几行已落库却只弹一句「导入失败」，运营无从知道写了哪几行、哪行报错。
+ */
+export type CsvImportResult = {
+  ok: number;
+  failed: number;
+  /** 失败明细（行号 + 原因），按行序 */
+  errors: string[];
+};
+
 /** Shared list CSV export / import with timestamped filenames. */
 export function useListCsv(opts: {
   filePrefix: string;
   headers: string[];
   toRows: () => Array<Array<unknown>>;
-  onImportRows?: (rows: Record<string, string>[]) => Promise<number>;
+  onImportRows?: (rows: Record<string, string>[]) => Promise<number | CsvImportResult>;
   scope?: () => CsvExportScope;
 }) {
   const importing = ref(false);
@@ -80,8 +91,21 @@ export function useListCsv(opts: {
         ElMessage.warning('CSV 无有效数据行');
         return;
       }
-      const ok = await opts.onImportRows(objects);
-      ElMessage.success(`导入成功 ${ok} 条`);
+      const result = await opts.onImportRows(objects);
+      if (typeof result === 'number') {
+        ElMessage.success(`导入成功 ${result} 条`);
+      } else if (result.failed > 0) {
+        // 部分成功：先说清成功/失败条数，再列出明细（最多 10 条），不让运营猜哪几行没进去
+        ElMessage.warning(`导入完成：成功 ${result.ok} 条，失败 ${result.failed} 条`);
+        await ElMessageBox.alert(
+          result.errors.slice(0, 10).join('\n') +
+            (result.errors.length > 10 ? `\n……其余 ${result.errors.length - 10} 条已省略` : ''),
+          `导入失败明细（共 ${result.failed} 条）`,
+          { type: 'warning', confirmButtonText: '知道了' }
+        );
+      } else {
+        ElMessage.success(`导入成功 ${result.ok} 条`);
+      }
     } catch (e) {
       ElMessage.error(e instanceof Error ? e.message : '导入失败');
     } finally {

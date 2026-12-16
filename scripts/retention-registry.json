@@ -574,6 +574,11 @@
       "why": "名称呈流水/记录形态——保留策略待业务确认（注册表登记即显式化）"
     },
     {
+      "table": "platform_coupon_cost_ledger",
+      "policy": "RETAIN",
+      "why": "平台券成本台账（N-002）：资金/营销费用凭证，一行一单，永不清理"
+    },
+    {
       "table": "platform_fund_account",
       "policy": "RETAIN",
       "why": "业务/配置实体"

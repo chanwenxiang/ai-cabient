@@ -11,10 +11,11 @@
         <error-state
           :title="error"
           :hint="errorHint"
-          :show-retry="!loadNotFound"
+          :show-retry="!loadNotFound && !needsLogin"
           :retrying="loading"
           @retry="reload"
         >
+          <app-button v-if="needsLogin" label="去登录" @click="goLogin" />
           <app-button
             v-if="loadNotFound"
             variant="outline"
@@ -464,6 +465,11 @@ const error = ref('');
  * 重试读的还是同一个参数 ⇒ 不给「重试」，给「返回订单列表」。
  */
 const loadNotFound = ref(false);
+/**
+ * 401（登录态失效）分型（2026-12-15 审查 P1-7）：本页原先没有任何登录引导，401 后只有
+ * 「重试」，而重试读的还是同一张过期票据 ⇒ 永远同一个 401，用户被困在错误态。
+ */
+const needsLogin = ref(false);
 const errorHint = computed(() =>
   loadNotFound.value
     ? '入口没有带订单编号，或该订单已不存在，请从订单列表重新进入'
@@ -765,6 +771,7 @@ async function reload() {
   if (!order.value) loading.value = true;
   error.value = '';
   loadNotFound.value = false;
+  needsLogin.value = false;
   try {
     const next = await consumerApi.getOrder(orderId.value);
     if (seq !== reloadSeq) return;
@@ -779,6 +786,8 @@ async function reload() {
     if (!order.value) {
       // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 订单不存在，重试必然再 404
       loadNotFound.value = (e as { status?: number }).status === 404;
+      // 2026-12-15 审查 P1-7：401 ⇒ 给「去登录」，不再给必然再 401 的「重试」
+      needsLogin.value = (e as { status?: number }).status === 401;
       error.value = e instanceof Error ? e.message : '加载失败';
     }
   } finally {
@@ -788,6 +797,13 @@ async function reload() {
 
 function goOrders() {
   uni.switchTab({ url: '/pages/orders/orders' });
+}
+
+/** 2026-12-15 审查 P1-7：401 后的登录入口（登录页「返回」已改为回首页，不会再弹回本页）。 */
+function goLogin() {
+  uni.navigateTo({
+    url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/order-detail/order-detail')
+  });
 }
 
 const statusIcon = computed(() => {

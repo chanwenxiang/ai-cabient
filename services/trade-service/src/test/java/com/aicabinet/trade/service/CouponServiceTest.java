@@ -40,6 +40,7 @@ class CouponServiceTest {
     @Mock private CabinetOrderLineMapper orderLineRepository;
     /** V319：范围判定需要柜机所属商户。 */
     @Mock private DeviceInfoMapper deviceInfoMapper;
+    @Mock private MarketingLineScopeService lineScopeService;
     @Mock private DistributedLockService distributedLockService;
     @Mock private ScheduledTaskService taskService;
     @Mock private PromotionService promotionService;
@@ -50,7 +51,9 @@ class CouponServiceTest {
     void setUp() {
         couponService = new CouponService(
                 taskService, definitionRepository, userCouponRepository, userInfoRepository, orderRepository,
-                orderLineRepository, distributedLockService, promotionService, deviceInfoMapper, org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class), null);
+                orderLineRepository, distributedLockService, promotionService, deviceInfoMapper,
+                lineScopeService,
+                org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(couponService, "self", couponService);
         lenient().when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
@@ -232,7 +235,7 @@ class CouponServiceTest {
         def.setIssuedCount(10);
 
         var req = new UpdateCouponRequest("新券", "PERCENT_OFF", 0, 1000, 20, 60, 200, "更新说明", 9L);
-        when(definitionRepository.findById(1L)).thenReturn(Optional.of(def));
+        when(definitionRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(def));
         when(definitionRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
         var result = couponService.updateDefinition(9001L, 1L, req);
@@ -249,7 +252,7 @@ class CouponServiceTest {
 
     @Test
     void updateDefinition_shouldThrow_whenNotFound() {
-        when(definitionRepository.findById(99L)).thenReturn(Optional.empty());
+        when(definitionRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         assertThrows(ResponseStatusException.class,
                 () -> couponService.updateDefinition(9001L, 99L,
@@ -841,6 +844,42 @@ class CouponServiceTest {
         verify(promotionService, never()).releaseBudget(anyLong(), anyInt());
     }
 
+    @Test
+    @DisplayName("过期日批：单张券处理抛错不影响其余券，任务结果记 FAILED")
+    void expireOverdueCoupons_oneCouponFails_othersStillProcessedAndTaskMarkedFailed() {
+        UserCoupon failing = new UserCoupon();
+        failing.setCouponId(3L);
+        failing.setUserId(10001L);
+        failing.setCouponDefId(10L);
+        failing.setStatus("UNUSED");
+        failing.setExpireAt(Instant.now().minus(1, ChronoUnit.DAYS));
+
+        UserCoupon healthy = new UserCoupon();
+        healthy.setCouponId(4L);
+        healthy.setUserId(10001L);
+        healthy.setCouponDefId(10L);
+        healthy.setStatus("UNUSED");
+        healthy.setExpireAt(Instant.now().minus(1, ChronoUnit.DAYS));
+
+        var def = new CouponDefinition();
+        def.setCouponDefId(10L);
+        def.setActivityId(99L);
+        def.setDenominationCents(400);
+
+        when(userCouponRepository.findByStatusAndExpireAtBefore(eq("UNUSED"), any()))
+                .thenReturn(List.of(failing, healthy));
+        when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of(def));
+        when(userCouponRepository.update(isNull(), any()))
+                .thenThrow(new RuntimeException("db boom"))
+                .thenReturn(1);
+
+        couponService.expireOverdueCoupons();
+
+        verify(promotionService, times(1)).releaseBudget(99L, 400);
+        verify(taskService).finish(eq("coupon-expire"), eq(ScheduledTaskService.RESULT_FAILED),
+                anyString(), anyLong());
+    }
+
     // ── AU-110 负向验证：手动核销必须过 DEVICE/MERCHANT 范围 ──
 
     /** UNUSED 券 + ACTIVE 定义 + PENDING 订单（orderDevice 指定）全套装配。 */
@@ -911,5 +950,58 @@ class CouponServiceTest {
         var result = couponService.useCoupon(10001L, 1L, "O-SCOPE-1", "CAB-999");
 
         assertEquals("USED", result.status());
+    }
+
+    // ── CB-106：线长范围 ─────────────────────────────────
+
+    private static CouponDefinition lineManagerDef(Long... managerIds) {
+        var def = amountOffDef("LINE_MANAGER", null, null);
+        def.setScopeManagerIds(managerIds);
+        return def;
+    }
+
+    @Test
+    void useCoupon_lineManagerScopedCoupon_allowsDeviceCurrentlyBoundToSelectedManager() {
+        stubUsablePair(lineManagerDef(11L), "CAB-LM");
+        when(lineScopeService.findActiveManagerIds("CAB-LM")).thenReturn(java.util.Set.of(11L));
+
+        var result = couponService.useCoupon(10001L, 1L, "O-SCOPE-1", "CAB-LM");
+
+        assertEquals("USED", result.status());
+    }
+
+    @Test
+    void useCoupon_lineManagerScopedCoupon_rejectsDeviceBoundToOtherManager() {
+        stubUsablePair(lineManagerDef(11L), "CAB-LM");
+        when(lineScopeService.findActiveManagerIds("CAB-LM")).thenReturn(java.util.Set.of(12L));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> couponService.useCoupon(10001L, 1L, "O-SCOPE-1", "CAB-LM"));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void useCoupon_lineManagerScopedCoupon_rejectsWhenManagerDisabledOrUnbound() {
+        stubUsablePair(lineManagerDef(11L), "CAB-LM");
+        when(lineScopeService.findActiveManagerIds("CAB-LM")).thenReturn(java.util.Set.of());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> couponService.useCoupon(10001L, 1L, "O-SCOPE-1", "CAB-LM"));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void createDefinition_lineManagerScope_validatesAndStoresManagerIds() {
+        when(lineScopeService.validateAndNormalize(List.of(11L, 11L))).thenReturn(List.of(11L));
+        when(definitionRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        var req = new CreateCouponRequest(
+                "线长券", "AMOUNT_OFF", 500, 0, null, 30, 100, "线长投放",
+                null, "LINE_MANAGER", null, List.of(), List.of(11L, 11L));
+
+        var result = couponService.createDefinition(9001L, req);
+
+        assertEquals("LINE_MANAGER", result.scopeType());
+        assertEquals(List.of(11L), result.scopeManagerIds());
+        verify(lineScopeService).validateAndNormalize(List.of(11L, 11L));
     }
 }

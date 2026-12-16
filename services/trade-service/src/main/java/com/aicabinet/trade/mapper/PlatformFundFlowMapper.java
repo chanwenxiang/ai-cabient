@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Select;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Mapper
 public interface PlatformFundFlowMapper extends BaseTradeMapper<PlatformFundFlow> {
@@ -30,6 +31,21 @@ public interface PlatformFundFlowMapper extends BaseTradeMapper<PlatformFundFlow
     @Select("SELECT COUNT(*) FROM platform_fund_flow "
             + "WHERE ref_type = #{refType} AND ref_id = #{refId}")
     long countByRefTypeAndRefId(String refType, String refId);
+
+    /**
+     * 按 (ref_type, ref_id) 读已落流水（幂等回放的金额核对用，无则空）。
+     *
+     * <p>2026-12-15 审查 P1-1：运营台手动资金动作需区分「同键同额＝重放」与「同键异额＝409」。
+     */
+    default java.util.Optional<PlatformFundFlow> findByRefTypeAndRefId(String refType, String refId) {
+        if (refType == null || refId == null) {
+            return java.util.Optional.empty();
+        }
+        return Optional.ofNullable(selectOne(Wrappers.<PlatformFundFlow>lambdaQuery()
+                .eq(PlatformFundFlow::getRefType, refType)
+                .eq(PlatformFundFlow::getRefId, refId)
+                .last("LIMIT 1")));
+    }
 
     @Select("SELECT COUNT(*) FROM platform_fund_flow "
             + "WHERE flow_type = #{flowType} AND ref_id = #{refId}")

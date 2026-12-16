@@ -167,6 +167,8 @@ export function clearConsumerSession() {
   uni.removeStorageSync('active_session_id');
   clearOpenAttempt();
   clearDictOverrides();
+  // 2026-12-15 审查 P2：清会话后下一次 ensure 必须真的跑一遍 bootstrap（节流窗口作废）
+  lastBootstrapOkAt = 0;
 }
 
 function applyTokenSession(data: LoginResponse) {
@@ -400,8 +402,24 @@ function uploadDisputeEvidenceOnce(
   });
 }
 
+/**
+ * 最近一次 bootstrap 成功（会话仍有效）的时间戳。
+ *
+ * <p>2026-12-15 审查 P2：每个页面的 `onShow` 都会跑一遍 `ensureConsumerAuth`
+ * ⇒ `server-boot` + `refresh` 两个请求，快速切页极易撞后端 5r/s 频控（订单页早已自行
+ * 做过 60s 节流，这里把它下沉成公共口径）。窗口内直接放行：401 自愈由 request 层单飞刷新
+ * 兜底，服务重启的 boot-epoch 探测最多晚 60s——与订单页既有节流的取舍完全一致。
+ */
+let lastBootstrapOkAt = 0;
+const BOOTSTRAP_THROTTLE_MS = 60_000;
+/** 开门前校验「本地记的优先券是否仍可用」的限时（超时即不带券开门）。 */
+const PREFERRED_COUPON_CHECK_TIMEOUT_MS = 1_500;
+
 export async function bootstrapConsumerSession() {
   if (!isConsumerLoggedIn()) return false;
+  if (Date.now() - lastBootstrapOkAt < BOOTSTRAP_THROTTLE_MS) {
+    return true;
+  }
   let bootEpoch: number | string | undefined;
   try {
     const boot = await request<{ serverBootEpoch?: number }>(
@@ -413,6 +431,7 @@ export async function bootstrapConsumerSession() {
     bootEpoch = boot.serverBootEpoch;
   } catch {
     // 仅网关/服务短暂不可达：不清会话（不等于服务已重启）
+    lastBootstrapOkAt = Date.now();
     return isConsumerLoggedIn();
   }
 
@@ -428,6 +447,9 @@ export async function bootstrapConsumerSession() {
     if (ok && bootEpoch != null) {
       uni.setStorageSync('consumer_server_boot', bootEpoch);
     }
+    if (ok) {
+      lastBootstrapOkAt = Date.now();
+    }
     return ok;
   } catch (e) {
     // token 过期/鉴权失败清会话；瞬时网络错误保留本地 token
@@ -435,6 +457,7 @@ export async function bootstrapConsumerSession() {
       clearConsumerSession();
       return false;
     }
+    lastBootstrapOkAt = Date.now();
     return isConsumerLoggedIn();
   }
 }
@@ -910,22 +933,29 @@ export const consumerApi = {
     const preferredRaw = uni.getStorageSync('preferred_coupon_id');
     const preferred = Number(preferredRaw);
     if (Number.isFinite(preferred) && preferred > 0) {
-      try {
-        const mine = await request<Array<{ couponId?: number; status?: string }>>(
-          ConsumerEndpoints.couponsUnused
-        );
-        const ok = (mine || []).some(
-          (c) =>
-            Number(c.couponId) === preferred && String(c.status || '').toUpperCase() === 'UNUSED'
-        );
-        if (ok) {
-          body.preferredCouponId = preferred;
-        } else {
-          uni.removeStorageSync('preferred_coupon_id');
-        }
-      } catch {
-        // 券列表拉取失败时不带 preferred，避免提交不可信券 id
-        uni.removeStorageSync('preferred_coupon_id');
+      // 2026-12-15 审查 P2：原先同步等券列表返回才发开门请求，弱网下把开门一路拖到请求超时。
+      // 改为限时校验：超时就不带优先券直接开门（结算侧 selectPreferredOrBest 会回退自动择优）。
+      // 仍不盲带——券行若已被删，session.preferred_coupon_id 的外键会让开门直接 500。
+      const usable = await Promise.race([
+        request<Array<{ couponId?: number; status?: string }>>(ConsumerEndpoints.couponsUnused)
+          .then((mine) =>
+            (mine || []).some(
+              (c) =>
+                Number(c.couponId) === preferred &&
+                String(c.status || '').toUpperCase() === 'UNUSED'
+            )
+          )
+          .catch(() => {
+            // 券列表拉取失败：不带 preferred，避免提交不可信券 id
+            uni.removeStorageSync('preferred_coupon_id');
+            return false;
+          }),
+        new Promise<boolean>((resolve) =>
+          setTimeout(() => resolve(false), PREFERRED_COUPON_CHECK_TIMEOUT_MS)
+        )
+      ]);
+      if (usable) {
+        body.preferredCouponId = preferred;
       }
     }
     try {

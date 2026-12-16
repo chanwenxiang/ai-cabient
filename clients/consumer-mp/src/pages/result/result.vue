@@ -9,10 +9,11 @@
       <error-state
         :title="error"
         :hint="errorHint"
-        :show-retry="!errorUnrecoverable"
+        :show-retry="!errorUnrecoverable && !needsLogin"
         :retrying="loading"
         @retry="retryLoad"
       >
+        <app-button v-if="needsLogin" label="去登录" @click="goLogin" />
         <app-button label="回首页" @click="goHome" />
         <app-button variant="ghost" label="查看订单" @click="goOrders" />
       </error-state>
@@ -20,10 +21,16 @@
     <view v-else-if="recognizing" class="card pending-card">
       <text class="pending-icon">…</text>
       <text class="pending-title">账单生成中</text>
-      <text class="pending-detail"
+      <text v-if="!pollExpired" class="pending-detail"
         >已收到您的购物记录，正在识别商品并结算。本页会自动刷新，请稍候…</text
       >
+      <!-- 2026-12-15 审查 P1-7：轮询到 180s 上限会静默停表，原文案仍承诺「会自动刷新」，
+           用户以为页面坏了/会自己好，极易诱发重复购物投诉。到点必须显式改口并给手动刷新。 -->
+      <text v-else class="pending-detail"
+        >识别比平时慢，本页已停止自动刷新。可手动刷新，或稍后在订单列表查看结果。</text
+      >
       <view class="btn-slot">
+        <app-button v-if="pollExpired" label="刷新" @click="manualRefresh" />
         <app-button variant="ghost" label="查看订单" @click="goOrders" />
       </view>
     </view>
@@ -254,7 +261,7 @@
 </template>
 
 <script setup lang="ts">
-import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
+import { onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app';
 import {
   showError,
   showSuccess,
@@ -318,6 +325,21 @@ const errorHint = computed(() =>
 );
 // 后端还在识别/生成账单：不是错误，本页会自动轮询跟进（见 useAutoRefresh）
 const recognizing = ref(false);
+/**
+ * 轮询已到 180s 上限（2026-12-15 审查 P1-7）：useAutoRefresh 到点静默停表，
+ * 原页面仍写着「本页会自动刷新」⇒ 用户以为会自己好。必须显式改口并给手动刷新。
+ */
+const pollExpired = ref(false);
+/** 401（登录态失效）：错误态改给「去登录」，不再给必然再 401 的「重试」。 */
+const needsLogin = ref(false);
+let pollExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function startPollExpiryTimer() {
+  if (pollExpiryTimer) clearTimeout(pollExpiryTimer);
+  pollExpiryTimer = setTimeout(() => {
+    pollExpired.value = true;
+  }, 180_000);
+}
 const order = ref<OrderDetailDto | null>(null);
 const statusLabel = ref('');
 
@@ -539,8 +561,14 @@ async function onSubscribeBill() {
 }
 
 onLoad((opts) => {
+  startPollExpiryTimer();
   void bootstrap(opts as Record<string, string>);
   void loadSubscribeTemplateId();
+});
+
+onUnload(() => {
+  if (pollExpiryTimer) clearTimeout(pollExpiryTimer);
+  pollExpiryTimer = null;
 });
 
 let pageShowCount = 0;
@@ -617,6 +645,7 @@ async function bootstrap(opts?: Record<string, string>) {
   order.value = null;
   error.value = '';
   errorUnrecoverable.value = false;
+  needsLogin.value = false;
   disputeFiled.value = false;
   refundDone.value = false;
   showDispute.value = false;
@@ -668,12 +697,14 @@ async function loadBySession(sid: string) {
         recognizing.value = true;
       } else {
         errorUnrecoverable.value = false;
+        needsLogin.value = (e as { status?: number } | null)?.status === 401;
         error.value = e instanceof Error ? e.message : '加载失败';
       }
     }
   } catch (e) {
     // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 会话不存在，重试必然再 404
     errorUnrecoverable.value = (e as { status?: number }).status === 404;
+    needsLogin.value = (e as { status?: number }).status === 401;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     loading.value = false;
@@ -685,6 +716,7 @@ async function loadByOrderId(oid: string) {
     applyOrderSnapshot(await consumerApi.getOrder(oid));
   } catch (e) {
     errorUnrecoverable.value = (e as { status?: number }).status === 404;
+    needsLogin.value = (e as { status?: number }).status === 401;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     loading.value = false;
@@ -914,6 +946,24 @@ function goHome() {
 
 function goOrders() {
   uni.switchTab({ url: '/pages/orders/orders' });
+}
+
+/**
+ * 2026-12-15 审查 P1-7：登录引导。401 时原先只有「重试」，而重试读的还是同一张过期票据 ⇒
+ * 永远同一个 401，用户被困在错误态。
+ */
+function goLogin() {
+  uni.navigateTo({
+    url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/result/result')
+  });
+}
+
+/** 轮询到点后的手动刷新：清掉已加载标记重走一遍 bootstrap（否则同键短路）。 */
+function manualRefresh() {
+  pollExpired.value = false;
+  startPollExpiryTimer();
+  loadedKey = '';
+  void bootstrap();
 }
 
 function goHelp() {

@@ -66,7 +66,8 @@ class SessionExpireRecognizingTest {
                 consumerPreauthService,
                 distributedLockService,
                 taskService,
-                sessionService);
+                sessionService,
+                null);
         lenient().when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
     }
@@ -159,9 +160,13 @@ class SessionExpireRecognizingTest {
                 contains("本次无识别超时会话"), anyLong());
     }
 
-    /** C09：releaseIfFrozen 在迁移前调用；其失败不阻断状态迁移。 */
+    /**
+     * C09（2026-12-15 审查 P1-3 修订）：预授权释放改到逐会话事务**提交之后**，其失败不阻断
+     * 状态迁移、也不把本会话事务标成 rollback-only（releaseIfFrozen 是 REQUIRED，事务内 catch
+     * 不住 —— 提交时仍炸 UnexpectedRollbackException，状态迁移被一起回滚）。
+     */
     @Test
-    void expireRecognizing_releaseIfFrozenCalledBeforeTransition_andFailureDoesNotBlock() {
+    void expireRecognizing_releaseFailureAfterCommit_doesNotBlockTransition() {
         ShoppingSession stale = staleRecognizing("S-R3");
         stubBatch(stale);
         when(repository.findByIdForUpdate("S-R3")).thenReturn(Optional.of(stale));

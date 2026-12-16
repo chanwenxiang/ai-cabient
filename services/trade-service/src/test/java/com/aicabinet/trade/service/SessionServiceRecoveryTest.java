@@ -69,7 +69,8 @@ class SessionServiceRecoveryTest {
                 consumerPreauthService,
                 distributedLockService,
                 taskService,
-                service);
+                service,
+                null);
         org.mockito.Mockito.lenient().when(distributedLockService.tryLock(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong(),

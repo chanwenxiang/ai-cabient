@@ -122,6 +122,9 @@ public class WeChatRefundReconciler {
                             int changed = paymentOperationMapper.finishProcessingRefund(
                                     op.getOperationId(), op.getReason(), nextReason, "REFUND_FAILED");
                             if (changed > 0) {
+                                // N-003：仅在实际写入 REFUND_FAILED 的这一拍挂账一次（条件 UPDATE 得手 ⇒ 不重复报）
+                                RefundFailedManualReport.report(opsExceptionService, op, status,
+                                        "渠道退款查询返回 " + status + "，本地未记已退");
                                 advanced++;
                             }
                         } else if (advanceRechargeRefund(op, status, nextReason)) {
@@ -212,6 +215,9 @@ public class WeChatRefundReconciler {
                         op.getOperationId(), op.getReason(), nextReason, "REFUND_FAILED") == 0) {
                     return 0;
                 }
+                // N-003：NOT_FOUND 同样落 REFUND_FAILED 终态 ⇒ 挂账一次（条件 UPDATE 得手才报）
+                RefundFailedManualReport.report(opsExceptionService, op, "NOT_FOUND",
+                        "渠道查无此退款单（NOT_FOUND），本地未记已退");
                 opsAlertDispatcher.send("WECHAT_REFUND_NOT_FOUND", "微信退款渠道未受理",
                         "opId=" + op.getOperationId() + " outRefundNo=" + op.getGatewayTradeNo()
                                 + " 渠道未受理，本地未记已退");

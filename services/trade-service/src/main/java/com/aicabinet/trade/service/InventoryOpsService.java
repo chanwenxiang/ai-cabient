@@ -6,9 +6,12 @@ import com.aicabinet.common.constants.WriteOffReasonCategory;
 import com.aicabinet.common.dto.WriteOffRequest;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.DeviceSkuInventoryId;
+import com.aicabinet.trade.domain.DeviceSkuLot;
 import com.aicabinet.trade.domain.InventoryWriteOff;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
+import com.aicabinet.trade.mapper.DeviceSkuLotMapper;
+import com.aicabinet.trade.mapper.InventoryMovementMapper;
 import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.support.OptimisticLocking;
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -29,6 +33,8 @@ public class InventoryOpsService {
 
     private static final Set<String> WRITE_OFF_REASONS = Set.of(
             "EXPIRED", "DAMAGED", "THEFT", "OTHER");
+    /** 与人工报损流水同一 ref_type（inventory_movement.ref_id 写幂等键，见 N-001 自动报废）。 */
+    private static final String WRITE_OFF_REF_TYPE = "WRITE_OFF";
 
     private final InventoryLotService lotService;
     private final DeviceValidationService deviceValidationService;
@@ -42,6 +48,10 @@ public class InventoryOpsService {
     /** N-06（2026-11-17）：报损/盘调都是**写**，deviceId 在 body ⇒ 拦截器看不见，须在服务入口过范围闸。 */
     private final MerchantScopeService merchantScopeService;
     private final com.aicabinet.trade.mapper.WarehouseInboundLineMapper inboundLineRepository;
+    /** N-001：系统自动报废需按 lot_id 复核批次（过期 / BLOCKED / quantity > 0）。 */
+    private final DeviceSkuLotMapper lotRepository;
+    /** N-001：以 inventory_movement.ref_id 幂等键判断该批次是否已被自动报废。 */
+    private final InventoryMovementMapper movementRepository;
 
     public InventoryOpsService(InventoryLotService lotService,
                                DeviceValidationService deviceValidationService,
@@ -52,7 +62,9 @@ public class InventoryOpsService {
                                DistributedLockService distributedLockService,
                                WarehouseService warehouseService,
                                MerchantScopeService merchantScopeService,
-                               com.aicabinet.trade.mapper.WarehouseInboundLineMapper inboundLineRepository) {
+                               com.aicabinet.trade.mapper.WarehouseInboundLineMapper inboundLineRepository,
+                               DeviceSkuLotMapper lotRepository,
+                               InventoryMovementMapper movementRepository) {
         this.lotService = lotService;
         this.deviceValidationService = deviceValidationService;
         this.skuCatalogRepository = skuCatalogRepository;
@@ -63,6 +75,8 @@ public class InventoryOpsService {
         this.warehouseService = warehouseService;
         this.merchantScopeService = merchantScopeService;
         this.inboundLineRepository = inboundLineRepository;
+        this.lotRepository = lotRepository;
+        this.movementRepository = movementRepository;
     }
 
     /**
@@ -182,6 +196,83 @@ public class InventoryOpsService {
         applyV311LiabilityFields(writeOffEntry, request, reason);
         writeOffEntry = writeOffRepository.save(writeOffEntry);
         return toDto(writeOffEntry);
+    }
+
+    /**
+     * N-001（测试计划 §21）：过期批次自动报废过账（系统任务，无 operatorId、不走运营范围闸）。
+     *
+     * <p>与人工 {@link #writeOff(Long, WriteOffRequest)} 设备侧共用同一套原语：
+     * 设备锁 → {@link InventoryLotService#writeOffLots}（按批次原子扣减 + WRITE_OFF 流水 +
+     * 汇总同步）→ 写 {@code inventory_write_off}（reason=EXPIRED，责任字段走同一
+     * {@link #applyV311LiabilityFields}）。不另起扣减/流水路径。</p>
+     *
+     * <p>幂等：调用方把 {@code EXPIRY_WRITEOFF:<lotId>} 作为 {@code inventory_movement.ref_id}
+     * 传入；设备锁内复查，已存在即直接返回 false（重复 job / 重试不双报废）。
+     * 读到的不再是「过期 + BLOCKED + quantity > 0」也返回 false（可能已被人工处理）。</p>
+     *
+     * @return true=本次真正完成报废；false=幂等命中 / 条件已不满足 / 设备锁忙跳过
+     */
+    @Transactional
+    public boolean autoWriteOffExpiredLot(String lotId, LocalDate today, String idempotencyKey) {
+        if (lotId == null || lotId.isBlank() || today == null
+                || idempotencyKey == null || idempotencyKey.isBlank()) {
+            return false;
+        }
+        String normalizedLotId = lotId.trim();
+        DeviceSkuLot snapshot = lotRepository.findById(normalizedLotId).orElse(null);
+        if (snapshot == null || !isNotBlank(snapshot.getDeviceId())) {
+            return false;
+        }
+        String lockKey = InventoryService.deviceLockKey(snapshot.getDeviceId());
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            log.info("expiry auto write-off skipped: device lock busy device={} lot={}",
+                    snapshot.getDeviceId(), normalizedLotId);
+            return false;
+        }
+        try {
+            DeviceSkuLot lot = lotRepository.findById(normalizedLotId).orElse(null);
+            if (!eligibleForExpiryAutoWriteOff(lot, today)) {
+                return false;
+            }
+            if (movementRepository.existsByRefTypeAndRefId(WRITE_OFF_REF_TYPE, idempotencyKey)) {
+                return false;
+            }
+            int quantity = lot.getQuantity();
+            lotService.writeOffLots(lot.getDeviceId(), lot.getSkuId(), lot.getBatchNo(),
+                    quantity, null, idempotencyKey);
+
+            SkuCatalog sku = skuCatalogRepository.findById(lot.getSkuId()).orElse(null);
+            Integer unitCost = sku != null ? sku.getPurchaseCostCents() : null;
+            int costCents = unitCost != null ? unitCost * quantity : 0;
+
+            InventoryWriteOff entry = new InventoryWriteOff();
+            entry.setDeviceId(lot.getDeviceId());
+            entry.setSkuId(lot.getSkuId());
+            entry.setBatchNo(lot.getBatchNo());
+            entry.setQuantity(quantity);
+            entry.setReason("EXPIRED");
+            entry.setCostCents(costCents);
+            // operatorId 留 null（系统任务无操作人；列可空且有 FK，见 V220）。
+            // ⚠️ 禁止显式 setOperatorId(null)：save 前 set(null) 会撞 check:mybatis-null-clear。
+            applyV311LiabilityFields(entry, new WriteOffRequest(
+                    lot.getDeviceId(), null, null, lot.getSkuId(), lot.getBatchNo(),
+                    quantity, "EXPIRED", null, null, null, null), "EXPIRED");
+            writeOffRepository.save(entry);
+            log.info("expiry auto write-off lot={} device={} sku={} batch={} qty={} key={}",
+                    lot.getLotId(), lot.getDeviceId(), lot.getSkuId(), lot.getBatchNo(),
+                    quantity, idempotencyKey);
+            return true;
+        } finally {
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    private static boolean eligibleForExpiryAutoWriteOff(DeviceSkuLot lot, LocalDate today) {
+        return lot != null
+                && "BLOCKED".equalsIgnoreCase(lot.getStatus())
+                && lot.getQuantity() > 0
+                && lot.getExpiryDate() != null
+                && lot.getExpiryDate().isBefore(today);
     }
 
     /**

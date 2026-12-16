@@ -233,8 +233,8 @@ services:
       AICABINET_DEVICE_SERVICE_URL: http://device-service:8081
       # 将邑开门柜网关（CB-022）：将邑柜开门指令路由目标
       AICABINET_JIANGYI_GATEWAY_URL: http://jiangyi-gateway:8083
-      # 将邑回调公网基址（CB-023）：finishNotifyUrl = <base>/jiangyi/api/gather-finish-notify。
-      # 无默认值语义由代码兜底为空串（startTraining 409 提示未配置），此处只透传宿主/infra/.env 值
+      # 将邑公网基址：域名自钉 domainConfig/* 与主图绝对地址使用。
+      # 无默认值语义由代码兜底为空串，此处只透传宿主/infra/.env 值
       JIANGYI_PUBLIC_BASE_URL: ${JIANGYI_PUBLIC_BASE_URL:-}
       JIANGYI_TENANT_ID: ${JIANGYI_TENANT_ID:-0}
       JIANGYI_SECRET: ${JIANGYI_SECRET:-}

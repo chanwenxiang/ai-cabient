@@ -856,9 +856,14 @@ async function removeDraftLine(index: number) {
 async function ensureSkusLoaded() {
   if (skus.value.length) return;
   try {
-    skus.value =
-      (await api.request<{ items: SkuOption[] }>(AdminEndpoints.skusCatalogPage, 'GET')).items ||
-      [];
+    // 2026-12-15 审查 P1-2：改走争议/异常专用端点（要 ops:dispute|ops:exception:handle）。
+    // 原先取商品管理端点 skusCatalogPage（要 ops:sku:list）⇒ 只授争议权限的角色下拉恒空，
+    // 且 catch 静默吞掉 403，现场只看到「选不了商品」。该端点返回裸数组。
+    const data = await api.request<SkuOption[] | { items?: SkuOption[] }>(
+      AdminEndpoints.opsSkusOptions,
+      'GET'
+    );
+    skus.value = Array.isArray(data) ? data : data?.items || [];
   } catch {
     skus.value = [];
   }

@@ -15,7 +15,9 @@ public record UpdateCouponRequest(
     /** V319：{@code scopeType=MERCHANT} 时必填。 */
     String scopeMerchantId,
     /** V319：{@code scopeType=DEVICE} 时生效的柜机 ID 集合（空 = 不限制）。 */
-    java.util.List<String> scopeDeviceIds
+    java.util.List<String> scopeDeviceIds,
+    /** CB-106：{@code scopeType=LINE_MANAGER} 时必填的线长 ID 集合。 */
+    java.util.List<Long> scopeManagerIds
 ) {
     /** 兼容旧调用方（无活动绑定）。 */
     public UpdateCouponRequest(
@@ -28,7 +30,8 @@ public record UpdateCouponRequest(
             int maxIssueCount,
             String description) {
         this(couponName, couponType, denominationCents, minSpendCents, discountPercent,
-                validityDays, maxIssueCount, description, null, null, null, java.util.List.of());
+                validityDays, maxIssueCount, description, null, null, null, java.util.List.of(),
+                java.util.List.of());
     }
 
     /**
@@ -48,6 +51,7 @@ public record UpdateCouponRequest(
             String description,
             Long activityId) {
         this(couponName, couponType, denominationCents, minSpendCents, discountPercent,
-                validityDays, maxIssueCount, description, activityId, null, null, java.util.List.of());
+                validityDays, maxIssueCount, description, activityId, null, null, java.util.List.of(),
+                java.util.List.of());
     }
 }

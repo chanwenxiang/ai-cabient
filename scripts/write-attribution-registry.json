@@ -59,12 +59,6 @@
       "why": "设备面写操作（上报/指令/凭据），鉴权=设备 token/一次性凭据，业务事实=设备上报流水本身"
     },
     {
-      "file": "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/GatherNotifyController.java",
-      "writes": 1,
-      "cls": "DEVICE_FACING",
-      "why": "设备面写操作（上报/指令/凭据），鉴权=设备 token/一次性凭据，业务事实=设备上报流水本身"
-    },
-    {
       "file": "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/ModelPushController.java",
       "writes": 1,
       "cls": "DEVICE_FACING",

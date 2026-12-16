@@ -250,12 +250,6 @@ public class TradeInternalClient {
                 new ModelPushTimeoutRequest(reason), deploymentId);
     }
 
-    /** 将邑云学习完成回调转发（无鉴权公开面收到的，trade 侧凭 finishNotifyId 一次性凭据防伪造）。 */
-    public void gatherFinishNotify(String finishNotifyId, String msg) {
-        post("/internal/v1/jiangyi/gather-finish-notify",
-                new GatherFinishNotifyRequest(finishNotifyId, msg));
-    }
-
     /** 设备视频上报转发（CB-024 §4.2.14）：trade 侧 uk(order_no, serial_num) upsert 幂等落库。 */
     public void orderVideoReport(String deviceId, String orderNo, Integer serialNum,
                                  Integer videoQuantity, java.util.List<String> videoUrls) {
@@ -314,9 +308,6 @@ public class TradeInternalClient {
 
     /** 与 trade JiangyiInternalController.ModelPushTimeoutRequest 对齐。 */
     record ModelPushTimeoutRequest(String reason) {}
-
-    /** 与 trade JiangyiInternalController.GatherFinishNotifyRequest 对齐。 */
-    record GatherFinishNotifyRequest(String finishNotifyId, String msg) {}
 
     /** 与 trade SessionInternalController.OpenDoorFailedRequest 对齐（AU-060 增 deviceId/pullFailed）。 */
     record OpenDoorFailedRequest(String reason, String deviceId, Boolean pullFailed) {}

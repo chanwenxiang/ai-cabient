@@ -724,15 +724,20 @@ public class PaymentService {
     /**
      * 超时未支付的充值单自动取消（先向渠道关单/同步，避免已支付漏入账）。
      * 无外层长事务：逐单远程 + 短事务落库。
+     *
+     * <p>2026-12-15 审查 P2：扫集改 order_id 轮转（原先固定取 created_at 最旧 500 条，
+     * 取消失败的单永远占队头、尾部永远扫不到），并把逐单失败计数返回给调度器
+     * —— 失败不再只留一行 warn、任务却记 SUCCESS。
      */
-    public int autoCancelExpiredPending() {
+    public AutoCancelResult autoCancelExpiredPending() {
         int minutes = systemConfigService.getInt(SystemConfigService.RECHARGE_AUTO_CANCEL_MINUTES, 30);
         if (minutes <= 0) {
-            return 0;
+            return new AutoCancelResult(0, 0);
         }
         Instant cutoff = Instant.now().minus(minutes, ChronoUnit.MINUTES);
-        List<RechargeOrder> expired = rechargeOrderRepository.findByStatusAndCreatedAtBefore(STATUS_PENDING, cutoff);
+        List<RechargeOrder> expired = scanExpiredPendingRotating(cutoff);
         int n = 0;
+        int failed = 0;
         for (RechargeOrder order : expired) {
             try {
                 syncPendingOrder(order);
@@ -747,13 +752,40 @@ public class PaymentService {
                     }
                 }
             } catch (Exception ex) {
+                failed++;
                 log.warn("auto cancel recharge failed orderId={}", order.getOrderId(), ex);
             }
         }
         if (n > 0) {
             log.info("auto cancelled pending recharge orders count={} minutes={}", n, minutes);
         }
-        return n;
+        if (failed > 0) {
+            log.warn("auto cancel recharge had failures count={} scanned={}", failed, expired.size());
+        }
+        return new AutoCancelResult(n, failed);
+    }
+
+    /** 本轮超时取消结果：cancelled=已取消；failed=处理失败仍 PENDING（下轮轮转重扫）。 */
+    public record AutoCancelResult(int cancelled, int failed) {}
+
+    /** 轮转游标（order_id 升序 + 队尾回绕），保证每张超期单都能被扫到。 */
+    private final java.util.concurrent.atomic.AtomicReference<String> cancelRotationCursor =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    private List<RechargeOrder> scanExpiredPendingRotating(Instant cutoff) {
+        String cursor = cancelRotationCursor.get();
+        List<RechargeOrder> rows = rechargeOrderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
+                STATUS_PENDING, cutoff, cursor, 500);
+        if (rows.isEmpty() && cursor != null) {
+            // 游标已到队尾：回绕队首，前排失败单下轮才会再被扫到
+            cancelRotationCursor.set(null);
+            rows = rechargeOrderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
+                    STATUS_PENDING, cutoff, null, 500);
+        }
+        if (!rows.isEmpty()) {
+            cancelRotationCursor.set(rows.get(rows.size() - 1).getOrderId());
+        }
+        return rows;
     }
 
     /**

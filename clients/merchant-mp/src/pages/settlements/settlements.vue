@@ -544,7 +544,9 @@ function onExport() {
   const url = merchantApi.exportSettlementsUrl(startDate.value, endDate.value);
   downloadAuthedFile(url)
     .then(async (tempFilePath) => {
-      await openExportedFile(tempFilePath, `settlements-${startDate.value}-${endDate.value}.xlsx`);
+      // 2026-12-15 审查 P2：服务端 `/settlements/export` 返回的是 text/csv（merchant-settlements.csv），
+      // 原先命名 .xlsx 会让微信按 Excel 打开而失败（与销售报表导出同款 .csv 口径）。
+      await openExportedFile(tempFilePath, `settlements-${startDate.value}-${endDate.value}.csv`);
       showSuccess('导出成功');
     })
     .catch((e) => {

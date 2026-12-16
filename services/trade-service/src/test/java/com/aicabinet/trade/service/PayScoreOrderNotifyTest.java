@@ -61,6 +61,8 @@ class PayScoreOrderNotifyTest {
     /** R20-2：会员消费统计/返积分与 order_paid 通知同样挪到实收确认点。 */
     @Mock MemberService memberService;
     @Mock NotificationService notificationService;
+    /** N-002：实收确认点落平台券成本台账。 */
+    @Mock PlatformCouponCostLedgerService platformCouponCostLedgerService;
 
     @InjectMocks PayScoreOrderNotifyService service;
 

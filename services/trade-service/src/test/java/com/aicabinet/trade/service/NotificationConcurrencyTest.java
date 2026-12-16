@@ -30,7 +30,7 @@ class NotificationConcurrencyTest {
     @BeforeEach
     void setUp() {
         service = new NotificationService(templateRepository, logRepository,
-                notifyPrefService, outboxService, distributedLockService, auditService, null);
+                notifyPrefService, outboxService, distributedLockService, auditService, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 

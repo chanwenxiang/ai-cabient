@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
@@ -21,11 +22,12 @@ import static org.mockito.Mockito.when;
 class PromotionActivityValidatorTest {
 
     @Mock private PromotionPlacementMapper placementRepository;
+    @Mock private MarketingLineScopeService lineScopeService;
     private PromotionActivityValidator validator;
 
     @BeforeEach
     void setUp() {
-        validator = new PromotionActivityValidator(new ObjectMapper(), placementRepository);
+        validator = new PromotionActivityValidator(new ObjectMapper(), placementRepository, lineScopeService);
     }
 
     private PromotionActivity activity(String type) {
@@ -99,6 +101,61 @@ class PromotionActivityValidatorTest {
         a.setDeviceScope("MERCHANT");
         a.setRuleConfig("{\"merchantIds\":[\"M-1\"]}");
         assertThrows(ResponseStatusException.class, () -> validator.validateForSave(a));
+    }
+
+    @Test
+    void lineManagerScope_normalizesIdsAndPersistsInRuleConfig() throws Exception {
+        PromotionActivity a = activity("SKU_REDUCE");
+        a.setReduceCents(100);
+        a.setDeviceScope("LINE_MANAGER");
+        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"],\"lineManagerIds\":[\"11\",\"11\",12]}");
+        when(lineScopeService.validateAndNormalize(java.util.List.of(11L, 11L, 12L)))
+                .thenReturn(java.util.List.of(11L, 12L));
+
+        validator.validateForSave(a);
+
+        var root = new ObjectMapper().readTree(a.getRuleConfig());
+        assertEquals("[11,12]", root.get("lineManagerIds").toString());
+        assertEquals("SKU-1", root.get("skuIds").get(0).asText());
+    }
+
+    @Test
+    void lineManagerScope_requiresAtLeastOneManager() {
+        PromotionActivity a = activity("SKU_REDUCE");
+        a.setReduceCents(100);
+        a.setDeviceScope("LINE_MANAGER");
+        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"],\"lineManagerIds\":[]}");
+        assertThrows(ResponseStatusException.class, () -> validator.validateForSave(a));
+    }
+
+    @Test
+    void lineManagerScope_rejectsNonNumericIds() {
+        PromotionActivity a = activity("SKU_REDUCE");
+        a.setReduceCents(100);
+        a.setDeviceScope("LINE_MANAGER");
+        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"],\"lineManagerIds\":[\"abc\"]}");
+        assertThrows(ResponseStatusException.class, () -> validator.validateForSave(a));
+    }
+
+    @Test
+    void lineManagerScope_notAllowedForLegacyCouponType() {
+        PromotionActivity a = activity("FULL_REDUCE");
+        a.setDeviceScope("LINE_MANAGER");
+        a.setRuleConfig("{\"lineManagerIds\":[11]}");
+        assertThrows(ResponseStatusException.class, () -> validator.validateForSave(a));
+    }
+
+    @Test
+    void switchingAwayFromLineManagerScope_removesStaleIds() throws Exception {
+        PromotionActivity a = activity("SKU_REDUCE");
+        a.setReduceCents(100);
+        a.setDeviceScope("ALL");
+        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"],\"lineManagerIds\":[11]}");
+
+        validator.validateForSave(a);
+
+        var root = new ObjectMapper().readTree(a.getRuleConfig());
+        assertFalse(root.has("lineManagerIds"));
     }
 
     @Test

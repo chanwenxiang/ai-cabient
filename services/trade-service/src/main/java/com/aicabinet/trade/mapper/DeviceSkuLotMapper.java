@@ -2,6 +2,7 @@ package com.aicabinet.trade.mapper;
 
 import com.aicabinet.trade.domain.DeviceSkuLot;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Collection;
@@ -140,6 +141,25 @@ public interface DeviceSkuLotMapper extends BaseTradeMapper<DeviceSkuLot> {
     }
 
     List<LinkedHashMap<String, Object>> selectSumBookQtyBySlot(@Param("deviceId") String deviceId);
+
+    /**
+     * N-001：自动报废候选批次（XML 见 DeviceSkuLotMapper.xml）。
+     * 条件：已过期（expiry_date &lt; today）、BLOCKED、quantity &gt; 0，且该批次
+     * 「无 OPEN 下架任务（已 RESOLVED）」或「OPEN 下架任务创建已超阈值（created_at &lt;= openCutoff）」。
+     * 游标 (expiry_date, lot_id) keyset 追平，避免 OFFSET 跳行（同 CB-091）。
+     */
+    List<DeviceSkuLot> selectExpiredBlockedForAutoWriteOff(@Param("today") LocalDate today,
+                                                           @Param("openCutoff") Instant openCutoff,
+                                                           @Param("afterExpiryDate") LocalDate afterExpiryDate,
+                                                           @Param("afterLotId") String afterLotId,
+                                                           @Param("limit") int limit);
+
+    default List<DeviceSkuLot> findExpiredBlockedForAutoWriteOff(LocalDate today, Instant openCutoff,
+                                                                 LocalDate afterExpiryDate, String afterLotId,
+                                                                 int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        return selectExpiredBlockedForAutoWriteOff(today, openCutoff, afterExpiryDate, afterLotId, lim);
+    }
 
     default List<Object[]> sumBookQtyBySlot(String deviceId) {
         return ColumnMapRows.toObjectRows(selectSumBookQtyBySlot(deviceId), 2);

@@ -1270,9 +1270,18 @@ async function writeOffArrears(row: WalletRow) {
   }
 }
 
+// 2026-12-15 审查 P1-1：调账必须带幂等键 requestNo——后端原先每次 BizIds.nextNumeric() 新流水号，
+// 网关 5xx / 浏览器超时后运营原样重试就是第二笔真实记账（两笔在审计里都合法）。
+// 语义与下方代提现的 withdrawRequestNo 完全同构：键按金额绑定（金额变了必须换键，否则后端
+// 回放旧流水、金额对不上会 409），成功后清键。
+let adjustRequestNo = '';
+let adjustRequestNoAmount = 0;
+
 function openAdjust(row: WalletRow) {
   adjustTarget.value = row;
   adjustForm.value = { amount: 0, remark: '' };
+  adjustRequestNo = '';
+  adjustRequestNoAmount = 0;
   adjustVisible.value = true;
 }
 
@@ -1282,6 +1291,10 @@ async function submitAdjust() {
   if (amountCents == null || amountCents === 0) {
     ElMessage.warning('请输入非零调整金额');
     return;
+  }
+  if (!adjustRequestNo || adjustRequestNoAmount !== amountCents) {
+    adjustRequestNo = buildWithdrawRequestNo();
+    adjustRequestNoAmount = amountCents;
   }
   try {
     await ElMessageBox.confirm(
@@ -1296,9 +1309,12 @@ async function submitAdjust() {
   try {
     await api.request(AdminEndpoints.merchantWalletAdjust(adjustTarget.value.merchantId), 'POST', {
       amountCents,
-      remark: adjustForm.value.remark.trim() || '运营调账'
+      remark: adjustForm.value.remark.trim() || '运营调账',
+      requestNo: adjustRequestNo
     });
     ElMessage.success('已调账');
+    adjustRequestNo = '';
+    adjustRequestNoAmount = 0;
     adjustVisible.value = false;
     await walletsCrud.load();
   } catch (e) {

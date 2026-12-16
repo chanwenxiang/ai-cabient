@@ -20,7 +20,7 @@ public class PointsRedeemItem {
 
     private String subtitle;
 
-    private String coverEmoji = "馃巵";
+    private String coverEmoji = "🎁";
 
     private Integer pointsCost;
 

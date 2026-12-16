@@ -63,7 +63,8 @@ class SettlementPartialRefundTest {
                 orderSupport, null);
         partialRefundService = new SettlementPartialRefundService(
                 orderRepository, orderPaymentService, inventoryService, revenueSplitService,
-                couponService, orderSupport, null);
+                couponService, orderSupport,
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(partialRefundService, "self", partialRefundService);
         org.springframework.test.util.ReflectionTestUtils.setField(partialRefundService, "notificationService", notificationService);
         org.springframework.test.util.ReflectionTestUtils.setField(

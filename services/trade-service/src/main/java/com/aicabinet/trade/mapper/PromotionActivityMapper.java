@@ -43,6 +43,15 @@ public interface PromotionActivityMapper extends BaseTradeMapper<PromotionActivi
                 AND EXISTS (
                   SELECT 1 FROM jsonb_array_elements_text(COALESCE(rule_config -> 'merchantIds', '[]'::jsonb)) e
                   WHERE e = #{merchantId}))
+            OR (UPPER(device_scope) = 'LINE_MANAGER' AND EXISTS (
+                  SELECT 1
+                    FROM jsonb_array_elements_text(COALESCE(rule_config -> 'lineManagerIds', '[]'::jsonb)) e
+                    JOIN line_device ld ON e.value = CAST(ld.manager_id AS text)
+                   WHERE ld.device_id = #{deviceId}
+                     AND UPPER(ld.status) = 'ACTIVE'
+                     AND EXISTS (SELECT 1 FROM line_manager lm
+                                  WHERE lm.manager_id = ld.manager_id
+                                    AND UPPER(lm.status) = 'ACTIVE')))
           )
         ORDER BY activity_id
         """)

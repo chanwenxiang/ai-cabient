@@ -13,7 +13,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkBaseline, checkOneFile, scanSanity } from './check-tx-remote-call.mjs';
+import {
+  checkBaseline,
+  checkOneFile,
+  propagateServiceCallers,
+  scanSanity
+} from './check-tx-remote-call.mjs';
 
 const TAG = '[check-tx-remote-call.test]';
 let checks = 0;
@@ -83,6 +88,58 @@ try {
       ])
     );
     assert(r.offenders.length === 0, `能力探测不应命中，实际 ${r.offenders.length}`);
+  }
+
+  // 3b) 跨方法盲区：事务方法调用「本身直连远程的事务 Service 方法」必须被传递命中；
+  //     非事务调用方不受牵连（对齐 SessionOpenService → PayScoreService 形态）
+  {
+    const files = [
+      {
+        rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreService.java',
+        content: [
+          'class PayScoreService {',
+          '  private final WxPayClient wxPayClient;',
+          '  @Transactional',
+          '  public void openServiceOrderForShopping(Long id) {',
+          '    wxPayClient.chargeOrder(id, 1);',
+          '  }',
+          '}'
+        ].join('\n')
+      },
+      {
+        rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/SessionOpenService.java',
+        content: [
+          'class SessionOpenService {',
+          '  private final PayScoreService payScoreService;',
+          '  @Transactional',
+          '  public void persistConsumerOpeningSession(Long id) {',
+          '    payScoreService.openServiceOrderForShopping(id);',
+          '  }',
+          '}'
+        ].join('\n')
+      },
+      {
+        rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/PlainCaller.java',
+        content: [
+          'class PlainCaller {',
+          '  private final PayScoreService payScoreService;',
+          '  public void notTransactional(Long id) {',
+          '    payScoreService.openServiceOrderForShopping(id);',
+          '  }',
+          '}'
+        ].join('\n')
+      }
+    ];
+    const extra = propagateServiceCallers(files);
+    assert(
+      extra.length === 1 &&
+        extra[0].key.endsWith('SessionOpenService.java#persistConsumerOpeningSession'),
+      `跨方法远程调用应命中 1 处，实际 ${JSON.stringify(extra.map((e) => e.key))}`
+    );
+    assert(
+      extra[0].calls.some((c) => c.call === 'payScoreService.openServiceOrderForShopping()'),
+      '命中明细应带跨方法调用名'
+    );
   }
 
   // 4) 非 @Transactional 方法不在判据内

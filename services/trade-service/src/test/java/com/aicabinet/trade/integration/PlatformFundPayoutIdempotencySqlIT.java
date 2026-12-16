@@ -88,15 +88,16 @@ class PlatformFundPayoutIdempotencySqlIT {
     }
 
     @Test
-    @DisplayName("V509 唯一索引只约束提现业务引用，人工无引用流水仍可重复登记")
-    void uniqueIndexRejectsDuplicatePayoutButAllowsManualFlows() {
+    @DisplayName("V509/V578 唯一索引：提现与资金账单按引用去重，手动流水按 requestNo 去重")
+    void uniqueIndexRejectsDuplicatePayoutAndManualRequestNo() {
         Integer indexCount = jdbc.queryForObject("""
                 SELECT count(*) FROM pg_indexes
                 WHERE schemaname = current_schema()
                   AND tablename = 'platform_fund_flow'
-                  AND indexname IN ('uq_platform_fund_payout_ref', 'uq_platform_fund_bill_ref')
+                  AND indexname IN ('uq_platform_fund_payout_ref', 'uq_platform_fund_bill_ref',
+                                    'uq_platform_fund_manual_ref')
                 """, Integer.class);
-        assertEquals(2, indexCount);
+        assertEquals(3, indexCount);
 
         insertPayout(REF_PREFIX + "DIRECT");
         assertThrows(DataIntegrityViolationException.class,
@@ -105,10 +106,26 @@ class PlatformFundPayoutIdempotencySqlIT {
         assertThrows(DataIntegrityViolationException.class,
                 () -> insertFundBill(REF_PREFIX + "BILL"));
 
-        fundService.recharge(accountId(), 100L, 1L, "隔离测试充值");
-        fundService.recharge(accountId(), 100L, 1L, "隔离测试充值");
+        // 2026-12-15 审查 P1-1：手动流水此前无幂等键，超时重试即第二笔真实记账。
+        // 同键同额 ⇒ 回放（只落一条）；换键 ⇒ 才是新的一笔。
+        fundService.recharge(accountId(), 100L, 1L, "隔离测试充值", REF_PREFIX + "MANUAL-1");
+        fundService.recharge(accountId(), 100L, 1L, "隔离测试充值", REF_PREFIX + "MANUAL-1");
+        assertEquals(1, countFlows(PlatformFundFlow.TYPE_RECHARGE));
+        assertEquals(10100, balanceCents());
+
+        fundService.recharge(accountId(), 100L, 1L, "隔离测试充值", REF_PREFIX + "MANUAL-2");
         assertEquals(2, countFlows(PlatformFundFlow.TYPE_RECHARGE));
         assertEquals(10200, balanceCents());
+    }
+
+    @Test
+    @DisplayName("手动资金动作同键异额必须 409，不得静默回放旧金额")
+    void manualFlowSameKeyDifferentAmountConflicts() {
+        fundService.recharge(accountId(), 100L, 1L, "隔离测试充值", REF_PREFIX + "MANUAL-CONFLICT");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> fundService.recharge(accountId(), 200L, 1L, "改额重提", REF_PREFIX + "MANUAL-CONFLICT"));
+        assertEquals(1, countFlows(PlatformFundFlow.TYPE_RECHARGE));
+        assertEquals(10100, balanceCents());
     }
 
     @Test

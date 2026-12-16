@@ -1176,8 +1176,19 @@ async function openDetail(row: OpsException) {
       canManualResolve(detail.value.exception) &&
       !skus.value.length
     ) {
-      skus.value =
-        (await api.request<{ items: Sku[] }>(AdminEndpoints.skusCatalogPage, 'GET')).items || [];
+      // 2026-12-15 审查 P1-2：改走争议/异常专用端点（要 ops:dispute|ops:exception:handle）。
+      // 原先取商品管理端点 skusCatalogPage（要 ops:sku:list）⇒ 只授异常处理权限的角色
+      // 一打开异常就 403，且**同 try 内的录像加载被连带跳过**。该端点返回裸数组。
+      // 选品失败也不得连累详情与录像：单独 try，失败只留空下拉。
+      try {
+        const data = await api.request<Sku[] | { items?: Sku[] }>(
+          AdminEndpoints.opsSkusOptions,
+          'GET'
+        );
+        skus.value = Array.isArray(data) ? data : data?.items || [];
+      } catch {
+        skus.value = [];
+      }
     }
     const sid = detail.value?.exception?.sessionId;
     if (sid && auth.hasPerm('ops:session:list')) {

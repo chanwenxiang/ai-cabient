@@ -42,7 +42,7 @@ copy infra\.env.staging.example infra\.env.staging
 | `JIANGYI_JWT_SECRET` | 自生成 ≥32 字节 | 设备 token 签发 503（fail-closed） |
 | `JIANGYI_TENANT_ID` / `JIANGYI_SECRET` | 将邑售后 | 入驻（setDomain）失败 |
 | `JIANGYI_MERCHANT_MOBILE` / `JIANGYI_MERCHANT_PASSWORD` | 商户后台账号 | 采集/模型/商品库 API 全部不可用 |
-| `JIANGYI_PUBLIC_BASE_URL` | 固定公网域名（勿用穿透域名） | ① gather-finish-notify 回调不可达；② **域名自钉失效**：`domainConfig/*` 三端点一起回 404，设备继续用将邑云 HTTP base（设计文档 §5 拍板 A） |
+| `JIANGYI_PUBLIC_BASE_URL` | 固定公网域名（勿用穿透域名） | **域名自钉失效**：`domainConfig/*` 三端点一起回 404，设备继续用将邑云 HTTP base（设计文档 §5 拍板 A） |
 | `JIANGYI_OSS_*` 五项 | 阿里云 RAM（子账号只授 `AliyunSTSAssumeRoleAccess`；直传角色 `jiangyivideoupload`，权限=Put/Get/Delete 限 `ai-cabinet-by/jiangyi-video/*`） | STS 签发失败→视频上传不可用 |
 
 **验证顺序**（部署后逐条）：

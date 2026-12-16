@@ -51,6 +51,8 @@ public class SettlementOrderFinalizeService {
     /** hold 表权威读取（AP-02 修复：session 快照可能被同事务旧副本覆盖，读侧不信任它）。 */
     private final ConsumerPreauthService consumerPreauthService;
     private final SettlementOrderSupport orderSupport;
+    /** N-002：平台券成本台账（自营柜机用券订单实收时入账，只记账不动分账）。 */
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
     /** 经 Spring 代理调用本类的短事务方法，避免自调用失效。 */
     private final SettlementOrderFinalizeService self;
 
@@ -70,6 +72,7 @@ public class SettlementOrderFinalizeService {
                                           OpsExceptionService opsExceptionService,
                                           RiskControlService riskControlService,
                                           ConsumerPreauthService consumerPreauthService,
+                                          PlatformCouponCostLedgerService platformCouponCostLedgerService,
                                           @Lazy SettlementOrderFinalizeService self) {
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
@@ -87,6 +90,7 @@ public class SettlementOrderFinalizeService {
         this.opsExceptionService = opsExceptionService;
         this.riskControlService = riskControlService;
         this.consumerPreauthService = consumerPreauthService;
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
         this.self = self;
     }
 
@@ -249,6 +253,9 @@ public class SettlementOrderFinalizeService {
         // recordSplit 刻意**不**包 try：分账/钱包入账是资金动作，失败必须随本事务整体
         // 回滚（订单已落库、扣款已完成，由对账/补记收敛，不能静默无分账）。
         revenueSplitService.recordSplit(order);
+        // N-002：已实收单（非 PENDING 支付分/欠款）在实收确认点落平台券成本台账；
+        // 只记账，不改分账基数/月结口径；非自营/无券在服务内自行跳过。
+        platformCouponCostLedgerService.recordOnCollected(order);
         session.setOrderId(order.getOrderId());
         sessionRepository.save(session);
         // R20-2（2026-11-13）：会员消费统计/返积分与 order_paid 通知都属「已收款」的后果，

@@ -102,6 +102,8 @@ public class MerchantPrepOrderService {
      */
     @Transactional
     public MerchantPrepOrderDetailDto generate(Long userId, String deviceId) {
+        // CONCURRENCY: insertDraftIfAbsent 依赖 uk_prep_order_device_draft + ON CONFLICT DO NOTHING
+        // 串行化同柜并发生成；冲突方回读已落草稿，避免重复明细。
         permissionService.requirePermission(userId, PERM_REQUEST);
         merchantPortalGuard.requireAccess(userId);
         String id = deviceId == null ? "" : deviceId.trim();
@@ -235,14 +237,28 @@ public class MerchantPrepOrderService {
      *
      * <p>口径与 {@link #list} 完全一致（同范围闸、同 limit、同批量取数），不在循环里回查，
      * 避免「柜多单多」时的 N+1。
+     *
+     * <p>2026-12-15 审查 P2：{@code merchantId} 非空时再按「所选组织」收窄——汇总结果只有
+     * 柜名没有柜号，前端无法像备货单列表那样自己按组织重算。越权组织直接 403
+     * （{@code requireMerchantAccess}），不静默返回空汇总。
      */
     @Transactional(readOnly = true)
-    public MerchantPrepSummaryDto summary(Long userId) {
+    public MerchantPrepSummaryDto summary(Long userId, String merchantId) {
         permissionService.requirePermission(userId, PERM_VIEW);
         merchantPortalGuard.requireAccess(userId);
         // 与 list() 同口径：范围下推到 SQL。原实现「取全局最新 200 条再内存过滤」在多商户共用时
         // 会把范围账号自己的单挤出窗口（跨 DRAFT+LOCKED 两状态，挤占更严重），页面汇总为空。
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(userId, null);
+        String org = merchantId == null ? "" : merchantId.trim();
+        if (!org.isEmpty()) {
+            merchantScopeService.requireMerchantAccess(userId, org);
+            Set<String> orgDevices = deviceRepository.findByMerchantIdIn(List.of(org)).stream()
+                    .map(DeviceInfo::getDeviceId)
+                    .collect(Collectors.toSet());
+            deviceIds = deviceIds == null
+                    ? orgDevices
+                    : orgDevices.stream().filter(deviceIds::contains).toList();
+        }
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new MerchantPrepSummaryDto(0, 0, 0, 0, 0, List.of(), false);
         }

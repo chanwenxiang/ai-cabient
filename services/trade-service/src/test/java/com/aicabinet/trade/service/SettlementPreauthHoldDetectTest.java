@@ -59,7 +59,8 @@ class SettlementPreauthHoldDetectTest {
                 sessionRepository, orderRepository, orderLineRepository, deviceValidationService,
                 inventoryService, orderPaymentService, userValidationService, couponService, memberService,
                 revenueSplitService, notificationService, displaySnapshotHelper,
-                orderSupport, opsExceptionService, riskControlService, consumerPreauthService, null);
+                orderSupport, opsExceptionService, riskControlService, consumerPreauthService,
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
 
         // 会话快照 = 被覆盖后的 0/NONE（bug 现场）；余额 300 / 冻结 10 / 货款 300

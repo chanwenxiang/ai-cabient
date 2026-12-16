@@ -27,6 +27,8 @@ import java.util.Map;
 public class OpsPlatformFundController {
 
     private static final String BIZ_PLATFORM_FUND = "PLATFORM_FUND_ACCOUNT";
+    /** 手动资金动作幂等键（2026-12-15 审查 P1-1，CB-089）。 */
+    private static final String REQUESTNO = "requestNo";
 
     private final PlatformFundService platformFundService;
     private final AdminAuditService auditService;
@@ -74,9 +76,12 @@ public class OpsPlatformFundController {
                                                      HttpServletRequest request) {
         long amt = amount(body);
         Long operatorId = operatorId(request);
-        PlatformFundAccount after = platformFundService.recharge(accountId, amt, operatorId, str(body.get("remark")));
+        String requestNo = str(body.get(REQUESTNO));
+        PlatformFundAccount after = platformFundService.recharge(
+                accountId, amt, operatorId, str(body.get("remark")), requestNo);
         auditService.appendLog(operatorId, "PLATFORM_FUND_RECHARGE", BIZ_PLATFORM_FUND,
-                String.valueOf(accountId), "金额=" + amt + "分 余额=" + after.getBalanceCents() + "分");
+                String.valueOf(accountId),
+                "金额=" + amt + "分 余额=" + after.getBalanceCents() + "分 requestNo=" + requestNo);
         return ApiResponse.ok(after);
     }
 
@@ -87,9 +92,12 @@ public class OpsPlatformFundController {
                                                   HttpServletRequest request) {
         long amt = amount(body);
         Long operatorId = operatorId(request);
-        PlatformFundAccount after = platformFundService.sweep(accountId, amt, operatorId, str(body.get("remark")));
+        String requestNo = str(body.get(REQUESTNO));
+        PlatformFundAccount after = platformFundService.sweep(
+                accountId, amt, operatorId, str(body.get("remark")), requestNo);
         auditService.appendLog(operatorId, "PLATFORM_FUND_SWEEP", BIZ_PLATFORM_FUND,
-                String.valueOf(accountId), "归集=" + amt + "分 余额=" + after.getBalanceCents() + "分");
+                String.valueOf(accountId),
+                "归集=" + amt + "分 余额=" + after.getBalanceCents() + "分 requestNo=" + requestNo);
         return ApiResponse.ok(after);
     }
 
@@ -100,9 +108,12 @@ public class OpsPlatformFundController {
                                                    HttpServletRequest request) {
         long amt = signedAmount(body);
         Long operatorId = operatorId(request);
-        PlatformFundAccount after = platformFundService.adjust(accountId, amt, operatorId, str(body.get("remark")));
+        String requestNo = str(body.get(REQUESTNO));
+        PlatformFundAccount after = platformFundService.adjust(
+                accountId, amt, operatorId, str(body.get("remark")), requestNo);
         auditService.appendLog(operatorId, "PLATFORM_FUND_ADJUST", BIZ_PLATFORM_FUND,
-                String.valueOf(accountId), "调整=" + amt + "分 余额=" + after.getBalanceCents() + "分");
+                String.valueOf(accountId),
+                "调整=" + amt + "分 余额=" + after.getBalanceCents() + "分 requestNo=" + requestNo);
         return ApiResponse.ok(after);
     }
 

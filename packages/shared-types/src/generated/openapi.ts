@@ -6222,6 +6222,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/coupons/definitions/line-managers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["couponLineManagerOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/coupons/batch-issue": {
         parameters: {
             query?: never;
@@ -7206,6 +7222,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["listSkus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/promotions/skus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["skuOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/promotions/line-managers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["promotionLineManagerOptions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9101,6 +9149,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["marketingPlacementEffects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/growth/marketing-roi/coupon-cost/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["couponCostSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/growth/marketing-roi/coupon-cost/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["couponCostLedger"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12058,6 +12138,19 @@ export interface components {
             payChannel?: string;
             deviceName?: string;
         };
+        LineManagerOptionDto: {
+            /** Format: int64 */
+            managerId?: number;
+            managerName?: string;
+            orgName?: string;
+            status?: string;
+        };
+        ApiResponseListLineManagerOptionDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["LineManagerOptionDto"][];
+        };
         CreatePromotionRequest: {
             activityName?: string;
             activityType?: string;
@@ -13565,6 +13658,7 @@ export interface components {
             scopeType?: string;
             scopeMerchantId?: string;
             scopeDeviceIds?: string[];
+            scopeManagerIds?: number[];
         };
         ApiResponseCouponDefinitionDto: {
             /** Format: int32 */
@@ -13596,6 +13690,7 @@ export interface components {
             scopeType?: string;
             scopeMerchantId?: string;
             scopeDeviceIds?: string[];
+            scopeManagerIds?: number[];
         };
         Item: {
             skuId?: string;
@@ -16751,6 +16846,8 @@ export interface components {
             skuId: string;
             /** Format: int32 */
             countedQuantity?: number;
+            /** Format: int32 */
+            expectedQuantity?: number;
         };
         ApiResponseMerchantDoorStocktakeResult: {
             /** Format: int32 */
@@ -16883,6 +16980,7 @@ export interface components {
             scopeType?: string;
             scopeMerchantId?: string;
             scopeDeviceIds?: string[];
+            scopeManagerIds?: number[];
         };
         BatchIssueCouponRequest: {
             /** Format: int64 */
@@ -17315,6 +17413,19 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["SkuCatalogDto"][];
+        };
+        ApiResponseListPromotionSkuOptionDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PromotionSkuOptionDto"][];
+        };
+        PromotionSkuOptionDto: {
+            skuId?: string;
+            skuName?: string;
+            /** Format: int32 */
+            priceCents?: number;
+            status?: string;
         };
         ApiResponsePageResultPromotionActivityDto: {
             /** Format: int32 */
@@ -19510,6 +19621,80 @@ export interface components {
             maxExposurePerUser?: number;
             /** Format: int64 */
             unattributedCount?: number;
+        };
+        PlatformCouponCostRowDto: {
+            /** Format: int64 */
+            activityId?: number;
+            activityName?: string;
+            /** Format: int64 */
+            couponDefId?: number;
+            couponName?: string;
+            /** Format: int64 */
+            orderCount?: number;
+            /** Format: int64 */
+            originalCostCents?: number;
+            /** Format: int64 */
+            currentCostCents?: number;
+            /** Format: int64 */
+            refundedCostCents?: number;
+        };
+        PlatformCouponCostSummaryDto: {
+            /** Format: int64 */
+            orderCount?: number;
+            /** Format: int64 */
+            originalCostCents?: number;
+            /** Format: int64 */
+            currentCostCents?: number;
+            /** Format: int64 */
+            refundedCostCents?: number;
+            rows?: components["schemas"]["PlatformCouponCostRowDto"][];
+        };
+        ApiResponsePlatformCouponCostSummaryDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PlatformCouponCostSummaryDto"];
+        };
+        PlatformCouponCostLedgerDto: {
+            /** Format: int64 */
+            id?: number;
+            orderId?: string;
+            /** Format: int64 */
+            couponId?: number;
+            /** Format: int64 */
+            couponDefId?: number;
+            couponName?: string;
+            /** Format: int64 */
+            activityId?: number;
+            activityName?: string;
+            deviceId?: string;
+            deviceName?: string;
+            merchantId?: string;
+            coopMode?: string;
+            costType?: string;
+            /** Format: int32 */
+            originalCostCents?: number;
+            /** Format: int32 */
+            currentCostCents?: number;
+            /** Format: int32 */
+            refundedCostCents?: number;
+            /** Format: date-time */
+            occurredAt?: string;
+        };
+        PageResultPlatformCouponCostLedgerDto: {
+            items?: components["schemas"]["PlatformCouponCostLedgerDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+        };
+        ApiResponsePageResultPlatformCouponCostLedgerDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultPlatformCouponCostLedgerDto"];
         };
         ApiResponseMapStringBoolean: {
             /** Format: int32 */
@@ -33421,6 +33606,28 @@ export interface operations {
             };
         };
     };
+    couponLineManagerOptions: {
+        parameters: {
+            query?: {
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListLineManagerOptionDto"];
+                };
+            };
+        };
+    };
     listDefinitions: {
         parameters: {
             query?: {
@@ -34985,6 +35192,48 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseListSkuCatalogDto"];
+                };
+            };
+        };
+    };
+    skuOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListPromotionSkuOptionDto"];
+                };
+            };
+        };
+    };
+    promotionLineManagerOptions: {
+        parameters: {
+            query?: {
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListLineManagerOptionDto"];
                 };
             };
         };
@@ -37714,6 +37963,54 @@ export interface operations {
             };
         };
     };
+    couponCostSummary: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePlatformCouponCostSummaryDto"];
+                };
+            };
+        };
+    };
+    couponCostLedger: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultPlatformCouponCostLedgerDto"];
+                };
+            };
+        };
+    };
     geoStatus: {
         parameters: {
             query?: never;
@@ -39935,7 +40232,9 @@ export interface operations {
     };
     summarizePrepOrders: {
         parameters: {
-            query?: never;
+            query?: {
+                merchantId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

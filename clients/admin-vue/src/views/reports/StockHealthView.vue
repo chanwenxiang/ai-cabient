@@ -391,7 +391,10 @@ function rowActions(row: StockHealthRow): CrudRowAction[] {
   if (
     row.dimension === 'NEAR_EXPIRY' &&
     row.lotId &&
-    (auth.hasPerm('ops:replenishment:edit') || canAccessPath('/replenishment'))
+    // 2026-12-15 审查 P2：下架/报损两个写端点都要求 ops:replenishment:edit
+    // （/expiry/alerts/ensure、/{taskId}/create-replenishment、/inventory/write-off）。
+    // 原先 OR canAccessPath('/replenishment') 让只有菜单权限的角色看到按钮、点了只吃裸 403。
+    auth.hasPerm('ops:replenishment:edit')
   ) {
     actions.push(
       { key: 'pull-off', label: '下架', icon: Remove, type: 'warning' },

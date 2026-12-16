@@ -380,7 +380,9 @@ export function findUiReviewViolations(sources, trace) {
   const disputeDetail = src('disputeDetail');
   const merchantTally = src('merchantTally');
   need(
-    /<error-state[\s\S]{0,200}:show-retry="!loadNotFound"/.test(orderDetail) &&
+    /<error-state[\s\S]{0,200}:show-retry="!loadNotFound(?:\s*&&\s*!needsLogin)?"/.test(
+      orderDetail
+    ) &&
       orderDetail.includes('label="返回订单列表"') &&
       /function goOrders\(\)/.test(orderDetail),
     'MA-506',
@@ -396,7 +398,9 @@ export function findUiReviewViolations(sources, trace) {
   );
   need(!/class="err"/.test(disputeDetail), 'MA-506', '审核单详情不得回退到手写 class="err" 红字');
   need(
-    /<error-state[\s\S]{0,200}:show-retry="!errorUnrecoverable"/.test(result) &&
+    /<error-state[\s\S]{0,200}:show-retry="!errorUnrecoverable(?:\s*&&\s*!needsLogin)?"/.test(
+      result
+    ) &&
       result.includes('@retry="retryLoad"') &&
       result.includes('找不到这笔账单'),
     'MA-506',

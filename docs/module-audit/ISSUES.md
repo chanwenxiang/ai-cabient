@@ -1952,6 +1952,7 @@ automator 0.12.1 的 `page.data(array)` / `page.text()` / `page.path()` 都不�
 | MA-510 | P3 | fixed（2026-12-06：代码 + release 实拍） | 两端 11 页 | 文案 / 层级 / 主次小项：盘点页 tab 显示占位数字、导出说明是开发者口径、柜机详情 KPI 缺单位、帮助页提示卡对比度不足、我的页资料卡重复余额、充值页退余额入口与支付按钮抢眼等 | 见明细 | 逐项见明细 |
 | MA-511 | P3 | fixed（2026-12-06：7 小项全部定性，① 两端裸阶值归零） | 两端 | 审查报告里未采纳的体验建议（间距栅格、消息日报聚合、问号图标、空态形态、余额页大号余额用色等） | 见明细 | 采纳 ①/2/3/4/6；不采纳 5；有意不同 7。① mp 983 处迁 `--gap-*`、admin 856 处迁 `--space-*`，裸阶值两端归零，`check:ui-spacing-ratchet` 基线 0/0 钉住 |
 | MA-512 | P3 | fixed（2026-12-06：源码 + 本地实跑 + 门禁绿） | trade 退款读模型 + consumer 退款确认弹窗 | 按行退款的确认弹窗无法显示预估金额：服务端只有按比例摊分的内部计算，没有对外预估接口 | `RefundPolicyService.estimatePartialRefundCents` | 新增只读预估端点 `POST /api/v2/orders/{orderId}/refund/estimate`，前端按行分支取服务端预估；失败降级不写金额 |
+| MA-654 | P0 | fixed（2026-12-15：旧学习链已随 §12B.8 整链退场，网关残留已清） | jiangyi-gateway → trade `/internal/v1/jiangyi/gather-finish-notify` | 复核结论：不是漏接。2026-11-09 §12B.8 已删除 trade 旧学习链（`JiangyiGatherService`、票据写入/采集锁、internal 端点），但网关 `GatherNotifyController` + `TradeInternalClient.gatherFinishNotify` + 免鉴权白名单 + 回调/写入登记残留未删。已删除上述残留并同步登记表 | 评审反馈 / 2026-12-15 复核 | §12B.8 |
 
 ### MA-502 明细
 

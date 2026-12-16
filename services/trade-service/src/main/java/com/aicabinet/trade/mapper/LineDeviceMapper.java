@@ -26,6 +26,13 @@ public interface LineDeviceMapper extends BaseTradeMapper<LineDevice> {
                 .eq(LineDevice::getStatus, status)));
     }
 
+    /** 营销范围用列表查询：即使历史脏数据有多条 ACTIVE，也不让 selectOne 异常中断选券。 */
+    default List<LineDevice> findAllByDeviceIdAndStatus(String deviceId, String status) {
+        return selectList(Wrappers.<LineDevice>lambdaQuery()
+                .eq(LineDevice::getDeviceId, deviceId)
+                .eq(LineDevice::getStatus, status));
+    }
+
     default List<LineDevice> findByStatus(String status) {
         return selectList(Wrappers.<LineDevice>lambdaQuery().eq(LineDevice::getStatus, status));
     }

@@ -103,6 +103,21 @@ public class WalletEngine {
         return ledgerMapper.sumAmountByEntryTypeSince(domain.column(), entryType, since);
     }
 
+    /**
+     * 按 (refType, refId) 读已落流水（幂等回放的金额核对用，无则空）。
+     *
+     * <p>2026-12-15 审查 P1-1：运营调账要区分「同键同额＝重放」与「同键异额＝409」，光靠
+     * {@code creditIfAbsent/debitIfAbsent} 的 boolean 判不出金额，必须能读到那条流水。
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<WalletLedger> findLedgerByRef(WalletDomain domain, String ownerId,
+                                                            String refType, String refId) {
+        if (ownerId == null || refType == null || refId == null) {
+            return java.util.Optional.empty();
+        }
+        return ledgerMapper.findByRef(domain.column(), ownerId, refType, refId);
+    }
+
     private WalletAccount doEnsureAccount(WalletDomain domain, String ownerId) {
         WalletAccount account = accountMapper.findByOwnerRaw(domain.column(), ownerId);
         if (account != null) {

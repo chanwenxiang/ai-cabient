@@ -56,11 +56,16 @@ public class MerchantPrepOrderController {
     /**
      * 跨单按商品汇总（CB-104「汇总」）：数据范围内全部未撤销单按 SKU 合并，供拣货与清单图片。
      * 路径用字面量 `/summary`（精确匹配优先于 `/{prepOrderId}`），不会撞上按 id 取详情。
+     *
+     * <p>2026-12-15 审查 P2：{@code merchantId} 可选——传入时按所选组织收窄（与备货单列表页
+     * 的组织筛选同口径）；不传仍是数据范围全集。
      */
     @RequiresPermissions("merchant:replenishment:view")
     @GetMapping("/summary")
-    public ApiResponse<MerchantPrepSummaryDto> summarizePrepOrders(HttpServletRequest request) {
-        return ApiResponse.ok(prepOrderService.summary(userId(request)));
+    public ApiResponse<MerchantPrepSummaryDto> summarizePrepOrders(
+            HttpServletRequest request,
+            @RequestParam(name = "merchantId", required = false) String merchantId) {
+        return ApiResponse.ok(prepOrderService.summary(userId(request), merchantId));
     }
 
     @RequiresPermissions("merchant:replenishment:view")

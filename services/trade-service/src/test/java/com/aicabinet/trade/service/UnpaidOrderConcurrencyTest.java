@@ -86,7 +86,8 @@ class UnpaidOrderConcurrencyTest {
                 riskControlService, systemConfigService, weChatMiniAppClient,
                 weChatMiniAppProperties, settlementService, consumerPreauthService,
                 notificationService, distributedLockService, apiRateLimitService,
-                opsExceptionService, unpaidDunningService, new TrackingTxManager(), payScoreOrderMapper);
+                opsExceptionService, unpaidDunningService, new TrackingTxManager(), payScoreOrderMapper,
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class));
     }
 
     /** B1-B 形态钉：补缴入口不得再挂外层事务（否则行锁又会横跨渠道 HTTP）。 */

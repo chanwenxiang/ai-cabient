@@ -314,7 +314,7 @@ async function submitDoorStocktake() {
    * 现按「未填写 ≠ 填 0」处理：空值行跳过；非整数/负数阻断并指名到行。
    */
   const invalid: string[] = [];
-  const changed: { skuId: string; countedQuantity: number }[] = [];
+  const changed: { skuId: string; countedQuantity: number; expectedQuantity: number }[] = [];
   let blankRows = 0;
   for (const g of goods.value) {
     const raw = String(goodsInputs.value[g.skuId] ?? '').trim();
@@ -328,7 +328,9 @@ async function submitDoorStocktake() {
       continue;
     }
     const book = g.quantity ?? 0;
-    if (n !== book) changed.push({ skuId: g.skuId, countedQuantity: n });
+    // 2026-12-15 审查 P2：带上「看到台账那一刻」的账面快照，服务端在锁内核对；
+    // 期间若发生销售扣减/补货，整单 409 让商户重新核对（否则实盘绝对值会把那笔变动抹掉）。
+    if (n !== book) changed.push({ skuId: g.skuId, countedQuantity: n, expectedQuantity: book });
   }
   if (invalid.length) {
     showError(
@@ -365,7 +367,9 @@ async function submitDoorStocktake() {
   });
 }
 
-async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[]) {
+async function doSubmitDoor(
+  lines: { skuId: string; countedQuantity: number; expectedQuantity: number }[]
+) {
   submittingDoor.value = true;
   // 先抓品名：刷新台账后 goods 会被替换，结果区还要按品类展示 before→after
   const nameOf = new Map(goods.value.map((g) => [g.skuId, g.skuName || g.skuId]));
@@ -388,7 +392,14 @@ async function doSubmitDoor(lines: { skuId: string; countedQuantity: number }[])
     // keepResult=true：否则这里把刚拿到的调账结果清空，商户永远看不到本次改了哪几项
     await loadDevice(false, true);
   } catch (e) {
-    showLongError(e, '盘点提交失败');
+    // 2026-12-15 审查 P2：台账已变化（409）⇒ 必须刷新最新账面，否则商户对着旧数字再提交还是 409
+    const status = (e as { status?: number } | null)?.status;
+    if (status === 409) {
+      await loadDevice(false, true);
+      showLongError(e, '台账已变化，已刷新最新账面，请重新核对后再提交');
+    } else {
+      showLongError(e, '盘点提交失败');
+    }
   } finally {
     submittingDoor.value = false;
   }

@@ -322,6 +322,30 @@
               />
             </el-form-item>
           </el-col>
+          <el-col v-if="createForm.scopeType === 'LINE_MANAGER'" :span="24">
+            <el-form-item label="适用线长" required>
+              <el-select
+                v-model="createForm.scopeManagerIds"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                placeholder="选择线长（按线长当前绑定的柜机实时生效）"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="m in lineManagerOptions"
+                  :key="m.managerId"
+                  :label="lineManagerLabel(m)"
+                  :value="m.managerId"
+                  :disabled="m.status !== 'ACTIVE'"
+                />
+              </el-select>
+              <div class="field-hint">
+                按线长当前 ACTIVE 绑定实时生效；线长停用或柜机解绑后立即不再命中。
+              </div>
+            </el-form-item>
+          </el-col>
         </el-row>
         <!-- ⚠️ 为什么不物化「商户/设备」下拉而用文本输入：
              那需要额外的联想端点与权限（ops:merchant:list / ops:device:list），
@@ -513,12 +537,14 @@ const createForm = ref<{
   description: string;
   activityId: number | null;
   // ---- V319 券可用范围 ----
-  /** ALL=全平台 / DEVICE=指定柜机 / MERCHANT=指定商户 */
-  scopeType: 'ALL' | 'DEVICE' | 'MERCHANT';
+  /** ALL=全平台 / DEVICE=指定柜机 / MERCHANT=指定商户 / LINE_MANAGER=指定线长 */
+  scopeType: 'ALL' | 'DEVICE' | 'MERCHANT' | 'LINE_MANAGER';
   /** MERCHANT 范围时选中的商户 ID */
   scopeMerchantId: string | null;
   /** DEVICE 范围时选中的柜机 ID 集合（空 = 不限制） */
   scopeDeviceIds: string[];
+  /** CB-106：LINE_MANAGER 范围时选中的线长 ID 集合 */
+  scopeManagerIds: number[];
 }>({
   couponName: '',
   couponType: 'AMOUNT_OFF',
@@ -531,7 +557,8 @@ const createForm = ref<{
   activityId: null,
   scopeType: 'ALL',
   scopeMerchantId: null,
-  scopeDeviceIds: []
+  scopeDeviceIds: [],
+  scopeManagerIds: []
 });
 
 /**
@@ -541,8 +568,33 @@ const createForm = ref<{
 const SCOPE_TYPE_OPTIONS = [
   { value: 'ALL', label: '全平台通用' },
   { value: 'MERCHANT', label: '指定商户（该商户名下所有柜机）' },
-  { value: 'DEVICE', label: '指定柜机' }
+  { value: 'DEVICE', label: '指定柜机' },
+  { value: 'LINE_MANAGER', label: '指定线长（所选线长当前绑定的柜机）' }
 ] as const;
+
+interface LineManagerOption {
+  managerId: number;
+  managerName?: string;
+  orgName?: string;
+  status?: string;
+}
+const lineManagerOptions = ref<LineManagerOption[]>([]);
+
+function lineManagerLabel(m: LineManagerOption) {
+  const org = m.orgName ? ` · ${m.orgName}` : '';
+  const disabled = m.status && m.status !== 'ACTIVE' ? '（已停用）' : '';
+  return `${m.managerName || `线长 ${m.managerId}`}${org}${disabled}`;
+}
+
+async function loadLineManagers() {
+  try {
+    lineManagerOptions.value =
+      (await api.request<LineManagerOption[]>(AdminEndpoints.couponLineManagerOptions(), 'GET')) ||
+      [];
+  } catch {
+    lineManagerOptions.value = [];
+  }
+}
 const issueForm = ref<{ couponDefId: number | null; userId: number | null }>({
   couponDefId: null,
   userId: null
@@ -570,7 +622,8 @@ const CSV_HEADERS = [
   // 🔴 范围三列必须随 CSV 走：导入此前不带 scope，券一律静默变「全平台通用」
   '可用范围',
   '适用商户',
-  '适用设备'
+  '适用设备',
+  '适用线长'
 ];
 
 /** 范围标签 ↔ 码（与表单 SCOPE_TYPE_OPTIONS 同源，避免 CSV 里出现英文码）。 */
@@ -593,23 +646,39 @@ function scopeLabelOf(code?: string | null) {
  * 🔴 不可识别时**拒绝该行**，绝不静默降级为全平台——那正是本次要堵的资损向缺口。
  * 范围列整列为空（老模板）才按后端口径「空白 = ALL」处理。
  */
-function parseScopeFromCsv(
-  row: Record<string, string>
-): { scopeType: string; scopeMerchantId: string | null; scopeDeviceIds: string[] } | null {
+function parseScopeFromCsv(row: Record<string, string>): {
+  scopeType: string;
+  scopeMerchantId: string | null;
+  scopeDeviceIds: string[];
+  scopeManagerIds: number[];
+} | null {
   const raw = (row['可用范围'] || '').trim();
   const merchantId = (row['适用商户'] || '').trim();
   const deviceIds = (row['适用设备'] || '')
     .split(/[;；,，]/)
     .map((s) => s.trim())
     .filter(Boolean);
-  if (!raw) return { scopeType: 'ALL', scopeMerchantId: null, scopeDeviceIds: [] };
+  const managerTokens = (row['适用线长'] || '')
+    .split(/[;；,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const managerIds = managerTokens.map(Number);
+  if (!raw) {
+    return { scopeType: 'ALL', scopeMerchantId: null, scopeDeviceIds: [], scopeManagerIds: [] };
+  }
   const code = scopeCodeByLabel[raw] ?? scopeCodeByLabel[raw.toUpperCase()];
   if (!code) return null;
   if (code === 'MERCHANT' && !merchantId) return null;
+  if (code === 'LINE_MANAGER') {
+    if (!managerIds.length || managerIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return null;
+    }
+  }
   return {
     scopeType: code,
     scopeMerchantId: code === 'MERCHANT' ? merchantId : null,
-    scopeDeviceIds: code === 'DEVICE' ? deviceIds : []
+    scopeDeviceIds: code === 'DEVICE' ? deviceIds : [],
+    scopeManagerIds: code === 'LINE_MANAGER' ? managerIds : []
   };
 }
 
@@ -632,7 +701,8 @@ const csvOptions: CrudCsvOptions = {
       displayLabel('enable_status', row.status, '未知状态'),
       scopeLabelOf(row.scopeType),
       row.scopeMerchantId || '',
-      (row.scopeDeviceIds || []).join(';')
+      (row.scopeDeviceIds || []).join(';'),
+      (row.scopeManagerIds || []).join(';')
     ]),
   templateSample: [
     '示例优惠券',
@@ -645,6 +715,7 @@ const csvOptions: CrudCsvOptions = {
     '示例描述',
     displayLabel('enable_status', 'INACTIVE'),
     '全平台通用',
+    '',
     '',
     ''
   ],
@@ -674,7 +745,8 @@ const csvOptions: CrudCsvOptions = {
           description: row['描述'] || row.description || '',
           scopeType: scope.scopeType,
           scopeMerchantId: scope.scopeMerchantId,
-          scopeDeviceIds: scope.scopeDeviceIds
+          scopeDeviceIds: scope.scopeDeviceIds,
+          scopeManagerIds: scope.scopeManagerIds
         }
       );
       const statusRaw = (row['状态'] || row.status || '').trim();
@@ -693,7 +765,7 @@ const csvOptions: CrudCsvOptions = {
     await loadActiveCoupons();
     if (rejected.length) {
       throw new Error(
-        `已导入 ${ok} 条；另有 ${rejected.length} 条未导入（可用范围无法识别，或选了「指定商户」却没填适用商户）：` +
+        `已导入 ${ok} 条；另有 ${rejected.length} 条未导入（可用范围无法识别，或选了「指定商户/线长」却没填对应内容）：` +
           `${rejected.slice(0, 5).join('、')}${rejected.length > 5 ? ' 等' : ''}`
       );
     }
@@ -745,9 +817,11 @@ function openCreate() {
     activityId: null,
     scopeType: 'ALL',
     scopeMerchantId: null,
-    scopeDeviceIds: []
+    scopeDeviceIds: [],
+    scopeManagerIds: []
   };
   void loadActivityOptions();
+  void loadLineManagers();
   showCreate.value = true;
 }
 
@@ -765,11 +839,13 @@ function openEdit(row: OpenApiCouponDefinitionDto) {
     activityId: row.activityId ?? null,
     // 🔴 编辑时必须回填范围，否则一打开就看到「全平台通用」——
     //    运营会以为范围没配过而重填一次（今天在退货那里踩过同类残留坑）。
-    scopeType: (row.scopeType as 'ALL' | 'DEVICE' | 'MERCHANT') || 'ALL',
+    scopeType: (row.scopeType as 'ALL' | 'DEVICE' | 'MERCHANT' | 'LINE_MANAGER') || 'ALL',
     scopeMerchantId: row.scopeMerchantId ?? null,
-    scopeDeviceIds: row.scopeDeviceIds ?? []
+    scopeDeviceIds: row.scopeDeviceIds ?? [],
+    scopeManagerIds: (row.scopeManagerIds || []).map(Number)
   };
   void loadActivityOptions();
+  void loadLineManagers();
   showCreate.value = true;
 }
 
@@ -799,6 +875,9 @@ async function onCreateSubmit() {
   if (form.scopeType === 'MERCHANT' && !(form.scopeMerchantId || '').trim()) {
     return ElMessage.warning('范围选了「指定商户」，请填写商户 ID');
   }
+  if (form.scopeType === 'LINE_MANAGER' && !form.scopeManagerIds.length) {
+    return ElMessage.warning('范围选了「指定线长」，请至少选择一位线长');
+  }
   saving.value = true;
   try {
     const body = {
@@ -813,7 +892,8 @@ async function onCreateSubmit() {
       activityId: form.activityId || null,
       scopeType: form.scopeType,
       scopeMerchantId: form.scopeType === 'MERCHANT' ? (form.scopeMerchantId || '').trim() : null,
-      scopeDeviceIds: form.scopeType === 'DEVICE' ? form.scopeDeviceIds : []
+      scopeDeviceIds: form.scopeType === 'DEVICE' ? form.scopeDeviceIds : [],
+      scopeManagerIds: form.scopeType === 'LINE_MANAGER' ? form.scopeManagerIds : []
     };
     if (editingId.value) {
       await api.request(AdminEndpoints.couponDefinition(editingId.value), 'PUT', body);
@@ -888,11 +968,13 @@ async function onBatchIssueSubmit() {
   }
   saving.value = true;
   try {
-    await api.request(AdminEndpoints.couponBatchIssue, 'POST', {
+    // 2026-12-15 审查 P2：回显以服务端实发列表为准（后端同一事务、全成或全回滚，
+    // 返回几条就是真发出几张），不再用输入行数冒充实发数。
+    const issued = await api.request<unknown[]>(AdminEndpoints.couponBatchIssue, 'POST', {
       couponDefId: batchForm.value.couponDefId,
       userIds
     });
-    ElMessage.success(`已向 ${userIds.length} 个用户发券`);
+    ElMessage.success(`已向 ${Array.isArray(issued) ? issued.length : userIds.length} 个用户发券`);
     batchVisible.value = false;
   } catch (e) {
     ElMessage.error(errorMessage(e, '发券失败'));

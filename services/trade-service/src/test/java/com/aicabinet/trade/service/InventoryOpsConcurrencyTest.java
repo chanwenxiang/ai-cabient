@@ -5,6 +5,8 @@ import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.DeviceSkuInventoryId;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
+import com.aicabinet.trade.mapper.DeviceSkuLotMapper;
+import com.aicabinet.trade.mapper.InventoryMovementMapper;
 import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +43,9 @@ class InventoryOpsConcurrencyTest {
     @Mock private WarehouseService warehouseService;
     /** N-06：设备侧报损/盘调的设备范围闸（void 方法，默认放行 = 范围内）。 */
     @Mock private MerchantScopeService merchantScopeService;
+    /** N-001：自动报废按 lot_id 复核与幂等键检查。 */
+    @Mock private DeviceSkuLotMapper lotRepository;
+    @Mock private InventoryMovementMapper movementRepository;
 
     private InventoryOpsService service;
 
@@ -49,7 +54,8 @@ class InventoryOpsConcurrencyTest {
         service = new InventoryOpsService(lotService, deviceValidationService, skuCatalogRepository,
                 inventoryRepository, writeOffRepository, opsPolicyService, distributedLockService,
                 warehouseService, merchantScopeService,
-                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseInboundLineMapper.class));
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseInboundLineMapper.class),
+                lotRepository, movementRepository);
     }
 
     @Test

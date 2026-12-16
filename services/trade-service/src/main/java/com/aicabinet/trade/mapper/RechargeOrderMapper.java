@@ -80,6 +80,25 @@ public interface RechargeOrderMapper extends BaseTradeMapper<RechargeOrder> {
                 .last("LIMIT " + lim));
     }
 
+    /**
+     * 轮转游标扫集：按 order_id 升序取「游标之后」的 limit 条（超时充值单自动取消用）。
+     *
+     * <p>为什么不能只按 created_at 取最旧 N 条：取消失败的单会一直留在 PENDING 里占队头，
+     * 窗口被它们填满后，后面真正该取消的单永远扫不到，而任务仍记成功
+     * （与 {@code CabinetOrderMapper#findByStatusAndCreatedAtBeforeAfterOrderId} 同型根因）。
+     * 判据与轮转口径同该方法：order_id 是主键，天然全序。</p>
+     */
+    default List<RechargeOrder> findByStatusAndCreatedAtBeforeAfterOrderId(
+            String status, Instant cutoff, String afterOrderId, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        return selectList(Wrappers.<RechargeOrder>lambdaQuery()
+                .eq(RechargeOrder::getStatus, status)
+                .lt(RechargeOrder::getCreatedAt, cutoff)
+                .gt(afterOrderId != null && !afterOrderId.isBlank(), RechargeOrder::getOrderId, afterOrderId)
+                .orderByAsc(RechargeOrder::getOrderId)
+                .last("LIMIT " + lim));
+    }
+
     /** 可原路退的已支付充值单（FIFO）。 */
     default List<RechargeOrder> findRefundablePaidByUser(Long userId) {
         return selectList(Wrappers.<RechargeOrder>lambdaQuery()

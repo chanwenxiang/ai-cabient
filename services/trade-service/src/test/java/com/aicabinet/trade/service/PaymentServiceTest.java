@@ -582,15 +582,67 @@ class PaymentServiceTest {
     void autoCancelExpiredPending_cancelsOldPendingOrders() {
         RechargeOrder old = pendingOrder("R-OLD", 10001L);
         when(systemConfigService.getInt(SystemConfigService.RECHARGE_AUTO_CANCEL_MINUTES, 30)).thenReturn(30);
-        when(rechargeOrderRepository.findByStatusAndCreatedAtBefore(eq("PENDING"), any()))
+        when(rechargeOrderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500)))
                 .thenReturn(java.util.List.of(old));
         when(rechargeOrderRepository.findByIdForUpdate("R-OLD")).thenReturn(Optional.of(old));
 
-        int n = paymentService.autoCancelExpiredPending();
+        PaymentService.AutoCancelResult result = paymentService.autoCancelExpiredPending();
 
-        assertEquals(1, n);
+        assertEquals(1, result.cancelled());
+        assertEquals(0, result.failed());
         assertEquals("CANCELLED", old.getStatus());
         verify(rechargeOrderRepository).save(old);
+    }
+
+    /** 2026-12-15 审查 P2：单张失败不得吞掉其余单，且失败数必须回传给调度器（不再假成功）。 */
+    @Test
+    void autoCancelExpiredPending_oneOrderFails_othersStillCancelledAndFailureCounted() {
+        RechargeOrder bad = pendingOrder("R-BAD", 10001L);
+        RechargeOrder good = pendingOrder("R-GOOD", 10002L);
+        when(systemConfigService.getInt(SystemConfigService.RECHARGE_AUTO_CANCEL_MINUTES, 30)).thenReturn(30);
+        when(rechargeOrderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500)))
+                .thenReturn(java.util.List.of(bad, good));
+        when(rechargeOrderRepository.findByIdForUpdate("R-BAD"))
+                .thenThrow(new IllegalStateException("db down"));
+        when(rechargeOrderRepository.findByIdForUpdate("R-GOOD")).thenReturn(Optional.of(good));
+
+        PaymentService.AutoCancelResult result = paymentService.autoCancelExpiredPending();
+
+        assertEquals(1, result.cancelled());
+        assertEquals(1, result.failed());
+        assertEquals("PENDING", bad.getStatus());
+        assertEquals("CANCELLED", good.getStatus());
+    }
+
+    /**
+     * 2026-12-15 审查 P2（二轮）：第一轮扫到队尾后必须回绕队首，否则失败单之后的超期单
+     * 永远扫不到（原先固定取 created_at 最旧 500 条 ⇒ 队头被失败单永久占满）。
+     */
+    @Test
+    void autoCancelExpiredPending_rotatesCursorAndWrapsAround() {
+        RechargeOrder first = pendingOrder("R-1", 10001L);
+        RechargeOrder second = pendingOrder("R-2", 10002L);
+        when(systemConfigService.getInt(SystemConfigService.RECHARGE_AUTO_CANCEL_MINUTES, 30)).thenReturn(30);
+        when(rechargeOrderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500)))
+                .thenReturn(java.util.List.of(first));
+        when(rechargeOrderRepository.findByStatusAndCreatedAtBeforeAfterOrderId(
+                eq("PENDING"), any(), eq("R-1"), eq(500)))
+                .thenReturn(java.util.List.of(second));
+        when(rechargeOrderRepository.findByIdForUpdate("R-1")).thenReturn(Optional.of(first));
+        when(rechargeOrderRepository.findByIdForUpdate("R-2")).thenReturn(Optional.of(second));
+
+        assertEquals(1, paymentService.autoCancelExpiredPending().cancelled());
+        // 第二轮从 R-1 之后续扫，拿到 R-2
+        assertEquals(1, paymentService.autoCancelExpiredPending().cancelled());
+        // 第三轮：游标（R-2）之后已无单 ⇒ 回绕队首重扫；R-1 已取消，幂等不重复计数
+        assertEquals(0, paymentService.autoCancelExpiredPending().cancelled());
+
+        verify(rechargeOrderRepository, times(2))
+                .findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), isNull(), eq(500));
+        verify(rechargeOrderRepository)
+                .findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), eq("R-1"), eq(500));
+        verify(rechargeOrderRepository)
+                .findByStatusAndCreatedAtBeforeAfterOrderId(eq("PENDING"), any(), eq("R-2"), eq(500));
     }
 
     @Test

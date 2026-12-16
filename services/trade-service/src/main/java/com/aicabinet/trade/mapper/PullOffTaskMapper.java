@@ -48,6 +48,16 @@ public interface PullOffTaskMapper extends BaseTradeMapper<PullOffTask> {
                 .last("LIMIT " + lim));
     }
 
+    /** N-001：OPEN 下架任务超时判定（创建于 cutoff 之前仍 OPEN ⇒ 超期未处理告警）。 */
+    default List<PullOffTask> findOpenCreatedBefore(java.time.Instant cutoff, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        return selectList(Wrappers.<PullOffTask>lambdaQuery()
+                .eq(PullOffTask::getStatus, "OPEN")
+                .le(PullOffTask::getCreatedAt, cutoff)
+                .orderByAsc(PullOffTask::getCreatedAt)
+                .last("LIMIT " + lim));
+    }
+
     /**
      * 工作台「临期/过期下架」待办：**设备范围下推**，`LIMIT` 落在过滤之后。
      * 旧写法「取全局最近 N 条 OPEN 再内存过滤 deviceId」在域受限账号下会把自家任务挤掉

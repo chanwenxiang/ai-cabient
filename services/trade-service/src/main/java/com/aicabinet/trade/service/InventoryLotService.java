@@ -502,14 +502,28 @@ public class InventoryLotService {
     @Transactional
     public void stocktakeAdjust(String deviceId, String skuId, int countedQuantity,
                                 Long operatorId, String refId) {
+        stocktakeAdjust(deviceId, skuId, countedQuantity, operatorId, refId, null);
+    }
+
+    /**
+     * 带乐观并发快照的盘点调账（2026-12-15 审查 P2）。
+     *
+     * <p>调账是「实盘绝对值覆盖」：{@code delta = 实盘 − 库内当前值}。若商户数完货到点提交之间
+     * 发生了销售扣减/补货，库内当前值已经变了，按旧快照算出来的实盘会把那笔变动直接抹掉。
+     * 故在**批次锁内**核对 {@code expectedQuantity}（商户看到台账那一刻的账面数），
+     * 不一致即 409 整单回滚，由商户重新核对后再提交。
+     */
+    @Transactional
+    public void stocktakeAdjust(String deviceId, String skuId, int countedQuantity,
+                                Long operatorId, String refId, Integer expectedQuantity) {
         runWithDeviceLotLock(deviceId, () -> {
-            doStocktakeAdjust(deviceId, skuId, countedQuantity, operatorId, refId);
+            doStocktakeAdjust(deviceId, skuId, countedQuantity, operatorId, refId, expectedQuantity);
             return null;
         });
     }
 
     private void doStocktakeAdjust(String deviceId, String skuId, int countedQuantity,
-                                   Long operatorId, String refId) {
+                                   Long operatorId, String refId, Integer expectedQuantity) {
         DeviceSkuInventoryId id = new DeviceSkuInventoryId(deviceId, skuId);
         boolean skuHasLot = hasLotForSku(deviceId, skuId);
         if (!skuHasLot) {
@@ -518,6 +532,12 @@ public class InventoryLotService {
         int current = skuHasLot
                 ? lotRepository.sumSellableQuantity(deviceId, skuId)
                 : inventoryRepository.findById(id).map(DeviceSkuInventory::getQuantity).orElse(0);
+        if (expectedQuantity != null && expectedQuantity != current) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "台账已变化：商品 " + skuId + " 账面现为 " + current
+                            + "（提交时为 " + expectedQuantity + "），请重新核对后再提交");
+        }
         int delta = countedQuantity - current;
         if (delta == 0) {
             self.syncAggregateInventory(deviceId, skuId);

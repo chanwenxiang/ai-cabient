@@ -84,21 +84,35 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
           dictLabel('warehouse_status', row.status || 'ACTIVE')
         ]),
     onImportRows: async (rows) => {
+      // 2026-12-15 审查 P2：逐行隔离 —— 原来第一行报错就整体抛出，前面已写入的行留在库里，
+      // 列表却因为异常没刷新，运营只看到一句「导入失败」。
       let ok = 0;
-      for (const row of rows) {
+      const errors: string[] = [];
+      for (const [index, row] of rows.entries()) {
         const warehouseId = (row['仓库编号'] || row.warehouseId || '').trim() || 'new';
         const warehouseName = (row['仓库名称'] || row.warehouseName || '').trim();
-        if (!warehouseName) continue;
-        await api.request(AdminEndpoints.warehouseItem(warehouseId), 'PUT', {
-          warehouseName,
-          address: (row['地址'] || row.address || '').trim(),
-          status: deps.statusCode(row['状态'] || row.status)
-        });
-        ok++;
+        if (!warehouseName) {
+          errors.push(`第 ${index + 2} 行：缺少仓库名称`);
+          continue;
+        }
+        try {
+          await api.request(AdminEndpoints.warehouseItem(warehouseId), 'PUT', {
+            warehouseName,
+            address: (row['地址'] || row.address || '').trim(),
+            status: deps.statusCode(row['状态'] || row.status)
+          });
+          ok++;
+        } catch (e) {
+          errors.push(`第 ${index + 2} 行（${warehouseName}）：${errorMessage(e)}`);
+        }
       }
       deps.loadedTabs.value.delete('warehouses');
-      await deps.loadTab('warehouses', true);
-      return ok;
+      try {
+        await deps.loadTab('warehouses', true);
+      } catch (e) {
+        errors.push(`导入后刷新列表失败：${errorMessage(e)}`);
+      }
+      return { ok, failed: errors.length, errors };
     }
   });
 
@@ -123,23 +137,36 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
           dictLabel('supplier_status', row.status)
         ]),
     onImportRows: async (rows) => {
+      // 2026-12-15 审查 P2：逐行隔离 + 失败明细（同仓库导入口径）。
       let ok = 0;
-      for (const row of rows) {
+      const errors: string[] = [];
+      for (const [index, row] of rows.entries()) {
         const supplierId = (row['供应商编号'] || row.supplierId || '').trim() || 'new';
         const supplierName = (row['供应商'] || row.supplierName || '').trim();
-        if (!supplierName) continue;
-        await api.request(AdminEndpoints.supplier(supplierId), 'PUT', {
-          supplierId,
-          supplierName,
-          contactName: (row['联系人'] || row.contactName || '').trim(),
-          contactPhone: (row['联系电话'] || row.contactPhone || '').trim(),
-          status: deps.statusCode(row['状态'] || row.status)
-        });
-        ok++;
+        if (!supplierName) {
+          errors.push(`第 ${index + 2} 行：缺少供应商名称`);
+          continue;
+        }
+        try {
+          await api.request(AdminEndpoints.supplier(supplierId), 'PUT', {
+            supplierId,
+            supplierName,
+            contactName: (row['联系人'] || row.contactName || '').trim(),
+            contactPhone: (row['联系电话'] || row.contactPhone || '').trim(),
+            status: deps.statusCode(row['状态'] || row.status)
+          });
+          ok++;
+        } catch (e) {
+          errors.push(`第 ${index + 2} 行（${supplierName}）：${errorMessage(e)}`);
+        }
       }
       deps.loadedTabs.value.delete('suppliers');
-      await deps.loadTab('suppliers', true);
-      return ok;
+      try {
+        await deps.loadTab('suppliers', true);
+      } catch (e) {
+        errors.push(`导入后刷新列表失败：${errorMessage(e)}`);
+      }
+      return { ok, failed: errors.length, errors };
     }
   });
 

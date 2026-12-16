@@ -5,6 +5,7 @@ import com.aicabinet.trade.domain.DisputeTicket;
 import com.aicabinet.trade.mapper.DisputeTicketMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,21 +27,29 @@ public class DisputeSlaScheduler {
     private final DisputeSlaAlertService alertService;
     private final ScheduledTaskService taskService;
     private final SystemConfigService systemConfigService;
+    /**
+     * 经 Spring 代理调用本类的逐工单事务方法（2026-12-15 审查：清扫范式残留）。
+     *
+     * <p>清扫循环**不再**带方法级 {@code @Transactional}：共享一个事务时，任一张工单抛错
+     * 会把前面已提醒/已落标记的工单一起回滚，整批下一轮重演。
+     */
+    private final DisputeSlaScheduler self;
 
     public DisputeSlaScheduler(DisputeSlaProperties disputeSlaProperties,
                                  DisputeTicketMapper disputeRepository,
                                  DisputeSlaAlertService alertService,
                                  ScheduledTaskService taskService,
-                                 SystemConfigService systemConfigService) {
+                                 SystemConfigService systemConfigService,
+                                 @Lazy DisputeSlaScheduler self) {
         this.disputeSlaProperties = disputeSlaProperties;
         this.disputeRepository = disputeRepository;
         this.alertService = alertService;
         this.taskService = taskService;
         this.systemConfigService = systemConfigService;
+        this.self = self != null ? self : this;
     }
 
     @Scheduled(fixedRate = 900_000)
-    @Transactional
     public void checkDisputeSla() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(DISPUTE_SLA, 600)) {
@@ -48,6 +57,7 @@ public class DisputeSlaScheduler {
         }
         boolean failed = false;
         String summary = "争议 SLA 扫描未启用";
+        int failures = 0;
         try {
         if (!disputeSlaProperties.schedulerEnabled()) {
             summary = "争议 SLA 调度未启用";
@@ -63,32 +73,50 @@ public class DisputeSlaScheduler {
         int reminders = 0;
         int overdue = 0;
         for (DisputeTicket ticket : openTickets) {
-            SlaScanResult result = processTicketSla(ticket, now, reminderThreshold);
-            reminders += result.reminders();
-            overdue += result.overdue();
-            if (result.dirty()) {
-                // 🔴 只写 SLA 三列：整实体 save 会把并发读到的旧 status 写回去，
-                // 踩掉同时段的结案（2026-10-01 dev 实测踩掉 dispute-auto-waive 的 RESOLVED）
-                disputeRepository.updateSlaMarkers(ticket.getTicketId(),
-                        ticket.getSlaDueAt(), ticket.getSlaReminderAt(), ticket.getSlaAlertedAt());
+            // 逐工单独立事务 + 逐条 catch：单张失败不得回滚整批。
+            try {
+                SlaScanResult result = self.scanOneTicket(ticket, now, reminderThreshold);
+                reminders += result.reminders();
+                overdue += result.overdue();
+            } catch (Exception one) {
+                failures++;
+                log.error("dispute sla scan failed ticket={}", ticket.getTicketId(), one);
             }
         }
         summary = "扫描 " + openTickets.size() + " 张，提醒 " + reminders + "，逾期 " + overdue;
+        if (failures > 0) {
+            summary += ", failures=" + failures;
+        }
         if (reminders > 0 || overdue > 0) {
             log.info("dispute sla scan reminders={} overdue={} scanned={}", reminders, overdue, openTickets.size());
         }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(DISPUTE_SLA, "FAILED", e.getMessage(), start);
+            taskService.finish(DISPUTE_SLA, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(DISPUTE_SLA, "SUCCESS", summary, start);
+                taskService.finish(DISPUTE_SLA,
+                        failures > 0 ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
     }
 
-    private SlaScanResult processTicketSla(DisputeTicket ticket, Instant now, Instant reminderThreshold) {
+    /** 单张工单的 SLA 扫描事务体：必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public SlaScanResult scanOneTicket(DisputeTicket ticket, Instant now, Instant reminderThreshold) {
+        SlaScanResult result = processTicketSla(ticket, now, reminderThreshold);
+        if (result.dirty()) {
+            // 🔴 只写 SLA 三列：整实体 save 会把并发读到的旧 status 写回去，
+            // 踩掉同时段的结案（2026-10-01 dev 实测踩掉 dispute-auto-waive 的 RESOLVED）
+            disputeRepository.updateSlaMarkers(ticket.getTicketId(),
+                    ticket.getSlaDueAt(), ticket.getSlaReminderAt(), ticket.getSlaAlertedAt());
+        }
+        return result;
+    }
+
+    SlaScanResult processTicketSla(DisputeTicket ticket, Instant now, Instant reminderThreshold) {
         boolean dirty = false;
         int reminders = 0;
         int overdue = 0;
@@ -123,5 +151,5 @@ public class DisputeSlaScheduler {
         return new SlaScanResult(dirty, reminders, overdue);
     }
 
-    private record SlaScanResult(boolean dirty, int reminders, int overdue) {}
+    record SlaScanResult(boolean dirty, int reminders, int overdue) {}
 }

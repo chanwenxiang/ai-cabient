@@ -158,6 +158,8 @@ public final class ScheduleZones {
             Map.entry("notification-outbox-retry", Duration.ofMinutes(5)),
             // CB-104 终态补偿：每 10 分钟一轮，3 轮静默才算停跑
             Map.entry("prep-order-completion-sweep", Duration.ofMinutes(45)),
+            // N-001：过期批次自动报废（每 60 分钟一轮，同 expiry-alert 取 3 倍周期）
+            Map.entry("expiry-auto-writeoff", Duration.ofHours(3)),
             Map.entry("settlement-bill", Duration.ofHours(26)),
             // R5-E2：这两个也是 Spring 常驻（config 开关在任务体内，关闭时仍 tryBegin+finish
             // 刷新 last_run_at ⇒ 收编不会误报 OVERDUE），停跑必须有看护。

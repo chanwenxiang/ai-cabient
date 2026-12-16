@@ -52,14 +52,6 @@
       "outcome": "mock 入账；同上"
     },
     {
-      "path": "/jiangyi/api/gather-finish-notify",
-      "controller": "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/GatherNotifyController.java",
-      "authMode": "ONE_TIME_TOKEN",
-      "whitelist": "gateway",
-      "signature": "trade 侧 finishNotifyId 一次性 UUID + PENDING→终态 CAS（CB-023）",
-      "outcome": "采集学习完成回执"
-    },
-    {
       "path": "/jiangyi/api/deviceInfo/downloadModelNotify",
       "controller": "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/DeviceInfoController.java",
       "authMode": "DEVICE_TOKEN",

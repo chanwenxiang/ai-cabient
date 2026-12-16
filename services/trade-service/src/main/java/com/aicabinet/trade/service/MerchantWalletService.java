@@ -127,6 +127,19 @@ public class MerchantWalletService {
         return engine.debitedCentsByRef(DOMAIN, merchantId, refType, refId);
     }
 
+    /**
+     * 按 (refType, refId) 读已落流水（幂等回放的金额核对用，无则空）。
+     *
+     * <p>2026-12-15 审查 P1-1：运营调账需区分「同键同额＝重放」与「同键异额＝409」。
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<WalletLedger> findLedgerByRef(String merchantId, String refType, String refId) {
+        if (merchantId == null || merchantId.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        return engine.findLedgerByRef(DOMAIN, merchantId, refType, refId);
+    }
+
     @Transactional
     public boolean debitIfAbsent(String merchantId, long amountCents, String entryType,
                                  String refType, String refId, String remark) {

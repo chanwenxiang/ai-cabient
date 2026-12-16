@@ -18,7 +18,9 @@ public record CouponDefinitionDto(
     /** V319：MERCHANT 范围时为商户 ID。 */
     String scopeMerchantId,
     /** V319：DEVICE 范围时为柜机 ID 集合。 */
-    java.util.List<String> scopeDeviceIds
+    java.util.List<String> scopeDeviceIds,
+    /** CB-106：LINE_MANAGER 范围时为线长 ID 集合。 */
+    java.util.List<Long> scopeManagerIds
 ) {
     /** 兼容旧调用方。 */
     public CouponDefinitionDto(
@@ -35,6 +37,6 @@ public record CouponDefinitionDto(
             String description) {
         this(couponDefId, couponName, couponType, denominationCents, minSpendCents, discountPercent,
                 validityDays, maxIssueCount, issuedCount, status, description, null,
-                null, null, java.util.List.of());
+                null, null, java.util.List.of(), java.util.List.of());
     }
 }

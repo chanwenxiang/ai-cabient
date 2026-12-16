@@ -71,7 +71,8 @@ class SettlementConfirmDisputeTest {
                 userValidationService, revenueSplitService,
                 org.mockito.Mockito.mock(OpsAlertDispatcher.class),
                 org.mockito.Mockito.mock(OpsExceptionService.class),
-                settlementService, orderSupport, couponService, null);
+                settlementService, orderSupport, couponService,
+                org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class), null);
         this.confirmDisputeService = confirmSvc;
         org.springframework.test.util.ReflectionTestUtils.setField(confirmSvc, "self", confirmSvc);
         org.springframework.test.util.ReflectionTestUtils.setField(

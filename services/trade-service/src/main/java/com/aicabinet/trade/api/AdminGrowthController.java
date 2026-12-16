@@ -8,6 +8,8 @@ import com.aicabinet.common.dto.MarketingRoiRowDto;
 import com.aicabinet.common.dto.PlacementEffectRowDto;
 import com.aicabinet.common.dto.NotificationDto;
 import com.aicabinet.common.dto.PageResult;
+import com.aicabinet.common.dto.PlatformCouponCostLedgerDto;
+import com.aicabinet.common.dto.PlatformCouponCostSummaryDto;
 import com.aicabinet.common.dto.PointsRedeemItemDto;
 import com.aicabinet.common.dto.SkuDelistReviewDto;
 import com.aicabinet.common.dto.UserBehaviorSummaryDto;
@@ -18,11 +20,13 @@ import com.aicabinet.trade.service.NotificationService;
 import com.aicabinet.trade.service.MemberLevelAdminService;
 import com.aicabinet.trade.service.UserRecallService;
 import com.aicabinet.trade.service.MarketingRoiService;
+import com.aicabinet.trade.service.PlatformCouponCostLedgerService;
 import com.aicabinet.trade.service.PointsRedeemService;
 import com.aicabinet.trade.service.SkuDelistReviewService;
 import com.aicabinet.trade.service.UserBehaviorAnalyticsService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -48,6 +53,7 @@ public class AdminGrowthController {
     private final MemberLevelAdminService memberLevelAdminService;
     private final UserRecallService userRecallService;
     private final MarketingRoiService marketingRoiService;
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
 
     public AdminGrowthController(PointsRedeemService pointsRedeemService,
                                  SkuDelistReviewService skuReviewService,
@@ -55,7 +61,8 @@ public class AdminGrowthController {
                                  NotificationService notificationService,
                                  MemberLevelAdminService memberLevelAdminService,
                                  UserRecallService userRecallService,
-                                 MarketingRoiService marketingRoiService) {
+                                 MarketingRoiService marketingRoiService,
+                                 PlatformCouponCostLedgerService platformCouponCostLedgerService) {
         this.pointsRedeemService = pointsRedeemService;
         this.skuReviewService = skuReviewService;
         this.userBehaviorAnalyticsService = userBehaviorAnalyticsService;
@@ -63,6 +70,7 @@ public class AdminGrowthController {
         this.memberLevelAdminService = memberLevelAdminService;
         this.userRecallService = userRecallService;
         this.marketingRoiService = marketingRoiService;
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
     }
 
     // ---------- 积分兑换管理 ----------
@@ -176,6 +184,35 @@ public class AdminGrowthController {
     public ApiResponse<List<PlacementEffectRowDto>> marketingPlacementEffects(
             @RequestParam(defaultValue = "30") int days) {
         return ApiResponse.ok(marketingRoiService.placements(days));
+    }
+
+    /**
+     * 平台券成本报表（N-002）：复用 ops:marketing-roi:view 读权限——同一张营销报表族，
+     * 只读台账（自营柜机平台券订单），不改分账/月结。
+     */
+    @RequiresPermissions("ops:marketing-roi:view")
+    @GetMapping("/marketing-roi/coupon-cost/summary")
+    public ApiResponse<PlatformCouponCostSummaryDto> couponCostSummary(
+            @RequestParam(name = "from", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return ApiResponse.ok(platformCouponCostLedgerService.summary(from, to));
+    }
+
+    /**
+     * 平台券成本台账明细（N-002），按发生时间倒序分页；复用 ops:marketing-roi:view。
+     */
+    @RequiresPermissions("ops:marketing-roi:view")
+    @GetMapping("/marketing-roi/coupon-cost/ledger")
+    public ApiResponse<PageResult<PlatformCouponCostLedgerDto>> couponCostLedger(
+            @RequestParam(name = "from", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(platformCouponCostLedgerService.ledger(from, to, page, size));
     }
 
     // ---------- 消息记录 ----------

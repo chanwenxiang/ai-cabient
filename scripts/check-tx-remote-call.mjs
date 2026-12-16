@@ -207,20 +207,94 @@ export function checkOneFile(filePath) {
   return { txCount: txMethods.length, clientFields, offenders };
 }
 
+/** 字段名 → 简单类型（用于识别 Service 字段调用的跨方法远程）。 */
+export function serviceFieldTypes(src) {
+  const clean = maskComments(src);
+  const map = {};
+  const re =
+    /\b(?:private|protected|public)\s+(?:final\s+)?(?:[A-Za-z0-9_]+\.)*([A-Z]\w*)\s+(\w+)\s*[;=]/g;
+  for (const m of clean.matchAll(re)) {
+    if (!(m[2] in map)) map[m[2]] = m[1];
+  }
+  return map;
+}
+
+/**
+ * 跨方法盲区补齐（2026-12-15 审查）：
+ * `@Transactional` 方法调用的 Service 字段方法若本身是「直连远程」的事务方法
+ * （如 SessionOpenService#persistConsumerOpeningSession → PayScoreService#openServiceOrderForShopping），
+ * 同属事务内远程调用，必须暴露出来走基线登记/整改，不能因跨方法而隐身。
+ *
+ * @param {{rel: string, content: string}[]} fileContents
+ */
+export function propagateServiceCallers(fileContents) {
+  const directByType = new Map();
+  for (const f of fileContents) {
+    const masked = maskComments(f.content);
+    const txMethods = findTxMethods(masked);
+    const fields = clientFieldNames(masked);
+    const type = f.rel
+      .split('/')
+      .pop()
+      .replace(/\.java$/, '');
+    for (const tx of txMethods) {
+      if (remoteCalls(tx.body, fields).length === 0) continue;
+      if (!directByType.has(type)) directByType.set(type, new Set());
+      directByType.get(type).add(tx.name);
+    }
+  }
+  const extra = [];
+  for (const f of fileContents) {
+    const masked = maskComments(f.content);
+    const fieldTypes = serviceFieldTypes(masked);
+    const txMethods = findTxMethods(masked);
+    const clientFields = clientFieldNames(masked);
+    for (const tx of txMethods) {
+      if (remoteCalls(tx.body, clientFields).length > 0) continue;
+      const calls = [];
+      for (const [fieldName, fieldType] of Object.entries(fieldTypes)) {
+        const methods = directByType.get(fieldType);
+        if (!methods) continue;
+        for (const method of methods) {
+          const re = new RegExp(`\\b${fieldName}\\s*\\.\\s*${method}\\s*\\(`);
+          if (re.test(tx.body)) {
+            calls.push({ kind: 'service-field', call: `${fieldName}.${method}()` });
+          }
+        }
+      }
+      if (calls.length) {
+        extra.push({
+          key: `${f.rel}#${tx.name}`,
+          rel: f.rel,
+          method: tx.name,
+          line: tx.lineNum,
+          calls
+        });
+      }
+    }
+  }
+  return extra;
+}
+
 /** 扫真实树，供 CLI 与钉测共用 */
 export function evaluate() {
   const files = walk(SRC);
   let txMethods = 0;
   let clientFieldCount = 0;
   const offenders = [];
+  const fileContents = [];
   for (const f of files) {
     const rel = relative(root, f).replace(/\\/g, '/');
+    fileContents.push({ rel, content: readFileSync(f, 'utf-8') });
     const { txCount, clientFields, offenders: fileOffenders } = checkOneFile(f);
     txMethods += txCount;
     clientFieldCount += clientFields.length;
     for (const o of fileOffenders) {
       offenders.push({ key: `${rel}#${o.method}`, rel, ...o });
     }
+  }
+  for (const o of propagateServiceCallers(fileContents)) {
+    if (!offenders.some((x) => x.key === o.key)) offenders.push(o);
   }
   return { files: files.length, txMethods, clientFieldCount, offenders };
 }

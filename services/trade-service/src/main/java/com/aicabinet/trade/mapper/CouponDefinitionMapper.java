@@ -28,6 +28,24 @@ public interface CouponDefinitionMapper extends BaseTradeMapper<CouponDefinition
                              @Param("discountPercent") Integer discountPercent,
                              @Param("activityId") Long activityId);
 
+    /**
+     * CB-106：范围切换时显式清空不适用的旧字段。
+     * updateById 跳过 null，若只依赖实体保存，从 LINE_MANAGER 切回 ALL 后旧 ID 会残留并被回显。
+     */
+    @Update("""
+            UPDATE coupon_definition
+               SET scope_merchant_id = #{scopeMerchantId},
+                   scope_device_ids = #{scopeDeviceIds,jdbcType=ARRAY,
+                       typeHandler=com.aicabinet.trade.config.VarcharArrayTypeHandler},
+                   scope_manager_ids = #{scopeManagerIds,jdbcType=ARRAY,
+                       typeHandler=com.aicabinet.trade.config.LongArrayTypeHandler}
+             WHERE coupon_def_id = #{couponDefId}
+            """)
+    int writeScopeColumns(@Param("couponDefId") Long couponDefId,
+                          @Param("scopeMerchantId") String scopeMerchantId,
+                          @Param("scopeDeviceIds") String[] scopeDeviceIds,
+                          @Param("scopeManagerIds") Long[] scopeManagerIds);
+
     CouponDefinition findByIdForUpdateRaw(@Param("couponDefId") Long couponDefId);
 
     /**

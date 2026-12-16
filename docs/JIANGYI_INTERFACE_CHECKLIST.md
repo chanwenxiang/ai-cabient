@@ -245,7 +245,7 @@
 | V1.13 §4.2.4 | `merchant/selfhelpGatherProduct/doorStatus` | v113:1163 | `:145` | ✅ |
 | V1.13 §4.3.3–4.3.14 | `productInfo`/`startGather`/`confirmStart`/`gatherError`/`endOne`/`gatherProducts`/`goOnGather`/`endAll`/`uploadInfoNew`/`forgoUploadNew`/`goOnUploadNew`/`deleteBatchNoNew` | v113:1405 / 1509 / 1607 / 1649 / 1700 / 1754 / 1809 / 1855 / 1893 / 1959 / 1985 / 2018 | — | ❌ **12 条全无**⇒ 自采自训无法由我方驱动（§G-5，最高业务价值缺口） |
 | V1.13 §4.4.2 | `merchant/product/getPageData`（`gatherStatus=training`） | v113:2111 | `:156` | ✅ 学习资格判定 |
-| V1.13 §4.4.3 | `merchant/selfhelpGatherProduct/commitTrainingTenantOne` | v113:2239 | `:180` | ✅ 带 `finishNotifyUrl`+`finishNotifyId`（⇒ 我方 `GatherNotifyController.java:36` `/jiangyi/api/gather-finish-notify`） |
+| V1.13 §4.4.3 | `merchant/selfhelpGatherProduct/commitTrainingTenantOne` | v113:2239 | `:180` | ⛔ **已随 §12B.8 旧学习链整链退场**（2026-11-09 用户拍板「不再接旧柜」）：trade 侧 `JiangyiGatherService` + internal `/gather-finish-notify` 已删；2026-12-15 复核时发现网关 `GatherNotifyController`/转发方法/免鉴权白名单残留，已一并清理（MA-654 fixed） |
 | V1.13 §4.4.4 | `merchant/modelFile/getModelFileByApi`（**请求参数=无**） | v113:2313 | `:193` | ✅ 模型唯一来源；`.4` 响应字段 `industrialControlModel` 中文名也叫「模型类型」（§H-7）。**租户 426 实测真回 `[]`**（厂商侧无学习完成的模型） |
 | V1.13 §4.4.5 | `merchant/selfhelpGatherProduct/studyingProduct` | v113:2412 | `:185` | ✅ |
 | V1.13 §4.4.6 | `merchant/selfhelpGatherProduct/gatherCheck` | v113:2500 | `:218` | ✅ 已改发 `productIds:null`（传 `[]` 会被厂商 MyBatis 拼非法 SQL 回 555） |
@@ -422,7 +422,7 @@
 
 ### 9B.7 R5｜自采自训端到端（我方 REST 驱动 + 🔴 现场有人放样本，半天；采集期间购物 409）
 
-涉及接口（出向 V1.13，本轮全部是**第一次真跑**）：§4.2.3 `selfhelpGatherProduct/gatherOpenDoor`、§4.2.4 `doorStatus`、§4.2.2/§4.3.2 `waitGatherProduct`（~~死代码~~ **2026-10-23 已接成后台只读展示**，G-11）、§4.4.6 `gatherCheck`、§4.4.2 `product/getPageData`、§4.4.3 `commitTrainingTenantOne`、§4.4.5 `studyingProduct`、§4.1.2 `stdSku/getList`、§4.1.4 `productCategory/getTopList`、§4.1.5 `product/create`；入向：§4.4.3 回调 `POST /jiangyi/api/gather-finish-notify`（`GatherNotifyController.java:36`）。🔴 **§4.3.3–4.3.14 十二条采集编排仍是 0 实现**（G-5，本轮拍板只做只读）——所以 R5 现在**只能靠脚本按 §4.3 序列驱动**，后台没有采集向导。
+涉及接口（出向 V1.13，本轮全部是**第一次真跑**）：§4.2.3 `selfhelpGatherProduct/gatherOpenDoor`、§4.2.4 `doorStatus`、§4.2.2/§4.3.2 `waitGatherProduct`（~~死代码~~ **2026-10-23 已接成后台只读展示**，G-11）、§4.4.6 `gatherCheck`、§4.4.2 `product/getPageData`、§4.4.3 `commitTrainingTenantOne`、§4.4.5 `studyingProduct`、§4.1.2 `stdSku/getList`、§4.1.4 `productCategory/getTopList`、§4.1.5 `product/create`；入向：§4.4.3 回调 `POST /jiangyi/api/gather-finish-notify`（⛔ 旧学习链回调，网关 `GatherNotifyController` 已于 2026-12-15 清理，见 §12B.8 MA-654；本节保留历史记录）。🔴 **§4.3.3–4.3.14 十二条采集编排仍是 0 实现**（G-5，本轮拍板只做只读）——所以 R5 现在**只能靠脚本按 §4.3 序列驱动**，后台没有采集向导。
 
 🔴 **三条结构性前置，先解决再排期**：
 1. ~~**G-6**：采集开门可能**结构性打不开门**~~ → ✅ **2026-10-26 证伪（我方 admin 链 + 物理解锁 + 人眼三重）**：11:48 `gather/start` 后 0.64s 设备回 `lock OK orderNo=jdz-10`，现场人证实门开了并据此放入样本 ⇒ **不需要 `sendOpenStockDoor` 顶替，无设计变更**。🔴 但同题换来一个新坑：**后两发「看起来没开」是假象**——锁一直开着、`lock OK` 只在跳变沿发，所以「0 回执」≠「没开门」（详见 §4.2.3 行）。⚠️ 取证方法教训：日志字面是 `lock OK`，**按 URI 名 grep（`uploadLockState`/`lockstate`）会 0 命中并误判成「设备没上报」**——按设备号 + `lock|door` 关键字抓。
@@ -595,7 +595,7 @@ docker exec -i <pg> psql -U aicabinet -d aicabinet -tA -c `
 | 段 | 发生在哪 | 我方状态 |
 |---|---|---|
 | 采集（拍照） | **柜机自己的摄像头**，由 §4.3.3–4.3.14 编排驱动；拍照动作本身在柜前完成 | 编排 12 条**我方 0 实现**（G-5）；R5 真跑卡在厂商云 503（§9B.7） |
-| 学习（训练） | **将邑云**，租户级（§4.4.3） | ✅ 已接：我方 `POST …/devices/{id}/jiangyi/gather/training` 建一次性凭据后下发；批量入口 `POST …/jiangyi/gather/training/batch` 一次厂商调用 + 多 SKU 共享凭据（§9C.1）；回调 `POST /jiangyi/api/gather-finish-notify` 命中 `PENDING` 才处理并**自动退出采集模式** |
+| 学习（训练） | **将邑云**，租户级（§4.4.3） | ⛔ **已随 §12B.8 旧学习链整链退场（2026-11-09）**：原 `gather/training`、批量入口、`gather-finish-notify` 回调与票据/采集锁机制均已删除；2026-12-15 清理网关侧回调残留（MA-654 fixed） |
 | 上架（能卖） | **我方后台**：SKU 现价 + 库存 + 该柜 class 映射 + 复核戳 | ✅ 已有（`识别映射` 页 + `sku-inventory`） |
 
 🔴 **在厂商商户 App 里点「学习」，回调打到的是厂商自己的地址，不是我方**。后果两条，都别猜：
@@ -1121,6 +1121,8 @@ client `stdSkuList/productDelete/stdSkuByTextNames/learnableProducts/modelFiles`
 
 **验证**：test-compile 过；受影响单测绿（portal 10 / concurrency 3 / validation 11 / flow 2 / controller 13）；
 admin+merchant type-check 绿；audit-gates 绿（更新 ui-copy 扫描清单、slot-copy 基线持平）；openapi 重抽（console/learning-library=0、gather/status=1）。
+
+**2026-12-15 残留清理（MA-654）**：复核发现网关侧还留着 `GatherNotifyController`（`POST /jiangyi/api/gather-finish-notify`）、`TradeInternalClient.gatherFinishNotify`、`GatewayWebConfig` 免鉴权排除与 `callback-endpoint-registry.json` 登记，但 trade 目标端点已随本批退场而删除 ⇒ 删掉网关残留与登记表条目，避免误判为「回调漏接」。
 
 ### 12B.9 补货/盘点录像回传时序实测与拍板（2026-11-11，SN CQYB10720）
 

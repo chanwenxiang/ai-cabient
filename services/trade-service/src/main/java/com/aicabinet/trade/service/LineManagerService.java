@@ -38,6 +38,8 @@ public class LineManagerService {
     private static final String COMMISSIONFIXEDCENTS = "commissionFixedCents";
     private static final String COMMISSIONRATEBPS = "commissionRateBps";
     private static final String PERM_OPS_FINANCE_VIEW = "ops:finance:view";
+    /** 调账流水的 refType（与提现生命周期 WITHDRAW 区分；uk_wallet_ledger_ref 对本类型生效）。 */
+    private static final String ADJUST_REF_TYPE = "OPS_ADJUST";
     private static final String MANAGERNAME = "managerName";
     private static final String WXOPENID = "wxOpenid";
     private static final String ORGNAME = "orgName";
@@ -353,8 +355,15 @@ public class LineManagerService {
         return toDto(manager);
     }
 
+    /**
+     * 线长钱包调账。
+     *
+     * <p>2026-12-15 审查 P1-1：新增必填幂等键 {@code requestNo}（CB-089）。原先每次调账都
+     * {@code BizIds.nextNumeric()} 生成新流水号，网关 5xx / 浏览器超时后运营原样重试就是第二笔
+     * 真实记账。与商户链 {@code MerchantWithdrawService.adjust} 同口径：同键同额回放、异额 409。
+     */
     @Transactional
-    public LineManagerDto adjust(Long operatorId, long managerId, long amountCents, String remark) {
+    public LineManagerDto adjust(Long operatorId, long managerId, long amountCents, String remark, String requestNo) {
         permissionService.requirePermission(operatorId, PERM_OPS_LINE_MANAGER_EDIT);
         requireManager(managerId);
         if (amountCents == 0) {
@@ -363,17 +372,46 @@ public class LineManagerService {
         // R19-6：人工调账原先对金额零限幅（long 无界，可写 9e18 再提现）
         com.aicabinet.trade.support.MoneyLimits.requireWithin(
                 "线长钱包调账", amountCents, com.aicabinet.trade.support.MoneyLimits.MAX_ACCOUNT_ADJUST_CENTS);
+        String no = requireAdjustRequestNo(requestNo);
         return runWithLineWalletLock(managerId, () -> {
-            String refId = com.aicabinet.trade.util.BizIds.nextNumeric();
-            if (amountCents > 0) {
-                lineWalletService.credit(managerId, amountCents, "ADJUST", "OPS_ADJUST", refId, remark);
-            } else {
-                lineWalletService.debit(managerId, -amountCents, "ADJUST", "OPS_ADJUST", refId, remark);
+            // 回放判定先于记账：命中同键即不落第二笔流水。
+            var replay = lineWalletService.findLedgerByRef(managerId, ADJUST_REF_TYPE, no);
+            if (replay.isPresent()) {
+                long hit = replay.get().getAmountCents() == null ? 0L : replay.get().getAmountCents();
+                if (hit != amountCents) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "该 requestNo 已用于另一笔调账（金额不同），请重新发起并更换 requestNo");
+                }
+                return toDto(requireManager(managerId));
+            }
+            boolean applied = amountCents > 0
+                    ? lineWalletService.creditIfAbsent(managerId, amountCents, "ADJUST", ADJUST_REF_TYPE, no, remark)
+                    : lineWalletService.debitIfAbsent(managerId, -amountCents, "ADJUST", ADJUST_REF_TYPE, no, remark);
+            if (!applied) {
+                // 并发同键：另一方刚落下流水，金额已在上方查重分支核对过，按回放处理。
+                return toDto(requireManager(managerId));
             }
             auditService.appendLog(operatorId, "LINE_MANAGER_ADJUST", "LINE_MANAGER",
-                    String.valueOf(managerId), "金额(分)=" + amountCents + "；备注=" + remark);
+                    String.valueOf(managerId),
+                    "金额(分)=" + amountCents + "；备注=" + remark + "；requestNo=" + no);
             return toDto(requireManager(managerId));
         });
+    }
+
+    /**
+     * 调账幂等键校验：必填、不截断（CB-089）。截断会让两个不同意图撞成同一个键 ⇒ 第二笔被
+     * 当成重放静默吞掉，比不幂等更坏。
+     */
+    private static String requireAdjustRequestNo(String requestNo) {
+        String no = requestNo == null ? "" : requestNo.trim();
+        if (no.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "缺少调账幂等键 requestNo（重试须复用同一键）");
+        }
+        if (no.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "requestNo 过长（最多 64 字符）");
+        }
+        return no;
     }
 
     @Transactional(readOnly = true)

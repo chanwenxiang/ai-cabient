@@ -111,6 +111,47 @@ class CouponScopeValidatorTest {
                 CouponScopeType.MERCHANT, null, "MCH-A", null, null));
     }
 
+    // ── LINE_MANAGER（CB-106）────────────────────────
+
+    @Test
+    @DisplayName("LINE_MANAGER：当前柜机绑定到所选线长 ⇒ 可用")
+    void lineManager_matchingBinding_isAllowed() {
+        assertTrue(CouponScopeValidator.allowsDevice(
+                CouponScopeType.LINE_MANAGER, null, null, new Long[]{11L, 12L},
+                "DEV-1", "MCH-A", java.util.Set.of(12L)));
+    }
+
+    @Test
+    @DisplayName("LINE_MANAGER：柜机绑定其他线长 / 无有效绑定 ⇒ 不可用")
+    void lineManager_nonMatchingBinding_isRejected() {
+        assertFalse(CouponScopeValidator.allowsDevice(
+                CouponScopeType.LINE_MANAGER, null, null, new Long[]{11L},
+                "DEV-1", "MCH-A", java.util.Set.of(12L)));
+        assertFalse(CouponScopeValidator.allowsDevice(
+                CouponScopeType.LINE_MANAGER, null, null, new Long[]{11L},
+                "DEV-1", "MCH-A", java.util.Set.of()));
+    }
+
+    @Test
+    @DisplayName("LINE_MANAGER：无柜机上下文/空线长集合 ⇒ fail-closed")
+    void lineManager_missingContextOrEmptyConfig_isRejected() {
+        assertFalse(CouponScopeValidator.allowsDevice(
+                CouponScopeType.LINE_MANAGER, null, null, new Long[]{11L},
+                null, null, java.util.Set.of(11L)));
+        assertFalse(CouponScopeValidator.allowsDevice(
+                CouponScopeType.LINE_MANAGER, null, null, new Long[]{},
+                "DEV-1", "MCH-A", java.util.Set.of(11L)));
+    }
+
+    @Test
+    @DisplayName("validate：LINE_MANAGER 未选线长 ⇒ 报错")
+    void validate_lineManagerWithoutIds_isRejected() {
+        assertEquals("按线长投放时请至少选择一位线长",
+                CouponScopeValidator.validate(CouponScopeType.LINE_MANAGER, null, null, new Long[]{}));
+        assertNull(CouponScopeValidator.validate(
+                CouponScopeType.LINE_MANAGER, null, null, new Long[]{11L}));
+    }
+
     // ── validate：写入时必须严格 ───────────────────────
 
     @Test
@@ -163,6 +204,7 @@ class CouponScopeValidatorTest {
     void normalize_normalizes() {
         assertEquals(CouponScopeType.DEVICE, CouponScopeType.normalize(" device "));
         assertEquals(CouponScopeType.MERCHANT, CouponScopeType.normalize("merchant"));
+        assertEquals(CouponScopeType.LINE_MANAGER, CouponScopeType.normalize(" line_manager "));
     }
 
     @Test

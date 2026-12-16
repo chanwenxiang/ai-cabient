@@ -40,8 +40,30 @@ public final class CouponScopeValidator {
             String scopeMerchantId,
             String currentDeviceId,
             String deviceMerchantId) {
+        return allowsDevice(scopeType, scopeDeviceIds, scopeMerchantId, null,
+                currentDeviceId, deviceMerchantId, null);
+    }
+
+    /** CB-106：带当前柜机有效线长集合的判定。线长范围在缺上下文时 fail-closed。 */
+    public static boolean allowsDevice(
+            String scopeType,
+            String[] scopeDeviceIds,
+            String scopeMerchantId,
+            Long[] scopeManagerIds,
+            String currentDeviceId,
+            String deviceMerchantId,
+            java.util.Set<Long> currentManagerIds) {
 
         String type = normalizeQuietly(scopeType);
+
+        if (CouponScopeType.LINE_MANAGER.equals(type)) {
+            if (currentDeviceId == null || currentDeviceId.isBlank()) {
+                return false;
+            }
+            return MarketingLineScopeService.allows(
+                    scopeManagerIds == null ? java.util.List.of() : Arrays.asList(scopeManagerIds),
+                    currentManagerIds);
+        }
 
         if (CouponScopeType.DEVICE.equals(type)) {
             Set<String> allowed = normalizeIds(scopeDeviceIds);
@@ -88,6 +110,14 @@ public final class CouponScopeValidator {
     public static String validate(String scopeType,
                                   String[] scopeDeviceIds,
                                   String scopeMerchantId) {
+        return validate(scopeType, scopeDeviceIds, scopeMerchantId, null);
+    }
+
+    /** 配置自洽校验；线长存在性/状态由 {@link MarketingLineScopeService} 再查库校验。 */
+    public static String validate(String scopeType,
+                                  String[] scopeDeviceIds,
+                                  String scopeMerchantId,
+                                  Long[] scopeManagerIds) {
         if (!CouponScopeType.isValid(scopeType)) {
             return "可用范围类型非法";
         }
@@ -105,6 +135,10 @@ public final class CouponScopeValidator {
             if (scopeMerchantId == null || scopeMerchantId.isBlank()) {
                 return "范围类型选了「指定商户」，但没有选择商户";
             }
+        }
+        if (CouponScopeType.LINE_MANAGER.equals(type)
+                && (scopeManagerIds == null || scopeManagerIds.length == 0)) {
+            return "按线长投放时请至少选择一位线长";
         }
         return null;
     }

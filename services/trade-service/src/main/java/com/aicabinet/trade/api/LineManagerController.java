@@ -18,6 +18,8 @@ import java.util.Map;
 @RequestMapping("/api/v2/ops/admin/line-managers")
 public class LineManagerController {
     private static final String AMOUNTCENTS = "amountCents";
+    /** 调账幂等键（2026-12-15 审查 P1-1，CB-089）。 */
+    private static final String REQUESTNO = "requestNo";
 
 
     private final LineManagerService lineManagerService;
@@ -92,7 +94,8 @@ public class LineManagerController {
         long amount = body.get(AMOUNTCENTS) instanceof Number n ? n.longValue()
                 : Long.parseLong(String.valueOf(body.get(AMOUNTCENTS)));
         String remark = body.get("remark") == null ? null : String.valueOf(body.get("remark"));
-        return ApiResponse.ok(lineManagerService.adjust(operator(request), managerId, amount, remark));
+        String requestNo = body.get(REQUESTNO) == null ? null : String.valueOf(body.get(REQUESTNO));
+        return ApiResponse.ok(lineManagerService.adjust(operator(request), managerId, amount, remark, requestNo));
     }
 
     @RequiresPermissions(value = {"ops:line-manager:list", "ops:finance:view"}, logical = RequiresPermissions.Logical.OR)
@@ -109,7 +112,7 @@ public class LineManagerController {
             HttpServletRequest request, @PathVariable long managerId, @RequestBody Map<String, Object> body) {
         long amount = body.get(AMOUNTCENTS) instanceof Number n ? n.longValue()
                 : Long.parseLong(String.valueOf(body.get(AMOUNTCENTS)));
-        String requestNo = body.get("requestNo") == null ? null : String.valueOf(body.get("requestNo"));
+        String requestNo = body.get(REQUESTNO) == null ? null : String.valueOf(body.get(REQUESTNO));
         return ApiResponse.ok(lineWithdrawService.apply(operator(request), managerId, amount, requestNo));
     }
 

@@ -112,6 +112,31 @@ class InventoryLotServiceTest {
         assertEquals(3, aggregate.getQuantity());
     }
 
+    /** 2026-12-15 审查 P2：快照与库内当前值一致 ⇒ 正常调账。 */
+    @Test
+    void stocktakeAdjust_expectedQuantityMatches_proceeds() {
+        service.stocktakeAdjust("CAB-MIXED", "SKU-A", 3, 1L, "REF-1", 5);
+
+        assertEquals(3, aggregate.getQuantity());
+    }
+
+    /**
+     * 2026-12-15 审查 P2：盘点期间账面已变（快照 4，库内现为 5）⇒ 409 且一行流水都不写。
+     * 否则「实盘绝对值覆盖」会把期间那笔销售扣减直接抹掉。
+     */
+    @Test
+    void stocktakeAdjust_expectedQuantityMismatch_rejectsWithoutWriting() {
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.stocktakeAdjust("CAB-MIXED", "SKU-A", 3, 1L, "REF-1", 4));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        org.mockito.Mockito.verify(movementRepository, org.mockito.Mockito.never())
+                .save(any(InventoryMovement.class));
+        assertEquals(5, aggregate.getQuantity());
+    }
+
     @Test
     void availableSellableQuantity_mixedLotDevice_usesAggregateForSkuWithoutLots() {
         // 同柜 SKU-B 已启用批次账，不能因此把 SKU-A 的裸库存读成 0。

@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -245,6 +247,78 @@ class WeChatRefundReconcilerTest {
         verify(orderPaymentService, never()).confirmProcessingOrderRefund(any());
         verify(opsAlertDispatcher).send(eq("WECHAT_REFUND_CLOSED"), anyString(),
                 eq("opId=OP-1 outRefundNo=12345678901234567890 渠道已关闭该退款单，不会再退； 本地未记已退"));
+    }
+
+    @Test
+    void processingThenAbnormal_reportsRefundFailedManualException() {
+        // N-003：查询确认 ABNORMAL 落 REFUND_FAILED 时，复用 ops_exception 挂单笔台账（带对账指引）
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("ORDER-1", op.getGatewayTradeNo()))
+                .thenReturn(new ObjectMapper().valueToTree(Map.of("status", "ABNORMAL")));
+        when(paymentOperationMapper.finishProcessingRefund(
+                op.getOperationId(), op.getReason(), "退款 [refund:ABNORMAL]", "REFUND_FAILED"))
+                .thenReturn(1);
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                reconciler, "opsExceptionService", opsExceptionService);
+
+        assertEquals(1, reconciler.advanceProcessingRefunds());
+
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(opsExceptionService).report(eq("REFUND_FAILED_MANUAL"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), eq("OP-1"),
+                eq("渠道退款失败待人工处置"), detail.capture());
+        assertTrue(detail.getValue().contains("opId=OP-1"));
+        assertTrue(detail.getValue().contains("orderId=ORDER-1"));
+        assertTrue(detail.getValue().contains("channel=WECHAT"));
+        assertTrue(detail.getValue().contains("amountCents=200"));
+        assertTrue(detail.getValue().contains("渠道状态=ABNORMAL"));
+        assertTrue(detail.getValue().contains("payment_reconciliation"));
+    }
+
+    @Test
+    void processingThenAbnormal_conditionalUpdateMiss_doesNotReport() {
+        // N-003 幂等：条件 UPDATE 返回 0（被别的实例推进）⇒ 不建卡、不重复报
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("ORDER-1", op.getGatewayTradeNo()))
+                .thenReturn(new ObjectMapper().valueToTree(Map.of("status", "ABNORMAL")));
+        when(paymentOperationMapper.finishProcessingRefund(
+                op.getOperationId(), op.getReason(), "退款 [refund:ABNORMAL]", "REFUND_FAILED"))
+                .thenReturn(0);
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                reconciler, "opsExceptionService", opsExceptionService);
+
+        assertEquals(0, reconciler.advanceProcessingRefunds());
+
+        verify(opsExceptionService, never()).report(anyString(), anyString(), any(),
+                anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void processingThenNotFound_reportsRefundFailedManualException() {
+        // N-003：查无退款单（NOT_FOUND）同样落 REFUND_FAILED ⇒ 也要挂账
+        PaymentOperation op = pending("REFUND_PROCESSING");
+        when(paymentOperationMapper.findWechatRefundsAwaitingConfirmation()).thenReturn(List.of(op));
+        when(weChatPayV3Client.queryRefund("ORDER-1", op.getGatewayTradeNo()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_EXISTS"));
+        when(paymentOperationMapper.finishProcessingRefund(
+                op.getOperationId(), op.getReason(), "退款 [refund:NOT_FOUND]", "REFUND_FAILED"))
+                .thenReturn(1);
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                reconciler, "opsExceptionService", opsExceptionService);
+
+        assertEquals(1, reconciler.advanceProcessingRefunds());
+
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(opsExceptionService).report(eq("REFUND_FAILED_MANUAL"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), eq("OP-1"),
+                eq("渠道退款失败待人工处置"), detail.capture());
+        assertTrue(detail.getValue().contains("渠道状态=NOT_FOUND"));
+        assertTrue(detail.getValue().contains("payment_reconciliation"));
     }
 
     @Test

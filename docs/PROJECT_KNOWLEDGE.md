@@ -703,6 +703,57 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-16（CB-106 落地：券/活动支持按线长多选投放，实时跟随线长当前绑定）
+
+- ✅ **口径（2026-12-16 用户拍板）**：新增 `LINE_MANAGER` 投放范围，支持多选；按柜机当前
+  `line_device=ACTIVE` 绑定且 `line_manager=ACTIVE` 实时判定（不保存柜机快照，换绑/停用立即生效）；
+  活动仅三种 SKU 定价类型开放；线长跨商户不改变设备商户归属、分账与平台券成本台账。
+- ✅ **共享解析与选项**：新增 `MarketingLineScopeService`（配置校验去重/存在且 ACTIVE、精简线长下拉、
+  `findActiveManagerIds` 按 device 反查有效线长、`allows` fail-closed）；新增精简选项接口
+  `GET /api/v2/coupons/definitions/line-managers` 与 `GET /api/v2/ops/promotions/line-managers`
+  （复用券/活动列表权限，不暴露手机号/佣金/钱包）。
+- ✅ **券**：迁移 `V577__coupon_line_manager_scope.sql` 为 `coupon_definition` 加可空 `scope_manager_ids BIGINT[]`
+  并替换范围 CHECK 支持 `LINE_MANAGER`；`CouponScopeType`、请求/响应 DTO、实体、`CouponService.applyScope`、
+  `toDefDto`、`withinScope`/`selectBestCoupon`/`useCoupon` 接入；编辑切范围时显式清空旧范围列。
+- ✅ **活动**：`device_scope=LINE_MANAGER`，线长 ID 存 `rule_config.lineManagerIds`；
+  `PromotionActivityValidator` 校验（仅 SKU 类型、非空、正整数、有效 ACTIVE 线长）并规范化/切范围清残留；
+  `PromotionActivityMapper.findPricedCandidates` 与 `PromotionPlacementMapper.findActivePlacements`
+  通过 `line_device + line_manager` EXISTS 过滤，展示位范围同步。
+- ✅ **管理端**：`CouponsView.vue`、`PromotionsView.vue` 增加「指定线长」多选（停用线长回显但禁选）、
+  提交/回显/CSV（券）适配；`endpoints.ts` 与 `packages/shared-types/src/generated/openapi.ts` 同步。
+- 🧪 **测试**：新增 `MarketingLineScopeServiceTest`（5 例），扩展 `CouponScopeValidatorTest`（线长匹配/不匹配/fail-closed/validate）、
+  `CouponServiceTest`（线长券核销与创建规范化）、`PromotionActivityValidatorTest`（规范化/空/非法/非 SKU/切范围清残留）；
+  定向 Maven 测试通过；admin-vue `type-check` 通过。
+- 📌 **测试计划/文档**：`PRE_PRODUCTION_TEST_PLAN_2026-12.md` §B23 线长范围由 N/A 改为必测口径；
+  `NOT_INCLUDED_FIX_PLANS.md` N-002 补充 CB-106 迁移说明；竞品台账 `COMPETITOR_BENCHMARK.md` CB-106。
+
+### 2026-12-15（N-002 落地：平台券成本台账 V576，只记账不改分账/月结；平台券范围复用商户/柜机，不加「仅自营」校验）
+
+- ✅ **产品口径（2026-12-15 用户拍板）**：平台券只投自营柜机（复用既有券/活动范围选商户/柜机，**不加**新校验字段）；自营用券订单分账/月结继续按券后实付，`CommissionBaseCalc` / `RevenueSplitService` / 钱包 / 微信分账 / 月结**完全不动**；平台把券抵扣额记作平台券成本/营销费用；非自营券由商户自行承担；历史订单不回溯（CB-105）。
+- ✅ **新增平台券成本台账**：迁移 `V576__platform_coupon_cost_ledger.sql` 新表 `platform_coupon_cost_ledger`（一行一单 `order_id` 唯一，快照 `user_coupon_id/coupon_def_id/activity_id/device_id/merchant_id/coop_mode`，`original_cost_cents/current_cost_cents/refunded_cost_cents`，`occurred_at` 取订单 `created_at` 按 Asia/Shanghai 归日；表名 `_ledger` 自动落入通用数据通道写/删保护）。实体 `PlatformCouponCostLedger` + Mapper（`insertIgnore` 走 `ON CONFLICT (order_id) DO NOTHING` 幂等；`updateCost` 单行同步；聚合查询）。
+- ✅ **服务 `PlatformCouponCostLedgerService`**：`recordOnCollected` 仅「实收（`OrderCollectionGate.collected`）+ 用券抵扣>0 + 柜机 `coop_mode=SELF`」入账；`syncCostForOrder` 按订单当前 `coupon_discount_cents` 同步剩余/已冲回成本（无台账行历史单跳过）；`summary` 按活动×券定义聚合 + `ledger` 明细分页。
+- ✅ **写入接线**：实收确认 4 点（`SettlementOrderFinalizeService.finalizePaidSettlement`、`PayScoreOrderNotifyService.handlePaid`、`UnpaidOrderService.closeNetCovered` / `finalizeCollected`）入账；成本同步 3 点（`SettlementPartialRefundService.preparePartialRefund`、`SettlementWaiveRefundService.finalizeWaiveRefund`、`SettlementConfirmDisputeService.finalizeConfirmDispute`）同步。
+- ✅ **只读报表接口**（复用 `ops:marketing-roi:view`）：`GET /api/v2/ops/admin/growth/marketing-roi/coupon-cost/summary` 与 `/coupon-cost/ledger`；`packages/shared-types/src/generated/openapi.ts` 同步补路径/operation/schema。
+- 🧪 **测试**：新增 `PlatformCouponCostLedgerServiceTest`（11 例：自营入账/非自营跳过/无券与 0 抵扣跳过/PENDING 跳过/部分退同步/全额退归零/无台账行跳过/不变不更新/汇总聚合/分页富化/非法日期区间）；定向 Maven 测试通过（含受影响结算/退款/支付分/补缴测试类共 104 例全绿）。
+- 📌 **测试计划**：`PRE_PRODUCTION_TEST_PLAN_2026-12.md` §B23 由「能力态待确认」改为 N-002 已落地的实测口径（商户范围必测、线长/线路范围当前不支持记 N/A、自营/非自营台账断言、测试数据至少 2 商户+1 线长线路）；§21 N-002 状态同步。
+- 📌 **未做**：不改分账/月结/钱包/微信分账，不加 `CouponDefinition` 承担方字段，不回填历史单，不做管理端新页面；`check-concurrency-declaration` 仍有并行会话遗留的红（与本次无关）。
+
+### 2026-12-15（N-001 落地：过期批次自动报废 + 下架超时/无批次效期告警，默认停用）
+
+- ✅ **新增 `ExpiryAutoWriteOffService` + `ExpiryAutoWriteOffScheduler`**（task key `expiry-auto-writeoff`，Spring 常驻，每小时一轮）：候选 = 已过期（`expiry_date < today(Asia/Shanghai)`）+ `BLOCKED` + `quantity > 0`，且该批次没有「OPEN 且 `created_at > openCutoff`」的下架任务（已 RESOLVED 或 OPEN 超 `aicabinet.expiry.auto-writeoff.open-pull-off-days` 默认 7 天）；键集游标 `(expiry_date, lot_id)` 连续追平，单批失败不阻塞其余。已登记 `ScheduledTaskRegistry`、`ScheduledTaskStaleMonitor.SPRING_RESIDENT_TASK_KEYS`、`ScheduleZones.MAX_SILENCE_BY_TASK`（3h）。
+- ✅ **默认停用**：V575 `scheduled_task` 种子行 `enabled=FALSE`（含零残留 fail-loud 断言，同 `refund-retry`/V376/DC-29）；运营台「定时任务」可一键启停/立即执行；已登记测试计划 §12.8 开关台账。
+- ✅ **自动报废原语**：`InventoryOpsService.autoWriteOffExpiredLot(lotId, today, idempotencyKey)`：设备锁内复核条件 → `inventory_movement(ref_type='WRITE_OFF', ref_id='EXPIRY_WRITEOFF:<lotId>')` 幂等 → 复用 `InventoryLotService.writeOffLots`（按 `(device,sku,batch)` 唯一行原子扣减 + WRITE_OFF 流水 + 汇总同步）→ 写 `inventory_write_off`（`reason=EXPIRED`、`reason_category=EXPIRED`、`cost_cents=unitCost×qty`、`operator_id=NULL`，责任字段走同一 `applyV311LiabilityFields`）。不另起扣减/流水/写单路径。
+- ✅ **配套告警**：`PULL_OFF_TASK_OVERDUE`（MEDIUM，dedup `task:<taskId>`）与 `EXPIRY_UNTRACKED_SKU`（LOW，GLOBAL 聚合，归零自动 `resolveSystem`，仅提示不自动停售）落 `ops_exception`；已同步 `SysDictBootstrap` + `clients/merchant-mp/src/utils/todo-list.test.ts` 快照；`report` 失败只 warn 不打断已完成报废。
+- 🧪 **测试**：新增 `InventoryOpsExpiryAutoWriteOffTest`（5 例：成功原语/幂等命中/条件不满足/锁忙/并发 CONFLICT 不落单）、`ExpiryAutoWriteOffServiceTest`（6 例：候选幂等键/失败隔离/幂等跳过/游标翻页/超期下架告警/无批次告警）、`ExpiryAutoWriteOffSchedulerTest`（4 例：停用/成功/部分失败/异常），与原 `InventoryOpsConcurrencyTest`/`InventoryLotExpiryScanR18Test` 共 25 例全绿；`check-scheduled-task-seed/trybegin/watched`、`check-xxl-job-wiring`、`check-exception-type-dict`、`check-todo-type-coverage`、`check-migration-safety`、`check-competitor-benchmark`、`check-mybatis-null-clear`、`check-line-endings`、`check-bare-localdate`、`check-mapper-tz-timezone` PASS；merchant-mp todo-list 快照 34 例通过。
+- 📌 **范围**：不改过期停售/可售口径；无批次账本 SKU 只提示不自动停售；`check-concurrency-declaration` 仍红在并行会话的 `MerchantDevicePortalService`/`MerchantPrepOrderService`/`PointsRedeemService`（与本次无关）。
+
+### 2026-12-15（N-003 落地：渠道退款落 REFUND_FAILED 的单笔挂账复用 ops_exception）
+
+- ✅ **新增 `REFUND_FAILED_MANUAL` 异常类型**（20 字符 ≤ `varchar(32)`，已登记 `SysDictBootstrap` + merchant-mp 待办快照）：渠道退款落 `REFUND_FAILED` 终态时，复用既有 `ops_exception` 作为单笔挂账台账，**不新建表**；dedup 锚定 `operationId`，detail 带 opId / orderId / channel / amountCents / outRefundNo / 渠道状态 / 原因 + 当日 `payment_reconciliation`（Asia/Shanghai 的 `recon_date` + `channel`，按日×渠道聚合）核对指引，运营 claim→resolve 填写处置结论与凭证。
+- ✅ **只在状态迁移成功的那一拍挂账（防重复 / 防 resolve 后复活）**：`OrderPaymentService.markRefundFailed`（`failIfInitiated` 返回 >0）、`finalizeLiveOrderRefund`（PROCESSING→REFUND_FAILED 条件 UPDATE 得手）、`recordRefundFailed`（新建 `:ABNORMAL` 痕迹行）、`WeChatRefundReconciler` 的 ABNORMAL/CLOSED 与 NOT_FOUND 两条（`finishProcessingRefund` 得手）。统一走 `RefundFailedManualReport` 静态原语，报不上只 warn、不影响已落库的 REFUND_FAILED 状态。
+- 🧪 **测试**：`OrderPaymentRefundRetryTraceTest` 新增 4 例（耗尽挂账 + detail 断言、条件更新未得手不报、ABNORMAL 新建痕迹挂账、重复调用不报、PROCESSING→ABNORMAL 得手才报/未得手不报）；`WeChatRefundReconcilerTest` 新增 3 例（ABNORMAL 挂账 + detail、条件未得手不报、NOT_FOUND 挂账）。两文件 29 例全绿；`check:exception-type-dict`、`check:todo-type-coverage` PASS。
+- 📌 **未做（仍在 §21 未纳入项）**：N-001 效期自动报废过账、N-002 券成本承担方；本项为 N-003 按 A 方案落地。
+
 ### 2026-12-15（技术债收口：对账两处 P3 + DEAD 兜底标记列 V573 + 备货预览/N+1 + 超时关单持久化轮转 V574）
 
 - ✅ **对账两处 P3**：`AlipayBillCsvParser` 只把实测的极简无账单页（≤128 字节且去标签正文 == Error）判

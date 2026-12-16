@@ -202,6 +202,36 @@ class RefundRetrySchedulerTest {
         verify(orderPaymentService, never()).retryFromInitiatedTrace(any());
     }
 
+    /**
+     * 2026-12-15 审查 P2：UNKNOWN 跳过前必须 touch。
+     * exhaustOverdue 按 updated_at 升序取 20 条，不推后则这批痕迹每轮都占满窗口，第 21 条起饿死。
+     */
+    @Test
+    void runRetry_exhaustDefersUnknown_touchesTraceToMoveQueueHead() {
+        PaymentOperation t = trace("O-SC-UNKNOWN-TOUCH");
+        when(taskService.tryBegin(RefundRetryScheduler.REFUND_RETRY, 600)).thenReturn(true);
+        when(paymentOperationMapper.selectList(any())).thenReturn(Collections.emptyList(), List.of(t));
+        when(orderPaymentService.queryInitiatedRefundStatus(t)).thenReturn("UNKNOWN");
+
+        scheduler.runRetry();
+
+        verify(paymentOperationMapper).touchIfInitiated(eq(t.getOperationId()), any());
+        verify(orderPaymentService, never()).markRefundFailed(any(), anyString());
+    }
+
+    /** 2026-12-15 审查 P2：重发抛错同样要 touch（同族：按 updated_at 排序的队头永久占位）。 */
+    @Test
+    void runRetry_staleRetryThrows_touchesTraceToMoveQueueHead() {
+        PaymentOperation bad = trace("O-SC-THROW");
+        when(taskService.tryBegin(RefundRetryScheduler.REFUND_RETRY, 600)).thenReturn(true);
+        when(paymentOperationMapper.selectList(any())).thenReturn(List.of(bad), Collections.emptyList());
+        doThrow(new RuntimeException("channel down")).when(orderPaymentService).retryFromInitiatedTrace(bad);
+
+        scheduler.runRetry();
+
+        verify(paymentOperationMapper).touchIfInitiated(eq(bad.getOperationId()), any());
+    }
+
     @Test
     void runRetry_exhaustClosesWhenChannelAlreadySucceeded() {
         PaymentOperation t = trace("O-SC-SUCCESS");
@@ -261,5 +291,54 @@ class RefundRetrySchedulerTest {
 
     private int weChatRefundReconcilerAdvanceCalls() {
         return 0;
+    }
+
+    // ── 2026-12-15 审查 P2：悬挂痕迹告警的分页/轮转 ──
+
+    private List<PaymentOperation> traces(String prefix, int count) {
+        return java.util.stream.IntStream.range(0, count)
+                .mapToObj(i -> trace(prefix + "-" + i))
+                .toList();
+    }
+
+    /** 满页（50 条）必须继续按 operation_id 续扫，队尾回绕一次即止 —— 第 51 条起不再永不告警。 */
+    @Test
+    void runQuery_alertsAcrossPages_thenWrapsToHeadOnce() {
+        when(taskService.tryBegin(RefundRetryScheduler.REFUND_QUERY, 600)).thenReturn(true);
+        when(paymentOperationMapper.selectList(any())).thenReturn(
+                traces("P1", RefundRetryScheduler.ALERT_PAGE_SIZE),
+                traces("P2", RefundRetryScheduler.ALERT_PAGE_SIZE),
+                Collections.emptyList(),
+                Collections.emptyList());
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        ReflectionTestUtils.setField(scheduler, "opsExceptionService", opsExceptionService);
+
+        scheduler.runQuery();
+
+        verify(opsExceptionService, times(RefundRetryScheduler.ALERT_PAGE_SIZE * 2))
+                .report(eq("REFUND_INITIATED_UNRESOLVED"), eq("HIGH"),
+                        any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                        anyString(), anyString(), anyString());
+        // 两页 + 队尾空页 + 回绕后空页
+        verify(paymentOperationMapper, times(4)).selectList(any());
+    }
+
+    /** 单轮上限：积压再多也只扫 ALERT_MAX_ROWS 条并留断点，不会每分钟全量重报。 */
+    @Test
+    void runQuery_alertScanStopsAtPerRoundCap() {
+        when(taskService.tryBegin(RefundRetryScheduler.REFUND_QUERY, 600)).thenReturn(true);
+        when(paymentOperationMapper.selectList(any()))
+                .thenReturn(traces("CAP", RefundRetryScheduler.ALERT_PAGE_SIZE));
+        OpsExceptionService opsExceptionService = org.mockito.Mockito.mock(OpsExceptionService.class);
+        ReflectionTestUtils.setField(scheduler, "opsExceptionService", opsExceptionService);
+
+        scheduler.runQuery();
+
+        verify(paymentOperationMapper, times(RefundRetryScheduler.ALERT_MAX_ROWS / RefundRetryScheduler.ALERT_PAGE_SIZE))
+                .selectList(any());
+        verify(opsExceptionService, times(RefundRetryScheduler.ALERT_MAX_ROWS))
+                .report(eq("REFUND_INITIATED_UNRESOLVED"), eq("HIGH"),
+                        any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                        anyString(), anyString(), anyString());
     }
 }

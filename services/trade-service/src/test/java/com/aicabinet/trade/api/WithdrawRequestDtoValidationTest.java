@@ -37,27 +37,36 @@ class WithdrawRequestDtoValidationTest {
 
     @Test
     void walletAdjust_amountRequired() {
-        var v = validator.validate(new WalletAdjustRequest(null, "备注"));
+        var v = validator.validate(new WalletAdjustRequest(null, "备注", "REQ-1"));
         assertThat(v).anyMatch(x -> "amountCents".equals(x.getPropertyPath().toString()));
     }
 
     @Test
     void walletAdjust_longMinValueRejected() {
         // 旧实现可穿透：Long.MIN_VALUE 取负仍为负 ⇒ 扣款变充值语义反转
-        var v = validator.validate(new WalletAdjustRequest(Long.MIN_VALUE, null));
+        var v = validator.validate(new WalletAdjustRequest(Long.MIN_VALUE, null, "REQ-1"));
         assertThat(v).anyMatch(x -> "amountCents".equals(x.getPropertyPath().toString()));
     }
 
     @Test
     void walletAdjust_overCapRejected() {
-        var v = validator.validate(new WalletAdjustRequest(100_000_001L, null));
+        var v = validator.validate(new WalletAdjustRequest(100_000_001L, null, "REQ-1"));
         assertThat(v).anyMatch(x -> "amountCents".equals(x.getPropertyPath().toString()));
     }
 
     @Test
     void walletAdjust_normalAmountAccepted() {
-        var v = validator.validate(new WalletAdjustRequest(-50_000L, "盘亏调账"));
+        var v = validator.validate(new WalletAdjustRequest(-50_000L, "盘亏调账", "REQ-1"));
         assertThat(v).isEmpty();
+    }
+
+    /** 2026-12-15 审查 P1-1（CB-089）：调账幂等键必填 —— 缺键不得退化成「每次新记账」。 */
+    @Test
+    void walletAdjust_requestNoRequired() {
+        assertThat(validator.validate(new WalletAdjustRequest(1_000L, "备注", null)))
+                .anyMatch(x -> "requestNo".equals(x.getPropertyPath().toString()));
+        assertThat(validator.validate(new WalletAdjustRequest(1_000L, "备注", "x".repeat(65))))
+                .anyMatch(x -> "requestNo".equals(x.getPropertyPath().toString()));
     }
 
     @Test

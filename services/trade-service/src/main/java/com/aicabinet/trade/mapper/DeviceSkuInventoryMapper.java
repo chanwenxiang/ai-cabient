@@ -5,9 +5,11 @@ import com.aicabinet.trade.domain.DeviceSkuInventoryId;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.io.Serializable;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInventory> {
@@ -50,6 +52,17 @@ public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInven
         List<DeviceSkuInventory> findLowStockLimit(@org.apache.ibatis.annotations.Param("limit") int limit);
 
         long countLowStockByDeviceIds(@org.apache.ibatis.annotations.Param("deviceIds") Collection<String> deviceIds);
+
+    /**
+     * N-001 配套告警：有货、配了保质期（shelf_life_days 非空），但该柜该 SKU 没有批次账本行
+     * ⇒ 效期不可控（不自动停售，只提示）。返回列：device_id / sku_id / quantity / shelf_life_days。
+     */
+    List<LinkedHashMap<String, Object>> selectUntrackedShelfLifeInventory(@Param("limit") int limit);
+
+    default List<LinkedHashMap<String, Object>> findUntrackedShelfLifeInventory(int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        return selectUntrackedShelfLifeInventory(lim);
+    }
 
     /** Composite PK: (device_id, sku_id) — MyBatis-Plus selectById needs a single @TableId. */
     @Override

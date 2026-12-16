@@ -78,6 +78,8 @@ public class UnpaidOrderService {
     private final com.aicabinet.trade.mapper.PayScoreOrderMapper payScoreOrderMapper;
     private final UnpaidDunningService unpaidDunningService;
     private final TransactionTemplate requiresNewTx;
+    /** N-002：补缴/净额覆盖实收确认后落平台券成本台账。 */
+    private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
 
     public UnpaidOrderService(CabinetOrderMapper orderRepository,
                               CabinetOrderLineMapper orderLineRepository,
@@ -103,7 +105,8 @@ public class UnpaidOrderService {
                               OpsExceptionService opsExceptionService,
                               UnpaidDunningService unpaidDunningService,
                               PlatformTransactionManager transactionManager,
-                              com.aicabinet.trade.mapper.PayScoreOrderMapper payScoreOrderMapper) {
+                              com.aicabinet.trade.mapper.PayScoreOrderMapper payScoreOrderMapper,
+                              PlatformCouponCostLedgerService platformCouponCostLedgerService) {
         this.orderRepository = orderRepository;
         this.orderLineRepository = orderLineRepository;
         this.userInfoRepository = userInfoRepository;
@@ -130,6 +133,7 @@ public class UnpaidOrderService {
         this.unpaidDunningService = unpaidDunningService;
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.platformCouponCostLedgerService = platformCouponCostLedgerService;
     }
 
     /**
@@ -800,6 +804,9 @@ public class UnpaidOrderService {
                     order.getOrderId(), order.getTotalAmountCents(), Instant.now());
         }
         revenueSplitService.recordSplit(order);
+        // N-002：净额覆盖 = 已实收，落平台券成本台账（幂等）。
+        // CONCURRENCY: 结单与分账均在订单锁/条件更新内串行；台账 order_id 唯一 ON CONFLICT DO NOTHING。
+        platformCouponCostLedgerService.recordOnCollected(order);
         unpaidDunningService.onUnpaidCleared(order.getUserId());
         auditService.appendLog(0L, "ORDER_COLLECT_NET_COVERED", ORDER, order.getOrderId(),
                 "净额 " + alreadyPaidCents + " 分已覆盖应付，直接结单");
@@ -888,6 +895,8 @@ public class UnpaidOrderService {
         //   （ConsumerE2ETest.f6 补扣链 20:30 复现，pg_locks 实证 PID61 UPDATE cabinet_order
         //   持 user_coupon RowExclusiveLock，PID62 SELECT user_coupon FOR UPDATE 等事务 ID）。
         revenueSplitService.recordSplit(order);
+        // N-002：补缴/对账收口 = 已实收，落平台券成本台账（幂等）。
+        platformCouponCostLedgerService.recordOnCollected(order);
         unpaidDunningService.onUnpaidCleared(order.getUserId());
         // 渠道成功/自动对账都要释放开门预授权；capture/已释放场景幂等 no-op
         if (order.getSessionId() != null) {

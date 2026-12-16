@@ -338,7 +338,7 @@
               <template #label>
                 投放范围
                 <HelpTip
-                  content="指定商户 = 该商户名下所有柜机可参与活动。"
+                  content="指定商户 = 该商户名下所有柜机可参与活动；指定线长 = 所选线长当前绑定的柜机可参与活动（仅三种 SKU 活动支持）。"
                   aria-label="投放范围说明"
                 />
               </template>
@@ -347,6 +347,9 @@
                   <el-radio value="ALL">全部柜机</el-radio>
                   <el-radio value="SPECIFIC">指定柜机</el-radio>
                   <el-radio value="MERCHANT">指定商户</el-radio>
+                  <el-radio v-if="SKU_TYPES.has(form.activityType)" value="LINE_MANAGER"
+                    >指定线长</el-radio
+                  >
                 </el-radio-group>
               </div>
             </el-form-item>
@@ -387,6 +390,27 @@
                   :key="m.merchantId"
                   :label="m.merchantName || m.merchantId"
                   :value="m.merchantId"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col v-if="form.deviceScope === 'LINE_MANAGER'" :span="24">
+            <el-form-item label="选择线长" required>
+              <el-select
+                v-model="form.lineManagerIds"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                placeholder="选择线长（按当前绑定的柜机实时生效）"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="m in lineManagerOptions"
+                  :key="m.managerId"
+                  :label="lineManagerLabel(m)"
+                  :value="m.managerId"
+                  :disabled="m.status !== 'ACTIVE'"
                 />
               </el-select>
             </el-form-item>
@@ -587,6 +611,13 @@ interface MerchantOption {
   merchantName?: string;
 }
 
+interface LineManagerOption {
+  managerId: number;
+  managerName?: string;
+  orgName?: string;
+  status?: string;
+}
+
 interface ImageAsset {
   assetId: number;
   title: string;
@@ -619,6 +650,7 @@ const showDialog = ref(false);
 const editingId = ref<number | null>(null);
 const deviceOptions = ref<{ deviceId: string; deviceName?: string }[]>([]);
 const merchantOptions = ref<MerchantOption[]>([]);
+const lineManagerOptions = ref<LineManagerOption[]>([]);
 const skuOptions = ref<SkuOption[]>([]);
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建
@@ -680,6 +712,7 @@ const emptyForm = () => ({
   deviceScope: 'ALL',
   deviceIds: [] as string[],
   merchantIds: [] as string[],
+  lineManagerIds: [] as number[],
   skuIds: [] as string[],
   reduceYuan: 1,
   discountZhe: 8.5,
@@ -706,12 +739,19 @@ const CSV_HEADERS = [
 interface RuleConfigShape {
   deviceIds: string[];
   merchantIds: string[];
+  lineManagerIds: number[];
   skuIds: string[];
   totalOrderLimit: number;
 }
 
 function parseRuleConfig(ruleConfig?: string | Record<string, unknown> | null): RuleConfigShape {
-  const empty: RuleConfigShape = { deviceIds: [], merchantIds: [], skuIds: [], totalOrderLimit: 0 };
+  const empty: RuleConfigShape = {
+    deviceIds: [],
+    merchantIds: [],
+    lineManagerIds: [],
+    skuIds: [],
+    totalOrderLimit: 0
+  };
   if (!ruleConfig) return empty;
   try {
     const obj =
@@ -720,10 +760,15 @@ function parseRuleConfig(ruleConfig?: string | Record<string, unknown> | null): 
         : ruleConfig;
     const list = (v: unknown): string[] =>
       Array.isArray(v) ? v.map(String).filter((x) => x.trim() !== '') : [];
+    const idList = (v: unknown): number[] =>
+      Array.isArray(v)
+        ? v.map((x) => Number(x)).filter((id) => Number.isInteger(id) && id > 0)
+        : [];
     const total = Number(obj.totalOrderLimit);
     return {
       deviceIds: list(obj.deviceIds),
       merchantIds: list(obj.merchantIds),
+      lineManagerIds: idList(obj.lineManagerIds),
       skuIds: list(obj.skuIds),
       totalOrderLimit: Number.isFinite(total) && total > 0 ? total : 0
     };
@@ -772,6 +817,9 @@ function deviceScopeLabel(row: { deviceScope?: string; ruleConfig?: string }) {
   }
   if (row.deviceScope === 'MERCHANT') {
     return rule.merchantIds.length ? `${rule.merchantIds.length} 个商户` : '指定商户';
+  }
+  if (row.deviceScope === 'LINE_MANAGER') {
+    return rule.lineManagerIds.length ? `${rule.lineManagerIds.length} 位线长` : '指定线长';
   }
   return row.deviceScope;
 }
@@ -824,10 +872,32 @@ async function loadMerchants() {
   }
 }
 
+function lineManagerLabel(m: LineManagerOption) {
+  const org = m.orgName ? ` · ${m.orgName}` : '';
+  const disabled = m.status && m.status !== 'ACTIVE' ? '（已停用）' : '';
+  return `${m.managerName || `线长 ${m.managerId}`}${org}${disabled}`;
+}
+
+async function loadLineManagers() {
+  try {
+    lineManagerOptions.value =
+      (await api.request<LineManagerOption[]>(
+        AdminEndpoints.promotionLineManagerOptions(),
+        'GET'
+      )) || [];
+  } catch {
+    lineManagerOptions.value = [];
+  }
+}
+
 async function loadSkus() {
   try {
+    // 2026-12-15 审查 P1-2：改走营销域专用只读端点（权限 ops:promotion:list）。
+    // 原先取商品管理端点 skusCatalogPage（要 ops:sku:list）⇒ 只有营销权限的角色选不了品、
+    // 建不了活动；改指争议/异常专用的 /api/v2/ops/skus 也不通（它要 ops:dispute|
+    // ops:exception:handle）。该端点返回裸数组，且只回 skuId/skuName/priceCents/status。
     const data = await api.request<SkuOption[] | { items?: SkuOption[] }>(
-      AdminEndpoints.skusCatalogPage,
+      AdminEndpoints.promotionSkuOptions,
       'GET'
     );
     const list = Array.isArray(data) ? data : data.items || [];
@@ -886,6 +956,7 @@ function onAction({ key, row }: { key: string; row: PromotionRow }) {
 function openCreate() {
   editingId.value = null;
   form.value = emptyForm();
+  void loadLineManagers();
   showDialog.value = true;
 }
 
@@ -901,20 +972,22 @@ function openEdit(row: PromotionRow) {
     userLimit: row.userLimit ?? 1,
     totalOrderLimit: rule.totalOrderLimit,
     deviceScope:
-      row.deviceScope === 'SPECIFIC' || row.deviceScope === 'MERCHANT' ? row.deviceScope : 'ALL',
+      row.deviceScope === 'SPECIFIC' ||
+      row.deviceScope === 'MERCHANT' ||
+      row.deviceScope === 'LINE_MANAGER'
+        ? row.deviceScope
+        : 'ALL',
     deviceIds: rule.deviceIds,
     merchantIds: rule.merchantIds,
+    lineManagerIds: rule.lineManagerIds,
     skuIds: rule.skuIds,
     reduceYuan: row.reduceCents ? centsToYuanNumber(row.reduceCents) : 1,
     discountZhe: row.discountBps ? discountBpsToZhe(row.discountBps) : 8.5,
     fixedPriceYuan: row.fixedPriceCents ? centsToYuanNumber(row.fixedPriceCents) : 0.01,
     description: row.description || ''
   };
+  void loadLineManagers();
   showDialog.value = true;
-}
-
-function toCents(yuanValue: number) {
-  return Math.max(0, Math.round(Number(yuanValue || 0) * 100));
 }
 
 async function onSubmit() {
@@ -933,17 +1006,27 @@ async function onSubmit() {
   if (f.deviceScope === 'MERCHANT' && !f.merchantIds.length) {
     return ElMessage.warning('指定商户时请至少选择一个商户');
   }
+  if (f.deviceScope === 'LINE_MANAGER') {
+    if (!SKU_TYPES.has(f.activityType)) {
+      return ElMessage.warning('按线长投放仅支持商品立减/商品折扣/一口价活动');
+    }
+    if (!f.lineManagerIds.length) {
+      return ElMessage.warning('指定线长时请至少选择一位线长');
+    }
+  }
   let reduceCents: number | null = null;
   let discountBps: number | null = null;
   let fixedPriceCents: number | null = null;
   if (f.activityType === 'SKU_REDUCE') {
-    reduceCents = toCents(f.reduceYuan);
+    // 2026-12-15 审查 P3：删掉本地 toCents（与单源 yuanToCents 双口径，
+    // 对超大输入会静默给出一个「看起来正常」的错值）。非法输入落 0 ⇒ 走下面的告警。
+    reduceCents = yuanToCents(f.reduceYuan) ?? 0;
     if (reduceCents < 1) return ElMessage.warning('立减金额需大于 0');
   } else if (f.activityType === 'SKU_DISCOUNT') {
     discountBps = zheToDiscountBps(f.discountZhe);
     if (discountBps <= 0 || discountBps >= 10000) return ElMessage.warning('折扣需在 0-10 折之间');
   } else if (f.activityType === 'SKU_FIXED_PRICE') {
-    fixedPriceCents = toCents(f.fixedPriceYuan);
+    fixedPriceCents = yuanToCents(f.fixedPriceYuan) ?? 0;
     if (fixedPriceCents < 1) return ElMessage.warning('一口价需大于 0（不允许 0 元购）');
   }
   const body = {
@@ -958,6 +1041,7 @@ async function onSubmit() {
     ruleConfig: JSON.stringify({
       deviceIds: f.deviceScope === 'SPECIFIC' ? f.deviceIds : [],
       merchantIds: f.deviceScope === 'MERCHANT' ? f.merchantIds : [],
+      lineManagerIds: f.deviceScope === 'LINE_MANAGER' ? f.lineManagerIds : [],
       skuIds: f.skuIds,
       totalOrderLimit: f.totalOrderLimit || 0
     }),

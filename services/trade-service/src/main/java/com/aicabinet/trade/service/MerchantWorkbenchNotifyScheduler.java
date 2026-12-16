@@ -29,17 +29,26 @@ public class MerchantWorkbenchNotifyScheduler {
             return;
         }
         boolean failed = false;
+        boolean partial = false;
         String summary = "本次无商户待办推送";
         try {
-            int sent = merchantNotifyService.dispatchWorkbenchAlerts();
+            MerchantNotifyService.DispatchResult result = merchantNotifyService.dispatchWorkbenchAlerts();
+            int sent = result.sent();
             summary = sent <= 0 ? "本次无商户待办推送" : "推送商户待办 " + sent + " 条";
+            if (result.failed() > 0) {
+                // 2026-12-15 审查 P3：逐用户失败只 warn ⇒ 调度台恒绿，失败被掩盖
+                partial = true;
+                summary = summary + "，失败 " + result.failed() + " 个用户（下一轮重试）";
+            }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(MERCHANT_NOTIFY, "FAILED", e.getMessage(), start);
+            taskService.finish(MERCHANT_NOTIFY, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             log.warn("merchant workbench notify scheduler failed", e);
         } finally {
             if (!failed) {
-                taskService.finish(MERCHANT_NOTIFY, "SUCCESS", summary, start);
+                taskService.finish(MERCHANT_NOTIFY,
+                        partial ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
     }

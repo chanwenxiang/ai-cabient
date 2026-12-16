@@ -224,6 +224,8 @@ public class PointsRedeemService {
      */
     @Transactional
     public PointsRedeemItemDto adminUpsert(Long operatorId, PointsRedeemItemDto dto) {
+        // CONCURRENCY: 运营后台低频配置写入，按 itemId 单行 save + 审计；积分/库存的实际扣减在兑换路径
+        // 由用户维度分布式锁串行（本方法不改用户积分/库存余额）。
         requireRedeemParams(dto);
         PointsRedeemItem item = dto.itemId() != null
                 ? redeemItemRepository.findById(dto.itemId())
@@ -231,7 +233,7 @@ public class PointsRedeemService {
                 : new PointsRedeemItem();
         item.setTitle(dto.title());
         item.setSubtitle(dto.subtitle());
-        item.setCoverEmoji(dto.coverEmoji() == null ? "馃巵" : dto.coverEmoji());
+        item.setCoverEmoji(dto.coverEmoji() == null ? "🎁" : dto.coverEmoji());
         item.setPointsCost(dto.pointsCost());
         item.setCouponDefId(dto.couponDefId());
         item.setStockTotal(dto.stockTotal());

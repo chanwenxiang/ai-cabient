@@ -90,7 +90,8 @@ public class ScheduledTaskRegistry {
                                  JiangyiProductStatePollScheduler jiangyiProductStatePollScheduler,
                                  ChargePendingReconciler chargePendingReconciler,
                                  NotificationDispatchOutboxScheduler notificationDispatchOutboxScheduler,
-         PrepOrderCompletionSweeper prepOrderCompletionSweeper) {
+         PrepOrderCompletionSweeper prepOrderCompletionSweeper,
+                                 ExpiryAutoWriteOffScheduler expiryAutoWriteOffScheduler) {
         register("device-presence", "设备离线巡检", "DEVICE", V_60, 600,
                 devicePresenceService::markStaleDevicesOffline);
         register("session-opening-expire", "开门超时会话清理", TRADE, V_30, 600,
@@ -152,6 +153,11 @@ public class ScheduledTaskRegistry {
         // 这里每 10 分钟按同一判据兜底收口（WA-027：新建任务必须同时进看护面与注册面）
         register("prep-order-completion-sweep", "备货单终态补偿", TRADE, "每 10 分钟", 300,
                 prepOrderCompletionSweeper::sweep);
+        // N-001（测试计划 §21）：过期批次自动报废 + 超期下架/无批次效期告警。
+        // 默认停用（V573 种子行 enabled=FALSE，同 refund-retry 先例），运营台按需开启；
+        // Spring 常驻不进 XXL KEYS（tryBegin/finish 自带启停/锁/执行记录/看护）。
+        register("expiry-auto-writeoff", "过期批次自动报废", "WAREHOUSE", "每 60 分钟", 600,
+                expiryAutoWriteOffScheduler::expireWriteOff);
         // B1-B2：CHARGE_PENDING 对账（分钟级，Spring 常驻不进 XXL，同 refund-retry）
         register("charge-pending-reconcile", "扣款回执对账", FINANCE, "每 2 分钟", 300,
                 chargePendingReconciler::run);

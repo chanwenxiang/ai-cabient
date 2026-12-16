@@ -28,6 +28,12 @@ public class RefundRetryScheduler {
     static final long EXHAUST_AFTER_MINUTES = 30;
     /** 痕迹静默期：HTTP 正常链路最长几十秒，2 分钟内不动（防与主链并发双发）。 */
     static final long QUIET_MINUTES = 2;
+    /** 悬挂痕迹告警的分页大小与单轮上限（触顶留断点，下一轮续扫）。 */
+    static final int ALERT_PAGE_SIZE = 50;
+    static final int ALERT_MAX_ROWS = 500;
+    /** 告警轮转游标（operation_id 升序 + 队尾回绕）。 */
+    private final java.util.concurrent.atomic.AtomicReference<String> alertRotationCursor =
+            new java.util.concurrent.atomic.AtomicReference<>();
 
     private final PaymentOperationMapper paymentOperationMapper;
     private final OrderPaymentService orderPaymentService;
@@ -114,6 +120,9 @@ public class RefundRetryScheduler {
                     touch(trace);
                 }
             } catch (Exception e) {
+                // 2026-12-15 审查 P2：异常也要推后（updated_at 排序下的队头），
+                // 否则这笔每轮都占窗口前排，把后面的痕迹永久饿死。
+                touch(trace);
                 log.warn("refund retry failed orderId={}: {}", trace.getOrderId(), e.getMessage());
             }
         }
@@ -136,6 +145,10 @@ public class RefundRetryScheduler {
                 // 等下轮查单明确后再判，避免把「已退款成功但本地未收口」误标成失败。
                 String channelStatus = orderPaymentService.queryInitiatedRefundStatus(trace);
                 if ("UNKNOWN".equalsIgnoreCase(channelStatus)) {
+                    // 2026-12-15 审查 P2：跳过前必须 touch —— 本方法按 updated_at 升序取 20 条，
+                    // 不推后则这批 UNKNOWN 痕迹每轮都占满窗口，第 21 条起永远轮不到。
+                    // 耗尽判定按 created_at，推后不影响它下轮仍会被扫到。
+                    touch(trace);
                     log.warn("refund exhaust deferred: channel status unknown orderId={}", trace.getOrderId());
                     continue;
                 }
@@ -147,6 +160,7 @@ public class RefundRetryScheduler {
                 orderPaymentService.markRefundFailed(trace, "超 " + EXHAUST_AFTER_MINUTES + " 分钟无终态");
                 exhausted++;
             } catch (Exception e) {
+                touch(trace);
                 log.warn("refund exhaust failed orderId={}: {}", trace.getOrderId(), e.getMessage());
             }
         }
@@ -177,36 +191,70 @@ public class RefundRetryScheduler {
      * 的扫描集不含 {@code REFUND_INITIATED} ⇒ 渠道退款超时/进程崩溃留下的痕迹**既不重发也不告警**，
      * 永久悬挂。这里只补「有人看得见」这一半：**不改任何资金状态、不重发渠道退款**，
      * 也不把痕迹置失败（置失败仍由 refund-retry 的 exhaustOverdue 负责，需运营台显式开启）。
+     *
+     * <p>2026-12-15 审查 P2：原先固定取 created_at 最旧 50 条，这 50 条只要一直未收口就每分钟
+     * 占满窗口，第 51 条起永不告警。改为按 operation_id 轮转分页：触顶留断点、队尾回绕，
+     * 单轮最多扫 {@link #ALERT_MAX_ROWS} 条，保证每条痕迹都能报到。
      */
     private int alertStaleInitiated() {
         Instant deadline = Instant.now().minusSeconds(EXHAUST_AFTER_MINUTES * 60);
-        List<PaymentOperation> stale = paymentOperationMapper.selectList(
-                Wrappers.<PaymentOperation>lambdaQuery()
-                        .eq(PaymentOperation::getStatus, "REFUND_INITIATED")
-                        .lt(PaymentOperation::getCreatedAt, deadline)
-                        .orderByAsc(PaymentOperation::getCreatedAt)
-                        .last("LIMIT 50"));
+        String cursor = alertRotationCursor.get();
+        boolean wrapped = false;
         int alerted = 0;
-        for (PaymentOperation trace : stale) {
-            try {
-                if (opsExceptionService == null) {
-                    log.error("refund initiated trace unresolved opId={} orderId={} channel={}",
-                            trace.getOperationId(), trace.getOrderId(), trace.getChannel());
-                    continue;
+        int scanned = 0;
+        while (true) {
+            String after = cursor;
+            List<PaymentOperation> page = paymentOperationMapper.selectList(
+                    Wrappers.<PaymentOperation>lambdaQuery()
+                            .eq(PaymentOperation::getStatus, "REFUND_INITIATED")
+                            .lt(PaymentOperation::getCreatedAt, deadline)
+                            .gt(after != null && !after.isBlank(), PaymentOperation::getOperationId, after)
+                            .orderByAsc(PaymentOperation::getOperationId)
+                            .last("LIMIT " + ALERT_PAGE_SIZE));
+            if (page.isEmpty()) {
+                if (after == null || wrapped) {
+                    cursor = null;
+                    break;
                 }
-                opsExceptionService.report("REFUND_INITIATED_UNRESOLVED", "HIGH",
-                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                                null, null, trace.getOrderId(), trace.getUserId()),
-                        trace.getOperationId(),
-                        "退款痕迹超 30 分钟无终态",
-                        "opId=" + trace.getOperationId() + " 订单=" + trace.getOrderId()
-                                + " 渠道=" + trace.getChannel() + " 金额(分)=" + trace.getAmountCents()
-                                + "；refund-retry 任务默认停用（DC-29），该退款既未重发也未转人工，请人工核对渠道结果");
-                alerted++;
-            } catch (Exception e) {
-                log.warn("refund initiated alert failed opId={}: {}", trace.getOperationId(), e.toString());
+                // 游标已到队尾：回绕队首
+                cursor = null;
+                wrapped = true;
+                continue;
+            }
+            for (PaymentOperation trace : page) {
+                try {
+                    if (opsExceptionService == null) {
+                        log.error("refund initiated trace unresolved opId={} orderId={} channel={}",
+                                trace.getOperationId(), trace.getOrderId(), trace.getChannel());
+                        continue;
+                    }
+                    opsExceptionService.report("REFUND_INITIATED_UNRESOLVED", "HIGH",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    null, null, trace.getOrderId(), trace.getUserId()),
+                            trace.getOperationId(),
+                            "退款痕迹超 30 分钟无终态",
+                            "opId=" + trace.getOperationId() + " 订单=" + trace.getOrderId()
+                                    + " 渠道=" + trace.getChannel() + " 金额(分)=" + trace.getAmountCents()
+                                    + "；refund-retry 任务默认停用（DC-29），该退款既未重发也未转人工，请人工核对渠道结果");
+                    alerted++;
+                } catch (Exception e) {
+                    log.warn("refund initiated alert failed opId={}: {}", trace.getOperationId(), e.toString());
+                }
+            }
+            scanned += page.size();
+            cursor = page.get(page.size() - 1).getOperationId();
+            if (page.size() < ALERT_PAGE_SIZE) {
+                // 本轮已到队尾：下轮从队首重扫
+                cursor = null;
+                break;
+            }
+            if (scanned >= ALERT_MAX_ROWS) {
+                log.warn("refund initiated alert 触及单轮上限 {} 条，剩余痕迹下一轮从 opId={} 续扫",
+                        ALERT_MAX_ROWS, cursor);
+                break;
             }
         }
+        alertRotationCursor.set(cursor);
         return alerted;
     }
 

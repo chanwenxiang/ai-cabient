@@ -50,6 +50,7 @@ public class NotificationService {
     private final NotificationDispatchOutboxService outboxService;
     private final DistributedLockService distributedLockService;
     private final AdminAuditService auditService;
+    private final OpsExceptionService opsExceptionService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final NotificationService self;
 
@@ -59,6 +60,7 @@ public class NotificationService {
                                NotificationDispatchOutboxService outboxService,
                                DistributedLockService distributedLockService,
                                AdminAuditService auditService,
+                               OpsExceptionService opsExceptionService,
                                @Lazy NotificationService self) {
         this.templateRepository = templateRepository;
         this.logRepository = logRepository;
@@ -66,6 +68,7 @@ public class NotificationService {
         this.outboxService = outboxService;
         this.distributedLockService = distributedLockService;
         this.auditService = auditService;
+        this.opsExceptionService = opsExceptionService;
         this.self = self;
     }
 
@@ -201,6 +204,9 @@ public class NotificationService {
                 if (!durable) {
                     log.error("notification fallback has no durable carrier — dropped key={} template={} userId={}",
                             clientMsgId, message.templateCode(), message.userId());
+                    // 2026-12-15 审查 P2：只留一行 error 等于静默丢通知（DEAD 兜底要 outbox 行，这里没有），
+                    // 补一条运营看得见的异常卡点；DB 真挂了报不进去，catch 后仍留 error。
+                    reportNoCarrier(message, clientMsgId);
                     return;
                 }
                 try {
@@ -260,6 +266,40 @@ public class NotificationService {
             return HexFormat.of().formatHex(digest, 0, 16);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /**
+     * 外部渠道通知「无载体」被丢弃时补一条异常卡点（2026-12-15 审查 P2）。
+     *
+     * <p>站内信已随业务事务落库，这里丢的是微信/短信那一路：outbox 入队失败 + 直发失败 +
+     * 补救入队仍失败且查不到落库行 ⇒ 只剩一行 error，没有任何运营侧痕迹。
+     *
+     * <p>在业务事务内不得直接 try/catch 这个 {@code REQUIRED} 的 report（抛错会把外层事务标成
+     * rollback-only），所以有事务时统一登记到提交之后再报。
+     */
+    private void reportNoCarrier(NotificationDispatchMessage message, String clientMsgId) {
+        if (opsExceptionService == null) {
+            return;
+        }
+        Runnable action = () -> {
+            try {
+                opsExceptionService.report("NOTIFICATION_NO_CARRIER", "HIGH",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                null, null, message.bizId(), message.userId()),
+                        clientMsgId,
+                        "外部通知无载体已丢弃",
+                        "template=" + message.templateCode() + " userId=" + message.userId()
+                                + " bizType=" + message.bizType() + " bizId=" + message.bizId()
+                                + "；outbox 入队与直发均失败且查不到落库行，微信/短信侧未送达，请人工补发或核对渠道");
+            } catch (Exception e) {
+                log.error("notification no-carrier alert failed key={}", clientMsgId, e);
+            }
+        };
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            dispatchAfterCommit(action);
+        } else {
+            action.run();
         }
     }
 

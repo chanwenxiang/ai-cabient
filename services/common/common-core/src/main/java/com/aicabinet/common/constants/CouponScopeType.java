@@ -28,8 +28,14 @@ public final class CouponScopeType {
     /** 指定商户。该商户名下所有柜机可用（依据 {@code device_info.merchant_id}）。 */
     public static final String MERCHANT = "MERCHANT";
 
+    /**
+     * CB-106：指定线长。柜机必须实时绑定到所选线长，且线长与绑定均为 ACTIVE；
+     * 生效集合取 {@code scope_manager_ids}，不保存柜机快照。
+     */
+    public static final String LINE_MANAGER = "LINE_MANAGER";
+
     /** 允许写入的取值集合。空数组 {@code DEVICE} 合法（=不限制，退化为 ALL）。 */
-    public static final Set<String> ALLOWED = Set.of(ALL, DEVICE, MERCHANT);
+    public static final Set<String> ALLOWED = Set.of(ALL, DEVICE, MERCHANT, LINE_MANAGER);
 
     private CouponScopeType() {
     }
@@ -64,6 +70,6 @@ public final class CouponScopeType {
     }
 
     private static List<String> sorted() {
-        return Arrays.asList(ALL, DEVICE, MERCHANT);
+        return Arrays.asList(ALL, DEVICE, MERCHANT, LINE_MANAGER);
     }
 }

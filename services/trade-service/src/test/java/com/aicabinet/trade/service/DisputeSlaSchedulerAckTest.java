@@ -46,7 +46,7 @@ class DisputeSlaSchedulerAckTest {
     void setUp() {
         scheduler = new DisputeSlaScheduler(
                 new DisputeSlaProperties(48, 12, null, true),
-                disputeRepository, alertService, taskService, systemConfigService);
+                disputeRepository, alertService, taskService, systemConfigService, null);
         lenient().when(taskService.tryBegin(eq("dispute-sla"), anyLong())).thenReturn(true);
         lenient().when(systemConfigService.getInt(anyString(), anyInt())).thenAnswer(inv -> inv.getArgument(1));
     }
@@ -84,6 +84,23 @@ class DisputeSlaSchedulerAckTest {
         // P3-1b/C13 批次：SLA 标记必须走列级更新（整实体 save 会把并发旧 status 写回去）
         verify(disputeRepository).updateSlaMarkers(
                 org.mockito.ArgumentMatchers.eq(ticket.getTicketId()), any(), any(), any());
+    }
+
+    @Test
+    void oneTicketThrows_othersStillScannedAndTaskMarkedFailed() {
+        DisputeTicket failing = ticketNearDue();
+        failing.setTicketId("100");
+        DisputeTicket healthy = ticketNearDue();
+        healthy.setTicketId("200");
+        when(disputeRepository.findOpenNeedingSlaScan(500)).thenReturn(List.of(failing, healthy));
+        when(alertService.trySendReminder(failing)).thenThrow(new RuntimeException("webhook boom"));
+        when(alertService.trySendReminder(healthy)).thenReturn(true);
+
+        scheduler.checkDisputeSla();
+
+        verify(disputeRepository).updateSlaMarkers(eq("200"), any(), any(), any());
+        verify(taskService).finish(eq("dispute-sla"), eq(ScheduledTaskService.RESULT_FAILED),
+                anyString(), anyLong());
     }
 
     @Test

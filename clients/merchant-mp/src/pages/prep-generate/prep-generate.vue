@@ -113,6 +113,8 @@ import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerchantMe';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
+import { getOrgFilter } from '@/utils/org-filter';
+import { keepRowsInOrg, orgDeviceScope } from '@/utils/org-scope';
 import type { OpenApiMerchantPrepPreviewGroupDto } from '@aicabinet/shared-types';
 
 /** 页内视图行：勾选态 + 数值量 + 件装换算文案（口径同 CB-061「X 件 + Y 支」） */
@@ -245,7 +247,16 @@ async function loadPreview() {
   try {
     // 手动生成要看柜内全量在架商品（建议量 0 也列），备货单页才只列缺货行
     const rows = await merchantApi.replenishmentPrepPreview(true);
-    groups.value = toView(rows || []);
+    // 2026-12-15 审查 P2：与备货单页同口径按所选组织收窄（原先本页看全树、柜机/订单只看该组织）
+    let scope: Set<string> | null = null;
+    try {
+      scope = orgDeviceScope(getOrgFilter(), (await merchantApi.devices()) || []);
+    } catch {
+      scope = null; // 设备表拉不到时 fail-open，不把整页静默清空
+    }
+    groups.value = toView(
+      keepRowsInOrg(rows || [], scope, (g) => (g.deviceId ? String(g.deviceId) : undefined))
+    );
   } catch (e) {
     groups.value = [];
     showLongError(e, '预览加载失败');

@@ -124,8 +124,14 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/prep-orders/${encodeURIComponent(String(id))}/lock`,
   prepOrderCancel: (id: number | string) =>
     `${API_PREFIX}/merchant/prep-orders/${encodeURIComponent(String(id))}/cancel`,
-  /** 跨单按商品汇总（CB-104「汇总」）：全部未撤销单按 SKU 合并，供拣货与清单图片 */
-  prepOrderSummary: `${API_PREFIX}/merchant/prep-orders/summary`,
+  /**
+   * 跨单按商品汇总（CB-104「汇总」）：全部未撤销单按 SKU 合并，供拣货与清单图片。
+   * 2026-12-15 审查 P2：可选 merchantId —— 按所选组织收窄（与备货单列表页同口径）。
+   */
+  prepOrderSummary: (merchantId?: string) =>
+    `${API_PREFIX}/merchant/prep-orders/summary${
+      merchantId ? `?merchantId=${encodeURIComponent(merchantId)}` : ''
+    }`,
   replenishmentTasksByStatus: (status: string) =>
     `${API_PREFIX}/merchant/replenishment/tasks?status=${encodeURIComponent(status)}`,
   replenishmentDeviceAccess: (deviceId: string) =>

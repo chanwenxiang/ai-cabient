@@ -338,6 +338,15 @@ export const AdminEndpoints = {
   skusList: (query: URLSearchParams | string) =>
     typeof query === 'string' ? `${ops}/skus?${query}` : `${ops}/skus?${query.toString()}`,
   skusCatalogPage: `${ops}/skus?${adminCatalogQuery()}`,
+  /**
+   * 争议审核 / 异常中心选品专用（2026-12-15 审查 P1-2）。
+   *
+   * <p>后端 `OpsController GET /api/v2/ops/skus` 要 `ops:sku:list|ops:dispute|ops:exception:handle`；
+   * 而 `skusCatalogPage` 指向的商品管理端点要 `ops:sku:list|ops:replenishment:list|ops:warehouse:list`
+   * ⇒ 只授争议/异常权限的角色打开异常就 403、争议页商品下拉空。
+   * ⚠️ 该端点返回**裸数组**（无 {items} 包装、无分页），调用方必须按数组解析。
+   */
+  opsSkusOptions: `${API_PREFIX}/ops/skus`,
   sku: (skuId: string) => `${ops}/skus/${encodeURIComponent(skuId)}`,
   skusImage: `${ops}/skus/image`,
   merchantsLicenseUpload: `${ops}/merchants/license-upload`,
@@ -1059,6 +1068,11 @@ export const AdminEndpoints = {
     `${API_PREFIX}/coupons/definitions/${encodeURIComponent(String(couponDefId))}`,
   couponDefinitionStatus: (couponDefId: string | number, status: string) =>
     `${API_PREFIX}/coupons/definitions/${encodeURIComponent(String(couponDefId))}/status?status=${encodeURIComponent(status)}`,
+  /** CB-106 券范围线长下拉（精简字段，权限沿用 ops:coupon:list） */
+  couponLineManagerOptions: (keyword = '') =>
+    keyword.trim()
+      ? `${API_PREFIX}/coupons/definitions/line-managers?keyword=${encodeURIComponent(keyword.trim())}`
+      : `${API_PREFIX}/coupons/definitions/line-managers`,
   couponIssue: `${API_PREFIX}/coupons/issue`,
   couponBatchIssue: `${API_PREFIX}/coupons/batch-issue`,
 
@@ -1077,6 +1091,19 @@ export const AdminEndpoints = {
   /** CB-082 活动展示位：banner 必选，开门前/关门后弹窗二选一 */
   promotionPlacements: (activityId: string | number) =>
     `${API_PREFIX}/ops/promotions/${encodeURIComponent(String(activityId))}/placements`,
+  /**
+   * 活动选品下拉（2026-12-15 审查 P1-2）：营销域自己的只读入口，权限 ops:promotion:list。
+   *
+   * <p>原先取 `skusCatalogPage`（商品管理端点，要 ops:sku:list）⇒ 只有营销权限的角色
+   * 打不开活动、选不了品；改指争议/异常专用的 `/api/v2/ops/skus` 也不通（它要
+   * ops:dispute|ops:exception:handle）。返回**裸数组**，且只有 skuId/skuName/priceCents/status。
+   */
+  promotionSkuOptions: `${API_PREFIX}/ops/promotions/skus`,
+  /** CB-106 活动范围线长下拉（精简字段，权限沿用 ops:promotion:list） */
+  promotionLineManagerOptions: (keyword = '') =>
+    keyword.trim()
+      ? `${API_PREFIX}/ops/promotions/line-managers?keyword=${encodeURIComponent(keyword.trim())}`
+      : `${API_PREFIX}/ops/promotions/line-managers`,
 
   announcementsList: (query: URLSearchParams | string) =>
     typeof query === 'string'

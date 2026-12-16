@@ -54,11 +54,14 @@ public class CouponService {
     private final PromotionService promotionService;
     /** V319：范围判定需要柜机所属商户。 */
     private final DeviceInfoMapper deviceInfoMapper;
+    /** CB-106：线长范围校验与当前柜机绑定解析。 */
+    private final MarketingLineScopeService lineScopeService;
     /** MA-082：券定义/发券是**直接占用活动预算**的写面，此前全类零留痕。 */
     private final AdminAuditService auditService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final CouponService self;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public CouponService(ScheduledTaskService taskService,
                          CouponDefinitionMapper definitionRepository,
                          UserCouponMapper userCouponRepository,
@@ -68,6 +71,7 @@ public class CouponService {
                          DistributedLockService distributedLockService,
                          PromotionService promotionService,
                          DeviceInfoMapper deviceInfoMapper,
+                         MarketingLineScopeService lineScopeService,
                          AdminAuditService auditService,
                          @Lazy CouponService self) {
         this.taskService = taskService;
@@ -81,14 +85,33 @@ public class CouponService {
         // 🔴 V319：范围判定需要「柜机 → 商户」映射（scope_type=MERCHANT 时比对）。
         //    复用既有 mapper，不另建服务。
         this.deviceInfoMapper = deviceInfoMapper;
+        this.lineScopeService = lineScopeService;
         this.auditService = auditService;
         this.self = self;
+    }
+
+    /** 旧测试装配入口；线长范围必须使用带 {@link MarketingLineScopeService} 的完整构造器。 */
+    public CouponService(ScheduledTaskService taskService,
+                         CouponDefinitionMapper definitionRepository,
+                         UserCouponMapper userCouponRepository,
+                         UserInfoMapper userInfoRepository,
+                         CabinetOrderMapper orderRepository,
+                         CabinetOrderLineMapper orderLineRepository,
+                         DistributedLockService distributedLockService,
+                         PromotionService promotionService,
+                         DeviceInfoMapper deviceInfoMapper,
+                         AdminAuditService auditService,
+                         @Lazy CouponService self) {
+        this(taskService, definitionRepository, userCouponRepository, userInfoRepository,
+                orderRepository, orderLineRepository, distributedLockService, promotionService,
+                deviceInfoMapper, null, auditService, self);
     }
 
     // ── 优惠券定义管理 ─────────────────────────────────
 
     @Transactional
     public CouponDefinitionDto createDefinition(Long operatorId, CreateCouponRequest request) {
+        // CONCURRENCY: 仅新增一张独立券定义（单次 INSERT，不改既有券/余额）；范围只读校验，重复提交产生独立定义不产生资金增量。
         validateDefinitionRequest(
                 request.couponName(),
                 request.couponType(),
@@ -110,7 +133,8 @@ public class CouponService {
         def.setMaxIssueCount(Math.max(0, request.maxIssueCount()));
         def.setDescription(request.description());
         applyActivityId(def, request.activityId());
-        applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds());
+        applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds(),
+                request.scopeManagerIds());
         def.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE);
         definitionRepository.save(def);
         log.info("coupon definition created id={} name={} activityId={}",
@@ -125,7 +149,8 @@ public class CouponService {
 
     @Transactional
     public CouponDefinitionDto updateDefinition(Long operatorId, Long couponDefId, UpdateCouponRequest request) {
-        CouponDefinition def = definitionRepository.findById(couponDefId)
+        // CONCURRENCY: 券定义行 FOR UPDATE，串行化编辑与 issueToUser（同锁定义行）避免陈旧 issuedCount/范围覆盖。
+        CouponDefinition def = definitionRepository.findByIdForUpdate(couponDefId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         validateDefinitionRequest(
                 request.couponName(),
@@ -147,12 +172,15 @@ public class CouponService {
         def.setMaxIssueCount(Math.max(0, request.maxIssueCount()));
         def.setDescription(request.description());
         applyActivityId(def, request.activityId());
-        applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds());
+        applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds(),
+                request.scopeManagerIds());
         definitionRepository.save(def);
         // R2-E2：save=updateById 跳过 null ⇒ 券型切换/活动解绑的清空不落库（旧 discount_percent 仍在
         // 定义 DTO 里、旧 activity_id 仍吃预算记账）。显式 UPDATE 收口这两列。
         definitionRepository.writeNullableColumns(
                 def.getCouponDefId(), def.getDiscountPercent(), def.getActivityId());
+        definitionRepository.writeScopeColumns(def.getCouponDefId(), def.getScopeMerchantId(),
+                def.getScopeDeviceIds(), def.getScopeManagerIds());
         log.info("coupon definition updated id={} name={}", def.getCouponDefId(), def.getCouponName());
         auditService.appendLog(operatorId, "COUPON_DEF_UPDATE", "COUPON_DEF",
                 String.valueOf(def.getCouponDefId()),
@@ -243,7 +271,9 @@ public class CouponService {
                         def.getActivityId(), PromotionService.budgetReserveCents(def));
             }
             userInfoRepository.findById(userId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在"));
+                    // 2026-12-15 审查 P2：批量发券是全成或全回滚（同一事务），失败时必须能回答
+                    // 「是哪个用户 ID 有问题」，否则运营只能对着几十个 ID 逐个猜。
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在: " + userId));
 
             UserCoupon uc = new UserCoupon();
             uc.setUserId(userId);
@@ -381,6 +411,7 @@ public class CouponService {
     }
 
     private CouponDto doUseCoupon(Long userId, Long couponId, String orderId, String deviceId) {
+        // CONCURRENCY: 外层 useCoupon 经 runWithCouponUseLock 持显式锁；券与订单均在 require* 内 findByIdForUpdate 串行核销。
         UserCoupon uc = requireValidUserCoupon(userId, couponId);
         CabinetOrder order = requireOrderEligibleForCoupon(userId, orderId, couponId);
         CouponDefinition def = definitionRepository.findById(uc.getCouponDefId())
@@ -393,8 +424,9 @@ public class CouponService {
         // 以订单设备为范围上下文：body deviceId 只是核销记录字段，不参与判定，
         // 否则「传个范围内容设备号」即可绕过（与既有 useCoupon 订单无设备的语义兼容）。
         String scopeDeviceId = order.getDeviceId();
-        if (!withinScope(def, scopeDeviceId, scopeDeviceId == null ? null : merchantIdOf(scopeDeviceId))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券不适用于该订单设备/商户范围");
+        if (!withinScope(def, scopeDeviceId, scopeDeviceId == null ? null : merchantIdOf(scopeDeviceId),
+                () -> lineManagerIdsOf(scopeDeviceId))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券不适用于该订单设备/商户/线长范围");
         }
         int discount = requireApplicableDiscount(def, order);
         int subtotal = resolveOrderLineSubtotal(order);
@@ -548,6 +580,7 @@ public class CouponService {
         //   不用字段级缓存 —— 后者在并发下要处理跨请求污染。
         String cachedMerchantId = null;
         boolean merchantResolved = deviceId == null || deviceId.isBlank();
+        java.util.Set<Long> cachedManagerIds = null;
         BestCoupon best = null;
         for (UserCoupon uc : unused) {
             CouponDefinition def = defs.get(uc.getCouponDefId());
@@ -558,8 +591,12 @@ public class CouponService {
                 cachedMerchantId = merchantIdOf(deviceId);
                 merchantResolved = true;
             }
+            if (cachedManagerIds == null && def != null
+                    && com.aicabinet.common.constants.CouponScopeType.LINE_MANAGER.equalsIgnoreCase(def.getScopeType())) {
+                cachedManagerIds = lineManagerIdsOf(deviceId);
+            }
             Optional<BestCoupon> cand = evaluateCoupon(
-                    uc, def, subtotalCents, now, deviceId, cachedMerchantId);
+                    uc, def, subtotalCents, now, deviceId, cachedMerchantId, cachedManagerIds);
             if (cand.isEmpty()) {
                 continue;
             }
@@ -590,9 +627,13 @@ public class CouponService {
             UserCoupon uc = userCouponRepository.findById(preferredCouponId).orElse(null);
             if (uc != null && userId.equals(uc.getUserId()) && CabinetConstants.COUPON_STATUS_UNUSED.equalsIgnoreCase(uc.getStatus())) {
                 CouponDefinition prefDef = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
+                Set<Long> preferredManagerIds = prefDef != null
+                        && com.aicabinet.common.constants.CouponScopeType.LINE_MANAGER.equalsIgnoreCase(prefDef.getScopeType())
+                        ? lineManagerIdsOf(deviceId) : null;
                 Optional<BestCoupon> preferred = evaluateCoupon(
                         uc, prefDef, subtotalCents, Instant.now(), deviceId,
-                        deviceId == null || deviceId.isBlank() ? null : merchantIdOf(deviceId));
+                        deviceId == null || deviceId.isBlank() ? null : merchantIdOf(deviceId),
+                        preferredManagerIds);
                 if (preferred.isPresent()) {
                     return preferred;
                 }
@@ -607,7 +648,7 @@ public class CouponService {
     }
 
     private Optional<BestCoupon> evaluateCoupon(UserCoupon uc, CouponDefinition def, int subtotalCents, Instant now) {
-        return evaluateCoupon(uc, def, subtotalCents, now, null, null);
+        return evaluateCoupon(uc, def, subtotalCents, now, null, null, null);
     }
 
     /**
@@ -625,7 +666,8 @@ public class CouponService {
                                                  int subtotalCents,
                                                  Instant now,
                                                  String deviceId,
-                                                 String resolvedMerchantId) {
+                                                 String resolvedMerchantId,
+                                                 java.util.Set<Long> resolvedManagerIds) {
         if (uc.getExpireAt() != null && uc.getExpireAt().isBefore(now)) {
             return Optional.empty();
         }
@@ -635,7 +677,7 @@ public class CouponService {
         // ---- V319：范围判定放在金额判定之前 ----
         // 🔴 顺序有讲究：范围是「这张券与这台柜机有没有关系」，比金额/过期更基础。
         //    先判范围，日志与排查才不会误指向「算不出抵扣」。
-        if (!withinScope(def, deviceId, resolvedMerchantId)) {
+        if (!withinScope(def, deviceId, resolvedMerchantId, () -> resolvedManagerIds)) {
             return Optional.empty();
         }
         if (subtotalCents < def.getMinSpendCents()) {
@@ -653,14 +695,28 @@ public class CouponService {
      *
      * <p>商户反查由调用方完成并传入（见 {@code selectBestCoupon} 的局部缓存说明）。
      */
-    private boolean withinScope(CouponDefinition def, String deviceId, String resolvedMerchantId) {
+    private boolean withinScope(CouponDefinition def, String deviceId, String resolvedMerchantId,
+                                java.util.function.Supplier<java.util.Set<Long>> resolvedManagerIds) {
         String type = def.getScopeType();
         if (type == null || type.isBlank()
                 || com.aicabinet.common.constants.CouponScopeType.ALL.equalsIgnoreCase(type.trim())) {
             return true; // ALL（存量默认）⇒ 不限制
         }
+        java.util.Set<Long> managerIds = resolvedManagerIds.get();
+        if (managerIds == null
+                && com.aicabinet.common.constants.CouponScopeType.LINE_MANAGER.equalsIgnoreCase(type)) {
+            managerIds = lineManagerIdsOf(deviceId);
+        }
         return CouponScopeValidator.allowsDevice(
-                type, def.getScopeDeviceIds(), def.getScopeMerchantId(), deviceId, resolvedMerchantId);
+                type, def.getScopeDeviceIds(), def.getScopeMerchantId(), def.getScopeManagerIds(),
+                deviceId, resolvedMerchantId, managerIds);
+    }
+
+    private java.util.Set<Long> lineManagerIdsOf(String deviceId) {
+        if (lineScopeService == null) {
+            return java.util.Set.of();
+        }
+        return lineScopeService.findActiveManagerIds(deviceId);
     }
 
     /** 查柜机所属商户；查不到返回 null（判定侧会按「无法判定 ⇒ 不阻断」处理）。 */
@@ -930,7 +986,6 @@ public class CouponService {
     // ── 定时任务：过期处理 ──────────────────────────────
 
     @Scheduled(cron = "0 0 2 * * *", zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
-    @Transactional
     public void expireOverdueCoupons() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(COUPON_EXPIRE, 600)) {
@@ -938,6 +993,7 @@ public class CouponService {
         }
         boolean failed = false;
         String summary = "本次无过期优惠券";
+        int failures = 0;
         try {
             Instant now = Instant.now();
             List<UserCoupon> candidates = userCouponRepository.findByStatusAndExpireAtBefore(
@@ -946,45 +1002,63 @@ public class CouponService {
                     candidates.stream().map(UserCoupon::getCouponDefId).toList());
             int expiredCount = 0;
             for (UserCoupon uc : candidates) {
-                // 报告 §04#5（P2）：原实现是「整实体覆盖」——批处理开头读出 UNUSED 快照，
-                // 结束时 saveAll 把整行写回。若批处理与 useCoupon 并发，用户在批处理读完之后、
-                // saveAll 之前核销成功（行锁 + status=USED），saveAll 会把 USED 覆盖回 EXPIRED，
-                // 且下面 releasePromotionBudgetIfAny 再释放一次预算（券已用、预算还退）⇒ 双花。
-                // 改条件 UPDATE：只对「此刻仍是 UNUSED 且确已过 expire_at」的行翻转，
-                // 翻转成功（1 行）才释放预算。并发核销先提交 ⇒ 本行 0 行受影响，不覆盖也不释放；
-                // 本 UPDATE 先提交 ⇒ useCoupon 的 findByIdForUpdate 读到 EXPIRED 直接判「已过期」拒用。
-                // 两侧都靠同一行的行锁串行，不存在「都成功」的交错，故不会双写也不会重复释放。
-                int flipped = userCouponRepository.update(null,
-                        // 用字符串列名的 UpdateWrapper 而不是 lambdaUpdate()：后者要 MyBatis-Plus 的
-                        // TableInfo lambda 缓存，纯 Mockito 单测（无 MyBatis 上下文）里会抛
-                        // "can not find lambda cache for this entity"。列名与实体默认映射一致
-                        // （couponId→coupon_id / status→status / expireAt→expire_at）。
-                        new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserCoupon>()
-                                .eq("coupon_id", uc.getCouponId())
-                                .eq("status", CabinetConstants.COUPON_STATUS_UNUSED)
-                                .lt("expire_at", now)
-                                .set("status", CabinetConstants.COUPON_STATUS_EXPIRED));
-                if (flipped <= 0) {
-                    // 已被并发核销/返还抢先：保持对方的结果，本次不释放预算（释放权只归真正翻转的行）
-                    continue;
+                // 逐张独立事务 + 逐条 catch：单张失败不得回滚整批。
+                try {
+                    if (self.expireOneOverdueCoupon(uc, defs.get(uc.getCouponDefId()), now)) {
+                        expiredCount++;
+                    }
+                } catch (Exception one) {
+                    failures++;
+                    log.error("expire coupon failed couponId={}", uc.getCouponId(), one);
                 }
-                expiredCount++;
-                CouponDefinition def = defs.get(uc.getCouponDefId());
-                releasePromotionBudgetIfAny(def, PromotionService.budgetReserveCents(def));
+            }
+            summary = expiredCount > 0 ? "过期优惠券 " + expiredCount + " 张" : "本次无过期优惠券";
+            if (failures > 0) {
+                summary += ", failures=" + failures;
             }
             if (expiredCount > 0) {
-                summary = "过期优惠券 " + expiredCount + " 张";
                 log.info("expired {} overdue coupons", expiredCount);
             }
         } catch (Exception e) {
             failed = true;
-            taskService.finish(COUPON_EXPIRE, "FAILED", e.getMessage(), start);
+            taskService.finish(COUPON_EXPIRE, ScheduledTaskService.RESULT_FAILED, e.getMessage(), start);
             throw e;
         } finally {
             if (!failed) {
-                taskService.finish(COUPON_EXPIRE, "SUCCESS", summary, start);
+                taskService.finish(COUPON_EXPIRE,
+                        failures > 0 ? ScheduledTaskService.RESULT_FAILED : ScheduledTaskService.RESULT_SUCCESS,
+                        summary, start);
             }
         }
+    }
+
+    /** 单张过期券翻转 + 预算释放的事务体：必须经 {@code self.} 调用才走代理。 */
+    @Transactional
+    public boolean expireOneOverdueCoupon(UserCoupon uc, CouponDefinition def, Instant now) {
+        // 报告 §04#5（P2）：原实现是「整实体覆盖」——批处理开头读出 UNUSED 快照，
+        // 结束时 saveAll 把整行写回。若批处理与 useCoupon 并发，用户在批处理读完之后、
+        // saveAll 之前核销成功（行锁 + status=USED），saveAll 会把 USED 覆盖回 EXPIRED，
+        // 且下面 releasePromotionBudgetIfAny 再释放一次预算（券已用、预算还退）⇒ 双花。
+        // 改条件 UPDATE：只对「此刻仍是 UNUSED 且确已过 expire_at」的行翻转，
+        // 翻转成功（1 行）才释放预算。并发核销先提交 ⇒ 本行 0 行受影响，不覆盖也不释放；
+        // 本 UPDATE 先提交 ⇒ useCoupon 的 findByIdForUpdate 读到 EXPIRED 直接判「已过期」拒用。
+        // 两侧都靠同一行的行锁串行，不存在「都成功」的交错，故不会双写也不会重复释放。
+        int flipped = userCouponRepository.update(null,
+                // 用字符串列名的 UpdateWrapper 而不是 lambdaUpdate()：后者要 MyBatis-Plus 的
+                // TableInfo lambda 缓存，纯 Mockito 单测（无 MyBatis 上下文）里会抛
+                // "can not find lambda cache for this entity"。列名与实体默认映射一致
+                // （couponId→coupon_id / status→status / expireAt→expire_at）。
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserCoupon>()
+                        .eq("coupon_id", uc.getCouponId())
+                        .eq("status", CabinetConstants.COUPON_STATUS_UNUSED)
+                        .lt("expire_at", now)
+                        .set("status", CabinetConstants.COUPON_STATUS_EXPIRED));
+        if (flipped <= 0) {
+            // 已被并发核销/返还抢先：保持对方的结果，本次不释放预算（释放权只归真正翻转的行）
+            return false;
+        }
+        releasePromotionBudgetIfAny(def, PromotionService.budgetReserveCents(def));
+        return true;
     }
 
     // ── DTO ──────────────────────────────────────────────
@@ -1109,12 +1183,21 @@ public class CouponService {
     private void applyScope(CouponDefinition def,
                             String scopeType,
                             String scopeMerchantId,
-                            java.util.List<String> scopeDeviceIds) {
+                            java.util.List<String> scopeDeviceIds,
+                            java.util.List<Long> scopeManagerIds) {
         String type = com.aicabinet.common.constants.CouponScopeType.normalize(scopeType);
         String[] ids = scopeDeviceIds == null || scopeDeviceIds.isEmpty()
                 ? new String[0]
                 : scopeDeviceIds.toArray(new String[0]);
-        String err = CouponScopeValidator.validate(type, ids, scopeMerchantId);
+        List<Long> managerIds = java.util.List.of();
+        if (com.aicabinet.common.constants.CouponScopeType.LINE_MANAGER.equals(type)) {
+            if (lineScopeService == null) {
+                throw new IllegalStateException("线长范围校验服务未装配");
+            }
+            managerIds = lineScopeService.validateAndNormalize(scopeManagerIds);
+        }
+        Long[] managerIdArray = managerIds.toArray(Long[]::new);
+        String err = CouponScopeValidator.validate(type, ids, scopeMerchantId, managerIdArray);
         if (err != null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, err);
         }
@@ -1122,7 +1205,11 @@ public class CouponService {
         def.setScopeMerchantId(
                 com.aicabinet.common.constants.CouponScopeType.MERCHANT.equals(type)
                         ? scopeMerchantId.trim() : null);
-        def.setScopeDeviceIds(ids);
+        def.setScopeDeviceIds(
+                com.aicabinet.common.constants.CouponScopeType.DEVICE.equals(type) ? ids : new String[0]);
+        def.setScopeManagerIds(
+                com.aicabinet.common.constants.CouponScopeType.LINE_MANAGER.equals(type)
+                        ? managerIdArray : new Long[0]);
         // 🔴 同步清掉历史死字段，避免它与新范围并存造成「两处配置看起来矛盾」。
         def.setDeviceScope(type);
     }
@@ -1135,7 +1222,8 @@ public class CouponService {
                 d.getStatus(), d.getDescription(), d.getActivityId(),
                 com.aicabinet.common.constants.CouponScopeType.normalize(d.getScopeType()),
                 d.getScopeMerchantId(),
-                d.getScopeDeviceIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeDeviceIds()));
+                d.getScopeDeviceIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeDeviceIds()),
+                d.getScopeManagerIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeManagerIds()));
     }
 
     private Map<Long, CouponDefinition> loadDefinitionsByIds(Collection<Long> defIds) {

@@ -1616,6 +1616,23 @@ async function confirmBind() {
   }
 }
 
+// 2026-12-15 审查 P1-1：调账必须带幂等键 requestNo——后端原先每次 BizIds.nextNumeric() 新流水号，
+// 网关 5xx / 浏览器超时后运营原样重试就是第二笔真实记账（两笔在审计里都合法）。
+// 与下方代提现同构：prompt 流程每次重新输入金额，故按「线长 + 金额」缓存键，
+// 结果未知时 10 分钟内重试复用同键，成功后清键。
+const adjustKeys = new Map<string, { no: string; at: number }>();
+
+function adjustRequestNo(managerId: string | number, amountCents: number): string {
+  const key = `${managerId}:${amountCents}`;
+  const cached = adjustKeys.get(key);
+  if (cached && Date.now() - cached.at < PROXY_WITHDRAW_KEY_TTL_MS) {
+    return cached.no;
+  }
+  const no = buildWithdrawRequestNo();
+  adjustKeys.set(key, { no, at: Date.now() });
+  return no;
+}
+
 async function adjust(row: Manager) {
   try {
     const { value } = await ElMessageBox.prompt('调账金额（元，可负）', '调账', {
@@ -1634,8 +1651,10 @@ async function adjust(row: Manager) {
     );
     await api.request(AdminEndpoints.lineManagerAdjust(row.managerId), 'POST', {
       amountCents,
-      remark: '运营调账'
+      remark: '运营调账',
+      requestNo: adjustRequestNo(row.managerId, amountCents)
     });
+    adjustKeys.delete(`${row.managerId}:${amountCents}`);
     ElMessage.success('已调账');
     await loadManagers();
   } catch (e: unknown) {

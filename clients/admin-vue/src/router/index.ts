@@ -601,7 +601,9 @@ router.beforeEach(async (to) => {
     }
     const home = resolveHomePath(auth);
     const requested = safeRedirectPath(to.query.redirect, home);
-    const nav = findNavByPath(requested);
+    // 2026-12-15 审查 P3：权限判定只看路径 —— 带筛选条件的深链（/replenishment?tab=expiry&deviceId=…）
+    // 原先整串喂给 findNavByPath（精确匹配）⇒ 判不出菜单 ⇒ 被丢回首页，筛选条件一起丢。
+    const nav = findNavByPath(requested.split('?')[0] || requested);
     const ok = !!nav && (!nav.perm || auth.canAccessNav(nav));
     const dest = ok ? requested : home;
     return { path: dest };

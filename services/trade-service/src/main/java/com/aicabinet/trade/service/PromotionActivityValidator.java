@@ -4,6 +4,7 @@ import com.aicabinet.trade.domain.PromotionActivity;
 import com.aicabinet.trade.mapper.PromotionPlacementMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -31,15 +32,25 @@ public class PromotionActivityValidator {
     public static final Set<String> SUPPORTED_TYPES = Set.of(
             "BUY_GIFT", "DISCOUNT", "FULL_REDUCE", "NEW_USER", "POINTS",
             "SECOND_HALF", "SKU_DISCOUNT", "SKU_FIXED_PRICE", "SKU_REDUCE");
-    private static final Set<String> SCOPES = Set.of("ALL", "SPECIFIC", "MERCHANT");
+    private static final Set<String> SCOPES = Set.of("ALL", "SPECIFIC", "MERCHANT", "LINE_MANAGER");
 
     private final ObjectMapper objectMapper;
     private final PromotionPlacementMapper placementRepository;
+    private final MarketingLineScopeService lineScopeService;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public PromotionActivityValidator(ObjectMapper objectMapper,
-                                      PromotionPlacementMapper placementRepository) {
+                                      PromotionPlacementMapper placementRepository,
+                                      MarketingLineScopeService lineScopeService) {
         this.objectMapper = objectMapper;
         this.placementRepository = placementRepository;
+        this.lineScopeService = lineScopeService;
+    }
+
+    /** 旧测试装配入口；线长范围必须使用完整构造器。 */
+    public PromotionActivityValidator(ObjectMapper objectMapper,
+                                      PromotionPlacementMapper placementRepository) {
+        this(objectMapper, placementRepository, null);
     }
 
     public static boolean isSkuActivity(String type) {
@@ -123,6 +134,79 @@ public class PromotionActivityValidator {
             if (stringList(a, "merchantIds").isEmpty()) {
                 throw badRequest("指定商户时请至少选择一个商户");
             }
+        }
+        if ("LINE_MANAGER".equals(scope)) {
+            if (!sku) {
+                throw badRequest("按线长投放仅支持商品立减/商品折扣/一口价活动");
+            }
+            List<Long> managerIds = managerIds(a);
+            if (managerIds.isEmpty()) {
+                throw badRequest("按线长投放时请至少选择一位线长");
+            }
+            if (lineScopeService == null) {
+                throw new IllegalStateException("线长范围校验服务未装配");
+            }
+            List<Long> normalized = lineScopeService.validateAndNormalize(managerIds);
+            writeManagerIds(a, normalized);
+        } else {
+            removeManagerIds(a);
+        }
+    }
+
+    private void removeManagerIds(PromotionActivity a) {
+        JsonNode current = rule(a);
+        if (current == null || !current.isObject() || !current.has("lineManagerIds")) {
+            return;
+        }
+        var root = ((com.fasterxml.jackson.databind.node.ObjectNode) current).deepCopy();
+        root.remove("lineManagerIds");
+        try {
+            a.setRuleConfig(objectMapper.writeValueAsString(root));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw badRequest("活动规则配置无法序列化");
+        }
+    }
+
+    /** 读取 ruleConfig.lineManagerIds；非整数/非正数直接 400，不能静默丢成空集合。 */
+    public java.util.List<Long> managerIds(PromotionActivity a) {
+        JsonNode arr = rule(a).get("lineManagerIds");
+        if (arr == null || !arr.isArray()) {
+            return java.util.List.of();
+        }
+        java.util.List<Long> out = new java.util.ArrayList<>();
+        for (JsonNode item : arr) {
+            if (item == null || item.isNull()) {
+                continue;
+            }
+            try {
+                long id = item.isIntegralNumber() ? item.asLong() : Long.parseLong(item.asText("").trim());
+                if (id <= 0) {
+                    throw badRequest("线长编号必须为正整数");
+                }
+                out.add(id);
+            } catch (NumberFormatException e) {
+                throw badRequest("lineManagerIds 必须为线长编号数组");
+            }
+        }
+        return out;
+    }
+
+    private void writeManagerIds(PromotionActivity a, java.util.List<Long> managerIds) {
+        try {
+            com.fasterxml.jackson.databind.node.ObjectNode root;
+            JsonNode current = rule(a);
+            if (current == null || current.isNull()) {
+                root = objectMapper.createObjectNode();
+            } else if (current.isObject()) {
+                root = ((com.fasterxml.jackson.databind.node.ObjectNode) current).deepCopy();
+            } else {
+                throw badRequest("活动规则配置必须是 JSON 对象");
+            }
+            var array = root.putArray("lineManagerIds");
+            managerIds.forEach(array::add);
+            a.setRuleConfig(objectMapper.writeValueAsString(root));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw badRequest("活动线长范围配置无法序列化");
         }
     }
 

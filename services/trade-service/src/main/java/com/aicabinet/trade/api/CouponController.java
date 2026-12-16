@@ -4,6 +4,7 @@ import com.aicabinet.common.dto.*;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.CouponService;
+import com.aicabinet.trade.service.MarketingLineScopeService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
@@ -15,9 +16,11 @@ import java.util.List;
 public class CouponController {
 
     private final CouponService couponService;
+    private final MarketingLineScopeService lineScopeService;
 
-    public CouponController(CouponService couponService) {
+    public CouponController(CouponService couponService, MarketingLineScopeService lineScopeService) {
         this.couponService = couponService;
+        this.lineScopeService = lineScopeService;
     }
 
     @GetMapping
@@ -53,6 +56,14 @@ public class CouponController {
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(couponService.listDefinitionsPage(q, status, page, size));
+    }
+
+    /** 券范围线长下拉（精简字段；不要求 ops:line-manager:list / 财务权限）。 */
+    @RequiresPermissions("ops:coupon:list")
+    @GetMapping("/definitions/line-managers")
+    public ApiResponse<List<LineManagerOptionDto>> lineManagerOptions(
+            @RequestParam(name = "keyword", required = false) String keyword) {
+        return ApiResponse.ok(lineScopeService.listOptions(keyword));
     }
 
     @RequiresPermissions(value = {"ops:coupon:create", "ops:coupon:import"}, logical = RequiresPermissions.Logical.OR)

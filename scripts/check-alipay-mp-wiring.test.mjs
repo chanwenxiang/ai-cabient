@@ -51,7 +51,8 @@ function baseSources() {
       'services/trade-service/src/main/java/com/aicabinet/trade/api/CabinetOpenLandingController.java'
     ),
     qrcode: read('packages/shared-uni/src/qrcode.ts'),
-    indexPage: read(`${consumer}/src/pages/index/index.vue`)
+    indexPage: read(`${consumer}/src/pages/index/index.vue`),
+    entryOptions: read(`${consumer}/src/utils/entry-options.ts`)
   };
 }
 
@@ -160,7 +161,7 @@ function expectFail(sources, fragment, label) {
 }
 {
   const s = baseSources();
-  s.indexPage = s.indexPage.replace(/getLaunchOptionsSync/g, 'noopLaunchOptions');
+  s.entryOptions = s.entryOptions.replace(/getLaunchOptionsSync/g, 'noopLaunchOptions');
   expectFail(s, 'getLaunchOptionsSync', '首页没做启动参数兜底（支付宝码值不进 onLoad）');
 }
 
