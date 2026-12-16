@@ -7746,6 +7746,10 @@
     {
       "commit": "471c9bd2",
       "why": "用户批准收口的技术债 5 项（按推荐一次做完）：①对账两处 P3——支付宝阿 markup 只认实测极简无账单页（网关 502 等 HTML/XML 仍 fail-closed）、微信交易账单 STATEMENT_CREATING 纳入「平台未提供账单」口径；②DEAD 兜底去 15 分钟窗口，V573 dead_alerted_at 标记列（上报成功 CAS 打标、失败下轮重试、历史 DEAD 回填已提醒）；③generate 写事务内改单柜预览 prepPreviewForDevice + save 新增行批量查目录去 N+1（顺带把 prepPreview 循环内 deviceRepository.findById 移出循环并同步 N+1 豁免行）；④V574 cabinet_order.cancel_attempt_at 持久化轮转替掉欠款单超时关单进程内 AtomicReference 游标（PaymentService 充值超时取消属并行会话在改文件，未动）。属工程可靠性/实测缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由（与 35f10532 同型）；验证：对账/DEAD/备货/轮转相关单测全绿（含 132 例），真库 IT CancelRotationSqlIT 1 例 + DunningMarkerSqlIT 3 例绿（已登记 check-docker-tests-guarded），check:migration-safety / migration-mysql-isms / migration-unconditional-delete / window-limit-honesty / docker-tests-guarded / java-n-plus-one / competitor-benchmark / line-endings 绿"
+    },
+    {
+      "commit": "d866de98",
+      "why": "第三方代码审查 P2-1/P2-2 修复（报告在 .dumate/ 本地不入库，无审计报告条目号可对账，故入白名单带理由）：①PlatformFundService.manualFlow 检查 recordOnce 返回值，false 时回读流水做 sameIntent 判定（同参回放 / 异参 409），杜绝同账户并发同键异额静默 200；②捕获 V578 唯一索引 DuplicateKeyException 转指向 requestNo 的具体 409（事务已 aborted 不在同事务再查库，由外层回滚撤销 adjustBalance）；补 3 个单测 + 3 个真库并发 IT。验证：PlatformFundServiceTest 33 例 + PlatformFundPayoutIdempotencySqlIT 6 例绿，trade-service 全量 4303 例绿，check:audit-gates（257 项）、pre-push 预检、deploy-prod 部署 d866de98 全绿"
     }
   ]
 }
