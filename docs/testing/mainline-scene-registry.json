@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-16T04:52:02.035Z"
+    "statusUpdatedAt": "2026-12-16T05:28:54.911Z"
   },
   "scenes": [
     {
@@ -63,9 +63,14 @@
       "title": "新建商户主体、结算信息、费率（V382 后默认 0）",
       "section": "A1 商户入驻",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A1-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-db-verify.txt",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-01-admin-merchants.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-01-admin-merchants-list.png"
+      ],
+      "crossEnd": "后台 API 新建商户 657779817718（不传 platformRateBps）→ 返回 platformRateBps=0；GET /ops/admin/merchants 列表可见，UI 商户列表页显示「TEST-2026-12-二号商户 / 抽成 0.0%」；DB merchant.platform_rate_bps=0；admin_audit_log 记录 MERCHANT_CREATE",
       "issueRef": null,
       "reason": null
     },
@@ -74,9 +79,16 @@
       "title": "创建商户主账号/操作员",
       "section": "A1 商户入驻",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A1-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-db-verify.txt",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-02-merchant-login.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-02-merchant-home.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-02-merchant-devices.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-03-merchant-mine.png"
+      ],
+      "crossEnd": "运营后台创建商户主账号 100000014（角色 merchant，绑定商户 657779817718，审计 OPS_OPERATOR_CREATE/OPS_USER_ROLE_ASSIGN/OPS_USER_MERCHANT_ASSIGN）；商户端 H5 使用 19900000006 密码登录成功进入工作台；/api/v2/merchant/me 仅返回商户 657779817718、/orgs 仅该商户、/devices 为空；UI 柜机页显示「暂无柜机」，只看到自己商户",
       "issueRef": null,
       "reason": null
     },
@@ -85,9 +97,15 @@
       "title": "商户端资料核对",
       "section": "A1 商户入驻",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A1-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-db-verify.txt",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-01-admin-merchants-list.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-03-merchant-mine.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A1-03-admin-merchants.png"
+      ],
+      "crossEnd": "双端字段一致：商户端 /merchant/me.merchants[0] 与后台 /ops/admin/merchants 均为 merchantId=657779817718、merchantName=TEST-2026-12-二号商户、contactPhone=19900000006、legalPerson=测试法人、businessLicenseUrl=https://example.com/test-2026-12-license.png、platformRateBps=0、status=ACTIVE；商户端「我的」页显示 TEST-2026-12-二号商户·19900000006 且当前组织仅该商户；后台商户列表截图为 0.0%",
       "issueRef": null,
       "reason": null
     },
@@ -129,9 +147,14 @@
       "title": "总仓/分仓/货位",
       "section": "A3 仓库与货位",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A3-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A3A6-db-verify.txt",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-01-admin-warehouse-master.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-01-admin-warehouse-bins.png"
+      ],
+      "crossEnd": "总仓 114954265543 深圳仓 + 分仓 658046461518 TEST-2026-12-分仓（负责人 100000014）；货位 A-01(总仓)/TEST-2026-12-A-01(分仓)；/warehouse/list 返回 2 仓、/warehouse/bins?warehouseId=分仓 返回新货位；UI 仓库概览与货位档案页均显示新分仓与货位；DB warehouse/warehouse_bin 与 API 一致，audit WAREHOUSE_MANAGER 有前后值",
       "issueRef": null,
       "reason": null
     },
@@ -140,9 +163,16 @@
       "title": "仓库负责人",
       "section": "A3 仓库与货位",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A3-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/flows-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A3A6-db-verify.txt",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-01-admin-warehouse-master.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-02-merchant-purchase.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-02-merchant-purchase-orders.png"
+      ],
+      "crossEnd": "负责人：warehouse_manager=[100000014 TEST-2026-12-商户主账号]；收货：负责人商户端 /merchant/satellite-warehouse 返回分仓 658046461518，创建采购单5（供应商712029563046、SKU100009 目录成本200分）经采购/财务审批后 CREATED，商户端收货后 RECEIVED；warehouse_inventory 分仓数量=2、warehouse_movement PURCHASE_RECEIVE +2 operator=100000014；UI 采购入库显示“收货仓 TEST-2026-12-分仓·只进您负责的分仓”，单据页采购单5=已收货。出库：仓库负责人集合满足出库前置闸门且后台按仓出库列表接口 200（当前无出库单；出库单生成由补货任务触发，留待 W2 补货履约场景实测）",
       "issueRef": null,
       "reason": null
     },
@@ -250,9 +280,17 @@
       "title": "供应商/采购价",
       "section": "A6 供应链准备",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A6a-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/flows-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A6-01-admin-procurement.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A6-01-admin-purchase-orders.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3-02-merchant-purchase.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3A6-db-verify.txt"
+      ],
+      "crossEnd": "供应商 712029563046 TEST-2026-12-供应商（15天账期/信用5000000分）经 PUT /suppliers/new 创建，GET /suppliers 及 UI 供应商页可见；SKU 100009 采购价 purchase_cost_cents=200；商户端 /merchant/satellite-purchase/skus 返回 100009 成本200分，UI 采购入库可选“雪碧 100009 成本¥2.00”；采购单3/4/5选中该供应商+SKU100009（单5即使提交9999仍按目录价200分），DB purchase_order 与 UI 采购单列表均可见",
       "issueRef": null,
       "reason": null
     },
@@ -261,9 +299,13 @@
       "title": "收款方/账户",
       "section": "A6 供应链准备",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A6a-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A6-02-admin-settlement-payees.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3A6-db-verify.txt"
+      ],
+      "crossEnd": "收款方 payeeId=1 TEST-2026-12-供应商收款方（COMPANY/SUPPLIER）绑定供应商 712029563046（与 A6-01 新建供应商一致）；账户 accountId=1 为 BANK/COMPANY、默认、启用，响应与 UI 仅显示掩码 ****3445；DB settlement_payee.supplier_id=712029563046，settlement_payee_account.account_no_cipher 非明文（长度65，不等于明文账号6222020200112233445），account_no_mask=****3445；UI 第三方收款方页显示「供应商/对公/银行卡·****3445 默认」",
       "issueRef": null,
       "reason": null
     },
@@ -272,9 +314,15 @@
       "title": "采购审批定义",
       "section": "A6 供应链准备",
       "workflow": "W1",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-16-W1-A1A3A6/A6a-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/flows-api-steps.json",
+        "output/testing/2026-12-16-W1-A1A3A6/A6-03-admin-approvals.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A6-01-admin-purchase-orders.png",
+        "output/testing/2026-12-16-W1-A1A3A6/A3A6-db-verify.txt"
+      ],
+      "crossEnd": "有定义：PURCHASE_ORDER 启用、节点=采购申请(DEPT PROCUREMENT)→财务审批(DEPT FINANCE)；PO3 建单 PENDING_APPROVAL 并生成审批实例11与待办14（采购100000010），采购审核后仍 PENDING_APPROVAL（audit 审批节点通过），财务100000006 审核后 CREATED（audit 审批通过，实例 APPROVED）；无定义：临时停用 def2 后 PO4 建单不生成审批实例（DB 0 行），admin 审核一次直接 CREATED 且 audit=审批通过（无审批流配置，单步直过），测后已恢复 def2 enabled=true（节点仍2个）；另验证审批定义新增/停用/删除（测试定义 TEST_APPROVAL_2026_12 defId=9 已删除）；UI 审批流配置页显示 PURCHASE_ORDER 提交→采购申请→财务审批→结束",
       "issueRef": null,
       "reason": null
     },

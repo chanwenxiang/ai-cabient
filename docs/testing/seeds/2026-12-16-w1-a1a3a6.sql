@@ -1,0 +1,62 @@
+-- W1 A1/A3/A6（商户入驻 / 仓库与货位 / 供应链准备）测试造数记录
+-- 执行日期：2026-12-16；环境：服务器测试环境 https://cabinet.easygovm.com
+-- 业务侧创建均走运营后台/商户端 API（超管 token、测试采购 100000010），本文件记录造数结果与清理 SQL。
+-- 测试数据统一前缀 TEST-2026-12-；密码仅交付沟通告知，不写入仓库。
+--
+-- 1) 通过 API 创建的数据（API 已写 admin_audit_log）：
+--    [A1]
+--    - 商户：merchant_id=657779817718，merchant_name=TEST-2026-12-二号商户，
+--            contact_phone=19900000006，platform_rate_bps=0（POST 未传 platformRateBps 验证默认 0），
+--            legal_person=测试法人，business_license_url=https://example.com/test-2026-12-license.png，
+--            status=ACTIVE，pack_field/biz/team_enabled=true
+--    - 账号：user_id=100000014，手机号 19900000006，姓名 TEST-2026-12-商户主账号，role_id=6(merchant)，
+--            ops_user_merchant 绑定 657779817718
+--    [A3]
+--    - 分仓：warehouse_id=658046461518，warehouse_name=TEST-2026-12-分仓，status=ACTIVE，
+--            warehouse_manager 负责人 user_id=100000014（主责派生列同步 manager_user_id=100000014）
+--    - 货位：bin_id=2，warehouse_id=658046461518，bin_code=TEST-2026-12-A-01，
+--            bin_name=TEST-2026-12-默认货位
+--    [A6]
+--    - 供应商：supplier_id=712029563046，supplier_name=TEST-2026-12-供应商，账期 15 天，信用额度 5000000 分
+--    - 采购价：复用 SKU 100009「雪碧柠檬味汽水 330ml」，purchase_cost_cents=200（未改存量 SKU）
+--    - 收款方：payee_id=1，payee_name=TEST-2026-12-供应商收款方，payee_type=COMPANY，category=SUPPLIER，
+--              supplier_id=712029563046，status=ACTIVE
+--    - 收款账户：account_id=1，payee_id=1，channel=BANK，account_type=COMPANY，is_default=true，
+--                account_no_mask=****3445（account_no_cipher 为密文，非明文）
+--    - 采购单（测试审批与收货）：
+--        purchase_order_id=3，ref_no=TEST-2026-12-PO-APPROVAL，status=CREATED（有定义走审批）
+--        purchase_order_id=4，ref_no=TEST-2026-12-PO-DIRECT，status=CREATED（无定义直过）
+--        purchase_order_id=5，ref_no=TEST-2026-12-SAT-01，status=RECEIVED（商户分仓采购+收货）
+--      单据行：line_id=3/4/5，sku_id=100009，batch_no=TEST-2026-12-B1，unit_cost_cents=200
+--    - 分仓库存/流水：warehouse_inventory.inventory_id=9（658046461518/100009/TEST-2026-12-B1，qty=2）；
+--                    warehouse_movement.movement_id=6（PURCHASE_RECEIVE +2，ref=PURCHASE_ORDER 5，operator=100000014）
+--    - 审批实例：instance_id=11（PURCHASE_ORDER/3，APPROVED）、instance_id=12（PURCHASE_ORDER/5，APPROVED）；
+--                task_id=14~19 为对应节点待办（14/17 采购申请 100000010，15/18 财务 100000006，16/19 财务 100000011 SKIPPED）
+--    - 临时审批定义：def_id=9（biz_type=TEST_APPROVAL_2026_12）创建→停用→删除，已清理
+--    - 审批定义 PURCHASE_ORDER（def_id=2）：为验证“无定义直过”曾临时 PUT enabled=false 后立即恢复 enabled=true，
+--      节点仍为 2 个（采购申请 DEPT PROCUREMENT → 财务审批 DEPT FINANCE）
+--
+-- 2) 清理 SQL（测试收尾时执行；被审计/审批引用时优先停用而非硬删）：
+--    -- 采购/库存链路先清（按 FK 顺序）
+--    DELETE FROM purchase_receive_allocation WHERE purchase_order_id IN (3,4,5);
+--    DELETE FROM purchase_order_line WHERE purchase_order_id IN (3,4,5);
+--    DELETE FROM supplier_payable WHERE purchase_order_id IN (3,4,5);
+--    DELETE FROM approval_task WHERE instance_id IN (11,12);
+--    DELETE FROM approval_instance WHERE instance_id IN (11,12);
+--    DELETE FROM warehouse_movement WHERE warehouse_id = '658046461518';
+--    DELETE FROM warehouse_inventory WHERE warehouse_id = '658046461518';
+--    DELETE FROM purchase_order WHERE purchase_order_id IN (3,4,5);
+--    -- 仓储档案
+--    DELETE FROM warehouse_bin WHERE warehouse_id = '658046461518';
+--    DELETE FROM warehouse_manager WHERE warehouse_id = '658046461518';
+--    DELETE FROM warehouse WHERE warehouse_id = '658046461518';
+--    -- 供应链档案
+--    DELETE FROM settlement_payee_account WHERE payee_id = 1;
+--    DELETE FROM settlement_payee WHERE payee_id = 1;
+--    DELETE FROM supplier WHERE supplier_id = '712029563046';
+--    -- 商户与账号（若被审计引用则改为停用）
+--    DELETE FROM ops_user_merchant WHERE user_id = 100000014;
+--    DELETE FROM ops_user_role WHERE user_id = 100000014;
+--    UPDATE user_info SET status = 'INACTIVE', updated_at = now() WHERE user_id = 100000014;
+--    UPDATE merchant SET status = 'INACTIVE', updated_at = now() WHERE merchant_id = '657779817718';
+--    注：清理前先核对 admin_audit_log / 审批实例 / 库存流水引用；最终以「TEST-2026-12 前缀活跃行 = 0」验证。
