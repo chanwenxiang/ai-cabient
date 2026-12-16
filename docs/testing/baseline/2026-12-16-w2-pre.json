@@ -1,9 +1,9 @@
 {
   "runId": "2026-12-16-w2-pre",
   "label": "pre",
-  "timestamp": "2026-12-16T09:14:50.856Z",
-  "elapsedMs": 619,
-  "deployedSha": "960830c8fb5941ee8e97abea3dd1e2081b55d16f",
+  "timestamp": "2026-12-16T11:46:55.458Z",
+  "elapsedMs": 875,
+  "deployedSha": "e2b41af92334b4f6a84adc8acbf42e23a6236e4a",
   "env": "test-server-prod-profile",
   "sshHost": "ai-cabinet-prod",
   "container": "ai-cabinet-postgres-1",
@@ -15,10 +15,10 @@
       "ok": true,
       "rows": [
         {
-          "coalesce": 1310
+          "coalesce": 1410
         }
       ],
-      "raw": "[{\"coalesce\":1310}]"
+      "raw": "[{\"coalesce\":1410}]"
     },
     {
       "id": "balance_ledger",
@@ -27,11 +27,11 @@
       "ok": true,
       "rows": [
         {
-          "count": 106,
-          "coalesce": 1020
+          "count": 107,
+          "coalesce": 1120
         }
       ],
-      "raw": "[{\"count\":106,\"coalesce\":1020}]"
+      "raw": "[{\"count\":107,\"coalesce\":1120}]"
     },
     {
       "id": "wallet_accounts",
@@ -91,11 +91,11 @@
       "ok": true,
       "rows": [
         {
-          "count": 3,
-          "coalesce": 9
+          "count": 2,
+          "coalesce": 2
         }
       ],
-      "raw": "[{\"count\":3,\"coalesce\":9}]"
+      "raw": "[{\"count\":2,\"coalesce\":2}]"
     },
     {
       "id": "device_lot",
@@ -104,11 +104,11 @@
       "ok": true,
       "rows": [
         {
-          "count": 7,
-          "coalesce": 9
+          "count": 5,
+          "coalesce": 2
         }
       ],
-      "raw": "[{\"count\":7,\"coalesce\":9}]"
+      "raw": "[{\"count\":5,\"coalesce\":2}]"
     },
     {
       "id": "reconciliation",
@@ -184,10 +184,10 @@
         {
           "current_database": "aicabinet",
           "current_user": "aicabinet",
-          "to_char": "2026-12-16 17:14:51"
+          "to_char": "2026-12-16 19:46:57"
         }
       ],
-      "raw": "[{\"current_database\":\"aicabinet\",\"current_user\":\"aicabinet\",\"to_char\":\"2026-12-16 17:14:51\"}]"
+      "raw": "[{\"current_database\":\"aicabinet\",\"current_user\":\"aicabinet\",\"to_char\":\"2026-12-16 19:46:57\"}]"
     },
     {
       "id": "meta_flyway",

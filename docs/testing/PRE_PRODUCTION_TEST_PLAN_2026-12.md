@@ -153,12 +153,12 @@
 | 项 | 值 |
 |----|----|
 | 测试服务器地址 | `TEST_BASE_URL=https://cabinet.easygovm.com`（SSH `ai-cabinet-prod` → `120.25.246.179`，部署目录 `/data/apps/ai-cabinet`） |
-| 当前部署 commit SHA | `e2643a1ff27f3dcc4420c36b741dae25dc4706ae`（`.last-deployed-sha` + 容器镜像 tag；2026-12-16 11:17 部署；本地 HEAD `da096af7` 仅多 1 个文档提交） |
+| 当前部署 commit SHA | `e2b41af92334b4f6a84adc8acbf42e23a6236e4a`（`.last-deployed-sha` + 容器镜像 tag；2026-12-16 19:45 部署；含四端单位/件装数对齐、上架容量场景限额、UI/clearable 修复、将邑挂接修复） |
 | 后端 profile | `prod`（`SPRING_PROFILES_ACTIVE=prod`；`AICABINET_MOCK_ENABLED=false`、`RECON_MOCK_ENABLED=false`、`PROFIT_SHARING_MOCK_ENABLED=false`） |
 | 数据库 | `aicabinet@ai-cabinet-postgres-1`（SSH 内 `psql -U aicabinet -d aicabinet`，只读查询；Flyway 最新已应用 **V578**） |
 | Redis / MQTT / 对象存储 | 服务器容器 `ai-cabinet-redis-1` / `ai-cabinet-emqx-1` / `ai-cabinet-minio-1` + `minio-proxy-1`（均 healthy；OSS 配置项存在） |
 | 支付渠道 | 微信 / 支付宝**真实通道**（`WECHAT_PAY_ENABLED=true`、`WECHAT_MINIAPP_ENABLED=true`）；**已选定策略 A 真实小额支付**（见 §5.3：充值 1 元、单笔上限 ¥1、指定商户 `203734920585`） |
-| prod profile 起栈历史 | 已以 prod profile 运行（2026-12-16 11:17 部署 `e2643a1f`，trade/device/jiangyi 容器 healthy；`https://cabinet.easygovm.com/actuator/health`=200、`/actuator/info`=`{}`）；§18.1 受控起栈演练记录仍按 P0 补齐 |
+| prod profile 起栈历史 | 已以 prod profile 运行（2026-12-16 11:17 部署 `e2643a1f`，trade/device/jiangyi 容器 healthy；`https://cabinet.easygovm.com/actuator/health`=200、`/actuator/info`=`{}`）；2026-12-16 19:45 晚间部署 `e2b41af9` 后 trade/device/jiangyi 容器 healthy、`/actuator/health`=200；§18.1 受控起栈演练记录仍按 P0 补齐 |
 | 小程序 appid | 微信消费端 `wx6dacefb3671de630`、微信商户端 `wxf7de3625991a6431`、支付宝 `2021007118617439` |
 | 微信开发者工具版本 | `待补` |
 | 支付宝开发者工具版本 | `3.10.15`（本机实测） |
@@ -166,6 +166,7 @@
 | 证据目录 | `output/testing/<runId>/` |
 
 > 2026-12-16 P0 前置快照：`docs/testing/baseline/2026-12-16-p0-pre.json`（14 条查询，deployedSha=`e2643a1f`，库 `aicabinet@V578`）。
+> 2026-12-16 W2 前置快照：`docs/testing/baseline/2026-12-16-w2-pre.json`（14 条查询，deployedSha=`e2b41af9`，库 `aicabinet@V578`；W1 残留已清理、真机测试价 100 分、测试消费者 `user_id=1` 余额 110 分已准备）。
 
 ### 5.2 账号矩阵
 
@@ -177,8 +178,8 @@
 | 商户主账号 | `13900008888`（user_id `100000007`，审核测试商户；角色 `merchant`(商户管理员)+`merchant_store_manager`；绑定商户 `203734920585` 审核测试商户） | 商户端补货/定价/财务/提现 | 测试商户（唯一商户；`platform_rate_bps=60`、`allow_merchant_pricing_edit=true`） |
 | 商户补货员 | `19964170038`（user_id `100000008`，昵称「盘点复核(测试号)」；角色 `merchant_replenisher`(商户补货员)+`merchant_store_manager`；绑定同一商户） | 补货任务/现场上架 | 测试商户；与线长共用同一账号 |
 | 线长 | `19964170038`（user_id `100000008`，`line_manager.manager_id=1796633000000000001` 名称「测试线长(兼补货员)」，ACTIVE，org_name 深圳线，佣金 100 bps）；已造线路 `line_route` route_id=1「TEST-2026-12-深圳线」ACTIVE、`line_route_member` member_id=1（role=MANAGER，GMV，100 bps）、`line_device` id=1（↔ `EG858564255060`，ACTIVE） | 线路/柜机/提成；CB-106 线长范围 | 测试线路（L1）；B23 所需 L2/停用线长、第二台柜机、第二商户待后续造数 |
-| 消费者 | `user_id=1`（wx1，产文祥，微信 openid 已绑，当前余额 10 分）；备选 `user_id=11`（`17819052316`，余额 0）、`user_id=20`（ali20，余额 1000 分，支付宝） | 扫码/购物/退款/争议 | 策略 A 用 `user_id=1` 充值 1 元；单笔上限 ¥1 |
-| 设备/内部 | 设备 `EG858564255060`（设备名 将邑测试机，`jiangyi_device` identifier `CQYB10720`，BOUND、`auth_enabled=t`，当前 OFFLINE）；内部接口 `X-Internal-Api-Key` 已配置（值在服务器 env，不落文档） | 开门/识别上报/内部 API | 唯一实体柜当前离线（2026-12-09 起）；可自测部分用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` |
+| 消费者 | `user_id=1`（wx1，产文祥，微信 openid 已绑，当前余额 110 分；2026-12-16 晚间 W2 前置经 admin adjust +100 分）；备选 `user_id=11`（`17819052316`，余额 0）、`user_id=20`（ali20，余额 1000 分，支付宝） | 扫码/购物/退款/争议 | 策略 A 用 `user_id=1` 充值 1 元；单笔上限 ¥1 |
+| 设备/内部 | 设备 `EG858564255060`（设备名 将邑测试机，`jiangyi_device` identifier `CQYB10720`，BOUND、`auth_enabled=t`，当前 ONLINE，2026-12-16 15:13 恢复）；内部接口 `X-Internal-Api-Key` 已配置（值在服务器 env，不落文档） | 开门/识别上报/内部 API | 唯一实体柜当前在线（2026-12-16 15:13 由 OFFLINE 恢复 ONLINE）；可自测部分用 `edge/device-simulator` / `simulator/jiangyi/JiangyiDeviceSimulator` |
 
 > 账号矩阵采样：2026-12-16 服务器只读查询（`user_info`/`user_account`/`ops_user_role`/`ops_user_merchant`/`line_manager`/`line_*`/`merchant`）。
 > 2026-12-16 P0 造数（一次性 SQL，记录见 [2026-12-16-p0-accounts-lines.sql](seeds/2026-12-16-p0-accounts-lines.sql)）：新建 `test_buyer`（role_id 13，10 项权限）、运营采购 `100000010`、运营财务 `100000011`、线路 `TEST-2026-12-深圳线`（route_id 1）+ 成员 + `line_device` ACTIVE 绑定 `EG858564255060`。因无超管登录密码未走业务 API，未写 `admin_audit_log`；两个新账号密码哈希本地 `bcrypt.checkpw` 校验匹配，登录接口需图形验证码未做端到端登录。
@@ -210,8 +211,13 @@
 > - 指定测试商户：审核测试商户（`merchant_id=203734920585`，名下设备 `EG858564255060`）。
 > - 退款预案：测试订单优先走原路退款/余额退款；失败则记人工挂账并在执行报告留痕。
 > - 预置核对：`system_config.checkout.preauth_cents=10`（即 ¥0.10 开门预授权，已满足“开门门槛 0.1”）；
->   `sku_catalog` 雪碧（100009）基础价 250 分、设备覆盖价 300 分，按测试需要调低（最低限价 1 分、价格须 >0）。
-> - ⚠️ 设备 `EG858564255060` 当前 `OFFLINE`（2026-12-09 起），真机开门+结算闭环需设备恢复在线；否则按 §15.2 用 simulator 覆盖，真机项暂记 BLOCKED。
+>   `sku_catalog` 雪碧（100009）基础价 250 分、设备覆盖价原 300 分，2026-12-16 晚间 W2 前置已调至 100 分（最低限价 1 分、价格须 >0）。
+> - **2026-12-16 晚间 W2 前置已执行（部署 `e2b41af9` 后）**：
+>   - 设备覆盖价：`PUT /api/v2/ops/admin/devices/EG858564255060/pricing/100009` body `{priceCents:100, enabled:true, expectedVersion:0}` → 成功，effectivePriceCents=100、version=1（基础价仍 250、min=1 max=500）；
+>   - 测试消费者 `user_id=1` 充值 1 元：`POST /api/v2/ops/admin/users/1/balance` body `{deltaCents:100, reason:'预生产测试策略A W2前置：测试消费者充值1元', idempotencyKey:'W2-PREP-20261216-USER1-100'}` → 余额 10→110 分（写入 audit `BALANCE_ADJUST`；`/api/v2/account` 复核 balanceCents=110、frozenCents=0、availableCents=110）；
+>   - 消费端微信开发者工具模拟器 9421 登录态切至 `user_id=1`（storage 注入短期会话令牌，部署后复核 `/api/v2/account` 仍 200/110）；
+>   - W2 尚未发起真实扣款（真机消费者测试按用户指示顺延）。
+> - 设备 `EG858564255060` 于 2026-12-16 15:13 恢复 ONLINE（非 2026-12-09 起持续 OFFLINE）；真机开门+结算闭环可执行，按 §15.2 仍优先 `edge/device-simulator` 做写路径/并发。
 
 ### 5.4 基线快照
 
@@ -259,7 +265,7 @@ SELECT status, count(*), COALESCE(sum(amount_cents),0)
 | 配置 | 位置 | 核对点 | 2026-12-16 采样/核对 | 签字 |
 |------|------|--------|----------------------|------|
 | 商户费率/分账比例 | `merchant.platform_rate_bps` / `order_revenue_split` | 默认 0 与显式档位符合合同 | 商户 `203734920585` `platform_rate_bps=60`（非 0 档）；`settlement_cycle=DAILY`、`settlement_day_offset=1`、`min_settle_amount_cents=0`；合同起止 NULL、`audit_status=PENDING` → 与合同一致性待业务确认 | |
-| 点位定价 | 点位/柜机定价 | 与合同价一致；消费端显示一致 | 唯一 SKU `100009` 基础价 250 分、设备覆盖价 300 分（enabled）；无合同价依据，待业务确认（策略 A 拟调低） | |
+| 点位定价 | 点位/柜机定价 | 与合同价一致；消费端显示一致 | 唯一 SKU `100009` 基础价 250 分、设备覆盖价 100 分（enabled，version=1；2026-12-16 晚间 W2 前置由 300 分调低）；无合同价依据，待业务确认 | |
 | 押金/月退/到期奖励/装机抵扣 | `device_info.deposit_cents` / `device_rental_deposit` | 四个金额与合同一致；0 与空值区分 | `device_info` 的 `deposit_cents` / `data_fee_cents` / `rent_cents` / `rent_start_ym` 均为 **NULL**（非 0）；`device_rental_deposit` 0 行、`device_rental_bill` 0 行 → 未配置，待业务按合同补 | |
 | XXL cron/时区 | `xxl-job` seed / `@XxlJob` | 全部 `Asia/Shanghai`；日结/对账/月结时刻正确 | `xxl_job_info` 40 个业务任务 `trigger_status=1`（另 4 个 demo 任务停用）；`schedule_conf` 与 `ScheduleZones.XXL_CRON_BY_TASK` 一致；`trigger_next_time` 验证按 `Asia/Shanghai` 解释（如 `reconciliation` 下次 = 14:30 CST）；xxl-admin env `TZ=PRC` | |
 | 商户结算账户 | `payout_account` / `merchant` | 收款主体/账号正确；不落明文 | `payout_account` 2 行（MERCHANT/203734920585：WECHAT 个人 `****4teo` 默认 ACTIVE；ALIPAY 个人 `****w-s0` 非默认 ACTIVE）；`merchant.bank_account_no`/`bank_account_name`/`wechat_receiver_id` 为空 → 待运维/业务确认 | |

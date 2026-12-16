@@ -40,7 +40,7 @@
       ],
       "crossEnd": "",
       "issueRef": null,
-      "reason": "部分完成：采购(19900000002,10项权限)与财务(19900000003,45项权限)后台登录/菜单/越权已实测（采购 /suppliers=200、/orders=403；财务 /finance/stats=200、/orders=403；UI 侧栏与对应页面见截图）；线长/补货员为商户小程序侧角色（100000008=merchant_store_manager+merchant_replenisher），缺小程序登录凭据与自动化环境，待补测后判定"
+      "reason": "部分完成：采购(19900000002,10项权限)与财务(19900000003,45项权限)后台登录/菜单/越权已实测（采购 /suppliers=200、/orders=403；财务 /finance/stats=200、/orders=403；UI 侧栏与对应页面见截图）；线长/补货员为商户端小程序侧角色（100000008=merchant_store_manager+merchant_replenisher），缺小程序登录凭据与自动化环境，待补测后判定；W1 测试造数账号（线长/补货员/消费者等）已按残留清理置 INACTIVE"
     },
     {
       "id": "A0-03",
