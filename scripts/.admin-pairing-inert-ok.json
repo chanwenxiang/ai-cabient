@@ -1,9 +1,8 @@
 {
-  "verifiedAt": "2026-12-16T02:20:00.000Z",
+  "verifiedAt": "2026-12-17T06:23:15.478Z",
   "inputs": {
-    "packages/shared-types/src/generated/openapi.ts": "a1eddeb6fda400e2c4cc3db6fc0ac2a30409c2d7",
-    "packages/shared-types/src/index.ts": "8cbea5110dd946f7a715601cd574a446d1dc11a9"
+    "packages/shared-types/src/generated/openapi.ts": "907a8c36ed7a056b29ebf69537a052ace42cca73"
   },
-  "note": "PROVE_INERT rebuild verified byte-identical（openapi.ts 仅 interface/type 生成物、无运行时导出）",
-  "source": "local"
+  "note": "PROVE_INERT rebuild verified byte-identical",
+  "source": "ci"
 }
