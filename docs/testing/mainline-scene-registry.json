@@ -1496,11 +1496,12 @@
       "evidence": [
         "output/testing/2026-12-17-W2-B10/B10-evidence.json",
         "output/testing/2026-12-17-W2-B10/B10-api-evidence.json",
-        "output/testing/2026-12-17-W2-B10/b10-db-evidence.txt"
+        "output/testing/2026-12-17-W2-B10/b10-db-evidence.txt",
+        "output/testing/2026-12-17-W2-B10/approval-idempotency-check.txt"
       ],
       "crossEnd": "生产（部署 3188b9d8）验证通过：①通知幂等：今日 order_paid 6 单、refund_success 6 单、dispute_created/resolved 与历史提现成功/失败通知按「biz_id+渠道+接收人」SENT 均=1，outbox idempotency_key 重复 0，notification_log 站内信语义唯一索引与 outbox 唯一索引生效；②单条失败不中断整批：2026-12-08 outbox 同日 SENT=4/DEAD=1，DEAD 行 id=25 retry=9 且 dead_alerted_at 已置位，同事件 IN_APP 日志 1015 SENT，同用户后续 order_paid/refund_success 继续 SENT，notification-outbox-retry 任务 SUCCESS；③设备离线告警：ops_exception DEVICE_OFFLINE/CRITICAL/OPEN（连续 2 分钟无 WS 心跳，dedup 唯一），10 分钟后 DEVICE_FAULT/HIGH/OPEN「离线超时自动停售」且 device_info.sales_locked=true，后台异常列表接口可查，商户工作台 offlineDevices=2；④开门超时告警：历史 DOOR_OPEN_TOO_LONG/CRITICAL/RESOLVED「柜门开启超过 10 分钟」按 session dedup，ops-exception-scanner 任务 SUCCESS；⑤低库存告警：商户工作台 lowStockItems=2、actionItems 含 LOW_STOCK，EG858564255060 在架雪碧 qty=1<=thr=2、可乐 qty=0<=thr=2，merchant_notify_log 有历史离线提醒落库，merchant-notify 任务 SUCCESS。",
       "issueRef": null,
-      "reason": "无新增阻塞问题。观察项（不纳入本场景四类事件）：历史 OPS_INBOX 审批提醒存在 2 组同接收人同 biz_id 重复（2026-11-28、2026-12-07，client_msg_id 为空），建议后续单独核对审批催办幂等收口。"
+      "reason": "无新增阻塞问题。OPS_INBOX「审批提醒」历史重复已单独核对：2 组均为同一审批实例的相邻节点各发 1 条（余额退款 inst=4 运营审核→财务复核、采购单 inst=10 采购申请→财务审批），不是重复催办/重复通知；approval_task 与 notification_log 均按节点各 1 条，start() 对 PENDING/APPROVED 幂等，且无独立催办接口，当前无需增加幂等键。"
     },
     {
       "id": "B11",
@@ -1593,11 +1594,20 @@
       "title": "押金 / 预授权 / 月退 / 装机抵扣",
       "section": "B16 押金 / 预授权 / 月退 / 装机抵扣",
       "workflow": "W4",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B16/B16-evidence.json",
+        "output/testing/2026-12-17-W2-B16/b16-setup.txt",
+        "output/testing/2026-12-17-W2-B16/b16-wallet-before.txt",
+        "output/testing/2026-12-17-W2-B16/b16-wallet-indexes.txt",
+        "output/testing/2026-12-17-W2-B16/b16-db-A.afterMonthly.txt",
+        "output/testing/2026-12-17-W2-B16/b16-db-B.afterSettle.txt",
+        "output/testing/2026-12-17-W2-B16/b16-wallet-after.txt",
+        "output/testing/2026-12-17-W2-B16/b16-cleanup-verify.txt"
+      ],
+      "crossEnd": "生产造数补测通过（临时将测试柜 EG867348293759 置 RENTAL，测后已还原 FRANCHISE 并清理测试押金行）：①押金冻结：登记 depositId=1（本金 100、月退 100、起始月 1、期满奖励 10、ONLINE），商户钱包 1190→1090，事件 CHARGE +100；重复登记同柜 409「该柜机已登记押金」。②月退+到期奖励：临时启用 deposit-monthly-refund 并立即执行（测后恢复 enabled=false），任务返回「押金月退还 1 笔」；deposit 1 变 SETTLED/余额 0，事件 CHECKSUM：CHARGE +100、RETURN -100（按月退还第 1/1 月）、RETURN +10（期满奖励）；钱包流水 DEPOSIT_RETURN 100（ref=RENTAL_DEPOSIT_REFUND/1|1）、DEPOSIT_EXPIRE_REWARD 10（ref=1|REWARD），余额 1090→1200。③重复执行幂等：再次执行月退返回「0 笔」，事件数不变；对已 SETTLED 押金再次 settle 返回 200 且无新增事件/流水；依赖 uk_wallet_ledger_ref(domain,owner_id,ref_type,ref_id) 唯一兜底。④装机费抵扣与不重复退：清理 A 后登记 depositId=2（本金 100、月退空、installFeeDeduct=10、未满 5 年），settle 返回 SETTLED/余额 0，事件 CHARGE +100、RETURN -90（实退 90）、DEDUCT -10（撤机安装费扣减）；再次 settle 返回 200 SETTLED，事件仍 3 条、钱包仅 1 笔 DEPOSIT_RETURN 90（ref=RENTAL_DEPOSIT_SETTLE/2），余额 1100→1190。⑤收尾：A+B 全链钱包净变动 0（1190→1190），两笔押金及事件已按测试备注清理，任务恢复停用，设备 coop_mode 恢复 FRANCHISE；5 条押金钱包流水与审计日志作为测试痕迹保留。",
       "issueRef": null,
-      "reason": null
+      "reason": "B16 押金冻结→月退→期满奖励→撤机安装费抵扣全链造数补测通过；测试数据/设备配置/任务开关均已恢复。"
     },
     {
       "id": "B17",
