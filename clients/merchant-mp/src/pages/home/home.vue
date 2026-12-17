@@ -270,12 +270,7 @@
                2026-12-17 按钮收敛：裸文字 .empty-scan-tip → app-button text（透明底 + 品牌色）。
                · 保持「小入口、不抢主按钮」的既有决策 ⇒ 用 text 变体而不是实心 primary。
                · :block="false" 保持内容宽（empty-state 居中），热区由组件 text 档自带的 ::after 保证。 -->
-          <app-button
-            variant="text"
-            :block="false"
-            label="点此扫码到柜"
-            @click="onScan"
-          />
+          <app-button variant="text" :block="false" label="点此扫码到柜" @click="onScan" />
         </empty-state>
         <block v-else>
           <!-- 同一台柜可能有多个进行中任务（运营按建议建一张 + 商户自主发起一张），

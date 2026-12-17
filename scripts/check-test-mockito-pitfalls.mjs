@@ -235,10 +235,15 @@ export function buildMethodIndex(sources) {
       if (close < 0) continue;
       const after = masked.slice(close + 1, close + 200);
       if (!/^\s*(?:throws\s+[\w$.,\s]+)?[{;]/.test(after)) continue;
-      const params = splitTopLevel(masked.slice(open + 1, close)).map(paramType);
+      const rawParams = splitTopLevel(masked.slice(open + 1, close));
+      const params = rawParams.map(paramType);
+      // 记录可变参数：`send(type,title,msg,Map extra,String... urls)` 可被 4 实参调用，
+      // 只按 params.length===arity 会漏掉真签名，转而去比对同名的其它 4 参方法造成假阳。
+      const varargs =
+        rawParams.length > 0 && /\.\.\.\s*[\w$]+\s*$/.test(rawParams[rawParams.length - 1]);
       const ret = m[1].replace(/\s+/g, '');
       const list = index.get(name) ?? [];
-      list.push({ params, ret, returnsVoid: /^void$/.test(ret) });
+      list.push({ params, ret, returnsVoid: /^void$/.test(ret), varargs });
       index.set(name, list);
     }
   }
@@ -247,9 +252,11 @@ export function buildMethodIndex(sources) {
 
 /** 候选签名唯一 → 返回它；否则 null（宁可漏报）。 */
 export function uniqueSignature(index, name, arity) {
-  const candidates = (index.get(name) ?? []).filter((s) => s.params.length === arity);
+  const candidates = (index.get(name) ?? []).filter((s) =>
+    s.varargs ? arity >= s.params.length - 1 : s.params.length === arity
+  );
   if (candidates.length === 0) return null;
-  const key = (s) => `${s.ret}|${s.params.join(',')}`;
+  const key = (s) => `${s.ret}|${s.params.join(',')}|${s.varargs ? 'varargs' : ''}`;
   const first = key(candidates[0]);
   if (!candidates.every((s) => key(s) === first)) return null;
   return candidates[0];

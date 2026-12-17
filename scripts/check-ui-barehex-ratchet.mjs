@@ -68,7 +68,9 @@ const BASELINES = {
   // 2026-12-13（CB-103 消费者端度量批）：消费者端余额/积分摘要卡与充值余额卡的 #ffffff、
   // 我的页 setup-banner 的 #ffffff 改 var(--card-bg)，余额/争议详情两处页级阴影 rgba 删除
   // （改走 --shadow-card）后实测 hex6 126→122、rgba 148→146，显式锁回。
-  mp: { hex6: 122, hex3: 6, hex8: 0, rgba: 146 }
+  // 2026-12-17 重冻结（E-R3-5）：三端手写按钮收敛/筛选栏迁移批实测 mp hex6 120、hex3 4、rgba 144，
+  // 系存量裸色真实减少，显式锁进基线。
+  mp: { hex6: 120, hex3: 4, hex8: 0, rgba: 144 }
 };
 
 const ADMIN_GLOBS = [

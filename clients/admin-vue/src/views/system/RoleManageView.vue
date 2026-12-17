@@ -30,12 +30,7 @@
         />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="statusFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="statusFilter" clearable placeholder="全部" @change="search">
           <el-option :label="displayLabel('merchant_status', 'ACTIVE')" value="ACTIVE" />
           <el-option :label="displayLabel('merchant_status', 'INACTIVE')" value="INACTIVE" />
         </el-select>

@@ -34,13 +34,7 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item label="柜机" class="filter-item-grow">
-        <el-select
-          v-model="deviceId"
-          clearable
-          filterable
-          placeholder="全部柜机"
-          @change="search"
-        >
+        <el-select v-model="deviceId" clearable filterable placeholder="全部柜机" @change="search">
           <el-option
             v-for="d in deviceOptions"
             :key="d.deviceId"
@@ -50,28 +44,13 @@
         </el-select>
       </el-form-item>
       <el-form-item label="商户" class="filter-item-sm">
-        <el-input
-          v-model="merchantId"
-          clearable
-          placeholder="商户编号"
-          @keyup.enter="search"
-        />
+        <el-input v-model="merchantId" clearable placeholder="商户编号" @keyup.enter="search" />
       </el-form-item>
       <el-form-item label="路线" class="filter-item-sm">
-        <el-input
-          v-model="routeCode"
-          clearable
-          placeholder="路线编码"
-          @keyup.enter="search"
-        />
+        <el-input v-model="routeCode" clearable placeholder="路线编码" @keyup.enter="search" />
       </el-form-item>
       <el-form-item label="生命周期" class="filter-item-sm">
-        <el-select
-          v-model="lifecycleStatus"
-          clearable
-          placeholder="默认投放"
-          @change="search"
-        >
+        <el-select v-model="lifecycleStatus" clearable placeholder="默认投放" @change="search">
           <el-option
             v-for="item in dictOptions('device_lifecycle')"
             :key="item.value"

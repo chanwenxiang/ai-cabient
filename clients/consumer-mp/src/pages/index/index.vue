@@ -328,25 +328,25 @@
       <view class="flow-actions">
         <app-button
           v-if="pollError && sessionId"
-        variant="ghost"
-        :block="false"
-        :loading="pollRefreshing"
-        label="刷新会话状态"
-        @click="refreshSessionNow"
-      />
-      <!-- M25：createSession 在途（openCreateInFlight 且未落号）时取消不可用，避免后端继续建会话开门 -->
-      <app-button
-        v-if="
-          state === 'CREATED' ||
-          state === 'OPENING' ||
-          (opening && !sessionId && !openCreateInFlight)
-        "
-        variant="ghost"
-        :block="false"
-        :loading="cancelling"
-        label="取消本次开门"
-        @click="cancelOpening"
-      />
+          variant="ghost"
+          :block="false"
+          :loading="pollRefreshing"
+          label="刷新会话状态"
+          @click="refreshSessionNow"
+        />
+        <!-- M25：createSession 在途（openCreateInFlight 且未落号）时取消不可用，避免后端继续建会话开门 -->
+        <app-button
+          v-if="
+            state === 'CREATED' ||
+            state === 'OPENING' ||
+            (opening && !sessionId && !openCreateInFlight)
+          "
+          variant="ghost"
+          :block="false"
+          :loading="cancelling"
+          label="取消本次开门"
+          @click="cancelOpening"
+        />
         <app-button
           v-if="recognitionSlow"
           variant="ghost"

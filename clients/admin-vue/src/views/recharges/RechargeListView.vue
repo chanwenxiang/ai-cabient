@@ -24,12 +24,7 @@
         />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="status"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="status" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('recharge_status')"
             :key="item.value"

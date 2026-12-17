@@ -160,7 +160,9 @@ const REAL_TRACKED = new Set([
   );
 
   // 9c) 不带 --no-deps 只 up admin ⇒ 绿（依赖闭包覆盖 mysql，判据不能死板到误伤这种写法）
-  const onlyAdminWithDeps = onlyAdminNoDeps.replace('--no-deps ', '');
+  //     2026-12-17：xxljob overlay 现含 trade-service 的 depends_on 局部覆写（A1，等待 admin healthy），
+  //     真实 deploy-prod.sh 会单独滚动启动 trade-service，因此夹具补上该 up，避免把局部覆写误判成漏服务。
+  const onlyAdminWithDeps = `${onlyAdminNoDeps.replace('--no-deps ', '')}\n$C up -d --no-deps trade-service`;
   const p4 = evaluate(onlyAdminWithDeps, TRACKED, existsAll, xxljobYaml);
   assert(p4.length === 0, `不带 --no-deps 时依赖闭包应覆盖 mysql：${p4.join(' | ')}`);
 

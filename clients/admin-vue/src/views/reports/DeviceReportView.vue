@@ -52,13 +52,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="柜机" class="filter-item-grow">
-        <el-select
-          v-model="deviceId"
-          clearable
-          filterable
-          placeholder="全部柜机"
-          @change="search"
-        >
+        <el-select v-model="deviceId" clearable filterable placeholder="全部柜机" @change="search">
           <el-option
             v-for="d in deviceOptions"
             :key="d.deviceId"
@@ -68,20 +62,10 @@
         </el-select>
       </el-form-item>
       <el-form-item label="关键词" class="filter-item-grow">
-        <el-input
-          v-model="keyword"
-          clearable
-          placeholder="设备编号 / 名称"
-          @keyup.enter="search"
-        />
+        <el-input v-model="keyword" clearable placeholder="设备编号 / 名称" @keyup.enter="search" />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="onlineFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="onlineFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('online_status').filter((o) => o.value !== 'UNKNOWN')"
             :key="item.value"

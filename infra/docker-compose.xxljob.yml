@@ -54,6 +54,8 @@ services:
   # 全栈冷启动时 trade 可能在 admin 监听前完成注册探测，白等一个 30s 注册周期）。
   # depends_on 为映射写法，会与 base 的 postgres/minio-init/redpanda 合并（不覆盖）。
   trade-service:
+    restart: unless-stopped
+    stop_grace_period: 30s
     depends_on:
       xxl-job-admin:
         condition: service_healthy

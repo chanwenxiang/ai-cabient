@@ -26,12 +26,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="status"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="status" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in statusOptions"
             :key="item.value"
@@ -41,13 +36,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="设备" class="filter-item-grow">
-        <el-select
-          v-model="deviceId"
-          clearable
-          filterable
-          placeholder="选择设备"
-          @change="search"
-        >
+        <el-select v-model="deviceId" clearable filterable placeholder="选择设备" @change="search">
           <el-option
             v-for="d in deviceOptions"
             :key="d.deviceId"
@@ -57,12 +46,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="优先级" class="filter-item-sm">
-        <el-select
-          v-model="priority"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="priority" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in priorityOptions"
             :key="item.value"
@@ -72,13 +56,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="故障类型" class="filter-item-sm">
-        <el-select
-          v-model="faultType"
-          clearable
-          filterable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="faultType" clearable filterable placeholder="全部" @change="search">
           <el-option
             v-for="item in faultOptions"
             :key="item.value"

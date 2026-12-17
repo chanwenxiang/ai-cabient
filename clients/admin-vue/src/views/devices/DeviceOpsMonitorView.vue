@@ -16,13 +16,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive">
       <el-form-item label="类型" class="filter-item-sm">
-        <el-select
-          v-model="eventType"
-          clearable
-          filterable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="eventType" clearable filterable placeholder="全部" @change="search">
           <el-option
             v-for="item in eventTypeOptions"
             :key="item.value"
@@ -32,12 +26,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="级别" class="filter-item-sm">
-        <el-select
-          v-model="severity"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="severity" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in severityOptions"
             :key="item.value"

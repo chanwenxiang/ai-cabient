@@ -420,6 +420,14 @@
       "why": "2026-12-02 服务号绑定桥接修复（bridgeUrl 从 redirectUri 同路径推导桥地址）：redirectUri 由运营在 env 配置（WeChatOfficialAccountProperties.resolveRedirectUri 纯透传），写侧不在仓内——路径/协议类外部格式，故 external"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/storage/MinioVideoService.java",
+      "sep": ",",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "If-None-Match 请求头逗号分隔多值解析（RFC 9110 §8.8.3.2，HTTP 协议外部格式；仓内无写侧配对，弱比较按标准逐项比对）"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
       "sep": "\\\\.",
       "kind": "reader",

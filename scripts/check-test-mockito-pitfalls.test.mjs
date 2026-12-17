@@ -49,6 +49,15 @@ public class FooService {
     public int take(List<Foo> items, Object extra) {
         return 0;
     }
+
+    public void send(String type, String title, String message, String source) {
+    }
+
+    public void send(String type, String title, String message, java.util.Map<String, Object> extra, String... extraUrls) {
+    }
+
+    public void emit(String type, String title, String message, java.util.Map<String, Object> extra, String... extraUrls) {
+    }
 }
 `;
 
@@ -165,6 +174,15 @@ function parserChecks() {
   assert(uniqueSignature(index, 'compute', 1).returnsVoid === false, '签名索引返回值');
   assert(uniqueSignature(index, 'save', 1) === null, '同名同参多签名 → 不唯一（宁可漏报）');
   assert(uniqueSignature(index, 'fire', 0) === null, '参数个数不符 → 不唯一');
+  const emitSig = uniqueSignature(index, 'emit', 4);
+  assert(
+    emitSig !== null && emitSig.params[3] === 'Map',
+    'varargs 方法允许少传尾参，4 实参应解析到第 4 位 Map（而非漏掉真签名）'
+  );
+  assert(
+    uniqueSignature(index, 'send', 4) === null,
+    '同名 4 参方法与 varargs 方法并存 → 不唯一，跳过而非误用 4 参 String 签名'
+  );
 }
 
 function main() {
@@ -221,6 +239,14 @@ function main() {
       !ambiguous.findings.some((f) => f.includes('匹配不上')),
       `签名不唯一时应跳过，实际 ${JSON.stringify(ambiguous.findings)}`
     );
+
+    // 7b) varargs 重载 + 同名 4 参方法并存：不得误套 4 参 String 签名把 anyMap() 判红
+    writeFixture(
+      fixture,
+      `verify(service).send(anyString(), anyString(), anyString(), anyMap());
+        verify(service).emit(anyString(), anyString(), anyString(), anyMap());`
+    );
+    expectOk(fixture, 'varargs 方法按可变参数展开参与签名判定（anyMap 对 Map 不误报）');
 
     // 8) 外部依赖接收者不套项目同名签名：ZSetOperations.add(K,V,double) 返回 Boolean
     writeFixture(

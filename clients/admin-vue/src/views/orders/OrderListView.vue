@@ -45,12 +45,7 @@
         />
       </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
-        <el-select
-          v-model="payChannel"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="payChannel" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('pay_channel')"
             :key="item.value"

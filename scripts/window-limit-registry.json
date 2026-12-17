@@ -333,6 +333,13 @@
       "count": 4,
       "cls": "BATCH",
       "why": "月结流程内部窗口（月结单自带年月参数，非用户面取数）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/RestartCatchupJob.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "重启补跑器计算昨日业务日（FinanceMarginDailyLock 幂等判据，内部定时消费，非用户面取数窗口）"
     }
   ]
 }

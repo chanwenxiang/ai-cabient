@@ -77,12 +77,7 @@
             />
           </el-form-item>
           <el-form-item label="状态" class="filter-item-sm">
-            <el-select
-              v-model="mStatus"
-              clearable
-              placeholder="全部"
-              @change="searchManagers"
-            >
+            <el-select v-model="mStatus" clearable placeholder="全部" @change="searchManagers">
               <el-option
                 v-for="item in dictOptions('line_manager_status')"
                 :key="item.value"
@@ -263,12 +258,7 @@
       <el-tab-pane label="提现审核" name="withdraws">
         <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchWithdraws">
           <el-form-item label="状态" class="filter-item-sm">
-            <el-select
-              v-model="wStatus"
-              clearable
-              placeholder="全部"
-              @change="searchWithdraws"
-            >
+            <el-select v-model="wStatus" clearable placeholder="全部" @change="searchWithdraws">
               <el-option
                 v-for="item in withdrawStatusOptions"
                 :key="item.value"

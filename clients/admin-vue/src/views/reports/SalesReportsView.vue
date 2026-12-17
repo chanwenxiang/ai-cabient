@@ -29,13 +29,7 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item label="柜机" class="filter-item-grow">
-        <el-select
-          v-model="deviceId"
-          clearable
-          filterable
-          placeholder="全部柜机"
-          @change="search"
-        >
+        <el-select v-model="deviceId" clearable filterable placeholder="全部柜机" @change="search">
           <el-option
             v-for="d in deviceOptions"
             :key="d.deviceId"

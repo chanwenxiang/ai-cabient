@@ -144,7 +144,12 @@
         </div>
       </template>
 
-      <el-form v-if="showFilterBar" inline class="filter-bar filter-bar--responsive" @submit.prevent>
+      <el-form
+        v-if="showFilterBar"
+        inline
+        class="filter-bar filter-bar--responsive"
+        @submit.prevent
+      >
         <el-form-item
           v-if="
             tab === 'inventory' ||
@@ -256,12 +261,7 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="tab === 'bins'" label="货位" class="filter-item-sm">
-          <el-select
-            v-model="filterBinId"
-            clearable
-            placeholder="全部货位"
-            @change="onBinFilter"
-          >
+          <el-select v-model="filterBinId" clearable placeholder="全部货位" @change="onBinFilter">
             <el-option v-for="b in bins" :key="b.binId" :label="b.binCode" :value="b.binId" />
           </el-select>
         </el-form-item>

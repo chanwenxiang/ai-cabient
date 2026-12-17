@@ -35,12 +35,7 @@
         />
       </el-form-item>
       <el-form-item label="类型" class="filter-item-sm">
-        <el-select
-          v-model="kindFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="kindFilter" clearable placeholder="全部" @change="search">
           <el-option label="消费" value="CONSUMER" />
           <el-option label="补货" value="RESTOCK" />
           <el-option label="运维" value="OPS" />

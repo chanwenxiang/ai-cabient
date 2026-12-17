@@ -112,7 +112,7 @@ trade 容器启动
 
 #### 2.1 数据结构（新增一张补跑登记表 / 复用 `scheduled_task`）
 
-建议复用 `scheduled_task` 表，增加一列 `catchup_check_date DATE`（本次补跑检查到的业务日期）。不新增表、不动 Flyway 既有迁移（新增一个 `V581__scheduled_task_catchup.sql` 加列）。
+建议复用 `scheduled_task` 表，增加一列 `catchup_check_date DATE`（本次补跑检查到的业务日期）。不新增表、不动 Flyway 既有迁移（新增一个 `V581__scheduled_task_restart_catchup.sql` 加列）。
 
 字段语义：对每个「日级」任务，`catchup_check_date` 记录「最近一次已确认执行完成的业务日」。补跑器启动时对比「期望业务日」与 `catchup_check_date`，若落后则补跑。
 

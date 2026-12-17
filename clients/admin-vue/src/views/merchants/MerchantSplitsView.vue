@@ -529,12 +529,7 @@
             />
           </el-form-item>
           <el-form-item label="状态" class="filter-item-sm">
-            <el-select
-              v-model="status"
-              clearable
-              placeholder="全部"
-              @change="onSplitFilterChange"
-            >
+            <el-select v-model="status" clearable placeholder="全部" @change="onSplitFilterChange">
               <el-option
                 v-for="item in dictOptions('split_status')"
                 :key="item.value"

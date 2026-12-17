@@ -116,12 +116,7 @@
         />
       </el-form-item>
       <el-form-item label="生命周期" class="filter-item-sm">
-        <el-select
-          v-model="lifecycleFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="lifecycleFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('device_lifecycle')"
             :key="item.value"
@@ -131,12 +126,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="合作方式" class="filter-item-sm">
-        <el-select
-          v-model="coopFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="coopFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('device_coop_mode')"
             :key="item.value"
@@ -146,13 +136,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="路线" class="filter-item-sm">
-        <el-select
-          v-model="routeFilter"
-          clearable
-          filterable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="routeFilter" clearable filterable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('route_code')"
             :key="item.value"

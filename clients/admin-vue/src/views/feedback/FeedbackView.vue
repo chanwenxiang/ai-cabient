@@ -16,12 +16,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="status"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="status" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('feedback_status')"
             :key="item.value"

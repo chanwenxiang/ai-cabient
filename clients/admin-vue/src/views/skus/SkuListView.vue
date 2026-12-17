@@ -36,12 +36,7 @@
         />
       </el-form-item>
       <el-form-item label="类目" class="filter-item-sm">
-        <el-select
-          v-model="categoryFilter"
-          clearable
-          placeholder="全部类目"
-          @change="search"
-        >
+        <el-select v-model="categoryFilter" clearable placeholder="全部类目" @change="search">
           <el-option
             v-for="item in categoryOptions"
             :key="item.value"
@@ -52,12 +47,7 @@
       </el-form-item>
       <el-form-item label="归属" class="filter-item-sm">
         <!-- CB-036：经营归属筛选；未分类单列一桶（宁可空着不可错标） -->
-        <el-select
-          v-model="scopeFilter"
-          clearable
-          placeholder="全部归属"
-          @change="search"
-        >
+        <el-select v-model="scopeFilter" clearable placeholder="全部归属" @change="search">
           <el-option
             v-for="item in scopeFilterOptions"
             :key="item.value"

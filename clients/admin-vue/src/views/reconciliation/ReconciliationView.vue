@@ -29,12 +29,7 @@
         />
       </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
-        <el-select
-          v-model="channel"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="channel" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('pay_channel')"
             :key="item.value"
@@ -44,12 +39,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="statusFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="statusFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('reconciliation_status')"
             :key="item.value"

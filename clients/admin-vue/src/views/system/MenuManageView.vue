@@ -36,12 +36,7 @@
         />
       </el-form-item>
       <el-form-item label="类型" class="filter-item-sm">
-        <el-select
-          v-model="typeFilter"
-          clearable
-          placeholder="全部"
-          @change="applyFilters"
-        >
+        <el-select v-model="typeFilter" clearable placeholder="全部" @change="applyFilters">
           <el-option label="目录 M" value="M" />
           <el-option label="菜单 C" value="C" />
           <el-option label="按钮 F" value="F" />

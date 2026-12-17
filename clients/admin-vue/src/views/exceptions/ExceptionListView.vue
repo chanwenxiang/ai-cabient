@@ -23,12 +23,7 @@
 
       <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
         <el-form-item label="级别" class="filter-item-sm">
-          <el-select
-            v-model="severity"
-            clearable
-            placeholder="全部"
-            @change="search"
-          >
+          <el-select v-model="severity" clearable placeholder="全部" @change="search">
             <el-option
               v-for="item in dictOptions('exception_severity')"
               :key="item.value"

@@ -228,12 +228,7 @@
       <el-tab-pane label="提现审核" name="withdraws">
         <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="wdCrud.search()">
           <el-form-item label="状态" class="filter-item-sm">
-            <el-select
-              v-model="wdStatus"
-              clearable
-              placeholder="全部"
-              @change="wdCrud.search()"
-            >
+            <el-select v-model="wdStatus" clearable placeholder="全部" @change="wdCrud.search()">
               <el-option
                 v-for="item in withdrawStatusOptions"
                 :key="item.value"

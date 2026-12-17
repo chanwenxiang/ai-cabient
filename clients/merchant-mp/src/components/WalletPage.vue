@@ -927,7 +927,7 @@ defineExpose({ reload: load });
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8rpx;
+  gap: var(--gap-xs);
   width: 100%;
   margin-top: 14rpx;
   box-sizing: border-box;

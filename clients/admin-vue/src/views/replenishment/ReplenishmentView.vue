@@ -366,14 +366,13 @@
       </el-tab-pane>
 
       <el-tab-pane label="履约记录" name="fulfillment">
-        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchFulfillment">
+        <el-form
+          inline
+          class="filter-bar filter-bar--responsive"
+          @submit.prevent="searchFulfillment"
+        >
           <el-form-item label="状态" class="filter-item-sm">
-            <el-select
-              v-model="fulfillmentStatus"
-              clearable
-              placeholder="全部"
-              @change="page = 1"
-            >
+            <el-select v-model="fulfillmentStatus" clearable placeholder="全部" @change="page = 1">
               <el-option
                 v-for="item in dictOptions('replenishment_task_status')"
                 :key="item.value"

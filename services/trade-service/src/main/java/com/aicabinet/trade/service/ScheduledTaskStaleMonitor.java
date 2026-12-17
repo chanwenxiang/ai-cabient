@@ -259,7 +259,12 @@ if (stale.isEmpty()) {
         List<StaleTask> stale = new ArrayList<>();
         int exemptedByRestart = 0;
         ScheduledTaskRegistry registry = registryProvider.getIfAvailable();
-        for (String key : watchedKeys()) {
+        List<String> keys = watchedKeys();
+        Map<String, ScheduledTask> rowsByKey = keys.isEmpty()
+                ? Map.of()
+                : taskRepository.selectBatchIds(keys).stream()
+                        .collect(Collectors.toMap(ScheduledTask::getTaskKey, r -> r, (a, b) -> a));
+        for (String key : keys) {
             Duration maxSilence = ScheduleZones.MAX_SILENCE_BY_TASK.get(key);
             if (maxSilence == null) {
                 // 阈值缺失属静态契约漂移，由 scripts/check-xxl-job-wiring.mjs 拦截；此处保守跳过。
@@ -283,7 +288,7 @@ if (stale.isEmpty()) {
                     continue;
                 }
             }
-            ScheduledTask row = taskRepository.selectById(key);
+            ScheduledTask row = rowsByKey.get(key);
             if (row == null) {
                 setSilence(key, -1);
                 stale.add(new StaleTask(key, key, Reason.MISSING_ROW, null, null, maxSilence, false));

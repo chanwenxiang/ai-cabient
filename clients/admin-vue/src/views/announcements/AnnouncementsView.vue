@@ -30,12 +30,7 @@
         />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select
-          v-model="statusFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="statusFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('announcement_status')"
             :key="item.value"
@@ -45,12 +40,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="优先级" class="filter-item-sm">
-        <el-select
-          v-model="priorityFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="priorityFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="item in dictOptions('dispute_priority')"
             :key="item.value"

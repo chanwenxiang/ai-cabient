@@ -52,13 +52,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="动作" class="filter-item-grow">
-        <el-select
-          v-model="actionFilter"
-          clearable
-          filterable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="actionFilter" clearable filterable placeholder="全部" @change="search">
           <el-option
             v-for="(label, key) in AUDIT_ACTION_LABELS"
             :key="key"
@@ -68,12 +62,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="对象" class="filter-item-sm">
-        <el-select
-          v-model="targetFilter"
-          clearable
-          placeholder="全部"
-          @change="search"
-        >
+        <el-select v-model="targetFilter" clearable placeholder="全部" @change="search">
           <el-option
             v-for="(label, key) in AUDIT_TARGET_LABELS"
             :key="key"

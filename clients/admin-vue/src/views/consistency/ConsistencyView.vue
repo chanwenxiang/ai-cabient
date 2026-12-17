@@ -39,12 +39,7 @@
         />
       </el-form-item>
       <el-form-item label="类型" class="filter-item-sm">
-        <el-select
-          v-model="typeFilter"
-          clearable
-          placeholder="全部"
-          @change="onSearch"
-        >
+        <el-select v-model="typeFilter" clearable placeholder="全部" @change="onSearch">
           <el-option
             v-for="item in consistencyTypeOptions"
             :key="item.value"

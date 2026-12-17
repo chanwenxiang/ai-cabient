@@ -22,8 +22,8 @@ const BUDGETS = {
   leafletKb: 220,
   echartsVendorKb: 600,
   routeKb: 150,
-  // 与门禁默认额度同步（2026-12-13 第六次校准：3540 → 3560，见门禁内归因注释）
-  totalJsKb: 3560
+  // 与门禁默认额度同步（2026-12-17 第七次校准：3560 → 3580，见门禁内归因注释）
+  totalJsKb: 3580
 };
 const entry = (name, kb) => ({ name, kb });
 

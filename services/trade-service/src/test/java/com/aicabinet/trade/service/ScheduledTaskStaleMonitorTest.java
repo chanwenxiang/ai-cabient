@@ -49,7 +49,13 @@ class ScheduledTaskStaleMonitorTest {
 
     @BeforeEach
     void setUp() {
-        when(mapper.selectById(anyString())).thenAnswer(inv -> rows.get(inv.getArgument(0, String.class)));
+        when(mapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(0);
+            return ids.stream()
+                    .map(id -> rows.get(String.valueOf(id)))
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+        });
         when(taskService.tryBegin(eq(ScheduledTaskStaleMonitor.TASK_KEY), anyLong())).thenReturn(true);
         // 默认：所有托管任务都已注册、且没有「条件装配缺席」的 —— 即等价于修复前的行为，
         // 既有断言测的仍是纯 last_run_at 判据；两条新判据的用例自己覆写这两个 stub。

@@ -29,7 +29,11 @@
     <el-tabs v-model="tab" v-stable-tabs>
       <!-- 月租账单 -->
       <el-tab-pane label="月租账单" name="bills">
-        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="billsCrud.search()">
+        <el-form
+          inline
+          class="filter-bar filter-bar--responsive"
+          @submit.prevent="billsCrud.search()"
+        >
           <el-form-item label="账期月" class="filter-item-sm">
             <el-date-picker
               v-model="billMonth"
