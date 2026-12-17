@@ -153,12 +153,12 @@
 | 项 | 值 |
 |----|----|
 | 测试服务器地址 | `TEST_BASE_URL=https://cabinet.easygovm.com`（SSH `ai-cabinet-prod` → `120.25.246.179`，部署目录 `/data/apps/ai-cabinet`） |
-| 当前部署 commit SHA | `e2b41af92334b4f6a84adc8acbf42e23a6236e4a`（`.last-deployed-sha` + 容器镜像 tag；2026-12-16 19:45 部署；含四端单位/件装数对齐、上架容量场景限额、UI/clearable 修复、将邑挂接修复） |
+| 当前部署 commit SHA | `ff8a5baa37e922166329f6136814bb7cccd2aebe`（`.last-deployed-sha` + 容器镜像 tag；2026-12-17 10:11–10:12 部署，trade 2/2、device 2/2、jiangyi 1/1 healthy，admin 入口/API/将邑探针/公网校验文件全 200）；本次为**纯代码部署、无新增迁移**（Flyway 高水位仍 V578，drift-check 568 行零漂移）。上一版 `e2b41af9` 的增量：`3726ac56` 将邑商品状态字段回归修复 + 收敛 N+1/重复查询、`d866de98` 手动资金登记并发幂等静默成功与唯一键冲突文案修复、`ff8a5baa` 后台报表/理货/设备可用性折线图 |
 | 后端 profile | `prod`（`SPRING_PROFILES_ACTIVE=prod`；`AICABINET_MOCK_ENABLED=false`、`RECON_MOCK_ENABLED=false`、`PROFIT_SHARING_MOCK_ENABLED=false`） |
 | 数据库 | `aicabinet@ai-cabinet-postgres-1`（SSH 内 `psql -U aicabinet -d aicabinet`，只读查询；Flyway 最新已应用 **V578**） |
 | Redis / MQTT / 对象存储 | 服务器容器 `ai-cabinet-redis-1` / `ai-cabinet-emqx-1` / `ai-cabinet-minio-1` + `minio-proxy-1`（均 healthy；OSS 配置项存在） |
 | 支付渠道 | 微信 / 支付宝**真实通道**（`WECHAT_PAY_ENABLED=true`、`WECHAT_MINIAPP_ENABLED=true`）；**已选定策略 A 真实小额支付**（见 §5.3：充值 1 元、单笔上限 ¥1、指定商户 `203734920585`） |
-| prod profile 起栈历史 | 已以 prod profile 运行（2026-12-16 11:17 部署 `e2643a1f`，trade/device/jiangyi 容器 healthy；`https://cabinet.easygovm.com/actuator/health`=200、`/actuator/info`=`{}`）；2026-12-16 19:45 晚间部署 `e2b41af9` 后 trade/device/jiangyi 容器 healthy、`/actuator/health`=200；§18.1 受控起栈演练记录仍按 P0 补齐 |
+| prod profile 起栈历史 | 已以 prod profile 运行（2026-12-16 11:17 部署 `e2643a1f`，trade/device/jiangyi 容器 healthy；`https://cabinet.easygovm.com/actuator/health`=200、`/actuator/info`=`{}`）；2026-12-16 19:45 晚间部署 `e2b41af9` 后 trade/device/jiangyi 容器 healthy、`/actuator/health`=200；**2026-12-17 10:11 部署 `ff8a5baa`（当前）后 trade 2/2、device 2/2、jiangyi 1/1 healthy、trade-lb/xxl-job/监控就绪、容器内与公网端到端探针全 200、HSTS 在位**；§18.1 受控起栈演练记录仍按 P0 补齐 |
 | 小程序 appid | 微信消费端 `wx6dacefb3671de630`、微信商户端 `wxf7de3625991a6431`、支付宝 `2021007118617439` |
 | 微信开发者工具版本 | `待补` |
 | 支付宝开发者工具版本 | `3.10.15`（本机实测） |
