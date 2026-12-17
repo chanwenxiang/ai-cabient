@@ -166,10 +166,13 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownBetween(
             @Param("start") Instant start, @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
+            @Param("statuses") Collection<String> statuses,
+            @Param("cogsStatuses") Collection<String> cogsStatuses);
 
-    default List<Object[]> skuBreakdownBetween(Instant start, Instant end, Collection<String> statuses) {
-        return ColumnMapRows.toObjectRows(selectSkuBreakdownBetween(start, end, statuses), 8);
+    default List<Object[]> skuBreakdownBetween(Instant start, Instant end, Collection<String> statuses,
+                                               Collection<String> cogsStatuses) {
+        return ColumnMapRows.toObjectRows(
+                selectSkuBreakdownBetween(start, end, statuses, cogsStatuses), 8);
     }
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownByDevicesSince(
@@ -183,36 +186,42 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
             @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
+            @Param("statuses") Collection<String> statuses,
+            @Param("cogsStatuses") Collection<String> cogsStatuses);
 
     default List<Object[]> skuBreakdownByDevicesBetween(Collection<String> deviceIds, Instant start, Instant end,
-                                                        Collection<String> statuses) {
+                                                        Collection<String> statuses,
+                                                        Collection<String> cogsStatuses) {
         return ColumnMapRows.toObjectRows(
-                selectSkuBreakdownByDevicesBetween(deviceIds, start, end, statuses), 8);
+                selectSkuBreakdownByDevicesBetween(deviceIds, start, end, statuses, cogsStatuses), 8);
     }
 
     List<LinkedHashMap<String, Object>> selectDeviceBreakdownBetween(
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
             @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
+            @Param("statuses") Collection<String> statuses,
+            @Param("cogsStatuses") Collection<String> cogsStatuses);
 
     default List<Object[]> deviceBreakdownBetween(Collection<String> deviceIds, Instant start, Instant end,
-                                                  Collection<String> statuses) {
+                                                  Collection<String> statuses,
+                                                  Collection<String> cogsStatuses) {
         return ColumnMapRows.toObjectRows(
-                selectDeviceBreakdownBetween(deviceIds, start, end, statuses), 7);
+                selectDeviceBreakdownBetween(deviceIds, start, end, statuses, cogsStatuses), 7);
     }
 
     List<LinkedHashMap<String, Object>> selectChannelBreakdownBetween(
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
             @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
+            @Param("statuses") Collection<String> statuses,
+            @Param("cogsStatuses") Collection<String> cogsStatuses);
 
     default List<Object[]> channelBreakdownBetween(Collection<String> deviceIds, Instant start, Instant end,
-                                                   Collection<String> statuses) {
+                                                   Collection<String> statuses,
+                                                   Collection<String> cogsStatuses) {
         return ColumnMapRows.toObjectRows(
-                selectChannelBreakdownBetween(deviceIds, start, end, statuses), 7);
+                selectChannelBreakdownBetween(deviceIds, start, end, statuses, cogsStatuses), 7);
     }
 
     /**

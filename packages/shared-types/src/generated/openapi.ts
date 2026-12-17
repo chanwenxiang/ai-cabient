@@ -12190,6 +12190,7 @@ export interface components {
             discountBps?: number;
             /** Format: int32 */
             fixedPriceCents?: number;
+            lineManagerIds?: string[];
         };
         UpsertPromotionPlacementRequest: {
             position?: string;
@@ -13678,7 +13679,7 @@ export interface components {
             scopeType?: string;
             scopeMerchantId?: string;
             scopeDeviceIds?: string[];
-            scopeManagerIds?: number[];
+            scopeManagerIds?: string[];
         };
         Item: {
             skuId?: string;
@@ -16148,6 +16149,7 @@ export interface components {
             uploadedAt?: string;
             /** Format: date-time */
             committedAt?: string;
+            errors?: string[];
         };
         ExternalParsedRowDto: {
             person?: string;
@@ -17446,8 +17448,7 @@ export interface components {
             data?: components["schemas"]["LineManagerOptionDto"][];
         };
         LineManagerOptionDto: {
-            /** Format: int64 */
-            managerId?: number;
+            managerId?: string;
             managerName?: string;
             orgName?: string;
             status?: string;

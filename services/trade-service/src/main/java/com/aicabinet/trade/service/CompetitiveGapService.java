@@ -39,6 +39,13 @@ public class CompetitiveGapService {
 
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    /**
+     * MA-658 销售报表计入营收/退款的状态：可计状态 + 全额退款（保留退款与退款率展示）；
+     * PENDING/CANCELLED/FAILED 等未收款或已取消订单不入报表，避免有收入无成本的虚高毛利。
+     */
+    private static final Set<String> SALES_REPORT_STATUSES = java.util.stream.Stream.concat(
+                    CommissionBaseCalc.COUNTABLE_STATUSES.stream(), java.util.stream.Stream.of("REFUNDED"))
+            .collect(Collectors.toUnmodifiableSet());
 
     private final OpsUserDeviceScopeMapper deviceScopeMapper;
     private final OpsUserDeviceScopePrefMapper deviceScopePrefMapper;
@@ -961,12 +968,13 @@ public class CompetitiveGapService {
     private List<SalesReportRowDto> aggregateByProduct(Set<String> deviceIds, Instant start, Instant end) {
         List<Object[]> rows;
         if (deviceIds == null) {
-            rows = lineMapper.skuBreakdownBetween(start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
+            rows = lineMapper.skuBreakdownBetween(
+                    start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
         } else if (deviceIds.isEmpty()) {
             rows = List.of();
         } else {
             rows = lineMapper.skuBreakdownByDevicesBetween(
-                    deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
+                    deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
         }
         List<SalesReportRowDto> out = new ArrayList<>();
         for (Object[] row : rows) {
@@ -1038,7 +1046,7 @@ public class CompetitiveGapService {
             return List.of();
         }
         List<Object[]> rows = lineMapper.deviceBreakdownBetween(
-                deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
+                deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
         Map<String, String> names = deviceInfoMapper.findByDeviceIdIn(
                         rows.stream().map(r -> String.valueOf(r[0])).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
@@ -1065,7 +1073,7 @@ public class CompetitiveGapService {
             return List.of();
         }
         List<Object[]> rows = lineMapper.channelBreakdownBetween(
-                deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
+                deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
         return rows.stream()
                 .map(r -> {
                     String channel = String.valueOf(r[0]);
@@ -1094,7 +1102,7 @@ public class CompetitiveGapService {
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId,
                         d -> d.getMerchantId() == null ? "" : d.getMerchantId(), (a, b) -> a, java.util.HashMap::new));
         List<Object[]> deviceRows = lineMapper.deviceBreakdownBetween(
-                deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
+                deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
         Map<String, Agg> map = new HashMap<>();
         for (Object[] r : deviceRows) {
             String did = String.valueOf(r[0]);

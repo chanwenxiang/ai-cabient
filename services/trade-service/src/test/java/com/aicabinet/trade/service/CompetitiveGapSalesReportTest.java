@@ -19,6 +19,7 @@ import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -30,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** salesReport CATEGORY 维：商品行按 sku_catalog.category 归并、未知 SKU 归入「未分类」。 */
@@ -84,7 +86,7 @@ class CompetitiveGapSalesReportTest {
     @Test
     void salesReport_categoryDim_mergesByCategoryAndSortsByRevenue() {
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any(), any())).thenReturn(List.of(
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), any())).thenReturn(List.of(
                 skuRow("SKU-A", "可乐", 2, 500, 300, 2, 0, 0),
                 skuRow("SKU-B", "薯片", 1, 800, 500, 1, 0, 0),
                 skuRow("SKU-D", "奶茶", 1, 200, 150, 1, 50, 1)
@@ -116,7 +118,7 @@ class CompetitiveGapSalesReportTest {
     @Test
     void salesReport_categoryDim_unknownSkuFallsBackToUncategorized() {
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any(), any())).thenReturn(
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), any())).thenReturn(
                 java.util.Collections.singletonList(
                         skuRow("SKU-C", "咖啡", 1, 300, 200, 1, 0, 0)));
         when(skuCatalogMapper.findAllByOrderBySkuIdAsc()).thenReturn(List.<SkuCatalog>of());
@@ -135,7 +137,7 @@ class CompetitiveGapSalesReportTest {
     void salesReport_categoryDim_translatesDictCodeToLabel() {
         when(sysDictService.labelMapOf("category_code")).thenReturn(java.util.Map.of("1", "饮料"));
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any(), any())).thenReturn(
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), any())).thenReturn(
                 java.util.Collections.singletonList(
                         skuRow("SKU-A", "可乐", 1, 500, 300, 1, 0, 0)));
         when(skuCatalogMapper.findAllByOrderBySkuIdAsc()).thenReturn(List.of(
@@ -152,7 +154,7 @@ class CompetitiveGapSalesReportTest {
 
     @Test
     void salesReportForDevices_categoryDim_aggregatesWithinScopedDevices() {
-        when(lineMapper.skuBreakdownByDevicesBetween(anySet(), any(), any(), any())).thenReturn(
+        when(lineMapper.skuBreakdownByDevicesBetween(anySet(), any(), any(), any(), any())).thenReturn(
                 java.util.Collections.singletonList(
                         skuRow("SKU-A", "可乐", 1, 500, 300, 1, 0, 0)));
         when(skuCatalogMapper.findAllByOrderBySkuIdAsc()).thenReturn(List.of(
@@ -176,9 +178,10 @@ class CompetitiveGapSalesReportTest {
     @Test
     void salesReport_fullyRefundedOrders_productAndDeviceShareNetCaliber() {
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
                 .thenReturn(List.<Object[]>of(skuRow("100009", "矿泉水", 6, 410, 0, 5, 410, 5)));
-        when(lineMapper.deviceBreakdownBetween(any(), any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+        when(lineMapper.deviceBreakdownBetween(any(), any(), any(), any(),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
                 .thenReturn(List.<Object[]>of(new Object[]{"CAB-1", 6L, 410L, 0L, 5L, 410L, 5L}));
         DeviceInfo device = new DeviceInfo();
         device.setDeviceId("CAB-1");
@@ -195,5 +198,15 @@ class CompetitiveGapSalesReportTest {
             assertEquals(0L, row.cogsCents());
             assertEquals(0, row.marginCents());
         }
+
+        // MA-658 复核：营收/退款仅纳入可计状态 + REFUNDED（PENDING/CANCELLED/FAILED 不入报表），
+        // 成本仍只计可计状态，避免未收款/取消单出现有营收无成本。
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> statusCaptor = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(lineMapper).skuBreakdownBetween(any(), any(), statusCaptor.capture(),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES));
+        org.junit.jupiter.api.Assertions.assertTrue(statusCaptor.getValue().contains("REFUNDED"));
+        org.junit.jupiter.api.Assertions.assertFalse(statusCaptor.getValue().contains("PENDING"));
+        org.junit.jupiter.api.Assertions.assertFalse(statusCaptor.getValue().contains("CANCELLED"));
     }
 }

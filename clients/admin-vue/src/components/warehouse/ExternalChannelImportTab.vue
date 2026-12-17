@@ -76,6 +76,7 @@ interface BatchDto {
   rowsUnmapped: number;
   unmappedProducts: UnmappedProduct[] | null;
   unresolvedPersons: string[] | null;
+  errors: string[] | null;
   rows: ParsedRow[] | null;
   commitSummary: Record<string, unknown> | null;
   uploadedByName: string | null;
@@ -211,9 +212,15 @@ async function uploadPreview() {
       throw new Error(json.message || `解析失败 (${res.status})`);
     }
     previewBatch.value = json.data;
-    previewErrors.value = [];
+    previewErrors.value = json.data.errors ?? [];
     Object.keys(personOverrides).forEach((k) => delete personOverrides[k]);
-    ElMessage.success(`解析完成：${json.data.rowsTotal} 行，可提交 ${json.data.rowsMapped} 行`);
+    if (previewErrors.value.length) {
+      ElMessage.warning(
+        `解析完成：${json.data.rowsTotal} 行，可提交 ${json.data.rowsMapped} 行，另有 ${previewErrors.value.length} 个失败行已跳过`
+      );
+    } else {
+      ElMessage.success(`解析完成：${json.data.rowsTotal} 行，可提交 ${json.data.rowsMapped} 行`);
+    }
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '解析失败');
   } finally {
@@ -525,6 +532,14 @@ onMounted(async () => {
               {{ previewBatch.rowsUnmapped }} 行
             </template>
           </el-alert>
+
+          <div v-if="previewErrors.length" class="preview-section">
+            <h4>解析失败行（已跳过 {{ previewErrors.length }} 行）</h4>
+            <el-alert type="error" :closable="false" show-icon>
+              <template #title>以下行未导入，请修正文件后重新上传解析</template>
+              <div v-for="(err, idx) in previewErrors" :key="idx">{{ err }}</div>
+            </el-alert>
+          </div>
 
           <div v-if="(previewBatch.unmappedProducts ?? []).length" class="preview-section">
             <h4>未映射外部商品（先到「外部商品映射」页绑定，再回来提交）</h4>

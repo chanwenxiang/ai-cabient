@@ -98,7 +98,7 @@
                   ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
              GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
              CASE WHEN UPPER(o.status) IN
-                  <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
                   THEN 1 ELSE 0 END AS countable,
              SUM(COALESCE(l.line_amount_cents, 0)) OVER (PARTITION BY l.order_id) AS order_line_total,
              ROW_NUMBER() OVER (PARTITION BY l.order_id ORDER BY l.id) AS rn,
@@ -106,6 +106,8 @@
       FROM cabinet_order_line l
       JOIN cabinet_order o ON o.order_id = l.order_id
       WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+        AND UPPER(o.status) IN
+        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
     ),
     alloc AS (
       SELECT ol.*,
@@ -170,7 +172,7 @@
                   ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
              GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
              CASE WHEN UPPER(o.status) IN
-                  <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
                   THEN 1 ELSE 0 END AS countable,
              SUM(COALESCE(l.line_amount_cents, 0)) OVER (PARTITION BY l.order_id) AS order_line_total,
              ROW_NUMBER() OVER (PARTITION BY l.order_id ORDER BY l.id) AS rn,
@@ -178,6 +180,8 @@
       FROM cabinet_order_line l
       JOIN cabinet_order o ON o.order_id = l.order_id
       WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+        AND UPPER(o.status) IN
+        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
       <if test="deviceIds != null and deviceIds.size() &gt; 0">
         AND o.device_id IN
         <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
@@ -231,11 +235,13 @@
                   ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
              GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
              CASE WHEN UPPER(o.status) IN
-                  <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
                   THEN 1 ELSE 0 END AS countable
       FROM cabinet_order o
       JOIN cabinet_order_line l ON l.order_id = o.order_id
       WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+        AND UPPER(o.status) IN
+        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
       <if test="deviceIds != null and deviceIds.size() &gt; 0">
         AND o.device_id IN
         <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
@@ -274,11 +280,13 @@
                   ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
              GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
              CASE WHEN UPPER(o.status) IN
-                  <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
                   THEN 1 ELSE 0 END AS countable
       FROM cabinet_order o
       JOIN cabinet_order_line l ON l.order_id = o.order_id
       WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+        AND UPPER(o.status) IN
+        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
       <if test="deviceIds != null and deviceIds.size() &gt; 0">
         AND o.device_id IN
         <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>

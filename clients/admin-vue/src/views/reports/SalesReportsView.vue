@@ -228,8 +228,8 @@
           >
             <template #default="{ row }">
               {{
-                Number(row.revenueCents) > 0
-                  ? `${((Number(row.marginCents || 0) / Number(row.revenueCents)) * 100).toFixed(1)}%`
+                netRevenue(row) > 0
+                  ? `${((Number(row.marginCents || 0) / netRevenue(row)) * 100).toFixed(1)}%`
                   : '暂无'
               }}
             </template>
@@ -462,9 +462,10 @@ const kpiTiles = computed(() => {
   const s = summary.value;
   const revenue = Number(s?.revenueCents || 0);
   const refunded = Number(s?.refundedCents || 0);
+  const net = Number(s?.netRevenueCents || 0);
   const margin = Number(s?.marginCents || 0);
   const refundRate = revenue > 0 ? `${((refunded / revenue) * 100).toFixed(1)}%` : '0.0%';
-  const marginRate = revenue > 0 ? `${((margin / revenue) * 100).toFixed(1)}%` : '暂无';
+  const marginRate = net > 0 ? `${((margin / net) * 100).toFixed(1)}%` : '暂无';
   return [
     {
       label: '订单数',
@@ -538,7 +539,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
         centsToYuanFixed(net),
         centsToYuanFixed(r.cogsCents),
         centsToYuanFixed(margin),
-        revenue > 0 ? ((margin / revenue) * 100).toFixed(1) : '',
+        net > 0 ? ((margin / net) * 100).toFixed(1) : '',
         orders > 0 ? (revenue / orders / 100).toFixed(2) : '',
         qty > 0 ? (revenue / qty / 100).toFixed(2) : ''
       ];
