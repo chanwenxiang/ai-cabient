@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-17T14:48:13.404Z"
+    "statusUpdatedAt": "2026-12-17T15:02:53.576Z"
   },
   "scenes": [
     {
@@ -977,55 +977,70 @@
       "title": "`getToken`",
       "section": "D2 token 与 domainConfig 三端点",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "生产网关实测 /jiangyi/api/token*：①POST /jiangyi/api/token {deviceSn:\"\"} → 200 envelope status=400 msg=\"deviceSn required\"（不签发）；②未登记 SN W2D-UNKNOWN-SN-* → 404 msg=\"not found\"，DB 核验 jiangyi_device/device_info 均 0 行，无脏设备；③合法设备 SN YPKJ1JYKJ00000000000250（identifier=CQYB10720）POST /token/openDoorDeviceStatus → 200 status=200 签发 token（证据仅记录 tokenLength=341/identifier/activeStatus=\"设备激活成功\"，未保存 token 原文）；④Token 签发复用计数/Redis 失败与过期验签由 DeviceTokenControllerTest（2 tests）与 DeviceTokenServiceTest（7 tests，含 expiredTokenRejected/verifyRejectsTamperedSignature/issueFailsClosedWhenSecretMissing）通过。",
       "issueRef": null,
-      "reason": null
+      "reason": "合法 SN 200 签发（凭证不落盘）、空 SN 400、未登记 SN 404 且无脏设备；签发闸/验签单测 9 项通过。"
     },
     {
       "id": "D2-02",
       "title": "`getConfigStatus`",
       "section": "D2 token 与 domainConfig 三端点",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "匿名 POST /jiangyi/api/domainConfig/getConfigStatusByIdentifier {identifier:\"CQYB10720\"} → 200 厂商怪形态 {\"status\":null,\"msg\":null,\"data\":1}；DomainConfigControllerTest statusPullAlwaysAnswersOneForSelfHealing 通过。",
       "issueRef": null,
-      "reason": null
+      "reason": "getConfigStatus 自愈固定返回厂商怪形态 data=1，实测与单测一致。"
     },
     {
       "id": "D2-03",
       "title": "`getConfigDomain`",
       "section": "D2 token 与 domainConfig 三端点",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "匿名 POST /jiangyi/api/domainConfig/getConfigDomainByIdentifier {identifier:\"CQYB10720\"} → 200 {\"data\":\"https://cabinet.easygovm.com/jiangyi/api\"}（含 /jiangyi/api 尾段）；空 body 仍 200 同值；identifier=OTHER-SN 仍仅返回我方固定配置（不泄露/不按请求反射）；DomainConfigControllerTest 8 tests 全绿（含 domainPullCopiesCloudNullEnvelopeAndAppendsApiTail / refusesToPinAnUnparseableBase / allThreeEndpointsGoDarkTogetherWhenBaseMissing）。",
       "issueRef": null,
-      "reason": null
+      "reason": "getConfigDomain 实测 200 返回我方域名且带 /jiangyi/api 尾段，空 body/不一致 SN 均稳定；单测通过。"
     },
     {
       "id": "D2-04",
       "title": "`getConfigSocketUrl`",
       "section": "D2 token 与 domainConfig 三端点",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "匿名 POST /jiangyi/api/domainConfig/getConfigSocketUrlByIdentifier → 200 {\"status\":null,\"msg\":null,\"data\":\"wss://cabinet.easygovm.com/websocket/device/\"}；DomainConfigControllerTest socketPullCopiesCloudEnvelopeAndDerivesWsBaseFromSameHost / socketPullDowngradesSchemeForPlainHttpBase 通过。",
       "issueRef": null,
-      "reason": null
+      "reason": "getConfigSocketUrl 实测返回 wss 同宿主 /websocket/device/，形态与单测一致。"
     },
     {
       "id": "D2-05",
       "title": "三端点开关一致性",
       "section": "D2 token 与 domainConfig 三端点",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "生产三端点实测同为开放态：getConfigStatus/getConfigDomain/getConfigSocketUrl 均 200 且值一致（1 / https://cabinet.easygovm.com/jiangyi/api / wss://cabinet.easygovm.com/websocket/device/）；另一方面单测 allThreeEndpointsGoDarkTogetherWhenBaseMissing 通过，证明 JIANGYI_PUBLIC_BASE_URL 缺失时三端点同时 404 不半开；DomainConfigControllerTest 8/8 通过。",
       "issueRef": null,
-      "reason": null
+      "reason": "生产三端点全开且一致；缺配置时三端点同 404 由单测 allThreeEndpointsGoDarkTogetherWhenBaseMissing 证明，不会半开。"
     },
     {
       "id": "D3-01",
@@ -1131,11 +1146,15 @@
       "title": "commitTraining 回调链",
       "section": "D5 采集 / 训练 / 识别映射",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D5-D8-static-gates.txt",
+        "output/testing/2026-12-17-W2-D/D5-02-grep-zero.txt",
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json"
+      ],
+      "crossEnd": "①旧端点已删除：POST https://cabinet.easygovm.com/jiangyi/api/gather-finish-notify 无 token/坏 token 先被 DeviceAuthInterceptor 401，带合法设备 JWT（YPKJ1JYKJ00000000000250 签发、不落盘）→ 404 {\"status\":404,\"msg\":\"not found\"}，不再 202；②services/ 递归检索 gather-finish-notify=0、deleteBatchNoNew=0、commitTraining=0；③静态门禁双绿：check-jiangyi-gather-chain（2899 源文件零 deleteBatchNoNew，出向登记册 absent，gather-finish-notify 不悬空）+ check-gateway-internal-path-contract（网关 25 条内部路径全部命中 trade 控制器 45 映射）。",
       "issueRef": null,
-      "reason": null
+      "reason": "旧 gather-finish-notify 带有效设备 token 已明确 404；services/ 零残链零调用点；两条静态门禁全绿。"
     },
     {
       "id": "D5-03",
@@ -1241,99 +1260,134 @@
       "title": "异常单视频上传",
       "section": "D7 视频 / 证据",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D7-internal-probe.txt",
+        "output/testing/2026-12-17-W2-D/D7-ttl.txt",
+        "output/testing/2026-12-17-W2-D/D7-04-scope.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "OSS 对象面：DB jiangyi_order_video 15 行（device EG858564255060，video_urls 形如 jiangyi-video/EG858564255060//1797500204752left_output.mp4）；经内部 presign-get 对 OWN key 签出 STS 短时 URL，OSS Range 0-0 访问原始签名 URL 返回 206（对象真实存在于 jiangyi-video/ 前缀）；上传端点行为由网关单测覆盖（AliyunOssAndVideoReportControllerTest 15 tests 全绿：uploadVideoUrlForwardsToTrade / uploadVideoUrlRejectsMissingRequiredFields / getTempUploadTokenReturnsDocumentAlignedEnvelope / getTempTokenRealDevicePathMatchesUploadTokenBehavior 等）。本轮 C/D 系列未新上传业务视频（避免新增测试数据）。",
       "issueRef": null,
-      "reason": null
+      "reason": "jiangyi-video/ 下 OSS 对象存在且可读（Range 206），video_urls 落库 15 行；uploadVideoUrl 转发/校验由 15 项网关单测覆盖。"
     },
     {
       "id": "D7-02",
       "title": "预签名读",
       "section": "D7 视频 / 证据",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D7-04-scope.json",
+        "output/testing/2026-12-17-W2-D/D7-ttl.txt",
+        "output/testing/2026-12-17-W2-D/D7-internal-probe.txt"
+      ],
+      "crossEnd": "消费者 user1 本人争议单 1796781370699923721847（session 1797500190283390384556，DB 有视频）GET /api/v2/disputes/mine/detail?ticketId=... → 200，videoPreviewUrl 为 https 短时签名地址且含 Expires + security-token（STS 临时凭证，非长期 key），dataKeys 含 videoPreviewUrl/videoPreviewUrls/videoUri；OSS 对同类签名 URL Range 0-0 返回 206 可播。跨用户 user1 访问 user20 争议单 1796721804306905239944 → 404「争议工单不存在」，不返回 URL。",
       "issueRef": null,
-      "reason": null
+      "reason": "争议详情本人 videoPreviewUrl 返回 STS 短时签名可播地址（206）；跨用户访问 404 不泄露。"
     },
     {
       "id": "D7-03",
       "title": "视频缺失",
       "section": "D7 视频 / 证据",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D7-04-scope.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "无视频订单明确空态：商户 token GET /api/v2/merchant/orders/1797479993378304199172/videos → 200 {\"source\":\"NONE\",\"clips\":[]}（不是 404 崩页）；不存在的订单 404 业务错误；网关单测 JiangyiOrderVideoServiceTest 17 tests 通过（emptyVideoUrlsMeansFailedShard / middleFailedShardKeepsItsPosition / trailingFailedShardIsNotSilentlyDropped / playlist_ofNoRows_isNoneSourceNotAnError 等）确保分片缺失保留占位、不静默丢段。",
       "issueRef": null,
-      "reason": null
+      "reason": "无视频返回 200 source=NONE clips=[] 明确空态；分片缺失/尾部缺失等 17 项服务单测通过。"
     },
     {
       "id": "D7-04",
       "title": "预签名作用域越界（N-004）",
       "section": "D7 视频 / 证据",
       "workflow": "W7+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/D7-04-scope.json",
+        "output/testing/2026-12-17-W2-D/mvn-trade-video-summary.txt",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "权限与作用域：①商户 token / 消费者 token 请求运营 by-order / play-url 均 403（商户「无权限执行此操作」、消费者「需要运营账号权限」），不返回签名 URL；②运营 token by-order 200 返回脱敏列表（无 videoUrls/原始 OSS 对象键/aliyuncs.com）；play-url 200 仅返回 id/orderNo/deviceId/serialNum/videoQuantity/reportedAt/items（items 内含签名 URL，证据不落签名 URL）；③消费者跨用户访问他人争议单 404 不泄露；④trade 无公开通用 presign 入口：带消费者 token POST /api/v2/jiangyi/oss/presign-get 等 3 路径均 404；⑤作用域单测：MerchantScopeServiceTest 11/11 通过（商户 A 访问 CAB-OTHER 被拒、商户 B 访问 CAB-001 被拒、管理员其它柜机允许），JiangyiOrderVideoServiceTest 17/17 与 Redaction 3/3 通过；代码 playUrls/listByOrderRedacted 均调用 requireDeviceAccess。局限：当前生产全部订单/视频均属同一商户 203734920585 的 EG858564255060，缺商户 B 真实视频样本，「商户 A 请求商户 B 视频 403」以角色 403 + MerchantScopeServiceTest 跨商户拒绝用例覆盖，待 B 商户视频数据补实测。",
       "issueRef": null,
-      "reason": null
+      "reason": "商户/消费者访问运营视频接口 403，运营 by-order 脱敏、play-url 仅运营可签；跨用户争议 404；无公开 presign 入口；跨商户 scope 403 由 11 项单测佐证（缺 B 商户实视频样本）。"
     },
     {
       "id": "D7-05",
       "title": "路径穿越与 ref 解析边界（N-004）",
       "section": "D7 视频 / 证据",
       "workflow": "W7+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D7-internal-probe.txt",
+        "output/testing/2026-12-17-W2-D/D7-external-internal-403.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "生产网关内部 presign-get 边界实测（有效 INTERNAL_API_KEY，直接容器 127.0.0.1:8083）：/etc/passwd、/jiangyi-video/../etc/passwd、jiangyi-video/../../etc/passwd、other-dir/a.mp4、完整 URL 形态 https://bucket/jiangyi-video/%2e%2e/secret.mp4、malformed 空串/空白/javascript: → ok=false external=false reason=UNRESOLVABLE（不签名）；别家域名 https://evil.example.com/...、http://169.254.169.254/latest/meta-data、别桶 https://oss-cn.../other-bucket/a.mp4 → ok=false external=true reason=EXTERNAL（不签名原样返回）；本桶 http://oss-cn.../ai-cabinet-by/jiangyi-video/a.mp4 与 OWN full URL/裸 key 正常签出；缺/错 X-Internal-Api-Key → 401；外部经网关 POST/GET /internal/** → 403 nginx；单测 OssStsServiceTest resolveRefClassifiesOwnExternalAndInvalid / presignRejectsKeyOutsideConfiguredPrefix / presignFailsClosedWhenNotConfiguredOrKeyOutOfScope 通过。观察项：裸 key 形态 `jiangyi-video/%2e%2e/secret.mp4` 仍返回 ok=true 签名，但签名 URL 将其双编码为 `.../jiangyi-video/%252e%252e/secret.mp4`（OSS 视作字面对象名，仍限制在 jiangyi-video/ 前缀内，无跨目录/跨桶逃逸）；完整 URL 形态 %2e%2e 已判 UNRESOLVABLE。",
       "issueRef": null,
-      "reason": null
+      "reason": "路径穿越/绝对路径/跨前缀/别家域名/缺错 key/外部访问 /internal 全部按预期 fail-closed；观察项：裸 key 含 %2e%2e 仍前缀内字面签名（双编码 %252e，不越界），如需严格拒绝可后续收紧。"
     },
     {
       "id": "D7-06",
       "title": "预签名有效期（N-004）",
       "section": "D7 视频 / 证据",
       "workflow": "W7+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D7-ttl.txt",
+        "output/testing/2026-12-17-W2-D/D7-internal-probe.txt",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "生产实测 TTL：NOW epoch=1797519104，presign-get 返回 expiration=2026-12-17T15:06:44Z，URL Expires=1797520004，差值=900s（与配置一致，STS 临时凭证 + Expires=900）；原始签名 URL Range 0-0 → 206 可读；将 URL Expires 改为 1700000000（过期）访问 OSS → 403；单测 OssStsServiceTest presignSecondsClampedToTightRange / sessionSecondsClampedToLegalRange / presignedUrlMatchesVerifiedAlgorithm 通过（配置越界夹在 60–3600s，响应 expiration 与 URL Expires 一致，无长期 key）。局限：未等待 900s 让原链接自然过期（15 分钟等待），以过期时间戳 URL 访问 403 + 单测夹取覆盖。",
       "issueRef": null,
-      "reason": null
+      "reason": "TTL 实签 900s 且 expiration 与 URL Expires 一致；过期 URL 访问 403；越界夹取 60–3600s 由单测覆盖（未等待 900s 自然过期）。"
     },
     {
       "id": "D7-07",
       "title": "上传凭证与 fail-closed（N-004）",
       "section": "D7 视频 / 证据",
       "workflow": "W7+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/D7-internal-probe.txt",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "①生产已配置 OSS 态实测：getTempUploadToken/getTempToken 无设备 token/坏 token/商后台 JWT → 均 401 不入业务；②合法设备 JWT（YPKJ... 签发不落盘）请求带恶意 body {bucketName:\"evil-bucket\",dirName:\"evil-dir/\",deviceId:\"../../EG000000000001\"} → 200 且 bucketName 仍 ai-cabinet-by、dirName 仍 jiangyi-video/EG858564255060/、响应全文无 \"evil\"（请求 body 不被采纳），响应含 STS 三要素（accessKeyId/accessKeySecret/securityToken 存在，仅记录字段存在性，未落盘凭证）；③缺 JIANGYI_OSS_* 配置态：生产已配无法在线卸载，由网关单测覆盖并通过——AliyunOssAndVideoReportControllerTest getTempUploadTokenFailsClosedWhenUnavailable、OssStsServiceTest notConfiguredFailsClosed / uploadTokenFailsClosedOnInvalidDeviceId / missingCredentialsInResponseReturnsNull / garbageResponseReturnsNull、OssPresignControllerTest stsUnavailableReportsReason / unresolvableRefFailsClosed（全模块 210 tests errors=0 failures=0）。",
       "issueRef": null,
-      "reason": null
+      "reason": "无/坏/跨端 token 401；恶意 bucketName/dirName/deviceId 不被采纳仍发设备自身目录；缺配置 UNAVAILABLE/500 fail-closed 与非法 deviceId 由单测通过。"
     },
     {
       "id": "D8-01",
       "title": "token 失效/过期",
       "section": "D8 异常 / 负向 / 厂商边界",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "设备保护端点 POST /jiangyi/api/deviceInfo/getDetail：无 token → 401 {\"status\":401,\"msg\":\"unauthorized\"}；坏 token abc.def.ghi → 401；商后台 JWT（非设备 realm）→ 401；合法设备 JWT（YPKJ... 签发不落盘）→ 200（返回设备 EG858564255060 详情，含 id/identifier=CQYB10720/isBind/doorNum/locks 等，对照证明非业务失败误判）；DeviceTokenServiceTest 7 tests 通过（expiredTokenRejected / verifyRejectsTamperedSignature / verifyRejectsTokenFromDifferentSecret / issueFailsClosedWhenSecretMissing）。旧 gather-finish-notify 无/坏 token 也先 401，带有效 token 才 404。",
       "issueRef": null,
-      "reason": null
+      "reason": "设备保护端点无/坏/跨 realm/过期 token 均 401（未误判业务失败），合法 token 对照 200；7 项 token 验签/过期单测通过。"
     },
     {
       "id": "D8-02",
       "title": "未登记 SN",
       "section": "D8 异常 / 负向 / 厂商边界",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/D8-db-check.txt"
+      ],
+      "crossEnd": "POST /jiangyi/api/token {deviceSn:\"W2D-UNKNOWN-SN-<ts>\"} → 404 {\"status\":404,\"msg\":\"not found\"}（不签发 token）；DB 事后核验：jiangyi_device where device_sn/identifier like W2D-UNKNOWN-SN-% → 0 行；device_info where device_id like W2D-UNKNOWN-SN-% → 0 行；device_info 总数仍 4；合法设备 token_issued_at 更新为测试时刻（属正常签发审计），无其它新增设备/脏行。",
       "issueRef": null,
-      "reason": null
+      "reason": "未登记 SN 返回 404 且不创建脏设备（DB 0 新增行，设备总数不变）。"
     },
     {
       "id": "D8-03",
@@ -1362,22 +1416,29 @@
       "title": "域名半开",
       "section": "D8 异常 / 负向 / 厂商边界",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/mvn-gateway-targeted-testcases.txt"
+      ],
+      "crossEnd": "生产域名配置已配置态：三个 domainConfig 端点同步开放且全部返回我方固定配置（不回落厂商云）：getConfigStatus 200 data=1、getConfigDomain 200 data=https://cabinet.easygovm.com/jiangyi/api、getConfigSocketUrl 200 data=wss://cabinet.easygovm.com/websocket/device/；单测 DomainConfigControllerTest allThreeEndpointsGoDarkTogetherWhenBaseMissing（base 缺失时三端点同时 404 明确失败，不半开）、refusesToPinAnUnparseableBase、toleratesBodyWithoutIdentifierAndStillPins 全绿；空 body 与 OTHER-SN 请求仍返回我方配置（不按请求反射/不回落厂商云）。",
       "issueRef": null,
-      "reason": null
+      "reason": "域名半开态由单测证明三端点同 404 明确失败；生产配置态三端点一致返回我方域名/wss，不回落厂商云。"
     },
     {
       "id": "D8-06",
       "title": "`deleteBatchNoNew`",
       "section": "D8 异常 / 负向 / 厂商边界",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-D/D5-D8-static-gates.txt",
+        "output/testing/2026-12-17-W2-D/D5-02-grep-zero.txt",
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json"
+      ],
+      "crossEnd": "静态门禁 check:jiangyi-gather-chain 绿：services/ 2899 源文件零 deleteBatchNoNew 调用点、出向登记册保持 absent、gather-finish-notify 不悬空；services/ 全仓 grep gather-finish-notify=0/deleteBatchNoNew=0/commitTraining=0；check:gateway-internal-path-contract 绿（25 内部路径全部命中 trade 45 映射）；生产网关实测带合法设备 JWT POST /jiangyi/api/gather-finish-notify → 404（无 auth 先 401）；不使用日志证明。",
       "issueRef": null,
-      "reason": null
+      "reason": "deleteBatchNoNew 我方代码零调用点、静态门禁双绿；旧 gather-finish-notify 带有效设备 token 实测 404 无悬空。"
     },
     {
       "id": "D8-07",
