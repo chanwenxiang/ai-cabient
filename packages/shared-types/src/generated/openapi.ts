@@ -36566,6 +36566,7 @@ export interface operations {
                 deviceId?: string;
                 operatorUserId?: number;
                 days?: number;
+                lineType?: string;
             };
             header?: never;
             path?: never;

@@ -44,7 +44,14 @@ const IGNORE_GHSAS = new Set([
   //      而 uni 锁 3.0.0-4010520240507001 不能单独大升（铁律 22）。
   // 升级 uni 工具链后必须删掉这两条并重跑本门禁。
   'GHSA-9qc3-h48f-7h96', // vue-i18n high — @intlify/core-base 9.14.5（uni 编译期传递，无 SSR）
-  'GHSA-786j-gfwp-vhm5' // vue-i18n moderate — 同上
+  'GHSA-786j-gfwp-vhm5', // vue-i18n moderate — 同上
+  // 2026-12-17 npm 通告新增（CI run 49984526727 首红）：Vite dev server 解析器任意代码执行
+  // （CVE-2026-140097，critical）。入口唯一：@dcloudio/uni-app-vite → @vitejs/plugin-vue →
+  // vite@5.4.21；通告修复线为 >=6.4.6（无 5.x 补丁），uni 锁 3.0.0-4010520240507001 不能单独大升。
+  // 影响条件仅限显式对网络暴露的 Vite dev server（--host / server.host）；本仓两端
+  // vite.config.ts 的 server.host 均为 127.0.0.1，且生产只消费静态构建产物、不运行 dev server。
+  // 升级 uni 工具链或补齐 5.x 补丁后必须删掉本条。
+  'GHSA-p4f5-76q4-ffq7' // vite critical — uni 编译期传递，仅 dev server 且未对外暴露
 ]);
 
 const SEVERITY_RANK = { critical: 4, high: 3, moderate: 2, low: 1, info: 0 };
