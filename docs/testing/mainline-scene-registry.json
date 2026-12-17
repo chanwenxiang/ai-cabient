@@ -1525,11 +1525,19 @@
       "title": "价格与活动快照",
       "section": "B14 价格与活动快照",
       "workflow": "W2",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B14/B14-01-admin-sku-price-changed.png",
+        "output/testing/2026-12-17-W2-B14/B14-02-admin-order-unchanged.png",
+        "output/testing/2026-12-17-W2-B14/B14-03-consumer-order-unchanged.png",
+        "output/testing/2026-12-17-W2-B14/B14-04-merchant-order-unchanged.png",
+        "output/testing/2026-12-17-W2-B14/B14-price-snapshot-evidence.json",
+        "output/testing/2026-12-17-W2-B14/b14-db-before.txt",
+        "output/testing/2026-12-17-W2-B14/b14-db-after.txt"
+      ],
+      "crossEnd": "改价前基线：SKU 100009 基准价 250、单柜覆盖价 100、历史 PAID 订单 1796634215705732756253 total=300(line 100009 qty1 unit300 amount300)、refund/estimate=300。改 SKU 基准价 250→340 后：后台 sku 返回 340、后台/消费端订单详情与 estimate 仍为 300；再改单柜生效价 100→180（PUT devices/EG858564255060/pricing/100009）后：effective=180、三端订单明细与 estimate 仍 300；新建并修改活动 TEST-B14（SKU_REDUCE 50→30）与停用后：订单与 estimate 仍 300。改价生效窗口内截图：后台商品管理显示 ¥3.40，后台/消费端/商户端订单详情仍显示历史成交价 ¥3.00（B14-01~04）。最终还原 SKU=250、覆盖价=100（version=3），DB 复核订单/行快照与改价前完全一致。退款预估与写侧共用 SettlementPartialRefundService.estimatePartialRefundCents（同一订单行快照口径）。",
       "issueRef": null,
-      "reason": null
+      "reason": "已覆盖价格快照/单柜生效价/活动变更与停用对历史订单及退款预估无影响。未覆盖：活动/券过期后历史单退款——全库无任何带券/活动/会员折扣的历史订单（coupon/activity/member_discount 均为 0），user_coupon 0 行且会员价折扣率为 0，无法用真实折扣单验证；本次只经后台 API 新建并停用 TEST-B14 活动（无删除接口，留 STOPPED 测试行，前缀可辨识）。"
     },
     {
       "id": "B15",
