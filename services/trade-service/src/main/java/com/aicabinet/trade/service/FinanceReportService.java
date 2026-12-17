@@ -19,10 +19,11 @@ import java.util.Set;
 /**
  * 财务看板（今日/累计营收、COGS、毛利、每日折线）。
  *
- * <p><b>口径声明（P1-24/P2-91，2026-12-05）：</b>营收/毛利是<b>净额对账口径</b>——冻结毛额
- * (paid>0 优先，回落成交额) − 退款（单笔下限 0），仅计 {@code CommissionBaseCalc.COUNTABLE_STATUSES}
- * （与发佣/分账/冲正同源）。设备毛额趋势口径（不滤状态不减退款）见 MerchantAnalyticsService 与
- * AdminDeviceDailyRevenueDto 的声明，两者差异是设计。</p>
+ * <p><b>口径声明（P1-24/P2-91，2026-12-05；MA-658，2026-12-17 同步 topSkus）：</b>营收/毛利是
+ * <b>净额对账口径</b>——冻结毛额 (paid>0 优先，回落成交额) − 退款（单笔下限 0），仅计
+ * {@code CommissionBaseCalc.COUNTABLE_STATUSES}（与发佣/分账/冲正同源）；商品毛利 TOP 同口径，
+ * 全额退款单不再计成本（旧 topSkus 无状态过滤会算出负毛利）。设备毛额趋势口径（不滤状态不减退款）
+ * 见 MerchantAnalyticsService 与 AdminDeviceDailyRevenueDto 的声明，两者差异是设计。</p>
  */
 @Service
 public class FinanceReportService {
@@ -113,13 +114,14 @@ public class FinanceReportService {
             daily.add(buildDailyFinance(operatorId, deviceIds, today.minusDays(i), today));
         }
         Instant sinceSkus = today.minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
+        Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
         List<Object[]> skuRows;
         if (deviceIds == null) {
-            skuRows = lineRepository.skuBreakdownSince(sinceSkus);
+            skuRows = lineRepository.financeSkuBreakdownSince(sinceSkus, statuses);
         } else if (deviceIds.isEmpty()) {
             skuRows = List.of();
         } else {
-            skuRows = lineRepository.skuBreakdownByDevicesSince(deviceIds, sinceSkus);
+            skuRows = lineRepository.financeSkuBreakdownByDevicesSince(deviceIds, sinceSkus, statuses);
         }
         List<FinanceSkuDto> topSkus = skuRows.stream()
                 .limit(20)

@@ -83,4 +83,27 @@ class ReplenishmentStaffReportServiceTest {
                 .filter(r -> r.userId() == 9L).findFirst().orElseThrow();
         assertEquals(1.0, staff9.avgDailyTasks(), 0.001);
     }
+
+    /**
+     * MA-658：历史自助补货任务（如任务 1119）assignee_user_id 为空，但 notes 带发起人；
+     * 报表须按 operation 兜底归属，否则真机补货在补货员效率报表不可见。
+     */
+    @Test
+    void report_resolvesSelfInitiatedLegacyTaskFromNotes() {
+        ReplenishmentStaffReportService service =
+                new ReplenishmentStaffReportService(taskRepository, userInfoRepository);
+        Instant now = Instant.now();
+        ReplenishmentTask legacy = task(null, "COMPLETED", now.minus(10, ChronoUnit.MINUTES),
+                null, now.minus(5, ChronoUnit.MINUTES));
+        legacy.setNotes("self-initiated by user 100000007");
+        when(taskRepository.findByCreatedAtAfter(any())).thenReturn(List.of(legacy));
+        when(taskRepository.findByCompletedAtAfter(any())).thenReturn(List.of());
+
+        List<ReplenishmentStaffRowDto> rows = service.report(30);
+
+        assertEquals(1, rows.size());
+        assertEquals(100000007L, rows.get(0).userId());
+        assertEquals(1L, rows.get(0).totalTasks());
+        assertEquals(1L, rows.get(0).completedTasks());
+    }
 }

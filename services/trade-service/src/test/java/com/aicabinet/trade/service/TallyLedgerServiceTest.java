@@ -47,7 +47,11 @@ class TallyLedgerServiceTest {
 
         ArgumentCaptor<String> countSql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForObject(countSql.capture(), eq(Long.class), any(Object[].class));
-        assertTrue(countSql.getValue().contains("COALESCE(t.assignee_user_id, 0) > 0"),
+        assertTrue(countSql.getValue().contains("substring(t.notes from '^self-initiated by user ([0-9]+)$')"),
+                "MA-658：历史自助补货任务（assignee 为空）须按 notes 中的操作人兜底归属");
+        assertTrue(countSql.getValue().contains("COALESCE(t.assignee_user_id, CAST(NULLIF(substring(t.notes"),
+                "操作人归属优先 assignee_user_id，空值回退 notes 解析");
+        assertTrue(countSql.getValue().contains(", 0) > 0"),
                 "系统动作（无操作员）不算理货记录");
         assertTrue(countSql.getValue().contains("t.device_id IN (?)"),
                 "设备范围须进 COUNT（R23X C44：此前 WHERE 里根本没有设备谓词）");
@@ -93,6 +97,22 @@ class TallyLedgerServiceTest {
                 && !ts.toInstant().isAfter(Instant.now().minus(java.time.Duration.ofDays(360)))
                 && !ts.toInstant().isBefore(Instant.now().minus(java.time.Duration.ofDays(366))),
                 "窗口 clamp 到 365 天（since ≈ 今天-364 天，Timestamp 形态）");
+    }
+
+    /** MA-658：按操作员过滤也必须走 assignee / self-initiated notes 同一归属表达式。 */
+    @Test
+    void ledger_operatorFilterUsesResolvedOperatorExpression() {
+        when(jdbc.queryForObject(contains("COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
+
+        new TallyLedgerService(jdbc).ledger(0, 20, null, 100000007L, 30, null);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), eq(Long.class), any(Object[].class));
+        assertTrue(sqlCaptor.getValue().contains(
+                        "AND COALESCE(t.assignee_user_id, CAST(NULLIF(substring(t.notes from "
+                                + "'^self-initiated by user ([0-9]+)$'), '') AS bigint)) = ?"),
+                "operatorUserId 过滤须与统计归属同表达式，否则自助补货任务筛选不到");
     }
 
     @Test

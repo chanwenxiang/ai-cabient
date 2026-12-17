@@ -1,5 +1,7 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.FinanceReportDto;
+import com.aicabinet.common.dto.FinanceSkuDto;
 import com.aicabinet.common.dto.FinanceStatsDto;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
@@ -8,9 +10,11 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -97,5 +101,35 @@ class FinanceReportServiceTest {
         assertEquals(0L, result.orderToday());
         verify(orders, never()).sumTotalAmount();
         verify(orders, never()).sumNetRevenue(any(), any(), any(), any(Collection.class));
+    }
+
+    /**
+     * MA-658：商品毛利 TOP 必须与 summary/daily 同源——只查可计状态、走净额口径，
+     * 不再调用无状态过滤的 skuBreakdownSince（全退单会算成本/负毛利）。
+     */
+    @Test
+    void report_topSkusUsesNetCountableCaliber() {
+        CabinetOrderMapper orders = mock(CabinetOrderMapper.class);
+        CabinetOrderLineMapper lines = mock(CabinetOrderLineMapper.class);
+        InventoryWriteOffMapper writeOffs = mock(InventoryWriteOffMapper.class);
+        MerchantScopeService scope = mock(MerchantScopeService.class);
+        FundBillService fundBill = mock(FundBillService.class);
+        FinanceReportService self = mock(FinanceReportService.class);
+        when(scope.allowedDeviceIds(7L)).thenReturn(null);
+        when(self.stats(7L)).thenReturn(new FinanceStatsDto(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        when(lines.financeSkuBreakdownSince(any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(List.<Object[]>of(new Object[]{"SKU-A", "可乐", 2L, 300L, 200L, 1L}));
+
+        FinanceReportDto report =
+                new FinanceReportService(orders, lines, writeOffs, scope, fundBill, self).report(7L, 1);
+
+        FinanceSkuDto sku = report.topSkus().get(0);
+        assertEquals("SKU-A", sku.skuId());
+        assertEquals(2L, sku.qtySold());
+        assertEquals(300L, sku.revenueCents());
+        assertEquals(200L, sku.cogsCents());
+        assertEquals(100L, sku.grossMarginCents());
+        verify(lines).financeSkuBreakdownSince(any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES));
+        verify(lines, never()).skuBreakdownSince(any());
     }
 }

@@ -165,10 +165,11 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
     }
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownBetween(
-            @Param("start") Instant start, @Param("end") Instant end);
+            @Param("start") Instant start, @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> skuBreakdownBetween(Instant start, Instant end) {
-        return ColumnMapRows.toObjectRows(selectSkuBreakdownBetween(start, end), 8);
+    default List<Object[]> skuBreakdownBetween(Instant start, Instant end, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(selectSkuBreakdownBetween(start, end, statuses), 8);
     }
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownByDevicesSince(
@@ -181,28 +182,61 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
     List<LinkedHashMap<String, Object>> selectSkuBreakdownByDevicesBetween(
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
-            @Param("end") Instant end);
+            @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> skuBreakdownByDevicesBetween(Collection<String> deviceIds, Instant start, Instant end) {
-        return ColumnMapRows.toObjectRows(selectSkuBreakdownByDevicesBetween(deviceIds, start, end), 8);
+    default List<Object[]> skuBreakdownByDevicesBetween(Collection<String> deviceIds, Instant start, Instant end,
+                                                        Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(
+                selectSkuBreakdownByDevicesBetween(deviceIds, start, end, statuses), 8);
     }
 
     List<LinkedHashMap<String, Object>> selectDeviceBreakdownBetween(
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
-            @Param("end") Instant end);
+            @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> deviceBreakdownBetween(Collection<String> deviceIds, Instant start, Instant end) {
-        return ColumnMapRows.toObjectRows(selectDeviceBreakdownBetween(deviceIds, start, end), 7);
+    default List<Object[]> deviceBreakdownBetween(Collection<String> deviceIds, Instant start, Instant end,
+                                                  Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(
+                selectDeviceBreakdownBetween(deviceIds, start, end, statuses), 7);
     }
 
     List<LinkedHashMap<String, Object>> selectChannelBreakdownBetween(
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
-            @Param("end") Instant end);
+            @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
 
-    default List<Object[]> channelBreakdownBetween(Collection<String> deviceIds, Instant start, Instant end) {
-        return ColumnMapRows.toObjectRows(selectChannelBreakdownBetween(deviceIds, start, end), 7);
+    default List<Object[]> channelBreakdownBetween(Collection<String> deviceIds, Instant start, Instant end,
+                                                   Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(
+                selectChannelBreakdownBetween(deviceIds, start, end, statuses), 7);
+    }
+
+    /**
+     * MA-658（2026-12-17，对照 CB-057）：财务毛利 / 商品毛利 TOP 专用净额口径。
+     * 只计 statuses（调用方必须传 {@link com.aicabinet.trade.service.CommissionBaseCalc#COUNTABLE_STATUSES}）；
+     * c0=skuId c1=skuName c2=qty c3=netRevenue c4=cogs c5=orderCount。
+     */
+    List<LinkedHashMap<String, Object>> selectFinanceSkuBreakdownSince(
+            @Param("since") Instant since,
+            @Param("statuses") Collection<String> statuses);
+
+    default List<Object[]> financeSkuBreakdownSince(Instant since, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(selectFinanceSkuBreakdownSince(since, statuses), 6);
+    }
+
+    List<LinkedHashMap<String, Object>> selectFinanceSkuBreakdownByDevicesSince(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("since") Instant since,
+            @Param("statuses") Collection<String> statuses);
+
+    default List<Object[]> financeSkuBreakdownByDevicesSince(Collection<String> deviceIds, Instant since,
+                                                             Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(
+                selectFinanceSkuBreakdownByDevicesSince(deviceIds, since, statuses), 6);
     }
 
     long sumCogsByDeviceIdsSince(

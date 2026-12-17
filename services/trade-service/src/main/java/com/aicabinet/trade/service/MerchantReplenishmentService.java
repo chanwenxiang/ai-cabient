@@ -539,12 +539,16 @@ public class MerchantReplenishmentService {
         route.setRouteName(DisplayIds.selfReplenRouteName(planned, device.getDeviceName()));
         route.setPlannedDate(planned);
         route.setStatus("PLANNED");
+        // MA-658：自助补货也必须有操作人归属——补货员效率报表与理货台账按 assignee_user_id 统计，
+        // 此前留空导致真机补货任务 1119 在台账/效率报表完全不可见。
+        route.setAssigneeUserId(userId);
         route = routeRepository.save(route);
 
         ReplenishmentTask task = new ReplenishmentTask();
         task.setRouteId(route.getRouteId());
         task.setDeviceId(deviceId);
         task.setStatus("PENDING");
+        task.setAssigneeUserId(userId);
         task.setNotes("self-initiated by user " + userId);
         // V401：键为空时不写入（NULL 不受唯一索引约束，旧客户端行为不变）
         task.setClientRequestNo(clientRequestNo.isEmpty() ? null : clientRequestNo);

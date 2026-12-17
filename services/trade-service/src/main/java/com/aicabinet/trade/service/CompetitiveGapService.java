@@ -961,11 +961,12 @@ public class CompetitiveGapService {
     private List<SalesReportRowDto> aggregateByProduct(Set<String> deviceIds, Instant start, Instant end) {
         List<Object[]> rows;
         if (deviceIds == null) {
-            rows = lineMapper.skuBreakdownBetween(start, end);
+            rows = lineMapper.skuBreakdownBetween(start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
         } else if (deviceIds.isEmpty()) {
             rows = List.of();
         } else {
-            rows = lineMapper.skuBreakdownByDevicesBetween(deviceIds, start, end);
+            rows = lineMapper.skuBreakdownByDevicesBetween(
+                    deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
         }
         List<SalesReportRowDto> out = new ArrayList<>();
         for (Object[] row : rows) {
@@ -982,12 +983,17 @@ public class CompetitiveGapService {
                     qty,
                     revenue,
                     cogs,
-                    revenue - cogs,
+                    marginCents(revenue, refunded, cogs),
                     refunded,
                     refundOrders
             ));
         }
         return out;
+    }
+
+    /** MA-658：毛利按净额口径 = 净营收（营收−实际退款）− 成本，与财务毛利/对账口径一致。 */
+    private static long marginCents(long revenue, long refunded, long cogs) {
+        return Math.max(0L, revenue - Math.max(0L, refunded)) - cogs;
     }
 
     /** 品类维：商品行按 sku_catalog.category 归并（目录缺失或未填时归入「未分类」）。
@@ -1013,8 +1019,8 @@ public class CompetitiveGapService {
         return map.entrySet().stream()
                 .map(e -> new SalesReportRowDto(e.getKey(), e.getKey(), e.getValue().orderCount,
                         e.getValue().qty, e.getValue().revenue, e.getValue().cogs,
-                        e.getValue().revenue - e.getValue().cogs, e.getValue().refunded,
-                        e.getValue().refundOrders))
+                        marginCents(e.getValue().revenue, e.getValue().refunded, e.getValue().cogs),
+                        e.getValue().refunded, e.getValue().refundOrders))
                 .sorted((a, b) -> Long.compare(b.revenueCents(), a.revenueCents()))
                 .toList();
     }
@@ -1031,7 +1037,8 @@ public class CompetitiveGapService {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return List.of();
         }
-        List<Object[]> rows = lineMapper.deviceBreakdownBetween(deviceIds, start, end);
+        List<Object[]> rows = lineMapper.deviceBreakdownBetween(
+                deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
         Map<String, String> names = deviceInfoMapper.findByDeviceIdIn(
                         rows.stream().map(r -> String.valueOf(r[0])).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
@@ -1046,7 +1053,8 @@ public class CompetitiveGapService {
                     long refundOrders = r.length > 6 && r[6] instanceof Number ? ((Number) r[6]).longValue() : 0L;
                     return new SalesReportRowDto(
                             did, names.getOrDefault(did, did),
-                            orderCount, qty, revenue, cogs, revenue - cogs, refunded, refundOrders);
+                            orderCount, qty, revenue, cogs,
+                            marginCents(revenue, refunded, cogs), refunded, refundOrders);
                 })
                 .sorted((a, b) -> Long.compare(b.revenueCents(), a.revenueCents()))
                 .toList();
@@ -1056,7 +1064,8 @@ public class CompetitiveGapService {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return List.of();
         }
-        List<Object[]> rows = lineMapper.channelBreakdownBetween(deviceIds, start, end);
+        List<Object[]> rows = lineMapper.channelBreakdownBetween(
+                deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
         return rows.stream()
                 .map(r -> {
                     String channel = String.valueOf(r[0]);
@@ -1068,7 +1077,8 @@ public class CompetitiveGapService {
                     long refundOrders = r.length > 6 && r[6] instanceof Number ? ((Number) r[6]).longValue() : 0L;
                     return new SalesReportRowDto(
                             channel, payChannelLabel(channel),
-                            orderCount, qty, revenue, cogs, revenue - cogs, refunded, refundOrders);
+                            orderCount, qty, revenue, cogs,
+                            marginCents(revenue, refunded, cogs), refunded, refundOrders);
                 })
                 .sorted((a, b) -> Long.compare(b.revenueCents(), a.revenueCents()))
                 .toList();
@@ -1083,7 +1093,8 @@ public class CompetitiveGapService {
         Map<String, String> deviceMerchant = devices.stream()
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId,
                         d -> d.getMerchantId() == null ? "" : d.getMerchantId(), (a, b) -> a, java.util.HashMap::new));
-        List<Object[]> deviceRows = lineMapper.deviceBreakdownBetween(deviceIds, start, end);
+        List<Object[]> deviceRows = lineMapper.deviceBreakdownBetween(
+                deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES);
         Map<String, Agg> map = new HashMap<>();
         for (Object[] r : deviceRows) {
             String did = String.valueOf(r[0]);
@@ -1111,7 +1122,8 @@ public class CompetitiveGapService {
                         e.getKey(),
                         names.getOrDefault(e.getKey(), e.getKey().isBlank() ? "(未绑定)" : e.getKey()),
                         e.getValue().orderCount, e.getValue().qty, e.getValue().revenue,
-                        e.getValue().cogs, e.getValue().revenue - e.getValue().cogs,
+                        e.getValue().cogs,
+                        marginCents(e.getValue().revenue, e.getValue().refunded, e.getValue().cogs),
                         e.getValue().refunded, e.getValue().refundOrders))
                 .sorted((a, b) -> Long.compare(b.revenueCents(), a.revenueCents()))
                 .toList();

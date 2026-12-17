@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >设备经营报表<HelpTip
-                content="按设备汇总累计 / 今日订单、营收与会话；设备台账口径含未投放/已退役柜，运营工作台同名 KPI 只算投放柜。"
+                content="按设备汇总累计 / 今日订单、营收与会话；设备台账口径含未投放/已退役柜，运营工作台同名 KPI 只算投放柜。口径：本页累计/今日营收与近 N 日营收趋势为毛额趋势口径（按订单应收/实付汇总，不滤状态、不减退款），用于趋势展示；财务毛利页/商户账单为净额对账口径（可计状态，实付/应收−退款），两者差异是设计口径。"
                 aria-label="设备经营报表口径"
             /></span>
           </div>
@@ -34,7 +34,7 @@
     <div class="trend-card">
       <div class="trend-head">
         <span class="trend-title">
-          {{ deviceId ? '该柜机' : '全部柜机' }}近 {{ dailyRevenueDays }} 日营收
+          {{ deviceId ? '该柜机' : '全部柜机' }}近 {{ dailyRevenueDays }} 日营收（毛额趋势）
         </span>
         <el-select v-model="dailyRevenueDays" style="width: 110px" @change="fetchDailyRevenue">
           <el-option :value="7" label="近 7 日" />
@@ -370,7 +370,8 @@ const sum = computed(() =>
 
 const pagePartial = computed(() => crud.total > crud.items.length);
 
-// CB-018①：柜机×日营收序列。口径与报表累计/今日营收一致（后端 SUM(total_amount_cents)），
+// CB-018①：柜机×日营收序列。毛额趋势口径，与报表累计/今日营收一致（后端 SUM(total_amount_cents)，
+// 不减退款）；净额对账口径见财务毛利页（MA-658 声明差异是设计，已在页头 HelpTip 标注）。
 // deviceId 深链=单台设备序列，否则全站合计（前端按日求和）。
 interface DailyRevenueRow {
   deviceId: string;

@@ -25,6 +25,12 @@ import java.util.List;
 public class TallyLedgerService {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    /**
+     * MA-658：操作人归属表达式——优先 assignee_user_id；历史自助补货任务（如任务 1119）该列为空，
+     * 但 notes 固定写入 {@code self-initiated by user <userId>}，从 notes 兜底解析操作人。
+     */
+    private static final String OPERATOR_ID_SQL =
+            "COALESCE(t.assignee_user_id, CAST(NULLIF(substring(t.notes from '^self-initiated by user ([0-9]+)$'), '') AS bigint))";
 
     private final JdbcTemplate jdbc;
 
@@ -56,7 +62,7 @@ public class TallyLedgerService {
         java.sql.Timestamp sinceTs = java.sql.Timestamp.from(since);
 
         StringBuilder where = new StringBuilder(
-                " WHERE t.created_at >= ? AND COALESCE(t.assignee_user_id, 0) > 0");
+                " WHERE t.created_at >= ? AND COALESCE(" + OPERATOR_ID_SQL + ", 0) > 0");
         List<Object> args = new ArrayList<>();
         args.add(sinceTs);
         if (deviceIds != null) {
@@ -66,7 +72,7 @@ public class TallyLedgerService {
             args.addAll(deviceIds);
         }
         if (operatorUserId != null && operatorUserId > 0) {
-            where.append(" AND t.assignee_user_id = ?");
+            where.append(" AND ").append(OPERATOR_ID_SQL).append(" = ?");
             args.add(operatorUserId);
         }
         String action = normalizeActionFilter(lineType);
@@ -79,12 +85,13 @@ public class TallyLedgerService {
 
         String baseSql = " FROM replenishment_task t"
                 + " JOIN replenishment_task_line l ON l.task_id = t.task_id"
-                + " LEFT JOIN user_info u ON u.user_id = t.assignee_user_id"
+                + " LEFT JOIN user_info u ON u.user_id = " + OPERATOR_ID_SQL
                 + " LEFT JOIN sku_catalog s ON s.sku_id = l.sku_id"
                 + where;
 
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + baseSql, Long.class, args.toArray());
-        String sql = "SELECT l.line_id, t.task_id, t.device_id, t.assignee_user_id, u.name AS operator_name,"
+        String sql = "SELECT l.line_id, t.task_id, t.device_id, " + OPERATOR_ID_SQL
+                + " AS assignee_user_id, u.name AS operator_name,"
                 + " t.status AS task_status, l.line_type, l.sku_id, COALESCE(s.sku_name, l.sku_id) AS sku_name,"
                 + " l.quantity, l.slot_id, l.applied, t.completed_at"
                 + baseSql

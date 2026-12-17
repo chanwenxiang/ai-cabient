@@ -211,6 +211,11 @@ class MerchantSelfReplenishTest {
         ReplenishmentTaskDto result = service.selfInitiateTask(9L, body());
 
         assertEquals(88L, result.taskId());
+        // MA-658：自助补货必须写入操作人归属，供补货员效率/理货台账统计
+        verify(routeRepository).save(Mockito.argThat(
+                r -> Long.valueOf(9L).equals(r.getAssigneeUserId())));
+        verify(taskRepository).save(Mockito.argThat(
+                t -> Long.valueOf(9L).equals(t.getAssigneeUserId()) && t.getOutboundId() == null));
         verify(taskRepository).save(Mockito.argThat(t -> t.getOutboundId() != null && t.getOutboundId() == 501L));
         verify(replenishmentService).generateLinesFromOutbound(501L);
         verify(replenishmentService, never()).seedDraftRestockLines(anyLong(), anyString(), any());

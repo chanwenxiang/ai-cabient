@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.SalesReportRowDto;
 import com.aicabinet.trade.config.SecurityProperties;
+import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
@@ -83,7 +84,7 @@ class CompetitiveGapSalesReportTest {
     @Test
     void salesReport_categoryDim_mergesByCategoryAndSortsByRevenue() {
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any())).thenReturn(List.of(
+        when(lineMapper.skuBreakdownBetween(any(), any(), any())).thenReturn(List.of(
                 skuRow("SKU-A", "可乐", 2, 500, 300, 2, 0, 0),
                 skuRow("SKU-B", "薯片", 1, 800, 500, 1, 0, 0),
                 skuRow("SKU-D", "奶茶", 1, 200, 150, 1, 50, 1)
@@ -107,14 +108,15 @@ class CompetitiveGapSalesReportTest {
         assertEquals(450, rows.get(1).cogsCents());
         assertEquals(50, rows.get(1).refundedCents());
         assertEquals(1, rows.get(1).refundOrderCount());
-        assertEquals(250, rows.get(1).marginCents());
+        // MA-658：毛利=净营收(700−50)−成本450=200，不再按毛营收直接减成本
+        assertEquals(200, rows.get(1).marginCents());
         assertEquals(rows.get(1).dimKey(), rows.get(1).dimLabel());
     }
 
     @Test
     void salesReport_categoryDim_unknownSkuFallsBackToUncategorized() {
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any())).thenReturn(
+        when(lineMapper.skuBreakdownBetween(any(), any(), any())).thenReturn(
                 java.util.Collections.singletonList(
                         skuRow("SKU-C", "咖啡", 1, 300, 200, 1, 0, 0)));
         when(skuCatalogMapper.findAllByOrderBySkuIdAsc()).thenReturn(List.<SkuCatalog>of());
@@ -133,7 +135,7 @@ class CompetitiveGapSalesReportTest {
     void salesReport_categoryDim_translatesDictCodeToLabel() {
         when(sysDictService.labelMapOf("category_code")).thenReturn(java.util.Map.of("1", "饮料"));
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
-        when(lineMapper.skuBreakdownBetween(any(), any())).thenReturn(
+        when(lineMapper.skuBreakdownBetween(any(), any(), any())).thenReturn(
                 java.util.Collections.singletonList(
                         skuRow("SKU-A", "可乐", 1, 500, 300, 1, 0, 0)));
         when(skuCatalogMapper.findAllByOrderBySkuIdAsc()).thenReturn(List.of(
@@ -150,7 +152,7 @@ class CompetitiveGapSalesReportTest {
 
     @Test
     void salesReportForDevices_categoryDim_aggregatesWithinScopedDevices() {
-        when(lineMapper.skuBreakdownByDevicesBetween(anySet(), any(), any())).thenReturn(
+        when(lineMapper.skuBreakdownByDevicesBetween(anySet(), any(), any(), any())).thenReturn(
                 java.util.Collections.singletonList(
                         skuRow("SKU-A", "可乐", 1, 500, 300, 1, 0, 0)));
         when(skuCatalogMapper.findAllByOrderBySkuIdAsc()).thenReturn(List.of(
@@ -164,5 +166,34 @@ class CompetitiveGapSalesReportTest {
         assertEquals("饮料", rows.get(0).dimKey());
         assertEquals(500, rows.get(0).revenueCents());
         assertTrue(rows.get(0).marginCents() == 200);
+    }
+
+    /**
+     * 🔴 MA-658（W2 B9 实测）：全退订单（实付/应收=退款=410，成本只计可计状态）下，
+     * 商品维与货柜维的营收/退款/净营收/成本/毛利必须完全一致，不再出现 600/600/0 与 600/410/190 分叉，
+     * 也不再把全额退款单成本 1200 算成 -600 毛利。
+     */
+    @Test
+    void salesReport_fullyRefundedOrders_productAndDeviceShareNetCaliber() {
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        when(lineMapper.skuBreakdownBetween(any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(List.<Object[]>of(skuRow("100009", "矿泉水", 6, 410, 0, 5, 410, 5)));
+        when(lineMapper.deviceBreakdownBetween(any(), any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(List.<Object[]>of(new Object[]{"CAB-1", 6L, 410L, 0L, 5L, 410L, 5L}));
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-1");
+        device.setDeviceName("测试柜");
+        when(deviceInfoMapper.findByDeviceIdIn(anySet())).thenReturn(List.of(device));
+
+        SalesReportRowDto product = service.salesReport(1L, "PRODUCT", "2026-12-17", "2026-12-17").get(0);
+        SalesReportRowDto cabinet = service.salesReport(1L, "DEVICE", "2026-12-17", "2026-12-17").get(0);
+
+        for (SalesReportRowDto row : List.of(product, cabinet)) {
+            assertEquals(410L, row.revenueCents());
+            assertEquals(410L, row.refundedCents());
+            assertEquals(0L, row.netRevenueCents());
+            assertEquals(0L, row.cogsCents());
+            assertEquals(0, row.marginCents());
+        }
     }
 }

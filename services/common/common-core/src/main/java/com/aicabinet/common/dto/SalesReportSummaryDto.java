@@ -2,6 +2,8 @@ package com.aicabinet.common.dto;
 
 /**
  * 销售报表筛选条件下的合计（全量，非本页）。
+ *
+ * <p>口径同 {@link SalesReportRowDto}（MA-658）：净营收=营收−退款；毛利=各行毛利之和=净营收−可计成本。</p>
  */
 public record SalesReportSummaryDto(
         long rowCount,

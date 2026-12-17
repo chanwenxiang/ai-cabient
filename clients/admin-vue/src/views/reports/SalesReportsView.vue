@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >销售报表<HelpTip
-                content="支持商品 / 货柜 / 商户 / 渠道 / 毛利维度；含退款与净营收，可按柜机筛选。"
+                content="支持商品 / 货柜 / 商户 / 渠道 / 毛利维度；含退款与净营收，可按柜机筛选。口径：营收=订单实付/应收（优惠后），退款=实际退款，净营收=营收−退款；成本与毛利只计可计状态（PAID/COMPLETED/PARTIAL_REFUNDED），毛利=净营收−成本，与财务毛利页净额对账口径同源。"
                 aria-label="销售报表范围与口径"
             /></span>
           </div>

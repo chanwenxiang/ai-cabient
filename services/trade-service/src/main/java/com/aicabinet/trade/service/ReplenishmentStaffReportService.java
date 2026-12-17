@@ -23,6 +23,8 @@ import java.util.Map;
 public class ReplenishmentStaffReportService {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private static final java.util.regex.Pattern SELF_INITIATED_NOTES =
+            java.util.regex.Pattern.compile("^self-initiated by user\\s+(\\d+)$");
 
     private final ReplenishmentTaskMapper taskRepository;
     private final UserInfoMapper userInfoRepository;
@@ -49,21 +51,49 @@ public class ReplenishmentStaffReportService {
     private Map<Long, StaffAgg> aggregateStaffTasks(Instant since) {
         Map<Long, StaffAgg> agg = new LinkedHashMap<>();
         for (ReplenishmentTask t : taskRepository.findByCreatedAtAfter(since)) {
-            if (t.getAssigneeUserId() == null) {
+            Long operatorId = resolveOperatorId(t);
+            if (operatorId == null) {
                 continue;
             }
-            recordTaskCreatedInWindow(agg.computeIfAbsent(t.getAssigneeUserId(), k -> new StaffAgg()), t);
+            recordTaskCreatedInWindow(agg.computeIfAbsent(operatorId, k -> new StaffAgg()), t);
         }
         // 窗口外创建、窗口内完成的任务计入完成量（补全边界）
         for (ReplenishmentTask t : taskRepository.findByCompletedAtAfter(since)) {
-            if (t.getAssigneeUserId() == null || !"COMPLETED".equalsIgnoreCase(t.getStatus())) {
+            Long operatorId = resolveOperatorId(t);
+            if (operatorId == null || !"COMPLETED".equalsIgnoreCase(t.getStatus())) {
                 continue;
             }
             if (t.getCreatedAt() != null && t.getCreatedAt().isBefore(since)) {
-                recordBoundaryCompleted(agg.computeIfAbsent(t.getAssigneeUserId(), k -> new StaffAgg()), t);
+                recordBoundaryCompleted(agg.computeIfAbsent(operatorId, k -> new StaffAgg()), t);
             }
         }
         return agg;
+    }
+
+    /**
+     * MA-658：自助补货历史任务（如任务 1119）assignee_user_id 为空，但创建时 notes 固定写入
+     * {@code self-initiated by user <userId>}；按操作人兜底归属，新任务则由 selfInitiateTask 直接写 assignee。
+     */
+    static Long resolveOperatorId(ReplenishmentTask task) {
+        if (task == null) {
+            return null;
+        }
+        if (task.getAssigneeUserId() != null) {
+            return task.getAssigneeUserId();
+        }
+        String notes = task.getNotes();
+        if (notes == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = SELF_INITIATED_NOTES.matcher(notes.trim());
+        if (!m.matches()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(m.group(1));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static void recordTaskCreatedInWindow(StaffAgg agg, ReplenishmentTask task) {

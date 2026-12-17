@@ -21,7 +21,7 @@
               <div class="page-card-head__title">
                 <span class="title"
                   >财务毛利<HelpTip
-                    content="今日数据实时计算；历史日在日切后固化，固化后即使修改采购成本也不回溯。可手动「固化昨日毛利」。日资金账单见「资金账单」菜单。上方为今日快照；趋势与商品 TOP 受下方天数范围影响。"
+                    content="今日数据实时计算；历史日在日切后固化，固化后即使修改采购成本也不回溯。可手动「固化昨日毛利」。日资金账单见「资金账单」菜单。口径：本页为净额对账口径（仅计可计状态 PAID/COMPLETED/PARTIAL_REFUNDED，营收=实付/应收−退款，商品毛利 TOP 同口径）；设备经营报表的今日/累计营收与近 N 日趋势为毛额趋势口径（不滤状态、不减退款），两者差异为设计口径。上方为今日快照；趋势与商品 TOP 受下方天数范围影响。"
                     aria-label="毛利固化规则"
                 /></span>
               </div>
@@ -72,7 +72,7 @@
       </div>
 
       <div class="chart-grid chart-grid--split">
-        <ChartPanel title="毛利趋势" :hint="`近 ${days} 天 · 营收 / 成本 / 毛利`">
+        <ChartPanel title="毛利趋势（净额对账）" :hint="`近 ${days} 天 · 净额对账口径 · 营收 / 成本 / 毛利`">
           <template #actions>
             <fieldset class="chart-type-switch" aria-label="图表类型">
               <button
@@ -131,7 +131,7 @@
         </ChartPanel>
       </div>
 
-      <ChartPanel :title="`商品毛利排行 · 近 ${days} 天`" compact class="sku-panel">
+      <ChartPanel :title="`商品毛利排行 · 近 ${days} 天（净额对账）`" compact class="sku-panel">
         <template #actions>
           <el-button v-if="canAccessPath('/skus')" link type="primary" @click="goPath('/skus')"
             >商品管理</el-button
