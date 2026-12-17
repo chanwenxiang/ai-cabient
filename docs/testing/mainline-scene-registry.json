@@ -1508,9 +1508,16 @@
       "title": "定时任务 / XXL-JOB 专项",
       "section": "B12 定时任务 / XXL-JOB 专项",
       "workflow": "W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B12/B12-scheduled-task-toggle-idempotency.json",
+        "output/testing/2026-12-17-W2-B12/B12-gates-summary.json",
+        "output/testing/2026-12-17-W2-B12/b12-xxl-env.txt",
+        "output/testing/2026-12-17-W2-B12/b12-xxl-query.txt",
+        "output/testing/2026-12-17-W2-B12/B12-01-admin-scheduled-tasks.png",
+        "output/testing/2026-12-17-W2-B12/B12-ui-scheduled-tasks.json"
+      ],
+      "crossEnd": "生产实测：①注册：GET /api/v2/ops/admin/scheduled-tasks 返回 53 条任务、全部 registryBound=true（3 条默认停用：deposit-monthly-refund、expiry-auto-writeoff、refund-retry），代码共 42 个 @XxlJob（41 具名+1 通用）；生产 2 副本 trade-service-1/2 均 XXL_JOB_ENABLED=true、TZ=Asia/Shanghai，xxl_job_info 44 条任务（40 启用）、执行器组 trade-service 存在；四道门禁全绿（xxl-job-wiring：托管 40/具名 40/cron 逐条一致/指标 4 个告警消费 3 个；trybegin：53/53 带守卫；watched：54 @Scheduled+53 注册全覆盖；scheduled-zone ok）。②停用开关：PUT coupon-expire/enabled=false → POST run 返回 200 result=SKIPPED「任务已停用，请先在列表中启用」；恢复 enabled=true 后正常。③双跑幂等：coupon-expire 连续触发两次均 TRIGGERED「本次无过期优惠券」，lastRunAt 推进、无重复副作用；未知 taskKey 返回 404。④多副本锁：同任务 auto-replenish-task 并发两次 POST run，一次 TRIGGERED「本次创建 0 个补货任务（25ms）」、一次 SKIPPED「任务正在执行中，请稍后再试」，证明 tryBegin 分布式锁生效。⑤时区：每日 02:00 的 coupon-expire lastRunAt=2026-12-16T18:00:00Z 即 Asia/Shanghai 2026-12-17 02:00，TZ=Asia/Shanghai；每 30s/2min 任务 lastRunAt 持续刷新。⑥告警：check-scheduled-task-watched 看护 53 注册任务并校验 4 个指标（3 个告警消费），XXL 调度日志存量 failCount=1164（历史累计，未逐条归因）；未做真实告警投递演练。UI 后台 /admin/scheduled-tasks 页面正常渲染。注意首次采集脚本意外输出敏感环境变量，已即时改写证据文件为脱敏摘要并删除临时脚本。",
       "issueRef": null,
       "reason": null
     },
