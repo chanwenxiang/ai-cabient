@@ -1544,14 +1544,16 @@
       "title": "券 / 积分 / 会员并发与叠加",
       "section": "B15 券 / 积分 / 会员并发与叠加",
       "workflow": "W2+W3",
-      "status": "BLOCKED",
+      "status": "FAIL",
       "evidence": [
-        "output/testing/2026-12-17-W2-BLOCKED/w2-blocked-probe-api.json",
-        "output/testing/2026-12-17-W2-BLOCKED/w2-db-facts.txt"
+        "output/testing/2026-12-17-W2-B15/B15-line-scope-config-runtime.json",
+        "output/testing/2026-12-17-W2-B15/B15-05-admin-coupon-line-manager-selected.png",
+        "output/testing/2026-12-17-W2-B15/B15-06-admin-coupon-line-manager-save-result.png",
+        "output/testing/2026-12-17-W2-B15/b15-db-facts.txt"
       ],
-      "crossEnd": "",
-      "issueRef": null,
-      "reason": "缺可用测试数据：测试环境券定义仅 2 条且均 INACTIVE（新人首单券/邀请人奖励券，issued=0），user_coupon 0 行、全库订单 coupon/activity/member_discount 均=0、promotion_activity 仅 1 条为本次 B14 建后停用的 TEST 活动、member_level_rule 四档 price_discount_pct 均 0（无会员价差）、line_manager 仅 1 人；无法执行券并发领取上限/叠加互斥/退款回退/积分并发扣减及 CB-106 线长投放运行时生效（需真实绑定/换绑/停用线长柜机与领券下单链路）。仅确认选项接口可访问：GET /api/v2/coupons/definitions/line-managers、GET /api/v2/ops/promotions/line-managers、GET /api/v2/coupons/definitions 均 200（未逐项深入，需先补测试券/活动与线长绑定数据）"
+      "crossEnd": "API 级 CB-106 配置+运行时通过：选项精简字段 managerId/managerName/orgName/status；券/活动 LINE_MANAGER 空集合、非法 ID、非正 ID、非 SKU 类型均 400；创建 LINE_MANAGER 成功、切 MERCHANT/ALL 清旧字段、回切回显正确；活动上线后消费端 GET /api/v2/devices/EG858564255060/products 对 sku 100009 显示 activityPriceCents=80/activityId，停用线长（DISABLED）或解绑柜机后立即变 null（选项标 DISABLED、保存券/活动 400），恢复 ACTIVE 与重新绑定后立即恢复 80，设备归属 merchant=203734920585 未变；已还原线长 ACTIVE、绑定 ACTIVE、测试券/活动停用。但后台 UI 必测路径失败（MA-657）：新建优惠券选择线长后提交 scopeManagerIds:[1796633000000000000]（19 位雪花 ID 经 JSON.parse 丢精度）→ 400「所选线长不存在或已停用：1796633000000000000」，PromotionsView 同型。",
+      "issueRef": "MA-657",
+      "reason": "后台配置必测项被 MA-657 阻断（UI 无法提交真实线长 ID）；另券并发领取上限/叠加互斥/退款回退/积分并发与带券订单链路待 MA-657 修复后结合真机开门下单补测；本次测试数据清理：线长/绑定/商品活动价已还原，残留 2 条 TEST 前缀 INACTIVE 券定义、2 条 STOPPED 活动、2 个 TEST banner 素材及展示位（无删除接口）"
     },
     {
       "id": "B16",
