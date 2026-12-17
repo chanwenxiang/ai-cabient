@@ -560,7 +560,7 @@ onMounted(load);
                 <span class="jy-mono">{{ row.textName }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="厂商商品" min-width="150">
+            <el-table-column label="厂商商品" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-tag v-if="!row.stdSkuName" size="small" type="info">厂商库无对应</el-tag>
                 <span v-else>{{ row.stdSkuName }}</span>
@@ -571,7 +571,7 @@ onMounted(load);
                 <span class="jy-mono">{{ row.vendorBarcode || '—' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="本平台同条码商品" min-width="160">
+            <el-table-column label="本平台同条码商品" min-width="160" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-tag v-if="(row.localCandidates || []).length > 1" size="small" type="warning">
                   {{ (row.localCandidates || []).length }} 条，需人工分辨

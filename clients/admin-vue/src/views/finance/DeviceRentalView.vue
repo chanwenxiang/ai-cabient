@@ -88,7 +88,7 @@
             label-class-name="col-status"
           />
           <el-table-column prop="deviceId" label="设备" width="130" />
-          <el-table-column prop="deviceName" label="设备名称" min-width="130">
+          <el-table-column prop="deviceName" label="设备名称" min-width="130" show-overflow-tooltip>
             <template #default="{ row }">{{ row.deviceName || '无' }}</template>
           </el-table-column>
           <el-table-column prop="merchantId" label="商户" width="120" />

@@ -255,7 +255,7 @@ function locationLabel(r: ClaimRow) {
         class-name="col-text"
         label-class-name="col-text"
       />
-      <el-table-column label="商品 / 位置" min-width="180">
+        <el-table-column label="商品 / 位置" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <div>{{ row.skuId }}</div>
           <div class="hint">{{ locationLabel(row) }}</div>
@@ -265,7 +265,7 @@ function locationLabel(r: ClaimRow) {
         <template #default="{ row }">{{ row.batchNo || '—' }}</template>
       </el-table-column>
       <el-table-column prop="quantity" label="数量" width="80" align="right" />
-      <el-table-column label="原因分类" width="120">
+        <el-table-column label="原因分类" width="120" show-overflow-tooltip>
         <template #default="{ row }">
           <el-tag size="small" :type="row.reasonCategory ? 'warning' : 'info'">
             {{ categoryLabel(row.reasonCategory) }}

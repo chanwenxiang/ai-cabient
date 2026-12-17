@@ -51,7 +51,7 @@
           <el-tag size="small">{{ row.channel }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="accountName" label="账户名称" min-width="160" />
+        <el-table-column prop="accountName" label="账户名称" min-width="160" show-overflow-tooltip />
       <el-table-column
         label="备付余额"
         width="140"
@@ -201,7 +201,7 @@
         >
           <template #default="{ row }">{{ row.refType || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="140">
+        <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.remark || '—' }}</template>
         </el-table-column>
         <el-table-column

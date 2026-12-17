@@ -545,7 +545,7 @@ onMounted(async () => {
             <h4>未映射外部商品（先到「外部商品映射」页绑定，再回来提交）</h4>
             <el-table :data="previewBatch.unmappedProducts" size="small" border>
               <el-table-column prop="externalKey" label="商品ID" min-width="100" />
-              <el-table-column prop="externalName" label="商品名称" min-width="160" />
+              <el-table-column prop="externalName" label="商品名称" min-width="160" show-overflow-tooltip />
               <el-table-column
                 prop="timesSeen"
                 label="出现次数"
@@ -584,7 +584,7 @@ onMounted(async () => {
               />
               <el-table-column prop="person" label="线长" width="110" />
               <el-table-column prop="extKey" label="商品ID" min-width="100" />
-              <el-table-column prop="extName" label="商品名称" min-width="160" />
+              <el-table-column prop="extName" label="商品名称" min-width="160" show-overflow-tooltip />
               <el-table-column
                 prop="qty"
                 label="数量"
@@ -654,7 +654,7 @@ onMounted(async () => {
             }}</template>
           </el-table-column>
           <el-table-column prop="externalKey" label="商品ID" min-width="100" />
-          <el-table-column prop="externalName" label="商品名称" min-width="180" />
+          <el-table-column prop="externalName" label="商品名称" min-width="180" show-overflow-tooltip />
           <el-table-column prop="brand" label="品牌" width="100" />
           <el-table-column prop="spec" label="规格" width="110" />
           <el-table-column
@@ -827,7 +827,7 @@ onMounted(async () => {
             class-name="col-status"
             label-class-name="col-status"
           />
-          <el-table-column prop="remark" label="备注" min-width="220" />
+          <el-table-column prop="remark" label="备注" min-width="220" show-overflow-tooltip />
         </el-table>
       </el-tab-pane>
     </el-tabs>
@@ -897,7 +897,7 @@ onMounted(async () => {
           />
           <el-table-column prop="person" label="线长" width="110" />
           <el-table-column prop="extKey" label="商品ID" min-width="100" />
-          <el-table-column prop="extName" label="商品名称" min-width="160" />
+          <el-table-column prop="extName" label="商品名称" min-width="160" show-overflow-tooltip />
           <el-table-column
             prop="qty"
             label="数量"

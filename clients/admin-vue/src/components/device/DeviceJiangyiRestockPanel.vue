@@ -184,7 +184,7 @@ onUnmounted(stopPoll);
 
     <el-table v-if="rows.length" :data="rows" border size="small">
       <!-- 截断提示走全局 installTableCellNativeTitle 的原生 title（不用 EP 溢出浮层，会盖邻列） -->
-      <el-table-column prop="skuName" label="商品" min-width="200" />
+        <el-table-column prop="skuName" label="商品" min-width="200" show-overflow-tooltip />
       <el-table-column label="条码" min-width="150">
         <template #default="{ row }">
           <span class="jy-mono">{{ row.barCode }}</span>

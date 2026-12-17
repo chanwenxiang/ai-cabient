@@ -39,11 +39,11 @@
               >
             </template>
             <el-table-column prop="id" label="线路编号" width="90" />
-            <el-table-column prop="routeName" label="线路名称" min-width="140" />
+            <el-table-column prop="routeName" label="线路名称" min-width="140" show-overflow-tooltip />
             <el-table-column label="线长姓名" width="180">
               <template #default="{ row }">{{ managerName(row.managerId) }}</template>
             </el-table-column>
-            <el-table-column prop="remark" label="备注" min-width="140" />
+        <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">

@@ -76,7 +76,7 @@
                 row.gmvCents == null ? '—' : yuan(row.gmvCents)
               }}</template>
             </el-table-column>
-            <el-table-column prop="payeeName" label="收款人（场地方）" width="130" />
+            <el-table-column prop="payeeName" label="收款人（场地方）" width="130" show-overflow-tooltip />
             <el-table-column prop="payeePhone" label="电话" width="130" />
             <el-table-column label="付款凭证" min-width="140">
               <template #default="{ row }">{{ row.voucherNo || '—' }}</template>

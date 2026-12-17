@@ -361,7 +361,7 @@
                     <span class="jy-mono">{{ row.classId }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column prop="textName" label="识别名称" min-width="150">
+                <el-table-column prop="textName" label="识别名称" min-width="150" show-overflow-tooltip>
                   <template #default="{ row }">{{ row.textName || '—' }}</template>
                 </el-table-column>
                 <el-table-column label="厂商品名" min-width="160">
@@ -372,7 +372,7 @@
                     <span v-else class="muted">—</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="平台商品" min-width="160">
+                <el-table-column label="平台商品" min-width="160" show-overflow-tooltip>
                   <template #default="{ row }">
                     <span v-if="!row.skuId" class="muted">未挂接</span>
                     <span v-else-if="skuNameFor(row.skuId)">{{ skuNameFor(row.skuId) }}</span>
@@ -484,7 +484,7 @@
               <el-table-column label="确认时间" width="170">
                 <template #default="{ row }">{{ formatInstant(row.confirmedAt) || '—' }}</template>
               </el-table-column>
-              <el-table-column prop="failReason" label="失败原因" min-width="160">
+              <el-table-column prop="failReason" label="失败原因" min-width="160" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.failReason || '—' }}</template>
               </el-table-column>
               <template #empty><el-empty description="尚未下发过模型" /></template>
@@ -563,10 +563,10 @@
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="识别名称" min-width="200">
+              <el-table-column label="识别名称" min-width="200" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.textName || '—' }}</template>
               </el-table-column>
-              <el-table-column label="平台商品" min-width="180">
+              <el-table-column label="平台商品" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span v-if="!row.skuId" class="muted">未挂接</span>
                   <span v-else-if="skuNameFor(row.skuId)">
@@ -582,7 +582,7 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="reason" label="说明" min-width="220">
+              <el-table-column prop="reason" label="说明" min-width="220" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.reason || '—' }}</template>
               </el-table-column>
             </el-table>

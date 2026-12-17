@@ -19,7 +19,7 @@
       <el-table-column label="时间" width="170">
         <template #default="{ row }">{{ formatDateTime(row.reportedAt) }}</template>
       </el-table-column>
-      <el-table-column label="故障描述" min-width="220">
+      <el-table-column label="故障描述" min-width="220" show-overflow-tooltip>
         <template #default="{ row }">
           <span :class="{ 'fault-msg-critical': isCritical(row) }">{{
             row.errorMsg || '（无描述）'

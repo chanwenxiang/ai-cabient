@@ -212,7 +212,7 @@ onUnmounted(stopPoll);
           <el-table-column type="expand">
             <template #default="{ row }">
               <el-table :data="row.items" size="small" border>
-                <el-table-column prop="productName" label="商品" min-width="180" />
+                <el-table-column prop="productName" label="商品" min-width="180" show-overflow-tooltip />
                 <el-table-column prop="productId" label="厂商商品 ID" width="120" />
                 <el-table-column
                   prop="salePriceYuan"
@@ -233,7 +233,7 @@ onUnmounted(stopPoll);
             <template #default="{ row }">{{ row.items.length }}</template>
           </el-table-column>
           <!-- 截断提示走全局 installTableCellNativeTitle 的原生 title（不用 EP 溢出浮层，会盖邻列） -->
-          <el-table-column label="本层商品" min-width="260">
+          <el-table-column label="本层商品" min-width="260" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.items.length">{{ floorItemNames(row) }}</span>
               <span v-else class="jy-dim">（空层）</span>
@@ -267,7 +267,7 @@ onUnmounted(stopPoll);
       </el-alert>
 
       <el-table v-if="products.length" :data="products" border size="small" class="jy-table">
-        <el-table-column prop="name" label="商品" min-width="180" />
+        <el-table-column prop="name" label="商品" min-width="180" show-overflow-tooltip />
         <el-table-column label="条码" min-width="140">
           <template #default="{ row }"
             ><span class="jy-mono">{{ row.barCode }}</span></template
