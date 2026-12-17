@@ -222,4 +222,25 @@ class MarketingRoiServiceTest {
         assertEquals(0.0, r.exposurePerUser(), 1e-9);
         assertEquals(0L, r.maxExposurePerUser());
     }
+
+    /** 窗口下限由 7 天放宽到 1 天：选「今天」时起点必须是今天 00:00（上海时区），而不是 7 天前。 */
+    @Test
+    void placements_shouldHonorSingleDayWindow() {
+        MarketingRoiService service = new MarketingRoiService(
+                activityRepository, couponDefinitionRepository, userCouponRepository, orderRepository,
+                playEventRepository, adCampaignRepository);
+        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of());
+        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of());
+
+        service.placements(1);
+
+        org.mockito.ArgumentCaptor<java.time.Instant> captor =
+                org.mockito.ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(playEventRepository).aggregatePlacementsSince(captor.capture());
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.Instant todayStart = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        assertEquals(todayStart, captor.getValue());
+    }
 }

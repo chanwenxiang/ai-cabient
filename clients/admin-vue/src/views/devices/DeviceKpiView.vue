@@ -71,6 +71,25 @@
         <div class="kpi-value">{{ interventionRateText }}</div>
       </div>
     </div>
+
+    <!-- 趋势档位只作用于图表：顶部日期选择器与上方单日卡片口径不变 -->
+    <div v-if="!loadFailed" class="trend-card">
+      <div class="trend-head">
+        <span class="trend-title">离线 / 锁机趋势</span>
+        <el-radio-group v-model="trendRange" size="small" @change="loadTrend">
+          <el-radio-button value="current">当前</el-radio-button>
+          <el-radio-button value="7d">7 天</el-radio-button>
+          <el-radio-button value="30d">30 天</el-radio-button>
+        </el-radio-group>
+      </div>
+      <EChart
+        :option="trendOption"
+        :loading="trendLoading"
+        empty-text="暂无趋势数据"
+        :height="280"
+      />
+      <div class="trend-hint">缺日或请求失败显示断点，不会补 0（0 表示当天确实无事件）。</div>
+    </div>
   </el-card>
 </template>
 
@@ -80,8 +99,11 @@ import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
+import EChart from '@/components/EChart.vue';
 import HelpTip from '@/components/HelpTip.vue';
+import { seriesOption, type EChartsOption } from '@/utils/echarts';
 import { countText, hoursText, rateText } from '@/utils/display';
+import { trendDates, trendSeriesValues, type TrendRange } from '@/utils/device-kpi-trend';
 
 interface DeviceKpiRow {
   kpiDate: string;
@@ -121,6 +143,73 @@ const interventionRateText = computed(() => {
 /** 🔴 失败态：KPI 用 countText 把 null 兜成 0，失败时「设备总数 0」与真实为 0 不可区分 */
 const loadFailed = ref(false);
 
+/** 趋势：档位只影响图表；日期轴与 series 投影交给可单测纯函数 */
+const trendRange = ref<TrendRange>('current');
+const trendLoading = ref(false);
+const trendRows = ref<Map<string, DeviceKpiRow>>(new Map());
+const trendDatesRef = ref<string[]>([]);
+
+const trendOption = computed<EChartsOption | null>(() => {
+  const labels = trendDatesRef.value;
+  if (!labels.length) return null;
+  const rows = trendRows.value;
+  return seriesOption({
+    labels,
+    series: [
+      {
+        name: '离线事件',
+        values: trendSeriesValues(labels, rows, 'offlineEvents'),
+        color: '#f59e0b'
+      },
+      {
+        name: '自动锁机',
+        values: trendSeriesValues(labels, rows, 'autoLockCount'),
+        color: '#60a5fa'
+      }
+    ],
+    kind: 'line',
+    // 日事件计数是离散值：smooth 会把 0/1 画成连续拱形，误导成「渐变过程」，故直连折线
+    smooth: false,
+    formatY: (v) => String(Math.round(v))
+  });
+});
+
+async function loadTrend() {
+  trendLoading.value = true;
+  try {
+    let labels: string[];
+    if (trendRange.value === 'current') {
+      // 当前档：复用已加载的单日 KPI，不再发请求；标签取该行的实际统计日（可能是选中的历史日期）
+      labels = trendDates('current', row.value?.kpiDate || todayStr());
+      const rows = new Map<string, DeviceKpiRow>();
+      if (row.value) rows.set(labels[0], row.value);
+      trendRows.value = rows;
+    } else {
+      labels = trendDates(trendRange.value, todayStr());
+      // 7/30 天档：并发取各日快照；单日失败只置缺键 → series 投影为 null 断线，不拖垮整图
+      const results = await Promise.all(
+        labels.map(async (d) => {
+          try {
+            const r = await api.request<DeviceKpiRow>(
+              AdminEndpoints.deviceAvailabilityKpiOn(d),
+              'GET'
+            );
+            return [d, r] as const;
+          } catch {
+            return null;
+          }
+        })
+      );
+      const rows = new Map<string, DeviceKpiRow>();
+      for (const res of results) if (res) rows.set(res[0], res[1]);
+      trendRows.value = rows;
+    }
+    trendDatesRef.value = labels;
+  } finally {
+    trendLoading.value = false;
+  }
+}
+
 async function load() {
   loading.value = true;
   try {
@@ -135,6 +224,8 @@ async function load() {
   } finally {
     loading.value = false;
   }
+  // 当前档趋势与单日卡片同一数据源；先刷新它，避免切档后仍显示旧值
+  if (trendRange.value === 'current') void loadTrend();
 }
 
 onMounted(load);
@@ -162,5 +253,29 @@ onMounted(load);
   font-size: var(--admin-font-size-display-lg);
   font-weight: 700;
   color: var(--layout-text);
+}
+
+.trend-card {
+  margin-top: var(--space-4);
+  border: 1px solid var(--layout-border, #ebeef5);
+  border-radius: 10px;
+  padding: var(--space-3) 14px;
+}
+.trend-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.trend-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--layout-text);
+}
+.trend-hint {
+  margin-top: 6px;
+  font-size: var(--admin-font-size-hint);
+  color: var(--layout-muted);
 }
 </style>

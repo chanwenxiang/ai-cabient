@@ -44,7 +44,7 @@ public class TallyLedgerService {
      */
     @Transactional(readOnly = true)
     public PageResult<TallyRecordRowDto> ledger(int page, int size, java.util.Collection<String> deviceIds,
-                                                Long operatorUserId, int days) {
+                                                Long operatorUserId, int days, String lineType) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         int window = Math.min(Math.max(days, 1), 365);
@@ -68,6 +68,13 @@ public class TallyLedgerService {
         if (operatorUserId != null && operatorUserId > 0) {
             where.append(" AND t.assignee_user_id = ?");
             args.add(operatorUserId);
+        }
+        String action = normalizeActionFilter(lineType);
+        if ("RESTOCK".equals(action)) {
+            where.append(" AND l.line_type = 'RESTOCK'");
+        } else if ("PULL_OFF".equals(action)) {
+            // 与列表「非 RESTOCK 一律展示为下架」同口径（含历史别名 REMOVE/PULL）
+            where.append(" AND COALESCE(l.line_type, '') <> 'RESTOCK'");
         }
 
         String baseSql = " FROM replenishment_task t"
@@ -103,5 +110,17 @@ public class TallyLedgerService {
                         : rs.getTimestamp("completed_at").toInstant()
         ), args.toArray());
         return new PageResult<>(rows, safePage, safeSize, total == null ? 0 : total);
+    }
+
+    private static String normalizeActionFilter(String lineType) {
+        if (lineType == null || lineType.isBlank()) {
+            return null;
+        }
+        String code = lineType.trim().toUpperCase(java.util.Locale.ROOT);
+        if ("RESTOCK".equals(code) || "PULL_OFF".equals(code)) {
+            return code;
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "lineType 仅支持 RESTOCK 或 PULL_OFF");
     }
 }

@@ -66,4 +66,21 @@ class ReplenishmentStaffReportServiceTest {
         assertEquals(0.0, staff8.completionRate(), 0.001);
         assertNull(staff8.avgDurationMinutes());
     }
+
+    /** 窗口下限由 7 天放宽到 1 天：选「今天」时窗口必须按 1 天计算，而不是被 clamp 回 7 天。 */
+    @Test
+    void report_shouldHonorSingleDayWindow() {
+        ReplenishmentStaffReportService service =
+                new ReplenishmentStaffReportService(taskRepository, userInfoRepository);
+        when(taskRepository.findByCreatedAtAfter(any())).thenReturn(List.of(
+                task(9L, "PENDING", Instant.now(), null, null)
+        ));
+        when(taskRepository.findByCompletedAtAfter(any())).thenReturn(List.of());
+
+        List<ReplenishmentStaffRowDto> rows = service.report(1);
+
+        ReplenishmentStaffRowDto staff9 = rows.stream()
+                .filter(r -> r.userId() == 9L).findFirst().orElseThrow();
+        assertEquals(1.0, staff9.avgDailyTasks(), 0.001);
+    }
 }

@@ -94,12 +94,15 @@ export function seriesOption(opts: {
   labels: string[];
   series: EChartSeries[];
   kind?: ChartKind;
+  /** 折线是否平滑，默认 true；离散日计数传 false，避免把 0/1 画成连续拱形（误导） */
+  smooth?: boolean;
   formatY?: (v: number) => string;
   formatValue?: (v: number) => string;
   dark?: boolean;
   horizontal?: boolean;
 }): EChartsOption {
   const { labels, kind = 'line', formatY = (v) => String(Math.round(v)), dark = false } = opts;
+  const smooth = opts.smooth ?? true;
   const fmtValue = opts.formatValue ?? formatY;
   const palette = dark ? DARK_PALETTE : LIGHT_PALETTE;
   const valueAxis = {
@@ -161,7 +164,7 @@ export function seriesOption(opts: {
             type: 'line' as const,
             name: s.name,
             data: s.values,
-            smooth: true,
+            smooth,
             symbol: 'circle',
             symbolSize: 6,
             itemStyle: { color: s.color },

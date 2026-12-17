@@ -55,10 +55,11 @@ public class ReplenishmentReportController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(name = "deviceId", required = false) String deviceId,
             @RequestParam(name = "operatorUserId", required = false) Long operatorUserId,
-            @RequestParam(defaultValue = "30") int days) {
+            @RequestParam(defaultValue = "30") int days,
+            @RequestParam(name = "lineType", required = false) String lineType) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         return ApiResponse.ok(tallyLedgerService.ledger(
                 page, size, merchantScopeService.pushdownDeviceIds(operatorId, deviceId),
-                operatorUserId, days));
+                operatorUserId, days, lineType));
     }
 }

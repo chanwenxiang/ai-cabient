@@ -35,7 +35,7 @@ public class ReplenishmentStaffReportService {
 
     @Transactional(readOnly = true)
     public List<ReplenishmentStaffRowDto> report(int days) {
-        int window = Math.min(Math.max(days, 7), 90);
+        int window = Math.min(Math.max(days, 1), 90);
         Instant since = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
         Map<Long, StaffAgg> agg = aggregateStaffTasks(since);
         List<ReplenishmentStaffRowDto> out = new ArrayList<>();

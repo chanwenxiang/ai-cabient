@@ -43,7 +43,7 @@ class TallyLedgerServiceTest {
                         77L, 4L, "CAB-1", 10001L, "张三", "COMPLETED", "RESTOCK",
                         "SKU-A", "可乐", 6, "A1", true, Instant.now())));
 
-        PageResultAccess.items(new TallyLedgerService(jdbc).ledger(0, 20, List.of("CAB-1"), 10001L, 30));
+        PageResultAccess.items(new TallyLedgerService(jdbc).ledger(0, 20, List.of("CAB-1"), 10001L, 30, null));
 
         ArgumentCaptor<String> countSql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForObject(countSql.capture(), eq(Long.class), any(Object[].class));
@@ -69,7 +69,7 @@ class TallyLedgerServiceTest {
     void ledger_scopeEmpty_returnsEmptyPageWithoutQuerying() {
         // R23X C44：范围为空 = 一台柜机都看不见。必须直接空页，**不能**降级成「不过滤」
         // （那正是修复前的行为：WHERE 里没有设备谓词 ⇒ 全平台明细）
-        var page = new TallyLedgerService(jdbc).ledger(0, 20, List.of(), null, 30);
+        var page = new TallyLedgerService(jdbc).ledger(0, 20, List.of(), null, 30, null);
 
         assertEquals(0, page.total());
         org.mockito.Mockito.verifyNoInteractions(jdbc);
@@ -80,7 +80,7 @@ class TallyLedgerServiceTest {
         when(jdbc.queryForObject(contains("COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(0L);
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
 
-        PageResultAccess.items(new TallyLedgerService(jdbc).ledger(0, 20, null, null, 4000));
+        PageResultAccess.items(new TallyLedgerService(jdbc).ledger(0, 20, null, null, 4000, null));
 
         // 窗口在 Java 侧 clamp 后作为首参传入：4000 天请求 → since ≈ 今天-364 天（在 [-366, -360] 天区间外不可信）
         ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
@@ -93,6 +93,31 @@ class TallyLedgerServiceTest {
                 && !ts.toInstant().isAfter(Instant.now().minus(java.time.Duration.ofDays(360)))
                 && !ts.toInstant().isBefore(Instant.now().minus(java.time.Duration.ofDays(366))),
                 "窗口 clamp 到 365 天（since ≈ 今天-364 天，Timestamp 形态）");
+    }
+
+    @Test
+    void ledger_lineTypeRestock_filtersRestockOnly() {
+        when(jdbc.queryForObject(contains("COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
+
+        new TallyLedgerService(jdbc).ledger(0, 20, null, null, 30, "RESTOCK");
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), eq(Long.class), any(Object[].class));
+        assertTrue(sqlCaptor.getValue().contains("l.line_type = 'RESTOCK'"), "动作=上架只筛 RESTOCK 行");
+    }
+
+    @Test
+    void ledger_lineTypePullOff_filtersNonRestockLines() {
+        when(jdbc.queryForObject(contains("COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
+
+        new TallyLedgerService(jdbc).ledger(0, 20, null, null, 30, "PULL_OFF");
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), eq(Long.class), any(Object[].class));
+        assertTrue(sqlCaptor.getValue().contains("COALESCE(l.line_type, '') <> 'RESTOCK'"),
+                "动作=下架含历史别名（非 RESTOCK 一律按列表展示口径归下架）");
     }
 
     // PageResult 是 record，直接取 items 断言非空即可（避免引入额外断言依赖）

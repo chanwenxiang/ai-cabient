@@ -12,10 +12,10 @@
           </div>
         </div>
         <div class="page-card-head__actions">
-          <el-radio-group v-model="days" @change="search">
+          <el-radio-group v-if="activeTab === 'staff'" v-model="days" @change="search">
+            <el-radio-button :value="1">今天</el-radio-button>
             <el-radio-button :value="7">近 7 天</el-radio-button>
             <el-radio-button :value="30">近 30 天</el-radio-button>
-            <el-radio-button :value="90">近 90 天</el-radio-button>
           </el-radio-group>
         </div>
       </div>
@@ -151,11 +151,24 @@
             @clear="searchTally"
           />
         </el-form-item>
+        <el-form-item label="动作">
+          <el-select
+            v-model="tallyLineType"
+            clearable
+            placeholder="全部"
+            style="width: 110px"
+            @change="searchTally"
+            @clear="searchTally"
+          >
+            <el-option label="上架" value="RESTOCK" />
+            <el-option label="下架" value="PULL_OFF" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="时间窗">
           <el-radio-group v-model="tallyDays" @change="searchTally">
+            <el-radio-button :value="1">今天</el-radio-button>
             <el-radio-button :value="7">近 7 天</el-radio-button>
             <el-radio-button :value="30">近 30 天</el-radio-button>
-            <el-radio-button :value="90">近 90 天</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <el-form-item>
@@ -190,13 +203,13 @@
         <el-table-column label="商品" min-width="150" class-name="col-text">
           <template #default="{ row }">{{ row.skuName || row.skuId }}</template>
         </el-table-column>
-        <el-table-column
-          prop="quantity"
-          label="数量"
-          width="80"
-          align="center"
-          class-name="col-status"
-        />
+        <el-table-column label="数量" width="80" align="center" class-name="col-status">
+          <template #default="{ row }">
+            <span :class="{ 'qty-pull-off': row.lineType !== 'RESTOCK' }">{{
+              signedQuantity(row)
+            }}</span>
+          </template>
+        </el-table-column>
         <!-- 🔴 无「货道」列：开门柜（将邑 BOUND）没有货道概念，补货行 slot_id 恒为 null，
              这一列对绝大多数柜机只会显示空白，还会误导运营以为按货道核对过。 -->
         <el-table-column label="已应用" width="90" align="center" class-name="col-status">
@@ -257,6 +270,7 @@ type TallyRow = {
 const tallyDays = ref(30);
 const tallyDeviceId = ref('');
 const tallyOperator = ref('');
+const tallyLineType = ref('');
 
 const tallyCrud = useCrudTable<TallyRow>({
   // 行主键=后端 line_id（replenishment_task_line 主键）。
@@ -272,6 +286,7 @@ const tallyCrud = useCrudTable<TallyRow>({
     });
     if (tallyDeviceId.value.trim()) q.set('deviceId', tallyDeviceId.value.trim());
     if (tallyOperator.value.trim()) q.set('operatorUserId', tallyOperator.value.trim());
+    if (tallyLineType.value) q.set('lineType', tallyLineType.value);
     return api.request<{ items: TallyRow[]; total: number }>(
       AdminEndpoints.replenishmentTallyRecords(q),
       'GET'
@@ -286,8 +301,15 @@ function searchTally() {
 function resetTally() {
   tallyDeviceId.value = '';
   tallyOperator.value = '';
+  tallyLineType.value = '';
   tallyDays.value = 30;
   searchTally();
+}
+
+/** 上架记正数、下架记负数：数量列直接相加即为该柜机的净补货数量。 */
+function signedQuantity(row: TallyRow) {
+  const qty = Math.abs(Number(row.quantity) || 0);
+  return row.lineType === 'RESTOCK' ? qty : -qty;
 }
 
 function formatTallyTime(v?: string) {
@@ -367,5 +389,8 @@ function pct(v?: number) {
 .cell-warn {
   color: #b45309;
   font-weight: 700;
+}
+.qty-pull-off {
+  color: var(--el-color-danger);
 }
 </style>

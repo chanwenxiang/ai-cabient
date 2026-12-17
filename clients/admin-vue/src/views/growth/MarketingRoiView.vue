@@ -13,9 +13,9 @@
         </div>
         <div class="page-card-head__actions">
           <el-radio-group v-model="days" @change="search">
+            <el-radio-button :value="1">今天</el-radio-button>
             <el-radio-button :value="7">近 7 天</el-radio-button>
             <el-radio-button :value="30">近 30 天</el-radio-button>
-            <el-radio-button :value="90">近 90 天</el-radio-button>
           </el-radio-group>
         </div>
       </div>

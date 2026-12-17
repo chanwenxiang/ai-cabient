@@ -315,7 +315,7 @@ public class MerchantPortalService {
         permissionService.requirePermission(userId, "merchant:replenishment:view");
         merchantScopeService.requireDeviceAccess(userId, deviceId);
         // 商户端按单柜下钻（@PathVariable），范围已被 requireDeviceAccess 收敛 ⇒ 单元素下推
-        return tallyLedgerService.ledger(page, size, List.of(deviceId.trim()), null, days);
+        return tallyLedgerService.ledger(page, size, List.of(deviceId.trim()), null, days, null);
     }
 
     /**

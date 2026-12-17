@@ -64,7 +64,7 @@ public class MarketingRoiService {
      */
     @Transactional(readOnly = true)
     public List<PlacementEffectRowDto> placements(int days) {
-        int window = Math.min(Math.max(days, 7), 90);
+        int window = Math.min(Math.max(days, 1), 90);
         Instant since = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
         List<Map<String, Object>> rows = playEventRepository.aggregatePlacementsSince(since);
         Map<String, Long> peaks = new HashMap<>();
@@ -148,7 +148,7 @@ public class MarketingRoiService {
      */
     @Transactional(readOnly = true)
     public List<MarketingRoiRowDto> list(int days) {
-        int window = Math.min(Math.max(days, 7), 90);
+        int window = Math.min(Math.max(days, 1), 90);
         Instant since = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
         List<PromotionActivity> activities = activityRepository.findAllForRoi();
         if (activities.isEmpty()) {

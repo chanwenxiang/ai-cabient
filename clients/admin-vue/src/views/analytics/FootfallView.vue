@@ -10,9 +10,9 @@
         </div>
         <div class="page-card-head__actions">
           <el-select v-model="days" style="width: 110px" @change="load">
+            <el-option label="今天" :value="1" />
             <el-option label="近 7 天" :value="7" />
             <el-option label="近 30 天" :value="30" />
-            <el-option label="近 90 天" :value="90" />
           </el-select>
           <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         </div>
