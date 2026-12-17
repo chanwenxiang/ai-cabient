@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-17T02:34:29.566Z"
+    "statusUpdatedAt": "2026-12-17T02:41:42.284Z"
   },
   "scenes": [
     {
@@ -1435,20 +1435,33 @@
       "title": "退款",
       "section": "B7 退款",
       "workflow": "W2+W5",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B7B8/B7-01-consumer-order-refunded.png",
+        "output/testing/2026-12-17-W2-B7B8/B7-02-merchant-order-refunded.png",
+        "output/testing/2026-12-17-W2-B7B8/B7-03-admin-order-refunded.png",
+        "output/testing/2026-12-17-W2-B7B8/B7-refund-evidence.json",
+        "output/testing/2026-12-17-W2-B7B8/b7-refund-api.json"
+      ],
+      "crossEnd": "已实测：消费者退款预估=100 与写侧一致；全额退款余额原路退 100，余额 10→110，payment_operation REFUND COMPLETED；分账 100/0/100 LEDGER_ONLY→VOIDED；钱包 SPLIT_CREDIT +100 由 SPLIT_REVERSE -100 冲正（1560→1460）；库存 1→2 回库且批次 L5308A3333C7A 1→2 ON_SALE；重复退款 409「订单已退款」；旧订单超 24h 自助退 409「已超过自助退款时限」；消费端/商户端/后台订单详情均显示已退款",
       "issueRef": null,
-      "reason": null
+      "reason": "部分退款/多轮退款缺 quantity>1 或多明细行 PAID 订单（全库无可用数据）；结算后退款缺 LEDGER_ONLY 之外的已出账单订单；原路退款（微信/支付宝）本单为余额支付无法覆盖。已核实部分见 B7-refund-evidence.json"
     },
     {
       "id": "B8",
       "title": "争议",
       "section": "B8 争议",
       "workflow": "W2+W5",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B7B8/B8-01-consumer-dispute-detail.png",
+        "output/testing/2026-12-17-W2-B7B8/B8-02-merchant-disputes-resolved-list.png",
+        "output/testing/2026-12-17-W2-B7B8/B8-03-merchant-dispute-detail.png",
+        "output/testing/2026-12-17-W2-B7B8/B8-04-admin-dispute.png",
+        "output/testing/2026-12-17-W2-B7B8/B8-dispute-evidence.json",
+        "output/testing/2026-12-17-W2-B7B8/b8-dispute-api.json"
+      ],
+      "crossEnd": "消费者上传证据图(fileId=12)→发起申诉(ticketId=1797475175929501289876, OPEN, 会话/订单转 DISPUTED)→商户回复→后台认领→后台免单 WAIVE(noVideoAck=true, restoreInventory=false, 退¥3.00)→三端工单 RESOLVED；资金/库存/分账一致：订单 REFUNDED(original 300, refunded 300)、消费者余额 110→410、payment_operation REFUND 300 COMPLETED、分账 300/30/270 LEDGER_ONLY→VOIDED、钱包 SPLIT_REVERSE -270(1460→1190)、库存保持 2 不回库；三端截图 B8-01~04",
       "issueRef": null,
       "reason": null
     },
