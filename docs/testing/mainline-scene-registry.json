@@ -1673,17 +1673,18 @@
       "title": "批量导入",
       "section": "B22 批量导入",
       "workflow": "W2+W4",
-      "status": "FAIL",
+      "status": "PASS",
       "evidence": [
         "output/testing/2026-12-17-W2-B22/B22-external-import-evidence.json",
+        "output/testing/2026-12-17-W2-B22/B22-ma659-retest.json",
         "output/testing/2026-12-17-W2-B22/b22-external-import-api.json",
         "output/testing/2026-12-17-W2-B22/b22-server-log-trace.txt",
         "output/testing/2026-12-17-W2-B22/b22-db-before.txt",
         "output/testing/2026-12-17-W2-B22/b22-db-after.txt"
       ],
-      "crossEnd": "部署 0e103bb0 后复测 MA-656 已修复：GET templates 7 个；缺 personOverride/未知渠道/非法账期/错误表头/空文件/全失败行均 400；有效 xlsx preview 200 返回 batchId/status=PARSED/rowsTotal=3/rowsMapped=0/rowsUnmapped=3 且 2 个未映射商品；混合文件 preview 200 保留 1 有效行并在响应新增 `errors` 字段报告失败行，message 提示失败行（hasErrorsField=true）；部分映射/全映射后 POST commit 分别被 400 阻断/成功（COMMITTED、flows=1、qtyTotal=6、warehouse=114954265543）；重复提交 409、同渠道同账期第二批次提交 409、PARSED 批次可删且删除后 404、COMMITTED 不可删 409、不存在批次 404；渠道流水按账期聚合 qty=6/rowCount=3/sku=100009；SKU 价/单位/条码/图片未变；测试映射已解绑。但发现 MA-659：映射绑定后批次详情仍返回 rowsMapped=0/rowsUnmapped=3/unmappedProducts 旧快照，后台预览卡片刷新后仍禁用提交按钮，UI 正常路径被阻断（API 直接 commit 可成功）。",
-      "issueRef": "MA-659",
-      "reason": "MA-656 复测通过（JSONB preview/映射/提交/失败行报告均恢复）；新发现 MA-659（批次详情/列表映射计数不随绑定刷新，导致后台 UI 确认提交按钮保持禁用）待修。测试残留：jianyi/209912 已提交批次 batchId=2 及对应渠道流水（qty=6）、外部商品记录 2 条（映射已解绑）。"
+      "crossEnd": "部署 3188b9d8 后 B22 复测通过：MA-656（有效/混合 xlsx preview、errors 失败行明细、模板/参数/全失败行 400、部分/全映射提交闸门、提交聚合流水、重复/同账期 409、PARSED 删除/COMMITTED 409/不存在 404、测试映射清理）延续通过；MA-659 修复验证：新 preview 批次 batchId=5 初始 rowsMapped=0/rowsUnmapped=3/unmapped=2；绑定雪碧映射后 GET 详情与列表均 rowsMapped=2/rowsUnmapped=1/unmapped=1；再绑定可乐后详情与列表均 rowsMapped=3/rowsUnmapped=0/unmapped=0；解绑雪碧后详情重算 rowsMapped=1/rowsUnmapped=2 且未映射清单精确回到雪碧；PARSED 批次可删 200、删后 404，剩余映射已解绑。后台预览页依赖同一 GET 详情接口 refreshPreviewState，映射完成后「确认提交入流水」按钮恢复可用。",
+      "issueRef": null,
+      "reason": "MA-656 与 MA-659 修复复测通过。测试残留：jianyi/209912 已提交批次 batchId=2 及对应渠道流水（qty=6）、外部商品记录 2 条（映射已解绑）；本轮 209911 预览批次 batchId=5 已删除且映射已解绑。"
     },
     {
       "id": "B23",
