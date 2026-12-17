@@ -1475,17 +1475,17 @@
       "title": "补货效率与经营分析",
       "section": "B9 补货效率与经营分析",
       "workflow": "W3",
-      "status": "FAIL",
+      "status": "PASS",
       "evidence": [
-        "output/testing/2026-12-17-W2-B9/B9-report-consistency-api.json",
-        "output/testing/2026-12-17-W2-B9/B9-report-consistency-summary.json",
+        "output/testing/2026-12-17-W2-B9-retest/B9-retest-api.json",
+        "output/testing/2026-12-17-W2-B9-retest/B9-retest-summary.json",
         "output/testing/2026-12-17-W2-B9/B9-01-admin-sales-reports.png",
         "output/testing/2026-12-17-W2-B9/B9-02-admin-stock-health.png",
         "output/testing/2026-12-17-W2-B9/B9-01-admin-sales-reports.txt"
       ],
-      "crossEnd": "实测 API+DB+后台页面：库存健康与 DB 一致（stockout=1/low=1/nearExpiry=0/deviceCount=1）；发现销售报表 PRODUCT/DEVICE 维度退款额与净营收不一致（600 vs 410、net 0 vs 190；DB 5 单全退实付=退款=410 净应 0）、今日营收三套口径不一致（/stats+设备报表 410 分 vs 销售报表 600 分 vs 财务日报 0 分）、售后退款后 COGS/毛利仍 -600、自助补货任务 1119（assignee 为空）不进补货员效率与理货台账；详见 MA-658。",
-      "issueRef": "MA-658",
-      "reason": "报表口径不一致与自助补货不计量，挂 MA-658 待修/口径确认后复测。"
+      "crossEnd": "部署 0e103bb0 后 API+DB+后台页面复测通过：今日 5 单全 REFUNDED（paid=410/refunded=410）下销售报表 dim=PRODUCT 与 dim=DEVICE 完全一致（orderCount=5/qty=6/revenueCents=410/refundedCents=410/netRevenueCents=0/cogsCents=0/marginCents=0）；财务 /finance/report 与 /finance/stats 今日 revenue/cogs/grossMargin/order 均 0、topSkus 空，与财务净额口径一致；设备趋势报表保留毛额口径（orderToday=5/revenueTodayCents=410/aov=82）并与页面 HelpTip 标注一致；库存健康 stockoutCount=1/lowCount=1/nearExpiryCount=0/deviceCount=1 与 DB 一致；自助补货任务 1119（notes=self-initiated by user 100000007，assignee 仍 NULL）已进入补货员效率（userId=100000007 total=3/completed=3）与理货台账（lineId=23 taskId=1119 operatorUserId=100000007 lineType=RESTOCK qty=4 completedAt 有值）。",
+      "issueRef": null,
+      "reason": "MA-658 修复复测通过。"
     },
     {
       "id": "B10",
@@ -1562,8 +1562,16 @@
       "title": "券 / 积分 / 会员并发与叠加",
       "section": "B15 券 / 积分 / 会员并发与叠加",
       "workflow": "W2+W3",
-      "status": "FAIL",
+      "status": "PASS",
       "evidence": [
+        "output/testing/2026-12-17-W2-B15-retest/B15-snowflake-id-retest.json",
+        "output/testing/2026-12-17-W2-B15-retest/B15-ui-coupon-retest.json",
+        "output/testing/2026-12-17-W2-B15-retest/B15-retest-01-coupon-line-manager-selected.png",
+        "output/testing/2026-12-17-W2-B15-retest/B15-retest-02-coupon-save-result.png",
+        "output/testing/2026-12-17-W2-B15-retest/B15-snowflake-id-retest.json",
+        "output/testing/2026-12-17-W2-B15-retest/B15-ui-coupon-retest.json",
+        "output/testing/2026-12-17-W2-B15-retest/B15-retest-01-coupon-line-manager-selected.png",
+        "output/testing/2026-12-17-W2-B15-retest/B15-retest-02-coupon-save-result.png",
         "output/testing/2026-12-17-W2-B15/B15-line-scope-config-runtime.json",
         "output/testing/2026-12-17-W2-B15/B15-05-admin-coupon-line-manager-selected.png",
         "output/testing/2026-12-17-W2-B15/B15-06-admin-coupon-line-manager-save-result.png",
@@ -1572,9 +1580,9 @@
         "output/testing/2026-12-17-W2-B15/B15-concurrency-raw.json",
         "output/testing/2026-12-17-W2-B15/b15-concurrency-db-facts.txt"
       ],
-      "crossEnd": "API 级 CB-106 配置+运行时通过：选项精简字段 managerId/managerName/orgName/status；券/活动 LINE_MANAGER 空集合、非法 ID、非正 ID、非 SKU 类型均 400；创建 LINE_MANAGER 成功、切 MERCHANT/ALL 清旧字段、回切回显正确；活动上线后消费端 GET /api/v2/devices/EG858564255060/products 对 sku 100009 显示 activityPriceCents=80/activityId，停用线长（DISABLED）或解绑柜机后立即变 null（选项标 DISABLED、保存券/活动 400），恢复 ACTIVE 与重新绑定后立即恢复 80，设备归属 merchant=203734920585 未变；已还原线长 ACTIVE、绑定 ACTIVE、测试券/活动停用。但后台 UI 必测路径失败（MA-657）：新建优惠券选择线长后提交 scopeManagerIds:[1796633000000000000]（19 位雪花 ID 经 JSON.parse 丢精度）→ 400「所选线长不存在或已停用：1796633000000000000」，PromotionsView 同型。；并发补测（2026-12-17）：①券并发领取/发放上限：后台 API 新建 TEST-2026-12-B15-并发券（couponDefId=11，maxIssueCount=2），8 路并发 POST /api/v2/coupons/issue → 2 成功 200、6 失败 409「优惠券已发完」，无 500；详情 issuedCount=2；DB user_coupon def=11 计 2 行（user1/user11），上限未击穿；测后券定义置 INACTIVE。②积分兑换并发：新建 TEST-2026-12-B15-积分券（def=12）+ 兑换项 itemId=4（pointsCost=5，stockTotal=10，ACTIVE），消费端 member/points 初始 available=8；5 路并发 POST /api/v2/member/redeem → 1 成功、4 失败 409「积分不足」，无 500/负积分；积分账户 8→3、usedPoints 14→19、redeemedCount=1、user_coupon def=12 计 1 行、积分流水 USE/REDEEM -5 落库；测后兑换项与券定义均置 INACTIVE。仍受 MA-657 阻断：后台 UI 配置线长 ID 丢精度无法保存；叠加互斥（会员价与活动价取优、禁券活动不叠券）/退款券回退/带券订单核销需真机开门下单后补测。；退款券回退实测（2026-12-17，B23 真机订单）：第1单 coupon5（def13）与第2单 coupon10（def14）全额退款（自助与后台各1笔）后 user_coupon 均回退 UNUSED 且 order_id 清空，订单 couponDiscount 清零（见 output/testing/2026-12-17-W2-B23/b23-db-final2.txt、B23-order1-full-refund.json、B23-order2-admin-refund.json）。叠加互斥（会员价与活动价取优、禁券活动不叠券）仍待造数。",
-      "issueRef": "MA-657",
-      "reason": "后台配置必测项仍被 MA-657 阻断（UI 无法提交真实线长 ID）。已补测通过：API 级 CB-106 线长范围/活动价/停用隐藏与恢复；券并发发放上限（maxIssueCount=2 8 并发仅 2 成功无击穿/无 500）；积分兑换并发（available=8 5 并发仅 1 成功，无负积分/无 500）。待补：叠加互斥与退款券回退需真机开门带券订单。测试数据残留：2 条旧 TEST INACTIVE 券定义、2 条 STOPPED 活动、2 个 TEST banner 素材及展示位；本轮新增 TEST-2026-12-B15-并发券(def11)/积分券(def12) 均 INACTIVE、user_coupon 3 行（id2/3/4 UNUSED）、兑换项 itemId=4 INACTIVE、会员1积分 8→3（凭测消耗 5 分，无后台调分接口）。"
+      "crossEnd": "部署 0e103bb0 后复测 MA-657 通过：GET /api/v2/coupons/definitions/line-managers 与 GET /api/v2/ops/promotions/line-managers 均把 19 位雪花 ID 以 JSON 字符串 \"1796633000000000001\" 原样返回（字段 managerId/managerName/orgName/status，无取整值）；取整 ID 1796633000000000000 提交券创建被 400 拒绝；API 创建 LINE_MANAGER 券回显 scopeManagerIds=[\"1796633000000000001\"]，切 MERCHANT 清空 scopeManagerIds、切回 LINE_MANAGER 清空 scopeMerchantId 并精确回显；活动创建 LINE_MANAGER ruleConfig 保留 1796633000000000001，切 ALL 移除 lineManagerIds，切回保留；后台 UI（/admin/coupons）选择「测试线长」提交 POST /api/v2/coupons/definitions 报文 scopeManagerIds:[\"1796633000000000001\"]（无 000 结尾取整值），HTTP 200 toast「创建成功」，响应 scopeManagerIds[0] 精确等于 19 位字符串；测试券 def16/def17 已置 INACTIVE，活动 promoId=7 已 STOPPED。",
+      "issueRef": null,
+      "reason": "MA-657 修复复测通过（API + 后台 UI 均精确提交 19 位 ID）。既有覆盖并保留：CB-106 线长范围配置/运行时活动价、券并发发放上限、积分兑换并发、B23 真机退款券回退；仍未覆盖：会员价与活动价叠加取优/禁券活动互斥（需造数）。本轮测试数据：TEST-2026-12-B15-RETEST 券 def16/def17 INACTIVE、活动 promoId=7 STOPPED。"
     },
     {
       "id": "B16",
@@ -1673,9 +1681,9 @@
         "output/testing/2026-12-17-W2-B22/b22-db-before.txt",
         "output/testing/2026-12-17-W2-B22/b22-db-after.txt"
       ],
-      "crossEnd": "",
-      "issueRef": "MA-656",
-      "reason": "实测阻断：GET templates 返回 7 模板，缺 personOverride/未知渠道/非法账期/错误表头/空文件/全失败行 均正确 400；但 POST /api/v2/ops/admin/external-import/preview 对有效 jianyi xlsx（3 行 2 商品）及混合文件均 500，服务端日志 BadSqlGrammarException: column \"unmapped_products\" is of type jsonb but expression is of type character varying（ExternalImportBatch 4 个 JSONB String 字段缺 JsonStringTypeHandler，见 MA-656）⇒ 映射/提交/幂等/聚合/删除链路均无法执行；事务回滚干净（batches/products/mappings/flows 前后均 0 行，SKU 抽查价/单位/条码/图片不变）。另发现 preview 仅 rows 为空才返回 parsed.errors()，混合失败行会被静默丢弃（待修复后复测）。"
+      "crossEnd": "部署 0e103bb0 后复测 MA-656 已修复：GET templates 7 个；缺 personOverride/未知渠道/非法账期/错误表头/空文件/全失败行均 400；有效 xlsx preview 200 返回 batchId/status=PARSED/rowsTotal=3/rowsMapped=0/rowsUnmapped=3 且 2 个未映射商品；混合文件 preview 200 保留 1 有效行并在响应新增 `errors` 字段报告失败行，message 提示失败行（hasErrorsField=true）；部分映射/全映射后 POST commit 分别被 400 阻断/成功（COMMITTED、flows=1、qtyTotal=6、warehouse=114954265543）；重复提交 409、同渠道同账期第二批次提交 409、PARSED 批次可删且删除后 404、COMMITTED 不可删 409、不存在批次 404；渠道流水按账期聚合 qty=6/rowCount=3/sku=100009；SKU 价/单位/条码/图片未变；测试映射已解绑。但发现 MA-659：映射绑定后批次详情仍返回 rowsMapped=0/rowsUnmapped=3/unmappedProducts 旧快照，后台预览卡片刷新后仍禁用提交按钮，UI 正常路径被阻断（API 直接 commit 可成功）。",
+      "issueRef": "MA-659",
+      "reason": "MA-656 复测通过（JSONB preview/映射/提交/失败行报告均恢复）；新发现 MA-659（批次详情/列表映射计数不随绑定刷新，导致后台 UI 确认提交按钮保持禁用）待修。测试残留：jianyi/209912 已提交批次 batchId=2 及对应渠道流水（qty=6）、外部商品记录 2 条（映射已解绑）。"
     },
     {
       "id": "B23",

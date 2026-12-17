@@ -233,11 +233,15 @@ public class ExternalChannelImportService {
                 .eq(ExternalProductMapping::getExternalProductId, externalProductId)));
     }
 
-    /** 行级映射/归仓状态：写入批次统计与未映射/未归仓清单（preview 时调用，unmapped 为当次权威）。 */
-    private void resolveMappingState(ExternalImportBatch batch, ExternalImportTemplate template,
-                                     List<ExternalChannelFileParser.ParsedRow> rows,
-                                     Map<String, ExternalUnmappedProductDto> unmapped,
-                                     Map<String, String> personOverrides) {
+    /** 行级映射/归仓状态（纯计算，不写库；preview 落库与读时刷新共用）。 */
+    private record MappingState(int rowsMapped, int rowsUnmapped,
+                                List<ExternalUnmappedProductDto> unmappedProducts,
+                                List<String> unresolvedPersons) {
+    }
+
+    private MappingState computeMappingState(List<ExternalChannelFileParser.ParsedRow> rows,
+                                             Map<String, ExternalUnmappedProductDto> unmapped,
+                                             Map<String, String> personOverrides) {
         int mapped = 0;
         List<ExternalUnmappedProductDto> unmappedList = new ArrayList<>(unmapped.values());
         List<String> unresolvedPersons = new ArrayList<>();
@@ -253,10 +257,87 @@ public class ExternalChannelImportService {
                 mapped++;
             }
         }
-        batch.setRowsMapped(mapped);
-        batch.setRowsUnmapped(batch.getRowsTotal() - mapped);
-        batch.setUnmappedProducts(toJson(unmappedList));
-        batch.setUnresolvedPersons(toJson(unresolvedPersons));
+        return new MappingState(mapped, rows.size() - mapped, unmappedList, unresolvedPersons);
+    }
+
+    /** 行级映射/归仓状态：写入批次统计与未映射/未归仓清单（preview 时调用，unmapped 为当次权威）。 */
+    private void resolveMappingState(ExternalImportBatch batch, ExternalImportTemplate template,
+                                     List<ExternalChannelFileParser.ParsedRow> rows,
+                                     Map<String, ExternalUnmappedProductDto> unmapped,
+                                     Map<String, String> personOverrides) {
+        MappingState state = computeMappingState(rows, unmapped, personOverrides);
+        batch.setRowsMapped(state.rowsMapped());
+        batch.setRowsUnmapped(state.rowsUnmapped());
+        batch.setUnmappedProducts(toJson(state.unmappedProducts()));
+        batch.setUnresolvedPersons(toJson(state.unresolvedPersons()));
+    }
+
+    /**
+     * MA-659：读时按当前映射治理结果重算未映射商品。
+     *
+     * <p>批次落库的 rowsMapped/rowsUnmapped/unmappedProducts 只是 preview 当时的快照；用户在
+     * 映射治理页绑定/解绑后，PARSED 批次的详情/列表必须反映最新映射态，否则预览页仍禁用提交。
+     */
+    private Map<String, ExternalUnmappedProductDto> loadCurrentUnmapped(
+            ExternalImportTemplate template, List<ExternalChannelFileParser.ParsedRow> rows) {
+        Map<String, ExternalChannelFileParser.ParsedRow> firstByKey = new LinkedHashMap<>();
+        for (ExternalChannelFileParser.ParsedRow row : rows) {
+            firstByKey.putIfAbsent(row.extKey(), row);
+        }
+        if (firstByKey.isEmpty()) {
+            return new HashMap<>();
+        }
+        List<ExternalProduct> products = productMapper.selectList(Wrappers.<ExternalProduct>lambdaQuery()
+                .eq(ExternalProduct::getChannelCode, template.getChannelCode())
+                .in(ExternalProduct::getExternalKey, new ArrayList<>(firstByKey.keySet())));
+        Map<String, ExternalProduct> productByKey = new HashMap<>();
+        List<Long> productIds = new ArrayList<>();
+        for (ExternalProduct product : products) {
+            productByKey.put(product.getExternalKey(), product);
+            productIds.add(product.getExternalProductId());
+        }
+        Map<Long, ExternalProductMapping> mappings = new HashMap<>();
+        if (!productIds.isEmpty()) {
+            for (ExternalProductMapping mapping : mappingMapper.selectList(
+                    Wrappers.<ExternalProductMapping>lambdaQuery()
+                            .in(ExternalProductMapping::getExternalProductId, productIds))) {
+                mappings.put(mapping.getExternalProductId(), mapping);
+            }
+        }
+        Map<String, ExternalUnmappedProductDto> unmapped = new LinkedHashMap<>();
+        for (Map.Entry<String, ExternalChannelFileParser.ParsedRow> entry : firstByKey.entrySet()) {
+            ExternalProduct product = productByKey.get(entry.getKey());
+            if (product != null && mappings.containsKey(product.getExternalProductId())) {
+                continue;
+            }
+            ExternalChannelFileParser.ParsedRow row = entry.getValue();
+            unmapped.put(entry.getKey(), new ExternalUnmappedProductDto(
+                    product == null ? null : product.getExternalProductId(),
+                    row.extKey(), row.extName(),
+                    product == null ? 1 : product.getTimesSeen(),
+                    suggestSku(row.extName())));
+        }
+        return unmapped;
+    }
+
+    /** 读接口（详情/列表）：PARSED 批次的映射态按当前 external_product_mapping 重算。 */
+    private ExternalImportBatchDto toBatchDtoWithCurrentMapping(ExternalImportBatch b) {
+        if (!ExternalImportBatch.STATUS_PARSED.equals(b.getStatus())) {
+            return toBatchDto(b, null);
+        }
+        ExternalImportTemplate template = templateMapper.selectOne(Wrappers.<ExternalImportTemplate>lambdaQuery()
+                .eq(ExternalImportTemplate::getChannelCode, b.getChannelCode()));
+        List<ExternalChannelFileParser.ParsedRow> rows = b.getParsedRows() == null
+                ? List.of() : fromRowJson(b.getParsedRows());
+        if (template == null || rows.isEmpty()) {
+            return toBatchDto(b, template);
+        }
+        boolean stocktakePass = ExternalImportTemplate.OP_WAREHOUSE_STOCKTAKE.equals(template.getOpType());
+        Map<String, ExternalUnmappedProductDto> unmapped = stocktakePass
+                ? Map.of() : loadCurrentUnmapped(template, rows);
+        MappingState state = computeMappingState(rows, unmapped, Map.of());
+        return buildBatchDto(b, template, List.of(), state.rowsMapped(), state.rowsUnmapped(),
+                state.unmappedProducts(), state.unresolvedPersons(), toRowDtos(rows));
     }
 
     /** commit 前置校验用：按键查当前映射状态（预览后可能又绑了新映射）。 */
@@ -474,14 +555,14 @@ public class ExternalChannelImportService {
                                 ExternalImportBatch::getPeriodLabel, periodLabel)
                         .orderByDesc(ExternalImportBatch::getBatchId));
         List<ExternalImportBatchDto> items = p.getRecords().stream()
-                .map(b -> toBatchDto(b, null)).toList();
+                .map(this::toBatchDtoWithCurrentMapping).toList();
         return new PageResult<>(items, page, size, p.getTotal());
     }
 
     @Transactional(readOnly = true)
     public ExternalImportBatchDto getBatch(Long batchId) {
         ExternalImportBatch batch = requireBatch(batchId);
-        return toBatchDto(batch, null);
+        return toBatchDtoWithCurrentMapping(batch);
     }
 
     @Transactional
@@ -607,23 +688,31 @@ public class ExternalChannelImportService {
 
     private ExternalImportBatchDto toBatchDto(ExternalImportBatch b, ExternalImportTemplate template,
                                               List<String> errors) {
-        String channelName = template != null ? template.getChannelName() : b.getChannelCode();
-        if (template == null) {
-            ExternalImportTemplate t = templateMapper.selectOne(Wrappers.<ExternalImportTemplate>lambdaQuery()
-                    .eq(ExternalImportTemplate::getChannelCode, b.getChannelCode()));
-            channelName = t != null ? t.getChannelName() : b.getChannelCode();
-        }
         List<ExternalUnmappedProductDto> unmapped = b.getUnmappedProducts() == null ? List.of()
                 : fromJson(b.getUnmappedProducts(), new TypeReference<List<ExternalUnmappedProductDto>>() { });
         List<String> unresolved = b.getUnresolvedPersons() == null ? List.of()
                 : fromJson(b.getUnresolvedPersons(), new TypeReference<List<String>>() { });
         List<ExternalParsedRowDto> rows = b.getParsedRows() == null ? List.of()
                 : fromJson(b.getParsedRows(), new TypeReference<List<ExternalParsedRowDto>>() { });
+        return buildBatchDto(b, template, errors, b.getRowsMapped(), b.getRowsUnmapped(),
+                unmapped, unresolved, rows);
+    }
+
+    private ExternalImportBatchDto buildBatchDto(ExternalImportBatch b, ExternalImportTemplate template,
+                                                 List<String> errors, int rowsMapped, int rowsUnmapped,
+                                                 List<ExternalUnmappedProductDto> unmapped,
+                                                 List<String> unresolved, List<ExternalParsedRowDto> rows) {
+        String channelName = template != null ? template.getChannelName() : b.getChannelCode();
+        if (template == null) {
+            ExternalImportTemplate t = templateMapper.selectOne(Wrappers.<ExternalImportTemplate>lambdaQuery()
+                    .eq(ExternalImportTemplate::getChannelCode, b.getChannelCode()));
+            channelName = t != null ? t.getChannelName() : b.getChannelCode();
+        }
         Map<String, Object> summary = b.getCommitSummary() == null ? null
                 : fromJson(b.getCommitSummary(), new TypeReference<Map<String, Object>>() { });
         return new ExternalImportBatchDto(b.getBatchId(), b.getChannelCode(), channelName,
                 b.getPeriodLabel(), b.getFileName(), b.getPersonOverride(), b.getStatus(),
-                b.getRowsTotal(), b.getRowsMapped(), b.getRowsUnmapped(), unmapped, unresolved, rows,
+                b.getRowsTotal(), rowsMapped, rowsUnmapped, unmapped, unresolved, rows,
                 summary, operatorName(b.getUploadedBy()), b.getUploadedAt(), b.getCommittedAt(),
                 errors == null ? List.of() : errors);
     }

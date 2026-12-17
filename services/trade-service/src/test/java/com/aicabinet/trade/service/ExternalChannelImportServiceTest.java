@@ -344,6 +344,77 @@ class ExternalChannelImportServiceTest {
         verify(mappingMapper).deleteById(inserted.getValue().getMappingId());
     }
 
+    // ── MA-659：读接口按当前映射态重算 PARSED 批次统计 ───────────────────────────────────────
+
+    private void stubPersonResolvable() {
+        when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
+        when(warehouseMapper.findActiveByManagerUserId(9L))
+                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        when(skuCatalogMapper.selectList(any())).thenReturn(List.of());
+    }
+
+    @Test
+    void getBatchRefreshesMappingCountsAfterPartialBind() {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        ExternalImportBatch batch = parsedBatch();
+        batch.setRowsMapped(0);
+        batch.setRowsUnmapped(3);
+        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(productMapper.selectList(any()))
+                .thenReturn(List.of(existingProduct(11L, "P100"), existingProduct(12L, "P200")));
+        when(mappingMapper.selectList(any())).thenReturn(List.of(mapping(11L, "SKU-A")));
+        stubPersonResolvable();
+
+        ExternalImportBatchDto dto = service.getBatch(77L);
+
+        assertEquals(2, dto.rowsMapped());
+        assertEquals(1, dto.rowsUnmapped());
+        assertEquals(1, dto.unmappedProducts().size());
+        assertEquals("P200", dto.unmappedProducts().get(0).externalKey());
+        assertTrue(dto.unresolvedPersons().isEmpty());
+    }
+
+    @Test
+    void getBatchRefreshesMappingCountsAfterAllBind() {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        ExternalImportBatch batch = parsedBatch();
+        when(batchMapper.selectById(77L)).thenReturn(batch);
+        when(productMapper.selectList(any()))
+                .thenReturn(List.of(existingProduct(11L, "P100"), existingProduct(12L, "P200")));
+        when(mappingMapper.selectList(any()))
+                .thenReturn(List.of(mapping(11L, "SKU-A"), mapping(12L, "SKU-B")));
+        stubPersonResolvable();
+
+        ExternalImportBatchDto dto = service.getBatch(77L);
+
+        assertEquals(3, dto.rowsMapped());
+        assertEquals(0, dto.rowsUnmapped());
+        assertTrue(dto.unmappedProducts().isEmpty());
+    }
+
+    @Test
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    void listBatchesRefreshesParsedBatchMappingState() {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        ExternalImportBatch batch = parsedBatch();
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<ExternalImportBatch> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 50);
+        page.setRecords(List.of(batch));
+        page.setTotal(1);
+        when(batchMapper.selectPage(any(), any())).thenReturn(page);
+        when(productMapper.selectList(any()))
+                .thenReturn(List.of(existingProduct(11L, "P100"), existingProduct(12L, "P200")));
+        when(mappingMapper.selectList(any()))
+                .thenReturn(List.of(mapping(11L, "SKU-A"), mapping(12L, "SKU-B")));
+        stubPersonResolvable();
+
+        var result = service.listBatches(null, null, 0, 50);
+
+        assertEquals(1, result.items().size());
+        assertEquals(3, result.items().get(0).rowsMapped());
+        assertEquals(0, result.items().get(0).rowsUnmapped());
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────────────────
 
     private ExternalImportBatch parsedBatch() {
