@@ -53,7 +53,7 @@ const entry = (name, kb) => ({ name, kb });
   const routes = Array.from({ length: 20 }, (_, i) => entry(`Route${i}-a.js`, 149.9));
   const { violations } = evaluateBundles([entry('ui-vendor-a.js', 1200), ...routes], BUDGETS);
   assert(
-    violations.some((v) => v.startsWith('total JS') && v.includes('> 3560KB')),
+    violations.some((v) => v.startsWith('total JS') && v.includes('> 3580KB')),
     `总量超限应判红：${violations.join('|')}`
   );
   assert(
