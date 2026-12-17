@@ -242,3 +242,6 @@ services/trade-service/src/main/resources/static/admin/runtime-config.json
 # Tool-generated local dirs (agent workspaces, run artifacts)
 .dumate/
 runs/
+
+# 任务临时素材/审查产物(勿入库)
+.qoder-input-images/
