@@ -24,6 +24,7 @@ import java.util.Map;
  * @param uploadedByName    上传人
  * @param uploadedAt        上传时间
  * @param committedAt       确认时间
+ * @param errors            本次解析跳过的失败行说明（仅预览响应返回；混合有效行时不再静默丢弃）
  */
 public record ExternalImportBatchDto(
         Long batchId,
@@ -42,5 +43,6 @@ public record ExternalImportBatchDto(
         Map<String, Object> commitSummary,
         String uploadedByName,
         Instant uploadedAt,
-        Instant committedAt) {
+        Instant committedAt,
+        List<String> errors) {
 }

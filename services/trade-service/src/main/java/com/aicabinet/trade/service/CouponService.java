@@ -1223,7 +1223,8 @@ public class CouponService {
                 com.aicabinet.common.constants.CouponScopeType.normalize(d.getScopeType()),
                 d.getScopeMerchantId(),
                 d.getScopeDeviceIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeDeviceIds()),
-                d.getScopeManagerIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeManagerIds()));
+                d.getScopeManagerIds() == null ? java.util.List.of()
+                        : java.util.Arrays.stream(d.getScopeManagerIds()).map(String::valueOf).toList());
     }
 
     private Map<Long, CouponDefinition> loadDefinitionsByIds(Collection<Long> defIds) {

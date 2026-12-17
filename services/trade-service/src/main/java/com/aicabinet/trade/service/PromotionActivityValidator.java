@@ -169,7 +169,8 @@ public class PromotionActivityValidator {
 
     /** 读取 ruleConfig.lineManagerIds；非整数/非正数直接 400，不能静默丢成空集合。 */
     public java.util.List<Long> managerIds(PromotionActivity a) {
-        JsonNode arr = rule(a).get("lineManagerIds");
+        JsonNode root = rule(a);
+        JsonNode arr = root == null ? null : root.get("lineManagerIds");
         if (arr == null || !arr.isArray()) {
             return java.util.List.of();
         }

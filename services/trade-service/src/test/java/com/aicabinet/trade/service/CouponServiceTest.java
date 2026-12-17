@@ -1001,7 +1001,7 @@ class CouponServiceTest {
         var result = couponService.createDefinition(9001L, req);
 
         assertEquals("LINE_MANAGER", result.scopeType());
-        assertEquals(List.of(11L), result.scopeManagerIds());
+        assertEquals(List.of("11"), result.scopeManagerIds());
         verify(lineScopeService).validateAndNormalize(List.of(11L, 11L));
     }
 }

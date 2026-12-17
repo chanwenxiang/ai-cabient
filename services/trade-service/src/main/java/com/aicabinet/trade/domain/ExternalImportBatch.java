@@ -1,6 +1,8 @@
 package com.aicabinet.trade.domain;
 
+import com.aicabinet.trade.config.JsonStringTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -32,15 +34,19 @@ public class ExternalImportBatch {
     private int rowsMapped;
     private int rowsUnmapped;
     /** JSONB：未映射外部商品清单 [{externalKey, externalName, timesSeen}] */
+    @TableField(typeHandler = JsonStringTypeHandler.class)
     private String unmappedProducts;
     /** JSONB：无法归仓人员 ["张三", ...] */
+    @TableField(typeHandler = JsonStringTypeHandler.class)
     private String unresolvedPersons;
     /** JSONB：统一 9 列解析行 [{person,extKey,extName,qty,unitPriceCents,happenedAt,srcLine}] */
+    @TableField(typeHandler = JsonStringTypeHandler.class)
     private String parsedRows;
     private Long uploadedBy;
     private Instant uploadedAt;
     private Instant committedAt;
     /** JSONB：{flows, qtyTotal, warehouses} */
+    @TableField(typeHandler = JsonStringTypeHandler.class)
     private String commitSummary;
 
     public Long getBatchId() { return batchId; }

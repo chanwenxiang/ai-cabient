@@ -258,7 +258,8 @@ public class PromotionService {
                 a.getStatus(), a.getStartTime(), a.getEndTime(),
                 a.getBudgetCents(), a.getUsedCents(), a.getUserLimit(),
                 a.getDeviceScope(), a.getRuleConfig(), a.getDescription(),
-                a.getReduceCents(), a.getDiscountBps(), a.getFixedPriceCents());
+                a.getReduceCents(), a.getDiscountBps(), a.getFixedPriceCents(),
+                validator.managerIds(a).stream().map(String::valueOf).toList());
     }
     /**
      * MA-085：活动类型必填入库前先归一大写。判定侧多处用 equalsIgnoreCase 看着没事，

@@ -594,6 +594,8 @@ import {
 } from '@/utils/promotion-placement';
 
 type PromotionRow = OpenApiPromotionActivityDto & {
+  /** CB-106：后端按字符串返回线长 ID，避免 19 位雪花 ID 在 JSON.parse 丢精度 */
+  lineManagerIds?: string[];
   reduceCents?: number | null;
   discountBps?: number | null;
   fixedPriceCents?: number | null;
@@ -612,7 +614,7 @@ interface MerchantOption {
 }
 
 interface LineManagerOption {
-  managerId: number;
+  managerId: string;
   managerName?: string;
   orgName?: string;
   status?: string;
@@ -712,7 +714,7 @@ const emptyForm = () => ({
   deviceScope: 'ALL',
   deviceIds: [] as string[],
   merchantIds: [] as string[],
-  lineManagerIds: [] as number[],
+  lineManagerIds: [] as string[],
   skuIds: [] as string[],
   reduceYuan: 1,
   discountZhe: 8.5,
@@ -739,7 +741,7 @@ const CSV_HEADERS = [
 interface RuleConfigShape {
   deviceIds: string[];
   merchantIds: string[];
-  lineManagerIds: number[];
+  lineManagerIds: string[];
   skuIds: string[];
   totalOrderLimit: number;
 }
@@ -760,9 +762,9 @@ function parseRuleConfig(ruleConfig?: string | Record<string, unknown> | null): 
         : ruleConfig;
     const list = (v: unknown): string[] =>
       Array.isArray(v) ? v.map(String).filter((x) => x.trim() !== '') : [];
-    const idList = (v: unknown): number[] =>
+    const idList = (v: unknown): string[] =>
       Array.isArray(v)
-        ? v.map((x) => Number(x)).filter((id) => Number.isInteger(id) && id > 0)
+        ? v.map((x) => String(x).trim()).filter((id) => /^[1-9]\d*$/.test(id))
         : [];
     const total = Number(obj.totalOrderLimit);
     return {
@@ -979,7 +981,7 @@ function openEdit(row: PromotionRow) {
         : 'ALL',
     deviceIds: rule.deviceIds,
     merchantIds: rule.merchantIds,
-    lineManagerIds: rule.lineManagerIds,
+    lineManagerIds: (row.lineManagerIds ?? rule.lineManagerIds).map(String),
     skuIds: rule.skuIds,
     reduceYuan: row.reduceCents ? centsToYuanNumber(row.reduceCents) : 1,
     discountZhe: row.discountBps ? discountBpsToZhe(row.discountBps) : 8.5,

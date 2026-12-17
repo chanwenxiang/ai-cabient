@@ -7,7 +7,7 @@ package com.aicabinet.common.dto;
  * 但没有线长管理/财务权限的运营也需要选择线长。
  */
 public record LineManagerOptionDto(
-        Long managerId,
+        String managerId,
         String managerName,
         String orgName,
         String status

@@ -397,4 +397,36 @@ class ExternalChannelImportServiceTest {
         m.setSkuId(skuId);
         return m;
     }
+
+    @Test
+    void previewReturnsSkippedRowErrorsAlongsideValidRows() throws Exception {
+        when(templateMapper.selectOne(any())).thenReturn(template());
+        when(productMapper.selectOne(any())).thenReturn(null);
+        when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
+        when(warehouseMapper.findActiveByManagerUserId(9L))
+                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        String content = """
+                商品ID,商品名称,补货数量,补货时间
+                P100,冰红茶,8,2026/9/2
+                P200,矿泉水,abc,2026/9/3
+                """;
+        byte[] bytes = content.getBytes(Charset.forName("GB18030"));
+
+        ExternalImportBatchDto dto = service.preview(1L, "test", "202609", "李进学", "mixed.csv", bytes);
+
+        assertEquals(1, dto.rowsTotal());
+        assertEquals(1, dto.errors().size());
+        assertTrue(dto.errors().get(0).contains("不是有效整数"), dto.errors().toString());
+    }
+
+    @Test
+    void batchJsonbStringFieldsUseJsonStringTypeHandler() throws Exception {
+        var handler = Class.forName("com.aicabinet.trade.config.JsonStringTypeHandler");
+        for (String field : List.of("unmappedProducts", "unresolvedPersons", "parsedRows", "commitSummary")) {
+            var f = ExternalImportBatch.class.getDeclaredField(field);
+            var ann = f.getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class);
+            assertEquals(handler, ann == null ? null : ann.typeHandler(),
+                    field + " 需声明 JSONB typeHandler，否则 PostgreSQL 报 jsonb vs character varying");
+        }
+    }
 }

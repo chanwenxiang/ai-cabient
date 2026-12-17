@@ -137,7 +137,7 @@ public class MarketingLineScopeService {
 
     private static LineManagerOptionDto toOption(LineManager manager) {
         return new LineManagerOptionDto(
-                manager.getManagerId(), manager.getManagerName(), manager.getOrgName(),
+                String.valueOf(manager.getManagerId()), manager.getManagerName(), manager.getOrgName(),
                 trim(manager.getStatus()).toUpperCase(Locale.ROOT));
     }
 

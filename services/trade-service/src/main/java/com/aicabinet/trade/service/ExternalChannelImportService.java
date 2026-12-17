@@ -162,7 +162,7 @@ public class ExternalChannelImportService {
         }
 
         batchMapper.insert(batch);
-        return toBatchDto(batch, template);
+        return toBatchDto(batch, template, parsed.errors());
     }
 
     /** 外部商品首见建档 / 再见累计；返回本次出现的外部商品键 → 未映射概要（已映射的键不出现）。 */
@@ -602,6 +602,11 @@ public class ExternalChannelImportService {
     }
 
     private ExternalImportBatchDto toBatchDto(ExternalImportBatch b, ExternalImportTemplate template) {
+        return toBatchDto(b, template, List.of());
+    }
+
+    private ExternalImportBatchDto toBatchDto(ExternalImportBatch b, ExternalImportTemplate template,
+                                              List<String> errors) {
         String channelName = template != null ? template.getChannelName() : b.getChannelCode();
         if (template == null) {
             ExternalImportTemplate t = templateMapper.selectOne(Wrappers.<ExternalImportTemplate>lambdaQuery()
@@ -619,7 +624,8 @@ public class ExternalChannelImportService {
         return new ExternalImportBatchDto(b.getBatchId(), b.getChannelCode(), channelName,
                 b.getPeriodLabel(), b.getFileName(), b.getPersonOverride(), b.getStatus(),
                 b.getRowsTotal(), b.getRowsMapped(), b.getRowsUnmapped(), unmapped, unresolved, rows,
-                summary, operatorName(b.getUploadedBy()), b.getUploadedAt(), b.getCommittedAt());
+                summary, operatorName(b.getUploadedBy()), b.getUploadedAt(), b.getCommittedAt(),
+                errors == null ? List.of() : errors);
     }
 
     private String operatorName(Long userId) {

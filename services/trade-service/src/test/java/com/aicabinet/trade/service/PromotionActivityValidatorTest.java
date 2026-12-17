@@ -212,4 +212,14 @@ class PromotionActivityValidatorTest {
         assertThrows(ResponseStatusException.class, () -> validator.validateForSave(activity(null)));
         assertThrows(ResponseStatusException.class, () -> validator.validateForSave(activity("   ")));
     }
+
+    @Test
+    void managerIds_handlesNullRuleConfigAndSnowflakeStringIds() {
+        PromotionActivity a = activity("SKU_REDUCE");
+        a.setRuleConfig(null);
+        org.junit.jupiter.api.Assertions.assertTrue(validator.managerIds(a).isEmpty());
+
+        a.setRuleConfig("{\"lineManagerIds\":[\"1796633000000000001\"]}");
+        assertEquals(java.util.List.of(1796633000000000001L), validator.managerIds(a));
+    }
 }

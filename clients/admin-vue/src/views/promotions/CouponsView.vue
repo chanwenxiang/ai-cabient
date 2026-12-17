@@ -543,8 +543,8 @@ const createForm = ref<{
   scopeMerchantId: string | null;
   /** DEVICE 范围时选中的柜机 ID 集合（空 = 不限制） */
   scopeDeviceIds: string[];
-  /** CB-106：LINE_MANAGER 范围时选中的线长 ID 集合 */
-  scopeManagerIds: number[];
+  /** CB-106：LINE_MANAGER 范围时选中的线长 ID 集合（字符串保存，避免 19 位雪花 ID 丢精度） */
+  scopeManagerIds: string[];
 }>({
   couponName: '',
   couponType: 'AMOUNT_OFF',
@@ -573,7 +573,7 @@ const SCOPE_TYPE_OPTIONS = [
 ] as const;
 
 interface LineManagerOption {
-  managerId: number;
+  managerId: string;
   managerName?: string;
   orgName?: string;
   status?: string;
@@ -650,7 +650,7 @@ function parseScopeFromCsv(row: Record<string, string>): {
   scopeType: string;
   scopeMerchantId: string | null;
   scopeDeviceIds: string[];
-  scopeManagerIds: number[];
+  scopeManagerIds: string[];
 } | null {
   const raw = (row['可用范围'] || '').trim();
   const merchantId = (row['适用商户'] || '').trim();
@@ -658,11 +658,10 @@ function parseScopeFromCsv(row: Record<string, string>): {
     .split(/[;；,，]/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const managerTokens = (row['适用线长'] || '')
+  const managerIds = (row['适用线长'] || '')
     .split(/[;；,，]/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const managerIds = managerTokens.map(Number);
   if (!raw) {
     return { scopeType: 'ALL', scopeMerchantId: null, scopeDeviceIds: [], scopeManagerIds: [] };
   }
@@ -670,7 +669,7 @@ function parseScopeFromCsv(row: Record<string, string>): {
   if (!code) return null;
   if (code === 'MERCHANT' && !merchantId) return null;
   if (code === 'LINE_MANAGER') {
-    if (!managerIds.length || managerIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+    if (!managerIds.length || managerIds.some((id) => !/^[1-9]\d*$/.test(id))) {
       return null;
     }
   }
@@ -842,7 +841,7 @@ function openEdit(row: OpenApiCouponDefinitionDto) {
     scopeType: (row.scopeType as 'ALL' | 'DEVICE' | 'MERCHANT' | 'LINE_MANAGER') || 'ALL',
     scopeMerchantId: row.scopeMerchantId ?? null,
     scopeDeviceIds: row.scopeDeviceIds ?? [],
-    scopeManagerIds: (row.scopeManagerIds || []).map(Number)
+    scopeManagerIds: (row.scopeManagerIds || []).map(String)
   };
   void loadActivityOptions();
   void loadLineManagers();
