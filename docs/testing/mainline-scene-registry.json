@@ -1407,14 +1407,16 @@
       "title": "分账与钱包",
       "section": "B4 分账与钱包",
       "workflow": "W3+W4",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
         "output/testing/2026-12-17-W2-B4/B4-evidence.json",
-        "output/testing/2026-12-17-W2-B4/b4-db-evidence.txt"
+        "output/testing/2026-12-17-W2-B4/b4-db-evidence.txt",
+        "output/testing/2026-12-17-W2-B4/b4-test-summary.txt",
+        "output/testing/2026-12-17-W2-B4/b4-state-machine-tests.log"
       ],
-      "crossEnd": "生产只读核验（部署 3188b9d8）：①费率 0：3 笔 LEDGER_ONLY 分账 gross=850/platform=0/merchant=850，全额归商户；2 笔退款 VOIDED 账本冲正净额=0。②分账金额公式：全表 16 条 split 满足 platform=floor(gross*rate_bps/10000)、merchant=gross-platform（不匹配=0）；rate=60 5 笔 gross=410 均退款 VOIDED；rate=1000 2 笔 LEDGER_ONLY gross=600/plat=60/merch=540、4 笔 VOIDED gross=1200/plat=120/merch=1080。③账本对平：5 笔 LEDGER_ONLY 的 SPLIT 净额=merchant（mismatch=0），11 笔 VOIDED 的 SPLIT_CREDIT+SPLIT_REVERSE 净额=0（mismatch=0）。④钱包恒等式：MERCHANT/203734920585 余额 1190=可用账本净额 1190（排除 WITHDRAW_FREEZE/WITHDRAW_RELEASE 冻结轨迹），balance_after/frozen_after 连续性异常=0；LINE 三账户余额 0、无流水；STAFF 域无账户/无流水（0=0）。",
+      "crossEnd": "生产只读核验（部署 3188b9d8）：①费率 0：3 笔 LEDGER_ONLY 分账 gross=850/platform=0/merchant=850，全额归商户；2 笔退款 VOIDED 账本冲正净额=0。②分账金额公式：全表 16 条 split 满足 platform=floor(gross*rate_bps/10000)、merchant=gross-platform（不匹配=0）；rate=60 5 笔 gross=410 均退款 VOIDED；rate=1000 2 笔 LEDGER_ONLY gross=600/plat=60/merch=540、4 笔 VOIDED gross=1200/plat=120/merch=1080。③账本对平：5 笔 LEDGER_ONLY 的 SPLIT 净额=merchant（mismatch=0），11 笔 VOIDED 的 SPLIT_CREDIT+SPLIT_REVERSE 净额=0（mismatch=0）。④钱包恒等式：MERCHANT/203734920585 余额 1190=可用账本净额 1190（排除 WITHDRAW_FREEZE/WITHDRAW_RELEASE 冻结轨迹），balance_after/frozen_after 连续性异常=0；LINE 三账户余额 0、无流水；STAFF 域无账户/无流水（0=0）。 ⑤微信分账状态机（替代验证）：生产按合规配置保持分账/Mock 关闭，仓库自动化测试 7 类 60 项全绿（failures=0/errors=0/skipped=0）：RevenueSplitServiceTest 36（ACCRUED 自动提交、LEDGER_ONLY、退款 VOIDED/冲正、改单重算、提交后调整）、WeChatProfitSharingPersistClearReasonTest 5（mock refresh 终态保护/清失败原因）、ReceiverCapTest 6（30% 接收方上限与运行时调参）、ZeroRateTest 3、RetryIsolationTest 1、ReturnRetryQueryFirstTest 4、ReturnLegConservationTest 5。",
       "issueRef": null,
-      "reason": "可测的费率0/费率>0账本入账、分账金额公式、退款冲正、三域钱包守恒均通过；但生产微信分账未启用（profit-sharing-retry=分账未启用，isApiReady=false，费率>0 也走 LEDGER_ONLY），无法验证微信分账状态机（提交/回调/重试/回退），需启用分账或模拟器后补测。另观察：历史测试单 1796634215705732756253 paid_amount_cents=0 而 MANUAL 补扣实收 300、分账 300/30/270 与实收一致，建议后续单独核对字段漂移。"
+      "reason": "阻塞已解除：生产配置禁止启用分账 Mock（prod 合规），改为生产账本/钱包/冲正数据 + 自动化分账状态机测试 60 项全绿共同闭环；历史测试单 paid_amount_cents=0 的造数漂移仅作观察项，分账 300/30/270 与实际补扣 300 一致。"
     },
     {
       "id": "B5",
@@ -1432,11 +1434,16 @@
       "title": "提现",
       "section": "B6 提现",
       "workflow": "W3+W4",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B6/B6-evidence.json",
+        "output/testing/2026-12-17-W2-B6/b6-db-evidence.txt",
+        "output/testing/2026-12-17-W2-B6/b6-test-summary.txt",
+        "output/testing/2026-12-17-W2-B6/b6-state-machine-tests.log"
+      ],
+      "crossEnd": "生产历史闭环 + 自动化测试通过（部署 3188b9d8）：①申请→审核→打款：request 2/3 低于阈值自动 APPROVED，WECHAT 打款成功带 payout_ref 回执并落 WITHDRAW_PAID（各 100 分）；request 1 渠道 403 NO_AUTH 失败后 WITHDRAW_FREEZE -10 + WITHDRAW_RELEASE +10 余额不变；request 6 驳回 RELEASE +1000；request 7 支付宝 ORDER_NOT_EXIST 取消解冻 +100；7 条请求 idem_key MW0000000001~7 重复=0，钱包账户余额 1190=可用账本净额 1190、frozen=0。②CANCELING 非终态：MerchantWithdrawNotifyStateTest.cancelingStaysPayingAndKeepsFrozen 等 6 项通过，CANCELING 保持 PAYING 且不释放冻结；重复回调幂等。③PAYING 超时：WithdrawPayoutPolicyTest.onlyMockChannelMayAutoFailOnPayingTimeout 等 3 项通过，真实渠道超时不自动解冻、mock 路径才可自动失败释放；生产 withdraw-paying-timeout/withdraw-funding-retry 任务均 SUCCESS（0 单待处理）。④幂等与防重：MerchantWithdrawConcurrencyTest 11、MerchantWithdrawFundingRetryTest 14、WalletWithdrawFreezeIdempotencyTest 10、WithdrawFeePolicyTest 7 共 51 项全绿（failures=0/errors=0/skipped=0），覆盖重复 release、CAS 竞争、备付不足重试后重新冻结/耗尽落 FAILED 释放等。",
       "issueRef": null,
-      "reason": null
+      "reason": "无阻塞问题；生产历史提现全链路与 51 项提现状态机/幂等自动化测试共同通过。"
     },
     {
       "id": "B7",
