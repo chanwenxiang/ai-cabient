@@ -1549,11 +1549,14 @@
         "output/testing/2026-12-17-W2-B15/B15-line-scope-config-runtime.json",
         "output/testing/2026-12-17-W2-B15/B15-05-admin-coupon-line-manager-selected.png",
         "output/testing/2026-12-17-W2-B15/B15-06-admin-coupon-line-manager-save-result.png",
-        "output/testing/2026-12-17-W2-B15/b15-db-facts.txt"
+        "output/testing/2026-12-17-W2-B15/b15-db-facts.txt",
+        "output/testing/2026-12-17-W2-B15/B15-concurrency-evidence.json",
+        "output/testing/2026-12-17-W2-B15/B15-concurrency-raw.json",
+        "output/testing/2026-12-17-W2-B15/b15-concurrency-db-facts.txt"
       ],
-      "crossEnd": "API 级 CB-106 配置+运行时通过：选项精简字段 managerId/managerName/orgName/status；券/活动 LINE_MANAGER 空集合、非法 ID、非正 ID、非 SKU 类型均 400；创建 LINE_MANAGER 成功、切 MERCHANT/ALL 清旧字段、回切回显正确；活动上线后消费端 GET /api/v2/devices/EG858564255060/products 对 sku 100009 显示 activityPriceCents=80/activityId，停用线长（DISABLED）或解绑柜机后立即变 null（选项标 DISABLED、保存券/活动 400），恢复 ACTIVE 与重新绑定后立即恢复 80，设备归属 merchant=203734920585 未变；已还原线长 ACTIVE、绑定 ACTIVE、测试券/活动停用。但后台 UI 必测路径失败（MA-657）：新建优惠券选择线长后提交 scopeManagerIds:[1796633000000000000]（19 位雪花 ID 经 JSON.parse 丢精度）→ 400「所选线长不存在或已停用：1796633000000000000」，PromotionsView 同型。",
+      "crossEnd": "API 级 CB-106 配置+运行时通过：选项精简字段 managerId/managerName/orgName/status；券/活动 LINE_MANAGER 空集合、非法 ID、非正 ID、非 SKU 类型均 400；创建 LINE_MANAGER 成功、切 MERCHANT/ALL 清旧字段、回切回显正确；活动上线后消费端 GET /api/v2/devices/EG858564255060/products 对 sku 100009 显示 activityPriceCents=80/activityId，停用线长（DISABLED）或解绑柜机后立即变 null（选项标 DISABLED、保存券/活动 400），恢复 ACTIVE 与重新绑定后立即恢复 80，设备归属 merchant=203734920585 未变；已还原线长 ACTIVE、绑定 ACTIVE、测试券/活动停用。但后台 UI 必测路径失败（MA-657）：新建优惠券选择线长后提交 scopeManagerIds:[1796633000000000000]（19 位雪花 ID 经 JSON.parse 丢精度）→ 400「所选线长不存在或已停用：1796633000000000000」，PromotionsView 同型。；并发补测（2026-12-17）：①券并发领取/发放上限：后台 API 新建 TEST-2026-12-B15-并发券（couponDefId=11，maxIssueCount=2），8 路并发 POST /api/v2/coupons/issue → 2 成功 200、6 失败 409「优惠券已发完」，无 500；详情 issuedCount=2；DB user_coupon def=11 计 2 行（user1/user11），上限未击穿；测后券定义置 INACTIVE。②积分兑换并发：新建 TEST-2026-12-B15-积分券（def=12）+ 兑换项 itemId=4（pointsCost=5，stockTotal=10，ACTIVE），消费端 member/points 初始 available=8；5 路并发 POST /api/v2/member/redeem → 1 成功、4 失败 409「积分不足」，无 500/负积分；积分账户 8→3、usedPoints 14→19、redeemedCount=1、user_coupon def=12 计 1 行、积分流水 USE/REDEEM -5 落库；测后兑换项与券定义均置 INACTIVE。仍受 MA-657 阻断：后台 UI 配置线长 ID 丢精度无法保存；叠加互斥（会员价与活动价取优、禁券活动不叠券）/退款券回退/带券订单核销需真机开门下单后补测。",
       "issueRef": "MA-657",
-      "reason": "后台配置必测项被 MA-657 阻断（UI 无法提交真实线长 ID）；另券并发领取上限/叠加互斥/退款回退/积分并发与带券订单链路待 MA-657 修复后结合真机开门下单补测；本次测试数据清理：线长/绑定/商品活动价已还原，残留 2 条 TEST 前缀 INACTIVE 券定义、2 条 STOPPED 活动、2 个 TEST banner 素材及展示位（无删除接口）"
+      "reason": "后台配置必测项仍被 MA-657 阻断（UI 无法提交真实线长 ID）。已补测通过：API 级 CB-106 线长范围/活动价/停用隐藏与恢复；券并发发放上限（maxIssueCount=2 8 并发仅 2 成功无击穿/无 500）；积分兑换并发（available=8 5 并发仅 1 成功，无负积分/无 500）。待补：叠加互斥与退款券回退需真机开门带券订单。测试数据残留：2 条旧 TEST INACTIVE 券定义、2 条 STOPPED 活动、2 个 TEST banner 素材及展示位；本轮新增 TEST-2026-12-B15-并发券(def11)/积分券(def12) 均 INACTIVE、user_coupon 3 行（id2/3/4 UNUSED）、兑换项 itemId=4 INACTIVE、会员1积分 8→3（凭测消耗 5 分，无后台调分接口）。"
     },
     {
       "id": "B16",
@@ -1624,14 +1627,18 @@
       "title": "效期预警与自动停售",
       "section": "B21 效期预警与自动停售",
       "workflow": "W2+W4",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
-        "output/testing/2026-12-17-W2-BLOCKED/w2-blocked-probe-api.json",
-        "output/testing/2026-12-17-W2-BLOCKED/w2-db-facts.txt"
+        "output/testing/2026-12-17-W2-B21/B21-expiry-alert-evidence.json",
+        "output/testing/2026-12-17-W2-B21/B21-api-raw.json",
+        "output/testing/2026-12-17-W2-B21/B21-auto-writeoff-probe.json",
+        "output/testing/2026-12-17-W2-B21/B21-01-admin-expiry-alert-open.png",
+        "output/testing/2026-12-17-W2-B21/b21-db-facts.txt",
+        "output/testing/2026-12-17-W2-B21/b21-db-facts-final.txt"
       ],
-      "crossEnd": "",
+      "crossEnd": "经后台 API 造数：新建 TEST SKU 100013（shelfLifeDays=5/nearExpiryDays=7/block=0，场景 OFFICE 限额 20）+ 新建入库态测试柜 EG166616960900（INBOUND/无商户/TEST 名称）；PUT /devices/EG166616960900/sku-inventory 上架 3 件生成批次 LA00C1A91E037（batch=B-ADMIN-2026-12-22，expiry=2026-12-22，lot.status=NEAR_EXPIRY）。手动触发 POST /api/v2/ops/admin/scheduled-tasks/expiry-alert/run → 返回「临期/过期预警 1 条」；GET /api/v2/ops/admin/expiry/alerts?deviceId=EG166616960900 返回 1 条 OPEN 下架任务（taskId=1，reason=NEAR_EXPIRY，quantity=3），重复触发不重复建单（仍 1 条），POST /expiry/alerts/ensure 同批次幂等返回同一 taskId；后台 /admin/replenishment?tab=expiry&deviceId=EG166616960900 页面显示该临期下架告警（B21-01 截图，接口 200）。处理留痕：POST /expiry/alerts/1/create-replenishment {lineType:PULL_OFF, assigneeUserId:100000008} → 生成 PLANNED 路线 1114 + PENDING 任务 1114，pull_off_task.status=RESOLVED 且 resolved_at 落库，列表 OPEN 数归零；复跑 scan 仍为在库临期批次时再次生成 taskId=2（同批次仍 NEAR_EXPIRY 且库存未清时复报），再次转补货路线 1115 并 RESOLVED。DB 核对：device_sku_inventory(EG166616960900,100013)=3，device_sku_lot LA00C1A91E037 qty=3 status=NEAR_EXPIRY expiry=2026-12-22，pull_off_task 1/2 均 RESOLVED。N-001 过期自动报废半项：scheduled_task 已注册 expiry-auto-writeoff（默认 enabled=false，registryBound=true）；临时启用→手动执行→返回「过期自动报废 0 批，跳过 0 批，失败 0 批；超期下架告警 0 条，无批次效期提示 0 项」（耗时 7ms）→已恢复 enabled=false；当前库内过期 BLOCKED 有库存批次候选数=0，且补货/盘点接口校验拒绝过期日期，无法经业务 API 造出「昨日已过期」批次，故自动报废实际扣减/过账未实测（按能力态记 N/A：有 handler 但无过期数据；默认停用）。",
       "issueRef": null,
-      "reason": "缺近效期测试批次：全库仅 1 个在库批次 L5308A3333C7A（sku=100009 qty=2 expiry=2027-06-01），远未进入近效期窗口，无法触发 expiryAlertJob 生成预警/展示/处理留痕（GET /api/v2/ops/admin/warehouse/expiry-alerts 返回 200，当前无预警数据）；且按计划半项口径「效期批次自动停售/报废过账」无对应 handler（仅预警 expiryAlertJob，devicePresenceOfflineJob 是离线停售），该半项记 N/A+原因，待持续补近效期批次造数后纳入复测"
+      "reason": "近效期预警生成/展示/幂等/处理留痕已实测通过；自动报废 handler（N-001）存在但默认停用且业务 API 无法造过期批次（候选数 0），实际报废扣账半项记 N/A。残留 TEST 数据：SKU 100013（已置 INACTIVE）、INBOUND 测试柜 EG166616960900（存量 3 件、lot NEAR_EXPIRY 未清）、补货路线/任务 1114、1115（PENDING，assignee=100000008）；无生产商户/订单/资金影响"
     },
     {
       "id": "B22",
