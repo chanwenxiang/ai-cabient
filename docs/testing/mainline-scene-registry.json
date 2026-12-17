@@ -1621,11 +1621,17 @@
       "title": "批量导入",
       "section": "B22 批量导入",
       "workflow": "W2+W4",
-      "status": "UNPROCESSED",
-      "evidence": [],
+      "status": "FAIL",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B22/B22-external-import-evidence.json",
+        "output/testing/2026-12-17-W2-B22/b22-external-import-api.json",
+        "output/testing/2026-12-17-W2-B22/b22-server-log-trace.txt",
+        "output/testing/2026-12-17-W2-B22/b22-db-before.txt",
+        "output/testing/2026-12-17-W2-B22/b22-db-after.txt"
+      ],
       "crossEnd": "",
-      "issueRef": null,
-      "reason": null
+      "issueRef": "MA-656",
+      "reason": "实测阻断：GET templates 返回 7 模板，缺 personOverride/未知渠道/非法账期/错误表头/空文件/全失败行 均正确 400；但 POST /api/v2/ops/admin/external-import/preview 对有效 jianyi xlsx（3 行 2 商品）及混合文件均 500，服务端日志 BadSqlGrammarException: column \"unmapped_products\" is of type jsonb but expression is of type character varying（ExternalImportBatch 4 个 JSONB String 字段缺 JsonStringTypeHandler，见 MA-656）⇒ 映射/提交/幂等/聚合/删除链路均无法执行；事务回滚干净（batches/products/mappings/flows 前后均 0 行，SKU 抽查价/单位/条码/图片不变）。另发现 preview 仅 rows 为空才返回 parsed.errors()，混合失败行会被静默丢弃（待修复后复测）。"
     },
     {
       "id": "B23",
