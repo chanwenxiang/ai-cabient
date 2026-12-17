@@ -1361,11 +1361,21 @@
       "title": "补货循环",
       "section": "B1 补货循环",
       "workflow": "W1+W3",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B1/B1-evidence.json",
+        "output/testing/2026-12-17-W2-B1/b1-test-summary.txt",
+        "output/testing/2026-12-17-W2-B1/B1-main-flow.json",
+        "output/testing/2026-12-17-W2-B1/B1-stock-receive.json",
+        "output/testing/2026-12-17-W2-B1/b1-db-after.txt",
+        "output/testing/2026-12-17-W2-B1/b1-db-after2.txt",
+        "output/testing/2026-12-17-W2-B1/b1-db-after3.txt",
+        "output/testing/2026-12-17-W2-B1/b1-db-isolate.txt",
+        "output/testing/2026-12-17-W2-B1/B1-isolation-api.json"
+      ],
+      "crossEnd": "生产 API+DB 核验通过（部署 3188b9d8，设备 EG858564255060/分仓 114954265543）：①备货单：prep-preview 建议 100012=7/100009=4 → generate 得到备货单 17 DRAFT，重复 generate 幂等同 17 且 taskId/outboundId=null；PUT 全量明细依次验证移除 100012 → 加回 100012(confirm1) → 最终仅留 100009 confirm4；非法 SKU 999999 400；锁前仓库仍 4、柜内 100009=1。lock → LOCKED taskId=1145 outboundId=1140（outbound DRAFT，line10 sku100009 batch=B1-TEST-20261217 qty=4），重复 lock 幂等同 task/outbound；锁定后改量 409。②到柜实收：check-in(22.556793,114.105426) 200 IN_PROGRESS distance=0；首次 open-door 409「设备离线，暂不可开门」（真机断电 OFFLINE 非缺陷），用户开机恢复 ONLINE 后 open-door 200（session 1797499589952113648303，doorOpened=true，state SHOPPING），headroom 100009=4/100012=7；提交实收 3 → line25 RESTOCK qty=3，上传凭证 fileId=14，complete 200 COMPLETED（重复 complete 幂等），备货单 17 COMPLETED，会话 COMPLETED。③出库/remainder：outbound 1140 DRAFT→SHIPPED，handover=PARTIAL，line10 quantity=4 remainder_qty=1 picked=true handover=PARTIAL，任务行 line25 applied=true；自提自送无在途段，未结在途行=0。④账实恒等式：采购收货 PO7 入库 4（仓库 0→4，warehouse_movement #11 PURCHASE_RECEIVE +4）后出库扣减 4（4→0，#12 OUTBOUND_SHIP -4 ref=WAREHOUSE_OUTBOUND:1140）；柜内 100009 1→4（+3，inventory_movement #49 RESTOCK +3 ref=REPLENISH:1145，新批次 lot L65F00000D3E6 qty=3），remainder=1 ⇒ 仓库减少 4 = 柜内增加 3 + remainder 1 ✓。⑤撤销/异常：COMPLETED 备货单 17 cancel 409；DRAFT 备货单 18 cancel→CANCELLED 且重复 cancel 幂等；备货单 19 lock→task1146/route1146（仓库无库存 outboundId=null，seed lines 100012x7、100009x1）→cancel→备货单/任务/路线均 CANCELLED，重复 cancel 幂等。⑥效率由真实补货单计算：my-efficiency todayAssigned=1/todayCompleted=1/completionRatePercent=100；staff-report user100000007 totalTasks=4/completedTasks=4/completionRate=1/avgDurationMinutes=3.25；tally-records line25 task1145 RESTOCK qty=3 applied=true。⑦隔离：新增 task/route/outbound 均只挂 EG858564255060；route1145（task1145/line25/outbound1140）与 route1146（task1146/line26,27）互不串；他柜 EG166616960900 的 2 条 PENDING 任务未受影响；商户 token 访问他柜任务 1114 行 403。局限：当前仅 1 条激活 line_route（1:TEST-2026-12-深圳线→EG858564255060），双线路 A/B 待第二线路造数后补测。",
       "issueRef": null,
-      "reason": null
+      "reason": "B1 主流程四步及「仓库减少 = 柜内增加 + remainder_qty」恒等式全部通过；真机开门在用户开机设备恢复 ONLINE 后完成。残留：账面 device_sku_inventory EG858564255060/100009 由 1→4（本次 API 实收 +3 未物理放入 3 瓶，如需回正可安排盘点或业务消耗）；采购单 7 RECEIVED、仓库 B1-TEST-20261217 批次库存 0（+4/-4 有流水）、出库 1140 SHIPPED/PARTIAL remainder1；备货单 17 COMPLETED、18/19 CANCELLED，任务 1145 COMPLETED、1146 CANCELLED。限制：双线路 A/B 场景因当前仅 1 条激活 test line_route 未覆盖。"
     },
     {
       "id": "B2",
