@@ -1577,9 +1577,15 @@
       "title": "空单 / 0 元单",
       "section": "B18 空单 / 0 元单",
       "workflow": "W2+W4",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B18/B18-01-consumer-zero-order-detail.png",
+        "output/testing/2026-12-17-W2-B18/B18-02-merchant-zero-order-detail.png",
+        "output/testing/2026-12-17-W2-B18/B18-03-admin-zero-order-detail.png",
+        "output/testing/2026-12-17-W2-B18/B18-zero-order-evidence.json",
+        "output/testing/2026-12-17-W2-B18/b18-db-facts.txt"
+      ],
+      "crossEnd": "0 元单 1796781942379234827065（会话 1796781879705925616658 COMPLETED）：后台/商户/消费端订单详情均 HTTP200 totalAmountCents=0、lineCount=0、lines=[]、三类折扣均 0；消费端截图显示「本次未识别到取走商品 ¥0.00」，商户端显示「无商品明细」，后台详情显示 ¥0.00（B18-01~03）。DB 全量核对 11 笔 0 元单：订单行=0、分账=0、支付流水=0、券折扣非0=0；11 个 0 元单会话 consumer_preauth_hold 全部 RELEASED（user1/user20 frozen=0，不悬挂；session.preauth_status 历史快照残留 FROZEN 但非权威）；26 个无订单会话（COMPLETED=17、FAILED=9）未生成 0 元单；低置信/识别异常路径（如会话 1796627258989356053010、1796626864689211132726）无 cabinet_order 记录而生成 dispute_ticket（CLOSED/RESOLVED「未识别到商品，需人工审核」），与 0 件 0 元单路径明确区分。",
       "issueRef": null,
       "reason": null
     },
