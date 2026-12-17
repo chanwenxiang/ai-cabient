@@ -1613,14 +1613,16 @@
       "title": "负库存保护",
       "section": "B20 负库存保护",
       "workflow": "W2+W4",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
-        "output/testing/2026-12-17-W2-BLOCKED/w2-blocked-probe-api.json",
-        "output/testing/2026-12-17-W2-BLOCKED/w2-db-facts.txt"
+        "output/testing/2026-12-17-W2-B20/B20-concurrency-evidence.json",
+        "output/testing/2026-12-17-W2-B20/B20-concurrency-raw.json",
+        "output/testing/2026-12-17-W2-B20/b20-concurrency-db-facts.txt",
+        "output/testing/2026-12-17-W2-B20/B20-01-admin-test-device-inventory.png"
       ],
-      "crossEnd": "",
+      "crossEnd": "独立测试柜造数（不碰真机库存）：复用 B21 新建的 INBOUND 测试柜 EG166616960900 + TEST SKU 100013（后台 /admin/devices/EG166616960900 可见，见 B20-01 截图）。负向守卫：PUT /api/v2/ops/admin/devices/EG858564255060/sku-inventory {skuId:100009,quantity:-1} → 400（已在上一轮记录）。并发①超卖：库存复位 6，3 路并发 POST /api/v2/ops/admin/inventory/write-off（各 4 件，走批次 FEFO 扣减原语）→ 1 成功 200 + 2 失败 409「lot inventory insufficient for sku=100013 need=4」，无 500；GET /inventory 剩余 2 与账本一致，未出现负库存/超卖。并发②三路并发：库存复位 5 后同时发起 扣减(报损 2 件 FEFO)/补货上架(PUT device sku-inventory 目标 8)/盘点过账(POST /inventory/stocktake counted=6，带 expectedVersion=3) → 扣减成功、补货成功、盘点 409「他人已修改，请刷新」；最终库存 6（8-2 原子落账，顺序无关守恒），version=5。DB 核对：device_sku_lot LA00C1A91E037 数量合计=库存汇总=0（清理后 DEPLETED），inventory_movement 流水逐笔可对账（RESTOCK +3×4、WRITE_OFF -4/-2、PULL_OFF -6，Σ=0），inventory_write_off 2 条（qty4/qty2，reason=DAMAGED，operator=100000006，reason_category=DAMAGED）。收尾清理：PUT sku-inventory 置 0（PULL_OFF -6），SKU 100013 已 INACTIVE。三端一致：后台设备详情/库存接口=0、DB 汇总=批次 Σ=0、测试柜无商户且非将邑不可参与消费端售卖（生产 ensureJiangyiOnlyShopping 拦截），无消费端虚假可售。说明：生产禁止非将邑柜机消费开门，独立测试柜无法建真实消费会话；「销售扣减」路径以同一设备锁+同一 FEFO 扣减原语（write-off/pull-off）替代验证并发不变量；真实销售结算扣减（含带券订单）在 B23/真机链路单线程验证，按要求不在真机做并发压测。",
       "issueRef": null,
-      "reason": "已测负向输入守卫：PUT /api/v2/ops/admin/devices/EG858564255060/sku-inventory {skuId:100009,quantity:-1} → 400「库存/容量/阈值不允许负数」，未落库（device_sku_inventory 仍 100009=2、100012=0）。未测三路并发（销售扣减/补货上架/盘点过账同时打同一柜×SKU，断言库存与批次均不得为负）：需真实开门销售会话并发出库/补货/盘点写操作，当前测试环境无可用并发测试任务与可安全压测的测试租户柜机，生产真机 EG858564255060 不宜并发破坏库存数据；需先准备独立测试柜机/模拟器与并发脚本后补测"
+      "reason": "租户前先确认：以上并发结论基于独立测试柜 API 造数，未复用真机库存；销售结算扣减路径并发为原语替代验证，真实销售并发留待专门性能/真机窗口。"
     },
     {
       "id": "B21",
