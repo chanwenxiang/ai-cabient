@@ -606,17 +606,21 @@ function onExport() {
   justify-content: flex-end;
   margin-bottom: 12rpx;
 }
+/* 2026-12-17 统一（Type B 选择类 chip，不收敛到 app-button）：与 orders / business /
+   settlement-detail 的同名 .aux-link 收敛成同一份定义（白底 + 1rpx 描边 + 胶囊 + 浅绿选中态）。 */
 .aux-link {
   position: relative;
-  /* MA-157：本页原先无任何 padding，纵向热区实测 43.1px、横向 33px 双双不达标。
-     padding 对齐 orders 页（实测同配方纵向 51.1px），横向用 min-width 而非负 inset——
-     负 inset 会和相邻可点元素热区重叠。 */
-  padding: var(--gap-xs) 4rpx;
+  padding: var(--gap-xs) 20rpx;
   min-width: 88rpx;
   min-height: 32rpx;
+  box-sizing: border-box;
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  border: 1rpx solid var(--color-border);
 }
 .aux-link::after {
   content: '';
@@ -626,6 +630,8 @@ function onExport() {
 .aux-link.active {
   color: var(--brand);
   font-weight: 600;
+  background: var(--brand-soft);
+  border-color: var(--brand-mist);
 }
 .summary-card {
   background: var(--card-bg);

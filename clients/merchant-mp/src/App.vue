@@ -380,31 +380,15 @@ input {
   box-sizing: border-box;
 }
 
-.app-btn--primary {
-  background: var(--brand);
-  color: var(--white);
-  border: none;
-  border-radius: var(--radius-btn, 16rpx);
-  padding: 0 var(--gap-lg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 88rpx;
-  text-align: center;
-  font-weight: 500;
-  font-size: 34rpx;
-  box-shadow: none;
-  box-sizing: border-box;
-}
-
-.app-btn--outline {
-  background: #fff !important;
-  color: var(--brand);
-  border: 1rpx solid var(--color-border) !important;
-}
-
-.btn-block,
-.app-btn--block {
+/*
+ * 2026-12-17 按钮收敛：原 `.app-btn--primary` / `.app-btn--outline` / `.btn-block, .app-btn--block`
+ * 三条把 app-button 的 BEM 类在全局又声明了一套。app-button 未设 styleIsolation（默认 isolated），
+ * 全局选择器穿不进组件 ⇒ 这三处 `.app-btn--*` 本就是死规则，却是「第二份真相」：
+ * `.app-btn--outline` 把背景写死 #fff、`.app-btn--block` 的 `min-width:0 !important` 会抵消组件
+ * 声明的 88rpx 横向热区下限。删掉 `.app-btn--*`，只留页面级 `.btn-block`；
+ * app-button 外观一律以组件自身定义为准。
+ */
+.btn-block {
   width: 100% !important;
   max-width: none !important;
   min-width: 0 !important;

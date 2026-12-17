@@ -20,7 +20,14 @@
         <view class="section">
           <text class="section-title">商品明细</text>
           <view v-for="(line, i) in order.lines || []" :key="i" class="line">
-            <view class="line-thumb line-mark" aria-hidden="true">{{
+            <image
+              v-if="line.imageUrl"
+              class="line-thumb"
+              :src="thumbUrl(line.imageUrl, 200)"
+              mode="aspectFill"
+              aria-hidden="true"
+            />
+            <view v-else class="line-thumb line-mark" aria-hidden="true">{{
               (line.skuName || '商').slice(0, 1)
             }}</view>
             <view class="line-main">
@@ -154,10 +161,12 @@ import { canShowOrderVideo } from '@/utils/order-video-url';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 
 type OrderLine = {
   skuId?: string;
   skuName?: string;
+  imageUrl?: string;
   quantity?: number;
   unit?: string;
   unitPriceCents?: number;
@@ -502,6 +511,7 @@ function playVideo() {
   gap: var(--gap-sm);
 }
 .line-thumb {
+  display: block;
   width: 96rpx;
   height: 96rpx;
   border-radius: var(--radius-control);

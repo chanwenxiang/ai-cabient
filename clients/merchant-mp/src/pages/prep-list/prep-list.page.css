@@ -20,16 +20,19 @@
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
-/* 2026-12-16 用户「这俩个一行平分显示」：汇总/清单图片 + 排序 两枚按钮同行、等宽平分 */
+/* 2026-12-16 用户「这俩个一行平分显示」：汇总/清单图片 + 排序 两枚按钮同行、等宽平分。
+   2026-12-17：等分改由 app-button 的宿主类 .split-btn 承担（页面 CSS 穿不进组件内部）。 */
 .prep-toolbar {
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
   padding: 2rpx 6rpx;
 }
-.prep-toolbar .tool-link,
-.prep-toolbar .sort-btn {
+.split-btn {
   flex: 1 1 0;
+  /* 门禁量宿主类：min-width 0 会被判「无宽度」，补 88rpx 下限（两按钮一行，176rpx 不溢出） */
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 /* 窗口截断提示（P2-1）：接口单页 200 张，超出部分页面看不到，必须显式说明 */
 .window-tip {
@@ -59,29 +62,7 @@
   font-size: var(--font-size-sm);
   color: var(--brand);
 }
-/* 单枚排序切换按钮（2026-12-15 统一成描边小按钮：视觉 64rpx，::after 补到 88rpx 热区） */
-.sort-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 88rpx;
-  height: 64rpx;
-  min-height: 64rpx;
-  padding: 0 var(--gap-sm);
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  border: 1rpx solid var(--color-border);
-  background: var(--card-bg);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.sort-btn::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
+/* 2026-12-17：.sort-btn / ::after 已随「排序」收敛到 app-button 删除（模板无引用）。 */
 .summary {
   display: flex;
   align-items: center;
@@ -114,29 +95,7 @@
   gap: 10rpx;
   flex-shrink: 0;
 }
-/* 2026-12-15 统一：「批量备货」「汇总 / 清单图片」由纯文字链改描边小按钮 */
-.tool-link {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 88rpx;
-  height: 64rpx;
-  min-height: 64rpx;
-  padding: 0 var(--gap-sm);
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  border: 1rpx solid var(--brand);
-  background: var(--card-bg);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--brand);
-}
-.tool-link::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
+/* 2026-12-17：.tool-link / ::after 已随「批量备货」「汇总 / 清单图片」收敛到 app-button 删除。 */
 .tab::after {
   content: '';
   position: absolute;
@@ -291,42 +250,9 @@
   padding-top: var(--gap-sm);
   border-top: 1rpx solid var(--color-border-subtle);
 }
-/* 2026-12-15 用户「那俩个没等分呀」：卡片操作按钮等宽平分（编辑数量/撤销、
-   查看明细/去补货都占一半），不再由文案长短决定宽度 */
-.po-actions .po-btn {
-  flex: 1 1 0;
-}
-/* 2026-12-15 用户「编辑数量和撤销的按钮样式也有问题」：原先是无边框文字链。
-   统一为描边小按钮（与补货页 .cabinet-chip 同套）：视觉 64rpx，热区 ::after 纵向扩到 88rpx。 */
-.po-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 88rpx;
-  height: 64rpx;
-  min-height: 64rpx;
-  padding: 0 var(--gap-sm);
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  border: 1rpx solid var(--brand);
-  color: var(--brand);
-  background: var(--card-bg);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-.po-btn::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
-.po-btn.danger {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
-}
-.po-btn.danger::after {
-  inset: -12rpx 0;
-}
+/* 2026-12-15 用户「那俩个没等分呀」：卡片操作按钮等宽平分（编辑数量/撤销、查看明细/去补货
+   都占一半）。2026-12-17：按钮收敛到 app-button 后，等分改由宿主类 .split-btn 承担；
+   .po-btn / ::after / .danger 已删除（模板无引用）。 */
 /* 待确认页：已有待锁定单的柜不再列在这里（2026-12-15 用户「柜机还列在待确认里」），
    对应的 .group-actions / .pending-hint / .check.is-generated / .group-meta.is-generated 一并删除 */
 .recent-block {

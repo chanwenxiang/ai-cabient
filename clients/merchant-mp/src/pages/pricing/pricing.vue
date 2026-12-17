@@ -17,7 +17,17 @@
                 <view class="picker">柜机：{{ selectedLabel }}</view>
               </picker>
             </view>
-            <view role="button" class="history-btn" @click="openHistory">调价历史</view>
+            <!-- 2026-12-17 按钮收敛：.history-btn 手写胶囊 → app-button ghost / sm / pill。
+                 · ghost（brand-soft 底 + brand 字）与原配色等价。
+                 · :block="false"：原 flex-shrink:0 + 写死 130rpx 宽，与左侧柜机选择器同行。 -->
+            <app-button
+              variant="ghost"
+              size="sm"
+              shape="pill"
+              :block="false"
+              label="调价历史"
+              @click="openHistory"
+            />
           </view>
           <text v-if="!canEdit" class="meta warn"
             >定价只读：请运营后台「商户」打开「商户改价」，且账号具备改价权限后重新进入本页</text
@@ -388,32 +398,7 @@ async function savePrice(p: MerchantSkuPricing) {
   min-width: 0;
 }
 
-.history-btn {
-  /* MA-162：真机 68×25——宽度已达标（≥88rpx=45.76px），只有高度不够。
-     上下是卡片内边距与 44px 卡间距、无可点元素 ⇒ 纵向可放心扩；横向**不扩**，
-     左侧 8px 外就是柜机选择器（可点）。固定 width 只为让判据可证：border-box 下
-     不改变视觉宽，也不会像 min-width 那样撑内容盒把盒子左移（见 orders .filter-reset）。 */
-  position: relative;
-  box-sizing: border-box;
-  width: 130rpx;
-  min-height: 48rpx;
-  text-align: center;
-  white-space: nowrap;
-  flex-shrink: 0;
-  margin: 0;
-  padding: var(--gap-xs) 20rpx;
-  border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.history-btn::after {
-  content: '';
-  position: absolute;
-  inset: -22rpx 0;
-}
+/* 2026-12-17：.history-btn / ::after 已随「调价历史」收敛到 app-button 删除（模板无引用）。 */
 
 .dialog-head {
   display: flex;

@@ -233,6 +233,11 @@
                   >
                 </view>
               </view>
+              <!--
+                2026-12-17：「详情」是导航链接（Type C 纯链接），不收敛到 app-button——
+                app-button text 会丢掉刻意的浅灰药丸底，且 brand 色在浅底对比度(3.7:1)反低于原 text-muted(4.4:1)。
+                只修真正的问题：字号 20rpx 过小（→var(--font-size-sm)）+ 圆角写死 999rpx（→var(--radius-pill)）。
+              -->
               <text
                 v-if="detailVisible"
                 role="button"
@@ -314,32 +319,42 @@
       <text class="flow-hint">{{ flowOverlayHint }}</text>
       <text v-if="deviceId" class="flow-device">{{ deviceName || deviceId }}</text>
       <text v-if="pollError" class="flow-err">{{ pollError }}</text>
-      <button
-        v-if="pollError && sessionId"
-        class="flow-cancel"
+      <!--
+        2026-12-17 按钮收敛：flow-cancel 裸 button → app-button ghost。
+        · 深色 overlay 上原半透明白底（--on-deep-fill）白字对比度仅 2.5:1；ghost 浅底青绿字可读。
+        · :block="false"：overlay 内居中自适应宽（原 padding 0 36rpx 非通栏）。
+        · :loading 已含禁用语义（组件 disabled||loading），故去掉原并行的 :disabled。
+      -->
+      <view class="flow-actions">
+        <app-button
+          v-if="pollError && sessionId"
+        variant="ghost"
+        :block="false"
         :loading="pollRefreshing"
-        :disabled="pollRefreshing"
+        label="刷新会话状态"
         @click="refreshSessionNow"
-      >
-        刷新会话状态
-      </button>
+      />
       <!-- M25：createSession 在途（openCreateInFlight 且未落号）时取消不可用，避免后端继续建会话开门 -->
-      <button
+      <app-button
         v-if="
           state === 'CREATED' ||
           state === 'OPENING' ||
           (opening && !sessionId && !openCreateInFlight)
         "
-        class="flow-cancel"
+        variant="ghost"
+        :block="false"
         :loading="cancelling"
-        :disabled="cancelling"
+        label="取消本次开门"
         @click="cancelOpening"
-      >
-        取消本次开门
-      </button>
-      <button v-if="recognitionSlow" class="flow-cancel" @click="deferRecognitionWait">
-        稍后再看结果
-      </button>
+      />
+        <app-button
+          v-if="recognitionSlow"
+          variant="ghost"
+          :block="false"
+          label="稍后再看结果"
+          @click="deferRecognitionWait"
+        />
+      </view>
       <text v-if="recognitionSlow" class="flow-slow-hint"
         >识别时间较长，可先离开，账单出来后在「订单」查看</text
       >
@@ -412,7 +427,12 @@
           <button v-if="isMpWeixin" class="detail-share-btn" open-type="share" :disabled="false">
             转发给好友
           </button>
-          <text role="button" class="landing-sheet-btn" @click="closeProductDetail">关闭</text>
+          <!--
+            2026-12-17 按钮收敛：landing-sheet-btn（关闭）手写 <text> → app-button ghost。
+            · 深色 sheet 上原 brand-ink 深底药丸；app-button 无 brand-ink 变体，用 ghost（浅底青绿字）保证可读。
+            · 默认 block=true：本区 flex 行，与分享按钮等分（原 flex:1 1 0）。
+          -->
+          <app-button variant="ghost" label="关闭" @click="closeProductDetail" />
         </view>
       </view>
     </view>
@@ -3130,10 +3150,12 @@ function stopDevicePoll() {
   box-sizing: border-box;
   margin: 6rpx auto 0;
   padding: 2rpx 14rpx;
-  border-radius: 999rpx;
+  /* 2026-12-17：圆角改走令牌（原写死 999rpx） */
+  border-radius: var(--radius-pill);
   background: var(--color-border-subtle);
   color: var(--text-muted);
-  font-size: 20rpx;
+  /* 2026-12-17：字号 20rpx(≈10px) 远低于可读下限 → var(--font-size-sm) */
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   /* 热区扩展：视觉不变，触控 ≥88rpx */
   position: relative;
@@ -3208,20 +3230,12 @@ function stopDevicePoll() {
   gap: var(--gap-sm);
   margin-top: var(--gap-md);
 }
-.landing-sheet-btn {
+/* 关闭（app-button）恢复原 .landing-sheet-btn 的 flex:1 1 0，与同排 .detail-share-btn（原生 button，
+   仍 flex:1 1 0）等分；支付宝端分享隐藏时关闭也满宽。tag 选择器不新增 class。 */
+.landing-sheet-actions app-button {
   flex: 1 1 0;
-  /* 2026-12-14 热区可证：等分按钮宽度来自 flex，补 min-width/height 让判据可算 */
-  min-width: 88rpx;
-  min-height: 88rpx;
-  box-sizing: border-box;
-  padding: 18rpx var(--gap-sm);
-  border-radius: var(--radius-pill);
-  background: var(--brand-ink, #0f3f3c);
-  color: var(--white);
-  font-size: var(--font-size-body);
-  line-height: 1.2;
-  text-align: center;
 }
+/* 2026-12-17：.landing-sheet-btn 已随「关闭」收敛到 app-button ghost 删除（模板无引用）。 */
 /* 转发给好友（open-type=share 原生 button）：去默认边框/底色，品牌色实底 */
 .detail-share-btn {
   flex: 1 1 0;
@@ -3487,26 +3501,17 @@ function stopDevicePoll() {
   margin-top: var(--gap-sm);
   text-align: center;
 }
-.flow-cancel {
+/*
+ * 2026-12-17：flow-cancel 裸 button 已收敛到 app-button ghost（按钮本体样式由组件负责）。
+ * 本容器只承接原 .flow-cancel 的 margin-top 40rpx 与居中堆叠（app-button 是 margin:0 且样式隔离，
+ * 间距只能由外部容器给）。
+ */
+.flow-actions {
   margin-top: 40rpx;
-  padding: 0 36rpx;
-  /* 2026-12-14 热区可证：高度已有 88rpx，补最小宽度 */
-  min-width: 88rpx;
-  min-height: 88rpx; /* 官方最小触控高度（44pt），原 72rpx */
-  height: 88rpx;
-  line-height: 1.2;
-  border-radius: var(--radius-card);
-  background: var(--on-deep-fill);
-  color: var(--white);
-  font-size: var(--font-size-body);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-}
-.flow-cancel::after {
-  border: none;
+  gap: 40rpx;
 }
 .flow-slow-hint {
   margin-top: var(--gap-sm);

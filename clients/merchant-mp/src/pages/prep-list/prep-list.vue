@@ -46,9 +46,17 @@
           </view>
           <!-- 手动生成：逐行看柜内全量 SKU 的库存明细与上限，单独一页（2026-10-30 用户要求保留） -->
           <view class="summary-tools">
-            <text class="tool-link" role="button" aria-label="批量备货" @click="goPrepGenerate"
-              >批量备货</text
-            >
+            <!-- 2026-12-17 按钮收敛：.tool-link 描边小按钮 → app-button outline / sm / pill。
+                 :block="false"：原 inline-flex 自适应宽（.summary-tools 右对齐）。 -->
+            <app-button
+              variant="outline"
+              size="sm"
+              shape="pill"
+              :block="false"
+              label="批量备货"
+              aria-label="批量备货"
+              @click="goPrepGenerate"
+            />
           </view>
         </view>
 
@@ -144,28 +152,34 @@
           <text class="summary-tip">按商品合并全部未撤销备货单</text>
         </view>
         <!-- 2026-12-16 用户「这俩个一行平分显示」：汇总/清单图片 与 排序 两枚按钮同行等宽；
-             排序同时作用于备货单卡片与补货任务组，放列表最上避免误以为只管任务 -->
+             排序同时作用于备货单卡片与补货任务组，放列表最上避免误以为只管任务。
+             2026-12-17 按钮收敛：.tool-link / .sort-btn → app-button outline / sm / pill；
+             等分由宿主类 .split-btn（flex:1 1 0）承担，内部按钮默认 block 撑满宿主。 -->
         <view v-if="hasActivePrepOrders || sortableCount > 1" class="prep-toolbar">
-          <text
+          <app-button
             v-if="hasActivePrepOrders"
-            role="button"
-            class="tool-link"
+            class="split-btn"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            label="汇总 / 清单图片"
             aria-label="备货汇总与清单图片"
             @click="goPrepSummary"
-            >汇总 / 清单图片</text
-          >
-          <view
+          />
+          <app-button
             v-if="sortableCount > 1"
-            role="button"
+            class="split-btn"
+            variant="outline"
+            size="sm"
+            shape="pill"
             :aria-label="
               generatedSort === 'desc'
                 ? '当前最新在前，点按改为最早在前'
                 : '当前最早在前，点按改为最新在前'
             "
-            class="sort-btn"
+            :label="`排序：${generatedSort === 'desc' ? '最新在前' : '最早在前'} ⇅`"
             @click="toggleGeneratedSort"
-            >排序：{{ generatedSort === 'desc' ? '最新在前' : '最早在前' }} ⇅</view
-          >
+          />
         </view>
         <!-- 🔴 2026-12-15 审查 P2-1：接口单次窗口 200 张，超出部分不返回——必须显式告知，不能静默少单 -->
         <text v-if="prepOrdersTruncated" class="window-tip"
@@ -196,24 +210,35 @@
               >{{ prepOrderStatusLabel(o.status) }}</text
             >
           </view>
+          <!-- 2026-12-17 按钮收敛：.po-btn → app-button（outline / danger-outline，sm + pill）。
+               等宽平分由宿主类 .split-btn 承担（页面 CSS 只能命中 app-button 的宿主节点）。 -->
           <view class="po-actions">
-            <text role="button" class="po-btn" @click="goPrepOrderDetail(o)">{{
-              o.status === 'DRAFT' ? '编辑数量' : '查看明细'
-            }}</text>
-            <text
+            <app-button
+              class="split-btn"
+              variant="outline"
+              size="sm"
+              shape="pill"
+              :label="o.status === 'DRAFT' ? '编辑数量' : '查看明细'"
+              @click="goPrepOrderDetail(o)"
+            />
+            <app-button
               v-if="o.status === 'DRAFT'"
-              role="button"
-              class="po-btn danger"
+              class="split-btn"
+              variant="danger-outline"
+              size="sm"
+              shape="pill"
+              label="撤销"
               @click="cancelPrepOrder(o)"
-              >撤销</text
-            >
-            <text
+            />
+            <app-button
               v-else-if="o.status === 'LOCKED' && o.taskId"
-              role="button"
-              class="po-btn"
+              class="split-btn"
+              variant="outline"
+              size="sm"
+              shape="pill"
+              label="去补货"
               @click="goReplenishment(o.deviceId || '', o.taskId)"
-              >去补货</text
-            >
+            />
           </view>
         </view>
 

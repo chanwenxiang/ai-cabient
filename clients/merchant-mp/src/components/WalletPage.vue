@@ -142,17 +142,17 @@
               formatTime(w.paidAt || w.createdAt)
             }}</text>
             <!-- MA-407 确认收款模式：渠道已锁资金、等用户在微信点确认。不给入口钱会吊在渠道，
-                 24h 后微信自动退回（定时查单才落 FAILED 并解冻）——所以这里必须有按钮。 -->
-            <view
-              v-if="canConfirmPayout(w)"
-              class="confirm-row"
-              role="button"
-              aria-label="去微信确认收款"
-              @click="openConfirmPage(w)"
-            >
-              <text class="confirm-btn">{{
-                confirmingId === Number(w.requestId) ? '正在打开微信…' : '去确认收款'
-              }}</text>
+                 24h 后微信自动退回（定时查单才落 FAILED 并解冻）——所以这里必须有按钮。
+                 2026-12-17 按钮收敛：整块手写实心 .confirm-row → app-button primary（block 通栏）。
+                 · 说明文字从「品牌底上的白字」挪到按钮下方（底色没了，白字不可读）⇒ 改 muted。
+                 · 原「正在打开微信…」文案换成组件 loading（转圈 + 自动禁用），防连点语义不变。 -->
+            <view v-if="canConfirmPayout(w)" class="confirm-row">
+              <app-button
+                :loading="confirmingId === Number(w.requestId)"
+                aria-label="去微信确认收款"
+                label="去确认收款"
+                @click="openConfirmPage(w)"
+              />
               <text class="confirm-hint">已提交微信，需你确认收款后到账（24 小时内有效）</text>
             </view>
           </view>
@@ -920,31 +920,21 @@ defineExpose({ reload: load });
 .row-sub.fail {
   color: var(--color-danger);
 }
-/* MA-407 确认收款入口：只有待确认单出现，满宽主按钮 + 88rpx 热区。 */
+/* MA-407 确认收款入口：只有待确认单出现。
+   2026-12-17：整块实心按钮收敛到 app-button primary 后，本容器只负责「按钮 + 说明」两行的间距，
+   不再自带品牌底/描边；.confirm-btn（白字标签）随之删除（模板无引用）。 */
 .confirm-row {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4rpx;
+  align-items: stretch;
+  gap: 8rpx;
   width: 100%;
-  min-height: 96rpx;
-  box-sizing: border-box;
   margin-top: 14rpx;
-  padding: 14rpx 20rpx;
-  border: 1rpx solid var(--brand);
-  border-radius: var(--radius-control);
-  background: var(--brand);
-}
-.confirm-btn {
-  flex-shrink: 0;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--color-white);
+  box-sizing: border-box;
 }
 .confirm-hint {
   font-size: var(--font-size-sm);
-  color: var(--color-white);
+  color: var(--text-muted);
   line-height: 1.4;
   text-align: center;
 }

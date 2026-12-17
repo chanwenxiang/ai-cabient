@@ -181,18 +181,9 @@ textarea,
   background: #f1f5f9;
   box-sizing: border-box;
 }
-.app-btn .btn-label {
-  display: block;
-  width: 100%;
-  text-align: center;
-  color: var(--white);
-  font-weight: 600;
-  font-size: var(--font-size-lg);
-  line-height: 1.2;
-}
-.app-btn.is-disabled {
-  opacity: 0.45;
-}
+/* 2026-12-17 死 CSS 清理：.app-btn .btn-label / .app-btn.is-disabled 均为旧裸 button 时代的样式。
+   模板里没有任何元素带 btn-label / is-disabled；页面作用域的 .app-btn 也穿不进 app-button 组件
+   （组件自带 .app-btn.is-disabled），故整段删除。 */
 .submit-hint {
   display: block;
   text-align: center;

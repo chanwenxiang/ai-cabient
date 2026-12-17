@@ -22,9 +22,13 @@
           <text class="subscribe-title">开启微信消息提醒</text>
           <text class="subscribe-sub">订单支付、充值到账、优惠券与积分提醒及时送达</text>
         </view>
-        <button class="subscribe-btn" :disabled="subscribing" @click="onSubscribe">
-          {{ subscribing ? '请求中…' : '去开启' }}
-        </button>
+        <app-button
+          variant="primary"
+          :block="false"
+          :loading="subscribing"
+          :label="subscribing ? '请求中…' : '去开启'"
+          @click="onSubscribe"
+        />
       </view>
 
       <view v-if="isMpWeixin && officialConfigured" class="card official-card">
@@ -37,19 +41,27 @@
         <text class="subscribe-sub"
           >订单、充值、退款与售后提醒统一发送到微信服务号，点击消息可回到消费者小程序。</text
         >
+        <!--
+          2026-12-17 按钮收敛：official-btn / official-btn--ghost 裸 button → app-button。
+          · 默认 block=true：本区是 flex 行，两个 100% 宽按钮 flex-shrink 后等分 ⇒ 保留原 flex:1 1 0 等宽。
+          · 解除绑定用 outline（白底青绿字+描边，最接近原 transparent+brand 描边）。
+            注：解绑属不可逆操作，审计建议改 danger-outline（红）——属设计语义变更，本次先保留青绿，待你定。
+        -->
         <view class="official-actions">
-          <button class="official-btn" :disabled="officialBusy" @click="onOfficialBind">
-            {{ officialBusy ? '请求中…' : officialBound ? '重新绑定' : '去绑定' }}
-          </button>
+          <app-button
+            variant="primary"
+            :loading="officialBusy"
+            :label="officialBusy ? '请求中…' : officialBound ? '重新绑定' : '去绑定'"
+            @click="onOfficialBind"
+          />
           <!-- 2026-12-09 CB-085：解绑入口（同商户端） -->
-          <button
+          <app-button
             v-if="officialBound"
-            class="official-btn official-btn--ghost"
+            variant="outline"
             :disabled="officialBusy"
+            label="解除绑定"
             @click="onOfficialUnbind"
-          >
-            解除绑定
-          </button>
+          />
         </view>
       </view>
       <!-- #endif -->
@@ -638,44 +650,18 @@ function formatTime(t?: string) {
   font-size: var(--font-size-sm);
   color: var(--brand);
 }
-.official-btn {
-  flex: 1 1 0;
-  min-width: 176rpx;
-  min-height: 88rpx;
-  margin: 0;
-  padding: 0 var(--gap-md);
-  border-radius: var(--radius-control);
-  font-size: var(--font-size-caption);
-  line-height: 1.2;
-  color: var(--white);
-  background: var(--brand);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-.official-btn[disabled] {
-  opacity: 0.6;
-}
-/* 2026-12-09 CB-085：服务号绑定/解绑按钮竖排 */
+/* 2026-12-09 CB-085：服务号绑定/解绑按钮竖排（按钮本体已收敛到 app-button，flex 行内等分） */
 .official-actions {
   display: flex;
   gap: var(--gap-sm);
   margin-top: var(--gap-sm);
 }
-.official-btn--ghost {
-  position: relative;
-  color: var(--brand);
-  background: transparent;
-  border: 1rpx solid var(--brand);
-  min-height: 64rpx;
+/* 恢复原 .official-btn 的 flex:1 1 0：app-button 宿主是 flex item（默认 flex:0 1 auto 内容宽），
+   block=true 只填满宿主、宿主仍内容宽 ⇒ 1 枚时不再满宽、2 枚时不再等分。tag 选择器不新增 class。 */
+.official-actions app-button {
+  flex: 1 1 0;
 }
-/* 视觉 64rpx、热区 88rpx：负 inset 扩纵向 12rpx×2（触控棘轮口径） */
-.official-btn--ghost::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
+/* 2026-12-17：.official-btn--ghost / ::after 已随按钮收敛到 app-button（outline）删除。 */
 .subscribe-banner {
   display: flex;
   align-items: center;
@@ -733,28 +719,5 @@ function formatTime(t?: string) {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
-.subscribe-btn {
-  position: relative;
-  /* 热区/视觉分离：视觉尺寸不变，可点范围纵向 ≥88rpx；min-width 让横向可证 */
-  min-width: 88rpx;
-  margin: 0;
-  padding: 0 26rpx;
-  min-height: 64rpx;
-  height: 64rpx;
-  line-height: 1.2;
-  border-radius: 16rpx;
-  font-size: var(--font-size-caption);
-  color: var(--white);
-  background: var(--brand);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-
-.subscribe-btn::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
+/* 2026-12-17：.subscribe-btn / ::after 已随按钮收敛到 app-button 删除。 */
 </style>

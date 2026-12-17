@@ -69,16 +69,20 @@
           <text class="scan-title">扫码到柜</text>
           <text class="scan-desc">扫描柜门二维码，查看库存或开始补货</text>
         </view>
-        <button
-          class="scan-btn"
-          :loading="scanning"
-          :disabled="scanning"
+        <!--
+          2026-12-17 按钮收敛：scan-btn 裸 button → app-button ghost。
+          · 原注释「浅底深字，避免实心主按钮抢视觉」是刻意设计——ghost（brand-soft 底+brand 字）正好等价，
+            故不改成实心 primary（审计建议实心，但与既有设计决策冲突，保留原意图）。
+          · :block="false"：原 flex-shrink:0 自适应宽（padding 0 28rpx），非通栏。
+        -->
+        <app-button
+          variant="ghost"
+          :block="false"
           aria-label="扫码"
-          hover-class="btn-hover"
+          :loading="scanning"
+          label="扫码"
           @click="onScan"
-        >
-          扫码
-        </button>
+        />
       </view>
 
       <!-- 次级指标：待关注（争议可点，按权限分流；其余三项只读） -->
@@ -262,8 +266,16 @@
           :title="homeEmptyTitle"
           :hint="homeEmptyHint"
         >
-          <!-- 同屏 scan-card 已有扫码主入口，空态不再重复放大按钮（样式收敛：三入口→一入口） -->
-          <text class="empty-scan-tip" role="button" @click="onScan">点此扫码到柜</text>
+          <!-- 同屏 scan-card 已有扫码主入口，空态不再重复放大按钮（样式收敛：三入口→一入口）。
+               2026-12-17 按钮收敛：裸文字 .empty-scan-tip → app-button text（透明底 + 品牌色）。
+               · 保持「小入口、不抢主按钮」的既有决策 ⇒ 用 text 变体而不是实心 primary。
+               · :block="false" 保持内容宽（empty-state 居中），热区由组件 text 档自带的 ::after 保证。 -->
+          <app-button
+            variant="text"
+            :block="false"
+            label="点此扫码到柜"
+            @click="onScan"
+          />
         </empty-state>
         <block v-else>
           <!-- 同一台柜可能有多个进行中任务（运营按建议建一张 + 商户自主发起一张），
@@ -558,27 +570,7 @@ useAutoRefresh({
   color: var(--text-muted);
   line-height: 1.35;
 }
-.scan-btn {
-  /* 与「我的 → 开启提醒」同款：浅底深字，避免实心主按钮抢视觉 */
-  /* MA-162：88rpx 真机取整成 45.0px（差 0.76）⇒ 抬到 96rpx；补 min-width 让横向可证。 */
-  margin: 0;
-  flex-shrink: 0;
-  min-width: 88rpx;
-  min-height: 96rpx;
-  height: 96rpx;
-  line-height: 96rpx;
-  padding: 0 28rpx;
-  border: none;
-  border-radius: var(--radius-card);
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  box-shadow: none;
-}
-.scan-btn::after {
-  border: none;
-}
+/* 2026-12-17：.scan-btn / ::after 已随「扫码」收敛到 app-button ghost 删除（模板无引用）。 */
 .btn-hover {
   opacity: 0.88;
 }
@@ -1021,22 +1013,5 @@ useAutoRefresh({
   position: absolute;
   inset: -28rpx 0;
 }
-/* 空态里的「点此扫码到柜」：此前没有任何样式，属于裸可点文字（判据与可用性双缺口） */
-.empty-scan-tip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 88rpx;
-  min-height: 44rpx;
-  padding: 0 var(--gap-sm);
-  box-sizing: border-box;
-  color: var(--brand);
-  font-size: var(--font-size-sm);
-}
-.empty-scan-tip::after {
-  content: '';
-  position: absolute;
-  inset: -22rpx 0;
-}
+/* 2026-12-17：.empty-scan-tip / ::after 已随空态「点此扫码到柜」收敛到 app-button text 删除（模板无引用）。 */
 </style>

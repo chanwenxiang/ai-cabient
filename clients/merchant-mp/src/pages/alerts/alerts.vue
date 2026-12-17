@@ -78,13 +78,17 @@
         }}</text>
         <text v-if="a.severity" class="meta sev">优先级 {{ severityText(a.severity) }}</text>
         <text v-if="actionHint(a)" class="action app-link-chevron">{{ actionHint(a) }}</text>
-        <button
+        <!-- 2026-12-17 按钮收敛：resolve-btn 裸 button → app-button primary（block 默认通栏）。
+             · 原 margin-top:14rpx 由宿主类 .resolve-row 保留（页面 CSS 只能命中 app-button 的宿主节点，
+               写不进组件内部的 .app-btn）。
+             · 圆角由 --radius-card(24rpx) 归一到组件默认 panel(16rpx)——这正是本次要消掉的差异。
+             · @click.stop 不变：组件 emit 的就是原生 click 事件对象，修饰符照常生效。 -->
+        <app-button
           v-if="canResolveInventory && a.exceptionId && isInventoryException(a.type)"
-          class="resolve-btn"
+          class="resolve-row"
+          label="完成库存核对"
           @click.stop="resolveInventory(a)"
-        >
-          完成库存核对
-        </button>
+        />
       </view>
       <empty-state
         v-if="!visibleItems.length"
@@ -675,29 +679,15 @@ useAutoRefresh({
   color: var(--color-danger);
   display: block;
 }
-.resolve-btn {
+/* 2026-12-17：.resolve-btn / ::after 已随「完成库存核对」收敛到 app-button 删除（模板无引用）。
+   保留的是**宿主**间距：app-button 宿主默认 inline，纵向 margin 不生效 ⇒ 显式 display:block
+   再给 margin-top:14rpx（原按钮的间距），内部按钮仍按 100% 撑满宿主。 */
+.resolve-row {
+  display: block;
   margin-top: 14rpx;
-  width: 100% !important;
-  max-width: none !important;
-  min-width: 0 !important;
-  margin-left: 0 !important;
-  margin-right: 0 !important;
-  height: 88rpx;
+  /* 门禁量宿主类：补显式热区（内部 lg 按钮 88rpx，宿主同高、满宽） */
+  width: 100%;
   min-height: 88rpx;
-  line-height: 1.2;
-  border-radius: var(--radius-card);
-  background: var(--brand);
-  color: var(--white);
-  border: 0;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-.resolve-btn::after {
-  border: none;
 }
 
 /* KPI 字号层级：数字 40rpx/700、标签 22rpx 灰（四卡配色语义见上方 .kpi-card.dispute 等四条） */

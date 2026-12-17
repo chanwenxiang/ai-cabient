@@ -25,25 +25,28 @@
         <text class="remember-box">{{ rememberChecked ? '☑' : '☐' }}</text>
         <text>{{ rememberLabel }}</text>
       </view>
+      <!--
+        2026-12-17 按钮收敛：confirm-btn 裸 button → app-button（ghost 取消 / primary 确定）。
+        · 默认 block=true：本区 flex 行，两按钮等分（原 flex:1）。
+        · 原 .ok 的 linear-gradient(135deg, brand, brand) 是两端同色的退化渐变 = 纯 brand，primary 等价。
+        · 🔴 后续项：破坏性确认（停售/重启/取消补货）目前一律青绿，未走 danger——属语义变更，需加 danger prop
+          并改调用方，不在本次「收敛按钮」范围，先记录。
+      -->
       <view class="confirm-actions">
-        <button
-          type="button"
-          class="confirm-btn cancel"
+        <app-button
+          variant="ghost"
           :aria-label="cancelText"
           data-testid="confirm-cancel"
+          :label="cancelText"
           @click.stop="emit('cancel')"
-        >
-          {{ cancelText }}
-        </button>
-        <button
-          type="button"
-          class="confirm-btn ok"
+        />
+        <app-button
+          variant="primary"
           :aria-label="confirmText"
           data-testid="confirm-ok"
+          :label="confirmText"
           @click.stop="emit('confirm')"
-        >
-          {{ confirmText }}
-        </button>
+        />
       </view>
     </view>
   </view>
@@ -139,26 +142,10 @@ const emit = defineEmits<{
   gap: var(--gap-sm);
   margin-top: var(--gap-lg);
 }
-.confirm-btn {
-  flex: 1;
-  margin: 0;
-  border: none;
-  border-radius: var(--radius-control);
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  line-height: 1.2;
-  padding: 22rpx 12rpx;
-  /* 2026-12-14 热区可证：等分按钮宽度来自 flex ⇒ 补 min-width；高度补到 88rpx */
-  min-width: 88rpx;
-  min-height: 88rpx;
-  box-sizing: border-box;
+/* 恢复原 .confirm-btn 的 flex:1 等分：app-button 宿主是 flex item，默认 flex:0 1 auto（内容宽），
+   block=true 只让内部按钮填满宿主、宿主仍内容宽 ⇒ 文案长度不同就参差。用 tag 选择器不新增 class。 */
+.confirm-actions app-button {
+  flex: 1 1 0;
 }
-.confirm-btn.cancel {
-  color: var(--text-muted);
-  background: var(--color-border-subtle);
-}
-.confirm-btn.ok {
-  color: var(--white);
-  background: linear-gradient(135deg, var(--brand), var(--brand));
-}
+/* 2026-12-17：.confirm-btn / .cancel / .ok 已随按钮收敛到 app-button 删除（模板无引用）。 */
 </style>

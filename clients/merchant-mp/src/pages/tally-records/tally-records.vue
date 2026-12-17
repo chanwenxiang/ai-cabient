@@ -344,6 +344,8 @@ function goBack() {
   gap: var(--gap-sm);
   margin-bottom: var(--gap-md);
 }
+/* 配货/盘点切换 = Type B 选择类 chip（语义是「选哪个视图」不是「做一件事」）⇒ 不收敛到 app-button。
+   2026-12-17：只把写死的 #fff 换成令牌（值等价，--card-bg / --white 都是 #ffffff）。 */
 .mode-tab {
   flex: 1;
   text-align: center;
@@ -353,14 +355,14 @@ function goBack() {
   min-height: 88rpx;
   box-sizing: border-box;
   border-radius: var(--radius-control);
-  background: #fff;
+  background: var(--card-bg);
   font-size: 28rpx;
   color: var(--text-muted);
   border: 1rpx solid var(--color-border);
 }
 .mode-tab.active {
   background: var(--color-primary);
-  color: #fff;
+  color: var(--white);
   border-color: var(--color-primary);
   font-weight: 600;
 }

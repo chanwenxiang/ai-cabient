@@ -347,8 +347,16 @@ input {
   font-size: 26rpx;
 }
 
-.cart-cta,
-.app-btn--primary {
+/*
+ * 2026-12-17 按钮收敛：原 `.cart-cta, .app-btn--primary` / `.app-btn--outline` /
+ * `.btn-block, .app-btn--block` 三条把 app-button 的 BEM 类在全局又声明了一套。
+ * app-button 未设 styleIsolation（默认 isolated），全局选择器穿不进组件 ⇒ 这三处
+ * `.app-btn--*` 本就是死规则，却是「第二份真相」：`.app-btn--outline` 把背景写死 #fff、
+ * `.app-btn--block` 的 `min-width:0 !important` 会抵消组件声明的 88rpx 横向热区下限。
+ * 一旦组件改 apply-shared 就会立刻咬人。删掉 `.app-btn--*`，只留页面级 `.cart-cta` /
+ * `.btn-block`；app-button 外观一律以组件自身定义为准。
+ */
+.cart-cta {
   background: var(--brand);
   color: var(--white);
   border: none;
@@ -361,14 +369,7 @@ input {
   box-sizing: border-box;
 }
 
-.app-btn--outline {
-  background: #fff !important;
-  color: var(--brand);
-  border: 1rpx solid var(--color-border) !important;
-}
-
-.btn-block,
-.app-btn--block {
+.btn-block {
   width: 100% !important;
   max-width: none !important;
   min-width: 0 !important;

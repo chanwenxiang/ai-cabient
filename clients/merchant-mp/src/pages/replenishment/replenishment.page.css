@@ -92,49 +92,14 @@
   opacity: 0.85;
   text-align: center;
 }
-.scan-primary {
-  margin: 0;
-  flex: 1.7 1 0;
-  /* MA-162：88rpx 真机取整成 45.0px（差 0.76）⇒ 96rpx；补 min-width 让横向可证。 */
-  min-width: 88rpx;
-  min-height: 96rpx;
-  height: 96rpx;
-  line-height: 1.2;
-  border-radius: var(--radius-btn, 16rpx);
-  background: var(--brand);
-  color: var(--white);
-  font-size: 34rpx;
-  font-weight: 500;
-  box-shadow: none;
-  text-align: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-.scan-primary::after {
-  border: none;
-}
-/* 次操作与主按钮同高、弱底色，同排出现形成主次对比 */
-.clear-pill {
+/* 2026-12-17：.scan-primary / ::after / .clear-pill / .clear-pill-hover 已随「扫码找柜 / 临时补货」
+   收敛到 app-button 删除（模板无引用）。原 1.7:1 的主次宽度比改由下面两枚宿主格子承担。 */
+.hero-cell {
   flex: 1 1 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  /* MA-162：同 scan-primary，88rpx 真机 45.0 ⇒ 96rpx；min-width 由 0 改为 88 以可证。 */
-  min-width: 88rpx;
-  min-height: 96rpx;
-  padding: 0 28rpx;
-  border-radius: var(--radius-btn, 16rpx);
-  background: var(--surface-muted);
-  color: var(--brand);
-  font-size: var(--font-size-md);
-  font-weight: 500;
-  box-sizing: border-box;
-  border: none;
+  min-width: 0;
 }
-.clear-pill-hover {
-  opacity: 0.82;
+.hero-cell--main {
+  flex: 1.7 1 0;
 }
 .idle-tip {
   margin: 18rpx var(--page-gutter) 0;
@@ -473,42 +438,11 @@
   background: var(--page-bg);
   font-size: var(--font-size-sm);
 }
-.detail-btn,
-.app-btn,
-.secondary-btn {
-  margin-top: 22rpx;
-  border: 0;
-  border-radius: var(--radius-panel);
-  font-size: var(--font-size-md);
-  font-weight: 700;
-  min-height: 88rpx;
-  line-height: 1.2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-}
-.detail-btn {
-  display: flex;
-  padding: 0 22rpx;
-  text-align: center;
-  pointer-events: none;
-}
-.detail-btn,
-.app-btn {
-  color: var(--white);
-  background: var(--brand);
-}
-.secondary-btn {
-  color: var(--brand);
-  background: var(--brand-mist);
-}
-.detail-btn::after,
-.app-btn::after,
-.secondary-btn::after {
-  border: none;
-}
+/* 2026-12-17 死 CSS 清理：.detail-btn / .secondary-btn / .app-btn 这三条是**旧裸 button 时代**的
+   样式（模板里早已没有任何元素带这三个类），删掉。
+   🔴 顺带说明：`.app-btn` 留在这里会与 app-button 组件自身的 `.app-btn` 同名冲突——
+   组件根按钮在页面作用域下可被命中（见 device-detail 的 `.app-btn-flex` 注释），留着等于用页面的
+   「白字 + 品牌底 + --radius-panel + margin-top:22rpx」盖掉组件自己的 variant。故一并删除。 */
 
 .empty {
   padding: 80rpx 20rpx;
@@ -528,25 +462,7 @@
   gap: var(--gap-sm);
   margin-top: 28rpx;
 }
-.empty-scan {
-  margin: 0;
-  width: auto;
-  min-width: 200rpx;
-  padding: 0 28rpx;
-  height: 88rpx;
-  line-height: 88rpx;
-  border-radius: var(--radius-card);
-  background: var(--brand);
-  color: var(--white);
-  font-size: var(--font-size-body);
-}
-.empty-scan.ghost {
-  color: var(--brand);
-  background: var(--brand-soft);
-}
-.empty-scan::after {
-  border: none;
-}
+/* 2026-12-17：.empty-scan / .ghost / ::after 已随空态三枚按钮收敛到 app-button 删除（模板无引用）。 */
 
 .sheet-title {
   display: block;

@@ -229,16 +229,21 @@
   gap: 12rpx;
   margin-bottom: 12rpx;
 }
-/* 视觉小、热区够（触控棘轮口径） */
+/* 2026-12-17 统一（Type B 选择类 chip，不收敛到 app-button）：与 orders / settlements /
+   settlement-detail 的同名 .aux-link 收敛成同一份定义（白底 + 1rpx 描边 + 胶囊 + 浅绿选中态）。 */
 .aux-link {
   position: relative;
-  padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  /* 2026-12-14 热区可证：基础 32rpx + ::after 纵扩 56rpx = 88rpx（视觉不变） */
+  padding: var(--gap-xs) 20rpx;
   min-width: 88rpx;
   min-height: 32rpx;
   box-sizing: border-box;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  border: 1rpx solid var(--color-border);
 }
 .aux-link::after {
   content: '';
@@ -248,6 +253,8 @@
 .aux-link.active {
   color: var(--brand);
   font-weight: 600;
+  background: var(--brand-soft);
+  border-color: var(--brand-mist);
 }
 
 /* —— 商品行：左文右数 —— */

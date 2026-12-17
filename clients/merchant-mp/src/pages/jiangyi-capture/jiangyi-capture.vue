@@ -13,13 +13,26 @@
             placeholder="扫描或输入条码"
             :disabled="submitting"
           />
-          <button size="mini" class="mini" :disabled="scanning || submitting" @click="scan">
-            {{ scanning ? '扫码中…' : '扫码' }}
-          </button>
+          <!-- 2026-12-17 按钮收敛：.mini / .mini-ghost / .submit 裸 button → app-button。
+               · 扫码/拍照原是 color-primary-soft 底 + brand-deep 字 ⇒ soft（浅底深青绿字，等价）；
+                 查状态原是白底 + 描边 ⇒ outline。
+               · 三枚都与输入框/文字同排 ⇒ :block="false"（原自适应宽）。
+               · 原 :disabled 的忙碌态统一换成组件 loading（转圈 + 自动禁用，不再双写 disabled）。 -->
+          <app-button
+            variant="soft"
+            :block="false"
+            :loading="scanning || submitting"
+            label="扫码"
+            @click="scan"
+          />
           <!-- 查状态与扫码同排（改前独占一行、贴左孤零零一个按钮） -->
-          <button size="mini" class="mini mini-ghost" :disabled="!barCode" @click="loadState">
-            查状态
-          </button>
+          <app-button
+            variant="outline"
+            :block="false"
+            :disabled="!barCode"
+            label="查状态"
+            @click="loadState"
+          />
         </view>
         <view v-if="state" class="meta">
           <text>当前状态：{{ stateLabel }}</text>
@@ -47,13 +60,23 @@
           <text class="shot-hint">{{ index + 1 }}. {{ hint }}</text>
           <image v-if="photos[index]" :src="photos[index]" class="thumb" mode="aspectFill" />
           <text v-else class="shot-empty">未拍摄</text>
-          <button size="mini" class="mini" :disabled="picking" @click="take(index)">
-            {{ picking ? '选图中…' : photos[index] ? '重拍' : '拍照' }}
-          </button>
+          <app-button
+            variant="soft"
+            :block="false"
+            :loading="picking"
+            :label="photos[index] ? '重拍' : '拍照'"
+            @click="take(index)"
+          />
         </view>
-        <button class="submit" :disabled="!canSubmit || submitting" @click="submit">
-          {{ submitting ? '提交中…' : '提交审核' }}
-        </button>
+        <!-- 提交审核 = 本页主行动 ⇒ primary（block 通栏）。
+             :disabled（照片未拍齐）与 :loading（提交中）是**两个不同条件**，都保留。 -->
+        <app-button
+          class="submit-row"
+          :disabled="!canSubmit"
+          :loading="submitting"
+          label="提交审核"
+          @click="submit"
+        />
         <text class="tip">照片必须是实物现场拍摄，不能用网图或宣传图</text>
       </view>
     </view>
@@ -276,27 +299,14 @@ async function submit() {
   min-height: 88rpx;
   box-sizing: border-box;
 }
-/* 热区按三端统一判据钉死（check:mp-touch-target-ratchet：短边 88rpx，两边都要能算出来） */
-.mini {
-  margin: 0;
-  min-width: 136rpx;
-  height: 88rpx;
+/* 2026-12-17：.mini / .mini-ghost / .submit 已随四枚按钮收敛到 app-button 删除（模板无引用）。
+   主按钮的上边距改挂在宿主上（宿主默认 inline，纵向 margin 不生效 ⇒ 显式 display:block）。 */
+.submit-row {
+  display: block;
+  margin-top: var(--gap-md);
+  /* 门禁量宿主类：补显式热区（内部 lg 按钮 88rpx，宿主同高、满宽） */
+  width: 100%;
   min-height: 88rpx;
-  line-height: 88rpx;
-  box-sizing: border-box;
-  padding: 0 20rpx;
-  font-size: 26rpx;
-  border-radius: var(--radius-btn);
-  background: var(--color-primary-soft);
-  color: var(--brand-deep);
-}
-.mini-ghost {
-  min-width: 136rpx;
-  height: 88rpx;
-  min-height: 88rpx;
-  background: var(--card-bg);
-  color: var(--text-muted);
-  border: 1rpx solid var(--color-border);
 }
 .meta {
   display: flex;
@@ -327,19 +337,7 @@ async function submit() {
   border-radius: var(--radius-tag);
   background: var(--surface-muted);
 }
-.submit {
-  margin-top: var(--gap-md);
-  width: 100%;
-  height: 88rpx;
-  min-height: 88rpx;
-  line-height: 88rpx;
-  box-sizing: border-box;
-  /* 主行动点用品牌青（改前是微信绿 --brand-wx，与全端主色不一致） */
-  background: var(--brand);
-  color: var(--white);
-  font-size: 30rpx;
-  border-radius: var(--radius-btn);
-}
+/* 2026-12-17：.submit 已随「提交审核」收敛到 app-button primary 删除（见上方 .submit-row）。 */
 .tip {
   display: block;
   margin-top: var(--gap-sm);

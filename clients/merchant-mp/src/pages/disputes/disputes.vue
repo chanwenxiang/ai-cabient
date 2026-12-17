@@ -59,14 +59,19 @@
           <!-- MA-568：后端 MerchantDisputeSummaryDto 无 lastMessage 字段，此行恒不渲染（死 UI），已移除 -->
           <view class="card-foot">
             <text class="card-id">工单 {{ fullId(item.ticketId) }}</text>
-            <view
+            <!-- 2026-12-17 按钮收敛：可点的「回复」.reply-btn 实心胶囊 → app-button primary / sm / pill。
+                 · 原 48rpx + ::after 外扩热区 → 组件 sm 档（72rpx + 组件自带 ::after 到 88rpx）。
+                 · :block="false"：原 flex-shrink:0 自适应宽，与左侧工单号同行。 -->
+            <app-button
               v-if="canReplyTicket(item)"
-              role="button"
-              class="reply-btn"
+              size="sm"
+              shape="pill"
+              :block="false"
+              label="回复"
               @click.stop="onReply(item)"
-              >回复</view
-            >
-            <view v-else class="reply-btn reply-btn--ghost">详情</view>
+            />
+            <!-- 无回复权限时的「详情」是**纯展示**（整卡可点，无 @click）⇒ 不转成按钮，保持原样 -->
+            <view v-else class="reply-btn--ghost">详情</view>
           </view>
         </view>
         <view v-if="hasMore" class="load-more" role="button" @click="loadMore">

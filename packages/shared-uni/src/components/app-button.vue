@@ -107,6 +107,11 @@ export default { name: 'AppButton' };
   content: '';
   position: absolute;
   inset: -8rpx;
+  /* 框架默认 button::after 带 width:200%/height:200%/transform:scale(.5)（发丝边用）。
+     不重置则显式宽高覆盖 inset 推导尺寸、热区扩不出去 ⇒ sm 实际热区仍是 72rpx。 */
+  width: auto;
+  height: auto;
+  transform: none;
 }
 /* size 档位：sm 72rpx / md 88rpx / lg 保持基线 88rpx。compact 是历史别名，仍受支持。 */
 .app-btn--sm {
@@ -182,6 +187,10 @@ export default { name: 'AppButton' };
   content: '';
   position: absolute;
   inset: -12rpx 0;
+  /* 同 sm/compact：重置框架默认宽高/缩放，让 inset 真正外扩纵向热区（64+24=88） */
+  width: auto;
+  height: auto;
+  transform: none;
 }
 .app-btn--alipay {
   background: linear-gradient(135deg, var(--brand-alipay, #1677ff), #4096ff);

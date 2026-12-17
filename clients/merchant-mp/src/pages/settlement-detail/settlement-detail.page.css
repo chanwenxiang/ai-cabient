@@ -11,27 +11,34 @@
   gap: var(--gap-xs);
   margin-bottom: var(--gap-sm);
 }
-/* 视觉小、热区够（触控棘轮口径：伪元素扩到 88rpx 短边） */
+/* 2026-12-17 统一（Type B 选择类 chip，不收敛到 app-button）：与 orders / business /
+   settlements 的同名 .aux-link 收敛成同一份定义。
+   · 视觉：圆角由 --radius-tag 改胶囊、描边补上（原白底无描边），选中态统一浅绿底 + 品牌字。
+   · 热区：min-height 由 48 回到 32 + ::after 纵扩 28（32+56=88，与另三处同配方）。 */
 .aux-link {
   position: relative;
-  /* 2026-12-14 热区可证：视觉 chip 不改，横向 88 + 纵向 48（::after 再扩 40 ⇒ 88） */
+  padding: var(--gap-xs) 20rpx;
   min-width: 88rpx;
-  min-height: 48rpx;
-  padding: var(--gap-xs) var(--gap-sm);
+  min-height: 32rpx;
+  box-sizing: border-box;
+  text-align: center;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
-  border-radius: var(--radius-tag);
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
   background: var(--card-bg);
+  border: 1rpx solid var(--color-border);
 }
 .aux-link::after {
   content: '';
   position: absolute;
-  inset: -20rpx 0;
+  inset: -28rpx 0;
 }
 .aux-link.active {
   color: var(--brand);
   font-weight: 600;
   background: var(--brand-soft);
+  border-color: var(--brand-mist);
 }
 .item {
   margin-bottom: var(--gap-sm);

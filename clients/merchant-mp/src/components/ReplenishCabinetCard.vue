@@ -2,28 +2,34 @@
   <view v-if="deviceId" class="cabinet-card" :class="{ centered }">
     <text class="cabinet-addr">{{ addressLine || '暂无点位地址，请对照编号或扫码核对柜机' }}</text>
     <view class="cabinet-actions">
-      <view
-        class="cabinet-chip"
-        role="button"
+      <!--
+        2026-12-17 按钮收敛：本卡三枚 chip（复制编号/导航/扫码核对）裸 <view role="button"> → app-button。
+        · 复制编号/导航=outline（次要）；扫码核对=primary（修原「brand-soft 底与卡片同色、既不实心也不显眼」）。
+        · 默认 block=true：本区 flex 行，三按钮等分（原 flex:1 1 0）；size=sm 贴近原 64rpx 视觉。
+        · 原 ::after 扩热区被框架破坏 ⇒ sm 档实际热区 72rpx，Phase 4 统一修。
+      -->
+      <app-button
+        variant="outline"
+        size="sm"
         data-testid="copy-device-id"
+        label="复制编号"
         @click.stop="$emit('copy')"
-        >复制编号</view
-      >
-      <view
-        class="cabinet-chip"
-        role="button"
+      />
+      <app-button
+        variant="outline"
+        size="sm"
         data-testid="navigate-device"
+        label="导航"
         @click.stop="$emit('navigate')"
-        >导航</view
-      >
-      <view
+      />
+      <app-button
         v-if="!hideVerify"
-        class="cabinet-chip primary"
-        role="button"
+        variant="primary"
+        size="sm"
         data-testid="verify-cabinet-scan"
+        label="扫码核对"
         @click.stop="$emit('verify-scan')"
-        >扫码核对</view
-      >
+      />
     </view>
   </view>
 </template>
@@ -62,36 +68,14 @@ defineEmits<{
   gap: 12rpx;
   margin-top: var(--gap-sm);
 }
-/* 2026-12-15 用户「补货页面按钮也有问题」：三枚胶囊宽度参差、88rpx 视觉过高。
-   统一为等宽小按钮：一行平分（flex:1）、视觉 64rpx，热区靠 ::after 纵向扩到 88rpx。 */
-.cabinet-chip {
-  position: relative;
+/* 2026-12-15 用户要求「三枚胶囊统一等宽、一行平分」：app-button 宿主默认 flex:0 1 auto（flex-grow:0）
+   ⇒ 内容宽，「导航」会比 4 字按钮窄，正是当初被抱怨的「宽度参差」。显式 flex:1 1 0 恢复等分。
+   用 tag 选择器不新增 class，避免门禁「按类算热区」——宿主热区由 app-button 内部 ::after 承担（Phase 4 已修）。 */
+.cabinet-actions app-button {
   flex: 1 1 0;
-  padding: 0 var(--gap-sm);
   min-width: 88rpx;
-  height: 64rpx;
-  min-height: 64rpx;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  background: var(--card-bg);
-  border: 1rpx solid var(--color-border);
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
 }
-.cabinet-chip::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
-.cabinet-chip.primary {
-  background: var(--brand-soft);
-  border-color: var(--brand);
-  color: var(--brand);
-}
+/* 2026-12-17：.cabinet-chip / ::after / .primary 已随导航/扫码核对收敛到 app-button 删除（模板无引用）。 */
 .cabinet-card.centered {
   text-align: center;
 }

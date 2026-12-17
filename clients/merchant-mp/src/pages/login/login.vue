@@ -95,14 +95,20 @@
               :style="{ width: '120px', height: '40px' }"
               @click="loadCaptcha"
             />
-            <text
+            <!--
+              2026-12-17 按钮收敛：验证码兜底原是无 class 的裸 <text>（热区仅行高≈30rpx，且是
+              图片加载失败后刷验证码的唯一入口）→ app-button text（brand 色 + 64rpx 热区）。
+            -->
+            <app-button
               v-else
+              variant="text"
+              :block="false"
               data-testid="login-captcha-placeholder"
-              role="button"
               aria-label="点击刷新图形验证码"
+              :loading="captchaLoading"
+              :label="captchaLoading ? '加载中…' : '点击获取'"
               @click="loadCaptcha"
-              >{{ captchaLoading ? '加载中…' : '点击获取' }}</text
-            >
+            />
           </view>
         </view>
 

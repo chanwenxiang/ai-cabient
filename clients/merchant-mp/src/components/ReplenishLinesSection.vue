@@ -47,14 +47,20 @@
             />
           </view>
           <text v-if="afterQtyText(line)" class="qty-after">{{ afterQtyText(line) }}</text>
-          <button
-            class="scan-line"
+          <!-- 2026-12-17 按钮收敛：.scan-line 手写原生 button（52rpx）→ app-button ghost / sm / pill。
+               · ghost（brand-soft 底 + brand 字）与原配色等价。
+               · :block="false"：行内与数量输入框并排，按内容宽。
+               · :disabled="scanning" 保留（扫描中不可点；此处没有 loading 态，原实现也只是降透明度）。 -->
+          <app-button
+            variant="ghost"
+            size="sm"
+            shape="pill"
+            :block="false"
             :disabled="scanning"
             data-testid="scan-product-line"
+            label="扫码"
             @click="$emit('scan-product', line)"
-          >
-            扫码
-          </button>
+          />
         </view>
         <text v-else class="qty">× {{ line.quantity }}</text>
         <template v-if="!completed">
@@ -309,52 +315,8 @@ function recapSecondary(line: Line) {
   font-size: var(--font-size-xs);
   color: var(--text-subtle);
 }
-.scan-line {
-  position: relative;
-  /* 热区/视觉分离：视觉尺寸不变，可点范围纵向 ≥88rpx；min-width 让横向可证 */
-  min-width: 88rpx;
-  margin: 0;
-  padding: 0 20rpx;
-  height: 52rpx;
-  line-height: 52rpx;
-  border: none;
-  border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-}
-
-.scan-line::after {
-  content: '';
-  position: absolute;
-  inset: -18rpx 0;
-}
-.scan-line::after {
-  border: none;
-}
-.scan-line[disabled] {
-  opacity: 0.5;
-}
-.qty-btn {
-  position: relative;
-  width: 56rpx;
-  height: 56rpx;
-  line-height: 56rpx;
-  text-align: center;
-  border-radius: 50%;
-  background: var(--card-bg);
-  color: var(--brand);
-  font-size: var(--font-size-lg);
-  font-weight: 700;
-  box-shadow: 0 2rpx 8rpx rgba(13, 148, 136, 0.12);
-}
-/* 热区/视觉分离：本体 56rpx，可点范围扩到 92rpx（门禁口径 88rpx） */
-.qty-btn::after {
-  content: '';
-  position: absolute;
-  inset: -18rpx;
-}
+/* 2026-12-17：.scan-line / 两条 ::after / [disabled] 已随行内「扫码」收敛到 app-button 删除（模板无引用）。
+   顺带清掉 .qty-btn / ::after——步进器 ± 早已换成直接输入（模板无引用，属死 CSS）。 */
 .fact {
   padding: 6rpx 12rpx;
   border-radius: var(--radius-tag);

@@ -45,21 +45,22 @@
           </view>
           <view class="item-side">
             <text class="item-cost">{{ costOf(item) }} 积分</text>
-            <button
-              class="redeem-btn"
-              :class="{
-                disabled:
-                  !!redeeming ||
-                  stockOf(item) <= 0 ||
-                  (summary?.availablePoints ?? 0) < costOf(item)
-              }"
+            <!--
+              2026-12-17 按钮收敛：裸 <button class="redeem-btn">（60rpx，::after 扩热区被框架默认
+              200%/scale(.5) 破坏 ⇒ 实际热区仍 60rpx 且上移）改为 app-button。
+              · 默认 lg=88rpx 真正满足热区；:block="false" 因 .item-side 是右对齐列。
+              · 弃用手写 .disabled（#c7d1cb 硬编码），改用组件 is-disabled（opacity .55）。
+            -->
+            <app-button
+              variant="primary"
+              :block="false"
               :disabled="
                 !!redeeming || stockOf(item) <= 0 || (summary?.availablePoints ?? 0) < costOf(item)
               "
+              :loading="redeeming === item.itemId"
+              :label="redeeming === item.itemId ? '兑换中…' : '立即兑换'"
               @click="redeem(item)"
-            >
-              {{ redeeming === item.itemId ? '兑换中…' : '立即兑换' }}
-            </button>
+            />
           </view>
         </view>
       </view>
@@ -294,26 +295,5 @@ function goPoints() {
   font-weight: 700;
   color: var(--warning);
 }
-.redeem-btn {
-  position: relative;
-  /* 热区/视觉分离：视觉尺寸不变，可点范围纵向 ≥88rpx；min-width 让横向可证 */
-  min-width: 88rpx;
-  margin: 0;
-  padding: 0 28rpx;
-  height: 60rpx;
-  line-height: 60rpx;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-caption);
-  color: var(--white);
-  background: var(--brand);
-}
-
-.redeem-btn::after {
-  content: '';
-  position: absolute;
-  inset: -14rpx 0;
-}
-.redeem-btn.disabled {
-  background: #c7d1cb;
-}
+/* 2026-12-17：.redeem-btn / ::after / .disabled 已随按钮收敛到 app-button 删除（模板无引用）。 */
 </style>

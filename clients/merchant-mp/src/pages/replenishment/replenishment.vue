@@ -19,11 +19,18 @@
           </view>
         </view>
         <text class="flow-hint">{{ heroSubtitle }}</text>
+        <!-- 2026-12-17 按钮收敛：scan-primary 裸 button / clear-pill 手写 view → app-button。
+             · 扫码找柜 = 本页主行动 ⇒ primary；临时补货 = 次级 ⇒ ghost。
+             · 原 1.7:1 的主次宽度比由 .hero-cell / .hero-cell--main 保留（页面 CSS 穿不进组件内部，
+               等分/比例只能由宿主格子给）。
+             · 原 96rpx 写死高度 → 组件 lg 档 88rpx，与首页/补货详情一致。 -->
         <view class="hero-actions">
-          <button class="scan-primary" :loading="scanning" @click="onScan">扫码找柜</button>
-          <view class="clear-pill" role="button" hover-class="clear-pill-hover" @click="goRequest"
-            >临时补货</view
-          >
+          <view class="hero-cell hero-cell--main">
+            <app-button :loading="scanning" label="扫码找柜" @click="onScan" />
+          </view>
+          <view class="hero-cell">
+            <app-button variant="ghost" label="临时补货" @click="goRequest" />
+          </view>
         </view>
         <!-- 筛选态说明行（2026-11-10 用户拍板撤掉常驻柜/清除筛选徽章——形态不好看）：
              仅深链 ?deviceId= 筛选时出现，「清除」为文字按钮；非筛选态零显示。 -->
@@ -115,21 +122,24 @@
         hint="扫码到柜可查看缺货；新任务由调度下发"
       >
         <view class="empty-actions-row">
-          <button
+          <!-- 2026-12-17 按钮收敛：empty-scan 裸 button → app-button。
+               三枚同排 ⇒ :block="false"（原 width:auto 内容宽）；「扫码到柜」是空态唯一主动作 ⇒ primary，
+               两个状态切换降为 ghost（一屏只留一个实心主按钮）。 -->
+          <app-button
             v-if="pendingCount === 0 && completedCount > 0 && status !== 'COMPLETED'"
-            class="empty-scan"
+            variant="ghost"
+            :block="false"
+            label="查看已完成"
             @click="changeStatus('COMPLETED')"
-          >
-            查看已完成
-          </button>
-          <button
+          />
+          <app-button
             v-if="status && pendingCount === 0 && completedCount > 0"
-            class="empty-scan ghost"
+            variant="ghost"
+            :block="false"
+            label="查看全部"
             @click="changeStatus('')"
-          >
-            查看全部
-          </button>
-          <button class="empty-scan" @click="onScan">扫码到柜</button>
+          />
+          <app-button :block="false" label="扫码到柜" @click="onScan" />
         </view>
       </empty-state>
       <view

@@ -136,7 +136,14 @@
       </view>
 
       <text v-if="err" class="err">{{ err }}</text>
-      <text role="button" aria-label="取消" class="cancel-link" @click="onCancel">稍后再说</text>
+      <!--
+        2026-12-17 按钮收敛：cancel-link 手写 <text>（text-subtle #94a3b8 压白底 2.6:1）→ app-button text。
+        · text 变体用 brand 色（--color-link），对比度优于原 text-subtle。
+        · 默认 block=true：原 display:block 整行居中，text 变体 block 时满宽居中，形态一致。
+      -->
+      <view class="cancel-wrap">
+        <app-button variant="text" aria-label="取消" label="稍后再说" @click="onCancel" />
+      </view>
     </view>
   </view>
 </template>
@@ -762,16 +769,11 @@ function onCancel() {
   text-align: center;
   margin-top: var(--gap-sm);
 }
-.cancel-link {
-  display: block;
-  text-align: center;
-  color: var(--text-subtle);
-  font-size: var(--font-size-md);
+/*
+ * 2026-12-17：cancel-link 手写 <text> 已收敛到 app-button text；本容器只承接原 margin-top。
+ * （app-button 是 margin:0 且样式隔离，间距只能由外部容器给。）
+ */
+.cancel-wrap {
   margin-top: var(--gap-md);
-  padding: 12rpx 0;
-  /* 2026-12-14 热区可证（整行可点） */
-  min-width: 88rpx;
-  min-height: 88rpx;
-  box-sizing: border-box;
 }
 </style>

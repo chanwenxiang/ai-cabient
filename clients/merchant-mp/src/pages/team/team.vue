@@ -93,11 +93,15 @@
             >
           </view>
         </scroll-view>
+        <!-- 2026-12-17 按钮收敛：.btn 裸 button → app-button（ghost 取消 / primary 确认邀请）。
+             两枚仍等分 ⇒ 各套一层 .btn-cell（flex:1），页面 CSS 穿不进组件内部，宽度只能由宿主给。 -->
         <view class="dialog-actions">
-          <button class="btn ghost" @click="inviteVisible = false">取消</button>
-          <button class="btn" :disabled="saving" :loading="saving" @click="onInvite">
-            确认邀请
-          </button>
+          <view class="btn-cell">
+            <app-button variant="ghost" label="取消" @click="inviteVisible = false" />
+          </view>
+          <view class="btn-cell">
+            <app-button :loading="saving" label="确认邀请" @click="onInvite" />
+          </view>
         </view>
       </AppSheet>
 
@@ -129,9 +133,7 @@
                 >{{ teamRoleLabel(r.roleKey, r.roleName) }}</text
               >
             </view>
-            <button class="btn block" :disabled="saving" :loading="saving" @click="onSaveRole">
-              保存角色
-            </button>
+            <app-button :loading="saving" label="保存角色" @click="onSaveRole" />
           </view>
 
           <view v-if="canReset" class="section">
@@ -144,9 +146,14 @@
               :value="resetPassword"
               @input="resetPassword = eventInput($event)"
             />
-            <button class="btn block" :disabled="saving" :loading="saving" @click="onResetPassword">
-              确认重置
-            </button>
+            <!-- 重置密码 = 改掉他人登录凭证（不可逆、影响对方）⇒ danger-outline：
+                 红色描边保留「否定类」语义，但不与上方实心「保存角色」抢权重。 -->
+            <app-button
+              variant="danger-outline"
+              :loading="saving"
+              label="确认重置"
+              @click="onResetPassword"
+            />
           </view>
 
           <view
@@ -157,21 +164,17 @@
             "
             class="section"
           >
-            <button
+            <app-button
               v-if="manageUser.status !== 'INACTIVE'"
-              class="btn danger block"
-              :disabled="saving"
+              variant="danger"
               :loading="saving"
+              label="停用该成员"
               @click="onDisable"
-            >
-              停用该成员
-            </button>
-            <button v-else class="btn block" :disabled="saving" :loading="saving" @click="onEnable">
-              重新启用
-            </button>
+            />
+            <app-button v-else :loading="saving" label="重新启用" @click="onEnable" />
           </view>
         </scroll-view>
-        <button class="btn ghost block" @click="manageVisible = false">关闭</button>
+        <app-button variant="ghost" label="关闭" @click="manageVisible = false" />
       </AppSheet>
     </view>
   </view>

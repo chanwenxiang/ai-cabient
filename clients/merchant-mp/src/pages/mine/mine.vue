@@ -60,16 +60,15 @@
         :value="profileForm.alertContactPhone"
         @input="profileForm.alertContactPhone = eventInput($event)"
       />
+      <!-- 2026-12-17 按钮收敛：.btn 裸 button → app-button（ghost 取消 / primary 保存）。
+           等分宽度由 .btn-cell 承担（页面 CSS 穿不进 app-button 内部）。 -->
       <view class="dialog-actions">
-        <button class="btn ghost" @click="profileEditVisible = false">取消</button>
-        <button
-          class="btn"
-          :loading="profileSaving"
-          :disabled="profileSaving"
-          @click="saveProfileEdit"
-        >
-          保存
-        </button>
+        <view class="btn-cell">
+          <app-button variant="ghost" label="取消" @click="profileEditVisible = false" />
+        </view>
+        <view class="btn-cell">
+          <app-button :loading="profileSaving" label="保存" @click="saveProfileEdit" />
+        </view>
       </view>
     </AppSheet>
 
@@ -100,8 +99,12 @@
         </view>
       </scroll-view>
       <view class="dialog-actions">
-        <button class="btn ghost" @click="orgSheetVisible = false">取消</button>
-        <button class="btn" @click="pickOrg('')">显示全部组织</button>
+        <view class="btn-cell">
+          <app-button variant="ghost" label="取消" @click="orgSheetVisible = false" />
+        </view>
+        <view class="btn-cell">
+          <app-button label="显示全部组织" @click="pickOrg('')" />
+        </view>
       </view>
     </AppSheet>
 
@@ -560,26 +563,10 @@ async function onLogout() {
   gap: var(--gap-sm);
   margin-top: var(--gap-xs);
 }
-.btn {
-  flex: 1;
-  background: var(--brand);
-  color: var(--white);
-  border: none;
-  border-radius: var(--radius-btn);
-  font-size: var(--font-size-md);
-  min-height: 88rpx; /* 官方最小触控高度（44pt） */
-  /* 2026-12-14 热区可证：等分按钮宽度来自 flex ⇒ 补 min-width */
-  min-width: 88rpx;
-  line-height: 1.2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-}
-.btn.ghost {
-  background: var(--color-border-subtle);
-  color: var(--text-muted);
+/* 2026-12-17：.btn / .btn.ghost 已随按钮收敛到 app-button 删除（模板无引用）。 */
+.btn-cell {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .page {

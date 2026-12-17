@@ -75,9 +75,17 @@
               aria-label="搜索订单"
               @confirm="applySearch"
             />
-            <text role="button" class="filter-reset" aria-label="重置筛选" @click="resetFilters"
-              >重置</text
-            >
+            <!--
+              2026-12-17 按钮收敛：filter-reset「重置」原 text-subtle(#b2b2b2) 压白底 2.1:1、22rpx → app-button text。
+              · text 变体用 brand 色，对比度远优于原；:block="false" 保持行尾内联（原 inline-flex + flex-shrink:0）。
+            -->
+            <app-button
+              variant="text"
+              :block="false"
+              aria-label="重置筛选"
+              label="重置"
+              @click="resetFilters"
+            />
           </view>
           <!-- 口径说明（审计 M3）：后端导出仅支持柜机筛选；状态/时间/关键词只影响列表 -->
           <text v-if="canExport" class="export-hint"
@@ -686,22 +694,26 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   height: 72rpx;
   box-sizing: border-box;
 }
+/* 2026-12-17 统一（Type B 选择类 chip，不收敛到 app-button）：本页 .aux-link 曾是
+   「#f1f5f9 浅灰底 + 透明边」，而 business / settlements / settlement-detail 三处同名类各写各的
+   （无底 / 无底 / 白底+--radius-tag）。四处统一成下面这一份：
+   · 白底 + 1rpx 描边 + 胶囊：白卡上靠描边可见、灰底页（settlement-detail）上靠白底可见，
+     两个场景都成立；且与同排的 .filter-picker / .search-input 同视觉语言。
+   · 选中态统一为「浅绿底 + 品牌字 + brand-mist 边」。
+   · 热区配方不变：min-width/min-height + ::after 纵向外扩（MA-157 口径）。 */
 .aux-link {
   position: relative;
-  /* 2026-12-09：文字链接改 chip（浅底 pill，选中态浅绿底+绿字），与柜机/搜索同语言；
-     padding 撑出 40rpx 高，热区仍由 ::after 扩（MA-157 同口径）。 */
   padding: var(--gap-xs) 20rpx;
   min-width: 88rpx;
   min-height: 32rpx;
+  box-sizing: border-box;
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   flex-shrink: 0;
   border-radius: var(--radius-pill);
-  /* 2026-12-09 三改：二改的 --surface-muted(#f4f7f5) 在白卡上几乎不可见（真机仍像纯文字），
-     加深一档到 #f1f5f9——分段胶囊：未选中浅灰、选中浅绿。 */
-  background: #f1f5f9;
-  border: 1rpx solid transparent;
+  background: var(--card-bg);
+  border: 1rpx solid var(--color-border);
 }
 .aux-link::after {
   content: '';
@@ -753,21 +765,7 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   color: var(--text-subtle);
   margin-left: var(--gap-xs);
 }
-.filter-reset {
-  /* 重置已移到搜索框行尾：与 input 同排（行高 88rpx），热区四周扩都不会撞别的可点目标 */
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-width: 88rpx;
-  min-height: 88rpx;
-  white-space: nowrap;
-  padding: 0 12rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
-  flex-shrink: 0;
-}
+/* 2026-12-17：.filter-reset 已随「重置」收敛到 app-button text 删除（模板无引用）。 */
 .export-hint {
   display: block;
   margin-top: var(--gap-xs);

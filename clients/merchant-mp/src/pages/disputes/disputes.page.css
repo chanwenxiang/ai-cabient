@@ -134,11 +134,10 @@
   word-break: break-all;
   pointer-events: none;
 }
-.reply-btn {
-  flex-shrink: 0;
-  /* MA-162：真机实测 44×22（< 88rpx=45.76px）。横向补 min-width 让药丸真实变宽；
-     纵向靠负 inset 外扩——`.card-foot` 上下只有边框与卡片内边距、无相邻可点元素，
-     左侧 `.card-id` 是 flex:1 的不可点文本 ⇒ 两侧扩展都不会抢别人的点击。 */
+/* 2026-12-17：可点的 .reply-btn 已随「回复」收敛到 app-button primary / sm / pill 删除（模板无引用）。
+   剩下的 `.reply-btn--ghost` 是**无 @click 的纯展示**（「详情」，整卡可点）——不转成按钮，
+   把原基类的尺寸/圆角/热区并进来，视觉与改前一致。 */
+.reply-btn--ghost {
   position: relative;
   box-sizing: border-box;
   display: flex;
@@ -151,17 +150,13 @@
   border-radius: var(--radius-pill);
   font-size: var(--font-size-sm);
   font-weight: 600;
-  color: var(--white);
-  background: var(--brand);
+  color: var(--brand);
+  background: var(--brand-soft);
 }
-.reply-btn::after {
+.reply-btn--ghost::after {
   content: '';
   position: absolute;
   inset: -22rpx 0;
-}
-.reply-btn--ghost {
-  color: var(--brand);
-  background: var(--brand-soft);
 }
 .trunc-hint {
   display: block;

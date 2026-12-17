@@ -52,15 +52,20 @@
               <text class="cart-shop-amt">{{ shoppingCartAmount }}</text>
             </view>
           </view>
-          <text
+          <!--
+            2026-12-17 按钮收敛：cart-clear-btn 手写 <text> → app-button soft
+            （soft = brand-soft 底 + brand-deep 字，正好匹配原配色）；:block="false" 保持行内自适应宽。
+            注：「清空购物车」属破坏性操作，审计建议 danger-outline（红）——属语义变更，先保留青绿，待你定。
+          -->
+          <app-button
             v-if="shoppingCartQty > 0"
-            role="button"
-            class="cart-clear-btn"
+            variant="soft"
+            :block="false"
             data-testid="cart-clear"
             aria-label="清空购物车"
+            label="清空"
             @click.stop="$emit('clearCart')"
-            >清空</text
-          >
+          />
         </view>
       </view>
     </template>
@@ -72,17 +77,21 @@
       <view v-if="sessionActive" class="cart-status-chip" :class="stateTone">
         {{ cartBarAction }}
       </view>
-      <button
+      <!--
+        2026-12-17 按钮收敛：cart-cta 裸 button → app-button primary。
+        · :block="false"：原 flex-shrink:0 自适应宽（padding 0 48rpx），非通栏。
+        · shape 用默认 panel（16rpx），统一全 app 按钮（原 pill 999px 是孤例）。
+        · :loading 已含禁用语义，去掉原并行的 :disabled；组件自带 hover-class，去掉手写 btn-hover。
+      -->
+      <app-button
         v-else-if="canReopen"
-        class="cart-cta"
-        hover-class="btn-hover"
+        variant="primary"
+        :block="false"
         data-testid="open-door-again"
         :loading="opening"
-        :disabled="opening"
+        :label="opening ? '开门中…' : '再次开门'"
         @click="$emit('reopen')"
-      >
-        {{ opening ? '开门中…' : '再次开门' }}
-      </button>
+      />
     </template>
   </view>
 </template>
@@ -243,42 +252,7 @@ export default {
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
-.cart-cta {
-  margin: 0;
-  padding: 0 48rpx;
-  min-width: 88rpx;
-  min-height: 88rpx;
-  height: 88rpx;
-  line-height: 1.2;
-  background: var(--brand);
-  color: var(--white);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-lg);
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-  box-shadow: var(--shadow-card);
-  flex-shrink: 0;
-}
-.cart-cta::after {
-  border: none;
-}
-.cart-clear-btn {
-  flex-shrink: 0;
-  min-width: 88rpx;
-  min-height: 88rpx;
-  padding: 0 22rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-sm);
-  color: var(--brand-deep);
-  background: var(--brand-soft);
-  border-radius: var(--radius-pill);
-}
+/* 2026-12-17：.cart-cta / .cart-cta::after / .cart-clear-btn 已随按钮收敛到 app-button 删除（模板无引用）。 */
 /*
  * 2026-12-08 用户拍板：刷新状态/未出账单? 按钮删除（结算轮询本就自动进行，
  * 手动刷新为冗余兜底；帮助路径在订单页与客服），关门提示与购物车合并单行。

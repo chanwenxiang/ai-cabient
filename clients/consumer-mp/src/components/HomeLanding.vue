@@ -44,37 +44,44 @@
           <view class="error-copy">
             <text class="error-title">{{ landingErrorTitle }}</text>
             <text class="error-detail">{{ landingError }}</text>
+            <!--
+              2026-12-17 按钮收敛：四个错误动作从手写 <text role="button"> 改为 app-button。
+              · variant：主行动（去充值/重试开门）= primary；次要（重新扫码/换一台）= ghost。
+              · :block="false"：本区是 flex 并排，app-button 默认 block=true 会各占满一行。
+              · shape 用默认 panel（16rpx），与全 app 按钮统一（原手写用 pill 999px 是孤例）。
+              · 原 .error-action 白字压 rgba(255,255,255,.14) 对比度仅 2.3:1；ghost 浅底青绿字可读。
+            -->
             <view class="error-actions">
-              <text
+              <app-button
                 v-if="landingErrorKind === 'balance'"
-                role="button"
-                class="error-action primary"
+                variant="primary"
+                :block="false"
+                label="去充值"
                 @click="$emit('recharge')"
-                >去充值</text
-              >
-              <text
+              />
+              <app-button
                 v-else-if="lastFailedDeviceId"
-                role="button"
-                class="error-action primary"
+                variant="primary"
+                :block="false"
+                label="重试开门"
                 @click="$emit('retry')"
-                >重试开门</text
-              >
-              <text
+              />
+              <app-button
                 v-if="landingErrorKind === 'device_not_found'"
-                role="button"
-                class="error-action"
+                variant="ghost"
+                :block="false"
+                label="重新扫码"
                 @click="$emit('scan')"
-                >重新扫码</text
-              >
-              <text
-                role="button"
-                class="error-action"
+              />
+              <app-button
+                variant="ghost"
+                :block="false"
+                label="换一台"
                 @click="
                   landingError = '';
                   $emit('scan');
                 "
-                >换一台</text
-              >
+              />
             </view>
           </view>
           <text
@@ -185,13 +192,14 @@
         <!-- #ifndef MP-ALIPAY -->
         <text class="landing-sheet-body">扫码开门需先完成微信授权</text>
         <!-- #endif -->
+        <!--
+          2026-12-17 按钮收敛：授权弹层 取消/去登录 手写 <text> → app-button。
+          · 深色 brand-deep 弹层上：去登录=primary（青绿实心），取消=ghost（浅底青绿字，可读）。
+          · 默认 block=true：本区 flex 行，两按钮等分（保留原 flex:1 1 0 等宽）。
+        -->
         <view class="landing-sheet-actions">
-          <text role="button" class="landing-sheet-btn" @click="$emit('dismissAuthPrompt')"
-            >取消</text
-          >
-          <text role="button" class="landing-sheet-btn primary" @click="$emit('login')"
-            >去登录</text
-          >
+          <app-button variant="ghost" label="取消" @click="$emit('dismissAuthPrompt')" />
+          <app-button variant="primary" label="去登录" @click="$emit('login')" />
         </view>
       </view>
     </view>
@@ -741,6 +749,8 @@ export default {
 .error-copy {
   min-width: 0;
   flex: 1;
+  /* 2026-12-17 用户要求：标题/详情居中（如「柜机暂停营业」）——图标在左、关闭在右，文字在两者之间居中 */
+  text-align: center;
 }
 .error-title,
 .error-detail {
@@ -760,31 +770,12 @@ export default {
 .error-actions {
   display: flex;
   flex-wrap: wrap;
+  /* 2026-12-17 用户要求：按钮组随文字一起居中 */
+  justify-content: center;
   gap: 12rpx;
   margin-top: 12rpx;
 }
-.error-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 88rpx;
-  /* 2026-12-14 热区可证：宽度来自内容 + padding，补 min-width */
-  min-width: 88rpx;
-  /*
-   * 🔴 2026-12-15 回归修正：不要加 box-sizing:border-box——本胶囊有 gap-xs 的纵向内边距，
-   * border-box 会让 min-height 把内边距算进去，按钮从 104rpx 缩到 88rpx（视觉变矮）。
-   * content-box 下 min-height 仍可证（88rpx），实际高度 104rpx，热区只大不小。
-   */
-  padding: var(--gap-xs) 20rpx;
-  border-radius: var(--radius-pill);
-  color: var(--white);
-  font-size: var(--font-size-sm);
-  background: var(--on-deep-fill);
-}
-.error-action.primary {
-  color: var(--white);
-  background: var(--brand);
-}
+/* 2026-12-17：.error-action / .error-action.primary 已随按钮收敛到 app-button 删除（模板无引用）。 */
 .error-close {
   display: flex;
   align-items: center;
@@ -912,6 +903,11 @@ export default {
   margin-top: var(--gap-md);
   box-sizing: border-box;
 }
+/* 恢复原 .landing-sheet-btn 的 flex:1 1 0 等分：app-button 宿主默认内容宽，配合 space-between 会跑到两端。
+   下方 .landing-sheet .app-btn 命中的是组件内部按钮、宿主才是 flex 行定宽的那层，故补在宿主上。 */
+.landing-sheet-actions app-button {
+  flex: 1 1 0;
+}
 .landing-sheet .app-btn {
   width: 100% !important;
   max-width: none !important;
@@ -920,25 +916,7 @@ export default {
   margin-left: 0 !important;
   margin-right: 0 !important;
 }
-.landing-sheet-btn {
-  flex: 1 1 0;
-  min-width: 88rpx;
-  min-height: 88rpx;
-  padding: 18rpx var(--gap-sm);
-  border-radius: var(--radius-pill);
-  border: 1rpx solid rgba(255, 255, 255, 0.28);
-  color: var(--white);
-  font-size: var(--font-size-body);
-  line-height: 1.2;
-  text-align: center;
-  box-sizing: border-box;
-  background: var(--brand-ink, #0f3f3c);
-}
-.landing-sheet-btn.primary {
-  border-color: transparent;
-  background: var(--brand);
-  font-weight: 600;
-}
+/* 2026-12-17：.landing-sheet-btn / .primary 已随授权弹层按钮收敛到 app-button 删除（模板无引用）。 */
 .landing-sheet-cancel-wrap {
   display: flex;
   justify-content: center;

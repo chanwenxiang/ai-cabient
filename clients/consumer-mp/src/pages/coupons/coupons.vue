@@ -58,14 +58,18 @@
             >
             <text class="coupon-scope">{{ deviceScopeText(c.deviceScope) }}</text>
             <text v-if="c.description" class="coupon-desc">{{ c.description }}</text>
-            <text
+            <!--
+              2026-12-17 按钮收敛：coupon-pick 手写 <text>（48rpx，::after 扩区被框架破坏）→ app-button。
+              · 两态映射 variant：未选=soft（brand-soft 底+brand-deep 字）、已选=primary（brand 底+白字）。
+              · 默认 lg=88rpx 真正满足热区（原 48rpx）；:block="false" 券卡内自适应宽。
+            -->
+            <app-button
               v-if="c.status === 'UNUSED'"
-              role="button"
-              class="coupon-pick"
-              :class="{ on: preferredId === c.couponId }"
+              :variant="preferredId === c.couponId ? 'primary' : 'soft'"
+              :block="false"
+              :label="preferredId === c.couponId ? '已设为优先使用' : '设为优先使用'"
               @click.stop="pickForNextOpen(c)"
-              >{{ preferredId === c.couponId ? '已设为优先使用' : '设为优先使用' }}</text
-            >
+            />
           </view>
         </view>
         <!-- 2026-12-10 §24：后端列表查询已加有界上限，达到上限时必须明示截断（缺陷类门禁 G「静默截断」口径） -->
@@ -321,33 +325,7 @@ function pickForNextOpen(c: CouponDto) {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }
-.coupon-pick {
-  position: relative;
-  /* 热区/视觉分离：视觉尺寸不变，可点范围纵向 ≥88rpx；min-width 让横向可证 */
-  min-width: 88rpx;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: 12rpx;
-  font-size: var(--font-size-sm);
-  color: var(--brand-deep);
-  padding: var(--gap-xs) var(--gap-sm);
-  min-height: 48rpx;
-  border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  border: 1rpx solid var(--brand-mist);
-}
-
-.coupon-pick::after {
-  content: '';
-  position: absolute;
-  inset: -20rpx 0;
-}
-.coupon-pick.on {
-  background: var(--brand-deep);
-  color: var(--white);
-  border-color: var(--brand-deep);
-}
+/* 2026-12-17：.coupon-pick / ::after / .on 已随按钮收敛到 app-button（soft↔primary 两态）删除。 */
 .coupon-status-badge {
   font-size: var(--font-size-xs);
   padding: 4rpx 12rpx;

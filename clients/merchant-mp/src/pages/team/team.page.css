@@ -235,35 +235,11 @@
   color: var(--text-muted);
   margin-bottom: 12rpx;
 }
-.btn {
-  flex: 1;
-  background: var(--brand);
-  color: var(--white);
-  border: none;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-md);
-  min-height: 88rpx; /* 官方最小触控高度（44pt） */
-  line-height: 1.2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-}
-.btn.block {
-  width: 100%;
-  margin-bottom: 12rpx;
-  flex: none;
-}
-.btn.ghost {
-  background: var(--color-border-subtle);
-  color: var(--text-muted);
-}
-.btn.danger {
-  background: var(--color-danger);
-}
-.btn::after {
-  border: none;
+/* 2026-12-17：.btn / .btn.block / .btn.ghost / .btn.danger / .btn::after 已随按钮收敛到
+   app-button 删除（模板无引用）。并排两枚按钮的等分由 .btn-cell 承担。 */
+.btn-cell {
+  flex: 1 1 0;
+  min-width: 0;
 }
 /* 团队弹层（AppSheet bodyScroll=false）：邀请表单/成员管理列表滚动区，flex 列内占满剩余高度可滚动 */
 .sheet-scroll {

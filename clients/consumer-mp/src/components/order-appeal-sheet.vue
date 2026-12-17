@@ -91,14 +91,14 @@
         :label="submitLabel"
         @click="emit('submit')"
       />
-      <text
-        role="button"
-        class="order-appeal-cancel"
-        :class="surfaceClass"
-        aria-label="取消申诉"
-        @click="emit('close')"
-        >取消</text
-      >
+      <!--
+        2026-12-17 按钮收敛：order-appeal-cancel 手写 <text>（text-subtle 2.6:1）→ app-button text。
+        · text 变体用 brand 色，对比度优于原 text-subtle。
+        · 原 :class="surfaceClass" 的两态 margin 移到 wrapper（app-button margin:0 且隔离）。
+      -->
+      <view class="order-appeal-cancel-wrap" :class="surfaceClass">
+        <app-button variant="text" aria-label="取消申诉" label="取消" @click="emit('close')" />
+      </view>
     </view>
   </view>
 </template>
@@ -423,22 +423,14 @@ function onReasonInput(e: unknown) {
   border-radius: var(--radius-tag);
   font-size: var(--font-size-h2);
 }
-.order-appeal-cancel {
-  display: block;
-  text-align: center;
-  color: var(--text-subtle);
-  font-size: var(--font-size-md);
-  /* 2026-12-14 热区可证（整行可点） */
-  min-width: 88rpx;
-  min-height: 88rpx;
-  box-sizing: border-box;
-}
-.order-appeal-cancel.surface-order-detail {
+/*
+ * 2026-12-17：order-appeal-cancel 手写 <text> 已收敛到 app-button text；本容器只承接原两态 margin。
+ * （app-button 是 margin:0 且样式隔离，间距只能由外部容器给。）
+ */
+.order-appeal-cancel-wrap.surface-order-detail {
   margin-top: 20rpx;
-  padding: var(--gap-xs);
 }
-.order-appeal-cancel.surface-result {
+.order-appeal-cancel-wrap.surface-result {
   margin-top: var(--gap-sm);
-  padding: 12rpx;
 }
 </style>

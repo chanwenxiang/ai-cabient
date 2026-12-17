@@ -39,10 +39,26 @@
           <view class="list-head">
             <text class="list-title">补货商品（{{ rows.length }}）</text>
             <view v-if="editable" class="list-actions">
-              <text role="button" class="act-btn" @click="openAdd()">添加商品</text>
-              <text v-if="rows.length" role="button" class="act-btn danger" @click="openBatch()"
-                >批量移除</text
-              >
+              <!-- 2026-12-17 按钮收敛：.act-btn 手写胶囊 → app-button（outline / danger-outline，sm + pill）。
+                   行内并排 ⇒ :block="false"。行内「添加」标签（.add-pick）不是按钮——整行才是点击目标，
+                   保持原样，避免在可点行里再套一层 button。 -->
+              <app-button
+                variant="outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                label="添加商品"
+                @click="openAdd()"
+              />
+              <app-button
+                v-if="rows.length"
+                variant="danger-outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                label="批量移除"
+                @click="openBatch()"
+              />
             </view>
             <text v-else class="list-tip">改确认值后点「保存」</text>
           </view>
@@ -157,7 +173,8 @@
         <view v-if="addLoading" class="empty-inline">正在加载可添加的商品…</view>
         <view v-else-if="addError" class="empty-inline">
           <text>{{ addError }}</text>
-          <text role="button" class="act-btn" @click="openAdd(true)">重试</text>
+          <!-- 重试 = 纯文字操作 ⇒ app-button text（透明底 + 品牌色，64rpx 热区由组件 ::after 扩） -->
+          <app-button variant="text" :block="false" label="重试" @click="openAdd(true)" />
         </view>
         <view v-else-if="!addCandidates.length" class="empty-inline">没有可添加的商品</view>
         <view
@@ -202,9 +219,15 @@
         </view>
         <view class="batch-all">
           <text class="batch-count">已选 {{ batchPicked.length }} / {{ rows.length }} 种</text>
-          <text role="button" class="act-btn" @click="togglePickAll()">{{
-            allPicked ? '取消全选' : '全选'
-          }}</text>
+          <!-- 2026-12-17 按钮收敛：全选/取消全选 → app-button outline / sm / pill（行内自适应宽） -->
+          <app-button
+            variant="outline"
+            size="sm"
+            shape="pill"
+            :block="false"
+            :label="allPicked ? '取消全选' : '全选'"
+            @click="togglePickAll()"
+          />
         </view>
         <scroll-view scroll-y class="sheet-scroll">
           <view
@@ -829,7 +852,9 @@ function cancelOrder() {
   color: var(--text-subtle);
 }
 /* 2026-12-15 统一：本页原先的 5 处「纯文字操作」（添加商品/批量移除/移除/重试/全选）
-   改描边小按钮，视觉 64rpx + ::after 外扩到 88rpx 热区，与备货单列表的 .po-btn 同款。 */
+   改描边小按钮，视觉 64rpx + ::after 外扩到 88rpx 热区，与备货单列表的 .po-btn 同款。
+   2026-12-17 按钮收敛：其中 4 处已换成 app-button（sm + pill），本类只剩
+   `.add-pick`（弹层候选行右侧的「添加」**标签**——整行才是点击目标，不能再套一层 button）。 */
 .act-btn {
   position: relative;
   display: inline-flex;
@@ -852,10 +877,7 @@ function cancelOrder() {
   position: absolute;
   inset: -12rpx 0;
 }
-.act-btn.danger {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
-}
+/* 2026-12-17：.act-btn.danger 已随「批量移除」收敛到 app-button danger-outline 删除（模板无引用）。 */
 .dialog-head {
   display: flex;
   align-items: center;

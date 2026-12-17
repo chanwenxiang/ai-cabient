@@ -9,7 +9,18 @@
       <view v-else-if="errorView" class="state">
         <text class="state-title">{{ errorView.title }}</text>
         <text class="state-desc">{{ errorView.desc }}</text>
-        <view v-if="canRetry" role="button" class="retry-link" @click="retryLoad">重新加载</view>
+        <!-- 2026-12-17 按钮收敛：.retry-link 描边小按钮 → app-button outline / sm / pill。
+             :block="false" 保持内容宽；原 margin-top 由宿主类 .retry-row 保留。 -->
+        <app-button
+          v-if="canRetry"
+          class="retry-row"
+          variant="outline"
+          size="sm"
+          shape="pill"
+          :block="false"
+          label="重新加载"
+          @click="retryLoad"
+        />
       </view>
       <view v-else-if="!src" class="state">
         <empty-state compact title="缺少视频地址" :hint="emptyStateDesc" />
@@ -46,8 +57,17 @@
       </template>
       <view v-if="canRetry" class="back-row">
         <!-- 2026-12-15：改成描边小按钮后不能再挂 .app-link-chevron——它的 ::after（尾箭头）
-             会与 .back-link::after（热区外扩）合并成一条偏到左上角的黑边。 -->
-        <view role="button" class="back-link" @click="goBack">{{ backLabel }}</view>
+             会与热区外扩的 ::after 合并成一条偏到左上角的黑边。
+             2026-12-17 按钮收敛：.back-link → app-button outline / sm / pill（:block="false"，
+             .back-row 是 flex 居中，宿主按内容宽即可）。 -->
+        <app-button
+          variant="outline"
+          size="sm"
+          shape="pill"
+          :block="false"
+          :label="backLabel"
+          @click="goBack"
+        />
       </view>
     </view>
   </view>
@@ -290,28 +310,14 @@ function goBack() {
   padding: 0 var(--gap-lg);
   line-height: 1.5;
 }
-.retry-link {
-  position: relative;
+/* 2026-12-17：.retry-link / ::after 已随「重新加载」收敛到 app-button 删除（模板无引用）。
+   原 margin-top 改挂在宿主上（宿主默认 inline，纵向 margin 不生效 ⇒ 显式 display:block）。 */
+.retry-row {
+  display: block;
   margin-top: var(--gap-md);
-  height: 64rpx;
-  min-height: 64rpx;
-  /* 2026-12-14 热区可证：补最小宽度 */
+  /* 门禁量宿主类：补显式热区（内部 sm 按钮内容宽，宿主给 88rpx 下限） */
   min-width: 88rpx;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--gap-lg);
-  border-radius: var(--radius-pill);
-  border: 1rpx solid var(--brand);
-  background: var(--card-bg);
-  color: var(--brand);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-.retry-link::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
+  min-height: 88rpx;
 }
 .meta {
   color: var(--text-muted);
@@ -332,29 +338,7 @@ function goBack() {
   display: flex;
   justify-content: center;
 }
-/* 2026-12-15 统一：返回/重试这类操作从纯文字链改成描边小按钮（视觉 64rpx，热区靠 ::after 到 88rpx） */
-.back-link {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 88rpx;
-  height: 64rpx;
-  min-height: 64rpx;
-  padding: 0 var(--gap-lg);
-  box-sizing: border-box;
-  border-radius: var(--radius-pill);
-  border: 1rpx solid var(--brand);
-  background: var(--card-bg);
-  color: var(--brand);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-.back-link::after {
-  content: '';
-  position: absolute;
-  inset: -12rpx 0;
-}
+/* 2026-12-17：.back-link / ::after 已随「返回」收敛到 app-button 删除（模板无引用）。 */
 .clip-bar {
   display: flex;
   flex-wrap: wrap;
