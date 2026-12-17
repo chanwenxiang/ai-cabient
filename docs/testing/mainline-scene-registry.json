@@ -1630,11 +1630,16 @@
       "title": "通知送达",
       "section": "B17 通知送达",
       "workflow": "W3",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B17/B17-evidence.json",
+        "output/testing/2026-12-17-W2-B17/b17-db-evidence.txt",
+        "output/testing/2026-12-17-W2-B17/b17-env-probe3.txt",
+        "output/testing/2026-12-17-W2-B17/b17-test-summary.txt"
+      ],
+      "crossEnd": "生产只读核验 + 自动化测试（部署 3188b9d8）：可测部分通过——近 14 天 WECHAT_OFFICIAL SENT=46、WECHAT_SUBSCRIBE SENT=1/FAILED=244（均「用户未绑定微信 openid」确定性跳过）、SMS FAILED=240（2026-12-08 历史「SMS webhook URL not configured」）、IN_APP SENT=50；微信失败不阻断站内信/业务主流程，outbox SENT=42/DEAD=1 有告警；模板均 ACTIVE，unpaid_order_dunning 配置 SMS 且 aliyun_template_code=SMS_512512665；当前容器 env 已配 Aliyun 凭据/provider、SMS_WEBHOOK_URL 为空；9 类 115 项通知测试全绿（ExternalNotificationDispatcherTest 40 等，明确 SENT 仅代表渠道受理非用户到达）。",
       "issueRef": null,
-      "reason": null
+      "reason": "部分通过但场景阻塞：①缺真实已订阅端，无法验证微信订阅一次性额度耗尽降级；②无微信模板报备状态查询/测试模板，无法验证未报备/审核中拒发；③sms.delivery_probe.enabled=false 且无新短信回执，无法验证 SMS 实际到达率与限流触发。历史 2026-12-08 SMS 失败为旧配置数据，需有真实短信发送后复核 Aliyun 通道与回执。"
     },
     {
       "id": "B18",
