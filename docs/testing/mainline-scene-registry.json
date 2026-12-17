@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-17T14:25:30.480Z"
+    "statusUpdatedAt": "2026-12-17T14:48:13.404Z"
   },
   "scenes": [
     {
@@ -751,11 +751,13 @@
       "title": "并发开门",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C1-offline-concurrency.json"
+      ],
+      "crossEnd": "无 ONLINE 设备可用时的并发负向探测：以消费者 user_id=1 token 对 EG858564255060 同时并发 5 路 POST /api/v2/sessions（各自独立 idempotencyKey，271ms 内返回），5 路全部 409「设备离线，暂不可开门」，前后 GET /api/v2/sessions/active 均 data=null，无会话落库；说明离线状态下并发请求不产生多会话/不崩溃。未完成（BLOCKED 主因）：锁串行「同一柜机并发只成功一次」必须设备 ONLINE 才走得到成功路径；当前全库 4 台设备均 OFFLINE（实体柜 EG858564255060 关机，其余 EG565673279564/EG867348293759/EG166616960900 均 OFFLINE），需柜机开机或按 §5.6 用 edge/device-simulator 上线的非物理柜补测。",
       "issueRef": null,
-      "reason": null
+      "reason": "设备全部 OFFLINE，仅完成 5 路并发离线拒绝探测（全 409、无会话落库）；「并发只成功一次」的锁成功路径需 ONLINE 柜机或设备模拟器上线后补测。"
     },
     {
       "id": "C2",
@@ -777,11 +779,16 @@
       "title": "弱网/超时",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C3-weak-network.json",
+        "output/testing/2026-12-17-W2-C/C3-orders-normal.png",
+        "output/testing/2026-12-17-W2-C/C3-orders-timeout.png",
+        "output/testing/2026-12-17-W2-C/C3-orders-recovered.png"
+      ],
+      "crossEnd": "消费端 H5（消费者小程序同源码+shared-uni 同一请求层；local Vite dev 代理生产 https://cabinet.easygovm.com）真实浏览器 Playwright 路由拦截验证：①正常：注入 user_id=1 会话进入「我的订单」，GET /api/v2/orders 200，14 单（全部14/已完成4/已退款10）渲染出订单 1797479993378304199172；②弱网/超时：将 /api/v2/orders 与 /api/v2/disputes/mine 挂起 13s（超过 12s 请求超时），GET 传输层自动重试 3 次后页面显示「加载失败 网络不太稳定（/api/v2/orders?page=0&size=20），请确认本机服务已启动后重试」+「重试」+「扫码购物」按钮，顶部/底部导航与页壳保留（非白屏），期间 pageerror=0；③恢复：撤掉拦截后点击「重试」，GET /api/v2/orders 200，重新渲染 14 单且加载失败态消失。局限：本轮以 H5 同源消费者端做弱网仿真；微信开发者工具小程序页面未系统级限速（仅验证了同请求层与正常订单/离线 409 UI），真机弱网仍需后续按 R10 补测。",
       "issueRef": null,
-      "reason": null
+      "reason": "消费端弱网超时可恢复验证通过：12s 超时×3 次重试后出「加载失败+重试+扫码购物」可恢复态（不白屏/无 pageerror），网络恢复点击重试重新加载订单成功；以 H5 同源端仿真，真机弱网待后续补测。"
     },
     {
       "id": "C4",
@@ -791,11 +798,12 @@
       "status": "BLOCKED",
       "evidence": [
         "output/testing/2026-12-17-W2-C/C4-offline.json",
-        "output/testing/2026-12-17-W2-C/C4-offline-status.json"
+        "output/testing/2026-12-17-W2-C/C4-offline-status.json",
+        "output/testing/2026-12-17-W2-C/C4-offline-open.json"
       ],
-      "crossEnd": "离线自动停售已实测：设备 EG858564255060 当前 OFFLINE（lastOfflineAt 2026-12-17T09:52:30Z），admin 设备详情 salesLocked=true、salesLockReason=「离线超时自动停售（超 10 分钟）」，activeSessionState=COMPLETED；GET /api/v2/devices/EG858564255060/status（商户 token）200：online=false、available=false、busyReason=OFFLINE、preauthCents=10；数据库 device_info online=OFFLINE/sales_locked=true 同源；公开商品列表仍返回 SKU100009 quantity=3（价格/库存可展示，开门由状态闸拦截）。未完成：①消费端 POST /api/v2/sessions 离线 409 需有效消费者 token（当前 consumer token 已过期，微信开发者工具自动化未启动）；②柜机恢复 ONLINE 后自动解锁/重新可售需柜机开机后补测。",
+      "crossEnd": "离线自动停售全链路已实测：①设备 EG858564255060 OFFLINE（lastOfflineAt 2026-12-17T09:52:30Z），admin 设备详情 salesLocked=true、salesLockReason=「离线超时自动停售（超 10 分钟）」、activeSessionState=COMPLETED；②GET /api/v2/devices/EG858564255060/status（商户 token）200：online=false、available=false、busyReason=OFFLINE、preauthCents=10；DB device_info online=OFFLINE/sales_locked=true 同源；③消费端（user_id=1 有效 token，微信开发者工具 automator 刷新）GET /api/v2/account 200、active=null；连续两次 POST /api/v2/sessions {deviceId:EG858564255060, idempotencyKey:W2-C4-OFFLINE-*} 均 409「设备离线，暂不可开门」，随后 active 仍 null，不建会话/不落单；并发 5 路同样全 409（见 C1 证据）；④公开商品列表仍展示 SKU100009 qty=3 仅作目录展示，开门由状态闸拦截；⑤恢复配置在位：device.offline.auto_unlock_enabled=true、auto_unlock_stable_minutes=5、manual_unlock_grace_minutes=45。未完成：柜机恢复 ONLINE 后「自动解锁+重新可售」需柜机开机后实测（无法人工伪造在线）。",
       "issueRef": null,
-      "reason": "离线超时自动停售（设备锁+available=false+OFFLINE 原因）已实证；消费端开门拒绝 409 与恢复 ONLINE 后重新可售受限于消费者 token 过期/柜机关机，待柜机可开机后补测。"
+      "reason": "离线超时自动停售、状态接口 available=false、消费者 409 拒开门且不建会话均已实证；「恢复 ONLINE 后自动解锁重新可售」需柜机开机后补测。"
     },
     {
       "id": "C5",
