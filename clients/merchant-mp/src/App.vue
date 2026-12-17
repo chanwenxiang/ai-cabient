@@ -169,6 +169,8 @@ uni-page-body {
   --brand-2: #0d9488;
   --brand-wx: #07c160;
   --brand-alipay: #1677ff;
+  --brand-alipay-light: #4096ff;
+  --brand-alipay-shadow: rgba(22, 119, 255, 0.28);
   --success: #16a34a;
   --danger: #b91c1c;
   --warning: #b45309;
