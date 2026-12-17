@@ -1407,11 +1407,14 @@
       "title": "分账与钱包",
       "section": "B4 分账与钱包",
       "workflow": "W3+W4",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B4/B4-evidence.json",
+        "output/testing/2026-12-17-W2-B4/b4-db-evidence.txt"
+      ],
+      "crossEnd": "生产只读核验（部署 3188b9d8）：①费率 0：3 笔 LEDGER_ONLY 分账 gross=850/platform=0/merchant=850，全额归商户；2 笔退款 VOIDED 账本冲正净额=0。②分账金额公式：全表 16 条 split 满足 platform=floor(gross*rate_bps/10000)、merchant=gross-platform（不匹配=0）；rate=60 5 笔 gross=410 均退款 VOIDED；rate=1000 2 笔 LEDGER_ONLY gross=600/plat=60/merch=540、4 笔 VOIDED gross=1200/plat=120/merch=1080。③账本对平：5 笔 LEDGER_ONLY 的 SPLIT 净额=merchant（mismatch=0），11 笔 VOIDED 的 SPLIT_CREDIT+SPLIT_REVERSE 净额=0（mismatch=0）。④钱包恒等式：MERCHANT/203734920585 余额 1190=可用账本净额 1190（排除 WITHDRAW_FREEZE/WITHDRAW_RELEASE 冻结轨迹），balance_after/frozen_after 连续性异常=0；LINE 三账户余额 0、无流水；STAFF 域无账户/无流水（0=0）。",
       "issueRef": null,
-      "reason": null
+      "reason": "可测的费率0/费率>0账本入账、分账金额公式、退款冲正、三域钱包守恒均通过；但生产微信分账未启用（profit-sharing-retry=分账未启用，isApiReady=false，费率>0 也走 LEDGER_ONLY），无法验证微信分账状态机（提交/回调/重试/回退），需启用分账或模拟器后补测。另观察：历史测试单 1796634215705732756253 paid_amount_cents=0 而 MANUAL 补扣实收 300、分账 300/30/270 与实收一致，建议后续单独核对字段漂移。"
     },
     {
       "id": "B5",
