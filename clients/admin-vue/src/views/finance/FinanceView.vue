@@ -72,7 +72,10 @@
       </div>
 
       <div class="chart-grid chart-grid--split">
-        <ChartPanel title="毛利趋势（净额对账）" :hint="`近 ${days} 天 · 净额对账口径 · 营收 / 成本 / 毛利`">
+        <ChartPanel
+          title="毛利趋势（净额对账）"
+          :hint="`近 ${days} 天 · 净额对账口径 · 营收 / 成本 / 毛利`"
+        >
           <template #actions>
             <fieldset class="chart-type-switch" aria-label="图表类型">
               <button

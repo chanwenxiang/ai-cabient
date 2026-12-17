@@ -763,9 +763,7 @@ function parseRuleConfig(ruleConfig?: string | Record<string, unknown> | null): 
     const list = (v: unknown): string[] =>
       Array.isArray(v) ? v.map(String).filter((x) => x.trim() !== '') : [];
     const idList = (v: unknown): string[] =>
-      Array.isArray(v)
-        ? v.map((x) => String(x).trim()).filter((id) => /^[1-9]\d*$/.test(id))
-        : [];
+      Array.isArray(v) ? v.map((x) => String(x).trim()).filter((id) => /^[1-9]\d*$/.test(id)) : [];
     const total = Number(obj.totalOrderLimit);
     return {
       deviceIds: list(obj.deviceIds),
