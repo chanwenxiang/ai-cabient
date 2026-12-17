@@ -19,7 +19,15 @@
 
 <script setup lang="ts">
 export type AppButtonVariant =
-  'primary' | 'ghost' | 'outline' | 'danger' | 'danger-outline' | 'text' | 'alipay' | 'wechat' | 'soft';
+  | 'primary'
+  | 'ghost'
+  | 'outline'
+  | 'danger'
+  | 'danger-outline'
+  | 'text'
+  | 'alipay'
+  | 'wechat'
+  | 'soft';
 
 /**
  * 尺寸档。`md` 是登录/表单类主按钮，`lg` 是常规行动点，`sm` 是窄按钮。
@@ -193,7 +201,11 @@ export default { name: 'AppButton' };
   transform: none;
 }
 .app-btn--alipay {
-  background: linear-gradient(135deg, var(--brand-alipay, #1677ff), var(--brand-alipay-light, #4096ff));
+  background: linear-gradient(
+    135deg,
+    var(--brand-alipay, #1677ff),
+    var(--brand-alipay-light, #4096ff)
+  );
   color: var(--white, #ffffff);
   box-shadow: 0 8rpx 20rpx var(--brand-alipay-shadow, rgba(22, 119, 255, 0.28));
 }

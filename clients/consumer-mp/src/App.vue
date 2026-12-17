@@ -43,9 +43,9 @@ uni-page-body {
   --brand-2: #0d9488;
   --brand-deep: #115e59;
   --brand-ink: #0f3f3c;
-    --brand-wx: #07c160;
-    --brand-wx-light: #06ae56;
-    --brand-wx-shadow: rgba(7, 193, 96, 0.28);
+  --brand-wx: #07c160;
+  --brand-wx-light: #06ae56;
+  --brand-wx-shadow: rgba(7, 193, 96, 0.28);
   --brand-soft: #f0fdfa;
   --brand-mist: #ccfbf1;
 

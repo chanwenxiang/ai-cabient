@@ -70,7 +70,9 @@ const BASELINES = {
   // （改走 --shadow-card）后实测 hex6 126→122、rgba 148→146，显式锁回。
   // 2026-12-17 重冻结（E-R3-5）：三端手写按钮收敛/筛选栏迁移批实测 mp hex6 120、hex3 4、rgba 144，
   // 系存量裸色真实减少，显式锁进基线。
-  mp: { hex6: 120, hex3: 4, hex8: 0, rgba: 144 }
+  // 2026-12-18 重冻结（E-R3-5）：app-button 支付宝/微信变体改用品牌令牌（35fffcfc/16997c52）实测
+  // mp hex6 120→118、rgba 144→142，系存量裸色真实减少，显式锁进基线。
+  mp: { hex6: 118, hex3: 4, hex8: 0, rgba: 142 }
 };
 
 const ADMIN_GLOBS = [
