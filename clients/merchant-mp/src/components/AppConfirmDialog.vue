@@ -29,8 +29,8 @@
         2026-12-17 按钮收敛：confirm-btn 裸 button → app-button（ghost 取消 / primary 确定）。
         · 默认 block=true：本区 flex 行，两按钮等分（原 flex:1）。
         · 原 .ok 的 linear-gradient(135deg, brand, brand) 是两端同色的退化渐变 = 纯 brand，primary 等价。
-        · 🔴 后续项：破坏性确认（停售/重启/取消补货）目前一律青绿，未走 danger——属语义变更，需加 danger prop
-          并改调用方，不在本次「收敛按钮」范围，先记录。
+        · 2026-12-17 语义补全：新增 tone prop——破坏性确认（停售/重启/取消补货/删除）传 tone="danger"，
+          确认键走红色 danger；普通确认仍 primary（青绿）。绿色确认用于危险动作是语义错误。
       -->
       <view class="confirm-actions">
         <app-button
@@ -41,7 +41,7 @@
           @click.stop="emit('cancel')"
         />
         <app-button
-          variant="primary"
+          :variant="tone === 'danger' ? 'danger' : 'primary'"
           :aria-label="confirmText"
           data-testid="confirm-ok"
           :label="confirmText"
@@ -60,12 +60,14 @@ withDefaults(
     content: string;
     confirmText?: string;
     cancelText?: string;
+    tone?: 'default' | 'danger';
     rememberLabel?: string;
     rememberChecked?: boolean;
   }>(),
   {
     confirmText: '确定',
     cancelText: '取消',
+    tone: 'default',
     rememberChecked: false
   }
 );

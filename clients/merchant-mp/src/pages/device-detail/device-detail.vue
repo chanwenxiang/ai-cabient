@@ -327,6 +327,7 @@
         :content="confirmDialog.content"
         :confirm-text="confirmDialog.confirmText"
         :cancel-text="confirmDialog.cancelText"
+        :tone="confirmDialog.tone"
         @confirm="resolveConfirm(true)"
         @cancel="resolveConfirm(false)"
       />
@@ -672,7 +673,9 @@ async function sendCmd(command: 'LOCK' | 'UNLOCK' | 'REBOOT') {
     REBOOT: { title: '重启柜机', content: '重启期间柜机短暂离线，确认下发？' }
   };
   const c = copy[command];
-  const ok = await askConfirm({ title: c.title, content: c.content, confirmText: '确认下发' });
+  // 停售锁机/重启为破坏性(影响营业或离线)→ danger;恢复售卖是正向恢复→ default
+  const tone = command === 'UNLOCK' ? 'default' : 'danger';
+  const ok = await askConfirm({ title: c.title, content: c.content, confirmText: '确认下发', tone });
   if (!ok) return;
   cmdBusy.value = true;
   try {

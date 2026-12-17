@@ -14,6 +14,7 @@ type AskConfirm = (opts: {
   content: string;
   confirmText?: string;
   cancelText?: string;
+  tone?: 'default' | 'danger';
 }) => Promise<boolean>;
 
 /**

@@ -13,6 +13,7 @@ type AskConfirm = (opts: {
   content: string;
   confirmText?: string;
   cancelText?: string;
+  tone?: 'default' | 'danger';
   rememberLabel?: string;
   rememberDefault?: boolean;
 }) => Promise<boolean>;
@@ -518,7 +519,8 @@ export function useReplenishmentFulfillment(opts: {
       content:
         '仅「还没有上架记录」的任务能取消：本次领出但没上柜的货会退回仓库，任务随即从备货清单消失。已上架的请继续点完成。',
       confirmText: '确认取消',
-      cancelText: '返回'
+      cancelText: '返回',
+      tone: 'danger'
     });
     if (!ok) return;
     opts.submitting.value = true;

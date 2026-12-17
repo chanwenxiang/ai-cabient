@@ -6,6 +6,8 @@ export type AppConfirmDialogState = {
   content: string;
   confirmText: string;
   cancelText: string;
+  /** 'danger' 时确认键走红色 danger（停售/重启/取消补货/删除等破坏性动作），默认 primary */
+  tone: 'default' | 'danger';
   rememberLabel?: string;
   rememberChecked: boolean;
   resolve: ((ok: boolean) => void) | null;
@@ -17,6 +19,7 @@ const emptyState = (): AppConfirmDialogState => ({
   content: '',
   confirmText: '确定',
   cancelText: '取消',
+  tone: 'default',
   rememberLabel: undefined,
   rememberChecked: false,
   resolve: null
@@ -34,6 +37,7 @@ export function useAppConfirmDialog(options?: { onRemember?: () => void }) {
     content: string;
     confirmText?: string;
     cancelText?: string;
+    tone?: 'default' | 'danger';
     rememberLabel?: string;
     rememberDefault?: boolean;
   }): Promise<boolean> {
@@ -47,6 +51,7 @@ export function useAppConfirmDialog(options?: { onRemember?: () => void }) {
         content: opts.content,
         confirmText: opts.confirmText || '确定',
         cancelText: opts.cancelText || '取消',
+        tone: opts.tone || 'default',
         rememberLabel: opts.rememberLabel,
         rememberChecked: opts.rememberDefault ?? false,
         resolve

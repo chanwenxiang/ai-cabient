@@ -405,6 +405,7 @@
         :content="confirmDialog.content"
         :confirm-text="confirmDialog.confirmText"
         :cancel-text="confirmDialog.cancelText"
+        :tone="confirmDialog.tone"
         :remember-label="confirmDialog.rememberLabel"
         :remember-checked="confirmDialog.rememberChecked"
         @update:remember-checked="(v) => (confirmDialog.rememberChecked = v)"
