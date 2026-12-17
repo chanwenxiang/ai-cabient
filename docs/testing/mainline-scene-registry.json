@@ -1423,11 +1423,17 @@
       "title": "日结/月结/对账",
       "section": "B5 日结/月结/对账",
       "workflow": "W4",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B5/B5-evidence.json",
+        "output/testing/2026-12-17-W2-B5/b5-db-evidence.txt",
+        "output/testing/2026-12-17-W2-B5/b5-recon-lines.txt",
+        "output/testing/2026-12-17-W2-B5/b5-fee-bill-verify.txt",
+        "output/testing/2026-12-17-W2-B5/b5-test-summary.txt"
+      ],
+      "crossEnd": "生产核验 + 自动化测试通过（部署 3188b9d8）：①日结：2026-12-16 订单 0 笔，IN_APP 日结通知「销售额 0.00 元、0 笔订单；费用 0.00 元，净入账 0.00 元」、WECHAT_OFFICIAL 经营日报 0.00 元/0 笔，merchant-daily-income-notify / merchant-daily-report / -retry 任务 SUCCESS。②月结：按 bill.computed_at 重建 2026-11（batch_no 非空+当刻退款未发生）得 2 单 gross=550/plat=0/merch=550，与账单一致；2026-12 重建得 2 单 gross=600/plat=30/merch=570，与账单一致（其中 1 笔 300/30/270 于 2026-12-17 02:39Z 才退款，属快照后新事实）；settlement-bill 任务 SUCCESS。③渠道对账：2026-11-24 WECHAT MATCHED plat=2300/ledger=2300/diff=0/matched=2/unmatched=0/fee=14/cashNet=2286，账单 2 行 +300 fee2 +2000 fee12 对应 recharge_order PAID 300+2000=2300；2026-11-27 +100 fee1 与 -100 fee-1 净额 0/净手续费 0 匹配 2 笔；EMPTY 26 行、FAILED 0 行，reconciliation 任务最近 2026-12-16 WECHAT/ALIPAY 均 EMPTY SUCCESS。④空体/垃圾体显式失败：10 类 86 项测试全绿（WeChatBillCsvParserTest 17 含 emptyContent_throws、AlipayBillCsvParserTest 15 含 emptyBody_throws/garbage header 抛异常、ReconciliationSchedulerTest 失败必须 FAILED、ReconciliationServiceTest 17、MerchantSettlementBillRebuildTest 16 等）。⑤手续费归属：渠道费由微信/支付宝从平台渠道收款直接扣（2300−14=2286 净入账，逐行 fee 落账单并 ACTUAL 核对，退款负 fee 退回）；平台抽成从商户应分扣除（merchant=gross-platform），退款 VOIDED 后 SPLIT_REVERSE 冲回商户钱包且月结排除，不进入商户结算；merchant_fee_ledger 当前无其它费用串科目。",
       "issueRef": null,
-      "reason": null
+      "reason": "日结/月结金额、渠道账单对账、零交易日 EMPTY、空体/垃圾体显式失败及手续费归属均验证通过。观察项：2 条历史测试分账 settlement_batch_no=NULL 被月结按口径排除，建议后续清理/回填；platform-fund-daily 的 500 元缺口等为既有资金池告警，另行收口。"
     },
     {
       "id": "B6",
