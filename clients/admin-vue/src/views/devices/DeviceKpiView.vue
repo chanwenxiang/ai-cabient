@@ -101,7 +101,7 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import EChart from '@/components/EChart.vue';
 import HelpTip from '@/components/HelpTip.vue';
-import { seriesOption, type EChartsOption } from '@/utils/echarts';
+import { DEVICE_KPI_EVENT_COLORS, seriesOption, type EChartsOption } from '@/utils/echarts';
 import { countText, hoursText, rateText } from '@/utils/display';
 import { trendDates, trendSeriesValues, type TrendRange } from '@/utils/device-kpi-trend';
 
@@ -159,12 +159,12 @@ const trendOption = computed<EChartsOption | null>(() => {
       {
         name: '离线事件',
         values: trendSeriesValues(labels, rows, 'offlineEvents'),
-        color: '#f59e0b'
+        color: DEVICE_KPI_EVENT_COLORS.offlineEvents
       },
       {
         name: '自动锁机',
         values: trendSeriesValues(labels, rows, 'autoLockCount'),
-        color: '#60a5fa'
+        color: DEVICE_KPI_EVENT_COLORS.autoLockCount
       }
     ],
     kind: 'line',
@@ -174,16 +174,20 @@ const trendOption = computed<EChartsOption | null>(() => {
   });
 });
 
+let trendSeq = 0;
+
 async function loadTrend() {
+  // 档位切得快时旧请求可能晚于新档返回：按序号丢弃过期结果，避免图表被前一档覆盖
+  const seq = ++trendSeq;
   trendLoading.value = true;
   try {
     let labels: string[];
+    let rows: Map<string, DeviceKpiRow>;
     if (trendRange.value === 'current') {
       // 当前档：复用已加载的单日 KPI，不再发请求；标签取该行的实际统计日（可能是选中的历史日期）
       labels = trendDates('current', row.value?.kpiDate || todayStr());
-      const rows = new Map<string, DeviceKpiRow>();
+      rows = new Map<string, DeviceKpiRow>();
       if (row.value) rows.set(labels[0], row.value);
-      trendRows.value = rows;
     } else {
       labels = trendDates(trendRange.value, todayStr());
       // 7/30 天档：并发取各日快照；单日失败只置缺键 → series 投影为 null 断线，不拖垮整图
@@ -200,13 +204,14 @@ async function loadTrend() {
           }
         })
       );
-      const rows = new Map<string, DeviceKpiRow>();
+      rows = new Map<string, DeviceKpiRow>();
       for (const res of results) if (res) rows.set(res[0], res[1]);
-      trendRows.value = rows;
     }
+    if (seq !== trendSeq) return;
+    trendRows.value = rows;
     trendDatesRef.value = labels;
   } finally {
-    trendLoading.value = false;
+    if (seq === trendSeq) trendLoading.value = false;
   }
 }
 
@@ -224,8 +229,8 @@ async function load() {
   } finally {
     loading.value = false;
   }
-  // 当前档趋势与单日卡片同一数据源；先刷新它，避免切档后仍显示旧值
-  if (trendRange.value === 'current') void loadTrend();
+  // 刷新按钮要同时刷新趋势图（任何档位）；加载失败时趋势卡隐藏，不再发一堆无谓请求
+  if (!loadFailed.value) void loadTrend();
 }
 
 onMounted(load);

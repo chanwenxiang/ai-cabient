@@ -231,6 +231,12 @@ export interface DonutPart {
 // 单源化（运行时读 CSS 变量）留待 Phase 2 图表页迁移时一并处理。
 export const DONUT_PALETTE = ['#2dd4bf', '#38bdf8', '#a78bfa', '#fbbf24', '#f472b6', '#4ade80'];
 
+/** 设备可用性折线图事件序列色板（集中调色板源，避免视图内新增裸色值）。 */
+export const DEVICE_KPI_EVENT_COLORS = {
+  offlineEvents: '#f59e0b',
+  autoLockCount: '#60a5fa'
+} as const;
+
 export function donutColor(index: number): string {
   return DONUT_PALETTE[index % DONUT_PALETTE.length];
 }
