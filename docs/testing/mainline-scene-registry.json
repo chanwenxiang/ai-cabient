@@ -1492,11 +1492,15 @@
       "title": "通知/告警/异常",
       "section": "B10 通知/告警/异常",
       "workflow": "W3",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B10/B10-evidence.json",
+        "output/testing/2026-12-17-W2-B10/B10-api-evidence.json",
+        "output/testing/2026-12-17-W2-B10/b10-db-evidence.txt"
+      ],
+      "crossEnd": "生产（部署 3188b9d8）验证通过：①通知幂等：今日 order_paid 6 单、refund_success 6 单、dispute_created/resolved 与历史提现成功/失败通知按「biz_id+渠道+接收人」SENT 均=1，outbox idempotency_key 重复 0，notification_log 站内信语义唯一索引与 outbox 唯一索引生效；②单条失败不中断整批：2026-12-08 outbox 同日 SENT=4/DEAD=1，DEAD 行 id=25 retry=9 且 dead_alerted_at 已置位，同事件 IN_APP 日志 1015 SENT，同用户后续 order_paid/refund_success 继续 SENT，notification-outbox-retry 任务 SUCCESS；③设备离线告警：ops_exception DEVICE_OFFLINE/CRITICAL/OPEN（连续 2 分钟无 WS 心跳，dedup 唯一），10 分钟后 DEVICE_FAULT/HIGH/OPEN「离线超时自动停售」且 device_info.sales_locked=true，后台异常列表接口可查，商户工作台 offlineDevices=2；④开门超时告警：历史 DOOR_OPEN_TOO_LONG/CRITICAL/RESOLVED「柜门开启超过 10 分钟」按 session dedup，ops-exception-scanner 任务 SUCCESS；⑤低库存告警：商户工作台 lowStockItems=2、actionItems 含 LOW_STOCK，EG858564255060 在架雪碧 qty=1<=thr=2、可乐 qty=0<=thr=2，merchant_notify_log 有历史离线提醒落库，merchant-notify 任务 SUCCESS。",
       "issueRef": null,
-      "reason": null
+      "reason": "无新增阻塞问题。观察项（不纳入本场景四类事件）：历史 OPS_INBOX 审批提醒存在 2 组同接收人同 biz_id 重复（2026-11-28、2026-12-07，client_msg_id 为空），建议后续单独核对审批催办幂等收口。"
     },
     {
       "id": "B11",
