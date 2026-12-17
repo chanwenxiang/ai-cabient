@@ -1563,11 +1563,22 @@
       "title": "柜机盘点",
       "section": "B13 柜机盘点",
       "workflow": "W1+W3",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B13/B13-evidence.json",
+        "output/testing/2026-12-17-W2-B13/b13-test-summary.txt",
+        "output/testing/2026-12-17-W2-B13/B13-baseline.json",
+        "output/testing/2026-12-17-W2-B13/B13-open-door.json",
+        "output/testing/2026-12-17-W2-B13/B13-main-flow.json",
+        "output/testing/2026-12-17-W2-B13/b13-session-check.txt",
+        "output/testing/2026-12-17-W2-B13/b13-order-check.txt",
+        "output/testing/2026-12-17-W2-B13/b13-db-after.txt",
+        "output/testing/2026-12-17-W2-B13/b13-gateway-door-log.txt",
+        "output/testing/2026-12-17-W2-B13/B13-three-ends.json"
+      ],
+      "crossEnd": "生产 API+DB+网关日志核验通过（设备 EG858564255060，商户 13900008888/100000007，photoStocktake=false）：①盘点开门：POST /stocktake-door 200 session 1797500190283390384556 state=OPENING；用户真实拉门、放入 2 瓶 SKU100009、关门；网关 sendOpenStockDoor 下发→sendOpenStockDoorSure/lock OK→关门 uploadAddGoodsCloseStatus(lockStatus=success) 转发 advanced=true；会话 state=COMPLETED、open 09:36:30.414Z/close 09:36:45.559Z、physical_open_confirmed=false（将邑 uploadOpenMsg doorOpenStatus=yes 按设计未实现路径返回 404，非本轮缺陷）、order_count=0、柜机订单 27→27、无识别无结算。②凭证：连续上传 6 张 b13-evidence-1..6.png 全部 200（fileId 15-20；第 6 张通过回归旧 5 张永久 400，现上限 MAX_PENDING_EVIDENCE=20 且已引用不占配额）；GET /stocktake-evidence/15 提交前后均 200 image/png 1197B；file_attachment/audit 落库。③提交盘点：异常同 SKU 重复行 400「同一商品重复提交」；expectedQuantity 不符 409「台账已变化：100012 账面 0（提交时为 5）」；正常提交 refId=1797500279695847419375，lines 100012 0→0 delta0、100009 4→3 delta-1（实盘 3=原 1+B1 后实际放入 2，修正 B1 账面虚增）。④过账：device_sku_inventory 100009 qty=3/100012=0；device_sku_lot L65F00000D3E6 3→2（FEFO 最早效期）、L1EC7B78E86A0 1 不变、批次合计 3；inventory_movement #50 ADJ -1 ref STOCKTAKE:1797500279695847419375 operator 100000007；device_ops_event #3 AISLE_AUDIT title=开门柜盘点 1797500279695847419375 detail=100012 0→0（0）；100009 4→3（-1）；凭证=有（.../stocktake-evidence/15）；定位 22.556793,114.105426；商户 stocktake-events total=1；audit #855 MERCHANT_DEVICE_STOCKTAKE 行数=2；三端一致：商户 prep-preview 100009 currentQty=3/suggest=2、用户端 /api/v2/devices/EG858564255060/products quantity=3、运营端同源 device_sku_inventory qty=3（admin token 过期未重登，DB 核对）。⑤隔离：商户访问 EG166616960900 的 stocktake-events/stocktake-door 均 403。残留：fileId 16-20 共 5 张未引用测试凭证占用未提交配额 5/20（不影响后续，如需清理由运营处理）。",
       "issueRef": null,
-      "reason": null
+      "reason": "B13 盘点开门（真实拉门+关门自动完成不结算）、凭证第 6 张配额回归、差异盘亏过账、事件/凭证/审计追溯、三端可售一致、跨商户隔离均通过；顺带把 B1 账面差异回正为 3（账实一致）。已知说明：将邑 uploadOpenMsg 按设计 404 故 physical_open_confirmed=false；残留 5 张未引用测试凭证占配额 5/20。"
     },
     {
       "id": "B14",
