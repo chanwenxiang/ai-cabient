@@ -14,14 +14,13 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact">
-      <el-form-item label="类型">
+    <el-form inline class="filter-bar filter-bar--responsive">
+      <el-form-item label="类型" class="filter-item-sm">
         <el-select
           v-model="eventType"
           clearable
           filterable
           placeholder="全部"
-          style="width: 160px"
           @change="search"
         >
           <el-option
@@ -32,12 +31,11 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="级别">
+      <el-form-item label="级别" class="filter-item-sm">
         <el-select
           v-model="severity"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="search"
         >
           <el-option
@@ -48,13 +46,12 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="设备">
+      <el-form-item label="设备" class="filter-item-grow">
         <el-select
           v-model="deviceFilter"
           clearable
           filterable
           placeholder="筛选设备"
-          style="width: 200px"
           @change="search"
         >
           <el-option
@@ -65,7 +62,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="时间">
+      <el-form-item label="时间" class="filter-item-range">
         <el-date-picker
           v-model="dateRange"
           type="daterange"
@@ -74,16 +71,14 @@
           range-separator="至"
           start-placeholder="起"
           end-placeholder="止"
-          style="width: 300px"
           @change="search"
         />
       </el-form-item>
-      <el-form-item label="关键词">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="事件 ID / 详情"
-          style="width: 180px"
           @keyup.enter="search"
           @clear="search"
         />

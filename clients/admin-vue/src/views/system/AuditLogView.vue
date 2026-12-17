@@ -50,14 +50,13 @@
       </el-collapse-item>
     </el-collapse>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="动作">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="动作" class="filter-item-grow">
         <el-select
           v-model="actionFilter"
           clearable
           filterable
           placeholder="全部"
-          style="width: 180px"
           @change="search"
         >
           <el-option
@@ -68,12 +67,11 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="对象">
+      <el-form-item label="对象" class="filter-item-sm">
         <el-select
           v-model="targetFilter"
           clearable
           placeholder="全部"
-          style="width: 150px"
           @change="search"
         >
           <el-option
@@ -84,7 +82,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

@@ -34,23 +34,21 @@
       <el-tab-pane :label="dictLabel('order_status', 'CANCELLED')" name="CANCELLED" />
     </el-tabs>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           data-testid="order-keyword"
           placeholder="订单号 / 设备 / 会话 / 用户 / 流水…"
-          style="width: 260px"
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item label="渠道">
+      <el-form-item label="渠道" class="filter-item-sm">
         <el-select
           v-model="payChannel"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="search"
         >
           <el-option
@@ -61,7 +59,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="时间">
+      <el-form-item label="时间" class="filter-item-range">
         <el-date-picker
           v-model="createdRange"
           type="datetimerange"
@@ -69,7 +67,6 @@
           :default-time="DEFAULT_DATETIME_RANGE_TIME"
           start-placeholder="起"
           end-placeholder="止"
-          style="width: 340px"
           @change="search"
         />
       </el-form-item>
@@ -94,7 +91,7 @@
       <!-- 🔴 动作组必须是筛选行的**最后一项**：main.css 用 `margin-left:auto` 把「只含按钮」的项
            推到行尾，让它与表格工具行的动作按钮共处一条竖线。本页原先把两个勾选项写在按钮之后，
            于是 auto 外边距把它们一起推到右边、按钮反而离行尾 126px（实测 1080 宽下 912.8 vs 1039）。 -->
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

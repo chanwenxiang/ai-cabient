@@ -2466,6 +2466,12 @@ a:focus-visible {
   min-width: 120px;
 }
 
+/* 日期区间等较宽控件：介于 sm 与整行之间，窄屏并入全宽（见下方 @media） */
+.filter-bar--responsive .filter-item-range {
+  flex: 0 1 340px;
+  min-width: 240px;
+}
+
 .filter-bar--responsive .filter-item-actions {
   flex: 0 0 auto;
 }
@@ -2507,6 +2513,7 @@ a:focus-visible {
 
   .filter-bar--responsive .filter-item-grow,
   .filter-bar--responsive .filter-item-sm,
+  .filter-bar--responsive .filter-item-range,
   .filter-bar--responsive .filter-item-actions {
     flex: 1 1 100%;
     width: 100%;

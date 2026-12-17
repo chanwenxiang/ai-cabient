@@ -20,14 +20,13 @@
     <!-- 筛选 + 生成：并入全站标准 filter-bar（原为页中嵌套 el-card.block，与其余页面壳不一致）。
          🔴 「仓库」既是列表筛选也是生成目标：后端 /close-sheets 支持 warehouseId 过滤，
          但**不支持**按月份/状态过滤，故月份只作生成入参、不做筛选项（不做前端假过滤）。 -->
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="仓库">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="仓库" class="filter-item-grow">
         <el-select
           v-model="warehouseId"
           placeholder="全部仓库"
           clearable
           filterable
-          style="width: 220px"
           :loading="warehousesLoading"
           data-testid="mcs-warehouse-select"
           @change="search"
@@ -40,17 +39,16 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="生成月份">
+      <el-form-item label="生成月份" class="filter-item-sm">
         <el-date-picker
           v-model="genMonthDate"
           type="month"
           placeholder="月结月份"
           value-format="YYYY-MM"
-          style="width: 150px"
           data-testid="mcs-month-picker"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" data-testid="mcs-search-btn" @click="search">查询</el-button>
         <el-button data-testid="mcs-reset-btn" @click="resetFilter">重置</el-button>
         <el-button

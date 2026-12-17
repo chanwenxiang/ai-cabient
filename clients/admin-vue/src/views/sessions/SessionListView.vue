@@ -24,23 +24,21 @@
       <el-tab-pane v-for="o in stateOptions" :key="o.value" :label="o.label" :name="o.value" />
     </el-tabs>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           data-testid="session-keyword"
           placeholder="会话 / 设备 / 用户 / 订单…"
-          style="width: 260px"
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item label="类型">
+      <el-form-item label="类型" class="filter-item-sm">
         <el-select
           v-model="kindFilter"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="search"
         >
           <el-option label="消费" value="CONSUMER" />
@@ -49,7 +47,7 @@
           <el-option label="盘点" value="STOCKTAKE" />
         </el-select>
       </el-form-item>
-      <el-form-item label="时间">
+      <el-form-item label="时间" class="filter-item-range">
         <el-date-picker
           v-model="createdRange"
           type="datetimerange"
@@ -57,14 +55,13 @@
           :default-time="DEFAULT_DATETIME_RANGE_TIME"
           start-placeholder="起"
           end-placeholder="止"
-          style="width: 340px"
           @change="search"
         />
       </el-form-item>
       <el-form-item>
         <el-checkbox v-model="stuckOnly" @change="onStuckToggle">仅滞留</el-checkbox>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

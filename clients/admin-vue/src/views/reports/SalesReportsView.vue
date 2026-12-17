@@ -18,7 +18,7 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="维度">
         <el-radio-group v-model="dim" @change="search">
           <el-radio-button value="PRODUCT">商品</el-radio-button>
@@ -28,13 +28,12 @@
           <el-radio-button value="MARGIN">毛利</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="柜机">
+      <el-form-item label="柜机" class="filter-item-grow">
         <el-select
           v-model="deviceId"
           clearable
           filterable
           placeholder="全部柜机"
-          style="width: 200px"
           @change="search"
         >
           <el-option
@@ -60,7 +59,7 @@
           @change="onRangePicked"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

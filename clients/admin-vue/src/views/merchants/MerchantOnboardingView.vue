@@ -52,26 +52,26 @@
       </template>
     </el-alert>
 
-    <el-form inline class="filter-bar filter-bar--compact">
-      <el-form-item label="商户编号">
-        <el-input v-model="merchantId" clearable placeholder="精确匹配" style="width: 160px" />
+    <el-form inline class="filter-bar filter-bar--responsive">
+      <el-form-item label="商户编号" class="filter-item-sm">
+        <el-input v-model="merchantId" clearable placeholder="精确匹配" />
       </el-form-item>
-      <el-form-item label="渠道">
-        <el-select v-model="channel" clearable placeholder="全部" style="width: 120px">
+      <el-form-item label="渠道" class="filter-item-sm">
+        <el-select v-model="channel" clearable placeholder="全部">
           <el-option value="WECHAT" label="微信" />
           <el-option value="ALIPAY" label="支付宝" />
           <el-option value="PAYSCORE" label="微信支付分" />
         </el-select>
       </el-form-item>
-      <el-form-item label="状态">
-        <el-select v-model="status" clearable placeholder="全部" style="width: 120px">
+      <el-form-item label="状态" class="filter-item-sm">
+        <el-select v-model="status" clearable placeholder="全部">
           <el-option value="DRAFT" label="草稿" />
           <el-option value="SUBMITTED" label="已提交" />
           <el-option value="ACTIVE" label="已生效" />
           <el-option value="REJECTED" label="已驳回" />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="crud.search()">查询</el-button>
       </el-form-item>
     </el-form>

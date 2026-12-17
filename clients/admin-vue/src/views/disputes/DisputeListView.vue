@@ -40,13 +40,12 @@
       <el-radio-button value="WHITELIST">白名单</el-radio-button>
     </el-radio-group>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="状态">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="状态" class="filter-item-sm">
         <el-select
           v-model="status"
           clearable
           placeholder="全部"
-          style="width: 140px"
           @change="search"
         >
           <el-option
@@ -57,17 +56,16 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="关键词">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="工单 / 设备 / 会话 / 订单…"
-          style="width: 260px"
           @keyup.enter="search"
           @clear="search"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

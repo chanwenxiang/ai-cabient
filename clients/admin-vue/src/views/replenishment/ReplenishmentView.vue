@@ -366,13 +366,12 @@
       </el-tab-pane>
 
       <el-tab-pane label="履约记录" name="fulfillment">
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="searchFulfillment">
-          <el-form-item label="状态">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchFulfillment">
+          <el-form-item label="状态" class="filter-item-sm">
             <el-select
               v-model="fulfillmentStatus"
               clearable
               placeholder="全部"
-              style="width: 140px"
               @change="page = 1"
             >
               <el-option
@@ -384,7 +383,7 @@
             </el-select>
           </el-form-item>
           <el-form-item> </el-form-item>
-          <el-form-item label="关键词">
+          <el-form-item label="关键词" class="filter-item-grow">
             <el-checkbox v-model="fulfillmentUnassignedOnly" @change="searchFulfillment">
               仅含待分配行
             </el-checkbox>
@@ -392,7 +391,6 @@
               v-model="fulfillmentKeyword"
               clearable
               placeholder="设备 / 任务"
-              style="width: 160px"
               @keyup.enter="searchFulfillment"
               @clear="searchFulfillment"
             />

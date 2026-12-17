@@ -20,18 +20,17 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="手机号">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="手机号" class="filter-item-grow">
         <el-input
           v-model="phone"
           clearable
           placeholder="模糊查询"
-          style="width: 180px"
           @keyup.enter="search"
           @clear="search"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetFilter">重置</el-button>
       </el-form-item>

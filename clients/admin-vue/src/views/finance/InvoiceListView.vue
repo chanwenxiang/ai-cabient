@@ -301,9 +301,9 @@ function onStatusChange() {
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="状态">
-        <el-select v-model="statusTab" style="width: 140px" @change="onStatusChange">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="状态" class="filter-item-sm">
+        <el-select v-model="statusTab" @change="onStatusChange">
           <el-option
             v-for="o in statusOptions"
             :key="o.value || 'all'"
@@ -312,16 +312,15 @@ function onStatusChange() {
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="关键词">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="申请号 / 订单 / 抬头"
-          style="width: 200px"
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </el-form-item>

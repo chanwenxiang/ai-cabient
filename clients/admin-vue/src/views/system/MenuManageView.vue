@@ -25,23 +25,21 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent>
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent>
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="名称 / 权限标识 / 路由"
-          style="width: 220px"
           @clear="applyFilters"
           @keyup.enter="applyFilters"
         />
       </el-form-item>
-      <el-form-item label="类型">
+      <el-form-item label="类型" class="filter-item-sm">
         <el-select
           v-model="typeFilter"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="applyFilters"
         >
           <el-option label="目录 M" value="M" />
@@ -49,7 +47,7 @@
           <el-option label="按钮 F" value="F" />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="applyFilters">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </el-form-item>

@@ -106,22 +106,20 @@
       <el-tab-pane :label="boardTabLabel('LOCKED', '已锁机')" name="LOCKED" />
     </el-tabs>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           placeholder="编号 / 名称 / 商户 / IMEI / 标签…"
           clearable
-          style="width: 220px"
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item label="生命周期">
+      <el-form-item label="生命周期" class="filter-item-sm">
         <el-select
           v-model="lifecycleFilter"
           clearable
           placeholder="全部"
-          style="width: 130px"
           @change="search"
         >
           <el-option
@@ -132,12 +130,11 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="合作方式">
+      <el-form-item label="合作方式" class="filter-item-sm">
         <el-select
           v-model="coopFilter"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="search"
         >
           <el-option
@@ -148,13 +145,12 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="路线">
+      <el-form-item label="路线" class="filter-item-sm">
         <el-select
           v-model="routeFilter"
           clearable
           filterable
           placeholder="全部"
-          style="width: 160px"
           @change="search"
         >
           <el-option
@@ -165,7 +161,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

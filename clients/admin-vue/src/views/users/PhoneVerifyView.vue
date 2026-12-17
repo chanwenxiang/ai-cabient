@@ -16,12 +16,12 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact">
-      <el-form-item label="手机号">
-        <el-input v-model="phone" clearable placeholder="模糊搜索" style="width: 160px" />
+    <el-form inline class="filter-bar filter-bar--responsive">
+      <el-form-item label="手机号" class="filter-item-sm">
+        <el-input v-model="phone" clearable placeholder="模糊搜索" />
       </el-form-item>
-      <el-form-item label="渠道">
-        <el-select v-model="channel" clearable placeholder="全部" style="width: 140px">
+      <el-form-item label="渠道" class="filter-item-sm">
+        <el-select v-model="channel" clearable placeholder="全部">
           <el-option
             v-for="item in dictOptions('verify_channel')"
             :key="item.value"
@@ -30,7 +30,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
       </el-form-item>
     </el-form>

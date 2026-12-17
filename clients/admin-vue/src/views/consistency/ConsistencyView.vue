@@ -28,23 +28,21 @@
       <el-tag v-if="lastRunAt" size="small" type="success">上次巡检 {{ lastRunAt }}</el-tag>
     </div>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="onSearch">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="onSearch">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="键 / 表 / 说明"
-          style="width: 220px"
           @keyup.enter="onSearch"
           @clear="onSearch"
         />
       </el-form-item>
-      <el-form-item label="类型">
+      <el-form-item label="类型" class="filter-item-sm">
         <el-select
           v-model="typeFilter"
           clearable
           placeholder="全部"
-          style="width: 140px"
           @change="onSearch"
         >
           <el-option
@@ -55,7 +53,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="onSearch">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </el-form-item>
@@ -66,6 +64,8 @@
         <CrudTable
           :table="crud"
           row-key="id"
+          selectable
+          :csv="csvOptions"
           :actions="rowActions"
           actions-testid="consistency"
           :empty-text="emptyText"
@@ -176,7 +176,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
-import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
+import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
@@ -254,6 +254,26 @@ function paginate(list: Row[], page: number, size: number) {
   const start = page * size;
   return { items: filtered.slice(start, start + size), total: filtered.length };
 }
+
+// 导出列与表格列一一对应（基准/对照走 displayValue 的展示口径，不导原始不透明串）。
+// 独立导出码 ops:consistency:export（V579）；原持有 list 的角色由迁移自动获授。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '数据一致性',
+  exportPerm: 'ops:consistency:export',
+  headers: ['类型', '键', '表', '级别', '基准', '对照', '说明', '状态', '检出时间'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      typeLabel(r.checkType),
+      r.checkKey,
+      r.tableName || '暂无',
+      severityLabel(r),
+      displayValue(r, 'expected'),
+      displayValue(r, 'actual'),
+      r.errorMessage || '',
+      statusLabel(r.status),
+      formatDateTime(r.checkedAt)
+    ])
+};
 
 const failCount = computed(() => fullFiltered.value.length);
 

@@ -21,13 +21,12 @@
         </div>
       </template>
 
-      <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-        <el-form-item label="级别">
+      <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+        <el-form-item label="级别" class="filter-item-sm">
           <el-select
             v-model="severity"
             clearable
             placeholder="全部"
-            style="width: 120px"
             @change="search"
           >
             <el-option
@@ -41,7 +40,7 @@
         <el-form-item label="时限">
           <el-checkbox v-model="overdueOnly" @change="onOverdueToggle">仅超时</el-checkbox>
         </el-form-item>
-        <el-form-item>
+        <el-form-item class="filter-item-actions">
           <el-button type="primary" @click="search">查询</el-button>
           <el-button @click="reset">重置</el-button>
         </el-form-item>

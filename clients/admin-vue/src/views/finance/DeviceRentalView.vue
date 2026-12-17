@@ -29,21 +29,20 @@
     <el-tabs v-model="tab" v-stable-tabs>
       <!-- 月租账单 -->
       <el-tab-pane label="月租账单" name="bills">
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="billsCrud.search()">
-          <el-form-item label="账期月">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="billsCrud.search()">
+          <el-form-item label="账期月" class="filter-item-sm">
             <el-date-picker
               v-model="billMonth"
               type="month"
               value-format="YYYY-MM"
               placeholder="全部"
               clearable
-              style="width: 140px"
             />
           </el-form-item>
-          <el-form-item label="状态">
+          <el-form-item label="状态" class="filter-item-sm">
             <!-- P3-10（2026-11-12）：原手写「未付」与字典 device_rental_bill_status 的「待付」冲突；
                  同族 V436 已因手写 VOIDED 踩过一次（后端常量是 VOID）。改为字典驱动消掉漂移。 -->
-            <el-select v-model="billStatus" clearable placeholder="全部" style="width: 120px">
+            <el-select v-model="billStatus" clearable placeholder="全部">
               <el-option
                 v-for="item in billStatusOptions"
                 :key="item.value"
@@ -52,23 +51,24 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="设备">
+          <el-form-item label="设备" class="filter-item-sm">
             <el-input
               v-model="billDeviceId"
               clearable
               placeholder="设备编号"
-              style="width: 160px"
               @keyup.enter="billsCrud.search()"
               @clear="billsCrud.search()"
             />
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="billsCrud.search()">查询</el-button>
           </el-form-item>
         </el-form>
         <CrudTable
           :table="billsCrud"
           row-key="billId"
+          selectable
+          :csv="billCsvOptions"
           :show-refresh="false"
           :actions="billActions"
           :action-width="110"
@@ -132,6 +132,8 @@
         <CrudTable
           :table="depositsCrud"
           row-key="depositId"
+          selectable
+          :csv="depositCsvOptions"
           :show-refresh="false"
           :actions="depositActions"
           :action-width="110"
@@ -341,14 +343,14 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, yuanToCents } from '@/utils/display';
+import { yuanTextZero as yuan, centsToYuanDigits, yuanToCents } from '@/utils/display';
 import { computed, reactive, ref, watch } from 'vue';
 import { CircleCheck, CircleClose, Money, Refresh, Tickets } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { displayLabel } from '@aicabinet/shared-dict';
-import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
+import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { useDictOptions } from '@/composables/useDictOptions';
@@ -449,6 +451,24 @@ function billTagType(s: string) {
   return 'danger';
 }
 
+// 月租账单导出：列顺序与界面一致（金额走纯数字元，不带 ¥）。
+const billCsvOptions: CrudCsvOptions = {
+  filePrefix: '设备月租账单',
+  exportPerm: 'ops:finance:export',
+  headers: ['ID', '设备', '设备名称', '商户', '账期月', '月租（元）', '状态', '锁柜'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.billId,
+      r.deviceId,
+      r.deviceName || '',
+      r.merchantId || '',
+      r.billMonth,
+      centsToYuanDigits(r.amountCents),
+      billLabel(r.status),
+      r.lockAt ? '已锁' : ''
+    ])
+};
+
 function billActions(row: RentalBill): CrudRowAction[] {
   if (row.status !== 'UNPAID') return [];
   // §12 #93：两个动作共用 submitting 这一个在途标记，且在途时按钮仍可点 ⇒
@@ -542,6 +562,35 @@ function depositLabel(s: string) {
 function depositTagType(s: string) {
   return s === 'SETTLED' ? 'info' : 'warning';
 }
+
+// 押金台账导出：列顺序与界面一致；installFeeDeductCents 为空按 0（模板 ?? 0 同口径）。
+const depositCsvOptions: CrudCsvOptions = {
+  filePrefix: '设备押金台账',
+  exportPerm: 'ops:finance:export',
+  headers: [
+    'ID',
+    '设备',
+    '商户',
+    '押金本金（元）',
+    '可用余额（元）',
+    '撤机安装费（元）',
+    '收取方式',
+    '状态',
+    '登记时间'
+  ],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.depositId,
+      r.deviceId,
+      r.merchantId || '',
+      centsToYuanDigits(r.amountCents),
+      centsToYuanDigits(r.balanceCents),
+      centsToYuanDigits(r.installFeeDeductCents ?? 0),
+      r.chargeMode === 'OFFLINE' ? '线下' : '线上',
+      depositLabel(r.status),
+      formatTime(r.createdAt)
+    ])
+};
 
 const depositsCrud = useCrudTable<RentalDeposit>({
   rowKey: (r) => r.depositId,

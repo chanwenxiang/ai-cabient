@@ -110,18 +110,17 @@
             新增合同
           </el-button>
         </div>
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="crud.search()">
-          <el-form-item label="关键词">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="crud.search()">
+          <el-form-item label="关键词" class="filter-item-grow">
             <el-input
               v-model="contractKeyword"
               clearable
               placeholder="柜机 / 设备ID / 场地 / 场地主"
-              style="width: 240px"
               @keyup.enter="crud.search()"
               @clear="crud.search()"
             />
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="crud.search()">查询</el-button>
             <el-button @click="resetContracts">重置</el-button>
           </el-form-item>

@@ -27,30 +27,28 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="名称 / ID"
-          style="width: 180px"
           @keyup.enter="search"
           @clear="search"
         />
       </el-form-item>
-      <el-form-item label="状态">
+      <el-form-item label="状态" class="filter-item-sm">
         <el-select
           v-model="statusFilter"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="search"
         >
           <el-option :label="displayLabel('enable_status', 'ACTIVE')" value="ACTIVE" />
           <el-option :label="displayLabel('enable_status', 'INACTIVE')" value="INACTIVE" />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </el-form-item>

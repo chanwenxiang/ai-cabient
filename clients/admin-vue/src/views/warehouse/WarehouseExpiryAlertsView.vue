@@ -10,7 +10,7 @@ import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
-import CrudTable from '@/components/CrudTable.vue';
+import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { displayLabel } from '@aicabinet/shared-dict';
@@ -95,6 +95,23 @@ const crud = useCrudTable<ExpiryAlertRow>({
   }
 });
 
+// 近效期预警导出：列序对齐界面；剩余天数/紧急度走展示口径（与表格同源函数）。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '仓库近效期预警',
+  exportPerm: 'ops:warehouse:export',
+  headers: ['商品', '批次', '到期日', '剩余', '紧急度', '数量', '仓库'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.skuId,
+      r.batchNo || '',
+      r.expiryDate || '',
+      daysText(r),
+      URGENCY_LABEL[r.urgency] || r.urgency,
+      r.quantity,
+      warehouseLabel(r.warehouseId)
+    ])
+};
+
 /**
  * 剩余天数的展示。
  *
@@ -158,14 +175,13 @@ function onDaysChange() {
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="onFilterChange">
-      <el-form-item label="仓库">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="onFilterChange">
+      <el-form-item label="仓库" class="filter-item-grow">
         <el-select
           v-model="warehouseId"
           placeholder="全部仓库"
           clearable
           filterable
-          style="width: 200px"
           :loading="warehousesLoading"
           data-testid="wea-warehouse-select"
           @change="onFilterChange"
@@ -178,18 +194,17 @@ function onDaysChange() {
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="提前天数">
+      <el-form-item label="提前天数" class="filter-item-sm">
         <!-- 🔴 上限 365：与后端夹取一致，避免界面显示 99999 但实际只查 365 天 -->
         <el-input-number
           v-model="daysAhead"
           :min="1"
           :max="365"
           controls-position="right"
-          style="width: 140px"
           @change="onDaysChange"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="onFilterChange">查询</el-button>
         <el-button @click="crud.load()">刷新</el-button>
       </el-form-item>
@@ -199,6 +214,8 @@ function onDaysChange() {
       v-if="canList"
       :table="crud"
       row-key="inventoryId"
+      selectable
+      :csv="csvOptions"
       :empty-text="`没有 ${daysAhead} 天内到期的批次`"
       data-testid="warehouse-expiry-alerts"
     >

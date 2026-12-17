@@ -10,10 +10,10 @@ import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
-import CrudTable from '@/components/CrudTable.vue';
+import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { yuanText } from '@/utils/display';
+import { yuanText, centsToYuanDigits } from '@/utils/display';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 
 interface ClaimRow {
@@ -82,6 +82,39 @@ const crud = useCrudTable<ClaimRow>({
     return { items: data.items || [], total: Number(data.total) || 0 };
   }
 });
+
+// 待索赔台账导出：列序对齐界面；金额列为空时留空（不写 0.00，避免把未定金额写成零索赔）。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '待索赔台账',
+  exportPerm: 'ops:replenishment:export',
+  headers: [
+    'ID',
+    '商品',
+    '位置',
+    '批次',
+    '数量',
+    '原因分类',
+    '责任方',
+    '理赔单号',
+    '索赔额（元）',
+    '账面损失（元）',
+    '报损时间'
+  ],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.writeOffId,
+      r.skuId,
+      locationLabel(r),
+      r.batchNo || '',
+      r.quantity,
+      categoryLabel(r.reasonCategory),
+      partyLabel(r.responsibleParty),
+      r.claimNo || '',
+      r.claimAmountCents == null ? '' : centsToYuanDigits(r.claimAmountCents),
+      r.costCents == null ? '' : centsToYuanDigits(r.costCents),
+      formatDateTime(r.createdAt)
+    ])
+};
 
 /**
  * 拉「按责任方汇总」（谁该赔多少钱）。
@@ -180,13 +213,12 @@ function locationLabel(r: ClaimRow) {
       </el-descriptions>
     </el-card>
 
-    <el-form :inline="true" :model="{}" class="filter-bar filter-bar--compact" @submit.prevent>
-      <el-form-item label="责任方">
+    <el-form :inline="true" :model="{}" class="filter-bar filter-bar--responsive" @submit.prevent>
+      <el-form-item label="责任方" class="filter-item-grow">
         <el-select
           v-model="partyFilter"
           clearable
           placeholder="全部"
-          style="width: 200px"
           data-testid="claim-party-filter"
           @change="onPartyFilter"
         >
@@ -207,6 +239,8 @@ function locationLabel(r: ClaimRow) {
       v-if="canView"
       :table="crud"
       row-key="writeOffId"
+      selectable
+      :csv="csvOptions"
       :empty-text="'暂无待索赔记录（责任方未认定 或 索赔额为 0 的记录不列入）'"
       data-testid="claim-ledger-table"
     >

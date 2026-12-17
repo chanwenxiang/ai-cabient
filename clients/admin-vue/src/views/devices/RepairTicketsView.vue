@@ -24,13 +24,12 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="状态">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="状态" class="filter-item-sm">
         <el-select
           v-model="status"
           clearable
           placeholder="全部"
-          style="width: 140px"
           @change="search"
         >
           <el-option
@@ -41,13 +40,12 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="设备">
+      <el-form-item label="设备" class="filter-item-grow">
         <el-select
           v-model="deviceId"
           clearable
           filterable
           placeholder="选择设备"
-          style="width: 200px"
           @change="search"
         >
           <el-option
@@ -58,12 +56,11 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="优先级">
+      <el-form-item label="优先级" class="filter-item-sm">
         <el-select
           v-model="priority"
           clearable
           placeholder="全部"
-          style="width: 120px"
           @change="search"
         >
           <el-option
@@ -74,13 +71,12 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="故障类型">
+      <el-form-item label="故障类型" class="filter-item-sm">
         <el-select
           v-model="faultType"
           clearable
           filterable
           placeholder="全部"
-          style="width: 140px"
           @change="search"
         >
           <el-option

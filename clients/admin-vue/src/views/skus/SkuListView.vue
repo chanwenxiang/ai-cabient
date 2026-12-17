@@ -25,23 +25,21 @@
       <el-tab-pane label="所有商品" name="ALL" />
     </el-tabs>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="SKU / 名称 / 条码 / 品牌"
-          style="width: 240px"
           @keyup.enter="search"
           @clear="search"
         />
       </el-form-item>
-      <el-form-item label="类目">
+      <el-form-item label="类目" class="filter-item-sm">
         <el-select
           v-model="categoryFilter"
           clearable
           placeholder="全部类目"
-          style="width: 160px"
           @change="search"
         >
           <el-option
@@ -52,13 +50,12 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="归属">
+      <el-form-item label="归属" class="filter-item-sm">
         <!-- CB-036：经营归属筛选；未分类单列一桶（宁可空着不可错标） -->
         <el-select
           v-model="scopeFilter"
           clearable
           placeholder="全部归属"
-          style="width: 140px"
           @change="search"
         >
           <el-option
@@ -69,7 +66,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
         <el-button

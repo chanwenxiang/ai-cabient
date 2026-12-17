@@ -24,7 +24,7 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="维度">
         <el-radio-group v-model="dimension" @change="search">
           <el-radio-button value="ALL">全部</el-radio-button>
@@ -33,13 +33,12 @@
           <el-radio-button value="NEAR_EXPIRY">临期</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="柜机">
+      <el-form-item label="柜机" class="filter-item-grow">
         <el-select
           v-model="deviceId"
           clearable
           filterable
           placeholder="全部柜机"
-          style="width: 200px"
           @change="search"
         >
           <el-option
@@ -50,30 +49,27 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="商户">
+      <el-form-item label="商户" class="filter-item-sm">
         <el-input
           v-model="merchantId"
           clearable
           placeholder="商户编号"
-          style="width: 140px"
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item label="路线">
+      <el-form-item label="路线" class="filter-item-sm">
         <el-input
           v-model="routeCode"
           clearable
           placeholder="路线编码"
-          style="width: 120px"
           @keyup.enter="search"
         />
       </el-form-item>
-      <el-form-item label="生命周期">
+      <el-form-item label="生命周期" class="filter-item-sm">
         <el-select
           v-model="lifecycleStatus"
           clearable
           placeholder="默认投放"
-          style="width: 130px"
           @change="search"
         >
           <el-option
@@ -85,7 +81,7 @@
           <el-option label="全部状态" value="ALL" />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
       </el-form-item>
     </el-form>

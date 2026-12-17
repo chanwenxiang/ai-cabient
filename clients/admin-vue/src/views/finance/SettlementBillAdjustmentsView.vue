@@ -6,7 +6,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { centsToYuanDigits, yuanToCents } from '@/utils/display';
 import HelpTip from '@/components/HelpTip.vue';
-import CrudTable from '@/components/CrudTable.vue';
+import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 
 type Adjustment = {
@@ -87,6 +87,22 @@ const crud = useCrudTable<Adjustment>({
   fetchPage: async () => summary.value?.adjustments ?? [],
   autoLoad: false
 });
+
+// 月结调整单导出：列序对齐表格可见列（展开区里的毛额/平台调整属于详情，不进主表）。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '月结调整单',
+  exportPerm: 'ops:finance:export',
+  headers: ['调整单号', '来源', '来源单号', '商户调整（元）', '原因', '状态'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.adjustmentNo,
+      r.sourceType,
+      r.sourceId,
+      centsToYuanDigits(r.merchantDeltaCents),
+      r.reason || '',
+      statusText[r.status] || r.status
+    ])
+};
 
 /** 远程搜索序号：慢响应后到不得覆盖新结果（防乱序竞态） */
 let searchSeq = 0;
@@ -269,8 +285,8 @@ onMounted(() => {
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="load">
-      <el-form-item label="月结单号">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="load">
+      <el-form-item label="月结单号" class="filter-item-range">
         <!-- 🔴 remote-show-suffix 不能省：Element Plus 对 remote + filterable 的 select 默认把后缀箭头置空
              （useSelect.mjs：remote && filterable && !remoteShowSuffix ⇒ iconComponent = ''），
              于是这个「能点开选」的选择器长得和输入框一模一样，用起来像要手填单号。 -->
@@ -284,7 +300,6 @@ onMounted(() => {
           :loading="candidatesLoading"
           reserve-keyword
           placeholder="选择已确认月结单（可输入单号/商户号筛选）"
-          style="width: 340px"
           @visible-change="(v: boolean) => v && ensureCandidates()"
           @change="onBillChange"
         >
@@ -309,7 +324,7 @@ onMounted(() => {
           </template>
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" :loading="loading" :disabled="!billNo" @click="load"
           >查询</el-button
         >
@@ -352,7 +367,14 @@ onMounted(() => {
         </tbody>
       </table>
 
-      <CrudTable :table="crud" row-key="adjustmentId" :show-refresh="false" empty-text="暂无调整单">
+      <CrudTable
+        :table="crud"
+        row-key="adjustmentId"
+        selectable
+        :csv="csvOptions"
+        :show-refresh="false"
+        empty-text="暂无调整单"
+      >
         <el-table-column prop="adjustmentNo" label="调整单号" min-width="210" />
         <el-table-column prop="sourceType" label="来源" width="110" />
         <el-table-column prop="sourceId" label="来源单号" min-width="150" />

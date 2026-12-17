@@ -157,29 +157,27 @@
       </el-form>
     </el-card>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="配置键 / 值 / 说明"
-          style="width: 220px"
           @keyup.enter="search"
           @clear="search"
         />
       </el-form-item>
-      <el-form-item v-if="flagGroups.length" label="功能分组">
+      <el-form-item v-if="flagGroups.length" label="功能分组" class="filter-item-sm">
         <el-select
           v-model="groupFilter"
           clearable
           placeholder="全部分组"
-          style="width: 200px"
           @change="onGroupFilterChange"
         >
           <el-option v-for="g in flagGroups" :key="g" :label="g" :value="g" />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>

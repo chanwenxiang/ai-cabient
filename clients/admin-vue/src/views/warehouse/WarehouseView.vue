@@ -144,7 +144,7 @@
         </div>
       </template>
 
-      <el-form v-if="showFilterBar" inline class="filter-bar filter-bar--compact" @submit.prevent>
+      <el-form v-if="showFilterBar" inline class="filter-bar filter-bar--responsive" @submit.prevent>
         <el-form-item
           v-if="
             tab === 'inventory' ||
@@ -157,12 +157,12 @@
             tab === 'returns'
           "
           label="仓库"
+          class="filter-item-grow"
         >
           <el-select
             v-model="filterWarehouseId"
             :clearable="!warehouseFilterRequired"
             :placeholder="warehouseFilterRequired ? '请选择仓库' : '全部仓库'"
-            style="width: 220px"
             @change="onWarehouseFilter"
           >
             <el-option
@@ -184,8 +184,9 @@
         <el-form-item
           v-if="tab === 'suppliers' || tab === 'purchase' || tab === 'returns'"
           label="关键词"
+          class="filter-item-grow"
         >
-          <el-input v-model="keyword" clearable placeholder="搜索关键词" style="width: 200px" />
+          <el-input v-model="keyword" clearable placeholder="搜索关键词" />
         </el-form-item>
         <el-form-item v-if="tab === 'purchase'" label="列表">
           <el-checkbox
@@ -215,14 +216,13 @@
             @change="onSuggestionParamsChange"
           />
         </el-form-item>
-        <el-form-item v-if="tab === 'payables'" label="状态">
+        <el-form-item v-if="tab === 'payables'" label="状态" class="filter-item-sm">
           <!-- P3-10（2026-11-12）：应付账款的 UNPAID 是「未付」，与账单族的「待付」
                语义不同（我方尚未付款 vs 等对方付款），不是文案漂移；但同族下拉统一改字典驱动防漂移。 -->
           <el-select
             v-model="payableStatusFilter"
             clearable
             placeholder="全部"
-            style="width: 140px"
             @change="onPayableFilter"
           >
             <el-option
@@ -241,12 +241,11 @@
             >仅看逾期</el-checkbox
           >
         </el-form-item>
-        <el-form-item v-if="tab === 'stocktakes'" label="状态">
+        <el-form-item v-if="tab === 'stocktakes'" label="状态" class="filter-item-sm">
           <el-select
             v-model="stocktakeStatusFilter"
             clearable
             placeholder="全部"
-            style="width: 140px"
             @change="onStocktakeFilter"
           >
             <el-option label="草稿" value="DRAFT" />
@@ -256,21 +255,19 @@
             <el-option label="已取消" value="CANCELLED" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="tab === 'bins'" label="货位">
+        <el-form-item v-if="tab === 'bins'" label="货位" class="filter-item-sm">
           <el-select
             v-model="filterBinId"
             clearable
             placeholder="全部货位"
-            style="width: 160px"
             @change="onBinFilter"
           >
             <el-option v-for="b in bins" :key="b.binId" :label="b.binCode" :value="b.binId" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="tab === 'outbounds'" label="状态">
+        <el-form-item v-if="tab === 'outbounds'" label="状态" class="filter-item-sm">
           <el-select
             v-model="filterOutboundStatus"
-            style="width: 160px"
             data-testid="outbound-status-filter"
             @change="onOutboundStatusFilter"
           >

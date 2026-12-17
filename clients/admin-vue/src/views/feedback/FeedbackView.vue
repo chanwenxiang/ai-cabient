@@ -14,13 +14,12 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="状态">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="状态" class="filter-item-sm">
         <el-select
           v-model="status"
           clearable
           placeholder="全部"
-          style="width: 140px"
           @change="search"
         >
           <el-option

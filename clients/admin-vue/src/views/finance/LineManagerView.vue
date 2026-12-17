@@ -67,22 +67,20 @@
 
     <el-tabs v-model="tab" class="line-tabs" @tab-change="onTab">
       <el-tab-pane label="线长成员" name="managers">
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="searchManagers">
-          <el-form-item label="关键词">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchManagers">
+          <el-form-item label="关键词" class="filter-item-grow">
             <el-input
               v-model="keyword"
               clearable
               placeholder="姓名 / 手机"
-              style="width: 180px"
               @keyup.enter="searchManagers"
             />
           </el-form-item>
-          <el-form-item label="状态">
+          <el-form-item label="状态" class="filter-item-sm">
             <el-select
               v-model="mStatus"
               clearable
               placeholder="全部"
-              style="width: 120px"
               @change="searchManagers"
             >
               <el-option
@@ -93,7 +91,7 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="searchManagers">查询</el-button>
           </el-form-item>
         </el-form>
@@ -263,13 +261,12 @@
       </el-tab-pane>
 
       <el-tab-pane label="提现审核" name="withdraws">
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="searchWithdraws">
-          <el-form-item label="状态">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchWithdraws">
+          <el-form-item label="状态" class="filter-item-sm">
             <el-select
               v-model="wStatus"
               clearable
               placeholder="全部"
-              style="width: 160px"
               @change="searchWithdraws"
             >
               <el-option
@@ -280,7 +277,7 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="searchWithdraws">查询</el-button>
           </el-form-item>
         </el-form>

@@ -21,18 +21,17 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-      <el-form-item label="关键词">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           placeholder="活动名称"
-          style="width: 180px"
           @keyup.enter="search"
           @clear="search"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>
@@ -158,7 +157,12 @@
           aria-label="活动位效果说明"
       /></span>
     </el-divider>
-    <CrudTable :table="placementsCrud" empty-text="暂无打点数据（弹窗位打点随新版小程序生效）">
+    <CrudTable
+      :table="placementsCrud"
+      selectable
+      :csv="placementsCsvOptions"
+      empty-text="暂无打点数据（弹窗位打点随新版小程序生效）"
+    >
       <el-table-column
         label="位置"
         min-width="140"
@@ -302,6 +306,33 @@ function positionLabel(p: string) {
 function perUserText(row: PlacementRow) {
   return row.exposureUsers > 0 ? row.exposurePerUser.toFixed(1) : '—';
 }
+
+// 活动位打点明细导出：列序对齐界面；主体缺名退回 #subjectId，人均曝光沿用展示口径。
+const placementsCsvOptions: CrudCsvOptions = {
+  filePrefix: '活动位打点明细',
+  exportPerm: 'ops:report:export',
+  headers: [
+    '位置',
+    '主体',
+    '曝光次数',
+    '曝光人数',
+    '人均曝光',
+    '单用户峰值',
+    '点击次数',
+    '未归因行'
+  ],
+  toRows: (rows) =>
+    rows.map((r) => [
+      positionLabel(r.position),
+      r.subjectName || `#${r.subjectId}`,
+      r.exposureCount,
+      r.exposureUsers,
+      perUserText(r),
+      r.maxExposurePerUser,
+      r.clickCount,
+      r.unattributedCount
+    ])
+};
 
 /** 关键词为纯前端过滤（接口无该参数）：原 displayList 计算属性前移到取数处，切片前先过滤保证分页计数一致 */
 function filterByKeyword(rows: RoiRow[]): RoiRow[] {

@@ -25,7 +25,7 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="onSearch">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="onSearch">
       <el-form-item label="账期">
         <el-date-picker
           v-model="range"
@@ -36,18 +36,17 @@
         />
         <span class="range-hint">支持跨月，单次不超过 90 天；留空＝「账务明细」只看近 7 天</span>
       </el-form-item>
-      <el-form-item label="关键词">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
           clearable
           data-testid="fund-keyword"
           :placeholder="tab === 'ledger' ? '分录号 / 订单 / 货柜 / 商户' : '商户编号 / 名称'"
-          style="width: 200px"
           @keyup.enter="onSearch"
           @clear="onSearch"
         />
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" data-testid="fund-search" @click="onSearch">查询</el-button>
       </el-form-item>
     </el-form>
@@ -169,13 +168,12 @@
       </el-tab-pane>
 
       <el-tab-pane label="账务明细" name="ledger">
-        <el-form inline class="filter-bar filter-bar--compact">
-          <el-form-item label="财务类型">
+        <el-form inline class="filter-bar filter-bar--responsive">
+          <el-form-item label="财务类型" class="filter-item-sm">
             <el-select
               v-model="financialType"
               clearable
               placeholder="全部"
-              style="width: 160px"
               @change="onLedgerFilterChange"
             >
               <el-option
@@ -186,12 +184,11 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="收支">
+          <el-form-item label="收支" class="filter-item-sm">
             <el-select
               v-model="direction"
               clearable
               placeholder="全部"
-              style="width: 120px"
               @change="onLedgerFilterChange"
             >
               <el-option

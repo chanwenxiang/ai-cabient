@@ -30,18 +30,17 @@
     </el-tabs>
 
     <template v-if="activeTab === 'staff'">
-      <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="search">
-        <el-form-item label="关键词">
+      <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+        <el-form-item label="关键词" class="filter-item-grow">
           <el-input
             v-model="keyword"
             clearable
             placeholder="姓名"
-            style="width: 160px"
             @keyup.enter="search"
             @clear="search"
           />
         </el-form-item>
-        <el-form-item>
+        <el-form-item class="filter-item-actions">
           <el-button type="primary" @click="search">查询</el-button>
           <el-button @click="reset">重置</el-button>
         </el-form-item>
@@ -130,33 +129,30 @@
     </template>
 
     <template v-else>
-      <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="searchTally">
-        <el-form-item label="设备">
+      <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchTally">
+        <el-form-item label="设备" class="filter-item-grow">
           <el-input
             v-model="tallyDeviceId"
             clearable
             placeholder="设备号"
-            style="width: 180px"
             @keyup.enter="searchTally"
             @clear="searchTally"
           />
         </el-form-item>
-        <el-form-item label="操作员工号">
+        <el-form-item label="操作员工号" class="filter-item-sm">
           <el-input
             v-model="tallyOperator"
             clearable
             placeholder="留空=全部"
-            style="width: 140px"
             @keyup.enter="searchTally"
             @clear="searchTally"
           />
         </el-form-item>
-        <el-form-item label="动作">
+        <el-form-item label="动作" class="filter-item-sm">
           <el-select
             v-model="tallyLineType"
             clearable
             placeholder="全部"
-            style="width: 110px"
             @change="searchTally"
             @clear="searchTally"
           >
@@ -171,13 +167,19 @@
             <el-radio-button :value="30">近 30 天</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item>
+        <el-form-item class="filter-item-actions">
           <el-button type="primary" @click="searchTally">查询</el-button>
           <el-button @click="resetTally">重置</el-button>
         </el-form-item>
       </el-form>
 
-      <CrudTable :table="tallyCrud" row-key="lineId" empty-text="时间窗内无理货记录">
+      <CrudTable
+        :table="tallyCrud"
+        row-key="lineId"
+        selectable
+        :csv="tallyCsvOptions"
+        empty-text="时间窗内无理货记录"
+      >
         <el-table-column label="时间" width="168" align="center" class-name="col-status">
           <template #default="{ row }">
             <span class="cell-datetime">{{ formatTallyTime(row.completedAt) }}</span>
@@ -368,6 +370,24 @@ const csvOptions: CrudCsvOptions = {
       r.avgDurationMinutes == null ? '' : r.avgDurationMinutes.toFixed(0),
       r.openTasks,
       r.avgDailyTasks
+    ])
+};
+
+/** 理货记录导出：列顺序与表头一致，数量沿用界面带符号口径（上架正 / 下架负） */
+const tallyCsvOptions: CrudCsvOptions = {
+  filePrefix: '理货记录',
+  exportPerm: 'ops:replenishment:export',
+  headers: ['时间', '设备', '操作员', '动作', '商品', '数量', '已应用', '任务'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      formatTallyTime(r.completedAt),
+      r.deviceId,
+      r.operatorName || (r.operatorUserId != null ? String(r.operatorUserId) : ''),
+      r.lineType === 'RESTOCK' ? '上架' : '下架',
+      r.skuName || r.skuId,
+      signedQuantity(r),
+      r.applied ? '是' : '否',
+      String(r.taskId)
     ])
 };
 

@@ -98,20 +98,19 @@
         </div>
         <el-form
           inline
-          class="filter-bar filter-bar--compact"
+          class="filter-bar filter-bar--responsive"
           @submit.prevent="crudMerchants.search()"
         >
-          <el-form-item label="关键词">
+          <el-form-item label="关键词" class="filter-item-grow">
             <el-input
               v-model="merchantKeyword"
               clearable
               placeholder="商户编号 / 名称"
-              style="width: 220px"
               @keyup.enter="crudMerchants.search()"
               @clear="crudMerchants.search()"
             />
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="crudMerchants.search()">查询</el-button>
             <el-button @click="resetMerchantFilters">重置</el-button>
           </el-form-item>
@@ -517,25 +516,23 @@
 
         <el-form
           inline
-          class="filter-bar filter-bar--compact"
+          class="filter-bar filter-bar--responsive"
           @submit.prevent="onSplitFilterChange"
         >
-          <el-form-item label="商户">
+          <el-form-item label="商户" class="filter-item-grow">
             <el-input
               v-model="splitMerchantId"
               clearable
               placeholder="商户ID"
-              style="width: 180px"
               @keyup.enter="onSplitFilterChange"
               @clear="onSplitFilterChange"
             />
           </el-form-item>
-          <el-form-item label="状态">
+          <el-form-item label="状态" class="filter-item-sm">
             <el-select
               v-model="status"
               clearable
               placeholder="全部"
-              style="width: 150px"
               @change="onSplitFilterChange"
             >
               <el-option

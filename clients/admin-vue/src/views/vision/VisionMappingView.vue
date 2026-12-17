@@ -19,14 +19,13 @@
 
     <VisionFlowSteps :active="2" :device-id="deviceId" />
 
-    <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="load()">
-      <el-form-item label="柜机">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="load()">
+      <el-form-item label="柜机" class="filter-item-grow">
         <el-select
           v-model="deviceId"
           filterable
           clearable
           placeholder="选择将邑柜机"
-          style="width: 280px"
           @change="onDeviceChange"
         >
           <el-option
@@ -349,6 +348,7 @@
             <div class="table-scroll-inner">
               <CrudTable
                 :table="crud"
+                selectable
                 :actions="rowActions"
                 :action-width="150"
                 empty-text="暂无映射；可「新增映射」逐条创建，或先在「模型同步」预生成"

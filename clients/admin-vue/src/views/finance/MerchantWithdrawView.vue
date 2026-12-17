@@ -68,15 +68,14 @@
       <el-tab-pane label="商户钱包" name="wallets">
         <el-form
           inline
-          class="filter-bar filter-bar--compact"
+          class="filter-bar filter-bar--responsive"
           @submit.prevent="walletsCrud.search()"
         >
-          <el-form-item label="关键词">
+          <el-form-item label="关键词" class="filter-item-grow">
             <el-input
               v-model="keyword"
               clearable
               placeholder="商户编号 / 名称 / 手机"
-              style="width: 220px"
               @keyup.enter="walletsCrud.search()"
             />
           </el-form-item>
@@ -227,13 +226,12 @@
       </el-tab-pane>
 
       <el-tab-pane label="提现审核" name="withdraws">
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="wdCrud.search()">
-          <el-form-item label="状态">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="wdCrud.search()">
+          <el-form-item label="状态" class="filter-item-sm">
             <el-select
               v-model="wdStatus"
               clearable
               placeholder="全部"
-              style="width: 160px"
               @change="wdCrud.search()"
             >
               <el-option
@@ -244,7 +242,7 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="wdCrud.search()">查询</el-button>
           </el-form-item>
         </el-form>
@@ -421,8 +419,8 @@
           <span>提现费率口径</span>
           <HelpTip :content="feeRuleHelp" aria-label="提现费率口径" />
         </div>
-        <el-form inline class="filter-bar filter-bar--compact" @submit.prevent="loadFeePolicy">
-          <el-form-item label="商户编号">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="loadFeePolicy">
+          <el-form-item label="商户编号" class="filter-item-grow">
             <!-- 商户号手输易错：改下拉选商户目录；目录接口失败时 allow-create 仍可手输兜底 -->
             <el-select
               v-model="feeMerchantId"
@@ -432,7 +430,6 @@
               default-first-option
               :loading="merchantOptionsLoading"
               placeholder="选择商户号（如 100000000001）"
-              style="width: 260px"
               @change="(v: string) => v && loadFeePolicy()"
             >
               <el-option
@@ -443,7 +440,7 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item>
+          <el-form-item class="filter-item-actions">
             <el-button type="primary" :loading="feeLoading" @click="loadFeePolicy">查询</el-button>
           </el-form-item>
         </el-form>
