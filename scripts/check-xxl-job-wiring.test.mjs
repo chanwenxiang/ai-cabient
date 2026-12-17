@@ -28,7 +28,8 @@ try {
 
   // 注入：cron「日」与「周」同时限定（Quartz 直接拒绝 ⇒ job 永不触发，规则 3.10）
   const seed = sb.root + '/infra/xxl-job/seed_aicabinet_jobs.sql';
-  let src = readFileSync(seed, 'utf8');
+  const seedOriginal = readFileSync(seed, 'utf8');
+  let src = seedOriginal;
   if (!src.includes("'0 0/15 * * * ?'")) throw new Error('锚点缺失：0 0/15 * * * ?（快照过期）');
   src = src.replace("'0 0/15 * * * ?'", "'0 0/15 1 * 1 ?'");
   writeFileSync(seed, src);
@@ -43,6 +44,38 @@ try {
   src2 = src2.replace(/--default-character-set=utf8mb4\s*/g, '');
   writeFileSync(seed, src2);
   await expectRed('check-xxl-job-wiring.mjs', sb.root, 'utf8mb4');
+  checks++;
+
+  // 恢复 seed 后再做 A1（2026-12-17）compose 判据的负向验证，保证每次只注入一个变量。
+  writeFileSync(seed, seedOriginal);
+
+  // 注入：xxljob overlay 里 admin 去掉 healthcheck ⇒ trade 的 service_healthy 依赖不成立
+  const overlay = sb.root + '/infra/docker-compose.xxljob.yml';
+  const overlayOriginal = readFileSync(overlay, 'utf8');
+  const overlayBroken = overlayOriginal.replace(
+    /(  xxl-job-admin:[\s\S]*?)    healthcheck:\r?\n[\s\S]*?(    ports:)/,
+    '$1$2'
+  );
+  if (overlayBroken === overlayOriginal) {
+    throw new Error('锚点缺失：docker-compose.xxljob.yml admin healthcheck（快照过期）');
+  }
+  writeFileSync(overlay, overlayBroken);
+  await expectRed('check-xxl-job-wiring.mjs', sb.root, 'xxl-job-admin 缺 healthcheck');
+  checks++;
+  writeFileSync(overlay, overlayOriginal);
+
+  // 注入：full 栈 trade 对 admin 退回 service_started ⇒ A1 判据必须红
+  const full = sb.root + '/infra/docker-compose.full.yml';
+  const fullOriginal = readFileSync(full, 'utf8');
+  const fullBroken = fullOriginal.replace(
+    'xxl-job-admin: { condition: service_healthy }',
+    'xxl-job-admin: { condition: service_started }'
+  );
+  if (fullBroken === fullOriginal) {
+    throw new Error('锚点缺失：docker-compose.full.yml trade depends_on xxl-job-admin');
+  }
+  writeFileSync(full, fullBroken);
+  await expectRed('check-xxl-job-wiring.mjs', sb.root, '未声明 depends_on xxl-job-admin');
   checks++;
 } finally {
   /* 沙箱留给系统清理 */

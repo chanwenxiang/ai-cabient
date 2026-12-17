@@ -36,6 +36,13 @@ class XxlJobWiringSelfCheckTest {
     private static final String ILLEGAL_ARGUMENT_BODY =
             "{\"code\":500,\"data\":null,\"msg\":\"Illegal Argument.\",\"success\":false}";
 
+    /** 实测（2026-12-17，admin 3.4.2）：token 错时仍是 HTTP 200，只在响应体给 msg。 */
+    private static final String TOKEN_WRONG_BODY =
+            "{\"code\":500,\"data\":null,\"msg\":\"The access token is wrong.\",\"success\":false}";
+    /** 实测：带真实 RegistryRequest 时注册成功响应。 */
+    private static final String REGISTRY_SUCCESS_BODY =
+            "{\"code\":200,\"data\":null,\"msg\":\"Success\",\"success\":true}";
+
     private final OpsExceptionService exceptionService = mock(OpsExceptionService.class);
     private final OpsAlertDispatcher alertDispatcher = mock(OpsAlertDispatcher.class);
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
@@ -73,7 +80,7 @@ class XxlJobWiringSelfCheckTest {
     @Test
     void check_whenAdminAddressBlank_reportsAddressMissing() {
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
-                newSelfCheck("", "", (url, token, timeout) -> {
+                newSelfCheck("", "", (url, token, timeout, payload) -> {
                     throw new AssertionError("地址为空时不应发起探测");
                 }).check();
 
@@ -87,7 +94,7 @@ class XxlJobWiringSelfCheckTest {
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
                 new XxlJobWiringSelfCheck(exceptionService, alertDispatcher, "http://xxl-job-admin:8080", "",
                         " ", Duration.ofMillis(500), Duration.ZERO,
-                        (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY),
+                        (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY),
                         meterRegistry).check();
 
         assertEquals(1, probes.size());
@@ -101,7 +108,7 @@ class XxlJobWiringSelfCheckTest {
         // 正例：实测 200 + {"code":500,"msg":"Illegal Argument."} 即表示接口在、方法对、token 通过。
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
                 newSelfCheck("http://xxl-job-admin:8080", "",
-                        (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY))
+                        (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY))
                         .check();
 
         assertEquals(1, probes.size());
@@ -113,7 +120,7 @@ class XxlJobWiringSelfCheckTest {
         // §18 真实事故：地址多带 /xxl-job-admin 前缀 → 注册 404 → 注册表为空 → 11 个任务停跑 19 小时。
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
                 newSelfCheck("http://xxl-job-admin:8080/xxl-job-admin", "",
-                        (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(404, ""))
+                        (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(404, ""))
                         .check();
 
         assertEquals(XxlJobWiringSelfCheck.Fault.PATH_PREFIX_WRONG, probes.get(0).fault());
@@ -123,7 +130,7 @@ class XxlJobWiringSelfCheckTest {
     void check_when401_reportsTokenRejected() {
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
                 newSelfCheck("http://xxl-job-admin:8080", "wrong-token",
-                        (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(401, ""))
+                        (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(401, ""))
                         .check();
 
         assertEquals(XxlJobWiringSelfCheck.Fault.TOKEN_REJECTED, probes.get(0).fault());
@@ -132,7 +139,7 @@ class XxlJobWiringSelfCheckTest {
     @Test
     void check_whenConnectRefused_reportsUnreachable() {
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
-                newSelfCheck("http://xxl-job-admin:8080", "", (url, token, timeout) -> {
+                newSelfCheck("http://xxl-job-admin:8080", "", (url, token, timeout, payload) -> {
                     throw new ConnectException("Connection refused");
                 }).check();
 
@@ -147,7 +154,7 @@ class XxlJobWiringSelfCheckTest {
         // 才能避免把「配错地址」误判成「通了」。
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
                 newSelfCheck("http://wrong-host:8080", "",
-                        (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(
+                        (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(
                                 200, "<html><body>login</body></html>")).check();
 
         assertEquals(XxlJobWiringSelfCheck.Fault.UNEXPECTED, probes.get(0).fault());
@@ -156,7 +163,7 @@ class XxlJobWiringSelfCheckTest {
     @Test
     void check_whenAddressNotUrl_reportsInvalid() {
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
-                newSelfCheck("not-a-url", "", (url, token, timeout) -> {
+                newSelfCheck("not-a-url", "", (url, token, timeout, payload) -> {
                     throw new AssertionError("非法 URL 不应发起探测");
                 }).check();
 
@@ -170,7 +177,7 @@ class XxlJobWiringSelfCheckTest {
         // 生产 docker-compose.production.yml 用 :? 强制要求 accessToken；探测不带该头会误报 401。
         // 同时容忍配置里的尾部斜杠（否则会拼出 //api/registry）。
         newSelfCheck("http://xxl-job-admin:8080/", "prod-token",
-                (url, token, timeout) -> {
+                (url, token, timeout, payload) -> {
                     probedUrl.set(url);
                     probedToken.set(token);
                     return new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY);
@@ -184,7 +191,7 @@ class XxlJobWiringSelfCheckTest {
     void check_whenMultipleAddresses_reportsOnlyFaultyOneAndDedupes() {
         List<XxlJobWiringSelfCheck.AddressProbe> probes =
                 newSelfCheck("http://a:8080, http://a:8080, http://b:8080", "",
-                        (url, token, timeout) -> url.contains("//a:")
+                        (url, token, timeout, payload) -> url.contains("//a:")
                                 ? new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY)
                                 : new XxlJobWiringSelfCheck.TransportResult(404, "")).check();
 
@@ -193,12 +200,61 @@ class XxlJobWiringSelfCheckTest {
         assertEquals(XxlJobWiringSelfCheck.Fault.PATH_PREFIX_WRONG, probes.get(1).fault());
     }
 
+    // ── A2（2026-12-17）：正向注册探测 ──────────────────────────────────────
+
+    @Test
+    void check_whenRealRegistryRequestAccepted_passesWithOwnAddress() {
+        AtomicReference<String> sentPayload = new AtomicReference<>();
+        XxlJobWiringSelfCheck check = new XxlJobWiringSelfCheck(exceptionService, alertDispatcher,
+                "http://xxl-job-admin:8080", "tok", "trade-service",
+                Duration.ofMillis(500), Duration.ZERO,
+                (url, token, timeout, payload) -> {
+                    sentPayload.set(payload);
+                    return new XxlJobWiringSelfCheck.TransportResult(200, REGISTRY_SUCCESS_BODY);
+                }, meterRegistry, () -> "http://172.19.0.6:9999/");
+
+        List<XxlJobWiringSelfCheck.AddressProbe> probes = check.check();
+
+        assertTrue(probes.get(0).ok(), "code=200/success=true 必须判通过");
+        assertEquals(
+                "{\"registryGroup\":\"EXECUTOR\",\"registryKey\":\"trade-service\","
+                        + "\"registryValue\":\"http://172.19.0.6:9999/\"}",
+                sentPayload.get(), "必须带本执行器真实地址发注册请求（admin 才会受理并刷新地址表）");
+    }
+
+    @Test
+    void check_whenTokenWrongButHttp200_reportsTokenRejected() {
+        // 旧判据只认「200 且 body 含 code」⇒ token 错也被判 PASS（假绿）。实测 admin 3.4.2
+        // 的 token 拒绝就是 HTTP 200 + code=500 + msg=The access token is wrong. 必须判红。
+        List<XxlJobWiringSelfCheck.AddressProbe> probes =
+                newSelfCheck("http://xxl-job-admin:8080", "wrong-token",
+                        (url, token, timeout, payload) ->
+                                new XxlJobWiringSelfCheck.TransportResult(200, TOKEN_WRONG_BODY)).check();
+
+        assertEquals(XxlJobWiringSelfCheck.Fault.TOKEN_REJECTED, probes.get(0).fault());
+    }
+
+    @Test
+    void check_whenRegistryRequestBodyRejected_reportsRegistrationRejected() {
+        XxlJobWiringSelfCheck check = new XxlJobWiringSelfCheck(exceptionService, alertDispatcher,
+                "http://xxl-job-admin:8080", "tok", "trade-service",
+                Duration.ofMillis(500), Duration.ZERO,
+                (url, token, timeout, payload) ->
+                        new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY),
+                meterRegistry, () -> "http://172.19.0.6:9999/");
+
+        List<XxlJobWiringSelfCheck.AddressProbe> probes = check.check();
+
+        assertEquals(XxlJobWiringSelfCheck.Fault.REGISTRATION_REJECTED, probes.get(0).fault(),
+                "带着真实注册请求却被拒（Illegal Argument）不能沿用空 body 的通过判据");
+    }
+
     // ── 自检结论与三路可见性 ────────────────────────────────────────────────
 
     @Test
     void selfCheck_whenFailed_reportsAlertAndSetsGaugeZero() {
         XxlJobWiringSelfCheck check = newSelfCheck("http://xxl-job-admin:8080", "",
-                (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(404, ""));
+                (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(404, ""));
 
         check.selfCheck();
 
@@ -212,7 +268,7 @@ class XxlJobWiringSelfCheckTest {
     @Test
     void selfCheck_whenPassed_resolvesHistoricalAlertAndSetsGaugeOne() {
         XxlJobWiringSelfCheck check = newSelfCheck("http://xxl-job-admin:8080", "",
-                (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY));
+                (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY));
 
         check.selfCheck();
 
@@ -230,7 +286,7 @@ class XxlJobWiringSelfCheckTest {
         doThrow(new IllegalStateException("ops_exception 写入失败"))
                 .when(exceptionService).report(anyString(), anyString(), any(), anyString(), anyString());
         XxlJobWiringSelfCheck check = newSelfCheck("http://xxl-job-admin:8080", "",
-                (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(404, ""));
+                (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(404, ""));
 
         check.selfCheck();
 
@@ -243,7 +299,7 @@ class XxlJobWiringSelfCheckTest {
         doThrow(new IllegalStateException("webhook 不可用"))
                 .when(alertDispatcher).send(anyString(), anyString(), anyString(), anyMap());
         XxlJobWiringSelfCheck check = newSelfCheck("http://xxl-job-admin:8080", "",
-                (url, token, timeout) -> new XxlJobWiringSelfCheck.TransportResult(404, ""));
+                (url, token, timeout, payload) -> new XxlJobWiringSelfCheck.TransportResult(404, ""));
 
         check.selfCheck();
 
@@ -259,7 +315,7 @@ class XxlJobWiringSelfCheckTest {
         // 不能因为探了一次就报 CRITICAL（虚假告警会连带削弱真告警的可信度）。
         AtomicInteger attempts = new AtomicInteger();
         XxlJobWiringSelfCheck check = newSelfCheck("http://xxl-job-admin:8080", "",
-                (url, token, timeout) -> attempts.incrementAndGet() < 3
+                (url, token, timeout, payload) -> attempts.incrementAndGet() < 3
                         ? new XxlJobWiringSelfCheck.TransportResult(503, "")
                         : new XxlJobWiringSelfCheck.TransportResult(200, ILLEGAL_ARGUMENT_BODY));
 
@@ -280,7 +336,7 @@ class XxlJobWiringSelfCheckTest {
         // 反向：持续故障必须报出来，不能因为「反正会重试」而静默。
         AtomicInteger attempts = new AtomicInteger();
         XxlJobWiringSelfCheck check = newSelfCheck("http://xxl-job-admin:8080", "",
-                (url, token, timeout) -> {
+                (url, token, timeout, payload) -> {
                     attempts.incrementAndGet();
                     return new XxlJobWiringSelfCheck.TransportResult(404, "");
                 });

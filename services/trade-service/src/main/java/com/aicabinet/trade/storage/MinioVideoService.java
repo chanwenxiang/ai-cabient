@@ -177,6 +177,16 @@ public class MinioVideoService {
     }
 
     public void streamTo(String videoUri, HttpServletRequest request, HttpServletResponse response) {
+        streamTo(videoUri, request, response, null);
+    }
+
+    /**
+     * 媒体缓存（2026-12-17）：etag 非空时作为强 ETag 输出，并在对象确认存在后支持
+     * If-None-Match → 304。304 必须在写 Content-Type 之前返回，否则带 image/* 的
+     * 304 响应会被网关/浏览器当成不完整图片；且 304 不得带 body。
+     * 对象缺失仍抛 404、响应保持未提交（沿用下方 catch 的 fail-closed 语义）。
+     */
+    public void streamTo(String videoUri, HttpServletRequest request, HttpServletResponse response, String etag) {
         if (videoUri == null || videoUri.isBlank()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "视频不存在");
         }
@@ -201,7 +211,18 @@ public class MinioVideoService {
 
             String contentType = contentTypeForKey(parsed.objectKey());
             response.setHeader("Accept-Ranges", "bytes");
-            response.setHeader("Cache-Control", "private, max-age=3600");
+            response.setHeader("Cache-Control", etag == null
+                    ? "private, max-age=3600"
+                    : "private, max-age=3600, must-revalidate");
+            if (etag != null && !etag.isBlank()) {
+                String quoted = "\"" + etag + "\"";
+                response.setHeader("ETag", quoted);
+                String inm = request != null ? request.getHeader("If-None-Match") : null;
+                if (inm != null && etagMatches(inm, quoted)) {
+                    response.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+                    return;
+                }
+            }
 
             Range range = parseRange(request != null ? request.getHeader("Range") : null, totalSize);
             if (range != null) {
@@ -382,6 +403,31 @@ public class MinioVideoService {
             return "image/gif";
         }
         return "application/octet-stream";
+    }
+
+    /**
+     * If-None-Match 弱比较：支持逗号分隔多值与 W/ 前缀（RFC 9110 §8.8.3.2）。
+     * 本项目 ETag 来自内容 sha256，是强验证器；对客户端的弱 ETag 仍按弱比较命中，
+     * 避免浏览器带 W/ 前缀时永远回 200。
+     */
+    public static boolean etagMatches(String ifNoneMatch, String quotedEtag) {
+        if (ifNoneMatch == null || ifNoneMatch.isBlank()) {
+            return false;
+        }
+        String target = quotedEtag.startsWith("W/") ? quotedEtag.substring(2) : quotedEtag;
+        for (String raw : ifNoneMatch.split(",")) {
+            String candidate = raw.trim();
+            if (candidate.equals("*")) {
+                return true;
+            }
+            if (candidate.startsWith("W/")) {
+                candidate = candidate.substring(2);
+            }
+            if (candidate.equals(target)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public record ParsedUri(String bucket, String objectKey) {}

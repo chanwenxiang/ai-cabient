@@ -400,7 +400,7 @@ services:
       redis: { condition: service_started }
       minio-init: { condition: service_completed_successfully }
       redpanda: { condition: service_started }
-      xxl-job-admin: { condition: service_started }
+      xxl-job-admin: { condition: service_healthy }
     # P3-r19-25（2026-11-12）：full 栈与 apps 栈是同一个镜像、同一个 actuator，但此前只有
     # apps.yml 配了 healthcheck ⇒ `docker compose ps` 在 full 栈恒显示 "running" 而非 "healthy"，
     # 运维看不出「进程活着但 actuator DOWN」。此处与 apps.yml §trade-service 完全对齐。
@@ -438,6 +438,17 @@ services:
       PARAMS: "--spring.datasource.url=jdbc:mysql://xxl-job-mysql:3306/xxl_job?useUnicode=true&characterEncoding=UTF-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true --spring.datasource.username=root --spring.datasource.password=${XXL_JOB_MYSQL_PASSWORD:-xxljob} --xxl.job.accessToken=${XXL_JOB_ACCESS_TOKEN:-dev-xxl-token}"
     depends_on:
       xxl-job-mysql: { condition: service_healthy }
+    # A1（2026-12-17）：与 docker-compose.xxljob.yml 同口径；trade depends_on service_healthy 需要它。
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ | grep -qE '^[23]'"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     ports:
       - "127.0.0.1:${XXL_JOB_ADMIN_PORT:-18090}:8080"
     restart: unless-stopped

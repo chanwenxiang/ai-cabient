@@ -31,6 +31,8 @@
     <CrudTable
       :table="accountCrud"
       row-key="accountId"
+      selectable
+      :csv="accountCsvOptions"
       :actions="accountActions"
       :action-width="120"
       empty-text="暂无账户——提现软启动期间可直接使用，需要拦截时先建账"
@@ -217,14 +219,19 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
+import {
+  yuanTextZero as yuan,
+  centsToYuanNumber,
+  centsToYuanDigits,
+  yuanToCents
+} from '@/utils/display';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { Download, EditPen, Plus, Tickets } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
-import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
+import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
@@ -307,6 +314,22 @@ const accountCrud = useCrudTable<FundAccount>({
   },
   errorMessage: '账户加载失败'
 });
+
+// 平台资金池账户导出：列序对齐界面；状态与模板同一判定（ACTIVE=启用，其余走字典）。
+const accountCsvOptions: CrudCsvOptions = {
+  filePrefix: '平台资金池账户',
+  exportPerm: 'ops:fund:export',
+  headers: ['ID', '渠道', '账户名称', '备付余额（元）', '状态', '更新时间'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.accountId,
+      r.channel,
+      r.accountName || '',
+      centsToYuanDigits(r.balanceCents),
+      r.status === 'ACTIVE' ? '启用' : displayLabel('enable_status', r.status, '未知'),
+      formatTime(r.updatedAt)
+    ])
+};
 
 function accountActions(_row: FundAccount): CrudRowAction[] {
   return [

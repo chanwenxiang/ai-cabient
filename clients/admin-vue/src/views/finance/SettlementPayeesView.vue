@@ -7,7 +7,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import { SettlementPayeeEndpoints } from '@/api/settlement-payee-endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { useAuthStore } from '@/stores/auth';
-import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
+import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
@@ -43,6 +43,37 @@ const crud = useCrudTable<SettlementPayee>({
   },
   errorMessage: '收款方加载失败，请重试'
 });
+
+// 第三方收款方导出：列序对齐界面；默认账户压成一行「渠道 账号掩码」。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '第三方收款方',
+  exportPerm: 'ops:finance:export',
+  headers: [
+    '账户编号',
+    '收款方名称',
+    '类型',
+    '类别',
+    '联系人',
+    '联系电话',
+    '默认账户',
+    '状态',
+    '备注'
+  ],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.payeeId,
+      r.payeeName || '',
+      typeLabel(r.payeeType),
+      categoryLabel(r.category),
+      r.contactName || '',
+      r.contactPhone || '',
+      (r.accounts || [])
+        .map((a: SettlementPayeeAccount) => `${channelLabel(a.channel)} ${a.accountNoMask}`)
+        .join('; '),
+      statusLabel(r.status),
+      r.remark || ''
+    ])
+};
 
 const payeeDialog = ref(false);
 const accountDialog = ref(false);
@@ -346,6 +377,8 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
       :table="crud"
       row-key="payeeId"
       sort-field-label="账户编号"
+      selectable
+      :csv="csvOptions"
       :actions="rowActions"
       @action="onRowAction"
     >

@@ -34,9 +34,11 @@ public class MediaController {
     }
 
     @GetMapping("/sku-images/{fileId}")
-    public void skuImage(@PathVariable("fileId") Long fileId, HttpServletResponse response) throws IOException {
+    public void skuImage(HttpServletRequest request,
+                         @PathVariable("fileId") Long fileId,
+                         HttpServletResponse response) throws IOException {
         FileAttachment row = fileAttachmentService.requireSkuImage(fileId);
-        fileAttachmentService.stream(row, response);
+        fileAttachmentService.stream(row, request, response);
     }
 
     /** H43：运营头像不再公开——需运营会话（归属人本人/运营权限），防止按自增 fileId 匿名枚举。 */
@@ -47,13 +49,15 @@ public class MediaController {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         OperatorAuth.requireOperator(operatorId);
         FileAttachment row = fileAttachmentService.requireOpsAvatar(fileId);
-        fileAttachmentService.stream(row, response);
+        fileAttachmentService.stream(row, request, response);
     }
 
     @GetMapping("/ops-brand/{fileId}")
-    public void opsBrand(@PathVariable("fileId") Long fileId, HttpServletResponse response) throws IOException {
+    public void opsBrand(HttpServletRequest request,
+                         @PathVariable("fileId") Long fileId,
+                         HttpServletResponse response) throws IOException {
         FileAttachment row = fileAttachmentService.requireOpsBrandLogo(fileId);
-        fileAttachmentService.stream(row, response);
+        fileAttachmentService.stream(row, request, response);
     }
 
     /** MA-404：商户营业执照图（提现资质）——需运营会话（生产 cookie 模式下 <img> 预览自动携带）。 */
@@ -64,7 +68,7 @@ public class MediaController {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         OperatorAuth.requireOperator(operatorId);
         FileAttachment row = fileAttachmentService.requireBusinessLicense(fileId);
-        fileAttachmentService.stream(row, response);
+        fileAttachmentService.stream(row, request, response);
     }
 
     @GetMapping("/ad-assets/{assetId}")

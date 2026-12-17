@@ -91,7 +91,8 @@ public class ScheduledTaskRegistry {
                                  ChargePendingReconciler chargePendingReconciler,
                                  NotificationDispatchOutboxScheduler notificationDispatchOutboxScheduler,
          PrepOrderCompletionSweeper prepOrderCompletionSweeper,
-                                 ExpiryAutoWriteOffScheduler expiryAutoWriteOffScheduler) {
+                                 ExpiryAutoWriteOffScheduler expiryAutoWriteOffScheduler,
+                                 ObjectProvider<RestartCatchupJob> restartCatchupJobProvider) {
         register("device-presence", "设备离线巡检", "DEVICE", V_60, 600,
                 devicePresenceService::markStaleDevicesOffline);
         register("session-opening-expire", "开门超时会话清理", TRADE, V_30, 600,
@@ -256,6 +257,11 @@ public class ScheduledTaskRegistry {
         // 托管任务停跑的唯一兜底：刻意不列入 XxlJobManagedTasks（否则会跟着一起让位，等于没看护）
         register("scheduled-task-stale-monitor", "定时任务超期看护", "SYSTEM", V_5, 600,
                 scheduledTaskStaleMonitor::check);
+        // 重启补跑：补回 XXL 执行器未注册窗口内触发失败的一次性日/月任务（2026-12-17）。
+        // 同样刻意不进 XxlJobManagedTasks——它是「检测/补回 XXL 漏跑」的兜底，托管会让它同生共死。
+        // 用 ObjectProvider 打破与 RestartCatchupJob（本类反向依赖）的构造器循环。
+        register("restart-catchup", "重启漏跑补跑", "SYSTEM", V_5, 600,
+                () -> restartCatchupJobProvider.getIfAvailable().runOnce());
     }
 
     public Optional<TaskDescriptor> get(String key) {

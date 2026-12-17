@@ -4,6 +4,9 @@ import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.trade.service.OpsAlertDispatcher;
 import com.aicabinet.trade.service.OpsExceptionService;
 import com.aicabinet.trade.service.XxlJobManagedTasks;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.xxl.job.core.executor.XxlJobExecutor;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -21,11 +24,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -56,15 +61,25 @@ import java.util.stream.Collectors;
  *       {@code :?} 强制要求配置，故探测必须带该头，否则会误报）。</li>
  * </ol>
  *
- * <p><b>探测用空 body，零副作用。</b>实测（2026-09-17，admin 3.4.2）：
- * 正确地址 + 空对象 body → {@code 200 {"code":500,"msg":"Illegal Argument."}}；
- * 带 {@code /xxl-job-admin} 前缀 → {@code 404}；GET 方法 → {@code 200 ...HttpMethod not support}。
- * 即「空 body 被调度中心拒绝」本身就是通路正常的证据，且<b>不会真的写入一条注册记录</b>。
- * 判据全部来自实测响应，不是推断。</p>
+ * <p><b>探测请求体（实测 2026-09-17 / 2026-12-17，admin 3.4.2）。</b>
+ * 历史形态用空对象 body（<b>不写注册记录</b>）：正确地址 + 空 body →
+ * {@code 200 {"code":500,"msg":"Illegal Argument."}}；带 {@code /xxl-job-admin} 前缀 → {@code 404}；
+ * GET 方法 → {@code 200 ...HttpMethod not support}。
+ * A2 起优先发送真实注册请求（见下段，与执行器注册线程同形的幂等 upsert，不是额外副作用）；
+ * 只有取不到本机执行器地址（如单测或执行器未启动）时才退回空 body 形态。</p>
+ *
+ * <p><b>A2（2026-12-17）：从「地址可达」升级为「注册受理确认」。</b>原探测只证明管理端接口在、
+ * token 通过（空 body 被以 Illegal Argument 拒绝）。实测 admin 3.4.2 的开放接口只有
+ * callback/registry/registryRemove，<b>没有执行器列表查询接口</b>（Web 管理接口需登录会话），
+ * 无法读回「我注册上没注册上」。改为在启动期取本执行器真实地址（{@code XxlJobExecutor#getAddress()}）
+ * 发一条真实 {@code /api/registry} 注册请求，要求响应 {@code code=200/success=true} —— 既确认
+ * token 被接受、也确认本执行器的注册请求被受理（admin 受理时即刷新内存地址表）。同时修正旧判据的
+ * 假绿：admin 在 token 错误时仍回 <b>HTTP 200</b>（body 为 {@code code=500, msg=The access token is
+ * wrong.}），旧判据只看「200 且含 code」会误判 PASS，现在按 body 的 code/success/msg 判定。</p>
  *
  * <p><b>不跟随重定向。</b>地址配错时反向代理可能把 404 变成 {@code 302 → 登录页 → 200 + HTML}；
- * 跟随重定向会把「配错」伪装成「通」，故显式 {@code Redirect.NEVER}，并要求 200 响应体含
- * {@code "code"} 字段（JSON 契约）才算通过。</p>
+ * 跟随重定向会把「配错」伪装成「通」，故显式 {@code Redirect.NEVER}，并要求 200 响应体是带
+ * {@code code}/{@code success} 的 JSON 对象才算通过（纯 HTML 一律判 UNEXPECTED）。</p>
  *
  * <p><b>失败只报不改，绝不阻断启动。</b>与 {@link ProductionStartupValidator} 的严格 profile
  * 闸门语义不同：调度中心故障不该级联拖垮交易服务本身，且让位已生效，服务起不来只会更难排查。
@@ -87,6 +102,7 @@ import java.util.stream.Collectors;
 public class XxlJobWiringSelfCheck {
 
     private static final Logger log = LoggerFactory.getLogger(XxlJobWiringSelfCheck.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** 告警类型；沿用 ops_exception 的 type 语义。 */
     public static final String ALERT_TYPE = "XXL_JOB_WIRING_BROKEN";
@@ -97,6 +113,8 @@ public class XxlJobWiringSelfCheck {
     private static final String REGISTRY_PATH = "/api/registry";
     /** XXL-JOB 约定的 token 头（对应 XxlJobRemotingUtil.XXL_JOB_ACCESS_TOKEN）。 */
     private static final String TOKEN_HEADER = "XXL-JOB-ACCESS-TOKEN";
+    /** 注册请求的 registryGroup 固定值（见 xxl-job-core RegistTypeEnum.EXECUTOR）。 */
+    private static final String REGISTRY_GROUP_EXECUTOR = "EXECUTOR";
 
     /**
      * 探测尝试次数（首次 + 重试）。
@@ -129,6 +147,8 @@ public class XxlJobWiringSelfCheck {
                 "xxl-job-admin 3.x 起 context-path 为 \"/\"，XXL_JOB_ADMIN_ADDRESSES 不能带 /xxl-job-admin"),
         TOKEN_REJECTED("调度中心拒绝 accessToken",
                 "核对 XXL_JOB_ACCESS_TOKEN 与调度中心 xxl.job.accessToken 是否一致"),
+        REGISTRATION_REJECTED("调度中心拒绝本执行器的注册请求",
+                "核对 appname 与调度中心执行器管理里的登记一致、本机执行器端口可从调度中心访问"),
         UNEXPECTED("调度中心响应非预期",
                 "确认地址指向的是调度中心本身，而非其它服务、登录页或反向代理错误页");
 
@@ -159,7 +179,7 @@ public class XxlJobWiringSelfCheck {
     /** 探测传输层抽象：单测注入 stub，避免单测依赖真实调度中心（单测不跑 docker）。 */
     @FunctionalInterface
     interface ProbeTransport {
-        TransportResult send(String url, String accessToken, Duration timeout) throws Exception;
+        TransportResult send(String url, String accessToken, Duration timeout, String payload) throws Exception;
     }
 
     record TransportResult(int status, String body) {
@@ -173,6 +193,11 @@ public class XxlJobWiringSelfCheck {
     private final String appname;
     private final Duration timeout;
     private final Duration retryDelay;
+    /**
+     * 本执行器的注册地址（{@code http://<ip>:<port>/}，由 xxl-job-core 在 {@code start()} 时算出）。
+     * 取不到时返回空串 ⇒ 退回空 body 探测（只验证连通 + token，无法确认注册被受理）。
+     */
+    private final Supplier<String> executorAddressSupplier;
 
     /**
      * 自检结论；1 = 通过（含「尚未自检」的乐观初值，避免启动过程中误报），0 = 异常。
@@ -204,7 +229,25 @@ public class XxlJobWiringSelfCheck {
                                  @Value("${aicabinet.xxljob.self-check-retry-delay-ms:2000}") long retryDelayMs) {
         this(exceptionService, alertDispatcher, adminAddresses, accessToken, appname,
                 Duration.ofMillis(Math.max(200, timeoutMs)), Duration.ofMillis(Math.max(0, retryDelayMs)),
-                XxlJobWiringSelfCheck::httpProbe, meterRegistry);
+                XxlJobWiringSelfCheck::httpProbe, meterRegistry,
+                XxlJobWiringSelfCheck::currentExecutorAddress);
+    }
+
+    /**
+     * 取本执行器当前注册地址。{@code ApplicationReadyEvent} 时执行器已 start（地址已算出）；
+     * 单测/未启动时返回空串，不抛异常。
+     */
+    private static String currentExecutorAddress() {
+        try {
+            XxlJobExecutor executor = XxlJobExecutor.getInstance();
+            if (executor == null) {
+                return "";
+            }
+            String address = executor.getAddress();
+            return address == null ? "" : address;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** 包内可见：单测注入 stub 传输层与受控配置，不依赖 Spring 上下文。 */
@@ -217,6 +260,21 @@ public class XxlJobWiringSelfCheck {
                           Duration retryDelay,
                           ProbeTransport transport,
                           MeterRegistry meterRegistry) {
+        this(exceptionService, alertDispatcher, adminAddresses, accessToken, appname, timeout, retryDelay,
+                transport, meterRegistry, () -> "");
+    }
+
+    /** 包内可见：可注入本机执行器地址（验证真实注册请求形态与注册被拒判据）。 */
+    XxlJobWiringSelfCheck(OpsExceptionService exceptionService,
+                          OpsAlertDispatcher alertDispatcher,
+                          String adminAddresses,
+                          String accessToken,
+                          String appname,
+                          Duration timeout,
+                          Duration retryDelay,
+                          ProbeTransport transport,
+                          MeterRegistry meterRegistry,
+                          Supplier<String> executorAddressSupplier) {
         this.exceptionService = exceptionService;
         this.alertDispatcher = alertDispatcher;
         this.adminAddresses = adminAddresses;
@@ -225,6 +283,7 @@ public class XxlJobWiringSelfCheck {
         this.timeout = timeout;
         this.retryDelay = retryDelay;
         this.transport = transport;
+        this.executorAddressSupplier = executorAddressSupplier == null ? () -> "" : executorAddressSupplier;
         Gauge.builder("aicabinet.xxl.job.wiring.ok", wiringOk, AtomicLong::doubleValue)
                 .description("XXL-JOB 执行器接线自检结果（1=启动期自检通过，0=异常；"
                         + "仅代表本进程启动那一刻的状态，运行中失效由超期看护兜底）")
@@ -274,6 +333,19 @@ public class XxlJobWiringSelfCheck {
 
     /** 只读探测，便于单测直接断言（不触发告警与指标刷新）。 */
     List<AddressProbe> check(String rawAddresses, String token, String appnameValue) {
+        return check(rawAddresses, token, appnameValue, executorAddressSupplier.get());
+    }
+
+    /**
+     * 只读探测（显式传入本机执行器地址）。
+     *
+     * <p>A2（2026-12-17）：admin 3.4.2 的开放接口（{@code /api/*}）只有 callback / registry /
+     * registryRemove，**没有执行器列表查询接口**（Web 管理接口需登录会话，应用不能依赖），
+     * 因此无法「读回 admin 的执行器列表」。改为<b>正向注册探测</b>：带本执行器真实地址 POST
+     * {@code /api/registry}，要求响应体 {@code code=200/success=true} —— 既证明 token 被接受，
+     * 也证明这条注册请求真的被调度中心受理（且 admin 会在受理时即时刷新内存地址表）。</p>
+     */
+    List<AddressProbe> check(String rawAddresses, String token, String appnameValue, String selfAddress) {
         if (appnameValue == null || appnameValue.isBlank()) {
             return List.of(new AddressProbe("(appname)", Fault.APPNAME_MISSING, "(未配置)"));
         }
@@ -283,7 +355,7 @@ public class XxlJobWiringSelfCheck {
         }
         List<AddressProbe> probes = new ArrayList<>();
         for (String address : addresses) {
-            probes.add(probeOne(address, token));
+            probes.add(probeOne(address, token, appnameValue, selfAddress));
         }
         return List.copyOf(probes);
     }
@@ -320,7 +392,26 @@ public class XxlJobWiringSelfCheck {
         return probes.stream().filter(p -> !p.ok()).toList();
     }
 
-    private AddressProbe probeOne(String address, String token) {
+    /**
+     * 探测请求体：取到本机执行器地址时发送真实注册请求（A2 正向注册探测）；
+     * 取不到时退回空对象（只为兼容旧探测形态，不写注册记录）。
+     */
+    static String registryPayload(String appname, String selfAddress) {
+        if (selfAddress == null || selfAddress.isBlank()) {
+            return "{}";
+        }
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("registryGroup", REGISTRY_GROUP_EXECUTOR);
+        body.put("registryKey", appname == null ? "" : appname);
+        body.put("registryValue", selfAddress);
+        try {
+            return MAPPER.writeValueAsString(body);
+        } catch (Exception e) {
+            throw new IllegalStateException("注册探测请求体序列化失败", e);
+        }
+    }
+
+    private AddressProbe probeOne(String address, String token, String appnameValue, String selfAddress) {
         String url = registryUrl(address);
         URI parsed;
         try {
@@ -337,8 +428,9 @@ public class XxlJobWiringSelfCheck {
             return new AddressProbe(address, Fault.ADDRESS_INVALID,
                     "不是带主机名的 http(s) 绝对地址：" + url);
         }
+        boolean registering = selfAddress != null && !selfAddress.isBlank();
         try {
-            TransportResult result = transport.send(url, token, timeout);
+            TransportResult result = transport.send(url, token, timeout, registryPayload(appnameValue, selfAddress));
             int status = result.status();
             if (status == 404) {
                 return new AddressProbe(address, Fault.PATH_PREFIX_WRONG, "HTTP 404");
@@ -346,10 +438,33 @@ public class XxlJobWiringSelfCheck {
             if (status == 401 || status == 403) {
                 return new AddressProbe(address, Fault.TOKEN_REJECTED, "HTTP " + status);
             }
-            // 实测：地址与 token 都正确时，空 body 会被调度中心以「参数非法」拒绝。
-            // 故 200 且响应体是带 code 字段的 JSON（而非 HTML）即证明「接口在、方法对、token 通过」。
-            if (status == 200 && result.body() != null && result.body().contains("\"code\"")) {
-                return new AddressProbe(address, null, "HTTP 200");
+            // 实测（2026-12-17，admin 3.4.2）：token 错时 admin 仍回 **HTTP 200**，只在响应体
+            // 给 {"code":500,"msg":"The access token is wrong."}。旧判据只看「200 且 body 含
+            // "code"」，会把 token 错误判为 PASS（假绿）。故必须解析 code/success 与 msg。
+            if (status == 200) {
+                JsonNode node = parseJson(result.body());
+                if (node == null) {
+                    return new AddressProbe(address, Fault.UNEXPECTED,
+                            "HTTP 200 body=" + abbreviate(result.body()));
+                }
+                String msg = node.path("msg").asText("");
+                int code = node.path("code").asInt(-1);
+                boolean success = node.path("success").asBoolean(false);
+                if (msg.toLowerCase().contains("access token")) {
+                    return new AddressProbe(address, Fault.TOKEN_REJECTED,
+                            "HTTP 200 code=" + code + " msg=" + msg);
+                }
+                if (code == 200 || success) {
+                    return new AddressProbe(address, null,
+                            registering ? "HTTP 200 注册已受理" : "HTTP 200");
+                }
+                // 兼容旧形态（无本机地址时空 body 被拒）：实测 200 + Illegal Argument 表示
+                // 接口在、方法对、token 通过 —— 但无法证明注册请求会被受理。
+                if (!registering && msg.contains("Illegal Argument")) {
+                    return new AddressProbe(address, null, "HTTP 200（仅验证连通与 token）");
+                }
+                return new AddressProbe(address, Fault.REGISTRATION_REJECTED,
+                        "HTTP 200 code=" + code + " msg=" + msg);
             }
             return new AddressProbe(address, Fault.UNEXPECTED,
                     "HTTP " + status + " body=" + abbreviate(result.body()));
@@ -359,6 +474,18 @@ public class XxlJobWiringSelfCheck {
         } catch (Exception e) {
             return new AddressProbe(address, Fault.UNREACHABLE,
                     e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+        }
+    }
+
+    private static JsonNode parseJson(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = MAPPER.readTree(body);
+            return node != null && node.isObject() ? node : null;
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -407,12 +534,13 @@ public class XxlJobWiringSelfCheck {
         return oneLine.length() <= 120 ? oneLine : oneLine.substring(0, 120) + "…";
     }
 
-    private static TransportResult httpProbe(String url, String accessToken, Duration timeout) throws Exception {
+    private static TransportResult httpProbe(String url, String accessToken, Duration timeout,
+                                             String payload) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("{}"));
+                .POST(HttpRequest.BodyPublishers.ofString(payload == null ? "{}" : payload));
         if (accessToken != null && !accessToken.isBlank()) {
             builder.header(TOKEN_HEADER, accessToken);
         }

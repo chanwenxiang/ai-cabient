@@ -352,7 +352,88 @@ export IMAGE_TAG="$SHA"
 # tar 解包会替换 bind-mount 文件 inode；监控容器必须重建才能挂到新规则/模板。
 "${C[@]}" up -d --no-deps --force-recreate prometheus alertmanager 2>&1 | tail -3
 "${C[@]}" build trade-service device-service jiangyi-gateway 2>&1 | tail -5
-"${C[@]}" up -d --no-deps --force-recreate --scale "trade-service=$TRADE_REPLICAS" trade-service 2>&1 | tail -3
+
+# ── A1 治因（2026-12-17）：trade-service 逐副本滚动替换 ─────────────────────
+# 不能用 --force-recreate：compose v2 无原生滚动，会把 $TRADE_REPLICAS 个副本同时重建。
+# 实测（2026-12-17 16:01 部署）：旧副本优雅退出会立即向调度中心 /api/registryRemove 摘除自身，
+# 新副本 Spring 启动约 37s 后才重新注册 ⇒ 中间 ~45-65s「执行器地址列表为空」，
+# 窗口内所有 cron 触发都是 trigger_code=500（当日累计 142 条）；admin 3.4.2 的
+# JobRegistryHelper 在 registry/remove 时即时刷新内存地址表，所以只要任一时刻至少有 1 个
+# 副本在线，FAILOVER 就会把触发路由到存活副本（不再出现空列表窗口）。
+# TRADE_REPLICAS<=1 时无滚动余量，退化为单副本重建（窗口不可避免，靠重启补跑器兜底）。
+roll_update_trade() {
+  local init id old_id round i ok healthy_new is_old replaced
+  local -a ids initial_ids
+  # 单副本无滚动余量（换哪个都清空地址表）；首次部署 / 副本数变更属少数场景，
+  # 一律退回原来的整体 force-recreate（行为与改动前一致，靠 C 层补跑兜底）。
+  if [ "$TRADE_REPLICAS" -le 1 ]; then
+    "${C[@]}" up -d --no-deps --force-recreate --scale "trade-service=$TRADE_REPLICAS" trade-service 2>&1 | tail -3
+    return 0
+  fi
+  # 按「初始容器 ID 快照」区分新旧，而不是按镜像 ID：纯配置/环境变量变更或重跑同一 SHA 时
+  # 构建出的镜像 ID 可能与旧容器完全相同，按镜像 ID 会误判为「全是新副本」而跳过重建
+  # （原 --force-recreate 在同样场景会重建并应用新配置 → 行为退化）。
+  mapfile -t initial_ids < <("${C[@]}" ps -aq trade-service 2>/dev/null || true)
+  if [ "${#initial_ids[@]}" -ne "$TRADE_REPLICAS" ]; then
+    echo "  ↻ trade-service 现有副本数(${#initial_ids[@]}) 与目标($TRADE_REPLICAS) 不一致，退回整体重建"
+    "${C[@]}" up -d --no-deps --force-recreate --scale "trade-service=$TRADE_REPLICAS" trade-service 2>&1 | tail -3
+    return 0
+  fi
+  replaced=0
+  for round in $(seq 1 "$TRADE_REPLICAS"); do
+    old_id=""
+    mapfile -t ids < <("${C[@]}" ps -aq trade-service 2>/dev/null || true)
+    for id in "${ids[@]}"; do
+      [ -n "$id" ] || continue
+      for init in "${initial_ids[@]}"; do
+        if [ "$id" = "$init" ]; then
+          old_id="$id"
+          break
+        fi
+      done
+      [ -n "$old_id" ] && break
+    done
+    [ -n "$old_id" ] || break
+    replaced=$((replaced + 1))
+    echo "  ↻ 滚动替换 trade-service 副本 $replaced/$TRADE_REPLICAS（旧容器 ${old_id:0:12}）"
+    # 优雅停止：让执行器 destroy() 发 registryRemove（SIGKILL 会留死地址到 90s 心跳超时）
+    docker stop -t 30 "$old_id" >/dev/null 2>&1 || true
+    docker rm -f "$old_id" >/dev/null 2>&1 || true
+    "${C[@]}" up -d --no-deps --no-recreate --scale "trade-service=$TRADE_REPLICAS" trade-service 2>&1 | tail -3
+    ok=0
+    for i in $(seq 1 40); do
+      healthy_new=0
+      mapfile -t ids < <("${C[@]}" ps -aq trade-service 2>/dev/null || true)
+      for id in "${ids[@]}"; do
+        is_old=0
+        for init in "${initial_ids[@]}"; do
+          if [ "$id" = "$init" ]; then
+            is_old=1
+            break
+          fi
+        done
+        if [ "$is_old" -eq 0 ] \
+          && [ "$(docker inspect --format '{{.State.Health.Status}}' "$id" 2>/dev/null || true)" = "healthy" ]; then
+          healthy_new=$((healthy_new + 1))
+        fi
+      done
+      if [ "$healthy_new" -ge "$replaced" ]; then ok=1; break; fi
+      sleep 10
+    done
+    if [ "$ok" -ne 1 ]; then
+      echo "❌ trade-service 滚动替换第 $replaced 个副本未在 400s 内 healthy"
+      mapfile -t ids < <("${C[@]}" ps -aq trade-service 2>/dev/null || true)
+      for id in "${ids[@]}"; do
+        docker inspect --format '{{.Name}} image={{.Image}} health={{.State.Health.Status}}' "$id" || true
+        docker logs "$id" --tail 20 2>&1 || true
+      done
+      return 1
+    fi
+  done
+  return 0
+}
+roll_update_trade
+
 "${C[@]}" up -d --no-deps --force-recreate --scale "device-service=$DEVICE_REPLICAS" device-service 2>&1 | tail -3
 # 2026-12-12：jiangyi-gateway 是**单实例**——Redis 单实例锁（TTL=30s / 续租 10s）+ 设备 WS 会话是
 # JVM 本地态。直接 force-recreate 会让新容器在旧实例还没释放锁时启动 ⇒ 新实例 fail-loud 拒绝启动

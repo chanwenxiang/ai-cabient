@@ -19,6 +19,8 @@
         :table="crud"
         row-key="ledgerId"
         sort-field-label="台账编号"
+        selectable
+        :csv="csvOptions"
         :actions="rowActions"
         actions-test-id="fee-ledger"
         @action="onRowAction"
@@ -115,13 +117,13 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan } from '@/utils/display';
+import { yuanTextZero as yuan, centsToYuanDigits } from '@/utils/display';
 import { ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Check } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
-import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
+import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
@@ -174,6 +176,24 @@ const crud = useCrudTable<MerchantFeeLedgerRow>({
 function applyFilters(): void {
   void crud.load({ resetPage: true });
 }
+
+// 商户费率台账导出：列序对齐界面；结清时间为空记空串（界面显示「—」）。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '商户费率台账',
+  exportPerm: 'ops:finance:export',
+  headers: ['台账编号', '商户', '费用日期', '费用类型', '金额（元）', '状态', '结清时间', '备注'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.ledgerId,
+      r.merchantId,
+      r.feeDate,
+      feeTypeText(r.feeType),
+      centsToYuanDigits(r.amountCents),
+      r.status === 'SETTLED' ? '已结清' : '未结清',
+      r.settledAt ? formatDateTime(r.settledAt) : '',
+      r.remark || ''
+    ])
+};
 
 function rowActions(row: MerchantFeeLedgerRow): CrudRowAction[] {
   if (row.status === 'SETTLED') return [];

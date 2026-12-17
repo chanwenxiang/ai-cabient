@@ -33,9 +33,30 @@ services:
     depends_on:
       xxl-job-mysql:
         condition: service_healthy
+    # A1（2026-12-17）：admin 就绪探测。3.4.2 根路径返回 302（Location: /auth/login），
+    # 用 2xx/3xx 即视为就绪（与 deploy-prod.sh 的 wait_xxl_admin 同口径）。
+    # 缺失时 trade 只能靠 service_started 启动，可能在 admin 尚未监听时就注册失败。
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ | grep -qE '^[23]'"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     ports:
       - "127.0.0.1:${XXL_JOB_ADMIN_PORT:-18090}:8080"
     profiles: ["apps", "xxljob"]
+
+  # A1（2026-12-17）：trade 等 admin 就绪后再启动（此前 apps 栈 trade 对 admin 无依赖，
+  # 全栈冷启动时 trade 可能在 admin 监听前完成注册探测，白等一个 30s 注册周期）。
+  # depends_on 为映射写法，会与 base 的 postgres/minio-init/redpanda 合并（不覆盖）。
+  trade-service:
+    depends_on:
+      xxl-job-admin:
+        condition: service_healthy
 
 volumes:
   xxljob-mysql-data:

@@ -64,10 +64,10 @@ class MediaControllerTest {
         FileAttachment row = new FileAttachment();
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(100_000_001L);
         when(fileAttachmentService.requireOpsAvatar(9L)).thenReturn(row);
-        doNothing().when(fileAttachmentService).stream(row, response);
+        doNothing().when(fileAttachmentService).stream(row, request, response);
 
         controller.opsAvatar(request, 9L, response);
 
-        verify(fileAttachmentService).stream(row, response);
+        verify(fileAttachmentService).stream(row, request, response);
     }
 }

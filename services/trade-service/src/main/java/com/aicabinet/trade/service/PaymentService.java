@@ -2082,6 +2082,6 @@ public class PaymentService {
     }
 
     private static String yuan(int cents) {
-        return java.math.BigDecimal.valueOf(cents, 2).stripTrailingZeros().toPlainString();
+        return java.math.BigDecimal.valueOf(cents, 2).toPlainString();
     }
 }

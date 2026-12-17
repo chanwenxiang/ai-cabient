@@ -164,7 +164,9 @@ public final class ScheduleZones {
             // R5-E2：这两个也是 Spring 常驻（config 开关在任务体内，关闭时仍 tryBegin+finish
             // 刷新 last_run_at ⇒ 收编不会误报 OVERDUE），停跑必须有看护。
             Map.entry("auto-replenish-task", Duration.ofMinutes(70)),
-            Map.entry("sms-delivery-probe", Duration.ofHours(2))
+            Map.entry("sms-delivery-probe", Duration.ofHours(2)),
+            // 2026-12-17：重启补跑器（每天 12:00 补扫 + 启动延迟一次），3 轮静默算停跑
+            Map.entry("restart-catchup", Duration.ofHours(4))
     );
 
     private ScheduleZones() {

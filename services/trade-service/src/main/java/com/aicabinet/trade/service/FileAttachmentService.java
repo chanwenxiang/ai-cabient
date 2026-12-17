@@ -10,6 +10,7 @@ import com.aicabinet.trade.mapper.FileAttachmentMapper;
 import com.aicabinet.trade.storage.MinioVideoService;
 import com.aicabinet.trade.util.ImageMetadataStripper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -900,10 +901,21 @@ public class FileAttachmentService {
     }
 
     public void stream(FileAttachment row, HttpServletResponse response) throws IOException {
+        stream(row, null, response);
+    }
+
+    /**
+     * 媒体缓存（2026-12-17）：用附件的 content_sha256 作强 ETag，浏览器刷新带
+     * If-None-Match 且命中时回 304（不传字节），解决「商品图每次刷新都全量重下」。
+     * 304 判断一律放在确认文件/对象存在之后，且在任何 Content-Type 之前——
+     * 既保留「对象缺失不预设 image/*」的 404 语义，也避免 304 带 image/* 被当成残图。
+     */
+    public void stream(FileAttachment row, HttpServletRequest request, HttpServletResponse response) throws IOException {
         String path = row.getStoragePath();
         if (path == null || path.isBlank()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "附件文件缺失");
         }
+        String etag = row.getContentSha256();
         if (path.startsWith(FILE)) {
             Path local = Paths.get(URI.create(path));
             // 先确认文件在，再写响应头：头一旦带上 image/*，后续 404 的 JSON 体就会因
@@ -911,8 +923,21 @@ public class FileAttachmentService {
             if (!Files.isRegularFile(local)) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "附件文件缺失");
             }
+            boolean hasEtag = etag != null && !etag.isBlank();
+            if (hasEtag) {
+                String quoted = "\"" + etag + "\"";
+                response.setHeader("ETag", quoted);
+                response.setHeader("Cache-Control", "private, max-age=3600, must-revalidate");
+                String inm = request != null ? request.getHeader("If-None-Match") : null;
+                if (MinioVideoService.etagMatches(inm, quoted)) {
+                    response.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+                    return;
+                }
+            }
             response.setContentType(row.getContentType() != null ? row.getContentType() : "application/octet-stream");
-            response.setHeader("Cache-Control", "private, max-age=3600");
+            if (!hasEtag) {
+                response.setHeader("Cache-Control", "private, max-age=3600");
+            }
             if (row.getFileSize() != null && row.getFileSize() > 0) {
                 response.setContentLengthLong(row.getFileSize());
             }
@@ -923,7 +948,7 @@ public class FileAttachmentService {
         }
         // MinIO / OSS：头信息（Content-Type / Cache-Control / 长度）由 streamTo 在 statObject
         // 成功之后设置；对象缺失时保持响应未提交，让 404 走正常错误体而不是退化成 500。
-        minioVideoService.streamTo(path, null, response);
+        minioVideoService.streamTo(path, request, response, etag);
     }
 
     public FileAttachmentDto toDto(FileAttachment row) {

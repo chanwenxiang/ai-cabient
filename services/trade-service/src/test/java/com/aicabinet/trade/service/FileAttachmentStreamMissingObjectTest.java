@@ -64,7 +64,7 @@ class FileAttachmentStreamMissingObjectTest {
     @Test
     void minioObjectMissing_leavesResponseUntouchedFor404Body() throws Exception {
         doThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "视频文件不存在或无法读取"))
-                .when(minioVideoService).streamTo(anyString(), isNull(), any());
+                .when(minioVideoService).streamTo(anyString(), isNull(), any(), isNull());
 
         MockHttpServletResponse response = new MockHttpServletResponse();
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,

@@ -80,7 +80,10 @@ public class ScheduledTaskStaleMonitor {
                     // CB-104 终态补偿：停跑 = 回写失败的单永久留在 LOCKED 并重复进拣货清单
                     "prep-order-completion-sweep",
                     // N-001：过期批次自动报废 + 超期下架告警（默认停用；开启后停跑须可见）
-                    "expiry-auto-writeoff");
+                    "expiry-auto-writeoff",
+                    // 2026-12-17：重启补跑器本身——补回 XXL 执行器未注册窗口漏掉的日/月任务，
+                    // 它停跑等于漏跑无人补；不进 XXL KEYS（否则与被测任务同生共死）
+                    "restart-catchup");
 
     static java.util.List<String> watchedKeys() {
         java.util.List<String> keys = new ArrayList<>(XxlJobManagedTasks.KEYS);

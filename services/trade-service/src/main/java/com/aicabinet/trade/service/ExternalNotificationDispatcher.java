@@ -389,7 +389,19 @@ public class ExternalNotificationDispatcher {
             return amount;
         }
         String v = amount.trim();
-        return v.endsWith("元") ? v : v + "元";
+        boolean hasUnit = v.endsWith("元");
+        String core = hasUnit ? v.substring(0, v.length() - 1).trim() : v;
+        String symbol = "";
+        if (core.startsWith("¥")) {
+            symbol = "¥";
+            core = core.substring(1).trim();
+        }
+        if (core.matches("\\d+(\\.\\d+)?")) {
+            core = new java.math.BigDecimal(core)
+                    .setScale(2, java.math.RoundingMode.HALF_UP)
+                    .toPlainString();
+        }
+        return symbol + core + "元";
     }
 
     private static String firstNonBlank(String value, String fallback) {

@@ -24,6 +24,8 @@
             :table="crud"
             row-key="billId"
             sort-field-label="账单编号"
+            selectable
+            :csv="csvOptions"
             :actions="rowActions"
             actions-test-id="machine-bill"
             @action="onRowAction"
@@ -243,14 +245,19 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
+import {
+  yuanTextZero as yuan,
+  centsToYuanNumber,
+  centsToYuanDigits,
+  yuanToCents
+} from '@/utils/display';
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Check } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
 import { errorMessage } from '@/utils/error-message';
 import { AdminEndpoints } from '@/api/endpoints';
-import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
+import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
@@ -320,6 +327,41 @@ const crud = useCrudTable<MachinePayeeBill>({
 function applyFilters(): void {
   void crud.load({ resetPage: true });
 }
+
+// 月度账单导出：列序对齐界面；GMV 为空记空串（界面显示「—」）。
+const csvOptions: CrudCsvOptions = {
+  filePrefix: '机器账单',
+  exportPerm: 'ops:finance:export',
+  headers: [
+    '账单编号',
+    '账期',
+    '柜机',
+    '费用类型',
+    '金额（元）',
+    '分成基数 GMV（元）',
+    '收款人（场地方）',
+    '电话',
+    '付款凭证',
+    '实际付款时间',
+    '状态',
+    '备注'
+  ],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.billId,
+      r.billMonth,
+      r.deviceId,
+      feeTypeText(r.feeType),
+      centsToYuanDigits(r.amountCents),
+      r.gmvCents == null ? '' : centsToYuanDigits(r.gmvCents),
+      r.payeeName || '',
+      r.payeePhone || '',
+      r.voucherNo || '',
+      r.paidAt ? formatDateTime(r.paidAt) : '',
+      r.status === 'SETTLED' ? '已结清' : '未结清',
+      r.remark || ''
+    ])
+};
 
 function rowActions(row: MachinePayeeBill): CrudRowAction[] {
   if (row.status === 'SETTLED') return [];

@@ -975,7 +975,7 @@ public class UnpaidOrderService {
     private record PreparedCollect(CabinetOrder order, OrderPaymentService.ChargePlan plan, boolean netCovered) {}
 
     private static String yuan(int cents) {
-        return java.math.BigDecimal.valueOf(cents, 2).stripTrailingZeros().toPlainString();
+        return java.math.BigDecimal.valueOf(cents, 2).toPlainString();
     }
 
     private CouponService.BestCoupon applyBestCouponForCollect(CabinetOrder order) {

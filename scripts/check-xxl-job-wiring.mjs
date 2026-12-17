@@ -702,6 +702,54 @@ for (const { file, default: fallback } of addressDefaults) {
   }
 }
 
+// ── 4.1 A1（2026-12-17）：调度中心就绪探测 + trade 必须等它就绪 ───────────────
+// 全栈冷启动时 trade 曾在 admin 监听前就完成启动（apps 栈 trade 对 admin 原本无依赖）。
+// 约定：xxl-job-admin 带 healthcheck（根路径 2xx/3xx 即就绪）；xxljob overlay 里
+// trade-service 对 xxl-job-admin 声明 condition: service_healthy（与 base 的
+// postgres/minio-init/redpanda 依赖以映射形式合并）；full 栈同口径。
+function composeServiceBlock(yaml, service) {
+  const lines = yaml.split(/\r?\n/);
+  const start = lines.findIndex((l) => new RegExp(`^ {2}${service}:\\s*$`).test(l));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^ {2}[A-Za-z0-9._-]+:\s*$/.test(lines[i]) || /^[A-Za-z]/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+const DEPENDS_HEALTHY =
+  /xxl-job-admin:\s*(?:\{\s*condition:\s*service_healthy\s*\}|[\s\S]*?\n\s+condition:\s*service_healthy)/;
+for (const [file, label] of [
+  ['docker-compose.xxljob.yml', '生产叠加层'],
+  ['docker-compose.full.yml', '本地 full 栈']
+]) {
+  const yaml = read(join(INFRA_DIR, file), file);
+  const admin = composeServiceBlock(yaml, 'xxl-job-admin');
+  if (!admin) {
+    fail(`${file} 中找不到 xxl-job-admin 服务定义（A1 判据锚点失效）`);
+  }
+  if (!/^ {4}healthcheck:\s*$/m.test(admin)) {
+    problems.push(
+      `${file}（${label}）：xxl-job-admin 缺 healthcheck —— trade 的 service_healthy 依赖无法成立，` +
+        '全栈冷启动时 trade 可能在 admin 就绪前就错过注册窗口'
+    );
+  }
+  const trade = composeServiceBlock(yaml, 'trade-service');
+  if (!trade) {
+    problems.push(
+      `${file}（${label}）：缺 trade-service 段（A1：需声明 depends_on xxl-job-admin 的 service_healthy）`
+    );
+  } else if (!DEPENDS_HEALTHY.test(trade)) {
+    problems.push(
+      `${file}（${label}）：trade-service 未声明 depends_on xxl-job-admin condition: service_healthy` +
+        '（A1：admin 未监听时不应启动 trade，避免白等一个 30s 注册周期）'
+    );
+  }
+}
+
 if (problems.length) {
   fail(
     'XXL-JOB 托管任务接线不一致 —— 受影响任务会「让位给调度中心但调度中心接不到」，永久静默停跑',

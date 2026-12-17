@@ -210,6 +210,25 @@ class ExternalNotificationDispatcherTest {
     }
 
     @Test
+    void dispatch_boundOfficialAccount_padsIntegerAmountToTwoDecimals() {
+        ExternalNotificationDispatcher dispatcher = dispatcher(true, false);
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));
+        when(weChatOfficialAccountClient.sendTemplateMessage(anyString(), eq("official-tpl"), anyMap(),
+                eq("client-2"), eq(MiniAppTarget.CONSUMER),
+                eq("pages/order-detail/order-detail?orderId=O1"), eq(true))).thenReturn(true);
+        NotificationDispatchMessage msg = new NotificationDispatchMessage("order_paid", 100L, "订单支付成功",
+                "您的订单 O1 已支付 1 元", "ORDER", "O1", Map.of("amount", "1"), "client-2");
+
+        dispatcher.dispatch(msg);
+
+        ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
+        verify(weChatOfficialAccountClient).sendTemplateMessage(eq("official-openid"), eq("official-tpl"),
+                data.capture(), eq("client-2"), eq(MiniAppTarget.CONSUMER),
+                eq("pages/order-detail/order-detail?orderId=O1"), eq(true));
+        assertEquals("1.00元", data.getValue().get("amount3"));
+    }
+
+    @Test
     void dispatch_refund_usesRefundTemplateAndFields() {
         ExternalNotificationDispatcher dispatcher = dispatcher(true, false);
         when(userInfoRepository.findById(100L)).thenReturn(Optional.of(officialUser()));

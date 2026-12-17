@@ -42,5 +42,9 @@
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsExternalImportController.java": {
     "endpoint": "/external-import/flows",
     "reason": "MA-640：flows 只追加 HttpServletRequest 以把 operatorId 下传做仓范围下推；请求体/路径/返回类型均未变（映射签名与基线逐条相等），spec 不含这类服务端形参"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/MediaController.java": {
+    "endpoint": "/sku-images/{fileId}",
+    "reason": "媒体 ETag 缓存：sku-images/ops-brand/ops-avatars/business-licenses 四个 GET 只追加 HttpServletRequest 以读取 If-None-Match 回 304；路径/返回类型未变（映射签名与基线逐条相等），spec 不含这类服务端形参"
   }
 }

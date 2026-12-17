@@ -434,7 +434,7 @@ public class SettlementOrderFinalizeService {
     }
 
     private static String yuan(int cents) {
-        return java.math.BigDecimal.valueOf(cents, 2).stripTrailingZeros().toPlainString();
+        return java.math.BigDecimal.valueOf(cents, 2).toPlainString();
     }
 
     private static boolean isInsufficientBalance(ResponseStatusException e) {
