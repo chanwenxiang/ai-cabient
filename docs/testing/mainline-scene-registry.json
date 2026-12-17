@@ -1475,11 +1475,17 @@
       "title": "补货效率与经营分析",
       "section": "B9 补货效率与经营分析",
       "workflow": "W3",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
-      "issueRef": null,
-      "reason": null
+      "status": "FAIL",
+      "evidence": [
+        "output/testing/2026-12-17-W2-B9/B9-report-consistency-api.json",
+        "output/testing/2026-12-17-W2-B9/B9-report-consistency-summary.json",
+        "output/testing/2026-12-17-W2-B9/B9-01-admin-sales-reports.png",
+        "output/testing/2026-12-17-W2-B9/B9-02-admin-stock-health.png",
+        "output/testing/2026-12-17-W2-B9/B9-01-admin-sales-reports.txt"
+      ],
+      "crossEnd": "实测 API+DB+后台页面：库存健康与 DB 一致（stockout=1/low=1/nearExpiry=0/deviceCount=1）；发现销售报表 PRODUCT/DEVICE 维度退款额与净营收不一致（600 vs 410、net 0 vs 190；DB 5 单全退实付=退款=410 净应 0）、今日营收三套口径不一致（/stats+设备报表 410 分 vs 销售报表 600 分 vs 财务日报 0 分）、售后退款后 COGS/毛利仍 -600、自助补货任务 1119（assignee 为空）不进补货员效率与理货台账；详见 MA-658。",
+      "issueRef": "MA-658",
+      "reason": "报表口径不一致与自助补货不计量，挂 MA-658 待修/口径确认后复测。"
     },
     {
       "id": "B10",
