@@ -1634,12 +1634,14 @@
       "evidence": [
         "output/testing/2026-12-17-W2-B17/B17-evidence.json",
         "output/testing/2026-12-17-W2-B17/b17-db-evidence.txt",
-        "output/testing/2026-12-17-W2-B17/b17-env-probe3.txt",
+        "output/testing/2026-12-17-W2-B17/b17-sms-send2.txt",
+        "output/testing/2026-12-17-W2-B17/b17-sms-probe.txt",
+        "output/testing/2026-12-17-W2-B17/b17-wechat-templates.txt",
         "output/testing/2026-12-17-W2-B17/b17-test-summary.txt"
       ],
-      "crossEnd": "生产只读核验 + 自动化测试（部署 3188b9d8）：可测部分通过——近 14 天 WECHAT_OFFICIAL SENT=46、WECHAT_SUBSCRIBE SENT=1/FAILED=244（均「用户未绑定微信 openid」确定性跳过）、SMS FAILED=240（2026-12-08 历史「SMS webhook URL not configured」）、IN_APP SENT=50；微信失败不阻断站内信/业务主流程，outbox SENT=42/DEAD=1 有告警；模板均 ACTIVE，unpaid_order_dunning 配置 SMS 且 aliyun_template_code=SMS_512512665；当前容器 env 已配 Aliyun 凭据/provider、SMS_WEBHOOK_URL 为空；9 类 115 项通知测试全绿（ExternalNotificationDispatcherTest 40 等，明确 SENT 仅代表渠道受理非用户到达）。",
+      "crossEnd": "生产只读+真实短信验证+自动化测试（部署 3188b9d8）：①真实短信闭环通过——向测试号 151****6077 发验证码 HTTP 200（sms_verification_code id=6），临时开启 sms.delivery_probe 触发任务后阿里云 QuerySendDetails 回执 1 条 DELIVERED=1/发送中0/失败0，测后恢复 probe=false；②公众号模板报备通过——get_all_private_template 返回 8 个可用模板，生产 6 个模板均 ACTIVE（消费成功/退款成功/提现成功/提现失败/售后处理/账单结算），近14天 WECHAT_OFFICIAL SENT=46；③微信失败不阻断站内信/支付/退款，WECHAT_SUBSCRIBE SENT=1/FAILED=244（未绑定 openid 跳过）、IN_APP SENT=50、outbox SENT=42/DEAD=1 有告警；④9 类 115 项通知测试全绿（含阿里云模板路径、部分渠道重试不重发、声明锁、SENT 非到达等）。",
       "issueRef": null,
-      "reason": "部分通过但场景阻塞：①缺真实已订阅端，无法验证微信订阅一次性额度耗尽降级；②无微信模板报备状态查询/测试模板，无法验证未报备/审核中拒发；③sms.delivery_probe.enabled=false 且无新短信回执，无法验证 SMS 实际到达率与限流触发。历史 2026-12-08 SMS 失败为旧配置数据，需有真实短信发送后复核 Aliyun 通道与回执。"
+      "reason": "仅剩微信侧两项无法在生产复测并暂时搁置：①缺少真实已订阅小程序测试微信，无法验证订阅消息一次性额度耗尽降级（当前代码亦无额度耗尽错误码专属停止重试/降级分支）；②生产模板均 ACTIVE，无法构造未报备/审核中模板拒发（需微信公众平台测试模板或测试环境）。短信真实送达与公众号模板可用性阻塞已解除。"
     },
     {
       "id": "B18",
