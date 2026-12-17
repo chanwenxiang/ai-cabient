@@ -198,9 +198,9 @@ export default { name: 'AppButton' };
   box-shadow: 0 8rpx 20rpx var(--brand-alipay-shadow, rgba(22, 119, 255, 0.28));
 }
 .app-btn--wechat {
-  background: linear-gradient(135deg, var(--brand-wx, #07c160), #06ae56);
+  background: linear-gradient(135deg, var(--brand-wx, #07c160), var(--brand-wx-light, #06ae56));
   color: var(--white, #ffffff);
-  box-shadow: 0 8rpx 20rpx rgba(7, 193, 96, 0.28);
+  box-shadow: 0 8rpx 20rpx var(--brand-wx-shadow, rgba(7, 193, 96, 0.28));
 }
 .app-btn--soft {
   background: var(--brand-soft, #f0fdfa);

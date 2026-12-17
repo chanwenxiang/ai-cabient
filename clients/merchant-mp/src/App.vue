@@ -168,6 +168,8 @@ uni-page-body {
   --app-font-size-root: 14px;
   --brand-2: #0d9488;
   --brand-wx: #07c160;
+  --brand-wx-light: #06ae56;
+  --brand-wx-shadow: rgba(7, 193, 96, 0.28);
   --brand-alipay: #1677ff;
   --brand-alipay-light: #4096ff;
   --brand-alipay-shadow: rgba(22, 119, 255, 0.28);
