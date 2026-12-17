@@ -114,6 +114,7 @@ watch(
             v-if="!salesLocked"
             v-hasPermi="['ops:device:edit']"
             type="warning"
+            plain
             :loading="cmdLoading === 'LOCK'"
             @click="emit('send-command', 'LOCK')"
             >锁机停售</el-button
@@ -122,6 +123,7 @@ watch(
             v-else
             v-hasPermi="['ops:device:edit']"
             type="success"
+            plain
             :loading="cmdLoading === 'UNLOCK'"
             @click="emit('send-command', 'UNLOCK')"
             >解锁营业</el-button

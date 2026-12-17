@@ -48,7 +48,7 @@
           >
           <el-button
             v-hasPermi="['ops:device:edit']"
-            type="warning"
+            type="danger"
             plain
             :disabled="!crud.hasSelection"
             :loading="batchCmdLoading === 'RETIRE'"

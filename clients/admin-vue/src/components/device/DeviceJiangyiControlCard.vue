@@ -78,7 +78,7 @@
         <el-button size="small" :loading="doorQueryLoading" @click="queryDoorState"
           >查询门磁</el-button
         >
-        <el-button type="warning" size="small" :loading="closeDoorLoading" @click="closeDoor"
+        <el-button type="warning" plain size="small" :loading="closeDoorLoading" @click="closeDoor"
           >关闭柜门</el-button
         >
         <el-button type="danger" plain size="small" :loading="rebootLoading" @click="rebootDevice"
