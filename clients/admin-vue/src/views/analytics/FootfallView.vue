@@ -129,7 +129,7 @@
           style="width: 100%"
           empty-text="暂无商品数据"
         >
-          <el-table-column prop="skuName" label="商品" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="skuName" label="商品" min-width="140" />
           <el-table-column prop="skuId" label="SKU" min-width="120" />
           <el-table-column
             prop="qtySold"

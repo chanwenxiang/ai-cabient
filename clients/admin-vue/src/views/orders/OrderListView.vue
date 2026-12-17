@@ -716,7 +716,7 @@
         class="partial-reason"
       />
       <el-table :data="partialRows" size="small" border empty-text="无商品行">
-          <el-table-column prop="skuName" label="商品" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="skuName" label="商品" min-width="120" />
         <el-table-column prop="skuId" label="SKU" width="120" />
         <el-table-column
           prop="maxQty"

@@ -675,7 +675,12 @@ async function sendCmd(command: 'LOCK' | 'UNLOCK' | 'REBOOT') {
   const c = copy[command];
   // 停售锁机/重启为破坏性(影响营业或离线)→ danger;恢复售卖是正向恢复→ default
   const tone = command === 'UNLOCK' ? 'default' : 'danger';
-  const ok = await askConfirm({ title: c.title, content: c.content, confirmText: '确认下发', tone });
+  const ok = await askConfirm({
+    title: c.title,
+    content: c.content,
+    confirmText: '确认下发',
+    tone
+  });
   if (!ok) return;
   cmdBusy.value = true;
   try {

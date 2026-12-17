@@ -387,7 +387,7 @@ onMounted(() => {
             centsToYuanDigits(row.merchantDeltaCents)
           }}</template></el-table-column
         >
-        <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="reason" label="原因" min-width="180" />
         <el-table-column label="状态" width="90"
           ><template #default="{ row }">{{
             statusText[row.status] || row.status

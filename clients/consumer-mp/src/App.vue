@@ -140,6 +140,8 @@ uni-page-body {
   --el-font-family: var(--app-font);
   --app-font-size-root: 14px;
   --brand-alipay: #1677ff;
+  --brand-alipay-light: #4096ff;
+  --brand-alipay-shadow: rgba(22, 119, 255, 0.28);
   --accent-orange: #c2410c;
   --info: #0369a1;
   --info-soft: #e0f2fe;

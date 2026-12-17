@@ -7706,6 +7706,14 @@
     {
       "commit": "d866de98",
       "why": "第三方代码审查 P2-1/P2-2 修复（报告在 .dumate/ 本地不入库，无审计报告条目号可对账，故入白名单带理由）：①PlatformFundService.manualFlow 检查 recordOnce 返回值，false 时回读流水做 sameIntent 判定（同参回放 / 异参 409），杜绝同账户并发同键异额静默 200；②捕获 V578 唯一索引 DuplicateKeyException 转指向 requestNo 的具体 409（事务已 aborted 不在同事务再查库，由外层回滚撤销 adjustBalance）；补 3 个单测 + 3 个真库并发 IT。验证：PlatformFundServiceTest 33 例 + PlatformFundPayoutIdempotencySqlIT 6 例绿，trade-service 全量 4303 例绿，check:audit-gates（257 项）、pre-push 预检、deploy-prod 部署 d866de98 全绿"
+    },
+    {
+      "commit": "a7248d2a",
+      "why": "运营后台表格长文本截断修复（审查扫描发现约 30 处长文本列会折行撑高行）：原提交给多列加 show-overflow-tooltip，与既有布局防抖门禁 check-admin-anti-jitter 的 H 条（禁止 EP 溢出浮层，改用原生 title / installTableCellNativeTitle）冲突；后续提交已移除全部 show-overflow-tooltip，保留全局原生 title 兜底与既有省略样式。属审查驱动的样式修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由；验证：check:admin-anti-jitter 绿、format:check 绿"
+    },
+    {
+      "commit": "b31bb417",
+      "why": "消费者小程序支付宝端授权登录按钮品牌色修复：原 .btn-wx 在支付宝端仍为微信绿，条件编译覆盖为支付宝蓝。原提交直接写 #4096ff / rgba(22,119,255,.28) 触发 check-ui-barehex-ratchet 超基线；后续提交已将两端颜色收口为 theme.css / App.vue 的 --brand-alipay-light、--brand-alipay-shadow 语义令牌。属实测 UI 缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由；验证：check:ui-barehex-ratchet 绿、consumer-mp type-check 绿"
     }
   ]
 }

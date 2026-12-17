@@ -61,7 +61,7 @@
       max-height="420"
       class="line-table"
     >
-        <el-table-column label="商品" min-width="170" show-overflow-tooltip>
+      <el-table-column label="商品" min-width="170">
         <template #default="{ row }">{{ row.skuName }}</template>
       </el-table-column>
       <el-table-column prop="binCode" label="货位" min-width="100">

@@ -219,7 +219,7 @@ function onDaysChange() {
       :empty-text="`没有 ${daysAhead} 天内到期的批次`"
       data-testid="warehouse-expiry-alerts"
     >
-        <el-table-column prop="skuId" label="商品" min-width="160" show-overflow-tooltip>
+      <el-table-column prop="skuId" label="商品" min-width="160">
         <template #default="{ row }">
           <span>{{ row.skuId }}</span>
         </template>
