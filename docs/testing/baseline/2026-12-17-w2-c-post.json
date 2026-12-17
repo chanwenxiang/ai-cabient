@@ -1,0 +1,211 @@
+{
+  "runId": "2026-12-17-w2-c-post",
+  "label": "post",
+  "timestamp": "2026-12-17T14:22:45.626Z",
+  "elapsedMs": 1102,
+  "deployedSha": "3188b9d814659e94f22b66afe5acc002f2d44f35",
+  "env": "test-server-prod-profile",
+  "sshHost": "ai-cabinet-prod",
+  "container": "ai-cabinet-postgres-1",
+  "queries": [
+    {
+      "id": "consumer_balance",
+      "title": "消费者余额合计（user_account）",
+      "sql": "SELECT COALESCE(sum(balance_cents),0) FROM user_account",
+      "ok": true,
+      "rows": [
+        {
+          "coalesce": 1710
+        }
+      ],
+      "raw": "[{\"coalesce\":1710}]"
+    },
+    {
+      "id": "balance_ledger",
+      "title": "消费者余额变动流水（payment_operation）",
+      "sql": "SELECT count(*), COALESCE(sum(balance_after_cents - balance_before_cents),0) FROM payment_operation WHERE user_id IS NOT NULL AND balance_before_cents IS NOT NULL AND balance_after_cents IS NOT NULL",
+      "ok": true,
+      "rows": [
+        {
+          "count": 130,
+          "coalesce": 1420
+        }
+      ],
+      "raw": "[{\"count\":130,\"coalesce\":1420}]"
+    },
+    {
+      "id": "wallet_accounts",
+      "title": "三域钱包（wallet_account）",
+      "sql": "SELECT domain, count(*), COALESCE(sum(balance_cents),0) FROM wallet_account GROUP BY domain ORDER BY domain",
+      "ok": true,
+      "rows": [
+        {
+          "domain": "LINE",
+          "count": 3,
+          "coalesce": 0
+        },
+        {
+          "domain": "MERCHANT",
+          "count": 1,
+          "coalesce": 1190
+        }
+      ],
+      "raw": "[{\"domain\":\"LINE\",\"count\":3,\"coalesce\":0}, {\"domain\":\"MERCHANT\",\"count\":1,\"coalesce\":1190}]"
+    },
+    {
+      "id": "orders",
+      "title": "订单合计（cabinet_order）",
+      "sql": "SELECT count(*), COALESCE(sum(total_amount_cents),0), COALESCE(sum(paid_amount_cents),0), COALESCE(sum(refunded_cents),0) FROM cabinet_order",
+      "ok": true,
+      "rows": [
+        {
+          "count": 27,
+          "coalesce": 2110
+        }
+      ],
+      "raw": "[{\"count\":27,\"coalesce\":3560,\"coalesce\":3260,\"coalesce\":2110}]"
+    },
+    {
+      "id": "revenue_split",
+      "title": "分账（order_revenue_split）",
+      "sql": "SELECT status, count(*), COALESCE(sum(merchant_cents),0) FROM order_revenue_split GROUP BY status ORDER BY status",
+      "ok": true,
+      "rows": [
+        {
+          "status": "LEDGER_ONLY",
+          "count": 5,
+          "coalesce": 1390
+        },
+        {
+          "status": "VOIDED",
+          "count": 11,
+          "coalesce": 1990
+        }
+      ],
+      "raw": "[{\"status\":\"LEDGER_ONLY\",\"count\":5,\"coalesce\":1390}, {\"status\":\"VOIDED\",\"count\":11,\"coalesce\":1990}]"
+    },
+    {
+      "id": "device_inventory",
+      "title": "柜内库存（device_sku_inventory）",
+      "sql": "SELECT count(*), COALESCE(sum(quantity),0) FROM device_sku_inventory",
+      "ok": true,
+      "rows": [
+        {
+          "count": 3,
+          "coalesce": 3
+        }
+      ],
+      "raw": "[{\"count\":3,\"coalesce\":3}]"
+    },
+    {
+      "id": "device_lot",
+      "title": "柜内批次账（device_sku_lot）",
+      "sql": "SELECT count(*), COALESCE(sum(quantity),0) FROM device_sku_lot",
+      "ok": true,
+      "rows": [
+        {
+          "count": 8,
+          "coalesce": 3
+        }
+      ],
+      "raw": "[{\"count\":8,\"coalesce\":3}]"
+    },
+    {
+      "id": "reconciliation",
+      "title": "对账（payment_reconciliation）",
+      "sql": "SELECT status, count(*) FROM payment_reconciliation GROUP BY status ORDER BY status",
+      "ok": true,
+      "rows": [
+        {
+          "status": "EMPTY",
+          "count": 26
+        },
+        {
+          "status": "MATCHED",
+          "count": 2
+        }
+      ],
+      "raw": "[{\"status\":\"EMPTY\",\"count\":26}, {\"status\":\"MATCHED\",\"count\":2}]"
+    },
+    {
+      "id": "user_coupon",
+      "title": "券（user_coupon）",
+      "sql": "SELECT status, count(*) FROM user_coupon GROUP BY status ORDER BY status",
+      "ok": true,
+      "rows": [
+        {
+          "status": "UNUSED",
+          "count": 11
+        }
+      ],
+      "raw": "[{\"status\":\"UNUSED\",\"count\":11}]"
+    },
+    {
+      "id": "points_ledger",
+      "title": "积分流水（member_points_log）",
+      "sql": "SELECT count(*), COALESCE(sum(points),0) FROM member_points_log",
+      "ok": true,
+      "rows": [
+        {
+          "count": 26,
+          "coalesce": 3
+        }
+      ],
+      "raw": "[{\"count\":26,\"coalesce\":3}]"
+    },
+    {
+      "id": "device_rental_deposit",
+      "title": "租赁押金（device_rental_deposit）",
+      "sql": "SELECT status, count(*), COALESCE(sum(amount_cents),0), COALESCE(sum(balance_cents),0) FROM device_rental_deposit GROUP BY status ORDER BY status",
+      "ok": true,
+      "rows": [],
+      "raw": "[]"
+    },
+    {
+      "id": "balance_refund_request",
+      "title": "余额退款挂账（balance_refund_request）",
+      "sql": "SELECT status, count(*), COALESCE(sum(amount_cents),0) FROM balance_refund_request GROUP BY status ORDER BY status",
+      "ok": true,
+      "rows": [
+        {
+          "status": "FAILED",
+          "count": 1,
+          "coalesce": 100
+        },
+        {
+          "status": "REFUNDED",
+          "count": 2,
+          "coalesce": 200
+        }
+      ],
+      "raw": "[{\"status\":\"FAILED\",\"count\":1,\"coalesce\":100}, {\"status\":\"REFUNDED\",\"count\":2,\"coalesce\":200}]"
+    },
+    {
+      "id": "meta_db",
+      "title": "环境元信息（库名/用户/时间）",
+      "sql": "SELECT current_database(), current_user, to_char(now() at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS')",
+      "ok": true,
+      "rows": [
+        {
+          "current_database": "aicabinet",
+          "current_user": "aicabinet",
+          "to_char": "2026-12-17 22:22:47"
+        }
+      ],
+      "raw": "[{\"current_database\":\"aicabinet\",\"current_user\":\"aicabinet\",\"to_char\":\"2026-12-17 22:22:47\"}]"
+    },
+    {
+      "id": "meta_flyway",
+      "title": "Flyway 最新已应用版本（flyway_schema_history）",
+      "sql": "SELECT version, installed_on FROM flyway_schema_history WHERE version IS NOT NULL AND success ORDER BY installed_rank DESC LIMIT 1",
+      "ok": true,
+      "rows": [
+        {
+          "version": "578",
+          "installed_on": "2026-12-16T11:16:53.777931"
+        }
+      ],
+      "raw": "[{\"version\":\"578\",\"installed_on\":\"2026-12-16T11:16:53.777931\"}]"
+    }
+  ]
+}

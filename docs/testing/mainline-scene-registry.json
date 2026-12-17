@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-17T02:41:42.284Z"
+    "statusUpdatedAt": "2026-12-17T14:25:30.480Z"
   },
   "scenes": [
     {
@@ -762,11 +762,15 @@
       "title": "重复提交",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C2-idempotency.json",
+        "output/testing/2026-12-17-W2-C/C2-db-after.txt",
+        "output/testing/2026-12-17-W2-C/C2-db-proof.txt"
+      ],
+      "crossEnd": "生产 API+DB 核验：①重复提交备货完成（任务1145 已 COMPLETED）连续两次 POST /api/v2/merchant/replenishment/tasks/1145/complete 均 200 幂等，task 仍 COMPLETED、inventory_movement 最新仍为 #50 无新增；②同 idempotencyKey 重放余额调整（W2-PREP-20261216-USER1-100）+100 分 200，user1 余额前后均 410 分，payment_operation 该键仅 1 行（ADMIN:...+1:100），admin_audit_log 仅追加同余额回放记录；③已 REFUNDED 订单 1797479008565326768730 再次全额退款 409「订单已退款」，该单 payment_operation 保持 3 行（PREAUTH_CAPTURE/CHARGE/REFUND），无二次退款；④仓库入库缺 requestId 返 400，不落库；⑤联动复用：B1 已证 generate/lock/complete 幂等，A7 已证采购付款同幂等键幂等/异金额 409，B23 已证重复退款幂等。局限：真实微信支付回调签名的重复回放未在本轮直连重放（无回调夹具/不伪造签名），以 A7 幂等同键+本轮重复退款/重复完成/重放充值覆盖不双记账。",
       "issueRef": null,
-      "reason": null
+      "reason": "重复提交/重复操作不双记账已实测通过（备货完成幂等重放、余额调整同键重放余额不变、已退款单再退 409、缺 requestId 拒绝）；重复支付渠道回调签名回放留待回调夹具补测。"
     },
     {
       "id": "C3",
@@ -784,11 +788,14 @@
       "title": "离线停售",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C4-offline.json",
+        "output/testing/2026-12-17-W2-C/C4-offline-status.json"
+      ],
+      "crossEnd": "离线自动停售已实测：设备 EG858564255060 当前 OFFLINE（lastOfflineAt 2026-12-17T09:52:30Z），admin 设备详情 salesLocked=true、salesLockReason=「离线超时自动停售（超 10 分钟）」，activeSessionState=COMPLETED；GET /api/v2/devices/EG858564255060/status（商户 token）200：online=false、available=false、busyReason=OFFLINE、preauthCents=10；数据库 device_info online=OFFLINE/sales_locked=true 同源；公开商品列表仍返回 SKU100009 quantity=3（价格/库存可展示，开门由状态闸拦截）。未完成：①消费端 POST /api/v2/sessions 离线 409 需有效消费者 token（当前 consumer token 已过期，微信开发者工具自动化未启动）；②柜机恢复 ONLINE 后自动解锁/重新可售需柜机开机后补测。",
       "issueRef": null,
-      "reason": null
+      "reason": "离线超时自动停售（设备锁+available=false+OFFLINE 原因）已实证；消费端开门拒绝 409 与恢复 ONLINE 后重新可售受限于消费者 token 过期/柜机关机，待柜机可开机后补测。"
     },
     {
       "id": "C5",
@@ -811,44 +818,63 @@
       "title": "撤销/取消边界",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C6-cancel-boundary.json",
+        "output/testing/2026-12-17-W2-C/C6-db-after.txt"
+      ],
+      "crossEnd": "19 条边界矩阵全部通过（生产 API+DB 前后一致）：①备货单：COMPLETED #17 cancel 409；CANCELLED #18 连续两次 cancel 均 200 幂等；CANCELLED(原 LOCKED) #19 再 cancel 200 幂等；不存在 #99999999 cancel 404；COMPLETED #17 lock 409；②任务/路线：COMPLETED 任务 1145 cancel-empty 409；CANCELLED 任务 1146 cancel-empty 200 幂等；COMPLETED 路线 1145 / CANCELLED 路线 1146 cancel-empty 200 幂等；不存在任务 404；③出库：SHIPPED/PARTIAL 出库 1140 cancel-unreceived 409；不存在出库 404；④仓库盘点：COMPLETED#8 / ADJUSTED#7 / CANCELLED#4 cancel 均 409（仅 DRAFT 可取消）；不存在 404；⑤运营取消会话：COMPLETED 会话 1797500190283390384556 cancel 409，不存在会话 404；⑥PAID 订单 1796781942379234827065 走未支付关单 409；⑦DB 复核：备货单 17 COMPLETED/18,19 CANCELLED，任务 1145 COMPLETED/1146 CANCELLED，路线 1145 COMPLETED/1146 CANCELLED，出库 1140 SHIPPED/PARTIAL，盘点状态均未变，会话 COMPLETED，订单 PAID/refunded=0，订单总数仍 PAID16/REFUNDED11。局限：消费者本人会话 cancel 需消费者 token 未直测（代码为 CREATED/OPENING 可取消、终态 409）。",
       "issueRef": null,
-      "reason": null
+      "reason": "备货单/任务/路线/出库/盘点/会话/订单 7 类撤销与取消边界均按状态规则返回 409/404/幂等 200，DB 无副作用；消费者端会话取消受 token 限制未直测。"
     },
     {
       "id": "C7",
       "title": "清理与对平",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "docs/testing/baseline/2026-12-16-w2-pre.json",
+        "docs/testing/baseline/2026-12-17-w2-c-post.json",
+        "output/testing/2026-12-17-W2-C/C7-cleanup-reconcile.json",
+        "output/testing/2026-12-17-W2-C/C7-db-analysis.txt",
+        "output/testing/2026-12-17-W2-C/C7-cleanup.txt"
+      ],
+      "crossEnd": "①基线对平：pre 2026-12-16T11:46Z vs post 2026-12-17T14:22Z（capture-baseline.mjs 14 查询，deployedSha=3188b9d814659e94f22b66afe5acc002f2d44f35）：消费余额 1410→1710（+300，与 user1 110→410 及旧单 1796781765691260377398 退款 +300 对应）；余额流水净变动 1120→1420（+300，余额-流水恒定差额 290 前后不变，无未解释差）；订单 22→27/+410 全部 REFUNDED（新 5 单全退 410 + 旧单退 300 ⇒ refunded +710）；柜内库存汇总 3 与批次账汇总 3 恒等（EG858564255060/100009=3，B1-TEST-20261217=2 + B-2026-12-17-D7C113=1；EG166616960900 为 0），与 B13 盘点后账面 3 一致；钱包 MERCHANT 1460→1190（B23 资金流）、user_coupon 11 UNUSED（B15/B23 测试券，定义均 INACTIVE）、reconciliation EMPTY+2/MATCHED 不变、押金/余额退款挂账/Flyway 578 不变。②清理：删除 B13 未被引用且与 fileId=15 共享同一 MinIO 对象的重复盘点凭证行 16-20（file_attachment 16→11 行，删除 RETURNING 5 行；事件#3 仅引用 stocktake-evidence/15；无孤儿对象），负向查询 file 16-20 行数=0。③C 系列零新增业务残留：无新订单/会话/凭证/任务；写入均为幂等重放或 409/404 拒绝；C8 开关已回滚 true（仅 system_config_history +2 条审计）。保留 TEST-2026-12-* 共享测试夹具（商户657779817718 INACTIVE、线长2/3 DISABLED、线路1 ACTIVE、对照柜2台、券定义10-17 INACTIVE、活动4-7 STOPPED）供 B15/D 系列继续使用，全量测试结束后统一清理。",
       "issueRef": null,
-      "reason": null
+      "reason": "资金/库存基线前后对平且差额可逐项解释；已清理 B13 5 张未引用凭证（16→11 行无孤儿对象）；C 系列零新增业务残留。注明：TEST-2026-12-* 共享测试夹具本轮保留（后续场景仍需），全量前缀归零待全部测试结束后执行。"
     },
     {
       "id": "C8",
       "title": "开关失效/降级",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C8-switch-degrade.json",
+        "output/testing/P0-2026-12-16-switch-verify/01-before.json",
+        "output/testing/P0-2026-12-16-switch-verify/02-preauth-change.json",
+        "output/testing/P0-2026-12-16-switch-verify/03-preauth-rollback.json",
+        "output/testing/P0-2026-12-16-switch-verify/04-coupon-entry.json",
+        "output/testing/P0-2026-12-16-switch-verify/05-merchant-ops-config.json",
+        "output/testing/P0-2026-12-16-switch-verify/06-coupon-cache-staleness.json"
+      ],
+      "crossEnd": "①开关三连（P0 证据）：checkout.preauth_cents 10→20→回滚10、consumer.coupon_entry.enabled false→true→false、merchant_ops_config.photo_stocktake false→true→false 均改→公开读生效→回滚，历史表留痕；②本轮新增开关三连：consumer.product_detail.enabled true→false→回滚 true（admin PUT 200；公开 /api/v2/public/consumer-config productDetailEnabled 采样 15 次出现 false（缓存多实例轮询交替：true,true,false…）；回滚后采样最终稳定 true，最终 system-configs 值=true）；③关键残缺降级/失效：mock 充值控制器在 prod 未注册（匿名 401 由网关先拦、带商户 token POST /api/v2/dev/payment/recharge/TEST/mock-success 404「资源不存在」）；POST /api/v2/sessions/{id}/demo-close 带 token 403「演示关门结算未开启」；公网匿名 /internal/v1/sms/latest-code 403（nginx/网关拒）；公开配置 mockEnabled=false、payScoreSignEnabled=false、wechatPayLive=true、alipayPayLive=true；④复现 MA-655：多实例配置缓存最长约 30s 内不同实例读到新旧值（product_detail 采样 true/false 交替；回滚后前 4 次仍 false 后稳定 true），属已登记 P1 open，无资金/权限影响。",
       "issueRef": null,
-      "reason": null
+      "reason": "4 个开关改→生效→回滚全部通过（含 P0 3 个 + 本轮 product_detail），mock/demo/内部短信在 prod 均 fail-closed；复现 MA-655 多实例缓存最长约 30s 短时不一致并已恢复终值。"
     },
     {
       "id": "C9",
       "title": "隐私数据越权访问",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C9-privacy.json"
+      ],
+      "crossEnd": "24 条越权/枚举/脱敏检查实测：①内部短信验证码 /internal/v1/sms/latest-code 公网匿名 403 不可读取；②媒体面：sku-images/1 公开商品图 200，sku-images/2（补货凭证）、sku-images/15（盘点凭证）按类型闸 404，sku-images/99999999 与 ops-brand/1 均 404；ops-avatars/1 匿名 401、运营 token 404（非头像类型）；business-licenses/1 匿名 401、运营 token 404；ad-assets/1 404 无 PII；③争议凭证 /api/v2/disputes/evidence/12：匿名 401、商户 token 403（非上传人且无 dispute 权限）、运营 token 200（ops:dispute 权限）；evidence/1（SKU_IMAGE）运营 token 403（白名单外）；不存在 404；④角色隔离：商户 token 访问运营 /users、/phone-verify/logs、/line-managers 均 403；⑤脱敏观测：运营用户列表手机号脱敏（178****2316）；运营线长列表/详情返回明文 phone（如 19900000008/19964170038，含 wxOpenid 字段原始值）与 /phone-verify/logs 返回明文 phone，需对应 ops 权限，属 §12.2「敏感数据不明文返回」待确认观察项；⑥媒体 ops-avatars/business-licenses 仅 OperatorAuth.requireOperator 未做 RBAC/归属：商户后台账号 account_type=OPERATOR 亦通过闸门到达类型校验（因无真实头像/营业执照文件现返回 404）；若后续存在真实文件，商户 token 可按自增 fileId 读取，建议补权限/归属校验后再验收；⑦匿名 /account、/disputes/mine、/merchant/me 均 401。",
       "issueRef": null,
-      "reason": null
+      "reason": "越权/枚举实测通过（内部短信与媒体/争议附件匿名与跨角色均拒绝，运营权限白名单正确）。留 2 项隐私观察待确认：①运营线长/手机号验证日志仍返回明文 phone（wxOpenid 原始值）；②media ops-avatars/business-licenses 仅 requireOperator（商户账号也算 operator），真实文件存在时存在按自增 id 跨角色读取风险（当前 prod 无此类文件未实测到 200）。"
     },
     {
       "id": "D0-01",
