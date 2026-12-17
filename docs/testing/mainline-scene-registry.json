@@ -1554,7 +1554,7 @@
         "output/testing/2026-12-17-W2-B15/B15-concurrency-raw.json",
         "output/testing/2026-12-17-W2-B15/b15-concurrency-db-facts.txt"
       ],
-      "crossEnd": "API 级 CB-106 配置+运行时通过：选项精简字段 managerId/managerName/orgName/status；券/活动 LINE_MANAGER 空集合、非法 ID、非正 ID、非 SKU 类型均 400；创建 LINE_MANAGER 成功、切 MERCHANT/ALL 清旧字段、回切回显正确；活动上线后消费端 GET /api/v2/devices/EG858564255060/products 对 sku 100009 显示 activityPriceCents=80/activityId，停用线长（DISABLED）或解绑柜机后立即变 null（选项标 DISABLED、保存券/活动 400），恢复 ACTIVE 与重新绑定后立即恢复 80，设备归属 merchant=203734920585 未变；已还原线长 ACTIVE、绑定 ACTIVE、测试券/活动停用。但后台 UI 必测路径失败（MA-657）：新建优惠券选择线长后提交 scopeManagerIds:[1796633000000000000]（19 位雪花 ID 经 JSON.parse 丢精度）→ 400「所选线长不存在或已停用：1796633000000000000」，PromotionsView 同型。；并发补测（2026-12-17）：①券并发领取/发放上限：后台 API 新建 TEST-2026-12-B15-并发券（couponDefId=11，maxIssueCount=2），8 路并发 POST /api/v2/coupons/issue → 2 成功 200、6 失败 409「优惠券已发完」，无 500；详情 issuedCount=2；DB user_coupon def=11 计 2 行（user1/user11），上限未击穿；测后券定义置 INACTIVE。②积分兑换并发：新建 TEST-2026-12-B15-积分券（def=12）+ 兑换项 itemId=4（pointsCost=5，stockTotal=10，ACTIVE），消费端 member/points 初始 available=8；5 路并发 POST /api/v2/member/redeem → 1 成功、4 失败 409「积分不足」，无 500/负积分；积分账户 8→3、usedPoints 14→19、redeemedCount=1、user_coupon def=12 计 1 行、积分流水 USE/REDEEM -5 落库；测后兑换项与券定义均置 INACTIVE。仍受 MA-657 阻断：后台 UI 配置线长 ID 丢精度无法保存；叠加互斥（会员价与活动价取优、禁券活动不叠券）/退款券回退/带券订单核销需真机开门下单后补测。",
+      "crossEnd": "API 级 CB-106 配置+运行时通过：选项精简字段 managerId/managerName/orgName/status；券/活动 LINE_MANAGER 空集合、非法 ID、非正 ID、非 SKU 类型均 400；创建 LINE_MANAGER 成功、切 MERCHANT/ALL 清旧字段、回切回显正确；活动上线后消费端 GET /api/v2/devices/EG858564255060/products 对 sku 100009 显示 activityPriceCents=80/activityId，停用线长（DISABLED）或解绑柜机后立即变 null（选项标 DISABLED、保存券/活动 400），恢复 ACTIVE 与重新绑定后立即恢复 80，设备归属 merchant=203734920585 未变；已还原线长 ACTIVE、绑定 ACTIVE、测试券/活动停用。但后台 UI 必测路径失败（MA-657）：新建优惠券选择线长后提交 scopeManagerIds:[1796633000000000000]（19 位雪花 ID 经 JSON.parse 丢精度）→ 400「所选线长不存在或已停用：1796633000000000000」，PromotionsView 同型。；并发补测（2026-12-17）：①券并发领取/发放上限：后台 API 新建 TEST-2026-12-B15-并发券（couponDefId=11，maxIssueCount=2），8 路并发 POST /api/v2/coupons/issue → 2 成功 200、6 失败 409「优惠券已发完」，无 500；详情 issuedCount=2；DB user_coupon def=11 计 2 行（user1/user11），上限未击穿；测后券定义置 INACTIVE。②积分兑换并发：新建 TEST-2026-12-B15-积分券（def=12）+ 兑换项 itemId=4（pointsCost=5，stockTotal=10，ACTIVE），消费端 member/points 初始 available=8；5 路并发 POST /api/v2/member/redeem → 1 成功、4 失败 409「积分不足」，无 500/负积分；积分账户 8→3、usedPoints 14→19、redeemedCount=1、user_coupon def=12 计 1 行、积分流水 USE/REDEEM -5 落库；测后兑换项与券定义均置 INACTIVE。仍受 MA-657 阻断：后台 UI 配置线长 ID 丢精度无法保存；叠加互斥（会员价与活动价取优、禁券活动不叠券）/退款券回退/带券订单核销需真机开门下单后补测。；退款券回退实测（2026-12-17，B23 真机订单）：第1单 coupon5（def13）与第2单 coupon10（def14）全额退款（自助与后台各1笔）后 user_coupon 均回退 UNUSED 且 order_id 清空，订单 couponDiscount 清零（见 output/testing/2026-12-17-W2-B23/b23-db-final2.txt、B23-order1-full-refund.json、B23-order2-admin-refund.json）。叠加互斥（会员价与活动价取优、禁券活动不叠券）仍待造数。",
       "issueRef": "MA-657",
       "reason": "后台配置必测项仍被 MA-657 阻断（UI 无法提交真实线长 ID）。已补测通过：API 级 CB-106 线长范围/活动价/停用隐藏与恢复；券并发发放上限（maxIssueCount=2 8 并发仅 2 成功无击穿/无 500）；积分兑换并发（available=8 5 并发仅 1 成功，无负积分/无 500）。待补：叠加互斥与退款券回退需真机开门带券订单。测试数据残留：2 条旧 TEST INACTIVE 券定义、2 条 STOPPED 活动、2 个 TEST banner 素材及展示位；本轮新增 TEST-2026-12-B15-并发券(def11)/积分券(def12) 均 INACTIVE、user_coupon 3 行（id2/3/4 UNUSED）、兑换项 itemId=4 INACTIVE、会员1积分 8→3（凭测消耗 5 分，无后台调分接口）。"
     },
@@ -1666,12 +1666,28 @@
       "workflow": "W2+W3+W4",
       "status": "BLOCKED",
       "evidence": [
-        "output/testing/2026-12-17-W2-BLOCKED/w2-blocked-probe-api.json",
-        "output/testing/2026-12-17-W2-BLOCKED/w2-db-facts.txt"
+        "output/testing/2026-12-17-W2-B23/B23-prep-evidence.json",
+        "output/testing/2026-12-17-W2-B23/B23-order1-session-create.json",
+        "output/testing/2026-12-17-W2-B23/B23-order1-poll.json",
+        "output/testing/2026-12-17-W2-B23/B23-order1-cost-report.json",
+        "output/testing/2026-12-17-W2-B23/b23-order1-db.txt",
+        "output/testing/2026-12-17-W2-B23/B23-order1-full-refund.json",
+        "output/testing/2026-12-17-W2-B23/B23-order2-session-create.json",
+        "output/testing/2026-12-17-W2-B23/B23-order2-poll.json",
+        "output/testing/2026-12-17-W2-B23/b23-order2-db-before-refund.txt",
+        "output/testing/2026-12-17-W2-B23/B23-order2-admin-refund.json",
+        "output/testing/2026-12-17-W2-B23/B23-report-permission-date.json",
+        "output/testing/2026-12-17-W2-B23/B23-return-poll.json",
+        "output/testing/2026-12-17-W2-B23/B23-ops-open-attempt.json",
+        "output/testing/2026-12-17-W2-B23/B23-cleanup-fix.json",
+        "output/testing/2026-12-17-W2-B23/B23-cleanup-dispute.json",
+        "output/testing/2026-12-17-W2-B23/b23-db-after-prep.txt",
+        "output/testing/2026-12-17-W2-B23/b23-db-final.txt",
+        "output/testing/2026-12-17-W2-B23/b23-db-final2.txt"
       ],
-      "crossEnd": "",
+      "crossEnd": "真机真单造数（用户现场开门取货配合）：①后台 API 造数——真机 EG858564255060 置 coop=SELF，激活 TEST 商户 B 657779817718，建线长 L2(19900000007/user100000015)+停用 L3(19900000008/user100000016)，建商户A非自营对照柜 EG867348293759(FRANCHISE)+商户B对照柜 EG565673279564；建 3 张 TEST 券：def13 自营商户A券 AMOUNT_OFF50 scope=MERCHANT/203734920585（发 user1 5 张 coupon5-9）、def14 线长L1券 40 分 scope=LINE_MANAGER/scopeManagerIds={1796633000000000001}（发 coupon10-11）、def15 商户B范围外券 30 分（发 coupon12）。②第1单（自营+商户范围券）：消费端 POST /api/v2/sessions 真机开门（session 1797478992479748486671），取 1 件 SKU100009 关门识别结算 → order 1797479008565326768730 PAID total=50（原价100，券减50），BALANCE 扣款 PREAUTH_CAPTURE 10 + CHARGE 40；平台券台账新增 1 行 id=1（order/券def13/user_coupon/device/商户A/coop=SELF/occurred_at，orig=50 cur=50 ref=0）；GET coupon-cost/summary 与 ledger（admin）200：orderCount=1/original=50/current=50/refunded=0，按 couponDefId=13 聚合一致；消费端自助全额退款（仅退款不回库）→ 订单 REFUNDED refunded=50、couponDiscount 清零，台账 current=0/refunded=50，券 coupon5 回退 UNUSED。③第2单（非自营+线长范围券）：真机切 coop=FRANCHISE，放回实物后消费开门（session 1797479388763390201213）取 1 件 → order 1797479405118795664199 PAID total=60（100-40，使用 coupon10/def14 线长L1范围券，验证 MERCHANT/LINE_MANAGER 范围运行时可用），扣款 PREAUTH_CAPTURE 10 + CHARGE 50；平台券台账无该订单行（ledger count=1 仍仅第1单），summary 不含非自营单；消费端当日自助退款已达 3 次 409 → 后台 POST /api/v2/ops/admin/orders/{id}/refund 全额退款成功（REFUNDED refunded=60，库存不回库），台账仍无该单行。④报表权限/归日：商户 token GET summary/ledger 均 403；admin 查昨日/明日区间 total=0、当日 total=1；from>to 400「开始日期不能晚于结束日期」。⑤附带验证：空识别（仅放回商品不取货）会话 1797479291008449515753 进入 DISPUTED 并生成 RECOGNITION 争议单 1797479307067430923942，后台 KEEP 结案 CLOSED；运维远程开门对将邑柜 501「将邑柜不支持运维开门」；退款券回退：coupon5（第1单）与 coupon10（第2单）全额退款后均回 UNUSED、order 清空。未覆盖（受环境限制）：同单部分退款摊缩（需≥2件同单，真机实物仅1瓶、补货路线因仓库可用库存不足 400、将邑不支持运维开门，无法无损补货/造2件实物）；争议改单重算；支付分到账（需真实微信支付分授权/签名回调）；欠缴补缴与净额覆盖（需制造 PENDING 欠缴单且避免真实扣款）；第二商户自营+非自营混合各自独立订单（仅1台将邑绑定真机可产生消费订单，自建测试柜无将邑绑定不可下单）；月结口径不变未独立比对。",
       "issueRef": null,
-      "reason": "缺自营用券订单与券数据：coupon_definition 仅 2 条均 INACTIVE、user_coupon 0 行、全库订单 coupon/activity/member_discount 均 0、promotion_activity 无有效在用活动（仅 B14 停用 TEST 行），无法造出「自营/非自营用券订单」验证平台券成本台账入账/非自营不入账/部分退摊缩/全额退清零/分账月结口径不变等核心断言，也无法验证商户范围与 CB-106 线长范围的运行时归属隔离（需活跃券、活动与商户/线长绑定柜机数据）。只读报表接口已确认可访问：GET /api/v2/ops/admin/growth/marketing-roi/coupon-cost/summary 与 /coupon-cost/ledger 用 admin 均 200，商户 token 访问 summary 403「无权限执行此操作」（需先补券/活动与折扣订单测试数据后复测）"
+      "reason": "核心平台券成本台账已实测通过（自营用券落 1 行/金额=券抵扣、全额退款 current=0/refunded=original、非自营不入账、报表权限 403 与日期归日、退款券回退），但按计划全量仍有受环境限制未覆盖项：同单部分退款摊缩（真机实物仅1瓶且无法无损补货开门：将邑运维开门 501、补货路线仓库可用库存不足 400）、争议改单重算、支付分到账（需真实微信支付分授权回调）、欠缴补缴/净额覆盖（需 PENDING 欠缴单）、2 商户自营+非自营混合各自独立订单、月结口径比对，故不判 PASS。数据清理残留：券定义 13/14/15 均 INACTIVE、user_coupon 5-12 UNUSED、商户 B 恢复 INACTIVE、线长 L2/L3 DISABLED 且 L2 已解绑、测试设备 EG867348293759(商户A/FRANCHISE) 与 EG565673279564(商户B) 保留；真机 SKU100009 库存 0（实物 0；测前账面2/实物1 的历史差异源于上一单退款回库但实物未回柜，已用放回实物消除）；真机 1 条已冲平台券台账（orig50/cur0/ref50，按设计历史不删除）及 2 笔 REFUNDED 测试订单；发现 API 局限：PATCH device coopMode 传空/NULL 无法清空为 NULL（MyBatis-Plus 默认跳过 null），真机 coop_mode 目前遗留 FRANCHISE（与基线 NULL 不同，需用户确认是否允许 SQL 还原或保留）。"
     },
     {
       "id": "D9",
