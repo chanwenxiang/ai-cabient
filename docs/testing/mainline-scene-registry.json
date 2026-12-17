@@ -795,9 +795,14 @@
       "title": "越权/隔离",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C5/C5-isolation-api-matrix.json",
+        "output/testing/2026-12-17-W2-C5/C5-01-consumer-other-user-order.png",
+        "output/testing/2026-12-17-W2-C5/C5-02-admin-merchant-token-rejected.png",
+        "output/testing/2026-12-17-W2-C5/C5-ui-admin-merchant-token.json"
+      ],
+      "crossEnd": "三端角色/租户/用户隔离已实测：无 token 三端均 401；伪造 token 401；角色越权：商户/消费 token 调后台 /api/v2/ops/admin/devices 均 403（消费端提示「需要运营账号权限」）、消费 token 调商户接口 403、后台 token 调商户接口 403、后台/商户 token 查消费者订单均 404；跨商户柜机：商户 A token 访问商户 B 柜机 EG565673279564 的详情/设置/销售摘要/指令均 403（指令首次以错误字段 type 调用因参数校验先返回 400 command不能为空，无副作用；正确字段 command=UNLOCK 返回 403），商户 A 设备列表仅返回自有 2 台（含 EG858564255060、EG867348293759，不含 EG565673279564），自有设备详情 200；跨用户订单：消费账号 1 查/退用户 20 的订单 1796723524013330657046 均 404「订单不存在」，自有订单 200；UI：后台以商户 token 访问 /admin/devices 被重定向 /admin/forbidden（当前账号没有设备管理权限，商户范围=审核测试商户），消费端打开他用户订单详情显示无权限/不存在；线路范围隔离由 B15 实测（写接口校验商户/线长/柜机归属，不匹配返回 400）共同覆盖。",
       "issueRef": null,
       "reason": null
     },
