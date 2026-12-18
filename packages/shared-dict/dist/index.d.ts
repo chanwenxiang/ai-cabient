@@ -983,6 +983,8 @@ export declare const DICT: {
         readonly RESTOCK_TASK_TIMEOUT: "补货任务超时";
         readonly SLOT_DISCREPANCY: "货道账实差异";
         readonly INVENTORY_MISMATCH: "库存差异";
+        readonly BALANCE_INSUFFICIENT: "余额不足";
+        readonly JIANGYI_AUTO_RESTOCK_SYNC_FAIL: "将邑货道自动同步失败";
     };
     /** 商品类目：运营在字典管理维护；runtime 为准 */
     readonly category_code: Record<string, string>;

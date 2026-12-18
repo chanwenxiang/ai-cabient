@@ -990,7 +990,10 @@ export const DICT = {
     RESTOCK_TASK_TIMEOUT: '补货任务超时',
     // 货道账实差异：批 3b 第十一刀停产者（V445 置 INACTIVE），键**保留**作历史行兜底译名，勿删
     SLOT_DISCREPANCY: '货道账实差异',
-    INVENTORY_MISMATCH: '库存差异'
+    INVENTORY_MISMATCH: '库存差异',
+    // 历史存量告警类型：缺字典会在商户端行首渲染成「未知」，标签与 exception_type 对齐
+    BALANCE_INSUFFICIENT: '余额不足',
+    JIANGYI_AUTO_RESTOCK_SYNC_FAIL: '将邑货道自动同步失败'
   },
   /** 商品类目：运营在字典管理维护；runtime 为准 */
   category_code: {} as Record<string, string>,

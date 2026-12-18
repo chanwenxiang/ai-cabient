@@ -381,7 +381,10 @@ public class SysDictBootstrap implements ApplicationRunner {
                 //    （同一 dict_type 禁重名，由 DictLabelUniquenessIT 钉住）。
                 "DOOR_OPEN_TOO_LONG", "长时间未关门", "OPEN_TIMEOUT", "开门超时",
                 "RESTOCK_TASK_TIMEOUT", "补货任务超时",
-                "INVENTORY_MISMATCH", "库存差异")));
+                "INVENTORY_MISMATCH", "库存差异",
+                // 存量告警类型：缺字典会在商户端告警行首渲染成「未知」，标签与 exception_type 对齐
+                "BALANCE_INSUFFICIENT", "余额不足",
+                "JIANGYI_AUTO_RESTOCK_SYNC_FAIL", "将邑货道自动同步失败")));
         map.put("device_ops_event", t("设备运维事件", m(
                 "OFFLINE", "离线", "NO_SALES", "无销售", "UNLOCK", "开锁",
                 "FAULT", "故障/锁机", "AISLE_AUDIT", "盘点巡检", "MAINBOARD", "主板")));
