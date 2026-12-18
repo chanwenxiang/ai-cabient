@@ -1,4 +1,4 @@
--- MIGRATION_KIND: schema+backfill（approval_definition 加 no_self_approval 列 + 回填已知资金类定义）
+-- MIGRATION_KIND: backfill（approval_definition 加 no_self_approval 列 + 回填已知资金类定义）
 -- COMPETITOR_REF: N/A（审批流职责分离内部加固，非业务功能）
 -- MIGRATION_REVIEWED: pending（待人工复核；ALTER 加列带默认值、回填按 biz_type 白名单，均为低风险可重跑）
 -- LOCK_RISK: low（ADD COLUMN IF NOT EXISTS ... DEFAULT false：PG11+ 无全表重写；回填单表小行数）
