@@ -6705,6 +6705,55 @@
       "notAdopted": []
     },
     {
+      "commit": "451cc854",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "深链 focus 一次性消费、提现确认文案、月结未知流水告警",
+          "files": [
+            "clients/admin-vue/src/views/disputes/DisputeListView.vue",
+            "clients/admin-vue/src/views/finance/LineManagerView.vue",
+            "clients/admin-vue/src/views/finance/MerchantWithdrawView.vue",
+            "clients/admin-vue/src/views/orders/OrderListView.vue",
+            "services/trade-service/src/main/java/com/aicabinet/trade/support/WarehouseMonthlyCloseMath.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "109767be",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "资金类审批空审批人节点禁止回退提交人自审",
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalWorkflowService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ApprovalMoneyFailClosedTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "b193db75",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "修正 SKU_DISCOUNT 折扣 discountBps 前后端口径反转",
+          "files": [
+            "clients/admin-vue/src/utils/display-discount.test.ts",
+            "clients/admin-vue/src/utils/display.ts",
+            "clients/admin-vue/src/views/promotions/PromotionsView.vue"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
       "commit": "eb10d6ce",
       "report": "docs/PROJECT_KNOWLEDGE.md",
       "totalItems": 1,
