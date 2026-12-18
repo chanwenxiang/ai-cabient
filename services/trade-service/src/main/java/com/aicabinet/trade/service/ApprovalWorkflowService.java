@@ -55,6 +55,21 @@ public class ApprovalWorkflowService {
     private static final Set<String> ASSIGNEE_TYPES = Set.of("PERM", "ROLE", "DEPT", "USER");
     private static final Set<String> PASS_RULES = Set.of("ANY", "ALL");
 
+    /**
+     * N2（2026-12-18 审查）：资金 / 承诺类审批的 bizType 集合。
+     * 这些流程提交人绝不能成为自己单据的审批人（maker-checker），且空审批人节点一律
+     * fail-closed 抛错、绝不回退提交人。新增任何动钱 / 承诺义务的审批类型必须登记到此集合
+     * ——这是「按 bizType 特判」的已知易漏模式，集中成显式集合而非散落 if。
+     * 值须与各 Service 里 start/startManual 传入的 bizType 完全一致。
+     */
+    private static final Set<String> MONEY_BIZ_TYPES = Set.of(
+            "BALANCE_REFUND",
+            "MERCHANT_WITHDRAW",
+            "LINE_WITHDRAW",
+            "MERCHANT_WALLET_ADJUST",
+            "SETTLEMENT_BILL_ADJUSTMENT",
+            "PURCHASE_ORDER");
+
     private final ApprovalDefinitionMapper definitionRepository;
     private final ApprovalNodeMapper nodeRepository;
     private final ApprovalInstanceMapper instanceRepository;
@@ -652,26 +667,30 @@ public class ApprovalWorkflowService {
 
     private void createTasksForNode(ApprovalInstance instance, ApprovalNode node) {
         // CONCURRENCY: 调用方持审批实例 FOR UPDATE；新建实例与任务同事务，节点推进不会并发重复建任务。
+        String bizType = instance.getBizType();
+        boolean money = MONEY_BIZ_TYPES.contains(bizType);
         Set<Long> assignees = new LinkedHashSet<>(resolveAssignees(node));
-        if ("BALANCE_REFUND".equals(instance.getBizType())) {
-            // 余额退款是资金动作：消费者提交人绝不是运营审批人。角色/部门即使误配了消费者账号也剔除。
+        // 余额退款专属硬化：消费者提交人绝不能混进运营审批人集合（角色/部门误配消费者账号也剔除）。
+        if ("BALANCE_REFUND".equals(bizType)) {
             assignees.removeIf(id -> id == null
                     || id < com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START);
         }
-        if (assignees.isEmpty() && instance.getSubmitterId() != null
-                && !"BALANCE_REFUND".equals(instance.getBizType())) {
-            // 其它存量流程维持原回退语义；余额退款绝不回退给提交人（maker-checker 资金闸）。
+        if (assignees.isEmpty() && instance.getSubmitterId() != null && !money) {
+            // N2：仅非资金存量流程才允许回退给提交人。资金/承诺类（提现/月结调整/钱包核销/采购承诺等）
+            // 绝不回退——否则空审批人节点会变成「申请人自己批自己」，绕过 maker-checker。
             log.warn("approval node has no assignees, fallback to submitter bizType={} node={} submitter={}",
-                    instance.getBizType(), node.getNodeName(), instance.getSubmitterId());
+                    bizType, node.getNodeName(), instance.getSubmitterId());
             assignees.add(instance.getSubmitterId());
         }
         if (assignees.isEmpty()) {
             String diagnostic = "审批节点「" + node.getNodeName() + "」无有效运营审批人（类型="
                     + node.getAssigneeType() + "，取值=" + node.getAssigneeValue()
                     + "），已拒绝提交；请先在审批流/部门管理中配置运营审批人";
-            if ("BALANCE_REFUND".equals(instance.getBizType())) {
-                log.error("balance refund approval fail-closed bizType={} bizId={} node={} submitter={}",
-                        instance.getBizType(), instance.getBizId(), node.getNodeName(), instance.getSubmitterId());
+            if (money) {
+                // 资金类空审批人节点是高严重度配置错误：宁可拒绝提交，也禁止自审放行。
+                log.error("money approval fail-closed bizType={} bizId={} node={} assigneeType={} assigneeValue={} submitter={}",
+                        bizType, instance.getBizId(), node.getNodeName(),
+                        node.getAssigneeType(), node.getAssigneeValue(), instance.getSubmitterId());
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT, diagnostic);
         }
