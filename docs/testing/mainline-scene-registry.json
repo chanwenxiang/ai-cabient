@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-17T15:02:53.576Z"
+    "statusUpdatedAt": "2026-12-18T01:22:01.996Z"
   },
   "scenes": [
     {
@@ -751,13 +751,16 @@
       "title": "并发开门",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
-        "output/testing/2026-12-17-W2-C/C1-offline-concurrency.json"
+        "output/testing/2026-12-17-W2-C/C1-offline-concurrency.json",
+        "output/testing/2026-12-18-W2-C/C1-concurrent-online.json",
+        "output/testing/2026-12-18-W2-C/C1-online-cleanup.json",
+        "output/testing/2026-12-18-W2-C/C1-C4-db-final.txt"
       ],
-      "crossEnd": "无 ONLINE 设备可用时的并发负向探测：以消费者 user_id=1 token 对 EG858564255060 同时并发 5 路 POST /api/v2/sessions（各自独立 idempotencyKey，271ms 内返回），5 路全部 409「设备离线，暂不可开门」，前后 GET /api/v2/sessions/active 均 data=null，无会话落库；说明离线状态下并发请求不产生多会话/不崩溃。未完成（BLOCKED 主因）：锁串行「同一柜机并发只成功一次」必须设备 ONLINE 才走得到成功路径；当前全库 4 台设备均 OFFLINE（实体柜 EG858564255060 关机，其余 EG565673279564/EG867348293759/EG166616960900 均 OFFLINE），需柜机开机或按 §5.6 用 edge/device-simulator 上线的非物理柜补测。",
+      "crossEnd": "在线补测（2026-12-18T01:20:51Z，设备 EG858564255060 ONLINE、商户 status online=true/available=true/busyReason=NONE、admin salesLocked=false）：消费者 user_id=1 对同一柜机同时并发 5 路 POST /api/v2/sessions（各自独立 idempotencyKey W2-C1-ONLINE-1797556850125-0..4，entryChannel=WECHAT，5 路总耗时 111ms）：仅 1 路 200/code=0 创建 session 1797556851386728510369（OPENING→SHOPPING）；其余 4 路 412「您有一笔正在进行的取货，请先关门完成结算后再开门」，未重复建会话；期间商户状态 available=false、busyReason=SESSION；DB 核对 idempotency_key LIKE W2-C1-ONLINE-% 仅 1 条会话、仅 1 笔 10 分预授权；测试后运营取消转争议（ticket 1797556857991449165460）并 resolve+close 关闭，session=COMPLETED、preauth=RELEASED、无活跃会话；最终设备 ONLINE/locked=false/available=true/busyReason=NONE/lock_state=close。离线 5 路全 409 旧证据保留。备注：同一消费者同时仅允许一单（用户会话守卫）+ 设备分布式锁串行，两重约束下严格只成功一次。",
       "issueRef": null,
-      "reason": "设备全部 OFFLINE，仅完成 5 路并发离线拒绝探测（全 409、无会话落库）；「并发只成功一次」的锁成功路径需 ONLINE 柜机或设备模拟器上线后补测。"
+      "reason": "并发 5 路仅 1 路成功并建 1 个会话/1 笔预授权，4 路 412 拒绝；清理后设备恢复可售，API 与 DB 对账一致。"
     },
     {
       "id": "C2",
@@ -795,15 +798,19 @@
       "title": "离线停售",
       "section": "B23 券成本归属 / 平台券成本台账（N-002 2026-12-15 已落地 + CB-106 2026-12-16 线长范围，待实测）",
       "workflow": "W2+W6+W8",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
         "output/testing/2026-12-17-W2-C/C4-offline.json",
         "output/testing/2026-12-17-W2-C/C4-offline-status.json",
-        "output/testing/2026-12-17-W2-C/C4-offline-open.json"
+        "output/testing/2026-12-17-W2-C/C4-offline-open.json",
+        "output/testing/2026-12-18-W2-C/C4-recovery-open.json",
+        "output/testing/2026-12-18-W2-C/C4-recovery-cleanup.json",
+        "output/testing/2026-12-18-W2-C/C4-recovery-db-proof.txt",
+        "output/testing/2026-12-18-W2-C/C1-C4-db-final.txt"
       ],
-      "crossEnd": "离线自动停售全链路已实测：①设备 EG858564255060 OFFLINE（lastOfflineAt 2026-12-17T09:52:30Z），admin 设备详情 salesLocked=true、salesLockReason=「离线超时自动停售（超 10 分钟）」、activeSessionState=COMPLETED；②GET /api/v2/devices/EG858564255060/status（商户 token）200：online=false、available=false、busyReason=OFFLINE、preauthCents=10；DB device_info online=OFFLINE/sales_locked=true 同源；③消费端（user_id=1 有效 token，微信开发者工具 automator 刷新）GET /api/v2/account 200、active=null；连续两次 POST /api/v2/sessions {deviceId:EG858564255060, idempotencyKey:W2-C4-OFFLINE-*} 均 409「设备离线，暂不可开门」，随后 active 仍 null，不建会话/不落单；并发 5 路同样全 409（见 C1 证据）；④公开商品列表仍展示 SKU100009 qty=3 仅作目录展示，开门由状态闸拦截；⑤恢复配置在位：device.offline.auto_unlock_enabled=true、auto_unlock_stable_minutes=5、manual_unlock_grace_minutes=45。未完成：柜机恢复 ONLINE 后「自动解锁+重新可售」需柜机开机后实测（无法人工伪造在线）。",
+      "crossEnd": "离线自动停售全链路已实测：①设备 EG858564255060 OFFLINE（lastOfflineAt 2026-12-17T09:52:30Z），admin 设备详情 salesLocked=true、salesLockReason=「离线超时自动停售（超 10 分钟）」、activeSessionState=COMPLETED；②GET /api/v2/devices/EG858564255060/status（商户 token）200：online=false、available=false、busyReason=OFFLINE、preauthCents=10；DB device_info online=OFFLINE/sales_locked=true 同源；③消费端（user_id=1 有效 token）GET /api/v2/account 200、active=null；连续两次 POST /api/v2/sessions {deviceId:EG858564255060, idempotencyKey:W2-C4-OFFLINE-*} 均 409「设备离线，暂不可开门」，随后 active 仍 null，不建会话/不落单；并发 5 路同样全 409（见 C1 证据）；④公开商品列表仍展示 SKU100009 qty=3 仅作目录展示，开门由状态闸拦截；⑤恢复配置在位：device.offline.auto_unlock_enabled=true、auto_unlock_stable_minutes=5、manual_unlock_grace_minutes=45。恢复补测（2026-12-18T01:19Z）：设备已 ONLINE，DB device_info online=ONLINE/sales_locked=false/sales_lock_reason 为空/sales_unlocked_at=2026-12-18 01:13:36Z/lock_state=close；admin 设备详情 onlineStatus=ONLINE、salesLocked=false、salesLockReason=null；商户 status online=true、available=true、busyReason=NONE、activeSessionId=null；消费端 active=null，POST /api/v2/sessions（idempotencyKey W2-C4-RECOVER-1797556774734，entryChannel=WECHAT）200/code=0 创建 session 1797556776092274527587（OPENING→SHOPPING），证明自动解锁后重新可售。测试后运营取消转争议（ticket 1797556788913123634662）并 resolve+close 关闭，session=COMPLETED、预授权 10 分 RELEASED，设备恢复 available=true/busyReason=NONE、无活跃会话、lock_state=close。",
       "issueRef": null,
-      "reason": "离线超时自动停售、状态接口 available=false、消费者 409 拒开门且不建会话均已实证；「恢复 ONLINE 后自动解锁重新可售」需柜机开机后补测。"
+      "reason": "离线自动停售与恢复 ONLINE 后自动解锁/重新可售均已实测；补测会话清理后设备恢复空闲可售。"
     },
     {
       "id": "C5",
