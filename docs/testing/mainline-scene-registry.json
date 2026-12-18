@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-18T01:35:09.600Z"
+    "statusUpdatedAt": "2026-12-18T01:41:40.293Z"
   },
   "scenes": [
     {
@@ -1150,14 +1150,16 @@
       "title": "模型下发",
       "section": "D4 商品库 / 模型 / 回执",
       "workflow": "W7",
-      "status": "BLOCKED",
+      "status": "PASS",
       "evidence": [
-        "docs/JIANGYI_INTERFACE_CHECKLIST.md",
-        "output/testing/2026-12-18-W2-D/D4-db-baseline.txt"
+        "output/testing/2026-12-18-W2-D/D4-02-model-push.json",
+        "output/testing/2026-12-18-W2-D/D4-02-proof.txt",
+        "output/testing/2026-12-18-W2-D/D4-02-gateway-logs.txt",
+        "docs/JIANGYI_INTERFACE_CHECKLIST.md"
       ],
-      "crossEnd": "当前生产 jiangyi_model_deployment 0 行；历史真机实证（JIANGYI_INTERFACE_CHECKLIST 2026-11-10）显示 model-push-explicit 会经 WS updateModel 下发，设备回 updateModelSure 并应用模型后重启约 28s，806 固件不发 downloadModelNotify，而是开机 receiveCurrentTxtUrl 报回同 txt（同指纹 39f575653e84）完成确认闭环。因该操作会令柜机重启约 28s，未经现场确认窗口本次未执行；待确认后可推同型号 69 类模型并轮询 deployment 至 CONFIRMED。",
+      "crossEnd": "真机模型下发闭环实测（2026-12-18，设备 EG858564255060）：①现场确认后 POST /api/v2/ops/admin/devices/EG858564255060/jiangyi/model-push-explicit（同型号 69 类模型 hysxr20260930120329732_20260930120413844_3_50_3576.rknn，modelUrl/textUrl 为 jianyidev OSS，quantity=69，classIdBase=0）→ HTTP 200 code=0，返回 deploymentId=1；②gateway 09:37:46 日志 ws downstream updateModel（modelName/modelUrl/textUrl/quantity 四字段）→ ModelPushController dispatched deploymentId=1 → 设备 100ms 内回 WS updateModelSure（日志 ws model ack identifier=CQYB10720 completed=1），DB deployment 行 SENT；③同型号下固件未主动重启、也未发 downloadModelNotify（806 固件已知行为）；为完成开机确认闭环，现场确认后 POST .../jiangyi/reboot?force=false → HTTP 200 code=0，gateway 日志 reboot dispatched → rebootSure → 09:40:51 WS 1006 离线 → 09:41:18 handshake accepted/ws online reported → 09:41:19 receiveCurrentTxtUrl deviceId=EG858564255060 body={identifier:CQYB10720, txtUrl=model/hysxr20260930120329732_20260930120413844_3.txt}；④DB jiangyi_model_deployment id=1 status=CONFIRMED（sent=2026-12-18T01:37:46Z，confirmed=2026-12-18T01:41:19.230704Z，fail_reason 空）；jiangyi_device model/classes_version/mapping_verified_version 均=39f575653e84 且 verified_at=2026-12-18T01:41:19.394028Z；⑤设备恢复 ONLINE/锁定=false/lock_state=close，merchant available=true/busyReason=NONE，活跃会话 0。说明：验证走固件实发通道 receiveCurrentTxtUrl + updateModelSure 完成 CONFIRMED，而非文档主通道 downloadModelNotify。",
       "issueRef": null,
-      "reason": "模型下发会触发真机重启约 28s，需现场确认窗口后执行；当前未执行，保留待测。"
+      "reason": "同型号 69 类模型真机下发成功并确认 CONFIRMED；固件回 updateModelSure + 重启后 receiveCurrentTxtUrl 闭环，设备恢复在线可售、复核版本未漂移。"
     },
     {
       "id": "D4-03",
