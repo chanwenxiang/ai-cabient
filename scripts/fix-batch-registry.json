@@ -6703,6 +6703,40 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "eb10d6ce",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "将邑建档/挂接流程按现行 V16 特征识别调整（§7.6 主图可选、同 SKU 防重复挂接、弹窗去旧模型限制并按状态引导）",
+          "files": [
+            "clients/admin-vue/src/views/skus/SkuJiangyiLinkDialog.vue",
+            "services/trade-service/src/main/java/com/aicabinet/trade/api/AdminJiangyiCatalogController.java",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SkuJiangyiLinkService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/SkuJiangyiLinkServiceTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
+    },
+    {
+      "commit": "f37656ff",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "补齐商户告警类型字典（余额不足/将邑货道自动同步失败）",
+          "files": [
+            "packages/shared-dict/dist/index.d.ts",
+            "packages/shared-dict/dist/index.js",
+            "packages/shared-dict/src/index.ts",
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/SysDictBootstrap.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [

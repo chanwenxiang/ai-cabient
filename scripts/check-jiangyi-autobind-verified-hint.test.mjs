@@ -64,24 +64,28 @@ assert(
   assert(noteProblems(broken).length > 0, '删 record 字段须红');
 }
 
-// 4) 前端逐柜标记退化 → 红（三种注入）
+// 4) 前端新流程引导退化 → 红（四种注入）
 {
   const cases = [
-    [VIEW_REAL.replace(/mappingVerified\?\: boolean;/, 'unused?: string;'), '字段'],
-    [VIEW_REAL.replace(/note\.mappingVerified === false/, 'note.status === "SKIPPED"'), '判据'],
-    [VIEW_REAL.replace(/待复核/g, 'REVIEW_ME'), '文案']
+    [VIEW_REAL.replace(/function\s+stateNextStep\s*\(/, 'function otherName('), '状态引导函数'],
+    [VIEW_REAL.replace(/§7\.11/g, '上架'), '§7.11 同步引导'],
+    [VIEW_REAL.replace(/§7\.12/g, '下发'), '§7.12 参数下发引导'],
+    [VIEW_REAL.replace(/NEED_PHONE/g, 'NEED_X'), 'NEED_PHONE 手机采集引导']
   ];
   for (const [broken, name] of cases) {
     assert(viewProblems(broken).length > 0, `前端${name}注入须红`);
   }
 }
 
-// 5) 上架提示删除 → 红
+// 5) 旧模型链文案回流 → 红
 {
-  const broken = VIEW_REAL.replace(/先上架[，,]\s*再挂接/, '妥善处理后挂接');
+  const broken = VIEW_REAL.replace(
+    'function stateNextStep',
+    'const oldCopy = "不在模型";\nfunction stateNextStep'
+  );
   assert(
-    viewProblems(broken).some((p) => p.includes('上架')),
-    '删上架提示须红'
+    viewProblems(broken).some((p) => p.includes('旧模型链')),
+    '旧模型链文案回流须红'
   );
 }
 

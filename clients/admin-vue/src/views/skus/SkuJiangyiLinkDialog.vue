@@ -154,7 +154,7 @@ const hasActiveLink = computed(() => activeLinks.value.length > 0);
 function stateNextStep(state: string | null | undefined): string {
   switch (state) {
     case 'READY':
-      return '将邑已有识别资料（免采集）：到设备详情「同步上架到将邑」（§7.11）提交该层货道，等识别参数下发完成（§7.12）即可识别';
+      return '将邑已有识别资料（免采集）：到设备详情「同步上架到将邑」（§7.11）提交该层商品库存，等识别参数下发完成（§7.12）即可识别';
     case 'NEED_PHONE':
       return '需要手机采集：到商户小程序按拍摄提示拍 8 张实物照并提交审核（§7.7–7.9）';
     case 'REJECTED':
@@ -166,7 +166,7 @@ function stateNextStep(state: string | null | undefined): string {
     case 'CABINET_REVIEWING':
       return '柜内图审核中，通过后识别参数自动更新';
     default:
-      return '到设备详情「同步上架到将邑」（§7.11）同步货道，识别参数由将邑云端自动下发（§7.12）';
+      return '到设备详情「同步上架到将邑」（§7.11）同步该层商品库存，识别参数由将邑云端自动下发（§7.12）';
   }
 }
 
@@ -631,7 +631,7 @@ defineExpose({ open });
         <div class="jy-link-label">搜索将邑商品库挂接</div>
         <div class="jy-link-hint">
           请以条码/实物包装为准判断同款后再挂接。现行 V16
-          为商品特征识别：挂接后到设备详情「同步上架到将邑」（§7.11）同步该层货道，厂商云端会自动生成并下发识别参数（§7.12），无需等待旧柜机模型重训。
+          为商品特征识别：挂接后到设备详情「同步上架到将邑」（§7.11）同步该层商品库存，厂商云端会自动生成并下发识别参数（§7.12），无需等待旧柜机模型重训。
         </div>
         <div class="jy-link-row">
           <el-input
