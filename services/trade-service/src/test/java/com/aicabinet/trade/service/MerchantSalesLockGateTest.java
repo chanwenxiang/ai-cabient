@@ -137,6 +137,23 @@ class MerchantSalesLockGateTest {
         verify(deviceRepository).clearSalesLockReason(DEVICE_ID);
     }
 
+    /** 边沿触发：解除停售的确切时刻清除 SALES_LOCKED「已告警」标记，使下次再停售重新计一次告警。 */
+    @Test
+    void 商户自有锁_恢复售卖_清除停售已告警标记() {
+        MerchantDeviceIncidentNotifyService incident =
+                org.mockito.Mockito.mock(MerchantDeviceIncidentNotifyService.class);
+        OpsExceptionService exceptions = org.mockito.Mockito.mock(OpsExceptionService.class);
+        DeviceSalesLockService svc = new DeviceSalesLockService(deviceRepository, deviceClient, auditService,
+                distributedLockService, incident, exceptions, null);
+        ReflectionTestUtils.setField(svc, "self", svc);
+        when(deviceRepository.findByIdForUpdate(DEVICE_ID))
+                .thenReturn(Optional.of(device(true, DeviceSalesLockService.MERCHANT_LOCK_REASON, false)));
+
+        svc.applyMerchantSalesLock(USER_ID, DEVICE_ID, false);
+
+        verify(incident).clearIncidentAlert(DEVICE_ID, MerchantDeviceIncidentNotifyService.ALERT_SALES_LOCKED);
+    }
+
     @Test
     void 历史merchant_portal锁_仍按商户自有放行() {
         when(deviceRepository.findByIdForUpdate(DEVICE_ID))

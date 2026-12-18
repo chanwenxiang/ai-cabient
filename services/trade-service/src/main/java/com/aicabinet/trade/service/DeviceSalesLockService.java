@@ -181,6 +181,15 @@ public class DeviceSalesLockService {
             opsExceptionService.resolveOfflineAutoLockFault(deviceId,
                     "营业已解锁，关闭离线超时停售待办");
         }
+        // 边沿触发：解除停售的确切时刻清除「已告警」标记，使下次再停售重新计一次告警（恢复静默）。
+        if (!locked && persisted.wasLocked() && incidentNotifyService != null) {
+            try {
+                incidentNotifyService.clearIncidentAlert(deviceId,
+                        MerchantDeviceIncidentNotifyService.ALERT_SALES_LOCKED);
+            } catch (Exception e) {
+                log.warn("sales unlock incident alert clear failed device={}", deviceId, e);
+            }
+        }
         return commandId;
     }
 

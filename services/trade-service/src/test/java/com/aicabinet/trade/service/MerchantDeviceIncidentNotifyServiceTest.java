@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -57,13 +58,13 @@ class MerchantDeviceIncidentNotifyServiceTest {
                 subscribePrefRepository, notifyLogRepository, userInfoRepository,
                 merchantFeaturePackService, permissionService, weChatMiniAppClient,
                 weChatMiniAppProperties, opsAlertDispatcher, systemConfigService, redissonClient);
-        when(systemConfigService.getInt(
-                SystemConfigService.MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES, 30)).thenReturn(30);
-        when(redissonClient.<String>getBucket(anyString(), eq(StringCodec.INSTANCE))).thenReturn(bucket);
+        // Redis「已告警」标记桶是夹具；blank-input 守卫用例不会触达它，故用 lenient 避免误报未用桩。
+        lenient().when(redissonClient.<String>getBucket(anyString(), eq(StringCodec.INSTANCE))).thenReturn(bucket);
     }
 
     @Test
-    void notifyDeviceOffline_cooldownSkip_doesNotPush() {
+    void notifyDeviceOffline_alreadyAlertedSkips_doesNotPush() {
+        // 边沿触发：标记已存在（setIfAbsent 返回 false）⇒ 本次离线已报过，飞书/微信都不再推。
         when(bucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(false);
 
         int sent = service.notifyDeviceOffline("CAB-001", "心跳超时");
@@ -74,8 +75,25 @@ class MerchantDeviceIncidentNotifyServiceTest {
     }
 
     @Test
+    void notifyDeviceOffline_firstAlert_usesLongIncidentMarkerTtl() {
+        // 标记 TTL 必须是「长兜底」（30 天）而非旧的 30 分钟冷却，否则持续离线会被每 30 分钟刷屏。
+        // 此用例 prefs 为空 ⇒ pushToSubscribedMerchants 在读取冷却配置前就返回，故不桩该配置。
+        when(bucket.setIfAbsent(eq("1"), eq(Duration.ofDays(30)))).thenReturn(true);
+        when(subscribePrefRepository.findByAlertTypeAndEnabledTrue("DEVICE_OFFLINE"))
+                .thenReturn(List.of());
+
+        int sent = service.notifyDeviceOffline("CAB-001", "连续 2 分钟未收到 WS 心跳");
+
+        assertEquals(0, sent);
+        verify(opsAlertDispatcher).send(eq("DEVICE_OFFLINE"), anyString(), anyString(), anyMap());
+        verify(bucket).setIfAbsent(eq("1"), eq(Duration.ofDays(30)));
+    }
+
+    @Test
     void notifyDeviceOffline_sendsOpsAndMerchantSubscribe() {
         when(bucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        when(systemConfigService.getInt(
+                SystemConfigService.MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES, 30)).thenReturn(30);
         MerchantSubscribePref pref = new MerchantSubscribePref(900L, "DEVICE_OFFLINE");
         when(subscribePrefRepository.findByAlertTypeAndEnabledTrue("DEVICE_OFFLINE"))
                 .thenReturn(List.of(pref));
@@ -110,6 +128,8 @@ class MerchantDeviceIncidentNotifyServiceTest {
     @Test
     void notifySalesLocked_skipsUserWithoutDeviceScope() {
         when(bucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        when(systemConfigService.getInt(
+                SystemConfigService.MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES, 30)).thenReturn(30);
         MerchantSubscribePref pref = new MerchantSubscribePref(901L, "SALES_LOCKED");
         when(subscribePrefRepository.findByAlertTypeAndEnabledTrue("SALES_LOCKED"))
                 .thenReturn(List.of(pref));
@@ -122,5 +142,18 @@ class MerchantDeviceIncidentNotifyServiceTest {
         assertEquals(0, sent);
         verify(opsAlertDispatcher).send(eq("SALES_LOCKED"), anyString(), anyString(), anyMap());
         verify(weChatMiniAppClient, never()).sendSubscribeMessage(anyString(), anyString(), anyString(), anyMap(), any());
+    }
+
+    @Test
+    void clearIncidentAlert_deletesMarker() {
+        service.clearIncidentAlert("CAB-001", MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
+        verify(bucket).delete();
+    }
+
+    @Test
+    void clearIncidentAlert_blankInput_noOp() {
+        service.clearIncidentAlert("   ", MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
+        service.clearIncidentAlert("CAB-001", null);
+        verify(redissonClient, never()).getBucket(anyString(), eq(StringCodec.INSTANCE));
     }
 }

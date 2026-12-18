@@ -170,6 +170,72 @@ class DevicePresenceServiceTest {
                 .resolveOfflineAutoLockFault(anyString(), anyString());
     }
 
+    /** 边沿触发：离线→在线的确切心跳应清除离线「已告警」标记，使下次再离线重新计一次告警。 */
+    @Test
+    void heartbeatRecoveryFromOfflineClearsOfflineIncidentAlert() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-RECOVER");
+        device.setOnlineStatus("OFFLINE");
+        when(devices.findByIdForUpdate("CAB-RECOVER")).thenReturn(Optional.of(device));
+        when(devices.save(any(DeviceInfo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, mock(DeviceTemperatureReadingMapper.class), metrics, exceptions,
+                mock(SystemConfigService.class), mock(AdminAuditService.class), lockService(), null, null, incident);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.heartbeat("CAB-RECOVER", "0.9.0", null, null);
+
+        verify(incident).clearIncidentAlert("CAB-RECOVER", MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
+    }
+
+    /** 已在线的常规心跳不是「恢复」边沿，不应清除标记（避免每轮心跳都打 Redis）。 */
+    @Test
+    void heartbeatWhileAlreadyOnlineDoesNotClearIncidentAlert() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-ALREADY");
+        device.setOnlineStatus("ONLINE");
+        device.setOnlineSince(Instant.now().minusSeconds(600));
+        when(devices.findByIdForUpdate("CAB-ALREADY")).thenReturn(Optional.of(device));
+        when(devices.save(any(DeviceInfo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, mock(DeviceTemperatureReadingMapper.class), metrics, exceptions,
+                mock(SystemConfigService.class), mock(AdminAuditService.class), lockService(), null, null, incident);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.heartbeat("CAB-ALREADY", "0.9.0", null, null);
+
+        verify(incident, never()).clearIncidentAlert(anyString(), anyString());
+    }
+
+    /** WS 上线（将邑柜无 MQTT 心跳的主恢复路径）同样清除离线「已告警」标记。 */
+    @Test
+    void wsOnlineClearsOfflineIncidentAlert() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        MerchantDeviceIncidentNotifyService incident = mock(MerchantDeviceIncidentNotifyService.class);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-WS-ON");
+        device.setOnlineStatus("OFFLINE");
+        when(devices.findByIdForUpdate("CAB-WS-ON")).thenReturn(Optional.of(device));
+        when(devices.save(any(DeviceInfo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, mock(DeviceTemperatureReadingMapper.class), mock(CabinetMetrics.class), exceptions,
+                mock(SystemConfigService.class), mock(AdminAuditService.class), lockService(), null, null, incident);
+        service.setWsPresence("CAB-WS-ON", true);
+
+        verify(exceptions).resolveSystem("DEVICE_OFFLINE", "CAB-WS-ON", "设备已上线，自动结案");
+        verify(incident).clearIncidentAlert("CAB-WS-ON", MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
+    }
+
     @Test
     void heartbeatBindsImeiWhenEmpty() {
         DeviceInfoMapper devices = mock(DeviceInfoMapper.class);

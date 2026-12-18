@@ -121,6 +121,10 @@ public class DevicePresenceService {
         device.markHeartbeatReceived();
         deviceRepository.save(device);
         opsExceptionService.resolveSystem("DEVICE_OFFLINE", deviceId, "设备心跳恢复，已自动上线");
+        // 边沿触发：离线→在线的确切时刻清除「已告警」标记，使下次再离线重新计一次告警（恢复静默）。
+        if (!wasOnline) {
+            safeClearIncidentAlert(deviceId, MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
+        }
         // 已在线且未锁机时关闭滞后的「离线超时自动停售」待办（人工已解锁或从未锁机）
         if (!device.salesLockedEnabled()) {
             opsExceptionService.resolveOfflineAutoLockFault(deviceId,
@@ -195,6 +199,8 @@ public class DevicePresenceService {
                 // 将邑柜不产生 MQTT 心跳，此前 10-22 的 DEVICE_OFFLINE 异常因「心跳恢复
                 // 才结案」永远挂着——柜子明明在线，待办里仍说离线（用户实测）。
                 opsExceptionService.resolveSystem("DEVICE_OFFLINE", deviceId, "设备已上线，自动结案");
+                // 边沿触发：WS 上线同样清除离线「已告警」标记，下次再离线重新计一次告警。
+                safeClearIncidentAlert(deviceId, MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
             }
         });
     }
@@ -399,6 +405,18 @@ public class DevicePresenceService {
             action.run();
         } catch (Exception ex) {
             log.warn("device incident notify failed", ex);
+        }
+    }
+
+    /** 恢复时清除事件「已告警」标记（失败只记日志，不抛）。incidentNotifyService 为 null 时静默跳过。 */
+    private void safeClearIncidentAlert(String deviceId, String alertType) {
+        if (incidentNotifyService == null) {
+            return;
+        }
+        try {
+            incidentNotifyService.clearIncidentAlert(deviceId, alertType);
+        } catch (Exception ex) {
+            log.warn("device incident clear failed device={} type={}", deviceId, alertType, ex);
         }
     }
 

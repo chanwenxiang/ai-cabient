@@ -28,7 +28,10 @@ import com.aicabinet.trade.wechat.MiniAppTarget;
 
 /**
  * 柜机意外事件即时通知：离线 / 停售。
- * <p>设备级 Redis 冷却防刷；商户侧按订阅偏好 + 柜机权限推送微信订阅消息；运营侧走钉钉/企微 Webhook。</p>
+ * <p>设备级 Redis「已告警」标记做<b>边沿触发</b>：同一柜机同一事件只在事件发生时告警一次，
+ * 持续离线/停售期间巡检每轮重复上报都静默跳过；待设备<b>恢复上线 / 解除停售</b>时由
+ * {@link #clearIncidentAlert} 清除标记，下次再发生才重新计时。商户侧按订阅偏好 + 柜机权限
+ * 推送微信订阅消息；运营侧走钉钉/企微 Webhook。</p>
  */
 @Service
 public class MerchantDeviceIncidentNotifyService {
@@ -41,6 +44,12 @@ public class MerchantDeviceIncidentNotifyService {
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"));
     private static final String COOLDOWN_KEY_PREFIX = "aicabinet:notify:incident:";
+    /**
+     * 「已告警」标记的安全兜底 TTL。正常由恢复上线 / 解锁即时清除（边沿触发，只报一次）；
+     * 此项<b>刻意取足够长</b>而非旧的 30 分钟冷却——否则柜机持续离线超过冷却窗口就会被每 30 分钟刷屏。
+     * 仅当恢复信号缺失（设备被移除、长期不回报）时兜底防止 Redis key 永久残留。
+     */
+    private static final Duration INCIDENT_ALERT_TTL = Duration.ofDays(30);
 
     private final MerchantSubscribePrefMapper subscribePrefRepository;
     private final MerchantNotifyLogMapper notifyLogRepository;
@@ -100,8 +109,8 @@ public class MerchantDeviceIncidentNotifyService {
         }
         String id = deviceId.trim();
         try {
-            if (!tryAcquireDeviceCooldown(type, id)) {
-                log.info("incident notify cooldown skip type={} device={}", type, id);
+            if (!tryAcquireIncidentAlert(type, id)) {
+                log.info("incident notify skipped (already alerted for this incident) type={} device={}", type, id);
                 return 0;
             }
             String body = (detail == null || detail.isBlank()) ? title : detail.trim();
@@ -113,15 +122,33 @@ public class MerchantDeviceIncidentNotifyService {
         }
     }
 
-    private boolean tryAcquireDeviceCooldown(String alertType, String deviceId) {
-        int minutes = systemConfigService.getInt(
-                SystemConfigService.MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES, 30);
-        if (minutes <= 0) {
-            return true;
+    /**
+     * 边沿触发闸门：抢到「本次事件已告警」标记才放行告警，标记存在即说明本次离线/停售已报过、静默跳过。
+     * 标记由设备恢复上线 / 解除停售时 {@link #clearIncidentAlert} 清除（正常路径），并以
+     * {@link #INCIDENT_ALERT_TTL} 兜底防止恢复信号缺失时 key 永久残留。
+     */
+    private boolean tryAcquireIncidentAlert(String alertType, String deviceId) {
+        RBucket<String> bucket = redissonClient.getBucket(incidentAlertKey(alertType, deviceId), StringCodec.INSTANCE);
+        return Boolean.TRUE.equals(bucket.setIfAbsent("1", INCIDENT_ALERT_TTL));
+    }
+
+    /**
+     * 清除某柜机某事件的「已告警」标记，使下一次同类事件重新计一次告警（恢复静默，不发恢复通知）。
+     * <p>调用方在设备恢复上线 / 解除停售的确切时机调用；失败只记日志、不影响主流程。</p>
+     */
+    public void clearIncidentAlert(String deviceId, String alertType) {
+        if (deviceId == null || deviceId.isBlank() || alertType == null || alertType.isBlank()) {
+            return;
         }
-        String key = COOLDOWN_KEY_PREFIX + alertType + ":" + deviceId;
-        RBucket<String> bucket = redissonClient.getBucket(key, StringCodec.INSTANCE);
-        return Boolean.TRUE.equals(bucket.setIfAbsent("1", Duration.ofMinutes(minutes)));
+        try {
+            redissonClient.getBucket(incidentAlertKey(alertType, deviceId.trim()), StringCodec.INSTANCE).delete();
+        } catch (Exception ex) {
+            log.warn("clear incident alert marker failed type={} device={}", alertType, deviceId, ex);
+        }
+    }
+
+    private static String incidentAlertKey(String alertType, String deviceId) {
+        return COOLDOWN_KEY_PREFIX + alertType + ":" + deviceId;
     }
 
     private void dispatchOpsAlert(String type, String title, String deviceId, String detail) {
