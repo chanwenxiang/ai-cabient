@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-18T01:41:40.293Z"
+    "statusUpdatedAt": "2026-12-18T02:17:23.649Z"
   },
   "scenes": [
     {
@@ -896,9 +896,14 @@
       "title": "未配置 `JIANGYI_JWT_SECRET`",
       "section": "D0 接入配置与 fail-closed",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D0-gateway-tests.txt",
+        "output/testing/2026-12-18-W2-D/D0-live-probes.json",
+        "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/DeviceTokenController.java",
+        "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/auth/DeviceTokenServiceTest.java"
+      ],
+      "crossEnd": "配置态：gateway env 具备 JIANGYI_JWT_SECRET（仅核键名，不落值），POST /jiangyi/api/token/openDoorDeviceStatus 对激活设备返回 200 并签发 token。缺密钥 fail-closed：DeviceTokenController constructor 记录 keyConfiguredMarker，issueToken 在调用下游前若 !keyConfiguredMarker 直接抛出 ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,\"token 服务未配置\")（HTTP 503，不会走到 200/500）；DeviceTokenService.issue 对未配置/强度不足（HS256 <32 字节）抛 IllegalStateException；gateway 定向单测 71 项全绿含 DeviceTokenServiceTest.issueFailsClosedWhenSecretMissing / issueFailsClosedWhenSecretTooShort。未对生产做卸载密钥破坏性验证。",
       "issueRef": null,
       "reason": null
     },
@@ -907,9 +912,14 @@
       "title": "配置 tenant/secret/mobile/password",
       "section": "D0 接入配置与 fail-closed",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D0-live-probes.json",
+        "output/testing/2026-12-18-W2-D/D5-baseline.txt",
+        "output/testing/2026-12-18-W2-D/D4-03-product-sync.json",
+        "output/testing/2026-12-18-W2-D/D4-02-model-push.json"
+      ],
+      "crossEnd": "配置态：gateway 容器 env 键含 JIANGYI_TENANT_ID / JIANGYI_SECRET / JIANGYI_API_BASE_URL（仅列键名）；生产 domainConfig 三端点无需 token 均返回 200：getConfigStatusByIdentifier→1、getConfigDomainByIdentifier→https://cabinet.easygovm.com/jiangyi/api、getConfigSocketUrlByIdentifier→wss://cabinet.easygovm.com/websocket/device/，与 D1-02 setDomain 审计一致；tenant/secret 真实出站可用：D4-03 建档 productId=42908 HTTP 200、D4-02 模型下发 HTTP 200 并闭环 CONFIRMED。mobile/password 为旧配置项，当前实现按 tenant/secret 取 token 并已实测。",
       "issueRef": null,
       "reason": null
     },
@@ -918,9 +928,12 @@
       "title": "未配置 `JIANGYI_PUBLIC_BASE_URL`",
       "section": "D0 接入配置与 fail-closed",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D0-gateway-tests.txt",
+        "output/testing/2026-12-18-W2-D/D0-live-probes.json"
+      ],
+      "crossEnd": "生产已配置 JIANGYI_PUBLIC_BASE_URL：实测 domainConfig 三端点 getConfigStatus/Domain/SocketUrlByIdentifier 全部 200，返回 https://cabinet.easygovm.com/jiangyi/api 与 wss://cabinet.easygovm.com/websocket/device/。未配置时预期行为由 gateway 定向单测 DomainConfigControllerTest.allThreeEndpointsGoDarkTogetherWhenBaseMissing 验证：publicBaseUrl 为空时三端点一起 404（一起不启用，不留半可用路由），另有 refusesToPinAnUnparseableBase 防坏配置；未对生产做破坏性卸载配置验证。",
       "issueRef": null,
       "reason": null
     },
@@ -929,9 +942,14 @@
       "title": "OSS/STS 配置",
       "section": "D0 接入配置与 fail-closed",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D0-live-probes.json",
+        "output/testing/2026-12-18-W2-D/D0-gateway-tests.txt",
+        "output/testing/2026-12-17-W2-D/D7-internal-probe.txt",
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json"
+      ],
+      "crossEnd": "OSS/STS 已配置：gateway env 含 JIANGYI_OSS_ACCESS_KEY_ID / SECRET / BUCKET / REGION / ROLE_ARN / DIR_NAME / SESSION_SECONDS；生产实测设备 token 调用 /jiangyi/api/aliYunOss/getTempToken 与 getTempUploadToken 均 200，返回 accessKeyId/accessKeySecret/securityToken/expiration/endpoint/bucketName/dirName（仅核字段存在，不落凭证值），expiration=2026-12-18T02:24:32Z，dirName=jiangyi-video/EG858564255060/。视频上传链路已有 D7-01 实证（jiangyi_order_video 15 行，video_urls 为 jiangyi-video/EG858564255060//*.mp4）及 D7-07 越权/恶意 bucket/dirName fail-closed 实测；缺配置时由 OssStsServiceTest.notConfiguredFailsClosed / uploadTokenFailsClosedOnInvalidDeviceId / presignFailsClosedWhenNotConfiguredOrKeyOutOfScope 覆盖（16 项通过，明确拒绝不发半可用凭证）。",
       "issueRef": null,
       "reason": null
     },
@@ -1196,11 +1214,16 @@
       "title": "`jiangyi-capture` 页发起采集",
       "section": "D5 采集 / 训练 / 识别映射",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D5-01-policy.txt",
+        "output/testing/2026-12-18-W2-D/D5-01-capture.json",
+        "output/testing/2026-12-18-W2-D/D5-01-need-phone.json",
+        "output/testing/2026-12-18-W2-D/D0-D5-final-state.txt"
+      ],
+      "crossEnd": "页面/接口可测部分已实测：GET /api/v2/merchant/skus/jiangyi-capture/policy→200 shotCount=8/shotHints=8；临时为 SKU100012 建档（productId=42909）后 GET /skus/jiangyi-capture/6928804014570/state 两次均 200 返回 READY/RESTOCK，后台 lookup 亦 READY；测试后已删除厂商商品并清理 active 挂接（link7 RETIRED，剩余 active link 仅 4）。但当前测试 SKU 建档即 READY，未进入 NEED_PHONE/REJECTED 需采集状态；尝试主图不可达 URL 触发 NEED_PHONE 被厂商 409 拒绝（\"第三方主图暂不可用或转存失败，请重试或拍照上传\"）。缺少将邑侧 NEED_PHONE/REJECTED 商品样本，未能实际验证「首次查询建立采集任务 + 设备可采（8 张）」。",
       "issueRef": null,
-      "reason": null
+      "reason": "缺少将邑侧 NEED_PHONE/REJECTED 商品样本：现有测试 SKU 建档即 READY，无法在页面发起手机采集并验证厂商首次查询建立采集任务；政策/状态接口与清理链已通过。"
     },
     {
       "id": "D5-02",
@@ -1222,9 +1245,16 @@
       "title": "识别映射预生成/核对/激活",
       "section": "D5 采集 / 训练 / 识别映射",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D5-03-plan.txt",
+        "output/testing/2026-12-18-W2-D/D5-03-status.txt",
+        "output/testing/2026-12-18-W2-D/D5-03-activation.json",
+        "output/testing/2026-12-18-W2-D/D5-03-class-decode.txt",
+        "output/testing/2026-12-18-W2-D/D5-sku-mapping-check.txt",
+        "output/testing/2026-12-18-W2-D/D0-D5-final-state.txt"
+      ],
+      "crossEnd": "预生成/核对：GET mapping-rebuild 只读计划 200：classesVersion=deviceClassesVersion=39f575653e84、verified=true、versionMismatch=false、rowCount=69、counts={kept:69,moved:0,created:0,orphaned:0,conflicts:0}（69 行全部 KEEP）；GET class-decode 200：classesLines=69、vendorRows=67、vendorMatchedRows=67、rows=69，唯一 ACTIVE 映射 classId=29 text=kkkl_xb_qsnmw_pttz_330ml→SKU100009「雪碧柠檬味汽水 330ml」（DB join 核对一致），其余 68 行 DISABLED 且 mappedSkuId 全 null。激活：POST class-mappings/29/status {active:false}→data=1，再 {active:true}→data=1，mapping-status 始终 verified=true/verifiedVersion=39f575653e84；POST class-mappings/activate {modelName}=200 code0 返回 0（仅 1 条已 ACTIVE，幂等）；终态 DB 核对 ACTIVE=1(29→100009)、DISABLED=68，未影响主链路。",
       "issueRef": null,
       "reason": null
     },
@@ -1233,9 +1263,14 @@
       "title": "未命中 classId",
       "section": "D5 采集 / 训练 / 识别映射",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D0-gateway-tests.txt",
+        "output/testing/2026-12-18-W2-D/D5-03-class-decode.txt",
+        "output/testing/2026-12-18-W2-D/D5-baseline.txt",
+        "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/normalize/RecognitionNormalizerTest.java"
+      ],
+      "crossEnd": "网关定向单测 71 项全绿，其中 RecognitionNormalizerTest 15 项覆盖未命中 fail-closed：anyMissFailsClosedWholeOrder（任一 form classId 解析不到整单返回 empty）、disabledMappingCountsAsMiss（DISABLED 等同未命中）、thirdPidMissFallsBackToClassMapping；测试日志可见 jiangyi class mapping MISS deviceId=D1 classId=99 — fail-closed。调用链：DeviceReportController 注释与代码（第 254、301-304 行）明确 forms 归一化为空/未命中时走 recognize-timeout 转 DISPUTED，不猜测商品；live 核对 class-decode：classId=68 mappingStatus=DISABLED、mappedSkuId=null，68/69 为未命中态（唯一 ACTIVE 29→SKU100009）。为避免伪造购物会话/订单，未在生产新建未命中识别订单，仅以单测+调用链+生产映射数据核对闭环。",
       "issueRef": null,
       "reason": null
     },
@@ -1244,11 +1279,16 @@
       "title": "真实采集链（JiangyiRestockClient）",
       "section": "D5 采集 / 训练 / 识别映射",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D5-05-safe-live.json",
+        "output/testing/2026-12-18-W2-D/D5-trade-tests.txt",
+        "output/testing/2026-12-18-W2-D/D5-03-class-decode.txt",
+        "output/testing/2026-12-18-W2-D/D5-baseline.txt"
+      ],
+      "crossEnd": "已实测只读/安全端点：GET admin /devices/EG.../jiangyi/vendor-shelf→200（测试设备1/CQYB10720/5 层，雪碧 stock=4，覆盖 /restock/shelf）；GET cabinet-capture→200 []（覆盖 /cabinetCapture/list）；GET restock/preview→200（含 SKU100009 行、skipped 100012）；POST /jiangyi/products/state/refresh [6928804014570,6954767430386]→200 返回 1（批量 /product/status 非 lookup）；/product/lookup 与 product/create 已在 D4-03 实测（productId=42908）；/phoneCapture/policy 已实测 200 shotCount=8。trade 定向单测 66 项全绿（JiangyiRestockClientTest 覆盖 uploadImage multipart、restock submit 元转分、progress 解析、batchStatus 走 status 端点、401 刷新重试；JiangyiPhoneCaptureServiceTest 6 项；JiangyiCabinetCaptureServiceTest；JiangyiModelSyncServiceTest 45 项）。未 live 的写/物理端点：/phoneCapture/submit（需真实 8 张现场实拍照片并提交厂商审核）、/image/upload（会写厂商 OSS/媒体目录）、/cabinetCapture/start|status|finish|cancel（start 会由厂商云自动开锁录制，物理开门）、/restock/submit（写货道并触发货道/采集同步）、/restock/progress（缺真实 historyNo）。",
       "issueRef": null,
-      "reason": null
+      "reason": "真实采集链中物理/写入端点未执行：cabinetCapture/start|finish 需厂商云自动开锁录制（物理开门）、restock/submit 会写货道、phoneCapture/submit 需真实现场 8 张照片、image/upload 会写厂商存储、progress 缺真实 historyNo；安全/只读与单测部分已通过。"
     },
     {
       "id": "D6-01",
