@@ -381,22 +381,30 @@ public class SkuJiangyiLinkService {
      * 旧的 /merchant/product/create（V1.13 §4.1.5）已停用；§7.6 回 state/nextAction，顺手落快照。
      * color 枚举 0-10 / category ∈ bottle|box|bag|bowl|egg 由服务层缺省兜底（color=0 其他）。
      *
-     * <p>mainImg 将邑侧必填（采集文档 §4.1.5 商品主图 M）：请求未带时回退我方 SKU
-     * 的商品主图（imageUrl）；两边都没有则 409 提示先登记图片——此前弹窗恒发空串，
-     * 把「主图缺失」拖到将邑 500 才暴露，运营无从下手。</p>
+     * <p>现行 V16（2026-10-24）§7.6：mainImg 是<b>可选</b>字段（O），不传由将邑按条码从标准商品库
+     * 自动带出名称/品牌/规格/主图；设备已改为商品特征识别，不再依赖旧 69 类模型。因此这里不再
+     * 强制主图、也不再回退我方 SKU 主图（避免把网图/占位图当商品主图传过去）。建档后厂商返回
+     * READY（已有识别资料，免采集）或 NEED_PHONE（走 §7.7–7.9 手机采集）。</p>
+     *
+     * <p>同一 SKU 只允许一条生效挂接：已有非 RETIRED 挂接时直接 409，要求先解挂再建档——避免像
+     * 2026-12-18 实测那样「先挂标准库条目、再建档」叠出两条生效挂接。</p>
      */
     public JiangyiSkuJiangyiLink createInJiangyi(Long operatorId, String skuId, ProductCreateSpec spec) {
-        SkuCatalog sku = requireSku(skuId);
-        String mainImg = absoluteImageUrl(spec.mainImg() != null && !spec.mainImg().isBlank()
-                ? spec.mainImg()
-                : sku.getImageUrl());
-        if (mainImg.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "将邑要求商品主图：请先在商品管理登记该商品的图片，再新增到将邑商品库");
-        }
+        requireSku(skuId);
         if (spec.barCode() == null || spec.barCode().isBlank()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "条码为必填（§7.6）");
         }
+        List<JiangyiSkuJiangyiLink> active = linkMapper.listBySku(skuId);
+        if (!active.isEmpty()) {
+            JiangyiSkuJiangyiLink current = active.get(0);
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该 SKU 已有生效挂接（商品 " + current.getJiangyiProductId()
+                            + "），请先解挂再新建档，避免重复挂接");
+        }
+        // 主图可选：空白 = 不传该字段（将邑按条码自动带出标准库资料），不回退我方 SKU 图
+        String mainImg = spec.mainImg() == null || spec.mainImg().isBlank()
+                ? null
+                : absoluteImageUrl(spec.mainImg());
         long salePriceCents;
         Long purchasePriceCents = null;
         try {
@@ -417,19 +425,31 @@ public class SkuJiangyiLinkService {
         }
         long productId = state.productId();
         Instant now = Instant.now();
-        JiangyiSkuJiangyiLink link = new JiangyiSkuJiangyiLink();
+        // 7.6 按条码幂等：同条码此前解挂/删除留下的 RETIRED 行会占着 jiangyi_product_id 唯一键，
+        // 命中它就复活而不是 insert（同 bind 的 RETIRED 复活语义）；若已被别的 SKU 生效挂接则 409。
+        JiangyiSkuJiangyiLink existing = linkMapper.byProduct(String.valueOf(productId)).orElse(null);
+        if (existing != null && !"RETIRED".equals(existing.getSyncStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "将邑返回的商品 " + productId + " 已挂接到其他 SKU（" + existing.getSkuId()
+                            + "），请先核对/解挂后再建档");
+        }
+        JiangyiSkuJiangyiLink link = existing != null ? existing : new JiangyiSkuJiangyiLink();
         link.setSkuId(skuId);
         link.setJiangyiProductId(String.valueOf(productId));
         link.setJiangyiName(spec.name());
         link.setBarCode(spec.barCode());
         link.setSyncStatus("CREATED");
         link.setSyncedAt(now);
-        link.setCreatedAt(now);
         link.setUpdatedAt(now);
         link.setJiangyiState(state.state() == null ? null : state.state().name());
         link.setNextAction(state.nextAction());
         link.setStateCheckedAt(now);
-        linkMapper.insert(link);
+        if (link.getId() == null) {
+            link.setCreatedAt(now);
+            linkMapper.insert(link);
+        } else {
+            linkMapper.updateById(link);
+        }
         log.info("jiangyi sku link created-in-jiangyi skuId={} productId={}", skuId, productId);
         auditService.appendLog(operatorId, "JIANGYI_SKU_LINK_CREATE", "JIANGYI_SKU_LINK",
                 link.getId() == null ? skuId : String.valueOf(link.getId()),

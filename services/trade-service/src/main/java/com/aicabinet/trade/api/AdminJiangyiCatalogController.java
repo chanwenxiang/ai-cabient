@@ -127,7 +127,7 @@ public class AdminJiangyiCatalogController {
     public record BindResult(JiangyiSkuJiangyiLink link,
                              JiangyiMappingAutoBindService.Result autoBind) {}
 
-    /** 我方商品新增到将邑商品库（§4.1.5；成功才落挂接，无半挂态）。 */
+    /** 我方商品新增到将邑商品库（§7.6；成功才落挂接，无半挂态）。 */
     @RequiresPermissions("ops:sku:edit")
     @PostMapping("/skus/{skuId}/jiangyi-link/create")
     public ApiResponse<BindResult> create(HttpServletRequest request,
@@ -277,7 +277,7 @@ public class AdminJiangyiCatalogController {
                          @NotBlank(message = "品牌名称不能为空") String brandName,
                          @NotBlank(message = "进货价不能为空") String purchasePrice,
                          @NotBlank(message = "零售价不能为空") String salePrice,
-                         // 将邑侧必填，但允许请求留空：服务层回退 SKU 主图后再校验（空串不再是恒 400）
+                         // §7.6 mainImg 可选（O）：留空不传，由将邑按条码从标准库自动带出
                          String mainImg,
                          Integer color,
                          @NotBlank(message = "包装类型不能为空") String category,

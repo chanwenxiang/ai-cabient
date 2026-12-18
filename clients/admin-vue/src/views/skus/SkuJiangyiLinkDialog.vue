@@ -27,6 +27,10 @@ interface JiangyiLink {
   barCode: string | null;
   syncStatus: 'BOUND' | 'CREATED' | 'RETIRED';
   syncedAt: string | null;
+  /** §7.2 将邑商品状态：READY / NEED_PHONE / REJECTED / REVIEWING / CABINET_PENDING / CABINET_REVIEWING */
+  jiangyiState?: string | null;
+  nextAction?: string | null;
+  rejectCause?: string | null;
 }
 
 interface StdSkuView {
@@ -42,10 +46,8 @@ interface StdSkuView {
   barCodeSource: string | null;
   matchLevel: 'EXACT_BARCODE' | 'SAME_SPEC' | 'UNVERIFIED' | 'RELATED' | 'SUSPECT' | 'UNKNOWN';
   mismatchReasons: string[];
-  /** 识别类目名（柜机模型 classes.txt 行原文）。空 = 没训练进模型，挂了也识别不到。 */
+  /** 识别名（厂商侧识别资料名；现行特征识别流程不再依赖旧柜机模型类目）。 */
   textName: string | null;
-  /** 该识别名是否落在当前已绑定柜机的模型类目里（后端同判据）；旧 jar 无此字段时为 null。 */
-  inDeviceModel?: boolean | null;
 }
 
 interface StdSkuSearchResult {
@@ -54,28 +56,8 @@ interface StdSkuSearchResult {
   hidden: number;
 }
 
-/** 挂接成功后各柜机映射的自动补齐结果（后端 BindResult.autoBind）。 */
-interface AutoBindNote {
-  deviceId: string;
-  status: 'BOUND' | 'ALREADY' | 'SKIPPED';
-  classId: number | null;
-  reason: string;
-  /** 该柜是否已过 V400 复核。false = 映射行挂上也不能结算，须去识别映射页确认。 */
-  mappingVerified?: boolean;
-}
-
-interface AutoBindResult {
-  textName: string | null;
-  bound: number;
-  already: number;
-  pendingManual: number;
-  message: string;
-  notes: AutoBindNote[];
-}
-
 interface BindResponse {
-  link?: unknown;
-  autoBind?: AutoBindResult;
+  link?: JiangyiLink;
 }
 
 /** 将邑待采集条目（§4.3.2）：已新增进将邑、还没采集学习过，商品库搜索搜不到它们 */
@@ -121,24 +103,6 @@ const deletingVendor = ref<number | null>(null);
 /** V1.13 §4.1.7 同步主图中 */
 const syncingImage = ref<number | null>(null);
 
-// 挂接即生效（2026-11-20）：挂接成功后后端会按识别名把各柜机的「识别编号→SKU」映射补齐，
-// 这里回显结果——运营不必再去「识别映射」页逐行挂 SKU，但要能看到哪些柜机没自动挂上。
-const autoBind = ref<AutoBindResult | null>(null);
-
-const autoBindTagMeta: Record<AutoBindNote['status'], { label: string; type: TagType }> = {
-  BOUND: { label: '已挂上', type: 'success' },
-  ALREADY: { label: '原本已生效', type: 'info' },
-  SKIPPED: { label: '需人工处理', type: 'warning' }
-};
-
-/**
- * 解析挂接响应：新后端回 { link, autoBind }，旧 jar 直接回挂接行（过渡期后端未重建）。
- * 旧结构没有 autoBind 时清空提示，不误报「已同步」。
- */
-function applyBindResponse(response: BindResponse | null | undefined) {
-  autoBind.value = response?.autoBind ?? null;
-}
-
 // 挂接前并排核对（我方 SKU vs 将邑商品）；无条码一致时不勾选不允许提交
 const confirmItem = ref<StdSkuView | null>(null);
 const confirmVisible = ref(false);
@@ -171,7 +135,6 @@ function emptyCreateForm() {
     brandName: '',
     purchasePrice: '',
     salePrice: '',
-    mainImg: '',
     color: undefined as number | undefined,
     category: '',
     catId: undefined as number | undefined
@@ -179,6 +142,33 @@ function emptyCreateForm() {
 }
 const createForm = ref(emptyCreateForm());
 const creating = ref(false);
+
+/** 当前生效挂接（非 RETIRED）；同一 SKU 只允许一条，存在时隐藏新建档区。 */
+const activeLinks = computed(() => links.value.filter((link) => link.syncStatus !== 'RETIRED'));
+const hasActiveLink = computed(() => activeLinks.value.length > 0);
+
+/**
+ * 现行 V16（2026-10-24）第七章：设备按商品特征识别，识别参数由将邑云端根据补货同步（§7.11）
+ * 自动生成并下发（§7.12），不再依赖旧 69 类模型。按厂商状态给运营下一步指引。
+ */
+function stateNextStep(state: string | null | undefined): string {
+  switch (state) {
+    case 'READY':
+      return '将邑已有识别资料（免采集）：到设备详情「同步上架到将邑」（§7.11）提交该层货道，等识别参数下发完成（§7.12）即可识别';
+    case 'NEED_PHONE':
+      return '需要手机采集：到商户小程序按拍摄提示拍 8 张实物照并提交审核（§7.7–7.9）';
+    case 'REJECTED':
+      return '手机图被驳回：到商户小程序按驳回原因重拍提交（§7.7–7.9）';
+    case 'REVIEWING':
+      return '手机图审核中（§7.10 刷新状态），通过后即可补货上架';
+    case 'CABINET_PENDING':
+      return '手机图已通过：到设备详情「同步上架到将邑」（§7.11），再到柜前做柜内采集（§7.14–7.18）';
+    case 'CABINET_REVIEWING':
+      return '柜内图审核中，通过后识别参数自动更新';
+    default:
+      return '到设备详情「同步上架到将邑」（§7.11）同步货道，识别参数由将邑云端自动下发（§7.12）';
+  }
+}
 
 // 将邑分类（CB-023 §4.1.4）：创建时 catId 必填，拉到列表就用下拉替代手填编号
 interface JiangyiCategory {
@@ -250,19 +240,16 @@ function open(row: {
   confirmVisible.value = false;
   confirmedSame.value = false;
   pendingName.value = '';
-  // 上一次挂接的柜机结果不能带到下一个商品
-  autoBind.value = null;
   // 换 SKU 必须整表重置：分类/识别形态沿用上一个商品会写错将邑档案
   createForm.value = emptyCreateForm();
   // 建档表单尽量按我方 SKU 预填，运营只核改不重输（条码/名称另从 skuBarcode/skuName 提交）。
   // 规格/品牌留空时后端分别兜底「标准」「通用」；售价必填且 >0，取我方现价。
+  // 不预填/不要求主图：§7.6 mainImg 可选，留空由将邑按条码自动带出标准库资料。
   createForm.value.specs = row.spec || '';
   createForm.value.brandName = (row.brand || '').trim();
   createForm.value.salePrice = row.priceCents != null ? centsToYuanFixed(row.priceCents) : '';
   createForm.value.purchasePrice =
     row.purchaseCostCents != null ? centsToYuanFixed(row.purchaseCostCents) : '';
-  // 主图默认取我方商品图（将邑侧必填；后端也会按 SKU 主图兜底，这里预填可核对/可改）
-  createForm.value.mainImg = row.imageUrl || '';
   visible.value = true;
   void load();
   void loadCategories();
@@ -345,9 +332,7 @@ async function search() {
       matchLevel: item.matchLevel ?? 'UNKNOWN',
       mismatchReasons: item.mismatchReasons ?? [],
       // 旧 jar 不带该字段；没有就按「无识别名」显示，不要伪造成有
-      textName: item.textName ?? null,
-      // 旧 jar 不判定模型归属 -> 保持 null（不显示标签），不能伪造成「不在模型」
-      inDeviceModel: typeof item.inDeviceModel === 'boolean' ? item.inDeviceModel : null
+      textName: item.textName ?? null
     }));
     scored.value = !Array.isArray(response);
     searchTotal.value = Array.isArray(response)
@@ -389,17 +374,13 @@ async function confirmBind() {
         barCode: item.barCode || undefined
       }
     );
-    applyBindResponse(response);
-    const synced = autoBind.value;
-    // 🔴 一行都没挂上时不能说「已挂接」就完事：那是「挂接关系已存、柜机侧一行没动」，
-    // 运营会以为识别结算已通。分级提示把后端给的原因原样带出来。
-    if (synced && (synced.bound > 0 || synced.already > 0)) {
-      ElMessage.success(`已挂接；${synced.message}`);
-    } else if (synced && synced.message) {
-      ElMessage.warning(`挂接已保存，但柜机映射未同步：${synced.message}`);
-    } else {
-      ElMessage.success('已挂接');
-    }
+    const state = response?.link?.jiangyiState;
+    ElMessage.success({
+      message: state
+        ? `已挂接。${stateNextStep(state)}`
+        : '已挂接；下一步到设备详情「同步上架到将邑」（§7.11），等识别参数下发完成（§7.12）即可识别',
+      duration: 8000
+    });
     confirmVisible.value = false;
     emit('changed');
     await Promise.all([load(), search()]);
@@ -440,21 +421,16 @@ async function createInJiangyi() {
         brandName: createForm.value.brandName.trim() || '通用',
         purchasePrice: createForm.value.purchasePrice.trim() || '0',
         salePrice: createForm.value.salePrice.trim() || '0',
-        mainImg: createForm.value.mainImg.trim() || '',
         color: createForm.value.color,
         category: createForm.value.category,
         barCode: skuBarcode.value.trim() || undefined
       }
     );
-    applyBindResponse(response);
-    const synced = autoBind.value;
-    if (synced && (synced.bound > 0 || synced.already > 0)) {
-      ElMessage.success(`已在将邑新建商品并挂接；${synced.message}`);
-    } else if (synced && synced.message) {
-      ElMessage.warning(`已在将邑新建商品并挂接，但柜机映射未同步：${synced.message}`);
-    } else {
-      ElMessage.success('已在将邑新建商品并挂接');
-    }
+    const state = response?.link?.jiangyiState;
+    ElMessage.success({
+      message: `已在将邑建档并挂接。${stateNextStep(state)}`,
+      duration: 8000
+    });
     emit('changed'); // R5-A2：该路径同样产生挂接关系，父页状态列必须刷新
     await load();
   } catch (e) {
@@ -560,54 +536,6 @@ defineExpose({ open });
     class="dialog-wide"
   >
     <div v-loading="loading">
-      <div v-if="autoBind" class="jy-auto-bind">
-        <div class="jy-auto-bind-head">
-          <span class="jy-auto-bind-title">柜机识别挂接</span>
-          <span
-            class="jy-auto-bind-summary"
-            :class="{ 'jy-auto-bind-summary--warn': !autoBind.bound }"
-          >
-            {{ autoBind.message }}
-          </span>
-        </div>
-        <div v-if="autoBind.textName" class="jy-auto-bind-hint">
-          按识别名
-          <span class="jy-link-mono">{{ autoBind.textName }}</span>
-          在各柜机当前模型里对位，对位成功即挂好该编号（结算仍以「识别映射 → 复核」通过为前提）。
-        </div>
-        <div v-else class="jy-auto-bind-hint">
-          没有识别名可对位，柜机侧这一次一行都没动：挂接关系已保存，但柜机的补货表里仍不会有这个编号。
-        </div>
-        <div class="jy-auto-bind-hint">
-          请先确认该 SKU 已上架在售：未上架的商品不会进柜机补货表（设备拿不到编号），但 classId
-          兜底仍可能按 SKU 价结算——运营口径是「先上架，再挂接」。
-        </div>
-        <div
-          v-for="note in autoBind.notes"
-          :key="`${note.deviceId}-${note.classId ?? 'x'}`"
-          class="jy-auto-bind-row"
-        >
-          <span class="jy-link-mono">{{ note.deviceId }}</span>
-          <el-tag size="small" :type="autoBindTagMeta[note.status].type">
-            {{ autoBindTagMeta[note.status].label }}
-          </el-tag>
-          <el-tag
-            v-if="
-              (note.status === 'BOUND' || note.status === 'ALREADY') &&
-              note.mappingVerified === false
-            "
-            size="small"
-            type="danger"
-          >
-            待复核
-          </el-tag>
-          <span v-if="note.classId !== null" class="jy-auto-bind-class"
-            >识别编号 {{ note.classId }}</span
-          >
-          <span class="jy-auto-bind-reason">{{ note.reason }}</span>
-        </div>
-      </div>
-
       <div class="jy-link-section">
         <div class="jy-link-label">当前挂接</div>
         <div v-if="links.length === 0" class="jy-link-empty">未挂接任何将邑商品</div>
@@ -623,6 +551,11 @@ defineExpose({ open });
             <div class="jy-link-card-sub">
               识别名称：{{ link.jiangyiTextName || '未回填' }}
               <template v-if="link.barCode">｜条码：{{ link.barCode }}</template>
+            </div>
+            <div v-if="link.syncStatus !== 'RETIRED' && link.jiangyiState" class="jy-link-card-sub">
+              将邑状态：<el-tag size="small" type="info">{{ link.jiangyiState }}</el-tag>
+              {{ stateNextStep(link.jiangyiState) }}
+              <template v-if="link.rejectCause">｜驳回原因：{{ link.rejectCause }}</template>
             </div>
           </div>
           <div v-if="link.syncStatus !== 'RETIRED'" class="jy-link-card-actions">
@@ -655,10 +588,10 @@ defineExpose({ open });
       </div>
 
       <div class="jy-link-section">
-        <div class="jy-link-label">将邑待采集（已新增进将邑、还没采集学习）</div>
+        <div class="jy-link-label">将邑待采集（已新增进将邑、还没采集完成）</div>
         <div class="jy-link-hint">
-          这批条目在下面的商品库搜索里搜不到——「搜不到」不等于「将邑库里没有」。采集拍照由柜机自身摄像头完成，
-          采集向导尚未接入后台，当前仍需在将邑侧操作后回来刷新这里。
+          这批条目在下面的商品库搜索里搜不到——「搜不到」不等于「将邑库里没有」。手机图采集请到商户小程序按拍摄提示拍
+          8 张实物照提交（§7.7–7.9），审核通过后即可补货上架（§7.11）。
         </div>
         <div class="jy-link-row">
           <el-input
@@ -697,7 +630,8 @@ defineExpose({ open });
       <div class="jy-link-section">
         <div class="jy-link-label">搜索将邑商品库挂接</div>
         <div class="jy-link-hint">
-          「在模型里」只表示该识别名已训练进当前柜机模型、挂接能生效，不代表同款——请始终以条码/实物包装为准先判断同款，再看它是否在模型里。
+          请以条码/实物包装为准判断同款后再挂接。现行 V16
+          为商品特征识别：挂接后到设备详情「同步上架到将邑」（§7.11）同步该层货道，厂商云端会自动生成并下发识别参数（§7.12），无需等待旧柜机模型重训。
         </div>
         <div class="jy-link-row">
           <el-input
@@ -769,28 +703,8 @@ defineExpose({ open });
             <div class="jy-link-card-line">{{ item.name }}</div>
             <div class="jy-link-card-sub">
               条码：{{ item.barCode || '—' }}｜规格：{{ item.specs || '—' }}｜识别名：
-              <template v-if="item.textName">
-                <span class="jy-link-mono">{{ item.textName }}</span>
-                <el-tag
-                  v-if="item.inDeviceModel === true"
-                  size="small"
-                  type="success"
-                  class="jy-model-tag"
-                  title="该识别名在已绑定柜机的当前模型里，挂接可自动生效"
-                >
-                  在模型里
-                </el-tag>
-                <el-tag
-                  v-else-if="item.inDeviceModel === false"
-                  size="small"
-                  type="danger"
-                  class="jy-model-tag"
-                  title="该识别名不在已绑定柜机的当前模型里，挂接后柜机不会生效"
-                >
-                  不在模型
-                </el-tag>
-              </template>
-              <span v-else class="jy-link-card-note-miss">无（未训练进模型，挂了也认不出）</span>
+              <span v-if="item.textName" class="jy-link-mono">{{ item.textName }}</span>
+              <span v-else class="jy-link-card-note-miss">—</span>
             </div>
             <div v-if="item.mismatchReasons.length" class="jy-link-card-warn">
               {{ item.mismatchReasons.join('；') }}
@@ -810,13 +724,21 @@ defineExpose({ open });
         </div>
       </div>
 
-      <div class="jy-link-section">
+      <div v-if="hasActiveLink" class="jy-link-section">
         <div class="jy-link-label">将邑库里搜不到？新建档并挂接</div>
         <div class="jy-link-hint">
-          与上方「搜索将邑商品库挂接」是两条路径：上面是挂接厂商已有商品，这里是先在将邑建档、再自动挂接。
-          同一 SKU
-          已有挂接时请先解挂，避免两条生效挂接。条码、名称、规格、品牌、价格、主图已按我方商品
-          预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
+          该 SKU 已有生效挂接（商品
+          {{
+            activeLinks.map((link) => link.jiangyiProductId).join('、')
+          }}）。要重新建档请先在「当前挂接」解挂，避免同一 SKU 出现两条生效挂接。
+        </div>
+      </div>
+      <div v-else class="jy-link-section">
+        <div class="jy-link-label">将邑库里搜不到？新建档并挂接</div>
+        <div class="jy-link-hint">
+          与上方「搜索将邑商品库挂接」是两条路径：上面是挂接厂商已有商品，这里是先在将邑建档（§7.6）、再自动挂接。
+          条码、名称、规格、品牌、价格已按我方商品预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
+          无需上传主图：不传时由将邑按条码从标准商品库自动带出资料。
         </div>
         <el-form label-width="auto">
           <el-row :gutter="16">
@@ -891,26 +813,6 @@ defineExpose({ open });
                 </div>
               </el-form-item>
             </el-col>
-            <el-col :span="24">
-              <el-form-item label="商品主图">
-                <div class="jy-link-img-row">
-                  <el-input
-                    v-model="createForm.mainImg"
-                    placeholder="默认取我方商品主图，可改为公网可访问的图片地址"
-                    clearable
-                  />
-                  <img
-                    v-if="createForm.mainImg.trim()"
-                    :src="createForm.mainImg.trim()"
-                    class="jy-link-img-preview"
-                    alt="主图预览"
-                  />
-                </div>
-                <div class="jy-link-hint">
-                  将邑要求必填；已预填我方商品主图，留空时后端也会回退我方商品主图
-                </div>
-              </el-form-item>
-            </el-col>
           </el-row>
         </el-form>
         <el-button type="primary" :loading="creating" @click="createInJiangyi"
@@ -962,26 +864,10 @@ defineExpose({ open });
         </div>
         <div class="jy-compare-row">
           识别名：
-          <template v-if="confirmItem.textName">
-            <span class="jy-link-mono">{{ confirmItem.textName }}</span>
-            <el-tag v-if="confirmItem.inDeviceModel === true" size="small" type="success">
-              在模型里
-            </el-tag>
-            <el-tag v-else-if="confirmItem.inDeviceModel === false" size="small" type="danger">
-              不在模型
-            </el-tag>
-          </template>
-          <span v-else class="jy-link-card-note-miss">无（未训练进模型，挂了也认不出）</span>
+          <span v-if="confirmItem.textName" class="jy-link-mono">{{ confirmItem.textName }}</span>
+          <span v-else class="jy-link-card-note-miss">—</span>
         </div>
       </div>
-    </div>
-    <div
-      v-if="confirmItem && confirmItem.textName && confirmItem.inDeviceModel === false"
-      class="jy-link-card-warn jy-link-model-warn"
-    >
-      识别名
-      {{ confirmItem.textName }}
-      不在柜机当前模型里，挂接后柜机映射不会生效——请改挂标「在模型里」的同款条目，或让厂商重新训练模型
     </div>
     <el-alert
       v-if="needsManualConfirm"

@@ -5,6 +5,7 @@ import com.aicabinet.trade.client.JiangyiRestockException;
 import com.aicabinet.trade.client.JiangyiRestockClient;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCreateCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductState;
+import com.aicabinet.trade.dto.JiangyiRestockDtos.State;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCategory;
 import com.aicabinet.trade.domain.JiangyiClassMapping;
 import com.aicabinet.trade.domain.JiangyiDevice;
@@ -224,13 +225,17 @@ class SkuJiangyiLinkServiceTest {
         verify(linkMapper).insert(link);
     }
 
+    /**
+     * 现行 V16（2026-10-24）§7.6：mainImg 是可选字段（O），不传由将邑按条码从标准库带出；
+     * 我方 SKU 主图可能是网图/占位图，不能自动回退当商品主图发送。
+     */
     @Test
-    void createInJiangyi_blankMainImgFallsBackToSkuImage() {
+    void createInJiangyi_blankMainImgIsSentAsNullNotSkuImage() {
         SkuCatalog s = sku("6901234567890");
         s.setImageUrl("http://img/sku-main.png");
         when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(s);
         when(jiangyiRestockClient.create(any())).thenReturn(
-                new ProductState("6901234567890", null, "RESTOCK", 123L, "农夫山泉 550ml", null));
+                new ProductState("6901234567890", State.NEED_PHONE, "PHONE_CAPTURE", 123L, "农夫山泉 550ml", null));
 
         service().createInJiangyi(1L, SKU_ID, new SkuJiangyiLinkService.ProductCreateSpec(
                 "农夫山泉 550ml", "550ml", 238L, "农夫山泉", "1.5", "2.0",
@@ -238,20 +243,36 @@ class SkuJiangyiLinkServiceTest {
 
         ArgumentCaptor<ProductCreateCommand> body = ArgumentCaptor.forClass(ProductCreateCommand.class);
         verify(jiangyiRestockClient).create(body.capture());
-        assertEquals("http://img/sku-main.png", body.getValue().mainImg());
+        assertNull(body.getValue().mainImg(), "主图留空应不传，不能回退我方 SKU 图");
+    }
+
+    @Test
+    void createInJiangyi_noMainImgStillCreatesAndRecordsNeedPhone() {
+        when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(sku("6901234567890"));
+        when(jiangyiRestockClient.create(any())).thenReturn(
+                new ProductState("6901234567890", State.NEED_PHONE, "PHONE_CAPTURE", 456L, "农夫山泉 550ml", null));
+
+        JiangyiSkuJiangyiLink link = service().createInJiangyi(1L, SKU_ID,
+                new SkuJiangyiLinkService.ProductCreateSpec(
+                        "农夫山泉 550ml", "550ml", 238L, "农夫山泉", "1.5", "2.0",
+                        "", null, "bottle", "6901234567890"));
+
+        assertEquals("456", link.getJiangyiProductId());
+        assertEquals("CREATED", link.getSyncStatus());
+        assertEquals("NEED_PHONE", link.getJiangyiState());
+        assertEquals("PHONE_CAPTURE", link.getNextAction());
+        verify(linkMapper).insert(link);
     }
 
     @Test
     void createInJiangyi_relativeMainImgIsSentAsPublicAbsoluteUrl() {
-        SkuCatalog s = sku("6901234567890");
-        s.setImageUrl("/api/v2/media/sku-images/1");
-        when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(s);
+        when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(sku("6901234567890"));
         when(jiangyiRestockClient.create(any())).thenReturn(
-                new ProductState("6901234567890", null, "RESTOCK", 123L, "农夫山泉 550ml", null));
+                new ProductState("6928804010145", State.READY, "RESTOCK", 123L, "雪碧", null));
 
         service().createInJiangyi(1L, SKU_ID, new SkuJiangyiLinkService.ProductCreateSpec(
                 "330ml雪碧柠檬味汽水", "330ml", 4465L, "雪碧", "1.5", "3.0",
-                "", null, "bottle", "6928804010145"));
+                "/api/v2/media/sku-images/1", null, "bottle", "6928804010145"));
 
         ArgumentCaptor<ProductCreateCommand> body = ArgumentCaptor.forClass(ProductCreateCommand.class);
         verify(jiangyiRestockClient).create(body.capture());
@@ -260,17 +281,49 @@ class SkuJiangyiLinkServiceTest {
         assertEquals(0, body.getValue().colorId());
     }
 
+    /** 同一 SKU 已有生效挂接时不允许再建档，避免「先挂 1843 再建 42910」两条生效挂接并存。 */
     @Test
-    void createInJiangyi_noImageAnywhereIs409WithoutCallingJiangyi() {
+    void createInJiangyi_existingActiveLinkIs409WithoutCallingJiangyi() {
         when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(sku("6901234567890"));
+        JiangyiSkuJiangyiLink active = new JiangyiSkuJiangyiLink();
+        active.setId(5L);
+        active.setSkuId(SKU_ID);
+        active.setJiangyiProductId("1843");
+        active.setSyncStatus("BOUND");
+        when(linkMapper.listBySku(SKU_ID)).thenReturn(List.of(active));
 
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service().createInJiangyi(1L, SKU_ID, new SkuJiangyiLinkService.ProductCreateSpec(
                         "农夫山泉 550ml", "550ml", 238L, "农夫山泉", "1.5", "2.0",
                         "", null, "bottle", "6901234567890")));
         assertEquals(409, e.getStatusCode().value());
-        assertTrue(e.getReason().contains("商品主图"));
+        assertTrue(e.getReason().contains("已有生效挂接"));
         verify(jiangyiRestockClient, never()).create(any());
+        verify(linkMapper, never()).insert(any(JiangyiSkuJiangyiLink.class));
+    }
+
+    /** 同条码解挂/删除留下的 RETIRED 行占着 jiangyi_product_id 唯一键：命中应复活而不是 insert。 */
+    @Test
+    void createInJiangyi_retiredRowForSameProductIsRevived() {
+        when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(sku("6901234567890"));
+        when(jiangyiRestockClient.create(any())).thenReturn(
+                new ProductState("6901234567890", State.READY, "RESTOCK", 123L, "农夫山泉 550ml", null));
+        JiangyiSkuJiangyiLink retired = new JiangyiSkuJiangyiLink();
+        retired.setId(9L);
+        retired.setSkuId(SKU_ID);
+        retired.setJiangyiProductId("123");
+        retired.setSyncStatus("RETIRED");
+        when(linkMapper.byProduct("123")).thenReturn(Optional.of(retired));
+
+        JiangyiSkuJiangyiLink link = service().createInJiangyi(1L, SKU_ID,
+                new SkuJiangyiLinkService.ProductCreateSpec(
+                        "农夫山泉 550ml", "550ml", 238L, "农夫山泉", "1.5", "2.0",
+                        "", null, "bottle", "6901234567890"));
+
+        assertEquals(9L, link.getId());
+        assertEquals("CREATED", link.getSyncStatus());
+        assertEquals("READY", link.getJiangyiState());
+        verify(linkMapper).updateById(link);
         verify(linkMapper, never()).insert(any(JiangyiSkuJiangyiLink.class));
     }
 
