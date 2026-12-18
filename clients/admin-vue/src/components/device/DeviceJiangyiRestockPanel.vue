@@ -18,6 +18,7 @@ interface PreviewLine {
 interface Preview {
   lines: PreviewLine[];
   skippedSkus: string[];
+  skippedReasons?: string[];
 }
 interface Progress {
   ready: boolean;
@@ -93,7 +94,7 @@ async function pollProgress() {
     progress.value = next;
     if (progress.value?.ready) {
       stopPoll();
-      ElMessage.success('识别参数已应用（APPLIED），可正常购物');
+      ElMessage.success('识别参数已就绪，可识别售卖');
     }
   } catch {
     /* 轮询失败不弹窗，下一轮重试 */
@@ -164,7 +165,7 @@ onUnmounted(stopPoll);
       show-icon
       class="jy-panel-alert"
       title="一次提交 = 该层最终库存，未列出的商品会被下架"
-      description="清单来自柜内库存 + 挂接条码 + 我方售价；无挂接的 SKU 已跳过。"
+      description="清单来自柜内库存 + 挂接条码 + 我方售价，只放行已就绪（可补货/免采集、审核通过）的商品；无挂接、无条码或状态未就绪的 SKU 已跳过。提交完成后等识别参数自动下发就绪。"
     />
 
     <div class="jy-toolbar">
@@ -224,7 +225,9 @@ onUnmounted(stopPoll);
 
     <div v-if="preview && preview.skippedSkus.length" class="jy-skipped">
       <el-tag type="info" size="small">
-        跳过（无挂接/无条码，请先在「将邑商品」建档挂接）：{{ preview.skippedSkus.join('、') }}
+        跳过（请在商品管理挂接/建档；「将邑商品」页建档后需回商品管理挂接，未就绪需先完成手机采集审核）：{{
+          (preview.skippedReasons?.length ? preview.skippedReasons : preview.skippedSkus).join('、')
+        }}
       </el-tag>
     </div>
 
@@ -245,7 +248,7 @@ onUnmounted(stopPoll);
       <div class="jy-progress-head">
         <span class="jy-progress-label">参数下发进度</span>
         <el-tag size="small" :type="progress.ready ? 'success' : 'warning'">{{
-          progress.ready ? '可购物' : '参数应用中'
+          progress.ready ? '识别参数已就绪，可识别售卖' : '参数下发中'
         }}</el-tag>
         <span class="jy-progress-meta">
           {{ jiangyiStageText(progress.stage) }} · {{ progress.applied }}/{{ progress.total }} 项 ·

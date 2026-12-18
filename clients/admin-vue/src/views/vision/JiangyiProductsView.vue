@@ -167,7 +167,15 @@ async function doCreate() {
     });
     state.value = res;
     queryBarCode.value = createForm.barCode.trim();
-    ElMessage.success('建档成功，状态见右侧');
+    const resState = res.jiangyiState || res.state;
+    const stateText = jiangyiStateText(resState);
+    ElMessage.success({
+      message:
+        resState === 'READY'
+          ? `建档成功（${stateText}）：该商品已有识别资料，可免采集；请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU 后再上架`
+          : `建档成功（${stateText}）：请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交`,
+      duration: 8000
+    });
   } catch (e) {
     ElMessage.error(errorMessage(e, '建档失败'));
   } finally {
@@ -219,7 +227,7 @@ onMounted(async () => {
           <div class="page-card-head__title">
             <span class="title"
               >将邑商品<HelpTip
-                content="建档 → 手机采集（商户小程序）→ 审核 → 补货上架；本页负责建档、查状态、批量刷新与看驳回原因。拍照采集必须在商户小程序「商品采集」完成（现场实物拍摄）；按厂商提示逐张拍、背景统一干净、平视居中。"
+                content="本页负责建档、查状态、批量刷新与看驳回原因。本页建档只建将邑商品，不会建立我方 SKU 挂接：新条码建档后请到「商品管理 → 将邑挂接」把条码挂接到我方 SKU。已有识别资料（可补货/免采集）可直接到设备详情补货上架；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交；手机图审核中等待结果；审核通过（可补货）后到设备详情同步上架。拍照采集须现场实物拍摄，按提示逐张拍、背景统一干净、平视居中。"
                 aria-label="采集与建档口径"
             /></span>
           </div>
@@ -229,6 +237,15 @@ onMounted(async () => {
         </div>
       </div>
     </template>
+
+    <el-alert
+      class="jy-products-alert"
+      type="info"
+      :closable="false"
+      show-icon
+      title="本页建档只建将邑商品，不会建立我方 SKU 挂接"
+      description="新条码建档后请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU。状态指引：可补货（免采集）= 已有识别资料，可直接到设备详情同步上架；待手机采集 / 已驳回 = 到商户小程序「商品采集」页拍照提交；手机图审核中 = 等待将邑审图；审核通过、可补货 = 到设备详情同步上架，柜内采集为可选增强。"
+    />
 
     <el-row :gutter="16" style="margin-top: 16px">
       <el-col :span="12">
@@ -383,6 +400,9 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.6;
+}
+.jy-products-alert {
+  margin-top: var(--space-3);
 }
 .rules-hint {
   color: var(--el-text-color-secondary);

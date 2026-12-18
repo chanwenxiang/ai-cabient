@@ -5,6 +5,7 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { centsToYuanFixed } from '@/utils/display';
+import { jiangyiStateText } from '@aicabinet/shared-uni/format';
 
 // R3-A20：弹窗内挂接/解挂/删除成功后通知父页刷新「将邑挂接」状态列 ——
 // 原先父页只靠列表 items 变化的 watch 拉全量，弹窗路径的状态列永远停留旧值。
@@ -92,7 +93,6 @@ const includeAll = ref(false);
 const searchTotal = ref(0);
 const hiddenCount = ref(0);
 const binding = ref(false);
-const pulling = ref(false);
 
 // 将邑待采集（§4.3.2）：这批条目在商品库搜索里根本不出现，缺了它运营会误判「将邑库里没有」
 const pending = ref<PendingGatherView[]>([]);
@@ -100,8 +100,6 @@ const pendingName = ref('');
 const pendingLoading = ref(false);
 const pendingError = ref('');
 const deletingVendor = ref<number | null>(null);
-/** V1.13 §4.1.7 同步主图中 */
-const syncingImage = ref<number | null>(null);
 
 // 挂接前并排核对（我方 SKU vs 将邑商品）；无条码一致时不勾选不允许提交
 const confirmItem = ref<StdSkuView | null>(null);
@@ -156,13 +154,13 @@ function stateNextStep(state: string | null | undefined): string {
     case 'READY':
       return '将邑已有识别资料（免采集）：到设备详情「同步上架到将邑」（§7.11）提交该层商品库存，等识别参数下发完成（§7.12）即可识别';
     case 'NEED_PHONE':
-      return '需要手机采集：到商户小程序按拍摄提示拍 8 张实物照并提交审核（§7.7–7.9）';
+      return '需要手机采集：到商户小程序按拍摄提示逐张拍摄实物照并提交审核（§7.7–7.9）';
     case 'REJECTED':
       return '手机图被驳回：到商户小程序按驳回原因重拍提交（§7.7–7.9）';
     case 'REVIEWING':
       return '手机图审核中（§7.10 刷新状态），通过后即可补货上架';
     case 'CABINET_PENDING':
-      return '手机图已通过：到设备详情「同步上架到将邑」（§7.11），再到柜前做柜内采集（§7.14–7.18）';
+      return '手机图已通过（可补货）：到设备详情「同步上架到将邑」（§7.11）提交该层库存，等识别参数下发就绪（§7.12）；柜内采集为可选增强';
     case 'CABINET_REVIEWING':
       return '柜内图审核中，通过后识别参数自动更新';
     default:
@@ -440,22 +438,6 @@ async function createInJiangyi() {
   }
 }
 
-async function pullTextName() {
-  pulling.value = true;
-  try {
-    const n = await api.request<number>(
-      AdminEndpoints.skuJiangyiLinkPullTextName(skuId.value),
-      'POST'
-    );
-    ElMessage.success(`已按条码回填 ${n} 行 textName（学习完成后 classes 键）`);
-    await load();
-  } catch (e) {
-    ElMessage.error(errorMessage(e, '回填 textName 失败'));
-  } finally {
-    pulling.value = false;
-  }
-}
-
 async function unbind(link: JiangyiLink) {
   try {
     await ElMessageBox.confirm(
@@ -501,31 +483,6 @@ async function deleteInJiangyi(link: JiangyiLink) {
   }
 }
 
-/**
- * V1.13 §4.1.7：把我方 SKU 已登记的图片同步为将邑该商品的主图（不必删了重建）。
- * 只对 CREATED 开放——BOUND 是标准库共享条目，改图会波及别的商户。
- */
-async function syncMainImage(link: JiangyiLink) {
-  try {
-    await ElMessageBox.confirm(
-      `将把商品管理里该 SKU 的图片同步为将邑商品 ${link.jiangyiProductId} 的主图（厂商侧立即生效）。确认？`,
-      '同步主图确认',
-      { type: 'warning', confirmButtonText: '同步', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-  syncingImage.value = link.id;
-  try {
-    await api.request(AdminEndpoints.skuJiangyiLinkMainImage(skuId.value, link.id), 'POST');
-    ElMessage.success('已同步主图到将邑');
-  } catch (e) {
-    ElMessage.error(errorMessage(e, '同步主图失败'));
-  } finally {
-    syncingImage.value = null;
-  }
-}
-
 defineExpose({ open });
 </script>
 
@@ -553,35 +510,30 @@ defineExpose({ open });
               <template v-if="link.barCode">｜条码：{{ link.barCode }}</template>
             </div>
             <div v-if="link.syncStatus !== 'RETIRED' && link.jiangyiState" class="jy-link-card-sub">
-              将邑状态：<el-tag size="small" type="info">{{ link.jiangyiState }}</el-tag>
+              将邑状态：<el-tag size="small" type="info">{{
+                jiangyiStateText(link.jiangyiState)
+              }}</el-tag>
               {{ stateNextStep(link.jiangyiState) }}
               <template v-if="link.rejectCause">｜驳回原因：{{ link.rejectCause }}</template>
             </div>
           </div>
           <div v-if="link.syncStatus !== 'RETIRED'" class="jy-link-card-actions">
-            <el-button link type="primary" size="small" :loading="pulling" @click="pullTextName">
-              回填识别名称
-            </el-button>
-            <el-button
+            <el-tooltip
               v-if="link.syncStatus === 'CREATED'"
-              link
-              type="primary"
-              size="small"
-              :loading="syncingImage === link.id"
-              @click="syncMainImage(link)"
+              content="仅在将邑侧名称/规格填错需要返工时使用；常规流程请用「解挂」或重新挂接"
+              placement="top"
             >
-              同步主图
-            </el-button>
-            <el-button
-              v-if="link.syncStatus === 'CREATED'"
-              link
-              type="danger"
-              size="small"
-              :loading="deletingVendor === link.id"
-              @click="deleteInJiangyi(link)"
-            >
-              从将邑删除
-            </el-button>
+              <el-button
+                link
+                type="danger"
+                size="small"
+                plain
+                :loading="deletingVendor === link.id"
+                @click="deleteInJiangyi(link)"
+              >
+                从将邑删除（仅填错返工）
+              </el-button>
+            </el-tooltip>
             <el-button link type="danger" size="small" @click="unbind(link)">解挂</el-button>
           </div>
         </div>
@@ -590,8 +542,7 @@ defineExpose({ open });
       <div class="jy-link-section">
         <div class="jy-link-label">将邑待采集（已新增进将邑、还没采集完成）</div>
         <div class="jy-link-hint">
-          这批条目在下面的商品库搜索里搜不到——「搜不到」不等于「将邑库里没有」。手机图采集请到商户小程序按拍摄提示拍
-          8 张实物照提交（§7.7–7.9），审核通过后即可补货上架（§7.11）。
+          这批条目在下面的商品库搜索里搜不到——「搜不到」不等于「将邑库里没有」。手机图采集请到商户小程序按拍摄提示逐张拍摄实物照提交（§7.7–7.9），审核通过后即可补货上架（§7.11）。
         </div>
         <div class="jy-link-row">
           <el-input
@@ -738,7 +689,8 @@ defineExpose({ open });
         <div class="jy-link-hint">
           与上方「搜索将邑商品库挂接」是两条路径：上面是挂接厂商已有商品，这里是先在将邑建档（§7.6）、再自动挂接。
           条码、名称、规格、品牌、价格已按我方商品预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
-          无需上传主图：不传时由将邑按条码从标准商品库自动带出资料。
+          无需上传主图：不传时由将邑按条码从标准商品库自动带出资料。注意：只到「将邑商品」页建档不会建立我方
+          SKU 挂接，需回到本弹窗完成挂接。
         </div>
         <el-form label-width="auto">
           <el-row :gutter="16">

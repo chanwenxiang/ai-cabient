@@ -1,53 +1,61 @@
 package com.aicabinet.trade.service;
 
-import com.aicabinet.trade.mapper.JiangyiClassMappingMapper;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
 
 /**
- * 识别链路六步总览的数字面板（flow stepper 数据源）：
- * 挂接 SKU → 柜前采集 → 厂商审核 → 提交学习 → 映射下发 → 上架售卖。
+ * 识别链路四步总览的数字面板（flow stepper 数据源）：
+ * 商品挂接/建档 → 手机采集审核 → 补货上架与参数下发 → 柜内采集（可选）。
  *
- * <p>只读本地库（挂接/柜机/映射）。旧厂商读面（审核/学习中/模型）随 _AI-OK 旧柜
- * 学习/采集链退场，相应指标恒 null（前端显示 ？），不再外呼。</p>
+ * <p>只读本地库（挂接快照状态 / 柜机）。现行 V16 商品特征识别不需要旧 69 类模型映射，
+ * 旧厂商读面（审核/学习中/模型）随旧柜学习链退场，不再外呼。</p>
  */
 @Service
 public class JiangyiFlowSummaryService {
 
+    /** 待手机采集（含被驳回需重拍）。 */
+    private static final Set<String> NEED_PHONE_STATES = Set.of("NEED_PHONE", "REJECTED");
+    /** 手机图审核中。 */
+    private static final Set<String> PHONE_REVIEWING_STATES = Set.of("REVIEWING");
+    /** 可补货上架：READY 免采集 / CABINET_PENDING 手机图审核通过。 */
+    private static final Set<String> READY_TO_RESTOCK_STATES = Set.of("READY", "CABINET_PENDING");
+    /** 待柜内采集（可选增强）。 */
+    private static final Set<String> CABINET_PENDING_STATES = Set.of("CABINET_PENDING");
+
     private final JiangyiSkuJiangyiLinkMapper linkMapper;
     private final JiangyiDeviceMapper deviceMapper;
-    private final JiangyiClassMappingMapper mappingMapper;
 
     public JiangyiFlowSummaryService(JiangyiSkuJiangyiLinkMapper linkMapper,
-                                     JiangyiDeviceMapper deviceMapper,
-                                     JiangyiClassMappingMapper mappingMapper) {
+                                     JiangyiDeviceMapper deviceMapper) {
         this.linkMapper = linkMapper;
         this.deviceMapper = deviceMapper;
-        this.mappingMapper = mappingMapper;
     }
 
     public FlowSummaryView view() {
-        int linkedSkus = linkMapper.listBoundAll().size();
-        List<com.aicabinet.trade.domain.JiangyiDevice> bound = deviceMapper.listBound();
-        int verified = (int) bound.stream().filter(JiangyiMappingReviewService::isMappingVerified).count();
-        int activeMappings = mappingMapper.listActiveAll().size();
-
-        // 旧 selfhelpGatherProduct/waitGatherProduct 已停用；待采集改读我方挂接快照
-        // （NEED_PHONE/REJECTED/REVIEWING），不再打旧接口。
-        Integer pendingGather = (int) linkMapper.listBoundAll().stream()
-                .filter(l -> l.getJiangyiState() != null
-                        && java.util.Set.of("NEED_PHONE", "REJECTED", "REVIEWING").contains(l.getJiangyiState()))
-                .count();
-        return new FlowSummaryView(linkedSkus, bound.size(), verified, activeMappings,
-                pendingGather, null, null, null, null, null);
+        List<com.aicabinet.trade.domain.JiangyiSkuJiangyiLink> links = linkMapper.listBoundAll();
+        int linkedSkus = links.size();
+        int boundCabinets = deviceMapper.listBound().size();
+        int needPhoneCapture = countState(links, NEED_PHONE_STATES);
+        int phoneReviewing = countState(links, PHONE_REVIEWING_STATES);
+        int readyToRestock = countState(links, READY_TO_RESTOCK_STATES);
+        int cabinetPending = countState(links, CABINET_PENDING_STATES);
+        return new FlowSummaryView(linkedSkus, boundCabinets, needPhoneCapture, phoneReviewing,
+                readyToRestock, cabinetPending, null);
     }
 
-    /** 六步数字面板（旧厂商读面项恒 null，前端显示 ？）。 */
-    public record FlowSummaryView(int linkedSkus, int boundCabinets, int verifiedCabinets,
-                                  int activeMappings, Integer pendingGather, Integer auditWait,
-                                  Integer auditReject, Integer studying, Integer models,
+    private static int countState(List<com.aicabinet.trade.domain.JiangyiSkuJiangyiLink> links,
+                                  Set<String> states) {
+        return (int) links.stream()
+                .filter(l -> l.getJiangyiState() != null && states.contains(l.getJiangyiState()))
+                .count();
+    }
+
+    /** 四步数字面板（参数下发进度由设备页轮询 §7.12 获取，本读面不外呼）。 */
+    public record FlowSummaryView(int linkedSkus, int boundCabinets, int needPhoneCapture,
+                                  int phoneReviewing, int readyToRestock, int cabinetPending,
                                   String vendorError) {}
 }

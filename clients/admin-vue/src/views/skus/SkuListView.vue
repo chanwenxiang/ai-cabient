@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >商品管理<HelpTip
-                content="商品主数据：SKU ID 由系统分配纯数字且唯一；商品名称不可重复。识别入驻请到「识别入驻」页按步骤完成挂接、采集与复核。"
+                content="商品主数据：SKU ID 由系统分配纯数字且唯一；商品名称不可重复。识别入驻请到「识别入驻」页按步骤完成挂接、采集与上架。"
                 aria-label="商品主数据说明"
             /></span>
           </div>
@@ -258,7 +258,7 @@
           >复制自「{{ cloneSource.sourceScope }}」商品 {{ cloneSource.sourceSkuId }}，目标归属「{{
             cloneSource.targetScope
           }}」<HelpTip
-            content="条码唯一，不能与源商品共用。保存后两边互不影响；识别仍走同一个将邑模型，两个 SKU 可挂将邑同一个商品。"
+            content="条码唯一，不能与源商品共用。保存后两边互不影响；识别由将邑端侧按商品特征完成，复制出的 SKU 需单独在「将邑挂接」关联将邑商品。"
             aria-label="复制商品说明"
         /></template>
       </el-alert>

@@ -515,11 +515,11 @@ export function formatMerchantPriceHistoryDetail(detail?: string | null): string
 // ── 将邑枚举中文映射（商户端/后台共用，避免界面露出英文码）──
 const JIANGYI_STATE: Record<string, string> = {
   NEW: '未建档',
-  READY: '可补货',
+  READY: '可补货（免采集）',
   NEED_PHONE: '待手机采集',
   REJECTED: '已驳回',
   REVIEWING: '手机图审核中',
-  CABINET_PENDING: '可补货/待柜内采集',
+  CABINET_PENDING: '审核通过，可补货',
   CABINET_REVIEWING: '柜内图审核中',
   // 厂商新增/演进状态一律归这里：不露裸英文码（2026-11-10 实测：柜内采集上传期间
   // 7.5 会回七态表之外的值，原显示 UNKNOWN）

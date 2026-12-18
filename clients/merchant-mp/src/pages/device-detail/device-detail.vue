@@ -229,7 +229,7 @@
         <view v-if="jiangyiBound" class="card" v-show="activeTab === 'goods'">
           <text class="section">将邑商品采集</text>
           <text class="meta capture-tip">
-            新商品采集走手机拍照：在本小程序「商品采集」页按条码拍摄提交，由将邑审图；柜内采集在运营后台设备将邑卡操作。
+            新商品采集走手机拍照：在本小程序「商品采集」页按条码拍摄提交，由将邑审图（已有识别资料的商品免采集）；审核通过后由运营在后台同步上架，柜内采集为可选增强。
           </text>
           <app-button v-if="canEditDevice" label="商品采集（手机拍照）" @click="goJiangyiCapture" />
         </view>

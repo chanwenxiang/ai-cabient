@@ -34,6 +34,9 @@
             @click="loadState"
           />
         </view>
+        <text class="tip"
+          >提示：点「查状态」会向将邑查询该条码状态（未采集商品会同时建立采集任务）；请确认状态后再拍摄。</text
+        >
         <view v-if="state" class="meta">
           <text>当前状态：{{ stateLabel }}</text>
           <text v-if="state.nextAction">下一步：{{ jiangyiNextActionText(state.nextAction) }}</text>
@@ -42,12 +45,10 @@
         <text v-if="error" class="err">{{ error }}</text>
       </view>
 
-      <view v-if="policy" class="card">
+      <view v-if="policy && showCaptureForm" class="card">
         <text class="label">拍摄须知（厂商审核按此判）</text>
         <view class="rules">
-          <text class="rule"
-            >· 按下方角度提示逐张拍，共 {{ policy.shotCount }} 张（正放 4 面 + 倒置 4 面）</text
-          >
+          <text class="rule">· 按下方角度提示逐张拍，共 {{ policy.shotCount }} 张</text>
           <text class="rule">· 商品直立居中、尽量占满画面（正放/倒置都要竖直摆）</text>
           <text class="rule">· 镜头与商品同高、正面平视，不要俯拍或仰拍</text>
           <text class="rule">· 背景统一干净（同一张白纸/纯色墙面，不要桌面杂物、键盘、包装）</text>
@@ -78,6 +79,11 @@
           @click="submit"
         />
         <text class="tip">照片必须是实物现场拍摄，不能用网图或宣传图</text>
+      </view>
+
+      <view v-else-if="stateQueried || policy" class="card">
+        <text class="label">下一步指引</text>
+        <text class="guide">{{ stateGuide }}</text>
       </view>
     </view>
   </view>
@@ -111,6 +117,8 @@ const error = ref('');
 const submitting = ref(false);
 const picking = ref(false);
 const scanning = ref(false);
+/** 是否已对该条码完成过一次查状态（区分「未查」与「查无记录」）。 */
+const stateQueried = ref(false);
 
 /**
  * R12-MA-173：loadState 竞态守卫。
@@ -120,6 +128,36 @@ const scanning = ref(false);
 let stateLoadSeq = 0;
 
 const stateLabel = computed(() => jiangyiStateText(state.value?.jiangyiState));
+
+/** 仅 NEED_PHONE / REJECTED 需要商户拍照；其余状态（READY 免采集/审核中/已通过等）只展示指引。 */
+const showCaptureForm = computed(() => {
+  const s = state.value?.jiangyiState;
+  return s === 'NEED_PHONE' || s === 'REJECTED';
+});
+
+/** 按商品状态给出下一步指引，避免在不该拍的阶段误提交。 */
+const stateGuide = computed(() => {
+  if (!stateQueried.value) {
+    return '请先输入或扫描条码并点击「查状态」，确认待手机采集后再拍摄。';
+  }
+  if (!state.value) {
+    return '未查到该条码的将邑商品记录：请先在运营后台「将邑商品」页建档，并到「商品管理」挂接我方 SKU。';
+  }
+  switch (state.value.jiangyiState) {
+    case 'READY':
+      return '该商品已有识别资料（免采集），无需拍照。请由运营在设备详情「补货上架」提交该层库存，识别参数会自动下发就绪。';
+    case 'NEW':
+      return '该条码尚未在将邑建档：请先在运营后台「将邑商品」页建档，并到「商品管理」挂接我方 SKU 后再采集。';
+    case 'REVIEWING':
+      return '手机图审核中，请等待将邑审核结果；通过后由运营同步上架，无需重复提交。';
+    case 'CABINET_PENDING':
+      return '手机图已审核通过（可补货）：请由运营到设备详情「补货上架」提交该层库存；柜内采集为可选增强，由运营在后台操作。';
+    case 'CABINET_REVIEWING':
+      return '柜内图审核中，通过后识别参数会自动更新。';
+    default:
+      return '当前状态暂不需要手机采集，请等待运营处理或核对商品挂接。';
+  }
+});
 
 /**
  * R2-B6：photos 属于**哪个条码**。换条码后必须重拍 —— 原实现只在 onLoad 初始化一次，
@@ -160,8 +198,12 @@ async function loadState() {
     return;
   }
   const code = barCode.value.trim();
-  // 条码变了 ⇒ 已拍的照片不再属于这件商品，先清空再查状态
-  if (photosForBarCode !== code) resetPhotos();
+  // 条码变了 ⇒ 已拍的照片与状态不再属于这件商品，先清空再查状态
+  if (photosForBarCode !== code) {
+    resetPhotos();
+    state.value = null;
+    stateQueried.value = false;
+  }
   const seq = ++stateLoadSeq;
   const requestedCode = code;
   error.value = '';
@@ -172,6 +214,7 @@ async function loadState() {
       return;
     }
     state.value = result;
+    stateQueried.value = true;
   } catch (e) {
     if (seq !== stateLoadSeq || requestedCode !== code) {
       return;
@@ -244,6 +287,7 @@ async function submit() {
       imageUrls.push(await uploadJiangyiCapturePhoto(code, path));
     }
     state.value = await submitJiangyiPhoneCapture(code, imageUrls);
+    stateQueried.value = true;
     uni.showToast({ title: '已提交，等待将邑审核', icon: 'none' });
     // 提交成功后清空：下一件商品从零开始拍，不会误把上一件的图带进去
     resetPhotos();
@@ -347,5 +391,11 @@ async function submit() {
 .err {
   color: var(--danger);
   font-size: 26rpx;
+}
+.guide {
+  display: block;
+  font-size: 26rpx;
+  line-height: 38rpx;
+  color: var(--text-primary);
 }
 </style>

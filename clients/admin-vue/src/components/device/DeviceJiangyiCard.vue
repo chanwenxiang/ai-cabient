@@ -12,8 +12,10 @@ import DeviceJiangyiRestockPanel from '@/components/device/DeviceJiangyiRestockP
 import DeviceJiangyiCapturePanel from '@/components/device/DeviceJiangyiCapturePanel.vue';
 
 /**
- * 将邑接入卡片（CB-022 收尾）：把此前只能手工 SQL 的登记/绑定/映射升级为后台可操作。
- * 流程＝SN 登记（UNBOUND）→ setDomain 绑定（BOUND）→ class_id→SKU 映射（识别结算的唯一换算依据）。
+ * 将邑接入卡片（CB-022 收尾）：把此前只能手工 SQL 的登记/绑定升级为后台可操作。
+ * 流程＝SN 登记（UNBOUND）→ setDomain 绑定（BOUND）→ 商品管理挂接/建档 → 手机采集审核
+ * → 补货上架同步（§7.11）→ 识别参数自动下发（§7.12）。现行 V16 商品特征识别不再需要
+ * 旧 classId→SKU 映射与模型下发，旧入口收进下方「旧设备兼容与诊断」折叠，仅兜底排查用。
  * 库存不在此处：device_sku_inventory 由补货/理货流程维护，将邑柜直接复用。
  */
 interface JiangyiDeviceBinding {
@@ -230,11 +232,11 @@ function goMappings() {
   void router.push({ path: '/vision-mappings', query: { deviceId: props.deviceId } });
 }
 
-const modelSection = ref(false);
+const legacySection = ref(false);
 const classIdBase = ref(0);
 
-function toggleModelSection() {
-  modelSection.value = !modelSection.value;
+function toggleLegacySection() {
+  legacySection.value = !legacySection.value;
 }
 
 /**
@@ -324,7 +326,7 @@ onMounted(load);
           <div class="page-card-head__title">
             <span class="title"
               >识别开门柜套件<HelpTip
-                content="挂接 → 采集（手机/柜内）→ 映射下发 → 整单上架；库存由补货/理货流程维护。"
+                content="商品管理挂接/建档 → 手机采集审核（已有识别资料免采集）→ 补货上架同步该层最终库存 → 识别参数自动下发；柜内采集是上架后的可选增强。库存由补货/理货流程维护。"
                 aria-label="识别开门柜套件范围"
             /></span>
           </div>
@@ -342,7 +344,7 @@ onMounted(load);
         :closable="false"
         show-icon
         title="该柜机未启用识别开门套件"
-        description="加装识别套件后，顾客开门取货由摄像头自动识别结算。使用前需：登记设备序列号 → 接入我方平台 → 配置「识别编号 ↔ 商品」对照表。未启用的柜机可忽略本卡片。"
+        description="加装识别套件后，顾客开门取货由摄像头自动识别结算。使用前需：登记设备序列号 → 接入我方平台 → 在商品管理完成商品挂接/建档，并按提示完成手机采集审核。未启用的柜机可忽略本卡片。"
       />
       <div v-if="canEdit" class="jy-form-row">
         <el-input
@@ -478,42 +480,28 @@ onMounted(load);
 
       <!-- token 签发 / 退役 设备控制卡也移入「设备概览」了 -->
 
-      <!-- 商品对照：柜机识别上报的是「识别编号」，结算前必须换算成商品；表格统一在识别映射页维护 -->
+      <!-- 旧设备兼容 / 诊断：现行 V16 商品特征识别不需要 classId 映射与模型下发 -->
       <div v-if="binding.status !== 'RETIRED'" class="jy-mapping-block">
-        <div class="jy-section-label">
-          识别映射（识别编号 ↔ 平台商品）<HelpTip
-            content="对照表、模型预生成与启用统一在「识别映射」页维护。"
-            aria-label="识别映射维护入口"
-          />
-        </div>
-        <div class="jy-mapping-entry">
-          <span class="jy-mapping-hint">未挂接的识别会转争议处理。</span>
-          <el-button type="primary" plain size="small" @click="goMappings">去识别映射</el-button>
-        </div>
-      </div>
-
-      <!-- 模型同步三连（预生成→启用→下发）统一在「识别映射」页维护；本卡不再复刻入口 -->
-      <div v-if="binding.status === 'BOUND'" class="jy-mapping-block">
-        <div class="jy-section-label">
-          识别模型同步（预生成对照 → 核对启用 → 下发柜机）<HelpTip
-            content="统一在「识别映射」页按柜机操作；新商品采集走手机拍照（商户小程序）或下方「柜内采集」面板。"
-            aria-label="识别模型同步说明"
-          />
-        </div>
-        <div class="jy-mapping-entry">
-          <el-button type="primary" plain size="small" @click="goMappings">去识别映射</el-button>
-        </div>
-      </div>
-
-      <!-- 诊断工具（只读）：把当前模型 classes 行翻成人话，方便逐条挂接；不改对照表 -->
-      <div v-if="binding.status === 'BOUND'" class="jy-mapping-block">
-        <div class="jy-section-label jy-collapse-head" @click="toggleModelSection">
-          <span>诊断工具（查厂商商品对照，只读）</span>
-          <el-icon class="jy-collapse-arrow" :class="{ open: modelSection }">
-            <component :is="modelSection ? 'el-icon-arrow-up' : 'el-icon-arrow-down'" />
+        <div class="jy-section-label jy-collapse-head" @click="toggleLegacySection">
+          <span>旧设备兼容与诊断（现行特征识别不需要，仅旧设备/兜底排查）</span>
+          <el-icon class="jy-collapse-arrow" :class="{ open: legacySection }">
+            <component :is="legacySection ? 'el-icon-arrow-up' : 'el-icon-arrow-down'" />
           </el-icon>
         </div>
-        <template v-if="modelSection">
+        <template v-if="legacySection">
+          <div class="jy-mapping-entry">
+            <span class="jy-mapping-hint">
+              旧设备仍靠「识别编号 ↔
+              平台商品」对照表与模型下发结算（对照表、预生成与启用、下发统一在「识别映射」页维护；未挂接的识别会转争议处理）。现行柜机按商品特征识别，走上方挂接/建档
+              → 手机采集审核 → 补货上架，无需维护本项。
+            </span>
+            <el-button type="primary" plain size="small" @click="goMappings">去识别映射</el-button>
+          </div>
+
+          <!-- 厂商对照解码（旧设备诊断，只读）：把当前模型 classes 行翻成人话；不改对照表 -->
+          <div class="jy-section-label jy-legacy-sub">
+            厂商对照解码（classes，只读，仅旧设备诊断）
+          </div>
           <div class="jy-form-row">
             <el-input
               v-model="decodeForm.textUrl"
@@ -543,7 +531,7 @@ onMounted(load);
           <el-alert v-if="decode" type="info" :closable="false" show-icon class="jy-tip">
             <template #title
               >只读解码，不自动挂接<HelpTip
-                content="这里只把识别编号翻成人话，方便逐条挂接平台商品；不改动对照表，条码相同也不会自动挂。"
+                content="这里只把识别编号翻成人话，方便旧设备逐条挂接平台商品；不改动对照表，条码相同也不会自动挂。"
                 aria-label="厂商商品解码说明"
             /></template>
           </el-alert>
@@ -673,6 +661,11 @@ onMounted(load);
   justify-content: space-between;
   cursor: pointer;
   user-select: none;
+}
+.jy-legacy-sub {
+  margin-top: 14px;
+  font-weight: 500;
+  color: var(--el-text-color-regular);
 }
 .jy-collapse-arrow {
   transition: transform 0.2s;

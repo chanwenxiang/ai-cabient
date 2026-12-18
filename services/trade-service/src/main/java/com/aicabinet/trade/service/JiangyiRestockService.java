@@ -25,6 +25,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * §7.11/§7.12 整单提交器：把「该层最终库存」从我方柜内清单生成并提交给将邑。
@@ -37,14 +39,18 @@ import java.util.List;
  * 同内容重试同号（附录 B「识别模板尚未生成」= 同号稍后重试），内容变化自动换号
  * （附录 B「补货内容已变更」= 换新号）。</p>
  *
- * <p>清单来源是<b>柜内库存 + 挂接条码 + 我方售价</b>，不依赖 class 映射复核闸
- * （那是识别结算的门，不是补货上架的门）；无 BOUND 挂接/无条码的 SKU 跳过并回报，
- * 让运营先建档/挂接，避免把结算认不出的商品上架。</p>
+ * <p>清单来源是<b>柜内库存 + 挂接条码 + 我方售价</b>，只放行商品状态为
+ * {@code READY}（已有识别资料，免采集）或 {@code CABINET_PENDING}（手机图审核通过、可补货）
+ * 的挂接；无挂接/无条码/状态未就绪的 SKU 一律跳过并标注原因，提交时同样拒绝未就绪条码，
+ * 避免把尚未完成采集审核的商品上架。</p>
  */
 @Service
 public class JiangyiRestockService {
 
     private static final Logger log = LoggerFactory.getLogger(JiangyiRestockService.class);
+
+    /** 可上架的商品状态：READY 免采集 / CABINET_PENDING 手机图审核通过。 */
+    private static final Set<String> RESTOCK_READY_STATES = Set.of("READY", "CABINET_PENDING");
 
     private final JiangyiRestockClient restockClient;
     private final JiangyiDeviceDirectory deviceDirectory;
@@ -78,7 +84,8 @@ public class JiangyiRestockService {
 
     public record PreviewLine(String skuId, String skuName, String barCode, int stockNum, long salePriceCents) {}
 
-    public record Preview(List<PreviewLine> lines, List<String> skippedSkus) {}
+    public record Preview(List<PreviewLine> lines, List<String> skippedSkus,
+                          List<String> skippedReasons) {}
 
     public record SubmitLine(String barCode, int stockNum, long salePriceCents) {}
 
@@ -87,37 +94,42 @@ public class JiangyiRestockService {
     public record SubmitResult(String historyNo, RestockProgress progress,
                                List<CabinetCaptureProduct> cabinetCaptureProducts) {}
 
-    /** 该柜当前可上架清单（库存 + 挂接条码 + 售价）；无挂接的 SKU 进 skippedSkus。 */
+    /** 该柜当前可上架清单（库存 + 挂接条码 + 售价）；无挂接/未就绪的 SKU 进 skippedSkus。 */
     public Preview preview(String deviceId) {
         requireJiangyiDevice(deviceId);
         var policy = pricingService.loadPromoPolicy();
         List<PreviewLine> lines = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
+        List<String> skippedReasons = new ArrayList<>();
         for (DeviceSkuInventory inventory : inventoryMapper.findByIdDeviceId(deviceId)) {
             String skuId = inventory.getSkuId();
             SkuCatalog sku = skuCatalogMapper.selectById(skuId);
             if (sku == null) {
                 skipped.add(skuId);
+                skippedReasons.add(skuId + "（商品不存在）");
                 continue;
             }
-            String barCode = linkMapper.listBySku(skuId).stream()
-                    // 🔴 BOUND 与 CREATED 都算「已在将邑库」：CREATED 是我方 7.6 新建的商品，
-                    // 审核通过后同样要上架；只排除 RETIRED（listBySku 已滤）。2026-11-10 实测：
-                    // 只收 BOUND 会让冰红茶（41175/CREATED）永远进不了预览 ⇒ 7.11 上架不了、
-                    // 柜内采集永远 onShelf=false（面板看不到、补货后自动同步也会漏掉）。
+            // 🔴 BOUND 与 CREATED 都算「已在将邑库」：CREATED 是我方 7.6 新建的商品，
+            // 审核通过后同样要上架；只排除 RETIRED（listBySku 已滤）。2026-11-10 实测：
+            // 只收 BOUND 会让冰红茶（41175/CREATED）永远进不了预览 ⇒ 7.11 上架不了、
+            // 柜内采集永远 onShelf=false（面板看不到、补货后自动同步也会漏掉）。
+            List<JiangyiSkuJiangyiLink> active = linkMapper.listBySku(skuId).stream()
                     .filter(l -> "BOUND".equals(l.getSyncStatus()) || "CREATED".equals(l.getSyncStatus()))
-                    .map(JiangyiSkuJiangyiLink::getBarCode)
-                    .filter(b -> b != null && !b.isBlank())
+                    .toList();
+            JiangyiSkuJiangyiLink link = active.stream()
+                    .filter(l -> l.getBarCode() != null && !l.getBarCode().isBlank())
+                    .filter(l -> isRestockReady(l.getJiangyiState()))
                     .findFirst().orElse(null);
-            if (barCode == null) {
+            if (link == null) {
                 skipped.add(skuId);
+                skippedReasons.add(skuId + "（" + skipReason(active) + "）");
                 continue;
             }
-            lines.add(new PreviewLine(skuId, sku.getSkuName(), barCode,
+            lines.add(new PreviewLine(skuId, sku.getSkuName(), link.getBarCode(),
                     inventory.getQuantity(),
                     pricingService.resolveUnitPriceCents(deviceId, sku, policy)));
         }
-        return new Preview(lines, skipped);
+        return new Preview(lines, skipped, skippedReasons);
     }
 
     /** §7.11 提交该层最终库存；返回 historyNo + 首轮 §7.12 进度（UI 继续轮 progress）。 */
@@ -141,9 +153,15 @@ public class JiangyiRestockService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "库存须 ≥0 且售价须 >0（条码 " + line.barCode() + "）");
             }
-            if (linkMapper.byBarCode(line.barCode().trim()).isEmpty()) {
+            Optional<JiangyiSkuJiangyiLink> link = linkMapper.byBarCode(line.barCode().trim());
+            if (link.isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "条码未挂接到我方 SKU，先建档/挂接再上架：" + line.barCode());
+            }
+            if (!isRestockReady(link.get().getJiangyiState())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "商品「" + stateLabel(link.get().getJiangyiState())
+                                + "」暂不可上架，请先完成手机采集审核：" + line.barCode());
             }
             products.add(new RestockLine(null, line.barCode().trim(), line.stockNum(), line.salePriceCents()));
             canonical.add(line.barCode().trim() + ":" + line.stockNum() + ":" + line.salePriceCents());
@@ -166,6 +184,40 @@ public class JiangyiRestockService {
     public RestockProgress progress(String deviceId, String historyNo) {
         JiangyiDevice device = requireJiangyiDevice(deviceId);
         return restockClient.restockProgress(device.getIdentifier(), historyNo);
+    }
+
+    private static boolean isRestockReady(String state) {
+        return state != null && RESTOCK_READY_STATES.contains(state);
+    }
+
+    /** 未就绪原因（给人看的中文；未知状态保留原始值便于排查）。 */
+    private static String stateLabel(String state) {
+        if (state == null || state.isBlank()) {
+            return "状态未同步，先查商品状态";
+        }
+        return switch (state) {
+            case "READY" -> "已有识别资料（免采集）";
+            case "CABINET_PENDING" -> "审核通过，可补货";
+            case "NEED_PHONE" -> "待手机采集";
+            case "REJECTED" -> "手机图被驳回，需重拍";
+            case "REVIEWING" -> "手机图审核中";
+            case "CABINET_REVIEWING" -> "柜内图审核中";
+            case "NEW" -> "未建档";
+            default -> "状态未就绪（" + state + "）";
+        };
+    }
+
+    private static String skipReason(List<JiangyiSkuJiangyiLink> active) {
+        JiangyiSkuJiangyiLink withBarCode = active.stream()
+                .filter(l -> l.getBarCode() != null && !l.getBarCode().isBlank())
+                .findFirst().orElse(null);
+        if (withBarCode == null) {
+            return "无挂接/无条码";
+        }
+        if (!isRestockReady(withBarCode.getJiangyiState())) {
+            return stateLabel(withBarCode.getJiangyiState()) + "，暂不可上架";
+        }
+        return "无挂接/无条码";
     }
 
     private JiangyiDevice requireJiangyiDevice(String deviceId) {

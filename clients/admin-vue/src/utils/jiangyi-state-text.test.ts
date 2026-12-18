@@ -8,8 +8,8 @@ import { jiangyiStateText } from '@aicabinet/shared-uni/format';
 describe('jiangyiStateText', () => {
   it('七态表映射中文', () => {
     expect(jiangyiStateText('CABINET_REVIEWING')).toBe('柜内图审核中');
-    expect(jiangyiStateText('CABINET_PENDING')).toBe('可补货/待柜内采集');
-    expect(jiangyiStateText('READY')).toBe('可补货');
+    expect(jiangyiStateText('CABINET_PENDING')).toBe('审核通过，可补货');
+    expect(jiangyiStateText('READY')).toBe('可补货（免采集）');
   });
 
   it('UNKNOWN 显示未知状态，不露英文码', () => {

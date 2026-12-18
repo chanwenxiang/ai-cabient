@@ -258,11 +258,12 @@ class AdminJiangyiControllerTest {
     @Test
     void flowSummaryDelegates() {
         when(flowSummaryService.view()).thenReturn(new com.aicabinet.trade.service.JiangyiFlowSummaryService.FlowSummaryView(
-                1, 2, 1, 3, 0, null, null, null, null, null));
+                1, 2, 0, 1, 1, 0, null));
 
         var view = controller().flowSummary().data();
 
         assertEquals(1, view.linkedSkus());
-        assertNull(view.auditWait());
+        assertEquals(1, view.phoneReviewing());
+        assertEquals(1, view.readyToRestock());
     }
 }

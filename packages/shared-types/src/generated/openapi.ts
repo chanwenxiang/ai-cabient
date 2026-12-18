@@ -19417,19 +19417,13 @@ export interface components {
             /** Format: int32 */
             boundCabinets?: number;
             /** Format: int32 */
-            verifiedCabinets?: number;
+            needPhoneCapture?: number;
             /** Format: int32 */
-            activeMappings?: number;
+            phoneReviewing?: number;
             /** Format: int32 */
-            pendingGather?: number;
+            readyToRestock?: number;
             /** Format: int32 */
-            auditWait?: number;
-            /** Format: int32 */
-            auditReject?: number;
-            /** Format: int32 */
-            studying?: number;
-            /** Format: int32 */
-            models?: number;
+            cabinetPending?: number;
             vendorError?: string;
         };
         ApiResponsePhoneCapturePolicy: {
@@ -20168,6 +20162,7 @@ export interface components {
         Preview: {
             lines?: components["schemas"]["PreviewLine"][];
             skippedSkus?: string[];
+            skippedReasons?: string[];
         };
         PreviewLine: {
             skuId?: string;

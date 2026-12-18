@@ -69,6 +69,7 @@ class JiangyiRestockServiceTest {
         l.setSkuId("100013");
         l.setBarCode(barCode);
         l.setSyncStatus("BOUND");
+        l.setJiangyiState("READY");
         return l;
     }
 
@@ -89,6 +90,54 @@ class JiangyiRestockServiceTest {
 
         assertTrue(preview.lines().isEmpty());
         assertEquals(List.of("100013"), preview.skippedSkus());
+        assertTrue(preview.skippedReasons().get(0).contains("无挂接/无条码"));
+    }
+
+    /** 未就绪（待手机采集等）的挂接同样进跳过并标注原因，不能进上架清单。 */
+    @Test
+    void preview_skipsNotReadyLinkWithReason() {
+        when(deviceDirectory.findDevice(DEVICE)).thenReturn(device());
+        DeviceSkuInventory inv = new DeviceSkuInventory();
+        inv.setSkuId("100013");
+        inv.setQuantity(3);
+        when(inventoryMapper.findByIdDeviceId(DEVICE)).thenReturn(List.of(inv));
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("100013");
+        sku.setSkuName("雪碧");
+        when(skuCatalogMapper.selectById("100013")).thenReturn(sku);
+        JiangyiSkuJiangyiLink notReady = link(BAR);
+        notReady.setJiangyiState("NEED_PHONE");
+        when(linkMapper.listBySku("100013")).thenReturn(List.of(notReady));
+
+        JiangyiRestockService.Preview preview = service().preview(DEVICE);
+
+        assertTrue(preview.lines().isEmpty());
+        assertEquals(List.of("100013"), preview.skippedSkus());
+        assertTrue(preview.skippedReasons().get(0).contains("待手机采集"));
+    }
+
+    /** READY（免采集）同样可以直接进上架清单。 */
+    @Test
+    void preview_includesReadyLink() {
+        when(deviceDirectory.findDevice(DEVICE)).thenReturn(device());
+        DeviceSkuInventory inv = new DeviceSkuInventory();
+        inv.setSkuId("100013");
+        inv.setQuantity(3);
+        when(inventoryMapper.findByIdDeviceId(DEVICE)).thenReturn(List.of(inv));
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("100013");
+        sku.setSkuName("雪碧");
+        when(skuCatalogMapper.selectById("100013")).thenReturn(sku);
+        when(linkMapper.listBySku("100013")).thenReturn(List.of(link(BAR)));
+        when(pricingService.resolveUnitPriceCents(eq(DEVICE), any(SkuCatalog.class), any()))
+                .thenReturn(350);
+
+        JiangyiRestockService.Preview preview = service().preview(DEVICE);
+
+        assertEquals(1, preview.lines().size());
+        assertEquals(BAR, preview.lines().get(0).barCode());
+        assertTrue(preview.skippedSkus().isEmpty());
+        assertTrue(preview.skippedReasons().isEmpty());
     }
 
     /**
@@ -110,6 +159,7 @@ class JiangyiRestockServiceTest {
         created.setSkuId("100014");
         created.setBarCode("6921294307016");
         created.setSyncStatus("CREATED");
+        created.setJiangyiState("CABINET_PENDING");
         when(linkMapper.listBySku("100014")).thenReturn(List.of(created));
         when(pricingService.resolveUnitPriceCents(eq(DEVICE), any(SkuCatalog.class), any()))
                 .thenReturn(350);
@@ -149,6 +199,21 @@ class JiangyiRestockServiceTest {
                 service().submit(1L, DEVICE, new JiangyiRestockService.SubmitCommand(
                         1, List.of(new JiangyiRestockService.SubmitLine(BAR, 3, 350)), true)));
         assertEquals(409, ex.getStatusCode().value());
+        verify(restockClient, never()).submitRestock(any());
+    }
+
+    /** 条码已挂接但商品状态未就绪（待手机采集）→ 提交 409，不打厂商接口。 */
+    @Test
+    void submit_notReadyLinkIs409() {
+        when(deviceDirectory.findDevice(DEVICE)).thenReturn(device());
+        JiangyiSkuJiangyiLink notReady = link(BAR);
+        notReady.setJiangyiState("NEED_PHONE");
+        when(linkMapper.byBarCode(BAR)).thenReturn(Optional.of(notReady));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () ->
+                service().submit(1L, DEVICE, new JiangyiRestockService.SubmitCommand(
+                        1, List.of(new JiangyiRestockService.SubmitLine(BAR, 3, 350)), true)));
+        assertEquals(409, ex.getStatusCode().value());
+        assertTrue(ex.getReason() != null && ex.getReason().contains("待手机采集"));
         verify(restockClient, never()).submitRestock(any());
     }
 

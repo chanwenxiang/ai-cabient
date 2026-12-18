@@ -249,8 +249,8 @@ onUnmounted(stopPoll);
     <div class="jy-panel">
       <div class="jy-panel-head">
         <div class="jy-panel-title">
-          柜内采集<HelpTip
-            content="每柜同时只允许一个采集会话；异常未结束时先取消会话，再重新开始。"
+          柜内采集（上架后可选增强）<HelpTip
+            content="柜内采集是商品手机图审核通过并补货上架后的可选增强，不替代手机采集；审核通过后识别参数自动更新。每柜同时只允许一个采集会话，异常未结束时先取消会话，再重新开始。"
             aria-label="柜内采集会话限制"
           />
         </div>
@@ -261,7 +261,7 @@ onUnmounted(stopPoll);
       <el-alert type="info" :closable="false" show-icon class="jy-panel-alert">
         <template #title
           >操作规范<HelpTip
-            :content="'· 商品须已补货上架到该柜；每次只采集一个商品\n· 开始录制后拉开柜门，拿出商品，在上下摄像头前缓慢转动展示各角度\n· 放回原位、关好柜门后再点「结束采集」\n· 上下摄像头各需 30~100 张有效画面，任一不足 30 张需重新采集\n· 未结束会话占用该柜约 15 分钟，异常时点「取消会话」释放'"
+            :content="'· 柜内采集是上架后的可选增强：手机图审核通过并补货上架后识别参数已自动下发，可按需补采柜内实景，审核通过后识别参数自动更新\n· 商品须已补货上架到该柜；每次只采集一个商品\n· 开始录制后拉开柜门，拿出商品，在上下摄像头前缓慢转动展示各角度\n· 放回原位、关好柜门后再点「结束采集」\n· 上下摄像头各需 30~100 张有效画面，任一不足 30 张需重新采集\n· 未结束会话占用该柜约 15 分钟，异常时点「取消会话」释放'"
             aria-label="柜内采集操作规范"
         /></template>
       </el-alert>
@@ -293,7 +293,7 @@ onUnmounted(stopPoll);
         </el-table-column>
       </el-table>
       <div v-else class="jy-empty-hint">
-        点右上「加载待采集商品」查询；已上架商品会标「是」，未上架需先补货上架再采集。
+        点右上「加载待采集商品」查询；柜内采集为上架后的可选增强，已上架商品会标「是」，未上架需先补货上架再采集。
       </div>
 
       <div v-if="session" class="jy-session">
