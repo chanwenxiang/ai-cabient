@@ -20,6 +20,9 @@ import com.aicabinet.trade.mapper.PrepOrderItemMapper;
 import com.aicabinet.trade.mapper.PrepOrderMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.support.MerchantPortalGuard;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,6 +48,14 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MerchantPrepOrderServiceTest {
+
+    static {
+        // 纯 Mockito 环境无 Spring 上下文：LambdaQueryWrapper 解析列名需先注册 TableInfo 缓存，
+        // 否则测试顺序变化（如未先跑带 MyBatis 扫描的测试）会报 can not find lambda cache。
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                PrepOrder.class);
+    }
 
     @Mock PermissionService permissionService;
     @Mock MerchantPortalGuard merchantPortalGuard;
