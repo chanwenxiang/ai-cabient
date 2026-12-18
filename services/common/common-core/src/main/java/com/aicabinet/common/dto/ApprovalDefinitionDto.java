@@ -7,6 +7,7 @@ public record ApprovalDefinitionDto(
         String bizType,
         String defName,
         boolean enabled,
+        boolean noSelfApproval,
         String remark,
         List<ApprovalNodeDto> nodes
 ) {}

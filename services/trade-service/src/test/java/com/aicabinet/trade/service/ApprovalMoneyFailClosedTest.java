@@ -113,4 +113,26 @@ class ApprovalMoneyFailClosedTest {
         // 回退给提交人 → 至少建一条任务，且分配对象是 21
         verify(taskRepository, times(1)).save(any(ApprovalTask.class));
     }
+
+    @Test
+    void noSelfApprovalFlag_onNonMoneyBizType_failClosed() {
+        // 新流程不靠改代码加 MONEY_BIZ_TYPES：只要定义勾了 no_self_approval，同样禁止回退提交人。
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("CUSTOM_FLOW");
+        def.setEnabled(true);
+        def.setNoSelfApproval(true);
+        when(definitionRepository.findByBizType("CUSTOM_FLOW")).thenReturn(Optional.of(def));
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(permNode(1, "OPS_CUSTOM")));
+        when(instanceRepository.findByBizTypeAndBizId("CUSTOM_FLOW", "77")).thenReturn(Optional.empty());
+        when(instanceRepository.save(any(ApprovalInstance.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        // start() 会用 instance.defId 回查定义读 no_self_approval 列
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(permissionRepository.findUserIdsByPermCode(eq("OPS_CUSTOM"))).thenReturn(List.of());
+
+        assertThrows(ResponseStatusException.class,
+                () -> service.start("CUSTOM_FLOW", "77", 31L, "自定义资金流"));
+        verify(taskRepository, never()).save(any(ApprovalTask.class));
+    }
 }

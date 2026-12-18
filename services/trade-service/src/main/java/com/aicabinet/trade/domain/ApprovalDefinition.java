@@ -16,6 +16,8 @@ public class ApprovalDefinition {
     private String bizType;
     private String defName;
     private Boolean enabled = true;
+    /** N2：资金/承诺类定义置 true——空审批人节点禁止回退提交人自审（fail-closed）。 */
+    private Boolean noSelfApproval = false;
     private String remark;
     private Instant createdAt = Instant.now();
 }

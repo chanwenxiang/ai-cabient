@@ -143,6 +143,14 @@
           </el-form-item>
         </el-col>
         <el-col :span="24">
+          <el-form-item label="禁止提交人自审">
+            <el-switch v-model="metaForm.noSelfApproval" />
+            <span style="margin-left: 12px; color: var(--el-text-color-secondary); font-size: 12px">
+              资金 / 承诺类审批建议开启：当审批节点没有有效审批人时，直接拒绝提交，绝不把单据派给提交人自己审。
+            </span>
+          </el-form-item>
+        </el-col>
+        <el-col :span="24">
           <el-form-item label="备注">
             <el-input
               v-model="metaForm.remark"
@@ -343,6 +351,7 @@ interface ApprovalDef {
   bizType: string;
   defName: string;
   enabled: boolean;
+  noSelfApproval?: boolean;
   remark?: string;
   nodes: ApprovalNode[];
 }
@@ -380,6 +389,7 @@ const metaForm = reactive({
   bizType: '',
   defName: '',
   enabled: true,
+  noSelfApproval: false,
   remark: ''
 });
 
@@ -507,6 +517,7 @@ function openCreate() {
   metaForm.bizType = '';
   metaForm.defName = '';
   metaForm.enabled = true;
+  metaForm.noSelfApproval = false;
   metaForm.remark = '';
   metaDlg.value = true;
 }
@@ -517,6 +528,7 @@ function openMetaEdit(row: ApprovalDef) {
   metaForm.bizType = row.bizType;
   metaForm.defName = row.defName;
   metaForm.enabled = row.enabled;
+  metaForm.noSelfApproval = !!row.noSelfApproval;
   metaForm.remark = row.remark || '';
   metaDlg.value = true;
 }
@@ -549,6 +561,7 @@ async function saveMeta() {
         bizType: metaForm.bizType.trim().toUpperCase(),
         defName: metaForm.defName.trim(),
         enabled: metaForm.enabled,
+        noSelfApproval: metaForm.noSelfApproval,
         remark: metaForm.remark.trim() || null
       });
       ElMessage.success('已新增，可继续编辑流程图');
@@ -556,6 +569,7 @@ async function saveMeta() {
       await api.request(AdminEndpoints.approvalsDefinition(metaForm.defId), 'PUT', {
         defName: metaForm.defName.trim(),
         enabled: metaForm.enabled,
+        noSelfApproval: metaForm.noSelfApproval,
         remark: metaForm.remark.trim() ?? null
       });
       ElMessage.success('已保存');

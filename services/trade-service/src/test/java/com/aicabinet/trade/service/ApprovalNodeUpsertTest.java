@@ -81,6 +81,7 @@ class ApprovalNodeUpsertTest {
         UpsertApprovalDefinitionRequest req = new UpsertApprovalDefinitionRequest(
                 "入驻审批",
                 true,
+                false,
                 null,
                 List.of(
                         new ApprovalNodeDto(102L, 1, "二审改", "PERM", "ops:approval:config", "ANY"),
@@ -124,6 +125,7 @@ class ApprovalNodeUpsertTest {
         UpsertApprovalDefinitionRequest req = new UpsertApprovalDefinitionRequest(
                 "X",
                 true,
+                false,
                 null,
                 List.of(
                         new ApprovalNodeDto(10L, 1, "保留", "PERM", "ops:a", "ANY"),
@@ -161,6 +163,7 @@ class ApprovalNodeUpsertTest {
         UpsertApprovalDefinitionRequest req = new UpsertApprovalDefinitionRequest(
                 "提现审批",
                 true,
+                false,
                 null,
                 List.of(
                         new ApprovalNodeDto(null, 1, "运营审核", "PERM", "ops:approval:list", "ANY"),

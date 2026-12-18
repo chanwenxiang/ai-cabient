@@ -12,6 +12,7 @@ public record CreateApprovalDefinitionRequest(
         @NotBlank @Size(max = 32) String bizType,
         @NotBlank @Size(max = 64) String defName,
         Boolean enabled,
+        Boolean noSelfApproval,
         @Size(max = 256) String remark,
         List<ApprovalNodeDto> nodes
 ) {}

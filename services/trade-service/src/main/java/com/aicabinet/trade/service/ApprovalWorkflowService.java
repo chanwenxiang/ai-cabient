@@ -472,6 +472,7 @@ public class ApprovalWorkflowService {
         def.setBizType(bizType);
         def.setDefName(req.defName().trim());
         def.setEnabled(req.enabled() == null || Boolean.TRUE.equals(req.enabled()));
+        def.setNoSelfApproval(Boolean.TRUE.equals(req.noSelfApproval()));
         def.setRemark(trim(req.remark()));
         def.setCreatedAt(Instant.now());
         definitionRepository.insert(def);
@@ -502,6 +503,9 @@ public class ApprovalWorkflowService {
         }
         if (req.enabled() != null) {
             def.setEnabled(req.enabled());
+        }
+        if (req.noSelfApproval() != null) {
+            def.setNoSelfApproval(req.noSelfApproval());
         }
         if (req.remark() != null) {
             def.setRemark(trim(req.remark()));
@@ -661,14 +665,26 @@ public class ApprovalWorkflowService {
                 def.getBizType(),
                 def.getDefName(),
                 !Boolean.FALSE.equals(def.getEnabled()),
+                Boolean.TRUE.equals(def.getNoSelfApproval()),
                 def.getRemark(),
                 nodes);
+    }
+
+    /** 读定义列 no_self_approval；缺定义/未设一律按 false（不阻断），由 MONEY_BIZ_TYPES 兜资金类。 */
+    private boolean isNoSelfApprovalEnabled(ApprovalInstance instance) {
+        if (instance == null || instance.getDefId() == null) {
+            return false;
+        }
+        ApprovalDefinition def = definitionRepository.selectById(instance.getDefId());
+        return def != null && Boolean.TRUE.equals(def.getNoSelfApproval());
     }
 
     private void createTasksForNode(ApprovalInstance instance, ApprovalNode node) {
         // CONCURRENCY: 调用方持审批实例 FOR UPDATE；新建实例与任务同事务，节点推进不会并发重复建任务。
         String bizType = instance.getBizType();
-        boolean money = MONEY_BIZ_TYPES.contains(bizType);
+        // N2：资金/承诺类禁止自审——以定义列 no_self_approval 为准，MONEY_BIZ_TYPES 作过渡兜底
+        // （存量定义即便还没打标记也受保护；新流程只要把定义勾上该列即可，不再依赖改代码）。
+        boolean money = MONEY_BIZ_TYPES.contains(bizType) || isNoSelfApprovalEnabled(instance);
         Set<Long> assignees = new LinkedHashSet<>(resolveAssignees(node));
         // 余额退款专属硬化：消费者提交人绝不能混进运营审批人集合（角色/部门误配消费者账号也剔除）。
         if ("BALANCE_REFUND".equals(bizType)) {
