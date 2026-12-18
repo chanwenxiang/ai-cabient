@@ -407,13 +407,20 @@ function onRefundYuan(e: unknown) {
     refundAmountCents.value = 0;
     return;
   }
-  const yuan = Number(raw);
-  if (!Number.isFinite(yuan) || yuan <= 0) {
+  // 审查 §14（2026-12-18）：金额只换算一次、复用同一结果做正数/min/max 校验与存储，
+  // 消除「预检用 Math.round(yuan*100)、存储用 yuanToCents、后者不再复检边界」的双重换算不一致；
+  // yuanToCents 自带科学计数法/溢出拒绝，比 Number()+*100 稳。
+  const cents = yuanToCents(raw);
+  if (cents == null) {
+    refundAmountCents.value = 0;
+    refundError.value = '请输入有效金额';
+    return;
+  }
+  if (cents <= 0) {
     refundAmountCents.value = 0;
     refundError.value = '请输入大于 0 的金额';
     return;
   }
-  const cents = Math.round(yuan * 100);
   if (refundMinCents.value != null && cents < refundMinCents.value) {
     refundAmountCents.value = 0;
     refundError.value = `单次申请不低于 ${fmtMoney(refundMinCents.value)}`;
@@ -424,13 +431,7 @@ function onRefundYuan(e: unknown) {
     refundError.value = `单次申请不超过 ${fmtMoney(refundMaxCents.value)}`;
     return;
   }
-  const normalized = yuanToCents(raw);
-  if (normalized == null || normalized <= 0) {
-    refundAmountCents.value = 0;
-    refundError.value = '请输入有效金额';
-    return;
-  }
-  refundAmountCents.value = normalized;
+  refundAmountCents.value = cents;
 }
 
 async function loadRefundRequests(seq = pageSeq) {
@@ -502,21 +503,21 @@ function onCustomAmount(e: unknown) {
     selectedAmountCents.value = 0;
     return;
   }
-  const yuan = Number(raw);
-  if (!Number.isFinite(yuan) || yuan <= 0) {
+  // 审查 §14：同 onRefundYuan——只换算一次、复用同一结果做校验与存储（含科学计数法/溢出拒绝）。
+  const cents = yuanToCents(raw);
+  if (cents == null) {
+    selectedAmountCents.value = 0;
+    customAmountError.value = '请输入有效金额';
+    return;
+  }
+  if (cents <= 0) {
     selectedAmountCents.value = 0;
     customAmountError.value = '请输入大于 0 的金额';
     return;
   }
-  if (Math.round(yuan * 100) > rechargeMaxCents.value) {
+  if (cents > rechargeMaxCents.value) {
     selectedAmountCents.value = 0;
     customAmountError.value = `单次充值不超过 ${fmtMoney(rechargeMaxCents.value)}`;
-    return;
-  }
-  const cents = yuanToCents(raw);
-  if (cents == null || cents <= 0) {
-    selectedAmountCents.value = 0;
-    customAmountError.value = '请输入有效金额';
     return;
   }
   selectedAmountCents.value = cents;
