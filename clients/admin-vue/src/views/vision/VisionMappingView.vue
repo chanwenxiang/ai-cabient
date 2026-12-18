@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >识别映射<HelpTip
-                content="端侧识别编号 → 商品的对应表；只有激活的映射参与结算推荐。识别在将邑端侧完成，云端不做识别；「识别名称」是厂商模型类目名（多为拼音/英文缩写），核对商品请看「平台商品」中文名。"
+                content="本页仅用于旧设备 / 兜底排查：现行商品特征识别流程不需要识别编号映射与模型同步，识别由将邑端侧按商品特征完成（商品管理挂接/建档 → 手机采集审核 → 设备详情同步上架 → 识别参数自动下发）。只有旧设备仍依赖「端侧识别编号 → 商品」对照表时，激活的映射才参与结算推荐；「识别名称」是厂商模型类目名，核对商品请看「平台商品」中文名。"
                 aria-label="识别映射口径"
             /></span>
           </div>
@@ -19,14 +19,11 @@
 
     <VisionFlowSteps :active="2" :device-id="deviceId" />
 
-    <el-alert
-      class="jy-legacy-alert"
-      type="warning"
-      :closable="false"
-      show-icon
-      title="现行商品特征识别流程不需要本页，仅用于旧设备 / 兜底排查"
-      description="现行识别由将邑端侧按商品特征完成：商品管理挂接/建档 → 手机采集审核 → 设备详情同步上架 → 识别参数自动下发。仅当旧设备仍依赖识别编号映射，或识别未命中需要隔离排查时，才使用下方映射复核与模型同步。"
-    />
+    <div class="jy-legacy-note">
+      <strong>现行商品特征识别流程不需要本页，仅用于旧设备 / 兜底排查。</strong>
+      现行识别由将邑端侧按商品特征完成：商品管理挂接/建档 → 手机采集审核 → 设备详情同步上架 →
+      识别参数自动下发；仅当旧设备仍依赖识别编号映射，或识别未命中需要隔离排查时，才使用下方映射复核与模型同步。
+    </div>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="load()">
       <el-form-item label="柜机" class="filter-item-grow">
@@ -1493,8 +1490,15 @@ onActivated(() => {
 .mapping-tabs {
   margin-top: var(--space-2);
 }
-.jy-legacy-alert {
+.jy-legacy-note {
   margin-bottom: var(--space-3);
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--el-text-color-regular);
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 4px;
 }
 .mapping-tabs :deep(.el-tabs__item) {
   font-size: 14px;

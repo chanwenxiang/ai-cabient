@@ -6790,6 +6790,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "6eb688e636ab",
+      "why": "并行会话提交的实测缺陷修复：consumer-mp 充值/退余额金额 opRefundYuan / onCustomAmount 原用 Math.round(yuan*100) 预检边界、又用 yuanToCents 存储且后者不复检，存在双重换算不一致与科学计数法/溢出漏判；统一只换算一次 yuanToCents 并用同一结果做正数/min/max 校验与存储。属单处金额换算一致性修复，不挂审计条目号、无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 同型）；验证：vitest 430 例 + vue-tsc 绿"
+    },
+    {
       "commit": "39f1afd3",
       "why": "第三轮复核（.dumate 同文件「第三轮复核」）指出两处噪音与两处登记缺口：①同一 1 小时窄带被 15 分钟调度重扫 4 次——短信有节流只是空转，电话待办的 ops 卡去重只对 OPEN 生效，运营在带内关卡后会被重复开卡；改为用 lastDunningRun 做增量取数（重启回落整带，下游节流/去重兜底）；②scanActionBand 无界分页，活动日一小时订单量突增会把整带读进内存；加单轮 2000 张上限 + 触顶 WARN（起点不回退）。另补两处会让 CI 变红、本地预检因并行会话未跟踪文档挡着没跑到的登记：V570 补 scheduled_task 种子行，PrepOrderSqlIT 补进 check-docker-tests-guarded 的 GUARDED 清单。属审查报告驱动的修复，无法按「条目→文件 + totalItems」对账，故入白名单带理由"
     },

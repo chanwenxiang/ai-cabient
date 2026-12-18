@@ -238,14 +238,13 @@ onMounted(async () => {
       </div>
     </template>
 
-    <el-alert
-      class="jy-products-alert"
-      type="info"
-      :closable="false"
-      show-icon
-      title="本页建档只建将邑商品，不会建立我方 SKU 挂接"
-      description="新条码建档后请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU。状态指引：可补货（免采集）= 已有识别资料，可直接到设备详情同步上架；待手机采集 / 已驳回 = 到商户小程序「商品采集」页拍照提交；手机图审核中 = 等待将邑审图；审核通过、可补货 = 到设备详情同步上架，柜内采集为可选增强。"
-    />
+    <div class="jy-products-note">
+      本页建档只建将邑商品，不会建立我方 SKU 挂接；新条码建档后请到「商品管理 →
+      将邑挂接」把该条码挂接到我方 SKU。状态指引：可补货（免采集）=
+      已有识别资料，可直接到设备详情同步上架；待手机采集 / 已驳回 =
+      到商户小程序「商品采集」页拍照提交；手机图审核中 = 等待将邑审图；审核通过、可补货 =
+      到设备详情同步上架，柜内采集为可选增强。
+    </div>
 
     <el-row :gutter="16" style="margin-top: 16px">
       <el-col :span="12">
@@ -401,8 +400,15 @@ onMounted(async () => {
   font-size: 12px;
   line-height: 1.6;
 }
-.jy-products-alert {
+.jy-products-note {
   margin-top: var(--space-3);
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--el-text-color-regular);
+  background: var(--el-color-info-light-9);
+  border: 1px solid var(--el-color-info-light-7);
+  border-radius: 4px;
 }
 .rules-hint {
   color: var(--el-text-color-secondary);
