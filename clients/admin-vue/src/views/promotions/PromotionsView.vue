@@ -1341,7 +1341,12 @@ const csvOptions: CrudCsvOptions = {
             return Number.isFinite(n) && n > 0 ? n : 1;
           })(),
           deviceScope: 'ALL',
-          ruleConfig: JSON.stringify({ deviceIds: [], merchantIds: [], skuIds, totalOrderLimit: 0 }),
+          ruleConfig: JSON.stringify({
+            deviceIds: [],
+            merchantIds: [],
+            skuIds,
+            totalOrderLimit: 0
+          }),
           description: row['描述'] || row.description || '',
           reduceCents: type === 'SKU_REDUCE' ? reduceCents : null,
           discountBps: type === 'SKU_DISCOUNT' ? discountBps : null,

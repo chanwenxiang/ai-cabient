@@ -510,8 +510,7 @@ async function batchDisable() {
   const { ok, failures } = await runFundReviewBatch(
     targets,
     (r) => String(r.couponDefId),
-    (r) =>
-      api.request(AdminEndpoints.couponDefinitionStatus(r.couponDefId ?? 0, 'INACTIVE'), 'PUT')
+    (r) => api.request(AdminEndpoints.couponDefinitionStatus(r.couponDefId ?? 0, 'INACTIVE'), 'PUT')
   );
   if (failures.length) {
     ElMessage.warning(

@@ -1576,10 +1576,7 @@ async function openFocusedTicket() {
   let row = crud.items.find((it) => String(it.ticketId ?? '') === String(focusId));
   if (!row) {
     try {
-      row = await api.request<DisputeTicketDto>(
-        AdminEndpoints.dispute(focusId),
-        'GET'
-      );
+      row = await api.request<DisputeTicketDto>(AdminEndpoints.dispute(focusId), 'GET');
     } catch {
       row = undefined;
     }

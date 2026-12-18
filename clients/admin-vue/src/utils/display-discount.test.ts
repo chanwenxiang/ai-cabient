@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  discountBpsToZhe,
-  discountZheText,
-  zheToDiscountBps
-} from '@/utils/display';
+import { discountBpsToZhe, discountZheText, zheToDiscountBps } from '@/utils/display';
 
 /**
  * N1 回归防护（2026-12-18 审查）。

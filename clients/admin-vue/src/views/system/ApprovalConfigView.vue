@@ -146,7 +146,8 @@
           <el-form-item label="禁止提交人自审">
             <el-switch v-model="metaForm.noSelfApproval" />
             <span style="margin-left: 12px; color: var(--el-text-color-secondary); font-size: 12px">
-              资金 / 承诺类审批建议开启：当审批节点没有有效审批人时，直接拒绝提交，绝不把单据派给提交人自己审。
+              资金 /
+              承诺类审批建议开启：当审批节点没有有效审批人时，直接拒绝提交，绝不把单据派给提交人自己审。
             </span>
           </el-form-item>
         </el-col>
