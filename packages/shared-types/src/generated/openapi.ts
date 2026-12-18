@@ -13448,6 +13448,7 @@ export interface components {
         UpsertApprovalDefinitionRequest: {
             defName?: string;
             enabled?: boolean;
+            noSelfApproval?: boolean;
             remark?: string;
             nodes?: components["schemas"]["ApprovalNodeDto"][];
         };
@@ -13463,6 +13464,7 @@ export interface components {
             bizType?: string;
             defName?: string;
             enabled?: boolean;
+            noSelfApproval?: boolean;
             remark?: string;
             nodes?: components["schemas"]["ApprovalNodeDto"][];
         };
@@ -16694,6 +16696,7 @@ export interface components {
             bizType: string;
             defName: string;
             enabled?: boolean;
+            noSelfApproval?: boolean;
             remark?: string;
             nodes?: components["schemas"]["ApprovalNodeDto"][];
         };
