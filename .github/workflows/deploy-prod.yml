@@ -148,4 +148,8 @@ jobs:
       - name: Deploy
         env:
           PROD_SSH_KEY: ~/.ssh/prod_key.pem
+          # 2026-12-18：自托管 runner 与目标机同机，固定走 loopback——默认 120.25.246.179 会绕公网 IP
+          # 回环上传 250MB 源码包（实测 ~130KB/s、20+ 分钟且易被掐断）。
+          PROD_HOST: 127.0.0.1
+          PROD_USER: root
         run: bash scripts/deploy-prod.sh
