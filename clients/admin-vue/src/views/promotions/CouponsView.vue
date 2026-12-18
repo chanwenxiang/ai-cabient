@@ -424,6 +424,7 @@ import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components
 import { useCrudTable } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { errorMessage } from '@/utils/error-message';
+import { runFundReviewBatch } from '@/utils/money-ui-contracts';
 import type {
   OpenApiCouponDefinitionDto,
   OpenApiPromotionActivityDto
@@ -502,21 +503,28 @@ async function batchDisable() {
     await ElMessageBox.confirm(`确认停用选中的 ${targets.length} 张优惠券？`, '批量停用', {
       type: 'warning'
     });
-    for (const row of targets) {
-      await api.request(
-        AdminEndpoints.couponDefinitionStatus(row.couponDefId ?? 0, 'INACTIVE'),
-        'PUT'
-      );
-    }
+  } catch {
+    return;
+  }
+  // 审查一致性：串行逐条隔离，单条失败不中断整批，并汇总成功/失败数。
+  const { ok, failures } = await runFundReviewBatch(
+    targets,
+    (r) => String(r.couponDefId),
+    (r) =>
+      api.request(AdminEndpoints.couponDefinitionStatus(r.couponDefId ?? 0, 'INACTIVE'), 'PUT')
+  );
+  if (failures.length) {
+    ElMessage.warning(
+      `已停用 ${ok} 张；${failures.length} 张失败（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
     ElMessage.success(`已停用 ${targets.length} 张优惠券`);
     crud.clearSelection();
-    await crud.load();
-    await loadActiveCoupons();
-  } catch (e: unknown) {
-    if (e !== 'cancel' && e !== 'close') {
-      ElMessage.error(errorMessage(e, '批量停用失败'));
-    }
   }
+  await crud.load();
+  await loadActiveCoupons();
 }
 
 const createForm = ref<{

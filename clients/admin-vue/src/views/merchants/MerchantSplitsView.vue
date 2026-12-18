@@ -915,6 +915,7 @@ import type {
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { runFundReviewBatch } from '@/utils/money-ui-contracts';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const route = useRoute();
@@ -1724,23 +1725,29 @@ async function batchConfirmLedger() {
     return;
   }
   acting.value = true;
-  let ok = 0;
   try {
-    for (const row of rows) {
-      await api.request(AdminEndpoints.merchantRevenueSplitConfirmLedger(row.splitId), 'POST', {
-        reason: '批量确认仅记账完结'
-      });
-      ok += 1;
-    }
-    ElMessage.success(`已确认完结 ${ok} 笔`);
-    crudSplits.clearSelection();
-    await crudSplits.load();
-  } catch (e) {
-    ElMessage.error(
-      e instanceof Error ? `已成功 ${ok} 笔；失败：${e.message}` : `已成功 ${ok} 笔后失败`
+    // 审查一致性：改为「逐条隔离」的串行批处理（复用资金批处理单源），单条失败不再中断整批，
+    // 且汇总成功/失败数，避免「已成功 N 笔」实为崩溃前计数、剩余静默未发。
+    const { ok, failures } = await runFundReviewBatch(
+      rows,
+      (r) => String(r.splitId),
+      (r) =>
+        api.request(AdminEndpoints.merchantRevenueSplitConfirmLedger(r.splitId), 'POST', {
+          reason: '批量确认仅记账完结'
+        })
     );
-    await crudSplits.load();
+    if (failures.length) {
+      ElMessage.warning(
+        `已确认完结 ${ok} 笔；${failures.length} 笔失败（${failures.slice(0, 3).join('；')}${
+          failures.length > 3 ? ' 等' : ''
+        }）`
+      );
+    } else {
+      ElMessage.success(`已确认完结 ${ok} 笔`);
+      crudSplits.clearSelection();
+    }
   } finally {
+    await crudSplits.load();
     acting.value = false;
   }
 }
