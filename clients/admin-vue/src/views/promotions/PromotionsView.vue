@@ -577,6 +577,7 @@ import {
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { errorMessage } from '@/utils/error-message';
+import { runFundReviewBatch } from '@/utils/money-ui-contracts';
 import type { OpenApiPromotionActivityDto } from '@aicabinet/shared-types';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { validateAdAssetFile } from '@/utils/upload-validate';
@@ -1093,16 +1094,25 @@ async function batchDisable() {
   if (!targets.length) return ElMessage.warning('请勾选已启用的活动');
   try {
     await ElMessageBox.confirm(`确认停用选中的 ${targets.length} 个活动？`, '批量停用');
-    for (const row of targets) {
-      await api.request(AdminEndpoints.promotionStop(row.activityId ?? 0), 'POST');
-    }
-    ElMessage.success(`已停用 ${targets.length} 个活动`);
-    await crud.load();
-  } catch (e: unknown) {
-    if (e !== 'cancel' && e !== 'close') {
-      ElMessage.error(errorMessage(e, '批量停用失败'));
-    }
+  } catch {
+    return;
   }
+  // 审查一致性：串行逐条隔离，单条失败不中断整批，并汇总成功/失败数。
+  const { ok, failures } = await runFundReviewBatch(
+    targets,
+    (r) => String(r.activityName ?? r.activityId),
+    (r) => api.request(AdminEndpoints.promotionStop(r.activityId ?? 0), 'POST')
+  );
+  if (failures.length) {
+    ElMessage.warning(
+      `已停用 ${ok} 个；${failures.length} 个失败（${failures.slice(0, 3).join('；')}${
+        failures.length > 3 ? ' 等' : ''
+      }）`
+    );
+  } else {
+    ElMessage.success(`已停用 ${targets.length} 个活动`);
+  }
+  await crud.load();
 }
 
 // ── 展示位（CB-082）─────────────────────────────────────────────
@@ -1290,53 +1300,69 @@ const csvOptions: CrudCsvOptions = {
   ],
   onImportRows: async (rows) => {
     let ok = 0;
+    const failures: string[] = [];
     for (const row of rows) {
-      const name = row['活动名称'] || row.activityName;
-      if (!name) continue;
-      const type = normalizeImportType(row['类型'] || row.activityType);
-      if (!SKU_TYPES.has(type)) {
-        throw new Error(`活动「${name}」类型无效：v1 仅支持商品立减 / 商品折扣 / 一口价`);
+      const name = (row['活动名称'] || row.activityName || '').toString().trim();
+      // 审查 N1/5/6（2026-12-18）：① 折扣走 zheToDiscountBps 单源换算（减掉万分比）并校验范围；
+      // ② 逐行隔离——原实现任一行 throw 即中断整批，且前 N-1 行已 POST+已 launch 却静默不回滚，
+      //    现改为单行失败仅计入 failures，其余行照常处理并汇总成功/失败数。
+      try {
+        if (!name) continue;
+        const type = normalizeImportType(row['类型'] || row.activityType);
+        if (!SKU_TYPES.has(type)) {
+          throw new Error('类型无效：v1 仅支持商品立减 / 商品折扣 / 一口价');
+        }
+        const start = parseImportTime(row['开始时间'] || row.startTime);
+        const end = parseImportTime(row['结束时间'] || row.endTime);
+        if (!start || !end || end <= start) throw new Error('时间无效');
+        const skuIds = String(row['参与商品ID(逗号分隔)'] || '')
+          .split(/[,，\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!skuIds.length) throw new Error('缺少参与商品ID');
+        const reduceCents = yuanToCents(row['立减(元)']) ?? null;
+        const fixedPriceCents = yuanToCents(row['一口价(元)']) ?? null;
+        let discountBps: number | null = null;
+        if (type === 'SKU_DISCOUNT') {
+          const zhe = Number(row['折扣(折)']);
+          discountBps = Number.isFinite(zhe) ? zheToDiscountBps(zhe) : null;
+          if (!discountBps || discountBps <= 0 || discountBps >= 10000) {
+            throw new Error('折扣无效，需在 0-10 折之间');
+          }
+        }
+        const created = await api.request<PromotionRow>(AdminEndpoints.promotions, 'POST', {
+          activityName: name,
+          activityType: type,
+          startTime: start.toISOString(),
+          endTime: end.toISOString(),
+          budgetCents: yuanToCents(row['预算(元)'] || row.budgetYuan) ?? 0,
+          userLimit: (() => {
+            const n = Number(row['每人限购'] || row.userLimit);
+            return Number.isFinite(n) && n > 0 ? n : 1;
+          })(),
+          deviceScope: 'ALL',
+          ruleConfig: JSON.stringify({ deviceIds: [], merchantIds: [], skuIds, totalOrderLimit: 0 }),
+          description: row['描述'] || row.description || '',
+          reduceCents: type === 'SKU_REDUCE' ? reduceCents : null,
+          discountBps: type === 'SKU_DISCOUNT' ? discountBps : null,
+          fixedPriceCents: type === 'SKU_FIXED_PRICE' ? fixedPriceCents : null
+        });
+        if (wantsEnabled(row['状态'] || row.status) && created?.activityId) {
+          await api.request(AdminEndpoints.promotionLaunch(created.activityId), 'POST');
+        }
+        ok++;
+      } catch (e) {
+        failures.push(`${name || '未命名'}：${e instanceof Error ? e.message : '导入失败'}`);
       }
-      const start = parseImportTime(row['开始时间'] || row.startTime);
-      const end = parseImportTime(row['结束时间'] || row.endTime);
-      if (!start || !end || end <= start) {
-        throw new Error(`活动「${name}」时间无效`);
-      }
-      const skuIds = String(row['参与商品ID(逗号分隔)'] || '')
-        .split(/[,，\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (!skuIds.length) {
-        throw new Error(`活动「${name}」缺少参与商品ID`);
-      }
-      const reduceCents = yuanToCents(row['立减(元)']) ?? null;
-      const discountZhe = Number(row['折扣(折)']);
-      const discountBps =
-        Number.isFinite(discountZhe) && discountZhe > 0 ? Math.round(discountZhe * 1000) : null;
-      const fixedPriceCents = yuanToCents(row['一口价(元)']) ?? null;
-      const created = await api.request<PromotionRow>(AdminEndpoints.promotions, 'POST', {
-        activityName: name,
-        activityType: type,
-        startTime: start.toISOString(),
-        endTime: end.toISOString(),
-        budgetCents: yuanToCents(row['预算(元)'] || row.budgetYuan) ?? 0,
-        userLimit: (() => {
-          const n = Number(row['每人限购'] || row.userLimit);
-          return Number.isFinite(n) && n > 0 ? n : 1;
-        })(),
-        deviceScope: 'ALL',
-        ruleConfig: JSON.stringify({ deviceIds: [], merchantIds: [], skuIds, totalOrderLimit: 0 }),
-        description: row['描述'] || row.description || '',
-        reduceCents: type === 'SKU_REDUCE' ? reduceCents : null,
-        discountBps: type === 'SKU_DISCOUNT' ? discountBps : null,
-        fixedPriceCents: type === 'SKU_FIXED_PRICE' ? fixedPriceCents : null
-      });
-      if (wantsEnabled(row['状态'] || row.status) && created?.activityId) {
-        await api.request(AdminEndpoints.promotionLaunch(created.activityId), 'POST');
-      }
-      ok++;
     }
     await crud.load();
+    if (failures.length) {
+      ElMessage.warning(
+        `已导入 ${ok} 条；${failures.length} 条失败（${failures.slice(0, 3).join('；')}${
+          failures.length > 3 ? ' 等' : ''
+        }）`
+      );
+    }
     return ok;
   }
 };

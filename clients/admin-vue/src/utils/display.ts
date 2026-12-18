@@ -136,16 +136,24 @@ export function centsToYuanFixed(cents: unknown): string {
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
 }
 
-/** 活动折扣：万分比 → 折（8500 ⇒ 8.5）。 */
+/**
+ * 活动折扣：后端 discountBps → 前端「折」。
+ *
+ * 🔴 N1（2026-12-18 审查）：后端 `PromotionPricingService.priceOf` 用
+ * `price = base * (10000 - discountBps) / 10000`，即 **discountBps 是「减掉的万分比」**
+ * （8.5 折 = 付 85% = 减 15% ⇒ discountBps=1500，见 PromotionPricingServiceTest 钉死）。
+ * 旧实现按「实付万分比」换算（8500⇒8.5），与后端相反，导致 8.5 折实际按 1.5 折收款。
+ * 修正为减掉口径：discountBps 1500 ⇒ 8.5 折。
+ */
 export function discountBpsToZhe(bps: unknown): number {
   const n = Number(bps);
-  return Number.isFinite(n) ? n / 1000 : 0;
+  return Number.isFinite(n) ? 10 - n / 1000 : 0;
 }
 
-/** 活动折扣：折 → 万分比（8.5 ⇒ 8500）。 */
+/** 活动折扣：前端「折」→ 后端 discountBps（减掉万分比）。8.5 折 ⇒ 1500。 */
 export function zheToDiscountBps(zhe: unknown): number {
   const n = Number(zhe);
-  return Number.isFinite(n) ? Math.round(n * 1000) : 0;
+  return Number.isFinite(n) ? Math.round((10 - n) * 1000) : 0;
 }
 
 /** 活动折扣展示：万分比 →「8.5 折」。 */
