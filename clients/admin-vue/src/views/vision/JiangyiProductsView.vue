@@ -402,7 +402,7 @@ onMounted(async () => {
 }
 .jy-products-note {
   margin-top: var(--space-3);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   font-size: 13px;
   line-height: 20px;
   color: var(--el-text-color-regular);
