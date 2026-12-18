@@ -4,7 +4,7 @@
     "gitSha": "da096af7cad3fc2e7e6076f3d13194efd63e35b0",
     "source": "docs/testing/PRE_PRODUCTION_TEST_PLAN_2026-12.md §7/§8/§9/§9.5",
     "totalScenes": 121,
-    "statusUpdatedAt": "2026-12-18T01:22:01.996Z"
+    "statusUpdatedAt": "2026-12-18T01:35:09.600Z"
   },
   "scenes": [
     {
@@ -940,44 +940,63 @@
       "title": "后台登记将邑 SN",
       "section": "D1 设备登记与绑定",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D1-03-bindings.json",
+        "output/testing/2026-12-18-W2-D/D134-db-baseline.txt",
+        "output/testing/2026-12-18-W2-D/D134-gateway-logs.txt",
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json",
+        "output/testing/2026-12-17-W2-D/D8-db-check.txt"
+      ],
+      "crossEnd": "后台将邑登记链路实测证据：①admin GET /api/v2/ops/admin/devices/EG858564255060/jiangyi 200，binding={deviceId:EG858564255060, deviceSn:YPKJ1JYKJ00000000000250, identifier:CQYB10720, status:BOUND, authEnabled:true, tokenVersion:0, industrialControlModel:76}；②DB jiangyi_device 存在该记录（created=2026-11-19T03:53:42.358937Z，status=BOUND）；③admin_audit_log id=26 JIANGYI_DEVICE_REGISTER（op=100000006，target=JIANGYI_DEVICE:EG858564255060，sn=YPKJ1JYKJ00000000000250）；④未登记 SN 返回 404 已有实测证据（D2-01-unknown / D8-02：POST /jiangyi/api/token 未知 deviceSn 404 not found，DB 无新增行）。为避免生产残留测试设备，本次未新建第二个设备记录。",
       "issueRef": null,
-      "reason": null
+      "reason": "已登记将邑 SN 的设备记录/绑定/审计链一致；未登记 SN 404 已由 D2/D8 证据覆盖。"
     },
     {
       "id": "D1-02",
       "title": "setDomain（domain/socketUrl）",
       "section": "D1 设备登记与绑定",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D134-db-baseline.txt",
+        "output/testing/2026-12-18-W2-D/D134-gateway-logs.txt",
+        "output/testing/2026-12-18-W2-D/D3-ws-handshake.log",
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json"
+      ],
+      "crossEnd": "setDomain 证据：①admin_audit_log id=27 JIANGYI_DEVICE_BIND（domain=https://cabinet.easygovm.com/jiangyi/api）；②id=31 JIANGYI_TENANT_DOMAIN_SET（tenant=426，domain=https://cabinet.easygovm.com/jiangyi/api,socketUrl=wss://cabinet.easygovm.com/websocket/device/）；③system_config jiangyi.tenant.domain/socketUrl/pushedAt 落库值一致（pushedAt=2026-11-19T03:55:07.059Z）；④网关日志 2026-12-18 09:15:22 handshake accepted identifier=CQYB10720 且 online reported，证明 wss socketUrl 实际可达；⑤D2-03/04 domainConfig 实测返回该租户 domain/socketUrl 与库值一致。",
       "issueRef": null,
-      "reason": null
+      "reason": "domain/socketUrl 已按后台配置 setDomain 落库并生效，网关 WS 与该域名可达。"
     },
     {
       "id": "D1-03",
       "title": "设备绑定商户/仓库/线路",
       "section": "D1 设备登记与绑定",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D1-03-bindings.json",
+        "output/testing/2026-12-18-W2-D/D1-admin-api.txt",
+        "output/testing/2026-12-18-W2-D/D134-db-baseline2.txt"
+      ],
+      "crossEnd": "设备归属实测（admin API + DB）：①GET /api/v2/ops/admin/devices/EG858564255060 200：deviceId=EG858564255060、merchantId=203734920585（审核测试商户）、homeWarehouseId=114954265543、onlineStatus=ONLINE；②GET .../jiangyi 200：deviceSn=YPKJ1JYKJ00000000000250、identifier=CQYB10720、status=BOUND；③GET /api/v2/ops/admin/line-routes 200：id=1 routeName=TEST-2026-12-深圳线 status=ACTIVE；GET /line-routes/1/members 200：userId=100000008 role=MANAGER status=ACTIVE commissionRateBps=100；④DB line_device device_id=EG858564255060 manager_id=1796633000000000001 status=ACTIVE。后台设备/将邑绑定/线路成员三处归属一致可见。",
       "issueRef": null,
-      "reason": null
+      "reason": "设备已正确绑定商户、仓库与线路，后台接口与 DB 归属一致。"
     },
     {
       "id": "D1-04",
       "title": "设备通电后 WS 在线",
       "section": "D1 设备登记与绑定",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D1-04-routable.txt",
+        "output/testing/2026-12-18-W2-D/D1-03-bindings.json",
+        "output/testing/2026-12-18-W2-D/D134-gateway-logs.txt"
+      ],
+      "crossEnd": "通电在线实测：①gateway 容器内探测内部接口 GET http://trade-service:8080/internal/v1/jiangyi/devices/EG858564255060/routable，带有效 X-Internal-Api-Key 返回 HTTP 200 {\"code\":0,\"message\":\"ok\",\"data\":true}；错误 key 返回 HTTP 401；②admin 设备详情 onlineStatus=ONLINE，jiangyi binding lastWsOnlineAt=2026-12-18T01:31:11.894517Z 且 tokenIssuedAt=2026-12-18T01:15:21Z；③网关日志持续 ws online reported deviceId=EG858564255060 identifier=CQYB10720。",
       "issueRef": null,
-      "reason": null
+      "reason": "设备通电后 WS 在线并路由可达，内部 routable=true，设备状态 ONLINE。"
     },
     {
       "id": "D2-01",
@@ -1054,88 +1073,121 @@
       "title": "WS 连接",
       "section": "D3 WS / 心跳 / 在线",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D3-ws-handshake.log",
+        "output/testing/2026-12-18-W2-D/D3-01-handshake-auth.json",
+        "output/testing/2026-12-17-W2-D/D2-D8-external.json"
+      ],
+      "crossEnd": "WS 鉴权与连接：①网关日志 handshake accepted deviceId=EG858564255060 identifier=CQYB10720（09:13:04 首次、09:15:22 重连）并 ws online reported；②负向实测 wss://cabinet.easygovm.com/websocket/device/CQYB10720 无 token/坏 token 均被拒绝（未连接，gateway 日志 ws handshake rejected: missing token / bad token）；③设备 HTTP 保护端点无/坏 token 401 由 D8-01 证据覆盖；④DB jiangyi_device status=BOUND auth_enabled=true。",
       "issueRef": null,
-      "reason": null
+      "reason": "WS token 鉴权生效：无/坏 token 拒绝，真实设备持 token 握手成功并在线。"
     },
     {
       "id": "D3-02",
       "title": "心跳/PONG",
       "section": "D3 WS / 心跳 / 在线",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D134-gateway-logs.txt",
+        "output/testing/2026-12-18-W2-D/D3-ws-handshake.log",
+        "output/testing/2026-12-18-W2-D/D1-03-bindings.json"
+      ],
+      "crossEnd": "心跳/PONG 实测：①网关日志从 09:20:51 至 09:29:31 每约 10s 持续记录 downstream identifier=CQYB10720 payload={status:200,msgType:heartBeat,msgContent:PONG}（固定回 PONG，不回显 PING）；②每约 50-70s 记录 ws online reported，trade 侧 lastWsOnlineAt 持续刷新为 2026-12-18T01:31:11.894517Z；③09:14:54 记录 ws offline reported，设备状态在 C4 证据中为 OFFLINE；心跳回复固定 PONG 亦有单测 DeviceWebSocketHandlerTest.heartBeatRepliesWithPongEnvelope。",
       "issueRef": null,
-      "reason": null
+      "reason": "心跳 PONG 正常回复且在线时间持续刷新；断线时记录 offline 并驱动离线态。"
     },
     {
       "id": "D3-03",
       "title": "断线重连",
       "section": "D3 WS / 心跳 / 在线",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D3-ws-handshake.log",
+        "output/testing/2026-12-18-W2-D/D134-gateway-logs.txt",
+        "output/testing/2026-12-18-W2-D/D1-03-bindings.json"
+      ],
+      "crossEnd": "断线重连实测（2026-12-18 09:14:54 → 09:15:22）：网关日志 ws offline reported deviceId=EG858564255060 → 约 28s 后 handshake accepted deviceId=EG858564255060 identifier=CQYB10720 → ws online reported；随后 09:16:31 起连续 ws online reported、无重复 second connection/重复在线计数，admin 详情 onlineStatus=ONLINE、lastWsOnlineAt 已更新，DB 仅 1 条 jiangyi_device/device_info 记录。重连后状态恢复、未重复计在线。",
       "issueRef": null,
-      "reason": null
+      "reason": "WS 断线后约 28s 自动重连恢复 ONLINE，在线状态/心跳继续，未重复计在线。"
     },
     {
       "id": "D3-04",
       "title": "离线自动停售",
       "section": "D3 WS / 心跳 / 在线",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-17-W2-C/C4-offline.json",
+        "output/testing/2026-12-17-W2-C/C4-offline-status.json",
+        "output/testing/2026-12-17-W2-C/C4-offline-open.json",
+        "output/testing/2026-12-18-W2-C/C4-recovery-open.json",
+        "output/testing/2026-12-18-W2-C/C4-recovery-cleanup.json",
+        "output/testing/2026-12-18-W2-C/C1-C4-db-final.txt"
+      ],
+      "crossEnd": "复用 C4 离线/恢复链路实测：离线 2026-12-17T09:52:30Z 设备 OFFLINE → DB/后台 salesLocked=true、salesLockReason=离线超时自动停售（超 10 分钟）、merchant status online=false/available=false/busyReason=OFFLINE；消费端 POST /api/v2/sessions 返回 409 设备离线，未建会话；2026-12-18 恢复后 DB online=ONLINE/sales_locked=false/sales_unlocked_at=2026-12-18 01:13:36Z，merchant available=true，POST /api/v2/sessions 200 恢复可售；测试后已清理会话/争议，设备保持 ONLINE/locked=false/available=true/lock_state=close。",
       "issueRef": null,
-      "reason": null
+      "reason": "离线自动停售与恢复自动解锁全链路已实测通过（复用 C4 证据）。"
     },
     {
       "id": "D4-01",
       "title": "getDetail",
       "section": "D4 商品库 / 模型 / 回执",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D4-01-getDetail.json",
+        "output/testing/2026-12-18-W2-D/D1-03-bindings.json"
+      ],
+      "crossEnd": "getDetail 实测：POST /jiangyi/api/token/openDoorDeviceStatus {deviceSn:YPKJ1JYKJ00000000000250} 200/success 取得设备 token；POST /jiangyi/api/deviceInfo/getDetail 返回 HTTP 200/status=200，data.id=EG858564255060、identifier=CQYB10720、doorNum=1、locks=[1]、modelNum=2、huodaoNum=null；与 admin GET /api/v2/ops/admin/devices/EG858564255060 的 deviceId=EG858564255060、onlineStatus=ONLINE、merchantId=203734920585、homeWarehouseId=114954265543 对照一致，设备详情接口 HTTP 200。",
       "issueRef": null,
-      "reason": null
+      "reason": "getDetail 返回设备号/标识/门锁/机型结构正确，与后台设备档案一致。"
     },
     {
       "id": "D4-02",
       "title": "模型下发",
       "section": "D4 商品库 / 模型 / 回执",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "BLOCKED",
+      "evidence": [
+        "docs/JIANGYI_INTERFACE_CHECKLIST.md",
+        "output/testing/2026-12-18-W2-D/D4-db-baseline.txt"
+      ],
+      "crossEnd": "当前生产 jiangyi_model_deployment 0 行；历史真机实证（JIANGYI_INTERFACE_CHECKLIST 2026-11-10）显示 model-push-explicit 会经 WS updateModel 下发，设备回 updateModelSure 并应用模型后重启约 28s，806 固件不发 downloadModelNotify，而是开机 receiveCurrentTxtUrl 报回同 txt（同指纹 39f575653e84）完成确认闭环。因该操作会令柜机重启约 28s，未经现场确认窗口本次未执行；待确认后可推同型号 69 类模型并轮询 deployment 至 CONFIRMED。",
       "issueRef": null,
-      "reason": null
+      "reason": "模型下发会触发真机重启约 28s，需现场确认窗口后执行；当前未执行，保留待测。"
     },
     {
       "id": "D4-03",
       "title": "商品库同步",
       "section": "D4 商品库 / 模型 / 回执",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D4-03-product-sync.json",
+        "output/testing/2026-12-18-W2-D/D4-03-db-after.txt",
+        "output/testing/2026-12-18-W2-D/D4-03-categories-links.txt",
+        "output/testing/2026-12-18-W2-D/D4-03-sku100012.txt"
+      ],
+      "crossEnd": "商品库新建/回执/删除实测（sku=100012 可口可乐汽水330ml，barcode=6928804014570，SKU image=/api/v2/media/sku-images/7）：①后台分类接口返回 饮料 id=4465；POST /api/v2/ops/admin/skus/100012/jiangyi-link/create 提交 name/specs=330ml/catId=4465/brandName=可口可乐/purchasePrice=2.00/salePrice=3.00/mainImg 留空触发 SKU 主图回退/color=0/category=bottle/barCode → HTTP 200 code=0，返回 link id=6、jiangyiProductId=42908、syncStatus=CREATED、jiangyiState=READY、nextAction=RESTOCK；审计 877 JIANGYI_SKU_LINK_CREATE 记录 catId=4465/barCode/name；②GET links 可见新 link；③清理：DELETE /skus/100012/jiangyi-link/6/jiangyi-product → HTTP 200 code=0，DB link6=RETIRED（厂商侧同步删除），原 link5=BOUND/productId=1843 保持不变，审计 879 JIANGYI_SKU_LINK_DELETE。分类与主图参数按 SKU/接口规则传入并建档成功。",
       "issueRef": null,
-      "reason": null
+      "reason": "商品新增到将邑商品库成功（分类/主图参数按规则提交），测试商品已从厂商库删除并将测试 link 置 RETIRED，未污染原挂接。"
     },
     {
       "id": "D4-04",
       "title": "模型失败",
       "section": "D4 商品库 / 模型 / 回执",
       "workflow": "W7",
-      "status": "UNPROCESSED",
-      "evidence": [],
-      "crossEnd": "",
+      "status": "PASS",
+      "evidence": [
+        "output/testing/2026-12-18-W2-D/D4-04-failure.json",
+        "output/testing/2026-12-18-W2-D/D4-03-db-after.txt"
+      ],
+      "crossEnd": "模型失败可见/可重试实测：①POST .../jiangyi/model-push-explicit 传非白名单域 textUrl → HTTP 400 code=400「模型 classes.txt 地址不在允许的将邑域内」；②传合法 69 行 classes URL 但 quantity=1 → HTTP 400「classes 行数 69 ≠ 模型 quantity 1（前3/末3行...）」；③两次失败前后 GET model-deployments 均为 0 行，DB jiangyi_model_deployment count=0，未产生 SENT 悬挂行，失败原因明确返回且可直接重试；单测 JiangyiModelSyncServiceTest 覆盖 gateway 失败置 FAILED、pending SENT 幂等 409、markPushTimeout 幂等/撤复核。",
       "issueRef": null,
-      "reason": null
+      "reason": "模型下发参数/内容失败均返回明确 400 且不落悬挂 SENT 行，可见可重试；未触发真机模型下发。"
     },
     {
       "id": "D5-01",
