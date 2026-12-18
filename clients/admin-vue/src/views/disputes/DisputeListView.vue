@@ -1569,11 +1569,15 @@ function applyRouteQuery() {
 
 async function openFocusedTicket() {
   if (!focusDisputeId.value || detailVisible.value) return;
-  let row = crud.items.find((it) => String(it.ticketId ?? '') === String(focusDisputeId.value));
+  // 审查：深链 focus 一次性消费——原实现不清 focusDisputeId，关抽屉后再次 search/activate
+  // 会命中并重开详情。读取后即清空，只在深链进入时打开一次。
+  const focusId = focusDisputeId.value;
+  focusDisputeId.value = '';
+  let row = crud.items.find((it) => String(it.ticketId ?? '') === String(focusId));
   if (!row) {
     try {
       row = await api.request<DisputeTicketDto>(
-        AdminEndpoints.dispute(focusDisputeId.value),
+        AdminEndpoints.dispute(focusId),
         'GET'
       );
     } catch {

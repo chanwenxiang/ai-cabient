@@ -752,6 +752,7 @@ interface Withdraw {
   merchantId: string;
   merchantName?: string;
   amountCents: number;
+  feeCents?: number | null;
   status: string;
   payChannel?: string;
   payoutRef?: string;
@@ -1392,7 +1393,13 @@ async function submitWithdraw() {
 async function review(row: Withdraw, approve: boolean) {
   try {
     await ElMessageBox.confirm(
-      approve ? `确认通过该提现申请并打款 ${yuan(row.amountCents)}？` : `确认驳回该提现申请？`,
+      approve
+        ? `确认通过该提现申请并打款 ${yuan(row.amountCents)}${
+            row.feeCents != null
+              ? `（扣手续费 ${yuan(row.feeCents)}，实付约 ${yuan((row.amountCents ?? 0) - row.feeCents)}）`
+              : ''
+          }？`
+        : `确认驳回该提现申请？`,
       approve ? '通过并打款' : '驳回申请',
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
     );

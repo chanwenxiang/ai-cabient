@@ -1,6 +1,8 @@
 package com.aicabinet.trade.support;
 
 import com.aicabinet.trade.domain.WarehouseMovement;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -21,6 +23,8 @@ import java.util.Map;
  * </ul>
  */
 public final class WarehouseMonthlyCloseMath {
+
+    private static final Logger log = LoggerFactory.getLogger(WarehouseMonthlyCloseMath.class);
 
     /** 仓库报损核销流水标记（InventoryOpsService.doWarehouseWriteOff 经 binStockChange 写入）。 */
     public static final String REF_WRITE_OFF = "WRITE_OFF";
@@ -121,6 +125,12 @@ public final class WarehouseMonthlyCloseMath {
                 }
             }
             default -> {
+                // 审查：未登记的流水类型会静默落进采购/调出分桶（fail-open）。不改分桶以保持
+                // 既有月结数值与单测，但留 warn，让新增 movementType 忘了加 case 时能被静态/日志发现。
+                if (!type.isEmpty()) {
+                    log.warn("monthly-close unmapped movementType={} refType={} delta={} -> bucket by sign",
+                            type, ref, delta);
+                }
                 if (delta > 0) {
                     acc.purchaseInQty += delta;
                 } else if (delta < 0) {

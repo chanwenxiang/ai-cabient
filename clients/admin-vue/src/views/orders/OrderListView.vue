@@ -1604,6 +1604,8 @@ function reset() {
   createdRange.value = null;
   status.value = '';
   statusTab.value = 'ALL';
+  // 审查：onStatusTab 会持久化页签，但 reset 只改内存值——刷新后仍回到重置前记住的页签。
+  localStorage.setItem('ops_order_status_tab', 'ALL');
   overdueOnly.value = false;
   hideZeroOrders.value = true;
   persistHideZeroPreference(true);
@@ -1711,6 +1713,9 @@ function applyRouteQuery() {
 async function maybeOpenFocusedOrder(rows: OrderSummary[]) {
   const oid = focusOrderId.value.trim();
   if (!oid) return;
+  // 审查：深链 focus 一次性消费——原实现不清 focusOrderId，导致 fetchPage 里每次
+  // 翻页/搜索/刷新都会再次命中并自动重开详情抽屉。读取后即清空，只在首查打开一次。
+  focusOrderId.value = '';
   const hit = rows.find((r) => r.orderId === oid);
   if (hit) {
     await openDetail(hit);
