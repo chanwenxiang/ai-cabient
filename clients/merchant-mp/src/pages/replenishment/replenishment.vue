@@ -51,7 +51,7 @@
       </view>
 
       <view v-if="!loading && pendingCount === 0 && !loadError" class="idle-tip">
-        <text class="idle-title">今日暂无待补货</text>
+          <text class="idle-title">{{ lowStockList.length ? '今日暂无系统派发的补货任务，但有 ' + lowStockList.length + ' 台柜机有缺口，可在下方「缺货巡柜」直接生成' : '今日暂无待补货' }}</text>
         <text class="idle-desc"
           >可扫码巡柜查看缺货，或切换「已完成」回顾记录；新任务由调度下发</text
         >
@@ -124,7 +124,7 @@
         v-else-if="!tasks.length"
         icon="/static/menu/replenish.png"
         :title="emptyHint"
-        hint="扫码到柜可查看缺货；新任务由调度下发"
+        hint="扫码找柜可查看缺货；新任务由调度下发"
       >
         <view class="empty-actions-row">
           <!-- 2026-12-17 按钮收敛：empty-scan 裸 button → app-button。
@@ -144,7 +144,7 @@
             label="查看全部"
             @click="changeStatus('')"
           />
-          <app-button :block="false" label="扫码到柜" @click="onScan" />
+          <app-button :block="false" label="扫码找柜" @click="onScan" />
         </view>
       </empty-state>
       <view
