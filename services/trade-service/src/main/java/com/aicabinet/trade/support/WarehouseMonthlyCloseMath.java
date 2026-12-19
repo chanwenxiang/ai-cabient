@@ -1,8 +1,6 @@
 package com.aicabinet.trade.support;
 
 import com.aicabinet.trade.domain.WarehouseMovement;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -23,8 +21,6 @@ import java.util.Map;
  * </ul>
  */
 public final class WarehouseMonthlyCloseMath {
-
-    private static final Logger log = LoggerFactory.getLogger(WarehouseMonthlyCloseMath.class);
 
     /** 仓库报损核销流水标记（InventoryOpsService.doWarehouseWriteOff 经 binStockChange 写入）。 */
     public static final String REF_WRITE_OFF = "WRITE_OFF";
@@ -124,19 +120,18 @@ public final class WarehouseMonthlyCloseMath {
                     acc.transferOutQty += -delta;
                 }
             }
-            default -> {
-                // 审查：未登记的流水类型会静默落进采购/调出分桶（fail-open）。不改分桶以保持
-                // 既有月结数值与单测，但留 warn，让新增 movementType 忘了加 case 时能被静态/日志发现。
-                if (!type.isEmpty()) {
-                    log.warn("monthly-close unmapped movementType={} refType={} delta={} -> bucket by sign",
-                            type, ref, delta);
-                }
+            case "BIN_MOVE_OUT", "BIN_MOVE_IN", "TRANSFER_LOSS", "TRANSFER_LOSS_ARRIVAL",
+                    "OUTBOUND", "RETURN", "ADJUSTMENT" -> {
+                // 字典内已知但月结无专列的历史类型：沿用既有按正负归入采购/调出桶的口径，
+                // 保持存量月结数值不变；真正未登记的新类型走 default fail-closed，不再静默算进分桶。
                 if (delta > 0) {
                     acc.purchaseInQty += delta;
                 } else if (delta < 0) {
                     acc.transferOutQty += -delta;
                 }
             }
+            default -> throw new IllegalStateException(
+                    "月结未登记的库存流水类型：" + type + "（refType=" + ref + "，delta=" + delta + "）");
         }
     }
 }

@@ -129,6 +129,12 @@ public class RestartCatchupJob {
         // 🔴 必须传 descriptor.action()（getter 返回的 Runnable），不能写 descriptor::action——
         // 后者是「调用 getter」的方法引用，run() 时只取到 action 却不执行它，造成假补跑。
         taskService.runAllowingBuiltin(descriptor.action());
+        // 以业务表落库结果为准：任务被后台停用或执行失败时 action 会静默返回，不能凭「调用了 action」报补跑成功。
+        FinanceMarginDailyLock after = marginLockMapper.selectById(yesterday);
+        if (after == null) {
+            log.warn("restart catchup: {} 业务日 {} 补跑未产生固化结果（任务可能被停用或执行失败）", key, yesterday);
+            return 0;
+        }
         log.info("restart catchup: {} 业务日 {} 已补跑", key, yesterday);
         return 1;
     }

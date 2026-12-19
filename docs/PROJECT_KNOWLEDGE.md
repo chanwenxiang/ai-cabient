@@ -703,6 +703,23 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-19（提交审查整改：告警防抖/导入 N+1/权限显式名单/迁移滚动兼容等）
+
+- ✅ **P2-1 告警**：`MerchantDeviceIncidentNotifyService` 边沿标记外恢复 30 分钟抖动防抖（防抖标记不随恢复清除），恢复只清边沿；
+  `DeviceAssetService` 在 BIND/UNBIND/RETIRE 时主动清该设备全部事件边沿标记，避免恢复信号缺失 30 天静默。
+- ✅ **P2-3 导入读路径**：`ExternalChannelImportService` 列表模板 1 次预取、SKU 建议与人员归仓批量解析
+  （新增 `WarehouseMapper.selectActiveWarehouseRefsByManagerUserIds`），详情/列表/预览不再逐行查库。
+- ✅ **P2-4/P2-2 迁移**：`V583` 订正 `restart-catchup` 的 `schedule_desc` 为「每日 12:00（含启动后补扫一次）」；
+  `V584` 把一致性导出权限收敛为显式白名单 `admin/operator/finance` 并回收其他角色。
+- ✅ **P2-5 部署与迁移闸门**：`deploy-prod.sh` 滚动替换失败用旧镜像 ID 回滚 trade-service；
+  `check-migration-safety` 新增 `ROLLING_COMPAT: breaking` 强制声明（DROP/RENAME/TRUNCATE/ALTER TYPE），配自测与 `docs/MIGRATION_SAFETY.md`。
+- ✅ **P2-6/P2-7/P3-3/P3-4/P3-6**：审批定义入口对资金类 bizType 强制 `no_self_approval=true`；台账操作人 notes 解析改为
+  `btrim + \s+` 与补货员报表同口径；江邑 `createInJiangyi` 增加 SKU/将邑商品双分布式锁；
+  重启补跑以业务表落库为准确认是否真补跑；月结已知历史类型显式保桶、未知 `movementType` fail-closed 抛错。
+- ✅ **P1-1 手工 SQL**：`manual-n1-discount-bps-fix.sql` 增加必填上线时间截止闸门（未替换占位符直接报错），排除上线后新口径行。
+- 📌 **未成立项**：P1-2 通知 DEAD 兜底已在 12-14/15 落地（`NotificationDispatchOutboxScheduler.reportNewlyDead` + V573），无需再改。
+- 🧪 **验证**：定向 Maven 测试通过；`node scripts/pre-push-ci-preflight.mjs`（`OPENAPI_DRIFT_ACK=1`，确认无 API 形状变更）全绿；文档/门禁已同步。
+
 ### 2026-12-16（CB-106 落地：券/活动支持按线长多选投放，实时跟随线长当前绑定）
 
 - ✅ **口径（2026-12-16 用户拍板）**：新增 `LINE_MANAGER` 投放范围，支持多选；按柜机当前

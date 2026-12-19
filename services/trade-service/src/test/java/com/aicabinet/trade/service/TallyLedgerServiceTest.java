@@ -47,9 +47,11 @@ class TallyLedgerServiceTest {
 
         ArgumentCaptor<String> countSql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForObject(countSql.capture(), eq(Long.class), any(Object[].class));
-        assertTrue(countSql.getValue().contains("substring(t.notes from '^self-initiated by user ([0-9]+)$')"),
-                "MA-658：历史自助补货任务（assignee 为空）须按 notes 中的操作人兜底归属");
-        assertTrue(countSql.getValue().contains("COALESCE(t.assignee_user_id, CAST(NULLIF(substring(t.notes"),
+        assertTrue(countSql.getValue().contains(
+                        "substring(btrim(t.notes) from '^self-initiated by user\\s+([0-9]+)$')"),
+                "MA-658：历史自助补货任务（assignee 为空）须按 notes 中的操作人兜底归属，"
+                        + "且与补货员报表同口径（trim + 空白容忍）");
+        assertTrue(countSql.getValue().contains("COALESCE(t.assignee_user_id, CAST(NULLIF(substring(btrim(t.notes)"),
                 "操作人归属优先 assignee_user_id，空值回退 notes 解析");
         assertTrue(countSql.getValue().contains(", 0) > 0"),
                 "系统动作（无操作员）不算理货记录");
@@ -110,8 +112,8 @@ class TallyLedgerServiceTest {
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForObject(sqlCaptor.capture(), eq(Long.class), any(Object[].class));
         assertTrue(sqlCaptor.getValue().contains(
-                        "AND COALESCE(t.assignee_user_id, CAST(NULLIF(substring(t.notes from "
-                                + "'^self-initiated by user ([0-9]+)$'), '') AS bigint)) = ?"),
+                        "AND COALESCE(t.assignee_user_id, CAST(NULLIF(substring(btrim(t.notes) from "
+                                + "'^self-initiated by user\\s+([0-9]+)$'), '') AS bigint)) = ?"),
                 "operatorUserId 过滤须与统计归属同表达式，否则自助补货任务筛选不到");
     }
 

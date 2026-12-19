@@ -43,6 +43,9 @@ pnpm check:migration-safety
 - 热表上的 `ALTER COLUMN` / `TYPE` / `SET NOT NULL`（无 `MIGRATION_REVIEWED`）→ 失败
 - 非热表 `ALTER COLUMN` 无评审 → 警告
 - 大表名（`cabinet_order` / `shopping_session` / `payment_operation` 等）上的非 CONCURRENTLY 建索引 → 警告/失败
+- **破坏滚动替换兼容的 DDL**（`DROP COLUMN` / `DROP TABLE` / `TRUNCATE` / `RENAME` / `ALTER COLUMN ... TYPE`）
+  未显式声明 `ROLLING_COMPAT: breaking` → 失败（滚动替换期间旧副本仍在新 schema 上服务，
+  迁移必须先于旧代码可读；breaking 变更需在 NOTES 说明停旧副本/兼容方案）
 
 历史已合并脚本不重审；只拦 PR 增量。
 
@@ -52,6 +55,7 @@ pnpm check:migration-safety
 -- MIGRATION_REVIEWED: yes
 -- TABLES: cabinet_order (~估行数)
 -- LOCK_RISK: low|medium|high
+-- ROLLING_COMPAT: breaking（仅破坏滚动兼容的 DDL 需要；否则可省略）
 -- ROLLBACK: Vxxx__rollback_note.sql 或 irreversible
 -- NOTES: 低峰执行；已在 staging 验证锁等待 < Ns
 ```

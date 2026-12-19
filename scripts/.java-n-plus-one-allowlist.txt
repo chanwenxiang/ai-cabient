@@ -19,13 +19,13 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/DepartmentServi
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceIdService.java:60
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:421
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:679
-services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java:436
+services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java:547
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:601
 services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiRestockService.java:106
 services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java:100
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:381
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:554
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:186
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:216
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:280
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:382

@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 @Mapper
@@ -88,4 +89,51 @@ public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
             LIMIT 1
             """)
     Warehouse selectFirstActiveByManagerUserId(@Param("userId") Long userId);
+
+    /**
+     * 批量查多个负责人名下的启用仓（用于外部导入读路径人员归仓批量解析，避免逐人逐行查库）。
+     */
+    @Select("""
+            <script>
+            SELECT m.user_id AS "userId", w.warehouse_id AS "warehouseId"
+            FROM warehouse w
+            JOIN warehouse_manager m ON m.warehouse_id = w.warehouse_id
+            WHERE w.status = 'ACTIVE'
+              AND COALESCE(w.is_deleted, FALSE) = FALSE
+              AND m.user_id IN
+              <foreach collection="userIds" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+            ORDER BY w.warehouse_id
+            </script>
+            """)
+    List<WarehouseManagerRef> selectActiveWarehouseRefsByManagerUserIds(@Param("userIds") Collection<Long> userIds);
+
+    /** 负责人-启用仓映射行（仅批量解析用，不承载完整 Warehouse 字段）。 */
+    class WarehouseManagerRef {
+        private Long userId;
+        private String warehouseId;
+
+        public WarehouseManagerRef() {
+        }
+
+        public WarehouseManagerRef(Long userId, String warehouseId) {
+            this.userId = userId;
+            this.warehouseId = warehouseId;
+        }
+
+        public Long getUserId() {
+            return userId;
+        }
+
+        public void setUserId(Long userId) {
+            this.userId = userId;
+        }
+
+        public String getWarehouseId() {
+            return warehouseId;
+        }
+
+        public void setWarehouseId(String warehouseId) {
+            this.warehouseId = warehouseId;
+        }
+    }
 }

@@ -64,6 +64,7 @@ public class DeviceAssetService {
     private final PermissionService permissionService;
     private final AdminAuditService auditService;
     private final DistributedLockService distributedLockService;
+    private final MerchantDeviceIncidentNotifyService incidentNotifyService;
         /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final DeviceAssetService self;
 
@@ -77,7 +78,9 @@ public class DeviceAssetService {
                               MerchantScopeService merchantScopeService,
                               PermissionService permissionService,
                               AdminAuditService auditService,
-                              DistributedLockService distributedLockService, @Lazy DeviceAssetService self) {
+                              DistributedLockService distributedLockService,
+                              MerchantDeviceIncidentNotifyService incidentNotifyService,
+                              @Lazy DeviceAssetService self) {
         this.deviceInfoMapper = deviceInfoMapper;
         this.lifecycleEventMapper = lifecycleEventMapper;
         this.inventoryMapper = inventoryMapper;
@@ -89,6 +92,7 @@ public class DeviceAssetService {
         this.permissionService = permissionService;
         this.auditService = auditService;
         this.distributedLockService = distributedLockService;
+        this.incidentNotifyService = incidentNotifyService;
         this.self = self;
     }
 
@@ -122,6 +126,10 @@ public class DeviceAssetService {
         // 原商户的设备列表/异常/报表仍含该柜且能继续操作（未复绑窗口期的越权面）。
         if ("UNBIND".equals(action) && device.getMerchantId() == null) {
             deviceInfoMapper.clearMerchantId(deviceId);
+        }
+        // 换绑/退役/移除后恢复信号可能缺失，主动清离线/停售告警的边沿标记，避免 30 天 TTL 内静默。
+        if ("BIND".equals(action) || "UNBIND".equals(action) || "RETIRE".equals(action)) {
+            incidentNotifyService.clearAllIncidentAlerts(deviceId);
         }
         recordEvent(deviceId, from, transition.toStatus(), action, operatorId, remark);
         auditService.appendLog(operatorId, "DEVICE_LIFECYCLE", "DEVICE", deviceId,

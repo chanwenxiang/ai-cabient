@@ -106,4 +106,21 @@ class ReplenishmentStaffReportServiceTest {
         assertEquals(1L, rows.get(0).totalTasks());
         assertEquals(1L, rows.get(0).completedTasks());
     }
+
+    @Test
+    void report_resolvesSelfInitiatedNotesWithExtraWhitespace() {
+        ReplenishmentStaffReportService service =
+                new ReplenishmentStaffReportService(taskRepository, userInfoRepository);
+        Instant now = Instant.now();
+        ReplenishmentTask legacy = task(null, "PENDING", now.minus(10, ChronoUnit.MINUTES), null, null);
+        // 与理货台账同一口径：trim 后允许 userId 前有多个空白
+        legacy.setNotes("  self-initiated by user   100000007  ");
+        when(taskRepository.findByCreatedAtAfter(any())).thenReturn(List.of(legacy));
+        when(taskRepository.findByCompletedAtAfter(any())).thenReturn(List.of());
+
+        List<ReplenishmentStaffRowDto> rows = service.report(30);
+
+        assertEquals(1, rows.size());
+        assertEquals(100000007L, rows.get(0).userId());
+    }
 }

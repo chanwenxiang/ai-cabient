@@ -472,7 +472,8 @@ public class ApprovalWorkflowService {
         def.setBizType(bizType);
         def.setDefName(req.defName().trim());
         def.setEnabled(req.enabled() == null || Boolean.TRUE.equals(req.enabled()));
-        def.setNoSelfApproval(Boolean.TRUE.equals(req.noSelfApproval()));
+        // 资金/承诺类审批从定义入口即强制勾选禁自审，避免管理台漏勾造成 maker-checker 缺口。
+        def.setNoSelfApproval(MONEY_BIZ_TYPES.contains(bizType) || Boolean.TRUE.equals(req.noSelfApproval()));
         def.setRemark(trim(req.remark()));
         def.setCreatedAt(Instant.now());
         definitionRepository.insert(def);
@@ -504,7 +505,10 @@ public class ApprovalWorkflowService {
         if (req.enabled() != null) {
             def.setEnabled(req.enabled());
         }
-        if (req.noSelfApproval() != null) {
+        if (MONEY_BIZ_TYPES.contains(def.getBizType())) {
+            // 资金/承诺类审批禁止在定义编辑时关闭禁自审。
+            def.setNoSelfApproval(true);
+        } else if (req.noSelfApproval() != null) {
             def.setNoSelfApproval(req.noSelfApproval());
         }
         if (req.remark() != null) {

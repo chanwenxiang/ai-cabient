@@ -78,6 +78,23 @@ class WarehouseMonthlyCloseMathTest {
         assertEquals(4, a.restockQty);
     }
 
+    @Test
+    void knownLegacyTypesKeepSignBucket() {
+        WarehouseMovement moveOut = move("SKU-F", "BIN_MOVE_OUT", null, -2, START.plusSeconds(1));
+        WarehouseMovement lossArrival = move("SKU-F", "TRANSFER_LOSS_ARRIVAL", null, 3, START.plusSeconds(2));
+        WarehouseMonthlyCloseMath.Acc a = WarehouseMonthlyCloseMath.aggregate(
+                List.of(moveOut, lossArrival), START, END).get("SKU-F");
+        assertEquals(3, a.purchaseInQty);
+        assertEquals(2, a.transferOutQty);
+    }
+
+    @Test
+    void unknownMovementType_failsClosed() {
+        WarehouseMovement unknown = move("SKU-G", "BRAND_NEW_TYPE", null, 5, START.plusSeconds(1));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> WarehouseMonthlyCloseMath.aggregate(List.of(unknown), START, END));
+    }
+
     private static WarehouseMovement move(String sku, String type, String ref, int delta, Instant at) {
         WarehouseMovement row = new WarehouseMovement();
         row.setSkuId(sku);

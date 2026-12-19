@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.ApprovalNodeDto;
+import com.aicabinet.common.dto.CreateApprovalDefinitionRequest;
 import com.aicabinet.common.dto.UpsertApprovalDefinitionRequest;
 import com.aicabinet.trade.domain.ApprovalDefinition;
 import com.aicabinet.trade.domain.ApprovalInstance;
@@ -178,6 +179,54 @@ class ApprovalNodeUpsertTest {
         assertEquals("运营审核", inserted.get(0).getNodeName());
         assertEquals(2, inserted.get(1).getSeq(), "seq=3 必须归一为 2（1..n 连续）");
         assertEquals("财务复核", inserted.get(1).getNodeName());
+    }
+
+    @Test
+    void createDefinition_moneyBizType_forcesNoSelfApproval() {
+        when(definitionRepository.findByBizType("MERCHANT_WITHDRAW")).thenReturn(java.util.Optional.empty());
+        org.mockito.Mockito.doAnswer(inv -> {
+            ApprovalDefinition inserted = inv.getArgument(0);
+            inserted.setDefId(99L);
+            return 1;
+        }).when(definitionRepository).insert(any(ApprovalDefinition.class));
+        when(definitionRepository.selectById(99L)).thenAnswer(inv -> {
+            ApprovalDefinition def = new ApprovalDefinition();
+            def.setDefId(99L);
+            def.setBizType("MERCHANT_WITHDRAW");
+            def.setDefName("提现审批");
+            def.setEnabled(true);
+            return def;
+        });
+
+        CreateApprovalDefinitionRequest req = new CreateApprovalDefinitionRequest(
+                "MERCHANT_WITHDRAW", "提现审批", true, false, null,
+                List.of(new ApprovalNodeDto(null, 1, "运营审核", "PERM", "ops:approval:list", "ANY")));
+
+        service.createDefinition(1L, req);
+
+        ArgumentCaptor<ApprovalDefinition> inserted = ArgumentCaptor.forClass(ApprovalDefinition.class);
+        verify(definitionRepository).insert(inserted.capture());
+        assertTrue(inserted.getValue().getNoSelfApproval(), "资金类审批定义新建时必须强制禁自审，忽略入参 false");
+    }
+
+    @Test
+    void updateDefinition_moneyBizType_cannotDisableNoSelfApproval() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("MERCHANT_WITHDRAW");
+        def.setDefName("提现审批");
+        def.setEnabled(true);
+        def.setNoSelfApproval(false);
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of());
+
+        UpsertApprovalDefinitionRequest req = new UpsertApprovalDefinitionRequest(
+                "提现审批", true, false, null,
+                List.of(new ApprovalNodeDto(null, 1, "运营审核", "PERM", "ops:approval:list", "ANY")));
+
+        service.updateDefinition(1L, 9L, req);
+
+        assertTrue(def.getNoSelfApproval(), "资金类审批定义更新时禁止关闭禁自审");
     }
 
     /** P3 配套：归一后首节点通过必须推进到第二节点，而不是找不到 seq+1 就整单 APPROVED。 */

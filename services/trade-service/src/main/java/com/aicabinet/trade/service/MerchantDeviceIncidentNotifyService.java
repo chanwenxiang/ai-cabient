@@ -45,6 +45,11 @@ public class MerchantDeviceIncidentNotifyService {
             DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"));
     private static final String COOLDOWN_KEY_PREFIX = "aicabinet:notify:incident:";
     /**
+     * 短周期抖动防抖标记前缀：与边沿标记分离。设备恢复时只清边沿标记，本标记保留到 TTL 到期，
+     * 避免「离线→恢复→再离线」短时间抖动重复告警；持续离线/停售仍由边沿标记保证只报一次。
+     */
+    private static final String FLAP_GUARD_KEY_PREFIX = "aicabinet:notify:incident-flap-guard:";
+    /**
      * 「已告警」标记的安全兜底 TTL。正常由恢复上线 / 解锁即时清除（边沿触发，只报一次）；
      * 此项<b>刻意取足够长</b>而非旧的 30 分钟冷却——否则柜机持续离线超过冷却窗口就会被每 30 分钟刷屏。
      * 仅当恢复信号缺失（设备被移除、长期不回报）时兜底防止 Redis key 永久残留。
@@ -129,7 +134,15 @@ public class MerchantDeviceIncidentNotifyService {
      */
     private boolean tryAcquireIncidentAlert(String alertType, String deviceId) {
         RBucket<String> bucket = redissonClient.getBucket(incidentAlertKey(alertType, deviceId), StringCodec.INSTANCE);
-        return Boolean.TRUE.equals(bucket.setIfAbsent("1", INCIDENT_ALERT_TTL));
+        if (!Boolean.TRUE.equals(bucket.setIfAbsent("1", INCIDENT_ALERT_TTL))) {
+            return false;
+        }
+        // 抖动防抖：冷却窗口内同类事件刚告警过则本次静默（但边沿标记已落，持续离线不会在冷却到期后补报）。
+        int cooldownMinutes = Math.max(1, systemConfigService.getInt(
+                SystemConfigService.MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES, 30));
+        RBucket<String> flapGuard = redissonClient.getBucket(
+                flapGuardKey(alertType, deviceId), StringCodec.INSTANCE);
+        return Boolean.TRUE.equals(flapGuard.setIfAbsent("1", Duration.ofMinutes(cooldownMinutes)));
     }
 
     /**
@@ -147,8 +160,25 @@ public class MerchantDeviceIncidentNotifyService {
         }
     }
 
+    /**
+     * 清除某柜机全部事件类型的边沿标记：设备换绑/退役/移除时恢复信号可能缺失（不会再有上线/解锁
+     * 回调），必须主动清标记，否则同类事件在 30 天 TTL 内都会静默。
+     */
+    public void clearAllIncidentAlerts(String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) {
+            return;
+        }
+        for (String type : INCIDENT_TYPES) {
+            clearIncidentAlert(deviceId, type);
+        }
+    }
+
     private static String incidentAlertKey(String alertType, String deviceId) {
         return COOLDOWN_KEY_PREFIX + alertType + ":" + deviceId;
+    }
+
+    private static String flapGuardKey(String alertType, String deviceId) {
+        return FLAP_GUARD_KEY_PREFIX + alertType + ":" + deviceId;
     }
 
     private void dispatchOpsAlert(String type, String title, String deviceId, String detail) {

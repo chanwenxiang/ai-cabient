@@ -157,6 +157,18 @@ for (const rel of files) {
       body
     );
   const dropIndex = /DROP\s+INDEX(?!\s+IF\s+EXISTS)(?!\s+CONCURRENTLY)/i.test(body);
+  // 滚动替换要求「迁移必须先于旧副本退出仍向后兼容」：删列/删表/改名/清表/改列类型会让
+  // 仍在服务的旧代码命中不存在/类型不匹配的列，必须显式声明 ROLLING_COMPAT: breaking。
+  const breaksRollingDeploy =
+    /DROP\s+COLUMN|DROP\s+TABLE|TRUNCATE(?:\s+TABLE)?|RENAME\s+(?:COLUMN|TO|TABLE)\b|ALTER\s+COLUMN[\s\S]{0,200}?\bTYPE\b/i.test(
+      body
+    );
+  if (breaksRollingDeploy && !/ROLLING_COMPAT\s*:\s*breaking/i.test(body)) {
+    errors.push(
+      `${rel}: 破坏滚动兼容的 DDL（DROP COLUMN/TABLE、TRUNCATE、RENAME、ALTER COLUMN TYPE）` +
+        `须显式声明 "ROLLING_COMPAT: breaking" 并说明停机/兼容方案（见 docs/MIGRATION_SAFETY.md）`
+    );
+  }
   const touchesHot = touchesHotTable(body);
   // CREATE INDEX 判热表按**目标表**判定，而非文件全文：外键 REFERENCES user_info
   // 或注释里提到热表名，不代表索引建在热表上（V412 误报实证：新表 warehouse_manager

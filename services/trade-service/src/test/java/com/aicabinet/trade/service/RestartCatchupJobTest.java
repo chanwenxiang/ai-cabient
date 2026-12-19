@@ -76,21 +76,33 @@ class RestartCatchupJobTest {
     @Test
     void missed_passesCorrectActionToBuiltin() {
         LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
-        when(marginLockMapper.selectById(yesterday)).thenReturn(null);
+        when(marginLockMapper.selectById(yesterday)).thenReturn(null, new FinanceMarginDailyLock());
         AtomicBoolean called = new AtomicBoolean(false);
         registerFinanceMargin(called);
 
         int n = job.catchupFinanceMargin();
 
-        assertEquals(1, n, "业务日无痕迹 → 补跑一个任务");
+        assertEquals(1, n, "业务日无痕迹且补跑后落库 → 补跑一个任务");
         captureAndRunBuiltin(called);
         verify(taskService, times(1)).runAllowingBuiltin(any());
     }
 
     @Test
+    void actionDidNotWriteLock_reportsNotCaughtUp() {
+        LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
+        // 任务被停用/执行失败时 action 静默返回，补跑后业务表仍无昨日行 → 不能谎报补跑成功
+        when(marginLockMapper.selectById(yesterday)).thenReturn(null);
+        AtomicBoolean called = new AtomicBoolean(false);
+        registerFinanceMargin(called);
+
+        assertEquals(0, job.catchupFinanceMargin(), "补跑后无业务痕迹 → 计 0");
+        captureAndRunBuiltin(called);
+    }
+
+    @Test
     void afterCatchup_secondCallSkips_idempotent() {
         LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
-        when(marginLockMapper.selectById(yesterday)).thenReturn(null);
+        when(marginLockMapper.selectById(yesterday)).thenReturn(null, new FinanceMarginDailyLock());
         AtomicBoolean called = new AtomicBoolean(false);
         registerFinanceMargin(called);
         assertEquals(1, job.catchupFinanceMargin());

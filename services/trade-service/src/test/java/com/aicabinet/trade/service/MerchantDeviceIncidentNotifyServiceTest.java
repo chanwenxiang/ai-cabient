@@ -49,6 +49,7 @@ class MerchantDeviceIncidentNotifyServiceTest {
     @Mock private SystemConfigService systemConfigService;
     @Mock private RedissonClient redissonClient;
     @Mock private RBucket<String> bucket;
+    @Mock private RBucket<String> flapGuardBucket;
 
     private MerchantDeviceIncidentNotifyService service;
 
@@ -79,6 +80,11 @@ class MerchantDeviceIncidentNotifyServiceTest {
         // 标记 TTL 必须是「长兜底」（30 天）而非旧的 30 分钟冷却，否则持续离线会被每 30 分钟刷屏。
         // 此用例 prefs 为空 ⇒ pushToSubscribedMerchants 在读取冷却配置前就返回，故不桩该配置。
         when(bucket.setIfAbsent(eq("1"), eq(Duration.ofDays(30)))).thenReturn(true);
+        lenient().when(redissonClient.<String>getBucket(
+                        org.mockito.ArgumentMatchers.startsWith("aicabinet:notify:incident-flap-guard:"),
+                        eq(StringCodec.INSTANCE)))
+                .thenReturn(flapGuardBucket);
+        when(flapGuardBucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
         when(subscribePrefRepository.findByAlertTypeAndEnabledTrue("DEVICE_OFFLINE"))
                 .thenReturn(List.of());
 
@@ -86,6 +92,26 @@ class MerchantDeviceIncidentNotifyServiceTest {
 
         assertEquals(0, sent);
         verify(opsAlertDispatcher).send(eq("DEVICE_OFFLINE"), anyString(), anyString(), anyMap());
+        verify(bucket).setIfAbsent(eq("1"), eq(Duration.ofDays(30)));
+    }
+
+    @Test
+    void notifyDeviceOffline_flappingWithinCooldown_isSuppressedButEdgeMarkerStays() {
+        when(bucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        lenient().when(redissonClient.<String>getBucket(
+                        org.mockito.ArgumentMatchers.startsWith("aicabinet:notify:incident-flap-guard:"),
+                        eq(StringCodec.INSTANCE)))
+                .thenReturn(flapGuardBucket);
+        when(systemConfigService.getInt(
+                SystemConfigService.MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES, 30)).thenReturn(30);
+        when(flapGuardBucket.setIfAbsent(eq("1"), eq(Duration.ofMinutes(30)))).thenReturn(false);
+
+        int sent = service.notifyDeviceOffline("CAB-001", "离线→恢复→再离线");
+
+        assertEquals(0, sent);
+        verify(opsAlertDispatcher, never()).send(anyString(), anyString(), anyString(), anyMap());
+        verify(subscribePrefRepository, never()).findByAlertTypeAndEnabledTrue(anyString());
+        // 边沿标记仍保留：冷却窗口过后持续离线不会补报，只有恢复后的新事件才会重新告警。
         verify(bucket).setIfAbsent(eq("1"), eq(Duration.ofDays(30)));
     }
 
@@ -148,6 +174,13 @@ class MerchantDeviceIncidentNotifyServiceTest {
     void clearIncidentAlert_deletesMarker() {
         service.clearIncidentAlert("CAB-001", MerchantDeviceIncidentNotifyService.ALERT_DEVICE_OFFLINE);
         verify(bucket).delete();
+    }
+
+    @Test
+    void clearAllIncidentAlerts_clearsBothOfflineAndSalesLockedMarkers() {
+        service.clearAllIncidentAlerts("CAB-001");
+        verify(redissonClient).getBucket("aicabinet:notify:incident:DEVICE_OFFLINE:CAB-001", StringCodec.INSTANCE);
+        verify(redissonClient).getBucket("aicabinet:notify:incident:SALES_LOCKED:CAB-001", StringCodec.INSTANCE);
     }
 
     @Test

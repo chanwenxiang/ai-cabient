@@ -61,7 +61,8 @@ class StockHealthSkuLevelBookQtyTest {
     void setUp() {
         service = new DeviceAssetService(deviceInfoMapper, lifecycleEventMapper, inventoryMapper, lotMapper,
                 inventoryLotService, skuCatalogMapper, merchantMapper, merchantScopeService, permissionService,
-                auditService, distributedLockService, null);
+                auditService, distributedLockService,
+                org.mockito.Mockito.mock(MerchantDeviceIncidentNotifyService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
 
         DeviceInfo device = new DeviceInfo();

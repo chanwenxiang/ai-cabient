@@ -363,6 +363,7 @@ export IMAGE_TAG="$SHA"
 # TRADE_REPLICAS<=1 时无滚动余量，退化为单副本重建（窗口不可避免，靠重启补跑器兜底）。
 roll_update_trade() {
   local init id old_id round i ok healthy_new is_old replaced
+  local old_image_id="" old_image_ref="" rollback_tag="${SHA}-rollback" rollback_repo=""
   local -a ids initial_ids
   # 单副本无滚动余量（换哪个都清空地址表）；首次部署 / 副本数变更属少数场景，
   # 一律退回原来的整体 force-recreate（行为与改动前一致，靠 C 层补跑兜底）。
@@ -395,6 +396,15 @@ roll_update_trade() {
     done
     [ -n "$old_id" ] || break
     replaced=$((replaced + 1))
+    # 首次替换前记下旧镜像 ID / 引用，供失败时回滚（旧容器随后会被 rm，无法原样恢复）。
+    if [ -z "$old_image_id" ]; then
+      old_image_id="$(docker inspect --format '{{.Image}}' "$old_id" 2>/dev/null || true)"
+      old_image_ref="$(docker inspect --format '{{.Config.Image}}' "$old_id" 2>/dev/null || true)"
+      rollback_repo="${old_image_ref%:*}"
+      if [ -z "$rollback_repo" ] || [ "$rollback_repo" = "$old_image_ref" ]; then
+        rollback_repo="ai-cabinet/trade-service"
+      fi
+    fi
     echo "  ↻ 滚动替换 trade-service 副本 $replaced/$TRADE_REPLICAS（旧容器 ${old_id:0:12}）"
     # 优雅停止：让执行器 destroy() 发 registryRemove（SIGKILL 会留死地址到 90s 心跳超时）
     docker stop -t 30 "$old_id" >/dev/null 2>&1 || true
@@ -427,6 +437,20 @@ roll_update_trade() {
         docker inspect --format '{{.Name}} image={{.Image}} health={{.State.Health.Status}}' "$id" || true
         docker logs "$id" --tail 20 2>&1 || true
       done
+      # 替换失败回滚：用旧镜像 ID 打临时 tag，按同一 compose 配置把 trade-service 全量拉起为旧镜像，
+      # 避免「trade 新旧混合 / device 仍是旧版」的半部署状态；回滚成功后脚本仍返回 1 中止部署。
+      if [ -n "$old_image_id" ] \
+        && docker tag "$old_image_id" "${rollback_repo}:${rollback_tag}" >/dev/null 2>&1; then
+        echo "  ↩ 回滚 trade-service 到旧镜像 ${old_image_id:0:12}（${rollback_repo}:${rollback_tag}）"
+        if IMAGE_TAG="$rollback_tag" "${C[@]}" up -d --no-deps --force-recreate \
+            --scale "trade-service=$TRADE_REPLICAS" trade-service 2>&1 | tail -3; then
+          echo "  ✅ trade-service 已回滚为旧镜像（部署中止，device-service 等未变更）"
+        else
+          echo "  ❌ trade-service 自动回滚失败，请人工执行：docker tag ${old_image_id} ${rollback_repo}:${rollback_tag} && IMAGE_TAG=${rollback_tag} docker compose up -d --no-deps --force-recreate trade-service"
+        fi
+      else
+        echo "  ⚠️ 未取得可回滚的旧镜像，请人工检查 trade-service 状态"
+      fi
       return 1
     fi
   done

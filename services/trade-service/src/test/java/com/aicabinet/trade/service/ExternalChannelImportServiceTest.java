@@ -119,6 +119,10 @@ class ExternalChannelImportServiceTest {
         return w;
     }
 
+    private WarehouseMapper.WarehouseManagerRef ref(long userId, String warehouseId) {
+        return new WarehouseMapper.WarehouseManagerRef(userId, warehouseId);
+    }
+
     // ── 预览：首见建档 + 未映射统计 + 人员归仓 ─────────────────────────────────────────────
 
     @Test
@@ -126,8 +130,8 @@ class ExternalChannelImportServiceTest {
         when(templateMapper.selectOne(any())).thenReturn(template());
         when(productMapper.selectOne(any())).thenReturn(null); // 全部首见
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findActiveByManagerUserId(9L))
-                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(9L, "WH-1")));
 
         ExternalImportBatchDto dto = service.preview(1L, "test", "202609", "李进学", "x.csv", csv());
 
@@ -195,8 +199,8 @@ class ExternalChannelImportServiceTest {
         when(mappingMapper.selectOne(any()))
                 .thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"), mapping(11L, "SKU-A"));
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findActiveByManagerUserId(9L))
-                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(9L, "WH-1")));
         when(skuCatalogMapper.findById(anyString())).thenReturn(Optional.empty());
 
         ExternalImportBatchDto dto = service.commit(1L, 77L, new ExternalImportCommitRequest(Map.of()));
@@ -229,8 +233,8 @@ class ExternalChannelImportServiceTest {
         when(mappingMapper.selectOne(any()))
                 .thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"), mapping(11L, "SKU-A"));
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findActiveByManagerUserId(9L))
-                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(9L, "WH-1")));
         // 仓号来自文件内容（人员归仓），域受限账号的 WH-1 不在范围内 ⇒ 写侧范围闸必须拦下
         Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权限"))
                 .when(warehouseAdminService).requireWarehouseInScope(1L, "WH-1");
@@ -264,7 +268,7 @@ class ExternalChannelImportServiceTest {
         when(mappingMapper.selectOne(any()))
                 .thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"), mapping(11L, "SKU-A"));
         when(userInfoMapper.selectList(any())).thenReturn(List.of()); // 系统查不到人
-        when(warehouseMapper.findById("WH-9")).thenReturn(Optional.of(warehouse("WH-9", 1L)));
+        when(warehouseMapper.selectBatchIds(any())).thenReturn(List.of(warehouse("WH-9", 1L)));
 
         ExternalImportBatchDto dto = service.commit(1L, 77L,
                 new ExternalImportCommitRequest(Map.of("李进学", "WH-9")));
@@ -279,8 +283,8 @@ class ExternalChannelImportServiceTest {
         when(userInfoMapper.selectList(any()))
                 .thenReturn(List.of(user(9L, "李进学"), user(10L, "李进学")),
                         List.of(user(11L, "王五")), List.of(user(11L, "王五")));
-        when(warehouseMapper.findActiveByManagerUserId(11L))
-                .thenReturn(List.of(warehouse("WH-1", 11L), warehouse("WH-2", 11L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(11L, "WH-1"), ref(11L, "WH-2")));
 
         byte[] oneRow = "商品ID,商品名称,补货数量,补货时间\nP100,冰红茶,8,2026/9/2\n"
                 .getBytes(Charset.forName("GB18030"));
@@ -301,8 +305,8 @@ class ExternalChannelImportServiceTest {
         when(productMapper.selectOne(any())).thenReturn(existingProduct(11L, "P100"), existingProduct(12L, "P200"));
         when(mappingMapper.selectOne(any())).thenReturn(mapping(11L, "SKU-A"), mapping(12L, "SKU-B"));
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findActiveByManagerUserId(9L))
-                .thenReturn(List.of(warehouse("WH-1", 9L), warehouse("WH-2", 9L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(9L, "WH-1"), ref(9L, "WH-2")));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> service.commit(1L, 77L, new ExternalImportCommitRequest(Map.of())));
@@ -348,8 +352,8 @@ class ExternalChannelImportServiceTest {
 
     private void stubPersonResolvable() {
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findActiveByManagerUserId(9L))
-                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(9L, "WH-1")));
         when(skuCatalogMapper.selectList(any())).thenReturn(List.of());
     }
 
@@ -474,8 +478,8 @@ class ExternalChannelImportServiceTest {
         when(templateMapper.selectOne(any())).thenReturn(template());
         when(productMapper.selectOne(any())).thenReturn(null);
         when(userInfoMapper.selectList(any())).thenReturn(List.of(user(9L, "李进学")));
-        when(warehouseMapper.findActiveByManagerUserId(9L))
-                .thenReturn(List.of(warehouse("WH-1", 9L)));
+        when(warehouseMapper.selectActiveWarehouseRefsByManagerUserIds(any()))
+                .thenReturn(List.of(ref(9L, "WH-1")));
         String content = """
                 商品ID,商品名称,补货数量,补货时间
                 P100,冰红茶,8,2026/9/2

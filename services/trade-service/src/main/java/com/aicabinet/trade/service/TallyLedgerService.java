@@ -30,7 +30,7 @@ public class TallyLedgerService {
      * 但 notes 固定写入 {@code self-initiated by user <userId>}，从 notes 兜底解析操作人。
      */
     private static final String OPERATOR_ID_SQL =
-            "COALESCE(t.assignee_user_id, CAST(NULLIF(substring(t.notes from '^self-initiated by user ([0-9]+)$'), '') AS bigint))";
+            "COALESCE(t.assignee_user_id, CAST(NULLIF(substring(btrim(t.notes) from '^self-initiated by user\\s+([0-9]+)$'), '') AS bigint))";
 
     private final JdbcTemplate jdbc;
 

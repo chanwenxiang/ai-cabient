@@ -60,11 +60,15 @@ class SkuJiangyiLinkServiceTest {
     @Mock private AdminAuditService auditService;
     @Mock private JiangyiDeviceMapper deviceMapper;
     @Mock private JiangyiClassMappingMapper mappingMapper;
+    @Mock private DistributedLockService distributedLockService;
 
     private SkuJiangyiLinkService service() {
+        org.mockito.Mockito.lenient()
+                .when(distributedLockService.tryLock(anyString(), anyLong(), anyLong()))
+                .thenReturn(true);
         return new SkuJiangyiLinkService(linkMapper, skuCatalogMapper, jiangyiGatherClient,
                 jiangyiRestockClient, "https://public.example.com", auditService,
-                deviceMapper, mappingMapper);
+                deviceMapper, mappingMapper, distributedLockService);
     }
 
     private SkuCatalog sku(String barcode) {
@@ -282,6 +286,22 @@ class SkuJiangyiLinkServiceTest {
     }
 
     /** 同一 SKU 已有生效挂接时不允许再建档，避免「先挂 1843 再建 42910」两条生效挂接并存。 */
+    @Test
+    void createInJiangyi_lockBusy_is409WithoutCallingJiangyi() {
+        when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(sku("6901234567890"));
+        SkuJiangyiLinkService svc = service();
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(false);
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> svc.createInJiangyi(1L, SKU_ID, new SkuJiangyiLinkService.ProductCreateSpec(
+                        "农夫山泉 550ml", "550ml", 238L, "农夫山泉", "1.5", "2.0",
+                        "", null, "bottle", "6901234567890")));
+
+        assertEquals(409, e.getStatusCode().value());
+        verify(jiangyiRestockClient, never()).create(any());
+        verify(linkMapper, never()).insert(any(JiangyiSkuJiangyiLink.class));
+    }
+
     @Test
     void createInJiangyi_existingActiveLinkIs409WithoutCallingJiangyi() {
         when(skuCatalogMapper.selectById(SKU_ID)).thenReturn(sku("6901234567890"));

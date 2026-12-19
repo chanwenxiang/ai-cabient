@@ -53,6 +53,14 @@ ALTER TABLE shopping_session ALTER COLUMN state TYPE varchar(64);
 const ok = `-- MIGRATION_REVIEWED: yes
 -- TABLES: shopping_session (~1k)
 -- LOCK_RISK: medium
+-- ROLLING_COMPAT: breaking（已确认停旧副本后再执行）
+-- NOTES: staging lock wait < 1s
+ALTER TABLE shopping_session ALTER COLUMN state TYPE varchar(64);
+`;
+
+const missingRollingCompat = `-- MIGRATION_REVIEWED: yes
+-- TABLES: shopping_session (~1k)
+-- LOCK_RISK: medium
 -- NOTES: staging lock wait < 1s
 ALTER TABLE shopping_session ALTER COLUMN state TYPE varchar(64);
 `;
@@ -125,6 +133,17 @@ if (!/requires LOCK_RISK|requires non-empty NOTES|requires TABLES/i.test(bareRes
 const okResult = await withTempSql(ok, runCheck);
 if (okResult.status !== 0) {
   console.error('FAIL: complete reviewed header should pass\n', okResult.stderr);
+  process.exit(1);
+}
+
+// 2b) 破坏滚动替换兼容的 DDL 未声明 ROLLING_COMPAT: breaking 必须失败
+const rollingCompatMissing = await withTempSql(missingRollingCompat, runCheck);
+if (rollingCompatMissing.status === 0) {
+  console.error('FAIL: breaking rolling-compat DDL without ROLLING_COMPAT: breaking should fail');
+  process.exit(1);
+}
+if (!/ROLLING_COMPAT: breaking/.test(rollingCompatMissing.stderr || '')) {
+  console.error('FAIL: expected rolling-compat error, got:\n', rollingCompatMissing.stderr);
   process.exit(1);
 }
 

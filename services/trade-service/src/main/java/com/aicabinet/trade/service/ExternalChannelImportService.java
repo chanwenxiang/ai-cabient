@@ -36,11 +36,15 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 外部渠道对账导入服务（CB-036，V347；设计定稿见 {@code docs/SATELLITE_WAREHOUSE.md} 与任务台账）。
@@ -168,11 +172,14 @@ public class ExternalChannelImportService {
     /** 外部商品首见建档 / 再见累计；返回本次出现的外部商品键 → 未映射概要（已映射的键不出现）。 */
     private Map<String, ExternalUnmappedProductDto> refreshExternalProducts(
             ExternalImportTemplate template, List<ExternalChannelFileParser.ParsedRow> rows) {
+        // CONCURRENCY: 本次仅将 SKU 建议查询改为批量（读优化），不改变外部商品先查后建写路径；
+        // 同 (channel_code, external_key) 并发首建沿用既有唯一键兜底语义。
         Map<String, ExternalChannelFileParser.ParsedRow> firstByKey = new LinkedHashMap<>();
         for (ExternalChannelFileParser.ParsedRow row : rows) {
             firstByKey.putIfAbsent(row.extKey(), row);
         }
-        Map<String, ExternalUnmappedProductDto> unmapped = new LinkedHashMap<>();
+        Map<String, ExternalProduct> seenProducts = new LinkedHashMap<>();
+        Set<String> unmappedKeys = new LinkedHashSet<>();
         for (Map.Entry<String, ExternalChannelFileParser.ParsedRow> e : firstByKey.entrySet()) {
             ExternalChannelFileParser.ParsedRow row = e.getValue();
             ExternalProduct product = productMapper.selectOne(Wrappers.<ExternalProduct>lambdaQuery()
@@ -210,22 +217,57 @@ public class ExternalChannelImportService {
                 productMapper.updateById(product);
                 productId = product.getExternalProductId();
             }
+            seenProducts.put(row.extKey(), product);
             if (findMapping(productId).isEmpty()) {
-                unmapped.put(row.extKey(), new ExternalUnmappedProductDto(
-                        productId, row.extKey(), row.extName(), product.getTimesSeen(), suggestSku(row.extName())));
+                unmappedKeys.add(row.extKey());
             }
+        }
+        List<String> unmappedNames = new ArrayList<>();
+        for (String key : unmappedKeys) {
+            unmappedNames.add(firstByKey.get(key).extName());
+        }
+        Map<String, String> suggestions = suggestSkuBatch(unmappedNames);
+        Map<String, ExternalUnmappedProductDto> unmapped = new LinkedHashMap<>();
+        for (String key : unmappedKeys) {
+            ExternalChannelFileParser.ParsedRow row = firstByKey.get(key);
+            ExternalProduct product = seenProducts.get(key);
+            unmapped.put(key, new ExternalUnmappedProductDto(
+                    product.getExternalProductId(), row.extKey(), row.extName(), product.getTimesSeen(),
+                    suggestions.get(trimName(row.extName()))));
         }
         return unmapped;
     }
 
-    /** 名称精确匹配本系统 SKU 的建议值（治理页一键采纳；不自动绑定）。 */
-    private String suggestSku(String extName) {
-        if (extName == null || extName.isBlank()) {
-            return null;
+    /** 名称精确匹配本系统 SKU 的批量建议值：同名唯一才给建议（>1 歧义、0 无建议；不自动绑定）。 */
+    private Map<String, String> suggestSkuBatch(Collection<String> extNames) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String extName : extNames) {
+            String name = trimName(extName);
+            if (name != null) {
+                names.add(name);
+            }
         }
-        List<SkuCatalog> hits = skuCatalogMapper.selectList(Wrappers.<SkuCatalog>lambdaQuery()
-                .eq(SkuCatalog::getSkuName, extName.trim()).last("LIMIT 2"));
-        return hits.size() == 1 ? hits.get(0).getSkuId() : null;
+        Map<String, String> out = new HashMap<>();
+        if (names.isEmpty()) {
+            return out;
+        }
+        Map<String, List<String>> idsByName = new HashMap<>();
+        for (SkuCatalog sku : skuCatalogMapper.selectList(Wrappers.<SkuCatalog>lambdaQuery()
+                .in(SkuCatalog::getSkuName, new ArrayList<>(names)))) {
+            if (sku.getSkuName() != null && sku.getSkuId() != null) {
+                idsByName.computeIfAbsent(sku.getSkuName(), k -> new ArrayList<>()).add(sku.getSkuId());
+            }
+        }
+        for (Map.Entry<String, List<String>> entry : idsByName.entrySet()) {
+            if (entry.getValue().size() == 1) {
+                out.put(entry.getKey(), entry.getValue().get(0));
+            }
+        }
+        return out;
+    }
+
+    private static String trimName(String extName) {
+        return extName == null || extName.isBlank() ? null : extName.trim();
     }
 
     private Optional<ExternalProductMapping> findMapping(Long externalProductId) {
@@ -242,13 +284,15 @@ public class ExternalChannelImportService {
     private MappingState computeMappingState(List<ExternalChannelFileParser.ParsedRow> rows,
                                              Map<String, ExternalUnmappedProductDto> unmapped,
                                              Map<String, String> personOverrides) {
+        Map<String, PersonResolution> resolutions = resolvePersons(rows, personOverrides);
         int mapped = 0;
         List<ExternalUnmappedProductDto> unmappedList = new ArrayList<>(unmapped.values());
         List<String> unresolvedPersons = new ArrayList<>();
         for (var row : rows) {
             boolean productOk = !unmapped.containsKey(row.extKey());
             String person = row.person();
-            String issue = warehouseResolutionIssue(person, personOverrides);
+            PersonResolution resolution = resolutions.get(person);
+            String issue = resolution == null ? "人员为空，无法归仓" : resolution.issue();
             boolean personOk = issue == null;
             if (person != null && !personOk && !unresolvedPersons.contains(issue)) {
                 unresolvedPersons.add(issue);
@@ -258,6 +302,99 @@ public class ExternalChannelImportService {
             }
         }
         return new MappingState(mapped, rows.size() - mapped, unmappedList, unresolvedPersons);
+    }
+
+    /** 单次解析出全部人员的归仓结果（1 次用户查询 + 1 次仓库查询），取代逐行查库。 */
+    private record PersonResolution(String warehouseId, String issue) {
+    }
+
+    private Map<String, PersonResolution> resolvePersons(List<ExternalChannelFileParser.ParsedRow> rows,
+                                                         Map<String, String> overrides) {
+        Map<String, PersonResolution> out = new HashMap<>();
+        List<String> overridePersons = new ArrayList<>();
+        List<String> namePersons = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        Set<String> overrideIds = new LinkedHashSet<>();
+        for (var row : rows) {
+            String person = row.person();
+            if (person == null || person.isBlank()) {
+                out.putIfAbsent(person, new PersonResolution(null, "人员为空，无法归仓"));
+                continue;
+            }
+            if (!seen.add(person)) {
+                continue;
+            }
+            String override = overrides == null ? null : overrides.get(person);
+            if (override != null && !override.isBlank()) {
+                overridePersons.add(person);
+                overrideIds.add(override.trim());
+            } else {
+                namePersons.add(person);
+            }
+        }
+        if (!overrideIds.isEmpty()) {
+            Set<String> existing = new HashSet<>();
+            for (Warehouse warehouse : warehouseMapper.selectBatchIds(overrideIds)) {
+                if (warehouse.getWarehouseId() != null) {
+                    existing.add(warehouse.getWarehouseId());
+                }
+            }
+            for (String person : overridePersons) {
+                String whId = overrides.get(person).trim();
+                out.put(person, existing.contains(whId)
+                        ? new PersonResolution(whId, null)
+                        : new PersonResolution(null, "人员「" + person + "」指定仓库不存在"));
+            }
+        }
+        if (!namePersons.isEmpty()) {
+            Map<String, List<UserInfo>> usersByName = new HashMap<>();
+            for (UserInfo user : userInfoMapper.selectList(Wrappers.<UserInfo>lambdaQuery()
+                    .in(UserInfo::getName, namePersons))) {
+                if (user.getName() != null) {
+                    usersByName.computeIfAbsent(user.getName(), k -> new ArrayList<>()).add(user);
+                }
+            }
+            List<Long> singleUserIds = new ArrayList<>();
+            for (String person : namePersons) {
+                List<UserInfo> users = usersByName.getOrDefault(person, List.of());
+                if (users.size() == 1 && users.get(0).getUserId() != null) {
+                    singleUserIds.add(users.get(0).getUserId());
+                }
+            }
+            Map<Long, List<String>> warehousesByUserId = new HashMap<>();
+            if (!singleUserIds.isEmpty()) {
+                for (WarehouseMapper.WarehouseManagerRef ref : warehouseMapper
+                        .selectActiveWarehouseRefsByManagerUserIds(singleUserIds)) {
+                    if (ref.getUserId() != null && ref.getWarehouseId() != null) {
+                        warehousesByUserId.computeIfAbsent(ref.getUserId(), k -> new ArrayList<>())
+                                .add(ref.getWarehouseId());
+                    }
+                }
+            }
+            for (String person : namePersons) {
+                List<UserInfo> users = usersByName.getOrDefault(person, List.of());
+                if (users.isEmpty()) {
+                    out.put(person, new PersonResolution(null, "人员「" + person + "」未找到"));
+                } else if (users.size() > 1) {
+                    out.put(person, new PersonResolution(null,
+                            "人员「" + person + "」存在同名用户，请显式指定仓库"));
+                } else {
+                    Long userId = users.get(0).getUserId();
+                    List<String> whs = userId == null ? List.of()
+                            : warehousesByUserId.getOrDefault(userId, List.of());
+                    if (whs.isEmpty()) {
+                        out.put(person, new PersonResolution(null,
+                                "人员「" + person + "」未找到启用仓库"));
+                    } else if (whs.size() > 1) {
+                        out.put(person, new PersonResolution(null,
+                                "人员「" + person + "」负责多个启用仓库，请显式指定仓库"));
+                    } else {
+                        out.put(person, new PersonResolution(whs.get(0), null));
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     /** 行级映射/归仓状态：写入批次统计与未映射/未归仓清单（preview 时调用，unmapped 为当次权威）。 */
@@ -304,6 +441,8 @@ public class ExternalChannelImportService {
                 mappings.put(mapping.getExternalProductId(), mapping);
             }
         }
+        Map<String, String> suggestions = suggestSkuBatch(firstByKey.values().stream()
+                .map(ExternalChannelFileParser.ParsedRow::extName).toList());
         Map<String, ExternalUnmappedProductDto> unmapped = new LinkedHashMap<>();
         for (Map.Entry<String, ExternalChannelFileParser.ParsedRow> entry : firstByKey.entrySet()) {
             ExternalProduct product = productByKey.get(entry.getKey());
@@ -315,7 +454,7 @@ public class ExternalChannelImportService {
                     product == null ? null : product.getExternalProductId(),
                     row.extKey(), row.extName(),
                     product == null ? 1 : product.getTimesSeen(),
-                    suggestSku(row.extName())));
+                    suggestions.get(trimName(row.extName()))));
         }
         return unmapped;
     }
@@ -327,16 +466,28 @@ public class ExternalChannelImportService {
         }
         ExternalImportTemplate template = templateMapper.selectOne(Wrappers.<ExternalImportTemplate>lambdaQuery()
                 .eq(ExternalImportTemplate::getChannelCode, b.getChannelCode()));
-        List<ExternalChannelFileParser.ParsedRow> rows = b.getParsedRows() == null
-                ? List.of() : fromRowJson(b.getParsedRows());
-        if (template == null || rows.isEmpty()) {
+        return toBatchDtoWithCurrentMapping(b, template);
+    }
+
+    /** 列表页复用一个模板映射，避免每个批次逐条查模板。 */
+    private ExternalImportBatchDto toBatchDtoWithCurrentMapping(ExternalImportBatch b,
+                                                                 ExternalImportTemplate template) {
+        if (!ExternalImportBatch.STATUS_PARSED.equals(b.getStatus())) {
             return toBatchDto(b, template);
         }
-        boolean stocktakePass = ExternalImportTemplate.OP_WAREHOUSE_STOCKTAKE.equals(template.getOpType());
+        ExternalImportTemplate resolved = template != null ? template
+                : templateMapper.selectOne(Wrappers.<ExternalImportTemplate>lambdaQuery()
+                        .eq(ExternalImportTemplate::getChannelCode, b.getChannelCode()));
+        List<ExternalChannelFileParser.ParsedRow> rows = b.getParsedRows() == null
+                ? List.of() : fromRowJson(b.getParsedRows());
+        if (resolved == null || rows.isEmpty()) {
+            return toBatchDto(b, resolved);
+        }
+        boolean stocktakePass = ExternalImportTemplate.OP_WAREHOUSE_STOCKTAKE.equals(resolved.getOpType());
         Map<String, ExternalUnmappedProductDto> unmapped = stocktakePass
-                ? Map.of() : loadCurrentUnmapped(template, rows);
+                ? Map.of() : loadCurrentUnmapped(resolved, rows);
         MappingState state = computeMappingState(rows, unmapped, Map.of());
-        return buildBatchDto(b, template, List.of(), state.rowsMapped(), state.rowsUnmapped(),
+        return buildBatchDto(b, resolved, List.of(), state.rowsMapped(), state.rowsUnmapped(),
                 state.unmappedProducts(), state.unresolvedPersons(), toRowDtos(rows));
     }
 
@@ -346,47 +497,6 @@ public class ExternalChannelImportService {
                 .eq(ExternalProduct::getChannelCode, channelCode)
                 .eq(ExternalProduct::getExternalKey, extKey));
         return product != null && findMapping(product.getExternalProductId()).isPresent();
-    }
-
-    /** 人员→仓：精确姓名 → user_info → 负责人仓；显式覆盖优先，任何歧义均不放行。 */
-    private Optional<String> resolveWarehouse(String person, Map<String, String> overrides) {
-        return warehouseResolutionIssue(person, overrides) == null
-                ? Optional.of(resolveWarehouseId(person, overrides)) : Optional.empty();
-    }
-
-    private String resolveWarehouseId(String person, Map<String, String> overrides) {
-        String override = overrides.get(person);
-        if (override != null && !override.isBlank()) {
-            return override.trim();
-        }
-        List<UserInfo> users = userInfoMapper.selectList(Wrappers.<UserInfo>lambdaQuery()
-                .eq(UserInfo::getName, person).last("LIMIT 2"));
-        return warehouseMapper.findActiveByManagerUserId(users.get(0).getUserId()).get(0).getWarehouseId();
-    }
-
-    private String warehouseResolutionIssue(String person, Map<String, String> overrides) {
-        if (person == null || person.isBlank()) {
-            return "人员为空，无法归仓";
-        }
-        String override = overrides.get(person);
-        if (override != null && !override.isBlank()) {
-            return warehouseMapper.findById(override.trim()).isPresent()
-                    ? null : "人员「" + person + "」指定仓库不存在";
-        }
-        List<UserInfo> users = userInfoMapper.selectList(Wrappers.<UserInfo>lambdaQuery()
-                .eq(UserInfo::getName, person).last("LIMIT 2"));
-        if (users.isEmpty()) {
-            return "人员「" + person + "」未找到";
-        }
-        if (users.size() > 1) {
-            return "人员「" + person + "」存在同名用户，请显式指定仓库";
-        }
-        List<Warehouse> warehouses = warehouseMapper.findActiveByManagerUserId(users.get(0).getUserId());
-        if (warehouses.isEmpty()) {
-            return "人员「" + person + "」未找到启用仓库";
-        }
-        return warehouses.size() == 1 ? null
-                : "人员「" + person + "」负责多个启用仓库，请显式指定仓库";
     }
 
     // ── ② 确认提交（聚合入流水）──────────────────────────────────────────────────────────────
@@ -423,6 +533,7 @@ public class ExternalChannelImportService {
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "批次解析行丢失，请重新上传");
         }
+        Map<String, PersonResolution> personResolutions = resolvePersons(rows, overrides);
 
         // V348 盘点导入直通：SKU=extKey（本系统 skuId）校验存在即可，不走映射治理
         boolean stocktakePass = ExternalImportTemplate.OP_WAREHOUSE_STOCKTAKE.equals(template.getOpType());
@@ -438,7 +549,8 @@ public class ExternalChannelImportService {
                     continue;
                 }
                 skuIdByExtKey.put(row.extKey(), skuId);
-                String issue = warehouseResolutionIssue(row.person(), overrides);
+                PersonResolution resolution = personResolutions.get(row.person());
+                String issue = resolution == null ? "人员为空，无法归仓" : resolution.issue();
                 if (issue != null) {
                     blockers.add(issue);
                 }
@@ -455,7 +567,8 @@ public class ExternalChannelImportService {
                     continue;
                 }
                 skuIdByExtKey.put(row.extKey(), mapping.get().getSkuId());
-                String issue = warehouseResolutionIssue(row.person(), overrides);
+                PersonResolution resolution = personResolutions.get(row.person());
+                String issue = resolution == null ? "人员为空，无法归仓" : resolution.issue();
                 if (issue != null) {
                     blockers.add(issue);
                 }
@@ -470,10 +583,15 @@ public class ExternalChannelImportService {
         record Agg(String warehouseId, String skuId, int qty, Long price, LocalDate min, LocalDate max,
                    int lines, String person) {
         }
+        // CONCURRENCY: 批次级 findByIdForUpdate 行锁已串行化同批次提交；聚合仅内存累加，流水一次性插入。
         Map<String, Agg> aggs = new LinkedHashMap<>();
         Map<String, String> skuNameByKey = new HashMap<>();
         for (var row : rows) {
-            String warehouseId = resolveWarehouse(row.person(), overrides).orElseThrow();
+            PersonResolution resolution = personResolutions.get(row.person());
+            if (resolution == null || resolution.issue() != null || resolution.warehouseId() == null) {
+                throw new IllegalStateException("人员归仓解析缺失：" + row.person());
+            }
+            String warehouseId = resolution.warehouseId();
             String skuId = skuIdByExtKey.get(row.extKey());
             String key = warehouseId + "\u0001" + skuId;
             Agg a = aggs.get(key);
@@ -554,8 +672,13 @@ public class ExternalChannelImportService {
                         .eq(periodLabel != null && !periodLabel.isBlank(),
                                 ExternalImportBatch::getPeriodLabel, periodLabel)
                         .orderByDesc(ExternalImportBatch::getBatchId));
+        Map<String, ExternalImportTemplate> templateByChannel = new HashMap<>();
+        for (ExternalImportTemplate t : templateMapper.selectList(Wrappers.<ExternalImportTemplate>lambdaQuery())) {
+            templateByChannel.put(t.getChannelCode(), t);
+        }
         List<ExternalImportBatchDto> items = p.getRecords().stream()
-                .map(this::toBatchDtoWithCurrentMapping).toList();
+                .map(b -> toBatchDtoWithCurrentMapping(b, templateByChannel.get(b.getChannelCode())))
+                .toList();
         return new PageResult<>(items, page, size, p.getTotal());
     }
 

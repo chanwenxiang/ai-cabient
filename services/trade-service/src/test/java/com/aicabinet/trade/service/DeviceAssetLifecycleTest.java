@@ -45,6 +45,7 @@ class DeviceAssetLifecycleTest {
     @Mock private PermissionService permissionService;
     @Mock private AdminAuditService auditService;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private MerchantDeviceIncidentNotifyService incidentNotifyService;
 
     private DeviceAssetService service;
 
@@ -52,7 +53,7 @@ class DeviceAssetLifecycleTest {
     void setUp() {
         service = new DeviceAssetService(deviceInfoMapper, lifecycleEventMapper, inventoryMapper, lotMapper,
                 inventoryLotService, skuCatalogMapper, merchantMapper, merchantScopeService, permissionService,
-                auditService, distributedLockService, null);
+                auditService, distributedLockService, incidentNotifyService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
     }
@@ -125,6 +126,7 @@ class DeviceAssetLifecycleTest {
 
         assertEquals("IDLE", result.getLifecycleStatus());
         assertNull(result.getMerchantId());
+        verify(incidentNotifyService).clearAllIncidentAlerts("DEV-1");
     }
 
     private static DeviceInfo device(String id, String lifecycle, String merchantId) {
