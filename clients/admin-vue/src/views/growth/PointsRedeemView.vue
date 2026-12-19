@@ -65,7 +65,7 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="itemId" label="ID" width="80" class-name="col-text" />
+          <el-table-column prop="itemId" label="ID" width="80" class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="兑换项"
             min-width="170"
@@ -92,8 +92,7 @@
             label="兑换优惠券"
             min-width="130"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="券定义"
             width="90"

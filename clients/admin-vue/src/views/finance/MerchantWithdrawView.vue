@@ -119,14 +119,13 @@
                 label="名称"
                 min-width="140"
                 class-name="col-text"
-                label-class-name="col-text"
-              />
+                label-class-name="col-text" show-overflow-tooltip />
               <el-table-column
                 label="联系电话"
                 width="130"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">{{ row.contactPhone || '暂无' }}</template>
               </el-table-column>
               <el-table-column
@@ -257,15 +256,14 @@
               label="单号"
               width="80"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="requestNo"
               label="业务单号"
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-            >
+             show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="cell-id">{{ displayBizNo(row.requestNo) }}</span>
               </template>
@@ -283,14 +281,13 @@
               label="商户"
               min-width="120"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               label="收款方"
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-            >
+             show-overflow-tooltip>
               <!-- V307 收款方快照（只读对账用）：户名 + 掩码账号 + 开户行 -->
               <template #default="{ row }">
                 <template v-if="row.payeeAccountName || row.payeeAccountNoMask">
@@ -385,15 +382,13 @@
               label="打款说明"
               min-width="140"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="reviewRemark"
               label="审核备注"
               min-width="120"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               label="申请时间"
               width="170"
@@ -567,8 +562,7 @@
           label="备注"
           min-width="120"
           class-name="col-text"
-          label-class-name="col-text"
-        />
+          label-class-name="col-text" show-overflow-tooltip />
         <el-table-column
           label="时间"
           width="160"

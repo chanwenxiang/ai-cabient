@@ -46,7 +46,7 @@
           empty-text="暂无等级规则"
           @action="onAction"
         >
-          <el-table-column label="等级编码" width="120" class-name="col-text">
+          <el-table-column label="等级编码" width="120" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               {{ levelCodeLabel(row.levelCode, row.levelName) }}
             </template>
@@ -56,8 +56,7 @@
             label="等级名称"
             min-width="120"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="累计消费区间(元)"
             width="180"

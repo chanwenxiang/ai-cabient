@@ -71,8 +71,7 @@
             label="用户ID"
             width="90"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column label="姓名/手机" min-width="120">
             <template #default="{ row }">{{ row.name || row.phone || '暂无' }}</template>
           </el-table-column>
@@ -131,8 +130,7 @@
             label="用户ID"
             width="100"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column label="姓名/手机" min-width="120">
             <template #default="{ row }">{{ row.name || row.phone || '暂无' }}</template>
           </el-table-column>

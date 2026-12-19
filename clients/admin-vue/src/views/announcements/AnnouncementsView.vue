@@ -69,12 +69,12 @@
           :csv="csvOptions"
           @action="onRowAction"
         >
-          <el-table-column prop="announceId" label="公告编号" width="100" class-name="col-text">
+          <el-table-column prop="announceId" label="公告编号" width="100" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-id">{{ row.announceId ?? '无' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="公告" min-width="200" class-name="col-text">
+          <el-table-column label="公告" min-width="200" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.title || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -95,7 +95,7 @@
             width="100"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">{{
               displayLabel('announcement_audience', row.targetScope)
             }}</template>

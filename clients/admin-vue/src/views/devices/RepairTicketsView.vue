@@ -90,7 +90,7 @@
             width="88"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-id">{{ displayBizNo(row.ticketId) }}</span>
             </template>
@@ -101,7 +101,7 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <el-button
                 v-if="canAccessPath('/devices')"
@@ -120,7 +120,7 @@
             min-width="100"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">{{ row.merchantName || row.merchantId || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -128,8 +128,7 @@
             label="标题"
             min-width="110"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             prop="faultType"
             label="故障类型"
@@ -164,14 +163,14 @@
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="负责人" width="84" class-name="col-text">
+          <el-table-column label="负责人" width="84" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.assignee || ''">{{
                 row.assignee || '无'
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="备注" min-width="96" class-name="col-text">
+          <el-table-column label="备注" min-width="96" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.remark || ''">{{ row.remark || '无' }}</span>
             </template>

@@ -53,7 +53,7 @@
         :csv="csvOptions"
         empty-text="暂无补货任务数据"
       >
-        <el-table-column prop="userId" label="工号" width="110" class-name="col-text" />
+        <el-table-column prop="userId" label="工号" width="110" class-name="col-text" show-overflow-tooltip />
         <el-table-column
           label="姓名"
           min-width="110"
@@ -68,7 +68,7 @@
           min-width="130"
           class-name="col-text"
           label-class-name="col-text"
-        >
+         show-overflow-tooltip>
           <template #default="{ row }">{{ row.phone || '暂无' }}</template>
         </el-table-column>
         <el-table-column
@@ -84,8 +84,7 @@
           :label="displayLabel('order_status', 'COMPLETED')"
           width="90"
           class-name="col-text"
-          label-class-name="col-text"
-        />
+          label-class-name="col-text" show-overflow-tooltip />
         <el-table-column
           label="完成率"
           width="90"
@@ -100,7 +99,7 @@
           width="120"
           class-name="col-text"
           label-class-name="col-text"
-        >
+         show-overflow-tooltip>
           <template #default="{ row }">{{
             row.avgDurationMinutes != null ? row.avgDurationMinutes.toFixed(0) : '暂无'
           }}</template>
@@ -185,8 +184,8 @@
             <span class="cell-datetime">{{ formatTallyTime(row.completedAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="deviceId" label="设备" min-width="130" class-name="col-text" />
-        <el-table-column label="操作员" min-width="110" class-name="col-text">
+        <el-table-column prop="deviceId" label="设备" min-width="130" class-name="col-text" show-overflow-tooltip />
+        <el-table-column label="操作员" min-width="110" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }">{{
             row.operatorName || row.operatorUserId || '暂无'
           }}</template>
@@ -202,7 +201,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="商品" min-width="150" class-name="col-text">
+        <el-table-column label="商品" min-width="150" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }">{{ row.skuName || row.skuId }}</template>
         </el-table-column>
         <el-table-column label="数量" width="80" align="center" class-name="col-status">
@@ -219,7 +218,7 @@
             <span :class="{ 'cell-warn': !row.applied }">{{ row.applied ? '是' : '否' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="任务" width="90" align="center" class-name="col-text">
+        <el-table-column label="任务" width="90" align="center" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }"
             ><span class="cell-id">#{{ row.taskId }}</span></template
           >

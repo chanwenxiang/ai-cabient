@@ -44,7 +44,7 @@
           :csv="csvOptions"
           @action="onFeedbackAction"
         >
-          <el-table-column prop="feedbackId" label="反馈编号" width="100" class-name="col-text">
+          <el-table-column prop="feedbackId" label="反馈编号" width="100" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-id">{{ row.feedbackId }}</span>
             </template>
@@ -60,14 +60,14 @@
               {{ dictLabel('feedback_type', row.feedbackType) || '反馈' }}
             </template>
           </el-table-column>
-          <el-table-column label="内容" min-width="220" class-name="col-text">
+          <el-table-column label="内容" min-width="220" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.content || ''">{{
                 row.content || '无'
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="用户" width="100" class-name="col-text">
+          <el-table-column label="用户" width="100" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <button
                 v-if="row.userId"
@@ -80,7 +80,7 @@
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
-          <el-table-column label="设备" min-width="120" class-name="col-text">
+          <el-table-column label="设备" min-width="120" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <button
                 v-if="row.deviceId"

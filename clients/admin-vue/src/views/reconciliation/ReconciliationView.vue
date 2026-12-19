@@ -78,12 +78,12 @@
           :row-class-name="rowClassName"
           @action="onAction"
         >
-          <el-table-column label="对账ID" width="88" class-name="col-text">
+          <el-table-column label="对账ID" width="88" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="mono">{{ row.reconId }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="账期" min-width="120" class-name="col-text">
+          <el-table-column label="账期" min-width="120" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <button type="button" class="recon-cell" @click="openDetail(row)">
                 <strong>{{ row.reconDate || '—' }}</strong>
@@ -116,7 +116,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="差额" width="110" class-name="col-text">
+          <el-table-column label="差额" width="110" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span :class="{ 'is-mismatch': Number(row.diffCents ?? 0) !== 0 }">
                 {{ formatCents(row.diffCents) }}
@@ -128,7 +128,7 @@
             width="110"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <span :class="{ 'is-mismatch': (row.unmatchedCount ?? 0) > 0 }">
                 {{ row.unmatchedCount ?? 0 }}
@@ -244,14 +244,12 @@
               prop="platformTradeNo"
               label="平台流水"
               min-width="140"
-              class-name="col-text"
-            />
+              class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="merchantOrderNo"
               label="商户单号"
               min-width="120"
-              class-name="col-text"
-            />
+              class-name="col-text" show-overflow-tooltip />
             <el-table-column
               label="金额"
               width="100"
@@ -304,8 +302,7 @@
               prop="rawDetail"
               label="账单原文"
               min-width="220"
-              class-name="col-text"
-            />
+              class-name="col-text" show-overflow-tooltip />
             <template #empty>
               <el-empty v-if="detailHydrated" description="无明细行" :image-size="48" />
             </template>

@@ -116,7 +116,7 @@
                           class="line-table"
                           empty-text=" "
                         >
-                          <el-table-column label="任务" width="70" class-name="col-text">
+                          <el-table-column label="任务" width="70" class-name="col-text" show-overflow-tooltip>
                             <template #default="scope">
                               <span class="cell-id">{{ scope.row.taskId }}</span>
                             </template>
@@ -126,7 +126,7 @@
                             min-width="110"
                             class-name="col-text"
                             label-class-name="col-text"
-                          >
+                           show-overflow-tooltip>
                             <template #default="scope">
                               {{ deviceName(scope.row.deviceId, scope.row.deviceName) }}
                               <el-tag
@@ -229,7 +229,7 @@
                               formatTaskDuration(scope.row)
                             }}</template>
                           </el-table-column>
-                          <el-table-column label="完成" width="122" class-name="col-text">
+                          <el-table-column label="完成" width="122" class-name="col-text" show-overflow-tooltip>
                             <template #default="scope">
                               <span class="cell-datetime">{{
                                 scope.row.completedAt ? formatDateTime(scope.row.completedAt) : '无'
@@ -241,7 +241,7 @@
                             width="70"
                             class-name="col-text"
                             label-class-name="col-text"
-                          >
+                           show-overflow-tooltip>
                             <template #default="scope">
                               <el-tag v-if="scope.row.outboundId" size="small" type="warning">{{
                                 scope.row.outboundId
@@ -302,10 +302,10 @@
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="路线" min-width="140" class-name="col-text">
+              <el-table-column label="路线" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.routeName || '无' }}</template>
               </el-table-column>
-              <el-table-column prop="routeId" label="路线ID" min-width="120" class-name="col-text">
+              <el-table-column prop="routeId" label="路线ID" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="mono">{{ row.routeId }}</span>
                 </template>
@@ -428,24 +428,24 @@
                 width="88"
                 class-name="col-text"
                 sortable="custom"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.taskId }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="设备" min-width="120" class-name="col-text">
+              <el-table-column label="设备" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <button type="button" class="link-cell" @click="goDevice(row.deviceId)">
                     {{ deviceName(row.deviceId, row.deviceName) }}
                   </button>
                 </template>
               </el-table-column>
-              <el-table-column label="设备ID" min-width="120" class-name="col-text">
+              <el-table-column label="设备ID" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.deviceId }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="路线" min-width="140" class-name="col-text">
+              <el-table-column label="路线" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.routeName || row.routeId || '无' }}</template>
               </el-table-column>
               <el-table-column
@@ -487,7 +487,7 @@
                 min-width="160"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">
                   <div class="check-in-cell">
                     <span class="cell-datetime">{{
@@ -532,7 +532,7 @@
                 width="90"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">
                   <el-link
                     v-if="row.outboundId"
@@ -545,7 +545,7 @@
                   <span v-else class="muted">暂无</span>
                 </template>
               </el-table-column>
-              <el-table-column label="备注" min-width="140" class-name="col-text">
+              <el-table-column label="备注" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span
                     class="cell-ellipsis"
@@ -581,14 +581,14 @@
               selectable
               empty-text="当前无临期下架任务"
             >
-              <el-table-column label="设备" min-width="120" class-name="col-text">
+              <el-table-column label="设备" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <button type="button" class="link-cell" @click="goDevice(row.deviceId)">
                     {{ deviceName(row.deviceId, row.deviceName) }}
                   </button>
                 </template>
               </el-table-column>
-              <el-table-column label="设备ID" min-width="120" class-name="col-text">
+              <el-table-column label="设备ID" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.deviceId }}</span>
                 </template>
@@ -597,10 +597,9 @@
                 prop="skuId"
                 label="商品 SKU"
                 min-width="140"
-                class-name="col-text"
-              />
-              <el-table-column prop="batchNo" label="批次" min-width="120" class-name="col-text" />
-              <el-table-column prop="lotId" label="批次 ID" min-width="120" class-name="col-text" />
+                class-name="col-text" show-overflow-tooltip />
+              <el-table-column prop="batchNo" label="批次" min-width="120" class-name="col-text" show-overflow-tooltip />
+              <el-table-column prop="lotId" label="批次 ID" min-width="120" class-name="col-text" show-overflow-tooltip />
               <el-table-column
                 prop="quantity"
                 label="数量"
@@ -609,7 +608,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               />
-              <el-table-column label="原因" min-width="160" class-name="col-text">
+              <el-table-column label="原因" min-width="160" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{
                   displayLabel('pull_off_reason', row.reason, '—')
                 }}</template>

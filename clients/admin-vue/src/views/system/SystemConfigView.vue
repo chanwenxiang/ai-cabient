@@ -195,7 +195,7 @@
           :csv="csvOptions"
           @action="onRowAction"
         >
-          <el-table-column label="配置键" min-width="200" class-name="col-text">
+          <el-table-column label="配置键" min-width="200" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-id">{{ row.configKey }}</span>
               <el-tooltip
@@ -210,10 +210,10 @@
           <el-table-column label="功能分组" min-width="130">
             <template #default="{ row }">{{ groupOf(row.configKey) || '—' }}</template>
           </el-table-column>
-          <el-table-column label="说明" min-width="160" class-name="col-text">
+          <el-table-column label="说明" min-width="160" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.description || '无说明' }}</template>
           </el-table-column>
-          <el-table-column label="配置值" min-width="200" class-name="col-text">
+          <el-table-column label="配置值" min-width="200" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.configValue || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -234,22 +234,22 @@
     <!-- F1 策略版本：某配置键的变更历史（旧值/新值/操作人），可回滚到任一历史版本 -->
     <el-drawer v-model="historyVisible" :title="`变更历史 · ${historyKey}`" size="680px">
       <el-table v-loading="historyLoading" :data="historyRows" border size="small">
-        <el-table-column label="变更时间" width="150" class-name="col-text">
+        <el-table-column label="变更时间" width="150" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ formatDateTime(row.createdAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作人" width="100" class-name="col-text">
+        <el-table-column label="操作人" width="100" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.operatorName }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="变更前" class-name="col-text">
+        <el-table-column label="变更前" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ historyValueText(row.oldValue) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="变更后" class-name="col-text">
+        <el-table-column label="变更后" class-name="col-text" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ historyValueText(row.newValue, true) }}</span>
           </template>

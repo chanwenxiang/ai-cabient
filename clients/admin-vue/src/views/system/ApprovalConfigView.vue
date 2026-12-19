@@ -63,14 +63,13 @@
             label="名称"
             min-width="140"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             :label="displayLabel('enable_status', 'ACTIVE')"
             width="90"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
                 {{ row.enabled ? '是' : '否' }}
@@ -95,8 +94,7 @@
             label="备注"
             min-width="160"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
         </CrudTable>
       </div>
     </div>

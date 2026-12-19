@@ -371,12 +371,12 @@ async function batchReviewAll(approve: boolean) {
           empty-text="暂无申请"
           @action="onAction"
         >
-          <el-table-column prop="requestNo" label="申请号" min-width="160" class-name="col-text">
+          <el-table-column prop="requestNo" label="申请号" min-width="160" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-id">{{ displayBizNo(row.requestNo) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="用户" width="100" class-name="col-text">
+          <el-table-column label="用户" width="100" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <button
                 v-if="row.userId"
@@ -405,10 +405,10 @@ async function batchReviewAll(approve: boolean) {
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="申请原因" min-width="140" class-name="col-text">
+          <el-table-column label="申请原因" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.reason || '暂无' }}</template>
           </el-table-column>
-          <el-table-column label="审核备注" min-width="120" class-name="col-text">
+          <el-table-column label="审核备注" min-width="120" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.reviewRemark || '暂无' }}</template>
           </el-table-column>
           <el-table-column
@@ -423,7 +423,7 @@ async function batchReviewAll(approve: boolean) {
               <span v-else class="muted">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="失败原因" min-width="140" class-name="col-text">
+          <el-table-column label="失败原因" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.failReason || '暂无' }}</template>
           </el-table-column>
           <el-table-column

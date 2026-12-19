@@ -141,12 +141,12 @@
             >
               <el-table-column prop="deviceName" label="柜机" min-width="140" />
               <el-table-column prop="deviceId" label="设备ID" min-width="110" />
-              <el-table-column label="场地" min-width="140" class-name="col-text">
+              <el-table-column label="场地" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-ellipsis" :title="row.siteName || ''">{{ row.siteName }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="地址" min-width="150" class-name="col-text">
+              <el-table-column label="地址" min-width="150" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-ellipsis" :title="row.address || ''">{{ row.address }}</span>
                 </template>
@@ -157,7 +157,7 @@
                 width="120"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">{{ row.landlordPhone || '暂无' }}</template>
               </el-table-column>
               <el-table-column
@@ -200,7 +200,7 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="备注" min-width="100" class-name="col-text">
+              <el-table-column label="备注" min-width="100" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-ellipsis" :title="row.remark || ''">{{
                     row.remark || '暂无'
@@ -277,7 +277,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               />
-              <el-table-column label="场地" min-width="120" class-name="col-text">
+              <el-table-column label="场地" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-ellipsis" :title="row.siteName || ''">{{ row.siteName }}</span>
                 </template>
@@ -335,7 +335,7 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="付款凭证" min-width="140" class-name="col-text">
+              <el-table-column label="付款凭证" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.paidVoucherNo || '—' }}</template>
               </el-table-column>
               <el-table-column label="实际付款时间" min-width="170" class-name="col-status">

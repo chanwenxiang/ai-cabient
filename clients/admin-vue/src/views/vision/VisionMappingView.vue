@@ -362,7 +362,7 @@
                 :csv="csvOptions"
                 @action="onAction"
               >
-                <el-table-column prop="classId" label="识别编号" width="100" class-name="col-text">
+                <el-table-column prop="classId" label="识别编号" width="100" class-name="col-text" show-overflow-tooltip>
                   <template #default="{ row }">
                     <span class="jy-mono">{{ row.classId }}</span>
                   </template>
@@ -390,7 +390,7 @@
                   label="商品编号"
                   min-width="120"
                   class-name="col-text"
-                >
+                 show-overflow-tooltip>
                   <template #default="{ row }">{{ row.skuId || '未挂接' }}</template>
                 </el-table-column>
                 <el-table-column prop="modelName" label="模型" min-width="130">

@@ -368,10 +368,10 @@ function onStatusChange() {
             width="90"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">{{ row.userId ?? '' }}</template>
           </el-table-column>
-          <el-table-column label="抬头" min-width="140" class-name="col-text">
+          <el-table-column label="抬头" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.title || ''">{{ row.title }}</span>
             </template>
@@ -379,7 +379,7 @@ function onStatusChange() {
           <el-table-column label="税号" width="140">
             <template #default="{ row }">{{ row.taxNo || '' }}</template>
           </el-table-column>
-          <el-table-column label="邮箱" min-width="140" class-name="col-text">
+          <el-table-column label="邮箱" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.email || ''">{{ row.email || '' }}</span>
             </template>
@@ -406,7 +406,7 @@ function onStatusChange() {
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="驳回原因" min-width="120" class-name="col-text">
+          <el-table-column label="驳回原因" min-width="120" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.rejectReason || ''">{{
                 row.rejectReason || ''

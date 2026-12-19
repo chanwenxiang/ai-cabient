@@ -48,15 +48,13 @@
             label="编码"
             width="120"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             prop="deptName"
             label="名称"
             min-width="120"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="上级"
             min-width="120"
@@ -100,8 +98,7 @@
             label="备注"
             min-width="160"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
         </CrudTable>
       </div>
     </div>

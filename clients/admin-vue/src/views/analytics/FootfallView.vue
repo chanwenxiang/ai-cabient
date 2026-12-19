@@ -80,15 +80,13 @@
             label="开门"
             width="96"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             prop="orders"
             label="订单"
             width="96"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="转化率"
             width="110"

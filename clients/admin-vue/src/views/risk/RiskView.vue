@@ -34,7 +34,7 @@
               actions-testid="risk-events"
               @action="onEventAction"
             >
-              <el-table-column label="事件" min-width="140" class-name="col-text">
+              <el-table-column label="事件" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <div class="id-cell">
                     <strong>{{ displayLabel('risk_event_type', row.eventType, '未知') }}</strong>
@@ -42,7 +42,7 @@
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="用户" width="100" class-name="col-text">
+              <el-table-column label="用户" width="100" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <button
                     v-if="row.userId"
@@ -60,7 +60,7 @@
                 min-width="110"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">
                   <button
                     v-if="row.deviceId"
@@ -73,7 +73,7 @@
                   <span v-else class="muted">无</span>
                 </template>
               </el-table-column>
-              <el-table-column label="详情" min-width="160" class-name="col-text">
+              <el-table-column label="详情" min-width="160" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ formatRiskEventDetail(row.detail) }}</template>
               </el-table-column>
               <el-table-column
@@ -107,7 +107,7 @@
                 min-width="120"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">{{ row.dispositionNote || '暂无' }}</template>
               </el-table-column>
               <el-table-column
@@ -169,7 +169,7 @@
               actions-testid="risk-blacklist"
               @action="onBlacklistAction"
             >
-              <el-table-column label="用户" width="120" class-name="col-text">
+              <el-table-column label="用户" width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <button
                     type="button"
@@ -180,7 +180,7 @@
                   </button>
                 </template>
               </el-table-column>
-              <el-table-column label="原因" min-width="180" class-name="col-text">
+              <el-table-column label="原因" min-width="180" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.reason || '无' }}</template>
               </el-table-column>
               <el-table-column
@@ -192,7 +192,7 @@
               >
                 <template #default="{ row }">{{ row.source || '暂无' }}</template>
               </el-table-column>
-              <el-table-column label="到期" width="150" class-name="col-text">
+              <el-table-column label="到期" width="150" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span v-if="row.expiresAt" class="cell-datetime">{{
                     formatDateTime(row.expiresAt)

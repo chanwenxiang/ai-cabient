@@ -93,12 +93,12 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="deviceId" label="设备编号" min-width="140" class-name="col-text">
+          <el-table-column prop="deviceId" label="设备编号" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-id">{{ row.deviceId }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="设备" min-width="140" class-name="col-text">
+          <el-table-column label="设备" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <button
                 v-if="canAccessPath('/devices')"
@@ -139,7 +139,7 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">{{ row.merchantName || '—' }}</template>
           </el-table-column>
           <el-table-column
@@ -151,7 +151,7 @@
           >
             <template #default="{ row }">{{ row.routeCode || '—' }}</template>
           </el-table-column>
-          <el-table-column label="地址" min-width="140" class-name="col-text">
+          <el-table-column label="地址" min-width="140" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.address || ''">{{ row.address || '—' }}</span>
             </template>

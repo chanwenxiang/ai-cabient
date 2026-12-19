@@ -91,7 +91,7 @@
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <button
                 v-if="canNavigateRow(row)"
@@ -110,7 +110,7 @@
             min-width="160"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <button
                 v-if="canNavigateRow(row)"

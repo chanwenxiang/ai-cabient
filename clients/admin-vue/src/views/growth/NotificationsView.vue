@@ -42,7 +42,7 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="id" label="通知编号" width="90" class-name="col-text" />
+          <el-table-column prop="id" label="通知编号" width="90" class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="时间"
             width="150"
@@ -71,17 +71,17 @@
             min-width="150"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">{{ sanitizeNotifyTitle(row.title) }}</template>
           </el-table-column>
-          <el-table-column label="内容" min-width="240" class-name="col-text">
+          <el-table-column label="内容" min-width="240" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="rewriteBizNosInText(row.body) || ''">{{
                 rewriteBizNosInText(row.body)
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="业务" width="100" class-name="col-text">
+          <el-table-column label="业务" width="100" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">
               <span
                 class="cell-ellipsis"
@@ -90,7 +90,7 @@
               >
             </template>
           </el-table-column>
-          <el-table-column label="关联单号" width="150" class-name="col-text">
+          <el-table-column label="关联单号" width="150" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ displayBizNo(row.bizId, '无') }}</template>
           </el-table-column>
         </CrudTable>
