@@ -51,7 +51,13 @@
       </view>
 
       <view v-if="!loading && pendingCount === 0 && !loadError" class="idle-tip">
-          <text class="idle-title">{{ lowStockList.length ? '今日暂无系统派发的补货任务，但有 ' + lowStockList.length + ' 台柜机有缺口，可在下方「缺货巡柜」直接生成' : '今日暂无待补货' }}</text>
+        <text class="idle-title">{{
+          lowStockList.length
+            ? '今日暂无系统派发的补货任务，但有 ' +
+              lowStockList.length +
+              ' 台柜机有缺口，可在下方「缺货巡柜」直接生成'
+            : '今日暂无待补货'
+        }}</text>
         <text class="idle-desc"
           >可扫码巡柜查看缺货，或切换「已完成」回顾记录；新任务由调度下发</text
         >
@@ -84,7 +90,13 @@
           </view>
           <text
             class="patrol-go"
-            style="color: #0d9488; font-size: 24rpx; font-weight: 600; white-space: nowrap; margin-left: auto"
+            style="
+              color: var(--brand);
+              font-size: 24rpx;
+              font-weight: 600;
+              white-space: nowrap;
+              margin-left: auto;
+            "
             >去生成</text
           >
         </view>

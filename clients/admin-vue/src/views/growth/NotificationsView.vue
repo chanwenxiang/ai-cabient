@@ -42,7 +42,13 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="id" label="通知编号" width="90" class-name="col-text" show-overflow-tooltip />
+          <el-table-column
+            prop="id"
+            label="通知编号"
+            width="90"
+            class-name="col-text"
+            show-overflow-tooltip
+          />
           <el-table-column
             label="时间"
             width="150"
@@ -71,7 +77,8 @@
             min-width="150"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ sanitizeNotifyTitle(row.title) }}</template>
           </el-table-column>
           <el-table-column label="内容" min-width="240" class-name="col-text" show-overflow-tooltip>

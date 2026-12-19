@@ -88,7 +88,12 @@
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="权限标识" min-width="200" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="权限标识"
+            min-width="200"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }"
               ><span class="cell-id">{{ row.permCode }}</span></template
             >

@@ -43,7 +43,13 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="userId" label="用户编号" width="100" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="userId"
+            label="用户编号"
+            width="100"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ row.userId }}</span>
             </template>
@@ -54,7 +60,8 @@
             class-name="col-text"
             label-class-name="col-text"
             header-align="center"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ userNameText(row) }}</template>
           </el-table-column>
           <el-table-column
@@ -63,7 +70,8 @@
             class-name="col-text"
             label-class-name="col-text"
             header-align="center"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ textOrNone(row.nickname) }}</template>
           </el-table-column>
           <el-table-column
@@ -72,7 +80,8 @@
             class-name="col-text"
             label-class-name="col-text"
             header-align="center"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ phoneText(row) }}</template>
           </el-table-column>
           <el-table-column

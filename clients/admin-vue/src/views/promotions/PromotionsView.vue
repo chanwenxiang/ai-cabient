@@ -63,7 +63,13 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="activityId" label="活动编号" width="80" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="activityId"
+            label="活动编号"
+            width="80"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ row.activityId }}</span>
             </template>
@@ -84,7 +90,12 @@
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="活动价" min-width="130" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="活动价"
+            min-width="130"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ priceLabel(row) }}</template>
           </el-table-column>
           <el-table-column
@@ -150,7 +161,12 @@
           >
             <template #default="{ row }">{{ row.userLimit || '不限' }}</template>
           </el-table-column>
-          <el-table-column label="投放范围" min-width="120" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="投放范围"
+            min-width="120"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="deviceScopeLabel(row) || ''">{{
                 deviceScopeLabel(row)

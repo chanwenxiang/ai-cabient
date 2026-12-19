@@ -70,7 +70,9 @@
             label="用户ID"
             width="120"
             class-name="col-text"
-            label-class-name="col-text" show-overflow-tooltip />
+            label-class-name="col-text"
+            show-overflow-tooltip
+          />
           <el-table-column
             prop="channel"
             label="渠道"
@@ -87,7 +89,8 @@
             min-width="160"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ merchantCell(row) }}</template>
           </el-table-column>
           <el-table-column

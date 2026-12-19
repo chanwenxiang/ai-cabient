@@ -401,16 +401,40 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
         />
         <el-button type="primary" @click="crud.load({ resetPage: true })">查询</el-button>
       </template>
-      <el-table-column prop="payeeId" label="账户编号" width="100" class-name="col-text" show-overflow-tooltip />
-      <el-table-column prop="payeeName" label="收款方名称" min-width="160" class-name="col-text" show-overflow-tooltip />
+      <el-table-column
+        prop="payeeId"
+        label="账户编号"
+        width="100"
+        class-name="col-text"
+        show-overflow-tooltip
+      />
+      <el-table-column
+        prop="payeeName"
+        label="收款方名称"
+        min-width="160"
+        class-name="col-text"
+        show-overflow-tooltip
+      />
       <el-table-column label="类型" width="90" class-name="col-status">
         <template #default="{ row }">{{ typeLabel(row.payeeType) }}</template>
       </el-table-column>
       <el-table-column label="类别" width="130" class-name="col-status">
         <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
       </el-table-column>
-      <el-table-column prop="contactName" label="联系人" width="110" class-name="col-text" show-overflow-tooltip />
-      <el-table-column prop="contactPhone" label="联系电话" width="130" class-name="col-text" show-overflow-tooltip />
+      <el-table-column
+        prop="contactName"
+        label="联系人"
+        width="110"
+        class-name="col-text"
+        show-overflow-tooltip
+      />
+      <el-table-column
+        prop="contactPhone"
+        label="联系电话"
+        width="130"
+        class-name="col-text"
+        show-overflow-tooltip
+      />
       <el-table-column label="默认账户" min-width="220" class-name="col-text" show-overflow-tooltip>
         <template #default="{ row }">
           <template v-if="row.accounts?.length">
@@ -448,7 +472,13 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="remark" label="备注" min-width="160" class-name="col-text" show-overflow-tooltip />
+      <el-table-column
+        prop="remark"
+        label="备注"
+        min-width="160"
+        class-name="col-text"
+        show-overflow-tooltip
+      />
     </CrudTable>
   </el-card>
 

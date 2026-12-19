@@ -66,12 +66,23 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="couponDefId" label="券定义编号" width="100" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="couponDefId"
+            label="券定义编号"
+            width="100"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ row.couponDefId }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="优惠券" min-width="150" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="优惠券"
+            min-width="150"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.couponName || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -118,7 +129,8 @@
             width="110"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }"
               >{{ row.issuedCount }}/{{ row.maxIssueCount || '不限' }}</template
             >

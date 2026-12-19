@@ -166,7 +166,13 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="deviceId" label="设备编号" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="deviceId"
+            label="设备编号"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <!-- 2026-10-16 编号规则：编号本体即 EG+12 位（EG 由系统生成，非展示层拼接） -->
               <span class="cell-id">{{ row.deviceId }}</span>
@@ -188,7 +194,13 @@
           <el-table-column label="类型" min-width="100" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ dictLabel('device_type', row.deviceType) }}</template>
           </el-table-column>
-          <el-table-column label="投放场景" width="110" align="center" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="投放场景"
+            width="110"
+            align="center"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               {{ row.sceneType ? dictLabel('device_scene_type', row.sceneType) : '未分类' }}
             </template>
@@ -272,7 +284,12 @@
               >
             </template>
           </el-table-column>
-          <el-table-column label="锁机原因" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="锁机原因"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span
                 v-if="row.salesLocked && row.salesLockReason"
@@ -312,7 +329,12 @@
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
-          <el-table-column label="资产方" min-width="100" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="资产方"
+            min-width="100"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.assetOwner || '无' }}</template>
           </el-table-column>
           <el-table-column label="路线" width="90" class-name="col-text" show-overflow-tooltip>
@@ -321,7 +343,12 @@
           <el-table-column label="商户" min-width="120" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.merchantName || row.merchantId || '无' }}</template>
           </el-table-column>
-          <el-table-column label="所属仓库" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="所属仓库"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ warehouseLabel(row.homeWarehouseId) }}</template>
           </el-table-column>
           <el-table-column
@@ -341,7 +368,12 @@
               <span v-if="!row.refundPolicy" class="inherit-hint">全局默认</span>
             </template>
           </el-table-column>
-          <el-table-column label="最近开门" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="最近开门"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span v-if="row.activeSessionId" class="mono">{{
                 displayBizNo(row.activeSessionId)

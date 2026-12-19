@@ -69,13 +69,21 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="skuId" label="SKU" width="110" class-name="col-text" show-overflow-tooltip />
+          <el-table-column
+            prop="skuId"
+            label="SKU"
+            width="110"
+            class-name="col-text"
+            show-overflow-tooltip
+          />
           <el-table-column
             prop="skuName"
             label="商品"
             min-width="140"
             class-name="col-text"
-            label-class-name="col-text" show-overflow-tooltip />
+            label-class-name="col-text"
+            show-overflow-tooltip
+          />
           <el-table-column
             prop="category"
             label="分类"

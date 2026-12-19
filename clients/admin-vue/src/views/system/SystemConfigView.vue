@@ -195,7 +195,12 @@
           :csv="csvOptions"
           @action="onRowAction"
         >
-          <el-table-column label="配置键" min-width="200" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="配置键"
+            min-width="200"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ row.configKey }}</span>
               <el-tooltip
@@ -213,7 +218,12 @@
           <el-table-column label="说明" min-width="160" class-name="col-text" show-overflow-tooltip>
             <template #default="{ row }">{{ row.description || '无说明' }}</template>
           </el-table-column>
-          <el-table-column label="配置值" min-width="200" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="配置值"
+            min-width="200"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.configValue || '无' }}</template>
           </el-table-column>
           <el-table-column

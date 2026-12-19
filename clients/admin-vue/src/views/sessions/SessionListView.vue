@@ -91,7 +91,13 @@
           :row-class-name="rowClassName"
           @action="onAction"
         >
-          <el-table-column prop="sessionId" label="会话编号" min-width="160" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="sessionId"
+            label="会话编号"
+            min-width="160"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <button type="button" class="link-cell mono" @click="openTimeline(row)">
                 <span class="cell-id">{{ displayBizNo(row.sessionId) }}</span>
@@ -144,7 +150,8 @@
             width="120"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <div>{{ formatDurationMs(row.shoppingDurationMs) }}</div>
               <div v-if="formatDurationMs(row.recognitionDurationMs)" class="muted tiny">
@@ -194,7 +201,12 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="等待原因" min-width="160" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="等待原因"
+            min-width="160"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span>{{ waitReason(row) }}</span>
             </template>
@@ -228,7 +240,12 @@
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
-          <el-table-column label="失败原因" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="失败原因"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ failReasonText(row) }}</template>
           </el-table-column>
           <el-table-column

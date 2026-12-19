@@ -81,7 +81,13 @@
           :csv="csvOptions"
           @action="onRowAction"
         >
-          <el-table-column prop="ticketId" label="工单号" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="ticketId"
+            label="工单号"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id cell-ellipsis" :title="displayBizNo(row.ticketId)">{{
                 displayBizNo(row.ticketId)
@@ -146,7 +152,12 @@
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
-          <el-table-column label="关联订单" min-width="130" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="关联订单"
+            min-width="130"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <button
                 v-if="row.orderId"
@@ -259,7 +270,8 @@
             width="88"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <el-tag
                 size="small"
@@ -546,8 +558,20 @@
             border
             class="suggest-table"
           >
-            <el-table-column prop="skuName" label="商品" min-width="110" class-name="col-text" show-overflow-tooltip />
-            <el-table-column prop="skuId" label="SKU" min-width="110" class-name="col-text" show-overflow-tooltip>
+            <el-table-column
+              prop="skuName"
+              label="商品"
+              min-width="110"
+              class-name="col-text"
+              show-overflow-tooltip
+            />
+            <el-table-column
+              prop="skuId"
+              label="SKU"
+              min-width="110"
+              class-name="col-text"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <span class="cell-ellipsis" :title="String(row.skuId || '')">{{ row.skuId }}</span>
               </template>

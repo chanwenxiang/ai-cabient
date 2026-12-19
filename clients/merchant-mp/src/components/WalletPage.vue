@@ -51,7 +51,9 @@
               placeholder-class="amount-ph"
             />
           </view>
-          <text v-if="withdrawBlockedByMin" class="withdraw-hint withdraw-hint--warn">{{ insufficientWithdrawHint }}</text>
+          <text v-if="withdrawBlockedByMin" class="withdraw-hint withdraw-hint--warn">{{
+            insufficientWithdrawHint
+          }}</text>
           <template v-else>
             <text v-if="maxWithdrawHint" class="withdraw-hint">{{ maxWithdrawHint }}</text>
             <text v-if="minWithdrawHint" class="withdraw-hint">{{ minWithdrawHint }}</text>
@@ -340,8 +342,8 @@ const withdrawBlockedByMin = computed(() => {
   const avail = overview.value?.availableCents;
   return min != null && min > 0 && avail != null && Number(avail) > 0 && Number(avail) < min;
 });
-const insufficientWithdrawHint = computed(() =>
-  `可提现余额不足最低提现额（${fmtMoney(minWithdrawCents.value ?? 0)}），暂不可提现`
+const insufficientWithdrawHint = computed(
+  () => `可提现余额不足最低提现额（${fmtMoney(minWithdrawCents.value ?? 0)}），暂不可提现`
 );
 
 // H53：多商户绑定时的提现商户选择；单商户不渲染选择器、请求也不带 merchantId

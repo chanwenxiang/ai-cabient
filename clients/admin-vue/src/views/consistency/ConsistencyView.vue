@@ -94,7 +94,13 @@
               <code v-else class="mono" :title="row.checkKey">{{ row.checkKey }}</code>
             </template>
           </el-table-column>
-          <el-table-column prop="tableName" label="表" width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="tableName"
+            label="表"
+            width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.tableName || ''">{{
                 row.tableName || '暂无'

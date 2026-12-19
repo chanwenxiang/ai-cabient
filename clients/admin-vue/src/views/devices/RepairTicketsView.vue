@@ -90,7 +90,8 @@
             width="88"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ displayBizNo(row.ticketId) }}</span>
             </template>
@@ -101,7 +102,8 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <el-button
                 v-if="canAccessPath('/devices')"
@@ -120,7 +122,8 @@
             min-width="100"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.merchantName || row.merchantId || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -128,7 +131,9 @@
             label="标题"
             min-width="110"
             class-name="col-text"
-            label-class-name="col-text" show-overflow-tooltip />
+            label-class-name="col-text"
+            show-overflow-tooltip
+          />
           <el-table-column
             prop="faultType"
             label="故障类型"

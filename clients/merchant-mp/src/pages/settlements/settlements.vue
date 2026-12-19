@@ -137,7 +137,7 @@
               <view class="ledger-title-wrap">
                 <text class="ledger-title">{{ b.batchNo }}</text>
                 <text
-                  style="font-size: 22rpx; color: #0d9488; margin-top: 2rpx"
+                  style="font-size: 22rpx; color: var(--brand); margin-top: 2rpx"
                   @click.stop="copyBatchNo(b.batchNo)"
                   >⧉ 复制批次号</text
                 >

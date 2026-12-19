@@ -44,7 +44,13 @@
           :csv="csvOptions"
           @action="onFeedbackAction"
         >
-          <el-table-column prop="feedbackId" label="反馈编号" width="100" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="feedbackId"
+            label="反馈编号"
+            width="100"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ row.feedbackId }}</span>
             </template>

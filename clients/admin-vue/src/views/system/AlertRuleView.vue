@@ -67,10 +67,20 @@
           >
             <template #default="{ row }">{{ row.group }}</template>
           </el-table-column>
-          <el-table-column label="规则说明" min-width="220" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="规则说明"
+            min-width="220"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.description || '暂无' }}</template>
           </el-table-column>
-          <el-table-column label="配置键" min-width="200" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="配置键"
+            min-width="200"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ row.configKey }}</span>
             </template>
@@ -80,7 +90,8 @@
             width="110"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ ruleUnitHint(row.configKey) }}</template>
           </el-table-column>
           <el-table-column

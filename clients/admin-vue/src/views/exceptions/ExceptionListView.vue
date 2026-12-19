@@ -86,14 +86,20 @@
               label="异常编号"
               min-width="140"
               class-name="col-text"
-             show-overflow-tooltip>
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <span class="cell-id cell-ellipsis" :title="String(row.exceptionId || '')">{{
                   displayBizNo(row.exceptionId)
                 }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="异常" min-width="160" class-name="col-text" show-overflow-tooltip>
+            <el-table-column
+              label="异常"
+              min-width="160"
+              class-name="col-text"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <button
                   type="button"
@@ -118,7 +124,12 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="类型" min-width="120" class-name="col-text" show-overflow-tooltip>
+            <el-table-column
+              label="类型"
+              min-width="120"
+              class-name="col-text"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <span
                   class="cell-ellipsis"
@@ -127,7 +138,12 @@
                 >
               </template>
             </el-table-column>
-            <el-table-column label="设备" min-width="110" class-name="col-text" show-overflow-tooltip>
+            <el-table-column
+              label="设备"
+              min-width="110"
+              class-name="col-text"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <button
                   v-if="row.deviceId"
@@ -141,7 +157,12 @@
                 <span v-else class="muted">无</span>
               </template>
             </el-table-column>
-            <el-table-column label="会话" min-width="130" class-name="col-text" show-overflow-tooltip>
+            <el-table-column
+              label="会话"
+              min-width="130"
+              class-name="col-text"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <button
                   v-if="row.sessionId"
@@ -157,7 +178,12 @@
                 }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="订单" min-width="120" class-name="col-text" show-overflow-tooltip>
+            <el-table-column
+              label="订单"
+              min-width="120"
+              class-name="col-text"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <button
                   v-if="row.orderId"
@@ -178,7 +204,8 @@
               width="88"
               class-name="col-text"
               label-class-name="col-text"
-             show-overflow-tooltip>
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <span v-if="row.userId">{{ row.userId }}</span>
                 <span v-else class="muted" :title="emptyRefHint(row)">{{
@@ -238,7 +265,8 @@
               width="88"
               class-name="col-text"
               label-class-name="col-text"
-             show-overflow-tooltip>
+              show-overflow-tooltip
+            >
               <template #default="{ row }">{{ row.assigneeUserId || '未领取' }}</template>
             </el-table-column>
             <el-table-column

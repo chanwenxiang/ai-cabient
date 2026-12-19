@@ -53,7 +53,13 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="orderId" label="充值单" min-width="168" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            prop="orderId"
+            label="充值单"
+            min-width="168"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-id">{{ displayBizNo(row.orderId) }}</span>
             </template>
@@ -77,7 +83,12 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="外部单号" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="外部单号"
+            min-width="140"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="mono">{{
                 displayBizNo(row.wxTransactionId || row.alipayTradeNo || row.wxPrepayId, '无')

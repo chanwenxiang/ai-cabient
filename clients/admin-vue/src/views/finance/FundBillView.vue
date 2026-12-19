@@ -85,12 +85,18 @@
                 label="商户编号"
                 min-width="120"
                 class-name="col-text"
-               show-overflow-tooltip>
+                show-overflow-tooltip
+              >
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.merchantId }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="商户" min-width="120" class-name="col-text" show-overflow-tooltip>
+              <el-table-column
+                label="商户"
+                min-width="120"
+                class-name="col-text"
+                show-overflow-tooltip
+              >
                 <template #default="{ row }">{{ row.merchantName || '无' }}</template>
               </el-table-column>
               <el-table-column
@@ -232,7 +238,8 @@
                 width="100"
                 class-name="col-text"
                 sortable="custom"
-               show-overflow-tooltip>
+                show-overflow-tooltip
+              >
                 <template #default="{ row }">
                   <span class="cell-id">{{ displayBizNo(row.entryId) }}</span>
                 </template>
@@ -275,7 +282,9 @@
                 label="订单"
                 min-width="160"
                 class-name="col-text"
-                label-class-name="col-text" show-overflow-tooltip />
+                label-class-name="col-text"
+                show-overflow-tooltip
+              />
               <el-table-column
                 prop="deviceId"
                 label="货柜"
@@ -289,7 +298,9 @@
                 label="商户"
                 min-width="140"
                 class-name="col-text"
-                label-class-name="col-text" show-overflow-tooltip />
+                label-class-name="col-text"
+                show-overflow-tooltip
+              />
               <el-table-column
                 label="时间"
                 width="170"

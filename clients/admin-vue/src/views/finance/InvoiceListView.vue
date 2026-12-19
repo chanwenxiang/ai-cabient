@@ -368,7 +368,8 @@ function onStatusChange() {
             width="90"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.userId ?? '' }}</template>
           </el-table-column>
           <el-table-column label="抬头" min-width="140" class-name="col-text" show-overflow-tooltip>
@@ -406,7 +407,12 @@ function onStatusChange() {
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="驳回原因" min-width="120" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="驳回原因"
+            min-width="120"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.rejectReason || ''">{{
                 row.rejectReason || ''

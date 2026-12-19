@@ -133,7 +133,12 @@
               </button>
             </template>
           </el-table-column>
-          <el-table-column label="流水号" min-width="110" class-name="col-text" show-overflow-tooltip>
+          <el-table-column
+            label="流水号"
+            min-width="110"
+            class-name="col-text"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span class="mono">{{
                 displayBizNo(
@@ -249,7 +254,8 @@
             width="96"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.userId ?? '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -257,7 +263,8 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <button
                 v-if="row.deviceId"
@@ -275,7 +282,8 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-           show-overflow-tooltip>
+            show-overflow-tooltip
+          >
             <template #default="{ row }">
               <span>{{ row.merchantName || row.merchantId || '无' }}</span>
             </template>
@@ -610,7 +618,13 @@
             <template #empty>
               <el-empty v-if="!detailLoading" description="无商品行" :image-size="48" />
             </template>
-            <el-table-column prop="skuName" label="商品" min-width="120" class-name="col-text" show-overflow-tooltip />
+            <el-table-column
+              prop="skuName"
+              label="商品"
+              min-width="120"
+              class-name="col-text"
+              show-overflow-tooltip
+            />
             <el-table-column
               prop="skuId"
               label="SKU"
@@ -625,7 +639,8 @@
               width="100"
               class-name="col-text"
               label-class-name="col-text"
-             show-overflow-tooltip>
+              show-overflow-tooltip
+            >
               <template #default="{ row }">{{ row.batchNo || '暂无' }}</template>
             </el-table-column>
             <el-table-column
