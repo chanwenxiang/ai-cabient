@@ -79,7 +79,7 @@
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="键" min-width="200" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="键" min-width="200" class-name="col-text">
             <template #default="{ row }">
               <el-button
                 v-if="keyLink(row)"
@@ -94,13 +94,7 @@
               <code v-else class="mono" :title="row.checkKey">{{ row.checkKey }}</code>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="tableName"
-            label="表"
-            width="140"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="tableName" label="表" width="140" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.tableName || ''">{{
                 row.tableName || '暂无'
@@ -118,21 +112,21 @@
               <el-tag size="small" :type="severityTag(row)">{{ severityLabel(row) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="基准" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="基准" min-width="140" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="valueTitle(row, 'expected')">{{
                 displayValue(row, 'expected')
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="对照" min-width="160" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="对照" min-width="160" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis is-mismatch" :title="valueTitle(row, 'actual')">{{
                 displayValue(row, 'actual')
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="说明" min-width="160" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="说明" min-width="160" class-name="col-text">
             <template #default="{ row }">
               <!-- 勿用：横滚/右侧 sticky 操作列时会漂到操作列上 -->
               <span v-if="row.errorMessage" class="err-msg" :title="row.errorMessage">{{

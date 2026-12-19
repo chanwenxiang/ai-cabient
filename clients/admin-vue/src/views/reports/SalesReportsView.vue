@@ -91,7 +91,6 @@
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <button
@@ -111,7 +110,6 @@
             min-width="160"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <button

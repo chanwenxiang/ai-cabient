@@ -133,7 +133,6 @@
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ row.deviceName || '无' }}</template>
           </el-table-column>
@@ -151,7 +150,6 @@
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             prop="detail"
@@ -159,7 +157,6 @@
             min-width="200"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ formatEventDetail(row.detail) }}</template>
           </el-table-column>

@@ -66,23 +66,12 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column
-            prop="couponDefId"
-            label="券定义编号"
-            width="100"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="couponDefId" label="券定义编号" width="100" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-id">{{ row.couponDefId }}</span>
             </template>
           </el-table-column>
-          <el-table-column
-            label="优惠券"
-            min-width="150"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column label="优惠券" min-width="150" class-name="col-text">
             <template #default="{ row }">{{ row.couponName || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -118,7 +107,7 @@
           >
             <template #default="{ row }">{{ row.validityDays }}天</template>
           </el-table-column>
-          <el-table-column label="绑定活动" width="100" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="绑定活动" width="100" class-name="col-text">
             <template #default="{ row }">
               <span v-if="row.activityId" class="cell-id">{{ row.activityId }}</span>
               <span v-else>未绑定</span>
@@ -129,7 +118,6 @@
             width="110"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }"
               >{{ row.issuedCount }}/{{ row.maxIssueCount || '不限' }}</template
@@ -149,7 +137,7 @@
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="说明" width="160" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="说明" width="160" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.description || ''">{{
                 row.description || '暂无'

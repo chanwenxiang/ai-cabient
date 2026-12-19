@@ -254,7 +254,6 @@ function locationLabel(r: ClaimRow) {
         align="center"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       />
       <el-table-column label="商品 / 位置" min-width="180">
         <template #default="{ row }">

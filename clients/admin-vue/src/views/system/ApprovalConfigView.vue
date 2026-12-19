@@ -64,14 +64,12 @@
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             :label="displayLabel('enable_status', 'ACTIVE')"
             width="90"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
@@ -98,7 +96,6 @@
             min-width="160"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
         </CrudTable>
       </div>

@@ -42,20 +42,8 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column
-            prop="appVersion"
-            label="版本"
-            min-width="120"
-            class-name="col-text"
-            show-overflow-tooltip
-          />
-          <el-table-column
-            prop="channel"
-            label="渠道"
-            width="100"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="appVersion" label="版本" min-width="120" class-name="col-text" />
+          <el-table-column prop="channel" label="渠道" width="100" class-name="col-text">
             <template #default="{ row }">{{ channelLabel(row.channel) }}</template>
           </el-table-column>
           <el-table-column
@@ -100,13 +88,7 @@
               <span v-else>全量</span>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="minVersion"
-            label="最低版本"
-            width="110"
-            class-name="col-text"
-            show-overflow-tooltip
-          />
+          <el-table-column prop="minVersion" label="最低版本" width="110" class-name="col-text" />
           <el-table-column
             align="center"
             label="发布时间"
@@ -124,7 +106,6 @@
             min-width="180"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
         </CrudTable>
       </div>
@@ -182,14 +163,12 @@
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             label="当前版本"
             width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ row.appVersion || '—' }}</template>
           </el-table-column>
@@ -198,7 +177,6 @@
             width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ row.targetVersion || '—' }}</template>
           </el-table-column>
@@ -231,7 +209,6 @@
             min-width="160"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ row.errorMessage || '—' }}</template>
           </el-table-column>

@@ -49,21 +49,15 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column
-            prop="userId"
-            label="用户编号"
-            width="100"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="userId" label="用户编号" width="100" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-id">{{ row.userId }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="账号" min-width="120" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="账号" min-width="120" class-name="col-text">
             <template #default="{ row }">{{ row.name || '未命名' }}</template>
           </el-table-column>
-          <el-table-column label="手机号" width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="手机号" width="140" class-name="col-text">
             <template #default="{ row }">{{ row.phoneNumber || '无' }}</template>
           </el-table-column>
           <el-table-column
@@ -109,7 +103,7 @@
               <span v-else class="muted">未分配</span>
             </template>
           </el-table-column>
-          <el-table-column label="部门" min-width="140" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="部门" min-width="140" class-name="col-text">
             <template #default="{ row }">
               <el-tooltip
                 v-if="row.primaryDeptName || (row.deptNames || []).length"

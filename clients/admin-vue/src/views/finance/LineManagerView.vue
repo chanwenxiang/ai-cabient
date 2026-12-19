@@ -119,13 +119,12 @@
               width="100"
               class-name="col-text"
               sortable="custom"
-              show-overflow-tooltip
             >
               <template #default="{ row }">
                 <span class="cell-id">{{ row.managerId }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="姓名" width="110" class-name="col-text" show-overflow-tooltip>
+            <el-table-column label="姓名" width="110" class-name="col-text">
               <template #default="{ row }">{{ row.managerName || '无' }}</template>
             </el-table-column>
             <el-table-column
@@ -134,7 +133,6 @@
               width="120"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               prop="orgName"
@@ -158,7 +156,6 @@
               min-width="140"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               label="余额(元)"
@@ -204,7 +201,6 @@
               width="100"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               prop="status"
@@ -304,7 +300,6 @@
               width="80"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               prop="requestNo"
@@ -312,7 +307,6 @@
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             >
               <template #default="{ row }">
                 <span class="cell-id">{{ displayBizNo(row.requestNo) }}</span>
@@ -332,14 +326,12 @@
               width="120"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               label="收款方"
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             >
               <!-- V307 收款方快照（只读对账用）：户名 + 掩码账号 + 开户行 -->
               <template #default="{ row }">
@@ -434,7 +426,6 @@
               min-width="140"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               prop="reviewRemark"
@@ -442,7 +433,6 @@
               min-width="120"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               label="申请时间"
@@ -876,7 +866,6 @@
           min-width="140"
           class-name="col-text"
           label-class-name="col-text"
-          show-overflow-tooltip
         />
         <el-table-column
           label="时间"

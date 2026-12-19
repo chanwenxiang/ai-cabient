@@ -120,14 +120,12 @@
                 min-width="140"
                 class-name="col-text"
                 label-class-name="col-text"
-                show-overflow-tooltip
               />
               <el-table-column
                 label="联系电话"
                 width="130"
                 class-name="col-text"
                 label-class-name="col-text"
-                show-overflow-tooltip
               >
                 <template #default="{ row }">{{ row.contactPhone || '暂无' }}</template>
               </el-table-column>
@@ -260,7 +258,6 @@
               width="80"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               prop="requestNo"
@@ -268,7 +265,6 @@
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             >
               <template #default="{ row }">
                 <span class="cell-id">{{ displayBizNo(row.requestNo) }}</span>
@@ -288,14 +284,12 @@
               min-width="120"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               label="收款方"
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             >
               <!-- V307 收款方快照（只读对账用）：户名 + 掩码账号 + 开户行 -->
               <template #default="{ row }">
@@ -392,7 +386,6 @@
               min-width="140"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               prop="reviewRemark"
@@ -400,7 +393,6 @@
               min-width="120"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             />
             <el-table-column
               label="申请时间"
@@ -576,7 +568,6 @@
           min-width="120"
           class-name="col-text"
           label-class-name="col-text"
-          show-overflow-tooltip
         />
         <el-table-column
           label="时间"

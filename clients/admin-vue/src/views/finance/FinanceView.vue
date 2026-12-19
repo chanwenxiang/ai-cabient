@@ -152,23 +152,12 @@
               sort-field-label="商品编号"
               :csv="csvOptions"
             >
-              <el-table-column
-                prop="skuId"
-                label="商品编号"
-                min-width="120"
-                class-name="col-text"
-                show-overflow-tooltip
-              >
+              <el-table-column prop="skuId" label="商品编号" min-width="120" class-name="col-text">
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.skuId }}</span>
                 </template>
               </el-table-column>
-              <el-table-column
-                label="商品"
-                min-width="140"
-                class-name="col-text"
-                show-overflow-tooltip
-              >
+              <el-table-column label="商品" min-width="140" class-name="col-text">
                 <template #default="{ row }">{{ row.skuName || '无' }}</template>
               </el-table-column>
               <el-table-column

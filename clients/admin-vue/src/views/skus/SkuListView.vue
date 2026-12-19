@@ -93,13 +93,7 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column
-            prop="skuId"
-            label="SKU"
-            width="120"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="skuId" label="SKU" width="120" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-id">{{ row.skuId || '暂无' }}</span>
             </template>
@@ -124,16 +118,10 @@
               <div v-else class="sku-thumb sku-thumb--empty">无图</div>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="barcode"
-            label="条码"
-            min-width="80"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="barcode" label="条码" min-width="80" class-name="col-text">
             <template #default="{ row }">{{ row.barcode || '无' }}</template>
           </el-table-column>
-          <el-table-column label="名称" min-width="96" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="名称" min-width="96" class-name="col-text">
             <template #default="{ row }">
               <button
                 type="button"
@@ -144,22 +132,10 @@
               </button>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="brand"
-            label="品牌"
-            min-width="72"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="brand" label="品牌" min-width="72" class-name="col-text">
             <template #default="{ row }">{{ row.brand || '无' }}</template>
           </el-table-column>
-          <el-table-column
-            prop="spec"
-            label="规格"
-            min-width="72"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="spec" label="规格" min-width="72" class-name="col-text">
             <template #default="{ row }">{{ skuSpecText(row.spec) }}</template>
           </el-table-column>
           <el-table-column
@@ -209,13 +185,7 @@
               {{ row.purchaseCostCents != null ? `${yuanText(row.purchaseCostCents)}` : '无' }}
             </template>
           </el-table-column>
-          <el-table-column
-            prop="category"
-            label="类目"
-            min-width="88"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column prop="category" label="类目" min-width="88" class-name="col-text">
             <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
           </el-table-column>
           <el-table-column

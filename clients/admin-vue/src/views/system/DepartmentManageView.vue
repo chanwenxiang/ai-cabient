@@ -49,7 +49,6 @@
             width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             prop="deptName"
@@ -57,7 +56,6 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             label="上级"
@@ -103,7 +101,6 @@
             min-width="160"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
         </CrudTable>
       </div>

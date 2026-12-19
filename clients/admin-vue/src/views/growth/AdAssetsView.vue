@@ -143,7 +143,6 @@
             width="90"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             label="状态"

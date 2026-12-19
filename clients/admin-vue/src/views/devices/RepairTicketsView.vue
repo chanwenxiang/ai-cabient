@@ -90,7 +90,6 @@
             width="88"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <span class="cell-id">{{ displayBizNo(row.ticketId) }}</span>
@@ -102,7 +101,6 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <el-button
@@ -122,7 +120,6 @@
             min-width="100"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ row.merchantName || row.merchantId || '无' }}</template>
           </el-table-column>
@@ -132,7 +129,6 @@
             min-width="110"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             prop="faultType"
@@ -168,14 +164,14 @@
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="负责人" width="84" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="负责人" width="84" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.assignee || ''">{{
                 row.assignee || '无'
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="备注" min-width="96" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="备注" min-width="96" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.remark || ''">{{ row.remark || '无' }}</span>
             </template>

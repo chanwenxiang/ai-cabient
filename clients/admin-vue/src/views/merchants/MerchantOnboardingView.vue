@@ -108,24 +108,14 @@
               <div v-if="row.approvalStatus === 'PENDING'" class="muted">审批中</div>
             </template>
           </el-table-column>
-          <el-table-column
-            label="外部商户号"
-            min-width="140"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column label="外部商户号" min-width="140" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.externalMchId || ''">{{
                 row.externalMchId || ''
               }}</span>
             </template>
           </el-table-column>
-          <el-table-column
-            label="外部单号"
-            min-width="120"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column label="外部单号" min-width="120" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.externalRef || ''">{{
                 row.externalRef || ''
@@ -139,7 +129,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="备注" min-width="120" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="备注" min-width="120" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.note || ''">{{ row.note || '' }}</span>
             </template>

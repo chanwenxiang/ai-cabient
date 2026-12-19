@@ -80,7 +80,6 @@
         width="80"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       />
       <el-table-column
         prop="warehouseName"
@@ -88,7 +87,6 @@
         min-width="120"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       />
       <el-table-column
         prop="yearMonth"
@@ -138,7 +136,6 @@
         width="100"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       >
         <template #default="{ row }">{{ textOrNone(row.approvedByName) }}</template>
       </el-table-column>
@@ -222,7 +219,6 @@
             min-width="110"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             prop="skuName"
@@ -230,7 +226,6 @@
             min-width="110"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -239,7 +234,6 @@
             label="上期"
             width="60"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -248,7 +242,6 @@
             label="采购入"
             width="70"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -257,7 +250,6 @@
             label="调入"
             width="60"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -266,7 +258,6 @@
             label="调出"
             width="60"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -275,7 +266,6 @@
             label="领货"
             width="60"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -284,7 +274,6 @@
             label="退货"
             width="60"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -293,7 +282,6 @@
             label="摇机"
             width="56"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -302,7 +290,6 @@
             label="过期"
             width="56"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -311,7 +298,6 @@
             label="客情"
             width="56"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -320,7 +306,6 @@
             label="费用"
             width="56"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -329,7 +314,6 @@
             label="应有"
             width="60"
             align="center"
-            show-overflow-tooltip
           />
           <el-table-column
             class-name="col-text"
@@ -337,7 +321,6 @@
             label="实盘"
             width="60"
             align="center"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <span :class="{ 'edited-flag': row.editedFlag }">{{ row.countedQty ?? '—' }}</span>
@@ -349,7 +332,6 @@
             label="差异"
             width="70"
             align="center"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <span v-if="row.gapQty == null">—</span>

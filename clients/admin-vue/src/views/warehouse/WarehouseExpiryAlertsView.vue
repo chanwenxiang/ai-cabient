@@ -233,7 +233,6 @@ function onDaysChange() {
         align="center"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       />
       <el-table-column
         prop="daysRemaining"
@@ -242,7 +241,6 @@ function onDaysChange() {
         align="center"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       >
         <template #default="{ row }">{{ daysText(row) }}</template>
       </el-table-column>
@@ -278,7 +276,6 @@ function onDaysChange() {
         min-width="130"
         class-name="col-text"
         label-class-name="col-text"
-        show-overflow-tooltip
       >
         <template #default="{ row }">{{ warehouseLabel(row.warehouseId) }}</template>
       </el-table-column>

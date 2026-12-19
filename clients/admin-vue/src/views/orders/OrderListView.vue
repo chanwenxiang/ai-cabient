@@ -133,12 +133,7 @@
               </button>
             </template>
           </el-table-column>
-          <el-table-column
-            label="流水号"
-            min-width="110"
-            class-name="col-text"
-            show-overflow-tooltip
-          >
+          <el-table-column label="流水号" min-width="110" class-name="col-text">
             <template #default="{ row }">
               <span class="mono">{{
                 displayBizNo(
@@ -179,7 +174,7 @@
           <!-- SKU 列：与「商品」列同序对齐的 skuId（lineSkuIds 由后端从同一 lines 生成）。
                🔴 行容器必须用 .goods-cell（grid 逐行堆叠），子项不能带 .goods-line——
                那是 inline-flex，多 SKU 会横向连排成 "100015100014"。 -->
-          <el-table-column label="SKU" min-width="110" class-name="col-text" show-overflow-tooltip>
+          <el-table-column label="SKU" min-width="110" class-name="col-text">
             <template #default="{ row }">
               <div v-if="row.lineSkuIds" class="goods-cell">
                 <div
@@ -254,7 +249,6 @@
             width="96"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">{{ row.userId ?? '无' }}</template>
           </el-table-column>
@@ -263,7 +257,6 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <button
@@ -282,7 +275,6 @@
             min-width="120"
             class-name="col-text"
             label-class-name="col-text"
-            show-overflow-tooltip
           >
             <template #default="{ row }">
               <span>{{ row.merchantName || row.merchantId || '无' }}</span>
@@ -618,13 +610,7 @@
             <template #empty>
               <el-empty v-if="!detailLoading" description="无商品行" :image-size="48" />
             </template>
-            <el-table-column
-              prop="skuName"
-              label="商品"
-              min-width="120"
-              class-name="col-text"
-              show-overflow-tooltip
-            />
+            <el-table-column prop="skuName" label="商品" min-width="120" class-name="col-text" />
             <el-table-column
               prop="skuId"
               label="SKU"
@@ -639,7 +625,6 @@
               width="100"
               class-name="col-text"
               label-class-name="col-text"
-              show-overflow-tooltip
             >
               <template #default="{ row }">{{ row.batchNo || '暂无' }}</template>
             </el-table-column>
