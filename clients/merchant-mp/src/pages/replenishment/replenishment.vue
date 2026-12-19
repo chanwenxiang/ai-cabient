@@ -82,6 +82,11 @@
             <text class="patrol-badge">{{ d.shortageSlots }} 项缺货</text>
             <text class="patrol-shortage">缺口 {{ d.shortageQty }} 件</text>
           </view>
+          <text
+            class="patrol-go"
+            style="color: #0d9488; font-size: 24rpx; font-weight: 600; white-space: nowrap; margin-left: auto"
+            >去生成</text
+          >
         </view>
       </view>
 
