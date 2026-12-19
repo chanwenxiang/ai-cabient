@@ -735,12 +735,14 @@ function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: numbe
 }
 .name {
   font-weight: 600;
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: var(--font-size-md);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-all;
 }
 /* 2026-10-28：星星移到柜机名称旁并垂直居中（原在卡片右上角独立列，未居中） */
 .name-row {

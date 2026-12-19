@@ -136,6 +136,11 @@
             <view class="ledger-head">
               <view class="ledger-title-wrap">
                 <text class="ledger-title">{{ b.batchNo }}</text>
+                <text
+                  style="font-size: 22rpx; color: #0d9488; margin-top: 2rpx"
+                  @click.stop="copyBatchNo(b.batchNo)"
+                  >⧉ 复制批次号</text
+                >
                 <text class="ledger-sub"
                   >{{ batchStatusLabel(b.batchStatus) }} · {{ b.orderCount }} 笔</text
                 >
@@ -255,6 +260,14 @@ function dateISO(d: Date) {
 
 function batchStatusLabel(status?: string) {
   return displayLabel('settlement_batch_status', status, '未知状态');
+}
+/** 复制结算批次号（长号不便手抄，轻触即复制；不改数据逻辑） */
+function copyBatchNo(no: string) {
+  if (!no) return;
+  uni.setClipboardData({
+    data: String(no),
+    success: () => uni.showToast({ title: '批次号已复制', icon: 'none' })
+  });
 }
 
 /** 月度结算单状态（V330 PENDING/CONFIRMED），与批次状态是两套枚举 */
