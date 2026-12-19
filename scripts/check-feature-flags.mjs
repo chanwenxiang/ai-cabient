@@ -12,14 +12,14 @@
  * 六条规则：
  *   R0 结构：注册表必须能解析，条目数 ≥ 40，键唯一，字段齐全，type/group 合法。
  *      （锚点下限 + 结构校验，防止某天正则/字段改名后「解析出 0 条」被读成绿。）
- *   R1 seed → 注册表：`SystemConfigService.ensureDefaults()` 里每个 `upsertIfAbsent` 的键都必须登记。
+ *   R1 seed → 注册表：`V562` 默认值迁移里每个 seed 的键都必须登记。
  *   R2 注册表 → 有消费者：每个键都要能在源码里找到使用它的证据，
  *      否则它就是「能关但关了个空气」的死开关。
  *   R3 读取点 → 注册表：每个能静态解析出键的读取点都必须登记在册（反制 ①）。
  *   R4 动态键站点：接收者是变量、静态解析不出键的调用点必须**逐表达式**登记在册；
  *      多一处、少一处、换个表达式都要红。刻意**不用行号**做锚点 —— 行号会随插入而静默漂移，
  *      那是「信号在骗读者」（本项目已踩过 `ci.yml:297` 漂到 147 行之外）。
- *   R5 注册表 → seed：每个登记在册的键都必须被 seed，保证默认值存在。
+ *   R5 注册表 → seed：每个登记在册的键都必须被 seed（或显式 runtimeFallback），保证默认值存在。
  *   R6 下发键 → 前端消费者：`*PublicConfig()` 方法里 `.put("<key>", …)` 下发给客户端的每个键，
  *      都必须能在 `clients/**` 源码里找到字面量引用。R2 只扫 Java ——
  *      「后端下发了、前端根本没读」的**死下发**它抓不到（实测 3 个：充值/退款上限被前端
@@ -55,13 +55,17 @@ function fail(msg) {
 const REGISTRY_REL = 'services/trade-service/src/main/resources/ops/feature-flags.json';
 const SCS_REL =
   'services/trade-service/src/main/java/com/aicabinet/trade/service/SystemConfigService.java';
+const SEEDS_SQL_REL =
+  'services/trade-service/src/main/resources/db/migration/V562__system_config_defaults_backfill.sql';
 
 const registryPath = join(root, REGISTRY_REL);
 if (!existsSync(registryPath)) fail(`找不到注册表 ${REGISTRY_REL}`);
 if (!existsSync(join(root, SCS_REL))) fail(`找不到 ${SCS_REL}`);
+if (!existsSync(join(root, SEEDS_SQL_REL))) fail(`找不到默认值迁移 ${SEEDS_SQL_REL}`);
 
 const registry = JSON.parse(readFileSync(registryPath, 'utf8'));
 const scs = readFileSync(join(root, SCS_REL), 'utf8');
+const seedsSql = readFileSync(join(root, SEEDS_SQL_REL), 'utf8');
 const problems = [];
 
 // ── 共用解析（与 SystemConfigService 的实际写法对齐） ──────────────────────
@@ -270,22 +274,28 @@ for (const f of flags) {
 }
 
 // ── R1：seed → 注册表 ─────────────────────────────────────────────────────
+// 默认值种子已从 SystemConfigService.ensureDefaults() 迁到 V562 迁移（只读 GET 不再写库）；
+// 迁移里每行是 ('key', 'value', 'desc', NOW())，直接按字面量解析。
 const seeded = new Map();
 {
-  const re = /upsertIfAbsent\s*\(/g;
+  const re = /^\s*\('([a-z0-9_.]+)',\s*'([^']*)',/gm;
   let m;
-  while ((m = re.exec(scs)) !== null) {
-    const args = extractCallArgs(scs, m.index + m[0].length - 1);
-    if (!args || args.length < 2) continue;
-    const key = resolveExpr(args[0], null);
-    if (!key || !key.includes('.')) continue;
-    seeded.set(key, resolveExpr(args[1], null) ?? args[1].trim());
+  while ((m = re.exec(seedsSql)) !== null) {
+    seeded.set(m[1], m[2]);
   }
 }
 if (seeded.size < 40) {
-  fail(`从 ensureDefaults() 只解析出 ${seeded.size} 个 seed（下限 40）—— 解析锚点可能已被重写`);
+  fail(`从 V562 默认值迁移只解析出 ${seeded.size} 个 seed（下限 40）—— 解析锚点可能已被重写`);
 }
-const missingInRegistry = [...seeded.keys()].filter((k) => !seenKeys.has(k));
+// CB-102（2026-12-11）：短信升级级已删除（升级链只剩电话一级）；V562 迁移仍保留历史 seed 且已应用不可改，
+// 注册表不再展示这两个退役键。
+const RETIRED_SEED_KEYS = new Set([
+  'ops.alert.escalation_sms_webhook',
+  'ops.alert.escalation_sms_aliyun_template'
+]);
+const missingInRegistry = [...seeded.keys()].filter(
+  (k) => !seenKeys.has(k) && !RETIRED_SEED_KEYS.has(k)
+);
 if (missingInRegistry.length) {
   problems.push(
     `R1 seed 了但注册表里没有（运营台看不到这张表就是假清单）：\n    - ` +
@@ -358,12 +368,12 @@ const otherJava = mainJava.filter((p) => p.rel !== scsRel).map((p) => readFileSy
 if (otherJava.length === 0) fail('除 SystemConfigService.java 外没有其它 main java，R2 无法判定');
 
 // SystemConfigService 自身也是合法消费者（如 consumerPublicConfig() / getBoolean()）。
-// 但必须先把「常量声明」和「seed 的 upsert/refresh 调用」剥掉 —— 否则「定义了自己」会被误读成「有人用它」，
+// 但必须先把「常量声明」剥掉 —— 否则「定义了自己」会被误读成「有人用它」，
 // 那正是本门禁要抓的恒真形态。
-const scsConsumerText = scs
-  .replace(/public static final String [A-Z0-9_]+\s*=\s*"(?:[^"\\]|\\.)*"\s*;/g, '')
-  .replace(/upsertIfAbsent\s*\([\s\S]*?\);/g, '')
-  .replace(/refreshDescriptionIfPresent\s*\([\s\S]*?\);/g, '');
+const scsConsumerText = scs.replace(
+  /public static final String [A-Z0-9_]+\s*=\s*"(?:[^"\\]|\\.)*"\s*;/g,
+  ''
+);
 
 // MA-201：三份文本先剥注释（等长空格）再判定——注释里提到键/常量名不算消费者；
 // 字符串字面量保留（@Value / map.put 是真实用法）。判定逻辑抽到 lib 供 sibling 夹具复用。

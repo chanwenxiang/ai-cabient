@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.aicabinet.trade.wechat.MiniAppTarget;
@@ -177,10 +178,15 @@ class MerchantDeviceIncidentNotifyServiceTest {
     }
 
     @Test
-    void clearAllIncidentAlerts_clearsBothOfflineAndSalesLockedMarkers() {
+    void clearAllIncidentAlerts_clearsEdgeAndFlapGuardMarkers() {
         service.clearAllIncidentAlerts("CAB-001");
         verify(redissonClient).getBucket("aicabinet:notify:incident:DEVICE_OFFLINE:CAB-001", StringCodec.INSTANCE);
         verify(redissonClient).getBucket("aicabinet:notify:incident:SALES_LOCKED:CAB-001", StringCodec.INSTANCE);
+        verify(redissonClient).getBucket(
+                "aicabinet:notify:incident-flap-guard:DEVICE_OFFLINE:CAB-001", StringCodec.INSTANCE);
+        verify(redissonClient).getBucket(
+                "aicabinet:notify:incident-flap-guard:SALES_LOCKED:CAB-001", StringCodec.INSTANCE);
+        verify(bucket, times(4)).delete();
     }
 
     @Test

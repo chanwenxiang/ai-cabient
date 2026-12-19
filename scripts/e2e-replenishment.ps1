@@ -173,7 +173,7 @@ Write-Host "==> 5. Merchant check-in — 契约用例（fail-closed）+ 正式�
 # ── 签到契约真值块 ────────────────────────────────────────────────────────────
 # 本块被 scripts/check-replenishment-checkin-contract.mjs **静态校验**：
 #   · 三条文案必须是 ApiMessages.java 里对应常量的子串（改了文案不改这里 ⇒ 门禁红）
-#   · MaxDistanceDefaultM 必须等于 SystemConfigService 中 upsertIfAbsent 的默认值
+#   · MaxDistanceDefaultM 必须等于 V562 系统配置默认值迁移里的 seed 默认值
 #   · BoundaryInsideM < MaxDistanceDefaultM < BoundaryOutsideM
 # 背景：本脚本曾把「柜机无坐标」当成「跳过校验、发空 body」的**放行**路径。
 #      服务端改成「无坐标拒签」(fail-closed) 后那条路径必然 400 —— 脚本必须跟着契约走，

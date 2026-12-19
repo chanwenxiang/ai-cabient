@@ -98,6 +98,26 @@ class MerchantConcurrencyTest {
     }
 
     @Test
+    void upsertMerchant_platformRateOutOfRange_rejectedBeforeWrite() {
+        Merchant existing = new Merchant();
+        existing.setMerchantId("M-3");
+        when(merchantRepository.findById("M-3")).thenReturn(Optional.of(existing));
+        when(distributedLockService.tryLock(MerchantService.merchantLockKey("M-3"), 60L, 5L))
+                .thenReturn(true);
+        when(merchantRepository.findByIdForUpdate("M-3")).thenReturn(Optional.of(existing));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsertMerchant(1L,
+                        new UpsertMerchantRequest("M-3", "测试商户", null, 10_001, null,
+                                "ACTIVE", null, null, null, null, null, null, null, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(merchantRepository, org.mockito.Mockito.never()).insert(org.mockito.ArgumentMatchers.any());
+        verify(merchantRepository, org.mockito.Mockito.never()).updateById(org.mockito.ArgumentMatchers.any());
+        verify(distributedLockService).unlock(MerchantService.merchantLockKey("M-3"));
+    }
+
+    @Test
     void upsertMerchant_createWithHandFilledId_rejected() {
         when(merchantRepository.findById("MCH-EAST")).thenReturn(Optional.empty());
         when(merchantIdService.resolveForCreate("MCH-EAST"))

@@ -7,7 +7,7 @@
  *      不抹会假红/假绿；
  *   ② 判据贴真实责任边界：只取 getter / writer 的**方法体**，不全文 includes；
  *   ③ 修的是「这一类」：getValue/getInt/getBoolean/getDouble 全部汇聚到 loadConfigCached，
- *      且 upsert/delete/refreshDescriptionIfPresent/upsertIfAbsent 四处写后精准失效；
+ *      且 upsert/delete 两处写后精准失效（默认值种子已迁至 V562 迁移，不再在服务内 upsert）；
  *   ④ 全族安全网：抹注释后每一处直接写库（save/insert/updateById/deleteById/delete）
  *      都必须配对 configCache.remove（bootstrap 修复循环的三处旁路写也算）；
  *   ⑤ 钉住单测两个不变式（缓存命中一次 / 写后失效），防「只钉语义不钉测试」。
@@ -138,16 +138,6 @@ function evaluate(read) {
       'public void delete(String configKey, Long operatorId)',
       'configCache.remove(configKey)',
       'delete'
-    ],
-    [
-      'private void refreshDescriptionIfPresent(String key, String description)',
-      'configCache.remove(key)',
-      'refreshDescriptionIfPresent'
-    ],
-    [
-      'private void upsertIfAbsent(String key, String value, String description)',
-      'configCache.remove(key)',
-      'upsertIfAbsent'
     ]
   ];
   for (const [sig, removeNeedle, name] of WRITERS) {

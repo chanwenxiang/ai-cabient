@@ -14,7 +14,7 @@ const TAG = '[check-replenishment-checkin-contract.test]';
 const GATE_INPUTS = [
   'ReplenishmentService.java',
   'ReplenishmentTimeoutScheduler.java',
-  'SystemConfigService.java',
+  'V562__system_config_defaults_backfill.sql',
   'DeviceValidationService.java',
   'DeviceLocationSupport.java',
   'MerchantInventoryPortalService.java',

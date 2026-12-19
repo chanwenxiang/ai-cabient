@@ -150,7 +150,11 @@ public class MerchantService {
         merchant.setContactPhone(blankToNull(request.contactPhone()));
         // 未显式传费率 ⇒ 0（2026-10-17 拍板「平台分账先不收」，与 V382/Merchant 实体默认同口径）；
         // 要抽成由运营在「平台抽成（%）」里显式填。
-        merchant.setPlatformRateBps(request.platformRateBps() != null ? request.platformRateBps() : 0);
+        int platformRateBps = request.platformRateBps() != null ? request.platformRateBps() : 0;
+        if (platformRateBps < 0 || platformRateBps > 10_000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "平台抽成比例仅支持 0-10000 bps（0-100%）");
+        }
+        merchant.setPlatformRateBps(platformRateBps);
         merchant.setWechatReceiverId(blankToNull(request.wechatReceiverId()));
         // MA-078：status 落白名单——垃圾值会静默从 ACTIVE 过滤面消失，超 16 字符是 PG 22001→500
         String status = request.status() == null || request.status().isBlank()

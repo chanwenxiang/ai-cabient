@@ -13,7 +13,7 @@
  *   真值 A  `ReplenishmentService.doCheckInTask` 的闸门顺序
  *           （终态闸 → 柜机无坐标 → 请求无坐标。顺序错了会把「柜机缺坐标」误报成「用户没开定位」）
  *   真值 B  `ApiMessages` 的四条文案
- *   真值 C  `SystemConfigService` 里 `max_distance_m` 的 upsertIfAbsent 默认值
+ *   真值 C  `V562` 系统配置默认值迁移里 `max_distance_m` 的 seed 默认值
  *   真值 D  终态闸：签到与开门必须**同一套判据**（同一条 `REPLENISHMENT_TASK_FINISHED` + 同样的状态集合）
  *   真值 E  「柜机有没有坐标」只能有一个判据（`DeviceLocationSupport.hasCoords`），
  *           且必须一路传到 DTO 的 `deviceHasCoords`（客户端据此前置拦）
@@ -23,7 +23,7 @@
  *
  * 十一组规则：
  *   1. 四条文案必须是 Java 常量的**子串**且长度 ≥ 8（只写「约」这种碎片等于没断言）
- *   2. `MaxDistanceDefaultM` 必须等于服务端 upsertIfAbsent 的默认值
+ *   2. `MaxDistanceDefaultM` 必须等于 V562 迁移 seed 的默认值
  *   3. 边界用例必须夹住默认值：`BoundaryInsideM < MaxDistanceDefaultM < BoundaryOutsideM`
  *   4. 真值块必须**真被消费**：文案各自出现在 `-ExpectMessageContains` 断言里，
  *      且**设备侧闸要有两条**（空 body + 带合法坐标）—— 后者正是旧逻辑放行的那条路径，
@@ -70,7 +70,17 @@ const TRADE_MAIN = join(
 );
 const SERVICE_FILE = join(TRADE_MAIN, 'service', 'ReplenishmentService.java');
 const MESSAGES_FILE = join(TRADE_MAIN, 'support', 'ApiMessages.java');
-const CONFIG_FILE = join(TRADE_MAIN, 'service', 'SystemConfigService.java');
+const SEEDS_SQL_FILE = join(
+  root,
+  'services',
+  'trade-service',
+  'src',
+  'main',
+  'resources',
+  'db',
+  'migration',
+  'V562__system_config_defaults_backfill.sql'
+);
 const DEVICE_VALIDATION_FILE = join(TRADE_MAIN, 'service', 'DeviceValidationService.java');
 const COORDS_SUPPORT_FILE = join(TRADE_MAIN, 'support', 'DeviceLocationSupport.java');
 const PORTAL_SERVICE_FILE = join(TRADE_MAIN, 'service', 'MerchantInventoryPortalService.java');
@@ -312,15 +322,11 @@ const javaMessages = {
   TaskFinishedMessage: javaLiteral(KEY_TASK_FINISHED)
 };
 
-// ── 真值 C：max_distance_m 的服务端默认值 ────────────────────────────────────
-const configSrc = read(CONFIG_FILE);
-const distMatch = configSrc.match(
-  /upsertIfAbsent\(\s*REPLENISHMENT_CHECK_IN_MAX_DISTANCE_M\s*,\s*"(\d+)"/
-);
+// ── 真值 C：max_distance_m 的 V562 迁移 seed 默认值 ──────────────────────────
+const seedsSql = read(SEEDS_SQL_FILE);
+const distMatch = seedsSql.match(/^\s*\('replenishment\.check_in\.max_distance_m',\s*'(\d+)'/m);
 if (!distMatch) {
-  fail(
-    'SystemConfigService 里找不到 REPLENISHMENT_CHECK_IN_MAX_DISTANCE_M 的 upsertIfAbsent 默认值'
-  );
+  fail('V562 迁移里找不到 replenishment.check_in.max_distance_m 的 seed 默认值');
 }
 const javaMaxDistanceM = Number(distMatch[1]);
 

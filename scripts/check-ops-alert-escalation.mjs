@@ -17,7 +17,7 @@
  * 规则
  * ----
  *   E1 入口接线：`send` 与 `trySend` **两条**路径都必须触发升级（只接一条 ⇒ 红）。
- *   E2 默认关：总开关 seed 值必须是 `FALSE`，且读取时必须带 `false` 兜底
+ *   E2 默认关：总开关 seed 值必须是 `false`（V562 迁移），且读取时必须带 `false` 兜底
  *      （配置行缺失也不得变成默认开）。
  *   E3 不猜收件人：解析不出值班人的分支必须直接返回 `NO_ONCALL`，**且该分支内不得有任何投递调用**。
  *   E4 判业务码：`deliveryError` 必须为 SMS/PHONE 声明看 `code`（HTTP 200 + 业务码非 0 要判失败）。
@@ -46,6 +46,10 @@ const TAG = '[check-ops-alert-escalation]';
 const SERVICE_DIR = join(root, 'services/trade-service/src/main/java/com/aicabinet/trade/service');
 const DISPATCHER = join(SERVICE_DIR, 'OpsAlertDispatcher.java');
 const CONFIG_SERVICE = join(SERVICE_DIR, 'SystemConfigService.java');
+const SEEDS_SQL = join(
+  root,
+  'services/trade-service/src/main/resources/db/migration/V562__system_config_defaults_backfill.sql'
+);
 const ROSTER = join(SERVICE_DIR, 'OnCallRoster.java');
 const ALERT_VIEW = join(root, 'clients/admin-vue/src/views/system/AlertRuleView.vue');
 const CHANNELS_GATE = join(root, 'scripts/check-ops-alert-channels.mjs');
@@ -64,12 +68,13 @@ const fail = (msg) => {
 
 const rel = (p) => relative(root, p).replace(/\\/g, '/');
 
-for (const f of [DISPATCHER, CONFIG_SERVICE, ROSTER, ALERT_VIEW, CHANNELS_GATE]) {
+for (const f of [DISPATCHER, CONFIG_SERVICE, SEEDS_SQL, ROSTER, ALERT_VIEW, CHANNELS_GATE]) {
   if (!existsSync(f)) fail(`缺少被校验文件 ${rel(f)}（路径可能已变）`);
 }
 
 const dispatcher = readFileSync(DISPATCHER, 'utf8');
 const configService = readFileSync(CONFIG_SERVICE, 'utf8');
+const seedsSql = readFileSync(SEEDS_SQL, 'utf8');
 const roster = readFileSync(ROSTER, 'utf8');
 const alertView = readFileSync(ALERT_VIEW, 'utf8');
 const channelsGate = readFileSync(CHANNELS_GATE, 'utf8');
@@ -109,18 +114,15 @@ if (!trySendBody) {
 }
 
 // ---------- E2 总开关默认关（两端都要 fail-closed） ----------
-const enabledSeed = configService.match(
-  /upsertIfAbsent\(\s*OPS_ALERT_ESCALATION_ENABLED\s*,\s*([^,]+),/
-);
+const enabledSeed = seedsSql.match(/^\s*\('ops\.alert\.escalation_enabled',\s*'([^']*)'/m);
 if (!enabledSeed) {
-  problems.push('OPS_ALERT_ESCALATION_ENABLED 未在 upsertIfAbsent 里 seed ⇒ 运营台看不到、改不了');
-} else {
-  const seedValue = enabledSeed[1].trim();
-  if (!/^FALSE$/.test(seedValue)) {
-    problems.push(
-      `OPS_ALERT_ESCALATION_ENABLED 的 seed 值是 ${seedValue}，期望 FALSE ⇒ 新装环境会默认开启升级链（半夜打电话）`
-    );
-  }
+  problems.push(
+    'ops.alert.escalation_enabled 未在 V562 系统配置默认值迁移里 seed ⇒ 运营台看不到、改不了'
+  );
+} else if (enabledSeed[1] !== 'false') {
+  problems.push(
+    `ops.alert.escalation_enabled 的 seed 值是 ${enabledSeed[1]}，期望 false ⇒ 新装环境会默认开启升级链（半夜打电话）`
+  );
 }
 const enabledRead = dispatcher.match(
   /getBoolean\(\s*SystemConfigService\.OPS_ALERT_ESCALATION_ENABLED\s*,\s*(true|false)\s*\)/
@@ -181,17 +183,13 @@ if (/(["'])https?:\/\/[^"']*\1/.test(dispatcher)) {
 }
 
 // ---------- E6 解析下限 + 类型真实性 ----------
-const typesSeed = configService.match(
-  /upsertIfAbsent\(\s*OPS_ALERT_ESCALATION_TYPES\s*,\s*([\s\S]*?),\s*\n\s*"/
-);
+const typesSeed = seedsSql.match(/^\s*\('ops\.alert\.escalation_types',\s*'([^']*)'/m);
 if (!typesSeed) {
-  problems.push('OPS_ALERT_ESCALATION_TYPES 未 seed ⇒ 升级白名单无法在运营台配置');
+  problems.push(
+    'ops.alert.escalation_types 未在 V562 系统配置默认值迁移里 seed ⇒ 升级白名单无法在运营台配置'
+  );
 } else {
-  // ⚠️ 默认值常写成**多个字符串拼接**、且**一个引号内含逗号**（"A,B," + "C"）。
-  // 所以：先把所有字面量并起来，再按逗号切 —— 别按「一个引号一个类型」解析（那样会解析出 0 个）。
-  const configuredTypes = [...typesSeed[1].matchAll(/"([^"]*)"/g)]
-    .map((m) => m[1])
-    .join('')
+  const configuredTypes = typesSeed[1]
     .split(',')
     .map((s) => s.trim())
     .filter((s) => /^[A-Z][A-Z0-9_]{2,}$/.test(s));

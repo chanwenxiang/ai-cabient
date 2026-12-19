@@ -161,8 +161,9 @@ public class MerchantDeviceIncidentNotifyService {
     }
 
     /**
-     * 清除某柜机全部事件类型的边沿标记：设备换绑/退役/移除时恢复信号可能缺失（不会再有上线/解锁
-     * 回调），必须主动清标记，否则同类事件在 30 天 TTL 内都会静默。
+     * 清除某柜机全部事件类型的边沿标记与抖动防抖标记：设备换绑/退役/移除属于归属/生命周期变更，
+     * 不应让原事件的 30 分钟防抖窗口压掉新归属下的首次告警；边沿标记也需清除，避免恢复信号缺失时
+     * 30 天 TTL 内静默。
      */
     public void clearAllIncidentAlerts(String deviceId) {
         if (deviceId == null || deviceId.isBlank()) {
@@ -170,6 +171,15 @@ public class MerchantDeviceIncidentNotifyService {
         }
         for (String type : INCIDENT_TYPES) {
             clearIncidentAlert(deviceId, type);
+            clearFlapGuard(deviceId, type);
+        }
+    }
+
+    private void clearFlapGuard(String deviceId, String alertType) {
+        try {
+            redissonClient.getBucket(flapGuardKey(alertType, deviceId), StringCodec.INSTANCE).delete();
+        } catch (Exception e) {
+            log.warn("clear incident flap guard failed device={} type={}: {}", deviceId, alertType, e.getMessage());
         }
     }
 

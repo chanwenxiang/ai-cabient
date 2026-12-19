@@ -90,14 +90,21 @@ export function maskCommentsOnly(src) {
 }
 
 /**
- * 少量运行配置刻意不 seed：数据库缺行时才保留环境变量/启动配置回退。
- * 只允许本键显式声明 runtimeFallback，且默认仍为 3；其它键不得借此绕过 R5。
+ * 少量运行配置刻意不 seed：数据库缺行时走代码侧运行回退。
+ * 仅允许显式登记的表内键声明 runtimeFallback（默认值也不得改），其它键不得借此绕过 R5：
+ * - risk.max_disputes_per_7_days：缺行保留环境变量/启动配置回退（默认 3）；
+ * - platform.commission.rate_bps：缺行回落商户列 platform_rate_bps（配置优先，缺键回落商户；默认 1000）。
  */
+const RUNTIME_FALLBACK_DEFAULTS = new Map([
+  ['risk.max_disputes_per_7_days', '3'],
+  ['platform.commission.rate_bps', '1000']
+]);
+
 export function allowsUnseededRuntimeFallback(flag) {
   return (
-    flag?.key === 'risk.max_disputes_per_7_days' &&
-    flag.runtimeFallback === true &&
-    flag.default === '3'
+    flag?.runtimeFallback === true &&
+    RUNTIME_FALLBACK_DEFAULTS.has(flag.key) &&
+    flag.default === RUNTIME_FALLBACK_DEFAULTS.get(flag.key)
   );
 }
 

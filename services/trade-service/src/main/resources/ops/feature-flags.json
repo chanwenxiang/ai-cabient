@@ -383,14 +383,14 @@
       "key": "device.offline.auto_unlock_enabled",
       "group": "设备与柜机",
       "type": "TEXT",
-      "default": "FALSE",
+      "default": "false",
       "description": "设备恢复稳定在线后是否自动解锁起售（默认关闭）"
     },
     {
       "key": "device.offline.auto_unlock_stable_minutes",
       "group": "设备与柜机",
       "type": "TEXT",
-      "default": "String.valueOf(DEFAULT_DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES)",
+      "default": "5",
       "description": "自动解锁前需保持稳定在线分钟数（默认 5）, 0=关闭"
     },
     {
@@ -572,7 +572,7 @@
       "key": "ops.alert.escalation_enabled",
       "group": "运营告警",
       "type": "TEXT",
-      "default": "FALSE",
+      "default": "false",
       "description": "P0 告警升级链开关（聊天渠道未送达时改打短信/电话给值班人）；默认关"
     },
     {
@@ -755,7 +755,7 @@
       "key": "order.unpaid.auto_blacklist",
       "group": "交易与资金",
       "type": "TEXT",
-      "default": "FALSE",
+      "default": "false",
       "description": "待支付超时关单时是否自动拉黑用户"
     },
     {
@@ -935,7 +935,7 @@
       "key": "settlement.empty_auto_complete",
       "group": "结算与识别",
       "type": "TEXT",
-      "default": "FALSE",
+      "default": "false",
       "description": "识别为空是否自动零结（未取货/拿了又放回）；默认 false 进争议"
     },
     {
@@ -985,7 +985,8 @@
       "group": "交易与资金",
       "type": "NUMBER",
       "default": "1000",
-      "description": "平台分成比例（bps，万分比；1000=10%，上限10000）。全局默认，商户 platform_rate_bps>0 时覆盖"
+      "runtimeFallback": true,
+      "description": "平台分成比例（bps，万分比；1000=10%，上限10000）。系统配置存在时优先于商户 platform_rate_bps；仅该键缺失时回落商户列；显式 0=平台不抽成"
     },
     {
       "key": "wechat.official.unpaid_template",

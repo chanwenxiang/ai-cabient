@@ -102,22 +102,24 @@ public class RevenueSplitService {
     }
 
     /**
-     * 平台分成比例（bps）单源判据：<b>系统配置优先</b>，商户列 {@code platform_rate_bps > 0} 时按商户覆盖。
+     * 平台分成比例（bps）单源判据：<b>系统配置优先</b>；仅当配置键缺失（哨兵 &lt; 0）才回落商户列
+     * {@code platform_rate_bps}（2026-12-07 拍板）。配置显式 0 = 平台不抽成（合法业务值）。
      *
-     * <p>2026-12-07 用户拍板：原实现只读商户列，商户列配 0 ⇒ 平台抽成恒 0（{@code platform_cents} 永远 0，
-     * 测试与运营都无法在不改商户档案的前提下调整）。现在全局比例可在后台系统配置改，商户特批仍走商户列。
-     * 配置读不到（哨兵 &lt; 0，仅键缺失时出现）才回落商户列；配置显式 0 = 平台不抽成（合法业务值）。
+     * <p>防御性钳制：配置或商户列来自历史/人工改库可能越界，统一夹到 {@code [0, 10000]}，
+     * 避免 {@code platform_cents > gross_cents} 导致商户分成变负。
      */
     int resolvePlatformRateBps(Merchant merchant) {
         int fromConfig = systemConfigService.getInt(SystemConfigService.PLATFORM_COMMISSION_RATE_BPS, -1);
         if (fromConfig >= 0) {
-            return fromConfig;
+            return Math.min(MAX_PLATFORM_RATE_BPS, fromConfig);
         }
         if (merchant == null) {
             return 0;
         }
-        return Math.max(0, merchant.getPlatformRateBps());
+        return Math.max(0, Math.min(MAX_PLATFORM_RATE_BPS, merchant.getPlatformRateBps()));
     }
+
+    private static final int MAX_PLATFORM_RATE_BPS = 10_000;
 
     /**
      * MA-276（C15/R23Q-15）：本方法**刻意不带** {@code @Transactional}。

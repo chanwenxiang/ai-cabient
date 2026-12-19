@@ -23,7 +23,7 @@
  *   R4 失败判定：`deliveryError` 对 FEISHU 必须看 `code`、对 DINGTALK/WECOM 必须看 `errcode`；
  *      且 `postJson` **不得**再丢弃响应体（`toBodilessEntity`）。
  *   R5 配置闭环：每个 `ops.alert.*` 字面量都要在 `SystemConfigService` 里有常量，
- *      **且**在 `upsertIfAbsent` 里 seed（不 seed ⇒ 运营台看不到、也就改不了）。
+ *      **且**在 V562 系统配置默认值迁移里 seed（不 seed ⇒ 运营台看不到、也就改不了）。
  *   R6 运营台可见：`AlertRuleView.vue` 的 `BUILTIN_GROUPS` 必须覆盖全部 `ops.alert.*` 键
  *      （结构性规则，未来新增键会自动被要求露出来）。
  *   R7 试发能力：`probeChannels` 必须遍历 `CHANNELS`（新渠道自动被试发覆盖）。
@@ -77,6 +77,10 @@ const DISPATCHER = join(
 const CONFIG_SERVICE = join(
   root,
   'services/trade-service/src/main/java/com/aicabinet/trade/service/SystemConfigService.java'
+);
+const SEEDS_SQL = join(
+  root,
+  'services/trade-service/src/main/resources/db/migration/V562__system_config_defaults_backfill.sql'
 );
 const ALERT_VIEW = join(root, 'clients/admin-vue/src/views/system/AlertRuleView.vue');
 const CONTROLLER = join(
@@ -150,6 +154,7 @@ for (const f of [
 
 const dispatcher = readFileSync(DISPATCHER, 'utf8');
 const configService = readFileSync(CONFIG_SERVICE, 'utf8');
+const seedsSql = readFileSync(SEEDS_SQL, 'utf8');
 const alertView = readFileSync(ALERT_VIEW, 'utf8');
 const controller = readFileSync(CONTROLLER, 'utf8');
 const endpoints = readFileSync(ENDPOINTS, 'utf8');
@@ -289,13 +294,11 @@ if (constants.size < MIN_ALERT_KEYS) {
     `只解析出 ${constants.size} 个 ops.alert.* 配置键（期望 ≥ ${MIN_ALERT_KEYS}）：常量格式可能已变`
   );
 }
-const seeded = new Set(
-  [...configService.matchAll(/upsertIfAbsent\(\s*(\w+)\s*,/g)].map((m) => m[1])
-);
+const seeded = new Set([...seedsSql.matchAll(/^\s*\('([^']+)',/gm)].map((m) => m[1]));
 for (const [key, constant] of constants) {
-  if (!seeded.has(constant)) {
+  if (!seeded.has(key)) {
     problems.push(
-      `配置键 ${key}（常量 ${constant}）未在 upsertIfAbsent 里 seed ⇒ 运营台看不到、改不了`
+      `配置键 ${key}（常量 ${constant}）未在 V562 系统配置默认值迁移里 seed ⇒ 运营台看不到、改不了`
     );
   }
 }

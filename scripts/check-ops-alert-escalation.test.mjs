@@ -43,6 +43,7 @@ const FILES = [
   'clients/admin-vue/src/views/system/AlertRuleView.vue',
   `${SVC}/OpsAlertDispatcher.java`,
   `${SVC}/SystemConfigService.java`,
+  'services/trade-service/src/main/resources/db/migration/V562__system_config_defaults_backfill.sql',
   `${SVC}/OnCallRoster.java`,
   // E6：5 个升级类型字面量散落在这几个 main 类里（沙箱缺了它们 E6 会假红）
   `${SVC}/DisputeSlaAlertService.java`,

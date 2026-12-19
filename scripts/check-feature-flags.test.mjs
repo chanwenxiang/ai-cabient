@@ -126,6 +126,16 @@ const REAL_SITES = [
     '未显式声明不得绕过 R5',
     !allowsUnseededRuntimeFallback({ ...allowed, runtimeFallback: false })
   );
+  const platform = {
+    key: 'platform.commission.rate_bps',
+    runtimeFallback: true,
+    default: '1000'
+  };
+  check('平台费率缺键回落商户列，允许不 seed', allowsUnseededRuntimeFallback(platform));
+  check(
+    '平台费率默认值被改也不得绕过 R5',
+    !allowsUnseededRuntimeFallback({ ...platform, default: '500' })
+  );
 }
 
 console.log(`\n[check-feature-flags.test] ${pass} 通过 / ${fail} 失败`);

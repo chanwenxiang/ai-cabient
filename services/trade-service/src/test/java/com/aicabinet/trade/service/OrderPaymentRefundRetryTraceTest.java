@@ -204,7 +204,7 @@ class OrderPaymentRefundRetryTraceTest {
         when(weChatPayClient.v3()).thenReturn(weChatPayV3Client);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
         when(paymentOperationRepository.findByIdempotencyKey("rk3")).thenReturn(Optional.empty());
-        when(paymentOperationRepository.findByIdempotencyKey("REFUND:INIT:rk3")).thenReturn(Optional.empty());
+        when(paymentOperationRepository.findByIdempotencyKey("REFUND:INIT:rk3")).thenReturn(Optional.of(t));
         when(cabinetOrderRepository.selectById("O-RT-3")).thenReturn(order("O-RT-3"));
         when(paymentOperationRepository.findCompletedPaymentOpsByOrderId(anyString()))
                 .thenReturn(Collections.emptyList());
@@ -223,6 +223,37 @@ class OrderPaymentRefundRetryTraceTest {
         // 查单与重发必须同号：out_refund_no 渠道侧幂等，重发不会双退
         assertEquals(queriedNo.getValue(), resubmittedNo.getValue());
         assertTrue(resubmittedNo.getValue().matches("\\d{20}"));
+        // 旧痕迹行（升级前写入的旧算法退款号）在升级后重试必须继续沿用旧号，不能换号重发
+        assertEquals(t.getGatewayTradeNo(), queriedNo.getValue());
+        ArgumentCaptor<PaymentOperation> saved = ArgumentCaptor.forClass(PaymentOperation.class);
+        verify(paymentOperationRepository).save(saved.capture());
+        assertEquals("COMPLETED", saved.getValue().getStatus());
+        assertEquals(t.getGatewayTradeNo(), saved.getValue().getGatewayTradeNo());
+    }
+
+    @Test
+    void queryInitiatedRefundStatus_legacyTrace_queriesStoredRefundNo() {
+        PaymentOperation t = trace("O-Q-1", "rk-q1", "WECHAT");
+        when(paymentOperationRepository.findByIdempotencyKey("rk-q1")).thenReturn(Optional.empty());
+        when(weChatPayClient.v3()).thenReturn(weChatPayV3Client);
+        when(weChatPayV3Client.queryRefund("O-Q-1", "00123456780098765432")).thenReturn(json("SUCCESS"));
+
+        assertEquals("SUCCESS", service.queryInitiatedRefundStatus(t));
+
+        verify(weChatPayV3Client).queryRefund("O-Q-1", "00123456780098765432");
+    }
+
+    @Test
+    void deterministicRefundNo_isStableTwentyDigitsWith64BitEntropy() {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (int i = 0; i < 2000; i++) {
+            String no = OrderPaymentService.deterministicRefundNo("REFUND:rk-" + i);
+            assertEquals(20, no.length());
+            assertTrue(no.matches("\\d{20}"), "纯数字 20 位: " + no);
+            assertTrue(seen.add(no), "64-bit 派生不应在 2000 个键内碰撞: " + no);
+        }
+        assertEquals(OrderPaymentService.deterministicRefundNo("REFUND:fixed"),
+                OrderPaymentService.deterministicRefundNo("REFUND:fixed"), "同键必须确定性同号");
     }
 
     @Test

@@ -86,7 +86,8 @@
     "check-miniapp-privacy-declaration.mjs": "scripts/devops/verify-miniapp-privacy-drift.py",
     "check-prometheus-metric-names.mjs": "scripts/devops/verify-metric-names-drift.py",
     "check-compose-stop-grace.mjs": "scripts/devops/verify-compose-stop-grace-drift.py",
-    "check-mp-template-comments.mjs": "scripts/devops/verify-mp-template-comment-drift.mjs"
+    "check-mp-template-comments.mjs": "scripts/devops/verify-mp-template-comment-drift.mjs",
+    "check-ops-alert-channels.mjs": "scripts/devops/verify-ops-alert-channels-drift.py"
   },
   "exempt": [
     "check-admin-anti-jitter.mjs",
@@ -127,7 +128,6 @@
     "check-no-committed-htpasswd.mjs",
     "check-no-inline-dict-display.mjs",
     "check-no-inline-money-math.mjs",
-    "check-ops-alert-channels.mjs",
     "check-payment-net-types-single-source.mjs",
     "check-preflight-wiring.mjs",
     "check-ps1-bom.mjs",

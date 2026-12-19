@@ -703,6 +703,30 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-20（二轮资金审查整改：A3 费率防御性钳制 + A2 死代码/口径清理）
+
+- ✅ **A3 防御性钳制**：`RevenueSplitService.resolvePlatformRateBps` 对配置与商户列统一夹到 `[0,10000]`；
+  `MerchantService.upsertMerchant` 服务层补 `0..10000` 校验，越界返回 400（DTO `@Min/@Max` 之外的第二道闸）。
+- ✅ **A2 死代码清理与口径对齐**：
+  - 删除 `SystemConfigService` 中已无调用方的 `ensureDefaults()` / `upsertIfAbsent()` / `refreshDescriptionIfPresent()`
+    （默认值种子已由 V562 迁移承接）；统一 `feature-flags.json` 平台费率说明与代码一致（系统配置优先，缺键回落商户列）。
+  - `check-feature-flags` 的 seed 真值源迁到 V562 迁移；`platform.commission.rate_bps` 显式登记 `runtimeFallback`
+    （缺键回落商户列，不 seed）；修正 5 个注册表默认值与 V562 实际值不一致；退役短信升级键加入 seed 白名单。
+  - 同步更新 `check-ops-alert-channels` / `check-ops-alert-escalation` / `check-replenishment-checkin-contract` /
+    `check-system-config-cache` 及其夹具（含新登记的 `verify-ops-alert-channels-drift.py`）。
+- 🧪 **验证**：`RevenueSplitServiceTest` / `MerchantConcurrencyTest` 等后端测试通过；相关门禁与夹具全绿；
+  `pre-push-ci-preflight`（`OPENAPI_DRIFT_ACK=1`）全绿。
+
+### 2026-12-20（四端审查整改：退款幂等号 32-bit 碰撞 + 换绑防抖清理）
+
+- ✅ **A1 退款幂等号**：`OrderPaymentService.deterministicRefundNo` 由 `hashCode` 双拼（实际仅 32-bit）改为
+  SHA-256 前 8 字节转 20 位纯数字（约 64-bit 熵）；新增 `refundNoOfTrace` / `resolveOutRefundNo`，
+  所有查单/重发/finalize/PROCESSING/ABNORMAL 痕迹优先沿用已落库 `gateway_trade_no`，兼容升级前旧痕迹行不换号双退。
+- ✅ **O2 防抖清理**：`MerchantDeviceIncidentNotifyService.clearAllIncidentAlerts` 在设备换绑/退役/移除时
+  同时清边沿标记与 30 分钟抖动防抖标记，避免新归属首次告警被旧防抖窗口压掉。
+- 🧪 **验证**：`OrderPayment*Test`、`MerchantDeviceIncidentNotifyServiceTest` 等通过（含旧痕迹同号重试、
+  SHA-256 确定性/2000 键无碰撞用例）；`pre-push-ci-preflight`（`OPENAPI_DRIFT_ACK=1`）全绿。
+
 ### 2026-12-19（提交审查整改：告警防抖/导入 N+1/权限显式名单/迁移滚动兼容等）
 
 - ✅ **P2-1 告警**：`MerchantDeviceIncidentNotifyService` 边沿标记外恢复 30 分钟抖动防抖（防抖标记不随恢复清除），恢复只清边沿；

@@ -342,6 +342,34 @@ class RevenueSplitServiceTest {
     }
 
     @Test
+    void recordSplit_configRateOverCeiling_clampedTo10000() {
+        stubSplitPath("O-CFG-HI", 500);
+        org.mockito.Mockito.lenient()
+                .when(systemConfigService.getInt(
+                        SystemConfigService.PLATFORM_COMMISSION_RATE_BPS, -1))
+                .thenReturn(15_000);
+        OrderRevenueSplit split = service.recordSplit(splitOrder("O-CFG-HI", 1000, 1000, 0)).orElseThrow();
+
+        assertEquals(1000L, split.getPlatformCents(), "配置越界 15000bps 应钳到 10000bps");
+        assertEquals(0L, split.getMerchantCents(), "钳制后商户分成不得为负");
+        assertEquals(1000L, split.getPlatformCents() + split.getMerchantCents());
+    }
+
+    @Test
+    void recordSplit_merchantRateOverCeiling_clampedTo10000() {
+        Merchant merchant = new Merchant();
+        merchant.setPlatformRateBps(15_000);
+        org.mockito.Mockito.lenient()
+                .when(systemConfigService.getInt(
+                        SystemConfigService.PLATFORM_COMMISSION_RATE_BPS, -1))
+                .thenReturn(-1);
+
+        assertEquals(10_000, service.resolvePlatformRateBps(merchant), "商户越界费率应钳到 10000bps");
+        merchant.setPlatformRateBps(-5);
+        assertEquals(0, service.resolvePlatformRateBps(merchant), "负费率应钳到 0");
+    }
+
+    @Test
     void recordSplit_platformRate500_appliesFivePercent_roundedDown() {
         stubSplitPath("O-R500", 500);
         OrderRevenueSplit split = service.recordSplit(splitOrder("O-R500", 1000, 1000, 0)).orElseThrow();

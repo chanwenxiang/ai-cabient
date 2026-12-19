@@ -19,7 +19,7 @@
   R3  5. payloadFor 删掉 FEISHU 分支（落 default）   → 「未把 "FEISHU" 路由到 feishuPayload」
   R4  6. deliveryError 的 FEISHU 分支改看 `errcode`  → 「FEISHU 分支未看 code」
       7. postJson 退回 `toBodilessEntity()`          → 「toBodilessEntity() 丢弃响应体」
-  R5  8. 去掉飞书 webhook 的 upsertIfAbsent seed     → 「未在 upsertIfAbsent 里 seed」
+  R5  8. 改掉飞书 webhook 的 V562 默认值 seed        → 「未在 V562 系统配置默认值迁移里 seed」
   R6  9. 运营台 BUILTIN_GROUPS 删掉飞书渠道项        → 「未出现在 AlertRuleView.vue」
   R7 10. probeChannels 不再遍历 CHANNELS             → 「未遍历 CHANNELS」
   R8 11. 改掉 POST /alert-test 路径                  → 「未暴露 POST /alert-test」
@@ -101,6 +101,17 @@ CONFIG_SERVICE = (
     / "service"
     / "SystemConfigService.java"
 )
+SEEDS_SQL = (
+    ROOT
+    / "services"
+    / "trade-service"
+    / "src"
+    / "main"
+    / "resources"
+    / "db"
+    / "migration"
+    / "V562__system_config_defaults_backfill.sql"
+)
 ALERT_VIEW = ROOT / "clients" / "admin-vue" / "src" / "views" / "system" / "AlertRuleView.vue"
 CONTROLLER = (
     ROOT
@@ -145,13 +156,8 @@ PAYLOAD_FOR_FEISHU_CASE = (
     b'                    systemConfigService.getValue('
     b'SystemConfigService.OPS_ALERT_FEISHU_SIGN_SECRET, ""));\n'
 )
-FEISHU_SEED = (
-    b'        upsertIfAbsent(OPS_ALERT_FEISHU_WEBHOOK, "",\n'
-    b'                "\xe8\xbf\x90\xe8\x90\xa5\xe5\x91\x8a\xe8\xad\xa6\xef\xbc\x9a'
-    b'\xe9\xa3\x9e\xe4\xb9\xa6\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89\xe6\x9c\xba\xe5\x99\xa8'
-    b'\xe4\xba\xba Webhook URL\xef\xbc\x88\xe7\x95\x99\xe7\xa9\xba\xe4\xb8\x8d\xe6\x8e\xa8'
-    b'\xe9\x80\x81\xef\xbc\x89");\n'
-)
+FEISHU_SEED_KEY = b"  ('ops.alert.feishu_webhook',"
+FEISHU_SEED_KEY_RETIRED = b"  ('ops.alert.feishu_webhook_retired',"
 VIEW_FEISHU_KEY = b"    'ops.alert.feishu_webhook',\n"
 
 
@@ -297,10 +303,10 @@ CASES = [
     ),
     # ---------- R5 配置闭环 ----------
     Case(
-        "去掉飞书 webhook 的 upsertIfAbsent seed",
+        "改掉飞书 webhook 的 V562 默认值 seed",
         True,
-        "未在 upsertIfAbsent 里 seed",
-        replace_tokens(CONFIG_SERVICE, [(FEISHU_SEED, b"")]),
+        "未在 V562 系统配置默认值迁移里 seed",
+        replace_tokens(SEEDS_SQL, [(FEISHU_SEED_KEY, FEISHU_SEED_KEY_RETIRED)]),
     ),
     # ---------- R6 运营台可见 ----------
     Case(
@@ -632,7 +638,7 @@ CASES = [
 TARGETS = [
     GATE,
     DISPATCHER,
-    CONFIG_SERVICE,
+    SEEDS_SQL,
     ALERT_VIEW,
     CONTROLLER,
     ENDPOINTS,

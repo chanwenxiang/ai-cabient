@@ -35,8 +35,13 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1496,7 +1501,7 @@ public class OrderPaymentService {
             alertRefundUncertain(locked, prep, normalizedStatus);
             return false;
         }
-        String outRefundNo = deterministicRefundNo(prep.idemKey());
+        String outRefundNo = resolveOutRefundNo(prep.idemKey());
         String reason = channelRefundStatus != null && !channelRefundStatus.isBlank()
                 ? prep.reason() + " [refund:" + channelRefundStatus + "]"
                 : prep.reason();
@@ -1567,6 +1572,7 @@ public class OrderPaymentService {
      * {@code [refund:PROCESSING]} 会以为是"微信正常处理中"，而实际上我们根本不知道退没退。
      */
     private void recordProcessingRefund(CabinetOrder order, OrderRefundPrep prep, String statusLabel) {
+        // CONCURRENCY: 调用方 finalizeLiveOrderRefund 已持订单行锁；本方法仅补 PROCESSING 痕迹（按稳定 idemKey 查重），不改订单状态。
         String key = prep.idemKey();
         String reason = reasonOrDefault(prep.reason()) + " [refund:" + statusLabel + "]";
         paymentOperationRepository.findByIdempotencyKey(key).ifPresentOrElse(existing -> {
@@ -1584,7 +1590,7 @@ public class OrderPaymentService {
             op.setChannel(prep.channel());
             op.setStatus("REFUND_PROCESSING");
             op.setIdempotencyKey(key);
-            op.setGatewayTradeNo(deterministicRefundNo(key));
+            op.setGatewayTradeNo(resolveOutRefundNo(prep.idemKey()));
             op.setReason(TextTruncate.safeTruncate(reason, 128));
             op.setRefundContextJson(RefundResumeService.orderContextJson(prep.refundContext()));
             paymentOperationRepository.save(op);
@@ -1658,7 +1664,7 @@ public class OrderPaymentService {
             op.setChannel(prep.channel());
             op.setStatus("REFUND_FAILED");
             op.setIdempotencyKey(key);
-            op.setGatewayTradeNo(deterministicRefundNo(prep.idemKey()));
+            op.setGatewayTradeNo(resolveOutRefundNo(prep.idemKey()));
             op.setReason(TextTruncate.safeTruncate(
                     "渠道退款异常 ABNORMAL，需人工核对：" + reasonOrDefault(prep.reason()), 128));
             paymentOperationRepository.save(op);
@@ -1895,7 +1901,7 @@ public class OrderPaymentService {
         }
         try {
             com.fasterxml.jackson.databind.JsonNode resp = weChatPayClient.v3()
-                    .queryRefund(trace.getOrderId(), deterministicRefundNo(idem));
+                    .queryRefund(trace.getOrderId(), refundNoOfTrace(trace, idem));
             String status = resp == null ? "" : resp.path("status").asText("");
             return status.isBlank() ? "UNKNOWN" : status;
         } catch (Exception e) {
@@ -1949,8 +1955,8 @@ public class OrderPaymentService {
                 false, true);
         prep = RefundResumeService.parseOrderContext(trace.getRefundContextJson())
                 .map(prep::withRefundContext).orElse(prep);
+        String outRefundNo = refundNoOfTrace(trace, refundIdemKey);
         if (PayChannels.WECHAT.equalsIgnoreCase(trace.getChannel())) {
-            String outRefundNo = deterministicRefundNo(refundIdemKey);
             com.fasterxml.jackson.databind.JsonNode resp;
             try {
                 resp = weChatPayClient.v3().queryRefund(trace.getOrderId(), outRefundNo);
@@ -1972,7 +1978,7 @@ public class OrderPaymentService {
                 return false;
             }
             // PROCESSING/无结果：重发（同号幂等）；渠道最终一致后由查单或下轮闭环
-            String refundStatus = executeLiveChannelRefund(prep);
+            String refundStatus = executeLiveChannelRefund(prep, outRefundNo);
             if ("ABNORMAL".equalsIgnoreCase(refundStatus)) {
                 return false;
             }
@@ -1987,7 +1993,7 @@ public class OrderPaymentService {
         }
         if (PayChannels.ALIPAY.equalsIgnoreCase(trace.getChannel())) {
             // 支付宝同步接口无中间态：直接按同一 out_request_no 重发（渠道幂等）
-            executeLiveChannelRefund(prep);
+            executeLiveChannelRefund(prep, outRefundNo);
             self.finalizeLiveOrderRefund(prep, "SUCCESS");
             self.resumeCompletedOrderRefund(refundIdemKey);
             self.finalizeRefundInitiated(refundIdemKey);
@@ -2023,7 +2029,10 @@ public class OrderPaymentService {
 
     /** @return 渠道退款状态（微信 PROCESSING/SUCCESS/ABNORMAL；支付宝同步退款视为 SUCCESS）。 */
     private String executeLiveChannelRefund(OrderRefundPrep prep) {
-        String outRefundNo = deterministicRefundNo(prep.idemKey());
+        return executeLiveChannelRefund(prep, resolveOutRefundNo(prep.idemKey()));
+    }
+
+    private String executeLiveChannelRefund(OrderRefundPrep prep, String outRefundNo) {
         String reason = reasonOrDefault(prep.reason());
         if (PayChannels.WECHAT.equalsIgnoreCase(prep.channel())) {
             com.fasterxml.jackson.databind.JsonNode resp = weChatPayClient.createRefund(
@@ -2153,11 +2162,35 @@ public class OrderPaymentService {
         paymentOperationRepository.save(op);
     }
 
-    /** 幂等退款单号：纯数字（由 idempotencyKey 稳定派生，禁 RF+字母）。 */
-    private static String deterministicRefundNo(String idempotencyKey) {
-        long h1 = Integer.toUnsignedLong(idempotencyKey.hashCode());
-        long h2 = Integer.toUnsignedLong(java.util.Objects.hash(idempotencyKey, "outRefund"));
-        return String.format("%010d%010d", h1 % 10_000_000_000L, h2 % 10_000_000_000L);
+    /** 痕迹行已落库时优先复用其退款单号（兼容旧算法遗留的 REFUND_INITIATED/旧流水号）。 */
+    private static String refundNoOfTrace(PaymentOperation trace, String refundIdemKey) {
+        String stored = trace == null ? null : trace.getGatewayTradeNo();
+        return stored != null && !stored.isBlank() ? stored : deterministicRefundNo(refundIdemKey);
+    }
+
+    /**
+     * 解析该退款键实际使用的 out_refund_no：若已有 REFUND_INIT 痕迹行（含升级前旧号）必须沿用旧号，
+     * 否则同一退款在重试/闭环时会换号，导致渠道查不到后按新号重发（双退风险）。
+     */
+    private String resolveOutRefundNo(String refundIdemKey) {
+        return paymentOperationRepository.findByIdempotencyKey(refundInitiatedIdempotencyKey(refundIdemKey))
+                .map(op -> op.getGatewayTradeNo())
+                .filter(no -> no != null && !no.isBlank())
+                .orElseGet(() -> deterministicRefundNo(refundIdemKey));
+    }
+
+    /**
+     * 幂等退款单号：纯数字 20 位，由 idempotencyKey 经 SHA-256 确定性派生（取前 8 字节，约 64-bit 熵；禁随机/字母）。
+     * 旧实现 hashCode 双拼仅 32-bit 且两段线性相关，存在生日碰撞（撞全局唯一索引/渠道同号），已废弃。
+     */
+    static String deterministicRefundNo(String idempotencyKey) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(idempotencyKey.getBytes(StandardCharsets.UTF_8));
+            return String.format("%020d", new BigInteger(1, Arrays.copyOf(digest, 8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
     }
 
     private static String resolveOperationId(String type, String channel) {
