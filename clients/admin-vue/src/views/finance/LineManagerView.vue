@@ -119,12 +119,12 @@
               width="100"
               class-name="col-text"
               sortable="custom"
-            >
+             show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="cell-id">{{ row.managerId }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="姓名" width="110" class-name="col-text">
+            <el-table-column label="姓名" width="110" class-name="col-text" show-overflow-tooltip>
               <template #default="{ row }">{{ row.managerName || '无' }}</template>
             </el-table-column>
             <el-table-column
@@ -132,8 +132,7 @@
               label="手机"
               width="120"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="orgName"
               label="组织"
@@ -155,8 +154,7 @@
               label="微信 OpenID"
               min-width="140"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               label="余额(元)"
               width="100"
@@ -200,8 +198,7 @@
               label="固定分/单"
               width="100"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="status"
               label="状态"
@@ -299,15 +296,14 @@
               label="单号"
               width="80"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="requestNo"
               label="业务单号"
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-            >
+             show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="cell-id">{{ displayBizNo(row.requestNo) }}</span>
               </template>
@@ -325,14 +321,13 @@
               label="手机"
               width="120"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               label="收款方"
               min-width="160"
               class-name="col-text"
               label-class-name="col-text"
-            >
+             show-overflow-tooltip>
               <!-- V307 收款方快照（只读对账用）：户名 + 掩码账号 + 开户行 -->
               <template #default="{ row }">
                 <template v-if="row.payeeAccountName || row.payeeAccountNoMask">
@@ -425,15 +420,13 @@
               label="打款说明"
               min-width="140"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               prop="reviewRemark"
               label="审核备注"
               min-width="120"
               class-name="col-text"
-              label-class-name="col-text"
-            />
+              label-class-name="col-text" show-overflow-tooltip />
             <el-table-column
               label="申请时间"
               width="170"
@@ -753,7 +746,7 @@
           <template #default="{ row }">{{ row.isDefault ? '是' : '' }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="90" />
-        <el-table-column label="操作" width="150">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="!row.isDefault && row.status === 'ACTIVE'"
@@ -865,8 +858,7 @@
           label="备注"
           min-width="140"
           class-name="col-text"
-          label-class-name="col-text"
-        />
+          label-class-name="col-text" show-overflow-tooltip />
         <el-table-column
           label="时间"
           width="160"

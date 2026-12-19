@@ -79,15 +79,13 @@
         label="单号"
         width="80"
         class-name="col-text"
-        label-class-name="col-text"
-      />
+        label-class-name="col-text" show-overflow-tooltip />
       <el-table-column
         prop="warehouseName"
         label="仓库"
         min-width="120"
         class-name="col-text"
-        label-class-name="col-text"
-      />
+        label-class-name="col-text" show-overflow-tooltip />
       <el-table-column
         prop="yearMonth"
         label="月份"
@@ -136,7 +134,7 @@
         width="100"
         class-name="col-text"
         label-class-name="col-text"
-      >
+       show-overflow-tooltip>
         <template #default="{ row }">{{ textOrNone(row.approvedByName) }}</template>
       </el-table-column>
     </CrudTable>
@@ -218,110 +216,97 @@
             label="SKU"
             min-width="110"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             prop="skuName"
             label="名称"
             min-width="110"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="openingQty"
             label="上期"
             width="60"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="purchaseInQty"
             label="采购入"
             width="70"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="transferInQty"
             label="调入"
             width="60"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="transferOutQty"
             label="调出"
             width="60"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="restockQty"
             label="领货"
             width="60"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="returnQty"
             label="退货"
             width="60"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="rockLossQty"
             label="摇机"
             width="56"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="expiredLossQty"
             label="过期"
             width="56"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="guestWaterQty"
             label="客情"
             width="56"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="feeDeductQty"
             label="费用"
             width="56"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             prop="expectedQty"
             label="应有"
             width="60"
-            align="center"
-          />
+            align="center" show-overflow-tooltip />
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
             label="实盘"
             width="60"
             align="center"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <span :class="{ 'edited-flag': row.editedFlag }">{{ row.countedQty ?? '—' }}</span>
             </template>
@@ -332,7 +317,7 @@
             label="差异"
             width="70"
             align="center"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.gapQty == null">—</span>
               <span v-else-if="row.gapQty < 0" class="gap-loss" data-testid="mcs-gap-loss">{{
@@ -373,7 +358,7 @@
             align="center"
             class-name="col-action"
             label-class-name="col-action"
-          >
+           fixed="right">
             <template #default="{ row }">
               <el-button
                 v-if="

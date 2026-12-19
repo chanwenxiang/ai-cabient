@@ -133,12 +133,12 @@
                 label="商户编号"
                 min-width="120"
                 class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.merchantId }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="商户" min-width="140" class-name="col-text">
+              <el-table-column label="商户" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.merchantName || '无' }}</template>
               </el-table-column>
               <el-table-column
@@ -241,7 +241,7 @@
                   }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="联系人" min-width="100" class-name="col-text">
+              <el-table-column label="联系人" min-width="100" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span
                     class="cell-ellipsis"
@@ -261,7 +261,7 @@
                   row.contactPhone || row.alertContactPhone || '暂无'
                 }}</template>
               </el-table-column>
-              <el-table-column label="备注" min-width="100" class-name="col-text">
+              <el-table-column label="备注" min-width="100" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <span class="cell-ellipsis" :title="row.remark || ''">{{
                     row.remark || '暂无'
@@ -365,7 +365,7 @@
             width="160"
             class-name="col-text"
             label-class-name="col-text"
-          >
+           show-overflow-tooltip>
             <template #default="{ row }">{{
               row.templateKey || row.templateCode || row.code || '暂无'
             }}</template>
@@ -375,8 +375,7 @@
             label="说明"
             min-width="200"
             class-name="col-text"
-            label-class-name="col-text"
-          />
+            label-class-name="col-text" show-overflow-tooltip />
           <el-table-column
             label="关联角色"
             min-width="200"
@@ -404,7 +403,7 @@
             align="center"
             class-name="col-actions"
             label-class-name="col-actions"
-          >
+           fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="openRoleTplEdit(row)"
                 >编辑</el-button
@@ -563,12 +562,12 @@
               empty-text="暂无分账明细"
               @action="onSplitAction"
             >
-              <el-table-column label="分账编号" min-width="150" class-name="col-text">
+              <el-table-column label="分账编号" min-width="150" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }"
                   ><span class="cell-id">{{ displayBizNo(row.splitId) }}</span></template
                 >
               </el-table-column>
-              <el-table-column label="订单" min-width="130" class-name="col-text">
+              <el-table-column label="订单" min-width="130" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">
                   <button
                     v-if="row.orderId"
@@ -581,7 +580,7 @@
                   <span v-else class="muted">无</span>
                 </template>
               </el-table-column>
-              <el-table-column label="商户" min-width="120" class-name="col-text">
+              <el-table-column label="商户" min-width="120" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{
                   row.merchantName || row.merchantId || '无'
                 }}</template>
@@ -600,7 +599,7 @@
                 min-width="100"
                 class-name="col-text"
                 label-class-name="col-text"
-              >
+               show-overflow-tooltip>
                 <template #default="{ row }">{{ row.deviceId || '暂无' }}</template>
               </el-table-column>
               <el-table-column
@@ -627,7 +626,7 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="失败原因" min-width="140" class-name="col-text">
+              <el-table-column label="失败原因" min-width="140" class-name="col-text" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.failureReason || '无' }}</template>
               </el-table-column>
               <el-table-column
@@ -869,7 +868,7 @@
             width="90"
             align="center"
             class-name="col-status"
-          >
+           fixed="right">
             <template #default="{ row }">
               <el-button
                 link
