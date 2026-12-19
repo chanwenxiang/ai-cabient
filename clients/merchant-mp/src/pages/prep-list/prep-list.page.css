@@ -378,8 +378,8 @@
 .sku-stock {
   display: block;
   margin-top: 2rpx;
-  font-size: var(--font-size-xs);
-  color: var(--text-subtle);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 .qty-val {
   flex-shrink: 0;
