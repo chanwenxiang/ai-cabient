@@ -7801,6 +7801,50 @@
     {
       "commit": "b31bb417",
       "why": "消费者小程序支付宝端授权登录按钮品牌色修复：原 .btn-wx 在支付宝端仍为微信绿，条件编译覆盖为支付宝蓝。原提交直接写 #4096ff / rgba(22,119,255,.28) 触发 check-ui-barehex-ratchet 超基线；后续提交已将两端颜色收口为 theme.css / App.vue 的 --brand-alipay-light、--brand-alipay-shadow 语义令牌。属实测 UI 缺陷修复，不挂审计报告条目号，无「条目→文件 + totalItems」可对账，故入白名单带理由；验证：check:ui-barehex-ratchet 绿、consumer-mp type-check 绿"
+    },
+    {
+      "commit": "4c13e5b2",
+      "why": "后台弹窗底部按钮被视口截断修复：弹窗限高 80vh + body 内部滚动。属 UI 布局修复，不挂审计报告条目号、无「条目→文件 + totalItems」对账，故入白名单带理由；验证：check:admin-anti-jitter 绿、format:check 绿、static/admin 重建同步"
+    },
+    {
+      "commit": "3eb54707",
+      "why": "后台宽表操作/关键列横向滚动被遮挡修复：加 fixed=right。属 UI 布局修复，不挂审计条目号、无对账，故入白名单带理由；验证：check:admin-anti-jitter 绿、format:check 绿"
+    },
+    {
+      "commit": "0e8082a2",
+      "why": "后台长文本列截断提示——原提交给 56 文件加 show-overflow-tooltip，与 check-admin-anti-jitter 的 H 条（禁止 EP 溢出浮层，须用全局 installTableCellNativeTitle 原生 title）冲突；已由后续提交 78788ae5 全部移除并重建 static/admin。属审查/实测驱动样式修复，不挂审计条目号、无对账，故入白名单带理由；验证：check:admin-anti-jitter 绿"
+    },
+    {
+      "commit": "173bfbe5",
+      "why": "商户小程序实测 UI/文案修复批：提现余额不足合并提示、柜机名 2 行折行、结算批次号轻触复制。属实测缺陷修复，不挂审计报告条目号、无「条目→文件 + totalItems」对账，故入白名单带理由；验证：merchant-mp type-check + vitest 325 绿、automator 截图复验"
+    },
+    {
+      "commit": "1451100d",
+      "why": "商户小程序 prep-list 库存/容量文字对比度提升（局部 CSS）。属实测 UI 修复，不挂审计条目号、无对账，故入白名单带理由；验证：merchant-mp 单测绿、build+automator 复验"
+    },
+    {
+      "commit": "5e6d4a19",
+      "why": "商户小程序盘点标签 chip 间距（局部 CSS）。属实测 UI 修复，不挂审计条目号、无对账，故入白名单带理由；验证：build+automator 复验"
+    },
+    {
+      "commit": "be0eb24b",
+      "why": "商户小程序补货调度-缺货巡柜行加可见「去生成」引导（复用既有 goDeviceShortage，未改业务逻辑）。属实测交互引导修复，不挂审计条目号、无对账，故入白名单带理由；验证：build+automator 复验、check:mp-touch-target-ratchet 绿"
+    },
+    {
+      "commit": "105cdab6",
+      "why": "商户小程序补货调度空态条件化文案 + 统一「扫码找柜」。属实测 UI/文案修复，不挂审计条目号、无对账，故入白名单带理由；验证：build+automator 复验"
+    },
+    {
+      "commit": "0fad7423",
+      "why": "商户小程序 self-replenish 商品 meta 对比度提升（局部 CSS）。属实测 UI 修复，不挂审计条目号、无对账，故入白名单带理由；验证：build+automator 复验"
+    },
+    {
+      "commit": "24602958",
+      "why": "修 CI：内联裸色 #0d9488 改 var(--brand)（消 check-ui-barehex-ratchet 超基线）+ admin/merchant prettier 格式化（消 format:check）。属 CI 合规修复，不挂审计条目号、无对账，故入白名单带理由；验证：format:check 绿、check:ui-barehex-ratchet 绿"
+    },
+    {
+      "commit": "78788ae5",
+      "why": "修 CI：撤除 U3 误加的 show-overflow-tooltip（改走全局 installTableCellNativeTitle 原生 title，消 check-admin-anti-jitter H 条）+ 重建 static/admin 同步产物。属 CI 合规修复，不挂审计条目号、无对账，故入白名单带理由；验证：check:admin-anti-jitter 绿、format:check 绿、check:line-endings 绿"
     }
   ]
 }
