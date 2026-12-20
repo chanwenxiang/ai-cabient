@@ -12,6 +12,7 @@ import com.aicabinet.trade.dto.JiangyiGatherDtos.JiangyiStdSku;
 import com.aicabinet.trade.dto.JiangyiGatherDtos.LearnableProduct;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCreateCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductState;
+import com.aicabinet.trade.dto.JiangyiRestockDtos.State;
 import com.aicabinet.trade.util.YuanFen;
 import com.aicabinet.trade.mapper.JiangyiClassMappingMapper;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
@@ -303,6 +304,14 @@ public class SkuJiangyiLinkService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
+    private static String firstNonBlank(String a, String b) {
+        return a != null && !a.isBlank() ? a : b;
+    }
+
+    private static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;
     }
@@ -456,14 +465,24 @@ public class SkuJiangyiLinkService {
                 link.setSyncStatus("CREATED");
                 link.setSyncedAt(now);
                 link.setUpdatedAt(now);
-                link.setJiangyiState(state.state() == null ? null : state.state().name());
+                // 与 JiangyiProductStateService.persist 同口径：UNKNOWN 保留厂商原始值（列长 32）
+                String storedState = state.state() == null ? null
+                        : state.state() == State.UNKNOWN
+                        ? truncate(firstNonBlank(state.rawState(), "UNKNOWN"), 32)
+                        : state.state().name();
+                link.setJiangyiState(storedState);
                 link.setNextAction(state.nextAction());
+                link.setRejectCause(state.rejectCause());
                 link.setStateCheckedAt(now);
                 if (link.getId() == null) {
                     link.setCreatedAt(now);
                     linkMapper.insert(link);
                 } else {
                     linkMapper.updateById(link);
+                    // 复活 RETIRED 行时 updateById 跳过 null，旧驳回原因需显式清掉
+                    if (state.rejectCause() == null) {
+                        linkMapper.clearRejectCause(link.getId());
+                    }
                 }
                 log.info("jiangyi sku link created-in-jiangyi skuId={} productId={}", skuId, productId);
                 auditService.appendLog(operatorId, "JIANGYI_SKU_LINK_CREATE", "JIANGYI_SKU_LINK",

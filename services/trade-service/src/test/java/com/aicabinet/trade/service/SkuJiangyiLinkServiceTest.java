@@ -344,6 +344,7 @@ class SkuJiangyiLinkServiceTest {
         assertEquals("CREATED", link.getSyncStatus());
         assertEquals("READY", link.getJiangyiState());
         verify(linkMapper).updateById(link);
+        verify(linkMapper).clearRejectCause(9L);
         verify(linkMapper, never()).insert(any(JiangyiSkuJiangyiLink.class));
     }
 

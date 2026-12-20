@@ -156,17 +156,30 @@ async function doCreate() {
   }
   createLoading.value = true;
   try {
-    const res = await api.request<ProductState>(AdminEndpoints.jiangyiProductCreate, 'POST', {
-      barCode: createForm.barCode.trim(),
-      name: createForm.name.trim(),
-      salePriceCents: cents,
-      specs: createForm.specs.trim() || undefined,
-      brandName: createForm.brandName.trim() || undefined,
-      categoryId: createForm.categoryId,
-      category: createForm.category
-    });
-    state.value = res;
+    const res = await api.request<ProductState | null>(
+      AdminEndpoints.jiangyiProductCreate,
+      'POST',
+      {
+        barCode: createForm.barCode.trim(),
+        name: createForm.name.trim(),
+        salePriceCents: cents,
+        specs: createForm.specs.trim() || undefined,
+        brandName: createForm.brandName.trim() || undefined,
+        categoryId: createForm.categoryId,
+        category: createForm.category
+      }
+    );
+    state.value = res ?? null;
     queryBarCode.value = createForm.barCode.trim();
+    if (!res) {
+      // 后端只在条码已挂接我方 SKU 时返回状态快照；未挂接的新条码返回 null，不能解引用
+      ElMessage.success({
+        message:
+          '建档成功：该条码尚未挂接我方 SKU（暂无状态快照）。请到「商品管理 → 将邑挂接」搜索或输入该条码完成挂接，再按状态推进（待手机采集则到商户小程序「商品采集」页拍照提交）',
+        duration: 8000
+      });
+      return;
+    }
     const resState = res.jiangyiState || res.state;
     const stateText = jiangyiStateText(resState);
     ElMessage.success({

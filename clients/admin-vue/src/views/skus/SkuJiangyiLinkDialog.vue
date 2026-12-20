@@ -164,7 +164,7 @@ function stateNextStep(state: string | null | undefined): string {
     case 'CABINET_REVIEWING':
       return '柜内图审核中，通过后识别参数自动更新';
     default:
-      return '到设备详情「同步上架到将邑」（§7.11）同步该层商品库存，识别参数由将邑云端自动下发（§7.12）';
+      return '状态尚未同步：先到「将邑商品」按条码查状态；待手机采集则到商户小程序拍摄提交，可补货（免采集）后再到设备详情「同步上架到将邑」（§7.11）提交并等识别参数下发（§7.12）';
   }
 }
 
@@ -374,9 +374,7 @@ async function confirmBind() {
     );
     const state = response?.link?.jiangyiState;
     ElMessage.success({
-      message: state
-        ? `已挂接。${stateNextStep(state)}`
-        : '已挂接；下一步到设备详情「同步上架到将邑」（§7.11），等识别参数下发完成（§7.12）即可识别',
+      message: `已挂接。${stateNextStep(state)}`,
       duration: 8000
     });
     confirmVisible.value = false;
