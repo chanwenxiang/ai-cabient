@@ -208,6 +208,8 @@ function selfTest() {
   const paths = Object.values(P);
   const baseline = new Map(paths.map((p) => [p, diskRead(p)]));
   const before = new Map(paths.map((p) => [p, md5(baseline.get(p))]));
+  // 只在内存副本上归一化换行为 LF，避免 Windows CRLF 让多行变异正则失配；磁盘仍按原始 md5 校验零残留。
+  for (const p of paths) baseline.set(p, baseline.get(p).replace(/\r\n/g, '\n'));
 
   const mutations = [
     [
@@ -253,9 +255,9 @@ function selfTest() {
       'configCache.get('
     ],
     [
-      'bootstrap 旁路写漏掉缓存失效',
+      'doUpsert 旁路写漏掉缓存失效',
       P.impl,
-      (s) => s.replace('configCache.remove(OPS_BRAND_SIDEBAR_TITLE);', ''),
+      (s) => s.replace(/configCache\.remove\(key\);[^\n]*\n?/, ''),
       '未配对 configCache.remove'
     ],
     [
@@ -344,6 +346,6 @@ if (process.argv.includes('--self-test')) {
     process.exit(1);
   }
   console.log(
-    '[check-system-config-cache] OK：配置读汇聚缓存 + 四处写入口/三处 bootstrap 旁路写全族失效 + 上限键下发同源（R8），8 组判据全绿'
+    '[check-system-config-cache] OK：配置读汇聚缓存 + 两处写入口全族失效 + 上限键下发同源（R8），8 组判据全绿'
   );
 }
