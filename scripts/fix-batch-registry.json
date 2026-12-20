@@ -7845,6 +7845,10 @@
     {
       "commit": "78788ae5",
       "why": "修 CI：撤除 U3 误加的 show-overflow-tooltip（改走全局 installTableCellNativeTitle 原生 title，消 check-admin-anti-jitter H 条）+ 重建 static/admin 同步产物。属 CI 合规修复，不挂审计条目号、无对账，故入白名单带理由；验证：check:admin-anti-jitter 绿、format:check 绿、check:line-endings 绿"
+    },
+    {
+      "commit": "36c80a88",
+      "why": "修 CI：A2 死代码清理后 check-system-config-cache --self-test 的 bootstrap 变异锚点失效，改为对现存 doUpsert 写入口做 R7 变异并内存归一化 CRLF。属门禁夹具维护，不挂审计条目号、无对账，故入白名单带理由；验证：check-system-config-cache 及 --self-test 绿"
     }
   ]
 }
