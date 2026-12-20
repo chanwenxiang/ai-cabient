@@ -12839,16 +12839,6 @@ export interface components {
             primaryDeptId?: number;
             phoneSmsCode?: string;
         };
-        ApiResponseCreateOperatorResult: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["CreateOperatorResult"];
-        };
-        CreateOperatorResult: {
-            operator?: components["schemas"]["OpsOperatorDto"];
-            tempPassword?: string;
-        };
         ApiResponseOpsOperatorDto: {
             /** Format: int32 */
             code?: number;
@@ -15336,12 +15326,23 @@ export interface components {
         CreateOpsOperatorRequest: {
             phoneNumber: string;
             name: string;
+            /** @deprecated */
             password?: string;
             status?: string;
             roleIds?: number[];
             deptIds?: number[];
             /** Format: int64 */
             primaryDeptId?: number;
+        };
+        ApiResponseCreateOperatorResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CreateOperatorResult"];
+        };
+        CreateOperatorResult: {
+            operator?: components["schemas"]["OpsOperatorDto"];
+            tempPassword?: string;
         };
         ResetOpsOperatorPasswordRequest: {
             password: string;
