@@ -368,6 +368,13 @@ class SettlementPartialRefundTest {
         assertEquals(0, SettlementOrderSupport.scaleDiscountForPartialRefund(0, 1000, 500));
         assertEquals(200, SettlementOrderSupport.scaleDiscountForPartialRefund(200, 500, 1000));
         assertEquals(50, CouponService.proportionalCouponDiscount(200, 1000, 250));
+        // 小数边界：券抵扣整数 floor（与核销时 PERCENT_OFF 同口径），会员/活动留档整数 HALF_UP
+        assertEquals(1, CouponService.proportionalCouponDiscount(3, 5, 3), "1.8 分 floor=1");
+        assertEquals(0, CouponService.proportionalCouponDiscount(1, 2, 1), "0.5 分 floor=0");
+        assertEquals(33, CouponService.proportionalCouponDiscount(100, 3, 1), "33.33 分 floor=33");
+        assertEquals(200, CouponService.proportionalCouponDiscount(200, 500, 1000), "只减不增");
+        assertEquals(2, SettlementOrderSupport.scaleDiscountForPartialRefund(3, 5, 3), "1.8 分 HALF_UP=2");
+        assertEquals(1, SettlementOrderSupport.scaleDiscountForPartialRefund(1, 2, 1), "0.5 分 HALF_UP=1");
     }
 
     private static CabinetOrderLine line(String sku, String name, int qty, int unit, String batch) {

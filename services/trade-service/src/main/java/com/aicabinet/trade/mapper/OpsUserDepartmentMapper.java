@@ -43,6 +43,7 @@ public interface OpsUserDepartmentMapper extends BaseTradeMapper<OpsUserDepartme
             WHERE d.dept_key = #{deptKey}
               AND d.status = 'ACTIVE'
               AND u.status = 'ACTIVE'
+              AND u.is_deleted = false
               AND ud.user_id >= 100000001
             ORDER BY ud.user_id
             """)

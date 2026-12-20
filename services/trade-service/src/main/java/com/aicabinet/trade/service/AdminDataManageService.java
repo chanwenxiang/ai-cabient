@@ -581,6 +581,8 @@ public class AdminDataManageService {
         int rows;
         String mode;
         if ("bool".equals(types.get("is_deleted"))) {
+            // A5：软删 user_info 前拦截仍有待办审批的账号（被删者登不进且无法被改派 ⇒ 节点卡死）。
+            requireNoPendingApprovalTasksForUser(table, id, "删除");
             rows = jdbc.update(
                     "UPDATE " + table + " SET is_deleted = " + placeholder("bool")
                             + " WHERE " + pk.name() + " = " + placeholder(pk.udt()),
@@ -608,6 +610,10 @@ public class AdminDataManageService {
         Map<String, Object> safe = validatedColumns(types, columns, excludedForWrite(table, pk.name()));
         if (safe.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "没有可更新的列");
+        }
+        // A5：编辑通道把 user_info.is_deleted 拨成 true 等价于软删（且不改 status），同样要拦截待办审批。
+        if ("user_info".equals(table) && isTruthy(safe.get("is_deleted"))) {
+            requireNoPendingApprovalTasksForUser(table, id, "软删");
         }
         // CB-021（2026-10-09）：审计补 before/after。原先 detail 只记列名（columns=a,b,c），
         // 事后无法回答「这条数据被改成了什么」——审计只剩报警价值、没有还原价值。
@@ -727,6 +733,33 @@ public class AdminDataManageService {
                 "columns=" + String.join(",", safe.keySet()) + "; pk="
                         + (pk == null ? "null（该表无主键，审计定位键缺失）" : pk.name()));
         return rows;
+    }
+
+    /**
+     * A5：user_info 软删前检查待办审批。被软删账号无法登录，而 completeApproved/completeRejected
+     * 要求 actor 必须等于节点的 PENDING 处理人，且没有改派入口 ⇒ 其待办无人能处理，
+     * 唯一处理人 / ALL 会签节点永久卡死。这里 fail-closed：宁可拒绝删除，也不制造卡死审批。
+     */
+    private void requireNoPendingApprovalTasksForUser(String table, String id, String action) {
+        if (!"user_info".equals(table) || id == null || !id.matches("\\d+")) {
+            return;
+        }
+        Long pending = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM approval_task WHERE assignee_user_id = "
+                        + placeholder("int8") + " AND status = 'PENDING'",
+                Long.class, id);
+        if (pending != null && pending > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该用户仍有 " + pending + " 条待处理审批任务，无法" + action
+                            + "（删除后审批将永久卡死）；请先完成或处理相关审批");
+        }
+    }
+
+    static boolean isTruthy(Object v) {
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        return v != null && "true".equalsIgnoreCase(String.valueOf(v).trim());
     }
 
     // —— 校验 ————————————————————————————————————————————

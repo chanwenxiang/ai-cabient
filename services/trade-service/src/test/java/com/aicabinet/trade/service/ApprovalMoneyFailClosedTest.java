@@ -10,6 +10,7 @@ import com.aicabinet.trade.mapper.ApprovalNodeMapper;
 import com.aicabinet.trade.mapper.ApprovalTaskMapper;
 import com.aicabinet.trade.mapper.OpsPermissionMapper;
 import com.aicabinet.trade.mapper.OpsUserDepartmentMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,7 @@ class ApprovalMoneyFailClosedTest {
     @Mock private ApprovalTaskMapper taskRepository;
     @Mock private OpsPermissionMapper permissionRepository;
     @Mock private OpsUserDepartmentMapper userDepartmentRepository;
+    @Mock private UserInfoMapper userInfoMapper;
     @Mock private NotificationService notificationService;
     @Mock private PermissionService permissionService;
     @Mock private AdminAuditService auditService;
@@ -53,7 +55,7 @@ class ApprovalMoneyFailClosedTest {
     void setUp() {
         service = new ApprovalWorkflowService(
                 definitionRepository, nodeRepository, instanceRepository, taskRepository,
-                permissionRepository, userDepartmentRepository, notificationService,
+                permissionRepository, userDepartmentRepository, userInfoMapper, notificationService,
                 permissionService, auditService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }

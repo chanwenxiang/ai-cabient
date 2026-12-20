@@ -13,6 +13,7 @@ import com.aicabinet.trade.mapper.ApprovalNodeMapper;
 import com.aicabinet.trade.mapper.ApprovalTaskMapper;
 import com.aicabinet.trade.mapper.OpsPermissionMapper;
 import com.aicabinet.trade.mapper.OpsUserDepartmentMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -44,6 +45,7 @@ class ApprovalNodeUpsertTest {
     @Mock private ApprovalTaskMapper taskRepository;
     @Mock private OpsPermissionMapper permissionRepository;
     @Mock private OpsUserDepartmentMapper userDepartmentRepository;
+    @Mock private UserInfoMapper userInfoMapper;
     @Mock private NotificationService notificationService;
     @Mock private PermissionService permissionService;
     @Mock private AdminAuditService auditService;
@@ -60,7 +62,7 @@ class ApprovalNodeUpsertTest {
                 new MapperBuilderAssistant(new MybatisConfiguration(), ""), ApprovalDefinition.class);
         service = new ApprovalWorkflowService(
                 definitionRepository, nodeRepository, instanceRepository, taskRepository,
-                permissionRepository, userDepartmentRepository, notificationService,
+                permissionRepository, userDepartmentRepository, userInfoMapper, notificationService,
                 permissionService, auditService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }

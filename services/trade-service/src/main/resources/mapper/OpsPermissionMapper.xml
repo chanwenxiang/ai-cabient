@@ -28,6 +28,7 @@
     WHERE p.perm_code = #{permCode}
       AND p.status = 'ACTIVE'
       AND u.status = 'ACTIVE'
+      AND u.is_deleted = false
       AND ur.user_id >= 100000001
     ORDER BY ur.user_id
     ]]>
@@ -42,6 +43,7 @@
     WHERE r.role_key = #{roleKey}
       AND r.status = 'ACTIVE'
       AND u.status = 'ACTIVE'
+      AND u.is_deleted = false
       AND ur.user_id >= 100000001
     ORDER BY ur.user_id
     ]]>

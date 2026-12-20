@@ -739,12 +739,16 @@ public class CouponService {
      * CB-045 比例摊纯计算（不写库）：部分退后的新券抵扣。
      * 每元原价固定摊销（拍板「总额不变」）：新抵扣 = 原抵扣 × (剩余原价/原价总额)，
      * 不重算门槛、不追回——多次部分退递推等价于一次性比例摊。
+     *
+     * <p>取整口径：整数向下取整（floor），与核销时 PERCENT_OFF 折扣计算同口径；
+     * 部分退时 newDiscount 更小 ⇒ 剩余应付更大 ⇒ 退款更少（每单最多少退 1 分），不引入 double。
      */
     static int proportionalCouponDiscount(int priorDiscount, int oldSubtotal, int newSubtotal) {
         if (priorDiscount <= 0 || newSubtotal <= 0 || oldSubtotal <= 0) {
             return 0;
         }
-        return (int) Math.min(priorDiscount, Math.round((double) priorDiscount * newSubtotal / oldSubtotal));
+        long scaled = (long) priorDiscount * newSubtotal / oldSubtotal;
+        return (int) Math.min(priorDiscount, scaled);
     }
 
     /**

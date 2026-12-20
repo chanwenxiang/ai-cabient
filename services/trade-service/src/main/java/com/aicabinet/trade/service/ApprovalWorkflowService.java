@@ -18,6 +18,7 @@ import com.aicabinet.trade.mapper.ApprovalNodeMapper;
 import com.aicabinet.trade.mapper.ApprovalTaskMapper;
 import com.aicabinet.trade.mapper.OpsPermissionMapper;
 import com.aicabinet.trade.mapper.OpsUserDepartmentMapper;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.support.DisplayIds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -76,6 +77,7 @@ public class ApprovalWorkflowService {
     private final ApprovalTaskMapper taskRepository;
     private final OpsPermissionMapper permissionRepository;
     private final OpsUserDepartmentMapper userDepartmentRepository;
+    private final UserInfoMapper userInfoRepository;
     private final NotificationService notificationService;
     private final PermissionService permissionService;
     private final AdminAuditService auditService;
@@ -88,6 +90,7 @@ public class ApprovalWorkflowService {
                                      ApprovalTaskMapper taskRepository,
                                      OpsPermissionMapper permissionRepository,
                                      OpsUserDepartmentMapper userDepartmentRepository,
+                                     UserInfoMapper userInfoRepository,
                                      NotificationService notificationService,
                                      PermissionService permissionService,
                                      AdminAuditService auditService,
@@ -98,6 +101,7 @@ public class ApprovalWorkflowService {
         this.taskRepository = taskRepository;
         this.permissionRepository = permissionRepository;
         this.userDepartmentRepository = userDepartmentRepository;
+        this.userInfoRepository = userInfoRepository;
         this.notificationService = notificationService;
         this.permissionService = permissionService;
         this.auditService = auditService;
@@ -769,7 +773,13 @@ public class ApprovalWorkflowService {
             ids.addAll(userDepartmentRepository.findUserIdsByDeptKey(value.toUpperCase(Locale.ROOT)));
         } else if ("USER".equals(type)) {
             try {
-                ids.add(Long.parseLong(value));
+                long userId = Long.parseLong(value);
+                // A5：注解/XML SQL 不受 @TableLogic 管，指定用户审批人同样要校验未软删且 ACTIVE，
+                // 否则被软删的运营仍会被解析成处理人（待办无人可办、节点永久卡死）。
+                var user = userInfoRepository.selectById(userId);
+                if (user != null && "ACTIVE".equals(user.getStatus())) {
+                    ids.add(userId);
+                }
             } catch (NumberFormatException ignored) {
                 // ignore invalid user id
             }

@@ -262,12 +262,17 @@ public class SettlementOrderSupport {
         order.setTotalAmountCents(Math.max(0, safeNew - couponDisc));
     }
 
-    /** 比例摊缩放（纯数学）：优惠 × (剩余原价/原价总额)，只减不增。 */
+    /**
+     * 比例摊缩放（纯数学）：优惠 × (剩余原价/原价总额)，只减不增。
+     * 整数 HALF_UP（不引入 double）：会员/活动留档原值本身按 HALF_UP 产生，与券抵扣的 floor 口径分开。
+     */
     static int scaleDiscountForPartialRefund(int priorDiscount, int oldSubtotal, int newSubtotal) {
         if (priorDiscount <= 0 || oldSubtotal <= 0 || newSubtotal <= 0) {
             return 0;
         }
-        return (int) Math.min(priorDiscount, Math.round((double) priorDiscount * newSubtotal / oldSubtotal));
+        long scaled = (long) priorDiscount * newSubtotal;
+        long rounded = (scaled + oldSubtotal / 2) / oldSubtotal;
+        return (int) Math.min(priorDiscount, rounded);
     }
 
     /** SKU 唯一绑定某货道时回填货道；同一 SKU 出现在多个货道则不推断。 */

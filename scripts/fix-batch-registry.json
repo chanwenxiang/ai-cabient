@@ -6790,6 +6790,10 @@
   ],
   "unregisteredAllowlist": [
     {
+      "commit": "6e38f2d370e5",
+      "why": "并行会话提交的后台文案修复+重建 static/admin 产物（移除重置密码弹窗常驻误导文案）：单个 Vue 文件文案/属性删除 + admin 构建产物哈希重生成，不属任何审计报告批次、无「条目→文件 + totalItems」可对账；登记以解除 pre-push 的 fix-batch 门禁阻塞（与 6eb688e636ab 并行会话同型）"
+    },
+    {
       "commit": "6eb688e636ab",
       "why": "并行会话提交的实测缺陷修复：consumer-mp 充值/退余额金额 opRefundYuan / onCustomAmount 原用 Math.round(yuan*100) 预检边界、又用 yuanToCents 存储且后者不复检，存在双重换算不一致与科学计数法/溢出漏判；统一只换算一次 yuanToCents 并用同一结果做正数/min/max 校验与存储。属单处金额换算一致性修复，不挂审计条目号、无「条目→文件 + totalItems」可对账，故入白名单带理由（与 cd2dc6e9 同型）；验证：vitest 430 例 + vue-tsc 绿"
     },

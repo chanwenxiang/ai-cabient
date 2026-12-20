@@ -703,6 +703,26 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-20（A5 审批人解析漏软删用户过滤）
+
+- ✅ **审批人解析三查**：`OpsPermissionMapper.xml` 的 `findUserIdsByPermCode` / `findUserIdsByRoleKey` 与
+  `OpsUserDepartmentMapper.findUserIdsByDeptKey` 均补 `AND u.is_deleted = false`
+  （`@TableLogic` 不作用于 XML / 注解 SQL）。
+- ✅ **USER 指定审批人**：`ApprovalWorkflowService.resolveAssignees` 的 USER 分支校验用户存在且 `status='ACTIVE'`
+  （`selectById` 自动过滤软删），避免软删 / 停用运营被解析成审批处理人。
+- ✅ **存量待办兜底**：`AdminDataManageService.deleteRow`（软删）与 `updateRow`（`is_deleted=true`）在目标为 `user_info`
+  且该用户仍有 PENDING 审批任务时返回 409，拒绝制造无人可处理的卡死审批；已存在的卡死待办需运营人工处置（无改派入口）。
+- 🧪 新增 `ApprovalAssigneeDeletedFilterTest`（含 SQL 文本钉住）、`AdminDataManageUserSoftDeleteGuardTest`；
+  相关定向测试通过；`pre-push-ci-preflight` 全绿。
+
+### 2026-12-20（A4 部分退款比例摊舍入口径统一）
+
+- ✅ **A4 券抵扣比例摊**：`CouponService.proportionalCouponDiscount` 由 `Math.round((double)...)` 改为整数 floor，
+  与核销时 `PERCENT_OFF` 折扣计算同口径（部分退时每单最多少退 1 分，不引入 double）；预估与写侧共用同一函数保持一致。
+- ✅ **会员/活动留档缩放**：`SettlementOrderSupport.scaleDiscountForPartialRefund` 改为整数 HALF_UP（去掉 double），
+  与原值产生口径一致；与券抵扣的 floor 明确分开。
+- 🧪 补充小数边界单测（1.8/0.5/33.33 分）；`SettlementPartialRefundTest` 通过；`pre-push-ci-preflight` 全绿。
+
 ### 2026-12-20（二轮资金审查整改：A3 费率防御性钳制 + A2 死代码/口径清理）
 
 - ✅ **A3 防御性钳制**：`RevenueSplitService.resolvePlatformRateBps` 对配置与商户列统一夹到 `[0,10000]`；
