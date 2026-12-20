@@ -105,7 +105,7 @@ class AuthConcurrencyTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.adminResetPassword(new AdminPasswordResetRequest(
-                        "13900000001", "123456", null, null, "newpass1")));
+                        "13900000001", "123456", "newpass1")));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }

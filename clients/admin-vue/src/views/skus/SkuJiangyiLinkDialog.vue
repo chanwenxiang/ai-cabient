@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -10,6 +11,26 @@ import { jiangyiStateText } from '@aicabinet/shared-uni/format';
 // R3-A20：弹窗内挂接/解挂/删除成功后通知父页刷新「将邑挂接」状态列 ——
 // 原先父页只靠列表 items 变化的 watch 拉全量，弹窗路径的状态列永远停留旧值。
 const emit = defineEmits<{ changed: [] }>();
+const router = useRouter();
+
+/** 跳转「将邑商品」建档页并带入当前 SKU 已知信息（条码/名称/售价/规格/品牌/分类/形态）。 */
+function goCreateProduct() {
+  const query: Record<string, string> = {};
+  const barcode = skuBarcode.value.trim();
+  const name = skuName.value.trim();
+  const specs = skuSpec.value.trim();
+  const brandName = createForm.value.brandName.trim();
+  const salePrice = createForm.value.salePrice.trim();
+  if (barcode) query.barCode = barcode;
+  if (name) query.name = name;
+  if (salePrice) query.salePrice = salePrice;
+  if (specs) query.specs = specs;
+  if (brandName) query.brandName = brandName;
+  if (createForm.value.catId) query.categoryId = String(createForm.value.catId);
+  if (createForm.value.category) query.category = createForm.value.category;
+  visible.value = false;
+  void router.push({ path: '/jiangyi-products', query });
+}
 
 /**
  * 将邑商品库挂接弹窗（CB-023 二期，范围 B）：
@@ -582,6 +603,12 @@ defineExpose({ open });
           请以条码/实物包装为准判断同款后再挂接。现行 V16
           为商品特征识别：挂接后到设备详情「同步上架到将邑」（§7.11）同步该层商品库存，厂商云端会自动生成并下发识别参数（§7.12），无需等待旧柜机模型重训。
         </div>
+        <div class="jy-link-jump">
+          <span>将邑库里搜不到同款？</span>
+          <el-button link type="primary" size="small" @click="goCreateProduct"
+            >去「将邑商品」建档页（自动带入当前 SKU 信息）</el-button
+          >
+        </div>
         <div class="jy-link-row">
           <el-input
             v-model="searchKeyword"
@@ -915,6 +942,15 @@ defineExpose({ open });
   align-items: center;
   margin-bottom: var(--space-2);
   flex-wrap: wrap;
+}
+.jy-link-jump {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 .jy-link-mono {
   font-family: var(--font-mono);

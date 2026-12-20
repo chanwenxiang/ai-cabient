@@ -308,35 +308,14 @@
         <template #title>
           {{ resetPwdTarget?.name || resetPwdTarget?.phoneNumber || '目标账号' }}
           <HelpTip
-            content="将为该运营账号设置新密码；重置后该账号首次登录须先修改密码。"
+            content="确认后由系统随机生成临时密码；重置完成后在弹窗中一次性展示，并尝试短信下发给该账号本人。首次登录须先修改密码。"
             aria-label="重置密码说明"
           />
         </template>
       </el-alert>
-      <el-form label-width="auto" class="reset-pwd-form" @submit.prevent>
-        <el-form-item label="新密码" required>
-          <el-input
-            v-model="resetPwd.password"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            name="ops-reset-new-password"
-            placeholder="6-64位，须同时含字母和数字"
-            maxlength="64"
-          />
-        </el-form-item>
-        <el-form-item label="确认密码" required>
-          <el-input
-            v-model="resetPwd.confirm"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            name="ops-reset-confirm-password"
-            placeholder="再次输入新密码"
-            maxlength="64"
-          />
-        </el-form-item>
-      </el-form>
+      <div class="reset-pwd-tip">
+        系统将生成随机临时密码并作废旧登录会话；已开启初始密码短信时会同时发送到该账号手机号。
+      </div>
       <template #footer>
         <el-button @click="resetPwdDlg = false">取消</el-button>
         <el-button type="primary" :loading="resetPwdSaving" @click="submitResetPassword"
@@ -627,7 +606,6 @@ const formDlg = ref(false);
 const resetPwdDlg = ref(false);
 const resetPwdSaving = ref(false);
 const resetPwdTarget = ref<OperatorRow | null>(null);
-const resetPwd = ref({ password: '', confirm: '' });
 const roleDlg = ref(false);
 const merchantDlg = ref(false);
 const deviceDlg = ref(false);
@@ -962,15 +940,7 @@ function openResetPassword(row: OperatorRow) {
     return;
   }
   resetPwdTarget.value = row;
-  resetPwd.value = { password: '', confirm: '' };
   resetPwdDlg.value = true;
-}
-
-/** 与后端 PasswordPolicy 同规则（6-64 位且同时含字母与数字）：提示、前端放行、后端校验三处不得各说一套。 */
-const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d).{6,64}$/;
-function newPasswordError(pwd: string, label = '新密码'): string | null {
-  if (!pwd) return `请填写${label}`;
-  return PASSWORD_RULE.test(pwd) ? null : `${label}须6-64位且同时包含字母和数字`;
 }
 
 async function submitResetPassword() {
@@ -979,18 +949,20 @@ async function submitResetPassword() {
   if (target.userId === Number(auth.userId)) {
     return ElMessage.warning('不能重置当前登录账号的密码');
   }
-  const pwd = resetPwd.value.password;
-  const confirm = resetPwd.value.confirm;
-  const pwdErr = newPasswordError(pwd);
-  if (pwdErr) return ElMessage.warning(pwdErr);
-  if (pwd !== confirm) return ElMessage.warning('两次输入的密码不一致');
   resetPwdSaving.value = true;
   try {
-    await api.request(AdminEndpoints.rbacOperatorResetPassword(target.userId), 'POST', {
-      password: pwd
-    });
-    ElMessage.success('密码已重置');
+    const res = await api.request<{ tempPassword?: string }>(
+      AdminEndpoints.rbacOperatorResetPassword(target.userId),
+      'POST'
+    );
     resetPwdDlg.value = false;
+    await crud.load();
+    // 一次性展示随机临时密码（服务端只存哈希；首次登录须改密）
+    await ElMessageBox.alert(
+      `新临时密码：${res?.tempPassword || '（生成失败，请重试）'}\n已尝试短信发送给本人；首次登录须修改密码。`,
+      '密码已重置',
+      { type: 'success', confirmButtonText: '我已记录' }
+    ).catch(() => {});
   } catch (e) {
     ElMessage.error(errorMessage(e, '重置密码失败'));
   } finally {
@@ -1390,6 +1362,11 @@ onActivated(() => {
 }
 .role-hint {
   margin-bottom: var(--space-3);
+}
+.reset-pwd-tip {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--el-text-color-regular);
 }
 .account-form :deep(.el-input__wrapper),
 .reset-pwd-form :deep(.el-input__wrapper) {

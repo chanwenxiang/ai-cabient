@@ -567,22 +567,19 @@ public class OpsRbacService {
         auditService.appendLog(operatorId, "OPS_OPERATOR_DISABLE", "USER", String.valueOf(userId), null);
     }
 
-    /** 管理员重置他人运营账号密码；禁止重置自己（请走个人中心）。 */
+    /** 管理员重置他人运营账号密码；禁止重置自己（请走个人中心）。临时密码由服务端随机生成并一次性返回。 */
     @Transactional
-    public void resetOperatorPassword(Long operatorId, Long userId, ResetOpsOperatorPasswordRequest request) {
+    public CreateOperatorResult resetOperatorPassword(Long operatorId, Long userId) {
         permissionService.requirePermission(operatorId, "ops:rbac:assign:reset-password");
-        runWithOperatorLock(userId, () -> {
-            doResetOperatorPassword(operatorId, userId, request);
-            return null;
-        });
+        return runWithOperatorLock(userId, () -> doResetOperatorPassword(operatorId, userId));
     }
 
-    private void doResetOperatorPassword(Long operatorId, Long userId, ResetOpsOperatorPasswordRequest request) {
+    private CreateOperatorResult doResetOperatorPassword(Long operatorId, Long userId) {
         ensureOperatorAccount(userId);
-        // 手动重置（管理员输入新密码）＝知道对方密码的高危动作，收窄到仅超级管理员。
+        // 重置他人密码＝账号接管级高危动作，收窄到仅超级管理员。
         // 超管唯一，故不存在「重置比自己权限高的号」的越权面；普通管理员改走「建号/忘记密码」自助链路。
         if (!userHasRoleKey(operatorId, ADMIN)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅超级管理员可手动重置他人密码");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅超级管理员可重置他人密码");
         }
         if (userId.equals(operatorId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.CANNOT_RESET_OWN_PASSWORD);
@@ -591,18 +588,18 @@ public class OpsRbacService {
         if (userHasRoleKey(userId, ADMIN)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "不允许禁用/重置超级管理员账号");
         }
-        String password = request.password();
-        // CB-021：原仅查长度（6-64 位），纯数字/纯字母弱密码可静默落库；统一走 PasswordPolicy
-        PasswordPolicy.validate(password);
+        // 与建号对齐：管理员不再手输新密码，服务端生成随机临时密码（满足 PasswordPolicy），
+        // 后台一次性回显 + 尽力短信下发；首登强制改密。
+        String tempPassword = TempPasswordGenerator.generate();
         UserInfo user = userInfoRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         // 重置他人密码属账号接管级动作：先 bump 会话纪元作废其全部旧 token（旧 token 不带 mc，不 bump 会绕过首登改密）
         bumpUserEpochQuietly(userId);
-        user.setPasswordHash(passwordEncoder.encode(password));
-        // 超管重置后同样要求首登改密：超管知道这次设的密码，必须让本人改掉才算交接完成。
+        user.setPasswordHash(passwordEncoder.encode(tempPassword));
         user.setMustChangePassword(true);
         userInfoRepository.save(user);
         auditService.appendLog(operatorId, "OPS_OPERATOR_RESET_PASSWORD", "USER", String.valueOf(userId), null);
+        return new CreateOperatorResult(toOperatorDto(user), tempPassword);
     }
     @Transactional
     public void changeMyPassword(Long operatorId, ChangePasswordRequest request) {

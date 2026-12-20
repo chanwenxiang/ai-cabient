@@ -3,7 +3,6 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.CreateOpsPermissionRequest;
 import com.aicabinet.common.dto.ChangePasswordRequest;
 import com.aicabinet.common.dto.OpsOperatorDto;
-import com.aicabinet.common.dto.ResetOpsOperatorPasswordRequest;
 import com.aicabinet.common.dto.UpdateOpsMeRequest;
 import com.aicabinet.common.dto.UpdateOpsOperatorRequest;
 import com.aicabinet.trade.domain.OpsPermission;
@@ -173,7 +172,7 @@ class OpsRbacServiceGuardTest {
         when(roleRepository.findById(1L)).thenReturn(Optional.of(role(1L, "admin")));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.resetOperatorPassword(ACTOR, TARGET, new ResetOpsOperatorPasswordRequest("newpass1")));
+                () -> service.resetOperatorPassword(ACTOR, TARGET));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         assertEquals("不允许禁用/重置超级管理员账号", ex.getReason());

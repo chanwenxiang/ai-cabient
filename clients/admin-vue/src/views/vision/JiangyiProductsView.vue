@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -104,6 +105,7 @@ const auth = useAuthStore();
 const canEdit = computed(() => auth.hasPerm('ops:sku:edit'));
 const NEED_EDIT_HINT = '当前账号无商品编辑权限';
 
+const route = useRoute();
 const createForm = reactive({
   barCode: '',
   name: '',
@@ -113,6 +115,27 @@ const createForm = reactive({
   categoryId: undefined as number | undefined,
   category: 'bottle'
 });
+
+/** 从「商品管理 → 将邑挂接」弹窗带入当前 SKU 信息；只覆盖已知字段，类目等需人工补充。 */
+function applyPrefillFromRoute() {
+  if (route.path !== '/jiangyi-products') return;
+  const q = route.query;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const barCode = str(q.barCode);
+  const name = str(q.name);
+  if (!barCode && !name) return;
+  createForm.barCode = barCode;
+  createForm.name = name;
+  createForm.salePriceYuan = str(q.salePrice);
+  createForm.specs = str(q.specs);
+  createForm.brandName = str(q.brandName);
+  const category = str(q.category);
+  if (category) createForm.category = category;
+  const catId = Number(str(q.categoryId));
+  if (Number.isFinite(catId) && catId > 0) createForm.categoryId = catId;
+  if (barCode) queryBarCode.value = barCode;
+}
+watch(() => route.query, applyPrefillFromRoute, { immediate: true });
 const createLoading = ref(false);
 const categories = ref<Category[]>([]);
 const policy = ref<Policy | null>(null);

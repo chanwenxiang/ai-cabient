@@ -180,14 +180,13 @@ public class OpsRbacController {
 
     @RequiresPermissions("ops:rbac:assign:reset-password")
     @PostMapping("/rbac/operators/{userId}/reset-password")
-    public ApiResponse<Void> resetOperatorPassword(
+    public ApiResponse<CreateOperatorResult> resetOperatorPassword(
             HttpServletRequest request,
-            @PathVariable Long userId,
-            @Valid @RequestBody ResetOpsOperatorPasswordRequest body) {
-        rbacService.resetOperatorPassword(operatorId(request), userId, body);
-        // 超管重置后同样尽力短信下发新密码（开关关/失败静默）
-        provisionSmsService.notifyInitialPassword(userId, body.password());
-        return ApiResponse.ok(null);
+            @PathVariable Long userId) {
+        CreateOperatorResult result = rbacService.resetOperatorPassword(operatorId(request), userId);
+        // 超管重置后同样尽力短信下发随机临时密码（开关关/失败静默）
+        provisionSmsService.notifyInitialPassword(userId, result.tempPassword());
+        return ApiResponse.ok(result);
     }
 
     // P2：与 CompetitiveGapService 的 requireAnyPermission 对齐——assign 与 assign:device 双轨均放行，

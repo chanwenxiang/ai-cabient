@@ -100,17 +100,12 @@ export declare class ApiClient {
         captchaId: string;
         imageBase64: string;
     }>;
-    /** 运营后台忘记密码：发送短信验证码（须先过图形验证码）。 */
-    sendAdminSmsCode(phoneNumber: string, captcha: {
-        captchaId: string;
-        captchaCode: string;
-    }): Promise<void>;
-    /** 运营后台忘记密码：短信验证码 + 图形验证码重置密码。 */
+    /** 运营后台忘记密码：发送短信验证码（仅短信验证码，不要求图形验证码）。 */
+    sendAdminSmsCode(phoneNumber: string): Promise<void>;
+    /** 运营后台忘记密码：短信验证码重置密码。 */
     resetAdminPassword(payload: {
         phoneNumber: string;
         smsCode: string;
-        captchaId: string;
-        captchaCode: string;
         newPassword: string;
     }): Promise<void>;
     /** 个人中心自助改密（首登强制改密也走此端点，改后清 must_change 标记）。 */

@@ -2,7 +2,6 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.dto.CreateOpsRoleRequest;
-import com.aicabinet.common.dto.ResetOpsOperatorPasswordRequest;
 import com.aicabinet.trade.domain.OpsPermission;
 import com.aicabinet.trade.domain.OpsRole;
 import com.aicabinet.trade.domain.OpsUserMerchant;
@@ -149,16 +148,16 @@ class OpsRbacAuditTrailTest {
     }
 
     @Test
-    void resetOperatorPassword_strongPassword_keepsExistingAudit() {
+    void resetOperatorPassword_generatesTempPassword_keepsExistingAudit() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
         stubActorSuperAdmin();
         when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of());
         UserInfo target = operator(TARGET, "13900000002");
         when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(target));
-        when(passwordEncoder.encode("newpass1")).thenReturn("hash");
+        when(passwordEncoder.encode(anyString())).thenReturn("hash");
 
-        service.resetOperatorPassword(ACTOR, TARGET, new ResetOpsOperatorPasswordRequest("newpass1"));
+        service.resetOperatorPassword(ACTOR, TARGET);
 
         // 既有审计（重置密码）必须保留
         verify(auditService).appendLog(eq(ACTOR), eq("OPS_OPERATOR_RESET_PASSWORD"),
@@ -166,32 +165,17 @@ class OpsRbacAuditTrailTest {
     }
 
     @Test
-    void resetOperatorPassword_digitsOnly_rejectedAndNoAudit() {
-        allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        stubActorSuperAdmin();
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
-        when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of());
-
-        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.resetOperatorPassword(ACTOR, TARGET, new ResetOpsOperatorPasswordRequest("123456")));
-
-        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertEquals("新密码须同时包含字母和数字", ex.getReason());
-        verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
-    }
-
-    @Test
     void resetOperatorPassword_nonSuperAdmin_rejectedAndNoAudit() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
         when(userInfoRepository.existsById(TARGET)).thenReturn(true);
-        // ACTOR 未桩 admin 角色 → userHasRoleKey(ACTOR,"admin")=false → 非超管禁止手动重置
+        // ACTOR 未桩 admin 角色 → userHasRoleKey(ACTOR,"admin")=false → 非超管禁止重置他人
         when(userRoleRepository.findByIdUserId(ACTOR)).thenReturn(List.of());
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.resetOperatorPassword(ACTOR, TARGET, new ResetOpsOperatorPasswordRequest("newpass1")));
+                () -> service.resetOperatorPassword(ACTOR, TARGET));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        assertEquals("仅超级管理员可手动重置他人密码", ex.getReason());
+        assertEquals("仅超级管理员可重置他人密码", ex.getReason());
         verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
 

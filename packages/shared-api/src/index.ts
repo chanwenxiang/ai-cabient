@@ -343,30 +343,20 @@ export class ApiClient {
     );
   }
 
-  /** 运营后台忘记密码：发送短信验证码（须先过图形验证码）。 */
-  sendAdminSmsCode(phoneNumber: string, captcha: { captchaId: string; captchaCode: string }) {
-    // 报告 §05#36：手机号/图形验证码是 PII，不得进 URL query（会被访问日志原样记录）。
-    // 改放表单体，后端 @RequestParam 照常绑定；控制器无需改动。
+  /** 运营后台忘记密码：发送短信验证码（仅短信验证码，不要求图形验证码）。 */
+  sendAdminSmsCode(phoneNumber: string) {
+    // 报告 §05#36：手机号是 PII，不得进 URL query（会被访问日志原样记录）。
+    // 改放表单体，后端 @RequestParam 照常绑定。
     return this.request<void>(
       '/api/v2/auth/sms-code',
       'POST',
-      new FormBody({
-        phoneNumber,
-        captchaId: captcha.captchaId,
-        captchaCode: captcha.captchaCode
-      }),
+      new FormBody({ phoneNumber }),
       false
     );
   }
 
-  /** 运营后台忘记密码：短信验证码 + 图形验证码重置密码。 */
-  resetAdminPassword(payload: {
-    phoneNumber: string;
-    smsCode: string;
-    captchaId: string;
-    captchaCode: string;
-    newPassword: string;
-  }) {
+  /** 运营后台忘记密码：短信验证码重置密码。 */
+  resetAdminPassword(payload: { phoneNumber: string; smsCode: string; newPassword: string }) {
     return this.request<void>('/api/v2/auth/admin-password-reset', 'POST', payload, false);
   }
 

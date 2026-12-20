@@ -68,7 +68,14 @@ public class AuthController {
     public ApiResponse<Void> sendSms(@RequestParam("phoneNumber") String phoneNumber,
                                      @RequestParam(value = "captchaId", required = false) String captchaId,
                                      @RequestParam(value = "captchaCode", required = false) String captchaCode) {
-        // 与运营重置密码一致：发短信前须过图形验证码（captcha-enabled=false 时 CaptchaService 跳过）
+        boolean hasCaptcha = (captchaId != null && !captchaId.isBlank())
+                || (captchaCode != null && !captchaCode.isBlank());
+        if (captchaService.isCaptchaEnabled() && !hasCaptcha) {
+            // 忘记密码（运营/商户号）只用短信验证码，不再要求图形验证码；
+            // 消费者短信登录仍带图形码校验（无图形码时只允许 OPERATOR 账号）。
+            authService.sendOperatorResetSmsCode(phoneNumber);
+            return ApiResponse.ok(null);
+        }
         captchaService.verifyOrThrow(captchaId, captchaCode);
         authService.sendSmsCode(phoneNumber);
         return ApiResponse.ok(null);
@@ -122,10 +129,9 @@ public class AuthController {
                 SessionCookieService.Realm.ADMIN));
     }
 
-    /** 运营后台忘记密码：短信验证码 + 图形验证码后重置密码。 */
+    /** 运营/商户忘记密码：短信验证码校验后重置密码（不再要求图形验证码）。 */
     @PostMapping("/admin-password-reset")
     public ApiResponse<Void> adminPasswordReset(@Valid @RequestBody AdminPasswordResetRequest request) {
-        captchaService.verifyOrThrow(request.captchaId(), request.captchaCode());
         authService.adminResetPassword(request);
         return ApiResponse.ok(null);
     }

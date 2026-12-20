@@ -15344,9 +15344,6 @@ export interface components {
             operator?: components["schemas"]["OpsOperatorDto"];
             tempPassword?: string;
         };
-        ResetOpsOperatorPasswordRequest: {
-            password: string;
-        };
         TwoFactorCodeRequest: {
             code: string;
             password: string;
@@ -17040,8 +17037,6 @@ export interface components {
         AdminPasswordResetRequest: {
             phoneNumber: string;
             smsCode: string;
-            captchaId?: string;
-            captchaCode?: string;
             newPassword: string;
         };
         VerifyTwoFactorRequest: {
@@ -27865,11 +27860,6 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResetOpsOperatorPasswordRequest"];
-            };
-        };
         responses: {
             /** @description OK */
             200: {
@@ -27877,7 +27867,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseVoid"];
+                    "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
                 };
             };
         };

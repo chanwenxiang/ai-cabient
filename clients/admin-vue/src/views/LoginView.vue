@@ -194,11 +194,12 @@
         v-model="resetVisible"
         title="重置登录密码"
         width="420px"
+        class="login-reset-dialog"
         :close-on-click-modal="false"
         append-to-body
         @closed="onResetClosed"
       >
-        <p class="reset-tip">短信验证码 + 图形验证码通过后即可重置；重置后请用新密码登录。</p>
+        <p class="reset-tip">短信验证码通过后即可重置；重置后请用新密码登录。</p>
         <el-form label-position="top" @submit.prevent="onSubmitReset">
           <el-form-item label="手机号">
             <el-input
@@ -210,36 +211,6 @@
               :disabled="resetSubmitting"
               @input="onResetPhoneInput"
             />
-          </el-form-item>
-          <el-form-item label="图形验证码">
-            <div class="captcha-row">
-              <el-input
-                v-model="resetCaptchaCode"
-                maxlength="8"
-                autocomplete="off"
-                placeholder="图形验证码…"
-                :disabled="resetSubmitting"
-                @input="resetErr = ''"
-              />
-              <button
-                type="button"
-                class="captcha-img-btn"
-                title="点击刷新验证码"
-                aria-label="刷新图形验证码"
-                :data-captcha-id="resetCaptchaId"
-                :disabled="resetLoading"
-                @click="loadResetCaptcha"
-              >
-                <img
-                  v-if="resetCaptchaImage"
-                  :src="resetCaptchaImage"
-                  alt="验证码"
-                  width="120"
-                  height="40"
-                />
-                <span v-else>点击获取</span>
-              </button>
-            </div>
           </el-form-item>
           <el-form-item label="短信验证码">
             <div class="captcha-row">
@@ -378,19 +349,15 @@ const mcLoading = ref(false);
 const newPwdInput = ref<InputInstance | null>(null);
 
 /**
- * 忘记密码（短信 + 图形验证码）：后端 /auth/admin-password-reset 早已存在，
+ * 忘记密码（仅短信验证码）：后端 /auth/admin-password-reset 早已存在，
  * 但登录页一直没有入口，超管忘记密码只能手工调接口。这里只暴露既有能力，不新增后端规则。
  */
 const resetVisible = ref(false);
 const resetPhone = ref('');
-const resetCaptchaId = ref('');
-const resetCaptchaImage = ref('');
-const resetCaptchaCode = ref('');
 const resetSmsCode = ref('');
 const resetNewPassword = ref('');
 const resetConfirmPassword = ref('');
 const resetErr = ref('');
-const resetLoading = ref(false);
 const resetSending = ref(false);
 const resetSubmitting = ref(false);
 const resetCountdown = ref(0);
@@ -614,20 +581,6 @@ function startResetCountdown() {
   }, 1000);
 }
 
-async function loadResetCaptcha() {
-  resetLoading.value = true;
-  try {
-    const data = await api.fetchCaptcha();
-    resetCaptchaId.value = data.captchaId;
-    resetCaptchaImage.value = data.imageBase64;
-    resetCaptchaCode.value = '';
-  } catch (e) {
-    resetErr.value = e instanceof Error ? e.message : '验证码加载失败';
-  } finally {
-    resetLoading.value = false;
-  }
-}
-
 function openReset() {
   resetErr.value = '';
   resetPhone.value = phone.value;
@@ -635,7 +588,6 @@ function openReset() {
   resetNewPassword.value = '';
   resetConfirmPassword.value = '';
   resetVisible.value = true;
-  void loadResetCaptcha();
 }
 
 function onResetPhoneInput() {
@@ -650,24 +602,14 @@ async function onSendSms() {
     resetErr.value = '请输入正确的11位手机号';
     return;
   }
-  if (!resetCaptchaCode.value.trim()) {
-    resetErr.value = '请先输入图形验证码';
-    return;
-  }
   resetSending.value = true;
   try {
-    await api.sendAdminSmsCode(target, {
-      captchaId: resetCaptchaId.value,
-      captchaCode: resetCaptchaCode.value.trim()
-    });
+    await api.sendAdminSmsCode(target);
     ElMessage.success('短信验证码已发送');
     resetSmsCode.value = '';
-    // 图形验证码一次一用：发短信已消耗掉，必须换一张供提交重置使用
-    await loadResetCaptcha();
     startResetCountdown();
   } catch (e) {
     resetErr.value = e instanceof Error ? e.message : '验证码发送失败';
-    await loadResetCaptcha();
   } finally {
     resetSending.value = false;
   }
@@ -686,10 +628,6 @@ async function onSubmitReset() {
     resetErr.value = '请输入短信验证码';
     return;
   }
-  if (!resetCaptchaCode.value.trim()) {
-    resetErr.value = '请输入图形验证码';
-    return;
-  }
   if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(resetNewPassword.value)) {
     resetErr.value = '新密码须6-64位且同时包含字母和数字';
     return;
@@ -703,8 +641,6 @@ async function onSubmitReset() {
     await api.resetAdminPassword({
       phoneNumber: target,
       smsCode: resetSmsCode.value.trim(),
-      captchaId: resetCaptchaId.value,
-      captchaCode: resetCaptchaCode.value.trim(),
       newPassword: resetNewPassword.value
     });
     ElMessage.success('密码已重置，请用新密码登录');
@@ -717,7 +653,6 @@ async function onSubmitReset() {
     focusPassword();
   } catch (e) {
     resetErr.value = e instanceof Error ? e.message : '重置密码失败';
-    await loadResetCaptcha();
   } finally {
     resetSubmitting.value = false;
   }
@@ -729,7 +664,6 @@ function onResetClosed() {
   resetSmsCode.value = '';
   resetNewPassword.value = '';
   resetConfirmPassword.value = '';
-  resetCaptchaCode.value = '';
   resetErr.value = '';
 }
 
@@ -1247,6 +1181,50 @@ async function onSubmitMustChange() {
   font-size: var(--admin-font-size-table);
   line-height: 1.5;
   color: #64748b;
+}
+/* 忘记密码弹窗与登录卡同色系（深色背景），append-to-body 后需全局选择器命中 */
+:global(.login-reset-dialog) {
+  --el-dialog-bg-color: var(--login-dialog-bg);
+  --el-text-color-primary: var(--login-dialog-title);
+  --el-text-color-regular: var(--login-dialog-text);
+  border: 1px solid var(--login-dialog-border);
+  border-radius: 16px;
+  background: var(--login-dialog-bg);
+  box-shadow: 0 24px 64px var(--login-dialog-shadow);
+}
+:global(.login-reset-dialog .el-dialog__title) {
+  color: var(--login-dialog-title);
+  font-weight: 700;
+}
+:global(.login-reset-dialog .el-dialog__headerbtn .el-dialog__close) {
+  color: var(--login-dialog-muted);
+}
+:global(.login-reset-dialog .el-dialog__headerbtn:hover .el-dialog__close) {
+  color: var(--login-dialog-title);
+}
+:global(.login-reset-dialog .el-form-item__label) {
+  color: var(--login-dialog-text);
+}
+:global(.login-reset-dialog .el-input__wrapper) {
+  background: var(--login-dialog-input-bg);
+  box-shadow: 0 0 0 1px var(--login-dialog-input-border) inset;
+  border-radius: 10px;
+}
+:global(.login-reset-dialog .el-input__inner) {
+  color: var(--login-dialog-input-text);
+  -webkit-text-fill-color: var(--login-dialog-input-text);
+}
+:global(.login-reset-dialog .el-input__inner::placeholder) {
+  color: var(--login-dialog-placeholder);
+  -webkit-text-fill-color: var(--login-dialog-placeholder);
+}
+:global(.login-reset-dialog .el-dialog__footer .el-button:not(.el-button--primary)) {
+  background: var(--login-dialog-input-bg);
+  border-color: var(--login-dialog-input-border-strong);
+  color: var(--login-dialog-title);
+}
+:global(.login-reset-dialog .reset-tip) {
+  color: var(--login-dialog-tip);
 }
 .hint {
   color: rgba(207, 250, 254, 0.6);

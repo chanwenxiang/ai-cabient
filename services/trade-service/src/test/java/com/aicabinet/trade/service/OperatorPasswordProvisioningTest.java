@@ -2,7 +2,6 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.CreateOpsOperatorRequest;
 import com.aicabinet.common.dto.CreateOperatorResult;
-import com.aicabinet.common.dto.ResetOpsOperatorPasswordRequest;
 import com.aicabinet.trade.domain.OpsRole;
 import com.aicabinet.trade.domain.OpsUserRole;
 import com.aicabinet.trade.domain.UserInfo;
@@ -127,16 +126,20 @@ class OperatorPasswordProvisioningTest {
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of());
         UserInfo target = operator(TARGET, "13900000002");
         when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(target));
-        when(passwordEncoder.encode("newpass1")).thenReturn("hash2");
+        when(passwordEncoder.encode(anyString())).thenReturn("hash2");
 
-        rbac.resetOperatorPassword(ACTOR, TARGET, new ResetOpsOperatorPasswordRequest("newpass1"));
+        CreateOperatorResult result = rbac.resetOperatorPassword(ACTOR, TARGET);
 
+        assertNotNull(result.tempPassword(), "重置应返回一次性临时密码");
+        assertEquals(10, result.tempPassword().length());
+        assertDoesNotThrow(() -> PasswordPolicy.validate(result.tempPassword()));
+        verify(passwordEncoder).encode(result.tempPassword());
         verify(sessionRevocationService).bumpUserEpoch(TARGET);
         ArgumentCaptor<UserInfo> saved = ArgumentCaptor.forClass(UserInfo.class);
         verify(userInfoRepository).save(saved.capture());
         assertEquals("hash2", saved.getValue().getPasswordHash());
         assertTrue(saved.getValue().isMustChangePassword(), "超管重置后应要求首登改密");
-        assertNotEquals("newpass1", saved.getValue().getPasswordHash());
+        assertNotEquals(result.tempPassword(), saved.getValue().getPasswordHash());
     }
 
     @Test

@@ -256,17 +256,13 @@ export class ApiClient {
     fetchCaptcha() {
         return this.request('/api/v2/auth/captcha', 'GET', undefined, false);
     }
-    /** 运营后台忘记密码：发送短信验证码（须先过图形验证码）。 */
-    sendAdminSmsCode(phoneNumber, captcha) {
-        // 报告 §05#36：手机号/图形验证码是 PII，不得进 URL query（会被访问日志原样记录）。
-        // 改放表单体，后端 @RequestParam 照常绑定；控制器无需改动。
-        return this.request('/api/v2/auth/sms-code', 'POST', new FormBody({
-            phoneNumber,
-            captchaId: captcha.captchaId,
-            captchaCode: captcha.captchaCode
-        }), false);
+    /** 运营后台忘记密码：发送短信验证码（仅短信验证码，不要求图形验证码）。 */
+    sendAdminSmsCode(phoneNumber) {
+        // 报告 §05#36：手机号是 PII，不得进 URL query（会被访问日志原样记录）。
+        // 改放表单体，后端 @RequestParam 照常绑定。
+        return this.request('/api/v2/auth/sms-code', 'POST', new FormBody({ phoneNumber }), false);
     }
-    /** 运营后台忘记密码：短信验证码 + 图形验证码重置密码。 */
+    /** 运营后台忘记密码：短信验证码重置密码。 */
     resetAdminPassword(payload) {
         return this.request('/api/v2/auth/admin-password-reset', 'POST', payload, false);
     }

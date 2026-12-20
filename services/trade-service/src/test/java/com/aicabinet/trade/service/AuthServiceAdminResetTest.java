@@ -90,7 +90,7 @@ class AuthServiceAdminResetTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.adminResetPassword(new AdminPasswordResetRequest(
-                        "13800000001", "123456", null, null, "Newpass123")));
+                        "13800000001", "123456", "Newpass123")));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         assertTrue(ex.getMessage().contains(ApiMessages.CONSUMER_CANNOT_USE_ADMIN));
@@ -112,7 +112,7 @@ class AuthServiceAdminResetTest {
         when(passwordEncoder.encode("Newpass123")).thenReturn("new-hash");
 
         service.adminResetPassword(new AdminPasswordResetRequest(
-                "13900000001", "123456", null, null, "Newpass123"));
+                "13900000001", "123456", "Newpass123"));
 
         org.junit.jupiter.api.Assertions.assertFalse(operator.isMustChangePassword(),
                 "短信重置的新密码由本人自选，应解除首登强制改密");
@@ -130,7 +130,7 @@ class AuthServiceAdminResetTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.adminResetPassword(new AdminPasswordResetRequest(
-                        "13900000001", "123456", null, null, "Newpass123")));
+                        "13900000001", "123456", "Newpass123")));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         assertTrue(ex.getMessage().contains(ApiMessages.ACCOUNT_DISABLED));
@@ -143,7 +143,7 @@ class AuthServiceAdminResetTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.adminResetPassword(new AdminPasswordResetRequest(
-                        "13800000009", "123456", null, null, "Newpass123")));
+                        "13800000009", "123456", "Newpass123")));
 
         // 防枚举：未注册与密码错误同一文案——忘密码流程里用户没输过密码，这句看着奇怪但是刻意的
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
@@ -156,7 +156,7 @@ class AuthServiceAdminResetTest {
     void adminResetPassword_whenWeakPassword_rejectsBeforeLookingUpUser() {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.adminResetPassword(new AdminPasswordResetRequest(
-                        "13900000001", "123456", null, null, "12345678")));
+                        "13900000001", "123456", "12345678")));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verify(userInfoRepository, never()).findByPhoneNumber(anyString());
@@ -172,7 +172,7 @@ class AuthServiceAdminResetTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.adminResetPassword(new AdminPasswordResetRequest(
-                        "13900000003", "000000", null, null, "Newpass123")));
+                        "13900000003", "000000", "Newpass123")));
 
         // 短信码错只 400，不写登录节流——否则输错几次验证码就能把运营锁在后台外
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
@@ -193,7 +193,7 @@ class AuthServiceAdminResetTest {
         when(passwordEncoder.encode("Newpass123")).thenReturn("new-bcrypt-hash");
 
         service.adminResetPassword(new AdminPasswordResetRequest(
-                "13900000007", "123456", null, null, "Newpass123"));
+                "13900000007", "123456", "Newpass123"));
 
         assertEquals("new-bcrypt-hash", operator.getPasswordHash());
         verify(userInfoRepository).save(operator);

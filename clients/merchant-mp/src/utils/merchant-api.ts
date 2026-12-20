@@ -372,29 +372,22 @@ export function merchantLogin(
   });
 }
 
-/** 忘记密码：发送短信验证码（须先过图形验证码）。手机号/图形码是 PII，走表单体不进 query。 */
-export function sendSmsCode(
-  phoneNumber: string,
-  captcha: { captchaId: string; captchaCode: string }
-) {
+/** 忘记密码：发送短信验证码（仅短信验证码，不要求图形验证码）。手机号是 PII，走表单体不进 query。 */
+export function sendSmsCode(phoneNumber: string) {
   return request<void>(
     AuthEndpoints.smsCode,
     'POST',
     new FormUrlEncoded({
-      phoneNumber,
-      captchaId: captcha.captchaId,
-      captchaCode: captcha.captchaCode
+      phoneNumber
     }),
     false
   );
 }
 
-/** 忘记密码：短信验证码 + 图形验证码重置密码（后端 adminResetPassword，覆盖商户号）。 */
+/** 忘记密码：短信验证码重置密码（后端 adminResetPassword，覆盖商户号）。 */
 export function resetMerchantPassword(payload: {
   phoneNumber: string;
   smsCode: string;
-  captchaId: string;
-  captchaCode: string;
   newPassword: string;
 }) {
   return request<void>(AuthEndpoints.passwordReset, 'POST', payload, false);

@@ -48,6 +48,19 @@
   --layout-muted: #64748b;
   --layout-hover: rgba(15, 23, 42, 0.04);
   --layout-card: #ffffff;
+  /* 登录/忘记密码深色弹窗令牌（与登录卡同色系） */
+  --login-dialog-bg: rgba(8, 24, 30, 0.94);
+  --login-dialog-border: rgba(148, 210, 198, 0.22);
+  --login-dialog-shadow: rgba(2, 10, 14, 0.5);
+  --login-dialog-title: #ecfeff;
+  --login-dialog-text: rgba(204, 251, 241, 0.88);
+  --login-dialog-muted: rgba(204, 251, 241, 0.72);
+  --login-dialog-input-bg: rgba(8, 24, 30, 0.42);
+  --login-dialog-input-border: rgba(148, 210, 198, 0.26);
+  --login-dialog-input-border-strong: rgba(148, 210, 198, 0.3);
+  --login-dialog-input-text: #f0fdfa;
+  --login-dialog-placeholder: rgba(148, 210, 198, 0.55);
+  --login-dialog-tip: rgba(207, 250, 254, 0.72);
   /* 表头中性灰（勿用偏蓝 slate） */
   --el-table-header-bg-color: #f5f5f5;
   --el-fill-color-light: #f5f5f5;

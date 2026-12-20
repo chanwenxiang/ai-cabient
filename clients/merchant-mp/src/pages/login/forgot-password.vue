@@ -3,7 +3,7 @@
     <view class="fp-content">
       <view class="form-card">
         <text class="title">重置登录密码</text>
-        <text class="subtitle">短信验证码 + 图形验证码通过后即可重置；重置后请用新密码登录。</text>
+        <text class="subtitle">短信验证码通过后即可重置；重置后请用新密码登录。</text>
 
         <view class="field">
           <text class="field-label">手机号</text>
@@ -17,36 +17,6 @@
             placeholder-class="ph"
             data-testid="fp-phone"
           />
-        </view>
-        <view class="field">
-          <text class="field-label">图形验证码</text>
-          <view class="row">
-            <input
-              v-model="captchaCode"
-              class="input"
-              aria-label="图形验证码"
-              placeholder="图形验证码"
-              placeholder-class="ph"
-              :style="{ flex: '1' }"
-              data-testid="fp-captcha"
-            />
-            <image
-              v-if="captchaImage"
-              :src="captchaImage"
-              mode="aspectFit"
-              aria-label="点击刷新图形验证码"
-              :style="{ width: '120px', height: '40px' }"
-              @click="loadCaptcha"
-            />
-            <app-button
-              v-else
-              variant="text"
-              :block="false"
-              :loading="captchaLoading"
-              :label="captchaLoading ? '加载中…' : '点击获取'"
-              @click="loadCaptcha"
-            />
-          </view>
         </view>
         <view class="field">
           <text class="field-label">短信验证码</text>
@@ -118,13 +88,9 @@
 
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue';
-import { fetchCaptcha, sendSmsCode, resetMerchantPassword } from '@/utils/merchant-api';
+import { sendSmsCode, resetMerchantPassword } from '@/utils/merchant-api';
 
 const phone = ref('');
-const captchaId = ref('');
-const captchaImage = ref('');
-const captchaCode = ref('');
-const captchaLoading = ref(false);
 const smsCode = ref('');
 const newPassword = ref('');
 const confirmPassword = ref('');
@@ -142,22 +108,6 @@ function clearTimer() {
 }
 onUnmounted(clearTimer);
 
-async function loadCaptcha() {
-  captchaLoading.value = true;
-  try {
-    const data = await fetchCaptcha();
-    captchaId.value = data.captchaId || '';
-    captchaImage.value = data.imageBase64 || '';
-    captchaCode.value = '';
-  } catch {
-    captchaId.value = '';
-    captchaImage.value = '';
-  } finally {
-    captchaLoading.value = false;
-  }
-}
-void loadCaptcha();
-
 function startCountdown() {
   clearTimer();
   countdown.value = 60;
@@ -174,24 +124,14 @@ async function onSendSms() {
     err.value = '请输入正确的11位手机号';
     return;
   }
-  if (!captchaCode.value.trim()) {
-    err.value = '请先输入图形验证码';
-    return;
-  }
   sending.value = true;
   try {
-    await sendSmsCode(target, {
-      captchaId: captchaId.value,
-      captchaCode: captchaCode.value.trim()
-    });
+    await sendSmsCode(target);
     uni.showToast({ title: '短信验证码已发送', icon: 'none' });
     smsCode.value = '';
-    // 图形验证码一次一用：发短信已消耗，换一张供提交重置使用
-    await loadCaptcha();
     startCountdown();
   } catch (e) {
     err.value = e instanceof Error ? e.message : '验证码发送失败';
-    await loadCaptcha();
   } finally {
     sending.value = false;
   }
@@ -209,10 +149,6 @@ async function onSubmit() {
     err.value = '请输入短信验证码';
     return;
   }
-  if (!captchaCode.value.trim()) {
-    err.value = '请输入图形验证码';
-    return;
-  }
   if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(newPassword.value)) {
     err.value = '新密码须6-64位且同时包含字母和数字';
     return;
@@ -226,15 +162,12 @@ async function onSubmit() {
     await resetMerchantPassword({
       phoneNumber: target,
       smsCode: smsCode.value.trim(),
-      captchaId: captchaId.value,
-      captchaCode: captchaCode.value.trim(),
       newPassword: newPassword.value
     });
     uni.showToast({ title: '密码已重置，请登录', icon: 'none' });
     setTimeout(() => uni.navigateBack(), 800);
   } catch (e) {
     err.value = e instanceof Error ? e.message : '重置密码失败';
-    await loadCaptcha();
   } finally {
     submitting.value = false;
   }

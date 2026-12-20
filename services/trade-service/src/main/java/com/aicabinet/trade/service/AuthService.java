@@ -132,6 +132,20 @@ public class AuthService {
         smsCodeService.sendCode(phone);
     }
 
+    /**
+     * 运营/商户忘记密码发送短信验证码：只认 OPERATOR 账号、不再要求图形验证码
+     * （短信验证码本身已有 60s 冷却 + 小时上限 + 校验失败作废兜底）。
+     */
+    public void sendOperatorResetSmsCode(String phoneNumber) {
+        String phone = normalizePhone(phoneNumber);
+        if (!phone.matches(V_1_D_10)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
+        }
+        UserInfo user = requireExistingUser(phone);
+        requireOperator(user);
+        smsCodeService.sendCode(phone);
+    }
+
     @Transactional
     public LoginResponse login(LoginRequest request) {
         String phone = normalizePhone(request.phoneNumber());
@@ -215,7 +229,7 @@ public class AuthService {
         return tokenFor(user);
     }
 
-    /** 运营后台忘记密码：短信验证码 + 图形验证码校验后重置。 */
+    /** 运营/商户忘记密码：短信验证码校验后重置（不要求图形验证码）。 */
     @Transactional
     public void adminResetPassword(AdminPasswordResetRequest request) {
         String phone = normalizePhone(request.phoneNumber());

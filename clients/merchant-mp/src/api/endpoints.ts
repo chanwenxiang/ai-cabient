@@ -25,9 +25,9 @@ export const AuthEndpoints = {
   merchantPasswordLogin: `${API_PREFIX}/auth/merchant-password-login`,
   /** L2-2：图形验证码（连续登录失败后强制校验） */
   captcha: `${API_PREFIX}/auth/captcha`,
-  /** 忘记密码：发送短信验证码（须先过图形验证码）。商户号是 operator 类型，复用运营自助重置链路。 */
+  /** 忘记密码：发送短信验证码（仅短信验证码，不要求图形验证码）。商户号是 operator 类型，复用运营自助重置链路。 */
   smsCode: `${API_PREFIX}/auth/sms-code`,
-  /** 忘记密码：短信验证码 + 图形验证码重置密码（后端 adminResetPassword，requireOperator 覆盖商户号）。 */
+  /** 忘记密码：短信验证码重置密码（后端 adminResetPassword，requireOperator 覆盖商户号）。 */
   passwordReset: `${API_PREFIX}/auth/admin-password-reset`,
   /** R15-K3：登出服务端吊销（补货员共用手机场景，登出后 JWT 不得继续有效） */
   logout: `${API_PREFIX}/auth/logout`
