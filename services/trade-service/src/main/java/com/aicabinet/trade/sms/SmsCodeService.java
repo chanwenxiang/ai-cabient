@@ -151,7 +151,9 @@ public class SmsCodeService {
                 .set("1", SEND_COOLDOWN);
         RAtomicLong hourly = redisson.getAtomicLong(SEND_HOUR_KEY + phone);
         long n = hourly.incrementAndGet();
-        if (n == 1) {
+        // n==1 与 expire 之间崩溃/断连会留下无 TTL 的永久计数键：每次发现无 TTL 都补挂，
+        // 既保留固定窗口口径，又让孤儿键在下次访问时自愈（O4）。
+        if (n == 1 || hourly.remainTimeToLive() < 0) {
             hourly.expire(SEND_HOUR_WINDOW);
         }
     }
@@ -159,7 +161,7 @@ public class SmsCodeService {
     private long recordVerifyFailure(String phone) {
         RAtomicLong counter = redisson.getAtomicLong(VERIFY_FAIL_KEY + phone);
         long attempts = counter.incrementAndGet();
-        if (attempts == 1) {
+        if (attempts == 1 || counter.remainTimeToLive() < 0) {
             counter.expire(VERIFY_FAIL_TTL);
         }
         return attempts;

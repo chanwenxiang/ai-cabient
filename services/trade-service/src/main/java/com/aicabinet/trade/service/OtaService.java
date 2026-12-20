@@ -221,6 +221,11 @@ public class OtaService {
                                                    String status, int progressPercent, String errorMessage) {
         Instant now = Instant.now();
         OtaDeviceReport existing = reportRepository.selectById(deviceId);
+        if (existing != null && shouldIgnoreStaleAfterSuccess(existing, status, targetVersion)) {
+            log.info("ota progress ignored after terminal SUCCESS device={} incomingStatus={} incomingTarget={} keptTarget={}",
+                    deviceId, status, targetVersion, existing.getTargetVersion());
+            return toProgressDto(existing);
+        }
         if (existing == null) {
             OtaDeviceReport row = new OtaDeviceReport();
             row.setDeviceId(deviceId);
@@ -250,6 +255,24 @@ public class OtaService {
         log.info("ota progress reported device={} status={} target={} pct={}",
                 deviceId, status, targetVersion, progressPercent);
         return toProgressDto(existing);
+    }
+
+    /**
+     * O5：SUCCESS 是「本次升级目标」的终态。成功后迟到/重传的同目标（或无目标）非 SUCCESS 进度直接忽略，
+     * 避免运营台状态回退误判失败；仅当设备携带严格更新的 targetVersion 时才视作下一轮升级允许推进。
+     * SUCCESS 报文若目标版本低于当前已成功目标，也忽略——防止延迟重传把 app_version 回退。
+     */
+    private boolean shouldIgnoreStaleAfterSuccess(OtaDeviceReport existing, String status, String targetVersion) {
+        if (!PROGRESS_SUCCESS.equals(existing.getUpgradeStatus())) {
+            return false;
+        }
+        String prevTarget = trimToNull(existing.getTargetVersion());
+        if (PROGRESS_SUCCESS.equals(status)) {
+            return prevTarget != null && targetVersion != null
+                    && compareVersion(targetVersion, prevTarget) < 0;
+        }
+        return !(prevTarget != null && targetVersion != null
+                && compareVersion(targetVersion, prevTarget) > 0);
     }
 
     /**

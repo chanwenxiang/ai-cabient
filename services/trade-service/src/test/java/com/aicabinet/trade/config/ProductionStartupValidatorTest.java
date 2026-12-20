@@ -83,7 +83,8 @@ class ProductionStartupValidatorTest {
         when(minio.secretKey()).thenReturn("prod-minio-secret-32bytes-at-least");
         SmsProperties aliyunOnly = new SmsProperties(
                 null, 300, null,
-                "aliyun", "LTAI-ak", "aliyun-sk-at-least-16ch", "深圳前海易购科创智能设备", "SMS_512651638", "cn-hangzhou");
+                "aliyun", "LTAI-ak", "aliyun-sk-at-least-16ch", "深圳前海易购科创智能设备", "SMS_512651638", "cn-hangzhou",
+                null, null);
         ProductionStartupValidator v = buildValidatorWithMinioCorsCidrSms(
                 environment, minio, List.of("https://ops.example.com"), true, aliyunOnly);
         when(environment.getProperty("spring.datasource.password", "")).thenReturn("prod-db-password-not-default");
@@ -99,7 +100,7 @@ class ProductionStartupValidatorTest {
         when(minio.accessKey()).thenReturn("prod-minio-user");
         when(minio.secretKey()).thenReturn("prod-minio-secret-32bytes-at-least");
         SmsProperties none = new SmsProperties(
-                null, 300, null, "webhook", null, null, null, null, null);
+                null, 300, null, "webhook", null, null, null, null, null, null, null);
         ProductionStartupValidator v = buildValidatorWithMinioCorsCidrSms(
                 environment, minio, List.of("https://ops.example.com"), true, none);
         when(environment.getProperty("spring.datasource.password", "")).thenReturn("prod-db-password-not-default");
@@ -219,7 +220,7 @@ class ProductionStartupValidatorTest {
             boolean hasCidr) {
         return buildValidatorWithMinioCorsCidrSms(environment, minioProperties, corsOrigins, hasCidr,
                 new SmsProperties("482913", 300, "https://sms.example.com/send",
-                        "webhook", null, null, null, null, null));
+                        "webhook", null, null, null, null, null, null, null));
     }
 
     /** 2026-10-20 短信双轨：SmsProperties 可注入 aliyun-only / 双缺形态。 */
@@ -304,7 +305,7 @@ class ProductionStartupValidatorTest {
         when(authProperties.cookieSecure()).thenReturn(cookieSecure);
         when(authProperties.sms()).thenReturn(new SmsProperties(
                 smsCode, 300, "https://sms.example.com/send",
-                "webhook", null, null, null, null, null));
+                "webhook", null, null, null, null, null, null, null));
 
         WeChatPayProperties weChatPayProperties = mock(WeChatPayProperties.class);
         when(weChatPayProperties.isConfigured()).thenReturn(true);
@@ -384,7 +385,7 @@ class ProductionStartupValidatorTest {
         when(authProperties.cookieSecure()).thenReturn(true);
         when(authProperties.sms()).thenReturn(new SmsProperties(
                 "482913", 300, "https://sms.example.com/send",
-                "webhook", null, null, null, null, null));
+                "webhook", null, null, null, null, null, null, null));
 
         ReconciliationProperties reconciliationProperties = mock(ReconciliationProperties.class);
         lastReconciliationProperties = reconciliationProperties;

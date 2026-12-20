@@ -774,10 +774,11 @@ public class ApprovalWorkflowService {
         } else if ("USER".equals(type)) {
             try {
                 long userId = Long.parseLong(value);
-                // A5：注解/XML SQL 不受 @TableLogic 管，指定用户审批人同样要校验未软删且 ACTIVE，
-                // 否则被软删的运营仍会被解析成处理人（待办无人可办、节点永久卡死）。
+                // A5：注解/XML SQL 不受 @TableLogic 管，指定用户审批人同样要校验未软删且 ACTIVE；
+                // 同时与 PERM/ROLE/DEPT 三查的运营号段一致，消费者 ID 不得成为审批处理人。
                 var user = userInfoRepository.selectById(userId);
-                if (user != null && "ACTIVE".equals(user.getStatus())) {
+                if (user != null && "ACTIVE".equals(user.getStatus())
+                        && userId >= com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START) {
                     ids.add(userId);
                 }
             } catch (NumberFormatException ignored) {

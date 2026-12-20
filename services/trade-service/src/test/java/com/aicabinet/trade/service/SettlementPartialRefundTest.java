@@ -377,6 +377,16 @@ class SettlementPartialRefundTest {
         assertEquals(1, SettlementOrderSupport.scaleDiscountForPartialRefund(1, 2, 1), "0.5 分 HALF_UP=1");
     }
 
+    /** A4 定点防回归：同一入参下整数 FLOOR 与旧 Math.round((double)…) 相差恰好 1 分。 */
+    @Test
+    void proportionalCouponDiscount_floorVsLegacyRound_oneCentDifference() {
+        int actual = CouponService.proportionalCouponDiscount(1, 2, 1);
+        int legacy = (int) Math.round((double) 1 * 1 / 2);
+        assertEquals(0, actual, "FLOOR: 1×1/2=0.5 取整为 0");
+        assertEquals(1, legacy, "旧 ROUND: 0.5 四舍五入为 1");
+        assertEquals(1, legacy - actual, "新旧口径在同入参下相差 1 分（防止回退到 double+ROUND）");
+    }
+
     private static CabinetOrderLine line(String sku, String name, int qty, int unit, String batch) {
         CabinetOrderLine l = new CabinetOrderLine();
         l.setSkuId(sku);

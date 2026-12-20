@@ -8,10 +8,21 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.util.Set;
+
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
     private static final String BEARER = "Bearer ";
 
+    /**
+     * 首登强制改密态（JWT {@code mc} claim）下仍放行的端点：仅自助改密本身。
+     * 登录/登出/刷新/验证码/忘记密码都在 {@code /api/v2/auth/**}，整体不在本拦截器范围（见 WebConfig
+     * AUTH_EXCLUDE_PATTERNS），天然可用，无需在此登记。
+     */
+    private static final Set<String> MUST_CHANGE_ALLOWED_PATHS = Set.of(
+            "/api/v2/ops/admin/rbac/me/password",
+            "/api/v2/merchant/password-change"
+    );
 
     public static final String ATTR_USER_ID = "userId";
     public static final String ATTR_ACCOUNT_TYPE = "accountType";
@@ -44,14 +55,20 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (viaCookie && isStateChanging(request.getMethod()) && !isXhr(request)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CSRF_HEADER_REQUIRED);
         }
+        JwtService.SessionPrincipal principal;
         try {
-            JwtService.SessionPrincipal principal = jwtService.validateAndGetPrincipal(auth.substring(7));
-            request.setAttribute(ATTR_USER_ID, principal.userId());
-            request.setAttribute(ATTR_ACCOUNT_TYPE, principal.accountType());
-            return true;
+            principal = jwtService.validateAndGetPrincipal(auth.substring(7));
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, ApiMessages.INVALID_TOKEN);
         }
+        // 首登强制改密：未改密前拒绝一切业务端点（仅放行改密本身），防止绕过前端直接调用。
+        // 置于 try/catch 之外——否则这条 403 会被验签失败的 catch 吞成 401。
+        if (principal.mustChangePassword() && !MUST_CHANGE_ALLOWED_PATHS.contains(request.getRequestURI())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PASSWORD_CHANGE_REQUIRED);
+        }
+        request.setAttribute(ATTR_USER_ID, principal.userId());
+        request.setAttribute(ATTR_ACCOUNT_TYPE, principal.accountType());
+        return true;
     }
 
     private static boolean isStateChanging(String method) {

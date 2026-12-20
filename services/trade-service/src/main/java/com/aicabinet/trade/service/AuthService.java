@@ -182,7 +182,7 @@ public class AuthService {
         if (user.isTotpEnabled()) {
             String challenge = jwtService.createTwoFactorChallengeToken(user.getUserId());
             return new LoginResponse(challenge, user.getUserId(), 300L,
-                    serverBootMarker.epochMillis(), authProperties.cookieEnabled(), true);
+                    serverBootMarker.epochMillis(), authProperties.cookieEnabled(), true, false);
         }
         return response;
     }
@@ -201,7 +201,7 @@ public class AuthService {
         if (user.isTotpEnabled()) {
             String challenge = jwtService.createTwoFactorChallengeToken(user.getUserId());
             return new LoginResponse(challenge, user.getUserId(), 300L,
-                    serverBootMarker.epochMillis(), authProperties.cookieEnabled(), true);
+                    serverBootMarker.epochMillis(), authProperties.cookieEnabled(), true, false);
         }
         return tokenFor(user);
     }
@@ -237,6 +237,8 @@ public class AuthService {
             // P1-10：先 bump 会话纪元（该用户全部旧 token 立即失效），再落新密码
             bumpUserEpochQuietly(user.getUserId());
             locked.setPasswordHash(passwordEncoder.encode(newPassword));
+            // 短信重置的密码由用户本人自选，视为已完成首登改密，避免登录后再次被强制改密
+            locked.setMustChangePassword(false);
             userInfoRepository.save(locked);
             auditPhoneVerify(locked.getUserId(), phone, "SMS_RESET");
             return null;
@@ -266,6 +268,8 @@ public class AuthService {
             // P1-10：同上 —— 改密是「账号可能已被接管」的应急动作
             bumpUserEpochQuietly(userId);
             locked.setPasswordHash(passwordEncoder.encode(newPassword));
+            // 首登强制改密：改密成功即解除待改密态（bump epoch 已作废带 mc 的旧 token）
+            locked.setMustChangePassword(false);
             userInfoRepository.save(locked);
             auditPhoneVerify(userId, locked.getPhoneNumber(), "PASSWORD_CHANGE");
             return null;
@@ -522,10 +526,11 @@ public class AuthService {
     private LoginResponse tokenFor(UserInfo user, java.time.Instant sessionStart) {
         // AU-149：同意留痕走旁路（失败不阻断登录），DB 层 (user_id, type, version) 幂等
         userConsentLogService.recordPrivacyConsent(user.getUserId());
+        boolean mustChange = user.isMustChangePassword();
         String token = jwtService.createToken(user.getUserId(),
-                OperatorAuth.resolveAccountType(user), sessionStart);
+                OperatorAuth.resolveAccountType(user), sessionStart, mustChange);
         return new LoginResponse(token, user.getUserId(), jwtService.getExpirationSeconds(),
-                serverBootMarker.epochMillis(), authProperties.cookieEnabled(), false);
+                serverBootMarker.epochMillis(), authProperties.cookieEnabled(), false, mustChange);
     }
 
     private void auditPhoneVerify(Long userId, String phone, String channel) {

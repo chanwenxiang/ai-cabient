@@ -12839,6 +12839,16 @@ export interface components {
             primaryDeptId?: number;
             phoneSmsCode?: string;
         };
+        ApiResponseCreateOperatorResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CreateOperatorResult"];
+        };
+        CreateOperatorResult: {
+            operator?: components["schemas"]["OpsOperatorDto"];
+            tempPassword?: string;
+        };
         ApiResponseOpsOperatorDto: {
             /** Format: int32 */
             code?: number;
@@ -15326,7 +15336,7 @@ export interface components {
         CreateOpsOperatorRequest: {
             phoneNumber: string;
             name: string;
-            password: string;
+            password?: string;
             status?: string;
             roleIds?: number[];
             deptIds?: number[];
@@ -17010,6 +17020,7 @@ export interface components {
             serverBootEpoch?: number;
             cookieEnabled?: boolean;
             twoFactorRequired?: boolean;
+            mustChangePassword?: boolean;
         };
         PasswordLoginRequest: {
             phoneNumber: string;
@@ -27839,7 +27850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsOperatorDto"];
+                    "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
                 };
             };
         };

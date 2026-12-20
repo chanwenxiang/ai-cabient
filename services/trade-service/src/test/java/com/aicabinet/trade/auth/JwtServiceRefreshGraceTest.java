@@ -247,4 +247,17 @@ class JwtServiceRefreshGraceTest {
 
         assertEquals(13800138001L, principal.userId());
     }
+
+    /** 首登强制改密 claim：createToken(...,true) 编入 mc，validate 解出 mustChangePassword=true；false 时不带。 */
+    @Test
+    void createToken_mustChangeClaim_roundTrips() {
+        org.mockito.Mockito.when(sessionRevocationService.currentUserEpoch(100000001L))
+                .thenReturn(0L, 0L, 0L, 0L);
+
+        String mcToken = jwtService.createToken(100000001L, "OPERATOR", null, true);
+        assertTrue(jwtService.validateAndGetPrincipal(mcToken).mustChangePassword());
+
+        String cleanToken = jwtService.createToken(100000001L, "OPERATOR", null, false);
+        assertEquals(false, jwtService.validateAndGetPrincipal(cleanToken).mustChangePassword());
+    }
 }

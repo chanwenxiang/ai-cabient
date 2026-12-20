@@ -38,6 +38,12 @@ public class JwtService {
      * 不等即拒 —— 改密/重置/封禁/注销会 bump 它，从而一次性作废该用户全部既有 token。
      */
     static final String USER_EPOCH_CLAIM = "ue";
+    /**
+     * 首登强制改密：true 表示该会话仍持有系统下发的临时密码，{@link AuthInterceptor} 在改密前
+     * 仅放行白名单端点。改密会清 DB 标记并 bump epoch，旧 mc token 自然作废；refresh 经 tokenFor
+     * 从 DB 重载用户，标记已清 ⇒ 新 token 不再带 mc。
+     */
+    static final String MC_CLAIM = "mc";
     static final String SCOPE_SESSION = "session";
     static final String SCOPE_TWO_FACTOR_CHALLENGE = "2FA_CHALLENGE";
     private static final long TWO_FACTOR_CHALLENGE_SECONDS = 300;
@@ -81,6 +87,14 @@ public class JwtService {
      * @param sessionStart 会话起点；{@code null} = 本次是全新登录
      */
     public String createToken(Long userId, String accountType, Instant sessionStart) {
+        return createToken(userId, accountType, sessionStart, false);
+    }
+
+    /**
+     * @param mustChangePassword 首登强制改密标记；为 true 时写入 {@link #MC_CLAIM}，
+     *                           由 {@link AuthInterceptor} 在改密前收紧可访问端点。
+     */
+    public String createToken(Long userId, String accountType, Instant sessionStart, boolean mustChangePassword) {
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .id(UUID.randomUUID().toString().replace("-", ""))
@@ -95,6 +109,9 @@ public class JwtService {
         String act = normalizeAccountType(accountType, userId);
         if (act != null) {
             builder.claim(ACCOUNT_TYPE_CLAIM, act);
+        }
+        if (mustChangePassword) {
+            builder.claim(MC_CLAIM, true);
         }
         return builder.compact();
     }
@@ -209,8 +226,9 @@ public class JwtService {
                     : CabinetConstants.ACCOUNT_TYPE_CONSUMER;
         }
         Instant exp = claims.getExpiration() == null ? null : claims.getExpiration().toInstant();
+        boolean mustChange = Boolean.TRUE.equals(claims.get(MC_CLAIM, Boolean.class));
         return new SessionPrincipal(userId, act.trim().toUpperCase(), claims.getId(), exp,
-                sessionStartOf(claims));
+                sessionStartOf(claims), mustChange);
     }
 
     /** 吊销会话 token（登出 / refresh 轮换）；无效签名忽略。grace 感知：过期但在宽限内的 token 也入黑名单，防宽限窗口重放。 */
@@ -297,7 +315,8 @@ public class JwtService {
     }
 
     public record SessionPrincipal(long userId, String accountType, String jti, Instant expiresAt,
-                                   /** P1-9：会话起点；refresh 必须继承它，否则绝对上限失效。 */ Instant sessionStart) {}
+                                   /** P1-9：会话起点；refresh 必须继承它，否则绝对上限失效。 */ Instant sessionStart,
+                                   /** 首登强制改密：true 时 AuthInterceptor 仅放行改密端点（登录/登出等在 /auth/** 免登录区）。 */ boolean mustChangePassword) {}
 
     public static class InvalidSessionTokenException extends RuntimeException {
         /** 会话被拒的成因（CB-070：让端点能各说各话，而不是压成一句「登录已失效」）。 */

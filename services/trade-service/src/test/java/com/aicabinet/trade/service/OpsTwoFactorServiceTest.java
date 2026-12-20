@@ -166,7 +166,7 @@ class OpsTwoFactorServiceTest {
         when(jwtService.validateChallengeToken("CHAL")).thenReturn(OPERATOR_ID);
         when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
         when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
-        LoginResponse expected = new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false);
+        LoginResponse expected = new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false, false);
         when(authService.finalizeTwoFactorLogin(OPERATOR_ID)).thenReturn(expected);
 
         LoginResponse out = service.verifyChallenge("CHAL", "123456");
@@ -216,7 +216,7 @@ class OpsTwoFactorServiceTest {
         when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
         when(totpService.verifyAndConsume(eq(SECRET), eq("654321"), any())).thenReturn(true);
         when(authService.finalizeTwoFactorLogin(OPERATOR_ID))
-                .thenReturn(new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false));
+                .thenReturn(new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false, false));
 
         service.verifyChallenge("CHAL", "654321");
 
@@ -235,7 +235,7 @@ class OpsTwoFactorServiceTest {
         row.setUsed(false);
         when(recoveryRepository.findByUserId(OPERATOR_ID)).thenReturn(List.of(row));
         when(authService.finalizeTwoFactorLogin(OPERATOR_ID)).thenReturn(
-                new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false));
+                new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false, false));
 
         LoginResponse out = service.verifyRecovery("CHAL", code);
 

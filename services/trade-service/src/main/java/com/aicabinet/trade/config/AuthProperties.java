@@ -59,7 +59,11 @@ public record AuthProperties(
             String aliyunAccessKeySecret,
             String aliyunSignName,
             String aliyunTemplateCode,
-            String aliyunRegionId
+            String aliyunRegionId,
+            /** 建号/超管重置后是否用阿里云短信下发初始密码；默认关（模板批下来再开）。 */
+            Boolean provisionEnabled,
+            /** 初始密码通知模板 CODE（阿里云），如 SMS_512881871。 */
+            String provisionTemplateCode
     ) {
         public SmsProperties {
             if (provider == null || provider.isBlank()) {
@@ -77,6 +81,13 @@ public record AuthProperties(
                     && aliyunAccessKeySecret != null && !aliyunAccessKeySecret.isBlank()
                     && aliyunSignName != null && !aliyunSignName.isBlank()
                     && aliyunTemplateCode != null && !aliyunTemplateCode.isBlank();
+        }
+
+        /** 初始密码短信是否可用：开关开 + 通知模板码非空 + 阿里云四件套齐。 */
+        public boolean provisionReady() {
+            return Boolean.TRUE.equals(provisionEnabled)
+                    && provisionTemplateCode != null && !provisionTemplateCode.isBlank()
+                    && hasAliyun();
         }
     }
 }

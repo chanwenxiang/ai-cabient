@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.WriteOffDto;
+import com.aicabinet.trade.support.ScheduleZones;
 import com.aicabinet.trade.domain.InventoryWriteOff;
 import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -56,8 +57,8 @@ public class WriteOffClaimLedgerService {
                 .isNotNull(InventoryWriteOff::getClaimAmountCents)
                 .gt(InventoryWriteOff::getClaimAmountCents, 0L)
                 .eq(party != null && !party.isBlank(), InventoryWriteOff::getResponsibleParty, party)
-                .ge(from != null, InventoryWriteOff::getCreatedAt, from == null ? null : from.atStartOfDay(java.time.ZoneOffset.UTC).toInstant())
-                .le(to != null, InventoryWriteOff::getCreatedAt, to == null ? null : to.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant())
+                .ge(from != null, InventoryWriteOff::getCreatedAt, from == null ? null : from.atStartOfDay(ScheduleZones.ZONE).toInstant())
+                .le(to != null, InventoryWriteOff::getCreatedAt, to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
                 .orderByDesc(InventoryWriteOff::getCreatedAt);
         Page<InventoryWriteOff> p = writeOffMapper.selectPage(new Page<>(page, size), q);
         List<WriteOffDto> rows = p.getRecords().stream().map(this::toDto).toList();
@@ -83,8 +84,8 @@ public class WriteOffClaimLedgerService {
                 .isNotNull("responsible_party")
                 .isNotNull("claim_amount_cents")
                 .gt("claim_amount_cents", 0L)
-                .ge(from != null, "created_at", from == null ? null : from.atStartOfDay(java.time.ZoneOffset.UTC).toInstant())
-                .le(to != null, "created_at", to == null ? null : to.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant())
+                .ge(from != null, "created_at", from == null ? null : from.atStartOfDay(ScheduleZones.ZONE).toInstant())
+                .le(to != null, "created_at", to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
                 .groupBy("responsible_party")
                 .orderByAsc("responsible_party"));
     }

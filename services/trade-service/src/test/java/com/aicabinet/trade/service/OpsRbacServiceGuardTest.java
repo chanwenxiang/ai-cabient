@@ -167,6 +167,8 @@ class OpsRbacServiceGuardTest {
     void resetOperatorPassword_rejectsAdminTarget() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
         when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        // 新逻辑：手动重置仅超管可发起；ACTOR 须为超管才能走到「目标为超管」的 C16 守卫
+        when(userRoleRepository.findByIdUserId(ACTOR)).thenReturn(List.of(new OpsUserRole(ACTOR, 1L)));
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of(new OpsUserRole(TARGET, 1L)));
         when(roleRepository.findById(1L)).thenReturn(Optional.of(role(1L, "admin")));
 

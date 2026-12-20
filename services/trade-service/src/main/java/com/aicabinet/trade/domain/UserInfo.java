@@ -49,6 +49,9 @@ public class UserInfo {
 
     private String passwordHash;
 
+    /** 首次登录强制改密：true=当前为系统下发的临时密码，登录后须先改密方可使用业务接口（V585）。 */
+    private boolean mustChangePassword;
+
     /** ACTIVE(正常) / INACTIVE(运营封禁) / DELETED(AU-149 账号注销匿名化，AccountService 写入、登录闸门拒绝)；
      *  值域钉在 DB CHECK chk_user_info_status（V474）与字典族 user_account_status。 */
     private String status = "ACTIVE";

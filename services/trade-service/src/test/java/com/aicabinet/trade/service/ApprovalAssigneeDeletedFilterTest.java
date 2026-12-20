@@ -133,6 +133,18 @@ class ApprovalAssigneeDeletedFilterTest {
     }
 
     @Test
+    void userAssignee_consumerId_dropped_failClosedForMoneyFlow() {
+        long consumerId = 100L;
+        when(userInfoMapper.selectById(consumerId)).thenReturn(user(consumerId, "ACTIVE"));
+        stubUserNodeFlow(String.valueOf(consumerId));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.start("MERCHANT_WITHDRAW", "77", 11L, "商户提现申请"));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(taskRepository, never()).save(any(ApprovalTask.class));
+    }
+
+    @Test
     void permRoleDeptSql_explicitlyFilterSoftDeletedUsers() throws Exception {
         String xml = Files.readString(Path.of("src/main/resources/mapper/OpsPermissionMapper.xml"),
                 StandardCharsets.UTF_8);

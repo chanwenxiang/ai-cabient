@@ -150,7 +150,7 @@ public class DevicePresenceService {
         Instant cutoff = Instant.now().minus(offlineAfterMinutes, ChronoUnit.MINUTES);
         var stale = deviceRepository.findByOnlineStatusAndUpdatedAtBefore(CabinetConstants.DEVICE_ONLINE, cutoff);
         stale.forEach(d -> runWithPresenceLock(d.getDeviceId(), () -> {
-            markDeviceOffline(d.getDeviceId(), offlineAfterMinutes);
+            markDeviceOffline(d.getDeviceId(), offlineAfterMinutes, cutoff);
             return null;
         }));
         int reported = reportPersistentOfflineDevices(offlineAfterMinutes);
@@ -243,9 +243,14 @@ public class DevicePresenceService {
         return configured;
     }
 
-    private void markDeviceOffline(String deviceId, long offlineAfterMinutes) {
+    private void markDeviceOffline(String deviceId, long offlineAfterMinutes, Instant cutoff) {
         DeviceInfo d = deviceRepository.findByIdForUpdate(deviceId).orElse(null);
         if (d == null || !CabinetConstants.DEVICE_ONLINE.equalsIgnoreCase(d.getOnlineStatus())) {
+            return;
+        }
+        // A10：候选扫描到拿锁之间可能已收到新心跳（同锁 bump updated_at 且保持 ONLINE），
+        // 锁内按同一 cutoff 重校验，避免把刚恢复的设备误标 OFFLINE 并触发 CRITICAL 告警。
+        if (d.getUpdatedAt() != null && !d.getUpdatedAt().isBefore(cutoff)) {
             return;
         }
         d.setOnlineStatus("OFFLINE");
@@ -312,6 +317,11 @@ public class DevicePresenceService {
             Boolean applied = runWithDeviceSalesLock(candidate.getDeviceId(), () -> {
                 DeviceInfo d = deviceRepository.findByIdForUpdate(candidate.getDeviceId()).orElse(null);
                 if (d == null || d.salesLockedEnabled()) {
+                    return false;
+                }
+                // 与 markDeviceOffline 同族 TOCTOU：候选到拿锁之间若已恢复在线或刚有心跳，不得误锁机
+                if (!"OFFLINE".equalsIgnoreCase(d.getOnlineStatus())
+                        || d.getUpdatedAt() == null || !d.getUpdatedAt().isBefore(lockCutoff)) {
                     return false;
                 }
                 // MA-534：只跳过「从未有过任何在线证据」的设备（V263 初衷：防刚注册未联调的

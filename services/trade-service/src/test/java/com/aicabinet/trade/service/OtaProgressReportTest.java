@@ -238,6 +238,83 @@ class OtaProgressReportTest {
         verifyNoInteractions(deviceRepository);
     }
 
+    // ── O5：SUCCESS 终态守卫，迟到/重传进度不回退 ─────────────────────────────
+
+    @Test
+    void reportProgress_afterSuccess_staleDownloading_keepsSuccess() {
+        switchOn();
+        lockFree();
+        OtaDeviceReport existing = new OtaDeviceReport();
+        existing.setDeviceId(DEV);
+        existing.setUpgradeStatus("SUCCESS");
+        existing.setTargetVersion("9.9.9");
+        existing.setProgressPercent(100);
+        when(reportRepository.selectById(DEV)).thenReturn(existing);
+
+        OtaUpgradeProgressDto dto = service.reportProgress(DEV, "9.9.9", "DOWNLOADING", 40, null)
+                .orElseThrow();
+
+        assertEquals("SUCCESS", dto.upgradeStatus());
+        assertEquals(100, dto.progressPercent());
+        verify(reportRepository, never()).updateProgress(any(), any(), any(), anyInt(), any(), any());
+        verifyNoInteractions(deviceRepository);
+    }
+
+    @Test
+    void reportProgress_afterSuccess_staleFailed_keepsSuccessAndNoError() {
+        switchOn();
+        lockFree();
+        OtaDeviceReport existing = new OtaDeviceReport();
+        existing.setDeviceId(DEV);
+        existing.setUpgradeStatus("SUCCESS");
+        existing.setTargetVersion("9.9.9");
+        existing.setProgressPercent(100);
+        when(reportRepository.selectById(DEV)).thenReturn(existing);
+
+        OtaUpgradeProgressDto dto = service.reportProgress(DEV, "9.9.9", "FAILED", 40, "late fail")
+                .orElseThrow();
+
+        assertEquals("SUCCESS", dto.upgradeStatus());
+        assertNull(dto.errorMessage());
+        verify(reportRepository, never()).updateProgress(any(), any(), any(), anyInt(), any(), any());
+    }
+
+    @Test
+    void reportProgress_afterSuccess_newerTargetDownloading_allowed() {
+        switchOn();
+        lockFree();
+        OtaDeviceReport existing = new OtaDeviceReport();
+        existing.setDeviceId(DEV);
+        existing.setUpgradeStatus("SUCCESS");
+        existing.setTargetVersion("9.9.9");
+        when(reportRepository.selectById(DEV)).thenReturn(existing);
+
+        OtaUpgradeProgressDto dto = service.reportProgress(DEV, "10.0.0", "DOWNLOADING", 10, null)
+                .orElseThrow();
+
+        assertEquals("DOWNLOADING", dto.upgradeStatus());
+        verify(reportRepository).updateProgress(
+                eq(DEV), eq("10.0.0"), eq("DOWNLOADING"), eq(10), isNull(), any(Instant.class));
+    }
+
+    @Test
+    void reportProgress_afterSuccess_olderTargetSuccess_ignored() {
+        switchOn();
+        lockFree();
+        OtaDeviceReport existing = new OtaDeviceReport();
+        existing.setDeviceId(DEV);
+        existing.setUpgradeStatus("SUCCESS");
+        existing.setTargetVersion("10.0.0");
+        when(reportRepository.selectById(DEV)).thenReturn(existing);
+
+        OtaUpgradeProgressDto dto = service.reportProgress(DEV, "9.9.9", "SUCCESS", 100, null)
+                .orElseThrow();
+
+        assertEquals("10.0.0", dto.targetVersion());
+        verify(reportRepository, never()).updateProgress(any(), any(), any(), anyInt(), any(), any());
+        verifyNoInteractions(deviceRepository);
+    }
+
     @Test
     void reportProgress_whenNotSuccess_doesNotTouchDeviceVersion() {
         switchOn();

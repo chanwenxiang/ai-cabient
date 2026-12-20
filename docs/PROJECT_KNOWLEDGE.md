@@ -711,8 +711,11 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ 监控口径补齐：`doCompleteAsyncRecognition` 各失败分支（DisputeRequired / BalanceInsufficient / ResponseStatus
   CONFLICT、PRECONDITION_FAILED、FAILED）统一 `recordSettlementFailure()`，成功分支补 `recordSettlementSuccess()`；
   `doCompleteDevUploadRecognition` 的 `catch(RuntimeException)` 补齐 `SETTLEMENT_FAILED` 告警与失败指标，失败/成功路径同步记指标。
-- 🧪 新增 `SessionSettleAsyncFailureTest` 覆盖 async RuntimeException、成功指标、DisputeRequired 失败指标、
-  dev upload RuntimeException 告警/指标；定向测试通过。
+- ✅ 自审加固（同步/异步同口径）：`catch(RuntimeException)` 先完成 `FAILED` 状态收口再上报告警（`reportSettlementFailure`
+  内部兜底，上报失败只记日志不阻断状态迁移）；同步 `settleSession` 的 `RestClientException` 同样先迁移再上报并补失败指标、
+  `PRECONDITION_FAILED` 补失败指标；成功分支 `PENDING` 订单告警包独立 try/catch，避免告警失败把 `COMPLETED` 误判为失败。
+- 🧪 `SessionSettleAsyncFailureTest` 覆盖 async/sync 运行时异常（含告警上报失败仍转 FAILED）、成功/失败指标、
+  `PENDING` 告警失败不改 COMPLETED；定向测试通过。
 - 📌 **A8 核实为误报**：`ReplenishmentService.completeTask` 已有 `@Transactional`，`InventoryLotService.applyReplenishmentLine`
   默认 `REQUIRED` 加入同一事务，库存与 `applied`/任务状态原子提交，不存在跨事务二次加库存；未改代码。
 
@@ -728,12 +731,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ **审批人解析三查**：`OpsPermissionMapper.xml` 的 `findUserIdsByPermCode` / `findUserIdsByRoleKey` 与
   `OpsUserDepartmentMapper.findUserIdsByDeptKey` 均补 `AND u.is_deleted = false`
   （`@TableLogic` 不作用于 XML / 注解 SQL）。
-- ✅ **USER 指定审批人**：`ApprovalWorkflowService.resolveAssignees` 的 USER 分支校验用户存在且 `status='ACTIVE'`
-  （`selectById` 自动过滤软删），避免软删 / 停用运营被解析成审批处理人。
-- ✅ **存量待办兜底**：`AdminDataManageService.deleteRow`（软删）与 `updateRow`（`is_deleted=true`）在目标为 `user_info`
-  且该用户仍有 PENDING 审批任务时返回 409，拒绝制造无人可处理的卡死审批；已存在的卡死待办需运营人工处置（无改派入口）。
-- 🧪 新增 `ApprovalAssigneeDeletedFilterTest`（含 SQL 文本钉住）、`AdminDataManageUserSoftDeleteGuardTest`；
-  相关定向测试通过；`pre-push-ci-preflight` 全绿。
+- ✅ **USER 指定审批人**：`ApprovalWorkflowService.resolveAssignees` 的 USER 分支校验用户存在、`status='ACTIVE'`
+  （`selectById` 自动过滤软删）且 `userId >= OPERATOR_USER_ID_START`（与 PERM/ROLE/DEPT 三查运营号段一致）。
+- ✅ **存量待办兜底**：`AdminDataManageService.deleteRow`（软删）与 `updateRow`（`is_deleted=true` 或 `ACTIVE→非ACTIVE` 停用）
+  在目标为 `user_info` 且该用户仍有 PENDING 审批实例里的待办任务时返回 409；`isTruthy` 按 PG boolean 文本口径
+  （`1/t/yes/on` 为真、未知值 fail-closed），防止 `"1"` 绕过。`OpsRbacService` 正常停用路径未硬拦（避免与并行会话冲突及停用死锁风险）。
+- 🧪 新增 `ApprovalAssigneeDeletedFilterTest`（含 SQL 文本钉住、USER 号段）、`AdminDataManageUserSoftDeleteGuardTest`；
+  相关定向测试通过。
 
 ### 2026-12-20（A4 部分退款比例摊舍入口径统一）
 
@@ -754,6 +758,11 @@ gross − member − activity − coupon = total      （部分退款单例外�
     （缺键回落商户列，不 seed）；修正 5 个注册表默认值与 V562 实际值不一致；退役短信升级键加入 seed 白名单。
   - 同步更新 `check-ops-alert-channels` / `check-ops-alert-escalation` / `check-replenishment-checkin-contract` /
     `check-system-config-cache` 及其夹具（含新登记的 `verify-ops-alert-channels-drift.py`）。
+- 📌 **A2 运营约定（产品口径）**：`platform.commission.rate_bps` 一旦存在（含 0 与商户特批场景）即覆盖
+  `merchant.platform_rate_bps`；要让商户特批费率生效，须**删除该配置行或设为 -1 哨兵**（回落商户列）。
+  该约定已写入运营台「功能开关」说明（`feature-flags.json` 描述，UI 直接展示）与 `SystemConfigService` 常量 Javadoc。
+- ✅ **A4 定点防回归**：`SettlementPartialRefundTest` 补 `proportionalCouponDiscount_floorVsLegacyRound_oneCentDifference`
+  （入参 1,2,1：FLOOR=0 vs 旧 ROUND=1，差 1 分）。
 - 🧪 **验证**：`RevenueSplitServiceTest` / `MerchantConcurrencyTest` 等后端测试通过；相关门禁与夹具全绿；
   `pre-push-ci-preflight`（`OPENAPI_DRIFT_ACK=1`）全绿。
 

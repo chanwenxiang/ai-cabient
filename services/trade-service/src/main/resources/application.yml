@@ -196,6 +196,9 @@ aicabinet:
       aliyun-sign-name: ${SMS_ALIYUN_SIGN_NAME:}
       aliyun-template-code: ${SMS_ALIYUN_TEMPLATE_CODE:}
       aliyun-region-id: ${SMS_ALIYUN_REGION_ID:cn-hangzhou}
+      # 建号/超管重置后短信下发初始密码：默认关，模板批下来后用 env 打开
+      provision-enabled: ${SMS_PROVISION_ENABLED:false}
+      provision-template-code: ${SMS_PROVISION_TEMPLATE_CODE:}
   cors:
     allowed-origins:
       - ${CORS_ORIGIN:http://localhost:8080}

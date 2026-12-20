@@ -104,13 +104,17 @@ export const useAuthStore = defineStore('auth', () => {
       // 密码已通过：保存短时 challenge，待动态码验证后完成登录
       setTwoFactorChallenge(data.token);
       phone.value = phoneNumber;
-      return { twoFactorRequired: true };
+      return { twoFactorRequired: true, mustChangePassword: false };
     }
     applyLoginSession(data);
     userId.value = data.userId;
     phone.value = phoneNumber;
+    if (data.mustChangePassword) {
+      // 首登强制改密：不加载 RBAC/字典（业务接口此时会被服务端 403 拦），交由登录页引导改密
+      return { twoFactorRequired: false, mustChangePassword: true };
+    }
     await Promise.all([loadPermissions(), loadActiveNav(), loadProfile(), loadRuntimeDict()]);
-    return { twoFactorRequired: false };
+    return { twoFactorRequired: false, mustChangePassword: false };
   }
 
   async function completeTwoFactor(code: string, recovery: boolean) {
@@ -124,7 +128,16 @@ export const useAuthStore = defineStore('auth', () => {
     clearTwoFactorChallenge();
     applyLoginSession(data);
     userId.value = data.userId;
+    if (data.mustChangePassword) {
+      return { mustChangePassword: true };
+    }
     await Promise.all([loadPermissions(), loadActiveNav(), loadProfile(), loadRuntimeDict()]);
+    return { mustChangePassword: false };
+  }
+
+  /** 个人中心/首登强制改密：改密成功后清服务端 must_change 标记，调用方应重新登录拿干净 token。 */
+  async function changeMyPassword(oldPassword: string, newPassword: string) {
+    await api.changeMyPassword(oldPassword, newPassword);
   }
 
   async function loadPermissions() {
@@ -348,6 +361,7 @@ export const useAuthStore = defineStore('auth', () => {
     dataScopeText,
     login,
     completeTwoFactor,
+    changeMyPassword,
     logout,
     loadPermissions,
     loadActiveNav,

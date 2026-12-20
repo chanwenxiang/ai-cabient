@@ -249,8 +249,9 @@ public class SystemConfigService {
      *
      * <p>2026-12-07 用户拍板：平台抽成从「商户资料 {@code merchant.platform_rate_bps}」升为<b>系统配置</b>——
      * 原来商户列配 0 就恒 0 抽成（{@code platform_cents} 永远 0），运营无法在不改商户档案的前提下调整。
-     * 语义：本键为全局默认；商户列 {@code platform_rate_bps > 0} 时按商户覆盖（特批商户）。
-     * 单源判据在 {@code RevenueSplitService#resolvePlatformRateBps}。
+     * 语义（以 {@code RevenueSplitService#resolvePlatformRateBps} 为准）：本键存在（含显式 0）即全局生效并
+     * 覆盖商户列；仅当本键缺失/为空或为负（-1 哨兵）时回落 {@code merchant.platform_rate_bps}。
+     * 运营要让商户特批生效，必须删除本配置行或设为 -1。
      */
     public static final String PLATFORM_COMMISSION_RATE_BPS = "platform.commission.rate_bps";
     /** 识别为空时是否自动零结（未取货/拿了又放回）；默认 false 进争议。键名随 V385 去重力化。 */

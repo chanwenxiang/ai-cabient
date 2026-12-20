@@ -19,9 +19,14 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -126,6 +131,56 @@ class SessionSettleAsyncFailureTest {
         verify(opsExceptionService).report("SETTLEMENT_FAILED", "HIGH",
                 new OpsExceptionService.ExceptionReport.ExceptionRefs("CAB-001", "S-A7-04", null, 13800138000L),
                 "订单结算失败", "dev boom");
+    }
+
+    @Test
+    void asyncRecognition_runtimeException_alertReportFailureStillTransitionsFailed() {
+        ShoppingSession session = session("S-A7-05");
+        when(repository.findById("S-A7-05")).thenReturn(Optional.of(session));
+        RecognitionOutcome recognition = new RecognitionOutcome("T-5", List.of(), 0.9f, false, "mock", List.of());
+        when(settlementService.processRecognitionResult(session, recognition))
+                .thenThrow(new IllegalStateException("boom"));
+        doThrow(new IllegalStateException("alert down")).when(opsExceptionService).report(
+                eq("SETTLEMENT_FAILED"), eq("HIGH"), any(), anyString(), anyString());
+
+        service.completeAsyncRecognition("S-A7-05", recognition);
+
+        assertEquals(SessionState.FAILED, session.getState());
+        assertEquals(ApiMessages.INTERNAL_ERROR, session.getFailReason());
+        verify(cabinetMetrics).recordSettlementFailure();
+    }
+
+    @Test
+    void asyncRecognition_pendingOrder_alertReportFailure_keepsCompleted() {
+        ShoppingSession session = session("S-A7-06");
+        when(repository.findById("S-A7-06")).thenReturn(Optional.of(session));
+        RecognitionOutcome recognition = new RecognitionOutcome("T-6", List.of(), 0.9f, false, "mock", List.of());
+        when(settlementService.processRecognitionResult(session, recognition))
+                .thenReturn(OrderReadModelFixtures.sample("O-A7-06", "S-A7-06", 500, "PENDING"));
+        doThrow(new IllegalStateException("alert down")).when(opsExceptionService).report(
+                eq("BALANCE_INSUFFICIENT"), eq("HIGH"), any(), anyString(), anyString());
+
+        service.completeAsyncRecognition("S-A7-06", recognition);
+
+        assertEquals(SessionState.COMPLETED, session.getState());
+        assertNull(session.getFailReason());
+        verify(cabinetMetrics).recordSettlementSuccess();
+        verify(cabinetMetrics, never()).recordSettlementFailure();
+    }
+
+    @Test
+    void syncSettlement_runtimeException_alertReportFailureStillTransitionsFailed() {
+        ShoppingSession session = session("S-A7-07");
+        when(repository.findById("S-A7-07")).thenReturn(Optional.of(session));
+        when(settlementService.settle(session)).thenThrow(new IllegalStateException("sync boom"));
+        doThrow(new IllegalStateException("alert down")).when(opsExceptionService).report(
+                eq("SETTLEMENT_FAILED"), eq("HIGH"), any(), anyString(), anyString());
+
+        service.settleAfterClose("S-A7-07");
+
+        assertEquals(SessionState.FAILED, session.getState());
+        assertEquals(ApiMessages.INTERNAL_ERROR, session.getFailReason());
+        verify(cabinetMetrics).recordSettlementFailure();
     }
 
     private static ShoppingSession session(String id) {

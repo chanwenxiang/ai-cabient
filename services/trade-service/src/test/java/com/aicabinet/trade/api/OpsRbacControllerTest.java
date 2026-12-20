@@ -36,13 +36,15 @@ class OpsRbacControllerTest {
     @Mock OpsTwoFactorService opsTwoFactorService;
     @Mock FileAttachmentService fileAttachmentService;
     @Mock com.aicabinet.trade.service.AdminAuditService auditService;
+    @Mock com.aicabinet.trade.service.OperatorProvisionSmsService provisionSmsService;
     @Mock HttpServletRequest request;
 
     private OpsRbacController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new OpsRbacController(rbacService, opsTwoFactorService, fileAttachmentService, auditService);
+        controller = new OpsRbacController(rbacService, opsTwoFactorService, fileAttachmentService, auditService,
+                provisionSmsService);
     }
 
     @Test

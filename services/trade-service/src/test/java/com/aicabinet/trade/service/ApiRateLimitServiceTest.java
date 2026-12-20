@@ -47,6 +47,18 @@ class ApiRateLimitServiceTest {
     }
 
     @Test
+    void assertCouponClaimAllowed_staleCounterWithoutTtl_rearmsExpiry() {
+        when(redisson.getAtomicLong(anyString())).thenReturn(counter);
+        when(counter.get()).thenReturn(1L);
+        when(counter.incrementAndGet()).thenReturn(2L);
+        when(counter.remainTimeToLive()).thenReturn(-1L);
+
+        service.assertCouponClaimAllowed(10001L);
+
+        verify(counter).expire(java.time.Duration.ofHours(1));
+    }
+
+    @Test
     void assertCouponClaimAllowed_whenAtLimit_rejects() {
         when(redisson.getAtomicLong(anyString())).thenReturn(counter);
         when(counter.get()).thenReturn(2L);

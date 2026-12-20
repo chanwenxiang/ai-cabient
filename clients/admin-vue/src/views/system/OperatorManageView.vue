@@ -202,16 +202,10 @@
             </el-form-item>
           </el-col>
           <el-col v-if="!form.userId" :span="12">
-            <el-form-item label="密码" required>
-              <el-input
-                v-model="form.password"
-                type="password"
-                name="ops-acc-new-password"
-                autocomplete="new-password"
-                show-password
-                placeholder="6-64位，须同时含字母和数字"
-                maxlength="64"
-              />
+            <el-form-item label="密码">
+              <p class="form-tip">
+                系统自动生成随机初始密码，保存后一次性展示（请转告本人）；首次登录须修改密码。
+              </p>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -313,7 +307,10 @@
       <el-alert type="info" :closable="false" show-icon class="role-hint">
         <template #title>
           {{ resetPwdTarget?.name || resetPwdTarget?.phoneNumber || '目标账号' }}
-          <HelpTip content="将为该运营账号设置新密码。" aria-label="重置密码说明" />
+          <HelpTip
+            content="将为该运营账号设置新密码；重置后该账号首次登录须先修改密码。"
+            aria-label="重置密码说明"
+          />
         </template>
       </el-alert>
       <el-form label-width="auto" class="reset-pwd-form" @submit.prevent>
@@ -752,8 +749,8 @@ const csvOptions: CrudCsvOptions = {
     for (const row of rows) {
       const name = (row['姓名'] || row.name || '').trim();
       const phoneNumber = (row['手机号'] || row.phoneNumber || '').trim();
-      const password = (row['密码'] || row.password || '').trim();
-      if (!name || !/^1\d{10}$/.test(phoneNumber) || password.length < 6) continue;
+      // 建号已改由服务端生成随机初始密码，CSV 不再需要密码列
+      if (!name || !/^1\d{10}$/.test(phoneNumber)) continue;
       const roleLabel = (row['角色'] || row.roleNames || '').trim();
       const roleIds = roleLabel
         ? roleLabel
@@ -768,7 +765,6 @@ const csvOptions: CrudCsvOptions = {
         await api.request(AdminEndpoints.rbacOperators, 'POST', {
           name,
           phoneNumber,
-          password,
           status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
           roleIds
         });
@@ -826,7 +822,8 @@ function rowActions(row: OperatorRow): CrudRowAction[] {
       icon: Unlock,
       type: 'warning',
       overflow: true,
-      perm: 'ops:rbac:assign:reset-password'
+      // 手动重置＝管理员知道对方密码，收窄到仅超管（与后端 ops:admin 硬校验一致）
+      perm: 'ops:admin'
     });
   }
   if (row.status === 'ACTIVE' && !isSelf) {
@@ -1010,10 +1007,6 @@ async function saveForm() {
     return ElMessage.warning('请填写正确手机号，或留空保持原号');
   }
   if (!f.userId && !phoneTrimmed) return ElMessage.warning('请填写正确手机号');
-  if (!f.userId) {
-    const createPwdErr = newPasswordError(f.password, '密码');
-    if (createPwdErr) return ElMessage.warning(createPwdErr);
-  }
   if (f.primaryDeptId != null && !f.deptIds.includes(f.primaryDeptId)) {
     return ElMessage.warning('主部门必须包含在所属部门中');
   }
@@ -1045,21 +1038,30 @@ async function saveForm() {
       formDlg.value = false;
       await crud.load();
     } else {
-      const created = await api.request<{ userId: number }>(AdminEndpoints.rbacOperators, 'POST', {
-        name: f.name.trim(),
-        phoneNumber: f.phoneNumber.trim(),
-        password: f.password,
-        status: f.status,
-        roleIds: f.roleIds,
-        deptIds: f.deptIds,
-        primaryDeptId: f.primaryDeptId
-      });
-      ElMessage.success('已创建');
+      const created = await api.request<{ operator: { userId: number }; tempPassword: string }>(
+        AdminEndpoints.rbacOperators,
+        'POST',
+        {
+          name: f.name.trim(),
+          phoneNumber: f.phoneNumber.trim(),
+          status: f.status,
+          roleIds: f.roleIds,
+          deptIds: f.deptIds,
+          primaryDeptId: f.primaryDeptId
+        }
+      );
       formDlg.value = false;
       await crud.load();
-      if (needsMerchantBind && created?.userId) {
+      const newUserId = created?.operator?.userId;
+      // 一次性展示随机初始密码（服务端只存哈希；首次登录须改密）
+      await ElMessageBox.alert(
+        `初始密码：${created?.tempPassword || '（生成失败，请改用重置密码）'}\n请转告本人，首次登录须修改密码。`,
+        '账号已创建',
+        { type: 'success', confirmButtonText: '我已记录' }
+      ).catch(() => {});
+      if (needsMerchantBind && newUserId) {
         ElMessage.info('补货相关角色须绑定商户范围后才能登录补货小程序');
-        const row = crud.items.find((o) => o.userId === created.userId);
+        const row = crud.items.find((o) => o.userId === newUserId);
         if (row) await openMerchants(row);
       }
     }
@@ -1315,6 +1317,12 @@ onActivated(() => {
 </script>
 
 <style scoped>
+.form-tip {
+  margin: 0;
+  font-size: var(--admin-font-size-table, 13px);
+  color: var(--el-text-color-secondary, #909399);
+  line-height: 1.5;
+}
 .page-card-head {
   display: flex;
   justify-content: space-between;

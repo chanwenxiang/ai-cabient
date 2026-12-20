@@ -375,6 +375,24 @@ export async function refreshTokenSilently(opts: MpApiSession): Promise<boolean>
 }
 
 /**
+ * 以 {@code application/x-www-form-urlencoded} 提交的请求体（后端 @RequestParam / 表单绑定可用）。
+ *
+ * <p>小程序运行时没有 URLSearchParams，手工编码；undefined 字段跳过。PII 走请求体不进 query。</p>
+ */
+export class FormUrlEncoded {
+  constructor(private readonly fields: Record<string, string | undefined>) {}
+
+  toString(): string {
+    const parts: string[] = [];
+    for (const [key, value] of Object.entries(this.fields)) {
+      if (value === undefined) continue;
+      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+    }
+    return parts.join('&');
+  }
+}
+
+/**
  * 统一请求：拼 baseUrl、带鉴权头、401 静默刷新重试、403/业务码/网络错误本地化文案。
  * GET/HEAD 在超时/网络错误时额外最多重试 2 次（指数退避）；写操作不自动重试。
  * 与各端原有 request 签名保持一致（path, method, data, auth, retried）。
@@ -450,9 +468,12 @@ function mpRequestOnce<T>(
       reject(createMpApiError('请先阅读并同意隐私政策', 403, 'PRIVACY_CONSENT_REQUIRED'));
       return;
     }
+    const isFormBody = data instanceof FormUrlEncoded;
     // X-Requested-With：H5 Cookie 会话的写请求需同源标记（后端 AuthInterceptor CSRF 双保险）
     const header: Record<string, string> = {
-      'Content-Type': 'application/json',
+      'Content-Type': isFormBody
+        ? 'application/x-www-form-urlencoded;charset=UTF-8'
+        : 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
       // mp 兼容错误模式：业务驳回（412/409/429/422/400）服务端包装为 200+code=原状态码
       // —— 支付宝 IDE 模拟器对非 2xx 走 fail 回调丢 body（2026-12-08 真测定性），
@@ -463,7 +484,7 @@ function mpRequestOnce<T>(
     uni.request({
       url: opts.baseUrl + path,
       method,
-      data: data as UniApp.RequestOptions['data'],
+      data: (isFormBody ? data.toString() : data) as UniApp.RequestOptions['data'],
       header,
       withCredentials: isH5Runtime(),
       timeout: opts.timeoutMs ?? 20_000,
@@ -527,6 +548,12 @@ function mpRequestOnce<T>(
           return;
         }
         if (res.statusCode === 403) {
+          // 首登强制改密：mc 会话打业务端点回 403「首次登录须先修改密码」→ 统一清会话跳登录
+          // （重登时再触发强制改密），区别于普通「权限不足」403。文案与后端 ApiMessages 同源。
+          if (body?.message === '首次登录须先修改密码') {
+            reject(opts.handleUnauthorized(body.message));
+            return;
+          }
           reject(createMpApiError(localizeApiMessage(body?.message, '权限不足'), 403, 'FORBIDDEN'));
           return;
         }

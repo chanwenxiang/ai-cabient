@@ -181,6 +181,38 @@ class SupplierReconciliationServiceTest {
         }
 
         @Test
+        void monthBoundaries_shouldUseShanghaiCalendarMonth() {
+            java.util.List<java.time.Instant> instants = new java.util.ArrayList<>();
+            when(entryMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                w.getParamNameValuePairs().values().forEach(v -> {
+                    if (v instanceof java.time.Instant i) instants.add(i);
+                });
+                return String.valueOf(w.getSqlSelect()).contains("net_cents")
+                        ? List.of(Map.of("net_cents", 0L)) : List.of(Map.of("sum_cents", 0L));
+            });
+            when(paymentMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                w.getParamNameValuePairs().values().forEach(v -> {
+                    if (v instanceof java.time.Instant i) instants.add(i);
+                });
+                return List.of(Map.of("sum_cents", 0L));
+            });
+            when(payableMapper.selectList(any())).thenReturn(List.of());
+
+            service.monthlyReconciliation(1L, "SUP-001", "2026-10");
+
+            assertTrue(instants.contains(java.time.Instant.parse("2026-09-30T16:00:00Z")),
+                    "月首应按 Asia/Shanghai 2026-10-01 00:00（UTC 09-30T16:00Z）");
+            assertTrue(instants.contains(java.time.Instant.parse("2026-10-31T16:00:00Z")),
+                    "下月界应按 Asia/Shanghai 2026-11-01 00:00（UTC 10-31T16:00Z）");
+            assertFalse(instants.contains(java.time.Instant.parse("2026-10-01T00:00:00Z")),
+                    "不得再使用 UTC 月界");
+        }
+
+        @Test
         void shouldRejectWithoutPermission() {
             org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "no perm"))
                     .when(permissionService).requirePermission(1L, "ops:procurement:list");

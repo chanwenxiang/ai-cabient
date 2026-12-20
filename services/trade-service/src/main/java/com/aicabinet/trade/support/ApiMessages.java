@@ -39,6 +39,8 @@ public final class ApiMessages {
     public static final String SMS_SEND_LIMIT = "验证码发送次数过多，请稍后再试";
     public static final String INVALID_CREDENTIALS = "密码错误";
     public static final String CREDENTIAL_NOT_SET = "该账号未设置密码，请使用验证码或联系管理员";
+    /** 首登强制改密：临时密码会话在改密前仅能访问改密端点（登录/登出等在 /auth/** 免登录区）。 */
+    public static final String PASSWORD_CHANGE_REQUIRED = "首次登录须先修改密码";
     public static final String WX_NOT_BOUND = "微信未绑定账号，请先使用手机号登录后再绑定";
     public static final String USER_NOT_VERIFIED = "请先完成实名认证";
     public static final String IDENTITY_VERIFY_FAILED = "实名信息核验未通过";

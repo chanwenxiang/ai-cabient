@@ -12,6 +12,7 @@ import {
   createMpApiError,
   ensureFreshSession,
   refreshTokenSilently,
+  FormUrlEncoded,
   type MpApiSession,
   type MpRefreshData
 } from '@aicabinet/shared-uni/request';
@@ -360,12 +361,48 @@ export function merchantLogin(
     false
   ).then(async (data) => {
     applyLoginSession(data);
-    await sharedLoadRuntimeDict({
-      getToken: getToken,
-      fetchRuntime: () => request(MerchantEndpoints.dictsRuntime, 'GET')
-    });
+    // 首登强制改密：业务接口此时被服务端 403 拦，跳过字典预拉（改密重登后再加载），避免无谓失败请求
+    if (!data.mustChangePassword) {
+      await sharedLoadRuntimeDict({
+        getToken: getToken,
+        fetchRuntime: () => request(MerchantEndpoints.dictsRuntime, 'GET')
+      });
+    }
     return data;
   });
+}
+
+/** 忘记密码：发送短信验证码（须先过图形验证码）。手机号/图形码是 PII，走表单体不进 query。 */
+export function sendSmsCode(
+  phoneNumber: string,
+  captcha: { captchaId: string; captchaCode: string }
+) {
+  return request<void>(
+    AuthEndpoints.smsCode,
+    'POST',
+    new FormUrlEncoded({
+      phoneNumber,
+      captchaId: captcha.captchaId,
+      captchaCode: captcha.captchaCode
+    }),
+    false
+  );
+}
+
+/** 忘记密码：短信验证码 + 图形验证码重置密码（后端 adminResetPassword，覆盖商户号）。 */
+export function resetMerchantPassword(payload: {
+  phoneNumber: string;
+  smsCode: string;
+  captchaId: string;
+  captchaCode: string;
+  newPassword: string;
+}) {
+  return request<void>(AuthEndpoints.passwordReset, 'POST', payload, false);
+}
+
+/** 首登强制改密 / 个人中心改密（带旧密码，需登录态；改后服务端清 must_change 标记）。 */
+export function changeMerchantPassword(oldPassword: string, newPassword: string) {
+  return request<void>(MerchantEndpoints.passwordChange, 'POST', { oldPassword, newPassword });
 }
 
 /** 上传响应 data 须为有效附件（M-19） */

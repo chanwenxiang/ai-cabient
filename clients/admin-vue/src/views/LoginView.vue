@@ -20,7 +20,11 @@
         <h1>{{ brand.title }}</h1>
         <p class="sub">{{ brand.subtitle }}</p>
       </div>
-      <el-form v-if="!twoFactorStep" label-position="top" @submit.prevent="onSubmit">
+      <el-form
+        v-if="!twoFactorStep && !mustChangeStep"
+        label-position="top"
+        @submit.prevent="onSubmit"
+      >
         <el-form-item label="手机号">
           <el-input
             ref="phoneInput"
@@ -98,7 +102,7 @@
           <button type="button" class="link-btn" @click="openReset">忘记密码？</button>
         </div>
       </el-form>
-      <el-form v-else label-position="top" @submit.prevent="onSubmitTwoFactor">
+      <el-form v-else-if="twoFactorStep" label-position="top" @submit.prevent="onSubmitTwoFactor">
         <div class="twofa-head">
           <p class="twofa-title">双因子验证</p>
           <p class="twofa-sub">
@@ -138,6 +142,48 @@
           </button>
           <button type="button" class="link-btn" @click="backToPassword">返回密码登录</button>
         </div>
+      </el-form>
+      <el-form v-else label-position="top" @submit.prevent="onSubmitMustChange">
+        <div class="twofa-head">
+          <p class="twofa-title">修改初始密码</p>
+          <p class="twofa-sub">你正在使用系统下发的临时密码，首次登录必须修改后才能进入系统。</p>
+        </div>
+        <el-form-item label="新密码">
+          <el-input
+            ref="newPwdInput"
+            v-model="newPwd"
+            type="password"
+            show-password
+            maxlength="64"
+            autocomplete="new-password"
+            placeholder="6-64位，须同时含字母和数字"
+            size="large"
+            :disabled="mcLoading"
+            @input="mcErr = ''"
+          />
+        </el-form-item>
+        <el-form-item label="确认新密码">
+          <el-input
+            v-model="confirmPwd"
+            type="password"
+            show-password
+            maxlength="64"
+            autocomplete="new-password"
+            placeholder="再次输入新密码"
+            size="large"
+            :disabled="mcLoading"
+            @keyup.enter="onSubmitMustChange"
+          />
+        </el-form-item>
+        <el-button
+          type="primary"
+          native-type="submit"
+          :loading="mcLoading"
+          :disabled="mcLoading"
+          class="submit-btn"
+          >确认修改并重新登录</el-button
+        >
+        <p v-if="mcErr" class="err" role="alert">{{ mcErr }}</p>
       </el-form>
       <p v-if="ENABLE_TEST_TOOLS" class="hint">
         内部测试账号（口令见后端 seed，不写回前端）：<br />
@@ -322,6 +368,14 @@ const err = ref('');
 const twoFactorStep = ref(false);
 const twoFactorCode = ref('');
 const usingRecovery = ref(false);
+
+/** 首登强制改密步骤：临时密码登录后进入，改密成功后登出再用新密码登录。 */
+const mustChangeStep = ref(false);
+const newPwd = ref('');
+const confirmPwd = ref('');
+const mcErr = ref('');
+const mcLoading = ref(false);
+const newPwdInput = ref<InputInstance | null>(null);
 
 /**
  * 忘记密码（短信 + 图形验证码）：后端 /auth/admin-password-reset 早已存在，
@@ -746,6 +800,10 @@ async function onSubmit() {
       usingRecovery.value = false;
       return;
     }
+    if (result?.mustChangePassword) {
+      enterMustChangeStep();
+      return;
+    }
     await finishLogin(normalizedPhone);
   } catch (e) {
     err.value = e instanceof Error ? e.message : '登录失败';
@@ -771,13 +829,58 @@ async function onSubmitTwoFactor() {
   loading.value = true;
   err.value = '';
   try {
-    await auth.completeTwoFactor(code, usingRecovery.value);
+    const r = await auth.completeTwoFactor(code, usingRecovery.value);
+    if (r?.mustChangePassword) {
+      twoFactorStep.value = false;
+      enterMustChangeStep();
+      return;
+    }
     await finishLogin(phone.value.trim());
   } catch (e) {
     err.value = e instanceof Error ? e.message : '验证失败';
     twoFactorCode.value = '';
   } finally {
     loading.value = false;
+  }
+}
+
+function enterMustChangeStep() {
+  mustChangeStep.value = true;
+  newPwd.value = '';
+  confirmPwd.value = '';
+  mcErr.value = '';
+  void nextTick(() => newPwdInput.value?.focus?.());
+}
+
+async function onSubmitMustChange() {
+  if (mcLoading.value) return;
+  if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(newPwd.value)) {
+    mcErr.value = '新密码须6-64位且同时包含字母和数字';
+    return;
+  }
+  if (newPwd.value !== confirmPwd.value) {
+    mcErr.value = '两次输入的新密码不一致';
+    return;
+  }
+  mcLoading.value = true;
+  mcErr.value = '';
+  try {
+    // old = 刚登录用的临时密码；改密走白名单端点，成功后登出用新密码重登拿干净 token
+    await auth.changeMyPassword(password.value, newPwd.value);
+    await auth.logout();
+    mustChangeStep.value = false;
+    password.value = '';
+    newPwd.value = '';
+    confirmPwd.value = '';
+    err.value = '';
+    ElMessage.success('密码已修改，请使用新密码登录');
+    await loadCaptcha();
+    await nextTick();
+    focusPassword();
+  } catch (e) {
+    mcErr.value = e instanceof Error ? e.message : '修改失败，请重试';
+  } finally {
+    mcLoading.value = false;
   }
 }
 </script>

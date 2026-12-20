@@ -22,7 +22,6 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDate;
 import java.util.Optional;
 @Service
 public class RevenueSplitService {
@@ -240,7 +239,7 @@ public class RevenueSplitService {
         split.setMerchantCents(merchantShare);
         // 2026-12-10 复审 #3 方案 A：本行费率快照（退款/改单/补结重算的唯一依据）
         split.setRateBps(rateBps);
-        split.setSettleAfter(LocalDate.now().plusDays(1));
+        split.setSettleAfter(com.aicabinet.trade.support.TimeWindows.now().plusDays(1));
         split.setSettlementBatchNo(BizIds.nextNumeric());
         if (platform <= 0 || merchant.getWechatReceiverId() == null || merchant.getWechatReceiverId().isBlank()) {
             // 拍板 2026-10-17「平台分账先不收」：rate=0 ⇒ merchantCents==订单毛额，

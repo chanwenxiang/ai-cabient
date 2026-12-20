@@ -29,6 +29,7 @@ import com.aicabinet.trade.domain.FileAttachment;
 import com.aicabinet.trade.sms.SmsCodeService;
 import com.aicabinet.trade.support.ApiMessages;
 import com.aicabinet.trade.support.PasswordPolicy;
+import com.aicabinet.trade.support.TempPasswordGenerator;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -120,6 +121,28 @@ public class OpsRbacService {
         this.auditService = auditService;
         this.smsCodeService = smsCodeService;
         this.self = self;
+    }
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(OpsRbacService.class);
+
+    /**
+     * P1-10 统一：自助改密也 bump 会话纪元（与商户侧 {@code changeOwnPassword} 一致，旧 token 全作废）。
+     * 字段注入而非构造参数：本类构造已 20 参、3 处测试装配，且仅在改密这一应急动作用到。
+     * 测试装配下为 null ⇒ {@link #bumpUserEpochQuietly} 直接跳过。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.auth.SessionRevocationService sessionRevocationService;
+
+    /** 改密前 bump 纪元；失败不阻断改密（用户至多多输一次），但记 error。 */
+    private void bumpUserEpochQuietly(Long userId) {
+        if (sessionRevocationService == null || userId == null) {
+            return;
+        }
+        try {
+            sessionRevocationService.bumpUserEpoch(userId);
+        } catch (Exception e) {
+            LOG.error("bumpUserEpoch failed userId={}", userId, e);
+        }
     }
 
     @Transactional
@@ -428,18 +451,19 @@ public class OpsRbacService {
     }
 
     @Transactional
-    public OpsOperatorDto createOperator(Long operatorId, CreateOpsOperatorRequest request) {
+    public CreateOperatorResult createOperator(Long operatorId, CreateOpsOperatorRequest request) {
         permissionService.requirePermission(operatorId, "ops:rbac:assign:add");
         String phone = normalizePhone(request.phoneNumber());
         return runWithOperatorPhoneLock(phone, () -> doCreateOperator(operatorId, request, phone));
     }
 
-    private OpsOperatorDto doCreateOperator(Long actorUserId, CreateOpsOperatorRequest request, String phone) {
+    private CreateOperatorResult doCreateOperator(Long actorUserId, CreateOpsOperatorRequest request, String phone) {
+        // CONCURRENCY: 外层 createOperator 已用 runWithOperatorPhoneLock(phone) 串行化；手机号唯一约束兜底
         if (userInfoRepository.findByPhoneNumber(phone).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.PHONE_ALREADY_EXISTS);
         }
-        // CB-021：新设运营账号此前完全没有密码校验（连长度都不查），统一走 PasswordPolicy
-        PasswordPolicy.validate(request.password());
+        // 密码改由服务端随机生成（满足 PasswordPolicy），管理员不再输入；配合 must_change_password 首登必改。
+        String tempPassword = TempPasswordGenerator.generate();
         long newUserId = operatorUserIdAllocator.nextId();
         UserInfo user = new UserInfo();
         user.setUserId(newUserId);
@@ -447,7 +471,8 @@ public class OpsRbacService {
         user.setPhoneNumber(phone);
         user.setName(request.name().trim());
         user.setVerified(true);
-        user.setPasswordHash(passwordEncoder.encode(request.password()));
+        user.setPasswordHash(passwordEncoder.encode(tempPassword));
+        user.setMustChangePassword(true);
         user.setStatus(normalizeAccountStatus(request.status()));
         // 分配来的 id 必须 insert 不能 save：save() 见主键已存在会 updateById，序列滞后就变成静默覆盖别人的账号
         userInfoRepository.insert(user);
@@ -465,7 +490,8 @@ public class OpsRbacService {
         }
         auditService.appendLog(actorUserId, "OPS_OPERATOR_CREATE", "USER", String.valueOf(newUserId),
                 "phone=" + PhoneMask.mask(phone) + ",name=" + user.getName());
-        return toOperatorDto(user);
+        // tempPassword 仅本次返回（一次性回显/短信），绝不写日志、不落库明文。
+        return new CreateOperatorResult(toOperatorDto(user), tempPassword);
     }
 
     @Transactional
@@ -553,6 +579,11 @@ public class OpsRbacService {
 
     private void doResetOperatorPassword(Long operatorId, Long userId, ResetOpsOperatorPasswordRequest request) {
         ensureOperatorAccount(userId);
+        // 手动重置（管理员输入新密码）＝知道对方密码的高危动作，收窄到仅超级管理员。
+        // 超管唯一，故不存在「重置比自己权限高的号」的越权面；普通管理员改走「建号/忘记密码」自助链路。
+        if (!userHasRoleKey(operatorId, ADMIN)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅超级管理员可手动重置他人密码");
+        }
         if (userId.equals(operatorId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.CANNOT_RESET_OWN_PASSWORD);
         }
@@ -565,7 +596,11 @@ public class OpsRbacService {
         PasswordPolicy.validate(password);
         UserInfo user = userInfoRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        // 重置他人密码属账号接管级动作：先 bump 会话纪元作废其全部旧 token（旧 token 不带 mc，不 bump 会绕过首登改密）
+        bumpUserEpochQuietly(userId);
         user.setPasswordHash(passwordEncoder.encode(password));
+        // 超管重置后同样要求首登改密：超管知道这次设的密码，必须让本人改掉才算交接完成。
+        user.setMustChangePassword(true);
         userInfoRepository.save(user);
         auditService.appendLog(operatorId, "OPS_OPERATOR_RESET_PASSWORD", "USER", String.valueOf(userId), null);
     }
@@ -590,7 +625,16 @@ public class OpsRbacService {
         if (hash == null || hash.isBlank() || !passwordEncoder.matches(request.oldPassword(), hash)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "原密码错误");
         }
+        // 与商户侧 changeOwnPassword 对齐：新密码不得与原密码相同，避免用临时密码原样「改密」绕过首登强制改密
+        if (passwordEncoder.matches(newPassword, hash)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "新密码不能与当前密码相同");
+        }
+        // 统一会话失效（与商户侧 changeOwnPassword 一致）：先 bump 纪元再改密，旧 token 全作废；
+        // 必须在密码落库之前——若 bump 失败用户只是多输一次，反之密码已换而旧会话仍活才是风险敞口。
+        bumpUserEpochQuietly(operatorId);
         user.setPasswordHash(passwordEncoder.encode(newPassword));
+        // 首登强制改密：自助改密即视为已满足，解除待改密态（前端改密后重新登录，签发不带 mc 的新 token）
+        user.setMustChangePassword(false);
         userInfoRepository.save(user);
         // MA-072：自助改密此前零留痕——他人重置有 OPS_OPERATOR_RESET_PASSWORD，自己改却查不到，
         // 账号接管链（先改密再操作）在审计页上断了一截。不落任何密码材料。

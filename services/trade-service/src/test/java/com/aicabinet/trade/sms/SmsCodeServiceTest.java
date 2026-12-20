@@ -53,7 +53,8 @@ class SmsCodeServiceTest {
     void setUp() {
         AuthProperties auth = new AuthProperties(
                 "secret", 3600, false, false, 5, 15,
-                new AuthProperties.SmsProperties(null, 300, null, "webhook", null, null, null, null, null),
+                new AuthProperties.SmsProperties(null, 300, null, "webhook", null, null, null, null, null,
+                        null, null),
                 86_400L,
                 AuthProperties.DEFAULT_MAX_SESSION_SECONDS);
         service = new SmsCodeService(auth, new SecurityProperties(false), smsSender, codeRepository, redisson);
@@ -108,6 +109,20 @@ class SmsCodeServiceTest {
         assertFalse(service.verifyCode(PHONE, CODE));
         verify(codeRepository).save(e);
         assertTrue(e.getUsedAt() != null, "过期码也应标记 used_at");
+    }
+
+    @Test
+    @DisplayName("O4：计数键无 TTL（首写与 expire 之间崩溃）时下次累加自动补挂，避免永久卡死")
+    void verify_staleFailCounterWithoutTtl_rearmsExpiry() {
+        SmsVerificationCode e = entry(Instant.now().plusSeconds(60));
+        when(codeRepository.findTopByPhoneNumberAndUsedAtIsNullOrderByCreatedAtDesc(PHONE))
+                .thenReturn(Optional.of(e));
+        when(failCounter.incrementAndGet()).thenReturn(2L);
+        when(failCounter.remainTimeToLive()).thenReturn(-1L);
+
+        assertFalse(service.verifyCode(PHONE, "000000"));
+
+        verify(failCounter).expire(org.mockito.ArgumentMatchers.any(java.time.Duration.class));
     }
 
     @Test

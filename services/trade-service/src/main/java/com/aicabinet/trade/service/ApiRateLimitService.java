@@ -110,7 +110,8 @@ public class ApiRateLimitService {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, message);
         }
         long next = counter.incrementAndGet();
-        if (next == 1) {
+        // 首次写入与 expire 之间崩溃会留下无 TTL 的永久计数键（O4）：发现无 TTL 时补挂，固定窗口口径不变
+        if (next == 1 || counter.remainTimeToLive() < 0) {
             counter.expire(IP_WINDOW);
         }
         if (next > limitPerMinute) {
@@ -135,7 +136,7 @@ public class ApiRateLimitService {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, message);
         }
         long next = counter.incrementAndGet();
-        if (next == 1) {
+        if (next == 1 || counter.remainTimeToLive() < 0) {
             counter.expire(WINDOW);
         }
         if (next > maxPerHour) {

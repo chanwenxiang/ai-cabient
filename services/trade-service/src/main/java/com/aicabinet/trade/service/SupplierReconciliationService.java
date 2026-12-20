@@ -7,6 +7,7 @@ import com.aicabinet.trade.mapper.SupplierMapper;
 import com.aicabinet.trade.mapper.SupplierPayableEntryMapper;
 import com.aicabinet.trade.mapper.SupplierPayableMapper;
 import com.aicabinet.trade.mapper.SupplierPaymentMapper;
+import com.aicabinet.trade.support.ScheduleZones;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,7 +16,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
@@ -69,8 +69,10 @@ public class SupplierReconciliationService {
     public SupplierReconciliationDto monthlyReconciliation(Long operatorId, String supplierId, String month) {
         permissionService.requirePermission(operatorId, PERM_OPS_PROCUREMENT_LIST);
         YearMonth ym = parseMonth(month);
-        Instant monthStart = ym.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-        Instant monthEnd = ym.plusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        // A9：账期月界与全仓（月结/资金报表/调度）统一按 Asia/Shanghai 自然月，不再写死 UTC
+        // （否则上海 12-01 00:00–08:00 的流水会被算进 11 月，与结算账单按月错位）。
+        Instant monthStart = ym.atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
+        Instant monthEnd = ym.plusMonths(1).atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
 
         long opening = signedEntrySum(supplierId, monthStart);
         long received = entrySum(supplierId, "RECEIVE", monthStart, monthEnd);

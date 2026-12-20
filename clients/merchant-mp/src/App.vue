@@ -189,6 +189,14 @@ uni-page-body {
   --card-bg: #ffffff;
   --white: #ffffff;
   --color-white: var(--white);
+  /* 登录 / 忘记密码深色玻璃页共用（2026-12-20：页面只引用令牌，不新增裸色值） */
+  --login-page-gradient: linear-gradient(180deg, #0b1220 0%, #0e3a46 100%);
+  --login-card-bg: rgba(8, 24, 30, 0.82);
+  --login-card-border: rgba(148, 210, 198, 0.22);
+  --login-input-bg: rgba(8, 24, 30, 0.42);
+  --login-input-border: rgba(148, 210, 198, 0.3);
+  --login-text-subtle: rgba(204, 251, 241, 0.74);
+  --login-text-faint: rgba(204, 251, 241, 0.4);
   --section-gap: 20rpx;
   --mask-bg: rgba(15, 23, 42, 0.62);
   --on-deep-opacity-50: 0.5;

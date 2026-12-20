@@ -98,6 +98,29 @@ class AuthServiceAdminResetTest {
     }
 
     @Test
+    void adminResetPassword_clearsMustChangePasswordFlag() {
+        UserInfo operator = user(CabinetConstants.OPERATOR_USER_ID_START, "13900000001",
+                CabinetConstants.ACCOUNT_TYPE_OPERATOR, "ACTIVE");
+        operator.setMustChangePassword(true);
+        long uid = operator.getUserId();
+        when(userInfoRepository.findByPhoneNumber("13900000001")).thenReturn(Optional.of(operator));
+        when(userInfoRepository.findById(uid)).thenReturn(Optional.of(operator));
+        when(userInfoRepository.findByIdForUpdate(uid)).thenReturn(Optional.of(operator));
+        when(smsCodeService.verifyCode("13900000001", "123456")).thenReturn(true);
+        when(distributedLockService.tryLock(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        when(passwordEncoder.encode("Newpass123")).thenReturn("new-hash");
+
+        service.adminResetPassword(new AdminPasswordResetRequest(
+                "13900000001", "123456", null, null, "Newpass123"));
+
+        org.junit.jupiter.api.Assertions.assertFalse(operator.isMustChangePassword(),
+                "短信重置的新密码由本人自选，应解除首登强制改密");
+        assertEquals("new-hash", operator.getPasswordHash());
+        verify(userInfoRepository).save(operator);
+    }
+
+    @Test
     void adminResetPassword_whenOperatorDisabled_rejectsBeforeConsumingSmsCode() {
         UserInfo disabled = user(CabinetConstants.OPERATOR_USER_ID_START, "13900000001",
                 CabinetConstants.ACCOUNT_TYPE_OPERATOR, "INACTIVE");

@@ -43,11 +43,18 @@ class AdminDataManageUserSoftDeleteGuardTest {
     }
 
     private void stubUserInfoSchema(long pendingTasks) {
+        stubUserInfoSchema(pendingTasks, "ACTIVE");
+    }
+
+    private void stubUserInfoSchema(long pendingTasks, String currentStatus) {
         lenient().when(jdbc.queryForObject(anyString(), any(Class.class), any(Object[].class)))
                 .thenAnswer(inv -> {
                     String sql = inv.getArgument(0);
                     if (sql.contains("approval_task")) {
                         return Long.valueOf(pendingTasks);
+                    }
+                    if (sql.contains("SELECT status FROM user_info")) {
+                        return currentStatus;
                     }
                     return Integer.valueOf(1);
                 });
@@ -62,7 +69,8 @@ class AdminDataManageUserSoftDeleteGuardTest {
                     }
                     return List.of(
                             Map.of("name", "user_id", "udt", "int8"),
-                            Map.of("name", "is_deleted", "udt", "bool"));
+                            Map.of("name", "is_deleted", "udt", "bool"),
+                            Map.of("name", "status", "udt", "varchar"));
                 });
         lenient().when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
     }
@@ -103,12 +111,42 @@ class AdminDataManageUserSoftDeleteGuardTest {
     }
 
     @Test
+    void updateRow_userInfoDeactivateActiveUser_blockedWhenPendingApprovalsExist() {
+        stubUserInfoSchema(2L, "ACTIVE");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateRow(1L, "user_info", String.valueOf(OPERATOR_ID),
+                        Map.of("status", "INACTIVE")));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("2 条待处理审批任务"),
+                "文案要指明待办条数与无法停用；实际：" + ex.getReason());
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void updateRow_userInfoDeactivateAlreadyInactiveUser_isNotBlocked() {
+        stubUserInfoSchema(5L, "INACTIVE");
+
+        int rows = service.updateRow(1L, "user_info", String.valueOf(OPERATOR_ID),
+                Map.of("status", "INACTIVE"));
+        assertEquals(1, rows);
+        verify(jdbc).update(contains("UPDATE user_info SET status ="), any(Object[].class));
+    }
+
+    @Test
     void isTruthy_handlesBooleanAndString() {
         assertTrue(AdminDataManageService.isTruthy(Boolean.TRUE));
         assertTrue(AdminDataManageService.isTruthy("true"));
         assertTrue(AdminDataManageService.isTruthy(" TRUE "));
+        assertTrue(AdminDataManageService.isTruthy("1"), "PG boolean 接受 '1' 为真，守卫不得被绕过");
+        assertTrue(AdminDataManageService.isTruthy("t"));
+        assertTrue(AdminDataManageService.isTruthy("yes"));
         assertEquals(false, AdminDataManageService.isTruthy(Boolean.FALSE));
         assertEquals(false, AdminDataManageService.isTruthy("false"));
+        assertEquals(false, AdminDataManageService.isTruthy("0"));
+        assertEquals(false, AdminDataManageService.isTruthy("f"));
+        assertEquals(false, AdminDataManageService.isTruthy("no"));
+        assertEquals(false, AdminDataManageService.isTruthy(""));
         assertEquals(false, AdminDataManageService.isTruthy(null));
     }
 }

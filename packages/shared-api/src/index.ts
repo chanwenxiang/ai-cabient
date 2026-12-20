@@ -206,6 +206,14 @@ export class ApiClient {
       throw new Error(localizeApiMessage(json.message, '登录已失效'));
     }
     if (res.status === 403) {
+      // 首登强制改密：服务端对 mc 会话的业务端点回 403「首次登录须先修改密码」。
+      // 统一处理＝清会话 + 跳登录（重登时再触发强制改密），区别于普通「权限不足」403。
+      // 文案与后端 ApiMessages.PASSWORD_CHANGE_REQUIRED 同源，改动需两端同步。
+      if (json.message === '首次登录须先修改密码') {
+        this.clearSession();
+        this.onUnauthorized?.();
+        throw new ApiHttpError(json.message, 403);
+      }
       // R5-A3：403 必须带结构化 status —— Dashboard 的 statsNoPerm 判据读 e.status，
       // 裸 Error 让该判据成为死代码（A-R3-4 修复的构造侧缺口第四次复发）。
       throw new ApiHttpError(localizeApiMessage(json.message, '权限不足'), 403);
@@ -360,6 +368,14 @@ export class ApiClient {
     newPassword: string;
   }) {
     return this.request<void>('/api/v2/auth/admin-password-reset', 'POST', payload, false);
+  }
+
+  /** 个人中心自助改密（首登强制改密也走此端点，改后清 must_change 标记）。 */
+  changeMyPassword(oldPassword: string, newPassword: string) {
+    return this.request<void>('/api/v2/ops/admin/rbac/me/password', 'PUT', {
+      oldPassword,
+      newPassword
+    });
   }
 
   merchantLogin(phone: string, password: string) {

@@ -491,6 +491,7 @@ class DevicePresenceServiceTest {
         stale.setOnlineStatus("OFFLINE");
         stale.setSalesLocked(false);
         stale.setLastHeartbeatAt(Instant.now().minusSeconds(3600));
+        stale.setUpdatedAt(Instant.now().minusSeconds(3600));
         when(devices.findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(eq("OFFLINE"), any(Instant.class)))
                 .thenReturn(java.util.List.of(stale));
         when(devices.findByIdForUpdate("CAB-STALE")).thenReturn(Optional.of(stale));
@@ -601,6 +602,45 @@ class DevicePresenceServiceTest {
         assertTrue(Math.abs(zero - 2) <= 1, "配置 0 ⇒ 应回落 2 分钟，实际 " + zero);
         long tooLarge = cutoffMinutesAgo(999);
         assertTrue(Math.abs(tooLarge - 2) <= 1, "配置 999（>30）⇒ 应回落 2 分钟，实际 " + tooLarge);
+    }
+
+    @Test
+    void markStaleSkipsDeviceThatReceivedHeartbeatBeforePresenceLock() {
+        DeviceInfoMapper devices = mock(DeviceInfoMapper.class);
+        DeviceTemperatureReadingMapper temperatures = mock(DeviceTemperatureReadingMapper.class);
+        CabinetMetrics metrics = mock(CabinetMetrics.class);
+        OpsExceptionService exceptions = mock(OpsExceptionService.class);
+        SystemConfigService systemConfig = mock(SystemConfigService.class);
+        AdminAuditService audit = mock(AdminAuditService.class);
+        ScheduledTaskService tasks = mock(ScheduledTaskService.class);
+        when(tasks.tryBegin(eq("device-presence"), eq(600L))).thenReturn(true);
+        when(systemConfig.getInt(SystemConfigService.DEVICE_OFFLINE_THRESHOLD_MINUTES,
+                SystemConfigService.DEFAULT_DEVICE_OFFLINE_THRESHOLD_MINUTES)).thenReturn(2);
+        when(systemConfig.getInt(SystemConfigService.DEVICE_OFFLINE_AUTO_LOCK_MINUTES, 10)).thenReturn(0);
+
+        DeviceInfo candidate = new DeviceInfo();
+        candidate.setDeviceId("CAB-RACE");
+        candidate.setOnlineStatus("ONLINE");
+        candidate.setUpdatedAt(Instant.now().minusSeconds(600));
+        when(devices.findByOnlineStatusAndUpdatedAtBefore(eq("ONLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of(candidate));
+        DeviceInfo fresh = new DeviceInfo();
+        fresh.setDeviceId("CAB-RACE");
+        fresh.setOnlineStatus("ONLINE");
+        fresh.setUpdatedAt(Instant.now());
+        when(devices.findByIdForUpdate("CAB-RACE")).thenReturn(Optional.of(fresh));
+        when(devices.findOfflineUpdatedBefore(any(Instant.class))).thenReturn(java.util.List.of());
+        when(devices.findByOnlineStatusAndUpdatedAtBeforeAndSalesLockedFalse(eq("OFFLINE"), any(Instant.class)))
+                .thenReturn(java.util.List.of());
+
+        DevicePresenceService service = new DevicePresenceService(
+                devices, temperatures, metrics, exceptions, systemConfig, audit, lockService(), null, tasks, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        service.markStaleDevicesOffline();
+
+        verify(devices, never()).save(any(DeviceInfo.class));
+        verify(exceptions, never()).report(eq("DEVICE_OFFLINE"), anyString(), any(), anyString(), anyString());
+        assertEquals("ONLINE", fresh.getOnlineStatus());
     }
 
     /**

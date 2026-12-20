@@ -92,11 +92,14 @@ public class LoginThrottleService {
         return perIp >= maxFailures() || failureCount(phone) >= (long) maxFailures() * GLOBAL_FACTOR;
     }
 
-    /** 累加并保证首次写入即带 TTL（否则 key 永不过期，锁会一直挂着）。 */
+    /**
+     * 累加并保证计数键带 TTL（否则 key 永不过期，锁会一直挂着）。
+     * 除首次写入外，发现历史无 TTL 的孤儿键（首写与 expire 之间崩溃/断连）也补挂，自愈而不改锁时长。
+     */
     private long bump(String key) {
         RAtomicLong counter = redisson.getAtomicLong(key);
         long attempts = counter.incrementAndGet();
-        if (attempts == 1) {
+        if (attempts == 1 || counter.remainTimeToLive() < 0) {
             counter.expire(Duration.ofMinutes(lockMinutes()));
         }
         return attempts;

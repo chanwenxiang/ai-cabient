@@ -79,10 +79,14 @@ public class SessionSettleService {
             log.info("session completed {} order={}", SessionLogContext.of(session), order.orderId());
             cabinetMetrics.recordSettlementSuccess();
             if ("PENDING".equalsIgnoreCase(order.status())) {
-                opsExceptionService.report(BALANCE_INSUFFICIENT, "HIGH",
-                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                                session.getDeviceId(), session.getSessionId(), order.orderId(), session.getUserId()),
-                        "订单待支付", "余额不足，已生成待支付订单，可催付或关单");
+                try {
+                    opsExceptionService.report(BALANCE_INSUFFICIENT, "HIGH",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    session.getDeviceId(), session.getSessionId(), order.orderId(), session.getUserId()),
+                            "订单待支付", "余额不足，已生成待支付订单，可催付或关单");
+                } catch (RuntimeException reportEx) {
+                    log.error("pending order alert report failed {}", SessionLogContext.of(session), reportEx);
+                }
             }
         } catch (DisputeRequiredException e) {
             sessionService.transition(session, SessionState.DISPUTED);
@@ -108,6 +112,7 @@ public class SessionSettleService {
             if (e.getStatusCode() == HttpStatus.PRECONDITION_FAILED) {
                 session.setFailReason(e.getReason());
                 sessionService.transition(session, SessionState.DISPUTED);
+                cabinetMetrics.recordSettlementFailure();
                 opsExceptionService.report(BALANCE_INSUFFICIENT, "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(
                                 session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
@@ -122,24 +127,26 @@ public class SessionSettleService {
             return sessionService.toDto(session);
         } catch (RestClientException e) {
             log.error("vision/settle remote call failed {}", SessionLogContext.of(session), e);
-            opsExceptionService.report("RECOGNITION_UNAVAILABLE", "HIGH",
-                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                            session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
-                    "识别或结算服务不可用", e.getMessage());
             sessionService.transition(session, SessionState.FAILED);
+            cabinetMetrics.recordSettlementFailure();
+            try {
+                opsExceptionService.report("RECOGNITION_UNAVAILABLE", "HIGH",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
+                        "识别或结算服务不可用", e.getMessage());
+            } catch (RuntimeException reportEx) {
+                log.error("recognition unavailable alert report failed {}", SessionLogContext.of(session), reportEx);
+            }
             return sessionService.toDto(session);
         } catch (RuntimeException e) {
             log.error("settle failed {}", SessionLogContext.of(session), e);
             cabinetMetrics.recordSettlementFailure();
-            opsExceptionService.report("SETTLEMENT_FAILED", "HIGH",
-                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                            session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
-                    "订单结算失败", e.getMessage());
-            session.setFailReason(ApiMessages.INTERNAL_ERROR);
             if (session.getState().canTransitionTo(SessionState.FAILED)) {
+                session.setFailReason(ApiMessages.INTERNAL_ERROR);
                 sessionService.transition(session, SessionState.FAILED);
+                repository.save(session);
             }
-            repository.save(session);
+            reportSettlementFailure(session, e);
             return sessionService.toDto(session);
         }
         return sessionService.toDto(session);
@@ -170,10 +177,16 @@ public class SessionSettleService {
             log.info("async session completed {} order={}", SessionLogContext.of(session), order.orderId());
             cabinetMetrics.recordSettlementSuccess();
             if ("PENDING".equalsIgnoreCase(order.status())) {
-                opsExceptionService.report(BALANCE_INSUFFICIENT, "HIGH",
-                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                                session.getDeviceId(), session.getSessionId(), order.orderId(), session.getUserId()),
-                        "订单待支付", "余额不足，已生成待支付订单，可催付或关单");
+                // 订单已落库且会话已 COMPLETED；此处告警失败不得落入下方 catch(RuntimeException)
+                // 把已完成的结算误判为失败（重复记失败指标 / 污染 failReason）。
+                try {
+                    opsExceptionService.report(BALANCE_INSUFFICIENT, "HIGH",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    session.getDeviceId(), session.getSessionId(), order.orderId(), session.getUserId()),
+                            "订单待支付", "余额不足，已生成待支付订单，可催付或关单");
+                } catch (RuntimeException reportEx) {
+                    log.error("async pending order alert report failed {}", SessionLogContext.of(session), reportEx);
+                }
             }
         } catch (DisputeRequiredException e) {
             sessionService.transition(session, SessionState.DISPUTED);
@@ -220,15 +233,12 @@ public class SessionSettleService {
             // 否则会话滞留 SETTLING 且丢失即时 SETTLEMENT_FAILED 告警与失败指标。
             log.error("async settle failed {}", SessionLogContext.of(session), e);
             cabinetMetrics.recordSettlementFailure();
-            opsExceptionService.report("SETTLEMENT_FAILED", "HIGH",
-                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                            session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
-                    "订单结算失败", e.getMessage());
-            session.setFailReason(ApiMessages.INTERNAL_ERROR);
             if (session.getState().canTransitionTo(SessionState.FAILED)) {
+                session.setFailReason(ApiMessages.INTERNAL_ERROR);
                 sessionService.transition(session, SessionState.FAILED);
+                repository.save(session);
             }
-            repository.save(session);
+            reportSettlementFailure(session, e);
         }
     }
 
@@ -241,6 +251,7 @@ public class SessionSettleService {
 
     private SessionDto doCompleteDevUploadRecognition(String sessionId,
                                                       RecognitionOutcome recognition) {
+        // CONCURRENCY: 调用方 runWithSessionLifeLock(sessionId) 串行化；会话状态机迁移在锁内完成
         ShoppingSession session = repository.findById(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
         if (session.getState() == SessionState.SHOPPING) {
@@ -274,17 +285,26 @@ public class SessionSettleService {
         } catch (RuntimeException e) {
             log.error("dev upload settle failed {}", SessionLogContext.of(session), e);
             cabinetMetrics.recordSettlementFailure();
+            if (session.getState().canTransitionTo(SessionState.FAILED)) {
+                session.setFailReason(ApiMessages.INTERNAL_ERROR);
+                sessionService.transition(session, SessionState.FAILED);
+                repository.save(session);
+            }
+            reportSettlementFailure(session, e);
+        }
+        return sessionService.toDto(session);
+    }
+
+    /** A7：失败告警上报与状态收口解耦——上报自身失败只记日志，不得让会话停在 SETTLING。 */
+    private void reportSettlementFailure(ShoppingSession session, RuntimeException e) {
+        try {
             opsExceptionService.report("SETTLEMENT_FAILED", "HIGH",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(
                             session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
                     "订单结算失败", e.getMessage());
-            session.setFailReason(ApiMessages.INTERNAL_ERROR);
-            if (session.getState().canTransitionTo(SessionState.FAILED)) {
-                sessionService.transition(session, SessionState.FAILED);
-            }
-            repository.save(session);
+        } catch (RuntimeException reportEx) {
+            log.error("settlement failure alert report failed {}", SessionLogContext.of(session), reportEx);
         }
-        return sessionService.toDto(session);
     }
 
     /**

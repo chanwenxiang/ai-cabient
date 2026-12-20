@@ -23,107 +23,161 @@
       <view class="login-spacer" />
 
       <view class="form-card">
-        <text class="title">登录</text>
-        <text class="subtitle">补货员与商户运营共用入口</text>
+        <text class="title">{{ mustChangeMode ? '修改初始密码' : '登录' }}</text>
+        <text class="subtitle">
+          {{
+            mustChangeMode
+              ? '你正在使用系统下发的临时密码，首次登录须修改后才能使用'
+              : '补货员与商户运营共用入口'
+          }}
+        </text>
 
-        <view class="field">
-          <text class="field-label">手机号</text>
-          <input
-            v-model="phone"
-            class="input"
-            type="number"
-            maxlength="11"
-            aria-label="手机号"
-            autocomplete="username"
-            :focus="focusField === 'phone'"
-            placeholder="请输入11位手机号…"
-            placeholder-class="ph"
-            confirm-type="next"
-            data-testid="login-phone"
-          />
-        </view>
-        <view class="field">
-          <text class="field-label">密码</text>
-          <view class="pw-wrap">
+        <view v-if="!mustChangeMode">
+          <view class="field">
+            <text class="field-label">手机号</text>
             <input
-              v-model="password"
-              class="input pw-input"
-              :password="!showPassword"
-              aria-label="密码"
-              autocomplete="current-password"
-              :focus="focusField === 'password'"
-              placeholder="请输入登录密码…"
+              v-model="phone"
+              class="input"
+              type="number"
+              maxlength="11"
+              aria-label="手机号"
+              autocomplete="username"
+              :focus="focusField === 'phone'"
+              placeholder="请输入11位手机号…"
               placeholder-class="ph"
-              confirm-type="go"
-              data-testid="login-password"
-              @confirm="onLogin"
-            />
-            <!-- 2026-12-07 用户要求「眼睛」图标（不是文字），直接复用运营后台同款 Element Plus 图标 -->
-            <view
-              class="pw-eye"
-              :style="{ backgroundImage: showPassword ? eyeOpenIcon : eyeHideIcon }"
-              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-              role="button"
-              data-testid="login-password-toggle"
-              @tap="showPassword = !showPassword"
+              confirm-type="next"
+              data-testid="login-phone"
             />
           </view>
-        </view>
+          <view class="field">
+            <text class="field-label">密码</text>
+            <view class="pw-wrap">
+              <input
+                v-model="password"
+                class="input pw-input"
+                :password="!showPassword"
+                aria-label="密码"
+                autocomplete="current-password"
+                :focus="focusField === 'password'"
+                placeholder="请输入登录密码…"
+                placeholder-class="ph"
+                confirm-type="go"
+                data-testid="login-password"
+                @confirm="onLogin"
+              />
+              <!-- 2026-12-07 用户要求「眼睛」图标（不是文字），直接复用运营后台同款 Element Plus 图标 -->
+              <view
+                class="pw-eye"
+                :style="{ backgroundImage: showPassword ? eyeOpenIcon : eyeHideIcon }"
+                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                role="button"
+                data-testid="login-password-toggle"
+                @tap="showPassword = !showPassword"
+              />
+            </view>
+          </view>
 
-        <!-- L2-2：连续登录失败后后端要求图形验证码，按需出现 -->
-        <view v-if="captchaRequired" class="field">
-          <text class="field-label">图形验证码</text>
-          <view :style="{ display: 'flex', gap: '8px', alignItems: 'center' }">
-            <input
-              v-model="captchaCode"
-              class="input"
-              aria-label="图形验证码"
-              autocomplete="one-time-code"
-              :focus="focusField === 'captcha'"
-              placeholder="图形验证码"
-              placeholder-class="ph"
-              :style="{ flex: '1' }"
-              data-testid="login-captcha"
-              @confirm="onLogin"
-            />
-            <image
-              v-if="captchaImage"
-              :src="captchaImage"
-              mode="aspectFit"
-              aria-label="点击刷新图形验证码"
-              data-testid="login-captcha-image"
-              :style="{ width: '120px', height: '40px' }"
-              @click="loadCaptcha"
-            />
-            <!--
+          <!-- L2-2：连续登录失败后后端要求图形验证码，按需出现 -->
+          <view v-if="captchaRequired" class="field">
+            <text class="field-label">图形验证码</text>
+            <view :style="{ display: 'flex', gap: '8px', alignItems: 'center' }">
+              <input
+                v-model="captchaCode"
+                class="input"
+                aria-label="图形验证码"
+                autocomplete="one-time-code"
+                :focus="focusField === 'captcha'"
+                placeholder="图形验证码"
+                placeholder-class="ph"
+                :style="{ flex: '1' }"
+                data-testid="login-captcha"
+                @confirm="onLogin"
+              />
+              <image
+                v-if="captchaImage"
+                :src="captchaImage"
+                mode="aspectFit"
+                aria-label="点击刷新图形验证码"
+                data-testid="login-captcha-image"
+                :style="{ width: '120px', height: '40px' }"
+                @click="loadCaptcha"
+              />
+              <!--
               2026-12-17 按钮收敛：验证码兜底原是无 class 的裸 <text>（热区仅行高≈30rpx，且是
               图片加载失败后刷验证码的唯一入口）→ app-button text（brand 色 + 64rpx 热区）。
             -->
-            <app-button
-              v-else
-              variant="text"
-              :block="false"
-              data-testid="login-captcha-placeholder"
-              aria-label="点击刷新图形验证码"
-              :loading="captchaLoading"
-              :label="captchaLoading ? '加载中…' : '点击获取'"
-              @click="loadCaptcha"
-            />
+              <app-button
+                v-else
+                variant="text"
+                :block="false"
+                data-testid="login-captcha-placeholder"
+                aria-label="点击刷新图形验证码"
+                :loading="captchaLoading"
+                :label="captchaLoading ? '加载中…' : '点击获取'"
+                @click="loadCaptcha"
+              />
+            </view>
           </view>
+
+          <app-button
+            class="login-submit"
+            data-testid="login-submit"
+            size="md"
+            shape="pill"
+            :loading="loading"
+            :disabled="loading"
+            :label="loading ? '登录中…' : '登录'"
+            @click="onLogin"
+          />
+          <view class="login-links">
+            <text class="link" data-testid="login-forgot" @click="goForgotPassword"
+              >忘记密码？</text
+            >
+          </view>
+          <text v-if="err" class="err" data-testid="login-error">{{ err }}</text>
+          <text v-if="isDev && demoHint" class="hint">{{ demoHint }}</text>
         </view>
 
-        <app-button
-          class="login-submit"
-          data-testid="login-submit"
-          size="md"
-          shape="pill"
-          :loading="loading"
-          :disabled="loading"
-          :label="loading ? '登录中…' : '登录'"
-          @click="onLogin"
-        />
-        <text v-if="err" class="err" data-testid="login-error">{{ err }}</text>
-        <text v-if="isDev && demoHint" class="hint">{{ demoHint }}</text>
+        <view v-else>
+          <view class="field">
+            <text class="field-label">新密码</text>
+            <input
+              v-model="newPwd"
+              class="input"
+              :password="true"
+              maxlength="64"
+              aria-label="新密码"
+              placeholder="6-64位，须同时含字母和数字"
+              placeholder-class="ph"
+              data-testid="mc-new-password"
+            />
+          </view>
+          <view class="field">
+            <text class="field-label">确认新密码</text>
+            <input
+              v-model="confirmPwd"
+              class="input"
+              :password="true"
+              maxlength="64"
+              aria-label="确认新密码"
+              placeholder="再次输入新密码"
+              placeholder-class="ph"
+              confirm-type="go"
+              data-testid="mc-confirm-password"
+              @confirm="onSubmitMustChange"
+            />
+          </view>
+          <app-button
+            class="login-submit"
+            size="md"
+            shape="pill"
+            :loading="mcLoading"
+            :disabled="mcLoading"
+            :label="mcLoading ? '提交中…' : '确认修改并重新登录'"
+            @click="onSubmitMustChange"
+          />
+          <text v-if="mcErr" class="err">{{ mcErr }}</text>
+        </view>
       </view>
     </view>
   </view>
@@ -138,7 +192,13 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
-import { merchantLogin, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
+import {
+  merchantLogin,
+  merchantApi,
+  isMerchantLoggedIn,
+  changeMerchantPassword,
+  clearSession
+} from '@/utils/merchant-api';
 import { showDevTools } from '@/utils/runtime-flags';
 import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consent-modal.vue';
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
@@ -156,7 +216,8 @@ onShow(async () => {
   // 7 天宽限内可静默续期」）直接进工作台，请求层会自动续期——否则用户每次重启
   // 都面对登录框重新输密码（2026-10-27 实测：刷新链本身 200 成功，用户却被留在本页）。
   // 隐私弹窗未同意时留在本页先过闸；登出（clearSession）后无 token 照常停在本页。
-  if (isMerchantLoggedIn() && !showPrivacy.value) {
+  // 首登强制改密态：登录成功后 token 已落库但尚未改密，不能被这里直接带进工作台
+  if (isMerchantLoggedIn() && !mustChangeMode.value && !showPrivacy.value) {
     uni.switchTab({ url: '/pages/home/home' });
   }
 });
@@ -218,6 +279,13 @@ const loading = ref(false);
 const err = ref('');
 const focusField = ref('');
 
+/** 首登强制改密：临时密码登录后切到改密态（内联，复用内存里的临时密码作旧密码）。 */
+const mustChangeMode = ref(false);
+const newPwd = ref('');
+const confirmPwd = ref('');
+const mcErr = ref('');
+const mcLoading = ref(false);
+
 function focusInput(name: string) {
   focusField.value = name;
 }
@@ -262,7 +330,7 @@ async function onLogin() {
   loading.value = true;
   err.value = '';
   try {
-    await merchantLogin(
+    const data = await merchantLogin(
       phoneNumber,
       pwd,
       captchaRequired.value
@@ -272,6 +340,15 @@ async function onLogin() {
     captchaRequired.value = false;
     pwFailCount = 0;
     persistCredentials();
+    if (data.mustChangePassword) {
+      // 首登强制改密：切到改密态，临时密码留在内存作旧密码
+      mustChangeMode.value = true;
+      newPwd.value = '';
+      confirmPwd.value = '';
+      mcErr.value = '';
+      err.value = '';
+      return;
+    }
     await finishLoginFlow();
     uni.switchTab({ url: '/pages/home/home' });
   } catch (e) {
@@ -287,6 +364,38 @@ async function onLogin() {
     focusInput(captchaRequired.value ? 'captcha' : 'password');
   } finally {
     loading.value = false;
+  }
+}
+
+function goForgotPassword() {
+  uni.navigateTo({ url: '/pages/login/forgot-password' });
+}
+
+async function onSubmitMustChange() {
+  if (mcLoading.value) return;
+  if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(newPwd.value)) {
+    mcErr.value = '新密码须6-64位且同时包含字母和数字';
+    return;
+  }
+  if (newPwd.value !== confirmPwd.value) {
+    mcErr.value = '两次输入的新密码不一致';
+    return;
+  }
+  mcLoading.value = true;
+  mcErr.value = '';
+  try {
+    // 旧密码＝刚登录用的临时密码（留内存）；改后清会话，用新密码重登拿不带 mc 的干净 token
+    await changeMerchantPassword(password.value, newPwd.value);
+    clearSession();
+    mustChangeMode.value = false;
+    password.value = '';
+    newPwd.value = '';
+    confirmPwd.value = '';
+    uni.showToast({ title: '密码已修改，请用新密码登录', icon: 'none' });
+  } catch (e) {
+    mcErr.value = e instanceof Error ? e.message : '修改失败，请重试';
+  } finally {
+    mcLoading.value = false;
   }
 }
 
@@ -600,5 +709,20 @@ async function finishLoginFlow() {
   margin-top: 20rpx;
   text-align: center;
   opacity: 0.72;
+}
+.login-links {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--gap-sm);
+}
+.link {
+  color: var(--brand-tint);
+  font-size: var(--font-size-caption);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  padding: var(--gap-xs) 4rpx;
 }
 </style>

@@ -986,7 +986,7 @@
       "type": "NUMBER",
       "default": "1000",
       "runtimeFallback": true,
-      "description": "平台分成比例（bps，万分比；1000=10%，上限10000）。系统配置存在时优先于商户 platform_rate_bps；仅该键缺失时回落商户列；显式 0=平台不抽成"
+      "description": "平台分成比例（bps，万分比；1000=10%，上限10000）。本配置存在即全局生效（显式 0=平台不抽成）并覆盖商户 platform_rate_bps；要让商户特批生效须删除本键或设为 -1（回落 merchant.platform_rate_bps）"
     },
     {
       "key": "wechat.official.unpaid_template",

@@ -615,6 +615,19 @@ public class AdminDataManageService {
         if ("user_info".equals(table) && isTruthy(safe.get("is_deleted"))) {
             requireNoPendingApprovalTasksForUser(table, id, "软删");
         }
+        // A5 自审补充：把 ACTIVE 账号经编辑通道停用也会让已有待办无人能处理（已停用账号不再解析、登录被拒），
+        // 仅「ACTIVE → 非 ACTIVE」的真实状态变化触发，避免已停用账号连改资料也被拦。
+        if ("user_info".equals(table) && safe.get("status") != null && id != null && id.matches("\\d+")) {
+            String newStatus = String.valueOf(safe.get("status")).trim();
+            if (!"ACTIVE".equalsIgnoreCase(newStatus)) {
+                String currentStatus = jdbc.queryForObject(
+                        "SELECT status FROM user_info WHERE user_id = " + placeholder("int8"),
+                        String.class, id);
+                if ("ACTIVE".equalsIgnoreCase(currentStatus)) {
+                    requireNoPendingApprovalTasksForUser(table, id, "停用");
+                }
+            }
+        }
         // CB-021（2026-10-09）：审计补 before/after。原先 detail 只记列名（columns=a,b,c），
         // 事后无法回答「这条数据被改成了什么」——审计只剩报警价值、没有还原价值。
         // 现改为 UPDATE 前先按主键取旧值（::text，与写入侧 CAST 对称），记 col=old→new。
@@ -745,8 +758,10 @@ public class AdminDataManageService {
             return;
         }
         Long pending = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM approval_task WHERE assignee_user_id = "
-                        + placeholder("int8") + " AND status = 'PENDING'",
+                "SELECT COUNT(*) FROM approval_task t"
+                        + " JOIN approval_instance i ON i.instance_id = t.instance_id"
+                        + " WHERE t.assignee_user_id = " + placeholder("int8")
+                        + " AND t.status = 'PENDING' AND i.status = 'PENDING'",
                 Long.class, id);
         if (pending != null && pending > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -756,10 +771,19 @@ public class AdminDataManageService {
     }
 
     static boolean isTruthy(Object v) {
+        if (v == null) {
+            return false;
+        }
         if (v instanceof Boolean b) {
             return b;
         }
-        return v != null && "true".equalsIgnoreCase(String.valueOf(v).trim());
+        // 与 PG boolean 文本转换口径对齐（true/t/1/yes/on 皆为真）；未知值按 fail-closed 当真，
+        // 防止用 "1"/"t" 之类的合法布尔写法绕过软删前的待办审批检查。
+        String s = String.valueOf(v).trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (s) {
+            case "", "false", "f", "0", "no", "off" -> false;
+            default -> true;
+        };
     }
 
     // —— 校验 ————————————————————————————————————————————

@@ -12,8 +12,10 @@ public record CreateOpsOperatorRequest(
         @NotBlank(message = "姓名不能为空")
         @Size(max = 64)
         String name,
-        @NotBlank(message = "密码不能为空")
-        @Size(min = 6, max = 64)
+        /**
+         * 已弃用：密码改由服务端随机生成（首登强制改密）。保留字段仅为兼容旧调用方，传入值被忽略。
+         */
+        @Deprecated
         String password,
         String status,
         List<Long> roleIds,

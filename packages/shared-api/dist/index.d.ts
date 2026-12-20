@@ -113,6 +113,8 @@ export declare class ApiClient {
         captchaCode: string;
         newPassword: string;
     }): Promise<void>;
+    /** 个人中心自助改密（首登强制改密也走此端点，改后清 must_change 标记）。 */
+    changeMyPassword(oldPassword: string, newPassword: string): Promise<void>;
     merchantLogin(phone: string, password: string): Promise<LoginResponse>;
 }
 export * from '@aicabinet/shared-types';

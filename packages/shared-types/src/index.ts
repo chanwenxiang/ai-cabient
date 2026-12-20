@@ -23,6 +23,8 @@ export interface LoginResponse {
   cookieEnabled?: boolean;
   /** 密码已通过但需完成双因子认证；token 为短时 challenge，须调用 2FA 完成登录 */
   twoFactorRequired?: boolean;
+  /** 首登强制改密：当前为系统下发的临时密码，须先改密才能进入业务（服务端 AuthInterceptor 同步硬拦） */
+  mustChangePassword?: boolean;
 }
 
 export interface TwoFactorEnroll {

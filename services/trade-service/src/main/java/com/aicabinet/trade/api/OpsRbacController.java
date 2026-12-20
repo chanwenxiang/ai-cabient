@@ -5,6 +5,7 @@ import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.FileAttachmentService;
+import com.aicabinet.trade.service.OperatorProvisionSmsService;
 import com.aicabinet.trade.service.OpsRbacService;
 import com.aicabinet.trade.service.OpsTwoFactorService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,15 +27,18 @@ public class OpsRbacController {
     private final OpsTwoFactorService opsTwoFactorService;
     private final FileAttachmentService fileAttachmentService;
     private final AdminAuditService auditService;
+    private final OperatorProvisionSmsService provisionSmsService;
 
     public OpsRbacController(OpsRbacService rbacService,
                              OpsTwoFactorService opsTwoFactorService,
                              FileAttachmentService fileAttachmentService,
-                             AdminAuditService auditService) {
+                             AdminAuditService auditService,
+                             OperatorProvisionSmsService provisionSmsService) {
         this.rbacService = rbacService;
         this.opsTwoFactorService = opsTwoFactorService;
         this.fileAttachmentService = fileAttachmentService;
         this.auditService = auditService;
+        this.provisionSmsService = provisionSmsService;
     }
 
     // --- 个人中心：双因子认证（TOTP） ---
@@ -149,10 +153,13 @@ public class OpsRbacController {
 
     @RequiresPermissions("ops:rbac:assign:add")
     @PostMapping("/rbac/operators")
-    public ApiResponse<OpsOperatorDto> createOperator(
+    public ApiResponse<CreateOperatorResult> createOperator(
             HttpServletRequest request,
             @Valid @RequestBody CreateOpsOperatorRequest body) {
-        return ApiResponse.ok(rbacService.createOperator(operatorId(request), body));
+        CreateOperatorResult result = rbacService.createOperator(operatorId(request), body);
+        // 事务已提交：尽力下发初始密码短信（开关关/发送失败都静默，不阻断建号）
+        provisionSmsService.notifyInitialPassword(result.operator().userId(), result.tempPassword());
+        return ApiResponse.ok(result);
     }
 
     @RequiresPermissions("ops:rbac:assign:edit")
@@ -178,6 +185,8 @@ public class OpsRbacController {
             @PathVariable Long userId,
             @Valid @RequestBody ResetOpsOperatorPasswordRequest body) {
         rbacService.resetOperatorPassword(operatorId(request), userId, body);
+        // 超管重置后同样尽力短信下发新密码（开关关/失败静默）
+        provisionSmsService.notifyInitialPassword(userId, body.password());
         return ApiResponse.ok(null);
     }
 
