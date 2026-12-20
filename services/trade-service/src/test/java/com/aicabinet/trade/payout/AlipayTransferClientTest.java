@@ -1,9 +1,11 @@
 package com.aicabinet.trade.payout;
 
+import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.trade.config.AlipayPayoutProperties;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.alipay.api.AlipayApiException;
 import com.alipay.api.AlipayClient;
+import com.alipay.api.DefaultAlipayClient;
 import com.alipay.api.domain.AlipayFundTransCommonQueryModel;
 import com.alipay.api.domain.AlipayFundTransUniTransferModel;
 import com.alipay.api.request.AlipayFundTransCommonQueryRequest;
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedConstruction;
 import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -353,6 +356,28 @@ class AlipayTransferClientTest {
                 .certificateExecute(any(AlipayFundTransUniTransferRequest.class));
         Mockito.verify(alipayClient, Mockito.times(1))
                 .certificateExecute(any(com.alipay.api.request.AlipayFundTransCommonQueryRequest.class));
+    }
+
+    /** A6：打款 client 必须显式对齐 OutboundHttp 公网档超时（不依赖 SDK 默认 3s/15s）。 */
+    @Test
+    void newClient_appliesOutboundHttpPublicTimeouts() throws Exception {
+        Path appCert = writeCertificate("timeout-app.crt");
+        Path alipayCert = writeCertificate("timeout-alipay.crt");
+        Path rootCert = writeCertificate("timeout-root.crt");
+        AlipayProperties properties = new AlipayProperties(true, "app-id", "seller", "private-key",
+                "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
+                appCert.toString(), alipayCert.toString(), rootCert.toString());
+        AlipayPayoutProperties payoutProperties = new AlipayPayoutProperties(true,
+                appCert.toString(), alipayCert.toString(), rootCert.toString(), null, null, null);
+        AlipayTransferClient real = new AlipayTransferClient(properties, payoutProperties);
+
+        try (MockedConstruction<DefaultAlipayClient> mocked =
+                     Mockito.mockConstruction(DefaultAlipayClient.class)) {
+            real.newClient();
+            DefaultAlipayClient built = mocked.constructed().get(0);
+            Mockito.verify(built).setConnectTimeout(OutboundHttp.CONNECT_PUBLIC_MS);
+            Mockito.verify(built).setReadTimeout(OutboundHttp.READ_PUBLIC_MS);
+        }
     }
 
     private AlipayTransferClient readyClient(AlipayProperties properties,

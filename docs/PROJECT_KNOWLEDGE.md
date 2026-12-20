@@ -703,6 +703,26 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-20（A7 异步识别结算补 RuntimeException 兜底）
+
+- ✅ `SessionSettleService.doCompleteAsyncRecognition` 补 `catch (RuntimeException)`：非 typed 运行时异常不再逃逸，
+  按同步 `settleSession` 口径置 `FAILED`（`canTransitionTo` 守卫）+ `recordSettlementFailure()` +
+  `report("SETTLEMENT_FAILED", "HIGH", ...)` + `failReason=INTERNAL_ERROR`；`SETTLING` 不再滞留至 10 分钟超时清扫。
+- ✅ 监控口径补齐：`doCompleteAsyncRecognition` 各失败分支（DisputeRequired / BalanceInsufficient / ResponseStatus
+  CONFLICT、PRECONDITION_FAILED、FAILED）统一 `recordSettlementFailure()`，成功分支补 `recordSettlementSuccess()`；
+  `doCompleteDevUploadRecognition` 的 `catch(RuntimeException)` 补齐 `SETTLEMENT_FAILED` 告警与失败指标，失败/成功路径同步记指标。
+- 🧪 新增 `SessionSettleAsyncFailureTest` 覆盖 async RuntimeException、成功指标、DisputeRequired 失败指标、
+  dev upload RuntimeException 告警/指标；定向测试通过。
+- 📌 **A8 核实为误报**：`ReplenishmentService.completeTask` 已有 `@Transactional`，`InventoryLotService.applyReplenishmentLine`
+  默认 `REQUIRED` 加入同一事务，库存与 `applied`/任务状态原子提交，不存在跨事务二次加库存；未改代码。
+
+### 2026-12-20（A6 Alipay SDK 客户端超时对齐 OutboundHttp）
+
+- ✅ `AlipayOpenApiClient.newClient` 与 `AlipayTransferClient.newClient` 构造 `DefaultAlipayClient` 后显式
+  `setConnectTimeout(OutboundHttp.CONNECT_PUBLIC_MS)` / `setReadTimeout(OutboundHttp.READ_PUBLIC_MS)`（3s/10s），
+  不再依赖 SDK 默认（4.40.1097.ALL 字节码默认 3s/15s）；`CertAlipayRequest` 无超时 setter，须在 client 构造后设置。
+- 🧪 两个客户端测试补 `mockConstruction(DefaultAlipayClient)` 断言显式设置超时；定向测试通过；`pre-push-ci-preflight` 全绿。
+
 ### 2026-12-20（A5 审批人解析漏软删用户过滤）
 
 - ✅ **审批人解析三查**：`OpsPermissionMapper.xml` 的 `findUserIdsByPermCode` / `findUserIdsByRoleKey` 与

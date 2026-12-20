@@ -168,6 +168,7 @@ public class SessionSettleService {
             session.setOrderId(order.orderId());
             sessionService.transition(session, SessionState.COMPLETED);
             log.info("async session completed {} order={}", SessionLogContext.of(session), order.orderId());
+            cabinetMetrics.recordSettlementSuccess();
             if ("PENDING".equalsIgnoreCase(order.status())) {
                 opsExceptionService.report(BALANCE_INSUFFICIENT, "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(
@@ -181,6 +182,7 @@ public class SessionSettleService {
                             session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
                     "识别结果需人工审核", e.getMessage());
             log.warn("async session disputed {}", SessionLogContext.of(session));
+            cabinetMetrics.recordSettlementFailure();
         } catch (BalanceInsufficientException e) {
             session.setFailReason(e.getMessage());
             sessionService.transition(session, SessionState.DISPUTED);
@@ -189,10 +191,12 @@ public class SessionSettleService {
                             session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
                     LITERAL, e.getMessage());
             log.warn("async session balance insufficient {}", SessionLogContext.of(session));
+            cabinetMetrics.recordSettlementFailure();
         } catch (ResponseStatusException e) {
             if (e.getStatusCode() == HttpStatus.CONFLICT) {
                 sessionService.transition(session, SessionState.DISPUTED);
                 log.warn("async session disputed {}", SessionLogContext.of(session));
+                cabinetMetrics.recordSettlementFailure();
                 return;
             }
             if (e.getStatusCode() == HttpStatus.PRECONDITION_FAILED) {
@@ -203,12 +207,28 @@ public class SessionSettleService {
                                 session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
                         LITERAL, e.getReason());
                 log.warn("async session balance insufficient {}", SessionLogContext.of(session));
+                cabinetMetrics.recordSettlementFailure();
                 return;
             }
             session.setFailReason(e.getReason());
             sessionService.transition(session, SessionState.FAILED);
             repository.save(session);
             log.warn("async session failed {} reason={}", SessionLogContext.of(session), e.getReason());
+            cabinetMetrics.recordSettlementFailure();
+        } catch (RuntimeException e) {
+            // A7：与同步 settleSession 对齐——置 SETTLING 后的非 typed 运行时异常不得逃逸，
+            // 否则会话滞留 SETTLING 且丢失即时 SETTLEMENT_FAILED 告警与失败指标。
+            log.error("async settle failed {}", SessionLogContext.of(session), e);
+            cabinetMetrics.recordSettlementFailure();
+            opsExceptionService.report("SETTLEMENT_FAILED", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
+                    "订单结算失败", e.getMessage());
+            session.setFailReason(ApiMessages.INTERNAL_ERROR);
+            if (session.getState().canTransitionTo(SessionState.FAILED)) {
+                sessionService.transition(session, SessionState.FAILED);
+            }
+            repository.save(session);
         }
     }
 
@@ -234,9 +254,11 @@ public class SessionSettleService {
             session.setOrderId(order.orderId());
             sessionService.transition(session, SessionState.COMPLETED);
             log.info("dev upload session completed {} order={}", SessionLogContext.of(session), order.orderId());
+            cabinetMetrics.recordSettlementSuccess();
         } catch (DisputeRequiredException e) {
             sessionService.transition(session, SessionState.DISPUTED);
             log.warn("dev upload session disputed {}", SessionLogContext.of(session));
+            cabinetMetrics.recordSettlementFailure();
         } catch (ResponseStatusException e) {
             if (e.getStatusCode() == HttpStatus.CONFLICT) {
                 sessionService.transition(session, SessionState.DISPUTED);
@@ -248,13 +270,19 @@ public class SessionSettleService {
             sessionService.transition(session, SessionState.FAILED);
             repository.save(session);
             log.warn("dev upload session failed {} reason={}", SessionLogContext.of(session), e.getReason());
+            cabinetMetrics.recordSettlementFailure();
         } catch (RuntimeException e) {
+            log.error("dev upload settle failed {}", SessionLogContext.of(session), e);
+            cabinetMetrics.recordSettlementFailure();
+            opsExceptionService.report("SETTLEMENT_FAILED", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            session.getDeviceId(), session.getSessionId(), session.getOrderId(), session.getUserId()),
+                    "订单结算失败", e.getMessage());
             session.setFailReason(ApiMessages.INTERNAL_ERROR);
             if (session.getState().canTransitionTo(SessionState.FAILED)) {
                 sessionService.transition(session, SessionState.FAILED);
             }
             repository.save(session);
-            log.error("dev upload settle failed {}", SessionLogContext.of(session), e);
         }
         return sessionService.toDto(session);
     }

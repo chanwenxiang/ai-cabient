@@ -195,7 +195,12 @@ public class AlipayOpenApiClient {
             request.setCertPath(properties.certPath());
             request.setAlipayPublicCertPath(properties.alipayPublicCertPath());
             request.setRootCertPath(properties.rootCertPath());
-            return new DefaultAlipayClient(request);
+            // A6：SDK 默认 3s/15s 不在本仓超时单源内，显式对齐 OutboundHttp 公网档（3s/10s），
+            // 避免 SDK 升级静默改变超时；CertAlipayRequest 无超时字段，须在 client 构造后设置。
+            DefaultAlipayClient client = new DefaultAlipayClient(request);
+            client.setConnectTimeout(OutboundHttp.CONNECT_PUBLIC_MS);
+            client.setReadTimeout(OutboundHttp.READ_PUBLIC_MS);
+            return client;
         } catch (AlipayApiException e) {
             throw new IllegalStateException("alipay certificate client init failed", e);
         }

@@ -1,7 +1,9 @@
 package com.aicabinet.trade.payment;
 
+import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.trade.config.AlipayProperties;
 import com.alipay.api.AlipayClient;
+import com.alipay.api.DefaultAlipayClient;
 import com.alipay.api.domain.AlipayTradeCreateModel;
 import com.alipay.api.request.AlipaySystemOauthTokenRequest;
 import com.alipay.api.request.AlipayTradeCreateRequest;
@@ -10,12 +12,14 @@ import com.alipay.api.response.AlipayTradeCreateResponse;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedConstruction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -95,5 +99,22 @@ class AlipayOpenApiClientTest {
 
         verify(client, times(1)).newClient(anyString(), anyString());
         verify(alipayClient, times(2)).certificateExecute(any(AlipayTradeCreateRequest.class));
+    }
+
+    /** A6：Alipay SDK client 必须显式对齐 OutboundHttp 公网档超时（不依赖 SDK 默认 3s/15s）。 */
+    @Test
+    void newClient_appliesOutboundHttpPublicTimeouts() {
+        AlipayProperties properties = new AlipayProperties(true, "app-id", "seller", "private-key",
+                "https://openapi.alipay.com/gateway.do", null, null, null, null, null,
+                "/certs/app.crt", "/certs/alipay.crt", "/certs/root.crt");
+        AlipayOpenApiClient client = new AlipayOpenApiClient(properties);
+
+        try (MockedConstruction<DefaultAlipayClient> mocked =
+                     mockConstruction(DefaultAlipayClient.class)) {
+            client.newClient("app-id", "private-key");
+            DefaultAlipayClient built = mocked.constructed().get(0);
+            verify(built).setConnectTimeout(OutboundHttp.CONNECT_PUBLIC_MS);
+            verify(built).setReadTimeout(OutboundHttp.READ_PUBLIC_MS);
+        }
     }
 }
