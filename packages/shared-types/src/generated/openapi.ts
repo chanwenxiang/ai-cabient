@@ -27860,6 +27860,7 @@ export interface operations {
             };
             cookie?: never;
         };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
