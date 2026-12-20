@@ -310,13 +310,7 @@
     </el-dialog>
 
     <el-dialog v-model="resetPwdDlg" title="重置密码" destroy-on-close width="420px">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="role-hint"
-        description="不能重置当前登录账号"
-      >
+      <el-alert type="info" :closable="false" show-icon class="role-hint">
         <template #title>
           {{ resetPwdTarget?.name || resetPwdTarget?.phoneNumber || '目标账号' }}
           <HelpTip content="将为该运营账号设置新密码。" aria-label="重置密码说明" />
