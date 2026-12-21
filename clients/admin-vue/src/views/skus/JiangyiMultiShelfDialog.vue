@@ -11,6 +11,12 @@ import { jiangyiStageText } from '@aicabinet/shared-uni/format';
  * 逐柜提交该柜该层最终库存（未列出即下架），必须逐柜确认、逐柜回显；单柜失败不拖累其余柜。
  */
 
+interface SkippedSku {
+  skuId: string;
+  skuName: string | null;
+  reason: string | null;
+}
+
 interface DeviceCandidate {
   deviceId: string;
   deviceName: string | null;
@@ -19,6 +25,7 @@ interface DeviceCandidate {
   eligible: boolean;
   skipReason: string | null;
   previewLineCount: number;
+  skippedItems: SkippedSku[];
 }
 
 interface SkuShelfCandidates {
@@ -38,19 +45,27 @@ interface RestockProgress {
 interface BatchDeviceResult {
   deviceId: string;
   deviceName: string | null;
-  status: 'SHELVED' | 'SKIPPED' | 'FAILED';
+  status: 'PENDING' | 'SHELVED' | 'SKIPPED' | 'FAILED';
   historyNo: string | null;
   progress: RestockProgress | null;
   message: string | null;
 }
 
-interface BatchShelfResult {
+interface BatchShelfJob {
+  jobId: string;
+  skuId: string;
+  skuName: string | null;
+  barCode: string | null;
+  floorNum: number;
+  requestedDevices: number;
+  status: 'RUNNING' | 'COMPLETED';
   devices: BatchDeviceResult[];
 }
 
 const visible = ref(false);
 const loading = ref(false);
 const submitting = ref(false);
+const jobRunning = ref(false);
 const skuId = ref('');
 const skuName = ref('');
 const barCode = ref('');
@@ -66,6 +81,13 @@ let pollGeneration = 0;
 let pollBusy = false;
 let loadSeq = 0;
 
+const JOB_POLL_INTERVAL_MS = 1500;
+let jobTimer: ReturnType<typeof setInterval> | null = null;
+let jobGeneration = 0;
+let jobBusy = false;
+let jobFailCount = 0;
+let activeJobId = '';
+
 const eligibleCount = computed(() => candidates.value.filter((c) => c.eligible).length);
 const allEligibleSelected = computed(() => {
   const eligible = candidates.value.filter((c) => c.eligible).map((c) => c.deviceId);
@@ -78,6 +100,83 @@ function stopPoll() {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+}
+
+function stopJobPoll() {
+  jobGeneration += 1;
+  if (jobTimer) {
+    clearInterval(jobTimer);
+    jobTimer = null;
+  }
+  jobFailCount = 0;
+}
+
+function stopAllPolls() {
+  stopPoll();
+  stopJobPoll();
+  activeJobId = '';
+  jobBusy = false;
+  jobRunning.value = false;
+}
+
+function finishJob(job: BatchShelfJob) {
+  stopJobPoll();
+  activeJobId = '';
+  jobRunning.value = false;
+  const devices = job.devices || [];
+  const shelved = devices.filter((r) => r.status === 'SHELVED').length;
+  const skipped = devices.filter((r) => r.status === 'SKIPPED').length;
+  const failed = devices.filter((r) => r.status === 'FAILED').length;
+  if (shelved > 0 && skipped === 0 && failed === 0) {
+    ElMessage.success(`已提交 ${shelved} 台`);
+  } else if (shelved > 0) {
+    ElMessage.warning(`成功 ${shelved}，跳过 ${skipped}，失败 ${failed}`);
+  } else {
+    ElMessage.error(`全部未成功：跳过 ${skipped}，失败 ${failed}`);
+  }
+  startPollIfNeeded();
+}
+
+function applyJobSnapshot(job: BatchShelfJob) {
+  results.value = job.devices || [];
+  if (job.status === 'COMPLETED') {
+    finishJob(job);
+  }
+}
+
+async function pollJob(gen: number) {
+  if (gen !== jobGeneration || jobBusy || !activeJobId) return;
+  jobBusy = true;
+  try {
+    const job = await api.request<BatchShelfJob>(
+      AdminEndpoints.jiangyiShelfBatchJob(skuId.value, activeJobId),
+      'GET'
+    );
+    if (gen !== jobGeneration) return;
+    jobFailCount = 0;
+    applyJobSnapshot(job);
+  } catch (e) {
+    if (gen !== jobGeneration) return;
+    jobFailCount += 1;
+    if (jobFailCount >= 3) {
+      stopJobPoll();
+      activeJobId = '';
+      jobRunning.value = false;
+      ElMessage.error(errorMessage(e, '查询多柜同步进度失败'));
+    }
+  } finally {
+    if (gen === jobGeneration) jobBusy = false;
+  }
+}
+
+function startJobPolling() {
+  stopJobPoll();
+  jobBusy = false;
+  const gen = jobGeneration;
+  jobTimer = setInterval(() => {
+    void pollJob(gen);
+  }, JOB_POLL_INTERVAL_MS);
+  void pollJob(gen);
 }
 
 function pendingResults() {
@@ -122,7 +221,7 @@ function startPollIfNeeded() {
 }
 
 function open(payload: { skuId: string; skuName?: string | null }) {
-  stopPoll();
+  stopAllPolls();
   loadSeq += 1;
   skuId.value = payload.skuId;
   skuName.value = payload.skuName || payload.skuId;
@@ -175,74 +274,107 @@ function toggleAll(checked: boolean | string | number) {
     : [];
 }
 
+function escapeHtml(text: string) {
+  return text.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
+function skippedSummary(row: DeviceCandidate) {
+  return (row.skippedItems || [])
+    .map((s) => `${s.skuName || s.skuId}（${s.reason || '未就绪'}）`)
+    .join('、');
+}
+
+function confirmMessageHtml(ids: string[]) {
+  const rows = ids
+    .map((id) => candidates.value.find((c) => c.deviceId === id))
+    .filter((c): c is DeviceCandidate => Boolean(c));
+  const parts = [
+    `<div>将向 ${ids.length} 台柜机提交第 ${floorNum.value} 层最终库存（未列出即下架）。</div>`
+  ];
+  const withSkipped = rows.filter((r) => (r.skippedItems || []).length > 0);
+  if (withSkipped.length) {
+    parts.push(
+      '<div style="margin-top:8px;color:var(--el-color-danger)">以下库存商品未纳入本次提交清单，提交后将被下架：</div>',
+      '<ul style="margin:4px 0 0 18px;padding:0">'
+    );
+    for (const row of withSkipped) {
+      parts.push(
+        `<li>${escapeHtml(row.deviceName || row.deviceId)}：${escapeHtml(skippedSummary(row))}</li>`
+      );
+    }
+    parts.push('</ul>');
+  } else {
+    parts.push('<div style="margin-top:8px">所选柜机该层无其他将被下架的商品。</div>');
+  }
+  parts.push('<div style="margin-top:8px">确认提交？</div>');
+  return parts.join('');
+}
+
 async function doSubmit() {
   const ids = selectedIds.value.slice();
-  if (!ids.length || !confirmDelist.value) return;
+  if (!ids.length || !confirmDelist.value || jobRunning.value) return;
   try {
-    await ElMessageBox.confirm(
-      `将向 ${ids.length} 台柜机提交第 ${floorNum.value} 层最终库存，未列出即下架。确认？`,
-      '多柜同步上架确认',
-      { type: 'warning', confirmButtonText: '提交', cancelButtonText: '取消' }
-    );
+    await ElMessageBox.confirm(confirmMessageHtml(ids), '多柜同步上架确认', {
+      type: 'warning',
+      confirmButtonText: '提交',
+      cancelButtonText: '取消',
+      dangerouslyUseHTMLString: true
+    });
   } catch {
     return;
   }
   submitting.value = true;
   stopPoll();
+  stopJobPoll();
+  activeJobId = '';
+  jobRunning.value = false;
   results.value = [];
-  // 逐柜下单：把 20 台串行外部调用拆成 20 个短请求，避免整批超 30s 前端超时后丢失全部结果；
-  // 每台完成即回显、单台失败不拖累后续柜（后端 batch 接口仍支持 1~20 台）。
-  const merged: BatchDeviceResult[] = [];
-  let lastChunkError = '';
+  // 异步任务：POST 只校验并入队，立即返回 jobId（逐柜 PENDING），后台单线程逐柜 preview+submit；
+  // 前端每 1.5s 轮询任务快照逐台回显，避免 20 台串行外部调用撞 30s HTTP 超时丢失结果。
   try {
-    for (const deviceId of ids) {
-      try {
-        const res = await api.request<BatchShelfResult>(
-          AdminEndpoints.jiangyiShelfBatch(skuId.value),
-          'POST',
-          { deviceIds: [deviceId], floorNum: floorNum.value, confirmDelist: true }
-        );
-        merged.push(...(res.devices || []));
-      } catch (e) {
-        lastChunkError = errorMessage(e, '多柜同步上架失败');
-        const candidate = candidates.value.find((c) => c.deviceId === deviceId);
-        merged.push({
-          deviceId,
-          deviceName: candidate?.deviceName ?? null,
-          status: 'FAILED',
-          historyNo: null,
-          progress: null,
-          message: lastChunkError
-        });
-      }
-      results.value = merged.slice();
+    const job = await api.request<BatchShelfJob>(
+      AdminEndpoints.jiangyiShelfBatch(skuId.value),
+      'POST',
+      { deviceIds: ids, floorNum: floorNum.value, confirmDelist: true }
+    );
+    activeJobId = job.jobId;
+    jobRunning.value = true;
+    applyJobSnapshot(job);
+    if (job.status !== 'COMPLETED') {
+      startJobPolling();
     }
-    const shelved = merged.filter((r) => r.status === 'SHELVED').length;
-    const skipped = merged.filter((r) => r.status === 'SKIPPED').length;
-    const failed = merged.filter((r) => r.status === 'FAILED').length;
-    if (shelved > 0 && skipped === 0 && failed === 0) {
-      ElMessage.success(`已提交 ${shelved} 台`);
-    } else if (shelved > 0) {
-      ElMessage.warning(`成功 ${shelved}，跳过 ${skipped}，失败 ${failed}`);
-    } else if (failed > 0 && lastChunkError) {
-      ElMessage.error(`多柜同步上架失败：${lastChunkError}`);
-    } else {
-      ElMessage.error(`全部未成功：跳过 ${skipped}，失败 ${failed}`);
-    }
-    startPollIfNeeded();
+  } catch (e) {
+    activeJobId = '';
+    jobRunning.value = false;
+    ElMessage.error(errorMessage(e, '多柜同步上架失败'));
   } finally {
     submitting.value = false;
   }
 }
 
 function statusLabel(status: string) {
-  return status === 'SHELVED'
-    ? '已提交'
-    : status === 'SKIPPED'
-      ? '已跳过'
-      : status === 'FAILED'
-        ? '失败'
-        : status;
+  return status === 'PENDING'
+    ? '等待提交'
+    : status === 'SHELVED'
+      ? '已提交'
+      : status === 'SKIPPED'
+        ? '已跳过'
+        : status === 'FAILED'
+          ? '失败'
+          : status;
 }
 
 function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
@@ -262,7 +394,7 @@ function progressText(row: BatchDeviceResult) {
     : `${jiangyiStageText(row.progress.stage)} ${row.progress.applied}/${row.progress.total}`;
 }
 
-onUnmounted(stopPoll);
+onUnmounted(stopAllPolls);
 defineExpose({ open });
 </script>
 
@@ -272,7 +404,7 @@ defineExpose({ open });
     :title="`同步上架到其他柜机 — ${skuName || skuId}`"
     width="880px"
     append-to-body
-    @closed="stopPoll"
+    @closed="stopAllPolls"
   >
     <div v-loading="loading" class="jy-multi">
       <div class="jy-multi-hint">
@@ -332,19 +464,22 @@ defineExpose({ open });
               }}<template v-if="row.identifier">｜{{ row.identifier }}</template> ｜在架
               {{ row.stockNum }}
             </div>
+            <div v-if="row.eligible && row.skippedItems?.length" class="jy-multi-skipped">
+              本次不提交（提交后将下架）：{{ skippedSummary(row) }}
+            </div>
           </div>
         </div>
       </div>
 
       <div v-if="candidates.length" class="jy-multi-submit">
-        <el-checkbox v-model="confirmDelist" :disabled="submitting">
+        <el-checkbox v-model="confirmDelist" :disabled="submitting || jobRunning">
           确认覆盖所选柜机该层清单（未列出即下架）
         </el-checkbox>
         <div class="jy-multi-submit-side">
           <el-button
             type="primary"
-            :loading="submitting"
-            :disabled="!selectedIds.length || !confirmDelist"
+            :loading="submitting || jobRunning"
+            :disabled="!selectedIds.length || !confirmDelist || jobRunning"
             @click="doSubmit"
           >
             同步上架到将邑（{{ selectedIds.length }}）
@@ -353,7 +488,9 @@ defineExpose({ open });
       </div>
 
       <div v-if="results.length" class="jy-multi-results">
-        <div class="jy-multi-result-title">提交结果</div>
+        <div class="jy-multi-result-title">
+          {{ jobRunning ? '提交进度（后台执行中，自动刷新）' : '提交结果' }}
+        </div>
         <div v-for="row in results" :key="row.deviceId" class="jy-multi-result-row">
           <div class="jy-multi-result-head">
             <span class="jy-multi-device-name">{{ row.deviceName || row.deviceId }}</span>
@@ -460,6 +597,12 @@ defineExpose({ open });
   font-size: 12px;
   color: var(--color-text-tertiary);
   margin-left: var(--space-1);
+}
+.jy-multi-skipped {
+  font-size: 12px;
+  color: var(--el-color-danger);
+  margin-top: var(--space-1);
+  line-height: 1.5;
 }
 .jy-multi-submit {
   display: flex;

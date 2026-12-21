@@ -705,6 +705,10 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ### 2026-12-21（全量审查修复：步骤门闩/转派权限/部署变量/下拉权限守卫）
 
+- ✅ 资金日账单通道费分摊改整数运算：`FundBillService.estimateChannelFeeCents` 与日实结按 gross 占比分摊统一走 `prorateCents`（BigInteger 交叉相乘 + 半入，与 `Math.round` 同口径），消除 double 精度与大额 long 溢出风险；补 `prorateCents_usesExactIntegerHalfUp` 覆盖半入/负数/大额边界。
+- ✅ 商户团队管理员重置成员密码补会话纪元失效：`MerchantTeamAdminService.doResetTeamUserPassword` 在落新密码前 `bumpUserEpochQuietly(targetUserId)`，作废被重置者的全部旧 token（防密码已换、旧会话仍活）；补 `resetTeamUserPassword_bumpsSessionEpochBeforeSavingPassword`（Mockito `InOrder` 断言先 bump 再 save）。
+- ✅ 全库 7 模块复核结论核对：报告所列「超管重置密码未 bump 纪元」实际已在 `OpsRbacService.doResetOperatorPassword` / `AuthService.adminResetPassword` / 自助改密路径覆盖并有 `OperatorPasswordProvisioningTest` 钉测；「多柜同步仍为同步串行」已被本轮异步任务改造替代（见下）。剩余真实 P3 为 admin localStorage token 与双 Cookie Referer 两项（后者 401 自愈、根治需 `/auth/refresh` realm 跨端契约）。
+- ✅ P3-1/P3-2 多柜同步上架：`POST .../shelf-batch` 改为异步任务（参数/范围校验后入队并返回 `BatchShelfJob` 快照，逐柜 `PENDING/SHELVED/SKIPPED/FAILED`），新增 `GET .../shelf-batch/{jobId}`（仅任务发起人可查，跨操作人/不存在统一 404），后台单线程 `jiangyi-multi-shelf` 逐柜 preview+submit，任务 2h TTL / 最多保留 50 个，审计补 `phase=ENQUEUED` 与 `phase=COMPLETED` 汇总（取代此前弹窗逐台串行 POST）；候选接口 `candidatePreviews` 返回 `skippedItems`（未纳入本次提交清单的库存商品及原因），候选行与确认弹窗逐柜展示「提交后将被下架」明细；admin 弹窗改为单次 POST + 1.5s 轮询任务快照、运行中禁用重复提交；重建 OpenAPI 生成物与 admin 静态产物，补任务入队/轮询/完成与 skipped 断言单测（trade 定向 36/36 绿）。
 - ✅ 商户端步骤门闩尊重 `replenishment.complete.require_door`：为 false 时签到后直接进入核对，`confirmLines`/改数量不再强制要求开门，避免关闸后流程卡死；补单测。
 - ✅ 异常转派新增轻量候选接口 `GET /api/v2/ops/admin/exceptions/assignees`（与转派同权限 `ops:exception:handle`），只返回启用中的运营/管理员；转派提交校验接收人有效性，修复运营角色被 `/rbac/operators` 403 拦死的问题。
 - ✅ 部署变量补齐：`docker-compose.apps.yml` / `docker-compose.full.yml` 透传 `SMS_PROVISION_RESET_TEMPLATE_CODE`。

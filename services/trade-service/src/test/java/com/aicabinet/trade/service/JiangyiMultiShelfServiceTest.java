@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -33,6 +34,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,8 +59,13 @@ class JiangyiMultiShelfServiceTest {
     @Mock private OpsExceptionService opsExceptionService;
 
     private JiangyiMultiShelfService service() {
+        return service(Runnable::run);
+    }
+
+    private JiangyiMultiShelfService service(Executor jobExecutor) {
         return new JiangyiMultiShelfService(restockService, inventoryMapper, jiangyiDeviceMapper,
-                deviceInfoMapper, skuCatalogMapper, merchantScopeService, auditService, opsExceptionService);
+                deviceInfoMapper, skuCatalogMapper, merchantScopeService, auditService, opsExceptionService,
+                jobExecutor);
     }
 
     private static SkuCatalog sku() {
@@ -116,7 +123,8 @@ class JiangyiMultiShelfServiceTest {
         when(merchantScopeService.allowedDeviceIds(9L)).thenReturn(Set.of("D-A"));
         when(deviceInfoMapper.findByDeviceIdIn(any())).thenReturn(List.of(info("D-A", "一号柜")));
         when(restockService.candidatePreviews(any(), eq(SKU))).thenReturn(Map.of(
-                "D-A", new JiangyiRestockService.CandidatePreview(true, null, 2)));
+                "D-A", new JiangyiRestockService.CandidatePreview(true, null, 2,
+                        List.of(new JiangyiRestockService.SkippedSku("100015", "冰红茶", "待手机采集，暂不可上架")))));
 
         JiangyiMultiShelfService.SkuShelfCandidates result = service().candidates(9L, SKU);
 
@@ -130,6 +138,9 @@ class JiangyiMultiShelfServiceTest {
         assertTrue(candidate.eligible());
         assertNull(candidate.skipReason());
         assertEquals(2, candidate.previewLineCount());
+        assertEquals(1, candidate.skippedItems().size());
+        assertEquals("冰红茶", candidate.skippedItems().get(0).skuName());
+        assertEquals("待手机采集，暂不可上架", candidate.skippedItems().get(0).reason());
         verify(restockService).candidatePreviews(Set.of("D-A"), SKU);
         verify(restockService, never()).preview(anyString());
     }
@@ -164,9 +175,10 @@ class JiangyiMultiShelfServiceTest {
         when(restockService.submit(eq(8L), eq("D-B"), any())).thenReturn(
                 new JiangyiRestockService.SubmitResult("H-B", progress(false, "BUILDING"), List.of()));
 
-        JiangyiMultiShelfService.BatchShelfResult result =
-                service().shelfToDevices(8L, SKU, List.of("D-A", "D-B", "D-A"), 1, true);
+        JiangyiMultiShelfService.BatchShelfJob result =
+                service().startShelfBatch(8L, SKU, List.of("D-A", "D-B", "D-A"), 1, true);
 
+        assertEquals(JiangyiMultiShelfService.JOB_COMPLETED, result.status());
         assertEquals(2, result.requestedDevices());
         assertEquals(2, result.devices().size());
         assertEquals("SHELVED", result.devices().get(0).status());
@@ -185,7 +197,7 @@ class JiangyiMultiShelfServiceTest {
         assertEquals(OTHER_BAR, captor.getValue().lines().get(1).barCode());
         verify(merchantScopeService).requireDeviceAccess(8L, "D-A");
         verify(merchantScopeService).requireDeviceAccess(8L, "D-B");
-        verify(auditService).appendLog(eq(8L), eq("JIANGYI_MULTI_SHELF_SUBMIT"),
+        verify(auditService, times(2)).appendLog(eq(8L), eq("JIANGYI_MULTI_SHELF_SUBMIT"),
                 eq("JIANGYI_SKU"), eq(SKU), anyString());
         verify(opsExceptionService, never()).report(any(), any(), any(), any(), any());
     }
@@ -198,7 +210,7 @@ class JiangyiMultiShelfServiceTest {
                 List.of(line("100015", OTHER_BAR, 1, 200)),
                 List.of(SKU), List.of(SKU + "（待手机采集，暂不可上架）")));
 
-        var result = service().shelfToDevices(8L, SKU, List.of("D-A"), 1, true);
+        var result = service().startShelfBatch(8L, SKU, List.of("D-A"), 1, true);
 
         assertEquals(1, result.devices().size());
         assertEquals("SKIPPED", result.devices().get(0).status());
@@ -219,7 +231,7 @@ class JiangyiMultiShelfServiceTest {
         when(restockService.submit(eq(8L), eq("D-B"), any())).thenReturn(
                 new JiangyiRestockService.SubmitResult("H-B", progress(true, "APPLIED"), List.of()));
 
-        var result = service().shelfToDevices(8L, SKU, List.of("D-A", "D-B"), 1, true);
+        var result = service().startShelfBatch(8L, SKU, List.of("D-A", "D-B"), 1, true);
 
         assertEquals("FAILED", result.devices().get(0).status());
         assertEquals("设备标识非法", result.devices().get(0).message());
@@ -237,7 +249,7 @@ class JiangyiMultiShelfServiceTest {
                 .requireDeviceAccess(8L, "D-A");
 
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> service().shelfToDevices(8L, SKU, List.of("D-A", "D-B"), 1, true));
+                () -> service().startShelfBatch(8L, SKU, List.of("D-A", "D-B"), 1, true));
 
         assertEquals(403, e.getStatusCode().value());
         verify(restockService, never()).preview(anyString());
@@ -249,13 +261,13 @@ class JiangyiMultiShelfServiceTest {
         when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
 
         ResponseStatusException noConfirm = assertThrows(ResponseStatusException.class,
-                () -> service().shelfToDevices(8L, SKU, List.of("D-A"), 1, false));
+                () -> service().startShelfBatch(8L, SKU, List.of("D-A"), 1, false));
         assertEquals(409, noConfirm.getStatusCode().value());
         ResponseStatusException badFloor = assertThrows(ResponseStatusException.class,
-                () -> service().shelfToDevices(8L, SKU, List.of("D-A"), 0, true));
+                () -> service().startShelfBatch(8L, SKU, List.of("D-A"), 0, true));
         assertEquals(400, badFloor.getStatusCode().value());
         ResponseStatusException empty = assertThrows(ResponseStatusException.class,
-                () -> service().shelfToDevices(8L, SKU, List.of(" ", ""), 1, true));
+                () -> service().startShelfBatch(8L, SKU, List.of(" ", ""), 1, true));
         assertEquals(400, empty.getStatusCode().value());
 
         List<String> tooMany = new ArrayList<>();
@@ -263,9 +275,57 @@ class JiangyiMultiShelfServiceTest {
             tooMany.add("D-" + i);
         }
         ResponseStatusException overLimit = assertThrows(ResponseStatusException.class,
-                () -> service().shelfToDevices(8L, SKU, tooMany, 1, true));
+                () -> service().startShelfBatch(8L, SKU, tooMany, 1, true));
         assertEquals(400, overLimit.getStatusCode().value());
         verify(restockService, never()).preview(anyString());
         verify(restockService, never()).submit(any(), anyString(), any());
+    }
+
+    @Test
+    void startShelfBatch_returnsRunningSnapshotThenCompletesAndOnlyOwnerCanRead() {
+        when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
+        when(deviceInfoMapper.findByDeviceIdIn(any())).thenReturn(List.of(
+                info("D-A", "一号柜"), info("D-B", "二号柜")));
+        when(restockService.preview("D-A")).thenReturn(previewWithTarget());
+        when(restockService.preview("D-B")).thenReturn(new JiangyiRestockService.Preview(
+                List.of(line(SKU, BAR, 2, 400)), List.of(), List.of()));
+        when(restockService.submit(eq(8L), eq("D-A"), any())).thenReturn(
+                new JiangyiRestockService.SubmitResult("H-A", progress(true, "APPLIED"), List.of()));
+        when(restockService.submit(eq(8L), eq("D-B"), any())).thenReturn(
+                new JiangyiRestockService.SubmitResult("H-B", progress(false, "BUILDING"), List.of()));
+
+        List<Runnable> queued = new ArrayList<>();
+        JiangyiMultiShelfService svc = service(queued::add);
+
+        JiangyiMultiShelfService.BatchShelfJob started =
+                svc.startShelfBatch(8L, SKU, List.of("D-A", "D-B"), 1, true);
+
+        assertEquals(JiangyiMultiShelfService.JOB_RUNNING, started.status());
+        assertEquals(2, started.devices().size());
+        assertEquals(JiangyiMultiShelfService.STATUS_PENDING, started.devices().get(0).status());
+        assertEquals("等待提交", started.devices().get(0).message());
+        verify(restockService, never()).preview(anyString());
+        verify(auditService).appendLog(eq(8L), eq("JIANGYI_MULTI_SHELF_SUBMIT"),
+                eq("JIANGYI_SKU"), eq(SKU), contains("phase=ENQUEUED"));
+
+        queued.forEach(Runnable::run);
+        JiangyiMultiShelfService.BatchShelfJob done = svc.getShelfJob(8L, SKU, started.jobId());
+        assertEquals(JiangyiMultiShelfService.JOB_COMPLETED, done.status());
+        assertEquals("SHELVED", done.devices().get(0).status());
+        assertEquals("H-A", done.devices().get(0).historyNo());
+        assertEquals("SHELVED", done.devices().get(1).status());
+        assertEquals("H-B", done.devices().get(1).historyNo());
+        verify(auditService).appendLog(eq(8L), eq("JIANGYI_MULTI_SHELF_SUBMIT"),
+                eq("JIANGYI_SKU"), eq(SKU), contains("phase=COMPLETED"));
+
+        ResponseStatusException otherOperator = assertThrows(ResponseStatusException.class,
+                () -> svc.getShelfJob(9L, SKU, started.jobId()));
+        assertEquals(404, otherOperator.getStatusCode().value());
+        ResponseStatusException wrongSku = assertThrows(ResponseStatusException.class,
+                () -> svc.getShelfJob(8L, "other-sku", started.jobId()));
+        assertEquals(404, wrongSku.getStatusCode().value());
+        ResponseStatusException missing = assertThrows(ResponseStatusException.class,
+                () -> svc.getShelfJob(8L, SKU, "not-exist"));
+        assertEquals(404, missing.getStatusCode().value());
     }
 }

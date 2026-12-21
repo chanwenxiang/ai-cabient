@@ -97,8 +97,16 @@ public class JiangyiRestockService {
     public record Preview(List<PreviewLine> lines, List<String> skippedSkus,
                           List<String> skippedReasons) {}
 
-    /** 候选柜预览摘要（多柜同步上架候选列表用，不携带售价）。 */
-    public record CandidatePreview(boolean containsTarget, String skipReason, int lineCount) {}
+    /** 未纳入本次提交清单的库存商品（§7.11 整层覆盖语义下，未列出的商品会被下架）。 */
+    public record SkippedSku(String skuId, String skuName, String reason) {}
+
+    /** 候选柜预览摘要（多柜同步上架候选列表用，不携带售价；skippedItems 为本次不提交、可能被下架的行）。 */
+    public record CandidatePreview(boolean containsTarget, String skipReason, int lineCount,
+                                   List<SkippedSku> skippedItems) {
+        public CandidatePreview(boolean containsTarget, String skipReason, int lineCount) {
+            this(containsTarget, skipReason, lineCount, List.of());
+        }
+    }
 
     public record SubmitLine(String barCode, int stockNum, long salePriceCents) {}
 
@@ -196,6 +204,7 @@ public class JiangyiRestockService {
             boolean containsTarget = false;
             String targetSkipReason = null;
             String invalidPriceSku = null;
+            List<SkippedSku> skippedItems = new ArrayList<>();
             Map<String, DeviceSkuPrice> overrides = overridesByDevice.getOrDefault(deviceId, Map.of());
             for (DeviceSkuInventory inventory : invByDevice.getOrDefault(deviceId, List.of())) {
                 String skuId = inventory.getSkuId();
@@ -206,12 +215,16 @@ public class JiangyiRestockService {
                     }
                     continue;
                 }
-                if (!skus.containsKey(skuId)) {
+                SkuCatalog sku = skus.get(skuId);
+                if (sku == null) {
                     if (isTarget) {
                         targetSkipReason = "商品不存在";
                     }
+                    skippedItems.add(new SkippedSku(skuId, skuId, "商品不存在"));
                     continue;
                 }
+                String skuName = sku.getSkuName() == null || sku.getSkuName().isBlank()
+                        ? skuId : sku.getSkuName();
                 List<JiangyiSkuJiangyiLink> active = linksBySku.getOrDefault(skuId, List.of()).stream()
                         .filter(l -> "BOUND".equals(l.getSyncStatus()) || "CREATED".equals(l.getSyncStatus()))
                         .toList();
@@ -220,9 +233,11 @@ public class JiangyiRestockService {
                         .filter(l -> isRestockReady(l.getJiangyiState()))
                         .findFirst().orElse(null);
                 if (link == null) {
+                    String skip = skipReason(active);
                     if (isTarget) {
-                        targetSkipReason = skipReason(active);
+                        targetSkipReason = skip;
                     }
+                    skippedItems.add(new SkippedSku(skuId, skuName, skip));
                     continue;
                 }
                 lineCount++;
@@ -230,7 +245,6 @@ public class JiangyiRestockService {
                     containsTarget = true;
                 }
                 if (invalidPriceSku == null) {
-                    SkuCatalog sku = skus.get(skuId);
                     DeviceSkuPrice override = overrides.get(skuId);
                     int base = override != null && override.isEnabled()
                             ? override.getPriceCents() : sku.getPriceCents();
@@ -251,7 +265,7 @@ public class JiangyiRestockService {
                 containsTarget = false;
                 reason = "清单存在未配置售价的商品（" + invalidPriceSku + "），请先设置售价";
             }
-            out.put(deviceId, new CandidatePreview(containsTarget, reason, lineCount));
+            out.put(deviceId, new CandidatePreview(containsTarget, reason, lineCount, List.copyOf(skippedItems)));
         }
         return out;
     }

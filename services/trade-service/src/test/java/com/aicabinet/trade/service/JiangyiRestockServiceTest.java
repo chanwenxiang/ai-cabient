@@ -156,9 +156,13 @@ class JiangyiRestockServiceTest {
         assertFalse(da.containsTarget());
         assertEquals(1, da.lineCount(), "100013 可上架计入行数，100014 未就绪跳过");
         assertEquals("待手机采集，暂不可上架", da.skipReason());
+        assertEquals(1, da.skippedItems().size());
+        assertEquals("冰红茶", da.skippedItems().get(0).skuName());
+        assertEquals("待手机采集，暂不可上架", da.skippedItems().get(0).reason());
         var db = result.get("D-B");
         assertFalse(db.containsTarget());
         assertEquals(1, db.lineCount());
+        assertTrue(db.skippedItems().isEmpty(), "D-B 仅含可上架的 100013，无跳过行");
         assertEquals("该柜库存清单没有它的可上架行（未挂接/未就绪）", db.skipReason());
 
         verify(inventoryMapper).findByIdDeviceIdIn(List.of("D-A", "D-B"));

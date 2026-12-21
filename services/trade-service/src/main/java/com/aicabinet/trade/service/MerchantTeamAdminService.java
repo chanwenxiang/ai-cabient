@@ -258,6 +258,10 @@ public class MerchantTeamAdminService {
         UserInfo target = userInfoRepository.findByIdForUpdate(targetUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         assertTeamMemberAccess(operatorId, targetUserId);
+        // P1-10：重置成员密码属账号接管级动作，先 bump 会话纪元作废其全部旧 token，再落新密码
+        if (sessionRevocationService != null) {
+            sessionRevocationService.bumpUserEpochQuietly(targetUserId);
+        }
         target.setPasswordHash(passwordEncoder.encode(request.password()));
         userInfoRepository.save(target);
         auditService.appendLog(operatorId, "MERCHANT_USER_RESET_PASSWORD", "USER", String.valueOf(targetUserId), null);

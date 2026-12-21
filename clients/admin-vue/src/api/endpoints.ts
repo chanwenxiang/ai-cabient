@@ -275,11 +275,13 @@ export const AdminEndpoints = {
     `${ops}/devices/${encodeURIComponent(deviceId)}/jiangyi/restock`,
   jiangyiRestockProgress: (deviceId: string, historyNo: string) =>
     `${ops}/devices/${encodeURIComponent(deviceId)}/jiangyi/restock/${encodeURIComponent(historyNo)}`,
-  /** 多柜同步上架（§7.11 跨柜编排）：候选柜机 / 逐柜批量提交 */
+  /** 多柜同步上架（§7.11 跨柜编排）：候选柜机 / 异步批量任务 / 任务快照轮询 */
   jiangyiShelfCandidates: (skuId: string) =>
     `${ops}/skus/${encodeURIComponent(skuId)}/jiangyi/shelf-candidates`,
   jiangyiShelfBatch: (skuId: string) =>
     `${ops}/skus/${encodeURIComponent(skuId)}/jiangyi/shelf-batch`,
+  jiangyiShelfBatchJob: (skuId: string, jobId: string) =>
+    `${ops}/skus/${encodeURIComponent(skuId)}/jiangyi/shelf-batch/${encodeURIComponent(jobId)}`,
 
   /** §7.13 厂商货道核对 + §7.14~§7.18 柜内采集 */
   jiangyiVendorShelf: (deviceId: string) =>

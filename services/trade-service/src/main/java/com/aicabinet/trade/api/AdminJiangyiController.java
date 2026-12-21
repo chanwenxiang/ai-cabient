@@ -654,16 +654,29 @@ public class AdminJiangyiController {
         return ApiResponse.ok(jiangyiMultiShelfService.candidates(operatorId(request), skuId));
     }
 
-    /** 多柜批量同步上架：逐柜独立提交该层最终库存，单柜失败不拖累其余柜。 */
+    /**
+     * 多柜批量同步上架：参数/设备范围校验后入队异步任务并立即返回 RUNNING 快照（逐柜 PENDING），
+     * 后台单线程逐柜 preview+submit，前端轮询 {@code GET .../shelf-batch/{jobId}} 逐台回显。
+     */
     @RequiresPermissions("ops:device:edit")
     @PostMapping("/skus/{skuId}/jiangyi/shelf-batch")
-    public ApiResponse<JiangyiMultiShelfService.BatchShelfResult> shelfBatch(
+    public ApiResponse<JiangyiMultiShelfService.BatchShelfJob> shelfBatch(
             HttpServletRequest request,
             @PathVariable("skuId") String skuId,
             @RequestBody ShelfBatchRequest body) {
-        return ApiResponse.ok(jiangyiMultiShelfService.shelfToDevices(
+        return ApiResponse.ok(jiangyiMultiShelfService.startShelfBatch(
                 operatorId(request), skuId, body.deviceIds(), body.floorNum(),
                 Boolean.TRUE.equals(body.confirmDelist())));
+    }
+
+    /** 查询多柜同步任务快照（仅任务发起人可查，跨操作人/不存在统一 404）。 */
+    @RequiresPermissions("ops:device:list")
+    @GetMapping("/skus/{skuId}/jiangyi/shelf-batch/{jobId}")
+    public ApiResponse<JiangyiMultiShelfService.BatchShelfJob> shelfBatchJob(
+            HttpServletRequest request,
+            @PathVariable("skuId") String skuId,
+            @PathVariable("jobId") String jobId) {
+        return ApiResponse.ok(jiangyiMultiShelfService.getShelfJob(operatorId(request), skuId, jobId));
     }
 
     record ShelfBatchRequest(List<String> deviceIds, Integer floorNum, Boolean confirmDelist) {}

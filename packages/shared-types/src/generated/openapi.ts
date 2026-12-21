@@ -7872,6 +7872,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/skus/{skuId}/jiangyi/shelf-batch/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["shelfBatchJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/skus/barcode-lookup": {
         parameters: {
             query?: never;
@@ -14949,11 +14965,11 @@ export interface components {
             floorNum?: number;
             confirmDelist?: boolean;
         };
-        ApiResponseBatchShelfResult: {
+        ApiResponseBatchShelfJob: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["BatchShelfResult"];
+            data?: components["schemas"]["BatchShelfJob"];
         };
         BatchDeviceResult: {
             deviceId?: string;
@@ -14963,7 +14979,8 @@ export interface components {
             progress?: components["schemas"]["RestockProgress"];
             message?: string;
         };
-        BatchShelfResult: {
+        BatchShelfJob: {
+            jobId?: string;
             skuId?: string;
             skuName?: string;
             barCode?: string;
@@ -14971,6 +14988,7 @@ export interface components {
             floorNum?: number;
             /** Format: int32 */
             requestedDevices?: number;
+            status?: string;
             devices?: components["schemas"]["BatchDeviceResult"][];
         };
         RestockProgress: {
@@ -18281,6 +18299,12 @@ export interface components {
             skipReason?: string;
             /** Format: int32 */
             previewLineCount?: number;
+            skippedItems?: components["schemas"]["SkippedSku"][];
+        };
+        SkippedSku: {
+            skuId?: string;
+            skuName?: string;
+            reason?: string;
         };
         SkuShelfCandidates: {
             skuId?: string;
@@ -27046,7 +27070,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseBatchShelfResult"];
+                    "*/*": components["schemas"]["ApiResponseBatchShelfJob"];
                 };
             };
         };
@@ -36226,6 +36250,29 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseSkuShelfCandidates"];
+                };
+            };
+        };
+    };
+    shelfBatchJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseBatchShelfJob"];
                 };
             };
         };

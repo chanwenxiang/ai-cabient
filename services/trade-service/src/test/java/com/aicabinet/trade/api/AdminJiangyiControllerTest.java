@@ -286,14 +286,29 @@ class AdminJiangyiControllerTest {
     void shelfBatchDelegatesConfirmDelistAsBoolean() {
         var http = mock(jakarta.servlet.http.HttpServletRequest.class);
         when(http.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
-        when(multiShelfService.shelfToDevices(7L, "100014", List.of("D-A"), 1, true)).thenReturn(
-                new com.aicabinet.trade.service.JiangyiMultiShelfService.BatchShelfResult(
-                        "100014", "矿富泉", "6970000000014", 1, 1, List.of()));
+        when(multiShelfService.startShelfBatch(7L, "100014", List.of("D-A"), 1, true)).thenReturn(
+                new com.aicabinet.trade.service.JiangyiMultiShelfService.BatchShelfJob(
+                        "job-1", "100014", "矿富泉", "6970000000014", 1, 1, "RUNNING", List.of()));
 
         var result = controller().shelfBatch(http, "100014",
                 new AdminJiangyiController.ShelfBatchRequest(List.of("D-A"), 1, true));
 
+        assertEquals("job-1", result.data().jobId());
         assertEquals(1, result.data().requestedDevices());
-        verify(multiShelfService).shelfToDevices(7L, "100014", List.of("D-A"), 1, true);
+        verify(multiShelfService).startShelfBatch(7L, "100014", List.of("D-A"), 1, true);
+    }
+
+    @Test
+    void shelfBatchJobDelegatesToOwnerScopedService() {
+        var http = mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(http.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
+        when(multiShelfService.getShelfJob(7L, "100014", "job-1")).thenReturn(
+                new com.aicabinet.trade.service.JiangyiMultiShelfService.BatchShelfJob(
+                        "job-1", "100014", "矿富泉", "6970000000014", 1, 1, "COMPLETED", List.of()));
+
+        var result = controller().shelfBatchJob(http, "100014", "job-1");
+
+        assertEquals("COMPLETED", result.data().status());
+        verify(multiShelfService).getShelfJob(7L, "100014", "job-1");
     }
 }

@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -146,12 +147,32 @@ public class FundBillService {
         return resolveChannelFeeBps(systemConfigService);
     }
 
-    /** 按 bps 折算整数分：{@code gross * bps / 10000}，用 long 中间值避免 int 溢出。 */
+    /** 按 bps 折算整数分：{@code gross * bps / 10000}，整数交叉相乘避免浮点误差与 long 溢出。 */
     static long estimateChannelFeeCents(long grossCents, int bps) {
         if (grossCents <= 0 || bps <= 0) {
             return 0L;
         }
-        return Math.round((double) grossCents * bps / 10_000.0d);
+        return prorateCents(grossCents, bps, 10_000L);
+    }
+
+    /**
+     * 按比例分摊整数分：{@code amountCents * part / whole} 四舍五入（半入，与 Math.round 同口径）。
+     * BigInteger 交叉相乘避免 long 溢出与 double 精度丢失；支持负的被乘数/乘数（如退款净额）。
+     */
+    static long prorateCents(long amountCents, long part, long whole) {
+        if (whole <= 0 || amountCents == 0 || part == 0) {
+            return 0L;
+        }
+        BigInteger numerator = BigInteger.valueOf(amountCents).multiply(BigInteger.valueOf(part));
+        BigInteger denominator = BigInteger.valueOf(whole);
+        // floor(N/D + 0.5) = floor((2N + D) / 2D)；BigInteger 除法向零截断，负余数需减一取 floor
+        BigInteger[] qr = numerator.shiftLeft(1).add(denominator)
+                .divideAndRemainder(denominator.shiftLeft(1));
+        BigInteger q = qr[0];
+        if (qr[1].signum() < 0) {
+            q = q.subtract(BigInteger.ONE);
+        }
+        return q.longValueExact();
     }
 
     @Transactional(readOnly = true)
@@ -244,7 +265,7 @@ public class FundBillService {
             if (dayActual != null) {
                 source = FundDailyBillDto.SOURCE_ACTUAL;
                 long dayGross = dailyGross.get(e.getKey().date());
-                channelFee = Math.round((double) dayActual * a.gross / dayGross);
+                channelFee = prorateCents(dayActual, a.gross, dayGross);
             } else {
                 source = FundDailyBillDto.SOURCE_ESTIMATED;
                 channelFee = estimateChannelFeeCents(a.gross, channelFeeBps());

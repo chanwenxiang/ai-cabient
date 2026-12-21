@@ -22,6 +22,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,6 +41,7 @@ class MerchantTeamAdminServiceTest {
     @Mock OperatorUserIdAllocator operatorUserIdAllocator;
     @Mock DistributedLockService distributedLockService;
     @Mock com.aicabinet.trade.mapper.MerchantRoleTemplateMapper roleTemplateMapper;
+    @Mock com.aicabinet.trade.auth.SessionRevocationService sessionRevocationService;
 
     private MerchantTeamAdminService service;
 
@@ -51,6 +53,36 @@ class MerchantTeamAdminServiceTest {
                 userRoleRepository, roleRepository, auditService, passwordEncoder,
                 operatorUserIdAllocator, distributedLockService);
         service.setRoleTemplateMapper(roleTemplateMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "sessionRevocationService", sessionRevocationService);
+    }
+
+    @Test
+    void resetTeamUserPassword_bumpsSessionEpochBeforeSavingPassword() {
+        when(distributedLockService.tryLock(AccountService.userAccountLockKey(2L), 60L, 5L)).thenReturn(true);
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(1L, MerchantFeaturePacks.TEAM))
+                .thenReturn(java.util.Set.of("M-1"));
+        when(userMerchantRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
+        com.aicabinet.trade.domain.UserInfo target = new com.aicabinet.trade.domain.UserInfo();
+        target.setUserId(2L);
+        target.setPhoneNumber("13900002222");
+        target.setName("店员");
+        target.setStatus("ACTIVE");
+        when(userInfoRepository.findByIdForUpdate(2L)).thenReturn(java.util.Optional.of(target));
+        when(passwordEncoder.encode("newpass123")).thenReturn("hash-new");
+        when(userRoleRepository.findByIdUserId(2L)).thenReturn(List.of());
+
+        var dto = service.resetTeamUserPassword(1L, 2L,
+                new com.aicabinet.common.dto.ResetMerchantUserPasswordRequest("newpass123"));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(sessionRevocationService, userInfoRepository);
+        order.verify(sessionRevocationService).bumpUserEpochQuietly(2L);
+        order.verify(userInfoRepository).save(target);
+        assertEquals("hash-new", target.getPasswordHash());
+        assertEquals(2L, dto.userId());
+        verify(auditService).appendLog(1L, "MERCHANT_USER_RESET_PASSWORD", "USER", "2", null);
+        verify(distributedLockService).unlock(AccountService.userAccountLockKey(2L));
     }
 
     @Test

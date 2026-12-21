@@ -158,6 +158,23 @@ class FundBillChannelFeeRateTest {
     }
 
     @Test
+    @DisplayName("整数交叉相乘分摊：半入口径与 Math.round 一致，大额不溢出、不丢精度")
+    void prorateCents_usesExactIntegerHalfUp() {
+        // 22.5 → 23，67.5 → 68（与既有实结分摊用例同口径）
+        assertEquals(23L, FundBillService.prorateCents(90L, 10_000L, 40_000L));
+        assertEquals(68L, FundBillService.prorateCents(90L, 30_000L, 40_000L));
+        // 负数半入同 Math.round（-1.5 → -1）
+        assertEquals(-1L, FundBillService.prorateCents(-3L, 1L, 2L));
+        // 分母非法/乘数为 0 不抛异常
+        assertEquals(0L, FundBillService.prorateCents(90L, 10_000L, 0L));
+        assertEquals(0L, FundBillService.prorateCents(90L, 0L, 10_000L));
+        // 大额：5000 亿分 * 60bps = 30 亿分；乘积超过 long 上限仍按 BigInteger 精确折算
+        assertEquals(3_000_000_000L, FundBillService.estimateChannelFeeCents(500_000_000_000L, 60));
+        assertEquals(1_000_000_000_000_000L,
+                FundBillService.estimateChannelFeeCents(10_000_000_000_000_001L, 1000));
+    }
+
+    @Test
     @DisplayName("CB-020③：日账单通道费实结优先——按 gross 占比分摊，尾差挂最大商户行")
     void dailyBill_actualFeeFromRecon_distributedByGrossShare() {
         // 日实结 90 分；M-1 gross 10000（25%）、M-2 gross 30000（75%）
