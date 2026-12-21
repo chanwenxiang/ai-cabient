@@ -146,6 +146,15 @@ const refreshLoading = ref(false);
 /** R2-A14：连选两个商品时旧响应晚到会把新商品的审核状态/驳回原因盖回旧的 */
 let stateSeq = 0;
 
+/**
+ * 建档成功提示最多停留 4 秒后强制关闭：Element Plus 消息默认在鼠标悬停时暂停倒计时，
+ * 长文案容易长期挂在顶部遮挡操作栏。
+ */
+function showSuccessToast(message: string, ms = 4000) {
+  const handler = ElMessage.success({ message, duration: 0, showClose: true });
+  window.setTimeout(() => handler.close(), ms);
+}
+
 async function loadState() {
   const code = queryBarCode.value.trim();
   if (!code) {
@@ -196,22 +205,18 @@ async function doCreate() {
     queryBarCode.value = createForm.barCode.trim();
     if (!res) {
       // 后端只在条码已挂接我方 SKU 时返回状态快照；未挂接的新条码返回 null，不能解引用
-      ElMessage.success({
-        message:
-          '建档成功：该条码尚未挂接我方 SKU（暂无状态快照）。请到「商品管理 → 将邑挂接」搜索或输入该条码完成挂接，再按状态推进（待手机采集则到商户小程序「商品采集」页拍照提交）',
-        duration: 8000
-      });
+      showSuccessToast(
+        '建档成功：该条码尚未挂接我方 SKU（暂无状态快照）。请到「商品管理 → 将邑挂接」搜索或输入该条码完成挂接，再按状态推进（待手机采集则到商户小程序「商品采集」页拍照提交）'
+      );
       return;
     }
     const resState = res.jiangyiState || res.state;
     const stateText = jiangyiStateText(resState);
-    ElMessage.success({
-      message:
-        resState === 'READY'
-          ? `建档成功（${stateText}）：该商品已有识别资料，可免采集；请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU 后再上架`
-          : `建档成功（${stateText}）：请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交`,
-      duration: 8000
-    });
+    showSuccessToast(
+      resState === 'READY'
+        ? `建档成功（${stateText}）：该商品已有识别资料，可免采集；请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU 后再上架`
+        : `建档成功（${stateText}）：请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交`
+    );
   } catch (e) {
     ElMessage.error(errorMessage(e, '建档失败'));
   } finally {
