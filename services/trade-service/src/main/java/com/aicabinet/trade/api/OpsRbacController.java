@@ -158,7 +158,7 @@ public class OpsRbacController {
             @Valid @RequestBody CreateOpsOperatorRequest body) {
         CreateOperatorResult result = rbacService.createOperator(operatorId(request), body);
         // 事务已提交：尽力下发初始密码短信（开关关/发送失败都静默，不阻断建号）
-        provisionSmsService.notifyInitialPassword(result.operator().userId(), result.tempPassword());
+        provisionSmsService.notifyCreated(result.operator().userId(), result.tempPassword());
         return ApiResponse.ok(result);
     }
 
@@ -185,7 +185,7 @@ public class OpsRbacController {
             @PathVariable Long userId) {
         CreateOperatorResult result = rbacService.resetOperatorPassword(operatorId(request), userId);
         // 超管重置后同样尽力短信下发随机临时密码（开关关/失败静默）
-        provisionSmsService.notifyInitialPassword(userId, result.tempPassword());
+        provisionSmsService.notifyReset(userId, result.tempPassword());
         return ApiResponse.ok(result);
     }
 

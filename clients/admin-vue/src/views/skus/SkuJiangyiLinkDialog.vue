@@ -1,19 +1,28 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { api } from '@/api/client';
+import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus';
+import { api, authFetch } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { centsToYuanFixed } from '@/utils/display';
+import { validateImageFile } from '@/utils/upload-validate';
 import { jiangyiStateText } from '@aicabinet/shared-uni/format';
+import type { FileAttachmentDto } from '@aicabinet/shared-types';
+import { useAuthStore } from '@/stores/auth';
+import JiangyiMultiShelfDialog from './JiangyiMultiShelfDialog.vue';
 
 // R3-A20：弹窗内挂接/解挂/删除成功后通知父页刷新「将邑挂接」状态列 ——
 // 原先父页只靠列表 items 变化的 watch 拉全量，弹窗路径的状态列永远停留旧值。
 const emit = defineEmits<{ changed: [] }>();
 const router = useRouter();
+const auth = useAuthStore();
+const canMultiShelf = computed(
+  () => auth.hasPerm('ops:device:list') && auth.hasPerm('ops:device:edit')
+);
+const multiShelfDialog = ref<InstanceType<typeof JiangyiMultiShelfDialog> | null>(null);
 
-/** 跳转「将邑商品」建档页并带入当前 SKU 已知信息（条码/名称/售价/规格/品牌/分类/形态）。 */
+/** 跳转「将邑商品」建档页并带入当前 SKU 已知信息（条码/名称/售价/规格/品牌/主图/分类/形态）。 */
 function goCreateProduct() {
   const query: Record<string, string> = {};
   const barcode = skuBarcode.value.trim();
@@ -26,6 +35,8 @@ function goCreateProduct() {
   if (salePrice) query.salePrice = salePrice;
   if (specs) query.specs = specs;
   if (brandName) query.brandName = brandName;
+  const mainImg = createForm.value.mainImg.trim() || skuImageUrl.value.trim();
+  if (mainImg) query.imageUrl = mainImg;
   if (createForm.value.catId) query.categoryId = String(createForm.value.catId);
   if (createForm.value.category) query.category = createForm.value.category;
   visible.value = false;
@@ -154,6 +165,7 @@ function emptyCreateForm() {
     brandName: '',
     purchasePrice: '',
     salePrice: '',
+    mainImg: '',
     color: undefined as number | undefined,
     category: '',
     catId: undefined as number | undefined
@@ -161,6 +173,7 @@ function emptyCreateForm() {
 }
 const createForm = ref(emptyCreateForm());
 const creating = ref(false);
+const mainImageUploading = ref(false);
 
 /** 当前生效挂接（非 RETIRED）；同一 SKU 只允许一条，存在时隐藏新建档区。 */
 const activeLinks = computed(() => links.value.filter((link) => link.syncStatus !== 'RETIRED'));
@@ -263,12 +276,14 @@ function open(row: {
   createForm.value = emptyCreateForm();
   // 建档表单尽量按我方 SKU 预填，运营只核改不重输（条码/名称另从 skuBarcode/skuName 提交）。
   // 规格/品牌留空时后端分别兜底「标准」「通用」；售价必填且 >0，取我方现价。
-  // 不预填/不要求主图：§7.6 mainImg 可选，留空由将邑按条码自动带出标准库资料。
+  // 主图默认取我方商品主图并随请求提交：§7.6 虽标可选，但将邑标准库没有该条码时厂商会拒绝
+  // 建档并报「请先上传或选择商品主图」；弹窗内可上传更换或清空。
   createForm.value.specs = row.spec || '';
   createForm.value.brandName = (row.brand || '').trim();
   createForm.value.salePrice = row.priceCents != null ? centsToYuanFixed(row.priceCents) : '';
   createForm.value.purchasePrice =
     row.purchaseCostCents != null ? centsToYuanFixed(row.purchaseCostCents) : '';
+  createForm.value.mainImg = (row.imageUrl || '').trim();
   visible.value = true;
   void load();
   void loadCategories();
@@ -408,6 +423,49 @@ async function confirmBind() {
   }
 }
 
+async function onMainImageUpload(options: UploadRequestOptions) {
+  const file = options.file as File;
+  if (!file) return;
+  const check = validateImageFile(file);
+  if (!check.ok) {
+    ElMessage.warning(check.message);
+    options.onError?.(new Error(check.message) as never);
+    return;
+  }
+  mainImageUploading.value = true;
+  try {
+    const base =
+      (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '') || globalThis.location.origin;
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await authFetch(`${base}${AdminEndpoints.skusImage}`, {
+      method: 'POST',
+      body: formData
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.code !== 0) {
+      throw new Error(json.message || `上传失败 (${res.status})`);
+    }
+    const uploaded = json.data as FileAttachmentDto;
+    if (!uploaded?.url) {
+      throw new Error('上传成功但未返回图片地址');
+    }
+    createForm.value.mainImg = uploaded.url;
+    ElMessage.success('商品主图已上传');
+    options.onSuccess?.(uploaded as never);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '上传失败';
+    ElMessage.error(msg);
+    options.onError?.(e as never);
+  } finally {
+    mainImageUploading.value = false;
+  }
+}
+
+function openMultiShelf() {
+  multiShelfDialog.value?.open({ skuId: skuId.value, skuName: skuName.value });
+}
+
 async function createInJiangyi() {
   if (!createForm.value.catId) {
     ElMessage.warning('请选择将邑分类（列表加载失败时可手填编号）');
@@ -438,6 +496,7 @@ async function createInJiangyi() {
         brandName: createForm.value.brandName.trim() || '通用',
         purchasePrice: createForm.value.purchasePrice.trim() || '0',
         salePrice: createForm.value.salePrice.trim() || '0',
+        mainImg: createForm.value.mainImg.trim() || undefined,
         color: createForm.value.color,
         category: createForm.value.category,
         barCode: skuBarcode.value.trim() || undefined
@@ -537,6 +596,18 @@ defineExpose({ open });
             </div>
           </div>
           <div v-if="link.syncStatus !== 'RETIRED'" class="jy-link-card-actions">
+            <el-button
+              v-if="
+                canMultiShelf &&
+                (link.jiangyiState === 'READY' || link.jiangyiState === 'CABINET_PENDING')
+              "
+              link
+              type="primary"
+              size="small"
+              @click="openMultiShelf()"
+            >
+              同步上架到其他柜机
+            </el-button>
             <el-tooltip
               v-if="link.syncStatus === 'CREATED'"
               content="仅在将邑侧名称/规格填错需要返工时使用；常规流程请用「解挂」或重新挂接"
@@ -714,7 +785,8 @@ defineExpose({ open });
         <div class="jy-link-hint">
           与上方「搜索将邑商品库挂接」是两条路径：上面是挂接厂商已有商品，这里是先在将邑建档（§7.6）、再自动挂接。
           条码、名称、规格、品牌、价格已按我方商品预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
-          无需上传主图：不传时由将邑按条码从标准商品库自动带出资料。注意：只到「将邑商品」页建档不会建立我方
+          商品主图已预填我方商品主图，可上传更换或清空：将邑标准库已有该条码时可留空自动带出，
+          将邑没有的商品必须提供主图，否则将邑会报「请先上传或选择商品主图」。注意：只到「将邑商品」页建档不会建立我方
           SKU 挂接，需回到本弹窗完成挂接。
         </div>
         <el-form label-width="auto">
@@ -787,6 +859,35 @@ defineExpose({ open });
                 </el-select>
                 <div class="jy-link-hint">
                   必选；用于将邑侧商品归类，不影响端侧识别。将邑仅支持这五种，无「罐装」——罐装饮品请选「瓶装」
+                </div>
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="商品主图">
+                <div class="jy-link-img-row">
+                  <el-input
+                    v-model="createForm.mainImg"
+                    placeholder="默认取我方商品主图；将邑没有的新品必填，可上传或填写公网图片地址"
+                    clearable
+                  />
+                  <el-upload
+                    :show-file-list="false"
+                    accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                    :http-request="onMainImageUpload"
+                    :disabled="mainImageUploading"
+                  >
+                    <el-button :loading="mainImageUploading" plain>上传主图</el-button>
+                  </el-upload>
+                  <img
+                    v-if="createForm.mainImg.trim()"
+                    :src="createForm.mainImg.trim()"
+                    class="jy-link-img-preview"
+                    alt="主图预览"
+                    referrerpolicy="no-referrer"
+                  />
+                </div>
+                <div class="jy-link-hint">
+                  仅用于将邑建档，不改我方商品主图。将邑标准库已有该条码时可留空自动带出；将邑没有的商品必须提供主图，否则将邑会拒绝建档
                 </div>
               </el-form-item>
             </el-col>
@@ -880,6 +981,8 @@ defineExpose({ open });
       </el-button>
     </template>
   </el-dialog>
+
+  <JiangyiMultiShelfDialog ref="multiShelfDialog" />
 </template>
 
 <style scoped>

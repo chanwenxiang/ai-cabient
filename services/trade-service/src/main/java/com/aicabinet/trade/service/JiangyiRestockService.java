@@ -23,8 +23,13 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -87,6 +92,9 @@ public class JiangyiRestockService {
     public record Preview(List<PreviewLine> lines, List<String> skippedSkus,
                           List<String> skippedReasons) {}
 
+    /** 候选柜预览摘要（多柜同步上架候选列表用，不携带售价）。 */
+    public record CandidatePreview(boolean containsTarget, String skipReason, int lineCount) {}
+
     public record SubmitLine(String barCode, int stockNum, long salePriceCents) {}
 
     public record SubmitCommand(int floorNum, List<SubmitLine> lines, boolean confirmDelist) {}
@@ -130,6 +138,82 @@ public class JiangyiRestockService {
                     pricingService.resolveUnitPriceCents(deviceId, sku, policy)));
         }
         return new Preview(lines, skipped, skippedReasons);
+    }
+
+    /**
+     * 多柜候选评估摘要（只读、批量）：一次加载全部柜库存、商品、挂接，避免逐柜 {@link #preview(String)}
+     * 造成的「柜数 × SKU 数」查询放大；判定口径与 preview 一致，但不计算售价（候选列表不展示售价）。
+     * 入参 deviceIds 须为已绑定的将邑柜（调用方按绑定与数据范围过滤）。
+     */
+    public Map<String, CandidatePreview> candidatePreviews(Collection<String> deviceIds, String focusSkuId) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        List<String> devices = new ArrayList<>(deviceIds);
+        Map<String, List<DeviceSkuInventory>> invByDevice = new LinkedHashMap<>();
+        for (DeviceSkuInventory inventory : inventoryMapper.findByIdDeviceIdIn(devices)) {
+            invByDevice.computeIfAbsent(inventory.getDeviceId(), k -> new ArrayList<>()).add(inventory);
+        }
+        Set<String> skuIds = new LinkedHashSet<>();
+        for (List<DeviceSkuInventory> rows : invByDevice.values()) {
+            for (DeviceSkuInventory inventory : rows) {
+                if (inventory.getSkuId() != null && !inventory.getSkuId().isBlank()) {
+                    skuIds.add(inventory.getSkuId());
+                }
+            }
+        }
+        Map<String, SkuCatalog> skus = new HashMap<>();
+        for (SkuCatalog sku : skuCatalogMapper.findBySkuIds(skuIds)) {
+            skus.put(sku.getSkuId(), sku);
+        }
+        Map<String, List<JiangyiSkuJiangyiLink>> linksBySku = new HashMap<>();
+        for (JiangyiSkuJiangyiLink link : linkMapper.listBySkus(skuIds)) {
+            linksBySku.computeIfAbsent(link.getSkuId(), k -> new ArrayList<>()).add(link);
+        }
+        Map<String, CandidatePreview> out = new LinkedHashMap<>();
+        for (String deviceId : devices) {
+            int lineCount = 0;
+            boolean containsTarget = false;
+            String targetSkipReason = null;
+            for (DeviceSkuInventory inventory : invByDevice.getOrDefault(deviceId, List.of())) {
+                String skuId = inventory.getSkuId();
+                boolean isTarget = focusSkuId != null && focusSkuId.equals(skuId);
+                if (skuId == null || skuId.isBlank()) {
+                    if (isTarget) {
+                        targetSkipReason = "无挂接/无条码";
+                    }
+                    continue;
+                }
+                if (!skus.containsKey(skuId)) {
+                    if (isTarget) {
+                        targetSkipReason = "商品不存在";
+                    }
+                    continue;
+                }
+                List<JiangyiSkuJiangyiLink> active = linksBySku.getOrDefault(skuId, List.of()).stream()
+                        .filter(l -> "BOUND".equals(l.getSyncStatus()) || "CREATED".equals(l.getSyncStatus()))
+                        .toList();
+                JiangyiSkuJiangyiLink link = active.stream()
+                        .filter(l -> l.getBarCode() != null && !l.getBarCode().isBlank())
+                        .filter(l -> isRestockReady(l.getJiangyiState()))
+                        .findFirst().orElse(null);
+                if (link == null) {
+                    if (isTarget) {
+                        targetSkipReason = skipReason(active);
+                    }
+                    continue;
+                }
+                lineCount++;
+                if (isTarget) {
+                    containsTarget = true;
+                }
+            }
+            String reason = containsTarget ? null
+                    : targetSkipReason != null ? targetSkipReason
+                    : "该柜库存清单没有它的可上架行（未挂接/未就绪）";
+            out.put(deviceId, new CandidatePreview(containsTarget, reason, lineCount));
+        }
+        return out;
     }
 
     /** §7.11 提交该层最终库存；返回 historyNo + 首轮 §7.12 进度（UI 继续轮 progress）。 */

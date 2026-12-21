@@ -993,7 +993,8 @@ export const DICT = {
     INVENTORY_MISMATCH: '库存差异',
     // 历史存量告警类型：缺字典会在商户端行首渲染成「未知」，标签与 exception_type 对齐
     BALANCE_INSUFFICIENT: '余额不足',
-    JIANGYI_AUTO_RESTOCK_SYNC_FAIL: '将邑货道自动同步失败'
+    JIANGYI_AUTO_RESTOCK_SYNC_FAIL: '将邑货道自动同步失败',
+    JIANGYI_MULTI_SHELF_FAIL: '将邑多柜同步上架失败'
   },
   /** 商品类目：运营在字典管理维护；runtime 为准 */
   category_code: {} as Record<string, string>,

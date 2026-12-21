@@ -8,6 +8,7 @@ import com.aicabinet.trade.dto.JiangyiRestockDtos.State;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -35,11 +36,14 @@ public class JiangyiProductStateService {
 
     private final JiangyiRestockClient client;
     private final JiangyiSkuJiangyiLinkMapper linkMapper;
+    private final String publicBaseUrl;
 
     public JiangyiProductStateService(JiangyiRestockClient client,
-                                      JiangyiSkuJiangyiLinkMapper linkMapper) {
+                                      JiangyiSkuJiangyiLinkMapper linkMapper,
+                                      @Value("${JIANGYI_PUBLIC_BASE_URL:}") String publicBaseUrl) {
         this.client = client;
         this.linkMapper = linkMapper;
+        this.publicBaseUrl = publicBaseUrl;
     }
 
     /** §7.5 查询单个条码状态（显式动作，有写副作用）。 */
@@ -49,7 +53,11 @@ public class JiangyiProductStateService {
 
     /** §7.6 新建商品；同条码重复调用幂等，直接返回当前状态。 */
     public Optional<JiangyiSkuJiangyiLink> create(ProductCreateCommand command) {
-        return persist(client.create(command), command.barCode());
+        ProductCreateCommand forwarded = new ProductCreateCommand(
+                command.barCode(), command.salePriceCents(), command.purchasePriceCents(),
+                command.name(), command.brandName(), command.specs(), command.category(),
+                command.categoryId(), command.colorId(), absoluteImageUrl(command.mainImg()));
+        return persist(client.create(forwarded), command.barCode());
     }
 
     /** §7.9 提交手机采集（返回 REVIEWING）并落快照。 */
@@ -128,6 +136,22 @@ public class JiangyiProductStateService {
             linkMapper.clearRejectCause(row.getId());
         }
         return Optional.of(row);
+    }
+
+    /**
+     * 将邑 mainImg 由厂商服务端直接抓取：我方 SKU 图返回的是站内相对路径
+     * （/api/v2/media/sku-images/…），发送前按 JIANGYI_PUBLIC_BASE_URL 补成公网绝对地址；
+     * 已是 http(s) 的完整 URL 原样保留，基址未配置时保持原值。
+     */
+    private String absoluteImageUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return url;
+        }
+        String trimmed = url.trim();
+        if (trimmed.startsWith("/") && publicBaseUrl != null && !publicBaseUrl.isBlank()) {
+            return publicBaseUrl.replaceAll("/+$", "") + trimmed;
+        }
+        return trimmed;
     }
 
     private static String firstNonBlank(String a, String b) {

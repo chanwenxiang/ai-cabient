@@ -703,6 +703,28 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-21（全量审查修复：步骤门闩/转派权限/部署变量/下拉权限守卫）
+
+- ✅ 商户端步骤门闩尊重 `replenishment.complete.require_door`：为 false 时签到后直接进入核对，`confirmLines`/改数量不再强制要求开门，避免关闸后流程卡死；补单测。
+- ✅ 异常转派新增轻量候选接口 `GET /api/v2/ops/admin/exceptions/assignees`（与转派同权限 `ops:exception:handle`），只返回启用中的运营/管理员；转派提交校验接收人有效性，修复运营角色被 `/rbac/operators` 403 拦死的问题。
+- ✅ 部署变量补齐：`docker-compose.apps.yml` / `docker-compose.full.yml` 透传 `SMS_PROVISION_RESET_TEMPLATE_CODE`。
+- ✅ 下拉选项请求补权限守卫（维修工单/消息记录/线长），无对应权限不再 403 刷接口；修复异常/通知/优惠券页面格式。
+- ✅ P3 收尾：维修工单负责人/指派人补 32 字符长度校验（下拉 allow-create 后不丢原输入约束）；多柜同步弹窗候选柜改复选列表并显示「将提交 N 行」（同时过 `check-admin-table-gate`，不新增裸 `<el-table>`）；admin 产物重建并按逐 chunk 归因把总 JS 预算校准 3580→3600KB。
+- ✅ 复审收尾：删除 `SmsProperties` 11 参便捷构造器（多构造器使 Spring 将嵌套 `sms` 绑为 null，服务启动 NPE），调用点统一走 12 参 canonical 并新增 `AuthPropertiesBindingTest`；`/jiangyi/products/create` 主图相对路径按 `JIANGYI_PUBLIC_BASE_URL` 补公网绝对地址（补相对/绝对两例测试）；维修工单成员下拉仅在 `ops:dept:list/edit` 时请求。
+- ✅ P3 收尾：多柜同步弹窗改为逐柜调用批量接口（每次 1 台，结果逐台回显、单台失败不拖累其余，避免 20 台串行外部调用撞前端 30s 超时）；候选柜评估新增 `JiangyiRestockService.candidatePreviews` 一次批量加载库存/商品/挂接且不算价（消除逐柜 preview 的柜数×SKU 数查询放大）；补 `candidatePreviewsBatchesQueriesAndMirrorsPreviewVerdicts` 等测试。
+
+### 2026-12-21（多柜批量同步上架：商品级采集一次，其他柜逐柜确认提交）
+
+- ✅ 新增「商品管理 → 将邑挂接弹窗 → 同步上架到其他柜机」：候选项只列含该 SKU 库存的已绑定将邑柜（按操作人设备范围过滤），逐柜展示可同步/跳过原因；勾选后按柜提交该层最终库存（§7.11），逐柜回显并轮询 §7.12 参数进度。后端 `JiangyiMultiShelfService` 复用 `JiangyiRestockService.preview/submit`，新增 `GET /skus/{skuId}/jiangyi/shelf-candidates` 与 `POST /skus/{skuId}/jiangyi/shelf-batch`（权限沿用 `ops:device:list/edit`；路径无 `{deviceId}`，范围校验在服务层补 `requireDeviceAccess`）。
+- 📌 安全口径：必须勾选覆盖确认；目标 SKU 不在该柜预览清单时直接跳过不提交（防整层覆盖误下架）；单柜失败落 `JIANGYI_MULTI_SHELF_FAIL` 运营异常且不拖垮其余柜；单批上限 20 台。手机采集仍是商品级一次（§7.7–7.9），柜内采集仍是每柜可选增强。
+- 🧪 新增 `JiangyiMultiShelfServiceTest` 7 例 + 控制器 2 例；trade 定向 22/22 绿；admin vue-tsc / vitest 200 例 / 相关门禁绿；OpenAPI 生成物已用临时 trade 实例现抓重生成；竞品台账 CB-107（将邑官方 V16 §7.11/7.12 单柜覆盖语义 + 友宝/丰e足食公开资料未查到跨柜批量上架）。
+
+### 2026-12-21（将邑建档补主图字段：新品必填）
+
+- ✅ 「将邑挂接 → 新建档并挂接」弹窗恢复「商品主图」字段：默认预填我方 SKU 主图并随 `POST /skus/{skuId}/jiangyi-link/create` 提交，可上传更换（复用 `/ops/admin/skus/image`）或清空；「将邑商品」页新条码建档同步加主图，并接收从挂接弹窗跳转带入的 `imageUrl`。
+- 📌 根因：现行 V16 §7.6 标 `mainImg` 可选的前提是条码已在将邑标准库；将邑没有的新品厂商会拒绝并回「请先上传或选择商品主图」，此前按「可选」删掉前端主图字段导致该类商品无法建档（lessons #564）。
+- 🧪 vue-tsc / eslint / prettier / admin vitest 200 / `check-jiangyi-autobind-verified-hint`（含自测）通过。
+
 ### 2026-12-20（A7 异步识别结算补 RuntimeException 兜底）
 
 - ✅ `SessionSettleService.doCompleteAsyncRecognition` 补 `catch (RuntimeException)`：非 typed 运行时异常不再逃逸，

@@ -81,7 +81,7 @@ class ProductionStartupValidatorCorsTest {
 
             AuthProperties.SmsProperties sms = new AuthProperties.SmsProperties(
                     "482913", 300, "https://sms.example.com/send",
-                    "webhook", null, null, null, null, null, null, null);
+                    "webhook", null, null, null, null, null, null, null, null);
             AuthProperties authProperties = mock(AuthProperties.class);
             when(authProperties.jwtSecret()).thenReturn("prod-jwt-secret-32bytes-at-least!!!!");
             when(authProperties.cookieEnabled()).thenReturn(true);

@@ -2416,6 +2416,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/skus/{skuId}/jiangyi/shelf-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["shelfBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/skus/{skuId}/jiangyi-link/{linkId}/main-image": {
         parameters: {
             query?: never;
@@ -7840,6 +7856,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/skus/{skuId}/jiangyi/shelf-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["shelfCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/skus/barcode-lookup": {
         parameters: {
             query?: never;
@@ -9437,6 +9469,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["detail_3"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/exceptions/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assignees"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14895,6 +14943,46 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
         };
+        ShelfBatchRequest: {
+            deviceIds?: string[];
+            /** Format: int32 */
+            floorNum?: number;
+            confirmDelist?: boolean;
+        };
+        ApiResponseBatchShelfResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["BatchShelfResult"];
+        };
+        BatchDeviceResult: {
+            deviceId?: string;
+            deviceName?: string;
+            status?: string;
+            historyNo?: string;
+            progress?: components["schemas"]["RestockProgress"];
+            message?: string;
+        };
+        BatchShelfResult: {
+            skuId?: string;
+            skuName?: string;
+            barCode?: string;
+            /** Format: int32 */
+            floorNum?: number;
+            /** Format: int32 */
+            requestedDevices?: number;
+            devices?: components["schemas"]["BatchDeviceResult"][];
+        };
+        RestockProgress: {
+            ready?: boolean;
+            stage?: string;
+            /** Format: int32 */
+            total?: number;
+            /** Format: int32 */
+            applied?: number;
+            pendingNames?: string[];
+            pendingCodes?: string[];
+        };
         ApiResponseJiangyiSkuJiangyiLink: {
             /** Format: int32 */
             code?: number;
@@ -16386,16 +16474,6 @@ export interface components {
             barCode?: string;
             mainImg?: string;
             onShelf?: boolean;
-        };
-        RestockProgress: {
-            ready?: boolean;
-            stage?: string;
-            /** Format: int32 */
-            total?: number;
-            /** Format: int32 */
-            applied?: number;
-            pendingNames?: string[];
-            pendingCodes?: string[];
         };
         SubmitResult: {
             historyNo?: string;
@@ -18186,6 +18264,29 @@ export interface components {
             size?: number;
             /** Format: int64 */
             total?: number;
+        };
+        ApiResponseSkuShelfCandidates: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SkuShelfCandidates"];
+        };
+        DeviceCandidate: {
+            deviceId?: string;
+            deviceName?: string;
+            identifier?: string;
+            /** Format: int32 */
+            stockNum?: number;
+            eligible?: boolean;
+            skipReason?: string;
+            /** Format: int32 */
+            previewLineCount?: number;
+        };
+        SkuShelfCandidates: {
+            skuId?: string;
+            skuName?: string;
+            barCode?: string;
+            devices?: components["schemas"]["DeviceCandidate"][];
         };
         ApiResponseListJiangyiSkuJiangyiLink: {
             /** Format: int32 */
@@ -20013,6 +20114,17 @@ export interface components {
         OpsExceptionDetailDto: {
             exception?: components["schemas"]["OpsExceptionDto"];
             actions?: components["schemas"]["OpsExceptionActionDto"][];
+        };
+        ApiResponseListAssigneeOption: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AssigneeOption"][];
+        };
+        AssigneeOption: {
+            /** Format: int64 */
+            userId?: number;
+            name?: string;
         };
         ApiResponseListDictTypeDto: {
             /** Format: int32 */
@@ -26909,6 +27021,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseSkuCatalogDto"];
+                };
+            };
+        };
+    };
+    shelfBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseBatchShelfResult"];
                 };
             };
         };
@@ -36070,6 +36208,28 @@ export interface operations {
             };
         };
     };
+    shelfCandidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSkuShelfCandidates"];
+                };
+            };
+        };
+    };
     barcodeLookup: {
         parameters: {
             query: {
@@ -38414,6 +38574,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseOpsExceptionDetailDto"];
+                };
+            };
+        };
+    };
+    assignees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListAssigneeOption"];
                 };
             };
         };

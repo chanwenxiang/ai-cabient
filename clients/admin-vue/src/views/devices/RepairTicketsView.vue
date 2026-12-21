@@ -268,7 +268,24 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="负责人">
-              <el-input v-model="form.assignee" placeholder="维修人员/班组" />
+              <!-- 选项 = 部门管理中「维修部门」的成员；allow-create 兜底：
+                   部门未建/无成员时仍可手动输入（后端 assignee 本就是自由文本） -->
+              <el-select
+                v-model="form.assignee"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                placeholder="选择维修人员或手动输入"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="name in repairMemberOptions"
+                  :key="name"
+                  :label="name"
+                  :value="name"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="24">
@@ -370,7 +387,23 @@
       />
       <el-form label-position="top" style="margin-top: 14px" @submit.prevent="submitAssign">
         <el-form-item label="指派人">
-          <el-input v-model="assignee" placeholder="填写负责维修的人员/班组" maxlength="32" />
+          <!-- 与新建弹窗同源：维修部门成员下拉，allow-create 兜底手动输入 -->
+          <el-select
+            v-model="assignee"
+            filterable
+            clearable
+            allow-create
+            default-first-option
+            placeholder="选择维修人员或手动输入"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="name in repairMemberOptions"
+              :key="name"
+              :label="name"
+              :value="name"
+            />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -388,6 +421,7 @@ import { CircleCheck, CircleClose, VideoPlay, View } from '@element-plus/icons-v
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
+import { useAuthStore } from '@/stores/auth';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { useDeviceOptions } from '@/composables/useDeviceOptions';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
@@ -487,20 +521,60 @@ const form = reactive({
   remark: ''
 });
 
+const auth = useAuthStore();
 const statusOptions = useDictOptions('repair_ticket_status');
 const priorityOptions = useDictOptions('dispute_priority');
 const faultOptions = useDictOptions('repair_fault_type');
+
+/** 「维修部门」成员（deptName 精确匹配，2026-12-21 用户拍板）：新建工单负责人的下拉选项。
+ *  部门不存在/接口失败时留空，下拉退化为 allow-create 手动输入，不挡创建。 */
+const REPAIR_DEPT_NAME = '维修部门';
+const repairMemberOptions = ref<string[]>([]);
+async function loadRepairMemberOptions() {
+  const canListDept =
+    auth.hasPerm('ops:dept:list') ||
+    auth.hasPerm('ops:approval:config') ||
+    auth.hasPerm('ops:rbac:assign');
+  if (!canListDept) return;
+  try {
+    const depts =
+      (await api.request<Array<{ deptId: string | number; deptName: string }>>(
+        AdminEndpoints.departments,
+        'GET'
+      )) || [];
+    const dept = depts.find((d) => d.deptName === REPAIR_DEPT_NAME);
+    // members 端点只放行 ops:dept:list / ops:dept:edit；仅凭审批配置或分配权限进来时不发必然 403 的请求
+    if (!dept || (!auth.hasPerm('ops:dept:list') && !auth.hasPerm('ops:dept:edit'))) {
+      repairMemberOptions.value = [];
+      return;
+    }
+    const data = await api.request<{ userIds: number[]; userNames: string[] }>(
+      AdminEndpoints.departmentMembers(dept.deptId),
+      'GET'
+    );
+    repairMemberOptions.value = (data?.userNames || []).filter((n) => !!String(n || '').trim());
+  } catch {
+    repairMemberOptions.value = [];
+  }
+}
 
 function openAssign() {
   if (!crud.hasSelection) return;
   assignee.value = '';
   assignVisible.value = true;
+  void loadRepairMemberOptions();
 }
+
+const ASSIGNEE_MAX_LENGTH = 32;
 
 async function submitAssign() {
   const name = assignee.value.trim();
   if (!name) {
     ElMessage.warning('请填写指派人');
+    return;
+  }
+  if (name.length > ASSIGNEE_MAX_LENGTH) {
+    ElMessage.warning(`指派人不能超过 ${ASSIGNEE_MAX_LENGTH} 个字符`);
     return;
   }
   assignSaving.value = true;
@@ -620,11 +694,16 @@ function openCreate() {
   form.remark = '';
   createVisible.value = true;
   if (!deviceOptions.value.length) void loadDeviceOptions();
+  void loadRepairMemberOptions();
 }
 
 async function create() {
   if (!form.deviceId || !form.title.trim()) {
     ElMessage.warning('请填写设备与标题');
+    return;
+  }
+  if ((form.assignee || '').trim().length > ASSIGNEE_MAX_LENGTH) {
+    ElMessage.warning(`负责人不能超过 ${ASSIGNEE_MAX_LENGTH} 个字符`);
     return;
   }
   saving.value = true;

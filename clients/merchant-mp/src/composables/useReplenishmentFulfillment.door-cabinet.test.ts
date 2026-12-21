@@ -27,17 +27,26 @@ function make(
   doorCabinet: boolean,
   lines: Line[],
   inventoryCaps: Record<string, { quantity: number; capacity: number }> = {},
-  headroomBySku: Record<string, Headroom> = {}
+  headroomBySku: Record<string, Headroom> = {},
+  gate: { checkedIn?: boolean; doorOpened?: boolean; requireDoor?: boolean } = {}
 ) {
+  const checkedIn = gate.checkedIn ?? true;
+  const doorOpened = gate.doorOpened ?? true;
+  const requireDoor = gate.requireDoor ?? true;
   const linesRef = ref<Line[]>(lines);
   const askConfirm = vi.fn().mockResolvedValue(true);
   const svc = useReplenishmentFulfillment({
-    selected: ref<Task>({ taskId: 9, deviceId: 'CAB-1', status: 'IN_PROGRESS' } as unknown as Task),
+    selected: ref<Task>({
+      taskId: 9,
+      deviceId: 'CAB-1',
+      status: 'IN_PROGRESS',
+      checkInAt: checkedIn ? '2026-12-21 10:00:00' : null
+    } as unknown as Task),
     lines: linesRef,
     linesConfirmed: ref(false),
     evidenceItems: ref([]),
     submitting: ref(false),
-    doorOpened: ref(false),
+    doorOpened: ref(doorOpened),
     openSessionId: ref(''),
     skipLocationCheck: ref(false),
     lineSummaryMap: ref({}),
@@ -45,7 +54,7 @@ function make(
     canRequest: computed(() => true),
     canSkipLocation: false,
     requireReplenishmentEvidence: computed(() => false),
-    requireReplenishmentDoor: computed(() => false),
+    requireReplenishmentDoor: computed(() => requireDoor),
     requireReplenishmentCheckInLocation: computed(() => false),
     checkInMaxDistanceM: computed(() => 0),
     detailIsPullOff: computed(() => false),
@@ -210,5 +219,54 @@ describe('useReplenishmentFulfillment 开门柜口径', () => {
       quantity: 2
     });
     expect(linesRef.value[0].quantity).toBe(2);
+  });
+});
+
+describe('useReplenishmentFulfillment 步骤门闩（禁止跳步）', () => {
+  beforeEach(() => {
+    confirmReplenishmentLines.mockReset();
+    confirmReplenishmentLines.mockImplementation(async (_taskId: number, rows: Line[]) => rows);
+    vi.mocked(showError).mockClear();
+  });
+
+  it('未开门时确认清单被拦（不能跳过开门）', async () => {
+    const { svc } = make(true, [line()], {}, {}, { doorOpened: false });
+    await svc.confirmLines();
+    expect(confirmReplenishmentLines).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith('请先开门再核对商品');
+  });
+
+  it('未签到时不能改数量，也不能确认清单', async () => {
+    const { svc, linesRef } = make(true, [line()], {}, {}, { checkedIn: false });
+    svc.adjustQty(linesRef.value[0], 1);
+    expect(linesRef.value[0].quantity).toBe(2);
+    svc.setLineQty(linesRef.value[0], 8);
+    expect(linesRef.value[0].quantity).toBe(2);
+    await svc.confirmLines();
+    expect(confirmReplenishmentLines).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith('请先现场签到');
+  });
+
+  it('签到后未开门也不能改数量', async () => {
+    const { svc, linesRef } = make(true, [line()], {}, {}, { doorOpened: false });
+    svc.adjustQty(linesRef.value[0], 1);
+    expect(linesRef.value[0].quantity).toBe(2);
+  });
+
+  it('require_door=false 时签到后无需开门即可改量并确认清单', async () => {
+    const { svc, linesRef } = make(
+      true,
+      [line()],
+      {},
+      {},
+      {
+        doorOpened: false,
+        requireDoor: false
+      }
+    );
+    svc.adjustQty(linesRef.value[0], 1);
+    expect(linesRef.value[0].quantity).toBe(3);
+    await svc.confirmLines();
+    expect(confirmReplenishmentLines).toHaveBeenCalledTimes(1);
   });
 });

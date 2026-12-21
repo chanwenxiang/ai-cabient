@@ -62,8 +62,10 @@ public record AuthProperties(
             String aliyunRegionId,
             /** 建号/超管重置后是否用阿里云短信下发初始密码；默认关（模板批下来再开）。 */
             Boolean provisionEnabled,
-            /** 初始密码通知模板 CODE（阿里云），如 SMS_512881871。 */
-            String provisionTemplateCode
+            /** 初始密码通知模板 CODE（阿里云，建号），如 SMS_512786912。 */
+            String provisionTemplateCode,
+            /** 密码重置通知模板 CODE（阿里云，超管重置），如 SMS_512821824。 */
+            String provisionResetTemplateCode
     ) {
         public SmsProperties {
             if (provider == null || provider.isBlank()) {

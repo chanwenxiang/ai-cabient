@@ -83,7 +83,7 @@ class ProductionStartupValidatorPaymentModeTest {
         when(authProperties.cookieSecure()).thenReturn(true);
         when(authProperties.sms()).thenReturn(new SmsProperties(
                 "482913", 300, "https://sms.example.com/send",
-                "webhook", null, null, null, null, null, null, null));
+                "webhook", null, null, null, null, null, null, null, null));
 
         WeChatPayProperties weChatPayProperties = mock(WeChatPayProperties.class);
         when(weChatPayProperties.enabled()).thenReturn(payEnabled);

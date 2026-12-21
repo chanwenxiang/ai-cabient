@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.client.JiangyiRestockClient;
 import com.aicabinet.trade.domain.JiangyiSkuJiangyiLink;
+import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductCreateCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.ProductState;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.State;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
@@ -43,7 +44,40 @@ class JiangyiProductStateServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new JiangyiProductStateService(client, linkMapper);
+        service = new JiangyiProductStateService(client, linkMapper, "https://public.example.com");
+    }
+
+    @Test
+    void createConvertsRelativeMainImgToPublicAbsoluteUrl() {
+        ProductCreateCommand command = new ProductCreateCommand(
+                "6970000000014", 400L, null, "矿富泉", "品牌", "1.5L", "bottle",
+                1, 0, "/api/v2/media/sku-images/123");
+        when(client.create(any())).thenReturn(new ProductState("6970000000014",
+                State.NEED_PHONE, "PHONE_CAPTURE", 99L, "矿富泉", null));
+        when(linkMapper.byBarCode("6970000000014")).thenReturn(Optional.of(new JiangyiSkuJiangyiLink()));
+
+        service.create(command);
+
+        ArgumentCaptor<ProductCreateCommand> captor = ArgumentCaptor.forClass(ProductCreateCommand.class);
+        verify(client).create(captor.capture());
+        assertEquals("https://public.example.com/api/v2/media/sku-images/123", captor.getValue().mainImg());
+        verify(linkMapper).updateById(any(JiangyiSkuJiangyiLink.class));
+    }
+
+    @Test
+    void createKeepsAbsoluteMainImgUnchanged() {
+        ProductCreateCommand command = new ProductCreateCommand(
+                "6970000000015", 400L, null, "矿富泉", "品牌", "1.5L", "bottle",
+                1, 0, "https://cdn.example.com/a.png");
+        when(client.create(any())).thenReturn(new ProductState("6970000000015",
+                State.READY, "RESTOCK", 100L, "矿富泉", null));
+        when(linkMapper.byBarCode("6970000000015")).thenReturn(Optional.of(new JiangyiSkuJiangyiLink()));
+
+        service.create(command);
+
+        ArgumentCaptor<ProductCreateCommand> captor = ArgumentCaptor.forClass(ProductCreateCommand.class);
+        verify(client).create(captor.capture());
+        assertEquals("https://cdn.example.com/a.png", captor.getValue().mainImg());
     }
 
     @Test

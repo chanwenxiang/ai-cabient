@@ -18,6 +18,11 @@ public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInven
         return selectList(Wrappers.<DeviceSkuInventory>lambdaQuery().eq(DeviceSkuInventory::getDeviceId, deviceId));
     }
 
+    /** 跨柜候选清单：某 SKU 在哪些柜机有库存行（多柜同步上架入口用）。 */
+    default List<DeviceSkuInventory> findBySkuId(String skuId) {
+        return selectList(Wrappers.<DeviceSkuInventory>lambdaQuery().eq(DeviceSkuInventory::getSkuId, skuId));
+    }
+
     default List<DeviceSkuInventory> findByIdDeviceIdIn(Collection<String> deviceIds) {
         if (deviceIds == null || deviceIds.isEmpty()) {
             return List.of();

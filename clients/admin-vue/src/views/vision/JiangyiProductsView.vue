@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage } from 'element-plus';
-import { api } from '@/api/client';
+import { ElMessage, type UploadRequestOptions } from 'element-plus';
+import { api, authFetch } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
+import { validateImageFile } from '@/utils/upload-validate';
 import HelpTip from '@/components/HelpTip.vue';
 import { useAuthStore } from '@/stores/auth';
+import type { FileAttachmentDto } from '@aicabinet/shared-types';
 import {
   yuanToCents,
   jiangyiStateText,
@@ -112,6 +114,7 @@ const createForm = reactive({
   salePriceYuan: '',
   specs: '',
   brandName: '',
+  mainImg: '',
   categoryId: undefined as number | undefined,
   category: 'bottle'
 });
@@ -129,6 +132,7 @@ function applyPrefillFromRoute() {
   createForm.salePriceYuan = str(q.salePrice);
   createForm.specs = str(q.specs);
   createForm.brandName = str(q.brandName);
+  createForm.mainImg = str(q.imageUrl);
   const category = str(q.category);
   if (category) createForm.category = category;
   const catId = Number(str(q.categoryId));
@@ -137,6 +141,7 @@ function applyPrefillFromRoute() {
 }
 watch(() => route.query, applyPrefillFromRoute, { immediate: true });
 const createLoading = ref(false);
+const mainImageUploading = ref(false);
 const categories = ref<Category[]>([]);
 const policy = ref<Policy | null>(null);
 
@@ -176,6 +181,45 @@ async function loadState() {
   }
 }
 
+async function onMainImageUpload(options: UploadRequestOptions) {
+  const file = options.file as File;
+  if (!file) return;
+  const check = validateImageFile(file);
+  if (!check.ok) {
+    ElMessage.warning(check.message);
+    options.onError?.(new Error(check.message) as never);
+    return;
+  }
+  mainImageUploading.value = true;
+  try {
+    const base =
+      (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '') || globalThis.location.origin;
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await authFetch(`${base}${AdminEndpoints.skusImage}`, {
+      method: 'POST',
+      body: formData
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.code !== 0) {
+      throw new Error(json.message || `上传失败 (${res.status})`);
+    }
+    const uploaded = json.data as FileAttachmentDto;
+    if (!uploaded?.url) {
+      throw new Error('上传成功但未返回图片地址');
+    }
+    createForm.mainImg = uploaded.url;
+    ElMessage.success('商品主图已上传');
+    options.onSuccess?.(uploaded as never);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '上传失败';
+    ElMessage.error(msg);
+    options.onError?.(e as never);
+  } finally {
+    mainImageUploading.value = false;
+  }
+}
+
 async function doCreate() {
   if (!createForm.barCode.trim() || !createForm.name.trim()) {
     ElMessage.warning('条码与名称必填');
@@ -197,6 +241,7 @@ async function doCreate() {
         salePriceCents: cents,
         specs: createForm.specs.trim() || undefined,
         brandName: createForm.brandName.trim() || undefined,
+        mainImg: createForm.mainImg.trim() || undefined,
         categoryId: createForm.categoryId,
         category: createForm.category
       }
@@ -398,6 +443,33 @@ onMounted(async () => {
                 />
               </el-select>
             </el-form-item>
+            <el-form-item label="主图">
+              <div class="jy-create-img-row">
+                <el-input
+                  v-model="createForm.mainImg"
+                  placeholder="将邑没有的新品必填，可上传或填写公网图片地址"
+                  clearable
+                />
+                <el-upload
+                  :show-file-list="false"
+                  accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                  :http-request="onMainImageUpload"
+                  :disabled="!canEdit || mainImageUploading"
+                >
+                  <el-button :loading="mainImageUploading" plain>上传主图</el-button>
+                </el-upload>
+              </div>
+              <img
+                v-if="createForm.mainImg.trim()"
+                :src="createForm.mainImg.trim()"
+                alt="主图预览"
+                class="jy-create-img-preview"
+                referrerpolicy="no-referrer"
+              />
+              <div class="rules-hint">
+                将邑标准库已有该条码时可留空自动带出；将邑没有的商品必须提供主图，否则将邑会拒绝建档
+              </div>
+            </el-form-item>
             <el-form-item>
               <el-button
                 type="primary"
@@ -455,6 +527,20 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.6;
+  margin-top: var(--space-2);
+}
+.jy-create-img-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  width: 100%;
+}
+.jy-create-img-preview {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
   margin-top: var(--space-2);
 }
 .reject-cause {

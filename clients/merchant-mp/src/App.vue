@@ -420,7 +420,8 @@ input {
 .actions > .app-btn,
 .btn-stack > .app-btn,
 .empty-actions > .app-btn,
-.empty-actions-row > .app-btn,
+/* .empty-actions-row 不进这条：补货页空态用它做横向同排按钮（block=false 内容宽），
+   塞进来会把三枚按钮各拉成 100% 再压成三等分挤满整行（2026-12-21 用户实机截图）。 */
 .actions > uni-button,
 .btn-stack > uni-button,
 .detail-actions > uni-button {

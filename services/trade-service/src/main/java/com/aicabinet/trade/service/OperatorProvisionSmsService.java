@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.util.PhoneMask;
 import com.aicabinet.trade.config.AuthProperties;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.UserInfoMapper;
@@ -13,8 +14,11 @@ import java.util.Map;
 /**
  * 建号 / 超管重置后，用阿里云「通知」模板把一次性初始密码下发到账号本人手机号。
  *
- * <p>全程「尽力而为」：开关未开（{@code aicabinet.auth.sms.provision-enabled}）、模板/密钥未配齐、
- * 或发送失败，都只记日志，<b>绝不阻断建号或重置主流程</b>——密码仍可在后台一次性回显后人工转告。
+ * <p>建号与重置走<b>不同模板</b>（措辞不同：「账号已开通」vs「密码已重置」），模板变量均为
+ * {@code ${phone}}（掩码手机号）+ {@code ${password}}，需与阿里云模板声明的变量名严格一致。
+ *
+ * <p>全程「尽力而为」：开关未开（{@code aicabinet.auth.sms.provision-enabled}）、模板码未配、
+ * 阿里云未配齐、或发送失败，都只记日志，<b>绝不阻断建号或重置主流程</b>——密码仍可在后台一次性回显。
  */
 @Service
 public class OperatorProvisionSmsService {
@@ -33,13 +37,32 @@ public class OperatorProvisionSmsService {
         this.userInfoRepository = userInfoRepository;
     }
 
-    /** 按 userId 取手机号并发送初始密码；开关关或未就绪即静默跳过。 */
-    public void notifyInitialPassword(Long userId, String password) {
+    /** 建号后下发初始密码（用建号模板）。 */
+    public void notifyCreated(Long userId, String password) {
+        AuthProperties.SmsProperties sms = authProperties.sms();
+        if (sms == null) {
+            return;
+        }
+        send(userId, password, sms.provisionTemplateCode(), sms);
+    }
+
+    /** 超管重置后下发新密码（用重置模板）。 */
+    public void notifyReset(Long userId, String password) {
+        AuthProperties.SmsProperties sms = authProperties.sms();
+        if (sms == null) {
+            return;
+        }
+        send(userId, password, sms.provisionResetTemplateCode(), sms);
+    }
+
+    private void send(Long userId, String password, String templateCode, AuthProperties.SmsProperties sms) {
         if (userId == null || password == null || password.isBlank()) {
             return;
         }
-        AuthProperties.SmsProperties sms = authProperties.sms();
-        if (sms == null || !sms.provisionReady()) {
+        // 开关关 / 该操作模板码未配 / 阿里云四件套不全 ⇒ 静默跳过（密码仍走后台回显）
+        if (!Boolean.TRUE.equals(sms.provisionEnabled())
+                || templateCode == null || templateCode.isBlank()
+                || !sms.hasAliyun()) {
             return;
         }
         UserInfo user = userInfoRepository.selectById(userId);
@@ -49,8 +72,9 @@ public class OperatorProvisionSmsService {
             return;
         }
         try {
-            aliyunSmsSender.sendMessage(phone, sms.provisionTemplateCode(), Map.of("password", password));
-            log.info("provision sms dispatched userId={}", userId);
+            aliyunSmsSender.sendMessage(phone, templateCode,
+                    Map.of("phone", PhoneMask.mask(phone), "password", password));
+            log.info("provision sms dispatched userId={} template={}", userId, templateCode);
         } catch (Exception e) {
             // 短信失败不影响账号已创建/已重置；管理员仍可在后台看到/转告密码
             log.warn("provision sms failed userId={}", userId, e);

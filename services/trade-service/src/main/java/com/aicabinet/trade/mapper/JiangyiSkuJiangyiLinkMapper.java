@@ -53,6 +53,17 @@ public interface JiangyiSkuJiangyiLinkMapper extends BaseTradeMapper<JiangyiSkuJ
                 .orderByDesc(JiangyiSkuJiangyiLink::getUpdatedAt));
     }
 
+    /** 批量按 SKU 取有效挂接（多柜候选评估用：一次 IN 查询避免 柜数×SKU数 的查询放大）。 */
+    default List<JiangyiSkuJiangyiLink> listBySkus(java.util.Collection<String> skuIds) {
+        if (skuIds == null || skuIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<JiangyiSkuJiangyiLink>lambdaQuery()
+                .in(JiangyiSkuJiangyiLink::getSkuId, skuIds)
+                .ne(JiangyiSkuJiangyiLink::getSyncStatus, "RETIRED")
+                .orderByDesc(JiangyiSkuJiangyiLink::getUpdatedAt));
+    }
+
     /** 已挂接的将邑商品 id 集合（搜索结果标「已挂接」用）。 */
     default List<String> listBoundProductIds(List<String> jiangyiProductIds) {
         if (jiangyiProductIds == null || jiangyiProductIds.isEmpty()) {

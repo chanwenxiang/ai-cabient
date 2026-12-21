@@ -5,10 +5,12 @@ import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.JiangyiDeviceDirectory;
 import com.aicabinet.trade.service.AdminAuditService;
+import com.aicabinet.trade.service.OpsExceptionAssigneeService;
 import com.aicabinet.trade.service.OpsExceptionService;
 import com.aicabinet.trade.service.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -19,12 +21,15 @@ public class OpsExceptionController {
     private final JiangyiDeviceDirectory jiangyiDeviceDirectory;
     /** MA-297：危险动作的 admin_audit_log 留痕（与异常动作表 recordAction 并行）。 */
     private final AdminAuditService auditService;
+    private final OpsExceptionAssigneeService assigneeService;
 
     public OpsExceptionController(OpsExceptionService service, SessionService sessionService,
-            JiangyiDeviceDirectory jiangyiDeviceDirectory, AdminAuditService auditService) {
+            JiangyiDeviceDirectory jiangyiDeviceDirectory, AdminAuditService auditService,
+            OpsExceptionAssigneeService assigneeService) {
         this.service = service; this.sessionService = sessionService;
         this.jiangyiDeviceDirectory = jiangyiDeviceDirectory;
         this.auditService = auditService;
+        this.assigneeService = assigneeService;
     }
     @RequiresPermissions("ops:exception:list")
     @GetMapping public ApiResponse<PageResult<OpsExceptionDto>> list(HttpServletRequest request,
@@ -36,6 +41,12 @@ public class OpsExceptionController {
             @RequestParam(defaultValue="20") int size) {
         return ApiResponse.ok(service.list(operator(request), status, severity,
                 parseFlag(overdue), archived, page, size));
+    }
+    /** 转派接收人候选：与转派动作同权限（ops:exception:handle），避免运营角色被 /rbac/operators 403 拦死。 */
+    @RequiresPermissions("ops:exception:handle")
+    @GetMapping("/assignees")
+    public ApiResponse<List<OpsExceptionAssigneeService.AssigneeOption>> assignees() {
+        return ApiResponse.ok(assigneeService.listAssignees());
     }
     @RequiresPermissions(value = {"ops:exception:list", "ops:exception:handle"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/{id}") public ApiResponse<OpsExceptionDetailDto> detail(HttpServletRequest request,
@@ -49,6 +60,11 @@ public class OpsExceptionController {
     @RequiresPermissions("ops:exception:handle")
     @PostMapping("/{id}/transfer") public ApiResponse<OpsExceptionDto> transfer(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody TransferOpsExceptionRequest body) {
+        if (!assigneeService.isEligible(body.assigneeUserId())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "接收人不是可处理异常的有效运营账号");
+        }
         return ApiResponse.ok(service.transfer(operator(request), id, body.assigneeUserId(), body.reason()));
     }
     @RequiresPermissions("ops:exception:handle")

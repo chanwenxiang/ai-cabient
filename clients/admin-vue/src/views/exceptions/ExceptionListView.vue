@@ -563,6 +563,39 @@
         </template>
       </div>
     </ResizableDrawer>
+
+    <!-- 转派异常：接收人从运营账号下拉选择（原为手输数字用户 ID，易转错人） -->
+    <el-dialog
+      v-model="transferVisible"
+      title="转派异常"
+      width="440px"
+      destroy-on-close
+      append-to-body
+    >
+      <el-form label-position="top" @submit.prevent="submitTransfer">
+        <el-form-item label="接收人" required>
+          <el-select
+            v-model="transferUserId"
+            filterable
+            placeholder="选择运营账号"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="op in transferOperatorOptions"
+              :key="op.userId"
+              :label="`${op.name}（${op.userId}）`"
+              :value="op.userId"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="transferVisible = false">取消</el-button>
+        <el-button type="primary" :loading="transferSaving" @click="submitTransfer"
+          >确认转派</el-button
+        >
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1214,27 +1247,56 @@ async function addNote() {
     }
   }
 }
+/** 转派异常（2026-12-21）：接收人从活跃异常处理人下拉选择（与转派动作同权限 ops:exception:handle）；
+ *  不再走 rbacOperatorsPage，避免运营角色被 RBAC 权限 403 拦死。 */
+const transferVisible = ref(false);
+const transferSaving = ref(false);
+const transferUserId = ref<number | null>(null);
+const transferOperatorOptions = ref<Array<{ userId: number; name: string }>>([]);
 async function transfer() {
   if (!detail.value) return;
+  transferUserId.value = null;
+  transferVisible.value = true;
+  if (transferOperatorOptions.value.length) return;
   try {
-    const { value } = await ElMessageBox.prompt('请输入接收人的用户 ID', '转派异常', {
-      inputPattern: /^\d+$/,
-      inputErrorMessage: '请输入有效用户 ID'
-    });
+    const list = await api.request<Array<{ userId: number; name: string }>>(
+      AdminEndpoints.exceptionAssignees,
+      'GET'
+    );
+    transferOperatorOptions.value = (list || []).map((op) => ({
+      userId: op.userId,
+      name: op.name
+    }));
+  } catch (e) {
+    transferOperatorOptions.value = [];
+    ElMessage.error(errorMessage(e, '处理人加载失败'));
+  }
+}
+async function submitTransfer() {
+  if (!detail.value) return;
+  if (!transferUserId.value) {
+    ElMessage.warning('请选择接收人');
+    return;
+  }
+  transferSaving.value = true;
+  try {
     await api.request(
       AdminEndpoints.exceptionTransfer(detail.value.exception.exceptionId),
       'POST',
       {
-        assigneeUserId: Number(value),
+        assigneeUserId: transferUserId.value,
         reason: '运营工作台转派'
       }
     );
     ElMessage.success('已转派');
+    transferVisible.value = false;
     await Promise.all([crud.load(), refreshDetail()]);
   } catch (e: unknown) {
     if (!isUserDismiss(e)) {
       ElMessage.error(errorMessage(e, '转派失败'));
     }
+  } finally {
+    transferSaving.value = false;
   }
 }
 async function cancelSession() {

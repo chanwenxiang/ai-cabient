@@ -114,7 +114,25 @@
               <el-input v-model="sendForm.userId" placeholder="如 10001" />
             </el-form-item>
             <el-form-item v-else label="商户编号" required>
-              <el-input v-model="sendForm.merchantId" placeholder="商户 12 位编号（列表中复制）" />
+              <!-- 2026-12-21：12 位编号手输（要去列表复制粘贴）改商户下拉；
+                   目录加载失败时 allow-create 仍可手输兜底 -->
+              <el-select
+                v-model="sendForm.merchantId"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                :loading="merchantOptionsLoading"
+                placeholder="选择商户"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="m in merchantOptions"
+                  :key="m.merchantId"
+                  :label="`${m.merchantName || m.merchantId}（${m.merchantId}）`"
+                  :value="m.merchantId"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
         </el-row>
@@ -175,6 +193,7 @@ import { Delete, Edit } from '@element-plus/icons-vue';
 import { dictLabel } from '@aicabinet/shared-dict';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
+import { useAuthStore } from '@/stores/auth';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
@@ -197,6 +216,7 @@ type NotificationRow = {
 const sending = ref(false);
 const saving = ref(false);
 const batchDeleting = ref(false);
+const auth = useAuthStore();
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建
 const crud = useCrudTable<NotificationRow>({
@@ -260,6 +280,27 @@ function openSend() {
   sendForm.title = '';
   sendForm.body = '';
   sendVisible.value = true;
+  void loadMerchantOptions();
+}
+
+/** 商户下拉选项（merchantsCatalog，与费率台账同款）；失败不阻塞发送，allow-create 手输兜底 */
+const merchantOptions = ref<Array<{ merchantId: string; merchantName?: string }>>([]);
+const merchantOptionsLoading = ref(false);
+let merchantCatalogLoaded = false;
+async function loadMerchantOptions() {
+  if (merchantCatalogLoaded || !auth.hasPerm('ops:merchant:list')) return;
+  merchantOptionsLoading.value = true;
+  try {
+    const data = await api.request<{
+      items?: Array<{ merchantId: string; merchantName?: string }>;
+    }>(AdminEndpoints.merchantsCatalog, 'GET');
+    merchantOptions.value = data.items || [];
+    merchantCatalogLoaded = true;
+  } catch {
+    merchantOptions.value = [];
+  } finally {
+    merchantOptionsLoading.value = false;
+  }
 }
 
 function openEdit(row: NotificationRow) {

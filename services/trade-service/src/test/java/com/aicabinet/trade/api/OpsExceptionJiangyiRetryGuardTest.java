@@ -44,6 +44,7 @@ class OpsExceptionJiangyiRetryGuardTest {
     @Mock SessionService sessionService;
     @Mock JiangyiDeviceDirectory jiangyiDeviceDirectory;
     @Mock com.aicabinet.trade.service.AdminAuditService auditService;
+    @Mock com.aicabinet.trade.service.OpsExceptionAssigneeService assigneeService;
     @Mock HttpServletRequest request;
 
     private OpsExceptionController controller;
@@ -56,7 +57,8 @@ class OpsExceptionJiangyiRetryGuardTest {
                 .appendLog(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString());
-        controller = new OpsExceptionController(service, sessionService, jiangyiDeviceDirectory, auditService);
+        controller = new OpsExceptionController(service, sessionService, jiangyiDeviceDirectory, auditService,
+                assigneeService);
     }
 
     private static OpsExceptionDetailDto detail(String deviceId) {

@@ -12,6 +12,7 @@
       />
       <app-button
         class="dock-btn"
+        v-else
         data-testid="replenish-complete"
         :disabled="submitting || !hasLines || !linesConfirmed"
         :label="pullOff ? '确认全部下架' : '确认全部上架'"

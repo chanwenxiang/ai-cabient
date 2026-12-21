@@ -12,7 +12,7 @@
  *   ADMIN_BUDGET_LEAFLET_KB=220
  *   ADMIN_BUDGET_ECHARTS_KB=600
  *   ADMIN_BUDGET_ROUTE_KB=150
- *   ADMIN_BUDGET_TOTAL_JS_KB=3500
+ *   ADMIN_BUDGET_TOTAL_JS_KB=3600
  *
  * 分类按 chunk **名前缀**判定（`ui-vendor-` / `index-` / `leaflet-` / `echarts-vendor-`，
  * 其余全算 route）。⇒ 新增一类必须同时改这里与 vite.config.ts 的 manualChunks，
@@ -99,7 +99,14 @@ const BUDGET = {
   // 2026-12-17 第七次校准（3565.2KB，越界 5.2KB = 0.15%）：三端按钮收敛/筛选栏响应式令牌批落地后
   //   正常页面增量；单页最大路由仍为 WarehouseView 141.3KB（≤150），ui-vendor/index/leaflet/echarts
   //   均未越界，无整包误引入 ⇒ 抬到 3580（≈0.4% 余量）。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3580)
+  // 2026-12-21 第八次校准（3584.7KB，越界 4.7KB = 0.13%）：先归因再抬到 3600（≈0.4% 余量）。
+  //   ① 相对 HEAD（3569.2KB）+15.5KB 逐 chunk 拆解：SkuListView +8.7（多柜同步上架弹窗）、
+  //      JiangyiProductsView +1.8（建档主图）、ExceptionListView +1.1（转派候选真人下拉）、
+  //      CouponsView +0.9、RepairTicketsView +0.8（维修人员下拉）、ExternalChannelImportTab +0.8、
+  //      NotificationsView +0.6、LineManagerView +0.5、index +0.2，均为当日真实功能增量；
+  //   ② 最大 route 仍为 WarehouseView 141.3KB（≤150），ui-vendor/index/leaflet/echarts 均未越界；
+  //   ③ 无跨 chunk 重复内联、无整包误引入（ElementPlus 仍按需引入）⇒ 抬额度，不靠删功能压体积。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3600)
 };
 
 function kb(bytes) {

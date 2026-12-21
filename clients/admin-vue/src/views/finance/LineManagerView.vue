@@ -940,7 +940,25 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="线路">
-              <el-input v-model="promoForm.routeCode" placeholder="如 线路编号或片区名" />
+              <!-- 2026-12-21：手输改线路下拉（选项=线路管理 routeName）；
+                   接口失败/无权限时 allow-create 退化为原手输「线路编号或片区名」 -->
+              <el-select
+                v-model="promoForm.routeCode"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                :loading="routeOptionsLoading"
+                placeholder="选择线路或输入片区名"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="r in routeOptions"
+                  :key="r.id"
+                  :label="r.routeName"
+                  :value="r.routeName"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -1741,7 +1759,29 @@ function openPromoCreate() {
     targetQty: 10,
     bountyCents: 0
   });
+  void loadRouteOptions();
   promoVisible.value = true;
+}
+
+/** ⑤ 线路下拉选项（2026-12-21）：GET /line-routes（线路管理页同源）。
+ *  失败留空 ⇒ el-select allow-create 退化为原手输行为，不挡建任务。 */
+const routeOptions = ref<Array<{ id: number; routeName: string }>>([]);
+const routeOptionsLoading = ref(false);
+async function loadRouteOptions() {
+  if (routeOptions.value.length || !auth.hasPerm('ops:replenishment:list')) return;
+  routeOptionsLoading.value = true;
+  try {
+    const all =
+      (await api.request<Array<{ id: number; routeName: string; status?: string }>>(
+        AdminEndpoints.lineRoutes,
+        'GET'
+      )) || [];
+    routeOptions.value = all.filter((r) => (r.status || 'ACTIVE') !== 'ARCHIVED');
+  } catch {
+    routeOptions.value = [];
+  } finally {
+    routeOptionsLoading.value = false;
+  }
 }
 
 async function savePromo() {

@@ -295,11 +295,25 @@
           </el-col>
           <el-col v-if="createForm.scopeType === 'MERCHANT'" :span="12">
             <el-form-item label="适用商户" required>
-              <el-input
+              <!-- 2026-12-21：手输编号改商户下拉。目录端点要 ops:merchant:list，
+                   无权限/失败时选项为空，allow-create 退化为原手输行为（保留原注释的越权顾虑） -->
+              <el-select
                 v-model="createForm.scopeMerchantId"
-                placeholder="填商户编号，如 MCH-DEFAULT"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                :loading="merchantOptionsLoading"
+                placeholder="选择商户；无列表权限时可手动输入编号"
                 style="width: 100%"
-              />
+              >
+                <el-option
+                  v-for="m in merchantOptions"
+                  :key="m.merchantId"
+                  :label="`${m.merchantName || m.merchantId}（${m.merchantId}）`"
+                  :value="m.merchantId"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col v-if="createForm.scopeType === 'DEVICE'" :span="24">
@@ -310,9 +324,17 @@
                 filterable
                 allow-create
                 default-first-option
-                placeholder="留空 = 所有设备可用；输入设备编号后回车添加"
+                :loading="deviceOptionsLoading"
+                placeholder="留空 = 所有设备可用；可搜索选择或手动输入编号"
                 style="width: 100%"
-              />
+              >
+                <el-option
+                  v-for="d in deviceOptions"
+                  :key="d.deviceId"
+                  :label="`${d.deviceName || d.deviceId}（${d.deviceId}）`"
+                  :value="d.deviceId"
+                />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col v-if="createForm.scopeType === 'LINE_MANAGER'" :span="24">
@@ -340,9 +362,9 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <!-- ⚠️ 为什么不物化「商户/设备」下拉而用文本输入：
-             那需要额外的联想端点与权限（ops:merchant:list / ops:device:list），
-             而券的运营者未必有这两项权限 ⇒ 用文本输入更安全（越权看不到列表）。 -->
+        <!-- 2026-12-21 更新：商户/设备改为带选项的下拉（选项按权限加载），
+             allow-create 保留手输兜底 ⇒ 无 ops:merchant:list / ops:device:list 权限时
+             行为与原文本输入完全一致（越权看不到列表的原安全考量不变）。 -->
       </el-form>
       <template #footer>
         <el-button @click="showCreate = false">取消</el-button>
@@ -422,6 +444,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { useDeviceOptions } from '@/composables/useDeviceOptions';
 import { useAuthStore } from '@/stores/auth';
 import { errorMessage } from '@/utils/error-message';
 import { runFundReviewBatch } from '@/utils/money-ui-contracts';
@@ -821,6 +844,8 @@ function openCreate() {
   };
   void loadActivityOptions();
   void loadLineManagers();
+  void loadScopeMerchantOptions();
+  void loadDeviceOptions();
   showCreate.value = true;
 }
 
@@ -845,8 +870,33 @@ function openEdit(row: OpenApiCouponDefinitionDto) {
   };
   void loadActivityOptions();
   void loadLineManagers();
+  void loadScopeMerchantOptions();
+  void loadDeviceOptions();
   showCreate.value = true;
 }
+
+/** ②③ 范围下拉选项（2026-12-21）：商户目录要 ops:merchant:list（无权限不请求，避免 403
+ *  刷屏）；设备走 useDeviceOptions（内置权限守卫）。两处加载失败均留空，
+ *  el-select allow-create 退化为原手输行为。 */
+const merchantOptions = ref<Array<{ merchantId: string; merchantName?: string }>>([]);
+const merchantOptionsLoading = ref(false);
+let merchantCatalogLoaded = false;
+async function loadScopeMerchantOptions() {
+  if (merchantCatalogLoaded || !auth.hasPerm('ops:merchant:list')) return;
+  merchantOptionsLoading.value = true;
+  try {
+    const data = await api.request<{
+      items?: Array<{ merchantId: string; merchantName?: string }>;
+    }>(AdminEndpoints.merchantsCatalog, 'GET');
+    merchantOptions.value = data.items || [];
+    merchantCatalogLoaded = true;
+  } catch {
+    merchantOptions.value = [];
+  } finally {
+    merchantOptionsLoading.value = false;
+  }
+}
+const { deviceOptions, deviceOptionsLoading, loadDeviceOptions } = useDeviceOptions();
 
 async function onCreateSubmit() {
   const form = createForm.value;

@@ -50,6 +50,7 @@ class AdminJiangyiControllerTest {
     @Mock private com.aicabinet.trade.service.DeviceFaultOrderService deviceFaultOrderService;
     @Mock private com.aicabinet.trade.service.JiangyiRestockService restockService;
     @Mock private com.aicabinet.trade.service.JiangyiCabinetCaptureService cabinetCaptureService;
+    @Mock private com.aicabinet.trade.service.JiangyiMultiShelfService multiShelfService;
     @Mock private com.aicabinet.trade.service.AdminAuditService auditService;
 
     private static jakarta.servlet.http.HttpServletRequest req() {
@@ -60,7 +61,7 @@ class AdminJiangyiControllerTest {
         return new AdminJiangyiController(onboardingService, mappingService,
                 modelSyncService, orderVideoService, deviceOpsService,
                 mappingReviewService, flowSummaryService, deviceFaultOrderService,
-                restockService, cabinetCaptureService, auditService);
+                restockService, cabinetCaptureService, multiShelfService, auditService);
     }
 
     private JiangyiDevice boundDevice() {
@@ -265,5 +266,34 @@ class AdminJiangyiControllerTest {
         assertEquals(1, view.linkedSkus());
         assertEquals(1, view.phoneReviewing());
         assertEquals(1, view.readyToRestock());
+    }
+
+    @Test
+    void shelfCandidatesDelegatesWithOperator() {
+        var http = mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(http.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
+        when(multiShelfService.candidates(7L, "100014")).thenReturn(
+                new com.aicabinet.trade.service.JiangyiMultiShelfService.SkuShelfCandidates(
+                        "100014", "矿富泉", "6970000000014", List.of()));
+
+        var result = controller().shelfCandidates(http, "100014");
+
+        assertEquals("100014", result.data().skuId());
+        assertEquals(0, result.data().devices().size());
+    }
+
+    @Test
+    void shelfBatchDelegatesConfirmDelistAsBoolean() {
+        var http = mock(jakarta.servlet.http.HttpServletRequest.class);
+        when(http.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
+        when(multiShelfService.shelfToDevices(7L, "100014", List.of("D-A"), 1, true)).thenReturn(
+                new com.aicabinet.trade.service.JiangyiMultiShelfService.BatchShelfResult(
+                        "100014", "矿富泉", "6970000000014", 1, 1, List.of()));
+
+        var result = controller().shelfBatch(http, "100014",
+                new AdminJiangyiController.ShelfBatchRequest(List.of("D-A"), 1, true));
+
+        assertEquals(1, result.data().requestedDevices());
+        verify(multiShelfService).shelfToDevices(7L, "100014", List.of("D-A"), 1, true);
     }
 }

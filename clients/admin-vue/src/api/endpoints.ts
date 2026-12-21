@@ -56,6 +56,7 @@ export const AdminEndpoints = {
       ? `${ops}/exceptions?${query}`
       : `${ops}/exceptions?${query.toString()}`,
   exceptionsOpenCount: `${ops}/exceptions?status=OPEN&page=0&size=1`,
+  exceptionAssignees: `${ops}/exceptions/assignees`,
   exception: (exceptionId: string) => `${ops}/exceptions/${encodeURIComponent(exceptionId)}`,
   exceptionArchive: (exceptionId: string) =>
     `${ops}/exceptions/${encodeURIComponent(exceptionId)}/archive`,
@@ -274,6 +275,11 @@ export const AdminEndpoints = {
     `${ops}/devices/${encodeURIComponent(deviceId)}/jiangyi/restock`,
   jiangyiRestockProgress: (deviceId: string, historyNo: string) =>
     `${ops}/devices/${encodeURIComponent(deviceId)}/jiangyi/restock/${encodeURIComponent(historyNo)}`,
+  /** 多柜同步上架（§7.11 跨柜编排）：候选柜机 / 逐柜批量提交 */
+  jiangyiShelfCandidates: (skuId: string) =>
+    `${ops}/skus/${encodeURIComponent(skuId)}/jiangyi/shelf-candidates`,
+  jiangyiShelfBatch: (skuId: string) =>
+    `${ops}/skus/${encodeURIComponent(skuId)}/jiangyi/shelf-batch`,
 
   /** §7.13 厂商货道核对 + §7.14~§7.18 柜内采集 */
   jiangyiVendorShelf: (deviceId: string) =>

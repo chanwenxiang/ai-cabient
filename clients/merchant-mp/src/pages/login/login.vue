@@ -50,7 +50,17 @@
             />
           </view>
           <view class="field">
-            <text class="field-label">密码</text>
+            <view class="pw-label-row">
+              <text class="field-label">密码</text>
+              <text
+                class="link"
+                role="button"
+                aria-label="忘记密码，重置登录密码"
+                data-testid="login-forgot"
+                @click="goForgotPassword"
+                >忘记密码？</text
+              >
+            </view>
             <view class="pw-wrap">
               <input
                 v-model="password"
@@ -129,11 +139,6 @@
             :label="loading ? '登录中…' : '登录'"
             @click="onLogin"
           />
-          <view class="login-links">
-            <text class="link" data-testid="login-forgot" @click="goForgotPassword"
-              >忘记密码？</text
-            >
-          </view>
           <text v-if="err" class="err" data-testid="login-error">{{ err }}</text>
           <text v-if="isDev && demoHint" class="hint">{{ demoHint }}</text>
         </view>
@@ -710,17 +715,18 @@ async function finishLoginFlow() {
   text-align: center;
   opacity: 0.72;
 }
-.login-links {
+.pw-label-row {
   display: flex;
-  justify-content: flex-end;
-  margin-top: var(--gap-sm);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
 }
 .link {
   color: var(--brand-tint);
   font-size: var(--font-size-caption);
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   min-width: 88rpx;
   min-height: 88rpx;
   padding: var(--gap-xs) 4rpx;

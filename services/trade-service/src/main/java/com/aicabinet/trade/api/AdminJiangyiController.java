@@ -20,6 +20,7 @@ import com.aicabinet.trade.service.JiangyiModelSyncService;
 import com.aicabinet.trade.service.JiangyiOnboardingService;
 import com.aicabinet.trade.service.JiangyiOrderVideoService;
 import com.aicabinet.trade.service.JiangyiCabinetCaptureService;
+import com.aicabinet.trade.service.JiangyiMultiShelfService;
 import com.aicabinet.trade.service.JiangyiRestockService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -61,6 +62,7 @@ public class AdminJiangyiController {
     private final DeviceFaultOrderService deviceFaultOrderService;
     private final JiangyiRestockService jiangyiRestockService;
     private final JiangyiCabinetCaptureService jiangyiCabinetCaptureService;
+    private final JiangyiMultiShelfService jiangyiMultiShelfService;
     private final AdminAuditService auditService;
 
     public AdminJiangyiController(JiangyiOnboardingService jiangyiOnboardingService,
@@ -73,6 +75,7 @@ public class AdminJiangyiController {
                                   DeviceFaultOrderService deviceFaultOrderService,
                                   JiangyiRestockService jiangyiRestockService,
                                   JiangyiCabinetCaptureService jiangyiCabinetCaptureService,
+                                  JiangyiMultiShelfService jiangyiMultiShelfService,
                                   AdminAuditService auditService) {
         this.jiangyiOnboardingService = jiangyiOnboardingService;
         this.jiangyiClassMappingService = jiangyiClassMappingService;
@@ -84,6 +87,7 @@ public class AdminJiangyiController {
         this.deviceFaultOrderService = deviceFaultOrderService;
         this.jiangyiRestockService = jiangyiRestockService;
         this.jiangyiCabinetCaptureService = jiangyiCabinetCaptureService;
+        this.jiangyiMultiShelfService = jiangyiMultiShelfService;
         this.auditService = auditService;
     }
 
@@ -635,6 +639,34 @@ public class AdminJiangyiController {
     public ApiResponse<JiangyiFlowSummaryService.FlowSummaryView> flowSummary() {
         return ApiResponse.ok(jiangyiFlowSummaryService.view());
     }
+
+    // ---------- 多柜同步上架（§7.11 跨柜编排，入口在商品管理 → 将邑挂接） ----------
+
+    /**
+     * 候选柜机：含该 SKU 库存的已绑定将邑柜（按当前操作人设备范围过滤），逐柜带可上架结论。
+     * 权限沿用柜机查看码；路径不含 {deviceId}，跨柜范围过滤在 service 内按 allowedDeviceIds 完成。
+     */
+    @RequiresPermissions("ops:device:list")
+    @GetMapping("/skus/{skuId}/jiangyi/shelf-candidates")
+    public ApiResponse<JiangyiMultiShelfService.SkuShelfCandidates> shelfCandidates(
+            HttpServletRequest request,
+            @PathVariable("skuId") String skuId) {
+        return ApiResponse.ok(jiangyiMultiShelfService.candidates(operatorId(request), skuId));
+    }
+
+    /** 多柜批量同步上架：逐柜独立提交该层最终库存，单柜失败不拖累其余柜。 */
+    @RequiresPermissions("ops:device:edit")
+    @PostMapping("/skus/{skuId}/jiangyi/shelf-batch")
+    public ApiResponse<JiangyiMultiShelfService.BatchShelfResult> shelfBatch(
+            HttpServletRequest request,
+            @PathVariable("skuId") String skuId,
+            @RequestBody ShelfBatchRequest body) {
+        return ApiResponse.ok(jiangyiMultiShelfService.shelfToDevices(
+                operatorId(request), skuId, body.deviceIds(), body.floorNum(),
+                Boolean.TRUE.equals(body.confirmDelist())));
+    }
+
+    record ShelfBatchRequest(List<String> deviceIds, Integer floorNum, Boolean confirmDelist) {}
 
     // ---------- 请求体 / 装配 ----------
 

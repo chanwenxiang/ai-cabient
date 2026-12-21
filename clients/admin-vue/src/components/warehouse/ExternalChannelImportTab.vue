@@ -438,6 +438,25 @@ const flowFilter = reactive({ periodLabel: defaultPeriod(), warehouseId: '', opT
 const flows = ref<FlowDto[]>([]);
 const flowsLoading = ref(false);
 
+/** ④ 仓库下拉选项（2026-12-21）：warehouseListAll 目录（与设备资产/打印页同源）。
+ *  失败留空，两处 el-select 的 allow-create 仍可手输仓库ID，不挡导入与筛选。 */
+const warehouseOptions = ref<Array<{ warehouseId: string; warehouseName?: string }>>([]);
+const warehouseOptionsLoading = ref(false);
+async function loadWarehouseOptions() {
+  if (warehouseOptions.value.length) return;
+  warehouseOptionsLoading.value = true;
+  try {
+    const data = await api.request<{
+      items?: Array<{ warehouseId: string; warehouseName?: string }>;
+    }>(AdminEndpoints.warehouseListAll, 'GET');
+    warehouseOptions.value = data.items || [];
+  } catch {
+    warehouseOptions.value = [];
+  } finally {
+    warehouseOptionsLoading.value = false;
+  }
+}
+
 async function loadFlows() {
   flowsLoading.value = true;
   try {
@@ -458,6 +477,7 @@ async function loadFlows() {
 }
 
 onMounted(async () => {
+  void loadWarehouseOptions();
   await loadTemplates();
   await Promise.all([loadBatches(), loadProducts(), loadFlows()]);
 });
@@ -561,7 +581,24 @@ onMounted(async () => {
             <h4>无法归仓人员（指定其分仓）</h4>
             <el-form inline>
               <el-form-item v-for="p in previewBatch.unresolvedPersons" :key="p" :label="p">
-                <el-input v-model="personOverrides[p]" placeholder="仓库ID" style="width: 140px" />
+                <!-- 2026-12-21：仓库ID 手输改下拉（allow-create 兜底，拉不到列表仍可手输） -->
+                <el-select
+                  v-model="personOverrides[p]"
+                  filterable
+                  clearable
+                  allow-create
+                  default-first-option
+                  :loading="warehouseOptionsLoading"
+                  placeholder="选择分仓或输入仓库ID"
+                  style="width: 220px"
+                >
+                  <el-option
+                    v-for="w in warehouseOptions"
+                    :key="w.warehouseId"
+                    :label="`${w.warehouseName || w.warehouseId}（${w.warehouseId}）`"
+                    :value="w.warehouseId"
+                  />
+                </el-select>
               </el-form-item>
             </el-form>
           </div>
@@ -774,7 +811,24 @@ onMounted(async () => {
             <el-input v-model="flowFilter.periodLabel" placeholder="202609" style="width: 120px" />
           </el-form-item>
           <el-form-item label="仓库">
-            <el-input v-model="flowFilter.warehouseId" placeholder="仓库ID" style="width: 140px" />
+            <!-- 2026-12-21：仓库ID 手输改下拉筛选（clearable=全部，allow-create 兜底） -->
+            <el-select
+              v-model="flowFilter.warehouseId"
+              filterable
+              clearable
+              allow-create
+              default-first-option
+              :loading="warehouseOptionsLoading"
+              placeholder="全部"
+              style="width: 200px"
+            >
+              <el-option
+                v-for="w in warehouseOptions"
+                :key="w.warehouseId"
+                :label="`${w.warehouseName || w.warehouseId}（${w.warehouseId}）`"
+                :value="w.warehouseId"
+              />
+            </el-select>
           </el-form-item>
           <el-form-item label="操作类型">
             <el-select

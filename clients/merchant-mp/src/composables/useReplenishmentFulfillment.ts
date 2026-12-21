@@ -287,6 +287,9 @@ export function useReplenishmentFulfillment(opts: {
     if (opts.linesConfirmed.value || line.applied || opts.selected.value?.status === 'COMPLETED') {
       return false;
     }
+    // 步骤门闩：未签到前不能改数量或扫码；系统要求开门时，开门前也不能核对（replenishment.complete.require_door=false 可跳过）
+    if (!opts.selected.value?.checkInAt) return false;
+    if (opts.requireReplenishmentDoor.value && !opts.doorOpened.value) return false;
     return true;
   }
 
@@ -381,6 +384,15 @@ export function useReplenishmentFulfillment(opts: {
     if (taskId == null || opts.submitting.value) return;
     if (!opts.canRequest.value) {
       showError('无补货操作权限');
+      return;
+    }
+    // 步骤门闩（审计 M-4）：签到后未开门也能确认清单会跳步，必须按 签到→开门→核对 顺序推进
+    if (!opts.selected.value?.checkInAt) {
+      showError('请先现场签到');
+      return;
+    }
+    if (opts.requireReplenishmentDoor.value && !opts.doorOpened.value) {
+      showError('请先开门再核对商品');
       return;
     }
     const positive = validatePositiveLines();

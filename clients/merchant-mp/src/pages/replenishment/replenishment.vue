@@ -270,13 +270,26 @@
           />
 
           <ReplenishStepBar
-            :current-step="currentStep()"
+            :current-step="step"
             :completed="selected?.status === 'COMPLETED'"
             :checked-in="!!selected?.checkInAt"
             :door-opened="doorOpened"
             :lines-confirmed="linesConfirmed"
             :pull-off="detailIsPullOff"
           />
+          <!-- 履约过程中一次只推进一个步骤：前置未完成时不展示后续步骤内容，避免跨步操作 -->
+          <text v-if="strictSteps && step === 1" class="door-tip">第 1 步：到柜后先现场签到</text>
+          <text v-else-if="strictSteps && step === 2" class="door-tip"
+            >第 2 步：{{ detailIsPullOff ? '下架' : '补货' }}开门后再核对商品</text
+          >
+          <text v-else-if="strictSteps && step === 3" class="door-tip"
+            >第 3 步：现场拍照并逐项核对商品与数量，确认清单后继续{{
+              detailIsPullOff ? '下架' : '上架'
+            }}</text
+          >
+          <text v-else-if="strictSteps && step === 4" class="door-tip"
+            >第 4 步：确认全部{{ detailIsPullOff ? '下架' : '上架' }}，完成任务</text
+          >
 
           <!-- dev-only（showDevTools）。deviceCoordsMissing 时必须隐藏：那种柜机服务端已 fail-closed 拒签，
              再摆一个「跳过定位」开关会与上方「本柜尚未录入点位坐标」提示自相矛盾。 -->
@@ -344,6 +357,7 @@
             />
             <app-button
               v-if="canRequest && selected?.status !== 'COMPLETED' && selected?.checkInAt"
+              :variant="doorOpened ? 'ghost' : 'primary'"
               data-testid="replenish-open-door"
               :disabled="submitting"
               :label="doorOpened ? '再次开门' : detailIsPullOff ? '下架开门' : '补货开门'"
@@ -371,6 +385,7 @@
           </text>
 
           <ReplenishEvidenceSection
+            v-if="showCheckSections"
             :items="evidenceItems"
             :checked-in="!!selected?.checkInAt"
             :completed="selected?.status === 'COMPLETED'"
@@ -380,14 +395,15 @@
             @add="addEvidence"
           />
 
-          <ReplenishVideoSection @open="openTaskVideos" />
+          <ReplenishVideoSection v-if="showCheckSections" @open="openTaskVideos" />
 
           <ReplenishLinesSection
+            v-if="showCheckSections"
             :lines="lines"
             :detail-loading="detailLoading"
             :pull-off="detailIsPullOff"
             :outbound-id="selected?.outboundId"
-            :can-edit="canRequest && !linesConfirmed"
+            :can-edit="canRequest && !linesConfirmed && step === 3"
             :completed="selected?.status === 'COMPLETED'"
             :scanning="scanning"
             :sku-name="skuName"
@@ -404,7 +420,7 @@
         </scroll-view>
 
         <ReplenishActionDock
-          :show-dock="canRequest && selected?.status !== 'COMPLETED' && !!selected?.checkInAt"
+          :show-dock="canRequest && showCheckSections && !!selected?.checkInAt"
           :completed="selected?.status === 'COMPLETED'"
           :lines-confirmed="linesConfirmed"
           :has-lines="!!lines.length"
@@ -681,6 +697,22 @@ const {
 const statusTabItems = computed(() =>
   statusOptions.value.map((s) => ({ key: s.value, label: s.label }))
 );
+
+/** 当前步骤：1 签到 / 2 开门 / 3 核对 / 4 上架 / 5 已完成；require_door=false 时签到后跳过开门直接核对 */
+const step = computed(() => {
+  const raw = currentStep();
+  if (!requireReplenishmentDoor.value && raw === 2) return 3;
+  return raw;
+});
+/** 履约中按步骤逐层展示；只读账号/已成终态仍展示完整只读信息 */
+const strictSteps = computed(
+  () =>
+    canRequest.value &&
+    !!selected.value &&
+    selected.value.status !== 'COMPLETED' &&
+    selected.value.status !== 'CANCELLED'
+);
+const showCheckSections = computed(() => !strictSteps.value || step.value >= 3);
 
 /** CB-078：补货录像回放。与订单购物视频共用播放页，只是数据源按 taskId 取台账。 */
 function openTaskVideos() {
