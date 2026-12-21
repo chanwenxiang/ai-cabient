@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ReplenishDraftLine } from './self-replenish-draft';
 import {
   applyAdjustDraftQty,
+  applySetDraftQty,
   applyToggleDraftLine,
   buildSelfReplenishBody,
   canStartSelfReplenish,
@@ -83,6 +84,13 @@ describe('self-replenish-submit', () => {
     applyAdjustDraftQty(a, -10);
     expect(a.qty).toBe(0);
     expect(a.selected).toBe(false);
+    expect(applySetDraftQty(a, '12')).toBe(12);
+    expect(a.qty).toBe(12);
+    expect(a.selected).toBe(true);
+    expect(applySetDraftQty(a, '0')).toBe(0);
+    expect(a.selected).toBe(false);
+    expect(applySetDraftQty(a, 'abc')).toBe(0);
+    expect(applySetDraftQty(a, '99999').valueOf()).toBe(9999);
     expect(requestActionErrorMessage(new Error('x'), 'f')).toBe('x');
   });
 

@@ -208,6 +208,17 @@ export function applyAdjustDraftQty(line: ReplenishDraftLine, delta: number): vo
   line.selected = next > 0;
 }
 
+/** 手动输入补货数量：只保留数字、封顶 9999；0 自动取消勾选。 */
+export function applySetDraftQty(line: ReplenishDraftLine, raw: string | number): number {
+  const digits = String(raw ?? '')
+    .replace(/[^\d]/g, '')
+    .slice(0, 4);
+  const next = digits ? Math.min(9999, Number(digits) || 0) : 0;
+  line.qty = next;
+  line.selected = next > 0;
+  return next;
+}
+
 export function requestActionErrorMessage(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
 }

@@ -33,6 +33,8 @@ export function useReplenishmentScan(opts: {
   canRequest: ComputedRef<boolean>;
   askConfirm: AskConfirm;
   openTask: (task: Task) => Promise<void>;
+  /** 扫到无系统任务的柜机时，直接进入该柜的临时补货页 */
+  openSelfReplenish?: (deviceId: string) => void;
   adjustQty: (line: Line, delta: number) => void;
   ensureSkuCatalog?: () => Promise<void>;
 }) {
@@ -108,8 +110,16 @@ export function useReplenishmentScan(opts: {
       const open = findActiveTaskForDevice(key);
       if (open) {
         await opts.openTask(open);
+        return;
+      }
+      // 无系统派发任务≠不能补货：有权限时直接转入该柜的临时补货，避免扫码后只剩一句「没有任务」
+      if (opts.canRequest.value && opts.openSelfReplenish) {
+        uni.showToast({ title: '该柜暂无任务，已转入临时补货', icon: 'none', duration: 1500 });
+        opts.openSelfReplenish(key);
       } else {
-        showError('该柜暂无任务，已筛选列表');
+        showError(
+          opts.canRequest.value ? '该柜暂无任务，已筛选列表' : '该柜暂无任务，当前账号无补货权限'
+        );
       }
     } finally {
       opts.scanning.value = false;

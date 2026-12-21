@@ -151,11 +151,24 @@
   position: absolute;
   inset: -16rpx;
 }
-.qty-val {
-  min-width: 40rpx;
+.qty-input {
+  width: 96rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  padding: 0;
   text-align: center;
   font-size: var(--font-size-md);
   font-weight: 600;
+  color: var(--brand);
+  background: var(--white);
+  border: 2rpx solid var(--brand-soft);
+  border-radius: var(--radius-control);
+  box-sizing: border-box;
+}
+.qty-input::-webkit-outer-spin-button,
+.qty-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 /* 2026-11-02：表单输入统一（88rpx 高 + 仓库 token --radius-control + #f1f5f9 底）
    四页此前 80/80/88 与 8rpx/12rpx 混用。这里只保留一套生效规则。 */

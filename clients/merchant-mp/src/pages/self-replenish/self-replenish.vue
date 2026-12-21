@@ -75,9 +75,31 @@
               }}</text>
             </view>
             <view role="button" class="qty-box" @click.stop>
-              <text role="button" class="qty-btn" @click="adjustQty(line, -1)">−</text>
-              <text class="qty-val">{{ line.qty }}</text>
-              <text role="button" class="qty-btn" @click="adjustQty(line, 1)">+</text>
+              <text
+                role="button"
+                class="qty-btn"
+                aria-label="减少补货数量"
+                @click="adjustQty(line, -1)"
+                >−</text
+              >
+              <input
+                class="qty-input"
+                type="number"
+                inputmode="numeric"
+                maxlength="4"
+                aria-label="补货数量"
+                :value="qtyInputValue(line)"
+                @input="onQtyInput(line, $event)"
+                @blur="onQtyBlur(line)"
+                @confirm="onQtyBlur(line)"
+              />
+              <text
+                role="button"
+                class="qty-btn"
+                aria-label="增加补货数量"
+                @click="adjustQty(line, 1)"
+                >+</text
+              >
             </view>
           </view>
         </view>
@@ -106,7 +128,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { formatSkuNameWithSpec } from '@aicabinet/shared-uni/format';
@@ -132,6 +154,7 @@ import {
 } from '@/utils/self-replenish-draft';
 import {
   applyAdjustDraftQty,
+  applySetDraftQty,
   applyToggleDraftLine,
   buildSelfReplenishBody,
   canStartSelfReplenish,
@@ -267,6 +290,7 @@ async function loadDraft() {
     const sameDevice = draftDeviceId.value === deviceId;
     draftDeviceId.value = deviceId;
     const prev = sameDevice ? new Map(draftLines.value.map((l) => [l.skuId, l])) : new Map();
+    for (const key of Object.keys(qtyDrafts)) delete qtyDrafts[key];
     draftLines.value = buildDraftLines(buildSuggestMap(suggest), onShelf).map((line) => {
       const old = prev.get(line.skuId);
       return old ? { ...line, qty: old.qty, selected: old.selected } : line;
@@ -285,8 +309,38 @@ function toggleLine(line: DraftLine) {
   if (toast) showError(toast);
 }
 
+/** 输入框聚焦时的原始文本，避免清空重输时被回写成 0 顶掉光标 */
+const qtyDrafts = reactive<Record<string, string>>({});
+
+function qtyInputValue(line: DraftLine): string {
+  return qtyDrafts[line.skuId] !== undefined ? qtyDrafts[line.skuId] : String(line.qty);
+}
+
 function adjustQty(line: DraftLine, delta: number) {
+  delete qtyDrafts[line.skuId];
   applyAdjustDraftQty(line, delta);
+}
+
+function onQtyInput(line: DraftLine, e: unknown) {
+  // 小程序 @input 值在 detail.value，H5 原生事件在 target.value
+  const ev = (e || {}) as { detail?: unknown; target?: { value?: unknown } };
+  const detailValue =
+    ev.detail && typeof ev.detail === 'object'
+      ? (ev.detail as { value?: unknown }).value
+      : undefined;
+  const raw = String(detailValue ?? ev.target?.value ?? '');
+  const digits = raw.replace(/[^\d]/g, '').slice(0, 4);
+  qtyDrafts[line.skuId] = digits;
+  if (!digits) {
+    line.qty = 0;
+    line.selected = false;
+    return;
+  }
+  applySetDraftQty(line, digits);
+}
+
+function onQtyBlur(line: DraftLine) {
+  delete qtyDrafts[line.skuId];
 }
 
 async function submit() {

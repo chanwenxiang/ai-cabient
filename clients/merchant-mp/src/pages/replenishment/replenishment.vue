@@ -768,6 +768,11 @@ const { verifyCabinetScan, onScan, scanProduct } = useReplenishmentScan({
   canRequest,
   askConfirm,
   openTask,
+  openSelfReplenish: (deviceId) => {
+    uni.navigateTo({
+      url: `/pages/self-replenish/self-replenish?deviceId=${encodeURIComponent(deviceId)}`
+    });
+  },
   adjustQty,
   ensureSkuCatalog
 });
