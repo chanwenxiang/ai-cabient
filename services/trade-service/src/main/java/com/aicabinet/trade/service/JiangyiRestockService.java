@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.client.JiangyiRestockClient;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
+import com.aicabinet.trade.domain.DeviceSkuPrice;
 import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.domain.JiangyiSkuJiangyiLink;
 import com.aicabinet.trade.domain.SkuCatalog;
@@ -11,6 +12,7 @@ import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockProgress;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockSubmitCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockSubmitResult;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
+import com.aicabinet.trade.mapper.DeviceSkuPriceMapper;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.slf4j.Logger;
@@ -62,6 +64,7 @@ public class JiangyiRestockService {
     private final DeviceSkuInventoryMapper inventoryMapper;
     private final SkuCatalogMapper skuCatalogMapper;
     private final JiangyiSkuJiangyiLinkMapper linkMapper;
+    private final DeviceSkuPriceMapper priceMapper;
     private final MerchantSkuPricingService pricingService;
     private final AdminAuditService auditService;
     private final OpsExceptionService opsExceptionService;
@@ -74,6 +77,7 @@ public class JiangyiRestockService {
                                  DeviceSkuInventoryMapper inventoryMapper,
                                  SkuCatalogMapper skuCatalogMapper,
                                  JiangyiSkuJiangyiLinkMapper linkMapper,
+                                 DeviceSkuPriceMapper priceMapper,
                                  MerchantSkuPricingService pricingService,
                                  AdminAuditService auditService,
                                  OpsExceptionService opsExceptionService) {
@@ -82,6 +86,7 @@ public class JiangyiRestockService {
         this.inventoryMapper = inventoryMapper;
         this.skuCatalogMapper = skuCatalogMapper;
         this.linkMapper = linkMapper;
+        this.priceMapper = priceMapper;
         this.pricingService = pricingService;
         this.auditService = auditService;
         this.opsExceptionService = opsExceptionService;
@@ -141,8 +146,15 @@ public class JiangyiRestockService {
     }
 
     /**
-     * 多柜候选评估摘要（只读、批量）：一次加载全部柜库存、商品、挂接，避免逐柜 {@link #preview(String)}
-     * 造成的「柜数 × SKU 数」查询放大；判定口径与 preview 一致，但不计算售价（候选列表不展示售价）。
+     * 多柜候选评估摘要（只读、批量）：一次加载全部柜库存、商品、挂接、覆盖价，避免逐柜
+     * {@link #preview(String)} 造成的「柜数 × SKU 数」查询放大；判定口径与 preview/submit 一致
+     * （候选阶段必须校验售价，submit 会拒绝任意一行 salePriceCents≤0）。
+     *
+     * <p>售价校验不逐行调用完整定价链：基准价（目录价或启用中的覆盖价）>0 时，临期价仅在
+     * >0 才生效、折扣保底 1 分，最终售价必 >0；只有基准价 ≤0 的少数行才复用同一份策略快照
+     * 调用 {@link MerchantSkuPricingService#resolveUnitPriceCents(String, SkuCatalog, PricingPromoPolicy)}
+     * 核对最终值，避免恢复 N×M 查询放大。</p>
+     *
      * 入参 deviceIds 须为已绑定的将邑柜（调用方按绑定与数据范围过滤）。
      */
     public Map<String, CandidatePreview> candidatePreviews(Collection<String> deviceIds, String focusSkuId) {
@@ -170,11 +182,21 @@ public class JiangyiRestockService {
         for (JiangyiSkuJiangyiLink link : linkMapper.listBySkus(skuIds)) {
             linksBySku.computeIfAbsent(link.getSkuId(), k -> new ArrayList<>()).add(link);
         }
+        Map<String, Map<String, DeviceSkuPrice>> overridesByDevice = new HashMap<>();
+        for (DeviceSkuPrice price : priceMapper.findByIdDeviceIdIn(devices)) {
+            if (price.getDeviceId() != null && price.getSkuId() != null) {
+                overridesByDevice.computeIfAbsent(price.getDeviceId(), k -> new HashMap<>())
+                        .put(price.getSkuId(), price);
+            }
+        }
+        PricingPromoPolicy policy = null;
         Map<String, CandidatePreview> out = new LinkedHashMap<>();
         for (String deviceId : devices) {
             int lineCount = 0;
             boolean containsTarget = false;
             String targetSkipReason = null;
+            String invalidPriceSku = null;
+            Map<String, DeviceSkuPrice> overrides = overridesByDevice.getOrDefault(deviceId, Map.of());
             for (DeviceSkuInventory inventory : invByDevice.getOrDefault(deviceId, List.of())) {
                 String skuId = inventory.getSkuId();
                 boolean isTarget = focusSkuId != null && focusSkuId.equals(skuId);
@@ -207,10 +229,28 @@ public class JiangyiRestockService {
                 if (isTarget) {
                     containsTarget = true;
                 }
+                if (invalidPriceSku == null) {
+                    SkuCatalog sku = skus.get(skuId);
+                    DeviceSkuPrice override = overrides.get(skuId);
+                    int base = override != null && override.isEnabled()
+                            ? override.getPriceCents() : sku.getPriceCents();
+                    if (base <= 0) {
+                        if (policy == null) {
+                            policy = pricingService.loadPromoPolicy();
+                        }
+                        if (pricingService.resolveUnitPriceCents(deviceId, sku, policy) <= 0) {
+                            invalidPriceSku = skuId;
+                        }
+                    }
+                }
             }
             String reason = containsTarget ? null
                     : targetSkipReason != null ? targetSkipReason
                     : "该柜库存清单没有它的可上架行（未挂接/未就绪）";
+            if (containsTarget && invalidPriceSku != null) {
+                containsTarget = false;
+                reason = "清单存在未配置售价的商品（" + invalidPriceSku + "），请先设置售价";
+            }
             out.put(deviceId, new CandidatePreview(containsTarget, reason, lineCount));
         }
         return out;

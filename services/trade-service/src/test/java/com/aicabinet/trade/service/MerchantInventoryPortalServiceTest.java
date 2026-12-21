@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.DeviceInventoryDto;
 import com.aicabinet.trade.domain.DeviceInfo;
+import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.PullOffTaskMapper;
@@ -9,6 +10,9 @@ import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskLineMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.support.MerchantPortalGuard;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +35,13 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MerchantInventoryPortalServiceTest {
+
+    static {
+        // 纯 Mockito 环境无 Spring 上下文：listInventory 的 LambdaQueryWrapper.select(SkuCatalog::get...) 需先注册 TableInfo 缓存
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                SkuCatalog.class);
+    }
 
     @Mock PermissionService permissionService;
     @Mock MerchantPortalGuard merchantPortalGuard;

@@ -11,7 +11,9 @@
       "path": "pages/login/forgot-password",
       "style": {
         "navigationBarTitleText": "忘记密码",
-        "navigationStyle": "custom"
+        "navigationBarBackgroundColor": "#0b1220",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#0b1220"
       }
     },
     {

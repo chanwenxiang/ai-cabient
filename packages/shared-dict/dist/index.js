@@ -1256,6 +1256,7 @@ export const AUDIT_ACTION_LABELS = {
     OPS_EXCEPTION_SYNC_FROM_DISPUTE: '争议同步异常',
     MERCHANT_OPS_EXCEPTION_RESOLVE: '商家处理异常',
     WAREHOUSE_MANAGER: '分仓负责人变更',
+    JIANGYI_MULTI_SHELF_SUBMIT: '多柜同步上架提交',
     /** G2-11 ⑤：授权配置类越权拒绝（白名单两原因）落 admin_audit_log 的动作 */
     ACCESS_DENIED: '越权访问（配置类拒绝）'
 };
@@ -1277,7 +1278,8 @@ export const AUDIT_TARGET_LABELS = {
     SKU_PRICE: '商品定价',
     REPLENISHMENT_TASK: '补货任务',
     REPLEN_REQUEST: '补货申请',
-    WAREHOUSE: '分仓'
+    WAREHOUSE: '分仓',
+    JIANGYI_SKU: '将邑商品'
 };
 const AUDIT_DETAIL_KEY_LABELS = {
     minutes: '分钟',

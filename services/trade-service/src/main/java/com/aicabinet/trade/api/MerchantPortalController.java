@@ -273,13 +273,19 @@ public class MerchantPortalController {
     /**
      * CB-050 扩展：商户端自助改密（须携带当前密码；新密码 6-64 位且不得与旧密码相同）。
      *
-     * <p>🔴 2026-12-11 **已拍板永久下线**（产品口径：改密只在运营后台由管理员重置，见团队页
-     * `resetTeamUserPassword`）。前端页面/端点注册已于 5c4b1f61 删除，**不得恢复入口**。
+     * <p>🔴 <b>2026-12-20 起作为「首登强制改密」入口恢复，不得删除</b>：2026-12-11 曾拍板永久下线
+     * （5c4b1f61 删除旧页面/前端注册），但 2026-12-20 上线首登强制改密后，持 JWT {@code mc}
+     * （`must_change_password=true`）的商户只能通过本端点完成改密并重新登录，运营后台团队页
+     * `resetTeamUserPassword` 只重置为临时密码、不能替代本条路径（见
+     * {@code AuthInterceptor.MUST_CHANGE_ALLOWED_PATHS} 与本端点白名单）。
      *
-     * <p>本端点暂保留：删它会改变对外 API 面，必须同批重建 trade 镜像并重生成
-     * `packages/shared-types/src/generated/openapi.ts`（否则 openapi 漂移门禁判红）。
-     * 删除动作随下一次后端构建批次执行，届时同步删本方法、`MerchantPasswordChangeRequest`
-     * 与生成的 path（ISSUES MA-582）。
+     * <p>维护约束：
+     * <ul>
+     *   <li>本端点必须保留，并留在 {@code AuthInterceptor} 对 {@code mc} 令牌的改密白名单内；</li>
+     *   <li>登录页强制改密态调用 {@code changeMerchantPassword}（merchant-mp）完成闭环；</li>
+     *   <li>若未来确需下线，必须先有等价的强制改密出口并同步迁移存量用户，否则
+     *       {@code must_change_password=true} 的账号会被 403 锁死（ISSUES MA-582 已订正）。</li>
+     * </ul>
      */
     @PostMapping("/password-change")
     public ApiResponse<Void> passwordChange(

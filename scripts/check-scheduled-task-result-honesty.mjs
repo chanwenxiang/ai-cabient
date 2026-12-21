@@ -46,13 +46,46 @@ export function parseRegistryFieldTypes(registrySrc) {
   return map;
 }
 
-/** 解析 register(...) 中的 task key 与 bean::method 引用。 */
+/** 逐个抽出 register(...) 的实参文本（按括号配对，避免跨 register 误匹配）。 */
+function extractRegisterCalls(cleanSrc) {
+  const calls = [];
+  let from = 0;
+  while (from < cleanSrc.length) {
+    const idx = cleanSrc.indexOf('register(', from);
+    if (idx === -1) break;
+    const open = cleanSrc.indexOf('(', idx);
+    let depth = 0;
+    let i = open;
+    for (; i < cleanSrc.length; i++) {
+      if (cleanSrc[i] === '(') depth++;
+      else if (cleanSrc[i] === ')') {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    if (i >= cleanSrc.length) break;
+    calls.push(cleanSrc.slice(open + 1, i));
+    from = i + 1;
+  }
+  return calls;
+}
+
+/**
+ * 解析 register(...) 中的 task key 与 action 引用：
+ * 支持 `bean::method`、`provider.get()::method`，以及 `() -> provider.getIfAvailable().method()` 的 lambda 注册。
+ */
 export function parseRegisteredActions(registrySrc) {
   const clean = stripComments(registrySrc);
   const out = [];
-  const re = /register\(\s*"([^"]+)"[\s\S]*?,\s*(\w+)(?:\.get\(\))?::(\w+)\s*\)/g;
-  for (const m of clean.matchAll(re)) {
-    out.push({ key: m[1], bean: m[2], method: m[3] });
+  for (const call of extractRegisterCalls(clean)) {
+    const key = call.trim().match(/^"([^"]+)"/)?.[1];
+    if (!key) continue;
+    const direct = call.match(/,\s*(\w+)(?:\.get\(\))?::(\w+)\s*$/);
+    const lambda = call.match(
+      /,\s*\(\)\s*->\s*(\w+)(?:\.getIfAvailable\(\)|\.get\(\))?\.(\w+)\(\)\s*$/
+    );
+    if (direct) out.push({ key, bean: direct[1], method: direct[2] });
+    else if (lambda) out.push({ key, bean: lambda[1], method: lambda[2] });
   }
   return out;
 }
@@ -75,6 +108,22 @@ export function extractMethodBody(javaSrc, methodName) {
     }
   }
   return null;
+}
+
+/**
+ * 取 action 方法体；若它只是把执行委托给同类另一个无参方法（如 runOnce() { scheduledCatchup(); }），
+ * 再跟进一步，确保门禁扫到真正写 tryBegin/finish 的方法。
+ */
+export function resolveActionBody(javaSrc, methodName) {
+  let body = extractMethodBody(javaSrc, methodName);
+  for (let hop = 0; body && hop < 2 && !/\bfinish\s*\(/.test(body); hop++) {
+    const call = body.match(/^\s*(?:this\.)?(\w+)\s*\(\s*\)\s*;\s*$/);
+    if (!call || call[1] === methodName) break;
+    const next = extractMethodBody(javaSrc, call[1]);
+    if (!next) break;
+    body = next;
+  }
+  return body;
 }
 
 /** 纯判定：返回问题列表。tasks: [{key, file, body}] */
@@ -150,7 +199,7 @@ function run() {
       unresolved.push(`${a.key} (${a.bean}::${a.method}, type=${type || '?'})`);
       continue;
     }
-    const body = extractMethodBody(readFileSync(f, 'utf8'), a.method);
+    const body = resolveActionBody(readFileSync(f, 'utf8'), a.method);
     tasks.push({ key: a.key, file: relative(ROOT, f), body });
   }
   if (unresolved.length) {

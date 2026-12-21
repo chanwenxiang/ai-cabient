@@ -114,6 +114,7 @@ public class RestartCatchupJob {
      * 有则跳过（主跑已执行，幂等）；无则用既有 action 补跑（自带 tryBegin/finish）。
      *
      * @return 1 = 本次补跑了一个任务；0 = 无需补跑
+     * @throws IllegalStateException 判据说漏跑、已调用 action，但业务表仍无昨日固化行（任务被停用/执行失败）
      */
     int catchupFinanceMargin() {
         String key = "finance-margin";
@@ -132,8 +133,11 @@ public class RestartCatchupJob {
         // 以业务表落库结果为准：任务被后台停用或执行失败时 action 会静默返回，不能凭「调用了 action」报补跑成功。
         FinanceMarginDailyLock after = marginLockMapper.selectById(yesterday);
         if (after == null) {
-            log.warn("restart catchup: {} 业务日 {} 补跑未产生固化结果（任务可能被停用或执行失败）", key, yesterday);
-            return 0;
+            String message = "补跑任务 " + key + " 在业务日 " + yesterday
+                    + " 仍未产生固化结果（任务可能被停用或执行失败）";
+            log.warn("restart catchup: {}", message);
+            // 不能返回 0：0 在 scheduledCatchup 表示「无需补跑」，会把失败谎报成 SUCCESS
+            throw new IllegalStateException(message);
         }
         log.info("restart catchup: {} 业务日 {} 已补跑", key, yesterday);
         return 1;

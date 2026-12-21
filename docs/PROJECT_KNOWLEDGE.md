@@ -712,7 +712,9 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ P3 收尾：维修工单负责人/指派人补 32 字符长度校验（下拉 allow-create 后不丢原输入约束）；多柜同步弹窗候选柜改复选列表并显示「将提交 N 行」（同时过 `check-admin-table-gate`，不新增裸 `<el-table>`）；admin 产物重建并按逐 chunk 归因把总 JS 预算校准 3580→3600KB。
 - ✅ 复审收尾：删除 `SmsProperties` 11 参便捷构造器（多构造器使 Spring 将嵌套 `sms` 绑为 null，服务启动 NPE），调用点统一走 12 参 canonical 并新增 `AuthPropertiesBindingTest`；`/jiangyi/products/create` 主图相对路径按 `JIANGYI_PUBLIC_BASE_URL` 补公网绝对地址（补相对/绝对两例测试）；维修工单成员下拉仅在 `ops:dept:list/edit` 时请求。
 - ✅ P3 收尾：多柜同步弹窗改为逐柜调用批量接口（每次 1 台，结果逐台回显、单台失败不拖累其余，避免 20 台串行外部调用撞前端 30s 超时）；候选柜评估新增 `JiangyiRestockService.candidatePreviews` 一次批量加载库存/商品/挂接且不算价（消除逐柜 preview 的柜数×SKU 数查询放大）；补 `candidatePreviewsBatchesQueriesAndMirrorsPreviewVerdicts` 等测试。
-- ✅ 商户端「忘记密码？」修复：`isMerchantLoginPath` 纳入 `pages/login/forgot-password`，避免未登录时导航守卫把忘记密码跳转拦回登录页；补 `merchant-login-path.test.ts` 并重建商户小程序 release 产物。
+- ✅ 商户端「忘记密码？」修复：`isMerchantLoginPath` 纳入 `pages/login/forgot-password`，避免未登录时导航守卫把忘记密码跳转拦回登录页；补 `merchant-login-path.test.ts`；忘记密码页改用原生深色导航栏 + 登录页同款背景图/品牌 Hero 居中卡片与深色令牌化验证码按钮，重建商户小程序 release 产物。
+- ✅ 审查 4 项收尾：① `RestartCatchupJob` 补跑后仍无昨日固化行时抛 `IllegalStateException`（由 `scheduledCatchup` 落 `FAILED`，不再返回 0 假绿），补失败分支测试；`check-scheduled-task-result-honesty` 支持 lambda 注册解析与 `runOnce → scheduledCatchup` 单跳跟进；② `MerchantPortalController` 改密端点注释与 `ISSUES MA-582` 订正为「2026-12-20 起作为首登强制改密入口恢复，不得删除」；③ `shared-dict` 补 `JIANGYI_MULTI_SHELF_SUBMIT` / `JIANGYI_SKU` 审计标签并重建 dist；④ 多柜候选评估批量加载覆盖价，提前拦截 0 元行（`submit` 会拒）且不恢复 N×M 算价。
+- ✅ 存量单测修复：`MerchantInventoryPortalServiceTest` / `DoorCabinetStockLevelConsistencyTest` 补 `TableInfoHelper.initTableInfo(SkuCatalog.class)` 静态初始化，修复纯 Mockito 环境 `LambdaQueryWrapper.select(SkuCatalog::getSkuId, …)` 报 `can not find lambda cache` 的 4 个 error；两类共 23 用例复跑全绿。
 
 ### 2026-12-21（多柜批量同步上架：商品级采集一次，其他柜逐柜确认提交）
 
@@ -1068,7 +1070,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ **MA-588 聚合链可本机执行**：241 步/8733 字符单行超 Windows cmd 8191 上限 ⇒ 拆 `part1/part2` 两段，执行器递归展开；接线门禁下限与过时注释同步更正。本机实跑 241 门禁全绿。
 - ✅ **MA-514 残留窗口**：overview 只回最近 10 条提现单，清幂等键改为三分支（命中本键 / 列表不满 10 条才清；满 10 且未命中则保留键）。
 - ✅ **MA-583/584/585/586 消费端**：公开配置缓存加 TTL 且支付页强制刷新（资金字段不再吃永久旧值）；放置事件「先补发、后发当前」严格保序；兑换幂等键命中时自愈索引（避免被孤儿清扫误删导致重复扣分）；随机串兜底补熵。
-- ⚠️ **MA-582 决策项（open）**：商户端改密页已于 5c4b1f61 下线，后端自助端点仍在；保留 vs 删除待产品拍板（删除须重生成 shared-types）。
+- ✅ **MA-582 已订正（closed）**：2026-12-11 曾拍板永久下线商户自助改密，但 2026-12-20 首登强制改密上线后 `/merchant/password-change` 已恢复为强制改密唯一出口（`AuthInterceptor` 对 `mc` 令牌放行 + 登录页强制改密态调用）；**不得按旧注释删除**，否则 `must_change_password=true` 账号会被 403 锁死。控制器注释与 ISSUES 行同步已更正。
 
 ### 2026-12-11（商户端 R3 收口 + 三条小程序门禁：写页权限 / 长文案 toast / 本地时区日键）
 

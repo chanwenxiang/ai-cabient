@@ -18,6 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -88,15 +92,32 @@ class RestartCatchupJobTest {
     }
 
     @Test
-    void actionDidNotWriteLock_reportsNotCaughtUp() {
+    void actionDidNotWriteLock_throwsInsteadOfReportingSkipped() {
         LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
-        // 任务被停用/执行失败时 action 静默返回，补跑后业务表仍无昨日行 → 不能谎报补跑成功
+        // 任务被停用/执行失败时 action 静默返回，补跑后业务表仍无昨日行 → 不能返回 0 谎报无需补跑
         when(marginLockMapper.selectById(yesterday)).thenReturn(null);
         AtomicBoolean called = new AtomicBoolean(false);
         registerFinanceMargin(called);
 
-        assertEquals(0, job.catchupFinanceMargin(), "补跑后无业务痕迹 → 计 0");
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> job.catchupFinanceMargin(), "补跑后无业务痕迹必须抛错，不能落 SUCCESS");
+        assertTrue(ex.getMessage().contains("未产生固化结果"));
         captureAndRunBuiltin(called);
+    }
+
+    @Test
+    void scheduledCatchup_marksFailedWhenActionProducesNoResult() {
+        LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
+        when(taskService.tryBegin(RestartCatchupJob.TASK_KEY, 600)).thenReturn(true);
+        when(marginLockMapper.selectById(yesterday)).thenReturn(null);
+        registerFinanceMargin(new AtomicBoolean(false));
+
+        job.scheduledCatchup();
+
+        verify(taskService).finish(eq(RestartCatchupJob.TASK_KEY), eq("FAILED"),
+                contains("未产生固化结果"), anyLong());
+        verify(taskService, never()).finish(eq(RestartCatchupJob.TASK_KEY), eq("SUCCESS"),
+                anyString(), anyLong());
     }
 
     @Test

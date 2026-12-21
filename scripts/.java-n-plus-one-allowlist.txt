@@ -21,7 +21,7 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalSer
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:679
 services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java:547
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:601
-services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiRestockService.java:114
+services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiRestockService.java:119
 services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java:100
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:381
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:554

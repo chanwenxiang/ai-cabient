@@ -32,6 +32,9 @@ import com.aicabinet.trade.mapper.WarehouseOutboundLineMapper;
 import com.aicabinet.trade.mapper.WarehouseOutboundMapper;
 import com.aicabinet.trade.support.MerchantPortalGuard;
 import com.aicabinet.trade.support.SkuStockLevel;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -79,6 +82,13 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class DoorCabinetStockLevelConsistencyTest {
+
+    static {
+        // 纯 Mockito 环境无 Spring 上下文：商户库存列表 LambdaQueryWrapper.select(SkuCatalog::get...) 需先注册 TableInfo 缓存
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                SkuCatalog.class);
+    }
 
     private static final String DEV = "EG-DOOR";
     private static final List<String> WARN_SKUS = List.of("SKU-A", "SKU-B", "SKU-D");

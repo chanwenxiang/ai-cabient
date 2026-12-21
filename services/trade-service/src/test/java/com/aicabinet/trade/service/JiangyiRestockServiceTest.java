@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.client.JiangyiRestockClient;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
+import com.aicabinet.trade.domain.DeviceSkuPrice;
 import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.domain.JiangyiSkuJiangyiLink;
 import com.aicabinet.trade.domain.SkuCatalog;
@@ -9,6 +10,7 @@ import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockProgress;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockSubmitCommand;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockSubmitResult;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
+import com.aicabinet.trade.mapper.DeviceSkuPriceMapper;
 import com.aicabinet.trade.mapper.JiangyiSkuJiangyiLinkMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.junit.jupiter.api.Test;
@@ -50,13 +52,14 @@ class JiangyiRestockServiceTest {
     @Mock private DeviceSkuInventoryMapper inventoryMapper;
     @Mock private SkuCatalogMapper skuCatalogMapper;
     @Mock private JiangyiSkuJiangyiLinkMapper linkMapper;
+    @Mock private DeviceSkuPriceMapper priceMapper;
     @Mock private MerchantSkuPricingService pricingService;
     @Mock private AdminAuditService auditService;
     @Mock private OpsExceptionService opsExceptionService;
 
     private JiangyiRestockService service() {
         return new JiangyiRestockService(restockClient, deviceDirectory, inventoryMapper,
-                skuCatalogMapper, linkMapper, pricingService, auditService, opsExceptionService);
+                skuCatalogMapper, linkMapper, priceMapper, pricingService, auditService, opsExceptionService);
     }
 
     private JiangyiDevice device() {
@@ -134,9 +137,9 @@ class JiangyiRestockServiceTest {
                 .thenReturn(List.of(a13, a14, b13));
 
         SkuCatalog sku13 = new SkuCatalog();
-        sku13.setSkuId("100013"); sku13.setSkuName("雪碧");
+        sku13.setSkuId("100013"); sku13.setSkuName("雪碧"); sku13.setPriceCents(350);
         SkuCatalog sku14 = new SkuCatalog();
-        sku14.setSkuId("100014"); sku14.setSkuName("冰红茶");
+        sku14.setSkuId("100014"); sku14.setSkuName("冰红茶"); sku14.setPriceCents(350);
         when(skuCatalogMapper.findBySkuIds(any())).thenReturn(List.of(sku13, sku14));
 
         JiangyiSkuJiangyiLink ready13 = link(BAR);
@@ -144,6 +147,7 @@ class JiangyiRestockServiceTest {
         notReady14.setSkuId("100014");
         notReady14.setJiangyiState("NEED_PHONE");
         when(linkMapper.listBySkus(any())).thenReturn(List.of(ready13, notReady14));
+        when(priceMapper.findByIdDeviceIdIn(List.of("D-A", "D-B"))).thenReturn(List.of());
 
         Map<String, JiangyiRestockService.CandidatePreview> result =
                 service().candidatePreviews(List.of("D-A", "D-B"), "100014");
@@ -160,10 +164,41 @@ class JiangyiRestockServiceTest {
         verify(inventoryMapper).findByIdDeviceIdIn(List.of("D-A", "D-B"));
         verify(skuCatalogMapper).findBySkuIds(any());
         verify(linkMapper).listBySkus(any());
+        verify(priceMapper).findByIdDeviceIdIn(List.of("D-A", "D-B"));
         verify(skuCatalogMapper, never()).selectById(anyString());
         verify(linkMapper, never()).listBySku(anyString());
         verify(pricingService, never()).loadPromoPolicy();
         verify(pricingService, never()).resolveUnitPriceCents(anyString(), any(SkuCatalog.class), any());
+    }
+
+    /** 候选摘要必须提前发现「0 元行」，否则界面显示可上架、提交才被 submit 拒绝。 */
+    @Test
+    void candidatePreviews_marksCabinetIneligibleWhenLinePriceIsNonPositive() {
+        DeviceSkuInventory inv = new DeviceSkuInventory();
+        inv.setDeviceId("D-C"); inv.setSkuId("100099"); inv.setQuantity(2);
+        when(inventoryMapper.findByIdDeviceIdIn(List.of("D-C"))).thenReturn(List.of(inv));
+
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("100099"); sku.setSkuName("零价商品"); sku.setPriceCents(0);
+        when(skuCatalogMapper.findBySkuIds(any())).thenReturn(List.of(sku));
+
+        JiangyiSkuJiangyiLink ready = link(BAR);
+        ready.setSkuId("100099");
+        when(linkMapper.listBySkus(any())).thenReturn(List.of(ready));
+        when(priceMapper.findByIdDeviceIdIn(List.of("D-C"))).thenReturn(List.of());
+
+        PricingPromoPolicy policy = new PricingPromoPolicy(false, 0, 0, 0, false, 0, 0);
+        when(pricingService.loadPromoPolicy()).thenReturn(policy);
+        when(pricingService.resolveUnitPriceCents(eq("D-C"), eq(sku), eq(policy))).thenReturn(0);
+
+        Map<String, JiangyiRestockService.CandidatePreview> result =
+                service().candidatePreviews(List.of("D-C"), "100099");
+
+        var dc = result.get("D-C");
+        assertFalse(dc.containsTarget(), "0 元行会被 submit 拒绝，候选必须标为不可上架");
+        assertTrue(dc.skipReason().contains("未配置售价"));
+        verify(pricingService).loadPromoPolicy();
+        verify(pricingService).resolveUnitPriceCents("D-C", sku, policy);
     }
 
     /** READY（免采集）同样可以直接进上架清单。 */

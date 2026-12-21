@@ -1,9 +1,17 @@
 <template>
   <view class="fp-wrap">
+    <view class="fp-bg-scene" aria-hidden="true">
+      <image class="fp-illustration" :src="loginBgUrl" mode="aspectFill" />
+    </view>
+    <view class="fp-overlay" aria-hidden="true" />
     <view class="fp-content">
+      <view class="fp-hero">
+        <text class="fp-brand">AI开门柜</text>
+        <text class="fp-tagline">补货与运营</text>
+      </view>
       <view class="form-card">
         <text class="title">重置登录密码</text>
-        <text class="subtitle">短信验证码通过后即可重置；重置后请用新密码登录。</text>
+        <text class="subtitle">短信验证码通过后即可重置，重置后请用新密码登录。</text>
 
         <view class="field">
           <text class="field-label">手机号</text>
@@ -32,14 +40,18 @@
               :style="{ flex: '1' }"
               data-testid="fp-sms"
             />
-            <app-button
-              :block="false"
-              variant="secondary"
-              :disabled="countdown > 0 || sending || submitting"
-              :loading="sending"
-              :label="countdown > 0 ? `${countdown}s` : '获取验证码'"
+            <view
+              class="code-btn"
+              :class="{ 'is-disabled': sending || submitting || countdown > 0 }"
+              role="button"
+              aria-label="获取短信验证码"
+              data-testid="fp-send-sms"
               @click="onSendSms"
-            />
+            >
+              <text>{{
+                sending ? '发送中…' : countdown > 0 ? `${countdown}s 后重发` : '获取验证码'
+              }}</text>
+            </view>
           </view>
         </view>
         <view class="field">
@@ -89,6 +101,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue';
 import { sendSmsCode, resetMerchantPassword } from '@/utils/merchant-api';
+import loginBgUrl from '@/static/bg-vending-night.jpg';
 
 const phone = ref('');
 const smsCode = ref('');
@@ -119,6 +132,7 @@ function startCountdown() {
 
 async function onSendSms() {
   err.value = '';
+  if (sending.value || submitting.value || countdown.value > 0) return;
   const target = phone.value.trim();
   if (!/^1\d{10}$/.test(target)) {
     err.value = '请输入正确的11位手机号';
@@ -165,7 +179,9 @@ async function onSubmit() {
       newPassword: newPassword.value
     });
     uni.showToast({ title: '密码已重置，请登录', icon: 'none' });
-    setTimeout(() => uni.navigateBack(), 800);
+    setTimeout(() => {
+      uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/login/login' }) });
+    }, 800);
   } catch (e) {
     err.value = e instanceof Error ? e.message : '重置密码失败';
   } finally {
@@ -177,72 +193,157 @@ async function onSubmit() {
 <style scoped>
 .fp-wrap {
   position: relative;
-  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  overflow-x: hidden;
   background: var(--login-page-gradient);
+  box-sizing: border-box;
+}
+.fp-bg-scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  overflow: hidden;
+}
+.fp-illustration {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0.62;
+}
+.fp-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    var(--on-deep-glass-bg) 0%,
+    var(--on-deep-mask-bg) 42%,
+    var(--login-card-bg) 100%
+  );
 }
 .fp-content {
+  position: relative;
+  z-index: 2;
+  flex: 1;
   display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  align-items: flex-start;
-  padding: calc(var(--gap-md) + env(safe-area-inset-top)) var(--page-gutter)
-    calc(var(--gap-md) + env(safe-area-inset-bottom));
+  width: 100%;
+  padding: var(--gap-lg) var(--page-gutter) calc(var(--gap-md) + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.fp-hero {
+  margin-bottom: var(--gap-md);
+  text-align: center;
+}
+.fp-brand {
+  display: block;
+  font-size: var(--font-size-h1);
+  font-weight: 800;
+  letter-spacing: 2rpx;
+  color: var(--page-tint);
+  text-shadow: 0 4rpx 16rpx var(--mask-bg);
+}
+.fp-tagline {
+  display: block;
+  margin-top: 6rpx;
+  font-size: var(--font-size-caption);
+  letter-spacing: 2rpx;
+  color: var(--login-text-subtle);
 }
 .form-card {
   display: flex;
   flex-direction: column;
   width: 100%;
   max-width: 360px;
-  margin-top: 40rpx;
-  padding: var(--gap-md) 22rpx;
+  padding: var(--gap-lg) var(--gap-md);
   border-radius: var(--radius-card);
   background: var(--login-card-bg);
   border: 2rpx solid var(--login-card-border);
+  box-shadow: 0 16rpx 48rpx var(--mask-bg);
+  box-sizing: border-box;
 }
 .title {
+  display: block;
   font-size: var(--font-size-h3);
   font-weight: 700;
   text-align: center;
   color: var(--page-tint);
 }
 .subtitle {
+  display: block;
   font-size: var(--font-size-caption);
   color: var(--login-text-subtle);
-  margin: 10rpx 0 20rpx;
-  line-height: 1.45;
+  margin: var(--gap-xs) 0 var(--gap-md);
+  line-height: 1.5;
   text-align: center;
 }
 .field {
-  margin-bottom: 14rpx;
+  margin-bottom: var(--gap-sm);
 }
 .field-label {
   display: block;
   font-size: var(--font-size-caption);
+  font-weight: 500;
   color: var(--brand-tint);
   margin-bottom: var(--gap-xs);
 }
 .row {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: var(--gap-xs);
 }
 .input {
   display: block;
   width: 100%;
-  height: 76rpx;
+  height: 88rpx;
   box-sizing: border-box;
   background: var(--login-input-bg);
   border: 2rpx solid var(--login-input-border);
   border-radius: var(--radius-control);
-  padding: 0 var(--page-gutter);
+  padding: 0 var(--gap-md);
   font-size: var(--font-size-md);
   color: var(--page-tint);
-  line-height: 76rpx;
+  line-height: 88rpx;
+}
+.input:focus {
+  border-color: var(--brand-tint);
+  background: var(--on-deep-glass-bg);
 }
 .ph {
   color: var(--login-text-faint);
 }
+.code-btn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  height: 88rpx;
+  padding: 0 var(--gap-sm);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  border: 2rpx solid var(--login-input-border);
+  background: var(--login-input-bg);
+  color: var(--brand-tint);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+.code-btn.is-disabled {
+  opacity: 0.55;
+}
 .submit {
-  margin-top: var(--gap-sm);
+  margin-top: var(--gap-xs);
   min-width: 88rpx;
   min-height: 88rpx;
 }
