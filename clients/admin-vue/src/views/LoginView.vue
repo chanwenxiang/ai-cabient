@@ -1210,18 +1210,51 @@ async function onSubmitMustChange() {
   box-shadow: 0 0 0 1px var(--login-dialog-input-border) inset;
   border-radius: 10px;
 }
+:global(.login-reset-dialog .el-input__wrapper:hover),
+:global(.login-reset-dialog .el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--login-dialog-input-border-strong) inset;
+}
+:global(.login-reset-dialog .el-input.is-disabled .el-input__wrapper) {
+  background: var(--login-dialog-input-bg);
+  box-shadow: 0 0 0 1px var(--login-dialog-input-border) inset;
+}
 :global(.login-reset-dialog .el-input__inner) {
   color: var(--login-dialog-input-text);
   -webkit-text-fill-color: var(--login-dialog-input-text);
+}
+:global(.login-reset-dialog .el-input.is-disabled .el-input__inner) {
+  color: var(--login-dialog-muted);
+  -webkit-text-fill-color: var(--login-dialog-muted);
 }
 :global(.login-reset-dialog .el-input__inner::placeholder) {
   color: var(--login-dialog-placeholder);
   -webkit-text-fill-color: var(--login-dialog-placeholder);
 }
-:global(.login-reset-dialog .el-dialog__footer .el-button:not(.el-button--primary)) {
+:global(.login-reset-dialog .el-dialog__footer) {
+  border-top-color: var(--login-dialog-border);
+}
+:global(.login-reset-dialog .el-button:not(.el-button--primary)) {
+  --el-button-bg-color: var(--login-dialog-input-bg);
+  --el-button-border-color: var(--login-dialog-input-border-strong);
+  --el-button-text-color: var(--login-dialog-title);
+  --el-button-hover-bg-color: var(--login-dialog-input-hover-bg);
+  --el-button-hover-border-color: var(--login-dialog-input-border-strong);
+  --el-button-hover-text-color: var(--login-dialog-title);
   background: var(--login-dialog-input-bg);
   border-color: var(--login-dialog-input-border-strong);
   color: var(--login-dialog-title);
+}
+:global(.login-reset-dialog .el-button:not(.el-button--primary):hover),
+:global(.login-reset-dialog .el-button:not(.el-button--primary):focus-visible) {
+  background: var(--login-dialog-input-hover-bg);
+  border-color: var(--login-dialog-input-border-strong);
+  color: var(--login-dialog-title);
+}
+:global(.login-reset-dialog .el-button:not(.el-button--primary):disabled),
+:global(.login-reset-dialog .el-button:not(.el-button--primary).is-disabled) {
+  background: var(--login-dialog-input-bg);
+  border-color: var(--login-dialog-input-border);
+  color: var(--login-dialog-muted);
 }
 :global(.login-reset-dialog .reset-tip) {
   color: var(--login-dialog-tip);
