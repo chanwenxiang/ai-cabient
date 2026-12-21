@@ -568,7 +568,7 @@ function openAssign() {
 const ASSIGNEE_MAX_LENGTH = 32;
 
 async function submitAssign() {
-  const name = assignee.value.trim();
+  const name = (assignee.value ?? '').trim();
   if (!name) {
     ElMessage.warning('请填写指派人');
     return;

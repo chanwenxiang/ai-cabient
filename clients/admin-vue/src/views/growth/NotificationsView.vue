@@ -319,7 +319,7 @@ async function doSend() {
     ElMessage.warning('请填写用户ID');
     return;
   }
-  if (sendForm.audience === 'MERCHANT' && !sendForm.merchantId.trim()) {
+  if (sendForm.audience === 'MERCHANT' && !(sendForm.merchantId ?? '').trim()) {
     ElMessage.warning('请填写商户编号');
     return;
   }
@@ -328,7 +328,7 @@ async function doSend() {
     await api.request(AdminEndpoints.growthNotificationsSend, 'POST', {
       audience: sendForm.audience,
       userId: sendForm.audience === 'CONSUMER' ? Number(sendForm.userId) : null,
-      merchantId: sendForm.audience === 'MERCHANT' ? sendForm.merchantId.trim() : null,
+      merchantId: sendForm.audience === 'MERCHANT' ? (sendForm.merchantId ?? '').trim() : null,
       title: sendForm.title.trim(),
       body: sendForm.body.trim()
     });
