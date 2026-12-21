@@ -70,13 +70,18 @@ export function getMerchantUserId(): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** 登录页路径（去 query / 前后斜杠后比对）。 */
+/** 免登录页路径（登录页 / 忘记密码页，去 query / 前后斜杠后比对）。 */
 export function isMerchantLoginPath(url: string): boolean {
   const path = String(url || '')
     .split('?')[0]
     .replace(/^\/+/, '')
     .replace(/\/+$/, '');
-  return path === 'pages/login/login' || path.endsWith('/pages/login/login');
+  return (
+    path === 'pages/login/login' ||
+    path.endsWith('/pages/login/login') ||
+    path === 'pages/login/forgot-password' ||
+    path.endsWith('/pages/login/forgot-password')
+  );
 }
 
 function applyLoginSession(data: Partial<LoginResponse> & MpRefreshData) {

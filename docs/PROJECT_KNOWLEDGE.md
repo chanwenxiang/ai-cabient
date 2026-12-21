@@ -712,6 +712,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - ✅ P3 收尾：维修工单负责人/指派人补 32 字符长度校验（下拉 allow-create 后不丢原输入约束）；多柜同步弹窗候选柜改复选列表并显示「将提交 N 行」（同时过 `check-admin-table-gate`，不新增裸 `<el-table>`）；admin 产物重建并按逐 chunk 归因把总 JS 预算校准 3580→3600KB。
 - ✅ 复审收尾：删除 `SmsProperties` 11 参便捷构造器（多构造器使 Spring 将嵌套 `sms` 绑为 null，服务启动 NPE），调用点统一走 12 参 canonical 并新增 `AuthPropertiesBindingTest`；`/jiangyi/products/create` 主图相对路径按 `JIANGYI_PUBLIC_BASE_URL` 补公网绝对地址（补相对/绝对两例测试）；维修工单成员下拉仅在 `ops:dept:list/edit` 时请求。
 - ✅ P3 收尾：多柜同步弹窗改为逐柜调用批量接口（每次 1 台，结果逐台回显、单台失败不拖累其余，避免 20 台串行外部调用撞前端 30s 超时）；候选柜评估新增 `JiangyiRestockService.candidatePreviews` 一次批量加载库存/商品/挂接且不算价（消除逐柜 preview 的柜数×SKU 数查询放大）；补 `candidatePreviewsBatchesQueriesAndMirrorsPreviewVerdicts` 等测试。
+- ✅ 商户端「忘记密码？」修复：`isMerchantLoginPath` 纳入 `pages/login/forgot-password`，避免未登录时导航守卫把忘记密码跳转拦回登录页；补 `merchant-login-path.test.ts` 并重建商户小程序 release 产物。
 
 ### 2026-12-21（多柜批量同步上架：商品级采集一次，其他柜逐柜确认提交）
 
