@@ -48,20 +48,32 @@
   --layout-muted: #64748b;
   --layout-hover: rgba(15, 23, 42, 0.04);
   --layout-card: #ffffff;
-  /* 登录/忘记密码深色弹窗令牌（与登录卡同色系） */
-  --login-dialog-bg: rgba(8, 24, 30, 0.94);
-  --login-dialog-border: rgba(148, 210, 198, 0.22);
-  --login-dialog-shadow: rgba(2, 10, 14, 0.5);
-  --login-dialog-title: #ecfeff;
-  --login-dialog-text: rgba(204, 251, 241, 0.88);
-  --login-dialog-muted: rgba(204, 251, 241, 0.72);
-  --login-dialog-input-bg: rgba(8, 24, 30, 0.42);
-  --login-dialog-input-hover-bg: rgba(148, 210, 198, 0.16);
-  --login-dialog-input-border: rgba(148, 210, 198, 0.26);
-  --login-dialog-input-border-strong: rgba(148, 210, 198, 0.3);
+  /* 登录/忘记密码深色弹窗令牌（与登录页同色系，带青绿高光层次） */
+  --login-dialog-bg-color: #06141b;
+  --login-dialog-bg: linear-gradient(155deg, rgba(15, 46, 55, 0.98) 0%, rgba(5, 17, 23, 0.99) 100%);
+  --login-dialog-border: rgba(94, 234, 212, 0.26);
+  --login-dialog-border-soft: rgba(148, 210, 198, 0.14);
+  --login-dialog-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  --login-dialog-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --login-dialog-title: #f0fffd;
+  --login-dialog-text: rgba(214, 250, 243, 0.9);
+  --login-dialog-muted: rgba(204, 251, 241, 0.68);
+  --login-dialog-tip: rgba(207, 250, 254, 0.7);
+  --login-dialog-input-bg: rgba(255, 255, 255, 0.055);
+  --login-dialog-input-hover-bg: rgba(94, 234, 212, 0.12);
+  --login-dialog-input-border: rgba(148, 210, 198, 0.24);
+  --login-dialog-input-border-strong: rgba(94, 234, 212, 0.55);
+  --login-dialog-input-glow: 0 0 0 3px rgba(45, 212, 191, 0.14);
   --login-dialog-input-text: #f0fdfa;
   --login-dialog-placeholder: rgba(148, 210, 198, 0.55);
-  --login-dialog-tip: rgba(207, 250, 254, 0.72);
+  --login-dialog-accent: #99f6e4;
+  --login-dialog-accent-bg: rgba(20, 184, 166, 0.18);
+  --login-dialog-accent-bg-hover: rgba(20, 184, 166, 0.3);
+  --login-dialog-accent-border: rgba(94, 234, 212, 0.45);
+  --login-dialog-primary-bg: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
+  --login-dialog-primary-text: #ffffff;
+  --login-dialog-primary-shadow: 0 10px 24px rgba(15, 118, 110, 0.35);
+  --login-dialog-close-hover-bg: rgba(255, 255, 255, 0.08);
   /* 表头中性灰（勿用偏蓝 slate） */
   --el-table-header-bg-color: #f5f5f5;
   --el-fill-color-light: #f5f5f5;

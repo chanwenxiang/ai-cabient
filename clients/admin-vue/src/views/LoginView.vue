@@ -1182,37 +1182,64 @@ async function onSubmitMustChange() {
   line-height: 1.5;
   color: #64748b;
 }
-/* 忘记密码弹窗与登录卡同色系（深色背景），append-to-body 后需全局选择器命中 */
+/* 忘记密码弹窗与登录页同色系（深青绿渐变玻璃卡），append-to-body 后需全局选择器命中 */
 :global(.login-reset-dialog) {
-  --el-dialog-bg-color: var(--login-dialog-bg);
+  --el-dialog-bg-color: var(--login-dialog-bg-color);
   --el-text-color-primary: var(--login-dialog-title);
   --el-text-color-regular: var(--login-dialog-text);
   border: 1px solid var(--login-dialog-border);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--login-dialog-bg);
-  box-shadow: 0 24px 64px var(--login-dialog-shadow);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--login-dialog-shadow), var(--login-dialog-highlight);
+}
+:global(.login-reset-dialog .el-dialog__header) {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--login-dialog-border-soft);
 }
 :global(.login-reset-dialog .el-dialog__title) {
   color: var(--login-dialog-title);
+  font-size: 17px;
   font-weight: 700;
+  letter-spacing: 0.02em;
+}
+:global(.login-reset-dialog .el-dialog__headerbtn) {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  transition: background-color 0.15s ease;
 }
 :global(.login-reset-dialog .el-dialog__headerbtn .el-dialog__close) {
   color: var(--login-dialog-muted);
+}
+:global(.login-reset-dialog .el-dialog__headerbtn:hover) {
+  background: var(--login-dialog-close-hover-bg);
 }
 :global(.login-reset-dialog .el-dialog__headerbtn:hover .el-dialog__close) {
   color: var(--login-dialog-title);
 }
 :global(.login-reset-dialog .el-form-item__label) {
   color: var(--login-dialog-text);
+  font-weight: 500;
+  padding-bottom: 4px;
 }
 :global(.login-reset-dialog .el-input__wrapper) {
   background: var(--login-dialog-input-bg);
   box-shadow: 0 0 0 1px var(--login-dialog-input-border) inset;
   border-radius: 10px;
+  transition:
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
 }
-:global(.login-reset-dialog .el-input__wrapper:hover),
-:global(.login-reset-dialog .el-input__wrapper.is-focus) {
+:global(.login-reset-dialog .el-input__wrapper:hover) {
+  background: var(--login-dialog-input-hover-bg);
   box-shadow: 0 0 0 1px var(--login-dialog-input-border-strong) inset;
+}
+:global(.login-reset-dialog .el-input__wrapper.is-focus) {
+  background: var(--login-dialog-input-hover-bg);
+  box-shadow:
+    0 0 0 1px var(--login-dialog-input-border-strong) inset,
+    var(--login-dialog-input-glow);
 }
 :global(.login-reset-dialog .el-input.is-disabled .el-input__wrapper) {
   background: var(--login-dialog-input-bg);
@@ -1231,23 +1258,36 @@ async function onSubmitMustChange() {
   -webkit-text-fill-color: var(--login-dialog-placeholder);
 }
 :global(.login-reset-dialog .el-dialog__footer) {
-  border-top-color: var(--login-dialog-border);
+  border-top: 1px solid var(--login-dialog-border-soft);
+  padding-top: 16px;
 }
 :global(.login-reset-dialog .el-button:not(.el-button--primary)) {
-  --el-button-bg-color: var(--login-dialog-input-bg);
-  --el-button-border-color: var(--login-dialog-input-border-strong);
-  --el-button-text-color: var(--login-dialog-title);
+  --el-button-bg-color: transparent;
+  --el-button-border-color: var(--login-dialog-input-border);
+  --el-button-text-color: var(--login-dialog-text);
   --el-button-hover-bg-color: var(--login-dialog-input-hover-bg);
   --el-button-hover-border-color: var(--login-dialog-input-border-strong);
   --el-button-hover-text-color: var(--login-dialog-title);
-  background: var(--login-dialog-input-bg);
-  border-color: var(--login-dialog-input-border-strong);
-  color: var(--login-dialog-title);
+  background: transparent;
+  border-color: var(--login-dialog-input-border);
+  color: var(--login-dialog-text);
 }
 :global(.login-reset-dialog .el-button:not(.el-button--primary):hover),
 :global(.login-reset-dialog .el-button:not(.el-button--primary):focus-visible) {
   background: var(--login-dialog-input-hover-bg);
   border-color: var(--login-dialog-input-border-strong);
+  color: var(--login-dialog-title);
+}
+:global(.login-reset-dialog .captcha-row .el-button) {
+  background: var(--login-dialog-accent-bg);
+  border-color: var(--login-dialog-accent-border);
+  color: var(--login-dialog-accent);
+  font-weight: 600;
+}
+:global(.login-reset-dialog .captcha-row .el-button:hover),
+:global(.login-reset-dialog .captcha-row .el-button:focus-visible) {
+  background: var(--login-dialog-accent-bg-hover);
+  border-color: var(--login-dialog-accent-border);
   color: var(--login-dialog-title);
 }
 :global(.login-reset-dialog .el-button:not(.el-button--primary):disabled),
@@ -1256,8 +1296,24 @@ async function onSubmitMustChange() {
   border-color: var(--login-dialog-input-border);
   color: var(--login-dialog-muted);
 }
+:global(.login-reset-dialog .el-dialog__footer .el-button--primary) {
+  background: var(--login-dialog-primary-bg);
+  border-color: transparent;
+  color: var(--login-dialog-primary-text);
+  font-weight: 600;
+  box-shadow: var(--login-dialog-primary-shadow);
+}
+:global(.login-reset-dialog .el-dialog__footer .el-button--primary:hover),
+:global(.login-reset-dialog .el-dialog__footer .el-button--primary:focus-visible) {
+  filter: brightness(1.08);
+}
+:global(.login-reset-dialog .el-dialog__footer .el-button--primary:disabled),
+:global(.login-reset-dialog .el-dialog__footer .el-button--primary.is-disabled) {
+  opacity: 0.65;
+}
 :global(.login-reset-dialog .reset-tip) {
   color: var(--login-dialog-tip);
+  font-size: 13px;
 }
 .hint {
   color: rgba(207, 250, 254, 0.6);
