@@ -1194,7 +1194,7 @@ async function onSubmitMustChange() {
   box-shadow: var(--login-dialog-shadow), var(--login-dialog-highlight);
 }
 :global(.login-reset-dialog .el-dialog__header) {
-  padding-bottom: 10px;
+  padding-bottom: var(--admin-space-md);
   border-bottom: 1px solid var(--login-dialog-border-soft);
 }
 :global(.login-reset-dialog .el-dialog__title) {
@@ -1221,7 +1221,7 @@ async function onSubmitMustChange() {
 :global(.login-reset-dialog .el-form-item__label) {
   color: var(--login-dialog-text);
   font-weight: 500;
-  padding-bottom: 4px;
+  padding-bottom: var(--space-1);
 }
 :global(.login-reset-dialog .el-input__wrapper) {
   background: var(--login-dialog-input-bg);
@@ -1259,7 +1259,7 @@ async function onSubmitMustChange() {
 }
 :global(.login-reset-dialog .el-dialog__footer) {
   border-top: 1px solid var(--login-dialog-border-soft);
-  padding-top: 16px;
+  padding-top: var(--space-4);
 }
 :global(.login-reset-dialog .el-button:not(.el-button--primary)) {
   --el-button-bg-color: transparent;
