@@ -70,7 +70,7 @@
                不再冒充「结算」；空车的零元结案出口在 foot 之外（foot 整块 items.length 才渲染）。 -->
           <view v-if="mockMode && items.length" class="sheet-action">
             <app-button
-              label="模拟关门（购物车将转人工审核）"
+              label="演示模式：关闭柜门（转人工审核）"
               :loading="closingDoor"
               :disabled="closingDoor"
               @click="emit('settle')"
@@ -83,7 +83,7 @@
       <view v-if="mockMode && !items.length" class="sheet-actions">
         <view class="sheet-action">
           <app-button
-            label="模拟关门（空车演示，零元结案）"
+            label="演示模式：关闭柜门（空车零元结案）"
             :loading="closingDoor"
             :disabled="closingDoor"
             @click="emit('settle')"
@@ -129,11 +129,13 @@ const emit = defineEmits<{ close: []; settle: [] }>();
 const title = computed(() => (props.mockMode ? '本次取货' : '本次取走预览'));
 const subtitle = computed(() =>
   props.mockMode
-    ? '模拟演示：关门后按端侧识别结算（购物车仅为演示预览）'
+    ? '演示模式：关门后按识别结果结算（购物车仅供预览）'
     : '识别结果实时更新；放回柜内后数量会减少'
 );
 const emptyHint = computed(() =>
-  props.mockMode ? '在价目上点「+」后，明细会出现在这里' : '请从柜内取货；识别到后会显示在这里'
+  props.mockMode
+    ? '演示模式下，点击价目「+」后明细会出现在这里'
+    : '请从柜内取货；识别到后会显示在这里'
 );
 function lineUnit(line: LiveCartSheetLine) {
   return (line.unit || '').trim() || '件';

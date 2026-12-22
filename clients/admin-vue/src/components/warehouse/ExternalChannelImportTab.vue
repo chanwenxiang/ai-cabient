@@ -315,6 +315,11 @@ async function loadBatches() {
 
 const batchDetailVisible = ref(false);
 
+/** 批次状态中文映射（列表与详情同口径，避免详情露出英文状态码） */
+function importBatchStatusLabel(status?: string | null): string {
+  return String(status || '').toUpperCase() === 'COMMITTED' ? '已提交' : '待确认';
+}
+
 async function openBatchDetail(batch: BatchDto) {
   try {
     batchDetail.value = await api.request<BatchDto>(
@@ -772,7 +777,7 @@ onMounted(async () => {
           >
             <template #default="{ row }">
               <el-tag :type="row.status === 'COMMITTED' ? 'success' : 'warning'" size="small">
-                {{ row.status === 'COMMITTED' ? '已提交' : '待确认' }}
+                {{ importBatchStatusLabel(row.status) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -929,7 +934,9 @@ onMounted(async () => {
             batchDetail.channelName || batchDetail.channelCode
           }}</el-descriptions-item>
           <el-descriptions-item label="账期">{{ batchDetail.periodLabel }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ batchDetail.status }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{
+            importBatchStatusLabel(batchDetail.status)
+          }}</el-descriptions-item>
           <el-descriptions-item label="文件">{{ batchDetail.fileName }}</el-descriptions-item>
           <el-descriptions-item label="行数"
             >{{ batchDetail.rowsMapped }}/{{ batchDetail.rowsTotal }}</el-descriptions-item

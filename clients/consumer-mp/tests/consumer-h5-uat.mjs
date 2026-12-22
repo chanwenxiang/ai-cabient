@@ -376,7 +376,7 @@ async function ensureLoggedIn(page) {
 
 async function dismissLandingOverlays(page) {
   const text = await bodyText(page);
-  if (text.includes('需要授权')) {
+  if (text.includes('需要登录')) {
     await clickByText(page, '取消', { exact: true }).catch(() => {});
     await page.waitForTimeout(300);
   }

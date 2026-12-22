@@ -28,6 +28,7 @@ type Adjustment = {
 type Summary = {
   billNo: string;
   merchantId: string;
+  merchantName?: string;
   billStatus: string;
   originalGrossCents: number;
   originalPlatformCents: number;
@@ -46,11 +47,25 @@ type Summary = {
 type Candidate = {
   billNo: string;
   merchantId: string;
+  merchantName?: string;
   periodMonth: string;
   status: string;
   grossCents: number;
   confirmedAt?: string;
 };
+
+/** 月结账单状态中文映射 */
+function billStatusLabel(status?: string | null): string {
+  const key = String(status || '').toUpperCase();
+  const labels: Record<string, string> = {
+    DRAFT: '草稿',
+    PENDING: '待确认',
+    CONFIRMED: '已确认',
+    REJECTED: '已驳回',
+    CANCELLED: '已取消'
+  };
+  return labels[key] || '未知状态';
+}
 
 const billNo = ref('');
 const summary = ref<Summary | null>(null);
@@ -307,7 +322,7 @@ onMounted(() => {
             <div class="candidate-row">
               <span>{{ c.billNo }}</span>
               <span class="candidate-row__meta"
-                >商户 {{ c.merchantId }} · 账期 {{ c.periodMonth?.slice(0, 7) }} ·
+                >商户 {{ c.merchantName || c.merchantId }} · 账期 {{ c.periodMonth?.slice(0, 7) }} ·
                 {{ centsToYuanDigits(c.grossCents) }} 元</span
               >
             </div>
@@ -318,7 +333,7 @@ onMounted(() => {
               {{
                 candidatesLoading
                   ? '加载中…'
-                  : '当前范围内暂无已确认月结单（PENDING 需先确认才能调整）'
+                  : '当前范围内暂无已确认月结单（待确认的月结单需先确认后才能调整）'
               }}
             </p>
           </template>
@@ -333,8 +348,8 @@ onMounted(() => {
 
     <template v-if="summary">
       <p class="meta">
-        商户 {{ summary.merchantId }} · 账单状态 {{ summary.billStatus }} · 待审批
-        {{ summary.pendingCount }} 笔
+        商户 {{ summary.merchantName || summary.merchantId }} · 账单状态
+        {{ billStatusLabel(summary.billStatus) }} · 待审批 {{ summary.pendingCount }} 笔
       </p>
       <table class="summary-table">
         <thead>

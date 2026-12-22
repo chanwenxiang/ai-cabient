@@ -52,15 +52,13 @@
 
       <view v-if="!loading && pendingCount === 0 && !loadError" class="idle-tip">
         <text class="idle-title">{{
-          lowStockList.length
-            ? '今日暂无系统派发的补货任务，但有 ' +
-              lowStockList.length +
-              ' 台柜机有缺口，可在下方「缺货巡柜」直接生成'
-            : '今日暂无待补货'
+          lowStockList.length ? '今日暂无系统派发的补货任务' : '今日暂无待补货任务'
         }}</text>
-        <text class="idle-desc"
-          >可扫码巡柜查看缺货，或切换「已完成」回顾记录；新任务由调度下发</text
-        >
+        <text class="idle-desc">{{
+          lowStockList.length
+            ? `有 ${lowStockList.length} 台柜机有缺口，可在下方「缺货巡柜」直接生成`
+            : '新任务由调度下发，可扫码巡柜或切换「已完成」回顾记录'
+        }}</text>
       </view>
 
       <view v-if="lowStockList.length" class="patrol-card">
@@ -372,7 +370,7 @@
                 canRequest && selected?.status !== 'COMPLETED' && selected?.status !== 'CANCELLED'
               "
               data-testid="replenish-cancel"
-              variant="outline"
+              variant="danger"
               :disabled="submitting"
               label="取消任务"
               @click="cancelTask"

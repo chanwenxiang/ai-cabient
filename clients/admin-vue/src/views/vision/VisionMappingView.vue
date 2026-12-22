@@ -480,7 +480,7 @@
                           : 'warning'
                     "
                   >
-                    {{ row.status }}
+                    {{ visionCommandStatusLabel(row.status) }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -690,6 +690,18 @@ import VisionFlowSteps from '@/components/vision/VisionFlowSteps.vue';
  * classId 映射管理与模型同步链路（预览→预生成→激活→下发→审计）。
  * 设备维度快捷操作仍在设备详情「将邑接入」卡片，两处共用同一组端点。
  */
+
+/** 下发指令状态中文映射（列表不直接暴露后端英文枚举） */
+function visionCommandStatusLabel(status?: string | null): string {
+  const key = String(status || '').toUpperCase();
+  const labels: Record<string, string> = {
+    PENDING: '待确认',
+    SENT: '已下发',
+    CONFIRMED: '已确认',
+    FAILED: '下发失败'
+  };
+  return labels[key] || '未知状态';
+}
 
 interface JiangyiClassMappingRow {
   id: number;

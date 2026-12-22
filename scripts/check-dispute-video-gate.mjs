@@ -33,6 +33,20 @@ const DISPUTE_FILE = join(
 
 const REQUIRED_GATE = 'validateVideoReviewGate';
 
+const OPS_EXCEPTION_FILE = join(
+  root,
+  'services',
+  'trade-service',
+  'src',
+  'main',
+  'java',
+  'com',
+  'aicabinet',
+  'trade',
+  'service',
+  'OpsExceptionService.java'
+);
+
 /** 屏蔽注释里的示例代码 */
 function maskComments(content) {
   return content
@@ -41,14 +55,16 @@ function maskComments(content) {
 }
 
 /** 简单方法体配对：Java 里跳过注释/字符串后，{ 和 } 计数找方法边界 */
-function findMethodBodies(content) {
+function findMethodBodies(content, methodNamePattern = /prepareResolve\w+/) {
   const out = [];
   const masked = maskComments(content);
 
-  // 只抓 prepareResolve 前缀的 public 方法（入口层）
+  // 默认只抓 prepareResolve 前缀的 public 方法（入口层）
   // private 的 resolve/doResolve 是内部分发，不需要直接过 gate
-  const METHOD_SIG_RE =
-    /^\s*public\s+(?:static\s+)?(?:void|[A-Za-z0-9_<>\[\],\s]+)\s+(prepareResolve\w+)\s*\(/gm;
+  const METHOD_SIG_RE = new RegExp(
+    `^\\s*public\\s+(?:static\\s+)?(?:void|[A-Za-z0-9_<>\\[\\],\\s]+)\\s+(${methodNamePattern.source})\\s*\\(`,
+    'gm'
+  );
   for (const m of masked.matchAll(METHOD_SIG_RE)) {
     const name = m[1];
     const methodStart = m.index;
@@ -110,6 +126,35 @@ function checkDisputeService(filePath) {
   return { missing: false, methods, failures };
 }
 
+function checkOpsExceptionService(filePath) {
+  if (!existsSync(filePath)) {
+    return { missing: true };
+  }
+
+  const content = readFileSync(filePath, 'utf-8');
+  const methods = findMethodBodies(content, /manualResolve/);
+
+  const failures = [];
+  if (methods.length === 0) {
+    failures.push({
+      method: 'manualResolve',
+      line: 1,
+      msg: `未找到 public manualResolve 方法 — 异常中心人工处置入口必须过 ${REQUIRED_GATE}`
+    });
+  }
+  for (const m of methods) {
+    if (!m.body.includes(REQUIRED_GATE)) {
+      failures.push({
+        method: m.name,
+        line: m.bodyLineStart,
+        msg: `方法体内未调用 ${REQUIRED_GATE} — 异常中心人工处置不得绕过录像核验闸`
+      });
+    }
+  }
+
+  return { missing: false, methods, failures };
+}
+
 function run() {
   const result = checkDisputeService(DISPUTE_FILE);
 
@@ -128,7 +173,25 @@ function run() {
     process.exit(1);
   }
 
-  console.log(`${TAG} OK：所有 ${result.methods.length} 个 resolve 方法都过了 ${REQUIRED_GATE}`);
+  const opsResult = checkOpsExceptionService(OPS_EXCEPTION_FILE);
+  if (opsResult.missing) {
+    console.error(`${TAG} FAIL：OpsExceptionService.java 未找到`);
+    process.exit(1);
+  }
+  console.log(`${TAG} 扫描 ${opsResult.methods.length} 个异常中心人工处置方法`);
+  if (opsResult.failures.length > 0) {
+    console.error(
+      `${TAG} FAIL：${opsResult.failures.length} 个异常中心人工处置入口未过视频 gate：`
+    );
+    for (const f of opsResult.failures) {
+      console.error(`  - ${f.method} (L${f.line}) — ${f.msg}`);
+    }
+    process.exit(1);
+  }
+
+  console.log(
+    `${TAG} OK：${result.methods.length} 个 resolve 方法与 ${opsResult.methods.length} 个异常中心人工处置方法都过了 ${REQUIRED_GATE}`
+  );
 }
 
 // -- Self-Test -------------------------------------------------------------
@@ -204,4 +267,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
 }
 
-export { run as checkDisputeVideoGate, checkDisputeService, REQUIRED_GATE };
+export {
+  run as checkDisputeVideoGate,
+  checkDisputeService,
+  checkOpsExceptionService,
+  REQUIRED_GATE
+};

@@ -177,8 +177,8 @@ async function loadPlaylist() {
     errorView.value = {
       title: isTaskMode.value ? '暂无补货录像' : '暂无购物视频',
       desc: isTaskMode.value
-        ? '本任务没有可播放的录像。柜机未上报录像时常见。'
-        : '本单没有可播放的录像。超时免单、模拟柜或文件未上传时常见。',
+        ? '本任务暂无可播放录像，可能是柜机尚未回传或上传失败，请稍后刷新或联系运营核对。'
+        : '本单暂无可播放录像，可能是录像尚未回传或上传失败，请稍后刷新或联系运营核对。',
       showCopy: false
     };
   } catch (e) {

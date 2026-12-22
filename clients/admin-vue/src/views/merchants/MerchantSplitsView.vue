@@ -851,7 +851,9 @@
           </el-table-column>
           <el-table-column label="状态" width="90" align="center" class-name="col-status">
             <template #default="{ row }">
-              <el-tag v-if="row.status" size="small" effect="plain">{{ row.status }}</el-tag>
+              <el-tag v-if="row.status" size="small" effect="plain">{{
+                accountStatusLabel(row.status)
+              }}</el-tag>
               <span v-else class="muted">—</span>
             </template>
           </el-table-column>
@@ -983,6 +985,19 @@ type MerchantScopeUserRow = {
   createdByName?: string | null;
   createdAt?: string | null;
 };
+
+/** 授权账号状态中文映射 */
+function accountStatusLabel(status?: string | null): string {
+  const key = String(status || '').toUpperCase();
+  const labels: Record<string, string> = {
+    ACTIVE: '正常',
+    ENABLED: '正常',
+    DISABLED: '停用',
+    INACTIVE: '停用',
+    LOCKED: '已锁定'
+  };
+  return labels[key] || '未知状态';
+}
 type MerchantScopeUsers = {
   merchantId: string;
   merchantName?: string;

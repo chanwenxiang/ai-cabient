@@ -164,10 +164,13 @@
     :close-on-click-modal="false"
   >
     <div v-if="adjustRow" class="adjust-user">
-      <div class="adjust-user__name">{{ adjustRow.name || '未命名' }}</div>
+      <div class="adjust-user__name">{{ userNameText(adjustRow) }}</div>
       <div class="adjust-user__id">用户 {{ adjustRow.userId }} · {{ phoneText(adjustRow) }}</div>
       <div class="adjust-user__balance">
         当前余额 <b>{{ yuan(adjustRow.balanceCents) }}</b>
+      </div>
+      <div v-if="adjustAfterCents !== null" class="adjust-user__balance">
+        调整后余额 <b>{{ yuan(adjustAfterCents) }}</b>
       </div>
     </div>
     <el-form label-position="top" @submit.prevent="submitAdjust">
@@ -266,6 +269,13 @@ const adjustRow = ref<UserRow | null>(null);
 const adjustForm = ref({ amount: 0, reason: '' });
 /** Fixed for this dialog open — avoids Date.now() double-submit creating duplicate adjusts. */
 const adjustIdempotencyKey = ref('');
+/** 调整后余额预览（元→分换算失败或未输入非零金额时为 null，不展示误导数值） */
+const adjustAfterCents = computed<number | null>(() => {
+  if (!adjustRow.value) return null;
+  const deltaCents = yuanToCents(adjustForm.value.amount);
+  if (deltaCents == null || deltaCents === 0) return null;
+  return Number(adjustRow.value.balanceCents || 0) + deltaCents;
+});
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 / 刷新 全部内建
 const crud = useCrudTable<UserRow>({
@@ -334,7 +344,7 @@ async function verifyUser(row: UserRow) {
   try {
     const { value } = await ElMessageBox.prompt(
       '确认实名姓名（可留空）',
-      `核验用户 ${row.userId}`,
+      `核验用户「${userNameText(row)}」（ID ${row.userId}）`,
       {
         confirmButtonText: '确认已实名',
         cancelButtonText: '取消',
@@ -417,9 +427,14 @@ async function submitAdjust() {
     ElMessage.warning('请填写调整原因');
     return;
   }
+  const currentCents = Number(adjustRow.value.balanceCents || 0);
+  const afterCents = currentCents + deltaCents;
+  const operator = deltaCents > 0 ? '增加' : '扣减';
   try {
     await ElMessageBox.confirm(
-      `确认对用户 ${adjustRow.value.userId} 调整余额 ${yuan(deltaCents)}？该操作将写入审计日志。`,
+      `确认为「${userNameText(adjustRow.value)}」（用户ID ${adjustRow.value.userId}）调整余额：` +
+        `当前余额 ${yuan(currentCents)}，本次${operator} ${yuan(Math.abs(deltaCents))}，` +
+        `调整后余额 ${yuan(afterCents)}。该操作将写入审计日志。`,
       '余额调整二次确认',
       { type: 'warning', confirmButtonText: '确认调整', cancelButtonText: '取消' }
     );

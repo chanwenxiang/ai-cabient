@@ -1152,6 +1152,11 @@ export interface DisputeTicketDto {
    * shopping_session.video_uri，CB-030）。运营侧争议工作台据此播放录像。
    */
   videoPreviewUrl?: string;
+  /**
+   * 会话登记的录像 URI（shopping_session.video_uri），后端录像核验闸的唯一判据：
+   * 非空 ⇒ 必须勾选 videoReviewed；空 ⇒ 必须勾选 noVideoAck（互斥）。
+   */
+  videoUri?: string;
   reason?: string;
   status: string;
   createdAt?: string;

@@ -669,12 +669,20 @@ async function submitWithdraw() {
     showError('请先选择提现商户');
     return;
   }
-  // §12#97：校验通过后先出确认面（金额 + 收款账户掩码），用户确认后才调接口——
-  // 原实现校验通过即直接提交，误触会直接发起资金动作。
+  // §12#97：校验通过后先出确认面（对象 + 当前可用 + 本次提现 + 提现后余额 + 收款账户），
+  // 用户确认后才调接口——原实现校验通过即直接提交，误触会直接发起资金动作。
+  const who = multiMerchant.value
+    ? selectedMerchantLabel.value
+    : props.role === 'merchant'
+      ? '当前商户'
+      : '当前线长账号';
+  const afterCents = Math.max(0, available - (amountCents ?? 0));
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
       title: '确认提现',
-      content: `将提现 ${fmtMoney(amountCents ?? 0)} 到 ${selectedPayoutAccountLabel.value}，请确认收款账户无误。`,
+      content:
+        `${who}｜当前可提现 ${fmtMoney(available)}，本次提现 ${fmtMoney(amountCents ?? 0)}，` +
+        `提现后可用余额约 ${fmtMoney(afterCents)}；款项将转入 ${selectedPayoutAccountLabel.value}，提交后不可撤销。`,
       confirmText: '确认提现',
       cancelText: '再想想',
       success: (res) => resolve(res.confirm === true),

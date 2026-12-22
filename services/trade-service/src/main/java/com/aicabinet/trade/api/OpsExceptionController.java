@@ -134,7 +134,8 @@ public class OpsExceptionController {
         auditService.appendLog(operatorId, "OPS_EXCEPTION_MANUAL_RESOLVE", "OPS_EXCEPTION", id,
                 "人工商品处置 resolutionType=" + body.resolutionType() + "：" + body.reason());
         return ApiResponse.ok(service.manualResolve(operatorId, id, body.resolutionType(),
-                body.items(), body.idempotencyKey(), body.reason()));
+                body.items(), body.idempotencyKey(), body.reason(),
+                body.videoReviewed(), body.noVideoAck()));
     }
     private boolean alreadyProcessed(OpsExceptionDetailDto detail, String idempotencyKey) {
         String marker = com.aicabinet.trade.service.OpsExceptionService.IDEMPOTENCY_MARKER + idempotencyKey;

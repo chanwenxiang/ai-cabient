@@ -1,4 +1,4 @@
-# E2E: points EARN -> consumer refund -> clawback credits used bucket (CB-058 option A, G10)
+﻿# E2E: points EARN -> consumer refund -> clawback credits used bucket (CB-058 option A, G10)
 # Chain under test:
 #   order PAID  -> MemberService.onOrderPaid -> earnPoints (total+=P, available+=P, log EARN)
 #   refund      -> OrderPaymentService clawbackPointsOnRefund (used+=P, available-=P, total unchanged)
@@ -128,6 +128,8 @@ try {
         $idem = "e2e-manual-resolve-$([guid]::NewGuid().ToString('N'))"
         $resolveBody = @{
             resolutionType = "CONFIRM"
+            # 模拟器会话不写 shopping_session.video_uri ⇒ 走无录像仍结案（与 videoReviewed 互斥）
+            noVideoAck     = $true
             items          = @(@{ skuId = $sku; quantity = 2 })
             idempotencyKey = $idem
             reason         = "e2e points clawback chain: confirm recognized items"

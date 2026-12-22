@@ -357,7 +357,7 @@
             <div v-if="!embedVideoUrl && videoAttempted && !videoLoading" class="no-video-guide">
               <span>无录像结案</span>
               <HelpTip
-                content="先点「重新加载录像」或「新窗口打开」再试；仍无法播放时，勾选「无录像 / 无法播放，仍结案」，再勾选「已对照录像核对」，然后处理结案。有录像时必须先观看并勾选核对。"
+                content="先点「重新加载录像」或「新窗口打开」再试；仍无法播放时，勾选「无录像 / 无法播放，仍结案」后处理结案。会话登记有录像时必须先观看并勾选「已对照录像核对」；两项互斥，不能同时勾选。"
                 aria-label="无录像结案步骤"
               />
             </div>
@@ -384,14 +384,12 @@
                 @click="playVideo(selected.sessionId, selected.videoPreviewUrl, selected.ticketId)"
                 >新窗口打开</el-button
               >
-              <el-checkbox v-model="videoReviewed" :disabled="!embedVideoUrl && !noVideoAck"
+              <!-- 后端 validateVideoReviewGate 按 shopping_session.video_uri 判定，两项互斥：
+                   有录像只能勾「已对照录像核对」；无录像只能勾「无录像仍结案」 -->
+              <el-checkbox v-if="sessionHasVideo" v-model="videoReviewed"
                 >已对照录像核对</el-checkbox
               >
-              <el-checkbox
-                v-if="!embedVideoUrl && videoAttempted && !videoLoading"
-                v-model="noVideoAck"
-                >无录像 / 无法播放，仍结案</el-checkbox
-              >
+              <el-checkbox v-else v-model="noVideoAck">无录像 / 无法播放，仍结案</el-checkbox>
               <el-button
                 v-if="selected.deviceId && canAccessPath('/exceptions')"
                 size="small"
@@ -688,7 +686,11 @@ import OrderJiangyiVideoDialog from '@/components/order/OrderJiangyiVideoDialog.
 import { useCrudTable } from '@/composables/useCrudTable';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { disputeAmountDiffNote } from '@/utils/dispute-amount-note';
-import { buildDisputeResolveBody, type DisputeResolutionType } from '@/utils/money-ui-contracts';
+import {
+  buildDisputeResolveBody,
+  buildDisputeVideoAck,
+  type DisputeResolutionType
+} from '@/utils/money-ui-contracts';
 import type { DisputeTicketDto, OrderLineDto, PageResult } from '@aicabinet/shared-types';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
@@ -726,6 +728,8 @@ const claiming = ref(false);
 const resolveFeedback = ref<{ message: string } | null>(null);
 const videoReviewed = ref(false);
 const noVideoAck = ref(false);
+/** 与后端 validateVideoReviewGate 同源：会话 video_uri 非空才算有录像（不看可播地址） */
+const sessionHasVideo = computed(() => !!(selected.value?.videoUri || '').trim());
 const skus = ref<SkuOption[]>([]);
 const draftLines = ref<{ skuId: string; quantity: number }[]>([]);
 
@@ -1197,15 +1201,19 @@ function applyResolvedTicket(result: ResolveDisputeResultDto) {
 }
 
 function validateResolveVideoReview(): boolean {
-  if (videoReviewed.value || noVideoAck.value) {
-    if (!noVideoAck.value || videoReviewed.value) return true;
-    ElMessage.warning('已确认无录像后，仍需勾选「已对照录像核对」表示人工已知情结案');
-    return false;
+  if (
+    buildDisputeVideoAck({
+      hasVideo: sessionHasVideo.value,
+      videoReviewed: videoReviewed.value,
+      noVideoAck: noVideoAck.value
+    })
+  ) {
+    return true;
   }
   ElMessage.warning(
-    embedVideoUrl.value
+    sessionHasVideo.value
       ? '请先观看录像并勾选「已对照录像核对」'
-      : '请先勾选「无录像 / 无法播放，仍结案」，再勾选「已对照录像核对」后结案'
+      : '该会话无可用录像，请先勾选「无录像 / 无法播放，仍结案」'
   );
   return false;
 }
@@ -1227,16 +1235,40 @@ async function confirmResolveAction(
   resolutionType: DisputeResolutionType,
   action: string
 ): Promise<boolean> {
+  const ticket = selected.value;
+  const target = ticket
+    ? `${ticket.deviceName || ticket.deviceId || `争议工单 ${ticket.ticketId}`}${
+        ticket.deviceName && ticket.deviceId ? `（${ticket.deviceId}）` : ''
+      }`
+    : '';
+  const amounts: string[] = [];
+  if (ticket?.billedAmountCents != null)
+    amounts.push(`当前已扣 ¥${money(ticket.billedAmountCents)}`);
+  if (ticket?.refundedAmountCents != null)
+    amounts.push(`已退 ¥${money(ticket.refundedAmountCents)}`);
+  const consequence =
+    resolutionType === 'WAIVE'
+      ? '将退回全部已扣余额，操作后不可撤销。'
+      : resolutionType === 'ADJUST'
+        ? '将按调整明细补扣或退差，操作后不可撤销。'
+        : resolutionType === 'CONFIRM'
+          ? '将按识别清单结算并扣款，操作后不可撤销。'
+          : '将维持原账单结案，操作后不可撤销。';
+  const content = [
+    `确认为「${target}」执行「${action}」？`,
+    amounts.length ? `${amounts.join('，')}。` : '',
+    consequence,
+    '该操作会写入资金与审计记录。',
+    sessionHasVideo.value ? '（已确认对照录像）' : '（已确认无录像仍结案）'
+  ]
+    .filter(Boolean)
+    .join('\n');
   try {
-    await ElMessageBox.confirm(
-      `确认${action}？该操作会写入资金与审计记录。${noVideoAck.value ? '\n（已确认无录像仍结案）' : '\n（已确认对照录像）'}`,
-      '确认争议处理',
-      {
-        type: resolutionType === 'WAIVE' ? 'warning' : 'info',
-        confirmButtonText: '确认处理',
-        cancelButtonText: '取消'
-      }
-    );
+    await ElMessageBox.confirm(content, '确认争议处理', {
+      type: resolutionType === 'WAIVE' ? 'warning' : 'info',
+      confirmButtonText: '确认处理',
+      cancelButtonText: '取消'
+    });
     return true;
   } catch (e: unknown) {
     if (isUserDismiss(e)) return false;
@@ -1285,6 +1317,11 @@ async function submitDisputeResolve(
   restoreInventory?: boolean
 ) {
   if (!selected.value) return;
+  const videoAck = buildDisputeVideoAck({
+    hasVideo: sessionHasVideo.value,
+    videoReviewed: videoReviewed.value,
+    noVideoAck: noVideoAck.value
+  });
   const result = await api.request<ResolveDisputeResultDto>(
     AdminEndpoints.disputeResolve(selected.value.ticketId),
     'POST',
@@ -1297,8 +1334,8 @@ async function submitDisputeResolve(
           : undefined,
       // C 方案录像闸：前端已在 validateResolveVideoReview 拦截按钮点击；
       // 后端 validateVideoReviewGate 做二次校验防绕过。
-      videoReviewed: videoReviewed.value,
-      noVideoAck: noVideoAck.value
+      videoReviewed: videoAck?.videoReviewed,
+      noVideoAck: videoAck?.noVideoAck
     })
   );
   applyResolvedTicket(result);

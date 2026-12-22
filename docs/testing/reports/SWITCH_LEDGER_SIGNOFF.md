@@ -37,7 +37,7 @@
 | `recharge.max_cents` | `500000`（¥5000） | 初始化（待补） | 策略 A 单笔上限另按 §5.3 用户约定 ¥1 执行 |
 | `balance.refund.min_cents` / `max_cents` | `100`（¥1）/ `500000`（¥5000） | 初始化（待补） | 余额退款门槛需注意与 ¥1 充值金额的关系 |
 | `consumer.coupon_entry.enabled` | `false` | `false`（当前）；最近变更 `2026-12-16 04:20:16 UTC` operator `100000012` 验证后还原；此前 `2026-12-07 08:58:56 UTC` `100000006 (cwx)` true→false | 券入口当前关闭。**2026-12-16 已完成三连**：API false→true→false（`history` #43~#46，两轮），公开配置终态回 `false`；过程中实测到多实例配置缓存最长 30s 不一致，见 MA-655 |
-| `settlement.empty_auto_complete` | `true` | `2026-12-07 07:12:25 UTC` `100000006 (cwx)` false→true | 空结算自动完成 |
+| `settlement.empty_auto_complete` | `true` | `2026-12-22 09:11:48 UTC` `100000006 (cwx)` false→true（`system_config_history` #55 + `admin_audit_log` #988 留痕）；此前 `2026-12-07 07:12:25 UTC` 曾置 true，库内 `updated_at=2026-12-12 00:00:39 UTC` 显示被改回 false 且无历史/审计记录（直接改库或恢复默认），12-22 重新改回 true | 空结算自动完成（12-12～12-22 期间空识别会落争议，已恢复） |
 | `device.rental.monthly_bill.enabled` | `true` | `2026-12-07 07:36:44 UTC` `100000006 (cwx)` false→true | 租赁月账单开启 |
 | `dispute.auto_waive.enabled` | `true`（另 72h / max 3 per user per 7d / 50 per round） | `2026-12-07 07:27:40 UTC` `100000006 (cwx)` false→true | 争议自动免单开启 |
 | `line_route.chief_manager_ids` | `100000008` | `2026-12-07 07:41:06 UTC` `100000006 (cwx)` 0→100000008 | 线长 user_id |

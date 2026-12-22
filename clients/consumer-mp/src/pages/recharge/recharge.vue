@@ -703,7 +703,7 @@ async function cancelPendings() {
 async function onRecharge() {
   if (!selectedAmountCents.value || loading.value) return;
   if (!mockEnabled.value) {
-    showError('模拟充值未开启');
+    showError('体验充值未开启');
     return;
   }
   loading.value = true;
@@ -761,7 +761,7 @@ async function onAlipayRecharge() {
       return;
     }
     // 🔴 2026-12-10 F4：MP 内 live 已轮询到 PAID ⇒ 刷新余额与记录（旧实现直接 return）
-    showSuccess(mode === 'live' ? '支付宝充值成功' : '支付宝模拟充值成功');
+    showSuccess(mode === 'live' ? '支付宝充值成功' : '支付宝体验充值成功');
     await loadBalance();
     await loadRecords();
   } catch (e) {

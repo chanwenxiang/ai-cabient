@@ -82,10 +82,9 @@
           <text v-if="frozenYuan !== '¥0.00'" class="balance-sub"
             >含冻结 {{ frozenYuan }}（开门预授权等）</text
           >
-          <text class="balance-warning">{{ payReadyHintText }}</text>
-          <text v-if="balanceInsufficient" class="balance-warning">
-            {{ balanceInsufficientText }}
-          </text>
+          <text class="balance-warning">{{
+            balanceInsufficient ? balanceInsufficientText : payReadyHintText
+          }}</text>
           <!-- #ifndef MP-ALIPAY -->
           <view v-if="wechatPayLive || (devTools && wechatRechargeEnabled)" class="btn-slot">
             <app-button
@@ -296,10 +295,10 @@ const balanceInsufficient = computed(() => {
 });
 const balanceInsufficientText = computed(() => {
   // #ifdef MP-ALIPAY
-  return `可用余额不足预授权 ¥${needYuan.value}，请联系现场运营协助开门`;
+  return `可用余额不足 ¥${needYuan.value}（开门冻结额度），请联系现场运营协助充值或开门`;
   // #endif
   // #ifndef MP-ALIPAY
-  return `可用余额不足预授权 ¥${needYuan.value}，请先充值或开通免密后再开门`;
+  return `可用余额不足 ¥${needYuan.value}（开门冻结额度），请先充值或开通免密后再开门`;
   // #endif
 });
 // 微信端已裁掉支付宝渠道（2026-12-09 F5）：这里再兜一层，杜绝任何来源的 ALIPAY 走到支付宝文案。

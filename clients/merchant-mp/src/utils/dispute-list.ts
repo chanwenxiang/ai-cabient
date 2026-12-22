@@ -123,8 +123,8 @@ export function merchantDisputeResolveConfirmContent(
 ): string {
   if (type === 'WAIVE') {
     return details?.refundText
-      ? `确认免单并原路退款 ${details.refundText}？退款后不可撤销，商品不回库，款项退回消费者支付渠道。`
-      : '确认免单并原路退款？退款后不可撤销，商品不回库，款项退回消费者支付渠道。';
+      ? `确认免单并原路退款 ${details.refundText}？退款后不可撤销，款项原路退回消费者，已识别商品不回补库存。`
+      : '确认免单并原路退款？退款后不可撤销，款项原路退回消费者，已识别商品不回补库存。';
   }
   if (type === 'CONFIRM') {
     const items = details?.items || [];
@@ -137,7 +137,7 @@ export function merchantDisputeResolveConfirmContent(
         lines.push(`…等 ${items.length} 项`);
       }
       const total = details?.totalText ? `\n合计 ${details.totalText}` : '';
-      return `确认按以下识别清单结案并真实扣款？\n${lines.join('\n')}${total}`;
+      return `确认按以下商品清单结算并扣款？\n${lines.join('\n')}${total}\n确认后不可撤销，将按清单真实扣款。`;
     }
     return `确认${typeLabel}？`;
   }

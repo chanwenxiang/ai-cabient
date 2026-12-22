@@ -703,6 +703,12 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-22（争议录像核验闸互斥修复 + 异常中心人工处置补闸 + 空车自动零结复位）
+
+- ✅ 运营后台争议审单：前端旧「双勾选」逻辑与后端 `validateVideoReviewGate` 互斥口径冲突（无录像时必然双勾 → 400）。改为按会话 `video_uri` 只显示/提交一个核验项（`buildDisputeVideoAck`：有录像仅 `videoReviewed`，无录像仅 `noVideoAck`）；同步修正商户端核对口径、UAT/脚本旧协议，重建运营后台静态产物。
+- ✅ 异常中心「按调整明细落账 / 免单全额退回」统一过同一录像核验闸：`OpsManualResolveRequest` 增加 `videoReviewed/noVideoAck`，`OpsExceptionService.manualResolve` 调用共享 `DisputeService.validateVideoReviewGate`，`OpsExceptionDto` 下发同源 `videoReviewRequired`；门禁 `check-dispute-video-gate` 扩扫 `OpsExceptionService.manualResolve`。异常中心前端按判据显示单勾选并禁用未勾选按钮。
+- ✅ 生产 `settlement.empty_auto_complete` 12-12 被无留痕改回 `false` ⇒ 空手会话重新进争议；12-22 经配置历史/审计（#55/#988）改回 `true` 并修正开关台账。另：`replenishment.vue` 取消任务按钮改实心 red `danger`。
+
 ### 2026-12-22（四端审查剩余项收口：支付宝可用性/文案、消费者交易边界、商户补货/资金体验、后台小项）
 
 - ✅ 支付宝与消费者端 F-02/F-04~F-15：未开通免密且余额不足改提示「联系现场运营」并去掉「推荐」；`build:mp-alipay` 已接环境校验；支付宝端隐藏「申请退余额」、确认文案按平台取渠道名；体验充值按平台传 channel；昵称 `my.prompt` 缺失显式报错；`my.tradePay` fail 先查单再决定是否保留 pending；结算渠道列表双向过滤（支付宝端不出现微信支付分）；弱随机兜底 WARN 一次；活动日期/截止日改东八区格式；分享钩子按端裁剪并把 `static/share-card.jpg` 加入支付宝静态排除；支付宝隐私监听 App 启动常驻注册；栈底补自绘「首页」返回。

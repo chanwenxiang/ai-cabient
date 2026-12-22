@@ -1102,12 +1102,15 @@ public class DisputeService {
      *   <li>会话无录像 ⇒ 必须 {@code noVideoAck=true}（运营确认无录像仍结案）</li>
      *   <li>两者不能同时为 true（互斥）；也不能同时为 null/false（未完成核验）</li>
      * </ul>
-     * 适用于 ops / merchant 两条结案路径。
+     * 适用于 ops / merchant 争议结案，以及异常中心人工处置（{@code OpsExceptionService}）。
      */
-    private static void validateVideoReviewGate(ShoppingSession session, ResolveDisputeRequest body) {
+    static void validateVideoReviewGate(ShoppingSession session, ResolveDisputeRequest body) {
+        validateVideoReviewGate(session, body.videoReviewed(), body.noVideoAck());
+    }
+
+    /** 供异常中心等非争议请求体复用同一录像核验判据，避免另写一套阈值漂移。 */
+    static void validateVideoReviewGate(ShoppingSession session, Boolean reviewed, Boolean ack) {
         boolean hasVideo = hasSessionVideo(session == null ? null : session.getVideoUri());
-        Boolean reviewed = body.videoReviewed();
-        Boolean ack = body.noVideoAck();
 
         if (Boolean.TRUE.equals(reviewed) && Boolean.TRUE.equals(ack)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "录像核验冲突：不能同时勾选已核对和无录像");

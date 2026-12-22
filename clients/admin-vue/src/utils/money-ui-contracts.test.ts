@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AdminEndpoints } from '@/api/endpoints';
 import {
   buildDisputeResolveBody,
+  buildDisputeVideoAck,
   buildLineWithdrawReviewBody,
   buildMerchantWithdrawReviewBody,
   buildOrderRefundBody,
@@ -76,6 +77,29 @@ describe('money-ui-contracts · 争议结案', () => {
 
   it('结案端点落在 disputes resolve', () => {
     expect(AdminEndpoints.disputeResolve('T-99')).toBe('/api/v2/ops/disputes/T-99/resolve');
+  });
+
+  it('录像核验互斥：有录像只发 videoReviewed，无录像只发 noVideoAck', () => {
+    expect(
+      buildDisputeVideoAck({ hasVideo: true, videoReviewed: true, noVideoAck: false })
+    ).toEqual({ videoReviewed: true });
+    expect(
+      buildDisputeVideoAck({ hasVideo: false, videoReviewed: false, noVideoAck: true })
+    ).toEqual({ noVideoAck: true });
+    // 旧 UI 双勾残留也不得同时下发两字段（后端 400 录像核验冲突）
+    expect(buildDisputeVideoAck({ hasVideo: true, videoReviewed: true, noVideoAck: true })).toEqual(
+      { videoReviewed: true }
+    );
+    expect(
+      buildDisputeVideoAck({ hasVideo: false, videoReviewed: true, noVideoAck: true })
+    ).toEqual({ noVideoAck: true });
+    // 未按对应要求勾选 ⇒ fail-closed
+    expect(
+      buildDisputeVideoAck({ hasVideo: true, videoReviewed: false, noVideoAck: true })
+    ).toBeNull();
+    expect(
+      buildDisputeVideoAck({ hasVideo: false, videoReviewed: true, noVideoAck: false })
+    ).toBeNull();
   });
 });
 

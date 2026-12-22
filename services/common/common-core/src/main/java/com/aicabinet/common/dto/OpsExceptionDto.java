@@ -19,7 +19,13 @@ public record OpsExceptionDto(
          * 可播地址全集（2026-10-27，CB-030 双摄）：将邑柜每单有左/右两段录像，
          * {@code videoPreviewUrl} 恒为第一个；单摄/旧链路为单元素或空。
          */
-        List<String> videoPreviewUrls
+        List<String> videoPreviewUrls,
+        /**
+         * C 方案录像核验闸判据（与 {@code DisputeService.hasSessionVideo} 同源）：
+         * {@code true}=会话有录像，人工处置必须勾「已对照录像核对」；
+         * {@code false}=会话无录像，必须勾「无录像仍结案」；{@code null}=未知（fail-closed）。
+         */
+        Boolean videoReviewRequired
 ) {
     public OpsExceptionDto(
             String exceptionId, String exceptionType, String severity, String status,
@@ -29,7 +35,7 @@ public record OpsExceptionDto(
     ) {
         this(exceptionId, exceptionType, severity, status, deviceId, sessionId, orderId, userId,
                 title, detail, assigneeUserId, resolution, createdAt, updatedAt, resolvedAt,
-                null, false, false, null, null, null);
+                null, false, false, null, null, null, null);
     }
 
     /** 兼容旧调用（不带地址全集）：全集回退为单元素列表。 */
@@ -47,6 +53,7 @@ public record OpsExceptionDto(
                 slaDueAt, slaOverdue, archived, archivedAt,
                 videoPreviewUrl,
                 videoPreviewUrl == null || videoPreviewUrl.isBlank()
-                        ? List.of() : List.of(videoPreviewUrl));
+                        ? List.of() : List.of(videoPreviewUrl),
+                null);
     }
 }

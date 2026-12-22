@@ -509,25 +509,23 @@ public class OpsExceptionService {
 
     public OpsExceptionDto manualResolve(Long operatorId, String exceptionId, String resolutionType,
                                          List<ResolveDisputeRequest.ManualLineItem> lines,
-                                         String idempotencyKey, String reason) {
+                                         String idempotencyKey, String reason,
+                                         Boolean videoReviewed, Boolean noVideoAck) {
         requireExceptionHandle(operatorId);
         permissionService.requirePermission(operatorId, "ops:dispute:resolve");
-        return runWithExceptionLock(exceptionId, () -> doManualResolve(operatorId, exceptionId, resolutionType,
-                lines, idempotencyKey, reason));
-    }
-
-    private OpsExceptionDto doManualResolve(Long operatorId, String exceptionId, String resolutionType,
-                                            List<ResolveDisputeRequest.ManualLineItem> lines,
-                                            String idempotencyKey, String reason) {
-        ManualResolvePlan plan = self.prepareManualResolve(operatorId, exceptionId, resolutionType,
-                lines, idempotencyKey, reason);
-        if (plan.replay()) {
-            return self.getManualResolveReplay(plan.exceptionId());
-        }
-        ShoppingSession session = support.sessionRepository().findById(plan.sessionId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
-        String result = applyManualResolution(session, plan.resolutionType(), plan.lines(), plan.reason());
-        return self.finalizeManualResolve(plan, result);
+        return runWithExceptionLock(exceptionId, () -> {
+            ManualResolvePlan plan = self.prepareManualResolve(operatorId, exceptionId, resolutionType,
+                    lines, idempotencyKey, reason);
+            if (plan.replay()) {
+                return self.getManualResolveReplay(plan.exceptionId());
+            }
+            ShoppingSession session = support.sessionRepository().findById(plan.sessionId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
+            // 与争议审单同一录像核验闸：异常中心人工处置也不得绕过。
+            DisputeService.validateVideoReviewGate(session, videoReviewed, noVideoAck);
+            String result = applyManualResolution(session, plan.resolutionType(), plan.lines(), plan.reason());
+            return self.finalizeManualResolve(plan, result);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -728,6 +726,7 @@ public class OpsExceptionService {
         Long userId = i.getUserId();
         String videoPreviewUrl = null;
         java.util.List<String> previewUrls = java.util.List.of();
+        Boolean videoReviewRequired = null;
         // 审单落账后会话已有 orderId/userId，但历史异常行可能未回写；列表展示时从会话补齐。
         // 录像：旧边缘 MinIO 预签名优先，将邑柜机台账兜底（将邑柜机不写
         // shopping_session.video_uri，CB-030）—— 与争议工作台 DisputeService.toDto 同口径，
@@ -744,6 +743,8 @@ public class OpsExceptionService {
             if (userId == null) {
                 userId = session == null ? null : session.getUserId();
             }
+            videoReviewRequired = session == null
+                    ? null : DisputeService.hasSessionVideo(session.getVideoUri());
             if (includeVideoPreview) {
                 String videoUri = session == null ? null : session.getVideoUri();
                 var minio = support.minioVideoService().presignPlaybackUrl(videoUri);
@@ -757,7 +758,7 @@ public class OpsExceptionService {
             i.getSeverity(), i.getStatus(), i.getDeviceId(), i.getSessionId(), orderId, userId,
             i.getTitle(), i.getDetail(), i.getAssigneeUserId(), i.getResolution(), i.getCreatedAt(), i.getUpdatedAt(),
             i.getResolvedAt(), sla, overdue, Boolean.TRUE.equals(i.getArchived()), i.getArchivedAt(),
-            videoPreviewUrl, previewUrls);
+            videoPreviewUrl, previewUrls, videoReviewRequired);
     }
 
     /**

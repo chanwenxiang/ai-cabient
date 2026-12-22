@@ -134,9 +134,16 @@ function ResolveTicket([string]$TicketId, [string]$ResolutionType, $OpsAuth, $It
             }
         }
     }
+    $detail = Invoke-E2eApi -BaseUrl $BaseUrl -Method GET -Path "/api/v2/ops/disputes/$TicketId" -Headers $OpsAuth
     $body = @{
         resolutionType = $ResolutionType
         items          = $lineItems
+    }
+    # C 方案录像核验闸：互斥二选一（有 videoUri ⇒ videoReviewed；无录像 ⇒ noVideoAck）
+    if (-not [string]::IsNullOrWhiteSpace([string]$detail.videoUri)) {
+        $body.videoReviewed = $true
+    } else {
+        $body.noVideoAck = $true
     }
     Invoke-E2eApi -BaseUrl $BaseUrl -Method POST -Path "/api/v2/ops/disputes/$TicketId/resolve" -Headers $OpsAuth -Body $body | Out-Null
 }

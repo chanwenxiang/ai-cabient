@@ -1,4 +1,4 @@
-# Line-level partial refund: take 2, refund 1 with restore -> PARTIAL_REFUNDED, stock +1
+﻿# Line-level partial refund: take 2, refund 1 with restore -> PARTIAL_REFUNDED, stock +1
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "e2e-lib.ps1")
@@ -42,12 +42,18 @@ try {
             -Path ("/api/v2/ops/disputes?status=OPEN&sessionId=" + $mqtt.SessionId + "&page=0&size=5") -Headers $ops
         $t = @($disp.items) | Select-Object -First 1
         if (-not $t) { throw ("DISPUTED session " + $mqtt.SessionId + " has no OPEN dispute ticket") }
-        $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
-            -Path ("/api/v2/ops/disputes/" + $t.ticketId + "/resolve") -Headers $ops -Body @{
+        $resolveBody = @{
             resolutionType = "CONFIRM"
-            videoReviewed  = $true
             items          = @(@{ skuId = $sku; quantity = 2 })
         }
+        # C 方案录像核验闸：互斥二选一（有 videoUri ⇒ videoReviewed；无录像 ⇒ noVideoAck）
+        if (-not [string]::IsNullOrWhiteSpace([string]$t.videoUri)) {
+            $resolveBody.videoReviewed = $true
+        } else {
+            $resolveBody.noVideoAck = $true
+        }
+        $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
+            -Path ("/api/v2/ops/disputes/" + $t.ticketId + "/resolve") -Headers $ops -Body $resolveBody
     }
     $hit = Wait-E2eSessionOrder -BaseUrl $BaseUrl -SessionId $mqtt.SessionId -Auth $auth
     $q1 = Get-Qty $sku

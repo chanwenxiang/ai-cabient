@@ -230,7 +230,8 @@ function Invoke-ShoppingRound([string]$Tag) {
         $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
             -Path "/api/v2/ops/disputes/$($script:TicketId)/resolve" -Headers $script:Ops -Body @{
             resolutionType = "CONFIRM"
-            videoReviewed  = $true
+            # 模拟器会话不写 shopping_session.video_uri ⇒ 走无录像仍结案（与 videoReviewed 互斥）
+            noVideoAck     = $true
             items          = @(@{ skuId = $script:Sku; quantity = $script:Qty })
         }
         Write-Host "    工单 $($script:TicketId) 已 CONFIRM"
@@ -407,7 +408,7 @@ WHERE device_id = '$DeviceId' AND sku_id = '$Sku' AND status IN ('ON_SALE','NEAR
     $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
         -Path "/api/v2/ops/disputes/$($leg1.TicketId)/resolve" -Headers $script:Ops -Body @{
         resolutionType = "CONFIRM"
-        videoReviewed  = $true
+        noVideoAck     = $true
         items          = @(@{ skuId = $Sku; quantity = $Qty })
     }
     $after1b = Get-OrderRow $leg1.OrderId
@@ -493,7 +494,7 @@ ORDER BY a.activity_id LIMIT 1;
     $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
         -Path "/api/v2/ops/disputes/$($leg1.TicketId)/resolve" -Headers $Ops -Body @{
         resolutionType = "CONFIRM"
-        videoReviewed  = $true
+        noVideoAck     = $true
         items          = @(@{ skuId = $Sku; quantity = $Qty }, @{ skuId = $Sku2; quantity = 1 })
     }
     $r5 = Get-OrderRow $leg1.OrderId

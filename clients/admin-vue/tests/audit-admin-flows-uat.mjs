@@ -1199,6 +1199,11 @@ const FLOWS_IMPL = {
       writeText('f2-dispute-detail', detail.json)
     );
 
+    // C 方案录像核验闸：与后端 validateVideoReviewGate 同口径的二选一体（互斥）。
+    const videoAck = String(detail.json?.data?.videoUri || '').trim()
+      ? { videoReviewed: true }
+      : { noVideoAck: true };
+
     // 越权守卫：低权 viewer 不得结案（改判=资金动作）——期望 403（缺 ops:dispute:resolve）。
     const viewer = await opsLoginAs(VIEWER_PHONE, VIEWER_PASSWORD);
     if (viewer.token) {
@@ -1206,7 +1211,7 @@ const FLOWS_IMPL = {
         viewer.token,
         'POST',
         `/api/v2/ops/disputes/${encodeURIComponent(ticketId)}/resolve`,
-        { resolutionType: 'CONFIRM', items: [{ skuId, quantity: 2 }] }
+        { resolutionType: 'CONFIRM', items: [{ skuId, quantity: 2 }], ...videoAck }
       );
       record(
         'F2',
@@ -1236,7 +1241,7 @@ const FLOWS_IMPL = {
       admin.token,
       'POST',
       `/api/v2/ops/disputes/${encodeURIComponent(ticketId)}/resolve`,
-      { resolutionType: 'CONFIRM', items: [{ skuId, quantity: 2 }] }
+      { resolutionType: 'CONFIRM', items: [{ skuId, quantity: 2 }], ...videoAck }
     );
     const rt = resolve.json?.data?.resolutionType || resolve.json?.data?.resolution;
     record(

@@ -77,21 +77,29 @@ if (-not $DryRun) {
 
 # Always try to close OPEN disputes/exceptions via API first
 $openDisputes = docker exec $PostgresContainer psql -U aicabinet -d aicabinet -t -A -c `
-    "SELECT ticket_id || '|' || COALESCE(session_id,'') FROM dispute_ticket WHERE status='OPEN';" 2>&1
+    "SELECT dt.ticket_id || '|' || COALESCE(dt.session_id,'') || '|' || COALESCE(s.video_uri,'') FROM dispute_ticket dt LEFT JOIN shopping_session s ON s.session_id = dt.session_id WHERE dt.status='OPEN';" 2>&1
 $disputeRows = @($openDisputes -split "`n" | Where-Object { $_.Trim() })
 Write-Host "Open disputes: $($disputeRows.Count)"
 
 if ($disputeRows.Count -gt 0 -and -not $DryRun -and $null -ne $opsAuth) {
     foreach ($row in $disputeRows) {
-        $parts = $row.Trim() -split '\|', 2
+        $parts = $row.Trim() -split '\|', 3
         if ($parts.Count -lt 1) { continue }
         $ticketId = $parts[0]
+        $ticketVideoUri = if ($parts.Count -ge 3) { $parts[2] } else { '' }
         try {
-            Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
-                -Path "/api/v2/ops/disputes/$ticketId/resolve" -Headers $opsAuth -Body @{
+            $resolveBody = @{
                 resolutionType = 'WAIVE'
                 items          = @()
-            } | Out-Null
+            }
+            # C 方案录像核验闸：互斥二选一（有 videoUri ⇒ videoReviewed；无录像 ⇒ noVideoAck）
+            if (-not [string]::IsNullOrWhiteSpace($ticketVideoUri)) {
+                $resolveBody.videoReviewed = $true
+            } else {
+                $resolveBody.noVideoAck = $true
+            }
+            Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
+                -Path "/api/v2/ops/disputes/$ticketId/resolve" -Headers $opsAuth -Body $resolveBody | Out-Null
             Write-Host "  -> waive dispute $ticketId"
         }
         catch {
@@ -101,26 +109,34 @@ if ($disputeRows.Count -gt 0 -and -not $DryRun -and $null -ne $opsAuth) {
 }
 
 $openExceptions = docker exec $PostgresContainer psql -U aicabinet -d aicabinet -t -A -c `
-    "SELECT exception_id || '|' || exception_type || '|' || COALESCE(session_id,'') FROM ops_exception WHERE status IN ('OPEN','PROCESSING');" 2>&1
+    "SELECT e.exception_id || '|' || e.exception_type || '|' || COALESCE(e.session_id,'') || '|' || COALESCE(s.video_uri,'') FROM ops_exception e LEFT JOIN shopping_session s ON s.session_id = e.session_id WHERE e.status IN ('OPEN','PROCESSING');" 2>&1
 $rows = @($openExceptions -split "`n" | Where-Object { $_.Trim() })
 Write-Host "Open exceptions: $($rows.Count)"
 
 if ($rows.Count -gt 0 -and -not $DryRun -and $null -ne $opsAuth) {
     foreach ($row in $rows) {
-        $parts = $row.Trim() -split '\|', 3
+        $parts = $row.Trim() -split '\|', 4
         if ($parts.Count -lt 2) { continue }
         $exId = $parts[0]
         $exType = $parts[1]
         $sid = if ($parts.Count -ge 3) { $parts[2] } else { '' }
+        $exVideoUri = if ($parts.Count -ge 4) { $parts[3] } else { '' }
         try {
             if ($sid -and $exType -in @('BALANCE_INSUFFICIENT', 'RECOGNITION_FAILED', 'RECOGNITION_UNAVAILABLE', 'SETTLEMENT_FAILED')) {
-                Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
-                    -Path "/api/v2/ops/admin/exceptions/$exId/manual-resolve" -Headers $opsAuth -Body @{
+                $manualBody = @{
                     resolutionType = 'WAIVE'
                     items          = @()
                     reason         = 'e2e cleanup waive'
                     idempotencyKey = "cleanup-waive-$exId"
-                } | Out-Null
+                }
+                # C 方案录像核验闸：互斥二选一（有 videoUri ⇒ videoReviewed；无录像 ⇒ noVideoAck）
+                if (-not [string]::IsNullOrWhiteSpace($exVideoUri)) {
+                    $manualBody.videoReviewed = $true
+                } else {
+                    $manualBody.noVideoAck = $true
+                }
+                Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
+                    -Path "/api/v2/ops/admin/exceptions/$exId/manual-resolve" -Headers $opsAuth -Body $manualBody | Out-Null
             }
             else {
                 Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `

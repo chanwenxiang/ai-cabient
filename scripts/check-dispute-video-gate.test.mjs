@@ -8,7 +8,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkDisputeService, REQUIRED_GATE } from './check-dispute-video-gate.mjs';
+import {
+  checkDisputeService,
+  checkOpsExceptionService,
+  REQUIRED_GATE
+} from './check-dispute-video-gate.mjs';
 
 const TAG = '[check-dispute-video-gate.test]';
 let checks = 0;
@@ -90,6 +94,60 @@ try {
       ])
     );
     assert(r.failures.length === 0, `非 resolve 入口不应判红：${JSON.stringify(r.failures)}`);
+  }
+
+  // 6) 异常中心 manualResolve 未调 gate ⇒ 1 条失败
+  {
+    const r = checkOpsExceptionService(
+      fixture('OpsExceptionServiceBad.java', [
+        'public class OpsExceptionService {',
+        '  public OpsExceptionDto manualResolve(Long operatorId, String exceptionId) {',
+        '    return applyManualResolution();',
+        '  }',
+        '}'
+      ])
+    );
+    assert(r.failures.length === 1, `异常中心漏闸应判 1 条失败，实际 ${r.failures.length}`);
+  }
+
+  // 7) 异常中心 manualResolve 调了 gate ⇒ 0 条失败
+  {
+    const r = checkOpsExceptionService(
+      fixture('OpsExceptionServiceGood.java', [
+        'public class OpsExceptionService {',
+        '  public OpsExceptionDto manualResolve(Long operatorId, String exceptionId) {',
+        `    DisputeService.${REQUIRED_GATE}(session, videoReviewed, noVideoAck);`,
+        '    return applyManualResolution();',
+        '  }',
+        '}'
+      ])
+    );
+    assert(r.failures.length === 0, `异常中心过闸不应失败：${JSON.stringify(r.failures)}`);
+  }
+
+  // 8) 异常中心 gate 只在注释里 / 方法缺失 ⇒ 判红（不可静默绿）
+  {
+    const commentOnly = checkOpsExceptionService(
+      fixture('OpsExceptionServiceComment.java', [
+        'public class OpsExceptionService {',
+        '  public OpsExceptionDto manualResolve(Long operatorId, String exceptionId) {',
+        `    // ${REQUIRED_GATE} 以后补`,
+        '    return applyManualResolution();',
+        '  }',
+        '}'
+      ])
+    );
+    assert(commentOnly.failures.length === 1, '注释里的 gate 不应算过闸');
+    const missingMethod = checkOpsExceptionService(
+      fixture('OpsExceptionServiceNoMethod.java', [
+        'public class OpsExceptionService {',
+        '  public void somethingElse() {}',
+        '}'
+      ])
+    );
+    assert(missingMethod.failures.length === 1, '未找到 manualResolve 必须判红（防改名绕过）');
+    const missingFile = checkOpsExceptionService(join(dir, 'NoOpsExceptionService.java'));
+    assert(missingFile.missing === true, '缺失 OpsExceptionService 应标记 missing');
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });

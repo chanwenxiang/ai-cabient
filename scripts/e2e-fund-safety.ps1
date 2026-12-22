@@ -51,9 +51,14 @@ try {
         foreach ($t in @($open.items)) {
             if (-not $t.ticketId) { continue }
             try {
-                Invoke-E2eApi -BaseUrl $BaseUrl -Method POST -Path "/api/v2/ops/disputes/$($t.ticketId)/resolve" -Headers $ops -Body @{
-                    resolutionType = "WAIVE"
-                } | Out-Null
+                $resolveBody = @{ resolutionType = "WAIVE" }
+                # C 方案录像核验闸：互斥二选一（有 videoUri ⇒ videoReviewed；无录像 ⇒ noVideoAck）
+                if (-not [string]::IsNullOrWhiteSpace([string]$t.videoUri)) {
+                    $resolveBody.videoReviewed = $true
+                } else {
+                    $resolveBody.noVideoAck = $true
+                }
+                Invoke-E2eApi -BaseUrl $BaseUrl -Method POST -Path "/api/v2/ops/disputes/$($t.ticketId)/resolve" -Headers $ops -Body $resolveBody | Out-Null
                 Write-Host "    waived leftover dispute $($t.ticketId)"
             } catch {
                 Write-Warning "waive $($t.ticketId) failed: $($_.Exception.Message)"

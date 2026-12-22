@@ -185,13 +185,8 @@
       @click="$emit('dismissAuthPrompt')"
     >
       <view role="button" class="landing-sheet" @click.stop="noop">
-        <text class="landing-sheet-title">需要授权</text>
-        <!-- #ifdef MP-ALIPAY -->
-        <text class="landing-sheet-body">扫码开门需先完成支付宝授权</text>
-        <!-- #endif -->
-        <!-- #ifndef MP-ALIPAY -->
-        <text class="landing-sheet-body">扫码开门需先完成微信授权</text>
-        <!-- #endif -->
+        <text class="landing-sheet-title">需要登录</text>
+        <text class="landing-sheet-body">登录后即可扫码开门</text>
         <!--
           2026-12-17 按钮收敛：授权弹层 取消/去登录 手写 <text> → app-button。
           · 深色 brand-deep 弹层上：去登录=primary（青绿实心），取消=ghost（浅底青绿字，可读）。

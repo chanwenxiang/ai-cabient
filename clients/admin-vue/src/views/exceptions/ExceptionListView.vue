@@ -507,15 +507,33 @@
                 placeholder="必须填写判断依据和处理原因"
                 class="manual-reason"
               />
+              <!-- 与争议审单同一录像核验闸（互斥二选一，判据由后端 videoReviewRequired 下发） -->
+              <div class="manual-video-ack">
+                <template v-if="exceptionVideoReviewRequired !== null">
+                  <el-checkbox v-model="videoAckChecked">{{ exceptionVideoAckLabel }}</el-checkbox>
+                  <HelpTip
+                    content="有录像时必须先观看并勾选「已对照录像核对」；无录像/无法播放时勾选「无录像 / 无法播放，仍结案」。两项互斥，不能同时成立。"
+                    aria-label="录像核验说明"
+                  />
+                </template>
+                <span v-else class="video-ack-unknown"
+                  >无法确认本单的录像核验要求，请刷新详情后再试</span
+                >
+              </div>
               <div class="workbench-settle-actions">
                 <el-button
                   type="success"
                   :loading="manualSubmitting"
-                  :disabled="!manualConfirmItems.length"
+                  :disabled="!manualConfirmItems.length || !manualVideoAckReady"
                   @click="submitManualResolve"
                   >按调整明细落账</el-button
                 >
-                <el-button type="danger" plain :loading="manualSubmitting" @click="waiveOrder"
+                <el-button
+                  type="danger"
+                  plain
+                  :loading="manualSubmitting"
+                  :disabled="!manualVideoAckReady"
+                  @click="waiveOrder"
                   >免单/全额退回</el-button
                 >
               </div>
@@ -613,6 +631,7 @@ import {
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { buildDisputeVideoAck } from '@/utils/money-ui-contracts';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
@@ -658,6 +677,11 @@ interface OpsException {
    * 服务端已算好（OpsExceptionService.toDto），前端直接用，不再回退请求独立授权端点。
    */
   videoPreviewUrl?: string;
+  /**
+   * C 方案录像核验闸判据（与后端 validateVideoReviewGate 同源）：
+   * true=有录像须勾「已对照录像核对」；false=无录像须勾「无录像仍结案」；null=未知（fail-closed）。
+   */
+  videoReviewRequired?: boolean | null;
   orderId?: string;
   userId?: number;
   assigneeUserId?: number;
@@ -707,6 +731,17 @@ const resolveFeedback = ref('');
 
 const manualConfirmItems = computed(() =>
   manualLines.value.filter((line) => line.skuId && line.quantity > 0)
+);
+const videoAckChecked = ref(false);
+const exceptionVideoReviewRequired = computed<boolean | null>(() => {
+  const required = detail.value?.exception?.videoReviewRequired;
+  return typeof required === 'boolean' ? required : null;
+});
+const exceptionVideoAckLabel = computed(() =>
+  exceptionVideoReviewRequired.value === true ? '已对照录像核对' : '无录像 / 无法播放，仍结案'
+);
+const manualVideoAckReady = computed(
+  () => exceptionVideoReviewRequired.value !== null && videoAckChecked.value
 );
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建。
@@ -1022,6 +1057,7 @@ function onDrawerClosed() {
   resolveFeedback.value = '';
   manualReason.value = '';
   manualLines.value = [{ skuId: '', quantity: 1 }];
+  videoAckChecked.value = false;
 }
 
 async function removeManualLine(index: number) {
@@ -1191,6 +1227,7 @@ async function openDetail(row: OpsException) {
   resolveFeedback.value = '';
   manualReason.value = '';
   manualLines.value = [{ skuId: '', quantity: 1 }];
+  videoAckChecked.value = false;
   // 切换异常才清空，同单 refreshDetail 保留内容 + loading 遮罩
   if (detail.value?.exception?.exceptionId !== row.exceptionId) detail.value = null;
   drawer.value = true;
@@ -1411,6 +1448,29 @@ function canManualResolve(item: OpsException) {
     ].includes(item.exceptionType)
   );
 }
+function resolveExceptionVideoAck(): { videoReviewed?: boolean; noVideoAck?: boolean } | null {
+  const required = exceptionVideoReviewRequired.value;
+  if (required === null || !videoAckChecked.value) return null;
+  return buildDisputeVideoAck({
+    hasVideo: required === true,
+    videoReviewed: videoAckChecked.value,
+    noVideoAck: videoAckChecked.value
+  });
+}
+
+function requireExceptionVideoAck(): { videoReviewed?: boolean; noVideoAck?: boolean } | null {
+  const ack = resolveExceptionVideoAck();
+  if (ack) return ack;
+  ElMessage.warning(
+    exceptionVideoReviewRequired.value === null
+      ? '无法确认本单的录像核验要求，请刷新详情后再试'
+      : exceptionVideoReviewRequired.value === true
+        ? '请先观看录像并勾选「已对照录像核对」'
+        : '该会话无可用录像，请先勾选「无录像 / 无法播放，仍结案」'
+  );
+  return null;
+}
+
 async function submitManualResolve() {
   if (!detail.value) return;
   const lines = manualConfirmItems.value;
@@ -1422,6 +1482,8 @@ async function submitManualResolve() {
     ElMessage.warning('必须填写处理原因');
     return;
   }
+  const videoAck = requireExceptionVideoAck();
+  if (!videoAck) return;
   try {
     await ElMessageBox.confirm(
       '确认按当前商品清单结算？系统将自动计算补扣或退差金额。',
@@ -1445,7 +1507,8 @@ async function submitManualResolve() {
         resolutionType: 'CONFIRM',
         items: lines,
         reason: manualReason.value.trim(),
-        idempotencyKey: `ops-manual-${detail.value.exception.exceptionId}-${Date.now()}`
+        idempotencyKey: `ops-manual-${detail.value.exception.exceptionId}-${Date.now()}`,
+        ...videoAck
       }
     );
     resolveFeedback.value = '人工商品清单已结算并结案';
@@ -1460,6 +1523,8 @@ async function submitManualResolve() {
 async function waiveOrder() {
   if (!detail.value) return;
   const item = detail.value.exception;
+  const videoAck = requireExceptionVideoAck();
+  if (!videoAck) return;
   let reason = '';
   try {
     const { value } = await ElMessageBox.prompt(
@@ -1483,7 +1548,8 @@ async function waiveOrder() {
       resolutionType: 'WAIVE',
       items: [],
       reason,
-      idempotencyKey: `ops-waive-${item.exceptionId}`
+      idempotencyKey: `ops-waive-${item.exceptionId}`,
+      ...videoAck
     });
     resolveFeedback.value = '免单处理完成';
     ElMessage.success(resolveFeedback.value);
@@ -1666,6 +1732,16 @@ onMounted(async () => {
 }
 .manual-reason {
   margin-top: var(--space-2);
+}
+.manual-video-ack {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+.video-ack-unknown {
+  color: var(--el-color-warning);
+  font-size: var(--admin-font-size-xs);
 }
 .review-video-wrap {
   margin-top: var(--space-1);

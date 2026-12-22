@@ -84,7 +84,7 @@ class OpsExceptionOrderIdTest {
 
         OpsExceptionDto dto = service.manualResolve(10001L, "EX-OID-001", "CONFIRM",
                 List.of(new ResolveDisputeRequest.ManualLineItem("SKU-1", 1)),
-                "ops-confirm-EX-OID-001", "orderId writeback");
+                "ops-confirm-EX-OID-001", "orderId writeback", null, true);
 
         ArgumentCaptor<OpsException> saved = ArgumentCaptor.forClass(OpsException.class);
         verify(repository).save(saved.capture());
@@ -106,7 +106,7 @@ class OpsExceptionOrderIdTest {
 
         OpsExceptionDto dto = service.manualResolve(10001L, "EX-OID-002", "ADJUST",
                 List.of(new ResolveDisputeRequest.ManualLineItem("SKU-1", 2)),
-                "ops-adjust-EX-OID-002", "adjust orderId");
+                "ops-adjust-EX-OID-002", "adjust orderId", null, true);
 
         assertEquals("ORD-ADJUST-1", item.getOrderId());
         assertEquals("ORD-ADJUST-1", session.getOrderId());
@@ -122,7 +122,7 @@ class OpsExceptionOrderIdTest {
         when(settlementService.waiveAndRefund(session)).thenReturn(200);
 
         OpsExceptionDto dto = service.manualResolve(10001L, "EX-OID-003", "WAIVE", List.of(),
-                "ops-waive-EX-OID-003", "fallback copy");
+                "ops-waive-EX-OID-003", "fallback copy", null, true);
 
         assertEquals("ORD-EXISTING-1", item.getOrderId());
         assertEquals("ORD-EXISTING-1", dto.orderId());
@@ -144,6 +144,7 @@ class OpsExceptionOrderIdTest {
 
         assertNull(item.getOrderId());
         assertEquals("ORD-SESSION-BF", dto.orderId());
+        assertEquals(Boolean.FALSE, dto.videoReviewRequired(), "无 video_uri 会话必须下发 videoReviewRequired=false");
     }
 
     @Test

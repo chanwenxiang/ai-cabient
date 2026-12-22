@@ -64,6 +64,23 @@ export function buildDisputeResolveBody<TItem>(input: {
   };
 }
 
+/**
+ * C 方案录像核验闸（与后端 `DisputeService.validateVideoReviewGate` 同口径）：
+ * 有录像（会话 video_uri 非空）⇒ 只允许 `videoReviewed=true`；
+ * 无录像 ⇒ 只允许 `noVideoAck=true`；两者互斥。
+ * 未按要求勾选返回 `null`（调用方 fail-closed，禁止提交）。
+ */
+export function buildDisputeVideoAck(input: {
+  hasVideo: boolean;
+  videoReviewed: boolean;
+  noVideoAck: boolean;
+}): { videoReviewed?: boolean; noVideoAck?: boolean } | null {
+  if (input.hasVideo) {
+    return input.videoReviewed === true ? { videoReviewed: true } : null;
+  }
+  return input.noVideoAck === true ? { noVideoAck: true } : null;
+}
+
 export function canReviewMerchantWithdraw(
   status: string | undefined | null,
   hasReviewPerm: boolean

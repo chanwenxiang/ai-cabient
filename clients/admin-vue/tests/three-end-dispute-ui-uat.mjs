@@ -483,9 +483,9 @@ async function main() {
         );
       }
     } else {
-      // 无录像路径：勾选两个框（业务强制人工确认）
+      // 录像核验二选一（与后端 validateVideoReviewGate 同口径，二者互斥）：
+      // 有录像 ⇒ 只勾「已对照录像核对」；无录像 ⇒ 只勾「无录像 / 无法播放，仍结案」
       await page.waitForTimeout(800);
-      // 先尝试加载录像；失败则走无录像勾选
       const reloadBtn = page.getByRole('button', { name: '重新加载录像' });
       if ((await reloadBtn.count()) > 0) {
         await reloadBtn
@@ -494,14 +494,10 @@ async function main() {
           .catch(() => {});
         await page.waitForTimeout(2500);
       }
-      text = await bodyText(page);
-      if (
-        /无录像|尚未加载|无法播放|录像加载/.test(text) ||
-        !(await page.locator('video').count())
-      ) {
-        await checkCheckboxByLabel(page, '无录像 / 无法播放，仍结案');
+      const noVideoChecked = await checkCheckboxByLabel(page, '无录像 / 无法播放，仍结案');
+      if (!noVideoChecked) {
+        await checkCheckboxByLabel(page, '已对照录像核对');
       }
-      await checkCheckboxByLabel(page, '已对照录像核对');
       await page.waitForTimeout(300);
 
       const waiveBtn = page.getByRole('button', { name: /免单并退款/ });

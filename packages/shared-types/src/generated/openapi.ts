@@ -13831,6 +13831,7 @@ export interface components {
             archivedAt?: string;
             videoPreviewUrl?: string;
             videoPreviewUrls?: string[];
+            videoReviewRequired?: boolean;
         };
         OpenDoorFailedRequest: {
             reason?: string;
@@ -16349,6 +16350,8 @@ export interface components {
             items?: components["schemas"]["ManualLineItem"][];
             idempotencyKey: string;
             reason: string;
+            videoReviewed?: boolean;
+            noVideoAck?: boolean;
         };
         DictTypeUpsertRequest: {
             dictType?: string;

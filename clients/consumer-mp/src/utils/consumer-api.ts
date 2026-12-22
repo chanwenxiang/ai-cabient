@@ -734,14 +734,14 @@ function currentPagePath(): string {
   }
 }
 
-export function requireConsumerAuth(message = '请先完成授权', redirect?: string): Promise<boolean> {
+export function requireConsumerAuth(message = '请先登录', redirect?: string): Promise<boolean> {
   return ensureConsumerAuth().then(async (ok) => {
     if (!ok) {
       const target = redirect || currentPagePath();
       const confirmed = await showConfirm({
-        title: '需要授权',
+        title: '需要登录',
         content: message,
-        confirmText: '去验证'
+        confirmText: '去登录'
       });
       if (confirmed) {
         uni.navigateTo({

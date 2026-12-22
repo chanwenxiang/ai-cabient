@@ -198,7 +198,7 @@
           type="info"
           :closable="false"
           show-icon
-          title="调账资金在发起时已实时入账；审批为事后留痕——驳回请同时人工评估余额冲回。"
+          title="调账发起时已入账；审批仅留痕，驳回不会自动冲回，请人工评估余额处理。"
           class="adjust-note"
         />
         <el-empty
@@ -1289,9 +1289,15 @@ async function submitAdjust() {
     adjustRequestNo = buildWithdrawRequestNo();
     adjustRequestNoAmount = amountCents;
   }
+  const merchantName = adjustTarget.value.merchantName || adjustTarget.value.merchantId;
+  const currentCents = Number(adjustTarget.value.balanceCents || 0);
+  const afterCents = currentCents + amountCents;
+  const operator = amountCents > 0 ? '增加' : '扣减';
   try {
     await ElMessageBox.confirm(
-      `确认对商户 ${adjustTarget.value.merchantId} 调账 ${yuan(amountCents)}？该操作将写入审计日志。`,
+      `确认为商户「${merchantName}」（商户ID ${adjustTarget.value.merchantId}）调账：` +
+        `当前余额 ${yuan(currentCents)}，本次${operator} ${yuan(Math.abs(amountCents))}，` +
+        `调整后余额 ${yuan(afterCents)}。该操作将写入审计日志。`,
       '商户调账二次确认',
       { type: 'warning', confirmButtonText: '确认调账', cancelButtonText: '取消' }
     );
@@ -1361,9 +1367,12 @@ async function submitWithdraw() {
     withdrawRequestNo = buildWithdrawRequestNo();
     withdrawRequestNoAmount = amountCents;
   }
+  const merchantName = withdrawTarget.value.merchantName || withdrawTarget.value.merchantId;
+  const availableCents = Number(withdrawTarget.value.availableCents || 0);
   try {
     await ElMessageBox.confirm(
-      `确认代商户 ${withdrawTarget.value.merchantId} 发起提现 ${yuan(amountCents)}？`,
+      `确认为商户「${merchantName}」（商户ID ${withdrawTarget.value.merchantId}）发起提现：` +
+        `当前可用余额 ${yuan(availableCents)}，本次提现 ${yuan(amountCents)}。`,
       '代提现二次确认',
       { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' }
     );
@@ -1391,15 +1400,16 @@ async function submitWithdraw() {
 }
 
 async function review(row: Withdraw, approve: boolean) {
+  const who = row.merchantName ? `${row.merchantName}（${row.merchantId}）` : row.merchantId;
   try {
     await ElMessageBox.confirm(
       approve
-        ? `确认通过该提现申请并打款 ${yuan(row.amountCents)}${
+        ? `确认通过商户「${who}」的提现申请并打款 ${yuan(row.amountCents)}${
             row.feeCents != null
               ? `（扣手续费 ${yuan(row.feeCents)}，实付约 ${yuan((row.amountCents ?? 0) - row.feeCents)}）`
               : ''
-          }？`
-        : `确认驳回该提现申请？`,
+          }？通过后将按所选渠道发起打款，操作不可撤销。`
+        : `确认驳回商户「${who}」的提现申请？驳回后该申请不再打款。`,
       approve ? '通过并打款' : '驳回申请',
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
     );

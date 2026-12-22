@@ -111,11 +111,18 @@ try {
         Write-Host "    confirm sku=$confirmSku qty=$confirmQty"
         $before = Invoke-E2eApi -BaseUrl $BaseUrl -Method GET -Path "/api/v2/account" -Headers $auth
         Write-Host "    balance before confirm=$($before.balanceCents)"
-        $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
-            -Path "/api/v2/ops/disputes/$ticketId/resolve" -Headers $ops -Body @{
+        $resolveBody = @{
             resolutionType = "CONFIRM"
             items          = @(@{ skuId = $confirmSku; quantity = $confirmQty })
         }
+        # C 方案录像核验闸：互斥二选一（有 videoUri ⇒ videoReviewed；无录像 ⇒ noVideoAck）
+        if (-not [string]::IsNullOrWhiteSpace([string]$tickets[0].videoUri)) {
+            $resolveBody.videoReviewed = $true
+        } else {
+            $resolveBody.noVideoAck = $true
+        }
+        $null = Invoke-E2eApi -BaseUrl $BaseUrl -Method POST `
+            -Path "/api/v2/ops/disputes/$ticketId/resolve" -Headers $ops -Body $resolveBody
     } elseif ($finalState -notin @("COMPLETED", $null, "")) {
         Write-Host "    unexpected terminal state=$finalState (will still poll for order)"
     }

@@ -56,7 +56,7 @@ export function merchantVideoErrorView(
         }
       : {
           title: '暂无购物视频',
-          desc: '本单没有可播放的录像。超时免单、模拟柜或文件未上传时常见。',
+          desc: '本单暂无可播放录像，可能是录像尚未回传或上传失败，请稍后刷新或联系运营核对。',
           showCopy: false
         };
   }
