@@ -14,12 +14,23 @@
         class="evidence-thumb-wrap"
       >
         <image
+          v-if="item.localPath"
           class="evidence-thumb"
           :src="item.localPath"
           mode="aspectFill"
           :aria-label="`现场照片 ${idx + 1}`"
           @click="$emit('preview', idx)"
         />
+        <view
+          v-else
+          class="evidence-thumb evidence-thumb-failed"
+          role="button"
+          :aria-label="`现场照片 ${idx + 1} 加载失败，点击重试`"
+          @click="$emit('retry', idx)"
+        >
+          <text class="evidence-failed-text">加载失败</text>
+          <text class="evidence-failed-sub">点击重试</text>
+        </view>
         <text class="evidence-caption">凭证 {{ idx + 1 }}</text>
       </view>
       <view
@@ -52,7 +63,7 @@
 import { computed } from 'vue';
 
 const props = defineProps<{
-  items: { localPath: string; fileId?: number }[];
+  items: { localPath: string; fileId?: number; loadFailed?: boolean }[];
   checkedIn: boolean;
   completed: boolean;
   canInteract: boolean;
@@ -62,6 +73,7 @@ const props = defineProps<{
 defineEmits<{
   preview: [idx: number];
   add: [];
+  retry: [idx: number];
 }>();
 
 const subtitle = computed(() => {
@@ -150,6 +162,24 @@ const emptyTip = computed(() => {
 }
 .evidence-thumb {
   display: block;
+}
+.evidence-thumb-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap-xs);
+  background: var(--warning-soft);
+  border: 2rpx dashed var(--warning);
+}
+.evidence-failed-text {
+  font-size: var(--font-size-sm);
+  color: var(--warning);
+  font-weight: 600;
+}
+.evidence-failed-sub {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
 }
 .evidence-caption {
   display: block;

@@ -241,6 +241,12 @@ public class MerchantDevicePortalService {
         if (!jiangyiDeviceDirectory.isJiangyi(deviceId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅开门柜支持按商品盘点");
         }
+        // R-07：柜机盘点调账必须基于到柜盘点开门（STOCKTAKE 会话），禁止纯远程调账。
+        if (!sessionRepository.existsRecentStocktakeSession(userId, deviceId,
+                java.time.Instant.now().minus(java.time.Duration.ofHours(4)))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "请先在柜机旁完成盘点开门并核对实物后再提交盘点调整");
+        }
         if (request == null || request.lines() == null || request.lines().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "盘点明细不能为空");
         }

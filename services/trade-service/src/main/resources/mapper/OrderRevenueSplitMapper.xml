@@ -50,7 +50,10 @@
                 待结算虚高且这笔钱永不到账。
                 gross/platform/merchant 全量列保持发生额口径，金额不清零（MA-487）。 -->
            CAST(COALESCE(SUM(CASE WHEN s.status IN ('PENDING', 'ACCRUED', 'WECHAT_SUBMITTED', 'SUBMITTED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c6,
-           CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c7
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c7,
+           <!-- M-2（2026-12-22）：冲正/失败金额桶，补齐「已结+待分+已冲正+失败 = 商户所得」守恒 -->
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('VOIDED', 'REVERSED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c8,
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c9
     FROM order_revenue_split s
     WHERE s.merchant_id IN
     <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
@@ -76,7 +79,10 @@
            CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN 1 ELSE 0 END), 0) AS bigint) AS c10,
            <!-- CB-098 展示口径：VOIDED/REVERSED 计数——全冲正批次应展示「已冲正」而非 SETTLED
                 （2026-12-08 真机退款验收发现：已退款 ¥3 单的批次仍显示 SETTLED，误导商户）。 -->
-           CAST(COALESCE(SUM(CASE WHEN s.status IN ('VOIDED', 'REVERSED') THEN 1 ELSE 0 END), 0) AS bigint) AS c11
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('VOIDED', 'REVERSED') THEN 1 ELSE 0 END), 0) AS bigint) AS c11,
+           <!-- M-2：金额桶（c12 已冲正金额 / c13 失败金额），与日汇总同口径 -->
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('VOIDED', 'REVERSED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c12,
+           CAST(COALESCE(SUM(CASE WHEN s.status IN ('WECHAT_FAILED', 'FAILED') THEN s.merchant_cents ELSE 0 END), 0) AS bigint) AS c13
     FROM order_revenue_split s
     WHERE s.merchant_id IN
     <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>

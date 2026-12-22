@@ -56,8 +56,10 @@ export function payChannelOptions(
   const opts: PayChannelOption[] = [
     { key: 'BALANCE', label: `账户余额 · ${fmtMoney(availableCents(acc))}` }
   ];
-  if (acc.payscoreEnabled) opts.push({ key: 'WECHAT', label: '微信免密' });
-  // 微信小程序里没有支付宝渠道（开通入口已裁，2026-12-09 F5）：给出「扣不动款」的选项是最差体验。
+  // 双向过滤：微信端不出现支付宝渠道，支付宝端不出现微信支付分（避免给「扣不动款」的选项）。
+  if (acc.payscoreEnabled && platform !== 'alipay') {
+    opts.push({ key: 'WECHAT', label: '微信免密' });
+  }
   if (acc.alipayAgreementEnabled && platform !== 'weixin') {
     opts.push({ key: 'ALIPAY', label: '支付宝免密' });
   }

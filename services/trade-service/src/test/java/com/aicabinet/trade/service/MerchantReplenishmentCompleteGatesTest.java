@@ -21,6 +21,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -96,6 +98,50 @@ class MerchantReplenishmentCompleteGatesTest {
         service.completeTask(100L, 9L);
         verify(shoppingSessionRepository, never()).existsByReplenishmentTaskId(anyLong());
         verify(replenishmentService).completeTask(100L, 9L);
+    }
+
+    /** R-04：有未上架明细时，未确认清单不得直接完成（客户端门闩不是服务端边界）。 */
+    @Test
+    void completeTask_requiresLinesConfirmedBeforeCompletingPendingLines() {
+        ReplenishmentTask task = scopedTask();
+        when(shoppingSessionRepository.existsByReplenishmentTaskId(9L)).thenReturn(true);
+        when(fileAttachmentService.countReplenishmentEvidence(9L)).thenReturn(1);
+        when(replenishmentService.hasPendingUnappliedLines(9L)).thenReturn(true);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.completeTask(100L, 9L));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("确认商品与数量"));
+        verify(replenishmentService, never()).completeTask(anyLong(), anyLong());
+    }
+
+    @Test
+    void completeTask_allowsWhenLinesConfirmed() {
+        ReplenishmentTask task = scopedTask();
+        task.setLinesConfirmedAt(java.time.Instant.now());
+        when(shoppingSessionRepository.existsByReplenishmentTaskId(9L)).thenReturn(true);
+        when(fileAttachmentService.countReplenishmentEvidence(9L)).thenReturn(1);
+        when(replenishmentService.hasPendingUnappliedLines(9L)).thenReturn(true);
+        ReplenishmentTaskDto dto = org.mockito.Mockito.mock(ReplenishmentTaskDto.class);
+        when(replenishmentService.completeTask(100L, 9L)).thenReturn(dto);
+
+        service.completeTask(100L, 9L);
+
+        verify(replenishmentService).completeTask(100L, 9L);
+    }
+
+    /** R-03：任务已指派他人时，同商户其他账号不得代为签到/确认/完成。 */
+    @Test
+    void checkInTask_rejectsNonAssignee() {
+        ReplenishmentTask task = scopedTask();
+        task.setAssigneeUserId(200L);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.checkInTask(100L, 9L, null));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertEquals(ApiMessages.REPLENISHMENT_TASK_ASSIGNEE, ex.getReason());
+        verify(replenishmentService, never()).checkInTask(anyLong(), anyLong(), any());
     }
 
     @Test

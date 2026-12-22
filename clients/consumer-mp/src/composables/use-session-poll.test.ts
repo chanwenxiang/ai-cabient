@@ -88,6 +88,24 @@ describe('useSessionPoll', () => {
     expect(onTick.mock.calls.length).toBe(callsAtCap);
   });
 
+  it('C-02 封顶后提供继续刷新：重置窗口并恢复轮询，不再永久停在旧状态', async () => {
+    const onTick = vi.fn().mockResolvedValue(undefined);
+    const { poll, onCapped } = setup(onTick);
+    poll.startPoll();
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 1000);
+    expect(onCapped).toHaveBeenCalledTimes(1);
+    expect(poll.pollCapped.value).toBe(true);
+    const callsAtCap = onTick.mock.calls.length;
+
+    await poll.refreshSessionNow();
+    expect(poll.pollCapped.value).toBe(false);
+    expect(onTick.mock.calls.length).toBe(callsAtCap + 1);
+    // 循环已重新拉起：继续走时间会再有轮询
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(onTick.mock.calls.length).toBeGreaterThan(callsAtCap + 1);
+    poll.stopPoll();
+  });
+
   it('鉴权失效：立即停表不再 401 空转（接口层审计 2026-10-20 高-2）', async () => {
     const onTick = vi
       .fn()

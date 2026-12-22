@@ -772,6 +772,14 @@ public class ReplenishmentService {
             int maxDistanceM = systemConfigService.getInt(
                     SystemConfigService.REPLENISHMENT_CHECK_IN_MAX_DISTANCE_M, 500);
             validateCheckInLocation(device, request.latitude(), request.longitude(), maxDistanceM);
+            // R-09：定位精度校验（客户端上报 accuracy；旧客户端缺字段不阻断，保持兼容）
+            Double accuracy = request.accuracyMeters();
+            int maxAccuracyM = 150;
+            if (accuracy != null && accuracy > 0 && accuracy > maxAccuracyM) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        String.format("定位精度不足（误差约 %d 米，上限 %d 米），请开启 GPS 到柜前重试",
+                                Math.round(accuracy), maxAccuracyM));
+            }
             task.setCheckInLat(request.latitude());
             task.setCheckInLng(request.longitude());
         }
@@ -905,10 +913,13 @@ public class ReplenishmentService {
                 persistSubmittedTaskLine(task, taskId, dto);
             }
         }
+        // R-04：确认清单落库时间戳（完成接口以此作为「已核对」的前置判据；
+        // 重试/二次确认同样刷新时间戳，不改变幂等重建语义）。
+        task.setLinesConfirmedAt(Instant.now());
         if (!STATUS_IN_PROGRESS.equals(task.getStatus())) {
             task.setStatus(STATUS_IN_PROGRESS);
-            taskRepository.save(task);
         }
+        taskRepository.save(task);
         reopenRouteIfActive(task.getRouteId());
         return self.listTaskLines(taskId);
     }
@@ -938,6 +949,56 @@ public class ReplenishmentService {
                     inv.getSkuId(), inv.getCapacity(), inv.getQuantity(), otherInTransit, room));
         }
         return headroomBySku;
+    }
+
+    /** R-04：该任务是否仍有未上架明细（有则完成前必须先确认清单）。 */
+    @Transactional(readOnly = true)
+    public boolean hasPendingUnappliedLines(Long taskId) {
+        return taskId != null && !taskLineRepository.findByTaskIdAndAppliedFalse(taskId).isEmpty();
+    }
+
+    /**
+     * R-02：自助发起补货前的容量闸（与服务端提交/台账校验同源）。
+     * 开门柜按台账 capacity − 在架 − 他单已领未上柜；货道柜按该 SKU 货道可补量之和。
+     * 未建台账行/未绑定货道的 SKU 维持 fail-open（不阻断旧流程），已建容量则不得越界。
+     */
+    @Transactional(readOnly = true)
+    public void assertSelfReplenishCapacity(String deviceId, Map<String, Integer> qtyBySku) {
+        if (deviceId == null || deviceId.isBlank() || qtyBySku == null || qtyBySku.isEmpty()) {
+            return;
+        }
+        if (deviceSlotService.isDoorCabinet(deviceId)) {
+            ReplenishmentTask probe = new ReplenishmentTask();
+            probe.setDeviceId(deviceId);
+            Map<String, ReplenishmentHeadroomDto> headroomBySku = doorCabinetHeadroomBySku(probe);
+            for (Map.Entry<String, Integer> e : qtyBySku.entrySet()) {
+                ReplenishmentHeadroomDto headroom = headroomBySku.get(e.getKey());
+                int qty = e.getValue() == null ? 0 : e.getValue();
+                if (headroom == null || qty <= 0) {
+                    continue;
+                }
+                if (qty > headroom.room()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "商品 " + e.getKey() + " 超出台账可补容量：上限 " + headroom.capacity()
+                                    + "，在架 " + headroom.onShelfQty()
+                                    + "，他单已领未上柜 " + headroom.otherInTransitQty()
+                                    + "，最多再补 " + headroom.room());
+                }
+            }
+            return;
+        }
+        for (Map.Entry<String, Integer> e : qtyBySku.entrySet()) {
+            String skuId = e.getKey();
+            int qty = e.getValue() == null ? 0 : e.getValue();
+            if (qty <= 0 || !deviceSlotService.hasSkuSlots(deviceId, skuId)) {
+                continue;
+            }
+            int room = deviceSlotService.totalHeadroomForSku(deviceId, skuId);
+            if (qty > room) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "商品 " + skuId + " 超出柜机货道可补容量：最多再补 " + room);
+            }
+        }
     }
 
     /**
@@ -2178,7 +2239,8 @@ public class ReplenishmentService {
                 route != null ? route.getPlannedDate() : null,
                 null,
                 null,
-                deviceHasCoords
+                deviceHasCoords,
+                t.getLinesConfirmedAt()
         );
     }
 

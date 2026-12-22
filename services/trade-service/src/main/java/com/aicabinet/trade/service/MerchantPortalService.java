@@ -543,6 +543,11 @@ public class MerchantPortalService {
         return inventoryPortalService.listReplenishmentTasks(userId, status, deviceId);
     }
 
+    public List<ReplenishmentTaskDto> listReplenishmentTasks(Long userId, String status, String deviceId,
+                                                              int page, int size) {
+        return inventoryPortalService.listReplenishmentTasks(userId, status, deviceId, page, size);
+    }
+
     /** 首页「备货清单」（CB-072/CB-073）：按柜机分模块 + 组内 SKU 聚合 + 件装数换算 + 分仓库存提示。 */
     @Transactional(readOnly = true)
     public List<com.aicabinet.common.dto.MerchantPrepGroupDto> replenishmentPrepList(Long userId) {

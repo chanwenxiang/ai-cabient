@@ -182,7 +182,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { showError, showSuccess, showLongError } from '@/utils/notify';
+import { showError, showSuccess, showLongError, showConfirm } from '@/utils/notify';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import AppSheet from '@/components/AppSheet.vue';
@@ -371,6 +371,13 @@ async function onResetPassword() {
     showError('密码最多 64 位');
     return;
   }
+  // M-11：重置他人密码是不可逆凭证变更，增加二次确认。
+  const confirmed = await showConfirm({
+    title: '重置该成员密码？',
+    content: '重置后对方需用新密码登录，当前会话立即失效。',
+    confirmText: '确认重置'
+  });
+  if (!confirmed) return;
   saving.value = true;
   try {
     await merchantApi.resetTeamUserPassword(manageUser.value.userId, pwd);

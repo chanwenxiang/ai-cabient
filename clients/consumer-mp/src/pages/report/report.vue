@@ -174,11 +174,10 @@ function onSubmit() {
         return;
       }
       try {
-        const descParts = [description.value.trim()];
-        if (phone) descParts.push(`联系电话：${phone}`);
         const res = await consumerApi.reportDeviceFault(id, {
           issueType: issueType.value,
-          description: descParts.filter(Boolean).join('\n') || undefined
+          description: description.value.trim() || undefined,
+          contactPhone: phone || undefined
         });
         showSuccess(res.message || '已提交');
         setTimeout(() => uni.navigateBack(), 800);

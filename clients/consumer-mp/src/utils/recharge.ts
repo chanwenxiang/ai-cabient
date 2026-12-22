@@ -301,10 +301,29 @@ async function runAlipayMiniRecharge(
   }
   savePendingRechargeOrder(prepay.orderId);
   const outcome = await invokeAlipayTradePay(tradeNo);
-  if (outcome === 'cancelled' || outcome === 'failed') {
-    // 用户取消/明确失败：这一笔不会自动到账，先清 pending（保留会让每次进页白等一轮轮询）
+  if (outcome === 'cancelled') {
+    // 用户取消：这一笔不会自动到账，清 pending 避免每次进页白等一轮轮询
     forgetPendingRecharge(prepay.orderId);
-    throw new Error(outcome === 'cancelled' ? '已取消支付' : '支付未完成');
+    throw new Error('已取消支付');
+  }
+  if (outcome === 'failed') {
+    // F-08：tradePay 的 fail 回调/未知码可能是收银台已扣款但客户端异常。
+    // 先查一次订单状态再决定，不能一律判未支付并清 pending（会诱导用户重复支付）。
+    try {
+      const latest = await consumerApi.getRechargeOrder(prepay.orderId);
+      if (latest?.status === 'PAID') {
+        forgetPendingRecharge(prepay.orderId);
+        return { orderId: prepay.orderId, mode: 'live', settled: true };
+      }
+      if (latest?.status === 'CANCELLED' || latest?.status === 'REFUNDED') {
+        forgetPendingRecharge(prepay.orderId);
+        throw new Error('充值订单已取消或关闭');
+      }
+    } catch (e) {
+      // 查单本身失败也属于结果未知：保留 pending，交给进页恢复兜底
+      if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
+    }
+    throw new Error('支付结果确认中，请稍后在「我的」页刷新余额');
   }
   // 🔴 2026-12-10 P2：paid 与 pending（8000/6002）都走轮询兜底；pending 时轮询超时
   // 会抛错且 **不清 pending**，下次进页由 resumePendingRechargeIfAny 接着确认。

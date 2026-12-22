@@ -676,12 +676,16 @@ public class WarehouseMonthlyCloseService {
                 ? skuId : sku.getSkuName();
     }
 
-    /** 单价快照 = 目录采购成本（未配置 → null，行级留空）。 */
+    /** 单价快照 = 每支成本（目录每件价 ÷ 件装数；未配置 → null，行级留空）。 */
     private static Long unitPriceCents(SkuCatalog sku) {
-        if (sku == null || sku.getPurchaseCostCents() == null || sku.getPurchaseCostCents() <= 0) {
+        if (sku == null) {
             return null;
         }
-        return sku.getPurchaseCostCents().longValue();
+        Integer perPiece = sku.unitCostPerPieceCents();
+        if (perPiece == null || perPiece <= 0) {
+            return null;
+        }
+        return perPiece.longValue();
     }
 
     /** 分仓主责人姓名；未绑定或查不到时 null（前端留空，不显示「未知」）。 */

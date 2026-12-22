@@ -37,11 +37,11 @@
           <!-- 直接输入（用户 2026-12-15：步进器一个个加太麻烦）；上限仍由 adjustQty 的 room 封顶 -->
           <view class="qty-stepper">
             <input
-              :key="`${skuKey(line)}-${line.quantity}`"
+              :key="`${skuKey(line)}-${qtyInputValue(line)}-${inputNonces[skuKey(line)] || 0}`"
               class="qty-input"
               type="number"
-              :value="String(line.quantity)"
-              :aria-label="`${displayName(line)} 数量`"
+              :value="qtyInputValue(line)"
+              :aria-label="`${displayName(line)} ${qtyInputUnitLabel(line)}`"
               @blur="emitQtyInput(line, $event)"
               @confirm="emitQtyInput(line, $event)"
             />
@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, reactive } from 'vue';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { isPullOffType as lineIsPullOff } from '@/composables/useReplenishmentDisplay';
 
@@ -104,16 +104,30 @@ const props = defineProps<{
   inventoryCaps?: Record<string, { quantity: number; capacity: number }>;
 }>();
 
+/** R-13：AFTER_QTY 模式下输入框语义=补后总数（提交前换算为本次补充量）。 */
+function afterModeCap(line: Line): { quantity: number; capacity: number } | null {
+  if (props.inputMode !== 'AFTER_QTY' || props.pullOff) return null;
+  if (callFn(props.isPullOffType, false, line.lineType)) return null;
+  const cap = props.inventoryCaps?.[String(line.skuId || '')];
+  return cap || null;
+}
+
+function qtyInputValue(line: Line): string {
+  const cap = afterModeCap(line);
+  return cap ? String(cap.quantity + (Number(line.quantity) || 0)) : String(line.quantity);
+}
+
+function qtyInputUnitLabel(line: Line): string {
+  return afterModeCap(line) ? '补后数量' : '数量';
+}
+
 /**
- * 补后数量提示（运营台把补货输入方式配成 AFTER_QTY 时才显示）：
- * 输入框里仍是「本次补充数量」（提交口径不变），补后合计只作核对提示。
+ * 补后数量模式下额外提示本次实际补充量（输入框里已是补后总数）。
  */
 function afterQtyText(line: Line): string {
-  if (props.inputMode !== 'AFTER_QTY' || props.pullOff) return '';
-  if (callFn(props.isPullOffType, false, line.lineType)) return '';
-  const cap = props.inventoryCaps?.[String(line.skuId || '')];
+  const cap = afterModeCap(line);
   if (!cap) return '';
-  return `补后 ${cap.quantity + (Number(line.quantity) || 0)}`;
+  return `本次补充 ${Number(line.quantity) || 0}`;
 }
 
 const emit = defineEmits<{
@@ -122,10 +136,41 @@ const emit = defineEmits<{
   'scan-product': [line: Line];
 }>();
 
-/** 输入框失焦/回车：取整数交给页面钳制（I1）。空值/非法值回落到当前数量，不写入 0。 */
+/**
+ * 输入框失焦/回车：只接受正整数（I1 + R-01）。
+ * 空串/负数/非数字整拍丢弃并重置输入框显示，绝不让 Number('')=0 把该行改成 0
+ * （0 行会在提交时被过滤、后端删后重建 ⇒ 实物已上柜而账面丢行）。
+ */
 function emitQtyInput(line: Line, e: any) {
-  const raw = Number(e?.detail?.value);
-  emit('set-qty', line, Number.isFinite(raw) ? raw : Number(line.quantity) || 0);
+  const text = String(e?.detail?.value ?? '').trim();
+  if (!/^\d+$/.test(text)) {
+    // 空串/负数/非数字：不落值并强制恢复原数量；显式输入 0 仍按既有「取消该行」语义放行。
+    resetQtyInput(line);
+    return;
+  }
+  let value = Number(text);
+  if (!Number.isSafeInteger(value)) {
+    resetQtyInput(line);
+    return;
+  }
+  // R-13：AFTER_QTY 输入的是补后总数，换算成本次补充量再交给页面封顶。
+  const cap = afterModeCap(line);
+  if (cap) {
+    const onShelf = Number(cap.quantity) || 0;
+    if (value < onShelf) {
+      resetQtyInput(line);
+      return;
+    }
+    value -= onShelf;
+  }
+  emit('set-qty', line, value);
+}
+
+/** 输入框被清空/填了非法值时强制按当前合法数量重渲染（key 含 nonce）。 */
+const inputNonces = reactive<Record<string, number>>({});
+function resetQtyInput(line: Line) {
+  const key = skuKey(line);
+  inputNonces[key] = (inputNonces[key] || 0) + 1;
 }
 
 const loadingText = computed(() => loadingLabel('明细'));

@@ -212,6 +212,19 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
                         "CHARGE", "ADJUST_CHARGE", "REFUND", "PREAUTH_CAPTURE"));
     }
 
+    /** C-03：订单列表整页批量取已完成流水（过滤口径与单笔方法逐字一致，避免 N+1）。 */
+    default java.util.List<PaymentOperation> findCompletedPaymentOpsByOrderIds(
+            java.util.Collection<String> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return java.util.List.of();
+        }
+        return selectList(Wrappers.<PaymentOperation>lambdaQuery()
+                .in(PaymentOperation::getOrderId, orderIds)
+                .eq(PaymentOperation::getStatus, "COMPLETED")
+                .in(PaymentOperation::getOperationType,
+                        "CHARGE", "ADJUST_CHARGE", "REFUND", "PREAUTH_CAPTURE"));
+    }
+
     /** 已完成 CHARGE/ADJUST_CHARGE/PREAUTH_CAPTURE 减 REFUND 的净入账（分）。 */
     default int netCompletedCents(String orderId) {
         int net = 0;

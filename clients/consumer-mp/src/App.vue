@@ -4,6 +4,7 @@ import { ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
 import { loadRuntimeDict } from '@/utils/dict-runtime';
 // 全局兜底（三端统一 shared-uni 模块）：JS 异常落 console、坏码/失效链接回首页、新版本更新提示
 // 🔴 shared-uni 无 @dcloudio/uni-app 依赖，钩子在此导入后注入（见 app-guards.ts 注释）
+import { installAlipayPrivacyListener } from '@aicabinet/shared-uni/privacy-consent';
 import { installAppGuards } from '@aicabinet/shared-uni/app-guards';
 import { installUpdatePrompt } from '@aicabinet/shared-uni/update-prompt';
 import { onError, onPageNotFound, onUnhandledRejection } from '@dcloudio/uni-app';
@@ -17,6 +18,7 @@ installAppGuards(
 installUpdatePrompt();
 
 onLaunch(async () => {
+  installAlipayPrivacyListener();
   await ensureConsumerAuth();
   if (isConsumerLoggedIn()) {
     await loadRuntimeDict();

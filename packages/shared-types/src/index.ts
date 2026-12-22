@@ -806,6 +806,8 @@ export interface MerchantDailySettlement {
   settledCents: number;
   pendingCents: number;
   failedCount: number;
+  voidedCents: number;
+  failedCents: number;
 }
 
 /** 商户账单按日明细（图4 对照，2026-10-15；日粒度无流量费出账） */
@@ -852,6 +854,8 @@ export interface MerchantSettlementBatch {
   pendingCents: number;
   failedCount: number;
   batchStatus: string;
+  voidedCents: number;
+  failedCents: number;
 }
 
 /** 商户月度结算单（V330，CB-020）：merchant×账期月唯一快照，后端幂等重建 */
@@ -1082,6 +1086,8 @@ export interface OrderRefundResultDto {
 export interface DeviceFaultReportRequest {
   issueType: string;
   description?: string;
+  /** C-12：结构化联系电话（与 description 分离，便于脱敏与查询）。 */
+  contactPhone?: string;
 }
 
 export interface SubmitFeedbackRequest {

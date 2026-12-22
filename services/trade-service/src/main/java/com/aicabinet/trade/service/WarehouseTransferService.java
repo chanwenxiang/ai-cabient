@@ -272,6 +272,7 @@ public class WarehouseTransferService {
      */
     private void recordTransferLoss(WarehouseTransferOrder order, WarehouseTransferLine line,
                                     TransferLossValidator.Result res, Long operatorId) {
+        // CONCURRENCY: 由调拨单确认事务持有 FOR UPDATE 行锁串行推进，本方法只写本次已校验损耗的报损台账与对冲流水。
         String wh = order.getToWarehouseId();
         String refId = String.valueOf(order.getTransferId());
         // 符号口径（与 WarehouseTransferLossLedgerTest 对齐）：ARRIVAL=「发运应收」正数对冲，
@@ -281,8 +282,9 @@ public class WarehouseTransferService {
         saveLossMovement(wh, line, res.loss(), "TRANSFER_LOSS_ARRIVAL", refId, operatorId);
 
         int loss = res.loss();
+        // M-1：调拨损耗量按支计，目录采购成本为每件价 ⇒ 折每支后再乘
         Integer unitCost = skuCatalogMapper.findById(line.getSkuId())
-                .map(SkuCatalog::getPurchaseCostCents)
+                .map(SkuCatalog::unitCostPerPieceCents)
                 .orElse(null);
         String reason = writeOffReasonFor(res.lossReason());
         InventoryWriteOff entry = new InventoryWriteOff();

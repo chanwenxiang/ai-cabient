@@ -128,11 +128,14 @@ public class DeviceFaultReportService {
 
         row.setDescription(trimDesc(request.description()));
 
+        String contactPhone = request.contactPhone() == null ? null : request.contactPhone().trim();
+        row.setContactPhone(contactPhone == null || contactPhone.isEmpty() ? null : contactPhone);
+
         repository.save(row);
 
         opsExceptionService.report(
 
-                "DEVICE_FAULT", "HIGH", new OpsExceptionService.ExceptionReport.ExceptionRefs(id, null, null, userId), "消费者设备报修", formatFaultDetail(row.getIssueType(), row.getDescription())
+                "DEVICE_FAULT", "HIGH", new OpsExceptionService.ExceptionReport.ExceptionRefs(id, null, null, userId), "消费者设备报修", formatFaultDetail(row.getIssueType(), row.getDescription(), row.getContactPhone())
 
         );
 
@@ -284,13 +287,19 @@ public class DeviceFaultReportService {
 
 
 
-    private String formatFaultDetail(String issueType, String description) {
+    private String formatFaultDetail(String issueType, String description, String contactPhone) {
 
         String detail = "问题类型=" + issueTypeLabel(issueType);
 
         if (description != null && !description.isBlank()) {
 
             detail += "；补充说明=" + description.trim();
+
+        }
+
+        if (contactPhone != null && !contactPhone.isBlank()) {
+
+            detail += "；联系电话=" + contactPhone.trim();
 
         }
 

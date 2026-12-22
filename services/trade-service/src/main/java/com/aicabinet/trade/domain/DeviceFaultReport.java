@@ -23,6 +23,9 @@ public class DeviceFaultReport {
 
     private String description;
 
+    /** C-12：结构化联系电话（与 description 分离，便于脱敏与查询）。 */
+    private String contactPhone;
+
     private Instant createdAt;
 
 }

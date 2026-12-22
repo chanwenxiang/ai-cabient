@@ -670,7 +670,8 @@ function chipClass(status?: string) {
 }
 
 function goShop() {
-  uni.removeStorageSync('active_session_id');
+  // C-08：禁止页内自管 Storage key（active_session_id 单源在 utils/landing-session）；
+  // 切换 tab 不影响 index 页恢复逻辑，这里不再直接删本地会话指针。
   uni.switchTab({ url: '/pages/index/index' });
 }
 

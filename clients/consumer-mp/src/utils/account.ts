@@ -181,7 +181,8 @@ export function payReadyHint(
   if (channel === 'ALIPAY') {
     if (acc.alipayAgreementEnabled) return '已开通支付宝免密，购物后自动扣款';
     if (availableCents(acc) >= preauthCents) return `可用余额可预授权开门（约 ¥${needYuan}）`;
-    return `请开通支付宝免密代扣（推荐），或充值可用余额至 ¥${needYuan} 以上`;
+    // 支付宝端暂无自助开通/充值入口（芝麻先享未上线、在线充值未开通），不能把不可用能力写成「推荐」。
+    return `可用余额不足预授权 ¥${needYuan}，请联系现场运营协助开门`;
   }
   if (acc.passwordFreeReady) return '已开通免密支付';
   if (availableCents(acc) >= preauthCents) return `可用余额可预授权开门（约 ¥${needYuan}）`;

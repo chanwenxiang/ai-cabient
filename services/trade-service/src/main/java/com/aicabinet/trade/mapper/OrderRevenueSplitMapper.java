@@ -242,7 +242,8 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
             @org.springframework.data.repository.query.Param("to") Instant to);
 
     default List<Object[]> aggregateDailyByMerchants(Collection<String> merchantIds, Instant from, Instant to) {
-        return ColumnMapRows.toObjectRows(selectAggregateDailyByMerchants(merchantIds, from, to), 8);
+        // c0~c9：日期/笔数/gross/platform/merchant/settled/pending/failedCount/voidedCents/failedCents
+        return ColumnMapRows.toObjectRows(selectAggregateDailyByMerchants(merchantIds, from, to), 10);
     }
 
     java.util.List<java.util.LinkedHashMap<String, Object>> selectAggregateBatchByMerchants(
@@ -251,7 +252,8 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
             @org.springframework.data.repository.query.Param("to") Instant to);
 
     default List<Object[]> aggregateBatchByMerchants(Collection<String> merchantIds, Instant from, Instant to) {
-        return ColumnMapRows.toObjectRows(selectAggregateBatchByMerchants(merchantIds, from, to), 11);
+        // c0~c13：批次/商户/日期/条数/gross/platform/merchant/settled/pending/failedCount/voidedCount/voidedCents/failedCents
+        return ColumnMapRows.toObjectRows(selectAggregateBatchByMerchants(merchantIds, from, to), 14);
     }
 
 }

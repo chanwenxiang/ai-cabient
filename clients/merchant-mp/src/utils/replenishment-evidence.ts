@@ -11,6 +11,8 @@ export type ReplenishmentEvidenceRef = {
 export type MappedReplenishmentEvidence = {
   localPath: string;
   fileId?: number;
+  /** R-11：有 fileId 但鉴权下载失败（不回退鉴权相对路径），由 UI 显示重试占位。 */
+  loadFailed?: boolean;
 };
 
 /** 下载失败或无 fileId 时回退远端 url（可空串）。 */
@@ -42,7 +44,8 @@ export async function mapReplenishmentEvidenceItems(
         const localPath = await download(fileId);
         return evidenceLocalFallback(f, localPath);
       } catch {
-        return evidenceLocalFallback(f);
+        // R-11：鉴权相对路径不能直接给 <image>；返回空路径交给 UI 显示「加载失败」并允许重试。
+        return { localPath: '', fileId, loadFailed: true };
       }
     })
   );

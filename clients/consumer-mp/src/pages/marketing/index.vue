@@ -132,6 +132,7 @@ import {
   type MarketingCampaignDto
 } from '@/utils/consumer-api';
 import { menuIcon } from '@/utils/menu-icon';
+import { formatDateShort, shanghaiDateKey } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@/utils/product-thumb';
 import { isSafeCampaignPath, openCampaignPath } from '@/utils/campaign-path';
 
@@ -147,6 +148,8 @@ const SHARE_PATH = '/pages/marketing/index';
 
 const banners = ref<MarketingBannerDto[]>([]);
 
+// F-12：支付宝小程序不支持微信分享生命周期，按平台裁剪，避免微信分享卡逻辑进支付宝包。
+// #ifndef MP-ALIPAY
 /** 分享卡带图：优先取广告横幅图，兜底品牌静态分享图（官方卡片规范 5:4） */
 onShareAppMessage(() => ({
   title: SHARE_TITLE,
@@ -156,6 +159,7 @@ onShareAppMessage(() => ({
 }));
 // 朋友圈分享只认 query（不认 path）；邀请归因已下线，这里不再拼参数
 onShareTimeline(() => ({ title: SHARE_TITLE }));
+// #endif
 
 // 开启右上角「发送给朋友/分享到朋友圈」原生入口（与首页同口径；失败静默）
 onLoad(() => {
@@ -318,8 +322,9 @@ function goShop() {
 }
 
 function formatRange(start?: string, end?: string) {
-  const s = start ? String(start).substring(5, 10).replace('-', '/') : '';
-  const e = end ? String(end).substring(5, 10).replace('-', '/') : '';
+  // F-11：后端是 Instant（带 Z 的 UTC），不能按字符串截取日期段；统一走东八区墙钟。
+  const s = start ? formatDateShort(start, '') : '';
+  const e = end ? formatDateShort(end, '') : '';
   if (!s && !e) return '长期有效';
   return `${s} - ${e}`;
 }
@@ -331,8 +336,8 @@ function remainText(end?: string) {
   const diff = t - Date.now();
   // 已过 endTime（含客户端时钟小幅偏差）显示「已结束」，不能落进「即将结束」分支（审计 L7）
   if (diff <= 0) return '已结束';
+  if (shanghaiDateKey(end) === shanghaiDateKey(new Date())) return '今日截止';
   const days = Math.ceil(diff / (24 * 60 * 60 * 1000));
-  if (days <= 1) return '今日截止';
   if (days <= 7) return `剩 ${days} 天`;
   return '';
 }

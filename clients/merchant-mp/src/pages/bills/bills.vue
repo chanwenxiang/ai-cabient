@@ -67,11 +67,11 @@
           </view>
         </view>
         <view class="bill-note">
-          <text
-            >利润额 = 销售额 − 退款 − 商品成本 − 流量费{{
-              bill.dataFeeBasis === 'MERCHANT' ? '（流量费为商户级，不按柜机分摊）' : ''
-            }}</text
+          <text v-if="bill.dataFeeBasis === 'MERCHANT'"
+            >利润额（未扣商户级流量费）= 销售额 − 退款 −
+            商品成本（流量费为商户级，不按柜机分摊）</text
           >
+          <text v-else>利润额 = 销售额 − 退款 − 商品成本 − 流量费</text>
           <!-- 2026-12-09：与「经营分析」口径区分——两页都显示销售额/单数但算法不同，
                商户常问「为什么数字不一样」 -->
           <text class="bill-note-sub"

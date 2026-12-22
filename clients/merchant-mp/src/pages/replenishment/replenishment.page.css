@@ -578,3 +578,14 @@ button[disabled] {
   align-items: stretch;
   gap: 20rpx;
 }
+
+.task-more {
+  display: block;
+  width: 100%;
+  margin: var(--gap-lg) 0 var(--gap-xs);
+  text-align: center;
+  font-size: var(--font-size-caption);
+  color: var(--brand);
+  min-height: 88rpx;
+  line-height: 88rpx;
+}

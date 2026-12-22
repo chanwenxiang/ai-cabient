@@ -70,9 +70,9 @@ public class AuthController {
                                      @RequestParam(value = "captchaCode", required = false) String captchaCode) {
         boolean hasCaptcha = (captchaId != null && !captchaId.isBlank())
                 || (captchaCode != null && !captchaCode.isBlank());
-        if (captchaService.isCaptchaEnabled() && !hasCaptcha) {
+        if (!hasCaptcha) {
             // 忘记密码（运营/商户号）只用短信验证码，不再要求图形验证码；
-            // 消费者短信登录仍带图形码校验（无图形码时只允许 OPERATOR 账号）。
+            // 无图形码请求统一走运营重置发码（对未注册/非运营号静默成功，防手机号枚举）。
             authService.sendOperatorResetSmsCode(phoneNumber);
             return ApiResponse.ok(null);
         }

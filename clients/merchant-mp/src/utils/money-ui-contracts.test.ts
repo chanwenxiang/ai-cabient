@@ -158,6 +158,24 @@ describe('money-ui-contracts · 争议结案', () => {
     expect(body?.noVideoAck).toBeUndefined();
   });
 
+  it('M-3：按确认清单结案必须带 items（过滤空/0 数量行）', () => {
+    const body = buildMerchantDisputeResolveBody({
+      resolutionType: 'CONFIRM',
+      videoReviewRequired: true,
+      acknowledged: true,
+      items: [
+        { skuId: 'SKU-1', quantity: 2 },
+        { skuId: ' ', quantity: 1 },
+        { skuId: 'SKU-2', quantity: 0 }
+      ]
+    });
+    expect(body).toEqual({
+      resolutionType: 'CONFIRM',
+      videoReviewed: true,
+      items: [{ skuId: 'SKU-1', quantity: 2 }]
+    });
+  });
+
   it('MA-513：未勾选 / 判据未知 ⇒ 不可提交（fail-closed，反假绿）', () => {
     // 旧实现只发 resolutionType，测试还把它断言成正确——正是这条假绿让 100% 400 的缺陷溜过去
     expect(buildMerchantDisputeResolveBody({ resolutionType: 'KEEP' })).toBeNull();

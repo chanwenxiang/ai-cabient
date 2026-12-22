@@ -20,9 +20,48 @@ export function hasPrivacyConsent(): boolean {
   }
 }
 
+let pendingAlipayEvent: AlipayPrivacyEvent | null = null;
+let alipayListenerInstalled = false;
+let acceptingPrivacy = false;
+
+function resolvePendingAlipayAgree() {
+  const event = pendingAlipayEvent;
+  pendingAlipayEvent = null;
+  try {
+    event?.resolve({ event: 'agree', buttonId: 'privacy-accept' });
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * F-14：App 启动即常驻注册支付宝隐私授权监听，不再只在用户点「同意并继续」瞬间注册。
+ * 未同意时不替用户 resolve，只把事件挂起，由隐私弹窗按钮触发 acceptPrivacyConsent 后统一同意。
+ */
+export function installAlipayPrivacyListener(): boolean {
+  const alipay = alipayPrivacyApi();
+  if (alipayListenerInstalled || typeof alipay?.onNeedPrivacyAuthorization !== 'function') {
+    return alipayListenerInstalled;
+  }
+  try {
+    alipay.onNeedPrivacyAuthorization((event) => {
+      if (hasPrivacyConsent() || acceptingPrivacy) {
+        event.resolve({ event: 'agree', buttonId: 'privacy-accept' });
+        return;
+      }
+      pendingAlipayEvent = event;
+    });
+    alipayListenerInstalled = true;
+  } catch {
+    alipayListenerInstalled = false;
+  }
+  return alipayListenerInstalled;
+}
+
 export function acceptPrivacyConsent(): Promise<boolean> {
   const alipay = alipayPrivacyApi();
   if (isAlipayMpRuntime() && typeof alipay?.requirePrivacyAuthorize === 'function') {
+    const globalListenerReady = installAlipayPrivacyListener();
     return new Promise<boolean>((resolve) => {
       let settled = false;
       let subscription: { off?: () => void } | undefined;
@@ -31,16 +70,22 @@ export function acceptPrivacyConsent(): Promise<boolean> {
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
+        acceptingPrivacy = false;
+        if (ok) resolvePendingAlipayAgree();
         try {
           if (subscription?.off) subscription.off();
-          else alipay.offNeedPrivacyAuthorization?.(listener);
+          else if (!globalListenerReady) alipay.offNeedPrivacyAuthorization?.(listener);
         } catch {
           /* ignore cleanup failure */
         }
         resolve(ok);
       };
       try {
-        subscription = alipay.onNeedPrivacyAuthorization?.(listener);
+        if (!globalListenerReady) {
+          subscription = alipay.onNeedPrivacyAuthorization?.(listener);
+        } else {
+          acceptingPrivacy = true;
+        }
         alipay.requirePrivacyAuthorize?.({
           success: () => finish(true),
           fail: () => finish(false)

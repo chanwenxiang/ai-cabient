@@ -8,6 +8,7 @@ import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockProgress;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
+import com.aicabinet.trade.mapper.JiangyiMultiShelfJobMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,7 +22,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -57,6 +62,7 @@ class JiangyiMultiShelfServiceTest {
     @Mock private MerchantScopeService merchantScopeService;
     @Mock private AdminAuditService auditService;
     @Mock private OpsExceptionService opsExceptionService;
+    @Mock private JiangyiMultiShelfJobMapper jobMapper;
 
     private JiangyiMultiShelfService service() {
         return service(Runnable::run);
@@ -327,5 +333,99 @@ class JiangyiMultiShelfServiceTest {
         ResponseStatusException missing = assertThrows(ResponseStatusException.class,
                 () -> svc.getShelfJob(8L, SKU, "not-exist"));
         assertEquals(404, missing.getStatusCode().value());
+    }
+
+    /** B-1：任务快照落库（首次 insert 为 RUNNING，推进/完成 updateById），跨实例/重启可查。 */
+    @Test
+    void startShelfBatch_persistsJobSnapshotToMapper() {
+        when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
+        when(deviceInfoMapper.findByDeviceIdIn(any())).thenReturn(List.of(info("D-A", "一号柜")));
+        when(restockService.preview("D-A")).thenReturn(previewWithTarget());
+        when(restockService.submit(eq(8L), eq("D-A"), any())).thenReturn(
+                new JiangyiRestockService.SubmitResult("H-A", progress(true, "APPLIED"), List.of()));
+        JiangyiMultiShelfService svc = new JiangyiMultiShelfService(restockService, inventoryMapper,
+                jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper, merchantScopeService,
+                auditService, opsExceptionService, Runnable::run, null,
+                JiangyiMultiShelfService.DEVICE_CALL_TIMEOUT_MS, jobMapper);
+
+        JiangyiMultiShelfService.BatchShelfJob job =
+                svc.startShelfBatch(8L, SKU, List.of("D-A"), 1, true);
+
+        ArgumentCaptor<com.aicabinet.trade.domain.JiangyiMultiShelfJob> inserted =
+                ArgumentCaptor.forClass(com.aicabinet.trade.domain.JiangyiMultiShelfJob.class);
+        verify(jobMapper).insert(inserted.capture());
+        assertEquals(job.jobId(), inserted.getValue().getJobId());
+        assertEquals(JiangyiMultiShelfService.JOB_RUNNING, inserted.getValue().getStatus());
+        ArgumentCaptor<com.aicabinet.trade.domain.JiangyiMultiShelfJob> updated =
+                ArgumentCaptor.forClass(com.aicabinet.trade.domain.JiangyiMultiShelfJob.class);
+        verify(jobMapper, org.mockito.Mockito.atLeastOnce()).updateSnapshot(updated.capture());
+        assertEquals(JiangyiMultiShelfService.JOB_COMPLETED,
+                updated.getAllValues().get(updated.getAllValues().size() - 1).getStatus());
+    }
+
+    /** B-3：RUNNING 超过阈值（实例重启/失联）⇒ 轮询即标记中断失败并提示到柜机核实，不再永久卡 RUNNING。 */
+    @Test
+    void getShelfJob_staleRunningRowIsInterruptedFailClosed() {
+        com.aicabinet.trade.domain.JiangyiMultiShelfJob row =
+                new com.aicabinet.trade.domain.JiangyiMultiShelfJob();
+        row.setJobId("JOB-STALE");
+        row.setOperatorId(8L);
+        row.setSkuId(SKU);
+        row.setSkuName("矿富泉泡茶水 1.5L");
+        row.setFloorNum(1);
+        row.setRequestedDevices(1);
+        row.setStatus(JiangyiMultiShelfService.JOB_RUNNING);
+        row.setDevicesJson("[{\"deviceId\":\"D-A\",\"deviceName\":\"一号柜\",\"status\":\"PENDING\","
+                + "\"historyNo\":null,\"progress\":null,\"message\":\"等待提交\"}]");
+        row.setCreatedAtMs(System.currentTimeMillis()
+                - JiangyiMultiShelfService.RUNNING_STALE_MILLIS - 1000);
+        when(jobMapper.selectById("JOB-STALE")).thenReturn(row);
+        JiangyiMultiShelfService svc = new JiangyiMultiShelfService(restockService, inventoryMapper,
+                jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper, merchantScopeService,
+                auditService, opsExceptionService, Runnable::run, null,
+                JiangyiMultiShelfService.DEVICE_CALL_TIMEOUT_MS, jobMapper);
+
+        JiangyiMultiShelfService.BatchShelfJob job = svc.getShelfJob(8L, SKU, "JOB-STALE");
+
+        assertEquals(JiangyiMultiShelfService.JOB_COMPLETED, job.status());
+        assertEquals(JiangyiMultiShelfService.STATUS_FAILED, job.devices().get(0).status());
+        assertTrue(job.devices().get(0).message().contains("核实"));
+        verify(jobMapper).updateSnapshot(row);
+    }
+
+    /** B-2：单柜厂商接口 hang 只让该柜超时失败，后续柜继续成功（不阻塞整批）。 */
+    @Test
+    void startShelfBatch_deviceTimeoutDoesNotBlockOtherDevices() {
+        when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
+        when(deviceInfoMapper.findByDeviceIdIn(any())).thenReturn(List.of(
+                info("D-A", "一号柜"), info("D-B", "二号柜")));
+        CountDownLatch hang = new CountDownLatch(1);
+        when(restockService.preview("D-A")).thenAnswer(inv -> {
+            hang.await();
+            return previewWithTarget();
+        });
+        when(restockService.preview("D-B")).thenReturn(previewWithTarget());
+        when(restockService.submit(eq(8L), eq("D-B"), any())).thenReturn(
+                new JiangyiRestockService.SubmitResult("H-B", progress(true, "APPLIED"), List.of()));
+        ExecutorService devicePool = Executors.newFixedThreadPool(2, r -> {
+            Thread t = new Thread(r);
+            t.setDaemon(true);
+            return t;
+        });
+        try {
+            JiangyiMultiShelfService svc = new JiangyiMultiShelfService(restockService, inventoryMapper,
+                    jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper, merchantScopeService,
+                    auditService, opsExceptionService, Runnable::run, devicePool, 80, jobMapper);
+
+            var job = svc.startShelfBatch(8L, SKU, List.of("D-A", "D-B"), 1, true);
+
+            assertEquals("FAILED", job.devices().get(0).status());
+            assertTrue(job.devices().get(0).message().contains("超时"));
+            assertEquals("SHELVED", job.devices().get(1).status());
+            assertEquals("H-B", job.devices().get(1).historyNo());
+        } finally {
+            hang.countDown();
+            devicePool.shutdownNow();
+        }
     }
 }

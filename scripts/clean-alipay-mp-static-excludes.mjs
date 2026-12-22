@@ -11,6 +11,8 @@
  * 幂等：目标不存在即跳过，不报错。
  *
  * 新增排除项前，必须先 grep 对应端产物代码确认该资源路径零引用（删了不 404）。
+ * 2026-12-22 审查 F-13 核查：menu/* 两端共用、bg-* / icon-cart / tab/* 首页与底栏共用，
+ * 仅 static/payscore 与 static/share-card.jpg 为微信专属引用。
  *
  * 用法：node scripts/clean-alipay-mp-static-excludes.mjs <distDir>
  *   distDir 形如 `dist/build/mp-alipay`（相对当前包目录）。
@@ -29,7 +31,8 @@ if (!distDir) {
 const root = resolve(process.cwd(), distDir);
 
 // 只列「支付宝端确定不引用」的微信专属资源。新增项需先验证产物代码零引用。
-const EXCLUDES = ['static/payscore'];
+// F-12/F-13：分享钩子已在支付宝端条件编译裁剪，share-card.jpg 在支付宝产物零引用。
+const EXCLUDES = ['static/payscore', 'static/share-card.jpg'];
 
 let removed = 0;
 for (const rel of EXCLUDES) {

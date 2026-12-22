@@ -26,11 +26,11 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJ
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:381
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:554
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:226
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:280
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:286
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:382
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:396
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:173
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:520
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:531
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSelfServiceGate.java:33
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantTeamAdminService.java:384
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java:1659
@@ -45,8 +45,8 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNo
 services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:106
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:317
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:945
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1844
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2129
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:1905
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2190
 services/trade-service/src/main/java/com/aicabinet/trade/service/RoutePlanningService.java:253
 services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java:283
 services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:120

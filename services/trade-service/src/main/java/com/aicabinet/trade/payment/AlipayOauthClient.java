@@ -1,5 +1,6 @@
 package com.aicabinet.trade.payment;
 
+import com.aicabinet.trade.config.AlipayMiniProperties;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
@@ -12,11 +13,14 @@ public class AlipayOauthClient {
 
     private final SecurityProperties securityProperties;
     private final AlipayOpenApiClient openApiClient;
+    private final AlipayMiniProperties miniProperties;
 
     public AlipayOauthClient(SecurityProperties securityProperties,
-                             AlipayOpenApiClient openApiClient) {
+                             AlipayOpenApiClient openApiClient,
+                             AlipayMiniProperties miniProperties) {
         this.securityProperties = securityProperties;
         this.openApiClient = openApiClient;
+        this.miniProperties = miniProperties;
     }
 
     public String resolveUserId(String authCode) {
@@ -32,7 +36,11 @@ public class AlipayOauthClient {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "支付宝未配置");
         }
         try {
-            JsonNode response = openApiClient.executeOauthToken(code);
+            // F-01：小程序 my.getAuthCode 的 code 由小程序应用签发，必须用小程序 app_id 换 token；
+            // 仅在未配置小程序应用时回退主应用（保持旧部署兼容）。
+            JsonNode response = miniProperties != null && miniProperties.isConfigured()
+                    ? openApiClient.executeOauthTokenForApp(miniProperties.appId().trim(), code)
+                    : openApiClient.executeOauthToken(code);
             String userId = response.path("user_id").asText(null);
             if (userId == null || userId.isBlank()) {
                 userId = response.path("open_id").asText(null);

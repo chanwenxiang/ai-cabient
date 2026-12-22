@@ -49,6 +49,21 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     return selectList(Wrappers.<ShoppingSession>lambdaQuery().eq(ShoppingSession::getDeviceId, deviceId).in(ShoppingSession::getState, states));
     }
 
+    /** R-07：该操作员近期是否在本柜发起过盘点开门（STOCKTAKE 会话未失败/未取消）。 */
+    default boolean existsRecentStocktakeSession(Long userId, String deviceId,
+                                                 java.time.Instant since) {
+        if (userId == null || deviceId == null || deviceId.isBlank() || since == null) {
+            return false;
+        }
+        return selectCount(Wrappers.<ShoppingSession>lambdaQuery()
+                .eq(ShoppingSession::getUserId, userId)
+                .eq(ShoppingSession::getDeviceId, deviceId)
+                .likeRight(ShoppingSession::getIdempotencyKey, "STOCKTAKE:")
+                .ge(ShoppingSession::getCreatedAt, since)
+                .notIn(ShoppingSession::getState,
+                        SessionState.FAILED, SessionState.CANCELLED)) > 0;
+    }
+
     /**
      * 批量版：附近柜列表一次问出「这 N 台里哪些正被占用」，替掉逐台 {@code findByDeviceIdAndStateIn}
      * （N 台 = N 条查询 ⇒ 一次请求 50 台时纯浪费）。判据与单台版逐字相同（同 in 同一批 ACTIVE 状态）。

@@ -72,6 +72,22 @@ public class SkuCatalog {
     /** 件装数（CB-061）：每件的支数，用于采购按件、库存/销售按支的换算；默认 1 表示无箱规。 */
     private int packQty = 1;
 
+    /**
+     * M-1（2026-12-22 口径拍板）：{@code purchaseCostCents} 的权威单位是**每件价**
+     * （与采购录入、供应商应付、采购页合计一致）。库存/销售/报损按「支」记账，
+     * 需要每支成本的一律调用本方法，禁止直接拿 purchaseCostCents 乘支数。
+     */
+    public Integer unitCostPerPieceCents() {
+        if (purchaseCostCents == null) {
+            return null;
+        }
+        int pack = packQty > 0 ? packQty : 1;
+        if (pack <= 1) {
+            return purchaseCostCents;
+        }
+        return (int) Math.round((double) purchaseCostCents / pack);
+    }
+
     @TableField(fill = FieldFill.INSERT)
     private Instant createdAt;
 

@@ -32,6 +32,9 @@ public class ReplenishmentTask {
 
     private Instant checkInAt;
 
+    /** R-04：商户在补货详情点「确认商品与数量」后落库的确认时刻；完成前必须非空。 */
+    private Instant linesConfirmedAt;
+
     private Double checkInLat;
 
     private Double checkInLng;

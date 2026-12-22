@@ -1,6 +1,6 @@
 <template>
   <view>
-    <view v-if="showDock" class="action-dock">
+    <view v-if="showDock && !completed" class="action-dock">
       <app-button
         class="dock-btn"
         v-if="!linesConfirmed"

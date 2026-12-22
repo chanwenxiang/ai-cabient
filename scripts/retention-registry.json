@@ -292,6 +292,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "jiangyi_multi_shelf_job",
+      "policy": "RETAIN",
+      "why": "运营异步任务状态实体（B-1 多柜同步；应用层 TTL 2h 回收过期任务，非资金凭证）"
+    },
+    {
       "table": "jiangyi_order_video",
       "policy": "RETAIN",
       "why": "业务/配置实体"

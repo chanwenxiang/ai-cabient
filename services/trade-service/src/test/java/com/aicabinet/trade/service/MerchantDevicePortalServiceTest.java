@@ -67,6 +67,32 @@ class MerchantDevicePortalServiceTest {
                 new DisplaySnapshotHelper(
                         org.mockito.Mockito.mock(com.aicabinet.trade.mapper.DeviceInfoMapper.class),
                         org.mockito.Mockito.mock(com.aicabinet.trade.mapper.MerchantMapper.class)));
+        // R-07：默认视为存在近期盘点开门会话；缺会话的负向用例单独覆写为 false
+        org.mockito.Mockito.lenient().when(sessionRepository.existsRecentStocktakeSession(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+    }
+
+    /** R-07：未在柜边做过盘点开门（无近期 STOCKTAKE 会话）⇒ 拒绝远程调账。 */
+    @Test
+    void submitDoorStocktake_withoutRecentStocktakeSession_rejectsBeforeAnyAdjust() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        when(sessionRepository.existsRecentStocktakeSession(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.submitDoorStocktake(1L, "EG-DOOR",
+                        new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-1", 0)), null, null, null)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("盘点开门"));
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
+                .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

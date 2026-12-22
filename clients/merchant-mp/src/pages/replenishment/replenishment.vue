@@ -219,6 +219,10 @@
         </view>
       </view>
 
+      <text v-if="hasMoreTasks" role="button" class="task-more" @click="loadMoreTasks">{{
+        loadingMoreTasks ? '加载中…' : `加载更多历史任务（已显示 ${tasks.length}）`
+      }}</text>
+
       <ReplenishDetailSheet
         :visible="detailVisible"
         :body-scroll="false"
@@ -360,8 +364,8 @@
               :variant="doorOpened ? 'ghost' : 'primary'"
               data-testid="replenish-open-door"
               :disabled="submitting"
-              :label="doorOpened ? '再次开门' : detailIsPullOff ? '下架开门' : '补货开门'"
-              @click="openDoor"
+              :label="doorOpened ? '同步门状态' : detailIsPullOff ? '下架开门' : '补货开门'"
+              @click="onDoorButtonClick"
             />
             <app-button
               v-if="
@@ -393,6 +397,7 @@
             :require-evidence="requireReplenishmentEvidence"
             @preview="previewEvidence"
             @add="addEvidence"
+            @retry="retryEvidence"
           />
 
           <ReplenishVideoSection v-if="showCheckSections" @open="openTaskVideos" />
@@ -420,7 +425,13 @@
         </scroll-view>
 
         <ReplenishActionDock
-          :show-dock="canRequest && showCheckSections && !!selected?.checkInAt"
+          :show-dock="
+            canRequest &&
+            showCheckSections &&
+            !!selected?.checkInAt &&
+            selected?.status !== 'COMPLETED' &&
+            selected?.status !== 'CANCELLED'
+          "
           :completed="selected?.status === 'COMPLETED'"
           :lines-confirmed="linesConfirmed"
           :has-lines="!!lines.length"
@@ -480,6 +491,7 @@ import { useReplenishmentShell } from '@/composables/useReplenishmentShell';
 import { getPreferredDeviceId } from '@/utils/preferred-device';
 import { getSkipCheckInLocation, setSkipCheckInLocation } from '@/utils/checkin-location-pref';
 import { showDevTools } from '@/utils/runtime-flags';
+import { showSuccess } from '@/utils/notify';
 import { doorHeadroomForSku } from '@/utils/replenishment-headroom';
 import type { OpenApiReplenishmentHeadroomDto } from '@aicabinet/shared-types';
 
@@ -508,6 +520,9 @@ type Line = import('@aicabinet/shared-types').OpenApiReplenishmentTaskLineDto;
 const preferredId = ref(getPreferredDeviceId());
 const {
   loading,
+  loadingMoreTasks,
+  hasMoreTasks,
+  loadMoreTasks,
   allTasks,
   evidenceCountMap,
   lineSummaryMap,
@@ -614,6 +629,7 @@ const {
   handleDeepLinkAfterLoad,
   openTask,
   addEvidence,
+  retryEvidence,
   previewEvidence,
   closeDetail
 } = useReplenishmentDetail({
@@ -759,6 +775,17 @@ const { checkIn, openDoor, adjustQty, setLineQty, confirmLines, completeTask, ca
     headroomBySku,
     formatLineSummary
   });
+
+/** R-08：门已开时按钮降级为「同步门状态」，不再重复下发开门指令导致必然 409。 */
+async function onDoorButtonClick() {
+  const taskId = selected.value?.taskId;
+  if (doorOpened.value && typeof taskId === 'number') {
+    await syncDoorStateFromServer(taskId);
+    showSuccess(doorOpened.value ? '门仍处于开启状态' : '门已关闭');
+    return;
+  }
+  await openDoor();
+}
 
 /**
  * 存量任务行超过可补量时按上限收敛（2026-10-28 用户实测，D28-A5 改用后端下发口径）：

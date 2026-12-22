@@ -128,7 +128,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { formatSkuNameWithSpec } from '@aicabinet/shared-uni/format';
@@ -215,7 +215,9 @@ onPullDownRefresh(() => {
   void bootstrap().finally(() => uni.stopPullDownRefresh());
 });
 
+let draftWatchSuppressed = false;
 watch(selectedDeviceId, (id, prev) => {
+  if (draftWatchSuppressed) return;
   if (id && id !== prev) void loadDraft();
 });
 
@@ -246,7 +248,11 @@ async function bootstrap(preferDeviceId?: string) {
     // MA-552：列表失败保留旧 devices——清空会让 loadDraft 落到「该柜机暂无在架商品」假空态并丢草稿
   }
   const prefer = preferDeviceId || keepDeviceId || preferredId.value;
+  // R-17：赋值 deviceIndex 会触发 watch 里的 loadDraft，这里抑制 watch 后统一只加载一次。
+  draftWatchSuppressed = true;
   deviceIndex.value = pickDefaultDeviceIndex(devices.value, prefer);
+  await nextTick();
+  draftWatchSuppressed = false;
   await loadDraft();
 }
 

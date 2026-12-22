@@ -76,6 +76,23 @@ public class OpsService {
      */
     public SessionDto openDoorForRestockAsUser(Long userId, String deviceId, Long taskId) {
         return runWithReplenishmentLock(taskId, () -> {
+            // R-08：同一补货任务已有进行中的开门会话时直接复用（幂等开门），
+            // 避免门仍开着/超时重试时必然 409，或重复下发开门指令。
+            // 仅任务仍可履约时复用；已完成/已取消任务走原校验返回终态错误。
+            ReplenishmentTask task = taskRepository.findById(taskId).orElse(null);
+            boolean taskReusable = task != null
+                    && !"COMPLETED".equals(task.getStatus())
+                    && !"CANCELLED".equals(task.getStatus());
+            if (taskReusable) {
+                for (ShoppingSession active : sessionRepository.findByReplenishmentTaskIdAndStateIn(taskId,
+                        List.of(com.aicabinet.common.enums.SessionState.OPENING,
+                                com.aicabinet.common.enums.SessionState.SHOPPING))) {
+                    if (active.getUserId() != null && active.getUserId().equals(userId)
+                            && active.getDeviceId() != null && active.getDeviceId().equals(deviceId)) {
+                        return sessionService.getSession(userId, active.getSessionId());
+                    }
+                }
+            }
             apiRateLimitService.assertOpenDoorAllowed(userId, deviceId);
             SessionDto dto = self.persistRestockOpeningSession(userId, deviceId, taskId);
             try {

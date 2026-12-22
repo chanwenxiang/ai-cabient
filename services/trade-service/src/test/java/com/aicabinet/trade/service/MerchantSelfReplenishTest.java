@@ -219,6 +219,8 @@ class MerchantSelfReplenishTest {
         verify(taskRepository).save(Mockito.argThat(t -> t.getOutboundId() != null && t.getOutboundId() == 501L));
         verify(replenishmentService).generateLinesFromOutbound(501L);
         verify(replenishmentService, never()).seedDraftRestockLines(anyLong(), anyString(), any());
+        // R-02：自发补货生成任务前必须过柜机容量闸
+        verify(replenishmentService).assertSelfReplenishCapacity(eq("CAB-001"), eq(Map.of("4709", 10)));
     }
 
     /** 接口层审计（2026-10-20）H2：超时重试去重——窗口内同设备同用户已有 PENDING 任务 ⇒ 幂等返回原任务，不再出库。 */

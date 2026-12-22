@@ -21,6 +21,7 @@ let pool: Uint8Array = new Uint8Array(0);
 let poolOffset = 0;
 let refillInFlight = false;
 let fallbackSeq = 0;
+let weakRandomWarned = false;
 
 type WxRandomApi = {
   getRandomValues?: (options: {
@@ -130,6 +131,11 @@ export function secureRandomToken(byteLen = 8): string {
   // 同毫秒内可预测（2026-12-11 审阅 P3：幂等键可被猜到）。这里再混入 Math.random；
   // 只求「不可跨请求预测 + 不碰撞」，**不宣称密码学强度**（平台 CSPRNG 不可用时做不到），
   // 池就绪后下一次调用即恢复 getRandomValues。
+  // F-10：平台 CSPRNG 不可用时显式 WARN 一次，把隐患从「无人知晓」变成「有据可查」。
+  if (!weakRandomWarned) {
+    weakRandomWarned = true;
+    console.warn('[secure-id] 平台 CSPRNG 不可用，幂等键暂退化为弱随机兜底');
+  }
   fallbackSeq = (fallbackSeq + 1) >>> 0;
   const t = Date.now();
   for (let i = 0; i < byteLen; i++) {

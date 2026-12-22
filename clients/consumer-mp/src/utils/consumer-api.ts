@@ -27,6 +27,7 @@ import {
   wxLoginBody
 } from '@/utils/consumer-auth-session';
 import { AuthEndpoints, ConsumerEndpoints } from '@/api/endpoints';
+import { detectRuntimeEntryChannel } from '@/utils/account';
 import { clearOpenAttempt, getOrCreateOpenAttempt } from '@/utils/consumer-open-attempt';
 import { buildBearerDownloadHeader, classifyDownloadResult } from '@/utils/consumer-download';
 import {
@@ -813,11 +814,15 @@ export const consumerApi = {
     request<import('@aicabinet/shared-types').RechargeOrderDto>(
       ConsumerEndpoints.rechargeOrder(orderId)
     ),
-  createMockRecharge: (amountCents: number, idempotencyKey: string) =>
+  createMockRecharge: (
+    amountCents: number,
+    idempotencyKey: string,
+    channel: 'WECHAT' | 'ALIPAY' = detectRuntimeEntryChannel() || 'WECHAT'
+  ) =>
     request<import('@aicabinet/shared-types').RechargePrepayResponse>(
       ConsumerEndpoints.rechargePrepay,
       'POST',
-      buildRechargePrepayBody({ channel: 'WECHAT', amountCents, idempotencyKey })
+      buildRechargePrepayBody({ channel, amountCents, idempotencyKey })
     ),
   confirmMockRecharge: (orderId: string) =>
     request<import('@aicabinet/shared-types').RechargeOrderDto>(

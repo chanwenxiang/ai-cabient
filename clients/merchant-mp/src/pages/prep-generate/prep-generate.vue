@@ -98,8 +98,8 @@
 /**
  * 手动生成备货单（A 方案，2026-10-29）：不依赖阈值、可提前生成。
  * 预览 = GET /merchant/replenishment/prep-preview?includeZero=true（柜内全量在架 SKU，
- * 按柜分组，建议量 0 的已满商品也列出）；确认 = 逐柜 POST /merchant/replenishment/self-initiate
- * （复用自主补货链路：出库扣账 + 补货任务 + clientRequestNo 幂等），不加备货单实体。
+ * 按柜分组，建议量 0 的已满商品也列出）；确认 = 逐柜 POST /merchant/replenishment/prep-orders/generate
+ * 只落 DRAFT 备货单（不出库、不建任务）；锁定备货单时才建补货任务与出库。
  * 与「备货单」页分工（2026-10-30 用户拍板）：那页只列缺口行，这页看整柜并按名称/编码筛选。
  */
 import { computed, ref } from 'vue';

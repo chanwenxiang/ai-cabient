@@ -127,6 +127,11 @@ public class AlipayOpenApiClient {
         return executeOauthToken(properties.appId(), properties.privateKey(), authCode);
     }
 
+    /** F-01：小程序 authCode 必须用**小程序应用**的 app_id 换取 user_id（密钥与主应用共用）。 */
+    public JsonNode executeOauthTokenForApp(String appId, String authCode) {
+        return executeOauthToken(appId, properties.privateKey(), authCode);
+    }
+
     public JsonNode executeOauthToken(String appId, String privateKey, String authCode) {
         requireConfigured(appId, privateKey);
         AlipaySystemOauthTokenRequest request = new AlipaySystemOauthTokenRequest();

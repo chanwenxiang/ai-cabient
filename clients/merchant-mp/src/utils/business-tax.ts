@@ -29,16 +29,16 @@ export function mapTaxProfileToForm(p: {
   };
 }
 
-/** 18 位统一社会信用代码字符集（GB 32100-2015；不含 I/O/S/V/Z）。 */
-const USCC_RE = /^[0-9A-HJ-NPQRTUWXY]{18}$/;
+/** 税号字符集：兼容 15 位老税号、18 位统一社会信用代码与 20 位新版编码。 */
+const TAX_NO_RE = /^[0-9A-Z]{15,20}$/;
 
-/** 公司名与税号均必填，税号须为 18 位统一社会信用代码格式；通过返回 null。 */
+/** 公司名与税号均必填，税号须为 15-20 位数字或大写字母；通过返回 null。 */
 export function taxProfileFormError(form: TaxProfileForm): string | null {
   if (!form.companyName.trim() || !form.taxNo.trim()) {
     return '请填写公司名与税号';
   }
-  if (!USCC_RE.test(form.taxNo.trim())) {
-    return '税号应为 18 位统一社会信用代码（数字或大写字母，不含 I/O/S/V/Z）';
+  if (!TAX_NO_RE.test(form.taxNo.trim())) {
+    return '税号应为 15-20 位数字或大写字母';
   }
   return null;
 }
@@ -53,11 +53,12 @@ export function buildSaveTaxProfileBody(
   address?: string;
   phone?: string;
 } {
+  // M-7：空串也显式发送（不再转 undefined），让服务端能真正清空地址/电话。
   return {
     merchantId,
     companyName: form.companyName.trim(),
     taxNo: form.taxNo.trim(),
-    address: form.address.trim() || undefined,
-    phone: form.phone.trim() || undefined
+    address: form.address.trim(),
+    phone: form.phone.trim()
   };
 }

@@ -129,8 +129,9 @@ public class InventoryOpsService {
         if (!WRITE_OFF_REASONS.contains(reason)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid write-off reason");
         }
+        // M-1：目录采购成本为每件价，报损数量按支 ⇒ 必须先折成每支成本再乘数量
         Integer unitCost = skuCatalogRepository.findById(skuId)
-                .map(SkuCatalog::getPurchaseCostCents)
+                .map(SkuCatalog::unitCostPerPieceCents)
                 .orElse(null);
         int costCents = unitCost != null ? unitCost * request.quantity() : 0;
 
@@ -180,7 +181,7 @@ public class InventoryOpsService {
                 request.quantity(), operatorId, refId);
 
         SkuCatalog sku = skuCatalogRepository.findById(request.skuId()).orElseThrow();
-        Integer unitCost = sku.getPurchaseCostCents();
+        Integer unitCost = sku.unitCostPerPieceCents();
         int costCents = unitCost != null ? unitCost * request.quantity() : 0;
 
         InventoryWriteOff writeOffEntry = new InventoryWriteOff();
@@ -242,7 +243,7 @@ public class InventoryOpsService {
                     quantity, null, idempotencyKey);
 
             SkuCatalog sku = skuCatalogRepository.findById(lot.getSkuId()).orElse(null);
-            Integer unitCost = sku != null ? sku.getPurchaseCostCents() : null;
+            Integer unitCost = sku != null ? sku.unitCostPerPieceCents() : null;
             int costCents = unitCost != null ? unitCost * quantity : 0;
 
             InventoryWriteOff entry = new InventoryWriteOff();

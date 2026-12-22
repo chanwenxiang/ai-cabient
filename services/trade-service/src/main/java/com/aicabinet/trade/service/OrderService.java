@@ -36,19 +36,22 @@ public class OrderService {
     private final DisputeService disputeService;
     private final OrderViewAssembler orderViewAssembler;
     private final SkuCatalogMapper skuCatalogMapper;
+    private final OrderPaymentService orderPaymentService;
 
     public OrderService(CabinetOrderMapper orderRepository,
                         CabinetOrderLineMapper orderLineRepository,
                         SettlementService settlementService,
                         @Lazy DisputeService disputeService,
                         OrderViewAssembler orderViewAssembler,
-                        SkuCatalogMapper skuCatalogMapper) {
+                        SkuCatalogMapper skuCatalogMapper,
+                        OrderPaymentService orderPaymentService) {
         this.orderRepository = orderRepository;
         this.orderLineRepository = orderLineRepository;
         this.settlementService = settlementService;
         this.disputeService = disputeService;
         this.orderViewAssembler = orderViewAssembler;
         this.skuCatalogMapper = skuCatalogMapper;
+        this.orderPaymentService = orderPaymentService;
     }
 
     @Transactional(readOnly = true)
@@ -61,14 +64,29 @@ public class OrderService {
                 .map(o -> String.valueOf(o.getOrderId()))
                 .toList();
         Map<String, String> pageImages = loadPageSkuImages(orderIds);
+        // C-03：列表与详情同一口径——整页一次查支付流水，按 charged/refunded 覆盖金额与状态，
+        // 避免列表显示原实付/已完成而详情显示部分退款/实际净额。
+        Map<String, OrderPaymentService.LedgerTotals> ledgers =
+                orderPaymentService.completedLedgerByOrderIds(orderIds);
         return new PageResult<>(
                 result.getContent().stream()
-                        .map(o -> toSummary(o, pageImages))
+                        .map(o -> applyLedger(toSummary(o, pageImages),
+                                ledgers.get(String.valueOf(o.getOrderId()))))
                         .toList(),
                 result.getNumber(),
                 result.getSize(),
                 result.getTotalElements()
         );
+    }
+
+    private OrderReadModel applyLedger(OrderReadModel model,
+                                       OrderPaymentService.LedgerTotals totals) {
+        if (model == null || totals == null
+                || (totals.chargedCents() <= 0 && totals.refundedCents() <= 0)) {
+            return model;
+        }
+        return orderViewAssembler.applyPaymentLedger(
+                model, totals.chargedCents(), totals.refundedCents());
     }
 
     /** 整页所有订单行的 skuId → imageUrl 映射（两次批查，替代逐单 N 次 selectBatchIds）。 */

@@ -100,6 +100,7 @@ import {
   scanCodeErrorMessage,
   chooseImageErrorMessage
 } from '@aicabinet/shared-uni/safe-uni-call';
+import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 import {
   fetchJiangyiCapturePolicy,
   fetchJiangyiCaptureState,
@@ -282,6 +283,10 @@ async function submit() {
   submitting.value = true;
   error.value = '';
   try {
+    // R-18：上传前先做本地大小预检，避免超大图传到一半才被后端拒绝。
+    for (const path of photos.value) {
+      await assertLocalImageSize(path);
+    }
     const imageUrls: string[] = [];
     for (const path of photos.value) {
       imageUrls.push(await uploadJiangyiCapturePhoto(code, path));

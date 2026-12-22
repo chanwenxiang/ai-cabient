@@ -703,6 +703,22 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-22（四端审查剩余项收口：支付宝可用性/文案、消费者交易边界、商户补货/资金体验、后台小项）
+
+- ✅ 支付宝与消费者端 F-02/F-04~F-15：未开通免密且余额不足改提示「联系现场运营」并去掉「推荐」；`build:mp-alipay` 已接环境校验；支付宝端隐藏「申请退余额」、确认文案按平台取渠道名；体验充值按平台传 channel；昵称 `my.prompt` 缺失显式报错；`my.tradePay` fail 先查单再决定是否保留 pending；结算渠道列表双向过滤（支付宝端不出现微信支付分）；弱随机兜底 WARN 一次；活动日期/截止日改东八区格式；分享钩子按端裁剪并把 `static/share-card.jpg` 加入支付宝静态排除；支付宝隐私监听 App 启动常驻注册；栈底补自绘「首页」返回。
+- ✅ 消费者交易 C-04~C-15：结果页 180s 提示与 onShow 重置对齐；createSession 在途保留禁用按钮「开门确认中…」；补缴 409 按已支付处理；购物车支付方式按入口渠道；订单页「扫码购物」不再自改 storage 键；结果页静默刷新 401/5xx 落错误态；会话先落定即接管、不再等商品接口；商品加载失败清空已选；报修手机号改结构化 `contactPhone`（新增 V588 列，异常详情保留联系电话）；登录后复位鉴权提示；争议详情订单上下文按 orderId 缓存；订单详情全额退款补 `clientRefundId`。
+- ✅ 商户补货/设备 R-08~R-19：同任务已有活跃补货会话时后端幂等复用、前端开门后按钮改「同步门状态」；签到上报定位精度并拒绝误差 >150m；设备详情 onShow 静默刷新并展示当前温度/门与补货状态；凭证下载失败展示重试占位；`ReplenishmentTaskDto` 下发 `linesConfirmedAt` 供关详情后恢复「清单已确认」；AFTER_QTY 输入按补后总数换算为补充量；扫码被门禁/上限拦截不再提示成功；仓库盘点补 canView/canRequest 门禁；改价在 onHide/onUnload/onShow 前落库未失焦草稿；临时补货首屏只 loadDraft 一次；商品采集上传前做本地大小预检；补货任务列表待办优先排序并支持 page/size 分页 + 前端加载更多。
+- ✅ 商户资金/体验 M-4~M-16：免单确认补「不可撤销、商品不回库」；月度结算单标明近 12 个月不受日期影响；单柜利润公式说明按流量费口径分档；税号支持 15-20 位并显式清空地址/电话（后端 lambda set null）；忘记密码/运营重置发码对未注册/非运营号静默成功 + 前端统一提示；分账失败页签整体重排；结算明细加载加请求序号；团队重置密码加二次确认；备货汇总单位缺省回落「支」；修正批量备货页注释；线长钱包补权限门；备货清单多页失败可续传并提示已存页数；采购明细成本口径沿用 M-1「每件」。
+- ✅ 验证：consumer 434/434、merchant 333/333（两端 vue-tsc、lint、prettier 通过）；trade 定向测试通过、全量审计门禁 257 项 0 失败；OpenAPI 生成物与结构校验通过。未提交、未推送、未部署。
+
+### 2026-12-22（四端审查 P0/P1 整改：支付宝登录/构建闸、多柜任务落库与超时、会话恢复、补货与成本/结算/争议确认面）
+
+- ✅ 支付宝 F-01/F-03：`AlipayOauthClient` 在 `AlipayMiniProperties.isConfigured()` 时改用小程序 appId 调 `executeOauthTokenForApp`（未配置才回退主 appId），补 `AlipayOauthClientTest` 2 例；`build:mp-alipay` 接入 `validate-miniapp-env.mjs`，缺真实 HTTPS API 基址直接构建失败。
+- ✅ 多柜 B-1/B-2/B-3：新增 V587 `jiangyi_multi_shelf_job` 持久化任务快照（跨实例/重启可查），`prune` 对 RUNNING 超 30 分钟标记中断失败并提示到柜机核实、终态 2h 回收、50 上限生效；执行器改 4 线程池 + 单柜 60s 超时（超时仅失败该柜）。B-4 在 `docs/ALIPAY_MINI_APP_LAUNCH.md` 写明壳与真实端共用 appid 的上线顺序禁令。
+- ✅ 消费者 C-01/C-02/C-03：首页轮询回调加会话代际守卫（迟到响应作废，finish 用请求时 sid；`refreshLiveCart` 同步守卫）；轮询 10 分钟封顶后暴露 `pollCapped`，页面渲染「继续刷新 / 查看订单」并可重置窗口恢复；`toSummary` 整页一次批量查 `payment_operation` 后与详情同口径过账本（补 `completedLedgerByOrderIds`）。
+- ✅ 商户补货 R-01~R-05/R-07：输入框空串/负数/非数字不再落 0（显式 0 保留「取消该行」语义）；自助补货前按台账/货道容量闸校验；商户补货签到/确认清单/完成/开门/取消统一校验任务负责人；新增 V586 `replenishment_task.lines_confirmed_at`（确认清单落库，完成前有未上架行必须非空）；已完成任务不再渲染操作 dock；柜机盘点提交须存在近 4 小时本人 STOCKTAKE 开门会话。**R-06 复核为误报**：`DeviceSkuPriceMapper.save` 已实现 `version=expected+1` 且 `WHERE version=expected` 0 行抛 409，无需改动。
+- ✅ 资金 M-1/M-2/M-3：拍板 `sku_catalog.purchase_cost_cents` 权威单位=**每件价**，新增 `SkuCatalog.unitCostPerPieceCents()` 统一折算每支并修报损/月结/调拨/订单成本快照/设备定价低本提醒；日/批次结算 SQL 与 DTO 补 `voidedCents` / `failedCents` 金额桶、修正批次聚合列宽 11→14，商户端汇总与行展示补齐「已冲正/失败」；争议 CONFIRM 确认框展示识别清单与合计、显式回传 `items`，后端商户结案不再用识别建议清单兜底补全。
+
 ### 2026-12-21（全量审查修复：步骤门闩/转派权限/部署变量/下拉权限守卫）
 
 - ✅ 资金日账单通道费分摊改整数运算：`FundBillService.estimateChannelFeeCents` 与日实结按 gross 占比分摊统一走 `prorateCents`（BigInteger 交叉相乘 + 半入，与 `Math.round` 同口径），消除 double 精度与大额 long 溢出风险；补 `prorateCents_usesExactIntegerHalfUp` 覆盖半入/负数/大额边界。

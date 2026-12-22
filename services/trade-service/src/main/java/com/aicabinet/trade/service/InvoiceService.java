@@ -13,6 +13,7 @@ import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.InvoiceRequestMapper;
 import com.aicabinet.trade.mapper.MerchantTaxProfileMapper;
 import com.aicabinet.trade.support.ApiMessages;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -206,7 +207,17 @@ public class InvoiceService {
         if (insert) {
             taxProfileRepository.insert(p);
         } else {
-            taxProfileRepository.updateById(p);
+            // M-7：updateById 默认跳过 null，用户清空地址/电话会被静默保留旧值；
+            // 这里显式 set 全部字段（含 null），确保清空真实落库。
+            taxProfileRepository.update(null, Wrappers.<MerchantTaxProfile>lambdaUpdate()
+                    .eq(MerchantTaxProfile::getMerchantId, merchantId)
+                    .set(MerchantTaxProfile::getCompanyName, p.getCompanyName())
+                    .set(MerchantTaxProfile::getTaxNo, p.getTaxNo())
+                    .set(MerchantTaxProfile::getAddress, p.getAddress())
+                    .set(MerchantTaxProfile::getBankName, p.getBankName())
+                    .set(MerchantTaxProfile::getBankAccount, p.getBankAccount())
+                    .set(MerchantTaxProfile::getPhone, p.getPhone())
+                    .set(MerchantTaxProfile::getUpdatedAt, p.getUpdatedAt()));
         }
         // MA-076：开票税务资料含**银行账号**（PII），此前零留痕。只记「谁改的 / 新建还是修改 /
         // 账号后四位 / 公司名」，不落完整账号与税号（审计表面向全员可读）。

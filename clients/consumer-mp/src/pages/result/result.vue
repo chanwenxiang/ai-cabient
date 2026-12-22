@@ -339,6 +339,7 @@ let pollExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function startPollExpiryTimer() {
   if (pollExpiryTimer) clearTimeout(pollExpiryTimer);
+  pollExpired.value = false;
   pollExpiryTimer = setTimeout(() => {
     pollExpired.value = true;
   }, 180_000);
@@ -587,6 +588,9 @@ onShow(() => {
     }
   }
   pageShowCount += 1;
+  // C-04：useAutoRefresh 每次 onShow 都会重置计时起点，本页的「已停止自动刷新」计时器必须同步重置，
+  // 否则切后台再回来文案会说已停止、实际仍在轮询。
+  startPollExpiryTimer();
   // 首屏由 onLoad 负责（同刻再拉一次纯属重复请求）；此后每次回到本页都必须重新拉，
   // 否则会一直显示进页那一刻的快照 —— bootstrap 的 loadedKey 早退会把刷新整个挡掉。
   if (pageShowCount === 1) return;
@@ -746,8 +750,16 @@ async function refreshQuietly() {
     if (!sessionId.value) return;
     const found = await consumerApi.getSessionOrder(sessionId.value);
     if (found?.orderId) applyOrderSnapshot(found);
-  } catch {
-    /* 账单尚未生成：保持当前画面，等下一次 tick */
+  } catch (e) {
+    // C-09：仅会话单 404（订单尚未生成）视为「识别中」；401/5xx 必须落错误态，
+    // 不能静默吞掉让用户长期停在「账单生成中」。
+    const status = (e as { status?: number } | null)?.status;
+    const oid = String(order.value?.orderId || '').trim();
+    if (!oid && status === 404) return;
+    recognizing.value = false;
+    errorUnrecoverable.value = status === 404;
+    needsLogin.value = status === 401;
+    error.value = e instanceof Error ? e.message : '加载失败';
   }
 }
 

@@ -188,7 +188,8 @@ public class OpsDevicePricingService {
                 SkuPriceBounds.maxAllowedPrice(sku),
                 sellableQty,
                 sku.getImageUrl(),
-                sku.getPurchaseCostCents(),
+                // M-1：覆盖价/售价按支，低本提醒需比较每支成本（目录每件价 ÷ 件装数）
+                sku.unitCostPerPieceCents(),
                 override != null ? override.getVersion() : 0L,
                 override != null ? override.getUpdatedAt() : null
         );

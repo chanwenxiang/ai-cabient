@@ -165,7 +165,7 @@ describe('runAlipayRecharge · MP 内已到账语义（F4）', () => {
     expect(result.settled).toBe(true);
   });
 
-  it('tradePay fail 回调（API 本身失败）⇒ 仍按未完成抛错并清 pending', async () => {
+  it('tradePay fail 回调（结果未知）⇒ 先查订单；仍待支付则保留 pending 抛确认中文案', async () => {
     const mod = await importModule();
     H.createRechargePrepay.mockResolvedValueOnce({
       orderId: 'R-7',
@@ -173,9 +173,26 @@ describe('runAlipayRecharge · MP 内已到账语义（F4）', () => {
       alipayPay: { tradeNo: 'T-7' }
     });
     H.tradePay.mockImplementationOnce((options: { fail?: () => void }) => options.fail?.());
+    H.getRechargeOrder.mockResolvedValueOnce({ status: 'PENDING' });
 
-    await expect(mod.runAlipayRecharge(2000, 'key-7')).rejects.toThrow('支付未完成');
-    expect(H.getRechargeOrder).not.toHaveBeenCalled();
+    await expect(mod.runAlipayRecharge(2000, 'key-7')).rejects.toThrow('支付结果确认中');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(1);
+    // 结果未知必须保留 pending，交给进页恢复兜底（不能诱导用户重复支付）
+    expect(storage['pending_recharge_order_id']).toBe('R-7');
+  });
+
+  it('tradePay fail 但订单已 PAID ⇒ 按已到账返回并清 pending', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay.mockResolvedValueOnce({
+      orderId: 'R-8',
+      debugInfo: { mode: 'live' },
+      alipayPay: { tradeNo: 'T-8' }
+    });
+    H.tradePay.mockImplementationOnce((options: { fail?: () => void }) => options.fail?.());
+    H.getRechargeOrder.mockResolvedValueOnce({ status: 'PAID' });
+
+    const result = await mod.runAlipayRecharge(2000, 'key-8');
+    expect(result).toEqual({ orderId: 'R-8', mode: 'live', settled: true });
     expect(storage['pending_recharge_order_id']).toBeUndefined();
   });
 

@@ -73,6 +73,14 @@
             <text class="kpi-value">{{ summary.settled }}</text>
           </view>
           <view class="kpi-cell">
+            <text class="kpi-label">已冲正</text>
+            <text class="kpi-value">{{ summary.voided }}</text>
+          </view>
+          <view class="kpi-cell">
+            <text class="kpi-label">分账失败</text>
+            <text class="kpi-value">{{ summary.failedCents }}</text>
+          </view>
+          <view class="kpi-cell">
             <text class="kpi-label">客单价</text>
             <text class="kpi-value">{{ summary.avgOrder }}</text>
           </view>
@@ -110,6 +118,8 @@
               <text class="meta-pill">抽成 {{ money(d.platformCents) }}</text>
               <text class="meta-pill">待分 {{ money(d.pendingCents) }}</text>
               <text class="meta-pill">已结 {{ money(d.settledCents) }}</text>
+              <text v-if="d.voidedCents" class="meta-pill">已冲正 {{ money(d.voidedCents) }}</text>
+              <text v-if="d.failedCents" class="meta-pill">失败 {{ money(d.failedCents) }}</text>
             </view>
             <text v-if="d.failedCount" class="device-fail">失败 {{ d.failedCount }} 笔</text>
           </view>
@@ -150,6 +160,8 @@
             <view class="meta-row">
               <text class="meta-pill">已结 {{ money(b.settledCents) }}</text>
               <text class="meta-pill">待分 {{ money(b.pendingCents) }}</text>
+              <text v-if="b.voidedCents" class="meta-pill">已冲正 {{ money(b.voidedCents) }}</text>
+              <text v-if="b.failedCents" class="meta-pill">失败 {{ money(b.failedCents) }}</text>
             </view>
             <text v-if="b.failedCount" class="device-fail">失败 {{ b.failedCount }} 笔</text>
             <text v-if="b.settleAfter || b.settledAt" class="ledger-time">{{
@@ -169,7 +181,7 @@
       </view>
 
       <view class="section">
-        <text class="section-title">月度结算单</text>
+        <text class="section-title">月度结算单（近 12 个月，不受上方日期区间影响）</text>
         <view v-if="billsWarn" class="section-warn">{{ billsWarn }}</view>
         <view v-if="loading && !bills.length" class="loading-inline">{{
           loadingLabel('月度结算单')
@@ -365,6 +377,8 @@ function summarizeDays(days: MerchantDailySettlement[]) {
   const merchant = days.reduce((s, d) => s + (d.merchantCents || 0), 0);
   const pending = days.reduce((s, d) => s + (d.pendingCents || 0), 0);
   const settled = days.reduce((s, d) => s + (d.settledCents || 0), 0);
+  const voided = days.reduce((s, d) => s + (d.voidedCents || 0), 0);
+  const failedCents = days.reduce((s, d) => s + (d.failedCents || 0), 0);
   const orders = days.reduce((s, d) => s + (d.orderCount || 0), 0);
   const failed = days.reduce((s, d) => s + (d.failedCount || 0), 0);
   return {
@@ -373,6 +387,8 @@ function summarizeDays(days: MerchantDailySettlement[]) {
     merchantIncome: money(merchant),
     pending: money(pending),
     settled: money(settled),
+    voided: money(voided),
+    failedCents: money(failedCents),
     avgOrder: orders > 0 ? money(Math.round(gross / orders)) : money(0),
     failedOrders: String(failed)
   };

@@ -17,7 +17,7 @@ describe('replenishment-evidence · M4b', () => {
     });
   });
 
-  it('map：有 fileId 走 download；失败回退', async () => {
+  it('map：有 fileId 走 download；失败不回退鉴权相对路径，标记 loadFailed', async () => {
     const download = vi.fn(async (id: number) => {
       if (id === 2) throw new Error('fail');
       return `local-${id}`;
@@ -28,7 +28,7 @@ describe('replenishment-evidence · M4b', () => {
     );
     expect(mapped).toEqual([
       { localPath: 'local-1', fileId: 1 },
-      { localPath: 'https://b', fileId: 2 },
+      { localPath: '', fileId: 2, loadFailed: true },
       { localPath: 'https://c', fileId: undefined }
     ]);
     expect(download).toHaveBeenCalledTimes(2);

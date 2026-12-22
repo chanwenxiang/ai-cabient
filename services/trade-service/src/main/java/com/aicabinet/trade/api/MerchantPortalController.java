@@ -715,8 +715,10 @@ public class MerchantPortalController {
     public ApiResponse<List<ReplenishmentTaskDto>> replenishmentTasks(
             HttpServletRequest request,
             @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "deviceId", required = false) String deviceId) {
-        return ApiResponse.ok(merchantPortalService.listReplenishmentTasks(userId(request), status, deviceId));
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "page", required = false, defaultValue = "0") int page,
+            @RequestParam(name = "size", required = false, defaultValue = "100") int size) {
+        return ApiResponse.ok(merchantPortalService.listReplenishmentTasks(userId(request), status, deviceId, page, size));
     }
 
     /** 首页「备货清单」（CB-072/CB-073）：按柜机分模块，组内 SKU 聚合 + 件装数换算 + 分仓库存提示。 */

@@ -782,7 +782,8 @@ public class MerchantFinanceService {
         return new MerchantDailySettlementDto(
                 String.valueOf(at(row, 0)),
                 toLong(at(row, 1)), toLong(at(row, 2)), toLong(at(row, 3)), toLong(at(row, 4)),
-                toLong(at(row, 5)), toLong(at(row, 6)), toLong(at(row, 7))
+                toLong(at(row, 5)), toLong(at(row, 6)), toLong(at(row, 7)),
+                toLong(at(row, 8)), toLong(at(row, 9))
         );
     }
 
@@ -799,12 +800,15 @@ public class MerchantFinanceService {
         long pending = toLong(at(row, 9));
         long failed = toLong(at(row, 10));
         long voided = toLong(at(row, 11));
+        long voidedCents = toLong(at(row, 12));
+        long failedCents = toLong(at(row, 13));
         // CB-098 展示口径（2026-12-08 真机退款验收）：全冲正批次不得显示 SETTLED——
         // 订单退款后分账行 VOIDE，批次若仍标 SETTLED 会误导商户以为退款没生效。
         String status = settlementBatchStatus(failed, pending, voided, orderCount, "PENDING");
         return new MerchantSettlementBatchDto(
                 batchNo, merchantId, merchantNames.get(merchantId), settleAfter, settledAt,
-                orderCount, gross, platform, merchant, settled, pending, failed, status
+                orderCount, gross, platform, merchant, settled, pending, failed, status,
+                voidedCents, failedCents
         );
     }
 

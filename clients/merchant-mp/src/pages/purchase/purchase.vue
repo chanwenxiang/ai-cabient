@@ -56,7 +56,7 @@
               <!-- 2026-12-09：成本价用于算采购金额，基准售价供判断毛利；
                    行小计与底部合计重复，按反馈去掉 -->
               <text class="sku-meta"
-                >{{ line.skuId }} · 成本 {{ money(line.unitCostCents)
+                >{{ line.skuId }} · 每件成本 {{ money(line.unitCostCents)
                 }}<text v-if="line.basePriceCents">
                   · 售价 {{ money(line.basePriceCents) }}</text
                 ></text

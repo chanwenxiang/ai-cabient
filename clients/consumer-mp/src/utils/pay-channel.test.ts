@@ -152,8 +152,16 @@ describe('pay-channel · 微信免密判据的前提（§17 观察）', () => {
     expect(source).not.toContain('（含协议号非空）');
   });
 
-  it('flag=true 即给出微信渠道（协议号是否为空由后端 412 兜底，前端无法预判）', () => {
+  it('支付宝端（platform=alipay）不得出现微信支付分渠道', () => {
     const opts = payChannelOptions(account({ payscoreEnabled: true }), 'alipay');
-    expect(opts.map((o) => o.key)).toEqual(['BALANCE', 'WECHAT']);
+    expect(opts.map((o) => o.key)).toEqual(['BALANCE']);
+  });
+
+  it('支付宝端只展示余额 + 支付宝免密（即便账号有微信支付分标记）', () => {
+    const opts = payChannelOptions(
+      account({ payscoreEnabled: true, alipayAgreementEnabled: true }),
+      'alipay'
+    );
+    expect(opts.map((o) => o.key)).toEqual(['BALANCE', 'ALIPAY']);
   });
 });

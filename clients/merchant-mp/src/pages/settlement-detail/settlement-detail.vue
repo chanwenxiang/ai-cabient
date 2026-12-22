@@ -153,7 +153,10 @@ function setFeeStatus(value: string) {
   void load();
 }
 
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   // MA-525：冷启动 me 为 null，先 refreshMe 再判权限——否则 hasPerm(null) 恒假，
   // 首次进入会误报「无结算查看权限」（与 settlements.vue 同源范式）。
   let permUnknown = false;
@@ -164,6 +167,7 @@ async function load() {
     permUnknown = !meFromServer.value;
     seedMerchantMeDisplayCache(me);
   }
+  if (seq !== loadSeq) return;
   if (permUnknown) {
     error.value = '网络异常，暂时无法确认结算权限，请重试';
     loading.value = false;
@@ -174,23 +178,27 @@ async function load() {
     loading.value = false;
     return;
   }
+  const requestedTab = tab.value;
   loading.value = true;
   error.value = '';
   try {
-    if (tab.value === 'fee') {
+    if (requestedTab === 'fee') {
       const res = await merchantApi.settlementFeeLedgers(
         feeStatus.value ? { status: feeStatus.value } : undefined
       );
+      if (seq !== loadSeq) return;
       fees.value = res.items;
       feeTotal.value = Number(res.total || res.items.length);
     } else {
       const res = await merchantApi.settlementAdjustments();
+      if (seq !== loadSeq) return;
       adjustments.value = res.items;
       adjustTotal.value = Number(res.total || res.items.length);
     }
   } catch (e) {
+    if (seq !== loadSeq) return;
     // MA-525：失败时清空当前 tab 旧数据，避免错误态下仍展示上一次的明细/汇总
-    if (tab.value === 'fee') {
+    if (requestedTab === 'fee') {
       fees.value = [];
       feeTotal.value = 0;
     } else {
@@ -203,7 +211,7 @@ async function load() {
         ? e.message
         : loadingLabel('明细') + '失败';
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 

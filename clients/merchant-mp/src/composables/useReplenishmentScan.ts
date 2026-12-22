@@ -35,7 +35,7 @@ export function useReplenishmentScan(opts: {
   openTask: (task: Task) => Promise<void>;
   /** 扫到无系统任务的柜机时，直接进入该柜的临时补货页 */
   openSelfReplenish?: (deviceId: string) => void;
-  adjustQty: (line: Line, delta: number) => void;
+  adjustQty: (line: Line, delta: number) => boolean;
   ensureSkuCatalog?: () => Promise<void>;
 }) {
   async function assertScannedDeviceAllowed(deviceId: string): Promise<boolean> {
@@ -194,7 +194,12 @@ export function useReplenishmentScan(opts: {
         showError('本次任务不含该商品');
         return;
       }
-      opts.adjustQty(target, 1);
+      // R-14：门禁拦截/已达上限时 adjustQty 返回 false，不能仍提示「已扫」成功。
+      const applied = opts.adjustQty(target, 1);
+      if (!applied) {
+        showError('请先签到并开门后再扫码，或该商品已达可补上限');
+        return;
+      }
       showSuccess(`已扫 ${sku.skuName || target.skuId}`);
     } finally {
       opts.scanning.value = false;

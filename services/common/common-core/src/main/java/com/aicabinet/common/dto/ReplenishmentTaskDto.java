@@ -32,7 +32,9 @@ public record ReplenishmentTaskDto(
          * false 时签到**必被拒**（{@code REPLENISHMENT_CHECK_IN_DEVICE_LOCATION_MISSING}，400），
          * 客户端据此**前置禁用签到**并提示「联系运营补录坐标」，而不是等到柜前吃 400。
          */
-        Boolean deviceHasCoords
+        Boolean deviceHasCoords,
+        /** 补货清单确认时刻（R-04/R-12：服务端持久化，前端据此恢复「清单已确认」步骤）。 */
+        Instant linesConfirmedAt
 ) {
     public ReplenishmentTaskDto(
             Long taskId,
@@ -51,7 +53,33 @@ public record ReplenishmentTaskDto(
     ) {
         this(taskId, routeId, deviceId, assigneeUserId, status, notes, completedAt, checkInAt,
                 checkInLat, checkInLng, checkInDistanceM, outboundId, createdAt,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
+    }
+
+    public ReplenishmentTaskDto(
+            Long taskId,
+            Long routeId,
+            String deviceId,
+            Long assigneeUserId,
+            String status,
+            String notes,
+            Instant completedAt,
+            Instant checkInAt,
+            Double checkInLat,
+            Double checkInLng,
+            Double checkInDistanceM,
+            Long outboundId,
+            Instant createdAt,
+            String deviceName,
+            String routeName,
+            LocalDate plannedDate,
+            Integer evidenceCount,
+            String lineSummary,
+            Boolean deviceHasCoords
+    ) {
+        this(taskId, routeId, deviceId, assigneeUserId, status, notes, completedAt, checkInAt,
+                checkInLat, checkInLng, checkInDistanceM, outboundId, createdAt,
+                deviceName, routeName, plannedDate, evidenceCount, lineSummary, deviceHasCoords, null);
     }
 
     public ReplenishmentTaskDto(
@@ -72,7 +100,7 @@ public record ReplenishmentTaskDto(
     ) {
         this(taskId, routeId, deviceId, assigneeUserId, status, notes, completedAt, checkInAt,
                 checkInLat, checkInLng, checkInDistanceM, outboundId, createdAt,
-                deviceName, null, null, null, null, null);
+                deviceName, null, null, null, null, null, null);
     }
 
     public ReplenishmentTaskDto(
@@ -95,6 +123,6 @@ public record ReplenishmentTaskDto(
     ) {
         this(taskId, routeId, deviceId, assigneeUserId, status, notes, completedAt, checkInAt,
                 checkInLat, checkInLng, checkInDistanceM, outboundId, createdAt,
-                deviceName, routeName, plannedDate, null, null, null);
+                deviceName, routeName, plannedDate, null, null, null, null);
     }
 }

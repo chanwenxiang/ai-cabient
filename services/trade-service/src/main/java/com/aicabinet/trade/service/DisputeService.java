@@ -1330,16 +1330,10 @@ public class DisputeService {
         if (!Set.of("KEEP", WAIVE, CONFIRM).contains(resolutionType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商户结案仅支持：维持原单 / 免单退款 / 按确认清单");
         }
+        // M-3：商户「按确认清单结案」必须显式回传 items（前端已展示清单与金额后再确认）；
+        // 识别结果本身正是争议对象，服务端不得再用识别建议清单静默补全并真实扣款。
         if (CONFIRM.equals(resolutionType) && (body.items() == null || body.items().isEmpty())) {
-            List<ResolveDisputeRequest.ManualLineItem> suggested = parseItems(ticket.getItems()).stream()
-                    .filter(i -> i != null && i.skuId() != null && i.quantity() > 0)
-                    .map(i -> new ResolveDisputeRequest.ManualLineItem(i.skuId(), i.quantity()))
-                    .toList();
-            if (suggested.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.DISPUTE_ITEMS_REQUIRED);
-            }
-            body = new ResolveDisputeRequest(suggested, CONFIRM, null, body.restoreInventory(),
-                    body.videoReviewed(), body.noVideoAck());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.DISPUTE_ITEMS_REQUIRED);
         }
         validateVideoReviewGate(session, body);
         CabinetOrder order = orderRepository.findBySessionId(session.getSessionId()).orElse(null);

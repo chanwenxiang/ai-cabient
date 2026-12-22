@@ -184,7 +184,8 @@ public class SettlementOrderSupport {
             line.setLineAmountCents((int) lineAmount);
             line.setActivityId(lineActivityId);
             line.setActivityDiscountCents((int) lineActivityDiscount);
-            line.setUnitCostCents(sku.getPurchaseCostCents());
+            // M-1：订单行数量按支，unit_cost_cents 是每支快照 ⇒ 目录每件价先折每支
+            line.setUnitCostCents(sku.unitCostPerPieceCents());
             line.setConfidence(item.confidence());
             line.setSlotId(slotBySku.get(sku.getSkuId()));
             order.addLine(line);

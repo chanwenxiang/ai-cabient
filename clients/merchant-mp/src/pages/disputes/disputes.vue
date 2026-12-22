@@ -716,10 +716,19 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   if (!canStartDisputeResolve({ ticketId: detail.value?.ticketId, resolving: resolving.value }))
     return;
   // MA-513：先判门闩再弹确认（按钮已禁用，这里挡深链/竞态；未勾选不该先问「确认结案」再报错）
+  // M-3：CONFIRM 必须把识别参考清单与金额摆到确认面，并显式回传 items（后端不再兜底猜清单）。
+  const suggested = (detail.value?.suggestedItems || []).filter(
+    (it) => it && it.skuId && Number(it.quantity) > 0
+  );
+  if (type === 'CONFIRM' && !suggested.length) {
+    showError('识别参考清单为空，无法按清单结案，请选择免单或维持原账单');
+    return;
+  }
   const body = buildMerchantDisputeResolveBody({
     resolutionType: type,
     videoReviewRequired: videoReviewRequired.value,
-    acknowledged: videoAckChecked.value
+    acknowledged: videoAckChecked.value,
+    items: type === 'CONFIRM' ? suggested : undefined
   });
   if (!body) {
     showError(
@@ -730,9 +739,30 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
     return;
   }
   const labels = disputeResolveTypeLabels(displayLabel);
+  const confirmItems = suggested.map((it) => {
+    const qty = Number(it.quantity || 0);
+    const lineAmount = Number(it.lineAmountCents ?? 0) || Number(it.unitPriceCents ?? 0) * qty;
+    return {
+      name: String(it.skuName || it.skuId || '商品'),
+      quantity: qty,
+      amountText: fmtMoney(lineAmount)
+    };
+  });
+  const confirmTotal = suggested.reduce((sum, it) => {
+    const qty = Number(it.quantity || 0);
+    return sum + (Number(it.lineAmountCents ?? 0) || Number(it.unitPriceCents ?? 0) * qty);
+  }, 0);
+  const billed = detail.value?.billedAmountCents;
+  const refunded = Number(detail.value?.refundedAmountCents ?? 0);
+  const refundCents = billed != null ? Math.max(0, Number(billed) - refunded) : null;
   const ok = await showConfirm({
     title: labels[type],
-    content: merchantDisputeResolveConfirmContent(type, labels[type])
+    content: merchantDisputeResolveConfirmContent(type, labels[type], {
+      items: confirmItems,
+      totalText: suggested.length ? fmtMoney(confirmTotal) : undefined,
+      refundText: refundCents != null && refundCents > 0 ? fmtMoney(refundCents) : undefined,
+      billedText: billed != null ? fmtMoney(billed) : undefined
+    })
   });
   if (!ok) return;
   resolving.value = true;

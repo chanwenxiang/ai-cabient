@@ -39,7 +39,11 @@ function sortTasksByPreferred(rows: Task[], preferred: string) {
 export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
   const loading = ref(false);
   const loadError = ref('');
+  const loadingMoreTasks = ref(false);
+  const hasMoreTasks = ref(false);
+  const taskPage = ref(0);
   let loadSeq = 0;
+  const TASK_PAGE_SIZE = 100;
   const allTasks = ref<Task[]>([]);
   const evidenceCountMap = ref<Record<number, number>>({});
   const lineSummaryMap = ref<Record<number, string>>({});
@@ -203,6 +207,7 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
       return null;
     }
     const seq = ++loadSeq;
+    loadingMoreTasks.value = false;
     if (!(await hooks.ensureMe(seq))) return null;
     if (!hooks.canReplenish()) {
       // R3-B-R3-4/R4-B-新3：弱网（me 不可知）≠ 无权限 —— 不踢回首页，报网络错误
@@ -220,8 +225,10 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     loadError.value = '';
     try {
       // 主列表硬失败：禁止 soft 成 [] 伪装「暂无补货任务」（M1）
-      const taskRows = await merchantApi.replenishmentTasks();
+      const taskRows = await merchantApi.replenishmentTasks(undefined, 0, TASK_PAGE_SIZE);
       if (seq !== loadSeq) return { seq, aborted: true };
+      taskPage.value = 0;
+      hasMoreTasks.value = (taskRows?.length || 0) >= TASK_PAGE_SIZE;
       const [deviceRows, eff, lowStockRows] = await Promise.all([
         softFallback(merchantApi.devices(), [] as MerchantDeviceInfo[], '柜机列表'),
         softFallback(merchantApi.myReplenishmentEfficiency(), null, '补货效率'),
@@ -252,9 +259,34 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     return seq === loadSeq;
   }
 
+  /** R-19：按服务端优先级分页加载更多历史任务（待办在前）。 */
+  async function loadMoreTasks() {
+    if (!hasMoreTasks.value || loadingMoreTasks.value || loading.value) return;
+    const seq = loadSeq;
+    loadingMoreTasks.value = true;
+    try {
+      const next = taskPage.value + 1;
+      const rows = await merchantApi.replenishmentTasks(undefined, next, TASK_PAGE_SIZE);
+      if (seq !== loadSeq) return;
+      const seen = new Set(allTasks.value.map((t) => t.taskId));
+      const more = (rows || []).filter((t) => t.taskId == null || !seen.has(t.taskId));
+      allTasks.value = allTasks.value.concat(more);
+      seedListAggregates(allTasks.value);
+      taskPage.value = next;
+      hasMoreTasks.value = (rows?.length || 0) >= TASK_PAGE_SIZE && more.length > 0;
+    } catch {
+      if (seq === loadSeq) showError('加载更多任务失败，请稍后重试');
+    } finally {
+      if (seq === loadSeq) loadingMoreTasks.value = false;
+    }
+  }
+
   return {
     loading,
     loadError,
+    loadingMoreTasks,
+    hasMoreTasks,
+    loadMoreTasks,
     allTasks,
     evidenceCountMap,
     lineSummaryMap,

@@ -12,6 +12,16 @@
         >
           <view class="app-nav-arrow app-icon app-icon--back" aria-hidden="true" />
         </view>
+        <view
+          v-else-if="showHomeFallback"
+          class="app-nav-back"
+          hover-class="app-nav-back-hover"
+          role="button"
+          aria-label="回到首页"
+          @click="onBack"
+        >
+          <text class="app-nav-home-text">首页</text>
+        </view>
         <view v-else class="app-nav-back" aria-hidden="true" />
         <text
           class="app-nav-title"
@@ -70,6 +80,12 @@ let nativeBack = false;
 // #ifdef MP-ALIPAY
 nativeBack = true;
 // #endif
+
+/**
+ * F-15：支付宝端栈底/直达页原生返回可能不可用，此时补一个自绘「首页」入口兜底。
+ */
+const stackDepth = typeof getCurrentPages === 'function' ? getCurrentPages().length : 0;
+const showHomeFallback = computed(() => nativeBack && !props.hideBack && stackDepth <= 1);
 
 const nav = readNavMetrics();
 
@@ -198,6 +214,16 @@ export default {
 }
 .app-nav-back-hover {
   opacity: 0.6;
+}
+.app-nav-home-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 15px;
+  font-weight: 600;
+  color: inherit;
+  padding: 0 6px;
 }
 .app-nav-title {
   position: absolute;

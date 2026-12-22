@@ -16,5 +16,9 @@ public record MerchantSettlementBatchDto(
         long settledCents,
         long pendingCents,
         long failedCount,
-        String batchStatus
+        String batchStatus,
+        /** M-2：已冲正（VOIDED/REVERSED）金额桶。 */
+        long voidedCents,
+        /** M-2：分账失败（WECHAT_FAILED/FAILED）金额桶。 */
+        long failedCents
 ) {}

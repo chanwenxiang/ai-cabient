@@ -1553,6 +1553,10 @@
       "why": "配置态：将邑识别映射配置（ACTIVE/DISABLED 启停）"
     },
     {
+      "entity": "JiangyiMultiShelfJob",
+      "why": "运营异步任务快照（RUNNING/COMPLETED）：跨实例轮询展示产物，终态由执行器写回、超时由 prune 标记，不参与资金/订单状态机"
+    },
+    {
       "entity": "JiangyiDevice",
       "why": "配置态：将邑设备绑定态（BOUND/UNBOUND/RETIRED 配置翻转，非流程卡点）"
     },

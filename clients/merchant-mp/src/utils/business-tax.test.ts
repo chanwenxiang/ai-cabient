@@ -39,23 +39,23 @@ describe('business-tax · M6c', () => {
     ).toBeNull();
   });
 
-  it('税号须为 18 位统一社会信用代码格式（审计 P3）', () => {
+  it('税号须为 15-20 位数字或大写字母（兼容老税号与统一社会信用代码）', () => {
     expect(taxProfileFormError({ companyName: '甲', taxNo: 'T1', address: '', phone: '' })).toBe(
-      '税号应为 18 位统一社会信用代码（数字或大写字母，不含 I/O/S/V/Z）'
+      '税号应为 15-20 位数字或大写字母'
     );
-    // 17 位
+    // 15 位老税号
     expect(
-      taxProfileFormError({ companyName: '甲', taxNo: '91330100MA27X8BJ0', address: '', phone: '' })
-    ).not.toBeNull();
-    // 含禁用字母 I
+      taxProfileFormError({ companyName: '甲', taxNo: '123456789012345', address: '', phone: '' })
+    ).toBeNull();
+    // 18 位统一社会信用代码
     expect(
       taxProfileFormError({
         companyName: '甲',
-        taxNo: '91330100MA27X8BI0X',
+        taxNo: '91330100MA27X8BJ0X',
         address: '',
         phone: ''
       })
-    ).not.toBeNull();
+    ).toBeNull();
     // 小写不通过
     expect(
       taxProfileFormError({
@@ -67,7 +67,7 @@ describe('business-tax · M6c', () => {
     ).not.toBeNull();
   });
 
-  it('保存 body 去空白并省略空选填', () => {
+  it('保存 body 去空白并显式发送空选填（让后端真正清空）', () => {
     expect(
       buildSaveTaxProfileBody('m1', {
         companyName: ' 甲 ',
@@ -79,7 +79,7 @@ describe('business-tax · M6c', () => {
       merchantId: 'm1',
       companyName: '甲',
       taxNo: 'T1',
-      address: undefined,
+      address: '',
       phone: '138'
     });
   });

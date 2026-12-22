@@ -328,7 +328,8 @@
           <!-- P1-29（2026-12-05）：商户端不再提供「完成并过账」。
                盘点差异直接改库存且不可逆，商户自己录、自己过等于自审自批；
                过账必须由另一位运营在后台「复盘调整」执行，故这里只保留「提交待复核」。 -->
-          <app-button :loading="acting" label="提交待复核" @click="doComplete" />
+          <app-button v-if="canRequest" :loading="acting" label="提交待复核" @click="doComplete" />
+          <text v-else class="dock-label">当前账号无盘点操作权限</text>
         </view>
       </template>
     </view>
@@ -389,6 +390,7 @@ interface PhotoView {
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
+const canView = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));
 
 const mode = ref<'list' | 'create' | 'detail'>('list');
 const warehouseName = ref('');
@@ -463,6 +465,7 @@ const dockSummary = computed(() => {
 
 /** 三种模式各有自己的主操作；详情在终态（已过账/已取消/已完成）不再给操作条。 */
 const showDock = computed(() => {
+  if (!canView.value) return false;
   if (mode.value === 'list' || mode.value === 'create') return true;
   return !!detail.value && !isDone.value;
 });
@@ -516,6 +519,10 @@ async function bootstrap(preferDetailId = 0) {
   // R3-B-R3-4/R4-B-新3：弱网（服务端 me 不可知）≠「无盘点权限」——报网络错误可重试
   if (!meFromServer.value) {
     listError.value = '网络异常，暂时无法确认权限，请重试';
+    return;
+  }
+  if (!canView.value) {
+    listError.value = '当前账号无盘点查看权限';
     return;
   }
   if (!(await resolveWarehouse())) return;
@@ -684,7 +691,7 @@ async function reloadDetailPreservingDrafts() {
 
 // ── 行编辑 ──
 function rowEditable(row: EditRow): boolean {
-  return isLineEditable(detail.value?.status, row.status);
+  return canRequest.value && isLineEditable(detail.value?.status, row.status);
 }
 
 /** 复读共享判据：空输入 = 未录入（null），不是「实盘 0」 */

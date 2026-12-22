@@ -84,7 +84,7 @@
           >
           <text class="balance-warning">{{ payReadyHintText }}</text>
           <text v-if="balanceInsufficient" class="balance-warning">
-            可用余额不足预授权 ¥{{ needYuan }}，请先充值或开通免密后再开门
+            {{ balanceInsufficientText }}
           </text>
           <!-- #ifndef MP-ALIPAY -->
           <view v-if="wechatPayLive || (devTools && wechatRechargeEnabled)" class="btn-slot">
@@ -128,9 +128,20 @@
             />
           </view>
           <!-- #endif -->
+          <!-- #ifndef MP-ALIPAY -->
           <view role="button" class="support-link app-link-chevron" @click="goRechargePage"
             >去充值页选择金额</view
           >
+          <!-- #endif -->
+          <!-- #ifdef MP-ALIPAY -->
+          <view
+            v-if="alipayPayLive || (devTools && alipayRechargeEnabled)"
+            role="button"
+            class="support-link app-link-chevron"
+            @click="goRechargePage"
+            >去充值页选择金额</view
+          >
+          <!-- #endif -->
         </view>
         <view role="button" class="support-link muted" @click="contactOps">联系现场运营</view>
       </view>
@@ -283,6 +294,14 @@ const balanceInsufficient = computed(() => {
   if (!account.value || payReady.value) return false;
   return availableCents(account.value) < preauthCents.value;
 });
+const balanceInsufficientText = computed(() => {
+  // #ifdef MP-ALIPAY
+  return `可用余额不足预授权 ¥${needYuan.value}，请联系现场运营协助开门`;
+  // #endif
+  // #ifndef MP-ALIPAY
+  return `可用余额不足预授权 ¥${needYuan.value}，请先充值或开通免密后再开门`;
+  // #endif
+});
 // 微信端已裁掉支付宝渠道（2026-12-09 F5）：这里再兜一层，杜绝任何来源的 ALIPAY 走到支付宝文案。
 let isMpWeixin = false;
 // #ifdef MP-WEIXIN
@@ -302,7 +321,7 @@ const payDesc = computed(() => {
   if (c === 'ALIPAY' && !isMpWeixin) {
     // 支付宝端签约入口已收窄（§22 P3 / §15）：不再「推荐开通」，如实说明
     return isMpAlipay
-      ? '支付宝免密（芝麻先享）暂未开通；可先充值余额，用余额预授权开门。'
+      ? '支付宝免密（芝麻先享）暂未开通；可用余额充足时可预授权开门，不足请联系现场运营。'
       : '推荐开通支付宝先享后付：关门后自动按实际取货金额扣款。';
   }
   return '请开通对应渠道的先享后付；可用余额满足预授权也可临时开门。';

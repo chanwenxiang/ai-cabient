@@ -51,4 +51,20 @@ describe('dispute-list · M7/M7b', () => {
     expect(merchantDisputeResolveConfirmContent('WAIVE', '免单')).toContain('免单');
     expect(merchantDisputeResolveConfirmContent('KEEP', '维持原判')).toBe('确认维持原判？');
   });
+
+  it('M-3 确认面展示识别清单与金额/退款额', () => {
+    const content = merchantDisputeResolveConfirmContent('CONFIRM', '按识别清单结案', {
+      items: [
+        { name: '矿泉水', quantity: 2, amountText: '¥4.00' },
+        { name: '冰红茶', quantity: 1, amountText: '¥3.00' }
+      ],
+      totalText: '¥7.00'
+    });
+    expect(content).toContain('矿泉水 ×2 ¥4.00');
+    expect(content).toContain('冰红茶 ×1 ¥3.00');
+    expect(content).toContain('合计 ¥7.00');
+    expect(
+      merchantDisputeResolveConfirmContent('WAIVE', '免单', { refundText: '¥12.00' })
+    ).toContain('¥12.00');
+  });
 });

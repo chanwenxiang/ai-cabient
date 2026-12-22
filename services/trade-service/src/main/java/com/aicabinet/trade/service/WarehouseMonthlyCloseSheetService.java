@@ -569,10 +569,10 @@ public class WarehouseMonthlyCloseSheetService {
                 lossAmount, surplusAmount, lineDtos.size(), null, null, null, sheet.getCreatedAt(), lineDtos);
     }
 
-    /** 差异金额 = 数量 × 目录采购成本；成本未配置 → null（行级留空，合计不计入）。 */
+    /** 差异金额 = 数量(支) × 每支成本（目录每件价 ÷ 件装数）；成本未配置 → null（行级留空，合计不计入）。 */
     private Long amountFor(String skuId, int qty) {
         Integer unitCost = skuCatalogMapper.findById(skuId)
-                .map(SkuCatalog::getPurchaseCostCents)
+                .map(SkuCatalog::unitCostPerPieceCents)
                 .orElse(null);
         if (unitCost == null) {
             return null;

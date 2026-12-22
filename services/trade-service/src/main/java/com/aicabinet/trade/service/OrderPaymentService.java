@@ -42,6 +42,8 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -970,6 +972,36 @@ public class OrderPaymentService {
     /** 已完成退款合计（分）。 */
     public int refundedCompletedCents(String orderId) {
         return paymentOperationRepository.refundedCompletedCents(orderId);
+    }
+
+    /** 单张订单的已完成流水口径（扣款合计、退款合计），与单笔方法逐字段同源。 */
+    public record LedgerTotals(int chargedCents, int refundedCents) {}
+
+    /**
+     * C-03：整页批量聚合订单支付流水（一次查询），供列表/汇总读面与详情同一口径过账本。
+     * 聚合规则严格复用 chargedCompletedCents/refundedCompletedCents 的逐行 clamp 语义。
+     */
+    public Map<String, LedgerTotals> completedLedgerByOrderIds(Collection<String> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        Map<String, int[]> acc = new HashMap<>();
+        for (PaymentOperation op : paymentOperationRepository.findCompletedPaymentOpsByOrderIds(orderIds)) {
+            if (op.getOrderId() == null || op.getOrderId().isBlank()) {
+                continue;
+            }
+            int[] totals = acc.computeIfAbsent(op.getOrderId(), k -> new int[2]);
+            if ("CHARGE".equals(op.getOperationType())
+                    || "ADJUST_CHARGE".equals(op.getOperationType())
+                    || "PREAUTH_CAPTURE".equals(op.getOperationType())) {
+                totals[0] += Math.max(0, op.getAmountCents());
+            } else if ("REFUND".equals(op.getOperationType())) {
+                totals[1] += Math.max(0, op.getAmountCents());
+            }
+        }
+        Map<String, LedgerTotals> out = new HashMap<>();
+        acc.forEach((orderId, totals) -> out.put(orderId, new LedgerTotals(totals[0], totals[1])));
+        return out;
     }
 
     /**

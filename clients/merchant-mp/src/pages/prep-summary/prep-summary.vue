@@ -132,7 +132,7 @@ const rows = computed<SummaryRow[]>(() =>
     skuName: String(r.skuName || r.skuId || ''),
     imageUrl: String(r.imageUrl || ''),
     barcode: String(r.barcode || ''),
-    unit: String(r.unit || '件'),
+    unit: String(r.unit || '支'),
     packQty: Math.trunc(Number(r.packQty)) > 0 ? Math.trunc(Number(r.packQty)) : 1,
     confirmQty: Number(r.confirmQty) || 0,
     deviceNames: (r.deviceNames || []).map((d) => String(d))
@@ -346,15 +346,24 @@ function saveToAlbum(filePath: string): Promise<void> {
   });
 }
 
+// M-15：多页导出中途失败要能续传，避免重试重复保存已完成页。
+let exportResumeKey = '';
+let exportSavedPages = 0;
+
 async function exportImages() {
   if (exporting.value || !rows.value.length) return;
   exporting.value = true;
+  const total = Math.ceil(rows.value.length / PAGE_ROWS);
+  const resumeKey = `${rows.value.map((r) => `${r.skuId}:${r.confirmQty}`).join('|')}#${total}`;
+  if (resumeKey !== exportResumeKey) {
+    exportResumeKey = resumeKey;
+    exportSavedPages = 0;
+  }
   try {
     const canvas = await getCanvasNode();
     const ctx = canvas.getContext('2d');
     const dpr = 2;
-    const total = Math.ceil(rows.value.length / PAGE_ROWS);
-    for (let i = 0; i < total; i++) {
+    for (let i = exportSavedPages; i < total; i++) {
       const pageRows = rows.value.slice(i * PAGE_ROWS, (i + 1) * PAGE_ROWS);
       canvas.width = CANVAS_W * dpr;
       canvas.height = canvasHeight(pageRows.length) * dpr;
@@ -370,10 +379,19 @@ async function exportImages() {
         });
       });
       await saveToAlbum(filePath);
+      exportSavedPages = i + 1;
     }
+    exportSavedPages = 0;
     showSuccess(total > 1 ? `已保存 ${total} 张清单图` : '已保存到相册');
   } catch (e) {
-    showLongError(e, '清单图片生成失败，可先截图');
+    if (exportSavedPages > 0) {
+      showLongError(
+        `已保存 ${exportSavedPages}/${total} 张，第 ${exportSavedPages + 1} 张导出失败，可再次点击继续剩余页`,
+        '清单图片导出未完成'
+      );
+    } else {
+      showLongError(e, '清单图片生成失败，可先截图');
+    }
   } finally {
     exporting.value = false;
   }

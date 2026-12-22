@@ -220,4 +220,10 @@ describe('isPayReady', () => {
     expect(isPayReady(null)).toBe(false);
     expect(isPayReady(undefined)).toBe(false);
   });
+
+  it('F-02：支付宝未开免密且余额不足时提示联系现场运营，不再写「推荐开通」', () => {
+    const hint = payReadyHint(acc({ availableCents: 0 }), 'ALIPAY', 2000);
+    expect(hint).toContain('请联系现场运营');
+    expect(hint).not.toContain('推荐');
+  });
 });

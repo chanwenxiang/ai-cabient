@@ -333,7 +333,13 @@ async function loadMore() {
       tab.value === 'FAILED'
         ? mergeFailedPages(rows, [], seen)
         : rows.filter((x) => x.splitId && !seen.has(x.splitId));
-    list.value = list.value.concat(appended);
+    if (tab.value === 'FAILED') {
+      // M-9：失败页签由 WECHAT_FAILED / FAILED 两源合并，页内排序不足以保证跨页顺序；
+      // 合并后对整体按 createdAt 倒序重排。
+      list.value = mergeFailedPages(list.value.concat(appended), []);
+    } else {
+      list.value = list.value.concat(appended);
+    }
     pageIndex.value = next;
     if (total > 0) listTotal.value = total;
     hasMore.value =

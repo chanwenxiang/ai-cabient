@@ -65,6 +65,14 @@
               <text class="info-label">信号强度</text>
               <text class="info-val">{{ signalText }}</text>
             </view>
+            <view v-if="currentTempC != null" class="info-cell">
+              <text class="info-label">当前温度</text>
+              <text class="info-val">{{ currentTempC }}°C</text>
+            </view>
+            <view class="info-cell">
+              <text class="info-label">门/补货状态</text>
+              <text class="info-val">{{ doorStatusText }}</text>
+            </view>
           </view>
           <text v-if="goodsStockHint" class="meta-line stock-warn">{{ goodsStockHint }}</text>
           <text v-if="salesLocked" class="locked-banner"
@@ -336,7 +344,7 @@
 </template>
 
 <script setup lang="ts">
-import { onLoad } from '@dcloudio/uni-app';
+import { onLoad, onShow } from '@dcloudio/uni-app';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import { dictLabel } from '@aicabinet/shared-dict';
@@ -405,6 +413,17 @@ const deployedAt = ref('');
 const lastOnlineAt = ref('');
 const lastOfflineAt = ref('');
 const signalStrength = ref<number | null>(null);
+const currentTempC = ref<number | null>(null);
+const activeSessionState = ref('');
+const replenishmentInProgress = ref(false);
+let detailLoadedOnce = false;
+const doorStatusText = computed(() => {
+  if (replenishmentInProgress.value) return '补货中';
+  const st = String(activeSessionState.value || '').toUpperCase();
+  if (st === 'SHOPPING') return '门已开（使用中）';
+  if (st === 'OPENING' || st === 'CREATED') return '开门中';
+  return '无进行中会话';
+});
 const summary = ref<import('@aicabinet/shared-types').OpenApiMerchantDeviceSalesSummaryDto | null>(
   null
 );
@@ -552,6 +571,11 @@ onLoad((opts) => {
   loadDetail();
 });
 
+onShow(() => {
+  // R-10：从后台/其它页回到本页时静默刷新在线/门状态（首屏由 onLoad 负责，避免重复请求）。
+  if (detailLoadedOnce && deviceId.value) void loadDetail();
+});
+
 function readExtendedDeviceFields(settings: OpenApiMerchantDeviceSettingsDto) {
   return {
     salesLocked: !!settings.salesLocked,
@@ -583,6 +607,10 @@ function applyDeviceSettings(settings: OpenApiMerchantDeviceSettingsDto) {
   routeCode.value = ext.routeCode;
   lifecycleStatus.value = ext.lifecycleStatus;
   firmwareVersion.value = ext.firmwareVersion;
+  currentTempC.value =
+    settings.currentTempC == null || Number.isNaN(Number(settings.currentTempC))
+      ? null
+      : Number(settings.currentTempC);
   latitude.value = ext.latitude;
   longitude.value = ext.longitude;
   formName.value = settings.deviceName || '';
@@ -751,12 +779,16 @@ async function loadDetail() {
       me: me.value
     });
     applyDeviceSettings(settings);
+    const currentRow = devices.find((d) => String(d.deviceId || '') === deviceId.value);
+    activeSessionState.value = String(currentRow?.activeSessionState || '');
+    replenishmentInProgress.value = !!currentRow?.replenishmentInProgress;
     await loadDeviceExtras(seq);
   } catch (e) {
     if (seq !== loadSeq) return;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     loading.value = false;
+    detailLoadedOnce = true;
   }
 }
 

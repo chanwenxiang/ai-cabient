@@ -105,13 +105,43 @@ export function disputeSlaDetailLabel(item: {
   return '暂无';
 }
 
-/** 结案确认框正文（写路径仍走 money-ui-contracts body）。 */
+export type MerchantDisputeConfirmDetails = {
+  items?: Array<{ name: string; quantity: number; amountText: string }>;
+  totalText?: string;
+  refundText?: string;
+  billedText?: string;
+};
+
+/**
+ * 结案确认框正文（写路径仍走 money-ui-contracts body）。
+ * M-3：不可逆动钱前必须把「将确认哪些行 / 合计多少钱 / 将退多少钱」写进确认面。
+ */
 export function merchantDisputeResolveConfirmContent(
   type: 'KEEP' | 'WAIVE' | 'CONFIRM',
-  typeLabel: string
+  typeLabel: string,
+  details?: MerchantDisputeConfirmDetails
 ): string {
   if (type === 'WAIVE') {
-    return '确认免单并原路退款？货已离柜请选「仅退款」逻辑由系统按默认处理。';
+    return details?.refundText
+      ? `确认免单并原路退款 ${details.refundText}？退款后不可撤销，商品不回库，款项退回消费者支付渠道。`
+      : '确认免单并原路退款？退款后不可撤销，商品不回库，款项退回消费者支付渠道。';
   }
-  return `确认${typeLabel}？`;
+  if (type === 'CONFIRM') {
+    const items = details?.items || [];
+    if (items.length) {
+      const lines = items.slice(0, 6).map((it, idx) => {
+        const base = `${idx + 1}. ${it.name} ×${it.quantity} ${it.amountText}`;
+        return base;
+      });
+      if (items.length > 6) {
+        lines.push(`…等 ${items.length} 项`);
+      }
+      const total = details?.totalText ? `\n合计 ${details.totalText}` : '';
+      return `确认按以下识别清单结案并真实扣款？\n${lines.join('\n')}${total}`;
+    }
+    return `确认${typeLabel}？`;
+  }
+  return details?.billedText
+    ? `确认${typeLabel}，维持原账单 ${details.billedText}？`
+    : `确认${typeLabel}？`;
 }

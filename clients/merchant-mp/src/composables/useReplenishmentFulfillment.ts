@@ -141,7 +141,13 @@ export function useReplenishmentFulfillment(opts: {
     try {
       const location = await getLocationWithTimeout(5000);
       return {
-        body: { latitude: location.latitude, longitude: location.longitude },
+        body: {
+          latitude: location.latitude,
+          longitude: location.longitude,
+          ...(Number.isFinite(Number(location.accuracy))
+            ? { accuracyMeters: Number(location.accuracy) }
+            : {})
+        },
         locationOk: true
       };
     } catch {
@@ -158,7 +164,13 @@ export function useReplenishmentFulfillment(opts: {
       try {
         const location = await getLocationWithTimeout(8000);
         return {
-          body: { latitude: location.latitude, longitude: location.longitude },
+          body: {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            ...(Number.isFinite(Number(location.accuracy))
+              ? { accuracyMeters: Number(location.accuracy) }
+              : {})
+          },
           locationOk: true
         };
       } catch {
@@ -332,10 +344,12 @@ export function useReplenishmentFulfillment(opts: {
     line.quantity = Math.max(0, cur + delta);
   }
 
-  function adjustQty(line: Line, delta: number) {
-    if (!canAdjustLineQty(line)) return;
+  function adjustQty(line: Line, delta: number): boolean {
+    if (!canAdjustLineQty(line)) return false;
+    const before = Number(line.quantity) || 0;
     if (delta > 0) increaseLineQty(line, delta);
     else decreaseLineQty(line, delta);
+    return (Number(line.quantity) || 0) !== before;
   }
 
   /**

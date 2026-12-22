@@ -456,9 +456,11 @@ async function onEditNickname() {
         }) => void;
       }
     | undefined;
+  let promptUnavailable = false;
   const alipayRes = await new Promise<{ ok?: boolean; inputValue?: string }>((resolve) => {
     const prompt = myApi?.prompt;
     if (typeof prompt !== 'function') {
+      promptUnavailable = true;
       resolve({ ok: false });
       return;
     }
@@ -472,6 +474,10 @@ async function onEditNickname() {
       fail: () => resolve({ ok: false })
     });
   });
+  if (promptUnavailable) {
+    showError('当前版本不支持修改昵称，请升级支付宝后重试');
+    return;
+  }
   confirmed = !!alipayRes.ok;
   nickname = String(alipayRes.inputValue || '').trim();
   // #endif

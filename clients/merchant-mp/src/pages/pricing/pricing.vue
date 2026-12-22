@@ -128,7 +128,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
-import { onShow } from '@dcloudio/uni-app';
+import { onHide, onShow, onUnload } from '@dcloudio/uni-app';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import AppSheet from '@/components/AppSheet.vue';
 import {
@@ -227,7 +227,17 @@ function draftValueFor(p: MerchantSkuPricing) {
 }
 
 onShow(() => {
-  void load(true);
+  // R-16：离开页面前未失焦的草稿先落库，再重新拉服务端数据，避免静默丢失。
+  void (async () => {
+    await flushPendingDrafts();
+    await load(true);
+  })();
+});
+onHide(() => {
+  void flushPendingDrafts();
+});
+onUnload(() => {
+  void flushPendingDrafts();
 });
 
 function denyPricingAccess() {
@@ -333,7 +343,25 @@ function onDevicePick(e: { detail: { value: string } }) {
   void load(false);
 }
 
-async function savePrice(p: MerchantSkuPricing) {
+let draftFlushInFlight: Promise<void> | null = null;
+
+/** R-16：把尚未失焦提交的草稿按行落库（隐藏/离开页面/切回时调用）。 */
+async function flushPendingDrafts(): Promise<void> {
+  if (draftFlushInFlight) return draftFlushInFlight;
+  draftFlushInFlight = (async () => {
+    for (const p of [...rows.value]) {
+      const key = draftKey(p);
+      const raw = (draft.value[key] || '').trim();
+      if (raw === draftValueFor(p)) continue;
+      await savePrice(p, true);
+    }
+  })().finally(() => {
+    draftFlushInFlight = null;
+  });
+  return draftFlushInFlight;
+}
+
+async function savePrice(p: MerchantSkuPricing, silent = false) {
   if (!canEdit.value || !p.deviceId) return;
   const key = draftKey(p);
   if (savingKey.value === key) return;
@@ -343,16 +371,16 @@ async function savePrice(p: MerchantSkuPricing) {
   if (raw === prev) return;
   const priceCents = raw === '' ? null : yuanToCents(raw);
   if (raw !== '' && (priceCents == null || priceCents < 0)) {
-    showError('价格无效');
+    if (!silent) showError('价格无效');
     return;
   }
   // 后端 SkuPriceBounds 恒回解析后的界（运行时不会为 null；类型可空仅为兼容旧 DTO）。
   if (p.minPriceCents != null && priceCents != null && priceCents < p.minPriceCents) {
-    showError(`不低于 ${fmtMoney(p.minPriceCents)}`);
+    if (!silent) showError(`不低于 ${fmtMoney(p.minPriceCents)}`);
     return;
   }
   if (p.maxPriceCents != null && priceCents != null && priceCents > p.maxPriceCents) {
-    showError(`不高于 ${fmtMoney(p.maxPriceCents)}`);
+    if (!silent) showError(`不高于 ${fmtMoney(p.maxPriceCents)}`);
     return;
   }
 
@@ -368,7 +396,7 @@ async function savePrice(p: MerchantSkuPricing) {
       rows.value[idx] = { ...rows.value[idx], ...updated };
       draft.value[key] = draftValueFor(rows.value[idx]);
     }
-    showSuccess('已更新');
+    if (!silent) showSuccess('已更新');
   } catch (e) {
     draft.value[key] = prev;
     const err = e as { status?: number; message?: string };

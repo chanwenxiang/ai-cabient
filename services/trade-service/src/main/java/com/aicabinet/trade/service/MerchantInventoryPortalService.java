@@ -302,6 +302,12 @@ public class MerchantInventoryPortalService {
 
     @Transactional(readOnly = true)
     public List<ReplenishmentTaskDto> listReplenishmentTasks(Long userId, String status, String deviceId) {
+        return listReplenishmentTasks(userId, status, deviceId, 0, 100);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ReplenishmentTaskDto> listReplenishmentTasks(Long userId, String status, String deviceId,
+                                                              int page, int size) {
         permissionService.requirePermission(userId, "merchant:replenishment:view");
         merchantPortalGuard.requireAccess(userId);
         Set<String> allowed = merchantFeaturePackService.allowedDeviceIdsForPack(
@@ -316,11 +322,19 @@ public class MerchantInventoryPortalService {
         List<String> statuses = status != null && !status.isBlank()
                 ? List.of(status.trim().toUpperCase())
                 : List.of(STATUS_PENDING, STATUS_IN_PROGRESS, "COMPLETED");
+        // R-19：待办/进行中优先排序再分页，避免历史完成单把待办挤到 100 条窗口之外；
+        // 默认 page=0/size=100 保持老调用方兼容。
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 200));
         List<ReplenishmentTask> tasks = replenishmentTaskRepository.findByStatusIn(statuses).stream()
                 .filter(t -> inDeviceScope(allowed, t.getDeviceId()))
                 .filter(t -> deviceId == null || deviceId.isBlank() || deviceId.trim().equals(t.getDeviceId()))
-                .sorted(Comparator.comparing(ReplenishmentTask::getCreatedAt).reversed())
-                .limit(100)
+                .sorted(Comparator
+                        .comparingInt((ReplenishmentTask t) ->
+                                "COMPLETED".equals(t.getStatus()) || "CANCELLED".equals(t.getStatus()) ? 1 : 0)
+                        .thenComparing(ReplenishmentTask::getCreatedAt, Comparator.reverseOrder()))
+                .skip((long) safePage * safeSize)
+                .limit(safeSize)
                 .toList();
         Map<Long, ReplenishmentRoute> routesById = loadRoutesById(tasks);
         Set<Long> taskIds = tasks.stream()
@@ -552,7 +566,8 @@ public class MerchantInventoryPortalService {
                 route != null ? route.getPlannedDate() : null,
                 evidenceCount,
                 lineSummary,
-                deviceHasCoords
+                deviceHasCoords,
+                t.getLinesConfirmedAt()
         );
     }
 

@@ -141,7 +141,7 @@ async function onSendSms() {
   sending.value = true;
   try {
     await sendSmsCode(target);
-    uni.showToast({ title: '短信验证码已发送', icon: 'none' });
+    uni.showToast({ title: '若该号码已开通，验证码将发送到该手机', icon: 'none' });
     smsCode.value = '';
     startCountdown();
   } catch (e) {

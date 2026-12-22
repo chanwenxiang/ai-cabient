@@ -24,7 +24,7 @@ export function useReplenishmentDetail(opts: {
   selected: Ref<Task | null>;
   lines: Ref<Line[]>;
   linesConfirmed: Ref<boolean>;
-  evidenceItems: Ref<{ localPath: string; fileId?: number }[]>;
+  evidenceItems: Ref<{ localPath: string; fileId?: number; loadFailed?: boolean }[]>;
   detailVisible: Ref<boolean>;
   sheetCloseArmed: Ref<boolean>;
   detailLoading: Ref<boolean>;
@@ -127,7 +127,10 @@ export function useReplenishmentDetail(opts: {
     opts.selected.value = { ...(fromList || task) };
     opts.sheetCloseArmed.value = false;
     opts.detailVisible.value = true;
-    opts.linesConfirmed.value = opts.selected.value.status === 'COMPLETED';
+    // R-12：用服务端持久化的 linesConfirmedAt 恢复「清单已确认」，不再只靠页面内存。
+    const confirmedAt = (opts.selected.value as Task & { linesConfirmedAt?: string | null })
+      .linesConfirmedAt;
+    opts.linesConfirmed.value = opts.selected.value.status === 'COMPLETED' || !!confirmedAt;
     opts.evidenceItems.value = [];
     const taskId = opts.selected.value.taskId;
     if (typeof taskId === 'number') opts.restoreDoorState(taskId);
@@ -142,7 +145,11 @@ export function useReplenishmentDetail(opts: {
       if (seq !== openTaskSeq) return;
       opts.allTasks.value = latest;
       const fresh = latest.find((t) => t.taskId === task.taskId);
-      if (fresh) opts.selected.value = { ...fresh };
+      if (fresh) {
+        opts.selected.value = { ...fresh };
+        const confirmedAt = (fresh as Task & { linesConfirmedAt?: string | null }).linesConfirmedAt;
+        if (fresh.status === 'COMPLETED' || confirmedAt) opts.linesConfirmed.value = true;
+      }
     } catch {
       /* keep selected */
     }
@@ -291,10 +298,30 @@ export function useReplenishmentDetail(opts: {
     }
   }
 
+  /** R-11：鉴权下载失败后重试（重新拉取凭证并下载，不回退鉴权相对路径）。 */
+  async function retryEvidence() {
+    const task = opts.selected.value;
+    const taskId = task?.taskId;
+    if (!task || typeof taskId !== 'number') return;
+    try {
+      const evidence = await merchantApi.listReplenishmentEvidence(taskId);
+      const mapped = await mapEvidenceFiles(task, evidence || []);
+      opts.evidenceItems.value = mapped;
+      opts.evidenceCountMap.value = mergeEvidenceCountMap(
+        opts.evidenceCountMap.value,
+        taskId,
+        mapped.length
+      );
+    } catch (e) {
+      showLongError(e, '凭证加载失败');
+    }
+  }
+
   function previewEvidence(index: number) {
+    const current = opts.evidenceItems.value[index]?.localPath;
     const urls = opts.evidenceItems.value.map((i) => i.localPath).filter(Boolean);
-    if (!urls.length) return;
-    uni.previewImage({ urls, current: urls[index] || urls[0] });
+    if (!urls.length || !current) return;
+    uni.previewImage({ urls, current });
   }
 
   function closeDetail() {
@@ -313,6 +340,7 @@ export function useReplenishmentDetail(opts: {
     handleDeepLinkAfterLoad,
     openTask,
     addEvidence,
+    retryEvidence,
     previewEvidence,
     closeDetail
   };

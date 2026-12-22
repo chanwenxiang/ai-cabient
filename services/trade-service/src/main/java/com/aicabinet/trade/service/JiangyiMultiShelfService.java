@@ -3,12 +3,16 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.JiangyiDevice;
+import com.aicabinet.trade.domain.JiangyiMultiShelfJob;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.dto.JiangyiRestockDtos.RestockProgress;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
+import com.aicabinet.trade.mapper.JiangyiMultiShelfJobMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -27,10 +32,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 多柜批量同步上架（V16 §7.11/§7.12）：商品级采集审核通过后，把同一商品一次同步到多台已有库存的柜机。
@@ -56,6 +64,15 @@ public class JiangyiMultiShelfService {
     private static final int MAX_FLOOR = 10;
     private static final int MAX_RETAINED_JOBS = 50;
     private static final long JOB_TTL_MILLIS = TimeUnit.HOURS.toMillis(2);
+    /** B-2：单柜厂商接口调用上限（超时即标记该柜失败，不阻塞后续柜机/其他任务）。 */
+    static final long DEVICE_CALL_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(60);
+    /** B-3：RUNNING 超过该时长视为执行实例失联/重启，标记中断失败并允许回收。 */
+    static final long RUNNING_STALE_MILLIS = TimeUnit.MINUTES.toMillis(30);
+    /** B-2：任务线程池大小（跨任务并行；单任务内部逐柜串行）。 */
+    private static final int JOB_POOL_THREADS = 4;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String INTERRUPTED_DEVICE_MESSAGE =
+            "任务执行中断（服务重启或超时），结果未知；请到柜机核实是否已提交，勿重复提交";
 
     public static final String STATUS_PENDING = "PENDING";
     public static final String STATUS_SHELVED = "SHELVED";
@@ -77,6 +94,9 @@ public class JiangyiMultiShelfService {
     private final AdminAuditService auditService;
     private final OpsExceptionService opsExceptionService;
     private final Executor jobExecutor;
+    private final Executor deviceCallExecutor;
+    private final long deviceCallTimeoutMs;
+    private final JiangyiMultiShelfJobMapper jobMapper;
     private final Map<String, ShelfJobState> jobs = new ConcurrentHashMap<>();
 
     @Autowired
@@ -87,9 +107,11 @@ public class JiangyiMultiShelfService {
                                     SkuCatalogMapper skuCatalogMapper,
                                     MerchantScopeService merchantScopeService,
                                     AdminAuditService auditService,
-                                    OpsExceptionService opsExceptionService) {
+                                    OpsExceptionService opsExceptionService,
+                                    JiangyiMultiShelfJobMapper jobMapper) {
         this(restockService, inventoryMapper, jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper,
-                merchantScopeService, auditService, opsExceptionService, newJobExecutor());
+                merchantScopeService, auditService, opsExceptionService, newJobExecutor(),
+                newDeviceCallExecutor(), DEVICE_CALL_TIMEOUT_MS, jobMapper);
     }
 
     /** 供单测注入同步/手工执行器，确保异步状态机可确定性断言。 */
@@ -102,6 +124,24 @@ public class JiangyiMultiShelfService {
                              AdminAuditService auditService,
                              OpsExceptionService opsExceptionService,
                              Executor jobExecutor) {
+        this(restockService, inventoryMapper, jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper,
+                merchantScopeService, auditService, opsExceptionService, jobExecutor,
+                null, DEVICE_CALL_TIMEOUT_MS, null);
+    }
+
+    /** 供单测注入持久化 mapper / 单柜调用执行器 / 超时阈值。 */
+    JiangyiMultiShelfService(JiangyiRestockService restockService,
+                             DeviceSkuInventoryMapper inventoryMapper,
+                             JiangyiDeviceMapper jiangyiDeviceMapper,
+                             DeviceInfoMapper deviceInfoMapper,
+                             SkuCatalogMapper skuCatalogMapper,
+                             MerchantScopeService merchantScopeService,
+                             AdminAuditService auditService,
+                             OpsExceptionService opsExceptionService,
+                             Executor jobExecutor,
+                             Executor deviceCallExecutor,
+                             long deviceCallTimeoutMs,
+                             JiangyiMultiShelfJobMapper jobMapper) {
         this.restockService = restockService;
         this.inventoryMapper = inventoryMapper;
         this.jiangyiDeviceMapper = jiangyiDeviceMapper;
@@ -111,12 +151,23 @@ public class JiangyiMultiShelfService {
         this.auditService = auditService;
         this.opsExceptionService = opsExceptionService;
         this.jobExecutor = jobExecutor;
+        this.deviceCallExecutor = deviceCallExecutor;
+        this.deviceCallTimeoutMs = deviceCallTimeoutMs;
+        this.jobMapper = jobMapper;
     }
 
     private static ExecutorService newJobExecutor() {
-        // 全局单线程串行执行所有多柜任务：避免并发任务同时给多个柜提交导致互相覆盖；线程守护并在销毁时关闭。
-        return Executors.newSingleThreadExecutor(r -> {
+        // B-2：跨任务并行（固定小池），单任务内部仍逐柜串行，避免一个柜机 hang 阻塞所有运营的操作。
+        return Executors.newFixedThreadPool(JOB_POOL_THREADS, r -> {
             Thread t = new Thread(r, "jiangyi-multi-shelf");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    private static ExecutorService newDeviceCallExecutor() {
+        return Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "jiangyi-multi-shelf-device");
             t.setDaemon(true);
             return t;
         });
@@ -125,6 +176,9 @@ public class JiangyiMultiShelfService {
     @PreDestroy
     void shutdownJobExecutor() {
         if (jobExecutor instanceof ExecutorService es) {
+            es.shutdownNow();
+        }
+        if (deviceCallExecutor instanceof ExecutorService es) {
             es.shutdownNow();
         }
     }
@@ -239,16 +293,42 @@ public class JiangyiMultiShelfService {
     /** 查询任务快照：仅任务发起人可查看；任务不存在/已过期/跨操作人统一 404。 */
     public BatchShelfJob getShelfJob(Long operatorId, String skuId, String jobId) {
         String normalizedId = jobId == null ? "" : jobId.trim();
-        ShelfJobState state = normalizedId.isEmpty() ? null : jobs.get(normalizedId);
-        if (state == null || !state.skuId.equals(skuId)) {
+        if (normalizedId.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "多柜同步任务不存在或已过期");
         }
-        boolean sameOwner = state.operatorId == null ? operatorId == null
-                : state.operatorId.equals(operatorId);
+        JobView view = loadJobView(normalizedId);
+        if (view == null || !view.snapshot().skuId().equals(skuId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "多柜同步任务不存在或已过期");
+        }
+        boolean sameOwner = view.operatorId() == null ? operatorId == null
+                : view.operatorId().equals(operatorId);
         if (!sameOwner) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "多柜同步任务不存在或已过期");
         }
-        return state.snapshot;
+        return view.snapshot();
+    }
+
+    private record JobView(BatchShelfJob snapshot, Long operatorId) {}
+
+    /** B-1：优先读持久化任务（跨实例/重启可见）；无 mapper（单测）时回落进程内状态。 */
+    private JobView loadJobView(String jobId) {
+        if (jobMapper != null) {
+            JiangyiMultiShelfJob row = jobMapper.selectById(jobId);
+            if (row != null) {
+                BatchShelfJob snapshot = snapshotFromRow(row);
+                if (JOB_RUNNING.equals(row.getStatus())
+                        && System.currentTimeMillis() - row.getCreatedAtMs() > RUNNING_STALE_MILLIS) {
+                    interruptJobRow(row);
+                    snapshot = snapshotFromRow(row);
+                }
+                return new JobView(snapshot, row.getOperatorId());
+            }
+        }
+        ShelfJobState state = jobs.get(jobId);
+        if (state == null) {
+            return null;
+        }
+        return new JobView(state.snapshot, state.operatorId);
     }
 
     private void runShelfJob(String jobId) {
@@ -262,7 +342,7 @@ public class JiangyiMultiShelfService {
                     break;
                 }
                 String deviceName = state.deviceNames.getOrDefault(deviceId, deviceId);
-                BatchDeviceResult result = processDevice(
+                BatchDeviceResult result = processDeviceWithTimeout(
                         state.operatorId, state.skuId, state.floorNum, deviceId, deviceName);
                 state.updateDevice(result);
             }
@@ -296,6 +376,55 @@ public class JiangyiMultiShelfService {
         }
     }
 
+    /**
+     * B-2：单柜调用加超时上限——任一柜机厂商接口 hang 只把该柜标记失败并继续其余柜，
+     * 不再永久占住任务线程。超时/中断都提示结果未知并请到柜机核实，避免运营误重复提交。
+     */
+    private BatchDeviceResult processDeviceWithTimeout(Long operatorId, String skuId, int floor,
+                                                       String deviceId, String deviceName) {
+        if (deviceCallExecutor == null) {
+            return processDevice(operatorId, skuId, floor, deviceId, deviceName);
+        }
+        Future<BatchDeviceResult> future = null;
+        try {
+            future = submitDeviceCall(() ->
+                    processDevice(operatorId, skuId, floor, deviceId, deviceName));
+            return future.get(deviceCallTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            if (future != null) {
+                future.cancel(true);
+            }
+            long seconds = Math.max(1, deviceCallTimeoutMs / 1000);
+            String msg = "柜机响应超时（超过 " + seconds + " 秒），结果未知；请到柜机核实是否已提交，勿重复提交";
+            reportFailure(deviceId, skuId, floor, msg);
+            return new BatchDeviceResult(deviceId, deviceName, STATUS_FAILED, null, null, msg);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (future != null) {
+                future.cancel(true);
+            }
+            String msg = "任务被中断，结果未知；请到柜机核实是否已提交";
+            reportFailure(deviceId, skuId, floor, msg);
+            return new BatchDeviceResult(deviceId, deviceName, STATUS_FAILED, null, null, msg);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            String msg = rootMessage(cause);
+            reportFailure(deviceId, skuId, floor, msg);
+            return new BatchDeviceResult(deviceId, deviceName, STATUS_FAILED, null, null, msg);
+        }
+    }
+
+    private Future<BatchDeviceResult> submitDeviceCall(
+            java.util.concurrent.Callable<BatchDeviceResult> call) {
+        if (deviceCallExecutor instanceof ExecutorService es) {
+            return es.submit(call);
+        }
+        java.util.concurrent.FutureTask<BatchDeviceResult> task =
+                new java.util.concurrent.FutureTask<>(call);
+        deviceCallExecutor.execute(task);
+        return task;
+    }
+
     private BatchDeviceResult processDevice(Long operatorId, String skuId, int floor,
                                             String deviceId, String deviceName) {
         try {
@@ -326,23 +455,144 @@ public class JiangyiMultiShelfService {
         }
     }
 
+    /**
+     * B-3：回收任务。
+     * ① RUNNING 超过 {@link #RUNNING_STALE_MILLIS} ⇒ 标记中断失败（不自动重放已下发的提交）；
+     * ② 终态任务超过 {@link #JOB_TTL_MILLIS} 删除；
+     * ③ 达 {@link #MAX_RETAINED_JOBS} 上限时优先删最老终态；全为活跃任务则拒绝新提交（cap 生效）。
+     */
     private void pruneJobs() {
         long now = System.currentTimeMillis();
+        if (jobMapper != null) {
+            prunePersistedJobs(now);
+            return;
+        }
+        for (ShelfJobState state : jobs.values()) {
+            if (state.snapshot != null && JOB_RUNNING.equals(state.snapshot.status())
+                    && now - state.createdAtMs > RUNNING_STALE_MILLIS) {
+                state.interruptPendingDevices();
+            }
+        }
         jobs.entrySet().removeIf(e -> {
             BatchShelfJob snap = e.getValue().snapshot;
             return snap != null && JOB_COMPLETED.equals(snap.status())
                     && now - e.getValue().createdAtMs > JOB_TTL_MILLIS;
         });
-        if (jobs.size() < MAX_RETAINED_JOBS) {
-            return;
-        }
-        int removeCount = jobs.size() - MAX_RETAINED_JOBS + 1;
-        jobs.values().stream()
+        enforceRetainedCap(jobs.size(), () -> jobs.values().stream()
                 .filter(s -> s.snapshot != null && JOB_COMPLETED.equals(s.snapshot.status()))
                 .sorted(Comparator.comparingLong((ShelfJobState s) -> s.createdAtMs))
-                .limit(removeCount)
                 .map(s -> s.jobId)
-                .forEach(jobs::remove);
+                .limit(1)
+                .findFirst()
+                .ifPresent(jobs::remove));
+        if (jobs.size() >= MAX_RETAINED_JOBS) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "多柜同步任务队列繁忙，请稍后重试");
+        }
+    }
+
+    private void prunePersistedJobs(long now) {
+        List<JiangyiMultiShelfJob> rows = jobMapper.listAllOrderByCreatedAsc();
+        for (JiangyiMultiShelfJob row : rows) {
+            if (JOB_RUNNING.equals(row.getStatus())
+                    && now - row.getCreatedAtMs() > RUNNING_STALE_MILLIS) {
+                interruptJobRow(row);
+            }
+        }
+        rows = jobMapper.listAllOrderByCreatedAsc();
+        for (JiangyiMultiShelfJob row : rows) {
+            if (JOB_COMPLETED.equals(row.getStatus())
+                    && now - row.getCreatedAtMs() > JOB_TTL_MILLIS) {
+                jobMapper.deleteById(row.getJobId());
+                jobs.remove(row.getJobId());
+            }
+        }
+        enforceRetainedCap(rows.size(), () -> {
+            JiangyiMultiShelfJob oldestCompleted = jobMapper.listAllOrderByCreatedAsc().stream()
+                    .filter(r -> JOB_COMPLETED.equals(r.getStatus()))
+                    .findFirst()
+                    .orElse(null);
+            if (oldestCompleted != null) {
+                jobMapper.deleteById(oldestCompleted.getJobId());
+                jobs.remove(oldestCompleted.getJobId());
+            }
+        });
+        if (jobMapper.listAllOrderByCreatedAsc().size() >= MAX_RETAINED_JOBS) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "多柜同步任务队列繁忙，请稍后重试");
+        }
+    }
+
+    /** 超过 MAX_RETAINED_JOBS 时反复调用 removeOldestTerminal，最多删到 < MAX。 */
+    private void enforceRetainedCap(int initialCount, Runnable removeOldestTerminal) {
+        int count = initialCount;
+        while (count >= MAX_RETAINED_JOBS) {
+            int before = currentRetainedCount();
+            removeOldestTerminal.run();
+            int after = currentRetainedCount();
+            if (after >= before) {
+                break; // 没有可回收的终态任务
+            }
+            count = after;
+        }
+    }
+
+    private int currentRetainedCount() {
+        if (jobMapper == null) {
+            return jobs.size();
+        }
+        Long count = jobMapper.selectCount(null);
+        return count == null ? 0 : count.intValue();
+    }
+
+    private void interruptJobRow(JiangyiMultiShelfJob row) {
+        List<BatchDeviceResult> devices = new ArrayList<>(parseDevices(row.getDevicesJson()));
+        List<BatchDeviceResult> updated = new ArrayList<>(devices.size());
+        for (BatchDeviceResult d : devices) {
+            if (d != null && STATUS_PENDING.equals(d.status())) {
+                updated.add(new BatchDeviceResult(d.deviceId(), d.deviceName(),
+                        STATUS_FAILED, null, null, INTERRUPTED_DEVICE_MESSAGE));
+            } else {
+                updated.add(d);
+            }
+        }
+        row.setDevicesJson(writeDevices(updated));
+        row.setStatus(JOB_COMPLETED);
+        row.setUpdatedAt(Instant.now());
+        jobMapper.updateSnapshot(row);
+        ShelfJobState cached = jobs.get(row.getJobId());
+        if (cached != null) {
+            cached.interruptPendingDevices();
+        }
+    }
+
+    private BatchShelfJob snapshotFromRow(JiangyiMultiShelfJob row) {
+        List<BatchDeviceResult> devices = parseDevices(row.getDevicesJson());
+        int requested = row.getRequestedDevices() == null
+                ? devices.size() : row.getRequestedDevices();
+        return new BatchShelfJob(row.getJobId(), row.getSkuId(), row.getSkuName(), row.getBarCode(),
+                row.getFloorNum() == null ? 1 : row.getFloorNum(), requested,
+                row.getStatus(), devices);
+    }
+
+    private static String writeDevices(List<BatchDeviceResult> devices) {
+        try {
+            return JSON.writeValueAsString(devices == null ? List.of() : devices);
+        } catch (Exception e) {
+            throw new IllegalStateException("多柜同步任务结果序列化失败", e);
+        }
+    }
+
+    private static List<BatchDeviceResult> parseDevices(String devicesJson) {
+        if (devicesJson == null || devicesJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            return JSON.readValue(devicesJson, new TypeReference<List<BatchDeviceResult>>() {});
+        } catch (Exception e) {
+            log.error("jiangyi multi shelf job devices json parse failed", e);
+            return List.of();
+        }
     }
 
     private static String skipReason(JiangyiRestockService.Preview preview, String skuId) {
@@ -424,6 +674,7 @@ public class JiangyiMultiShelfService {
         private final Map<String, BatchDeviceResult> results = new HashMap<>();
         private String jobStatus = JOB_RUNNING;
         private volatile BatchShelfJob snapshot;
+        private boolean persisted;
 
         private ShelfJobState(String jobId, Long operatorId, SkuCatalog sku, int floorNum,
                               List<String> deviceIds, Map<String, String> deviceNames) {
@@ -472,6 +723,58 @@ public class JiangyiMultiShelfService {
             }
             snapshot = new BatchShelfJob(jobId, skuId, skuName, barCode, floorNum,
                     deviceIds.size(), jobStatus, List.copyOf(ordered));
+            syncToDb();
+        }
+
+        /** B-1：把当前快照持久化（任务首次落库失败直接抛出，避免提交成功却查不到任务）。 */
+        private void syncToDb() {
+            if (jobMapper == null || snapshot == null) {
+                return;
+            }
+            boolean first = !persisted;
+            try {
+                JiangyiMultiShelfJob row = new JiangyiMultiShelfJob();
+                row.setJobId(jobId);
+                row.setOperatorId(operatorId);
+                row.setSkuId(skuId);
+                row.setSkuName(skuName);
+                row.setBarCode(barCode);
+                row.setFloorNum(floorNum);
+                row.setRequestedDevices(deviceIds.size());
+                row.setStatus(snapshot.status());
+                row.setDevicesJson(writeDevices(snapshot.devices()));
+                row.setCreatedAtMs(createdAtMs);
+                row.setCreatedAt(Instant.ofEpochMilli(createdAtMs));
+                row.setUpdatedAt(Instant.now());
+                if (first) {
+                    jobMapper.insert(row);
+                    persisted = true;
+                } else {
+                    jobMapper.updateSnapshot(row);
+                }
+            } catch (RuntimeException e) {
+                if (first) {
+                    throw e;
+                }
+                log.error("jiangyi multi shelf job persist failed jobId={}", jobId, e);
+            }
+        }
+
+        /** 把仍为 PENDING 的柜标记为中断失败并完成（B-3 回收陈旧 RUNNING）。 */
+        private synchronized void interruptPendingDevices() {
+            if (JOB_COMPLETED.equals(jobStatus)) {
+                return;
+            }
+            for (String deviceId : deviceIds) {
+                BatchDeviceResult current = results.get(deviceId);
+                if (current != null && STATUS_PENDING.equals(current.status())) {
+                    results.put(deviceId, new BatchDeviceResult(deviceId,
+                            deviceNames.getOrDefault(deviceId, deviceId),
+                            STATUS_FAILED, null, null, INTERRUPTED_DEVICE_MESSAGE));
+                }
+            }
+            jobStatus = JOB_COMPLETED;
+            publish();
         }
     }
 }

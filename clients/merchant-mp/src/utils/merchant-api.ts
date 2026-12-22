@@ -974,10 +974,12 @@ export const merchantApi = {
       'POST',
       body
     ),
-  replenishmentTasks: (status?: string) => {
-    const path = status
-      ? MerchantEndpoints.replenishmentTasksByStatus(status)
-      : MerchantEndpoints.replenishmentTasks;
+  replenishmentTasks: (status?: string, page?: number, size?: number) => {
+    const path = withQuery(MerchantEndpoints.replenishmentTasks, {
+      status,
+      page,
+      size
+    });
     return request<import('@aicabinet/shared-types').OpenApiReplenishmentTaskDto[]>(path);
   },
   /** 首页备货清单（CB-072/073）：按柜机分模块；数量口径=支，cases/remainUnits 由 pack_qty 换算 */

@@ -15301,6 +15301,8 @@ export interface components {
             evidenceCount?: number;
             lineSummary?: string;
             deviceHasCoords?: boolean;
+            /** Format: date-time */
+            linesConfirmedAt?: string;
         };
         CreateFromSuggestionRequest: {
             deviceId?: string;
@@ -16874,6 +16876,8 @@ export interface components {
             latitude?: number;
             /** Format: double */
             longitude?: number;
+            /** Format: double */
+            accuracyMeters?: number;
         };
         MerchantSelfReplenishLine: {
             skuId?: string;
@@ -17046,6 +17050,7 @@ export interface components {
         DeviceFaultReportRequest: {
             issueType: string;
             description?: string;
+            contactPhone?: string;
         };
         ApiResponseMapStringString: {
             /** Format: int32 */
@@ -21206,6 +21211,10 @@ export interface components {
             pendingCents?: number;
             /** Format: int64 */
             failedCount?: number;
+            /** Format: int64 */
+            voidedCents?: number;
+            /** Format: int64 */
+            failedCents?: number;
         };
         ApiResponseListMerchantSettlementBatchDto: {
             /** Format: int32 */
@@ -21236,6 +21245,10 @@ export interface components {
             /** Format: int64 */
             failedCount?: number;
             batchStatus?: string;
+            /** Format: int64 */
+            voidedCents?: number;
+            /** Format: int64 */
+            failedCents?: number;
         };
         ApiResponseListRevenueSplitDto: {
             /** Format: int32 */
@@ -40124,6 +40137,8 @@ export interface operations {
             query?: {
                 status?: string;
                 deviceId?: string;
+                page?: number;
+                size?: number;
             };
             header?: never;
             path?: never;

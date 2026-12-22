@@ -117,6 +117,27 @@ class MerchantFinanceServiceTest {
                 org.mockito.ArgumentMatchers.any());
     }
 
+    /** M-2：日汇总必须携带冲正/失败金额桶，使 已结+待分+已冲正+失败=商户所得 可闭合。 */
+    @Test
+    void listDailySettlements_mapsVoidedAndFailedAmountBuckets() {
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(9L, MerchantFeaturePacks.BIZ))
+                .thenReturn(Set.of("M-1"));
+        when(splitRepository.aggregateDailyByMerchants(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.<Object[]>of(new Object[] {
+                        "2026-12-21", 3L, 1000L, 100L, 900L, 500L, 200L, 1L, 100L, 100L
+                }));
+
+        var rows = service.listDailySettlements(9L, "2026-12-20", "2026-12-22");
+
+        assertEquals(1, rows.size());
+        assertEquals(100L, rows.get(0).voidedCents());
+        assertEquals(100L, rows.get(0).failedCents());
+        assertEquals(rows.get(0).merchantCents(), rows.get(0).settledCents()
+                + rows.get(0).pendingCents() + rows.get(0).voidedCents() + rows.get(0).failedCents());
+    }
+
     // ---------- CB-030 订单购物视频清单 ----------
 
     private CabinetOrder paidOrder(String sessionId) {

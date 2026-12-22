@@ -120,7 +120,7 @@
         class="channel-hint"
       >
         <!-- #ifdef MP-ALIPAY -->
-        <text>暂未开通在线充值，请联系现场运营或开通支付宝免密后免密开门。</text>
+        <text>暂未开通在线充值，请联系现场运营协助充值或开门。</text>
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
         <text>暂未开通在线充值，请联系现场运营或开通微信支付分后免密开门。</text>
@@ -139,7 +139,7 @@
       </view>
       <view v-else class="channel-hint">
         <!-- #ifdef MP-ALIPAY -->
-        <text>余额可用于未开通免密时的开门兜底；推荐优先开通支付宝免密。</text>
+        <text>余额可用于未开通免密时的开门兜底；充值或开通免密请联系现场运营。</text>
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
         <text>余额可用于未开通免密时的开门兜底；推荐优先开通微信支付分。</text>
@@ -193,19 +193,17 @@
         2026-12-05 UI 审查：本页主题是充值，「申请退余额」从首屏主区块整体挪到页面底部，
         降为次要入口（提交按钮 danger → outline）；微信/支付宝支付按钮仍是本页唯一实心主动作。
       -->
+      <!--
+        F-04：支付宝端余额只能来自运营调账，没有可原路退回的充值腿 ⇒ 申请必被服务端拒。
+        直接隐藏该区块，避免给用户一个注定失败的入口。
+      -->
+      <!-- #ifndef MP-ALIPAY -->
       <view class="refund-entry">
         <text class="refund-title">申请退余额</text>
-        <!-- #ifdef MP-ALIPAY -->
-        <text class="refund-hint"
-          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7 个工作日到账。</text
-        >
-        <!-- #endif -->
-        <!-- #ifndef MP-ALIPAY -->
         <text class="refund-hint"
           >仅可退回仍对应微信/支付宝充值的可用余额；审核通过后原路退回，一般 1–7
           个工作日到账。</text
         >
-        <!-- #endif -->
         <view class="refund-row">
           <input
             class="refund-input"
@@ -251,6 +249,7 @@
           >仅显示最近 {{ REFUND_LIST_CAP }} 条退余额申请</text
         >
       </view>
+      <!-- #endif -->
 
       <view v-if="devTools" class="note">体验充值不会产生真实扣款。</view>
     </view>
@@ -293,6 +292,10 @@ import {
 } from '@/utils/runtime-flags';
 
 const devTools = showDevTools();
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
 
 // 2026-12-10 §22 轻微：原先每项还带一个从未使用的 text 字段（死字段）⇒ 去掉
 const amounts = [
@@ -449,7 +452,7 @@ async function onApplyRefund() {
   if (!refundAmountCents.value || refundBusy.value) return;
   const confirmed = await showConfirm({
     title: '提交退余额申请',
-    content: `申请退回 ${fmtMoney(refundAmountCents.value)}。审核通过后原路退回微信/支付宝充值，申请中金额将冻结。`,
+    content: `申请退回 ${fmtMoney(refundAmountCents.value)}。审核通过后原路退回${isMpAlipay ? '支付宝' : '微信/支付宝'}充值，申请中金额将冻结。`,
     confirmText: '提交'
   });
   if (!confirmed) return;
@@ -706,7 +709,11 @@ async function onRecharge() {
   loading.value = true;
   try {
     const key = `recharge-${Date.now()}-${secureRandomToken(6)}`;
-    const prepay = await consumerApi.createMockRecharge(selectedAmountCents.value, key);
+    const prepay = await consumerApi.createMockRecharge(
+      selectedAmountCents.value,
+      key,
+      isMpAlipay ? 'ALIPAY' : 'WECHAT'
+    );
     await consumerApi.confirmMockRecharge(prepay.orderId);
     showSuccess('充值成功');
     await loadBalance();

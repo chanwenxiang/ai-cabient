@@ -318,6 +318,9 @@
       <text class="flow-title">{{ flowOverlayTitle }}</text>
       <text class="flow-hint">{{ flowOverlayHint }}</text>
       <text v-if="deviceId" class="flow-device">{{ deviceName || deviceId }}</text>
+      <text v-if="pollCapped && !pollError" class="flow-err"
+        >状态更新已暂停，可点「继续刷新」或到「订单」查看本单结果</text
+      >
       <text v-if="pollError" class="flow-err">{{ pollError }}</text>
       <!--
         2026-12-17 按钮收敛：flow-cancel 裸 button → app-button ghost。
@@ -327,24 +330,28 @@
       -->
       <view class="flow-actions">
         <app-button
-          v-if="pollError && sessionId"
+          v-if="(pollError || pollCapped) && sessionId"
           variant="ghost"
           :block="false"
           :loading="pollRefreshing"
-          label="刷新会话状态"
+          :label="pollCapped ? '继续刷新' : '刷新会话状态'"
           @click="refreshSessionNow"
         />
-        <!-- M25：createSession 在途（openCreateInFlight 且未落号）时取消不可用，避免后端继续建会话开门 -->
         <app-button
-          v-if="
-            state === 'CREATED' ||
-            state === 'OPENING' ||
-            (opening && !sessionId && !openCreateInFlight)
-          "
+          v-if="pollCapped && sessionId"
+          variant="ghost"
+          :block="false"
+          label="查看订单"
+          @click="goOrders"
+        />
+        <!-- M25：createSession 在途（openCreateInFlight 且未落号）时取消不可用，但按钮保留可见并禁用，避免毫无反馈 -->
+        <app-button
+          v-if="state === 'CREATED' || state === 'OPENING' || (opening && !sessionId)"
           variant="ghost"
           :block="false"
           :loading="cancelling"
-          label="取消本次开门"
+          :disabled="openCreateInFlight && !sessionId"
+          :label="openCreateInFlight && !sessionId ? '开门确认中…' : '取消本次开门'"
           @click="cancelOpening"
         />
         <app-button
@@ -896,6 +903,7 @@ const showLanding = computed(() => !scanned.value && !enteringFlow.value);
 const SHARE_TITLE = 'AI开门柜 · 扫码开门，拿了就走';
 const SHARE_PATH = '/pages/index/index';
 
+// #ifndef MP-ALIPAY
 onShareAppMessage(() => {
   // 商品详情弹层打开时分享该商品（带图卡片，获客直达）；否则默认首页入口
   if (detailProduct.value) {
@@ -908,6 +916,7 @@ onShareAppMessage(() => {
   return { title: SHARE_TITLE, path: SHARE_PATH, imageUrl: '/static/share-card.jpg' };
 });
 onShareTimeline(() => ({ title: SHARE_TITLE }));
+// #endif
 
 /** 仅微信小程序：启用右上角菜单的「发送给朋友/分享到朋友圈」（需 onShareTimeline 已注册）。编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测 */
 let isMpWeixin = false;
@@ -1165,6 +1174,11 @@ const showPayScoreTag = computed(() => {
 const cartPayChannelText = computed(() => {
   const acc = prepAccount.value;
   if (!acc) return '账户余额';
+  // C-07：与 showPayScoreTag 同口径，先看本次入口渠道，避免支付宝端把微信支付分当自己的支付方式。
+  if (entryChannel.value === 'WECHAT') return acc.payscoreEnabled ? '微信支付分' : '账户余额';
+  if (entryChannel.value === 'ALIPAY') {
+    return acc.alipayAgreementEnabled ? '支付宝先享后付' : '账户余额';
+  }
   if (acc.payscoreEnabled) return '微信支付分';
   if (acc.alipayAgreementEnabled) return '支付宝先享后付';
   return '账户余额';
@@ -1304,6 +1318,8 @@ onShow(async () => {
   await applyEnterOptionsIfChanged();
   if (seq !== showSeq) return;
   if (isConsumerLoggedIn()) {
+    // C-13：登录成功后复位「请先登录」提示，避免回到落地页仍残留上一轮鉴权提示。
+    authPromptVisible.value = false;
     // tabBar「我的」未读角标：进首页即同步（mine 页 onShow 还会再刷）
     void refreshMineTabBadge();
     // 🔴 2026-12-10 P2：从微信支付分授权页返回时抽屉必须重拉账户（见 refreshPrepAccount）
@@ -1459,6 +1475,8 @@ function applyProductsResult(result: PromiseSettledResult<DeviceProduct[]>) {
   }
   products.value = [];
   resetCatalogFilter();
+  // C-11：商品加载失败必须同步清掉已选数量，否则购物车件数与金额脱节（演示态会提交空车）。
+  clampSelectionToStock();
   showError(formatError(result.reason));
 }
 
@@ -1656,13 +1674,27 @@ async function openDeviceSession(cabinetId: string) {
   openCreateInFlight.value = true;
   // C-2：先留下 createSession 的 promise 引用——超时只代表「放弃等待」，它仍可能在途并最终成功
   const createSessionPromise = consumerApi.createSession(cabinetId, entryChannel.value);
-  const [productsResult, sessionResult] = await Promise.allSettled([
-    withTimeout(consumerApi.deviceProducts(cabinetId), OPEN_TIMEOUT_MS, '商品加载超时，请重试'),
-    withTimeout(createSessionPromise, OPEN_TIMEOUT_MS, '开门请求超时，请检查网络后重试')
-  ]);
-  applyProductsResult(productsResult);
+  // C-10：会话与商品互不依赖，会话先落定就立刻接管/开门，不再等商品接口到齐
+  // （否则门已开，页面仍最长 20s 停「正在开门」且取消不可用）。
+  const productsPromise: Promise<PromiseSettledResult<DeviceProduct[]>> = withTimeout(
+    consumerApi.deviceProducts(cabinetId),
+    OPEN_TIMEOUT_MS,
+    '商品加载超时，请重试'
+  ).then(
+    (value) => ({ status: 'fulfilled', value }) as PromiseSettledResult<DeviceProduct[]>,
+    (reason) => ({ status: 'rejected', reason }) as PromiseSettledResult<DeviceProduct[]>
+  );
+  const sessionResult = await withTimeout(
+    createSessionPromise,
+    OPEN_TIMEOUT_MS,
+    '开门请求超时，请检查网络后重试'
+  ).then(
+    (value) => ({ status: 'fulfilled', value }) as PromiseSettledResult<SessionDto>,
+    (reason) => ({ status: 'rejected', reason }) as PromiseSettledResult<SessionDto>
+  );
   await handleSessionOpenResult(cabinetId, sessionResult, createSessionPromise);
   openCreateInFlight.value = false;
+  applyProductsResult(await productsPromise);
 }
 
 let openSubscribeBusy = false;
@@ -2355,12 +2387,15 @@ function onCartSheetSettle() {
   closeDoorDemo();
 }
 
-async function refreshLiveCart() {
-  if (!sessionId.value || state.value !== 'SHOPPING' || mockEnabled.value) {
+async function refreshLiveCart(expectedSessionId?: string) {
+  const sid = expectedSessionId || sessionId.value;
+  if (!sid || state.value !== 'SHOPPING' || mockEnabled.value) {
     return;
   }
   try {
-    const cart = await consumerApi.getLiveCart(sessionId.value);
+    const cart = await consumerApi.getLiveCart(sid);
+    // C-01 同族：迟到响应不得写进新会话的购物车视图
+    if (sid !== sessionId.value) return;
     liveCartQty.value = Number(cart?.totalQty ?? 0);
     liveCartAmountCents.value = Number(cart?.totalAmountCents ?? 0);
     liveCartItems.value = (cart?.items || [])
@@ -2651,41 +2686,48 @@ async function restoreActiveSession() {
 
 // C13 切四：轮询调度壳搬入 useSessionPoll（单窗口/C2 上限/防并发/失败连击）；
 // onTick = 会话状态机 + 购物车联动 + finish/abort 处理（资金语义不搬，抛错=本次失败由壳记账）。
-const { pollError, pollRefreshing, startPoll, stopPoll, refreshSessionNow } = useSessionPoll({
-  getSessionId: () => sessionId.value || null,
-  onTick: async () => {
-    const s = await consumerApi.getSession(sessionId.value);
-    applySessionView(s);
-    const outcome = classifyPollSessionState(s.state);
-    if (outcome.kind === 'shopping') {
-      await refreshLiveCart();
-    } else {
-      liveCartQty.value = 0;
-      liveCartAmountCents.value = 0;
-      liveCartItems.value = [];
-      cartSheetVisible.value = false;
-    }
-    if (outcome.kind === 'finish') {
-      stopPoll();
+const { pollError, pollCapped, pollRefreshing, startPoll, stopPoll, refreshSessionNow } =
+  useSessionPoll({
+    getSessionId: () => sessionId.value || null,
+    onTick: async () => {
+      // C-01：请求时快照会话 id；迟到响应与当前会话代际不一致时整拍作废，
+      // 禁止旧会话状态覆盖新会话，也禁止用旧终态清理新会话的本地指针。
       const sid = sessionId.value;
-      await finishSession(outcome.state, sid);
-    } else if (outcome.kind === 'abort') {
-      stopPoll();
-      // 2026-11-12：后端超时判杀现在写 failReason（「设备响应超时，本次开门已取消」），
-      // 优先展示比笼统的「会话已取消」更能定位问题；无 failReason 时退回状态提示
-      const hint =
-        s.failReason || sessionStateHint(outcome.state) || abortSessionFallbackHint(outcome.state);
-      clearActiveSession();
-      clearOpenAttempt();
-      clearSessionUi();
-      showError(hint, 2800);
-    }
-  },
-  pollMs: SESSION_POLL_MS,
-  failWarnAt: POLL_FAIL_WARN_AT,
-  onCapped: () => showError('状态更新较慢，请稍后在「订单」查看', 2800),
-  onRefreshOk: () => showSuccess('状态已更新')
-});
+      if (!sid) return;
+      const s = await consumerApi.getSession(sid);
+      if (sid !== sessionId.value) return;
+      applySessionView(s);
+      const outcome = classifyPollSessionState(s.state);
+      if (outcome.kind === 'shopping') {
+        await refreshLiveCart(sid);
+      } else {
+        liveCartQty.value = 0;
+        liveCartAmountCents.value = 0;
+        liveCartItems.value = [];
+        cartSheetVisible.value = false;
+      }
+      if (outcome.kind === 'finish') {
+        stopPoll();
+        await finishSession(outcome.state, sid);
+      } else if (outcome.kind === 'abort') {
+        stopPoll();
+        // 2026-11-12：后端超时判杀现在写 failReason（「设备响应超时，本次开门已取消」），
+        // 优先展示比笼统的「会话已取消」更能定位问题；无 failReason 时退回状态提示
+        const hint =
+          s.failReason ||
+          sessionStateHint(outcome.state) ||
+          abortSessionFallbackHint(outcome.state);
+        clearActiveSession();
+        clearOpenAttempt();
+        clearSessionUi();
+        showError(hint, 2800);
+      }
+    },
+    pollMs: SESSION_POLL_MS,
+    failWarnAt: POLL_FAIL_WARN_AT,
+    onCapped: () => showError('状态更新较慢，请稍后在「订单」查看', 2800),
+    onRefreshOk: () => showSuccess('状态已更新')
+  });
 
 function startDevicePoll() {
   stopDevicePoll();

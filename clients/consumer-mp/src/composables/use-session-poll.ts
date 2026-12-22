@@ -55,6 +55,8 @@ export type TickOutcome = 'ran' | 'skipped' | 'stopped';
 export function useSessionPoll(options: SessionPollOptions) {
   const pollError = ref('');
   const pollRefreshing = ref(false);
+  /** 10 分钟封顶后置真：页面据此渲染常驻恢复入口（继续刷新 / 查看订单）。 */
+  const pollCapped = ref(false);
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let wakeSleep: (() => void) | null = null;
@@ -119,6 +121,7 @@ export function useSessionPoll(options: SessionPollOptions) {
     const sessionId = options.getSessionId();
     if (sessionId && pollCappedSessionId === sessionId) return;
     stopPoll();
+    pollCapped.value = false;
     pollError.value = '';
     pollFailStreak = 0;
     pollStartedAt = Date.now();
@@ -148,6 +151,7 @@ export function useSessionPoll(options: SessionPollOptions) {
     if (pollInFlight) return 'skipped';
     if (pollStartedAt > 0 && pollDurationExceeded(pollStartedAt)) {
       pollCappedSessionId = sessionId;
+      pollCapped.value = true;
       stopPoll();
       options.onCapped();
       return 'stopped';
@@ -187,6 +191,24 @@ export function useSessionPoll(options: SessionPollOptions) {
     if (!options.getSessionId() || pollRefreshing.value) return;
     pollRefreshing.value = true;
     try {
+      // C-02：封顶后用户主动点「继续刷新」→ 重置 10 分钟窗口并重新拉起轮询循环
+      // （封顶只约束自动轮询节奏，不应否决用户的显式恢复动作）。
+      if (pollCapped.value) {
+        pollCapped.value = false;
+        pollCappedSessionId = '';
+        pollStartedAt = Date.now();
+        pollFailStreak = 0;
+        pollError.value = '';
+        stopPoll();
+        pollLoopActive = true;
+        const generation = ++pollGeneration;
+        const outcome = await tickPoll();
+        if (outcome === 'ran' && pollLoopActive && generation === pollGeneration) {
+          if (!pollError.value) options.onRefreshOk?.();
+          void scheduleLoop(generation);
+        }
+        return;
+      }
       const outcome = await tickPoll();
       if (outcome === 'ran' && !pollError.value) {
         options.onRefreshOk?.();
@@ -196,5 +218,5 @@ export function useSessionPoll(options: SessionPollOptions) {
     }
   }
 
-  return { pollError, pollRefreshing, startPoll, stopPoll, refreshSessionNow };
+  return { pollError, pollCapped, pollRefreshing, startPoll, stopPoll, refreshSessionNow };
 }

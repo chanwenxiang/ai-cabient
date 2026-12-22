@@ -372,6 +372,7 @@ import {
 import { queryGet } from '@aicabinet/shared-uni/query';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
+import { isOrderAlreadyPaidError } from '@/composables/use-order-pay';
 import type { AccountDto, OrderDetailDto } from '@aicabinet/shared-types';
 import { loadConsumerFlags, payChannelSelectEnabled } from '@/utils/feature-flags';
 import {
@@ -997,8 +998,12 @@ let isMpWeixin = false;
 // #ifdef MP-WEIXIN
 isMpWeixin = true;
 // #endif
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
 const payChannelOptions = computed(() =>
-  buildPayChannelOptions(account.value, isMpWeixin ? 'weixin' : 'other')
+  buildPayChannelOptions(account.value, isMpWeixin ? 'weixin' : isMpAlipay ? 'alipay' : 'other')
 );
 
 function formatTime(t?: string) {
@@ -1053,6 +1058,12 @@ async function submitPay(channel: string | null) {
     showSuccess('支付成功');
     await reload();
   } catch (e) {
+    if (isOrderAlreadyPaidError(e)) {
+      showPayChannel.value = false;
+      showSuccess('本单已支付');
+      await reload();
+      return;
+    }
     showLongError(e, '支付失败');
   } finally {
     paying.value = false;
@@ -1209,6 +1220,10 @@ async function submitRefund() {
   if (!confirmed) return;
   refundLoading.value = true;
   try {
+    const clientRefundId =
+      isPartial && partialClientRefundId.value
+        ? partialClientRefundId.value
+        : ensurePartialRefundId(oid);
     const result = await consumerApi.refundOrder(
       oid,
       buildOrderRefundBody({
@@ -1216,10 +1231,10 @@ async function submitRefund() {
         evidenceFileIds: evidenceFileIds(evidence.value),
         restoreInventory,
         lines: isPartial ? lines : undefined,
-        clientRefundId: isPartial ? partialClientRefundId.value : undefined
+        clientRefundId
       })
     );
-    if (isPartial) clearPartialRefundId(oid);
+    clearPartialRefundId(oid);
     partialClientRefundId.value = '';
     refundDone.value = true;
     disputeFiled.value = true;

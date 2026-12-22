@@ -211,7 +211,7 @@ public class BalanceRefundService {
         if (amountCents > refundableChannel) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                     "可原路退回的充值不足（最多 ¥" + String.format("%.2f", refundableChannel / 100.0)
-                            + "）。运营赠送或已消费对应充值的部分无法原路退微信，请联系客服。");
+                            + "）。运营赠送或已消费对应充值的部分无法原路退回原支付渠道，请联系客服。");
         }
 
         account.setFrozenCents(Math.max(0, account.getFrozenCents()) + amountCents);

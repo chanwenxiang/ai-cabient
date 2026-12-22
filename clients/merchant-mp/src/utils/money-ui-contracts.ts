@@ -165,6 +165,8 @@ export type MerchantDisputeResolveBody = {
   restoreInventory?: boolean;
   videoReviewed?: boolean;
   noVideoAck?: boolean;
+  /** M-3：按确认清单结案必须显式回传清单（后端不再用识别建议清单兜底补全） */
+  items?: { skuId: string; quantity: number }[];
 };
 
 /**
@@ -191,9 +193,21 @@ export function buildMerchantDisputeResolveBody(input: {
   resolutionType: MerchantDisputeResolutionType;
   videoReviewRequired?: boolean | null;
   acknowledged?: boolean;
+  items?: { skuId?: string; quantity?: number }[];
 }): MerchantDisputeResolveBody | null {
   if (!canSubmitMerchantDisputeResolve(input)) return null;
   const body: MerchantDisputeResolveBody = { resolutionType: input.resolutionType };
+  if (input.resolutionType === 'CONFIRM') {
+    const items = (input.items || [])
+      .map((it) => ({
+        skuId: String(it?.skuId ?? '').trim(),
+        quantity: Math.floor(Number(it?.quantity ?? 0))
+      }))
+      .filter((it) => it.skuId && it.quantity > 0);
+    if (items.length) {
+      body.items = items;
+    }
+  }
   if (input.resolutionType === 'WAIVE') {
     body.restoreInventory = false;
   }

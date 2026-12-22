@@ -394,12 +394,15 @@ function applyFoundTicket(found: DisputeTicketDto) {
   void loadOrderContext(found);
 }
 
+/** C-14：订单优惠/渠道在争议期间不会变，同一 orderId 只拉一次，避免轮询每 8s 重复请求。 */
+let orderContextOrderId = '';
 /** 一次 getOrder 同时喂「优惠拆解」与「退款渠道」两个口径（原先是两次请求）。 */
 async function loadOrderContext(found: DisputeTicketDto) {
+  const orderId = found.orderId;
+  if (!orderId || orderId === orderContextOrderId) return;
+  orderContextOrderId = orderId;
   orderDiscount.value = {};
   refundChannelText.value = '';
-  const orderId = found.orderId;
-  if (!orderId) return;
   const showChannel = shouldShowConsumerRefundChannel(found);
   try {
     const order = await consumerApi.getOrder(orderId);
@@ -414,6 +417,7 @@ async function loadOrderContext(found: DisputeTicketDto) {
       refundChannelText.value = ch ? `原路退回 · ${ch}` : '原支付渠道 / 账户余额';
     }
   } catch {
+    orderContextOrderId = '';
     orderDiscount.value = {};
     if (showChannel) refundChannelText.value = '原支付渠道 / 账户余额';
   }

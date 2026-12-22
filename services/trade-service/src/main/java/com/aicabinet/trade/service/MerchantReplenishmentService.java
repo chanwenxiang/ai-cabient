@@ -298,6 +298,11 @@ public class MerchantReplenishmentService {
                                              com.aicabinet.common.dto.MerchantReplenishmentCompleteRequest location) {
         ReplenishmentTask task = requireScopedTask(userId, taskId);
         assertMerchantFieldCompletionGates(taskId);
+        // R-04：有未上架明细时必须先确认商品与数量（客户端门闩不能当服务端边界）。
+        if (replenishmentService.hasPendingUnappliedLines(taskId)
+                && task.getLinesConfirmedAt() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先核对并确认商品与数量后再完成补货");
+        }
         ReplenishmentTaskDto result = replenishmentService.completeTask(userId, taskId);
         String locationDetail =
                 location != null && location.latitude() != null && location.longitude() != null
@@ -412,6 +417,10 @@ public class MerchantReplenishmentService {
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        // R-03：任务已指派负责人时，签到/确认清单/完成/开门均由负责人本人操作（与开门校验同口径）。
+        if (task.getAssigneeUserId() != null && !task.getAssigneeUserId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.REPLENISHMENT_TASK_ASSIGNEE);
+        }
         return task;
     }
 
@@ -436,6 +445,8 @@ public class MerchantReplenishmentService {
     }
 
     private ReplenishmentTaskDto doSelfInitiateTask(Long userId, MerchantSelfReplenishRequest body, String deviceId) {
+        // CONCURRENCY: 外层 selfInitiateTask 已持设备级分布式锁 runWithDeviceLock(replenishmentDeviceLockKey)，
+        // 并以 clientRequestNo 唯一键/90s 短窗幂等 + 分仓出库原子扣减兜并发。
         DeviceInfo device = deviceRepository.findById(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.DEVICE_NOT_FOUND));
         // CB-070：四类拒绝各说各话，别再让商户「猜是哪种成因」
@@ -533,6 +544,8 @@ public class MerchantReplenishmentService {
         }
         Map<String, Integer> skuQty = new LinkedHashMap<>();
         totals.forEach((skuId, total) -> skuQty.put(skuId, total.intValue()));
+        // R-02：自发补货同样受柜机容量约束（此前只封 1000/5000，可超 capacity 上柜）。
+        replenishmentService.assertSelfReplenishCapacity(deviceId, skuQty);
 
         LocalDate planned = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         ReplenishmentRoute route = new ReplenishmentRoute();

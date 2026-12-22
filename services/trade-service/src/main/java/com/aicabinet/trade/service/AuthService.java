@@ -141,8 +141,12 @@ public class AuthService {
         if (!phone.matches(V_1_D_10)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
         }
-        UserInfo user = requireExistingUser(phone);
-        requireOperator(user);
+        // M-8：防手机号枚举——未注册/非运营号与「已发送」返回同形成功，不对外暴露账号是否存在。
+        UserInfo user = userInfoRepository.findByPhoneNumber(phone).orElse(null);
+        if (user == null || !OperatorAuth.isOperator(user)) {
+            log.info("operator reset sms ignored: phone tail={}", phone.length() >= 4 ? phone.substring(phone.length() - 4) : "****");
+            return;
+        }
         smsCodeService.sendCode(phone);
     }
 

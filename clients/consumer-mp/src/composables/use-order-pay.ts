@@ -28,6 +28,17 @@ let isMpWeixin = false;
 // #ifdef MP-WEIXIN
 isMpWeixin = true;
 // #endif
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+
+/** 补缴重试命中 409「订单状态不是待支付」时，按已支付处理（响应丢失后服务端可能已成功）。 */
+export function isOrderAlreadyPaidError(e: unknown): boolean {
+  const err = e as { status?: number; message?: string } | null;
+  if (err?.status !== 409) return false;
+  return /待支付|已支付|PAID/i.test(String(err?.message || ''));
+}
 
 export interface OrderPayOptions {
   /** 支付成功后的收口（刷新本页数据）。 */
@@ -42,7 +53,7 @@ export function useOrderPay() {
   const payChannelSelectOn = ref(false);
 
   const payChannelOptions = computed(() =>
-    buildPayChannelOptions(account.value, isMpWeixin ? 'weixin' : 'other')
+    buildPayChannelOptions(account.value, isMpWeixin ? 'weixin' : isMpAlipay ? 'alipay' : 'other')
   );
 
   async function payNow(orderId: string, options: OrderPayOptions = {}) {
@@ -69,6 +80,11 @@ export function useOrderPay() {
       showSuccess('支付成功');
       await options.onPaid?.();
     } catch (e) {
+      if (isOrderAlreadyPaidError(e)) {
+        showSuccess('本单已支付');
+        await options.onPaid?.();
+        return;
+      }
       showLongError(e, '支付失败');
     } finally {
       paying.value = false;

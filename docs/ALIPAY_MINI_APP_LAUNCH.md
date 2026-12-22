@@ -113,10 +113,18 @@ ALIPAY_MP_ENABLED=true
 ALIPAY_MP_APP_ID=2021007118617439      # 小程序应用的 appid
 # 以下沿用网页应用那套（若小程序应用密钥不同，需另外提供）
 ALIPAY_ENABLED=true
+ALIPAY_APP_ID=2021007112617393         # 网页应用（wap.pay）；与 ALIPAY_MP_APP_ID 分开配
 ALIPAY_PRIVATE_KEY=...
 ALIPAY_PUBLIC_KEY=...
 ALIPAY_NOTIFY_URL=https://<域名>/api/v2/payment/alipay/notify
 ```
+
+> 🔴 **appid 口径（2026-12-22 审查 F-01 / B-4）**：
+> - 小程序 `my.getAuthCode` 的 code 必须用**小程序应用** `ALIPAY_MP_APP_ID` 换 user_id；
+>   `AlipayOauthClient` 在 `ALIPAY_MP_ENABLED=true` 且 `ALIPAY_MP_APP_ID` 非空时已优先使用小程序 app_id（未配才回退 `ALIPAY_APP_ID`）。上线前仍须核对部署环境这两个值，不要再把 `ALIPAY_APP_ID` 写成小程序 appid。
+> - 审核壳 `clients/alipay-mp-shell` 与消费者真实支付宝端**共用同一个 appid `2021007118617439`**；
+>   一个 appid 只有一条线上版本线，真实端一发布就会覆盖壳，壳的芝麻先享守约页（`pages/orders/orders`）会失效。
+>   上线顺序必须二选一：① 给真实端单独申请小程序 appid；② 先把守约页并入真实端再下线壳。**禁止在未处理前直接发布真实端覆盖壳。**
 
 客户端（`clients/consumer-mp/.env.production.local`）：
 
