@@ -112,10 +112,8 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
         // R15-L3：未绑定凭证配额——绑定侧已有单争议 ≤MAX_EVIDENCE 张，但「上传后不绑定」
         // 此前零配额：反复上传即可向对象存储无界堆积（叠加「图片永久保存」ILM 放大）。
         // 配额按用户 PENDING 行数收口；孤儿巡检与超龄清理策略另行立项（涉及保留期产品决策）。
@@ -127,7 +125,7 @@ public class FileAttachmentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "未提交的凭证照片过多（" + MAX_PENDING_EVIDENCE + " 张上限），请先在争议中提交后再上传");
         }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         String ext = extensionFor(contentType, file.getOriginalFilename());
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -237,11 +235,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         String ext = extensionFor(contentType, file.getOriginalFilename());
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -330,6 +326,7 @@ public class FileAttachmentService {
     }
 
     private FileAttachmentDto doUploadStocktakeEvidence(Long userId, Long stocktakeId, MultipartFile file) {
+        // CONCURRENCY: 仅由 uploadStocktakeEvidence 在 warehouse:stocktake:{stocktakeId} 分布式锁内调用，配额检查与 insert 串行
         long existing = fileAttachmentMapper.findByRef(REF_STOCKTAKE, String.valueOf(stocktakeId)).size();
         if (existing >= MAX_EVIDENCE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "最多上传 " + MAX_EVIDENCE + " 张盘点照片");
@@ -340,11 +337,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         String ext = extensionFor(contentType, file.getOriginalFilename());
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -485,11 +480,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         String ext = extensionFor(contentType, file.getOriginalFilename());
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -522,11 +515,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         // 商品主图去重：同一内容只保留一条记录与一个对象，重复上传直接复用已有地址
         if (sha != null) {
@@ -575,11 +566,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         if (sha != null) {
             FileAttachment existing = fileAttachmentMapper.findByContentSha256(sha).stream()
@@ -626,11 +615,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         if (sha != null) {
             FileAttachment existing = fileAttachmentMapper.findByContentSha256(sha).stream()
@@ -675,11 +662,9 @@ public class FileAttachmentService {
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
         }
-        String contentType = normalizeContentType(file.getContentType(), file.getOriginalFilename());
-        if (!ALLOWED_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
-        }
-        byte[] bytes = readAndStripImageBytes(file, contentType);
+        PreparedImage prepared = prepareImage(file);
+        String contentType = prepared.contentType();
+        byte[] bytes = prepared.bytes();
         String sha = sha256Hex(bytes);
         if (sha != null) {
             FileAttachment existing = fileAttachmentMapper.findByContentSha256(sha).stream()
@@ -793,16 +778,36 @@ public class FileAttachmentService {
         }
     }
 
-    /** 读取上传字节并剥离 EXIF/GPS（JPEG 重编码；PNG/GIF 无元数据写出）。 */
-    private static byte[] readAndStripImageBytes(MultipartFile file, String contentType) {
-        byte[] bytes;
+    /** 上传图片校验/去元数据后的结果（contentType 取真实文件头，修正扩展名与内容不一致）。 */
+    private record PreparedImage(String contentType, byte[] bytes) {
+    }
+
+    /**
+     * 读取上传字节，按文件头识别真实图片类型（兼容 .jpg 实为 WebP 等改名/错误声明），
+     * 再走类型白名单与去 EXIF/GPS。真实类型优先于浏览器声明的 Content-Type。
+     */
+    private static PreparedImage prepareImage(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择图片");
+        }
+        if (file.getSize() > MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张图片不能超过 5MB");
+        }
+        byte[] raw;
         try {
-            bytes = file.getBytes();
+            raw = file.getBytes();
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "读取上传文件失败");
         }
+        String sniffed = sniffImageContentType(raw);
+        String contentType = sniffed != null
+                ? sniffed
+                : normalizeContentType(file.getContentType(), file.getOriginalFilename());
+        if (!ALLOWED_TYPES.contains(contentType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 jpg/png/webp/gif");
+        }
         try {
-            return ImageMetadataStripper.strip(bytes, contentType);
+            return new PreparedImage(contentType, ImageMetadataStripper.strip(raw, contentType));
         } catch (ImageMetadataStripper.OversizedImageException e) {
             // R15-L2：解压炸弹（小文件声明超大像素）在解码前拒收，避免单请求打爆堆
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
@@ -811,6 +816,27 @@ public class FileAttachmentService {
             // 与本文件其它校验失败（类型白名单/尺寸上限）同一口径，不再宽容入库
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    /** 只按魔数识别允许的图片类型；未知格式返回 null，由调用方回退到声明类型再走解码拒收。 */
+    private static String sniffImageContentType(byte[] b) {
+        if (b == null || b.length < 12) {
+            return null;
+        }
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return IMAGE_PNG;
+        }
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F') {
+            return IMAGE_GIF;
+        }
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) {
+            return IMAGE_JPEG;
+        }
+        if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+            return IMAGE_WEBP;
+        }
+        return null;
     }
 
     private static String sha256Hex(byte[] data) {

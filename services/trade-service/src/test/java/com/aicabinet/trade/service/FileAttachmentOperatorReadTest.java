@@ -103,6 +103,31 @@ class FileAttachmentOperatorReadTest {
         org.mockito.Mockito.verifyNoInteractions(fileAttachmentMapper);
     }
 
+    /** 扩展名/Content-Type 为 jpg、实际字节是 WebP：按真实类型入库，不再误报解码失败。 */
+    @Test
+    void uploadBusinessLicense_sniffsRealWebpForMisnamedJpg() {
+        byte[] webp = new byte[] {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'X'};
+        when(fileAttachmentMapper.findByContentSha256(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.List.of());
+        when(minioVideoService.putObject(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("image/webp")))
+                .thenReturn(java.util.Optional.of("minio://bucket/license.webp"));
+
+        service.uploadBusinessLicense(OPERATOR_ID,
+                new org.springframework.mock.web.MockMultipartFile(
+                        "file", "license.jpg", "image/jpeg", webp));
+
+        org.mockito.ArgumentCaptor<FileAttachment> captor =
+                org.mockito.ArgumentCaptor.forClass(FileAttachment.class);
+        org.mockito.Mockito.verify(fileAttachmentMapper).insert(captor.capture());
+        assertEquals("image/webp", captor.getValue().getContentType());
+        org.mockito.Mockito.verify(minioVideoService).putObject(
+                org.mockito.ArgumentMatchers.endsWith(".webp"),
+                org.mockito.ArgumentMatchers.eq(webp),
+                org.mockito.ArgumentMatchers.eq("image/webp"));
+    }
+
     @Test
     void uploadBusinessLicense_rejectsOversize() {
         byte[] big = new byte[(int) (5 * 1024 * 1024L + 1)];
