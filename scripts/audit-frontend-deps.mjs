@@ -42,9 +42,12 @@ const IGNORE_GHSAS = new Set([
   //   ③ uni 运行时用自研 @dcloudio/uni-i18n，不经 vue-i18n 的 sanitize；
   //   ④ @intlify 官方明确 v9/v10 不再修复（advisory："v9 and v10 are not supported"），
   //      而 uni 锁 3.0.0-4010520240507001 不能单独大升（铁律 22）。
-  // 升级 uni 工具链后必须删掉这两条并重跑本门禁。
+  // 2026-12-22 同族新增 GHSA-7356-3q55-jvxm（@intlify/shared / core-base 9.14.5，unquoted attr
+  // 内引号绕过 sanitizer）：影响面/不可利用依据同上述四条，v9/v10 仍无修复版；升级 uni 工具链
+  // 后必须删掉以下三条并重跑本门禁。
   'GHSA-9qc3-h48f-7h96', // vue-i18n high — @intlify/core-base 9.14.5（uni 编译期传递，无 SSR）
   'GHSA-786j-gfwp-vhm5', // vue-i18n moderate — 同上
+  'GHSA-7356-3q55-jvxm', // vue-i18n high — @intlify/shared / core-base 9.14.5（同族 sanitize，无 SSR）
   // 2026-12-17 npm 通告新增（CI run 49984526727 首红）：Vite dev server 解析器任意代码执行
   // （CVE-2026-140097，critical）。入口唯一：@dcloudio/uni-app-vite → @vitejs/plugin-vue →
   // vite@5.4.21；通告修复线为 >=6.4.6（无 5.x 补丁），uni 锁 3.0.0-4010520240507001 不能单独大升。
