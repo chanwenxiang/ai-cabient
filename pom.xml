@@ -25,7 +25,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- 3.5.14+ 修 GHSA-wwpq；配合下方覆盖清 Tomcat/Netty/Jackson/pgjdbc -->
         <spring-boot.version>3.5.16</spring-boot.version>
-        <tomcat.version>10.1.59</tomcat.version>
+        <!-- 10.1.62 修 GHSA-hjgg-fgrg-v37h（Tomcat RewriteValve EAR） -->
+        <tomcat.version>10.1.62</tomcat.version>
         <netty.version>4.1.137.Final</netty.version>
         <jackson-bom.version>2.22.3</jackson-bom.version>
         <!-- 2.21.6 → 2.22.3：修 GHSA-cxp5-3px4-pw24 / GHSA-wv8q-qhhj-9h54（CVE-2026-91777 前向引用二次方 CPU DoS，OSV 门禁 2026-09-30 报；2.21.x 线无修复版） -->
