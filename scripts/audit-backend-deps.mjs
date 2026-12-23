@@ -191,7 +191,7 @@ let hit = 0;
 const waived = [];
 const findings = [];
 // 豁免清单（风险接受留痕）：每条必须写明①不可利用依据 ②「是否临时」③跟进动作。
-// 新增豁免须同步 docs/CODE_AUDIT 报告。
+// 新增豁免须同步 docs/PROJECT_KNOWLEDGE.md §12 Changelog（旧注指向的 docs/CODE_AUDIT 已归档）。
 const WAIVED = new Set([
   // GHSA-pc63-qcmh-9cmg / CVE-2026-47884：XsltView 样式表路径穿越 → SSRF + 远程代码执行（CVSS 9.8）。
   //
@@ -276,7 +276,67 @@ const WAIVED = new Set([
   //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 撤销本豁免并复验；
   //    · 与 GHSA-pc63-qcmh-9cmg / GHSA-j9f9-w8pj-32f8 同为「Framework 6.2 EOL 线」风险，三条须一并复评。
   //    2026-12-04 风险接受（决策：不订阅、不升级；接受结构性不可达 + 该线无 OSS 修复）。
-  'GHSA-549f-4rpc-3rw9'
+  'GHSA-549f-4rpc-3rw9',
+
+  // GHSA-53cv-4frm-9p27 / CVE-2026-47889：Spring Framework Jetty reactive adapter 响应 Cookie 丢 SameSite 属性。
+  // 2026-12-23 CI run 51333890253 首红（OSV 将 spring-web 6.2.x 纳入 affected）。
+  //
+  // ① 不可利用依据（结构性，非配置性）：
+  //    漏洞点位于 spring-web 的 Jetty 12 Core 响应式适配器（WebFlux 客户端/服务端适配层），
+  //    必须运行时加载 Jetty 12 Core 组件并由 WebFlux 经 Jetty 适配器收发 Set-Cookie 才触发。
+  //    本项目三条全部结构性不满足（2026-12-23 实测）：
+  //      · trade-service（191 个）与 device-service（76 个）runtime dependency:list 中
+  //        `org.eclipse.jetty:*` 与 `spring-webflux` jar 数为 **0**（仅含 reactor-core 字节码依赖，
+  //        非 Jetty 适配器；reactor-netty / jetty-client 均不在树）；
+  //      · services/*/src/main/java 对 Jetty 客户端工厂、web.reactive 响应式栈、WebFlux
+  //        关键字 grep 零命中；HTTP 出站统一走 RestClient + SimpleClientHttpRequestFactory
+  //        （HttpURLConnection，OutboundHttp 单源构造）；
+  //      · 对外接口全部为 Servlet MVC @ResponseBody JSON，不经 WebFlux 响应式 Cookie 序列化器。
+  //    ⇒ 只要保持「不引入 spring-boot-starter-webflux / Jetty 反应式客户端」则本 CVE 无代码路径可触发。
+  //
+  // ② 是否临时：**否**。GitHub Advisory 与 OSV 数据面实测 Framework 6.2 线 fixed=None
+  //    （Maven Central 6.2 线 OSS 最高 6.2.19），唯一开源修复版本为 Framework 7.0.9（Boot 4 线）。
+  //    6.2 OSS 已于 2026-06-30 EOL，与上方 GHSA-pc63-qcmh-9cmg / GHSA-j9f9-w8pj-32f8 /
+  //    GHSA-549f-4rpc-3rw9 同族：项目既定决策为不采购商业订阅、不为此升 Boot 4。
+  //
+  // ③ 跟进动作（触发式）：
+  //    · 若将来引入 Jetty 12 响应式适配器或 WebFlux（含 WebClient 切 Jetty reactor 适配）→ 立即撤豁免并先升级；
+  //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 删除本豁免并复跑本门禁。
+  //    2026-12-23 风险接受。
+  'GHSA-53cv-4frm-9p27',
+  'CVE-2026-47889',
+
+  // GHSA-qrf8-rpgm-gx6r / CVE-2026-59414：Spring Boot EndpointRequest/PathRequest 尾斜杠路径归一化致授权绕过（CRITICAL）。
+  // 2026-12-23 CI run 51333890253 首红（OSV 2026-12 更新 affected 把 spring-boot-autoconfigure /
+  // actuator-autoconfigure 列入，因此 12-22 CI 尚未命中这两个 autoconfigure 坐标）。
+  //
+  // ① 不可利用依据（结构性，非配置性）：
+  //    触发前提是应用用 Spring Security 授权链（HttpSecurity + SecurityFilterChain）以
+  //    EndpointRequest / PathRequest 工厂构造 URL RequestMatcher 并依赖其做鉴权匹配。
+  //    本项目四条全部结构性不满足（2026-12-23 实测）：
+  //      · 运行时依赖树无 `spring-security-web`、`spring-security-config`、`spring-boot-security`
+  //        jar（唯一 security 坐标是 `spring-security-crypto` 密码哈希库，不含任何 Filter/Matcher 链）；
+  //      · `EndpointRequest`、`PathRequest`、`SecurityFilterChain`、`HttpSecurity` 在
+  //        services/*/src/main/java **零命中**（从未实例化任何受影响匹配器）；
+  //      · 本仓权限判权不走 URL 字符串匹配器：`PermissionAspect.java:25` 用 AOP
+  //        `@Before("@annotation(requiresPermissions)")` 按 Handler 方法/类上的注解判权限，
+  //        外加 HandlerInterceptor 登录态校验——尾斜杠归一化差异无法剥离方法上的权限注解；
+  //      · Spring Security FilterChainProxy 不在容器中，任何尾部斜杠请求仍由 MVC HandlerMapping +
+  //        上述 AOP/Interceptor 双闸处理。
+  //    ⇒ 只要保持「不引入 spring-boot-starter-security FilterChain 且不拿 EndpointRequest/PathRequest
+  //      做 URL 鉴权」则本 CVE 无法被触发。
+  //
+  // ② 是否临时：**否**。GitHub Advisory 与 OSV 数据面实测 Boot 3.5 线 fixed=None（Maven Central
+  //    3.5.x 最新版即 3.5.16）；开源修复只在 4.0.10 / 4.1.3（Boot 4 线）。Boot 3.5 OSS 支持已结束，
+  //    与上方多条 6.2/3.5 EOL 线豁免同一风险接受决策（不订阅、不为单条不可达 CVE 强升 Boot 4）。
+  //
+  // ③ 跟进动作（触发式）：
+  //    · 若将来引入 spring-security FilterChain 并使用 EndpointRequest/PathRequest 匹配器（或 actuator
+  //      端点改走 Security 匹配器鉴权）→ 本 CVE 立即转为高危可利用，**必须先升 Boot 到修复线再上线**；
+  //    · 若升级到 Boot 4.0.10+/4.1.3+ → 删除本豁免并复验。
+  //    2026-12-23 风险接受。
+  'GHSA-qrf8-rpgm-gx6r',
+  'CVE-2026-59414'
 ]);
 for (let i = 0; i < packages.length; i++) {
   const vulns = data.results?.[i]?.vulns || [];

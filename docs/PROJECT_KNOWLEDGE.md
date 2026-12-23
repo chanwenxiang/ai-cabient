@@ -703,6 +703,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-23（CI 红收口：后端两条结构性不可达 OSV 豁免 + 前端 postcss-selector-parser 升级补丁）
+- **背景**：`0413516e`/`b31d159d` 两次 push 的 CI 同红三处——`build` 后端 OSV 审计、`mini-programs` 前端生产依赖审计、`admin-artifacts` 产物不同步；而 `03e22961` 是绿的（OSV/npm advisory 库在两次推送间新增收录/扩充 affected 包所致，非业务代码改坏）。
+- **后端 OSV 豁免（`audit-backend-deps.mjs` WAIVED，已同步本节）**：
+  - `GHSA-53cv-4frm-9p27` / `CVE-2026-47889`（Jetty 12 响应式适配器丢 Cookie SameSite）：runtime 依赖树 0 个 `jetty-*` 与 `spring-webflux` jar、无 WebFlux/Jetty 代码路径，纯 Servlet MVC；6.2 线 fixed=None（唯一开源修复 7.0.9）。同上方 6.2 EOL 族风险接受。
+  - `GHSA-qrf8-rpgm-gx6r` / `CVE-2026-59414`（CRITICAL，`EndpointRequest`/`PathRequest` 尾斜杠匹配绕过）：OSV 12 月新把 `spring-boot-autoconfigure` 坐标列入 affected（原只列 `spring-boot-security`）。runtime 无 `spring-security-web/config`/`spring-boot-security`（只有 `spring-security-crypto`），代码零实例化这两个匹配器；权限判权走 `PermissionAspect` 的 `@annotation` AOP 而非 URL 匹配器 ⇒ 尾斜杠无法剥离权限注解。Boot 3.5 线 fixed=None（Maven Central 3.5 最新 3.5.16；修复在 4.0.10/4.1.3）。**触发式复评条件**：一旦引入 Spring Security FilterChain + 这两个匹配器或升 Boot 4 必须撤豁免先处置。
+- **前端 `GHSA-67xj-gfww-g738`（postcss-selector-parser 二次方复杂度）**：不塞 IGNORE——`package.json` `pnpm.overrides` 精确补两条区间 `>=6.0.0 <6.1.6 → 6.1.6` 与 `>=7.0.0 <7.1.8 → 7.1.8`（同大版本 patch 升级，把 lockfile 中 6.1.4/7.1.4 换掉）。
+- **admin-artifacts 根因与教训**：本机直接跑 `node scripts/build-admin.mjs` 用的是**带 `.env.local` 的工作区**（`clients/admin-vue/.env.local` 被 gitignore，里面的 `VITE_DEV_PROXY`/`VITE_DEV_ORIGIN` 会被 vite 内联进产物），加上宿主 Node 版本与 Linux 平台差异 ⇒ 连 `leaflet` 这类 vendor chunk 也会因引用链哈希级联全部改名。预检在 Windows 分支明确跳过重建比对。唯一正解：先提交源码与 lockfile（脚本按 `HEAD` 克隆），再跑 `bash scripts/build-admin-ci-fidelity.sh`（`node:24.18.0` 容器内 git clone 干净检出 + `--frozen-lockfile` 重建）回传并提交 `static/admin`。
+
 ### 2026-12-23（争议录像核验判据统一纳入将邑视频台账 + 异常中心审计去重）
 
 - ✅ 将邑单不再被误判无录像：`JiangyiOrderVideoService.hasPlayableVideo/orderNosWithPlayableVideo` 读 `jiangyi_order_video.video_urls` 非空（批量预取避免 N+1）；`DisputeService` 核验闸、`DisputeTicketDto.videoReviewRequired`、`MerchantDisputeDetailDto.videoReviewRequired`、`OpsExceptionService.videoReviewRequired` 统一为「`shopping_session.video_uri` 非空 **或** 将邑台账有可播分片」；运营争议列表、商户争议详情、异常中心前端改用后端下发字段。补 Jiangyi 台账回归测试。
