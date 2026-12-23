@@ -240,7 +240,7 @@ class ApprovalPassRuleAllTest {
         old.setFinishedAt(java.time.Instant.now());
         when(instanceRepository.findByBizTypeAndBizId("MERCHANT_WITHDRAW", "77")).thenReturn(Optional.of(old));
         when(instanceRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(old));
-        when(permissionRepository.findUserIdsByPermCode("OPS_APPROVAL")).thenReturn(List.of(11L));
+        when(permissionRepository.findUserIdsByPermCode("OPS_APPROVAL")).thenReturn(List.of(11L, 12L));
 
         service.start("MERCHANT_WITHDRAW", "77", 11L, "重提");
 

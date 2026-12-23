@@ -1,7 +1,7 @@
 {
   "note": "S2 非终态注册表（check-pending-state-progress）。口径：每条状态线登记 host（锚文件必须存在）+ advancers（推进器类#方法锚点必须源码可解析，alert code 字面量必须全仓可寻）+ gaps（无兜底缺口，显式记账）+ uncertain（终态语义存疑，待拍板不猜）。enum 形态的状态线，其全部常量必须被 terminal/advancers/gaps/uncertain 覆盖（枚举完备性）；domain 实体含 status 类字段即为状态线宿主，必须登记或在 nonLifecycle（宿主完备性，机械清点）。gaps 只许销不许涨；stateLines 宿主数不许低于 seed。",
   "seedDate": "2026-11-12",
-  "seedStateLineCount": 68,
+  "seedStateLineCount": 69,
   "stateLines": [
     {
       "entity": "AdCampaign",
@@ -419,6 +419,35 @@
           "why": "导入批处理推进器未定位（盘点时未发现其定时任务）；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
         }
       ]
+    },
+    {
+      "entity": "InventoryAdjustment",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/InventoryAdjustment.java",
+      "terminal": [
+        "APPROVED",
+        "REJECTED"
+      ],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java",
+          "anchor": "review",
+          "from": [
+            "PENDING"
+          ],
+          "to": "APPROVED",
+          "alert": ""
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java",
+          "anchor": "review",
+          "from": [
+            "PENDING"
+          ],
+          "to": "REJECTED",
+          "alert": ""
+        }
+      ],
+      "gaps": []
     },
     {
       "entity": "InvoiceRequest",
@@ -1341,6 +1370,35 @@
           "why": "入库单推进器未定位（盘点时未发现定时推进）；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
         }
       ]
+    },
+    {
+      "entity": "WarehouseInboundAdjustment",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseInboundAdjustment.java",
+      "terminal": [
+        "APPROVED",
+        "REJECTED"
+      ],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseInboundApprovalService.java",
+          "anchor": "review",
+          "from": [
+            "PENDING"
+          ],
+          "to": "APPROVED",
+          "alert": ""
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseInboundApprovalService.java",
+          "anchor": "review",
+          "from": [
+            "PENDING"
+          ],
+          "to": "REJECTED",
+          "alert": ""
+        }
+      ],
+      "gaps": []
     },
     {
       "entity": "WarehouseInTransit",

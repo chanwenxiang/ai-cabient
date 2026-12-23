@@ -627,6 +627,10 @@
               </el-form-item>
               <el-form-item label="当前库存">
                 <el-input-number v-model="invForm.quantity" :min="0" style="width: 100%" />
+                <div class="scene-limit-hint">
+                  增加库存将提交盘盈调整单，平台审批通过后生成盘盈凭据并入可售库存；减少库存会二次确认后即时按
+                  FEFO 报损。
+                </div>
               </el-form-item>
               <el-form-item label="商品容量" :error="invCapacityError">
                 <el-input-number v-model="invForm.capacity" :min="0" style="width: 100%" />
@@ -1224,6 +1228,8 @@ const invDialogVisible = ref(false);
 const invMode = ref<'create' | 'edit'>('create');
 const invSaving = ref(false);
 const invForm = reactive({ skuId: '', quantity: 0, capacity: 0, lowThreshold: 2 });
+/** E-03：编辑时打开弹窗那一刻的库存——目标值更小（含清零）保存前必须二次确认（即时 FEFO 报损、不可撤回） */
+const invOriginalQty = ref(0);
 
 /** 当前选中商品的场景限额提示与实时校验（口径同后端 assertCapacityWithinSceneLimit） */
 const invSelectedSku = computed(() => skus.value.find((k) => k.skuId === invForm.skuId) || null);
@@ -1259,6 +1265,7 @@ function openInvCreate() {
   invForm.quantity = 0;
   invForm.capacity = 0;
   invForm.lowThreshold = 2;
+  invOriginalQty.value = 0;
   invDialogVisible.value = true;
 }
 
@@ -1268,8 +1275,13 @@ function openInvEdit(card: SkuCard) {
   invForm.quantity = card.quantity;
   invForm.capacity = card.capacity;
   invForm.lowThreshold = card.lowThreshold;
+  invOriginalQty.value = card.quantity;
   invDialogVisible.value = true;
 }
+
+const invSelectedSkuName = computed(
+  () => skus.value.find((k) => k.skuId === invForm.skuId)?.skuName || invForm.skuId || '该商品'
+);
 
 async function submitInventory() {
   if (invMode.value === 'create' && !invForm.skuId) {
@@ -1280,15 +1292,45 @@ async function submitInventory() {
     ElMessage.warning(invCapacityError.value);
     return;
   }
+  // E-03：减库存/清零会立即按 FEFO 报损且不可撤回（不走审批），误填 0 代价极高 ⇒ 保存前二次确认
+  const targetQty = Number(invForm.quantity) || 0;
+  if (invMode.value === 'edit' && targetQty < invOriginalQty.value) {
+    const goingZero = targetQty === 0;
+    try {
+      await ElMessageBox.confirm(
+        goingZero
+          ? `将把「${invSelectedSkuName.value}」的当前库存从 ${invOriginalQty.value} 清零为 0：保存后立即按 FEFO 报损全部可售库存，不可撤回，也不走审批。是否继续？`
+          : `将把「${invSelectedSkuName.value}」的当前库存从 ${invOriginalQty.value} 调减为 ${targetQty}：减少的 ${invOriginalQty.value - targetQty} 件会立即按 FEFO 报损，不可撤回，也不走审批。是否继续？`,
+        goingZero ? '确认清零库存' : '确认减少库存',
+        {
+          type: 'warning',
+          confirmButtonText: goingZero ? '确认清零' : '确认减库存',
+          cancelButtonText: '取消'
+        }
+      );
+    } catch {
+      return;
+    }
+  }
   invSaving.value = true;
   try {
-    await api.request(AdminEndpoints.deviceSkuInventoryPut(deviceId), 'PUT', {
-      skuId: invForm.skuId,
-      quantity: invForm.quantity,
-      capacity: invForm.capacity,
-      lowThreshold: invForm.lowThreshold
-    });
-    ElMessage.success('已保存');
+    const saved = await api.request<{ pendingApproval?: boolean; pendingApprovalDocNo?: string }>(
+      AdminEndpoints.deviceSkuInventoryPut(deviceId),
+      'PUT',
+      {
+        skuId: invForm.skuId,
+        quantity: invForm.quantity,
+        capacity: invForm.capacity,
+        lowThreshold: invForm.lowThreshold
+      }
+    );
+    if (saved?.pendingApproval) {
+      ElMessage.success(
+        `盘盈调整已提交，待审批通过后生效${saved.pendingApprovalDocNo ? `（单号 ${saved.pendingApprovalDocNo}）` : ''}`
+      );
+    } else {
+      ElMessage.success('已保存');
+    }
     invDialogVisible.value = false;
     await loadDetail();
   } catch (e) {

@@ -52,6 +52,8 @@ public class InventoryOpsService {
     private final DeviceSkuLotMapper lotRepository;
     /** N-001：以 inventory_movement.ref_id 幂等键判断该批次是否已被自动报废。 */
     private final InventoryMovementMapper movementRepository;
+    /** 2026-12-23 混合模式：盘点盘盈走调整单 + 审批，不即时加可售库存。 */
+    private final InventoryAdjustmentService inventoryAdjustmentService;
 
     public InventoryOpsService(InventoryLotService lotService,
                                DeviceValidationService deviceValidationService,
@@ -64,7 +66,8 @@ public class InventoryOpsService {
                                MerchantScopeService merchantScopeService,
                                com.aicabinet.trade.mapper.WarehouseInboundLineMapper inboundLineRepository,
                                DeviceSkuLotMapper lotRepository,
-                               InventoryMovementMapper movementRepository) {
+                               InventoryMovementMapper movementRepository,
+                               InventoryAdjustmentService inventoryAdjustmentService) {
         this.lotService = lotService;
         this.deviceValidationService = deviceValidationService;
         this.skuCatalogRepository = skuCatalogRepository;
@@ -77,6 +80,7 @@ public class InventoryOpsService {
         this.inboundLineRepository = inboundLineRepository;
         this.lotRepository = lotRepository;
         this.movementRepository = movementRepository;
+        this.inventoryAdjustmentService = inventoryAdjustmentService;
     }
 
     /**
@@ -328,15 +332,25 @@ public class InventoryOpsService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
+    /**
+     * 运营盘点结果：盘盈不即时入账，pendingApprovalDocNo 非空表示已提交盘盈调整单待审批
+     * （inventory 仍为当前未变库存），调用方必须把待审批状态回传前端，避免误判「保存了没生效」。
+     */
+    public record StocktakeOutcome(DeviceSkuInventory inventory, String pendingApprovalDocNo) {
+        public boolean pendingApproval() {
+            return pendingApprovalDocNo != null;
+        }
+    }
+
     @Transactional
-    public DeviceSkuInventory stocktakeAdjust(Long operatorId, StocktakeAdjustRequest request) {
+    public StocktakeOutcome stocktakeAdjust(Long operatorId, StocktakeAdjustRequest request) {
         // N-06：盘调直接改库存真值（绕过货道），跨范围写等于改写别人商户的账。
         merchantScopeService.requireDeviceAccess(operatorId, request.deviceId());
         return runWithDeviceInventoryLock(request.deviceId(),
                 () -> doStocktakeAdjust(operatorId, request));
     }
 
-    private DeviceSkuInventory doStocktakeAdjust(Long operatorId, StocktakeAdjustRequest request) {
+    private StocktakeOutcome doStocktakeAdjust(Long operatorId, StocktakeAdjustRequest request) {
         deviceValidationService.requireDevice(request.deviceId());
         // 批次账本柜机同样按 SKU 实盘：以 lot 可售量为基准，差值走 InventoryLotService，
         // 由批次真源同步汇总；不能再整机直写汇总表或引导到已退场的货道盘点。
@@ -366,16 +380,27 @@ public class InventoryOpsService {
         if (delta == 0) {
             if (lotService.hasLotForSku(request.deviceId(), request.skuId())) {
                 lotService.syncAggregateInventory(request.deviceId(), request.skuId());
-                return inventoryRepository.findById(id).orElse(inv);
+                return new StocktakeOutcome(inventoryRepository.findById(id).orElse(inv), null);
             }
-            return inv;
+            return new StocktakeOutcome(inv, null);
         }
 
         String refId = BizIds.nextNumeric();
+        if (delta > 0) {
+            // 2026-12-23 混合模式：盘盈不直接加可售库存，落盘盈调整单待审批
+            String reason = blankToNull(request.note());
+            var gain = inventoryAdjustmentService.requestGains(request.deviceId(),
+                    InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE, operatorId,
+                    reason == null ? "运营盘点盘盈" : reason, request.photoEvidenceUrl(), refId,
+                    java.util.List.of(new InventoryAdjustmentService.GainLine(
+                            request.skuId(), request.countedQuantity(), current)));
+            String docNo = gain == null ? null : gain.docNo();
+            return new StocktakeOutcome(inventoryRepository.findById(id).orElse(inv), docNo);
+        }
         lotService.stocktakeAdjust(request.deviceId(), request.skuId(),
                 request.countedQuantity(), operatorId, refId);
 
-        return inventoryRepository.findById(id).orElseThrow();
+        return new StocktakeOutcome(inventoryRepository.findById(id).orElseThrow(), null);
     }
 
     private <T> T runWithDeviceInventoryLock(String deviceId, Supplier<T> action) {

@@ -49,14 +49,14 @@ function resolvedConsumerDetail(
   // （refunded>0 && billed<=0 / refunded>0 && billed>0）全覆盖 ⇒ 不可达死代码，已删。
   const reason = stripVendorTail(localizeDisputeReason(ticket.reason));
   if (reason && !/暂未扣款|审核完成后会生成账单/i.test(reason)) {
-    return reason;
+    return sanitizeConsumerReason(reason);
   }
   return '已结案：未产生扣款，可在订单中查看账单。';
 }
 
 /** 将后端/测试 reason 转成消费者可读中文，避免露出内部/英文话术 */
 export function localizeConsumerDisputeReason(reason?: string | null): string {
-  return stripVendorTail(localizeDisputeReason(reason));
+  return sanitizeConsumerReason(stripVendorTail(localizeDisputeReason(reason)));
 }
 
 /**
@@ -74,6 +74,18 @@ function stripVendorTail(s: string): string {
   return i >= 0 ? s.slice(0, i) : s;
 }
 
+/** C 端统一降噪：后端排障 reason 里的内部术语不得展示给消费者（完整原因仍留在运营后台）。 */
+function sanitizeConsumerReason(s: string): string {
+  return s
+    .replace(
+      /识别上报的\s*classId\s*无法解析到我方\s*SKU（(\d+)\s*条）/gi,
+      '有 $1 件商品暂未匹配到商品信息，工作人员正在核对，本次暂未扣款'
+    )
+    .replace(/我方\s*(SKU|商品信息)/gi, '平台商品信息')
+    .replace(/\b(classId|thirdPid|classes|SKU)\b/gi, '商品信息')
+    .trim();
+}
+
 export function consumerDisputeReviewCopy(
   ticket?: Pick<
     DisputeTicketDto,
@@ -88,8 +100,8 @@ export function consumerDisputeReviewCopy(
   if (ticket?.consumerReviewTitle && ticket?.consumerReviewDetail) {
     // 后端派生字段仍可能带「｜设备原文：」尾巴（2026-11-20 真机实证），这里再剥一道；
     // 完整 reason 保留在 DTO.reason 供争议详情/运营后台查，不在这里抹掉源数据。
-    const derivedTitle = stripVendorTail(ticket.consumerReviewTitle);
-    const derivedDetail = stripVendorTail(ticket.consumerReviewDetail);
+    const derivedTitle = sanitizeConsumerReason(stripVendorTail(ticket.consumerReviewTitle));
+    const derivedDetail = sanitizeConsumerReason(stripVendorTail(ticket.consumerReviewDetail));
     const s = (ticket.status || '').toUpperCase();
     const tone: ConsumerDisputeReviewCopy['tone'] =
       s === 'RESOLVED' || s === 'CLOSED'
@@ -106,7 +118,7 @@ export function consumerDisputeReviewCopy(
   }
 
   const raw = (ticket?.reason || '').trim();
-  const reason = stripVendorTail(localizeDisputeReason(raw));
+  const reason = sanitizeConsumerReason(stripVendorTail(localizeDisputeReason(raw)));
 
   if (isTerminalStatus(ticket?.status)) {
     return {

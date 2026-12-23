@@ -2207,6 +2207,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/warehouse/inbound-adjustments/{docNo}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reviewWarehouseInboundAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/warehouse/close-sheets/{closeId}/lines/{lineId}/disposition": {
         parameters: {
             query?: never;
@@ -2757,6 +2773,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/replenishment/tasks/cancel-no-outbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelNoOutboundTasks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/replenishment/suggest/create-task": {
         parameters: {
             query?: never;
@@ -2943,6 +2975,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resetOperatorPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/rbac/operators/{userId}/resend-temp-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resendTempPassword"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3976,6 +4024,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["stocktakeAdjust"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/inventory-adjustments/{docNo}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reviewInventoryAdjustment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9109,6 +9173,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/inventory-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listInventoryAdjustments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/inventory-adjustments/{docNo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getInventoryAdjustment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/growth/user-analysis": {
         parameters: {
             query?: never;
@@ -10557,6 +10653,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["exportSplits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/replenishment/warehouse-stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["replenishmentWarehouseStock"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13163,6 +13275,59 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        /** @description 运营补货柜机库存保存请求；quantity 不传=只更新容量/阈值，不触发调库 */
+        UpsertDeviceInventoryRequest: {
+            /** @description 设备ID */
+            deviceId?: string;
+            /** @description SKU ID */
+            skuId?: string;
+            /**
+             * Format: int32
+             * @description 目标库存数量；不传=不调库，仅更新容量/阈值
+             */
+            quantity?: number;
+            /**
+             * Format: int32
+             * @description 容量
+             */
+            capacity?: number;
+            /**
+             * Format: int32
+             * @description 低库存阈值
+             */
+            lowThreshold?: number;
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt?: string;
+            /**
+             * Format: int64
+             * @description 汇总库存乐观锁版本
+             */
+            inventoryVersion?: number;
+            /**
+             * Format: int32
+             * @description 上次配送后库存快照
+             */
+            lastRestockQty?: number;
+            /** @description 商品名（忽略） */
+            skuName?: string;
+            /** @description 商品图（忽略） */
+            imageUrl?: string;
+            /** @description 计价单位（忽略） */
+            unit?: string;
+            /** @description 待审批标记（忽略） */
+            pendingApproval?: boolean;
+            /** @description 待审批单号（忽略） */
+            pendingApprovalDocNo?: string;
+        };
+        ApiResponseDeviceInventoryDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DeviceInventoryDto"];
+        };
         DeviceInventoryDto: {
             deviceId?: string;
             skuId?: string;
@@ -13181,12 +13346,8 @@ export interface components {
             skuName?: string;
             imageUrl?: string;
             unit?: string;
-        };
-        ApiResponseDeviceInventoryDto: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["DeviceInventoryDto"];
+            pendingApproval?: boolean;
+            pendingApprovalDocNo?: string;
         };
         PointsRedeemItemDto: {
             /** Format: int64 */
@@ -14300,6 +14461,7 @@ export interface components {
         CreateInvoiceRequest: {
             title: string;
             taxNo?: string;
+            /** Format: email */
             email?: string;
         };
         ApiResponseInvoiceRequestDto: {
@@ -14504,6 +14666,7 @@ export interface components {
             consumerReviewDetail?: string;
             amountDiffNote?: string;
             videoPreviewUrls?: string[];
+            videoReviewRequired?: boolean;
         };
         FileAttachmentDto: {
             /** Format: int64 */
@@ -14724,11 +14887,55 @@ export interface components {
             /** Format: int64 */
             inboundId?: number;
         };
-        ApiResponseWarehouseInboundRequest: {
+        ApiResponseWarehouseInboundApprovalDto: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["WarehouseInboundRequest"];
+            data?: components["schemas"]["WarehouseInboundApprovalDto"];
+        };
+        /** @description 仓库手工入库审批单 */
+        WarehouseInboundApprovalDto: {
+            /** @description 审批单号，也是 approval_instance.biz_id（biz_type=WAREHOUSE_INBOUND） */
+            docNo?: string;
+            /** @description 入库类型：MANUAL_INBOUND=其他入库 / BIN_INBOUND=入库到货位 */
+            kind?: string;
+            /** @description 仓库号 */
+            warehouseId?: string;
+            /** @description 货位编码（仅 BIN_INBOUND） */
+            binCode?: string;
+            /** @description PENDING / APPROVED / REJECTED */
+            status?: string;
+            /** @description 入库内容摘要 */
+            summary?: string;
+            /**
+             * Format: int64
+             * @description 提交人
+             */
+            submitterId?: number;
+            /**
+             * Format: int64
+             * @description 审批人
+             */
+            approverId?: number;
+            /** @description 审批备注 */
+            approvalRemark?: string;
+            /**
+             * Format: date-time
+             * @description 提交时间
+             */
+            createdAt?: string;
+            /**
+             * Format: date-time
+             * @description 结束时间
+             */
+            finishedAt?: string;
+        };
+        /** @description 库存盘盈调整单审批请求 */
+        ReviewInventoryAdjustmentRequest: {
+            /** @description true=通过，false=驳回 */
+            approve?: boolean;
+            /** @description 审批备注 */
+            remark?: string;
         };
         DisposeLineRequest: {
             disposition?: string;
@@ -14835,6 +15042,7 @@ export interface components {
             expiryDate?: string;
             /** Format: int32 */
             quantity: number;
+            requestId: string;
         };
         VerifyUserRequest: {
             verified?: boolean;
@@ -15305,6 +15513,28 @@ export interface components {
             /** Format: date-time */
             linesConfirmedAt?: string;
         };
+        CancelReplenishmentTasksRequest: {
+            taskIds: number[];
+        };
+        ApiResponseCancelReplenishmentTasksResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CancelReplenishmentTasksResult"];
+        };
+        CancelReplenishmentTasksResult: {
+            /** Format: int32 */
+            cancelled?: number;
+            /** Format: int32 */
+            failed?: number;
+            cancelledTaskIds?: number[];
+            failures?: components["schemas"]["Failure"][];
+        };
+        Failure: {
+            /** Format: int64 */
+            taskId?: number;
+            message?: string;
+        };
         CreateFromSuggestionRequest: {
             deviceId?: string;
             /** Format: int64 */
@@ -15452,6 +15682,7 @@ export interface components {
         CreateOperatorResult: {
             operator?: components["schemas"]["OpsOperatorDto"];
             tempPassword?: string;
+            smsDispatched?: boolean;
         };
         TwoFactorCodeRequest: {
             code: string;
@@ -16115,6 +16346,41 @@ export interface components {
              * @description 客户端看到的库存版本。已有库存行时必填：缺失返回 400，版本冲突返回 409。新建库存行时可省略。
              */
             expectedVersion?: number;
+        };
+        ApiResponseListInventoryAdjustmentDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["InventoryAdjustmentDto"][];
+        };
+        InventoryAdjustmentDto: {
+            /** Format: int64 */
+            adjustmentId?: number;
+            docNo?: string;
+            deviceId?: string;
+            skuId?: string;
+            /** Format: int32 */
+            quantityBefore?: number;
+            /** Format: int32 */
+            countedQuantity?: number;
+            /** Format: int32 */
+            delta?: number;
+            source?: string;
+            status?: string;
+            reason?: string;
+            evidenceUrl?: string;
+            /** Format: int32 */
+            costCents?: number;
+            batchNo?: string;
+            /** Format: int64 */
+            submitterId?: number;
+            /** Format: int64 */
+            approverId?: number;
+            approvalRemark?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
         };
         ApiResponseUserRecallResult: {
             /** Format: int32 */
@@ -16975,6 +17241,17 @@ export interface components {
             deviceId?: string;
             refId?: string;
             lines?: components["schemas"]["LineResult"][];
+            pendingApprovalDocNo?: string;
+            pendingGainLines?: components["schemas"]["PendingGainLine"][];
+        };
+        PendingGainLine: {
+            skuId?: string;
+            /** Format: int32 */
+            quantityBefore?: number;
+            /** Format: int32 */
+            countedQuantity?: number;
+            /** Format: int32 */
+            delta?: number;
         };
         PointsRedeemRequest: {
             /** Format: int64 */
@@ -21320,6 +21597,18 @@ export interface components {
             message?: string;
             data?: components["schemas"]["PurchaseOrderDto"][];
         };
+        ApiResponseListMerchantWarehouseStockDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantWarehouseStockDto"][];
+        };
+        MerchantWarehouseStockDto: {
+            warehouseId?: string;
+            skuId?: string;
+            /** Format: int32 */
+            availableQty?: number;
+        };
         ApiResponseOrderVideoPlaylistDto: {
             /** Format: int32 */
             code?: number;
@@ -23809,7 +24098,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeviceInventoryDto"];
+                "application/json": components["schemas"]["UpsertDeviceInventoryRequest"];
             };
         };
         responses: {
@@ -26707,7 +26996,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseInboundRequest"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
+                };
+            };
+        };
+    };
+    reviewWarehouseInboundAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                docNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInventoryAdjustmentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
                 };
             };
         };
@@ -26828,7 +27143,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseVoid"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
                 };
             };
         };
@@ -27665,6 +27980,30 @@ export interface operations {
             };
         };
     };
+    cancelNoOutboundTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelReplenishmentTasksRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseCancelReplenishmentTasksResult"];
+                };
+            };
+        };
+    };
     createTaskFromSuggestion: {
         parameters: {
             query?: never;
@@ -28030,6 +28369,28 @@ export interface operations {
         };
     };
     resetOperatorPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
+                };
+            };
+        };
+    };
+    resendTempPassword: {
         parameters: {
             query?: never;
             header?: never;
@@ -29926,6 +30287,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseDeviceInventoryDto"];
+                };
+            };
+        };
+    };
+    reviewInventoryAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                docNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInventoryAdjustmentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
         };
@@ -38061,6 +38448,52 @@ export interface operations {
             };
         };
     };
+    listInventoryAdjustments: {
+        parameters: {
+            query?: {
+                deviceId?: string;
+                status?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
+                };
+            };
+        };
+    };
+    getInventoryAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                docNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
+                };
+            };
+        };
+    };
     userAnalysis: {
         parameters: {
             query?: {
@@ -40131,6 +40564,28 @@ export interface operations {
                 };
                 content: {
                     "text/csv": string;
+                };
+            };
+        };
+    };
+    replenishmentWarehouseStock: {
+        parameters: {
+            query: {
+                deviceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListMerchantWarehouseStockDto"];
                 };
             };
         };

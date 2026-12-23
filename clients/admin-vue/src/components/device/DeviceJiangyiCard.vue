@@ -201,7 +201,7 @@ async function doBind() {
   }
   try {
     await ElMessageBox.confirm(
-      '将通知将邑平台，把该设备的服务地址切换到我方平台，确认继续？',
+      '将通知将邑平台，把该设备的服务地址切换到平台，确认继续？',
       '接入确认',
       { type: 'warning', confirmButtonText: '确认接入', cancelButtonText: '取消' }
     );
@@ -344,7 +344,7 @@ onMounted(load);
         :closable="false"
         show-icon
         title="该柜机未启用识别开门套件"
-        description="加装识别套件后，顾客开门取货由摄像头自动识别结算。使用前需：登记设备序列号 → 接入我方平台 → 在商品管理完成商品挂接/建档，并按提示完成手机采集审核。未启用的柜机可忽略本卡片。"
+        description="加装识别套件后，顾客开门取货由摄像头自动识别结算。使用前需：登记设备序列号 → 接入平台 → 在商品管理完成商品挂接/建档，并按提示完成手机采集审核。未启用的柜机可忽略本卡片。"
       />
       <div v-if="canEdit" class="jy-form-row">
         <el-input
@@ -445,7 +445,7 @@ onMounted(load);
       <div v-if="binding.status === 'UNBOUND' && canEdit" class="jy-bind-block">
         <div class="jy-section-label">
           接入平台<HelpTip
-            content="把该设备的服务地址指向我方平台；长连接地址可选，留空时自动生成。"
+            content="把该设备的服务地址指向平台；长连接地址可选，留空时自动生成。"
             aria-label="接入平台说明"
           />
         </div>

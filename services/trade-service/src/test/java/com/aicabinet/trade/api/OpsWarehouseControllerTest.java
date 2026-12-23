@@ -234,7 +234,8 @@ class OpsWarehouseControllerTest {
                         mock(com.aicabinet.trade.service.ReplenishmentService.class),
                         mock(com.aicabinet.trade.service.InTransitService.class),
                         mock(com.aicabinet.trade.service.WarehouseMonthlyCloseService.class),
-                        scope),
+                        scope,
+                        mock(com.aicabinet.trade.service.WarehouseInboundApprovalService.class)),
                 monthlyCloseSheetService, auditService);
     }
 

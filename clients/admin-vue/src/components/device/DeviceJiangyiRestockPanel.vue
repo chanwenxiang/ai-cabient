@@ -138,7 +138,7 @@ async function doSubmit() {
     );
     historyNo.value = res.historyNo;
     progress.value = res.progress;
-    ElMessage.success(`已提交，historyNo=${res.historyNo}，轮询参数下发进度…`);
+    ElMessage.success('已提交，正在等待识别参数下发…');
     if (!res.progress?.ready) {
       pollTimer = setInterval(pollProgress, 5000);
     }
@@ -165,7 +165,7 @@ onUnmounted(stopPoll);
       show-icon
       class="jy-panel-alert"
       title="一次提交 = 该层最终库存，未列出的商品会被下架"
-      description="清单来自柜内库存 + 挂接条码 + 我方售价，只放行已就绪（可补货/免采集、审核通过）的商品；无挂接、无条码或状态未就绪的 SKU 已跳过。提交完成后等识别参数自动下发就绪。"
+      description="清单来自柜内库存 + 挂接条码 + 平台售价，只放行已就绪（可补货/免采集、审核通过）的商品；无挂接、无条码或状态未就绪的 SKU 已跳过。提交完成后等识别参数自动下发就绪。"
     />
 
     <div class="jy-toolbar">
@@ -220,7 +220,7 @@ onUnmounted(stopPoll);
       </el-table-column>
     </el-table>
     <div v-else class="jy-empty-hint">
-      点「加载清单」获取该柜可上架商品：清单 = 柜内库存 + 挂接条码 + 我方售价。
+      点「加载清单」获取该柜可上架商品：清单 = 柜内库存 + 挂接条码 + 平台售价。
     </div>
 
     <div v-if="preview && preview.skippedSkus.length" class="jy-skipped">

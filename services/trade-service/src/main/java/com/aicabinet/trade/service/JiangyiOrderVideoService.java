@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -87,6 +88,40 @@ public class JiangyiOrderVideoService {
      */
     public List<JiangyiOrderVideo> findByOrderNo(String orderNo) {
         return jiangyiOrderVideoMapper.findByOrderNo(orderNo);
+    }
+
+    /**
+     * 2026-12-23：该订单在将邑台账里是否有可播分片（video_urls 存在非空段）。
+     * 只读库，不做预签名/网络调用；失败片 video_urls 为空串按“无可播录像”处理。
+     */
+    public boolean hasPlayableVideo(String orderNo) {
+        if (orderNo == null || orderNo.isBlank()) {
+            return false;
+        }
+        return findByOrderNo(orderNo.trim()).stream()
+                .anyMatch(row -> row != null && countClips(row.getVideoUrls()) > 0);
+    }
+
+    /** 列表路径批量判断：返回有可播将邑录像的订单号集合。 */
+    public java.util.Set<String> orderNosWithPlayableVideo(Collection<String> orderNos) {
+        if (orderNos == null || orderNos.isEmpty()) {
+            return java.util.Set.of();
+        }
+        List<String> cleaned = orderNos.stream()
+                .filter(n -> n != null && !n.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (cleaned.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (JiangyiOrderVideo row : jiangyiOrderVideoMapper.findByOrderNoIn(cleaned)) {
+            if (row != null && row.getOrderNo() != null && countClips(row.getVideoUrls()) > 0) {
+                out.add(row.getOrderNo());
+            }
+        }
+        return out;
     }
 
     /**

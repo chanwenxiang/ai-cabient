@@ -26,6 +26,11 @@ function localDate() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+/** S-06：货位入库幂等键——每次打开弹窗生成一次，失败重试复用同键，成功后随下次打开换新键。 */
+function newBinInboundRequestId(): string {
+  return `bin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
  * 货位写路径：档案增改 / 入库到货位 / 货位移库。
  * 列表加载与筛选项仍留在 WarehouseView。
@@ -49,7 +54,8 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
     batchNo: '',
     productionDate: localDate(),
     expiryDate: '',
-    quantity: 1
+    quantity: 1,
+    requestId: ''
   });
   const binMoveForm = reactive<WarehouseBinRow>({
     fromBinId: null,
@@ -132,7 +138,8 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
       batchNo: '',
       productionDate: localDate(),
       expiryDate: '',
-      quantity: 1
+      quantity: 1,
+      requestId: newBinInboundRequestId()
     });
     binInboundDialog.value = true;
     try {
@@ -162,17 +169,29 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
     }
     deps.saving.value = true;
     try {
-      await api.request(AdminEndpoints.warehouseBinsStockInbound, 'POST', {
-        warehouseId: binInboundForm.warehouseId,
-        binCode: binInboundForm.binCode,
-        skuId: binInboundForm.skuId,
-        batchNo: binInboundForm.batchNo.trim(),
-        productionDate: binInboundForm.productionDate,
-        expiryDate: binInboundForm.expiryDate,
-        quantity: Number(binInboundForm.quantity) || 0
-      });
+      const requestId = String(binInboundForm.requestId || '') || newBinInboundRequestId();
+      binInboundForm.requestId = requestId;
+      const created = await api.request<{ docNo?: string }>(
+        AdminEndpoints.warehouseBinsStockInbound,
+        'POST',
+        {
+          warehouseId: binInboundForm.warehouseId,
+          binCode: binInboundForm.binCode,
+          skuId: binInboundForm.skuId,
+          batchNo: binInboundForm.batchNo.trim(),
+          productionDate: binInboundForm.productionDate,
+          expiryDate: binInboundForm.expiryDate,
+          quantity: Number(binInboundForm.quantity) || 0,
+          requestId
+        }
+      );
+      binInboundForm.requestId = '';
       binInboundDialog.value = false;
-      ElMessage.success('已入库到货位');
+      ElMessage.success(
+        created?.docNo
+          ? `已提交货位入库审批（单号 ${created.docNo}），审批通过后入账`
+          : '已提交货位入库审批'
+      );
       deps.loadedTabs.value.delete('bins');
       await deps.loadTab('bins', true);
     } catch (e) {

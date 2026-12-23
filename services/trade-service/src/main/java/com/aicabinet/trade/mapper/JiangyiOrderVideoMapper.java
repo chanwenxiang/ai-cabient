@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 @Mapper
@@ -44,6 +45,15 @@ public interface JiangyiOrderVideoMapper extends BaseTradeMapper<JiangyiOrderVid
         return selectList(Wrappers.<JiangyiOrderVideo>lambdaQuery()
                 .eq(JiangyiOrderVideo::getOrderNo, orderNo)
                 .orderByAsc(JiangyiOrderVideo::getSerialNum));
+    }
+
+    /** 2026-12-23：列表路径按订单号批量查视频台账，避免逐行查库（录像核验判据同源）。 */
+    default List<JiangyiOrderVideo> findByOrderNoIn(Collection<String> orderNos) {
+        if (orderNos == null || orderNos.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<JiangyiOrderVideo>lambdaQuery()
+                .in(JiangyiOrderVideo::getOrderNo, orderNos));
     }
 
     /** 按设备查最近上报（admin 设备详情卡片：复核入口）。 */

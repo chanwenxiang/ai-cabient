@@ -703,6 +703,27 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-23（争议录像核验判据统一纳入将邑视频台账 + 异常中心审计去重）
+
+- ✅ 将邑单不再被误判无录像：`JiangyiOrderVideoService.hasPlayableVideo/orderNosWithPlayableVideo` 读 `jiangyi_order_video.video_urls` 非空（批量预取避免 N+1）；`DisputeService` 核验闸、`DisputeTicketDto.videoReviewRequired`、`MerchantDisputeDetailDto.videoReviewRequired`、`OpsExceptionService.videoReviewRequired` 统一为「`shopping_session.video_uri` 非空 **或** 将邑台账有可播分片」；运营争议列表、商户争议详情、异常中心前端改用后端下发字段。补 Jiangyi 台账回归测试。
+- ✅ 异常中心审计只记成功且不重复：删除 `OpsExceptionController.manualResolve` 前置 `appendLog`，由 `OpsExceptionService.finalizeManualResolve` 成功落账后唯一记录，避免录像核验/权限拒绝留下假审计及成功写两条；异常中心前端在 `videoReviewRequired` 变化时清空旧勾选。
+
+### 2026-12-23（补货来源强制闭环：所有商品必须有仓库出库来源，禁止无采购/无库存补货上架）
+
+- 🔴 历史遗留：自主补货、补货建议生成、临期补货曾在分仓无可用库存时走 `seedDraftRestockLines` 草稿行兜底；`completeTask` 对 `outboundId=null` 直接返回并仍给柜机加库存，导致「无采购/无出库单也能上架售卖」。生产查实可乐/冰红茶 3 个已完任务（1518/1523/1649）无采购单和出库单即入柜并被售出。
+- ✅ 收口：`MerchantReplenishmentService.selfInitiateTask` 分仓无可用库存直接 400「请先完成采购入库或调拨入库」；`ReplenishmentService.createTaskFromSuggestion` 无主仓直接 400，有主仓必须走 `createOutboundForRoute`；`completeTask` 对有待上架 RESTOCK 行但无出库单/出库明细的任务 409 拒绝，不再增加柜机库存；删除 `seedDraftRestockLines`。补 `MerchantSelfReplenishTest` / `ReplenishmentServiceSuggestTaskTest` / `ReplenishmentDoorCabinetCompleteTest` 回归用例。
+- ✅ 非补货入口混合模式收口（2026-12-23 用户拍板）：可售库存只允许来自采购/调拨入库（补货闭环）、原单退款回库、以及经审批的盘盈凭据。新增 `inventory_adjustment`（V589）与 `INVENTORY_ADJUSTMENT` 审批流（maker-checker，禁止自审）：开门柜盘点盘盈、运营盘点盘盈、后台「设备 SKU 库存」/「补货库存」正向调库一律先落调整单并审批，审批通过后才生成 `GAIN-...` 盘盈凭据批次并入可售，驳回/未通过前库存不变；盘亏/减库存仍即时 FEFO 报损。`InventoryLotService.stocktakeAdjust` 对正差额 fail-closed 拒绝，堵死原语层绕过。
+- ✅ 退款回库收紧：`InventoryService.restoreForOrder` 优先调用 `InventoryLotService.restoreFromDeductedBatches`，按 `inventory_movement`（ref_type=ORDER, ref_id=orderId）还原原扣减批次与「原扣减 − 已回库」余量，按余量上限回补原批次，不向新批次/未扣减批次凭空加货；无扣减流水的历史订单保留旧兜底。
+- ✅ 补货清单出库来源强校验（2026-12-23 复审补丁）：`ReplenishmentService.doSubmitTaskLines` / `validateOutboundBeforeComplete` 按本任务 `outboundId` 读取本柜出库行，RESTOCK 行必须命中出库行且同 SKU 合计不超过出库数量（PULL_OFF 行不受限），无出库单直接拒绝；补 `ReplenishmentSubmitLinesQuantityGateTest` / `ReplenishmentDoorCabinetCompleteTest` 等回归用例。
+- ✅ 临期转补货与库存原语层收口：`ReplenishmentService.createTaskFromPullOff` 的 RESTOCK 必须有主仓并调用 `tryCreateOutboundFromLines` 生成出库单后再生成补货行（无库存/无主仓 409/400）；`ReplenishmentService.upsertInventory` 无批次账本分支禁止直接改数量（仅允许数量不变的容量/阈值元数据更新），数量调整必须走补货/盘点/报损/调整单入口。
+- ✅ 仓库手工入库改为审批后入库（2026-12-23 用户拍板）：后台「其他入库」（`POST /warehouse/inbound`）与「入库到货位」（`POST /warehouse/bins/stock/inbound`）不再直接加库存，提交只校验并落 `warehouse_inbound_adjustment`（V590）待审批单并发起 `WAREHOUSE_INBOUND` 审批流（maker-checker 禁止自审，节点 `PERM ops:warehouse:edit`）；审批通过后才按提交快照调用 `WarehouseService.inbound` / `WarehouseBinService.inboundToBin` 落账，驳回或多节点未走完前库存不变；新增 `POST /warehouse/inbound-adjustments/{docNo}/review`，审批待办支持内联通过/驳回，两个后台弹窗改「提交审批」并提示审批后入账，旧直接落账入口仅保留为审批落账原语。
+- ✅ 代码审查补丁（2026-12-23）：盘盈审批落账纳入设备批次锁并在锁内复核库存行仍在售（运营盘点新 SKU 除外）；补货完成仅「无任何明细且从未确认清单」才允许按出库行整单入柜（只提交下架行/确认空清单不再回退）；RESTOCK 出库限额改为累计守恒（已上架 + 本次 ≤ 出库）；货位入库待审批单增加 V590 `payload_hash` 部分唯一索引 + `ON CONFLICT DO NOTHING` 防并发双单；消费者补缴 409 先查单确认 PAID/COMPLETED 才按已支付收口；商户自主补货前端数量上限对齐后端 1000。
+- ✅ 二次审查补丁（2026-12-23）：`AdminDataManageService` 写保护表新增 `warehouse_inbound_adjustment`，堵住通用数据管理通道直改仓库入库审批单 `status/payload` 绕过审批；`OpsReplenishmentAdminService.upsertInventory` 正向调库在 `requestGains` 后重读最新 `inventoryVersion` 再保存容量/阈值元数据，避免版本推进触发 409 连带回滚盘盈单。
+- ✅ 收尾 Minor（2026-12-23）：`AdminDashboardService` / `OpsReplenishmentAdminService` 的「正向→盘盈单 / 负向→pullOff / 持平」统一到 `InventoryAdjustmentService.applyManualTargetQuantity`（m-1）；`AuthInterceptor` 白名单与 Cookie 路径改按去 context-path 的应用内路径匹配（m-3）；多柜同步任务入队失败同步删库行（N-1），stale 判据改用 `updated_at` + `interruptIfStale` CAS 且快照更新仅允许 `status='RUNNING'`（N-2，防跨实例覆盖）。
+- ✅ 库存保存边界防呆（2026-12-23）：`PUT /api/v2/ops/admin/inventory` 请求体改用 `UpsertDeviceInventoryRequest`（`quantity` 可空 `Integer`）；未传 `quantity` 只更新容量/阈值并沿用当前库存数量与最新版本，不再被 Jackson 反序列化为 0 触发整柜 FEFO 报损；同步 OpenAPI 缓存与 `shared-types` 生成类型。
+- ✅ 增量审查修复（2026-12-23）：盘盈/仓库入库默认审批节点改挂 `ops:approval:list`（V591）且审批接口放开审批待办权限，提交/审批权限分离，避免同一运营权限自提自审死锁；建议一键补货出库改用同口径 `skuQty`（fillToPar=false）分配，不再经 `createOutboundForRoute` 按满货道放大；新增 `GET /api/v2/ops/admin/inventory-adjustments/{docNo}` 明细接口，后台待办审批盘盈前加载并展示台账/目标/差额/原因/凭证，加载失败取消审批；`OpsApprovalInbox` 补充 `INVENTORY_ADJUSTMENT` / `WAREHOUSE_INBOUND` 跳转分支。
+- ⚠️ 边界：历史虚拟库存（如当前柜内冰红茶 1 瓶）本轮未自动处理，后续按新调整单/审批流程补录凭据或盘亏清零；退款回库的旧兜底仅覆盖无扣减流水的历史数据。
+
 ### 2026-12-22（争议录像核验闸互斥修复 + 异常中心人工处置补闸 + 空车自动零结复位）
 
 - ✅ 运营后台争议审单：前端旧「双勾选」逻辑与后端 `validateVideoReviewGate` 互斥口径冲突（无录像时必然双勾 → 400）。改为按会话 `video_uri` 只显示/提交一个核验项（`buildDisputeVideoAck`：有录像仅 `videoReviewed`，无录像仅 `noVideoAck`）；同步修正商户端核对口径、UAT/脚本旧协议，重建运营后台静态产物。

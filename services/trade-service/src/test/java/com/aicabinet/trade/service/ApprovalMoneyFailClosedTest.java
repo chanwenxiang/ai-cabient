@@ -117,6 +117,32 @@ class ApprovalMoneyFailClosedTest {
     }
 
     @Test
+    void moneyBiz_submitterInAssigneeList_removedAndFailsClosedIfNoOtherApprover() {
+        // 2026-12-23 自审补洞：提交人本来就命中 PERM 审批人（如持 ops:replenishment:edit 的运营
+        // 自己提交盘盈调整单）时，必须从审批人剔除；剔除后为空按 money fail-closed，绝不派给自己。
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("INVENTORY_ADJUSTMENT");
+        def.setEnabled(true);
+        def.setNoSelfApproval(true);
+        when(definitionRepository.findByBizType("INVENTORY_ADJUSTMENT")).thenReturn(Optional.of(def));
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L))
+                .thenReturn(List.of(permNode(1, "ops:replenishment:edit")));
+        when(instanceRepository.findByBizTypeAndBizId("INVENTORY_ADJUSTMENT", "IA-1"))
+                .thenReturn(Optional.empty());
+        when(instanceRepository.save(any(ApprovalInstance.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(permissionRepository.findUserIdsByPermCode(eq("ops:replenishment:edit")))
+                .thenReturn(List.of(11L));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.start("INVENTORY_ADJUSTMENT", "IA-1", 11L, "盘盈调整单"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(taskRepository, never()).save(any(ApprovalTask.class));
+    }
+
+    @Test
     void noSelfApprovalFlag_onNonMoneyBizType_failClosed() {
         // 新流程不靠改代码加 MONEY_BIZ_TYPES：只要定义勾了 no_self_approval，同样禁止回退提交人。
         ApprovalDefinition def = new ApprovalDefinition();

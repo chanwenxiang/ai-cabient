@@ -218,7 +218,6 @@ class MerchantSelfReplenishTest {
                 t -> Long.valueOf(9L).equals(t.getAssigneeUserId()) && t.getOutboundId() == null));
         verify(taskRepository).save(Mockito.argThat(t -> t.getOutboundId() != null && t.getOutboundId() == 501L));
         verify(replenishmentService).generateLinesFromOutbound(501L);
-        verify(replenishmentService, never()).seedDraftRestockLines(anyLong(), anyString(), any());
         // R-02：自发补货生成任务前必须过柜机容量闸
         verify(replenishmentService).assertSelfReplenishCapacity(eq("CAB-001"), eq(Map.of("4709", 10)));
     }
@@ -270,15 +269,15 @@ class MerchantSelfReplenishTest {
         task.setTaskId(88L);
         when(taskRepository.save(any(ReplenishmentTask.class))).thenReturn(task);
         when(warehouseService.tryCreateOutboundFromLines(any(), anyString(), any(), any(), any(), anyString()))
-                .thenReturn(null);
+                .thenReturn(501L);
         when(replenishmentService.getTaskDto(88L)).thenReturn(
                 new ReplenishmentTaskDto(88L, 77L, "CAB-001", 9L, "PENDING",
-                        null, null, null, null, null, null, null, null));
+                        null, null, null, null, null, null, 501L, null));
 
         ReplenishmentTaskDto result = service.selfInitiateTask(9L, body());
 
         assertEquals(88L, result.taskId());
-        verify(taskRepository).save(any());
+        verify(taskRepository, Mockito.atLeastOnce()).save(any());
     }
 
     /** AU-090：单行数量上界（修复前仅判 qty>0，无上限）。 */
@@ -328,12 +327,37 @@ class MerchantSelfReplenishTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(88L);
         when(taskRepository.save(any(ReplenishmentTask.class))).thenReturn(task);
-        when(warehouseService.tryCreateOutboundFromLines(any(), anyString(), any(), any(), any(), anyString()))
-                .thenReturn(null);
+        when(warehouseService.tryCreateOutboundFromLines(eq(77L), eq("CAB-001"), eq(9L),
+                eq(Map.of("4709", 4000)), eq((String) null), eq("merchant self replenish")))
+                .thenReturn(501L);
 
         service.selfInitiateTask(9L, bodyWithQty(1000, 1000, 1000, 1000));
 
-        verify(replenishmentService).seedDraftRestockLines(88L, "CAB-001", Map.of("4709", 4000));
+        verify(replenishmentService).generateLinesFromOutbound(501L);
+    }
+
+    /** 所有商品都要求仓库有可用库存（采购/调拨入库）；无库存不得生成无来源补货任务。 */
+    @Test
+    void selfInitiate_rejectsWhenWarehouseHasNoAvailableStock() {
+        when(deviceRepository.findById("CAB-001"))
+                .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
+        when(skuCatalogRepository.findById("4709")).thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        ReplenishmentRoute route = new ReplenishmentRoute();
+        route.setRouteId(77L);
+        when(routeRepository.save(any(ReplenishmentRoute.class))).thenReturn(route);
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(88L);
+        when(taskRepository.save(any(ReplenishmentTask.class))).thenReturn(task);
+        when(warehouseService.tryCreateOutboundFromLines(any(), anyString(), any(), any(), any(), anyString()))
+                .thenReturn(null);
+
+        org.springframework.web.server.ResponseStatusException ex =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.selfInitiateTask(9L, body()));
+
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("采购入库"));
+        verify(replenishmentService, never()).generateLinesFromOutbound(anyLong());
     }
 
     // ===== V401 clientRequestNo 幂等契约（2026-10-23 审计残留 H2 收口）=====
@@ -349,10 +373,10 @@ class MerchantSelfReplenishTest {
         task.setTaskId(88L);
         when(taskRepository.save(any(ReplenishmentTask.class))).thenReturn(task);
         when(warehouseService.tryCreateOutboundFromLines(any(), anyString(), any(), any(), any(), anyString()))
-                .thenReturn(null);
+                .thenReturn(501L);
         when(replenishmentService.getTaskDto(88L)).thenReturn(
                 new ReplenishmentTaskDto(88L, 77L, "CAB-001", 9L, "PENDING",
-                        null, null, null, null, null, null, null, null));
+                        null, null, null, null, null, null, 501L, null));
     }
 
     /** 同 clientRequestNo 重放 ⇒ 幂等返回原任务，且**不走** 90s 短窗（窗口判据区分不了两次合法提交）。 */

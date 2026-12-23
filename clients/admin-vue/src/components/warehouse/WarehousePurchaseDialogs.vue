@@ -324,7 +324,7 @@
             data-testid="return-defective"
           >
             <el-option :value="true" label="是（商品本身有问题，需供应商理赔）" />
-            <el-option :value="false" label="否（我方不要，如滞销/买多）" />
+            <el-option :value="false" label="否（平台不要，如滞销/买多）" />
           </el-select>
         </el-form-item>
       </el-form>

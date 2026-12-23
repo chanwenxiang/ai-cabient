@@ -7,10 +7,6 @@
       "count": 1
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/AdminDashboardService.java",
-      "count": 2
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CommercialFlowService.java",
       "count": 5
     },
@@ -20,7 +16,7 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
-      "count": 15
+      "count": 12
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerKpiService.java",

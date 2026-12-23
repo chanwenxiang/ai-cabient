@@ -42,7 +42,9 @@ class AdminDataManageWritePolicyTest {
             "consumer_preauth_hold", "device_rental_deposit",
             "supplier_payable", "supplier_payment", "payscore_order",
             // 实库盘点补漏：纯事件流水（无 status，运营无订正需求）
-            "device_rental_deposit_event");
+            "device_rental_deposit_event",
+            // 2026-12-23 审批闸表：直改可绕过审批入库/盘盈
+            "inventory_adjustment", "warehouse_inbound_adjustment");
 
     /** 删除侧清单里的账本语义表：写侧同样必须挡（判据是 isFundsLedgerTable 的超集）。 */
     private static final List<String> LEDGER_SEMANTIC_TABLES = List.of(

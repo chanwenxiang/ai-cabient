@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.ReplenishmentTask;
+import com.aicabinet.trade.domain.ReplenishmentTaskLine;
 import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -22,6 +25,8 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -108,11 +113,11 @@ class ReplenishmentDoorCabinetCompleteTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(41L);
         task.setDeviceId("EG-DOOR");
+        task.setOutboundId(401L);
         task.setStatus("IN_PROGRESS");
         task.setCheckInAt(Instant.parse("2026-10-28T03:00:00Z"));
 
-        com.aicabinet.trade.domain.ReplenishmentTaskLine line =
-                new com.aicabinet.trade.domain.ReplenishmentTaskLine();
+        ReplenishmentTaskLine line = new ReplenishmentTaskLine();
         line.setLineId(5L);
         line.setTaskId(41L);
         line.setLineType("RESTOCK");
@@ -123,6 +128,12 @@ class ReplenishmentDoorCabinetCompleteTest {
 
         when(taskRepository.findByIdForUpdate(41L)).thenReturn(Optional.of(task));
         when(taskLineRepository.findByTaskIdAndAppliedFalse(41L)).thenReturn(java.util.List.of(line));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(41L)).thenReturn(java.util.List.of(line));
+        WarehouseOutboundLine outboundLine = new WarehouseOutboundLine();
+        outboundLine.setSkuId("SKU-COLA");
+        outboundLine.setQuantity(2);
+        when(warehouseService.outboundLinesForDevice(401L, "EG-DOOR")).thenReturn(java.util.List.of(outboundLine));
+        when(inTransitService.hasOpenForDevice(401L, "EG-DOOR")).thenReturn(true);
         when(deviceSlotService.isDoorCabinet("EG-DOOR")).thenReturn(true);
         when(deviceRepository.findById("EG-DOOR")).thenReturn(Optional.empty());
         when(taskRepository.save(any(ReplenishmentTask.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -136,6 +147,101 @@ class ReplenishmentDoorCabinetCompleteTest {
         verify(deviceSlotService).recordRestock("EG-DOOR", null, false);
         org.junit.jupiter.api.Assertions.assertTrue(line.isApplied());
         org.junit.jupiter.api.Assertions.assertNull(line.getSlotId());
+    }
+
+    /** 所有商品上架必须有仓库出库来源；无出库单的 RESTOCK 任务不得直接加柜机库存。 */
+    @Test
+    void completeTask_pendingRestockWithoutOutbound_rejectsWithoutIncreasingStock() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(42L);
+        task.setDeviceId("EG-DOOR");
+        task.setStatus("IN_PROGRESS");
+        task.setCheckInAt(Instant.parse("2026-10-28T03:10:00Z"));
+
+        ReplenishmentTaskLine line = new ReplenishmentTaskLine();
+        line.setLineId(6L);
+        line.setTaskId(42L);
+        line.setLineType("RESTOCK");
+        line.setSkuId("SKU-COLA");
+        line.setQuantity(2);
+        line.setApplied(false);
+
+        when(taskRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdAndAppliedFalse(42L)).thenReturn(List.of(line));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.completeTask(1L, 42L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("采购入库"));
+        verify(inventoryLotService, never()).applyReplenishmentLine(any(), any(), any(), any());
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void completeTask_pendingRestockExceedsOutbound_rejectsWithoutIncreasingStock() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(43L);
+        task.setDeviceId("EG-DOOR");
+        task.setOutboundId(403L);
+        task.setStatus("IN_PROGRESS");
+        task.setCheckInAt(Instant.parse("2026-10-28T03:20:00Z"));
+        ReplenishmentTaskLine line = new ReplenishmentTaskLine();
+        line.setLineId(7L);
+        line.setTaskId(43L);
+        line.setLineType("RESTOCK");
+        line.setSkuId("SKU-COLA");
+        line.setQuantity(5);
+        line.setApplied(false);
+        WarehouseOutboundLine ol = new WarehouseOutboundLine();
+        ol.setSkuId("SKU-COLA");
+        ol.setQuantity(2);
+
+        when(taskRepository.findByIdForUpdate(43L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdAndAppliedFalse(43L)).thenReturn(List.of(line));
+        when(warehouseService.outboundLinesForDevice(403L, "EG-DOOR")).thenReturn(List.of(ol));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.completeTask(1L, 43L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("超出本任务出库单"), ex.getReason());
+        verify(inventoryLotService, never()).applyReplenishmentLine(any(), any(), any(), any());
+        verify(inventoryLotService, never()).addRestock(anyString(), anyString(), any());
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void completeTask_pendingRestockSkuNotInOutbound_rejectsWithoutIncreasingStock() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(44L);
+        task.setDeviceId("EG-DOOR");
+        task.setOutboundId(404L);
+        task.setStatus("IN_PROGRESS");
+        task.setCheckInAt(Instant.parse("2026-10-28T03:30:00Z"));
+        ReplenishmentTaskLine line = new ReplenishmentTaskLine();
+        line.setLineId(8L);
+        line.setTaskId(44L);
+        line.setLineType("RESTOCK");
+        line.setSkuId("SKU-SPRITE");
+        line.setQuantity(1);
+        line.setApplied(false);
+        WarehouseOutboundLine ol = new WarehouseOutboundLine();
+        ol.setSkuId("SKU-COLA");
+        ol.setQuantity(5);
+
+        when(taskRepository.findByIdForUpdate(44L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdAndAppliedFalse(44L)).thenReturn(List.of(line));
+        when(warehouseService.outboundLinesForDevice(404L, "EG-DOOR")).thenReturn(List.of(ol));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.completeTask(1L, 44L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("未在本任务出库单中分配"), ex.getReason());
+        verify(inventoryLotService, never()).applyReplenishmentLine(any(), any(), any(), any());
+        verify(inventoryLotService, never()).addRestock(anyString(), anyString(), any());
+        verify(taskRepository, never()).save(any());
     }
 
     @Test

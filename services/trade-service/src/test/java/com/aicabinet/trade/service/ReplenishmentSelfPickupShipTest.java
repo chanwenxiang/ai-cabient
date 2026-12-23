@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.WarehouseOutboundDto;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.ReplenishmentTaskLine;
+import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.PullOffTaskMapper;
@@ -92,6 +93,8 @@ class ReplenishmentSelfPickupShipTest {
         when(taskLineRepository.findByTaskIdAndAppliedFalse(TASK_ID)).thenReturn(List.of(pending));
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(TASK_ID)).thenReturn(List.of(pending));
         when(warehouseService.hasOutboundLinesForDevice(OUTBOUND_ID, DEVICE)).thenReturn(true);
+        when(warehouseService.outboundLinesForDevice(OUTBOUND_ID, DEVICE))
+                .thenReturn(List.of(outboundLine("SKU-COLA", 2)));
         when(warehouseService.getOutbound(OUTBOUND_ID)).thenReturn(outbound("DRAFT"));
         // 第一次校验=发运前（无在途），第二次=补发运后的落库自检
         when(inTransitService.hasOpenForDevice(OUTBOUND_ID, DEVICE)).thenReturn(false, true);
@@ -113,6 +116,8 @@ class ReplenishmentSelfPickupShipTest {
         when(taskRepository.findByIdForUpdate(TASK_ID)).thenReturn(Optional.of(task));
         when(taskLineRepository.findByTaskIdAndAppliedFalse(TASK_ID)).thenReturn(List.of(pending));
         when(warehouseService.hasOutboundLinesForDevice(OUTBOUND_ID, DEVICE)).thenReturn(true);
+        when(warehouseService.outboundLinesForDevice(OUTBOUND_ID, DEVICE))
+                .thenReturn(List.of(outboundLine("SKU-COLA", 2)));
         when(warehouseService.getOutbound(OUTBOUND_ID)).thenReturn(outbound("CANCELLED"));
         when(inTransitService.hasOpenForDevice(OUTBOUND_ID, DEVICE)).thenReturn(false);
 
@@ -159,6 +164,8 @@ class ReplenishmentSelfPickupShipTest {
         when(taskLineRepository.findByTaskIdAndAppliedFalse(TASK_ID)).thenReturn(List.of(pending));
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(TASK_ID)).thenReturn(List.of(pending));
         when(inTransitService.hasOpenForDevice(OUTBOUND_ID, DEVICE)).thenReturn(true);
+        when(warehouseService.outboundLinesForDevice(OUTBOUND_ID, DEVICE))
+                .thenReturn(List.of(outboundLine("SKU-COLA", 2)));
 
         replenishmentService.completeTask(OPERATOR, TASK_ID);
 
@@ -167,6 +174,13 @@ class ReplenishmentSelfPickupShipTest {
         verify(warehouseService, never()).shipOutbound(anyLong(), anyLong());
         verify(warehouseService).markDeviceHandoverReceived(OUTBOUND_ID, DEVICE, Map.of("SKU-COLA", 2));
         assertEquals("COMPLETED", task.getStatus());
+    }
+
+    private static WarehouseOutboundLine outboundLine(String sku, int qty) {
+        WarehouseOutboundLine line = new WarehouseOutboundLine();
+        line.setSkuId(sku);
+        line.setQuantity(qty);
+        return line;
     }
 
     private ReplenishmentTask openTask() {

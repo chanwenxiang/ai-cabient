@@ -105,7 +105,7 @@ const emit = defineEmits<{
                 >
                   <template #header>
                     <el-tooltip
-                      content="领了但现场没上柜的件数：货已出分仓、仍在补货员手上，既不退仓也不记损耗（CB-074）"
+                      content="领了但现场没上柜的件数：货已出分仓、仍在补货员手上，既不退仓也不记损耗"
                       placement="top"
                     >
                       <span>领而未上</span>

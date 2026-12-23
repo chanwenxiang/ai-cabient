@@ -62,6 +62,8 @@ public class ApprovalWorkflowService {
      * fail-closed 抛错、绝不回退提交人。新增任何动钱 / 承诺义务的审批类型必须登记到此集合
      * ——这是「按 bizType 特判」的已知易漏模式，集中成显式集合而非散落 if。
      * 值须与各 Service 里 start/startManual 传入的 bizType 完全一致。
+     * 2026-12-23：INVENTORY_ADJUSTMENT（盘盈调整单）、WAREHOUSE_INBOUND（仓库手工入库审批）
+     * 同属商品资产入账类 maker-checker 保护范围。
      */
     private static final Set<String> MONEY_BIZ_TYPES = Set.of(
             "BALANCE_REFUND",
@@ -69,7 +71,9 @@ public class ApprovalWorkflowService {
             "LINE_WITHDRAW",
             "MERCHANT_WALLET_ADJUST",
             "SETTLEMENT_BILL_ADJUSTMENT",
-            "PURCHASE_ORDER");
+            "PURCHASE_ORDER",
+            "INVENTORY_ADJUSTMENT",
+            "WAREHOUSE_INBOUND");
 
     private final ApprovalDefinitionMapper definitionRepository;
     private final ApprovalNodeMapper nodeRepository;
@@ -165,6 +169,28 @@ public class ApprovalWorkflowService {
         instance = instanceRepository.save(instance);
 
         createTasksForNode(instance, first);
+    }
+
+    /**
+     * 必须走审批的提交入口（2026-12-23）：定义缺失/停用/无节点时 fail-closed 409，
+     * 不允许 {@link #start} 的静默返回把「待审批」变成永远没人批的孤儿单。
+     */
+    @Transactional
+    public void startRequired(String bizType, String bizId, Long submitterId, String title) {
+        if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
+        }
+        String type = bizType.trim();
+        ApprovalDefinition def = definitionRepository.findByBizType(type).orElse(null);
+        if (def == null || Boolean.FALSE.equals(def.getEnabled())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流未配置或已停用：" + type + "，请联系管理员配置后再提交");
+        }
+        if (nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流未配置审批节点：" + type + "，请联系管理员配置后再提交");
+        }
+        start(type, bizId.trim(), submitterId, title);
     }
 
     /**
@@ -699,6 +725,12 @@ public class ApprovalWorkflowService {
             assignees.removeIf(id -> id == null
                     || id < com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START);
         }
+        // N2 补洞（2026-12-23 自审）：禁止自审不能只挡「空审批人回退」——提交人若本来就命中
+        // PERM/ROLE 审批人（如持有 ops:replenishment:edit 的运营自己提交盘盈调整单），
+        // 同样必须从审批人集合剔除；剔除后为空则走下方 money fail-closed，绝不降级为自审。
+        if (money && instance.getSubmitterId() != null) {
+            assignees.remove(instance.getSubmitterId());
+        }
         if (assignees.isEmpty() && instance.getSubmitterId() != null && !money) {
             // N2：仅非资金存量流程才允许回退给提交人。资金/承诺类（提现/月结调整/钱包核销/采购承诺等）
             // 绝不回退——否则空审批人节点会变成「申请人自己批自己」，绕过 maker-checker。
@@ -912,6 +944,10 @@ public class ApprovalWorkflowService {
             case "MERCHANT_ONBOARD" -> id.isEmpty()
                     ? "/merchant-onboarding"
                     : "/merchant-onboarding?onboardingId=" + id;
+            // 2026-12-23：仓库手工入库审批（其他入库/入库到货位）待办跳「库存与盘点」子页
+            case "WAREHOUSE_INBOUND" -> "/warehouse/stock";
+            // 盘盈调整单暂无独立前端页，跳审批中心；明细在待办内联确认中展示
+            case "INVENTORY_ADJUSTMENT" -> "/approvals";
             default -> "/approvals";
         };
     }

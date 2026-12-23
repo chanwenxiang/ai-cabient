@@ -58,37 +58,69 @@
       </view>
     </view>
 
+    <view v-if="dismissedCount > 0" class="dismissed-bar">
+      <text class="dismissed-text"
+        >已暂不显示 {{ dismissedCount }} 条待办（30 天内本设备不再展示）</text
+      >
+      <text
+        role="button"
+        class="dismissed-restore"
+        aria-label="恢复已隐藏待办"
+        @click="restoreDismissedTodos"
+        >恢复显示</text
+      >
+    </view>
+
     <list-skeleton v-if="loading && !items.length" :rows="3" label="待办" />
     <error-state v-else-if="error && !items.length" :title="error" @retry="load" />
     <view v-else>
-      <view
-        v-for="(a, i) in visibleItems"
-        :key="a.exceptionId || a.ticketId || `${a.type}-${a.deviceId}-${i}`"
-        class="card alert-card"
-        hover-class="alert-card-hover"
-        role="button"
-        @click="handleItem(a)"
-      >
-        <text v-if="showTypeTag(a)" class="tag" :class="tagClass(a.type)">{{ a.typeLabel }}</text>
-        <text class="title">{{ sanitizeNotifyTitle(a.title) }}</text>
-        <text v-if="a.deviceId" class="meta">柜机 {{ deviceLabel(a.deviceId) }}</text>
-        <text v-if="a.detail" class="meta">{{ sanitizeNotifyTitle(a.detail) }}</text>
-        <text v-if="a.dueAt" class="meta due" :class="{ overdue: isOverdue(a.dueAt) }">{{
-          dueText(a.dueAt)
-        }}</text>
-        <text v-if="a.severity" class="meta sev">优先级 {{ severityText(a.severity) }}</text>
-        <text v-if="actionHint(a)" class="action app-link-chevron">{{ actionHint(a) }}</text>
-        <!-- 2026-12-17 按钮收敛：resolve-btn 裸 button → app-button primary（block 默认通栏）。
-             · 原 margin-top:14rpx 由宿主类 .resolve-row 保留（页面 CSS 只能命中 app-button 的宿主节点，
-               写不进组件内部的 .app-btn）。
-             · 圆角由 --radius-card(24rpx) 归一到组件默认 panel(16rpx)——这正是本次要消掉的差异。
-             · @click.stop 不变：组件 emit 的就是原生 click 事件对象，修饰符照常生效。 -->
-        <app-button
-          v-if="canResolveInventory && a.exceptionId && isInventoryException(a.type)"
-          class="resolve-row"
-          label="完成库存核对"
-          @click.stop="resolveInventory(a)"
-        />
+      <view v-for="a in visibleItems" :key="todoItemKey(a)" class="swipe-wrap">
+        <view v-if="!isTodoProtected(a)" class="swipe-actions">
+          <view
+            role="button"
+            class="swipe-delete"
+            aria-label="暂不显示待办"
+            @click.stop="confirmDeleteTodo(a)"
+          >
+            暂不显示
+          </view>
+        </view>
+        <view
+          class="card alert-card"
+          :class="{ 'is-swiping': swipeKey === todoItemKey(a) }"
+          :style="cardSwipeStyle(a)"
+          hover-class="alert-card-hover"
+          role="button"
+          @touchstart="onTouchStart($event, a)"
+          @touchmove="onTouchMove($event, a)"
+          @touchend="onTouchEnd(a)"
+          @touchcancel="onTouchEnd(a)"
+          @click="handleCardClick(a)"
+        >
+          <text v-if="showTypeTag(a)" class="tag" :class="tagClass(a.type)">{{ a.typeLabel }}</text>
+          <text class="title">{{ sanitizeNotifyTitle(a.title) }}</text>
+          <text v-if="a.deviceId" class="meta">柜机 {{ deviceLabel(a.deviceId) }}</text>
+          <text v-if="a.detail" class="meta">{{ sanitizeNotifyTitle(a.detail) }}</text>
+          <text v-if="a.updatedAt" class="meta time"
+            >更新 {{ formatDateTimeShort(a.updatedAt) }}</text
+          >
+          <text v-if="a.dueAt" class="meta due" :class="{ overdue: isOverdue(a.dueAt) }">{{
+            dueText(a.dueAt)
+          }}</text>
+          <text v-if="a.severity" class="meta sev">优先级 {{ severityText(a.severity) }}</text>
+          <text v-if="actionHint(a)" class="action app-link-chevron">{{ actionHint(a) }}</text>
+          <!-- 2026-12-17 按钮收敛：resolve-btn 裸 button → app-button primary（block 默认通栏）。
+               · 原 margin-top:14rpx 由宿主类 .resolve-row 保留（页面 CSS 只能命中 app-button 的宿主节点，
+                 写不进组件内部的 .app-btn）。
+               · 圆角由 --radius-card(24rpx) 归一到组件默认 panel(16rpx)——这正是本次要消掉的差异。
+               · @click.stop 不变：组件 emit 的就是原生 click 事件对象，修饰符照常生效。 -->
+          <app-button
+            v-if="canResolveInventory && a.exceptionId && isInventoryException(a.type)"
+            class="resolve-row"
+            label="完成库存核对"
+            @click.stop="resolveInventory(a)"
+          />
+        </view>
       </view>
       <empty-state
         v-if="!visibleItems.length"
@@ -131,6 +163,13 @@ import {
 } from '@/utils/todo-list';
 import { formatDateTimeShort, sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
 import { getCustomNavPlaceStyle } from '@aicabinet/shared-uni/status-bar';
+import {
+  clearDismissedTodos,
+  countDismissedTodos,
+  dismissTodoItem,
+  filterDismissedTodos,
+  todoItemKey
+} from '@/utils/todo-dismiss';
 
 const navPlaceStyle = getCustomNavPlaceStyle();
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
@@ -151,9 +190,154 @@ type AlertRow = {
   exceptionId?: string;
   dueAt?: string;
   severity?: string;
+  updatedAt?: string;
 };
 const items = ref<AlertRow[]>([]);
 let loadSeq = 0;
+/** 已暂不显示（本地隐藏、未过期）的待办条数：>0 时页面顶部展示「恢复显示」。 */
+const dismissedCount = ref(0);
+
+/**
+ * 不可隐藏的待办：高优先级（HIGH/CRITICAL）与设备/资金/争议类风险待办——这些必须处理完成后
+ * 由服务端自动消单，不允许商户在本设备上「暂不显示」掉。
+ */
+const PROTECTED_SEVERITIES = new Set(['HIGH', 'CRITICAL']);
+const PROTECTED_TODO_TYPES = new Set([
+  'DISPUTE',
+  'DEVICE_OFFLINE',
+  'DEVICE_FAULT',
+  'SALES_LOCKED',
+  'UPLOAD_STUCK',
+  'BALANCE_INSUFFICIENT',
+  'SETTLEMENT_FAILED',
+  'JIANGYI_AUTO_RESTOCK_SYNC_FAIL',
+  'JIANGYI_MULTI_SHELF_FAIL'
+]);
+
+function isTodoProtected(a: AlertRow): boolean {
+  if (PROTECTED_SEVERITIES.has(String(a.severity || '').toUpperCase())) return true;
+  return PROTECTED_TODO_TYPES.has(String(a.type || '').toUpperCase());
+}
+
+/** 右滑暂不显示：一次只允许展开一张卡片；隐藏按稳定键落本设备 storage，刷新不复活。 */
+const SWIPE_DELETE_WIDTH = 76; // px ≈ 152rpx，满足删除热区 ≥ 88rpx
+const swipeKey = ref('');
+const swipeOffset = ref(0);
+let touchStartX = 0;
+let touchStartY = 0;
+let touchBaseOffset = 0;
+let touchLocked: 'x' | 'y' | null = null;
+let swipeMoved = false;
+
+function touchPoint(e: unknown): { clientX: number; clientY: number } | null {
+  const ev = e as {
+    touches?: Array<{ clientX?: number; clientY?: number }>;
+    changedTouches?: Array<{ clientX?: number; clientY?: number }>;
+  };
+  const t = ev?.touches?.[0] || ev?.changedTouches?.[0];
+  if (!t || typeof t.clientX !== 'number' || typeof t.clientY !== 'number') return null;
+  return { clientX: t.clientX, clientY: t.clientY };
+}
+
+function cardSwipeStyle(a: AlertRow) {
+  const offset = swipeKey.value === todoItemKey(a) ? swipeOffset.value : 0;
+  return { transform: `translateX(${offset}px)` };
+}
+
+function onTouchStart(e: unknown, a: AlertRow) {
+  const t = touchPoint(e);
+  if (!t) return;
+  touchStartX = t.clientX;
+  touchStartY = t.clientY;
+  touchBaseOffset = swipeKey.value === todoItemKey(a) ? swipeOffset.value : 0;
+  touchLocked = null;
+  swipeMoved = false;
+}
+
+function onTouchMove(e: unknown, a: AlertRow) {
+  // 受保护待办不允许滑出隐藏区（按钮已隐藏，滑动也直接忽略，避免空白位移）
+  if (isTodoProtected(a)) return;
+  const t = touchPoint(e);
+  if (!t) return;
+  const dx = t.clientX - touchStartX;
+  const dy = t.clientY - touchStartY;
+  if (!touchLocked) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+    touchLocked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+  }
+  if (touchLocked !== 'x') return;
+  swipeMoved = true;
+  swipeKey.value = todoItemKey(a);
+  swipeOffset.value = Math.max(-SWIPE_DELETE_WIDTH, Math.min(0, touchBaseOffset + dx));
+}
+
+function onTouchEnd(a: AlertRow) {
+  if (touchLocked === 'x') {
+    const open = swipeOffset.value < -SWIPE_DELETE_WIDTH / 2;
+    swipeKey.value = open ? todoItemKey(a) : '';
+    swipeOffset.value = open ? -SWIPE_DELETE_WIDTH : 0;
+  } else {
+    swipeKey.value = '';
+    swipeOffset.value = 0;
+  }
+  touchLocked = null;
+}
+
+function handleCardClick(a: AlertRow) {
+  if (swipeMoved) {
+    swipeMoved = false;
+    return;
+  }
+  if (swipeKey.value === todoItemKey(a)) {
+    swipeKey.value = '';
+    swipeOffset.value = 0;
+    return;
+  }
+  handleItem(a);
+}
+
+function confirmDeleteTodo(a: AlertRow) {
+  if (isTodoProtected(a)) {
+    uni.showModal({
+      title: '该待办不可隐藏',
+      content: '该待办涉及设备/资金/争议风险，需处理完成后自动消失。',
+      showCancel: false,
+      confirmText: '我知道了'
+    });
+    return;
+  }
+  const key = todoItemKey(a);
+  uni.showModal({
+    title: '暂不显示待办',
+    content:
+      '确认将这条待办暂不显示吗？30 天内本设备不再展示该条，不影响柜机实际状态与平台处理；可在页面顶部「恢复显示」找回。',
+    confirmText: '暂不显示',
+    success: (res) => {
+      if (!res.confirm) return;
+      dismissTodoItem(key);
+      items.value = items.value.filter((i) => todoItemKey(i) !== key);
+      dismissedCount.value = countDismissedTodos();
+      setAlertsTabBadge(todoBadgeCount(items.value));
+      swipeKey.value = '';
+      swipeOffset.value = 0;
+      showSuccess('已暂不显示');
+    }
+  });
+}
+
+function restoreDismissedTodos() {
+  uni.showModal({
+    title: '恢复已隐藏待办',
+    content: `确认恢复显示已隐藏的 ${dismissedCount.value} 条待办吗？`,
+    confirmText: '恢复显示',
+    success: (res) => {
+      if (!res.confirm) return;
+      clearDismissedTodos();
+      dismissedCount.value = 0;
+      void load();
+    }
+  });
+}
 
 const deviceFilter = ref('');
 /** 点四卡筛下方列表；再点同一卡取消 */
@@ -364,15 +548,18 @@ async function load() {
         ticketId: a.ticketId,
         exceptionId: (a as { exceptionId?: string }).exceptionId,
         dueAt: (a as { dueAt?: string }).dueAt,
-        severity: (a as { severity?: string }).severity
+        severity: (a as { severity?: string }).severity,
+        updatedAt: (a as { updatedAt?: string }).updatedAt
       })),
       expiryRows: expiryRows || []
     });
     // CB-079 档 A：待办明细按所选组织收窄；无 deviceId 的账号级条目保留（组织管不到）。
     // 设备表拉空时 fail-open 不收窄，避免接口抖动把待办整页清空。
+    // 右滑删除的条目按稳定键持续过滤，10 秒自动刷新不会把已删待办拉回。
     const scope = orgDeviceScope(getOrgFilter(), deviceRows || []);
-    const dedupedInOrg = keepRowsInOrg(deduped, scope, (a) => a.deviceId);
+    const dedupedInOrg = filterDismissedTodos(keepRowsInOrg(deduped, scope, (a) => a.deviceId));
     items.value = dedupedInOrg;
+    dismissedCount.value = countDismissedTodos();
     // Tab 徽标走与首页同一函数（MA-030：此前两处各自算，出现同屏「60 vs 58」）
     setAlertsTabBadge(todoBadgeCount(dedupedInOrg));
   } catch (e) {
@@ -594,25 +781,79 @@ useAutoRefresh({
   margin-top: 4rpx;
   display: block;
 }
-/* 无 page-body：卡片水平 gutter 由页面承担（对齐 M02） */
-.alerts-page > .card,
-.alerts-page .alert-card {
+/* 无 page-body：卡片水平 gutter 由 swipe 容器承担（对齐 M02） */
+.dismissed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin: 0 var(--page-gutter) 12rpx;
+  padding: 12rpx 20rpx;
+  border-radius: var(--radius-card);
+  background: var(--brand-soft);
+}
+.dismissed-text {
+  flex: 1;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.dismissed-restore {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  padding: 0 4rpx;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--brand);
+}
+.swipe-wrap {
+  position: relative;
+  overflow: hidden;
   margin-left: var(--page-gutter);
   margin-right: var(--page-gutter);
-  width: auto;
+  margin-top: var(--gap-sm);
+}
+.swipe-wrap:first-child {
+  margin-top: 0;
+}
+.swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: stretch;
+}
+.swipe-delete {
+  width: 152rpx;
+  min-width: 152rpx;
+  min-height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-danger);
+  color: var(--color-white);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.alerts-page .alert-card {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  width: 100%;
   max-width: none;
   box-sizing: border-box;
-}
-.alert-card {
-  margin-top: var(--gap-sm);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: transform 0.18s ease;
   /* 2026-12-14 热区可证（整卡可点，实际高度由内容撑开） */
   min-width: 88rpx;
   min-height: 88rpx;
 }
-.alert-card:first-child {
-  margin-top: 0;
+.alert-card.is-swiping {
+  transition: none;
 }
 .alert-card-hover {
   background: var(--page-bg) !important;
@@ -667,6 +908,9 @@ useAutoRefresh({
 }
 .meta.sev {
   color: var(--warning);
+}
+.meta.time {
+  color: var(--text-subtle);
 }
 .action {
   color: var(--brand);

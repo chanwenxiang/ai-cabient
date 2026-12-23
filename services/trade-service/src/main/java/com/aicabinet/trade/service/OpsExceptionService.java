@@ -19,6 +19,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.slf4j.Logger;
@@ -86,6 +87,16 @@ public class OpsExceptionService {
     @Transactional
     public OpsExceptionDto report(String type, String severity, ExceptionReport.ExceptionRefs refs,
                                   String dedupScope, String title, String detail) {
+        return self.doReport(ExceptionReport.of(type, severity, refs, title, detail), dedupScope);
+    }
+
+    /**
+     * 独立事务上报（REQUIRES_NEW）：供退款回库等主流程在 catch 后留痕——上报失败只回滚本上报事务，
+     * 不会把外层主事务标成 rollback-only 导致主流程提交失败；上报成功也不随外层事务回滚丢失。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public OpsExceptionDto reportIndependent(String type, String severity, ExceptionReport.ExceptionRefs refs,
+                                             String dedupScope, String title, String detail) {
         return self.doReport(ExceptionReport.of(type, severity, refs, title, detail), dedupScope);
     }
 
@@ -522,7 +533,10 @@ public class OpsExceptionService {
             ShoppingSession session = support.sessionRepository().findById(plan.sessionId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
             // 与争议审单同一录像核验闸：异常中心人工处置也不得绕过。
-            DisputeService.validateVideoReviewGate(session, videoReviewed, noVideoAck);
+            // 2026-12-23：将邑柜机 video_uri 为空，但录像台账有可播分片也算“有录像”。
+            boolean hasVideo = DisputeService.hasSessionVideo(session.getVideoUri())
+                    || support.jiangyiOrderVideoService().hasPlayableVideo(session.getSessionId());
+            DisputeService.validateVideoReviewGate(hasVideo, videoReviewed, noVideoAck);
             String result = applyManualResolution(session, plan.resolutionType(), plan.lines(), plan.reason());
             return self.finalizeManualResolve(plan, result);
         });
@@ -682,7 +696,7 @@ public class OpsExceptionService {
         }
     }
     private OpsExceptionDto toDto(OpsException i) {
-        return toDto(i, true, null);
+        return toDto(i, true, null, null);
     }
 
     /**
@@ -691,7 +705,17 @@ public class OpsExceptionService {
      */
     private List<OpsExceptionDto> toListDtos(List<OpsException> rows) {
         Map<String, ShoppingSession> sessionCache = prefetchSessions(rows);
-        return rows.stream().map(row -> toDto(row, false, sessionCache)).toList();
+        java.util.Set<String> jiangyiVideoSessions = prefetchJiangyiVideoSessions(sessionCache.keySet());
+        return rows.stream().map(row -> toDto(row, false, sessionCache, jiangyiVideoSessions)).toList();
+    }
+
+    /** 2026-12-23：批量预取将邑视频台账（有可播分片的订单号集合），避免列表逐行查库。 */
+    private java.util.Set<String> prefetchJiangyiVideoSessions(java.util.Collection<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<String> found = support.jiangyiOrderVideoService().orderNosWithPlayableVideo(sessionIds);
+        return found == null ? java.util.Set.of() : found;
     }
 
     private Map<String, ShoppingSession> prefetchSessions(List<OpsException> rows) {
@@ -718,7 +742,8 @@ public class OpsExceptionService {
      * @param sessionCache 列表路径用 selectBatchIds 预取的会话；null=按行查库。
      */
     private OpsExceptionDto toDto(OpsException i, boolean includeVideoPreview,
-                                  Map<String, ShoppingSession> sessionCache) {
+                                  Map<String, ShoppingSession> sessionCache,
+                                  java.util.Set<String> jiangyiVideoSessions) {
         Instant sla = i.getSlaDueAt();
         boolean open = "OPEN".equals(i.getStatus()) || PROCESSING.equals(i.getStatus());
         boolean overdue = open && sla != null && Instant.now().isAfter(sla);
@@ -743,8 +768,12 @@ public class OpsExceptionService {
             if (userId == null) {
                 userId = session == null ? null : session.getUserId();
             }
-            videoReviewRequired = session == null
-                    ? null : DisputeService.hasSessionVideo(session.getVideoUri());
+            if (session != null) {
+                videoReviewRequired = DisputeService.hasSessionVideo(session.getVideoUri())
+                        || (jiangyiVideoSessions != null
+                        ? jiangyiVideoSessions.contains(sessionId)
+                        : support.jiangyiOrderVideoService().hasPlayableVideo(sessionId));
+            }
             if (includeVideoPreview) {
                 String videoUri = session == null ? null : session.getVideoUri();
                 var minio = support.minioVideoService().presignPlaybackUrl(videoUri);

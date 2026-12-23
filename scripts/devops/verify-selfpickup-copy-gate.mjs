@@ -228,7 +228,7 @@ const INJECTS = [
   {
     name: '差额 tooltip 又提「在途」',
     file: F.outboundsTab,
-    from: '既不退仓也不记损耗（CB-074）',
+    from: '既不退仓也不记损耗',
     to: '不退仓也不算在途（CB-074）',
     expect: '仍有「不算在途」'
   },

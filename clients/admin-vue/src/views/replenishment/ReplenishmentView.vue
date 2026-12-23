@@ -67,6 +67,15 @@
         </div>
         <div class="page-card-head__actions">
           <el-button v-if="canEdit" type="primary" @click="openPlan">规划补货路线</el-button>
+          <el-button
+            v-if="canEdit && noOutboundTaskIds.length"
+            type="warning"
+            plain
+            :loading="cancellingNoOutbound"
+            data-testid="cancel-no-outbound-tasks"
+            @click="cancelNoOutboundTasks"
+            >清理无出库单任务({{ noOutboundTaskIds.length }})</el-button
+          >
           <el-button v-hasPermi="['ops:replenishment:export']" @click="onExport">{{
             exportButtonLabel
           }}</el-button>
@@ -1175,6 +1184,9 @@ const {
   showRouteCancelColumn,
   cancelEmptyRoute,
   cancelEmptyTask,
+  cancellingNoOutbound,
+  noOutboundTaskIds,
+  cancelNoOutboundTasks,
   openRestockDoor
 } = useReplenishmentTaskActions({
   devices,

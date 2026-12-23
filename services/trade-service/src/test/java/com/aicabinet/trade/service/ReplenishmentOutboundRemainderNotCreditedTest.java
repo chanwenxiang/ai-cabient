@@ -101,6 +101,11 @@ class ReplenishmentOutboundRemainderNotCreditedTest {
         when(taskLineRepository.findByTaskIdAndAppliedFalse(50L)).thenReturn(List.of(reported));
         // 完成链会重新读全量行取「实收」：同一个对象，apply 后已置 applied=true
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(50L)).thenReturn(List.of(reported));
+        com.aicabinet.trade.domain.WarehouseOutboundLine outboundLine =
+                new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        outboundLine.setSkuId("100013");
+        outboundLine.setQuantity(2);
+        when(warehouseService.outboundLinesForDevice(500L, "EG-DOOR")).thenReturn(List.of(outboundLine));
         when(inTransitService.hasOpenForDevice(500L, "EG-DOOR")).thenReturn(true);
         when(deviceSlotService.isDoorCabinet("EG-DOOR")).thenReturn(true);
         when(deviceRepository.findById("EG-DOOR")).thenReturn(Optional.empty());
@@ -111,8 +116,8 @@ class ReplenishmentOutboundRemainderNotCreditedTest {
         // 只按现场实收入账
         verify(inventoryLotService).applyReplenishmentLine(
                 eq("EG-DOOR"), eq(reported), eq(1L), eq("50"));
-        // 关键判据：不再去读/补记出库单差额（旧实现会给冰红茶、加多宝各 +3）
-        verify(warehouseService, never()).outboundLinesForDevice(anyLong(), anyString());
+        // 关键判据：不再按整张出库单补记差额（旧实现会给冰红茶、加多宝各 +3）
+        verify(warehouseService, never()).markDeviceHandoverReceivedFull(anyLong(), anyString());
         verifyNoMoreInteractions(inventoryLotService);
         // 在途照结（货确实出了仓），交接按 SKU 记实收：只报 100013×2 ⇒ 未覆盖的出库行落差额（CB-074）
         verify(inTransitService).receiveForDevice(500L, "EG-DOOR");
@@ -142,6 +147,38 @@ class ReplenishmentOutboundRemainderNotCreditedTest {
         verify(warehouseService, never()).outboundLinesForDevice(anyLong(), anyString());
         verify(warehouseService).markDeviceHandoverReceived(502L, "EG-DOOR", Map.of());
         verify(warehouseService, never()).markDeviceHandoverReceivedFull(anyLong(), anyString());
+    }
+
+    @Test
+    void completeTask_onlyPullOffLine_doesNotFallBackToWholeOutbound() {
+        // 2026-12-23 审查 M-2：只提交下架行（无 RESTOCK 行）属于「已核对清单且本次零上架」，
+        // 不得回退按出库行整单入柜，否则未确认上架却凭空实收。
+        ReplenishmentTask task = task(53L, 503L);
+        task.setLinesConfirmedAt(Instant.parse("2026-12-23T02:00:00Z"));
+        ReplenishmentTaskLine pullOff = new ReplenishmentTaskLine();
+        pullOff.setLineId(901L);
+        pullOff.setTaskId(53L);
+        pullOff.setLineType("PULL_OFF");
+        pullOff.setSkuId("SKU-COLA");
+        pullOff.setQuantity(2);
+        pullOff.setApplied(false);
+
+        when(taskRepository.findByIdForUpdate(53L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdAndAppliedFalse(53L)).thenReturn(List.of(pullOff));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(53L)).thenReturn(List.of(pullOff));
+        when(inTransitService.hasOpenForDevice(503L, "EG-DOOR")).thenReturn(true);
+        when(deviceSlotService.isDoorCabinet("EG-DOOR")).thenReturn(true);
+        when(deviceRepository.findById("EG-DOOR")).thenReturn(Optional.empty());
+        when(taskRepository.save(any(ReplenishmentTask.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        replenishmentService.completeTask(1L, 53L);
+
+        verify(inventoryLotService).applyReplenishmentLine(eq("EG-DOOR"), eq(pullOff), eq(1L), eq("53"));
+        verify(inventoryLotService, never()).addRestock(anyString(), anyString(), any());
+        verify(warehouseService, never()).outboundLinesForDevice(anyLong(), anyString());
+        verify(warehouseService, never()).markDeviceHandoverReceivedFull(anyLong(), anyString());
+        verify(warehouseService).markDeviceHandoverReceived(503L, "EG-DOOR", Map.of());
+        verify(inTransitService).receiveForDevice(503L, "EG-DOOR");
     }
 
     @Test

@@ -554,6 +554,13 @@ public class MerchantPortalService {
         return inventoryPortalService.replenishmentPrepList(userId);
     }
 
+    /** C-01 临时补货预检：柜机所属分仓 × 在架 SKU 的 FEFO 可领数量（详见库存门户服务）。 */
+    @Transactional(readOnly = true)
+    public List<com.aicabinet.common.dto.MerchantWarehouseStockDto> replenishmentWarehouseStock(
+            Long userId, String deviceId) {
+        return inventoryPortalService.replenishmentWarehouseStock(userId, deviceId);
+    }
+
     /** 商户「缺货巡柜」聚合（货道级统一口径，2026-10-15）。 */
     @Transactional(readOnly = true)
     public List<com.aicabinet.common.dto.MerchantShortageSummaryDto> listShortageSummary(Long userId) {

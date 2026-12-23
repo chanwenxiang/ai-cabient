@@ -70,6 +70,8 @@ public class MerchantDevicePortalService {
     private final MerchantDevicePortalService self;
     /** 会话设备名快照（写入时固化）；盘点开门此前不回填 → 列表显示编号，2026-10-30 修复。 */
     private final DisplaySnapshotHelper displaySnapshotHelper;
+    /** 2026-12-23 混合模式：盘点盘盈走调整单 + 审批，不即时加可售库存。 */
+    private final InventoryAdjustmentService inventoryAdjustmentService;
 
     public MerchantDevicePortalService(PermissionService permissionService,
                                        MerchantPortalGuard merchantPortalGuard,
@@ -92,7 +94,8 @@ public class MerchantDevicePortalService {
                                        com.aicabinet.trade.mapper.DeviceSkuInventoryMapper inventoryRepository,
                                        @org.springframework.context.annotation.Lazy SessionService sessionService,
                                        @org.springframework.context.annotation.Lazy MerchantDevicePortalService self,
-                                       DisplaySnapshotHelper displaySnapshotHelper) {
+                                       DisplaySnapshotHelper displaySnapshotHelper,
+                                       InventoryAdjustmentService inventoryAdjustmentService) {
         this.permissionService = permissionService;
         this.merchantPortalGuard = merchantPortalGuard;
         this.merchantFeaturePackService = merchantFeaturePackService;
@@ -115,6 +118,7 @@ public class MerchantDevicePortalService {
         this.sessionService = sessionService;
         this.self = self;
         this.displaySnapshotHelper = displaySnapshotHelper;
+        this.inventoryAdjustmentService = inventoryAdjustmentService;
     }
 
     @Transactional(readOnly = true)
@@ -234,7 +238,8 @@ public class MerchantDevicePortalService {
     public MerchantDoorStocktakeResult submitDoorStocktake(Long userId, String deviceId,
                                                            MerchantDoorStocktakeRequest request) {
         // CONCURRENCY: 逐行盘点调账走 inventoryLotService.stocktakeAdjust（设备批次锁 + expectedQuantity CAS，
-        // 冲突 409 整单回滚），事件与流水按 refId 同事务落库。
+        // 冲突 409 整单回滚），盘盈行进 InventoryAdjustmentService（锁内复核后落调整单 + 审批）；
+        // 事件与流水按 refId 同事务落库。
         permissionService.requirePermission(userId, "merchant:slots:edit");
         merchantPortalGuard.requireAccess(userId);
         merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.FIELD);
@@ -263,9 +268,6 @@ public class MerchantDevicePortalService {
         merchantOpsPolicyService.requirePhotoEvidence(deviceId, true, request.photoEvidenceUrl());
 
         Map<String, Integer> before = new java.util.HashMap<>();
-        // 有批次账本的柜：可售数以批次合计为准（与 stocktakeAdjust 内部 current 同一口径）。
-        // 否则 before/after/delta 读聚合行会与实调批次不符——2026-11-10 实测：雪碧批次 3→1
-        // 被事件/回执记成 1→1（0），运营看不出真实调账幅度。
         boolean lotLedger = inventoryLotService.deviceUsesLotLedger(deviceId);
         if (!lotLedger) {
             for (com.aicabinet.trade.domain.DeviceSkuInventory inv : inventoryRepository.findByIdDeviceId(deviceId)) {
@@ -274,37 +276,71 @@ public class MerchantDevicePortalService {
         }
         String refId = com.aicabinet.trade.util.BizIds.nextNumeric();
         List<MerchantDoorStocktakeResult.LineResult> results = new java.util.ArrayList<>(request.lines().size());
+        List<InventoryAdjustmentService.GainLine> gainLines = new java.util.ArrayList<>();
+        List<MerchantDoorStocktakeResult.PendingGainLine> pendingGainLines = new java.util.ArrayList<>();
         for (MerchantDoorStocktakeRequest.StocktakeLine line : request.lines()) {
-            int beforeQty = lotLedger
-                    ? inventoryLotService.sellableQuantity(deviceId, line.skuId())
-                    : before.getOrDefault(line.skuId(), 0);
+            // 2026-12-23 审查：批次判据必须贴「柜+SKU」——有批次账本的柜里仍可能存在
+            // 尚未建批次的裸库存 SKU（历史行），按设备级 lotLedger 读 sellable 会把它误判为 0，
+            // 导致 before/delta 失真并把持平/盘亏错路由成盘盈申请。
+            boolean skuHasLots = inventoryLotService.hasLotForSku(deviceId, line.skuId());
+            int beforeQty;
+            if (skuHasLots) {
+                beforeQty = inventoryLotService.sellableQuantity(deviceId, line.skuId());
+            } else if (lotLedger) {
+                beforeQty = inventoryLotService.rawAggregateQuantity(deviceId, line.skuId());
+            } else {
+                beforeQty = before.getOrDefault(line.skuId(), 0);
+            }
+            int delta = line.countedQuantity() - beforeQty;
+            if (delta > 0) {
+                // 2026-12-23 混合模式：盘盈不即时加可售库存，统一进入调整单待审批
+                gainLines.add(new InventoryAdjustmentService.GainLine(
+                        line.skuId(), line.countedQuantity(), line.expectedQuantity()));
+                pendingGainLines.add(new MerchantDoorStocktakeResult.PendingGainLine(
+                        line.skuId(), beforeQty, line.countedQuantity(), delta));
+                continue;
+            }
             inventoryLotService.stocktakeAdjust(deviceId, line.skuId(), line.countedQuantity(), userId, refId,
                     line.expectedQuantity());
-            int afterQty = lotLedger
+            // 覆盖式调账成功后该 SKU 可售/汇总恒等于实盘数；有批次时再读一次批次合计以回显真实值
+            int afterQty = skuHasLots
                     ? inventoryLotService.sellableQuantity(deviceId, line.skuId())
-                    : inventoryRepository
-                            .findById(new com.aicabinet.trade.domain.DeviceSkuInventoryId(deviceId, line.skuId()))
-                            .map(com.aicabinet.trade.domain.DeviceSkuInventory::getQuantity)
-                            .orElse(0);
+                    : line.countedQuantity();
             results.add(new MerchantDoorStocktakeResult.LineResult(line.skuId(), beforeQty, afterQty,
                     afterQty - beforeQty));
         }
-        opsEventRepository.insert(newStocktakeEvent(deviceId, refId, results,
+        String pendingDocNo = null;
+        if (!gainLines.isEmpty()) {
+            var gainResult = inventoryAdjustmentService.requestGains(
+                    deviceId, InventoryAdjustmentService.SOURCE_MERCHANT_STOCKTAKE, userId,
+                    "开门柜盘点盘盈（ref=" + refId + "）", request.photoEvidenceUrl(), refId, gainLines);
+            pendingDocNo = gainResult == null ? null : gainResult.docNo();
+        }
+        opsEventRepository.insert(newStocktakeEvent(deviceId, refId, results, pendingGainLines,
                 request.photoEvidenceUrl(), request.latitude(), request.longitude()));
         auditService.appendLog(userId, "MERCHANT_DEVICE_STOCKTAKE", "DEVICE", deviceId,
-                "ref=" + refId + "；行数=" + results.size());
-        return new MerchantDoorStocktakeResult(deviceId, refId, results);
+                "ref=" + refId + "；即时调账行数=" + results.size()
+                        + "；待审批盘盈行数=" + pendingGainLines.size()
+                        + (pendingDocNo != null ? "；调整单=" + pendingDocNo : ""));
+        return new MerchantDoorStocktakeResult(deviceId, refId, results, pendingDocNo, pendingGainLines);
     }
-
     private com.aicabinet.trade.domain.DeviceOpsEvent newStocktakeEvent(
             String deviceId, String refId, List<MerchantDoorStocktakeResult.LineResult> results,
+            List<MerchantDoorStocktakeResult.PendingGainLine> pendingGainLines,
             String evidenceUrl, Double latitude, Double longitude) {
         String location = latitude != null && longitude != null
                 ? "；定位 %.6f,%.6f".formatted(latitude, longitude)
                 : "";
-        String diffs = results.stream()
+        String appliedDiffs = results.stream()
                 .map(r -> "%s %d→%d（%s%d）".formatted(r.skuId(), r.quantityBefore(), r.quantityAfter(),
                         r.delta() > 0 ? "+" : "", r.delta()))
+                .collect(java.util.stream.Collectors.joining("；"));
+        String pendingDiffs = pendingGainLines == null ? "" : pendingGainLines.stream()
+                .map(r -> "%s %d→%d（盘盈+%d 待审批）".formatted(r.skuId(), r.quantityBefore(),
+                        r.countedQuantity(), r.delta()))
+                .collect(java.util.stream.Collectors.joining("；"));
+        String diffs = java.util.stream.Stream.of(appliedDiffs, pendingDiffs)
+                .filter(s -> s != null && !s.isBlank())
                 .collect(java.util.stream.Collectors.joining("；"));
         com.aicabinet.trade.domain.DeviceOpsEvent e = new com.aicabinet.trade.domain.DeviceOpsEvent();
         e.setDeviceId(deviceId);

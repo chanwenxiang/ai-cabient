@@ -283,6 +283,15 @@ public class JiangyiMultiShelfService {
             jobExecutor.execute(() -> runShelfJob(jobId));
         } catch (RuntimeException e) {
             jobs.remove(jobId);
+            // N-1：构造 ShelfJobState 时已 insert 落库，入队失败必须同步删除，避免残留 RUNNING 任务
+            if (jobMapper != null) {
+                try {
+                    jobMapper.deleteById(jobId);
+                } catch (RuntimeException cleanupEx) {
+                    log.warn("jiangyi multi shelf enqueue cleanup failed jobId={}: {}",
+                            jobId, cleanupEx.getMessage());
+                }
+            }
             log.error("jiangyi multi shelf enqueue failed jobId={}", jobId, e);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "多柜同步任务队列不可用，请稍后重试");
@@ -317,8 +326,13 @@ public class JiangyiMultiShelfService {
             if (row != null) {
                 BatchShelfJob snapshot = snapshotFromRow(row);
                 if (JOB_RUNNING.equals(row.getStatus())
-                        && System.currentTimeMillis() - row.getCreatedAtMs() > RUNNING_STALE_MILLIS) {
-                    interruptJobRow(row);
+                        && System.currentTimeMillis() - lastActivityMs(row) > RUNNING_STALE_MILLIS) {
+                    if (!interruptJobRow(row)) {
+                        JiangyiMultiShelfJob latest = jobMapper.selectById(row.getJobId());
+                        if (latest != null) {
+                            row = latest;
+                        }
+                    }
                     snapshot = snapshotFromRow(row);
                 }
                 return new JobView(snapshot, row.getOperatorId());
@@ -495,7 +509,7 @@ public class JiangyiMultiShelfService {
         List<JiangyiMultiShelfJob> rows = jobMapper.listAllOrderByCreatedAsc();
         for (JiangyiMultiShelfJob row : rows) {
             if (JOB_RUNNING.equals(row.getStatus())
-                    && now - row.getCreatedAtMs() > RUNNING_STALE_MILLIS) {
+                    && now - lastActivityMs(row) > RUNNING_STALE_MILLIS) {
                 interruptJobRow(row);
             }
         }
@@ -545,7 +559,7 @@ public class JiangyiMultiShelfService {
         return count == null ? 0 : count.intValue();
     }
 
-    private void interruptJobRow(JiangyiMultiShelfJob row) {
+    private boolean interruptJobRow(JiangyiMultiShelfJob row) {
         List<BatchDeviceResult> devices = new ArrayList<>(parseDevices(row.getDevicesJson()));
         List<BatchDeviceResult> updated = new ArrayList<>(devices.size());
         for (BatchDeviceResult d : devices) {
@@ -556,14 +570,32 @@ public class JiangyiMultiShelfService {
                 updated.add(d);
             }
         }
-        row.setDevicesJson(writeDevices(updated));
+        String devicesJson = writeDevices(updated);
+        Instant now = Instant.now();
+        int rows = jobMapper.interruptIfStale(row.getJobId(), row.getUpdatedAt(), devicesJson, now);
+        if (rows == 0) {
+            return false;
+        }
+        row.setDevicesJson(devicesJson);
         row.setStatus(JOB_COMPLETED);
-        row.setUpdatedAt(Instant.now());
-        jobMapper.updateSnapshot(row);
+        row.setUpdatedAt(now);
         ShelfJobState cached = jobs.get(row.getJobId());
         if (cached != null) {
             cached.interruptPendingDevices();
         }
+        return true;
+    }
+
+    /** stale 判据取最近一次推进时间（updated_at），旧数据无 updated_at 才回落创建时间。 */
+    private static long lastActivityMs(JiangyiMultiShelfJob row) {
+        if (row.getUpdatedAt() != null) {
+            return row.getUpdatedAt().toEpochMilli();
+        }
+        if (row.getCreatedAt() != null) {
+            return row.getCreatedAt().toEpochMilli();
+        }
+        Long created = row.getCreatedAtMs();
+        return created == null ? 0L : created;
     }
 
     private BatchShelfJob snapshotFromRow(JiangyiMultiShelfJob row) {
@@ -615,7 +647,7 @@ public class JiangyiMultiShelfService {
                     OPS_EXCEPTION_TYPE,
                     "MEDIUM",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(deviceId, null, null, null),
-                    "将邑多柜同步上架失败",
+                    "多柜商品上架失败",
                     "SKU " + skuId + " 同步到柜机 " + deviceId + " 第 " + floor + " 层失败：" + message);
         } catch (Exception reportEx) {
             log.error("jiangyi multi shelf 异常留痕失败 deviceId={}", deviceId, reportEx);

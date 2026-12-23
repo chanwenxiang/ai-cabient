@@ -380,15 +380,23 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     }
     deps.saving.value = true;
     try {
-      await api.request(AdminEndpoints.warehouseInbound, 'POST', {
-        warehouseId: inboundForm.warehouseId,
-        refNo: inboundForm.refNo,
-        notes: inboundForm.notes,
-        lines: inboundForm.lines,
-        requestId: inboundRequestId
-      });
+      const created = await api.request<{ docNo?: string }>(
+        AdminEndpoints.warehouseInbound,
+        'POST',
+        {
+          warehouseId: inboundForm.warehouseId,
+          refNo: inboundForm.refNo,
+          notes: inboundForm.notes,
+          lines: inboundForm.lines,
+          requestId: inboundRequestId
+        }
+      );
       inboundDialog.value = false;
-      ElMessage.success('入库完成');
+      ElMessage.success(
+        created?.docNo
+          ? `已提交入库审批（单号 ${created.docNo}），审批通过后入账`
+          : '已提交入库审批'
+      );
       deps.loadedTabs.value.delete('inventory');
       deps.loadedTabs.value.delete('movements');
       deps.tab.value = 'inventory';

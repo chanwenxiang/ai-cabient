@@ -948,6 +948,10 @@ export const merchantApi = {
     ),
   replenishmentSuggestions: (deviceId: string) =>
     request<OpenApiReplenishmentSuggestDto[]>(MerchantEndpoints.replenishmentSuggestions(deviceId)),
+  replenishmentWarehouseStock: (deviceId: string) =>
+    request<import('@aicabinet/shared-types').OpenApiMerchantWarehouseStockDto[]>(
+      MerchantEndpoints.replenishmentWarehouseStock(deviceId)
+    ),
   getTaxProfile: (merchantId: string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantTaxProfileDto>(
       MerchantEndpoints.taxProfileByMerchant(merchantId)

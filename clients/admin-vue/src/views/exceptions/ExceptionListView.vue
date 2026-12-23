@@ -743,6 +743,11 @@ const exceptionVideoAckLabel = computed(() =>
 const manualVideoAckReady = computed(
   () => exceptionVideoReviewRequired.value !== null && videoAckChecked.value
 );
+// 2026-12-24：录像核验口径变化（刷新详情后要求从有录像变为无录像/反之）必须清空旧勾选，
+// 防止运营没重新确认就被旧勾选状态放行。
+watch(exceptionVideoReviewRequired, () => {
+  videoAckChecked.value = false;
+});
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建。
 // 首查依赖路由查询参数（status/severity/overdue）先落位，故 autoLoad:false，onMounted 显式首查。
@@ -1417,7 +1422,7 @@ async function retryException() {
   const item = detail.value.exception;
   try {
     await ElMessageBox.confirm(
-      `将重新处理会话 ${item.sessionId}，系统仍会执行订单、库存和余额幂等校验。`,
+      '将重新处理该会话，系统仍会执行订单、库存和余额幂等校验。',
       '确认重试',
       {
         type: 'warning',

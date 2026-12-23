@@ -111,6 +111,9 @@ export const MerchantEndpoints = {
   replenishmentShortageSummary: `${API_PREFIX}/merchant/replenishment/shortage-summary`,
   /** 自主补货：直接生成补货任务并领货上柜（无审批） */
   replenishmentSelfInitiate: `${API_PREFIX}/merchant/replenishment/self-initiate`,
+  /** 临时补货分仓库存预检（C-01）：柜机所属分仓 × 在架 SKU 的 FEFO 可领数量 */
+  replenishmentWarehouseStock: (deviceId: string) =>
+    `${API_PREFIX}/merchant/replenishment/warehouse-stock?deviceId=${encodeURIComponent(deviceId)}`,
   replenishmentTasks: `${API_PREFIX}/merchant/replenishment/tasks`,
   /** 首页备货清单（CB-072）：进行中任务出库行按 SKU 聚合 + 件装数换算 + 仓库库存 */
   replenishmentPrepList: `${API_PREFIX}/merchant/replenishment/prep-list`,

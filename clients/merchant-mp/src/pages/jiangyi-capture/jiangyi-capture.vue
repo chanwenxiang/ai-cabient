@@ -35,7 +35,7 @@
           />
         </view>
         <text class="tip"
-          >提示：点「查状态」会向将邑查询该条码状态（未采集商品会同时建立采集任务）；请确认状态后再拍摄。</text
+          >提示：点「查状态」会查询该条码的识别状态（未采集商品会同时建立采集任务）；请确认状态后再拍摄。</text
         >
         <view v-if="state" class="meta">
           <text>当前状态：{{ stateLabel }}</text>
@@ -142,15 +142,15 @@ const stateGuide = computed(() => {
     return '请先输入或扫描条码并点击「查状态」，确认待手机采集后再拍摄。';
   }
   if (!state.value) {
-    return '未查到该条码的将邑商品记录：请先在运营后台「将邑商品」页建档，并到「商品管理」挂接我方 SKU。';
+    return '未查到该条码的商品识别资料，请联系平台完成商品建档与关联后再采集。';
   }
   switch (state.value.jiangyiState) {
     case 'READY':
       return '该商品已有识别资料（免采集），无需拍照。请由运营在设备详情「补货上架」提交该层库存，识别参数会自动下发就绪。';
     case 'NEW':
-      return '该条码尚未在将邑建档：请先在运营后台「将邑商品」页建档，并到「商品管理」挂接我方 SKU 后再采集。';
+      return '该条码尚未建立商品识别资料，请联系平台完成建档与关联后再采集。';
     case 'REVIEWING':
-      return '手机图审核中，请等待将邑审核结果；通过后由运营同步上架，无需重复提交。';
+      return '商品图片审核中，请等待审核结果；通过后由平台同步上架，无需重复提交。';
     case 'CABINET_PENDING':
       return '手机图已审核通过（可补货）：请由运营到设备详情「补货上架」提交该层库存；柜内采集为可选增强，由运营在后台操作。';
     case 'CABINET_REVIEWING':
@@ -293,7 +293,7 @@ async function submit() {
     }
     state.value = await submitJiangyiPhoneCapture(code, imageUrls);
     stateQueried.value = true;
-    uni.showToast({ title: '已提交，等待将邑审核', icon: 'none' });
+    uni.showToast({ title: '已提交，等待审核', icon: 'none' });
     // 提交成功后清空：下一件商品从零开始拍，不会误把上一件的图带进去
     resetPhotos();
   } catch (e) {

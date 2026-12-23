@@ -35,6 +35,9 @@ interface StocktakeGoodsRow {
   skuName?: string | null;
   quantity?: number | null;
   imageUrl?: string | null;
+  /** E-02：该 SKU 有待审批盘盈调整单（服务端设备详情下发，刷新/重进仍保留） */
+  pendingApproval?: boolean | null;
+  pendingApprovalDocNo?: string | null;
 }
 
 interface DoorStocktakeLineResult {
@@ -44,6 +47,22 @@ interface DoorStocktakeLineResult {
   quantityBefore: number;
   quantityAfter: number;
   delta: number;
+}
+
+interface DoorStocktakePendingGainLine {
+  skuId: string;
+  skuName?: string;
+  quantityBefore: number;
+  countedQuantity: number;
+  delta: number;
+}
+
+interface DoorStocktakeApiResult {
+  deviceId?: string;
+  refId?: string;
+  lines?: DoorStocktakeLineResult[];
+  pendingApprovalDocNo?: string | null;
+  pendingGainLines?: DoorStocktakePendingGainLine[];
 }
 
 const { me, meFromServer, refresh: refreshMerchantMe } = useMerchantMe();
@@ -59,6 +78,18 @@ const goods = ref<StocktakeGoodsRow[]>([]);
 const goodsInputs = ref<Record<string, string>>({});
 const submittingDoor = ref(false);
 const doorResult = ref<DoorStocktakeLineResult[] | null>(null);
+/** 2026-12-23 混合模式：盘盈行提交后进入调整单待平台审批，不即时入可售库存 */
+const doorPendingResult = ref<DoorStocktakePendingGainLine[] | null>(null);
+const doorPendingDocNo = ref('');
+/** E-02：服务端设备详情下发的待审批盘盈（刷新/重进页面后仍保留，不依赖提交当次响应） */
+const persistedPendingGoods = computed(() =>
+  goods.value.filter((g) => g.pendingApproval && g.pendingApprovalDocNo)
+);
+const persistedPendingDocNos = computed(() =>
+  Array.from(
+    new Set(persistedPendingGoods.value.map((g) => String(g.pendingApprovalDocNo || '')))
+  ).filter(Boolean)
+);
 
 const evidenceUrl = ref('');
 const uploadingEvidence = ref(false);
@@ -161,7 +192,11 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
   const stale = () => seq !== deviceLoadSeq || requestedDeviceId !== deviceId.value;
   loading.value = true;
   gatherError.value = null;
-  if (!keepResult) doorResult.value = null;
+  if (!keepResult) {
+    doorResult.value = null;
+    doorPendingResult.value = null;
+    doorPendingDocNo.value = '';
+  }
   // R2-B4：凭证是「本次盘点」的证据，换柜/重盘/提交成功后必须清 —— 全仓只有上传成功一处赋值，
   // 否则上一柜（或上一次盘点）的照片会静默满足「必须拍照」（后端只判 URL 非空）。
   // MA-518：下拉刷新（keepEvidence）保住用户已拍凭证，否则刷新即丢、提交撞 400「拍照必填」。
@@ -190,7 +225,7 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
     if (!bound) {
       // 货道实盘随「开门柜去掉货道」退场：非将邑柜没有可用的盘点链路
       goods.value = [];
-      showError('该柜不支持在线盘点：仅将邑开门柜支持按商品盘点');
+      showError('该柜不支持在线盘点：仅智能识别柜支持按商品盘点');
       return;
     }
     const detail = await merchantApi.deviceDetail(deviceId.value);
@@ -203,7 +238,9 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
         skuName: g.skuName,
         quantity: g.quantity,
         // 图片地址必须绝对化，否则小程序端加载不到、只渲染空白方块（与补货页同源 helper）
-        imageUrl: absoluteImageUrl(g.imageUrl) || null
+        imageUrl: absoluteImageUrl(g.imageUrl) || null,
+        pendingApproval: g.pendingApproval ?? null,
+        pendingApprovalDocNo: g.pendingApprovalDocNo ?? null
       }));
     goods.value = rows;
     // 实盘预填台账数：覆盖式语义，没动到的行=无差异，提交时自动过滤
@@ -355,12 +392,18 @@ async function submitDoorStocktake() {
       return `${d > 0 ? '+' : ''}${d}`;
     })
     .join('、');
+  const hasGain = changed.some((l) => {
+    const book = goods.value.find((g) => g.skuId === l.skuId)?.quantity ?? 0;
+    return l.countedQuantity - book > 0;
+  });
   const blankHint = blankRows ? `；另有 ${blankRows} 行未填写，本次不调账` : '';
   uni.showModal({
     title: `提交盘点（${changed.length} 行）`,
-    content: `系统将按实盘调账，差值：${diffText}${blankHint}${
-      evidenceUrl.value ? '（含凭证）' : ''
-    }。确认提交？`,
+    content: `差值：${diffText}${blankHint}${evidenceUrl.value ? '（含凭证）' : ''}。${
+      hasGain
+        ? '盘亏即时调账；盘盈将提交调整单，平台审批通过后才入可售库存。'
+        : '系统将按实盘调账。'
+    }确认提交？`,
     success: (res) => {
       if (res.confirm) void doSubmitDoor(changed);
     }
@@ -375,12 +418,12 @@ async function doSubmitDoor(
   const nameOf = new Map(goods.value.map((g) => [g.skuId, g.skuName || g.skuId]));
   try {
     const location = await fetchLocation();
-    const result = await merchantApi.submitDoorStocktake(deviceId.value, {
+    const result = (await merchantApi.submitDoorStocktake(deviceId.value, {
       lines,
       photoEvidenceUrl: evidenceUrl.value || undefined,
       latitude: location?.latitude,
       longitude: location?.longitude
-    });
+    })) as unknown as DoorStocktakeApiResult;
     doorResult.value = (result.lines ?? []).map((r) => ({
       skuId: String(r.skuId ?? ''),
       skuName: nameOf.get(String(r.skuId ?? '')) || String(r.skuId ?? ''),
@@ -388,7 +431,18 @@ async function doSubmitDoor(
       quantityAfter: Number(r.quantityAfter ?? 0),
       delta: Number(r.delta ?? 0)
     }));
-    showSuccess('盘点已提交，账面已按实盘调整');
+    doorPendingResult.value = (result.pendingGainLines ?? []).map((r) => ({
+      skuId: String(r.skuId ?? ''),
+      skuName: nameOf.get(String(r.skuId ?? '')) || String(r.skuId ?? ''),
+      quantityBefore: Number(r.quantityBefore ?? 0),
+      countedQuantity: Number(r.countedQuantity ?? 0),
+      delta: Number(r.delta ?? 0)
+    }));
+    doorPendingDocNo.value = String(result.pendingApprovalDocNo || '');
+    const hasPending = (doorPendingResult.value?.length ?? 0) > 0;
+    showSuccess(
+      hasPending ? '盘点已提交；盘盈待平台审批通过后生效' : '盘点已提交，账面已按实盘调整'
+    );
     // keepResult=true：否则这里把刚拿到的调账结果清空，商户永远看不到本次改了哪几项
     await loadDevice(false, true);
   } catch (e) {
@@ -465,7 +519,7 @@ async function doSubmitDoor(
                       ? '网络异常，暂时无法确认柜型，请重试'
                       : isDoorCabinet
                         ? '开门柜 · 按商品盘点'
-                        : '不支持在线盘点 · 仅将邑开门柜可按商品盘点'
+                        : '不支持在线盘点 · 仅智能识别柜可按商品盘点'
                 }}
               </text>
             </view>
@@ -490,7 +544,7 @@ async function doSubmitDoor(
             </view>
           </view>
           <text class="op-hint"
-            >扫柜机码即自动开门，此按钮为手动兜底（带确认）；凭证需拍到柜内商品。</text
+            >扫柜机码即自动开门，此按钮为手动兜底（带确认）；凭证需拍到柜内商品。盘亏即时调账，盘盈提交后需平台审批通过才入可售库存。</text
           >
 
           <!-- ③ 实盘清单：台账与差值就在数量旁边 -->
@@ -502,9 +556,46 @@ async function doSubmitDoor(
             <text v-if="loading" class="meta">{{ UI_COPY.loading }}</text>
 
             <!-- 本次调账结果：提交后刷新台账也要保住这块（此前被 loadDevice 清空成死代码） -->
+            <view v-if="doorPendingResult?.length" class="result-box pending-box">
+              <view class="result-head">
+                <text class="result-title">盘盈待平台审批</text>
+                <text class="result-count"
+                  >{{ doorPendingResult.length }} 项{{
+                    doorPendingDocNo ? ` · ${doorPendingDocNo}` : ''
+                  }}</text
+                >
+              </view>
+              <text class="pending-tip"
+                >盘盈不会立即入可售库存，平台审批通过后生成盘盈凭据才可售。</text
+              >
+              <view v-for="r in doorPendingResult" :key="'p-' + r.skuId" class="result-row">
+                <text class="result-name">{{ r.skuName || r.skuId }}</text>
+                <text class="result-flow">{{ r.quantityBefore }} → {{ r.countedQuantity }}</text>
+                <text class="result-delta is-up">{{ r.delta > 0 ? '+' : '' }}{{ r.delta }}</text>
+              </view>
+            </view>
+            <!-- E-02：服务端下发的在途盘盈单（刷新/重进页面仍可见，审批通过后自动消失） -->
+            <view v-if="persistedPendingGoods.length" class="result-box pending-box">
+              <view class="result-head">
+                <text class="result-title">待审批盘盈</text>
+                <text class="result-count"
+                  >{{ persistedPendingGoods.length }} 项{{
+                    persistedPendingDocNos.length ? ` · ${persistedPendingDocNos.join('、')}` : ''
+                  }}</text
+                >
+              </view>
+              <text class="pending-tip"
+                >平台审批通过前不会入可售库存；如已审批仍显示，请下拉刷新。</text
+              >
+              <view v-for="g in persistedPendingGoods" :key="'pp-' + g.skuId" class="result-row">
+                <text class="result-name">{{ g.skuName || g.skuId }}</text>
+                <text class="result-flow">台账 {{ g.quantity ?? 0 }}</text>
+                <text class="result-delta is-up">待审批</text>
+              </view>
+            </view>
             <view v-if="doorResult?.length" class="result-box">
               <view class="result-head">
-                <text class="result-title">本次调账已完成</text>
+                <text class="result-title">本次已调账</text>
                 <text class="result-count">{{ doorResult.length }} 项</text>
               </view>
               <view v-for="r in doorResult" :key="r.skuId" class="result-row">
@@ -531,6 +622,9 @@ async function doSubmitDoor(
                 <text class="goods-name">{{ g.skuName || g.skuId }}</text>
                 <view class="goods-facts">
                   <text class="book">台账 {{ g.quantity ?? 0 }}</text>
+                  <text v-if="g.pendingApproval" class="delta is-up"
+                    >待审批{{ g.pendingApprovalDocNo ? ` ${g.pendingApprovalDocNo}` : '' }}</text
+                  >
                   <text v-if="isBlank(g)" class="delta is-blank">未填</text>
                   <text v-else-if="diffMap[g.skuId] === 0" class="delta is-same">一致</text>
                   <text
@@ -865,6 +959,14 @@ async function doSubmitDoor(
   padding: 20rpx;
   border-radius: var(--radius-panel);
   background: var(--brand-soft);
+}
+.pending-box {
+  background: var(--warning-soft);
+}
+.pending-tip {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.45;
 }
 .result-head {
   display: flex;

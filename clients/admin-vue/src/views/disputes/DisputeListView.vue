@@ -728,8 +728,13 @@ const claiming = ref(false);
 const resolveFeedback = ref<{ message: string } | null>(null);
 const videoReviewed = ref(false);
 const noVideoAck = ref(false);
-/** 与后端 validateVideoReviewGate 同源：会话 video_uri 非空才算有录像（不看可播地址） */
-const sessionHasVideo = computed(() => !!(selected.value?.videoUri || '').trim());
+/** 2026-12-24：后端下发统一判据（旧边缘 video_uri 非空 或将邑视频台账有可播分片）；
+ *  旧响应缺字段时回退到 video_uri，避免部署窗口误判。 */
+const sessionHasVideo = computed(() => {
+  const required = selected.value?.videoReviewRequired;
+  if (typeof required === 'boolean') return required;
+  return !!(selected.value?.videoUri || '').trim();
+});
 const skus = ref<SkuOption[]>([]);
 const draftLines = ref<{ skuId: string; quantity: number }[]>([]);
 

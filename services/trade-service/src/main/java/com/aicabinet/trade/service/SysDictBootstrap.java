@@ -384,8 +384,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "INVENTORY_MISMATCH", "库存差异",
                 // 存量告警类型：缺字典会在商户端告警行首渲染成「未知」，标签与 exception_type 对齐
                 "BALANCE_INSUFFICIENT", "余额不足",
-                "JIANGYI_AUTO_RESTOCK_SYNC_FAIL", "将邑货道自动同步失败",
-                "JIANGYI_MULTI_SHELF_FAIL", "将邑多柜同步上架失败")));
+                "JIANGYI_AUTO_RESTOCK_SYNC_FAIL", "商品上架同步失败",
+                "JIANGYI_MULTI_SHELF_FAIL", "多柜商品上架失败")));
         map.put("device_ops_event", t("设备运维事件", m(
                 "OFFLINE", "离线", "NO_SALES", "无销售", "UNLOCK", "开锁",
                 "FAULT", "故障/锁机", "AISLE_AUDIT", "盘点巡检", "MAINBOARD", "主板")));
@@ -471,8 +471,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "JIANGYI_CLASS_MAPPING_MISS", "将邑识别映射未命中",
                 "JIANGYI_PARAMS_NOT_READY", "识别参数未就绪",
                 // R22-3（2026-11-12）：补货后自动同步将邑货道失败的运营留痕（此前只有 warn 日志）
-                "JIANGYI_AUTO_RESTOCK_SYNC_FAIL", "将邑货道自动同步失败",
-                "JIANGYI_MULTI_SHELF_FAIL", "将邑多柜同步上架失败",
+                "JIANGYI_AUTO_RESTOCK_SYNC_FAIL", "商品上架同步失败",
+                "JIANGYI_MULTI_SHELF_FAIL", "多柜商品上架失败",
                 "RECOGNITION_UNAVAILABLE", "识别服务不可用", "BALANCE_INSUFFICIENT", "余额不足",
                 "SETTLEMENT_FAILED", "结算失败", "SETTLEMENT_STUCK", "结算滞留",
                 "SETTLEMENT_FINALIZE_PENDING", "已扣款结算收尾未完成",

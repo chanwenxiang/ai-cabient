@@ -17,9 +17,26 @@ describe('consumerDisputeReviewCopy 设备原文剥离', () => {
       consumerReviewTitle: null,
       consumerReviewDetail: null
     } as never);
-    expect(copy.detail).toBe('识别上报的 classId 无法解析到我方 SKU（1 条）');
+    expect(copy.detail).toBe('有 1 件商品暂未匹配到商品信息，工作人员正在核对，本次暂未扣款');
     expect(copy.detail).not.toContain('设备原文');
     expect(copy.detail).not.toContain('cam=1');
+    expect(copy.detail).not.toContain('classId');
+    expect(copy.detail).not.toContain('SKU');
+    expect(copy.detail).not.toContain('我方');
+  });
+
+  it('后端派生字段含 classId / 我方 SKU 时同样脱敏', () => {
+    const copy = consumerDisputeReviewCopy({
+      reason: 'whatever',
+      status: 'OPEN',
+      billedAmountCents: 0,
+      refundedAmountCents: 0,
+      consumerReviewTitle: '账单审核中',
+      consumerReviewDetail: '识别上报的 classId 无法解析到我方 SKU（2 条）｜设备原文：cam=1'
+    } as never);
+    expect(copy.detail).toBe('有 2 件商品暂未匹配到商品信息，工作人员正在核对，本次暂未扣款');
+    expect(copy.detail).not.toContain('classId');
+    expect(copy.detail).not.toContain('SKU');
   });
 
   it('timeout 类 reason 统一为固定用户文案（既有行为顺带钉住）', () => {

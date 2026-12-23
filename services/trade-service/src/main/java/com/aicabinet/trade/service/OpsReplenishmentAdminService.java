@@ -1,7 +1,11 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.*;
+import com.aicabinet.trade.domain.DeviceSkuInventory;
+import com.aicabinet.trade.domain.DeviceSkuInventoryId;
+import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -21,19 +25,28 @@ public class OpsReplenishmentAdminService {
     private final DeviceSlotService deviceSlotService;
     private final MerchantReplenishmentService merchantReplenishmentService;
     private final MerchantScopeService merchantScopeService;
+    private final InventoryAdjustmentService inventoryAdjustmentService;
+    private final InventoryLotService inventoryLotService;
+    private final DeviceSkuInventoryMapper inventoryRepository;
 
     public OpsReplenishmentAdminService(PermissionService permissionService,
                                         ReplenishmentService replenishmentService,
                                         InventoryOpsService inventoryOpsService,
                                         DeviceSlotService deviceSlotService,
                                         MerchantReplenishmentService merchantReplenishmentService,
-                                        MerchantScopeService merchantScopeService) {
+                                        MerchantScopeService merchantScopeService,
+                                        InventoryAdjustmentService inventoryAdjustmentService,
+                                        InventoryLotService inventoryLotService,
+                                        DeviceSkuInventoryMapper inventoryRepository) {
         this.permissionService = permissionService;
         this.replenishmentService = replenishmentService;
         this.inventoryOpsService = inventoryOpsService;
         this.deviceSlotService = deviceSlotService;
         this.merchantReplenishmentService = merchantReplenishmentService;
         this.merchantScopeService = merchantScopeService;
+        this.inventoryAdjustmentService = inventoryAdjustmentService;
+        this.inventoryLotService = inventoryLotService;
+        this.inventoryRepository = inventoryRepository;
     }
 
     public List<DeviceInventoryDto> listInventory(Long operatorId, String deviceId, boolean lowStockOnly) {
@@ -42,13 +55,52 @@ public class OpsReplenishmentAdminService {
                 merchantScopeService.pushdownDeviceIds(operatorId, deviceId), lowStockOnly);
     }
 
-    public DeviceInventoryDto upsertInventory(Long operatorId, DeviceInventoryDto body) {
+    @Transactional
+    public DeviceInventoryDto upsertInventory(Long operatorId, UpsertDeviceInventoryRequest body) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
         // N-01 邻接（2026-11-17）：deviceId 在 body ⇒ OpsDeviceScopeInterceptor 看不见；
         // 台账直写改的是库存真值（影响短缺计算与后续出库），跨商户写等于改别人的账。
         // requireDeviceFilter 自带「空值跳过」，把「缺 deviceId ⇒ 400」的优先级留在下游校验里。
         merchantScopeService.requireDeviceFilter(operatorId, body.deviceId());
-        return replenishmentService.upsertInventory(operatorId, body);
+        if (body.deviceId() != null && !body.deviceId().isBlank()
+                && body.skuId() != null && !body.skuId().isBlank()) {
+            if (body.quantity() == null) {
+                // 2026-12-23 边界防呆：未传 quantity ≠ 目标 0；只更新容量/阈值，不触发调库。
+                DeviceSkuInventory current = inventoryRepository
+                        .findById(new DeviceSkuInventoryId(body.deviceId(), body.skuId())).orElse(null);
+                int currentQty = current != null
+                        && inventoryLotService.hasLotForSku(body.deviceId(), body.skuId())
+                        ? inventoryLotService.sellableQuantity(body.deviceId(), body.skuId())
+                        : (current == null ? 0 : current.getQuantity());
+                DeviceInventoryDto effective = new DeviceInventoryDto(
+                        body.deviceId(), body.skuId(), currentQty, body.capacity(), body.lowThreshold(),
+                        body.updatedAt(), current == null ? body.inventoryVersion() : current.getVersion(),
+                        body.lastRestockQty(), body.skuName(), body.imageUrl(), body.unit());
+                return replenishmentService.upsertInventory(operatorId, effective);
+            }
+            // m-1：与 AdminDashboardService 共用同一份「正向→盘盈单 / 负向→pullOff / 持平不动」口径
+            InventoryAdjustmentService.ManualTargetResult target =
+                    InventoryAdjustmentService.applyManualTargetQuantity(
+                            body.deviceId(), body.skuId(), body.quantity(),
+                            InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, operatorId,
+                            "REPL-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository);
+            if (target.pendingApproval() || target.quantityAfter() != target.quantityBefore()) {
+                DeviceSkuInventory latest = target.inventory();
+                // M-9：requestGains/pullOff 后已由统一入口回读最新行，取最新 version 保存元数据，
+                // 不再拿前端旧 version 做 CAS（避免 409 连带回滚盘盈单）。
+                long freshVersion = latest == null ? body.inventoryVersion() : latest.getVersion();
+                DeviceInventoryDto saved = replenishmentService.upsertInventory(operatorId,
+                        new DeviceInventoryDto(body.deviceId(), body.skuId(), target.quantityAfter(),
+                                body.capacity(), body.lowThreshold(), body.updatedAt(), freshVersion,
+                                body.lastRestockQty(), body.skuName(), body.imageUrl(), body.unit()));
+                return new DeviceInventoryDto(saved.deviceId(), saved.skuId(), saved.quantity(),
+                        saved.capacity(), saved.lowThreshold(), saved.updatedAt(), saved.inventoryVersion(),
+                        saved.lastRestockQty(), saved.skuName(), saved.imageUrl(), saved.unit(),
+                        target.pendingApproval(), target.pendingApprovalDocNo());
+            }
+        }
+        return replenishmentService.upsertInventory(operatorId,
+                body.toDeviceInventoryDto(body.quantity() == null ? 0 : body.quantity()));
     }
 
     public List<ReplenishmentRouteDto> listRoutes(Long operatorId) {
@@ -98,6 +150,12 @@ public class OpsReplenishmentAdminService {
     public ReplenishmentTaskDto cancelEmptyTask(Long operatorId, Long taskId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
         return replenishmentService.cancelEmptyTask(operatorId, taskId);
+    }
+
+    /** S-03：批量清理上线前遗留的「无出库单且未上架」开放任务（逐任务校验，部分失败不阻断）。 */
+    public CancelReplenishmentTasksResult cancelNoOutboundTasks(Long operatorId, List<Long> taskIds) {
+        permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        return replenishmentService.cancelNoOutboundEmptyTasks(operatorId, taskIds);
     }
 
     public ReplenishmentRouteDto cancelEmptyRoute(Long operatorId, Long routeId) {
@@ -185,7 +243,8 @@ public class OpsReplenishmentAdminService {
 
     public DeviceInventoryDto stocktakeAdjust(Long operatorId, StocktakeAdjustRequest body) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
-        var inv = inventoryOpsService.stocktakeAdjust(operatorId, body);
+        var outcome = inventoryOpsService.stocktakeAdjust(operatorId, body);
+        var inv = outcome.inventory();
         return new DeviceInventoryDto(
                 inv.getId().getDeviceId(),
                 inv.getId().getSkuId(),
@@ -194,7 +253,10 @@ public class OpsReplenishmentAdminService {
                 inv.getLowThreshold(),
                 inv.getUpdatedAt(),
                 inv.getVersion(),
-                inv.getLastRestockQty()
+                inv.getLastRestockQty(),
+                null, null, null,
+                outcome.pendingApproval(),
+                outcome.pendingApprovalDocNo()
         );
     }
 

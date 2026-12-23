@@ -4,6 +4,9 @@
  */
 import type { ReplenishDraftLine } from '@/utils/self-replenish-draft';
 
+/** 单品要货数量上限：与后端 MerchantReplenishmentService.MAX_REQUESTED_QTY_PER_LINE 同源（2026-12-23 审查 M-7）。 */
+export const SELF_REPLENISH_MAX_QTY_PER_LINE = 1000;
+
 /** 选中行 → 提交明细（body lines 元素：{ skuId, qty }，对齐后端 MerchantSelfReplenishLine） */
 export function selectedReplenishLines(
   draftLines: ReplenishDraftLine[]
@@ -193,30 +196,101 @@ export function canStartSelfReplenish(input: {
 }
 
 /** 切换选中：选中且 qty≤0 时用 suggestQty 兜底；返回需 toast 的文案（无则 null）。 */
-export function applyToggleDraftLine(line: ReplenishDraftLine): string | null {
+export function applyToggleDraftLine(
+  line: ReplenishDraftLine,
+  warehouseCap?: number | null
+): string | null {
+  const cap = effectiveMaxQty(warehouseCap);
+  if (!line.selected && cap <= 0) return '分仓暂无可用库存';
   line.selected = !line.selected;
   if (line.selected && line.qty <= 0) {
     line.qty = line.suggestQty > 0 ? line.suggestQty : 0;
-    if (line.qty <= 0) return '请填写补货数量';
   }
+  if (line.selected && line.qty > cap) {
+    line.qty = cap;
+  }
+  if (line.selected && line.qty <= 0) return '请填写补货数量';
   return null;
 }
 
-export function applyAdjustDraftQty(line: ReplenishDraftLine, delta: number): void {
-  const next = Math.max(0, (line.qty || 0) + delta);
+export function applyAdjustDraftQty(
+  line: ReplenishDraftLine,
+  delta: number,
+  warehouseCap?: number | null
+): void {
+  const next = Math.min(effectiveMaxQty(warehouseCap), Math.max(0, (line.qty || 0) + delta));
   line.qty = next;
   line.selected = next > 0;
 }
 
-/** 手动输入补货数量：只保留数字、封顶 9999；0 自动取消勾选。 */
-export function applySetDraftQty(line: ReplenishDraftLine, raw: string | number): number {
-  const digits = String(raw ?? '')
-    .replace(/[^\d]/g, '')
-    .slice(0, 4);
-  const next = digits ? Math.min(9999, Number(digits) || 0) : 0;
+/** 手动输入补货数量：只保留数字、封顶同源上限 1000（分仓库存已知时再按可领量封顶）；0 自动取消勾选。 */
+export function applySetDraftQty(
+  line: ReplenishDraftLine,
+  raw: string | number,
+  warehouseCap?: number | null
+): number {
+  const digits = String(raw ?? '').replace(/[^\d]/g, '');
+  const next = digits
+    ? Math.min(
+        effectiveMaxQty(warehouseCap),
+        Math.min(SELF_REPLENISH_MAX_QTY_PER_LINE, Number(digits) || 0)
+      )
+    : 0;
   line.qty = next;
   line.selected = next > 0;
   return next;
+}
+
+/** 行级上限：未传/未知（null）⇒ 仅 1000 同源上限；已知分仓可领 ⇒ 取更小值（C-01）。 */
+function effectiveMaxQty(warehouseCap?: number | null): number {
+  if (warehouseCap === null || warehouseCap === undefined || !Number.isFinite(warehouseCap)) {
+    return SELF_REPLENISH_MAX_QTY_PER_LINE;
+  }
+  return Math.max(0, Math.min(SELF_REPLENISH_MAX_QTY_PER_LINE, Math.floor(warehouseCap)));
+}
+
+/** 分仓库存预检：skuId → FEFO 可领数量。null=接口未取到（软退化，不封顶）。 */
+export type WarehouseQtyMap = Record<string, number>;
+
+/**
+ * C-01：把分仓库存预检接口返回行转为 skuId → 可领数量。
+ * 非数组（读取失败/未加载）返回 null ⇒ 调用方按「未知不封顶」处理，提交仍由后端出库分配兜底。
+ */
+export function toWarehouseQtyMap(
+  rows: { skuId?: string | null; availableQty?: number | null }[] | null | undefined
+): WarehouseQtyMap | null {
+  if (!Array.isArray(rows)) return null;
+  const map: WarehouseQtyMap = {};
+  for (const row of rows) {
+    const skuId = String(row?.skuId || '').trim();
+    if (!skuId) continue;
+    map[skuId] = Math.max(0, Math.floor(Number(row?.availableQty) || 0));
+  }
+  return map;
+}
+
+/** C-01：某 SKU 的分仓可领上限；stock 未知时返回 null（不封顶），已知但无该 SKU 时返回 0。 */
+export function warehouseCapFor(
+  skuId: string,
+  stock: WarehouseQtyMap | null | undefined
+): number | null {
+  if (!stock) return null;
+  const qty = stock[skuId];
+  return typeof qty === 'number' && Number.isFinite(qty) ? Math.max(0, Math.floor(qty)) : 0;
+}
+
+/** C-01：草稿加载后按分仓可领量封顶（分仓库存未知时原样返回，fail-open）。 */
+export function applyWarehouseCapToDraft(
+  lines: ReplenishDraftLine[],
+  stock: WarehouseQtyMap | null | undefined
+): ReplenishDraftLine[] {
+  if (!stock) return lines;
+  return lines.map((line) => {
+    const cap = warehouseCapFor(line.skuId, stock);
+    if (cap === null) return line;
+    const qty = Math.min(Math.max(0, line.qty || 0), cap);
+    return { ...line, qty, selected: qty > 0 && line.selected };
+  });
 }
 
 export function requestActionErrorMessage(e: unknown, fallback: string): string {

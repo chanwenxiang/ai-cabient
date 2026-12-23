@@ -103,4 +103,28 @@ class OpsRbacControllerTest {
             }
         }
     }
+
+    /** C-02：重发=重新生成临时密码并再发短信，返回新密码与真实派发结果。 */
+    @Test
+    void resendTempPassword_regeneratesAndReportsSmsDispatched() throws Exception {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
+        Method method = OpsRbacController.class.getMethod(
+                "resendTempPassword", HttpServletRequest.class, Long.class);
+        assertEquals("/rbac/operators/{userId}/resend-temp-password",
+                method.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class).value()[0]);
+        RequiresPermissions perm = method.getAnnotation(RequiresPermissions.class);
+        assertEquals("ops:rbac:assign:reset-password", perm.value()[0]);
+
+        when(rbacService.resetOperatorPassword(7L, 9L))
+                .thenReturn(new com.aicabinet.common.dto.CreateOperatorResult(null, "TMP-123"));
+        when(provisionSmsService.notifyReset(9L, "TMP-123")).thenReturn(true);
+
+        var response = controller.resendTempPassword(request, 9L);
+
+        assertEquals(0, response.code());
+        assertEquals("TMP-123", response.data().tempPassword());
+        assertEquals(Boolean.TRUE, response.data().smsDispatched());
+        verify(auditService).appendLog(7L, "OPS_OPERATOR_RESEND_TEMP_PASSWORD", "USER", "9",
+                "smsDispatched=true");
+    }
 }

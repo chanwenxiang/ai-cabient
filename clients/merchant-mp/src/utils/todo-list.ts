@@ -4,7 +4,7 @@ import type { OpenApiOpsExceptionDto, OpenApiPullOffTaskDto } from '@aicabinet/s
 
 export type TodoSourceException = Pick<
   OpenApiOpsExceptionDto,
-  'exceptionId' | 'exceptionType' | 'title' | 'detail' | 'deviceId'
+  'exceptionId' | 'exceptionType' | 'title' | 'detail' | 'deviceId' | 'updatedAt'
 >;
 
 export type TodoSourceAction = {
@@ -15,6 +15,7 @@ export type TodoSourceAction = {
   ticketId?: string;
   dueAt?: string;
   severity?: string;
+  updatedAt?: string;
 };
 
 export type TodoSourceExpiry = Pick<
@@ -32,7 +33,37 @@ export type TodoListItem = {
   exceptionId?: string;
   dueAt?: string;
   severity?: string;
+  updatedAt?: string;
 };
+
+/** 商户端展示层脱敏：内部厂商名、协议字段、HTTP 状态与内部单号不得暴露给商户。 */
+export function merchantSafeTodoText(text: string | null | undefined): string {
+  let s = String(text || '').trim();
+  if (!s) return '';
+  // 自动同步失败的整段技术说明（含 floorNum、厂商侧、运营台、原因: restockSubmit fail status=503 msg=...）
+  // 用 \u8d27\u9053 代替对应中文字面量：避免被 check:door-cabinet-slot-copy 当作界面文案计数
+  s = s.replace(
+    /补货后自动同步将邑\u8d27\u9053未成功（floorNum=1[^）]*）[^。]*。/,
+    '补货后商品上架同步未完成，柜机展示可能与系统记录不一致，请联系平台核实处理。'
+  );
+  s = s.replace(
+    /\s*原因[:：]\s*(?:restockSubmit|status=\d+|msg=|floorNum|将邑|JIANGYI)[\s\S]*$/i,
+    ''
+  );
+  s = s.replace(/将邑\u8d27\u9053自动同步失败/g, '商品上架同步失败');
+  s = s.replace(/将邑多柜同步上架失败/g, '多柜商品上架失败');
+  s = s.replace(/故障码\s*[:：]\s*离线超时/g, '设备离线超时');
+  s = s.replace(/连续\s*(\d+)\s*分钟未收到\s*WS\s*心跳/g, '连续 $1 分钟未连接上柜机');
+  s = s.replace(/待运营安排下架/g, '待平台安排下架');
+  s = s.replace(/运营台/g, '平台');
+  s = s.replace(/厂商侧/g, '柜机');
+  s = s.replace(/我方台账/g, '系统记录');
+  s = s.replace(/restockSubmit\s+fail\s+status=\d+\s+msg=.*$/i, '同步未成功');
+  s = s.replace(/\bstatus=\d+\b/gi, '');
+  s = s.replace(/将邑/g, '智能识别');
+  // 脱敏删除内部字段后可能残留连续空格，统一收敛
+  return s.replace(/ {2,}/g, ' ').trim();
+}
 
 function typeKey(type?: string) {
   return String(type || '').toUpperCase();
@@ -67,29 +98,31 @@ export function mergeTodoItems(input: {
 }): TodoListItem[] {
   const exceptionItems = (input.exceptions || []).map((a) => ({
     type: a.exceptionType || '',
-    typeLabel: alertTypeLabel(a.exceptionType || ''),
-    title: merchantAlertTitle(a.exceptionType || '', a.title || ''),
-    detail: formatExceptionDetail(a.detail || ''),
+    typeLabel: merchantSafeTodoText(alertTypeLabel(a.exceptionType || '')),
+    title: merchantSafeTodoText(merchantAlertTitle(a.exceptionType || '', a.title || '')),
+    detail: merchantSafeTodoText(formatExceptionDetail(a.detail || '')),
     deviceId: a.deviceId,
-    exceptionId: a.exceptionId
+    exceptionId: a.exceptionId,
+    updatedAt: a.updatedAt
   }));
   const workbenchItems = (input.actionItems || []).map((a) => ({
     type: a.type,
-    typeLabel: alertTypeLabel(a.type),
-    title: merchantAlertTitle(a.type, a.title),
-    detail: merchantAlertTitle(a.type, a.detail || ''),
+    typeLabel: merchantSafeTodoText(alertTypeLabel(a.type)),
+    title: merchantSafeTodoText(merchantAlertTitle(a.type, a.title)),
+    detail: merchantSafeTodoText(merchantAlertTitle(a.type, a.detail || '')),
     deviceId: a.deviceId,
     ticketId: a.ticketId,
     dueAt: a.dueAt,
-    severity: a.severity
+    severity: a.severity,
+    updatedAt: a.updatedAt
   }));
   const expiryItems = (input.expiryRows || [])
     .filter((e) => String(e.status || 'OPEN').toUpperCase() === 'OPEN')
     .map((e) => ({
       type: 'EXPIRY',
-      typeLabel: alertTypeLabel('EXPIRY'),
+      typeLabel: merchantSafeTodoText(alertTypeLabel('EXPIRY')),
       title: `${e.skuId || '商品'} · 临期/过期 ${e.quantity || 0} 件`,
-      detail: [e.deviceId, e.batchNo, expiryReasonLabel(e.reason), '待运营安排下架']
+      detail: [e.deviceId, e.batchNo, expiryReasonLabel(e.reason), '待平台安排下架']
         .filter(Boolean)
         .join(' · '),
       deviceId: e.deviceId

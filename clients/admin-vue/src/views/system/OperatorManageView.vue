@@ -943,6 +943,51 @@ function openResetPassword(row: OperatorRow) {
   resetPwdDlg.value = true;
 }
 
+type TempPasswordResult = { tempPassword?: string; smsDispatched?: boolean | null };
+
+function tempPasswordSmsText(dispatched?: boolean | null): string {
+  if (dispatched === true) return '短信已发送到该账号手机号';
+  if (dispatched === false)
+    return '短信未发送（通道未开启/未配模板/发送失败），请手动告知本人临时密码';
+  return '已尝试短信发送给本人';
+}
+
+/**
+ * C-02：展示新临时密码并给出「重新生成并重发短信」入口。
+ * 服务端只存哈希，重发=重新生成新临时密码（旧密码立即作废）后再尝试短信；每次结果如实展示是否已派发。
+ */
+async function showTempPasswordResult(target: OperatorRow, res: TempPasswordResult) {
+  const password = res?.tempPassword || '（生成失败，请重试）';
+  const message =
+    `新临时密码：${password}\n${tempPasswordSmsText(res?.smsDispatched)}；首次登录须修改密码。\n` +
+    '如未收到短信，可点「重新生成并重发」——旧临时密码会立即作废。';
+  try {
+    await ElMessageBox.confirm(message, '密码已重置', {
+      type: 'success',
+      confirmButtonText: '重新生成并重发短信',
+      cancelButtonText: '我已记录',
+      distinguishCancelAndClose: true
+    });
+  } catch {
+    return;
+  }
+  await resendTempPassword(target);
+}
+
+async function resendTempPassword(target: OperatorRow) {
+  if (!target) return;
+  try {
+    const res = await api.request<TempPasswordResult>(
+      AdminEndpoints.rbacOperatorResendTempPassword(target.userId),
+      'POST'
+    );
+    await crud.load();
+    await showTempPasswordResult(target, res);
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '重发临时密码短信失败'));
+  }
+}
+
 async function submitResetPassword() {
   const target = resetPwdTarget.value;
   if (!target) return;
@@ -951,18 +996,14 @@ async function submitResetPassword() {
   }
   resetPwdSaving.value = true;
   try {
-    const res = await api.request<{ tempPassword?: string }>(
+    const res = await api.request<TempPasswordResult>(
       AdminEndpoints.rbacOperatorResetPassword(target.userId),
       'POST'
     );
     resetPwdDlg.value = false;
     await crud.load();
     // 一次性展示随机临时密码（服务端只存哈希；首次登录须改密）
-    await ElMessageBox.alert(
-      `新临时密码：${res?.tempPassword || '（生成失败，请重试）'}\n已尝试短信发送给本人；首次登录须修改密码。`,
-      '密码已重置',
-      { type: 'success', confirmButtonText: '我已记录' }
-    ).catch(() => {});
+    await showTempPasswordResult(target, res);
   } catch (e) {
     ElMessage.error(errorMessage(e, '重置密码失败'));
   } finally {

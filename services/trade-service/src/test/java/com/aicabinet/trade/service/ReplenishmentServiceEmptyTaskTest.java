@@ -164,4 +164,37 @@ class ReplenishmentServiceEmptyTaskTest {
         task.setRouteId(1L);
         return task;
     }
+
+    /** S-03：批量清理只处理「无出库单且未上架」的开放任务，已有出库单/已上架逐条失败不阻断其余。 */
+    @Test
+    void cancelNoOutboundEmptyTasks_cancelsOnlyLegacyNoOutboundAndReportsFailures() {
+        ReplenishmentTask ok = baseTask(21L);
+        ok.setStatus("IN_PROGRESS");
+        ReplenishmentTask hasOutbound = baseTask(22L);
+        hasOutbound.setStatus("PENDING");
+        hasOutbound.setOutboundId(88L);
+        ReplenishmentTask applied = baseTask(23L);
+        applied.setStatus("IN_PROGRESS");
+        ReplenishmentTaskLine appliedLine = new ReplenishmentTaskLine();
+        appliedLine.setApplied(true);
+        when(taskRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(ok));
+        when(taskRepository.findByIdForUpdate(22L)).thenReturn(Optional.of(hasOutbound));
+        when(taskRepository.findByIdForUpdate(23L)).thenReturn(Optional.of(applied));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(21L)).thenReturn(List.of());
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(23L)).thenReturn(List.of(appliedLine));
+        when(taskRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        var result = replenishmentService.cancelNoOutboundEmptyTasks(1L, List.of(21L, 22L, 23L, 21L));
+
+        assertEquals(1, result.cancelled());
+        assertEquals(List.of(21L), result.cancelledTaskIds());
+        assertEquals(2, result.failed());
+        assertTrue(result.failures().stream().anyMatch(f -> f.taskId().equals(22L)
+                && f.message().contains("已有出库单")));
+        assertTrue(result.failures().stream().anyMatch(f -> f.taskId().equals(23L)
+                && f.message().equals(ApiMessages.REPLENISHMENT_CANCEL_NOT_EMPTY)));
+        assertEquals("CANCELLED", ok.getStatus());
+        assertEquals("PENDING", hasOutbound.getStatus());
+        assertEquals("IN_PROGRESS", applied.getStatus());
+    }
 }

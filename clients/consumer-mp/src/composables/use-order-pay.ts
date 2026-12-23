@@ -6,7 +6,7 @@ import {
   payChannelOptions as buildPayChannelOptions,
   shouldAskPayChannel
 } from '@/utils/pay-channel';
-import { showSuccess, showLongError } from '@/utils/notify';
+import { showSuccess, showError, showLongError } from '@/utils/notify';
 
 /**
  * 待支付单「去支付」的共享实现（2026-12-10 P2）。
@@ -33,11 +33,32 @@ let isMpAlipay = false;
 isMpAlipay = true;
 // #endif
 
-/** 补缴重试命中 409「订单状态不是待支付」时，按已支付处理（响应丢失后服务端可能已成功）。 */
-export function isOrderAlreadyPaidError(e: unknown): boolean {
+/** 已支付后状态：PAID/COMPLETED，以及已扣款后进入争议的 DISPUTED（不能因查单只认 PAID 而提示「支付失败」诱导重试）。 */
+const PAID_OR_POST_PAID = new Set(['PAID', 'COMPLETED', 'DISPUTED']);
+
+/**
+ * 补缴 409 且文案指向「非待支付」：可能是响应丢失后服务端已支付成功，也可能是已取消/已退款。
+ * 不能只凭文案判已支付——必须再查单确认（2026-12-23 审查 M-5）。
+ */
+export function isOrderNotPendingError(e: unknown): boolean {
   const err = e as { status?: number; message?: string } | null;
   if (err?.status !== 409) return false;
-  return /待支付|已支付|PAID/i.test(String(err?.message || ''));
+  return /订单状态不是待支付|已支付|PAID/i.test(String(err?.message || ''));
+}
+
+/** 查服务端订单状态（大写）；查询失败返回空串（调用方不得把未知状态当已支付）。 */
+export async function orderStatusOnServer(orderId: string): Promise<string> {
+  try {
+    const latest = await consumerApi.getOrder(orderId);
+    return String(latest?.status || '').toUpperCase();
+  } catch {
+    return '';
+  }
+}
+
+/** 查单确认是否已支付成功；查询失败时返回 false（不伪装成功，保留用户重试入口）。 */
+export async function isOrderPaidOnServer(orderId: string): Promise<boolean> {
+  return PAID_OR_POST_PAID.has(await orderStatusOnServer(orderId));
 }
 
 export interface OrderPayOptions {
@@ -80,10 +101,18 @@ export function useOrderPay() {
       showSuccess('支付成功');
       await options.onPaid?.();
     } catch (e) {
-      if (isOrderAlreadyPaidError(e)) {
-        showSuccess('本单已支付');
-        await options.onPaid?.();
-        return;
+      if (isOrderNotPendingError(e)) {
+        const status = await orderStatusOnServer(id);
+        if (PAID_OR_POST_PAID.has(status)) {
+          showSuccess('本单已支付');
+          await options.onPaid?.();
+          return;
+        }
+        // 已退款不是「支付失败」：明确告知，避免用户反复重试
+        if (status === 'REFUNDED') {
+          showError('订单已退款，无需再次支付');
+          return;
+        }
       }
       showLongError(e, '支付失败');
     } finally {

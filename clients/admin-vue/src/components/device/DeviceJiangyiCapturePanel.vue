@@ -147,7 +147,7 @@ async function startCapture(p: CaptureProduct) {
       'POST',
       { productId: p.productId }
     );
-    ElMessage.success(`已开始，会话 ${session.value.sessionId}`);
+    ElMessage.success('已开始采集');
     pollTimer = setInterval(pollStatus, 1000);
   } catch (e) {
     ElMessage.error(errorMessage(e, '开始采集失败'));

@@ -6,6 +6,7 @@ import com.aicabinet.common.dto.SubmitReplenishmentLinesRequest;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.ReplenishmentTaskLine;
+import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.PullOffTaskMapper;
@@ -70,6 +71,15 @@ class ReplenishmentHeadroomReadMatchesSubmitGateTest {
                 null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "self", replenishmentService);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+        lenient().when(warehouseService.outboundLinesForDevice(anyLong(), anyString()))
+                .thenAnswer(inv -> List.of(outboundLine("SKU-SPRITE", 1000), outboundLine("SKU-NOCAP", 1000)));
+    }
+
+    private static WarehouseOutboundLine outboundLine(String sku, int qty) {
+        WarehouseOutboundLine line = new WarehouseOutboundLine();
+        line.setSkuId(sku);
+        line.setQuantity(qty);
+        return line;
     }
 
     private static ReplenishmentTask doorTask(long taskId, String deviceId, Long outboundId) {
@@ -224,14 +234,14 @@ class ReplenishmentHeadroomReadMatchesSubmitGateTest {
     @Test
     void capacityUnset_isNotCappedOnSubmitEither() {
         // 下发里没有 = 不设限；提交侧必须同判据（只在下发拦、提交不拦 = 一半的口径）
-        ReplenishmentTask task = doorTask(38L, "CAB-HR-7", null);
+        ReplenishmentTask task = doorTask(38L, "CAB-HR-7", 903L);
         when(taskRepository.findByIdForUpdate(38L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(38L)).thenReturn(List.of());
         when(deviceSlotService.isDoorCabinet("CAB-HR-7")).thenReturn(true);
         when(inventoryRepository.findByIdDeviceId("CAB-HR-7"))
                 .thenReturn(List.of(inv("CAB-HR-7", "SKU-NOCAP", 1, 0)));
-        when(inTransitService.qtyBySkuForDeviceExcludingOutbound("CAB-HR-7", null))
+        when(inTransitService.qtyBySkuForDeviceExcludingOutbound("CAB-HR-7", 903L))
                 .thenReturn(Map.of());
 
         assertTrue(replenishmentService.taskHeadroom(task).isEmpty());

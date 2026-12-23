@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const H = vi.hoisted(() => ({
   payOrder: vi.fn(),
   account: vi.fn(),
+  getOrder: vi.fn(),
   loadConsumerFlags: vi.fn(),
   payChannelSelectEnabled: vi.fn(),
   showSuccess: vi.fn(),
@@ -20,7 +21,7 @@ const H = vi.hoisted(() => ({
 }));
 
 vi.mock('@/utils/consumer-api', () => ({
-  consumerApi: { payOrder: H.payOrder, account: H.account }
+  consumerApi: { payOrder: H.payOrder, account: H.account, getOrder: H.getOrder }
 }));
 
 vi.mock('@/utils/feature-flags', () => ({
@@ -55,6 +56,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     vi.resetModules();
     H.payOrder.mockReset();
     H.account.mockReset();
+    H.getOrder.mockReset();
     H.loadConsumerFlags.mockReset().mockResolvedValue({});
     H.payChannelSelectEnabled.mockReset().mockReturnValue(false);
     H.showSuccess.mockReset();
@@ -125,6 +127,68 @@ describe('useOrderPay · 待支付单补缴', () => {
     expect(H.showLongError).toHaveBeenCalledWith(expect.any(Error), '支付失败');
     expect(onPaid).not.toHaveBeenCalled();
     expect(paying.value).toBe(false);
+  });
+
+  it('补缴 409 非待支付且查单为已取消 ⇒ 不得伪装「本单已支付」', async () => {
+    const { useOrderPay } = await importModule();
+    const onPaid = vi.fn();
+    const conflict = Object.assign(new Error('订单状态不是待支付'), { status: 409 });
+    H.payOrder.mockRejectedValueOnce(conflict);
+    H.getOrder.mockResolvedValueOnce({ orderId: 'O-7', status: 'CANCELLED' });
+
+    const { payNow } = useOrderPay();
+    await payNow('O-7', { onPaid });
+
+    expect(H.getOrder).toHaveBeenCalledWith('O-7');
+    expect(H.showSuccess).not.toHaveBeenCalledWith('本单已支付');
+    expect(H.showLongError).toHaveBeenCalledWith(conflict, '支付失败');
+    expect(onPaid).not.toHaveBeenCalled();
+  });
+
+  it('补缴 409 但查单确认已支付 ⇒ 按已支付收口并回调 onPaid', async () => {
+    const { useOrderPay } = await importModule();
+    const onPaid = vi.fn();
+    const conflict = Object.assign(new Error('订单状态不是待支付'), { status: 409 });
+    H.payOrder.mockRejectedValueOnce(conflict);
+    H.getOrder.mockResolvedValueOnce({ orderId: 'O-8', status: 'PAID' });
+
+    const { payNow } = useOrderPay();
+    await payNow('O-8', { onPaid });
+
+    expect(H.showSuccess).toHaveBeenCalledWith('本单已支付');
+    expect(H.showLongError).not.toHaveBeenCalled();
+    expect(onPaid).toHaveBeenCalledTimes(1);
+  });
+
+  it('补缴 409 且查单为争议中（DISPUTED，已扣款后状态）⇒ 仍按已支付收口，不提示支付失败', async () => {
+    const { useOrderPay } = await importModule();
+    const onPaid = vi.fn();
+    const conflict = Object.assign(new Error('订单状态不是待支付'), { status: 409 });
+    H.payOrder.mockRejectedValueOnce(conflict);
+    H.getOrder.mockResolvedValueOnce({ orderId: 'O-9', status: 'DISPUTED' });
+
+    const { payNow } = useOrderPay();
+    await payNow('O-9', { onPaid });
+
+    expect(H.showSuccess).toHaveBeenCalledWith('本单已支付');
+    expect(H.showLongError).not.toHaveBeenCalled();
+    expect(onPaid).toHaveBeenCalledTimes(1);
+  });
+
+  it('补缴 409 且查单为已退款 ⇒ 明确提示已退款，不显示支付失败', async () => {
+    const { showError } = await import('@/utils/notify');
+    const { useOrderPay } = await importModule();
+    const onPaid = vi.fn();
+    const conflict = Object.assign(new Error('订单状态不是待支付'), { status: 409 });
+    H.payOrder.mockRejectedValueOnce(conflict);
+    H.getOrder.mockResolvedValueOnce({ orderId: 'O-10', status: 'REFUNDED' });
+
+    const { payNow } = useOrderPay();
+    await payNow('O-10', { onPaid });
+
+    expect(showError).toHaveBeenCalledWith('订单已退款，无需再次支付');
+    expect(H.showLongError).not.toHaveBeenCalled();
+    expect(onPaid).not.toHaveBeenCalled();
   });
 
   it('在途重复点击 ⇒ 只发一次扣款（幂等闩）', async () => {

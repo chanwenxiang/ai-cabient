@@ -51,10 +51,9 @@
               (item.skuName || '商').slice(0, 1)
             }}</view>
             <view class="item-info">
-              <text class="item-name">{{ item.skuName || item.skuId || '商品' }}</text>
+              <text class="item-name">{{ item.skuName || '商品' }}</text>
               <text class="item-qty"
-                >x{{ item.quantity }}{{ item.unit ? ` ${item.unit}` : ''
-                }}{{ item.batchNo ? ` · 批次 ${item.batchNo}` : '' }}</text
+                >x{{ item.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text
               >
               <text v-if="item.unitPriceCents != null" class="item-unit"
                 >单价 {{ fmtMoney(item.unitPriceCents) }}</text
@@ -359,6 +358,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { absoluteImageUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
+import { invoiceFormError } from '@/utils/invoice-form';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi } from '@/utils/consumer-api';
@@ -372,7 +372,7 @@ import {
 import { queryGet } from '@aicabinet/shared-uni/query';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
-import { isOrderAlreadyPaidError } from '@/composables/use-order-pay';
+import { isOrderNotPendingError, isOrderPaidOnServer } from '@/composables/use-order-pay';
 import type { AccountDto, OrderDetailDto } from '@aicabinet/shared-types';
 import { loadConsumerFlags, payChannelSelectEnabled } from '@/utils/feature-flags';
 import {
@@ -882,16 +882,19 @@ async function submitInvoice() {
   const oid = order.value?.orderId;
   if (!oid) return;
   const title = invoiceTitle.value.trim();
-  if (!title) {
-    showError('请填写发票抬头');
+  const taxNo = invoiceTaxNo.value.trim();
+  const email = invoiceEmail.value.trim();
+  const formErr = invoiceFormError({ title, taxNo, email });
+  if (formErr) {
+    showError(formErr);
     return;
   }
   invoiceLoading.value = true;
   try {
     await consumerApi.applyInvoice(oid, {
       title,
-      taxNo: invoiceTaxNo.value.trim() || undefined,
-      email: invoiceEmail.value.trim() || undefined
+      taxNo: taxNo || undefined,
+      email: email || undefined
     });
     invoiceDone.value = true;
     showInvoice.value = false;
@@ -1058,7 +1061,7 @@ async function submitPay(channel: string | null) {
     showSuccess('支付成功');
     await reload();
   } catch (e) {
-    if (isOrderAlreadyPaidError(e)) {
+    if (isOrderNotPendingError(e) && (await isOrderPaidOnServer(order.value.orderId))) {
       showPayChannel.value = false;
       showSuccess('本单已支付');
       await reload();

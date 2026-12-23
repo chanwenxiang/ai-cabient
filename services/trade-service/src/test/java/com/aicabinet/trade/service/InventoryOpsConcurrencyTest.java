@@ -46,6 +46,7 @@ class InventoryOpsConcurrencyTest {
     /** N-001：自动报废按 lot_id 复核与幂等键检查。 */
     @Mock private DeviceSkuLotMapper lotRepository;
     @Mock private InventoryMovementMapper movementRepository;
+    @Mock private InventoryAdjustmentService inventoryAdjustmentService;
 
     private InventoryOpsService service;
 
@@ -55,7 +56,7 @@ class InventoryOpsConcurrencyTest {
                 inventoryRepository, writeOffRepository, opsPolicyService, distributedLockService,
                 warehouseService, merchantScopeService,
                 org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseInboundLineMapper.class),
-                lotRepository, movementRepository);
+                lotRepository, movementRepository, inventoryAdjustmentService);
     }
 
     @Test
@@ -106,7 +107,7 @@ class InventoryOpsConcurrencyTest {
     }
 
     @Test
-    void stocktakeAdjust_lotLedgerDevice_delegatesSkuCountToLotService() {
+    void stocktakeAdjust_lotLedgerDevice_positiveGoesToGainAdjustmentRequiringApproval() {
         when(distributedLockService.tryLock(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong(),
@@ -119,16 +120,27 @@ class InventoryOpsConcurrencyTest {
         DeviceSkuInventoryId id = new DeviceSkuInventoryId("CAB-LOT", "SKU-A");
         DeviceSkuInventory updated = new DeviceSkuInventory();
         updated.setId(id);
-        updated.setQuantity(5);
+        updated.setQuantity(1);
         when(inventoryRepository.findById(id)).thenReturn(Optional.empty(), Optional.of(updated));
+        when(inventoryAdjustmentService.requestGains(
+                eq("CAB-LOT"), eq(InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE), eq(1L),
+                eq("运营盘点盘盈"), eq(null), anyString(),
+                eq(java.util.List.of(new InventoryAdjustmentService.GainLine("SKU-A", 5, 1)))))
+                .thenReturn(new InventoryAdjustmentService.GainRequestResult("IA-OPS-1", java.util.List.of()));
 
-        DeviceSkuInventory result = service.stocktakeAdjust(1L,
+        InventoryOpsService.StocktakeOutcome result = service.stocktakeAdjust(1L,
                 new com.aicabinet.common.dto.StocktakeAdjustRequest(
                         "CAB-LOT", "SKU-A", 5, null, null, null));
 
-        assertEquals(5, result.getQuantity());
+        assertEquals(1, result.inventory().getQuantity(), "盘盈未审批前库存不得增加");
+        org.junit.jupiter.api.Assertions.assertTrue(result.pendingApproval());
+        assertEquals("IA-OPS-1", result.pendingApprovalDocNo());
         verify(opsPolicyService).requirePhotoEvidence("CAB-LOT", true, null);
-        verify(lotService).stocktakeAdjust(eq("CAB-LOT"), eq("SKU-A"), eq(5), eq(1L), anyString());
+        verify(inventoryAdjustmentService).requestGains(
+                eq("CAB-LOT"), eq(InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE), eq(1L),
+                eq("运营盘点盘盈"), eq(null), anyString(),
+                eq(java.util.List.of(new InventoryAdjustmentService.GainLine("SKU-A", 5, 1))));
+        verify(lotService, never()).stocktakeAdjust(eq("CAB-LOT"), eq("SKU-A"), eq(5), eq(1L), anyString());
     }
 
     @Test

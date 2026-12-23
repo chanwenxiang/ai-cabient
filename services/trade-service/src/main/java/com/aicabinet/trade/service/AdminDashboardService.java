@@ -95,6 +95,8 @@ public class AdminDashboardService {
     private final OpsWorkbenchQueryService workbenchQueryService;
     private final OpsMemberFinanceAdminService memberFinanceAdminService;
     private final SkuSceneLimitService skuSceneLimitService;
+    /** 2026-12-23 混合模式：后台正向调库走盘盈调整单 + 审批。 */
+    private final InventoryAdjustmentService inventoryAdjustmentService;
 
     public AdminDashboardService(DeviceInfoMapper deviceRepository,
                                  ShoppingSessionMapper sessionRepository,
@@ -138,7 +140,8 @@ public class AdminDashboardService {
                                  OpsSessionOrderQueryService sessionOrderQueryService,
                                  OpsWorkbenchQueryService workbenchQueryService,
                                  OpsMemberFinanceAdminService memberFinanceAdminService,
-                                 SkuSceneLimitService skuSceneLimitService) {
+                                 SkuSceneLimitService skuSceneLimitService,
+                                 InventoryAdjustmentService inventoryAdjustmentService) {
         this.deviceRepository = deviceRepository;
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
@@ -182,6 +185,7 @@ public class AdminDashboardService {
         this.workbenchQueryService = workbenchQueryService;
         this.memberFinanceAdminService = memberFinanceAdminService;
         this.skuSceneLimitService = skuSceneLimitService;
+        this.inventoryAdjustmentService = inventoryAdjustmentService;
     }
 
     @Transactional(readOnly = true)
@@ -464,67 +468,18 @@ public class AdminDashboardService {
                     device.getSceneType(), body.skuId(), body.capacity());
         }
         // 复合主键实体无 @TableId，selectById/updateById 不可用（Invalid bound statement）——走 wrapper
-        DeviceSkuInventory inv = inventoryRepository.selectOne(
-                Wrappers.<DeviceSkuInventory>lambdaQuery()
-                        .eq(DeviceSkuInventory::getDeviceId, deviceId)
-                        .eq(DeviceSkuInventory::getSkuId, body.skuId()));
-        // G5 §7.24 发现修复：quantity 不再直改列——差额走批次账本流水（增=入库/减=FEFO 报损），
-        // 汇总由 syncAggregateInventory 从账本回写。任务书 29「禁直接 UPDATE 库存列」此前只有
-        // 盘点路径守住，本端点直改会造成 device_sku_inventory 与 device_sku_lot 分叉（实测 99 vs 3）。
-        //
-        // 但差额的分母必须是**账本现值**，不是账面现值：该柜已启用批次账本、本 SKU 却一条没建时
-        // （历史遗留分叉行），账面那截永远进不了账本——填 4 只建 2 件批次，回显仍是 2，
-        // 用户看到的就是「编辑库存保存了没反应」（2026-10-26 雪碧实测：账面 2、账本空、流水零条）。
-        Set<String> lotLedgerSkus = inventoryLotService.lotLedgerSkuIds(deviceId);
-        boolean unledgedSku = !lotLedgerSkus.isEmpty() && !lotLedgerSkus.contains(body.skuId());
-        int ledgerCurrent = inv == null || unledgedSku ? 0 : inv.getQuantity();
-        if (inv != null && body.quantity() != null && body.quantity() != inv.getQuantity()) {
-            int delta = body.quantity() - ledgerCurrent;
-            String refId = "ADMIN-INV-ADJ-" + deviceId + "-" + System.currentTimeMillis();
-            // 效期取 SKU 档案保质期（admin 调整无实贴信息，按「今天入库+整保质期」推算）；
-            // validateRestockExpiry 要求必填且未过期——有效期给足即过
-            com.aicabinet.trade.domain.SkuCatalog sku = skuCatalogRepository.selectById(body.skuId());
-            int shelf = sku != null && sku.getShelfLifeDays() != null && sku.getShelfLifeDays() > 0
-                    ? sku.getShelfLifeDays() : 180;
-            java.time.LocalDate adminExpiry = java.time.LocalDate.now().plusDays(shelf);
-            if (delta > 0) {
-                inventoryLotService.addRestock(deviceId, body.skuId(),
-                        new InventoryLotService.RestockCommand(
-                                "B-ADMIN-" + adminExpiry, adminExpiry.minusDays(shelf), adminExpiry,
-                                delta,
-                                new InventoryLotService.LotMovementRef("ADMIN_ADJUST", refId, operatorId)));
-            } else if (delta < 0) {
-                inventoryLotService.pullOff(deviceId, body.skuId(), null, -delta, operatorId, refId);
-            } else {
-                // delta==0 只可能来自未建账 SKU 且请求量为 0（未建账时账本现值恒 0、请求量已禁负）：
-                // 空账本无批次可 FEFO 扣，按「汇总=Σ账本」不变式把账面残值回落到 0。
-                inventoryLotService.syncAggregateInventory(deviceId, body.skuId());
-            }
-            // 账本已回写汇总；重读拿流水后的真实值，capacity/阈值仍按请求落
-            inv = inventoryRepository.selectOne(
-                    Wrappers.<DeviceSkuInventory>lambdaQuery()
-                            .eq(DeviceSkuInventory::getDeviceId, deviceId)
-                            .eq(DeviceSkuInventory::getSkuId, body.skuId()));
-        }
+        // CONCURRENCY: 正向盘盈只落调整单（审批侧条件终态写入），负向 pullOff 走设备批次锁 + FEFO 原子扣减；
+        // 库存行按 device+sku 定位后由账本同步回写，不直改数量。
+        // 2026-12-23 混合模式：正向差额/负向差额/持平的统一判定收敛到 applyManualTargetQuantity（m-1），
+        // 后台手工调库不再各自实现一份。
+        InventoryAdjustmentService.ManualTargetResult target =
+                InventoryAdjustmentService.applyManualTargetQuantity(
+                        deviceId, body.skuId(), body.quantity(),
+                        InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, operatorId,
+                        "ADMIN-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository);
+        DeviceSkuInventory inv = target.inventory();
+        String pendingApprovalDocNo = target.pendingApprovalDocNo();
         boolean isNew = inv == null;
-        if (isNew && body.quantity() != null && body.quantity() > 0) {
-            // 新建行带 quantity 同样走流水（无 lot 的柜子历史上靠本端点建期初——保留能力但入账本）
-            com.aicabinet.trade.domain.SkuCatalog sku = skuCatalogRepository.selectById(body.skuId());
-            int shelf = sku != null && sku.getShelfLifeDays() != null && sku.getShelfLifeDays() > 0
-                    ? sku.getShelfLifeDays() : 180;
-            java.time.LocalDate adminExpiry = java.time.LocalDate.now().plusDays(shelf);
-            String refId = "ADMIN-INV-INIT-" + deviceId + "-" + System.currentTimeMillis();
-            inventoryLotService.addRestock(deviceId, body.skuId(),
-                    new InventoryLotService.RestockCommand(
-                            "B-ADMIN-" + adminExpiry, adminExpiry.minusDays(shelf), adminExpiry,
-                            body.quantity(),
-                            new InventoryLotService.LotMovementRef("ADMIN_ADJUST", refId, operatorId)));
-            inv = inventoryRepository.selectOne(
-                    Wrappers.<DeviceSkuInventory>lambdaQuery()
-                            .eq(DeviceSkuInventory::getDeviceId, deviceId)
-                            .eq(DeviceSkuInventory::getSkuId, body.skuId()));
-            isNew = inv == null;
-        }
         if (isNew) {
             inv = new DeviceSkuInventory();
             inv.setDeviceId(deviceId);
@@ -532,15 +487,6 @@ public class AdminDashboardService {
             inv.setQuantity(0);
             inv.setCapacity(0);
             inv.setLowThreshold(2);
-        }
-        if (body.quantity() != null && inv.getQuantity() != body.quantity()) {
-            // 流水已执行但汇总仍可能不一致（如 lot 全被扣光等边界）——以请求值兜底前先记录差额，
-            // 正常路径 syncAggregateInventory 已把 inv.quantity 对齐到账本，这里只处理无 lot 可入的边界
-            // （delta=0 或新行 quantity=0 不会到这）。不直改：保持「汇总=Σ账本」不变式优先。
-            if (isNew) {
-                inv.setQuantity(body.quantity());
-            }
-            // 已有行：quantity 与账本不一致时以账本为准（inv 在上方已重读为流水后值），不改写
         }
         if (body.capacity() != null) {
             inv.setCapacity(body.capacity());
@@ -552,22 +498,39 @@ public class AdminDashboardService {
         if (isNew) {
             inventoryRepository.insert(inv);
         } else {
-            inventoryRepository.update(
-                    inv,
-                    Wrappers.<DeviceSkuInventory>lambdaUpdate()
-                            .eq(DeviceSkuInventory::getDeviceId, deviceId)
-                            .eq(DeviceSkuInventory::getSkuId, body.skuId()));
+            // 2026-12-23 审查：只更新容量/阈值/时间元数据，绝不用旧快照回写 quantity/version——
+            // 正向盘盈已走调整单不落库存，若此处整实体 update 会把并发销售/补货后的 quantity 盖回旧值。
+            // 2026-12-24 审查 M-9：带 version CAS（WHERE version=当前读到的版本），并发变更时 0 行 ⇒ 409，
+            // 与 ReplenishmentService.upsertInventory 的乐观锁口径一致，不再用旧快照覆盖元数据。
+            int updatedRows = inventoryRepository.update(
+                    null,
+                    new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<DeviceSkuInventory>()
+                            .eq("device_id", deviceId)
+                            .eq("sku_id", body.skuId())
+                            .eq("version", inv.getVersion())
+                            .set("capacity", inv.getCapacity())
+                            .set("low_threshold", inv.getLowThreshold())
+                            .set("updated_at", inv.getUpdatedAt())
+                            .setSql("version = version + 1"));
+            if (updatedRows == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "库存已被并发修改，请刷新后重试");
+            }
+            inv.setVersion(inv.getVersion() + 1);
         }
         auditService.appendLog(operatorId, isNew ? "DEVICE_SKU_INVENTORY_CREATE" : "DEVICE_SKU_INVENTORY_UPDATE",
                 "DEVICE", deviceId, "skuId=" + body.skuId() + ",qty=" + inv.getQuantity()
-                        + ",cap=" + inv.getCapacity() + ",low=" + inv.getLowThreshold());
+                        + ",cap=" + inv.getCapacity() + ",low=" + inv.getLowThreshold()
+                        + (pendingApprovalDocNo != null
+                                ? ",pendingApprovalDocNo=" + pendingApprovalDocNo : ""));
         return new DeviceInventoryDto(deviceId, body.skuId(), inv.getQuantity(), inv.getCapacity(),
-                inv.getLowThreshold(), inv.getUpdatedAt(), inv.getVersion(), inv.getLastRestockQty());
+                inv.getLowThreshold(), inv.getUpdatedAt(), inv.getVersion(), inv.getLastRestockQty(),
+                null, null, null, pendingApprovalDocNo != null, pendingApprovalDocNo);
     }
-
     /** CB-051：下架=删除柜×商品库存行（补货/盘点历史不受影响）。 */
     @Transactional
     public void removeDeviceSkuInventory(Long operatorId, String deviceId, String skuId) {
+        inventoryAdjustmentService.requireNoPendingGain(deviceId, skuId);
         if (deviceRepository.selectById(deviceId) == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "柜机不存在");
         }

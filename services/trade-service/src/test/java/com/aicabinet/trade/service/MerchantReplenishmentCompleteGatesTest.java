@@ -144,6 +144,41 @@ class MerchantReplenishmentCompleteGatesTest {
         verify(replenishmentService, never()).checkInTask(anyLong(), anyLong(), any());
     }
 
+    /** R-03：确认清单/完成同样走 requireScopedTask，已指派他人的任务一律 403（不能只挡签到）。 */
+    @Test
+    void confirmTaskLines_and_completeTask_rejectNonAssignee() {
+        ReplenishmentTask task = scopedTask();
+        task.setAssigneeUserId(200L);
+
+        ResponseStatusException confirmEx = assertThrows(ResponseStatusException.class,
+                () -> service.confirmTaskLines(100L, 9L, null));
+        assertEquals(HttpStatus.FORBIDDEN, confirmEx.getStatusCode());
+        assertEquals(ApiMessages.REPLENISHMENT_TASK_ASSIGNEE, confirmEx.getReason());
+
+        ResponseStatusException completeEx = assertThrows(ResponseStatusException.class,
+                () -> service.completeTask(100L, 9L));
+        assertEquals(HttpStatus.FORBIDDEN, completeEx.getStatusCode());
+        assertEquals(ApiMessages.REPLENISHMENT_TASK_ASSIGNEE, completeEx.getReason());
+
+        verify(replenishmentService, never()).submitTaskLines(anyLong(), anyLong(), any());
+        verify(replenishmentService, never()).completeTask(anyLong(), anyLong());
+    }
+
+    /** R-03 口径（2026-12-23 用户确认）：未指派负责人的任务沿用同商户范围，有权限账号可代办；指派本人亦可。 */
+    @Test
+    void checkInTask_allowsUnassignedOrSelfAssignee() {
+        ReplenishmentTask unassigned = scopedTask();
+        unassigned.setAssigneeUserId(null);
+        ReplenishmentTaskDto dto = org.mockito.Mockito.mock(ReplenishmentTaskDto.class);
+        when(replenishmentService.checkInTask(100L, 9L, null)).thenReturn(dto);
+
+        assertEquals(dto, service.checkInTask(100L, 9L, null));
+
+        unassigned.setAssigneeUserId(100L);
+        assertEquals(dto, service.checkInTask(100L, 9L, null));
+        verify(replenishmentService, org.mockito.Mockito.times(2)).checkInTask(100L, 9L, null);
+    }
+
     @Test
     void completeTask_requiresEvidence() {
         scopedTask();

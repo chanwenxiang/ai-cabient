@@ -28,6 +28,9 @@
           <text v-if="draftLines.length" class="hint block-hint"
             >已按缺货与销量建议预填数量，可直接调整</text
           >
+          <text v-if="warehouseStockFailed && draftLines.length" class="hint block-hint"
+            >分仓库存读取失败，提交时由服务端校验可领数量</text
+          >
           <view v-if="draftLoading" class="empty-inline">{{ loadingLabel('建议') }}</view>
           <empty-state
             v-else-if="!draftLines.length"
@@ -69,6 +72,14 @@
                 <text v-if="line.soldQty7d > 0">
                   · 近7日销 {{ line.soldQty7d }}{{ line.unit ? ` ${line.unit}` : '' }}</text
                 >
+                <text v-if="warehouseStock">
+                  ·
+                  {{
+                    lineAvailable(line) > 0
+                      ? `分仓可领 ${lineAvailable(line)}${line.unit ? ` ${line.unit}` : ''}`
+                      : '分仓无可用库存'
+                  }}</text
+                >
               </text>
               <text v-if="suggestReasonLabel(line.suggestReason)" class="sku-reason">{{
                 suggestReasonLabel(line.suggestReason)
@@ -86,7 +97,7 @@
                 class="qty-input"
                 type="number"
                 inputmode="numeric"
-                maxlength="4"
+                :maxlength="qtyInputMaxLength"
                 aria-label="补货数量"
                 :value="qtyInputValue(line)"
                 @input="onQtyInput(line, $event)"
@@ -142,6 +153,7 @@ import { getPreferredDeviceId } from '@/utils/preferred-device';
 import type {
   MerchantDeviceInfo,
   OpenApiDeviceDetailDto,
+  OpenApiMerchantWarehouseStockDto,
   OpenApiReplenishmentSuggestDto
 } from '@aicabinet/shared-types';
 import {
@@ -153,9 +165,11 @@ import {
   type ReplenishDraftLine
 } from '@/utils/self-replenish-draft';
 import {
+  SELF_REPLENISH_MAX_QTY_PER_LINE,
   applyAdjustDraftQty,
   applySetDraftQty,
   applyToggleDraftLine,
+  applyWarehouseCapToDraft,
   buildSelfReplenishBody,
   canStartSelfReplenish,
   decidePrepResubmitWithRefresh,
@@ -163,7 +177,10 @@ import {
   nextRequestNoAfterSubmit,
   prepSubmitFingerprint,
   requestActionErrorMessage,
-  selectedReplenishLines
+  selectedReplenishLines,
+  toWarehouseQtyMap,
+  warehouseCapFor,
+  type WarehouseQtyMap
 } from '@/utils/self-replenish-submit';
 
 type DraftLine = ReplenishDraftLine;
@@ -185,6 +202,9 @@ const deviceLabels = computed(() =>
 const draftLoading = ref(false);
 let draftSeq = 0;
 const draftLines = ref<DraftLine[]>([]);
+// C-01：分仓可领库存（按柜机所属分仓，FEFO 口径）。null=未取到/读取失败 ⇒ 不封顶（提交仍由后端兜底）。
+const warehouseStock = ref<WarehouseQtyMap | null>(null);
+const warehouseStockFailed = ref(false);
 // MA-552：草稿归属的柜机——同柜刷新才保留已改 qty/勾选，换柜则重置（新柜=新草稿）
 const draftDeviceId = ref('');
 const notes = ref('');
@@ -269,7 +289,7 @@ async function loadDraft() {
   const seq = ++draftSeq;
   draftLoading.value = true;
   try {
-    const [suggest, detail] = await Promise.all([
+    const [suggest, detail, stockRows] = await Promise.all([
       softFallback(
         merchantApi.replenishmentSuggestions(deviceId),
         [] as OpenApiReplenishmentSuggestDto[],
@@ -281,6 +301,12 @@ async function loadDraft() {
         null as OpenApiDeviceDetailDto | null,
         '在架商品',
         { silent: true }
+      ),
+      // C-01 分仓库存预检（FEFO 可领）；读失败回 null ⇒ 仅提示、不封顶，提交由后端校验兜底
+      softFallback(
+        merchantApi.replenishmentWarehouseStock(deviceId),
+        null as OpenApiMerchantWarehouseStockDto[] | null,
+        '分仓库存'
       )
     ]);
     if (seq !== draftSeq) return;
@@ -291,16 +317,20 @@ async function loadDraft() {
       showError('在架商品读取失败，请重试');
       return;
     }
+    const stock = toWarehouseQtyMap(stockRows);
+    warehouseStock.value = stock;
+    warehouseStockFailed.value = stock === null;
     // MA-552：同柜刷新保留用户已改的 qty/勾选（否则下拉/切回即回落建议量并重新全勾）；
     // 换柜则重置，不带上一个柜的编辑。
     const sameDevice = draftDeviceId.value === deviceId;
     draftDeviceId.value = deviceId;
     const prev = sameDevice ? new Map(draftLines.value.map((l) => [l.skuId, l])) : new Map();
     for (const key of Object.keys(qtyDrafts)) delete qtyDrafts[key];
-    draftLines.value = buildDraftLines(buildSuggestMap(suggest), onShelf).map((line) => {
+    const merged = buildDraftLines(buildSuggestMap(suggest), onShelf).map((line) => {
       const old = prev.get(line.skuId);
       return old ? { ...line, qty: old.qty, selected: old.selected } : line;
     });
+    draftLines.value = applyWarehouseCapToDraft(merged, stock);
   } catch (e) {
     if (seq !== draftSeq) return;
     draftLines.value = [];
@@ -310,13 +340,23 @@ async function loadDraft() {
   }
 }
 
+/** 该 SKU 分仓可领上限：null=库存未知（不封顶）；已知但无该 SKU=0。 */
+function lineCap(line: DraftLine): number | null {
+  return warehouseCapFor(line.skuId, warehouseStock.value);
+}
+
+function lineAvailable(line: DraftLine): number {
+  return lineCap(line) ?? 0;
+}
+
 function toggleLine(line: DraftLine) {
-  const toast = applyToggleDraftLine(line);
+  const toast = applyToggleDraftLine(line, lineCap(line));
   if (toast) showError(toast);
 }
 
 /** 输入框聚焦时的原始文本，避免清空重输时被回写成 0 顶掉光标 */
 const qtyDrafts = reactive<Record<string, string>>({});
+const qtyInputMaxLength = String(SELF_REPLENISH_MAX_QTY_PER_LINE).length;
 
 function qtyInputValue(line: DraftLine): string {
   return qtyDrafts[line.skuId] !== undefined ? qtyDrafts[line.skuId] : String(line.qty);
@@ -324,7 +364,14 @@ function qtyInputValue(line: DraftLine): string {
 
 function adjustQty(line: DraftLine, delta: number) {
   delete qtyDrafts[line.skuId];
-  applyAdjustDraftQty(line, delta);
+  const cap = lineCap(line);
+  const before = line.qty || 0;
+  applyAdjustDraftQty(line, delta, cap);
+  if (delta > 0 && cap !== null && before >= cap) {
+    showError(
+      cap <= 0 ? '分仓暂无可用库存' : `分仓最多可领 ${cap}${line.unit ? ` ${line.unit}` : ''}`
+    );
+  }
 }
 
 function onQtyInput(line: DraftLine, e: unknown) {
@@ -335,14 +382,15 @@ function onQtyInput(line: DraftLine, e: unknown) {
       ? (ev.detail as { value?: unknown }).value
       : undefined;
   const raw = String(detailValue ?? ev.target?.value ?? '');
-  const digits = raw.replace(/[^\d]/g, '').slice(0, 4);
+  const digits = raw.replace(/[^\d]/g, '').slice(0, qtyInputMaxLength);
   qtyDrafts[line.skuId] = digits;
   if (!digits) {
     line.qty = 0;
     line.selected = false;
     return;
   }
-  applySetDraftQty(line, digits);
+  applySetDraftQty(line, digits, lineCap(line));
+  qtyDrafts[line.skuId] = String(line.qty);
 }
 
 function onQtyBlur(line: DraftLine) {
@@ -359,6 +407,16 @@ async function submit() {
   if (gate === 'blocked') return;
   if (gate === 'no_lines') {
     showError('请选择补货商品');
+    return;
+  }
+  // C-01 提交前复查：库存快照可能已过期/被并发占用，超出分仓可领时先拦截（后端出库分配仍兜底）
+  const overLine = lines.find((l) => {
+    const cap = warehouseCapFor(l.skuId, warehouseStock.value);
+    return cap !== null && l.qty > cap;
+  });
+  if (overLine) {
+    const cap = warehouseCapFor(overLine.skuId, warehouseStock.value) ?? 0;
+    showError(`商品 ${overLine.skuId} 分仓仅可领 ${cap}，请调整数量后再提交`);
     return;
   }
   const deviceId = selectedDeviceId.value;

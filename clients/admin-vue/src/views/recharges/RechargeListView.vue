@@ -16,12 +16,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="关键词" class="filter-item-grow">
-        <el-input
-          v-model="keyword"
-          clearable
-          placeholder="用户编号（API 按 userId 筛选）"
-          @keyup.enter="search"
-        />
+        <el-input v-model="keyword" clearable placeholder="用户编号" @keyup.enter="search" />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
         <el-select v-model="status" clearable placeholder="全部" @change="search">

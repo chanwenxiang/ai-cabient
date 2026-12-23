@@ -46,13 +46,15 @@ class OpsWarehouseScopePushdownTest {
     @Mock private InTransitService inTransitService;
     @Mock private WarehouseMonthlyCloseService monthlyCloseService;
     @Mock private MerchantScopeService merchantScopeService;
+    @Mock private WarehouseInboundApprovalService warehouseInboundApprovalService;
 
     private OpsWarehouseAdminService service;
 
     @BeforeEach
     void setUp() {
         service = new OpsWarehouseAdminService(permissionService, warehouseService,
-                replenishmentService, inTransitService, monthlyCloseService, merchantScopeService);
+                replenishmentService, inTransitService, monthlyCloseService, merchantScopeService,
+                warehouseInboundApprovalService);
     }
 
     private void scopedTo(String... warehouses) {

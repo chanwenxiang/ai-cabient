@@ -50,11 +50,12 @@ class JiangyiShelfWriterTest {
     @Mock private InventoryLotService inventoryLotService;
     @Mock private OpsReplenishmentAdminService replenishmentAdminService;
     @Mock private AdminAuditService adminAuditService;
+    @Mock private com.aicabinet.trade.mapper.InventoryAdjustmentMapper inventoryAdjustmentMapper;
 
     private JiangyiShelfWriter writer() {
         return new JiangyiShelfWriter(deviceMapper, mappingMapper, mappingReviewService,
                 devicePricingService, priceMapper, inventoryMapper, inventoryLotService,
-                replenishmentAdminService, adminAuditService);
+                replenishmentAdminService, adminAuditService, inventoryAdjustmentMapper);
     }
 
     private JiangyiDevice boundDevice() {
@@ -83,19 +84,25 @@ class JiangyiShelfWriterTest {
     }
 
     @Test
-    void shelveOne_writesMappingPriceAndStockOnEmptyNoLotCabinet() {
+    void shelveOne_writesMappingPriceAndSubmitsGainAdjustmentOnEmptyNoLotCabinet() {
         happyPreconditions();
         when(priceMapper.findByDeviceIdAndSkuId(DEVICE_ID, SKU_ID)).thenReturn(Optional.empty());
         when(inventoryLotService.deviceUsesLotLedger(DEVICE_ID)).thenReturn(false);
         when(inventoryMapper.findById(any())).thenReturn(Optional.empty());
+        when(replenishmentAdminService.upsertInventory(eq(9L), any()))
+                .thenReturn(new DeviceInventoryDto(DEVICE_ID, SKU_ID, 0, 4, 2, null, 0L,
+                        null, null, null, null, true, "IA-SHELF-1"));
 
         JiangyiShelfWriter.WriterOutcome outcome =
                 writer().shelveOne(9L, DEVICE_ID, SKU_ID, TEXT_NAME, 350, 4);
 
-        assertEquals(JiangyiShelfWriter.STATUS_SHELVED, outcome.status());
+        assertEquals(JiangyiShelfWriter.STATUS_PENDING_APPROVAL, outcome.status(),
+                "铺货转为盘盈待审批，不能报成已上架");
         assertEquals(29, outcome.classId());
         assertEquals(350, outcome.priceCents());
-        assertEquals(4, outcome.quantity());
+        assertEquals(null, outcome.quantity(), "铺货转为盘盈调整单待审批，未即时入库存");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                outcome.notes().stream().anyMatch(n -> n.contains("待审批") || n.contains("盘盈审批")));
 
         ArgumentCaptor<JiangyiClassMapping> row = ArgumentCaptor.forClass(JiangyiClassMapping.class);
         verify(mappingMapper).upsert(row.capture());
@@ -110,9 +117,10 @@ class JiangyiShelfWriterTest {
         assertEquals(Boolean.TRUE, price.getValue().enabled());
         assertNull(price.getValue().expectedVersion());
 
-        ArgumentCaptor<DeviceInventoryDto> stock = ArgumentCaptor.forClass(DeviceInventoryDto.class);
+        ArgumentCaptor<com.aicabinet.common.dto.UpsertDeviceInventoryRequest> stock =
+                ArgumentCaptor.forClass(com.aicabinet.common.dto.UpsertDeviceInventoryRequest.class);
         verify(replenishmentAdminService).upsertInventory(eq(9L), stock.capture());
-        assertEquals(4, stock.getValue().quantity());
+        assertEquals(4, stock.getValue().quantity().intValue());
         assertEquals(4, stock.getValue().capacity());
         assertEquals(2, stock.getValue().lowThreshold());
         assertEquals(0L, stock.getValue().inventoryVersion());
@@ -285,9 +293,10 @@ class JiangyiShelfWriterTest {
 
         writer().shelveOne(9L, DEVICE_ID, SKU_ID, TEXT_NAME, null, 2);
 
-        ArgumentCaptor<DeviceInventoryDto> stock = ArgumentCaptor.forClass(DeviceInventoryDto.class);
+        ArgumentCaptor<com.aicabinet.common.dto.UpsertDeviceInventoryRequest> stock =
+                ArgumentCaptor.forClass(com.aicabinet.common.dto.UpsertDeviceInventoryRequest.class);
         verify(replenishmentAdminService).upsertInventory(anyLong(), stock.capture());
-        assertEquals(2, stock.getValue().quantity());
+        assertEquals(2, stock.getValue().quantity().intValue());
         assertEquals(8, stock.getValue().capacity());
         assertEquals(3, stock.getValue().lowThreshold());
         assertEquals(5L, stock.getValue().inventoryVersion());
@@ -301,5 +310,26 @@ class JiangyiShelfWriterTest {
 
         verifyNoInteractions(devicePricingService, replenishmentAdminService, inventoryMapper,
                 inventoryLotService, priceMapper);
+    }
+
+    @Test
+    void shelveOne_existingPendingGain_doesNotResubmitAndReportsPendingWithDocNo() {
+        happyPreconditions();
+        when(inventoryLotService.deviceUsesLotLedger(DEVICE_ID)).thenReturn(false);
+        when(inventoryMapper.findById(any())).thenReturn(Optional.empty());
+        com.aicabinet.trade.domain.InventoryAdjustment pending =
+                new com.aicabinet.trade.domain.InventoryAdjustment();
+        pending.setDocNo("IA-EXIST-1");
+        when(inventoryAdjustmentMapper.findPendingByDeviceIdAndSkuId(DEVICE_ID, SKU_ID))
+                .thenReturn(Optional.of(pending));
+
+        JiangyiShelfWriter.WriterOutcome outcome =
+                writer().shelveOne(9L, DEVICE_ID, SKU_ID, TEXT_NAME, null, 4);
+
+        assertEquals(JiangyiShelfWriter.STATUS_PENDING_APPROVAL, outcome.status());
+        assertNull(outcome.quantity());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                outcome.notes().stream().anyMatch(n -> n.contains("IA-EXIST-1") && n.contains("待审批")));
+        verify(replenishmentAdminService, never()).upsertInventory(anyLong(), any());
     }
 }

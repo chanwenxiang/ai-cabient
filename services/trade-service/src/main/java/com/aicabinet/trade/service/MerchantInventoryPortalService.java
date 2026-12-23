@@ -14,6 +14,7 @@ import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskLineMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
+import com.aicabinet.trade.support.ApiMessages;
 import com.aicabinet.trade.support.DeviceLocationSupport;
 import com.aicabinet.trade.support.MerchantPortalGuard;
 import com.aicabinet.trade.support.SkuDisplayNames;
@@ -24,6 +25,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -42,6 +46,7 @@ import java.util.stream.Collectors;
 public class MerchantInventoryPortalService {
 
     private static final String MERCHANT_INVENTORY_VIEW = "merchant:inventory:view";
+    private static final String MERCHANT_REPLENISHMENT_VIEW = "merchant:replenishment:view";
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
     private static final String STATUS_PENDING = "PENDING";
 
@@ -483,6 +488,75 @@ public class MerchantInventoryPortalService {
                     items));
         }
         out.sort(java.util.Comparator.comparing(MerchantPrepGroupDto::deviceId));
+        return out;
+    }
+
+    /**
+     * C-01 临时补货「分仓可领库存」预检：柜机所属分仓 × 柜内台账(device_sku_inventory) SKU 的
+     * FEFO 可分配数量。注：台账行含已下架残留（CB-080 下架不删行），调用方/前端按在架商品匹配使用。
+     * <p>
+     * 口径与出库分配（{@code WarehouseService#allocateFefoLots}）一致：未过期批次的
+     * {@code quantity} 减去已分配给 DRAFT/PICKED 未取消出库行的数量；已过期批次会被 FEFO 跳过，
+     * 不计入可领。只读预检，不替代提交时后端出库分配的权威校验（并发扣减仍以提交结果为准）。
+     */
+    @Transactional(readOnly = true)
+    public List<MerchantWarehouseStockDto> replenishmentWarehouseStock(Long userId, String deviceId) {
+        permissionService.requirePermission(userId, MERCHANT_REPLENISHMENT_VIEW);
+        merchantPortalGuard.requireAccess(userId);
+        if (deviceId == null || deviceId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备 ID 不能为空");
+        }
+        String dev = deviceId.trim();
+        merchantFeaturePackService.requireDevicePack(userId, dev, MerchantFeaturePacks.FIELD);
+        DeviceInfo device = deviceRepository.findById(dev)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.DEVICE_NOT_FOUND));
+        String rawHome = device.getHomeWarehouseId();
+        if (rawHome == null || rawHome.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    ApiMessages.REPLENISHMENT_HOME_WAREHOUSE_REQUIRED);
+        }
+        String warehouseId = rawHome.trim();
+        List<String> skuIds = inventoryRepository.findByIdDeviceId(dev).stream()
+                .map(DeviceSkuInventory::getSkuId)
+                .filter(Objects::nonNull)
+                .filter(s -> !s.isBlank())
+                .distinct()
+                .sorted()
+                .toList();
+        if (skuIds.isEmpty()) {
+            return List.of();
+        }
+        // 与 FEFO 同一预留口径（DRAFT/PICKED 未取消）一次聚合全仓，避免逐 SKU/批次 N+1
+        Map<String, Integer> allocatedBySkuBatch = new HashMap<>();
+        for (Object[] row : outboundLineRepository.allocatedBySkuBatch(warehouseId)) {
+            String skuId = row[0] == null ? null : String.valueOf(row[0]);
+            String batchNo = row[1] == null ? null : String.valueOf(row[1]);
+            int qty = row[2] instanceof Number n ? n.intValue() : 0;
+            if (skuId != null) {
+                allocatedBySkuBatch.merge(skuId + '\u0000' + batchNo, qty, Integer::sum);
+            }
+        }
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        Map<String, Integer> availableBySku = new HashMap<>();
+        List<com.aicabinet.trade.domain.WarehouseInventory> lots = warehouseInventoryRepository.selectList(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers
+                        .<com.aicabinet.trade.domain.WarehouseInventory>lambdaQuery()
+                        .eq(com.aicabinet.trade.domain.WarehouseInventory::getWarehouseId, warehouseId)
+                        .in(com.aicabinet.trade.domain.WarehouseInventory::getSkuId, skuIds)
+                        .gt(com.aicabinet.trade.domain.WarehouseInventory::getQuantity, 0));
+        for (com.aicabinet.trade.domain.WarehouseInventory lot : lots) {
+            if (lot.getExpiryDate() != null && lot.getExpiryDate().isBefore(today)) {
+                continue;
+            }
+            int allocated = allocatedBySkuBatch.getOrDefault(
+                    lot.getSkuId() + '\u0000' + lot.getBatchNo(), 0);
+            availableBySku.merge(lot.getSkuId(), Math.max(0, lot.getQuantity() - allocated), Integer::sum);
+        }
+        List<MerchantWarehouseStockDto> out = new ArrayList<>(skuIds.size());
+        for (String skuId : skuIds) {
+            out.add(new MerchantWarehouseStockDto(
+                    warehouseId, skuId, availableBySku.getOrDefault(skuId, 0)));
+        }
         return out;
     }
 

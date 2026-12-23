@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   matchTodoKpiCategory,
+  merchantSafeTodoText,
   mergeTodoItems,
   summarizeTodoItems,
   todoBadgeCount
@@ -125,13 +126,13 @@ describe('mergeTodoItems · 临期行与 workbench EXPIRY 汇总的互斥', () =
     expect(items[0].title).toBe('T:临期汇总');
   });
 
-  it('临期行标题带 SKU 与数量，明细按 柜机 · 批次 · 原因 · 待运营安排下架 拼接（缺项自动省略）', () => {
+  it('临期行标题带 SKU 与数量，明细按 柜机 · 批次 · 原因 · 待平台安排下架 拼接（缺项自动省略）', () => {
     const items = mergeTodoItems({
       expiryRows: [expiry({ skuId: 'SKU-9', quantity: 3, reason: '', batchNo: 'B7' })]
     });
     expect(items[0].title).toContain('SKU-9');
     expect(items[0].title).toContain('3');
-    expect(items[0].detail).toBe('D1 · B7 · 待运营安排下架');
+    expect(items[0].detail).toBe('D1 · B7 · 待平台安排下架');
   });
 
   it('临期行原因码中文化：NEAR_EXPIRY→临期 / EXPIRED→过期 / 表外值原样（不吞成未知）', () => {
@@ -474,5 +475,55 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
   it('RESTOCK_TASK_TIMEOUT 归库存/补货卡（此前未归卡 ⇒ 60 vs 58）', () => {
     expect(matchTodoKpiCategory('RESTOCK_TASK_TIMEOUT', 'stock')).toBe(true);
     expect(todoBadgeCount(rows(['RESTOCK_TASK_TIMEOUT']))).toBe(1);
+  });
+});
+
+describe('merchantSafeTodoText · 商户端待办术语脱敏', () => {
+  it('自动同步失败标题与详情不得暴露厂商名、floorNum、接口名、HTTP 状态与内部商品 ID', () => {
+    const slot = '\u8d27\u9053';
+    const title = merchantSafeTodoText(`将邑${slot}自动同步失败`);
+    const detail = merchantSafeTodoText(
+      `补货后自动同步将邑${slot}未成功（floorNum=1 全量覆盖语义），厂商侧在售面可能与我方台账不一致，` +
+        '请到运营台手动面板重新提交最终库存。原因: restockSubmit fail status=503 msg=商品不存在: 6928804014570'
+    );
+    expect(title).toBe('商品上架同步失败');
+    expect(detail).toBe(
+      '补货后商品上架同步未完成，柜机展示可能与系统记录不一致，请联系平台核实处理。'
+    );
+    for (const jargon of [
+      '将邑',
+      'floorNum',
+      'restockSubmit',
+      'status=',
+      '503',
+      '6928804014570',
+      '运营台',
+      '厂商侧',
+      '我方台账'
+    ]) {
+      expect(title + detail).not.toContain(jargon);
+    }
+  });
+
+  it('离线/心跳/故障码术语转为用户可理解表述', () => {
+    expect(merchantSafeTodoText('故障码：离线超时')).toBe('设备离线超时');
+    expect(merchantSafeTodoText('连续 2 分钟未收到 WS 心跳')).toBe('连续 2 分钟未连接上柜机');
+  });
+
+  it('多柜同步失败旧字典文案也脱敏（含 typeLabel 兜底：字典缓存未刷新时仍不露厂商名）', () => {
+    expect(merchantSafeTodoText('将邑多柜同步上架失败')).toBe('多柜商品上架失败');
+    alertTypeLabelMock.mockReturnValueOnce('将邑货道自动同步失败');
+    const items = mergeTodoItems({
+      exceptions: [
+        exception({ exceptionType: 'JIANGYI_AUTO_RESTOCK_SYNC_FAIL', title: '待办标题' })
+      ]
+    });
+    expect(items[0].typeLabel).toBe('商品上架同步失败');
+    expect(items[0].typeLabel).not.toContain('将邑');
+  });
+
+  it('普通中文文案不被误改', () => {
+    expect(merchantSafeTodoText('门未关好')).toBe('门未关好');
+    expect(merchantSafeTodoText('')).toBe('');
   });
 });

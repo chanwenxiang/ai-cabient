@@ -25,6 +25,9 @@ public class InventoryMovement {
 
     private int deltaQty;
 
+    /** 成本金额（分）：盘盈入库 = 调整单单位成本快照 × 数量（S-07）；其余流水 NULL。 */
+    private Integer costCents;
+
     private String refType;
 
     private String refId;

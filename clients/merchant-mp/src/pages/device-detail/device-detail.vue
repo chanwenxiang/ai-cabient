@@ -235,9 +235,9 @@
 
         <!-- 将邑商品采集入口（第七章新流程）：仅将邑绑定柜机显示；旧采集模式/学习进度已退场 -->
         <view v-if="jiangyiBound" class="card" v-show="activeTab === 'goods'">
-          <text class="section">将邑商品采集</text>
+          <text class="section">商品采集</text>
           <text class="meta capture-tip">
-            新商品采集走手机拍照：在本小程序「商品采集」页按条码拍摄提交，由将邑审图（已有识别资料的商品免采集）；审核通过后由运营在后台同步上架，柜内采集为可选增强。
+            新商品采集走手机拍照：在本小程序「商品采集」页按条码拍摄提交，由平台审核图片（已有识别资料的商品免采集）；审核通过后由平台同步上架，柜内采集为可选增强。
           </text>
           <app-button v-if="canEditDevice" label="商品采集（手机拍照）" @click="goJiangyiCapture" />
         </view>
@@ -273,10 +273,18 @@
                   <text v-else-if="stockLevelOf(s) === 'LOW'" class="goods-badge goods-badge-low"
                     >低库存</text
                   >
+                  <text v-if="s.pendingApproval" class="goods-badge goods-badge-low"
+                    >盘盈待审批</text
+                  >
                 </view>
                 <text class="meta"
                   >库存 {{ s.quantity }}/{{ s.capacity || '未设上限'
                   }}{{ s.unit ? ` ${s.unit}` : '' }}</text
+                >
+                <text v-if="s.pendingApproval" class="meta" data-testid="goods-pending-approval"
+                  >盘盈待平台审批{{
+                    s.pendingApprovalDocNo ? ` · ${s.pendingApprovalDocNo}` : ''
+                  }}，通过后入可售库存</text
                 >
               </view>
             </view>
@@ -463,6 +471,9 @@ type LedgerGood = {
   lowThreshold?: number;
   imageUrl?: string | null;
   unit?: string | null;
+  /** E-02：该 SKU 有待审批盘盈调整单（服务端下发，审批通过后消失） */
+  pendingApproval?: boolean | null;
+  pendingApprovalDocNo?: string | null;
 };
 const ledgerGoods = ref<LedgerGood[]>([]);
 /**
@@ -641,7 +652,7 @@ async function loadDeviceExtras(seq: number) {
         bound: false,
         gatherLocked: false
       } as import('@aicabinet/shared-types').OpenApiMerchantGatherStatusDto,
-      '将邑绑定状态'
+      '识别状态'
     ),
     // CB-050：详情 device（AdminDeviceDto）带场景/分配时间/最近上下线/信号强度
     softFallback(

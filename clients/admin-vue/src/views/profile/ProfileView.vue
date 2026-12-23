@@ -99,7 +99,7 @@
             v-model="confirmPassword"
             type="password"
             show-password
-            placeholder="当前登录密码（§04#13 二次确认）"
+            placeholder="当前登录密码（二次确认）"
             class="code-input step-up-input"
             @keyup.enter="confirm"
           />
@@ -334,7 +334,7 @@ async function confirm() {
   const code = confirmCode.value.trim();
   const password = confirmPassword.value;
   if (!password) {
-    ElMessage.error('请输入当前登录密码（§04#13 二次确认）');
+    ElMessage.error('请输入当前登录密码（二次确认）');
     return;
   }
   if (!code) {

@@ -46,11 +46,18 @@
 
   <el-dialog
     :model-value="binInboundDialog"
-    title="入库到货位"
+    title="入库到货位（需审批）"
     class="dialog-wide"
     destroy-on-close
     @update:model-value="emit('update:binInboundDialog', $event)"
   >
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      title="提交后需经审批通过才真正增加货位/仓库库存，审批前库存不变。"
+      style="margin-bottom: 12px"
+    />
     <el-form label-width="auto">
       <el-form-item label="仓库" required>
         <el-select
@@ -108,7 +115,7 @@
     <template #footer>
       <el-button @click="emit('update:binInboundDialog', false)">取消</el-button>
       <el-button type="primary" :loading="saving" @click="emit('saveBinInbound')"
-        >确认入库</el-button
+        >提交审批</el-button
       >
     </template>
   </el-dialog>

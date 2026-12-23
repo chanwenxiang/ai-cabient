@@ -245,7 +245,7 @@ class JiangyiMultiShelfServiceTest {
         assertEquals("H-B", result.devices().get(1).historyNo());
         verify(opsExceptionService).report(
                 eq(JiangyiMultiShelfService.OPS_EXCEPTION_TYPE), eq("MEDIUM"), any(),
-                eq("将邑多柜同步上架失败"), contains("设备标识非法"));
+                eq("多柜商品上架失败"), contains("设备标识非法"));
     }
 
     @Test
@@ -380,6 +380,11 @@ class JiangyiMultiShelfServiceTest {
         row.setCreatedAtMs(System.currentTimeMillis()
                 - JiangyiMultiShelfService.RUNNING_STALE_MILLIS - 1000);
         when(jobMapper.selectById("JOB-STALE")).thenReturn(row);
+        when(jobMapper.interruptIfStale(
+                org.mockito.ArgumentMatchers.eq("JOB-STALE"),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(1);
         JiangyiMultiShelfService svc = new JiangyiMultiShelfService(restockService, inventoryMapper,
                 jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper, merchantScopeService,
                 auditService, opsExceptionService, Runnable::run, null,
@@ -390,7 +395,42 @@ class JiangyiMultiShelfServiceTest {
         assertEquals(JiangyiMultiShelfService.JOB_COMPLETED, job.status());
         assertEquals(JiangyiMultiShelfService.STATUS_FAILED, job.devices().get(0).status());
         assertTrue(job.devices().get(0).message().contains("核实"));
-        verify(jobMapper).updateSnapshot(row);
+        verify(jobMapper).interruptIfStale(
+                org.mockito.ArgumentMatchers.eq("JOB-STALE"),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any());
+    }
+
+    /** N-2：RUNNING 任务以 updated_at（最近推进）判 stale，刚推进过的长任务不得被误中断。 */
+    @Test
+    void getShelfJob_recentlyUpdatedRunningRowIsNotInterrupted() {
+        com.aicabinet.trade.domain.JiangyiMultiShelfJob row =
+                new com.aicabinet.trade.domain.JiangyiMultiShelfJob();
+        row.setJobId("JOB-ACTIVE");
+        row.setOperatorId(8L);
+        row.setSkuId(SKU);
+        row.setSkuName("矿富泉泡茶水 1.5L");
+        row.setFloorNum(1);
+        row.setRequestedDevices(1);
+        row.setStatus(JiangyiMultiShelfService.JOB_RUNNING);
+        row.setDevicesJson("[{\"deviceId\":\"D-A\",\"deviceName\":\"一号柜\",\"status\":\"PENDING\","
+                + "\"historyNo\":null,\"progress\":null,\"message\":\"等待提交\"}]");
+        row.setCreatedAtMs(System.currentTimeMillis()
+                - JiangyiMultiShelfService.RUNNING_STALE_MILLIS - 1000);
+        row.setUpdatedAt(java.time.Instant.now());
+        when(jobMapper.selectById("JOB-ACTIVE")).thenReturn(row);
+        JiangyiMultiShelfService svc = new JiangyiMultiShelfService(restockService, inventoryMapper,
+                jiangyiDeviceMapper, deviceInfoMapper, skuCatalogMapper, merchantScopeService,
+                auditService, opsExceptionService, Runnable::run, null,
+                JiangyiMultiShelfService.DEVICE_CALL_TIMEOUT_MS, jobMapper);
+
+        JiangyiMultiShelfService.BatchShelfJob job = svc.getShelfJob(8L, SKU, "JOB-ACTIVE");
+
+        assertEquals(JiangyiMultiShelfService.JOB_RUNNING, job.status());
+        verify(jobMapper, org.mockito.Mockito.never()).interruptIfStale(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
     /** B-2：单柜厂商接口 hang 只让该柜超时失败，后续柜继续成功（不阻塞整批）。 */

@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.CreateFromExpiryRequest;
+import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.PullOffTask;
 import com.aicabinet.trade.domain.ReplenishmentRoute;
 import com.aicabinet.trade.domain.ReplenishmentTask;
@@ -19,11 +20,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,6 +53,8 @@ class ReplenishmentServiceOutboundTest {
     private NotificationService notificationService;
     @Mock
     private DistributedLockService distributedLockService;
+    @Mock
+    private DeviceInfoMapper deviceRepository;
 
     private ReplenishmentService replenishmentService;
 
@@ -61,10 +67,16 @@ class ReplenishmentServiceOutboundTest {
                 .thenAnswer(inv -> pullOffTaskRepository.findById(inv.getArgument(0)));
         replenishmentService = new ReplenishmentService(
                 null, routeRepository, taskRepository, taskLineRepository, null, null, null, pullOffTaskRepository,
-                new ObjectMapper(), warehouseService, null, deviceSlotService, inTransitService,
+                new ObjectMapper(), warehouseService, deviceRepository, deviceSlotService, inTransitService,
                 sessionService, notificationService, distributedLockService, null, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "self", replenishmentService);
         lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
+        lenient().when(deviceRepository.findById(anyString())).thenAnswer(inv -> {
+            DeviceInfo d = new DeviceInfo();
+            d.setDeviceId(inv.getArgument(0));
+            d.setHomeWarehouseId("WH-TEST");
+            return java.util.Optional.of(d);
+        });
     }
 
     @Test
@@ -306,12 +318,23 @@ class ReplenishmentServiceOutboundTest {
             r.setRouteId(900L);
             return r;
         });
+        ReplenishmentTask[] savedTask = new ReplenishmentTask[1];
         when(taskRepository.save(any(ReplenishmentTask.class))).thenAnswer(inv -> {
             ReplenishmentTask t = inv.getArgument(0);
             t.setTaskId(901L);
+            savedTask[0] = t;
             return t;
         });
-        when(taskRepository.findByRouteId(900L)).thenReturn(List.of());
+        when(taskRepository.findByOutboundId(990L))
+                .thenAnswer(inv -> savedTask[0] == null ? List.of() : List.of(savedTask[0]));
+        when(taskLineRepository.findByTaskIdAndAppliedFalse(901L)).thenReturn(List.of());
+        when(warehouseService.tryCreateOutboundFromLines(eq(900L), eq("CAB-001"), any(),
+                eq(Map.of("SKU-DEMO-001", 5)), isNull(), anyString())).thenReturn(990L);
+        WarehouseOutboundLine expOl = new WarehouseOutboundLine();
+        expOl.setSkuId("SKU-DEMO-001");
+        expOl.setBatchNo("B-EXP");
+        expOl.setQuantity(5);
+        when(warehouseService.outboundLinesForDevice(990L, "CAB-001")).thenReturn(List.of(expOl));
 
         replenishmentService.createTaskFromPullOff(
                 100000001L, 77L, new CreateFromExpiryRequest("RESTOCK", null));
@@ -389,12 +412,23 @@ class ReplenishmentServiceOutboundTest {
             r.setRouteId(901L);
             return r;
         });
+        ReplenishmentTask[] savedTask = new ReplenishmentTask[1];
         when(taskRepository.save(any(ReplenishmentTask.class))).thenAnswer(inv -> {
             ReplenishmentTask t = inv.getArgument(0);
             t.setTaskId(902L);
+            savedTask[0] = t;
             return t;
         });
-        when(taskRepository.findByRouteId(901L)).thenReturn(List.of());
+        when(taskRepository.findByOutboundId(991L))
+                .thenAnswer(inv -> savedTask[0] == null ? List.of() : List.of(savedTask[0]));
+        when(taskLineRepository.findByTaskIdAndAppliedFalse(902L)).thenReturn(List.of());
+        when(warehouseService.tryCreateOutboundFromLines(eq(901L), eq("CAB-DOOR"), any(),
+                eq(Map.of("SKU-DEMO-001", 4)), isNull(), anyString())).thenReturn(991L);
+        WarehouseOutboundLine doorOl = new WarehouseOutboundLine();
+        doorOl.setSkuId("SKU-DEMO-001");
+        doorOl.setBatchNo("B-DOOR");
+        doorOl.setQuantity(4);
+        when(warehouseService.outboundLinesForDevice(991L, "CAB-DOOR")).thenReturn(List.of(doorOl));
 
         replenishmentService.createTaskFromPullOff(
                 100000001L, 81L, new CreateFromExpiryRequest("RESTOCK", null));
@@ -410,6 +444,51 @@ class ReplenishmentServiceOutboundTest {
         verify(deviceSlotService, never()).totalHeadroomForSku(anyString(), anyString());
         verify(deviceSlotService, never()).allocateRestockQuantity(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
         assertEquals("RESOLVED", pull.getStatus());
+    }
+
+    @Test
+    void createTaskFromPullOff_restock_rejectsWhenWarehouseHasNoStock() {
+        PullOffTask pull = openPull(82L, "CAB-DOOR", "SKU-DEMO-001", 4, "B-DOOR");
+        when(pullOffTaskRepository.findById(82L)).thenReturn(java.util.Optional.of(pull));
+        when(deviceSlotService.isDoorCabinet("CAB-DOOR")).thenReturn(true);
+        when(routeRepository.save(any(ReplenishmentRoute.class))).thenAnswer(inv -> {
+            ReplenishmentRoute r = inv.getArgument(0);
+            r.setRouteId(902L);
+            return r;
+        });
+        when(taskRepository.save(any(ReplenishmentTask.class))).thenAnswer(inv -> {
+            ReplenishmentTask t = inv.getArgument(0);
+            t.setTaskId(903L);
+            return t;
+        });
+        when(warehouseService.tryCreateOutboundFromLines(eq(902L), eq("CAB-DOOR"), any(),
+                eq(Map.of("SKU-DEMO-001", 4)), isNull(), anyString())).thenReturn(null);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.createTaskFromPullOff(
+                        100000001L, 82L, new CreateFromExpiryRequest("RESTOCK", null)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("OPEN", pull.getStatus());
+        verify(taskLineRepository, never()).save(any());
+    }
+
+    @Test
+    void createTaskFromPullOff_restock_rejectsWithoutHomeWarehouse() {
+        PullOffTask pull = openPull(83L, "CAB-NOHOME", "SKU-DEMO-001", 2, "B-NOHOME");
+        when(pullOffTaskRepository.findById(83L)).thenReturn(java.util.Optional.of(pull));
+        when(deviceSlotService.isDoorCabinet("CAB-NOHOME")).thenReturn(true);
+        DeviceInfo noHome = new DeviceInfo();
+        noHome.setDeviceId("CAB-NOHOME");
+        when(deviceRepository.findById("CAB-NOHOME")).thenReturn(java.util.Optional.of(noHome));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.createTaskFromPullOff(
+                        100000001L, 83L, new CreateFromExpiryRequest("RESTOCK", null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason() != null && ex.getReason().contains("分仓"), ex.getReason());
+        verify(routeRepository, never()).save(any());
     }
 
     private static PullOffTask openPull(long id, String deviceId, String skuId, int qty, String batchNo) {

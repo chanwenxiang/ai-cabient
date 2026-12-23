@@ -45,9 +45,9 @@ function goCreateProduct() {
 
 /**
  * 将邑商品库挂接弹窗（CB-023 二期，范围 B）：
- * 我方 SKU ↔ 将邑商品（商品维度关联，识别 classId 映射之外的另一半）。
- * 能力：搜索将邑商品库挂接 / 我方商品新增到将邑 / 学习后按条码回填 textName / 解挂。
- * jiangyi_product_id 全局唯一（一个将邑商品至多挂一个我方 SKU）；barCode 不一致仅提示不阻断
+ * 平台商品 ↔ 将邑商品（商品维度关联，识别 classId 映射之外的另一半）。
+ * 能力：搜索将邑商品库挂接 / 平台商品新增到将邑 / 学习后按条码回填 textName / 解挂。
+ * jiangyi_product_id 全局唯一（一个将邑商品至多挂一个平台商品）；barCode 不一致仅提示不阻断
  * （69 码是罐身固有属性，同款不同包装版本条码可不同）。
  */
 
@@ -133,7 +133,7 @@ const pendingLoading = ref(false);
 const pendingError = ref('');
 const deletingVendor = ref<number | null>(null);
 
-// 挂接前并排核对（我方 SKU vs 将邑商品）；无条码一致时不勾选不允许提交
+// 挂接前并排核对（平台商品 vs 将邑商品）；无条码一致时不勾选不允许提交
 const confirmItem = ref<StdSkuView | null>(null);
 const confirmVisible = ref(false);
 const confirmedSame = ref(false);
@@ -274,9 +274,9 @@ function open(row: {
   pendingName.value = '';
   // 换 SKU 必须整表重置：分类/识别形态沿用上一个商品会写错将邑档案
   createForm.value = emptyCreateForm();
-  // 建档表单尽量按我方 SKU 预填，运营只核改不重输（条码/名称另从 skuBarcode/skuName 提交）。
+  // 建档表单尽量按平台商品预填，运营只核改不重输（条码/名称另从 skuBarcode/skuName 提交）。
   // 规格/品牌留空时后端分别兜底「标准」「通用」；售价必填且 >0，取我方现价。
-  // 主图默认取我方商品主图并随请求提交：§7.6 虽标可选，但将邑标准库没有该条码时厂商会拒绝
+  // 主图默认取平台商品主图并随请求提交：§7.6 虽标可选，但将邑标准库没有该条码时厂商会拒绝
   // 建档并报「请先上传或选择商品主图」；弹窗内可上传更换或清空。
   createForm.value.specs = row.spec || '';
   createForm.value.brandName = (row.brand || '').trim();
@@ -342,7 +342,7 @@ async function search() {
   try {
     const query = new URLSearchParams();
     const name = searchKeyword.value.trim();
-    // 名称优先：将邑 name+barCode 是 AND，叠加我方条码会把「库里有、条码不同」的商品全部滤掉
+    // 名称优先：将邑 name+barCode 是 AND，叠加平台条码会把「库里有、条码不同」的商品全部滤掉
     if (name) {
       query.set('name', name);
     } else if (skuBarcode.value.trim()) {
@@ -477,7 +477,7 @@ async function createInJiangyi() {
   }
   try {
     await ElMessageBox.confirm(
-      '将在将邑商品库新建该商品（名称/条码取自我方 SKU），成功后自动挂接。确认？',
+      '将在将邑商品库新建该商品（名称/条码取自平台商品），成功后自动挂接。确认？',
       '新增到将邑确认',
       { type: 'warning', confirmButtonText: '新增', cancelButtonText: '取消' }
     );
@@ -655,10 +655,10 @@ defineExpose({ open });
             <div class="jy-link-card-title">
               <span class="jy-link-mono">编号 {{ item.productId }}</span>
               <el-tag v-if="item.linkedSkuId" size="small" type="warning">
-                我方 {{ item.linkedSkuId }}
+                平台商品 {{ item.linkedSkuId }}
                 {{ item.linkedSyncStatus === 'CREATED' ? '新建' : '挂接' }}
               </el-tag>
-              <el-tag v-else size="small" type="info">非我方条目</el-tag>
+              <el-tag v-else size="small" type="info">未挂接条目</el-tag>
             </div>
             <div class="jy-link-card-line">{{ item.name || '—' }}</div>
             <div class="jy-link-card-sub">
@@ -715,15 +715,15 @@ defineExpose({ open });
           class="jy-link-alert"
           :title="
             skuBarcode.trim()
-              ? `将邑库中没有与我方条码 ${skuBarcode} 完全一致的商品，请按图片/名称/规格核对后再挂接`
-              : '我方 SKU 未登记条码，无法按条码校验，请按图片/名称/规格核对后再挂接'
+              ? `将邑库中没有与平台条码 ${skuBarcode} 完全一致的商品，请按图片/名称/规格核对后再挂接`
+              : '平台商品未登记条码，无法按条码校验，请按图片/名称/规格核对后再挂接'
           "
         />
         <div v-if="searchResults.length === 0" class="jy-link-empty">
           {{
             searchAttempted
               ? '没有匹配的将邑商品（可换关键词或显示全部）'
-              : '输入名称搜索；名称留空时按我方条码搜索'
+              : '输入名称搜索；名称留空时按平台条码搜索'
           }}
         </div>
         <div
@@ -784,10 +784,10 @@ defineExpose({ open });
         <div class="jy-link-label">将邑库里搜不到？新建档并挂接</div>
         <div class="jy-link-hint">
           与上方「搜索将邑商品库挂接」是两条路径：上面是挂接厂商已有商品，这里是先在将邑建档（§7.6）、再自动挂接。
-          条码、名称、规格、品牌、价格已按我方商品预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
-          商品主图已预填我方商品主图，可上传更换或清空：将邑标准库已有该条码时可留空自动带出，
-          将邑没有的商品必须提供主图，否则将邑会报「请先上传或选择商品主图」。注意：只到「将邑商品」页建档不会建立我方
-          SKU 挂接，需回到本弹窗完成挂接。
+          条码、名称、规格、品牌、价格已按平台商品预填，核对后可改；「分类」「识别形态」是将邑必填项，需手工选择。
+          商品主图已预填平台商品主图，可上传更换或清空：将邑标准库已有该条码时可留空自动带出，
+          将邑没有的商品必须提供主图，否则将邑会报「请先上传或选择商品主图」。注意：只到「将邑商品」页建档不会建立平台商品挂接，
+          需回到本弹窗完成挂接。
         </div>
         <el-form label-width="auto">
           <el-row :gutter="16">
@@ -795,7 +795,7 @@ defineExpose({ open });
               <el-form-item label="规格">
                 <el-input
                   v-model="createForm.specs"
-                  placeholder="留空将按「标准」提交（已按我方商品预填）"
+                  placeholder="留空将按「标准」提交（已按平台商品预填）"
                 />
               </el-form-item>
             </el-col>
@@ -803,7 +803,7 @@ defineExpose({ open });
               <el-form-item label="品牌">
                 <el-input
                   v-model="createForm.brandName"
-                  placeholder="留空将按「通用」提交（已按我方商品预填）"
+                  placeholder="留空将按「通用」提交（已按平台商品预填）"
                 />
               </el-form-item>
             </el-col>
@@ -867,7 +867,7 @@ defineExpose({ open });
                 <div class="jy-link-img-row">
                   <el-input
                     v-model="createForm.mainImg"
-                    placeholder="默认取我方商品主图；将邑没有的新品必填，可上传或填写公网图片地址"
+                    placeholder="默认取平台商品主图；将邑没有的新品必填，可上传或填写公网图片地址"
                     clearable
                   />
                   <el-upload
@@ -887,7 +887,7 @@ defineExpose({ open });
                   />
                 </div>
                 <div class="jy-link-hint">
-                  仅用于将邑建档，不改我方商品主图。将邑标准库已有该条码时可留空自动带出；将邑没有的商品必须提供主图，否则将邑会拒绝建档
+                  仅用于将邑建档，不改平台商品主图。将邑标准库已有该条码时可留空自动带出；将邑没有的商品必须提供主图，否则将邑会拒绝建档
                 </div>
               </el-form-item>
             </el-col>
@@ -903,7 +903,7 @@ defineExpose({ open });
   <el-dialog v-model="confirmVisible" title="核对并挂接" width="720px" append-to-body>
     <div v-if="confirmItem" class="jy-compare">
       <div class="jy-compare-col">
-        <div class="jy-compare-title">我方 SKU</div>
+        <div class="jy-compare-title">平台商品</div>
         <div class="jy-compare-img-box">
           <el-image v-if="skuImageUrl" :src="skuImageUrl" fit="cover" class="jy-compare-img">
             <template #error><span class="jy-link-thumb-empty-text">无图</span></template>
@@ -961,7 +961,7 @@ defineExpose({ open });
       :closable="false"
       show-icon
       class="jy-link-alert"
-      :title="`名称与我方完全一致，但规格比不动（将邑侧填的是「${confirmItem?.specs || '空'}」，我方「${skuSpec || '空'}」）——同名不等于同款，请核对实物包装上的毫升数`"
+      :title="`名称与平台商品完全一致，但规格比不动（将邑侧填的是「${confirmItem?.specs || '空'}」，平台「${skuSpec || '空'}」）——同名不等于同款，请核对实物包装上的毫升数`"
     />
     <ul v-if="confirmItem && confirmItem.mismatchReasons.length" class="jy-compare-reasons">
       <li v-for="reason in confirmItem.mismatchReasons" :key="reason">{{ reason }}</li>

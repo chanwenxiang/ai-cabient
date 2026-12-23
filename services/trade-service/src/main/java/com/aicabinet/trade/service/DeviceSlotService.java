@@ -48,6 +48,8 @@ public class DeviceSlotService {
     private final JiangyiDeviceDirectory jiangyiDeviceDirectory;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final DeviceSlotService self;
+    /** E-02：设备详情库存行回填待审批盘盈单号（商户端刷新/重进仍能看到待审批进度）。 */
+    private final InventoryAdjustmentMapper inventoryAdjustmentMapper;
 
     public DeviceSlotService(DeviceSlotMapper slotRepository,
                              DeviceSkuLotMapper lotRepository,
@@ -66,7 +68,8 @@ public class DeviceSlotService {
                              CabinetOrderLineMapper orderLineRepository,
                              DeviceOpsEventMapper opsEventRepository,
                              JiangyiDeviceDirectory jiangyiDeviceDirectory,
-                             @Lazy DeviceSlotService self) {
+                             @Lazy DeviceSlotService self,
+                             InventoryAdjustmentMapper inventoryAdjustmentMapper) {
         this.slotRepository = slotRepository;
         this.lotRepository = lotRepository;
         this.deviceRepository = deviceRepository;
@@ -85,6 +88,7 @@ public class DeviceSlotService {
         this.opsEventRepository = opsEventRepository;
         this.jiangyiDeviceDirectory = jiangyiDeviceDirectory;
         this.self = self;
+        this.inventoryAdjustmentMapper = inventoryAdjustmentMapper;
     }
 
     @Transactional(readOnly = true)
@@ -131,11 +135,21 @@ public class DeviceSlotService {
                 .filter(SkuOnShelf::isOnShelf)
                 .map(SkuCatalog::getSkuId)
                 .collect(Collectors.toSet());
+        // E-02：待审批盘盈单按 SKU 挂到库存行上，商户端设备库存/盘点页刷新后仍能展示单号与待审批状态
+        Map<String, String> pendingDocBySku = new HashMap<>();
+        if (inventoryAdjustmentMapper != null) {
+            for (InventoryAdjustment pending : inventoryAdjustmentMapper.findPendingByDeviceId(deviceId)) {
+                if (pending != null && pending.getSkuId() != null && pending.getDocNo() != null) {
+                    // requestGains 已按「设备+SKU 仅一张 PENDING」去重，正常同 SKU 只有一张；多张时展示最早一张
+                    pendingDocBySku.putIfAbsent(pending.getSkuId().trim(), pending.getDocNo());
+                }
+            }
+        }
         List<DeviceInventoryDto> skuInventory = inventoryRows.stream()
                 .filter(inv -> activeSkuIds.contains(inv.getSkuId()))
                 .map(inv -> toInventoryDto(inv, sellableBySku, lotLedgerSkus,
                         skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId()),
-                        skuUnitById.get(inv.getSkuId())))
+                        skuUnitById.get(inv.getSkuId()), pendingDocBySku.get(inv.getSkuId())))
                 .toList();
         // CB-080（2026-10-31 拍板）：下架**不**自动清柜×商品台账行（货可能还在柜里，清了重新上架
         // 会账面凭空 0 ⇒ 过量补货；竞品口径下架只收敛补货面、库存真相靠盘点纠偏）。残留行此前
@@ -144,7 +158,7 @@ public class DeviceSlotService {
                 .filter(inv -> !activeSkuIds.contains(inv.getSkuId()))
                 .map(inv -> toInventoryDto(inv, sellableBySku, lotLedgerSkus,
                         skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId()),
-                        skuUnitById.get(inv.getSkuId())))
+                        skuUnitById.get(inv.getSkuId()), pendingDocBySku.get(inv.getSkuId())))
                 .toList();
         // 「最近会话」语义=当前进行中的会话，没有则回落最近一次（含已完结），
         // 否则详情页在有历史会话时也显示「无」（2026-09-30 用户实测反馈）。
@@ -628,7 +642,7 @@ public class DeviceSlotService {
 
     private DeviceInventoryDto toInventoryDto(DeviceSkuInventory inv, Map<String, Integer> sellableBySku,
                                               Set<String> lotLedgerSkus, String skuName, String imageUrl,
-                                              String unit) {
+                                              String unit, String pendingApprovalDocNo) {
         String deviceId = inv.getId().getDeviceId();
         String skuId = inv.getId().getSkuId();
         // 数量源唯一出处（CB-076）：已建账的 SKU 以账本为准（含卖光/过期=0），未建账回落账面，
@@ -647,7 +661,9 @@ public class DeviceSlotService {
                 inv.getLastRestockQty(),
                 skuName,
                 imageUrl,
-                unit
+                unit,
+                pendingApprovalDocNo != null,
+                pendingApprovalDocNo
         );
     }
 

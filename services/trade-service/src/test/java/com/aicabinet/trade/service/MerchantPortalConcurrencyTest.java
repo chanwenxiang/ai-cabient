@@ -70,7 +70,8 @@ class MerchantPortalConcurrencyTest {
                 org.mockito.Mockito.mock(MerchantDevicePortalService.class),
                 new DisplaySnapshotHelper(
                         org.mockito.Mockito.mock(com.aicabinet.trade.mapper.DeviceInfoMapper.class),
-                        org.mockito.Mockito.mock(com.aicabinet.trade.mapper.MerchantMapper.class)));
+                        org.mockito.Mockito.mock(com.aicabinet.trade.mapper.MerchantMapper.class)),
+                org.mockito.Mockito.mock(InventoryAdjustmentService.class));
         teamAdminService = new MerchantTeamAdminService(
                 permissionService, merchantPortalGuard, merchantFeaturePackService,
                 userInfoRepository, userAccountRepository, userMerchantRepository,

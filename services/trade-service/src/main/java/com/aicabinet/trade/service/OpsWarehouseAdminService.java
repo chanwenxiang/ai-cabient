@@ -28,19 +28,22 @@ public class OpsWarehouseAdminService {
     private final InTransitService inTransitService;
     private final WarehouseMonthlyCloseService monthlyCloseService;
     private final MerchantScopeService merchantScopeService;
+    private final WarehouseInboundApprovalService warehouseInboundApprovalService;
 
     public OpsWarehouseAdminService(PermissionService permissionService,
                                     WarehouseService warehouseService,
                                     ReplenishmentService replenishmentService,
                                     InTransitService inTransitService,
                                     WarehouseMonthlyCloseService monthlyCloseService,
-                                    MerchantScopeService merchantScopeService) {
+                                    MerchantScopeService merchantScopeService,
+                                    WarehouseInboundApprovalService warehouseInboundApprovalService) {
         this.permissionService = permissionService;
         this.warehouseService = warehouseService;
         this.replenishmentService = replenishmentService;
         this.inTransitService = inTransitService;
         this.monthlyCloseService = monthlyCloseService;
         this.merchantScopeService = merchantScopeService;
+        this.warehouseInboundApprovalService = warehouseInboundApprovalService;
     }
 
     public List<WarehouseDto> listWarehouses(Long operatorId) {
@@ -136,12 +139,29 @@ public class OpsWarehouseAdminService {
         return monthlyCloseService.restockDetail(warehouseId, yearMonth);
     }
 
-    public WarehouseInboundRequest warehouseInbound(Long operatorId, WarehouseInboundRequest body) {
+    /** 其他入库：提交后只生成待审批单，审批通过才落库存（2026-12-23）。 */
+    public WarehouseInboundApprovalDto warehouseInbound(Long operatorId, WarehouseInboundRequest body) {
         requireWarehouseWrite(operatorId);
         // 审计 2026-12 §11 P2 #8：入库是写动作，请求体里的仓号也必须过范围闸
         // （N-06 同款理由：body 带仓号 ⇒ 拦截器看不见，服务入口是唯一可钉的地方）。
         requireWarehouseInScope(operatorId, body.warehouseId());
-        return warehouseService.inbound(operatorId, body);
+        return warehouseInboundApprovalService.submitManualInbound(operatorId, body);
+    }
+
+    /** 入库到货位：提交后只生成待审批单，审批通过才落货位/总仓库存（2026-12-23）。 */
+    public WarehouseInboundApprovalDto binInbound(Long operatorId, BinInboundRequest body) {
+        permissionService.requirePermission(operatorId, "ops:warehouse:edit");
+        requireWarehouseInScope(operatorId, body.warehouseId());
+        return warehouseInboundApprovalService.submitBinInbound(operatorId, body);
+    }
+
+    /** 仓库手工入库审批：通过后落库存、驳回不改库存；范围闸先按单据归属仓判定。 */
+    public WarehouseInboundApprovalDto reviewWarehouseInboundAdjustment(
+            Long operatorId, String docNo, boolean approve, String remark) {
+        // 默认审批节点挂 ops:approval:list（V591）：提交权限与审批权限分离，任一可审批
+        permissionService.requireAnyPermission(operatorId, "ops:warehouse:edit", "ops:approval:list");
+        requireWarehouseInScope(operatorId, warehouseInboundApprovalService.warehouseIdOf(docNo));
+        return warehouseInboundApprovalService.review(operatorId, docNo, approve, remark);
     }
 
     public List<WarehouseOutboundDto> listWarehouseOutbounds(Long operatorId) {

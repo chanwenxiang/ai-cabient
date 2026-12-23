@@ -124,7 +124,7 @@ class WarehouseBinServiceTest {
 
         service.inboundToBin(1L, new BinInboundRequest(
                 "WH-001", "A-01", "SKU-A", "B1",
-                LocalDate.now().minusDays(2), LocalDate.now().plusDays(60), 6));
+                LocalDate.now().minusDays(2), LocalDate.now().plusDays(60), 6, "REQ-BIN-1"));
 
         verify(warehouseService).binStockChange(new WarehouseService.BinStockChangeCommand(
                 "WH-001", new WarehouseService.LotSpec("SKU-A", "B1",
@@ -143,7 +143,7 @@ class WarehouseBinServiceTest {
 
         assertThrows(ResponseStatusException.class, () -> service.inboundToBin(1L,
                 new BinInboundRequest("WH-001", "A-01", "SKU-A", "B1", null,
-                        LocalDate.now().plusDays(30), 1)));
+                        LocalDate.now().plusDays(30), 1, "REQ-BIN-2")));
     }
 
     @Test

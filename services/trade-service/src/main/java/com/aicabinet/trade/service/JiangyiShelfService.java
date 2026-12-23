@@ -152,10 +152,14 @@ public class JiangyiShelfService {
             }
         }
         long shelved = results.stream()
-                .filter(r -> !"SKIPPED".equals(r.status()) && !"FAILED".equals(r.status()))
+                .filter(r -> JiangyiShelfWriter.STATUS_SHELVED.equals(r.status())
+                        || JiangyiShelfWriter.STATUS_ALREADY.equals(r.status()))
                 .count();
-        log.info("jiangyi shelf batch skuId={} textName={} devices={} shelved={} priceCents={} quantity={}",
-                sku.getSkuId(), textName, devices.size(), shelved, priceCents, quantity);
+        long pendingApproval = results.stream()
+                .filter(r -> JiangyiShelfWriter.STATUS_PENDING_APPROVAL.equals(r.status()))
+                .count();
+        log.info("jiangyi shelf batch skuId={} textName={} devices={} shelved={} pendingApproval={} priceCents={} quantity={}",
+                sku.getSkuId(), textName, devices.size(), shelved, pendingApproval, priceCents, quantity);
         return new ShelfResult(productId, sku.getSkuId(), sku.getSkuName(), textName,
                 devices.size(), List.copyOf(results));
     }

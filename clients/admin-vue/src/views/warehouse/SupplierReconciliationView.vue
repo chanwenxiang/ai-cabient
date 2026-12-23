@@ -242,7 +242,7 @@ function exportCsv() {
         :closable="false"
         show-icon
         data-testid="recon-empty"
-        title="该月份无流水数据。对账流水自 2026-10（V326）起记录，更早的月份无法生成对账单 —— 这是「没数据」，不代表当月余额为 0。"
+        title="该月份无流水数据。对账流水自 2026-10 起记录，更早的月份无法生成对账单 —— 这是「没数据」，不代表当月余额为 0。"
         style="margin-bottom: 12px"
       />
 

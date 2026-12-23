@@ -984,8 +984,8 @@ export declare const DICT: {
         readonly SLOT_DISCREPANCY: "货道账实差异";
         readonly INVENTORY_MISMATCH: "库存差异";
         readonly BALANCE_INSUFFICIENT: "余额不足";
-        readonly JIANGYI_AUTO_RESTOCK_SYNC_FAIL: "将邑货道自动同步失败";
-        readonly JIANGYI_MULTI_SHELF_FAIL: "将邑多柜同步上架失败";
+        readonly JIANGYI_AUTO_RESTOCK_SYNC_FAIL: "商品上架同步失败";
+        readonly JIANGYI_MULTI_SHELF_FAIL: "多柜商品上架失败";
     };
     /** 商品类目：运营在字典管理维护；runtime 为准 */
     readonly category_code: Record<string, string>;

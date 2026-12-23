@@ -419,6 +419,46 @@ class DisputeTicketSyncTest {
                 "会话无录像 ⇒ 必须要求 noVideoAck");
     }
 
+    @Test
+    void getMerchantDetail_videoReviewRequired_trueWhenJiangyiLedgerHasPlayableVideo() {
+        DisputeTicket ticket = new DisputeTicket();
+        ticket.setTicketId("D-JY-VIDEO");
+        ticket.setSessionId("S-JY-VIDEO");
+        ticket.setStatus("OPEN");
+        ticket.setItems("[]");
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-JY-VIDEO");
+        session.setDeviceId("CAB-MA513");
+        session.setState(SessionState.DISPUTED);
+        // 将邑柜机不写 video_uri，但视频台账有可播分片 ⇒ 也算有录像
+        when(disputeRepository.findById("D-JY-VIDEO")).thenReturn(Optional.of(ticket));
+        when(sessionRepository.findById("S-JY-VIDEO")).thenReturn(Optional.of(session));
+        when(disputeMessageRepository.findByTicketIdOrderByCreatedAtAsc("D-JY-VIDEO")).thenReturn(List.of());
+        when(orderRepository.findBySessionId("S-JY-VIDEO")).thenReturn(Optional.empty());
+        when(minioVideoService.presignPlaybackUrl(any())).thenReturn(Optional.empty());
+        when(jiangyiOrderVideoService.hasPlayableVideo("S-JY-VIDEO")).thenReturn(true);
+
+        assertEquals(Boolean.TRUE, service.getMerchantDetail(10001L, "D-JY-VIDEO").videoReviewRequired(),
+                "将邑台账有可播分片 ⇒ 必须要求 videoReviewed");
+    }
+
+    @Test
+    void validateVideoReviewGate_jiangyiLedgerVideoCountsAsHasVideo() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-JY-GATE");
+        session.setState(SessionState.DISPUTED);
+        when(jiangyiOrderVideoService.hasPlayableVideo("S-JY-GATE")).thenReturn(true);
+
+        ResponseStatusException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                ResponseStatusException.class,
+                () -> service.validateVideoReviewGate(session, null, true));
+        assertEquals(400, ex.getStatusCode().value());
+        assertTrue(ex.getReason().contains("存在录像"), ex.getReason());
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> service.validateVideoReviewGate(session, true, null));
+    }
+
     /**
      * MA-513：商户结案不带录像核验字段必须 400 —— 闸对商户路径同样生效，
      * 不能只靠前端自觉（此前商户端从不传这两个字段 ⇒ KEEP/WAIVE/CONFIRM 全部 400，工单等超时免单）。

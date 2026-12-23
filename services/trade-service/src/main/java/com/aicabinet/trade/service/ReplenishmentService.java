@@ -67,10 +67,12 @@ import java.time.Instant;
 
 import java.time.LocalDate;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import java.util.concurrent.ExecutorService;
@@ -295,6 +297,7 @@ public class ReplenishmentService {
     @Transactional
 
     public DeviceInventoryDto upsertInventory(Long operatorId, DeviceInventoryDto body) {
+        // CONCURRENCY: 乐观锁 version 校验（OptimisticLocking.requireMatchingInventoryVersion）+ 数量仅允许与当前一致
 
         // MA-104：负 quantity 污染短缺计算、空 deviceId/skuId 造主键残行——写侧闸
         if (body.deviceId() == null || body.deviceId().isBlank()
@@ -328,7 +331,14 @@ public class ReplenishmentService {
             inventoryLotService.syncAggregateInventory(body.deviceId(), body.skuId());
             inv = inventoryRepository.findById(id).orElse(inv);
         } else {
-            inv.setQuantity(body.quantity());
+            // 2026-12-23 原语层收口：无批次柜也不得直写数量；正向增加必须走盘盈调整单审批，
+            // 负向扣减必须走 FEFO/报损入口。此处只接受 quantity 与当前值一致（改容量/阈值元数据）。
+            int currentQty = existing.map(DeviceSkuInventory::getQuantity).orElse(0);
+            if (body.quantity() != currentQty) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "柜机库存数量调整必须走补货/盘点/报损入口，禁止直接覆盖数量");
+            }
+            inv.setQuantity(currentQty);
         }
 
         inv.setCapacity(body.capacity());
@@ -599,62 +609,6 @@ public class ReplenishmentService {
     /**
      * 历史空任务回填：关联要货单且尚无任何任务行时，按要货数量 seed。
      */
-    /**
-     * 无仓配出库时：按要货 SKU 数量生成现场 RESTOCK 行（有货道容量则分配 slot，否则仍落无货道行便于商户执行）。
-     * 已有任务行时跳过，避免覆盖人工录入。
-     */
-    @Transactional
-    public int seedDraftRestockLines(Long taskId, String deviceId, Map<String, Integer> skuQty) {
-        if (taskId == null || deviceId == null || skuQty == null || skuQty.isEmpty()) {
-            return 0;
-        }
-        if (!taskLineRepository.findByTaskIdOrderByLineIdAsc(taskId).isEmpty()) {
-            return 0;
-        }
-        int created = 0;
-        // 开门柜按商品备货（判据=将邑绑定）：不走货道分配，整行落无货道行
-        boolean doorCabinet = deviceSlotService.isDoorCabinet(deviceId);
-        for (Map.Entry<String, Integer> entry : skuQty.entrySet()) {
-            String skuId = entry.getKey();
-            int need = entry.getValue() == null ? 0 : Math.max(0, entry.getValue());
-            if (skuId == null || skuId.isBlank() || need <= 0) {
-                continue;
-            }
-            List<DeviceSlotService.SlotRestockAllocation> allocations = doorCabinet
-                    ? List.of()
-                    : deviceSlotService.allocateRestockQuantity(deviceId, skuId, need);
-            int allocated = 0;
-            for (DeviceSlotService.SlotRestockAllocation alloc : allocations) {
-                ReplenishmentTaskLine line = new ReplenishmentTaskLine();
-                line.setTaskId(taskId);
-                line.setLineType(RESTOCK);
-                line.setSkuId(skuId);
-                line.setQuantity(alloc.quantity());
-                line.setSlotId(alloc.slotCode());
-                line.setApplied(false);
-                taskLineRepository.save(line);
-                allocated += alloc.quantity();
-                created++;
-            }
-            int remain = need - allocated;
-            if (remain > 0) {
-                ReplenishmentTaskLine line = new ReplenishmentTaskLine();
-                line.setTaskId(taskId);
-                line.setLineType(RESTOCK);
-                line.setSkuId(skuId);
-                line.setQuantity(remain);
-                line.setApplied(false);
-                taskLineRepository.save(line);
-                created++;
-                if (!doorCabinet) {
-                    log.warn("seedDraftRestockLines: {} units without slot headroom task={} sku={}",
-                            remain, taskId, skuId);
-                }
-            }
-        }
-        return created;
-    }
-
     /** 出库发运后：按出库行自动生成补货任务行（不覆盖已录入的未应用行）。 */
     @Transactional
     public void generateLinesFromOutbound(Long outboundId) {
@@ -907,6 +861,8 @@ public class ReplenishmentService {
         if (deviceSlotService.isDoorCabinet(task.getDeviceId())) {
             assertDoorCabinetHeadroom(task, request);
         }
+        // 2026-12-23 P0：补货清单不得凭空追加商品/放大数量——RESTOCK 必须受本任务出库单按 SKU 限额约束
+        assertRestockQuantitiesWithinOutbound(task, restockQtyBySkuFromRequest(request), HttpStatus.BAD_REQUEST);
         taskLineRepository.deleteByTaskIdAndAppliedFalse(taskId);
         if (request.lines() != null) {
             for (ReplenishmentTaskLineDto dto : request.lines()) {
@@ -1195,7 +1151,8 @@ public class ReplenishmentService {
     private void receiveCatchUpHandover(
             ReplenishmentTask task, Long operatorId, Long taskId, boolean preservePhysical) {
         List<ReplenishmentTaskLine> existingLines = taskLineRepository.findByTaskIdOrderByLineIdAsc(taskId);
-        if (existingLines.isEmpty()) {
+        // 同 receiveOutboundHandover：已确认过清单（即使 0 行）不得再按出库行整单入柜
+        if (existingLines.isEmpty() && task.getLinesConfirmedAt() == null) {
             restockFromOutboundLines(task, operatorId, "OB-" + task.getOutboundId(), preservePhysical);
             receiveHandoverPairFull(task.getOutboundId(), task.getDeviceId());
             return;
@@ -1235,18 +1192,139 @@ public class ReplenishmentService {
      */
     private boolean validateOutboundBeforeComplete(
             Long operatorId, ReplenishmentTask task, List<ReplenishmentTaskLine> pending) {
+        boolean hasPendingRestock = hasPendingRestock(pending);
         if (task.getOutboundId() == null) {
+            if (hasPendingRestock) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "补货任务缺少出库单，无法确认上架；请先完成采购入库并重新发起补货");
+            }
             return false;
         }
+        // 2026-12-23 P0：完成链路复核待上架 RESTOCK 行，防止历史/并发脏行绕过提交闸。
+        assertRestockQuantitiesWithinOutbound(task, restockQtyBySkuFromLines(pending), HttpStatus.CONFLICT);
         if (inTransitService.hasOpenForDevice(task.getOutboundId(), task.getDeviceId())) {
             return true;
         }
         boolean hasOutboundLines = warehouseService.hasOutboundLinesForDevice(
                 task.getOutboundId(), task.getDeviceId());
         if (!hasOutboundLines || pending.isEmpty()) {
+            if (hasPendingRestock) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "出库单缺少本柜商品明细，无法确认上架");
+            }
             return false;
         }
         return shipForSelfPickup(operatorId, task);
+    }
+
+    private static boolean hasPendingRestock(List<ReplenishmentTaskLine> pending) {
+        return pending != null && pending.stream()
+                .anyMatch(l -> l != null && RESTOCK.equalsIgnoreCase(l.getLineType()) && l.getQuantity() > 0);
+    }
+
+    private static Map<String, Integer> restockQtyBySkuFromRequest(SubmitReplenishmentLinesRequest request) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (request == null || request.lines() == null) {
+            return map;
+        }
+        for (ReplenishmentTaskLineDto dto : request.lines()) {
+            if (dto == null || dto.skuId() == null || dto.skuId().isBlank()
+                    || !RESTOCK.equals(normalizeTaskLineType(dto.lineType())) || dto.quantity() <= 0) {
+                continue;
+            }
+            map.merge(dto.skuId().trim(), dto.quantity(), Integer::sum);
+        }
+        return map;
+    }
+
+    private static Map<String, Integer> restockQtyBySkuFromLines(List<ReplenishmentTaskLine> lines) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (lines == null) {
+            return map;
+        }
+        for (ReplenishmentTaskLine line : lines) {
+            if (line == null || line.getSkuId() == null || line.getSkuId().isBlank()
+                    || !RESTOCK.equalsIgnoreCase(line.getLineType()) || line.getQuantity() <= 0) {
+                continue;
+            }
+            map.merge(line.getSkuId().trim(), line.getQuantity(), Integer::sum);
+        }
+        return map;
+    }
+
+    private Map<String, Integer> outboundQtyBySku(Long outboundId, String deviceId) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (outboundId == null) {
+            return map;
+        }
+        List<com.aicabinet.trade.domain.WarehouseOutboundLine> lines =
+                warehouseService.outboundLinesForDevice(outboundId, deviceId);
+        if (lines != null) {
+            for (com.aicabinet.trade.domain.WarehouseOutboundLine ol : lines) {
+                if (ol == null || ol.getSkuId() == null || ol.getSkuId().isBlank() || ol.getQuantity() <= 0) {
+                    continue;
+                }
+                map.merge(ol.getSkuId().trim(), ol.getQuantity(), Integer::sum);
+            }
+        }
+        return map;
+    }
+
+    /**
+     * 2026-12-23 P0：补货 RESTOCK 行必须来自本任务出库单，且按 SKU 合计不得超过出库数量。
+     * 旧实现只校验容量，不校验出库 SKU/数量——仓库出 1 件也能手工改清单上架 20 件任意 SKU。
+     */
+    private void assertRestockQuantitiesWithinOutbound(ReplenishmentTask task,
+                                                       Map<String, Integer> restockBySku,
+                                                       HttpStatus status) {
+        if (restockBySku == null || restockBySku.isEmpty()) {
+            return;
+        }
+        if (task.getOutboundId() == null) {
+            throw new ResponseStatusException(status,
+                    "补货任务缺少出库单，无法提交补货商品；请先完成采购入库并重新生成补货任务");
+        }
+        Map<String, Integer> outboundBySku = outboundQtyBySku(task.getOutboundId(), task.getDeviceId());
+        Map<String, Integer> appliedBySku = appliedRestockQtyBySku(task);
+        for (Map.Entry<String, Integer> entry : restockBySku.entrySet()) {
+            int qty = entry.getValue() == null ? 0 : entry.getValue();
+            if (qty <= 0) {
+                continue;
+            }
+            String sku = entry.getKey();
+            int available = outboundBySku.getOrDefault(sku, 0);
+            int applied = appliedBySku.getOrDefault(sku, 0);
+            if (available <= 0) {
+                throw new ResponseStatusException(status,
+                        "补货清单商品未在本任务出库单中分配：sku=" + sku);
+            }
+            // 2026-12-23 审查 M-3：按单据累计守恒——已上架行 + 本次行 不得超过本任务出库数量
+            if (qty + applied > available) {
+                throw new ResponseStatusException(status,
+                        "补货清单数量超出本任务出库单：sku=" + sku + " 出库=" + available
+                                + " 已上架=" + applied + " 本次=" + qty);
+            }
+        }
+    }
+
+    /** 同任务已应用的 RESTOCK 行按 SKU 汇总，用于累计守恒校验（防止重复上架超额）。 */
+    private Map<String, Integer> appliedRestockQtyBySku(ReplenishmentTask task) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (task.getTaskId() == null) {
+            return map;
+        }
+        List<ReplenishmentTaskLine> lines = taskLineRepository.findByTaskIdOrderByLineIdAsc(task.getTaskId());
+        if (lines == null) {
+            return map;
+        }
+        for (ReplenishmentTaskLine line : lines) {
+            if (line == null || !line.isApplied() || line.getSkuId() == null || line.getSkuId().isBlank()
+                    || !RESTOCK.equalsIgnoreCase(line.getLineType()) || line.getQuantity() <= 0) {
+                continue;
+            }
+            map.merge(line.getSkuId().trim(), line.getQuantity(), Integer::sum);
+        }
+        return map;
     }
 
     /**
@@ -1350,7 +1428,9 @@ public class ReplenishmentService {
                 taskLineRepository.findByTaskIdOrderByLineIdAsc(task.getTaskId());
         boolean hasRestockLines = taskLines.stream()
                 .anyMatch(line -> RESTOCK.equalsIgnoreCase(line.getLineType()));
-        if (!hasRestockLines) {
+        // 2026-12-23 审查 M-2：整单入柜只在「一条 RESTOCK 行都没有，且任务完全没有明细、从未确认清单」
+        // 时发生；只提交下架行 / 确认了空清单都属于「已核对且本次无上架」，不得回退整单入柜绕过现场实收。
+        if (!hasRestockLines && taskLines.isEmpty() && task.getLinesConfirmedAt() == null) {
             int fromOutbound = restockFromOutboundLines(
                     task, operatorId, "OB-" + task.getOutboundId(), preservePhysical);
             receiveHandoverPairFull(task.getOutboundId(), task.getDeviceId());
@@ -1633,6 +1713,53 @@ public class ReplenishmentService {
     }
 
     /**
+     * S-03：单任务「无出库单空任务」清理（仅运营批量入口用）。
+     * 任务锁内复核：已有出库单的任务不在此口处理（走路线收口/正常完成），非开放状态拒绝；
+     * 其余沿用 {@link #doCancelEmptyTask} 的「无已上架行才可取消」判据（fail-closed 不放宽完成校验）。
+     */
+    @Transactional
+    public ReplenishmentTaskDto cancelNoOutboundTask(Long operatorId, Long taskId) {
+        return runWithTaskLock(taskId, () -> {
+            ReplenishmentTask task = requireTaskForUpdate(taskId);
+            if (task.getOutboundId() != null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "任务已有出库单，不适用无出库单项清理");
+            }
+            if (!isFulfillableStatus(task.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "仅待执行/进行中的任务可清理");
+            }
+            return doCancelEmptyTask(operatorId, taskId);
+        });
+    }
+
+    /**
+     * S-03：批量取消存量「无出库单且未上架」的开放补货任务（上线前遗留任务清理）。
+     * 逐任务独立事务（经 self 代理调 {@link #cancelNoOutboundTask}，各自拿任务锁），单条失败只记入
+     * failures 不阻断其余；已有出库单/已上架/终态任务由服务端逐条拒绝并回带原因。
+     */
+    public CancelReplenishmentTasksResult cancelNoOutboundEmptyTasks(Long operatorId, List<Long> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) {
+            return new CancelReplenishmentTasksResult(0, 0, List.of(), List.of());
+        }
+        List<Long> targets = taskIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .limit(200)
+                .toList();
+        List<Long> cancelled = new ArrayList<>();
+        List<CancelReplenishmentTasksResult.Failure> failures = new ArrayList<>();
+        for (Long taskId : targets) {
+            try {
+                self.cancelNoOutboundTask(operatorId, taskId);
+                cancelled.add(taskId);
+            } catch (ResponseStatusException e) {
+                failures.add(new CancelReplenishmentTasksResult.Failure(taskId,
+                        e.getReason() == null || e.getReason().isBlank() ? "取消失败" : e.getReason()));
+            }
+        }
+        return new CancelReplenishmentTasksResult(cancelled.size(), failures.size(), cancelled, failures);
+    }
+
+    /**
      * 取消空路线：取消其下所有可空取消的开放任务；若仅剩终态则收口路线为 CANCELLED/COMPLETED。
      * 已 CANCELLED 的任务仍会尝试收口其脏出库/在途。
      */
@@ -1851,6 +1978,10 @@ public class ReplenishmentService {
         String lineType = normalizePullOffLineType(request);
         Long assignee = request != null ? request.assigneeUserId() : null;
         PullOffTaskPlan plan = preparePullOffTaskPlan(pull, lineType);
+        if (RESTOCK.equals(lineType) && !hasHomeWarehouse(pull.getDeviceId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "设备未绑定所属分仓，请先配置柜机所属仓并完成采购入库后再生成补货任务");
+        }
 
         ReplenishmentRoute route = new ReplenishmentRoute();
         route.setRouteName("临期-" + pull.getDeviceId() + "-" + pull.getSkuId());
@@ -1867,8 +1998,23 @@ public class ReplenishmentService {
         task.setNotes("from-expiry:" + pull.getTaskId()
                 + (pull.getReason() != null ? " " + pull.getReason() : ""));
         task = taskRepository.save(task);
+        if (RESTOCK.equals(lineType)) {
+            Long outboundId = warehouseService.tryCreateOutboundFromLines(route.getRouteId(),
+                    pull.getDeviceId(), route.getAssigneeUserId(),
+                    java.util.Map.of(pull.getSkuId(), plan.qty()), null, "expiry restock task");
+            if (outboundId == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        ApiMessages.REPLENISHMENT_WAREHOUSE_STOCK_INSUFFICIENT);
+            }
+            java.util.Map<String, Integer> expiryNeed = java.util.Map.of(pull.getSkuId(), plan.qty());
+            warehouseService.assertOutboundCoversRequest(outboundId, pull.getDeviceId(), expiryNeed);
+            task.setOutboundId(outboundId);
+            task = taskRepository.save(task);
+            self.generateLinesFromOutbound(outboundId);
+        } else {
+            persistPullOffTaskLines(task.getTaskId(), lineType, pull, plan);
+        }
         notifyTaskAssigned(task);
-        persistPullOffTaskLines(task.getTaskId(), lineType, pull, plan);
         pull.setStatus("RESOLVED");
         pull.setResolvedAt(Instant.now());
         pullOffTaskRepository.save(pull);
@@ -1878,8 +2024,8 @@ public class ReplenishmentService {
     /**
      * CB-018 ①（2026-10-09）：补货建议一键生成补货任务。原链路建议只能看
      * （GET /replenishment/suggest），运营要人工照抄到补货单——现一键转成
-     * 路线（PLANNED）+ 任务（PENDING）+ RESTOCK 行（货道分配与幂等复用
-     * {@link #seedDraftRestockLines}）。口径与建议页一致（fillToPar=false：
+     * 路线（PLANNED）+ 任务（PENDING）+ RESTOCK 行（必须绑定所属分仓并生成出库单，禁止无库存草稿行）。
+     * 口径与建议页一致（fillToPar=false：
      * 仅 minLevel/ROP 触发，在途已抵扣）；批次（batchNo/生产/效期）留空，
      * 由仓配出库链路回填（generateLinesFromOutbound 已支持按出库行回写）。
      * <b>P1-32（2026-12-05）已改为幂等复用</b>：同设备已有 PENDING/IN_PROGRESS 的
@@ -1887,6 +2033,8 @@ public class ReplenishmentService {
      */
     @Transactional
     public ReplenishmentRouteDto createTaskFromSuggestion(Long operatorId, String deviceId, Long assigneeUserId) {
+        // CONCURRENCY: 同设备 from-suggest 活跃任务幂等复用；新建路线/出库分支走仓库 DRAFT 防重复占用库存，
+        // 且后续不再生成无库存来源草稿行（2026-12-23 闭环）。
         String dev = deviceId == null ? "" : deviceId.trim();
         if (dev.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择设备");
@@ -1918,6 +2066,12 @@ public class ReplenishmentService {
         if (skuQty.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.REPLENISHMENT_NO_GAP);
         }
+        // 所有商品上架必须有仓库出库来源：设备须绑定分仓，且分仓有可用库存（采购/调拨入库）。
+        // 无主仓或无库存一律拒绝，不再落草稿行直加柜机库存；避免先建路线/任务/通知再回滚。
+        if (!hasHomeWarehouse(dev)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "设备未绑定所属分仓，请先配置柜机所属仓并完成采购入库后再生成补货任务");
+        }
         ReplenishmentRoute route = new ReplenishmentRoute();
         route.setRouteName("建议-" + dev + "-" + LocalDate.now());
         // 自动建任务链路 operatorId=0（系统）⇒ 0 不落指派（留空=待派单），避免脏外键语义
@@ -1934,23 +2088,16 @@ public class ReplenishmentService {
         task.setStatus(STATUS_PENDING);
         task.setNotes("from-suggest:" + dev);
         task = taskRepository.save(task);
-        notifyTaskAssigned(task);
-        // P0-1 修复（2026-10-15）：设备有主仓 ⇒ 同事务生成出库单（与 plan 路径同源，
-        // 发运时 generateLinesFromOutbound 回填批次行，完成时仓扣减/在途签收闭环）；
-        // 无主仓（未启用仓配的商户）⇒ 保持直加模式（草稿行，完成时直接加柜机账面）。
-        // 注意：有出库单时不可再种草稿行——generateLinesForTask 会因未应用行存在而跳过回填。
-        // 业务口径（2026-10-28 用户拍板）：补货员是「自提自送」——从自己分仓领货、自己拉上车去补柜，
-        // 没有采购/物流那套「发运」环节。故有主仓时建出库单后须**立即** generateLinesFromOutbound
-        // 种现场补货明细（与 selfInitiateTask 一致），否则任务明细恒为空、核对流程走不通。
-        if (hasHomeWarehouse(dev)) {
-            com.aicabinet.common.dto.WarehouseOutboundDto outbound =
-                    warehouseService.createOutboundForRoute(route.getRouteId(), null, route.getAssigneeUserId());
-            if (outbound != null && outbound.outboundId() != null) {
-                self.generateLinesFromOutbound(outbound.outboundId());
-            }
-        } else {
-            self.seedDraftRestockLines(task.getTaskId(), dev, skuQty);
+        // 2026-12-23 审查：出库按建议页同一口径（fillToPar=false）的 skuQty 分配，
+        // 不再走 createOutboundForRoute 的 fillToPar=true 重算导致「建议 1 件却按满货道出库」。
+        Long outboundId = warehouseService.tryCreateOutboundFromLines(
+                route.getRouteId(), dev, route.getAssigneeUserId(), skuQty, null, "suggestion replenishment task");
+        if (outboundId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.REPLENISHMENT_WAREHOUSE_STOCK_INSUFFICIENT);
         }
+        warehouseService.assertOutboundCoversRequest(outboundId, dev, skuQty);
+        self.generateLinesFromOutbound(outboundId);
+        notifyTaskAssigned(task);
         return toRouteDto(route);
     }
 

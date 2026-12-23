@@ -131,8 +131,8 @@ public class OpsExceptionController {
             HttpServletRequest request, @PathVariable String id,
             @Valid @RequestBody OpsManualResolveRequest body) {
         Long operatorId = operator(request);
-        auditService.appendLog(operatorId, "OPS_EXCEPTION_MANUAL_RESOLVE", "OPS_EXCEPTION", id,
-                "人工商品处置 resolutionType=" + body.resolutionType() + "：" + body.reason());
+        // 审计由 OpsExceptionService.finalizeManualResolve 在成功落账后统一写入；
+        // 此处若前置 appendLog，会在录像核验/权限/幂等拒绝时留下“已处置”假审计，且成功时重复两条。
         return ApiResponse.ok(service.manualResolve(operatorId, id, body.resolutionType(),
                 body.items(), body.idempotencyKey(), body.reason(),
                 body.videoReviewed(), body.noVideoAck()));

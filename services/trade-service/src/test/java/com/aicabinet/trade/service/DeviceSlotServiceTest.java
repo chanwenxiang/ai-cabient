@@ -54,7 +54,7 @@ class DeviceSlotServiceTest {
         deviceSlotService = new DeviceSlotService(
                 slotRepository, lotRepository, deviceRepository, null, skuCatalogRepository, null, null, null,
                 salesVelocityService, null, null, null, distributedLockService, null, null,
-                null, jiangyiDeviceDirectory, null);
+                null, jiangyiDeviceDirectory, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(deviceSlotService, "self", deviceSlotService);
     }
 
@@ -136,12 +136,14 @@ class DeviceSlotServiceTest {
         ReplenishmentTaskMapper taskRepository = org.mockito.Mockito.mock(ReplenishmentTaskMapper.class);
         CabinetOrderLineMapper orderLineRepository = org.mockito.Mockito.mock(CabinetOrderLineMapper.class);
         InventoryLotService inventoryLotService = org.mockito.Mockito.mock(InventoryLotService.class);
+        com.aicabinet.trade.mapper.InventoryAdjustmentMapper adjustmentMapper =
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.InventoryAdjustmentMapper.class);
         DeviceSlotService svc = new DeviceSlotService(
                 slotRepository, lotRepository, deviceRepository, inventoryRepository, skuCatalogRepository,
                 null, taskRepository, org.mockito.Mockito.mock(MerchantScopeService.class),
                 salesVelocityService, null, inventoryLotService, null, distributedLockService,
                 shoppingSessionMapper, orderLineRepository,
-                null, jiangyiDeviceDirectory, null);
+                null, jiangyiDeviceDirectory, null, adjustmentMapper);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "self", svc);
 
         DeviceInfo device = new DeviceInfo();
@@ -170,6 +172,13 @@ class DeviceSlotServiceTest {
         delistedSku.setSkuId("SKU-DELISTED-001");
         delistedSku.setStatus("INACTIVE");
         when(skuCatalogRepository.selectList(any())).thenReturn(List.of(activeSku, delistedSku));
+        com.aicabinet.trade.domain.InventoryAdjustment pending =
+                new com.aicabinet.trade.domain.InventoryAdjustment();
+        pending.setDocNo("IA-PENDING-1");
+        pending.setDeviceId(DEVICE_ID);
+        pending.setSkuId("SKU-ACTIVE-001");
+        pending.setStatus("PENDING");
+        when(adjustmentMapper.findPendingByDeviceId(DEVICE_ID)).thenReturn(List.of(pending));
 
         var detail = svc.getDeviceDetail(1L, DEVICE_ID);
 
@@ -178,6 +187,12 @@ class DeviceSlotServiceTest {
                 .toList();
         assertTrue(skuIds.contains("SKU-ACTIVE-001"), "在售 SKU 应保留在设备详情");
         assertFalse(skuIds.contains("SKU-DELISTED-001"), "已下架 SKU 不应出现在设备详情已上架列表");
+        // E-02：待审批盘盈单号随设备详情下发，商户端刷新/重进仍能展示
+        var activeDto = detail.skuInventory().stream()
+                .filter(d -> d.skuId().equals("SKU-ACTIVE-001"))
+                .findFirst().orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE, activeDto.pendingApproval());
+        org.junit.jupiter.api.Assertions.assertEquals("IA-PENDING-1", activeDto.pendingApprovalDocNo());
         // CB-080：下架不清台账行，残留死账单独出一份给 admin 可见可清（小程序端忽略该字段）
         List<String> delistedIds = detail.delistedInventory().stream()
                 .map(com.aicabinet.common.dto.DeviceInventoryDto::skuId)
@@ -209,7 +224,7 @@ class DeviceSlotServiceTest {
                 null,
                 // 批 3b 第十四刀 B：指标不再按柜型分流（全柜型走台账口径），这里仍给一个桩只是
                 // 为了让 countSkuStock / 其它仍判柜型的读面走到可预期的分支，别留 null（NPE 会掩盖断言）
-                org.mockito.Mockito.mock(com.aicabinet.trade.service.JiangyiDeviceDirectory.class), null);
+                org.mockito.Mockito.mock(com.aicabinet.trade.service.JiangyiDeviceDirectory.class), null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "self", svc);
 
         DeviceInfo device = new DeviceInfo();
@@ -290,7 +305,7 @@ class DeviceSlotServiceTest {
                 org.mockito.Mockito.mock(ShoppingSessionMapper.class),
                 org.mockito.Mockito.mock(CabinetOrderLineMapper.class),
                 
-                null, jiangyiDeviceDirectory, null);
+                null, jiangyiDeviceDirectory, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "self", svc);
         when(taskRepository.findLastCompletedAtByDeviceId("EG-DOOR")).thenReturn(Optional.empty());
 

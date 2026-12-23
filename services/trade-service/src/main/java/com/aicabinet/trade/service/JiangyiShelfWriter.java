@@ -50,6 +50,8 @@ public class JiangyiShelfWriter {
     public static final String STATUS_SHELVED = "SHELVED";
     public static final String STATUS_ALREADY = "ALREADY";
     public static final String STATUS_SKIPPED = "SKIPPED";
+    /** 映射/改价已写入，但铺货数量的盘盈调整单待审批（库存尚未入账）。 */
+    public static final String STATUS_PENDING_APPROVAL = "PENDING_APPROVAL";
 
     private final JiangyiDeviceMapper deviceMapper;
     private final JiangyiClassMappingMapper mappingMapper;
@@ -60,6 +62,7 @@ public class JiangyiShelfWriter {
     private final InventoryLotService inventoryLotService;
     private final OpsReplenishmentAdminService replenishmentAdminService;
     private final AdminAuditService adminAuditService;
+    private final com.aicabinet.trade.mapper.InventoryAdjustmentMapper inventoryAdjustmentMapper;
 
     public JiangyiShelfWriter(JiangyiDeviceMapper deviceMapper,
                               JiangyiClassMappingMapper mappingMapper,
@@ -69,7 +72,8 @@ public class JiangyiShelfWriter {
                               DeviceSkuInventoryMapper inventoryMapper,
                               InventoryLotService inventoryLotService,
                               OpsReplenishmentAdminService replenishmentAdminService,
-                              AdminAuditService adminAuditService) {
+                              AdminAuditService adminAuditService,
+                              com.aicabinet.trade.mapper.InventoryAdjustmentMapper inventoryAdjustmentMapper) {
         this.deviceMapper = deviceMapper;
         this.mappingMapper = mappingMapper;
         this.mappingReviewService = mappingReviewService;
@@ -79,6 +83,7 @@ public class JiangyiShelfWriter {
         this.inventoryLotService = inventoryLotService;
         this.replenishmentAdminService = replenishmentAdminService;
         this.adminAuditService = adminAuditService;
+        this.inventoryAdjustmentMapper = inventoryAdjustmentMapper;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -126,41 +131,78 @@ public class JiangyiShelfWriter {
                     new UpdateDeviceSkuPriceRequest(priceCents, true, expectedVersion));
             notes.add("柜级价 ¥" + String.format("%.2f", priceCents / 100.0));
         }
-        Integer appliedQuantity = applyStock(operatorId, deviceId, skuId, quantity, notes);
+        StockApplyResult stock = applyStock(operatorId, deviceId, skuId, quantity, notes);
 
         adminAuditService.appendLog(operatorId, "JIANGYI_SHELF", "jiangyi_device", deviceId,
                 "textName=" + textName + " skuId=" + skuId + " classId=" + row.getClassId()
-                        + " priceCents=" + priceCents + " quantity=" + appliedQuantity);
-        log.info("jiangyi shelf deviceId={} skuId={} textName={} classId={} already={} price={} qty={}",
-                deviceId, skuId, textName, row.getClassId(), alreadyActive, priceCents, appliedQuantity);
-        return new WriterOutcome(alreadyActive ? STATUS_ALREADY : STATUS_SHELVED,
-                row.getClassId(), priceCents, appliedQuantity, List.copyOf(notes));
+                        + " priceCents=" + priceCents + " quantity=" + stock.appliedQty()
+                        + (stock.pendingApproval() ? " pendingApprovalDocNo=" + stock.pendingDocNo() : ""));
+        log.info("jiangyi shelf deviceId={} skuId={} textName={} classId={} already={} price={} qty={} pending={}",
+                deviceId, skuId, textName, row.getClassId(), alreadyActive, priceCents,
+                stock.appliedQty(), stock.pendingApproval());
+        String status = stock.pendingApproval()
+                ? STATUS_PENDING_APPROVAL
+                : (alreadyActive ? STATUS_ALREADY : STATUS_SHELVED);
+        return new WriterOutcome(status, row.getClassId(), priceCents, stock.appliedQty(),
+                List.copyOf(notes));
     }
 
-    /** 只补空柜：有批次账本的柜走货道盘点，已有库存的柜不动（避免抹掉营业中的实盘）。 */
-    private Integer applyStock(Long operatorId, String deviceId, String skuId, Integer quantity,
-                               List<String> notes) {
+    /**
+     * 只补空柜：有批次账本的柜走货道盘点，已有库存的柜不动（避免抹掉营业中的实盘）。
+     * <p>2026-12-23 混合模式：正向铺货进入盘盈审批，库存暂不入账；返回「待审批」状态而不是已上架。
+     * 已有待审批盘盈单时不再重复提交（requestGains 会 409 并把本柜事务标成 rollback-only），
+     * 因此在调用前先按柜+SKU 查询，直接回带原单号。</p>
+     */
+    private StockApplyResult applyStock(Long operatorId, String deviceId, String skuId, Integer quantity,
+                                       List<String> notes) {
         if (quantity == null || quantity <= 0) {
-            return null;
+            return StockApplyResult.none();
         }
         if (inventoryLotService.deviceUsesLotLedger(deviceId)) {
             notes.add("该柜已启用批次账本，整机铺货不可用，请走货道盘点");
-            return null;
+            return StockApplyResult.none();
         }
         DeviceSkuInventory existing = inventoryMapper
                 .findById(new DeviceSkuInventoryId(deviceId, skuId)).orElse(null);
         int current = existing == null ? 0 : existing.getQuantity();
         if (current > 0) {
             notes.add("已有库存 " + current + " 件，未改动");
-            return null;
+            return StockApplyResult.none();
+        }
+        if (inventoryAdjustmentMapper != null) {
+            var pending = inventoryAdjustmentMapper.findPendingByDeviceIdAndSkuId(deviceId, skuId);
+            if (pending.isPresent()) {
+                String docNo = pending.get().getDocNo();
+                notes.add("该商品已有待审批的盘盈调整单" + (docNo == null ? "" : " " + docNo)
+                        + "，本次未重复提交，待审批通过后入可售库存");
+                return StockApplyResult.pending(docNo);
+            }
         }
         int capacity = Math.max(existing == null ? 0 : existing.getCapacity(), quantity);
         int lowThreshold = existing == null ? 2 : existing.getLowThreshold();
-        replenishmentAdminService.upsertInventory(operatorId, new DeviceInventoryDto(
-                deviceId, skuId, quantity, capacity, lowThreshold, Instant.now(),
-                existing == null ? 0L : existing.getVersion()));
+        DeviceInventoryDto saved = replenishmentAdminService.upsertInventory(operatorId,
+                new com.aicabinet.common.dto.UpsertDeviceInventoryRequest(
+                        deviceId, skuId, quantity, capacity, lowThreshold, Instant.now(),
+                        existing == null ? 0L : existing.getVersion()));
+        if (saved != null && Boolean.TRUE.equals(saved.pendingApproval())) {
+            String docNo = saved.pendingApprovalDocNo();
+            notes.add("铺货 " + quantity + " 件需盘盈审批，已提交调整单"
+                    + (docNo == null ? "" : " " + docNo) + "，审批通过后入可售库存");
+            return StockApplyResult.pending(docNo);
+        }
         notes.add("铺货 " + quantity + " 件（账面原为 0）");
-        return quantity;
+        return new StockApplyResult(quantity, false, null);
+    }
+
+    /** 单柜库存写入结果：appliedQty=即时入账数量；pendingApproval=转盘盈待审批。 */
+    private record StockApplyResult(Integer appliedQty, boolean pendingApproval, String pendingDocNo) {
+        static StockApplyResult none() {
+            return new StockApplyResult(null, false, null);
+        }
+
+        static StockApplyResult pending(String docNo) {
+            return new StockApplyResult(null, true, docNo);
+        }
     }
 
     private static String strip(String value) {

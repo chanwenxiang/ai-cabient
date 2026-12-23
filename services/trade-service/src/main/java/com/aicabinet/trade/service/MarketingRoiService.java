@@ -145,6 +145,13 @@ public class MarketingRoiService {
      * <p>口径未变（逐项对齐旧实现）：领取数/核销数按「活动下全部券定义求和」；营收与券面额
      * 按窗口内 {@code created_at >= since}、**不筛订单状态**（含退款单的毛额，旧口径如此）；
      * 核销率 = 已使用 / 已领取（领取 0 时为 0）。无券活动依旧入表（OBS-006）。
+     *
+     * <p>🔴 T-01（2026-12-23 审查）：{@code usedCents}（「预算已用」）来自活动占用预算。
+     * 优惠券**部分退款期间预算仍按核销时全额占用**（{@code CouponService.settleAfterPartialRefund}
+     * 只按比例缩减订单 {@code coupon_discount_cents}，活动预算仅在整单全退 {@code newSubtotal<=0}
+     * 时才释放），因此按「预算已用/核销数」统计营销成本会高于订单净优惠口径；「订单优惠」
+     * 列取订单实扣（{@code CabinetOrder.couponDiscountCents}），且本报表按毛额不筛退款单。
+     * 口径说明同步写入运营台 {@code MarketingRoiView} 的 HelpTip。
      */
     @Transactional(readOnly = true)
     public List<MarketingRoiRowDto> list(int days) {

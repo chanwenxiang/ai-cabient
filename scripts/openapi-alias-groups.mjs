@@ -30,6 +30,11 @@ export const OPENAPI_ALIAS_GROUPS = [
         comment: '补货建议（商户/运营）'
       },
       {
+        name: 'OpenApiMerchantWarehouseStockDto',
+        schema: 'MerchantWarehouseStockDto',
+        comment: '临时补货分仓可领库存预检行（C-01）'
+      },
+      {
         name: 'OpenApiMerchantReplenishmentEfficiencyDto',
         schema: 'MerchantReplenishmentEfficiencyDto',
         comment: '商户补货效率看板'

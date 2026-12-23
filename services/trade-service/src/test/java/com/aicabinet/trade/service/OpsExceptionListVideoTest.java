@@ -93,6 +93,26 @@ class OpsExceptionListVideoTest {
     }
 
     @Test
+    void list_jiangyiLedgerVideo_marksVideoReviewRequired() {
+        OpsException item = openRecognitionException("EX-LV-JY", "S-LV-JY");
+        ShoppingSession session = session("S-LV-JY", "ORD-LV-JY", 10001L);
+        // 将邑单无 video_uri，但台账有可播分片
+        when(repository.findFiltered(any(), any(), anyBoolean(), any(), any(),
+                any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 20), 1));
+        when(sessionRepository.findAllById(anyCollection())).thenReturn(List.of(session));
+        when(jiangyiOrderVideoService.orderNosWithPlayableVideo(anyCollection()))
+                .thenReturn(java.util.Set.of("S-LV-JY"));
+
+        PageResult<OpsExceptionDto> page = service.list(10001L, null, null, false, null, 0, 20);
+
+        assertEquals(Boolean.TRUE, page.items().get(0).videoReviewRequired(),
+                "将邑台账有可播分片 ⇒ 异常中心也要求录像核对");
+        verify(minioVideoService, never()).presignPlaybackUrl(any());
+        verify(jiangyiOrderVideoService, never()).playByOrderNo(anyString());
+    }
+
+    @Test
     void detail_stillSignsVideoOnDemand() {
         OpsException item = openRecognitionException("EX-LV-2", "S-LV-2");
         item.setStatus("RESOLVED");

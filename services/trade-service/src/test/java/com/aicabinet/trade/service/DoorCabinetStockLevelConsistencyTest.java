@@ -365,7 +365,7 @@ class DoorCabinetStockLevelConsistencyTest {
                 slots, lots, devices, inventory, catalog, null, tasks,
                 mock(MerchantScopeService.class), null, null, lotLedger(), null,
                 mock(DistributedLockService.class), sessions, mock(CabinetOrderLineMapper.class),
-                null, jiangyi, null);
+                null, jiangyi, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "self", svc);
         return svc;
     }

@@ -12,10 +12,12 @@ import com.aicabinet.trade.service.WarehouseStocktakeService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -189,14 +191,15 @@ public class OpsWarehouseController {
 
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/warehouse/bins/stock/inbound")
-    public ApiResponse<Void> binInbound(
+    public ApiResponse<WarehouseInboundApprovalDto> binInbound(
             HttpServletRequest request,
             @Valid @RequestBody BinInboundRequest body) {
         Long operatorId = operatorId(request);
-        warehouseBinService.inboundToBin(operatorId, body);
+        WarehouseInboundApprovalDto created = warehouseAdminService.binInbound(operatorId, body);
         auditService.appendLog(operatorId, "WAREHOUSE_BIN_INBOUND", BIZ_WAREHOUSE_BIN,
-                body.binCode(), "SKU=" + body.skuId() + " 批次=" + body.batchNo() + " 数量=" + body.quantity());
-        return ApiResponse.ok(null);
+                body.binCode(), "提交审批 单号=" + created.docNo() + " SKU=" + body.skuId()
+                        + " 批次=" + body.batchNo() + " 数量=" + body.quantity());
+        return ApiResponse.ok(created);
     }
 
     @RequiresPermissions("ops:warehouse:edit")
@@ -317,14 +320,29 @@ public class OpsWarehouseController {
 
     @RequiresPermissions(value = {"ops:warehouse:edit", "ops:warehouse:import", "ops:replenishment:edit"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/warehouse/inbound")
-    public ApiResponse<WarehouseInboundRequest> warehouseInbound(
+    public ApiResponse<WarehouseInboundApprovalDto> warehouseInbound(
             HttpServletRequest request,
             @Valid @RequestBody WarehouseInboundRequest body) {
         Long operatorId = operatorId(request);
-        WarehouseInboundRequest created = warehouseAdminService.warehouseInbound(operatorId, body);
+        WarehouseInboundApprovalDto created = warehouseAdminService.warehouseInbound(operatorId, body);
         auditService.appendLog(operatorId, "WAREHOUSE_INBOUND", BIZ_WAREHOUSE,
-                String.valueOf(created.refNo()), "仓库=" + created.warehouseId() + " 行数=" + created.lines().size());
+                created.docNo(), "提交审批 仓库=" + created.warehouseId() + " " + created.summary());
         return ApiResponse.ok(created);
+    }
+
+    /** 仓库手工入库审批（其他入库 / 入库到货位）：通过后按提交快照落库存，驳回不改库存。 */
+    @RequiresPermissions(value = {"ops:warehouse:edit", "ops:approval:list"},
+            logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/warehouse/inbound-adjustments/{docNo}/review")
+    public ApiResponse<WarehouseInboundApprovalDto> reviewWarehouseInboundAdjustment(
+            HttpServletRequest request,
+            @PathVariable String docNo,
+            @RequestBody ReviewInventoryAdjustmentRequest body) {
+        if (body == null || body.approve() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "approve 必填");
+        }
+        return ApiResponse.ok(warehouseAdminService.reviewWarehouseInboundAdjustment(
+                operatorId(request), docNo, body.approve(), body.remark()));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)

@@ -90,7 +90,22 @@
 
 **拍板**：要货（申请→运营审批）整链下线——商户端页面/入口、后端 6 端点、`merchant_replenishment_request(_line)` 表（**V346** DROP）全部删除。理由：补货员异地有自己分仓，日常补货不该「向仓库喊一声」走审批；旧系统（easygo）也无要货概念。
 
-**替代能力 = 自主补货**：`POST /api/v2/merchant/replenishment/self-initiate`（权限沿用 `merchant:replenishment:request`），无审批直接生效：校验柜机 `home_warehouse_id` 负责人 → 建路线+PENDING 任务 → 有库存则生成出库并出补货明细，无库存则 RESTORM 草稿行兜底 → 审计 `MERCHANT_SELF_REPLENISH`。商户小程序「发起补货」页（`pages/self-replenish`）明细按缺货/销量建议预填，提交后直达补货任务。
+**替代能力 = 自主补货**：`POST /api/v2/merchant/replenishment/self-initiate`（权限沿用 `merchant:replenishment:request`），无审批直接生效：校验柜机 `home_warehouse_id` 负责人 → 建路线+PENDING 任务 → 有库存则生成出库并出补货明细，**无可用库存直接拒绝（2026-12-23 收口：所有商品必须先采购入库/调拨入库，取消 RESTORM 草稿行兜底，禁止无出库单上架）** → 审计 `MERCHANT_SELF_REPLENISH`。商户小程序「发起补货」页（`pages/self-replenish`）明细按缺货/销量建议预填，提交后直达补货任务。
 
 **门禁**：`scripts/check-merchant-endpoints.mjs` 拒绝式清单钉死 `pages/request`、`replenishment/requests` 字面量（能红已负向验证）；后端端点半边由 check-openapi-types 钉住。上文第 17/21/31/43/50 行关于「要货入口保留/待备货」的表述**就此作废**，勿再引用。
+
+## 柜机非补货入口收紧（2026-12-23 混合模式，V589）
+
+- **可售来源白名单**：采购/调拨入库（仓库出库 → 补货任务完成）、原订单退款回库、经审批的盘盈凭据。其他入口不得直接增加柜机可售库存。
+- **盘盈 = 调整单 + 审批**：开门柜盘点盘盈（`MerchantDevicePortalService.submitDoorStocktake`）、运营盘点（`InventoryOpsService.stocktakeAdjust`）、后台手工调库正向差额（`AdminDashboardService.upsertDeviceSkuInventory` / `OpsReplenishmentAdminService.upsertInventory`）均先写 `inventory_adjustment` 并发起 `INVENTORY_ADJUSTMENT` 审批（禁止提交人自审；定义未配置/停用直接 409，不生成孤儿单）。审批通过后生成 `GAIN-<docNo>-<id>` 盘盈凭据批次入可售库存，同时留原因、凭证、成本快照（`sku_catalog.unitCostPerPieceCents`）、审批人/备注与前后值审计；驳回或未通过前库存不变。同一柜×商品同时只允许一张待审批盘盈单（部分唯一索引兜底）。
+- **盘盈原语 Fail-closed**：`InventoryLotService.stocktakeAdjust` 对 `delta > 0` 直接 409，必须走 `InventoryAdjustmentService.requestGains`；盘亏/持平仍即时按 FEFO 落账（`ADJ/STOCKTAKE`）。后台减库存仍走 `pullOff` FEFO 报损。
+- **退款回库限额**：`InventoryService.restoreForOrder` 先经 `InventoryLotService.restoreFromDeductedBatches`，按 `inventory_movement`（`ref_type=ORDER`、`ref_id=orderId`）还原原扣减批次和「原扣减 − 已回库」余量，最多补回原扣减数量，跨批次 FEFO 扣减按原批次分别回补；无扣减流水的历史订单才走旧兜底。
+- **审批入口**：运营后台审批待办（`/api/v2/ops/admin/approvals/inbox`）对 `INVENTORY_ADJUSTMENT` 支持内联通过/驳回；审批接口 `POST /api/v2/ops/admin/inventory-adjustments/{docNo}/review`，列表 `GET /api/v2/ops/admin/inventory-adjustments`。
+
+## 仓库手工入库审批（2026-12-23，V590）
+
+- **不再直增库存**：后台「其他入库」（`POST /warehouse/inbound`）与「入库到货位」（`POST /warehouse/bins/stock/inbound`）提交时只校验并落 `warehouse_inbound_adjustment` 待审批单，发起 `WAREHOUSE_INBOUND` 审批流（`approval_definition.no_self_approval=TRUE`，节点 `PERM ops:warehouse:edit`，禁止提交人自审；定义未配置/停用直接 409 整单回滚）。提交返回 `WarehouseInboundApprovalDto`（含 `docNo`/`status=PENDING`）。
+- **审批后落账**：审批通过且流程全部节点完成后，`WarehouseInboundApprovalService.review` 先以条件 UPDATE（`WHERE status='PENDING'`）占位，再按提交快照 JSON 在同一事务调用 `WarehouseService.inbound` / `WarehouseBinService.inboundToBin` 落仓库/货位库存；落账失败整事务回滚，审批单保持 PENDING。驳回或多节点未走完前库存一分不动。
+- **审批入口**：审批待办对 `WAREHOUSE_INBOUND` 支持内联通过/驳回；接口 `POST /api/v2/ops/admin/warehouse/inbound-adjustments/{docNo}/review`；待办跳转 `/warehouse/stock`。后台两个入库弹窗改为「提交审批」并提示审批通过后入账。
+- **幂等**：其他入库同提交人 + `requestId` 复用返回原单号（内容不同 409）；货位入库同仓同内容已有 PENDING 单时复用原单，避免重复提交叠加入库。
 

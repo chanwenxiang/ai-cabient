@@ -23,4 +23,18 @@ public interface InventoryMovementMapper extends BaseTradeMapper<InventoryMoveme
         return count != null && count > 0;
     }
 
+    /**
+     * 2026-12-23：退款回库按原订单扣减流水核限额——取本单本柜本 SKU 全部流水（按发生顺序），
+     * 用「原扣减批次与数量 − 已回库数量」计算本次可回补上限。
+     */
+    default List<InventoryMovement> findByRefTypeAndRefIdAndDeviceIdAndSkuIdOrderByMovementIdAsc(
+            String refType, String refId, String deviceId, String skuId) {
+        return selectList(Wrappers.<InventoryMovement>lambdaQuery()
+                .eq(InventoryMovement::getRefType, refType)
+                .eq(InventoryMovement::getRefId, refId)
+                .eq(InventoryMovement::getDeviceId, deviceId)
+                .eq(InventoryMovement::getSkuId, skuId)
+                .orderByAsc(InventoryMovement::getMovementId));
+    }
+
 }

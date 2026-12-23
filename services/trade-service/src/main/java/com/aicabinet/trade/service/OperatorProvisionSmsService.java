@@ -37,47 +37,49 @@ public class OperatorProvisionSmsService {
         this.userInfoRepository = userInfoRepository;
     }
 
-    /** 建号后下发初始密码（用建号模板）。 */
-    public void notifyCreated(Long userId, String password) {
+    /** 建号后下发初始密码（用建号模板）。返回是否已成功派发短信（未配置/失败返回 false）。 */
+    public boolean notifyCreated(Long userId, String password) {
         AuthProperties.SmsProperties sms = authProperties.sms();
         if (sms == null) {
-            return;
+            return false;
         }
-        send(userId, password, sms.provisionTemplateCode(), sms);
+        return send(userId, password, sms.provisionTemplateCode(), sms);
     }
 
-    /** 超管重置后下发新密码（用重置模板）。 */
-    public void notifyReset(Long userId, String password) {
+    /** 超管重置/重发后下发新密码（用重置模板）。返回是否已成功派发短信（未配置/失败返回 false）。 */
+    public boolean notifyReset(Long userId, String password) {
         AuthProperties.SmsProperties sms = authProperties.sms();
         if (sms == null) {
-            return;
+            return false;
         }
-        send(userId, password, sms.provisionResetTemplateCode(), sms);
+        return send(userId, password, sms.provisionResetTemplateCode(), sms);
     }
 
-    private void send(Long userId, String password, String templateCode, AuthProperties.SmsProperties sms) {
+    private boolean send(Long userId, String password, String templateCode, AuthProperties.SmsProperties sms) {
         if (userId == null || password == null || password.isBlank()) {
-            return;
+            return false;
         }
         // 开关关 / 该操作模板码未配 / 阿里云四件套不全 ⇒ 静默跳过（密码仍走后台回显）
         if (!Boolean.TRUE.equals(sms.provisionEnabled())
                 || templateCode == null || templateCode.isBlank()
                 || !sms.hasAliyun()) {
-            return;
+            return false;
         }
         UserInfo user = userInfoRepository.selectById(userId);
         String phone = user == null ? null : user.getPhoneNumber();
         if (phone == null || phone.isBlank()) {
             log.warn("provision sms skipped: phone missing userId={}", userId);
-            return;
+            return false;
         }
         try {
             aliyunSmsSender.sendMessage(phone, templateCode,
                     Map.of("phone", PhoneMask.mask(phone), "password", password));
             log.info("provision sms dispatched userId={} template={}", userId, templateCode);
+            return true;
         } catch (Exception e) {
             // 短信失败不影响账号已创建/已重置；管理员仍可在后台看到/转告密码
             log.warn("provision sms failed userId={}", userId, e);
+            return false;
         }
     }
 }

@@ -1,0 +1,73 @@
+package com.aicabinet.trade.mapper;
+
+import com.aicabinet.trade.domain.InventoryAdjustment;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import org.apache.ibatis.annotations.Mapper;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+@Mapper
+public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdjustment> {
+
+    default List<InventoryAdjustment> findByDocNoOrderByAdjustmentIdAsc(String docNo) {
+        return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
+                .eq(InventoryAdjustment::getDocNo, docNo)
+                .orderByAsc(InventoryAdjustment::getAdjustmentId));
+    }
+
+    default Optional<InventoryAdjustment> findPendingByDeviceIdAndSkuId(String deviceId, String skuId) {
+        return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
+                .eq(InventoryAdjustment::getDeviceId, deviceId)
+                .eq(InventoryAdjustment::getSkuId, skuId)
+                .eq(InventoryAdjustment::getStatus, "PENDING")
+                .orderByDesc(InventoryAdjustment::getAdjustmentId)
+                .last("LIMIT 1"))
+                .stream()
+                .findFirst();
+    }
+
+    /** E-02：某柜全部待审批盘盈行（按 SKU 挂到设备详情库存行，供商户端展示待审批单号/状态）。 */
+    default List<InventoryAdjustment> findPendingByDeviceId(String deviceId) {
+        return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
+                .eq(InventoryAdjustment::getDeviceId, deviceId)
+                .eq(InventoryAdjustment::getStatus, "PENDING")
+                .orderByAsc(InventoryAdjustment::getAdjustmentId));
+    }
+
+    default List<InventoryAdjustment> search(Collection<String> deviceIds, String status, int limit) {
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        var query = Wrappers.<InventoryAdjustment>lambdaQuery();
+        if (deviceIds != null) {
+            query.in(InventoryAdjustment::getDeviceId, deviceIds);
+        }
+        if (status != null && !status.isBlank()) {
+            query.eq(InventoryAdjustment::getStatus, status.trim().toUpperCase());
+        }
+        query.orderByDesc(InventoryAdjustment::getCreatedAt)
+                .orderByDesc(InventoryAdjustment::getAdjustmentId)
+                .last("LIMIT " + safeLimit);
+        return selectList(query);
+    }
+
+    /**
+     * 条件终态写入（2026-12-23）：仅当行仍为 PENDING 才更新，避免并发/重复审批重复入账。
+     * @return 更新行数；0=已被他人处理或状态不符
+     */
+    default int markReviewed(Long adjustmentId, String status, Long approverId, String approvalRemark,
+                             String batchNo, Instant finishedAt) {
+        return update(null, Wrappers.<InventoryAdjustment>lambdaUpdate()
+                .eq(InventoryAdjustment::getAdjustmentId, adjustmentId)
+                .eq(InventoryAdjustment::getStatus, "PENDING")
+                .set(InventoryAdjustment::getStatus, status)
+                .set(InventoryAdjustment::getApproverId, approverId)
+                .set(InventoryAdjustment::getApprovalRemark, approvalRemark)
+                .set(InventoryAdjustment::getBatchNo, batchNo)
+                .set(InventoryAdjustment::getFinishedAt, finishedAt));
+    }
+}

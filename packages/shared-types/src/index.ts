@@ -447,6 +447,7 @@ export type {
 
 export type {
   OpenApiReplenishmentSuggestDto,
+  OpenApiMerchantWarehouseStockDto,
   OpenApiMerchantReplenishmentEfficiencyDto,
   OpenApiDeviceInventoryDto,
   OpenApiMerchantSelfReplenishRequest,
@@ -1153,8 +1154,14 @@ export interface DisputeTicketDto {
    */
   videoPreviewUrl?: string;
   /**
-   * 会话登记的录像 URI（shopping_session.video_uri），后端录像核验闸的唯一判据：
-   * 非空 ⇒ 必须勾选 videoReviewed；空 ⇒ 必须勾选 noVideoAck（互斥）。
+   * 2026-12-24：后端下发的录像核验判据（与 validateVideoReviewGate 同源：旧边缘
+   * shopping_session.video_uri 非空，或将邑视频台账 jiangyi_order_video 该订单有非空
+   * video_urls）。true ⇒ 必须勾 videoReviewed；false ⇒ 必须勾 noVideoAck；null ⇒ 未知。
+   */
+  videoReviewRequired?: boolean | null;
+  /**
+   * 会话登记的录像 URI（shopping_session.video_uri）；将邑柜机恒为空，仅有参考展示意义，
+   * 核验闸判定请用 videoReviewRequired。
    */
   videoUri?: string;
   reason?: string;

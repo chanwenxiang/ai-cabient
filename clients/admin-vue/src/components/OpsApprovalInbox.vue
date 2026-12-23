@@ -104,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, h, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Bell } from '@element-plus/icons-vue';
@@ -113,6 +113,7 @@ import { displayLabel } from '@aicabinet/shared-dict';
 import { api, isLoggedIn } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
+import { errorMessage } from '@/utils/error-message';
 import { useNavAccess } from '@/composables/useNavAccess';
 import {
   emitPurchaseOrderReviewed,
@@ -157,6 +158,15 @@ type ApprovalHistoryItem = {
   progressText?: string;
   actionPath?: string;
   actedAt?: string;
+};
+
+type InventoryAdjustmentRow = {
+  skuId: string;
+  quantityBefore: number;
+  countedQuantity: number;
+  delta: number;
+  reason?: string | null;
+  evidenceUrl?: string | null;
 };
 
 type InboxDto = {
@@ -282,6 +292,8 @@ function resolvePath(item: { actionPath?: string; bizType?: string; bizId?: stri
       ? `/merchant-onboarding?onboardingId=${encodeURIComponent(item.bizId)}`
       : '/merchant-onboarding';
   }
+  if (item.bizType === 'INVENTORY_ADJUSTMENT') return '/approvals';
+  if (item.bizType === 'WAREHOUSE_INBOUND') return '/warehouse/stock';
   return '/replenishment?tab=requests';
 }
 
@@ -324,7 +336,12 @@ function historyChipClass(item: ApprovalHistoryItem): string {
  */
 function canInlineReview(task: ApprovalTask): boolean {
   if (!task.bizId) return false;
-  if (task.bizType === 'PURCHASE_ORDER') return true;
+  if (
+    task.bizType === 'PURCHASE_ORDER' ||
+    task.bizType === 'INVENTORY_ADJUSTMENT' ||
+    task.bizType === 'WAREHOUSE_INBOUND'
+  )
+    return true;
   return false;
 }
 
@@ -357,7 +374,13 @@ function purchaseConfirmSubject(task: ApprovalTask): string {
 }
 
 async function inlineReview(task: ApprovalTask, approve: boolean) {
-  if (task.bizType !== 'PURCHASE_ORDER' || !task.bizId) return;
+  const isInventoryAdjustment = task.bizType === 'INVENTORY_ADJUSTMENT';
+  const isWarehouseInbound = task.bizType === 'WAREHOUSE_INBOUND';
+  if (
+    (!isInventoryAdjustment && !isWarehouseInbound && task.bizType !== 'PURCHASE_ORDER') ||
+    !task.bizId
+  )
+    return;
   // IMP-019：先关 Popover，再等焦点/动画释放，避免 MessageBox 被立刻关掉
   popoverVisible.value = false;
   await nextTick();
@@ -366,35 +389,108 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       window.setTimeout(resolve, 80);
     });
   });
-  const subject = purchaseConfirmSubject(task);
+  let adjustmentLines: string[] = [];
+  if (isInventoryAdjustment) {
+    // 审批前加载明细：前后值/原因/凭证，加载失败则取消审批，避免盲批
+    try {
+      const rows = await api.request<InventoryAdjustmentRow[]>(
+        AdminEndpoints.inventoryAdjustmentDetail(task.bizId),
+        'GET'
+      );
+      adjustmentLines = (rows || []).map((r) => {
+        const parts = [
+          `${r.skuId}：台账 ${r.quantityBefore} → 目标 ${r.countedQuantity}（+${r.delta}）`
+        ];
+        if (r.reason) parts.push(`原因：${r.reason}`);
+        if (r.evidenceUrl) parts.push('凭证：有');
+        return parts.join('，');
+      });
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '加载盘盈明细失败，已取消审批'));
+      return;
+    }
+  }
+  const subject = isInventoryAdjustment
+    ? `库存盘盈调整单 ${task.bizId}`
+    : isWarehouseInbound
+      ? sanitizeNotifyTitle(task.title || `仓库入库审批单 ${task.bizId}`)
+      : purchaseConfirmSubject(task);
+  const confirmTitle = approve
+    ? `确认通过 ${subject}（${task.nodeName || '当前节点'}）？`
+    : `确认驳回 ${subject}？`;
+  const confirmMessage = adjustmentLines.length
+    ? h('div', { style: 'line-height: 1.6' }, [
+        h('div', confirmTitle),
+        h('div', { style: 'margin-top: 8px; font-weight: 600' }, '调整明细：'),
+        ...adjustmentLines.map((line) =>
+          h('div', { style: 'font-size: 13px; margin-top: 2px' }, line)
+        )
+      ])
+    : confirmTitle;
   try {
-    await ElMessageBox.confirm(
-      approve ? `确认通过 ${subject}（${task.nodeName || '当前节点'}）？` : `确认驳回 ${subject}？`,
-      approve ? '审批通过' : '审批驳回',
-      {
-        type: approve ? 'info' : 'warning',
-        appendTo: 'body',
-        confirmButtonText: approve ? '通过' : '驳回'
-      }
-    );
+    await ElMessageBox.confirm(confirmMessage, approve ? '审批通过' : '审批驳回', {
+      type: approve ? 'info' : 'warning',
+      appendTo: 'body',
+      confirmButtonText: approve ? '通过' : '驳回'
+    });
   } catch {
     return;
   }
   reviewingTaskId.value = task.taskId;
   try {
-    const updated = await api.request<PurchaseOrderPatch>(
-      AdminEndpoints.purchaseOrderReview(task.bizId),
-      'POST',
-      {
-        approve,
-        remark: approve ? '审批通过' : '审批驳回'
-      }
-    );
-    emitPurchaseOrderReviewed(updated || { purchaseOrderId: task.bizId });
-    showPurchaseReviewToast(updated, approve);
+    if (isInventoryAdjustment) {
+      const rows = await api.request<{ status?: string }[]>(
+        AdminEndpoints.inventoryAdjustmentReview(task.bizId),
+        'POST',
+        {
+          approve,
+          remark: approve ? '审批通过' : '审批驳回'
+        }
+      );
+      const allApproved =
+        Array.isArray(rows) && rows.length > 0 && rows.every((r) => r.status === 'APPROVED');
+      ElMessage.success(
+        approve
+          ? allApproved
+            ? '已通过，盘盈凭据已入可售库存'
+            : '已通过当前节点，待后续审批'
+          : '已驳回，库存未变化'
+      );
+    } else if (isWarehouseInbound) {
+      const row = await api.request<{ status?: string }>(
+        AdminEndpoints.warehouseInboundApprovalReview(task.bizId),
+        'POST',
+        {
+          approve,
+          remark: approve ? '审批通过' : '审批驳回'
+        }
+      );
+      ElMessage.success(
+        approve
+          ? row?.status === 'APPROVED'
+            ? '已通过，仓库库存已入账'
+            : '已通过当前节点，待后续审批'
+          : '已驳回，库存未变化'
+      );
+    } else {
+      const updated = await api.request<PurchaseOrderPatch>(
+        AdminEndpoints.purchaseOrderReview(task.bizId),
+        'POST',
+        {
+          approve,
+          remark: approve ? '审批通过' : '审批驳回'
+        }
+      );
+      emitPurchaseOrderReviewed(updated || { purchaseOrderId: task.bizId });
+      showPurchaseReviewToast(updated, approve);
+    }
     await loadInbox();
   } catch (e) {
-    ElMessage.error(formatPurchaseReviewError(e));
+    if (isInventoryAdjustment || isWarehouseInbound) {
+      ElMessage.error(errorMessage(e, approve ? '审批失败' : '驳回失败'));
+    } else {
+      ElMessage.error(formatPurchaseReviewError(e));
+    }
   } finally {
     reviewingTaskId.value = null;
   }

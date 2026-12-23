@@ -120,4 +120,25 @@ class InventoryLotRestockAtomicityTest {
         verify(lotRepository).increaseQuantityAtomic(LOT_ID, 7);
         verify(lotRepository, never()).increaseQuantityAtomic(LOT_ID, 17);
     }
+
+    /** S-07：盘盈按快照价入库时，RESTOCK 流水必须携带 cost_cents；普通补货保持 NULL。 */
+    @Test
+    void addRestock_writesCostCentsOnlyWhenProvided() {
+        when(lotRepository.findByDeviceIdAndSkuIdAndBatchNo(DEV, SKU, BATCH))
+                .thenReturn(Optional.of(existingLot(10)));
+        service.addRestock(DEV, SKU, new InventoryLotService.RestockCommand(
+                BATCH, LocalDate.now().minusDays(1), EXPIRY, 3,
+                new InventoryLotService.LotMovementRef("INVENTORY_ADJUSTMENT", "IA-1", 9L), 600));
+
+        ArgumentCaptor<com.aicabinet.trade.domain.InventoryMovement> withCost =
+                ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryMovement.class);
+        verify(movementRepository).save(withCost.capture());
+        assertEquals(600, withCost.getValue().getCostCents());
+
+        service.addRestock(DEV, SKU, command(5));
+        ArgumentCaptor<com.aicabinet.trade.domain.InventoryMovement> withoutCost =
+                ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryMovement.class);
+        verify(movementRepository, org.mockito.Mockito.times(2)).save(withoutCost.capture());
+        org.junit.jupiter.api.Assertions.assertNull(withoutCost.getAllValues().get(1).getCostCents());
+    }
 }

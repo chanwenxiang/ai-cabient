@@ -4,6 +4,7 @@ import {
   applyAdjustDraftQty,
   applySetDraftQty,
   applyToggleDraftLine,
+  applyWarehouseCapToDraft,
   buildSelfReplenishBody,
   canStartSelfReplenish,
   decidePrepResubmitWithRefresh,
@@ -14,7 +15,9 @@ import {
   requestActionErrorMessage,
   selectedReplenishLines,
   shouldBlockPrepResubmit,
-  takePrepRequestNo
+  takePrepRequestNo,
+  toWarehouseQtyMap,
+  warehouseCapFor
 } from './self-replenish-submit';
 
 function line(partial: Partial<ReplenishDraftLine>): ReplenishDraftLine {
@@ -90,7 +93,9 @@ describe('self-replenish-submit', () => {
     expect(applySetDraftQty(a, '0')).toBe(0);
     expect(a.selected).toBe(false);
     expect(applySetDraftQty(a, 'abc')).toBe(0);
-    expect(applySetDraftQty(a, '99999').valueOf()).toBe(9999);
+    expect(applySetDraftQty(a, '99999').valueOf()).toBe(1000);
+    applyAdjustDraftQty(a, 5000);
+    expect(a.qty).toBe(1000);
     expect(requestActionErrorMessage(new Error('x'), 'f')).toBe('x');
   });
 
@@ -302,5 +307,53 @@ describe('self-replenish-submit', () => {
         }
       )
     ).toBe('block_changed_with_active_task');
+  });
+
+  it('C-01 分仓可领：precheck 行→map，读取失败返回 null（不封顶）', () => {
+    expect(toWarehouseQtyMap(null)).toBeNull();
+    expect(toWarehouseQtyMap(undefined)).toBeNull();
+    expect(
+      toWarehouseQtyMap([
+        { skuId: 'S1', availableQty: 3 },
+        { skuId: ' S2 ', availableQty: -2 }
+      ])
+    ).toEqual({ S1: 3, S2: 0 });
+    expect(warehouseCapFor('S1', null)).toBeNull();
+    expect(warehouseCapFor('S1', { S1: 3 })).toBe(3);
+    expect(warehouseCapFor('MISSING', { S1: 3 })).toBe(0);
+  });
+
+  it('C-01 分仓可领：数量/勾选按可领量封顶，0 库存不可选', () => {
+    const none = line({ skuId: 'S0', suggestQty: 4 });
+    expect(applyToggleDraftLine(none, 0)).toBe('分仓暂无可用库存');
+    expect(none.selected).toBe(false);
+    expect(none.qty).toBe(0);
+
+    const limited = line({ skuId: 'S1', suggestQty: 4 });
+    expect(applyToggleDraftLine(limited, 2)).toBeNull();
+    expect(limited.selected).toBe(true);
+    expect(limited.qty).toBe(2);
+    applyAdjustDraftQty(limited, 1, 2);
+    expect(limited.qty).toBe(2);
+    expect(applySetDraftQty(limited, '9', 2)).toBe(2);
+    applyAdjustDraftQty(limited, -1, 2);
+    expect(limited.qty).toBe(1);
+    // 未传/未知上限：沿用同源 1000 上限（回归：不得误伤旧行为）
+    expect(applySetDraftQty(limited, '9', null)).toBe(9);
+  });
+
+  it('C-01 分仓可领：草稿加载后封顶；未知库存原样保留', () => {
+    const lines = [
+      line({ skuId: 'S1', qty: 5, selected: true }),
+      line({ skuId: 'S2', qty: 3, selected: true }),
+      line({ skuId: 'S3', qty: 1, selected: true })
+    ];
+    const capped = applyWarehouseCapToDraft(lines, { S1: 2, S2: 0, S3: 4 });
+    expect(capped.map((l) => [l.skuId, l.qty, l.selected])).toEqual([
+      ['S1', 2, true],
+      ['S2', 0, false],
+      ['S3', 1, true]
+    ]);
+    expect(applyWarehouseCapToDraft(lines, null)).toBe(lines);
   });
 });

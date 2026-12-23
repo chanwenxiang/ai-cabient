@@ -60,6 +60,7 @@ class InventoryOpsExpiryAutoWriteOffTest {
     @Mock private WarehouseInboundLineMapper inboundLineRepository;
     @Mock private DeviceSkuLotMapper lotRepository;
     @Mock private InventoryMovementMapper movementRepository;
+    @Mock private InventoryAdjustmentService inventoryAdjustmentService;
 
     private InventoryOpsService service;
 
@@ -70,7 +71,8 @@ class InventoryOpsExpiryAutoWriteOffTest {
     void setUp() {
         service = new InventoryOpsService(lotService, deviceValidationService, skuCatalogRepository,
                 inventoryRepository, writeOffRepository, opsPolicyService, distributedLockService,
-                warehouseService, merchantScopeService, inboundLineRepository, lotRepository, movementRepository);
+                warehouseService, merchantScopeService, inboundLineRepository, lotRepository,
+                movementRepository, inventoryAdjustmentService);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
     }
 

@@ -158,8 +158,8 @@ public class OpsRbacController {
             @Valid @RequestBody CreateOpsOperatorRequest body) {
         CreateOperatorResult result = rbacService.createOperator(operatorId(request), body);
         // 事务已提交：尽力下发初始密码短信（开关关/发送失败都静默，不阻断建号）
-        provisionSmsService.notifyCreated(result.operator().userId(), result.tempPassword());
-        return ApiResponse.ok(result);
+        boolean smsDispatched = provisionSmsService.notifyCreated(result.operator().userId(), result.tempPassword());
+        return ApiResponse.ok(new CreateOperatorResult(result.operator(), result.tempPassword(), smsDispatched));
     }
 
     @RequiresPermissions("ops:rbac:assign:edit")
@@ -185,8 +185,25 @@ public class OpsRbacController {
             @PathVariable Long userId) {
         CreateOperatorResult result = rbacService.resetOperatorPassword(operatorId(request), userId);
         // 超管重置后同样尽力短信下发随机临时密码（开关关/失败静默）
-        provisionSmsService.notifyReset(userId, result.tempPassword());
-        return ApiResponse.ok(result);
+        boolean smsDispatched = provisionSmsService.notifyReset(userId, result.tempPassword());
+        return ApiResponse.ok(new CreateOperatorResult(result.operator(), result.tempPassword(), smsDispatched));
+    }
+
+    /**
+     * C-02：临时密码短信重发。服务端只存密码哈希无法原样重发旧密码 ⇒ 重新生成新临时密码
+     * （作废旧密码，权限/目标保护与重置同源）并再次尝试短信派发；返回新密码与短信是否已派发。
+     */
+    @RequiresPermissions("ops:rbac:assign:reset-password")
+    @PostMapping("/rbac/operators/{userId}/resend-temp-password")
+    public ApiResponse<CreateOperatorResult> resendTempPassword(
+            HttpServletRequest request,
+            @PathVariable Long userId) {
+        Long operatorId = operatorId(request);
+        CreateOperatorResult result = rbacService.resetOperatorPassword(operatorId, userId);
+        boolean smsDispatched = provisionSmsService.notifyReset(userId, result.tempPassword());
+        auditService.appendLog(operatorId, "OPS_OPERATOR_RESEND_TEMP_PASSWORD", "USER",
+                String.valueOf(userId), "smsDispatched=" + smsDispatched);
+        return ApiResponse.ok(new CreateOperatorResult(result.operator(), result.tempPassword(), smsDispatched));
     }
 
     // P2：与 CompetitiveGapService 的 requireAnyPermission 对齐——assign 与 assign:device 双轨均放行，

@@ -145,9 +145,12 @@ public class WarehouseBinService {
         return out;
     }
 
-    @Transactional
-    public void inboundToBin(Long operatorId, BinInboundRequest request) {
-        permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_EDIT);
+    /** 货位入库提交前校验（只校验不落库存）；权限与仓库范围由调用方闸门负责。 */
+    public void validateBinInbound(BinInboundRequest request) {
+        validateBinInboundFields(request);
+    }
+
+    private WarehouseBin validateBinInboundFields(BinInboundRequest request) {
         String wh = required(request.warehouseId(), "warehouseId").trim();
         String binCode = required(request.binCode(), "binCode").trim();
         int qty = request.quantity();
@@ -161,11 +164,39 @@ public class WarehouseBinService {
             throw badRequest("productionDate cannot be after expiryDate");
         }
         String skuId = required(request.skuId(), "skuId").trim();
-        String batchNo = required(request.batchNo(), "batchNo").trim();
         if (!skuCatalogRepository.existsById(skuId)) {
             throw badRequest("sku not found: " + skuId);
         }
-        WarehouseBin bin = requireActiveBin(wh, binCode);
+        required(request.batchNo(), "batchNo");
+        return requireActiveBin(wh, binCode);
+    }
+
+    /**
+     * 货位入库落账原语：HTTP 入口不再直调（先经 {@link WarehouseInboundApprovalService} 审批），
+     * 仅在审批通过后由该服务按快照调用。
+     */
+    @Transactional
+    public void inboundToBin(Long operatorId, BinInboundRequest request) {
+        permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_EDIT);
+        doInboundToBin(operatorId, request);
+    }
+
+    /**
+     * 审批通过后的货位入库落账入口（2026-12-24 审查 M-7）：提交权限已在提交时校验、
+     * 审批权限与仓库范围已在审批闸校验，此处不再按提交人重查写权限（避免提交人调岗后
+     * 审批通过 403 卡单）；货位/商品/效期等数据校验照旧。
+     */
+    @Transactional
+    public void inboundToBinOnApproved(Long submitterId, BinInboundRequest request) {
+        doInboundToBin(submitterId, request);
+    }
+
+    private void doInboundToBin(Long operatorId, BinInboundRequest request) {
+        WarehouseBin bin = validateBinInboundFields(request);
+        String wh = request.warehouseId().trim();
+        String skuId = request.skuId().trim();
+        String batchNo = request.batchNo().trim();
+        int qty = request.quantity();
         runWithBinStockLock(bin.getBinId(), skuId, batchNo, () -> {
             warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
                     wh, new WarehouseService.LotSpec(skuId, batchNo, request.productionDate(), request.expiryDate()),

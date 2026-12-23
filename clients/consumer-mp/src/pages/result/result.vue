@@ -76,10 +76,9 @@
           <view v-for="(line, i) in order.lines" :key="i" class="line">
             <view class="line-main">
               <text class="line-name"
-                >{{ line.skuName || line.skuId }} × {{ line.quantity
+                >{{ line.skuName || '商品' }} × {{ line.quantity
                 }}{{ line.unit ? ` ${line.unit}` : '' }}</text
               >
-              <text v-if="lineMeta(line)" class="line-meta">{{ lineMeta(line) }}</text>
               <text v-if="line.unitPriceCents != null" class="line-unit"
                 >单价 {{ fmtMoney(line.unitPriceCents) }}</text
               >
@@ -284,7 +283,7 @@ import { isSafeCampaignPath, openCampaignPath } from '@/utils/campaign-path';
 import { fmtMoney, formatDateTimeMinute, orderStatusLabel } from '@aicabinet/shared-uni/format';
 import { parseQuery } from '@aicabinet/shared-uni/query';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
-import type { OrderDetailDto, OrderLineDto } from '@aicabinet/shared-types';
+import type { OrderDetailDto } from '@aicabinet/shared-types';
 import {
   applyChipToReason,
   DEFAULT_DISPUTE_CATEGORY,
@@ -498,12 +497,6 @@ const baseCents = computed(() => {
   if (gross > 0) return gross;
   return Math.max(0, Number(o.originalAmountCents ?? 0));
 });
-
-function lineMeta(line: OrderLineDto) {
-  const parts: string[] = [];
-  if (line.batchNo) parts.push(`批次 ${line.batchNo}`);
-  return parts.join(' · ');
-}
 
 function formatPayTime(t?: string) {
   return formatDateTimeMinute(t, '暂无');
@@ -1146,7 +1139,6 @@ function goHelp() {
   color: var(--text-primary);
   font-weight: 600;
 }
-.line-meta,
 .line-unit {
   display: block;
   margin-top: 4rpx;

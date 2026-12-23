@@ -13,6 +13,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -50,7 +52,7 @@ class OperatorProvisionSmsServiceTest {
     @Test
     void provisionDisabled_skipsSend() {
         when(authProperties.sms()).thenReturn(sms(false, "SMS_CREATE", "SMS_RESET"));
-        svc.notifyCreated(1L, "ab123456");
+        assertFalse(svc.notifyCreated(1L, "ab123456"), "开关关闭=未派发");
         verifyNoInteractions(aliyunSmsSender, userInfoRepository);
     }
 
@@ -70,7 +72,7 @@ class OperatorProvisionSmsServiceTest {
         when(authProperties.sms()).thenReturn(sms(true, "SMS_512786912", "SMS_512821824"));
         when(userInfoRepository.selectById(2L)).thenReturn(user("13900000004"));
 
-        svc.notifyReset(2L, "xy987654");
+        assertTrue(svc.notifyReset(2L, "xy987654"));
 
         verify(aliyunSmsSender).sendMessage("13900000004", "SMS_512821824",
                 Map.of("phone", "139****0004", "password", "xy987654"));
@@ -91,6 +93,6 @@ class OperatorProvisionSmsServiceTest {
         doThrow(new RuntimeException("aliyun down"))
                 .when(aliyunSmsSender).sendMessage(any(), any(), any());
 
-        assertDoesNotThrow(() -> svc.notifyCreated(1L, "ab123456"));
+        assertDoesNotThrow(() -> assertFalse(svc.notifyCreated(1L, "ab123456")));
     }
 }

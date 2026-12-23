@@ -166,7 +166,19 @@
     </template>
   </el-dialog>
 
-  <el-dialog v-model="inboundDialog" title="其他入库" class="dialog-wide" destroy-on-close>
+  <el-dialog
+    v-model="inboundDialog"
+    title="其他入库（需审批）"
+    class="dialog-wide"
+    destroy-on-close
+  >
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      title="提交后需经审批通过才真正增加仓库库存，审批前库存不变。"
+      style="margin-bottom: 12px"
+    />
     <el-form v-loading="dialogBootLoading" label-width="auto">
       <div class="form-grid">
         <el-form-item label="仓库" required>
@@ -233,7 +245,7 @@
         :loading="saving"
         :disabled="dialogBootLoading"
         @click="emit('saveInbound')"
-        >确认入库</el-button
+        >提交审批</el-button
       >
     </template>
   </el-dialog>

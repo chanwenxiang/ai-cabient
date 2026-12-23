@@ -539,8 +539,8 @@ async function onMockRecharge() {
 
 async function contactOps() {
   await showConfirm({
-    title: '联系运营人员',
-    content: '请联系柜机所在点位的现场工作人员，并提供柜机编号。运营人员可在后台发放余额。',
+    title: '联系工作人员',
+    content: '请联系柜机所在点位的现场工作人员，并提供柜机编号。平台会为您核实处理余额。',
     showCancel: false,
     confirmText: '我知道了'
   });

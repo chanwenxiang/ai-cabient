@@ -248,7 +248,10 @@ public class AdminDataManageService {
             //    external_* 由 OpsExternalImportController 从渠道导入；ad_revenue_daily 是聚合结果
             //    （全仓无写接口）；jiangyi_recognition_report 是将邑上报的第三方金额。
             "external_product", "external_channel_flow",
-            "ad_revenue_daily", "jiangyi_recognition_report");
+            "ad_revenue_daily", "jiangyi_recognition_report",
+            // ↓ 2026-12-23 混合模式：盘盈调整单/仓库手工入库审批单审批通过即改动可售/仓库库存，
+            //   运营只能经审批接口变更，通用数据通道禁止直改 status/payload。
+            "inventory_adjustment", "warehouse_inbound_adjustment");
 
     /**
      * P0-2 补漏（2026-12-04）：**写保护列** —— 只挡写、不挡读。
@@ -304,6 +307,8 @@ public class AdminDataManageService {
             // ↓ 实库盘点补漏（2026-12-04）：运营要订正的是**非金额**业务列
             // （责任方/索赔单号/对账标记/质检状态），金额列一律不可经通用通道改。
             Map.entry("inventory_write_off", Set.of("cost_cents", "claim_amount_cents")),
+            // S-07：盘盈按调整单快照写入的库存流水成本金额，通用通道禁止直改
+            Map.entry("inventory_movement", Set.of("cost_cents")),
             Map.entry("payment_platform_bill_line", Set.of("amount_cents", "fee_cents")),
             Map.entry("purchase_order_line", Set.of("unit_cost_cents")),
             // ↓ 主表带金额列（10 张）：运营要改的是商品/设备/合同/会话/供应商的业务字段

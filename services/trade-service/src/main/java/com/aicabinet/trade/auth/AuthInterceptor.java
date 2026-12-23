@@ -40,7 +40,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         String auth = request.getHeader("Authorization");
         boolean viaCookie = false;
         if (auth == null || !auth.startsWith(BEARER)) {
-            String cookieToken = sessionCookieService.resolveTokenForPath(request, request.getRequestURI());
+            String cookieToken = sessionCookieService.resolveTokenForPath(request, pathWithinApplication(request));
             if (cookieToken != null) {
                 auth = BEARER + cookieToken;
                 viaCookie = true;
@@ -63,12 +63,29 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
         // 首登强制改密：未改密前拒绝一切业务端点（仅放行改密本身），防止绕过前端直接调用。
         // 置于 try/catch 之外——否则这条 403 会被验签失败的 catch 吞成 401。
-        if (principal.mustChangePassword() && !MUST_CHANGE_ALLOWED_PATHS.contains(request.getRequestURI())) {
+        if (principal.mustChangePassword() && !MUST_CHANGE_ALLOWED_PATHS.contains(pathWithinApplication(request))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PASSWORD_CHANGE_REQUIRED);
         }
         request.setAttribute(ATTR_USER_ID, principal.userId());
         request.setAttribute(ATTR_ACCOUNT_TYPE, principal.accountType());
         return true;
+    }
+
+    /**
+     * 去 context-path 后的应用内路径（m-3）：白名单匹配与 Cookie 路径判定统一用该值，
+     * 避免未来配置 server.servlet.context-path 后 `/api/v2/...` 精确匹配全部失配。
+     */
+    private static String pathWithinApplication(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return "";
+        }
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            String stripped = uri.substring(contextPath.length());
+            return stripped.isEmpty() ? "/" : stripped;
+        }
+        return uri;
     }
 
     private static boolean isStateChanging(String method) {

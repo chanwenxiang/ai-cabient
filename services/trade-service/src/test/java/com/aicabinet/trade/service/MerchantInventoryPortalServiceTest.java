@@ -41,6 +41,9 @@ class MerchantInventoryPortalServiceTest {
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 SkuCatalog.class);
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                com.aicabinet.trade.domain.WarehouseInventory.class);
     }
 
     @Mock PermissionService permissionService;
@@ -569,5 +572,56 @@ class MerchantInventoryPortalServiceTest {
         assertEquals(0, out.get(0).items().size(), "没有出库行 ⇒ 明细为空，不得凭空造商品行");
         org.mockito.Mockito.verify(skuCatalogMapper, org.mockito.Mockito.never())
                 .selectList(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** C-01：分仓可领 = 未过期批次数量 − 已分配（DRAFT/PICKED 未取消）；过期批次不计入。 */
+    @Test
+    void replenishmentWarehouseStock_usesFefoAvailableMinusReservedAndSkipsExpired() {
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("EG-1");
+        device.setHomeWarehouseId("WH-1");
+        when(deviceRepository.findById("EG-1")).thenReturn(java.util.Optional.of(device));
+
+        com.aicabinet.trade.domain.DeviceSkuInventory rowA =
+                new com.aicabinet.trade.domain.DeviceSkuInventory();
+        rowA.setId(new com.aicabinet.trade.domain.DeviceSkuInventoryId("EG-1", "SKU-A"));
+        com.aicabinet.trade.domain.DeviceSkuInventory rowB =
+                new com.aicabinet.trade.domain.DeviceSkuInventory();
+        rowB.setId(new com.aicabinet.trade.domain.DeviceSkuInventoryId("EG-1", "SKU-B"));
+        when(inventoryRepository.findByIdDeviceId("EG-1")).thenReturn(List.of(rowA, rowB));
+
+        // 仓库批次：A 两个有效批次（10 扣 4 = 6；3 扣 0 = 3）+ 一个已过期批次（不计）+ B 无批次
+        com.aicabinet.trade.domain.WarehouseInventory lotA1 = new com.aicabinet.trade.domain.WarehouseInventory();
+        lotA1.setWarehouseId("WH-1");
+        lotA1.setSkuId("SKU-A");
+        lotA1.setBatchNo("L1");
+        lotA1.setQuantity(10);
+        lotA1.setExpiryDate(java.time.LocalDate.now().plusDays(30));
+        com.aicabinet.trade.domain.WarehouseInventory lotA2 = new com.aicabinet.trade.domain.WarehouseInventory();
+        lotA2.setWarehouseId("WH-1");
+        lotA2.setSkuId("SKU-A");
+        lotA2.setBatchNo("L2");
+        lotA2.setQuantity(3);
+        lotA2.setExpiryDate(java.time.LocalDate.now().plusDays(60));
+        com.aicabinet.trade.domain.WarehouseInventory expired = new com.aicabinet.trade.domain.WarehouseInventory();
+        expired.setWarehouseId("WH-1");
+        expired.setSkuId("SKU-A");
+        expired.setBatchNo("L-EXP");
+        expired.setQuantity(50);
+        expired.setExpiryDate(java.time.LocalDate.now().minusDays(1));
+        when(warehouseInventoryRepository.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(lotA1, lotA2, expired));
+        when(outboundLineRepository.allocatedBySkuBatch("WH-1"))
+                .thenReturn(List.<Object[]>of(new Object[] { "SKU-A", "L1", 4 }));
+
+        List<com.aicabinet.common.dto.MerchantWarehouseStockDto> out =
+                service.replenishmentWarehouseStock(9L, "EG-1");
+
+        assertEquals(2, out.size());
+        assertEquals("WH-1", out.get(0).warehouseId());
+        assertEquals("SKU-A", out.get(0).skuId());
+        assertEquals(9, out.get(0).availableQty(), "10-4 + 3 = 9（过期批次不计）");
+        assertEquals("SKU-B", out.get(1).skuId());
+        assertEquals(0, out.get(1).availableQty(), "无批次 = 可领 0");
     }
 }

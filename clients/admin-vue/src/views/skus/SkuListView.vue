@@ -1175,7 +1175,7 @@ async function unbindJiangyi(row: SkuCatalog) {
   if (!link) return;
   try {
     await ElMessageBox.confirm(
-      `解挂 ${row.skuName || row.skuId} 与将邑商品 ${link.jiangyiProductId} 的关联？解挂后识别不再推荐此关联（留痕可复活）。`,
+      `解挂 ${row.skuName || row.skuId} 与将邑商品的关联？解挂后识别不再推荐此关联（留痕可复活）。`,
       '解挂确认',
       { type: 'warning', confirmButtonText: '解挂', cancelButtonText: '取消' }
     );

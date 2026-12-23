@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -263,11 +264,21 @@ public class InventoryLotService {
     public record LotMovementRef(String refType, String refId, Long operatorId) {}
 
     private record InventoryMovementCommand(
-            String batchNo, String movementType, int deltaQty, LotMovementRef ref) {}
+            String batchNo, String movementType, int deltaQty, LotMovementRef ref, Integer costCents) {
+        InventoryMovementCommand(String batchNo, String movementType, int deltaQty, LotMovementRef ref) {
+            this(batchNo, movementType, deltaQty, ref, null);
+        }
+    }
 
     public record RestockCommand(
             String batchNo, LocalDate productionDate, LocalDate expiryDate,
-            int quantity, LotMovementRef ref) {}
+            int quantity, LotMovementRef ref, Integer costCents) {
+        /** 普通补货入库：无成本凭证（成本金额仅盘盈按快照写入，S-07）。 */
+        public RestockCommand(String batchNo, LocalDate productionDate, LocalDate expiryDate,
+                              int quantity, LotMovementRef ref) {
+            this(batchNo, productionDate, expiryDate, quantity, ref, null);
+        }
+    }
 
     private record BatchLotDeductCommand(
             String batchNo, int quantity, String movementType, LotMovementRef ref) {}
@@ -429,9 +440,15 @@ public class InventoryLotService {
             lotRepository.updateStatusAndSlotById(lot.getLotId(), targetStatus, null);
             lot.setStatus(targetStatus);
         }
+        String refType = command.ref() != null && command.ref().refType() != null
+                && !command.ref().refType().isBlank()
+                ? command.ref().refType() : REPLENISH;
         recordMovement(deviceId, skuId, new InventoryMovementCommand(
                 resolvedBatch, "RESTOCK", command.quantity(),
-                new LotMovementRef(REPLENISH, command.ref().refId(), command.ref().operatorId())));
+                new LotMovementRef(refType,
+                        command.ref() == null ? null : command.ref().refId(),
+                        command.ref() == null ? null : command.ref().operatorId()),
+                command.costCents()));
         self.syncAggregateInventory(deviceId, skuId);
         log.info("restock lot device={} sku={} batch={} qty={}", deviceId, skuId, resolvedBatch, command.quantity());
     }
@@ -454,6 +471,8 @@ public class InventoryLotService {
             deductBatchAcrossLots(deviceId, skuId, new BatchLotDeductCommand(
                     batchNo, quantity, PULL_OFF, new LotMovementRef(REPLENISH, refId, operatorId)));
         } else {
+            // 历史裸库存（汇总有值、批次空）首次下架/报损前先并入 LEGACY-OPENING，避免 FEFO 误判不足
+            materializeUntrackedInventory(deviceId, skuId);
             deductFefoForRef(deviceId, skuId, quantity, PULL_OFF, REPLENISH, refId, operatorId);
         }
         self.syncAggregateInventory(deviceId, skuId);
@@ -499,6 +518,45 @@ public class InventoryLotService {
                 deviceId, skuId, batch, quantity, orderId);
     }
 
+    /** 2026-12-23：调用方需要把「读当前值→校验→落调整单」放进同一把设备锁时使用。 */
+    public <T> T withDeviceLotLock(String deviceId, java.util.function.Supplier<T> action) {
+        return runWithDeviceLotLock(deviceId, action);
+    }
+
+    /** 盘点差值快照：current=盘点基准账面可售数，delta=实盘−账面（正=盘盈 / 负=盘亏）。 */
+    public record StocktakeDelta(int current, int delta) {}
+
+    /**
+     * 盘点差值探查（锁内 + expectedQuantity CAS）：
+     * 供盘盈调整单提交前计算 delta。无批次的历史裸库存会先并入 LEGACY-OPENING 批次
+     * （可售总量不变，仅补账本支撑），不写汇总调整/流水；异常时由外层事务整体回滚。
+     */
+    public StocktakeDelta inspectStocktake(String deviceId, String skuId, int countedQuantity,
+                                           Integer expectedQuantity) {
+        return runWithDeviceLotLock(deviceId, () -> {
+            boolean skuHasLot = hasLotForSku(deviceId, skuId);
+            if (!skuHasLot) {
+                materializeUntrackedInventory(deviceId, skuId);
+            }
+            return computeStocktakeDelta(deviceId, skuId, countedQuantity, expectedQuantity, skuHasLot);
+        });
+    }
+
+    private StocktakeDelta computeStocktakeDelta(String deviceId, String skuId, int countedQuantity,
+                                                 Integer expectedQuantity, boolean skuHasLot) {
+        DeviceSkuInventoryId id = new DeviceSkuInventoryId(deviceId, skuId);
+        int current = skuHasLot
+                ? lotRepository.sumSellableQuantity(deviceId, skuId)
+                : inventoryRepository.findById(id).map(DeviceSkuInventory::getQuantity).orElse(0);
+        if (expectedQuantity != null && expectedQuantity != current) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "台账已变化：商品 " + skuId + " 账面现为 " + current
+                            + "（提交时为 " + expectedQuantity + "），请重新核对后再提交");
+        }
+        return new StocktakeDelta(current, countedQuantity - current);
+    }
+
     @Transactional
     public void stocktakeAdjust(String deviceId, String skuId, int countedQuantity,
                                 Long operatorId, String refId) {
@@ -506,12 +564,15 @@ public class InventoryLotService {
     }
 
     /**
-     * 带乐观并发快照的盘点调账（2026-12-15 审查 P2）。
+     * 带乐观并发快照的盘点调账（2026-12-15 审查 P2；2026-12-23 混合模式收紧）。
      *
      * <p>调账是「实盘绝对值覆盖」：{@code delta = 实盘 − 库内当前值}。若商户数完货到点提交之间
      * 发生了销售扣减/补货，库内当前值已经变了，按旧快照算出来的实盘会把那笔变动直接抹掉。
      * 故在**批次锁内**核对 {@code expectedQuantity}（商户看到台账那一刻的账面数），
-     * 不一致即 409 整单回滚，由商户重新核对后再提交。
+     * 不一致即 409 整单回滚，由商户重新核对后再提交。</p>
+     *
+     * <p>2026-12-23：盘盈（delta&gt;0）不再直接加可售库存，必须走库存盘盈调整单 + 审批
+     * （{@code InventoryAdjustmentService}）；本方法只放行盘亏/持平。盘亏仍按 FEFO 即时落账。</p>
      */
     @Transactional
     public void stocktakeAdjust(String deviceId, String skuId, int countedQuantity,
@@ -524,36 +585,123 @@ public class InventoryLotService {
 
     private void doStocktakeAdjust(String deviceId, String skuId, int countedQuantity,
                                    Long operatorId, String refId, Integer expectedQuantity) {
-        DeviceSkuInventoryId id = new DeviceSkuInventoryId(deviceId, skuId);
         boolean skuHasLot = hasLotForSku(deviceId, skuId);
         if (!skuHasLot) {
             materializeUntrackedInventory(deviceId, skuId);
         }
-        int current = skuHasLot
-                ? lotRepository.sumSellableQuantity(deviceId, skuId)
-                : inventoryRepository.findById(id).map(DeviceSkuInventory::getQuantity).orElse(0);
-        if (expectedQuantity != null && expectedQuantity != current) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.CONFLICT,
-                    "台账已变化：商品 " + skuId + " 账面现为 " + current
-                            + "（提交时为 " + expectedQuantity + "），请重新核对后再提交");
-        }
-        int delta = countedQuantity - current;
-        if (delta == 0) {
+        StocktakeDelta d = computeStocktakeDelta(deviceId, skuId, countedQuantity, expectedQuantity, skuHasLot);
+        if (d.delta() == 0) {
             self.syncAggregateInventory(deviceId, skuId);
             return;
         }
-        if (delta > 0) {
-            SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
-            int shelfDays = sku != null && sku.getShelfLifeDays() != null ? sku.getShelfLifeDays() : 180;
-            LocalDate expiry = LocalDate.now().plusDays(shelfDays);
-            doAddRestock(deviceId, skuId, new RestockCommand(
-                    "STOCKTAKE-" + LocalDate.now(), LocalDate.now(), expiry, delta,
-                    new LotMovementRef(REPLENISH, refId, operatorId)));
-        } else {
-            deductFefoForRef(deviceId, skuId, -delta, "ADJ", "STOCKTAKE", refId, operatorId);
+        if (d.delta() > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "盘点盘盈需提交库存盘盈调整单并经审批后生效（商品 " + skuId + "）");
         }
+        deductFefoForRef(deviceId, skuId, -d.delta(), "ADJ", "STOCKTAKE", refId, operatorId);
         self.syncAggregateInventory(deviceId, skuId);
+    }
+
+    /**
+     * 退款回库结果：handled=false 表示该订单无扣减流水（历史裸库存/旧数据），调用方走旧兜底路径；
+     * handled=true 时 restored=实际回补数量，requested-restored 即因超原扣减上限被钳制的缺口。
+     */
+    public record RestoreOutcome(boolean handled, int requested, int restored) {
+        public static RestoreOutcome notHandled() {
+            return new RestoreOutcome(false, 0, 0);
+        }
+
+        public int shortfall() {
+            return Math.max(0, requested - restored);
+        }
+    }
+
+    /**
+     * 退款回库（2026-12-23 混合模式）：仅回补原订单实际扣减过的批次与数量。
+     *
+     * <p>按 inventory_movement（ref_type=ORDER, ref_id=orderId）还原该单该 SKU 每个批次的
+     * 「原扣减 − 已回库」余量，按余量上限回补；订单行只记了主批次，FEFO 跨批次扣减时
+     * 会按原扣减批次分别回补，绝不向新批次/未扣减批次凭空加货。</p>
+     *
+     * @return handled=false=该订单无扣减流水（历史裸库存/旧数据，由调用方按旧兜底路径处理）；
+     *         handled=true=已按流水限额处理（restored 可能因超限被钳制为更小值，shortfall&gt;0 须告警）
+     */
+    public RestoreOutcome restoreFromDeductedBatches(String deviceId, String skuId, String batchNoHint,
+                                                     int quantity, String orderId) {
+        if (quantity <= 0 || orderId == null || orderId.isBlank()) {
+            return RestoreOutcome.notHandled();
+        }
+        return runWithDeviceLotLock(deviceId, () -> doRestoreFromDeductedBatches(
+                deviceId, skuId, batchNoHint, quantity, orderId));
+    }
+
+    private RestoreOutcome doRestoreFromDeductedBatches(String deviceId, String skuId, String batchNoHint,
+                                                        int quantity, String orderId) {
+        List<InventoryMovement> movements = movementRepository
+                .findByRefTypeAndRefIdAndDeviceIdAndSkuIdOrderByMovementIdAsc(
+                        "ORDER", orderId, deviceId, skuId);
+        if (movements == null || movements.isEmpty()) {
+            return RestoreOutcome.notHandled();
+        }
+        Map<String, Integer> remainingByBatch = new LinkedHashMap<>();
+        boolean hasUsableDeduction = false;
+        for (InventoryMovement m : movements) {
+            if (m == null || m.getDeltaQty() == 0) {
+                continue;
+            }
+            String batch = m.getBatchNo();
+            if (batch == null || batch.isBlank()) {
+                continue;
+            }
+            if ("REFUND".equals(m.getMovementType()) && m.getDeltaQty() > 0) {
+                remainingByBatch.put(batch,
+                        Math.max(0, remainingByBatch.getOrDefault(batch, 0) - m.getDeltaQty()));
+            } else if (m.getDeltaQty() < 0 && !"REFUND_KEPT".equals(m.getMovementType())) {
+                hasUsableDeduction = true;
+                remainingByBatch.merge(batch, -m.getDeltaQty(), Integer::sum);
+            }
+        }
+        if (!hasUsableDeduction) {
+            // 只有 REFUND_KEPT（仅退款不回库）等非扣减流水：不是批次扣减口径，交回调用方走旧兜底
+            return RestoreOutcome.notHandled();
+        }
+        int totalRemaining = remainingByBatch.values().stream().mapToInt(Integer::intValue).sum();
+        if (totalRemaining <= 0) {
+            log.warn("refund restore skipped: no remaining deducted qty device={} sku={} order={}",
+                    deviceId, skuId, orderId);
+            return new RestoreOutcome(true, quantity, 0);
+        }
+        int toRestore = Math.min(quantity, totalRemaining);
+        if (quantity > totalRemaining) {
+            log.warn("refund restore clamped to original deduction device={} sku={} order={} want={} cap={}",
+                    deviceId, skuId, orderId, quantity, totalRemaining);
+        }
+        List<String> batches = new ArrayList<>();
+        if (batchNoHint != null && !batchNoHint.isBlank() && remainingByBatch.getOrDefault(batchNoHint, 0) > 0) {
+            batches.add(batchNoHint);
+        }
+        for (String batch : remainingByBatch.keySet()) {
+            if (!batches.contains(batch)) {
+                batches.add(batch);
+            }
+        }
+        int restored = 0;
+        int left = toRestore;
+        for (String batch : batches) {
+            if (left <= 0) {
+                break;
+            }
+            int avail = remainingByBatch.getOrDefault(batch, 0);
+            int take = Math.min(avail, left);
+            if (take <= 0) {
+                continue;
+            }
+            doRestoreToBatch(deviceId, skuId, batch, take, "ORDER", orderId);
+            remainingByBatch.put(batch, avail - take);
+            restored += take;
+            left -= take;
+        }
+        return new RestoreOutcome(true, quantity, restored);
     }
 
     @Transactional
@@ -982,12 +1130,15 @@ public class InventoryLotService {
     }
 
     private void recordMovement(String deviceId, String skuId, InventoryMovementCommand command) {
+        // CONCURRENCY: 纯追加流水（单行 INSERT，无读改写）；所有调用方均在 runWithDeviceLotLock
+        // 设备锁内执行，成本金额随命令快照写入（S-07），不引入新的并发写窗口。
         InventoryMovement m = new InventoryMovement();
         m.setDeviceId(deviceId);
         m.setSkuId(skuId);
         m.setBatchNo(command.batchNo());
         m.setMovementType(command.movementType());
         m.setDeltaQty(command.deltaQty());
+        m.setCostCents(command.costCents());
         m.setRefType(command.ref().refType());
         m.setRefId(command.ref().refId());
         m.setOperatorId(command.ref().operatorId());

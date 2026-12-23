@@ -567,17 +567,18 @@ public class MerchantReplenishmentService {
         task.setClientRequestNo(clientRequestNo.isEmpty() ? null : clientRequestNo);
         task = taskRepository.save(task);
 
-        // 出库与任务解耦：分仓无可用库存时仍生成补货任务（RESTORM 行兜底），避免同事务 rollback-only
+        // 所有商品补货必须有仓库出库来源（采购/调拨等入库后再出库）；仓库无可用库存时禁止凭空生成补货任务。
         Long outboundId = warehouseService.tryCreateOutboundFromLines(
                 route.getRouteId(), deviceId, userId, skuQty, null, "merchant self replenish");
-        if (outboundId != null) {
-            task.setOutboundId(outboundId);
-            taskRepository.save(task);
-            // 草稿出库行即可生成现场补货明细，无需等发运
-            replenishmentService.generateLinesFromOutbound(outboundId);
-        } else {
-            replenishmentService.seedDraftRestockLines(task.getTaskId(), deviceId, skuQty);
+        if (outboundId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "分仓暂无可用库存，请先完成采购入库或调拨入库后再发起补货");
         }
+        warehouseService.assertOutboundCoversRequest(outboundId, deviceId, skuQty);
+        task.setOutboundId(outboundId);
+        taskRepository.save(task);
+        // 草稿出库行即可生成现场补货明细，无需等发运
+        replenishmentService.generateLinesFromOutbound(outboundId);
 
         auditService.appendLog(userId, "MERCHANT_SELF_REPLENISH", REPLENISHMENT_TASK,
                 String.valueOf(task.getTaskId()),

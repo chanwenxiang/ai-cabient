@@ -35,18 +35,22 @@ public class InventoryService {
     private final DistributedLockService lockService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final InventoryService self;
+    /** 回库被原扣减上限钳制时写异常留痕（@Lazy 防与异常中心/结算链路循环依赖）。 */
+    private final OpsExceptionService opsExceptionService;
 
     public InventoryService(DeviceSkuInventoryMapper inventoryRepository,
                             InventoryLotService inventoryLotService,
                             DeviceSlotService deviceSlotService,
                             DeviceValidationService deviceValidationService,
-                            DistributedLockService lockService, @Lazy InventoryService self) {
+                            DistributedLockService lockService, @Lazy InventoryService self,
+                            @Lazy OpsExceptionService opsExceptionService) {
         this.inventoryRepository = inventoryRepository;
         this.inventoryLotService = inventoryLotService;
         this.deviceSlotService = deviceSlotService;
         this.deviceValidationService = deviceValidationService;
         this.lockService = lockService;
         this.self = self;
+        this.opsExceptionService = opsExceptionService;
     }
 
     /** 扣减库存，有批次时 FEFO；返回 skuId -> 主批次号。 */
@@ -171,6 +175,15 @@ public class InventoryService {
         String batch = batchBySku != null ? batchBySku.get(item.skuId()) : null;
         // 回库审计必须挂 order_id：写侧 CROSS_LINK B 要求 inventory_movement.ref_id = 退款单号
         String refId = (orderId != null && !orderId.isBlank()) ? orderId : null;
+        // 2026-12-23 混合模式：优先按原订单扣减流水限额回补原批次（不向新批次/未扣减批次凭空加货）
+        InventoryLotService.RestoreOutcome restored = inventoryLotService.restoreFromDeductedBatches(
+                deviceId, item.skuId(), batch, item.quantity(), orderId);
+        if (restored != null && restored.handled()) {
+            if (restored.shortfall() > 0) {
+                reportRestoreShortfall(deviceId, item.skuId(), orderId, restored);
+            }
+            return null;
+        }
         if (batch != null && !batch.isBlank()) {
             return inventoryLotService.restoreToBatch(
                     deviceId, item.skuId(), batch, item.quantity(), ORDER, refId);
@@ -181,6 +194,32 @@ public class InventoryService {
         }
         applyDelta(deviceId, item.skuId(), item.quantity());
         return null;
+    }
+
+    /**
+     * 退款回库请求数量超过原订单实际扣减余量（已按上限无货可回）时留异常给运营核对：
+     * 退款/免单流程照常推进不阻断，但不能再静默少回——异常卡点带订单/柜机/缺口供人工处理。
+     */
+    private void reportRestoreShortfall(String deviceId, String skuId, String orderId,
+                                        InventoryLotService.RestoreOutcome outcome) {
+        String detail = "退款回库数量超过原扣减上限：柜机 " + deviceId + " 商品 " + skuId
+                + " 申请回库 " + outcome.requested() + " 件，原扣减余量仅 " + outcome.restored()
+                + " 件（缺口 " + outcome.shortfall() + " 件），已按上限回补。请核对退款单与柜内实物库存。";
+        log.error("refund restore clamped device={} sku={} order={} requested={} restored={} shortfall={}",
+                deviceId, skuId, orderId, outcome.requested(), outcome.restored(), outcome.shortfall());
+        if (opsExceptionService == null) {
+            return;
+        }
+        try {
+            opsExceptionService.reportIndependent("INVENTORY_MISMATCH", "MEDIUM",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(deviceId, null, orderId, null),
+                    orderId + ":" + skuId,
+                    "退款回库数量受原扣减上限钳制", detail);
+        } catch (RuntimeException e) {
+            // 异常留痕失败不得反向阻断退款主流程，已有 error 日志兜底
+            log.warn("refund restore shortfall report failed device={} sku={} order={}: {}",
+                    deviceId, skuId, orderId, e.getMessage());
+        }
     }
 
     /**

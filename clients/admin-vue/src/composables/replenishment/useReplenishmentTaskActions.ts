@@ -42,6 +42,7 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
   const openDoorLoading = ref<number | null>(null);
   const cancelRouteLoading = ref<number | null>(null);
   const cancelTaskLoading = ref<number | null>(null);
+  const cancellingNoOutbound = ref(false);
 
   function deviceOnline(deviceId?: string) {
     if (!deviceId) return false;
@@ -120,6 +121,59 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
     return ['PENDING', 'IN_PROGRESS'].includes(String(task.status || ''));
   }
 
+  /** S-03：当前页加载到的路线里，「开放且无出库单」的遗留任务（批量清理候选）。 */
+  const noOutboundTaskIds = computed<number[]>(() => {
+    const ids: number[] = [];
+    for (const route of deps.routes.value || []) {
+      for (const t of route.tasks || []) {
+        if (!t?.taskId) continue;
+        if (t.outboundId != null) continue;
+        if (!['PENDING', 'IN_PROGRESS'].includes(String(t.status || ''))) continue;
+        ids.push(Number(t.taskId));
+      }
+    }
+    return ids;
+  });
+
+  async function cancelNoOutboundTasks() {
+    const ids = noOutboundTaskIds.value;
+    if (!ids.length) return;
+    try {
+      await ElMessageBox.confirm(
+        `将批量取消 ${ids.length} 个「无出库单且未上架」的遗留补货任务（任务 ${ids.join('、')}）。\n` +
+          '仅还没有上架记录的任务可取消；已上架或已有出库单的任务会被跳过并提示原因。是否继续？',
+        '批量清理无出库单任务',
+        { type: 'warning', confirmButtonText: '确认批量取消' }
+      );
+    } catch {
+      return;
+    }
+    cancellingNoOutbound.value = true;
+    try {
+      const res = await api.request<{
+        cancelled?: number;
+        failed?: number;
+        failures?: { taskId?: number; message?: string }[];
+      }>(AdminEndpoints.replenishmentTasksCancelNoOutbound, 'POST', { taskIds: ids });
+      const cancelled = Number(res?.cancelled) || 0;
+      const failed = Number(res?.failed) || 0;
+      if (failed > 0) {
+        const detail = (res?.failures || [])
+          .slice(0, 3)
+          .map((f) => `#${f.taskId} ${f.message || '取消失败'}`)
+          .join('；');
+        ElMessage.warning(`已取消 ${cancelled} 个，${failed} 个未取消：${detail}`);
+      } else {
+        ElMessage.success(`已批量取消 ${cancelled} 个无出库单任务`);
+      }
+      await deps.reloadCurrentTab();
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : '批量取消失败');
+    } finally {
+      cancellingNoOutbound.value = false;
+    }
+  }
+
   async function cancelEmptyTask(task: ReplenishmentTaskRow) {
     if (!task?.taskId) return;
     try {
@@ -171,13 +225,12 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
     }
     openDoorLoading.value = task.taskId ?? null;
     try {
-      const session = await api.request<{ sessionId?: string }>(
-        AdminEndpoints.restockOpenDoor,
-        'POST',
-        { deviceId: task.deviceId, taskId: task.taskId }
-      );
+      await api.request<{ sessionId?: string }>(AdminEndpoints.restockOpenDoor, 'POST', {
+        deviceId: task.deviceId,
+        taskId: task.taskId
+      });
       ElMessage.success({
-        message: session?.sessionId ? `开门已下发（${session.sessionId}）` : '开门指令已下发',
+        message: '开门指令已下发',
         duration: 4000
       });
       await deps.reloadCurrentTab();
@@ -195,6 +248,9 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
     openDoorLoading,
     cancelRouteLoading,
     cancelTaskLoading,
+    cancellingNoOutbound,
+    noOutboundTaskIds,
+    cancelNoOutboundTasks,
     deviceOnline,
     deviceSalesLocked,
     canOpenRestock,

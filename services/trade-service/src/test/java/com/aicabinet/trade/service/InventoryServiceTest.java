@@ -29,6 +29,7 @@ class InventoryServiceTest {
     @Mock DeviceSlotService deviceSlotService;
     @Mock DeviceValidationService deviceValidationService;
     @Mock DistributedLockService lockService;
+    @Mock OpsExceptionService opsExceptionService;
 
     InventoryService inventoryService;
 
@@ -36,7 +37,7 @@ class InventoryServiceTest {
     void setUp() {
         inventoryService = new InventoryService(
                 inventoryRepository, inventoryLotService, deviceSlotService,
-                deviceValidationService, lockService, null);
+                deviceValidationService, lockService, null, opsExceptionService);
         org.springframework.test.util.ReflectionTestUtils.setField(inventoryService, "self", inventoryService);
         lenient().when(lockService.tryLock(eq(InventoryService.deviceLockKey("CAB-001")), anyLong(), anyLong())).thenReturn(true);
         lenient().when(inventoryLotService.hasSellableLots(any(), any())).thenReturn(false);
@@ -156,6 +157,26 @@ class InventoryServiceTest {
 
         verify(inventoryLotService).restoreToBatch(
                 "CAB-001", "SKU-DEMO-001", "BATCH-A", 2, "ORDER", "O-777");
+    }
+
+    /** 2026-12-23 混合模式：有原订单扣减流水时按原批次限额回补，不再走新批次/汇总兜底。 */
+    @Test
+    void restoreForOrder_usesOriginalDeductionLimitWhenPresent() {
+        when(inventoryLotService.restoreFromDeductedBatches(
+                eq("CAB-001"), eq("SKU-DEMO-001"), eq("BATCH-A"), eq(2), eq("O-778")))
+                .thenReturn(new InventoryLotService.RestoreOutcome(true, 2, 1));
+
+        inventoryService.restoreForOrder("CAB-001",
+                List.of(new RecognizedItem("SKU-DEMO-001", 2, 1f)),
+                Map.of("SKU-DEMO-001", "BATCH-A"), "O-778");
+
+        verify(inventoryLotService).restoreFromDeductedBatches(
+                "CAB-001", "SKU-DEMO-001", "BATCH-A", 2, "O-778");
+        verify(inventoryLotService, never()).restoreToBatch(any(), any(), any(), anyInt(), any(), any());
+        // 被原扣减上限钳制（请求 2 只回 1）必须写异常留痕，不能静默少回
+        verify(opsExceptionService).reportIndependent(
+                eq("INVENTORY_MISMATCH"), eq("MEDIUM"), any(),
+                eq("O-778:SKU-DEMO-001"), anyString(), anyString());
     }
 
     /** I1: 有 lot 账本可售不足时 409，禁止汇总表虚扣。 */

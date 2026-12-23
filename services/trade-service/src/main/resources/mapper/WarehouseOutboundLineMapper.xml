@@ -27,5 +27,17 @@
       AND l.handover_status <> 'CANCELLED'
     ]]>
   </select>
+  <!-- C-01：与 sumAllocatedQty 同口径按 SKU+批次聚合，供临时补货分仓库存预检一次取全仓 -->
+  <select id="selectAllocatedBySkuBatch" resultType="java.util.LinkedHashMap">
+    <![CDATA[
+    SELECT l.sku_id AS c0, l.batch_no AS c1, COALESCE(SUM(l.quantity), 0) AS c2
+    FROM warehouse_outbound_line l
+    JOIN warehouse_outbound o ON o.outbound_id = l.outbound_id
+    WHERE o.warehouse_id = #{warehouseId}
+      AND o.status IN ('DRAFT', 'PICKED')
+      AND l.handover_status <> 'CANCELLED'
+    GROUP BY l.sku_id, l.batch_no
+    ]]>
+  </select>
 
 </mapper>

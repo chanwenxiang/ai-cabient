@@ -730,6 +730,19 @@ public class MerchantPortalController {
     }
 
     /**
+     * C-01 临时补货「分仓库存」预检：柜机所属分仓下柜内台账 SKU（含下架残留行，前端按在架过滤）的
+     * FEFO 可领数量（未过期批次 − 未完结出库预留）。
+     * 只读预检；前端据此展示/封顶输入，提交仍由出库分配兜底。
+     */
+    @RequiresPermissions("merchant:replenishment:view")
+    @GetMapping("/replenishment/warehouse-stock")
+    public ApiResponse<List<com.aicabinet.common.dto.MerchantWarehouseStockDto>> replenishmentWarehouseStock(
+            HttpServletRequest request,
+            @RequestParam(name = "deviceId") String deviceId) {
+        return ApiResponse.ok(merchantPortalService.replenishmentWarehouseStock(userId(request), deviceId));
+    }
+
+    /**
      * 「备货单预览」：按柜分组、按「补满」口径（上限−实际−在途），与阈值自动建议同源。
      * includeZero=true 时列出柜内全部在架商品（手动生成页），默认只列有缺口的行（备货单页）。
      */

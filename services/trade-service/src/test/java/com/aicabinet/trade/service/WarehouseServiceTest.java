@@ -1124,4 +1124,48 @@ class WarehouseServiceTest {
 
         verify(outboundRepository).findAllFiltered("WH-1", "SHIPPED");
     }
+
+    // ── 2026-12-24 审查 M-5：建单后核对每 SKU 实分数量，部分分配不得静默少建 ──
+
+    private WarehouseOutboundLine outboundLine(String skuId, int qty) {
+        WarehouseOutboundLine l = new WarehouseOutboundLine();
+        l.setSkuId(skuId);
+        l.setQuantity(qty);
+        return l;
+    }
+
+    @Test
+    void assertOutboundCoversRequest_allCovered_passes() {
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(81L, "CAB-1"))
+                .thenReturn(List.of(outboundLine("SKU-A", 5), outboundLine("SKU-B", 2)));
+
+        assertDoesNotThrow(() -> warehouseService.assertOutboundCoversRequest(
+                81L, "CAB-1", Map.of("SKU-A", 5, "SKU-B", 1)));
+    }
+
+    @Test
+    void assertOutboundCoversRequest_partialAllocation_throwsConflictWithShortage() {
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(82L, "CAB-1"))
+                .thenReturn(List.of(outboundLine("SKU-A", 5)));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> warehouseService.assertOutboundCoversRequest(82L, "CAB-1",
+                        Map.of("SKU-A", 5, "SKU-B", 3)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("SKU-B 需 3 件、分仓仅可分 0 件"), ex.getReason());
+        assertFalse(ex.getReason().contains("SKU-A"), "已满足的 SKU 不应出现在缺口里");
+    }
+
+    @Test
+    void assertOutboundCoversRequest_clampedQty_throwsConflict() {
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(83L, "CAB-1"))
+                .thenReturn(List.of(outboundLine("SKU-A", 2)));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> warehouseService.assertOutboundCoversRequest(83L, "CAB-1", Map.of("SKU-A", 4)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("SKU-A 需 4 件、分仓仅可分 2 件"), ex.getReason());
+    }
 }

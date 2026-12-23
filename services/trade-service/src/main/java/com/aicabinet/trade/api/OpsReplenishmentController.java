@@ -63,7 +63,8 @@ public class OpsReplenishmentController {
 
     @RequiresPermissions("ops:replenishment:edit")
     @PutMapping("/inventory")
-    public ApiResponse<DeviceInventoryDto> upsertInventory(HttpServletRequest request, @RequestBody DeviceInventoryDto body) {
+    public ApiResponse<DeviceInventoryDto> upsertInventory(
+            HttpServletRequest request, @RequestBody UpsertDeviceInventoryRequest body) {
         Long operatorId = operatorId(request);
         DeviceInventoryDto saved = replenishmentAdminService.upsertInventory(operatorId, body);
         auditService.appendLog(operatorId, "REPLENISH_INVENTORY_UPSERT", "DEVICE_INVENTORY",
@@ -182,6 +183,20 @@ public class OpsReplenishmentController {
         auditService.appendLog(operatorId, "REPLENISH_TASK_CANCEL_EMPTY", "REPLENISHMENT_TASK",
                 String.valueOf(taskId), "空任务取消");
         return ApiResponse.ok(cancelled);
+    }
+
+    /** S-03：批量取消上线前遗留的「无出库单且未上架」开放任务（逐任务校验，部分失败不阻断）。 */
+    @RequiresPermissions("ops:replenishment:edit")
+    @PostMapping("/replenishment/tasks/cancel-no-outbound")
+    public ApiResponse<CancelReplenishmentTasksResult> cancelNoOutboundTasks(
+            HttpServletRequest request,
+            @Valid @RequestBody CancelReplenishmentTasksRequest body) {
+        Long operatorId = operatorId(request);
+        CancelReplenishmentTasksResult result =
+                replenishmentAdminService.cancelNoOutboundTasks(operatorId, body.taskIds());
+        auditService.appendLog(operatorId, "REPLENISH_TASK_CANCEL_NO_OUTBOUND_BATCH", "REPLENISHMENT_TASK",
+                null, "批量清理无出库单空任务 成功=" + result.cancelled() + " 失败=" + result.failed());
+        return ApiResponse.ok(result);
     }
 
     /** 设备侧效期告警（PullOffTask 拉下架任务）；与分仓维度的 /warehouse/expiry-alerts 不是同一份数据。 */

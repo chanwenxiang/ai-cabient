@@ -576,8 +576,9 @@ public class DisputeService {
     @Transactional(readOnly = true)
     public List<DisputeTicketDto> listMyTickets(Long userId) {
         // 消费者列表不签发录像地址（CB-030 后消费端无视频面）
-        return disputeRepository.findByUserIdOrderByCreatedAtDesc(userId)
-                .stream().map(t -> toDto(t, false)).toList();
+        List<DisputeTicket> tickets = disputeRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        java.util.Set<String> jiangyiVideoSessions = prefetchJiangyiVideoSessions(tickets);
+        return tickets.stream().map(t -> toDto(t, false, jiangyiVideoSessions)).toList();
     }
 
     /**
@@ -605,8 +606,9 @@ public class DisputeService {
     @Transactional(readOnly = true)
     public List<DisputeTicketDto> listOpenTickets(Long operatorId) {
         permissionService.requirePermission(operatorId, PERM_OPS_DISPUTE);
-        return disputeRepository.findByStatusOrderByCreatedAtDesc("OPEN")
-                .stream().map(t -> toDto(t, false)).toList();
+        List<DisputeTicket> tickets = disputeRepository.findByStatusOrderByCreatedAtDesc("OPEN");
+        java.util.Set<String> jiangyiVideoSessions = prefetchJiangyiVideoSessions(tickets);
+        return tickets.stream().map(t -> toDto(t, false, jiangyiVideoSessions)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -627,8 +629,9 @@ public class DisputeService {
                     blankToNull(query.orderId()),
                     blankToNull(query.category()), blankToNull(query.reviewCode()), pageable);
         }
+        java.util.Set<String> jiangyiVideoSessions = prefetchJiangyiVideoSessions(result.getContent());
         return new PageResult<>(
-                result.getContent().stream().map(t -> toDto(t, false)).toList(),
+                result.getContent().stream().map(t -> toDto(t, false, jiangyiVideoSessions)).toList(),
                 result.getNumber(),
                 result.getSize(),
                 result.getTotalElements()
@@ -1104,14 +1107,17 @@ public class DisputeService {
      * </ul>
      * 适用于 ops / merchant 争议结案，以及异常中心人工处置（{@code OpsExceptionService}）。
      */
-    static void validateVideoReviewGate(ShoppingSession session, ResolveDisputeRequest body) {
+    void validateVideoReviewGate(ShoppingSession session, ResolveDisputeRequest body) {
         validateVideoReviewGate(session, body.videoReviewed(), body.noVideoAck());
     }
 
     /** 供异常中心等非争议请求体复用同一录像核验判据，避免另写一套阈值漂移。 */
-    static void validateVideoReviewGate(ShoppingSession session, Boolean reviewed, Boolean ack) {
-        boolean hasVideo = hasSessionVideo(session == null ? null : session.getVideoUri());
+    void validateVideoReviewGate(ShoppingSession session, Boolean reviewed, Boolean ack) {
+        validateVideoReviewGate(hasVideoForReview(session), reviewed, ack);
+    }
 
+    /** 纯布尔重载：调用方已按统一“有录像”判据算好 hasVideo。 */
+    static void validateVideoReviewGate(boolean hasVideo, Boolean reviewed, Boolean ack) {
         if (Boolean.TRUE.equals(reviewed) && Boolean.TRUE.equals(ack)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "录像核验冲突：不能同时勾选已核对和无录像");
         }
@@ -1134,6 +1140,34 @@ public class DisputeService {
      */
     static boolean hasSessionVideo(String videoUri) {
         return videoUri != null && !videoUri.isBlank();
+    }
+
+    /**
+     * 2026-12-23：核验闸“有录像”统一判据 = 旧边缘 video_uri 非空 或 将邑视频台账存在非空 video_urls。
+     * 将邑柜机从不上报 shopping_session.video_uri，只读它会把将邑单误判成无录像。
+     */
+    boolean hasVideoForReview(ShoppingSession session) {
+        if (session == null) {
+            return false;
+        }
+        if (hasSessionVideo(session.getVideoUri())) {
+            return true;
+        }
+        return jiangyiOrderVideoService.hasPlayableVideo(session.getSessionId());
+    }
+
+    /** 列表路径批量预取将邑台账可播订单，避免逐行查库。 */
+    private java.util.Set<String> prefetchJiangyiVideoSessions(List<DisputeTicket> tickets) {
+        if (tickets == null || tickets.isEmpty()) {
+            return java.util.Set.of();
+        }
+        List<String> ids = tickets.stream().map(DisputeTicket::getSessionId)
+                .filter(id -> id != null && !id.isBlank()).map(String::trim).distinct().toList();
+        if (ids.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<String> found = jiangyiOrderVideoService.orderNosWithPlayableVideo(ids);
+        return found == null ? java.util.Set.of() : found;
     }
 
     /** 结案类型必填；兼容历史脚本把字段写成 action（由 DTO @JsonAlias 映射）。 */
@@ -1208,7 +1242,7 @@ public class DisputeService {
     }
 
     private DisputeTicketDto toDto(DisputeTicket ticket) {
-        return toDto(ticket, true);
+        return toDto(ticket, true, null);
     }
 
     /**
@@ -1217,11 +1251,20 @@ public class DisputeService {
      *        （2026-10-11 收尾D）。运营要看录像时经详情端点（getTicket）按单签发。
      */
     private DisputeTicketDto toDto(DisputeTicket ticket, boolean includeVideoPreview) {
+        return toDto(ticket, includeVideoPreview, null);
+    }
+
+    private DisputeTicketDto toDto(DisputeTicket ticket, boolean includeVideoPreview,
+                                   java.util.Set<String> jiangyiVideoSessions) {
         ShoppingSession session = sessionRepository.findById(ticket.getSessionId()).orElse(null);
         String deviceId = session != null ? session.getDeviceId() : null;
         List<OrderLineDto> suggested = enrichLines(parseItems(ticket.getItems()), deviceId);
         List<OrderLineDto> resolved = enrichLines(parseItems(ticket.getResolutionItems()), deviceId);
         String videoUri = session != null ? session.getVideoUri() : null;
+        boolean videoReviewRequired = session != null && (hasSessionVideo(session.getVideoUri())
+                || (jiangyiVideoSessions != null
+                ? jiangyiVideoSessions.contains(session.getSessionId())
+                : jiangyiOrderVideoService.hasPlayableVideo(session.getSessionId())));
         String sessionState = session != null ? session.getState().name() : null;
         String orderId = session != null ? session.getOrderId() : null;
         var orderOpt = orderRepository.findBySessionId(ticket.getSessionId());
@@ -1269,7 +1312,8 @@ public class DisputeService {
                 consumerCopy.title(),
                 consumerCopy.detail(),
                 amountDiff,
-                previewUrls);
+                previewUrls,
+                videoReviewRequired);
     }
 
     @Transactional(readOnly = true)
@@ -1285,7 +1329,7 @@ public class DisputeService {
         boolean canResolve = DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())
                 && permissionService.hasPermission(userId, "merchant:disputes:resolve");
         return new MerchantDisputeDetailDto(dto, messages, canReply, canResolve,
-                hasSessionVideo(dto.videoUri()));
+                dto.videoReviewRequired());
     }
 
     /**
@@ -1389,6 +1433,7 @@ public class DisputeService {
         String sessionState = session != null ? session.getState().name() : null;
         String orderId = session != null ? session.getOrderId() : null;
         String videoUri = session != null ? session.getVideoUri() : null;
+        boolean videoReviewRequired = hasVideoForReview(session);
         java.util.List<String> previewUrls = includeVideoPreview
                 ? previewUrlsFor(videoUri, ticket.getSessionId())
                 : java.util.List.of();
@@ -1437,7 +1482,8 @@ public class DisputeService {
                 consumerCopy.title(),
                 consumerCopy.detail(),
                 amountDiff,
-                previewUrls);
+                previewUrls,
+                videoReviewRequired);
     }
 
     Integer resolveBilledAmountCents(CabinetOrder order) {

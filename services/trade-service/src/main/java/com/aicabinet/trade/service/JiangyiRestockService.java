@@ -408,7 +408,7 @@ public class JiangyiRestockService {
                         "JIANGYI_AUTO_RESTOCK_SYNC_FAIL",
                         "MEDIUM",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(deviceId, null, null, null),
-                        "将邑货道自动同步失败",
+                        "商品上架同步失败",
                         "补货后自动同步将邑货道未成功（floorNum=1 全量覆盖语义），厂商侧在售面可能与我方台账不一致，"
                                 + "请到运营台手动面板重新提交最终库存。原因: " + e.getMessage());
             } catch (Exception reportEx) {

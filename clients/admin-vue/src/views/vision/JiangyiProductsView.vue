@@ -39,7 +39,7 @@ interface Policy {
   shotCount: number;
   shotHints: string[];
 }
-/** 我方 SKU 搜索项（只取搜索需要的三个字段） */
+/** 平台商品搜索项（只取搜索需要的三个字段） */
 interface SkuOption {
   skuId: string;
   skuName?: string;
@@ -51,7 +51,7 @@ const stateLoading = ref(false);
 const state = ref<ProductState | null>(null);
 
 /**
- * 按商品名搜我方 SKU（2026-11-10 用户反馈：查审核状态必须记 69 码太反人类）。
+ * 按商品名搜平台商品（2026-11-10 用户反馈：查审核状态必须记 69 码太反人类）。
  * 选中即带出条码并自动查询；手动输入 69 码的入口保留（未进我方商品库的条码仍可直接查）。
  */
 const pickedSkuId = ref('');
@@ -249,9 +249,9 @@ async function doCreate() {
     state.value = res ?? null;
     queryBarCode.value = createForm.barCode.trim();
     if (!res) {
-      // 后端只在条码已挂接我方 SKU 时返回状态快照；未挂接的新条码返回 null，不能解引用
+      // 后端只在条码已挂接平台商品时返回状态快照；未挂接的新条码返回 null，不能解引用
       showSuccessToast(
-        '建档成功：该条码尚未挂接我方 SKU（暂无状态快照）。请到「商品管理 → 将邑挂接」搜索或输入该条码完成挂接，再按状态推进（待手机采集则到商户小程序「商品采集」页拍照提交）'
+        '建档成功：该条码尚未挂接平台商品（暂无状态快照）。请到「商品管理 → 将邑挂接」搜索或输入该条码完成挂接，再按状态推进（待手机采集则到商户小程序「商品采集」页拍照提交）'
       );
       return;
     }
@@ -259,8 +259,8 @@ async function doCreate() {
     const stateText = jiangyiStateText(resState);
     showSuccessToast(
       resState === 'READY'
-        ? `建档成功（${stateText}）：该商品已有识别资料，可免采集；请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU 后再上架`
-        : `建档成功（${stateText}）：请到「商品管理 → 将邑挂接」把该条码挂接到我方 SKU；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交`
+        ? `建档成功（${stateText}）：该商品已有识别资料，可免采集；请到「商品管理 → 将邑挂接」把该条码挂接到平台商品后再上架`
+        : `建档成功（${stateText}）：请到「商品管理 → 将邑挂接」把该条码挂接到平台商品；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交`
     );
   } catch (e) {
     ElMessage.error(errorMessage(e, '建档失败'));
@@ -313,7 +313,7 @@ onMounted(async () => {
           <div class="page-card-head__title">
             <span class="title"
               >将邑商品<HelpTip
-                content="本页负责建档、查状态、批量刷新与看驳回原因。本页建档只建将邑商品，不会建立我方 SKU 挂接：新条码建档后请到「商品管理 → 将邑挂接」把条码挂接到我方 SKU。已有识别资料（可补货/免采集）可直接到设备详情补货上架；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交；手机图审核中等待结果；审核通过（可补货）后到设备详情同步上架。拍照采集须现场实物拍摄，按提示逐张拍、背景统一干净、平视居中。"
+                content="本页负责建档、查状态、批量刷新与看驳回原因。本页建档只建将邑商品，不会建立平台商品挂接：新条码建档后请到「商品管理 → 将邑挂接」把条码挂接到平台商品。已有识别资料（可补货/免采集）可直接到设备详情补货上架；待手机采集或已驳回的到商户小程序「商品采集」页拍照提交；手机图审核中等待结果；审核通过（可补货）后到设备详情同步上架。拍照采集须现场实物拍摄，按提示逐张拍、背景统一干净、平视居中。"
                 aria-label="采集与建档口径"
             /></span>
           </div>
@@ -325,8 +325,8 @@ onMounted(async () => {
     </template>
 
     <div class="jy-products-note">
-      本页建档只建将邑商品，不会建立我方 SKU 挂接；新条码建档后请到「商品管理 →
-      将邑挂接」把该条码挂接到我方 SKU。状态指引：可补货（免采集）=
+      本页建档只建将邑商品，不会建立平台商品挂接；新条码建档后请到「商品管理 →
+      将邑挂接」把该条码挂接到平台商品。状态指引：可补货（免采集）=
       已有识别资料，可直接到设备详情同步上架；待手机采集 / 已驳回 =
       到商户小程序「商品采集」页拍照提交；手机图审核中 = 等待将邑审图；审核通过、可补货 =
       到设备详情同步上架，柜内采集为可选增强。
@@ -345,7 +345,7 @@ onMounted(async () => {
             reserve-keyword
             :remote-method="searchSkus"
             :loading="skuSearching"
-            placeholder="按商品名称搜我方商品（免记 69 码），如：冰红茶"
+            placeholder="按商品名称搜平台商品（免记 69 码），如：冰红茶"
             style="width: 100%; margin-bottom: var(--space-2)"
             @change="onPickSku"
           >

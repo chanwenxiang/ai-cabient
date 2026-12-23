@@ -393,6 +393,8 @@ export const AdminEndpoints = {
   /** CB-038 任务级：只取消单张任务，不像路线级那样连带同路线其它任务 */
   replenishmentTaskCancelEmpty: (taskId: string | number) =>
     `${ops}/replenishment/tasks/${encodeURIComponent(String(taskId))}/cancel-empty`,
+  /** S-03：批量取消上线前遗留的「无出库单且未上架」开放任务 */
+  replenishmentTasksCancelNoOutbound: `${ops}/replenishment/tasks/cancel-no-outbound`,
   /** C3 商品模板（铺货模板）：设备货道陈列存为模板 / 套用（V368） */
   replenishmentReportStaff: (days: number | string) =>
     `${ops}/replenishment-report/staff?days=${encodeURIComponent(String(days))}`,
@@ -422,6 +424,9 @@ export const AdminEndpoints = {
     return `${ops}/warehouse/export?${q.toString()}`;
   },
   warehouseInbound: `${ops}/warehouse/inbound`,
+  /** 2026-12-23：仓库手工入库审批（其他入库 / 入库到货位）通过后落库存 */
+  warehouseInboundApprovalReview: (docNo: string) =>
+    `${ops}/warehouse/inbound-adjustments/${encodeURIComponent(docNo)}/review`,
   warehouseOutbounds: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/warehouse/outbounds?${query}`
@@ -743,6 +748,9 @@ export const AdminEndpoints = {
     `${ops}/rbac/operators/${encodeURIComponent(String(userId))}`,
   rbacOperatorResetPassword: (userId: string | number) =>
     `${ops}/rbac/operators/${encodeURIComponent(String(userId))}/reset-password`,
+  /** C-02：重新生成临时密码并重发短信（旧密码作废） */
+  rbacOperatorResendTempPassword: (userId: string | number) =>
+    `${ops}/rbac/operators/${encodeURIComponent(String(userId))}/resend-temp-password`,
   rbacUserRoles: (userId: string | number) =>
     `${ops}/rbac/users/${encodeURIComponent(String(userId))}/roles`,
   rbacUserMerchants: (userId: string | number) =>
@@ -809,6 +817,16 @@ export const AdminEndpoints = {
   /** MA-166：大额调账审批（MERCHANT_WALLET_ADJUST）人工审批 */
   merchantWalletAdjustReview: (bizId: string) =>
     `${ops}/merchant-withdraws/wallet-adjustments/${encodeURIComponent(bizId)}/review`,
+  /** 2026-12-23：库存盘盈调整单列表 / 审批（通过后生成盘盈凭据入可售库存） */
+  inventoryAdjustments: (query: URLSearchParams | string = '') =>
+    typeof query === 'string'
+      ? `${ops}/inventory-adjustments${query ? `?${query}` : ''}`
+      : `${ops}/inventory-adjustments?${query.toString()}`,
+  /** 审批前查看盘盈调整单明细（前后值/原因/凭证） */
+  inventoryAdjustmentDetail: (docNo: string) =>
+    `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}`,
+  inventoryAdjustmentReview: (docNo: string) =>
+    `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}/review`,
   approvalsTaskRead: (taskId: string | number) =>
     `${ops}/approvals/tasks/${encodeURIComponent(String(taskId))}/read`,
   approvalsMessageRead: (messageId: string | number) =>
@@ -1196,6 +1214,7 @@ export const ADMIN_ENDPOINT_PILOT_LITERALS = [
   '/api/v2/ops/admin/device-data-fee-bills',
   '/api/v2/ops/admin/reports',
   '/api/v2/ops/admin/inventory',
+  '/api/v2/ops/admin/inventory-adjustments',
   '/api/v2/ops/admin/sales-reports',
   '/api/v2/ops/admin/reconciliation',
   '/api/v2/ops/admin/consistency',

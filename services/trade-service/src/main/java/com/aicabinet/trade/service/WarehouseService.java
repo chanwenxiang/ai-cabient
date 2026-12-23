@@ -240,13 +240,57 @@ public class WarehouseService {
         return new PageResult<>(items, p, s, result.getTotal());
     }
 
+    /** 手工入库提交前校验（只校验不落库存）：委托解析写入仓 + 校验仓库存在且为有主仓。 */
+    public String validateManualInboundWarehouse(Long operatorId, String warehouseId) {
+        String wh = resolveWriteWarehouseId(warehouseId, operatorId);
+        warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
+        requireManagedOutboundWarehouse(wh);
+        return wh;
+    }
+
+    /** 手工入库明细校验（提交时与审批落账时共用，只校验不落库存）。 */
+    public void validateManualInboundLines(List<WarehouseInboundLineDto> lines) {
+        if (lines == null || lines.isEmpty()) {
+            throw badRequest("lines required");
+        }
+        for (WarehouseInboundLineDto dto : lines) {
+            if (dto == null) {
+                throw badRequest("inbound line required");
+            }
+            validateInboundLine(dto);
+        }
+    }
+
+    /**
+     * 手工入库落账原语：HTTP 入口不再直调（先经 {@link WarehouseInboundApprovalService} 审批），
+     * 仅在审批通过后由该服务按快照调用（保留提交人作为经办人记录）。
+     */
     @Transactional
     public WarehouseInboundRequest inbound(Long operatorId, WarehouseInboundRequest request) {
+        return doInbound(operatorId, request, false);
+    }
+
+    /**
+     * 审批通过后的落账入口（2026-12-24 审查 M-7）：权限与仓库范围已由审批闸
+     * （ops:warehouse:edit 或 ops:approval:list + 仓库范围）校验，这里不再按操作人重查
+     * 「仓库负责人」写权限——否则提交人被调离负责人后审批通过会 403 卡单，仅持审批权限的
+     * 审批人也无法独立完成落账。数据/仓库状态/无主仓校验照旧。
+     */
+    @Transactional
+    public WarehouseInboundRequest inboundOnApproved(Long operatorId, WarehouseInboundRequest request) {
+        return doInbound(operatorId, request, true);
+    }
+
+    private WarehouseInboundRequest doInbound(Long operatorId, WarehouseInboundRequest request,
+                                             boolean approvedSettlement) {
         if (request.requestId() == null || request.requestId().isBlank() || request.requestId().length() > 128) {
             throw badRequest("requestId required and must be at most 128 characters");
         }
-        // P1-31：写路径必须落到「本人负责的仓」，空白仓不再回退任意 ACTIVE 仓
-        String wh = resolveWriteWarehouseId(request.warehouseId(), operatorId);
+        // P1-31：写路径必须落到「本人负责的仓」，空白仓不再回退任意 ACTIVE 仓；
+        // 审批通过路径已由审批闸校验过权限与仓库范围，只校验请求仓号非空。
+        String wh = approvedSettlement
+                ? requireApprovedWarehouseId(request.warehouseId())
+                : resolveWriteWarehouseId(request.warehouseId(), operatorId);
         warehouseRepository.findByIdForUpdate(wh).orElseThrow(() -> notFound(WAREHOUSE));
         WarehouseInboundRequest canonical = new WarehouseInboundRequest(wh, request.refNo(), request.notes(),
                 request.lines(), request.requestId(), null);
@@ -962,6 +1006,46 @@ public class WarehouseService {
     @Transactional(readOnly = true)
     public List<WarehouseOutboundLine> outboundLinesForDevice(Long outboundId, String deviceId) {
         return outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(outboundId, deviceId);
+    }
+
+    /**
+     * 2026-12-24 审查 M-5：核对「每 SKU 实分数量」是否满足本次请求量。
+     * {@link #tryCreateOutboundFromLines} 只要有任意一行分到就返回 outboundId——多 SKU 时部分
+     * SKU 分不到或只分到一部分不会抛错，会被静默少建任务行；调用方必须在建任务前核对，
+     * 有缺口即 409 整单回滚（失败前已完成的其他写入随事务回滚），而不是悄悄少补。
+     */
+    public void assertOutboundCoversRequest(Long outboundId, String deviceId, Map<String, Integer> requested) {
+        if (outboundId == null || requested == null || requested.isEmpty()) {
+            return;
+        }
+        Map<String, Integer> allocated = new HashMap<>();
+        for (WarehouseOutboundLine line : outboundLineRepository
+                .findByOutboundIdAndDeviceIdOrderByLineIdAsc(outboundId, deviceId)) {
+            if (line == null || line.getSkuId() == null || line.getSkuId().isBlank()) {
+                continue;
+            }
+            int qty = line.getQuantity();
+            if (qty > 0) {
+                allocated.merge(line.getSkuId().trim(), qty, Integer::sum);
+            }
+        }
+        List<String> shortages = new ArrayList<>();
+        for (Map.Entry<String, Integer> entry : requested.entrySet()) {
+            String sku = entry.getKey() == null ? "" : entry.getKey().trim();
+            int need = entry.getValue() == null ? 0 : entry.getValue();
+            if (sku.isEmpty() || need <= 0) {
+                continue;
+            }
+            int got = allocated.getOrDefault(sku, 0);
+            if (got < need) {
+                shortages.add(sku + " 需 " + need + " 件、分仓仅可分 " + got + " 件");
+            }
+        }
+        if (!shortages.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "分仓可用库存不足：" + String.join("；", shortages)
+                            + "，请先完成采购/调拨入库后再发起补货");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -1989,6 +2073,14 @@ public class WarehouseService {
      * 系统任务（{@code operatorId == null}，如自动巡检/结算链路）没有「本人负责的仓」概念，
      * 只能走指定仓分支，且负责人校验退化为「该仓有人负责」（与改造前一致）。
      */
+    /** 审批通过落账：仓号必填（不以人员身份再推导写仓）。 */
+    private static String requireApprovedWarehouseId(String warehouseId) {
+        if (warehouseId == null || warehouseId.isBlank()) {
+            throw badRequest("入库仓库不能为空");
+        }
+        return warehouseId.trim();
+    }
+
     private String resolveWriteWarehouseId(String warehouseId, Long operatorId) {
         if (warehouseId != null && !warehouseId.isBlank()) {
             String wh = warehouseId.trim();

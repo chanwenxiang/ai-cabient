@@ -162,6 +162,40 @@ class OpsExceptionManualResolveTest {
         verify(settlementService).waiveAndRefund(session);
     }
 
+    @Test
+    void manualResolveWithJiangyiLedgerVideo_requiresVideoReviewed() {
+        OpsException item = openException("EX-VIDEO-JY", "S-VIDEO-JY");
+        ShoppingSession session = disputedSession("S-VIDEO-JY");
+        // 将邑单 shopping_session.video_uri 为空，但视频台账有可播分片
+        stubManualResolve(item, session);
+        when(jiangyiOrderVideoService.hasPlayableVideo("S-VIDEO-JY")).thenReturn(true);
+        when(settlementService.waiveAndRefund(session)).thenReturn(0);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.manualResolve(10001L, "EX-VIDEO-JY", "WAIVE", List.of(),
+                        "ops-waive-EX-VIDEO-JY", "no video reviewed", null, true));
+        assertTrue(ex.getReason().contains("存在录像"), ex.getReason());
+
+        service.manualResolve(10001L, "EX-VIDEO-JY", "WAIVE", List.of(),
+                "ops-waive-EX-VIDEO-JY", "video reviewed", true, null);
+        verify(settlementService).waiveAndRefund(session);
+    }
+
+    @Test
+    void manualResolve_videoGateRejection_writesNoSuccessAudit() {
+        OpsException item = openException("EX-VIDEO-AUDIT", "S-VIDEO-AUDIT");
+        ShoppingSession session = disputedSession("S-VIDEO-AUDIT");
+        session.setVideoUri("videos/session-audit.mp4");
+        stubManualResolve(item, session);
+
+        assertThrows(ResponseStatusException.class,
+                () -> service.manualResolve(10001L, "EX-VIDEO-AUDIT", "WAIVE", List.of(),
+                        "ops-waive-EX-VIDEO-AUDIT", "missing video reviewed", null, null));
+
+        org.mockito.Mockito.verifyNoInteractions(auditService);
+        verify(settlementService, never()).waiveAndRefund(any());
+    }
+
     private void stubManualResolve(OpsException item, ShoppingSession session) {
         when(repository.findByIdForUpdate(item.getExceptionId())).thenReturn(Optional.of(item));
         when(auditRepository.findByTargetTypeAndTargetIdOrderByCreatedAtAsc("OPS_EXCEPTION", item.getExceptionId()))

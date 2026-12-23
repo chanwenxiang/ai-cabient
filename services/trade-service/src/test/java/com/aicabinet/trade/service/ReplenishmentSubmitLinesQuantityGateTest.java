@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.ReplenishmentTaskLineDto;
 import com.aicabinet.common.dto.SubmitReplenishmentLinesRequest;
 import com.aicabinet.trade.domain.ReplenishmentTask;
+import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.PullOffTaskMapper;
 import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
@@ -22,6 +23,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -62,6 +64,16 @@ class ReplenishmentSubmitLinesQuantityGateTest {
                 sessionService, notificationService, distributedLockService, systemConfigService, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "self", replenishmentService);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+        lenient().when(warehouseService.outboundLinesForDevice(anyLong(), anyString()))
+                .thenAnswer(inv -> List.of(outboundLine("SKU-COLA", 1000), outboundLine("SKU-SPRITE", 1000),
+                        outboundLine("SKU-NOCAP", 1000)));
+    }
+
+    private static WarehouseOutboundLine outboundLine(String sku, int qty) {
+        WarehouseOutboundLine line = new WarehouseOutboundLine();
+        line.setSkuId(sku);
+        line.setQuantity(qty);
+        return line;
     }
 
     @Test
@@ -69,6 +81,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(11L);
         task.setDeviceId("CAB-1");
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(task));
 
@@ -88,6 +101,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(12L);
         task.setDeviceId("CAB-1");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(12L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
@@ -108,6 +122,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(13L);
         task.setDeviceId("CAB-1");
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(13L)).thenReturn(Optional.of(task));
 
@@ -127,6 +142,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(14L);
         task.setDeviceId("CAB-1");
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(task));
 
@@ -146,6 +162,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(15L);
         task.setDeviceId("CAB-1");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(15L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
@@ -167,6 +184,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(16L);
         task.setDeviceId("CAB-DOOR");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(16L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
@@ -195,6 +213,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(18L);
         task.setDeviceId("CAB-DOOR-SLOTS");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(18L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
@@ -224,6 +243,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(21L);
         task.setDeviceId("CAB-DOOR-INV");
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         task.setOutboundId(77L);
         when(taskRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(task));
@@ -256,6 +276,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(22L);
         task.setDeviceId("CAB-DOOR-INV2");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         task.setOutboundId(78L);
         when(taskRepository.findByIdForUpdate(22L)).thenReturn(Optional.of(task));
@@ -291,6 +312,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(23L);
         task.setDeviceId("CAB-DOOR-NOINV");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(23L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
@@ -303,7 +325,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         inv.setQuantity(1);
         inv.setCapacity(0);
         when(inventoryRepository.findByIdDeviceId("CAB-DOOR-NOINV")).thenReturn(List.of(inv));
-        when(inTransitService.qtyBySkuForDeviceExcludingOutbound("CAB-DOOR-NOINV", null))
+        when(inTransitService.qtyBySkuForDeviceExcludingOutbound("CAB-DOOR-NOINV", 900L))
                 .thenReturn(java.util.Map.of());
 
         ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
@@ -320,6 +342,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(24L);
         task.setDeviceId("CAB-DOOR-MULTI");
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(24L)).thenReturn(Optional.of(task));
         when(deviceSlotService.isDoorCabinet("CAB-DOOR-MULTI")).thenReturn(true);
@@ -330,7 +353,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         inv.setQuantity(2);
         inv.setCapacity(4);
         when(inventoryRepository.findByIdDeviceId("CAB-DOOR-MULTI")).thenReturn(List.of(inv));
-        when(inTransitService.qtyBySkuForDeviceExcludingOutbound("CAB-DOOR-MULTI", null))
+        when(inTransitService.qtyBySkuForDeviceExcludingOutbound("CAB-DOOR-MULTI", 900L))
                 .thenReturn(java.util.Map.of());
 
         ReplenishmentTaskLineDto a = new ReplenishmentTaskLineDto(
@@ -352,6 +375,7 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         task.setTaskId(17L);
         task.setDeviceId("CAB-GRAVITY");
         task.setRouteId(1L);
+        task.setOutboundId(900L);
         task.setStatus("IN_PROGRESS");
         when(taskRepository.findByIdForUpdate(17L)).thenReturn(Optional.of(task));
         when(taskRepository.findByRouteId(1L)).thenReturn(List.of(task));
@@ -370,5 +394,135 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         verify(taskLineRepository).save(captor.capture());
         org.junit.jupiter.api.Assertions.assertEquals("A1", captor.getValue().getSlotId());
         org.junit.jupiter.api.Assertions.assertEquals(3, captor.getValue().getQuantity());
+    }
+
+    @Test
+    void submitTaskLines_appliedRestockCountsTowardOutboundCap_rejected() {
+        // 2026-12-23 审查 M-3：按单据累计守恒——已上架 900 + 本次 200 > 出库 1000 必须拒绝
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(102L);
+        task.setDeviceId("CAB-1");
+        task.setOutboundId(900L);
+        task.setStatus("IN_PROGRESS");
+        when(taskRepository.findByIdForUpdate(102L)).thenReturn(Optional.of(task));
+        com.aicabinet.trade.domain.ReplenishmentTaskLine applied =
+                new com.aicabinet.trade.domain.ReplenishmentTaskLine();
+        applied.setLineId(1L);
+        applied.setTaskId(102L);
+        applied.setLineType("RESTOCK");
+        applied.setSkuId("SKU-COLA");
+        applied.setQuantity(900);
+        applied.setApplied(true);
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(102L)).thenReturn(List.of(applied));
+
+        ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
+                null, "RESTOCK", "SKU-COLA", "可乐", "B-01", null, null, 200, null, false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.submitTaskLines(1L, 102L,
+                        new SubmitReplenishmentLinesRequest(List.of(dto))));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("已上架=900"), ex.getReason());
+        verify(taskLineRepository, never()).deleteByTaskIdAndAppliedFalse(anyLong());
+    }
+
+    @Test
+    void submitTaskLines_restockWithoutOutbound_rejected() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(101L);
+        task.setDeviceId("CAB-1");
+        task.setStatus("IN_PROGRESS");
+        when(taskRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(task));
+        ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
+                null, "RESTOCK", "SKU-COLA", "可乐", "B-01", null, null, 1, null, false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.submitTaskLines(1L, 101L,
+                        new SubmitReplenishmentLinesRequest(List.of(dto))));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getReason().contains("缺少出库单"), ex.getReason());
+        verify(taskLineRepository, never()).save(any());
+        verify(taskLineRepository, never()).deleteByTaskIdAndAppliedFalse(anyLong());
+    }
+
+    @Test
+    void submitTaskLines_restockExceedingOutboundQty_rejected() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(102L);
+        task.setDeviceId("CAB-SRC");
+        task.setStatus("IN_PROGRESS");
+        task.setOutboundId(910L);
+        when(taskRepository.findByIdForUpdate(102L)).thenReturn(Optional.of(task));
+        when(warehouseService.outboundLinesForDevice(910L, "CAB-SRC"))
+                .thenReturn(List.of(outboundLine("SKU-COLA", 1)));
+        ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
+                null, "RESTOCK", "SKU-COLA", "可乐", "B-01", null, null, 2, null, false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.submitTaskLines(1L, 102L,
+                        new SubmitReplenishmentLinesRequest(List.of(dto))));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getReason().contains("超出本任务出库单"), ex.getReason());
+        verify(taskLineRepository, never()).save(any());
+    }
+
+    @Test
+    void submitTaskLines_restockSkuNotInOutbound_rejected() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(103L);
+        task.setDeviceId("CAB-SRC");
+        task.setStatus("IN_PROGRESS");
+        task.setOutboundId(911L);
+        when(taskRepository.findByIdForUpdate(103L)).thenReturn(Optional.of(task));
+        when(warehouseService.outboundLinesForDevice(911L, "CAB-SRC"))
+                .thenReturn(List.of(outboundLine("SKU-COLA", 5)));
+        ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
+                null, "RESTOCK", "SKU-SPRITE", "雪碧", "B-01", null, null, 1, null, false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.submitTaskLines(1L, 103L,
+                        new SubmitReplenishmentLinesRequest(List.of(dto))));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getReason().contains("未在本任务出库单中分配"), ex.getReason());
+        verify(taskLineRepository, never()).save(any());
+    }
+
+    @Test
+    void submitTaskLines_restockWithinOutbound_allowed() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(104L);
+        task.setDeviceId("CAB-SRC");
+        task.setStatus("IN_PROGRESS");
+        task.setOutboundId(912L);
+        when(taskRepository.findByIdForUpdate(104L)).thenReturn(Optional.of(task));
+        when(warehouseService.outboundLinesForDevice(912L, "CAB-SRC"))
+                .thenReturn(List.of(outboundLine("SKU-COLA", 1)));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(104L)).thenReturn(List.of());
+        ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
+                null, "RESTOCK", "SKU-COLA", "可乐", "B-01", null, null, 1, null, false);
+
+        replenishmentService.submitTaskLines(1L, 104L, new SubmitReplenishmentLinesRequest(List.of(dto)));
+
+        verify(taskLineRepository).save(any());
+    }
+
+    @Test
+    void submitTaskLines_pullOffWithoutOutbound_allowed() {
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setTaskId(105L);
+        task.setDeviceId("CAB-1");
+        task.setStatus("IN_PROGRESS");
+        when(taskRepository.findByIdForUpdate(105L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(105L)).thenReturn(List.of());
+        ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
+                null, "PULL_OFF", "SKU-COLA", "可乐", "B-01", null, null, 1, null, false);
+
+        replenishmentService.submitTaskLines(1L, 105L, new SubmitReplenishmentLinesRequest(List.of(dto)));
+
+        verify(taskLineRepository).save(any());
     }
 }

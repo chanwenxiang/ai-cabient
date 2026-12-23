@@ -8,6 +8,8 @@ import type { components } from './openapi';
 /** 补货/库存读模型别名（商户端本地投影迁出用）。 */
 /** 补货建议（商户/运营） */
 export type OpenApiReplenishmentSuggestDto = components['schemas']['ReplenishmentSuggestDto'];
+/** 临时补货分仓可领库存预检行（C-01） */
+export type OpenApiMerchantWarehouseStockDto = components['schemas']['MerchantWarehouseStockDto'];
 /** 商户补货效率看板 */
 export type OpenApiMerchantReplenishmentEfficiencyDto = components['schemas']['MerchantReplenishmentEfficiencyDto'];
 /** 设备库存行（含低库存列表） */
