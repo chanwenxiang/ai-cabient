@@ -181,7 +181,7 @@
       </view>
 
       <view class="section">
-        <text class="section-title">月度结算单（近 12 个月，不受上方日期区间影响）</text>
+        <text class="section-title">月度结算单（按上方日期区间，最多 24 个月）</text>
         <view v-if="billsWarn" class="section-warn">{{ billsWarn }}</view>
         <view v-if="loading && !bills.length" class="loading-inline">{{
           loadingLabel('月度结算单')
@@ -546,7 +546,8 @@ async function load() {
     const [daysRes, batchRes, billsRes] = await Promise.allSettled([
       merchantApi.dailySettlements(startDate.value, endDate.value),
       merchantApi.settlementBatches(startDate.value, endDate.value),
-      merchantApi.monthlySettlementBills()
+      // M-05：月度结算单跟随上方日期区间覆盖的月份（yyyy-MM-dd → yyyy-MM，后端按区间过滤且最长 24 个月）
+      merchantApi.monthlySettlementBills(startDate.value.slice(0, 7), endDate.value.slice(0, 7))
     ]);
     if (seq !== loadSeq) return;
     applySettlementResponses(daysRes, batchRes, billsRes);

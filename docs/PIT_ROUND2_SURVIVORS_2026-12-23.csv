@@ -1,0 +1,501 @@
+﻿batch,class,status,method,line,mutator,description
+b1,ReconciliationService,SURVIVED,brief,266,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,NO_COVERAGE,brief,263,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/ReconciliationService::brief"
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,445,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,451,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,452,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,448,MathMutator,Replaced double division with multiplication
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,450,MathMutator,Replaced long subtraction with addition
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,451,MathMutator,Replaced double multiplication with division
+b1,ReconciliationService,SURVIVED,checkChannelFeeAnomaly,459,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,checkChannelFeeAnomaly,461,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/OpsAlertDispatcher::send
+b1,ReconciliationService,SURVIVED,classifyMismatch,476,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,classifyMismatch,479,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,classifyMismatch,483,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,classifyMismatch,476,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,classifyMismatch,479,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,classifyMismatch,482,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,classifyMismatch,483,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,classifyMismatch,485,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyMap for com/aicabinet/trade/service/ReconciliationService::classifyMismatch
+b1,ReconciliationService,SURVIVED,dailyReconciliationLockKey,167,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/ReconciliationService::dailyReconciliationLockKey"
+b1,ReconciliationService,SURVIVED,doReconcile,366,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,doReconcile,382,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,doReconcile,412,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,doReconcile,422,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,SURVIVED,doReconcile,318,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setReconDate
+b1,ReconciliationService,SURVIVED,doReconcile,319,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setChannel
+b1,ReconciliationService,SURVIVED,doReconcile,338,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setReconId
+b1,ReconciliationService,SURVIVED,doReconcile,339,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setChannel
+b1,ReconciliationService,SURVIVED,doReconcile,340,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setPlatformTradeNo
+b1,ReconciliationService,SURVIVED,doReconcile,341,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setPlatformRefundNo
+b1,ReconciliationService,SURVIVED,doReconcile,342,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setMerchantOrderNo
+b1,ReconciliationService,SURVIVED,doReconcile,343,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setAmountCents
+b1,ReconciliationService,SURVIVED,doReconcile,345,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setTradeTime
+b1,ReconciliationService,SURVIVED,doReconcile,346,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setTradeType
+b1,ReconciliationService,SURVIVED,doReconcile,347,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setMatched
+b1,ReconciliationService,SURVIVED,doReconcile,348,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentPlatformBillLine::setRawDetail
+b1,ReconciliationService,NO_COVERAGE,doReconcile,368,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/OpsAlertDispatcher::send
+b1,ReconciliationService,SURVIVED,doReconcile,403,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setCompletedAt
+b1,ReconciliationService,NO_COVERAGE,getDetail,134,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/ReconciliationService::getDetail
+b1,ReconciliationService,SURVIVED,isGatewayReconChannel,518,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/ReconciliationService::isGatewayReconChannel
+b1,ReconciliationService,SURVIVED,lambda$doReconcile$6,300,ConditionalsBoundaryMutator,changed conditional boundary
+b1,ReconciliationService,SURVIVED,lambda$doReconcile$6,300,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/ReconciliationService::lambda$doReconcile$6
+b1,ReconciliationService,NO_COVERAGE,lambda$getDetail$3,129,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/ReconciliationService::lambda$getDetail$3
+b1,ReconciliationService,NO_COVERAGE,lambda$list$0,94,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,lambda$list$0,94,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,lambda$list$0,94,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/ReconciliationService::lambda$list$0
+b1,ReconciliationService,NO_COVERAGE,lambda$list$1,95,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,lambda$list$1,95,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,lambda$list$1,96,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,lambda$list$1,95,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/ReconciliationService::lambda$list$1
+b1,ReconciliationService,NO_COVERAGE,lambda$list$2,97,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/ReconciliationService::lambda$list$2
+b1,ReconciliationService,NO_COVERAGE,lambda$list$2,97,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/ReconciliationService::lambda$list$2
+b1,ReconciliationService,NO_COVERAGE,list,84,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/ReconciliationService::list
+b1,ReconciliationService,NO_COVERAGE,list,90,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,list,91,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,list,92,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,list,92,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,list,93,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/ReconciliationService::list
+b1,ReconciliationService,NO_COVERAGE,listPage,104,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,listPage,105,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,listPage,110,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/ReconciliationService::listPage
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,117,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,117,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,121,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,122,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,122,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,123,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,123,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,118,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/ReconciliationService::matchesReconKeyword
+b1,ReconciliationService,NO_COVERAGE,matchesReconKeyword,121,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/ReconciliationService::matchesReconKeyword
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,225,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,226,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/AdminAuditService::appendLog
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,238,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setReconDate
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,239,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setChannel
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,240,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setStatus
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,241,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setMatchedCount
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,242,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setUnmatchedCount
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,243,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setDiffCents
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,248,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setDetail
+b1,ReconciliationService,NO_COVERAGE,recordFailedRun,250,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/PaymentReconciliation::setDetail
+b1,ReconciliationService,NO_COVERAGE,registerFailedRunAfterTx,199,NegateConditionalsMutator,negated conditional
+b1,ReconciliationService,NO_COVERAGE,registerFailedRunAfterTx,200,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/ReconciliationService::recordFailedRun
+b1,ReconciliationService,NO_COVERAGE,registerFailedRunAfterTx,203,VoidMethodCallMutator,removed call to org/springframework/transaction/support/TransactionSynchronizationManager::registerSynchronization
+b1,ReconciliationService,NO_COVERAGE,runWithDailyLock,180,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/ReconciliationService::registerFailedRunAfterTx
+b1,ReconciliationService,NO_COVERAGE,runWithDailyLock,183,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/ReconciliationService::registerFailedRunAfterTx
+b1,ReconciliationService,NO_COVERAGE,sumLedger,505,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/ReconciliationService::sumLedger
+b1,ReconciliationService,NO_COVERAGE,toLineDto,549,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/ReconciliationService::toLineDto
+b1,InventoryService,NO_COVERAGE,adjustForOrder,259,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyMap for com/aicabinet/trade/service/InventoryService::adjustForOrder
+b1,InventoryService,SURVIVED,applyDelta,345,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,SURVIVED,applySkuInventoryDelta,318,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,NO_COVERAGE,applySkuInventoryDelta,321,VoidMethodCallMutator,removed call to java/util/Map::forEach
+b1,InventoryService,SURVIVED,deviceLockKey,111,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/InventoryService::deviceLockKey"
+b1,InventoryService,SURVIVED,doDeductForOrder,122,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,SURVIVED,doDeductForOrder,116,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/DeviceValidationService::ensureSettlementAllowed
+b1,InventoryService,NO_COVERAGE,doDeductForOrder,119,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyMap for com/aicabinet/trade/service/InventoryService::doDeductForOrder
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,244,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,240,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,240,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,240,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,240,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,244,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,244,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,244,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,244,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,247,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,doRecordRefundKeptGoods,248,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/InventoryLotService::recordRefundKeptNote
+b1,InventoryService,SURVIVED,doRestoreForOrder,165,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,NO_COVERAGE,lambda$recordRefundKeptGoods$2,233,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/InventoryService::doRecordRefundKeptGoods
+b1,InventoryService,SURVIVED,lambda$toQtyMap$5,372,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,SURVIVED,lambda$toQtyMap$5,372,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/InventoryService::lambda$toQtyMap$5
+b1,InventoryService,SURVIVED,restoreSingleItem,182,ConditionalsBoundaryMutator,changed conditional boundary
+b1,InventoryService,NO_COVERAGE,restoreSingleItem,191,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,restoreSingleItem,191,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,restoreSingleItem,195,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/InventoryService::applyDelta
+b1,InventoryService,SURVIVED,restoreSingleItem,185,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/InventoryService::restoreSingleItem"
+b1,InventoryService,SURVIVED,restoreSingleItem,188,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/InventoryService::restoreSingleItem"
+b1,InventoryService,NO_COVERAGE,restoreSingleItem,192,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/InventoryService::restoreSingleItem"
+b1,InventoryService,NO_COVERAGE,restoreSingleItem,196,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/InventoryService::restoreSingleItem"
+b1,InventoryService,NO_COVERAGE,runWithDeviceLock,96,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,runWithDeviceLock,97,NegateConditionalsMutator,negated conditional
+b1,InventoryService,NO_COVERAGE,runWithDeviceLock,85,VoidMethodCallMutator,removed call to org/springframework/transaction/support/TransactionSynchronizationManager::registerSynchronization
+b1,InventoryService,NO_COVERAGE,runWithDeviceLock,98,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/DistributedLockService::unlock
+b1,InventoryService,NO_COVERAGE,runWithDeviceLock,92,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyMap for com/aicabinet/trade/service/InventoryService::runWithDeviceLock
+b1,InventoryService,NO_COVERAGE,toQtyMap,369,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyMap for com/aicabinet/trade/service/InventoryService::toQtyMap
+b2,FundBillService,NO_COVERAGE,channelFeeBps,147,PrimitiveReturnsMutator,replaced int return with 0 for com/aicabinet/trade/service/FundBillService::channelFeeBps
+b2,FundBillService,NO_COVERAGE,csv,648,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/FundBillService::csv"
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,302,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,307,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,314,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,314,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,319,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,313,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,318,MathMutator,Replaced long subtraction with addition
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,324,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,298,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,302,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,307,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,307,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,314,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,314,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,319,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,distributeActualFeeRemainder,319,NegateConditionalsMutator,negated conditional
+b2,FundBillService,SURVIVED,doSolidifyMargin,522,MathMutator,Replaced long subtraction with addition
+b2,FundBillService,SURVIVED,doSolidifyMargin,498,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,doSolidifyMargin,514,NegateConditionalsMutator,negated conditional
+b2,FundBillService,SURVIVED,doSolidifyMargin,520,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setRevenueCents
+b2,FundBillService,SURVIVED,doSolidifyMargin,521,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setCogsCents
+b2,FundBillService,SURVIVED,doSolidifyMargin,522,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setMarginCents
+b2,FundBillService,SURVIVED,doSolidifyMargin,523,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setWriteOffCents
+b2,FundBillService,SURVIVED,doSolidifyMargin,524,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setOrderCount
+b2,FundBillService,SURVIVED,doSolidifyMargin,525,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setLockedAt
+b2,FundBillService,SURVIVED,doSolidifyMargin,526,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setLockedBy
+b2,FundBillService,SURVIVED,doSolidifyMargin,529,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/FinanceMarginDailyLock::setFormulaVersion
+b2,FundBillService,SURVIVED,doSolidifyMargin,531,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::doSolidifyMargin
+b2,FundBillService,NO_COVERAGE,entry,610,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::entry
+b2,FundBillService,NO_COVERAGE,estimateChannelFeeCents,152,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,estimateChannelFeeCents,152,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,estimateChannelFeeCents,152,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,estimateChannelFeeCents,152,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,estimateChannelFeeCents,155,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::estimateChannelFeeCents
+b2,FundBillService,NO_COVERAGE,exportDailyBillsCsv,444,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requireAnyPermission
+b2,FundBillService,NO_COVERAGE,exportDailyBillsCsv,459,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::exportDailyBillsCsv
+b2,FundBillService,NO_COVERAGE,filterDailyBills,347,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/FundBillService::filterDailyBills
+b2,FundBillService,NO_COVERAGE,filterLedgerRows,362,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/FundBillService::filterLedgerRows
+b2,FundBillService,NO_COVERAGE,lambda$distributeActualFeeRemainder$5,303,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/FundBillService::lambda$distributeActualFeeRemainder$5
+b2,FundBillService,SURVIVED,lambda$doSolidifyMargin$13,499,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$13
+b2,FundBillService,NO_COVERAGE,lambda$doSolidifyMargin$14,500,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$14
+b2,FundBillService,SURVIVED,lambda$doSolidifyMargin$15,501,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$15
+b2,FundBillService,NO_COVERAGE,lambda$doSolidifyMargin$16,502,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$16
+b2,FundBillService,SURVIVED,lambda$doSolidifyMargin$17,503,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$17
+b2,FundBillService,NO_COVERAGE,lambda$doSolidifyMargin$18,504,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$18
+b2,FundBillService,SURVIVED,lambda$doSolidifyMargin$19,505,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$19
+b2,FundBillService,NO_COVERAGE,lambda$doSolidifyMargin$20,506,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$doSolidifyMargin$20
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$0,199,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/FundBillService::lambda$listDailyBills$0"
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$1,213,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::lambda$listDailyBills$1
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$2,240,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyMap for com/aicabinet/trade/service/FundBillService::lambda$listDailyBills$2
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$4,253,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$4,253,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$4,253,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,lambda$listDailyBills$4,253,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,lambda$listLedger$10,428,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/FundBillService::lambda$listLedger$10
+b2,FundBillService,NO_COVERAGE,lambda$listLedger$10,428,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/FundBillService::lambda$listLedger$10
+b2,FundBillService,NO_COVERAGE,lambda$listLedger$11,433,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/FundBillService::lambda$listLedger$11"
+b2,FundBillService,NO_COVERAGE,lambda$listLedger$8,405,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/FundBillService::lambda$listLedger$8"
+b2,FundBillService,NO_COVERAGE,lambda$listLedger$9,424,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/FundBillService::lambda$listLedger$9
+b2,FundBillService,NO_COVERAGE,lambda$listLedger$9,424,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/FundBillService::lambda$listLedger$9
+b2,FundBillService,NO_COVERAGE,lambda$listMarginLocks$21,540,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::lambda$listMarginLocks$21
+b2,FundBillService,NO_COVERAGE,lambda$listMarginLocks$22,540,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::lambda$listMarginLocks$22
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$23,562,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$23
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$24,563,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$24
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$25,564,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$25
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$26,565,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$26
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$27,566,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$27
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$28,567,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$28
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$29,568,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$29
+b2,FundBillService,NO_COVERAGE,lambda$liveMarginForToday$30,569,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::lambda$liveMarginForToday$30
+b2,FundBillService,NO_COVERAGE,lambda$marginForDay$31,604,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::lambda$marginForDay$31
+b2,FundBillService,SURVIVED,lambda$solidifyMargin$12,485,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::lambda$solidifyMargin$12
+b2,FundBillService,NO_COVERAGE,listDailyBills,214,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,listDailyBills,215,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,listDailyBills,216,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,listDailyBills,218,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,listDailyBills,220,MathMutator,Replaced long addition with subtraction
+b2,FundBillService,NO_COVERAGE,listDailyBills,191,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,192,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,207,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,208,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,208,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,217,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,233,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,235,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,235,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,235,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,236,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,236,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,265,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,284,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,284,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBills,180,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requireAnyPermission
+b2,FundBillService,NO_COVERAGE,listDailyBills,246,VoidMethodCallMutator,removed call to java/util/Map::forEach
+b2,FundBillService,NO_COVERAGE,listDailyBills,250,VoidMethodCallMutator,removed call to java/util/Map::forEach
+b2,FundBillService,NO_COVERAGE,listDailyBills,287,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/FundBillService::distributeActualFeeRemainder
+b2,FundBillService,NO_COVERAGE,listDailyBills,288,VoidMethodCallMutator,removed call to java/util/List::sort
+b2,FundBillService,NO_COVERAGE,listDailyBills,290,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/FundBillService::listDailyBills
+b2,FundBillService,NO_COVERAGE,listDailyBillsPage,338,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,listDailyBillsPage,337,MathMutator,Replaced integer multiplication with division
+b2,FundBillService,NO_COVERAGE,listDailyBillsPage,341,MathMutator,Replaced integer addition with subtraction
+b2,FundBillService,NO_COVERAGE,listDailyBillsPage,338,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listDailyBillsPage,339,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::listDailyBillsPage
+b2,FundBillService,NO_COVERAGE,listDailyBillsPage,342,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::listDailyBillsPage
+b2,FundBillService,NO_COVERAGE,listLedger,410,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,listLedger,417,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,listLedger,437,MathMutator,Replaced integer multiplication with division
+b2,FundBillService,NO_COVERAGE,listLedger,438,MathMutator,Replaced integer addition with subtraction
+b2,FundBillService,NO_COVERAGE,listLedger,396,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,397,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,410,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,417,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,422,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,422,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,426,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,426,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,430,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,430,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listLedger,385,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requireAnyPermission
+b2,FundBillService,NO_COVERAGE,listLedger,398,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::listLedger
+b2,FundBillService,NO_COVERAGE,listLedger,439,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::listLedger
+b2,FundBillService,NO_COVERAGE,listMarginLocks,542,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listMarginLocks,544,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listMarginLocks,546,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,listMarginLocks,536,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requireAnyPermission
+b2,FundBillService,NO_COVERAGE,listMarginLocks,552,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/FundBillService::listMarginLocks
+b2,FundBillService,NO_COVERAGE,liveMarginForToday,570,MathMutator,Replaced long subtraction with addition
+b2,FundBillService,NO_COVERAGE,liveMarginForToday,570,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::liveMarginForToday
+b2,FundBillService,NO_COVERAGE,marginForDay,600,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,marginForDay,603,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::marginForDay
+b2,FundBillService,SURVIVED,marginSolidifyLockKey,672,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/FundBillService::marginSolidifyLockKey"
+b2,FundBillService,NO_COVERAGE,parseDate,640,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,parseDate,640,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,parseDate,641,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::parseDate
+b2,FundBillService,NO_COVERAGE,parseDate,643,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::parseDate
+b2,FundBillService,NO_COVERAGE,prorateCents,163,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,prorateCents,172,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,prorateCents,163,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,prorateCents,163,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,prorateCents,163,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,prorateCents,172,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,prorateCents,175,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::prorateCents
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,140,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,140,ConditionalsBoundaryMutator,changed conditional boundary
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,135,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,140,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,140,NegateConditionalsMutator,negated conditional
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,136,PrimitiveReturnsMutator,replaced int return with 0 for com/aicabinet/trade/service/FundBillService::resolveChannelFeeBps
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,141,PrimitiveReturnsMutator,replaced int return with 0 for com/aicabinet/trade/service/FundBillService::resolveChannelFeeBps
+b2,FundBillService,NO_COVERAGE,resolveChannelFeeBps,143,PrimitiveReturnsMutator,replaced int return with 0 for com/aicabinet/trade/service/FundBillService::resolveChannelFeeBps
+b2,FundBillService,SURVIVED,runWithMarginSolidifyLock,693,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/DistributedLockService::unlock
+b2,FundBillService,SURVIVED,runWithMarginSolidifyLock,691,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::runWithMarginSolidifyLock
+b2,FundBillService,SURVIVED,solidifyMargin,480,NegateConditionalsMutator,negated conditional
+b2,FundBillService,SURVIVED,solidifyMargin,481,NegateConditionalsMutator,negated conditional
+b2,FundBillService,SURVIVED,solidifyMargin,485,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::solidifyMargin
+b2,FundBillService,NO_COVERAGE,sumScoped,657,NegateConditionalsMutator,negated conditional
+b2,FundBillService,SURVIVED,sumScoped,655,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::sumScoped
+b2,FundBillService,NO_COVERAGE,sumScoped,660,PrimitiveReturnsMutator,replaced long return with 0 for com/aicabinet/trade/service/FundBillService::sumScoped
+b2,FundBillService,SURVIVED,toLockDto,626,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/FundBillService::toLockDto
+b2,SiteRentBillService,NO_COVERAGE,autoGenerate,152,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::autoGenerate
+b2,SiteRentBillService,NO_COVERAGE,billLockKey,559,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/SiteRentBillService::billLockKey"
+b2,SiteRentBillService,NO_COVERAGE,blankToNull,555,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,SURVIVED,blankToNull,555,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/SiteRentBillService::blankToNull"
+b2,SiteRentBillService,NO_COVERAGE,describeContractTermMiss,528,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/SiteRentBillService::describeContractTermMiss"
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,318,ConditionalsBoundaryMutator,changed conditional boundary
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,313,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,318,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,338,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,340,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,374,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,314,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requirePermission
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,357,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setContractId
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,358,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setDeviceId
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,359,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setSiteName
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,360,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setBillMonth
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,361,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPartyType
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,362,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPartyId
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,363,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setShareBps
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,364,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setFixedCents
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,365,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setBaseFeeCents
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,366,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setAmountCents
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,367,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setStatus
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,368,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setRemark
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,369,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setCreatedAt
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,370,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setUpdatedAt
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,375,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/AdminAuditService::appendLog
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContract,380,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::doGenerateForContract
+b2,SiteRentBillService,NO_COVERAGE,doGenerateForContractTx,121,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::doGenerateForContractTx
+b2,SiteRentBillService,NO_COVERAGE,doGenerateOneContractInNewTx,177,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::doGenerateOneContractInNewTx
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,198,ConditionalsBoundaryMutator,changed conditional boundary
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,201,IncrementsMutator,Changed increment from 1 to -1
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,194,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,195,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,198,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,205,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,219,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,222,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateAllInternal,229,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::generateAllInternal
+b2,SiteRentBillService,NO_COVERAGE,generateForAllActive,140,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateForAllActive,139,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requirePermission
+b2,SiteRentBillService,NO_COVERAGE,generateForAllActive,145,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/AdminAuditService::appendLog
+b2,SiteRentBillService,NO_COVERAGE,generateForAllActive,147,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::generateForAllActive
+b2,SiteRentBillService,NO_COVERAGE,generateForContract,111,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,generateForContract,113,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::generateForContract
+b2,SiteRentBillService,NO_COVERAGE,generateOneContract,170,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::generateOneContract
+b2,SiteRentBillService,NO_COVERAGE,isContractEffectiveInMonth,509,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/SiteRentBillService::isContractEffectiveInMonth
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,487,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,487,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,490,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,490,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,493,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/SiteRentBillService::isEffectiveInMonth
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,488,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/SiteRentBillService::isEffectiveInMonth
+b2,SiteRentBillService,NO_COVERAGE,isEffectiveInMonth,491,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/SiteRentBillService::isEffectiveInMonth
+b2,SiteRentBillService,NO_COVERAGE,lambda$doGenerateForContract$2,317,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::lambda$doGenerateForContract$2
+b2,SiteRentBillService,NO_COVERAGE,lambda$doGenerateForContract$3,348,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/SiteRentBillService::lambda$doGenerateForContract$3
+b2,SiteRentBillService,NO_COVERAGE,lambda$doGenerateForContract$3,348,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/SiteRentBillService::lambda$doGenerateForContract$3
+b2,SiteRentBillService,NO_COVERAGE,lambda$doGenerateForContract$4,349,BooleanFalseReturnValsMutator,replaced boolean return with false for com/aicabinet/trade/service/SiteRentBillService::lambda$doGenerateForContract$4
+b2,SiteRentBillService,NO_COVERAGE,lambda$doGenerateForContract$4,349,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/SiteRentBillService::lambda$doGenerateForContract$4
+b2,SiteRentBillService,NO_COVERAGE,lambda$generateForContract$0,114,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::lambda$generateForContract$0
+b2,SiteRentBillService,NO_COVERAGE,lambda$generateOneContract$1,171,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::lambda$generateOneContract$1
+b2,SiteRentBillService,NO_COVERAGE,lambda$requireBill$6,539,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::lambda$requireBill$6
+b2,SiteRentBillService,NO_COVERAGE,lambda$requireContract$5,533,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::lambda$requireContract$5
+b2,SiteRentBillService,NO_COVERAGE,list,74,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requirePermission
+b2,SiteRentBillService,NO_COVERAGE,list,82,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::list
+b2,SiteRentBillService,NO_COVERAGE,listByContract,91,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,listByContract,91,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,listByContract,87,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requirePermission
+b2,SiteRentBillService,NO_COVERAGE,listByContract,90,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/MerchantScopeService::requireDeviceAccess
+b2,SiteRentBillService,NO_COVERAGE,listByContract,92,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::listByContract
+b2,SiteRentBillService,NO_COVERAGE,listByContract,96,EmptyObjectReturnValsMutator,replaced return value with Collections.emptyList for com/aicabinet/trade/service/SiteRentBillService::listByContract
+b2,SiteRentBillService,NO_COVERAGE,markPaid,245,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,248,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,249,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,249,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,250,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,251,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,251,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,252,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,252,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,258,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,258,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,261,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,261,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,261,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,261,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,markPaid,235,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requirePermission
+b2,SiteRentBillService,NO_COVERAGE,markPaid,244,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/MerchantScopeService::requireDeviceAccess
+b2,SiteRentBillService,NO_COVERAGE,markPaid,267,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setStatus
+b2,SiteRentBillService,NO_COVERAGE,markPaid,268,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPaidAt
+b2,SiteRentBillService,NO_COVERAGE,markPaid,269,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPaidBy
+b2,SiteRentBillService,NO_COVERAGE,markPaid,270,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPaidVoucherNo
+b2,SiteRentBillService,NO_COVERAGE,markPaid,271,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPaidRemark
+b2,SiteRentBillService,NO_COVERAGE,markPaid,272,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPayeeId
+b2,SiteRentBillService,NO_COVERAGE,markPaid,273,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPayeeAccountId
+b2,SiteRentBillService,NO_COVERAGE,markPaid,274,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setPayeeNameSnapshot
+b2,SiteRentBillService,NO_COVERAGE,markPaid,275,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setAccountNameSnapshot
+b2,SiteRentBillService,NO_COVERAGE,markPaid,276,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setAccountNoMaskSnapshot
+b2,SiteRentBillService,NO_COVERAGE,markPaid,277,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setChannelSnapshot
+b2,SiteRentBillService,NO_COVERAGE,markPaid,278,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setUpdatedAt
+b2,SiteRentBillService,NO_COVERAGE,markPaid,280,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/AdminAuditService::appendLog
+b2,SiteRentBillService,NO_COVERAGE,markPaid,256,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::markPaid
+b2,SiteRentBillService,NO_COVERAGE,markPaid,284,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::markPaid
+b2,SiteRentBillService,NO_COVERAGE,requireBill,540,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::requireBill
+b2,SiteRentBillService,NO_COVERAGE,requireContract,532,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::requireContract
+b2,SiteRentBillService,NO_COVERAGE,runWithBillLock,564,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,runWithBillLock,570,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/DistributedLockService::unlock
+b2,SiteRentBillService,NO_COVERAGE,runWithBillLock,568,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::runWithBillLock
+b2,SiteRentBillService,NO_COVERAGE,toDto,544,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::toDto
+b2,SiteRentBillService,NO_COVERAGE,voidBill,293,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,voidBill,296,NegateConditionalsMutator,negated conditional
+b2,SiteRentBillService,NO_COVERAGE,voidBill,289,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/PermissionService::requirePermission
+b2,SiteRentBillService,NO_COVERAGE,voidBill,292,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/MerchantScopeService::requireDeviceAccess
+b2,SiteRentBillService,NO_COVERAGE,voidBill,299,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setStatus
+b2,SiteRentBillService,NO_COVERAGE,voidBill,300,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/SiteRentBill::setUpdatedAt
+b2,SiteRentBillService,NO_COVERAGE,voidBill,302,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/AdminAuditService::appendLog
+b2,SiteRentBillService,NO_COVERAGE,voidBill,297,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::voidBill
+b2,SiteRentBillService,NO_COVERAGE,voidBill,304,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/SiteRentBillService::voidBill
+b3,RevenueSplitService,SURVIVED,applyWeChatReturnOutcome,601,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,NO_COVERAGE,applyWeChatReturnOutcome,606,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,SURVIVED,applyWeChatReturnOutcome,607,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,NO_COVERAGE,applyWeChatReturnOutcome,609,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,NO_COVERAGE,applyWeChatReturnOutcome,610,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/ProfitSharingReturnAlertService::sendReturnSubmitFailed
+b3,RevenueSplitService,NO_COVERAGE,applyWeChatReturnOutcome,611,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/ProfitSharingReturnCompensationService::scheduleReturnRetry
+b3,RevenueSplitService,NO_COVERAGE,attemptWeChatReturnOnVoid,568,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,attemptWeChatReturnOnVoid,560,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,attemptWeChatReturnOnVoid,560,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,attemptWeChatReturnOnVoid,563,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,attemptWeChatReturnOnVoid,564,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,attemptWeChatReturnOnVoid,564,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,attemptWeChatReturnOnVoid,568,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,attemptWeChatReturnOnVoid,572,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,attemptWeChatReturnOnVoid,583,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,attemptWeChatReturnOnVoid,579,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/RevenueSplitService::applyWeChatReturnOutcome
+b3,RevenueSplitService,NO_COVERAGE,attemptWeChatReturnOnVoid,581,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/ProfitSharingReturnCompensationService::scheduleReturnRetry
+b3,RevenueSplitService,SURVIVED,clawbackWalletDelta,388,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,clawbackWalletDelta,384,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,clawbackWalletDelta,412,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,clawbackWalletDelta,421,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,clawbackWalletDelta,408,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,SURVIVED,clawbackWalletDelta,413,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/OpsAlertDispatcher::sendAfterCommit
+b3,RevenueSplitService,SURVIVED,creditWalletDelta,857,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,creditWalletDelta,853,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,creditWalletDelta,868,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,creditWalletIfLedgerOnly,689,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,creditWalletIfLedgerOnly,699,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,doAdjustSplitAfterOrderChange,365,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,doAdjustSplitAfterOrderChange,369,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,doAdjustSplitAfterOrderChange,369,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,doAdjustSplitAfterOrderChange,366,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/RevenueSplitService::doVoidSplitOnFullRefund
+b3,RevenueSplitService,NO_COVERAGE,doAdjustSplitAfterOrderChange,370,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/RevenueSplitService::doResyncSplitForOrder
+b3,RevenueSplitService,NO_COVERAGE,doAdjustSplitAfterPartialRefund,451,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/RevenueSplitService::doVoidSplitOnFullRefund
+b3,RevenueSplitService,SURVIVED,doConfirmLedgerOnly,673,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setSettledAt
+b3,RevenueSplitService,SURVIVED,doConfirmLedgerOnly,674,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,NO_COVERAGE,doConfirmLedgerOnly,650,NullReturnValsMutator,replaced return value with null for com/aicabinet/trade/service/RevenueSplitService::doConfirmLedgerOnly
+b3,RevenueSplitService,SURVIVED,doRecordSplit,249,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,doRecordSplit,236,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setDeviceId
+b3,RevenueSplitService,SURVIVED,doRecordSplit,241,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setRateBps
+b3,RevenueSplitService,SURVIVED,doRecordSplit,242,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setSettleAfter
+b3,RevenueSplitService,SURVIVED,doRecordSplit,243,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setSettlementBatchNo
+b3,RevenueSplitService,NO_COVERAGE,doRecordSplit,250,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setStatus
+b3,RevenueSplitService,SURVIVED,doRecordSplit,252,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setStatus
+b3,RevenueSplitService,NO_COVERAGE,doRecordSplitInTx,162,EmptyObjectReturnValsMutator,replaced return value with Optional.empty for com/aicabinet/trade/service/RevenueSplitService::doRecordSplitInTx
+b3,RevenueSplitService,NO_COVERAGE,doResyncSplitForOrder,778,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,doResyncSplitForOrder,829,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,doResyncSplitForOrder,835,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,NO_COVERAGE,doResyncSplitForOrder,778,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,doResyncSplitForOrder,820,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,doResyncSplitForOrder,820,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,doResyncSplitForOrder,821,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,doResyncSplitForOrder,828,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setRateBps
+b3,RevenueSplitService,NO_COVERAGE,doResyncSplitForOrder,830,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setStatus
+b3,RevenueSplitService,NO_COVERAGE,findStatusByOrderId,191,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,findStatusByOrderId,191,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,findStatusByOrderId,194,EmptyObjectReturnValsMutator,replaced return value with Optional.empty for com/aicabinet/trade/service/RevenueSplitService::findStatusByOrderId
+b3,RevenueSplitService,SURVIVED,frozenReversalDeferredReason,337,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,frozenReversalDeferredReason,337,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,lambda$doVoidSplitOnFullRefund$3,305,VoidMethodCallMutator,removed call to com/aicabinet/trade/service/RevenueSplitService::attemptWeChatReturnOnVoid
+b3,RevenueSplitService,SURVIVED,lambda$doVoidSplitOnFullRefund$3,314,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,SURVIVED,lambda$doVoidSplitOnFullRefund$3,316,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,NO_COVERAGE,lambda$findStatusByOrderId$1,196,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,lambda$findStatusByOrderId$1,196,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,lambda$findStatusByOrderId$1,196,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/RevenueSplitService::lambda$findStatusByOrderId$1
+b3,RevenueSplitService,SURVIVED,maybeAutoSubmitAccruedSplit,885,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,maybeAutoSubmitAccruedSplit,888,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,NO_COVERAGE,maybeAutoSubmitAccruedSplit,908,VoidMethodCallMutator,removed call to org/springframework/transaction/support/TransactionSynchronizationManager::registerSynchronization
+b3,RevenueSplitService,SURVIVED,orderSplitLockKey,939,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/RevenueSplitService::orderSplitLockKey"
+b3,RevenueSplitService,SURVIVED,resolvePlatformRateBps,112,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,NO_COVERAGE,resolveWxTransactionId,932,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,resolveWxTransactionId,932,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,resolveWxTransactionId,932,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,NO_COVERAGE,resolveWxTransactionId,933,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/RevenueSplitService::resolveWxTransactionId"
+b3,RevenueSplitService,NO_COVERAGE,resolveWxTransactionId,935,EmptyObjectReturnValsMutator,"replaced return value with """" for com/aicabinet/trade/service/RevenueSplitService::resolveWxTransactionId"
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterIncrease,541,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterIncrease,547,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setGrossCents
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterIncrease,548,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setPlatformCents
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterIncrease,551,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setRateBps
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,486,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,502,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,505,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,505,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,505,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,513,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,497,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setGrossCents
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,498,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setPlatformCents
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,501,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setRateBps
+b3,RevenueSplitService,NO_COVERAGE,resyncSubmittedSplitAfterPartialRefund,503,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setStatus
+b3,RevenueSplitService,NO_COVERAGE,resyncSubmittedSplitAfterPartialRefund,504,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,SURVIVED,resyncSubmittedSplitAfterPartialRefund,508,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,SURVIVED,reverseWalletCredit,715,ConditionalsBoundaryMutator,changed conditional boundary
+b3,RevenueSplitService,SURVIVED,reverseWalletCredit,746,NegateConditionalsMutator,negated conditional
+b3,RevenueSplitService,SURVIVED,reverseWalletCredit,732,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setWalletReversalPendingCents
+b3,RevenueSplitService,SURVIVED,reverseWalletCredit,735,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setFailureReason
+b3,RevenueSplitService,SURVIVED,reverseWalletCredit,747,VoidMethodCallMutator,removed call to com/aicabinet/trade/domain/OrderRevenueSplit::setWalletReversalPendingCents
+b3,RevenueSplitService,NO_COVERAGE,reverseWalletCredit,711,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/RevenueSplitService::reverseWalletCredit
+b3,RevenueSplitService,NO_COVERAGE,reverseWalletCredit,716,BooleanTrueReturnValsMutator,replaced boolean return with true for com/aicabinet/trade/service/RevenueSplitService::reverseWalletCredit

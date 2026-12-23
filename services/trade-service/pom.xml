@@ -270,9 +270,67 @@
                 <skip.admin.build>true</skip.admin.build>
             </properties>
         </profile>
+        <!--
+          PIT 变异测试试点（按需激活：mvn -Ppit -pl services/trade-service -am test-compile
+          再 mvn -Ppit -pl services/trade-service org.pitest:pitest-maven:mutationCoverage）。
+          默认不激活，日常构建与离线构建均不解析该插件。
+          覆盖对象：资金/退款/佣金/提现四个纯函数口径（docs/BUSINESS_LOGIC_CHECK_TOOLS_2026-12-23.md §PIT 试点）。
+        -->
+        <profile>
+            <id>pit</id>
+            <build>
+                <plugins>
+                    <!-- 根 pom 的 pluginManagement 给 surefire 配了 JaCoCo 的 @{argLine} late-binding 模板；
+                         PIT 会把它按 Java 9+ 的 @argfile 语法当成「读取名为 {argLine} 的文件」而报
+                         NoSuchFileException。模块级给一个非 @ 开头的字面值才能真正覆盖父值
+                         （空元素在配置合并中不会覆盖）。 -->
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <argLine>-Dpit.pilot=true</argLine>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.pitest</groupId>
+                        <artifactId>pitest-maven</artifactId>
+                        <version>1.31.1</version>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.pitest</groupId>
+                                <artifactId>pitest-junit5-plugin</artifactId>
+                                <version>1.2.3</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <targetClasses>
+                                <param>com.aicabinet.trade.service.SettlementPartialRefundMath</param>
+                                <param>com.aicabinet.trade.service.WithdrawFeeCalculator</param>
+                                <param>com.aicabinet.trade.service.CommissionBaseCalc</param>
+                                <param>com.aicabinet.trade.service.RefundInventoryPolicy</param>
+                                <param>com.aicabinet.trade.service.RefundFlowService</param>
+                            </targetClasses>
+                            <targetTests>
+                                <param>com.aicabinet.trade.service.SettlementPartialRefundMathTest</param>
+                                <param>com.aicabinet.trade.service.SettlementPartialRefundTest</param>
+                                <param>com.aicabinet.trade.service.WithdrawFeeCalculatorTest</param>
+                                <param>com.aicabinet.trade.service.CommissionBaseCalcFrozenGrossTest</param>
+                                <param>com.aicabinet.trade.service.RefundInventoryPolicyTest</param>
+                                <param>com.aicabinet.trade.service.RefundFlowServiceTest</param>
+                            </targetTests>
+                            <outputFormats>
+                                <param>HTML</param>
+                                <param>XML</param>
+                            </outputFormats>
+                            <timestampedReports>false</timestampedReports>
+                            <threads>4</threads>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 </project>
-
 
 
 

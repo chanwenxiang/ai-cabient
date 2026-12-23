@@ -56,7 +56,7 @@ Task Progress:
 | 条件 | 动作 |
 |------|------|
 | 同域已有配方（布局/MQ/支付/小程序/CI） | 更新 `solved-problems-playbook` 对应小节 |
-| 新域且步骤 ≥3、会反复触发 | 新建 `.cursor/skills/<name>/SKILL.md`（见 create-skill 规范） |
+| 新域且步骤 ≥3、会反复触发 | 新建 `.cursor/skills/<name>/SKILL.md`（唯一源；见 create-skill 规范），随后运行 `node scripts/sync-dsh-skills.mjs` 同步到 `.dsh/skills`（仅 DSH 专有的覆盖放 `.dsh-src/skills/`） |
 | 仅一次性冷门 | 只写 lessons + Changelog，不硬造 Skill |
 
 新 Skill 要求：

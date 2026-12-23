@@ -98,6 +98,13 @@ public final class WriteOffReasonCategory {
         if (r.contains("盘亏")) {
             return SHRINKAGE;
         }
+        // 与上方精确匹配对齐：少发/错发/样品/试吃同样支持中文包含（此前漏写导致「少发2件」返回 null）
+        if (r.contains("少发") || r.contains("错发")) {
+            return SHORT_SUPPLIED;
+        }
+        if (r.contains("样品") || r.contains("试吃")) {
+            return SAMPLING;
+        }
         // 🔴 走到这里不返回 OTHER —— 「可能属于其他」和「确实是其他」是两件事。
         return null;
     }

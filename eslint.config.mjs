@@ -15,6 +15,8 @@ export default tseslint.config(
   {
     ignores: [
       '**/.cursor/**',
+      // 本机 DSH 工具 skills 同步生成目录（gitignored，不入库，源文件在 .cursor/skills 与 .dsh-src）
+      '**/.dsh/**',
       // AI 工具本地 worktree（如 .qoder/worktrees/*，内含检出副本与构建产物，不入库）
       '**/.qoder/**',
       // git worktree 检出副本（本机多分支并行用；CI 不存在，扫描它只会把历史分支报成本轮缺陷）

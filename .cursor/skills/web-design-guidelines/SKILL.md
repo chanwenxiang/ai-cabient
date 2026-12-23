@@ -33,7 +33,7 @@ Use **fetch MCP** or WebFetch when rules may have updated.
 ## Install note
 
 `npx skills add … -g` 会失败：`PromptScript does not support global skill installation`。  
-本 skill **只装项目级**（`.cursor/skills/web-design-guidelines/`），不要加 `-g`。  
+本 skill **只装项目级**（唯一源 `.cursor/skills/web-design-guidelines/`，由 `scripts/sync-dsh-skills.mjs` 同步到 `.dsh/skills/`），不要加 `-g`。  
 正确命令示例：`npx skills add vercel-labs/agent-skills@web-design-guidelines -y -p`
 
 ## Notes for AI Cabinet

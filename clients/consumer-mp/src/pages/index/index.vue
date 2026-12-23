@@ -1453,6 +1453,9 @@ function markOpenFailed(cabinetId: string) {
   deviceName.value = '';
   deviceStatusText.value = '';
   products.value = [];
+  // C-11：失败收口必须同时清空已选数量——此前只清 products，selected 残留导致购物车件数/金额
+  // 与商品列表脱节（被拒设备或异常退出后再开另一台柜时，同 skuId 的旧数量还会被沿用）。
+  selected.value = {};
   resetCatalogFilter();
   lastFailedDeviceId.value = cabinetId;
   lastFailedChannel.value = entryChannel.value;
