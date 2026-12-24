@@ -37,6 +37,30 @@ public class PointsRedeemService {
     private final CouponDefinitionMapper couponDefinitionRepository;
     private final DistributedLockService distributedLockService;
     private final AdminAuditService auditService;
+    /** V607：发券后登记 points_cost 供过期退分；可选 setter 注入，避免改构造器签名。 */
+    private com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUserCouponRepository(com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository) {
+        this.userCouponRepository = userCouponRepository;
+    }
+
+    /** V618（C12）：积分批次账（可选 setter 注入同上）。 */
+    private PointsLotService pointsLotService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsLotService(PointsLotService pointsLotService) {
+        this.pointsLotService = pointsLotService;
+    }
+
+    /** V621：兑换扣分批次溯源（可选 setter 注入同上）。 */
+    private com.aicabinet.trade.mapper.PointsRedeemLotAllocationMapper allocationRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAllocationRepository(
+            com.aicabinet.trade.mapper.PointsRedeemLotAllocationMapper allocationRepository) {
+        this.allocationRepository = allocationRepository;
+    }
 
     public PointsRedeemService(MemberService memberService,
                                MemberMapper memberRepository,
@@ -77,6 +101,11 @@ public class PointsRedeemService {
         if (next != null && next.minPoints() > 0) {
             gap = Math.max(0, next.minPoints() - nz(member.getTotalPoints()));
         }
+        // V607：展示倍率按实际权益等级（冻结期低于展示等级），与 earnPoints 实际发放一致
+        String benefitLevel = memberService.effectiveBenefitLevel(member);
+        var benefitRule = rules.stream()
+                .filter(r -> r.levelCode().equals(benefitLevel))
+                .findFirst().orElse(current);
         return new MemberPointsSummaryDto(
                 nz(member.getAvailablePoints()),
                 nz(member.getTotalPoints()),
@@ -84,7 +113,7 @@ public class PointsRedeemService {
                 nz(member.getExpiredPoints()),
                 member.getMemberLevel(),
                 current != null ? current.levelName() : member.getMemberLevel(),
-                current != null && current.pointsRate() != null ? current.pointsRate() : BigDecimal.ONE,
+                benefitRule != null && benefitRule.pointsRate() != null ? benefitRule.pointsRate() : BigDecimal.ONE,
                 gap
         );
     }
@@ -185,6 +214,14 @@ public class PointsRedeemService {
             if (nz(member.getAvailablePoints()) < cost) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "积分不足");
             }
+            // V607 per-user 限兑：历史累计（含已过期退分，防循环刷券）；NULL/0=不限。
+            // 在占库存/扣分之前判，幂等重放已提前返回；同用户并发由 memberUserLock 串行。
+            int perUserLimit = item.getPerUserLimit() == null ? 0 : item.getPerUserLimit();
+            if (perUserLimit > 0 && pointsLogRepository
+                    .countRedeemsByMemberAndItem(member.getMemberId(), itemId) >= perUserLimit) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该兑换每人限兑 " + perUserLimit + " 次，您已达上限");
+            }
             if (redeemItemRepository.tryClaimStock(itemId) <= 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已兑完");
             }
@@ -194,16 +231,38 @@ public class PointsRedeemService {
                     : couponService.issueToUser(null, userId, item.getCouponDefId(), sourceRef);
 
             member.setAvailablePoints(nz(member.getAvailablePoints()) - cost);
+            if (userCouponRepository != null && coupon.couponId() != null && cost > 0) {
+                userCouponRepository.writePointsCostIfAbsent(coupon.couponId(), cost);
+            }
             member.setUsedPoints(nz(member.getUsedPoints()) + cost);
             member.setUpdatedAt(Instant.now());
             memberRepository.save(member);
+            // V618（C12）：兑换消费按到期 FIFO 扣批次剩余，最早到期的积分先花掉
+            // V621：同时落批次溯源行——退分按原到期日恢复、原单退款溯源冻结未用券
+            if (pointsLotService != null && cost > 0) {
+                java.util.List<PointsLotService.LotAllocation> allocations =
+                        pointsLotService.consumeFifoAllocations(member.getMemberId(), cost);
+                if (allocationRepository != null && coupon.couponId() != null) {
+                    for (PointsLotService.LotAllocation a : allocations) {
+                        com.aicabinet.trade.domain.PointsRedeemLotAllocation row =
+                                new com.aicabinet.trade.domain.PointsRedeemLotAllocation();
+                        row.setCouponId(coupon.couponId());
+                        row.setMemberId(member.getMemberId());
+                        row.setLotId(a.lotId());
+                        row.setPoints(a.points());
+                        row.setLotExpireAt(a.expireAt());
+                        row.setLotSourceRef(a.sourceRef());
+                        allocationRepository.save(row);
+                    }
+                }
+            }
 
             MemberPointsLog log = new MemberPointsLog();
             log.setMemberId(member.getMemberId());
             log.setPoints(-cost);
             log.setPointsType("USE");
             log.setSourceType("REDEEM");
-            log.setSourceId("REDEEM-" + itemId);
+            log.setSourceId(coupon.couponId() == null ? "REDEEM-" + itemId : "REDEEM-" + itemId + ":" + coupon.couponId());
             log.setDescription("兑换" + item.getTitle());
             log.setExpireAt(Instant.now().plus(365, ChronoUnit.DAYS));
             pointsLogRepository.save(log);
@@ -237,6 +296,9 @@ public class PointsRedeemService {
         item.setPointsCost(dto.pointsCost());
         item.setCouponDefId(dto.couponDefId());
         item.setStockTotal(dto.stockTotal());
+        // V607：NULL=不修改（新建默认 3）；0=不限
+        item.setPerUserLimit(dto.perUserLimit() != null ? dto.perUserLimit()
+                : (item.getPerUserLimit() != null ? item.getPerUserLimit() : 3));
         item.setSortOrder(dto.sortOrder());
         item.setStatus(requireRedeemStatus(dto.status()));
         item.setUpdatedAt(Instant.now());
@@ -261,6 +323,10 @@ public class PointsRedeemService {
         if (dto.pointsCost() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "pointsCost 不得为负（负数会让兑换时倒增积分 = 持续铸分）");
+        }
+        if (dto.perUserLimit() != null && dto.perUserLimit() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "perUserLimit 不得为负（0 表示不限）");
         }
         if (dto.stockTotal() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "stockTotal 不得为负");
@@ -340,7 +406,8 @@ public class PointsRedeemService {
                 denomination,
                 minSpend,
                 validityDays,
-                deviceScope
+                deviceScope,
+                item.getPerUserLimit()
         );
     }
 

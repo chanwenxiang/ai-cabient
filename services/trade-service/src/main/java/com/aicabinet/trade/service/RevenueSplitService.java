@@ -12,6 +12,7 @@ import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.service.wallet.WalletMutationOutcome;
+import com.aicabinet.trade.support.RefundResponsibility;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -69,6 +70,15 @@ public class RevenueSplitService {
      * {@link #doRecordSplitInTx}（REQUIRES_NEW）。自引用走 @Lazy 代理，避免构造环。
      */
     private final RevenueSplitService self;
+
+    /** V605 平台退款成本台账（setter 可选注入，避免动 14 参构造器与全部既有单测；生产必注入）。 */
+    private PlatformRefundCostLedgerService platformRefundCostLedgerService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPlatformRefundCostLedgerService(
+            PlatformRefundCostLedgerService platformRefundCostLedgerService) {
+        this.platformRefundCostLedgerService = platformRefundCostLedgerService;
+    }
 
     public RevenueSplitService(OrderRevenueSplitMapper splitRepository,
                                DeviceInfoMapper deviceRepository,
@@ -291,22 +301,65 @@ public class RevenueSplitService {
         runWithOrderSplitLock(orderId, () -> self.doVoidSplitOnFullRefundTx(orderId));
     }
 
+    /** V605：责任方版全额冲正。PLATFORM/VENDOR 不冲商户钱包、不回退微信分账，进平台成本台账。 */
+    public void voidSplitOnFullRefund(String orderId, String responsibilityParty) {
+        if (orderId == null || orderId.isBlank()) {
+            return;
+        }
+        String party = RefundResponsibility.normalize(responsibilityParty);
+        runWithOrderSplitLock(orderId, () -> self.doVoidSplitOnFullRefundTx(orderId, party));
+    }
+
     /** §04#1：冲正事务体。必须经 {@code self.} 调用才走代理——同类直调 {@code @Transactional} 失效。 */
     @Transactional
     public void doVoidSplitOnFullRefundTx(String orderId) {
-        doVoidSplitOnFullRefund(orderId);
+        doVoidSplitOnFullRefund(orderId, RefundResponsibility.MERCHANT);
+    }
+
+    @Transactional
+    public void doVoidSplitOnFullRefundTx(String orderId, String responsibilityParty) {
+        doVoidSplitOnFullRefund(orderId, RefundResponsibility.normalize(responsibilityParty));
     }
 
     private void doVoidSplitOnFullRefund(String orderId) {
+        doVoidSplitOnFullRefund(orderId, RefundResponsibility.MERCHANT);
+    }
+
+    private void doVoidSplitOnFullRefund(String orderId, String responsibilityParty) {
+        boolean platformBorne = RefundResponsibility.isPlatformBorne(responsibilityParty);
         splitRepository.findByOrderIdForUpdate(orderId).ifPresent(split -> {
             if (VOIDED.equalsIgnoreCase(split.getStatus()) || "REVERSED".equalsIgnoreCase(split.getStatus())) {
                 return;
             }
-            attemptWeChatReturnOnVoid(split);
-            // WA-061：冲正撞提现冻结时返回 true——split 已带人工跟进 failureReason，下方不得清列
-            boolean reversalDeferred = reverseWalletCredit(split);
+            boolean reversalDeferred;
+            if (platformBorne) {
+                // V605：平台/厂商责任——商户份额保留。已入钱包/已微信分账的不动；
+                // ACCRUED 尚未入账的补记商户份额（幂等键 SPLIT/splitId 与正常入账同键，防双记），
+                // 否则分账作废后商户仍少拿，平台承担落空。成本进平台台账（商户份额增量）。
+                long merchantShare = Math.max(0, split.getMerchantCents());
+                if (ACCRUED.equalsIgnoreCase(split.getStatus()) && merchantShare > 0
+                        && split.getMerchantId() != null && split.getSplitId() != null) {
+                    merchantWalletService.creditIfAbsent(split.getMerchantId(), merchantShare,
+                            "SPLIT_CREDIT", "SPLIT", split.getSplitId(),
+                            "平台责任退款商户份额补记 " + orderId);
+                }
+                if (platformRefundCostLedgerService != null) {
+                    platformRefundCostLedgerService.recordFullRefund(orderId, split.getSplitId(),
+                            split.getMerchantId(), responsibilityParty,
+                            merchantShare + Math.max(0, split.getWalletReversalPendingCents()));
+                }
+                split.setWalletReversalPendingCents(0);
+                reversalDeferred = false;
+            } else {
+                attemptWeChatReturnOnVoid(split);
+                // WA-061：冲正撞提现冻结时返回 true——split 已带人工跟进 failureReason，下方不得清列
+                reversalDeferred = reverseWalletCredit(split);
+            }
             // MA-487：必须在改 split 前捕获原金额；原 CONFIRMED 账单不动，只追加调整单。
-            settlementBillAdjustmentService.recordOrderChange(orderId, split, 0, 0, 0, true);
+            // V605：平台承担时商户月结份额经济上未减，跳过调整单防月结二次扣回。
+            if (!platformBorne) {
+                settlementBillAdjustmentService.recordOrderChange(orderId, split, 0, 0, 0, true);
+            }
             split.setStatus(VOIDED);
             if (reversalDeferred) {
                 // WA-061：冲正欠账待人工——failureReason 在 reverseWalletCredit 的 catch 里已落，
@@ -354,38 +407,79 @@ public class RevenueSplitService {
                 () -> self.doAdjustSplitAfterOrderChangeTx(order, priorPayableCents));
     }
 
+    /** V605：争议改单减额的责任方版（增额与责任方无关，仍正常补分账）。 */
+    public void adjustSplitAfterOrderChange(CabinetOrder order, int priorPayableCents,
+                                            String responsibilityParty) {
+        if (order == null || order.getOrderId() == null || order.getOrderId().isBlank()) {
+            return;
+        }
+        String party = RefundResponsibility.normalize(responsibilityParty);
+        runWithOrderSplitLock(order.getOrderId(),
+                () -> self.doAdjustSplitAfterOrderChangeTx(order, priorPayableCents, party));
+    }
+
     /** §04#1：调整事务体。必须经 {@code self.} 调用才走代理。 */
     @Transactional
     public void doAdjustSplitAfterOrderChangeTx(CabinetOrder order, int priorPayableCents) {
-        doAdjustSplitAfterOrderChange(order, priorPayableCents);
+        doAdjustSplitAfterOrderChange(order, priorPayableCents, RefundResponsibility.MERCHANT);
     }
 
-    private void doAdjustSplitAfterOrderChange(CabinetOrder order, int priorPayableCents) {
+    @Transactional
+    public void doAdjustSplitAfterOrderChangeTx(CabinetOrder order, int priorPayableCents,
+                                                String responsibilityParty) {
+        doAdjustSplitAfterOrderChange(order, priorPayableCents,
+                RefundResponsibility.normalize(responsibilityParty));
+    }
+
+    private void doAdjustSplitAfterOrderChange(CabinetOrder order, int priorPayableCents,
+                                               String responsibilityParty) {
         int newPayable = Math.max(0, order.getTotalAmountCents());
         if (newPayable <= 0) {
-            doVoidSplitOnFullRefund(order.getOrderId());
+            doVoidSplitOnFullRefund(order.getOrderId(), responsibilityParty);
             return;
         }
         if (newPayable >= priorPayableCents) {
-            doResyncSplitForOrder(order);
+            doResyncSplitForOrder(order, responsibilityParty);
             return;
         }
-        doAdjustSplitAfterPartialRefund(order, false);
+        doAdjustSplitAfterPartialRefund(order, false, responsibilityParty);
     }
 
     /**
      * 部分退款/改单后按新旧商户分成差额冲正钱包（仅已入账的 LEDGER_ONLY / SETTLED）。
      */
     private void clawbackWalletDelta(OrderRevenueSplit split, long oldMerchantCents, long newMerchantCents) {
+        clawbackWalletDelta(split, oldMerchantCents, newMerchantCents, RefundResponsibility.MERCHANT);
+    }
+
+    private void clawbackWalletDelta(OrderRevenueSplit split, long oldMerchantCents, long newMerchantCents,
+                                     String responsibilityParty) {
         if (split == null || split.getMerchantId() == null || split.getSplitId() == null) {
-            return;
-        }
-        String status = split.getStatus() == null ? "" : split.getStatus().toUpperCase();
-        if (!LEDGER_ONLY.equals(status) && !SETTLED.equals(status)) {
             return;
         }
         long delta = oldMerchantCents - newMerchantCents;
         if (delta <= 0) {
+            return;
+        }
+        String status = split.getStatus() == null ? "" : split.getStatus().toUpperCase();
+        if (RefundResponsibility.isPlatformBorne(responsibilityParty)) {
+            // V605：不冲商户。已入钱包（LEDGER_ONLY/SETTLED）保留差额；ACCRUED 尚未入账，
+            // 补记差额（后续正常入账只记新份额，合计=旧份额）；微信已分账走 resyncSubmitted 分支不进此路。
+            if (ACCRUED.equals(status)) {
+                merchantWalletService.creditIfAbsent(split.getMerchantId(), delta,
+                        "PLATFORM_REFUND_COMPENSATION", "PLATFORM_COST",
+                        split.getSplitId() + ":" + oldMerchantCents + "->" + newMerchantCents,
+                        "平台责任退款商户份额补记 " + split.getOrderId());
+            }
+            if (platformRefundCostLedgerService != null) {
+                platformRefundCostLedgerService.recordPartialRefund(split.getOrderId(), split.getSplitId(),
+                        split.getMerchantId(), responsibilityParty, oldMerchantCents, newMerchantCents);
+            }
+            log.info("平台责任部分退不冲商户 order={} splitId={} merchant={} delta={} party={}",
+                    split.getOrderId(), split.getSplitId(), split.getMerchantId(), delta, responsibilityParty);
+            return;
+        }
+        if (!LEDGER_ONLY.equals(status) && !SETTLED.equals(status)) {
             return;
         }
         String refId = split.getSplitId() + ":g" + newMerchantCents;
@@ -440,15 +534,34 @@ public class RevenueSplitService {
                 () -> self.doAdjustSplitAfterPartialRefundTx(order, fullRefund));
     }
 
+    /** V605：责任方版部分退调整。 */
+    public void adjustSplitAfterPartialRefund(CabinetOrder order, boolean fullRefund,
+                                              String responsibilityParty) {
+        if (order == null || order.getOrderId() == null || order.getOrderId().isBlank()) {
+            return;
+        }
+        String party = RefundResponsibility.normalize(responsibilityParty);
+        runWithOrderSplitLock(order.getOrderId(),
+                () -> self.doAdjustSplitAfterPartialRefundTx(order, fullRefund, party));
+    }
+
     /** §04#1：部分退/全额退调整事务体。必须经 {@code self.} 调用才走代理。 */
     @Transactional
     public void doAdjustSplitAfterPartialRefundTx(CabinetOrder order, boolean fullRefund) {
-        doAdjustSplitAfterPartialRefund(order, fullRefund);
+        doAdjustSplitAfterPartialRefund(order, fullRefund, RefundResponsibility.MERCHANT);
     }
 
-    private void doAdjustSplitAfterPartialRefund(CabinetOrder order, boolean fullRefund) {
+    @Transactional
+    public void doAdjustSplitAfterPartialRefundTx(CabinetOrder order, boolean fullRefund,
+                                                  String responsibilityParty) {
+        doAdjustSplitAfterPartialRefund(order, fullRefund,
+                RefundResponsibility.normalize(responsibilityParty));
+    }
+
+    private void doAdjustSplitAfterPartialRefund(CabinetOrder order, boolean fullRefund,
+                                                 String responsibilityParty) {
         if (fullRefund) {
-            doVoidSplitOnFullRefund(order.getOrderId());
+            doVoidSplitOnFullRefund(order.getOrderId(), responsibilityParty);
             return;
         }
         var existing = splitRepository.findByOrderIdForUpdate(order.getOrderId());
@@ -458,13 +571,14 @@ public class RevenueSplitService {
         OrderRevenueSplit split = existing.get();
         String status = split.getStatus() == null ? "" : split.getStatus().toUpperCase();
         if (WECHAT_SUBMITTED.equals(status) || STATUS_SUCCESS.equals(status)) {
-            resyncSubmittedSplitAfterPartialRefund(order, split);
+            resyncSubmittedSplitAfterPartialRefund(order, split, responsibilityParty);
             return;
         }
-        doResyncSplitForOrder(order);
+        doResyncSplitForOrder(order, responsibilityParty);
     }
 
-    private void resyncSubmittedSplitAfterPartialRefund(CabinetOrder order, OrderRevenueSplit split) {
+    private void resyncSubmittedSplitAfterPartialRefund(CabinetOrder order, OrderRevenueSplit split,
+                                                        String responsibilityParty) {
         long oldMerchantCents = Math.max(0, split.getMerchantCents());
         Merchant merchant = merchantRepository.findById(split.getMerchantId()).orElse(null);
         if (merchant == null || !"ACTIVE".equalsIgnoreCase(merchant.getStatus())) {
@@ -483,7 +597,19 @@ public class RevenueSplitService {
         long platform = gross * rateBps / 10_000L;
         long merchantShare = gross - platform;
         long returnCents = Math.max(0, oldMerchantCents - merchantShare);
-        if (returnCents > 0 && merchant != null) {
+        // V605：与 doVoidSplitOnFullRefund L329 同口径（PLATFORM/VENDOR 均平台承担）。
+        boolean platformBorne = RefundResponsibility.isPlatformBorne(responsibilityParty);
+        if (platformBorne && returnCents > 0) {
+            // 平台/厂商责任：商户已分账份额保留，不发起微信分账回退，差额进平台成本台账
+            // （同 clawbackWalletDelta 的 platformBorne 分支口径；金额均为整数分）。
+            if (platformRefundCostLedgerService != null) {
+                platformRefundCostLedgerService.recordPartialRefund(order.getOrderId(), split.getSplitId(),
+                        split.getMerchantId(), responsibilityParty, oldMerchantCents, merchantShare);
+            }
+            log.info("平台责任部分退不回退微信分账 order={} splitId={} merchant={} delta={} party={}",
+                    order.getOrderId(), split.getSplitId(), split.getMerchantId(), returnCents,
+                    responsibilityParty);
+        } else if (returnCents > 0 && merchant != null) {
             // 微信分账回退 out_return_no：协议幂等键，勿改成纯数字业务单号（lesson #223）
             String outReturnNo = "PSR" + split.getSplitId() + ":g" + merchantShare;
             // AU-141：同全额路径——finalize 事务内不提交 HTTP，落 PENDING + 补偿任务异步提交
@@ -493,7 +619,10 @@ public class RevenueSplitService {
             returnCompensationService.scheduleReturnRetry(
                     split, returnLegService.openLegs(split.getSplitId()), 30);
         }
-        settlementBillAdjustmentService.recordOrderChange(order.getOrderId(), split, gross, platform, merchantShare, false);
+        // V605：平台承担时跳过月结调整单，防商户月结二次扣回。
+        if (!platformBorne) {
+            settlementBillAdjustmentService.recordOrderChange(order.getOrderId(), split, gross, platform, merchantShare, false);
+        }
         split.setGrossCents(gross);
         split.setPlatformCents(platform);
         split.setMerchantCents(merchantShare);
@@ -502,7 +631,7 @@ public class RevenueSplitService {
         if (gross <= 0) {
             split.setStatus(VOIDED);
             split.setFailureReason("全额退款后分账作废");
-        } else if (returnCents > 0 && split.getFailureReason() != null) {
+        } else if (!platformBorne && returnCents > 0 && split.getFailureReason() != null) {
             // failureReason 已由 applyWeChatReturnOutcome 设置
         } else {
             split.setFailureReason(null);
@@ -769,10 +898,10 @@ public class RevenueSplitService {
     /** §04#1：重算事务体。必须经 {@code self.} 调用才走代理。 */
     @Transactional
     public void doResyncSplitForOrderTx(CabinetOrder order) {
-        doResyncSplitForOrder(order);
+        doResyncSplitForOrder(order, RefundResponsibility.MERCHANT);
     }
 
-    private void doResyncSplitForOrder(CabinetOrder order) {
+    private void doResyncSplitForOrder(CabinetOrder order, String responsibilityParty) {
         var existing = splitRepository.findByOrderIdForUpdate(order.getOrderId());
         if (existing.isEmpty()) {
             if (order.getTotalAmountCents() > 0) {
@@ -814,11 +943,19 @@ public class RevenueSplitService {
         // 不能走下面的差额补入（差额口径只认 new−old，会把 oldMerchantCents 少付给商户）。
         boolean convertedToLedgerOnly = platform <= 0 && ACCRUED.equals(status);
         if (!convertedToLedgerOnly) {
-            clawbackWalletDelta(split, oldMerchantCents, merchantShare);
+            clawbackWalletDelta(split, oldMerchantCents, merchantShare, responsibilityParty);
             creditWalletDelta(split, oldMerchantCents, merchantShare);
+        } else if (RefundResponsibility.isPlatformBorne(responsibilityParty)
+                && merchantShare < oldMerchantCents) {
+            // V605：转 LEDGER_ONLY 后只按新份额入账，平台承担差额须另行补记+记台账（clawback 同口径）。
+            clawbackWalletDelta(split, oldMerchantCents, merchantShare, responsibilityParty);
         }
-        if (gross != split.getGrossCents() || platform != split.getPlatformCents()
-                || merchantShare != split.getMerchantCents()) {
+        // V605：平台承担的减额跳过月结调整单（增额仍记）；防月结二次扣回。
+        boolean platformBorneDecrease = RefundResponsibility.isPlatformBorne(responsibilityParty)
+                && merchantShare < oldMerchantCents;
+        if (!platformBorneDecrease
+                && (gross != split.getGrossCents() || platform != split.getPlatformCents()
+                || merchantShare != split.getMerchantCents())) {
             settlementBillAdjustmentService.recordOrderChange(order.getOrderId(), split, gross, platform, merchantShare, false);
         }
         split.setGrossCents(gross);

@@ -9,16 +9,38 @@
     @show="onOpen"
   >
     <template #reference>
-      <el-badge :value="badgeCount" :hidden="badgeCount <= 0" :max="99" class="inbox-badge">
-        <el-button text title="审批待办" aria-label="审批待办">
-          <el-icon><Bell /></el-icon>
-        </el-button>
-      </el-badge>
+      <!-- 未办结与未读分开（审查 §三.7/跨端红点语义）：红=未办结待审批，灰蓝=未读消息，
+           不再混成一个数——办完/读完各自下降，互不冒充 -->
+      <span class="inbox-bell" :title="bellLabel">
+        <el-badge
+          :value="pendingTaskCount"
+          :hidden="pendingTaskCount <= 0"
+          :max="99"
+          class="inbox-badge inbox-badge--pending"
+        >
+          <el-button text :title="bellLabel" :aria-label="bellLabel">
+            <el-icon><Bell /></el-icon>
+          </el-button>
+        </el-badge>
+        <span
+          v-if="unreadMessageCount > 0"
+          class="inbox-unread-badge"
+          aria-hidden="true"
+          :title="`未读消息 ${unreadMessageCount}`"
+          >{{ unreadMessageCount > 99 ? '99+' : unreadMessageCount }}</span
+        >
+      </span>
     </template>
 
     <div class="inbox-panel">
       <div class="inbox-head">
-        <span class="inbox-title">待办与消息</span>
+        <span class="inbox-title">
+          待办与消息
+          <span class="inbox-summary" role="status">
+            未办结 {{ pendingTaskCount }} · 未读 {{ unreadMessageCount }}
+          </span>
+        </span>
+        <el-button text size="small" @click="openApprovalPage">审批页</el-button>
         <el-button text size="small" :loading="loading" @click="loadInbox">刷新</el-button>
       </div>
 
@@ -114,6 +136,7 @@ import { api, isLoggedIn } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
 import { errorMessage } from '@/utils/error-message';
+import { yuanText } from '@/utils/display';
 import { useNavAccess } from '@/composables/useNavAccess';
 import {
   emitPurchaseOrderReviewed,
@@ -169,6 +192,46 @@ type InventoryAdjustmentRow = {
   evidenceUrl?: string | null;
 };
 
+type WarehouseInboundDetail = {
+  docNo: string;
+  kind: string;
+  warehouseId: string;
+  binCode?: string | null;
+  status: string;
+  summary?: string;
+  refNo?: string | null;
+  notes?: string | null;
+  lines?: {
+    skuId: string;
+    batchNo?: string;
+    productionDate?: string;
+    expiryDate?: string;
+    quantity: number;
+  }[];
+  skuId?: string | null;
+  batchNo?: string | null;
+  productionDate?: string | null;
+  expiryDate?: string | null;
+  quantity?: number | null;
+};
+
+type PurchaseOrderDetail = {
+  purchaseOrderId: number;
+  supplierName?: string;
+  supplierId?: string;
+  warehouseName?: string;
+  warehouseId?: string;
+  status?: string;
+  refNo?: string;
+  notes?: string;
+  lines?: {
+    skuId: string;
+    batchNo?: string;
+    orderedQty: number;
+    unitCostCents: number;
+  }[];
+};
+
 type InboxDto = {
   pendingTaskCount: number;
   unreadMessageCount: number;
@@ -192,29 +255,48 @@ const messages = ref<InboxMessage[]>([]);
 const history = ref<ApprovalHistoryItem[]>([]);
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let offPurchaseReviewed: (() => void) | undefined;
+// 批次B：轮询/聚焦/手动刷新单飞 + 代际守卫，慢响应不覆盖新数据、不叠发请求
+let loadInFlight: Promise<void> | null = null;
+let loadGeneration = 0;
+let markReadInFlight = false;
 
 const visible = computed(
   () => auth.hasPerm('ops:approval:list') || auth.hasPerm('ops:replenishment:list')
 );
 
-/** 角标：待审批任务数 + 未读消息（审批办结后 pending 立刻下降，避免「办完角标还在」） */
-const badgeCount = computed(() => pendingTaskCount.value + unreadMessageCount.value);
+/**
+ * 角标分开计（审查 §三.7）：红角标=未办结待审批（办结才降），灰蓝角标=未读消息（读完才降）。
+ * 原先两数相加混成一个，读完消息角标还在、办完审批也看不出还剩多少未读。
+ */
+const bellLabel = computed(
+  () =>
+    `待办与消息：未办结 ${pendingTaskCount.value}，未读消息 ${unreadMessageCount.value}`
+);
 
-async function loadInbox() {
-  if (!visible.value || !isLoggedIn()) return;
+function loadInbox(): Promise<void> {
+  if (!visible.value || !isLoggedIn()) return Promise.resolve();
+  if (loadInFlight) return loadInFlight;
+  const generation = ++loadGeneration;
   loading.value = true;
-  try {
-    const data = await api.request<InboxDto>(AdminEndpoints.approvalsInbox(15), 'GET');
-    pendingTaskCount.value = Number(data?.pendingTaskCount ?? 0);
-    unreadMessageCount.value = Number(data?.unreadMessageCount ?? 0);
-    tasks.value = data?.pendingTasks ?? [];
-    messages.value = data?.recentMessages ?? [];
-    history.value = data?.historyItems ?? [];
-  } catch {
-    // ignore transient errors; badge keeps last value
-  } finally {
-    loading.value = false;
-  }
+  loadInFlight = (async () => {
+    try {
+      const data = await api.request<InboxDto>(AdminEndpoints.approvalsInbox(15), 'GET');
+      if (generation !== loadGeneration) return;
+      pendingTaskCount.value = Number(data?.pendingTaskCount ?? 0);
+      unreadMessageCount.value = Number(data?.unreadMessageCount ?? 0);
+      tasks.value = data?.pendingTasks ?? [];
+      messages.value = data?.recentMessages ?? [];
+      history.value = data?.historyItems ?? [];
+    } catch {
+      // ignore transient errors; badge keeps last value
+    } finally {
+      if (generation === loadGeneration) {
+        loading.value = false;
+        loadInFlight = null;
+      }
+    }
+  })();
+  return loadInFlight;
 }
 
 /**
@@ -227,40 +309,32 @@ async function onOpen() {
 
 /** 将面板内未读待办/消息批量标记已读。 */
 async function markVisibleAsRead() {
-  const taskJobs: Promise<void>[] = [];
-  const messageJobs: Promise<void>[] = [];
-  for (const task of tasks.value) {
-    if (task.readAt) continue;
-    taskJobs.push(
-      (async () => {
-        try {
-          await api.request(AdminEndpoints.approvalsTaskRead(task.taskId), 'POST');
-          task.readAt = new Date().toISOString();
-        } catch {
-          /* 忽略单条失败，仍继续 */
-        }
-      })()
+  if (markReadInFlight) return;
+  const unreadTasks = tasks.value.filter((t) => !t.readAt);
+  const unreadMessages = messages.value.filter((m) => !m.read);
+  if (!unreadTasks.length && !unreadMessages.length) return;
+  markReadInFlight = true;
+  try {
+    // 批次B：一次批量请求替代逐条 POST 的 N+1（后端 best-effort，返回实际新标条数）
+    const result = await api.request<{ tasksMarked?: number; messagesMarked?: number }>(
+      AdminEndpoints.approvalsInboxRead,
+      'POST',
+      {
+        taskIds: unreadTasks.map((t) => t.taskId),
+        messageIds: unreadMessages.map((m) => m.id)
+      }
     );
+    const now = new Date().toISOString();
+    for (const task of unreadTasks) task.readAt = now;
+    for (const msg of unreadMessages) msg.read = true;
+    // 🔴 面板只拉 15 条：按后端实际新标已读条数扣减角标，不无条件清零
+    const messageOk = Number(result?.messagesMarked ?? unreadMessages.length);
+    unreadMessageCount.value = Math.max(0, unreadMessageCount.value - messageOk);
+  } catch {
+    // 批量失败保留未读状态，下次打开/轮询再试，不假装已读
+  } finally {
+    markReadInFlight = false;
   }
-  for (const msg of messages.value) {
-    if (msg.read) continue;
-    messageJobs.push(
-      (async () => {
-        try {
-          await api.request(AdminEndpoints.approvalsMessageRead(msg.id), 'POST');
-          msg.read = true;
-        } catch {
-          /* 忽略单条失败，仍继续 */
-        }
-      })()
-    );
-  }
-  if (!taskJobs.length && !messageJobs.length) return;
-  const results = await Promise.allSettled([...taskJobs, ...messageJobs]);
-  const messageOk = results.slice(taskJobs.length).filter((r) => r.status === 'fulfilled').length;
-  // 🔴 面板只拉 15 条：原实现无条件清零 ⇒ 未读超过 15 条时剩余未读在下次轮询前不可见、角标却显示 0。
-  // 改为按「本次成功标已读的消息条数」扣减。
-  unreadMessageCount.value = Math.max(0, unreadMessageCount.value - messageOk);
 }
 
 function approvalBizLabel(bizType?: string) {
@@ -389,26 +463,80 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       window.setTimeout(resolve, 80);
     });
   });
-  let adjustmentLines: string[] = [];
-  if (isInventoryAdjustment) {
-    // 审批前加载明细：前后值/原因/凭证，加载失败则取消审批，避免盲批
-    try {
+  let detailLines: string[] = [];
+  let evidenceUrls: string[] = [];
+  // 批次B 盲批闭合：三类内联审批都先拉明细，加载失败一律取消审批
+  try {
+    if (isInventoryAdjustment) {
       const rows = await api.request<InventoryAdjustmentRow[]>(
         AdminEndpoints.inventoryAdjustmentDetail(task.bizId),
         'GET'
       );
-      adjustmentLines = (rows || []).map((r) => {
+      if (!rows?.length) throw new Error('明细为空');
+      detailLines = rows.map((r) => {
         const parts = [
           `${r.skuId}：台账 ${r.quantityBefore} → 目标 ${r.countedQuantity}（+${r.delta}）`
         ];
         if (r.reason) parts.push(`原因：${r.reason}`);
-        if (r.evidenceUrl) parts.push('凭证：有');
+        if (r.evidenceUrl) parts.push('凭证：有（见下方链接）');
         return parts.join('，');
       });
-    } catch (e) {
-      ElMessage.error(errorMessage(e, '加载盘盈明细失败，已取消审批'));
-      return;
+      evidenceUrls = rows
+        .map((r) => r.evidenceUrl || '')
+        .filter((u) => /^https?:\/\//.test(u) || u.startsWith('/'));
+    } else if (isWarehouseInbound) {
+      const detail = await api.request<WarehouseInboundDetail>(
+        AdminEndpoints.warehouseInboundApprovalDetail(task.bizId),
+        'GET'
+      );
+      if (!detail) throw new Error('明细为空');
+      detailLines.push(
+        `仓库：${detail.warehouseId}${detail.binCode ? ` · 货位：${detail.binCode}` : ''} · 状态：${detail.status}`
+      );
+      if (detail.refNo) detailLines.push(`来源/参考单号：${detail.refNo}`);
+      if (detail.notes) detailLines.push(`备注：${detail.notes}`);
+      if (detail.kind === 'BIN_INBOUND') {
+        detailLines.push(
+          `${detail.skuId || '-'}：数量 ${detail.quantity ?? '-'}${detail.batchNo ? ` · 批次 ${detail.batchNo}` : ''}${detail.expiryDate ? ` · 到期 ${detail.expiryDate}` : ''}`
+        );
+      } else {
+        const lines = detail.lines || [];
+        if (!lines.length) throw new Error('明细为空');
+        const totalQty = lines.reduce((sum, l) => sum + Number(l.quantity || 0), 0);
+        detailLines.push(`共 ${lines.length} 行，合计数量 ${totalQty}`);
+        for (const l of lines) {
+          detailLines.push(
+            `${l.skuId}：数量 ${l.quantity}${l.batchNo ? ` · 批次 ${l.batchNo}` : ''}${l.expiryDate ? ` · 到期 ${l.expiryDate}` : ''}`
+          );
+        }
+      }
+    } else {
+      const detail = await api.request<PurchaseOrderDetail>(
+        AdminEndpoints.purchaseOrder(task.bizId),
+        'GET'
+      );
+      const lines = detail?.lines || [];
+      if (!detail || !lines.length) throw new Error('明细为空');
+      const totalCents = lines.reduce(
+        (sum, l) => sum + Number(l.orderedQty || 0) * Number(l.unitCostCents || 0),
+        0
+      );
+      const totalQty = lines.reduce((sum, l) => sum + Number(l.orderedQty || 0), 0);
+      detailLines.push(
+        `供应商：${detail.supplierName || detail.supplierId || '-'} · 仓库：${detail.warehouseName || detail.warehouseId || '-'}`
+      );
+      if (detail.refNo) detailLines.push(`参考单号：${detail.refNo}`);
+      detailLines.push(`共 ${lines.length} 行，合计数量 ${totalQty}，采购金额 ${yuanText(totalCents)}`);
+      for (const l of lines) {
+        detailLines.push(
+          `${l.skuId}：${l.orderedQty} × ${yuanText(l.unitCostCents)}${l.batchNo ? ` · 批次 ${l.batchNo}` : ''}`
+        );
+      }
+      if (detail.notes) detailLines.push(`备注：${detail.notes}`);
     }
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '加载审批明细失败，已取消审批'));
+    return;
   }
   const subject = isInventoryAdjustment
     ? `库存盘盈调整单 ${task.bizId}`
@@ -418,21 +546,35 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
   const confirmTitle = approve
     ? `确认通过 ${subject}（${task.nodeName || '当前节点'}）？`
     : `确认驳回 ${subject}？`;
-  const confirmMessage = adjustmentLines.length
-    ? h('div', { style: 'line-height: 1.6' }, [
+  const confirmMessage = detailLines.length
+    ? h('div', { style: 'line-height: 1.6; max-height: 50vh; overflow: auto' }, [
         h('div', confirmTitle),
-        h('div', { style: 'margin-top: 8px; font-weight: 600' }, '调整明细：'),
-        ...adjustmentLines.map((line) =>
-          h('div', { style: 'font-size: 13px; margin-top: 2px' }, line)
+        h('div', { style: 'margin-top: 8px; font-weight: 600' }, '审批明细：'),
+        ...detailLines.map((line) => h('div', { style: 'font-size: 13px; margin-top: 2px' }, line)),
+        ...evidenceUrls.map((url, i) =>
+          h('div', { style: 'font-size: 13px; margin-top: 4px' }, [
+            h(
+              'a',
+              { href: url, target: '_blank', rel: 'noopener noreferrer' },
+              `查看凭证 ${i + 1}`
+            )
+          ])
         )
       ])
     : confirmTitle;
+  // B6：备注可填（驳回必填），不再写死「审批通过/审批驳回」
+  let remark = '';
   try {
-    await ElMessageBox.confirm(confirmMessage, approve ? '审批通过' : '审批驳回', {
+    const result = await ElMessageBox.prompt(confirmMessage, approve ? '审批通过' : '审批驳回', {
       type: approve ? 'info' : 'warning',
       appendTo: 'body',
-      confirmButtonText: approve ? '通过' : '驳回'
+      confirmButtonText: approve ? '通过' : '驳回',
+      inputType: 'textarea',
+      inputPlaceholder: approve ? '审批备注（选填）' : '驳回备注（必填，提交人可见）',
+      inputValidator: (value: string) =>
+        approve || (value || '').trim() ? true : '驳回备注必填'
     });
+    remark = (result.value || '').trim();
   } catch {
     return;
   }
@@ -444,7 +586,7 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         'POST',
         {
           approve,
-          remark: approve ? '审批通过' : '审批驳回'
+          remark: remark || undefined
         }
       );
       const allApproved =
@@ -462,7 +604,7 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         'POST',
         {
           approve,
-          remark: approve ? '审批通过' : '审批驳回'
+          remark: remark || undefined
         }
       );
       ElMessage.success(
@@ -478,7 +620,7 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         'POST',
         {
           approve,
-          remark: approve ? '审批通过' : '审批驳回'
+          remark: remark || undefined
         }
       );
       emitPurchaseOrderReviewed(updated || { purchaseOrderId: task.bizId });
@@ -541,6 +683,11 @@ function openHistory(item: ApprovalHistoryItem) {
   navigateFromInbox(resolvePath(item));
 }
 
+function openApprovalPage() {
+  popoverVisible.value = false;
+  router.push('/approval-inbox');
+}
+
 function onWindowFocus() {
   void loadInbox();
 }
@@ -562,9 +709,35 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.inbox-bell {
+  position: relative;
+  display: inline-flex;
+}
 .inbox-badge :deep(.el-badge__content) {
   top: 6px;
   right: 10px;
+}
+/* 未读消息角标：灰蓝小 pill，贴在铃铛左下，与右上红色未办结角标分开 */
+.inbox-unread-badge {
+  position: absolute;
+  left: -2px;
+  bottom: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--layout-muted, #64748b);
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.inbox-summary {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--layout-muted, #64748b);
 }
 .inbox-panel {
   max-height: 420px;

@@ -49,6 +49,14 @@ public class PayScoreOrder {
 
     private String collectionId;
 
+    /** 查单对账尝试次数（V611，UNKNOWN/USER_PAYING 超时补偿）。 */
+    private Integer reconcileAttempts;
+
+    private Instant lastReconcileAt;
+
+    /** 完结结果未知起始时间（orderState=UNKNOWN）。 */
+    private Instant unknownSince;
+
     private Instant createdAt;
 
     private Instant updatedAt;

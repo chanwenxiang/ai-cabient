@@ -16,9 +16,13 @@
         :auth-prompt-visible="authPromptVisible"
         :opening="opening"
         :entering-flow="enteringFlow"
+        :pending-payment="pendingPaymentBlock"
+        :paying-pending="payingPendingDebt"
+        :recharge-unavailable="rechargeUnavailable"
         @scan="onScan"
         @retry="retryLastOpen"
         @recharge="goRechargeFromError"
+        @pay-pending="payPendingAndReopen"
         @coupons="goCoupons"
         @mine="goMine"
         @login="goLoginFromScan"
@@ -56,22 +60,13 @@
         :device-id="deviceId"
       />
 
-      <view
+      <SettlementReviewCard
         v-if="reviewSessionId && !sessionActive"
-        class="settlement-review-card"
-        :class="'tone-' + reviewCopy.tone"
-      >
-        <view class="review-icon" :class="'tone-' + reviewCopy.tone">{{ reviewCopy.icon }}</view>
-        <view class="review-copy">
-          <text class="review-title">{{ reviewCopy.title }}</text>
-          <text class="review-detail">{{ reviewCopy.detail }}</text>
-          <view class="review-actions">
-            <text role="button" class="review-link primary" @click="goReviewDetail">查看详情</text>
-            <text role="button" class="review-link" @click="goOrders">我的订单</text>
-            <text role="button" class="review-link subtle" @click="dismissReview">知道了</text>
-          </view>
-        </view>
-      </view>
+        :copy="reviewCopy"
+        @detail="goReviewDetail"
+        @orders="goOrders"
+        @dismiss="dismissReview"
+      />
 
       <view v-if="shoppingBannerVisible" class="shopping-banner" :class="stateTone">
         <text class="shopping-banner-title">{{ shoppingBannerTitle }}</text>
@@ -81,7 +76,16 @@
         <text>{{ catalogNotice }}</text>
       </view>
 
-      <scroll-view scroll-y class="product-scroll" :show-scrollbar="false" enable-flex enhanced>
+      <!-- 微信 scroll-view 专属属性条件编译隔离，勿进 axml -->
+      <scroll-view
+        scroll-y
+        class="product-scroll"
+        :show-scrollbar="false"
+        <!-- #ifdef MP-WEIXIN -->
+        enable-flex
+        enhanced
+        <!-- #endif -->
+      >
         <view v-if="products.length" class="catalog-tools">
           <view class="search-box">
             <input
@@ -129,7 +133,11 @@
           ><text class="meta">{{ loadingLabel('商品') }}</text></view
         >
         <view v-else-if="!products.length" class="card loading-card catalog-empty">
-          <empty-state compact title="本柜暂无上架商品" hint="仍可开门；未取走商品不会产生扣费" />
+          <empty-state
+            compact
+            title="本柜商品已售空"
+            hint="正在补货中，暂不可开门；请稍后再试或换一台柜机"
+          />
         </view>
         <view v-else-if="!filteredProducts.length" class="card loading-card catalog-empty">
           <empty-state compact title="未找到匹配商品" hint="换个关键词或分类试试">
@@ -274,7 +282,8 @@
         「换一台」必然被拒、报修也不合时宜，购物态下属于矛盾操作；设备异常自救
         仍可走错误卡「换一台」与订单页报修入口。
       -->
-      <view v-if="!sessionActive" class="support-tools">
+      <!-- 购物态弱化「遇到问题」入口：会话进行中或已进 SHOPPING 均不展示，避免与取货/关门主流程抢注意力 -->
+      <view v-if="!sessionActive && state !== 'SHOPPING'" class="support-tools">
         <text role="button" class="support-link" @click="goReport">故障报修</text>
         <text class="support-sep" aria-hidden="true">·</text>
         <text role="button" class="support-link" @click="resetDevice">换一台</text>
@@ -313,67 +322,52 @@
     />
 
     <!-- 全屏开门/结算状态（竞品 openDoor 页） -->
-    <view v-if="flowOverlayVisible" class="flow-overlay" :class="stateTone">
-      <view class="flow-spinner" :class="{ pulse: flowOverlayPulse }" />
-      <text class="flow-title">{{ flowOverlayTitle }}</text>
-      <text class="flow-hint">{{ flowOverlayHint }}</text>
-      <text v-if="deviceId" class="flow-device">{{ deviceName || deviceId }}</text>
-      <text v-if="pollCapped && !pollError" class="flow-err"
-        >状态更新已暂停，可点「继续刷新」或到「订单」查看本单结果</text
-      >
-      <text v-if="pollError" class="flow-err">{{ pollError }}</text>
-      <!--
-        2026-12-17 按钮收敛：flow-cancel 裸 button → app-button ghost。
-        · 深色 overlay 上原半透明白底（--on-deep-fill）白字对比度仅 2.5:1；ghost 浅底青绿字可读。
-        · :block="false"：overlay 内居中自适应宽（原 padding 0 36rpx 非通栏）。
-        · :loading 已含禁用语义（组件 disabled||loading），故去掉原并行的 :disabled。
-      -->
-      <view class="flow-actions">
-        <app-button
-          v-if="(pollError || pollCapped) && sessionId"
-          variant="ghost"
-          :block="false"
-          :loading="pollRefreshing"
-          :label="pollCapped ? '继续刷新' : '刷新会话状态'"
-          @click="refreshSessionNow"
-        />
-        <app-button
-          v-if="pollCapped && sessionId"
-          variant="ghost"
-          :block="false"
-          label="查看订单"
-          @click="goOrders"
-        />
-        <!-- M25：createSession 在途（openCreateInFlight 且未落号）时取消不可用，但按钮保留可见并禁用，避免毫无反馈 -->
-        <app-button
-          v-if="state === 'CREATED' || state === 'OPENING' || (opening && !sessionId)"
-          variant="ghost"
-          :block="false"
-          :loading="cancelling"
-          :disabled="openCreateInFlight && !sessionId"
-          :label="openCreateInFlight && !sessionId ? '开门确认中…' : '取消本次开门'"
-          @click="cancelOpening"
-        />
-        <app-button
-          v-if="recognitionSlow"
-          variant="ghost"
-          :block="false"
-          label="稍后再看结果"
-          @click="deferRecognitionWait"
-        />
-      </view>
-      <text v-if="recognitionSlow" class="flow-slow-hint"
-        >识别时间较长，可先离开，账单出来后在「订单」查看</text
-      >
-    </view>
+    <FlowOverlay
+      v-if="flowOverlayVisible"
+      :tone="stateTone"
+      :pulse="flowOverlayPulse"
+      :title="flowOverlayTitle"
+      :hint="flowOverlayHint"
+      :device-label="deviceId ? deviceName || deviceId : ''"
+      :device-sub-label="deviceId && deviceName && deviceName !== deviceId ? `柜机编号 ${deviceId}` : ''" 
+      :poll-capped="pollCapped"
+      :poll-error="pollError"
+      :show-refresh="!!((pollError || pollCapped) && sessionId)"
+      :refresh-label="pollCapped ? '继续刷新' : '刷新会话状态'"
+      :poll-refreshing="pollRefreshing"
+      :show-orders="!!(pollCapped && sessionId)"
+      :show-cancel="state === 'CREATED' || state === 'OPENING' || (opening && !sessionId)"
+      :cancelling="cancelling"
+      :cancel-disabled="openCreateInFlight && !sessionId"
+      :cancel-label="openCreateInFlight && !sessionId ? '开门确认中…' : '取消本次开门'"
+      :recognition-slow="recognitionSlow"
+      @refresh="refreshSessionNow"
+      @orders="goOrders"
+      @cancel="cancelOpening"
+      @defer="deferRecognitionWait"
+    />
 
     <OpenPrepDrawer
       v-if="showPrepDrawer"
       :account="prepAccount"
       :entry-channel="entryChannel"
       :device-preauth-cents="devicePreauthCents"
+      :device-id="deviceId"
       @done="onPrepDone"
       @cancel="onPrepCancel"
+    />
+
+    <!-- A1/A4：欠款补缴选渠道 / 支付失败恢复（本页直达，不绕道订单详情） -->
+    <PayChannelSheet
+      :visible="showPayChannelSheet"
+      :options="payChannelOptions"
+      :paying="payingPendingDebt"
+      :failure-message="payFailure?.message || ''"
+      :show-recharge="!!payFailure && /余额不足/.test(payFailure.message) && !rechargeUnavailable"
+      @select="payWithChannel"
+      @retry="retryPay"
+      @recharge="goRechargeFromError"
+      @close="closeChannelSheet"
     />
 
     <!-- 扩展功能：本柜商品详情弹层（consumer.product_detail.enabled，关时不渲染入口） -->
@@ -430,10 +424,12 @@
           detailProduct.description
         }}</text>
         <view class="landing-sheet-actions">
-          <!-- 转发给好友（open-type=share 走 onShareAppMessage，带商品图卡片）；H5 隐藏 -->
-          <button v-if="isMpWeixin" class="detail-share-btn" open-type="share" :disabled="false">
+          <!-- 转发给好友（open-type=share 走 onShareAppMessage，带商品图卡片）；微信/支付宝双端，H5 条件编译裁掉 -->
+          <!-- #ifdef MP-WEIXIN || MP-ALIPAY -->
+          <button class="detail-share-btn" open-type="share" :disabled="false">
             转发给好友
           </button>
+          <!-- #endif -->
           <!--
             2026-12-17 按钮收敛：landing-sheet-btn（关闭）手写 <text> → app-button ghost。
             · 深色 sheet 上原 brand-ink 深底药丸；app-button 无 brand-ink 变体，用 ghost（浅底青绿字）保证可读。
@@ -479,6 +475,13 @@
       @accepted="onPrivacyAccepted"
       @declined="onPrivacyDeclined"
     />
+
+    <!-- V611 首次开门录像单独同意：未勾选同意不放行开门（服务端同步门禁） -->
+    <VideoConsentModal
+      :visible="showVideoConsent"
+      @accepted="onVideoConsentAccepted"
+      @declined="onVideoConsentDeclined"
+    />
   </view>
 </template>
 
@@ -494,12 +497,18 @@ import {
 } from '@dcloudio/uni-app';
 import { computed, ref, watch } from 'vue';
 import OpenPrepDrawer from '@/components/open-prep-drawer.vue';
+import PayChannelSheet from '@/components/pay-channel-sheet.vue';
+import { useOrderPay } from '@/composables/use-order-pay';
+import { buildRechargeUrl, isPendingPaymentBlock, payableOrderIds } from '@/utils/open-funnel';
 import DeviceAdBanner from '@/components/device-ad-banner.vue';
 import HomeLanding from '@/components/HomeLanding.vue';
 import HomeCartBar from '@/components/HomeCartBar.vue';
+import SettlementReviewCard from '@/components/SettlementReviewCard.vue';
+import FlowOverlay from '@/components/FlowOverlay.vue';
 import MarketingAdBanner from '@/components/marketing-ad-banner.vue';
 import LiveCartSheet, { type LiveCartSheetLine } from '@/components/live-cart-sheet.vue';
 import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consent-modal.vue';
+import VideoConsentModal from '@/components/video-consent-modal.vue';
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
 import {
   clearOpenAttempt,
@@ -545,6 +554,7 @@ import {
   concurrentEntryDecision,
   deviceStatusLabel,
   isAdoptableSession,
+  isCabinetSoldOut,
   isEndedSessionReplayConflict,
   isTerminalSessionState,
   normalizeCabinetId,
@@ -567,6 +577,10 @@ import {
   loadConsumerFlags,
   productDetailEnabled
 } from '@/utils/feature-flags';
+import {
+  isRechargeAvailable,
+  RECHARGE_UNAVAILABLE_HINT
+} from '@/utils/recharge-availability';
 import {
   isPayReady,
   parsePreauthCents,
@@ -603,6 +617,57 @@ import type {
 
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
   usePrivacyConsentModal();
+
+/**
+ * V611 首次开门录像单独同意：开门前查服务端同意状态，未同意弹勾选窗；
+ * 勾选后先落服务端证据（版本+时刻）才放行。查询/记录失败一律不放行
+ * （宁可让用户重试，也不能在无同意证据时开门录像；服务端 createSession 同步门禁兜底）。
+ */
+const showVideoConsent = ref(false);
+let videoConsentVersion = '';
+let videoConsentResolve: ((ok: boolean) => void) | null = null;
+
+async function ensureVideoRecordingConsent(
+  prefetched?: PromiseSettledResult<{ consented: boolean; version: string }>
+): Promise<boolean> {
+  let status: { consented: boolean; version: string };
+  try {
+    // A2：状态已与柜状态/商品/账户并行预取，这里只消费结果（弹勾选窗仍在判柜可用之后）
+    if (prefetched?.status === 'rejected') throw prefetched.reason;
+    status = prefetched?.value ?? (await consumerApi.videoRecordingConsentStatus());
+  } catch (e) {
+    setLandingError('录像同意状态确认失败，请检查网络后重试。', 'other');
+    showError(formatError(e));
+    return false;
+  }
+  if (status.consented) return true;
+  videoConsentVersion = status.version;
+  showVideoConsent.value = true;
+  return new Promise<boolean>((resolve) => {
+    videoConsentResolve = resolve;
+  });
+}
+
+async function onVideoConsentAccepted() {
+  showVideoConsent.value = false;
+  try {
+    const recorded = await consumerApi.recordVideoRecordingConsent(videoConsentVersion);
+    videoConsentResolve?.(recorded.consented === true);
+    if (!recorded.consented) showError('录像同意记录失败，请重试');
+  } catch (e) {
+    showError(formatError(e));
+    videoConsentResolve?.(false);
+  } finally {
+    videoConsentResolve = null;
+  }
+}
+
+function onVideoConsentDeclined() {
+  showVideoConsent.value = false;
+  setLandingError('未同意开门录像告知，暂无法开门购物。', 'other');
+  videoConsentResolve?.(false);
+  videoConsentResolve = null;
+}
 
 // 支付宝端真机复测（2026-12-08 15:56 截图实锤）：page-root{height:100vh} 模拟器生效、
 // 真机 webview 失效——vh/百分比链/样式隔离在支付宝端逐层被实测不可靠。
@@ -725,6 +790,20 @@ const landingErrorKind = ref<OpenErrorKind>('other');
 const { offline: netOffline, startNetworkWatch, stopNetworkWatch } = useNetworkStatus();
 const lastFailedDeviceId = ref('');
 const lastFailedChannel = ref<string | null>(null);
+/** A1：409 待支付拦截标记（错误卡主动作「去支付」，付完自动续开 lastFailedDeviceId） */
+const pendingPaymentBlock = ref(false);
+/** 开门流程代际：并行预取窗口内取消开门后，迟到结果不得再继续建会话 */
+let openFlowGeneration = 0;
+const {
+  paying: payingPendingDebt,
+  payChannelOptions,
+  showChannelSheet: showPayChannelSheet,
+  payFailure,
+  payNow: payPendingOrder,
+  payWithChannel,
+  retryPay,
+  closeChannelSheet
+} = useOrderPay();
 const reviewSessionId = ref(String(uni.getStorageSync(REVIEW_SESSION_KEY) || ''));
 
 function setActiveSession(id: string) {
@@ -869,13 +948,14 @@ let lastDeviceStatusRefreshAt = 0;
 let lastDeviceStatusRefreshDevice = '';
 
 /**
- * 识别/结算阶段的「慢」提示阈值——**与开门超时（OPENING_EXPIRE_SECONDS）不是一回事**：
- * 识别要等设备上传视频，90s 属正常波动，不要因为改了开门超时就把这里一起改成 60。
+ * 识别/结算阶段的「慢」提示阈值——**与开门超时（OPENING_EXPIRE_SECONDS）不是一回事**。
+ * A7 快赢（2026-12-24）：「稍后再看」出口提前到 25s 出现——识别慢时先给用户离开的
+ * 选择，而不是钉在遮罩前等满 90s；识别本身照常在后台推进，账单仍进订单页。
  */
 const recognitionSlow = computed(
   () =>
     ['RECOGNIZING', 'WAITING_UPLOAD', 'SETTLING'].includes(state.value) &&
-    recognitionElapsedSec.value >= 90
+    recognitionElapsedSec.value >= 25
 );
 
 const sessionActive = computed(
@@ -903,7 +983,8 @@ const showLanding = computed(() => !scanned.value && !enteringFlow.value);
 const SHARE_TITLE = 'AI开门柜 · 扫码开门，拿了就走';
 const SHARE_PATH = '/pages/index/index';
 
-// #ifndef MP-ALIPAY
+// onShareAppMessage 微信/支付宝双端恢复（支付宝端同样支持好友分享卡片，商品图保留）；
+// 朋友圈 onShareTimeline 为微信专属，单独条件编译隔离。
 onShareAppMessage(() => {
   // 商品详情弹层打开时分享该商品（带图卡片，获客直达）；否则默认首页入口
   if (detailProduct.value) {
@@ -915,6 +996,7 @@ onShareAppMessage(() => {
   }
   return { title: SHARE_TITLE, path: SHARE_PATH, imageUrl: '/static/share-card.jpg' };
 });
+// #ifdef MP-WEIXIN
 onShareTimeline(() => ({ title: SHARE_TITLE }));
 // #endif
 
@@ -940,6 +1022,18 @@ const uiPlatform: 'weixin' | 'alipay' | 'other' = isMpWeixin
   : isMpAlipay
     ? 'alipay'
     : 'other';
+
+/** 2026-12-24 支付宝审查：支付未开通时开门余额不足不引导充值死路，改客服/敬请期待。 */
+const alipayPayLive = ref(false);
+const configLoaded = ref(false);
+const rechargeUnavailable = computed(
+  () =>
+    isMpAlipay &&
+    configLoaded.value &&
+    !isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay', {
+      devMockAvailable: mockEnabled.value
+    })
+);
 
 /**
  * 商品图大图预览（2026-10-14 审计补齐：争议/补货凭证早有 previewImage，卖的商品反而没有）。
@@ -1023,6 +1117,7 @@ function syncLandingTabBar() {
 watch(showLanding, () => syncLandingTabBar(), { immediate: true });
 
 const landingErrorTitle = computed(() => {
+  if (pendingPaymentBlock.value) return '有待支付账单';
   switch (landingErrorKind.value) {
     case 'balance':
       return '余额不足';
@@ -1115,9 +1210,12 @@ const shoppingBannerSub = computed(() => {
 });
 
 const catalogNotice = computed(() => {
-  // SHOPPING 态顶部 banner 已表达同一意思，不再重复一条橙色提示（真机反馈信息过多）
-  if (mockEnabled.value && state.value === 'SHOPPING') {
-    return '';
+  // 2026-12-24 体验批：购物态必须明示结算口径——以关门后识别结果为准，
+  // 页面选数量/清单仅供参考，避免用户以为点选数量就是扣款数量。
+  if (state.value === 'SHOPPING') {
+    return mockEnabled.value
+      ? '演示点选仅供参考；正式购物以关门后识别结果为准结算'
+      : '以关门后识别结果为准结算，页面数量与清单仅供参考';
   }
   // 浏览态绿 banner 副标题已是「上一单已结束，再买请再次开门」，橙色提示不再复读
   // （2026-10-22 真机截图实锤同屏两行一字不差），改为展示价目口径这条有用信息。
@@ -1126,7 +1224,7 @@ const catalogNotice = computed(() => {
 
 const cartBarHint = computed(() => {
   if (!sessionActive.value) return '浏览价目无需开门';
-  return '关门后自动识别并扣款';
+  return '以关门识别为准结算，选数量仅供参考';
 });
 
 const cartBarSub = computed(() => {
@@ -1143,7 +1241,8 @@ const cartBarAction = computed(() => {
 });
 
 function payReady(acc: AccountDto) {
-  return isPayReady(acc, entryChannel.value, devicePreauthCents.value || undefined);
+  // 门槛 0 = 预授权关闭，必须原样传（|| 会把 0 吞成默认门槛误拦）
+  return isPayReady(acc, entryChannel.value, devicePreauthCents.value ?? undefined);
 }
 
 /**
@@ -1426,6 +1525,8 @@ async function resetDevice() {
   deviceId.value = '';
   deviceName.value = '';
   deviceStatusText.value = '';
+  devicePreauthCents.value = null;
+  pendingPaymentBlock.value = false;
   products.value = [];
   resetCatalogFilter();
 }
@@ -1487,6 +1588,7 @@ function applyProductsResult(result: PromiseSettledResult<DeviceProduct[]>) {
 function adoptSession(s: SessionDto) {
   lastFailedDeviceId.value = '';
   lastFailedChannel.value = null;
+  pendingPaymentBlock.value = false;
   setActiveSession(s.sessionId);
   applySessionView(s);
   startPoll();
@@ -1578,7 +1680,8 @@ async function handleSessionOpenResult(
     sessionResult.status === 'rejected' ? sessionResult.reason : new Error('开门失败');
   const kind = classifyOpenError(failReason);
   // 同上：只出错误卡，不再叠加原生 toast（双弹窗去重，2026-12-08 支付宝真测）。
-  setLandingError(formatError(failReason), kind);
+  // A1：409 待支付拦截 ⇒ 错误卡给「去支付」直达补缴（重试开门必然再 409，是死胡同）
+  setLandingError(formatError(failReason), kind, isPendingPaymentBlock(failReason));
   return false;
 }
 
@@ -1655,38 +1758,64 @@ async function ensureAuthForOpen(cabinetId: string): Promise<boolean> {
   return false;
 }
 
-async function prepareDeviceForOpen(cabinetId: string): Promise<boolean> {
+type OpenPrefetch = {
+  statusResult: PromiseSettledResult<Awaited<ReturnType<typeof consumerApi.deviceStatus>>>;
+  productsResult: PromiseSettledResult<DeviceProduct[]>;
+  accountResult: PromiseSettledResult<AccountDto>;
+  videoResult: PromiseSettledResult<{ consented: boolean; version: string }>;
+};
+
+/**
+ * A2 开门前置链并行化：鉴权后柜状态 / 商品 / 账户 / 录像同意状态四路并行预取，
+ * 不再串行等四次往返。交互顺序：先判柜可用（含整柜售空），再弹录像同意窗与
+ * 开通抽屉——柜不可用时不让用户先走开通流程。门槛只认本次柜状态（残值已清）。
+ */
+async function prefetchOpenData(cabinetId: string): Promise<OpenPrefetch> {
   opening.value = true;
   deviceId.value = cabinetId;
-  scanned.value = true;
-  const status = await consumerApi.deviceStatus(cabinetId);
+  productsLoading.value = true;
+  const [statusResult, productsResult, accountResult, videoResult] = await Promise.allSettled([
+    consumerApi.deviceStatus(cabinetId),
+    withTimeout(consumerApi.deviceProducts(cabinetId), OPEN_TIMEOUT_MS, '商品加载超时，请重试'),
+    consumerApi.account(),
+    consumerApi.videoRecordingConsentStatus()
+  ]);
+  return { statusResult, productsResult, accountResult, videoResult } as OpenPrefetch;
+}
+
+async function prepareDeviceForOpen(cabinetId: string, prefetch: OpenPrefetch): Promise<boolean> {
+  if (prefetch.statusResult.status === 'rejected') throw prefetch.statusResult.reason;
+  const status = prefetch.statusResult.value;
   deviceName.value = status.deviceName || cabinetId;
   devicePreauthCents.value = parsePreauthCents(status.preauthCents);
   const avail = applyDeviceAvailability(status);
   // C-2 收口：柜机被占用时，若占用会话本身就是当前用户的（超时后落库的幽灵会话），
   // 直接接管继续轮询，而不是把用户挡在「柜机正在被使用」外面——否则他既进不去也退不出。
   // 此处没有在途请求，只需单次查询，不做退避以免拖慢「柜机正忙」的正常报错。
-  if (avail.reason === 'SESSION' && (await adoptOrphanSession(cabinetId, { delays: [0] })))
+  if (avail.reason === 'SESSION' && (await adoptOrphanSession(cabinetId, { delays: [0] }))) {
+    scanned.value = true;
     return false;
-  return !rejectBlockedDevice(cabinetId, avail);
+  }
+  if (rejectBlockedDevice(cabinetId, avail)) return false;
+  // 整柜售空禁止开门：商品已并行预取，售空闸在录像窗/开通抽屉之前判；
+  // 商品接口失败/库存未知时不误拦（isCabinetSoldOut=false）。
+  const productsResult = prefetch.productsResult;
+  if (productsResult.status === 'fulfilled' && isCabinetSoldOut(productsResult.value)) {
+    products.value = normalizeProducts(productsResult.value);
+    clampSelectionToStock();
+    markOpenFailed(cabinetId);
+    setLandingError('本柜商品已售空，正在补货中，暂不可开门。请稍后再试或换一台柜机。', 'device_busy');
+    return false;
+  }
+  return true;
 }
 
-async function openDeviceSession(cabinetId: string) {
-  productsLoading.value = true;
+async function openDeviceSession(cabinetId: string, prefetch: OpenPrefetch) {
+  scanned.value = true;
   // M25：createSession 即将发出，进入「取消不可用」窗口直至请求有结论
   openCreateInFlight.value = true;
   // C-2：先留下 createSession 的 promise 引用——超时只代表「放弃等待」，它仍可能在途并最终成功
   const createSessionPromise = consumerApi.createSession(cabinetId, entryChannel.value);
-  // C-10：会话与商品互不依赖，会话先落定就立刻接管/开门，不再等商品接口到齐
-  // （否则门已开，页面仍最长 20s 停「正在开门」且取消不可用）。
-  const productsPromise: Promise<PromiseSettledResult<DeviceProduct[]>> = withTimeout(
-    consumerApi.deviceProducts(cabinetId),
-    OPEN_TIMEOUT_MS,
-    '商品加载超时，请重试'
-  ).then(
-    (value) => ({ status: 'fulfilled', value }) as PromiseSettledResult<DeviceProduct[]>,
-    (reason) => ({ status: 'rejected', reason }) as PromiseSettledResult<DeviceProduct[]>
-  );
   const sessionResult = await withTimeout(
     createSessionPromise,
     OPEN_TIMEOUT_MS,
@@ -1697,11 +1826,20 @@ async function openDeviceSession(cabinetId: string) {
   );
   await handleSessionOpenResult(cabinetId, sessionResult, createSessionPromise);
   openCreateInFlight.value = false;
-  applyProductsResult(await productsPromise);
+  applyProductsResult(prefetch.productsResult);
 }
 
 let openSubscribeBusy = false;
+/**
+ * 开门顺带请求账单订阅。触发点核实（2026-12-24）：已挂在扫码 onScan / 手输确认
+ * confirmDevice / 重试 retryLastOpen 三个点击手势入口同步调用——微信
+ * requestSubscribeMessage 必须在用户点击上下文内才稳定弹窗，移到「开门成功」
+ * 异步回调后会静默失败，故不后移；开门失败时多订一次无害（一次性订阅按单消耗）。
+ */
 function requestOpenSubscribe() {
+  // 平台硬门控：订阅消息为微信专属能力，仅 MP-WEIXIN 执行；支付宝/H5 直接返回，
+  // 不得走到 requestOrderSubscribe（支付宝端无此 API，误调只会报错/弹错）。
+  // #ifdef MP-WEIXIN
   if (openSubscribeBusy) return;
   const tmpl = subscribeTmplId.value;
   // 2026-12-09 真机反馈「每次开门都弹账单提醒已开启」：一次性订阅每单都要重订（请求不能省），
@@ -1726,6 +1864,7 @@ function requestOpenSubscribe() {
     .finally(() => {
       openSubscribeBusy = false;
     });
+  // #endif
 }
 
 async function startShoppingFlow(id: string, scanChannel?: string | null) {
@@ -1742,34 +1881,120 @@ async function startShoppingFlow(id: string, scanChannel?: string | null) {
   enteringFlow.value = true;
   landingError.value = '';
   landingErrorKind.value = 'other';
+  pendingPaymentBlock.value = false;
+  // A2：预授权门槛不用上一台柜残值——先清，prepareDeviceForOpen 按当前柜状态重算后
+  // 才判 payReady / 开抽屉（旧顺序抽屉在柜状态之前，必然吃残值）。
+  devicePreauthCents.value = null;
+  prepAccount.value = null;
 
+  const generation = ++openFlowGeneration;
   try {
     if (!(await ensureAuthForOpen(cabinetId))) return;
-    if (!(await ensureCanOpenDoor())) return;
-    if (!(await prepareDeviceForOpen(cabinetId))) return;
-    await openDeviceSession(cabinetId);
+    const prefetch = await prefetchOpenData(cabinetId);
+    if (generation !== openFlowGeneration) return;
+    if (!(await prepareDeviceForOpen(cabinetId, prefetch))) return;
+    if (!(await ensureVideoRecordingConsent(prefetch.videoResult))) return;
+    if (generation !== openFlowGeneration) return;
+    if (!(await ensureCanOpenDoor(prefetch.accountResult))) return;
+    if (generation !== openFlowGeneration) return;
+    await openDeviceSession(cabinetId, prefetch);
   } catch (e) {
     resetDeviceOnOpenFailure(cabinetId);
     // 开门失败只出错误卡（带「重试开门/换一台」动作），不再叠加原生 toast——
     // 2026-12-08 支付宝真测：双弹窗同一文案提示两遍，toast 还遮挡页面中段。
     setLandingError(formatError(e), 'other');
   } finally {
-    productsLoading.value = false;
-    opening.value = false;
-    enteringFlow.value = false;
-    // M25：兜底复位，防止 openDeviceSession 异常退出时残留「取消不可用」状态
-    openCreateInFlight.value = false;
+    if (generation === openFlowGeneration) {
+      productsLoading.value = false;
+      opening.value = false;
+      enteringFlow.value = false;
+      // M25：兜底复位，防止 openDeviceSession 异常退出时残留「取消不可用」状态
+      openCreateInFlight.value = false;
+    }
   }
 }
 
-function setLandingError(message: string, kind: OpenErrorKind = 'other') {
+function setLandingError(message: string, kind: OpenErrorKind = 'other', pendingPayment = false) {
   landingError.value = message;
   landingErrorKind.value = kind;
+  pendingPaymentBlock.value = pendingPayment;
 }
 
 function goRechargeFromError() {
+  if (rechargeUnavailable.value) {
+    // 未开通：不跳充值死路，客服/敬请期待引导（错误卡保留，用户可换柜/重试）
+    void showConfirm({
+      title: '在线充值暂未开通',
+      content: RECHARGE_UNAVAILABLE_HINT,
+      showCancel: false
+    });
+    return;
+  }
   landingError.value = '';
-  uni.navigateTo({ url: '/pages/recharge/recharge' });
+  closeChannelSheet();
+  // A3：带回流意图（原柜 + 当前柜门槛 + 渠道），充值页按差额给默认金额，成功自动续开
+  uni.navigateTo({
+    url: buildRechargeUrl({
+      deviceId: lastFailedDeviceId.value || deviceId.value,
+      thresholdCents: devicePreauthCents.value,
+      entryChannel: lastFailedChannel.value || entryChannel.value
+    })
+  });
+}
+
+/**
+ * A1 欠款拦截「去支付」：复用订单列表补缴机制（useOrderPay）逐笔付清待支付单，
+ * 全部付清后自动续开原柜，不重扫。待支付单可能不在订单首屏，按页扫描（上限 10 页）。
+ * 选渠道 / 支付失败走本页弹层恢复，onPaid 链保留，恢复成功仍自动续开。
+ */
+async function payPendingAndReopen() {
+  const cabinetId = lastFailedDeviceId.value;
+  if (!cabinetId || payingPendingDebt.value) return;
+  const payable: Array<{ orderId: string; totalAmountCents: number }> = [];
+  try {
+    for (let page = 0; page < 10; page++) {
+      const data = await consumerApi.listOrders(page, 20);
+      const items = data?.items ?? [];
+      const ids = new Set(payableOrderIds(items));
+      payable.push(
+        ...items
+          .filter((o) => ids.has(o.orderId))
+          .map((o) => ({ orderId: o.orderId, totalAmountCents: Number(o.totalAmountCents ?? 0) }))
+      );
+      if (items.length < 20 || (page + 1) * 20 >= Number(data?.total ?? 0)) break;
+    }
+  } catch (e) {
+    showError(formatError(e) || '待支付账单加载失败，请重试');
+    return;
+  }
+  if (!payable.length) {
+    // 已无可补缴单（刚付清 / 状态已变）：直接续开，不让用户困在错误卡
+    pendingPaymentBlock.value = false;
+    landingError.value = '';
+    void startShoppingFlow(cabinetId, lastFailedChannel.value);
+    return;
+  }
+  if (payable.length > 1) {
+    const totalCents = payable.reduce((sum, o) => sum + Math.max(0, o.totalAmountCents), 0);
+    const confirmed = await showConfirm({
+      title: '支付待支付账单',
+      content: `共有 ${payable.length} 笔待支付账单，合计 ${fmtMoney(totalCents)}，支付后将自动继续开门。`,
+      confirmText: '去支付'
+    });
+    if (!confirmed) return;
+  }
+  const queue = [...payable];
+  const payNext = async (): Promise<void> => {
+    const next = queue.shift();
+    if (!next) {
+      pendingPaymentBlock.value = false;
+      landingError.value = '';
+      await startShoppingFlow(cabinetId, lastFailedChannel.value);
+      return;
+    }
+    await payPendingOrder(next.orderId, { onPaid: payNext });
+  };
+  await payNext();
 }
 
 /** 扩展功能：首页券包入口前置（`consumer.coupon_entry.enabled`）。 */
@@ -1815,6 +2040,8 @@ async function loadConsumerConfig() {
   const cfg = await loadConsumerFlags();
   subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
   mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
+  alipayPayLive.value = cfg?.alipayPayLive === 'true';
+  configLoaded.value = true;
   couponEntryVisible.value = couponEntryEnabled();
   detailVisible.value = productDetailEnabled();
   adBannerVisible.value = adBannerEnabled();
@@ -1868,9 +2095,17 @@ function goReviewDetail() {
   uni.navigateTo({ url: `/pages/dispute/detail?${q}` });
 }
 
-function ensureCanOpenDoor(): Promise<boolean> {
-  return consumerApi
-    .account()
+function ensureCanOpenDoor(
+  prefetched?: PromiseSettledResult<AccountDto>
+): Promise<boolean> {
+  // A2：账户已并行预取；payReady 在此按当前柜门槛（devicePreauthCents）判定
+  const accountPromise =
+    prefetched?.status === 'fulfilled'
+      ? Promise.resolve(prefetched.value)
+      : prefetched?.status === 'rejected'
+        ? Promise.reject(prefetched.reason)
+        : consumerApi.account();
+  return accountPromise
     .then((acc) => {
       // 🔴 V326（CB-014）语义：实名**不是**开门前提，开门只看免密/余额就绪。
       //   旧条件 `acc.verified && payReady(acc)` 会让「未实名但免密就绪」的用户
@@ -1929,10 +2164,23 @@ function onPrepCancel() {
  * 全部压成 `null` ⇒ 相机权限被拒与用户主动取消长得一模一样，用户无从下手。
  * 口径与 `showSubscribeRejectGuide` 同族：有 `uni.openSetting` 才弹「去设置」。
  */
+/**
+ * A6 快赢（2026-12-24）：扫码失败的手动输柜号兜底。打开手输弹层并预填上次柜号
+ * （本地 `last_device_id`，扫码成功/手输确认时写入），用户核对或改号即可，
+ * 不必对着柜门抄编号。已有输入不覆盖。
+ */
+function openManualEntry() {
+  if (!deviceInput.value.trim()) {
+    const last = String(uni.getStorageSync('last_device_id') || '').trim();
+    if (last) deviceInput.value = last;
+  }
+  showManual.value = true;
+}
+
 async function guideCameraPermission() {
   if (typeof uni.openSetting !== 'function') {
     showError(scanCodeErrorMessage({ result: null, status: 'denied' }));
-    showManual.value = true;
+    openManualEntry();
     return;
   }
   const go = await showConfirm({
@@ -1942,14 +2190,19 @@ async function guideCameraPermission() {
     cancelText: '手动输入'
   });
   if (!go) {
-    showManual.value = true;
+    openManualEntry();
     return;
   }
   try {
-    uni.openSetting({ fail: () => showError('打开设置失败，请手动输入柜机编号') });
+    uni.openSetting({
+      fail: () => {
+        showError('打开设置失败，请手动输入柜机编号');
+        openManualEntry();
+      }
+    });
   } catch {
     showError('打开设置失败，请手动输入柜机编号');
-    showManual.value = true;
+    openManualEntry();
   }
 }
 
@@ -1960,7 +2213,7 @@ async function onScan() {
   const raw = outcome.result?.trim() || '';
   if (!raw) {
     if (isH5.value || outcome.status === 'unsupported') {
-      showManual.value = true;
+      openManualEntry();
       showError(isH5.value ? '浏览器请手动输入柜机编号' : scanCodeErrorMessage(outcome));
       return;
     }
@@ -1969,6 +2222,9 @@ async function onScan() {
       return;
     }
     showError(scanCodeErrorMessage(outcome));
+    // A6：扫码真失败（非用户主动取消）直接给手输兜底并预填上次柜号；
+    // 取消是用户自己的选择，只提示、不弹层打扰。
+    if (outcome.status !== 'cancelled') openManualEntry();
     return;
   }
   const parsed = parseCabinetScan(raw);
@@ -1979,10 +2235,12 @@ async function onScan() {
   if (!parsed.deviceId) {
     landingError.value = '无法识别柜机二维码，请扫描柜门上的专用码。';
     landingErrorKind.value = 'device_not_found';
-    if (showManualEntry.value) showManual.value = true;
+    // A6：识别不出柜号同样给手输兜底（原先仅 H5 打开弹层，小程序只剩一句提示）
+    openManualEntry();
     showError('无法识别柜机二维码，请对准柜门专用码重试或手动输入柜机编号');
     return;
   }
+  uni.setStorageSync('last_device_id', parsed.deviceId);
   startShoppingFlow(parsed.deviceId, parsed.channel);
 }
 
@@ -2006,6 +2264,7 @@ function confirmDevice() {
     showError('请输入柜机编号');
     return;
   }
+  uni.setStorageSync('last_device_id', id);
   startShoppingFlow(id, parsed.channel);
 }
 
@@ -2015,8 +2274,12 @@ async function loadDeviceAndProducts() {
   productsLoading.value = true;
   try {
     if (!(await ensureConsumerAuth())) return;
-    await refreshDeviceStatus();
-    products.value = normalizeProducts(await consumerApi.deviceProducts(deviceId.value));
+    // A13：柜状态与商品并行（状态只查一次，refreshDeviceStatus 内部即 deviceStatus）
+    const [, list] = await Promise.all([
+      refreshDeviceStatus(),
+      consumerApi.deviceProducts(deviceId.value)
+    ]);
+    products.value = normalizeProducts(list);
     clampSelectionToStock();
   } catch (e) {
     showError(formatError(e));
@@ -2132,7 +2395,7 @@ async function reopenShop() {
   await startShoppingFlow(deviceId.value);
 }
 
-/** 只展示本柜价目，不创建会话、不开门。结算后「返回本柜」走这里。 */
+/** 只展示本柜价目，不创建会话、不开门（结果页「浏览价目」次要入口走这里；主动作已改再次开门直达）。 */
 async function showDeviceCatalog(id: string) {
   const cabinetId = id.trim().toUpperCase();
   if (!cabinetId || sessionActive.value || opening.value || enteringFlow.value) return;
@@ -2145,10 +2408,15 @@ async function showDeviceCatalog(id: string) {
     if (!(await ensureConsumerAuth())) return;
     deviceId.value = cabinetId;
     scanned.value = true;
-    const status = await consumerApi.deviceStatus(cabinetId);
+    // A13：柜状态与商品并行，且柜状态只查一次（旧实现 deviceStatus 后又 refreshDeviceStatus 重查）
+    const [status, list] = await Promise.all([
+      consumerApi.deviceStatus(cabinetId),
+      consumerApi.deviceProducts(cabinetId)
+    ]);
     deviceName.value = status.deviceName || cabinetId;
-    await refreshDeviceStatus();
-    products.value = normalizeProducts(await consumerApi.deviceProducts(cabinetId));
+    devicePreauthCents.value = parsePreauthCents(status.preauthCents);
+    applyDeviceAvailability(status);
+    products.value = normalizeProducts(list);
     clampSelectionToStock();
     uni.setStorageSync('last_device_id', cabinetId);
     uni.setStorageSync('last_device_name', deviceName.value);
@@ -2179,6 +2447,7 @@ async function cancelOpening() {
   if (openCreateInFlight.value && !sessionId.value) return;
   // 尚无 session：仅取消本地开门等待
   if (!sessionId.value) {
+    openFlowGeneration += 1;
     opening.value = false;
     enteringFlow.value = false;
     scanned.value = false;
@@ -2538,9 +2807,8 @@ async function finishSession(sessionState: string, sid: string) {
       // 异步链上部分基础库版本静默失败——2026-10-24 第五轮审计留置②收口）
       // R4-C2：带上订单状态 —— 待补缴单不报「已扣款」
       showBillToast(totalCents, pendingOrderStatus);
-      await delay(1200);
-      // 2026-12-10 §22 轻微：1.2s 内用户可能已离开本页（去订单 / 我的）—— 那时不该再把当前页
-      // 替换成结果页；只在仍停在首页时跳转。
+      // A7 快赢（2026-12-24）：去掉人为 1.2s 延迟，账单提示后立即进结果页；
+      // 仍只在停留首页时跳转，用户已离开（去订单 / 我的）则不抢当前页。
       const pages = getCurrentPages();
       const cur = pages[pages.length - 1] as { route?: string } | undefined;
       if (cur?.route && !cur.route.includes('pages/index/index')) return;
@@ -3014,7 +3282,9 @@ function stopDevicePoll() {
 }
 .support-link {
   font-size: var(--font-size-caption);
-  color: var(--text-muted);
+  /* 弱化「遇到问题」入口：用 subtle 弱色，不与购物/开门主流程抢注意力（热区保留） */
+  color: var(--text-subtle);
+  opacity: 0.85;
   line-height: 1.4;
   /* 纯文字可点区域太窄，真机难点中：补内边距而不改视觉 */
   padding: var(--gap-xs) var(--page-gutter);
@@ -3378,193 +3648,6 @@ function stopDevicePoll() {
   font-weight: 600;
   color: var(--text-primary);
   line-height: 44rpx;
-}
-
-.settlement-review-card {
-  display: flex;
-  gap: 18rpx;
-  margin: 14rpx 20rpx 0;
-  padding: 22rpx;
-  border: 1rpx solid #eacfba;
-  border-radius: var(--radius-card);
-  background: linear-gradient(135deg, var(--warning-soft), #f9f1eb);
-  box-shadow: 0 9rpx 26rpx rgba(194, 65, 12, 0.08);
-}
-.settlement-review-card.tone-success {
-  border-color: var(--brand-mist);
-  background: linear-gradient(135deg, var(--brand-soft), var(--brand-soft));
-}
-.settlement-review-card.tone-wait {
-  border-color: #eacfba;
-  background: linear-gradient(135deg, var(--warning-soft), #f9f1eb);
-}
-.settlement-review-card.tone-warn {
-  border-color: #f2d6d6;
-  background: linear-gradient(135deg, var(--danger-soft), var(--danger-soft));
-}
-.review-icon {
-  display: flex;
-  flex: 0 0 42rpx;
-  height: 42rpx;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  color: var(--white);
-  background: var(--accent-orange);
-  font-weight: 800;
-  font-size: var(--font-size-caption);
-}
-.review-icon.tone-wait {
-  background: var(--brand);
-}
-.review-icon.tone-success {
-  background: var(--brand);
-}
-.review-icon.tone-warn {
-  background: var(--color-danger);
-}
-.review-copy {
-  min-width: 0;
-  flex: 1;
-}
-.review-title,
-.review-detail {
-  display: block;
-}
-.review-title {
-  color: var(--accent-orange);
-  font-size: var(--font-size-body);
-  font-weight: 750;
-}
-.review-detail {
-  margin-top: 7rpx;
-  color: var(--accent-orange);
-  font-size: var(--font-size-sm);
-  line-height: 1.55;
-}
-.review-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12rpx 28rpx;
-  margin-top: 15rpx;
-}
-.review-link {
-  color: var(--accent-orange);
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  line-height: 1.3;
-  /* 2026-12-14 热区可证：视觉不变，基础尺寸 + ::after(36/24) 合计 ≥88rpx */
-  min-width: 64rpx;
-  min-height: 52rpx;
-  box-sizing: border-box;
-  /* 热区扩展：视觉不变，触控 ≥88rpx（横向外扩 12rpx < 行间 gap 一半，不压相邻链接） */
-  position: relative;
-}
-.review-link::after {
-  content: '';
-  position: absolute;
-  inset: -18rpx -12rpx;
-}
-.review-link.primary {
-  color: var(--brand);
-}
-.review-link.subtle {
-  color: var(--text-subtle);
-}
-
-.flow-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  /* 2026-11-09 用户真机反馈「开门失败弹窗白底」：旧 wait/error 用 *-soft 近白底，
-     改与落地页同系深色底，色调靠 spinner/文案accent 区分 */
-  background: radial-gradient(circle at 50% 35%, var(--brand-deep), var(--brand-ink, #0f3f3c) 75%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 48rpx;
-  box-sizing: border-box;
-}
-.flow-overlay.wait .flow-spinner {
-  border-top-color: var(--warning);
-}
-.flow-overlay.error .flow-spinner {
-  border-top-color: #f87171;
-}
-.flow-spinner {
-  width: 132rpx;
-  height: 132rpx;
-  border-radius: 50%;
-  border: 10rpx solid var(--on-deep-track);
-  border-top-color: #5eead4;
-  margin-bottom: 40rpx;
-  box-shadow: 0 16rpx 44rpx rgba(0, 0, 0, 0.25);
-}
-.flow-spinner.pulse {
-  animation: spin 1.2s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .flow-spinner.pulse {
-    animation: none;
-    border-top-color: #5eead4;
-    opacity: 0.85;
-  }
-}
-.flow-title {
-  font-size: var(--font-size-h1);
-  font-weight: 700;
-  color: var(--white);
-  text-align: center;
-}
-.flow-hint {
-  font-size: var(--font-size-md);
-  color: var(--on-deep-text-78);
-  margin-top: var(--gap-sm);
-  text-align: center;
-  line-height: 1.5;
-  max-width: 560rpx;
-}
-.flow-device {
-  font-size: var(--font-size-body);
-  color: #5eead4;
-  margin-top: var(--gap-md);
-  padding: 10rpx 18rpx;
-  border-radius: var(--radius-pill);
-  background: var(--on-deep-fill-soft);
-  font-weight: 600;
-}
-.flow-err {
-  font-size: var(--font-size-body);
-  color: #fca5a5;
-  margin-top: var(--gap-sm);
-  text-align: center;
-}
-/*
- * 2026-12-17：flow-cancel 裸 button 已收敛到 app-button ghost（按钮本体样式由组件负责）。
- * 本容器只承接原 .flow-cancel 的 margin-top 40rpx 与居中堆叠（app-button 是 margin:0 且样式隔离，
- * 间距只能由外部容器给）。
- */
-.flow-actions {
-  margin-top: 40rpx;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 40rpx;
-}
-.flow-slow-hint {
-  margin-top: var(--gap-sm);
-  padding: 0 40rpx;
-  font-size: var(--font-size-caption);
-  color: var(--on-deep-text-78);
-  text-align: center;
-  line-height: 1.5;
 }
 
 /* CB-082 活动价标（商品卡） */

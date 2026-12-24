@@ -151,6 +151,8 @@ public class MerchantSettlementBillService {
         // 原实现把整月订单 id 拉进内存再 IN，订单量大时撞绑定参数上限）。
         List<OrderRevenueSplit> splits = splitRepository.findByOrderCreatedAtBetween(from, to);
         List<MerchantSettlementBill> rows = buildRows(month, splits, Instant.now());
+        // 促销让利展示行（按承担方拆分）：只落快照字段，不参与分账/实付计算
+        applyPromotionDiscounts(rows, billRepository.sumPromotionDiscountByMerchant(from, to));
 
         int written = 0;
         for (MerchantSettlementBill row : rows) {
@@ -427,6 +429,41 @@ public class MerchantSettlementBillService {
      * 纯函数：把账期月窗口内的 split 按商户聚合为结算单行（未持久化）。
      * 口径见类注释；包级可见供纯逻辑单测直接钉住。
      */
+    /**
+     * 把让利汇总合并进账单行（纯函数，单测钉口径）。汇总里有、账单行里没有的商户
+     * （当期无有效分账）不新建账单行——账单存在性仍由分账决定；商户份额 = 合计 − 平台份额，
+     * 平台份额钳制在 [0, 合计] 内防脏数据拆出负数。
+     */
+    static void applyPromotionDiscounts(List<MerchantSettlementBill> rows,
+                                        List<Map<String, Object>> discountSums) {
+        if (rows == null || discountSums == null || discountSums.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, Object>> byMerchant = new LinkedHashMap<>();
+        for (Map<String, Object> sum : discountSums) {
+            Object merchantId = sum.get("merchant_id");
+            if (merchantId != null) {
+                byMerchant.put(merchantId.toString(), sum);
+            }
+        }
+        for (MerchantSettlementBill row : rows) {
+            Map<String, Object> sum = byMerchant.get(row.getMerchantId());
+            if (sum == null) {
+                continue;
+            }
+            long total = Math.max(0, asLong(sum.get("promotion_discount_cents")));
+            long platform = Math.min(total,
+                    Math.max(0, asLong(sum.get("platform_promotion_discount_cents"))));
+            row.setPromotionDiscountCents(total);
+            row.setPlatformPromotionDiscountCents(platform);
+            row.setMerchantPromotionDiscountCents(total - platform);
+        }
+    }
+
+    private static long asLong(Object v) {
+        return v instanceof Number n ? n.longValue() : 0L;
+    }
+
     static List<MerchantSettlementBill> buildRows(YearMonth month,
                                                   List<OrderRevenueSplit> splits,
                                                   Instant computedAt) {

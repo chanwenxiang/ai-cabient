@@ -107,7 +107,7 @@ public class DeviceCompatController {
         cfg.put("ttsModelUrl", "https://jiangyi-logs.oss-cn-shanghai.aliyuncs.com/tts/tts-xiao_ya-v2.zip");
         cfg.put("ttsModelVersion", "xiao_ya-v2");
         log.info("jiangyi tenant/getDeviceBasicConfig deviceId={} asked={} → 云侧实测缺省组",
-                device(request), body);
+                device(request), LogBodySummary.summarize(body));
         return data(cfg);
     }
 
@@ -137,7 +137,7 @@ public class DeviceCompatController {
     public Map<String, Object> getOrderRecheckProduct(HttpServletRequest request,
                                                       @RequestBody(required = false) Map<String, Object> body) {
         log.info("jiangyi tenant/getOrderRecheckProduct deviceId={} asked={} → 空黑名单",
-                device(request), body);
+                device(request), LogBodySummary.summarize(body));
         return data(List.of());
     }
 
@@ -174,7 +174,7 @@ public class DeviceCompatController {
                                                  @RequestBody(required = false) Map<String, Object> body) {
         String deviceSn = body == null || body.get("deviceSn") == null ? "" : body.get("deviceSn").toString();
         log.info("jiangyi deviceInfo/getBaiduAudioCode deviceId={} sn={} → 666（无百度离线 TTS 授权）",
-                device(request), deviceSn);
+                device(request), LogBodySummary.maskId(deviceSn));
         return Map.of("status", 666,
                 "msg", "当前设备未绑定百度语音合成离线SDK激活序列号" + deviceSn,
                 "data", "");
@@ -190,7 +190,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/deviceInfo/getPValue")
     public Map<String, Object> reportPValue(HttpServletRequest request,
                                             @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi deviceInfo/getPValue deviceId={} body={}", device(request), body);
+        log.info("jiangyi deviceInfo/getPValue deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 
@@ -198,7 +198,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/order/pValueByTransactionId")
     public Map<String, Object> reportPValueByTransaction(HttpServletRequest request,
                                                           @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi order/pValueByTransactionId deviceId={} body={}", device(request), body);
+        log.info("jiangyi order/pValueByTransactionId deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 
@@ -217,7 +217,7 @@ public class DeviceCompatController {
     public Map<String, Object> uploadAddGoodsCloseStatus(HttpServletRequest request,
                                                           @RequestBody(required = false) Map<String, Object> body) {
         String deviceId = device(request);
-        log.info("jiangyi order/uploadAddGoodsCloseStatus deviceId={} body={}", deviceId, body);
+        log.info("jiangyi order/uploadAddGoodsCloseStatus deviceId={} body={}", deviceId, LogBodySummary.summarize(body));
         if (!"unknown".equals(deviceId) && body != null
                 && "success".equalsIgnoreCase(String.valueOf(body.get("lockStatus")))) {
             try {
@@ -234,7 +234,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/deviceInfo/selfCheckReport")
     public Map<String, Object> selfCheckReport(HttpServletRequest request,
                                                 @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi deviceInfo/selfCheckReport deviceId={} body={}", device(request), body);
+        log.info("jiangyi deviceInfo/selfCheckReport deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 
@@ -242,7 +242,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/deviceInfo/reportDeviceStatus")
     public Map<String, Object> reportDeviceStatus(HttpServletRequest request,
                                                    @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi deviceInfo/reportDeviceStatus deviceId={} body={}", device(request), body);
+        log.info("jiangyi deviceInfo/reportDeviceStatus deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 
@@ -250,7 +250,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/deviceInfo/reportCameraRealInfo")
     public Map<String, Object> reportCameraRealInfo(HttpServletRequest request,
                                                      @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi deviceInfo/reportCameraRealInfo deviceId={} body={}", device(request), body);
+        log.info("jiangyi deviceInfo/reportCameraRealInfo deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 
@@ -259,7 +259,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/deviceInfo/updateTrouble")
     public Map<String, Object> updateTrouble(HttpServletRequest request,
                                               @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi deviceInfo/updateTrouble deviceId={} body={}", device(request), body);
+        log.info("jiangyi deviceInfo/updateTrouble deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 
@@ -267,7 +267,7 @@ public class DeviceCompatController {
     @PostMapping("/jiangyi/api/deviceInfo/uploadDeviceDataCardNo")
     public Map<String, Object> uploadDeviceDataCardNo(HttpServletRequest request,
                                                        @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi deviceInfo/uploadDeviceDataCardNo deviceId={} body={}", device(request), body);
+        log.info("jiangyi deviceInfo/uploadDeviceDataCardNo deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return data(null);
     }
 

@@ -247,6 +247,17 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
 
+    /** 争议中开门闸：用户未结争议会话数（2026-12-24 拍板，阈值见 dispute.open_block_threshold）。 */
+    default long countByUserIdAndState(Long userId, SessionState state) {
+        if (userId == null || state == null) {
+            return 0L;
+        }
+        Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery()
+                .eq(ShoppingSession::getUserId, userId)
+                .eq(ShoppingSession::getState, state));
+        return c == null ? 0L : c;
+    }
+
     default long countByStateIn(List<SessionState> states) {
     Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().in(ShoppingSession::getState, states));
     return c == null ? 0 : c;

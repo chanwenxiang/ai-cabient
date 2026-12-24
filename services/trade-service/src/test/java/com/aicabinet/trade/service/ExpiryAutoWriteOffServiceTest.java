@@ -161,7 +161,8 @@ class ExpiryAutoWriteOffServiceTest {
 
         assertEquals(1, result.overdueTasks());
         ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
-        verify(opsExceptionService).report(eq("PULL_OFF_TASK_OVERDUE"), eq("MEDIUM"),
+        // 任务创建于 2026-12-01，运行时已远超 96h ⇒ CRITICAL（48h HIGH / 96h CRITICAL 分级）
+        verify(opsExceptionService).report(eq("PULL_OFF_TASK_OVERDUE"), eq("CRITICAL"), 
                 any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
                 eq("task:9"), eq("下架任务超期未处理"), detail.capture());
         assertTrue(detail.getValue().contains("taskId=9"));
@@ -189,5 +190,76 @@ class ExpiryAutoWriteOffServiceTest {
         assertTrue(detail.getValue().contains("D1"));
         assertTrue(detail.getValue().contains("SKU-X"));
         verify(opsExceptionService, never()).resolveSystem(eq("EXPIRY_UNTRACKED_SKU"), eq("GLOBAL"), any());
+        // 首次发现落标起算宽限，宽限内不自动停售
+        verify(inventoryRepository).markExpiryUntrackedFirstSeen(eq("D1"), eq("SKU-X"), any());
+        verify(inventoryRepository, never()).blockExpiryUntrackedSale(any(), any(), any());
+        assertEquals(0, result.untrackedStopped());
+    }
+
+    @Test
+    void runOnce_pullOffTask49hOld_reportsHighNotCritical() {
+        when(lotRepository.findExpiredBlockedForAutoWriteOff(any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of());
+        PullOffTask task = pullOffTask(10);
+        task.setCreatedAt(Instant.now().minus(java.time.Duration.ofHours(49)));
+        when(pullOffTaskRepository.findOpenCreatedBefore(any(), eq(500)))
+                .thenReturn(List.of(task));
+
+        ExpiryAutoWriteOffService.Result result = service.runOnce();
+
+        assertEquals(1, result.overdueTasks());
+        verify(opsExceptionService).report(eq("PULL_OFF_TASK_OVERDUE"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("task:10"), eq("下架任务超期未处理"), any());
+    }
+
+    @Test
+    void runOnce_untrackedGraceExpired_autoStopsSaleAndRaisesHigh() {
+        when(lotRepository.findExpiredBlockedForAutoWriteOff(any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of());
+        LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+        row.put("device_id", "D1");
+        row.put("sku_id", "SKU-X");
+        row.put("quantity", 4);
+        row.put("shelf_life_days", 30);
+        row.put("expiry_untracked_first_seen_at",
+                Instant.now().minus(java.time.Duration.ofDays(8)));
+        when(inventoryRepository.findUntrackedShelfLifeInventory(500)).thenReturn(List.of(row));
+        when(inventoryRepository.blockExpiryUntrackedSale(eq("D1"), eq("SKU-X"), any()))
+                .thenReturn(1);
+
+        ExpiryAutoWriteOffService.Result result = service.runOnce();
+
+        assertEquals(1, result.untrackedSkus());
+        assertEquals(1, result.untrackedStopped());
+        verify(inventoryRepository).blockExpiryUntrackedSale(eq("D1"), eq("SKU-X"), any());
+        verify(inventoryRepository, never()).markExpiryUntrackedFirstSeen(any(), any(), any());
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(opsExceptionService).report(eq("EXPIRY_UNTRACKED_SKU"), eq("HIGH"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("GLOBAL"), eq("有货 SKU 无批次账本（效期不可控）"), detail.capture());
+        assertTrue(detail.getValue().contains("已自动停售"));
+    }
+
+    @Test
+    void runOnce_untrackedWithinGrace_noStopSaleLowCard() {
+        when(lotRepository.findExpiredBlockedForAutoWriteOff(any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of());
+        LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+        row.put("device_id", "D1");
+        row.put("sku_id", "SKU-X");
+        row.put("quantity", 4);
+        row.put("shelf_life_days", 30);
+        row.put("expiry_untracked_first_seen_at",
+                Instant.now().minus(java.time.Duration.ofDays(3)));
+        when(inventoryRepository.findUntrackedShelfLifeInventory(500)).thenReturn(List.of(row));
+
+        ExpiryAutoWriteOffService.Result result = service.runOnce();
+
+        assertEquals(0, result.untrackedStopped());
+        verify(inventoryRepository, never()).blockExpiryUntrackedSale(any(), any(), any());
+        verify(opsExceptionService).report(eq("EXPIRY_UNTRACKED_SKU"), eq("LOW"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("GLOBAL"), eq("有货 SKU 无批次账本（效期不可控）"), any());
     }
 }

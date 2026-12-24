@@ -3,6 +3,7 @@ packages:
   - 'clients/admin-vue'
   - 'clients/consumer-mp'
   - 'clients/merchant-mp'
+  - 'clients/alipay-mp-shell'
 allowBuilds:
   core-js: true
   esbuild: true

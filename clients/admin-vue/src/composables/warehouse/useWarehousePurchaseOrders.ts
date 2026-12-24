@@ -17,7 +17,12 @@ import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 /** 仓储动态行（D15：禁止散落 Record<string, any>） */
 export type WarehousePurchaseRow = AdminDynamicRow;
 
-type PurchaseLineFieldErrors = { skuId?: boolean; batchNo?: boolean; expiryDate?: boolean };
+type PurchaseLineFieldErrors = {
+  skuId?: boolean;
+  batchNo?: boolean;
+  expiryDate?: boolean;
+  unitCostYuan?: boolean;
+};
 
 export type UseWarehousePurchaseOrdersDeps = {
   saving: Ref<boolean>;
@@ -132,14 +137,50 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
 
   function newLine() {
     return {
-      skuId: deps.skus.value[0]?.skuId || '',
+      // B8：SKU/单价都不给默认值——默认第一家/1 元是错账源头，改为必选必填
+      skuId: '',
       batchNo: '',
       productionDate: localDate(),
       expiryDate: '',
       orderedQty: 1,
       receivedQty: 0,
-      unitCostYuan: 1
+      unitCostYuan: null as number | null
     };
+  }
+
+  /**
+   * B8 上次采购价带出：同供应商优先、否则任意供应商最近一张含该 SKU 的采购单行价。
+   * 只在单价为空时填（不覆盖运营已手填价）；金额全程整数分，展示才换元。
+   */
+  function lastPurchaseUnitCostCents(skuId: string): number | null {
+    if (!skuId) return null;
+    const supplierId = String(purchaseForm.supplierId || '');
+    let fallback: number | null = null;
+    for (const order of deps.purchaseOrders.value) {
+      for (const line of order.lines || []) {
+        if (String(line.skuId) !== skuId) continue;
+        const cents = Number(line.unitCostCents);
+        if (!Number.isInteger(cents) || cents <= 0) continue;
+        if (supplierId && String(order.supplierId || '') === supplierId) return cents;
+        if (fallback == null) fallback = cents;
+      }
+    }
+    return fallback;
+  }
+
+  function applyLastPurchasePrice(index: number) {
+    const line = purchaseForm.lines[index];
+    if (!line || line.unitCostYuan != null) return;
+    const cents = lastPurchaseUnitCostCents(String(line.skuId || ''));
+    if (cents != null) line.unitCostYuan = cents / 100;
+  }
+
+  /** B8 多行优化：复制上一行（同商品不同批次/数量时改一处即可） */
+  function duplicatePurchaseLine(index: number) {
+    const line = purchaseForm.lines[index];
+    if (!line) return;
+    purchaseForm.lines.splice(index + 1, 0, { ...line, batchNo: '' });
+    purchaseFieldErrors.lineErrors.splice(index + 1, 0, {});
   }
 
   function resetPurchaseFieldErrors() {
@@ -168,16 +209,21 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         err.skuId = true;
         ok = false;
       }
-      // P1-1：批次/效期下单选填（预估可填），收货时必填
-      if (line.batchNo != null && !String(line.batchNo).trim()) {
-        err.batchNo = true;
+      // P1-1：批次/效期下单选填（预估可填），收货时必填；空批次提交时传 null（后端拒空白串）
+      // B8：单价必填且折算后至少 1 分（整数分），不再默认 1 元蒙混
+      const cents = yuanToCents(line.unitCostYuan);
+      if (cents == null || cents <= 0) {
+        err.unitCostYuan = true;
+        ok = false;
+      }
+      if (!Number.isInteger(Number(line.orderedQty)) || Number(line.orderedQty) <= 0) {
         ok = false;
       }
       return err;
     });
     if (!ok) {
       ElMessage.warning(
-        '请完整填写供应商、已指定负责人的入库仓库与商品；批次/到期日可留空，收货时录入'
+        '请完整填写供应商、已指定负责人的入库仓库、商品与单价（元/件，必填）；批次/到期日可留空，收货时录入'
       );
       nextTick(() => {
         document
@@ -212,7 +258,8 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     deps.dialogBootLoading.value = true;
     try {
       await Promise.all([deps.loadSuppliersSoft(), deps.loadWarehousesSoft(), deps.ensureMeta()]);
-      purchaseForm.supplierId = deps.activeSuppliers.value[0]?.supplierId || '';
+      // B8：供应商必选，不默认第一家（错供应商 = 应付挂错账）
+      purchaseForm.supplierId = '';
       purchaseForm.warehouseId = preferredPurchaseWarehouseId();
       if (!purchaseForm.warehouseId) {
         ElMessage.warning('没有已指定负责人的分仓，请先在仓库概览绑定负责人');
@@ -247,7 +294,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
             // 建议量为 0/空时不静默改成 1：过滤掉无效行
             orderedQty: Math.ceil(qty / packQty),
             receivedQty: 0,
-            unitCostYuan: 1
+            unitCostYuan: null as number | null
           };
         })
         .filter((line): line is NonNullable<typeof line> => !!line)
@@ -255,12 +302,16 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     if (!purchaseForm.lines.length) {
       return ElMessage.warning('采购建议数量均为 0，无法生成采购单');
     }
+    purchaseForm.lines.forEach((_: WarehousePurchaseRow, i: number) =>
+      applyLastPurchasePrice(i)
+    );
     resetPurchaseFieldErrors();
     purchaseDialog.value = true;
     deps.dialogBootLoading.value = true;
     try {
       await Promise.all([deps.loadSuppliersSoft(), deps.loadWarehousesSoft(), deps.ensureMeta()]);
-      purchaseForm.supplierId = deps.activeSuppliers.value[0]?.supplierId || '';
+      // B8：供应商必选，不默认第一家（错供应商 = 应付挂错账）
+      purchaseForm.supplierId = '';
       if (!isManagedWarehouseId(managedPurchaseWarehouses.value, purchaseForm.warehouseId)) {
         purchaseForm.warehouseId = preferredPurchaseWarehouseId();
       }
@@ -303,7 +354,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         notes: purchaseForm.notes,
         lines: purchaseForm.lines.map((l: WarehousePurchaseRow) => ({
           skuId: l.skuId,
-          batchNo: l.batchNo,
+          batchNo: String(l.batchNo || '').trim() || null,
           productionDate: l.productionDate,
           expiryDate: l.expiryDate,
           orderedQty: l.orderedQty,
@@ -327,12 +378,21 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
 
   async function reviewPurchase(row: WarehousePurchaseRow, approve: boolean) {
     const label = row.refNo || row.purchaseOrderId;
+    let remark = '';
     try {
-      await ElMessageBox.confirm(
+      const result = await ElMessageBox.prompt(
         approve ? `确认通过采购单 ${label}？` : `确认驳回采购单 ${label}？`,
         approve ? '审批通过' : '审批驳回',
-        { type: approve ? 'info' : 'warning', appendTo: document.body }
+        {
+          type: approve ? 'info' : 'warning',
+          appendTo: document.body,
+          inputType: 'textarea',
+          inputPlaceholder: approve ? '审批备注（选填）' : '驳回备注（必填）',
+          inputValidator: (value: string) =>
+            approve || (value || '').trim() ? true : '驳回备注必填'
+        }
       );
+      remark = (result.value || '').trim();
     } catch {
       return;
     }
@@ -342,7 +402,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         'POST',
         {
           approve,
-          remark: approve ? '审批通过' : '审批驳回'
+          remark: remark || undefined
         }
       );
       patchPurchaseOrderRow(updated);
@@ -541,6 +601,8 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     openPurchase,
     openPurchaseFromSuggestions,
     addPurchaseLine,
+    duplicatePurchaseLine,
+    applyLastPurchasePrice,
     removePurchaseLine,
     savePurchase,
     reviewPurchase,

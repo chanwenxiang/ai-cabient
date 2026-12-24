@@ -61,12 +61,29 @@
         <el-button @click="resetFilters">重置</el-button>
         <el-button
           v-hasPermi="['ops:sku:edit']"
+          type="success"
+          plain
+          :disabled="!crud.selectedKeys.length"
+          :loading="batchRelisting"
+          @click="batchRelist"
+          >批量上架</el-button
+        >
+        <el-button
+          v-hasPermi="['ops:sku:edit']"
           type="danger"
           plain
           :disabled="!crud.selectedKeys.length"
           :loading="batchDelisting"
           @click="batchDelist"
           >批量下架</el-button
+        >
+        <el-button
+          v-hasPermi="['ops:sku:edit']"
+          type="danger"
+          :disabled="!crud.selectedKeys.length"
+          :loading="batchRecalling"
+          @click="batchRecall"
+          >批量召回</el-button
         >
         <el-button
           type="primary"
@@ -177,8 +194,25 @@
               <span v-else class="scope-unclassified">未分类</span>
             </template>
           </el-table-column>
-          <el-table-column label="售价" width="84" align="center" class-name="col-money">
-            <template #default="{ row }">{{ yuanTextZero(row.priceCents) }}</template>
+          <el-table-column label="售价" width="128" align="center" class-name="col-money">
+            <template #default="{ row }">
+              <!-- B10 行内调价：失焦/回车保存，金额整数分（yuanToCents），失败回滚显示 -->
+              <el-input
+                v-if="canEdit"
+                :model-value="inlinePriceText(row)"
+                size="small"
+                inputmode="decimal"
+                :disabled="inlinePriceSavingId === row.skuId"
+                :aria-label="`${row.skuName || row.skuId} 售价（元）`"
+                @focus="startInlinePrice(row)"
+                @input="inlinePriceDraft[row.skuId] = String($event)"
+                @blur="commitInlinePrice(row, $event)"
+                @keyup.enter="($event.target as HTMLInputElement).blur()"
+              >
+                <template #prefix>¥</template>
+              </el-input>
+              <span v-else>{{ yuanTextZero(row.priceCents) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="成本" width="84" align="center" class-name="col-money">
             <template #default="{ row }">
@@ -403,6 +437,26 @@
                   :value="s.value"
                 />
               </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <!-- V612 溯源信息：召回通知与食品安全溯源用，存量可空 -->
+        <div class="form-group-title">溯源信息</div>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="生产厂家">
+              <el-input v-model="form.manufacturer" placeholder="如 XX食品有限公司" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="生产许可证号">
+              <el-input v-model="form.productionLicenseNo" placeholder="SC 编号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="产地">
+              <el-input v-model="form.originPlace" placeholder="如 广东·深圳" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -659,6 +713,43 @@ const jiangyiLinkDialog = ref<InstanceType<typeof SkuJiangyiLinkDialog> | null>(
 const saving = ref(false);
 const imageUploading = ref(false);
 const batchDelisting = ref(false);
+const batchRecalling = ref(false);
+const batchRelisting = ref(false);
+const inlinePriceSavingId = ref<string | null>(null);
+const inlinePriceDraft = ref<Record<string, string>>({});
+
+function inlinePriceText(row: SkuCatalog) {
+  return inlinePriceDraft.value[row.skuId] ?? centsToYuanFixed(row.priceCents);
+}
+function startInlinePrice(row: SkuCatalog) {
+  if (inlinePriceDraft.value[row.skuId] == null) {
+    inlinePriceDraft.value[row.skuId] = centsToYuanFixed(row.priceCents);
+  }
+}
+/** 行内调价：只改 priceCents（整数分），其余字段原样回写（toUpsertBody），状态不变。 */
+async function commitInlinePrice(row: SkuCatalog, event: FocusEvent) {
+  const raw = String((event.target as HTMLInputElement)?.value ?? '').trim();
+  delete inlinePriceDraft.value[row.skuId];
+  if (!raw || inlinePriceSavingId.value) return;
+  const priceCents = yuanToCents(raw);
+  if (priceCents == null || priceCents <= 0) {
+    ElMessage.warning('售价须为大于 0 的金额，已恢复原价');
+    return;
+  }
+  if (priceCents === row.priceCents) return;
+  inlinePriceSavingId.value = row.skuId;
+  try {
+    const body = { ...toUpsertBody(row, row.status || 'ACTIVE'), priceCents };
+    await api.request(AdminEndpoints.sku(row.skuId), 'PUT', body);
+    const idx = crud.items.findIndex((x) => x.skuId === row.skuId);
+    if (idx >= 0) crud.items[idx] = { ...crud.items[idx], priceCents };
+    ElMessage.success(`已调价：${row.skuName || row.skuId} ¥${centsToYuanFixed(priceCents)}`);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof Error ? e.message : '调价失败，已恢复原价');
+  } finally {
+    inlinePriceSavingId.value = null;
+  }
+}
 const keyword = ref('');
 const categoryFilter = ref('');
 const scopeFilter = ref('');
@@ -926,6 +1017,10 @@ const form = reactive({
   nearExpiryPriceCents: undefined as number | undefined,
   // CB-036：新建默认直营（丰e足食锚点：直营为主的主数据以直营为默认口径）；编辑随行加载
   operationScope: '',
+  // V612 溯源字段（存量可空）
+  manufacturer: '',
+  productionLicenseNo: '',
+  originPlace: '',
   // CB-049 扩展：商品×场景上架限额（商品必须至少配一个场景）
   sceneLimits: [] as Array<{ sceneType: string; maxQty: number | undefined }>
 });
@@ -1069,7 +1164,10 @@ function toUpsertBody(row: SkuCatalog, status: string): UpsertSkuRequest {
     nearExpiryPriceCents: row.nearExpiryPriceCents,
     minChargeConfidence: row.minChargeConfidence,
     detectionMinConfidence: row.detectionMinConfidence,
-    operationScope: row.operationScope || undefined
+    operationScope: row.operationScope || undefined,
+    manufacturer: row.manufacturer,
+    productionLicenseNo: row.productionLicenseNo,
+    originPlace: row.originPlace
   };
 }
 
@@ -1109,6 +1207,94 @@ async function batchDelist() {
     crud.clearSelection();
   } finally {
     batchDelisting.value = false;
+  }
+}
+
+/** B10 批量上架：只恢复 INACTIVE（下架）商品；DISABLED（禁售）不进批量，须单条编辑确认。 */
+async function batchRelist() {
+  const selected = crud.items.filter((d) => crud.selectedKeys.map(String).includes(d.skuId));
+  const targets = selected.filter((d) => d.status === 'INACTIVE');
+  const skipped = selected.length - targets.length;
+  if (!targets.length) {
+    ElMessage.warning('请勾选已下架商品（禁售商品不进批量上架）');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将 ${targets.length} 个商品恢复上架？${skipped ? `另有 ${skipped} 个非下架状态将跳过。` : ''}`,
+      '批量上架',
+      { type: 'warning', confirmButtonText: '确认上架' }
+    );
+  } catch {
+    return;
+  }
+  batchRelisting.value = true;
+  let ok = 0;
+  let fail = 0;
+  try {
+    for (const row of targets) {
+      try {
+        await api.request(AdminEndpoints.sku(row.skuId), 'PUT', toUpsertBody(row, 'ACTIVE'));
+        const idx = crud.items.findIndex((x) => x.skuId === row.skuId);
+        if (idx >= 0) crud.items[idx] = { ...crud.items[idx], status: 'ACTIVE' };
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    if (fail === 0) ElMessage.success(`已上架 ${ok} 个商品`);
+    else ElMessage.warning(`上架完成：成功 ${ok}，失败 ${fail}`);
+    crud.clearSelection();
+  } finally {
+    batchRelisting.value = false;
+  }
+}
+
+/** 批量召回：立即停售 + 对有库存柜生成回收任务（与下架停补卖完为止不同）。 */
+async function batchRecall() {
+  const targets = crud.items.filter(
+    (d) => crud.selectedKeys.map(String).includes(d.skuId) && d.status === 'ACTIVE'
+  );
+  if (!targets.length) {
+    ElMessage.warning('请勾选在售商品');
+    return;
+  }
+  let reason = '';
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `确认召回 ${targets.length} 个商品？将立即停售，并对仍有库存的柜机生成回收任务。`,
+      '批量召回',
+      { type: 'warning', confirmButtonText: '确认召回', inputPlaceholder: '召回原因（可选）' }
+    );
+    reason = value || '';
+  } catch {
+    return;
+  }
+  batchRecalling.value = true;
+  let ok = 0;
+  let fail = 0;
+  let tasks = 0;
+  try {
+    for (const row of targets) {
+      try {
+        const res = await api.request<{ recallTasks?: number }>(
+          AdminEndpoints.skuRecall(row.skuId),
+          'POST',
+          { reason }
+        );
+        tasks += res?.recallTasks ?? 0;
+        const idx = crud.items.findIndex((x) => x.skuId === row.skuId);
+        if (idx >= 0) crud.items[idx] = { ...crud.items[idx], status: 'INACTIVE' };
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    if (fail === 0) ElMessage.success(`已召回 ${ok} 个商品，生成回收任务 ${tasks} 个`);
+    else ElMessage.warning(`召回完成：成功 ${ok}，失败 ${fail}，回收任务 ${tasks} 个`);
+    crud.clearSelection();
+  } finally {
+    batchRecalling.value = false;
   }
 }
 
@@ -1247,6 +1433,9 @@ function openClone(row: SkuCatalog) {
     form.blockSaleDaysBeforeExpiry = row.blockSaleDaysBeforeExpiry;
     form.storageType = row.storageType || 'AMBIENT';
     form.operationScope = targetScope;
+    form.manufacturer = row.manufacturer || '';
+    form.productionLicenseNo = row.productionLicenseNo || '';
+    form.originPlace = row.originPlace || '';
     form.sceneLimits = [{ sceneType: '', maxQty: undefined }];
     cloneSource.value = {
       sourceSkuId: row.skuId,
@@ -1320,6 +1509,9 @@ function openEdit(row?: SkuCatalog) {
     form.storageType = row.storageType || 'AMBIENT';
     form.nearExpiryPriceCents = row.nearExpiryPriceCents;
     form.operationScope = row.operationScope || '';
+    form.manufacturer = row.manufacturer || '';
+    form.productionLicenseNo = row.productionLicenseNo || '';
+    form.originPlace = row.originPlace || '';
     form.sceneLimits = (row.sceneLimits || []).map((l) => ({
       sceneType: l.sceneType,
       maxQty: l.maxQty
@@ -1355,6 +1547,9 @@ function openEdit(row?: SkuCatalog) {
     form.storageType = 'AMBIENT';
     form.nearExpiryPriceCents = undefined;
     form.operationScope = 'DIRECT';
+    form.manufacturer = '';
+    form.productionLicenseNo = '';
+    form.originPlace = '';
     form.sceneLimits = [{ sceneType: '', maxQty: undefined }];
     // 普通新建：清掉复制来源提示（复制路径由 openClone 在 openEdit 之后自行设置）
     cloneSource.value = null;
@@ -1524,6 +1719,9 @@ async function saveEdit() {
       storageType: form.storageType,
       nearExpiryPriceCents: form.nearExpiryPriceCents,
       operationScope: form.operationScope ?? undefined,
+      manufacturer: form.manufacturer.trim(),
+      productionLicenseNo: form.productionLicenseNo.trim(),
+      originPlace: form.originPlace.trim(),
       sceneLimits: form.sceneLimits.map((r) => ({ sceneType: r.sceneType, maxQty: r.maxQty! }))
     };
     let updated: SkuCatalog;

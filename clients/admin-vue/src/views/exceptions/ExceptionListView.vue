@@ -38,6 +38,25 @@
         <el-form-item class="filter-item-actions">
           <el-button type="primary" @click="search">查询</el-button>
           <el-button @click="reset">重置</el-button>
+          <!-- B4 批量：涉钱异常服务端逐条拒绝并回原因；勾选走 CrudTable 现有机制 -->
+          <el-button
+            v-if="canHandle"
+            type="primary"
+            plain
+            :disabled="!crud.selectedKeys.length"
+            :loading="batchActing"
+            @click="batchAct('claim')"
+            >批量领取（{{ crud.selectedKeys.length }}）</el-button
+          >
+          <el-button
+            v-if="canHandle"
+            plain
+            :disabled="!crud.selectedKeys.length"
+            :loading="batchActing"
+            @click="batchAct('archive')"
+            >批量归档（{{ crud.selectedKeys.length }}）</el-button
+          >
+          <el-checkbox v-model="queueMode">队列模式</el-checkbox>
         </el-form-item>
       </el-form>
 
@@ -271,6 +290,10 @@
       @closed="onDrawerClosed"
     >
       <div v-loading="detailLoading" class="exception-drawer-body">
+        <div v-if="queueMode && detail" class="queue-bar" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+          <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>
+          <el-button type="primary" size="small" @click="openNextInQueue">下一条</el-button>
+        </div>
         <template v-if="detail">
           <el-alert
             v-if="resolveFeedback"
@@ -780,6 +803,66 @@ const crud = useCrudTable<OpsException>({
 });
 
 const pageOverdueCount = computed(() => crud.items.filter((r) => r.slaOverdue).length);
+/** B4 批量/队列 */
+const batchActing = ref(false);
+const queueMode = ref(false);
+
+type BatchResult = { id: string; ok: boolean; message: string };
+
+async function batchAct(action: 'claim' | 'archive') {
+  const ids = crud.selectedKeys.map(String);
+  if (!ids.length || batchActing.value) return;
+  try {
+    await ElMessageBox.confirm(
+      action === 'claim'
+        ? `批量领取 ${ids.length} 条异常？涉钱或需单条核对的异常会被服务端逐条拒绝。`
+        : `批量归档 ${ids.length} 条异常？仅已解决可归档，涉钱类型逐条拒绝。`,
+      action === 'claim' ? '批量领取' : '批量归档',
+      { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  batchActing.value = true;
+  try {
+    const results = await api.request<BatchResult[]>(
+      action === 'claim' ? AdminEndpoints.exceptionsBatchClaim : AdminEndpoints.exceptionsBatchArchive,
+      'POST',
+      { exceptionIds: ids }
+    );
+    const ok = results.filter((r) => r.ok).length;
+    const failed = results.filter((r) => !r.ok);
+    if (!failed.length) {
+      ElMessage.success(`已${action === 'claim' ? '领取' : '归档'} ${ok} 条`);
+    } else {
+      ElMessage.warning(
+        `成功 ${ok} 条，拒绝 ${failed.length} 条：${failed
+          .slice(0, 3)
+          .map((r) => r.message)
+          .join('；')}${failed.length > 3 ? '…' : ''}`
+      );
+    }
+    crud.clearSelection();
+    await crud.load();
+  } catch (e: unknown) {
+    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '批量处理失败'));
+  } finally {
+    batchActing.value = false;
+  }
+}
+
+/** 队列模式：打开本页列表中当前条的下一条；到末条提示翻页/收工。 */
+function openNextInQueue() {
+  const currentId = detail.value?.exception?.exceptionId;
+  const items = crud.items;
+  const idx = items.findIndex((r) => r.exceptionId === currentId);
+  const next = idx >= 0 ? items[idx + 1] : items[0];
+  if (!next) {
+    ElMessage.success('本页已处理完，可翻页继续或关闭队列模式');
+    return;
+  }
+  void openDetail(next);
+}
 
 const csvOptions: CrudCsvOptions = {
   filePrefix: '异常',

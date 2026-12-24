@@ -46,12 +46,22 @@ class OssStsServiceTest {
             super(properties);
         }
 
+        int deleteStatus = 204;
+        String lastDeleteKey;
+
         @Override
         String callSts(String roleArn, String sessionName, long durationSeconds, String policy) {
             this.lastRoleArn = roleArn;
             this.lastSessionName = sessionName;
             this.lastPolicy = policy;
             return responseBody;
+        }
+
+        @Override
+        int callOssDelete(String bucket, String region, String key,
+                          String accessKeyId, String accessKeySecret, String securityToken) {
+            this.lastDeleteKey = key;
+            return deleteStatus;
         }
     }
 
@@ -130,6 +140,34 @@ class OssStsServiceTest {
         assertNull(service.presignGet("jiangyi-video/a b.mp4"));
         assertNull(service.presignGet("jiangyi-video//a.mp4"));
         assertNull(service.lastPolicy, "非法 key 不应发起 STS 调用");
+    }
+
+    /** V611：删除只授单对象 DeleteObject；204/404 视为已删，403（角色未授权）如实失败。 */
+    @Test
+    void deleteObjectScopesPolicyToSingleObject() throws Exception {
+        StubStsService service = new StubStsService(props());
+        assertTrue(service.deleteObject("jiangyi-video/EG1/a.mp4"));
+        assertEquals("jiangyi-video/EG1/a.mp4", service.lastDeleteKey);
+        var policy = MAPPER.readTree(service.lastPolicy);
+        assertEquals("oss:DeleteObject",
+                policy.path("Statement").get(0).path("Action").get(0).asText());
+        assertEquals("acs:oss:*:*:ai-cabinet-by/jiangyi-video/EG1/a.mp4",
+                policy.path("Statement").get(0).path("Resource").get(0).asText());
+
+        service.deleteStatus = 404;
+        assertTrue(service.deleteObject("jiangyi-video/EG1/a.mp4"), "对象不存在=已删（幂等）");
+        service.deleteStatus = 403;
+        assertFalse(service.deleteObject("jiangyi-video/EG1/a.mp4"));
+    }
+
+    @Test
+    void deleteObjectRejectsOutOfScopeKeyWithoutStsCall() {
+        StubStsService service = new StubStsService(props());
+        assertFalse(service.deleteObject("other-prefix/a.mp4"));
+        assertFalse(service.deleteObject("jiangyi-video/*"));
+        assertNull(service.lastPolicy, "越界 key 不应发起 STS 调用");
+        assertFalse(new OssStsService(new OssStsProperties())
+                .deleteObject("jiangyi-video/a.mp4"), "未配置 fail-closed");
     }
 
     /** 批次A：Policy 由 Jackson 构建——即便入参含引号，产出仍是合法 JSON 且值原样保留。 */

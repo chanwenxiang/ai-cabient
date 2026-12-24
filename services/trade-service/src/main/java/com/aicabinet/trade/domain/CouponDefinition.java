@@ -62,6 +62,9 @@ public class CouponDefinition {
     @TableField(typeHandler = com.aicabinet.trade.config.LongArrayTypeHandler.class)
     private Long[] scopeManagerIds;
 
+    /** 促销成本承担方 PLATFORM/MERCHANT（默认 MERCHANT，见 PromotionCostBearer）。 */
+    private String costBearer = "MERCHANT";
+
     private String status = "ACTIVE";
 
     private String description;

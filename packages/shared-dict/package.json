@@ -13,9 +13,11 @@
   },
   "scripts": {
     "build": "tsc",
-    "dev": "tsc --watch"
+    "dev": "tsc --watch",
+    "test": "node --import tsx/esm src/dict.spec.ts"
   },
   "devDependencies": {
+    "tsx": "^4.19.0",
     "typescript": "^5.4.5"
   }
 }

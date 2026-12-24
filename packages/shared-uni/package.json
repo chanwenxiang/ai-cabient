@@ -30,6 +30,7 @@
     "./use-privacy-consent": "./src/use-privacy-consent.ts",
     "./use-network-status": "./src/use-network-status.ts",
     "./app-guards": "./src/app-guards.ts",
+    "./error-report": "./src/error-report.ts",
     "./update-prompt": "./src/update-prompt.ts",
     "./auto-refresh": "./src/auto-refresh.ts",
     "./components/app-button.vue": "./src/components/app-button.vue",

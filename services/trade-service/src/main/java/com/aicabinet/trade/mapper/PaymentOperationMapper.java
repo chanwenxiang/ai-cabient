@@ -145,6 +145,25 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
         return n == null ? 0L : n;
     }
 
+    /** 自助退款风控：窗口内已完成退款合计（分）。 */
+    @Select("""
+            SELECT COALESCE(SUM(amount_cents), 0) FROM payment_operation
+            WHERE user_id = #{userId} AND operation_type = 'REFUND'
+              AND status = 'COMPLETED' AND created_at >= #{since}
+            """)
+    long sumCompletedRefundCentsSince(@Param("userId") Long userId,
+                                      @Param("since") java.time.Instant since);
+
+    /** 自助退款风控：窗口内已完成消费扣款合计（分），口径同 chargedCompletedCents。 */
+    @Select("""
+            SELECT COALESCE(SUM(amount_cents), 0) FROM payment_operation
+            WHERE user_id = #{userId}
+              AND operation_type IN ('CHARGE', 'ADJUST_CHARGE', 'PREAUTH_CAPTURE')
+              AND status = 'COMPLETED' AND created_at >= #{since}
+            """)
+    long sumCompletedChargeCentsSince(@Param("userId") Long userId,
+                                      @Param("since") java.time.Instant since);
+
     /** 购物单 CHARGE/ADJUST_CHARGE 流水中的网关交易号（legacy 订单 pay_trade_no 为空时用于退款回填）。 */
     default Optional<String> findLatestGatewayTradeNoForCharge(String orderId, String channel) {
         if (orderId == null || orderId.isBlank() || channel == null || channel.isBlank()) {

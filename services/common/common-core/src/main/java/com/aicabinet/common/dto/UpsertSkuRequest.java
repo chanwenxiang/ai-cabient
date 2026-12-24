@@ -61,7 +61,13 @@ public record UpsertSkuRequest(
          * 商品×场景上架限额（CB-049 扩展）：整单替换；商品必须至少配一个场景。
          * 同一场景重复出现判 400；上限 1..9999。
          */
-        java.util.List<SkuSceneLimitItem> sceneLimits
+        java.util.List<SkuSceneLimitItem> sceneLimits,
+        /** V612 生产厂家；存量可空，空串=清空 */
+        String manufacturer,
+        /** V612 生产许可证号（SC 编号）；存量可空，空串=清空 */
+        String productionLicenseNo,
+        /** V612 产地；存量可空，空串=清空 */
+        String originPlace
 ) {
     public UpsertSkuRequest {
         if (visionEnabled == null) {
@@ -88,5 +94,27 @@ public record UpsertSkuRequest(
         if (operationScope != null && operationScope.isBlank()) {
             operationScope = null;
         }
+    }
+
+    /** 兼容旧构造点（CSV 导入/测试等未提供溯源字段=null=不改）。 */
+    public UpsertSkuRequest(String skuId, String skuName, int priceCents, Integer weightGrams,
+                            Boolean visionEnabled, String imageUrl, String description,
+                            String category, String barcode, String status,
+                            Integer shelfLifeDays, Integer nearExpiryDays,
+                            Integer blockSaleDaysBeforeExpiry, String storageType,
+                            Integer purchaseCostCents, Integer nearExpiryPriceCents,
+                            Float minChargeConfidence, String yoloClassName,
+                            String visionEnrollmentStatus, Float detectionMinConfidence,
+                            String referenceImageUrlsJson, Long skuCode, String brand,
+                            String spec, String unit, int packQty, String operationScope,
+                            Integer maxPriceCents, Integer minPriceCents,
+                            java.util.List<SkuSceneLimitItem> sceneLimits) {
+        this(skuId, skuName, priceCents, weightGrams, visionEnabled, imageUrl, description,
+                category, barcode, status, shelfLifeDays, nearExpiryDays,
+                blockSaleDaysBeforeExpiry, storageType, purchaseCostCents,
+                nearExpiryPriceCents, minChargeConfidence, yoloClassName,
+                visionEnrollmentStatus, detectionMinConfidence, referenceImageUrlsJson,
+                skuCode, brand, spec, unit, packQty, operationScope, maxPriceCents,
+                minPriceCents, sceneLimits, null, null, null);
     }
 }

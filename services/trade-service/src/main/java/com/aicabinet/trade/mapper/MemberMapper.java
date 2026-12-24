@@ -100,6 +100,15 @@ public interface MemberMapper extends BaseTradeMapper<Member> {
         return count == null ? 0L : count;
     }
 
+    /** V607：权益冻结到期、待复核的会员（有界扫描，复核见 MemberService.reviewBenefitFreeze）。 */
+    default List<Member> findBenefitFreezeDue(java.time.Instant now, int limit) {
+        return selectList(Wrappers.<Member>lambdaQuery()
+                .isNotNull(Member::getBenefitFrozenUntil)
+                .le(Member::getBenefitFrozenUntil, now)
+                .orderByAsc(Member::getBenefitFrozenUntil)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 500))));
+    }
+
     default long countSettledByInvitedBy(Long inviterUserId) {
         Long count = selectCount(Wrappers.<Member>lambdaQuery()
                 .eq(Member::getInvitedBy, inviterUserId)

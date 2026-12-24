@@ -17,5 +17,12 @@ public record MerchantPrepGroupDto(
         /** 本柜最近一张补货任务的创建时间——备货单「已生成」按它排序（无任务时为 null） */
         Instant lastTaskAt,
         /** 本柜需备商品（按需备数量降序） */
-        List<MerchantPrepItemDto> items
-) {}
+        List<MerchantPrepItemDto> items,
+        /** 柜机线路编码（device_info.route_code）；空=未归线，出车单按此分组。 */
+        String routeCode
+) {
+    public MerchantPrepGroupDto(String deviceId, String deviceName, int taskCount,
+                                Instant lastTaskAt, List<MerchantPrepItemDto> items) {
+        this(deviceId, deviceName, taskCount, lastTaskAt, items, null);
+    }
+}

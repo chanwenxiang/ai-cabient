@@ -293,6 +293,17 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="成本承担方">
+              <el-select v-model="createForm.costBearer" style="width: 100%">
+                <el-option label="商户承担" value="MERCHANT" />
+                <el-option label="平台承担（仅自营柜机）" value="PLATFORM" />
+              </el-select>
+              <div v-if="createForm.costBearer === 'PLATFORM'" class="field-hint">
+                平台承担只能投自营柜机，范围含非自营柜时后端将拒绝保存/启用。
+              </div>
+            </el-form-item>
+          </el-col>
           <el-col v-if="createForm.scopeType === 'MERCHANT'" :span="12">
             <el-form-item label="适用商户" required>
               <!-- 2026-12-21：手输编号改商户下拉。目录端点要 ops:merchant:list，
@@ -568,6 +579,8 @@ const createForm = ref<{
   scopeDeviceIds: string[];
   /** CB-106：LINE_MANAGER 范围时选中的线长 ID 集合（字符串保存，避免 19 位雪花 ID 丢精度） */
   scopeManagerIds: string[];
+  /** 促销成本承担方 PLATFORM/MERCHANT（平台承担仅自营柜） */
+  costBearer: 'PLATFORM' | 'MERCHANT';
 }>({
   couponName: '',
   couponType: 'AMOUNT_OFF',
@@ -581,7 +594,8 @@ const createForm = ref<{
   scopeType: 'ALL',
   scopeMerchantId: null,
   scopeDeviceIds: [],
-  scopeManagerIds: []
+  scopeManagerIds: [],
+  costBearer: 'MERCHANT'
 });
 
 /**
@@ -840,7 +854,8 @@ function openCreate() {
     scopeType: 'ALL',
     scopeMerchantId: null,
     scopeDeviceIds: [],
-    scopeManagerIds: []
+    scopeManagerIds: [],
+    costBearer: 'MERCHANT'
   };
   void loadActivityOptions();
   void loadLineManagers();
@@ -866,7 +881,9 @@ function openEdit(row: OpenApiCouponDefinitionDto) {
     scopeType: (row.scopeType as 'ALL' | 'DEVICE' | 'MERCHANT' | 'LINE_MANAGER') || 'ALL',
     scopeMerchantId: row.scopeMerchantId ?? null,
     scopeDeviceIds: row.scopeDeviceIds ?? [],
-    scopeManagerIds: (row.scopeManagerIds || []).map(String)
+    scopeManagerIds: (row.scopeManagerIds || []).map(String),
+    costBearer:
+      (row as { costBearer?: string }).costBearer === 'PLATFORM' ? 'PLATFORM' : 'MERCHANT'
   };
   void loadActivityOptions();
   void loadLineManagers();
@@ -942,7 +959,8 @@ async function onCreateSubmit() {
       scopeType: form.scopeType,
       scopeMerchantId: form.scopeType === 'MERCHANT' ? (form.scopeMerchantId || '').trim() : null,
       scopeDeviceIds: form.scopeType === 'DEVICE' ? form.scopeDeviceIds : [],
-      scopeManagerIds: form.scopeType === 'LINE_MANAGER' ? form.scopeManagerIds : []
+      scopeManagerIds: form.scopeType === 'LINE_MANAGER' ? form.scopeManagerIds : [],
+      costBearer: form.costBearer
     };
     if (editingId.value) {
       await api.request(AdminEndpoints.couponDefinition(editingId.value), 'PUT', body);

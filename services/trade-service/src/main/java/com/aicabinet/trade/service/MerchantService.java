@@ -15,6 +15,8 @@ import com.aicabinet.trade.payment.WeChatProfitSharingService;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
+import com.aicabinet.common.util.PhoneMask;
+import com.aicabinet.common.util.SensitiveMask;
 import com.aicabinet.trade.support.ApiMessages;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -119,6 +121,13 @@ public class MerchantService {
         return new PageResult<>(items, p, s, result.getTotal());
     }
 
+    private static void rejectMasked(String value, String fieldLabel) {
+        if (value != null && value.contains("***")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    fieldLabel + "为脱敏值不能保存，请打开商户详情后编辑");
+        }
+    }
+
     private static String blankToNull(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -143,6 +152,11 @@ public class MerchantService {
     private MerchantDto doUpsertMerchant(Long operatorId, UpsertMerchantRequest request, String merchantId) {
         permissionService.requirePermission(operatorId, "ops:merchant:edit");
         merchantScopeService.requireMerchantAccess(operatorId, merchantId);
+        // 安全路2：列表已脱敏，掩码值回写会把真实电话/receiverId/法人/执照覆盖成 ***——直接拒。
+        rejectMasked(request.contactPhone(), "联系电话");
+        rejectMasked(request.wechatReceiverId(), "微信 receiverId");
+        rejectMasked(request.legalPerson(), "法人");
+        rejectMasked(request.businessLicenseUrl(), "营业执照");
         Merchant merchant = merchantRepository.findByIdForUpdate(merchantId).orElse(new Merchant());
         boolean isNew = merchant.getMerchantId() == null;
         merchant.setMerchantId(merchantId);
@@ -208,7 +222,7 @@ public class MerchantService {
         merchantRepository.save(merchant);
         auditService.appendLog(operatorId, isNew ? "MERCHANT_CREATE" : "MERCHANT_UPDATE",
                 "MERCHANT", merchantId, merchant.getMerchantName());
-        return toDto(merchant, deviceRepository.countByMerchantId(merchantId));
+        return toDetailDto(merchant, deviceRepository.countByMerchantId(merchantId));
     }
 
     @Transactional(readOnly = true)
@@ -238,6 +252,7 @@ public class MerchantService {
     @Transactional(readOnly = true)
     public byte[] exportSplitsCsv(Long operatorId, String merchantId, String status) {
         permissionService.requirePermission(operatorId, "ops:merchant:export");
+        permissionService.requirePermission(operatorId, PERM_OPS_MERCHANT_SPLIT);
         Pageable pageable = PageRequest.of(0, EXPORT_LIMIT);
         Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
         if (merchantId != null && !merchantId.isBlank()) {
@@ -379,7 +394,27 @@ public class MerchantService {
         );
     }
 
+    /**
+     * 列表口径（安全路2）：与用户列表同口径脱敏——电话 PhoneMask、receiverId/法人/执照 URL
+     * SensitiveMask。列表码（ops:merchant:list）只够看掩码；全量见 {@link #getMerchantDetail}
+     * （ops:merchant:edit）。编辑表单必须先拉详情，禁止拿列表行回填保存（掩码回写会被拒）。
+     */
     private MerchantDto toDto(Merchant m, long deviceCount) {
+        return new MerchantDto(
+                m.getMerchantId(), m.getMerchantName(), PhoneMask.mask(m.getContactPhone()),
+                m.getAlertContactName(), PhoneMask.mask(m.getAlertContactPhone()),
+                m.getPlatformRateBps(), SensitiveMask.identifier(m.getWechatReceiverId()), m.getStatus(),
+                m.getRemark(), deviceCount,
+                m.isAllowMerchantPricingEdit(),
+                m.isPackFieldEnabled(), m.isPackBizEnabled(), m.isPackTeamEnabled(),
+                m.getParentMerchantId(),
+                SensitiveMask.name(m.getLegalPerson()), SensitiveMask.url(m.getBusinessLicenseUrl()),
+                m.getCreatedAt(), m.getUpdatedAt(),
+                m.getContactName());
+    }
+
+    /** 详情口径：全量字段，仅编辑权限 + 商户范围双过后返回。 */
+    private MerchantDto toDetailDto(Merchant m, long deviceCount) {
         return new MerchantDto(
                 m.getMerchantId(), m.getMerchantName(), m.getContactPhone(),
                 m.getAlertContactName(), m.getAlertContactPhone(),
@@ -391,6 +426,17 @@ public class MerchantService {
                 m.getLegalPerson(), m.getBusinessLicenseUrl(),
                 m.getCreatedAt(), m.getUpdatedAt(),
                 m.getContactName());
+    }
+
+    /** 商户详情（全量）：编辑页打开时拉取，权限 ops:merchant:edit + 商户数据范围。 */
+    @Transactional(readOnly = true)
+    public MerchantDto getMerchantDetail(Long operatorId, String merchantId) {
+        permissionService.requirePermission(operatorId, "ops:merchant:edit");
+        String id = merchantId == null ? "" : merchantId.trim();
+        merchantScopeService.requireMerchantAccess(operatorId, id);
+        Merchant merchant = merchantRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.INVALID_REQUEST));
+        return toDetailDto(merchant, deviceRepository.countByMerchantId(id));
     }
 
     private RevenueSplitDto toSplitDto(OrderRevenueSplit s, String merchantName) {

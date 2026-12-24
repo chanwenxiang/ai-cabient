@@ -155,6 +155,18 @@ public interface JiangyiDeviceMapper extends BaseTradeMapper<JiangyiDevice> {
                 .eq(JiangyiDevice::getDeviceId, deviceId));
     }
 
+    /**
+     * 拓扑建档写入（V594）：topology_json 已由 JiangyiTopologyService 校验并规范化，
+     * 版本在 SQL 内原子 +1（并发建档不丢版本）。传 null = 清除建档回退缺省，版本照样 +1 留痕。
+     */
+    default int updateTopology(String deviceId, String topologyJson, Instant at) {
+        return update(null, Wrappers.<JiangyiDevice>lambdaUpdate()
+                .set(JiangyiDevice::getTopologyJson, topologyJson)
+                .setSql("topology_version = COALESCE(topology_version, 0) + 1")
+                .set(JiangyiDevice::getUpdatedAt, at)
+                .eq(JiangyiDevice::getDeviceId, deviceId));
+    }
+
     /** 进入采集模式（gather_locked_at=at，营业开门 409）。 */
     default int markGatherLocked(String deviceId, Instant at) {
         return update(null, Wrappers.<JiangyiDevice>lambdaUpdate()

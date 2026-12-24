@@ -78,19 +78,11 @@ public class DeviceAuthInterceptor implements HandlerInterceptor {
             }
             String deviceId = claims.getSubject();
             String identifier = claims.get(DeviceTokenService.CLAIM_IDENTIFIER, String.class);
-            Long verClaim = claims.get(DeviceTokenService.CLAIM_VER, Long.class);
-            long tokenVer = verClaim == null ? 0L : verClaim;
-
             TradeInternalClient.JiangyiDeviceView device = tradeInternalClient.device(deviceId).orElse(null);
-            if (device == null) {
-                throw unauthorized("unknown_device", "设备未登记");
-            }
-            if (!"BOUND".equals(device.status())) {
-                throw unauthorized("not_bound", "设备未绑定或已退役");
-            }
-            long dbVer = device.tokenVersion() == null ? 0L : device.tokenVersion();
-            if (tokenVer < dbVer) {
-                throw unauthorized("revoked", "token 已被吊销");
+            // 批次B：claim↔DB 全比对 + authEnabled + 版本严格相等，三处共用同一校验链
+            var reject = deviceTokenService.validateAgainstDevice(claims, device);
+            if (reject.isPresent()) {
+                throw unauthorized(reject.get(), "设备鉴权未通过");
             }
             request.setAttribute(ATTR_DEVICE_ID, deviceId);
             request.setAttribute(ATTR_IDENTIFIER, identifier);

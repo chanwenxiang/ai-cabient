@@ -1,0 +1,2253 @@
+{
+  "generatedBy": "scripts/check-env-passthrough.mjs --write",
+  "vars": {
+    "AICABINET_JIANGYI_MODEL_SYNC_ALLOWED_HOSTS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_MOCK_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_OPS_ADMIN_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "AICABINET_OPS_ADMIN_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "AICABINET_OPS_ADMIN_PHONE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "AICABINET_PAYOUT_ENCRYPTION_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.uat-isolated.yml"
+      ]
+    },
+    "AICABINET_SIM_AD_POLL_MS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_CURRENT_TEMP_C": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_GRAVITY_JSON": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_GRAVITY_SKU": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_HEARTBEAT_MS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_HTTP_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_SHOPPING_MS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_SIM_TARGET_TEMP_C": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "AICABINET_STAGING_MODE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALERTMANAGER_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_ALIPAY_PUBLIC_CERT_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_CERT_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_GATEWAY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_MP_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "ALIPAY_MP_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "ALIPAY_NOTIFY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_ALIPAY_PUBLIC_CERT_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_CERT_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_NOTIFY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_PRIVATE_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PAYOUT_ROOT_CERT_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_PRIVATE_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_RETURN_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_ROOT_CERT_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "ALIPAY_SELLER_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "AMAP_WEB_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "AUTH_COOKIE_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "AUTH_COOKIE_SECURE": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "CHECKOUT_BALANCE_ONLY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "CONSUMER_H5_BASE": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "CORS_ORIGIN": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "DB_PASSWORD": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml"
+      ]
+    },
+    "DB_POOL_SIZE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml"
+      ]
+    },
+    "DB_URL": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml"
+      ]
+    },
+    "DB_USER": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml"
+      ]
+    },
+    "DEVICE_INSTANCE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml"
+      ]
+    },
+    "DEVICE_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GITHUB_ACTIONS_REF": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GITHUB_ACTIONS_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GITHUB_ACTIONS_WORKFLOW": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GITHUB_REPO": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GITHUB_TOKEN": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GITHUB_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GRAFANA_EMBED_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "DEVOPS_GRAFANA_ROOT_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_GRAFANA_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_PROMETHEUS_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "DEVOPS_SONAR_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "EMQX_DASHBOARD_PASSWORD": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "EMQX_DASHBOARD_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "EMQX_DASHBOARD_USERNAME": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "EMQX_HOST": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "EMQX_MQTT_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "EMQX_MQTT_TLS_BIND": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "EMQX_MQTT_TLS_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "EMQX_NODE_COOKIE": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "EMQX_NODE_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "EMQX_TLS_DOMAIN": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "FEISHU_RELAY_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "FEISHU_SIGN_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "FEISHU_WEBHOOK_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "GATEWAY_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "GATEWAY_PUBLISH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "GITHUB_REPO_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "GITHUB_RUNNER_IMAGE_TAG": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "GITHUB_RUNNER_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "GITHUB_RUNNER_TOKEN": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "GRAFANA_ADMIN_PASSWORD": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "GRAFANA_ADMIN_USER": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "GRAFANA_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "IDENTITY_VERIFY_API_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "IDENTITY_VERIFY_BASE_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "IMAGE_TAG": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "INTERNAL_API_ALLOWED_CIDRS": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "INTERNAL_API_ALLOW_ANY_SOURCE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "INTERNAL_API_KEY": {
+      "kinds": [
+        "default",
+        "plain"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "INTERNAL_API_TRUSTED_PROXY_CIDRS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_API_BASE_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_JWT_SECRET": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "JIANGYI_MERCHANT_MOBILE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "JIANGYI_MERCHANT_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "JIANGYI_OSS_ACCESS_KEY_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_OSS_ACCESS_KEY_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_OSS_BUCKET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_OSS_DIR_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "JIANGYI_OSS_REGION": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_OSS_ROLE_ARN": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_OSS_SESSION_SECONDS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "JIANGYI_PUBLIC_BASE_URL": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_TENANT_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JIANGYI_TOKEN_TTL_SECONDS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "JWT_SECRET": {
+      "kinds": [
+        "default",
+        "plain"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "KAFKA_ADMIN_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "KAFKA_TRADE_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "LINE_WITHDRAW_FEE_BPS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "LINE_WITHDRAW_FEE_CENTS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "LINE_WITHDRAW_MOCK_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.staging.yml"
+      ]
+    },
+    "LOKI_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.observability.yml"
+      ]
+    },
+    "MAVEN_REPO_HOST_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "MAVEN_SETTINGS_HOST_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "MERCHANT_DAILY_REPORT_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "MERCHANT_WITHDRAW_FEE_BPS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "MERCHANT_WITHDRAW_FEE_CENTS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "MERCHANT_WITHDRAW_MOCK_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.staging.yml"
+      ]
+    },
+    "MINIO_API_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "MINIO_ARCHIVE_RETENTION_DAYS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "MINIO_BUCKET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "MINIO_CONSOLE_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "MINIO_PUBLIC_ENDPOINT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "MINIO_ROOT_PASSWORD": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "MINIO_ROOT_USER": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "MINIO_SIM_RETENTION_DAYS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "MINIO_VIDEO_RETENTION_DAYS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "MQTT_BROKER": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "MQTT_CLIENT_ID": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "MQTT_DEVICE_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "MQTT_DEVICE_USERNAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "MQTT_PASSWORD": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "MQTT_USERNAME": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "NOTIFY_ASYNC_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "NOTIFY_SMS_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "NOTIFY_WECHAT_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "OTLP_GRPC_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.observability.yml"
+      ]
+    },
+    "OTLP_HTTP_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.observability.yml"
+      ]
+    },
+    "PAYSCORE_CHARGE_GATEWAY_API_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PAYSCORE_CHARGE_GATEWAY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PAYSCORE_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PAYSCORE_LIVE_CHARGE_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PAYSCORE_MIN_SCORE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PAYSCORE_MOCK_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "PAYSCORE_PERMISSION_NOTIFY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PAYSCORE_SERVICE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "POSTGRES_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "POSTGRES_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "POSTGRES_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "PROFIT_SHARING_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PROFIT_SHARING_MOCK_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "PROFIT_SHARING_RETRY_BATCH_SIZE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PROFIT_SHARING_RETRY_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PROMETHEUS_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "PUBLIC_BASE_URL": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "QR_PUBLIC_HOST": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "RECON_MOCK_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.staging.yml"
+      ]
+    },
+    "REDIS_HOST": {
+      "kinds": [
+        "required"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "REDIS_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "REDIS_PASSWORD": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.prod-managed.yml",
+        "docker-compose.production.yml",
+        "docker-compose.staging.yml",
+        "docker-compose.yml"
+      ]
+    },
+    "REDIS_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "REDIS_SSL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.prod-managed.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "REDPANDA_ADVERTISE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "REDPANDA_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "SHUTDOWN_PHASE_TIMEOUT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "SIM_DEVICE_HTTP_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "SIM_DEVICE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_ALIYUN_ACCESS_KEY_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_ALIYUN_ACCESS_KEY_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_ALIYUN_REGION_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_ALIYUN_SIGN_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_ALIYUN_TEMPLATE_CODE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_MOCK_CODE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_PROVIDER": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_PROVISION_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_PROVISION_RESET_TEMPLATE_CODE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_PROVISION_TEMPLATE_CODE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMS_WEBHOOK_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMTP_FROM": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMTP_HOST": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMTP_PASS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMTP_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMTP_TO": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SMTP_USER": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "SONAR_DB_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "SONAR_DB_PASSWORD": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "SONAR_DB_USER": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "SONAR_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "SPRING_PROFILES_ACTIVE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "TEMPO_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.observability.yml"
+      ]
+    },
+    "TRADE_LB_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "TRADE_MEM_LIMIT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_API_V3_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_CONSUMER_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_CONSUMER_APP_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_CONSUMER_SUBSCRIBE_TEMPLATE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MCH_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MCH_SERIAL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_APP_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_AVG_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_OFFICIAL_MERCHANT_NAME_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_OFFICIAL_SALES_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_OFFICIAL_TIME_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_ORDERS_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_PAGE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_SALES_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_DAILY_REPORT_TEMPLATE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MERCHANT_SUBSCRIBE_TEMPLATE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MINIAPP_ENABLED": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "WECHAT_MINIAPP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MINIAPP_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MINIPROGRAM_STATE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MP_APPID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MP_ENV": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_MP_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_NOTIFY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_APP_SECRET": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_BRAND_NAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_CONSUMER_MINI_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_CONSUMER_MINI_PAGE_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_DISPUTE_TEMPLATE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_MERCHANT_DAILY_REPORT_TEMPLATE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_MERCHANT_MINI_APP_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_MERCHANT_MINI_PAGE_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_REDIRECT_URI": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_REFUND_TEMPLATE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_TEMPLATE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_WITHDRAW_FAILED_TEMPLATE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_OFFICIAL_ACCOUNT_WITHDRAW_TEMPLATE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_AUTH_NOTIFY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_MODE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_RECV_PERCEPTION": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_REPORT_JOB": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_REWARD_NOTE": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_SCENE_ID": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAYOUT_TRANSFER_NOTIFY_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "WECHAT_PAY_ENABLED": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
+      ]
+    },
+    "WECHAT_PLATFORM_CERT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_PLATFORM_CERT_AUTO_FETCH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_PRIVATE_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_TRANSFER_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml"
+      ]
+    },
+    "XXL_JOB_ACCESS_TOKEN": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.xxljob.yml"
+      ]
+    },
+    "XXL_JOB_ADMIN_ADDRESSES": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml"
+      ]
+    },
+    "XXL_JOB_ADMIN_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.xxljob.yml"
+      ]
+    },
+    "XXL_JOB_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.ha.yml",
+        "docker-compose.prod-managed.yml"
+      ]
+    },
+    "XXL_JOB_EXECUTOR_APPNAME": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "XXL_JOB_EXECUTOR_LOG_PATH": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.full.yml"
+      ]
+    },
+    "XXL_JOB_EXECUTOR_PORT": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.apps.yml",
+        "docker-compose.full.yml",
+        "docker-compose.ha.yml",
+        "docker-compose.uat-isolated.yml"
+      ]
+    },
+    "XXL_JOB_MYSQL_PASSWORD": {
+      "kinds": [
+        "default",
+        "required"
+      ],
+      "files": [
+        "docker-compose.full.yml",
+        "docker-compose.production.yml",
+        "docker-compose.xxljob.yml"
+      ]
+    }
+  }
+}

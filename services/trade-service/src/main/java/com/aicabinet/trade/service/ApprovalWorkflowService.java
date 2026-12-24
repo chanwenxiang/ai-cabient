@@ -73,7 +73,11 @@ public class ApprovalWorkflowService {
             "SETTLEMENT_BILL_ADJUSTMENT",
             "PURCHASE_ORDER",
             "INVENTORY_ADJUSTMENT",
-            "WAREHOUSE_INBOUND");
+            // V600：盘亏超阈值报损审批同属资产核销类 maker-checker，禁止自审
+            "INVENTORY_LOSS_ADJUSTMENT",
+            "WAREHOUSE_INBOUND",
+            // V625 第六轮：客服动钱（免单/退款/改单/发券）超额度审批，禁止自审
+            "CS_MONEY_ACTION");
 
     private final ApprovalDefinitionMapper definitionRepository;
     private final ApprovalNodeMapper nodeRepository;
@@ -475,6 +479,37 @@ public class ApprovalWorkflowService {
             task.setReadAt(Instant.now());
             taskRepository.save(task);
         }
+    }
+
+    /**
+     * 批量标已读（批次B 收件箱 N+1 闭合）：单事务逐条处理，只标本人待办；
+     * 不存在/非本人/已读的条目跳过不报错（面板批量场景 best-effort，同旧前端逐条忽略失败口径）。
+     * 返回本次实际新标已读条数。
+     */
+    @Transactional
+    public int markTasksRead(Long userId, List<Long> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) {
+            return 0;
+        }
+        int marked = 0;
+        Instant now = Instant.now();
+        for (Long taskId : new LinkedHashSet<>(taskIds)) {
+            if (taskId == null) {
+                continue;
+            }
+            var found = taskRepository.findByIdForUpdate(taskId);
+            if (found.isEmpty()) {
+                continue;
+            }
+            ApprovalTask task = found.get();
+            if (!userId.equals(task.getAssigneeUserId()) || task.getReadAt() != null) {
+                continue;
+            }
+            task.setReadAt(now);
+            taskRepository.save(task);
+            marked++;
+        }
+        return marked;
     }
 
     @Transactional(readOnly = true)
@@ -947,7 +982,7 @@ public class ApprovalWorkflowService {
             // 2026-12-23：仓库手工入库审批（其他入库/入库到货位）待办跳「库存与盘点」子页
             case "WAREHOUSE_INBOUND" -> "/warehouse/stock";
             // 盘盈调整单暂无独立前端页，跳审批中心；明细在待办内联确认中展示
-            case "INVENTORY_ADJUSTMENT" -> "/approvals";
+            case "INVENTORY_ADJUSTMENT", "INVENTORY_LOSS_ADJUSTMENT" -> "/approvals";
             default -> "/approvals";
         };
     }

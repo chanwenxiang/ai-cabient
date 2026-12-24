@@ -142,10 +142,22 @@ describe('v-hasPermi', () => {
     expect(el.dispatchClick()).toBe(true);
   });
 
-  it('空权限码不生效（避免 hasPerm(undefined) 误放行）', () => {
+  it('空权限码 fail-closed：隐藏、拦 click（漏填/动态绑定未就绪不得放行）', () => {
     const el = makeEl();
     mount(el, []);
+    expect(el.style.display).toBe('none');
+    expect(el.getAttribute('aria-hidden')).toBe('true');
+    expect(el.listenerCount('click'), '空码也必须挂捕获守卫').toBe(1);
+    expect(el.dispatchClick()).toBe(false);
+  });
+
+  it('空字符串权限码同样 fail-closed，之后绑定补上有效码可恢复', () => {
+    const el = makeEl();
+    mount(el, '');
+    expect(el.style.display).toBe('none');
+    update(el, ['ops:device:edit']);
     expect(el.style.display).toBe('');
     expect(el.listenerCount('click')).toBe(0);
+    expect(el.dispatchClick()).toBe(true);
   });
 });

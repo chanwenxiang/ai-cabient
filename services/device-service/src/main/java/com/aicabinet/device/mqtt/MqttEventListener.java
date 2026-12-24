@@ -4,6 +4,7 @@ import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.common.dto.DoorEventRequest;
 import com.aicabinet.common.enums.DoorState;
 import com.aicabinet.common.mqtt.MqttTopics;
+import com.aicabinet.device.util.LogBodySummary;
 import com.aicabinet.device.util.SafeKeyParts;
 import com.aicabinet.device.client.TradeServiceClient;
 import com.aicabinet.device.config.MqttProperties;
@@ -277,12 +278,12 @@ public class MqttEventListener implements MqttCallbackExtended {
         if (failures >= MAX_DELIVERY_FAILURES) {
             deliveryFailures.remove(key);
             log.error("mqtt message processing failed {} times, ack-drop topic={} messageId={} body={}",
-                    failures, topic, message.getId(), body, e);
+                    failures, topic, message.getId(), LogBodySummary.summarize(body), e);
             acknowledgeMessage(topic, message);
             return;
         }
         log.error("failed to handle mqtt message topic={} messageId={} body={} failures={}/{} (left unacked for redelivery)",
-                topic, message.getId(), body, failures, MAX_DELIVERY_FAILURES, e);
+                topic, message.getId(), LogBodySummary.summarize(body), failures, MAX_DELIVERY_FAILURES, e);
     }
 
     private static String failureKey(String topic, MqttMessage message) {

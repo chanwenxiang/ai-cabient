@@ -578,9 +578,28 @@
             type="warning"
             :closable="false"
             show-icon
-            title="临期批次建议优先下架或换新；可跳转仓库批次或按设备规划补货。"
+            title="临期批次建议优先下架或换新；勾选多行可批量生成，同柜合并一条路线，生成后停留在本页签。"
             class="expiry-hint"
           />
+          <!-- B7 批量：勾选走 CrudTable 现有机制，同柜合并由服务端保证 -->
+          <el-button
+            v-if="canEdit"
+            type="danger"
+            plain
+            :disabled="!crudExpiry.selectedKeys.length"
+            :loading="expiryBatchActing"
+            @click="batchCreateFromExpiry('PULL_OFF')"
+            >批量下架任务（{{ crudExpiry.selectedKeys.length }}）</el-button
+          >
+          <el-button
+            v-if="canEdit"
+            type="primary"
+            plain
+            :disabled="!crudExpiry.selectedKeys.length"
+            :loading="expiryBatchActing"
+            @click="batchCreateFromExpiry('RESTOCK')"
+            >批量补货任务（{{ crudExpiry.selectedKeys.length }}）</el-button
+          >
         </div>
         <div class="table-scroll">
           <div class="table-scroll-inner">
@@ -602,10 +621,17 @@
                   <span class="cell-id">{{ row.deviceId }}</span>
                 </template>
               </el-table-column>
+              <el-table-column label="商品" min-width="140" class-name="col-text">
+                <template #default="{ row }">
+                  <span class="cell-ellipsis" :title="expirySkuName(row)">{{
+                    expirySkuName(row)
+                  }}</span>
+                </template>
+              </el-table-column>
               <el-table-column
                 prop="skuId"
                 label="商品 SKU"
-                min-width="140"
+                min-width="120"
                 class-name="col-text"
               />
               <el-table-column prop="batchNo" label="批次" min-width="120" class-name="col-text" />
@@ -790,6 +816,68 @@ function markTabsLoading(names: string[], on: boolean) {
 }
 
 const expiryActingId = ref<number | null>(null);
+const expiryBatchActing = ref(false);
+/** B7 商品名列：临期 DTO 只有 skuId，按目录 join 名称（拉不到时回退 skuId，不阻塞列表） */
+const expirySkuNames = ref<Record<string, string>>({});
+let expirySkuNamesLoaded = false;
+async function loadExpirySkuNames() {
+  if (expirySkuNamesLoaded) return;
+  expirySkuNamesLoaded = true;
+  try {
+    const data = await api.request<{ items?: Row[] } | Row[]>(
+      AdminEndpoints.skusCatalogPage,
+      'GET'
+    );
+    const items = Array.isArray(data) ? data : data?.items || [];
+    const map: Record<string, string> = {};
+    for (const item of items) {
+      if (item?.skuId) map[String(item.skuId)] = String(item.skuName || item.skuId);
+    }
+    expirySkuNames.value = map;
+  } catch {
+    expirySkuNames.value = {};
+  }
+}
+function expirySkuName(row: Row) {
+  return row?.skuName || expirySkuNames.value[String(row?.skuId || '')] || row?.skuId || '—';
+}
+
+type BatchExpiryResult = { taskId: number; ok: boolean; message: string; routeId?: number };
+
+/** B7 批量生成：同柜合并一条路线（服务端），逐条结果，停留在临期页签。 */
+async function batchCreateFromExpiry(lineType: 'PULL_OFF' | 'RESTOCK') {
+  const taskIds = crudExpiry.selectedKeys.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  if (!taskIds.length || expiryBatchActing.value) return;
+  expiryBatchActing.value = true;
+  try {
+    const results = await api.request<BatchExpiryResult[]>(
+      AdminEndpoints.expiryAlertsBatchCreate,
+      'POST',
+      { taskIds, lineType }
+    );
+    const ok = results.filter((r) => r.ok);
+    const failed = results.filter((r) => !r.ok);
+    const routes = new Set(ok.map((r) => r.routeId).filter(Boolean)).size;
+    if (!failed.length) {
+      ElMessage.success(
+        `已生成 ${ok.length} 行（合并为 ${routes} 条路线），仍停留在临期页签`
+      );
+    } else {
+      ElMessage.warning(
+        `成功 ${ok.length} 行（${routes} 条路线），失败 ${failed.length} 行：${failed
+          .slice(0, 3)
+          .map((r) => r.message)
+          .join('；')}${failed.length > 3 ? '…' : ''}`
+      );
+    }
+    crudExpiry.clearSelection();
+    await crudExpiry.load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '批量生成失败');
+  } finally {
+    expiryBatchActing.value = false;
+  }
+}
 const tab = ref('routes');
 
 /** 每个 tab 的一句用途说明（补货域新手导航；改 tab 语义时同步改这里） */
@@ -894,6 +982,7 @@ const crudExpiry = useCrudTable<Row>({
   autoLoad: false,
   fetchPage: async (params) => {
     await loadSummary();
+    void loadExpirySkuNames();
     const extra: Record<string, string> = {};
     // 与其它页签一致走服务端 deviceId 过滤：原先拉回一页再前端 filter，
     // total 仍是全量 ⇒ 从设备详情下钻时「显示 N 条 / 共 M 条」不符且翻页大面积空。
@@ -1426,9 +1515,8 @@ async function createFromExpiry(row: Row, lineType: 'PULL_OFF' | 'RESTOCK') {
         ? `已生成下架任务 ${route?.tasks?.[0]?.taskId || route?.routeId || ''}`
         : `已生成补货任务 ${route?.tasks?.[0]?.taskId || route?.routeId || ''}`
     );
+    // B7：生成后停留在临期页签继续处理下一批，不再跳走（路线在「补货路线」页签可查）
     await crudExpiry.load();
-    await loadTab(tab.value, true);
-    tab.value = 'routes';
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '生成任务失败');
   } finally {

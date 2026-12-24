@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.domain.DeviceMqttCredential;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceMqttCredentialMapper;
+import com.aicabinet.trade.payout.PayoutFieldCipher;
 import com.aicabinet.trade.support.ApiMessages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,10 +24,12 @@ import java.util.Optional;
 /**
  * S1 设备凭据：每设备独立 MQTT 账号（username=deviceId），替代共享 aicabinet-device。
  *
- * <p>流程：运营签发（明文 secret 仅在签发响应返回一次，表里同时存明文与哈希——明文是生成
- * EMQX bootstrap CSV 所必需，敏感级与 auth-bootstrap CSV 相同，禁止进日志/导出）→
- * 生成器读本表产出 EMQX bootstrap → EMQX 内置数据库认证。吊销后生成器不再输出该行，
- * EMQX 重建后凭据即失效。</p>
+ * <p>流程：运营签发（明文 secret 仅在签发响应返回一次；V623 起表里存 AES-256-GCM
+ * 密文 + 哈希，明文不落库——生成 EMQX bootstrap CSV 时由本服务解密后经内部通道给出，
+ * 禁止进日志/导出）→ 生成器产出 EMQX bootstrap → EMQX 内置数据库认证。吊销后生成器
+ * 不再输出该行，EMQX 重建后凭据即失效。存量明文行由启动回填加密
+ * （CredentialEncryptionBackfill）；密钥 AICABINET_PAYOUT_ENCRYPTION_KEY 缺失时签发/
+ * 解密 fail-closed 抛错，绝不降级明文。</p>
  *
  * <p>哈希 secretSha256 用于快速校验/审计比对，不是认证依据（认证在 EMQX）。</p>
  */
@@ -41,11 +44,14 @@ public class DeviceMqttCredentialService {
 
     private final DeviceMqttCredentialMapper repository;
     private final DeviceInfoMapper deviceRepository;
+    private final PayoutFieldCipher secretCipher;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public DeviceMqttCredentialService(DeviceMqttCredentialMapper repository, DeviceInfoMapper deviceRepository) {
+    public DeviceMqttCredentialService(DeviceMqttCredentialMapper repository, DeviceInfoMapper deviceRepository,
+                                       PayoutFieldCipher secretCipher) {
         this.repository = repository;
         this.deviceRepository = deviceRepository;
+        this.secretCipher = secretCipher;
     }
 
     public record IssuedCredential(String deviceId, String username, String secret,
@@ -65,15 +71,17 @@ public class DeviceMqttCredentialService {
         DeviceMqttCredential existing = repository.findById(id).orElse(null);
         boolean rotation = existing != null && existing.getMqttSecret() != null;
 
+        // V623：落库只存密文，明文仅在签发响应返回一次
+        String storedSecret = secretCipher.encrypt(secret);
         if (rotation) {
             // 轮换须显式清撤销标记：updateById 忽略 null 字段（check-mybatis-null-clear 门禁），
             // set(null)+save 清不掉 revoked_at/revoke_reason。
-            repository.clearRevocationAndRotate(id, id, secret, hash, operatorId, now);
+            repository.clearRevocationAndRotate(id, id, storedSecret, hash, operatorId, now);
         } else {
             DeviceMqttCredential cred = new DeviceMqttCredential();
             cred.setDeviceId(id);
             cred.setMqttUsername(id);
-            cred.setMqttSecret(secret);
+            cred.setMqttSecret(storedSecret);
             cred.setSecretSha256(hash);
             cred.setStatus(STATUS_ACTIVE);
             cred.setIssuedBy(operatorId);
@@ -113,9 +121,17 @@ public class DeviceMqttCredentialService {
                         c.getIssuedAt(), c.getRotatedAt(), c.getRevokedAt(), c.getRevokeReason()));
     }
 
-    /** 生成器（内部通道）读取 ACTIVE 凭据行：含明文 secret，仅限内部管理端点调用。 */
+    /**
+     * 生成器（内部通道）读取 ACTIVE 凭据行：mqttSecret 在此解密为明文供生成
+     * EMQX bootstrap，仅限内部管理端点调用，禁止进日志/导出。解密失败抛错
+     * （fail-closed），不把密文当明文写进 bootstrap 让设备静默掉线。
+     */
     public List<DeviceMqttCredential> listActiveForBootstrap() {
-        return repository.findByStatusOrderByDeviceId(STATUS_ACTIVE);
+        List<DeviceMqttCredential> rows = repository.findByStatusOrderByDeviceId(STATUS_ACTIVE);
+        for (DeviceMqttCredential row : rows) {
+            row.setMqttSecret(secretCipher.decrypt(row.getMqttSecret()));
+        }
+        return rows;
     }
 
     /** 凭据只能签给真实存在的设备：孤儿 ACTIVE 行会长期留在网关的可鉴权面上。 */

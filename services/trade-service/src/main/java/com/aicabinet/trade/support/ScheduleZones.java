@@ -86,7 +86,21 @@ public final class ScheduleZones {
             Map.entry("growth-log-archive", "0 0 3 * * ?"),
             Map.entry("sla-snapshot", "0 5 0 * * ?"),
             Map.entry("kpi-snapshot", "0 10 1 * * ?"),
-            Map.entry("risk-auto-disposition", "0 0/15 * * * ?")
+            Map.entry("risk-auto-disposition", "0 0/15 * * * ?"),
+            // 2026-12-24 落码自审 A3：与各调度器 @Scheduled 周期对齐（小时级错峰分钟，
+            // 避免整点扎堆）；device-event-outbox-retry 常驻不在此表
+            Map.entry("merchant-incident-alert-retry", "0 0/5 * * * ?"),
+            Map.entry("video-retention-purge", "0 40 3 * * ?"),
+            Map.entry("promotion-daily-discount-circuit", "0 0/10 * * * ?"),
+            Map.entry("ops-exception-sla", "0 0/15 * * * ?"),
+            Map.entry("transfer-in-transit-overdue", "0 12 * * * ?"),
+            Map.entry("recognition-drift-monitor", "0 7 * * * ?"),
+            Map.entry("supplier-credential-alert", "0 30 8 * * ?"),
+            Map.entry("payscore-order-reconcile", "0 0/5 * * * ?"),
+            Map.entry("cabinet-monthly-pnl-negative-streak", "0 30 2 * * ?"),
+            Map.entry("approval-timeout-scan", "0 17 * * * ?"),
+            Map.entry("empty-order-rate-monitor", "0 22 * * * ?"),
+            Map.entry("client-error-report-cleanup", "0 30 4 * * ?")
     );
 
     /**
@@ -166,7 +180,22 @@ public final class ScheduleZones {
             Map.entry("auto-replenish-task", Duration.ofMinutes(70)),
             Map.entry("sms-delivery-probe", Duration.ofHours(2)),
             // 2026-12-17：重启补跑器（每天 12:00 补扫 + 启动延迟一次），3 轮静默算停跑
-            Map.entry("restart-catchup", Duration.ofHours(4))
+            Map.entry("restart-catchup", Duration.ofHours(4)),
+            // 2026-12-24 落码自审 A3：周期 ×3~4（日任务 26h 标准）；
+            // device-event-outbox-retry 为 Spring 常驻（15 秒 outbox，同 notification 先例）
+            Map.entry("merchant-incident-alert-retry", Duration.ofMinutes(20)), // 5min ×4
+            Map.entry("video-retention-purge", Duration.ofHours(26)),          // 日 03:40 + 2h
+            Map.entry("promotion-daily-discount-circuit", Duration.ofMinutes(45)), // 10min ×4.5
+            Map.entry("ops-exception-sla", Duration.ofMinutes(45)),            // 15min ×3
+            Map.entry("transfer-in-transit-overdue", Duration.ofHours(3)),      // 60min ×3
+            Map.entry("recognition-drift-monitor", Duration.ofHours(3)),       // 60min ×3
+            Map.entry("supplier-credential-alert", Duration.ofHours(26)),      // 日 08:30 + 2h
+            Map.entry("payscore-order-reconcile", Duration.ofMinutes(20)),     // 5min ×4
+            Map.entry("cabinet-monthly-pnl-negative-streak", Duration.ofHours(26)), // 日 02:30 + 2h
+            Map.entry("approval-timeout-scan", Duration.ofHours(3)),           // 60min ×3
+            Map.entry("empty-order-rate-monitor", Duration.ofHours(3)),        // 60min ×3
+            Map.entry("client-error-report-cleanup", Duration.ofHours(26)),    // 日 04:30 + 2h
+            Map.entry("device-event-outbox-retry", Duration.ofMinutes(5))      // 15s outbox，同 notification
     );
 
     private ScheduleZones() {

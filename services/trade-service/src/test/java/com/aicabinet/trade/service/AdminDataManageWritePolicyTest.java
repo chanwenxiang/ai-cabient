@@ -44,7 +44,21 @@ class AdminDataManageWritePolicyTest {
             // 实库盘点补漏：纯事件流水（无 status，运营无订正需求）
             "device_rental_deposit_event",
             // 2026-12-23 审批闸表：直改可绕过审批入库/盘盈
-            "inventory_adjustment", "warehouse_inbound_adjustment");
+            "inventory_adjustment", "warehouse_inbound_adjustment",
+            // 2026-12-24 凭据表：直改 hash 等于给任意柜机换一把自己知道的钥匙
+            "device_settlement_credential", "device_http_credential",
+            // 2026-12-24 前端异常聚合：直改等于伪造/抹除异常事实
+            "client_error_report", "device_sku_lot", "device_sku_inventory", "warehouse_inventory", "warehouse_bin_stock", "warehouse_transfer_in_transit",
+            // 安全修复路1：审批直改绕 maker-checker、黑名单直改自我解封、附件直改挂公开命名空间
+            "approval_definition", "approval_instance", "approval_node", "approval_task",
+            "user_blacklist", "file_attachment",
+            // 2026-12-24 落码自审 A9：V594-V627 新表补登记（告警/客服消息/outbox/调账冻结/
+            // 债务追偿/批量退款/漂移信号/存储快照/退款成本台账），直改等于伪造事实或改钱
+            "merchant_incident_alert", "wechat_kf_message", "device_event_outbox",
+            "merchant_wallet_adjust_hold", "merchant_debt_recovery",
+            "batch_refund", "batch_refund_item", "inventory_drift_signal",
+            "video_storage_snapshot", "platform_refund_cost_ledger",
+            "cs_money_action", "user_feedback_message");
 
     /** 删除侧清单里的账本语义表：写侧同样必须挡（判据是 isFundsLedgerTable 的超集）。 */
     private static final List<String> LEDGER_SEMANTIC_TABLES = List.of(

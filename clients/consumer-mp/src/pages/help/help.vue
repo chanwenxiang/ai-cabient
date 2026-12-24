@@ -109,8 +109,19 @@
 
       <view class="card">
         <text class="card-title">常见问题</text>
+        <input
+          v-model="faqKeyword"
+          class="faq-search"
+          type="text"
+          placeholder="搜索问题，如：退款、充值、优惠券"
+          confirm-type="search"
+          aria-label="搜索常见问题"
+        />
+        <text v-if="!filteredFaqs.length" class="faq-empty"
+          >没有匹配的问题，可联系客服或在线留言</text
+        >
         <view
-          v-for="(item, idx) in faqs"
+          v-for="(item, idx) in filteredFaqs" 
           :key="item.q"
           class="faq-item"
           role="button"
@@ -129,8 +140,7 @@
       <view class="card tip-card">
         <text class="tip-title">账单有疑问？</text>
         <text class="tip-body"
-          >可在「订单详情」或购物结果页提交申诉。审核通过后会退回余额或原支付渠道，通常 24
-          小时内处理。</text
+          >可在「订单详情」或购物结果页提交申诉。运营将在 72 小时内完成审核处理，审核通过后按原支付渠道退回（余额支付退回账户余额，渠道支付原路退回）。</text
         >
         <view class="tip-card-cta">
           <app-button
@@ -160,6 +170,7 @@ const supportPhoneDial = ref('');
 const alipayPayLive = ref(false);
 // 2026-12-09：邮箱入口已按用户拍板移除，supportEmail 不再读取。
 const openIdx = ref<number | null>(0);
+const faqKeyword = ref(''); 
 
 /**
  * 仅微信小程序展示在线客服入口（open-type=contact 为微信特有）。
@@ -179,17 +190,19 @@ isMpAlipay = true;
 const faqs = computed(() => [
   {
     q: '怎么开门购物？',
-    a: '扫描柜门二维码，开通免密支付（或余额充足）后即可开门。取完商品关上门，系统自动识别并扣款。'
+    a: isMpAlipay
+      ? '扫描柜门二维码，余额充足后即可开门（支付宝免密当前尚未开通，开门前冻结账户余额预授权）。取完商品关上门，系统自动识别并扣款。'
+      : '扫描柜门二维码，已开通微信支付分免密或余额充足后即可开门。取完商品关上门，系统自动识别并扣款。'
   },
   {
     q: '如何扣款？会不会多扣？',
     a: isMpAlipay
-      ? '未开通支付宝免密时使用账户余额兜底；余额不足请联系现场运营协助。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
-      : '优先使用微信/支付宝免密；未开通时可使用账户余额兜底。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
+      ? '支付宝免密（芝麻先享）当前尚未开通，本平台不会通过支付宝免密代扣；开门前按柜机预授权门槛冻结账户余额，关门结算后按实际订单金额从余额扣款并释放多余冻结，余额不足请先充值。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
+      : '已开通微信支付分免密的，结算可通过微信支付分扣款；未开通免密的，开门前按柜机预授权门槛冻结账户余额，关门结算后按实际订单金额从余额扣款并释放多余冻结。支付宝免密当前尚未开通。关门后识别取走商品并结算；若有疑问可提交账单申诉申请退款。'
   },
   {
     q: '如何申请退款？',
-    a: '进入「我的订单」→ 订单详情。若该柜机开启自助退款，可点「立即退款」；否则请点「申请退款/申诉」，运营核对录像通过后原路退回支付渠道或退回账户余额。'
+    a: '进入「我的订单」→ 订单详情。若该柜机开启自助退款，可点「立即退款」；否则请点「申请退款/申诉」，运营核对录像并在 72 小时内完成审核处理，审核通过后按原支付渠道退回（余额支付退回账户余额，渠道支付原路退回）。'
   },
   {
     q: '余额怎么充值？',
@@ -218,6 +231,12 @@ const faqs = computed(() => [
     a: '可直接扫描柜门上的二维码开门购物；如遇到离线或停售的柜，请换一台在线可开门的柜。'
   }
 ]);
+
+const filteredFaqs = computed(() => {
+  const kw = faqKeyword.value.trim();
+  if (!kw) return faqs.value;
+  return faqs.value.filter((f) => f.q.includes(kw) || f.a.includes(kw));
+});
 
 onShow(async () => {
   try {
@@ -404,6 +423,23 @@ function goOrders() {
 }
 .support-row:active .support-action {
   opacity: 0.72;
+}
+.faq-search {
+  width: 100%;
+  min-height: 88rpx;
+  height: 88rpx;
+  margin: var(--gap-sm) 0;
+  padding: 0 var(--page-gutter);
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  font-size: var(--font-size-body);
+}
+.faq-empty {
+  display: block;
+  padding: var(--gap-md) 0;
+  font-size: var(--font-size-body);
+  color: var(--text-muted);
 }
 .faq-item {
   padding: 20rpx 0;

@@ -101,6 +101,8 @@ public class InventoryOpsService {
      */
     @Transactional
     public WriteOffDto writeOff(Long operatorId, WriteOffRequest request) {
+        // V600：负向调整责任方必填（可填 UNDETERMINED 待认定），缺失/非法直接拒绝，不再落 null 责任方
+        InventoryAdjustmentService.requireResponsibleParty(request.responsibleParty());
         boolean deviceSide = isNotBlank(request.deviceId());
         boolean warehouseSide = isNotBlank(request.warehouseId());
         if (deviceSide == warehouseSide) {
@@ -179,28 +181,26 @@ public class InventoryOpsService {
         if (!WRITE_OFF_REASONS.contains(reason)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid write-off reason");
         }
-
-        String refId = BizIds.nextNumeric();
-        lotService.writeOffLots(request.deviceId(), request.skuId(), request.batchNo(),
-                request.quantity(), operatorId, refId);
-
-        SkuCatalog sku = skuCatalogRepository.findById(request.skuId()).orElseThrow();
-        Integer unitCost = sku.unitCostPerPieceCents();
-        int costCents = unitCost != null ? unitCost * request.quantity() : 0;
-
-        InventoryWriteOff writeOffEntry = new InventoryWriteOff();
-        writeOffEntry.setDeviceId(request.deviceId());
-        // 🔴 V313：设备侧**不设** warehouseId（保持 null），理由同doWarehouseWriteOff。
-        writeOffEntry.setSkuId(request.skuId());
-        writeOffEntry.setBatchNo(request.batchNo());
-        writeOffEntry.setQuantity(request.quantity());
-        writeOffEntry.setReason(reason);
-        writeOffEntry.setCostCents(costCents);
-        writeOffEntry.setOperatorId(operatorId);
-
-        applyV311LiabilityFields(writeOffEntry, request, reason);
-        writeOffEntry = writeOffRepository.save(writeOffEntry);
-        return toDto(writeOffEntry);
+        if (request.claimAmountCents() != null && request.claimAmountCents() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "claimAmountCents must be >= 0");
+        }
+        // V600 分级审批：单笔成本>20000 分或同操作人单日累计>50000 分先落盘亏单待审批
+        // （库存不动，pendingApprovalDocNo 回传）；阈值内即时核销并写报损台账。
+        String category = isNotBlank(request.reasonCategory())
+                ? request.reasonCategory() : WriteOffReasonCategory.infer(reason);
+        var loss = inventoryAdjustmentService.requestLossQuantity(
+                request.deviceId(), request.skuId(), request.quantity(), request.batchNo(),
+                operatorId, reason, request.responsibleParty(), category,
+                blankToNull(request.claimNo()), request.claimAmountCents(), BizIds.nextNumeric());
+        if (loss.pendingApproval()) {
+            return new WriteOffDto(null, request.deviceId(), null, null, request.skuId(),
+                    request.batchNo(), request.quantity(), reason, category,
+                    InventoryAdjustmentService.requireResponsibleParty(request.responsibleParty()),
+                    blankToNull(request.claimNo()), request.claimAmountCents(),
+                    (int) Math.min(loss.totalCostCents(), Integer.MAX_VALUE), operatorId,
+                    java.time.Instant.now(), loss.docNo());
+        }
+        return toDto(loss.appliedWriteOffs().get(0));
     }
 
     /**
@@ -393,13 +393,22 @@ public class InventoryOpsService {
                     InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE, operatorId,
                     reason == null ? "运营盘点盘盈" : reason, request.photoEvidenceUrl(), refId,
                     java.util.List.of(new InventoryAdjustmentService.GainLine(
-                            request.skuId(), request.countedQuantity(), current)));
+                            request.skuId(), request.countedQuantity(), current,
+                            request.productionDate(), request.expiryDate()))); 
             String docNo = gain == null ? null : gain.docNo();
             return new StocktakeOutcome(inventoryRepository.findById(id).orElse(inv), docNo);
         }
-        lotService.stocktakeAdjust(request.deviceId(), request.skuId(),
-                request.countedQuantity(), operatorId, refId);
-
+        // V600：盘点盘亏责任方必填 + 分级审批（超阈值待审批库存不动，docNo 回传前端）
+        var loss = inventoryAdjustmentService.requestLoss(request.deviceId(),
+                InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE, operatorId,
+                blankToNull(request.note()) == null ? "运营盘点盘亏" : blankToNull(request.note()),
+                request.photoEvidenceUrl(), refId, request.responsibleParty(),
+                WriteOffReasonCategory.SHRINKAGE, null, null, "OTHER",
+                java.util.List.of(new InventoryAdjustmentService.LossLine(
+                        request.skuId(), request.countedQuantity(), current, null)));
+        if (loss.pendingApproval()) {
+            return new StocktakeOutcome(inventoryRepository.findById(id).orElse(inv), loss.docNo());
+        }
         return new StocktakeOutcome(inventoryRepository.findById(id).orElseThrow(), null);
     }
 
@@ -408,6 +417,9 @@ public class InventoryOpsService {
         if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "库存处理中，请稍后重试");
         }
+        // 盘点/报损临界区含审批落单与批次核销，长事务可能超 60s 租约：心跳续租防锁过期双跑
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(lockKey, 60);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -415,6 +427,7 @@ public class InventoryOpsService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
+            distributedLockService.stopHeartbeat(heartbeat);
             distributedLockService.unlock(lockKey);
         }
     }

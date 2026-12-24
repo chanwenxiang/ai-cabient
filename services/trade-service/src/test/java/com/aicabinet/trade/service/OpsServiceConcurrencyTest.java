@@ -55,9 +55,34 @@ class OpsServiceConcurrencyTest {
     }
 
     @Test
-    void openDoorForRestockAsUser_whenTaskMissing_unlocksLock() {
+    void openDoorForRestockAsUser_whenDeviceOpenLockBusy_rejectsAndReleasesTaskLock() {
+        // 补货与消费者/盘点/运维共用设备开门锁：消费者正开门时补货明确 409，不落库不下发
+        when(distributedLockService.tryLock(
+                ReplenishmentService.replenishmentTaskLockKey(11L), 60L, 5L))
+                .thenReturn(true);
+        when(distributedLockService.tryLock(
+                SessionService.sessionOpenLockKey("DEV-3"), 60L, 5L))
+                .thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.openDoorForRestockAsUser(1L, "DEV-3", 11L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("设备开门处理中，请稍后重试", ex.getReason());
+        verify(distributedLockService).unlock(ReplenishmentService.replenishmentTaskLockKey(11L));
+        verify(deviceClient, org.mockito.Mockito.never())
+                .requestOpenDoorStock(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void openDoorForRestockAsUser_whenTaskMissing_unlocksBothLocksInReverseOrder() {
         when(distributedLockService.tryLock(
                 ReplenishmentService.replenishmentTaskLockKey(10L), 60L, 5L))
+                .thenReturn(true);
+        when(distributedLockService.tryLock(
+                SessionService.sessionOpenLockKey("DEV-2"), 60L, 5L))
                 .thenReturn(true);
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(10L);
@@ -68,6 +93,12 @@ class OpsServiceConcurrencyTest {
         assertThrows(ResponseStatusException.class,
                 () -> service.openDoorForRestockAsUser(1L, "DEV-2", 10L));
 
-        verify(distributedLockService).unlock(ReplenishmentService.replenishmentTaskLockKey(10L));
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(distributedLockService);
+        order.verify(distributedLockService)
+                .tryLock(ReplenishmentService.replenishmentTaskLockKey(10L), 60L, 5L);
+        order.verify(distributedLockService)
+                .tryLock(SessionService.sessionOpenLockKey("DEV-2"), 60L, 5L);
+        order.verify(distributedLockService).unlock(SessionService.sessionOpenLockKey("DEV-2"));
+        order.verify(distributedLockService).unlock(ReplenishmentService.replenishmentTaskLockKey(10L));
     }
 }

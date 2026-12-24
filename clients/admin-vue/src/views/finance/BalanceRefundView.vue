@@ -189,12 +189,13 @@ async function review(row: BalanceRefundRequestDto, approve: boolean) {
       isResume
         ? `确认续退申请 ${displayBizNo(row.requestNo)}？只重跑此前未成功的切片（已成功部分不会重复退），申请总额 ${yuan(row.amountCents)}。`
         : approve
-          ? `确认通过申请 ${displayBizNo(row.requestNo)}？将按充值单 FIFO 原路退回微信/支付宝 ${yuan(row.amountCents)}，并扣减用户余额。`
-          : `确认驳回申请 ${displayBizNo(row.requestNo)}？将释放冻结金额。`,
+          ? `确认通过申请 ${displayBizNo(row.requestNo)}？将按充值单 FIFO 原路退回微信/支付宝 ${yuan(row.amountCents)}，并扣减用户余额。退款后不可撤销。`
+          : `确认驳回申请 ${displayBizNo(row.requestNo)}（金额 ${yuan(row.amountCents)}）？将释放冻结金额，用户可重新申请。`,
       action,
       {
+        type: 'warning',
         confirmButtonText: action,
-        cancelButtonText: '取消',
+        cancelButtonText: '取消，不执行',
         inputPlaceholder: '审核备注（可选）',
         inputValue: ''
       }
@@ -237,12 +238,13 @@ async function batchReviewAll(approve: boolean) {
   try {
     const { value } = await ElMessageBox.prompt(
       approve
-        ? `确认批量通过 ${targets.length} 条申请？合计 ${yuan(totalCents)}，将按充值单 FIFO 原路退款并扣减用户余额。`
-        : `确认批量驳回 ${targets.length} 条申请（合计 ${yuan(totalCents)}）？将释放冻结金额。`,
+        ? `确认批量通过 ${targets.length} 条申请？合计 ${yuan(totalCents)}，将按充值单 FIFO 原路退款并扣减用户余额。退款后不可撤销。`
+        : `确认批量驳回 ${targets.length} 条申请（合计 ${yuan(totalCents)}）？将释放冻结金额，用户可重新申请。`,
       `批量${action}`,
       {
+        type: 'warning',
         confirmButtonText: action,
-        cancelButtonText: '取消',
+        cancelButtonText: '取消，不执行',
         inputPlaceholder: '审核备注（可选）',
         inputValue: ''
       }

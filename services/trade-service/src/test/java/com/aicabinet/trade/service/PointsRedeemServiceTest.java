@@ -357,4 +357,125 @@ class PointsRedeemServiceTest {
         verify(couponService, never()).findIssuedBySourceRef(
                 anyLong(), org.mockito.ArgumentMatchers.anyString());
     }
+
+    // ── V607 积分限兑（默认 3）+ 过期退分幂等 ────────────────────────────────
+
+    @Test
+    void redeem_perUserLimitReached_rejectsBeforeStockAndPoints() {
+        Member member = member(500, 500, 300);
+        PointsRedeemItem item = item(10, 3, 100);
+        item.setPerUserLimit(3);
+        stubRedeemLocks(100L, 1L);
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(pointsLogRepository.countRedeemsByMemberAndItem(10L, 1L)).thenReturn(3L);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.redeem(100L, 1L));
+
+        assertEquals(true, ex.getMessage().contains("每人限兑 3 次"));
+        assertEquals(500, member.getAvailablePoints());
+        verify(redeemItemRepository, never()).tryClaimStock(anyLong());
+        verify(couponService, never()).issueToUser(anyLong(), anyLong());
+    }
+
+    @Test
+    void redeem_underPerUserLimit_succeedsAndRecordsPointsCostForRefund() {
+        Member member = member(500, 500, 200);
+        PointsRedeemItem item = item(10, 2, 100);
+        item.setPerUserLimit(3);
+        CouponDto coupon = new CouponDto(9L, "满 20 减 5 券", "AMOUNT_OFF", 500, 0,
+                "UNUSED", null, null, null, "CODE1");
+        com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository =
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.UserCouponMapper.class);
+        service.setUserCouponRepository(userCouponRepository);
+        stubRedeemLocks(100L, 1L);
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(pointsLogRepository.countRedeemsByMemberAndItem(10L, 1L)).thenReturn(2L);
+        when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
+        when(couponService.issueToUser(100L, 2L)).thenReturn(coupon);
+
+        service.redeem(100L, 1L);
+
+        assertEquals(400, member.getAvailablePoints());
+        verify(userCouponRepository).writePointsCostIfAbsent(9L, 100);
+    }
+
+    @Test
+    void adminUpsert_newItemDefaultsPerUserLimitToThree_explicitZeroMeansUnlimited() {
+        stubCouponDef(2L, "ACTIVE");
+        when(redeemItemRepository.save(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        PointsRedeemItemDto unspecified = new PointsRedeemItemDto(null, "券", null, "🎁",
+                100, 2L, null, 10, 0, 10, 1, "ACTIVE", null, null, null, null, null, null);
+        PointsRedeemItemDto unlimited = new PointsRedeemItemDto(null, "券", null, "🎁",
+                100, 2L, null, 10, 0, 10, 1, "ACTIVE", null, null, null, null, null, 0);
+
+        assertEquals(3, service.adminUpsert(42L, unspecified).perUserLimit());
+        assertEquals(0, service.adminUpsert(42L, unlimited).perUserLimit());
+    }
+
+    @Test
+    void adminUpsert_negativePerUserLimit_rejected() {
+        PointsRedeemItemDto dto = new PointsRedeemItemDto(null, "券", null, "🎁",
+                100, 2L, null, 10, 0, 10, 1, "ACTIVE", null, null, null, null, null, -1);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adminUpsert(42L, dto));
+        assertEquals(true, ex.getMessage().contains("perUserLimit 不得为负"));
+    }
+
+    @Test
+    void expiredCouponPointsRefund_isIdempotentViaCasClaim() {
+        com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository =
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.UserCouponMapper.class);
+        com.aicabinet.trade.domain.UserCoupon uc = new com.aicabinet.trade.domain.UserCoupon();
+        uc.setCouponId(9L);
+        uc.setUserId(100L);
+        uc.setStatus("EXPIRED");
+        uc.setPointsCost(100);
+        Member member = member(400, 500, 100);
+        when(userCouponRepository.findById(9L)).thenReturn(Optional.of(uc));
+        when(userCouponRepository.claimPointsRefund(eq(9L),
+                org.mockito.ArgumentMatchers.any())).thenReturn(1, 0);
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(pointsLogRepository.existsByMemberAndSource(10L, "REDEEM_REFUND", "COUPON:9"))
+                .thenReturn(false);
+        PointsCouponRefundService refundService = new PointsCouponRefundService(
+                userCouponRepository, memberRepository, pointsLogRepository, null);
+
+        assertEquals(true, refundService.refundForExpiredCoupon(9L));
+        assertEquals(false, refundService.refundForExpiredCoupon(9L), "CAS 未命中不得重复退分");
+
+        assertEquals(500, member.getAvailablePoints());
+        assertEquals(0, member.getUsedPoints());
+        verify(memberRepository, org.mockito.Mockito.times(1)).save(member);
+        ArgumentCaptor<MemberPointsLog> logCaptor = ArgumentCaptor.forClass(MemberPointsLog.class);
+        verify(pointsLogRepository, org.mockito.Mockito.times(1)).save(logCaptor.capture());
+        assertEquals(100, logCaptor.getValue().getPoints());
+        assertEquals("REDEEM_REFUND", logCaptor.getValue().getSourceType());
+        assertEquals("COUPON:9", logCaptor.getValue().getSourceId());
+    }
+
+    @Test
+    void usedCouponPointsRefund_neverClaimsOrRefunds() {
+        com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository =
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.UserCouponMapper.class);
+        com.aicabinet.trade.domain.UserCoupon uc = new com.aicabinet.trade.domain.UserCoupon();
+        uc.setCouponId(9L);
+        uc.setUserId(100L);
+        uc.setStatus("USED");
+        uc.setPointsCost(100);
+        when(userCouponRepository.findById(9L)).thenReturn(Optional.of(uc));
+        PointsCouponRefundService refundService = new PointsCouponRefundService(
+                userCouponRepository, memberRepository, pointsLogRepository, null);
+
+        assertEquals(false, refundService.refundForExpiredCoupon(9L));
+        verify(userCouponRepository, never()).claimPointsRefund(anyLong(),
+                org.mockito.ArgumentMatchers.any());
+        verify(memberRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
 }

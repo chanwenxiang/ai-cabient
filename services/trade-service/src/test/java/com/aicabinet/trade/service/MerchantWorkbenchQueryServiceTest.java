@@ -48,6 +48,7 @@ class MerchantWorkbenchQueryServiceTest {
     @Mock PullOffTaskMapper pullOffTaskRepository;
     @Mock ReplenishmentTaskMapper replenishmentTaskRepository;
     @Mock com.aicabinet.trade.mapper.SkuCatalogMapper skuCatalogRepository;
+    @Mock MerchantSlowMoverService slowMoverService;
 
     private MerchantWorkbenchQueryService service;
 
@@ -57,7 +58,7 @@ class MerchantWorkbenchQueryServiceTest {
                 permissionService, merchantPortalGuard, merchantFeaturePackService,
                 deviceRepository, orderRepository, splitRepository, sessionRepository,
                 disputeRepository, inventoryRepository, pullOffTaskRepository,
-                replenishmentTaskRepository, skuCatalogRepository);
+                replenishmentTaskRepository, skuCatalogRepository, slowMoverService); 
     }
 
     @Test

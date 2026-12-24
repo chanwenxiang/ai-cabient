@@ -12,12 +12,23 @@
         不含身份信息与分值 ⇒ 商家侧实名既无必要也越界。
         ⚠️ 商家侧实名**保留**（WithdrawEligibilityService，提现合规），与消费者无关。
       -->
-      <text class="drawer-sub">首次使用需开通免密支付，之后扫码即开门</text>
+      <!-- 2026-12-24：支付宝免密未开通，支付宝端不得以「开通免密」为开门前提表述 -->
+      <!-- #ifdef MP-ALIPAY -->
+      <text class="drawer-sub">支付宝免密暂未开通，当前使用余额预授权开门</text>
+      <!-- #endif -->
+      <!-- #ifndef MP-ALIPAY -->
+      <text class="drawer-sub">首次使用需开通免密支付，或使用余额预授权开门</text>
+      <!-- #endif -->
 
       <view class="prep-steps">
         <view class="prep-step" :class="{ done: payReady, active: !payReady }">
           <view class="prep-dot">{{ payReady ? '✓' : '1' }}</view>
-          <text>开通免密支付</text>
+          <!-- #ifdef MP-ALIPAY -->
+          <text>余额预授权</text>
+          <!-- #endif -->
+          <!-- #ifndef MP-ALIPAY -->
+          <text>开通免密或余额预授权</text>
+          <!-- #endif -->
         </view>
       </view>
 
@@ -176,6 +187,8 @@ import {
   type EntryChannel
 } from '@/utils/account';
 import { runAlipayRecharge, runWeChatRecharge } from '@/utils/recharge';
+import { insufficientBalanceHint, isRechargeAvailable } from '@/utils/recharge-availability';
+import { buildRechargeUrl, rechargeShortfallCents } from '@/utils/open-funnel';
 import { secureRandomToken } from '@/utils/secure-id';
 import {
   resolveMockEnabled,
@@ -189,6 +202,8 @@ const props = defineProps<{
   entryChannel?: string | null;
   /** 柜机侧预授权门槛（分），来自 DeviceStatus.preauthCents */
   devicePreauthCents?: number | null;
+  /** 当前柜号：去充值页带回流意图，充值成功自动续开原柜 */
+  deviceId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -277,10 +292,13 @@ const preauthCents = computed(() =>
 );
 const needYuan = computed(() => preauthYuanLabel(preauthCents.value));
 /**
- * 开门前快捷充值金额与当前生效的预授权门槛一致（柜机 > 公共配置 > 默认），
- * 不再额外抬高到前端写死的金额。
+ * A3 开门前快捷充值金额 = 差额（当前柜门槛 − 可用余额，整数分），
+ * 不再按全额门槛充（余额已有大半时多充一倍）；差额为 0 时回落门槛兜底。
  */
-const quickRechargeCents = computed(() => preauthCents.value);
+const quickRechargeCents = computed(() => {
+  const shortfall = rechargeShortfallCents(preauthCents.value, availableCents(account.value));
+  return shortfall > 0 ? shortfall : preauthCents.value;
+});
 const quickRechargeYuan = computed(() => preauthYuanLabel(quickRechargeCents.value));
 /** 与后端开门预授权门槛对齐；免密未开通且可用余额不足时不可完成开门准备 */
 const balanceYuan = computed(() => fmtMoney(availableCents(account.value)));
@@ -295,7 +313,13 @@ const balanceInsufficient = computed(() => {
 });
 const balanceInsufficientText = computed(() => {
   // #ifdef MP-ALIPAY
-  return `可用余额不足 ¥${needYuan.value}（开门冻结额度），请联系现场运营协助充值或开门`;
+  // 2026-12-24 支付宝审查：支付未开通时不引导充值死路，改客服/敬请期待（开通后自动恢复）。
+  return insufficientBalanceHint(
+    { alipayPayLive: String(alipayPayLive.value) },
+    'alipay',
+    needYuan.value,
+    { devMockAvailable: devTools && (mockRechargeEnabled.value || alipayRechargeEnabled.value) }
+  );
   // #endif
   // #ifndef MP-ALIPAY
   return `可用余额不足 ¥${needYuan.value}（开门冻结额度），请先充值或开通免密后再开门`;
@@ -319,11 +343,17 @@ const payDesc = computed(() => {
   if (c === 'WECHAT') return '推荐开通微信支付分：先享后付，关门后自动按实际取货金额扣款。';
   if (c === 'ALIPAY' && !isMpWeixin) {
     // 支付宝端签约入口已收窄（§22 P3 / §15）：不再「推荐开通」，如实说明
-    return isMpAlipay
-      ? '支付宝免密（芝麻先享）暂未开通；可用余额充足时可预授权开门，不足请联系现场运营。'
-      : '推荐开通支付宝先享后付：关门后自动按实际取货金额扣款。';
+    if (!isMpAlipay) {
+      return '支付宝免密（芝麻先享）暂未开通；当前使用账户余额预授权开门，关门后按实际取货金额扣款。';
+    }
+    // 支付未开通时不引导充值死路（与 balanceInsufficientText 同口径）
+    return isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay', {
+      devMockAvailable: devTools && (mockRechargeEnabled.value || alipayRechargeEnabled.value)
+    })
+      ? '支付宝免密（芝麻先享）暂未开通；可用余额充足时可预授权开门，不足请先充值或联系现场运营。'
+      : '支付宝免密（芝麻先享）暂未开通，在线充值暂未开通、敬请期待；可用余额充足时可预授权开门，不足请联系客服或现场运营协助。';
   }
-  return '请开通对应渠道的先享后付；可用余额满足预授权也可临时开门。';
+  return '可开通微信支付分先享后付，或使用账户余额预授权开门（支付宝免密暂未开通）。';
 });
 const showWechatSign = computed(
   () => payScoreSignEnabled.value && (!entryChannel.value || entryChannel.value === 'WECHAT')
@@ -332,7 +362,14 @@ const showAlipaySign = computed(() => !entryChannel.value || entryChannel.value 
 
 function goRechargePage() {
   emit('cancel');
-  uni.navigateTo({ url: '/pages/recharge/recharge' });
+  // A3：带回流意图（原柜 + 生效门槛 + 渠道），充值页差额默认金额、成功自动续开
+  uni.navigateTo({
+    url: buildRechargeUrl({
+      deviceId: props.deviceId,
+      thresholdCents: preauthCents.value,
+      entryChannel: entryChannel.value
+    })
+  });
 }
 
 watch(

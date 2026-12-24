@@ -67,6 +67,25 @@ class SessionOpenInflightGuardTest {
     }
 
     @Test
+    void createdState_otherDevice_rejectsAndGuardStatesIncludeCreated() {
+        // CREATED 是落库后转 OPENING 前的窗口态：守卫不含它时同用户可在此窗口再开第二柜
+        ShoppingSessionMapper repo = mock(ShoppingSessionMapper.class);
+        ShoppingSession created = inflight("CAB-1", 1);
+        created.setState(SessionState.CREATED);
+        org.mockito.ArgumentCaptor<java.util.Collection> statesCaptor =
+                org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
+        when(repo.findFirstByUserIdAndStateInOrderByCreatedAtDesc(eq(1L), statesCaptor.capture()))
+                .thenReturn(Optional.of(created));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> build(repo).persistConsumerOpeningSession(1L, new CreateSessionRequest("CAB-2", "k-new")));
+        assertEquals(HttpStatus.PRECONDITION_FAILED, ex.getStatusCode());
+        assertEquals(true, statesCaptor.getValue().contains(SessionState.CREATED));
+        assertEquals(true, statesCaptor.getValue().contains(SessionState.OPENING));
+        assertEquals(true, statesCaptor.getValue().contains(SessionState.SHOPPING));
+    }
+
+    @Test
     void staleInflight_beyondWindow_isNotBlocked() {
         // 超窗（>30 分钟）视为卡死会话：不该无限拦住用户，交给超时收敛任务。
         ShoppingSessionMapper repo = mock(ShoppingSessionMapper.class);

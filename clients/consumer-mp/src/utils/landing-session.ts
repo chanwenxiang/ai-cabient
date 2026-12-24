@@ -291,6 +291,21 @@ export function beginCabinetEntryGate(input: {
   return 'ok';
 }
 
+/**
+ * 整柜售空判定（2026-12-24）：商品接口成功返回且全部 SKU 库存为 0（含空清单）
+ * 才算售空、禁止开门。接口失败/库存字段非法时返回 false（未知不误拦，
+ * 仍走原开门链路，由后端会话/库存闸兜底），避免弱网把正常柜机全拦死。
+ */
+export function isCabinetSoldOut(
+  products: ReadonlyArray<{ quantity?: number | null }> | null | undefined
+): boolean {
+  if (!Array.isArray(products)) return false;
+  return products.every((p) => {
+    const n = Number(p?.quantity);
+    return Number.isFinite(n) && n <= 0;
+  });
+}
+
 export type SessionOpenDecision = 'adopt_fulfilled' | 'try_orphan';
 
 export function sessionOpenDecision(resultStatus: 'fulfilled' | 'rejected'): SessionOpenDecision {

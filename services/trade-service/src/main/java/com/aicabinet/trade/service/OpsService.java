@@ -34,6 +34,8 @@ public class OpsService {
     private final ApiRateLimitService apiRateLimitService;
     /** 会话设备名快照（写入时固化；补货开门此前不回填 → 列表显示编号，2026-10-30 修复）。 */
     private final DisplaySnapshotHelper displaySnapshotHelper;
+    /** 开门锁租约心跳（60s 租约 / 20s 续租，同 SessionService 口径）。 */
+    private final LockHeartbeat openLockHeartbeat;
 
     public OpsService(SessionService sessionService,
                       DeviceValidationService deviceValidationService,
@@ -55,6 +57,8 @@ public class OpsService {
         this.self = self;
         this.apiRateLimitService = apiRateLimitService;
         this.displaySnapshotHelper = displaySnapshotHelper;
+        this.openLockHeartbeat = new LockHeartbeat(distributedLockService, 60, 20,
+                "restock-open-lock-heartbeat");
     }
 
     @Transactional(readOnly = true)
@@ -75,7 +79,13 @@ public class OpsService {
      * 绑定补货任务，不校验消费者余额，不触发购物结算。
      */
     public SessionDto openDoorForRestockAsUser(Long userId, String deviceId, Long taskId) {
-        return runWithReplenishmentLock(taskId, () -> {
+        // 开门并发锁固定顺序（防死锁）：补货任务锁 → 设备开门锁 session:open:{deviceId}。
+        // 设备锁与消费者（SessionService）/盘点（MerchantDevicePortalService）/运维远程
+        // （AdminDeviceOpsService）共用同一把：补货此前只持任务锁，与消费者并发时两边
+        // 占柜校验（ensureNoBlockingSession）都看不到对方未提交会话 ⇒ 双开同一柜。
+        // 持设备锁后校验+落库+下发全程互斥；抢不到明确 409。设备锁是叶锁，内侧不再抢
+        // 用户/任务锁，故与消费者「用户锁 → 设备锁」无环。
+        return runWithReplenishmentLock(taskId, () -> runWithDeviceOpenLock(deviceId, () -> {
             // R-08：同一补货任务已有进行中的开门会话时直接复用（幂等开门），
             // 避免门仍开着/超时重试时必然 409，或重复下发开门指令。
             // 仅任务仍可履约时复用；已完成/已取消任务走原校验返回终态错误。
@@ -107,7 +117,7 @@ public class OpsService {
                         "开门指令下发失败（请确认 device-service 在线）", e);
             }
             return sessionService.getSession(userId, dto.sessionId());
-        });
+        }));
     }
 
     @Transactional
@@ -156,9 +166,32 @@ public class OpsService {
         if (!distributedLockService.tryLock(key, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "补货任务处理中，请稍后重试");
         }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                openLockHeartbeat.start(key, Thread.currentThread().getId());
         try {
             return action.get();
         } finally {
+            openLockHeartbeat.stop(heartbeat);
+            distributedLockService.unlock(key);
+        }
+    }
+
+    /** 设备开门锁（叶锁）：与消费者/盘点/运维共用 session:open:{deviceId}，抢不到明确 409。 */
+    private <T> T runWithDeviceOpenLock(String deviceId, java.util.function.Supplier<T> action) {
+        String key = SessionService.sessionOpenLockKey(deviceId);
+        if (!distributedLockService.tryLock(key, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备开门处理中，请稍后重试");
+        }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                openLockHeartbeat.start(key, Thread.currentThread().getId());
+        try {
+            return action.get();
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+        } finally {
+            openLockHeartbeat.stop(heartbeat);
             distributedLockService.unlock(key);
         }
     }

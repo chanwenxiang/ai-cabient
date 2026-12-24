@@ -139,6 +139,39 @@ public class JiangyiGatewayClient {
         return Optional.empty();
     }
 
+    /** V611 对象删除结果：DELETED=已删（含本就不存在）；EXTERNAL=非本桶删不了；FAILED=真失败待重试。 */
+    public enum DeleteObjectResult { DELETED, EXTERNAL, FAILED }
+
+    /** 删除录像对象（V611 到期清理）。网关不可用一律 FAILED，调用方保留 DB 行重试。 */
+    public DeleteObjectResult deleteObject(String ref) {
+        DeleteResponse response;
+        try {
+            response = gatewayClient.post()
+                    .uri("/internal/v1/jiangyi/oss/delete-object")
+                    .header(InternalApiConstants.API_KEY_HEADER, internalApiProperties.key())
+                    .body(new PresignRequest(ref))
+                    .retrieve()
+                    .body(DeleteResponse.class);
+        } catch (RestClientException e) {
+            log.warn("jiangyi gateway delete-object failed: {}", e.getMessage());
+            return DeleteObjectResult.FAILED;
+        }
+        if (response == null) {
+            return DeleteObjectResult.FAILED;
+        }
+        if (response.ok()) {
+            return DeleteObjectResult.DELETED;
+        }
+        if (response.external()) {
+            return DeleteObjectResult.EXTERNAL;
+        }
+        log.warn("jiangyi gateway delete-object refused: {}", response.reason());
+        return DeleteObjectResult.FAILED;
+    }
+
+    /** 与 gateway OssPresignController.DeleteResponse 字段对齐。 */
+    public record DeleteResponse(boolean ok, boolean external, String reason) {}
+
     /** 预签名结果：signed=有短时效 URL；external=不在本桶，原样使用设备上报的地址。 */
     public record PresignTarget(String url, String expiration, boolean external) {
 

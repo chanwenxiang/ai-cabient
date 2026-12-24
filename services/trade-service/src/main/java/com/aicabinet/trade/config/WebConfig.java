@@ -4,7 +4,9 @@ import com.aicabinet.common.security.InternalApiAuthInterceptor;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.DeviceHttpCredentialInterceptor;
 import com.aicabinet.trade.auth.OpsDeviceScopeInterceptor;
+import com.aicabinet.trade.auth.SettlementDeviceCredentialInterceptor;
 import com.aicabinet.trade.service.DeviceHttpCredentialService;
+import com.aicabinet.trade.service.DeviceSettlementCredentialService;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -36,6 +38,9 @@ public class WebConfig implements WebMvcConfigurer {
             "/api/v2/payout/wechat/authorization-notify",
             // 商家转账结果通知（MA-407 确认收款模式）：用户确认收款后到账的终态入口
             "/api/v2/payout/wechat/transfer-notify",
+            // 微信小程序客服消息推送回调（CB-039）：自带 token 签名校验，未配置时端点 503 不启用。
+            // 精确路径放行，勿放宽为 wechat/**。
+            "/api/v2/wechat/kf/callback",
             // 消费者公开公告
             "/api/v2/announcements/**",
             // 商品图/品牌 Logo/广告素材等 <img> 直链（H43：运营头像不公开，
@@ -57,6 +62,7 @@ public class WebConfig implements WebMvcConfigurer {
     private final ApiVersionInterceptor apiVersionInterceptor;
     private final CorsProperties corsProperties;
     private final DeviceHttpCredentialService deviceHttpCredentialService;
+    private final DeviceSettlementCredentialService deviceSettlementCredentialService;
     private final OpsDeviceScopeInterceptor opsDeviceScopeInterceptor;
 
     public WebConfig(AuthInterceptor authInterceptor,
@@ -64,12 +70,14 @@ public class WebConfig implements WebMvcConfigurer {
                      ApiVersionInterceptor apiVersionInterceptor,
                      CorsProperties corsProperties,
                      DeviceHttpCredentialService deviceHttpCredentialService,
+                     DeviceSettlementCredentialService deviceSettlementCredentialService,
                      OpsDeviceScopeInterceptor opsDeviceScopeInterceptor) {
         this.authInterceptor = authInterceptor;
         this.internalApiAuthInterceptor = internalApiAuthInterceptor;
         this.apiVersionInterceptor = apiVersionInterceptor;
         this.corsProperties = corsProperties;
         this.deviceHttpCredentialService = deviceHttpCredentialService;
+        this.deviceSettlementCredentialService = deviceSettlementCredentialService;
         this.opsDeviceScopeInterceptor = opsDeviceScopeInterceptor;
     }
 
@@ -88,12 +96,23 @@ public class WebConfig implements WebMvcConfigurer {
                         "/internal/v1/devices/*/ad-play")
                 .order(0);
 
+        // 结算驱动型端点一机一密兼容层（P2）：单机凭据优先，未带时回退 fleet
+        // 共享 key + CIDR 并告警计数。回退委托 internalApiAuthInterceptor 原样
+        // 校验，故三条路径须从 fleet 拦截器排除，避免单机模式被共享 key 二次拦截。
+        registry.addInterceptor(new SettlementDeviceCredentialInterceptor(
+                        deviceSettlementCredentialService, internalApiAuthInterceptor))
+                .addPathPatterns(SettlementDeviceCredentialInterceptor.SETTLEMENT_PATHS)
+                .order(0);
+
         registry.addInterceptor(internalApiAuthInterceptor)
                 .addPathPatterns("/internal/**")
                 .excludePathPatterns(
                         "/internal/v1/devices/*/ota/*",
                         "/internal/v1/devices/*/screen-content",
-                        "/internal/v1/devices/*/ad-play");
+                        "/internal/v1/devices/*/ad-play",
+                        "/internal/v1/vision/edge-results",
+                        "/internal/v1/sessions/door-event",
+                        "/internal/v1/sessions/gravity-deltas");
 
         // 默认拒绝：/api/v2/** 一律要求登录，仅显式放行公开/回调端点。
         // 新增控制器无需改这里即可获得鉴权；若确属公开接口，才追加到 excludePathPatterns。

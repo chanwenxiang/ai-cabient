@@ -27,6 +27,14 @@ public class UserRecallService {
     private final NotificationService notificationService;
     private final DistributedLockService distributedLockService;
 
+    /** V621：对照组/冷却骨架（可选 setter 注入，避免改构造器签名打挂测试桩）。 */
+    private RecallExperimentService recallExperimentService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRecallExperimentService(RecallExperimentService recallExperimentService) {
+        this.recallExperimentService = recallExperimentService;
+    }
+
     public UserRecallService(UserBehaviorAnalyticsService behaviorAnalyticsService,
                              CouponService couponService,
                              CouponDefinitionMapper couponDefinitionRepository,
@@ -59,10 +67,12 @@ public class UserRecallService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "同券召回间隔过短（60 秒内已触发过），如确需立即再次召回请在请求中携带 requestId");
         }
-        return runWithRecallCouponLock(couponDefId, () -> doRecall(operatorId, couponDefId, days, userIds));
+        return runWithRecallCouponLock(couponDefId,
+                () -> doRecall(operatorId, requestId, couponDefId, days, userIds));
     }
 
-    private UserRecallResult doRecall(Long operatorId, Long couponDefId, Integer days, List<Long> userIds) {
+    private UserRecallResult doRecall(Long operatorId, String requestId, Long couponDefId,
+                                      Integer days, List<Long> userIds) {
         CouponDefinition def = couponDefinitionRepository.findByIdForUpdate(couponDefId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "优惠券不存在"));
         if (!"ACTIVE".equalsIgnoreCase(def.getStatus())) {
@@ -86,11 +96,23 @@ public class UserRecallService {
             targets = targets.subList(0, MAX_RECALL_USERS);
         }
 
+        // V621：10% 对照组不发只记录 + 30 天冷却拦截；无实验服务（测试桩）时保持旧行为全发
+        RecallExperimentService.RecallPlan plan = recallExperimentService == null ? null
+                : recallExperimentService.plan(operatorId, requestId, couponDefId, days, targets);
+        List<Long> sendTargets = plan == null ? targets : plan.treatmentUserIds();
+        if (sendTargets.isEmpty()) {
+            log.info("user recall all held coupon={} targets={} control={} cooldown={}",
+                    couponDefId, targets.size(),
+                    plan == null ? 0 : plan.controlCount(),
+                    plan == null ? 0 : plan.cooldownSkippedCount());
+            return new UserRecallResult(0, 0);
+        }
+
         String couponName = def.getCouponName() == null ? "优惠券" : def.getCouponName();
-        couponService.batchIssue(operatorId, couponDefId, targets);
+        var issuedCoupons = couponService.batchIssue(operatorId, couponDefId, sendTargets);
 
         int notified = 0;
-        for (Long userId : targets) {
+        for (Long userId : sendTargets) {
             try {
                 notificationService.notifyConsumer(
                         userId,
@@ -103,8 +125,15 @@ public class UserRecallService {
                 log.warn("user recall notification failed userId={}", userId, e);
             }
         }
-        log.info("user recall issued coupon={} users={} notified={}", couponDefId, targets.size(), notified);
-        return new UserRecallResult(targets.size(), notified);
+        if (plan != null) {
+            recallExperimentService.markIssued(plan.batchId(), sendTargets,
+                    issuedCoupons.stream().map(c -> c.couponId()).toList(), notified);
+        }
+        log.info("user recall issued coupon={} users={} notified={} control={} cooldown={}",
+                couponDefId, sendTargets.size(), notified,
+                plan == null ? 0 : plan.controlCount(),
+                plan == null ? 0 : plan.cooldownSkippedCount());
+        return new UserRecallResult(sendTargets.size(), notified);
     }
 
     static String recallCouponLockKey(long couponDefId) {

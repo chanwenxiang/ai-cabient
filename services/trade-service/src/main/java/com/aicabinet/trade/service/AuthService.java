@@ -7,6 +7,10 @@ import com.aicabinet.common.dto.AdminPasswordResetRequest;
 import com.aicabinet.common.dto.PasswordLoginRequest;
 import com.aicabinet.common.dto.WxLoginRequest;
 import com.aicabinet.common.dto.AlipayLoginRequest;
+import com.aicabinet.common.dto.PhoneBindRequest;
+import com.aicabinet.common.dto.PhoneBindSendCodeRequest;
+import com.aicabinet.common.dto.PhoneRebindRequest;
+import com.aicabinet.common.dto.PhoneRebindSendCodeRequest;
 import com.aicabinet.trade.auth.JwtService;
 import com.aicabinet.trade.auth.LoginThrottleService;
 import com.aicabinet.trade.auth.SessionRevocationService;
@@ -124,12 +128,17 @@ public class AuthService {
     }
 
     public void sendSmsCode(String phoneNumber) {
+        sendSmsCode(phoneNumber, null);
+    }
+
+    /** 第五轮路A：带来源 IP 发码（全局/IP 短信配额计数）。 */
+    public void sendSmsCode(String phoneNumber, String clientIp) {
         String phone = normalizePhone(phoneNumber);
         if (!phone.matches(V_1_D_10)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
         }
         requireExistingUser(phone);
-        smsCodeService.sendCode(phone);
+        smsCodeService.sendCode(phone, clientIp);
     }
 
     /**
@@ -137,6 +146,11 @@ public class AuthService {
      * （短信验证码本身已有 60s 冷却 + 小时上限 + 校验失败作废兜底）。
      */
     public void sendOperatorResetSmsCode(String phoneNumber) {
+        sendOperatorResetSmsCode(phoneNumber, null);
+    }
+
+    /** 第五轮路A：带来源 IP 的运营重置发码；配额超限 429 对所有号码同形，不泄漏账号存在性。 */
+    public void sendOperatorResetSmsCode(String phoneNumber, String clientIp) {
         String phone = normalizePhone(phoneNumber);
         if (!phone.matches(V_1_D_10)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
@@ -147,7 +161,7 @@ public class AuthService {
             log.info("operator reset sms ignored: phone tail={}", phone.length() >= 4 ? phone.substring(phone.length() - 4) : "****");
             return;
         }
-        smsCodeService.sendCode(phone);
+        smsCodeService.sendCode(phone, clientIp);
     }
 
     @Transactional
@@ -430,6 +444,204 @@ public class AuthService {
     /** 真实手机号（11 位、1 开头）；wx{id}/ali{id} 游客占位符一律为 false。 */
     private static boolean isRealPhoneNumber(String phone) {
         return phone != null && phone.matches(V_1_D_10);
+    }
+
+    // ── V604 手机号换绑 ────────────────────────────────────────────────────
+    // 旧号所有权证明二选一：旧号短信验证码，或微信 getPhoneNumber 授权码经服务端
+    // 换取的手机号等于旧号（现成 WeChatMiniAppClient#getPhoneNumber，非客户端明文）；
+    // 新号始终短信验证码。新号已占用拒绝并提示客服合并（不做静默账号合并）。
+    // 成功后 bump 会话纪元作废全部旧会话，并签发新 token 供当前端继续使用。
+
+    /** 换绑发码：OLD 发当前绑定号，NEW 先查占用/合法性再发新号（不给已占用号发码）。 */
+    public void sendPhoneRebindCode(Long userId, PhoneRebindSendCodeRequest body) {
+        UserInfo user = requireRebindableConsumer(userId);
+        if ("OLD".equals(body.target())) {
+            smsCodeService.sendCode(user.getPhoneNumber());
+            return;
+        }
+        String newPhone = normalizePhone(body.newPhone());
+        requireNewPhoneAvailable(user, newPhone);
+        smsCodeService.sendCode(newPhone);
+    }
+
+    /** 换绑入口（非事务）：微信授权码换号在事务外，落库走 self 代理短事务 + 新号分布式锁。 */
+    public LoginResponse rebindPhone(Long userId, PhoneRebindRequest body) {
+        UserInfo user = requireRebindableConsumer(userId);
+        String newPhone = normalizePhone(body.newPhone());
+        requireNewPhoneAvailable(user, newPhone);
+        String wxPhone = null;
+        if (body.wxPhoneCode() != null && !body.wxPhoneCode().isBlank()) {
+            wxPhone = normalizePhone(
+                    weChatMiniAppClient.getPhoneNumber(body.wxPhoneCode().trim(), MiniAppTarget.CONSUMER));
+            if (!user.getPhoneNumber().equals(wxPhone)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "微信授权手机号与当前绑定手机号不一致，无法作为旧号证明");
+            }
+        } else if (body.oldCode() == null || body.oldCode().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "请提供旧手机号验证码或微信手机号授权");
+        }
+        boolean wxProved = wxPhone != null;
+        return runWithLock("auth:phone-rebind:" + newPhone, "换绑处理中，请稍后重试",
+                () -> self.doRebindPhone(userId, body, newPhone, wxProved));
+    }
+
+    @Transactional
+    public LoginResponse doRebindPhone(Long userId, PhoneRebindRequest body,
+                                       String newPhone, boolean wxProved) {
+        UserInfo locked = userInfoRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        requireLoginable(locked);
+        String oldPhone = locked.getPhoneNumber();
+        if (!isRealPhoneNumber(oldPhone)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前账号未绑定真实手机号，请先完成手机号绑定");
+        }
+        // 锁内复查占用（phone_number 无唯一约束，靠新号分布式锁 + 本复查防并发抢占）
+        requireNewPhoneAvailable(locked, newPhone);
+        if (!wxProved && !smsCodeService.verifyCode(oldPhone, normalizeCode(body.oldCode()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "旧手机号验证码不正确或已过期");
+        }
+        if (!smsCodeService.verifyCode(newPhone, normalizeCode(body.newCode()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "新手机号验证码不正确或已过期");
+        }
+        // 先 bump 纪元作废全部旧会话，再落新号（与改密同序，见 bumpUserEpochQuietly）
+        bumpUserEpochQuietly(userId);
+        locked.setPhoneNumber(newPhone);
+        userInfoRepository.save(locked);
+        // 换绑审计：phone_verify_log 记新号 + PHONE_REBIND 渠道（强制落库，失败随事务回滚）
+        PhoneVerifyLog audit = new PhoneVerifyLog();
+        audit.setUserId(userId);
+        audit.setPhone(newPhone);
+        audit.setChannel("PHONE_REBIND");
+        audit.setVerifiedAt(java.time.Instant.now());
+        phoneVerifyLogMapper.insert(audit);
+        log.info("phone rebind userId={} oldTail={} newTail={} wxProved={}", userId,
+                oldPhone.substring(oldPhone.length() - 4),
+                newPhone.substring(newPhone.length() - 4), wxProved);
+        return tokenFor(locked);
+    }
+
+    // ── A5 首次绑定手机号 ────────────────────────────────────────────────
+    // 静默建档账号（wx{id}/ali{id} 占位号）此前无正式绑号入口：短信登录发码要求
+    // 手机号已是既有账号（requireExistingUser），换绑又要求已有真实号，两头堵死。
+    // 本入口只认登录态主体：占位号 + 新号所有权证明（短信验证码，或微信
+    // getPhoneNumber 授权码服务端换号，C13 不信客户端明文）。已占用一律拒绝并
+    // 提示客服合并，不做静默账号合并（与换绑同口径）；首次绑定不作废会话。
+
+    /** 首次绑号发码：先查占位态与占用再发（不给已占用号发码）；频控走 SmsCodeService。 */
+    public void sendPhoneBindCode(Long userId, PhoneBindSendCodeRequest body) {
+        UserInfo user = requireBindableConsumer(userId);
+        String phone = normalizePhone(body.phone());
+        requireBindPhoneAvailable(user, phone);
+        smsCodeService.sendCode(phone);
+    }
+
+    /** 首次绑号入口（非事务）：微信授权码换号在事务外，落库走 self 代理短事务 + 手机号分布式锁。 */
+    public void bindPhone(Long userId, PhoneBindRequest body) {
+        UserInfo user = requireBindableConsumer(userId);
+        boolean wxProved = body.wxPhoneCode() != null && !body.wxPhoneCode().isBlank();
+        String phone;
+        if (wxProved) {
+            phone = normalizePhone(
+                    weChatMiniAppClient.getPhoneNumber(body.wxPhoneCode().trim(), MiniAppTarget.CONSUMER));
+        } else {
+            phone = normalizePhone(body.phone());
+            if (body.code() == null || body.code().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "请填写短信验证码或使用微信手机号授权");
+            }
+        }
+        requireBindPhoneAvailable(user, phone);
+        runWithLock("auth:phone-bind:" + phone, "绑定处理中，请稍后重试",
+                () -> {
+                    self.doBindPhone(userId, phone, wxProved ? null : normalizeCode(body.code()));
+                    return null;
+                });
+    }
+
+    @Transactional
+    public void doBindPhone(Long userId, String phone, String smsCode) {
+        UserInfo locked = userInfoRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        requireLoginable(locked);
+        if (isRealPhoneNumber(locked.getPhoneNumber())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前账号已绑定手机号，如需变更请使用更换手机号");
+        }
+        // 锁内复查占用（phone_number 无唯一约束，靠手机号分布式锁 + 本复查防并发抢占）
+        requireBindPhoneAvailable(locked, phone);
+        if (smsCode != null && !smsCodeService.verifyCode(phone, smsCode)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "验证码不正确或已过期");
+        }
+        locked.setPhoneNumber(phone);
+        userInfoRepository.save(locked);
+        // 绑定审计：phone_verify_log 渠道口径见 V224（SMS|WECHAT）；强制落库，失败随事务回滚
+        PhoneVerifyLog audit = new PhoneVerifyLog();
+        audit.setUserId(userId);
+        audit.setPhone(phone);
+        audit.setChannel(smsCode != null ? "SMS" : "WECHAT");
+        audit.setVerifiedAt(java.time.Instant.now());
+        phoneVerifyLogMapper.insert(audit);
+        log.info("phone bind userId={} tail={} wxProved={}", userId,
+                phone.substring(phone.length() - 4), smsCode == null);
+    }
+
+    private UserInfo requireBindableConsumer(Long userId) {
+        UserInfo user = userInfoRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        requireLoginable(user);
+        if (OperatorAuth.isOperator(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "运营/商户账号手机号请联系管理员变更");
+        }
+        if (isRealPhoneNumber(user.getPhoneNumber())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前账号已绑定手机号，如需变更请使用更换手机号");
+        }
+        return user;
+    }
+
+    private void requireBindPhoneAvailable(UserInfo user, String phone) {
+        if (!phone.matches(V_1_D_10)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
+        }
+        boolean occupied = userInfoRepository.findAllByPhoneNumber(phone).stream()
+                .anyMatch(other -> !other.getUserId().equals(user.getUserId()));
+        if (occupied) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该手机号已绑定其他账号，无法直接绑定，请用手机号登录或联系客服协助合并账号");
+        }
+    }
+
+    private UserInfo requireRebindableConsumer(Long userId) {
+        UserInfo user = userInfoRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        requireLoginable(user);
+        if (OperatorAuth.isOperator(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "运营/商户账号手机号请联系管理员变更");
+        }
+        if (!isRealPhoneNumber(user.getPhoneNumber())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前账号未绑定真实手机号，请先完成手机号绑定");
+        }
+        return user;
+    }
+
+    private void requireNewPhoneAvailable(UserInfo user, String newPhone) {
+        if (!newPhone.matches(V_1_D_10)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
+        }
+        if (newPhone.equals(user.getPhoneNumber())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "新手机号与当前绑定手机号相同");
+        }
+        boolean occupied = userInfoRepository.findAllByPhoneNumber(newPhone).stream()
+                .anyMatch(other -> !other.getUserId().equals(user.getUserId()));
+        if (occupied) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该手机号已绑定其他账号，无法直接换绑，请联系客服协助合并账号");
+        }
     }
 
     private UserInfo createWxConsumer(String openId) {

@@ -68,7 +68,6 @@ const CATEGORIES = [
 ];
 
 const PARTIES = [
-  { value: '', label: '尚未认定' },
   { value: 'SUPPLIER', label: '供应商' },
   { value: 'LOGISTICS', label: '物流' },
   { value: 'MERCHANT', label: '商户' },
@@ -115,6 +114,10 @@ async function save() {
   const t = target.value;
   if (!t) return;
   const qty = Number(form.quantity);
+  if (!form.responsibleParty) {
+    ElMessage.warning('报损必须选择责任方（可填待判定）');
+    return;
+  }
   if (!form.binId) {
     ElMessage.warning('请选择报损来源货位');
     return;
@@ -150,16 +153,12 @@ async function save() {
       quantity: qty,
       reason: form.reason,
       reasonCategory: form.reasonCategory || undefined,
-      responsibleParty: form.responsibleParty || undefined,
+      responsibleParty: form.responsibleParty,
       claimNo: form.claimNo.trim() || undefined,
       claimAmountCents: claimYuan ? yuanToCents(claimYuan) : undefined
     });
     visible.value = false;
-    ElMessage.success(
-      form.responsibleParty || form.reasonCategory
-        ? '已报损（归因已记录）'
-        : '已报损（未填归因，可后续在台账补）'
-    );
+    ElMessage.success('已报损（责任方已记录）');
     emit('done');
   } catch (e) {
     ElMessage.error(errorMessage(e, '报损失败'));
@@ -223,7 +222,7 @@ defineExpose({ open });
           aria-label="原因分类说明"
         />
       </el-form-item>
-      <el-form-item label="责任方">
+      <el-form-item label="责任方" required>
         <el-select v-model="form.responsibleParty" style="width: 100%">
           <el-option v-for="p in PARTIES" :key="p.value" :label="p.label" :value="p.value" />
         </el-select>

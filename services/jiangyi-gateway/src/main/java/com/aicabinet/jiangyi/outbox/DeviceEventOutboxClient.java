@@ -1,0 +1,295 @@
+package com.aicabinet.jiangyi.outbox;
+
+import com.aicabinet.common.dto.VisionRecognitionResultDto;
+import com.aicabinet.jiangyi.client.TradeInternalClient;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 设备事件 durable outbox 入队客户端（V596，P2 识别/开门通知）。
+ *
+ * <p><b>链路</b>：gateway 直发 trade 失败（识别 edge-results 未受理/异常、开门失败通知异常）
+ * → 本类入队 trade {@code device_event_outbox}（DB 为系统记录，trade 定时投递/退避/死信告警）
+ * → 若入队本身也失败（trade 不可达正是直发失败的常见成因），先暂存 Redis
+ * （hash + ZSET，与 {@code CommandTracker} 同款形态，survive gateway 重启），
+ * 定时补入队，成功后删除暂存。设备回包语义不变：入队/暂存均为 fire-and-forget，
+ * 失败只记日志，设备仍回 200（防固件无退避重试风暴的既有取舍）。</p>
+ *
+ * <p><b>幂等键只用不可变业务元素</b>：识别 = {@code RECOGNITION:{sessionId}:{items哈希}}
+ * （二次甄别 items 不同 ⇒ 不同键，不会被首报失败行吞掉；occurredAt 等可变字段不入键）；
+ * 开门失败 = {@code OPEN_FAILED:{sessionId}:{pullFailed}}（reason 文案可变，不入键）。
+ * trade 侧唯一索引 + ON CONFLICT DO NOTHING，重复入队静默吸收。</p>
+ *
+ * <p><b>暂存不丢弃</b>：补入队失败按指数退避重试；暂存超过告警阈值（默认 6h）仍未入队
+ * 则经既有运营告警通道（trade ops-alerts）提醒一次并继续重试，不设丢弃上限——
+ * 死信裁定在 trade DB 侧，gateway 暂存只负责把事件送进 DB。</p>
+ */
+@Component
+public class DeviceEventOutboxClient {
+
+    private static final Logger log = LoggerFactory.getLogger(DeviceEventOutboxClient.class);
+
+    public static final String TYPE_RECOGNITION = "RECOGNITION";
+    public static final String TYPE_OPEN_FAILED = "OPEN_FAILED";
+    /** 归一化前原始识别报文 inbox（V611）：入口先持久化原文，trade 投递落留档台账。 */
+    public static final String TYPE_RECOGNITION_RAW = "RECOGNITION_RAW";
+
+    private static final String KEY_STAGING_DUE = "jiangyi:outbox:staging:due";
+    private static final String KEY_STAGING_PREFIX = "jiangyi:outbox:staging:";
+    /** 暂存 hash 存活时长：远超告警阈值，避免运营未处置前被 TTL 清掉（7 天）。 */
+    private static final Duration STAGING_TTL = Duration.ofDays(7);
+    private static final int FLUSH_PAGE_SIZE = 100;
+
+    private final TradeInternalClient tradeInternalClient;
+    private final StringRedisTemplate redis;
+    private final ObjectMapper objectMapper;
+    private final long stagingAlertAfterMs;
+
+    public DeviceEventOutboxClient(TradeInternalClient tradeInternalClient,
+                                   StringRedisTemplate redis,
+                                   ObjectMapper objectMapper,
+                                   @Value("${aicabinet.jiangyi.outbox.staging-alert-after-ms:21600000}")
+                                   long stagingAlertAfterMs) {
+        this.tradeInternalClient = tradeInternalClient;
+        this.redis = redis;
+        this.objectMapper = objectMapper;
+        this.stagingAlertAfterMs = stagingAlertAfterMs;
+    }
+
+    /** 识别结果直发未受理时入队（payload 为归一化后的 VisionRecognitionResultDto 原文）。 */
+    public void enqueueRecognition(VisionRecognitionResultDto result) {
+        try {
+            String payload = objectMapper.writeValueAsString(result);
+            enqueue(TYPE_RECOGNITION, recognitionBizKey(result),
+                    result.sessionId(), result.deviceId(), payload);
+        } catch (Exception e) {
+            log.error("jiangyi outbox recognition enqueue failed sessionId={}",
+                    result == null ? null : result.sessionId(), e);
+        }
+    }
+
+    /**
+     * 原始识别报文入队（V611 inbox）：必须在归一化/映射解析<b>之前</b>调用——
+     * 归一化抛异常、映射未命中、trade 不可达时原文都已持久化（DB 或 Redis 暂存），
+     * trade 定时投递落留档台账，失败退避/死信告警，不再只剩 finally 里一次
+     * fire-and-forget 留档。永不抛异常，不改变设备回包与结算时序。
+     *
+     * @param rawJson 原始请求体 JSON（orderNo/transactionId/payType/forms 原样）
+     */
+    public void enqueueRecognitionRaw(String sessionId, String deviceId, String rawJson) {
+        try {
+            if (rawJson == null || rawJson.isBlank()) {
+                return;
+            }
+            enqueue(TYPE_RECOGNITION_RAW, recognitionRawBizKey(sessionId, deviceId, rawJson),
+                    sessionId, deviceId, rawJson);
+        } catch (Exception e) {
+            log.error("jiangyi outbox recognition-raw enqueue failed sessionId={}", sessionId, e);
+        }
+    }
+
+    /** 开门失败通知直发异常时入队。 */
+    public void enqueueOpenFailed(String sessionId, String reason, String deviceId,
+                                  boolean pullFailed) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sessionId", sessionId);
+            payload.put("reason", reason);
+            payload.put("deviceId", deviceId);
+            payload.put("pullFailed", pullFailed);
+            enqueue(TYPE_OPEN_FAILED, openFailedBizKey(sessionId, pullFailed),
+                    sessionId, deviceId, objectMapper.writeValueAsString(payload));
+        } catch (Exception e) {
+            log.error("jiangyi outbox open-failed enqueue failed sessionId={}", sessionId, e);
+        }
+    }
+
+    /** 入队 trade DB；失败暂存 Redis 待补入队。永不抛异常（不改变设备回包语义）。 */
+    void enqueue(String eventType, String bizKey, String sessionId, String deviceId,
+                 String payloadJson) {
+        try {
+            tradeInternalClient.enqueueDeviceEventOutbox(eventType, bizKey, sessionId, deviceId,
+                    payloadJson);
+            log.warn("jiangyi outbox enqueued to trade type={} bizKey={}", eventType, bizKey);
+        } catch (Exception e) {
+            log.warn("jiangyi outbox enqueue to trade failed, staging in redis type={} bizKey={}: {}",
+                    eventType, bizKey, e.getMessage());
+            stage(eventType, bizKey, sessionId, deviceId, payloadJson);
+        }
+    }
+
+    private void stage(String eventType, String bizKey, String sessionId, String deviceId,
+                       String payloadJson) {
+        try {
+            String key = stagingKey(bizKey);
+            // putIfAbsent 抢占：同 bizKey 已暂存则保留首份 payload（幂等，与 DB ON CONFLICT 同口径）
+            Boolean claimed = redis.opsForHash().putIfAbsent(key, "payloadJson", payloadJson);
+            if (Boolean.TRUE.equals(claimed)) {
+                Map<String, String> fields = new LinkedHashMap<>();
+                fields.put("eventType", eventType);
+                fields.put("bizKey", bizKey);
+                fields.put("sessionId", sessionId == null ? "" : sessionId);
+                fields.put("deviceId", deviceId == null ? "" : deviceId);
+                fields.put("attempts", "0");
+                fields.put("createdAt", String.valueOf(System.currentTimeMillis()));
+                fields.put("alerted", "false");
+                redis.opsForHash().putAll(key, fields);
+                redis.expire(key, STAGING_TTL);
+            }
+            redis.opsForZSet().add(KEY_STAGING_DUE, bizKey, System.currentTimeMillis() + 15_000L);
+        } catch (Exception e) {
+            // trade 与 Redis 双不可达：最后防线只剩日志 + watchdog 兜底（既有行为，不劣化）
+            log.error("jiangyi outbox staging failed type={} bizKey={} — event only in log/watchdog",
+                    eventType, bizKey, e);
+        }
+    }
+
+    /** 定时把 Redis 暂存补入队 trade DB；失败指数退避，超阈值告警一次后继续重试。 */
+    @Scheduled(fixedDelayString = "${aicabinet.jiangyi.outbox.flush-delay-ms:30000}")
+    public void flushStaging() {
+        Set<String> due;
+        try {
+            due = redis.opsForZSet().rangeByScore(KEY_STAGING_DUE, 0,
+                    System.currentTimeMillis(), 0, FLUSH_PAGE_SIZE);
+        } catch (Exception e) {
+            log.warn("jiangyi outbox staging flush skipped: {}", e.getMessage());
+            return;
+        }
+        if (due == null || due.isEmpty()) {
+            return;
+        }
+        for (String bizKey : due) {
+            flushOne(bizKey);
+        }
+    }
+
+    private void flushOne(String bizKey) {
+        String key = stagingKey(bizKey);
+        Map<Object, Object> fields;
+        try {
+            fields = redis.opsForHash().entries(key);
+        } catch (Exception e) {
+            log.warn("jiangyi outbox staging read failed bizKey={}: {}", bizKey, e.getMessage());
+            return;
+        }
+        if (fields == null || fields.isEmpty()) {
+            // hash 已过期/被清：出队避免 ZSET 悬空成员每轮空转
+            redis.opsForZSet().remove(KEY_STAGING_DUE, bizKey);
+            return;
+        }
+        String eventType = str(fields.get("eventType"));
+        String sessionId = str(fields.get("sessionId"));
+        String deviceId = str(fields.get("deviceId"));
+        String payloadJson = str(fields.get("payloadJson"));
+        try {
+            tradeInternalClient.enqueueDeviceEventOutbox(eventType, bizKey,
+                    sessionId.isEmpty() ? null : sessionId,
+                    deviceId.isEmpty() ? null : deviceId, payloadJson);
+            redis.delete(key);
+            redis.opsForZSet().remove(KEY_STAGING_DUE, bizKey);
+            log.info("jiangyi outbox staging flushed to trade type={} bizKey={}", eventType, bizKey);
+        } catch (Exception e) {
+            long attempts = parseLong(str(fields.get("attempts"))) + 1;
+            long createdAt = parseLong(str(fields.get("createdAt")));
+            try {
+                redis.opsForHash().put(key, "attempts", String.valueOf(attempts));
+                redis.opsForZSet().add(KEY_STAGING_DUE, bizKey,
+                        System.currentTimeMillis() + backoffMs(attempts));
+            } catch (Exception redisEx) {
+                log.warn("jiangyi outbox staging reschedule failed bizKey={}: {}",
+                        bizKey, redisEx.getMessage());
+            }
+            log.warn("jiangyi outbox staging flush failed bizKey={} attempt={}: {}",
+                    bizKey, attempts, e.getMessage());
+            if (!"true".equals(str(fields.get("alerted")))
+                    && createdAt > 0
+                    && System.currentTimeMillis() - createdAt > stagingAlertAfterMs) {
+                tradeInternalClient.postOpsAlert("DEVICE_EVENT_OUTBOX_STAGING_STUCK",
+                        deviceId.isEmpty() ? null : deviceId,
+                        "设备事件 outbox 暂存超 " + (stagingAlertAfterMs / 3_600_000L)
+                                + "h 未能入队 trade type=" + eventType + " bizKey=" + bizKey
+                                + " sessionId=" + sessionId + " attempts=" + attempts);
+                try {
+                    redis.opsForHash().put(key, "alerted", "true");
+                } catch (Exception redisEx) {
+                    log.warn("jiangyi outbox staging alert mark failed bizKey={}", bizKey, redisEx);
+                }
+            }
+        }
+    }
+
+    /** 退避：15s 起翻倍，封顶 15min。 */
+    static long backoffMs(long attempts) {
+        long shift = Math.min(Math.max(attempts - 1, 0), 10);
+        return Math.min(900_000L, 15_000L << shift);
+    }
+
+    static String recognitionBizKey(VisionRecognitionResultDto result) {
+        String items = result.items() == null ? "" : result.items().stream()
+                .map(item -> item.skuId() + "x" + item.quantity())
+                .sorted()
+                .collect(Collectors.joining(","));
+        return TYPE_RECOGNITION + ":" + result.sessionId() + ":"
+                + sha256Hex16(items + "|explicitEmpty=" + result.explicitEmpty());
+    }
+
+    /**
+     * 原始报文幂等键只用不可变元素：会话（空单号时退设备）+ 原文内容哈希。
+     * 同报文重报同键（幂等吸收）；更正/二次甄别原文不同 ⇒ 不同键，不被首报吞掉。
+     * 到达时刻等可变字段不入键。sessionId 超长时改用其哈希，保证不超 biz_key 列宽 160。
+     */
+    static String recognitionRawBizKey(String sessionId, String deviceId, String rawJson) {
+        String scope = sessionId != null && !sessionId.isBlank() ? sessionId.trim()
+                : "device:" + (deviceId == null ? "unknown" : deviceId.trim());
+        if (scope.length() > 100) {
+            scope = sha256Hex16(scope);
+        }
+        return TYPE_RECOGNITION_RAW + ":" + scope + ":" + sha256Hex16(rawJson);
+    }
+
+    static String openFailedBizKey(String sessionId, boolean pullFailed) {
+        return TYPE_OPEN_FAILED + ":" + sessionId + ":" + pullFailed;
+    }
+
+    /** Redis key 不直接拼设备自报 sessionId（键空间注入面），对 bizKey 取哈希。 */
+    private static String stagingKey(String bizKey) {
+        return KEY_STAGING_PREFIX + sha256Hex16(bizKey) + sha256Hex16("staging:" + bizKey);
+    }
+
+    private static String sha256Hex16(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String str(Object value) {
+        return value == null ? "" : value.toString();
+    }
+
+    private static long parseLong(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+}

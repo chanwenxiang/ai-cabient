@@ -32,7 +32,8 @@ public class DisputeTicket {
 
     private String category = "RECOGNITION";
 
-    private String priority = "NORMAL";
+    /** P0-P3（V625 统一；历史 URGENT/HIGH/NORMAL/LOW 读侧归一）。 */
+    private String priority = "P2";
 
     @TableField(typeHandler = JsonStringTypeHandler.class)
     private String items;
@@ -64,5 +65,18 @@ public class DisputeTicket {
 
     /** JSON array of vision detected class names (unmapped hints). */
     private String detectedClasses;
+
+    /** V605 争议裁决责任方 PLATFORM/MERCHANT/VENDOR/CONSUMER（默认 MERCHANT）。 */
+    private String responsibilityParty = "MERCHANT";
+
+    /** V625 处理人用户 ID（assignee 为展示名，满意度报表按此聚合）。 */
+    private Long handlerId;
+
+    /** V625 消费者满意度 1-5，结案后一次幂等。 */
+    private Integer satisfactionRating;
+
+    private String satisfactionComment;
+
+    private Instant satisfactionRatedAt;
 
 }

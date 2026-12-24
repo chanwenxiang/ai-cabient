@@ -320,7 +320,9 @@ public class SettlementConfirmDisputeService {
             order.setInventoryDeducted(true);
         }
         if (prep.paymentDelta() != 0) {
-            revenueSplitService.adjustSplitAfterOrderChange(order, prep.originalPayable());
+            // V605：责任方读订单行戳记（争议 prepare 阶段落库）。
+            revenueSplitService.adjustSplitAfterOrderChange(order, prep.originalPayable(),
+                    order.getRefundResponsibilityParty());
         }
         orderRepository.save(order);
         // N-002：改单后券抵扣已按门槛重算（或清零返还），同步平台券成本台账。

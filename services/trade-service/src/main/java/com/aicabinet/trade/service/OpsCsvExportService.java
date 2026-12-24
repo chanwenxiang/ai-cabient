@@ -15,6 +15,9 @@ import java.nio.charset.StandardCharsets;
 @Service
 public class OpsCsvExportService {
 
+    /** 安全路2：导出行数统一上限（与 ExportGuardAspect 交付封顶同口径）。 */
+    static final int EXPORT_MAX_ROWS = 5000;
+
     private final PermissionService permissionService;
     private final RiskEventMapper riskEventRepository;
     private final UserBlacklistMapper blacklistRepository;
@@ -80,7 +83,8 @@ public class OpsCsvExportService {
         permissionService.requirePermission(operatorId, "ops:risk:export");
         permissionService.requirePermission(operatorId, "ops:risk:blacklist");
         StringBuilder sb = new StringBuilder("userId,reason,source,expiresAt,createdAt\n");
-        for (UserBlacklist b : blacklistRepository.findAll()) {
+        // 安全路2：原 findAll() 无上限全表拖取；改分页查询封顶，与风控事件导出同口径。
+        for (UserBlacklist b : blacklistRepository.searchPage(0, EXPORT_MAX_ROWS).getRecords()) {
             sb.append(b.getUserId()).append(',')
                     .append(csv(b.getReason())).append(',')
                     .append(csv(b.getSource())).append(',')
@@ -92,9 +96,10 @@ public class OpsCsvExportService {
 
     public byte[] exportReplenishmentRoutesCsv(Long operatorId) {
         permissionService.requirePermission(operatorId, "ops:replenishment:export");
+        permissionService.requirePermission(operatorId, "ops:replenishment:list");
         StringBuilder sb = new StringBuilder("routeId,routeName,deviceCount,plannedDate,status,createdAt\n");
-        for (ReplenishmentRouteDto r : replenishmentService.listRoutes(
-                merchantScopeService.pushdownDeviceIds(operatorId, null))) {
+        for (ReplenishmentRouteDto r : cap(replenishmentService.listRoutes(
+                merchantScopeService.pushdownDeviceIds(operatorId, null)))) {
             int devices = r.tasks() == null ? 0 : r.tasks().size();
             sb.append(r.routeId()).append(',')
                     .append(csv(r.routeName())).append(',')
@@ -113,6 +118,7 @@ public class OpsCsvExportService {
      */
     public byte[] exportWarehouseCsv(Long operatorId, String tab, String warehouseId, String status) {
         permissionService.requirePermission(operatorId, "ops:warehouse:export");
+        permissionService.requirePermission(operatorId, "ops:warehouse:list");
         String key = tab == null || tab.isBlank() ? "warehouses" : tab.trim().toLowerCase();
         return switch (key) {
             case "warehouses" -> exportWarehousesCsv(operatorId);
@@ -131,7 +137,7 @@ public class OpsCsvExportService {
         StringBuilder sb = new StringBuilder("warehouseId,warehouseName,address,status,createdAt\n");
         // 范围判据与列表同源（OpsWarehouseAdminService.listWarehouses 内做范围下推）。
         // 原先直读 warehouseService.listWarehouses() 不下推范围 ⇒ 域受限账号一次导出全平台仓档案。
-        for (WarehouseDto w : warehouseAdminService.listWarehouses(operatorId)) {
+        for (WarehouseDto w : cap(warehouseAdminService.listWarehouses(operatorId))) {
             sb.append(csv(w.warehouseId())).append(',')
                     .append(csv(w.warehouseName())).append(',')
                     .append(csv(w.address())).append(',')
@@ -143,7 +149,7 @@ public class OpsCsvExportService {
 
     private byte[] exportSuppliersCsv(Long operatorId) {
         StringBuilder sb = new StringBuilder("supplierId,supplierName,contactName,contactPhone,status,createdAt\n");
-        for (SupplierDto s : procurementService.listSuppliers(operatorId)) {
+        for (SupplierDto s : cap(procurementService.listSuppliers(operatorId))) {
             sb.append(csv(s.supplierId())).append(',')
                     .append(csv(s.supplierName())).append(',')
                     .append(csv(s.contactName())).append(',')
@@ -156,7 +162,7 @@ public class OpsCsvExportService {
 
     private byte[] exportPurchaseOrdersCsv(Long operatorId) {
         StringBuilder sb = new StringBuilder("purchaseOrderId,refNo,supplierId,warehouseId,status,createdAt\n");
-        for (PurchaseOrderDto o : procurementService.listPurchaseOrders(operatorId)) {
+        for (PurchaseOrderDto o : cap(procurementService.listPurchaseOrders(operatorId))) {
             sb.append(o.purchaseOrderId()).append(',')
                     .append(csv(o.refNo())).append(',')
                     .append(csv(o.supplierId())).append(',')
@@ -169,7 +175,7 @@ public class OpsCsvExportService {
 
     private byte[] exportPurchaseReturnsCsv(Long operatorId) {
         StringBuilder sb = new StringBuilder("returnId,purchaseOrderId,supplierId,warehouseId,status,createdAt\n");
-        for (PurchaseReturnDto r : procurementService.listPurchaseReturns(operatorId)) {
+        for (PurchaseReturnDto r : cap(procurementService.listPurchaseReturns(operatorId))) {
             sb.append(r.returnId()).append(',')
                     .append(r.purchaseOrderId()).append(',')
                     .append(csv(r.supplierId())).append(',')
@@ -185,7 +191,7 @@ public class OpsCsvExportService {
         StringBuilder sb = new StringBuilder("inventoryId,warehouseId,skuId,batchNo,quantity,expiryDate\n");
         // 范围闸在 warehouseInventory 内：指名范围外仓、或空白仓号（会被后端兜底成默认仓）一律 403，
         // 不再出现「运营拿到另一个仓的全量文件」。
-        for (WarehouseInventoryDto i : warehouseAdminService.warehouseInventory(operatorId, warehouseId)) {
+        for (WarehouseInventoryDto i : cap(warehouseAdminService.warehouseInventory(operatorId, warehouseId))) {
             sb.append(i.inventoryId()).append(',')
                     .append(csv(i.warehouseId())).append(',')
                     .append(csv(i.skuId())).append(',')
@@ -201,7 +207,7 @@ public class OpsCsvExportService {
         // 出库单没有「按仓集合」的读方法（列表侧同样要求指名范围内仓号），故显式过范围闸再读。
         warehouseAdminService.requireWarehouseInScope(operatorId, warehouseId);
         StringBuilder sb = new StringBuilder("outboundId,warehouseId,routeId,status,assigneeUserId,createdAt,shippedAt\n");
-        for (WarehouseOutboundDto o : warehouseService.listOutbounds(warehouseId, status)) {
+        for (WarehouseOutboundDto o : cap(warehouseService.listOutbounds(warehouseId, status))) {
             sb.append(o.outboundId()).append(',')
                     .append(csv(o.warehouseId())).append(',')
                     .append(o.routeId() == null ? "" : o.routeId()).append(',')
@@ -218,7 +224,7 @@ public class OpsCsvExportService {
         StringBuilder sb = new StringBuilder(
                 "\uFEFFmovementId,warehouseId,skuId,batchNo,movementType,deltaQty,refType,refId,operatorId,createdAt\n");
         // 范围闸在 warehouseMovements 内（同 warehouseInventory 口径）。
-        for (WarehouseMovementDto m : warehouseAdminService.warehouseMovements(operatorId, warehouseId)) {
+        for (WarehouseMovementDto m : cap(warehouseAdminService.warehouseMovements(operatorId, warehouseId))) {
             sb.append(m.movementId()).append(',')
                     .append(csv(m.warehouseId())).append(',')
                     .append(csv(m.skuId())).append(',')
@@ -231,6 +237,17 @@ public class OpsCsvExportService {
                     .append(csv(String.valueOf(m.createdAt()))).append('\n');
         }
         return bytes(sb);
+    }
+
+    /** 交付行数封顶；源列表本身的全量加载由各列表服务口径决定，此处保证导出文件不超上限。 */
+    private static <T> java.util.List<T> cap(java.util.Collection<T> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return java.util.List.of();
+        }
+        if (rows.size() <= EXPORT_MAX_ROWS) {
+            return rows instanceof java.util.List<T> list ? list : new java.util.ArrayList<>(rows);
+        }
+        return rows.stream().limit(EXPORT_MAX_ROWS).toList();
     }
 
     private void requireWarehouseRead(Long operatorId) {

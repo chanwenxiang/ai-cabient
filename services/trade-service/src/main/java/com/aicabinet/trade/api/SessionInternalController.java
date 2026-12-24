@@ -6,8 +6,11 @@ import com.aicabinet.common.dto.GravityDeltaRequest;
 import com.aicabinet.common.dto.LiveCartDto;
 import com.aicabinet.common.dto.LiveCartUpdateRequest;
 import com.aicabinet.common.dto.SessionDto;
+import com.aicabinet.trade.auth.SettlementDeviceCredentialInterceptor;
+import com.aicabinet.trade.service.DisputeService;
 import com.aicabinet.trade.service.SessionOpenService;
 import com.aicabinet.trade.service.SessionService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -19,6 +22,13 @@ public class SessionInternalController {
 
     private final SessionService sessionService;
     private final SessionOpenService sessionOpenService;
+    /** 迟到 ACK 转争议；setter 注入避免构造夹具改动。 */
+    private DisputeService disputeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDisputeService(DisputeService disputeService) {
+        this.disputeService = disputeService;
+    }
 
     public SessionInternalController(SessionService sessionService,
                                      SessionOpenService sessionOpenService) {
@@ -27,13 +37,23 @@ public class SessionInternalController {
     }
 
     @PostMapping("/door-event")
-    public ApiResponse<SessionDto> doorEvent(@Valid @RequestBody DoorEventRequest request) {
+    public ApiResponse<SessionDto> doorEvent(HttpServletRequest httpRequest,
+                                            @Valid @RequestBody DoorEventRequest request) {
+        // P2 一机一密兼容层：单机模式绑定凭据 deviceId=body deviceId；回退共享 key 打告警
+        SettlementDeviceCredentialInterceptor.assertBindingAndAuditFallback(
+                httpRequest, request.deviceId());
         return ApiResponse.ok(sessionService.handleDoorEvent(request));
     }
 
-    /** 重力柜实时重量变化（负 delta 表示取走） */
+    /**
+     * ⚠️ 自有柜专用闲置端点：重力柜实时重量变化（负 delta 表示取走）。
+     * 现行单门柜无重力秤、走将邑链路，从不调用本端点；保留仅供未来自有重力柜接入。
+     */
     @PostMapping("/gravity-deltas")
-    public ApiResponse<SessionDto> gravityDeltas(@Valid @RequestBody GravityDeltaRequest request) {
+    public ApiResponse<SessionDto> gravityDeltas(HttpServletRequest httpRequest,
+                                                @Valid @RequestBody GravityDeltaRequest request) {
+        SettlementDeviceCredentialInterceptor.assertBindingAndAuditFallback(
+                httpRequest, request.deviceId());
         return ApiResponse.ok(sessionService.attachGravityDeltas(request));
     }
 
@@ -62,6 +82,23 @@ public class SessionInternalController {
         }
         return ApiResponse.ok(null);
     }
+
+    /**
+     * 迟到成功 ACK（2026-12-24 拍板）：开门指令超时判死后设备迟到回成功，
+     * 转争议人工处置（不自动复活/补扣）。幂等，见 DisputeService.rescueLateAckSession。
+     */
+    @PostMapping("/{sessionId}/late-ack")
+    public ApiResponse<Void> lateAck(@PathVariable("sessionId") String sessionId,
+                                     @RequestBody(required = false) LateAckRequest body) {
+        if (disputeService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "争议服务未就绪");
+        }
+        disputeService.rescueLateAckSession(sessionId, body != null ? body.commandId() : null);
+        return ApiResponse.ok(null);
+    }
+
+    /** 迟到 ACK 请求体：指令号（可空，仅留痕）。 */
+    public record LateAckRequest(String commandId, String deviceId) {}
 
     /** H54 请求体：失败原因（可空）；AU-060 增报报设备（可空=非设备上报来源）；pullFailed=设备明确拉门失败。 */
     public record OpenDoorFailedRequest(String reason, String deviceId, Boolean pullFailed) {}

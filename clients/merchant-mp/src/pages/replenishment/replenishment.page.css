@@ -291,6 +291,35 @@
   color: var(--text-subtle);
   background: var(--page-bg);
 }
+/* 第六轮路C：出车单线路头 + 紧急度标签（售空红/临界橙/逾期红字） */
+.route-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12rpx;
+  margin: var(--gap-md) 0 var(--gap-xs);
+}
+.route-head-label {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--text-strong, var(--text));
+}
+.route-head-count {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.urgency-chip.urgency-0 {
+  background: #fde8e8;
+  color: #b42318;
+}
+.urgency-chip.urgency-1,
+.urgency-chip.urgency-3 {
+  background: #fef3e2;
+  color: #b45309;
+}
+.urgency-chip.urgency-2 {
+  background: #fde8e8;
+  color: #b42318;
+}
 .task-lines {
   flex: 1;
   min-width: 0;

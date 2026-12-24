@@ -97,6 +97,14 @@ public class ExternalNotificationDispatcher {
         if (msg.userId() == null) {
             return true;
         }
+        // V607：营销类外部渠道免打扰复检——入队时是白天、outbox/Kafka 重试拖到
+        // 22:00–08:00（Asia/Shanghai）时不再外发（站内信已落库，不受影响）；
+        // 返回 true 终态化，避免重试到天亮再补发营销。事务/催缴类不查模板直接放行。
+        if (isMarketingQuietNow(msg)) {
+            log.info("marketing external dispatch suppressed in quiet hours template={} userId={}",
+                    msg.templateCode(), msg.userId());
+            return true;
+        }
         boolean failed = false;
         Exception firstFailure = null;
         if (channelSwitch.wechatEnabled()) {
@@ -457,6 +465,24 @@ public class ExternalNotificationDispatcher {
         }
     }
 
+    private boolean isMarketingQuietNow(NotificationDispatchMessage msg) {
+        if (!NotificationService.isMarketingQuietHours(java.time.Instant.now())) {
+            return false;
+        }
+        NotificationTemplate template = msg.templateCode() == null || msg.templateCode().isBlank()
+                ? null
+                : templateRepository.findByCode(msg.templateCode()).orElse(null);
+        return template != null && NotificationService.isMarketingCategory(template.getCategory());
+    }
+
+    /** V607 营销短信退订文案：自由文本（webhook）通道发送前追加，已带退订说明不重复。 */
+    static String appendSmsUnsubscribe(String text) {
+        if (text == null || text.contains("退订")) {
+            return text;
+        }
+        return text + " 回TD退订";
+    }
+
     private void sendSms(NotificationDispatchMessage msg) {
         UserInfo user = userInfoRepository.findById(msg.userId()).orElse(null);
         if (user == null || user.getPhoneNumber() == null || user.getPhoneNumber().isBlank()) {
@@ -485,7 +511,13 @@ public class ExternalNotificationDispatcher {
                 saveLog(msg, "SMS");
                 return;
             }
-            smsSender.sendMessage(user.getPhoneNumber(), msg.title() + "：" + msg.body());
+            String smsText = msg.title() + "：" + msg.body();
+            if (NotificationService.isMarketingCategory(template.getCategory())) {
+                // 阿里云模板短信走 sendViaAliyunTemplate，文案由已审模板固定、代码追加不了，
+                // 营销类阿里云模板须在模板正文内自带退订说明（运营配置时核对）；自由文本在此追加
+                smsText = appendSmsUnsubscribe(smsText);
+            }
+            smsSender.sendMessage(user.getPhoneNumber(), smsText);
             saveLog(msg, "SMS");
         } catch (Exception e) {
             // 发送未成功（结果未知）：释放声明锁允许重试。
@@ -650,6 +682,9 @@ public class ExternalNotificationDispatcher {
     private void saveLog(NotificationDispatchMessage msg, String channel, String status, String body) {
         NotificationLog logEntry = new NotificationLog();
         logEntry.setTemplateCode(msg.templateCode());
+        logEntry.setCategory(msg.templateCode() == null || msg.templateCode().isBlank() ? null
+                : templateRepository.findByCode(msg.templateCode())
+                        .map(NotificationTemplate::getCategory).orElse(null));
         logEntry.setChannel(channel);
         logEntry.setAudience(msg.audience() == null || msg.audience().isBlank()
                 ? "CONSUMER" : msg.audience().toUpperCase(Locale.ROOT));

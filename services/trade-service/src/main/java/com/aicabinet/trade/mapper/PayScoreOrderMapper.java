@@ -31,6 +31,29 @@ public interface PayScoreOrderMapper extends BaseTradeMapper<PayScoreOrder> {
                 .orderByAsc(PayScoreOrder::getCreatedAt));
     }
 
+    /**
+     * 批次B（2026-12-24）：渠道取消失败（CANCEL_FAILED）/已扣款待退款（REFUND_REQUIRED）
+     * 的支付分单，供运营异常扫描落卡——此前只有状态+日志，无异常单会沉底无人处置。
+     */
+    default List<PayScoreOrder> findByOrderStates(java.util.Collection<String> states, int limit) {
+        if (states == null || states.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<PayScoreOrder>lambdaQuery()
+                .in(PayScoreOrder::getOrderState, states)
+                .orderByAsc(PayScoreOrder::getCreatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 500))));
+    }
+
+    /** 查单对账候选：UNKNOWN 或超时未回调的 USER_PAYING（V611）。 */
+    default List<PayScoreOrder> findReconcileCandidates(java.time.Instant cutoff, int limit) {
+        return selectList(Wrappers.<PayScoreOrder>lambdaQuery()
+                .in(PayScoreOrder::getOrderState, java.util.List.of("UNKNOWN", "USER_PAYING"))
+                .lt(PayScoreOrder::getUpdatedAt, cutoff)
+                .orderByAsc(PayScoreOrder::getUpdatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 500))));
+    }
+
     default List<PayScoreOrder> findByOrderId(String orderId) {
         if (orderId == null || orderId.isBlank()) {
             return List.of();

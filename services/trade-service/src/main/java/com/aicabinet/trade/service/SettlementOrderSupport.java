@@ -44,6 +44,18 @@ public class SettlementOrderSupport {
     private final OrderViewAssembler orderViewAssembler;
     /** v1 活动定价（CB-082）；单测里常为 null（不启用活动价） */
     private final PromotionPricingService promotionPricingService;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SettlementOrderSupport.class);
+    /** 无快照回落现价计数（存量会话/快照抓取失败）；运营可观测，正常应趋零。 */
+    static final java.util.concurrent.atomic.AtomicLong PRICE_SNAPSHOT_FALLBACK = new java.util.concurrent.atomic.AtomicLong();
+    private com.aicabinet.trade.mapper.ShoppingSessionMapper sessionRepository;
+    private PriceSnapshotService priceSnapshotService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPriceSnapshotDeps(com.aicabinet.trade.mapper.ShoppingSessionMapper sessionRepository,
+                              PriceSnapshotService priceSnapshotService) {
+        this.sessionRepository = sessionRepository;
+        this.priceSnapshotService = priceSnapshotService;
+    }
 
     public SettlementOrderSupport(SkuCatalogMapper skuCatalogRepository,
                                   CabinetOrderMapper orderRepository,
@@ -111,6 +123,10 @@ public class SettlementOrderSupport {
                            Map<String, PreservedActivity> preservedActivityBySku) {
         order.getLines().clear();
         Map<String, String> slotBySku = inferSlotBySku(order.getDeviceId());
+        // 价格快照：开门时锁定的目录价为结算基数（会员/活动取优在其上计算），
+        // 商户购物中途改价不影响在途会话。无快照（存量会话）回落现价+告警计数。
+        Map<String, Integer> priceSnapshot = loadPriceSnapshot(order);
+        Map<String, Integer> nearExpirySnapshot = loadNearExpirySnapshot(order);
         long total = 0;
         long originalTotal = 0;
         long activityDiscountTotal = 0;
@@ -123,8 +139,27 @@ public class SettlementOrderSupport {
             // 这里刻意走 2 参重载（每条明细各自取一次策略快照）：本方法只在结算时对**一单的
             // 少量明细**调用，不是商品目录那种 O(N) 热路径；每单额外几次配置查询可忽略，
             // 而少一次重载改动能把改动面收敛在定价服务内部，不动结算链的既有测试桩。
-            int listUnitPrice = skuPricingService.resolveUnitPriceCents(order.getDeviceId(), sku);
-            int memberUnitPrice = memberService.applyMemberPriceDiscount(order.getUserId(), listUnitPrice);
+            Integer snapshotPrice = priceSnapshot.get(sku.getSkuId());
+            // C4 临期绝对价：快照带临期标记，或无快照时现价 Quote 命中临期。
+            // 临期价不再叠会员/活动折扣（券在订单级仍可叠，见 recalculatePayableAfterLineChange）。
+            boolean nearExpiryApplied;
+            int nearExpiryDiscountPerUnit;
+            int listUnitPrice;
+            if (snapshotPrice != null && snapshotPrice > 0) {
+                listUnitPrice = snapshotPrice;
+                nearExpiryApplied = nearExpirySnapshot.containsKey(sku.getSkuId());
+                nearExpiryDiscountPerUnit = nearExpiryApplied
+                        ? Math.max(0, nearExpirySnapshot.getOrDefault(sku.getSkuId(), 0)) : 0;
+            } else {
+                MerchantSkuPricingService.PriceQuote quote =
+                        skuPricingService.resolveUnitPriceQuote(order.getDeviceId(), sku);
+                listUnitPrice = quote.unitPriceCents();
+                nearExpiryApplied = quote.nearExpiryApplied();
+                nearExpiryDiscountPerUnit = Math.max(0, quote.nearExpiryDiscountPerUnitCents());
+            }
+            int memberUnitPrice = nearExpiryApplied
+                    ? listUnitPrice
+                    : memberService.applyMemberPriceDiscount(order.getUserId(), listUnitPrice);
             int unitPrice = memberUnitPrice;
             // MA-029 方案 A（2026-11-02 拍板，①是权威口径）：会员折扣**只体现在单价里**，
             // `member_discount_cents` 落成 Σ(目录价 − 会员价) × 数量 的**留档值**，
@@ -148,7 +183,8 @@ public class SettlementOrderSupport {
                     unitPrice = Math.max(PromotionPricingService.minPriceCents(), baseUnitPrice - preserved.discountPerUnitCents());
                     lineActivityDiscount = (long) (baseUnitPrice - unitPrice) * item.quantity();
                 }
-            } else {
+            } else if (!nearExpiryApplied) {
+                // C4：临期绝对价不叠活动（preserved 历史活动决策除外，成交锁定不追溯改价）。
                 // 🔴 会员价与活动价**不叠加、取优**（2026-11-12 拍板，PROJECT_KNOWLEDGE §6.3）：
                 // 活动价以**目录价** listUnitPrice 为基价计算，再与会员价取更低者；活动价不优于
                 // 会员价时视作未命中（不写 activity_id/不留活动痕）。此前把会员价当活动基价
@@ -184,6 +220,10 @@ public class SettlementOrderSupport {
             line.setLineAmountCents((int) lineAmount);
             line.setActivityId(lineActivityId);
             line.setActivityDiscountCents((int) lineActivityDiscount);
+            // C4 临期折扣落字段可追溯（留痕值，不参与应付：行单价已是临期绝对价）
+            long nearExpiryDiscount = (long) nearExpiryDiscountPerUnit * item.quantity();
+            requireCentsInColumnRange("临期折扣合计", nearExpiryDiscount);
+            line.setNearExpiryDiscountCents((int) nearExpiryDiscount);
             // M-1：订单行数量按支，unit_cost_cents 是每支快照 ⇒ 目录每件价先折每支
             line.setUnitCostCents(sku.unitCostPerPieceCents());
             line.setConfidence(item.confidence());
@@ -197,6 +237,43 @@ public class SettlementOrderSupport {
         // 让恒等式 gross − member − activity − coupon = total 成立；本列不参与任何应付计算。
         order.setMemberDiscountCents((int) memberDiscountTotal);
         order.setGrossAmountCents((int) grossTotal);
+    }
+
+    private Map<String, Integer> loadPriceSnapshot(CabinetOrder order) {
+        if (sessionRepository == null || priceSnapshotService == null || order.getSessionId() == null) {
+            return Map.of();
+        }
+        try {
+            String json = sessionRepository.findById(order.getSessionId())
+                    .map(ShoppingSession::getPriceSnapshotJson).orElse(null);
+            Map<String, Integer> snapshot = priceSnapshotService.parse(json);
+            if (snapshot.isEmpty()) {
+                PRICE_SNAPSHOT_FALLBACK.incrementAndGet();
+                log.warn("PRICE_SNAPSHOT_MISSING order={} session={} fallback to current price",
+                        order.getOrderId(), order.getSessionId());
+            }
+            return snapshot;
+        } catch (Exception e) {
+            PRICE_SNAPSHOT_FALLBACK.incrementAndGet();
+            log.warn("PRICE_SNAPSHOT_LOAD_FAILED order={} session={}", order.getOrderId(), order.getSessionId(), e);
+            return Map.of();
+        }
+    }
+
+    /** C4：快照临期标记（skuId→每件折扣额）；无快照/旧格式返回空，结算回落现价 Quote。 */
+    private Map<String, Integer> loadNearExpirySnapshot(CabinetOrder order) {
+        if (sessionRepository == null || priceSnapshotService == null || order.getSessionId() == null) {
+            return Map.of();
+        }
+        try {
+            String json = sessionRepository.findById(order.getSessionId())
+                    .map(ShoppingSession::getPriceSnapshotJson).orElse(null);
+            return priceSnapshotService.parseNearExpiryDiscountPerUnitCents(json);
+        } catch (Exception e) {
+            log.warn("NEAR_EXPIRY_SNAPSHOT_LOAD_FAILED order={} session={}",
+                    order.getOrderId(), order.getSessionId(), e);
+            return Map.of();
+        }
     }
 
     /** 金额列域是 int（分）：越界即已溢出风险，显式 400 拒绝而不是写负额落库（AU-038）。 */

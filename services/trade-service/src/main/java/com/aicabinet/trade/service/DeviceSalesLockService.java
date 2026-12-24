@@ -54,23 +54,51 @@ public class DeviceSalesLockService {
      */
     public String applySalesLock(Long operatorId, DeviceInfo device, boolean locked,
                                  String reason, boolean notifyEdge) {
+        return applySalesLock(operatorId, device, locked, reason, notifyEdge, null, null);
+    }
+
+    /**
+     * 带锁因枚举的锁机（维修锁写入面）：reasonCode 白名单 MAINTENANCE/MANUAL，
+     * 其余值拒绝（防客户端伪造 OFFLINE/LIFECYCLE 等系统锁因）；expectedRecoveryAt 仅维修锁保留。
+     */
+    public String applySalesLock(Long operatorId, DeviceInfo device, boolean locked,
+                                 String reason, boolean notifyEdge,
+                                 String reasonCode, java.time.Instant expectedRecoveryAt) {
         if (device == null || device.getDeviceId() == null || device.getDeviceId().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备不存在");
         }
+        String code = normalizeAdminReasonCode(reasonCode);
+        java.time.Instant recovery = locked && "MAINTENANCE".equals(code) ? expectedRecoveryAt : null;
         String commandId = runWithDeviceSalesLock(device.getDeviceId(),
-                () -> doApplySalesLock(operatorId, device.getDeviceId(), locked, reason, notifyEdge));
+                () -> doApplySalesLock(operatorId, device.getDeviceId(), locked, reason, notifyEdge, code, recovery));
         // 与库态对齐，避免调用方仍读到旧的 salesLocked
         device.setSalesLocked(locked);
         if (locked) {
             device.setSalesUnlockedAt(null);
             device.setSalesLockReason(
                     reason == null || reason.isBlank() ? "营业锁机" : reason.trim());
+            device.setSalesLockReasonCode(code);
+            device.setSalesLockExpectedRecoveryAt(recovery);
         } else {
             device.setSaleForbidden(false);
             device.setSalesLockReason(null);
+            device.setSalesLockReasonCode(null);
+            device.setSalesLockExpectedRecoveryAt(null);
             device.setSalesUnlockedAt(java.time.Instant.now());
         }
         return commandId;
+    }
+
+    static String normalizeAdminReasonCode(String reasonCode) {
+        if (reasonCode == null || reasonCode.isBlank()) {
+            // 不指定：旧调用方（离线/策略锁）不误标 MANUAL，落库清空枚举
+            return null;
+        }
+        String code = reasonCode.trim().toUpperCase();
+        if (!"MAINTENANCE".equals(code) && !"MANUAL".equals(code)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "锁因枚举不合法: " + reasonCode);
+        }
+        return code;
     }
 
     /**
@@ -157,7 +185,14 @@ public class DeviceSalesLockService {
 
     private String doApplySalesLock(Long operatorId, String deviceId, boolean locked,
                                     String reason, boolean notifyEdge) {
-        PersistResult persisted = self.persistSalesLockState(operatorId, deviceId, locked, reason, notifyEdge);
+        return doApplySalesLock(operatorId, deviceId, locked, reason, notifyEdge, null, null);
+    }
+
+    private String doApplySalesLock(Long operatorId, String deviceId, boolean locked,
+                                    String reason, boolean notifyEdge,
+                                    String reasonCode, java.time.Instant expectedRecoveryAt) {
+        PersistResult persisted = self.persistSalesLockState(operatorId, deviceId, locked, reason, notifyEdge,
+                reasonCode, expectedRecoveryAt);
         String commandId = persisted.localCommandId();
         // 将邑柜不接 MQTT，协议也没有「物理锁机」指令（门锁由开门指令控制）——
         // 营业停售在平台侧已生效（sales_locked），发一条注定 15s 超时的 LOCK 只会污染指令台账。
@@ -199,6 +234,13 @@ public class DeviceSalesLockService {
     @Transactional
     public PersistResult persistSalesLockState(Long operatorId, String deviceId, boolean locked,
                                                String reason, boolean notifyEdge) {
+        return persistSalesLockState(operatorId, deviceId, locked, reason, notifyEdge, null, null);
+    }
+
+    @Transactional
+    public PersistResult persistSalesLockState(Long operatorId, String deviceId, boolean locked,
+                                               String reason, boolean notifyEdge,
+                                               String reasonCode, java.time.Instant expectedRecoveryAt) {
         DeviceInfo device = deviceRepository.findByIdForUpdate(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在"));
         boolean wasLocked = device.salesLockedEnabled();
@@ -208,13 +250,24 @@ public class DeviceSalesLockService {
             device.setSalesUnlockedAt(null);
             device.setSalesLockReason(
                     reason == null || reason.isBlank() ? "营业锁机" : reason.trim());
+            device.setSalesLockReasonCode(reasonCode);
+            device.setSalesLockExpectedRecoveryAt(
+                    "MAINTENANCE".equals(reasonCode) ? expectedRecoveryAt : null);
             deviceRepository.clearSalesUnlockedAt(device.getDeviceId());
+            if (reasonCode == null) {
+                deviceRepository.clearSalesLockMeta(device.getDeviceId());
+            } else if (device.getSalesLockExpectedRecoveryAt() == null) {
+                deviceRepository.clearSalesLockExpectedRecoveryAt(device.getDeviceId());
+            }
         } else {
             device.setSaleForbidden(false);
             device.setSalesLockReason(null);
+            device.setSalesLockReasonCode(null);
+            device.setSalesLockExpectedRecoveryAt(null);
             device.setSalesUnlockedAt(java.time.Instant.now());
             // updateById 跳过 null 字段：不显式清库，解锁后仍会残留旧停售原因
             deviceRepository.clearSalesLockReason(device.getDeviceId());
+            deviceRepository.clearSalesLockMeta(device.getDeviceId());
         }
         deviceRepository.save(device);
         String action = locked ? "DEVICE_LOCK" : "DEVICE_UNLOCK";

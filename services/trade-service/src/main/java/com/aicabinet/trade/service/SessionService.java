@@ -70,6 +70,13 @@ public class SessionService {
     private final DisplaySnapshotHelper displaySnapshotHelper;
     private final ApiRateLimitService apiRateLimitService;
     private final PayScoreOrderMapper payScoreOrderMapper;
+    /** 第五轮路A 全局停售闸（dev 测试入口同族对齐，防绕过）；setter 注入免改构造器。 */
+    private GlobalSalesStopService globalSalesStopService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setGlobalSalesStopService(GlobalSalesStopService globalSalesStopService) {
+        this.globalSalesStopService = globalSalesStopService;
+    }
 
     public SessionService(ShoppingSessionMapper repository,
                           DeviceServiceClient deviceClient,
@@ -117,22 +124,61 @@ public class SessionService {
         this.payScoreOrderMapper = payScoreOrderMapper;
     }
 
-    /** 无外层长事务：落库短事务与 MQTT 开门分离。 */
+    /**
+     * 无外层长事务：落库短事务与 MQTT 开门分离。
+     *
+     * <p>开门并发锁固定顺序（防死锁，全仓开门入口一致）：<b>用户锁 → 设备开门锁</b>，
+     * 设备锁 {@code session:open:{deviceId}} 是叶锁——补货（任务锁 → 设备锁）、盘点、
+     * 运维远程开门都只在它内侧做占柜校验+落库+下发，不再反向抢用户/任务锁。
+     * 用户锁把「同用户双柜并发」串行化：守卫的先查后插（SessionOpenService）只在
+     * 用户锁内才无竞态，且锁持有跨越落库事务提交（本方法无外层事务），第二笔进来时
+     * 第一笔会话必已可见（OPENING），守卫必然命中。无用户锁时两柜设备锁互不相干，
+     * 两笔都查不到对方未提交的会话 ⇒ 双开。</p>
+     *
+     * <p>幂等回放快路径保持无锁（既有会话原样返回，不抢任何开门锁）；快路径未命中后
+     * 在双锁内<b>二次查幂等键</b>——同键并发双发时后到者在锁内看到先到者的会话走回放，
+     * 不再撞唯一键或重复下发开门指令。</p>
+     */
     public SessionDto createSession(Long userId, CreateSessionRequest request) {
         String idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey());
         if (idempotencyKey != null) {
-            return repository.findByIdempotencyKey(idempotencyKey)
-                    .map(existing -> {
-                        // R2-D7：回放命中就走不到 createSessionAndRequestOpen 里的那两道限流闸，
-                        // 原先等于给「刷回放」开了不限量的口子。这里补一道独立计数的闸
-                        // （不消耗新建会话配额，避免把正常超时重试判成刷量）。
-                        apiRateLimitService.assertSessionReplayAllowed(userId);
-                        return validateIdempotentReplay(userId, request.deviceId(), existing);
-                    })
-                    .orElseGet(() -> runWithDeviceOpenLock(request.deviceId(),
-                            () -> createSessionAndRequestOpen(userId, request)));
+            var existing = repository.findByIdempotencyKey(idempotencyKey);
+            if (existing.isPresent()) {
+                // R2-D7：回放命中就走不到 createSessionAndRequestOpen 里的那两道限流闸，
+                // 原先等于给「刷回放」开了不限量的口子。这里补一道独立计数的闸
+                // （不消耗新建会话配额，避免把正常超时重试判成刷量）。
+                apiRateLimitService.assertSessionReplayAllowed(userId);
+                return validateIdempotentReplay(userId, request.deviceId(), existing.get());
+            }
         }
-        return runWithDeviceOpenLock(request.deviceId(), () -> createSessionAndRequestOpen(userId, request));
+        return runWithUserOpenLock(userId, () -> runWithDeviceOpenLock(request.deviceId(), () -> {
+            if (idempotencyKey != null) {
+                var raced = repository.findByIdempotencyKey(idempotencyKey);
+                if (raced.isPresent()) {
+                    apiRateLimitService.assertSessionReplayAllowed(userId);
+                    return validateIdempotentReplay(userId, request.deviceId(), raced.get());
+                }
+            }
+            try {
+                return createSessionAndRequestOpen(userId, request);
+            } catch (ResponseStatusException | org.springframework.dao.DuplicateKeyException e) {
+                // 幂等重放兜底（2026-12-24 落码自审）：同键会话在锁内二次查之后才落库时，
+                // 下层会抛 409 回放信号 / inflight 412 / 唯一键冲突——此时先按幂等键复查，
+                // 命中已有会话就原样返回（不重复下发开门指令），不把 412/500 透给客户端。
+                // 非回放的 412（如另一笔不同键的进行中会话）查不到同键会话，原样抛出。
+                boolean replaySignal = e instanceof org.springframework.dao.DuplicateKeyException
+                        || ((ResponseStatusException) e).getStatusCode() == HttpStatus.CONFLICT
+                        || ((ResponseStatusException) e).getStatusCode() == HttpStatus.PRECONDITION_FAILED;
+                if (replaySignal && idempotencyKey != null) {
+                    var existing = repository.findByIdempotencyKey(idempotencyKey);
+                    if (existing.isPresent()) {
+                        apiRateLimitService.assertSessionReplayAllowed(userId);
+                        return validateIdempotentReplay(userId, request.deviceId(), existing.get());
+                    }
+                }
+                throw e;
+            }
+        }));
     }
 
     private SessionDto createSessionAndRequestOpen(Long userId, CreateSessionRequest request) {
@@ -156,12 +202,18 @@ public class SessionService {
     /**
      * 开发本地识别测试：创建会话并直接进入 SHOPPING，不下发 MQTT 开门指令。
      */
-    @Transactional
+    /** 批次B：先抢锁再开事务，避免事务内等分布式锁占连接池（同 retryForOperations 范式）。
+     * 锁序与正式开门一致：用户锁 → 设备开门锁。 */
     public SessionDto createSessionForDevTest(Long userId, CreateSessionRequest request) {
-        return runWithDeviceOpenLock(request.deviceId(), () -> doCreateSessionForDevTest(userId, request));
+        return runWithUserOpenLock(userId, () -> runWithDeviceOpenLock(request.deviceId(),
+                () -> self.doCreateSessionForDevTest(userId, request)));
     }
 
-    private SessionDto doCreateSessionForDevTest(Long userId, CreateSessionRequest request) {
+    @Transactional
+    public SessionDto doCreateSessionForDevTest(Long userId, CreateSessionRequest request) {
+        if (globalSalesStopService != null) {
+            globalSalesStopService.assertSalesAllowed();
+        }
         String entryChannel = resolveEntryChannel(request.entryChannel());
         userValidationService.validateCanOpenDoor(userId, request.deviceId(), entryChannel);
         deviceValidationService.requireDevice(request.deviceId());
@@ -283,12 +335,13 @@ public class SessionService {
         return sessionRestockService.failRestockSnapshot(sessionId);
     }
 
-    @Transactional
+    /** 批次B：先抢会话锁再开事务（原 @Transactional 外层包等锁，高并发占满连接池）。 */
     public SessionDto attachGravityDeltas(GravityDeltaRequest request) {
-        return runWithSessionLifeLock(request.sessionId(), () -> doAttachGravityDeltas(request));
+        return runWithSessionLifeLock(request.sessionId(), () -> self.doAttachGravityDeltas(request));
     }
 
-    private SessionDto doAttachGravityDeltas(GravityDeltaRequest request) {
+    @Transactional
+    public SessionDto doAttachGravityDeltas(GravityDeltaRequest request) {
         ShoppingSession session = repository.findByIdForUpdate(request.sessionId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
         if (!session.getDeviceId().equals(request.deviceId())) {
@@ -353,12 +406,13 @@ public class SessionService {
                 .orElse(null);
     }
 
-    @Transactional
+    /** 批次B：先抢会话锁再开事务（原 @Transactional 外层包等锁）。 */
     public SessionDto cancelSession(Long userId, String sessionId) {
-        return runWithSessionLifeLock(sessionId, () -> doCancelSession(userId, sessionId));
+        return runWithSessionLifeLock(sessionId, () -> self.doCancelSession(userId, sessionId));
     }
 
-    private SessionDto doCancelSession(Long userId, String sessionId) {
+    @Transactional
+    public SessionDto doCancelSession(Long userId, String sessionId) {
         ShoppingSession session = repository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
         requireSessionOwner(userId, session);
@@ -432,12 +486,13 @@ public class SessionService {
     }
 
     /** 运营兜底：终止异常活跃会话，使设备重新可用。调用方必须完成权限、二次确认和审计。 */
-    @Transactional
+    /** 批次B：先抢会话锁再开事务（原 @Transactional 外层包等锁）。 */
     public SessionDto forceCancelForOperations(String sessionId, String reason) {
-        return runWithSessionLifeLock(sessionId, () -> doForceCancelForOperations(sessionId, reason));
+        return runWithSessionLifeLock(sessionId, () -> self.doForceCancelForOperations(sessionId, reason));
     }
 
-    private SessionDto doForceCancelForOperations(String sessionId, String reason) {
+    @Transactional
+    public SessionDto doForceCancelForOperations(String sessionId, String reason) {
         ShoppingSession session = repository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
         if (!ACTIVE_STATES.contains(session.getState())) return toDto(session);
@@ -557,6 +612,11 @@ public class SessionService {
         if (SESSION_ENDED_FOR_REPLAY.contains(session.getState())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该开门请求对应的会话已结束，请重新发起开门");
         }
+        if (session.getState() == SessionState.CREATED) {
+            // 三段式开门①已提交、渠道建单/冻结未收尾：回放不能把未开门会话当成功返回
+            // （调用方不会再下发开门指令），让客户端稍后同键重试拿到 OPENING 会话。
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "开门正在处理中，请稍后重试");
+        }
         return toDto(session);
     }
 
@@ -629,10 +689,28 @@ public class SessionService {
         return "session:open:" + deviceId;
     }
 
-    private <T> T runWithDeviceOpenLock(String deviceId, java.util.function.Supplier<T> action) {
-        if (!distributedLockService.tryLock(sessionOpenLockKey(deviceId), 60, 5)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备开门处理中，请稍后重试");
+    /** 同用户开门用户级锁键。与设备锁键分开命名空间，避免 deviceId 形如 user:* 时撞键。 */
+    static String userOpenLockKey(Long userId) {
+        return "session:user-open:" + userId;
+    }
+
+    /**
+     * 用户级开门锁（外层）：同用户任意柜机的开门串行化，消除守卫先查后插竞态。
+     * 抢不到（等待 5s 后仍被同用户另一笔开门占用）明确 409，不静默放行。
+     * userId 为空时不加锁，交由内层校验按原口径拒绝（鉴权层本应保证非空）。
+     */
+    private <T> T runWithUserOpenLock(Long userId, java.util.function.Supplier<T> action) {
+        if (userId == null) {
+            return action.get();
         }
+        String lockKey = userOpenLockKey(userId);
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "您有一笔开门正在处理中，请稍后重试");
+        }
+        // 落库事务内含渠道建单/冻结，持锁可能超 60s 租约：心跳续租防锁过期被第二笔双柜开门接管
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                lifeLockHeartbeat.start(lockKey, Thread.currentThread().getId());
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -640,7 +718,27 @@ public class SessionService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            distributedLockService.unlock(sessionOpenLockKey(deviceId));
+            lifeLockHeartbeat.stop(heartbeat);
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    private <T> T runWithDeviceOpenLock(String deviceId, java.util.function.Supplier<T> action) {
+        String lockKey = sessionOpenLockKey(deviceId);
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备开门处理中，请稍后重试");
+        }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                lifeLockHeartbeat.start(lockKey, Thread.currentThread().getId());
+        try {
+            return action.get();
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+        } finally {
+            lifeLockHeartbeat.stop(heartbeat);
+            distributedLockService.unlock(lockKey);
         }
     }
 

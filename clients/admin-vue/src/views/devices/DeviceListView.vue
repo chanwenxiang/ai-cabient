@@ -32,6 +32,15 @@
           >
           <el-button
             v-hasPermi="['ops:device:edit']"
+            type="warning"
+            plain
+            :disabled="!crud.hasSelection"
+            :loading="batchCmdLoading === 'MAINTENANCE'"
+            @click="batchMaintenanceLock"
+            >维修锁机</el-button
+          >
+          <el-button
+            v-hasPermi="['ops:device:edit']"
             plain
             :disabled="!crud.hasSelection"
             :loading="batchCmdLoading === 'DEPLOY'"
@@ -433,6 +442,19 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item required>
+          <template #label>
+            <span
+              >预授权档位<HelpTip
+                content="必选：饮料零食柜选标准档（冻结¥20）；含酒水/高价品选高价档（冻结下限¥100）。创建后可在资产与投放修改。"
+                aria-label="预授权档位用途"
+            /></span>
+          </template>
+          <el-select v-model="createForm.preauthTier" style="width: 100%">
+            <el-option label="标准档（饮料零食，冻结 ¥20）" value="STANDARD" />
+            <el-option label="高价档（含酒水/高价品，冻结下限 ¥100）" value="HIGH" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="商户">
           <el-select
             v-model="createForm.merchantId"
@@ -605,6 +627,7 @@ const createForm = reactive({
   deviceName: '',
   deviceType: '',
   sceneType: '',
+  preauthTier: 'STANDARD',
   merchantId: '',
   homeWarehouseId: '',
   /** 点位坐标：填了商户即视为部署，此时经纬度必填（后端 createDevice 亦 fail-closed） */
@@ -928,6 +951,58 @@ async function batchRetire() {
   }
 }
 
+/** 维修锁机：reasonCode=MAINTENANCE + 预计恢复时间，消费者侧展示维修文案。 */
+async function batchMaintenanceLock() {
+  if (!auth.hasPerm('ops:device:edit')) {
+    ElMessage.warning('无设备编辑权限');
+    return;
+  }
+  const targets = crud.items.filter((d) =>
+    crud.selectedKeys.map(String).includes(d.deviceId ?? '')
+  );
+  if (!targets.length) {
+    ElMessage.warning('请先勾选设备');
+    return;
+  }
+  let hours = 24;
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `将对 ${targets.length} 台设备维修锁机，请输入预计恢复小时数`,
+      '维修锁机',
+      { type: 'warning', confirmButtonText: '确认锁机', inputValue: '24', inputPattern: /^[1-9]\d*$/, inputErrorMessage: '请输入正整数小时' }
+    );
+    hours = Number(value);
+  } catch {
+    return;
+  }
+  const expectedRecoveryAt = new Date(Date.now() + hours * 3600_000).toISOString();
+  batchCmdLoading.value = 'MAINTENANCE';
+  let ok = 0;
+  let fail = 0;
+  try {
+    for (const row of targets) {
+      try {
+        await api.request(AdminEndpoints.deviceCommands(row.deviceId ?? ''), 'POST', {
+          command: 'LOCK',
+          reason: '维修停机',
+          reasonCode: 'MAINTENANCE',
+          expectedRecoveryAt
+        });
+        const idx = crud.items.findIndex((d) => d.deviceId === row.deviceId);
+        if (idx >= 0) crud.items[idx] = { ...crud.items[idx], salesLocked: true };
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    if (fail === 0) ElMessage.success(`已维修锁机 ${ok} 台，预计 ${hours} 小时后恢复`);
+    else ElMessage.warning(`维修锁机完成：成功 ${ok}，失败 ${fail}`);
+    crud.clearSelection();
+  } finally {
+    batchCmdLoading.value = '';
+  }
+}
+
 async function batchCommand(command: 'LOCK' | 'UNLOCK') {
   if (!auth.hasPerm('ops:device:edit')) {
     ElMessage.warning('无设备编辑权限');
@@ -959,7 +1034,7 @@ async function batchCommand(command: 'LOCK' | 'UNLOCK') {
         const result = await api.request<{ salesLocked?: boolean }>(
           AdminEndpoints.deviceCommands(row.deviceId ?? ''),
           'POST',
-          { command, reason: `batch-${command.toLowerCase()}` }
+          { command, reason: `batch-${command.toLowerCase()}`, reasonCode: command === 'LOCK' ? 'MANUAL' : undefined }
         );
         const idx = crud.items.findIndex((d) => d.deviceId === row.deviceId);
         if (idx >= 0) {
@@ -1155,6 +1230,7 @@ function openCreate() {
   createForm.deviceName = '';
   createForm.deviceType = '';
   createForm.sceneType = '';
+  createForm.preauthTier = 'STANDARD';
   createForm.merchantId = '';
   createForm.homeWarehouseId = '';
   createForm.latitude = undefined;
@@ -1210,6 +1286,7 @@ async function saveCreate() {
       deviceName: createForm.deviceName.trim() || undefined,
       deviceType: createForm.deviceType || undefined,
       sceneType: createForm.sceneType,
+      preauthTier: createForm.preauthTier,
       merchantId: createForm.merchantId || undefined,
       latitude: createForm.latitude,
       longitude: createForm.longitude,

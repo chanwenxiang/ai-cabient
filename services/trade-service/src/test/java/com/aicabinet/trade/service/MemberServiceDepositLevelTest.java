@@ -272,6 +272,99 @@ class MemberServiceDepositLevelTest {
         assertEquals(0, new BigDecimal("5000").compareTo(captor.getValue().getMinSpent()));
     }
 
+    // ── V607 储值等级防刷：退款冻结 / 复核降档 / 达标解冻 ─────────────────────
+
+    @Test
+    void freezeAfterBalanceRefund_dropsBenefitToQualifiedTierUntilNextMonthReview() {
+        long userId = 9101L;
+        Member member = memberOf(userId, MemberService.LEVEL_PLATINUM, "0");
+        stubLockAndMember(userId, member);
+        stubRules(defaultRules());
+        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        memberService.freezeBenefitsAfterBalanceRefund(userId);
+
+        assertEquals(MemberService.LEVEL_PLATINUM, member.getMemberLevel(), "展示等级冻结期保留");
+        assertEquals(MemberService.LEVEL_NORMAL, member.getBenefitLevel(), "权益立即按实际达标档");
+        org.junit.jupiter.api.Assertions.assertNotNull(member.getBenefitFrozenUntil());
+        java.time.ZonedDateTime reviewAt = member.getBenefitFrozenUntil()
+                .atZone(java.time.ZoneId.of("Asia/Shanghai"));
+        assertEquals(1, reviewAt.getDayOfMonth(), "复核时点为下月 1 日");
+        assertEquals(0, reviewAt.getHour());
+        assertEquals(MemberService.LEVEL_NORMAL, memberService.effectiveBenefitLevel(member));
+    }
+
+    @Test
+    void freezeAfterBalanceRefund_stillQualifiedBySpending_clearsOldFreeze() {
+        long userId = 9102L;
+        Member member = memberOf(userId, MemberService.LEVEL_GOLD, "6000");
+        member.setBenefitLevel(MemberService.LEVEL_NORMAL);
+        member.setBenefitFrozenUntil(java.time.Instant.now().plusSeconds(86400));
+        stubLockAndMember(userId, member);
+        stubRules(defaultRules());
+        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        memberService.freezeBenefitsAfterBalanceRefund(userId);
+
+        org.junit.jupiter.api.Assertions.assertNull(member.getBenefitLevel());
+        org.junit.jupiter.api.Assertions.assertNull(member.getBenefitFrozenUntil());
+        assertEquals(MemberService.LEVEL_GOLD, member.getMemberLevel());
+    }
+
+    @Test
+    void reviewBenefitFreeze_afterDueAndStillUnqualified_downgradesDisplayLevel() {
+        long userId = 9103L;
+        Member member = memberOf(userId, MemberService.LEVEL_PLATINUM, "0");
+        member.setBenefitLevel(MemberService.LEVEL_NORMAL);
+        member.setBenefitFrozenUntil(java.time.Instant.now().minusSeconds(3600));
+        stubLockAndMember(userId, member);
+        stubRules(defaultRules());
+        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        memberService.reviewBenefitFreeze(userId);
+
+        assertEquals(MemberService.LEVEL_NORMAL, member.getMemberLevel(), "复核未达标正式降档");
+        org.junit.jupiter.api.Assertions.assertNull(member.getBenefitLevel());
+        org.junit.jupiter.api.Assertions.assertNull(member.getBenefitFrozenUntil());
+    }
+
+    @Test
+    void reviewBenefitFreeze_beforeDue_keepsFreezeAndDoesNotSave() {
+        long userId = 9104L;
+        Member member = memberOf(userId, MemberService.LEVEL_PLATINUM, "0");
+        member.setBenefitLevel(MemberService.LEVEL_NORMAL);
+        member.setBenefitFrozenUntil(java.time.Instant.now().plusSeconds(86400));
+        stubLockAndMember(userId, member);
+
+        memberService.reviewBenefitFreeze(userId);
+
+        assertEquals(MemberService.LEVEL_PLATINUM, member.getMemberLevel());
+        assertEquals(MemberService.LEVEL_NORMAL, member.getBenefitLevel());
+        verify(memberRepository, never()).save(any(Member.class));
+    }
+
+    @Test
+    void effectiveBenefitLevel_freezeExpiredButReviewPending_doesNotRestoreHighTier() {
+        long userId = 9105L;
+        Member member = memberOf(userId, MemberService.LEVEL_PLATINUM, "0");
+        member.setBenefitLevel(MemberService.LEVEL_NORMAL);
+        member.setBenefitFrozenUntil(java.time.Instant.now().minusSeconds(3600));
+        stubRules(defaultRules());
+        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
+
+        assertEquals(MemberService.LEVEL_NORMAL, memberService.effectiveBenefitLevel(member),
+                "冻结期满但复核未落库时不得先恢复铂金权益");
+    }
+
+    @Test
+    void nextBenefitReviewAt_isFirstOfNextMonthShanghai() {
+        assertEquals(java.time.Instant.parse("2026-12-31T16:00:00Z"),
+                MemberService.nextBenefitReviewAt(java.time.Instant.parse("2026-12-24T02:00:00Z")));
+    }
+
     // ── 夹具 ───────────────────────────────────────────────────────────────────
 
     /** 迁移 V283 落地后的规则表。 */

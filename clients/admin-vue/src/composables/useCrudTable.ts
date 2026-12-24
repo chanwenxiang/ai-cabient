@@ -46,7 +46,17 @@ export interface CrudTableOptions<T> {
   autoLoad?: boolean;
   /** 加载失败提示文案 */
   errorMessage?: string;
+  /**
+   * B11 跨页保留勾选（默认关 = 既有单页行为，翻页/刷新清选）。
+   * 开启后：翻页/改页大小/手动刷新保留已选（含别页行快照），
+   * 只有 search()（筛选变更）与 clearSelection() 清空；
+   * 工具行出现「全选筛选结果」（selectAllFiltered，上限 SELECT_ALL_MAX）。
+   */
+  reserveSelection?: boolean;
 }
+
+/** 按筛选全选的硬上限：防一次拉几万行卡死页面；超过时提示缩小筛选 */
+export const SELECT_ALL_MAX = 1000;
 
 export interface CrudTableController<T> {
   rowKey: (row: T) => string | number;
@@ -61,6 +71,13 @@ export interface CrudTableController<T> {
   /** 最近一次**非静默**加载是否失败：组件层据此区分「真没数据」与「拉取失败」，不再拿空态骗运营 */
   loadFailed: boolean;
   selectedKeys: Array<string | number>;
+  /** 跨页已选行快照（reserveSelection 时含别页行；单页模式为当前勾选行） */
+  selectedRows: T[];
+  /** 是否跨页保留勾选（CrudTable 据此开 reserve-selection 与全选按钮） */
+  reserveSelection: boolean;
+  /** 按当前筛选全选（逐页拉取，上限 SELECT_ALL_MAX）；返回实际选中条数 */
+  selectAllFiltered: () => Promise<number>;
+  selectingAll: boolean;
   hasSelection: boolean;
   exportButtonLabel: string;
   /** 排序字段（未配置排序时为空） */
@@ -106,8 +123,20 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
   const sortDir = ref<SortDirection>(options.sort?.defaultDir ?? 'asc');
   const total = ref(0);
 
-  const { selectedKeys, onSelectionChange, pickSelected, exportButtonLabel, clearSelection } =
-    useTableSelection<T>(options.rowKey);
+  const reserveSelection = !!options.reserveSelection;
+  const selectingAll = ref(false);
+  const {
+    selectedKeys,
+    selectedRows,
+    onSelectionChange,
+    selectRows,
+    pickSelected,
+    exportButtonLabel,
+    clearSelection
+  } = useTableSelection<T>(options.rowKey, {
+    reserve: reserveSelection,
+    getPageRows: () => displayItems.value
+  });
   const hasSelection = computed(() => selectedKeys.value.length > 0);
 
   const displayItems = computed(() => {
@@ -150,7 +179,12 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     if (!silent) {
       nonSilentInflight += 1;
       loading.value = true;
-      clearSelection();
+      if (reserveSelection) {
+        // B11：翻页/刷新保留勾选；留快照供 CrudTable 在 EP 清选后复原当前页勾选态
+        selectionRestore = [...selectedKeys.value];
+      } else {
+        clearSelection();
+      }
     }
     try {
       const data = await options.fetchPage({
@@ -221,6 +255,46 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     return keys;
   }
 
+  /**
+   * B11 按筛选全选：用同一 fetchPage（即同一筛选）逐页拉到 total 或上限。
+   * 不改当前页码/数据；拉取失败不清空既有勾选。
+   */
+  async function selectAllFiltered(): Promise<number> {
+    if (!reserveSelection || selectingAll.value) return selectedKeys.value.length;
+    if (total.value > SELECT_ALL_MAX) {
+      ElMessage.warning(
+        `筛选结果共 ${total.value} 条，超过全选上限 ${SELECT_ALL_MAX} 条，请缩小筛选后再全选`
+      );
+      return selectedKeys.value.length;
+    }
+    selectingAll.value = true;
+    try {
+      const pageSize = ADMIN_LIST_PAGE_SIZES[ADMIN_LIST_PAGE_SIZES.length - 1];
+      const rows: T[] = [];
+      for (let pageNo = 0; rows.length < total.value; pageNo += 1) {
+        const data = await options.fetchPage({
+          page: pageNo,
+          size: pageSize,
+          sortProp: options.sort?.prop,
+          sortDir: sortDir.value
+        });
+        const norm = normalizeListPage<T>(data);
+        if (!norm.items.length) break;
+        rows.push(...norm.items);
+        if (norm.items.length < pageSize) break;
+      }
+      selectRows(rows.slice(0, SELECT_ALL_MAX));
+      // 当前页勾选态由 CrudTable watch selectedKeys 复原（EP reserve-selection 只认行实例）
+      selectionRestore = [...selectedKeys.value];
+      return selectedKeys.value.length;
+    } catch (e) {
+      ElMessage.error(e instanceof Error ? e.message : '全选失败，请重试');
+      return selectedKeys.value.length;
+    } finally {
+      selectingAll.value = false;
+    }
+  }
+
   if (options.autoLoad !== false) {
     onMounted(() => {
       void load();
@@ -239,6 +313,10 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     hydrated,
     loadFailed,
     selectedKeys,
+    selectedRows,
+    reserveSelection,
+    selectAllFiltered,
+    selectingAll,
     hasSelection,
     exportButtonLabel,
     sortProp: options.sort?.prop ?? '',
@@ -249,7 +327,11 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     refresh: () => load(),
     silentRefresh,
     takeSelectionRestore,
-    search: () => load({ resetPage: true }),
+    // 筛选变更 = 勾选语境失效，跨页模式也必须清（防拿旧筛选的已选做批量）
+    search: () => {
+      clearSelection();
+      return load({ resetPage: true });
+    },
     onSizeChange,
     onSortChange,
     onSelectionChange,

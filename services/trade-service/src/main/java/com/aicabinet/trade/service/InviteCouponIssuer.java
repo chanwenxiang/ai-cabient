@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 邀请专用发券出口（营销 2）。
  *
- * <p>两条调用路径（绑定发新人券、首单发邀请人券）都从这里走，只做三件事：按
+ * <p>两条调用路径（首单后发新人券、首单发邀请人券）都从这里走，只做三件事：按
  * {@code system_code} 找在架券模板 → 发券 → 返回券 id。找不到模板就返回 {@code null}
  * （功能降级，不报错）。
  *
@@ -24,7 +24,7 @@ public class InviteCouponIssuer {
 
     private static final Logger log = LoggerFactory.getLogger(InviteCouponIssuer.class);
 
-    /** 新人首单券（被邀请人绑定时发）。 */
+    /** 新人券（2026-12-24 起被邀请人首单支付后发，原绑定即发已停）。 */
     public static final String CODE_NEWCOMER = "INVITE_NEWCOMER";
     /** 邀请人奖励券（被邀请人首单支付后发）。 */
     public static final String CODE_INVITER = "INVITE_INVITER";

@@ -82,6 +82,21 @@ class SingleInstanceGuardTest {
         verify(ops, never()).setIfPresent(anyString(), anyString(), any(Duration.class));
     }
 
+    /** 批次B：曾持有锁后续租被拒 ⇒ 触发停服动作（防双实例并存继续服务）。 */
+    @Test
+    void renewRefusedAfterAcquire_triggersShutdown() {
+        when(redis.opsForValue()).thenReturn(ops);
+        when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(redis.execute(any(), any(java.util.List.class), anyString(), anyString()))
+                .thenReturn(0L);
+        java.util.concurrent.atomic.AtomicBoolean shutdown =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        SingleInstanceGuard g = new SingleInstanceGuard(redis, true, () -> shutdown.set(true));
+        assertTrue(g.acquire());
+        g.renew();
+        assertTrue(shutdown.get(), "丢锁必须停服");
+    }
+
     @Test
     void releaseUsesOwnerComparedDelete() {
         guard(true).release();

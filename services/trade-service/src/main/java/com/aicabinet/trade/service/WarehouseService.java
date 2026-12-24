@@ -598,23 +598,90 @@ public class WarehouseService {
         // 触发型建议里有、全集里没有的 SKU（无台账/无货道的 ROP 腿）：补进来，别漏
         triggered.values().forEach(s -> agg.computeIfAbsent(
                 s.skuId(), k -> new int[] {s.currentQty(), s.capacity(), Math.max(0, s.suggestQty())}));
+        // 第六轮路C：建议量结合动销——有日均销量时按目标覆盖天数算目标库存并被容量缺口钳制
+        // （慢销不再一律补满、快销不顶穿容量）；无动销回落原容量缺口。紧急度同源回填并排序。
+        Map<String, SalesVelocityService.SkuVelocity> velocityBySku =
+                salesVelocityService.velocityBySku(dev);
         List<ReplenishmentSuggestDto> out = new ArrayList<>();
         agg.forEach((skuId, a) -> {
             ReplenishmentSuggestDto hit = triggered.get(skuId);
             int inTransit = inTransitBySku.getOrDefault(skuId, 0);
-            int suggest = Math.max(0, a[2] - inTransit);
+            int capacitySuggest = Math.max(0, a[2] - inTransit);
             if (a[1] <= 0 && hit != null) {
-                suggest = Math.max(suggest, hit.suggestQty());
+                capacitySuggest = Math.max(capacitySuggest, hit.suggestQty());
             }
+            SalesVelocityService.SkuVelocity velocity = velocityBySku.get(skuId);
+            double avgDaily = velocity == null ? 0 : velocity.avgDailySales();
+            int suggest = com.aicabinet.trade.service.support.ReplenishmentUrgency
+                    .suggestQtyByCoverage(a[0], inTransit, avgDaily,
+                            com.aicabinet.trade.service.support.ReplenishmentUrgency.TARGET_COVER_DAYS,
+                            capacitySuggest);
+            int lowThreshold = hit == null ? 0 : hit.lowThreshold();
+            var urgency = com.aicabinet.trade.service.support.ReplenishmentUrgency
+                    .assessLine(a[0], lowThreshold, avgDaily, null, null, null, null);
             out.add(new ReplenishmentSuggestDto(
-                    dev, skuId, a[0], a[1], hit == null ? 0 : hit.lowThreshold(), suggest, inTransit,
-                    hit == null ? 0 : hit.soldQty7d(),
-                    hit == null ? 0 : hit.soldQty14d(),
-                    hit == null ? 0 : hit.ropPoint(),
-                    hit == null ? "PAR" : hit.suggestReason()));
+                    dev, skuId, a[0], a[1], lowThreshold, suggest, inTransit,
+                    hit == null ? (velocity == null ? 0 : velocity.soldQty7d()) : hit.soldQty7d(),
+                    hit == null ? (velocity == null ? 0 : velocity.soldQty14d()) : hit.soldQty14d(),
+                    hit == null ? (velocity == null ? 0 : velocity.ropPoint()) : hit.ropPoint(),
+                    hit == null ? "PAR" : hit.suggestReason(),
+                    null, urgency.coverageDays(), urgency.rank(), urgency.label()));
         });
-        // 与补货建议同一条「只收在架商品」判据（2026-10-30 拍板）：下架品不进货
-        return onlyOnShelf(out);
+        // 与补货建议同一条「只收在架商品」判据（2026-10-30 拍板）：下架品不进货；
+        // 拣货顺序=紧急度档 → 覆盖天数低 → 建议量大。
+        List<ReplenishmentSuggestDto> onShelf = new ArrayList<>(onlyOnShelf(out));
+        onShelf.sort(java.util.Comparator
+                .comparingInt((ReplenishmentSuggestDto s) -> s.urgencyRank() == null ? 4 : s.urgencyRank())
+                .thenComparing(s -> s.coverageDays() == null ? Double.MAX_VALUE : s.coverageDays())
+                .thenComparing(java.util.Comparator.comparingInt(ReplenishmentSuggestDto::suggestQty).reversed())
+                .thenComparing(ReplenishmentSuggestDto::skuId));
+        return onShelf;
+    }
+
+    /**
+     * 柜机所属分仓对指定 SKU 的 FEFO 可领量（第六轮路C 分配不足提示）：
+     * 未过期批次量 − DRAFT/PICKED 未取消出库预留，与出库分配/商户分仓预检同一口径。
+     * 未归仓/柜机不存在返回空表（调用方把可用量记为未知，不冒充 0 短缺）。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Integer> availableQtyBySkuForDevice(String deviceId, java.util.Collection<String> skuIds) {
+        if (deviceId == null || skuIds == null || skuIds.isEmpty()) {
+            return Map.of();
+        }
+        DeviceInfo device = deviceInfoRepository.findById(deviceId.trim()).orElse(null);
+        if (device == null || device.getHomeWarehouseId() == null
+                || device.getHomeWarehouseId().isBlank()) {
+            return Map.of();
+        }
+        String warehouseId = device.getHomeWarehouseId().trim();
+        Map<String, Integer> allocatedBySkuBatch = new HashMap<>();
+        for (Object[] row : outboundLineRepository.allocatedBySkuBatch(warehouseId)) {
+            String skuId = row[0] == null ? null : String.valueOf(row[0]);
+            String batchNo = row[1] == null ? null : String.valueOf(row[1]);
+            int qty = row[2] instanceof Number n ? n.intValue() : 0;
+            if (skuId != null) {
+                allocatedBySkuBatch.merge(skuId + '\u0000' + batchNo, qty, Integer::sum);
+            }
+        }
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        Map<String, Integer> available = new HashMap<>();
+        for (String skuId : skuIds) {
+            available.put(skuId, 0);
+        }
+        List<WarehouseInventory> lots = inventoryRepository.selectList(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<WarehouseInventory>lambdaQuery()
+                        .eq(WarehouseInventory::getWarehouseId, warehouseId)
+                        .in(WarehouseInventory::getSkuId, skuIds)
+                        .gt(WarehouseInventory::getQuantity, 0));
+        for (WarehouseInventory lot : lots) {
+            if (lot.getExpiryDate() != null && lot.getExpiryDate().isBefore(today)) {
+                continue;
+            }
+            int allocated = allocatedBySkuBatch.getOrDefault(
+                    lot.getSkuId() + '\u0000' + lot.getBatchNo(), 0);
+            available.merge(lot.getSkuId(), Math.max(0, lot.getQuantity() - allocated), Integer::sum);
+        }
+        return available;
     }
 
     private List<ReplenishmentSuggestDto> doSuggestForDevice(String deviceId, boolean fillToPar) {

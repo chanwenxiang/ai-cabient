@@ -188,6 +188,11 @@ import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh'
 import type { OpenApiOrderReadModelMerchant } from '@aicabinet/shared-types';
 import { cleanLineSummary } from '@aicabinet/shared-uni/product-image';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import {
+  clearFilterMemory,
+  readFilterMemory,
+  writeFilterMemory
+} from '@/utils/filter-memory';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canList = computed(() => hasPerm(me.value, 'merchant:orders:list'));
@@ -229,11 +234,30 @@ const listTruncated = computed(
   () => listTotal.value > 0 && list.value.length > 0 && listTotal.value > list.value.length
 );
 
-const keyword = ref('');
-const status = ref('');
-const timeRange = ref('all');
-const filterDeviceId = ref('');
-const showZeroOrders = ref(false);
+/** 第四轮 B15：筛选记忆，退出再进不重置；深链参数（onLoad）在其后覆盖 */
+const ORDERS_FILTER_KEY = 'merchant-orders-filter-v1';
+const rememberedOrdersFilter = readFilterMemory<{
+  keyword: string;
+  status: string;
+  timeRange: string;
+  deviceId: string;
+  showZero: string;
+}>(ORDERS_FILTER_KEY);
+const keyword = ref(rememberedOrdersFilter.keyword || '');
+const status = ref(rememberedOrdersFilter.status || '');
+const timeRange = ref(rememberedOrdersFilter.timeRange || 'all');
+const filterDeviceId = ref(rememberedOrdersFilter.deviceId || '');
+const showZeroOrders = ref(rememberedOrdersFilter.showZero === '1');
+
+function persistOrdersFilter() {
+  writeFilterMemory(ORDERS_FILTER_KEY, {
+    keyword: keyword.value.trim(),
+    status: status.value,
+    timeRange: timeRange.value,
+    deviceId: filterDeviceId.value,
+    showZero: showZeroOrders.value ? '1' : '0'
+  });
+}
 const filtersActive = computed(
   () =>
     !!status.value ||
@@ -258,6 +282,9 @@ const timeOptions = [
   { value: '7d', label: '近7天' },
   { value: '30d', label: '近30天' }
 ];
+// 记忆里的状态/时间若已不在选项内（版本变更/脏数据），回落默认而非带着非法筛选查空
+if (!statusOptions.some((s) => s.value === status.value)) status.value = '';
+if (!timeOptions.some((t) => t.value === timeRange.value)) timeRange.value = 'all';
 const deviceIndex = computed(() => {
   const i = deviceOptions.value.findIndex((d) => d.value === filterDeviceId.value);
   return Math.max(0, i);
@@ -324,27 +351,32 @@ async function loadDevices() {
 }
 
 function applySearch() {
+  persistOrdersFilter();
   load();
 }
 
 function setStatus(value: string) {
   status.value = value;
+  persistOrdersFilter();
   load();
 }
 
 function setTime(value: string) {
   timeRange.value = value;
+  persistOrdersFilter();
   load();
 }
 
 function toggleZeroOrders() {
   showZeroOrders.value = !showZeroOrders.value;
+  persistOrdersFilter();
   load();
 }
 
 function onDeviceChange(e: { detail: { value: number } }) {
   const opt = deviceOptions.value[e.detail.value];
   filterDeviceId.value = opt ? opt.value : '';
+  persistOrdersFilter();
   load();
 }
 
@@ -354,6 +386,7 @@ function resetFilters() {
   timeRange.value = 'all';
   filterDeviceId.value = '';
   showZeroOrders.value = false;
+  clearFilterMemory(ORDERS_FILTER_KEY);
   load();
 }
 

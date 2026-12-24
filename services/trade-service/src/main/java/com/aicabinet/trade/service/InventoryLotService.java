@@ -234,18 +234,20 @@ public class InventoryLotService {
         if (take <= 0) {
             return null;
         }
-        int rows = lotRepository.deductQuantityAtomic(lot.getLotId(), take);
+        // 销售扣减带 status 谓词：读后被过期扫描置 BLOCKED 的批次扣不动（0 行），不误售。
+        int rows = lotRepository.deductSellableQuantityAtomic(lot.getLotId(), take);
         if (rows == 0) {
-            // 并发竞争：本方读到的量已被别人扣走，按 DB 最新量收敛重试一次
+            // 并发竞争：本方读到的量已被别人扣走，或批次已被置 BLOCKED/DEPLETED。
+            // 按 DB 最新行复检可售性（含效期）后收敛重试一次，复检不过直接放弃本批次。
             DeviceSkuLot fresh = lotRepository.findById(lot.getLotId()).orElse(null);
-            if (fresh == null) {
+            if (fresh == null || !isSellable(fresh, minExpiry)) {
                 return null;
             }
             take = Math.min(fresh.getQuantity(), remaining);
             if (take <= 0) {
                 return null;
             }
-            rows = lotRepository.deductQuantityAtomic(lot.getLotId(), take);
+            rows = lotRepository.deductSellableQuantityAtomic(lot.getLotId(), take);
             if (rows == 0) {
                 return null;
             }
@@ -451,6 +453,98 @@ public class InventoryLotService {
                 command.costCents()));
         self.syncAggregateInventory(deviceId, skuId);
         log.info("restock lot device={} sku={} batch={} qty={}", deviceId, skuId, resolvedBatch, command.quantity());
+    }
+
+    /**
+     * C9 盘盈待核批次：实际效期未录入/已过期时入 BLOCKED（不可售、不计可售量），
+     * 核实实际效期后经 {@link #verifyBlockedLotExpiry} 放行。
+     *
+     * <p>expiry_date 列非空约束下，未知效期用「昨日」占位并靠 BLOCKED 状态拦截——
+     * 语义是「按已过期对待」，绝不用 today+shelfLife 伪造新鲜效期把过期件洗成新货。
+     * 已录入的实际到期日原样落账（哪怕已过期），供报损/追溯。</p>
+     */
+    @Transactional
+    public void addBlockedGainLot(String deviceId, String skuId, String batchNo,
+                                  LocalDate productionDate, LocalDate actualExpiryDate,
+                                  int quantity, LotMovementRef ref, Integer costCents) {
+        runWithDeviceLotLock(deviceId, () -> {
+            DeviceSkuLot lot = lotRepository
+                    .findByDeviceIdAndSkuIdAndBatchNo(deviceId, skuId, batchNo).orElse(null);
+            LocalDate expiry = actualExpiryDate != null
+                    ? actualExpiryDate : LocalDate.now(ScheduleZones.ZONE).minusDays(1);
+            if (lot == null) {
+                lot = new DeviceSkuLot();
+                lot.setLotId("L" + UUID.randomUUID().toString().replace("-", "")
+                        .substring(0, 12).toUpperCase());
+                lot.setDeviceId(deviceId);
+                lot.setSkuId(skuId);
+                lot.setBatchNo(batchNo);
+                lot.setProductionDate(productionDate);
+                lot.setExpiryDate(expiry);
+                lot.setStatus(BLOCKED);
+                lot.setQuantity(quantity);
+                lotRepository.save(lot);
+            } else {
+                lotRepository.increaseQuantityAtomic(lot.getLotId(), quantity);
+                lotRepository.updateStatusAndSlotById(lot.getLotId(), BLOCKED, null);
+            }
+            recordMovement(deviceId, skuId, new InventoryMovementCommand(
+                    batchNo, "GAIN_BLOCKED", quantity,
+                    new LotMovementRef(ref == null ? "INVENTORY_ADJUSTMENT" : ref.refType(),
+                            ref == null ? null : ref.refId(),
+                            ref == null ? null : ref.operatorId()),
+                    costCents));
+            self.syncAggregateInventory(deviceId, skuId);
+            log.warn("gain lot BLOCKED pending expiry verify device={} sku={} batch={} qty={} expiry={}",
+                    deviceId, skuId, batchNo, quantity, expiry);
+            return null;
+        });
+    }
+
+    /**
+     * C9 效期核实放行：把 BLOCKED 盘盈批次的实际生产/到期日落账并恢复可售状态。
+     * 到期日必须晚于 today+block_sale_days（与补货/FEFO 同闸），否则拒绝放行——
+     * 核实结果是已过期/临界的，应走报损而不是放行销售。
+     */
+    @Transactional
+    public void verifyBlockedLotExpiry(String deviceId, String skuId, String batchNo,
+                                       LocalDate productionDate, LocalDate expiryDate,
+                                       Long operatorId, String refId) {
+        if (expiryDate == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "核实放行必须录入实际到期日期 expiryDate");
+        }
+        if (productionDate != null && !expiryDate.isAfter(productionDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "到期日期必须晚于生产日期：production=" + productionDate + " expiry=" + expiryDate);
+        }
+        validateRestockExpiry(skuId, expiryDate);
+        runWithDeviceLotLock(deviceId, () -> {
+            DeviceSkuLot lot = lotRepository
+                    .findByDeviceIdAndSkuIdAndBatchNo(deviceId, skuId, batchNo)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "待核盘盈批次不存在：" + batchNo));
+            if (!BLOCKED.equals(lot.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "批次不是待核 BLOCKED 状态，不可重复放行：" + batchNo + " status=" + lot.getStatus());
+            }
+            lot.setProductionDate(productionDate);
+            lot.setExpiryDate(expiryDate);
+            lot.setStatus(resolveLotStatus(lot));
+            // 只写属性列、不触碰 quantity（与原子量写同配方）；日期列随实体 save 写回，
+            // quantity 用库内现值回填避免旧快照覆盖并发扣减——BLOCKED 批次不可售，
+            // 但下架/报损可扣，故仍须防覆盖。
+            DeviceSkuLot fresh = lotRepository.selectById(lot.getLotId());
+            if (fresh != null) {
+                lot.setQuantity(fresh.getQuantity());
+            }
+            lotRepository.updateById(lot);
+            recordMovement(deviceId, skuId, new InventoryMovementCommand(
+                    batchNo, "GAIN_EXPIRY_VERIFIED", 0,
+                    new LotMovementRef("INVENTORY_ADJUSTMENT", refId, operatorId)));
+            self.syncAggregateInventory(deviceId, skuId);
+            return null;
+        });
     }
 
     @Transactional
@@ -1150,6 +1244,9 @@ public class InventoryLotService {
         if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "库存繁忙，请稍后重试");
         }
+        // 盘点调整临界区可能超 60s 租约：心跳续租防锁过期被第二笔盘点/报损接管双跑
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(lockKey, 60);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -1157,6 +1254,7 @@ public class InventoryLotService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
+            distributedLockService.stopHeartbeat(heartbeat);
             distributedLockService.unlock(lockKey);
         }
     }

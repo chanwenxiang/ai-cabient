@@ -83,7 +83,10 @@ public class ScheduledTaskStaleMonitor {
                     "expiry-auto-writeoff",
                     // 2026-12-17：重启补跑器本身——补回 XXL 执行器未注册窗口漏掉的日/月任务，
                     // 它停跑等于漏跑无人补；不进 XXL KEYS（否则与被测任务同生共死）
-                    "restart-catchup");
+                    "restart-catchup",
+                    // 2026-12-24 落码自审 A3：15 秒设备事件 outbox，同 notification-outbox-retry
+                    // 先例留 Spring 常驻（fixedDelay 退避语义，XXL 秒级 cron 会扎堆派发）
+                    "device-event-outbox-retry");
 
     static java.util.List<String> watchedKeys() {
         java.util.List<String> keys = new ArrayList<>(XxlJobManagedTasks.KEYS);

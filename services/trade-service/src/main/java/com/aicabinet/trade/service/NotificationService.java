@@ -26,6 +26,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -39,6 +40,32 @@ public class NotificationService {
     private static final String CONSUMER = "CONSUMER";
     private static final String MERCHANT = "MERCHANT";
     private static final String IN_APP = "IN_APP";
+
+    // V607 营销频控口径：营销类 = 模板 category RECALL（活动与召回）/ MARKETING；
+    // 每用户每自然日（Asia/Shanghai）至多 2 条，22:00–08:00 不发（站内信与外部渠道一并抑制，
+    // 不做延迟补发——营销时效性弱，夜间补发更扰民）。事务/催缴类（ORDER/RECHARGE/
+    // COUPON/DISPUTE/POINTS/MERCHANT 及催缴模板）不受此闸影响。
+    static final int MARKETING_DAILY_LIMIT = 2;
+    private static final java.time.ZoneId MARKETING_ZONE = java.time.ZoneId.of("Asia/Shanghai");
+
+    /** 测试可注入时钟；生产恒为系统时钟。 */
+    private java.time.Clock clock = java.time.Clock.systemUTC();
+
+    void setClockForTest(java.time.Clock clock) {
+        this.clock = clock;
+    }
+
+    static boolean isMarketingCategory(String category) {
+        return category != null
+                && ("RECALL".equalsIgnoreCase(category.trim())
+                        || "MARKETING".equalsIgnoreCase(category.trim()));
+    }
+
+    /** 免打扰时段 [22:00, 08:00) Asia/Shanghai。 */
+    static boolean isMarketingQuietHours(java.time.Instant at) {
+        int hour = at.atZone(MARKETING_ZONE).getHour();
+        return hour >= 22 || hour < 8;
+    }
     private static final String LITERAL = "消息不存在";
 
 
@@ -91,7 +118,28 @@ public class NotificationService {
         }
         saveLog(new NotificationLogDraft("OPS_INBOX", IN_APP,
                 new NotificationLogDraft.NotificationTarget("OPS", userId, null),
-                new NotificationLogDraft.NotificationContent(title, body, bizType, bizId), null));
+                new NotificationLogDraft.NotificationContent(title, body, bizType, bizId), null, null));
+    }
+
+    /**
+     * V612 消费者站内信直发（不依赖模板行存在）：食品安全召回等必须送达的通知用。
+     * category=SAFETY，不走 V607 营销闸（RECALL 类别会被日上限/夜间抑制吞掉）。
+     * clientMsgId 为幂等键（insertIgnore 唯一键去重），重复调用不重复落库。
+     */
+    @Transactional
+    public void notifyConsumerDirectInApp(Long userId, String templateCode, String title,
+                                          String body, String bizType, String bizId,
+                                          String clientMsgId) {
+        if (userId == null || title == null || title.isBlank() || body == null || body.isBlank()) {
+            return;
+        }
+        saveLog(new NotificationLogDraft(
+                templateCode == null || templateCode.isBlank() ? "direct_in_app" : templateCode,
+                IN_APP,
+                new NotificationLogDraft.NotificationTarget(CONSUMER, userId, null),
+                new NotificationLogDraft.NotificationContent(title, body, bizType, bizId),
+                clientMsgId == null || clientMsgId.isBlank() ? null : "inapp:" + clientMsgId,
+                "SAFETY"));
     }
 
     @Transactional(readOnly = true)
@@ -127,6 +175,42 @@ public class NotificationService {
         });
     }
 
+    /**
+     * 批量标已读（批次B 收件箱 N+1 闭合）：只标本人 OPS 消息；不存在/非本人/已读跳过不报错
+     * （面板批量场景 best-effort）。返回本次实际新标已读条数，供前端按数扣减角标。
+     * 与单条版同走 per-id 锁 + 单事务（面板上限 15 条，事务时长可控）。
+     */
+    @Transactional
+    public int markOpsReadBatch(Long userId, List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+        int marked = 0;
+        for (Long id : new LinkedHashSet<>(ids)) {
+            if (id == null) {
+                continue;
+            }
+            Boolean newlyRead = runWithNotificationLogLock(id, () -> {
+                var found = logRepository.findByIdForUpdate(id);
+                if (found.isEmpty()) {
+                    return false;
+                }
+                NotificationLog logEntry = found.get();
+                if (logEntry.getUserId() == null || !logEntry.getUserId().equals(userId)
+                        || !"OPS".equals(logEntry.getAudience()) || logEntry.getReadAt() != null) {
+                    return false;
+                }
+                logEntry.setReadAt(Instant.now());
+                logRepository.save(logEntry);
+                return true;
+            });
+            if (Boolean.TRUE.equals(newlyRead)) {
+                marked++;
+            }
+        }
+        return marked;
+    }
+
     public void send(String audience, Long userId, String merchantId, String templateCode,
                      Map<String, String> params, String bizType, String bizId) {
         sendInternal(audience, userId, merchantId, templateCode, params, bizType, bizId, true);
@@ -143,6 +227,55 @@ public class NotificationService {
                               Map<String, String> params, String bizType, String bizId,
                               boolean deferExternal, String requestedClientMsgId) {
         NotificationTemplate tpl = templateRepository.findByCode(templateCode).orElse(null);
+        if (tpl != null && isMarketingCategory(tpl.getCategory()) && userId != null) {
+            String lockKey = acquireMarketingGate(userId, templateCode);
+            if (lockKey == null) {
+                return;
+            }
+            try {
+                sendInternalBody(audience, userId, merchantId, templateCode, tpl, params, bizType, bizId,
+                        deferExternal, requestedClientMsgId);
+            } finally {
+                distributedLockService.unlock(lockKey);
+            }
+            return;
+        }
+        sendInternalBody(audience, userId, merchantId, templateCode, tpl, params, bizType, bizId,
+                deferExternal, requestedClientMsgId);
+    }
+
+    /**
+     * 营销闸：免打扰时段直接抑制；否则拿用户级锁串行「计数 + 落库」防并发绕过日上限，
+     * 计数达上限抑制。返回锁键（调用方 finally 解锁）；null = 本条抑制不发。
+     */
+    private String acquireMarketingGate(Long userId, String templateCode) {
+        java.time.Instant now = clock.instant();
+        if (isMarketingQuietHours(now)) {
+            log.info("marketing suppressed in quiet hours template={} userId={}", templateCode, userId);
+            return null;
+        }
+        String lockKey = "notify:marketing:" + userId;
+        if (!distributedLockService.tryLock(lockKey, 30, 3)) {
+            log.info("marketing suppressed, lock busy template={} userId={}", templateCode, userId);
+            return null;
+        }
+        java.time.LocalDate today = now.atZone(MARKETING_ZONE).toLocalDate();
+        long sentToday = logRepository.countMarketingInAppBetween(userId,
+                today.atStartOfDay(MARKETING_ZONE).toInstant(),
+                today.plusDays(1).atStartOfDay(MARKETING_ZONE).toInstant());
+        if (sentToday >= MARKETING_DAILY_LIMIT) {
+            log.info("marketing suppressed, daily limit template={} userId={} sentToday={}",
+                    templateCode, userId, sentToday);
+            distributedLockService.unlock(lockKey);
+            return null;
+        }
+        return lockKey;
+    }
+
+    private void sendInternalBody(String audience, Long userId, String merchantId, String templateCode,
+                                  NotificationTemplate tpl,
+                                  Map<String, String> params, String bizType, String bizId,
+                                  boolean deferExternal, String requestedClientMsgId) {
         if (tpl == null) {
             log.debug("notification template not found or inactive: {}", templateCode);
             return;
@@ -158,7 +291,7 @@ public class NotificationService {
             self.persistInAppLog(new NotificationLogDraft(tpl.getTemplateCode(), IN_APP,
                     new NotificationLogDraft.NotificationTarget(audience, userId, merchantId),
                     new NotificationLogDraft.NotificationContent(title, body, bizType, bizId),
-                    "inapp:" + clientMsgId));
+                    "inapp:" + clientMsgId, tpl.getCategory()));
         }
         // 站内信是业务事实，先于外部渠道落库；偏好只控制微信/短信，不阻断消息中心。
         if (!notifyPrefService.isEnabled(userId, tpl.getCategory())) {
@@ -328,7 +461,7 @@ public class NotificationService {
 
     private record NotificationLogDraft(
             String templateCode, String channel, NotificationTarget target, NotificationContent content,
-            String clientMsgId) {
+            String clientMsgId, String category) {
         private record NotificationTarget(String audience, Long userId, String merchantId) {}
         private record NotificationContent(String title, String body, String bizType, String bizId) {}
     }
@@ -336,6 +469,7 @@ public class NotificationService {
     private void saveLog(NotificationLogDraft draft) {
         NotificationLog logEntry = new NotificationLog();
         logEntry.setTemplateCode(draft.templateCode());
+        logEntry.setCategory(draft.category());
         logEntry.setChannel(draft.channel());
         logEntry.setAudience(draft.target().audience());
         logEntry.setUserId(draft.target().userId());

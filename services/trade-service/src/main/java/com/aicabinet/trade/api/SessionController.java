@@ -10,6 +10,7 @@ import com.aicabinet.common.dto.SessionDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.service.SessionService;
+import com.aicabinet.trade.service.UserConsentLogService;
 import com.fasterxml.jackson.annotation.JsonView;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -23,10 +24,13 @@ public class SessionController {
 
     private final SessionService sessionService;
     private final SecurityProperties securityProperties;
+    private final UserConsentLogService consentLogService;
 
-    public SessionController(SessionService sessionService, SecurityProperties securityProperties) {
+    public SessionController(SessionService sessionService, SecurityProperties securityProperties,
+                             UserConsentLogService consentLogService) {
         this.sessionService = sessionService;
         this.securityProperties = securityProperties;
+        this.consentLogService = consentLogService;
     }
 
     @PostMapping
@@ -34,6 +38,13 @@ public class SessionController {
             HttpServletRequest request,
             @Valid @RequestBody CreateSessionRequest body) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        // V611 录像单独同意服务端门禁：首次开门未勾选同意不放行（前端弹窗可被绕过，
+        // 证据链不能只靠前端）。幂等重放/接管已有会话也走本端点时同样要求已同意——
+        // 已开过门的用户必然已有同意行，不受影响；存量用户首次新开门会先弹勾选窗。
+        if (!consentLogService.hasVideoRecordingConsent(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "VIDEO_CONSENT_REQUIRED：请先勾选同意开门录像告知");
+        }
         return ApiResponse.ok(sessionService.createSession(userId, body));
     }
 

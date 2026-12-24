@@ -40,6 +40,9 @@ public class PromotionActivity {
 
     private String deviceScope = "ALL";
 
+    /** 促销成本承担方 PLATFORM/MERCHANT（默认 MERCHANT，见 PromotionCostBearer）。 */
+    private String costBearer = "MERCHANT";
+
     @TableField(typeHandler = JsonStringTypeHandler.class)
     private String ruleConfig = "{}";
 

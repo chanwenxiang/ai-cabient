@@ -1,8 +1,9 @@
 package com.aicabinet.common.dto;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
-/** 库存盘盈调整单行（V589）：盘盈待审批/已审批/已驳回的完整留痕。 */
+/** 库存调整单行（V589 盘盈 / V600 盘亏）：待审批/已审批/已驳回的完整留痕。delta 负=盘亏。 */
 public record InventoryAdjustmentDto(
         Long adjustmentId,
         String docNo,
@@ -21,6 +22,35 @@ public record InventoryAdjustmentDto(
         Long approverId,
         String approvalRemark,
         Instant createdAt,
-        Instant finishedAt
+        Instant finishedAt,
+        /** V600 盘亏责任方（MERCHANT/SUPPLIER/LOGISTICS/NONE/UNDETERMINED），盘盈为 null。 */
+        String responsibleParty,
+        /** V617 C9 盘盈实际生产日期；null=未录入（审批后 BLOCKED 待核）。 */
+        LocalDate productionDate,
+        /** V617 C9 盘盈实际到期日期；null=未录入，禁止伪造新鲜效期。 */
+        LocalDate expiryDate,
+        /** V617 C9 效期核实放行时刻。 */
+        Instant expiryVerifiedAt
 ) {
+    /** 兼容旧构造（盘盈路径/存量调用方）。 */
+    public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
+                                  int quantityBefore, int countedQuantity, int delta, String source,
+                                  String status, String reason, String evidenceUrl, Integer costCents,
+                                  String batchNo, Long submitterId, Long approverId,
+                                  String approvalRemark, Instant createdAt, Instant finishedAt) {
+        this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
+                status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
+                approvalRemark, createdAt, finishedAt, null, null, null, null);
+    }
+
+    public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
+                                  int quantityBefore, int countedQuantity, int delta, String source,
+                                  String status, String reason, String evidenceUrl, Integer costCents,
+                                  String batchNo, Long submitterId, Long approverId,
+                                  String approvalRemark, Instant createdAt, Instant finishedAt,
+                                  String responsibleParty) {
+        this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
+                status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
+                approvalRemark, createdAt, finishedAt, responsibleParty, null, null, null);
+    }
 }

@@ -73,7 +73,9 @@ class CouponExpiryReminderSchedulerTest {
 
         int reminded = scheduler.remind(3);
 
-        assertEquals(2, reminded, "单条通知失败不得让其余用户被跳过");
+        // V618（C13）：失败不计数、不标记（下一轮重试）；其余用户照常处理
+        assertEquals(1, reminded, "单条通知失败不得让其余用户被跳过，失败者不计已提醒");
+        assertNull(first.getRemindedAt(), "发送失败不得标记已提醒，否则提醒永久丢失");
         assertNotNull(second.getRemindedAt(), "另一用户必须照常标记已提醒");
     }
 
@@ -92,6 +94,7 @@ class CouponExpiryReminderSchedulerTest {
 
         scheduler.scan();
 
+        assertNull(first.getRemindedAt(), "发送失败不得标记已提醒（C13）");
         assertNotNull(second.getRemindedAt(), "另一用户必须照常标记已提醒");
         verify(taskService).finish(eq("coupon-expiry-remind"), eq("SUCCESS"), anyString(), anyLong());
     }
@@ -105,5 +108,36 @@ class CouponExpiryReminderSchedulerTest {
         assertNull(CouponExpiryReminderScheduler.class.getMethod("remind", int.class)
                         .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
                 "remind 又带上了 @Transactional —— 单条通知失败会把整批标 rollback-only");
+    }
+
+    /** V618（C13）：同一用户多张临期券汇总一条，全部券名+张数都报，成功后全部标记。 */
+    @Test
+    void remind_multipleCouponsSameUser_aggregatesAllNamesAndCount() {
+        Instant expireAt = Instant.now().plus(2, ChronoUnit.DAYS);
+        UserCoupon a = coupon(1L, 10001L, expireAt);
+        a.setSnapshotCouponName("满50减10");
+        UserCoupon b = coupon(2L, 10001L, expireAt.plus(1, ChronoUnit.DAYS));
+        b.setSnapshotCouponName("满100减20");
+        UserCoupon c = coupon(3L, 10001L, expireAt);
+        c.setSnapshotCouponName("满50减10");
+        when(couponRepository.findByStatusAndExpireAtBetween(eq("UNUSED"), any(), any()))
+                .thenReturn(List.of(a, b, c));
+        org.mockito.ArgumentCaptor<java.util.Map> vars =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+
+        int reminded = scheduler.remind(3);
+
+        assertEquals(1, reminded);
+        verify(notificationService).notifyConsumer(eq(10001L), eq("coupon_expiring"),
+                vars.capture(), eq("COUPON"), eq("1"));
+        String couponName = String.valueOf(vars.getValue().get("couponName"));
+        org.junit.jupiter.api.Assertions.assertTrue(couponName.contains("满50减10"), couponName);
+        org.junit.jupiter.api.Assertions.assertTrue(couponName.contains("满100减20"),
+                "其余临期券不得被静默吞掉: " + couponName);
+        org.junit.jupiter.api.Assertions.assertTrue(couponName.contains("共3张"), couponName);
+        assertEquals("3", vars.getValue().get("couponCount"));
+        assertNotNull(a.getRemindedAt());
+        assertNotNull(b.getRemindedAt());
+        assertNotNull(c.getRemindedAt());
     }
 }

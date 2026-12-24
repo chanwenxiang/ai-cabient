@@ -2,7 +2,6 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.RiskRuntimeConfigDto;
 import com.aicabinet.common.dto.SystemConfigDto;
-import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.config.RiskControlProperties;
 import com.aicabinet.trade.domain.RiskEvent;
 import com.aicabinet.trade.domain.UserBlacklist;
@@ -81,7 +80,7 @@ public class RiskControlService {
         }
         SystemConfigDto saved = systemConfigService.upsert(
                 SystemConfigService.RISK_MAX_DISPUTES_PER_7_DAYS, String.valueOf(value),
-                "近 7 天纠纷达到该次数后自动拉黑；后台值优先，删除后回落启动配置", operatorId);
+                "近 7 天纠纷裁决驳回达到该次数后降级（须冻结预授权）并待人工确认拉黑；后台值优先，删除后回落启动配置", operatorId);
         return new RiskRuntimeConfigDto(maxDisputesPer7Days(), properties.maxDisputesPer7Days(),
                 "DATABASE", saved.updatedAt());
     }
@@ -90,6 +89,18 @@ public class RiskControlService {
     @org.springframework.beans.factory.annotation.Autowired
     public void setUnpaidDunningService(UnpaidDunningService unpaidDunningService) {
         this.unpaidDunningService = unpaidDunningService;
+    }
+
+    /** 启动即打印风控生效状态：enabled=false 时黑名单仍强制（见 validateCanOpenDoor），其余规则停用。 */
+    @jakarta.annotation.PostConstruct
+    void logRiskStateOnStartup() {
+        if (properties.enabled()) {
+            log.info("risk control enabled maxOpensPerHour={} maxDisputesPer7Days={} blacklist=ENFORCED",
+                    properties.maxOpensPerHour(), properties.maxDisputesPer7Days());
+        } else {
+            log.warn("risk control DISABLED (aicabinet.risk.enabled=false): "
+                    + "unpaid-tier/open-frequency/dispute rules off, blacklist still ENFORCED");
+        }
     }
 
     public RiskControlService(RiskControlProperties properties,
@@ -107,10 +118,12 @@ public class RiskControlService {
     }
 
     public void validateCanOpenDoor(Long userId, String deviceId) {
-        if (userId == null || !properties.enabled()) {
+        if (userId == null) {
             return;
         }
         Instant now = Instant.now();
+        // 🔴 黑名单是运营处置，不受风控总开关连带：enabled 漏配/关闭时黑名单仍必须拦，
+        // 否则一次配置遗漏等于把已拉黑用户全部放行且无告警（2026-12-24 业务审查）。
         blacklistRepository.findById(userId).ifPresent(bl -> {
             if (bl.getExpiresAt() == null || bl.getExpiresAt().isAfter(now)) {
                 recordEvent(userId, deviceId, "BLACKLIST_HIT", "BLOCK", Map.of(REASON, bl.getReason()));
@@ -119,6 +132,9 @@ public class RiskControlService {
                                 ? "" : "：" + bl.getReason()));
             }
         });
+        if (!properties.enabled()) {
+            return;
+        }
 
         // V325（CB-011）：欠款阶梯达到「冻结免密先享」⇒ 限制再次开柜。
         // 🔴 为什么在这里拦而不是下单时：CB-011 的判据是「累计欠款次数」，
@@ -184,15 +200,59 @@ public class RiskControlService {
         }
     }
 
+    /**
+     * 申诉创建只记事件，**不再自动拉黑**（2026-12-24 用户拍板）：按申诉次数拉黑不分责任，
+     * 识别错扣的用户申诉满阈值反被拉黑，等于把厂商的错转嫁给用户并抑制正当申诉。
+     * 计数改走裁决驳回 {@link #onDisputeRejected}。
+     */
     public void onDisputeCreated(Long userId, String sessionId) {
         recordEvent(userId, null, "DISPUTE_CREATED", "INFO", Map.of("sessionId", sessionId));
-        Instant since7d = Instant.now().minus(7, ChronoUnit.DAYS);
-        long disputes = sessionRepository.countByUserIdAndStateAndCreatedAtAfter(
-                userId, SessionState.DISPUTED, since7d);
-        if (disputes >= maxDisputesPer7Days()) {
-            autoBlacklist(userId, "频繁申诉 " + disputes + " 次/7天");
-            recordEvent(userId, null, "FREQUENT_DISPUTE", "WARN", Map.of("count", disputes));
+    }
+
+    /**
+     * 裁决驳回（判定维持原账单/用户责任）时调用：近 7 天驳回达阈值 ⇒ 降级 + 待人工确认拉黑，
+     * 不再自动拉黑。降级 = 必须冻结预授权才能开门（{@link #isDisputeDegraded} 供开门校验侧读取，
+     * 有效期 30 天）；同时记 {@code DISPUTE_BLACKLIST_REVIEW} 事件进运营风控台，人工确认后走
+     * {@link #confirmDisputeBlacklist} 真正拉黑。
+     *
+     * <p>⚠️ 接入点：争议裁决路径（DisputeService 维持原账单分支）须调用本方法；
+     * 该文件由消费者结算路维护，本路只提供入口（见交付报告缺口）。
+     */
+    public void onDisputeRejected(Long userId, String sessionId) {
+        if (userId == null) {
+            return;
         }
+        recordEvent(userId, null, "DISPUTE_REJECTED", "INFO",
+                Map.of("sessionId", sessionId == null ? "" : sessionId));
+        Instant since7d = Instant.now().minus(7, ChronoUnit.DAYS);
+        long rejected = riskEventRepository.countByUserIdAndEventTypeAndCreatedAtAfter(
+                userId, "DISPUTE_REJECTED", since7d);
+        if (rejected < maxDisputesPer7Days()) {
+            return;
+        }
+        if (!isDisputeDegraded(userId)) {
+            recordEvent(userId, null, "DISPUTE_DEGRADED", "WARN", Map.of("count", rejected));
+        }
+        recordEvent(userId, null, "DISPUTE_BLACKLIST_REVIEW", "WARN", Map.of("count", rejected));
+        log.warn("dispute rejected threshold hit userId={} rejected7d={} degraded=true pendingManualBlacklistReview",
+                userId, rejected);
+    }
+
+    /** 近 30 天内被纠纷降级（驳回达阈值）：开门须冻结预授权，不得走免密先享。 */
+    public boolean isDisputeDegraded(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        return riskEventRepository.countByUserIdAndEventTypeAndCreatedAtAfter(
+                userId, "DISPUTE_DEGRADED", Instant.now().minus(30, ChronoUnit.DAYS)) > 0;
+    }
+
+    /** 人工确认拉黑（纠纷驳回降级后的运营处置）：记录操作人后落黑名单。 */
+    @Transactional
+    public void confirmDisputeBlacklist(Long operatorId, Long userId, String reason) {
+        recordEvent(userId, null, "DISPUTE_BLACKLIST_CONFIRMED", "WARN",
+                Map.of(REASON, reason == null ? "" : reason, "by", operatorId));
+        autoBlacklist(userId, reason);
     }
 
     @Transactional

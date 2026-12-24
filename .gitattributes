@@ -23,3 +23,10 @@ services/trade-service/src/main/resources/static/admin/** text=auto eol=lf
 
 # ── Flyway 迁移：内容哈希即校验和，必须 LF（Windows 重建出 CRLF 会导致 checksum mismatch）──
 services/**/db/migration/** text eol=lf
+
+# ── 全仓默认行尾 LF（2026-12-24）────────────────────────────────────────────
+# 背景：dev 近 35 个提交里，Java/yml/pom/md 等未被上面规则覆盖的文件被以 CRLF
+# 写进 blob（例：pom.xml 378→408 行仅行尾变化），导致 3-way merge 把整个文件判成
+# 「两边都改」——18 个文件出现整文件冲突，真实改动（几十行）被 CRLF 噪音淹没。
+# 规则放在文件末尾以覆盖上文未声明的路径；text=auto 仍保留 git 对二进制的识别。
+* text=auto eol=lf

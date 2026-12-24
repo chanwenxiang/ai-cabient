@@ -77,7 +77,9 @@
             />
           </view>
         </view>
-        <text v-if="!mockMode" class="sheet-live-hint">取完请直接关门，按识别结果扣款</text>
+        <text v-if="!mockMode" class="sheet-live-hint"
+          >取完请直接关门，以关门识别结果为准结算；此处数量仅供参考</text
+        >
       </view>
       <!-- R4-C3：mock 空车零元结案出口（sheet-foot 只在有商品时渲染，空车此前无任何出口） -->
       <view v-if="mockMode && !items.length" class="sheet-actions">

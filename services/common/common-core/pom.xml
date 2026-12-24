@@ -40,6 +40,16 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
         </dependency>
+        <!--
+          单机结算凭据提供器（DeviceSettlementCredentialProvider）的 WARN 日志门面：
+          版本由 spring-boot-dependencies BOM 管理；optional，运行时实现由消费方
+          Spring Boot 应用（spring-boot-starter-logging）提供，不向下游传递。
+        -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>

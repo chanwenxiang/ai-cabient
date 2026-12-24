@@ -83,6 +83,46 @@ class OssPresignControllerTest {
     }
 
     @Test
+    void deleteOwnKeyReturnsOk() {
+        Mockito.when(ossStsService.resolveRef("jiangyi-video/a.mp4"))
+                .thenReturn(new OssStsService.RefResolution(OssStsService.RefKind.OWN, "jiangyi-video/a.mp4"));
+        Mockito.when(ossStsService.deleteObject("jiangyi-video/a.mp4")).thenReturn(true);
+
+        OssPresignController.DeleteResponse resp =
+                controller.deleteObject(new OssPresignController.PresignRequest("jiangyi-video/a.mp4"));
+
+        assertTrue(resp.ok());
+        assertFalse(resp.external());
+    }
+
+    @Test
+    void deleteExternalRefIsDistinguishableAndNotAttempted() {
+        Mockito.when(ossStsService.resolveRef("https://cdn.example.com/a.mp4"))
+                .thenReturn(new OssStsService.RefResolution(OssStsService.RefKind.EXTERNAL, null));
+
+        OssPresignController.DeleteResponse resp =
+                controller.deleteObject(new OssPresignController.PresignRequest("https://cdn.example.com/a.mp4"));
+
+        assertFalse(resp.ok());
+        assertTrue(resp.external());
+        Mockito.verify(ossStsService, Mockito.never()).deleteObject(Mockito.anyString());
+    }
+
+    @Test
+    void deleteFailureReportsReason() {
+        Mockito.when(ossStsService.resolveRef("jiangyi-video/a.mp4"))
+                .thenReturn(new OssStsService.RefResolution(OssStsService.RefKind.OWN, "jiangyi-video/a.mp4"));
+        Mockito.when(ossStsService.deleteObject("jiangyi-video/a.mp4")).thenReturn(false);
+
+        OssPresignController.DeleteResponse resp =
+                controller.deleteObject(new OssPresignController.PresignRequest("jiangyi-video/a.mp4"));
+
+        assertFalse(resp.ok());
+        assertFalse(resp.external());
+        assertEquals("UNAVAILABLE", resp.reason());
+    }
+
+    @Test
     void stsUnavailableReportsReason() {
         Mockito.when(ossStsService.resolveRef("jiangyi-video/a.mp4"))
                 .thenReturn(new OssStsService.RefResolution(OssStsService.RefKind.OWN, "jiangyi-video/a.mp4"));

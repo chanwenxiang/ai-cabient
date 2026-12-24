@@ -1,6 +1,8 @@
 <template>
   <view class="page page-fill" :style="alipayRootStyle">
-    <app-nav-bar title="我的订单" home-url="/pages/index/index" />
+    <!-- tab 页不显示返回箭头（2026-12-24 体验审查 S4） -->
+    <app-nav-bar title="我的订单" hide-back home-url="/pages/index/index" />
+    <offline-pill />
     <app-underline-tabs
       layout="scroll"
       :items="statusTabItems"
@@ -269,7 +271,9 @@
             compact
             title="当前筛选暂无订单"
             :hint="emptyHint"
-          />
+          >
+            <app-button label="清除筛选" @click="resetFilters" />
+          </empty-state>
           <view v-if="loadingMore" class="load-more">{{ UI_COPY.loading }}</view>
           <view
             v-else-if="hasMore && orders.length"
@@ -291,6 +295,17 @@
         </view>
       </scroll-view>
     </view>
+    <PayChannelSheet
+      :visible="showPayChannelSheet"
+      :options="payChannelOptions"
+      :paying="payingOrder"
+      :failure-message="payFailure?.message || ''"
+      :show-recharge="!!payFailure && /余额不足/.test(payFailure.message)"
+      @select="payWithChannel"
+      @retry="retryPay"
+      @recharge="goRechargeForPay"
+      @close="closeChannelSheet"
+    />
   </view>
 </template>
 
@@ -325,6 +340,9 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { showDisputeResolvedToast, showLongError } from '@/utils/notify';
 import { useOrderPay } from '@/composables/use-order-pay';
+import PayChannelSheet from '@/components/pay-channel-sheet.vue';
+import OfflinePill from '@/components/offline-pill.vue';
+import { buildRechargeUrl } from '@/utils/open-funnel';
 import { consumerDisputeReviewCopy } from '@/utils/dispute-copy';
 import { applyTabBarSkin } from '@/utils/tabbar-skin';
 import type { DisputeTicketDto, OrderSummary } from '@aicabinet/shared-types';
@@ -346,9 +364,38 @@ let lastAuthBootstrapAt = 0;
 /** 请求序号守卫（接口层审计 中-6）：onShow/下拉/轮询触发并发 load 时旧响应不得覆盖新结果 */
 let loadSeq = 0;
 type OrderStatusFilter = 'all' | 'paid' | 'pending' | 'issue' | 'refunded' | 'cancelled';
-const filter = ref<OrderStatusFilter>('all');
 type TimeRange = 'all' | 'today' | '7d' | '30d';
-const timeRange = ref<TimeRange>('all');
+// 筛选会话级记忆（2026-12-24 体验审查）：恢复上次状态/时间筛选；深链 pending 仍优先覆盖
+function readSavedFilter(): OrderStatusFilter {
+  try {
+    const v = String(uni.getStorageSync('consumer_orders_filter') || '');
+    if (['all', 'paid', 'pending', 'issue', 'refunded', 'cancelled'].includes(v)) {
+      return v as OrderStatusFilter;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'all';
+}
+function readSavedTimeRange(): TimeRange {
+  try {
+    const v = String(uni.getStorageSync('consumer_orders_time_range') || '');
+    if (['all', 'today', '7d', '30d'].includes(v)) return v as TimeRange;
+  } catch {
+    /* ignore */
+  }
+  return 'all';
+}
+const filter = ref<OrderStatusFilter>(readSavedFilter());
+const timeRange = ref<TimeRange>(readSavedTimeRange());
+watch([filter, timeRange], () => {
+  try {
+    uni.setStorageSync('consumer_orders_filter', filter.value);
+    uni.setStorageSync('consumer_orders_time_range', timeRange.value);
+  } catch {
+    /* ignore */
+  }
+});
 const HIDE_ZERO_STORAGE_KEY = 'consumer_orders_hide_zero';
 const hideZeroOrders = ref(readHideZeroPreference());
 /**
@@ -502,6 +549,13 @@ function toggleHideZeroOrders() {
   }
 }
 
+function resetFilters() {
+  filter.value = 'all';
+  timeRange.value = 'all';
+  searchKeyword.value = '';
+  if (hideZeroOrders.value) toggleHideZeroOrders();
+}
+
 function isZeroAmountOrder(order: OrderSummary) {
   return Number(order.totalAmountCents ?? 0) <= 0;
 }
@@ -548,7 +602,21 @@ function isPayable(order: OrderSummary) {
   return order.status === 'PENDING' || order.status === 'UNPAID';
 }
 
-const { paying: payingOrder, payNow: payOrderNow } = useOrderPay();
+const {
+  paying: payingOrder,
+  payNow: payOrderNow,
+  payChannelOptions,
+  showChannelSheet: showPayChannelSheet,
+  payFailure,
+  payWithChannel,
+  retryPay,
+  closeChannelSheet
+} = useOrderPay();
+function goRechargeForPay() {
+  const failed = orders.value.find((o) => o.orderId === payFailure.value?.orderId);
+  closeChannelSheet();
+  uni.navigateTo({ url: buildRechargeUrl({ deviceId: failed?.deviceId }) });
+}
 /** 2026-12-10 §22 轻微：正在补缴的那一张单（原先只看全局 payingOrder，多张待支付单会全部显示「支付中…」） */
 const payingOrderId = ref('');
 

@@ -55,6 +55,13 @@ public class SettlementOrderFinalizeService {
     private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
     /** 经 Spring 代理调用本类的短事务方法，避免自调用失效。 */
     private final SettlementOrderFinalizeService self;
+    /** V621：增长成本台账（可选 setter 注入，避免改构造器签名打挂测试桩）。 */
+    private GrowthCostLedgerService growthCostLedgerService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setGrowthCostLedgerService(GrowthCostLedgerService growthCostLedgerService) {
+        this.growthCostLedgerService = growthCostLedgerService;
+    }
 
     public SettlementOrderFinalizeService(ShoppingSessionMapper sessionRepository,
                                           CabinetOrderMapper orderRepository,
@@ -256,6 +263,10 @@ public class SettlementOrderFinalizeService {
         // N-002：已实收单（非 PENDING 支付分/欠款）在实收确认点落平台券成本台账；
         // 只记账，不改分账基数/月结口径；非自营/无券在服务内自行跳过。
         platformCouponCostLedgerService.recordOnCollected(order);
+        // V621：增长成本台账同点入账（活动/会员折扣/券来源拆分，只记账不改分账月结）
+        if (growthCostLedgerService != null) {
+            growthCostLedgerService.recordOrderDiscounts(order);
+        }
         session.setOrderId(order.getOrderId());
         sessionRepository.save(session);
         // R20-2（2026-11-13）：会员消费统计/返积分与 order_paid 通知都属「已收款」的后果，

@@ -56,6 +56,44 @@ public class OssPresignController {
         return PresignResponse.signed(presigned.url(), presigned.expiration());
     }
 
+    /**
+     * V611 录像到期删除（trade VideoRetentionScheduler 经内部面调用）。
+     * 三段式同预签名：ok=对象已删（含本就不存在）；external=非本桶引用（我方删不了，
+     * 调用方保留 DB 行并告警，追供应商留存）；两者皆 false=真失败，调用方下轮重试。
+     */
+    @PostMapping("/oss/delete-object")
+    public DeleteResponse deleteObject(@RequestBody(required = false) PresignRequest body) {
+        String ref = body == null ? null : body.ref();
+        OssStsService.RefResolution resolution = ossStsService.resolveRef(ref);
+        if (resolution.kind() == OssStsService.RefKind.EXTERNAL) {
+            return DeleteResponse.externalRef();
+        }
+        if (resolution.kind() == OssStsService.RefKind.INVALID) {
+            log.warn("jiangyi oss delete rejected: unresolvable ref");
+            return DeleteResponse.failed("UNRESOLVABLE");
+        }
+        if (!ossStsService.deleteObject(resolution.objectKey())) {
+            log.warn("jiangyi oss delete unavailable for key={}", resolution.objectKey());
+            return DeleteResponse.failed("UNAVAILABLE");
+        }
+        return DeleteResponse.deleted();
+    }
+
+    public record DeleteResponse(boolean ok, boolean external, String reason) {
+
+        static DeleteResponse deleted() {
+            return new DeleteResponse(true, false, null);
+        }
+
+        static DeleteResponse externalRef() {
+            return new DeleteResponse(false, true, "EXTERNAL");
+        }
+
+        static DeleteResponse failed(String reason) {
+            return new DeleteResponse(false, false, reason);
+        }
+    }
+
     /** 设备上报的原始引用（完整 URL 或裸 objectKey）。 */
     public record PresignRequest(String ref) {}
 

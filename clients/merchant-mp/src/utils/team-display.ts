@@ -24,6 +24,29 @@ export function teamRoleLabel(roleKey?: string | null, roleName?: string | null)
   return '成员';
 }
 
+/**
+ * 当前账号角色展示名（2026-12-24 体验审查：界面从不显示自己角色）。
+ * /merchant/me 暂无 roleKey/roleName 字段，只能按权限面推导最贴近的角色名；
+ * 后端下发角色字段后应优先用 teamRoleLabel(roleKey, roleName) 替换本推导。
+ * 推导顺序与团队角色权限面对应：管团队=管理员，只看财务=财务，
+ * 能定价/经营=店长，只有现场补货=补货员，其余=店员。无权限信息返回 ''（不瞎标）。
+ */
+export function merchantRoleLabelFromPerms(
+  has: (perm: string) => boolean,
+  hasAnyPermInfo: boolean
+): string {
+  if (!hasAnyPermInfo) return '';
+  if (has('merchant:users:list')) return '商户管理员';
+  const finance = has('merchant:wallet:view') || has('merchant:settlements:view');
+  const operate = has('merchant:pricing:view') || has('merchant:analytics:view');
+  const field = has('merchant:replenishment:view');
+  if (finance && !operate && !field) return '财务';
+  if (operate) return '店长';
+  if (field && !finance) return '补货员';
+  if (finance) return '财务';
+  return '店员';
+}
+
 export function teamStatusLabel(status?: string | null): string {
   return status === 'INACTIVE' ? '已停用' : '启用中';
 }

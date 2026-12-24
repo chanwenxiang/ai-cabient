@@ -113,13 +113,12 @@ class MemberInviteServiceTest {
     // ── 绑定：成功与失败边界 ───────────────────────────────────────────────────
 
     @Test
-    void bind_success_writesBindingAndIssuesNewcomerCoupon() {
+    void bind_success_writesBindingWithoutIssuingNewcomerCoupon() {
         when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
         Member me = member(null, 0);
         when(memberRepository.findByUserId(10001L)).thenReturn(Optional.of(me));
         when(memberRepository.findByInviteCode("INV23456")).thenReturn(Optional.of(inviter(20002L, "INV23456")));
         when(memberRepository.bindInviter(eq(10001L), eq(20002L), any(Instant.class))).thenReturn(1);
-        when(couponIssuer.issue(10001L, InviteCouponIssuer.CODE_NEWCOMER)).thenReturn(555L);
         when(memberRepository.countByInvitedBy(anyLong())).thenReturn(0L);
         when(memberRepository.countSettledByInvitedBy(anyLong())).thenReturn(0L);
 
@@ -127,8 +126,9 @@ class MemberInviteServiceTest {
 
         assertEquals("MYCODE23", dto.inviteCode());
         verify(memberRepository).bindInviter(eq(10001L), eq(20002L), any(Instant.class));
-        verify(memberRepository).writeInviteeCouponId(10001L, 555L);
-        verify(couponIssuer).issue(10001L, InviteCouponIssuer.CODE_NEWCOMER);
+        // 2026-12-24 拍板：绑定不发新人券，首单支付后才发
+        verify(couponIssuer, never()).issue(anyLong(), any());
+        verify(memberRepository, never()).writeInviteeCouponId(anyLong(), anyLong());
     }
 
     /**
@@ -136,20 +136,19 @@ class MemberInviteServiceTest {
      * 也不允许异常冒到前端——用户不该因为「券发完了」看到绑定失败。
      */
     @Test
-    void bind_whenCouponIssueFails_stillKeepsBinding() {
+    void bind_neverIssuesCouponAtBindTime() {
         when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
         Member me = member(null, 0);
         when(memberRepository.findByUserId(10001L)).thenReturn(Optional.of(me));
         when(memberRepository.findByInviteCode("INV23456")).thenReturn(Optional.of(inviter(20002L, "INV23456")));
         when(memberRepository.bindInviter(eq(10001L), eq(20002L), any(Instant.class))).thenReturn(1);
-        when(couponIssuer.issue(10001L, InviteCouponIssuer.CODE_NEWCOMER))
-                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "优惠券已发完"));
         when(memberRepository.countByInvitedBy(anyLong())).thenReturn(0L);
         when(memberRepository.countSettledByInvitedBy(anyLong())).thenReturn(0L);
 
         service.bind(10001L, "INV23456");
 
         verify(memberRepository).bindInviter(eq(10001L), eq(20002L), any(Instant.class));
+        verify(couponIssuer, never()).issue(anyLong(), any());
         verify(memberRepository, never()).writeInviteeCouponId(anyLong(), anyLong());
     }
 
@@ -280,20 +279,20 @@ class MemberInviteServiceTest {
 
     /** 开关开启时补发路径照常工作（修复不改变启用态语义）。 */
     @Test
-    void summary_whenEnabled_repairsMissingInviteeCoupon() {
+    void summary_whenEnabled_doesNotIssueNewcomerBeforeFirstOrder() {
         Member me = member(42L, 0);
         me.setInviteCode("EXIST234");
         me.setInviteeCouponId(null);
         when(memberRepository.findByUserId(10001L)).thenReturn(Optional.of(me));
         when(systemConfigService.getBoolean(MemberInviteService.KEY_ENABLED, false)).thenReturn(true);
-        when(couponIssuer.issue(10001L, InviteCouponIssuer.CODE_NEWCOMER)).thenReturn(555L);
         when(memberRepository.countByInvitedBy(anyLong())).thenReturn(0L);
         when(memberRepository.countSettledByInvitedBy(anyLong())).thenReturn(0L);
 
         service.summary(10001L);
 
-        verify(couponIssuer).issue(10001L, InviteCouponIssuer.CODE_NEWCOMER);
-        verify(memberRepository).writeInviteeCouponId(10001L, 555L);
+        // 新人券首单后发：打开邀请页不再补发
+        verify(couponIssuer, never()).issue(anyLong(), any());
+        verify(memberRepository, never()).writeInviteeCouponId(anyLong(), anyLong());
     }
 
     private static Member member(Long invitedBy, int orderCount) {

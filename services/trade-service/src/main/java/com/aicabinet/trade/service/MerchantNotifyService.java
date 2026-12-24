@@ -36,11 +36,13 @@ public class MerchantNotifyService {
     private static final String LOW_STOCK = "LOW_STOCK";
     private static final String DISPUTE = "DISPUTE";
     private static final String EXPIRY = "EXPIRY";
+    private static final String SLOW_MOVER = "SLOW_MOVER";
 
 
     private static final Logger log = LoggerFactory.getLogger(MerchantNotifyService.class);
     private static final Set<String> ALLOWED_ALERT_TYPES = Set.of(
-            DISPUTE, DEVICE_OFFLINE, SALES_LOCKED, LOW_STOCK, EXPIRY, REPLENISHMENT, EXCEPTION);
+            DISPUTE, DEVICE_OFFLINE, SALES_LOCKED, LOW_STOCK, EXPIRY, REPLENISHMENT, EXCEPTION,
+            SLOW_MOVER);
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"));
 
@@ -312,6 +314,9 @@ public class MerchantNotifyService {
         if (enabledTypes.contains(LOW_STOCK) && wb.lowStockItems() > 0) return true;
         if (enabledTypes.contains(EXPIRY) && wb.expiryAlerts() > 0) return true;
         if (enabledTypes.contains(REPLENISHMENT) && countActionType(wb, REPLENISHMENT) > 0) return true;
+        // 滞销含效期风险腿：已订 EXPIRY 的商户默认也触达（新类型上线前存量订阅不落空）。
+        if ((enabledTypes.contains(SLOW_MOVER) || enabledTypes.contains(EXPIRY))
+                && countActionType(wb, SLOW_MOVER) > 0) return true;
         return enabledTypes.contains(EXCEPTION) && openExceptions > 0;
     }
 
@@ -332,6 +337,10 @@ public class MerchantNotifyService {
         long replenishment = countActionType(wb, REPLENISHMENT);
         if (enabledTypes.contains(REPLENISHMENT) && replenishment > 0) {
             parts.add("补货" + replenishment);
+        }
+        long slowMover = countActionType(wb, SLOW_MOVER);
+        if ((enabledTypes.contains(SLOW_MOVER) || enabledTypes.contains(EXPIRY)) && slowMover > 0) {
+            parts.add("滞销" + slowMover);
         }
         if (enabledTypes.contains(EXCEPTION) && openExceptions > 0) {
             parts.add("异常" + openExceptions);

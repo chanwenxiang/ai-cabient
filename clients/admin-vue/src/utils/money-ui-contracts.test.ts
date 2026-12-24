@@ -75,6 +75,23 @@ describe('money-ui-contracts · 争议结案', () => {
     });
   });
 
+  it('驳回理由字段名对齐后端 ResolveDisputeRequest.rejectReason（非 reason）', () => {
+    expect(
+      buildDisputeResolveBody({ resolutionType: 'KEEP', rejectReason: '  经核实维持原账单  ' })
+    ).toEqual({
+      resolutionType: 'KEEP',
+      restoreInventory: undefined,
+      items: [],
+      rejectReason: '经核实维持原账单'
+    });
+    // 空/纯空白不下发，避免空串覆盖后端默认文案
+    expect(buildDisputeResolveBody({ resolutionType: 'KEEP', rejectReason: '   ' })).toEqual({
+      resolutionType: 'KEEP',
+      restoreInventory: undefined,
+      items: []
+    });
+  });
+
   it('结案端点落在 disputes resolve', () => {
     expect(AdminEndpoints.disputeResolve('T-99')).toBe('/api/v2/ops/disputes/T-99/resolve');
   });

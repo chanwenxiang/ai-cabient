@@ -66,7 +66,9 @@ D:\ai-generated code\ai-cabinet\       # 新系统（本项目）
 | 金额口径 | Σ(映射 SKU 现价 × qty) | 不采信设备侧金额 |
 | 低置信/未命中 | DISPUTED 争议单 | 先扣款冻结，人工审核 |
 
-本地演示（mock 环境）：开门关门不带识别 → gravity/购物车证据短路结算，与识别引擎无关。全链路设计见 [`JIANGYI_GATEWAY_DESIGN.md`](JIANGYI_GATEWAY_DESIGN.md)。
+> ⚠️ **无重力柜熔断口径**：现行单门柜无重力秤。代码里 `gravity-mismatch`/`gravity-fill` 重力熔断只查 `modelVersion` 子串，将邑链路从不写入该标记，故恒不触发，勿当作在线防护。真正生效的异常熔断是 `SettlementConfidenceService.anomalyReasonIfNeeded`：金额默认 >¥100、件数默认 >10、或识别 SKU 未命中商品目录时转人工。`POST /internal/v1/sessions/gravity-deltas` 及 `GravitySettlementHelper`/`GravityDeltaRequest` 为自有柜专用闲置路径，将邑柜不调用。
+
+全链路设计见 [`JIANGYI_GATEWAY_DESIGN.md`](JIANGYI_GATEWAY_DESIGN.md)。
 
 ## 商业落地要点
 

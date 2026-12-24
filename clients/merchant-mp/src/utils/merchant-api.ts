@@ -642,6 +642,44 @@ export async function downloadDisputeEvidence(img: {
   }
 }
 
+/** 柜间对比行（GET /merchant/analytics/device-compare，第六轮收口）。金额整数分；
+ * sellThroughRate 在架为 0 时 null，coverDays 窗口零销量时 null，均不得按 0 展示。 */
+export interface MerchantDeviceCompareRow {
+  deviceId: string;
+  deviceName?: string;
+  onlineStatus?: string;
+  salesLocked?: boolean;
+  windowDays?: number;
+  revenueCents: number;
+  cogsCents?: number;
+  grossMarginCents: number;
+  grossMarginRate?: number | null;
+  orderCount: number;
+  avgOrderCents?: number;
+  itemQty?: number;
+  onShelfSkuCount?: number;
+  soldSkuCount?: number;
+  sellThroughRate?: number | null;
+  stockQty?: number;
+  coverDays?: number | null;
+}
+
+/** P0 离线/停售告警活跃行（GET /merchant/incident-alerts，含 ACKED）。
+ * status: PENDING=待送达补报中，SENT=已推送待确认，ACKED=已确认（停补报/短信兜底）。 */
+export interface MerchantIncidentAlert {
+  id?: number;
+  deviceId: string;
+  alertType: string;
+  status: string;
+  title?: string;
+  detail?: string;
+  firstSeenAt?: string;
+  merchantSentAt?: string | null;
+  ackedAt?: string | null;
+  ackedByUserId?: number | null;
+  smsCount?: number;
+}
+
 export const merchantApi = {
   me: () => request<import('@aicabinet/shared-types').MerchantMe>(MerchantEndpoints.me),
   /** 提现实名状态（同一 user 账号；运营号段会返回业务错误，调用方需软失败） */
@@ -899,6 +937,16 @@ export const merchantApi = {
     request<import('@aicabinet/shared-types').OpenApiSalesReportRowDto[]>(
       withQuery(MerchantEndpoints.analyticsSalesReports, { dim, fromDate, toDate, deviceId })
     ),
+  /** 柜间对比专用接口（与经营分析 overview 同口径）；sort=revenue|margin|orders|sellThrough|cover */
+  deviceCompare: (days = 30, sort?: string) =>
+    request<MerchantDeviceCompareRow[]>(
+      withQuery(MerchantEndpoints.analyticsDeviceCompare, { days, sort })
+    ),
+  /** P0 告警活跃列表（含已确认 ACKED，调用方过滤未确认）；需 merchant:alerts:view */
+  incidentAlerts: () => request<MerchantIncidentAlert[]>(MerchantEndpoints.incidentAlerts),
+  /** 确认 P0 告警（幂等）：acked=false 表示已恢复/无活跃行，调用方须明示并刷新，不得假成功 */
+  ackIncidentAlert: (deviceId: string, alertType: string) =>
+    request<{ acked: boolean }>(MerchantEndpoints.incidentAlertAck(deviceId, alertType), 'POST'),
   /**
    * 商户端公开配置（只含非敏感 UI 开关，如经营分析图表）。
    * 走匿名端点，故 `auth=false`。
@@ -1059,6 +1107,13 @@ export const merchantApi = {
       body
     ),
   /** 锁定：建补货任务与出库（后端幂等，重复锁定回放同一任务） */
+  /** B5 批量锁定备货单：逐单结果，失败不连坐 */
+  batchLockPrepOrders: (prepOrderIds: number[]) =>
+    request<{ id: number; ok: boolean; message: string }[]>(
+      MerchantEndpoints.prepOrdersBatchLock,
+      'POST',
+      { prepOrderIds }
+    ),
   lockPrepOrder: (id: number | string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
       MerchantEndpoints.prepOrderLock(id),

@@ -600,7 +600,8 @@ public class MerchantPortalController {
         return ApiResponse.ok(support.merchantFinanceService().getSettlementBatchDetail(userId(request), batchNo));
     }
 
-    @RequiresPermissions("merchant:settlements:export")
+    @RequiresPermissions(value = {"merchant:settlements:export", "merchant:settlements:view"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/settlements/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportSettlements(
             HttpServletRequest request,
@@ -625,6 +626,15 @@ public class MerchantPortalController {
             @PathVariable String skuId,
             @RequestBody UpdateMerchantSkuPriceRequest body) {
         return ApiResponse.ok(support.skuPricingService().updatePricing(userId(request), skuId, body));
+    }
+
+    /** 第四轮 B2：勾选多柜同价批量保存，逐条独立落库、逐条回结果（同价重放幂等）。 */
+    @RequiresPermissions("merchant:pricing:edit")
+    @PostMapping("/pricing/skus/batch")
+    public ApiResponse<BatchMerchantSkuPriceResultDto> updatePricingBatch(
+            HttpServletRequest request,
+            @RequestBody BatchUpdateMerchantSkuPriceRequest body) {
+        return ApiResponse.ok(support.skuPricingService().updatePricingBatch(userId(request), body));
     }
 
     @RequiresPermissions("merchant:pricing:view")
@@ -660,7 +670,8 @@ public class MerchantPortalController {
         return ApiResponse.ok(support.invoiceService().saveTaxProfile(userId(request), body));
     }
 
-    @RequiresPermissions("merchant:reports:export")
+    @RequiresPermissions(value = {"merchant:reports:export", "merchant:orders:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/orders/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportOrders(
             HttpServletRequest request,
@@ -669,7 +680,8 @@ public class MerchantPortalController {
         return csvAttachment("merchant-orders.csv", csv);
     }
 
-    @RequiresPermissions("merchant:reports:export")
+    @RequiresPermissions(value = {"merchant:reports:export", "merchant:splits:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/revenue-splits/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportSplits(
             HttpServletRequest request,
@@ -680,7 +692,8 @@ public class MerchantPortalController {
         return csvAttachment("merchant-splits.csv", csv);
     }
 
-    @RequiresPermissions("merchant:reports:export")
+    @RequiresPermissions(value = {"merchant:reports:export", "merchant:reports:view"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/device-reports/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportDeviceReports(HttpServletRequest request) {
         byte[] csv = merchantPortalService.exportDeviceReportsCsv(userId(request));
@@ -904,6 +917,17 @@ public class MerchantPortalController {
         return ApiResponse.ok(support.merchantAnalyticsService().overview(userId(request), days, deviceId));
     }
 
+    /** 柜间对比（第六轮路A）：商户多柜收入/毛利/订单/动销/覆盖，sort=revenue|margin|orders|sellThrough|cover。 */
+    @RequiresPermissions("merchant:analytics:view")
+    @GetMapping("/analytics/device-compare")
+    public ApiResponse<List<MerchantDeviceCompareDto>> analyticsDeviceCompare(
+            HttpServletRequest request,
+            @RequestParam(name = "days", defaultValue = "30") int days,
+            @RequestParam(name = "sort", required = false) String sort) {
+        return ApiResponse.ok(support.merchantAnalyticsService()
+                .deviceCompare(userId(request), days, sort));
+    }
+
     @RequiresPermissions("merchant:analytics:view")
     @GetMapping("/analytics/sales-reports")
     public ApiResponse<List<SalesReportRowDto>> salesReports(
@@ -916,7 +940,8 @@ public class MerchantPortalController {
                 userId(request), dim, fromDate, toDate, deviceId));
     }
 
-    @RequiresPermissions("merchant:reports:export")
+    @RequiresPermissions(value = {"merchant:reports:export", "merchant:analytics:view"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/analytics/sales-reports/export", produces = "text/csv")
     public ResponseEntity<byte[]> salesReportsExport(
             HttpServletRequest request,
@@ -1068,6 +1093,14 @@ public class MerchantPortalController {
     public ApiResponse<MerchantUserDto> enableTeamUser(
             HttpServletRequest request, @PathVariable long targetUserId) {
         return ApiResponse.ok(merchantPortalService.enableTeamUser(userId(request), targetUserId));
+    }
+
+    /** V605 owner 转让：管理员转给同商户在职成员，转让者降为店员。 */
+    @RequiresPermissions("merchant:users:edit")
+    @PostMapping("/team/users/{targetUserId}/transfer-ownership")
+    public ApiResponse<MerchantUserDto> transferOwnership(
+            HttpServletRequest request, @PathVariable long targetUserId) {
+        return ApiResponse.ok(merchantPortalService.transferOwnership(userId(request), targetUserId));
     }
 
     @RequiresPermissions("merchant:users:reset-password")

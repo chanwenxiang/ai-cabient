@@ -64,6 +64,9 @@ export const AdminEndpoints = {
     `${ops}/exceptions/${encodeURIComponent(exceptionId)}/unarchive`,
   exceptionClaim: (exceptionId: string) =>
     `${ops}/exceptions/${encodeURIComponent(exceptionId)}/claim`,
+  /** B4 批量领取/归档：涉钱异常服务端逐条拒绝，返回逐条结果 */
+  exceptionsBatchClaim: `${ops}/exceptions/batch-claim`,
+  exceptionsBatchArchive: `${ops}/exceptions/batch-archive`,
   exceptionResolve: (exceptionId: string) =>
     `${ops}/exceptions/${encodeURIComponent(exceptionId)}/resolve`,
   exceptionNotes: (exceptionId: string) =>
@@ -311,6 +314,8 @@ export const AdminEndpoints = {
    */
   merchantsCatalogPage: (extra?: Record<string, string | number>) =>
     `${ops}/merchants?${adminCatalogQuery(extra)}`,
+  /** 商户详情（全量未脱敏，ops:merchant:edit）：列表已脱敏，编辑前必须拉详情回填。 */
+  merchantDetail: (merchantId: string) => `${ops}/merchants/${encodeURIComponent(merchantId)}`,
   merchantsProfitSharingStatus: `${ops}/merchants/profit-sharing/status`,
   merchantsRevenueSplits: (query: URLSearchParams | string) =>
     typeof query === 'string'
@@ -356,6 +361,7 @@ export const AdminEndpoints = {
    */
   opsSkusOptions: `${API_PREFIX}/ops/skus`,
   sku: (skuId: string) => `${ops}/skus/${encodeURIComponent(skuId)}`,
+  skuRecall: (skuId: string) => `${ops}/skus/${encodeURIComponent(skuId)}/recall`,
   skusImage: `${ops}/skus/image`,
   merchantsLicenseUpload: `${ops}/merchants/license-upload`,
 
@@ -408,6 +414,8 @@ export const AdminEndpoints = {
   expiryAlertsEnsure: `${ops}/expiry/alerts/ensure`,
   expiryAlertCreateReplenishment: (taskId: string | number) =>
     `${ops}/expiry/alerts/${encodeURIComponent(String(taskId))}/create-replenishment`,
+  /** B7 临期批量生成：同柜合并一条路线，逐条结果 */
+  expiryAlertsBatchCreate: `${ops}/expiry/alerts/batch-create-replenishment`,
 
   /** 仓配 / 供应商 / 采购 */
   warehouseList: (query: URLSearchParams | string) =>
@@ -427,6 +435,9 @@ export const AdminEndpoints = {
   /** 2026-12-23：仓库手工入库审批（其他入库 / 入库到货位）通过后落库存 */
   warehouseInboundApprovalReview: (docNo: string) =>
     `${ops}/warehouse/inbound-adjustments/${encodeURIComponent(docNo)}/review`,
+  /** 入库审批前只读明细（盲批闭合）：拉不到明细前端取消审批 */
+  warehouseInboundApprovalDetail: (docNo: string) =>
+    `${ops}/warehouse/inbound-adjustments/${encodeURIComponent(docNo)}`,
   warehouseOutbounds: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/warehouse/outbounds?${query}`
@@ -626,6 +637,8 @@ export const AdminEndpoints = {
     `${ops}/invoices/${encodeURIComponent(String(invoiceId))}/issue`,
   invoiceReject: (invoiceId: string | number) =>
     `${ops}/invoices/${encodeURIComponent(String(invoiceId))}/reject`,
+  invoiceDeliver: (invoiceId: string | number) =>
+    `${ops}/invoices/${encodeURIComponent(String(invoiceId))}/deliver`,
   lineRoutes: `${ops}/line-routes`,
   lineRouteUpdate: (routeId: string | number) =>
     `${ops}/line-routes/${encodeURIComponent(String(routeId))}`,
@@ -638,7 +651,8 @@ export const AdminEndpoints = {
   lineRouteChiefManagers: `${ops}/line-routes/chief-managers`,
   lineCommissionMonthlySummary: (month: string) =>
     `${ops}/line-routes/monthly-summary?month=${encodeURIComponent(month)}`,
-  staffWallets: `${ops}/staff-wallets`,
+  // 批次B：补货员钱包列表已分页（PageResult），调用方须传 page/size 并读 items/total
+  staffWallets: (page = 0, size = 20) => `${ops}/staff-wallets?page=${page}&size=${size}`,
   staffWalletLedger: (staffUserId: string | number) =>
     `${ops}/staff-wallets/${encodeURIComponent(String(staffUserId))}/ledger`,
   staffWalletPayout: (staffUserId: string | number) =>
@@ -792,6 +806,12 @@ export const AdminEndpoints = {
   systemConfigAlertTest: `${ops}/system-configs/alert-test`,
   /** 功能开关注册表（权威清单，只读）：驱动「参数配置」页的分组筛选与类型化控件 */
   systemConfigFeatureFlags: `${ops}/system-configs/feature-flags`,
+  /** 危险配置双人复核：待复核列表 + 批准/驳回（申请人不能自批，后端三重校验） */
+  systemConfigChangeRequestsPending: `${ops}/system-configs/change-requests/pending`,
+  systemConfigChangeRequestApprove: (requestId: string | number) =>
+    `${ops}/system-configs/change-requests/${encodeURIComponent(String(requestId))}/approve`,
+  systemConfigChangeRequestReject: (requestId: string | number) =>
+    `${ops}/system-configs/change-requests/${encodeURIComponent(String(requestId))}/reject`,
   dicts: `${ops}/dicts`,
   dictTypes: `${ops}/dicts/types`,
   dictType: (dictType: string) => `${ops}/dicts/types/${encodeURIComponent(dictType)}`,
@@ -831,6 +851,10 @@ export const AdminEndpoints = {
     `${ops}/approvals/tasks/${encodeURIComponent(String(taskId))}/read`,
   approvalsMessageRead: (messageId: string | number) =>
     `${ops}/approvals/messages/${encodeURIComponent(String(messageId))}/read`,
+  /** 收件箱批量标已读（替代打开面板时逐条 POST 的 N+1） */
+  approvalsInboxRead: `${ops}/approvals/inbox/read`,
+  /** B6 独立审批页批量审批：逐条分发各业务 review，权限/节点校验不绕过 */
+  approvalsBatchReview: `${ops}/approvals/batch-review`,
   orgTree: `${ops}/org/tree`,
   orgNodes: `${ops}/org/nodes`,
   orgNode: (nodeId: string | number) => `${ops}/org/nodes/${encodeURIComponent(String(nodeId))}`,
@@ -1008,6 +1032,11 @@ export const AdminEndpoints = {
       ? `${ops}/inventory/write-off/claims?${query}`
       : `${ops}/inventory/write-off/claims?${query.toString()}`,
   /** 待索赔台账按责任方汇总（谁该赔多少钱）。 */
+  /** 货损率只读报表（按柜/人/月，报损成本/销售出库成本） */
+  inventoryLossRate: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/inventory/write-off/loss-rate?${query}`
+      : `${ops}/inventory/write-off/loss-rate?${query.toString()}`,
   inventoryWriteOffClaimsSummary: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/inventory/write-off/claims/summary?${query}`
@@ -1028,6 +1057,9 @@ export const AdminEndpoints = {
     typeof query === 'string'
       ? `${ops}/reconciliation/run?${query}`
       : `${ops}/reconciliation/run?${query.toString()}`,
+  /** B14 一键跑全部渠道（WECHAT/ALIPAY），逐渠道结果 */
+  reconciliationRunAll: (date: string) =>
+    `${ops}/reconciliation/run-all?date=${encodeURIComponent(date)}`,
   reconciliation: (reconId: string | number) =>
     `${ops}/reconciliation/${encodeURIComponent(String(reconId))}`,
   consistencyFailures: `${ops}/consistency/failures`,
@@ -1071,12 +1103,25 @@ export const AdminEndpoints = {
   dispute: (ticketId: string) => `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}`,
   disputeClaim: (ticketId: string) =>
     `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}/claim`,
+  /** B4 批量领取/归档（关闭已解决），逐条结果 */
+  disputesBatchClaim: `${API_PREFIX}/ops/disputes/batch-claim`,
+  disputesBatchClose: `${API_PREFIX}/ops/disputes/batch-close`,
   disputeResolve: (ticketId: string) =>
     `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}/resolve`,
   disputeClose: (ticketId: string) =>
     `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}/close`,
   disputeReopen: (ticketId: string) =>
     `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}/reopen`,
+  /**
+   * 第六轮【售后客服】新端点在 `/ops/admin/disputes` 下（与旧争议路径并存，勿混用）：
+   * 证据包 / 回复消费者 / 历史聚合。字段契约见 utils/dispute-support 归一层。
+   */
+  disputeEvidence: (ticketId: string) =>
+    `${ops}/disputes/${encodeURIComponent(ticketId)}/evidence`,
+  disputeReply: (ticketId: string) =>
+    `${ops}/disputes/${encodeURIComponent(ticketId)}/reply`,
+  disputeRelated: (ticketId: string) =>
+    `${ops}/disputes/${encodeURIComponent(ticketId)}/related`,
   restockOpenDoor: `${API_PREFIX}/ops/restock/open-door`,
 
   /**
@@ -1225,6 +1270,7 @@ export const ADMIN_ENDPOINT_PILOT_LITERALS = [
   '/api/v2/ops/admin/recharge',
   // 非 /ops/admin 前缀：争议与补货开门（debt-tracker D1 / lessons #115）
   '/api/v2/ops/disputes',
+  '/api/v2/ops/admin/disputes',
   '/api/v2/ops/restock/open-door',
   // 券 / 活动 / 公告 / 反馈（debt-tracker D2）
   '/api/v2/coupons',

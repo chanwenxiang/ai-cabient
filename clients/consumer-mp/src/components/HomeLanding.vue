@@ -52,11 +52,22 @@
               · 原 .error-action 白字压 rgba(255,255,255,.14) 对比度仅 2.3:1；ghost 浅底青绿字可读。
             -->
             <view class="error-actions">
+              <!-- A1：409 待支付拦截不是重试能解的（必然再 409），主动作直达付款，付完自动续开原柜 -->
               <app-button
-                v-if="landingErrorKind === 'balance'"
+                v-if="pendingPayment"
                 variant="primary"
                 :block="false"
-                label="去充值"
+                :loading="payingPending"
+                :disabled="payingPending"
+                :label="payingPending ? '支付中…' : '去支付'"
+                @click="$emit('payPending')"
+              />
+              <!-- 2026-12-24 支付宝审查：在线充值未开通时不引导充值死路，改客服/敬请期待 -->
+              <app-button
+                v-else-if="landingErrorKind === 'balance'"
+                variant="primary"
+                :block="false"
+                :label="rechargeUnavailable ? '联系客服' : '去充值'"
                 @click="$emit('recharge')"
               />
               <app-button
@@ -164,15 +175,13 @@
       </view>
       <!-- #endif -->
       <!--
-        支付宝端底部品牌标语（对齐微信端支付分标语位与文案格式）：芝麻先享（动态金额
-        模式）对标微信支付分「先享后付」。准入门槛同为 550 分（芝麻信用 550 分及以上，
-        与微信支付分 550 分门槛一致，见人民银行征信局报告/人民日报客户端）。
-        芝麻先享尚未开通（卡服务商解约），此处先放纯文字占位，等开通 + 拿到官方 logo
-        后补图标（同微信 payscore-logo 的官方切图口径）。
+        2026-12-24 文案合规：支付宝免密/芝麻先享尚未开通，实际回落账户余额预授权冻结。
+        撤下「芝麻先享 | 550分及以上优享」标语（未开通却宣称权益属误导），
+        改为与实际一致的余额预授权表述；免密正式开通后再恢复品牌标语。
       -->
       <!-- #ifdef MP-ALIPAY -->
       <view class="landing-score">
-        <text class="zhima-slogan">芝麻先享 | 550分及以上优享</text>
+        <text class="zhima-slogan">余额预授权开门 · 关门按实际取货结算</text>
       </view>
       <!-- #endif -->
     </view>
@@ -252,12 +261,17 @@ const props = defineProps<{
   landingError: string;
   showManual: boolean;
   deviceInput: string;
+  pendingPayment?: boolean;
+  payingPending?: boolean;
+  /** 在线充值未开通（支付宝支付未开通）：余额不足主动作改「联系客服」。 */
+  rechargeUnavailable?: boolean;
 }>();
 
 const emit = defineEmits<{
   scan: [];
   retry: [];
   recharge: [];
+  payPending: [];
   coupons: [];
   mine: [];
   login: [];

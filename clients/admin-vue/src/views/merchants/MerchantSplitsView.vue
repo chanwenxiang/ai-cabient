@@ -1276,6 +1276,8 @@ const orgForm = ref({
   // MA-165：提现资质两字段（WithdrawEligibilityService 校验要求非空，此前无编辑入口）
   legalPerson: '',
   businessLicenseUrl: '',
+  // 列表已脱敏：receiverId 只能来自详情接口，保存时原样带回，避免被掩码/空值覆盖。
+  wechatReceiverId: '' as string | null,
   parentMerchantId: '' as string | null,
   // 2026-10-17 拍板「平台分账先不收」：新建商户默认 0=平台不抽成，要抽成由运营显式填
   platformRateBps: 0,
@@ -1811,12 +1813,14 @@ async function toggleFlag(
 ) {
   if (!canEdit.value) return;
   try {
+    // 列表行已脱敏：开关回写前先拉详情，禁止把掩码电话/receiverId 写回。
+    const detail = await api.request<MerchantDto>(AdminEndpoints.merchantDetail(row.merchantId), 'GET');
     await api.request(AdminEndpoints.merchants, 'POST', {
-      merchantId: row.merchantId,
-      merchantName: row.merchantName,
-      contactPhone: row.contactPhone,
-      platformRateBps: row.platformRateBps,
-      wechatReceiverId: row.wechatReceiverId,
+      merchantId: detail.merchantId,
+      merchantName: detail.merchantName,
+      contactPhone: detail.contactPhone,
+      platformRateBps: detail.platformRateBps,
+      wechatReceiverId: detail.wechatReceiverId,
       status: row.status,
       remark: row.remark,
       parentMerchantId: row.parentMerchantId ?? '',
@@ -1835,18 +1839,28 @@ async function toggleFlag(
   }
 }
 
-function openOrgEdit(row?: MerchantDto) {
+async function openOrgEdit(row?: MerchantDto) {
   if (row) {
+    // 安全路2：列表行已脱敏（电话/receiverId/法人/执照），编辑必须先拉详情（ops:merchant:edit）回填，
+    // 否则保存会把掩码写回覆盖真实值（服务端也会拒收掩码）。
+    let detail: MerchantDto;
+    try {
+      detail = await api.request<MerchantDto>(AdminEndpoints.merchantDetail(row.merchantId), 'GET');
+    } catch (e) {
+      ElMessage.error(e instanceof Error ? e.message : '商户详情加载失败');
+      return;
+    }
     orgForm.value = {
       editing: true,
-      merchantId: row.merchantId,
-      merchantName: row.merchantName || '',
-      contactPhone: row.contactPhone || '',
-      legalPerson: row.legalPerson || '',
-      businessLicenseUrl: row.businessLicenseUrl || '',
-      parentMerchantId: row.parentMerchantId || '',
-      platformRateBps: row.platformRateBps ?? 0,
-      status: row.status || 'ACTIVE'
+      merchantId: detail.merchantId,
+      merchantName: detail.merchantName || '',
+      contactPhone: detail.contactPhone || '',
+      legalPerson: detail.legalPerson || '',
+      businessLicenseUrl: detail.businessLicenseUrl || '',
+      wechatReceiverId: detail.wechatReceiverId || '',
+      parentMerchantId: detail.parentMerchantId || '',
+      platformRateBps: detail.platformRateBps ?? 0,
+      status: detail.status || 'ACTIVE'
     };
   } else {
     orgForm.value = {
@@ -1856,6 +1870,7 @@ function openOrgEdit(row?: MerchantDto) {
       contactPhone: '',
       legalPerson: '',
       businessLicenseUrl: '',
+      wechatReceiverId: '',
       parentMerchantId: '',
       platformRateBps: 0,
       status: 'ACTIVE'
@@ -1886,7 +1901,7 @@ async function saveOrg() {
       legalPerson: f.legalPerson.trim() ?? null,
       businessLicenseUrl: f.businessLicenseUrl.trim() ?? null,
       platformRateBps: f.platformRateBps,
-      wechatReceiverId: existing?.wechatReceiverId,
+      wechatReceiverId: f.wechatReceiverId || existing?.wechatReceiverId,
       status: f.status || 'ACTIVE',
       remark: existing?.remark,
       parentMerchantId: f.parentMerchantId || '',

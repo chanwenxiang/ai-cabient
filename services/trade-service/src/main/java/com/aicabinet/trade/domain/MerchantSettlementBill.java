@@ -47,6 +47,18 @@ public class MerchantSettlementBill {
     /** WECHAT_FAILED/FAILED 行数 */
     private int failedCount;
 
+    /**
+     * 当期促销让利合计（分）= 活动优惠 + 券抵扣（订单 created_at 归月，口径见
+     * MerchantSettlementBillService）。仅展示行：让利已体现在券后实付/分账里，不另扣商户。
+     */
+    private long promotionDiscountCents;
+
+    /** 让利中平台承担份额（分，costBearer=PLATFORM 的活动/券）。 */
+    private long platformPromotionDiscountCents;
+
+    /** 让利中商户承担份额（分）= 合计 − 平台份额。 */
+    private long merchantPromotionDiscountCents;
+
     private Instant computedAt;
 
     private Instant confirmedAt;

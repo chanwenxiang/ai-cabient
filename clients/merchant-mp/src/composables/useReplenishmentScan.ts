@@ -33,6 +33,8 @@ export function useReplenishmentScan(opts: {
   canRequest: ComputedRef<boolean>;
   askConfirm: AskConfirm;
   openTask: (task: Task) => Promise<void>;
+  /** 第四轮 B3：扫码命中任务后自动签到（服务端定位/任务校验不变，失败仍可手动签到） */
+  autoCheckIn?: () => Promise<void>;
   /** 扫到无系统任务的柜机时，直接进入该柜的临时补货页 */
   openSelfReplenish?: (deviceId: string) => void;
   adjustQty: (line: Line, delta: number) => boolean;
@@ -81,6 +83,8 @@ export function useReplenishmentScan(opts: {
         return;
       }
       showSuccess('柜机核对一致');
+      // B3：核对一致即自动签到，省掉再点「现场签到」
+      if (!opts.selected.value?.checkInAt) await opts.autoCheckIn?.();
     } finally {
       opts.scanning.value = false;
     }
@@ -110,6 +114,8 @@ export function useReplenishmentScan(opts: {
       const open = findActiveTaskForDevice(key);
       if (open) {
         await opts.openTask(open);
+        // B3：扫码到柜即自动签到（定位/距离仍由服务端校验，失败保留手动签到按钮）
+        if (!open.checkInAt && !opts.selected.value?.checkInAt) await opts.autoCheckIn?.();
         return;
       }
       // 无系统派发任务≠不能补货：有权限时直接转入该柜的临时补货，避免扫码后只剩一句「没有任务」

@@ -5,8 +5,12 @@ import {
   canSubmitSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
-  satellitePurchaseStatusLabel
-} from './purchase-display';
+  lastPurchaseUnitCostCents,
+  parsePurchaseQtyInput,
+  satellitePurchaseStatusLabel,
+  satellitePurchaseSubmitHint,
+  satelliteReceiveHint
+} from './purchase-display'; 
 
 describe('purchase-display', () => {
   it('maps purchase status to Chinese without hash prefix', () => {
@@ -66,9 +70,64 @@ describe('purchase-display', () => {
     expect(canConfirmSatelliteReceive([])).toBe(false);
   });
 
+  it('B8 数量直输只认非负整数并钳制', () => {
+    expect(parsePurchaseQtyInput('50')).toBe(50);
+    expect(parsePurchaseQtyInput(' 0 ')).toBe(0);
+    expect(parsePurchaseQtyInput('')).toBeNull();
+    expect(parsePurchaseQtyInput('1.5')).toBeNull();
+    expect(parsePurchaseQtyInput('-3')).toBeNull();
+    expect(parsePurchaseQtyInput('99999')).toBe(9999);
+    expect(parsePurchaseQtyInput('2', { min: 3, max: 10 })).toBe(3);
+  });
+
+  it('B8 上次价同供应商优先、最新单为准、驳回单不算', () => {
+    const orders = [
+      {
+        purchaseOrderId: 9,
+        supplierId: 'SUP-2',
+        status: 'RECEIVED',
+        lines: [{ skuId: 'SKU-A', unitCostCents: 999 }]
+      },
+      {
+        purchaseOrderId: 8,
+        supplierId: 'SUP-1',
+        status: 'RECEIVED',
+        lines: [{ skuId: 'SKU-A', unitCostCents: 320 }]
+      },
+      {
+        purchaseOrderId: 10,
+        supplierId: 'SUP-1',
+        status: 'REJECTED',
+        lines: [{ skuId: 'SKU-A', unitCostCents: 111 }]
+      }
+    ];
+    expect(lastPurchaseUnitCostCents(orders, 'SKU-A', 'SUP-1')).toBe(320);
+    expect(lastPurchaseUnitCostCents(orders, 'SKU-A', 'SUP-3')).toBe(999);
+    expect(lastPurchaseUnitCostCents(orders, 'SKU-B', 'SUP-1')).toBeNull();
+  });
+
   it('defaults batch to yyyymmdd and expiry about 90 days out', () => {
     const now = new Date('2026-10-05T00:00:00');
     expect(defaultSatelliteReceiveBatch(now)).toBe('20261005');
     expect(defaultSatelliteReceiveExpiry(now)).toBe('2027-01-03');
   });
-});
+
+  it('禁用按钮给缺项原因（2026-12-24 体验审查）', () => {
+    expect(
+      satellitePurchaseSubmitHint({ warehouseId: '', supplierId: '', lines: [] })
+    ).toContain('选择仓库');
+    expect(
+      satellitePurchaseSubmitHint({
+        warehouseId: 'WH-1',
+        supplierId: 'SUP-1',
+        lines: [{ selected: true, qty: 1 }]
+      })
+    ).toBe('');
+    expect(satelliteReceiveHint([{ batchNo: '', expiryDate: '', receivedQty: 0 }])).toContain(
+      '补齐批次'
+    );
+    expect(
+      satelliteReceiveHint([{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }])
+    ).toBe('');
+  });
+}); 

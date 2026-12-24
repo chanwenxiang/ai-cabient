@@ -26,11 +26,20 @@
           </el-button-group>
         </template>
         <span v-if="selectable && table.hasSelection" class="crud-table__selection-hint">
-          已选 {{ table.selectedKeys.length }} 项
-          <el-button link type="primary" size="small" @click="table.clearSelection()"
-            >清空</el-button
+          已选 {{ table.selectedKeys.length }} 项<template v-if="table.reserveSelection">
+            （跨页保留）</template
           >
+          <el-button link type="primary" size="small" @click="onClearSelection">清空</el-button>
         </span>
+        <el-button
+          v-if="selectable && table.reserveSelection && table.total > table.displayItems.length"
+          link
+          type="primary"
+          size="small"
+          :loading="table.selectingAll"
+          @click="onSelectAllFiltered"
+          >全选筛选结果（共 {{ table.total }} 条）</el-button
+        >
       </div>
       <div class="crud-table__meta-right">
         <el-button
@@ -187,6 +196,7 @@
     <div
       ref="tableWrapRef"
       class="crud-table__table"
+      :aria-busy="table.loading ? 'true' : 'false'"
       :class="{ 'is-fixshadow': fixShadowEnabled }"
       :style="tableMaxHeight ? { maxHeight: `${tableMaxHeight}px` } : undefined"
     >
@@ -207,13 +217,30 @@
             紧凑空态（原为 el-empty 大图，实测占 278–318px 且无出口动作）。
             小图标 + 一行说明 + 可选动作；页面可用 #empty-extra 插槽补「新建/上传」等出口。
           -->
-          <div v-if="table.hydrated && !table.loading" class="crud-empty">
+          <div
+            v-if="table.hydrated && !table.loading"
+            class="crud-empty"
+            :role="table.loadFailed ? 'alert' : 'status'"
+          >
             <!-- 拉取失败与「真的没有数据」必须分开显示：以前失败也走空态，运营会以为库里没单 -->
             <el-icon class="crud-empty__icon">
               <WarningFilled v-if="table.loadFailed" />
               <Files v-else />
             </el-icon>
-            <p class="crud-empty__text">{{ table.loadFailed ? '加载失败，请重试' : emptyText }}</p>
+            <p class="crud-empty__text">
+              {{ table.loadFailed ? '加载失败，数据可能未拉全' : emptyText }}
+            </p>
+            <!-- 失败文案说重试就必须给就近出口（审查 §三.3），不要让运营去找工具行刷新 -->
+            <el-button
+              v-if="table.loadFailed"
+              size="small"
+              type="primary"
+              plain
+              :icon="Refresh"
+              :loading="table.loading"
+              @click="table.refresh()"
+              >重新加载</el-button
+            >
             <div v-if="$slots['empty-extra']" class="crud-empty__extra">
               <slot name="empty-extra" />
             </div>
@@ -222,6 +249,7 @@
         <el-table-column
           v-if="selectable"
           type="selection"
+          :reserve-selection="!!table.reserveSelection"
           width="48"
           align="center"
           class-name="col-status"
@@ -319,7 +347,8 @@ import { ADMIN_LIST_PAGE_SIZES } from '@/utils/admin-list-pager';
 import { readUiPref, readUiPrefList, writeUiPref } from '@/utils/ui-prefs';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
+import { confirmDanger } from '@/utils/danger-confirm';
 
 /**
  * 全站统一表格壳：多选 / 升降序切换（无表头箭头）/ 固定操作列 / 分页 / 空态
@@ -535,6 +564,11 @@ watch(
       restoreRowSelection(restore);
       return;
     }
+    if (table.reserveSelection && table.selectedKeys?.length) {
+      // B11：EP reserve-selection 按 row-key 保留别页勾选；当前页行是新实例时补勾
+      restoreRowSelection(table.selectedKeys);
+      return;
+    }
     tableRef.value?.clearSelection();
   },
   { flush: 'post' }
@@ -551,6 +585,18 @@ function restoreRowSelection(keys: Array<string | number>) {
   for (const row of table.displayItems) {
     if (want.has(rowId(row))) ref.toggleRowSelection(row, true);
   }
+}
+
+/** 清空必须同时清 EP 勾选态，只清 selectedKeys 会留下「看着勾着、实际没选」 */
+function onClearSelection() {
+  tableRef.value?.clearSelection();
+  table.clearSelection();
+}
+
+/** B11 按筛选全选后，把当前页行补勾上（别页行只在 selectedKeys/快照里） */
+async function onSelectAllFiltered() {
+  await table.selectAllFiltered();
+  restoreRowSelection(table.selectedKeys);
 }
 
 const auth = useAuthStore();
@@ -637,15 +683,12 @@ async function dataDelete(row: any) {
     ElMessage.error('无法确定该行主键，已取消删除');
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      `确认删除 ${props.manageTable}.${id}？其可级联的下游数据会一并删除，且不可恢复。`,
-      '删除数据',
-      { type: 'warning', confirmButtonText: '删除' }
-    );
-  } catch {
-    return;
-  }
+  const confirmed = await confirmDanger({
+    action: '删除数据',
+    target: `${props.manageTable}.${id}`,
+    consequence: '其可级联的下游数据会一并删除。'
+  });
+  if (!confirmed) return;
   try {
     await api.request(AdminEndpoints.dataDelete(props.manageTable, id), 'DELETE');
     ElMessage.success('已删除');
@@ -658,18 +701,12 @@ async function dataDelete(row: any) {
 async function dataBatchDelete() {
   const rows = table.pickSelected(table.displayItems);
   if (!rows.length) return;
-  try {
-    await ElMessageBox.confirm(
-      `确认删除选中的 ${rows.length} 行？其可级联的下游数据会一并删除，且不可恢复。`,
-      '批量删除',
-      {
-        type: 'warning',
-        confirmButtonText: '删除'
-      }
-    );
-  } catch {
-    return;
-  }
+  const confirmed = await confirmDanger({
+    action: '批量删除',
+    target: `选中的 ${rows.length} 行（${props.manageTable}）`,
+    consequence: '其可级联的下游数据会一并删除。'
+  });
+  if (!confirmed) return;
   let ok = 0;
   let noKey = 0;
   const failures: string[] = [];

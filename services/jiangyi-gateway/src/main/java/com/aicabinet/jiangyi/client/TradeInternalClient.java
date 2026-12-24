@@ -7,9 +7,12 @@ import com.aicabinet.common.dto.SessionDto;
 import com.aicabinet.common.dto.VisionRecognitionResultDto;
 import com.aicabinet.common.dto.VisionResultIngestResponseDto;
 import com.aicabinet.common.http.OutboundHttp;
+import com.aicabinet.common.security.DeviceSettlementCredentialProvider;
 import com.aicabinet.common.security.InternalApiProperties;
+import com.aicabinet.common.security.SettlementCredentialProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
@@ -34,12 +37,31 @@ public class TradeInternalClient {
 
     private final RestClient restClient;
     private final InternalApiProperties internalApiProperties;
+    private final DeviceSettlementCredentialProvider settlementCredentials;
 
+    @Autowired
     public TradeInternalClient(@Value("${aicabinet.trade-service.url:http://localhost:8080}") String baseUrl,
-                               InternalApiProperties internalApiProperties) {
+                               InternalApiProperties internalApiProperties,
+                               SettlementCredentialProperties settlementCredentialProperties) {
         // S1（2026-11-12）：内部 RPC 档（10s / 30s）构造统一到 common-core 的 OutboundHttp
         this.restClient = OutboundHttp.internalRpc().baseUrl(baseUrl).build();
         this.internalApiProperties = internalApiProperties;
+        this.settlementCredentials = new DeviceSettlementCredentialProvider(settlementCredentialProperties);
+    }
+
+    /** 存量构造形态（无单机凭据配置）：结算端点恒走 fleet 回退，单测/兼容用。 */
+    public TradeInternalClient(String baseUrl, InternalApiProperties internalApiProperties) {
+        this(baseUrl, internalApiProperties, SettlementCredentialProperties.empty());
+    }
+
+    /** 本进程结算调用 fleet 回退累计（凭据缺失设备数次，运维对账用）。 */
+    public long settlementFleetFallbackCount() {
+        return settlementCredentials.fleetFallbackCount();
+    }
+
+    /** 本进程观测到的结算凭据缺失设备集合（运维对账用）。 */
+    public java.util.Set<String> settlementCredentialMissingDeviceIds() {
+        return settlementCredentials.missingDeviceIds();
     }
 
     /** 构造 ApiResponse&lt;T&gt; 的泛型 Type（Jackson/RestClient 泛型反序列化）。 */
@@ -314,17 +336,21 @@ public class TradeInternalClient {
 
     // ---------- 转发面（上报归一化用） ----------
 
-    /** 门状态转发（gateway 合成 door-event：模式一无关门上报，识别前先 CLOSED）。 */
+    /**
+     * 门状态转发（gateway 合成 door-event：模式一无关门上报，识别前先 CLOSED）。
+     * V595 一机一密：按 body deviceId 带单机凭据头（已注入时），trade 优先校验且
+     * 失败不回退；未注入该机凭据时只带 fleet key 回退并 WARN 计数（逐机迁移）。
+     */
     public SessionDto doorEvent(DoorEventRequest request) {
-        ApiResponse<SessionDto> resp = post("/internal/v1/sessions/door-event",
-                request, SessionDto.class);
+        ApiResponse<SessionDto> resp = postSettlement("/internal/v1/sessions/door-event",
+                request, SessionDto.class, request == null ? null : request.deviceId());
         return resp == null ? null : resp.data();
     }
 
-    /** 识别结果转发（edge-results 结算链路）。 */
+    /** 识别结果转发（edge-results 结算链路）。单机凭据口径同 {@link #doorEvent}。 */
     public VisionResultIngestResponseDto edgeResults(VisionRecognitionResultDto result) {
-        ApiResponse<VisionResultIngestResponseDto> resp = post("/internal/v1/vision/edge-results",
-                result, VisionResultIngestResponseDto.class);
+        ApiResponse<VisionResultIngestResponseDto> resp = postSettlement("/internal/v1/vision/edge-results",
+                result, VisionResultIngestResponseDto.class, result == null ? null : result.deviceId());
         return resp == null ? null : resp.data();
     }
 
@@ -336,6 +362,22 @@ public class TradeInternalClient {
     public void postRecognitionReport(RecognitionReportRequest report) {
         post("/internal/v1/jiangyi/recognition-reports", report);
     }
+
+    /**
+     * 设备事件 durable outbox 入队（V596，P2）：转发识别/开门失败到 trade 失败时落
+     * trade {@code device_event_outbox}，由 trade 定时重试投递、超限死信告警。
+     * 入队幂等（bizKey 唯一键 ON CONFLICT DO NOTHING），重复入队仍回 200 可安全重发；
+     * 本方法抛异常 = trade 不可达/拒绝，调用方（DeviceEventOutboxClient）暂存 Redis 补入队。
+     */
+    public void enqueueDeviceEventOutbox(String eventType, String bizKey, String sessionId,
+                                         String deviceId, String payloadJson) {
+        post("/internal/v1/device-event-outbox",
+                new DeviceEventOutboxRequest(eventType, bizKey, sessionId, deviceId, payloadJson));
+    }
+
+    /** 与 trade DeviceEventOutboxInternalController.EnqueueRequest 对齐。 */
+    public record DeviceEventOutboxRequest(String eventType, String bizKey, String sessionId,
+                                           String deviceId, String payloadJson) {}
 
     /** 与 trade JiangyiInternalController.RecognitionReportRequest 对齐（formsJson/itemsJson 为原文 JSON 串）。 */
     public record RecognitionReportRequest(String deviceId, String orderNo, String transactionId,
@@ -368,10 +410,31 @@ public class TradeInternalClient {
     }
 
     private <T> ApiResponse<T> post(String path, Object body, Class<T> dataType, Object... uriVars) {
+        return postWithHeaders(path, body, dataType, Map.of(), uriVars);
+    }
+
+    /**
+     * 结算驱动型端点专用（V595）：fleet key 照带（回退路径需要），另按 deviceId
+     * 注入单机凭据头；trade 带凭据时优先校验、失败 401 不回退——注入的 secret
+     * 与签发不一致会立刻暴露而非被 fleet 回退掩盖。轮换 SOP：先从转发方配置
+     * 摘除该机旧条目（暂走 fleet 回退）→ ops 轮换签发 → 注入新明文重启转发方，
+     * 避免旧 secret 在轮换后恒 401 且不回退。首次签发无此窗口（签发前本就回退）。
+     */
+    private <T> ApiResponse<T> postSettlement(String path, Object body, Class<T> dataType,
+                                              String deviceId) {
+        return postWithHeaders(path, body, dataType,
+                settlementCredentials.headersFor(deviceId, path));
+    }
+
+    private <T> ApiResponse<T> postWithHeaders(String path, Object body, Class<T> dataType,
+                                               Map<String, String> extraHeaders, Object... uriVars) {
         // 缺陷⑦同款：无 body 的 POST（recognizeTimeout）传 null 会 NPE，body 为 null 时不设请求体。
         var spec = restClient.post()
                 .uri(path, uriVars)
                 .header(InternalApiConstants.API_KEY_HEADER, internalApiProperties.key());
+        if (!extraHeaders.isEmpty()) {
+            spec = spec.headers(headers -> extraHeaders.forEach(headers::set));
+        }
         if (body != null) {
             spec = spec.body(body);
         }
@@ -385,7 +448,17 @@ public class TradeInternalClient {
     public record JiangyiDeviceView(String deviceId, String deviceSn, String identifier,
                                     String modelName, String classesVersion, String status,
                                     Long tokenVersion, Instant tokenIssuedAt,
-                                    Instant lastWsOnlineAt, Boolean authEnabled) {}
+                                    Instant lastWsOnlineAt, Boolean authEnabled,
+                                    String topologyJson, Integer topologyVersion) {
+        /** 拓扑字段（V594）加入前的构造形态，存量调用/测试兼容。 */
+        public JiangyiDeviceView(String deviceId, String deviceSn, String identifier,
+                                 String modelName, String classesVersion, String status,
+                                 Long tokenVersion, Instant tokenIssuedAt,
+                                 Instant lastWsOnlineAt, Boolean authEnabled) {
+            this(deviceId, deviceSn, identifier, modelName, classesVersion, status,
+                    tokenVersion, tokenIssuedAt, lastWsOnlineAt, authEnabled, null, null);
+        }
+    }
 
     /**
      * 运营告警上报（fire-and-forget，审计 A1/P0-3）：走 trade 边缘告警端点，

@@ -413,8 +413,6 @@ function uploadDisputeEvidenceOnce(
  */
 let lastBootstrapOkAt = 0;
 const BOOTSTRAP_THROTTLE_MS = 60_000;
-/** 开门前校验「本地记的优先券是否仍可用」的限时（超时即不带券开门）。 */
-const PREFERRED_COUPON_CHECK_TIMEOUT_MS = 1_500;
 
 export async function bootstrapConsumerSession() {
   if (!isConsumerLoggedIn()) return false;
@@ -716,7 +714,8 @@ async function ensureConsumerAuthOnce(opts?: { force?: boolean }): Promise<boole
   // #endif
 }
 
-function currentPagePath(): string {
+/** 当前页完整路径（含 query，如订单 id）；401 登录回跳用，导出供各页 goLogin 复用。 */
+export function currentPagePath(): string {
   try {
     const pages = getCurrentPages();
     const cur = pages[pages.length - 1] as
@@ -734,10 +733,27 @@ function currentPagePath(): string {
   }
 }
 
+/**
+ * A14 快赢（2026-12-24）：调用方传的 redirect 常是裸路径（如 `/pages/order-detail/order-detail`），
+ * 直接用会把当前页参数（订单 id 等）丢掉，登录后回原页却查不到单。
+ * redirect 与当前页同路由时，把当前 query 中缺失的键合并进去（已有键以 redirect 为准）。
+ */
+function withCurrentPageParams(redirect: string): string {
+  const current = currentPagePath();
+  const [curBase, curQs] = current.split('?');
+  if (!curQs) return redirect;
+  const [base, qs] = redirect.split('?');
+  if (base !== curBase) return redirect;
+  if (!qs) return current;
+  const existing = new Set(qs.split('&').map((p) => p.split('=')[0]));
+  const extra = curQs.split('&').filter((p) => !existing.has(p.split('=')[0]));
+  return extra.length ? `${redirect}&${extra.join('&')}` : redirect;
+}
+
 export function requireConsumerAuth(message = '请先登录', redirect?: string): Promise<boolean> {
   return ensureConsumerAuth().then(async (ok) => {
     if (!ok) {
-      const target = redirect || currentPagePath();
+      const target = redirect ? withCurrentPageParams(redirect) : currentPagePath();
       const confirmed = await showConfirm({
         title: '需要登录',
         content: message,
@@ -762,9 +778,16 @@ export function fetchCaptcha() {
   );
 }
 
-export function sendSmsCode(phone: string, captchaId: string, captchaCode: string) {
+export function sendSmsCode(phone: string, captchaId?: string, captchaCode?: string) {
   // 铁律 40 家族：mp 运行时无 URLSearchParams（修复 2026-10-14 短信登录真机 ReferenceError）。
-  const q = toQuery({ phoneNumber: phone, captchaId, captchaCode });
+  // A5：purpose=consumer 必须带——后端无 purpose 且无图形码的请求走运营重置发码
+  // （静默成功不发码）；图形验证码仅失败达阈值后才传，平时不带。
+  const params: Record<string, string> = { phoneNumber: phone, purpose: 'consumer' };
+  if (captchaId && captchaCode) {
+    params.captchaId = captchaId;
+    params.captchaCode = captchaCode;
+  }
+  const q = toQuery(params);
   return request<void>(AuthEndpoints.smsCode(q), 'POST', null, false);
 }
 
@@ -794,6 +817,28 @@ export async function deleteConsumerAccount() {
   await request<void>(ConsumerEndpoints.accountDelete, 'POST', null, true);
   clearConsumerSession();
   markConsumerExplicitLogout();
+}
+
+/**
+ * 第六轮售后评价：后端并行新增 /api/v2/consumer/.../rating 口径；
+ * 既有争议/反馈接口在 /api/v2/disputes、/api/v2/feedback 下，联调期若新口 404/405
+ * （未上线或前缀不同）回退既有前缀再试一次。404/405 表示请求未被处理，不会重复评价；
+ * 其它错误（已评价 409、参数 400 等）直接抛给页面呈现，不回退。
+ */
+async function postSatisfactionRating(
+  primaryPath: string,
+  legacyPath: string,
+  body: { rating: number; comment?: string }
+): Promise<unknown> {
+  try {
+    return await request<unknown>(primaryPath, 'POST', body);
+  } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    if (status === 404 || status === 405) {
+      return request<unknown>(legacyPath, 'POST', body);
+    }
+    throw e;
+  }
 }
 
 export const consumerApi = {
@@ -924,7 +969,6 @@ export const consumerApi = {
       deviceId: string;
       idempotencyKey: string;
       entryChannel?: string;
-      preferredCouponId?: number;
     } = {
       deviceId: attempt.deviceId,
       idempotencyKey: attempt.idempotencyKey
@@ -935,33 +979,11 @@ export const consumerApi = {
     if (channel === 'WECHAT' || channel === 'ALIPAY') {
       body.entryChannel = channel;
     }
-    const preferredRaw = uni.getStorageSync('preferred_coupon_id');
-    const preferred = Number(preferredRaw);
-    if (Number.isFinite(preferred) && preferred > 0) {
-      // 2026-12-15 审查 P2：原先同步等券列表返回才发开门请求，弱网下把开门一路拖到请求超时。
-      // 改为限时校验：超时就不带优先券直接开门（结算侧 selectPreferredOrBest 会回退自动择优）。
-      // 仍不盲带——券行若已被删，session.preferred_coupon_id 的外键会让开门直接 500。
-      const usable = await Promise.race([
-        request<Array<{ couponId?: number; status?: string }>>(ConsumerEndpoints.couponsUnused)
-          .then((mine) =>
-            (mine || []).some(
-              (c) =>
-                Number(c.couponId) === preferred &&
-                String(c.status || '').toUpperCase() === 'UNUSED'
-            )
-          )
-          .catch(() => {
-            // 券列表拉取失败：不带 preferred，避免提交不可信券 id
-            uni.removeStorageSync('preferred_coupon_id');
-            return false;
-          }),
-        new Promise<boolean>((resolve) =>
-          setTimeout(() => resolve(false), PREFERRED_COUPON_CHECK_TIMEOUT_MS)
-        )
-      ]);
-      if (usable) {
-        body.preferredCouponId = preferred;
-      }
+    // 券包「设为优先使用」已下线：不再读 preferred_coupon_id 残留，结算自动择优。
+    try {
+      uni.removeStorageSync('preferred_coupon_id');
+    } catch {
+      /* ignore */
     }
     try {
       return await request<import('@aicabinet/shared-types').SessionDto>(
@@ -1070,6 +1092,13 @@ export const consumerApi = {
     return request<import('@aicabinet/shared-types').DisputeTicketDto>(path);
   },
   uploadDisputeEvidence: (filePath: string) => uploadDisputeEvidenceFile(filePath),
+  /** 争议结案满意度评价（rating 1-5，comment 选填；一次提交后只读由页面收口） */
+  rateDispute: (ticketId: string, body: { rating: number; comment?: string }) =>
+    postSatisfactionRating(
+      ConsumerEndpoints.disputeRating(ticketId),
+      ConsumerEndpoints.disputeRatingLegacy(ticketId),
+      body
+    ),
   refundOrder: (orderId: string, body: import('@aicabinet/shared-types').OrderRefundRequest) =>
     request<import('@aicabinet/shared-types').OrderRefundResultDto>(
       ConsumerEndpoints.orderRefund(orderId),
@@ -1079,12 +1108,37 @@ export const consumerApi = {
   /** MA-512：按行退款金额只读预估；失败/无返回由调用方降级为「不写金额」文案 */
   estimateRefund: (orderId: string, body: import('@aicabinet/shared-types').OrderRefundRequest) =>
     request<{ refundCents: number }>(ConsumerEndpoints.orderRefundEstimate(orderId), 'POST', body),
-  applyInvoice: (orderId: string, body: { title: string; taxNo?: string; email?: string }) =>
-    request<{ invoiceId: number; status: string }>(
-      ConsumerEndpoints.orderInvoice(orderId),
-      'POST',
-      body
-    ),
+  applyInvoice: (
+    orderId: string,
+    body: { title: string; taxNo?: string; email?: string; titleType?: 'PERSONAL' | 'ENTERPRISE' }
+  ) =>
+    request<{
+      invoiceId: number;
+      status: string;
+      statusLabel?: string;
+      promisedDeliverAt?: string;
+      promiseWorkingDays?: number;
+    }>(ConsumerEndpoints.orderInvoice(orderId), 'POST', body),
+  /** A5 首次绑定手机号发码（占位号账号；已占用号后端不发码） */
+  sendPhoneBindCode: (phone: string) =>
+    request<void>(ConsumerEndpoints.accountPhoneBindSendCode, 'POST', { phone }),
+  /** A5 首次绑定手机号：短信验证码或微信授权码二选一；不换会话，成功后刷新账户 */
+  bindPhone: (body: { phone?: string; code?: string; wxPhoneCode?: string }) =>
+    request<void>(ConsumerEndpoints.accountPhoneBind, 'POST', body),
+  /** V604 手机号换绑发码：OLD 当前号 / NEW 新号 */
+  sendPhoneRebindCode: (body: { target: 'OLD' | 'NEW'; newPhone?: string }) =>
+    request<void>(ConsumerEndpoints.accountPhoneRebindSendCode, 'POST', body),
+  /** V604 手机号换绑：成功作废全部旧会话，返回新 token（调用方须替换本地会话） */
+  rebindPhone: (body: {
+    oldCode?: string;
+    wxPhoneCode?: string;
+    newPhone: string;
+    newCode: string;
+  }) =>
+    request<LoginResponse>(ConsumerEndpoints.accountPhoneRebind, 'POST', body).then((data) => {
+      applyTokenSession(data);
+      return data;
+    }), 
   // ⚠️ 以下三个方法当前页面未调用，但均对应真实后端端点（AccountController /invoices、
   // PublicConfigController /policies、ConsumerNotificationController /read-all）——
   // API client 层「有后端无调用方」不算死代码，2026-10-23 曾误删后恢复（教训：删前必须核后端端点存在性）
@@ -1096,11 +1150,18 @@ export const consumerApi = {
         title: string;
         amountCents: number;
         status: string;
+        statusLabel?: string;
+        titleType?: string;
+        promisedDeliverAt?: string;
+        promiseWorkingDays?: number;
+        deliveredAt?: string;
       }>
     >(ConsumerEndpoints.accountInvoices),
   consumerPublicConfig: () =>
     request<Record<string, string>>(ConsumerEndpoints.publicConsumerConfig, 'GET', null, false),
-  consumerPublicPolicies: () =>
+  // 2026-12-24 支付宝审查：远端协议按渠道分版，支付宝端必须带 channel=alipay，
+  // 否则远端默认版（含微信/OpenID/财付通）会覆盖内置支付宝稿。
+  consumerPublicPolicies: (channel: 'wechat' | 'alipay' = 'wechat') =>
     request<
       {
         type: string;
@@ -1109,7 +1170,7 @@ export const consumerApi = {
         updatedAt: string;
         sections: { title: string; paragraphs: string[] }[];
       }[]
-    >(ConsumerEndpoints.publicPolicies, 'GET', null, false),
+    >(`${ConsumerEndpoints.publicPolicies}?channel=${channel}`, 'GET', null, false),
   reportDeviceFault: (
     deviceId: string,
     body: import('@aicabinet/shared-types').DeviceFaultReportRequest
@@ -1119,6 +1180,18 @@ export const consumerApi = {
       'POST',
       body
     ),
+  /** V611 录像单独同意状态（首次开门前查询；consented=false 须弹勾选窗）。 */
+  videoRecordingConsentStatus: () =>
+    request<{ consented: boolean; version: string; consentedAt?: string | null }>(
+      ConsumerEndpoints.videoRecordingConsent
+    ),
+  /** V611 记录录像单独同意（勾选后调用；失败不得放行开门）。 */
+  recordVideoRecordingConsent: (version: string) =>
+    request<{ consented: boolean; version: string; consentedAt?: string | null }>(
+      ConsumerEndpoints.videoRecordingConsent,
+      'POST',
+      { agreed: true, version }
+    ),
   submitFeedback: (body: import('@aicabinet/shared-types').SubmitFeedbackRequest) =>
     request<import('@aicabinet/shared-types').UserFeedbackDto>(
       ConsumerEndpoints.feedback,
@@ -1127,6 +1200,13 @@ export const consumerApi = {
     ),
   listMyFeedback: () =>
     request<import('@aicabinet/shared-types').UserFeedbackDto[]>(ConsumerEndpoints.feedbackMine),
+  /** 反馈已回复/已处理后满意度评价（与争议评价同口径） */
+  rateFeedback: (feedbackId: string, body: { rating: number; comment?: string }) =>
+    postSatisfactionRating(
+      ConsumerEndpoints.feedbackRating(feedbackId),
+      ConsumerEndpoints.feedbackRatingLegacy(feedbackId),
+      body
+    ),
 
   memberProfile: () =>
     request<import('@aicabinet/shared-types').OpenApiMemberProfileDto>(

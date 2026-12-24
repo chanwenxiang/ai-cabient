@@ -52,6 +52,21 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
                                          @Param("userId") Long userId,
                                          @Param("excludeOrderId") String excludeOrderId);
 
+    /**
+     * 第五轮路A 活动日折扣额熔断：聚合窗口内订单行 activity_discount_cents（分）。
+     * 与限购计数同口径排除 PENDING/CANCELLED；窗口由调用方按 Asia/Shanghai 业务日传入。
+     */
+    @org.apache.ibatis.annotations.Select("""
+        SELECT COALESCE(SUM(l.activity_discount_cents), 0) FROM cabinet_order_line l
+        JOIN cabinet_order o ON o.order_id = l.order_id
+        WHERE l.activity_id = #{activityId}
+          AND o.status NOT IN ('PENDING', 'CANCELLED')
+          AND l.created_at >= #{from} AND l.created_at < #{to}
+        """)
+    long sumActivityDiscountCents(@Param("activityId") Long activityId,
+                                  @Param("from") Instant from,
+                                  @Param("to") Instant to);
+
     List<LinkedHashMap<String, Object>> selectMerchantBillSalesByDay(
             @Param("merchantIds") Collection<String> merchantIds,
             @Param("start") Instant start,
@@ -78,6 +93,25 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
             Collection<String> merchantIds, Instant start, Instant end, Collection<String> deviceIds) {
         return ColumnMapRows.toObjectRows(
                 selectMerchantBillRefundsByDay(merchantIds, start, end, deviceIds), 4);
+    }
+
+    /**
+     * 商户月账单（C3）：按日聚合商户承担的券成本。c0=day，c1=merchantCouponCostCents。
+     * 承担方口径同月结让利（MerchantSettlementBillMapper#sumPromotionDiscountByMerchant）：
+     * coupon_definition.cost_bearer=PLATFORM 不扣商户，其余（含历史无承担方）按 MERCHANT。
+     * 订单级聚合（不 join 订单行，防多行订单券额重复计数）；coupon_discount_cents 为
+     * 部分退款比例摊后的剩余券额，与剩余行销售额同口径。
+     */
+    List<LinkedHashMap<String, Object>> selectMerchantBillCouponCostByDay(
+            @Param("merchantIds") Collection<String> merchantIds,
+            @Param("start") Instant start,
+            @Param("end") Instant end,
+            @Param("deviceIds") Collection<String> deviceIds);
+
+    default List<Object[]> merchantBillCouponCostByDay(
+            Collection<String> merchantIds, Instant start, Instant end, Collection<String> deviceIds) {
+        return ColumnMapRows.toObjectRows(
+                selectMerchantBillCouponCostByDay(merchantIds, start, end, deviceIds), 2);
     }
 
     default List<CabinetOrderLine> findByOrderId(String orderId) {
@@ -138,6 +172,17 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
      */
     default List<Object[]> sumSoldQtyBySkuSince(String deviceId, Instant since, Collection<String> statuses) {
         return ColumnMapRows.toObjectRows(selectSumSoldQtyBySkuSince(deviceId, since, statuses), 2);
+    }
+
+    /** 设备×SKU 有销量自然日数（Asia/Shanghai），ROP 分母剔除售空/零销天。 */
+    List<LinkedHashMap<String, Object>> selectActiveSalesDaysBySkuSince(
+            @Param("deviceId") String deviceId, @Param("since") Instant since,
+            @Param("statuses") Collection<String> statuses);
+
+    default List<Object[]> activeSalesDaysBySkuSince(
+            String deviceId, Instant since, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(
+                selectActiveSalesDaysBySkuSince(deviceId, since, statuses), 2);
     }
 
     List<LinkedHashMap<String, Object>> selectSumSoldQtyAllSince(

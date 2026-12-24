@@ -14,6 +14,8 @@ import com.aicabinet.trade.mapper.DeviceLifecycleEventMapper;
 import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.DeviceSkuLotMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
+import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
+import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.support.ApiMessages;
 import com.aicabinet.trade.support.SkuOnShelf;
@@ -67,6 +69,16 @@ public class DeviceAssetService {
     private final MerchantDeviceIncidentNotifyService incidentNotifyService;
         /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final DeviceAssetService self;
+    /** 生命周期前置检查用（setter 可选注入，手工构造测试零改动；Spring 下必注入）。 */
+    private ReplenishmentTaskMapper replenishmentTaskMapper;
+    private ShoppingSessionMapper shoppingSessionMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLifecycleGuardMappers(ReplenishmentTaskMapper replenishmentTaskMapper,
+                                  ShoppingSessionMapper shoppingSessionMapper) {
+        this.replenishmentTaskMapper = replenishmentTaskMapper;
+        this.shoppingSessionMapper = shoppingSessionMapper;
+    }
 
     public DeviceAssetService(DeviceInfoMapper deviceInfoMapper,
                               DeviceLifecycleEventMapper lifecycleEventMapper,
@@ -116,7 +128,9 @@ public class DeviceAssetService {
         if (transition.noop()) {
             return device;
         }
+        guardLifecycleExit(deviceId, action);
         device.setLifecycleStatus(transition.toStatus());
+        applyLifecycleSalesLock(device, action);
         if (remark != null) {
             device.setLifecycleRemark(remark);
         }
@@ -135,6 +149,59 @@ public class DeviceAssetService {
         auditService.appendLog(operatorId, "DEVICE_LIFECYCLE", "DEVICE", deviceId,
                 action + ":" + from + "->" + transition.toStatus());
         return device;
+    }
+
+    /**
+     * 撤柜类流转前置检查（2026-12-24 拍板）：带货/带单不许退役返厂解绑。
+     * 错误码前缀 DEVICE_LIFECYCLE_BLOCKED_*，处置提示随文案返回运营。
+     */
+    private void guardLifecycleExit(String deviceId, String action) {
+        if (!Set.of("UNDEPLOY", "IDLE", "RETURN", "RETIRE", "UNBIND").contains(action)) {
+            return;
+        }
+        var stockRows = inventoryMapper.selectList(Wrappers.<DeviceSkuInventory>lambdaQuery()
+                .eq(DeviceSkuInventory::getDeviceId, deviceId)
+                .gt(DeviceSkuInventory::getQuantity, 0));
+        int stockQty = stockRows == null ? 0
+                : stockRows.stream().mapToInt(DeviceSkuInventory::getQuantity).sum();
+        if (stockQty > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "DEVICE_LIFECYCLE_BLOCKED_INVENTORY: 柜内仍有库存 " + stockQty
+                            + " 件，请先清仓/退库（盘点出柜或调拨回收）后再流转");
+        }
+        if (replenishmentTaskMapper != null
+                && !replenishmentTaskMapper.findByDeviceIdAndStatusIn(
+                        deviceId, List.of("PENDING", "IN_PROGRESS")).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "DEVICE_LIFECYCLE_BLOCKED_TASK: 存在活跃补货任务，请先完成或取消后再流转");
+        }
+        if (shoppingSessionMapper != null
+                && shoppingSessionMapper.countByDeviceIdAndStateIn(deviceId, List.of(
+                        com.aicabinet.common.enums.SessionState.CREATED,
+                        com.aicabinet.common.enums.SessionState.OPENING,
+                        com.aicabinet.common.enums.SessionState.SHOPPING,
+                        com.aicabinet.common.enums.SessionState.WAITING_UPLOAD,
+                        com.aicabinet.common.enums.SessionState.RECOGNIZING,
+                        com.aicabinet.common.enums.SessionState.SETTLING,
+                        com.aicabinet.common.enums.SessionState.DISPUTED)) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "DEVICE_LIFECYCLE_BLOCKED_SESSION: 存在未结会话/争议单，请先结案后再流转");
+        }
+    }
+
+    /** 撤柜自动锁机；重新投放/绑定时只解生命周期锁，不误解维修/人工锁。 */
+    private static void applyLifecycleSalesLock(DeviceInfo device, String action) {
+        if (Set.of("UNDEPLOY", "IDLE", "RETURN", "RETIRE", "UNBIND").contains(action)) {
+            device.setSalesLocked(true);
+            device.setSalesLockReasonCode("LIFECYCLE");
+            device.setSalesLockReason("设备已撤柜（" + action + "），暂停营业");
+        } else if (("DEPLOY".equals(action) || "BIND".equals(action))
+                && "LIFECYCLE".equals(device.getSalesLockReasonCode())) {
+            device.setSalesLocked(false);
+            device.setSalesLockReasonCode(null);
+            device.setSalesLockReason(null);
+            device.setSalesLockExpectedRecoveryAt(null);
+        }
     }
 
     private LifecycleTransition resolveLifecycleTransition(Long operatorId, DeviceInfo device, String action,

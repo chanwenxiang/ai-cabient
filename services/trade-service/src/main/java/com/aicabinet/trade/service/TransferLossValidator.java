@@ -53,4 +53,36 @@ public final class TransferLossValidator {
 
     /** 校验结果。 */
     public record Result(int received, int loss, String lossReason) {}
+
+    /**
+     * C10 部分收货校验：本次实收+损耗+退回不得超过剩余在途量；小于剩余量即部分收货，
+     * 差额继续留在在途资产账（不再强制一次收齐时 loss=shipped-received）。
+     * received 为 null 时视为本次收齐剩余量（兼容旧「全部到齐」登记）。
+     */
+    public static PartialResult validatePartial(int remainingInTransit, Integer reportedReceived,
+                                                Integer reportedLoss, Integer reportedReturned,
+                                                String lossReason) {
+        int received = reportedReceived == null ? remainingInTransit : reportedReceived;
+        int loss = reportedLoss == null ? 0 : reportedLoss;
+        int returned = reportedReturned == null ? 0 : reportedReturned;
+        if (received < 0 || loss < 0 || returned < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "实收/损耗/退回数量不能为负");
+        }
+        if (received + loss + returned > remainingInTransit) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "本次实收+损耗+退回超过剩余在途量：剩余 " + remainingInTransit
+                            + "，实收 " + received + "，损耗 " + loss + "，退回 " + returned);
+        }
+        if (loss > 0 && (lossReason == null || lossReason.isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "有损耗时必须填写损耗原因");
+        }
+        return new PartialResult(received, loss, returned,
+                lossReason == null || lossReason.isBlank() ? null : lossReason.trim(),
+                remainingInTransit - received - loss - returned);
+    }
+
+    /** 部分收货校验结果：remainingAfter=本次后仍在途量（0=结清）。 */
+    public record PartialResult(int received, int loss, int returned, String lossReason,
+                                int remainingAfter) {}
 }

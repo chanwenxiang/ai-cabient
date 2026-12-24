@@ -411,6 +411,11 @@ public class OpsDeviceAdminService {
         device.setDeviceType(request.deviceType() != null && !request.deviceType().isBlank()
                 ? request.deviceType().trim() : "AI_CABINET_V1");
         device.setSceneType(sceneType);
+        String preauthTier = ConsumerPreauthService.normalizeTier(request.preauthTier());
+        if (preauthTier == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知预授权档位：" + request.preauthTier());
+        }
+        device.setPreauthTier(preauthTier);
         device.setOnlineStatus("OFFLINE");
         device.setSalesLocked(false);
         // 点位坐标：此前 UpsertDeviceRequest 根本没有经纬度字段，createDevice 也从不 set，
@@ -603,6 +608,13 @@ public class OpsDeviceAdminService {
         if (request.coopMode() != null) {
             device.setCoopMode(DeviceAssetService.normalizeCoop(request.coopMode()));
         }
+        if (request.preauthTier() != null) {
+            String preauthTier = ConsumerPreauthService.normalizeTier(request.preauthTier());
+            if (preauthTier == null || request.preauthTier().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知预授权档位：" + request.preauthTier());
+            }
+            device.setPreauthTier(preauthTier);
+        }
         if (request.depositCents() != null) {
             // MA-178：押金是预授权第二来源，必须有业务上界（与 checkout.preauth_cents 同源），
             // 不能只钳负——荒谬值会在开门时冻结消费者余额。
@@ -752,7 +764,8 @@ public class OpsDeviceAdminService {
                 d.getSalesLockReason(),
                 d.getSignalStrength(),
                 d.getHomeWarehouseId(),
-                jiangyiSn
+                jiangyiSn,
+                ConsumerPreauthService.normalizeTier(d.getPreauthTier())
         );
     }
 

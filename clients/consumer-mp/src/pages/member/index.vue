@@ -1,6 +1,9 @@
 <template>
   <view class="page">
     <app-nav-bar title="会员中心" />
+    <offline-pill />
+    <!-- 2026-12-24 体验审查 S3：首载骨架，不再闪「普通会员 ¥0.00 0积分」假数据 -->
+    <list-skeleton v-if="loading && !profile" :rows="3" label="会员" />
     <error-state
       v-if="loadError"
       compact
@@ -8,11 +11,15 @@
       hint="会员数据可能不是最新"
       @retry="load"
     />
-    <view class="hero" :class="'lv-' + (profile?.levelCode || 'NORMAL').toLowerCase()">
+    <view
+      v-if="profile || !loading"
+      class="hero"
+      :class="'lv-' + (profile?.levelCode || 'NORMAL').toLowerCase()"
+    >
       <view class="hero-top">
         <view>
           <text class="hero-kicker">会员俱乐部</text>
-          <text class="hero-level">{{ profile?.levelName || '普通会员' }}</text>
+          <text class="hero-level">{{ profile?.levelName || (profile ? '普通会员' : '—') }}</text>
         </view>
         <view class="spent-chip">
           <text class="spent-num">{{ spentText }}</text>
@@ -35,7 +42,7 @@
       <view role="button" class="points-chip" @click="goPoints">
         <view class="points-left">
           <text class="points-label">可用积分</text>
-          <text class="points-value">{{ profile?.availablePoints ?? 0 }}</text>
+          <text class="points-value">{{ profile?.availablePoints ?? '—' }}</text>
         </view>
         <text class="points-action app-link-chevron">积分明细</text>
       </view>
@@ -52,7 +59,7 @@
       </view>
     </view>
 
-    <view class="quick-grid">
+    <view v-if="profile || !loading" class="quick-grid">
       <view role="button" class="quick" @click="goRedeem">
         <image class="quick-mark" :src="menuIcon('coupons')" mode="aspectFit" />
         <text class="quick-title">积分兑换</text>
@@ -126,13 +133,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { showError } from '@/utils/notify';
-import { onShow } from '@dcloudio/uni-app';
+import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
+import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { consumerApi, ensureConsumerAuth, type MemberProfileDto } from '@/utils/consumer-api';
 import { menuIcon } from '@/utils/menu-icon';
 import { softFallback } from '@/utils/soft-fallback';
 
 const profile = ref<MemberProfileDto | null>(null);
-const loadError = ref('');
+const loading = ref(true);
+const loadError = ref(''); 
 const couponCount = ref(0);
 const expireSoonCoupons = ref(0);
 
@@ -179,15 +189,13 @@ const benefits = computed(() => {
 });
 
 function formatYuan(n?: number | null) {
-  // 不用 Intl.NumberFormat：部分手机微信 JS 环境没有 Intl，渲染期抛错会中断整页渲染
-  //（真机会员页"动态值全空/已达最高等级"的根因怀疑点）。纯字符串实现，等价 zh-CN 两位小数+千分位。
+  // 2026-12-24 金额格式收敛：入参为元，转分后走全站 fmtMoney（千分位+两位小数）
   const v = Number.isFinite(Number(n)) ? Number(n) : 0;
-  const fixed = (Math.round(v * 100) / 100).toFixed(2);
-  const [int, frac] = fixed.split('.');
-  const withSep = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `¥${withSep}.${frac}`;
+  return fmtMoney(Math.round(v * 100));
 }
-const spentText = computed(() => formatYuan(Number(profile.value?.totalSpent || 0)));
+const spentText = computed(() =>
+  profile.value ? formatYuan(Number(profile.value.totalSpent || 0)) : '—'
+); 
 
 onShow(async () => {
   if (!(await ensureConsumerAuth())) {
@@ -204,7 +212,8 @@ let loadSeq = 0;
 
 async function load() {
   const seq = ++loadSeq;
-  loadError.value = '';
+  if (!profile.value) loading.value = true;
+  loadError.value = ''; 
   try {
     /**
      * 🔴 2026-12-10 审查 §7 P3：原先为了算「7 天内到期」这一个数，与档案同批**全量**拉
@@ -239,9 +248,13 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    showError(loadError.value);
+    if (profile.value) showError(loadError.value);
+  } finally {
+    if (seq === loadSeq) loading.value = false;
   }
 }
+
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 
 function goCoupons() {
   uni.navigateTo({ url: '/pages/coupons/coupons' });

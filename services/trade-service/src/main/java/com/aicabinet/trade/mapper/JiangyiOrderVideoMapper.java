@@ -56,6 +56,14 @@ public interface JiangyiOrderVideoMapper extends BaseTradeMapper<JiangyiOrderVid
                 .in(JiangyiOrderVideo::getOrderNo, orderNos));
     }
 
+    /** V611 到期清理候选：reported_at 早于 cutoff 的行（最旧优先，限量防单轮打爆网关）。 */
+    default List<JiangyiOrderVideo> findReportedBefore(Instant cutoff, int limit) {
+        return selectList(Wrappers.<JiangyiOrderVideo>lambdaQuery()
+                .lt(JiangyiOrderVideo::getReportedAt, cutoff)
+                .orderByAsc(JiangyiOrderVideo::getReportedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
+    }
+
     /** 按设备查最近上报（admin 设备详情卡片：复核入口）。 */
     default List<JiangyiOrderVideo> findRecentByDevice(String deviceId, int limit) {
         return selectList(Wrappers.<JiangyiOrderVideo>lambdaQuery()

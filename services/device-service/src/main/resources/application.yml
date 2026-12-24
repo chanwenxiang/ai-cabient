@@ -29,6 +29,11 @@ aicabinet:
     trust-store-path: ${MQTT_TRUST_STORE:}
     trust-store-password: ${MQTT_TRUST_STORE_PASSWORD:}
     persistence-dir: ${MQTT_PERSISTENCE_DIR:data/mqtt-paho}
+  settlement-credential:
+    # V595 一机一密：单机结算凭据明文映射 deviceId:secret 逗号分隔（ops 签发后注入，
+    # 只在部署环境、绝不落仓库）。未注入的设备调 door-event 时只带 fleet key 回退
+    # 并 WARN 计数；已注入则带 X-Device-Id/X-Device-Secret 优先校验。
+    secrets: ${DEVICE_SETTLEMENT_SECRETS:}
   trade-service:
     url: ${AICABINET_TRADE_SERVICE_URL:http://localhost:8080}
 

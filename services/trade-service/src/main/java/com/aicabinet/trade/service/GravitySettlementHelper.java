@@ -28,6 +28,10 @@ import java.util.Map;
 
 
 
+/**
+ * 自有柜专用：重力增量合并/解析工具，服务于闲置的 gravity-deltas 路径。
+ * 现行单门柜无重力秤、走将邑链路，无重力数据流入；勿据此以为线上存在重力熔断/兜底。
+ */
 @Service
 
 public class GravitySettlementHelper {

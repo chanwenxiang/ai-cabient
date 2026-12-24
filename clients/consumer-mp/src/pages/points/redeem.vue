@@ -1,10 +1,11 @@
 <template>
   <view class="page-root">
     <app-nav-bar title="积分兑换" />
+    <offline-pill />
     <view class="page-body">
       <view role="button" class="balance-bar" @click="goPoints">
         <text class="balance-label">我的积分</text>
-        <text class="balance-value">{{ summary?.availablePoints ?? 0 }}</text>
+        <text class="balance-value">{{ summary?.availablePoints ?? '—' }}</text>
         <text class="balance-action app-link-chevron">明细</text>
       </view>
 
@@ -19,7 +20,9 @@
         v-else-if="!items.length"
         title="暂无兑换商品"
         hint="运营上架积分兑换后即可兑换优惠券"
-      />
+      >
+        <app-button label="扫码购物攒积分" @click="goShop" />
+      </empty-state>
       <view v-else class="item-list">
         <view v-for="item in items" :key="item.itemId" class="item-card">
           <view class="item-main">
@@ -28,10 +31,10 @@
               <text class="item-title">{{ item.title }}</text>
               <text class="item-subtitle">{{ item.subtitle || '兑换优惠券，结算自动使用' }}</text>
               <text v-if="item.denominationCents != null" class="item-coupon"
-                >券面 {{ centsToYuanDigits(item.denominationCents) }} 元 ·
+                >券面 {{ fmtMoney(item.denominationCents) }} ·
                 {{
                   item.minSpendCents && item.minSpendCents > 0
-                    ? `满 ${centsToYuanDigits(item.minSpendCents)} 可用`
+                    ? `满 ${fmtMoney(item.minSpendCents)} 可用`
                     : '无门槛'
                 }}</text
               >
@@ -58,7 +61,15 @@
                 !!redeeming || stockOf(item) <= 0 || (summary?.availablePoints ?? 0) < costOf(item)
               "
               :loading="redeeming === item.itemId"
-              :label="redeeming === item.itemId ? '兑换中…' : '立即兑换'"
+              :label="
+                redeeming === item.itemId
+                  ? '兑换中…'
+                  : stockOf(item) <= 0
+                    ? '已兑完'
+                    : (summary?.availablePoints ?? 0) < costOf(item)
+                      ? '积分不足'
+                      : '立即兑换'
+              "
               @click="redeem(item)"
             />
           </view>
@@ -71,9 +82,10 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
-import { onShow } from '@dcloudio/uni-app';
+import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import { clearRedeemIdempotencyKey, ensureRedeemIdempotencyKey } from '@/utils/redeem-idempotency';
-import { centsToYuanDigits } from '@aicabinet/shared-uni/format';
+import { fmtMoney } from '@aicabinet/shared-uni/format';
 import {
   consumerApi,
   ensureConsumerAuth,
@@ -115,7 +127,7 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    showError(loadError.value);
+    if (items.value.length) showError(loadError.value); 
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -180,6 +192,12 @@ async function redeem(item: PointsRedeemItemDto) {
 function goPoints() {
   uni.navigateTo({ url: '/pages/points/points' });
 }
+
+function goShop() {
+  uni.switchTab({ url: '/pages/index/index' });
+}
+
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 </script>
 
 <style scoped>
@@ -225,8 +243,8 @@ function goPoints() {
 .balance-action {
   margin-left: 0;
   margin-top: 4rpx;
-  font-size: var(--font-size-sm);
-  color: var(--brand);
+  font-size: var(--font-size-caption);
+  color: var(--brand-deep);
 }
 .loading {
   padding: 120rpx 0;
@@ -275,14 +293,14 @@ function goPoints() {
 .item-coupon {
   display: block;
   margin-top: 4rpx;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-caption);
   color: var(--text-muted);
 }
 .item-stock {
   display: block;
   margin-top: 4rpx;
-  font-size: var(--font-size-xs);
-  color: var(--brand);
+  font-size: var(--font-size-caption);
+  color: var(--brand-deep);
 }
 .item-side {
   display: flex;

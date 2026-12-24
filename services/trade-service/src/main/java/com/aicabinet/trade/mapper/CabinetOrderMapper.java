@@ -527,6 +527,16 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
         }
     }
 
+    /** 充值自动补扣：该用户 PENDING 欠款单最旧优先取一批。 */
+    default java.util.List<CabinetOrder> findPendingByUserIdOldestFirst(Long userId, int limit) {
+        int lim = Math.max(1, Math.min(limit, 50));
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .eq(CabinetOrder::getUserId, userId)
+                .eq(CabinetOrder::getStatus, "PENDING")
+                .orderByAsc(CabinetOrder::getCreatedAt)
+                .last("LIMIT " + lim));
+    }
+
     default long countByUserIdAndStatus(Long userId, String status) {
         Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery()
                 .eq(CabinetOrder::getUserId, userId)

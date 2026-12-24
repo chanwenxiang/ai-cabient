@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 门禁：小程序产物里同一文件对的 wxml / wxss scoped 哈希必须一致。
+ * 门禁：小程序产物里同一文件对的模板 / 样式 scoped 哈希必须一致
+ * （微信 wxml / wxss，支付宝 axml / acss——两端 data-v 标记形态相同）。
  *
  * 背景（2026-11-06 消费端「共享组件 CSS 落空」）：`dist/dev` 曾有两个生产者——
  * `uni -p mp-weixin` watcher 与一次性 `build:mp-weixin:dev` 的跨目录同步，而**两者对同一份
@@ -9,8 +10,10 @@
  * wxml）⇒ 混过一次之后，选择器 `.foo.data-v-A` 命中不到节点上的 `data-v-B`，页面/共享组件样式
  * 整块失效，而构建本身不报错。现已改为 watcher 独占 `dist/dev`、一次性构建只写 `dist/build`。
  *
- * 判据：wxml 里出现的每个 data-v 标记，都必须在同名 wxss 里出现；
- * 缺一个就说明该文件的样式无法命中（wxss 多出的标记不算问题）。
+ * 判据：模板（.wxml / .axml）里出现的每个 data-v 标记，都必须在同名样式
+ * （.wxss / .acss）里出现；缺一个就说明该文件的样式无法命中
+ * （样式多出的标记不算问题）。显式传入的产物目录里一个模板都没有 ⇒ 红
+ * （防空扫：构建没产出 / 路径写错时不许判绿）。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -22,9 +25,14 @@ const TAG = '[check-mp-scoped-hash]';
 const DEFAULT_ROOTS = [
   'clients/consumer-mp/dist/dev/mp-weixin',
   'clients/consumer-mp/dist/build/mp-weixin',
+  'clients/consumer-mp/dist/dev/mp-alipay',
+  'clients/consumer-mp/dist/build/mp-alipay',
   'clients/merchant-mp/dist/dev/mp-weixin',
   'clients/merchant-mp/dist/build/mp-weixin'
 ];
+
+/** 模板 → 同名样式扩展名（微信 / 支付宝两套产物后缀）。 */
+const TEMPLATE_STYLE_EXT = { '.wxml': '.wxss', '.axml': '.acss' };
 
 const HASH_RE = /data-v-([0-9a-z]+)/g;
 
@@ -45,12 +53,28 @@ function tokens(file) {
   return found;
 }
 
-/** 两侧 release 构建必须内嵌「带产物路径」的 scoped-hash 检查（CI 日志实证的接线）。 */
+/** 各 release 构建必须内嵌「带产物路径」的 scoped-hash 检查（CI 日志实证的接线）。 */
 export const BUILD_HOOK_TARGETS = [
   'clients/consumer-mp/package.json',
   'clients/merchant-mp/package.json'
 ];
-const HOOK_RE = /check-mp-scoped-hash\.mjs\s+dist\/build\/mp-weixin/;
+export const BUILD_HOOKS = [
+  {
+    rel: 'clients/consumer-mp/package.json',
+    script: 'build:mp-weixin',
+    re: /check-mp-scoped-hash\.mjs\s+dist\/build\/mp-weixin/
+  },
+  {
+    rel: 'clients/consumer-mp/package.json',
+    script: 'build:mp-alipay',
+    re: /check-mp-scoped-hash\.mjs\s+dist\/build\/mp-alipay/
+  },
+  {
+    rel: 'clients/merchant-mp/package.json',
+    script: 'build:mp-weixin',
+    re: /check-mp-scoped-hash\.mjs\s+dist\/build\/mp-weixin/
+  }
+];
 
 /**
  * MA-280：CI 干净检出时没有任何产物，聚合链里那条无参数调用原本直接 `SKIP` exit 0
@@ -63,15 +87,15 @@ const HOOK_RE = /check-mp-scoped-hash\.mjs\s+dist\/build\/mp-weixin/;
  */
 export function missingBuildHooks(readJson) {
   const missing = [];
-  for (const rel of BUILD_HOOK_TARGETS) {
+  for (const hook of BUILD_HOOKS) {
     let script = '';
     try {
-      const pkg = readJson(rel);
-      script = (pkg && pkg.scripts && pkg.scripts['build:mp-weixin']) || '';
+      const pkg = readJson(hook.rel);
+      script = (pkg && pkg.scripts && pkg.scripts[hook.script]) || '';
     } catch {
       script = '';
     }
-    if (!HOOK_RE.test(script)) missing.push(rel);
+    if (!hook.re.test(script)) missing.push(`${hook.rel} (${hook.script})`);
   }
   return missing;
 }
@@ -80,28 +104,42 @@ export function findScopedHashMismatches(root) {
   if (!existsSync(root)) return [];
   const problems = [];
   for (const file of walk(root)) {
-    if (!file.endsWith('.wxml')) continue;
-    const wxss = file.replace(/\.wxml$/, '.wxss');
-    if (!existsSync(wxss)) {
-      // 有 wxml 无 wxss：样式文件整体缺失，同样会导致样式落空
+    const templateExt = Object.keys(TEMPLATE_STYLE_EXT).find((ext) => file.endsWith(ext));
+    if (!templateExt) continue;
+    const styleExt = TEMPLATE_STYLE_EXT[templateExt];
+    const styleFile = file.slice(0, -templateExt.length) + styleExt;
+    if (!existsSync(styleFile)) {
+      // 有模板无样式：样式文件整体缺失，同样会导致样式落空
       if (tokens(file).size > 0) {
-        problems.push({ file: relative(root, file), missing: ['<wxss missing>'], wxssTokens: [] });
+        problems.push({
+          file: relative(root, file),
+          missing: [`<${styleExt.slice(1)} missing>`],
+          wxssTokens: []
+        });
       }
       continue;
     }
-    const wxmlTokens = tokens(file);
-    if (wxmlTokens.size === 0) continue;
-    const wxssTokens = tokens(wxss);
-    const missing = [...wxmlTokens].filter((t) => t !== 'xxx' && !wxssTokens.has(t));
+    const templateTokens = tokens(file);
+    if (templateTokens.size === 0) continue;
+    const styleTokens = tokens(styleFile);
+    const missing = [...templateTokens].filter((t) => t !== 'xxx' && !styleTokens.has(t));
     if (missing.length > 0) {
       problems.push({
         file: relative(root, file),
         missing,
-        wxssTokens: [...wxssTokens]
+        wxssTokens: [...styleTokens]
       });
     }
   }
   return problems;
+}
+
+/** 产物目录里的模板文件数（防空扫锚点）。 */
+export function countTemplates(root) {
+  if (!existsSync(root)) return 0;
+  return walk(root).filter((f) =>
+    Object.keys(TEMPLATE_STYLE_EXT).some((ext) => f.endsWith(ext))
+  ).length;
 }
 
 function main() {
@@ -134,37 +172,45 @@ function main() {
       console.error(
         `${TAG} FAIL：无本地产物（CI 干净检出），且这些 release 构建没有内嵌产物级 ` +
           `scoped-hash 检查 ⇒ 聚合链那条会恒 SKIP：\n  - ${missing.join('\n  - ')}\n` +
-          '修法：在 build:mp-weixin 命令末尾加 `node ../../scripts/check-mp-scoped-hash.mjs dist/build/mp-weixin`'
+          '修法：在对应 build:mp-weixin / build:mp-alipay 命令里加 `node ../../scripts/check-mp-scoped-hash.mjs dist/build/<平台>`'
       );
       process.exit(1);
     }
     console.log(
-      `${TAG} OK：无本地产物；已验 consumer/merchant 的 build:mp-weixin 都内嵌 ` +
-        '`dist/build/mp-weixin` 产物级检查（CI 实证），本轮不做哈希比对'
+      `${TAG} OK：无本地产物；已验 consumer/merchant 的 build:mp-weixin 与 consumer 的 ` +
+        'build:mp-alipay 都内嵌产物级检查（CI 实证），本轮不做哈希比对'
     );
     return;
   }
   let total = 0;
   for (const root of existing) {
+    if (countTemplates(root) === 0) {
+      // 防空扫：目录在但一个模板都没有 = 构建没产出 / 传错目录，判绿就是假死。
+      total += 1;
+      console.error(
+        `${TAG} FAIL：${relative(ROOT, root)} 里没有 .wxml / .axml 模板——产物残缺或路径写错，不得判绿`
+      );
+      continue;
+    }
     const problems = findScopedHashMismatches(root);
     total += problems.length;
     if (problems.length === 0) {
-      console.log(`${TAG} OK：${relative(ROOT, root)} 的 wxml/wxss scoped 哈希全部成对`);
+      console.log(`${TAG} OK：${relative(ROOT, root)} 的模板/样式 scoped 哈希全部成对`);
       continue;
     }
     console.error(
-      `${TAG} FAIL：${relative(ROOT, root)} 有 ${problems.length} 对 wxml/wxss 哈希不一致：`
+      `${TAG} FAIL：${relative(ROOT, root)} 有 ${problems.length} 对模板/样式哈希不一致：`
     );
     for (const p of problems) {
       console.error(
-        `  - ${p.file}  wxml-only=${p.missing.join(',')}  wxss=${p.wxssTokens.join(',') || '(none)'}`
+        `  - ${p.file}  template-only=${p.missing.join(',')}  style=${p.wxssTokens.join(',') || '(none)'}`
       );
     }
   }
   if (total > 0) {
     const devDir = existing.some((r) => r.includes(`${join('dist', 'dev')}`));
     console.error(
-      `${TAG} 处置：${devDir ? '坏的是 dist/dev——它现在只归 dev:mp-weixin watcher 写（一次性构建不再同步进来）。混合过就重启一次 watcher 让它全量重发，或把开发者工具切到 dist/build/mp-weixin；' : '坏的是 dist/build——一次性构建的产物本身不对，重跑 build:mp-weixin[:dev]；'}` +
+      `${TAG} 处置：${devDir ? '坏的是 dist/dev——它现在只归 dev watcher 写（一次性构建不再同步进来）。混合过就重启一次 watcher 让它全量重发，或把开发者工具切到 dist/build 下对应平台目录；' : '坏的是 dist/build——一次性构建的产物本身不对，重跑对应平台的 build[:dev]；'}` +
         '两侧目录都不许再混着写：watcher 与一次性构建对同一份源码算出的 scoped id 不同，混一次就成片错位。'
     );
     process.exit(1);

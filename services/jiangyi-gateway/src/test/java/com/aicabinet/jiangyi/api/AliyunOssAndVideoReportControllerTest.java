@@ -6,6 +6,8 @@ import com.aicabinet.jiangyi.oss.OssStsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.util.List;
@@ -33,12 +35,16 @@ class AliyunOssAndVideoReportControllerTest {
     private AliyunOssController ossController;
     private OrderVideoReportController videoController;
     private OssStsService ossStsService;
+    private StringRedisTemplate redis;
 
     @BeforeEach
     void setUp() {
         tradeInternalClient = Mockito.mock(TradeInternalClient.class);
         ossStsService = Mockito.mock(OssStsService.class);
-        ossController = new AliyunOssController(ossStsService);
+        redis = Mockito.mock(StringRedisTemplate.class);
+        Mockito.doReturn(1L).when(redis).execute(Mockito.any(RedisScript.class),
+                Mockito.any(), Mockito.anyString());
+        ossController = new AliyunOssController(ossStsService, redis, 60);
         videoController = new OrderVideoReportController(tradeInternalClient);
     }
 
@@ -212,5 +218,29 @@ class AliyunOssAndVideoReportControllerTest {
         Map<String, Object> resp = videoController.replenishmentHistoryVideo(authedRequest(),
                 Map.of("orderNo", "ORD9"));
         assertEquals(200, resp.get("status"));
+    }
+
+    /** P3 STS 无限流：超小时上限回 429 且不签发（不调 AssumeRole）。 */
+    @Test
+    void getTempUploadTokenRateLimitedPerDevice() {
+        Mockito.doReturn(61L).when(redis).execute(Mockito.any(RedisScript.class),
+                Mockito.any(), Mockito.anyString());
+
+        Map<String, Object> resp = ossController.getTempUploadToken(authedRequest(), null);
+
+        assertEquals(429, resp.get("status"));
+        verify(ossStsService, never()).issueUploadToken(anyString());
+    }
+
+    /** P3 STS 限流：Redis 不可用 fail-closed 回 503，不放行签发。 */
+    @Test
+    void getTempUploadTokenRateLimitRedisFailureFailsClosed() {
+        Mockito.doThrow(new IllegalStateException("redis down")).when(redis)
+                .execute(Mockito.any(RedisScript.class), Mockito.any(), Mockito.anyString());
+
+        Map<String, Object> resp = ossController.getTempUploadToken(authedRequest(), null);
+
+        assertEquals(503, resp.get("status"));
+        verify(ossStsService, never()).issueUploadToken(anyString());
     }
 }

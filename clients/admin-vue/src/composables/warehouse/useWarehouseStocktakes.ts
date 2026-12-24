@@ -211,7 +211,7 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     await reloadStocktakeDetailSafely();
   }
 
-  async function adjustStocktakeAction() {
+  async function adjustStocktakeAction(responsibleParty?: string) {
     const id = stocktakeDetail.value.stocktakeId;
     const diffLines = Number(stocktakeDetail.value.diffLineCount ?? 0);
     if (
@@ -225,7 +225,17 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
       return;
     deps.saving.value = true;
     try {
-      await api.request(AdminEndpoints.warehouseStocktakeAdjust(id), 'POST', {});
+      const result = await api.request<{ pendingApproval?: boolean; pendingApprovalDocNo?: string; docNo?: string }>(
+        AdminEndpoints.warehouseStocktakeAdjust(id),
+        'POST',
+        { responsibleParty }
+      );
+      const docNo = result?.pendingApprovalDocNo || result?.docNo;
+      if (result?.pendingApproval) {
+        ElMessage.success(`已转审批，待审批通过后生效${docNo ? `（单号 ${docNo}）` : ''}`);
+        await reloadStocktakeDetailSafely();
+        return;
+      }
     } catch (e) {
       ElMessage.error(errorMessage(e, '调整失败'));
       return;

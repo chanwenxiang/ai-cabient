@@ -92,21 +92,43 @@ public class CouponExpiryReminderScheduler {
         }
         int remindedUsers = 0;
         for (Map.Entry<Long, List<UserCoupon>> e : byUser.entrySet()) {
+            // V618（C13）：汇总该用户全部临期券发一条——旧实现只报第一张券名/到期日，
+            // 却把其余券一并标记已提醒，用户永远不知道还有别的券要过期。
+            // 券名按发券快照（C7），快照缺失回落定义名；同名去重但张数如实报。
+            List<String> names = new ArrayList<>();
+            Instant earliest = null;
+            for (UserCoupon c : e.getValue()) {
+                String name = c.getSnapshotCouponName();
+                if (name == null || name.isBlank()) {
+                    CouponDefinition def = c.getCouponDefId() == null
+                            ? null
+                            : definitionRepository.findById(c.getCouponDefId()).orElse(null);
+                    name = def != null ? def.getCouponName() : "优惠券";
+                }
+                if (!names.contains(name)) {
+                    names.add(name);
+                }
+                if (c.getExpireAt() != null && (earliest == null || c.getExpireAt().isBefore(earliest))) {
+                    earliest = c.getExpireAt();
+                }
+            }
+            String couponName = String.join("、", names)
+                    + (e.getValue().size() > 1 ? "（共" + e.getValue().size() + "张）" : "");
+            String expireAt = earliest != null ? DATE_FMT.format(earliest) : "";
             UserCoupon first = e.getValue().get(0);
-            CouponDefinition def = first.getCouponDefId() == null
-                    ? null
-                    : definitionRepository.findById(first.getCouponDefId()).orElse(null);
-            String couponName = def != null ? def.getCouponName() : "优惠券";
-            String expireAt = first.getExpireAt() != null ? DATE_FMT.format(first.getExpireAt()) : "";
             try {
                 notificationService.notifyConsumer(
                         e.getKey(),
                         "coupon_expiring",
-                        Map.of("couponName", couponName, "expireAt", expireAt),
+                        Map.of("couponName", couponName, "expireAt", expireAt,
+                                "couponCount", String.valueOf(e.getValue().size())),
                         "COUPON",
                         first.getCouponId() == null ? null : String.valueOf(first.getCouponId()));
             } catch (Exception ex) {
-                log.warn("coupon expiry remind failed userId={}", e.getKey(), ex);
+                // V618（C13）：发送失败不标记已提醒，下一轮扫描重试；不计入已提醒人数。
+                log.warn("coupon expiry remind failed userId={} coupons={}",
+                        e.getKey(), e.getValue().size(), ex);
+                continue;
             }
             for (UserCoupon c : e.getValue()) {
                 c.setRemindedAt(now);

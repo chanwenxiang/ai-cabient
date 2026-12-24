@@ -18,6 +18,10 @@
   font-weight: 500;
   margin-top: 12rpx;
 }
+.slogan-status {
+  font-size: 26rpx;
+  margin-top: 12rpx;
+}
 .card {
   background: #fff;
   border-radius: 20rpx;
@@ -71,4 +75,11 @@
   font-size: 24rpx;
   color: #0f172a;
   text-align: right;
+}
+.phone {
+  color: #0d9488;
+  padding: 12rpx 0 12rpx 24rpx;
+}
+.note {
+  margin-top: 12rpx;
 }

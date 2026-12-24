@@ -4,6 +4,7 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.trade.client.JiangyiRestockException;
 import com.aicabinet.trade.service.BalanceInsufficientException;
 import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.support.AuditPiiMask;
 import com.aicabinet.trade.support.RequestCorrelation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +47,9 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolation(
             org.springframework.dao.DataIntegrityViolationException ex) {
         String root = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : ex.getMessage();
-        log.error("data integrity violation {} {}", RequestCorrelation.summary(), root, ex);
+        // 安全修复路1：duplicate key 等 DB Detail 带列值（Key (phone_number)=(138...)），
+        // 只以脱敏形态进日志且不打堆栈——堆栈 cause message 同样带未脱敏 Detail。
+        log.error("data integrity violation {} {}", RequestCorrelation.summary(), AuditPiiMask.maskText(root));
         return withTrace(ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiResponse.error(HttpStatus.CONFLICT.value(), "数据校验未通过：请检查必填项与唯一性后重试")));
     }
@@ -63,14 +66,31 @@ public class GlobalExceptionHandler {
             if (integrity != null) {
                 return handleDataIntegrityViolation(integrity);
             }
-            // 原始 reason（可能带 mapper/SQL/SQLSTATE）连栈一起落日志，客户端只拿通用话术。
-            log.error("response status error {} {}", RequestCorrelation.summary(), raw, ex);
+            // 原始 reason（可能带 mapper/SQL/SQLSTATE）落日志，客户端只拿通用话术。
+            // reason 先脱敏（可能拼了 duplicate key 列值）；cause 链含 DB 异常时不打堆栈，
+            // 否则堆栈里的 Detail 列值绕过脱敏。
+            if (findSqlException(ex.getCause()) != null) {
+                log.error("response status error {} {}", RequestCorrelation.summary(), AuditPiiMask.maskText(raw));
+            } else {
+                log.error("response status error {} {}", RequestCorrelation.summary(), AuditPiiMask.maskText(raw), ex);
+            }
             String clientMessage = looksLikeInternalDetail(raw) ? internalErrorMessage() : ApiMessages.translate(raw);
             return withTrace(ResponseEntity.status(ex.getStatusCode())
                     .body(ApiResponse.error(ex.getStatusCode().value(), clientMessage)));
         }
         return withTrace(ResponseEntity.status(ex.getStatusCode())
                 .body(ApiResponse.error(ex.getStatusCode().value(), ApiMessages.translate(raw))));
+    }
+
+    private static java.sql.SQLException findSqlException(Throwable cause) {
+        Throwable current = cause;
+        while (current != null) {
+            if (current instanceof java.sql.SQLException sqlEx) {
+                return sqlEx;
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 
     private static org.springframework.dao.DataIntegrityViolationException findIntegrityViolation(Throwable cause) {
@@ -218,8 +238,17 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGeneric(Exception ex) {
-        // S-P2-2：通用 500 必须带 traceId/sessionId，便于对照网关与日志
-        log.error("unhandled error {}", RequestCorrelation.summary(), ex);
+        // S-P2-2：通用 500 必须带 traceId/sessionId，便于对照网关与日志。
+        // cause 链含 DB 异常（如 MyBatis 包装的 PSQLException）时只记脱敏报文不打堆栈，
+        // 防 duplicate key 列值经堆栈进日志（安全修复路1）。
+        java.sql.SQLException sqlEx = findSqlException(ex);
+        if (sqlEx != null) {
+            log.error("unhandled db error {} sqlState={} {}",
+                    RequestCorrelation.summary(), sqlEx.getSQLState(),
+                    AuditPiiMask.maskText(sqlEx.getMessage()));
+        } else {
+            log.error("unhandled error {}", RequestCorrelation.summary(), ex);
+        }
         return withTrace(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiResponse.error(500, internalErrorMessage())));
     }

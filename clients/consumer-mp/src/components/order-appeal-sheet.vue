@@ -10,6 +10,31 @@
     <view role="button" class="order-appeal-panel" :class="surfaceClass" @click.stop>
       <text class="order-appeal-title" :class="surfaceClass">{{ title }}</text>
       <text class="order-appeal-sub" :class="surfaceClass">{{ subtitle }}</text>
+      <!-- 第六轮售后：争议提交前明示处理时限与客服出路。电话/工作时间只认配置下发，
+           无配置不编造号码、改给意见反馈（支付宝端无在线客服入口时同此口径，严禁跨端引导）。 -->
+      <view v-if="!refundMode" class="appeal-promise">
+        <text class="appeal-promise-text">{{ slaCopy }}</text>
+        <view
+          v-if="servicePhone"
+          class="appeal-promise-link"
+          role="button"
+          aria-label="拨打客服电话"
+          @click="callSupport"
+        >
+          <text class="app-link-chevron">
+            客服电话 {{ servicePhone }}<text v-if="serviceHours">（{{ serviceHours }}）</text>
+          </text>
+        </view>
+        <view
+          v-else
+          class="appeal-promise-link"
+          role="button"
+          aria-label="意见反馈"
+          @click="goFeedback"
+        >
+          <text class="app-link-chevron">急需帮助可先提交意见反馈</text>
+        </view>
+      </view>
       <view class="chip-row">
         <!-- 2026-12-14：胶囊必须用 view 而非 text —— 实测小程序里 flex-basis 对 text 不生效，
              6 个胶囊会各占整行（text 保持 inline 语义，不参与 flex 尺寸计算）。 -->
@@ -104,7 +129,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { loadConsumerFlags } from '@/utils/feature-flags';
+import { showError } from '@/utils/notify';
+import { DISPUTE_SLA_COPY, supportContactFromConfig } from '@/utils/support-service';
+import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import { DISPUTE_REASON_CHIPS, type DisputeReasonChip } from '@/utils/dispute-form';
 import {
   appealEvidenceLabel,
@@ -152,6 +181,34 @@ const submitLabel = computed(() =>
 
 function previewSrc(img: LocalEvidence): string {
   return previewEvidenceSrc(img);
+}
+
+const slaCopy = DISPUTE_SLA_COPY;
+const servicePhone = ref('');
+const servicePhoneDial = ref('');
+const serviceHours = ref('');
+
+onMounted(async () => {
+  try {
+    const contact = supportContactFromConfig(await loadConsumerFlags());
+    servicePhone.value = contact.phone;
+    servicePhoneDial.value = contact.dial;
+    serviceHours.value = contact.hours;
+  } catch {
+    /* 无配置不渲染号码，保留意见反馈出路 */
+  }
+});
+
+function callSupport() {
+  if (!servicePhone.value) return;
+  if (!safeMakePhoneCall(servicePhoneDial.value || servicePhone.value)) {
+    showError(`请拨打 ${servicePhone.value}`);
+  }
+}
+
+function goFeedback() {
+  emit('close');
+  uni.navigateTo({ url: '/pages/feedback/feedback' });
 }
 
 function onReasonInput(e: unknown) {
@@ -432,5 +489,26 @@ function onReasonInput(e: unknown) {
 }
 .order-appeal-cancel-wrap.surface-result {
   margin-top: var(--gap-sm);
+}
+.appeal-promise {
+  margin-bottom: var(--gap-sm);
+  padding: 20rpx;
+  border-radius: var(--radius-panel);
+  background: var(--brand-soft);
+  box-sizing: border-box;
+}
+.appeal-promise-text {
+  display: block;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+.appeal-promise-link {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  min-width: 88rpx;
+  font-size: var(--font-size-body);
+  color: var(--color-link);
 }
 </style>

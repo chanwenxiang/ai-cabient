@@ -94,6 +94,14 @@ public class PaymentService {
     private final MemberService memberService;
     private final PaymentService self;
 
+    /** 充值入账后自动补扣欠款；setter 可选注入避免构造器膨胀与循环依赖，为 null 时跳过。 */
+    private UnpaidAutoCollectService unpaidAutoCollectService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUnpaidAutoCollectService(UnpaidAutoCollectService unpaidAutoCollectService) {
+        this.unpaidAutoCollectService = unpaidAutoCollectService;
+    }
+
     public PaymentService(RechargeOrderMapper rechargeOrderRepository,
                           UserInfoMapper userInfoRepository,
                           UserAccountMapper userAccountRepository,
@@ -1971,6 +1979,36 @@ public class PaymentService {
                                 + " 分），请核对关单与支付时序", order);
             }
             refreshMemberLevelAfterRecharge(order.getUserId());
+            scheduleAutoCollectAfterCredit(order.getUserId());
+    }
+
+    /**
+     * 充值入账后自动补扣 PENDING 欠款（2026-12-24 拍板）：必须等本事务提交后执行——
+     * 补缴链路自带锁与独立事务，在入账事务内调用会读不到未提交余额且可能死锁。
+     * 无事务同步时（单测直调）直接执行；补扣失败不影响已入账充值。
+     */
+    private void scheduleAutoCollectAfterCredit(Long userId) {
+        if (unpaidAutoCollectService == null || userId == null) {
+            return;
+        }
+        Runnable task = () -> {
+            try {
+                unpaidAutoCollectService.collectPendingAfterCredit(userId);
+            } catch (Exception e) {
+                log.warn("auto collect after recharge failed userId={}", userId, e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            task.run();
+                        }
+                    });
+        } else {
+            task.run();
+        }
     }
 
     /**

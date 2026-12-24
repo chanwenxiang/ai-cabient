@@ -42,7 +42,7 @@ class ExpiryAutoWriteOffSchedulerTest {
     @Test
     void expireWriteOff_allOk_finishesSuccess() {
         when(taskService.tryBegin("expiry-auto-writeoff", 600)).thenReturn(true);
-        when(service.runOnce()).thenReturn(new ExpiryAutoWriteOffService.Result(2, 1, 0, 1, 0));
+        when(service.runOnce()).thenReturn(new ExpiryAutoWriteOffService.Result(2, 1, 0, 1, 0, 0));
 
         scheduler.expireWriteOff();
 
@@ -53,7 +53,7 @@ class ExpiryAutoWriteOffSchedulerTest {
     @Test
     void expireWriteOff_partialFailure_finishesFailed() {
         when(taskService.tryBegin("expiry-auto-writeoff", 600)).thenReturn(true);
-        when(service.runOnce()).thenReturn(new ExpiryAutoWriteOffService.Result(1, 0, 2, 0, 0));
+        when(service.runOnce()).thenReturn(new ExpiryAutoWriteOffService.Result(1, 0, 2, 0, 0, 0));
 
         scheduler.expireWriteOff();
 

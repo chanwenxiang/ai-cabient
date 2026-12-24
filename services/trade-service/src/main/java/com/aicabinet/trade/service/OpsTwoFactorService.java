@@ -12,6 +12,7 @@ import com.aicabinet.trade.domain.OpsTwoFactorRecoveryCode;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.OpsTwoFactorRecoveryCodeMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
+import com.aicabinet.trade.payout.PayoutFieldCipher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +32,12 @@ import java.util.List;
 
 /**
  * 运营账号双因子认证（TOTP）：绑定、确认、登录校验、后备码、关闭。
+ *
+ * <p>V623：TOTP secret 不再明文落库——{@code user_info.totp_secret} 存
+ * {@link PayoutFieldCipher} 的 AES-256-GCM 密文（与收款账户同一组件/同一密钥
+ * {@code AICABINET_PAYOUT_ENCRYPTION_KEY}，密钥缺失 fail-closed 绝不降级明文）。
+ * 明文只在 enroll 响应（给运营扫码绑定）与校验瞬间出现。存量明文行由启动时
+ * {@code CredentialEncryptionBackfill} 加密回填，本服务只认密文、解密失败即抛错。
  */
 @Service
 public class OpsTwoFactorService {
@@ -49,6 +56,7 @@ public class OpsTwoFactorService {
     private final LoginThrottleService loginThrottleService;
     private final byte[] recoveryPepper;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    private final PayoutFieldCipher totpSecretCipher;
 
     public OpsTwoFactorService(UserInfoMapper userInfoRepository,
                                OpsTwoFactorRecoveryCodeMapper recoveryRepository,
@@ -59,7 +67,8 @@ public class OpsTwoFactorService {
                                AuthProperties authProperties,
                                AdminAuditService auditService,
                                LoginThrottleService loginThrottleService,
-                               org.springframework.security.crypto.password.PasswordEncoder passwordEncoder) {
+                               org.springframework.security.crypto.password.PasswordEncoder passwordEncoder,
+                               PayoutFieldCipher totpSecretCipher) {
         this.userInfoRepository = userInfoRepository;
         this.recoveryRepository = recoveryRepository;
         this.totpService = totpService;
@@ -69,6 +78,7 @@ public class OpsTwoFactorService {
         this.auditService = auditService;
         this.loginThrottleService = loginThrottleService;
         this.passwordEncoder = passwordEncoder;
+        this.totpSecretCipher = totpSecretCipher;
         String secret = authProperties == null ? null : authProperties.jwtSecret();
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("aicabinet.auth.jwt-secret required for 2FA recovery hash");
@@ -86,9 +96,15 @@ public class OpsTwoFactorService {
         if (user.isTotpEnabled()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "双因子认证已启用，请先关闭后重新绑定");
         }
+        String plainSecret;
         if (user.getTotpSecret() == null || user.getTotpSecret().isBlank()) {
-            user.setTotpSecret(totpService.generateSecret());
+            plainSecret = totpService.generateSecret();
+            // V623：落库只存密文；密钥未配置时 encrypt 直接抛错（fail-closed，不明文落库）
+            user.setTotpSecret(totpSecretCipher.encrypt(plainSecret));
             userInfoRepository.save(user);
+        } else {
+            // 未确认的待绑定 secret 复用：库里是密文，解密后回给运营继续扫码
+            plainSecret = totpSecretCipher.decrypt(user.getTotpSecret());
         }
         recoveryRepository.deleteByUserId(operatorId);
         List<String> codes = new ArrayList<>();
@@ -103,8 +119,8 @@ public class OpsTwoFactorService {
             codes.add(code);
         }
         return new TwoFactorEnrollDto(
-                user.getTotpSecret(),
-                totpService.otpauthUri(user.getTotpSecret(), user.getPhoneNumber()),
+                plainSecret,
+                totpService.otpauthUri(plainSecret, user.getPhoneNumber()),
                 codes);
     }
 
@@ -130,7 +146,7 @@ public class OpsTwoFactorService {
             return;
         }
         if (user.getTotpSecret() == null
-                || !totpService.verifyAndConsume(user.getTotpSecret(), code, String.valueOf(operatorId))) {
+                || !totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(operatorId))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "动态码不正确");
         }
         user.setTotpEnabled(true);
@@ -166,7 +182,7 @@ public class OpsTwoFactorService {
         }
         // P2（2026-12-05）：一次性消费——同一码在 ±1 窗口内重复提交一律拒，堵「截获后重放」。
         if (user.isTotpEnabled()
-                && totpService.verifyAndConsume(user.getTotpSecret(), code, String.valueOf(userId))) {
+                && totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(userId))) {
             loginThrottleService.clearFailures(phone);
             return authService.finalizeTwoFactorLogin(userId);
         }
@@ -215,7 +231,7 @@ public class OpsTwoFactorService {
         if (!user.isTotpEnabled()) {
             return;
         }
-        if (!totpService.verifyAndConsume(user.getTotpSecret(), code, String.valueOf(operatorId))) {
+        if (!totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(operatorId))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "动态码不正确");
         }
         user.setTotpEnabled(false);
@@ -238,6 +254,11 @@ public class OpsTwoFactorService {
      * 动态码（持有物）+ 密码（记忆物）双因子齐过才允许改 2FA 状态。
      * 密码错误与「用户不存在」统一 403，不区分（防枚举）。
      */
+    /** 库里 totp_secret 是密文（V623），校验瞬间解密；解密失败抛错不放行（fail-closed）。 */
+    private String plainTotpSecret(UserInfo user) {
+        return totpSecretCipher.decrypt(user.getTotpSecret());
+    }
+
     private void verifyStepUpPassword(Long operatorId, String password) {
         String hash = userInfoRepository.findById(operatorId)
                 .map(UserInfo::getPasswordHash)

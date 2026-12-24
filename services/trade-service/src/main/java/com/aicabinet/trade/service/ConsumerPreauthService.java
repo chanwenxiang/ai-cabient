@@ -67,7 +67,32 @@ public class ConsumerPreauthService {
         this.distributedLockService = distributedLockService;
     }
 
+    public static final String TIER_STANDARD = "STANDARD";
+    public static final String TIER_HIGH = "HIGH";
+    /** 高价档冻结下限（分）：含酒水/高价品柜机 ¥100。 */
+    public static final int HIGH_TIER_FLOOR_CENTS = 10_000;
+
+    /** 档位归一：空=STANDARD（存量默认）；未知值返回 null 由写侧拒绝。 */
+    public static String normalizeTier(String tier) {
+        if (tier == null || tier.isBlank()) return TIER_STANDARD;
+        String t = tier.trim().toUpperCase();
+        return (TIER_STANDARD.equals(t) || TIER_HIGH.equals(t)) ? t : null;
+    }
+
     public int resolvePreauthCents(String deviceId) {
+        int base = resolveBasePreauthCents(deviceId);
+        // 全局 0=关闭预授权压倒一切（含档位下限），与 MA-294 口径一致。
+        if (base == 0 || deviceId == null || deviceId.isBlank()) {
+            return base;
+        }
+        DeviceInfo device = deviceRepository.findById(deviceId.trim()).orElse(null);
+        if (device != null && TIER_HIGH.equals(normalizeTier(device.getPreauthTier()))) {
+            return Math.max(base, HIGH_TIER_FLOOR_CENTS);
+        }
+        return base;
+    }
+
+    private int resolveBasePreauthCents(String deviceId) {
         // MA-294（2026-11-15 拍板：0 压倒一切）：全局键 0=「关闭预授权」是运营的停用开关，
         // 必须压倒设备押金分支——原实现设备分支先返回，配了 deposit_cents 的柜机在全局 0
         // 时照样冻结消费者余额，「运营关掉了预授权却关不掉」。回落分支保持在方法后半。

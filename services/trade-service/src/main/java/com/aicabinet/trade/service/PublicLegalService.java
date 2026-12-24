@@ -35,6 +35,20 @@ public class PublicLegalService {
         return root.policies();
     }
 
+    /**
+     * 按渠道分版（2026-12-24 支付宝审查）：{@code channel=alipay} 返回支付宝版协议
+     * （文案源自前端内置支付宝协议稿，不含微信/OpenID/财付通字样）；
+     * {@code wechat}、无参或未知值一律返回现有默认版，兼容老客户端。
+     * 支付宝版缺失（旧 json）时回落默认版，不白屏。
+     */
+    public List<ConsumerPolicyDto> policies(String channel) {
+        if (channel != null && "alipay".equalsIgnoreCase(channel.trim())
+                && root.policiesAlipay() != null && !root.policiesAlipay().isEmpty()) {
+            return root.policiesAlipay();
+        }
+        return root.policies();
+    }
+
     static LegalRoot load() {
         try (InputStream in = PublicLegalService.class.getResourceAsStream("/public-legal.json")) {
             if (in == null) {
@@ -47,7 +61,8 @@ public class PublicLegalService {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record LegalRoot(ConsumerHelpDto help, List<ConsumerPolicyDto> policies) {
+    record LegalRoot(ConsumerHelpDto help, List<ConsumerPolicyDto> policies,
+                     List<ConsumerPolicyDto> policiesAlipay) {
         LegalRoot {
             Objects.requireNonNull(help, "help");
             Objects.requireNonNull(policies, "policies");

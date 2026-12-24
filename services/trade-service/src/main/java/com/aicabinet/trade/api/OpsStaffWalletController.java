@@ -39,11 +39,13 @@ public class OpsStaffWalletController {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
     }
 
-    @Operation(summary = "补货员钱包余额列表")
+    @Operation(summary = "补货员钱包余额列表（分页，批次B 对齐商户钱包 PageResult）")
     @GetMapping
     @RequiresPermissions("ops:line-manager:list")
-    public ApiResponse<List<StaffWalletAccount>> list() {
-        return ApiResponse.ok(staffWalletService.listWallets());
+    public ApiResponse<com.aicabinet.common.dto.PageResult<StaffWalletAccount>> list(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(staffWalletService.listWalletsPaged(page, size));
     }
 
     @Operation(summary = "某补货员钱包流水")

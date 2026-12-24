@@ -399,19 +399,22 @@ class AdminDataManageColumnContractTest {
         seedOperator();
         Map<String, Object> row = service.rowDetail("user_info", String.valueOf(OP_ID));
 
-        for (String col : List.of("password_hash", "totp_secret")) {
+        for (String col : List.of("password_hash", "totp_secret",
+                // 安全修复路1：身份列与凭据同级，通用通道不回吐
+                "phone_number", "wx_open_id", "wx_merchant_open_id", "account_type", "email")) {
             assertFalse(
                     row.containsKey(col),
-                    "凭据列 " + col + " 被回吐了（读 totp_secret 即等于拿到 2FA 一次性密码）。实际键：" + row.keySet());
+                    "凭据/身份列 " + col + " 被回吐了。实际键：" + row.keySet());
         }
-        assertTrue(row.containsKey("phone_number"), "业务列应正常回读；实际键：" + row.keySet());
+        assertTrue(row.containsKey("status"), "业务列应正常回读；实际键：" + row.keySet());
     }
 
     /** 写侧：凭据列必须以 403 拒绝，且**不能**因为「列表 DTO 里有这个字段」而被放行。 */
     @Test
     void updateRow_rejectsCredentialColumns() {
         seedOperator();
-        for (String col : List.of("password_hash", "totp_secret")) {
+        for (String col : List.of("password_hash", "totp_secret",
+                "phone_number", "wx_open_id", "account_type")) {
             ResponseStatusException e = assertThrows(
                     ResponseStatusException.class,
                     () -> service.updateRow(OP_ID, "user_info", String.valueOf(OP_ID), Map.of(col, "hijacked")),

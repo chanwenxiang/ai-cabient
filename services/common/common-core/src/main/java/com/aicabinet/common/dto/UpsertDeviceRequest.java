@@ -18,7 +18,9 @@ public record UpsertDeviceRequest(
         /** 所属分仓；空则未归线 */
         String homeWarehouseId,
         /** 投放场景（device_scene_type 字典值）；新建必填，空则由服务层拒绝 */
-        String sceneType
+        String sceneType,
+        /** 预授权档位 STANDARD/HIGH；新建表单必选，空=STANDARD（存量调用兼容），未知值服务层拒绝 */
+        String preauthTier
 ) {
     public UpsertDeviceRequest(
             String deviceId,
@@ -30,7 +32,7 @@ public record UpsertDeviceRequest(
             String address,
             String homeWarehouseId) {
         this(deviceId, deviceName, deviceType, merchantId, latitude, longitude, address,
-                homeWarehouseId, null);
+                homeWarehouseId, null, null);
     }
 
     public UpsertDeviceRequest(
@@ -41,6 +43,6 @@ public record UpsertDeviceRequest(
             Double latitude,
             Double longitude,
             String address) {
-        this(deviceId, deviceName, deviceType, merchantId, latitude, longitude, address, null, null);
+        this(deviceId, deviceName, deviceType, merchantId, latitude, longitude, address, null, null, null);
     }
 }

@@ -611,103 +611,22 @@ public class OrderPaymentService {
         }
     }
 
-    /**
-     * B1-B2：按痕迹里的 attempted_channel 查渠道真实结果（只读）。
-     * SUCCESS 才允许自动补收口；FAILED 终结痕迹；UNKNOWN 留给下一轮 + 告警。
-     * 支付宝 native 与网关都可能承载同一笔，二者都查：任一 SUCCESS 即成功，只有都明确失败才 FAILED。
-     */
+    // ---- 批次C拆分第二刀：渠道查单已纯搬移至 OrderChargeQueryService，此处保留委托入口 ----
+    @Autowired(required = false)
+    private OrderChargeQueryService chargeQueryService;
+
+    private OrderChargeQueryService chargeQuery() {
+        OrderChargeQueryService s = chargeQueryService;
+        if (s == null) {
+            // 手工构造（单测夹具）未注入时按同一 client 现场建无状态组件，行为不变。
+            s = new OrderChargeQueryService(alipayPayClient, agreementChargeClient);
+            chargeQueryService = s;
+        }
+        return s;
+    }
+
     public ChargeQueryResult queryPendingCharge(PaymentOperation pending) {
-        String channel = pending.getAttemptedChannel();
-        if (channel == null || channel.isBlank()) {
-            return ChargeQueryResult.unknown(channel);
-        }
-        channel = channel.trim().toUpperCase(Locale.ROOT);
-        String orderId = pending.getOrderId();
-        try {
-            if (PayChannels.WECHAT.equals(channel)) {
-                return queryGatewayCharge(orderId, channel, pending.getChargeCents());
-            }
-            if (PayChannels.ALIPAY.equals(channel)) {
-                ChargeQueryResult nativeResult = alipayPayClient != null && alipayPayClient.isConfigured()
-                        ? queryAlipayNative(orderId, channel, pending.getChargeCents())
-                        : ChargeQueryResult.unknown(channel);
-                ChargeQueryResult gatewayResult = agreementChargeClient != null && agreementChargeClient.isConfigured()
-                        ? queryGatewayCharge(orderId, channel, pending.getChargeCents())
-                        : ChargeQueryResult.unknown(channel);
-                if (nativeResult.status() == ChargeQueryStatus.SUCCESS) {
-                    return nativeResult;
-                }
-                if (gatewayResult.status() == ChargeQueryStatus.SUCCESS) {
-                    return gatewayResult;
-                }
-                if (nativeResult.status() == ChargeQueryStatus.FAILED
-                        && gatewayResult.status() == ChargeQueryStatus.FAILED) {
-                    return new ChargeQueryResult(ChargeQueryStatus.FAILED, channel, null, null);
-                }
-                return ChargeQueryResult.unknown(channel);
-            }
-            return ChargeQueryResult.unknown(channel);
-        } catch (Exception e) {
-            log.warn("charge query failed orderId={} channel={}: {}", orderId, channel, e.getMessage());
-            return ChargeQueryResult.unknown(channel);
-        }
-    }
-
-    private ChargeQueryResult queryGatewayCharge(String orderId, String channel, Integer expectedCents) {
-        if (agreementChargeClient == null || !agreementChargeClient.isConfigured()) {
-            return ChargeQueryResult.unknown(channel);
-        }
-        var response = agreementChargeClient.queryCharge(orderId);
-        if (response.isEmpty()) {
-            return ChargeQueryResult.unknown(channel);
-        }
-        String status = response.get().status();
-        if ("SUCCESS".equalsIgnoreCase(status)) {
-            return new ChargeQueryResult(ChargeQueryStatus.SUCCESS, channel, response.get().tradeNo(), expectedCents);
-        }
-        if (status != null) {
-            String s = status.trim().toUpperCase(Locale.ROOT);
-            if (s.equals("FAILED") || s.equals("FAIL") || s.equals("CLOSED")
-                    || s.equals("NOTPAY") || s.equals("CANCELLED") || s.equals("CANCELED")) {
-                return new ChargeQueryResult(ChargeQueryStatus.FAILED, channel, null, null);
-            }
-        }
-        return ChargeQueryResult.unknown(channel);
-    }
-
-    private ChargeQueryResult queryAlipayNative(String orderId, String channel, Integer expectedCents) {
-        com.fasterxml.jackson.databind.JsonNode remote = alipayPayClient.queryByOutTradeNo(orderId);
-        String tradeStatus = remote.path("trade_status").asText("");
-        if ("TRADE_SUCCESS".equals(tradeStatus) || "TRADE_FINISHED".equals(tradeStatus)) {
-            String tradeNo = remote.path("trade_no").asText(null);
-            Integer amountCents = parseYuanCents(remote.path("total_amount").asText(null));
-            if (expectedCents != null && amountCents != null && !expectedCents.equals(amountCents)) {
-                log.error("alipay charge amount mismatch orderId={} expected={} actual={}",
-                        orderId, expectedCents, amountCents);
-                return ChargeQueryResult.unknown(channel);
-            }
-            return new ChargeQueryResult(ChargeQueryStatus.SUCCESS, channel, tradeNo, amountCents);
-        }
-        if ("TRADE_CLOSED".equals(tradeStatus) || "WAIT_BUYER_PAY".equals(tradeStatus)) {
-            return new ChargeQueryResult(ChargeQueryStatus.FAILED, channel, null, null);
-        }
-        return ChargeQueryResult.unknown(channel);
-    }
-
-    // CONCURRENCY: 只读金额换算（无资金/库存写路径，不改变任何状态）
-    private static Integer parseYuanCents(String yuan) {
-        if (yuan == null || yuan.isBlank()) {
-            return null;
-        }
-        try {
-            long cents = com.aicabinet.trade.util.YuanFen.toCents(new java.math.BigDecimal(yuan));
-            if (cents < Integer.MIN_VALUE || cents > Integer.MAX_VALUE) {
-                return null;
-            }
-            return (int) cents;
-        } catch (RuntimeException e) {
-            return null;
-        }
+        return chargeQuery().queryPendingCharge(pending);
     }
 
     /**
@@ -821,67 +740,27 @@ public class OrderPaymentService {
         });
     }
 
-    /** H64(a): 支付分/代扣渠道扣款成功后落 payscore_order 一行（含渠道单号与状态）。 */
-    private void recordPayScoreOrder(CabinetOrder order, UserInfo user, PayScoreService.ChargeResult charge,
-                                     int chargeCents) {
-        if (!PayChannels.WECHAT.equalsIgnoreCase(charge.channel()) || payScoreOrderMapper == null) {
-            return;
+    // ---- 批次C拆分第三刀：支付分痕迹/取消释放已纯搬移至 OrderPayScoreService，此处保留委托入口 ----
+    @Autowired(required = false)
+    private OrderPayScoreService payScoreOrderService;
+
+    private OrderPayScoreService payScoreOrders() {
+        OrderPayScoreService s = payScoreOrderService;
+        if (s == null) {
+            // 手工构造（单测夹具）未注入时按同一 mapper/dispatcher 现场建无状态组件，行为不变。
+            s = new OrderPayScoreService(payScoreOrderMapper, opsAlertDispatcher);
+            payScoreOrderService = s;
         }
-        try {
-            PayScoreOrder psOrder = new PayScoreOrder();
-            psOrder.setPayscoreOrderId(BizIds.nextNumeric());
-            psOrder.setOrderId(order.getOrderId());
-            psOrder.setUserId(order.getUserId());
-            psOrder.setOpenId(user.getWxOpenId() == null ? "" : user.getWxOpenId());
-            // gateway 代扣场景无微信 service_id：以签约协议号标识扣款依据
-            psOrder.setServiceId(user.getPayscoreContractId() == null ? "" : user.getPayscoreContractId());
-            psOrder.setOutOrderNo(order.getOrderId());
-            psOrder.setServiceStartTime(Instant.now());
-            psOrder.setServiceEndTime(Instant.now());
-            // 记**实扣差额**而不是应付：与渠道侧真正扣掉的金额一致，否则痕迹行比微信账单虚高
-            psOrder.setTotalAmountCents(chargeCents);
-            psOrder.setActualAmountCents(chargeCents);
-            psOrder.setOrderState("DONE");
-            psOrder.setNeedUserConfirm(false);
-            psOrder.setNeedCollection(false);
-            psOrder.setCreatedAt(Instant.now());
-            psOrder.setUpdatedAt(Instant.now());
-            payScoreOrderMapper.insert(psOrder);
-        } catch (Exception e) {
-            // 痕迹落库失败不阻断扣款主流程，但必须留日志
-            log.error("payscore_order persist failed order={}", order.getOrderId(), e);
-        }
+        return s;
     }
 
-    /** H64(b): 会话取消时释放 payscore_order —— 未支付单置 CANCELLED，已支付单标记需退款并告警。 */
+    private void recordPayScoreOrder(CabinetOrder order, UserInfo user, PayScoreService.ChargeResult charge,
+                                     int chargeCents) {
+        payScoreOrders().recordPayScoreOrder(order, user, charge, chargeCents);
+    }
+
     public void cancelPayScoreOrdersForSession(String orderId) {
-        if (payScoreOrderMapper == null || orderId == null || orderId.isBlank()) {
-            return;
-        }
-        for (PayScoreOrder psOrder : payScoreOrderMapper.findByOrderId(orderId)) {
-            String state = psOrder.getOrderState() == null ? "" : psOrder.getOrderState();
-            if ("DONE".equalsIgnoreCase(state)) {
-                // 真实渠道释放/退款 API 未接入（明确不在代码修复内）：先落本地退款标记与告警
-                psOrder.setOrderState("REFUND_REQUIRED");
-                psOrder.setUpdatedAt(Instant.now());
-                payScoreOrderMapper.updateById(psOrder);
-                log.error("session cancel but payscore order already charged, refund required order={} psOrder={}",
-                        orderId, psOrder.getPayscoreOrderId());
-                try {
-                    opsAlertDispatcher.sendAfterCommit("PAYSCORE_ORDER_REFUND_REQUIRED", "支付分订单取消需退款",
-                            "会话取消但渠道已扣款，需人工退款 orderId=" + orderId
-                                    + " payscoreOrder=" + psOrder.getPayscoreOrderId());
-                } catch (Exception e) {
-                    log.warn("ops alert failed payscore refund required orderId={}", orderId, e);
-                }
-            } else if (!"CANCELLED".equalsIgnoreCase(state) && !"REFUND_REQUIRED".equalsIgnoreCase(state)) {
-                psOrder.setOrderState("CANCELLED");
-                psOrder.setUpdatedAt(Instant.now());
-                payScoreOrderMapper.updateById(psOrder);
-                log.info("payscore order cancelled on session cancel order={} psOrder={}",
-                        orderId, psOrder.getPayscoreOrderId());
-            }
-        }
+        payScoreOrders().cancelPayScoreOrdersForSession(orderId);
     }
 
     /** 本次应收差额 = 应付 − 已入账净额；余额腿与渠道腿必须共用这一条口径，否则组合腿会重复扣。 */
@@ -943,199 +822,96 @@ public class OrderPaymentService {
         }
     }
 
-    /** 订单已完成支付流水的净入账（分），供争议免单等场景使用。 */
-    public int netCompletedCents(String orderId) {
-        return paymentOperationRepository.netCompletedCents(orderId);
-    }
+    // ---- 批次C拆分：账本读面/指纹查询已纯搬移至 OrderPaymentLedgerService，此处保留委托入口 ----
+    @Autowired(required = false)
+    private OrderPaymentLedgerService ledgerService;
 
-    /** 已完成扣款合计（分），不含退款。 */
-    public int chargedCompletedCents(String orderId) {
-        return paymentOperationRepository.chargedCompletedCents(orderId);
-    }
-
-    /**
-     * F-9（CB-057）：把「这张单当初实际收到多少」冻结进 {@code paidAmountCents}。
-     * 必须在**扣款成功之后**调用；退款、按行部分退、争议改单都不得再改写它，
-     * 否则佣金基数会把同一笔退款扣两遍（{@link CommissionBaseCalc#netCents}）。
-     * 冻结值定义与 V384 回填一致（COMPLETED 的 CHARGE/ADJUST_CHARGE/PREAUTH_CAPTURE 之和）；
-     * 唯一差异见 {@link com.aicabinet.trade.mapper.PaymentOperationMapper#chargedCompletedCents}：
-     * 本路径逐行 clamp、V384 原样求和，只影响历史上的负入账行（现网不产生）。
-     * 只增不减：收入行只会被追加，重放本方法不会把已冻结的值改小。调用方负责 save。
-     */
-    public void freezePaidAmount(CabinetOrder order) {
-        int gross = chargedCompletedCents(order.getOrderId());
-        if (gross > order.getPaidAmountCents()) {
-            order.setPaidAmountCents(gross);
+    private OrderPaymentLedgerService ledger() {
+        OrderPaymentLedgerService s = ledgerService;
+        if (s == null) {
+            // 手工构造（单测夹具）未注入时按同一 mapper 现场建无状态组件，行为不变。
+            s = new OrderPaymentLedgerService(paymentOperationRepository);
+            ledgerService = s;
         }
+        return s;
     }
 
-    /** 已完成退款合计（分）。 */
+    public int netCompletedCents(String orderId) {
+        return ledger().netCompletedCents(orderId);
+    }
+
+    public int chargedCompletedCents(String orderId) {
+        return ledger().chargedCompletedCents(orderId);
+    }
+
+    public void freezePaidAmount(CabinetOrder order) {
+        ledger().freezePaidAmount(order);
+    }
+
     public int refundedCompletedCents(String orderId) {
-        return paymentOperationRepository.refundedCompletedCents(orderId);
+        return ledger().refundedCompletedCents(orderId);
     }
 
     /** 单张订单的已完成流水口径（扣款合计、退款合计），与单笔方法逐字段同源。 */
     public record LedgerTotals(int chargedCents, int refundedCents) {}
 
-    /**
-     * C-03：整页批量聚合订单支付流水（一次查询），供列表/汇总读面与详情同一口径过账本。
-     * 聚合规则严格复用 chargedCompletedCents/refundedCompletedCents 的逐行 clamp 语义。
-     */
     public Map<String, LedgerTotals> completedLedgerByOrderIds(Collection<String> orderIds) {
-        if (orderIds == null || orderIds.isEmpty()) {
-            return new HashMap<>();
-        }
-        Map<String, int[]> acc = new HashMap<>();
-        for (PaymentOperation op : paymentOperationRepository.findCompletedPaymentOpsByOrderIds(orderIds)) {
-            if (op.getOrderId() == null || op.getOrderId().isBlank()) {
-                continue;
-            }
-            int[] totals = acc.computeIfAbsent(op.getOrderId(), k -> new int[2]);
-            if ("CHARGE".equals(op.getOperationType())
-                    || "ADJUST_CHARGE".equals(op.getOperationType())
-                    || "PREAUTH_CAPTURE".equals(op.getOperationType())) {
-                totals[0] += Math.max(0, op.getAmountCents());
-            } else if ("REFUND".equals(op.getOperationType())) {
-                totals[1] += Math.max(0, op.getAmountCents());
-            }
-        }
-        Map<String, LedgerTotals> out = new HashMap<>();
-        acc.forEach((orderId, totals) -> out.put(orderId, new LedgerTotals(totals[0], totals[1])));
-        return out;
+        return ledger().completedLedgerByOrderIds(orderIds);
     }
 
-    /**
-     * 按「订单 + 退款行集指纹」查已完成的退款流水（部分退重试恢复用）。
-     *
-     * <p>按行部分退款的幂等键是 {@code REFUND:<orderId>:<amount>:L:<fingerprint>}；
-     * 重试时当前行集可能已被本地 prepare 扣减，无法先算出 amount，故用指纹前缀反查。</p>
-     */
     public Optional<PaymentOperation> findCompletedRefundByFingerprint(String orderId, String fingerprint) {
-        return findCompletedRefunds(orderId, fingerprint, null).stream().findFirst();
+        return ledger().findCompletedRefundByFingerprint(orderId, fingerprint);
     }
 
     public Optional<PaymentOperation> findCompletedRefundByOperation(String orderId, String fingerprint,
                                                                      String clientRefundId) {
-        return findCompletedRefunds(orderId, fingerprint, clientRefundId).stream().findFirst();
+        return ledger().findCompletedRefundByOperation(orderId, fingerprint, clientRefundId);
     }
 
-    /**
-     * 同一指纹最近一次退款请求的已完成金额合计（分）。组合支付会按渠道腿/余额腿分别落流水，
-     * 重试判据必须汇总各腿，不能把最新一条渠道腿金额当成请求总额。
-     */
     public int findCompletedRefundCentsByFingerprint(String orderId, String fingerprint) {
-        return findCompletedRefundCentsByOperation(orderId, fingerprint, null);
+        return ledger().findCompletedRefundCentsByFingerprint(orderId, fingerprint);
     }
 
     public int findCompletedRefundCentsByOperation(String orderId, String fingerprint, String clientRefundId) {
-        List<PaymentOperation> operations = findCompletedRefunds(orderId, fingerprint, clientRefundId).stream()
-                .sorted(java.util.Comparator.comparing(
-                        PaymentOperation::getCreatedAt,
-                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
-                .toList();
-        if (operations.isEmpty()) {
-            return 0;
-        }
-        String latestBaseKey = baseRefundIdempotencyKey(operations.get(0).getIdempotencyKey());
-        return operations.stream()
-                .filter(op -> latestBaseKey.equals(baseRefundIdempotencyKey(op.getIdempotencyKey())))
-                .mapToInt(PaymentOperation::getAmountCents)
-                .sum();
-    }
-
-    private List<PaymentOperation> findCompletedRefunds(String orderId, String fingerprint,
-                                                         String clientRefundId) {
-        if (orderId == null || orderId.isBlank() || fingerprint == null || fingerprint.isBlank()) {
-            return List.of();
-        }
-        var query = Wrappers.<PaymentOperation>lambdaQuery()
-                .eq(PaymentOperation::getOrderId, orderId)
-                .eq(PaymentOperation::getOperationType, REFUND)
-                .eq(PaymentOperation::getStatus, STATUS_COMPLETED)
-                .likeRight(PaymentOperation::getIdempotencyKey, "REFUND:" + orderId + ":")
-                .like(PaymentOperation::getIdempotencyKey, ":L:" + fingerprint)
-                .orderByDesc(PaymentOperation::getCreatedAt);
-        List<PaymentOperation> operations = paymentOperationRepository.selectList(query);
-        if (clientRefundId == null || clientRefundId.isBlank()) {
-            return operations;
-        }
-        List<String> exactSuffixes = RefundIdempotencyKeys.candidateClientSuffixes(clientRefundId);
-        return operations.stream()
-                .filter(op -> {
-                    String baseKey = baseRefundIdempotencyKey(op.getIdempotencyKey());
-                    return baseKey != null && exactSuffixes.stream().anyMatch(baseKey::endsWith);
-                })
-                .toList();
-    }
-
-    private static String baseRefundIdempotencyKey(String idempotencyKey) {
-        return idempotencyKey == null ? null
-                : idempotencyKey.replaceAll(":(BALANCE|WECHAT|ALIPAY)$", "");
+        return ledger().findCompletedRefundCentsByOperation(orderId, fingerprint, clientRefundId);
     }
 
     /** 部分退 prepare 已提交的本地标记（与 prepare 同事务写入，用于重试时跳过二次扣行）。 */
-    public static final String PARTIAL_REFUND_PREPARED_MARKER = "[LOCAL_PREPARED]";
+    public static final String PARTIAL_REFUND_PREPARED_MARKER =
+            OrderPaymentLedgerService.PARTIAL_REFUND_PREPARED_MARKER;
 
     @Transactional
     public void markPartialRefundPrepared(String orderId, String fingerprint) {
-        markPartialRefundPrepared(orderId, fingerprint, null);
+        ledger().markPartialRefundPrepared(orderId, fingerprint);
     }
 
     @Transactional
     public void markPartialRefundPrepared(String orderId, String fingerprint, String clientRefundId) {
-        // CONCURRENCY: 调用方在 prepare 事务持订单 FOR UPDATE；按稳定操作号定位唯一完成流水，重复标记幂等。
-        findCompletedRefundByOperation(orderId, fingerprint, clientRefundId).ifPresent(op -> {
-            String reason = op.getReason() == null ? "" : op.getReason();
-            if (!reason.contains(PARTIAL_REFUND_PREPARED_MARKER)) {
-                op.setReason(reason + " " + PARTIAL_REFUND_PREPARED_MARKER);
-                paymentOperationRepository.updateById(op);
-            }
-        });
+        ledger().markPartialRefundPrepared(orderId, fingerprint, clientRefundId);
     }
 
     public boolean isPartialRefundPrepared(String orderId, String fingerprint) {
-        return isPartialRefundPrepared(orderId, fingerprint, null);
+        return ledger().isPartialRefundPrepared(orderId, fingerprint);
     }
 
     public boolean isPartialRefundPrepared(String orderId, String fingerprint, String clientRefundId) {
-        return findCompletedRefundByOperation(orderId, fingerprint, clientRefundId)
-                .map(op -> op.getReason() != null
-                        && op.getReason().contains(PARTIAL_REFUND_PREPARED_MARKER))
-                .orElse(false);
+        return ledger().isPartialRefundPrepared(orderId, fingerprint, clientRefundId);
     }
 
-    /** 本笔按行部分退款是否已完成本地下游收尾（以该笔流水的 refundContextJson.downstreamStatus=DONE 为准，兼容组合支付多腿）。 */
     public boolean isPartialRefundFinalized(String orderId, String fingerprint, String clientRefundId) {
-        List<PaymentOperation> operations = findCompletedRefunds(orderId, fingerprint, clientRefundId).stream()
-                .sorted(java.util.Comparator.comparing(
-                        PaymentOperation::getCreatedAt,
-                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
-                .toList();
-        if (operations.isEmpty()) {
-            return false;
-        }
-        String latestBaseKey = baseRefundIdempotencyKey(operations.get(0).getIdempotencyKey());
-        return operations.stream()
-                .filter(op -> latestBaseKey.equals(baseRefundIdempotencyKey(op.getIdempotencyKey())))
-                .map(PaymentOperation::getRefundContextJson)
-                .map(RefundResumeService::parseOrderContext)
-                .flatMap(Optional::stream)
-                .anyMatch(ctx -> "DONE".equals(ctx.downstreamStatus()));
+        return ledger().isPartialRefundFinalized(orderId, fingerprint, clientRefundId);
     }
 
-    /** L2-1：卡单痕迹查询（CHARGE_PENDING 超时告警巡检用）。 */
     public java.util.List<PaymentOperation> findStaleChargePending(java.time.Instant cutoff, int limit) {
-        return paymentOperationRepository.findStaleChargePending(cutoff, limit);
+        return ledger().findStaleChargePending(cutoff, limit);
     }
 
-    /** MA-284：退款同步已扣账（账本 RECHARGE_REFUND 流水）但订单 refunded_cents 未推进的单，供告警巡检。 */
     public java.util.List<java.util.Map<String, Object>> findRefundSyncNotAdvanced(int limit) {
-        return paymentOperationRepository.findRefundSyncNotAdvanced(limit);
+        return ledger().findRefundSyncNotAdvanced(limit);
     }
 
-    /** F3：渠道已扣（痕迹带渠道单号已 FINALIZED）但本地无 COMPLETED 扣款流水的单，供告警巡检。 */
     public java.util.List<PaymentOperation> findSettledButUnbooked(int limit) {
-        return paymentOperationRepository.findSettledButUnbooked(limit);
+        return ledger().findSettledButUnbooked(limit);
     }
 
     private void releaseSessionPreauth(CabinetOrder order) {

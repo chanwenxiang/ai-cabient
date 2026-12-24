@@ -1004,4 +1004,107 @@ class CouponServiceTest {
         assertEquals(List.of("11"), result.scopeManagerIds());
         verify(lineScopeService).validateAndNormalize(List.of(11L, 11L));
     }
+
+    // ── V607 过期券不恢复：全额退翻 EXPIRED + 通知 + 兑换退分 ─────────────────
+
+    @Test
+    void fullRefund_expiredUsedCoupon_notRestored_notifiesAndRefundsPoints() {
+        NotificationService notificationService = mock(NotificationService.class);
+        PointsCouponRefundService pointsRefund = mock(PointsCouponRefundService.class);
+        couponService.setNotificationService(notificationService);
+        couponService.setPointsCouponRefundService(pointsRefund);
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-EXPIRED");
+        order.setCouponId(56L);
+        order.setCouponDiscountCents(200);
+        UserCoupon uc = new UserCoupon();
+        uc.setCouponId(56L);
+        uc.setCouponDefId(7L);
+        uc.setUserId(100L);
+        uc.setStatus("USED");
+        uc.setDiscountCents(200);
+        uc.setExpireAt(Instant.now().minus(1, ChronoUnit.DAYS));
+        CouponDefinition def = new CouponDefinition();
+        def.setCouponDefId(7L);
+        def.setCouponName("满20减5");
+        def.setActivityId(1L);
+        def.setDenominationCents(500);
+        when(userCouponRepository.findById(56L)).thenReturn(Optional.of(uc));
+        when(definitionRepository.findById(7L)).thenReturn(Optional.of(def));
+        when(userCouponRepository.expireUsedCoupon(56L)).thenReturn(1);
+
+        couponService.settleAfterFullRefund(order);
+
+        verify(userCouponRepository).expireUsedCoupon(56L);
+        verify(userCouponRepository, never()).restoreUsedToUnused(56L);
+        verify(promotionService).releaseBudget(1L, 200);
+        verify(notificationService).notifyConsumer(eq(100L), eq("coupon_expired_not_restored"),
+                eq(java.util.Map.of("couponName", "满20减5", "orderId", "O-EXPIRED")),
+                eq("COUPON"), eq("56"));
+        verify(pointsRefund).refundForExpiredCoupon(56L);
+        assertNull(order.getCouponId());
+        assertEquals(0, order.getCouponDiscountCents());
+    }
+
+    @Test
+    void fullRefund_unexpiredUsedCoupon_restoredWithoutExpiredNotice() {
+        NotificationService notificationService = mock(NotificationService.class);
+        couponService.setNotificationService(notificationService);
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-ALIVE");
+        order.setCouponId(57L);
+        order.setCouponDiscountCents(200);
+        UserCoupon uc = new UserCoupon();
+        uc.setCouponId(57L);
+        uc.setCouponDefId(7L);
+        uc.setUserId(100L);
+        uc.setStatus("USED");
+        uc.setDiscountCents(200);
+        uc.setExpireAt(Instant.now().plus(7, ChronoUnit.DAYS));
+        CouponDefinition def = new CouponDefinition();
+        def.setCouponDefId(7L);
+        def.setActivityId(1L);
+        def.setDenominationCents(500);
+        when(userCouponRepository.findById(57L)).thenReturn(Optional.of(uc));
+        when(definitionRepository.findById(7L)).thenReturn(Optional.of(def));
+        when(userCouponRepository.restoreUsedToUnused(57L)).thenReturn(1);
+
+        couponService.settleAfterFullRefund(order);
+
+        verify(userCouponRepository).restoreUsedToUnused(57L);
+        verify(userCouponRepository, never()).expireUsedCoupon(57L);
+        verify(notificationService, never()).notifyConsumer(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void fullRefund_expiredCouponCasMiss_noDuplicateNoticeOrBudgetRelease() {
+        NotificationService notificationService = mock(NotificationService.class);
+        PointsCouponRefundService pointsRefund = mock(PointsCouponRefundService.class);
+        couponService.setNotificationService(notificationService);
+        couponService.setPointsCouponRefundService(pointsRefund);
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-EXPIRED-RACE");
+        order.setCouponId(58L);
+        order.setCouponDiscountCents(200);
+        UserCoupon uc = new UserCoupon();
+        uc.setCouponId(58L);
+        uc.setCouponDefId(7L);
+        uc.setUserId(100L);
+        uc.setStatus("USED");
+        uc.setDiscountCents(200);
+        uc.setExpireAt(Instant.now().minus(1, ChronoUnit.DAYS));
+        CouponDefinition def = new CouponDefinition();
+        def.setCouponDefId(7L);
+        def.setActivityId(1L);
+        def.setDenominationCents(500);
+        when(userCouponRepository.findById(58L)).thenReturn(Optional.of(uc));
+        when(definitionRepository.findById(7L)).thenReturn(Optional.of(def));
+        when(userCouponRepository.expireUsedCoupon(58L)).thenReturn(0);
+
+        couponService.settleAfterFullRefund(order);
+
+        verify(promotionService, never()).releaseBudget(anyLong(), anyInt());
+        verify(notificationService, never()).notifyConsumer(any(), any(), any(), any(), any());
+        verify(pointsRefund, never()).refundForExpiredCoupon(any());
+    }
 }

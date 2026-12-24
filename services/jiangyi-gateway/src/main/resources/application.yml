@@ -27,14 +27,32 @@ aicabinet:
     allowed-cidrs: ${INTERNAL_API_ALLOWED_CIDRS:}
     allow-any-source: ${INTERNAL_API_ALLOW_ANY_SOURCE:false}
     trusted-proxy-cidrs: ${INTERNAL_API_TRUSTED_PROXY_CIDRS:}
+  settlement-credential:
+    # V595 一机一密：单机结算凭据明文映射 deviceId:secret 逗号分隔（ops 签发后注入，
+    # 只在部署环境、绝不落仓库）。未注入的设备调 edge-results/door-event 时只带
+    # fleet key 回退并 WARN 计数；已注入则带 X-Device-Id/X-Device-Secret 优先校验。
+    secrets: ${DEVICE_SETTLEMENT_SECRETS:}
   trade-service:
     url: ${AICABINET_TRADE_SERVICE_URL:http://localhost:8080}
   jiangyi:
     # 设备 token 签发密钥（JWT HS256）。🔴 无默认值：未配置时 /jiangyi/api/token 返回 503
     # fail-closed（方案 §3）；只在部署环境注入，不落仓库（铁律 #27）。
     jwt-secret: ${JIANGYI_JWT_SECRET:}
-    # 设备 token 有效期（秒），默认 7 天
+    # 设备 token 有效期（秒），默认 7 天。审查 P1.4 建议缩短至 24h（86400）：
+    # WS 下行/HTTP 逐请求验 exp，过期靠固件自举重领（实证 TTL 3600s 可恢复），
+    # 但固件是否到期前主动续期未确认——先在测试服设 86400 浸泡观察重领/断连再改默认。
     token-ttl-seconds: ${JIANGYI_TOKEN_TTL_SECONDS:604800}
+    # token 签发补偿控制（P1.4/P2-4，DeviceTokenIssueGuard）：双维度配额 +
+    # 已知来源独立配额 + 新来源告警。来源指纹仅在直连地址落入
+    # INTERNAL_API_TRUSTED_PROXY_CIDRS（只填 nginx 容器网段，勿填整个私网）
+    # 时解析 X-Real-IP，未配置时全部设备同指纹（配额退化为 per-SN，不误伤）。
+    token-issue:
+      per-source-threshold: ${JIANGYI_TOKEN_ISSUE_PER_SOURCE_THRESHOLD:2}
+      unknown-total-threshold: ${JIANGYI_TOKEN_ISSUE_UNKNOWN_TOTAL_THRESHOLD:6}
+      window-seconds: ${JIANGYI_TOKEN_ISSUE_WINDOW_SECONDS:600}
+      known-source-ttl-days: ${JIANGYI_TOKEN_KNOWN_SOURCE_TTL_DAYS:30}
+      max-known-sources: ${JIANGYI_TOKEN_MAX_KNOWN_SOURCES:3}
+      new-source-alert-cooldown-seconds: ${JIANGYI_TOKEN_NEW_SOURCE_ALERT_COOLDOWN_SECONDS:3600}
     # MA-436 单实例守卫：WS 会话是 JVM 内存 Map，多副本会让开门/模型下发静默失败。
     # 默认开启（Redis SETNX 单实例锁，第二个实例 fail-loud 拒绝启动）；确需多实例须先
     # 完成跨实例会话路由，再显式设 false 关闭本闸。
@@ -64,6 +82,8 @@ aicabinet:
       session-seconds: ${JIANGYI_OSS_SESSION_SECONDS:900}
       # 预签名 GET URL 有效期（秒，CB-029 运营侧视频复核读路径），夹在 [60,3600]
       presign-seconds: ${JIANGYI_OSS_PRESIGN_SECONDS:900}
+      # STS 签发按设备限流（次/小时，P3）：超限回 429；<=0 关闭
+      sts-rate-limit-per-hour: ${JIANGYI_OSS_STS_RATE_LIMIT_PER_HOUR:60}
 
 management:
   endpoints:

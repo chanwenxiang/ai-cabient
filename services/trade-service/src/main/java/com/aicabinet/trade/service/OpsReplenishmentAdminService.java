@@ -202,6 +202,18 @@ public class OpsReplenishmentAdminService {
         return replenishmentService.createTaskFromPullOff(operatorId, pullOffTaskId, body);
     }
 
+    /**
+     * 临期批量生成（B7）：数据范围集合（告警列表同口径 pushdown，null=全量可见）
+     * 下传服务层，越权柜整柜逐条拒绝、不进生成，其余同柜合并。
+     */
+    public List<ReplenishmentService.BatchExpiryItemResult> createTasksFromExpiryBatch(
+            Long operatorId, List<Long> taskIds, CreateFromExpiryRequest body) {
+        permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        return replenishmentService.createTasksFromExpiryBatch(operatorId, taskIds, body,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
+    }
+
+
     /** CB-018 ①：补货建议一键生成补货任务（写操作，与计划补货同权限码）。 */
     public ReplenishmentRouteDto createTaskFromSuggestion(Long operatorId, String deviceId, Long assigneeUserId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);

@@ -331,13 +331,20 @@ public class MerchantInventoryPortalService {
         // 默认 page=0/size=100 保持老调用方兼容。
         int safePage = Math.max(0, page);
         int safeSize = Math.max(1, Math.min(size, 200));
+        java.time.Instant urgencyNow = java.time.Instant.now(); // 比较器内固定基准，避免档位中途翻转
         List<ReplenishmentTask> tasks = replenishmentTaskRepository.findByStatusIn(statuses).stream()
                 .filter(t -> inDeviceScope(allowed, t.getDeviceId()))
                 .filter(t -> deviceId == null || deviceId.isBlank() || deviceId.trim().equals(t.getDeviceId()))
-                .sorted(Comparator
-                        .comparingInt((ReplenishmentTask t) ->
-                                "COMPLETED".equals(t.getStatus()) || "CANCELLED".equals(t.getStatus()) ? 1 : 0)
-                        .thenComparing(ReplenishmentTask::getCreatedAt, Comparator.reverseOrder()))
+                // 第六轮路C 紧急度排序：售空(HIGH) > 逾期 > 常规 > 已结束；同档截止早、先建先补。
+                // 分页前排序，保证第一页就是最该先跑的任务（原仅待办优先+创建时间倒序）。
+                .sorted(Comparator.comparing(
+                        (ReplenishmentTask t) -> new com.aicabinet.trade.service.support
+                                .ReplenishmentUrgency.TaskKey(
+                                com.aicabinet.trade.service.support.ReplenishmentUrgency
+                                        .assessTask(t.getPriority(), t.getDueAt(), t.getStatus(),
+                                                urgencyNow).rank(),
+                                t.getDueAt(), t.getCreatedAt(), t.getTaskId()),
+                        com.aicabinet.trade.service.support.ReplenishmentUrgency.taskComparator()))
                 .skip((long) safePage * safeSize)
                 .limit(safeSize)
                 .toList();
@@ -485,9 +492,14 @@ public class MerchantInventoryPortalService {
                     device == null ? deviceId : device.getDeviceName(),
                     taskIdsByDevice.getOrDefault(deviceId, java.util.Set.of()).size(),
                     lastTaskAtByDevice.get(deviceId),
-                    items));
+                    items,
+                    device == null ? null : device.getRouteCode()));
         }
-        out.sort(java.util.Comparator.comparing(MerchantPrepGroupDto::deviceId));
+        // 出车单序：线路编码（未归线最后）→ 柜机，同线路连续成段（第六轮路C）
+        out.sort(java.util.Comparator
+                .comparing((MerchantPrepGroupDto g) ->
+                        g.routeCode() == null || g.routeCode().isBlank() ? "\uffff" : g.routeCode())
+                .thenComparing(MerchantPrepGroupDto::deviceId));
         return out;
     }
 
@@ -622,13 +634,17 @@ public class MerchantInventoryPortalService {
             ReplenishmentTask t, ReplenishmentRoute route, Integer evidenceCount, String lineSummary) {
         String deviceName = null;
         Boolean deviceHasCoords = null;
+        String routeCode = null;
         if (t.getDeviceId() != null) {
             DeviceInfo device = deviceRepository.findById(t.getDeviceId()).orElse(null);
             if (device != null) {
                 deviceName = device.getDeviceName();
                 deviceHasCoords = DeviceLocationSupport.hasCoords(device);
+                routeCode = device.getRouteCode();
             }
         }
+        var urgency = com.aicabinet.trade.service.support.ReplenishmentUrgency
+                .assessTask(t.getPriority(), t.getDueAt(), t.getStatus(), java.time.Instant.now());
         return new ReplenishmentTaskDto(
                 t.getTaskId(), t.getRouteId(), t.getDeviceId(), t.getAssigneeUserId(),
                 t.getStatus(), t.getNotes(), t.getCompletedAt(),
@@ -641,7 +657,9 @@ public class MerchantInventoryPortalService {
                 evidenceCount,
                 lineSummary,
                 deviceHasCoords,
-                t.getLinesConfirmedAt()
+                t.getLinesConfirmedAt(),
+                t.getPriority(), t.getDueAt(), urgency.rank(), urgency.label(),
+                urgency.overdue(), routeCode
         );
     }
 

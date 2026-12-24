@@ -5,7 +5,10 @@ import com.aicabinet.common.dto.ReplyFeedbackRequest;
 import com.aicabinet.common.dto.SubmitFeedbackRequest;
 import com.aicabinet.common.dto.UserFeedbackDto;
 import com.aicabinet.trade.domain.UserFeedback;
+import com.aicabinet.trade.domain.UserFeedbackMessage;
 import com.aicabinet.trade.mapper.UserFeedbackMapper;
+import com.aicabinet.trade.mapper.UserFeedbackMessageMapper;
+import com.aicabinet.trade.support.CustomerServicePolicy;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -29,6 +32,14 @@ public class UserFeedbackService {
     private final PermissionService permissionService;
     private final DistributedLockService distributedLockService;
     private final AdminAuditService auditService;
+
+    /** V625 追加式回复消息（可选注入，不改既有构造器签名打挂测试桩；为 null 时仅更新 reply 列）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserFeedbackMessageMapper feedbackMessageRepository;
+
+    /** V625 回复通知用户（可选注入同上）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationService notificationService;
 
     public UserFeedbackService(UserFeedbackMapper repository,
                                PermissionService permissionService,
@@ -65,7 +76,14 @@ public class UserFeedbackService {
         row.setSessionId(blankToNull(body.sessionId()));
         row.setRating(body.rating());
         row.setStatus("PENDING");
-        row.setCreatedAt(Instant.now());
+        Instant now = Instant.now();
+        row.setCreatedAt(now);
+        // V625 SLA（投诉24h/故障48h/建议72h）+ 分类分流
+        row.setSlaDueAt(now.plus(CustomerServicePolicy.feedbackSlaHours(type),
+                java.time.temporal.ChronoUnit.HOURS));
+        String triage = CustomerServicePolicy.feedbackTriageCategory(type, content);
+        row.setTriageCategory(triage);
+        row.setRouteTo(CustomerServicePolicy.feedbackRouteTo(triage));
         return toDto(repository.save(row), true);
     }
 
@@ -116,11 +134,34 @@ public class UserFeedbackService {
         }
         UserFeedback item = repository.findByIdForUpdate(feedbackId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
+        // V625 追加式消息：每条回复落一行不覆盖历史；reply 列保留最新一条兼容既有展示。
+        Long messageId = null;
+        if (feedbackMessageRepository != null) {
+            UserFeedbackMessage message = new UserFeedbackMessage();
+            message.setFeedbackId(feedbackId);
+            message.setAuthorType("PLATFORM");
+            message.setAuthorId(operatorId);
+            message.setBody(reply);
+            feedbackMessageRepository.save(message);
+            messageId = message.getMessageId();
+        }
         item.setReply(reply);
         item.setHandlerId(operatorId);
         item.setStatus("HANDLED");
         item.setHandledAt(Instant.now());
-        return toDto(repository.save(item), false);
+        UserFeedback saved = repository.save(item);
+        if (notificationService != null && saved.getUserId() != null) {
+            try {
+                notificationService.notifyConsumerDirectInApp(saved.getUserId(),
+                        "feedback_reply", "反馈回复", reply, "FEEDBACK",
+                        String.valueOf(feedbackId),
+                        "feedback-reply:" + feedbackId + ":"
+                                + (messageId == null ? saved.getHandledAt() : messageId));
+            } catch (RuntimeException ignored) {
+                // 通知失败不阻断回复落库（消息已追加，站内可查）
+            }
+        }
+        return toDto(saved, false);
     }
 
     /**

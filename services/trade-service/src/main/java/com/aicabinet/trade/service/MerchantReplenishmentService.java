@@ -144,7 +144,105 @@ public class MerchantReplenishmentService {
                 out.add(group);
             }
         }
-        out.sort(Comparator.comparing(MerchantPrepPreviewGroupDto::deviceId));
+        // 第六轮路C：跨柜按紧急度分配仓储（售空/临界先分），短缺回填到行；
+        // 返回序=线路编码（未归线最后）→ 组紧急度 → 柜机，出车单按线路连续成段。
+        List<MerchantPrepPreviewGroupDto> allocated = applyWarehouseAllocation(out);
+        allocated.sort(Comparator
+                .comparing((MerchantPrepPreviewGroupDto g) ->
+                        g.routeCode() == null || g.routeCode().isBlank() ? "\uffff" : g.routeCode())
+                .thenComparingInt(g -> g.urgencyRank() == null ? 4 : g.urgencyRank())
+                .thenComparing(MerchantPrepPreviewGroupDto::deviceId));
+        return allocated;
+    }
+
+    /**
+     * 仓储分配不足提示：同分仓的柜机共享可用池，按行紧急度（档→覆盖天数）顺序分配，
+     * 分不到的行 allocationShortfallQty&gt;0。未归仓柜机可用量未知（null），不报短缺。
+     */
+    private List<MerchantPrepPreviewGroupDto> applyWarehouseAllocation(
+            List<MerchantPrepPreviewGroupDto> groups) {
+        if (groups == null || groups.isEmpty()) {
+            return new ArrayList<>();
+        }
+        // warehouseId -> (skuId -> 可用量)；同仓只取一次，避免多柜重复计同一池子
+        Map<String, Map<String, Integer>> poolByWarehouse = new java.util.HashMap<>();
+        Map<String, String> warehouseByDevice = new java.util.HashMap<>();
+        for (MerchantPrepPreviewGroupDto group : groups) {
+            DeviceInfo device = deviceRepository.findById(group.deviceId()).orElse(null);
+            String warehouseId = device == null ? null : device.getHomeWarehouseId();
+            if (warehouseId == null || warehouseId.isBlank()) {
+                continue;
+            }
+            warehouseId = warehouseId.trim();
+            warehouseByDevice.put(group.deviceId(), warehouseId);
+            if (!poolByWarehouse.containsKey(warehouseId)) {
+                Set<String> skuIds = groups.stream()
+                        .filter(g -> warehouseId.equals(warehouseByDevice.get(g.deviceId()))
+                                || g.deviceId().equals(group.deviceId()))
+                        .flatMap(g -> g.items().stream())
+                        .map(MerchantPrepPreviewItemDto::skuId)
+                        .collect(Collectors.toSet());
+                // 同仓其它柜的 SKU 在其入组时补查合并（下方 merge）
+                poolByWarehouse.put(warehouseId, new java.util.HashMap<>(
+                        warehouseService.availableQtyBySkuForDevice(group.deviceId(), skuIds)));
+            } else {
+                Set<String> skuIds = group.items().stream()
+                        .map(MerchantPrepPreviewItemDto::skuId).collect(Collectors.toSet());
+                warehouseService.availableQtyBySkuForDevice(group.deviceId(), skuIds)
+                        .forEach((sku, qty) -> poolByWarehouse.get(warehouseId).putIfAbsent(sku, qty));
+            }
+        }
+        // 全局需求按紧急度排序分配（key=deviceId|skuId）
+        record RowRef(MerchantPrepPreviewGroupDto group, MerchantPrepPreviewItemDto item) {}
+        List<RowRef> rows = new ArrayList<>();
+        for (MerchantPrepPreviewGroupDto group : groups) {
+            for (MerchantPrepPreviewItemDto item : group.items()) {
+                if (item.suggestQty() > 0 && warehouseByDevice.containsKey(group.deviceId())) {
+                    rows.add(new RowRef(group, item));
+                }
+            }
+        }
+        rows.sort(Comparator
+                .comparingInt((RowRef r) -> r.item().urgencyRank() == null ? 4 : r.item().urgencyRank())
+                .thenComparing(r -> r.item().coverageDays() == null
+                        ? Double.MAX_VALUE : r.item().coverageDays())
+                .thenComparing(r -> r.group().deviceId())
+                .thenComparing(r -> r.item().skuId()));
+        Map<String, Integer> shortfallByKey = new java.util.HashMap<>();
+        Map<String, Integer> availableByKey = new java.util.HashMap<>();
+        // 按仓分组走纯函数分配，保证售空行先于常规行拿到货
+        Map<String, List<RowRef>> rowsByWarehouse = rows.stream().collect(Collectors.groupingBy(
+                r -> warehouseByDevice.get(r.group().deviceId())));
+        rowsByWarehouse.forEach((warehouseId, warehouseRows) -> {
+            var demands = warehouseRows.stream()
+                    .map(r -> new com.aicabinet.trade.service.support.ReplenishmentUrgency.Demand(
+                            r.group().deviceId() + "|" + r.item().skuId(),
+                            r.item().skuId(), r.item().suggestQty()))
+                    .toList();
+            Map<String, Integer> pool = poolByWarehouse.getOrDefault(warehouseId, Map.of());
+            for (var alloc : com.aicabinet.trade.service.support.ReplenishmentUrgency
+                    .allocateInOrder(demands, pool)) {
+                shortfallByKey.put(alloc.key(), alloc.shortfallQty());
+                availableByKey.put(alloc.key(), pool.getOrDefault(alloc.skuId(), 0));
+            }
+        });
+        List<MerchantPrepPreviewGroupDto> out = new ArrayList<>();
+        for (MerchantPrepPreviewGroupDto group : groups) {
+            List<MerchantPrepPreviewItemDto> items = group.items().stream().map(item -> {
+                String key = group.deviceId() + "|" + item.skuId();
+                if (!shortfallByKey.containsKey(key)) {
+                    return item;
+                }
+                return new MerchantPrepPreviewItemDto(item.skuId(), item.skuName(), item.imageUrl(),
+                        item.unit(), item.packQty(), item.currentQty(), item.capacity(),
+                        item.inTransitQty(), item.suggestQty(), item.coverageDays(),
+                        item.urgencyRank(), item.urgencyLabel(), item.soldQty7d(),
+                        availableByKey.get(key), shortfallByKey.getOrDefault(key, 0));
+            }).toList();
+            out.add(new MerchantPrepPreviewGroupDto(group.deviceId(), group.deviceName(),
+                    group.lastTaskStatus(), items, group.routeCode(),
+                    group.urgencyRank(), group.urgencyLabel()));
+        }
         return out;
     }
 
@@ -170,8 +268,13 @@ public class MerchantReplenishmentService {
         } catch (ResponseStatusException ex) {
             return null;
         }
-        // 订单生成不消费「最近任务状态」，不再多查一次任务表
-        return buildPreviewGroup(id, suggestions, includeZero, null);
+        // 订单生成不消费「最近任务状态」，不再多查一次任务表；分配提示同全量预览口径
+        MerchantPrepPreviewGroupDto group = buildPreviewGroup(id, suggestions, includeZero, null);
+        if (group == null) {
+            return null;
+        }
+        List<MerchantPrepPreviewGroupDto> allocated = applyWarehouseAllocation(List.of(group));
+        return allocated.isEmpty() ? group : allocated.get(0);
     }
 
     private MerchantPrepPreviewGroupDto buildPreviewGroup(String deviceId,
@@ -206,17 +309,37 @@ public class MerchantReplenishmentService {
                             s.currentQty(),
                             s.capacity(),
                             s.inTransitQty(),
-                            s.suggestQty());
+                            s.suggestQty(),
+                            s.coverageDays(),
+                            s.urgencyRank(),
+                            s.urgencyLabel(),
+                            s.soldQty7d(),
+                            null,
+                            0);
                 })
-                .sorted(Comparator.comparingInt(MerchantPrepPreviewItemDto::suggestQty).reversed()
+                // 拣货顺序：紧急度档 → 覆盖天数低 → 建议量大（第六轮路C）
+                .sorted(Comparator
+                        .comparingInt((MerchantPrepPreviewItemDto i) ->
+                                i.urgencyRank() == null ? 4 : i.urgencyRank())
+                        .thenComparing(i -> i.coverageDays() == null
+                                ? Double.MAX_VALUE : i.coverageDays())
+                        .thenComparing(Comparator.comparingInt(
+                                MerchantPrepPreviewItemDto::suggestQty).reversed())
                         .thenComparing(MerchantPrepPreviewItemDto::skuId))
                 .toList();
         DeviceInfo device = deviceRepository.findById(deviceId).orElse(null);
+        MerchantPrepPreviewItemDto mostUrgent = items.stream()
+                .filter(i -> i.suggestQty() > 0)
+                .findFirst()
+                .orElse(items.isEmpty() ? null : items.get(0));
         return new MerchantPrepPreviewGroupDto(
                 deviceId,
                 device == null ? deviceId : device.getDeviceName(),
                 lastTaskStatus,
-                items);
+                items,
+                device == null ? null : device.getRouteCode(),
+                mostUrgent == null ? null : mostUrgent.urgencyRank(),
+                mostUrgent == null ? null : mostUrgent.urgencyLabel());
     }
 
     /** 补货员今日运营执行情况：分配给本人的任务完成统计（对标友智慧「运营执行情况」）。 */

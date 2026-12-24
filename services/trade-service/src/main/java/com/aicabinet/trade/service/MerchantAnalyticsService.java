@@ -24,20 +24,20 @@ import java.util.stream.Collectors;
 /**
  * 商户端经营分析（销售额 / 毛利 / 动销 / 畅销榜）。
  *
- * <p><b>口径声明（P2-91，2026-12-05）：</b>本服务的 todaySales/monthSales/revenue 取
- * {@code line_amount_cents}（下发行金额），<b>不过滤订单状态、不减退款</b>；margin = 同源营收 − 同源 COGS。
- * 这是<b>毛额趋势口径</b>，供商户自查 ROI / 环比趋势，<b>不对账</b>。</p>
- *
- * <p>对账口径（销售额 − 退款 − 成本 − 流量费减到底的<b>净额</b>）唯一事实源在
- * FinanceReportService / FundBillService（{@code CommissionBaseCalc.COUNTABLE_STATUSES} 同源，P1-24）；
- * 商户资金月账单见 MerchantFinanceService。两个页面数字不同不是缺陷，差异构成见各口径声明。</p>
+ * <p><b>口径声明（V620 路B 指标字典统一）：</b>本服务的 revenue/todaySales/monthSales 为
+ * <b>营收净额</b>（{@link com.aicabinet.trade.service.support.MetricsDictionary}）：可计状态
+ * （{@code CommissionBaseCalc.COUNTABLE_STATUSES}）订单 Σmax(冻结实付−refunded,0)，
+ * 全额退款单不计、部分退款按净额计、退款按订单 created_at 归期；margin = 营收净额 − 同状态集 COGS；
+ * 客单价分子=营收净额、分母=同窗口可计订单数（同源）。与 FinanceReportService / FundBillService
+ * 净额对账口径同源，不再是此前行金额毛额、不对账的口径。SKU 榜单行金额仍为成交行展示口径。</p>
  */
 @Service
 public class MerchantAnalyticsService {
     private static final String BEST_SELLER = "BEST_SELLER";
 
 
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private static final ZoneId ZONE =
+            com.aicabinet.trade.service.support.MetricsDictionary.ZONE;
 
     private final PermissionService permissionService;
     private final MerchantPortalGuard merchantPortalGuard;
@@ -104,9 +104,12 @@ public class MerchantAnalyticsService {
         Instant todayStart = today.atStartOfDay(ZONE).toInstant();
         Instant monthStart = today.withDayOfMonth(1).atStartOfDay(ZONE).toInstant();
         Instant now = Instant.now().plusSeconds(1);
-        long todaySales = lineRepository.sumRevenueByDeviceIdsSince(deviceIds, todayStart);
-        long todayOrders = orderRepository.countBillableByDeviceIdInAndCreatedAtBetween(deviceIds, todayStart, now);
-        long monthSales = lineRepository.sumRevenueByDeviceIdsSince(deviceIds, monthStart);
+        long todaySales = orderRepository.sumNetRevenue(
+                deviceIds, todayStart, null, CommissionBaseCalc.COUNTABLE_STATUSES);
+        long todayOrders = orderRepository.countCountable(
+                deviceIds, todayStart, now, CommissionBaseCalc.COUNTABLE_STATUSES);
+        long monthSales = orderRepository.sumNetRevenue(
+                deviceIds, monthStart, null, CommissionBaseCalc.COUNTABLE_STATUSES);
         return new MerchantDeviceSalesSummaryDto(todaySales, todayOrders, monthSales);
     }
 
@@ -121,20 +124,25 @@ public class MerchantAnalyticsService {
         Instant since = windowStart(window);
         Instant prevStart = LocalDate.now(ZONE).minusDays(2L * window - 1).atStartOfDay(ZONE).toInstant();
 
-        long revenue = lineRepository.sumRevenueByDeviceIdsSince(deviceIds, since);
-        long cogs = lineRepository.sumCogsByDeviceIdsSince(deviceIds, since);
+        // V620 指标字典：营收净额/COGS/客单价分子分母同源（可计状态集，退款按订单日归期）。
+        long revenue = orderRepository.sumNetRevenue(
+                deviceIds, since, null, CommissionBaseCalc.COUNTABLE_STATUSES);
+        long cogs = lineRepository.sumCogsCountable(
+                deviceIds, since, null, CommissionBaseCalc.COUNTABLE_STATUSES);
         long writeOff = writeOffRepository.sumCostCentsByDeviceIdsSince(deviceIds, since);
         long margin = revenue - cogs;
 
-        long prevRevenue = lineRepository.sumRevenueByDeviceIdsBetween(deviceIds, prevStart, since);
-        long prevCogs = lineRepository.sumCogsByDeviceIdsBetween(deviceIds, prevStart, since);
+        long prevRevenue = orderRepository.sumNetRevenue(
+                deviceIds, prevStart, since, CommissionBaseCalc.COUNTABLE_STATUSES);
+        long prevCogs = lineRepository.sumCogsCountable(
+                deviceIds, prevStart, since, CommissionBaseCalc.COUNTABLE_STATUSES);
         long prevMargin = prevRevenue - prevCogs;
 
-        long orderCount = orderRepository.countBillableByDeviceIdInAndCreatedAtBetween(
-                deviceIds, since, Instant.now().plusSeconds(1));
-        // 客单 = 剩余实付合计 / 成交单数（零元单不进分母）
-        long orderRevenue = orderRepository.sumTotalAmountByDeviceIdInSince(deviceIds, since);
-        long avgOrder = orderCount > 0 ? orderRevenue / orderCount : 0;
+        long orderCount = orderRepository.countCountable(
+                deviceIds, since, Instant.now().plusSeconds(1),
+                CommissionBaseCalc.COUNTABLE_STATUSES);
+        long avgOrder = com.aicabinet.trade.service.support.MetricsDictionary
+                .avgOrderCents(revenue, orderCount);
 
         List<Object[]> skuRows = lineRepository.skuBreakdownByDevicesSince(deviceIds, since);
         long itemQty = 0;
@@ -221,6 +229,106 @@ public class MerchantAnalyticsService {
                 pullOffTaskRepository.countByStatusAndDeviceIdIn("OPEN", deviceIds),
                 writeOffRepository.sumQuantityByDeviceIdsSince(deviceIds, since30),
                 writeOffRepository.sumCostCentsByDeviceIdsSince(deviceIds, since30));
+    }
+
+    /**
+     * 柜间对比（第六轮路A）：商户范围内每柜一行，收入/毛利/订单/动销/覆盖同窗对比。
+     *
+     * <p>范围 = BIZ 功能包柜集（与 overview 同源，越界柜不出现）；口径同 overview
+     * （营收净额 − 同状态集 COGS，整数分）。sort ∈ revenue|margin|orders|
+     * sellThrough|cover（默认 revenue，均降序；cover 降序=压仓最重在前，
+     * 零销量 cover 为 null 排最前）。柜数上限 100，超限截断。</p>
+     */
+    @Transactional(readOnly = true)
+    public List<MerchantDeviceCompareDto> deviceCompare(Long userId, int days, String sort) {
+        requireAnalytics(userId);
+        int window = clampDays(days);
+        var devices = merchantFeaturePackService.allowedDevicesForPack(
+                userId, MerchantFeaturePacks.BIZ);
+        if (devices == null || devices.isEmpty()) {
+            return List.of();
+        }
+        Instant since = windowStart(window);
+        Instant now = Instant.now().plusSeconds(1);
+        List<MerchantDeviceCompareDto> rows = new ArrayList<>();
+        for (var device : devices.stream().limit(100).toList()) {
+            String deviceId = device.getDeviceId();
+            Set<String> single = Set.of(deviceId);
+            long revenue = orderRepository.sumNetRevenue(
+                    single, since, null, CommissionBaseCalc.COUNTABLE_STATUSES);
+            long cogs = lineRepository.sumCogsCountable(
+                    single, since, null, CommissionBaseCalc.COUNTABLE_STATUSES);
+            long orderCount = orderRepository.countCountable(
+                    single, since, now, CommissionBaseCalc.COUNTABLE_STATUSES);
+            long itemQty = 0;
+            Set<String> soldSkuIds = new HashSet<>();
+            for (Object[] row : lineRepository.skuBreakdownByDevicesSince(single, since)) {
+                long qty = toLong(row[2]);
+                itemQty += qty;
+                if (qty > 0 && row[0] != null) {
+                    soldSkuIds.add(String.valueOf(row[0]));
+                }
+            }
+            Set<String> cabinetSkuIds = currentCabinetSkuIds(single);
+            Set<String> onShelf = new HashSet<>();
+            if (!cabinetSkuIds.isEmpty()) {
+                skuCatalogRepository.findAllById(cabinetSkuIds).forEach(s -> {
+                    if (SkuOnShelf.isOnShelf(s)) {
+                        onShelf.add(s.getSkuId());
+                    }
+                });
+            }
+            int soldOnShelf = (int) soldSkuIds.stream().filter(onShelf::contains).count();
+            long stockQty = stockQtyOf(deviceId);
+            Double coverDays = itemQty > 0 ? stockQty / (itemQty / (double) window) : null;
+            rows.add(new MerchantDeviceCompareDto(
+                    deviceId,
+                    device.getDeviceName() != null ? device.getDeviceName() : deviceId,
+                    device.getOnlineStatus(),
+                    device.salesLockedEnabled(),
+                    window, revenue, cogs, revenue - cogs,
+                    revenue > 0 ? (double) (revenue - cogs) / revenue : null,
+                    orderCount,
+                    com.aicabinet.trade.service.support.MetricsDictionary
+                            .avgOrderCents(revenue, orderCount),
+                    itemQty, onShelf.size(), soldOnShelf,
+                    onShelf.isEmpty() ? null : (double) soldOnShelf / onShelf.size(),
+                    stockQty, coverDays));
+        }
+        Comparator<MerchantDeviceCompareDto> comparator = switch (
+                sort == null ? "revenue" : sort.trim().toLowerCase()) {
+            case "margin" -> Comparator.comparingLong(
+                    MerchantDeviceCompareDto::grossMarginCents).reversed();
+            case "orders" -> Comparator.comparingLong(
+                    MerchantDeviceCompareDto::orderCount).reversed();
+            case "sellthrough" -> Comparator.comparing(
+                    MerchantDeviceCompareDto::sellThroughRate,
+                    Comparator.nullsLast(Comparator.reverseOrder()));
+            case "cover" -> Comparator.comparing(
+                    MerchantDeviceCompareDto::coverDays,
+                    Comparator.nullsFirst(Comparator.reverseOrder()));
+            default -> Comparator.comparingLong(
+                    MerchantDeviceCompareDto::revenueCents).reversed();
+        };
+        rows.sort(comparator.thenComparing(MerchantDeviceCompareDto::deviceId));
+        return rows;
+    }
+
+    /** 单柜当前可售库存总量（批次账本柜走可售口径，与 skuPerformance 同源）。 */
+    private long stockQtyOf(String deviceId) {
+        boolean ledger = inventoryLotService.deviceUsesLotLedger(deviceId);
+        Map<String, Integer> sellable = ledger
+                ? inventoryLotService.sellableQtyBySku(deviceId) : Map.of();
+        long total = 0;
+        for (var inv : inventoryRepository.findByIdDeviceIdIn(Set.of(deviceId))) {
+            int qty = ledger
+                    ? sellable.getOrDefault(inv.getId().getSkuId(), 0)
+                    : inv.getQuantity();
+            if (qty > 0) {
+                total += qty;
+            }
+        }
+        return total;
     }
 
     /** 销售四表商户子集：商品 / 货柜 / 毛利。 */

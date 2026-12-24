@@ -37,6 +37,23 @@ public class PromotionActivityValidator {
     private final ObjectMapper objectMapper;
     private final PromotionPlacementMapper placementRepository;
     private final MarketingLineScopeService lineScopeService;
+    /** 成本承担方守卫：可选 setter 注入（不改既有构造器签名，避免打挂测试桩）。 */
+    private PromotionCostBearerGuard costBearerGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCostBearerGuard(PromotionCostBearerGuard costBearerGuard) {
+        this.costBearerGuard = costBearerGuard;
+    }
+
+    /** 第五轮路A ALL 范围折扣幅度上限配置源：setter 注入，未装配时用默认 5000bps（五折）。 */
+    private SystemConfigService systemConfigService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSystemConfigService(SystemConfigService systemConfigService) {
+        this.systemConfigService = systemConfigService;
+    }
+
+    static final int DEFAULT_ALL_SCOPE_MAX_DISCOUNT_BPS = 5000;
 
     @org.springframework.beans.factory.annotation.Autowired
     public PromotionActivityValidator(ObjectMapper objectMapper,
@@ -77,9 +94,10 @@ public class PromotionActivityValidator {
         validateRuleNumbers(a);
     }
 
-    /** 上线前校验：保存规则 + 轮播横幅必选。 */
+    /** 上线前校验：保存规则 + 轮播横幅必选 + 定价类活动限购门禁。 */
     public void validateForLaunch(PromotionActivity a) {
         validateForSave(a);
+        validateLaunchLimits(a);
         if (isSkuActivity(a.getActivityType())
                 && placementRepository.countByActivityIdAndPosition(a.getActivityId(), "BANNER") < 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请先配置轮播横幅图片再启用活动");
@@ -93,6 +111,52 @@ public class PromotionActivityValidator {
             throw badRequest("activityType 不在字典 promotion_type 内：" + raw
                     + "（可用值 " + String.join("/", new java.util.TreeSet<>(SUPPORTED_TYPES)) + "）");
         }
+    }
+
+    /**
+     * 第五轮路A 定价类活动上线门禁：折扣类活动预算不生效，限购是唯一控量闸——
+     * userLimit（每人单数）与 totalOrderLimit（活动总单数）至少一限必填（>0），
+     * 两限皆空/≤0 等于无限敞口，拒绝上线（草稿保存不受此限，编辑中可暂缺）。
+     * ALL 范围加严：两限必填，或折扣幅度在配置上限内
+     * （promotion.all_scope.max_discount_bps，默认 5000=五折；仅 SKU_DISCOUNT
+     * 可判幅度，立减/一口价无基价不可判百分比，ALL 时必须两限必填）。
+     */
+    void validateLaunchLimits(PromotionActivity a) {
+        if (!isSkuActivity(a.getActivityType())) {
+            return;
+        }
+        boolean userLimited = a.getUserLimit() > 0;
+        boolean totalLimited = totalOrderLimit(a) > 0;
+        if (!userLimited && !totalLimited) {
+            throw badRequest("定价类活动上线必须设置限购：每人限购（userLimit）"
+                    + "与活动总单数（totalOrderLimit）至少填写一项且大于 0");
+        }
+        String scope = a.getDeviceScope() == null
+                ? "ALL" : a.getDeviceScope().trim().toUpperCase(Locale.ROOT);
+        if ("ALL".equals(scope) && !(userLimited && totalLimited)) {
+            int capBps = systemConfigService == null ? DEFAULT_ALL_SCOPE_MAX_DISCOUNT_BPS
+                    : systemConfigService.getInt(
+                            SystemConfigService.PROMOTION_ALL_SCOPE_MAX_DISCOUNT_BPS,
+                            DEFAULT_ALL_SCOPE_MAX_DISCOUNT_BPS);
+            boolean withinDiscountCap = "SKU_DISCOUNT".equals(
+                    a.getActivityType().trim().toUpperCase(Locale.ROOT))
+                    && a.getDiscountBps() != null && capBps > 0
+                    && a.getDiscountBps() <= capBps;
+            if (!withinDiscountCap) {
+                throw badRequest("全平台（ALL）定价活动须每人限购与活动总单数两限必填，"
+                        + "或折扣幅度不超过 " + capBps + " bps（promotion.all_scope.max_discount_bps）");
+            }
+        }
+    }
+
+    /** rule_config.totalOrderLimit：缺失/null/≤0=不限（与定价侧同口径）；非整数已在保存校验拦截。 */
+    long totalOrderLimit(PromotionActivity a) {
+        JsonNode node = rule(a);
+        JsonNode total = node == null ? null : node.get("totalOrderLimit");
+        if (total == null || total.isNull() || !total.isIntegralNumber()) {
+            return 0L;
+        }
+        return Math.max(0L, total.asLong());
     }
 
     private void validatePrice(PromotionActivity a) {
@@ -151,6 +215,29 @@ public class PromotionActivityValidator {
         } else {
             removeManagerIds(a);
         }
+    }
+
+    /**
+     * 成本承担方归一 + 平台承担范围拦截。创建/编辑走 validateForSave、启用走
+     * validateForLaunch（内部调 validateForSave），三处共用本闸。
+     * MERCHANT 承担不拦；PLATFORM 承担且守卫未装配时 fail-closed（同线长范围先例）。
+     */
+    private void validateCostBearer(PromotionActivity a) {
+        String bearer;
+        try {
+            bearer = com.aicabinet.common.constants.PromotionCostBearer.normalize(a.getCostBearer());
+        } catch (IllegalArgumentException e) {
+            throw badRequest(e.getMessage());
+        }
+        a.setCostBearer(bearer);
+        if (!com.aicabinet.common.constants.PromotionCostBearer.PLATFORM.equals(bearer)) {
+            return;
+        }
+        if (costBearerGuard == null) {
+            throw new IllegalStateException("成本承担方校验服务未装配");
+        }
+        costBearerGuard.validateActivityScope(bearer, a.getDeviceScope(),
+                stringList(a, "deviceIds"), stringList(a, "merchantIds"), managerIds(a));
     }
 
     private void removeManagerIds(PromotionActivity a) {
@@ -212,6 +299,9 @@ public class PromotionActivityValidator {
     }
 
     private void validateRuleNumbers(PromotionActivity a) {
+        if (a.getUserLimit() < 0) {
+            throw badRequest("每人限购不得为负（0=不限）");
+        }
         JsonNode node = rule(a);
         if (node == null) {
             return;
@@ -219,6 +309,13 @@ public class PromotionActivityValidator {
         JsonNode total = node.get("totalOrderLimit");
         if (total != null && !total.isNull() && !total.isIntegralNumber()) {
             throw badRequest("活动总单数限制需为整数");
+        }
+        // 第五轮路A：负数在定价侧按「不限」处理，保存侧直接拒绝，防运营误填负数以为有限购
+        if (total != null && total.isIntegralNumber() && total.asLong() < 0) {
+            throw badRequest("活动总单数限制不得为负（0 或不填=不限）");
+        }
+        if (a.getUserLimit() < 0) {
+            throw badRequest("每人限购不得为负（0=不限）");
         }
     }
 

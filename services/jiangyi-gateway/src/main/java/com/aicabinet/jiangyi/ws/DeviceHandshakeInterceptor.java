@@ -82,18 +82,12 @@ public class DeviceHandshakeInterceptor implements HandshakeInterceptor {
             reject(response, "identifier mismatch");
             return false;
         }
-        Long verClaim = claims.get(DeviceTokenService.CLAIM_VER, Long.class);
-        long tokenVer = verClaim == null ? 0L : verClaim;
         TradeInternalClient.JiangyiDeviceView device = tradeInternalClient.device(deviceId).orElse(null);
-        if (device == null || !"BOUND".equals(device.status())) {
-            log.info("jiangyi ws handshake rejected: device not bound deviceId={}", deviceId);
-            reject(response, "device not bound");
-            return false;
-        }
-        long dbVer = device.tokenVersion() == null ? 0L : device.tokenVersion();
-        if (tokenVer < dbVer) {
-            log.info("jiangyi ws handshake rejected: token revoked deviceId={}", deviceId);
-            reject(response, "token revoked");
+        // 批次B：与 HTTP 面共用同一校验链（claim↔DB / authEnabled / 版本严格相等）
+        var rejectOutcome = deviceTokenService.validateAgainstDevice(claims, device);
+        if (rejectOutcome.isPresent()) {
+            log.info("jiangyi ws handshake rejected: {} deviceId={}", rejectOutcome.get(), deviceId);
+            reject(response, rejectOutcome.get());
             return false;
         }
         attributes.put(ATTR_DEVICE_ID, deviceId);

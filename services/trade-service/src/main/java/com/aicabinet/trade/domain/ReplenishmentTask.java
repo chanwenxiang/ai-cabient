@@ -41,6 +41,12 @@ public class ReplenishmentTask {
 
     private Instant createdAt;
 
+    /** 补货截止（V604）：售空 4h/低库存 24h（可配）；null=旧任务/人工任务未设。 */
+    private Instant dueAt;
+
+    /** 优先级（V604）：HIGH=售空，NORMAL=低库存/常规。 */
+    private String priority = "NORMAL";
+
     /**
      * 「此刻正在补货」= IN_PROGRESS **且已签到**（人在柜边）。
      * <p>出库明细生成那一步也会把任务置成 IN_PROGRESS（{@code ReplenishmentService#generateLinesForTask}），

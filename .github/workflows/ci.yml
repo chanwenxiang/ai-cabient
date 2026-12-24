@@ -903,6 +903,31 @@ jobs:
           MP_WEIXIN_APPID_MERCHANT: ${{ secrets.MP_WEIXIN_APPID_MERCHANT }}
           VITE_API_BASE_URL: ${{ secrets.MP_API_BASE_URL }}
 
+      # 支付宝审查修复（CI 门禁）：此前 CI 从不构建 mp-alipay，聚合链里的
+      # check:alipay-mp-leak 在干净检出无产物恒 SKIP，dist/build/mp-alipay 过期/
+      # 编译坏了无人发现。编译门无条件跑 dev 构建（touristappid 允许、不依赖
+      # secrets）：uni 编译 + 构建链内嵌的 check-mp-scoped-hash（axml/acss）+
+      # check-alipay-mp-leak（显式产物路径，严格档）任一失败即红。
+      # 仅 consumer 有 mp-alipay（merchant 无支付宝端，不虚构）。
+      - name: Consumer MP alipay build (compile gate)
+        run: pnpm --filter @aicabinet/consumer-mp run build:mp-alipay:dev
+
+      # release 门与 mp-weixin 同口径：secrets 齐备才跑真 release（validate 要求
+      # 真实 HTTPS 域名 + 微信 appid，inject 要求支付宝 appid）；未配置时显式
+      # WARN 跳过——但上面的编译门已无条件覆盖编译/泄漏/哈希，不再是零覆盖。
+      # 上线前在 GitHub Secrets 配置 MP_ALIPAY_APPID_CONSUMER 后本步自动转硬门。
+      - name: Consumer MP alipay release build (release gate)
+        run: |
+          if [ -z "$MP_ALIPAY_APPID_CONSUMER" ] || [ -z "$MP_WEIXIN_APPID_CONSUMER" ] || [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::warning::MP_ALIPAY_APPID_CONSUMER / MP_WEIXIN_APPID_CONSUMER / MP_API_BASE_URL 未配置——跳过 mp-alipay release 构建（编译门已跑）。"
+            exit 0
+          fi
+          pnpm --filter @aicabinet/consumer-mp run build:mp-alipay
+        env:
+          MP_ALIPAY_APPID_CONSUMER: ${{ secrets.MP_ALIPAY_APPID_CONSUMER }}
+          MP_WEIXIN_APPID_CONSUMER: ${{ secrets.MP_WEIXIN_APPID_CONSUMER }}
+          VITE_API_BASE_URL: ${{ secrets.MP_API_BASE_URL }}
+
   # 行为级端到端：真实浏览器跑三端 H5 UAT。
   #
   # 背景（详见 docs/three-end-full-audit-2026-09-15.md 第 11/12 章）：

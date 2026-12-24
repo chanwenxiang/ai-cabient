@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * check-system-config-fund-ceilings 的负向夹具（MA-292，2026-11-15）。
+ * check-system-config-fund-ceilings 的负向夹具（MA-292，2026-11-15；
+ * 2026-12-24 同步 Map.ofEntries 47 条真实形态 + 新增条目负向断言）。
  *
  *   node scripts/check-system-config-fund-ceilings.test.mjs
  */
@@ -21,15 +22,54 @@ const REAL_SRC = `
             REFUND_SELF_MAX_CENTS, RECHARGE_MAX_CENTS,
             CHECKOUT_PREAUTH_CENTS);
 
-    static final java.util.Map<String, Long> FUND_KEY_CEILINGS = java.util.Map.of(
-            MERCHANT_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX,
-            LINE_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX,
-            BALANCE_REFUND_MAX_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
-            BALANCE_REFUND_MIN_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
-            CHECKOUT_PREAUTH_CENTS, (long) CommissionParamBounds.PREAUTH_CENTS_CEILING,
-            PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L,
-            // 2026-12-07：bps 上限 10000 = 100%，超了等于平台拿走全部，属荒谬值
-            PLATFORM_COMMISSION_RATE_BPS, 10_000L);
+    static final java.util.Map<String, Long> FUND_KEY_CEILINGS = java.util.Map.ofEntries(
+            java.util.Map.entry(MERCHANT_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX),
+            java.util.Map.entry(LINE_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX),
+            java.util.Map.entry(BALANCE_REFUND_MAX_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING),
+            java.util.Map.entry(BALANCE_REFUND_MIN_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING),
+            java.util.Map.entry(CHECKOUT_PREAUTH_CENTS, (long) CommissionParamBounds.PREAUTH_CENTS_CEILING),
+            java.util.Map.entry(PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L),
+            java.util.Map.entry(PLATFORM_COMMISSION_RATE_BPS, 10_000L),
+            java.util.Map.entry(RECHARGE_BONUS_PERCENT, 100L),
+            java.util.Map.entry(PRICING_CLEARANCE_DISCOUNT_PERCENT, 99L),
+            java.util.Map.entry(PRICING_TIME_WINDOW_DISCOUNT_PERCENT, 99L),
+            java.util.Map.entry(PRICING_CLEARANCE_STOCK_AGE_DAYS, 3650L),
+            java.util.Map.entry(PRICING_TIME_WINDOW_START_HOUR, 23L),
+            java.util.Map.entry(PRICING_TIME_WINDOW_END_HOUR, 23L),
+            java.util.Map.entry(REFUND_SELF_RISK_MAX_RATIO_PERCENT, 100L),
+            java.util.Map.entry(FUND_CHANNEL_FEE_BPS, 1000L),
+            java.util.Map.entry(SMS_DELIVERY_PROBE_FAIL_ALERT_PERCENT, 100L),
+            java.util.Map.entry(PROMOTION_ALL_SCOPE_MAX_DISCOUNT_BPS, 9_999L),
+            java.util.Map.entry(PROMOTION_DAILY_DISCOUNT_CAP_CENTS, 100_000_000L),
+            java.util.Map.entry(SMS_GLOBAL_DAILY_LIMIT, 1_000_000L),
+            java.util.Map.entry(SMS_IP_HOURLY_LIMIT, 10_000L),
+            java.util.Map.entry(SMS_IP_DAILY_LIMIT, 100_000L),
+            java.util.Map.entry(SMS_QUOTA_WARN_PERCENT, 100L),
+            java.util.Map.entry(RECOGNITION_IMAGE_RETENTION_DAYS, 3650L),
+            java.util.Map.entry(MERCHANT_INCIDENT_SMS_FALLBACK_MINUTES, 1440L),
+            java.util.Map.entry(MERCHANT_INCIDENT_SMS_INTERVAL_MINUTES, 10080L),
+            java.util.Map.entry(MERCHANT_INCIDENT_SMS_MAX_PER_INCIDENT, 10L),
+            java.util.Map.entry(MERCHANT_SLOW_MOVER_COVER_DAYS, 3650L),
+            java.util.Map.entry(CS_MONEY_SINGLE_LIMIT_CENTS, 1_000_000L),
+            java.util.Map.entry(CS_MONEY_DAILY_LIMIT_CENTS, 10_000_000L),
+            java.util.Map.entry(REFUND_SELF_MAX_HOURS, 8760L),
+            java.util.Map.entry(REFUND_SELF_MAX_DAILY, 1000L),
+            java.util.Map.entry(REFUND_SELF_RISK_WINDOW_DAYS, 3650L),
+            java.util.Map.entry(REFUND_SELF_RISK_MAX_COUNT, 1000L),
+            java.util.Map.entry(SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS, 10_000_000L),
+            java.util.Map.entry(SETTLEMENT_ANOMALY_MAX_ITEMS, 1000L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_HOURS, 8760L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_MAX_PER_ROUND, 10_000L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_PER_USER_MAX, 1000L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_PER_USER_WINDOW_DAYS, 3650L),
+            java.util.Map.entry(COMPENSATION_MISCHARGE_COUPON_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_EXPIRED_ITEM_MULTIPLIER, 100L),
+            java.util.Map.entry(COMPENSATION_EXPIRED_ITEM_CAP_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_DISPUTE_OVERDUE_HOURS, 8760L),
+            java.util.Map.entry(COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_APPROVAL_AUTO_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L));
 
     static final java.util.Map<String, Long> FUND_YUAN_KEYS = java.util.Map.of(
             PLATFORM_FUND_PLAN_BUFFER_YUAN, 10_000_000L,
@@ -46,7 +86,7 @@ check('真实形态零违规', () => {
 });
 
 check('天花板换成 999999999L ⇒ 红（台账原缺陷形态）', () => {
-  const bad = REAL_SRC.replace('CommissionParamBounds.PREAUTH_CENTS_CEILING,', '999999999L,');
+  const bad = REAL_SRC.replace('CommissionParamBounds.PREAUTH_CENTS_CEILING)', '999999999L)');
   assert.ok(
     fundCeilingProblems(bad).some((p) => p.includes('CHECKOUT_PREAUTH_CENTS 天花板不再是')),
     fundCeilingProblems(bad).join('|')
@@ -66,7 +106,7 @@ check('删元键条目 ⇒ 红', () => {
 });
 
 check('删退款下限天花板条目 ⇒ 红', () => {
-  const bad = REAL_SRC.replace(/^\s*BALANCE_REFUND_MIN_CENTS.*\n/m, '');
+  const bad = REAL_SRC.replace(/^\s*java\.util\.Map\.entry\(BALANCE_REFUND_MIN_CENTS.*\n/m, '');
   assert.ok(fundCeilingProblems(bad).some((p) => p.includes('BALANCE_REFUND_MIN_CENTS')));
 });
 
@@ -85,8 +125,8 @@ check('删 FUND_YUAN_KEYS 分支 ⇒ 红', () => {
 
 check('分账接收方上限被放到 10000L ⇒ 红（MA-389）', () => {
   const bad = REAL_SRC.replace(
-    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L,',
-    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 10000L,'
+    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L),',
+    'PROFIT_SHARING_RECEIVER_MAX_PERCENT, 10000L),'
   );
   assert.ok(
     fundCeilingProblems(bad).some((p) =>
@@ -98,11 +138,60 @@ check('分账接收方上限被放到 10000L ⇒ 红（MA-389）', () => {
 
 check('平台分成比例天花板被放大 ⇒ 红（2026-12-07 新键）', () => {
   const bad = REAL_SRC.replace(
-    'PLATFORM_COMMISSION_RATE_BPS, 10_000L);',
-    'PLATFORM_COMMISSION_RATE_BPS, 100_000L);'
+    'PLATFORM_COMMISSION_RATE_BPS, 10_000L),',
+    'PLATFORM_COMMISSION_RATE_BPS, 100_000L),'
   );
   assert.ok(
     fundCeilingProblems(bad).some((p) => p.includes('PLATFORM_COMMISSION_RATE_BPS 天花板不再是')),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('锚点回退 Map.of( ⇒ 红（2026-12-24 锚点失效形态）', () => {
+  const bad = REAL_SRC.replace('java.util.Map.ofEntries(', 'java.util.Map.of(');
+  assert.ok(fundCeilingProblems(bad).some((p) => p.includes('找不到 FUND_KEY_CEILINGS 表')));
+});
+
+check('新增条目同值掩盖：充值赠送上限 100L→1000L ⇒ 红（其余 100L 条目仍在）', () => {
+  const bad = REAL_SRC.replace(
+    'java.util.Map.entry(RECHARGE_BONUS_PERCENT, 100L),',
+    'java.util.Map.entry(RECHARGE_BONUS_PERCENT, 1000L),'
+  );
+  assert.ok(
+    fundCeilingProblems(bad).some((p) => p.includes('RECHARGE_BONUS_PERCENT 天花板不再是 100L')),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('新增条目同值掩盖：赔付上限 10_000_000L 放大 ⇒ 红（同值条目仍在）', () => {
+  const bad = REAL_SRC.replace(
+    'java.util.Map.entry(COMPENSATION_EXPIRED_ITEM_CAP_CENTS, 10_000_000L),',
+    'java.util.Map.entry(COMPENSATION_EXPIRED_ITEM_CAP_CENTS, 100_000_000L),'
+  );
+  assert.ok(
+    fundCeilingProblems(bad).some((p) =>
+      p.includes('COMPENSATION_EXPIRED_ITEM_CAP_CENTS 天花板不再是')
+    ),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('删新增条目（客服单笔额度）⇒ 红', () => {
+  const bad = REAL_SRC.replace(/^\s*java\.util\.Map\.entry\(CS_MONEY_SINGLE_LIMIT_CENTS.*\n/m, '');
+  assert.ok(
+    fundCeilingProblems(bad).some((p) => p.includes('缺少键 CS_MONEY_SINGLE_LIMIT_CENTS')),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('塞判据外条目 ⇒ 红（未评审天花板不得入表）', () => {
+  const bad = REAL_SRC.replace(
+    'java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L));',
+    'java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L),\n' +
+      '            java.util.Map.entry(UNREVIEWED_FUND_KEY, 999999999L));'
+  );
+  assert.ok(
+    fundCeilingProblems(bad).some((p) => p.includes('判据外的键 UNREVIEWED_FUND_KEY')),
     fundCeilingProblems(bad).join('|')
   );
 });

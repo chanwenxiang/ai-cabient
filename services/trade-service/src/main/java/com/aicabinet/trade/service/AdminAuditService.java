@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.AdminAuditLog;
 import com.aicabinet.trade.mapper.AdminAuditLogMapper;
+import com.aicabinet.trade.support.AuditPiiMask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -50,7 +51,10 @@ public class AdminAuditService {
         entry.setOperatorId(actor);
         entry.setAction(action);
         entry.setTargetType(targetType);
-        entry.setTargetId(targetId);
+        // 安全修复路1：审计 detail/targetId 落库前统一脱敏 PII（电话/证件/账号/
+        // openid/验证码形态），最后一道防线——调用方拼 detail 时漏脱敏也不落明文。
+        entry.setTargetId(AuditPiiMask.maskText(targetId));
+        detail = AuditPiiMask.maskText(detail);
         if (detail != null && detail.length() > 512) {
             detail = detail.substring(0, 512);
         }

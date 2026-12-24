@@ -31,113 +31,213 @@ export type UseWarehouseTransfersDeps = {
  * 仓间调拨写路径：新建 / 发运 / 收货 / 取消。
  * 列表加载与筛选项仍留在 WarehouseView。
  */
+export interface TransferLineInput {
+  skuId: string;
+  batchNo: string;
+  expiryDate: string;
+  fromBinId: string | number | null;
+  quantity: number;
+  /** 带入时该货位可用量（仅前端提示/校验，后端发运时原子扣减为准） */
+  availableQty?: number | null;
+}
+
 export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   const transferDialog = ref(false);
-  const fromBinOptions = ref<WarehouseTransferRow[]>([]);
+  /** 调出仓货位库存（选择器数据源：SKU/批次/效期/货位/可用量一并带出，不再手输） */
+  const fromStockRows = ref<WarehouseTransferRow[]>([]);
+  const fromStockLoading = ref(false);
+  /** 兼容旧命名：此前 fromBinOptions 是按单行 SKU+批次过滤的货位 */
+  const fromBinOptions = fromStockRows;
   const transferForm = reactive({
     fromWarehouseId: '',
     toWarehouseId: '',
-    fromBinId: null as string | number | null,
     notes: '',
-    skuId: '',
-    batchNo: '',
-    expiryDate: '',
-    quantity: 1
+    lines: [] as TransferLineInput[]
   });
 
-  async function openTransferCreate() {
+  function emptyLine(): TransferLineInput {
+    return { skuId: '', batchNo: '', expiryDate: '', fromBinId: null, quantity: 1, availableQty: null };
+  }
+
+  function lineFromStock(row: WarehouseTransferRow): TransferLineInput {
+    const qty = Number(row.quantity) || 0;
+    return {
+      skuId: String(row.skuId || ''),
+      batchNo: String(row.batchNo || ''),
+      expiryDate: String(row.expiryDate || '').slice(0, 10),
+      fromBinId: (row.binId as string | number | undefined) ?? null,
+      quantity: qty > 0 ? qty : 1,
+      availableQty: qty > 0 ? qty : null
+    };
+  }
+
+  function addTransferLine() {
+    transferForm.lines.push(emptyLine());
+  }
+
+  function removeTransferLine(index: number) {
+    transferForm.lines.splice(index, 1);
+    if (!transferForm.lines.length) transferForm.lines.push(emptyLine());
+  }
+
+  /** 库存勾选带入：同 SKU+批次+货位合并数量，不重复出行 */
+  function addStockRowsToTransfer(rows: WarehouseTransferRow[]) {
+    for (const row of rows) {
+      if (!row.skuId || Number(row.quantity) <= 0) continue;
+      const line = lineFromStock(row);
+      const existing = transferForm.lines.find(
+        (l) =>
+          l.skuId === line.skuId &&
+          l.batchNo === line.batchNo &&
+          String(l.fromBinId ?? '') === String(line.fromBinId ?? '')
+      );
+      if (existing) {
+        existing.quantity = Math.min(
+          (existing.availableQty ?? existing.quantity) || existing.quantity,
+          existing.quantity + line.quantity
+        );
+      } else if (
+        transferForm.lines.length === 1 &&
+        !transferForm.lines[0].skuId &&
+        !transferForm.lines[0].fromBinId
+      ) {
+        transferForm.lines[0] = line;
+      } else {
+        transferForm.lines.push(line);
+      }
+    }
+  }
+
+  /**
+   * 打开新建调拨。prefillRows = 批次库存页勾选行（须同仓，调用方已校验）：
+   * SKU/批次/效期直接带入，货位在库存加载后按 SKU+批次唯一匹配自动补。
+   */
+  async function openTransferCreate(prefillRows?: WarehouseTransferRow[]) {
+    const prefill = (prefillRows || []).filter((r) => r.skuId && Number(r.quantity) > 0);
     Object.assign(transferForm, {
-      fromWarehouseId: deps.warehouses.value[0]?.warehouseId || '',
-      toWarehouseId: deps.warehouses.value[1]?.warehouseId || '',
-      fromBinId: null,
+      fromWarehouseId:
+        (prefill[0]?.warehouseId as string) || deps.warehouses.value[0]?.warehouseId || '',
+      toWarehouseId: '',
       notes: '',
-      skuId: '',
-      batchNo: '',
-      expiryDate: '',
-      quantity: 1
+      lines: [emptyLine()]
     });
+    if (prefill.length) addStockRowsToTransfer(prefill);
     await deps.loadWarehousesSoft();
+    if (!transferForm.fromWarehouseId) {
+      transferForm.fromWarehouseId = deps.warehouses.value[0]?.warehouseId || '';
+    }
+    // 调入仓不默认猜第一家之外的仓：留空必选，避免调错仓
     transferDialog.value = true;
+    await loadFromBins();
+    // 预填行补货位：SKU+批次在调出仓只有一个货位时自动带出，多个则留给运营选
+    for (const line of transferForm.lines) {
+      if (line.fromBinId || !line.skuId) continue;
+      const matches = fromStockRows.value.filter(
+        (r) => String(r.skuId) === line.skuId && String(r.batchNo || '') === line.batchNo
+      );
+      if (matches.length === 1) {
+        line.fromBinId = (matches[0].binId as string | number | undefined) ?? null;
+        line.availableQty = Number(matches[0].quantity) || null;
+        if (!line.expiryDate) line.expiryDate = String(matches[0].expiryDate || '').slice(0, 10);
+      }
+    }
+  }
+
+  /** 拉调出仓全部货位库存（分页拉全，上限 1000 行）供多行选择器带出 */
+  async function loadFromBins() {
+    fromStockRows.value = [];
+    if (!transferForm.fromWarehouseId) return;
+    fromStockLoading.value = true;
+    try {
+      const rows: WarehouseTransferRow[] = [];
+      for (let pageNo = 0; pageNo < 10; pageNo += 1) {
+        const query = new URLSearchParams({
+          warehouseId: transferForm.fromWarehouseId,
+          page: String(pageNo),
+          size: '100'
+        });
+        const response = await api.request(AdminEndpoints.warehouseBinsStock(query), 'GET');
+        const items = Array.isArray(response)
+          ? response
+          : (response as { items?: WarehouseTransferRow[] }).items || [];
+        rows.push(...items);
+        if (items.length < 100) break;
+      }
+      fromStockRows.value = rows.filter((row) => Number(row.quantity) > 0 && row.skuId);
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '加载调出仓库存失败'));
+    } finally {
+      fromStockLoading.value = false;
+    }
+  }
+
+  /** 调出仓变更：已选行属于旧仓库存，整表重置（防跨仓串行） */
+  async function onFromWarehouseChange() {
+    transferForm.lines = [emptyLine()];
     await loadFromBins();
   }
 
-  async function loadFromBins() {
-    fromBinOptions.value = [];
-    transferForm.fromBinId = null;
-    if (
-      !transferForm.fromWarehouseId ||
-      !transferForm.skuId.trim() ||
-      !transferForm.batchNo.trim()
-    ) {
-      return;
-    }
-    const query = new URLSearchParams({
-      warehouseId: transferForm.fromWarehouseId,
-      page: '0',
-      size: '100'
-    });
-    const response = await api.request(AdminEndpoints.warehouseBinsStock(query), 'GET');
-    const rows = Array.isArray(response)
-      ? response
-      : (response as { items?: WarehouseTransferRow[] }).items || [];
-    fromBinOptions.value = rows.filter(
-      (row: WarehouseTransferRow) =>
-        String(row.skuId) === transferForm.skuId.trim() &&
-        String(row.batchNo) === transferForm.batchNo.trim() &&
-        Number(row.quantity) > 0
-    );
-  }
-
   async function saveTransfer() {
-    if (
-      !transferForm.fromWarehouseId ||
-      !transferForm.toWarehouseId ||
-      !transferForm.skuId.trim()
-    ) {
-      ElMessage.warning('请填写调出/调入仓与 SKU');
-      return;
-    }
-    // MA-038：后端收货按 SKU+批次入库，且 warehouse_inventory.expiry_date 非空
-    // ⇒ 创建期就要求批次/有效期，避免「创建成功、收货 400/500」。
-    if (!transferForm.batchNo.trim()) {
-      ElMessage.warning('请填写批次号');
-      return;
-    }
-    if (!transferForm.fromBinId) {
-      ElMessage.warning('请选择来源货位');
-      return;
-    }
-    if (!transferForm.expiryDate) {
-      ElMessage.warning('请选择有效期');
-      return;
-    }
-    // P2：数量必须为正整数；后端是最后防线，客户端先拦一道
-    if (!Number.isInteger(transferForm.quantity) || (transferForm.quantity ?? 0) <= 0) {
-      ElMessage.warning('调拨数量必须为正整数');
+    if (!transferForm.fromWarehouseId || !transferForm.toWarehouseId) {
+      ElMessage.warning('请选择调出仓与调入仓');
       return;
     }
     if (transferForm.fromWarehouseId === transferForm.toWarehouseId) {
       ElMessage.warning('调出仓与调入仓不能相同');
       return;
     }
+    const lines = transferForm.lines.filter((l) => l.skuId || l.fromBinId);
+    if (!lines.length) {
+      ElMessage.warning('请至少添加一行调拨明细（从库存勾选带入或选择货位库存）');
+      return;
+    }
+    // 同货位+SKU+批次多行合并校验可用量，防拆行绕过单行上限
+    const byKey = new Map<string, number>();
+    for (const [index, line] of lines.entries()) {
+      const label = `第 ${index + 1} 行`;
+      if (!line.skuId.trim() || !line.batchNo.trim()) {
+        ElMessage.warning(`${label}缺少 SKU/批次，请从库存选择带出`);
+        return;
+      }
+      if (!line.fromBinId) {
+        ElMessage.warning(`${label}请选择来源货位`);
+        return;
+      }
+      if (!line.expiryDate) {
+        ElMessage.warning(`${label}缺少有效期，请从库存选择带出`);
+        return;
+      }
+      if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+        ElMessage.warning(`${label}调拨数量必须为正整数`);
+        return;
+      }
+      const key = `${line.fromBinId}|${line.skuId}|${line.batchNo}`;
+      const total = (byKey.get(key) || 0) + line.quantity;
+      byKey.set(key, total);
+      if (line.availableQty != null && total > line.availableQty) {
+        ElMessage.warning(
+          `${label}数量超过货位可用量 ${line.availableQty}（同货位多行合计 ${total}）`
+        );
+        return;
+      }
+    }
     deps.saving.value = true;
     try {
+      // 后端 CreateWarehouseTransferRequest.lines[] 已支持多行一单（核实于 DTO）
       await api.request(AdminEndpoints.warehouseTransfers(), 'POST', {
         fromWarehouseId: transferForm.fromWarehouseId,
         toWarehouseId: transferForm.toWarehouseId,
         notes: transferForm.notes,
-        lines: [
-          {
-            skuId: transferForm.skuId.trim(),
-            batchNo: transferForm.batchNo.trim(),
-            expiryDate: transferForm.expiryDate,
-            fromBinId: transferForm.fromBinId,
-            quantity: transferForm.quantity
-          }
-        ]
+        lines: lines.map((l) => ({
+          skuId: l.skuId.trim(),
+          batchNo: l.batchNo.trim(),
+          expiryDate: l.expiryDate,
+          fromBinId: l.fromBinId,
+          quantity: l.quantity
+        }))
       });
       transferDialog.value = false;
-      ElMessage.success('调拨单已创建');
+      ElMessage.success(`调拨单已创建（${lines.length} 行）`);
       deps.loadedTabs.value.delete('transfers');
       await deps.loadTab('transfers', true);
     } catch (e) {
@@ -238,8 +338,14 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
     transferDialog,
     transferForm,
     fromBinOptions,
+    fromStockRows,
+    fromStockLoading,
     openTransferCreate,
     loadFromBins,
+    onFromWarehouseChange,
+    addTransferLine,
+    removeTransferLine,
+    addStockRowsToTransfer,
     saveTransfer,
     shipTransfer,
     receiveTransfer,

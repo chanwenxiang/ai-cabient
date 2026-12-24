@@ -13,13 +13,36 @@ import { useNetworkStatus } from '@aicabinet/shared-uni/use-network-status';
 // 全局兜底（三端统一 shared-uni 模块）：JS 异常落 console、坏码/失效链接回首页、新版本更新提示
 // 🔴 shared-uni 无 @dcloudio/uni-app 依赖，钩子在此导入后注入（见 app-guards.ts 注释）
 import { installAppGuards } from '@aicabinet/shared-uni/app-guards';
+import {
+  createErrorReporter,
+  createUniRequestTransport
+} from '@aicabinet/shared-uni/error-report';
 import { installUpdatePrompt } from '@aicabinet/shared-uni/update-prompt';
 import { onError, onPageNotFound, onUnhandledRejection } from '@dcloudio/uni-app';
+
+// 前端异常可观测性：同 consumer-mp（见 shared-uni/error-report.ts）。
+// 🔴 后端 POST /api/client-errors 尚不存在：未配置 VITE_CLIENT_ERROR_REPORT_URL
+//    时只入本地队列不发请求。
+const errorReporter = createErrorReporter({
+  app: 'merchant-mp',
+  transport: createUniRequestTransport(import.meta.env.VITE_CLIENT_ERROR_REPORT_URL),
+  getRoute: () => {
+    try {
+      const pages = getCurrentPages();
+      return pages[pages.length - 1]?.route;
+    } catch {
+      return undefined;
+    }
+  }
+});
 
 installAppGuards(
   { onError, onUnhandledRejection, onPageNotFound },
   {
-    homePath: '/pages/home/home'
+    homePath: '/pages/home/home',
+    report: (err, kind) => {
+      errorReporter.capture(err, kind);
+    }
   }
 );
 installUpdatePrompt();
@@ -120,7 +143,8 @@ uni-page-body {
   --spacing-md: 16rpx;
   --spacing-lg: 24rpx;
   --shadow-card: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
-  --font-size-xs: 20rpx;
+  /* 2026-12-24 体验审查：信息字下限 22rpx（原 20rpx 强光现场读不出），xs 与 sm 同档 */
+  --font-size-xs: 22rpx;
   --font-size-sm: 22rpx;
   --font-size-caption: 24rpx;
   --font-size-body: 26rpx;
@@ -132,8 +156,10 @@ uni-page-body {
   --font-size-h1: 44rpx;
   --font-size-display-sm: 36rpx;
   --font-size-display: 48rpx;
-  --text-muted: #888888;
-  --text-subtle: #b2b2b2;
+  /* 2026-12-24 体验审查：灰字对齐/加深于消费者端（muted #64748b=4.76:1、subtle #94a3b8=2.56:1 不达标）。
+     商户端强光现场使用，两档都须 ≥4.5:1：muted #475569（≈7.5:1）、subtle #64748b（4.76:1）。 */
+  --text-muted: #475569;
+  --text-subtle: #64748b;
   /* 圆角四档（2026-12-13 CB-103 收口）：卡片 24 / 面板 16 / 控件 16 / 标签 8，胶囊只留给红点与 chip。
      🔴 此前本块写 16rpx，而全局 .card 与首页/柜机详情各自硬写 24rpx、经营分析写 18rpx ——
      同一张卡片在四套圆角之间漂移，这就是「手画感」的度量来源。现在四档只在这一处声明。 */
@@ -485,7 +511,7 @@ input {
   border: 1px solid var(--card-border);
   border-radius: 8px;
   padding: 10rpx;
-  font-size: 20rpx;
+  font-size: 22rpx;
   background: var(--white);
   box-sizing: border-box;
 }

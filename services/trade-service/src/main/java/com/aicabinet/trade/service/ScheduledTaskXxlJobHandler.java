@@ -247,6 +247,68 @@ public class ScheduledTaskXxlJobHandler {
         runKey("risk-auto-disposition");
     }
 
+    // ── 2026-12-24 落码自审 A3 新增托管任务 ────────────────────────────────
+
+    @XxlJob("merchantIncidentAlertRetryJob")
+    public void merchantIncidentAlertRetryJob() {
+        runKey("merchant-incident-alert-retry");
+    }
+
+    @XxlJob("videoRetentionPurgeJob")
+    public void videoRetentionPurgeJob() {
+        runKey("video-retention-purge");
+    }
+
+    @XxlJob("promotionDailyDiscountCircuitJob")
+    public void promotionDailyDiscountCircuitJob() {
+        runKey("promotion-daily-discount-circuit");
+    }
+
+    @XxlJob("opsExceptionSlaJob")
+    public void opsExceptionSlaJob() {
+        runKey("ops-exception-sla");
+    }
+
+    @XxlJob("transferInTransitOverdueJob")
+    public void transferInTransitOverdueJob() {
+        runKey("transfer-in-transit-overdue");
+    }
+
+    @XxlJob("recognitionDriftMonitorJob")
+    public void recognitionDriftMonitorJob() {
+        runKey("recognition-drift-monitor");
+    }
+
+    @XxlJob("supplierCredentialAlertJob")
+    public void supplierCredentialAlertJob() {
+        runKey("supplier-credential-alert");
+    }
+
+    @XxlJob("payscoreOrderReconcileJob")
+    public void payscoreOrderReconcileJob() {
+        runKey("payscore-order-reconcile");
+    }
+
+    @XxlJob("cabinetMonthlyPnlNegativeStreakJob")
+    public void cabinetMonthlyPnlNegativeStreakJob() {
+        runKey("cabinet-monthly-pnl-negative-streak");
+    }
+
+    @XxlJob("approvalTimeoutScanJob")
+    public void approvalTimeoutScanJob() {
+        runKey("approval-timeout-scan");
+    }
+
+    @XxlJob("emptyOrderRateMonitorJob")
+    public void emptyOrderRateMonitorJob() {
+        runKey("empty-order-rate-monitor");
+    }
+
+    @XxlJob("clientErrorReportCleanupJob")
+    public void clientErrorReportCleanupJob() {
+        runKey("client-error-report-cleanup");
+    }
+
     private void runKey(String taskKey) {
         if (!StringUtils.hasText(taskKey)) {
             XxlJobHelper.handleFail("jobParam / taskKey 为空");

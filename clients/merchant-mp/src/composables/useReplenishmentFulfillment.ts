@@ -235,12 +235,6 @@ export function useReplenishmentFulfillment(opts: {
     }
   }
 
-  function openDoorConfirmTitle(): string {
-    if (opts.doorOpened.value) return '再次开门';
-    if (opts.detailIsPullOff.value) return '下架开门';
-    return '补货开门';
-  }
-
   async function applyOpenDoorSession(taskId: number, session: { sessionId?: string }) {
     if (!opts.selected.value) return;
     // M26：sessionId 缺失说明开门会话未真正建立，绝不能标 doorOpened
@@ -275,13 +269,8 @@ export function useReplenishmentFulfillment(opts: {
       showError('请先现场签到');
       return;
     }
-    const ok = await opts.askConfirm({
-      title: openDoorConfirmTitle(),
-      content: '将下发开门指令，本次为补货会话，不会按购物扣款。请确认人在柜前。',
-      confirmText: '开门',
-      cancelText: '取消'
-    });
-    if (!ok) return;
+    // 第四轮 B3：开门按钮本身即显式动作（扫码已自动签到、人在柜前），不再叠确认弹窗；
+    // 服务端设备锁/任务校验不变。按钮文案区分补货/下架开门，误触仍可关门后取消任务。
     opts.submitting.value = true;
     try {
       const session = await merchantApi.openReplenishmentDoor(taskId);
@@ -435,32 +424,33 @@ export function useReplenishmentFulfillment(opts: {
     return opts.detailIsPullOff.value ? pullOffText : restockText;
   }
 
-  async function confirmDoorOpenedIfNeeded(): Promise<boolean> {
-    if (!opts.requireReplenishmentDoor.value) return true;
-    if (opts.doorOpened.value || opts.openSessionId.value) return true;
-    await opts.askConfirm({
-      title: '尚未开门',
-      content: pullOffCopy(
-        '请先下发补货开门，到柜完成后再确认任务。',
-        '请先下发下架开门，到柜完成后再确认任务。'
-      ),
-      confirmText: '去开门',
-      cancelText: '关闭'
-    });
-    return false;
-  }
-
-  async function confirmEvidenceIfNeeded(): Promise<boolean> {
-    if (!opts.requireReplenishmentEvidence.value) return true;
-    if (opts.evidenceItems.value.length > 0) return true;
+  /**
+   * 第四轮 B3 确认面合并：原「尚未开门弹窗 → 缺凭证弹窗 → 确认完成弹窗」三叠，
+   * 现只出一个确认面。服务端闸门不变：未开门仍硬拦（只改提示形态，不放行）；
+   * 缺凭证时同一确认面引导拍照，拍完直接完成，不再二次确认。
+   */
+  async function confirmCompleteMerged(): Promise<boolean> {
+    if (
+      opts.requireReplenishmentDoor.value &&
+      !opts.doorOpened.value &&
+      !opts.openSessionId.value
+    ) {
+      showError(
+        pullOffCopy('请先下发补货开门，到柜完成后再确认任务', '请先下发下架开门，到柜完成后再确认任务')
+      );
+      return false;
+    }
+    const needEvidence =
+      opts.requireReplenishmentEvidence.value && opts.evidenceItems.value.length === 0;
+    if (!needEvidence) return confirmCompleteAction();
     const goPhoto = await opts.askConfirm({
-      title: '缺少现场凭证',
+      title: pullOffCopy('确认全部上架', '确认全部下架'),
       content: pullOffCopy(
-        '请至少上传 1 张补货现场照片，便于后台抽检。',
-        '请至少上传 1 张下架现场照片，便于后台抽检。'
+        '还差 1 张补货现场照片（便于后台抽检）。拍照上传后将直接完成：更新柜机库存、结清本次领出的货，请确认商品、批次无误。',
+        '还差 1 张下架现场照片（便于后台抽检）。拍照上传后将直接完成：扣减柜机库存，请确认下架商品、批次和数量无误。'
       ),
-      confirmText: '去拍照',
-      cancelText: '关闭'
+      confirmText: '去拍照并完成',
+      cancelText: '取消'
     });
     if (!goPhoto) return false;
     if (!opts.selected.value?.checkInAt) {
@@ -516,9 +506,7 @@ export function useReplenishmentFulfillment(opts: {
       showError('请先确认商品与数量');
       return;
     }
-    if (!(await confirmDoorOpenedIfNeeded())) return;
-    if (!(await confirmEvidenceIfNeeded())) return;
-    if (!(await confirmCompleteAction())) return;
+    if (!(await confirmCompleteMerged())) return;
     opts.submitting.value = true;
     try {
       await finalizeCompletedTask(taskId);
@@ -565,6 +553,19 @@ export function useReplenishmentFulfillment(opts: {
     }
   }
 
+  /**
+   * 第四轮 B3：确认清单 + 完成合并为一个动作（原两按钮两确认）。
+   * 服务端顺序不变：先 confirmReplenishmentLines 落清单，成功才 complete；
+   * 清单确认失败即停，不会跳过清单直接完成。
+   */
+  async function confirmLinesAndComplete() {
+    if (!opts.linesConfirmed.value) {
+      await confirmLines();
+      if (!opts.linesConfirmed.value) return;
+    }
+    await completeTask();
+  }
+
   return {
     checkIn,
     openDoor,
@@ -572,6 +573,7 @@ export function useReplenishmentFulfillment(opts: {
     adjustQty,
     setLineQty,
     confirmLines,
+    confirmLinesAndComplete,
     completeTask,
     cancelTask
   };

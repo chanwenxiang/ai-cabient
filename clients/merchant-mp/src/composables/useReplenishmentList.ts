@@ -5,6 +5,7 @@ import { isMerchantLoggedIn, merchantApi, softFallback } from '@/utils/merchant-
 import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import { getOrgFilter } from '@/utils/org-filter';
 import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
+import { sortTasksByUrgency } from '@/utils/replenishment-urgency';
 import type {
   MerchantDeviceInfo,
   MerchantSkuPricing,
@@ -21,15 +22,6 @@ function filterTasksByDevice(rows: Task[], deviceKey: string) {
         .trim()
         .toUpperCase() === deviceKey
   );
-}
-
-function sortTasksByPreferred(rows: Task[], preferred: string) {
-  if (!preferred) return rows;
-  return [...rows].sort((a, b) => {
-    if (a.deviceId === preferred) return -1;
-    if (b.deviceId === preferred) return 1;
-    return 0;
-  });
 }
 
 /**
@@ -71,8 +63,9 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     if (status.value) {
       rows = rows.filter((t) => t.status === status.value);
     }
-    if (filterDeviceId.value || !opts.preferredId.value) return rows;
-    return sortTasksByPreferred(rows, opts.preferredId.value);
+    // 第六轮路C：紧急度排序（售空>临界>逾期>优先级），深链柜机仅同档优先；
+    // 与后端 listReplenishmentTasks 同序，分页加载更多后本地重排不乱序。
+    return sortTasksByUrgency(rows, { preferredDeviceId: opts.preferredId.value });
   });
 
   const pendingCount = computed(

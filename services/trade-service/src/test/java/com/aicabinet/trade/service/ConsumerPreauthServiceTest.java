@@ -165,4 +165,37 @@ class ConsumerPreauthServiceTest {
         assertEquals(0, s2.getPreauthCents());
         assertEquals("NONE", s2.getPreauthStatus());
     }
+
+    @Test
+    void highTier_floorIs100Yuan() {
+        DeviceInfo d = device(0L);
+        d.setPreauthTier("HIGH");
+        when(deviceRepository.findById("D-1")).thenReturn(Optional.of(d));
+        when(checkoutProperties.resolvePreauthCents()).thenReturn(2_000);
+        assertEquals(10_000, service.resolvePreauthCents("D-1"), "高价档冻结下限 ¥100");
+    }
+
+    @Test
+    void highTier_explicitDepositAboveFloorWins() {
+        DeviceInfo d = device(15_000L);
+        d.setPreauthTier("HIGH");
+        when(deviceRepository.findById("D-1")).thenReturn(Optional.of(d));
+        assertEquals(15_000, service.resolvePreauthCents("D-1"));
+    }
+
+    @Test
+    void standardTier_keepsExistingChain() {
+        DeviceInfo d = device(0L);
+        d.setPreauthTier(null);
+        when(deviceRepository.findById("D-1")).thenReturn(Optional.of(d));
+        when(checkoutProperties.resolvePreauthCents()).thenReturn(2_000);
+        assertEquals(2_000, service.resolvePreauthCents("D-1"), "存量默认标准档行为不变");
+    }
+
+    @Test
+    void normalizeTier_unknownReturnsNull() {
+        assertEquals(null, ConsumerPreauthService.normalizeTier("VIP"));
+        assertEquals("STANDARD", ConsumerPreauthService.normalizeTier(null));
+        assertEquals("HIGH", ConsumerPreauthService.normalizeTier(" high "));
+    }
 }

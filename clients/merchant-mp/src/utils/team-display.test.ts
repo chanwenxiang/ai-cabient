@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isInternalRoleKey, teamMemberTitle, teamRoleLabel, teamStatusLabel } from './team-display';
+import {
+  isInternalRoleKey,
+  merchantRoleLabelFromPerms,
+  teamMemberTitle,
+  teamRoleLabel,
+  teamStatusLabel
+} from './team-display'; 
 
 describe('team-display', () => {
   it('never surfaces English role keys', () => {
@@ -21,4 +27,16 @@ describe('team-display', () => {
     expect(teamMemberTitle('运营超管', '13900000001')).toBe('运营超管');
     expect(teamMemberTitle('', '13800138001')).toBe('13800138001');
   });
-});
+
+  it('按权限面推导当前角色名，无权限信息不瞎标', () => {
+    const has =
+      (...perms: string[]) =>
+      (p: string) =>
+        perms.includes(p);
+    expect(merchantRoleLabelFromPerms(has('merchant:users:list'), true)).toBe('商户管理员');
+    expect(merchantRoleLabelFromPerms(has('merchant:wallet:view'), true)).toBe('财务');
+    expect(merchantRoleLabelFromPerms(has('merchant:pricing:view'), true)).toBe('店长');
+    expect(merchantRoleLabelFromPerms(has('merchant:replenishment:view'), true)).toBe('补货员');
+    expect(merchantRoleLabelFromPerms(has(), false)).toBe('');
+  });
+}); 

@@ -30,7 +30,13 @@ public record ResolveDisputeRequest(
         String action,
         Boolean restoreInventory,
         Boolean videoReviewed,
-        Boolean noVideoAck
+        Boolean noVideoAck,
+        /** V605 责任方 PLATFORM/MERCHANT/VENDOR/CONSUMER，null=MERCHANT；仅运营结案采信，商户结案强制 MERCHANT。 */
+        String responsibilityParty,
+        /** C15 退款原因代码（RefundReasonCode 名），WAIVE 是否回库以映射为准；破损/过期强制不回库。 */
+        String reasonCode,
+        /** V625 驳回/拒绝类裁决（KEEP）具体理由，必填至少 4 字，落争议消息并通知消费者。 */
+        String rejectReason
 ) {
     public record ManualLineItem(
             @NotBlank String skuId,
@@ -45,16 +51,35 @@ public record ResolveDisputeRequest(
 
     /** 兼容仅传 items + resolutionType 的两参构造（单测/内部调用）。 */
     public ResolveDisputeRequest(List<ManualLineItem> items, String resolutionType) {
-        this(items, resolutionType, null, null, null, null);
+        this(items, resolutionType, null, null, null, null, null, null, null);
     }
 
     public ResolveDisputeRequest(List<ManualLineItem> items, String resolutionType, String action) {
-        this(items, resolutionType, action, null, null, null);
+        this(items, resolutionType, action, null, null, null, null, null, null);
     }
 
     public ResolveDisputeRequest(List<ManualLineItem> items, String resolutionType, String action,
                                   Boolean restoreInventory) {
-        this(items, resolutionType, action, restoreInventory, null, null);
+        this(items, resolutionType, action, restoreInventory, null, null, null, null, null);
+    }
+
+    public ResolveDisputeRequest(List<ManualLineItem> items, String resolutionType, String action,
+                                  Boolean restoreInventory, Boolean videoReviewed, Boolean noVideoAck) {
+        this(items, resolutionType, action, restoreInventory, videoReviewed, noVideoAck, null, null, null);
+    }
+
+    public ResolveDisputeRequest(List<ManualLineItem> items, String resolutionType, String action,
+                                  Boolean restoreInventory, Boolean videoReviewed, Boolean noVideoAck,
+                                  String responsibilityParty) {
+        this(items, resolutionType, action, restoreInventory, videoReviewed, noVideoAck,
+                responsibilityParty, null, null);
+    }
+
+    public ResolveDisputeRequest(List<ManualLineItem> items, String resolutionType, String action,
+                                  Boolean restoreInventory, Boolean videoReviewed, Boolean noVideoAck,
+                                  String responsibilityParty, String reasonCode) {
+        this(items, resolutionType, action, restoreInventory, videoReviewed, noVideoAck,
+                responsibilityParty, reasonCode, null);
     }
 
     /** 优先 resolutionType，否则回落 action。 */

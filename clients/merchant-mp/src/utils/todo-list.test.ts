@@ -3,7 +3,8 @@ import {
   matchTodoKpiCategory,
   merchantSafeTodoText,
   mergeTodoItems,
-  summarizeTodoItems,
+  sortTodoItems,
+  summarizeTodoItems, 
   todoBadgeCount
 } from './todo-list';
 import type {
@@ -527,3 +528,33 @@ describe('merchantSafeTodoText · 商户端待办术语脱敏', () => {
     expect(merchantSafeTodoText('')).toBe('');
   });
 });
+
+describe('sortTodoItems 默认排序：逾期 > 截止 > 优先级', () => {
+  const item = (patch: Partial<TodoListItem>): TodoListItem => ({
+    type: 'X',
+    typeLabel: 'X',
+    title: 't',
+    detail: '',
+    ...patch
+  });
+  it('逾期最前且逾期越久越靠前，无截止靠后，同档按优先级', () => {
+    const now = new Date('2026-12-24T12:00:00+08:00').getTime();
+    const sorted = sortTodoItems(
+      [
+        item({ title: 'no-due-high', severity: 'HIGH' }),
+        item({ title: 'due-later', dueAt: '2026-12-25T12:00:00+08:00', severity: 'CRITICAL' }),
+        item({ title: 'overdue-1h', dueAt: '2026-12-24T11:00:00+08:00' }),
+        item({ title: 'overdue-1d', dueAt: '2026-12-23T12:00:00+08:00' }),
+        item({ title: 'due-soon', dueAt: '2026-12-24T13:00:00+08:00', severity: 'LOW' })
+      ],
+      now
+    );
+    expect(sorted.map((i) => i.title)).toEqual([
+      'overdue-1d',
+      'overdue-1h',
+      'due-soon',
+      'due-later',
+      'no-due-high'
+    ]);
+  });
+}); 

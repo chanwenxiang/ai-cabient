@@ -2021,6 +2021,133 @@ public class ReplenishmentService {
         return toRouteDto(route);
     }
 
+    public record BatchExpiryItemResult(Long taskId, boolean ok, String message, Long routeId) {}
+
+    /**
+     * 临期批量生成（B7）：勾选多行按柜合并——同柜只建一条路线 + 一个任务，
+     * 行明细逐条落（PULL_OFF）或出库量按 SKU 合并（RESTOCK）；不同柜各一条。
+     * 逐柜独立事务（self.createMergedExpiryRoute）：一柜失败不连坐其它柜，
+     * 柜内任一行已处理则整柜回滚并逐条回原因（避免半柜生成后状态对不上）。
+     * 幂等：已 RESOLVED 的告警逐条拒绝，不重复建任务。
+     */
+    public List<BatchExpiryItemResult> createTasksFromExpiryBatch(
+            Long operatorId, List<Long> pullOffTaskIds, CreateFromExpiryRequest request,
+            java.util.Set<String> scopedDeviceIds) {
+        if (pullOffTaskIds == null || pullOffTaskIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择临期行");
+        }
+        List<Long> ids = pullOffTaskIds.stream()
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty() || ids.size() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    ids.isEmpty() ? "请选择临期行" : "单次批量最多 100 行");
+        }
+        String lineType = normalizePullOffLineType(request);
+        // 先按柜分组（只读查 deviceId；行锁与状态判据在逐柜事务内复核）
+        Map<String, List<Long>> byDevice = new java.util.LinkedHashMap<>();
+        Map<Long, String> missing = new java.util.HashMap<>();
+        for (Long id : ids) {
+            var pull = pullOffTaskRepository.selectById(id);
+            if (pull == null) {
+                missing.put(id, "临期告警不存在");
+            } else {
+                byDevice.computeIfAbsent(pull.getDeviceId(), k -> new java.util.ArrayList<>()).add(id);
+            }
+        }
+        Map<Long, BatchExpiryItemResult> byId = new java.util.HashMap<>();
+        missing.forEach((id, msg) -> byId.put(id, new BatchExpiryItemResult(id, false, msg, null)));
+        for (var entry : byDevice.entrySet()) {
+            if (scopedDeviceIds != null && !scopedDeviceIds.contains(entry.getKey())) {
+                for (Long id : entry.getValue()) {
+                    byId.put(id, new BatchExpiryItemResult(id, false, "不在数据范围内", null));
+                }
+                continue;
+            }
+            try {
+                ReplenishmentRouteDto route = self.createMergedExpiryRoute(
+                        operatorId, entry.getValue(), lineType,
+                        request != null ? request.assigneeUserId() : null);
+                for (Long id : entry.getValue()) {
+                    byId.put(id, new BatchExpiryItemResult(id, true, "已生成", route.routeId()));
+                }
+            } catch (ResponseStatusException e) {
+                String msg = e.getReason() == null ? "生成失败" : e.getReason();
+                for (Long id : entry.getValue()) {
+                    byId.put(id, new BatchExpiryItemResult(id, false, msg, null));
+                }
+            }
+        }
+        return ids.stream().map(byId::get).toList();
+    }
+
+    /** 同柜合并生成一条路线（B7）：行锁顺序按 taskId 升序，防并发批量死锁。 */
+    @Transactional
+    public ReplenishmentRouteDto createMergedExpiryRoute(
+            Long operatorId, List<Long> pullOffTaskIds, String lineType, Long assignee) {
+        List<Long> sorted = pullOffTaskIds.stream().sorted().toList();
+        List<PullOffTask> pulls = new java.util.ArrayList<>();
+        for (Long id : sorted) {
+            PullOffTask pull = pullOffTaskRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND, "临期告警不存在"));
+            if (!"OPEN".equalsIgnoreCase(pull.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "该临期告警已处理");
+            }
+            pulls.add(pull);
+        }
+        String deviceId = pulls.get(0).getDeviceId();
+        if (pulls.stream().anyMatch(p -> !java.util.Objects.equals(p.getDeviceId(), deviceId))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "合并生成须为同一柜机");
+        }
+        List<PullOffTaskPlan> plans = pulls.stream()
+                .map(p -> preparePullOffTaskPlan(p, lineType)).toList();
+        if (RESTOCK.equals(lineType) && !hasHomeWarehouse(deviceId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "设备未绑定所属分仓，请先配置柜机所属仓并完成采购入库后再生成补货任务");
+        }
+        ReplenishmentRoute route = new ReplenishmentRoute();
+        route.setRouteName("临期-" + deviceId + "-" + pulls.size() + "行");
+        route.setAssigneeUserId(assignee != null ? assignee : operatorId);
+        route.setPlannedDate(LocalDate.now());
+        route.setStatus(PLANNED);
+        route = routeRepository.save(route);
+
+        ReplenishmentTask task = new ReplenishmentTask();
+        task.setRouteId(route.getRouteId());
+        task.setDeviceId(deviceId);
+        task.setAssigneeUserId(route.getAssigneeUserId());
+        task.setStatus(STATUS_PENDING);
+        task.setNotes("from-expiry-batch:" + sorted);
+        task = taskRepository.save(task);
+        if (RESTOCK.equals(lineType)) {
+            Map<String, Integer> skuQty = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < pulls.size(); i++) {
+                skuQty.merge(pulls.get(i).getSkuId(), plans.get(i).qty(), Integer::sum);
+            }
+            Long outboundId = warehouseService.tryCreateOutboundFromLines(route.getRouteId(),
+                    deviceId, route.getAssigneeUserId(), skuQty, null, "expiry restock task");
+            if (outboundId == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        ApiMessages.REPLENISHMENT_WAREHOUSE_STOCK_INSUFFICIENT);
+            }
+            warehouseService.assertOutboundCoversRequest(outboundId, deviceId, skuQty);
+            task.setOutboundId(outboundId);
+            task = taskRepository.save(task);
+            self.generateLinesFromOutbound(outboundId);
+        } else {
+            for (int i = 0; i < pulls.size(); i++) {
+                persistPullOffTaskLines(task.getTaskId(), lineType, pulls.get(i), plans.get(i));
+            }
+        }
+        notifyTaskAssigned(task);
+        for (PullOffTask pull : pulls) {
+            pull.setStatus("RESOLVED");
+            pull.setResolvedAt(Instant.now());
+            pullOffTaskRepository.save(pull);
+        }
+        return toRouteDto(route);
+    }
+
     /**
      * CB-018 ①（2026-10-09）：补货建议一键生成补货任务。原链路建议只能看
      * （GET /replenishment/suggest），运营要人工照抄到补货单——现一键转成
@@ -2375,6 +2502,8 @@ public class ReplenishmentService {
             deviceHasCoords = DeviceLocationSupport.hasCoords(device);
         }
         ReplenishmentRoute route = t.getRouteId() == null ? null : routeMap.get(t.getRouteId());
+        var urgency = com.aicabinet.trade.service.support.ReplenishmentUrgency
+                .assessTask(t.getPriority(), t.getDueAt(), t.getStatus(), Instant.now());
         return new ReplenishmentTaskDto(
                 t.getTaskId(), t.getRouteId(), t.getDeviceId(), t.getAssigneeUserId(),
                 t.getStatus(), t.getNotes(), t.getCompletedAt(),
@@ -2387,7 +2516,9 @@ public class ReplenishmentService {
                 null,
                 null,
                 deviceHasCoords,
-                t.getLinesConfirmedAt()
+                t.getLinesConfirmedAt(),
+                t.getPriority(), t.getDueAt(), urgency.rank(), urgency.label(),
+                urgency.overdue(), device == null ? null : device.getRouteCode()
         );
     }
 
@@ -2577,9 +2708,13 @@ public class ReplenishmentService {
     }
 
     private <T> T runWithTaskLock(Long taskId, java.util.function.Supplier<T> action) {
-        if (!distributedLockService.tryLock(replenishmentTaskLockKey(taskId), 60, 5)) {
+        String lockKey = replenishmentTaskLockKey(taskId);
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "补货任务处理中，请稍后重试");
         }
+        // 补货任务临界区含开门下发等待，可能超 60s 租约：心跳续租防锁过期双跑
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(lockKey, 60);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -2587,7 +2722,8 @@ public class ReplenishmentService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            distributedLockService.unlock(replenishmentTaskLockKey(taskId));
+            distributedLockService.stopHeartbeat(heartbeat);
+            distributedLockService.unlock(lockKey);
         }
     }
 

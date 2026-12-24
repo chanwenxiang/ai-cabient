@@ -37,3 +37,18 @@ describe('login.vue · 手机号登录不得静默切号（F1）', () => {
     expect(script).toContain('consumerWxLogin(wxCode, undefined, detail.code)');
   });
 });
+
+describe('login.vue · 短信图形验证码失败后才要求（A5）', () => {
+  it('短信模式图形验证码字段按 smsCaptchaRequired 条件渲染，不再无条件强制', () => {
+    expect(loginSource).toContain('v-if="smsCaptchaRequired"');
+    expect(script).toContain('SMS_CAPTCHA_AFTER_FAILURES = 2');
+  });
+
+  it('未点亮时发码不带图形验证码，点亮后才带', () => {
+    const start = script.indexOf('async function onSendCode');
+    const end = script.indexOf('function focusInput', start);
+    const body = script.slice(start, end);
+    expect(body).toContain('smsCaptchaRequired.value ? captchaId.value : undefined');
+    expect(body).toContain("message.includes('图形验证码')");
+  });
+});

@@ -147,6 +147,8 @@ public class MerchantWalletService {
         return engine.debitIfAbsent(DOMAIN, merchantId, amountCents, entryType, refType, refId, remark);
     }
 
+    /** @deprecated 批次B：新调用用 {@link #creditIfAbsent}；存量同 ref 多笔语义保留。 */
+    @Deprecated
     @Transactional
     public void credit(String merchantId, long amountCents, String entryType,
                        String refType, String refId, String remark) {
@@ -154,6 +156,8 @@ public class MerchantWalletService {
         engine.credit(DOMAIN, merchantId, amountCents, entryType, refType, refId, remark);
     }
 
+    /** @deprecated 批次B：新调用用 {@link #debitIfAbsent}；存量语义保留。 */
+    @Deprecated
     @Transactional
     public void debit(String merchantId, long amountCents, String entryType,
                       String refType, String refId, String remark) {

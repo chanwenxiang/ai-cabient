@@ -217,6 +217,24 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
         assertEquals("REFUNDED", o.getStatus());
     }
 
+    @Test
+    void expiredEvent_duplicateAndRevokedAfterExpired_doNotRecount() {
+        // per-order 去重：已 EXPIRED 后同态重推、再来 REVOKED 都不得再记欠款计数
+        for (String already : List.of("EXPIRED", "REVOKED")) {
+            for (String incoming : List.of("EXPIRED", "REVOKED")) {
+                PayScoreOrder po = po(already, "1792659779535535992400");
+                CabinetOrder o = order("PENDING");
+                when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+                when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+                var event = new ObjectMapper().createObjectNode()
+                        .put("out_order_no", "1792659000000000000001")
+                        .put("state", incoming);
+                service.handleOrderNotify(event);
+            }
+        }
+        verify(unpaidDunningService, never()).recordUnpaidAndEscalate(any());
+    }
+
     /**
      * R20-P2-5（2026-11-12）：扣除成功（DONE）之后，微信仍可能异步补投 USER_PAYING/EXPIRED。
      * 旧实现把这两种状态当「未收到钱」处理 ⇒ 已扣款用户被记欠款 + 升级催缴 + 被欠款闸拦下一次开门。

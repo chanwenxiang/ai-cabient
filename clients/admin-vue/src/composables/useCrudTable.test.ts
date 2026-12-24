@@ -323,4 +323,80 @@ describe('useCrudTable', () => {
 
     expect(crud.takeSelectionRestore()).toBeNull();
   });
+
+  // ---- B11 跨页勾选底座 ----
+  it('reserveSelection：翻页保留已选，本页取消不影响别页，pickSelected 返回跨页行', async () => {
+    const page1 = makeRows([1, 2]);
+    const page2 = makeRows([3, 4]);
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValueOnce({ items: page1, total: 4 })
+      .mockResolvedValueOnce({ items: page2, total: 4 })
+      .mockResolvedValueOnce({ items: page1, total: 4 });
+    const crud = useCrudTable<Row>({
+      rowKey: (r) => r.id,
+      fetchPage,
+      autoLoad: false,
+      reserveSelection: true
+    });
+
+    await crud.load();
+    crud.onSelectionChange([page1[0]]);
+    crud.page = 2;
+    await crud.load();
+    expect(crud.selectedKeys).toEqual([1]); // 翻页不清
+    crud.onSelectionChange([page2[1]]);
+    expect(crud.selectedKeys).toEqual([1, 4]);
+    expect(crud.pickSelected(crud.displayItems).map((r) => r.id)).toEqual([1, 4]);
+
+    crud.page = 1;
+    await crud.load();
+    crud.onSelectionChange([]); // 本页全取消：只去掉 1，保留别页 4
+    expect(crud.selectedKeys).toEqual([4]);
+  });
+
+  it('reserveSelection：search（筛选变更）清选，refresh 不清', async () => {
+    const rows = makeRows([1, 2]);
+    const fetchPage = vi.fn().mockResolvedValue({ items: rows, total: 2 });
+    const crud = useCrudTable<Row>({
+      rowKey: (r) => r.id,
+      fetchPage,
+      autoLoad: false,
+      reserveSelection: true
+    });
+    await crud.load();
+    crud.onSelectionChange([rows[0]]);
+    await crud.refresh();
+    expect(crud.selectedKeys).toEqual([1]);
+    await crud.search();
+    expect(crud.selectedKeys).toEqual([]);
+  });
+
+  it('selectAllFiltered：按同一筛选逐页拉全并选中；超上限拒绝且不改已选', async () => {
+    const all = makeRows(Array.from({ length: 60 }, (_, i) => i + 1));
+    const fetchPage = vi.fn(async (params: CrudPageParams) => ({
+      items: all.slice(params.page * params.size, params.page * params.size + params.size),
+      total: all.length
+    }));
+    const crud = useCrudTable<Row>({
+      rowKey: (r) => r.id,
+      fetchPage,
+      autoLoad: false,
+      reserveSelection: true
+    });
+    await crud.load();
+    const count = await crud.selectAllFiltered();
+    expect(count).toBe(60);
+    expect(crud.selectedRows).toHaveLength(60);
+
+    const big = useCrudTable<Row>({
+      rowKey: (r) => r.id,
+      fetchPage: vi.fn().mockResolvedValue({ items: makeRows([1]), total: 5000 }),
+      autoLoad: false,
+      reserveSelection: true
+    });
+    await big.load();
+    expect(await big.selectAllFiltered()).toBe(0);
+    expect(ElMessage.warning).toHaveBeenCalled();
+  });
 });

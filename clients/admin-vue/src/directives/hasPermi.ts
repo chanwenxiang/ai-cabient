@@ -1,5 +1,6 @@
 import { watch, type App, type Directive, type DirectiveBinding } from 'vue';
 import { useAuthStore } from '@/stores/auth';
+import { adminDevWarn } from '@/utils/admin-dev-log';
 
 /**
  * RuoYi-style button permission directive.
@@ -8,7 +9,10 @@ import { useAuthStore } from '@/stores/auth';
  * hides when none match. Re-evaluates when auth.permissions change.
  *
  * 无权限时除 display:none 外，在**捕获阶段拦截 click**，避免自动化或脚本对隐藏节点 click
- * 仍弹出业务弹窗。空码 / 空数组不生效（保持元素原样），避免 `hasPerm(undefined)` 误放行。
+ * 仍弹出业务弹窗。空码 / 空数组 **fail-closed**（隐藏 + 拦 click，dev 下 warn 点名）：
+ * 挂了本指令就表示「需要权限」，码为空只可能是漏填/动态绑定未就绪，放行等于无门禁。
+ * 确实对所有登录用户可见的元素不要挂本指令（与 shared-rbac matchPermission 的
+ * 「菜单未声明 perm = 无约束」语义不同：那是菜单过滤，这里是按钮门禁）。
  *
  * 🔴 2026-09-24 修复（真机取证）：这里原先还**直接写 `el.disabled`** —— 首次挂载时快照原值
  * （`__hasPermiDisabled`），之后每次 sync 都按快照写回。那套做法会与模板/组件争抢同一个属性：
@@ -27,6 +31,7 @@ type ElWithPermi = HTMLElement & {
   __hasPermiStop?: () => void;
   __hasPermiDisplay?: string;
   __hasPermiGuard?: (e: Event) => void;
+  __hasPermiEmptyWarned?: boolean;
 };
 
 function normalizeCodes(value: string | string[] | undefined | null): string[] {
@@ -46,12 +51,19 @@ function blockEvent(e: Event) {
 
 function applyPermi(el: ElWithPermi, binding: DirectiveBinding<string | string[]>) {
   const codes = normalizeCodes(binding.value);
-  if (!codes.length) return;
+  if (!codes.length && !el.__hasPermiEmptyWarned) {
+    el.__hasPermiEmptyWarned = true;
+    adminDevWarn(
+      '[v-hasPermi] 权限码为空，已按 fail-closed 隐藏元素；请检查绑定是否漏填或动态值未就绪',
+      el
+    );
+  }
 
   el.__hasPermiDisplay ??= el.style.display;
 
   const auth = useAuthStore();
   const sync = () => {
+    // 空码 fail-closed：codes 为空时 some() 恒 false，天然走隐藏 + 守卫分支
     const ok = codes.some((code) => auth.hasPerm(code));
     el.style.display = ok ? el.__hasPermiDisplay || '' : 'none';
     el.style.pointerEvents = ok ? '' : 'none';
@@ -88,6 +100,7 @@ const hasPermi: Directive<ElWithPermi, string | string[]> = {
     delete el.__hasPermiStop;
     delete el.__hasPermiDisplay;
     delete el.__hasPermiGuard;
+    delete el.__hasPermiEmptyWarned;
   }
 };
 

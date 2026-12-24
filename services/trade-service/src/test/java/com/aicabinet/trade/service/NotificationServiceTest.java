@@ -475,4 +475,103 @@ class NotificationServiceTest {
         org.mockito.Mockito.verify(outboxService, org.mockito.Mockito.never())
                 .dispatchByKey(org.mockito.Mockito.anyString());
     }
+
+    // ── V607 营销频控：日上限 2 条 + 22:00–08:00 免打扰 + 短信退订 ───────────
+
+    private NotificationTemplate marketingTemplate() {
+        NotificationTemplate t = template("IN_APP", "RECALL");
+        t.setTemplateCode("recall_offer");
+        return t;
+    }
+
+    private NotificationService marketingServiceAt(String instant) {
+        NotificationService svc = service();
+        svc.setClockForTest(java.time.Clock.fixed(java.time.Instant.parse(instant),
+                java.time.ZoneOffset.UTC));
+        when(templateRepository.findByCode("recall_offer"))
+                .thenReturn(Optional.of(marketingTemplate()));
+        when(distributedLockService.tryLock(eq("notify:marketing:100"), eq(30L), eq(3L)))
+                .thenReturn(true);
+        when(notifyPrefService.isEnabled(100L, "RECALL")).thenReturn(true);
+        return svc;
+    }
+
+    @Test
+    void marketing_dailyLimitReached_suppressedAndUnlocked() {
+        // 2026-12-24T02:00Z = 上海 10:00，非免打扰；今日已发 2 条达上限
+        NotificationService svc = marketingServiceAt("2026-12-24T02:00:00Z");
+        when(logRepository.countMarketingInAppBetween(eq(100L), any(), any())).thenReturn(2L);
+
+        svc.notifyConsumer(100L, "recall_offer", Map.of("orderId", "O1", "amount", "1"),
+                "MARKETING", "M1");
+
+        verify(logRepository, never()).insertIgnore(any(NotificationLog.class));
+        verify(distributedLockService).unlock("notify:marketing:100");
+    }
+
+    @Test
+    void marketing_underDailyLimit_sentWithCategorySnapshot() {
+        NotificationService svc = marketingServiceAt("2026-12-24T02:00:00Z");
+        when(logRepository.countMarketingInAppBetween(eq(100L), any(), any())).thenReturn(1L);
+
+        svc.notifyConsumer(100L, "recall_offer", Map.of("orderId", "O1", "amount", "1"),
+                "MARKETING", "M1");
+
+        ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository).insertIgnore(captor.capture());
+        assertEquals("RECALL", captor.getValue().getCategory(), "频控计数靠 category 快照");
+        verify(distributedLockService).unlock("notify:marketing:100");
+    }
+
+    @Test
+    void marketing_quietHours_suppressedWithoutCounting() {
+        // 2026-12-24T15:00Z = 上海 23:00，免打扰时段直接抑制、不补发
+        NotificationService svc = marketingServiceAt("2026-12-24T15:00:00Z");
+
+        svc.notifyConsumer(100L, "recall_offer", Map.of("orderId", "O1", "amount", "1"),
+                "MARKETING", "M1");
+
+        verify(logRepository, never()).insertIgnore(any(NotificationLog.class));
+        verify(logRepository, never()).countMarketingInAppBetween(any(), any(), any());
+    }
+
+    @Test
+    void transactionalTemplate_quietHours_stillSent() {
+        NotificationService svc = service();
+        svc.setClockForTest(java.time.Clock.fixed(java.time.Instant.parse("2026-12-24T15:00:00Z"),
+                java.time.ZoneOffset.UTC));
+        when(templateRepository.findByCode("order_paid"))
+                .thenReturn(Optional.of(template("IN_APP", "ORDER")));
+        when(notifyPrefService.isEnabled(100L, "ORDER")).thenReturn(true);
+
+        svc.notifyConsumer(100L, "order_paid", Map.of("orderId", "O1", "amount", "1"),
+                "ORDER", "O1");
+
+        verify(logRepository).insertIgnore(any(NotificationLog.class));
+        verify(logRepository, never()).countMarketingInAppBetween(any(), any(), any());
+    }
+
+    @Test
+    void marketingGate_boundariesAndCategories() {
+        assertEquals(true, NotificationService.isMarketingCategory("RECALL"));
+        assertEquals(true, NotificationService.isMarketingCategory(" marketing "));
+        assertEquals(false, NotificationService.isMarketingCategory("ORDER"));
+        assertEquals(false, NotificationService.isMarketingCategory(null));
+        // 上海 22:00 起免打扰，08:00 恢复
+        assertEquals(true, NotificationService.isMarketingQuietHours(
+                java.time.Instant.parse("2026-12-24T14:00:00Z")));
+        assertEquals(false, NotificationService.isMarketingQuietHours(
+                java.time.Instant.parse("2026-12-24T13:59:00Z")));
+        assertEquals(false, NotificationService.isMarketingQuietHours(
+                java.time.Instant.parse("2026-12-25T00:00:00Z")));
+        assertEquals(2, NotificationService.MARKETING_DAILY_LIMIT);
+    }
+
+    @Test
+    void marketingSms_unsubscribeSuffixAppendedOnce() {
+        assertEquals("活动通知 回TD退订", ExternalNotificationDispatcher.appendSmsUnsubscribe("活动通知"));
+        assertEquals("活动通知 回TD退订",
+                ExternalNotificationDispatcher.appendSmsUnsubscribe("活动通知 回TD退订"));
+        assertNull(ExternalNotificationDispatcher.appendSmsUnsubscribe(null));
+    }
 }

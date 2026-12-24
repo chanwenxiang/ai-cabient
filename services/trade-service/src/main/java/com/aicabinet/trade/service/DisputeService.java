@@ -35,8 +35,10 @@ import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.metrics.CabinetMetrics;
 import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.support.CustomerServicePolicy;
 import com.aicabinet.trade.support.DisputeTicketTransitions;
 import com.aicabinet.trade.support.MerchantPortalGuard;
+import com.aicabinet.trade.support.RefundResponsibility;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -73,7 +75,6 @@ public class DisputeService {
     private static final String CONFIRM = "CONFIRM";
     private static final String DISPUTE = "DISPUTE";
     private static final String ADJUST = "ADJUST";
-    private static final String STATUS_NORMAL = "NORMAL";
     private static final String STATUS_CLOSED = DisputeTicketTransitions.CLOSED;
     private static final String WAIVE = "WAIVE";
 
@@ -99,6 +100,9 @@ public class DisputeService {
     /** 审计 T5（2026-10-15）：争议结果消费者触达（dispute_resolved 模板 V163 已种，此前零调用）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NotificationService notificationService;
+    /** V625 客服动钱额度守卫（可选注入，不改构造器签名；为 null 时不守卫，生产由 Spring 注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CsMoneyGuardService csMoneyGuardService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CabinetOrderLineMapper orderLineRepository;
     private final DisputeSlaProperties disputeSlaProperties;
@@ -183,7 +187,7 @@ public class DisputeService {
                 reason,
                 toJson(recognition != null && recognition.items() != null ? recognition.items() : List.of()),
                 RECOGNITION,
-                recognition != null ? priorityForRecognition(recognition) : "HIGH",
+                recognition != null ? priorityForRecognition(recognition) : "P1",
                 recognition != null ? reviewCodeFor(recognition, reason) : "TIMEOUT",
                 toJson(recognition != null && recognition.detectedClasses() != null
                         ? recognition.detectedClasses() : List.of())));
@@ -325,12 +329,19 @@ public class DisputeService {
         }
         var existing = disputeRepository.findBySessionId(session.getSessionId());
         if (existing.isPresent()) {
-            String st = existing.get().getStatus();
-            if (DisputeTicketTransitions.blocksConsumerFile(st)) {
+            DisputeTicket ticket = existing.get();
+            // 2026-12-24 拍板：结案后 7 天内可重开一次（补充证据），重开过的不再重开。
+            if (DisputeTicketTransitions.canReopen(ticket.getStatus())
+                    && ticket.getReopenedAt() == null
+                    && withinAppealReopenWindow(ticket)) {
+                return reopenForConsumerAppeal(session, ticket, request);
+            }
+            if (DisputeTicketTransitions.blocksConsumerFile(ticket.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.DISPUTE_APPEAL_CLOSED);
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.DISPUTE_ALREADY_EXISTS);
         }
+        assertWithinAppealWindow(session);
         // H08b：先把会话置 DISPUTED 并落库，再开争议单——saveOpenTicket 内的
         // riskControlService.onDisputeCreated 统计近 7 天 DISPUTED 会话时才能把当前单计入频次。
         // 两者同事务，saveOpenTicket 失败会连同会话状态一起回滚。
@@ -349,6 +360,101 @@ public class DisputeService {
         return toDto(disputeRepository.findById(dto.ticketId()).orElseThrow());
     }
 
+    /** 申诉窗口（2026-12-24 拍板）：自订单创建（无订单用会话创建）起 30 天，超期转客服。 */
+    private void assertWithinAppealWindow(ShoppingSession session) {
+        int windowDays = systemConfigService.getPositiveLimit(
+                SystemConfigService.DISPUTE_APPEAL_WINDOW_DAYS, 30);
+        Instant base = orderRepository.findBySessionId(session.getSessionId())
+                .map(CabinetOrder::getCreatedAt)
+                .filter(java.util.Objects::nonNull)
+                .orElse(session.getCreatedAt());
+        if (base != null && base.isBefore(Instant.now().minus(windowDays, ChronoUnit.DAYS))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "已超过申诉时限（" + windowDays + " 天），请联系客服处理");
+        }
+    }
+
+    private boolean withinAppealReopenWindow(DisputeTicket ticket) {
+        int reopenDays = systemConfigService.getPositiveLimit(
+                SystemConfigService.DISPUTE_APPEAL_REOPEN_DAYS, 7);
+        Instant closed = ticket.getClosedAt() != null ? ticket.getClosedAt() : ticket.getResolvedAt();
+        return closed != null
+                && !closed.isBefore(Instant.now().minus(reopenDays, ChronoUnit.DAYS));
+    }
+
+    /** 结案后窗口内消费者重开一次：同工单回 OPEN，会话/订单回 DISPUTED，证据重新绑定。 */
+    private DisputeTicketDto reopenForConsumerAppeal(ShoppingSession session, DisputeTicket ticket,
+                                                     FileDisputeRequest request) {
+        orderRepository.findBySessionId(session.getSessionId()).ifPresent(order -> {
+            if (CabinetConstants.ORDER_STATUS_REFUNDED.equals(order.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "已退款订单不可重新打开争议，避免重复退款");
+            }
+        });
+        ticket.setStatus(DisputeTicketTransitions.OPEN);
+        ticket.setReason(request.reason().trim());
+        ticket.setCategory(normalizeCategory(request.category()));
+        ticket.setPriority(normalizePriority(request.priority()));
+        ticket.setClosedAt(null);
+        ticket.setResolvedAt(null);
+        ticket.setReopenedAt(Instant.now());
+        ticket.setSlaDueAt(CustomerServicePolicy.slaDueAt(ticket.getPriority(), Instant.now()));
+        disputeRepository.update(null, reopenUpdateWrapper(ticket));
+        // reason/category/priority 不在 reopenUpdateWrapper 内，单独落库
+        disputeRepository.update(null, Wrappers.<DisputeTicket>lambdaUpdate()
+                .eq(DisputeTicket::getTicketId, ticket.getTicketId())
+                .set(DisputeTicket::getReason, ticket.getReason())
+                .set(DisputeTicket::getCategory, ticket.getCategory())
+                .set(DisputeTicket::getPriority, ticket.getPriority()));
+        if (session.getState() != SessionState.DISPUTED) {
+            sessionService.transition(session, SessionState.DISPUTED);
+        }
+        orderRepository.findBySessionId(session.getSessionId()).ifPresent(order -> {
+            if ("PAID".equals(order.getStatus()) || STATUS_COMPLETED.equals(order.getStatus())) {
+                order.setStatus(CabinetConstants.ORDER_STATUS_DISPUTED);
+                orderRepository.save(order);
+            }
+        });
+        fileAttachmentService.bindEvidenceToDispute(session.getUserId(), ticket.getTicketId(),
+                request.evidenceFileIds());
+        notifyConsumerDispute(session, String.valueOf(ticket.getTicketId()), null, request.reason().trim());
+        return toDto(disputeRepository.findById(ticket.getTicketId()).orElseThrow());
+    }
+
+    /**
+     * 迟到成功 ACK 处置（2026-12-24 拍板）：开门指令超时判死、会话已 FAILED/CANCELLED 后
+     * 设备迟到回成功——门可能已物理打开。转争议人工处置：不自动复活、不自动补扣，
+     * 运营看录像/识别后走既有结案路径（CONFIRM 落单或 WAIVE 免单）。
+     * 幂等：已有工单直接返回；会话非 FAILED/CANCELLED（如已正常购物）不处置返回 null。
+     */
+    @Transactional
+    public DisputeTicketDto rescueLateAckSession(String sessionId, String commandId) {
+        ShoppingSession locked = sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
+        var existing = disputeRepository.findBySessionId(sessionId);
+        if (existing.isPresent()) {
+            return toDto(existing.get());
+        }
+        if (locked.getState() != SessionState.FAILED && locked.getState() != SessionState.CANCELLED) {
+            log.info("late-ack rescue skipped session={} state={}", sessionId, locked.getState());
+            return null;
+        }
+        if (DeviceValidationService.isNonConsumerSession(locked)) {
+            log.info("late-ack rescue skipped non-consumer session={}", sessionId);
+            return null;
+        }
+        sessionService.transition(locked, SessionState.DISPUTED);
+        DisputeTicketDto ticket = saveOpenTicket(new OpenTicketDraft(
+                locked.getUserId(), sessionId,
+                "开门指令超时判死后收到迟到成功ACK，门可能已打开，转人工核实是否取货"
+                        + (commandId != null && !commandId.isBlank() ? "（commandId=" + commandId.trim() + "）" : ""),
+                "[]", RECOGNITION, "P1", "NEED_REVIEW", null));
+        notifyConsumerDispute(locked, String.valueOf(ticket.ticketId()), null,
+                "本次开门会话异常关闭，设备反馈柜门可能已打开，已转人工核实，结果将通知你");
+        log.warn("late-ack rescued into dispute session={} ticket={}", sessionId, ticket.ticketId());
+        return ticket;
+    }
+
     /**
      * 运营后台退款（全额或按行部分退）。
      *
@@ -363,10 +469,36 @@ public class DisputeService {
             ShoppingSession session = sessionRepository.findById(lockedOrder.getSessionId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
             merchantScopeService.requireDeviceAccess(operatorId, session.getDeviceId());
-            if (request != null && request.lines() != null && !request.lines().isEmpty()) {
-                return executePartialRefund(operatorId, lockedOrder, request, true);
+            boolean partial = request != null && request.lines() != null && !request.lines().isEmpty();
+            // V625 客服动钱额度守卫（运营退款；消费者自助退款不进此闸）
+            CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
+            if (csMoneyGuardService != null) {
+                int estimateCents = partial
+                        ? settlementService.estimatePartialRefundCents(lockedOrder, request.lines())
+                        : Math.max(0, lockedOrder.getTotalAmountCents()
+                                - Math.max(0, lockedOrder.getRefundedCents()));
+                String bizRef = orderId + (partial
+                        ? ":PARTIAL:" + request.clientRefundId() : ":FULL");
+                moneyPermit = csMoneyGuardService.reserve(new CsMoneyGuardService.MoneyIntent(
+                        operatorId, "REFUND", bizRef, null, orderId, estimateCents,
+                        RefundResponsibility.normalize(
+                                request == null ? null : request.responsibilityParty()),
+                        partial ? "partial refund" : "full refund"));
             }
-            return executeFullRefund(operatorId, lockedOrder, request, true);
+            try {
+                OrderRefundResultDto result = partial
+                        ? executePartialRefund(operatorId, lockedOrder, request, true)
+                        : executeFullRefund(operatorId, lockedOrder, request, true);
+                if (csMoneyGuardService != null) {
+                    csMoneyGuardService.markExecuted(moneyPermit, 0);
+                }
+                return result;
+            } catch (RuntimeException e) {
+                if (csMoneyGuardService != null) {
+                    csMoneyGuardService.release(moneyPermit);
+                }
+                throw e;
+            }
         });
     }
 
@@ -408,8 +540,27 @@ public class DisputeService {
         if (clientRefundId == null || !clientRefundId.matches("[A-Za-z0-9_-]{8,128}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "按行退款缺少有效请求标识，请刷新后重试");
         }
+        // C15：回库以原因代码映射为准（文案不参与）；行级显式参数不能覆盖破损/过期强制不回库，
+        // 故先把每行归一化成最终 restoreInventory 再交给结算层（其行级覆盖语义保持不变）。
         boolean defaultRestore = RefundInventoryPolicy.resolve(
-                request.restoreInventory(), reason, !operator);
+                request.restoreInventory(), request.reasonCode(), !operator);
+        List<OrderRefundRequest.PartialRefundLine> normalizedLines = request.lines().stream()
+                .map(line -> new OrderRefundRequest.PartialRefundLine(
+                        line.skuId(), line.quantity(),
+                        RefundInventoryPolicy.resolve(line.restoreInventory(),
+                                line.reasonCode() != null ? line.reasonCode() : request.reasonCode(),
+                                defaultRestore),
+                        line.reasonCode()))
+                .toList();
+        // 请求级强制不回库代码压过行级代码/参数：任一行都不得回库
+        if (RefundInventoryPolicy.neverRestore(request.reasonCode())) {
+            normalizedLines = normalizedLines.stream()
+                    .map(line -> new OrderRefundRequest.PartialRefundLine(
+                            line.skuId(), line.quantity(), false, line.reasonCode()))
+                    .toList();
+        }
+        // V605：渠道退款前落责任方戳记（消费者强制 MERCHANT）；finalize/续跑重读订单行。
+        String responsibilityParty = stampRefundResponsibility(order, request.responsibilityParty(), operator);
         var outcome = settlementService.partialRefund(order, request.lines(), defaultRestore, reason,
                 clientRefundId);
         ShoppingSession session = sessionRepository.findById(order.getSessionId()).orElse(null);
@@ -420,7 +571,8 @@ public class DisputeService {
                 operator ? "ORDER_PARTIAL_REFUND_OPS" : "ORDER_PARTIAL_REFUND_CONSUMER",
                 "ORDER", order.getOrderId(),
                 "refund=" + outcome.refundedCents() + "; status=" + outcome.status()
-                        + "; restore=" + outcome.anyInventoryRestored() + "; reason=" + reason);
+                        + "; restore=" + outcome.anyInventoryRestored()
+                        + "; responsibility=" + responsibilityParty + "; reason=" + reason); 
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), outcome.refundedCents(),
                 RefundResumeService.partialToken(order.getOrderId(), request.lines(), clientRefundId));
         String hint = outcome.anyInventoryRestored() ? "（含回库行）" : "（未回库/仅退款）";
@@ -460,14 +612,19 @@ public class DisputeService {
                 request != null ? request.restoreInventory() : null,
                 reason,
                 !operator);
-        int refunded = settlementService.waiveAndRefund(session, restoreInventory);
+        // V605：渠道退款前落责任方戳记（消费者强制 MERCHANT）；工单同步记录裁决。
+        String responsibilityParty = stampRefundResponsibility(order,
+                request != null ? request.responsibilityParty() : null, operator);
+        ticket.setResponsibilityParty(responsibilityParty);
+        int refunded = settlementService.waiveAndRefund(session, restoreInventory); 
         finalizeFullRefundTicket(ticket, operator, reason, restoreInventory);
         disputeRepository.save(ticket);
         sessionService.transition(session, SessionState.COMPLETED);
         auditService.appendLog(actorId, operator ? "ORDER_REFUND_OPS" : "ORDER_REFUND_CONSUMER",
                 "ORDER", order.getOrderId(),
                 "ticket=" + ticket.getTicketId() + "; refund=" + refunded
-                        + "; restoreInventory=" + restoreInventory + "; reason=" + reason);
+                        + "; restoreInventory=" + restoreInventory
+                        + "; responsibility=" + responsibilityParty + "; reason=" + reason); 
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), refunded,
                 RefundResumeService.fullToken(order.getOrderId()));
         String inventoryHint = restoreInventory ? "，库存已回库" : "，库存未回库（货已离柜/仅退款）";
@@ -486,6 +643,36 @@ public class DisputeService {
                 false);
     }
 
+    /**
+     * V605：把本轮退款责任方落到订单行（渠道退款之前）。finalize 与退款续跑都重读订单行，
+     * 因此责任方不依赖内存传参、进程重启续跑也不回落 MERCHANT 误冲商户。
+     * 非运营入口（消费者自助 / 商户结案）强制 MERCHANT：受益方不得自行把成本转嫁平台。
+     */
+    private String stampRefundResponsibility(CabinetOrder order, String rawParty, boolean operator) {
+        String party = operator
+                ? RefundResponsibility.normalize(rawParty)
+                : RefundResponsibility.MERCHANT;
+        if (order != null && order.getOrderId() != null) {
+            order.setRefundResponsibilityParty(party);
+            orderRepository.update(null, Wrappers.<CabinetOrder>lambdaUpdate()
+                    .eq(CabinetOrder::getOrderId, order.getOrderId())
+                    .set(CabinetOrder::getRefundResponsibilityParty, party));
+        }
+        return party;
+    }
+
+    /**
+     * V605：无责任方输入的同族入口（异常中心人工免单/改单）显式回落 MERCHANT，
+     * 清掉上一轮退款可能留下的 PLATFORM/VENDOR 戳记，防串轮误免商户冲正。
+     */
+    public void stampMerchantResponsibilityForSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        orderRepository.findBySessionId(sessionId)
+                .ifPresent(order -> stampRefundResponsibility(order, null, false));
+    }
+
     private DisputeTicket ensureDisputeTicketForFullRefund(CabinetOrder order, ShoppingSession session, String reason) {
         DisputeTicket ticket = disputeRepository.findBySessionId(session.getSessionId()).orElse(null);
         if (ticket == null) {
@@ -495,7 +682,7 @@ public class DisputeService {
                     reason,
                     "[]",
                     USER_APPEAL,
-                    STATUS_NORMAL,
+                    "P2",
                     null,
                     null));
             return disputeRepository.findById(created.ticketId()).orElseThrow();
@@ -551,7 +738,17 @@ public class DisputeService {
         ticket.setReason(draft.reason());
         ticket.setStatus("OPEN");
         ticket.setCategory(draft.category());
-        ticket.setPriority(draft.priority());
+        // V625 优先级落库：入参优先级与按金额/类型计算取更紧急者（P0 最紧急）
+        Integer amountCents = orderRepository.findBySessionId(draft.sessionId())
+                .map(CabinetOrder::getTotalAmountCents).orElse(null);
+        String computed = CustomerServicePolicy.computePriority(
+                amountCents, draft.category(), draft.reviewCode());
+        String requested = normalizePriority(draft.priority());
+        // 仅显式紧急（P0/P1）保留入参紧急度；其余按金额/类型计算（小额可落 P3）
+        ticket.setPriority(CustomerServicePolicy.priorityRank(requested) <= 1
+                && CustomerServicePolicy.priorityRank(requested)
+                        < CustomerServicePolicy.priorityRank(computed)
+                ? requested : computed);
         ticket.setItems(draft.itemsJson());
         if (draft.reviewCode() != null && !draft.reviewCode().isBlank()) {
             ticket.setReviewCode(draft.reviewCode().trim().toUpperCase());
@@ -561,9 +758,8 @@ public class DisputeService {
             ticket.setDetectedClasses(draft.detectedClassesJson());
         }
         Instant now = Instant.now();
-        ticket.setSlaDueAt(now.plus(
-                systemConfigService.getInt(SystemConfigService.DISPUTE_SLA_HOURS, disputeSlaProperties.hours()),
-                ChronoUnit.HOURS));
+        // V625 SLA 分档 P0 4h/P1 24h/P2 48h/P3 72h（统一口径）
+        ticket.setSlaDueAt(CustomerServicePolicy.slaDueAt(ticket.getPriority(), now));
         disputeRepository.save(ticket);
         riskControlService.onDisputeCreated(draft.userId(), draft.sessionId());
         return toDto(ticket);
@@ -741,21 +937,30 @@ public class DisputeService {
 
     record DisputeResolvePlan(
             Long operatorId, String ticketId, String sessionId, String deviceId, String orderId, Long userId,
-            String resolutionType, ResolveDisputeRequest body, String reason, boolean merchant) {}
+            String resolutionType, ResolveDisputeRequest body, String reason, boolean merchant,
+            CsMoneyGuardService.Permit moneyPermit) {}
 
     private ResolveDisputeResultDto doResolveTicket(Long operatorId, String ticketId, ResolveDisputeRequest request) {
         DisputeResolvePlan plan = self.prepareResolveTicket(operatorId, ticketId, request);
-        ShoppingSession session = requireSession(plan.sessionId());
-        ResolveDisputeResultDto result = switch (plan.resolutionType()) {
-            case "KEEP" -> executeKeep(plan, session);
-            case WAIVE -> executeWaive(plan, session);
-            case ADJUST, CONFIRM -> executeConfirm(plan, session);
-            default -> throw new IllegalStateException("unexpected resolution: " + plan.resolutionType()); // NOSONAR java:S2583
-        };
         try {
-            return self.finalizeResolveTicket(plan, result);
+            ShoppingSession session = requireSession(plan.sessionId());
+            ResolveDisputeResultDto result = switch (plan.resolutionType()) {
+                case "KEEP" -> executeKeep(plan, session);
+                case WAIVE -> executeWaive(plan, session);
+                case ADJUST, CONFIRM -> executeConfirm(plan, session);
+                default -> throw new IllegalStateException("unexpected resolution: " + plan.resolutionType()); // NOSONAR java:S2583
+            };
+            try {
+                return self.finalizeResolveTicket(plan, result);
+            } catch (RuntimeException e) {
+                reportFinalizeFailure(plan, e);
+                throw e;
+            }
         } catch (RuntimeException e) {
-            reportFinalizeFailure(plan, e);
+            // V625 执行/收尾失败释放额度预留，不占用日累计
+            if (csMoneyGuardService != null) {
+                csMoneyGuardService.release(plan.moneyPermit());
+            }
             throw e;
         }
     }
@@ -782,9 +987,31 @@ public class DisputeService {
                 && !WAIVE.equals(resolutionType) && !"KEEP".equals(resolutionType)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.ORDER_ALREADY_REFUNDED);
         }
+        // V625 驳回/拒绝类裁决（KEEP）必须带具体理由，落消息并通知消费者（finalize）
+        requireRejectReasonIfKeep(resolutionType, body);
+        // V625 客服动钱额度守卫：免单/改单按订单额（无订单按申诉清单额）估算，
+        // 超单笔/日累计或责任方 PLATFORM 抛 409 待审批（批准后相同参数重试放行）。
+        CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
+        if (csMoneyGuardService != null && !"KEEP".equals(resolutionType)) {
+            int estimateCents = order != null ? Math.max(0, order.getTotalAmountCents()) : 0;
+            Integer claimed = resolveClaimedAmountCents(ticket);
+            if (claimed != null) {
+                estimateCents = Math.max(estimateCents, claimed);
+            }
+            moneyPermit = csMoneyGuardService.reserve(new CsMoneyGuardService.MoneyIntent(
+                    operatorId, WAIVE.equals(resolutionType) ? "WAIVE" : "ADJUST",
+                    ticketId + ":" + resolutionType, ticketId,
+                    order == null ? null : order.getOrderId(), estimateCents,
+                    RefundResponsibility.normalize(body.responsibilityParty()),
+                    "resolutionType=" + resolutionType));
+        }
+        // V605：prepare 事务内落责任方（工单+订单戳记），execute 的渠道退款/finalize 重读订单行。
+        String responsibilityParty = stampRefundResponsibility(order, body.responsibilityParty(), true);
+        ticket.setResponsibilityParty(responsibilityParty);
+        disputeRepository.save(ticket);
         return new DisputeResolvePlan(operatorId, ticketId, session.getSessionId(), session.getDeviceId(),
                 order == null ? null : order.getOrderId(), session.getUserId(), resolutionType, body,
-                ticket.getReason(), false);
+                ticket.getReason(), false, moneyPermit);
     }
 
     @Transactional
@@ -803,13 +1030,44 @@ public class DisputeService {
         applyAssignee(ticket, plan.operatorId());
         disputeRepository.save(ticket);
         recordRecognitionVerdict(ticket, plan.resolutionType());
+        notifyDisputeRejectedIfKeep(plan.resolutionType(), plan.userId(), plan.sessionId());
         opsExceptionService.resolveOpenForSession(plan.operatorId(), session.getSessionId(),
                 "争议结案(" + plan.resolutionType() + ")同步关闭异常");
         sessionService.transition(session, SessionState.COMPLETED);
         orderRepository.findBySessionId(session.getSessionId()).ifPresent(order ->
                 alignOrderStatusAfterDisputeResolve(order, plan.resolutionType()));
         appendResolveAudit(plan, result);
-        notifyConsumerResolved(session, ticket.getTicketId(), plan.resolutionType());
+        // V625 动钱台账落 EXECUTED（实际金额取调整额绝对值，免单取退款额）
+        if (csMoneyGuardService != null && plan.moneyPermit() != null) {
+            int actualCents = Math.abs(result.adjustmentCents());
+            csMoneyGuardService.markExecuted(plan.moneyPermit(), actualCents);
+        }
+        // V625 驳回裁决理由落争议消息（sender=PLATFORM/MERCHANT）并站内信通知消费者
+        if ("KEEP".equals(plan.resolutionType())
+                && plan.body() != null && plan.body().rejectReason() != null
+                && !plan.body().rejectReason().isBlank()) {
+            String rejectReason = plan.body().rejectReason().trim();
+            DisputeMessage message = new DisputeMessage();
+            message.setTicketId(ticket.getTicketId());
+            message.setAuthorType(plan.merchant() ? "MERCHANT" : "PLATFORM");
+            message.setAuthorId(plan.operatorId());
+            message.setBody("经核实维持原账单：" + rejectReason);
+            disputeMessageRepository.save(message);
+            if (notificationService != null && session.getUserId() != null) {
+                try {
+                    notificationService.notifyConsumerDirectInApp(session.getUserId(),
+                            "dispute_rejected", "争议处理结果",
+                            "经核实维持原账单：" + rejectReason, "DISPUTE",
+                            ticket.getTicketId(),
+                            "dispute-rejected:" + ticket.getTicketId() + ":" + message.getMessageId());
+                } catch (RuntimeException e) {
+                    log.warn("dispute reject notify failed ticket={} err={}",
+                            ticket.getTicketId(), e.getMessage());
+                }
+            }
+        } else {
+            notifyConsumerResolved(session, ticket.getTicketId(), plan.resolutionType());
+        }
         return result;
     }
 
@@ -823,7 +1081,8 @@ public class DisputeService {
     }
 
     private ResolveDisputeResultDto executeWaive(DisputeResolvePlan plan, ShoppingSession session) {
-        boolean restore = RefundInventoryPolicy.resolve(plan.body().restoreInventory(), plan.reason(), true);
+        boolean restore = RefundInventoryPolicy.resolve(
+                plan.body().restoreInventory(), plan.body().reasonCode(), true);
         int refunded = settlementService.waiveAndRefund(session, restore);
         String message = refunded > 0
                 ? "已免单，退还 ¥" + String.format("%.2f", refunded / 100.0)
@@ -955,6 +1214,8 @@ public class DisputeService {
             }
             disputeRepository.save(ticket);
             recordRecognitionVerdict(ticket, type);
+            sessionRepository.findById(sessionId).ifPresent(session ->
+                    notifyDisputeRejectedIfKeep(type, session.getUserId(), sessionId));
             auditService.appendLog(operatorId, "DISPUTE_SYNC_FROM_OPS_EXCEPTION", DISPUTE, ticket.getTicketId(),
                     SESSION + sessionId + "; type=" + type);
             sessionRepository.findById(sessionId).ifPresent(session ->
@@ -1014,9 +1275,7 @@ public class DisputeService {
         ticket.setClosedAt(null);
         ticket.setReopenedAt(Instant.now());
         if (ticket.getSlaDueAt() == null || !ticket.getSlaDueAt().isAfter(Instant.now())) {
-        ticket.setSlaDueAt(Instant.now().plus(
-                systemConfigService.getInt(SystemConfigService.DISPUTE_SLA_HOURS, disputeSlaProperties.hours()),
-                ChronoUnit.HOURS));
+            ticket.setSlaDueAt(CustomerServicePolicy.slaDueAt(ticket.getPriority(), Instant.now()));
         }
         sessionService.transition(session, SessionState.DISPUTED);
         // 三端一致：重开争议时订单也应回到 DISPUTED（与消费者申诉 fileByConsumer 对齐）
@@ -1062,10 +1321,46 @@ public class DisputeService {
         metrics.recordHumanVerdict(verdict, resolveReviewCode(ticket));
     }
 
+    /**
+     * 裁决驳回（KEEP=维持原账单/用户责任）→ 风控驳回计数（2026-12-24 拍板：申诉本身不再
+     * 触发拉黑，只统计驳回；达阈值降级+待人工确认，见 RiskControlService#onDisputeRejected）。
+     *
+     * <p>挂事务提交后执行：①裁决回滚不计数；②风控写失败不毒化裁决事务、不阻断裁决
+     * （同事务内 catch 降级会把共享事务标 rollback-only）。三处人工结案入口互斥
+     * （都要求 canActWhileOpen），同一工单只计一次。自动免单 WAIVE 不进此路。
+     */
+    private void notifyDisputeRejectedIfKeep(String resolutionType, Long userId, String sessionId) {
+        if (!"KEEP".equals(resolutionType) || userId == null) {
+            return;
+        }
+        Runnable notify = () -> {
+            try {
+                riskControlService.onDisputeRejected(userId, sessionId);
+            } catch (RuntimeException e) {
+                log.warn("onDisputeRejected failed userId={} sessionId={} err={}",
+                        userId, sessionId, e.getMessage());
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(new org.springframework.transaction.support
+                            .TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            notify.run();
+                        }
+                    });
+        } else {
+            notify.run();
+        }
+    }
+
     private ResolveDisputeResultDto resolveWaive(Long operatorId, DisputeTicket ticket, ShoppingSession session,
                                                  Boolean restoreInventoryFlag) {
         // CONCURRENCY: autoWaiveTicket 持争议分布式锁，且仅允许无订单零资金路径。
-        boolean restore = RefundInventoryPolicy.resolve(restoreInventoryFlag, ticket.getReason(), true);
+        // 自动免单无原因代码（误识别场景）：不猜工单文案，显式标记或默认回库
+        boolean restore = RefundInventoryPolicy.resolve(restoreInventoryFlag, null, true);
         int refunded = settlementService.waiveAndRefund(session, restore);
         ticket.setStatus(STATUS_RESOLVED);
         ticket.setResolutionItems("[]");
@@ -1176,6 +1471,15 @@ public class DisputeService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
         }
         return request;
+    }
+
+    /** V625 驳回/拒绝类裁决（KEEP=维持原账单）必须带具体理由（至少 4 字）。 */
+    static void requireRejectReasonIfKeep(String resolutionType, ResolveDisputeRequest body) {
+        if ("KEEP".equals(resolutionType)
+                && !CustomerServicePolicy.isValidRejectReason(body == null ? null : body.rejectReason())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "驳回/维持原账单裁决必须填写具体理由（rejectReason，至少 4 字）");
+        }
     }
 
     private static String requireResolutionType(String raw) {
@@ -1388,9 +1692,13 @@ public class DisputeService {
                 && !WAIVE.equals(resolutionType) && !"KEEP".equals(resolutionType)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.ORDER_ALREADY_REFUNDED);
         }
+        requireRejectReasonIfKeep(resolutionType, body);
+        // V605：商户结案强制 MERCHANT（商户不得把自家免单成本转嫁平台）。
+        ticket.setResponsibilityParty(stampRefundResponsibility(order, body.responsibilityParty(), false));
+        disputeRepository.save(ticket);
         return new DisputeResolvePlan(userId, ticketId, session.getSessionId(), session.getDeviceId(),
                 order == null ? null : order.getOrderId(), session.getUserId(), resolutionType, body,
-                ticket.getReason(), true);
+                ticket.getReason(), true, CsMoneyGuardService.Permit.none());
     }
 
     @Transactional
@@ -1598,6 +1906,7 @@ public class DisputeService {
         }
         return switch (message.getAuthorType() != null ? message.getAuthorType() : "") {
             case "MERCHANT" -> "商户";
+            case "PLATFORM" -> "平台客服";
             case "OPERATOR" -> "平台运营";
             case "SYSTEM" -> "系统";
             default -> message.getAuthorType();
@@ -1610,6 +1919,9 @@ public class DisputeService {
             return;
         }
         ticket.setAssignee(resolveActorDisplayName(actorId));
+        if (actorId > 0) {
+            ticket.setHandlerId(actorId);
+        }
     }
 
     private String resolveActorDisplayName(Long actorId) {
@@ -1698,24 +2010,19 @@ public class DisputeService {
         };
     }
 
+    /** V625 统一 P0-P3（历史 URGENT/HIGH/NORMAL/LOW 归一，见 CustomerServicePolicy）。 */
     private static String normalizePriority(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return STATUS_NORMAL;
-        }
-        return switch (raw.trim().toUpperCase()) {
-            case "LOW", STATUS_NORMAL, "HIGH", "URGENT" -> raw.trim().toUpperCase();
-            default -> STATUS_NORMAL;
-        };
+        return CustomerServicePolicy.normalizePriority(raw);
     }
 
     private static String priorityForRecognition(RecognitionOutcome recognition) {
         if (recognition == null) {
-            return "HIGH";
+            return "P1";
         }
         if (recognition.items() == null || recognition.items().isEmpty()) {
-            return "HIGH";
+            return "P1";
         }
-        return recognition.overallConfidence() < 0.6f ? "HIGH" : STATUS_NORMAL;
+        return recognition.overallConfidence() < 0.6f ? "P1" : "P2";
     }
 
     static String reviewCodeFor(RecognitionOutcome recognition, String reason) {

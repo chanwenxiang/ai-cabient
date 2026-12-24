@@ -141,14 +141,15 @@ class SystemConfigAuditHistoryTest {
     }
 
     @Test
-    void auditExplicitlyFalse_nonFundKey_deleteWritesNothing() {
+    void auditExplicitlyFalse_deleteStillWritesHistory_c1() {
+        // C1：审计开关不可关闭配置变更留痕，显式 false 时删除同样留痕
         auditSwitchExplicitlyFalse();
         existing(KEY, "10");
 
         service.delete(KEY, 9L);
 
-        verify(historyRepository, never()).save(any(SystemConfigHistory.class));
-        verify(auditService, never()).appendLog(anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(historyRepository).save(any(SystemConfigHistory.class));
+        verify(auditService).appendLog(anyLong(), anyString(), anyString(), anyString(), anyString());
     }
 
     // ── 不变式 2：开启后 old/new 语义正确 ───────────────────────────────────
@@ -171,13 +172,15 @@ class SystemConfigAuditHistoryTest {
     @Test
     void auditEnabled_firstCreationOfKey_hasNullOldValue() {
         auditSwitch(true);
-        lenient().when(repository.findByIdForUpdate("brand.new.key")).thenReturn(Optional.empty());
+        // C1 白名单后首次创建只能是已注册键（未注册新键拒绝写入，见 FundKeyGuardTest）
+        lenient().when(repository.findByIdForUpdate(SystemConfigService.CONSUMER_ORDER_SEARCH_ENABLED))
+                .thenReturn(Optional.empty());
 
-        service.upsert("brand.new.key", "v1", "desc", 9L);
+        service.upsert(SystemConfigService.CONSUMER_ORDER_SEARCH_ENABLED, "true", "desc", 9L);
 
         SystemConfigHistory history = capturedHistory();
         assertNull(history.getOldValue(), "首次创建没有更早的值，必须为 null（该版本不可回滚）");
-        assertEquals("v1", history.getNewValue());
+        assertEquals("true", history.getNewValue());
     }
 
     @Test

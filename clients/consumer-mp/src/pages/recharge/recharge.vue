@@ -9,6 +9,23 @@
         <text v-if="frozenYuan !== '¥0.00'" class="bal-frozen">冻结 {{ frozenYuan }}</text>
       </view>
 
+      <!-- A3 回流意图：从开门链来，差额已预选，充值成功自动续开原柜不重扫 -->
+      <view v-if="rechargeIntent" class="intent-hint">
+        <text v-if="intentShortfallCents > 0 && configLoaded && !rechargeAvailable">
+          开门还差 {{ fmtMoney(intentShortfallCents) }}。{{ RECHARGE_UNAVAILABLE_HINT }}
+        </text>
+        <text v-else-if="intentShortfallCents > 0">
+          开门还差 {{ fmtMoney(intentShortfallCents) }}，已为你选好充值金额；充值成功后自动继续开门。
+        </text>
+        <text v-else>可用余额已达到开门门槛，可直接继续开门。</text>
+        <app-button
+          v-if="intentShortfallCents <= 0"
+          variant="ghost"
+          label="直接继续开门"
+          @click="continueOpenAfterRecharge"
+        />
+      </view>
+
       <view class="amount-grid">
         <view
           v-for="item in amounts"
@@ -120,7 +137,7 @@
         class="channel-hint"
       >
         <!-- #ifdef MP-ALIPAY -->
-        <text>暂未开通在线充值，请联系现场运营协助充值或开门。</text>
+        <text>{{ RECHARGE_UNAVAILABLE_HINT }}</text>
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
         <text>暂未开通在线充值，请联系现场运营或开通微信支付分后免密开门。</text>
@@ -194,16 +211,28 @@
         降为次要入口（提交按钮 danger → outline）；微信/支付宝支付按钮仍是本页唯一实心主动作。
       -->
       <!--
-        F-04：支付宝端余额只能来自运营调账，没有可原路退回的充值腿 ⇒ 申请必被服务端拒。
-        直接隐藏该区块，避免给用户一个注定失败的入口。
+        2026-12-24 支付宝审查：退余额入口与协议对齐，不再支付宝端无条件隐藏。
+        支付宝支付未开通时余额尚无可原路退回的充值腿 ⇒ 展示说明（开通后可用/走客服），
+        不给注定被服务端拒的表单；开通后（及微信端）展示申请表单。
       -->
-      <!-- #ifndef MP-ALIPAY -->
-      <view class="refund-entry">
+      <view v-if="configLoaded && refundMode === 'notice'" class="refund-entry">
         <text class="refund-title">申请退余额</text>
+        <text class="refund-hint">{{ BALANCE_REFUND_UNAVAILABLE_HINT }}</text>
+      </view>
+      <view v-else-if="!isMpAlipay || alipayPayLive" class="refund-entry">
+        <text class="refund-title">申请退余额</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="refund-hint"
+          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7
+          个工作日到账。</text
+        >
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="refund-hint"
           >仅可退回仍对应微信/支付宝充值的可用余额；审核通过后原路退回，一般 1–7
           个工作日到账。</text
         >
+        <!-- #endif -->
         <view class="refund-row">
           <input
             class="refund-input"
@@ -249,7 +278,6 @@
           >仅显示最近 {{ REFUND_LIST_CAP }} 条退余额申请</text
         >
       </view>
-      <!-- #endif -->
 
       <view v-if="devTools" class="note">体验充值不会产生真实扣款。</view>
     </view>
@@ -268,7 +296,13 @@ import {
   showSubscribeFeedbackWithGuide,
   type SubscribeRequestResult
 } from '@/utils/notify';
-import { onShow } from '@dcloudio/uni-app';
+import { onLoad, onShow } from '@dcloudio/uni-app';
+import {
+  defaultRechargeAmountCents,
+  parseRechargeIntent,
+  rechargeShortfallCents,
+  type RechargeIntent
+} from '@/utils/open-funnel';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
 import { resumePendingRechargeIfAny, runAlipayRecharge, runWeChatRecharge } from '@/utils/recharge';
 import { secureRandomToken } from '@/utils/secure-id';
@@ -280,10 +314,16 @@ import {
 } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { loadConsumerFlags } from '@/utils/feature-flags';
+import {
+  BALANCE_REFUND_UNAVAILABLE_HINT,
+  balanceRefundMode,
+  isRechargeAvailable,
+  RECHARGE_UNAVAILABLE_HINT
+} from '@/utils/recharge-availability';
 import type { RechargeOrderDto, BalanceRefundRequestDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { buildBalanceRefundBody } from '@/utils/money-ui-contracts';
-import { availableCents } from '@/utils/account';
+import { availableCents, parsePreauthCents } from '@/utils/account';
 import {
   resolveMockEnabled,
   resolveSandboxRecharge,
@@ -308,7 +348,18 @@ const amounts = [
 
 const balanceYuan = ref('0.00');
 const frozenYuan = ref('¥0.00');
-const selectedAmountCents = ref(2000);
+/** 现有默认金额规则：无回流意图时默认 ¥20；有意图时按差额向上取整到档位（见 applyIntentDefaultAmount） */
+const DEFAULT_RECHARGE_CENTS = 2000;
+const selectedAmountCents = ref(DEFAULT_RECHARGE_CENTS);
+/** A3 回流意图（开门链带入）：充值成功自动续开原柜 */
+const rechargeIntent = ref<RechargeIntent | null>(null);
+const intentShortfallCents = ref(0);
+let intentDefaultApplied = false;
+let amountTouchedByUser = false;
+
+onLoad((options) => {
+  rechargeIntent.value = parseRechargeIntent(options as Record<string, string | undefined>);
+});
 const customAmountYuan = ref('');
 const customAmountError = ref('');
 const loading = ref(false);
@@ -322,6 +373,25 @@ const alipayPayLive = ref(false);
 const paymentModeHint = ref('');
 const subscribeTmplId = ref('');
 const mockEnabled = ref(false);
+/** 公开配置是否已取到：未取到前不下「未开通」结论，避免入口闪隐。 */
+const configLoaded = ref(false);
+const rechargeAvailable = computed(() =>
+  isRechargeAvailable(
+    {
+      alipayPayLive: String(alipayPayLive.value),
+      wechatPayLive: String(wechatPayLive.value),
+      wechatRechargeEnabled: String(wechatRechargeEnabled.value)
+    },
+    isMpAlipay ? 'alipay' : 'wechat',
+    { devMockAvailable: devTools && (mockEnabled.value || alipayRechargeEnabled.value) }
+  )
+);
+const refundMode = computed(() =>
+  balanceRefundMode(
+    { alipayPayLive: String(alipayPayLive.value) },
+    isMpAlipay ? 'alipay' : 'wechat'
+  )
+);
 const refundYuan = ref('');
 const refundAmountCents = ref(0);
 const refundError = ref('');
@@ -383,6 +453,7 @@ onShow(async () => {
   const paid = await resumePendingRechargeIfAny();
   if (paid && seq === pageSeq) {
     await Promise.all([loadBalance(seq), loadRecords(seq)]);
+    continueOpenAfterRecharge();
   }
 });
 
@@ -489,6 +560,7 @@ function goBack() {
 }
 
 function selectAmount(value: number) {
+  amountTouchedByUser = true;
   customAmountYuan.value = '';
   customAmountError.value = '';
   selectedAmountCents.value = value;
@@ -500,6 +572,7 @@ function onCustomAmount(e: unknown) {
       (e as { target?: { value?: unknown } })?.target?.value ??
       ''
   ).trim();
+  amountTouchedByUser = true;
   customAmountYuan.value = raw;
   customAmountError.value = '';
   if (!raw) {
@@ -567,6 +640,49 @@ async function loadConfig(seq = pageSeq) {
   wechatPayLive.value = false;
   wechatRechargeEnabled.value = false;
   // #endif
+  configLoaded.value = true;
+}
+
+/**
+ * A3：按差额（门槛 − 可用余额）给默认金额，向上取整到可选档位；
+ * 超过最大档位走自定义金额（向上取整到元）。只在首次加载且用户未改金额时应用，
+ * 不覆盖用户选择。门槛未带入时查当前柜状态补齐（不臆造）。
+ */
+async function applyIntentDefaultAmount(available: number) {
+  const intent = rechargeIntent.value;
+  if (!intent || intentDefaultApplied || amountTouchedByUser) return;
+  let threshold = intent.thresholdCents;
+  if (threshold == null) {
+    try {
+      const status = await consumerApi.deviceStatus(intent.deviceId);
+      threshold = parsePreauthCents(status.preauthCents);
+      if (threshold != null) intent.thresholdCents = threshold;
+    } catch {
+      /* 查不到门槛：保持现有默认金额，充值成功仍自动续开 */
+    }
+  }
+  intentShortfallCents.value = rechargeShortfallCents(threshold, available);
+  const presetCents = amounts.map((a) => a.value);
+  const chosen = defaultRechargeAmountCents({
+    shortfallCents: intentShortfallCents.value,
+    presetCents,
+    fallbackCents: DEFAULT_RECHARGE_CENTS,
+    maxCents: rechargeMaxCents.value
+  });
+  selectedAmountCents.value = chosen.amountCents;
+  customAmountYuan.value = chosen.isPreset ? '' : String(chosen.amountCents / 100);
+  intentDefaultApplied = true;
+}
+
+/** A3：充值成功自动续开原柜（复用首页 reopen_device_id 自动续开机制，不重扫）。 */
+function continueOpenAfterRecharge() {
+  const intent = rechargeIntent.value;
+  if (!intent) return false;
+  rechargeIntent.value = null;
+  uni.setStorageSync('reopen_device_id', intent.deviceId);
+  if (intent.entryChannel) uni.setStorageSync('reopen_entry_channel', intent.entryChannel);
+  uni.switchTab({ url: '/pages/index/index' });
+  return true;
 }
 
 async function loadBalance(seq = pageSeq) {
@@ -576,6 +692,7 @@ async function loadBalance(seq = pageSeq) {
     // 2026-12-10 §22 轻微：口径与余额页 / 抽屉 / 我的页统一 —— 可用余额（不含冻结）
     balanceYuan.value = fmtMoney(availableCents(acc));
     frozenYuan.value = fmtMoney(Math.max(0, acc?.frozenCents || 0));
+    await applyIntentDefaultAmount(availableCents(acc));
   } catch {
     if (seq !== pageSeq) return;
     balanceYuan.value = '--';
@@ -718,6 +835,7 @@ async function onRecharge() {
     showSuccess('充值成功');
     await loadBalance();
     await loadRecords();
+    continueOpenAfterRecharge();
   } catch (e) {
     showLongError(e, '充值失败');
   } finally {
@@ -740,6 +858,7 @@ async function onWeChatRecharge() {
     else showSubscribeFeedbackWithGuide(subscribe, `${rechargeText}，提醒已开启`);
     await loadBalance();
     await loadRecords();
+    continueOpenAfterRecharge();
   } catch (e) {
     const reason = e instanceof Error ? e.message : '微信充值失败';
     if (subscribe) showLongError(`${subscribeFeedbackText(subscribe)}；${reason}`, '微信充值失败');
@@ -764,6 +883,7 @@ async function onAlipayRecharge() {
     showSuccess(mode === 'live' ? '支付宝充值成功' : '支付宝体验充值成功');
     await loadBalance();
     await loadRecords();
+    continueOpenAfterRecharge();
   } catch (e) {
     showLongError(e, '支付宝下单失败');
   } finally {

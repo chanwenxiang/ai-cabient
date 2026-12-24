@@ -8,7 +8,9 @@
  * 带理由登记（棘轮只降不升）。
  *
  * 判据：
- *   R1 `@Transactional` 方法体（含 1 跳 self./this. 调用展开）出现渠道客户端/资金调用 → 红
+ *   R1 `@Transactional` 方法体（含 1 跳同类调用展开：self./this. 前缀与裸调用，
+ *      裸调用仅展开同文件内确有定义的方法）出现渠道客户端/资金调用 → 红；
+ *      afterCommit 延迟回调（scheduleAfterCommit lambda / 匿名同步 afterCommit）不算事务内执行
  *   R2 基线里登记的方法必须仍真实存在且仍命中 R1（防止修完后忘记摘豁免，变永久免检）
  *   R3 扫描面自检：`@Transactional` 方法数 / 渠道调用数低于下限即报「扫描面塌了」
  *
@@ -100,8 +102,18 @@ export function clientFieldNames(src) {
 }
 
 const METHOD_RE =
-  /@Transactional\b[\s\S]{0,500}?\b(?:public|private|protected|static|\s)+[\w<>\[\],\s.?]+\s+(\w+)\s*\([^)]*\)\s*\{/g;
+  /@Transactional\b[\s\S]{0,500}?\b(?:public|private|protected|static|\s)+[\w<>\[\],\s.?]+\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
 const SELF_CALL_RE = /\b(?:self|this)\s*\.\s*(\w+)\s*\(/g;
+/** 裸调用候选：标识符后直接跟 `(`。是否真展开由 selfCallSites 按同文件定义过滤。 */
+const BARE_CALL_RE = /\b([A-Za-z_$][\w$]*)\s*\(/g;
+/** 裸调用里不是方法调用的关键字（控制流/构造/断言），永不展开。 */
+const NON_CALL_KEYWORDS = new Set([
+  'if', 'for', 'while', 'switch', 'catch', 'synchronized', 'return', 'throw',
+  'new', 'assert', 'else', 'do', 'try', 'instanceof', 'super', 'this'
+]);
+/** 展开深度上限：只展开 1 跳。被展开的方法体只查直调渠道，不再递归展开，
+ *  自递归/互递归因此不会死循环；2 跳链是已知盲区，不靠加深换误报面。 */
+const MAX_EXPANSION_HOPS = 1;
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -126,14 +138,47 @@ export function methodBody(src, openBraceIndex) {
   return src.slice(openBraceIndex + 1);
 }
 
-/** 收集某个类里所有方法的 body，供 1 跳 self 展开。 */
-function allMethodBodies(src) {
-  const map = new Map();
-  const re = /\b(?:public|private|protected)\s+[\w<>\[\],\s.?]+\s+(\w+)\s*\([^)]*\)\s*\{/g;
-  let m;
-  while ((m = re.exec(src))) {
-    map.set(m[1], methodBody(src, re.lastIndex - 1));
+/** 形参个数（顶层逗号计数，泛型/数组里的逗号不算）；可变参单独标记。 */
+export function paramArity(params) {
+  const text = (params || '').trim();
+  if (!text) return { arity: 0, variadic: false };
+  let depth = 0;
+  let count = 1;
+  for (const c of text) {
+    if (c === '<' || c === '(' || c === '[') depth++;
+    else if (c === '>' || c === ')' || c === ']') depth--;
+    else if (c === ',' && depth === 0) count++;
   }
+  return { arity: count, variadic: text.includes('...') };
+}
+
+/**
+ * 收集某个文件里所有方法的 body，供 1 跳同类展开。
+ * 返回 Map<方法名, [{ body, arity, variadic }]>：同名重载保留全部，
+ * 展开时按实参个数选重载，避免「调的是无渠道重载、却按有渠道重载判红」。
+ * 含包内（无修饰符）方法——裸调用最常见的就是 private/包内 helper，
+ * 只认 public/private/protected 会让包内 helper 成为新的盲区。
+ */
+export function allMethodBodies(src) {
+  const map = new Map();
+  const seenBrace = new Set();
+  const add = (name, params, openBraceIndex) => {
+    if (NON_CALL_KEYWORDS.has(name) || seenBrace.has(openBraceIndex)) return;
+    seenBrace.add(openBraceIndex);
+    const entry = { body: methodBody(src, openBraceIndex), ...paramArity(params) };
+    if (!map.has(name)) map.set(name, []);
+    map.get(name).push(entry);
+  };
+  // 带访问修饰符的方法（不限行首，兼容紧凑写法）。
+  const withModifier =
+    /\b(?:public|private|protected)\s+[\w<>\[\],\s.?]+\s+(\w+)\s*\(([^)]*)\)\s*(?:throws[^{;]+)?\{/g;
+  let m;
+  while ((m = withModifier.exec(src))) add(m[1], m[2], withModifier.lastIndex - 1);
+  // 包内方法：无访问修饰符，必须锚定行首且形参表干净，
+  // 否则 `return foo(x -> {`、`else if (x) {` 这类语句会被误认成方法声明。
+  const packagePrivate =
+    /^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]*\r?\n[ \t]*)?(?:(?:static|final|synchronized|abstract|native|strictfp|default)\s+)*(?:<[^>{}]+>\s+)?[\w$]+(?:\s*<[^>{}]*>)?(?:\s*\[\s*\])*\s+(\w+)\s*\(([^(){};=]*)\)\s*(?:throws[^{;]+)?\{/gm;
+  while ((m = packagePrivate.exec(src))) add(m[1], m[2], packagePrivate.lastIndex - 1);
   return map;
 }
 
@@ -159,8 +204,157 @@ export function channelCalls(body, clientFields = []) {
   return [...byName.values()];
 }
 
-export function selfCalls(body) {
-  return [...new Set([...body.matchAll(SELF_CALL_RE)].map((m) => m[1]))];
+/** 调用点实参个数：从 `(` 起做括号配对，顶层逗号计数；配对失败返回 null（不按个数过滤）。 */
+export function argArity(body, openParenIndex) {
+  let depth = 0;
+  let commas = 0;
+  let hasContent = false;
+  for (let i = openParenIndex; i < body.length; i++) {
+    const c = body[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      depth--;
+      if (depth === 0) return hasContent ? commas + 1 : 0;
+    } else if (depth === 1 && c === ',') commas++;
+    else if (depth >= 1 && !/\s/.test(c)) hasContent = true;
+  }
+  return null;
+}
+
+/** 与 openParenIndex 处 `(` 配对的 `)` 下标，找不到返回 -1。 */
+export function matchingParen(body, openParenIndex) {
+  let depth = 0;
+  for (let i = openParenIndex; i < body.length; i++) {
+    if (body[i] === '(') depth++;
+    else if (body[i] === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** 与 openBraceIndex 处 `{` 配对的 `}` 之后一位下标，找不到返回 body.length。 */
+function matchingBraceEnd(body, openBraceIndex) {
+  let depth = 0;
+  for (let i = openBraceIndex; i < body.length; i++) {
+    if (body[i] === '{') depth++;
+    else if (body[i] === '}') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return body.length;
+}
+
+/** afterCommit 延迟注册入口：传给它们的 lambda 在事务提交后才执行，不是事务内调用。 */
+const DEFERRAL_CALL_RE =
+  /\b(scheduleAfterCommit|registerAfterCommit|runAfterCommit|doAfterCommit|executeAfterCommit|afterTransactionCommit|registerSynchronization)\s*\(/g;
+
+/**
+ * 抹掉 afterCommit 延迟回调段（等长空格保行号），避免把正确收口形态误报成事务内调渠道：
+ *   ① `scheduleAfterCommit(() -> submitIfPossible(ins))` 的 lambda 体；
+ *   ② 匿名 TransactionSynchronization 的 `afterCommit()/afterCompletion()` 方法体。
+ * 防冒充：注册器若在同文件有定义，其体里必须真出现同步注册
+ * （registerSynchronization/TransactionSynchronization/afterCommit），
+ * 否则视为普通立即执行方法、不抹——改个名字不能绕过门禁。
+ * 只抹 lambda 段不抹整个实参表：`scheduleAfterCommit(client.fetch(), () -> …)`
+ * 里急切求值的 fetch 仍会被抓。先赋值给变量再注册的 lambda 不识别（保守判红）。
+ */
+export function stripDeferred(body, bodies = new Map()) {
+  const chars = body.split('');
+  const blank = (start, end) => {
+    for (let i = start; i < end && i < chars.length; i++) {
+      if (chars[i] !== '\n') chars[i] = ' ';
+    }
+  };
+  const declRe = /\bvoid\s+(?:afterCommit|afterCompletion)\s*\([^)]*\)\s*\{/g;
+  for (const m of body.matchAll(declRe)) {
+    blank(m.index, matchingBraceEnd(body, m.index + m[0].length - 1));
+  }
+  for (const m of body.matchAll(DEFERRAL_CALL_RE)) {
+    const name = m[1];
+    if (
+      name !== 'registerSynchronization' &&
+      bodies.has(name) &&
+      !bodies
+        .get(name)
+        .some((o) => /registerSynchronization|TransactionSynchronization|afterCommit/.test(o.body))
+    ) {
+      continue;
+    }
+    const openParen = m.index + m[0].length - 1;
+    const closeParen = matchingParen(body, openParen);
+    if (closeParen < 0) continue;
+    const args = body.slice(openParen + 1, closeParen);
+    let arrow = args.indexOf('->');
+    while (arrow >= 0) {
+      const start = openParen + 1 + arrow;
+      let i = start + 2;
+      while (i < closeParen && /\s/.test(body[i])) i++;
+      if (body[i] === '{') {
+        blank(start, matchingBraceEnd(body, i));
+      } else {
+        let depth = 0;
+        let j = i;
+        while (j < closeParen) {
+          const c = body[j];
+          if (c === '(' || c === '[' || c === '{') depth++;
+          else if (c === ')' || c === ']' || c === '}') {
+            if (depth === 0) break;
+            depth--;
+          } else if (c === ',' && depth === 0) break;
+          j++;
+        }
+        blank(start, j);
+      }
+      arrow = args.indexOf('->', arrow + 2);
+    }
+  }
+  return chars.join('');
+}
+
+/**
+ * 同类调用点：self./this. 前缀调用 + 裸调用。
+ * 裸调用的防误报靠三条：
+ *   ① 前面是 `.`/`::` 的是外部对象/类的方法（同名也不展开），`new X(` 是构造器；
+ *   ② 传了 knownMethods（同文件方法名集）时，裸调用只认其中确有定义的名字——
+ *      继承来的、静态导入的同名方法不在同文件定义，不展开、不误报；
+ *   ③ 记录实参个数，展开时只选参数个数匹配的重载。
+ * 返回 [{ name, arity, kind: 'self' | 'bare' }]，按 name+arity 去重。
+ */
+export function selfCallSites(body, knownMethods = null) {
+  const sites = [];
+  const seen = new Set();
+  const push = (name, arity, kind) => {
+    const key = `${name}/${arity}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    sites.push({ name, arity, kind });
+  };
+  for (const m of body.matchAll(SELF_CALL_RE)) {
+    push(m[1], argArity(body, m.index + m[0].length - 1), 'self');
+  }
+  for (const m of body.matchAll(BARE_CALL_RE)) {
+    const name = m[1];
+    if (NON_CALL_KEYWORDS.has(name)) continue;
+    if (knownMethods && !knownMethods.has(name)) continue;
+    // 紧邻前文判定：`obj.name(` / `Class::name(` / `new Name(` 都不是同类裸调用。
+    // 注意不能把「前面是单词+空白」一律排除：`return foo();`、`else foo();` 都是真裸调用。
+    const before = body.slice(Math.max(0, m.index - 32), m.index);
+    if (/\.\s*$/.test(before) || /::\s*$/.test(before) || /\bnew\s+$/.test(before)) continue;
+    const openParen = m.index + m[0].length - 1;
+    // 方法声明本身（匿名类/局部类里的方法头）不是调用点：配对 `)` 后紧跟
+    // （throws …）`{` 的只可能是声明，合法调用语句后面不会直接跟方法体大括号。
+    const closeParen = matchingParen(body, openParen);
+    if (closeParen >= 0 && /^\s*(?:throws[^{;]+)?\{/.test(body.slice(closeParen + 1))) continue;
+    push(name, argArity(body, openParen), 'bare');
+  }
+  return sites;
+}
+
+export function selfCalls(body, knownMethods = null) {
+  return [...new Set(selfCallSites(body, knownMethods).map((s) => s.name))];
 }
 
 /** 真实树扫描：返回 { offenders, txMethods, channelMethods, methodIndex }。 */
@@ -175,21 +369,36 @@ export function evaluate() {
     const src = maskComments(readFileSync(file, 'utf8'));
     const bodies = allMethodBodies(src);
     const clientFields = clientFieldNames(src);
-    for (const [name, body] of bodies) methodIndex.set(`${rel}#${name}`, body);
+    for (const [name, overloads] of bodies) {
+      methodIndex.set(`${rel}#${name}`, overloads.map((o) => o.body).join('\n'));
+    }
 
     METHOD_RE.lastIndex = 0;
     let m;
     while ((m = METHOD_RE.exec(src))) {
       txMethods++;
       const name = m[1];
-      const body = methodBody(src, METHOD_RE.lastIndex - 1);
+      const selfArity = paramArity(m[2]).arity;
+      const body = stripDeferred(methodBody(src, METHOD_RE.lastIndex - 1), bodies);
       let calls = channelCalls(body, clientFields);
       const hops = [];
-      for (const target of selfCalls(body)) {
-        const nested = bodies.get(target);
-        if (nested && channelCalls(nested, clientFields).length) {
-          calls = calls.concat(channelCalls(nested, clientFields).map((c) => `${target}→${c}`));
-          hops.push(target);
+      // 只展开 MAX_EXPANSION_HOPS(=1) 跳：被展开体只查直调渠道，不再往下展开，
+      // 递归调用因此天然终止；同签名自递归的渠道已在直调里计过，跳过免重复报 hop。
+      for (let hop = 0; hop < MAX_EXPANSION_HOPS; hop++) {
+        for (const site of selfCallSites(body, new Set(bodies.keys()))) {
+          if (site.name === name && site.arity === selfArity) continue;
+          const overloads = (bodies.get(site.name) || []).filter(
+            (o) =>
+              site.arity === null ||
+              o.arity === site.arity ||
+              (o.variadic && site.arity >= o.arity - 1)
+          );
+          for (const nested of overloads) {
+            const nestedCalls = channelCalls(stripDeferred(nested.body, bodies), clientFields);
+            if (!nestedCalls.length) continue;
+            calls = calls.concat(nestedCalls.map((c) => `${site.name}→${c}`));
+            if (!hops.includes(site.name)) hops.push(site.name);
+          }
         }
       }
       calls = [...new Set(calls)];
@@ -233,7 +442,7 @@ export function checkBaseline(offenders) {
     if (!(baseline.entries || []).some((e) => e.key === o.key)) {
       errors.push(
         `R1 ${o.key}:${o.line} 在 @Transactional 内调渠道 ${o.calls.join(', ')}` +
-          (o.hops.length ? `（1 跳 self: ${o.hops.join(', ')}）` : '')
+          (o.hops.length ? `（1 跳同类展开: ${o.hops.join(', ')}）` : '')
       );
     }
   }
@@ -254,7 +463,9 @@ export function scanSanity(txMethods, channelMethods) {
 
 /** 内联自检：不碰真实树，验解析函数与判据本身。 */
 export function selfTest() {
+  let assertions = 0;
   const assert = (cond, msg) => {
+    assertions++;
     if (!cond) throw new Error(`[check-tx-boundary-channel-call self-test] ${msg}`);
   };
   const masked = maskComments(
@@ -273,7 +484,67 @@ export function selfTest() {
   );
   assert(channelCalls('client.fetchX();', ['client'])[0].includes('fetchX'), '字段调用未识别');
   assert(selfCalls('self.run(); this.go();').join(',') === 'run,go', 'self 调用解析错误');
-  console.log('[check-tx-boundary-channel-call self-test] OK：9 项断言全过');
+  // 裸调用展开：同文件有定义才认；外部同名（obj.x）、构造器、关键字不认。
+  const known = new Set(['submitIfPossible', 'helper']);
+  assert(
+    selfCalls('submitIfPossible(ins);', known).join(',') === 'submitIfPossible',
+    '裸调用未识别（planForOrder→submitIfPossible 盲区）'
+  );
+  assert(
+    selfCalls('channel.submitIfPossible(ins); new Helper(); if (x) { helper(); }', known).join(',') ===
+      'helper',
+    '外部同名/构造器/关键字被误认成裸调用'
+  );
+  assert(
+    selfCalls('return submitIfPossible(ins);', known).join(',') === 'submitIfPossible',
+    'return 后的裸调用被误排除'
+  );
+  assert(
+    selfCalls('unknownHelper();', known).length === 0,
+    '同文件无定义的裸调用（继承/静态导入）不应展开'
+  );
+  assert(
+    selfCallSites('submitIfPossible(a, f(b, c));', known)[0].arity === 2,
+    '实参个数计数错误（嵌套逗号）'
+  );
+  // 包内方法与重载收集：无修饰符 helper 必须进 bodies，重载按个数分开。
+  const collected = allMethodBodies(
+    'class A {\n  void pkgHelper() { client.fetchX(); }\n' +
+      '  private void over(int a) {}\n  private void over(int a, int b) { client.fetchY(); }\n}\n'
+  );
+  assert(collected.has('pkgHelper'), '包内方法未收集');
+  assert(
+    collected.get('over').length === 2 &&
+      collected.get('over').some((o) => o.arity === 1) &&
+      collected.get('over').some((o) => o.arity === 2),
+    '同名重载未按参数个数保留'
+  );
+  // afterCommit 延迟回调不算事务内执行；同名冒充（体里无同步注册）不豁免。
+  const realRegistrar = new Map([
+    ['scheduleAfterCommit', [{ body: 'registerSynchronization(x);', arity: 1, variadic: false }]]
+  ]);
+  const fakeRegistrar = new Map([
+    ['scheduleAfterCommit', [{ body: 'action.run();', arity: 1, variadic: false }]]
+  ]);
+  assert(
+    !stripDeferred('scheduleAfterCommit(() -> submitIfPossible(ins));', realRegistrar).includes(
+      'submitIfPossible'
+    ),
+    'afterCommit lambda 未抹掉（正确收口形态会被误报）'
+  );
+  assert(
+    stripDeferred('scheduleAfterCommit(() -> submitIfPossible(ins));', fakeRegistrar).includes(
+      'submitIfPossible'
+    ),
+    '冒充 afterCommit 的立即执行方法被豁免'
+  );
+  assert(
+    stripDeferred('scheduleAfterCommit(client.fetchX(), () -> helper());', realRegistrar).includes(
+      'fetchX'
+    ),
+    '注册器实参里急切求值的渠道调用被误抹'
+  );
+  console.log(`[check-tx-boundary-channel-call self-test] OK：${assertions} 项断言全过`);
 }
 
 export function runCli() {

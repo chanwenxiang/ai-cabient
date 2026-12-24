@@ -243,10 +243,17 @@ services/trade-service/src/main/resources/static/admin/runtime-config.json
 .dumate/
 runs/
 
-# ������ʱ�ز�/������(�����)
+# 任务临时素材/审查产物（勿入库）
 .qoder-input-images/
 
 # DSH skills build output (synced from .cursor/skills + .dsh-src/skills via scripts/sync-dsh-skills.mjs)
 .dsh/
 # PIT mutation testing temporary POM copies
 **/pom-pit*.xml
+
+# 2026-12-24 瘦身补齐：env 备份与崩溃日志（.env.* 只匹配 .env. 开头，漏 *.env.bak）
+*.env.bak
+**/*.env.bak
+**/env-backup-*/
+hs_err_pid*.log
+/gitignore-backup-*.txt

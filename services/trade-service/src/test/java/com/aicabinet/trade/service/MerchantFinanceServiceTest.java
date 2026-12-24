@@ -299,4 +299,50 @@ class MerchantFinanceServiceTest {
         assertTrue(sql.contains("device_id IS NULL"),
                 "兜底计数必须带 device_id IS NULL，否则其它柜机逐台行会把 basis 误判成 MERCHANT：" + sql);
     }
+
+    /**
+     * C3 双减回归：销售额是剩余行口径（原 10000 退 3000 后行剩 7000），
+     * 利润 = 7000 − 成本 2000 − 流量费 100 − 商户券成本 500 = 4400；
+     * 退款 3000 只展示、不再减（旧公式会算成 1400）。
+     */
+    @Test
+    void getMonthlyBill_profitDoesNotDoubleSubtractRefund_andDeductsMerchantCouponCost_c3() {
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(9L, MerchantFeaturePacks.BIZ))
+                .thenReturn(Set.of("MCH-DEFAULT"));
+        when(merchantFeaturePackService.intersectDeviceFilterForPack(9L, null, MerchantFeaturePacks.BIZ))
+                .thenReturn(null);
+        // c0=day c1=qty c2=sales(剩余) c3=cogs c4=orders
+        when(orderLineRepository.merchantBillSalesByDay(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(new Object[]{"2026-04-10", 7, 7000L, 2000L, 1}));
+        // c0=day c1=instant c2=balance c3=orders
+        when(orderLineRepository.merchantBillRefundsByDay(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(new Object[]{"2026-04-10", 3000L, 0L, 1}));
+        // 商户承担券成本 500（平台承担部分已在 SQL 排除）
+        when(orderLineRepository.merchantBillCouponCostByDay(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(new Object[]{"2026-04-10", 500L}));
+        when(feeLedgerRepository.sumAmountByMerchantsAndTypeAndMonth(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(100L);
+
+        var bill = service.getMonthlyBill(9L, "2026-04", null);
+
+        assertEquals(3000L, bill.refundedCents(), "退款字段保留当期发生额展示");
+        assertEquals(500L, bill.merchantCouponCostCents());
+        assertEquals(4400L, bill.profitCents(), "利润不得双减退款，且须扣商户承担券成本");
+        assertEquals(4500L, bill.days().get(0).profitCents(), "日利润同口径（日粒度无流量费）");
+    }
+
+    @Test
+    void monthlyBillProfitCents_pureFunction_c3() {
+        assertEquals(4400L, MerchantFinanceService.monthlyBillProfitCents(7000, 2000, 100, 500));
+        assertEquals(4900L, MerchantFinanceService.monthlyBillProfitCents(7000, 2000, 100, 0),
+                "平台承担券不扣商户时券成本入参为 0");
+    }
 }

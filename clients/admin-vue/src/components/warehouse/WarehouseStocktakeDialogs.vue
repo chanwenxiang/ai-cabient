@@ -137,11 +137,19 @@
           >取消盘点</el-button
         >
       </template>
+      <el-select
+        v-if="stocktakeDetail.status === 'COMPLETED' && hasLossLines"
+        v-model="responsibleParty"
+        placeholder="盘亏责任方（必填）"
+        style="width: 200px"
+      >
+        <el-option v-for="p in RESPONSIBLE_PARTIES" :key="p.value" :label="p.label" :value="p.value" />
+      </el-select>
       <el-button
         v-if="stocktakeDetail.status === 'COMPLETED' && (stocktakeDetail.diffLineCount ?? 0) > 0"
         type="warning"
         :loading="saving"
-        @click="emit('adjustStocktake')"
+        @click="onAdjust"
         >复盘调整</el-button
       >
     </template>
@@ -149,9 +157,19 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import type { WarehouseStocktakeRow } from '@/composables/warehouse/useWarehouseStocktakes';
 
-defineProps<{
+const RESPONSIBLE_PARTIES = [
+  { value: 'MERCHANT', label: '商户' },
+  { value: 'SUPPLIER', label: '供应商' },
+  { value: 'LOGISTICS', label: '物流' },
+  { value: 'NONE', label: '无责任方（自然损耗）' },
+  { value: 'UNDETERMINED', label: '待认定' }
+];
+const responsibleParty = ref('');
+const props = defineProps<{
   stocktakeDialog: boolean;
   stocktakeDetailDialog: boolean;
   saving: boolean;
@@ -172,8 +190,20 @@ const emit = defineEmits<{
   saveStocktakeLines: [];
   completeStocktake: [];
   cancelStocktake: [];
-  adjustStocktake: [];
+  adjustStocktake: [responsibleParty?: string];
 }>();
+const hasLossLines = computed(() =>
+  ((props.stocktakeDetail.lines || []) as Array<{ diffQty?: number }>).some(
+    (l) => Number(l.diffQty ?? 0) < 0
+  )
+);
+function onAdjust() {
+  if (hasLossLines.value && !responsibleParty.value) {
+    ElMessage.warning('存在盘亏行，必须选择责任方（可填待认定）');
+    return;
+  }
+  emit('adjustStocktake', responsibleParty.value || undefined);
+}
 </script>
 
 <style scoped>

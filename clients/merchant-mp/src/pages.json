@@ -189,6 +189,32 @@
       ]
     },
     {
+      "root": "pages/cabinet-compare",
+      "pages": [
+        {
+          "path": "cabinet-compare",
+          "style": {
+            "navigationBarTitleText": "柜间对比",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/guide",
+      "pages": [
+        {
+          "path": "guide",
+          "style": {
+            "navigationBarTitleText": "新手引导",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/tax",
       "pages": [
         {

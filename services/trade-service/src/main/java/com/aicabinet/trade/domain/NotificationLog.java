@@ -18,6 +18,9 @@ public class NotificationLog {
 
     private String templateCode;
 
+    /** V607：模板类别快照（ORDER/COUPON/RECALL…），营销频控按此计数；历史行为 NULL。 */
+    private String category;
+
     private String channel;
 
     private String audience;

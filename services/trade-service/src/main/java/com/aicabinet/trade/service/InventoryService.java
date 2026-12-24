@@ -37,6 +37,9 @@ public class InventoryService {
     private final InventoryService self;
     /** 回库被原扣减上限钳制时写异常留痕（@Lazy 防与异常中心/结算链路循环依赖）。 */
     private final OpsExceptionService opsExceptionService;
+    /** V613 扣减不足 409 漂移信号（setter 注入，避免改构造签名波及存量单测）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DriftSignalRecorderService driftSignalRecorder;
 
     public InventoryService(DeviceSkuInventoryMapper inventoryRepository,
                             InventoryLotService inventoryLotService,
@@ -122,18 +125,46 @@ public class InventoryService {
             if (item.quantity() <= 0) {
                 continue;
             }
+            // V599 自动停售守卫：无批次账本效期品宽限期满已停售（柜+SKU 粒度），
+            // 扣减入口拒绝，口径同「无可售库存」fail-closed；批次账本补建后标记清除自动恢复。
+            // 必须在 FEFO 物化 LEGACY-OPENING 之前判，否则停售品会被并批后照常售出。
+            inventoryRepository.findById(new DeviceSkuInventoryId(deviceId, item.skuId()))
+                    .filter(inv -> inv.getExpirySaleBlockedAt() != null)
+                    .ifPresent(inv -> {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "expiry untracked sku sale blocked for sku=" + item.skuId()
+                                        + " device=" + deviceId);
+                    });
             // F4：批次口径按「柜 + SKU」判，不再用「该柜有任意批次」一刀切。
             // ① 本 SKU 有批次行（含已售罄/过期，FEFO 会 fail-closed）⇒ 走 FEFO；
             // ② 本 SKU 无批次但汇总有裸库存 ⇒ 走 FEFO，doDeductFefo 持锁补建 LEGACY-OPENING；
             // ③ 两者都没有 ⇒ 汇总原子扣减（0 行即 409），语义不变。
             boolean useLot = inventoryLotService.hasLotForSku(deviceId, item.skuId())
                     || inventoryLotService.rawAggregateQuantity(deviceId, item.skuId()) > 0;
-            if (useLot) {
-                InventoryLotService.FefoDeductResult result = inventoryLotService.deductFefo(
-                        deviceId, item.skuId(), item.quantity(), ORDER, refId);
-                batchBySku.put(item.skuId(), result.primaryBatch());
-            } else {
-                applyDelta(deviceId, item.skuId(), -item.quantity());
+            try {
+                if (useLot) {
+                    InventoryLotService.FefoDeductResult result = inventoryLotService.deductFefo(
+                            deviceId, item.skuId(), item.quantity(), ORDER, refId);
+                    batchBySku.put(item.skuId(), result.primaryBatch());
+                } else {
+                    applyDelta(deviceId, item.skuId(), -item.quantity());
+                }
+            } catch (ResponseStatusException e) {
+                // V613：识别扣减库存不足 409 此前随结算事务回滚无任何落库计数，
+                // 独立事务落漂移信号供柜/SKU 日级聚合告警；信号失败不掩盖原始 409。
+                if (driftSignalRecorder != null && HttpStatus.CONFLICT.equals(e.getStatusCode())
+                        && e.getReason() != null
+                        && (e.getReason().contains("库存不足")
+                            || e.getReason().contains("insufficient"))) {
+                    try {
+                        driftSignalRecorder.recordDeductInsufficient(deviceId, item.skuId(),
+                                item.quantity(), refId, e.getReason());
+                    } catch (RuntimeException signalFailure) {
+                        log.warn("drift signal record failed device={} sku={}: {}",
+                                deviceId, item.skuId(), signalFailure.toString());
+                    }
+                }
+                throw e;
             }
         }
         // 批 3b 第十五刀②：货道实盘回写链退场——对 BOUND 柜 slotQty 恒空（无货道行），

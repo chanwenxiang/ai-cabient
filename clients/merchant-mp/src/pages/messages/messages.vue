@@ -1,6 +1,7 @@
 <template>
   <view class="page-root">
     <app-nav-bar title="消息中心" home-url="/pages/home/home" />
+    <OfflineBar />
     <app-underline-tabs
       layout="scroll"
       :items="filterTabs"
@@ -79,7 +80,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import OfflineBar from '@/components/OfflineBar.vue';
+import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
+import { setMessagesTabBadge } from '@/utils/todo-badge';
 import { showError, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { merchantApi, hasPerm } from '@/utils/merchant-api';
@@ -115,7 +119,15 @@ const filters = [
   { key: 'OTHER', label: '其他' }
 ] as const;
 type MsgFilter = (typeof filters)[number]['key'];
-const filter = ref<MsgFilter>('all');
+// 筛选记忆（2026-12-24 推广 filter-memory）：深链参数（applyEntryQuery）优先级高于记忆
+const MESSAGES_FILTER_KEY = 'merchant_messages_filter';
+const savedMsgFilter = readFilterMemory<{ filter: string }>(MESSAGES_FILTER_KEY).filter;
+const filter = ref<MsgFilter>(
+  filters.some((f) => f.key === savedMsgFilter) ? (savedMsgFilter as MsgFilter) : 'all'
+);
+watch(filter, () => {
+  writeFilterMemory(MESSAGES_FILTER_KEY, { filter: filter.value });
+});
 
 function matchBizFilter(m: OpenApiNotificationDto, key: MsgFilter) {
   const t = String(m.bizType || '').toUpperCase();
@@ -199,6 +211,8 @@ const dayGroupsView = computed<DayGroupView[]>(() =>
 );
 
 const unreadCount = computed(() => list.value.filter((m) => !m.read).length);
+// 未读同步到「我的」Tab 角标（消息入口所在 Tab），读完自动清角标
+watch(unreadCount, (n) => setMessagesTabBadge(n));
 
 // 2026-10-23 审计 L5：接口只有 limit 无游标分页，满页=可能有更早消息被截，
 // 显式提示防「列表没有=没收到」误判（与销售报表 Top 截断提示同口径）。

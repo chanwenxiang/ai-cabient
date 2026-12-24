@@ -83,6 +83,14 @@ public class PayScoreOrderNotifyService {
         this.platformCouponCostLedgerService = platformCouponCostLedgerService;
     }
 
+    /** 服务商分账（setter 可选注入，构造夹具零改动；开关默认关）。 */
+    private ProviderProfitSharingService providerProfitSharingService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProviderProfitSharingService(ProviderProfitSharingService providerProfitSharingService) {
+        this.providerProfitSharingService = providerProfitSharingService;
+    }
+
     /** 是否订单事件（区别于授权事件）：带 out_order_no。 */
     public static boolean isOrderEvent(JsonNode event) {
         return event != null && !event.path("out_order_no").asText("").isBlank();
@@ -157,6 +165,16 @@ public class PayScoreOrderNotifyService {
     private boolean transitionOrderState(PayScoreOrder po, CabinetOrder order, String nextState) {
         for (int attempt = 0; attempt < 3; attempt++) {
             String fromState = po.getOrderState();
+            // EXPIRED/REVOKED 欠款计数 per-order 去重：同态重复回调时下方 CAS
+            // （eq 现值 set 同值）在 PG 仍 moved>0，旧实现每重推一次就再记一次欠款/
+            // 升级催缴阶梯；EXPIRED 后再来 REVOKED（或反之）同理。终态欠款事件
+            // 首达已在同事务记账，后续一律幂等退出不重记（USER_PAYING 提醒不在此列）。
+            if (("EXPIRED".equals(nextState) || "REVOKED".equals(nextState))
+                    && ("EXPIRED".equals(fromState) || "REVOKED".equals(fromState))) {
+                log.info("wechat payscore order {} duplicate terminal dunning state={} (already {}), no recount",
+                        po.getOutOrderNo(), nextState, fromState);
+                return false;
+            }
             if (DUNNING_STATES.contains(nextState)) {
                 String paidEvidence = "DONE".equals(fromState) ? "payscoreState=DONE"
                         : (order != null && "PAID".equals(order.getStatus()) ? "orderStatus=PAID" : null);
@@ -270,6 +288,10 @@ int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId()
         // splitId 为幂等键，重复回调无害）。刻意**不**包 try：资金动作失败要让本回调事务
         // 整体回滚、订单退回未实收、微信按策略重试——吞掉就留下「钱到了、商户没入账」。
         revenueSplitService.recordSplit(order);
+        // 服务商模式（开关默认关）：实收确认点生成分账指令，关时 no-op。
+        if (providerProfitSharingService != null) {
+            providerProfitSharingService.planForOrder(order);
+        }
         // N-002：实收确认点落平台券成本台账（结算时 PENDING 已跳过，此刻 PAID 才记）。
         // CONCURRENCY: 支付分状态迁移已做条件 CAS；台账按 order_id 唯一 ON CONFLICT DO NOTHING，
         // 重复/并发投递不会双记，也不覆盖已同步的退款成本。

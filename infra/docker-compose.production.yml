@@ -122,6 +122,9 @@ services:
       # MA-440（2026-12-05）：TCP 豁免已撤——变量不再透传，启动校验器也不再读它。
       # 生产要求每部署唯一 clientId（validator 硬校验，缺省 device-service 会被拒）
       MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:?set MQTT_CLIENT_ID (unique per deployment) in .env.production}
+      # V595 一机一密：单机结算凭据映射 deviceId:secret 逗号分隔（ops 签发后注入
+      # .env.production；空=door-event 全走 fleet 回退并 WARN，逐机迁移后填满）
+      DEVICE_SETTLEMENT_SECRETS: ${DEVICE_SETTLEMENT_SECRETS:-}
 
   # AU-075：jiangyi-gateway 生产段（此前 prod 叠加层完全无此服务——恒跑 dev profile、
   # CIDR 不显式注入、JIANGYI_* 无声明位）。gateway 的 ProductionStartupValidator 在
@@ -163,6 +166,9 @@ services:
       # 留空 ⇒ 两个 domainConfig 端点一起 404（不钉）。填时须固定公网域名（勿用穿透域名）。
       # 空=不钉域名（domainConfig 404，见上）；确认钉域名后再在 .env.production 显式填。
       JIANGYI_PUBLIC_BASE_URL: ${JIANGYI_PUBLIC_BASE_URL:-}
+      # V595 一机一密：单机结算凭据映射 deviceId:secret 逗号分隔（ops 签发后注入
+      # .env.production；空=edge-results/door-event 全走 fleet 回退并 WARN，逐机迁移）
+      DEVICE_SETTLEMENT_SECRETS: ${DEVICE_SETTLEMENT_SECRETS:-}
     logging:
       driver: json-file
       options:

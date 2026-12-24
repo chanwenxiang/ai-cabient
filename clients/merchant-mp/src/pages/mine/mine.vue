@@ -1,6 +1,7 @@
 <template>
   <view class="page">
     <app-nav-bar title="我的" hide-back home-url="/pages/home/home" />
+    <OfflineBar />
     <view
       class="profile-cell"
       :hover-class="canEditProfile ? 'wx-cell-hover' : ''"
@@ -192,6 +193,18 @@
       </view>
     </view>
 
+    <view class="section-label">新手与帮助</view>
+    <view class="menu-list">
+      <view role="button" class="menu-cell" aria-label="新手引导" @click="goGuide">
+        <image class="menu-icon" :src="menuIcon('notice')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">新手引导 / 常见问题</text>
+          <text class="menu-desc">首次任务清单、完成进度与经营教程入口</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
+    </view>
+
     <view v-if="bizNav.length" class="section-label">经营工具</view>
     <view v-if="bizNav.length" class="menu-list">
       <view
@@ -270,6 +283,9 @@
 import { onShow } from '@dcloudio/uni-app';
 import { computed, ref } from 'vue';
 import AppSheet from '@/components/AppSheet.vue';
+import OfflineBar from '@/components/OfflineBar.vue';
+import { merchantRoleLabelFromPerms } from '@/utils/team-display';
+import { isMerchantMeFromServer } from '@/composables/useMerchantMe'; 
 import {
   hasPerm,
   merchantApi,
@@ -349,7 +365,14 @@ function onProfileMerchantPick(e: { detail?: { value?: number } }) {
 }
 const avatarText = computed(() => (meName.value || '商').slice(0, 1));
 const profileSub = computed(() => {
-  const bits = [merchantNames.value, phone.value].filter((s) => String(s || '').trim());
+  // 角色名（2026-12-24 体验审查）：me 无角色字段，按权限面推导；去权缓存时不瞎标
+  const role = merchantRoleLabelFromPerms(
+    (perm) => hasPerm(me.value, perm),
+    isMerchantMeFromServer()
+  );
+  const bits = [role ? `角色：${role}` : '', merchantNames.value, phone.value].filter((s) =>
+    String(s || '').trim()
+  );
   return bits.join(' · ');
 });
 
@@ -415,6 +438,10 @@ function eventInput(e: unknown) {
 
 function goAnnouncements() {
   uni.navigateTo({ url: '/pages/announcements/announcements' });
+}
+
+function goGuide() {
+  uni.navigateTo({ url: '/pages/guide/guide' });
 }
 
 // ===== CB-050 扩展：切换组织 =====

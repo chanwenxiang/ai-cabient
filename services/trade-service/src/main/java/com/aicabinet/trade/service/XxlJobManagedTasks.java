@@ -92,7 +92,21 @@ public final class XxlJobManagedTasks {
             "growth-log-archive",
             "sla-snapshot",
             "kpi-snapshot",
-            "risk-auto-disposition"
+            "risk-auto-disposition",
+            // 2026-12-24 落码自审 A3：13 个新调度器接线（device-event-outbox-retry 为
+            // 15 秒 outbox，同 notification-outbox-retry 先例留 Spring 常驻，不在此列）
+            "merchant-incident-alert-retry",
+            "video-retention-purge",
+            "promotion-daily-discount-circuit",
+            "ops-exception-sla",
+            "transfer-in-transit-overdue",
+            "recognition-drift-monitor",
+            "supplier-credential-alert",
+            "payscore-order-reconcile",
+            "cabinet-monthly-pnl-negative-streak",
+            "approval-timeout-scan",
+            "empty-order-rate-monitor",
+            "client-error-report-cleanup"
     );
 
     private XxlJobManagedTasks() {

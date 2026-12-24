@@ -27,6 +27,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -168,8 +169,14 @@ class DeviceAuthIT {
     @Test
     void tokenIssueBurstTriggersAlertAndRejectsThirdIssue() throws Exception {
         // 令牌限频：10 分钟窗口第 3 次签发告警并 429，前两次正常发放。
-        when(tradeInternalClient.deviceBySn("sn-burst")).thenReturn(Optional.of(boundDevice()));
-        when(redis.execute(any(RedisScript.class), any(), any())).thenReturn(1L, 2L, 3L);
+        // 设备行 SN 必须与请求一致（绑定一致性校验），不能复用 boundDevice() 的 SN。
+        when(tradeInternalClient.deviceBySn("sn-burst")).thenReturn(Optional.of(
+                new JiangyiDeviceView("D1", "sn-burst", "identifier-burst", "model76", null,
+                        "BOUND", 1L, Instant.now(), null, true)));
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any()))
+                .thenReturn(List.of(1L, 1L, 0L, 1L, -1L),
+                        List.of(1L, 1L, 0L, 2L, -1L),
+                        List.of(0L, 1L, 0L, 3L, -1L));
 
         for (int i = 0; i < 2; i++) {
             mockMvc.perform(post("/jiangyi/api/token/openDoorDeviceStatus")

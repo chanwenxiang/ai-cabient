@@ -1,4 +1,5 @@
 import { getRuntimeApi } from './runtime-api';
+import type { ClientErrorKind } from './error-report';
 
 /**
  * 小程序全局兜底（consumer-mp / merchant-mp 共用）：
@@ -30,12 +31,32 @@ function reLaunchHome(homePath: string): void {
   }
 }
 
-export function installAppGuards(hooks: AppGuardHooks, opts: { homePath: string }): void {
+export function installAppGuards(
+  hooks: AppGuardHooks,
+  opts: {
+    homePath: string;
+    /**
+     * 可选异常上报（error-report.ts 的 reporter.capture 适配）：
+     * 在既有 console 兜底之外入本地队列/批量上报；回调自身异常被吞，绝不影响兜底。
+     * 未传 = 行为与此前一致（仅 console）。
+     */
+    report?: (err: unknown, kind: ClientErrorKind) => void;
+  }
+): void {
+  const safeReport = (err: unknown, kind: ClientErrorKind) => {
+    try {
+      opts.report?.(err, kind);
+    } catch {
+      /* 上报失败不阻塞业务 */
+    }
+  };
   hooks.onError((err) => {
     console.error('[app] 全局 JS 错误：', err);
+    safeReport(err, 'uni-onError');
   });
   hooks.onUnhandledRejection((res) => {
     console.error('[app] 未处理的 Promise 拒绝：', res.reason);
+    safeReport(res.reason, 'unhandledrejection');
   });
   hooks.onPageNotFound((res) => {
     console.warn('[app] 页面不存在，回首页：', res.path, res.query);

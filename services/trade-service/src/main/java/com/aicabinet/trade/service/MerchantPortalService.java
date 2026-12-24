@@ -608,6 +608,12 @@ public class MerchantPortalService {
         return teamAdminService.createTeamUser(userId, request);
     }
 
+    /** V605 owner 转让（管理员转给同商户在职成员，转让者降为店员，双方会话作废）。 */
+    @Transactional
+    public MerchantUserDto transferOwnership(Long operatorId, Long targetUserId) {
+        return teamAdminService.transferOwnership(operatorId, targetUserId);
+    }
+
     private MerchantDto toMerchantDto(Merchant m, long deviceCount) {
         return new MerchantDto(
                 m.getMerchantId(), m.getMerchantName(), m.getContactPhone(),

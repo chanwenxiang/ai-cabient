@@ -310,11 +310,17 @@
   margin-left: var(--gap-xs);
 }
 .menu-badge {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-caption);
   color: var(--danger);
   background: #f9eded;
   padding: 4rpx 12rpx;
   border-radius: var(--radius-pill);
+}
+/* 未读徽章统一红底白字（2026-12-24 体验审查） */
+.menu-badge.unread-badge {
+  color: var(--white);
+  background: var(--danger);
+  font-weight: 600;
 }
 .danger {
   color: var(--color-danger);
@@ -355,4 +361,94 @@
   flex-shrink: 0;
   transform: scale(0.8);
   transform-origin: right center;
+}
+
+/* V604 手机号换绑弹窗 */
+.rebind-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  z-index: 99;
+}
+.rebind-panel {
+  width: 100%;
+  background: var(--card-bg);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  padding: var(--gap-lg);
+  box-sizing: border-box;
+}
+.rebind-title {
+  display: block;
+  font-size: var(--font-size-lg);
+  color: var(--text-primary);
+  margin-bottom: var(--gap-xs);
+}
+.rebind-sub {
+  display: block;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+  line-height: 1.5;
+  margin-bottom: var(--gap-sm);
+}
+.rebind-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.rebind-input {
+  flex: 1;
+  min-height: 88rpx;
+  background: var(--page-bg);
+  border-radius: var(--radius-control);
+  padding: 0 20rpx;
+  box-sizing: border-box;
+  font-size: var(--font-size-md);
+  margin-bottom: var(--gap-sm);
+}
+.rebind-send {
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+  margin-bottom: var(--gap-sm);
+}
+/* A5 mp-weixin 本机号码一键绑定（原生 button，须显式压掉默认边框/字号） */
+.bind-wx-btn {
+  min-height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+  color: var(--white);
+  font-size: var(--font-size-md);
+  margin-bottom: var(--gap-sm);
+}
+.bind-wx-btn::after {
+  border: none;
+}
+.rebind-actions {
+  display: flex;
+  gap: var(--gap-sm);
+}
+.rebind-cancel,
+.rebind-submit {
+  flex: 1;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-md);
+}
+.rebind-cancel {
+  background: var(--color-border-subtle);
+  color: var(--text-primary);
+}
+.rebind-submit {
+  background: var(--color-danger);
+  color: var(--white);
 }

@@ -99,7 +99,9 @@ public class OpsProcurementController {
                 operatorId(request), purchaseOrderId));
     }
 
-    @RequiresPermissions("ops:procurement:list")
+    // 批次B 盲批闭合：审批收件箱内联审批前要拉明细，审批人可能只有 edit/approval:list 无 list
+    @RequiresPermissions(value = {"ops:procurement:list", "ops:procurement:edit", "ops:approval:list"},
+            logical = RequiresPermissions.Logical.OR)
     @GetMapping("/purchase-orders/{purchaseOrderId}")
     public ApiResponse<PurchaseOrderDto> purchaseOrder(
             HttpServletRequest request,

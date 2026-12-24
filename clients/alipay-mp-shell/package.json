@@ -1,0 +1,9 @@
+{
+  "name": "@aicabinet/alipay-mp-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Alipay mini-program shell (static review carrier, no build step)",
+  "engines": {
+    "node": ">=24.18.0"
+  }
+}

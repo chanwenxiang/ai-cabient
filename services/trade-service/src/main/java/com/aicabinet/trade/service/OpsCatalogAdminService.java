@@ -35,6 +35,30 @@ public class OpsCatalogAdminService {
     private final AdminAuditService auditService;
     private final FileAttachmentService fileAttachmentService;
     private final SkuSceneLimitService skuSceneLimitService;
+    /** 召回回收任务用（setter 可选注入，手工构造零改动）。 */
+    private com.aicabinet.trade.mapper.DeviceSkuInventoryMapper deviceInventoryMapper;
+    private com.aicabinet.trade.mapper.ReplenishmentTaskMapper replenishmentTaskMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRecallMappers(com.aicabinet.trade.mapper.DeviceSkuInventoryMapper deviceInventoryMapper,
+                          com.aicabinet.trade.mapper.ReplenishmentTaskMapper replenishmentTaskMapper) {
+        this.deviceInventoryMapper = deviceInventoryMapper;
+        this.replenishmentTaskMapper = replenishmentTaskMapper;
+    }
+
+    /** V612 召回通知已购消费者用（setter 可选注入，手工构造零改动）。 */
+    private com.aicabinet.trade.mapper.CabinetOrderLineMapper orderLineMapper;
+    private com.aicabinet.trade.mapper.CabinetOrderMapper orderMapper;
+    private NotificationService notificationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRecallNotifyDeps(com.aicabinet.trade.mapper.CabinetOrderLineMapper orderLineMapper,
+                             com.aicabinet.trade.mapper.CabinetOrderMapper orderMapper,
+                             NotificationService notificationService) {
+        this.orderLineMapper = orderLineMapper;
+        this.orderMapper = orderMapper;
+        this.notificationService = notificationService;
+    }
 
     public OpsCatalogAdminService(PermissionService permissionService,
                                   SkuCatalogMapper skuCatalogRepository,
@@ -133,6 +157,119 @@ public class OpsCatalogAdminService {
         auditService.appendLog(operatorId, "SKU_CREATE", "SKU", sku.getSkuId(),
                 "code=" + sku.getSkuCode() + " " + sku.getSkuName() + " price=" + sku.getPriceCents());
         return sku.toDto(request.sceneLimits());
+    }
+
+    /**
+     * 商品召回（2026-12-24 拍板）：立即停售（status=INACTIVE，读面按 ACTIVE 过滤）
+     * + 对每台仍有账面库存的柜生成 HIGH 回收任务（复用补货任务表，notes 标 RECALL，
+     * dueAt=now+24h）。普通下架默认停补卖完为止，不走此路。
+     *
+     * @return 生成回收任务数
+     */
+    @Transactional
+    public int recallSku(Long operatorId, String skuId, String reason) {
+        permissionService.requirePermission(operatorId, "ops:sku:edit");
+        SkuCatalog sku = skuCatalogRepository.findById(skuId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, ApiMessages.SKU_NOT_FOUND));
+        sku.setStatus("INACTIVE");
+        sku.setOffShelfMode("RECALL");
+        sku.setRecalledAt(Instant.now());
+        touchSkuUpdater(sku, operatorId);
+        skuCatalogRepository.save(sku);
+        int created = 0;
+        if (deviceInventoryMapper != null && replenishmentTaskMapper != null) {
+            var rows = deviceInventoryMapper.selectList(
+                    Wrappers.<com.aicabinet.trade.domain.DeviceSkuInventory>lambdaQuery()
+                            .eq(com.aicabinet.trade.domain.DeviceSkuInventory::getSkuId, skuId)
+                            .gt(com.aicabinet.trade.domain.DeviceSkuInventory::getQuantity, 0));
+            if (rows != null) {
+                for (var row : rows) {
+                    var task = new com.aicabinet.trade.domain.ReplenishmentTask();
+                    task.setDeviceId(row.getDeviceId());
+                    task.setStatus("PENDING");
+                    task.setPriority("HIGH");
+                    task.setDueAt(Instant.now().plus(24, java.time.temporal.ChronoUnit.HOURS));
+                    task.setNotes("RECALL 商品召回回收 sku=" + skuId + " qty=" + row.getQuantity()
+                            + (reason == null || reason.isBlank() ? "" : " 原因：" + reason.trim()));
+                    task.setCreatedAt(Instant.now());
+                    replenishmentTaskMapper.insert(task);
+                    created++;
+                }
+            }
+        }
+        int notified = notifyRecallPurchasers(sku, reason);
+        auditService.appendLog(operatorId, "SKU_RECALL", "SKU", skuId,
+                "recallTasks=" + created + " recallNotified=" + notified
+                        + (reason == null ? "" : " reason=" + reason));
+        return created;
+    }
+
+    /**
+     * V612 召回通知已购消费者：按 SKU 反查订单行（含批次号汇总进正文），
+     * 按订单去重发站内信直发（模板缺失也不丢，category=SAFETY 不走营销闸）。
+     * 幂等键 sku-recall:{skuId}:{orderId}，重复召回同一订单不重复推送；
+     * 新订单（再次上架后购买）订单号不同，仍会收到。单条失败不回滚召回本身。
+     *
+     * @return 本次尝试通知的订单数
+     */
+    int notifyRecallPurchasers(SkuCatalog sku, String reason) {
+        if (orderLineMapper == null || orderMapper == null || notificationService == null) {
+            return 0;
+        }
+        var lines = orderLineMapper.selectList(
+                Wrappers.<com.aicabinet.trade.domain.CabinetOrderLine>lambdaQuery()
+                        .eq(com.aicabinet.trade.domain.CabinetOrderLine::getSkuId, sku.getSkuId())
+                        .orderByDesc(com.aicabinet.trade.domain.CabinetOrderLine::getId)
+                        .last("LIMIT 5000"));
+        if (lines == null || lines.isEmpty()) {
+            return 0;
+        }
+        var batchesByOrder = new java.util.LinkedHashMap<String, java.util.LinkedHashSet<String>>();
+        for (var line : lines) {
+            if (line.getOrderId() == null || line.getOrderId().isBlank()) {
+                continue;
+            }
+            var batches = batchesByOrder.computeIfAbsent(line.getOrderId(),
+                    k -> new java.util.LinkedHashSet<>());
+            if (line.getBatchNo() != null && !line.getBatchNo().isBlank()) {
+                batches.add(line.getBatchNo().trim());
+            }
+        }
+        int notified = 0;
+        for (var entry : batchesByOrder.entrySet()) {
+            String orderId = entry.getKey();
+            try {
+                var order = orderMapper.findById(orderId).orElse(null);
+                if (order == null || order.getUserId() == null
+                        || "CANCELLED".equalsIgnoreCase(order.getStatus())) {
+                    continue;
+                }
+                String batchText = entry.getValue().isEmpty()
+                        ? "" : "（批次 " + String.join("、", entry.getValue()) + "）";
+                String reasonText = reason == null || reason.isBlank()
+                        ? "" : "，原因：" + reason.trim();
+                String traceText = sku.getManufacturer() == null || sku.getManufacturer().isBlank()
+                        ? "" : "生产厂家：" + sku.getManufacturer()
+                        + (sku.getProductionLicenseNo() == null
+                                || sku.getProductionLicenseNo().isBlank()
+                                ? "" : "，生产许可证号：" + sku.getProductionLicenseNo()) + "。";
+                notificationService.notifyConsumerDirectInApp(
+                        order.getUserId(), "sku_recall_safety",
+                        "商品召回通知：" + sku.getSkuName(),
+                        "您购买的「" + sku.getSkuName() + "" + batchText + "（订单 " + orderId
+                                + "）已被召回" + reasonText + "。请勿食用/使用该商品，可联系客服办理退款。"
+                                + traceText,
+                        "SKU_RECALL", orderId,
+                        "sku-recall:" + sku.getSkuId() + ":" + orderId);
+                notified++;
+            } catch (Exception e) {
+                // 单个消费者通知失败不回滚召回停售/回收任务；幂等键保证重试召回可补发未成功的。
+                org.slf4j.LoggerFactory.getLogger(OpsCatalogAdminService.class)
+                        .warn("recall notify failed skuId={} orderId={}", sku.getSkuId(), orderId, e);
+            }
+        }
+        return notified;
     }
 
     @Transactional
@@ -281,6 +418,11 @@ public class OpsCatalogAdminService {
         // 下架只改档案，不清柜×商品账面：货还在柜里，清零会让重新上架时账面凭空 0 ⇒ 过量补货。
         // 出柜是另一个动作（CB-051 removeDeviceSkuInventory / 临期 PullOffTask），读面自己按 ACTIVE 过滤。
         sku.setStatus(request.status());
+        // 下架默认停补（卖完为止）；召回走 recallSku 显式动作，不经普通编辑触发。
+        if (!"ACTIVE".equalsIgnoreCase(request.status())
+                && !"RECALL".equals(sku.getOffShelfMode())) {
+            sku.setOffShelfMode("STOP_REPLENISH");
+        }
         sku.setShelfLifeDays(request.shelfLifeDays());
         sku.setNearExpiryDays(request.nearExpiryDays());
         sku.setBlockSaleDaysBeforeExpiry(request.blockSaleDaysBeforeExpiry());
@@ -299,6 +441,16 @@ public class OpsCatalogAdminService {
         SkuPriceBounds.validateBounds(request.minPriceCents(), request.maxPriceCents());
         sku.setMaxPriceCents(request.maxPriceCents());
         sku.setMinPriceCents(request.minPriceCents());
+        // V612 溯源字段：null=未提供保留存量（CSV/局部更新），空串=清空（clearExplicitlyBlankColumns 落库）
+        if (request.manufacturer() != null) {
+            sku.setManufacturer(trimToNull(request.manufacturer()));
+        }
+        if (request.productionLicenseNo() != null) {
+            sku.setProductionLicenseNo(trimToNull(request.productionLicenseNo()));
+        }
+        if (request.originPlace() != null) {
+            sku.setOriginPlace(trimToNull(request.originPlace()));
+        }
         // 全局基准价同样受限价约束（历史缺陷：admin 改基准价无任何校验，手抖全局生效）
         SkuPriceBounds.validatePrice(sku, request.priceCents());
     }

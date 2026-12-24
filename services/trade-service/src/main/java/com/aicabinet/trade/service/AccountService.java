@@ -36,6 +36,13 @@ public class AccountService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.aicabinet.trade.auth.SessionRevocationService sessionRevocationService;
 
+    /**
+     * 第二轮审查 #13：注销时记录标识哈希供重注册新人冷却判定。setter 可选注入同上口径；
+     * 测试装配下为 null 时跳过（等同改动前行为），生产装配必有此 bean。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NewcomerCooldownService newcomerCooldownService;
+
     private final UserInfoMapper userInfoRepository;
     private final UserAccountMapper userAccountRepository;
     private final PayScoreService payScoreService;
@@ -145,6 +152,13 @@ public class AccountService {
         }
         if (balanceRefundRequestMapper.countByUserIdAndStatus(userId, "PROCESSING") > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "有进行中的余额退款，请待退款完成后再注销");
+        }
+
+        // 第二轮审查 #13：匿名化清空标识之前，先落标识哈希留痕（只存 SHA-256，不存明文），
+        // 供重注册新人冷却判定。与注销同事务：留痕失败则注销整体回滚，不留无冷却的注销。
+        if (newcomerCooldownService != null) {
+            newcomerCooldownService.recordDeletion(
+                    userId, user.getPhoneNumber(), user.getWxOpenId(), Instant.now());
         }
 
         // P1-10：注销是账号级动作 —— 先 bump 会话纪元，让该用户全部既有 token 立即失效。

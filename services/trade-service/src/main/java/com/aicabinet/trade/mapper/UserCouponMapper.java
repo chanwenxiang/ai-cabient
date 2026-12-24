@@ -151,6 +151,15 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
     }
 
     /** WA-052：按「用户 + 来源幂等引用」查已发券（source_ref 非空路径专用）。 */
+    /** 邀请人奖励月上限计数：source_ref 前缀 + 领取时间下界。 */
+    default long countByUserIdAndSourceRefPrefixSince(Long userId, String sourceRefPrefix, java.time.Instant since) {
+        Long c = selectCount(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .likeRight(UserCoupon::getSourceRef, sourceRefPrefix)
+                .ge(UserCoupon::getCreatedAt, since));
+        return c == null ? 0L : c;
+    }
+
     default Optional<UserCoupon> findByUserIdAndSourceRef(Long userId, String sourceRef) {
         return Optional.ofNullable(selectOne(Wrappers.<UserCoupon>lambdaQuery()
                 .eq(UserCoupon::getUserId, userId)
@@ -168,9 +177,13 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
      */
     @org.apache.ibatis.annotations.Insert("""
             INSERT INTO user_coupon
-                (user_id, coupon_def_id, coupon_code, status, received_at, expire_at, source_ref, created_at)
+                (user_id, coupon_def_id, coupon_code, status, received_at, expire_at, source_ref, created_at,
+                 snapshot_coupon_name, snapshot_coupon_type, snapshot_denomination_cents,
+                 snapshot_min_spend_cents, snapshot_discount_percent, snapshot_validity_days)
             VALUES
-                (#{userId}, #{couponDefId}, #{couponCode}, #{status}, NOW(), #{expireAt}, #{sourceRef}, NOW())
+                (#{userId}, #{couponDefId}, #{couponCode}, #{status}, NOW(), #{expireAt}, #{sourceRef}, NOW(),
+                 #{snapshotCouponName}, #{snapshotCouponType}, #{snapshotDenominationCents},
+                 #{snapshotMinSpendCents}, #{snapshotDiscountPercent}, #{snapshotValidityDays})
             ON CONFLICT (user_id, source_ref) WHERE source_ref IS NOT NULL
             DO NOTHING
             """)
@@ -196,6 +209,65 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
                         .set(UserCoupon::getOrderId, null)
                         .set(UserCoupon::getDeviceId, null)
                         .set(UserCoupon::getDiscountCents, 0));
+    }
+
+    /**
+     * V607：全额退款时券已过期——USED 直接翻 EXPIRED（不恢复为 UNUSED、不续命）。
+     * CAS 只认当前 USED，防并发重复释放预算/重复通知。清订单链接，保留 discount_cents 留档。
+     */
+    default int expireUsedCoupon(Long couponId) {
+        if (couponId == null) {
+            return 0;
+        }
+        return update(
+                null,
+                Wrappers.<UserCoupon>lambdaUpdate()
+                        .eq(UserCoupon::getCouponId, couponId)
+                        .eq(UserCoupon::getStatus, "USED")
+                        .set(UserCoupon::getStatus, "EXPIRED")
+                        .set(UserCoupon::getOrderId, null)
+                        .set(UserCoupon::getDeviceId, null));
+    }
+
+    /** V607：积分兑换发券后登记实际扣分（只写空位，幂等重放不覆盖）。 */
+    default int writePointsCostIfAbsent(Long couponId, int pointsCost) {
+        if (couponId == null || pointsCost <= 0) {
+            return 0;
+        }
+        return update(
+                null,
+                Wrappers.<UserCoupon>lambdaUpdate()
+                        .eq(UserCoupon::getCouponId, couponId)
+                        .isNull(UserCoupon::getPointsCost)
+                        .set(UserCoupon::getPointsCost, pointsCost));
+    }
+
+    /**
+     * V607：过期退积分的 CAS 认领——只有真正把 points_refunded_at 从 NULL 翻走的那次
+     * 才允许给会员加分，重复调度/并发/重放都返回 0，杜绝重复退分。
+     */
+    default int claimPointsRefund(Long couponId, Instant at) {
+        if (couponId == null) {
+            return 0;
+        }
+        return update(
+                null,
+                Wrappers.<UserCoupon>lambdaUpdate()
+                        .eq(UserCoupon::getCouponId, couponId)
+                        .eq(UserCoupon::getStatus, "EXPIRED")
+                        .gt(UserCoupon::getPointsCost, 0)
+                        .isNull(UserCoupon::getPointsRefundedAt)
+                        .set(UserCoupon::getPointsRefundedAt, at));
+    }
+
+    /** V607：已过期、兑换扣过分、尚未退分的券（退分扫描候选，有界）。 */
+    default List<UserCoupon> findExpiredPointsRefundCandidates(int limit) {
+        return selectList(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getStatus, "EXPIRED")
+                .gt(UserCoupon::getPointsCost, 0)
+                .isNull(UserCoupon::getPointsRefundedAt)
+                .orderByAsc(UserCoupon::getExpireAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 500))));
     }
 
 }

@@ -47,6 +47,14 @@ public class ProcurementService {
 
     private static final String BIZ_PURCHASE_ORDER = "PURCHASE_ORDER";
 
+    /** V612 供应商证照闸（setter 可选注入，手工构造零改动）。 */
+    private SupplierCredentialService supplierCredentialService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSupplierCredentialService(SupplierCredentialService supplierCredentialService) {
+        this.supplierCredentialService = supplierCredentialService;
+    }
+
     public ProcurementService(PermissionService permissionService,
                               SupplierMapper supplierRepository,
                               PurchaseOrderMapper purchaseOrderRepository,
@@ -119,7 +127,32 @@ public class ProcurementService {
                 ? request.status().trim().toUpperCase() : "ACTIVE");
         supplier.setPaymentTermsDays(request.paymentTermsDays() != null ? request.paymentTermsDays() : 30);
         supplier.setCreditLimitCents(request.creditLimitCents());
-        return toSupplierDto(supplierRepository.save(supplier));
+        // V612 证照字段；credentialGraceUntil 只读（迁移回填），入参忽略防自助续宽限。
+        // 四字段全 null=旧调用方未提供（CSV/旧前端）→ 保留存量证照不误清；
+        // 任一非 null（含空串）=表单整单提交，按提交值覆盖（空串/空日期=清空）。
+        boolean credentialProvided = request.businessLicenseNo() != null
+                || request.foodBusinessLicenseNo() != null
+                || request.licenseValidUntil() != null
+                || request.licenseImageUrl() != null;
+        if (credentialProvided) {
+            supplier.setBusinessLicenseNo(trimToNull(request.businessLicenseNo()));
+            supplier.setFoodBusinessLicenseNo(trimToNull(request.foodBusinessLicenseNo()));
+            supplier.setLicenseValidUntil(request.licenseValidUntil());
+            supplier.setLicenseImageUrl(trimToNull(request.licenseImageUrl()));
+        }
+        Supplier saved = supplierRepository.save(supplier);
+        // updateById 跳过 null：明确清空证照须显式 UPDATE 落库，否则旧证照号永不清。
+        supplierRepository.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<Supplier>lambdaUpdate()
+                        .eq(Supplier::getSupplierId, saved.getSupplierId())
+                        .set(Supplier::getBusinessLicenseNo, saved.getBusinessLicenseNo())
+                        .set(Supplier::getFoodBusinessLicenseNo, saved.getFoodBusinessLicenseNo())
+                        .set(Supplier::getLicenseValidUntil, saved.getLicenseValidUntil())
+                        .set(Supplier::getLicenseImageUrl, saved.getLicenseImageUrl()));
+        if (supplierCredentialService != null) {
+            supplierCredentialService.warnIfNeeded(saved);
+        }
+        return toSupplierDto(saved);
     }
 
     @Transactional(readOnly = true)
@@ -151,7 +184,9 @@ public class ProcurementService {
 
     @Transactional(readOnly = true)
     public PurchaseOrderDto getPurchaseOrder(Long operatorId, Long purchaseOrderId) {
-        requireWarehouseRead(operatorId);
+        // 批次B 盲批闭合：内联审批人（edit/approval:list）也要能拉明细，与控制器注解同口径
+        permissionService.requireAnyPermission(operatorId,
+                "ops:procurement:list", "ops:procurement:edit", "ops:approval:list");
         PurchaseOrder order = purchaseOrderRepository.findById(purchaseOrderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
         ApprovalWorkflowService.ApprovalPendingView view = null;
@@ -534,6 +569,12 @@ public class ProcurementService {
         if (!"CREATED".equals(order.getStatus()) && !PARTIAL_RECEIVED.equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前采购单不能收货");
         }
+        // V612 证照闸（入库最小接入点：采购收货，含卫星仓收货同路）：无有效证照且无宽限硬拦，
+        // 宽限期内/到期前 30 天告警放行。手工入库无供应商维度，不在此闸内。
+        if (supplierCredentialService != null) {
+            Supplier supplier = supplierRepository.findById(order.getSupplierId()).orElse(null);
+            supplierCredentialService.assertInboundAllowed(supplier);
+        }
         List<PurchaseOrderLine> existing = purchaseOrderLineRepository
                 .findByPurchaseOrderIdOrderByLineIdAsc(purchaseOrderId);
         List<PurchaseOrderLineDto> received = request.lines() != null && !request.lines().isEmpty()
@@ -855,7 +896,10 @@ public class ProcurementService {
         return new SupplierDto(
                 supplier.getSupplierId(), supplier.getSupplierName(), supplier.getContactName(),
                 supplier.getContactPhone(), supplier.getStatus(),
-                supplier.getPaymentTermsDays(), supplier.getCreditLimitCents(), supplier.getCreatedAt()
+                supplier.getPaymentTermsDays(), supplier.getCreditLimitCents(), supplier.getCreatedAt(),
+                supplier.getBusinessLicenseNo(), supplier.getFoodBusinessLicenseNo(),
+                supplier.getLicenseValidUntil(), supplier.getLicenseImageUrl(),
+                supplier.getCredentialGraceUntil()
         );
     }
 

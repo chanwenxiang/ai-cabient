@@ -122,6 +122,12 @@ public class DeviceStableOnlineAutoUnlockService {
      * 3) 无未结算购物会话。
      */
     private boolean safeToUnlock(DeviceInfo device) {
+        // 电源锁只认市电恢复信号（DevicePowerService），稳定在线不得误解——
+        // 电池供电期间柜机本就在线，稳定在线与市电恢复是两回事。
+        if (DevicePowerService.isPowerLock(device)) {
+            log.info("skip auto unlock device={} reason=power-lock", device.getDeviceId());
+            return false;
+        }
         List<OpsException> openFaults = exceptionRepository.findByDeviceIdAndExceptionTypeInAndStatusIn(
                 device.getDeviceId(), List.of("DEVICE_OFFLINE", "DEVICE_FAULT"), OPEN_FAULT_STATES);
         if (openFaults.isEmpty()) {

@@ -50,7 +50,19 @@
               placeholder="提现金额（元）"
               placeholder-class="amount-ph"
             />
+            <!-- 第四轮 B13：全部提现一键填满可提现余额，不再手输精确余额 -->
+            <text
+              v-if="Number(overview.availableCents ?? 0) > 0"
+              role="button"
+              class="withdraw-all"
+              @click="fillAllWithdraw"
+              >全部提现</text
+            >
           </view>
+          <text v-if="feePreview" class="withdraw-hint">
+            预估手续费 {{ fmtMoney(feePreview.feeCents) }}，预计到账
+            {{ fmtMoney(feePreview.netCents) }}（以实际到账为准）
+          </text>
           <text v-if="withdrawBlockedByMin" class="withdraw-hint withdraw-hint--warn">{{
             insufficientWithdrawHint
           }}</text>
@@ -218,9 +230,11 @@ import {
   emptyDisplay,
   formatDateTimeMinute,
   formatDateTimeShort,
+  centsToYuanDigits,
   fmtMoney,
   yuanToCents
 } from '@aicabinet/shared-uni/format';
+import { withdrawFeePreview } from '@/utils/withdraw-fee';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
@@ -247,8 +261,10 @@ import {
 } from '@/utils/money-ui-contracts';
 import { walletLedgerRefText, walletLedgerRemark, walletLedgerTitle } from '@/utils/wallet-display';
 import {
+  lineWithdrawFeeParams,
   lineWithdrawMinCents,
   loadMerchantFlags,
+  merchantWithdrawFeeParams,
   merchantWithdrawMinCents
 } from '@/utils/merchant-config';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
@@ -345,6 +361,25 @@ const withdrawBlockedByMin = computed(() => {
 const insufficientWithdrawHint = computed(
   () => `可提现余额不足最低提现额（${fmtMoney(minWithdrawCents.value ?? 0)}），暂不可提现`
 );
+
+/** 第四轮 B13：全部提现——把可提现余额（整数分）精确填入金额框 */
+function fillAllWithdraw() {
+  const available = Number(overview.value?.availableCents ?? 0);
+  if (!Number.isSafeInteger(available) || available <= 0) return;
+  amountYuan.value = centsToYuanDigits(available);
+}
+
+/**
+ * 第四轮 B13 手续费预览：费率参数未下发（后端回落 properties/个别商户覆盖）时为 null 不展示，
+ * 禁止前端编费率；展示时文案标预估，确认面同口径。
+ */
+const feePreview = computed(() =>
+  withdrawFeePreview(
+    yuanToCents(amountYuan.value),
+    props.role === 'merchant' ? merchantWithdrawFeeParams() : lineWithdrawFeeParams()
+  )
+);
+
 
 // H53：多商户绑定时的提现商户选择；单商户不渲染选择器、请求也不带 merchantId
 const { me, refresh: refreshMerchantMe } = useMerchantMe();
@@ -682,6 +717,9 @@ async function submitWithdraw() {
       title: '确认提现',
       content:
         `${who}｜当前可提现 ${fmtMoney(available)}，本次提现 ${fmtMoney(amountCents ?? 0)}，` +
+        (feePreview.value
+          ? `预估手续费 ${fmtMoney(feePreview.value.feeCents)}，预计到账 ${fmtMoney(feePreview.value.netCents)}（以实际到账为准），`
+          : '') +
         `提现后可用余额约 ${fmtMoney(afterCents)}；款项将转入 ${selectedPayoutAccountLabel.value}，提交后不可撤销。`,
       confirmText: '确认提现',
       cancelText: '再想想',
@@ -863,6 +901,17 @@ defineExpose({ reload: load });
   line-height: normal !important;
   font-size: var(--font-size-xl) !important;
   color: var(--text-primary) !important;
+}
+.withdraw-all {
+  flex-shrink: 0;
+  color: var(--brand);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .amount-ph {
   color: var(--text-subtle);

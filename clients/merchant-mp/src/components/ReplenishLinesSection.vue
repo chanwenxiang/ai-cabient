@@ -81,6 +81,7 @@
 import { computed, reactive } from 'vue';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { isPullOffType as lineIsPullOff } from '@/composables/useReplenishmentDisplay';
+import { showError } from '@/utils/notify'; 
 
 type Line = import('@aicabinet/shared-types').OpenApiReplenishmentTaskLineDto;
 type Fn<A extends unknown[], R> = ((...args: A) => R) | undefined;
@@ -145,22 +146,26 @@ function emitQtyInput(line: Line, e: any) {
   const text = String(e?.detail?.value ?? '').trim();
   if (!/^\d+$/.test(text)) {
     // 空串/负数/非数字：不落值并强制恢复原数量；显式输入 0 仍按既有「取消该行」语义放行。
+    // 回滚必须告知（2026-12-24 体验审查）：静默恢复会让现场以为改成功、账实不符。
     resetQtyInput(line);
+    showError(`数量无效，已恢复为 ${qtyInputValue(line)}`);
     return;
   }
   let value = Number(text);
   if (!Number.isSafeInteger(value)) {
     resetQtyInput(line);
+    showError(`数量无效，已恢复为 ${qtyInputValue(line)}`);
     return;
-  }
+  } 
   // R-13：AFTER_QTY 输入的是补后总数，换算成本次补充量再交给页面封顶。
   const cap = afterModeCap(line);
   if (cap) {
     const onShelf = Number(cap.quantity) || 0;
     if (value < onShelf) {
       resetQtyInput(line);
+      showError(`补后数量不能少于在架 ${onShelf}，已恢复为 ${qtyInputValue(line)}`);
       return;
-    }
+    } 
     value -= onShelf;
   }
   emit('set-qty', line, value);

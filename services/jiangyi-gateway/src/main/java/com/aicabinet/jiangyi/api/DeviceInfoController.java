@@ -75,9 +75,10 @@ public class DeviceInfoController {
      * <p><b>下面这组是 CQYB10720 的实测出厂档案</b>（log3 最新一次开机 10-19 18:39:28）：
      * 单门一路锁、左上/左下两路摄像头在位、右上/右不存在、2 个模型。它同时也是
      * <b>保守缺省</b>——按「最少执行器」取值，未知设备不会因此多开一条锁。
-     * 拓扑在将邑后台是<b>可改的每机配置</b>（本机 09-28 曾回过 doorNum:2/locks:[1,2]），
-     * 换柜/换锁/加摄像头后必须同步这里的值；逐台建档（迁移 + 运营台）留待真机连入我方、
-     * 拿到第一天日志后再定 schema。</p>
+     * 拓扑在将邑后台是<b>可改的每机配置</b>（本机 09-28 曾回过 doorNum:2/locks:[1,2]）。
+     * 2026-12-24 批次C拓扑 per-device 第一步（V594）：运营逐台建档存 trade
+     * {@code jiangyi_device.topology_json}，本端点优先下发建档值；未建档/trade 不可达/
+     * 建档校验不过一律回退下面这组保守缺省——存量设备行为零变化，坏建档不驱动执行器。</p>
      */
     @PostMapping("/jiangyi/api/deviceInfo/getDetail")
     public Map<String, Object> getDetail(HttpServletRequest request) {
@@ -108,6 +109,7 @@ public class DeviceInfoController {
         data.put("mqttStatus", null);
         data.put("lastHeartbeatTime", null);
         data.put("mqttQos", null);
+        applyRegisteredTopology(data, deviceId);
         return Map.of("status", 200, "msg", "success", "data", data);
     }
 
@@ -193,7 +195,7 @@ public class DeviceInfoController {
                                                     @RequestBody(required = false) Map<String, Object> body) {
         String deviceId = attr(request, DeviceAuthInterceptor.ATTR_DEVICE_ID);
         Object txtUrl = body == null ? null : body.get("txtUrl");
-        log.info("jiangyi receiveCurrentTxtUrl deviceId={} body={} → 666（我方不下发 txt 地址）", deviceId, body);
+        log.info("jiangyi receiveCurrentTxtUrl deviceId={} body={} → 666（我方不下发 txt 地址）", deviceId, LogBodySummary.summarize(body));
         if (txtUrl != null && !txtUrl.toString().isBlank()) {
             try {
                 txtConfirmExecutor.submit(() -> {
@@ -201,7 +203,7 @@ public class DeviceInfoController {
                     tradeInternalClient.modelConfirmedByTxt(deviceId, txtUrl.toString());
                 } catch (Exception e) {
                     log.warn("jiangyi receiveCurrentTxtUrl confirm forward failed deviceId={} txtUrl={}: {}",
-                            deviceId, txtUrl, e.getMessage());
+                            deviceId, LogBodySummary.maskUrl(txtUrl), e.getMessage());
                 }
             });
             } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -210,6 +212,28 @@ public class DeviceInfoController {
             }
         }
         return envelope(666, "当前模型text文件地址不存在", null);
+    }
+
+    /**
+     * 建档拓扑覆盖缺省（V594）：查 trade 设备行，topology_json 过网关侧同口径校验才覆盖。
+     * trade 不可达/无建档/坏建档都保持缺省——开机链不因拓扑查询失败而中断
+     * （token 刚从 trade 换到，trade 刚才是活的，此处失败概率低且有缺省兜底）。
+     */
+    private void applyRegisteredTopology(Map<String, Object> data, String deviceId) {
+        try {
+            var device = tradeInternalClient.device(deviceId);
+            if (device == null || device.isEmpty()) {
+                return;
+            }
+            DeviceTopology.parse(device.get().topologyJson(), deviceId).ifPresent(topology -> {
+                data.putAll(topology);
+                log.info("jiangyi deviceInfo getDetail topology=registered deviceId={} version={} doorNum={}",
+                        deviceId, device.get().topologyVersion(), topology.get("doorNum"));
+            });
+        } catch (Exception e) {
+            log.warn("jiangyi deviceInfo getDetail topology lookup failed deviceId={}: {} — 回退保守缺省",
+                    deviceId, e.getMessage());
+        }
     }
 
     private static String attr(HttpServletRequest request, String name) {

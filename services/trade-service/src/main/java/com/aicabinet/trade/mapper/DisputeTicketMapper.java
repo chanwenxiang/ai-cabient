@@ -18,6 +18,19 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
     java.util.regex.Pattern SAFE_DEVICE_ID =
             java.util.regex.Pattern.compile("^[A-Za-z0-9_.:\\-]{1,64}$");
 
+    /**
+     * V625 admin 列表默认排序：超时优先 &gt; priority(P0-P3，兼容历史值) &gt; 创建时间升序。
+     * 与 CustomerServicePolicy.compareForAdminList 同口径。
+     */
+    String ADMIN_LIST_ORDER = "ORDER BY "
+            + "CASE WHEN status = 'OPEN' AND sla_due_at IS NOT NULL AND sla_due_at <= NOW()"
+            + " THEN 0 ELSE 1 END, "
+            + "CASE UPPER(COALESCE(priority, 'P2'))"
+            + " WHEN 'P0' THEN 0 WHEN 'URGENT' THEN 0 WHEN 'CRITICAL' THEN 0"
+            + " WHEN 'P1' THEN 1 WHEN 'HIGH' THEN 1"
+            + " WHEN 'P3' THEN 3 WHEN 'LOW' THEN 3 ELSE 2 END, "
+            + "created_at ASC";
+
     DisputeTicket findByIdForUpdateRaw(@Param("ticketId") String ticketId);
 
     default Optional<DisputeTicket> findByIdForUpdate(String ticketId) {
@@ -113,7 +126,7 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
                 .apply(orderId != null && !orderId.isBlank(),
                         "EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND s.order_id = {0})",
                         orderId)
-                .orderByDesc(DisputeTicket::getCreatedAt);
+                .last(ADMIN_LIST_ORDER);
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
@@ -172,8 +185,7 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
                 .eq(status != null && !status.isEmpty(), DisputeTicket::getStatus, status)
                 .eq(sessionId != null && !sessionId.isEmpty(), DisputeTicket::getSessionId, sessionId)
                 .eq(category != null && !category.isEmpty(), DisputeTicket::getCategory, category)
-                .eq(reviewCode != null && !reviewCode.isEmpty(), DisputeTicket::getReviewCode, reviewCode)
-                .orderByDesc(DisputeTicket::getCreatedAt);
+                .eq(reviewCode != null && !reviewCode.isEmpty(), DisputeTicket::getReviewCode, reviewCode);
         if (deviceIds != null && !deviceIds.isEmpty()) {
             // P3-r19-3（2026-11-12）：MyBatis-Plus 的 inSql 只接原始 SQL 片段（没有占位符参数），
             // 因此这里无法直接参数化。改为**白名单校验**：设备编号只允许 [A-Za-z0-9_.:-] 且 ≤64 字符，
@@ -196,8 +208,30 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
                     "EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND s.order_id = {0})",
                     orderId);
         }
+        q.last(ADMIN_LIST_ORDER);
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
+    }
+
+    /** V625：RESOLVED 超期自动 CLOSED（CAS 只关仍为 RESOLVED 的行，使录像可删）。 */
+    default int closeResolvedBefore(Instant cutoff, Instant now) {
+        return update(Wrappers.<DisputeTicket>lambdaUpdate()
+                .eq(DisputeTicket::getStatus, "RESOLVED")
+                .isNotNull(DisputeTicket::getResolvedAt)
+                .lt(DisputeTicket::getResolvedAt, cutoff)
+                .set(DisputeTicket::getStatus, "CLOSED")
+                .set(DisputeTicket::getClosedAt, now));
+    }
+
+    /** V625：等待时长优先级升级候选（OPEN 且创建早于 cutoff 且非 P0）。 */
+    default List<DisputeTicket> findOpenForPriorityEscalation(Instant cutoff, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        return selectList(Wrappers.<DisputeTicket>lambdaQuery()
+                .eq(DisputeTicket::getStatus, "OPEN")
+                .lt(DisputeTicket::getCreatedAt, cutoff)
+                .ne(DisputeTicket::getPriority, "P0")
+                .orderByAsc(DisputeTicket::getCreatedAt)
+                .last("LIMIT " + lim));
     }
 
         long countOpenByDeviceIds(@Param("deviceIds") Collection<String> deviceIds);

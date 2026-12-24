@@ -13,7 +13,10 @@
         </div>
         <div class="page-card-head__actions">
           <!-- 导出 / 刷新由 CrudTable 内建工具条与操作行提供 -->
-          <el-button v-if="canRun" type="primary" @click="openRunDialog">执行对账</el-button>
+          <el-button v-if="canRun" type="primary" :loading="runningAll" @click="runAllYesterday"
+            >一键跑全部渠道（昨天）</el-button
+          >
+          <el-button v-if="canRun" @click="openRunDialog">执行对账</el-button>
         </div>
       </div>
     </template>
@@ -47,6 +50,9 @@
             :value="item.value"
           />
         </el-select>
+      </el-form-item>
+      <el-form-item label="明细">
+        <el-checkbox v-model="unmatchedOnly" @change="search">只看未匹配</el-checkbox>
       </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
@@ -231,8 +237,11 @@
               {{ formatDateTime(detail.summary?.completedAt) }}
             </el-descriptions-item>
           </el-descriptions>
+          <el-checkbox v-model="detailUnmatchedOnly" style="margin-top: 12px"
+            >明细只看未匹配</el-checkbox
+          >
           <el-table
-            :data="detail.lines || []"
+            :data="visibleDetailLines"
             stripe
             border
             style="margin-top: 16px"
@@ -340,6 +349,10 @@ const auth = useAuthStore();
 const canRun = computed(() => auth.hasPerm('ops:reconciliation:run'));
 
 const saving = ref(false);
+const runningAll = ref(false);
+/** B14 只看未匹配（列表：unmatchedCount>0；详情明细：matched=false） */
+const unmatchedOnly = ref(false);
+const detailUnmatchedOnly = ref(false);
 const channel = ref('');
 const statusFilter = ref('');
 const keyword = ref('');
@@ -358,6 +371,7 @@ const runForm = reactive({ date: '', channel: 'WECHAT' });
  * 这里对**完整数据集**（不是本页行）做过滤，`total` 取过滤后长度，跨页语义正确。
  */
 function matchesFilters(row: Row): boolean {
+  if (unmatchedOnly.value && Number(row.unmatchedCount ?? 0) <= 0) return false;
   if (statusFilter.value) {
     if (String(row.status || '').toUpperCase() !== String(statusFilter.value ?? '').toUpperCase())
       return false;
@@ -430,6 +444,11 @@ const mismatchBatchCount = computed(
 );
 const matchedBatchCount = computed(() => crud.items.length - mismatchBatchCount.value);
 
+const visibleDetailLines = computed(() => {
+  const lines = detail.value?.lines || [];
+  return detailUnmatchedOnly.value ? lines.filter((l: Row) => !l.matched) : lines;
+});
+
 const amountOnlyMismatch = computed(() => {
   const s = detail.value?.summary;
   if (!s || s.status !== 'MISMATCH') return false;
@@ -442,9 +461,41 @@ function formatCents(cents: unknown) {
   return yuanTextZero(n);
 }
 
-function localDate() {
+function localDate(offsetDays = 0) {
   const now = new Date();
+  now.setDate(now.getDate() + offsetDays);
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+/** B14 对账按 T+1：默认账期为昨天（此前默认今天，当天账单未齐必然对不平）。 */
+function yesterday() {
+  return localDate(-1);
+}
+
+/** B14 一键跑全部渠道（昨天）：逐渠道结果，一渠道失败不连坐。 */
+async function runAllYesterday() {
+  if (runningAll.value) return;
+  runningAll.value = true;
+  try {
+    const date = yesterday();
+    const results = await api.request<
+      { channel: string; ok: boolean; message: string; result?: Row }[]
+    >(AdminEndpoints.reconciliationRunAll(date), 'POST');
+    const summary = results
+      .map((r) =>
+        r.ok
+          ? `${dictLabel('pay_channel', r.channel)}：${dictLabel('reconciliation_status', r.result?.status)}`
+          : `${dictLabel('pay_channel', r.channel)}：失败（${r.message}）`
+      )
+      .join('；');
+    if (results.every((r) => r.ok)) ElMessage.success(`已跑 ${date} 全部渠道：${summary}`);
+    else ElMessage.warning(`已跑 ${date}：${summary}`);
+    await crud.load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '执行失败');
+  } finally {
+    runningAll.value = false;
+  }
 }
 
 function rowClassName({ row }: { row: Row }) {
@@ -470,18 +521,19 @@ function reset() {
   channel.value = '';
   statusFilter.value = '';
   keyword.value = '';
+  unmatchedOnly.value = false;
   syncRouteQuery();
   void crud.search();
 }
 
 function openRunDialog() {
-  if (!runForm.date) runForm.date = localDate();
+  if (!runForm.date) runForm.date = yesterday();
   runDialog.value = true;
 }
 
 async function runRecon() {
   if (!runForm.date) {
-    runForm.date = localDate();
+    runForm.date = yesterday();
   }
   saving.value = true;
   try {
@@ -559,7 +611,7 @@ watch(
 );
 
 onMounted(() => {
-  runForm.date = localDate();
+  runForm.date = yesterday();
   applyRouteQuery();
   syncRouteQuery();
   // 首查依赖路由筛选初始化（crud 已 autoLoad:false），此处显式首查

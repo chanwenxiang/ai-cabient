@@ -91,6 +91,24 @@ class InventoryServiceTest {
     }
 
     @Test
+    void deduct_expirySaleBlockedSku_throwsConflictBeforeFefo() {
+        // V599：无批次账本效期品宽限期满自动停售后，扣减入口 fail-closed，
+        // 且必须在 FEFO 物化 LEGACY-OPENING 之前拦截。
+        DeviceSkuInventory inv = new DeviceSkuInventory();
+        inv.setId(new DeviceSkuInventoryId("CAB-001", "SKU-X"));
+        inv.setQuantity(4);
+        inv.setExpirySaleBlockedAt(java.time.Instant.now());
+        when(inventoryRepository.findById(any())).thenReturn(Optional.of(inv));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> inventoryService.deductForOrder("CAB-001",
+                        List.of(new RecognizedItem("SKU-X", 1, 1f)), "S1"));
+        assertTrue(ex.getReason().contains("sale blocked"));
+        verify(inventoryLotService, never()).deductFefo(any(), any(), anyInt(), any(), any());
+        verify(inventoryRepository, never()).deductQuantityAtomic(any(), any(), anyInt());
+    }
+
+    @Test
     void deduct_busyLock_throwsConflict() {
         when(lockService.tryLock(eq(InventoryService.deviceLockKey("CAB-001")), anyLong(), anyLong())).thenReturn(false);
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,

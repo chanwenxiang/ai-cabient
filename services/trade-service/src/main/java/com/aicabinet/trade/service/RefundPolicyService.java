@@ -89,18 +89,52 @@ public class RefundPolicyService {
                     "已超过自助退款时限（" + maxHours + " 小时），请提交申诉");
         }
         // DC-6：上限型键 fail-safe——0/负数回落默认（不再有「不限制」形态）
-        int maxCents = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_CENTS, 5000);
+        int maxCents = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_CENTS, 3000);
         if (refundCents > maxCents) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "单笔自助退款上限为 ¥" + String.format("%.2f", maxCents / 100.0) + "，请减少退款金额或联系客服");
         }
-        int maxDaily = systemConfigService.getInt(SystemConfigService.REFUND_SELF_MAX_DAILY, 3);
+        int maxDaily = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_DAILY, 2);
         if (maxDaily > 0 && order.getUserId() != null) {
             Instant dayStart = Instant.now().atZone(ZONE).toLocalDate().atStartOfDay(ZONE).toInstant();
             long used = paymentOperationMapper.countRefundsSince(order.getUserId(), dayStart);
             if (used >= maxDaily) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "今日自助退款次数已达上限（" + maxDaily + " 次），请明日再试或联系客服");
+            }
+        }
+        assertSelfRefundRiskAllowed(order, refundCents);
+    }
+
+    /**
+     * 自助退款风控（2026-12-24 拍板）：近 N 天退款次数或退款金额占消费比例超线转人工。
+     * 次数口径复用 countRefundsSince（全部 REFUND 流水，含运营退款——运营代退同样占用
+     * 自助额度是刻意的保守口径）；金额口径只算 COMPLETED，含本次申请金额。
+     */
+    private void assertSelfRefundRiskAllowed(CabinetOrder order, int refundCents) {
+        if (order.getUserId() == null) {
+            return;
+        }
+        int windowDays = systemConfigService.getPositiveLimit(
+                SystemConfigService.REFUND_SELF_RISK_WINDOW_DAYS, 30);
+        Instant since = Instant.now().minus(windowDays, ChronoUnit.DAYS);
+        int maxCount = systemConfigService.getPositiveLimit(
+                SystemConfigService.REFUND_SELF_RISK_MAX_COUNT, 5);
+        long refundCount = paymentOperationMapper.countRefundsSince(order.getUserId(), since);
+        if (refundCount >= maxCount) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "近 " + windowDays + " 天退款次数已达 " + refundCount
+                            + " 次，自助退款已转人工审核，请提交账单申诉");
+        }
+        int maxRatioPercent = systemConfigService.getPositiveLimit(
+                SystemConfigService.REFUND_SELF_RISK_MAX_RATIO_PERCENT, 30);
+        long chargeCents = paymentOperationMapper.sumCompletedChargeCentsSince(order.getUserId(), since);
+        if (chargeCents > 0) {
+            long refundCentsTotal = paymentOperationMapper
+                    .sumCompletedRefundCentsSince(order.getUserId(), since) + refundCents;
+            if (refundCentsTotal * 100L > chargeCents * (long) maxRatioPercent) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "近 " + windowDays + " 天退款金额占消费比例过高，自助退款已转人工审核，请提交账单申诉");
             }
         }
     }

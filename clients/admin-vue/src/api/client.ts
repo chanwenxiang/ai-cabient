@@ -165,6 +165,60 @@ export async function post<T = unknown>(path: string, body?: unknown): Promise<{
   return { data };
 }
 
+/**
+ * 动钱写请求专用：保留错误响应体。
+ *
+ * shared-api 的 ApiHttpError 只带 message+status，会吞掉后端 409 的
+ * approvalRequired/requestId（超额度转审批）⇒ 客服只看到「请求失败」。
+ * 本函数走 authFetch 原样解析 ApiResponse，失败时把 data 挂到 Error 上
+ * （status/data/approvalRequired/requestId），供 utils/dispute-support.extractApproval 提取。
+ * 401 先静默刷新重放一次，与 downloadAuthFile 同口径；刷新明确拒绝才清会话跳登录。
+ */
+export async function postJsonKeepErrorData<T = unknown>(
+  path: string,
+  body?: unknown,
+  retried = false
+): Promise<T> {
+  const res = await authFetch(`${getBaseUrl()}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body == null ? undefined : JSON.stringify(body)
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    code?: number;
+    message?: string;
+    data?: unknown;
+  };
+  if (res.status === 401 && !retried) {
+    const outcome = await api.refreshWithOutcome();
+    if (outcome.kind === 'ok') return postJsonKeepErrorData<T>(path, body, true);
+    if (outcome.kind === 'invalid') {
+      clearSession();
+      if (!globalThis.location.pathname.includes('/login')) {
+        globalThis.location.assign('/admin/login');
+      }
+      throw new Error(json.message || '登录已失效');
+    }
+    throw new Error(json.message || '请先登录');
+  }
+  if (!res.ok || (json.code != null && json.code !== 0)) {
+    const data =
+      json.data && typeof json.data === 'object' ? (json.data as Record<string, unknown>) : {};
+    const err = new Error(json.message || `请求失败 (${res.status})`) as Error & {
+      status: number;
+      data: unknown;
+      approvalRequired?: unknown;
+      requestId?: unknown;
+    };
+    err.status = res.status;
+    err.data = json.data;
+    err.approvalRequired = data.approvalRequired;
+    err.requestId = data.requestId;
+    throw err;
+  }
+  return json.data as T;
+}
+
 export async function put<T = unknown>(path: string, body?: unknown): Promise<{ data: T }> {
   const data = await api.request<T>(path, 'PUT', body);
   return { data };

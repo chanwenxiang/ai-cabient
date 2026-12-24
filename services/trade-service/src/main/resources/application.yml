@@ -438,6 +438,7 @@ aicabinet:
     lookback-days: ${SMS_DELIVERY_PROBE_LOOKBACK_DAYS:3}
     min-sample: ${SMS_DELIVERY_PROBE_MIN_SAMPLE:5}
   dispute-sla:
+    # V625 统一分档 P0 4h/P1 24h/P2 48h/P3 72h（CustomerServicePolicy）；hours 仅未知优先级兜底
     hours: ${DISPUTE_SLA_HOURS:48}
     reminder-hours-before: ${DISPUTE_SLA_REMINDER_HOURS:12}
     alert-webhook-url: ${DISPUTE_SLA_WEBHOOK:}

@@ -227,7 +227,8 @@ public class OpsWarehouseController {
         return ApiResponse.ok(warehouseAdminService.listWarehousesPage(operatorId(request), q, page, size));
     }
 
-    @RequiresPermissions("ops:warehouse:export")
+    @RequiresPermissions(value = {"ops:warehouse:export", "ops:warehouse:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/warehouse/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportWarehouse(
             HttpServletRequest request,
@@ -328,6 +329,17 @@ public class OpsWarehouseController {
         auditService.appendLog(operatorId, "WAREHOUSE_INBOUND", BIZ_WAREHOUSE,
                 created.docNo(), "提交审批 仓库=" + created.warehouseId() + " " + created.summary());
         return ApiResponse.ok(created);
+    }
+
+    /** 入库审批前只读明细（盲批闭合）：前端拉不到明细则取消审批。 */
+    @RequiresPermissions(value = {"ops:warehouse:edit", "ops:approval:list"},
+            logical = RequiresPermissions.Logical.OR)
+    @GetMapping("/warehouse/inbound-adjustments/{docNo}")
+    public ApiResponse<WarehouseInboundApprovalDetailDto> warehouseInboundAdjustmentDetail(
+            HttpServletRequest request,
+            @PathVariable String docNo) {
+        return ApiResponse.ok(warehouseAdminService.warehouseInboundApprovalDetail(
+                operatorId(request), docNo));
     }
 
     /** 仓库手工入库审批（其他入库 / 入库到货位）：通过后按提交快照落库存，驳回不改库存。 */
@@ -531,7 +543,9 @@ public class OpsWarehouseController {
     }
 
     /** 财务 18 列导出（V348）：对齐财务现行 Excel（xlsx，金额=元）。 */
-    @RequiresPermissions("ops:warehouse:list")
+    // 安全路2：月结单导出须专门导出码 + 列表码双查，不再只凭列表码。
+    @RequiresPermissions(value = {"ops:warehouse:list", "ops:warehouse:export"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping("/warehouse/close-sheets/{closeId}/export")
     public ResponseEntity<byte[]> exportCloseSheet(HttpServletRequest request, @PathVariable Long closeId) {
         requireCloseSheetInScope(operatorId(request), closeId);

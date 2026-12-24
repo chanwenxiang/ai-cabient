@@ -155,6 +155,14 @@ public class OpsWarehouseAdminService {
         return warehouseInboundApprovalService.submitBinInbound(operatorId, body);
     }
 
+    /** 入库审批前只读明细（盲批闭合）：权限与范围闸同 review。 */
+    public WarehouseInboundApprovalDetailDto warehouseInboundApprovalDetail(
+            Long operatorId, String docNo) {
+        permissionService.requireAnyPermission(operatorId, "ops:warehouse:edit", "ops:approval:list");
+        requireWarehouseInScope(operatorId, warehouseInboundApprovalService.warehouseIdOf(docNo));
+        return warehouseInboundApprovalService.detail(docNo);
+    }
+
     /** 仓库手工入库审批：通过后落库存、驳回不改库存；范围闸先按单据归属仓判定。 */
     public WarehouseInboundApprovalDto reviewWarehouseInboundAdjustment(
             Long operatorId, String docNo, boolean approve, String remark) {

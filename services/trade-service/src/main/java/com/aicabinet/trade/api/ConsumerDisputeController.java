@@ -5,6 +5,8 @@ import com.aicabinet.common.dto.DisputeTicketDto;
 import com.aicabinet.common.dto.FileAttachmentDto;
 import com.aicabinet.common.dto.FileDisputeRequest;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.auth.RateLimited;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.domain.FileAttachment;
 import com.aicabinet.trade.service.DisputeService;
 import com.aicabinet.trade.service.FileAttachmentService;
@@ -57,6 +59,7 @@ public class ConsumerDisputeController {
         return ApiResponse.ok(disputeService.getMyTicket(userId, ticketId, sessionId));
     }
 
+    @RateLimited(ApiRateLimitService.ACTION_DISPUTE_FILE)
     @PostMapping
     public ApiResponse<DisputeTicketDto> file(
             HttpServletRequest request,
@@ -65,6 +68,7 @@ public class ConsumerDisputeController {
         return ApiResponse.ok(disputeService.fileByConsumer(userId, body));
     }
 
+    @RateLimited(ApiRateLimitService.ACTION_UPLOAD)
     @PostMapping(value = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<FileAttachmentDto> uploadEvidence(
             HttpServletRequest request,

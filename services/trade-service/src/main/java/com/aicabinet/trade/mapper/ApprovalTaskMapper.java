@@ -2,6 +2,7 @@ package com.aicabinet.trade.mapper;
 
 import com.aicabinet.trade.domain.ApprovalTask;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -40,6 +41,15 @@ public interface ApprovalTaskMapper extends BaseTradeMapper<ApprovalTask> {
                 .eq(ApprovalTask::getAssigneeUserId, userId)
                 .eq(ApprovalTask::getStatus, "PENDING"));
         return c == null ? 0L : c;
+    }
+
+    /** 审批超时扫描：创建时间早于 cutoff 的待办（按创建时间升序，限量）。 */
+    default List<ApprovalTask> findPendingCreatedBefore(Instant cutoff, int limit) {
+        return selectList(Wrappers.<ApprovalTask>lambdaQuery()
+                .eq(ApprovalTask::getStatus, "PENDING")
+                .lt(ApprovalTask::getCreatedAt, cutoff)
+                .orderByAsc(ApprovalTask::getCreatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
     }
 
     default List<ApprovalTask> findByInstanceIdAndNodeSeq(Long instanceId, int nodeSeq) {

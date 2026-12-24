@@ -4,6 +4,8 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.ApplyBalanceRefundRequest;
 import com.aicabinet.common.dto.BalanceRefundRequestDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.auth.RateLimited;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.service.BalanceRefundService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -27,6 +29,7 @@ public class ConsumerBalanceRefundController {
         return ApiResponse.ok(balanceRefundService.listMine(userId));
     }
 
+    @RateLimited(ApiRateLimitService.ACTION_REFUND_APPLY)
     @PostMapping
     public ApiResponse<BalanceRefundRequestDto> apply(
             HttpServletRequest request,

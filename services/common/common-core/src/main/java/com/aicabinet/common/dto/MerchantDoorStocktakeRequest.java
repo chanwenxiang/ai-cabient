@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -31,11 +32,19 @@ public record MerchantDoorStocktakeRequest(
     public record StocktakeLine(
             @NotBlank String skuId,
             @Min(0) int countedQuantity,
-            @Min(0) Integer expectedQuantity
+            @Min(0) Integer expectedQuantity,
+            /** C9 盘盈实物实际生产日期（现场看包装录入）；盘亏/持平可空。 */
+            LocalDate productionDate,
+            /** C9 盘盈实物实际到期日期；未录入时盘盈审批后入 BLOCKED 待核，不可售。 */
+            LocalDate expiryDate
     ) {
         /** 兼容不带快照的旧客户端与既有调用点。 */
         public StocktakeLine(String skuId, int countedQuantity) {
-            this(skuId, countedQuantity, null);
+            this(skuId, countedQuantity, null, null, null);
+        }
+
+        public StocktakeLine(String skuId, int countedQuantity, Integer expectedQuantity) {
+            this(skuId, countedQuantity, expectedQuantity, null, null);
         }
     }
 }

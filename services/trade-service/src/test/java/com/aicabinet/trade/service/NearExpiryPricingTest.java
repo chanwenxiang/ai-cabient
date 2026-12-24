@@ -32,4 +32,20 @@ class NearExpiryPricingTest {
         assertEquals(500, MerchantSkuPricingService.pickUnitPriceCents(500, null, true));
         assertEquals(500, MerchantSkuPricingService.pickUnitPriceCents(500, 0, true));
     }
+
+    @Test
+    void pickUnitPrice_nearExpiryAboveBase_clampedToBase_c4() {
+        // C4：临期价不得反向涨价——配 800、原价 500 时按 500 成交
+        assertEquals(500, MerchantSkuPricingService.pickUnitPriceCents(500, 800, true));
+        assertEquals(500, MerchantSkuPricingService.clampNearExpiryPriceCents(500, 800));
+    }
+
+    @Test
+    void clampNearExpiryPrice_floorOneCent_c4() {
+        assertEquals(1, MerchantSkuPricingService.clampNearExpiryPriceCents(500, 0));
+        assertEquals(1, MerchantSkuPricingService.clampNearExpiryPriceCents(500, -100));
+        assertEquals(1, MerchantSkuPricingService.pickUnitPriceCents(500, 1, true));
+        // 原价本身异常低时上限保底 1 分，不产生 0 元价
+        assertEquals(1, MerchantSkuPricingService.clampNearExpiryPriceCents(0, 299));
+    }
 }

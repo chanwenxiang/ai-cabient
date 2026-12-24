@@ -380,14 +380,99 @@ class SystemConfigFundKeyGuardTest {
     void upsert_nonFundKey_auditRowAbsent_defaultOn_recordsHistory() {
         // 默认改开的核心断言：库里没有开关行 ⇒ 视为开启（旧设计=视为关⇒零留痕，被 AU-048 推翻）
         when(repository.findById(SystemConfigService.OPS_CONFIG_AUDIT_ENABLED)).thenReturn(Optional.empty());
-        service.upsert("pricing.some.flag", "1", "d", 9L);
+        service.upsert(SystemConfigService.CONSUMER_ORDER_SEARCH_ENABLED, "true", "d", 9L);
         verify(historyRepository).save(any(SystemConfigHistory.class));
     }
 
     @Test
-    void upsert_nonFundKey_auditExplicitlyDisabled_writesNothing() {
+    void upsert_nonFundKey_auditExplicitlyDisabled_stillRecordsHistory_c1() {
+        // C1 推翻旧不变式：所有配置变更恒留痕，审计开关不可关闭
         auditSwitchRow("false");
-        service.upsert("pricing.some.flag", "1", "d", 9L);
-        verify(historyRepository, never()).save(any(SystemConfigHistory.class));
+        service.upsert(SystemConfigService.CONSUMER_ORDER_SEARCH_ENABLED, "true", "d", 9L);
+        verify(historyRepository).save(any(SystemConfigHistory.class));
+        verify(auditService).appendLog(anyLong(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void upsert_rechargeBonusPercent_over100_rejected400_c1() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert(SystemConfigService.RECHARGE_BONUS_PERCENT, "1000", "d", 9L));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void upsert_rechargeBonusPercent_at100_allowed_c1() {
+        service.upsert(SystemConfigService.RECHARGE_BONUS_PERCENT, "100", "d", 9L);
+        verify(repository).save(any(SystemConfig.class));
+        verify(historyRepository).save(any(SystemConfigHistory.class));
+    }
+
+    @Test
+    void upsert_clearanceDiscount_100_rejected99Allowed_c1() {
+        assertThrows(ResponseStatusException.class,
+                () -> service.upsert(SystemConfigService.PRICING_CLEARANCE_DISCOUNT_PERCENT, "100", "d", 9L));
+        assertThrows(ResponseStatusException.class,
+                () -> service.upsert(SystemConfigService.PRICING_TIME_WINDOW_DISCOUNT_PERCENT, "-1", "d", 9L));
+        service.upsert(SystemConfigService.PRICING_CLEARANCE_DISCOUNT_PERCENT, "99", "d", 9L);
+        verify(repository).save(any(SystemConfig.class));
+    }
+
+    @Test
+    void upsert_unregisteredKey_rejected400_c1() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert("pricing.some.flag", "1", "d", 9L));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("未注册"));
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void upsert_unregisteredExistingKey_grandfatherAllowed_c1() {
+        SystemConfig existing = new SystemConfig();
+        existing.setConfigKey("legacy.some.key");
+        existing.setConfigValue("1");
+        when(repository.findByIdForUpdate("legacy.some.key")).thenReturn(Optional.of(existing));
+        service.upsert("legacy.some.key", "2", "d", 9L);
+        verify(repository).save(any(SystemConfig.class));
+        verify(historyRepository).save(any(SystemConfigHistory.class));
+    }
+
+    @Test
+    void upsert_turnOffAuditSwitch_itselfLeavesHistory_c1() {
+        auditSwitchRow("true");
+        service.upsert(SystemConfigService.OPS_CONFIG_AUDIT_ENABLED, "false", "d", 9L);
+        verify(historyRepository).save(any(SystemConfigHistory.class));
+        verify(auditService).appendLog(9L, "CONFIG_UPSERT", "system_config",
+                SystemConfigService.OPS_CONFIG_AUDIT_ENABLED, "（未配置） → false");
+    }
+
+    @Test
+    void delete_dangerousKey_withoutConfirm_rejected_c1() {
+        assertThrows(ResponseStatusException.class,
+                () -> service.delete(SystemConfigService.RECHARGE_BONUS_PERCENT, 9L, false));
+        verify(repository, never()).deleteById(anyString());
+    }
+
+    @Test
+    void delete_dangerousKey_withConfirm_leavesHistory_c1() {
+        SystemConfig existing = new SystemConfig();
+        existing.setConfigKey(SystemConfigService.RECHARGE_BONUS_PERCENT);
+        existing.setConfigValue("10");
+        when(repository.findByIdForUpdate(SystemConfigService.RECHARGE_BONUS_PERCENT))
+                .thenReturn(Optional.of(existing));
+        service.delete(SystemConfigService.RECHARGE_BONUS_PERCENT, 9L, true);
+        verify(repository).deleteById(SystemConfigService.RECHARGE_BONUS_PERCENT);
+        verify(historyRepository).save(any(SystemConfigHistory.class));
+    }
+
+    @Test
+    void previewChange_dangerousKey_returnsImpactWithoutSaving_c1() {
+        var preview = service.previewChange(SystemConfigService.RECHARGE_BONUS_PERCENT, "10");
+        assertEquals(Boolean.TRUE, preview.get("dangerous"));
+        assertTrue(String.valueOf(preview.get("impact")).contains("充值赠送"));
+        verify(repository, never()).save(any());
+        assertThrows(ResponseStatusException.class,
+                () -> service.previewChange(SystemConfigService.RECHARGE_BONUS_PERCENT, "1000"));
     }
 }

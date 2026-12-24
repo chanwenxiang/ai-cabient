@@ -186,16 +186,41 @@ public class MerchantFinanceService {
         Page<CabinetOrder> page = queryOrders(userId, deviceId, null, null, null, null, false, pageable);
         Map<String, Integer> qtyByOrder = orderLineRepository.sumQuantityByOrderIds(
                 page.getContent().stream().map(CabinetOrder::getOrderId).toList());
-        StringBuilder sb = new StringBuilder("orderId,sessionId,deviceId,totalAmountCents,status,lineCount,createdAt\n");
+        // 第六轮路C 对账中文化：中文表头、金额元+分并存、柜名补充编号、状态中文、合计行、截断标记。
+        StringBuilder sb = new StringBuilder(
+                "订单号,会话号,货柜名称,货柜编号,订单金额(元),订单金额(分),已退款(元),已退款(分),订单状态,商品件数,下单时间\n");
+        long totalCents = 0;
+        long refundedCents = 0;
+        long totalQty = 0;
         for (CabinetOrder o : page.getContent()) {
+            totalCents += o.getTotalAmountCents();
+            refundedCents += o.getRefundedCents();
+            int qty = qtyByOrder.getOrDefault(o.getOrderId(), 0);
+            totalQty += qty;
             sb.append(csv(o.getOrderId())).append(',')
                     .append(csv(o.getSessionId())).append(',')
+                    .append(csv(o.getDeviceName() == null || o.getDeviceName().isBlank()
+                            ? o.getDeviceId() : o.getDeviceName())).append(',')
                     .append(csv(o.getDeviceId())).append(',')
+                    .append(com.aicabinet.trade.service.support.ReconciliationCsv
+                            .yuan(o.getTotalAmountCents())).append(',')
                     .append(o.getTotalAmountCents()).append(',')
-                    .append(csv(o.getStatus())).append(',')
-                    .append(qtyByOrder.getOrDefault(o.getOrderId(), 0)).append(',')
-                    .append(csv(String.valueOf(o.getCreatedAt()))).append('\n');
+                    .append(com.aicabinet.trade.service.support.ReconciliationCsv
+                            .yuan(o.getRefundedCents())).append(',')
+                    .append(o.getRefundedCents()).append(',')
+                    .append(csv(com.aicabinet.trade.service.support.ReconciliationCsv
+                            .orderStatusLabel(o.getStatus()))).append(',')
+                    .append(qty).append(',')
+                    .append(csv(com.aicabinet.trade.service.support.ReconciliationCsv
+                            .timestamp(o.getCreatedAt()))).append('\n');
         }
+        sb.append("合计,,,,")
+                .append(com.aicabinet.trade.service.support.ReconciliationCsv.yuan(totalCents)).append(',')
+                .append(totalCents).append(',')
+                .append(com.aicabinet.trade.service.support.ReconciliationCsv.yuan(refundedCents)).append(',')
+                .append(refundedCents).append(",,").append(totalQty).append(",\n");
+        sb.append(com.aicabinet.trade.service.support.ReconciliationCsv.truncationNote(
+                page.getTotalElements(), page.getContent().size(), EXPORT_LIMIT));
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -356,7 +381,13 @@ public class MerchantFinanceService {
     /**
      * 商户账单（图4 对照，叮当小柜商户版账单页，2026-10-15 用户拍板新页实现）。
      * 月×设备（deviceId 空=全部设备）聚合，销售报表口径：
-     * 利润额 = 销售额 − 即时退款 − 余额退款 − 商品成本 − 流量费。
+     * 利润额 = 销售额 − 商品成本 − 流量费 − 商户承担券成本（C3）。
+     * 🔴 销售额是剩余行口径：部分退款会把订单行改写为剩余行
+     * （SettlementPartialRefundService），行金额已净掉退款，利润再减退款合计
+     * 即双减（第四轮审查 C3）。全额退（REFUNDED）不进销售额/券成本聚合：部分退满额
+     * 剩余行本为空，争议免单全额退不改写行（橙项A），纳入即虚计毛利。即时/余额退款字段仅展示当期退款发生额
+     * （refund_flow 按退款日归桶），不进利润公式。券成本按 cost_bearer：
+     * PLATFORM 承担不扣商户，其余扣商户（同月结让利口径）。
      * 与月度结算单（分账口径 CB-020）并存，口径不同不互相替代。
      *
      * @param month    yyyy-MM；空=当月
@@ -396,6 +427,15 @@ public class MerchantFinanceService {
         Map<String, Object[]> refundsByDay = new LinkedHashMap<>();
         for (Object[] row : orderLineRepository.merchantBillRefundsByDay(merchantIds, start, end, deviceFilter)) {
             refundsByDay.put(String.valueOf(row[0]), row);
+        }
+        // C3：商户承担券成本（平台承担不扣商户），与销售额同为剩余口径、按订单日归桶
+        Map<String, Object[]> couponCostByDay = new LinkedHashMap<>();
+        List<Object[]> couponRows = orderLineRepository.merchantBillCouponCostByDay(
+                merchantIds, start, end, deviceFilter);
+        if (couponRows != null) {
+            for (Object[] row : couponRows) {
+                couponCostByDay.put(String.valueOf(row[0]), row);
+            }
         }
 
         // 流量费（MA-272）：全量视图读「真扣过钱」的日结台账，不再读月度出账表。
@@ -445,6 +485,7 @@ public class MerchantFinanceService {
         long instantRefundCents = 0;
         long balanceRefundCents = 0;
         long cogsCents = 0;
+        long merchantCouponCostCents = 0;
         LocalDate d = ym.atDay(1);
         while (!d.isAfter(ym.atEndOfMonth())) {
             String key = d.toString();
@@ -456,15 +497,19 @@ public class MerchantFinanceService {
             long dayCogs = s == null ? 0L : asLong(row(s, 3));
             long dayInstant = r == null ? 0L : asLong(row(r, 1));
             long dayBalance = r == null ? 0L : asLong(row(r, 2));
+            Object[] cc = couponCostByDay.get(key);
+            long dayCouponCost = cc == null ? 0L : Math.max(0L, asLong(row(cc, 1)));
             if (dayOrders > 0 || dayInstant > 0 || dayBalance > 0) {
                 // 老系统账单按日展示（日粒度无流量费出账，计 0；月合计单列）
+                // C3：日利润同样不减退款（剩余行销售额已净），只减成本与商户券成本
                 days.add(new MerchantBillDayDto(key, dayOrders, daySales, dayQty,
-                        dayInstant, dayBalance, daySales - dayInstant - dayBalance - dayCogs));
+                        dayInstant, dayBalance, daySales - dayCogs - dayCouponCost));
             }
             orderCount += dayOrders;
             salesCents += daySales;
             salesQty += dayQty;
             cogsCents += dayCogs;
+            merchantCouponCostCents += dayCouponCost;
             instantRefundCents += dayInstant;
             balanceRefundCents += dayBalance;
             d = d.plusDays(1);
@@ -472,10 +517,22 @@ public class MerchantFinanceService {
 
         // deviceName 不在此解析：设备清单由前端从 /merchant/devices 带名称下拉，避免跨域查设备表
         long refundedTotal = instantRefundCents + balanceRefundCents;
+        // C3：利润只减一次退款——剩余行销售额已净掉退款，故公式不再减 refundedTotal
+        // （该字段仅展示当期退款发生额）；商户承担券成本计入，平台承担不扣商户。
+        long profitCents = monthlyBillProfitCents(salesCents, cogsCents, dataFeeCents,
+                merchantCouponCostCents);
         return new MerchantMonthlyBillDto(ym.toString(), normalizedDeviceId, null,
                 orderCount, salesCents, salesQty, instantRefundCents, balanceRefundCents,
                 refundedTotal, cogsCents, dataFeeCents, dataFeeBasis,
-                salesCents - refundedTotal - cogsCents - dataFeeCents, days);
+                merchantCouponCostCents, profitCents, days);
+    }
+
+    /** C3 月账单利润纯函数：剩余行销售额 − 成本 − 流量费 − 商户承担券成本（退款不重复减）。 */
+    static long monthlyBillProfitCents(long salesCents, long cogsCents, long dataFeeCents,
+                                       long merchantCouponCostCents) {
+        // 单源委托勾稽桥（第六轮路C），公式不变
+        return com.aicabinet.trade.service.support.ProfitBridge
+                .monthlyProfitCents(salesCents, cogsCents, dataFeeCents, merchantCouponCostCents);
     }
 
     private static Object row(Object[] arr, int idx) {
@@ -510,7 +567,7 @@ public class MerchantFinanceService {
         }
         return new MerchantMonthlyBillDto(ym.toString(),
                 deviceId == null || deviceId.isBlank() ? null : deviceId.trim(),
-                null, 0, 0, 0, 0, 0, 0, 0, 0, "NONE", 0, List.of());
+                null, 0, 0, 0, 0, 0, 0, 0, 0, "NONE", 0, 0, List.of());
     }
 
     @Transactional(readOnly = true)
@@ -624,17 +681,31 @@ public class MerchantFinanceService {
         merchantPortalGuard.requireAccess(userId);
         List<MerchantDailySettlementDto> days = self.listDailySettlements(userId, fromDate, toDate);
         StringBuilder sb = new StringBuilder();
-        sb.append("date,orderCount,grossCents,platformCents,merchantCents,settledCents,pendingCents,failedCount\n");
+        sb.append("日期,订单数,交易总额(元),交易总额(分),平台抽成(元),平台抽成(分),商户应得(元),商户应得(分),已结算(元),已结算(分),待结算(元),待结算(分),失败笔数\n");
+        long orders = 0, gross = 0, platform = 0, merchant = 0, settled = 0, pending = 0, failed = 0;
         for (MerchantDailySettlementDto d : days) {
-            sb.append(d.date()).append(',')
-                    .append(d.orderCount()).append(',')
-                    .append(d.grossCents()).append(',')
-                    .append(d.platformCents()).append(',')
-                    .append(d.merchantCents()).append(',')
-                    .append(d.settledCents()).append(',')
-                    .append(d.pendingCents()).append(',')
-                    .append(d.failedCount()).append('\n');
+            orders += d.orderCount();
+            gross += d.grossCents();
+            platform += d.platformCents();
+            merchant += d.merchantCents();
+            settled += d.settledCents();
+            pending += d.pendingCents();
+            failed += d.failedCount();
+            sb.append(d.date()).append(',').append(d.orderCount());
+            appendYuanCents(sb, d.grossCents());
+            appendYuanCents(sb, d.platformCents());
+            appendYuanCents(sb, d.merchantCents());
+            appendYuanCents(sb, d.settledCents());
+            appendYuanCents(sb, d.pendingCents());
+            sb.append(',').append(d.failedCount()).append('\n');
         }
+        sb.append("合计,").append(orders);
+        appendYuanCents(sb, gross);
+        appendYuanCents(sb, platform);
+        appendYuanCents(sb, merchant);
+        appendYuanCents(sb, settled);
+        appendYuanCents(sb, pending);
+        sb.append(',').append(failed).append('\n');
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -681,20 +752,49 @@ public class MerchantFinanceService {
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> allowed.contains(m.getMerchantId()))
                 .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        // 柜名补充编号：按订单冗余 deviceName 批量回填（查不到回落编号，不裸奔无名）
+        Map<String, String> deviceNameByOrder = new java.util.HashMap<>();
+        try {
+            var orders = orderRepository.selectBatchIds(page.getContent().stream()
+                    .map(OrderRevenueSplit::getOrderId).filter(Objects::nonNull).distinct().toList());
+            if (orders != null) {
+                for (CabinetOrder o : orders) {
+                    if (o.getDeviceName() != null && !o.getDeviceName().isBlank()) {
+                        deviceNameByOrder.put(o.getOrderId(), o.getDeviceName());
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 柜名是展示补充，查询失败不拖垮导出本身
+        }
         StringBuilder sb = new StringBuilder(
-                "splitId,orderId,merchantId,merchantName,deviceId,grossCents,platformCents,merchantCents,status,createdAt\n");
+                "分账号,订单号,商户名称,商户编号,货柜名称,货柜编号,交易总额(元),交易总额(分),平台抽成(元),平台抽成(分),商户应得(元),商户应得(分),分账状态,创建时间\n");
+        long gross = 0, platform = 0, merchant = 0;
         for (OrderRevenueSplit s : page.getContent()) {
+            gross += s.getGrossCents();
+            platform += s.getPlatformCents();
+            merchant += s.getMerchantCents();
             sb.append(csv(s.getSplitId())).append(',')
                     .append(csv(s.getOrderId())).append(',')
-                    .append(csv(s.getMerchantId())).append(',')
                     .append(csv(merchantNames.get(s.getMerchantId()))).append(',')
-                    .append(csv(s.getDeviceId())).append(',')
-                    .append(s.getGrossCents()).append(',')
-                    .append(s.getPlatformCents()).append(',')
-                    .append(s.getMerchantCents()).append(',')
-                    .append(csv(s.getStatus())).append(',')
-                    .append(csv(String.valueOf(s.getCreatedAt()))).append('\n');
+                    .append(csv(s.getMerchantId())).append(',')
+                    .append(csv(deviceNameByOrder.getOrDefault(s.getOrderId(), s.getDeviceId()))).append(',')
+                    .append(csv(s.getDeviceId()));
+            appendYuanCents(sb, s.getGrossCents());
+            appendYuanCents(sb, s.getPlatformCents());
+            appendYuanCents(sb, s.getMerchantCents());
+            sb.append(',').append(csv(com.aicabinet.trade.service.support.ReconciliationCsv
+                            .splitStatusLabel(s.getStatus())))
+                    .append(',').append(csv(com.aicabinet.trade.service.support.ReconciliationCsv
+                            .timestamp(s.getCreatedAt()))).append('\n');
         }
+        sb.append("合计,,,,,");
+        appendYuanCents(sb, gross);
+        appendYuanCents(sb, platform);
+        appendYuanCents(sb, merchant);
+        sb.append(",,\n");
+        sb.append(com.aicabinet.trade.service.support.ReconciliationCsv.truncationNote(
+                page.getTotalElements(), page.getContent().size(), EXPORT_LIMIT));
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -909,6 +1009,12 @@ public class MerchantFinanceService {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    /** 金额双列：,元(2位小数),分（整数分勾稽列）。 */
+    private static void appendYuanCents(StringBuilder sb, long cents) {
+        sb.append(',').append(com.aicabinet.trade.service.support.ReconciliationCsv.yuan(cents))
+                .append(',').append(cents);
     }
 
     private static String csv(String value) {

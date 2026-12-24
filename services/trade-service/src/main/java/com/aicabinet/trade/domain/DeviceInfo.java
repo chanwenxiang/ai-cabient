@@ -55,6 +55,22 @@ public class DeviceInfo {
     /** 门磁状态最近上报时间（V402）。 */
     private Instant doorReportedAt;
 
+    /**
+     * 供电状态 MAINS/BATTERY（V622）；null=从未收到电源信号。
+     * 🔴 将邑 V16 心跳/状态上报无电源字段，现役将邑柜恒 null——null 绝不触发停售/拦截，
+     * 见 {@code DevicePowerService} 与 docs/ops/power-outage-runbook.md。
+     */
+    private String powerSupplyStatus;
+
+    /** 市电断供起始时刻（V622，仅首次断供上报写入，恢复市电清空）；电池将尽估算锚点。 */
+    private Instant powerOutageSince;
+
+    /** 电源状态最近上报时间（V622）。 */
+    private Instant powerReportedAt;
+
+    /** 备用电池电量百分比 0-100（V622，设备直报才有；null=未知）。 */
+    private Integer batteryLevelPercent;
+
     private Double latitude;
     private Double longitude;
 
@@ -83,6 +99,12 @@ public class DeviceInfo {
     /** 停售原因（人工锁机 / 离线超时等） */
     private String salesLockReason;
 
+    /** 锁机原因枚举（V604）：MAINTENANCE/OFFLINE/MANUAL/LIFECYCLE；null=旧数据未分类。 */
+    private String salesLockReasonCode;
+
+    /** 预计恢复营业时间（维修锁机填写，消费者文案展示）；null=未知。 */
+    private Instant salesLockExpectedRecoveryAt;
+
     /** 最近一次解锁时间（离线自动锁机宽限用） */
     private Instant salesUnlockedAt;
 
@@ -109,6 +131,9 @@ public class DeviceInfo {
     private String coopMode;
 
     private Long depositCents;
+
+    /** 预授权档位 STANDARD（饮料零食，现行链）/ HIGH（高价品类，冻结下限 ¥100）；存量默认 STANDARD。 */
+    private String preauthTier;
 
     private Long dataFeeCents;
 

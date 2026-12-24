@@ -3,6 +3,18 @@
     <app-nav-bar title="争议处理" home-url="/pages/home/home" />
     <app-underline-tabs layout="auto" :items="tabs" :value="activeTab" @change="switchTab" />
     <view class="page-body">
+      <!-- 第四轮 B12：队列模式——结案/回复后自动打开下一条待处理 -->
+      <view v-if="activeTab === 'OPEN' && list.length" class="queue-bar">
+        <text class="queue-label">队列模式（处理完自动下一条）</text>
+        <text
+          role="switch"
+          :aria-checked="queueMode"
+          class="queue-switch"
+          :class="{ on: queueMode }"
+          @click="queueMode = !queueMode"
+          >{{ queueMode ? '开' : '关' }}</text
+        >
+      </view>
       <list-skeleton v-if="loading && !list.length" :rows="3" label="争议" />
       <error-state v-else-if="error && !list.length" :title="error" @retry="load" />
       <empty-state
@@ -243,6 +255,18 @@
             >无法确认本单的录像核验要求，请关闭后重新打开详情再试</text
           >
         </view>
+        <text v-if="queueMode && queueProgress" class="queue-progress">{{ queueProgress }}</text>
+        <!-- 第四轮 B12 回复模板：点选预填回复框，可编辑后再发，不直接发送 -->
+        <view v-if="canReplyDetail" class="reply-templates">
+          <text
+            v-for="tpl in DISPUTE_REPLY_TEMPLATES"
+            :key="tpl.label"
+            role="button"
+            class="reply-template-chip"
+            @click="replyFromDetail(tpl.text)"
+            >{{ tpl.label }}</text
+          >
+        </view>
         <view class="detail-actions">
           <app-button
             v-if="canResolveDetail && !detail?.assignee"
@@ -259,28 +283,29 @@
             :label="displayLabel('dispute_resolution', 'WAIVE')"
             @click="resolveFromDetail('WAIVE')"
           />
+          <!-- 第四轮 B12：常用结案（维持/按清单）前置，不再藏「更多」 -->
           <app-button
             v-if="canResolveDetail"
             variant="outline"
-            :label="moreActionsOpen ? '收起' : '更多'"
-            @click="moreActionsOpen = !moreActionsOpen"
+            :loading="resolving"
+            :disabled="!canSubmitResolve"
+            :label="displayLabel('dispute_resolution', 'KEEP')"
+            @click="resolveFromDetail('KEEP')"
           />
-          <template v-if="canResolveDetail && moreActionsOpen">
-            <app-button
-              variant="outline"
-              :loading="resolving"
-              :disabled="!canSubmitResolve"
-              :label="displayLabel('dispute_resolution', 'KEEP')"
-              @click="resolveFromDetail('KEEP')"
-            />
-            <app-button
-              variant="outline"
-              :loading="resolving"
-              :disabled="!canSubmitResolve"
-              :label="displayLabel('dispute_resolution', 'CONFIRM')"
-              @click="resolveFromDetail('CONFIRM')"
-            />
-          </template>
+          <app-button
+            v-if="canResolveDetail"
+            variant="outline"
+            :loading="resolving"
+            :disabled="!canSubmitResolve"
+            :label="displayLabel('dispute_resolution', 'CONFIRM')"
+            @click="resolveFromDetail('CONFIRM')"
+          />
+          <app-button
+            v-if="queueMode && queueNext"
+            variant="ghost"
+            label="下一条"
+            @click="goQueueNext"
+          />
           <app-button
             v-if="detail?.orderId"
             variant="outline"
@@ -343,6 +368,11 @@ import {
   playablePlaybackUrl
 } from '@/utils/dispute-list';
 import { mergeDisputeDetailRow, resolveDisputeDetailPermissions } from '@/utils/dispute-detail';
+import {
+  DISPUTE_REPLY_TEMPLATES,
+  disputeQueueProgress,
+  nextDisputeInQueue
+} from '@/utils/dispute-queue';
 import {
   DISPUTE_REPLY_DENIED_MESSAGE,
   DISPUTE_REPLY_PROMPT,
@@ -446,7 +476,32 @@ const canReplyDetail = ref(false);
 const canResolveDetail = ref(false);
 const resolving = ref(false);
 const claiming = ref(false);
-const moreActionsOpen = ref(false);
+/** 第四轮 B12 队列模式开关（默认关，不改变原处理习惯） */
+const queueMode = ref(false);
+const queueNext = computed(() =>
+  nextDisputeInQueue(list.value, detail.value?.ticketId, isTerminalDispute)
+);
+const queueProgress = computed(() =>
+  disputeQueueProgress(list.value, detail.value?.ticketId, isTerminalDispute)
+);
+
+function goQueueNext() {
+  const next = queueNext.value;
+  if (next) void onDetail(next);
+}
+
+/** 队列模式下处理完一条后自动打开下一条；无下一条则关抽屉并提示处理完 */
+async function advanceQueueAfterHandled(handledTicketId?: string) {
+  const next = nextDisputeInQueue(list.value, handledTicketId, isTerminalDispute);
+  await load();
+  if (next) {
+    const fresh = list.value.find((t) => t.ticketId === next.ticketId) || next;
+    await onDetail(fresh);
+  } else {
+    detailVisible.value = false;
+    showSuccess('队列已处理完');
+  }
+}
 
 /**
  * MA-513：录像核验必勾。判据由后端详情下发（与结案闸同源），不用「有无可播地址」反推——
@@ -680,7 +735,6 @@ async function onDetail(item: MerchantDisputeTicket | MerchantDisputeDetailView)
   const row = mergeDisputeDetailRow(item, apiSlice);
   detail.value = row;
   void hydrateEvidenceLocal();
-  moreActionsOpen.value = false;
   const perms = resolveDisputeDetailPermissions({
     status: row.status,
     canReplyFromApi: apiSlice?.canReply,
@@ -767,10 +821,15 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   if (!ok) return;
   resolving.value = true;
   try {
-    const res = await merchantApi.disputeResolve(detail.value!.ticketId!, body);
+    const handledTicketId = detail.value!.ticketId;
+    const res = await merchantApi.disputeResolve(handledTicketId!, body);
     showSuccess(res.message || displayLabel('dispute_status', 'RESOLVED'));
-    detailVisible.value = false;
-    await load();
+    if (queueMode.value) {
+      await advanceQueueAfterHandled(handledTicketId);
+    } else {
+      detailVisible.value = false;
+      await load();
+    }
   } catch (e) {
     showLongError(e, '结案失败');
   } finally {
@@ -778,10 +837,11 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   }
 }
 
-function replyFromDetail() {
+function replyFromDetail(templateText?: string) {
   if (!detail.value) return;
-  detailVisible.value = false;
-  void onReply(detail.value);
+  const item = detail.value;
+  if (!queueMode.value) detailVisible.value = false;
+  void onReply(item, templateText);
 }
 
 function goOrderFromDetail() {
@@ -831,20 +891,30 @@ function goDeviceFromDetail() {
 
 // 修复 2026-10-23：回复 POST 在途守卫（promptText 只挡弹窗期，确认后在途可重开弹窗二次提交）。
 let replying = false;
-async function onReply(item: MerchantDisputeTicket | MerchantDisputeDetailView) {
+async function onReply(
+  item: MerchantDisputeTicket | MerchantDisputeDetailView,
+  templateText?: string
+) {
   if (!canReply.value) {
     showError(DISPUTE_REPLY_DENIED_MESSAGE);
     return;
   }
   if (replying) return;
   if (!item.ticketId) return;
-  const body = await promptText({ ...DISPUTE_REPLY_PROMPT });
+  const body = await promptText({
+    ...DISPUTE_REPLY_PROMPT,
+    ...(templateText ? { defaultValue: templateText } : {})
+  });
   if (body == null) return;
   replying = true;
   try {
     await merchantApi.disputeReply(item.ticketId, body);
     showSuccess('已回复');
-    await load();
+    if (queueMode.value && detailVisible.value) {
+      await advanceQueueAfterHandled(item.ticketId);
+    } else {
+      await load();
+    }
   } catch (e) {
     showLongError(e, '回复失败');
   } finally {

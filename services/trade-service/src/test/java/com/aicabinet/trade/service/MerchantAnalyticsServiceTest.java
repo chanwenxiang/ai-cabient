@@ -25,6 +25,8 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,14 +62,13 @@ class MerchantAnalyticsServiceTest {
     void overview_usesBillableOrderCount_notZeroYuanOpens() {
         when(merchantFeaturePackService.allowedDeviceIdsForPack(1L, MerchantFeaturePacks.BIZ))
                 .thenReturn(Set.of("cab-1"));
-        when(lineRepository.sumRevenueByDeviceIdsSince(any(), any())).thenReturn(800L);
-        when(lineRepository.sumCogsByDeviceIdsSince(any(), any())).thenReturn(200L);
+        when(orderRepository.sumNetRevenue(any(), any(), isNull(), any())).thenReturn(800L);
+        when(lineRepository.sumCogsCountable(any(), any(), isNull(), any())).thenReturn(200L);
         when(writeOffRepository.sumCostCentsByDeviceIdsSince(any(), any())).thenReturn(0L);
-        when(lineRepository.sumRevenueByDeviceIdsBetween(any(), any(), any())).thenReturn(0L);
-        when(lineRepository.sumCogsByDeviceIdsBetween(any(), any(), any())).thenReturn(0L);
-        when(orderRepository.countBillableByDeviceIdInAndCreatedAtBetween(any(), any(), any()))
+        when(orderRepository.sumNetRevenue(any(), any(), notNull(), any())).thenReturn(0L);
+        when(lineRepository.sumCogsCountable(any(), any(), notNull(), any())).thenReturn(0L);
+        when(orderRepository.countCountable(any(), any(), any(), any()))
                 .thenReturn(2L);
-        when(orderRepository.sumTotalAmountByDeviceIdInSince(any(), any())).thenReturn(800L);
         List<Object[]> skuRows = new java.util.ArrayList<>();
         skuRows.add(new Object[]{"sku-1", "汽水", 2L, 800L, 200L});
         when(lineRepository.skuBreakdownByDevicesSince(any(), any())).thenReturn(skuRows);
@@ -94,14 +95,13 @@ class MerchantAnalyticsServiceTest {
     void overview_topSkus_keepsDelistedSkusThatSold() {
         when(merchantFeaturePackService.allowedDeviceIdsForPack(1L, MerchantFeaturePacks.BIZ))
                 .thenReturn(Set.of("cab-1"));
-        when(lineRepository.sumRevenueByDeviceIdsSince(any(), any())).thenReturn(1750L);
-        when(lineRepository.sumCogsByDeviceIdsSince(any(), any())).thenReturn(0L);
+        when(orderRepository.sumNetRevenue(any(), any(), isNull(), any())).thenReturn(1750L);
+        when(lineRepository.sumCogsCountable(any(), any(), isNull(), any())).thenReturn(0L);
         when(writeOffRepository.sumCostCentsByDeviceIdsSince(any(), any())).thenReturn(0L);
-        when(lineRepository.sumRevenueByDeviceIdsBetween(any(), any(), any())).thenReturn(0L);
-        when(lineRepository.sumCogsByDeviceIdsBetween(any(), any(), any())).thenReturn(0L);
-        when(orderRepository.countBillableByDeviceIdInAndCreatedAtBetween(any(), any(), any()))
+        when(orderRepository.sumNetRevenue(any(), any(), notNull(), any())).thenReturn(0L);
+        when(lineRepository.sumCogsCountable(any(), any(), notNull(), any())).thenReturn(0L);
+        when(orderRepository.countCountable(any(), any(), any(), any()))
                 .thenReturn(4L);
-        when(orderRepository.sumTotalAmountByDeviceIdInSince(any(), any())).thenReturn(1750L);
         List<Object[]> skuRows = new java.util.ArrayList<>();
         skuRows.add(new Object[]{"SKU-OFF", "纯牛奶 250ml", 3L, 1350L, 750L});
         skuRows.add(new Object[]{"SKU-ON", "汽水", 1L, 400L, 200L});
@@ -125,14 +125,13 @@ class MerchantAnalyticsServiceTest {
     void overview_stockoutEstimate_skipsDelistedZeroStockSku() {
         when(merchantFeaturePackService.allowedDeviceIdsForPack(1L, MerchantFeaturePacks.BIZ))
                 .thenReturn(Set.of("cab-1"));
-        when(lineRepository.sumRevenueByDeviceIdsSince(any(), any())).thenReturn(2150L);
-        when(lineRepository.sumCogsByDeviceIdsSince(any(), any())).thenReturn(1150L);
+        when(orderRepository.sumNetRevenue(any(), any(), isNull(), any())).thenReturn(2150L);
+        when(lineRepository.sumCogsCountable(any(), any(), isNull(), any())).thenReturn(1150L);
         when(writeOffRepository.sumCostCentsByDeviceIdsSince(any(), any())).thenReturn(0L);
-        when(lineRepository.sumRevenueByDeviceIdsBetween(any(), any(), any())).thenReturn(0L);
-        when(lineRepository.sumCogsByDeviceIdsBetween(any(), any(), any())).thenReturn(0L);
-        when(orderRepository.countBillableByDeviceIdInAndCreatedAtBetween(any(), any(), any()))
+        when(orderRepository.sumNetRevenue(any(), any(), notNull(), any())).thenReturn(0L);
+        when(lineRepository.sumCogsCountable(any(), any(), notNull(), any())).thenReturn(0L);
+        when(orderRepository.countCountable(any(), any(), any(), any()))
                 .thenReturn(5L);
-        when(orderRepository.sumTotalAmountByDeviceIdInSince(any(), any())).thenReturn(2150L);
         List<Object[]> skuRows = new java.util.ArrayList<>();
         // 下架品清零后账面 0、窗口内仍卖过 ⇒ 不得计入「缺货 N 种 · 估损」
         skuRows.add(new Object[]{"SKU-DEL", "已下架汽水", 3L, 1350L, 750L});
@@ -237,6 +236,62 @@ class MerchantAnalyticsServiceTest {
 
         assertEquals(1, rows.size());
         assertEquals("SKU-ON", rows.get(0).skuId());
+    }
+
+    @Test
+    void deviceCompare_ranksByRevenue_withMarginSellThroughAndCover() {
+        com.aicabinet.trade.domain.DeviceInfo cabA = new com.aicabinet.trade.domain.DeviceInfo();
+        cabA.setDeviceId("cab-a");
+        cabA.setDeviceName("A柜");
+        cabA.setOnlineStatus("ONLINE");
+        com.aicabinet.trade.domain.DeviceInfo cabB = new com.aicabinet.trade.domain.DeviceInfo();
+        cabB.setDeviceId("cab-b");
+        cabB.setDeviceName("B柜");
+        cabB.setOnlineStatus("OFFLINE");
+        when(merchantFeaturePackService.allowedDevicesForPack(1L, MerchantFeaturePacks.BIZ))
+                .thenReturn(List.of(cabB, cabA));
+        when(orderRepository.sumNetRevenue(eq(Set.of("cab-a")), any(), isNull(), any()))
+                .thenReturn(10000L);
+        when(orderRepository.sumNetRevenue(eq(Set.of("cab-b")), any(), isNull(), any()))
+                .thenReturn(3000L);
+        when(lineRepository.sumCogsCountable(eq(Set.of("cab-a")), any(), isNull(), any()))
+                .thenReturn(6000L);
+        when(lineRepository.sumCogsCountable(eq(Set.of("cab-b")), any(), isNull(), any()))
+                .thenReturn(2400L);
+        when(orderRepository.countCountable(eq(Set.of("cab-a")), any(), any(), any()))
+                .thenReturn(20L);
+        when(orderRepository.countCountable(eq(Set.of("cab-b")), any(), any(), any()))
+                .thenReturn(5L);
+        List<Object[]> rowsA = new java.util.ArrayList<>();
+        rowsA.add(new Object[]{"SKU-1", "汽水", 70L, 10000L, 6000L});
+        when(lineRepository.skuBreakdownByDevicesSince(eq(Set.of("cab-a")), any()))
+                .thenReturn(rowsA);
+        when(lineRepository.skuBreakdownByDevicesSince(eq(Set.of("cab-b")), any()))
+                .thenReturn(List.of());
+        DeviceSkuInventory invA = new DeviceSkuInventory();
+        invA.setId(new DeviceSkuInventoryId("cab-a", "SKU-1"));
+        invA.setQuantity(70);
+        DeviceSkuInventory invB = new DeviceSkuInventory();
+        invB.setId(new DeviceSkuInventoryId("cab-b", "SKU-1"));
+        invB.setQuantity(30);
+        when(inventoryRepository.findByIdDeviceIdIn(eq(Set.of("cab-a"))))
+                .thenReturn(List.of(invA));
+        when(inventoryRepository.findByIdDeviceIdIn(eq(Set.of("cab-b"))))
+                .thenReturn(List.of(invB));
+        when(inventoryLotService.deviceUsesLotLedger(any())).thenReturn(false);
+        when(slotRepository.listByDeviceIds(any())).thenReturn(List.of());
+        when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(activeSku("SKU-1")));
+
+        var rows = service.deviceCompare(1L, 7, "revenue");
+
+        assertEquals(2, rows.size());
+        assertEquals("cab-a", rows.get(0).deviceId());
+        assertEquals(4000, rows.get(0).grossMarginCents());
+        assertEquals(1.0, rows.get(0).sellThroughRate(), 0.001);
+        assertEquals(7.0, rows.get(0).coverDays(), 0.001);
+        assertEquals("cab-b", rows.get(1).deviceId());
+        assertEquals(0.0, rows.get(1).sellThroughRate(), 0.001);
+        org.junit.jupiter.api.Assertions.assertNull(rows.get(1).coverDays());
     }
 
     private static SkuCatalog activeSku(String skuId) {

@@ -54,6 +54,21 @@ public interface MemberPointsLogMapper extends BaseTradeMapper<MemberPointsLog> 
                 .lt(MemberPointsLog::getExpireAt, to));
     }
 
+    /**
+     * V607：该会员对某兑换项的历史兑换次数（per-user 限兑判据）。
+     * source_id 两种形态：旧 {@code REDEEM-<itemId>}、新 {@code REDEEM-<itemId>:<couponId>}；
+     * 用等值 + 带冒号前缀匹配，避免 itemId=1 误伤 itemId=12。含已过期退分的兑换（防循环刷）。
+     */
+    default long countRedeemsByMemberAndItem(Long memberId, Long itemId) {
+        String base = "REDEEM-" + itemId;
+        Long c = selectCount(Wrappers.<MemberPointsLog>lambdaQuery()
+                .eq(MemberPointsLog::getMemberId, memberId)
+                .eq(MemberPointsLog::getSourceType, "REDEEM")
+                .and(w -> w.eq(MemberPointsLog::getSourceId, base)
+                        .or().likeRight(MemberPointsLog::getSourceId, base + ":")));
+        return c == null ? 0L : c;
+    }
+
     /** 幂等检查：同源（如订单）是否已发放积分。 */
     default boolean existsByMemberAndSource(Long memberId, String sourceType, String sourceId) {
         Long c = selectCount(Wrappers.<MemberPointsLog>lambdaQuery()

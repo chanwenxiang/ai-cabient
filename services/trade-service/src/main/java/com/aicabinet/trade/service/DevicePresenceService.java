@@ -23,6 +23,11 @@ import java.util.function.Supplier;
 public class DevicePresenceService {
     private static final String DEVICE_PRESENCE = "device-presence";
 
+    /** 离线自动锁机锁因（V604 枚举）：自动解锁只认它，见 {@link #isOfflineAutoLock}。 */
+    static final String OFFLINE_LOCK_REASON_CODE = "OFFLINE";
+    /** 存量离线锁（reasonCode 落地前写入）的系统文案前缀，仅 code 为空时作兼容判据。 */
+    static final String LEGACY_OFFLINE_LOCK_REASON_PREFIX = "离线超时自动停售";
+
 
     private static final Logger log = LoggerFactory.getLogger(DevicePresenceService.class);
 
@@ -155,8 +160,10 @@ public class DevicePresenceService {
         }));
         int reported = reportPersistentOfflineDevices(offlineAfterMinutes);
         int locked = autoLockLongOfflineDevices();
+        int unlocked = autoUnlockStableOnlineDevices();
         cabinetMetrics.refreshDeviceGauges(deviceRepository);
-        summary = "标记离线 " + stale.size() + " 台，补报离线 " + reported + " 台，自动锁机 " + locked + " 台";
+        summary = "标记离线 " + stale.size() + " 台，补报离线 " + reported + " 台，自动锁机 " + locked
+                + " 台，稳定在线自动解锁 " + unlocked + " 台";
         } catch (Exception e) {
             failed = true;
             taskService.finish(DEVICE_PRESENCE, "FAILED", e.getMessage(), start);
@@ -341,9 +348,14 @@ public class DevicePresenceService {
                 }
                 d.setSalesLocked(true);
                 d.setSalesLockReason("离线超时自动停售（超 " + lockAfterMinutes + " 分钟）");
+                // 离线自愈判据单源：reasonCode=OFFLINE 是「稳定在线自动解锁」唯一认的系统锁因
+                // （维修 MAINTENANCE/人工 MANUAL/生命周期 LIFECYCLE 永不自动解）。
+                d.setSalesLockReasonCode(OFFLINE_LOCK_REASON_CODE);
+                d.setSalesLockExpectedRecoveryAt(null);
                 d.setSalesUnlockedAt(null);
                 deviceRepository.save(d);
                 deviceRepository.clearSalesUnlockedAt(d.getDeviceId());
+                deviceRepository.clearSalesLockExpectedRecoveryAt(d.getDeviceId());
                 opsExceptionService.report("DEVICE_FAULT", "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(d.getDeviceId(), null, null, null),
                         OpsExceptionService.OFFLINE_AUTO_LOCK_TITLE,
@@ -361,6 +373,97 @@ public class DevicePresenceService {
             }
         }
         return locked;
+    }
+
+    /**
+     * 是否「离线自动锁」——自动解锁的唯一放行判据（正向白名单，fail-closed）：
+     * reasonCode=OFFLINE；或存量锁 code 为空且文案为系统离线锁前缀。
+     * MAINTENANCE/MANUAL/LIFECYCLE 及商户/策略等其它锁一律不认，新增锁因忘了归类
+     * 表现为「解不开」（可见）而非误解（静默越权）。
+     */
+    static boolean isOfflineAutoLock(DeviceInfo d) {
+        if (d == null || !d.salesLockedEnabled()) {
+            return false;
+        }
+        String code = d.getSalesLockReasonCode();
+        if (code != null && !code.isBlank()) {
+            return OFFLINE_LOCK_REASON_CODE.equalsIgnoreCase(code.trim());
+        }
+        String reason = d.getSalesLockReason();
+        return reason != null && reason.trim().startsWith(LEGACY_OFFLINE_LOCK_REASON_PREFIX);
+    }
+
+    /**
+     * 稳定在线自动解锁（离线自愈）：离线锁柜机恢复在线且连续稳定达到配置分钟数
+     * （默认 5，{@code device.offline.auto_unlock_stable_minutes}）后自动恢复营业。
+     * <p>抖动抑制：判据是 {@code onlineSince}（离线→在线边沿写入、离线即清）距今的时长，
+     * 期间任何一次离线都会清掉 onlineSince 重新计时，闪断重连不会误解。
+     * <p>只解离线锁（{@link #isOfflineAutoLock}）；平台禁售（saleForbidden）与非投放
+     * 生命周期（INBOUND/RETURNING/RETIRED 等）不解——那两类不是「离线」问题。
+     * 返回本次解锁台数。
+     */
+    int autoUnlockStableOnlineDevices() {
+        if (!systemConfigService.getBoolean(
+                SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_ENABLED, true)) {
+            return 0;
+        }
+        int stableMinutes = systemConfigService.getInt(
+                SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES,
+                SystemConfigService.DEFAULT_DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES);
+        if (stableMinutes <= 0) {
+            // 0/负数不解释为「立即解锁」：抖动抑制被关掉等于闪断即复机，回落默认 5。
+            log.warn("CONFIG {} = {} 非法（须 >0），按默认 {} 分钟处理",
+                    SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES, stableMinutes,
+                    SystemConfigService.DEFAULT_DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES);
+            stableMinutes = SystemConfigService.DEFAULT_DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES;
+        }
+        final int stable = stableMinutes;
+        Instant cutoff = Instant.now().minus(stable, ChronoUnit.MINUTES);
+        int unlocked = 0;
+        for (DeviceInfo candidate : deviceRepository
+                .findByOnlineStatusAndSalesLockedTrueAndOnlineSinceBefore(
+                        CabinetConstants.DEVICE_ONLINE, cutoff, 500)) {
+            Boolean applied = runWithDeviceSalesLock(candidate.getDeviceId(), () -> {
+                DeviceInfo d = deviceRepository.findByIdForUpdate(candidate.getDeviceId()).orElse(null);
+                // 锁内复读：候选到拿锁之间可能又离线（onlineSince 已清/重置）、被人工改锁因
+                // 或被平台禁售，任一成立都不得自动解锁。
+                if (d == null || !isOfflineAutoLock(d)
+                        || !CabinetConstants.DEVICE_ONLINE.equalsIgnoreCase(d.getOnlineStatus())
+                        || d.getOnlineSince() == null || d.getOnlineSince().isAfter(cutoff)
+                        || Boolean.TRUE.equals(d.getSaleForbidden())
+                        || !isDeployedLifecycle(d.getLifecycleStatus())) {
+                    return false;
+                }
+                d.setSalesLocked(false);
+                d.setSalesLockReason(null);
+                d.setSalesLockReasonCode(null);
+                d.setSalesLockExpectedRecoveryAt(null);
+                d.setSalesUnlockedAt(Instant.now());
+                deviceRepository.save(d);
+                // updateById 跳 null：显式清锁因文案与枚举，防残留与 sales_locked=false 自相矛盾。
+                deviceRepository.clearSalesLockReason(d.getDeviceId());
+                deviceRepository.clearSalesLockMeta(d.getDeviceId());
+                opsExceptionService.resolveOfflineAutoLockFault(d.getDeviceId(),
+                        "设备稳定在线满 " + stable + " 分钟，自动解锁恢复营业");
+                auditService.appendLog(0L, "DEVICE_AUTO_UNLOCK_STABLE_ONLINE", "DEVICE", d.getDeviceId(),
+                        "稳定在线满 " + stable + " 分钟，离线锁自动解除");
+                log.info("device auto sales-unlocked after stable online device={} minutes={}",
+                        d.getDeviceId(), stable);
+                safeClearIncidentAlert(d.getDeviceId(),
+                        MerchantDeviceIncidentNotifyService.ALERT_SALES_LOCKED);
+                return true;
+            });
+            if (Boolean.TRUE.equals(applied)) {
+                unlocked++;
+            }
+        }
+        return unlocked;
+    }
+
+    /** 投放态判据：null 为历史行按 DEPLOYED 处理（与 DeviceAssetService.normalizeLifecycle 同口径）。 */
+    private static boolean isDeployedLifecycle(String lifecycleStatus) {
+        return lifecycleStatus == null || lifecycleStatus.isBlank()
+                || "DEPLOYED".equalsIgnoreCase(lifecycleStatus.trim());
     }
 
     private DeviceInfo registerUnknown(String deviceId) {

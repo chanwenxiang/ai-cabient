@@ -1,0 +1,158 @@
+package com.aicabinet.trade.service;
+
+import com.aicabinet.common.dto.BatchRefundRequest;
+import com.aicabinet.common.dto.BatchRefundResultDto;
+import com.aicabinet.common.dto.OrderRefundRequest;
+import com.aicabinet.common.dto.OrderRefundResultDto;
+import com.aicabinet.trade.domain.BatchRefund;
+import com.aicabinet.trade.domain.BatchRefundItem;
+import com.aicabinet.trade.mapper.BatchRefundItemMapper;
+import com.aicabinet.trade.mapper.BatchRefundMapper;
+import com.aicabinet.trade.mapper.DriftMonitorMapper;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.web.server.ResponseStatusException;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** V613 批量退款：二次确认/金额上限门禁、逐单幂等键、失败清单、责任方透传。 */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class BatchRefundServiceTest {
+
+    @Mock private DriftMonitorMapper driftMonitorMapper;
+    @Mock private BatchRefundMapper batchMapper;
+    @Mock private BatchRefundItemMapper itemMapper;
+    @Mock private DisputeService disputeService;
+    @Mock private PermissionService permissionService;
+    @Mock private MerchantScopeService merchantScopeService;
+    @Mock private ApprovalWorkflowService approvalWorkflowService;
+
+    private BatchRefundService service;
+    private final Instant from = Instant.parse("2026-12-23T00:00:00Z");
+    private final Instant to = Instant.parse("2026-12-24T00:00:00Z");
+
+    @BeforeEach
+    void setUp() {
+        service = new BatchRefundService(driftMonitorMapper, batchMapper, itemMapper,
+                disputeService, permissionService, merchantScopeService, approvalWorkflowService);
+    }
+
+    private BatchRefundRequest request(Boolean confirm) {
+        return new BatchRefundRequest("D1", from, to, "识别故障批量退款", false,
+                "VENDOR", "client-batch-1", confirm);
+    }
+
+    private static LinkedHashMap<String, Object> candidate(String orderId, long amountCents) {
+        LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+        row.put("order_id", orderId);
+        row.put("amount_cents", amountCents);
+        row.put("status", "PAID");
+        return row;
+    }
+
+    @Test
+    void create_withoutConfirm_rejected() {
+        assertThrows(ResponseStatusException.class, () -> service.create(1L, request(false)));
+    }
+
+    @Test
+    void create_overAmountCap_rejected() {
+        when(batchMapper.findByClientBatchId("client-batch-1")).thenReturn(Optional.empty());
+        when(driftMonitorMapper.selectBatchRefundCandidates(eq("D1"), eq(from), eq(to), eq(201)))
+                .thenReturn(List.of(candidate("O1", 500_001L)));
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L, request(true)));
+        assertTrue(e.getReason().contains("超上限"));
+    }
+
+    @Test
+    void preview_reportsTotalsAndCapFlag() {
+        when(driftMonitorMapper.selectBatchRefundCandidates(eq("D1"), eq(from), eq(to), eq(201)))
+                .thenReturn(List.of(candidate("O1", 1200L), candidate("O2", 800L)));
+
+        BatchRefundResultDto preview = service.preview(1L, request(null));
+
+        assertEquals(2, preview.totalOrders());
+        assertEquals(2000L, preview.totalAmountCents());
+        assertEquals("VENDOR", preview.responsibilityParty());
+    }
+
+    @Test
+    void execute_partialFailure_keepsFailureListAndPassesResponsibility() {
+        BatchRefund batch = new BatchRefund();
+        batch.setBatchId("B1");
+        batch.setDeviceId("D1");
+        batch.setReason("识别故障批量退款");
+        batch.setRestoreInventory(false);
+        batch.setResponsibilityParty("VENDOR");
+        batch.setStatus("APPROVED");
+        batch.setTotalOrders(2);
+        batch.setTotalAmountCents(2000L);
+        BatchRefundItem ok = item(1L, "O1", 1200L);
+        BatchRefundItem bad = item(2L, "O2", 800L);
+        when(batchMapper.findById("B1")).thenReturn(Optional.of(batch));
+        when(batchMapper.update(any(), any())).thenReturn(1);
+        when(itemMapper.findByBatchId("B1")).thenReturn(List.of(ok, bad));
+        when(disputeService.refundByOperator(eq(1L), eq("O1"), any()))
+                .thenReturn(new OrderRefundResultDto("O1", "S1", null, "REFUNDED", 1200,
+                        "BALANCE", "ok", false, false));
+        when(disputeService.refundByOperator(eq(1L), eq("O2"), any()))
+                .thenThrow(new ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT, "订单已退款"));
+
+        BatchRefundResultDto result = service.execute(1L, "B1");
+
+        assertEquals("PARTIAL_FAILED", result.status());
+        assertEquals(1, result.successCount());
+        assertEquals(1, result.failureCount());
+        assertEquals(1200L, result.refundedCents());
+        assertEquals("FAILED", result.items().get(1).status());
+        assertTrue(result.items().get(1).errorMessage().contains("已退款"));
+        ArgumentCaptor<OrderRefundRequest> captor = ArgumentCaptor.forClass(OrderRefundRequest.class);
+        verify(disputeService).refundByOperator(eq(1L), eq("O1"), captor.capture());
+        assertEquals("VENDOR", captor.getValue().responsibilityParty());
+        assertEquals(Boolean.FALSE, captor.getValue().restoreInventory());
+        assertEquals("batch-B1-O1", captor.getValue().clientRefundId());
+    }
+
+    @Test
+    void execute_pendingApprovalNotApproved_blocked() {
+        BatchRefund batch = new BatchRefund();
+        batch.setBatchId("B2");
+        batch.setDeviceId("D1");
+        batch.setStatus("PENDING_APPROVAL");
+        when(batchMapper.findById("B2")).thenReturn(Optional.of(batch));
+        when(approvalWorkflowService.isInstanceApproved("BATCH_ORDER_REFUND", "B2"))
+                .thenReturn(false);
+
+        assertThrows(ResponseStatusException.class, () -> service.execute(1L, "B2"));
+    }
+
+    private static BatchRefundItem item(Long id, String orderId, long amountCents) {
+        BatchRefundItem item = new BatchRefundItem();
+        item.setItemId(id);
+        item.setBatchId("B1");
+        item.setOrderId(orderId);
+        item.setAmountCents(amountCents);
+        item.setStatus("PENDING");
+        return item;
+    }
+}

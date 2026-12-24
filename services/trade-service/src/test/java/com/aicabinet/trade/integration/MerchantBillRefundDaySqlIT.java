@@ -137,6 +137,24 @@ class MerchantBillRefundDaySqlIT {
         assertEquals(0L, april.total());
     }
 
+    @Test
+    @DisplayName("橙项A：REFUNDED 全额退不进券成本（利润不虚扣），退款展示额仍可见")
+    void fullyRefundedOrder_excludedFromCouponCost_butRefundStillDisplayed() {
+        // 争议免单全额退形态：status=REFUNDED、行未改写、券额可能未归零（历史/旁路单）
+        seedOrder("F", "2026-04-05T10:00", "2026-04-06T10:00", 1000, "WECHAT");
+        jdbc.update("UPDATE cabinet_order SET status = 'REFUNDED', coupon_discount_cents = 500 "
+                + "WHERE order_id = ?", PREFIX + "F");
+
+        long couponCost = 0;
+        for (Object[] row : orderLineRepository.merchantBillCouponCostByDay(
+                List.of(MERCHANT), monthStart("2026-04"), monthStart("2026-05"), null)) {
+            couponCost += ((Number) row[1]).longValue();
+        }
+        assertEquals(0L, couponCost, "全额退款单的券成本不得再扣商户利润");
+        assertEquals(1000L, refunds("2026-04", "2026-05").total(),
+                "退款展示额仍须包含全额退款（仅展示，不进利润公式）");
+    }
+
     private record Totals(long instant, long balance, long count) {
         long total() {
             return instant + balance;

@@ -14,6 +14,7 @@
       连同 `notificationUnreadCount()` 请求一起去掉 —— 每次进页少一次无人消费的请求。
     -->
     <app-nav-bar title="消息中心" />
+    <offline-pill />
     <app-underline-tabs layout="scroll" :items="msgTabItems" :value="filter" @change="onMsgTab" />
     <view class="page-body">
       <!-- #ifdef MP-WEIXIN -->
@@ -31,7 +32,20 @@
         />
       </view>
 
-      <view v-if="isMpWeixin && officialConfigured" class="card official-card">
+      <!-- 已绑定默认折叠为一行，把首屏还给未读消息（2026-12-24 体验审查 M10） -->
+      <view
+        v-if="isMpWeixin && officialConfigured && officialBound && !officialExpanded"
+        role="button"
+        class="official-compact"
+        @click="officialExpanded = true"
+      >
+        <text class="subscribe-title">服务号通知</text>
+        <text class="official-status">已绑定 · 展开</text>
+      </view>
+      <view
+        v-if="isMpWeixin && officialConfigured && (!officialBound || officialExpanded)"
+        class="card official-card"
+      >
         <!-- 2026-12-13 CB-103 布局批：改「标题行 + 全文说明 + 底部双按钮并排」
              （改前左文案 + 右竖排按钮，文案被挤成参差换行；与商家端微信提醒同构）。 -->
         <view class="official-head">
@@ -85,7 +99,10 @@
         v-else-if="!visibleList.length"
         :title="emptyTitle"
         hint="订单支付、充值到账、优惠券提醒等会出现在这里"
-      />
+      >
+        <app-button v-if="filter !== 'all'" label="查看全部消息" @click="onMsgTab('all')" />
+        <app-button v-else label="扫码购物" @click="goShop" />
+      </empty-state>
       <view v-else class="msg-list">
         <view
           v-for="m in visibleList"
@@ -98,6 +115,7 @@
         >
           <view class="msg-head">
             <view class="msg-title-row">
+              <view v-if="!m.read" class="unread-dot" aria-label="未读" />
               <text v-if="bizTypeLabel(m.bizType)" class="biz-tag">{{
                 bizTypeLabel(m.bizType)
               }}</text>
@@ -157,6 +175,7 @@ import {
   type NotifyPrefDto
 } from '@/utils/consumer-api';
 import { softFallback } from '@/utils/soft-fallback';
+import OfflinePill from '@/components/offline-pill.vue';
 import { loadConsumerFlags } from '@/utils/feature-flags';
 import {
   displayBizNo,
@@ -178,6 +197,7 @@ const subscribing = ref(false);
 const officialConfigured = ref(false);
 const officialBound = ref(false);
 const officialBusy = ref(false);
+const officialExpanded = ref(false);
 const pendingCount = ref(0);
 const loadError = ref('');
 /** H5 无 requestSubscribeMessage，勿展示「去开启」入口（同 M-P2-14）。编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测。 */
@@ -213,6 +233,15 @@ const msgTabItems = computed(() =>
 );
 function onMsgTab(key: string) {
   filter.value = key as MsgFilter;
+  try {
+    uni.setStorageSync('consumer_messages_filter', key);
+  } catch {
+    /* ignore */
+  }
+}
+
+function goShop() {
+  uni.switchTab({ url: '/pages/index/index' });
 }
 
 function matchBizFilter(m: NotificationDto, key: MsgFilter) {
@@ -257,7 +286,17 @@ function applyEntryQuery(opts?: Record<string, string | undefined>) {
   const raw = String(opts?.filter || opts?.bizType || opts?.type || '')
     .trim()
     .toUpperCase();
-  if (!raw) return;
+  if (!raw) {
+    // 无深链时恢复上次筛选（会话级记忆）
+    try {
+      const saved = String(uni.getStorageSync('consumer_messages_filter') || '');
+      const hitSaved = filters.find((f) => f.key === saved);
+      if (hitSaved) filter.value = hitSaved.key;
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
   const hit = filters.find((f) => f.key === raw);
   if (hit) filter.value = hit.key;
 }
@@ -320,7 +359,7 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    showError(loadError.value);
+    if (list.value.length) showError(loadError.value); 
   } finally {
     // 2026-12-10 §22 P3：迟到的旧响应不得提前关掉新请求的 loading（与 §12 marketing/index 同口径）
     if (seq === loadSeq) loading.value = false;
@@ -544,8 +583,8 @@ function formatTime(t?: string) {
   display: block;
   padding: 20rpx 0 var(--gap-xs);
   text-align: center;
-  font-size: var(--font-size-xs);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 .msg-card {
   margin: 0;
@@ -559,7 +598,29 @@ function formatTime(t?: string) {
   box-sizing: border-box;
 }
 .msg-card.unread {
-  border-left: 6rpx solid var(--brand);
+  border-left: 6rpx solid var(--danger);
+}
+/* 未读红点统一（2026-12-24 体验审查）：列表层最强，已读降字重 */
+.unread-dot {
+  flex-shrink: 0;
+  width: 16rpx;
+  height: 16rpx;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.msg-card:not(.unread) .msg-title {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.official-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 88rpx;
+  padding: 0 var(--gap-lg);
+  margin-bottom: var(--gap-sm);
+  background: #ffffff;
+  box-sizing: border-box;
 }
 .msg-head {
   display: flex;
@@ -576,8 +637,8 @@ function formatTime(t?: string) {
 }
 .biz-tag {
   flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--brand);
+  font-size: var(--font-size-caption);
+  color: var(--brand-deep);
   background: var(--brand-soft);
   padding: 2rpx 10rpx;
   border-radius: var(--radius-tag);
@@ -592,8 +653,8 @@ function formatTime(t?: string) {
 }
 .msg-time {
   flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 .msg-body {
   display: block;

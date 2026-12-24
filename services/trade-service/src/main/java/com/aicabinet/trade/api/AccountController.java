@@ -6,7 +6,13 @@ import com.aicabinet.common.dto.InvoiceRequestDto;
 import com.aicabinet.common.dto.VerifyIdentityRequest;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.config.SecurityProperties;
+import com.aicabinet.common.dto.LoginResponse;
+import com.aicabinet.common.dto.PhoneBindRequest;
+import com.aicabinet.common.dto.PhoneBindSendCodeRequest;
+import com.aicabinet.common.dto.PhoneRebindRequest;
+import com.aicabinet.common.dto.PhoneRebindSendCodeRequest;
 import com.aicabinet.trade.service.AccountService;
+import com.aicabinet.trade.service.AuthService;
 import com.aicabinet.trade.service.InvoiceService;
 import com.aicabinet.trade.support.ApiMessages;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,13 +31,25 @@ public class AccountController {
     private final AccountService accountService;
     private final SecurityProperties securityProperties;
     private final InvoiceService invoiceService;
+    private final AuthService authService;
 
     public AccountController(AccountService accountService,
                              SecurityProperties securityProperties,
-                             InvoiceService invoiceService) {
+                             InvoiceService invoiceService,
+                             AuthService authService) {
         this.accountService = accountService;
         this.securityProperties = securityProperties;
         this.invoiceService = invoiceService;
+        this.authService = authService;
+    }
+
+    /** 第二轮审查 #13：注销前资产作废预览。setter 可选注入，不改既有构造器装配点。 */
+    private com.aicabinet.trade.service.AccountDeletionPreviewService accountDeletionPreviewService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAccountDeletionPreviewService(
+            com.aicabinet.trade.service.AccountDeletionPreviewService accountDeletionPreviewService) {
+        this.accountDeletionPreviewService = accountDeletionPreviewService;
     }
 
     @GetMapping
@@ -104,6 +122,41 @@ public class AccountController {
         return ApiResponse.ok(accountService.cancelPasswordFree(userId));
     }
 
+    /** A5 首次绑定手机号发码（占位号账号）。须登录态，故挂 /account 而非被拦截器排除的 /auth。 */
+    @PostMapping("/phone-bind/send-code")
+    public ApiResponse<Void> sendPhoneBindCode(HttpServletRequest request,
+                                               @Valid @RequestBody PhoneBindSendCodeRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        authService.sendPhoneBindCode(userId, body);
+        return ApiResponse.ok(null);
+    }
+
+    /** A5 首次绑定手机号：短信验证码或微信授权码二选一；已有真实号走换绑。 */
+    @PostMapping("/phone-bind")
+    public ApiResponse<Void> bindPhone(HttpServletRequest request,
+                                       @Valid @RequestBody PhoneBindRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        authService.bindPhone(userId, body);
+        return ApiResponse.ok(null);
+    }
+
+    /** V604 手机号换绑发码（target=OLD 当前号 / NEW 新号）。须登录态，故挂 /account 而非被拦截器排除的 /auth。 */
+    @PostMapping("/phone-rebind/send-code")
+    public ApiResponse<Void> sendPhoneRebindCode(HttpServletRequest request,
+                                                 @Valid @RequestBody PhoneRebindSendCodeRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        authService.sendPhoneRebindCode(userId, body);
+        return ApiResponse.ok(null);
+    }
+
+    /** V604 手机号换绑：旧号验证码或微信授权 + 新号验证码；成功作废全部旧会话并返回新 token。 */
+    @PostMapping("/phone-rebind")
+    public ApiResponse<LoginResponse> rebindPhone(HttpServletRequest request,
+                                                  @Valid @RequestBody PhoneRebindRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(authService.rebindPhone(userId, body));
+    }
+
     @GetMapping("/invoices")
     public ApiResponse<List<InvoiceRequestDto>> myInvoices(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
@@ -115,6 +168,17 @@ public class AccountController {
      * PIPL 删除权 + 小程序审核硬要求；余额/协议/进行中退款未清 ⇒ 409 拒绝（fail-closed）。
      * 注销成功后后端匿名化个人标识并拒绝续期；前端清本地会话回登录页。
      */
+    /**
+     * 第二轮审查 #13：注销前资产作废提示——列明将作废的积分/券/等级与阻断项，
+     * 前端注销页先调本接口展示、用户确认后再调 delete-account。只读，无副作用。
+     */
+    @GetMapping("/delete-account/preview")
+    public ApiResponse<com.aicabinet.common.dto.AccountDeletionPreviewDto> deleteAccountPreview(
+            HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(accountDeletionPreviewService.preview(userId));
+    }
+
     @PostMapping("/delete-account")
     public ApiResponse<Void> deleteOwnAccount(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);

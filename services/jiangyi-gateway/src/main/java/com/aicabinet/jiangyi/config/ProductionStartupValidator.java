@@ -46,6 +46,9 @@ public class ProductionStartupValidator {
 
     @EventListener(ApplicationReadyEvent.class)
     public void validate() {
+        // 批次B：单实例守卫所有 profile 都抢锁（此前仅严格 profile，dev/test 双实例并存
+        // 同样静默拆分 WS 会话）。本地确需并行时显式关 aicabinet.jiangyi.single-instance-lock-enabled。
+        singleInstanceGuard.acquire();
         if (!isStrictProfile()) {
             warnNonStrict();
             return;
@@ -64,8 +67,8 @@ public class ProductionStartupValidator {
                             + "(empty CIDR means any source IP with a valid key can call /internal/**)");
         }
         requireJwtSecret();
+        // 单实例锁已在 validate() 入口抢（批次B：所有 profile）
         // MA-436：多副本会让 WS 会话 JVM Map 静默失效，单实例守卫抢锁失败即 fail-loud 拒绝启动。
-        singleInstanceGuard.acquire();
         log.info("jiangyi-gateway production configuration validated");
     }
 

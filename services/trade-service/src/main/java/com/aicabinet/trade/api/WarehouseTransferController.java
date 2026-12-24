@@ -53,7 +53,8 @@ public class WarehouseTransferController {
     }
 
     /**
-     * V314：收货。body 可选 —— 传了就登记各行实收/损耗。
+     * V314/C10：收货。body 可选 —— 传了就登记各行本次实收/损耗/退回（增量）；
+     * 未收齐单据转 PARTIALLY_RECEIVED，剩余继续在途，可再次收货。前端待接：部分收货数量输入与在途量展示。
      * <p>不传 body = 全部按「全部到齐」处理（向后兼容旧流程）。
      */
     @RequiresPermissions("ops:warehouse:edit")

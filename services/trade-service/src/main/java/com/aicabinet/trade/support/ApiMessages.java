@@ -37,6 +37,8 @@ public final class ApiMessages {
     public static final String INVALID_CODE = "验证码错误或已过期";
     public static final String SMS_SEND_TOO_FREQUENT = "验证码发送过于频繁，请稍后再试";
     public static final String SMS_SEND_LIMIT = "验证码发送次数过多，请稍后再试";
+    /** 第五轮路A：全局/IP 短信配额超限（与单号限流文案区分，客户端可提示明日再试）。 */
+    public static final String SMS_QUOTA_EXCEEDED = "短信发送配额已达上限，请稍后再试";
     public static final String INVALID_CREDENTIALS = "密码错误";
     public static final String CREDENTIAL_NOT_SET = "该账号未设置密码，请使用验证码或联系管理员";
     /** 首登强制改密：临时密码会话在改密前仅能访问改密端点（登录/登出等在 /auth/** 免登录区）。 */
@@ -69,6 +71,8 @@ public final class ApiMessages {
     /** 补货开门时已有未结束会话（含购物/补货） */
     public static final String RESTOCK_DOOR_SESSION_BUSY = "柜机有未结束的开门会话，请先关门或等待结束后再开";
     public static final String DEVICE_OFFLINE = "设备离线，暂不可开门";
+    /** 第五轮路A：全局停售拒绝文案，带稳定错误码前缀供客户端识别（503）。 */
+    public static final String SALES_GLOBAL_STOPPED = "SALES_GLOBAL_STOP: 平台暂停销售，暂时无法开门购物";
     public static final String MERCHANT_NOT_ACTIVE = "所属商户未启用，暂不可开门购物";
     public static final String REPLENISHMENT_IN_PROGRESS = "设备补货中，暂不能购物或结算";
     public static final String REPLENISHMENT_TASK_NOT_FOUND = "补货任务不存在";

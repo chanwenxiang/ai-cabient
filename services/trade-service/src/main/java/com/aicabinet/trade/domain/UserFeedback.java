@@ -28,5 +28,15 @@ public class UserFeedback {
     private String reply;
     private Instant handledAt;
     private Instant createdAt;
+    /** V625 反馈 SLA 截止（投诉24h/故障48h/建议72h）。 */
+    private Instant slaDueAt;
+    /** V625 分流分类 PAYMENT/DEVICE/PRODUCT/SERVICE/GENERAL。 */
+    private String triageCategory;
+    /** V625 分流队列 CUSTOMER_SERVICE/OPS_DEVICE/MERCHANT_OPS。 */
+    private String routeTo;
+    /** V625 处理满意度 1-5（与提交时 rating 分开存）。 */
+    private Integer satisfactionRating;
+    private String satisfactionComment;
+    private Instant satisfactionRatedAt;
 
 }

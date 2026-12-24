@@ -6,7 +6,9 @@ import com.aicabinet.common.dto.OtaCheckResponse;
 import com.aicabinet.common.dto.OtaUpgradeProgressDto;
 import com.aicabinet.common.dto.SkuQuantityDto;
 import com.aicabinet.common.dto.ScreenContentDto;
+import com.aicabinet.trade.service.DevicePowerService;
 import com.aicabinet.trade.service.DevicePresenceService;
+import com.aicabinet.trade.service.DeviceRecoveryHandshakeService;
 import com.aicabinet.trade.service.DeviceEnvService;
 import com.aicabinet.trade.service.DeviceSlotService;
 import com.aicabinet.trade.service.OtaService;
@@ -25,17 +27,23 @@ public class DeviceInternalController {
     private final DeviceSlotService deviceSlotService;
     private final DeviceEnvService envService;
     private final AdCampaignService adCampaignService;
+    private final DeviceRecoveryHandshakeService recoveryHandshakeService;
+    private final DevicePowerService powerService;
 
     public DeviceInternalController(DevicePresenceService presenceService,
                                     OtaService otaService,
                                     DeviceSlotService deviceSlotService,
                                     DeviceEnvService envService,
-                                    AdCampaignService adCampaignService) {
+                                    AdCampaignService adCampaignService,
+                                    DeviceRecoveryHandshakeService recoveryHandshakeService,
+                                    DevicePowerService powerService) {
         this.presenceService = presenceService;
         this.otaService = otaService;
         this.deviceSlotService = deviceSlotService;
         this.envService = envService;
         this.adCampaignService = adCampaignService;
+        this.recoveryHandshakeService = recoveryHandshakeService;
+        this.powerService = powerService;
     }
 
     /** 供 device-service 发令前校验柜机是否已注册（B-22）。 */
@@ -80,6 +88,10 @@ public class DeviceInternalController {
         String imei = body != null ? body.imei() : null;
         String boardSn = body != null ? body.boardSn() : null;
         presenceService.heartbeat(deviceId, appVersion, firmwareVersion, currentTempC, imei, boardSn);
+        if (body != null && body.mainsPower() != null) {
+            // 电源感知接入点：仅当上报真携带市电信号才处理；缺席（将邑现状）绝不触发。
+            powerService.reportPower(deviceId, body.mainsPower(), body.batteryLevelPercent());
+        }
         if (body != null) {
             envService.saveReading(deviceId, body.humidityPct(), body.voltageV(), body.powerW());
         }
@@ -113,9 +125,35 @@ public class DeviceInternalController {
                 body.errorMessage()).orElse(null));
     }
 
+    /**
+     * 设备恢复对账握手：重连/开机上报门磁/锁状态/拓扑版本，云端核对不一致锁机+异常卡。
+     * 字段全可空（厂商重连信号尚未接通，缺失记 gaps 不锁机）；口径见
+     * {@link DeviceRecoveryHandshakeService}。
+     */
+    @PostMapping("/{deviceId}/recovery-handshake")
+    public ApiResponse<DeviceRecoveryHandshakeService.HandshakeResult> recoveryHandshake(
+            @PathVariable("deviceId") String deviceId,
+            @RequestBody(required = false) RecoveryHandshakeRequest body) {
+        var request = body != null
+                ? new DeviceRecoveryHandshakeService.HandshakeRequest(
+                        body.doorState(), body.lockState(), body.topologyVersion())
+                : null;
+        return ApiResponse.ok(recoveryHandshakeService.handshake(deviceId, request));
+    }
+
+    record RecoveryHandshakeRequest(String doorState, String lockState, Integer topologyVersion) {}
+
+    /**
+     * 心跳请求体。{@code voltageV}/{@code powerW} 为自有柜环境读数（落 device_env_reading，
+     * 不作市电判据——电压读数无法区分市电/电池供电）；{@code mainsPower}（true=市电/
+     * false=电池）与 {@code batteryLevelPercent} 为电源感知可选字段（V622）。
+     * 🔴 将邑 V16 心跳/状态上报无任何电源字段，现役将邑柜恒缺席 ⇒ 恒不触发停售/拦截，
+     * 厂商缺口见 DevicePowerService 与 docs/ops/power-outage-runbook.md。
+     */
     record HeartbeatRequest(String appVersion, String firmwareVersion, Integer currentTempC,
                             Double humidityPct, Double voltageV, Double powerW,
-                            String imei, String boardSn) {}
+                            String imei, String boardSn,
+                            Boolean mainsPower, Integer batteryLevelPercent) {}
 
     /** OTA 进度上报请求体；字段全可空，缺省即 IDLE / 0%。 */
     record OtaProgressRequest(String targetVersion, String status, Integer progressPercent,

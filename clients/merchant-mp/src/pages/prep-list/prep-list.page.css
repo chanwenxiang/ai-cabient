@@ -423,3 +423,11 @@
   background: #f1f5f9;
   padding: 0 28rpx;
 }
+
+/* 第六轮路C：仓储分配不足提示 */
+.sku-shortfall {
+  display: block;
+  color: #b42318;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}

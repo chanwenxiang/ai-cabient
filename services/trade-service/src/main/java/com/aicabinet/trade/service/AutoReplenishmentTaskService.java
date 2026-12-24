@@ -69,6 +69,10 @@ public class AutoReplenishmentTaskService {
                     com.baomidou.mybatisplus.core.toolkit.Wrappers.<DeviceInfo>lambdaQuery())) {
                 taskService.ensureLeaseHeld();
                 try {
+                    if (!"DEPLOYED".equals(DeviceAssetService.normalizeLifecycle(
+                            device.getLifecycleStatus()))) {
+                        continue;
+                    }
                     if (createForDevice(device.getDeviceId())) {
                         created++;
                     }
@@ -87,6 +91,28 @@ public class AutoReplenishmentTaskService {
         }
     }
 
+    /** 售空 HIGH/4h，低库存 NORMAL/24h（小时数后台可配，≤0 回落默认）。 */
+    void stampDueAndPriority(Long routeId, boolean soldOut) {
+        if (routeId == null) {
+            return;
+        }
+        int hours = soldOut
+                ? positiveConfig("replenishment.task.soldout_due_hours", 4)
+                : positiveConfig("replenishment.task.low_due_hours", 24);
+        java.time.Instant dueAt = java.time.Instant.now()
+                .plus(hours, java.time.temporal.ChronoUnit.HOURS);
+        for (var task : taskRepository.findByRouteId(routeId)) {
+            task.setDueAt(dueAt);
+            task.setPriority(soldOut ? "HIGH" : "NORMAL");
+            taskRepository.updateById(task);
+        }
+    }
+
+    private int positiveConfig(String key, int fallback) {
+        int v = systemConfigService.getInt(key, fallback);
+        return v > 0 ? v : fallback;
+    }
+
     /** @return true=本次为该柜创建了任务 */
     boolean createForDevice(String deviceId) {
         if (deviceId == null || deviceId.isBlank()) {
@@ -97,13 +123,17 @@ public class AutoReplenishmentTaskService {
                 dev, List.of("PENDING", "IN_PROGRESS")).isEmpty()) {
             return false;
         }
-        boolean anyGap = replenishmentService.suggestForDevice(dev).stream()
-                .anyMatch(s -> s.suggestQty() > 0);
+        var suggestions = replenishmentService.suggestForDevice(dev);
+        boolean anyGap = suggestions.stream().anyMatch(s -> s.suggestQty() > 0);
         if (!anyGap) {
             return false;
         }
+        boolean soldOut = suggestions.stream()
+                .anyMatch(s -> s.suggestQty() > 0 && s.currentQty() <= 0);
         ReplenishmentRouteDto route = replenishmentService.createTaskFromSuggestion(0L, dev, null);
-        log.info("auto replenish task created device={} routeId={}", dev, route.routeId());
+        stampDueAndPriority(route.routeId(), soldOut);
+        log.info("auto replenish task created device={} routeId={} soldOut={}",
+                dev, route.routeId(), soldOut);
         return true;
     }
 }

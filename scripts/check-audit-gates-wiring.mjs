@@ -145,6 +145,36 @@ export function evaluateFixtureCoverage({ gateNames, registry, testExists, sourc
   return { problems, stats: { exempt: exempt.size, maxExempt } };
 }
 
+/**
+ * 解析聚合链定义（规则 1 与可达性入口共用，纯函数供 sibling test 用合成脚本图验证）。
+ *
+ * 2026-12-24 门禁并行化：`check:audit-gates` 改走并行执行器
+ * （`node scripts/run-audit-gates.mjs`），链定义事实源移到旧串行入口
+ * `check:audit-gates:serial`（part1 && part2 原样保留）。判据不变：
+ * 链引用必须 ≥2 且全部有定义；执行器形态下 serial 本身是被执行器解析执行的
+ * 入口，计入可达种子（否则 part1/part2 与全部叶子会被误判不可达）。
+ * 执行器形态但 serial 缺失 = 链已断，fail-closed 返回 problem，不回退猜测。
+ */
+export function resolveAggregateChain(scripts) {
+  const aggregate = scripts?.['check:audit-gates'];
+  if (!aggregate) {
+    return { chainName: 'check:audit-gates', refs: [], seeds: [], problems: ['package.json 里没有 check:audit-gates 脚本'] };
+  }
+  const runnerMode = /scripts\/run-audit-gates\.mjs/.test(aggregate);
+  const chainName = runnerMode ? 'check:audit-gates:serial' : 'check:audit-gates';
+  const chain = scripts[chainName];
+  if (!chain) {
+    return {
+      chainName,
+      refs: [],
+      seeds: [],
+      problems: [`check:audit-gates 走并行执行器，但链定义 ${chainName} 不存在（聚合链已断）`]
+    };
+  }
+  const refs = [...chain.matchAll(/pnpm\s+([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
+  return { chainName, refs, seeds: runnerMode ? [chainName, ...refs] : refs, problems: [] };
+}
+
 function main() {
   const pkgPath = join(root, 'package.json');
   if (!existsSync(pkgPath)) fail('找不到 package.json');
@@ -152,9 +182,6 @@ function main() {
   const pkg = JSON.parse(pkgRaw);
   const scripts = pkg.scripts || {};
 
-  const AGGREGATE = 'check:audit-gates';
-  if (!scripts[AGGREGATE]) fail(`package.json 里没有 ${AGGREGATE} 脚本`);
-  const aggregate = scripts[AGGREGATE];
 
   const workflowDir = join(root, '.github', 'workflows');
   const workflows = existsSync(workflowDir)
@@ -183,9 +210,12 @@ function main() {
   // Windows cmd 8191 上限，本机 pnpm 直接「命令太长」⇒ 本机无法验证聚合链）。
   // 因此聚合链本身只剩 2 个引用；「没被拆空/没被重写成无引用」由下限 2 + 规则 4 的
   // 可达性闭包共同保证（叶子门禁仍必须全部可达）。
-  const refs = [...aggregate.matchAll(/pnpm\s+([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
+  // 2026-12-24：聚合入口改走并行执行器，链定义在 check:audit-gates:serial（见
+  // resolveAggregateChain）；判据不变，仍要求链引用 ≥2 且全部有定义。
+  const { chainName, refs, seeds, problems: chainProblems } = resolveAggregateChain(scripts);
+  if (chainProblems.length) fail(chainProblems.join('；'));
   if (refs.length < 2) {
-    fail(`从 ${AGGREGATE} 只解析出 ${refs.length} 个 pnpm 引用，锚点可能已被重写`);
+    fail(`从 ${chainName} 只解析出 ${refs.length} 个 pnpm 引用，锚点可能已被重写`);
   }
   const undefinedRefs = refs.filter((name) => !scripts[name]);
   if (undefinedRefs.length) {
@@ -203,7 +233,7 @@ function main() {
   }
 
   // 入口 1：聚合链显式引用
-  const reached = new Set(refs.filter((n) => checkScriptNames.includes(n)));
+  const reached = new Set(seeds.filter((n) => checkScriptNames.includes(n)));
   // 入口 2：CI 里 `pnpm [run] check:xxx`
   for (const m of workflowRaw.matchAll(/pnpm\s+(?:run\s+)?(check:[A-Za-z0-9:_-]+)/g)) {
     if (checkScriptNames.includes(m[1])) reached.add(m[1]);

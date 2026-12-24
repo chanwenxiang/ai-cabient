@@ -75,6 +75,27 @@ class DeviceTokenServiceTest {
         assertThrows(JwtException.class, () -> service.verify(token));
     }
 
+    /** 批次B：claim↔DB 全比对 + authEnabled 吊销存量 + 版本严格相等。 */
+    @Test
+    void validateAgainstDeviceRejectsMismatchDisabledAndVersionDrift() {
+        DeviceTokenService service = new DeviceTokenService(SECRET_32, 3600);
+        Claims claims = service.verify(service.issue(device()));
+        assertTrue(service.validateAgainstDevice(claims, device()).isEmpty());
+        assertEquals("unknown_device", service.validateAgainstDevice(claims, null).orElseThrow());
+        JiangyiDeviceView otherSn = new JiangyiDeviceView("D1", "sn-other", "CQYB11253", "model76", null,
+                "BOUND", 3L, Instant.now(), null, true);
+        assertEquals("claim_mismatch", service.validateAgainstDevice(claims, otherSn).orElseThrow());
+        JiangyiDeviceView disabled = new JiangyiDeviceView("D1", "sn-abc", "CQYB11253", "model76", null,
+                "BOUND", 3L, Instant.now(), null, false);
+        assertEquals("auth_disabled", service.validateAgainstDevice(claims, disabled).orElseThrow());
+        JiangyiDeviceView revoked = new JiangyiDeviceView("D1", "sn-abc", "CQYB11253", "model76", null,
+                "BOUND", 4L, Instant.now(), null, true);
+        assertEquals("revoked", service.validateAgainstDevice(claims, revoked).orElseThrow());
+        JiangyiDeviceView rolledBack = new JiangyiDeviceView("D1", "sn-abc", "CQYB11253", "model76", null,
+                "BOUND", 2L, Instant.now(), null, true);
+        assertEquals("version_mismatch", service.validateAgainstDevice(claims, rolledBack).orElseThrow());
+    }
+
     @Test
     void nullTokenVersionDefaultsZero() {
         DeviceTokenService service = new DeviceTokenService(SECRET_32, 3600);

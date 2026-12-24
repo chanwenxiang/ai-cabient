@@ -84,6 +84,40 @@ class DeviceInfoControllerTest {
     }
 
     @Test
+    void getDetailUsesRegisteredTopologyWhenPresent() {
+        // V594：建档拓扑优先下发（双门柜不再被缺省单门档案驱动错锁）
+        String topology = "{\"doorNum\":2,\"locks\":[1,2],\"usbNumLu\":1,\"usbNumLb\":3,"
+                + "\"usbNumRu\":5,\"usbNumRb\":6,\"modelNum\":3,"
+                + "\"huodaoNum\":null,\"industrialControlType\":null}";
+        Mockito.when(tradeInternalClient.device(DEVICE_ID)).thenReturn(java.util.Optional.of(
+                new TradeInternalClient.JiangyiDeviceView(DEVICE_ID, "sn", IDENTIFIER,
+                        null, null, "BOUND", 1L, null, null, true, topology, 3)));
+        Map<?, ?> data = (Map<?, ?>) controller.getDetail(authedRequest()).get("data");
+        assertEquals(2, data.get("doorNum"));
+        assertEquals(List.of(1, 2), data.get("locks"));
+        assertEquals(5, data.get("usbNumRu"));
+        assertEquals(3, data.get("modelNum"));
+        assertEquals(IDENTIFIER, data.get("identifier"));
+    }
+
+    @Test
+    void getDetailFallsBackToDefaultOnBadTopologyOrTradeDown() {
+        // 坏建档（doorNum/locks 不一致）绝不下发，回退保守缺省
+        Mockito.when(tradeInternalClient.device(DEVICE_ID)).thenReturn(java.util.Optional.of(
+                new TradeInternalClient.JiangyiDeviceView(DEVICE_ID, "sn", IDENTIFIER,
+                        null, null, "BOUND", 1L, null, null, true,
+                        "{\"doorNum\":2,\"locks\":[1]}", 1)));
+        Map<?, ?> data = (Map<?, ?>) controller.getDetail(authedRequest()).get("data");
+        assertEquals(1, data.get("doorNum"));
+        assertEquals(List.of(1), data.get("locks"));
+        // trade 不可达同样回退缺省，开机链不中断
+        Mockito.when(tradeInternalClient.device(DEVICE_ID))
+                .thenThrow(new IllegalStateException("trade down"));
+        data = (Map<?, ?>) controller.getDetail(authedRequest()).get("data");
+        assertEquals(1, data.get("doorNum"));
+    }
+
+    @Test
     void getDetailKeepsNonNumericDeviceIdAsString() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(DeviceAuthInterceptor.ATTR_DEVICE_ID, "EG943322621391");

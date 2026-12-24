@@ -3,7 +3,9 @@ package com.aicabinet.trade.api;
 import com.aicabinet.common.dto.*;
 import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.auth.RateLimited;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.api.support.AdminDashboardControllerSupport;
 import com.aicabinet.trade.client.BarcodeLookupClient;
 import com.aicabinet.trade.dto.BarcodeLookupDto;
@@ -28,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v2/ops/admin")
@@ -293,6 +296,7 @@ public class AdminDashboardController {
     }
 
     @RequiresPermissions("ops:session:list")
+    @RateLimited(ApiRateLimitService.ACTION_SEARCH)
     @GetMapping("/sessions")
     public ApiResponse<PageResult<AdminSessionDto>> sessions(
             HttpServletRequest request,
@@ -319,7 +323,8 @@ public class AdminDashboardController {
                         stuckOnly, stuckMinutes, normalizedKind)));
     }
 
-    @RequiresPermissions("ops:session:export")
+    @RequiresPermissions(value = {"ops:session:export", "ops:session:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/sessions/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportSessions(
             HttpServletRequest request,
@@ -356,6 +361,7 @@ public class AdminDashboardController {
     }
 
     @RequiresPermissions("ops:order:list")
+    @RateLimited(ApiRateLimitService.ACTION_SEARCH)
     @JsonView(OrderViews.Admin.class)
     @GetMapping("/orders")
     public ApiResponse<PageResult<OrderReadModel>> orders(
@@ -381,7 +387,8 @@ public class AdminDashboardController {
                         Boolean.TRUE.equals(excludeZero))));
     }
 
-    @RequiresPermissions("ops:order:export")
+    @RequiresPermissions(value = {"ops:order:export", "ops:order:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/orders/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportOrders(
             HttpServletRequest request,
@@ -419,6 +426,7 @@ public class AdminDashboardController {
     }
 
     @RequiresPermissions("ops:user:list")
+    @RateLimited(ApiRateLimitService.ACTION_SEARCH)
     @GetMapping("/users")
     public ApiResponse<PageResult<AdminUserDto>> users(
             HttpServletRequest request,
@@ -564,7 +572,22 @@ public class AdminDashboardController {
         return ApiResponse.ok(updated);
     }
 
+    /** 商品召回：立即停售 + 对有库存柜生成回收任务（普通下架默认停补卖完为止，不走此路）。 */
     @RequiresPermissions("ops:sku:edit")
+    @PostMapping("/skus/{skuId}/recall")
+    public ApiResponse<Map<String, Object>> recallSku(
+            HttpServletRequest request,
+            @PathVariable("skuId") String skuId,
+            @RequestBody(required = false) Map<String, Object> body) {
+        Object reason = body == null ? null : body.get("reason");
+        int tasks = adminService.recallSku(operatorId(request), skuId,
+                reason == null ? null : String.valueOf(reason));
+        support.cacheService().evict(CacheNames.ADMIN_SKUS);
+        return ApiResponse.ok(Map.of("skuId", skuId, "recallTasks", tasks));
+    }
+
+    @RequiresPermissions("ops:sku:edit")
+    @RateLimited(ApiRateLimitService.ACTION_UPLOAD)
     @PostMapping(value = "/skus/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<FileAttachmentDto> uploadSkuImage(
             HttpServletRequest request,

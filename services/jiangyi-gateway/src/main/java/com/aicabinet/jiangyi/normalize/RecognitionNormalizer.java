@@ -69,10 +69,21 @@ public class RecognitionNormalizer {
                     forms.size(), MAX_FORMS, deviceId);
             return List.of();
         }
-        List<VisionRecognitionResultDto.Item> items = new ArrayList<>(forms.size());
+        // 批次B：先全量校验再逐条解析——总量上限/负价/负 classId 在打 trade 内部接口前拒绝，
+        // 避免脏报文既放大内部调用又把异常数量带进结算。任一不合规整单 fail-closed（同映射未命中口径）。
+        long totalQuantity = 0;
         for (Form form : forms) {
-            if (form.quantity() == null || form.quantity() <= 0) {
+            if (form == null || form.quantity() == null || form.quantity() <= 0
+                    || (form.price() != null && form.price() < 0)
+                    || (form.classId() != null && form.classId() < 0)
+                    || (form.thirdPid() != null && form.thirdPid() < 0)) {
                 log.warn("jiangyi recognition form invalid deviceId={} form={}", deviceId, form);
+                return List.of();
+            }
+            totalQuantity += form.quantity();
+            if (totalQuantity > MAX_TOTAL_QUANTITY) {
+                log.warn("jiangyi recognition rejected: total quantity {} exceeds limit {} deviceId={}",
+                        totalQuantity, MAX_TOTAL_QUANTITY, deviceId);
                 return List.of();
             }
             if (hasOverlongField(form)) {
@@ -80,17 +91,34 @@ public class RecognitionNormalizer {
                         MAX_FIELD_LEN, deviceId, form);
                 return List.of();
             }
+        }
+        // 重复 SKU 合并（同 SKU 多行 classId/thirdPid 混报时下游只见一行，数量求和）
+        java.util.Map<String, Integer> quantityBySku = new java.util.LinkedHashMap<>();
+        for (Form form : forms) {
             String skuId = resolveSkuId(deviceId, form);
             if (skuId == null) {
                 return List.of();
             }
-            items.add(new VisionRecognitionResultDto.Item(skuId, form.quantity(), 1.0d));
+            quantityBySku.merge(skuId, form.quantity(), Integer::sum);
         }
+        List<VisionRecognitionResultDto.Item> items = new ArrayList<>(quantityBySku.size());
+        quantityBySku.forEach((skuId, quantity) -> items.add(
+                new VisionRecognitionResultDto.Item(skuId, quantity, VENDOR_FINAL_CONFIDENCE)));
         return items;
     }
 
     /** P1-14：单次识别上报的 form 数量上限（一台柜一次开门不可能超过这个量）。 */
     static final int MAX_FORMS = 50;
+    /** 批次B：单次识别总件数上限（与 MAX_FORMS 同口径，防单行 quantity 塞天文数字）。 */
+    static final int MAX_TOTAL_QUANTITY = 50;
+    /**
+     * 批次B置信度策略（显式化，非实测值）：将邑协议不提供置信信号，厂商上报即终局——
+     * 归一化统一标 1.0、needReview=false，trade 侧置信度闸（SettlementConfidenceService）
+     * 对将邑单因此恒放行。补偿控制在别处：映射未复核/未命中 fail-closed 转争议、
+     * 总量与字段校验（本类）、原始报文留档抽检。金额/数量异常进争议的阈值属资金语义，
+     * 需用户拍板后另行接入，禁止在此臆造阈值。厂商若将来提供置信字段，必须透传并退役本常量。
+     */
+    public static final double VENDOR_FINAL_CONFIDENCE = 1.0d;
     /** P1-14：映射输入字段长度上限（防「一个字段塞几十万字」放大解析与日志开销）。 */
     static final int MAX_FIELD_LEN = 128;
 

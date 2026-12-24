@@ -357,6 +357,11 @@ public class AdminDashboardService {
     }
 
     @Transactional
+    public int recallSku(Long operatorId, String skuId, String reason) {
+        return catalogAdminService.recallSku(operatorId, skuId, reason);
+    }
+
+    @Transactional
     public AdminDeviceDto createDevice(Long operatorId, UpsertDeviceRequest request) {
         return deviceAdminService.createDevice(operatorId, request);
     }
