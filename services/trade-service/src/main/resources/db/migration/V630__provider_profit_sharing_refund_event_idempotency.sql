@@ -7,7 +7,7 @@
 --   refund_return_cents<=platform_fee_cents——累加逻辑此前已封顶）
 -- ROLLBACK: 可逆——删新表 provider_profit_sharing_refund_event、指令表两列与两 CHECK
 -- TABLES: provider_profit_sharing_instruction, provider_profit_sharing_refund_event
--- COMPETITOR_REF: not-applicable（内部资金幂等台账，无竞品功能面；
+-- COMPETITOR_REF: CB-089
 --   口径对齐微信支付服务商分账回退须以回退单号幂等）
 -- NOTES: 编号 V630 = 现有最大 V629 + 1（2026-12-24 落码前复查）。
 --   金额一律整数分。退款事件以 (instruction_id, refund_event_id) 唯一，

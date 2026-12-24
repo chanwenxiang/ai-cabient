@@ -6,6 +6,7 @@ import com.aicabinet.trade.mapper.DeviceSlotMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -96,21 +97,21 @@ public class PriceSnapshotService {
 
     private Map<String, Integer> parseSection(String json, String section, boolean positiveOnly) {
         if (json == null || json.isBlank()) {
-            return Map.of();
+            return new HashMap<>();
         }
         try {
             com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(json);
             // v1 快照无临期段：临期解析必须返回空，不能把价格表误当临期标记
             if (!"prices".equals(section) && !root.has(section)) {
-                return Map.of();
+                return new HashMap<>();
             }
             com.fasterxml.jackson.databind.JsonNode node = root.has(section) ? root.get(section) : root;
             if (node == null || !node.isObject()) {
-                return Map.of();
+                return new HashMap<>();
             }
             Map<String, Integer> raw = objectMapper.convertValue(node, new TypeReference<>() {});
             if (raw == null || raw.isEmpty()) {
-                return Map.of();
+                return new HashMap<>();
             }
             Map<String, Integer> out = new LinkedHashMap<>();
             raw.forEach((skuId, value) -> {
@@ -121,7 +122,7 @@ public class PriceSnapshotService {
             return out;
         } catch (Exception e) {
             log.warn("price snapshot parse failed, fallback to current price", e);
-            return Map.of();
+            return new HashMap<>();
         }
     }
 }

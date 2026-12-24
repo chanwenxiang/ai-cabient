@@ -294,6 +294,8 @@ public class AdminDataManageService {
             "device_settlement_credential",
             // ↓ 2026-12-24 服务商分账指令（V611）：直改等于伪造分账/回退事实。
             "provider_profit_sharing_instruction",
+            // ↓ 2026-12-24 服务商分账退款事件幂等台账（V630）：直改等于伪造退款回退事实。
+            "provider_profit_sharing_refund_event",
             // ↓ 2026-12-24 补登记：设备面 HTTP 凭据表（V367）此前漏登记，风险同上——
             //   通用通道直改 hash 等于给任意柜机换一把自己知道的设备面钥匙（OTA/屏显/广告）。
             "device_http_credential",
@@ -387,7 +389,7 @@ public class AdminDataManageService {
                     "member_discount_cents", "activity_discount_cents", "coupon_discount_cents",
                     "balance_before_cents", "balance_after_cents")),
             Map.entry("user_info", Set.of("total_spent_cents")),
-            Map.entry("invoice_request", Set.of("amount_cents")),
+            Map.entry("invoice_request", Set.of("amount_cents", "red_flush_refund_cents")),
             Map.entry("payment_reconciliation", Set.of(
                     "platform_total", "ledger_total", "diff_cents", "channel_fee_cents")),
             // ↓ 实库盘点补漏（2026-12-04）：运营要订正的是**非金额**业务列
@@ -409,7 +411,7 @@ public class AdminDataManageService {
                     "price_cents", "max_price_cents", "min_price_cents",
                     "near_expiry_price_cents", "purchase_cost_cents")),
             Map.entry("slot_template_line", Set.of("price_cents")),
-            Map.entry("user_coupon", Set.of("discount_cents")),
+            Map.entry("user_coupon", Set.of("discount_cents", "snapshot_denomination_cents", "snapshot_min_spend_cents")),
             Map.entry("warehouse_inbound_line", Set.of("unit_cost_cents")),
             // ↓ 配置值（2026-12-04，§15.2 签字前按常见情况先定）：这些列运营**该配**，
             //    但该走各自的业务页面/接口（券管理、活动管理、定价、点位、线路、等级规则）——
@@ -426,7 +428,9 @@ public class AdminDataManageService {
             Map.entry("line_promo_task", Set.of("bounty_cents")),
             Map.entry("machine_position_config", Set.of("electric_amount_cents")),
             Map.entry("device_sku_price", Set.of("price_cents")),
-            Map.entry("merchant", Set.of("min_settle_amount_cents")));
+            Map.entry("merchant", Set.of("min_settle_amount_cents",
+                    "exit_debt_cents", "exit_deposit_balance_cents", "exit_net_cents",
+                    "exit_wallet_balance_cents", "exit_wallet_frozen_cents")));
 
     /** 该表不可经本通道**写入**的列（读不受影响）；无则空集。包级可见：纯逻辑单测可钉。 */
     static Set<String> writeProtectedColumns(String table) {

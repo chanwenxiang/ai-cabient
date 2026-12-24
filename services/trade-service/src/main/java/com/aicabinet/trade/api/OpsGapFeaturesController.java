@@ -114,7 +114,7 @@ public class OpsGapFeaturesController {
                 operatorId(request), fromDate, toDate, financialType, direction, keyword, page, size));
     }
 
-    @RequiresPermissions("ops:fund:export")
+    @RequiresPermissions(value = {"ops:fund:export", "ops:fund:list"}, logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/fund/daily-bills/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportDailyBills(
             HttpServletRequest request,

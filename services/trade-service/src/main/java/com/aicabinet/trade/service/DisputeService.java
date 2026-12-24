@@ -608,9 +608,10 @@ public class DisputeService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
         DisputeTicket ticket = ensureDisputeTicketForFullRefund(order, session, reason);
         bindFullRefundEvidence(actorId, order, ticket, request, operator);
+        // C15：回库以原因代码映射为准，文案只留痕不参与判定（fail-closed 未知代码）
         boolean restoreInventory = RefundInventoryPolicy.resolve(
                 request != null ? request.restoreInventory() : null,
-                reason,
+                request != null ? request.reasonCode() : null,
                 !operator);
         // V605：渠道退款前落责任方戳记（消费者强制 MERCHANT）；工单同步记录裁决。
         String responsibilityParty = stampRefundResponsibility(order,
@@ -888,6 +889,9 @@ public class DisputeService {
         }
         applyAssignee(ticket, actorId);
         disputeRepository.save(ticket);
+        // 认领/强抢变更工单归属：运营侧与商户侧均留审计（覆盖单条 claim、批量 batchClaim、商户认领）
+        auditService.appendLog(actorId, ops ? "DISPUTE_CLAIM" : "MERCHANT_DISPUTE_CLAIM", DISPUTE,
+                ticketId, "assignee=" + display + ",override=" + (existing != null && !existing.isBlank()));
         return toDto(ticket);
     }
 

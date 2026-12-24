@@ -2335,7 +2335,7 @@ public class ReplenishmentService {
                     "replenishment_assigned",
                     Map.of("taskId", String.valueOf(task.getTaskId()),
                             "deviceName", deviceName,
-                            "time", java.time.LocalDate.now().toString()),
+                            "time", com.aicabinet.trade.support.TimeWindows.now().toString()),
                     "REPLENISHMENT",
                     String.valueOf(task.getTaskId()));
         } catch (Exception e) {

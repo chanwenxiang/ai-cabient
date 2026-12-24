@@ -92,6 +92,8 @@ public class PromotionActivityValidator {
         }
         validateScope(a, sku);
         validateRuleNumbers(a);
+        // 成本承担方归一 + 平台承担范围守卫（创建/编辑/启用同闸）
+        validateCostBearer(a);
     }
 
     /** 上线前校验：保存规则 + 轮播横幅必选 + 定价类活动限购门禁。 */

@@ -1,9 +1,10 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 P2 结算端点一机一密兼容层：全新独立表，存量行为零变化）
 -- LOCK_RISK: low（CREATE TABLE IF NOT EXISTS 新表，无存量行锁/回填）
 -- ROLLBACK: 可逆——DROP TABLE device_settlement_credential（兼容层回退共享 key 不依赖本表数据；已签发凭据随表删除失效）
 -- TABLES: device_settlement_credential（全新独立表，0 行起；设备数级~百级）
--- COMPETITOR_REF: CB-046（同 V367 设备级预共享凭据范式：竞品均为设备级凭据，fleet 共享密钥无行业先例；本表是该范式向结算端点的延伸，非新功能对标项）
+-- COMPETITOR_REF: CB-046
 -- NOTES: 结算驱动型内部端点（/internal/v1/vision/edge-results、
 --        /internal/v1/sessions/door-event、/internal/v1/sessions/gravity-deltas）
 --        此前只认 fleet 共享 INTERNAL_API_KEY + 来源 CIDR，靠 body deviceId 与会话

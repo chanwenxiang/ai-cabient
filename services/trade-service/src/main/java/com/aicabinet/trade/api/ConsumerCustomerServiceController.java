@@ -26,6 +26,7 @@ public class ConsumerCustomerServiceController {
     public record RatingRequest(Integer rating, String comment) {
     }
 
+    // authz: self-service —— 只允许登录态 userId 对本人可见/可评价的争议单打分（归属校验在 CustomerServiceOpsService.rateDispute）
     @PostMapping("/disputes/{id}/rating")
     public ApiResponse<CustomerServiceOpsService.RatingView> rateDispute(
             HttpServletRequest request, @PathVariable("id") String id,
@@ -35,6 +36,7 @@ public class ConsumerCustomerServiceController {
                 body == null ? null : body.rating(), body == null ? null : body.comment()));
     }
 
+    // authz: self-service —— 只允许登录态 userId 对本人反馈打分（归属校验在 CustomerServiceOpsService.rateFeedback）
     @PostMapping("/feedback/{id}/rating")
     public ApiResponse<CustomerServiceOpsService.RatingView> rateFeedback(
             HttpServletRequest request, @PathVariable("id") Long id,

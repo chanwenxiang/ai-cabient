@@ -1,5 +1,6 @@
 -- COMPETITOR_REF: CB-108
 -- MIGRATION_KIND: feature + backfill（第五轮审查路A：全局刹车+活动门禁+短信配额+录像清理）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24：全局停售默认关、活动日折扣熔断默认 ¥5000/活动/日、
 --           短信全局日配额默认 10000/IP 小时 20/IP 日 50、识别图清理默认关）
 -- LOCK_RISK: low（仅 CREATE TABLE IF NOT EXISTS 新表与新表唯一索引、scheduled_task 单行种子、

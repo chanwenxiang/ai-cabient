@@ -1,4 +1,5 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 业务规则落码：欠款还清改衰减 1 档，新增历史累计列）
 -- LOCK_RISK: low（ADD COLUMN 带默认值，PG 快速加列；回填 UPDATE 仅 unpaid_dunning_record 小表）
 -- ROLLBACK: 可逆——DROP COLUMN lifetime_unpaid_count（仅运营画像计数，无业务事实丢失）

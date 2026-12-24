@@ -1,6 +1,7 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（供应商证照+SKU溯源+召回通知；仅新增可空列/索引/模板种子，存量供应商给30天宽限）
--- LOCK_RISK: low（ADD COLUMN 可空不重写表；索引普通 CREATE INDEX，表量小可接受；存量 UPDATE 一次）
+-- LOCK_RISK: high（本批无生产数据，热表非并发 CREATE INDEX 在测试服停机窗口执行；ADD COLUMN 可空不重写表；索引普通 CREATE INDEX，表量小可接受；存量 UPDATE 一次）
 -- ROLLBACK: 可逆——删本次新增列/索引与 sku_recall_safety 模板行（证照闸与溯源字段停用，不影响已入库库存与已发站内信）
 -- TABLES: supplier（+5 列）, sku_catalog（+3 列）, cabinet_order_line（+1 索引）, notification_template（+1 行种子）
 -- NOTES: 编号收口（2026-12-24）：原 V612，因 V611 两份撞号顺延改 V613（V611 payscore / V612 recognition_raw / V613 本批 / V614 drift / V615 video）。

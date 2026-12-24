@@ -47,6 +47,8 @@ public class ClientErrorReportController {
         this.objectMapper = objectMapper;
     }
 
+    // authz: pre-auth —— 前端异常上报刻意免登录（含登录前异常，禁止带 token）；非 /api/v2 天然不过 AuthInterceptor，
+    // 防滥用靠 64KB body 硬上限 + IP+app 分钟限流 + service 白名单/截断/二次脱敏/聚合落库。
     @PostMapping(value = "/api/client-errors", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> report(HttpServletRequest request) throws IOException {
         byte[] body = readBodyCapped(request);

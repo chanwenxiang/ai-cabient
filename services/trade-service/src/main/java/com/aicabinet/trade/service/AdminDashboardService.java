@@ -477,11 +477,13 @@ public class AdminDashboardService {
         // 库存行按 device+sku 定位后由账本同步回写，不直改数量。
         // 2026-12-23 混合模式：正向差额/负向差额/持平的统一判定收敛到 applyManualTargetQuantity（m-1），
         // 后台手工调库不再各自实现一份。
+        // V600：后台手工调库页面无责任方字段，负向调库统一记 UNDETERMINED（待认定，落账后进待认定异常卡）
         InventoryAdjustmentService.ManualTargetResult target =
                 InventoryAdjustmentService.applyManualTargetQuantity(
                         deviceId, body.skuId(), body.quantity(),
                         InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, operatorId,
-                        "ADMIN-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository);
+                        "ADMIN-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository,
+                        InventoryAdjustmentService.PARTY_UNDETERMINED);
         DeviceSkuInventory inv = target.inventory();
         String pendingApprovalDocNo = target.pendingApprovalDocNo();
         boolean isNew = inv == null;

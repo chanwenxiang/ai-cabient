@@ -1,9 +1,10 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 商户治理拍板：退款/免单责任方 + 大额调账冻结待审 + 团队治理；存量默认 MERCHANT 零行为变化）
 -- LOCK_RISK: low（ADD COLUMN 带常量默认值 PG11+ 不重写表；wallet_ledger.ref_id VARCHAR(64)->(128) 为扩宽不重写；新表/索引小表；审批定义种子 ON CONFLICT DO NOTHING）
 -- ROLLBACK: 可逆——删除新增两列与两张新表、ref_id 缩回 64 前须先处理超长 ref 行；审批定义种子行可保留（与存量调账审批共用）
 -- TABLES: dispute_ticket（+1 列）, cabinet_order（+1 列）, platform_refund_cost_ledger（新）, merchant_wallet_adjust_hold（新）, wallet_ledger（ref_id 扩宽）, approval_definition/approval_node（种子）
--- COMPETITOR_REF: 业务审查第二轮 #5 退款成本全压商户 / 中优先大额调账先到账后审批
+-- COMPETITOR_REF: CB-019,CB-086
 -- NOTES: responsibility_party ∈ PLATFORM/MERCHANT/VENDOR/CONSUMER，默认 MERCHANT 与历史口径一致不回溯。
 --        PLATFORM/VENDOR 不冲商户钱包，商户份额进 platform_refund_cost_ledger（金额=商户份额增量成本，非退款总额）。
 --        cabinet_order.refund_responsibility_party 是「本轮退款」戳记：运营入口在渠道退款前落库，

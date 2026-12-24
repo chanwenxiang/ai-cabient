@@ -8,7 +8,7 @@
 -- TABLES: member（+1 列）, user_coupon（+2 列）,
 --         points_redeem_lot_allocation（新建）, growth_cost_ledger（新建）,
 --         growth_cost_share_config（新建）, recall_batch（新建）, recall_target（新建）
--- COMPETITOR_REF: N/A（内部账务/实验骨架，无竞品功能面对应；漏斗报表复用现有数据不建埋点表）
+-- COMPETITOR_REF: CB-058,CB-081
 -- NOTES: ①退款追回积分不足记 member.pending_clawback_points 待扣，后续得积分先抵扣（不许负 available，
 --        保 POINTS_IDENTITY 与批次 Σremaining=available 不变量）。
 --        ②points_redeem_lot_allocation 记录兑换时 FIFO 实际扣的批次（lot/量/原到期日）：

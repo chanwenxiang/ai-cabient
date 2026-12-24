@@ -1,5 +1,6 @@
 package com.aicabinet.jiangyi.oss;
 
+import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.jiangyi.config.OssStsProperties;
 import com.aliyuncs.CommonRequest;
 import com.aliyuncs.CommonResponse;
@@ -260,8 +261,8 @@ public class OssStsService {
                     .header("Authorization", authorization)
                     .DELETE()
                     .build();
-            HttpResponse<Void> response = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(10))
+            HttpResponse<Void> response = OutboundHttp
+                    .jdk(OutboundHttp.CONNECT_PUBLIC_MS)
                     .build()
                     .send(request, HttpResponse.BodyHandlers.discarding());
             return response.statusCode();

@@ -37,6 +37,7 @@ public class ConsumerVideoConsentController {
         return ApiResponse.ok(view(consentLogService.videoRecordingConsentStatus(requireUserId(request))));
     }
 
+    // authz: self-service —— 只写登录态 userId 本人的同意证据（userId 取 AuthInterceptor，不接受 body 传入），消费者自助勾选录像告知，无跨用户越权面。
     @PostMapping
     public ApiResponse<VideoConsentView> record(HttpServletRequest request,
                                                 @RequestBody(required = false) RecordRequest body) {

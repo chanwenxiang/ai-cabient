@@ -1194,9 +1194,8 @@ public class SystemConfigService {
         map.put("wechatSubscribeTemplateId",
                 wechatSubscribeOk ? weChatMiniAppProperties.resolveConsumerTemplateId() : "");
         map.put("mockEnabled", String.valueOf(securityProperties.mockEnabled()));
-        // 第五轮路A：全局停售状态下发 C 端（前端可提前展示暂停销售横幅；后端开门闸仍是权威判定）
-        map.put("salesGlobalStop", String.valueOf(self.getBoolean(SALES_GLOBAL_STOP, false)));
-        map.put("salesGlobalStopReason", self.getValue(SALES_GLOBAL_STOP_REASON, "").trim());
+        // 第五轮路A：全局停售仅由后端闸判定（建会话/开门 503 + 原因文案）；C 端零消费方，
+        // 不下发死键（check:feature-flags R6：下发却无人读＝白送字段）。前端要提前展示横幅时连同消费方一起加。
         // S12/DC-6：上限型资金键的下发必须与判定侧同源。成因：此前两处用裸 getInt，
         // 存量荒谬值（超天花板）与非正值（旧口径「0=不限制」）会原样下发给客户端，
         // 而判定侧走 getPositiveLimit 已回落默认 ⇒ 展示值与真实上限分叉（复核轻项 3）。

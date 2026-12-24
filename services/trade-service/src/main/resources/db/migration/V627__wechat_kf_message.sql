@@ -1,4 +1,5 @@
 -- MIGRATION_KIND: backfill（微信客服衔接：客服消息推送落库表）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 用户确认微信客服已开通；订单/争议详情加
 --        open-type=contact 入口，session-from 只带订单/争议非敏感标识；后端回调骨架
 --        fail-closed：wechat.kf.enabled/callback-token 未配置时 503 不启用，验签失败 403，
@@ -6,7 +7,7 @@
 -- LOCK_RISK: low（新建一张小表 + 两个索引，不改既有表）
 -- ROLLBACK: 可逆——DROP TABLE wechat_kf_message（回滚代码后回调端点随之移除）
 -- TABLES: wechat_kf_message（新建）
--- COMPETITOR_REF: CB-039（微信原生客服会话 open-type=contact，无需自建 IM；
+-- COMPETITOR_REF: CB-039
 --                 本表承接微信消息推送落库，按 session_from 关联订单/争议上下文）
 -- NOTES:
 --   · 只存必要字段（openid/类型/内容/session_from），不存原始报文。

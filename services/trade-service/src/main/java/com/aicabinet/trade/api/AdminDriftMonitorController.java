@@ -6,8 +6,10 @@ import com.aicabinet.common.dto.BatchRefundResultDto;
 import com.aicabinet.common.dto.DriftMonitorReportDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.BatchRefundService;
 import com.aicabinet.trade.service.DriftMonitorService;
+import com.aicabinet.trade.service.MerchantScopeService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,18 +31,27 @@ public class AdminDriftMonitorController {
 
     private final DriftMonitorService driftMonitorService;
     private final BatchRefundService batchRefundService;
+    private final MerchantScopeService merchantScopeService;
+    private final AdminAuditService auditService;
 
     public AdminDriftMonitorController(DriftMonitorService driftMonitorService,
-                                       BatchRefundService batchRefundService) {
+                                       BatchRefundService batchRefundService,
+                                       MerchantScopeService merchantScopeService,
+                                       AdminAuditService auditService) {
         this.driftMonitorService = driftMonitorService;
         this.batchRefundService = batchRefundService;
+        this.merchantScopeService = merchantScopeService;
+        this.auditService = auditService;
     }
 
     @RequiresPermissions("ops:dispute")
     @GetMapping("/drift-monitor-report")
     public ApiResponse<DriftMonitorReportDto> driftReport(
+            HttpServletRequest request,
             @RequestParam(defaultValue = "7") int days,
             @RequestParam(required = false) String deviceId) {
+        // R4：查询串 deviceId 拦截器看不见，控制器显式过数据范围闸（null=全量时闸内放行）
+        merchantScopeService.requireDeviceFilter(operatorId(request), deviceId);
         return ApiResponse.ok(driftMonitorService.report(days, deviceId));
     }
 
@@ -55,14 +66,25 @@ public class AdminDriftMonitorController {
     @PostMapping("/batch-refunds")
     public ApiResponse<BatchRefundResultDto> createBatchRefund(
             HttpServletRequest request, @Valid @RequestBody BatchRefundRequest body) {
-        return ApiResponse.ok(batchRefundService.create(operatorId(request), body));
+        Long operatorId = operatorId(request);
+        BatchRefundResultDto result = batchRefundService.create(operatorId, body);
+        // MA-082：批量退款建批属动钱写动作，控制器层留批次级审计（逐单退款审计在 DisputeService 链内）
+        auditService.appendLog(operatorId, "BATCH_REFUND_CREATE", "BATCH_REFUND",
+                result.batchId(), "deviceId=" + result.deviceId() + ",orders=" + result.totalOrders()
+                        + ",totalCents=" + result.totalAmountCents() + ",status=" + result.status());
+        return ApiResponse.ok(result);
     }
 
     @RequiresPermissions("ops:order:refund")
     @PostMapping("/batch-refunds/{batchId}/execute")
     public ApiResponse<BatchRefundResultDto> executeBatchRefund(
             HttpServletRequest request, @PathVariable String batchId) {
-        return ApiResponse.ok(batchRefundService.execute(operatorId(request), batchId));
+        Long operatorId = operatorId(request);
+        BatchRefundResultDto result = batchRefundService.execute(operatorId, batchId);
+        auditService.appendLog(operatorId, "BATCH_REFUND_EXECUTE", "BATCH_REFUND", batchId,
+                "success=" + result.successCount() + ",failure=" + result.failureCount()
+                        + ",refundedCents=" + result.refundedCents() + ",status=" + result.status());
+        return ApiResponse.ok(result);
     }
 
     @RequiresPermissions("ops:order:refund")

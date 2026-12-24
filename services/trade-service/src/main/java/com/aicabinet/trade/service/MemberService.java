@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.Member;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.aicabinet.trade.domain.MemberLevelRule;
 import com.aicabinet.trade.domain.MemberPointsLog;
 import com.aicabinet.trade.mapper.MemberMapper;
@@ -274,10 +275,16 @@ public class MemberService {
 
     private void clearBenefitFreeze(Member member) {
         if (member.getBenefitFrozenUntil() != null || member.getBenefitLevel() != null) {
+            Instant now = Instant.now();
             member.setBenefitLevel(null);
             member.setBenefitFrozenUntil(null);
-            member.setUpdatedAt(Instant.now());
-            memberRepository.save(member);
+            member.setUpdatedAt(now);
+            // updateById 默认跳 null：解冻清列必须显式 wrapper set(col, null)（M01）
+            memberRepository.update(null, new LambdaUpdateWrapper<Member>()
+                    .eq(Member::getMemberId, member.getMemberId())
+                    .set(Member::getBenefitLevel, null)
+                    .set(Member::getBenefitFrozenUntil, null)
+                    .set(Member::getUpdatedAt, now));
         }
     }
 

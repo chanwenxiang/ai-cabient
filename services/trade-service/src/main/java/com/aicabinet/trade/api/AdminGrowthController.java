@@ -85,6 +85,15 @@ public class AdminGrowthController {
         this.recallExperimentService = recallExperimentService;
     }
 
+    /** 数据范围闸（V621 报表）：可选 setter 注入避免改构造器打挂测试桩。 */
+    private com.aicabinet.trade.service.MerchantScopeService merchantScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantScopeService(
+            com.aicabinet.trade.service.MerchantScopeService merchantScopeService) {
+        this.merchantScopeService = merchantScopeService;
+    }
+
     public AdminGrowthController(PointsRedeemService pointsRedeemService,
                                  SkuDelistReviewService skuReviewService,
                                  UserBehaviorAnalyticsService userBehaviorAnalyticsService,
@@ -338,8 +347,14 @@ public class AdminGrowthController {
     @RequiresPermissions("ops:marketing-roi:view")
     @GetMapping("/growth-cost/monthly-bill")
     public ApiResponse<List<Map<String, Object>>> growthCostMonthlyBill(
+            HttpServletRequest request,
             @RequestParam(required = false) String merchantId,
             @RequestParam(required = false) String month) {
+        // 范围闸：merchantId 在查询串（拦截器看不见），显式校验当前运营可访问该商户（越权 403；未传且非全局账号 fail-closed）
+        Long operatorId = operatorId(request);
+        if (merchantScopeService != null) {
+            merchantScopeService.requireMerchantAccess(operatorId, merchantId);
+        }
         java.time.YearMonth ym = month == null || month.isBlank() ? null
                 : java.time.YearMonth.parse(month.trim());
         return ApiResponse.ok(growthCostLedgerService.monthlyBillSplit(merchantId, ym));

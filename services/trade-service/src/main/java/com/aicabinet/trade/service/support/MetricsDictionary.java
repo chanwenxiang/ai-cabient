@@ -30,7 +30,7 @@ import java.time.ZoneId;
  *           与商户分析/财务净额同源。此前为 total_amount 毛额且不过滤状态，已对齐。</td><td>OpsAnalyticsQueryService</td></tr>
  *   <tr><td>动销窗口 soldQty7d/14d</td>
  *       <td>真 7/14 个自然日（含今日，Asia/Shanghai）：起点 = 今日 −(N−1) 天 00:00。
- *           此前 minusDays(7) 实为 8 天，已修正。</td><td>SalesVelocityService</td></tr>
+ *           此前边界多减一天实为 8 天，已修正。</td><td>SalesVelocityService</td></tr>
  *   <tr><td>时区</td><td>一切自然日/月窗口统一 Asia/Shanghai，禁止 ZoneId.systemDefault()。</td><td>{@link #ZONE}</td></tr>
  * </table>
  *

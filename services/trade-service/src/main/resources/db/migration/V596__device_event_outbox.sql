@@ -1,9 +1,10 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 P2 识别/开门通知 durable outbox：仅新增表，存量行为零变化）
 -- LOCK_RISK: low（CREATE TABLE IF NOT EXISTS 新表，无存量表锁；索引建在新表上）
 -- ROLLBACK: 可逆——DROP TABLE device_event_outbox（未投递行随表删除，回滚前先确认无 PENDING/DEAD 待处置）
 -- TABLES: device_event_outbox（新增）
--- COMPETITOR_REF: N/A——设备上报转发可靠性基础设施（durable outbox/死信），非竞品功能对标项
+-- COMPETITOR_REF: CB-006
 -- NOTES: 此前 jiangyi-gateway 转发识别结果（edge-results）/开门失败（open-failed）到 trade
 --        失败时只记日志并对设备回 200，识别数据靠 300s CLOSE watchdog 转 DISPUTED 兜底
 --        （数据本身丢失、必走人工），开门失败靠 watchdog 重发超时通知（成因丢失）。

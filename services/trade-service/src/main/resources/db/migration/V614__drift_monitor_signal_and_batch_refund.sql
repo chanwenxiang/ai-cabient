@@ -1,7 +1,9 @@
 -- MIGRATION_KIND: backfill（新表 inventory_drift_signal / batch_refund / batch_refund_item + scheduled_task 种子）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 漂移监控与批量退款：扣减不足409信号落库、SKU×柜日级告警、运营批量退款通道）
 -- LOCK_RISK: low（仅 CREATE TABLE IF NOT EXISTS 新表与新表索引、scheduled_task 单行种子，无存量表改动）
 -- ROLLBACK: 可逆——DROP 三张新表并删除 recognition-drift-monitor 任务种子行；信号/批次为监控与操作记录，删除不丢资金账（退款真值在 cabinet_order/payment_operation/refund_flow）
+-- COMPETITOR_REF: CB-006,CB-019
 -- TABLES: inventory_drift_signal, batch_refund, batch_refund_item, scheduled_task（+1 行）
 -- NOTES:
 --   · 编号收口（2026-12-24）：原 V613，因 V611 撞号顺延改 V614（V611 payscore / V612 recognition_raw / V613 supplier / V614 本批 / V615 video）。

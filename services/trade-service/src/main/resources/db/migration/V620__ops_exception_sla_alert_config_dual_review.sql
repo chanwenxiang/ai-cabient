@@ -3,7 +3,7 @@
 -- LOCK_RISK: low（ops_exception 加带默认值/可空列，PG 11+ 仅改元数据；新建小表 system_config_change_request）
 -- ROLLBACK: 可逆——DROP 新增列与 system_config_change_request 表；已升级 severity 不回滚（处置事实）
 -- TABLES: ops_exception (+8 columns), system_config_change_request (新建), system_config (seed <=6 rows)
--- COMPETITOR_REF: N/A（内部运维治理：异常卡 SLA/告警与配置 maker-checker，无竞品功能面对应；
+-- COMPETITOR_REF: CB-102
 --                 竞品文档 CB 结论为同行无双人复核公开证据，本次为审查拍板的安全加固）
 -- NOTES:
 --   · occurrence_count/last_seen_at：去重命中不再静默丢弃，计数+最近出现时间可查刷屏源。

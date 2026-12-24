@@ -646,12 +646,12 @@ public class WarehouseService {
     @Transactional(readOnly = true)
     public Map<String, Integer> availableQtyBySkuForDevice(String deviceId, java.util.Collection<String> skuIds) {
         if (deviceId == null || skuIds == null || skuIds.isEmpty()) {
-            return Map.of();
+            return new HashMap<>();
         }
         DeviceInfo device = deviceInfoRepository.findById(deviceId.trim()).orElse(null);
         if (device == null || device.getHomeWarehouseId() == null
                 || device.getHomeWarehouseId().isBlank()) {
-            return Map.of();
+            return new HashMap<>();
         }
         String warehouseId = device.getHomeWarehouseId().trim();
         Map<String, Integer> allocatedBySkuBatch = new HashMap<>();

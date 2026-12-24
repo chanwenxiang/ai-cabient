@@ -1,4 +1,5 @@
 -- MIGRATION_KIND: schema（客服动钱金额列扩宽 + 注销哈希形态注释）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 橙项B-3/B-4：cs_money_action.amount_cents
 --   INTEGER 与 Java int 全链路，批量发券总额=面额×人数可超 Integer.MAX_VALUE
 --   溢出为负数绕过动钱额度；改 BIGINT + Java long 全链路。account_deletion_record

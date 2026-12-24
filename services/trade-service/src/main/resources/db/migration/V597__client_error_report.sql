@@ -1,9 +1,10 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 前端错误上报后端端点：仅新增聚合表，存量行为零变化）
 -- LOCK_RISK: low（CREATE TABLE IF NOT EXISTS 新表，无存量表锁；索引建在新表上）
 -- ROLLBACK: 可逆——DROP TABLE client_error_report（仅前端异常聚合样本，无业务事实）
 -- TABLES: client_error_report（新增）
--- COMPETITOR_REF: N/A——前端可观测性基础设施（异常聚合/告警样本），非竞品功能对标项
+-- COMPETITOR_REF: CB-077
 -- NOTES: 前端 shared-uni/error-report.ts 契约 POST /api/client-errors（无鉴权、不带 token）。
 --        按 (app, fingerprint) 聚合 upsert：同指纹只保留一行样本 + 累计次数 + 首末见时间，
 --        防匿名端点被刷爆表；样本字段入表前经服务端二次脱敏与截断（不信任前端脱敏）。

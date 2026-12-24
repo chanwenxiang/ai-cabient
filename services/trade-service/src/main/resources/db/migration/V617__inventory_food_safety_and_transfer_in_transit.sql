@@ -1,6 +1,7 @@
 -- MIGRATION_KIND: backfill（新表+加列+存量调拨在途回填+scheduled_task 种子）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 第四轮 C9 盘盈效期 / C10 调拨在途资产账）
--- COMPETITOR_REF: CB-009（仓储损耗与效期：损耗/在途是一等业务对象，V314 在途损耗的续篇）
+-- COMPETITOR_REF: CB-009
 -- LOCK_RISK: low（inventory_adjustment/warehouse_transfer_line 加可空/默认列；新表；回填仅 SHIPPED/RECEIVED 调拨行，量级小）
 -- ROLLBACK: DROP TABLE warehouse_transfer_in_transit；ALTER TABLE warehouse_transfer_line DROP COLUMN returned_qty；
 --           ALTER TABLE inventory_adjustment DROP COLUMN production_date, DROP COLUMN expiry_date, DROP COLUMN expiry_verified_at；

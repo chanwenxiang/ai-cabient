@@ -8,7 +8,7 @@
 --           不影响 member 余额真值）
 -- TABLES: user_coupon（+6 快照列）, invoice_request（+1 列、status CHECK 扩展）,
 --         member_points_lot（新建）
--- COMPETITOR_REF: N/A（券快照/发票红冲终态为既有表加列；积分批次账为内部账务表，
+-- COMPETITOR_REF: CB-058,CB-105
 --                 无竞品功能面对应，口径见 NOTES）
 -- NOTES: C7 券定义编辑不追溯已发券——发券时快照面额/门槛/类型/折扣/有效天数/券名到 user_coupon，
 --        核销/选券/展示/活动预算释放按快照，expire_at 本就是发放时快照；存量已发券回填当前定义值。

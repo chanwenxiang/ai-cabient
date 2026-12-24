@@ -1,5 +1,7 @@
 package com.aicabinet.trade.domain;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -79,9 +81,11 @@ public class Member {
      * V607 储值等级防刷：余额退款后、复核前实际生效的权益等级（会员价/积分倍率按此档）。
      * NULL = 未冻结，权益按 {@link #memberLevel}。冻结口径见 MemberService.freezeBenefitsAfterBalanceRefund。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String benefitLevel;
 
     /** V607：权益冻结复核时点（退款后下月 1 日 00:00 Asia/Shanghai）；NULL = 未冻结。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Instant benefitFrozenUntil;
 
 

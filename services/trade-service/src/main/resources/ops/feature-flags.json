@@ -1001,6 +1001,356 @@
       "type": "TEXT",
       "default": "",
       "description": "消费者小程序欠款订阅消息模板ID。空=跳过订阅消息渠道"
+    },
+    {
+      "key": "account.delete.newcomer_cooldown_days",
+      "group": "风控自动处置",
+      "type": "NUMBER",
+      "default": "180",
+      "description": "注销后重注册新人冷却天数：期内同一手机号/微信不视为新人（不享新人/邀请权益）"
+    },
+    {
+      "key": "compensation.mischarge.full_refund",
+      "group": "退款",
+      "type": "BOOLEAN",
+      "default": "true",
+      "description": "客服赔付标准：误扣是否全额退"
+    },
+    {
+      "key": "compensation.mischarge.coupon_cents",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "500",
+      "description": "客服赔付标准：误扣补偿券面额（分）"
+    },
+    {
+      "key": "compensation.expired_item.multiplier",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "3",
+      "description": "客服赔付标准：过期品退一赔倍数（赔付部分=商品价×倍数）"
+    },
+    {
+      "key": "compensation.expired_item.cap_cents",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "100000",
+      "description": "客服赔付标准：过期品赔付部分上限（分）"
+    },
+    {
+      "key": "compensation.dispute_overdue.hours",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "72",
+      "description": "客服赔付标准：争议超该小时未结触发补偿"
+    },
+    {
+      "key": "compensation.dispute_overdue.coupon_cents",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "500",
+      "description": "客服赔付标准：争议超时未结补偿券面额（分）"
+    },
+    {
+      "key": "compensation.approval.auto_max_cents",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "2000",
+      "description": "客服赔付审批分级：客服自批上限（分，含）"
+    },
+    {
+      "key": "compensation.approval.supervisor_max_cents",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "20000",
+      "description": "客服赔付审批分级：主管审批上限（分，含），超出经理/财务批"
+    },
+    {
+      "key": "sales.global_stop",
+      "group": "交易与资金",
+      "type": "BOOLEAN",
+      "default": "false",
+      "description": "全局停售开关（默认关）：开启后消费者建会话/开门一律503拒绝（补货/盘点不受影响），自动生成公告草稿+审计；紧急刹车即时生效不走双人复核"
+    },
+    {
+      "key": "sales.global_stop.reason",
+      "group": "交易与资金",
+      "type": "TEXT",
+      "default": "",
+      "description": "全局停售原因（开启停售前先填；进拒绝文案与公告草稿正文）"
+    },
+    {
+      "key": "promotion.all_scope.max_discount_bps",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "5000",
+      "description": "ALL范围SKU_DISCOUNT活动折扣幅度上限（bps，5000=五折）；超限须每人限购与总单数两限必填"
+    },
+    {
+      "key": "promotion.daily_discount.cap_cents",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "500000",
+      "description": "SKU定价活动日折扣额熔断阈值（分/活动/日，默认¥5000）；达阈自动暂停+异常卡，0=关闭熔断"
+    },
+    {
+      "key": "sms.global.daily_limit",
+      "group": "消息触达",
+      "type": "NUMBER",
+      "default": "10000",
+      "description": "短信验证码全局日配额（条/日，默认10000）；超限当日拒绝发码+异常卡，0=关闭"
+    },
+    {
+      "key": "sms.ip.hourly_limit",
+      "group": "消息触达",
+      "type": "NUMBER",
+      "default": "20",
+      "description": "短信验证码单IP小时上限（条，默认20）；0=关闭"
+    },
+    {
+      "key": "sms.ip.daily_limit",
+      "group": "消息触达",
+      "type": "NUMBER",
+      "default": "50",
+      "description": "短信验证码单IP日上限（条，默认50）；0=关闭"
+    },
+    {
+      "key": "sms.quota.warn_percent",
+      "group": "消息触达",
+      "type": "NUMBER",
+      "default": "80",
+      "description": "短信全局日配额预警百分比（默认80）；跨线落预警异常卡"
+    },
+    {
+      "key": "recognition.image.retention_days",
+      "group": "结算与识别",
+      "type": "NUMBER",
+      "default": "90",
+      "description": "识别图保留天数（默认90）；清理骨架开启后按对象修改时间删超期图"
+    },
+    {
+      "key": "recognition.image.purge_enabled",
+      "group": "结算与识别",
+      "type": "BOOLEAN",
+      "default": "false",
+      "description": "识别图到期清理开关（默认关，骨架双闸）；开启前须确认前缀与争议豁免口径，属删证据动作走双人复核"
+    },
+    {
+      "key": "recognition.image.prefix",
+      "group": "结算与识别",
+      "type": "TEXT",
+      "default": "recognition/",
+      "description": "识别图MinIO对象前缀（默认recognition/）；为空/根路径拒绝执行防误清桶"
+    },
+    {
+      "key": "ops.exception.alert.enabled",
+      "group": "卡点监控",
+      "type": "BOOLEAN",
+      "default": "true",
+      "description": "异常卡建卡告警总开关"
+    },
+    {
+      "key": "ops.exception.alert.low_severity_mode",
+      "group": "卡点监控",
+      "type": "SELECT",
+      "default": "DIGEST",
+      "options": [
+        {
+          "value": "DIGEST",
+          "label": "摘要"
+        },
+        {
+          "value": "OFF",
+          "label": "不发送"
+        },
+        {
+          "value": "IMMEDIATE",
+          "label": "即时"
+        }
+      ],
+      "description": "MEDIUM/LOW 告警模式：DIGEST 摘要/OFF 不发/IMMEDIATE 即时"
+    },
+    {
+      "key": "ops.exception.sla.reminder_minutes",
+      "group": "卡点监控",
+      "type": "NUMBER",
+      "default": "60",
+      "description": "异常卡 SLA 临期提醒提前分钟数"
+    },
+    {
+      "key": "ops.exception.sla.remind_interval_hours",
+      "group": "卡点监控",
+      "type": "NUMBER",
+      "default": "4",
+      "description": "异常卡超时周期催办间隔小时数"
+    },
+    {
+      "key": "ops.exception.backlog.threshold",
+      "group": "卡点监控",
+      "type": "NUMBER",
+      "default": "100",
+      "description": "未关闭异常卡积压告警阈值（0=关闭）"
+    },
+    {
+      "key": "ops.config.dual_review.enabled",
+      "group": "扩展功能",
+      "type": "BOOLEAN",
+      "default": "true",
+      "description": "危险配置双人复核开关（关闭本身需复核）"
+    },
+    {
+      "key": "cs.money.single_limit_cents",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "5000",
+      "description": "客服动钱单笔免审批额度（分，默认¥50）"
+    },
+    {
+      "key": "cs.money.daily_limit_cents",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "50000",
+      "description": "客服动钱单日累计免审批额度（分，默认¥500）"
+    },
+    {
+      "key": "cs.bad_cabinet.dispute_threshold_7d",
+      "group": "争议工单",
+      "type": "NUMBER",
+      "default": "5",
+      "description": "坏柜嫌疑阈值：同柜7天争议单数"
+    },
+    {
+      "key": "cs.dispute.auto_close_days",
+      "group": "争议工单",
+      "type": "NUMBER",
+      "default": "7",
+      "description": "争议RESOLVED超N天自动CLOSED（录像可删）"
+    },
+    {
+      "key": "merchant.incident.sms_fallback_minutes",
+      "group": "商户",
+      "type": "NUMBER",
+      "default": "45",
+      "description": "P0告警(离线/停售)未确认短信兜底延迟分钟(默认45,读侧钳制30..60,0=关闭兜底)"
+    },
+    {
+      "key": "merchant.incident.sms_interval_minutes",
+      "group": "商户",
+      "type": "NUMBER",
+      "default": "120",
+      "description": "同一P0事件两轮兜底短信最小间隔分钟(默认120,防刷屏控成本)"
+    },
+    {
+      "key": "merchant.incident.sms_max_per_incident",
+      "group": "商户",
+      "type": "NUMBER",
+      "default": "2",
+      "description": "同一P0事件兜底短信上限轮数(默认2,商户确认后立即停)"
+    },
+    {
+      "key": "merchant.incident.sms_enabled",
+      "group": "商户",
+      "type": "BOOLEAN",
+      "default": "true",
+      "description": "P0兜底短信总开关(默认开,仍须配模板码与阿里云通道才真发)"
+    },
+    {
+      "key": "merchant.incident.sms_template_code",
+      "group": "商户",
+      "type": "TEXT",
+      "default": "",
+      "description": "P0兜底短信阿里云通知模板CODE(变量device/title/detail/time,空=不发只留痕)"
+    },
+    {
+      "key": "merchant.slow_mover.cover_days_threshold",
+      "group": "商户",
+      "type": "NUMBER",
+      "default": "30",
+      "description": "滞销待办覆盖天数阈值(柜xSKU,默认30,0=关闭阈值腿,效期腿不受影响)"
+    },
+    {
+      "key": "cabinet.pnl.mileage_cents_per_km",
+      "group": "结算与识别",
+      "type": "NUMBER",
+      "default": "0",
+      "description": "单柜月度P&L里程折算（分/公里；0=不计里程成本）"
+    },
+    {
+      "key": "dispute.appeal.window_days",
+      "group": "争议工单",
+      "type": "NUMBER",
+      "default": "30",
+      "description": "争议申诉窗口天数（默认30）"
+    },
+    {
+      "key": "dispute.appeal.reopen_days",
+      "group": "争议工单",
+      "type": "NUMBER",
+      "default": "7",
+      "description": "申诉成立后重开天数（默认7）"
+    },
+    {
+      "key": "marketing.invite.inviter_monthly_cap",
+      "group": "扩展功能",
+      "type": "NUMBER",
+      "default": "20",
+      "description": "邀请人每月邀请奖励上限（默认20）"
+    },
+    {
+      "key": "pay.channel.circuit_breaker.failure_threshold",
+      "group": "风控自动处置",
+      "type": "NUMBER",
+      "default": "5",
+      "description": "支付渠道熔断连续失败阈值（默认5）"
+    },
+    {
+      "key": "pay.channel.circuit_breaker.cooldown_seconds",
+      "group": "风控自动处置",
+      "type": "NUMBER",
+      "default": "60",
+      "description": "支付渠道熔断冷却秒数（默认60）"
+    },
+    {
+      "key": "refund.self.risk_window_days",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "30",
+      "description": "消费者自助退款风控窗口天数（默认30）"
+    },
+    {
+      "key": "refund.self.risk_max_count",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "5",
+      "description": "自助退款风控窗口内最大次数（默认5）"
+    },
+    {
+      "key": "refund.self.risk_max_ratio_percent",
+      "group": "退款",
+      "type": "NUMBER",
+      "default": "30",
+      "description": "自助退款风控窗口内最大退款比例（默认30）"
+    },
+    {
+      "key": "settlement.anomaly.max_items",
+      "group": "结算与识别",
+      "type": "NUMBER",
+      "default": "10",
+      "description": "结算异常自动处置商品数上限（默认10）"
+    },
+    {
+      "key": "settlement.anomaly.max_amount_cents",
+      "group": "结算与识别",
+      "type": "NUMBER",
+      "default": "10000",
+      "description": "结算异常自动处置金额上限（分，默认10000）"
+    },
+    {
+      "key": "dispute.open_block_threshold",
+      "group": "争议工单",
+      "type": "NUMBER",
+      "default": "2",
+      "description": "争议未结达阈值自动停售（默认2）"
     }
   ]
 }

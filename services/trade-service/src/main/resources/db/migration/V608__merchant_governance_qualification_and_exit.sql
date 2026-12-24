@@ -4,6 +4,7 @@
 -- LOCK_RISK: low（ADD COLUMN 带常量默认值，PG 11+ 只改元数据；存量 UPDATE 为全表小表更新；新表为空表建索引）
 -- ROLLBACK: 可逆——删除 merchant 新增列与 merchant_debt_recovery 表；但已发生的退出冻结（status=INACTIVE）
 --           与欠款追偿记录回滚后丢失，须先人工导出 merchant_debt_recovery 并恢复商户 status 再回滚。
+-- COMPETITOR_REF: CB-007,CB-020
 -- TABLES: merchant（+资质审核 5 列 + 退出清算 11 列）, merchant_debt_recovery（新表）
 -- NOTES: 资质：qualification_status ∈ PENDING/APPROVED/REJECTED。存量商户一律置 PENDING，
 --        qualification_grace_until = 迁移时点 + 30 天（宽限期内可提现并告警，见 WithdrawEligibilityService）；

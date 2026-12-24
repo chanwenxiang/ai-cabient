@@ -442,7 +442,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 // 区分进出只看这里，缺了就是「未知」）。
                 "STOCKTAKE", "盘点单", "BIN_INBOUND", "货位入库", "TRANSFER_OUT", "调拨出库", "TRANSFER_IN", "调拨入库",
                 // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
-                "BIN_MOVE", "货位间移库", "TRANSFER", "调拨单")));
+                "BIN_MOVE", "货位间移库", "TRANSFER", "调拨单",
+                "TRANSFER_RETURN_IN", "调拨退回入库")));
         map.put("replenishment_route_status", t("补货路线状态", m(
                 "PLANNED", "待执行", STATUS_IN_PROGRESS, "执行中", STATUS_COMPLETED, "已完成", STATUS_CANCELLED, "已取消")));
         map.put("replenishment_task_status", t("补货任务状态", m(
@@ -539,6 +540,12 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "INVOICE_DELIVERY_OVERDUE", "发票交付逾期",
                 "RESTOCK_TASK_OVERDUE", "补货任务逾期未处理",
                 "WH_TRANSFER_OVERDUE", "仓间调拨逾期未处理",
+                "POINTS_REFUND_MEMBER_ABSENT", "积分退回会员不存在",
+                "SUPPLIER_CREDENTIAL", "供应商资质证照异常",
+                "TRANSFER_IN_TRANSIT_OVERDUE", "调拨在途超时未收货",
+                "BAD_CABINET_SUSPECT", "坏柜嫌疑",
+                "DEVICE_EVENT_OUTBOX_DEAD", "设备事件投递死信",
+                "INVOICE_RED_FLUSH_PENDING", "已开票订单退款待红冲",
                 "WRITE_OFF_UNDETERMINED", "报损责任待认定",
                 "APPROVAL_TIMEOUT", "审批超时未处理",
                 "SETTLEMENT_ANOMALY", "结算异常",

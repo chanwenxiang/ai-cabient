@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -241,7 +242,7 @@ public class SettlementOrderSupport {
 
     private Map<String, Integer> loadPriceSnapshot(CabinetOrder order) {
         if (sessionRepository == null || priceSnapshotService == null || order.getSessionId() == null) {
-            return Map.of();
+            return new HashMap<>();
         }
         try {
             String json = sessionRepository.findById(order.getSessionId())
@@ -256,14 +257,14 @@ public class SettlementOrderSupport {
         } catch (Exception e) {
             PRICE_SNAPSHOT_FALLBACK.incrementAndGet();
             log.warn("PRICE_SNAPSHOT_LOAD_FAILED order={} session={}", order.getOrderId(), order.getSessionId(), e);
-            return Map.of();
+            return new HashMap<>();
         }
     }
 
     /** C4：快照临期标记（skuId→每件折扣额）；无快照/旧格式返回空，结算回落现价 Quote。 */
     private Map<String, Integer> loadNearExpirySnapshot(CabinetOrder order) {
         if (sessionRepository == null || priceSnapshotService == null || order.getSessionId() == null) {
-            return Map.of();
+            return new HashMap<>();
         }
         try {
             String json = sessionRepository.findById(order.getSessionId())
@@ -272,7 +273,7 @@ public class SettlementOrderSupport {
         } catch (Exception e) {
             log.warn("NEAR_EXPIRY_SNAPSHOT_LOAD_FAILED order={} session={}",
                     order.getOrderId(), order.getSessionId(), e);
-            return Map.of();
+            return new HashMap<>();
         }
     }
 

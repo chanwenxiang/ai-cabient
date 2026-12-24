@@ -1,4 +1,5 @@
 -- MIGRATION_KIND: schema
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 安全修复路3：短信验证码明文落库、TOTP secret 明文落库、
 --        设备 MQTT secret 明文落库三处凭据 at-rest 加固）
 -- LOCK_RISK: low（sms_verification_code / user_info / device_mqtt_credential 均为小表；

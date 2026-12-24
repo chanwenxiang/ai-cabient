@@ -1,10 +1,11 @@
 -- MIGRATION_KIND: backfill
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 业务审查第二轮 #10/#13 拍板：客服赔付标准表 + 注销重注册新人冷却 180 天）
 -- LOCK_RISK: low（新建小表 + 索引；system_config 单行种子 ON CONFLICT DO NOTHING 幂等）
 -- ROLLBACK: 可逆——DROP TABLE account_deletion_record 并删除本次 compensation.*/account.delete.* 配置行
 --           （冷却判定与赔付试算回落代码默认值，注销/邀请主链不受影响）
 -- TABLES: account_deletion_record（新建）, system_config（+9 行种子）
--- COMPETITOR_REF: CB-059（消费者自助注销，AU-149；本表为注销后新人冷却的哈希留痕）
+-- COMPETITOR_REF: CB-059
 -- NOTES: account_deletion_record 只存标识 SHA-256 哈希（identity_type=PHONE/WX_OPENID），不存明文
 --        手机号/openid；用途仅为冷却期新人权益判定。赔付标准全部落 system_config，运营台可调，
 --        读取/试算见 CompensationPolicyService；金额一律整数分。

@@ -123,6 +123,7 @@ public class AccountController {
     }
 
     /** A5 首次绑定手机号发码（占位号账号）。须登录态，故挂 /account 而非被拦截器排除的 /auth。 */
+    // authz: self-service —— userId 只取登录态 ATTR_USER_ID，发码目标为本人待绑定手机号，无跨用户面。
     @PostMapping("/phone-bind/send-code")
     public ApiResponse<Void> sendPhoneBindCode(HttpServletRequest request,
                                                @Valid @RequestBody PhoneBindSendCodeRequest body) {
@@ -132,6 +133,7 @@ public class AccountController {
     }
 
     /** A5 首次绑定手机号：短信验证码或微信授权码二选一；已有真实号走换绑。 */
+    // authz: self-service —— userId 只取登录态，绑定的是本人账号手机号（验证码/微信授权码二选一校验归 authService）。
     @PostMapping("/phone-bind")
     public ApiResponse<Void> bindPhone(HttpServletRequest request,
                                        @Valid @RequestBody PhoneBindRequest body) {
@@ -141,6 +143,7 @@ public class AccountController {
     }
 
     /** V604 手机号换绑发码（target=OLD 当前号 / NEW 新号）。须登录态，故挂 /account 而非被拦截器排除的 /auth。 */
+    // authz: self-service —— userId 只取登录态，仅对本人账号当前号/新号发换绑验证码。
     @PostMapping("/phone-rebind/send-code")
     public ApiResponse<Void> sendPhoneRebindCode(HttpServletRequest request,
                                                  @Valid @RequestBody PhoneRebindSendCodeRequest body) {
@@ -150,6 +153,7 @@ public class AccountController {
     }
 
     /** V604 手机号换绑：旧号验证码或微信授权 + 新号验证码；成功作废全部旧会话并返回新 token。 */
+    // authz: self-service —— userId 只取登录态，旧号验证码或微信授权 + 新号验证码校验后换绑本人手机号并吊销旧会话。
     @PostMapping("/phone-rebind")
     public ApiResponse<LoginResponse> rebindPhone(HttpServletRequest request,
                                                   @Valid @RequestBody PhoneRebindRequest body) {

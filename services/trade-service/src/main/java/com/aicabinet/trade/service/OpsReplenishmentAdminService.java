@@ -79,11 +79,13 @@ public class OpsReplenishmentAdminService {
                 return replenishmentService.upsertInventory(operatorId, effective);
             }
             // m-1：与 AdminDashboardService 共用同一份「正向→盘盈单 / 负向→pullOff / 持平不动」口径
+            // V600：运营库存编辑页无责任方字段，负向调库统一记 UNDETERMINED（待认定）
             InventoryAdjustmentService.ManualTargetResult target =
                     InventoryAdjustmentService.applyManualTargetQuantity(
                             body.deviceId(), body.skuId(), body.quantity(),
                             InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, operatorId,
-                            "REPL-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository);
+                            "REPL-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository,
+                            InventoryAdjustmentService.PARTY_UNDETERMINED);
             if (target.pendingApproval() || target.quantityAfter() != target.quantityBefore()) {
                 DeviceSkuInventory latest = target.inventory();
                 // M-9：requestGains/pullOff 后已由统一入口回读最新行，取最新 version 保存元数据，

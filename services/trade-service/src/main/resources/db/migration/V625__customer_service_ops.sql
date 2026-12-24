@@ -1,7 +1,8 @@
 -- MIGRATION_KIND: backfill（第六轮售后客服-后端：schema + 种子 + 存量回填）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 第六轮拍板：平台客服角色最小权限、动钱额度审批、
 --        工单 P0-P3/SLA 分档、证据/回复/重复投诉/满意度；金额整数分）
--- LOCK_RISK: low（ADD COLUMN 可空/带默认值不重写表；新建两张小表；种子 ON CONFLICT 幂等；
+-- LOCK_RISK: high（本批无生产数据，热表非并发 CREATE INDEX 在测试服停机窗口执行；ADD COLUMN 可空/带默认值不重写表；新建两张小表；种子 ON CONFLICT 幂等；
 --        priority 回填仅 dispute_ticket 存量行，量级小）
 -- ROLLBACK: 可逆——DROP cs_money_action/user_feedback_message 与本次新增列，
 --        删除 customer_service 角色授权与 CS_MONEY_ACTION 审批定义；
@@ -11,7 +12,7 @@
 --         user_feedback（+sla_due_at/分流 2 列/满意度 3 列）,
 --         ops_role/ops_permission/ops_role_permission（种子）, approval_definition/node（种子）,
 --         system_config（种子 <=5 行）
--- COMPETITOR_REF: CB-019（退款/售后/争议：工单化 + 判定凭证 + 客服人工；本轮补平台客服
+-- COMPETITOR_REF: CB-019
 --                 最小权限、额度审批与 SLA 分档，同行无系统化争议工单的结论不变）
 -- NOTES:
 --   · 角色键遵循既有小写蛇形命名（merchant_service/finance）：customer_service=平台客服，

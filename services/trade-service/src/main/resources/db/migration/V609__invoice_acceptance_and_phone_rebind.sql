@@ -1,4 +1,5 @@
 -- MIGRATION_KIND: backfill（发票受理语义扩列 + 存量承诺时限回填 + 换绑审计字典）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- NUMBERING: 原 V604 与 device_lifecycle/merchant_governance 两份撞号，2026-12-24 收口改 V609（V604 留给 device_lifecycle_task_due_recall）
 -- MIGRATION_REVIEWED: yes（2026-12-24 业务审查第二轮拍板：企业抬头强制税号、受理时限、超期告警、退款待红冲、手机号换绑）
 -- LOCK_RISK: low（invoice_request 为小表；加可空列/放宽 status 长度/重建部分唯一索引需短暂 ACCESS EXCLUSIVE；回填仅 PENDING/ISSUED 行）

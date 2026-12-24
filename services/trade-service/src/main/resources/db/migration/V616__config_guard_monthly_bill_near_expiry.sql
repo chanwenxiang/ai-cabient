@@ -1,8 +1,10 @@
 -- MIGRATION_KIND: feature + backfill（第四轮审查 C1/C3/C4 钱与配置路）
+-- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24：危险配置存量值 fail-closed 回落 0；订单行新增临期折扣留痕列）
 -- LOCK_RISK: low（cabinet_order_line 加带默认值的列，PG 11+ 仅改元数据；system_config 条件更新至多 3 行）
 -- ROLLBACK: 可逆——DROP COLUMN near_expiry_discount_cents；配置回落不可逆（超限值本就是误填/脏数据，
 --           回滚后由运营在守卫范围内重新配置，变更全程留痕）
+-- COMPETITOR_REF: CB-009,CB-020
 -- TABLES: cabinet_order_line (+1 column), system_config (<=3 rows conditional update)
 -- NOTES:
 --   · C4 临期价为绝对价：折扣额（原价-临期价）×数量落 cabinet_order_line.near_expiry_discount_cents
