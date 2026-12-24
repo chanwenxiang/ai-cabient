@@ -499,7 +499,8 @@ class DeviceWebSocketHandlerTest {
         // 缓存过期后异步复核的依赖不可用语义（不断连）见 WsCacheQueueTest。
         WebSocketSession session = onlineSession();
         handler.afterConnectionEstablished(session);
-        when(tradeInternalClient.device(DEVICE_ID)).thenThrow(
+        // 缓存命中路径本就不查 trade（桩不会触发，故 lenient 防 Mockito 严格模式误报）
+        org.mockito.Mockito.lenient().when(tradeInternalClient.device(DEVICE_ID)).thenThrow(
                 new org.springframework.web.client.ResourceAccessException("trade down"));
 
         handler.handleTextMessage(session, new TextMessage(

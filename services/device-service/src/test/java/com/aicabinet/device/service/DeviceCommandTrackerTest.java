@@ -205,9 +205,9 @@ class DeviceCommandTrackerTest {
         tracker.stop();
     }
 
-    /** 批次B：超时后迟到成功 ACK 落运营告警供人工对账。 */
+    /** 2026-12-24 拍板：超时后迟到成功 ACK 优先转 trade 争议单人工处置（不直接落告警）。 */
     @Test
-    void lateAckAfterTimeout_raisesOpsAlert() {
+    void lateAckAfterTimeout_createsDispute() {
         TradeServiceClient tradeClient = mock(TradeServiceClient.class);
         DeviceCommandTracker tracker = new DeviceCommandTracker(
                 new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
@@ -215,6 +215,21 @@ class DeviceCommandTrackerTest {
         tracker.forceExpireForTest("cmd-late");
         tracker.recordAck("cmd-late", true, "CAB-008");
         assertEquals("LATE_ACK", tracker.getStatus("cmd-late").status());
+        verify(tradeClient, timeout(2000)).lateAck("sess-late", "cmd-late", "CAB-008");
+        tracker.stop();
+    }
+
+    /** 2026-12-24 拍板兜底：转争议调用失败时回落运营告警，信号不丢。 */
+    @Test
+    void lateAckAfterTimeout_disputeFails_fallsBackToOpsAlert() {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        org.mockito.Mockito.doThrow(new RuntimeException("trade unavailable"))
+                .when(tradeClient).lateAck("sess-late", "cmd-late", "CAB-008");
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-late", "CAB-008", "sess-late");
+        tracker.forceExpireForTest("cmd-late");
+        tracker.recordAck("cmd-late", true, "CAB-008");
         verify(tradeClient, timeout(2000)).notifyOpsAlert(eq("DEVICE_LATE_ACK"), anyString(), eq("CAB-008"));
         tracker.stop();
     }

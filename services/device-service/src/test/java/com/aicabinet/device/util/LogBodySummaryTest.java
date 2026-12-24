@@ -24,7 +24,9 @@ class LogBodySummaryTest {
 
     @Test
     void oversizedBodyIsTruncated() {
-        String summary = LogBodySummary.summarize("{\"blob\":\"" + "x".repeat(5000) + "\"}");
+        // 用 '.' 重复而非 'x'：纯字母数字串会被 LONG_TOKEN 规则先掩码成 14 字符，
+        // 测不到长度截断分支；'.' 不在 token 字符集内，可专测 512 封顶。
+        String summary = LogBodySummary.summarize("{\"blob\":\"" + ".".repeat(5000) + "\"}");
         assertTrue(summary.length() < 600, summary);
         assertTrue(summary.contains("truncated"));
     }

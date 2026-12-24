@@ -760,12 +760,25 @@ import { type CrudRowAction } from '@/components/CrudTable.vue';
 import type { TableAction } from '@/components/TableActions.vue';
 import PagePager from '@/components/PagePager.vue';
 import HelpTip from '@/components/HelpTip.vue';
-import WarehouseBinDialogs from '@/components/warehouse/WarehouseBinDialogs.vue';
-import WarehouseEntityDialogs from '@/components/warehouse/WarehouseEntityDialogs.vue';
-import WarehouseOutboundDialogs from '@/components/warehouse/WarehouseOutboundDialogs.vue';
-import WarehousePurchaseDialogs from '@/components/warehouse/WarehousePurchaseDialogs.vue';
-import WarehouseStocktakeDialogs from '@/components/warehouse/WarehouseStocktakeDialogs.vue';
-import WarehouseTransferDialogs from '@/components/warehouse/WarehouseTransferDialogs.vue';
+/** 弹窗组异步化：6 组弹窗源码合计约 60KB，拆出主 chunk 以守住 route chunk ≤150KB 门禁 */
+const WarehouseBinDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseBinDialogs.vue')
+);
+const WarehouseEntityDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseEntityDialogs.vue')
+);
+const WarehouseOutboundDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseOutboundDialogs.vue')
+);
+const WarehousePurchaseDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehousePurchaseDialogs.vue')
+);
+const WarehouseStocktakeDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseStocktakeDialogs.vue')
+);
+const WarehouseTransferDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseTransferDialogs.vue')
+);
 
 /** Tab 懒加载：压 WarehouseView 路由 chunk 进 ≤150KB 门禁（sync 时 151.7KB OVER） */
 const WarehouseBinsTab = defineAsyncComponent(

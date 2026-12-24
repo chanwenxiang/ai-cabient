@@ -26,10 +26,15 @@ describe('HomeCartBar.vue · 不再声明从不 emit 的事件与未用 prop', (
 });
 
 describe('index.vue · 死绑定与死函数已删，公开配置走缓存', () => {
-  it('不再绑 @refresh / @need-help / :poll-refreshing', () => {
-    expect(index).not.toContain('@refresh=');
-    expect(index).not.toContain('@need-help=');
-    expect(index).not.toContain(':poll-refreshing=');
+  it('HomeCartBar 上不再绑 @refresh / @need-help / :poll-refreshing', () => {
+    // 判据贴责任边界（铁律 84）：只取 <HomeCartBar> 标签切片，避免误伤 FlowOverlay 合法的
+    // @refresh（手动刷新会话）与 :poll-refreshing 绑定。
+    const start = index.indexOf('<HomeCartBar');
+    expect(start).toBeGreaterThan(-1);
+    const barTag = index.slice(start, index.indexOf('/>', start));
+    expect(barTag).not.toContain('@refresh=');
+    expect(barTag).not.toContain('@need-help=');
+    expect(barTag).not.toContain(':poll-refreshing=');
   });
 
   it('onLiveNeedHelp / _contactOps / servicePhone / safeMakePhoneCall / seedConsumerFlags 已删', () => {

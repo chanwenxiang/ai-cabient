@@ -193,27 +193,18 @@ export function pickCaptchaId(body) {
 /** 取一次**成功**的图形验证码响应（含 429 退避）。详见文件头「坑 2」。 */
 export async function fetchCaptchaWithRetry(page, { attempts = 6, baseDelayMs = 900, log } = {}) {
   const out = log || (() => {});
+  const okBodies = [];
   for (let i = 0; i < attempts; i++) {
     const waiter = page
       .waitForResponse((r) => /\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()), { timeout: 12000 })
       .catch(() => null);
 
-    if (i === 0) {
-      const smsTab = page.locator('[data-testid="login-tab-sms"]');
-      if ((await smsTab.count()) > 0) {
-        await smsTab.first().click();
-      } else {
-        await clickByText(page, '验证码', { exact: true });
-      }
-      await page.waitForTimeout(500);
-    } else {
-      // 点验证码图片本身即重新拉取（login.vue 的 @click="loadCaptcha"）
-      await page
-        .locator('.btn-captcha')
-        .first()
-        .click({ timeout: 5000 })
-        .catch(() => {});
-    }
+    // A5：短信图形码默认隐藏；调用方须先确保图形码输入框已点亮。每次点击重拉全新未消费码。
+    await page
+      .locator('.btn-captcha')
+      .first()
+      .click({ timeout: 5000 })
+      .catch(() => {});
 
     const resp = await waiter;
     if (!resp) continue;
@@ -223,12 +214,53 @@ export async function fetchCaptchaWithRetry(page, { attempts = 6, baseDelayMs = 
       await page.waitForTimeout(wait);
       continue;
     }
-    if (resp.ok()) return resp;
+    if (resp.ok()) {
+      const body = await resp.json().catch(() => null);
+      if (pickCaptchaId(body)) okBodies.push(body);
+      for (let t = 0; t < 10; t++) {
+        const currentSrc = await page
+          .evaluate(() => document.querySelector('.btn-captcha img')?.src || '')
+          .catch(() => '');
+        const matched = okBodies.filter((b) => b.imageBase64 && b.imageBase64 === currentSrc).pop();
+        if (matched) return matched;
+        await page.waitForTimeout(200);
+      }
+      if (okBodies.length) return okBodies[okBodies.length - 1];
+    }
   }
   throw new Error(
     `图形验证码连续 ${attempts} 次未取到 2xx（多为网关 auth_ratelimit 429 限流），` +
       '请检查 infra/gateway/nginx.conf 的 /api/v2/auth/ 限流配置'
   );
+}
+
+async function switchToSmsTab(page) {
+  const smsTab = page.locator('[data-testid="login-tab-sms"]');
+  if ((await smsTab.count()) > 0) {
+    await smsTab.first().click();
+  } else {
+    await clickByText(page, '验证码', { exact: true });
+  }
+  await page.waitForTimeout(500);
+}
+
+/**
+ * A5：仅在「图形验证码」输入框可见时填写；force=true 时不可见则抛错。
+ */
+async function fillGraphicCaptchaIfPresent(page, force, log) {
+  const input = page.locator('input[placeholder="图形验证码"]').first();
+  const visible = (await input.count()) > 0 && (await input.isVisible().catch(() => false));
+  if (!visible) {
+    if (force) throw new Error('后端要求图形验证码，但 login.vue 未渲染图形验证码输入框');
+    return false;
+  }
+  const body = await fetchCaptchaWithRetry(page, { log });
+  const captchaId = pickCaptchaId(body);
+  if (!captchaId) throw new Error(`captchaId 缺失: ${JSON.stringify(body)?.slice(0, 200)}`);
+  const graphicCode = (await captchaFromRedis(captchaId)).toLowerCase();
+  const filled = await fillPlaceholder(page, '图形验证码', graphicCode);
+  if (!filled) throw new Error('未能填入图形验证码');
+  return true;
 }
 
 export async function hasConsumerToken(page) {
@@ -253,20 +285,30 @@ export async function consumerLoginViaSms(
 ) {
   const out = log || (() => {});
   await dismissPrivacyConsent(page);
-
-  const resp = await fetchCaptchaWithRetry(page, { log: out });
-
-  const body = await resp.json().catch(() => null);
-  const captchaId = pickCaptchaId(body);
-  if (!captchaId) throw new Error(`captchaId 缺失: ${JSON.stringify(body)?.slice(0, 200)}`);
-  const graphicCode = (await captchaFromRedis(captchaId)).toLowerCase();
+  await switchToSmsTab(page);
 
   await fillPlaceholder(page, '请输入11位手机号', phone);
-  const filledCaptcha = await fillPlaceholder(page, '图形验证码', graphicCode);
-  if (!filledCaptcha) throw new Error('未能填入图形验证码');
+  await fillGraphicCaptchaIfPresent(page, false, out);
 
-  await clickByText(page, '获取验证码');
-  await page.waitForTimeout(900);
+  const clickSend = async () => {
+    const btn = page.locator('.btn-code').first();
+    if ((await btn.count()) > 0) await btn.click();
+    else await clickByText(page, '获取验证码');
+  };
+  await clickSend();
+  await page.waitForTimeout(1200);
+
+  const errText = await page
+    .locator('.err')
+    .first()
+    .innerText()
+    .catch(() => '');
+  if (errText.includes('图形验证码')) {
+    await fillGraphicCaptchaIfPresent(page, true, out);
+    await clickSend();
+    await page.waitForTimeout(1200);
+  }
+
   await fillPlaceholder(page, '请输入验证码', sms);
   await clickByTestId(page, 'login-submit');
   await page.waitForTimeout(3500);
