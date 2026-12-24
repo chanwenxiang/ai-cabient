@@ -6842,6 +6842,18 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "86896e10",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "部署env默认值-compose三键改可覆盖默认缺键不再部署失败回滚",
+          "files": ["infra/docker-compose.production.yml"]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
