@@ -281,48 +281,63 @@ async function fetchCaptchaWithRetry(page, { attempts = 6, baseDelayMs = 900 } =
   let saw429 = 0;
   let sawNoResponse = 0;
   const okBodies = [];
-  for (let i = 0; i < attempts; i++) {
-    const waiter = page
-      .waitForResponse((r) => /\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()), { timeout: 12000 })
-      .catch(() => null);
+  // 同时收集 watch 自动加载发出的并发响应，确保按 DOM src 反查时不会漏掉覆盖方
+  const onResp = async (r) => {
+    if (!/\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()) || !r.ok()) return;
+    const b = await r.json().catch(() => null);
+    if (pickCaptchaId(b) && !okBodies.includes(b)) okBodies.push(b);
+  };
+  page.on('response', onResp);
+  try {
+    for (let i = 0; i < attempts; i++) {
+      const waiter = page
+        .waitForResponse((r) => /\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()), {
+          timeout: 12000
+        })
+        .catch(() => null);
 
-    // A5：SMS 图形码默认不点亮（失败 2 次或后端要求才显示）。调用前必须先确认 .btn-captcha 可见；
-    // 每次点验证码图片主动重拉一张全新未消费的码，既避开 watch 自动加载时序竞争，
-    // 又避免用掉已被发码接口消费后自动刷新掉的旧 captchaId。
-    await page
-      .locator('.btn-captcha')
-      .first()
-      .click({ timeout: 5000 })
-      .catch(() => {});
+      // A5：SMS 图形码默认不点亮（失败 2 次或后端要求才显示）。调用前必须先确认 .btn-captcha 可见；
+      // 每次点验证码图片主动重拉一张全新未消费的码，既避开 watch 自动加载时序竞争，
+      // 又避免用掉已被发码接口消费后自动刷新掉的旧 captchaId。
+      await page
+        .locator('.btn-captcha')
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => {});
 
-    const resp = await waiter;
-    if (!resp) {
-      sawNoResponse++;
-      continue;
-    }
-    if (resp.status() === 429) {
-      saw429++;
-      const wait = baseDelayMs * (i + 1);
-      console.log(`○ [setup] captcha 命中网关限流 429（第 ${i + 1} 次），退避 ${wait}ms 重试`);
-      await page.waitForTimeout(wait);
-      continue;
-    }
-    if (resp.ok()) {
-      const body = await resp.json().catch(() => null);
-      if (pickCaptchaId(body)) okBodies.push(body);
-      // watch 自动加载与手动点击可能并发：以 DOM 当前显示图片 src 反查对应的响应体，
-      // 保证取到的 captchaId 与页面当前 captchaId.value 严格一致。
-      for (let t = 0; t < 10; t++) {
-        const currentSrc = await page
-          .evaluate(() => document.querySelector('.btn-captcha img')?.src || '')
-          .catch(() => '');
-        const matched = okBodies.filter((b) => b.imageBase64 && b.imageBase64 === currentSrc).pop();
-        if (matched) return matched;
-        await page.waitForTimeout(200);
+      const resp = await waiter;
+      if (!resp) {
+        sawNoResponse++;
+        continue;
       }
-      // 兜底：若 image 标签结构非 img（uni-app 旧版），取最后一次成功响应
-      if (okBodies.length) return okBodies[okBodies.length - 1];
+      if (resp.status() === 429) {
+        saw429++;
+        const wait = baseDelayMs * (i + 1);
+        console.log(`○ [setup] captcha 命中网关限流 429（第 ${i + 1} 次），退避 ${wait}ms 重试`);
+        await page.waitForTimeout(wait);
+        continue;
+      }
+      if (resp.ok()) {
+        const body = await resp.json().catch(() => null);
+        if (pickCaptchaId(body)) okBodies.push(body);
+        // watch 自动加载与手动点击可能并发：以 DOM 当前显示图片 src 反查对应的响应体，
+        // 保证取到的 captchaId 与页面当前 captchaId.value 严格一致。
+        for (let t = 0; t < 10; t++) {
+          const currentSrc = await page
+            .evaluate(() => document.querySelector('.btn-captcha img')?.src || '')
+            .catch(() => '');
+          const matched = okBodies
+            .filter((b) => b.imageBase64 && b.imageBase64 === currentSrc)
+            .pop();
+          if (matched) return matched;
+          await page.waitForTimeout(200);
+        }
+        // 兜底：若 image 标签结构非 img（uni-app 旧版），取最后一次成功响应
+        if (okBodies.length) return okBodies[okBodies.length - 1];
+      }
     }
+  } finally {
+    page.off('response', onResp);
   }
   // 🔴 两种形态根因完全不同，必须分开报（run 933 曾把「请求根本没发出」误读成限流，白查一轮 nginx）：
   //  · 429  → 真被 nginx 限流（infra/gateway/nginx.conf 的 /api/v2/auth/ auth_ratelimit）

@@ -194,39 +194,53 @@ export function pickCaptchaId(body) {
 export async function fetchCaptchaWithRetry(page, { attempts = 6, baseDelayMs = 900, log } = {}) {
   const out = log || (() => {});
   const okBodies = [];
-  for (let i = 0; i < attempts; i++) {
-    const waiter = page
-      .waitForResponse((r) => /\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()), { timeout: 12000 })
-      .catch(() => null);
+  const onResp = async (r) => {
+    if (!/\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()) || !r.ok()) return;
+    const b = await r.json().catch(() => null);
+    if (pickCaptchaId(b) && !okBodies.includes(b)) okBodies.push(b);
+  };
+  page.on('response', onResp);
+  try {
+    for (let i = 0; i < attempts; i++) {
+      const waiter = page
+        .waitForResponse((r) => /\/api\/v2\/auth\/captcha(?:\?|$)/.test(r.url()), {
+          timeout: 12000
+        })
+        .catch(() => null);
 
-    // A5：短信图形码默认隐藏；调用方须先确保图形码输入框已点亮。每次点击重拉全新未消费码。
-    await page
-      .locator('.btn-captcha')
-      .first()
-      .click({ timeout: 5000 })
-      .catch(() => {});
+      // A5：短信图形码默认隐藏；调用方须先确保图形码输入框已点亮。每次点击重拉全新未消费码。
+      await page
+        .locator('.btn-captcha')
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => {});
 
-    const resp = await waiter;
-    if (!resp) continue;
-    if (resp.status() === 429) {
-      const wait = baseDelayMs * (i + 1);
-      out(`○ [setup] captcha 命中网关限流 429（第 ${i + 1} 次），退避 ${wait}ms 重试`);
-      await page.waitForTimeout(wait);
-      continue;
-    }
-    if (resp.ok()) {
-      const body = await resp.json().catch(() => null);
-      if (pickCaptchaId(body)) okBodies.push(body);
-      for (let t = 0; t < 10; t++) {
-        const currentSrc = await page
-          .evaluate(() => document.querySelector('.btn-captcha img')?.src || '')
-          .catch(() => '');
-        const matched = okBodies.filter((b) => b.imageBase64 && b.imageBase64 === currentSrc).pop();
-        if (matched) return matched;
-        await page.waitForTimeout(200);
+      const resp = await waiter;
+      if (!resp) continue;
+      if (resp.status() === 429) {
+        const wait = baseDelayMs * (i + 1);
+        out(`○ [setup] captcha 命中网关限流 429（第 ${i + 1} 次），退避 ${wait}ms 重试`);
+        await page.waitForTimeout(wait);
+        continue;
       }
-      if (okBodies.length) return okBodies[okBodies.length - 1];
+      if (resp.ok()) {
+        const body = await resp.json().catch(() => null);
+        if (pickCaptchaId(body)) okBodies.push(body);
+        for (let t = 0; t < 10; t++) {
+          const currentSrc = await page
+            .evaluate(() => document.querySelector('.btn-captcha img')?.src || '')
+            .catch(() => '');
+          const matched = okBodies
+            .filter((b) => b.imageBase64 && b.imageBase64 === currentSrc)
+            .pop();
+          if (matched) return matched;
+          await page.waitForTimeout(200);
+        }
+        if (okBodies.length) return okBodies[okBodies.length - 1];
+      }
     }
+  } finally {
+    page.off('response', onResp);
   }
   throw new Error(
     `图形验证码连续 ${attempts} 次未取到 2xx（多为网关 auth_ratelimit 429 限流），` +
