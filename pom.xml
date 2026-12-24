@@ -59,6 +59,10 @@
         <!-- GHSA-crf3-v9rr-v7hj / CVE-2026-16723：fastjson 1.2.68~1.2.83 默认配置 RCE（CRITICAL），
              修复版 1.2.84；alipay-sdk-java 传递依赖 1.2.83_noneautotype，DM 统一抬到修复版 -->
         <fastjson.version>1.2.84</fastjson.version>
+        <!-- OSV 新公告处置（2026-12-24）：logback/micrometer 抬到修复版；属性名为 Boot BOM 同名属性，
+             且下方 dependencyManagement 显式钉版防传递依赖带入旧版 -->
+        <logback.version>1.5.34</logback.version>
+        <micrometer.version>1.15.12</micrometer.version>
     </properties>
 
     <dependencyManagement>
@@ -143,6 +147,32 @@
                 <version>${testcontainers.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <!-- OSV 新公告处置（2026-12-24）：显式钉 logback/micrometer 修复版，排在 Boot BOM 前防传递旧版 -->
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-classic</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-core</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-core</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-commons</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-observation</artifactId>
+                <version>${micrometer.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>

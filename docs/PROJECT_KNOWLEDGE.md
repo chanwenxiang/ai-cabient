@@ -703,6 +703,10 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-24（CI 两处收口：批次0A登记 + OSV 新公告处置）
+- **批次0A登记**：`scripts/fix-batch-registry.json` 追加 commit `e864484f` 批次条目（12 items，report 本文件），修 `check:fix-batch-coverage` 未登记红。
+- **OSV 新公告（5 包 8 条，外部基线漂移）**：logback/micrometer 在根 `pom.xml` 以 Boot BOM 同名属性抬到修复版（`logback.version=1.5.34`、`micrometer.version=1.15.12`）并在 dependencyManagement 显式钉版防传递旧版；其余 4 条按既有 EOL 决策豁免并写入 `scripts/audit-backend-deps.mjs` WAIVED 三段注释——`GHSA-cqhh-73qg-8434`（MVC 函数式 SSE，本项目无 SSE/函数式端点）、`GHSA-96vf-qc2m-7q49`（spring-beans 数据绑定 DoS，本项目纯 JSON REST 不走表单绑定）、`GHSA-5jp2-w3vg-5w3x`/`GHSA-p9xf-3946-vr35`（Reactor bufferTimeout/windowTimeout，本项目无 Reactor 业务代码，修复在 3.8.7 待 Boot/BOM 抬版消除）。触发式复评：引入 SSE/函数式端点、表单数据绑定或 Reactor 响应式代码前必须先处置对应豁免；升 Boot 4.x 时一并撤销复验。
+
 ### 2026-12-23（CI 红收口：后端两条结构性不可达 OSV 豁免 + 前端 postcss-selector-parser 升级补丁）
 - **背景**：`0413516e`/`b31d159d` 两次 push 的 CI 同红三处——`build` 后端 OSV 审计、`mini-programs` 前端生产依赖审计、`admin-artifacts` 产物不同步；而 `03e22961` 是绿的（OSV/npm advisory 库在两次推送间新增收录/扩充 affected 包所致，非业务代码改坏）。
 - **后端 OSV 豁免（`audit-backend-deps.mjs` WAIVED，已同步本节）**：
