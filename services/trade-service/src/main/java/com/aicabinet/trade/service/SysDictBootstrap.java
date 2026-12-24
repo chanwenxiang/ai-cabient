@@ -209,9 +209,11 @@ public class SysDictBootstrap implements ApplicationRunner {
                 STATUS_PENDING, "待审批", "APPROVED", "已通过", "REJECTED", "已驳回")));
         map.put("approval_task_status", t("审批任务状态", m(
                 STATUS_PENDING, "待审批", "APPROVED", "已通过", "SKIPPED", "已跳过", "REJECTED", "已驳回")));
-        // R20 P3-1 第 13 批：用户券状态（发放 UNUSED / 核销 USED / 过期任务 EXPIRED / 退款回滚 UNUSED）。
+        // R20 P3-1 第 13 批：用户券状态（发放 UNUSED / 核销 USED / 过期任务 EXPIRED / 退款回滚 UNUSED；
+        // V621 原单退款冻结积分兑出的未用券 FROZEN，不可核销）。
         map.put("coupon_status", t("用户券状态", m(
-                CabinetConstants.COUPON_STATUS_UNUSED, "待使用", CabinetConstants.COUPON_STATUS_USED, "已使用", CabinetConstants.COUPON_STATUS_EXPIRED, "已过期")));
+                CabinetConstants.COUPON_STATUS_UNUSED, "待使用", CabinetConstants.COUPON_STATUS_USED, "已使用", CabinetConstants.COUPON_STATUS_EXPIRED, "已过期",
+                "FROZEN", "已冻结")));
         // R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
         // normalizeProgressStatus 对白名单外 fail-closed 抛错，设备自由文本入不了库）；通知发送域含投递失败留痕。
         map.put("ota_release_status", t("OTA 发布状态", m(

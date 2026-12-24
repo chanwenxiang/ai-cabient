@@ -451,7 +451,7 @@
       "constraint": "chk_user_coupon_status",
       "chain": "order",
       "batch": 13,
-      "migration": "V476__status_check_batch13_approval_coupon.sql"
+      "migration": "V634__user_coupon_status_frozen_parity.sql"
     },
     {
       "table": "ota_release",

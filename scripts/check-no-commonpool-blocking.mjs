@@ -93,14 +93,25 @@ function evaluate(read) {
   }
 
   // ── R3 notifyOpenDoorTimeoutAsync 走专用池，不得回退 commonPool/runAsync ──
+  // 批次B 把超时/失败通知统一收敛到 notifyOpenDoorFailedAsync（内部仍走专用 notifier.execute），
+  // 因此同时钉住「入口必须委托汇聚」与「汇聚体必须 notifier.execute」，责任边界不变。
   const notifyBody = methodBody(impl, 'private void notifyOpenDoorTimeoutAsync(');
   if (notifyBody === null) {
     bad('找不到 notifyOpenDoorTimeoutAsync 方法体');
   } else {
     if (/ForkJoinPool|runAsync|commonPool/.test(notifyBody))
       bad('notifyOpenDoorTimeoutAsync 仍用 commonPool/runAsync（P3-8 病灶）');
-    if (!/notifier\.execute\(/.test(notifyBody))
-      bad('notifyOpenDoorTimeoutAsync 未走专用 notifier.execute');
+    if (!/notifyOpenDoorFailedAsync\(|notifier\.execute\(/.test(notifyBody))
+      bad('notifyOpenDoorTimeoutAsync 未走专用 notifier.execute 或其汇聚入口');
+  }
+  const failedBody = methodBody(impl, 'private void notifyOpenDoorFailedAsync(');
+  if (failedBody === null) {
+    bad('找不到 notifyOpenDoorFailedAsync 汇聚方法体');
+  } else {
+    if (/ForkJoinPool|runAsync|commonPool/.test(failedBody))
+      bad('notifyOpenDoorFailedAsync 仍用 commonPool/runAsync（P3-8 病灶）');
+    if (!/notifier\.execute\(/.test(failedBody))
+      bad('notifyOpenDoorFailedAsync 未走专用 notifier.execute');
   }
 
   // ── R4 不得把其他异步通知也误用 commonPool ──

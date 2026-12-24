@@ -130,14 +130,15 @@ function evaluate(read) {
   // ── R5 四处写入口必须精准失效（键变量要对） ──
   const WRITERS = [
     [
-      'private SystemConfigDto doUpsert(String key, String value, String description, Long operatorId)',
+      'private SystemConfigDto doUpsert(String key, String value, String description, Long operatorId,',
       'configCache.remove(key)',
       'doUpsert'
     ],
+    ['public void delete(String configKey, Long operatorId)', 'deleteExistingLocked(', 'delete'],
     [
-      'public void delete(String configKey, Long operatorId)',
+      'private void deleteExistingLocked(String configKey, SystemConfig existing, Long operatorId)',
       'configCache.remove(configKey)',
-      'delete'
+      'deleteExistingLocked'
     ]
   ];
   for (const [sig, removeNeedle, name] of WRITERS) {

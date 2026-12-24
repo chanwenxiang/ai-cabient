@@ -323,11 +323,12 @@ export declare const DICT: {
         readonly SKIPPED: "已跳过";
         readonly REJECTED: "已驳回";
     };
-    /** R20 P3-1 第 13 批：用户券状态（发放/核销/过期）。 */
+    /** R20 P3-1 第 13 批：用户券状态（发放/核销/过期；V621 退款冻结未用券 FROZEN）。 */
     readonly coupon_status: {
         readonly UNUSED: "待使用";
         readonly USED: "已使用";
         readonly EXPIRED: "已过期";
+        readonly FROZEN: "已冻结";
     };
     /** R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
      *  normalizeProgressStatus 对白名单外 fail-closed）；通知发送域单值 SENT（全仓写点恒 SENT，零 FAILED）。 */

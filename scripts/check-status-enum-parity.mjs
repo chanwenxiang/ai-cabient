@@ -53,7 +53,9 @@ const MIGRATIONS = [
   // 不得新增第二份「未 DROP 的直接重名」（那说明两条迁移都在抢着定义同一列）。
   'V493__reconciliation_status_empty.sql',
   // 通知失败留痕（MA-422）后续演进：V508 已扩 FAILED，V513 以 NOT VALID 形态纳入状态门禁。
-  'V513__notification_log_status_parity.sql'
+  'V513__notification_log_status_parity.sql',
+  // 用户券积分兑出冻结（V621）后续演进：V634 以同名 NOT VALID 重建纳入状态门禁，域扩 FROZEN。
+  'V634__user_coupon_status_frozen_parity.sql'
 ].map((f) => `${MIG_DIR}/${f}`);
 
 const P = {
