@@ -577,7 +577,7 @@ function formatTime(t?: string) {
   color: var(--text-muted);
 }
 .msg-list {
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .msg-cap {
   display: block;
@@ -590,7 +590,7 @@ function formatTime(t?: string) {
   margin: 0;
   padding: 26rpx var(--gap-lg);
   border-radius: 0;
-  background: #ffffff;
+  background: var(--card-bg);
   box-shadow: none;
   /* 2026-12-14 热区可证（整卡可点） */
   min-width: 88rpx;
@@ -613,13 +613,14 @@ function formatTime(t?: string) {
   color: var(--text-muted);
 }
 .official-compact {
+  min-width: 88rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 88rpx;
   padding: 0 var(--gap-lg);
   margin-bottom: var(--gap-sm);
-  background: #ffffff;
+  background: var(--card-bg);
   box-sizing: border-box;
 }
 .msg-head {
@@ -672,7 +673,7 @@ function formatTime(t?: string) {
   margin-top: var(--gap-sm);
   padding: 26rpx var(--gap-lg);
   border-radius: 0;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .card-title {
   display: block;
@@ -731,7 +732,7 @@ function formatTime(t?: string) {
   margin: 0 0 var(--gap-sm);
   padding: var(--gap-md) var(--gap-lg);
   border-radius: 0;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .todo-banner {
   display: flex;
@@ -740,7 +741,7 @@ function formatTime(t?: string) {
   margin: 0 0 var(--gap-sm);
   padding: var(--gap-md) var(--gap-lg);
   border-radius: 0;
-  background: #ffffff;
+  background: var(--card-bg);
 }
 .todo-copy {
   flex: 1;

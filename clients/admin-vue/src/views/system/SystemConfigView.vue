@@ -197,7 +197,13 @@
         <el-table-column label="提交时间" width="168" class-name="col-text">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150" align="center" fixed="right">
+        <el-table-column
+          label="操作"
+          width="150"
+          align="center"
+          class-name="col-action"
+          fixed="right"
+        >
           <template #default="{ row }">
             <el-button
               v-hasPermi="['ops:config:edit']"

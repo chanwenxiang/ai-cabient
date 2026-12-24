@@ -66,18 +66,24 @@
         :row-key="stockRowKey"
         @selection-change="pickedStock = $event"
       >
-        <el-table-column type="selection" width="48" align="center" />
+        <el-table-column type="selection" width="48" align="center" class-name="col-text" />
         <el-table-column label="商品" min-width="170">
           <template #default="{ row }">{{ skuName ? skuName(row.skuId) : row.skuId }}</template>
         </el-table-column>
         <el-table-column prop="batchNo" label="批次" min-width="130" />
-        <el-table-column label="有效期" min-width="110" align="center">
+        <el-table-column label="有效期" min-width="110" align="center" class-name="col-text">
           <template #default="{ row }">{{ String(row.expiryDate || '').slice(0, 10) }}</template>
         </el-table-column>
         <el-table-column label="货位" min-width="110">
           <template #default="{ row }">{{ row.binCode || row.binId }}</template>
         </el-table-column>
-        <el-table-column prop="quantity" label="可用量" width="90" align="center" />
+        <el-table-column
+          prop="quantity"
+          label="可用量"
+          width="90"
+          align="center"
+          class-name="col-text"
+        />
         <template #empty>
           <el-empty description="调出仓暂无货位库存" :image-size="56" />
         </template>
@@ -112,7 +118,7 @@
         <el-table-column label="批次" min-width="120">
           <template #default="{ row }">{{ row.batchNo || '—' }}</template>
         </el-table-column>
-        <el-table-column label="有效期" width="120" align="center">
+        <el-table-column label="有效期" width="120" align="center" class-name="col-text">
           <template #default="{ row }">{{ row.expiryDate || '—' }}</template>
         </el-table-column>
         <el-table-column label="数量" width="150">
@@ -126,7 +132,7 @@
             <div v-if="row.availableQty" class="hint">可用 {{ row.availableQty }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="72" align="center">
+        <el-table-column label="操作" width="72" align="center" class-name="col-action">
           <template #default="{ $index }">
             <el-button link type="danger" @click="emit('removeLine', $index)">删除</el-button>
           </template>

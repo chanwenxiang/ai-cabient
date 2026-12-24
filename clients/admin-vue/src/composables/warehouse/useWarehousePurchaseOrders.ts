@@ -2,7 +2,7 @@ import { nextTick, reactive, ref, computed, type ComputedRef, type Ref } from 'v
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
-import { yuanToCents } from '@/utils/display';
+import { yuanToCents, centsToYuanNumber } from '@/utils/display';
 import { errorMessage } from '@/utils/error-message';
 import { adminDevWarn } from '@/utils/admin-dev-log';
 import { useAuthStore } from '@/stores/auth';
@@ -172,7 +172,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     const line = purchaseForm.lines[index];
     if (!line || line.unitCostYuan != null) return;
     const cents = lastPurchaseUnitCostCents(String(line.skuId || ''));
-    if (cents != null) line.unitCostYuan = cents / 100;
+    if (cents != null) line.unitCostYuan = centsToYuanNumber(cents);
   }
 
   /** B8 多行优化：复制上一行（同商品不同批次/数量时改一处即可） */

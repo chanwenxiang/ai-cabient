@@ -57,6 +57,7 @@
   /* —— 圆角 4 档（Web 用 px；小程序在 page 上覆写为 rpx）—— */
   --radius-pill: 999px;
   --radius-card: 24px;
+  --z-modal: 10060;
   --radius-panel: 16px;
   --radius-control: 12px;
   --radius-tag: 8px;

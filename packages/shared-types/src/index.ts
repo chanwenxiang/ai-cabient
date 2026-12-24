@@ -1106,7 +1106,15 @@ export interface OrderRefundRequest {
     skuId: string;
     quantity: number;
     restoreInventory?: boolean;
+    /** 行级退款原因分类码（与生成 schema 对齐） */
+    reasonCode?: string;
   }>;
+  /** 客户端幂等键（同键重放不重复退款；服务端防重） */
+  clientRefundId?: string;
+  /** 退款责任方：PLATFORM/MERCHANT/VENDOR/CONSUMER（默认 MERCHANT，与历史口径一致） */
+  responsibilityParty?: string;
+  /** 退款原因分类码 */
+  reasonCode?: string;
 }
 
 export interface OrderRefundResultDto {

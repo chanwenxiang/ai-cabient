@@ -44,15 +44,15 @@
           <span v-if="urgentActionCount > 0" class="today-band__urgent">
             其中紧急明细 {{ urgentActionCount }} 条
           </span>
-          <button
+          <el-button
             v-for="item in priorityLinks"
             :key="item.label"
-            type="button"
+            size="small"
             class="today-band__chip"
             @click="goQuick(item)"
           >
             {{ item.label }} <strong>{{ item.count }}</strong>
-          </button>
+          </el-button>
         </template>
         <span v-else class="today-band__ok">暂无待办，运行正常</span>
       </div>
@@ -953,7 +953,7 @@ onMounted(() => load({ silent: true }));
   border: 1px solid var(--layout-border);
   background: var(--el-fill-color-blank);
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: var(--space-1) 10px;
   cursor: pointer;
   font-size: var(--admin-font-size-sm);
   color: var(--layout-text);

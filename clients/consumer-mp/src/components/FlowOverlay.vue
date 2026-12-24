@@ -108,7 +108,7 @@ export default {
   z-index: 100;
   /* 2026-11-09 用户真机反馈「开门失败弹窗白底」：旧 wait/error 用 *-soft 近白底，
      改与落地页同系深色底，色调靠 spinner/文案accent 区分 */
-  background: radial-gradient(circle at 50% 35%, var(--brand-deep), var(--brand-ink, #0f3f3c) 75%);
+  background: radial-gradient(circle at 50% 35%, var(--brand-deep), var(--brand-ink) 75%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -120,16 +120,16 @@ export default {
   border-top-color: var(--warning);
 }
 .flow-overlay.error .flow-spinner {
-  border-top-color: #f87171;
+  border-top-color: var(--danger);
 }
 .flow-spinner {
   width: 132rpx;
   height: 132rpx;
   border-radius: 50%;
   border: 10rpx solid var(--on-deep-track);
-  border-top-color: #5eead4;
+  border-top-color: var(--brand-mist);
   margin-bottom: 40rpx;
-  box-shadow: 0 16rpx 44rpx rgba(0, 0, 0, 0.25);
+  box-shadow: var(--shadow-card);
 }
 .flow-spinner.pulse {
   animation: spin 1.2s linear infinite;
@@ -142,7 +142,7 @@ export default {
 @media (prefers-reduced-motion: reduce) {
   .flow-spinner.pulse {
     animation: none;
-    border-top-color: #5eead4;
+    border-top-color: var(--brand-mist);
     opacity: 0.85;
   }
 }
@@ -162,7 +162,7 @@ export default {
 }
 .flow-device-card {
   margin-top: var(--gap-lg);
-  padding: 24rpx 40rpx;
+  padding: var(--gap-md) 40rpx;
   border-radius: var(--radius-card);
   background: var(--on-deep-fill-soft);
   display: flex;
@@ -177,9 +177,9 @@ export default {
   letter-spacing: 4rpx;
 }
 .flow-device {
-  font-size: var(--font-size-h2, 40rpx);
-  color: #5eead4;
-  margin-top: 8rpx;
+  font-size: var(--font-size-h2);
+  color: var(--brand-mist);
+  margin-top: var(--gap-xs);
   font-weight: 700;
   text-align: center;
   line-height: 1.35;
@@ -187,12 +187,12 @@ export default {
 .flow-device-sub {
   font-size: var(--font-size-sm);
   color: var(--on-deep-text-78);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   text-align: center;
 }
 .flow-err {
   font-size: var(--font-size-body);
-  color: #fca5a5;
+  color: var(--danger-soft);
   margin-top: var(--gap-sm);
   text-align: center;
 }

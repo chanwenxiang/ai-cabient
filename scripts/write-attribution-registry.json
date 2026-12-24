@@ -165,6 +165,30 @@
       "writes": 1,
       "cls": "CONSUMER_WRITE",
       "why": "MA-407 消费者自助发起微信免确认收款授权：授权单(out_authorization_no)与微信回调即业务流水，userId 来自登录态、openid 由 userId 反查（前端无法传他人 openid）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/ClientErrorReportController.java",
+      "writes": 1,
+      "cls": "CALLBACK",
+      "why": "匿名前端异常上报（/api/client-errors 非 /api/v2，限流+64KB 上限+聚合表 client_error_report 本身即流水），无运营写归因语义"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/ConsumerVideoConsentController.java",
+      "writes": 1,
+      "cls": "CONSUMER_WRITE",
+      "why": "消费者自助勾选录像同意：userId 取登录态，同意证据落 user_consent_log（版本+服务端时刻），同意记录本身即流水"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/DeviceEventOutboxInternalController.java",
+      "writes": 1,
+      "cls": "CALLBACK",
+      "why": "内部机器接口（/internal 鉴权）事件入队：device_event_outbox 队列即流水，死信有 DEAD 异常卡/告警"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/WeChatKfCallbackController.java",
+      "writes": 1,
+      "cls": "CALLBACK",
+      "why": "微信客服回调（验签通过后落 wechat_kf_message，消息表本身即渠道事件流水；未配置凭据时 503 fail-closed）"
     }
   ]
 }

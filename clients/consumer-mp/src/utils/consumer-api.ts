@@ -821,7 +821,7 @@ export async function deleteConsumerAccount() {
 
 /**
  * 第六轮售后评价：后端并行新增 /api/v2/consumer/.../rating 口径；
- * 既有争议/反馈接口在 /api/v2/disputes、/api/v2/feedback 下，联调期若新口 404/405
+ * 既有争议/反馈接口在 ConsumerEndpoints.disputes / ConsumerEndpoints.feedback 下，联调期若新口 404/405
  * （未上线或前缀不同）回退既有前缀再试一次。404/405 表示请求未被处理，不会重复评价；
  * 其它错误（已评价 409、参数 400 等）直接抛给页面呈现，不回退。
  */

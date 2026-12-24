@@ -5,6 +5,11 @@
   "maxTbd": 15,
   "tables": [
     {
+      "table": "account_deletion_record",
+      "policy": "RETAIN",
+      "why": "注销冷却哈希留痕（RETAIN：冷却判定凭据，JWT_SECRET pepper HMAC，不存明文）"
+    },
+    {
       "table": "ad_campaign",
       "policy": "RETAIN",
       "why": "业务实体（S14/P3-1 复核：DROP→重建序列终态存活，状态机判定；原集合差逻辑误判已删）"
@@ -75,6 +80,16 @@
       "why": "资金/账本语义表（S5 保护集合同族）——凭证不可清理"
     },
     {
+      "table": "batch_refund",
+      "policy": "RETAIN",
+      "why": "批量退款批次业务单据（资金操作凭据，RETAIN）"
+    },
+    {
+      "table": "batch_refund_item",
+      "policy": "RETAIN",
+      "why": "批量退款逐单明细（资金操作凭据，RETAIN）"
+    },
+    {
       "table": "cabinet_order",
       "policy": "RETAIN",
       "why": "业务/配置实体"
@@ -83,6 +98,11 @@
       "table": "cabinet_order_line",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "client_error_report",
+      "policy": "RETAIN",
+      "why": "前端异常聚合样本（聚合行非逐条日志，显式 RETAIN，可按需另立归期）"
     },
     {
       "table": "commission_clawback",
@@ -103,6 +123,11 @@
       "table": "coupon_definition",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "cs_money_action",
+      "policy": "RETAIN",
+      "why": "客服动钱动作台账（资金凭证，RETAIN）"
     },
     {
       "table": "data_consistency_record",
@@ -128,6 +153,11 @@
       "table": "device_env_reading",
       "policy": "TBD",
       "why": "名称呈流水/记录形态——保留策略待业务确认（注册表登记即显式化）"
+    },
+    {
+      "table": "device_event_outbox",
+      "policy": "RETAIN",
+      "why": "设备事件 durable outbox（投递状态表，DEAD 异常卡不落清理；显式 RETAIN）"
     },
     {
       "table": "device_fault_order",
@@ -178,6 +208,11 @@
       "table": "device_rental_deposit_event",
       "policy": "TBD",
       "why": "名称呈流水/记录形态——保留策略待业务确认（注册表登记即显式化）"
+    },
+    {
+      "table": "device_settlement_credential",
+      "policy": "RETAIN",
+      "why": "设备级结算凭据（仅盐+哈希，RETAIN 至轮换失效）"
     },
     {
       "table": "device_sku_inventory",
@@ -262,9 +297,24 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "growth_cost_ledger",
+      "policy": "RETAIN",
+      "why": "增长成本台账（费用分摊凭据，RETAIN）"
+    },
+    {
+      "table": "growth_cost_share_config",
+      "policy": "RETAIN",
+      "why": "增长成本分摊配置（配置实体，RETAIN）"
+    },
+    {
       "table": "inventory_adjustment",
       "policy": "RETAIN",
       "why": "业务实体（2026-12-23 混合模式：盘盈调整单，含审批留痕/成本快照/盘盈凭据批次号）"
+    },
+    {
+      "table": "inventory_drift_signal",
+      "policy": "RETAIN",
+      "why": "库存漂移信号（监控/对账凭据，RETAIN）"
     },
     {
       "table": "inventory_movement",
@@ -382,14 +432,29 @@
       "why": "业务实体（S14/P3-1 复核：DROP→重建序列终态存活，状态机判定；原集合差逻辑误判已删）"
     },
     {
+      "table": "member_points_lot",
+      "policy": "RETAIN",
+      "why": "会员积分批次账本（账本组成，RETAIN）"
+    },
+    {
       "table": "merchant",
       "policy": "RETAIN",
       "why": "业务/配置实体"
     },
     {
+      "table": "merchant_debt_recovery",
+      "policy": "RETAIN",
+      "why": "商户退出欠款追偿记录（资金往来凭据，RETAIN）"
+    },
+    {
       "table": "merchant_fee_ledger",
       "policy": "RETAIN",
       "why": "资金/账本语义表（S5 保护集合同族）——凭证不可清理"
+    },
+    {
+      "table": "merchant_incident_alert",
+      "policy": "RETAIN",
+      "why": "商户告警事件台账（告警送达/确认凭据，RETAIN）"
     },
     {
       "table": "merchant_notify_log",
@@ -435,6 +500,11 @@
       "table": "merchant_tax_profile",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "merchant_wallet_adjust_hold",
+      "policy": "RETAIN",
+      "why": "商户调账冻结待审记录（资金凭证，RETAIN）"
     },
     {
       "table": "merchant_withdraw_request",
@@ -599,9 +669,19 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "platform_refund_cost_ledger",
+      "policy": "RETAIN",
+      "why": "平台退款成本台账（资金凭证，RETAIN）"
+    },
+    {
       "table": "points_redeem_item",
       "policy": "RETAIN",
       "why": "业务实体（S14/P3-1 复核：DROP→重建序列终态存活，状态机判定；原集合差逻辑误判已删）"
+    },
+    {
+      "table": "points_redeem_lot_allocation",
+      "policy": "RETAIN",
+      "why": "积分批次核销分配记录（账本组成，RETAIN）"
     },
     {
       "table": "prep_order",
@@ -622,6 +702,16 @@
       "table": "promotion_placement",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "provider_profit_sharing_instruction",
+      "policy": "RETAIN",
+      "why": "服务商分账指令（资金凭证，RETAIN）"
+    },
+    {
+      "table": "provider_profit_sharing_refund_event",
+      "policy": "RETAIN",
+      "why": "服务商分账退款事件幂等台账（资金凭证，RETAIN）"
     },
     {
       "table": "pull_off_task",
@@ -652,6 +742,16 @@
       "table": "purchase_return_line",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "recall_batch",
+      "policy": "RETAIN",
+      "why": "召回实验批次（实验/发券凭据，RETAIN）"
+    },
+    {
+      "table": "recall_target",
+      "policy": "RETAIN",
+      "why": "召回受众明细（实验/发券凭据，RETAIN）"
     },
     {
       "table": "recharge_order",
@@ -814,6 +914,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "system_config_change_request",
+      "policy": "RETAIN",
+      "why": "配置变更双人复核单（审计留痕，RETAIN）"
+    },
+    {
       "table": "system_config_history",
       "policy": "RETAIN",
       "why": "业务/配置实体"
@@ -849,6 +954,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "user_feedback_message",
+      "policy": "RETAIN",
+      "why": "客服反馈消息时间线（客服处理凭据，RETAIN）"
+    },
+    {
       "table": "user_info",
       "policy": "RETAIN",
       "why": "业务/配置实体"
@@ -862,6 +972,11 @@
       "table": "user_realname_auth",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "video_storage_snapshot",
+      "policy": "RETAIN",
+      "why": "存储容量快照（监控台账，源码 CleanupScheduler 另管识别图，显式 RETAIN）"
     },
     {
       "table": "wallet_account",
@@ -954,6 +1069,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "warehouse_transfer_in_transit",
+      "policy": "RETAIN",
+      "why": "调拨在途资产账（在途货物账，RETAIN）"
+    },
+    {
       "table": "warehouse_transfer_line",
       "policy": "RETAIN",
       "why": "业务/配置实体"
@@ -962,6 +1082,11 @@
       "table": "warehouse_transfer_order",
       "policy": "RETAIN",
       "why": "业务/配置实体"
+    },
+    {
+      "table": "wechat_kf_message",
+      "policy": "RETAIN",
+      "why": "微信客服消息落库（客服会话凭据，RETAIN）"
     }
   ]
 }

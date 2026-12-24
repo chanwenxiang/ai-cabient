@@ -130,6 +130,7 @@ uni-page-body {
   --color-text-muted: var(--text-subtle);
   --color-bg-page: var(--page-bg);
   --page-bg: #f5f6f8;
+  --z-modal: 10060;
   --page-gutter: 24rpx;
   --spacing-sm: 12rpx;
   --spacing-md: 16rpx;

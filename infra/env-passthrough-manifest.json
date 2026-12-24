@@ -348,8 +348,7 @@
     },
     "CONSUMER_H5_BASE": {
       "kinds": [
-        "default",
-        "required"
+        "default"
       ],
       "files": [
         "docker-compose.full.yml",
@@ -411,6 +410,14 @@
       ],
       "files": [
         "docker-compose.full.yml"
+      ]
+    },
+    "DEVICE_SETTLEMENT_SECRETS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
       ]
     },
     "DEVOPS_GITHUB_ACTIONS_REF": {
@@ -634,6 +641,14 @@
       ]
     },
     "GITHUB_REPO_URL": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.devops.yml"
+      ]
+    },
+    "GITHUB_RUNNER_EPHEMERAL": {
       "kinds": [
         "default"
       ],
@@ -877,8 +892,7 @@
     },
     "JIANGYI_PUBLIC_BASE_URL": {
       "kinds": [
-        "default",
-        "required"
+        "default"
       ],
       "files": [
         "docker-compose.apps.yml",
@@ -1368,8 +1382,7 @@
     },
     "QR_PUBLIC_HOST": {
       "kinds": [
-        "default",
-        "required"
+        "default"
       ],
       "files": [
         "docker-compose.full.yml",

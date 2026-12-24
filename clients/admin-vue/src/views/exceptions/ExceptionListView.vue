@@ -297,8 +297,8 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 12px;
-            margin-bottom: 12px;
+            gap: var(--space-3);
+            margin-bottom: var(--space-3);
           "
         >
           <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>

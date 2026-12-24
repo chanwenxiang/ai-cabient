@@ -247,7 +247,7 @@
   justify-content: center;
   min-width: 88rpx;
   min-height: 64rpx;
-  padding: 0 24rpx;
+  padding: 0 var(--gap-md);
   box-sizing: border-box;
   font-size: 26rpx;
   color: var(--text-muted);

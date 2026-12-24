@@ -60,8 +60,13 @@ const props = withDefaults(
   { submittedRating: 0, submittedComment: '', submitting: false }
 );
 
+interface RatingSubmitPayload {
+  rating: number;
+  comment: string;
+}
+
 const emit = defineEmits<{
-  submit: [payload: { rating: number; comment: string }];
+  submit: [payload: RatingSubmitPayload];
 }>();
 
 const selected = ref(0);
@@ -97,13 +102,13 @@ function onSubmit() {
   font-size: var(--font-size-md);
   font-weight: 700;
   color: var(--text-primary);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .rating-sub {
   display: block;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
-  margin-bottom: 8rpx;
+  margin-bottom: var(--gap-xs);
 }
 .rating-stars {
   display: flex;
@@ -120,7 +125,7 @@ function onSubmit() {
   color: var(--text-subtle);
 }
 .rating-star.on {
-  color: #f59e0b;
+  color: var(--warning);
 }
 .rating-star--readonly {
   min-width: 56rpx;
@@ -141,19 +146,19 @@ function onSubmit() {
   text-align: right;
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
-  margin: 8rpx 0 12rpx;
+  margin: var(--gap-xs) 0 12rpx;
 }
 .rating-comment {
   display: block;
   font-size: var(--font-size-body);
   color: var(--text-muted);
   line-height: 1.55;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 .rating-done {
   display: block;
   font-size: var(--font-size-sm);
   color: var(--brand);
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
 }
 </style>

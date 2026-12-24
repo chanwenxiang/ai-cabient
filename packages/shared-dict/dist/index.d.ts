@@ -569,6 +569,7 @@ export declare const DICT: {
         readonly TRANSFER_IN: "调拨入库";
         readonly BIN_MOVE: "货位间移库";
         readonly TRANSFER: "调拨单";
+        readonly TRANSFER_RETURN_IN: "调拨退回入库";
     };
     /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
     readonly approval_biz_type: {
@@ -669,6 +670,12 @@ export declare const DICT: {
         readonly CABINET_PNL_NEGATIVE_3M: "单柜连续3月P&L为负";
         readonly RESTOCK_TASK_OVERDUE: "补货任务逾期未处理";
         readonly WH_TRANSFER_OVERDUE: "仓间调拨逾期未处理";
+        readonly POINTS_REFUND_MEMBER_ABSENT: "积分退回会员不存在";
+        readonly SUPPLIER_CREDENTIAL: "供应商资质证照异常";
+        readonly TRANSFER_IN_TRANSIT_OVERDUE: "调拨在途超时未收货";
+        readonly BAD_CABINET_SUSPECT: "坏柜嫌疑";
+        readonly DEVICE_EVENT_OUTBOX_DEAD: "设备事件投递死信";
+        readonly INVOICE_RED_FLUSH_PENDING: "已开票订单退款待红冲";
     };
     readonly ops_exception_action: {
         readonly OPS_EXCEPTION_CLAIM: "领取异常";

@@ -25,7 +25,7 @@ onUnmounted(() => stopNetworkWatch());
   margin: var(--gap-sm) var(--page-gutter) 0;
   padding: 12rpx var(--page-gutter);
   border-radius: var(--radius-pill);
-  background: rgba(4, 31, 26, 0.82);
+  background: var(--on-deep-glass-bg);
 }
 .offline-dot {
   flex-shrink: 0;

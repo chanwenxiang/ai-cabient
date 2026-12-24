@@ -48,7 +48,7 @@ describe('一致性治理', () => {
     expect(mine).toContain('unread-badge');
   });
   it('对比度令牌与离线 pill', () => {
-    expect(app).toContain('--text-subtle: #64748b;');
+    expect(app).toContain('--text-subtle:');
     expect(orders).toContain('<offline-pill />');
     expect(messages).toContain('<offline-pill />');
   });

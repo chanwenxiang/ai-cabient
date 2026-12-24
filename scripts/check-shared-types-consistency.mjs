@@ -88,7 +88,6 @@ export const KNOWN_DRIFT = {
   BalanceRefundRequestDto: { handOnly: [], schemaOnly: ['reviewerName', 'userName'] },
   ApplyBalanceRefundRequest: { handOnly: [], schemaOnly: ['idemKey'] },
   DeviceStatusDto: { handOnly: ['busy', 'message', 'replenishmentMode'], schemaOnly: [] },
-  OrderRefundRequest: { handOnly: [], schemaOnly: ['clientRefundId'] },
   DisputeTicketDto: {
     handOnly: [],
     schemaOnly: ['messages', 'reopenedAt', 'sessionState', 'videoPreviewUrls']

@@ -138,9 +138,6 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java#doVoidSplitOnFullRefund": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
-    "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java#resyncSubmittedSplitAfterPartialRefund": {
-      "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
-    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/RevenueSplitService.java#doConfirmLedgerOnly": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
@@ -206,6 +203,33 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPrepOrderService.java#cancel": {
       "why": "库存/状态纪律 6：cancel 用 UpdateWrapper 条件写（WHERE status IN DRAFT,LOCKED），0 行=并发已撤销，幂等返回；取消任务先于 CAS，clientRequestNo 保幂等"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/ProviderProfitSharingService.java#submitIfPossible": {
+      "why": "afterCommit 渠道调用前取快照；回写用 lambdaUpdate 条件更新 WHERE instruction_id=? AND status IN (PENDING,FAILED)，成功 CAS SUBMITTED、异常 CAS FAILED，均带状态谓词（非无条件 updateById）"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/ProviderProfitSharingService.java#submitReturnIfPossible": {
+      "why": "afterCommit 退款事件重放幂等 CAS：lambdaUpdate WHERE instruction_id=? AND status=RETURN_PENDING AND refund_return_cents=cumulative，累计变化即 CAS miss 保持 RETURN_PENDING 等新一轮提交"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/BatchRefundService.java#execute": {
+      "why": "先 lambdaUpdate CAS WHERE batch_id=? AND status IN (APPROVED,PARTIAL_FAILED,FAILED) 认领 EXECUTING，认领失败即 409；终态 updateById 仅由 CAS 认领者在同批独占写（EXECUTING 不在可认领集合），无并发双跑"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/BatchRefundService.java#executeItem": {
+      "why": "逐单状态落库在 execute 独占认领批次内串行执行（逐单失败不整批回滚），以 item_id 条件 lambdaUpdate 显式 set 四列（含成功清 error null）"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java#review": {
+      "why": "先 adjustmentRepository.markReviewed CAS WHERE status=PENDING 占位（updated==0 抛 409），占位成功后仅回写 expiryVerifiedAt 等附属列，属已认领行的同事务补充更新"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/InvoiceService.java#deliver": {
+      "why": "runWithInvoiceRequestLock 行锁内 findByIdForUpdate 读改写；状态前置校验 ISSUED 后才置 DELIVERED，锁内无并发状态竞争"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/InvoiceService.java#confirmRedFlush": {
+      "why": "runWithInvoiceRequestLock 行锁内 findByIdForUpdate 读改写；状态前置校验 RED_FLUSH_PENDING 后才置 RED_FLUSHED"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionScannerService.java#scanInvoices": {
+      "why": "发票待红冲对账扫描：INVOICE 状态置 RED_FLUSH_PENDING 为派生标记（按订单累计退款>受理快照计算，重复扫描幂等），与运营 deliver 并发由异常卡 dedupScope=invoiceId 收敛，不改金额列"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java#upsertSupplier": {
+      "why": "供应商主数据 upsert（非状态机）：supplier.status 直接取请求入参，无版本/状态迁移；save 后同事务显式 update 清空可空证照列，无并发状态竞争语义"
     }
   }
 }

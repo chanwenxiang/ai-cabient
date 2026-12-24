@@ -339,6 +339,8 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   font-weight: 700;
 }
 .cab-row {
+  min-width: 88rpx;
+
   display: flex;
   align-items: flex-start;
   gap: var(--gap-sm);

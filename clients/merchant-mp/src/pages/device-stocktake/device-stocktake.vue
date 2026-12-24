@@ -635,7 +635,7 @@ async function doSubmitDoor(
             <view
               v-if="goods.length"
               class="st-tools"
-              style="display: flex; gap: 16rpx; flex-wrap: wrap; margin: 12rpx 0"
+              style="display: flex; gap: var(--gap-sm); flex-wrap: wrap; margin: 12rpx 0"
             >
               <app-button
                 variant="outline"

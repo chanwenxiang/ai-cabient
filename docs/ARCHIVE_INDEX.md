@@ -109,8 +109,8 @@
 保守版只做了索引与标注。真正的拆分/移动按以下顺序，每步一个 PR、同步改引用、跑文档门禁：
 
 1. **PROJECT_KNOWLEDGE 瘦身**（832KB/4064 行，其中 §12 Changelog 占约 3360 行、230 个按日条目）：
-   - §12 Changelog 按月拆 `docs/changelog/YYYY-MM.md`（2026-09 ~ 2026-12），主文件只留最近一个月 + 链接；拆前先全文搜 `PROJECT_KNOWLEDGE` 与 `§12` 的引用点（AGENTS.md、README、.cursor/rules、skills、门禁脚本），锚点链接逐个改。
-   - §8 已解决问题领域地图（约 344 行）拆 `docs/SOLVED_PROBLEMS_MAP.md`，主文件留索引行。
+   - §12 Changelog 按月拆为 docs/changelog 目录下的 YYYY-MM.md 月文件（2026-09 ~ 2026-12，拟建），主文件只留最近一个月 + 链接；拆前先全文搜 `PROJECT_KNOWLEDGE` 与 `§12` 的引用点（AGENTS.md、README、.cursor/rules、skills、门禁脚本），锚点链接逐个改。
+   - §8 已解决问题领域地图（约 344 行）拆为 docs 下的 SOLVED_PROBLEMS_MAP.md（拟建），主文件留索引行。
    - 目标：主文件 <100KB，只留 §0–§7、§10、§11 与近月 Changelog。
 2. **根目录历史报告移入 `docs/archive/audit/`**：本索引第一、二节共约 50 份。移动前逐份搜文件名引用（代码注释、门禁、其他文档）；有门禁钉住路径的（如竞品台账类）先改门禁再移。移后在本索引更新路径，保留原文件名不变以便追溯。
 3. **ISSUES.md / lessons-learned.md 按状态拆**：open 留活文档，closed 按季度归档 `docs/archive/`；拆前确认编号引用（lessons #N 被大量代码注释与文档引用，编号不得变）。

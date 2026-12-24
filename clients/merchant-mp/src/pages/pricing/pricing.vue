@@ -735,6 +735,8 @@ async function saveBatch() {
   flex-wrap: wrap;
 }
 .batch-toggle {
+  min-width: 88rpx;
+
   color: var(--brand);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -771,7 +773,7 @@ async function saveBatch() {
   height: 44rpx;
   border-radius: 50%;
   border: 2rpx solid var(--color-border);
-  color: #fff;
+  color: var(--white);
   font-size: 28rpx;
   display: flex;
   align-items: center;

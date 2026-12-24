@@ -146,7 +146,7 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
-      <!-- 免密收款为微信免确认收款授权，支付宝端无需/不支持，入口条件编译隔离 -->
+      <!-- 免密收款为微信免密收款授权，支付宝端无需/不支持，入口条件编译隔离 -->
       <!-- #ifdef MP-WEIXIN -->
       <view
         v-if="authed && canUsePayoutAuthorization"
@@ -881,7 +881,7 @@ function goBalance() {
   uni.navigateTo({ url: '/pages/balance/balance' });
 }
 
-/** MA-407：开通微信免确认收款授权（一次性，之后提现免逐笔确认）。 */
+/** MA-407：开通微信免密收款授权（一次性，之后提现免逐笔确认）。 */
 function goPayoutAuthorization() {
   // 平台守卫（与模板入口同口径）：免密收款仅微信端，支付宝/H5 直接提示不跳转。
   // #ifndef MP-WEIXIN

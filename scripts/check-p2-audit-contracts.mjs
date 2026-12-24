@@ -109,7 +109,13 @@ export function checkWalletFreezeContract(engineSrc, revenueSrc, hasGuardClass) 
       'B: debitIfAbsentAllowNegative 含冻结逻辑——挂账原语（日扣费/佣金冲正/租赁）必须无闸（WA-060）'
     );
   }
-  if (!reverse.includes('FROZEN_DEFERRED')) {
+  // 2026-12-24：冻结预检在锁内事务体 txReverseCreditAllowNegativeIfPresent（public 入口只包锁/代理）；
+  // 两处任一含 FROZEN_DEFERRED 即满足，且入口链必须真实转发到事务体。
+  const reverseTx = extractMethodBody(engineSrc, 'txReverseCreditAllowNegativeIfPresent');
+  if (
+    !reverse.includes('FROZEN_DEFERRED') &&
+    !(reverseTx && reverseTx.includes('FROZEN_DEFERRED'))
+  ) {
     problems.push(
       'B: reverseCreditAllowNegativeIfPresent 缺 FROZEN_DEFERRED 预检——冲正扣回不得击穿提现冻结（WA-061）'
     );

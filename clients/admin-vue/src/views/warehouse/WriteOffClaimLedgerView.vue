@@ -13,7 +13,7 @@ import { useAuthStore } from '@/stores/auth';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { yuanText, centsToYuanDigits } from '@/utils/display';
+import { yuanText, centsToYuanDigits, bpsText } from '@/utils/display';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 
 interface ClaimRow {
@@ -166,7 +166,7 @@ async function loadLossRate() {
 if (canView.value) void loadLossRate();
 
 function lossRateText(row: LossRateRow) {
-  return row.lossRateBps == null ? '—（无出库成本）' : (row.lossRateBps / 100).toFixed(2) + '%';
+  return row.lossRateBps == null ? '—（无出库成本）' : bpsText(row.lossRateBps);
 }
 
 function onPartyFilter() {
@@ -256,12 +256,12 @@ function locationLabel(r: ClaimRow) {
               type="month"
               value-format="YYYY-MM"
               placeholder="当月"
-              style="width: 130px; margin-right: 8px"
+              style="width: 130px; margin-right: var(--space-2)"
               data-testid="loss-rate-month"
             />
             <el-select
               v-model="lossGroupBy"
-              style="width: 150px; margin-right: 8px"
+              style="width: 150px; margin-right: var(--space-2)"
               data-testid="loss-rate-group"
             >
               <el-option label="按柜机" value="DEVICE" />
@@ -293,11 +293,17 @@ function locationLabel(r: ClaimRow) {
           </template>
         </el-table-column>
         <el-table-column prop="writeOffQty" label="报损件数" width="100" align="right" />
-        <el-table-column label="报损成本" width="130" align="right">
+        <el-table-column label="报损成本" width="130" align="right" class-name="col-money">
           <template #default="{ row }">{{ yuanText(row.writeOffCostCents) }}</template>
         </el-table-column>
-        <el-table-column prop="missingCostCount" label="成本缺失笔数" width="120" align="right" />
-        <el-table-column label="出库成本" width="130" align="right">
+        <el-table-column
+          prop="missingCostCount"
+          label="成本缺失笔数"
+          width="120"
+          align="right"
+          class-name="col-money"
+        />
+        <el-table-column label="出库成本" width="130" align="right" class-name="col-money">
           <template #default="{ row }">{{ yuanText(row.outboundCostCents) }}</template>
         </el-table-column>
         <el-table-column label="货损率" width="150" align="right">

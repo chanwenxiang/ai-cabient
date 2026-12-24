@@ -205,7 +205,7 @@ export function channelCalls(body, clientFields = []) {
       ...[...body.matchAll(re)]
         // isXxx/hasXxx/getXxx 是本地能力探测（如 alipayPayClient.isConfigured()），
         // 不发外部资金动作，判红它们会把门禁变成「不可关的噪音」。
-        .filter((m) => !/\.\s*(?:is|has|get|resolve)[A-Z]\w*\s*\(/.test(m[0]))
+        .filter((m) => !/\.\s*(?:is|has|get|resolve|uses)[A-Z]\w*\s*\(/.test(m[0]))
         .map((m) => m[0].trim())
     );
   }

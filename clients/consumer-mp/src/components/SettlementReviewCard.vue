@@ -46,21 +46,21 @@ export default {
   gap: 18rpx;
   margin: 14rpx 20rpx 0;
   padding: 22rpx;
-  border: 1rpx solid #eacfba;
+  border: 1rpx solid var(--border-color);
   border-radius: var(--radius-card);
-  background: linear-gradient(135deg, var(--warning-soft), #f9f1eb);
-  box-shadow: 0 9rpx 26rpx rgba(194, 65, 12, 0.08);
+  background: linear-gradient(135deg, var(--warning-soft), var(--warning-soft));
+  box-shadow: 0 9rpx 26rpx var(--shadow-card);
 }
 .settlement-review-card.tone-success {
   border-color: var(--brand-mist);
   background: linear-gradient(135deg, var(--brand-soft), var(--brand-soft));
 }
 .settlement-review-card.tone-wait {
-  border-color: #eacfba;
-  background: linear-gradient(135deg, var(--warning-soft), #f9f1eb);
+  border-color: var(--border-color);
+  background: linear-gradient(135deg, var(--warning-soft), var(--warning-soft));
 }
 .settlement-review-card.tone-warn {
-  border-color: #f2d6d6;
+  border-color: var(--border-color);
   background: linear-gradient(135deg, var(--danger-soft), var(--danger-soft));
 }
 .review-icon {

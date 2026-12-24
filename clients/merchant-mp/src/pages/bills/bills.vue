@@ -430,7 +430,7 @@ async function scrollToFocusDay() {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 10rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle);
 }

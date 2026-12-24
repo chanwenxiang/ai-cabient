@@ -614,7 +614,8 @@ export const DICT = {
     TRANSFER_IN: '调拨入库',
     // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
     BIN_MOVE: '货位间移库',
-    TRANSFER: '调拨单'
+    TRANSFER: '调拨单',
+    TRANSFER_RETURN_IN: '调拨退回入库'
   },
   /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
   approval_biz_type: {
@@ -708,7 +709,14 @@ export const DICT = {
     INVOICE_DELIVERY_OVERDUE: '发票交付逾期',
     CABINET_PNL_NEGATIVE_3M: '单柜连续3月P&L为负',
     RESTOCK_TASK_OVERDUE: '补货任务逾期未处理',
-    WH_TRANSFER_OVERDUE: '仓间调拨逾期未处理'
+    WH_TRANSFER_OVERDUE: '仓间调拨逾期未处理',
+    // 2026-12-24 批次B补字典：过期退积分会员缺失 / 供应商证照异常 / 调拨在途超时
+    POINTS_REFUND_MEMBER_ABSENT: '积分退回会员不存在',
+    SUPPLIER_CREDENTIAL: '供应商资质证照异常',
+    TRANSFER_IN_TRANSIT_OVERDUE: '调拨在途超时未收货',
+    BAD_CABINET_SUSPECT: '坏柜嫌疑',
+    DEVICE_EVENT_OUTBOX_DEAD: '设备事件投递死信',
+    INVOICE_RED_FLUSH_PENDING: '已开票订单退款待红冲'
   },
   ops_exception_action: {
     OPS_EXCEPTION_CLAIM: '领取异常',

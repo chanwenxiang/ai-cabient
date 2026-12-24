@@ -218,7 +218,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showLongError, showSuccess } from '@/utils/notify';
 import SatisfactionRating from '@/components/satisfaction-rating.vue';
 import {
   canRateDispute,
@@ -682,7 +682,7 @@ async function submitRating(payload: { rating: number; comment: string }) {
     showSuccess('评价已提交');
     void reload();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '评价提交失败，请稍后重试');
+    showLongError(e, '评价提交失败，请稍后重试');
   } finally {
     ratingSubmitting.value = false;
   }
@@ -1009,7 +1009,7 @@ function previewEvidence(img: FileAttachmentDto) {
 }
 .msg-row {
   display: flex;
-  margin-top: 16rpx;
+  margin-top: var(--gap-sm);
 }
 .msg-row--mine {
   justify-content: flex-end;
@@ -1064,7 +1064,7 @@ function previewEvidence(img: FileAttachmentDto) {
 }
 .msg-time {
   display: block;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
 }

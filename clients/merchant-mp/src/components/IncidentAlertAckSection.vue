@@ -51,7 +51,7 @@ import {
   incidentStatusLabel,
   unackedIncidents
 } from '@/utils/incident-alerts';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showLongError, showSuccess } from '@/utils/notify';
 
 const { me, meFromServer } = useMerchantMe();
 const rows = ref<MerchantIncidentAlert[]>([]);
@@ -95,7 +95,7 @@ async function ack(a: MerchantIncidentAlert) {
     }
     await refresh();
   } catch (e) {
-    showError(e instanceof Error ? e.message : '确认失败，请重试');
+    showLongError(e, '确认失败，请重试');
   } finally {
     ackingKey.value = '';
   }
@@ -134,6 +134,10 @@ defineExpose({ refresh });
 }
 .incident-retry {
   display: inline-block;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  text-align: center;
+  line-height: 88rpx;
   margin-top: var(--gap-xs);
   padding: var(--gap-xs) 20rpx;
   font-size: var(--font-size-sm);
@@ -161,6 +165,8 @@ defineExpose({ refresh });
   word-break: break-word;
 }
 .incident-ack {
+  min-width: 88rpx;
+  min-height: 88rpx;
   flex-shrink: 0;
 }
 </style>

@@ -1,7 +1,7 @@
 {
   "note": "S2 非终态注册表（check-pending-state-progress）。口径：每条状态线登记 host（锚文件必须存在）+ advancers（推进器类#方法锚点必须源码可解析，alert code 字面量必须全仓可寻）+ gaps（无兜底缺口，显式记账）+ uncertain（终态语义存疑，待拍板不猜）。enum 形态的状态线，其全部常量必须被 terminal/advancers/gaps/uncertain 覆盖（枚举完备性）；domain 实体含 status 类字段即为状态线宿主，必须登记或在 nonLifecycle（宿主完备性，机械清点）。gaps 只许销不许涨；stateLines 宿主数不许低于 seed。",
   "seedDate": "2026-11-12",
-  "seedStateLineCount": 69,
+  "seedStateLineCount": 81,
   "stateLines": [
     {
       "entity": "AdCampaign",
@@ -138,6 +138,41 @@
       ]
     },
     {
+      "entity": "BatchRefund",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/BatchRefund.java",
+      "terminal": [
+        "PENDING",
+        "APPROVED",
+        "EXECUTING",
+        "COMPLETED",
+        "PARTIAL_FAILED",
+        "FAILED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "BatchRefundService.create/execute 推进；建批→执行由运营显式触发（CAS 认领 EXECUTING），无定时兜底；逐单终态由 executeItem 落库"
+        }
+      ]
+    },
+    {
+      "entity": "BatchRefundItem",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/BatchRefundItem.java",
+      "terminal": [
+        "PENDING",
+        "COMPLETED",
+        "FAILED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "BatchRefundService.executeItem 在独占认领批次内逐单推进，无独立定时兜底"
+        }
+      ]
+    },
+    {
       "entity": "CabinetOrder",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/CabinetOrder.java",
       "terminal": [
@@ -252,6 +287,23 @@
       ]
     },
     {
+      "entity": "CsMoneyAction",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/CsMoneyAction.java",
+      "terminal": [
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "RELEASED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "CsMoneyGuardService 按客服额度/双人复核推进；无定时兜底"
+        }
+      ]
+    },
+    {
       "entity": "DeviceDataFeeBill",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/DeviceDataFeeBill.java",
       "terminal": [],
@@ -260,6 +312,23 @@
         {
           "state": "（盘点待核）",
           "why": "数据费账单推进器未定位（盘点时未发现直接引用其实体的定时任务）；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
+        }
+      ]
+    },
+    {
+      "entity": "DeviceEventOutbox",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/DeviceEventOutbox.java",
+      "terminal": [
+        "PENDING",
+        "SENT",
+        "FAILED",
+        "DEAD"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "DeviceEventOutboxScheduler 定时重投，超限转 DEAD 并由异常卡告警；有定时兜底，锚点见 ScheduledTaskRegistry"
         }
       ]
     },
@@ -316,6 +385,21 @@
         {
           "state": "（盘点待核）",
           "why": "押金记录推进器未定位；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
+        }
+      ]
+    },
+    {
+      "entity": "DeviceSettlementCredential",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/DeviceSettlementCredential.java",
+      "terminal": [
+        "ACTIVE",
+        "REVOKED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "DeviceSettlementCredentialService 签发/轮换/吊销，人工操作无定时兜底"
         }
       ]
     },
@@ -649,6 +733,21 @@
       ]
     },
     {
+      "entity": "MerchantDebtRecovery",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantDebtRecovery.java",
+      "terminal": [
+        "OPEN",
+        "CLOSED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "MerchantGovernanceService 退出清算建 OPEN 欠款行；冲抵结清走财务人工核对（待核终态集合）"
+        }
+      ]
+    },
+    {
       "entity": "MerchantFeeLedger",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantFeeLedger.java",
       "terminal": [
@@ -660,6 +759,23 @@
         {
           "state": "PENDING",
           "why": "扣款失败重试/SLA 未定位到 sweep（费用扣款入口待核）"
+        }
+      ]
+    },
+    {
+      "entity": "MerchantIncidentAlert",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantIncidentAlert.java",
+      "terminal": [
+        "PENDING",
+        "SENT",
+        "ACKED",
+        "RESOLVED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "MerchantIncidentAlertScheduler 定时发送、运营/商户确认与解决；有定时兜底"
         }
       ]
     },
@@ -727,6 +843,22 @@
         }
       ],
       "gaps": []
+    },
+    {
+      "entity": "MerchantWalletAdjustHold",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantWalletAdjustHold.java",
+      "terminal": [
+        "HELD",
+        "RELEASED",
+        "REVERSED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "MerchantWithdrawService 调账冻结/释放/冲回，人工审批推进无定时兜底"
+        }
+      ]
     },
     {
       "entity": "MerchantWithdrawRequest",
@@ -843,6 +975,37 @@
       ]
     },
     {
+      "entity": "PayScoreOrder",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/PayScoreOrder.java",
+      "terminal": [
+        "DONE",
+        "EXPIRED",
+        "REVOKED"
+      ],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java",
+          "anchor": "handleOrderNotify",
+          "from": [
+            "USER_PAYING"
+          ],
+          "to": "DONE",
+          "threshold": "回调驱动",
+          "alert": "PAYSCORE_DONE_ON_TERMINAL_ORDER"
+        }
+      ],
+      "gaps": [
+        {
+          "state": "CREATED",
+          "why": "全仓最高危缺口（agent 清点 #1）：支付分单无定时查单 sweep——会话异常路径没走完结/取消时 CREATED/DOING/USER_PAYING 永久悬挂（对比退款有 WeChatRefundReconciler）。微信侧有超时自动 EXPIRED 但依赖回调送达"
+        },
+        {
+          "state": "COMPLETE_FAILED",
+          "why": "PayScoreService 注释自述「留痕迹供补偿」，全仓无补偿消费者（grep 仅注释一处）"
+        }
+      ]
+    },
+    {
       "entity": "PaymentOperation",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/PaymentOperation.java",
       "terminal": [
@@ -893,37 +1056,6 @@
       "uncertain": []
     },
     {
-      "entity": "PayScoreOrder",
-      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/PayScoreOrder.java",
-      "terminal": [
-        "DONE",
-        "EXPIRED",
-        "REVOKED"
-      ],
-      "advancers": [
-        {
-          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java",
-          "anchor": "handleOrderNotify",
-          "from": [
-            "USER_PAYING"
-          ],
-          "to": "DONE",
-          "threshold": "回调驱动",
-          "alert": "PAYSCORE_DONE_ON_TERMINAL_ORDER"
-        }
-      ],
-      "gaps": [
-        {
-          "state": "CREATED",
-          "why": "全仓最高危缺口（agent 清点 #1）：支付分单无定时查单 sweep——会话异常路径没走完结/取消时 CREATED/DOING/USER_PAYING 永久悬挂（对比退款有 WeChatRefundReconciler）。微信侧有超时自动 EXPIRED 但依赖回调送达"
-        },
-        {
-          "state": "COMPLETE_FAILED",
-          "why": "PayScoreService 注释自述「留痕迹供补偿」，全仓无补偿消费者（grep 仅注释一处）"
-        }
-      ]
-    },
-    {
       "entity": "PrepOrder",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/PrepOrder.java",
       "terminal": [
@@ -967,6 +1099,24 @@
         {
           "state": "（盘点待核）",
           "why": "促销活动启停人工，无定时推进器；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
+        }
+      ]
+    },
+    {
+      "entity": "ProviderProfitSharingInstruction",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/ProviderProfitSharingInstruction.java",
+      "terminal": [
+        "PENDING",
+        "SUBMITTED",
+        "FAILED",
+        "RETURN_PENDING",
+        "RETURNED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "ProviderProfitSharingService 在 afterCommit 调渠道提交/回退，终态由渠道通知与幂等回放收敛"
         }
       ]
     },
@@ -1297,6 +1447,22 @@
       ]
     },
     {
+      "entity": "SystemConfigChangeRequest",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/SystemConfigChangeRequest.java",
+      "terminal": [
+        "PENDING",
+        "APPROVED",
+        "REJECTED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "SystemConfigChangeReviewService 双人复核人工审批，无定时兜底"
+        }
+      ]
+    },
+    {
       "entity": "TransactionStep",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/TransactionStep.java",
       "terminal": [
@@ -1360,6 +1526,20 @@
       ]
     },
     {
+      "entity": "WarehouseInTransit",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseInTransit.java",
+      "terminal": [
+        "CANCELLED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "在途库存收口靠入库/退货驱动，无定时推进器；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
+        }
+      ]
+    },
+    {
       "entity": "WarehouseInbound",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseInbound.java",
       "terminal": [],
@@ -1399,20 +1579,6 @@
         }
       ],
       "gaps": []
-    },
-    {
-      "entity": "WarehouseInTransit",
-      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseInTransit.java",
-      "terminal": [
-        "CANCELLED"
-      ],
-      "advancers": [],
-      "gaps": [
-        {
-          "state": "（盘点待核）",
-          "why": "在途库存收口靠入库/退货驱动，无定时推进器；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
-        }
-      ]
     },
     {
       "entity": "WarehouseMonthlyCloseSheet",
@@ -1497,6 +1663,24 @@
         {
           "state": "（盘点待核）",
           "why": "盘点明细随盘点单；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
+        }
+      ]
+    },
+    {
+      "entity": "WarehouseTransferInTransit",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/WarehouseTransferInTransit.java",
+      "terminal": [
+        "IN_TRANSIT",
+        "PARTIALLY_RECEIVED",
+        "RECEIVED",
+        "CLOSED",
+        "FAILED"
+      ],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "WarehouseTransferService 签收推进；WarehouseTransferInTransitScheduler.scanOverdue 只发超时告警不改状态（失联在途需人工介入）"
         }
       ]
     },

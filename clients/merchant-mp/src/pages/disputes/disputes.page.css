@@ -403,7 +403,7 @@
 }
 .queue-switch.on {
   background: var(--brand);
-  color: #fff;
+  color: var(--white);
 }
 .queue-progress {
   display: block;
@@ -418,6 +418,8 @@
   margin-top: var(--gap-sm);
 }
 .reply-template-chip {
+  min-width: 88rpx;
+
   min-height: 88rpx;
   display: inline-flex;
   align-items: center;

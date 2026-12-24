@@ -365,14 +365,17 @@
 
 /* V604 手机号换绑弹窗 */
 .rebind-mask {
+  min-width: 88rpx;
+  min-height: 88rpx;
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--on-deep-mask-bg);
   display: flex;
   align-items: flex-end;
   z-index: 99;
 }
 .rebind-panel {
+  min-height: 88rpx;
   width: 100%;
   background: var(--card-bg);
   border-radius: var(--radius-control) var(--radius-control) 0 0;
@@ -408,6 +411,7 @@
   margin-bottom: var(--gap-sm);
 }
 .rebind-send {
+  min-width: 88rpx;
   min-height: 88rpx;
   display: inline-flex;
   align-items: center;
@@ -445,10 +449,12 @@
   font-size: var(--font-size-md);
 }
 .rebind-cancel {
+  min-width: 88rpx;
   background: var(--color-border-subtle);
   color: var(--text-primary);
 }
 .rebind-submit {
+  min-width: 88rpx;
   background: var(--color-danger);
   color: var(--white);
 }

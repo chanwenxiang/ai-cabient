@@ -720,10 +720,10 @@ onUnmounted(() => {
   bottom: 0;
   min-width: 16px;
   height: 16px;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border-radius: 999px;
   background: var(--layout-muted, #64748b);
-  color: #fff;
+  color: var(--el-color-white);
   font-size: 11px;
   line-height: 16px;
   text-align: center;

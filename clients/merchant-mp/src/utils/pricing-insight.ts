@@ -342,7 +342,7 @@ export function buildOnboardingTasks(signals: OnboardingSignals): OnboardingTask
 /** 新手引导本地键（home 入口与 guide 页共用单源；进度缓存避免 home 每 show 扇出接口） */
 export const ONBOARDING_PROGRESS_KEY = 'merchant-onboarding-progress-v1';
 export const ONBOARDING_DISMISSED_KEY = 'merchant-onboarding-dismissed-v1';
-export const ONBOARDING_SETTLEMENT_VISITED_KEY = 'merchant-onboarding-settlement-visited-v1';
+export const ONBOARDING_SETTLEMENT_VISITED_KEY = 'merchant-onboard-settle-v1';
 
 export function onboardingProgress(tasks: OnboardingTask[]): { done: number; total: number } {
   return { done: tasks.filter((t) => t.done).length, total: tasks.length };

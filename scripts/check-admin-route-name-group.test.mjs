@@ -179,15 +179,15 @@ const OK_ENTRY =
   assert(groups.includes('仓储履约'), `NAV_GROUPS 应含「仓储履约」，实际：${groups.join(',')}`);
 }
 
-// ── 10) 真实仓面必须零业务问题（锚点：修复后 81 条组件路由全合规） ─────────
+// ── 10) 真实仓面必须零业务问题（锚点：修复后 82 条组件路由全合规） ─────────
 {
   const r = analyzeRoutes(
     readFileSync(join(ROOT, 'clients/admin-vue/src/router/index.ts'), 'utf8'),
     parseNavGroups(readFileSync(join(ROOT, 'clients/admin-vue/src/config/menu.ts'), 'utf8'))
   );
   assert(
-    r.total === 81,
-    `真实路由组件页应为 81 条（锚点变了要么是加了页、要么解析器失效），实际 ${r.total}`
+    r.total === 82,
+    `真实路由组件页应为 82 条（锚点变了要么是加了页、要么解析器失效），实际 ${r.total}`
   );
   assert(r.problems.length === 0, `真实仓面应零问题，实际：${r.problems.join(' | ')}`);
 }

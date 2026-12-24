@@ -149,7 +149,8 @@ const results = computed(() =>
 const activeIndex = ref(0);
 const recordSearching = ref(false);
 const recordSearchFailed = ref(false);
-const RECENT_KEY = 'admin:global-search:recent';
+// localStorage 键，不是权限码（用点号避免与权限码形状混淆）
+const RECENT_KEY = 'admin.globalSearch.recent';
 const recentPaths = ref<string[]>(loadRecentPaths());
 
 function loadRecentPaths(): string[] {

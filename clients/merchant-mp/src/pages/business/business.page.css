@@ -378,6 +378,7 @@
   background: var(--brand-soft);
 }
 .insight-entry-main {
+  min-width: 88rpx;
   min-height: 88rpx;
 }
 .insight-entry-title {
@@ -428,9 +429,9 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: var(--gap-sm);
   padding: 12rpx 0;
-  border-bottom: 1rpx solid var(--border-soft, #eef2f7);
+  border-bottom: 1rpx solid var(--border-color);
 }
 .bridge-main {
   display: flex;
@@ -440,7 +441,7 @@
 }
 .bridge-label {
   font-size: var(--font-size-sm);
-  color: var(--text);
+  color: var(--text-primary);
 }
 .bridge-label.total,
 .bridge-amount.total {
@@ -458,7 +459,7 @@
 }
 .bridge-amount {
   font-size: var(--font-size-sm);
-  color: var(--text);
+  color: var(--text-primary);
   white-space: nowrap;
 }
 

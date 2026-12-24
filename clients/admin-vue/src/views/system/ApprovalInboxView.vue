@@ -6,11 +6,12 @@
           <div class="page-card-head__meta">
             <div class="page-card-head__title">
               <span class="title">审批待办</span>
-              <span class="hint">勾选可跨页保留；涉钱审批批量通过需二次确认并核对合计金额</span>
+              <span class="hint">勾选跨页保留；涉钱批量通过须二次确认</span>
             </div>
           </div>
           <div class="page-card-head__actions">
             <el-button
+              v-hasPermi="['ops:approval:list']"
               type="primary"
               :disabled="!selectedSupported.length"
               @click="openBatchReview(true)"
@@ -18,6 +19,7 @@
               批量通过{{ selectedSupported.length ? ` (${selectedSupported.length})` : '' }}
             </el-button>
             <el-button
+              v-hasPermi="['ops:approval:list']"
               type="danger"
               plain
               :disabled="!selectedSupported.length"
@@ -37,7 +39,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="nodeName" label="当前节点" min-width="130" />
-        <el-table-column label="金额" width="150" align="right">
+        <el-table-column label="金额" width="150" align="right" class-name="col-money">
           <template #default="{ row }">
             <span v-if="row.amountCents != null">{{ yuanText(row.amountCents) }}</span>
             <span v-else class="muted">{{ row.amountText || '—' }}</span>
@@ -49,13 +51,24 @@
         <el-table-column label="提交时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="170" align="center">
+        <el-table-column label="操作" width="170" align="center" class-name="col-action">
           <template #default="{ row }">
             <template v-if="isSupported(row)">
-              <el-button size="small" type="primary" @click="openSingleReview(row, true)">
+              <el-button
+                v-hasPermi="['ops:approval:list']"
+                size="small"
+                type="primary"
+                @click="openSingleReview(row, true)"
+              >
                 通过
               </el-button>
-              <el-button size="small" type="danger" plain @click="openSingleReview(row, false)">
+              <el-button
+                v-hasPermi="['ops:approval:list']"
+                size="small"
+                type="danger"
+                plain
+                @click="openSingleReview(row, false)"
+              >
                 驳回
               </el-button>
             </template>
@@ -80,8 +93,18 @@
             <li v-for="(line, i) in detailLines" :key="i">{{ line }}</li>
           </ul>
           <div v-if="isSupported(detailTask)" class="detail-actions">
-            <el-button type="primary" @click="openSingleReview(detailTask, true)">通过</el-button>
-            <el-button type="danger" plain @click="openSingleReview(detailTask, false)">
+            <el-button
+              v-hasPermi="['ops:approval:list']"
+              type="primary"
+              @click="openSingleReview(detailTask, true)"
+              >通过</el-button
+            >
+            <el-button
+              v-hasPermi="['ops:approval:list']"
+              type="danger"
+              plain
+              @click="openSingleReview(detailTask, false)"
+            >
               驳回
             </el-button>
           </div>

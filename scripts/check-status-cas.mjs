@@ -71,7 +71,7 @@ export function evaluate(read) {
   }
 
   const session = mask(read(FILES.session));
-  const force = body(session, 'private SessionDto doForceCancelForOperations(');
+  const force = body(session, 'SessionDto doForceCancelForOperations(');
   if (!/PAID/.test(force) || !/PENDING/.test(force) || !/CONFLICT/.test(force)) {
     errors.push('R4 强杀会话未校验订单状态（PAID/PENDING/DISPUTED 必须拒绝）');
   }

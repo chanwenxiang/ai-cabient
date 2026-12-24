@@ -6794,7 +6794,9 @@
       "items": [
         {
           "id": "批次0A-将邑模拟器移除硬编码真实SN改必填环境变量",
-          "files": ["edge/device-simulator/src/main/java/com/aicabinet/simulator/jiangyi/JiangyiDeviceSimulator.java"]
+          "files": [
+            "edge/device-simulator/src/main/java/com/aicabinet/simulator/jiangyi/JiangyiDeviceSimulator.java"
+          ]
         },
         {
           "id": "批次0A-shared-api静默刷新AbortController超时",
@@ -6802,11 +6804,22 @@
         },
         {
           "id": "批次0A-商户端token过期门对齐消费端",
-          "files": ["clients/merchant-mp/src/utils/merchant-session.ts", "clients/merchant-mp/src/utils/merchant-session.test.ts", "clients/merchant-mp/src/utils/merchant-api.ts", "clients/merchant-mp/src/utils/session-refresh.test.ts", "packages/shared-uni/src/request.ts"]
+          "files": [
+            "clients/merchant-mp/src/utils/merchant-session.ts",
+            "clients/merchant-mp/src/utils/merchant-session.test.ts",
+            "clients/merchant-mp/src/utils/merchant-api.ts",
+            "clients/merchant-mp/src/utils/session-refresh.test.ts",
+            "packages/shared-uni/src/request.ts"
+          ]
         },
         {
           "id": "批次0A-幽灵依赖补workspace声明并同步lockfile",
-          "files": ["clients/consumer-mp/package.json", "clients/merchant-mp/package.json", "clients/admin-vue/package.json", "pnpm-lock.yaml"]
+          "files": [
+            "clients/consumer-mp/package.json",
+            "clients/merchant-mp/package.json",
+            "clients/admin-vue/package.json",
+            "pnpm-lock.yaml"
+          ]
         },
         {
           "id": "批次0A-支付宝壳门禁README过期说明订正",
@@ -6818,27 +6831,49 @@
         },
         {
           "id": "批次0A-CORS allowedHeaders收敛",
-          "files": ["services/trade-service/src/main/java/com/aicabinet/trade/config/WebConfig.java", "services/trade-service/src/test/java/com/aicabinet/trade/config/WebConfigCorsTest.java"]
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/config/WebConfig.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/config/WebConfigCorsTest.java"
+          ]
         },
         {
           "id": "批次0A-手工调库负数目标400与refId防碰撞",
-          "files": ["services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java", "services/trade-service/src/test/java/com/aicabinet/trade/service/InventoryAdjustmentServiceTest.java"]
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/InventoryAdjustmentServiceTest.java"
+          ]
         },
         {
           "id": "批次0A-活动总限购配置损坏fail-closed",
-          "files": ["services/trade-service/src/main/java/com/aicabinet/trade/service/PromotionPricingService.java", "services/trade-service/src/test/java/com/aicabinet/trade/service/PromotionPricingServiceTest.java"]
+          "files": [
+            "services/trade-service/src/main/java/com/aicabinet/trade/service/PromotionPricingService.java",
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/PromotionPricingServiceTest.java"
+          ]
         },
         {
           "id": "批次0A-OSS STS policy Jackson构建与objectKey白名单",
-          "files": ["services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/oss/OssStsService.java", "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/oss/OssStsServiceTest.java"]
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/oss/OssStsService.java",
+            "services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/oss/OssStsServiceTest.java"
+          ]
         },
         {
           "id": "批次0A-设备去重淘汰与运维指令先登记后发布及MQTT发布等待上限",
-          "files": ["services/device-service/src/main/java/com/aicabinet/device/mqtt/DoorEventDeduplicator.java", "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttCommandPublisher.java", "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandService.java", "services/device-service/src/test/java/com/aicabinet/device/mqtt/DoorEventDeduplicatorTest.java", "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandServiceTest.java"]
+          "files": [
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/DoorEventDeduplicator.java",
+            "services/device-service/src/main/java/com/aicabinet/device/mqtt/MqttCommandPublisher.java",
+            "services/device-service/src/main/java/com/aicabinet/device/service/DeviceCommandService.java",
+            "services/device-service/src/test/java/com/aicabinet/device/mqtt/DoorEventDeduplicatorTest.java",
+            "services/device-service/src/test/java/com/aicabinet/device/service/DeviceCommandServiceTest.java"
+          ]
         },
         {
           "id": "批次0A-MQTT模拟器加固与基础设施fail-loud及Sonar模块扩围",
-          "files": ["edge/device-simulator/src/main/java/com/aicabinet/simulator/DeviceSimulator.java", "infra/docker-compose.production.yml", "sonar-project.properties"]
+          "files": [
+            "edge/device-simulator/src/main/java/com/aicabinet/simulator/DeviceSimulator.java",
+            "infra/docker-compose.production.yml",
+            "sonar-project.properties"
+          ]
         }
       ],
       "notAdopted": []
@@ -7921,6 +7956,18 @@
     {
       "commit": "36c80a88",
       "why": "修 CI：A2 死代码清理后 check-system-config-cache --self-test 的 bootstrap 变异锚点失效，改为对现存 doUpsert 写入口做 R7 变异并内存归一化 CRLF。属门禁夹具维护，不挂审计条目号、无对账，故入白名单带理由；验证：check-system-config-cache 及 --self-test 绿"
+    },
+    {
+      "commit": "8a9be1be",
+      "why": "修 CI：trade 主代码/测试编译错误 7 处 + SystemConfigService↔GlobalSalesStopService 循环依赖加 @Lazy 断环，恢复 trade-service 编译与容器启动；属批次B整批落码的编译阻断修复，非审计条目，无条目↔文件对账，故入白名单带理由"
+    },
+    {
+      "commit": "8ef18508",
+      "why": "修 CI：起 trade-service 重生成 OpenAPI 类型（含 /merchant/pricing/skus/batch）、补 merchantApi.batchUpdatePricing 与端点、shared-types 别名，修 SystemConfigView lint/LineRoutesView 分页类型/shared-uni import.meta.env 编译；属 API 契约与静态检查修复，无审计条目对账，故入白名单带理由"
+    },
+    {
+      "commit": "639367b6",
+      "why": "PR #19 批次B至六轮收口：CI 与本地全量 Maven/preflight 暴露的存量契约偏差与迁移门禁声明补齐——DisputeService 全额退误把自由文本 reason 当 reasonCode 导致 400、促销保存漏校成本承担方、后台手工调库负向调整未传 UNDETERMINED 责任方、SystemConfigService 环依赖 @Lazy 断开与死开关下发键清理、V595-V631 ROLLING_COMPAT/停机窗口/COMPETITOR_REF 声明与 V632/V633 配置种子及菜单类型修正。属多门禁交叉收口而非单一审计报告批次，无法按「条目→文件+totalItems」对账，故入白名单带理由（验证：mvn 5127 测试 0 失败、260 门禁本地跑绿）。"
     }
   ]
 }

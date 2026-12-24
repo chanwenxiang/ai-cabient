@@ -481,6 +481,7 @@ import ReplenishStepBar from '@/components/ReplenishStepBar.vue';
 import ReplenishVideoSection from '@/components/ReplenishVideoSection.vue';
 import OfflineBar from '@/components/OfflineBar.vue';
 import { useNetworkStatus } from '@aicabinet/shared-uni/use-network-status';
+import { shanghaiParts } from '@aicabinet/shared-uni/format';
 import { hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
@@ -578,10 +579,9 @@ function urgencyRankOf(task: Task): number {
 function dueTextOf(task: Task): string {
   const dueAt = (task as Task & UrgencyTaskLike).dueAt;
   if (!dueAt) return '';
-  const d = new Date(dueAt);
-  if (!Number.isFinite(d.getTime())) return '';
-  const pad = (v: number) => String(v).padStart(2, '0');
-  return `截止 ${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const p = shanghaiParts(dueAt);
+  if (!p) return '';
+  return `截止 ${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
 const detailLoading = ref(false);

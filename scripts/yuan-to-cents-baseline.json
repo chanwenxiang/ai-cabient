@@ -1,7 +1,7 @@
 {
   "note": "S3-3b 元→分增量棘轮基线（前端+后端双段，2026-11-14 扩后端）：* 100 同时混杂「元→分换算」与「百分比换算」两种语义，静态判据无法区分（§八 Q3）⇒ 不做硬扫，按文件计数棘轮封增量。前端段 entries：新增命中必须改走 yuanToCents（shared-uni）或登记带理由条目。后端段 javaEntries：新增命中必须改走 YuanFen.toCents（trade/util 单源，拒 scale>2 静默精度损失——PlatformFundService 私有 double 版绕过它即丢保护）；百分比/时间等非金额换算登记即显式化。存量 convert 一个销一个条目（棘轮允许收缩）。 2026-11-14 加 movePointEntries 段：.movePointRight(2)/.movePointLeft(2) 是换名绕过 DEF_RE 的同族形态（WeChatBillCsvParser 原版即此），YuanFen 自身豁免。",
   "seedDate": "2026-11-12",
-  "total": 45,
+  "total": 47,
   "entries": [
     {
       "file": "clients/admin-vue/src/components/device/DeviceJiangyiRestockPanel.vue",
@@ -68,14 +68,6 @@
       "count": 1
     },
     {
-      "file": "clients/merchant-mp/src/pages/warehouse-stocktake/warehouse-stocktake.vue",
-      "count": 1
-    },
-    {
-      "file": "clients/merchant-mp/src/utils/business-display.ts",
-      "count": 1
-    },
-    {
       "file": "clients/consumer-mp/src/pages/member/index.vue",
       "count": 1
     },
@@ -84,8 +76,36 @@
       "count": 2
     },
     {
+      "file": "clients/consumer-mp/src/utils/open-funnel.ts",
+      "count": 1,
+      "why": "分→整元向上取整后回填分：Math.ceil(shortfall / 100) * 100，无小数元输入，非元→分换算"
+    },
+    {
       "file": "clients/consumer-mp/src/utils/popup-seen.ts",
       "count": 1
+    },
+    {
+      "file": "clients/merchant-mp/src/pages/cabinet-compare/cabinet-compare.vue",
+      "count": 1,
+      "why": "revenueCents / maxRevenue * 100 算柱状图百分比宽度，非元→分"
+    },
+    {
+      "file": "clients/merchant-mp/src/pages/guide/guide.vue",
+      "count": 1,
+      "why": "done / total * 100 算引导进度百分比宽度，非元→分"
+    },
+    {
+      "file": "clients/merchant-mp/src/pages/warehouse-stocktake/warehouse-stocktake.vue",
+      "count": 1
+    },
+    {
+      "file": "clients/merchant-mp/src/utils/business-display.ts",
+      "count": 1
+    },
+    {
+      "file": "clients/merchant-mp/src/utils/pricing-insight.ts",
+      "count": 2,
+      "why": "百分比换算：rate * 100 输出展示百分比（2 处），非元→分"
     }
   ],
   "javaEntries": [
@@ -95,12 +115,32 @@
       "why": "百分比换算（MA-389）：接收方占比 = receiverCents*100/grossCents、上限比较 receiverCents*100 > grossCents*capPercent；不是元→分，不涉及小数精度损失"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponService.java",
+      "count": 1,
+      "why": "snapshotDiscountPercent * 100 = 折扣百分比转 bps，非元→分"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+      "count": 3,
+      "why": "P1-7 对账 SQL 的元→分换算：round(member.total_spent * 100) 与 user_info.total_spent_cents 比对（SELECT 与 WHERE 各一处）。这是 **SQL 内**换算，走不了 YuanFen.toCents；不换算就无法在同一语句里逐行比两列（全表读回 Java 再比会让巡检在真实规模下不可用）。语义是金额、方向是元→分，scale=2 由列定义保证，无精度损失。12-08 +1：fixMemberTotalSpent 修复 SQL 同款换算（member 元口径 → 分回写 user_info.total_spent_cents），与巡检 SELECT 同一表达式"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceAssetService.java",
       "count": 1
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceSlotService.java",
       "count": 3
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DriftMonitorService.java",
+      "count": 6,
+      "why": "drift/dispute/refund 订单数 * 100 与阈值百分比比较（整数放大避免浮点），非元→分"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/EmptyOrderRateMonitorService.java",
+      "count": 3,
+      "why": "空单率 empty * 100 与阈值百分比比较，非元→分"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FootfallAnalyticsService.java",
@@ -123,6 +163,11 @@
       "count": 1
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/RefundPolicyService.java",
+      "count": 1,
+      "why": "refundCentsTotal * 100L 与 chargeCents * maxRatioPercent 百分比比较，非元→分"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentStaffReportService.java",
       "count": 1
     },
@@ -135,12 +180,12 @@
       "count": 2
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
-      "count": 3,
-      "why": "P1-7 对账 SQL 的元→分换算：round(member.total_spent * 100) 与 user_info.total_spent_cents 比对（SELECT 与 WHERE 各一处）。这是 **SQL 内**换算，走不了 YuanFen.toCents；不换算就无法在同一语句里逐行比两列（全表读回 Java 再比会让巡检在真实规模下不可用）。语义是金额、方向是元→分，scale=2 由列定义保证，无精度损失。12-08 +1：fixMemberTotalSpent 修复 SQL 同款换算（member 元口径 → 分回写 user_info.total_spent_cents），与巡检 SELECT 同一表达式"
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/VideoStorageSnapshotService.java",
+      "count": 1,
+      "why": "dailyGrowthBytes * 100.0 / previous 算日增长率百分比，非元→分"
     }
   ],
-  "javaTotal": 20,
+  "javaTotal": 35,
   "movePointEntries": [
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
@@ -151,5 +196,5 @@
       "count": 1
     }
   ],
-  "mpTotal": 2
+  "mpTotal": 47
 }

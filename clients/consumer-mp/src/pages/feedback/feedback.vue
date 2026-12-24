@@ -148,7 +148,7 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showLongError, showSuccess } from '@/utils/notify';
 import { ref, computed } from 'vue';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
@@ -273,7 +273,7 @@ async function submitRating(item: UserFeedbackDto, payload: { rating: number; co
     localRatings.value = { ...localRatings.value, [id]: payload };
     showSuccess('评价已提交');
   } catch (e) {
-    showError(e instanceof Error ? e.message : '评价提交失败，请稍后重试');
+    showLongError(e, '评价提交失败，请稍后重试');
   } finally {
     ratingSubmittingId.value = '';
   }

@@ -340,16 +340,6 @@
         :closable="false"
         class="resolve-feedback"
       />
-      <el-alert
-        v-if="approvalFeedback"
-        type="warning"
-        title="已转审批"
-        :description="approvalFeedback"
-        show-icon
-        :closable="true"
-        class="resolve-feedback"
-        @close="approvalFeedback = ''"
-      />
 
       <div
         v-if="queueMode && selected"
@@ -358,8 +348,8 @@
           display: flex;
           justify-content: space-between;
           align-items: center;
-          gap: 12px;
-          margin-bottom: 12px;
+          gap: var(--space-3);
+          margin-bottom: var(--space-3);
         "
       >
         <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>
@@ -617,17 +607,12 @@
                 </div>
               </div>
               <div v-if="evidenceLoading" class="muted">证据{{ UI_COPY.loading }}</div>
-              <el-alert
-                v-else-if="evidenceError"
-                type="error"
-                :closable="false"
-                show-icon
-                :title="evidenceError"
-              >
+              <div v-else-if="evidenceError" class="inline-error">
+                <span>{{ evidenceError }}</span>
                 <el-button size="small" link type="primary" @click="loadEvidence(true)"
                   >重试加载证据</el-button
                 >
-              </el-alert>
+              </div>
               <template v-else-if="evidence">
                 <div v-if="evidence.images.length" class="evidence-block">
                   <div class="items-title">证据图（点击预览大图）</div>
@@ -728,31 +713,22 @@
 
             <el-tab-pane label="历史聚合" name="related">
               <div v-if="relatedLoading" class="muted">历史聚合{{ UI_COPY.loading }}</div>
-              <el-alert
-                v-else-if="relatedError"
-                type="error"
-                :closable="false"
-                show-icon
-                :title="relatedError"
-              >
+              <div v-else-if="relatedError" class="inline-error">
+                <span>{{ relatedError }}</span>
                 <el-button size="small" link type="primary" @click="loadRelated(true)"
                   >重试加载</el-button
                 >
-              </el-alert>
+              </div>
               <template v-else-if="related">
-                <el-alert
-                  v-if="related.badCabinetSuspect"
-                  type="error"
-                  show-icon
-                  :closable="false"
-                  title="疑似问题柜机：同柜历史争议偏多，请优先排查设备识别/重力状态后再裁决。"
-                  class="suggest-alert"
-                />
                 <div class="related-counts">
                   <el-tag size="small" type="info">同用户 {{ related.counts.sameUser }} 单</el-tag>
                   <el-tag size="small" :type="related.badCabinetSuspect ? 'danger' : 'info'"
                     >同柜 {{ related.counts.sameDevice }} 单</el-tag
                   >
+                  <HelpTip
+                    v-if="related.badCabinetSuspect"
+                    content="疑似问题柜机：同柜历史争议偏多，请优先排查设备识别/重力状态后再裁决。"
+                  />
                   <el-tag size="small" type="info">同 SKU {{ related.counts.sameSku }} 单</el-tag>
                 </div>
                 <div v-for="group in relatedGroups" :key="group.key" class="evidence-block">
@@ -2358,6 +2334,14 @@ onMounted(async () => {
 }
 .suggest-alert {
   margin: 0 0 10px;
+}
+.inline-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--el-color-danger);
+  font-size: 12px;
 }
 .no-video-guide {
   margin: var(--space-2) 0;

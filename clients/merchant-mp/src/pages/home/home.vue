@@ -678,6 +678,9 @@ useAutoRefresh({
   font-size: var(--font-size-h2);
 }
 .scan-card {
+  min-width: 88rpx;
+  min-height: 88rpx;
+
   margin: 12rpx var(--page-gutter) 0;
   position: relative;
   z-index: 2;

@@ -274,6 +274,8 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   color: var(--color-warning);
 }
 .task-row {
+  min-width: 88rpx;
+
   display: flex;
   align-items: flex-start;
   gap: var(--gap-sm);
@@ -291,7 +293,7 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   height: 44rpx;
   border-radius: 50%;
   border: 2rpx solid var(--color-border);
-  color: #fff;
+  color: var(--white);
   font-size: 28rpx;
   display: flex;
   align-items: center;
@@ -334,6 +336,8 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   border-top: none;
 }
 .faq-head {
+  min-width: 88rpx;
+
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -354,6 +358,8 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   padding-bottom: var(--gap-xs);
 }
 .link-row {
+  min-width: 88rpx;
+
   display: flex;
   justify-content: space-between;
   align-items: center;

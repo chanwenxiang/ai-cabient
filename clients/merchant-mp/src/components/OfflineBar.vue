@@ -25,7 +25,7 @@ onUnmounted(stopNetworkWatch);
   align-items: center;
   gap: 12rpx;
   margin: var(--gap-sm) var(--page-gutter) 0;
-  padding: 16rpx 20rpx;
+  padding: var(--gap-sm) 20rpx;
   border-radius: var(--radius-panel);
   background: var(--warning-soft);
   border: 1rpx solid var(--warning);

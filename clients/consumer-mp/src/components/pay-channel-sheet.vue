@@ -89,7 +89,7 @@ export default {
   inset: 0;
   width: 100%;
   min-height: 88rpx;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--on-deep-mask-bg);
   z-index: 120;
   display: flex;
   align-items: flex-end;
@@ -130,6 +130,7 @@ export default {
   margin-top: var(--gap-xs);
 }
 .channel-chip {
+  min-width: 88rpx;
   flex: 1 1 40%;
   min-height: 88rpx;
   display: flex;
@@ -147,11 +148,12 @@ export default {
   opacity: 0.5;
 }
 .sheet-cancel {
+  min-width: 88rpx;
   align-self: center;
   min-height: 88rpx;
   display: flex;
   align-items: center;
-  padding: 0 32rpx;
+  padding: 0 var(--gap-lg);
   font-size: var(--font-size-body);
   color: var(--text-muted);
 }

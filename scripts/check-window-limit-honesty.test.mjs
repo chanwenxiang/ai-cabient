@@ -39,8 +39,10 @@ const REGISTRY = JSON.parse(
     'services/trade-service/src/main/java/com/aicabinet/trade/mapper/OrderRevenueSplitMapper.java'
   );
   assert(sites.length >= 2, `OrderRevenueSplitMapper 应有 ≥2 处 LIMIT N，实际 ${sites.length}`);
-  // 全量对账（真提取逻辑与门禁一致）
-  const allLimit = REGISTRY.limitEntries.map((e) => ({ file: e.file, limit: e.limit }));
+  // 全量对账（真提取逻辑与门禁一致）：按每条登记项的 count 展开，与真实命中数同口径
+  const allLimit = REGISTRY.limitEntries.flatMap((e) =>
+    Array.from({ length: e.count }, () => ({ file: e.file, limit: e.limit }))
+  );
   const actual = aggregate(allLimit, (s) => `${s.file}|${s.limit}`);
   const r = evaluateSection(actual, REGISTRY.limitEntries, 'limit', REGISTRY.maxTbd);
   assert(r.problems.length === 0, `limit 段真实对账应零问题：${r.problems.slice(0, 3).join('|')}`);

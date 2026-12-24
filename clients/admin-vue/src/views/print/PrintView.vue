@@ -440,10 +440,10 @@ onMounted(load);
   .sheet-foot,
   .label-row,
   .muted {
-    color: #1f2937;
+    color: var(--el-text-color-primary);
   }
   .label-card {
-    border-color: #6b7280;
+    border-color: var(--el-text-color-regular);
   }
   body * {
     visibility: hidden;

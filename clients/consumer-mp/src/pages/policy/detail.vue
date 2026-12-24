@@ -17,7 +17,6 @@
 import { computed, ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import { consumerApi } from '@/utils/consumer-api';
-import { policyChannelForPlatform } from '@/utils/recharge-availability';
 
 interface PolicySection {
   title: string;

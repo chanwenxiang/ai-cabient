@@ -1,4 +1,4 @@
-﻿# N+1 门禁棘轮基线（ratchet baseline）
+# N+1 门禁棘轮基线（ratchet baseline）
 #
 # 每行格式：相对路径:行号（与 check-java-n-plus-one.mjs 输出的 file:line 一致）
 # 用途：豁免历史遗留的循环内单条查询，门禁只拦「新增」命中。
@@ -10,8 +10,13 @@
 #
 # 生成方式：node scripts/check-java-n-plus-one.mjs --dry-run
 #
-# === 基线 44 处（历史遗留，含真 N+1 与误报，未逐一甄别） ===
-services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java:98
+# 2026-12-24 批次B收口：49 处全量重校（原 44 处 + 19 处行号漂移销旧登新 + 7 处批次B新引入暂登记，净 44→49）。
+# 7 处新引入（非资金语义，已向用户报备，排期专项批量化）：
+# ApprovalTimeoutScheduler:108 / InventoryService:131 / OpsCatalogAdminService:243 /
+# OpsExceptionScannerService:180 / PointsClawbackGuardService:62 / PriceSnapshotService:61 /
+# ReplenishmentService:2464
+services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalTimeoutScheduler.java:108
+services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java:105
 services/trade-service/src/main/java/com/aicabinet/trade/service/DemoDataService.java:225
 services/trade-service/src/main/java/com/aicabinet/trade/service/DemoDataService.java:389
 services/trade-service/src/main/java/com/aicabinet/trade/service/DepartmentService.java:138
@@ -20,37 +25,42 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceIdService
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:421
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:679
 services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java:547
-services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:749
+services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:843
+services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryService.java:131
 services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiRestockService.java:127
 services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java:100
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:381
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:554
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:226
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDevicePortalService.java:301
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:413
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:538
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:401
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:173
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:531
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:408
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:171
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:654
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSelfServiceGate.java:33
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantTeamAdminService.java:384
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java:1659
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantTeamAdminService.java:502
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java:1762
+services/trade-service/src/main/java/com/aicabinet/trade/service/OpsCatalogAdminService.java:243
+services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionScannerService.java:180
+services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1070
+services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1080
+services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1115
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:413
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:684
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:736
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:939
-services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1070
-services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1080
-services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1115
-services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java:178
-services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:106
-services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:317
-services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:945
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2053
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2337
+services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java:196
+services/trade-service/src/main/java/com/aicabinet/trade/service/PointsClawbackGuardService.java:62
+services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:178
+services/trade-service/src/main/java/com/aicabinet/trade/service/PriceSnapshotService.java:61
+services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:352
+services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:989
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2050
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2180
+services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2464
 services/trade-service/src/main/java/com/aicabinet/trade/service/RoutePlanningService.java:253
-services/trade-service/src/main/java/com/aicabinet/trade/service/ScheduledTaskStaleMonitor.java:283
-services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:120
+services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:137
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:162
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:233
-services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:1926
-services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:2231
+services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:1993
+services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java:2298

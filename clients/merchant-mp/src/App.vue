@@ -134,6 +134,7 @@ uni-page-body {
   --color-bg-page: var(--page-bg);
   --page-tint: #f5f6f8;
   --page-bg: #f5f6f8;
+  --z-modal: 10060;
   --nav-bar-bg: #0d9488;
   --page-gutter: 24rpx;
   --spacing-sm: 12rpx;
